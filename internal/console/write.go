@@ -49,6 +49,9 @@ const (
 	// exactly `{}`: the workspace is in the path (its closed ID shape) and nothing a client sends is read. Create, delete and wake have no template.
 	tmplWorkspaceStart = "/workspaces/{id}/start"
 	tmplWorkspaceStop  = "/workspaces/{id}/stop"
+	// tmplWorkspaceClearCache is the twelfth (WS-CLEAN-2, ADR-038 A12 section 4): empty the download cache of one stopped workspace, proxied ONLY to console.workspaces_socket, the
+	// body exactly `{}` as for start and stop. The page asks the person to confirm first and shows the size; the Bridge refuses a running workspace (workspace_busy).
+	tmplWorkspaceClearCache = "/workspaces/{id}/clear-cache"
 
 	// HeaderAction is the custom header every POST must carry, exactly once, with the value 1.
 	HeaderAction = "X-Cirak-Console-Action"
@@ -63,11 +66,12 @@ const (
 	projectsHost = "projects.invalid" // a placeholder authority: the transport dials the socket whatever the host is
 )
 
-// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly eleven: the two project templates (projects
+// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly twelve: the two project templates (projects
 // socket), the extension approval (extensions socket), the add-worker template (workers socket, D91), the five profile templates (profiles socket, ADR-038 A2 HP1, HP4 and
-// A4 CN5) and the two workspace templates (workspaces socket, ADR-038 A6 TF1c).
+// A4 CN5) and the three workspace templates (workspaces socket, ADR-038 A6 TF1c and A12).
 func WriteTemplates() []string {
-	return []string{tmplRegister, tmplOnboard, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop}
+	return []string{tmplRegister, tmplOnboard, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop,
+		tmplWorkspaceClearCache}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -154,6 +158,8 @@ func matchWrite(raw string) (writeTarget, bool) {
 			return writeTarget{path: workspacesPrefix + id + "/start", template: tmplWorkspaceStart, event: "workspace_start", name: id, query: hasQuery, wsp: true}, true
 		case "stop":
 			return writeTarget{path: workspacesPrefix + id + "/stop", template: tmplWorkspaceStop, event: "workspace_stop", name: id, query: hasQuery, wsp: true}, true
+		case "clear-cache":
+			return writeTarget{path: workspacesPrefix + id + "/clear-cache", template: tmplWorkspaceClearCache, event: "workspace_clear_cache", name: id, query: hasQuery, wsp: true}, true
 		}
 		return writeTarget{}, false
 	}
@@ -412,8 +418,11 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 
 // workspaceAction is the closed action word of a workspace template.
 func workspaceAction(wt writeTarget) string {
-	if wt.template == tmplWorkspaceStop {
+	switch wt.template {
+	case tmplWorkspaceStop:
 		return "stop"
+	case tmplWorkspaceClearCache:
+		return "clear_cache"
 	}
 	return "start"
 }

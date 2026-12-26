@@ -8,8 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/console"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
+	"github.com/nevzatcirak/cirak/internal/workspace/wslife"
 )
 
 type fakeViewer struct {
@@ -78,5 +81,43 @@ func TestTheA6RecordSaysWhatTF1bBuilt(t *testing.T) {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("the A6 record lacks %q", want)
 		}
+	}
+}
+
+// WS-CLEAN-2 (ADR-038 A12 section 4): the page of one workspace reads that workspace's cache from the provider (CacheState) with a bound of its own, and says that the clear is
+// on only when the console's workspaces socket is configured and the runtime has its manager. A reader's error carries no text to the page.
+func TestWorkspacePagesReadOneWorkspacesCacheWithABound(t *testing.T) {
+	var gotDeadline time.Duration
+	p := &workspacePages{now: time.Now, views: fakeViewer{}, clearOn: true, cache: func(ctx context.Context, id workspace.ID) (docker.CacheState, error) {
+		if d, ok := ctx.Deadline(); ok {
+			gotDeadline = time.Until(d)
+		}
+		if id != "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa" {
+			t.Errorf("the cache of %s was read", id)
+		}
+		return docker.CacheState{Mounted: true, Bytes: 42, Limit: 100, Full: false}, nil
+	}}
+	c, err := p.WorkspaceCache(context.Background(), "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+	if err != nil || c != (dashboard.WorkspaceCache{Mounted: true, Bytes: 42, Limit: 100, ClearOn: true}) {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if gotDeadline <= 0 || gotDeadline > pageCacheWalk {
+		t.Errorf("the walk has no bound of its own: %v", gotDeadline)
+	}
+	if _, err := p.WorkspaceCache(context.Background(), "ws_../x"); err == nil {
+		t.Error("an ID of another shape was read")
+	}
+	p.cache = func(context.Context, workspace.ID) (docker.CacheState, error) {
+		return docker.CacheState{}, errors.New("dial /run/cirak-ws-sock: canary")
+	}
+	if _, err := p.WorkspaceCache(context.Background(), "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"); err == nil || strings.Contains(err.Error(), "canary") {
+		t.Errorf("error %v", err)
+	}
+	var _ dashboard.WorkspaceCacheReader = (*workspacePages)(nil)
+	if !workspaceClearOn(func(k string) string { return map[string]string{console.EnvWorkspacesSocket: "/run/cirak/ws.sock"}[k] }, &workspaceRuntime{life: &workspaceLife{mgr: &wslife.Manager{}}}) {
+		t.Error("the clear is off with the socket set and a manager")
+	}
+	if workspaceClearOn(func(string) string { return "" }, &workspaceRuntime{life: &workspaceLife{mgr: &wslife.Manager{}}}) || workspaceClearOn(func(k string) string { return "/x" }, &workspaceRuntime{}) {
+		t.Error("the clear is on without the socket or without a manager")
 	}
 }

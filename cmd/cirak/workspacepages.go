@@ -5,9 +5,11 @@ import (
 	"errors"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/console"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 	"github.com/nevzatcirak/cirak/internal/profiles"
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 	"github.com/nevzatcirak/cirak/internal/workspace/wslife"
 )
 
@@ -18,6 +20,32 @@ import (
 type workspacePages struct {
 	views workspace.Viewer
 	now   func() time.Time
+	// cache reads one workspace's download cache for its page (WS-CLEAN-2: the provider's CacheState); clearOn says the console's clear is on (the workspaces socket is configured
+	// and the runtime has its manager), so that the page may offer the Clear downloads button.
+	cache   func(context.Context, workspace.ID) (docker.CacheState, error)
+	clearOn bool
+}
+
+// pageCacheWalk bounds the walk of one cache for a page (a cache of a million entries is not walked to its end while a person waits: the page then says "not measured").
+const pageCacheWalk = 5 * time.Second
+
+// WorkspaceCache implements dashboard.WorkspaceCacheReader. Nothing of a reader's error is carried to the page.
+func (p *workspacePages) WorkspaceCache(ctx context.Context, id string) (dashboard.WorkspaceCache, error) {
+	if p.cache == nil || !cliWorkspaceID.MatchString(id) {
+		return dashboard.WorkspaceCache{}, errors.New("no cache to read")
+	}
+	ctx, cancel := context.WithTimeout(ctx, pageCacheWalk)
+	defer cancel()
+	st, err := p.cache(ctx, workspace.ID(id))
+	if err != nil {
+		return dashboard.WorkspaceCache{}, errors.New("cache unreadable")
+	}
+	return dashboard.WorkspaceCache{Mounted: st.Mounted, Bytes: st.Bytes, Limit: st.Limit, Full: st.Full, ClearOn: p.clearOn}, nil
+}
+
+// workspaceClearOn is whether the console can clear a workspace's downloads: its workspaces socket is configured and the runtime has a lifecycle manager to ask.
+func workspaceClearOn(env func(string) string, rt *workspaceRuntime) bool {
+	return env(console.EnvWorkspacesSocket) != "" && rt.Actions() != nil
 }
 
 // profileVersions is wslife.ProfileVersions over the profile store: the current version of a named profile.
@@ -48,7 +76,7 @@ func workspacePagesSource(env func(string) string, rt *workspaceRuntime) dashboa
 	if dir := profilesStoreDir(env); dir != "" {
 		d.Profiles = profileVersions{store: &profiles.Store{Dir: dir}}
 	}
-	return &workspacePages{views: wslife.NewViews(d), now: time.Now}
+	return &workspacePages{views: wslife.NewViews(d), now: time.Now, cache: rt.provider.CacheState, clearOn: workspaceClearOn(env, rt)}
 }
 
 // Workspaces implements dashboard.WorkspacesSource.
