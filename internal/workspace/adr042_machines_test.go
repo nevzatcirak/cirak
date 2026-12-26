@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -14,8 +15,10 @@ func adr042(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(b)
+	return wrapRe.ReplaceAllString(string(b), "${1} ${2}") // the record's lines are wrapped inside sentences: a phrase is one phrase wherever its line breaks
 }
+
+var wrapRe = regexp.MustCompile(`([^\n])[ ]*\n[ ]*([^\n#|\- ])`)
 
 func adr042Need(t *testing.T, where, s string, words ...string) {
 	t.Helper()
@@ -59,8 +62,8 @@ func TestADR042TheRecordHasItsSectionsAndChangesNoDItem(t *testing.T) {
 func TestADR042TheLinkIsOutboundClosedAndNeverTheDockerSocket(t *testing.T) {
 	s := adr042(t)
 	agent := adr042Section(t, s, "## 3. The machine agent")
-	adr042Need(t, "section 3", agent, "`cirak machine join <server> --code <code>`", "one HTTPS connection, HTTP/2, on port 443, opened by the machine", "**separate** host name and port",
-		"one-time code", "valid 10 minutes", "usable once", "Ed25519", "TLS channel binding", "rotates over the link every 30 days", "**revokes** one",
+	adr042Need(t, "section 3", agent, "`cirak machine join <server> --code <code>`", "one HTTPS connection, HTTP/2, on port 443, opened by the machine", "before it is parsed", "heartbeat every 15 seconds", "**separate** host name and port",
+		"one-time code", "40 bits at least", "valid 10 minutes", "consumed atomically", "Ed25519", "TLS channel binding", "rotates over the link every 30 days", "**revokes** one",
 		"**There is no frame that means \"run this", "the Docker socket is never exposed, forwarded or mentioned on the link", "builds the command line itself",
 		"**The machine's own policy is the ceiling.**", "What a compromised central Cirak can do to a machine", "What a compromised machine can do to Cirak and to other machines",
 		"the server never forwards a request from one machine to another", "`workspace id -> machine id`", "`Spec.Root` stays the server's path")
@@ -92,12 +95,41 @@ func TestADR042TheComparisonNamesWhatIsBorrowedAndTheQuestionsStayQuestions(t *t
 	adr042Need(t, "section 11", adr042Section(t, s, "## 11. Slices"), "**M0 (no link): the owner seam**", "**M1: one second Linux machine, tested on the server itself.**", "**M3: the Mac**", "**M4: Windows through WSL2.**", "**M5 (not before the five conditions of section 9):**", "nothing is built before the maintainer records the D-item")
 	qs := adr042Section(t, s, "## 12. DESIGN-QUESTIONs")
 	adr042Need(t, "section 12", qs, "**DQ-1:", "**DQ-2:", "**DQ-3:", "**DQ-4:", "*Recommendation:*")
-	if n := strings.Count(qs, "**DQ-"); n != 4 {
-		t.Errorf("%d questions, want 4 (few, in plain words)", n)
+	if n := strings.Count(qs, "**DQ-"); n != 6 {
+		t.Errorf("%d questions, want 6 (DQ-1 to DQ-4 and the maintainer's DQ-R1 and DQ-R2 of review #1962)", n)
 	}
 	for _, bad := range []string{"sk-ant-", "oat01", "Bearer sk"} {
 		if strings.Contains(s, bad) {
 			t.Errorf("a secret-shaped string: %q", bad)
 		}
 	}
+}
+
+// Review #1962 (task #1975): the three P2 and the P3s of the record's security. The old sentence that said a fake server teaches a machine nothing it can reuse is gone (the code is what
+// leaks), the pairing names its three options and leaves the choice to the maintainer, the listener's topology and the binding rule are said, and a VM with a shared Mac home is refused.
+func TestADR042TheReviewOfThePairingTheListenerAndTheMacVMIsAnswered(t *testing.T) {
+	s := adr042(t)
+	if strings.Contains(s, "learns nothing it can reuse. After that") {
+		t.Error("the sentence that a fake server teaches a machine nothing it can reuse is back")
+	}
+	agent := adr042Section(t, s, "## 3. The machine agent")
+	adr042Need(t, "pairing (P2-1, P3-1)", agent, "the code is what leaks", "an *offline oracle*", "2^40", "(a) a code of 128 bits or more", "(b) the fingerprint in the join command", "(c) a password-authenticated key exchange",
+		"**Recommendation: (b)", "**DQ-R2**", "does not present it as decided", "checks that the server's key is the one named by the fingerprint", "five wrong proofs", "compare-and-delete")
+	adr042Need(t, "the listener (P2-2)", agent, "the Bridge's own TLS endpoint, with no terminating proxy in front of it", "`ExportKeyingMaterial`", "fail closed", "`channel_binding_mismatch`", "`machines.channel_binding: off`", "never a silent fallback")
+	adr042Need(t, "before the key is known (P3-2)", agent, "At most 8 connections per address", "handshake and first-request timeout of 10 seconds", "nothing else is read or allocated for an unauthenticated peer")
+	adr042Need(t, "data streams (P3-3)", agent, "unguessable (128 bits), single use and bound to the authenticated control session", "`workspace id -> machine id`")
+	adr042Need(t, "key theft (P3-4)", agent, "one live control connection per machine key", "`machine_key_second_connection`", "0600 file", "the Keychain is the better home")
+	adr042Need(t, "images and the parts volume (P3-5)", agent, "the machine pulls **by digest**", "no pull frame exists", "`image_missing`")
+	adr042Need(t, "transcripts (P3-6)", s, "`claude/` (config and transcripts) lives **on the machine**", "`transcript.admit`", "`holders`", "`transcript.read`")
+	adr042Need(t, "the bundle (P3-7)", adr042Section(t, s, "## 4. Where a workspace lives"), "`core.hooksPath=/dev/null`", "`transfer.fsckObjects`", "a compromised server chose")
+	adr042Need(t, "secrets by frame (P3-8)", adr042Section(t, s, "## 6. Secrets"), "first frame of the `run` data stream", "never a control call", "**proposed**, PR #1867")
+	if strings.Contains(agent, "and `secrets.grant`") {
+		t.Error("secrets.grant is back in the control list beside the by-frame rule")
+	}
+	vm := adr042Section(t, s, "## 7. Platforms")
+	adr042Need(t, "the Mac VM (P2-3)", vm, "**with no host mounts**", "Colima mounts the Mac's home directory", "`host_mount_visible`", "**an M3 probe**", "`/mnt/mac`", "**OrbStack is not a supported Mac VM**", "**UNVERIFIED**")
+	facts := adr042Section(t, s, "## 2. Facts")
+	adr042Need(t, "facts", facts, "ExportKeyingMaterial", "review #1962", "Lima's default is not stated")
+	qs := adr042Section(t, s, "## 12. DESIGN-QUESTIONs")
+	adr042Need(t, "the maintainer's questions (D19)", qs, "**DQ-R1:", "second internet-facing listener", "**DQ-R2:", "how must a person prove it is their Cirak when pairing")
 }
