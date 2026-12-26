@@ -262,4 +262,3 @@ no cap of its own (the session caps of `create_session` count the project's sess
   `GitConfigText` already trusts `/work/*`. A template whose image has an older git would make every agent directory "dubious ownership"; **UNVERIFIED** here, and a template check is a later change.
 - The stage and the work directory are under one `<state>/<id>`; **UNVERIFIED** (no xfs here) is what a rename across two xfs project ids does (2.2).
 - The real-Docker test of this slice (two agents in one container, both write, neither sees the other's change, both run at once) runs in CI only: no daemon was touched while writing it.
-
