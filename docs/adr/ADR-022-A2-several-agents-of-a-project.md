@@ -279,3 +279,21 @@ These questions are the maintainer's (D19): nothing above decides them.
 - **Floors and the `max_runs` bound (FIX-2022-2, review #2025 P3-2 and P3-3).** A value that is set must be at least 512 MiB of memory and 64 processes (0 still means the template's value), refused by
   the console's check as `below_floor` with the field and the floor, so a project cannot be made unusable from the page. `max_runs` is bounded at **16**, the template's own bound in SHARE-1 (#2023),
   so the two slices agree.
+- **LIMITS-2 (task #2046): a limit changed in place, as built.**
+  - **The call.** The engine's allowlist gains exactly `POST /containers/cirak-ws-{id}/update` (the harness container only: not its proxy, cleaner or a transitional name) and `GET /containers/cirak-ws-{id}/stats?stream=false&one-shot=true`
+    (the query is exactly that). The update's body is closed (`updateBodyOK`, checked on the bytes about to be sent): exactly `Memory`, `MemorySwap`, `NanoCpus`, `PidsLimit`, whole numbers; memory 1 MiB to 32 GiB (never 0 =
+    unlimited), swap equal to memory or `-1`, whole CPUs 1 to 8, processes 1 to 4096 (never -1). All four go every time, so a memory raised over an older swap is one call with both (moby refuses a swap under the memory).
+    The API range the engine speaks (`v1.44` and later) has every one of those fields in `ContainerUpdate`; the "enabled only by version" gate of P3-7 is therefore not needed (**not verified against the swagger of each version**).
+  - **The rules.** `Config.WantedLimits` says what a workspace's limits should be (the project's own settings under the workspace's template; nothing where the project has none: clearing a project's settings
+    leaves existing workspaces as they are). `ApplyWanted` compares it with what the **container** carries (a crash between the daemon's answer and the record is then repaired, not trusted), **raises at once**, applies
+    fewer CPUs or processes at once, and applies a lower memory **only to a container that is not running** (the next start applies it, before `StartContainer`; a start that cannot apply is refused). A raise of a running
+    workspace's memory is checked against the host sum (the running records and the starts in flight, FIX-2022) **before** the call, and refused `workspace_host_full` if it passes (D139 DQ-9). The record gets the new
+    limits **only after** the daemon answered; a refused or failed update leaves the record as it was. One apply at a time (`limMu`).
+  - **Who triggers it.** A start (above), and the console's limits route: after it stored a setting it applies it to every workspace of the project, one after the other, bounded at 12 seconds, and answers
+    `applied: {now, waiting, failed}` (the sum of the whole change was checked before it was stored); the form says what happened and then reloads.
+  - **Use on the page.** The one-project page reads one-shot stats of each running workspace of the project (memory without the reclaimable file cache, as `docker stats` does, and processes) and shows "In use now: X of Y MiB ...
+    in N running workspaces" against the limits the containers carry (the record's); the list never asks the daemon. The page text no longer says a change reaches only a workspace made afterwards.
+  - **CPU delegation.** `workspace-host.sh verify` asks `docker info` for `CpuCfsQuota` and fails the probe `the daemon cannot limit CPU` with the fix (the `Delegate=cpu ...` line that `apply` writes). Read from moby's
+    `verifyPlatformContainerResources` (**UNVERIFIED** on a live host): a container made with `NanoCPUs` on a daemon without CPU CFS is an **error**, not a discarded value, so there is no "not enforced on this host" middle
+    state for CPU; the sentence of 5.2 ("shown not enforced") does not describe what the daemon does, and the page does not say it (DESIGN-QUESTION in the report).
+  - **Not in this PR: the out-of-memory sentence (5.5)**, as the task allowed ("as its own PR").

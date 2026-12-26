@@ -93,3 +93,18 @@ func TestADR022A2SaysTheRollbackTheSwapOfAHostWithoutSwapAccountingAndTheFloors(
 		}
 	}
 }
+
+// LIMITS-2 (task #2046): the record says what is built (the call and its closed body, the rules, who triggers it, the use on the page, the CPU line) and what is not (the out-of-memory sentence).
+func TestADR022A2SaysWhatLimits2Built(t *testing.T) {
+	b, err := os.ReadFile("../../docs/adr/ADR-022-A2-several-agents-of-a-project.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, w := range []string{"LIMITS-2 (task #2046)", "`POST /containers/cirak-ws-{id}/update`", "`updateBodyOK`", "stats?stream=false&one-shot=true", "**raises at once**", "**only to a container that is not running**",
+		"**before** the call", "**only after** the daemon answered", "`applied: {now, waiting, failed}`", "In use now", "`CpuCfsQuota`", "the daemon cannot limit CPU", "not enforced on this host", "**Not in this PR: the out-of-memory sentence (5.5)**"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("the record does not say %q", w)
+		}
+	}
+}

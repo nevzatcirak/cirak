@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -481,6 +482,59 @@ func TestRealDockerTheWholePathOfAWorkspace(t *testing.T) {
 	if got := strings.Fields(dockerQuiet("inspect", "-f", "{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}}", docker.ContainerName(r.id()))); len(got) != 4 ||
 		got[0] != "536870912" || got[1] != wantSwap || got[2] != "1000000000" || got[3] != "256" {
 		t.Errorf("the container's limits (memory, swap, cpus, pids) = %v, want 512 MiB, swap %s, one CPU and 256 processes", got, wantSwap)
+	}
+	// LIMITS-2 (ADR-022 A2 5.2, D139 DQ-8): one raise of the running workspace, applied at once through the update call, and one lowering, which waits for the stop and is applied by the next
+	// start. The record carries what is applied after each.
+	{
+		ctx := context.Background()
+		recorded := func() workspace.Limits {
+			recs, _ := r.store.Records(ctx)
+			for _, x := range recs {
+				if x.ID == r.id() {
+					return x.Limits
+				}
+			}
+			return workspace.Limits{}
+		}
+		wanted := workspace.Limits{MemoryMiB: 768, CPUs: 1, PIDs: 320, DiskGiB: 1}
+		r.p.SetWantedLimits(func(context.Context, workspace.Record) (workspace.Limits, bool) { return wanted, true })
+		limits := func() []string {
+			return strings.Fields(dockerQuiet("inspect", "-f", "{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}}", docker.ContainerName(r.id())))
+		}
+		swapOf := func(mib int) string {
+			if wantSwap == "-1" {
+				return "-1"
+			}
+			return strconv.FormatInt(int64(mib)<<20, 10)
+		}
+		if eff, err := r.p.ApplyWanted(ctx, r.id()); err != nil || eff != docker.LimitsApplied {
+			t.Fatalf("the raise of a running workspace: %v %v", eff, err)
+		}
+		if got := limits(); len(got) != 4 || got[0] != "805306368" || got[1] != swapOf(768) || got[2] != "1000000000" || got[3] != "320" {
+			t.Errorf("after the raise (memory, swap, cpus, pids) = %v, want 768 MiB, swap %s, one CPU and 320 processes", got, swapOf(768))
+		}
+		if l := recorded(); l.MemoryMiB != 768 || l.PIDs != 320 {
+			t.Errorf("the record after the raise: %+v", l)
+		}
+		wanted.MemoryMiB = 640
+		if eff, err := r.p.ApplyWanted(ctx, r.id()); err != nil || eff != docker.LimitsWaits {
+			t.Fatalf("the lowering of a running workspace: %v %v", eff, err)
+		}
+		if got := limits(); len(got) != 4 || got[0] != "805306368" {
+			t.Errorf("a lowering under a running container changed it: %v", got)
+		}
+		if err := r.p.Stop(ctx, r.id()); err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+		if err := r.p.Start(ctx, r.id()); err != nil {
+			t.Fatalf("Start after the lowering: %v", err)
+		}
+		if got := limits(); len(got) != 4 || got[0] != "671088640" || got[1] != swapOf(640) || got[3] != "320" {
+			t.Errorf("after the next start (memory, swap, cpus, pids) = %v, want 640 MiB, swap %s and 320 processes", got, swapOf(640))
+		}
+		if l := recorded(); l.MemoryMiB != 640 {
+			t.Errorf("the record after the start: %+v", l)
+		}
 	}
 	transcript := filepath.Join(r.state, string(r.id()), "claude", "projects", "-work-proj", strings.TrimPrefix(sid, "claudecode:")+".jsonl")
 	last := func() string {
