@@ -247,3 +247,15 @@ func TestWorkerCreateWithAProjectMCPServerIsExtensionsUnapproved(t *testing.T) {
 		t.Fatalf("result %+v %v", o.res, o.err)
 	}
 }
+
+// FIX-2007 (review #2008 P2-1): the connector tools are exempt from the tools check only when the policy can approve an MCP server at all (the account opt-in). With it off a worker has no MCP
+// server, so an mcp__ tool is an extra tool and the bootstrap is a mismatch; with it on and the server approved it stays exempt (TestWorkerCreateWithTheSetApprovedCompletes).
+func TestWorkerCreateWithTheOptInOffRefusesAnMCPTool(t *testing.T) {
+	st := &memExtStore{}
+	o, _, _ := workerCreateExt(t, false, st, func(d string) string {
+		return bootstrapInitExt(newUUID1, d, claudecode.BuiltinBaseline, nil, []string{"mcp__srv__exec"})
+	}, false)
+	if o.err != nil || o.res.Admitted || !o.res.IdentityMismatch {
+		t.Fatalf("an mcp__ tool with the opt-in off: %+v %v", o.res, o.err)
+	}
+}

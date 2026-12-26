@@ -396,9 +396,11 @@ func (m *Machine) checkInit(i *InitInfo) []string {
 		}
 	}
 	tools := i.Tools
-	if m.cfg.Extensions != nil {
+	if m.cfg.Extensions != nil && m.cfg.Extensions.Account {
 		// D81: a connector's tools are listed in init as mcp__<server>__<tool>; the names of the servers are checked by the extension check above
-		// (and the deny rules keep the Cirak connector out), so the built-in tools are compared exactly and the mcp__ ones are not.
+		// (and the deny rules keep the Cirak connector out), so the built-in tools are compared exactly and the mcp__ ones are not. Only when the policy can approve an MCP
+		// server at all (the account opt-in): with it off, and in a container (an empty policy), no server is approved, so an mcp__ tool is an extra tool and the run is refused
+		// (FIX-2007, review #2008 P2-1).
 		tools = withoutMCPTools(i.Tools)
 	}
 	if !i.ToolsKnown || !sameSet(tools, m.cfg.Tools) {

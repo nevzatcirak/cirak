@@ -16,6 +16,14 @@ import (
 // not see it. The init below is the one the real CLI 2.1.333 printed (the desk's measurement, a dummy token and a local stand-in API, the exact argv of the container create and the
 // container work run); the version is the one these tests pin.
 
+// The three version strings of this change, once (FIX-2007, review #2008 P3-2): `2.1.333` is the CLI the desk MEASURED the init on (only the plugin list below comes from it); `2.1.322` is the
+// version the runner tests' fakes allow (`AllowedVersions` in every harness here), so the init of these tests carries it; `2.1.325` is the version the real-Docker rig pins and the stand-in CLI
+// (`cmd/cirak/testdata/realclaude`) prints. The init's plugin list does not depend on any of them.
+const (
+	testInitVersion = "2.1.322"
+	rigPinVersion   = "2.1.325"
+)
+
 const realBuiltinPlugins = `[{"name":"cc-plugin-agents-md","path":"builtin","source":"cc-plugin-agents-md@builtin"},{"name":"cc-plugin-privacy","path":"builtin","source":"cc-plugin-privacy@builtin"},` +
 	`{"name":"cc-plugin-plugin-authoring","path":"builtin","source":"cc-plugin-plugin-authoring@builtin"},{"name":"cc-plugin-verbs","path":"builtin","source":"cc-plugin-verbs@builtin"}]`
 
@@ -25,8 +33,8 @@ func realInit(uuid, cwd, tools, mcp, plugins string) string {
 }
 
 func realInitMode(uuid, cwd, tools, mcp, plugins, mode string) string {
-	return fmt.Sprintf(`{"type":"system","subtype":"init","session_id":%q,"cwd":%q,"claude_code_version":"2.1.322","tools":%s,"mcp_servers":%s,"plugins":%s,"apiKeySource":"none","permissionMode":%q}`,
-		uuid, cwd, tools, mcp, plugins, mode)
+	return fmt.Sprintf(`{"type":"system","subtype":"init","session_id":%q,"cwd":%q,"claude_code_version":%q,"tools":%s,"mcp_servers":%s,"plugins":%s,"apiKeySource":"none","permissionMode":%q}`,
+		uuid, cwd, testInitVersion, tools, mcp, plugins, mode)
 }
 
 const (
@@ -145,7 +153,7 @@ func TestTheStandInCLIReportsTheRealInitAndOnlyTheContainerPolicyAcceptsIt(t *te
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("building the stand-in: %v\n%s", err, out)
 	}
-	if out, err := exec.Command(bin, "--version").Output(); err != nil || !strings.HasPrefix(string(out), "2.1.325 ") {
+	if out, err := exec.Command(bin, "--version").Output(); err != nil || !strings.HasPrefix(string(out), rigPinVersion+" ") {
 		t.Fatalf("the stand-in's version: %q %v", out, err)
 	}
 	work := filepath.Join(tmp, "work")
@@ -167,7 +175,7 @@ func TestTheStandInCLIReportsTheRealInitAndOnlyTheContainerPolicyAcceptsIt(t *te
 	if n := strings.Count(lines[1], `@builtin"`); n != 4 {
 		t.Fatalf("the stand-in's init lists %d builtin plugins, want 4: %s", n, lines[1])
 	}
-	versions := []string{"2.1.325"} // the real-Docker rig pins this version; the stand-in must report it
+	versions := []string{rigPinVersion} // the real-Docker rig pins this version; the stand-in must report it
 	feed := func(m *claudecode.Machine) claudecode.Verdict {
 		for _, l := range lines {
 			m.Feed(claudecode.Step{Kind: claudecode.StepLine, Event: claudecode.DecodeLine([]byte(l))})
@@ -199,5 +207,50 @@ func TestAContainerRunRefusedForAnExtensionNamesThePluginAndNoApproveCommand(t *
 	y := h.wait(x.ID)
 	if y.State == "completed" || !strings.Contains(y.Error, "cc-plugin-unknown") || strings.Contains(y.Error, "cirak claude extensions approve") || strings.Contains(y.Error, "<worker>") {
 		t.Errorf("the refused run: state %q error %q", y.State, y.Error)
+	}
+}
+
+// FIX-2007 (review #2008 P2-1): a container's policy approves no MCP server at all, so an `mcp__<server>__<tool>` in the init's tools is an extra tool there, never exempt: the run is
+// refused (the argv's --strict-mcp-config and --disallowedTools mcp__* are what the init proves the CLI obeyed).
+func TestAContainerCreateRefusesAnMCPToolInTheInit(t *testing.T) {
+	for _, rights := range []string{"read", "work"} {
+		h, vs, w := wsCreateHarness(t, newUUID1)
+		vs.rights = rights
+		dir := filepath.Join(w.work, "proj")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ch := h.start(dir)
+		c := h.sp.child(t, dir)
+		c.emit(realInit(newUUID1, "/work/proj", `["mcp__srv__exec"]`, `[]`, realBuiltinPlugins))
+		c.emit(bootstrapResult(newUUID1))
+		c.finish(Exit{Code: 0})
+		o := await(t, ch)
+		if o.err != nil || o.res.Outcome == "completed" || o.res.Admitted || !o.res.IdentityMismatch {
+			t.Errorf("%s: an mcp__ tool in a container create was accepted: %+v %v", rights, o.res, o.err)
+		}
+	}
+}
+
+func TestAContainerRunRefusesAnMCPToolInTheInit(t *testing.T) {
+	for _, rights := range []string{"read", "work"} {
+		h, _, w := wsHarness(t, nil)
+		tools, mode := `["Read","Glob","Grep","mcp__srv__exec"]`, "default"
+		if rights == "work" {
+			fakeRights(h, "work")
+			tools, mode = `["Bash","Edit","Glob","Grep","Read","Write","mcp__srv__exec"]`, "dontAsk"
+		}
+		dir, _ := w.wsSession(t, "sub", rootUUID)
+		x, _, err := h.send(rootUUID, "a prompt", "key-mcptool-"+rights+"-1")
+		if err != nil {
+			t.Fatalf("%s: the run was refused before it started: %v", rights, err)
+		}
+		c := h.sp.child(t, dir)
+		c.emit(realInitMode(rootUUID, "/work/sub", tools, `[]`, realBuiltinPlugins, mode))
+		c.emit(`{"type":"result","subtype":"success","is_error":false,"num_turns":2,"session_id":"` + rootUUID + `","terminal_reason":"completed","total_cost_usd":0.01,"permission_denials":[],"result":"ok"}`)
+		c.finish(Exit{Code: 0})
+		if y := h.wait(x.ID); y.State == "completed" {
+			t.Errorf("%s: an mcp__ tool in a container run was accepted: %+v", rights, y)
+		}
 	}
 }
