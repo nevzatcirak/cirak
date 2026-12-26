@@ -12,6 +12,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/wslife"
+	"github.com/nevzatcirak/cirak/internal/workspace/wsrun"
 )
 
 // ADR-038 slice W6 (sections 6.2, 12; D67 Q2): delete of a provider-created workspace, default off. It accepts only the receipt of this workspace's own dormant export,
@@ -126,7 +127,14 @@ func (p *Provider) Delete(ctx context.Context, id workspace.ID, r workspace.Rece
 	}
 	if haveDir {
 		if err := p.cfg.FS.RemoveAll(dir); err != nil {
-			return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage} // the cause (a path, a permission) never leaves
+			// WS-CLEAN (ADR-038 A12): the Bridge's uid could not remove what the workspace's tools made; the workspace's own uid empties the directories its container wrote,
+			// and then the Bridge removes the rest. A failure leaves the record dormant, and the same delete can be repeated.
+			if cerr := p.runCleaner(ctx, id, wsrun.CleanAll, p.cleanDirs(id, workDirs)); cerr != nil {
+				return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage} // the cause (a path, a permission) never leaves
+			}
+			if err := p.cfg.FS.RemoveAll(dir); err != nil {
+				return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
+			}
 		}
 	}
 	rec.Status, rec.UpdatedAt = workspace.StatusDeleted, p.cfg.Now()

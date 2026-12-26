@@ -82,6 +82,8 @@ func BuildBody(t workspace.Template, id workspace.ID, bridgeID, stateDir, user, 
 		{Type: "bind", Source: filepath.Join(dir, "claude"), Target: "/home/ws/.claude"},
 		// W4: the pinned settings.json over the config directory's own, read-only: the CLI in the container cannot change its own settings
 		{Type: "bind", Source: filepath.Join(dir, "claude", "settings.json"), Target: "/home/ws/.claude/settings.json", ReadOnly: true},
+		// D133: the global git configuration of the workspace (the safe.directory of /work, a fallback author), read-only like the settings: GIT_CONFIG_GLOBAL names it
+		{Type: "bind", Source: filepath.Join(dir, "claude", gitConfigFile), Target: GitConfigPath, ReadOnly: true},
 		// HOME-CACHE (D124): what the workspace downloads survives the container; one fixed path, never inside /work, this workspace's own directory
 		{Type: "bind", Source: CacheDir(stateDir, id), Target: ContainerCache},
 	}
@@ -110,7 +112,7 @@ func BuildBody(t workspace.Template, id workspace.ID, bridgeID, stateDir, user, 
 		Labels: labels,
 		Env:    CacheEnv(), // HOME-CACHE: the tools write below the cache mount (a root file system that is read-only gives them nowhere else)
 		HostConfig: hostConfig{
-			NetworkMode: NetworkName(id), CapDrop: []string{"ALL"}, ReadonlyRootfs: true, Tmpfs: map[string]string{"/tmp": "size=1g"},
+			NetworkMode: NetworkName(id), CapDrop: []string{"ALL"}, ReadonlyRootfs: true, Tmpfs: map[string]string{"/tmp": WorkTmpfsOptions},
 			PidsLimit: t.PIDs, Memory: int64(t.MemoryMiB) << 20, NanoCpus: int64(t.CPUs) * 1_000_000_000, RestartPolicy: restartPolicy{Name: "no"}, Mounts: m, SecurityOpt: secOpt,
 		},
 	}

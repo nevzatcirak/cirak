@@ -66,10 +66,14 @@ var (
 	workspaceStates = map[string]bool{"creating": true, "running": true, "stopped": true, "dormant": true, "deleted": true, "failed": true}
 )
 
+// workBodySentence is the same text as runner.WorkBodySentence (the MCP answer of the refusal); a test holds the two equal (the dashboard does not import the runner).
+const workBodySentence = "This workspace's container is not the one Cirak makes for runs that write and run commands (for example it was made before the /tmp fix), so no run starts in it. Its files are kept. " +
+	"Delete the workspace and create it again: the console's Delete or `cirak workspace delete` (both need the delete gate; where delete is not switched on yet the operator removes it on the host)."
+
 // workspaceReasonSentences are the words of A6 5.2: what happened and what to do, and who does it. The key is the closed word; the word itself is never shown where its sentence is.
 // A reason that is not here shows the generic line. The list is pinned against the reasons a start or a delete can answer by a test.
 var workspaceReasonSentences = map[string]string{
-	"workspace_cache_full":            "The workspace's download cache is full. Stop the workspace and the operator clears its cache (nothing else is removed); the next run downloads again.",
+	"workspace_cache_full":            "The workspace's download cache is full. Stop the workspace; the operator then empties its cache on the host (the runbook's step, nothing else is removed). There is no button for this yet; the next run downloads again.",
 	"workspace_image":                 "The worker image is missing. The operator builds it once: deploy/cirak-worker/README.md.",
 	"apps_volume":                     "The volume with Cirak's parts is missing or is not the pinned one. The operator runs cirak workspace apps build and pins it once.",
 	"daemon_socket":                   "The container daemon is not the private one Cirak needs. The operator checks the deployment (docs/runbooks/ADR-038-A1-docker-live-check.md).",
@@ -91,6 +95,7 @@ var workspaceReasonSentences = map[string]string{
 	"workspace_export_unverified":     "Delete is blocked: the export of its files could not be verified. Nothing was removed.",
 	"workspace_sessions_not_archived": "Delete is blocked: a session of this workspace is not archived yet. Nothing was removed.",
 	"workspace_proxy":                 "The network proxy is not running. The operator restarts Cirak.",
+	"workspace_work_body":             workBodySentence,
 }
 
 // wsState is what one row says in words: a label, a chip class, the sentence of the page and the one line of the list.

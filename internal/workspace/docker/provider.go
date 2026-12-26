@@ -62,6 +62,9 @@ type Config struct {
 	CodeServer *CodeServerConfig
 	// Delete is slice W6's switch: nil (the default) means no workspace is ever deleted. It is set only when the operator turned delete on.
 	Delete *DeleteConfig
+	// CleanTimeout bounds one cleaner run (WS-CLEAN, ADR-038 A12: the removal by the workspace's own uid when the Bridge's failed); zero means ten minutes. CleanPoll is how often
+	// the cleaner's end is asked for; zero means a quarter of a second.
+	CleanTimeout, CleanPoll time.Duration
 }
 
 var (
@@ -369,6 +372,9 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if err := PinDirs(p.cfg.FS, p.cfg.StateDir, spec.ID, p.daemonUID, p.cfg.BridgeUID, cuid); err != nil {
 		return workspace.Workspace{}, err
 	}
+	if err := p.writeGitConfig(spec.ID); err != nil { // D133
+		return workspace.Workspace{}, err
+	}
 	if useOC {
 		s, err := p.prepareOpenCodeFiles(spec.ID, cuid)
 		if err != nil {
@@ -507,7 +513,7 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	if err := CheckSpace(p.cfg.FS, p.cfg.StateDir, p.disk(r.Template)); err != nil {
 		return err
 	}
-	if err := p.checkCacheRoom(r); err != nil { // HOME-CACHE (D124): a cache that has reached its limit is told, never grown without end
+	if err := p.checkCacheRoom(ctx, r); err != nil { // HOME-CACHE (D124): a cache that has reached its limit is told, never grown without end
 		return err
 	}
 	if err := p.refreshProfile(ctx, &r); err != nil { // HP2: a missing profile or an expired secret refuses the start before anything runs
@@ -898,27 +904,9 @@ func (p *Provider) setImageUser(id workspace.ID, user string) {
 // containerUIDFor is the container user's mapped uid of a workspace: its image's user (kept from the create, or, after the Bridge restarted, read again from its template's image) through
 // the daemon's map as it is now. The map is never cached: a changed range is seen by the next call and the lists made for the old one then refuse.
 func (p *Provider) containerUIDFor(ctx context.Context, id workspace.ID) (uint32, error) {
-	p.cuidMu.Lock()
-	user, ok := p.cuser[id]
-	p.cuidMu.Unlock()
-	if !ok {
-		r, err := p.known(ctx, id)
-		if err != nil {
-			return 0, err
-		}
-		tpl, found := p.cfg.Templates.Lookup(r.Template)
-		if !found {
-			return 0, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonUnknown}
-		}
-		img, err := p.eng.InspectImage(ctx, tpl.Image)
-		if err != nil {
-			if status(err) == http.StatusNotFound {
-				return 0, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonImage}
-			}
-			return 0, fail(err)
-		}
-		user = img.Config.User
-		p.setImageUser(id, user)
+	user, err := p.imageUserFor(ctx, id)
+	if err != nil {
+		return 0, err
 	}
 	return p.containerUIDOf(user)
 }

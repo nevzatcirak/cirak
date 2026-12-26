@@ -211,6 +211,11 @@ func (r *run) sync() {
 		x.Ended = &now
 	case "failed":
 		x.Error = v.Code + ": " + v.Detail
+		if v.Detail == "spawn_failed" && r.startRefusal != "" { // the Spawner refused before any exec with a closed word: the person is told which (HOTFIX-HOLDER FIX-1945)
+			if t := StartRefusalText(r.startRefusal); t != "" {
+				x.Error += ": " + t
+			}
+		}
 		if v.Row == "0" && v.InitDetail != "" {
 			x.Error = r.initRefusalError(v.Code, v) // an init refusal that is definite (the extension set): the closed detail, the names and the command, as the unknown form had
 		}

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/wsrun"
 )
 
 // HOME-CACHE (task #1890, D124): what a workspace downloads (a Go module, an npm package, a Maven artifact) survives its container. `<state_dir>/<id>/cache` is the Bridge's
@@ -50,6 +51,8 @@ var cacheEnv = []string{
 	"UV_CACHE_DIR=" + ContainerCache + "/uv",
 	"CARGO_HOME=" + ContainerCache + "/cargo",
 	"CIRAK_TOOLS_DIR=" + ContainerCache + "/tools",
+	// D133 (HOTFIX-GIT): not a cache, but the same closed, pinned list: git's global configuration is the file Cirak renders (GitConfigText). Every exec of the container inherits it.
+	"GIT_CONFIG_GLOBAL=" + GitConfigPath,
 }
 
 func init() {
@@ -101,8 +104,14 @@ func cacheLimitBytes(diskGiB int) int64 {
 // TreeSizer is the optional facility of an FS to total a directory tree (links are not followed, never more than limit is read: it stops at the first sum above limit). The
 // production file system has it; one that does not has no cache check, and the cache's own file system limit still applies.
 type TreeSizer interface {
-	TreeBytes(path string, limit int64) (int64, error)
+	TreeBytes(ctx context.Context, path string, limit int64) (int64, error)
 }
+
+// maxTreeEntries bounds the entries one TreeBytes walk visits (R1895-B P3-1): a cache of millions of small files is not walked to its end at every start. ErrTreeTooLarge is
+// the walk that reached it; the start check counts such a cache as full (it is told, and the person clears it), CacheState leaves it unmeasured.
+var maxTreeEntries = 1_000_000 // a variable only for the test of the bound
+
+var ErrTreeTooLarge = errors.New("tree has too many entries")
 
 // CacheState is what the provider knows of a workspace's cache.
 type CacheState struct {
@@ -130,7 +139,7 @@ func (p *Provider) CacheState(ctx context.Context, id workspace.ID) (CacheState,
 		}
 	}
 	if ts, ok := p.cfg.FS.(TreeSizer); ok && st.Mounted {
-		if n, err := ts.TreeBytes(CacheDir(p.cfg.StateDir, id), st.Limit); err == nil {
+		if n, err := ts.TreeBytes(ctx, CacheDir(p.cfg.StateDir, id), st.Limit); err == nil {
 			st.Bytes, st.Full = n, n >= st.Limit
 		}
 	}
@@ -139,13 +148,16 @@ func (p *Provider) CacheState(ctx context.Context, id workspace.ID) (CacheState,
 
 // checkCacheRoom refuses a start whose cache has reached its limit, with the closed word `workspace_cache_full` (nothing is deleted: the person clears the cache of the stopped
 // workspace, ClearCache). A file system that cannot total a tree, a cache that does not exist or one that cannot be read does not refuse: the disk bound is still the file system's.
-func (p *Provider) checkCacheRoom(r workspace.Record) error {
+func (p *Provider) checkCacheRoom(ctx context.Context, r workspace.Record) error {
 	ts, ok := p.cfg.FS.(TreeSizer)
 	if !ok {
 		return nil
 	}
 	limit := cacheLimitBytes(p.disk(r.Template))
-	n, _ := ts.TreeBytes(CacheDir(p.cfg.StateDir, r.ID), limit)
+	n, err := ts.TreeBytes(ctx, CacheDir(p.cfg.StateDir, r.ID), limit)
+	if errors.Is(err, ErrTreeTooLarge) {
+		n = limit // too many entries to count is full: the start is refused and the person clears the cache (R1895-B P3-1)
+	}
 	// a walk that met a directory it cannot read returns the sum so far with its error: a sum that is already over the limit is full, whatever else could not be read (R1895-E P3-1);
 	// below the limit an unreadable tree is unmeasured and the file system's own bound applies
 	if n < limit {
@@ -188,6 +200,13 @@ func (p *Provider) ClearCache(ctx context.Context, id workspace.ID) error {
 	cl, ok := p.cfg.FS.(CacheClearer)
 	if !ok {
 		return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
+	}
+	if err := cl.ClearDir(dir); err == nil {
+		return nil
+	}
+	// WS-CLEAN (ADR-038 A12): what the Bridge's uid could not remove (a tool's 0755 directory, Go's 0555 module cache) is removed by the workspace's own uid, then the rest again
+	if err := p.runCleaner(ctx, id, wsrun.CleanCache, []string{CacheDirName}); err != nil {
+		return err
 	}
 	if err := cl.ClearDir(dir); err != nil {
 		return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage} // the cause never leaves

@@ -265,9 +265,19 @@ func rehearsalBridgeWith(t *testing.T, r *e2eRig, extra func(lc *lifecycleWiring
 	if err := os.WriteFile(cfgPath, []byte(`{"roots":[`+lifecycleRoots(r)+`]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	overlayDir := ""
+	if r.archive {
+		overlayDir = filepath.Join(realDir(t), "overlay")
+		if err := os.Mkdir(overlayDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	lc, err := openLifecycle(func(k string) string {
-		if k == "CIRAK_LIFECYCLE_CONFIG" {
+		switch k {
+		case "CIRAK_LIFECYCLE_CONFIG":
 			return cfgPath
+		case "CIRAK_OVERLAY_DIR":
+			return overlayDir
 		}
 		return ""
 	}, os.Geteuid(), false)
@@ -469,7 +479,11 @@ var _ = runner.ExecSpawner{}
 
 // lifecycleRoots is the roots of the rehearsal's lifecycle configuration: the rig's root (go-worker) and, when it has one, its read root (go-read).
 func lifecycleRoots(r *e2eRig) string {
-	s := `{"path":"` + r.root + `","modes":["create"],"template":"go-worker","max_depth":2}`
+	modes := `"create"`
+	if r.archive {
+		modes = `"create","archive"`
+	}
+	s := `{"path":"` + r.root + `","modes":[` + modes + `],"template":"go-worker","max_depth":2}`
 	if r.readRoot != "" {
 		s += `,{"path":"` + r.readRoot + `","modes":["create"],"template":"go-read","max_depth":2}`
 	}

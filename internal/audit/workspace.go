@@ -17,7 +17,7 @@ var workspaceOrder = []string{"tool", "transition", "outcome", "reason", "worksp
 
 var workspaceFields = map[string]field{
 	"tool":         s(workspaceTool, true),
-	"transition":   s(`stop|start|dormant|wake|export|delete`, true),
+	"transition":   s(`stop|start|dormant|wake|export|delete|clear_cache`, true),
 	"outcome":      s(`done|failed|refused`, false),
 	"reason":       s(`[a-z0-9_]{1,48}`, true),
 	"workspace_id": s(`ws_[a-z2-7]{26}`, true),
