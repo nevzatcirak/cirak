@@ -39,6 +39,7 @@ func makeItOld(t *testing.T, r *execRig) {
 	setMountSource(r, AppsMount, "/opt/cirak-parts/apps-rc22")
 	hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "size=1g"}
 	dropMount(r, GitConfigPath)
+	delete(r.fs.written, r.dir+"/"+string(wsA)+"/claude/"+gitConfigFile) // rc.22 never wrote the git configuration file: the replacement must
 }
 
 func (r *execRig) names() []string {
@@ -73,6 +74,9 @@ func TestAStoppedWorkspaceWhoseContainerAnotherReleaseMadeIsRemadeLikeACreate(t 
 	}
 	if got := bodyOf(t, r); !reflect.DeepEqual(got, want) {
 		t.Errorf("the replacement is not the body a create makes:\n got %v\nwant %v", got, want)
+	}
+	if _, ok := r.fs.written[r.dir+"/"+string(wsA)+"/claude/"+gitConfigFile]; !ok {
+		t.Error("the git configuration file the new container mounts was not written")
 	}
 	if ns := r.names(); len(ns) != 1 {
 		t.Errorf("containers after: %v", ns)
@@ -275,5 +279,25 @@ func TestATransitionalNameOfAnotherBridgeIsNeverRemoved(t *testing.T) {
 		if r.d.Containers[mainName+suffix] == nil {
 			t.Errorf("%s: it was removed", suffix)
 		}
+	}
+}
+
+// The replacement carries the profile's files like a create does: the record's files, bound read-only from the workspace's own directory.
+func TestTheReplacementBodyBindsTheRecordsProfileFilesLikeACreate(t *testing.T) {
+	r := newWorkRig(t, "work")
+	tpl, _ := r.p.cfg.Templates.Lookup("claude-ws")
+	rec := workspace.Record{ID: wsA, Template: "claude-ws", ProfileFiles: []string{"github_token"}}
+	b, err := r.p.replacementBody(context.Background(), wsA, rec, tpl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, m := range b.HostConfig.Mounts {
+		if m.Target == "/run/secrets/github_token" {
+			found = m.ReadOnly && m.Source == r.dir+"/"+string(wsA)+"/profile/secrets/github_token"
+		}
+	}
+	if !found {
+		t.Errorf("mounts %+v", b.HostConfig.Mounts)
 	}
 }
