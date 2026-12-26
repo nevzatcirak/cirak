@@ -125,7 +125,7 @@ func (p *Provider) pinnedWorkBody(id workspace.ID, tpl workspace.Template, c con
 
 // WorkTmpfsOptions are the options of a workspace's /tmp (D127 item 2): Docker's tmpfs default is noexec, which breaks Maven's jansi, `go test`, `go run`, netty and sqlite natives. The uid
 // can execute in /work already, so noexec protected nothing; nosuid and nodev stay, written out so that the pin can ask for them.
-const WorkTmpfsOptions = "rw,exec,nosuid,nodev,size=1g"
+const WorkTmpfsOptions = "rw,noexec,nosuid,nodev,size=1g"
 
 var tmpfsSize = regexp.MustCompile(`^size=[0-9]{1,6}[kmg]?$`)
 
