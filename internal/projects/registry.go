@@ -48,6 +48,8 @@ type Entry struct {
 	CreatedAt         string   `json:"created_at"`
 	// Steps is the state of each harness after the clone (ADR-033 section 6): closed words only.
 	Steps map[string]string `json:"steps,omitempty"`
+	// Limits are the project's own limits for every workspace of it (LIMITS-1, ADR-022 A2 section 5.1); nil: none set, the template's values apply. Written only by SetLimits.
+	Limits *Limits `json:"limits,omitempty"`
 }
 
 type fileBody struct {
@@ -214,6 +216,9 @@ func (r *Registry) check(e Entry) error {
 	if _, err := time.Parse(timeForm, e.CreatedAt); err != nil {
 		return errors.New("created_at is not an RFC 3339 UTC time")
 	}
+	if e.Limits != nil && (e.Limits.IsZero() || e.Limits.Check() != nil) {
+		return errors.New("limits are not within the bounds")
+	}
 	return checkSteps(e.Harnesses, e.Steps)
 }
 
@@ -246,6 +251,10 @@ func (r *Registry) Get(name string) (Entry, bool) {
 	if ok {
 		e.Harnesses = append([]string(nil), e.Harnesses...)
 		e.Steps = copySteps(e.Steps)
+		if e.Limits != nil {
+			l := *e.Limits
+			e.Limits = &l
+		}
 	}
 	return e, ok
 }
