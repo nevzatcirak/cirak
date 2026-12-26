@@ -42,3 +42,17 @@ func TestTheWorkRightsRecordIsA8AndSaysWhatItMust(t *testing.T) {
 		}
 	}
 }
+
+// D133 (HOTFIX-GIT, #1951): the record says where the git configuration is, why, what it trusts and from which git version, and what is left unverified.
+func TestTheWorkRightsRecordSaysHowGitWorksInWork(t *testing.T) {
+	b, err := os.ReadFile(wsWriteADR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"## 10. Git in /work (D133", "`GIT_CONFIG_GLOBAL`", "bound **read-only**", "`/work/*`", "from **git 2.46**", "the image's git is 2.47", "no real person", "A repository's own `user.name` and `user.email` win", "**includes** `/home/ws/.gitconfig` last",
+		"UNVERIFIED with two real uids", "#1931"} {
+		if !strings.Contains(string(b), w) {
+			t.Errorf("the record does not say %q", w)
+		}
+	}
+}
