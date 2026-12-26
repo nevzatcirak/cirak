@@ -48,8 +48,8 @@ the server runs, so every check of the Docker provider (F4) is made **on the mac
   that breaks a long HTTP/2 stream is met by reconnecting with backoff; whether every corporate proxy lets a full-duplex HTTP/2 request through is **UNVERIFIED** (a probe belongs to the first slice).
 - **Pairing, once.** The console (owner signed in) makes a **one-time code** and prints one line for the machine, `cirak machine join <server> --code <code> --server-key <fingerprint>`. The code is **40 bits at least**,
   valid 10 minutes, bound to the owner who made it, and **consumed atomically** (a compare-and-delete under one lock: two joins at the same moment, one wins). A wrong proof does not consume it but counts: **five wrong
-  proofs for one code, or ten a minute from one address, burn it** (review #1962 P3-1). `cirak machine join` generates an Ed25519 key pair on the machine, **checks that the server's key is the one named by the
-  fingerprint** and only then sends the public key and a proof built from the code (an HMAC of a nonce and the public key under the code); the server answers with its own key, which the machine keeps pinned.
+  proofs for one code, or ten a minute from one address, burn it** (review #1962 P3-1). `cirak machine join` generates an Ed25519 key pair on the machine and **checks that the server's key is the one named by the
+  fingerprint, as a proof of possession and not a look at a public key** (review #1987 P2-1: a public key can be shown by anyone, a fake server can present the real server's): the machine sends a fresh nonce of its own, the server signs it with the key the fingerprint names, and the machine verifies the signature under a key whose fingerprint is the one in the join command; **only then sends anything derived from the code**: the public key and a proof built from the code (an HMAC of a nonce and the public key under the code). The server answers with its own key, which the machine keeps pinned.
   **Why the fingerprint (P2-1).** A short code used as an HMAC key is an *offline oracle*: a machine pointed at a **fake server** (a mistyped or phished host name) hands the fake the nonce, the public key and the HMAC,
   and the 2^40 possible codes can be tried offline (a few hundred cores, minutes: an **UNVERIFIED** estimate; one core did 271 000 HMAC-SHA256 a second in review #1962's measurement); the code is then spent on the real
   server inside its 10 minutes and the attacker's key is paired as a machine of the owner. The machine learns nothing it can reuse from a fake server, but **the code is what leaks**, so the machine must know the server
@@ -63,14 +63,14 @@ the server runs, so every check of the Docker provider (F4) is made **on the mac
   `crypto/tls`, RFC 5705; it exists, checked with `go doc`), so that no other TLS session can sit in the middle. Two ends with a terminator between them have different exporters and every connection is refused: the
   rule is **fail closed**, and the person sees a **closed reason** in `cirak machine run`, `channel_binding_mismatch` ("a proxy that terminates TLS stands between this machine and the server; use a direct listener, or
   the operator sets `machines.channel_binding: off`"). **Behind a terminator the operator may turn the binding off** (`machines.channel_binding: off`, an explicit key of the server, **never a silent fallback and never a
-  machine's choice**): the signature then covers the server nonce and the server key pinned at pairing only, which still stops a stranger and a replay and gives up only the proof that no other TLS session is in the middle.
+  machine's choice**): the signature then covers the server nonce and the server key pinned at pairing only, which still stops a stranger and a replay, **but the terminator is trusted with the whole link, the Claude token frame included**: without the binding the handshake signatures do not tie the later frames to the connection, so whoever terminates the TLS can relay the handshake and then send frames as the server (a `run`, the token frame with it) or as the machine, all inside the closed set and the machine's ceiling. Two ways to close it, written as **options, not decided** (part of DQ-R1): **refuse the token frame while the binding is off** (a run then has no token and the person is told), or **a per-frame MAC key derived from the handshake** (both keys and both nonces), so that a relay cannot inject.
 - **Before the key is known (P3-2).** At most 8 connections per address, a handshake and first-request timeout of 10 seconds, a header of 8 KiB and a body of at most 4 KiB for a join and 1 KiB for a connect;
   **nothing else is read or allocated for an unauthenticated peer**; every refused handshake is a rate-limited audit line.
 - **Data streams are bound to the session (P3-3).** The id in `attach <stream id>` is **unguessable (128 bits), single use and bound to the authenticated control session** that was told it; the request that
   uses it must carry the machine's signature too, and the server checks that the id was issued to that session for a workspace of `workspace id -> machine id` for that machine; otherwise it is refused and audited.
 - **Key theft and rotation (P3-4).** A stolen key file (a Time Machine copy, a program running as the owner) is a machine identity until revoked. The rule is **one live control connection per machine key**: a second
   connection with the same key is refused and written as an alert (`machine_key_second_connection`, shown in the console); a rotation is accepted only over the live connection and is an audit line the console shows;
-  a thief who rotates the key away leaves the real machine refused as `unknown key`, which the owner sees as the same alert: revoke and pair again.
+  a thief who rotates the key away leaves the real machine refused as `unknown key`, which the owner sees as the same alert: revoke and pair again. **The first connection wins**: a thief who connects while the real machine sleeps locks it out until the owner revokes and pairs again; it is chosen over "the last wins" because a thief would then evict the owner at will.
 - **Revocable, rotating.** The console lists machines (name, labels, owner, last seen, key fingerprint, version) and **revokes** one: the key is deleted, the control stream closed, every grant of secrets to it
   removed. The key rotates over the link every 30 days (the machine proposes a new public key signed by the old one). An unknown key, a bad signature and a repeated nonce are audited and refused with no detail.
 - **What crosses the link: a closed set, by name.** Control stream (JSON, at most 64 KiB a message): `hello`, `heartbeat`, `workspace.create` (the structured `Spec` of section 3's last paragraph), `start`, `stop`, `status`, `list`,
@@ -101,7 +101,7 @@ in the Spec. A digest the machine does not have and may not pull is `image_missi
 
 **Transcripts and `claude/` (P3-6).** `claude/` (config and transcripts) lives **on the machine**, with the workspace. The checks the server makes on its own files (F3: the resume's admitted transcript, the holder
 scan) become **questions the agent answers**, with the same code on its own files: `transcript.admit <session>`, `holders <workspace>` (beside `never_started` and `attached`), and the history views are a bounded
-`transcript.read` stream on demand; the server keeps only the overlay labels, the records and the audit.
+`transcript.read` stream on demand; the server keeps only the overlay labels, the records and the audit. **The server trusts the machine's answer to `transcript.admit`**: the Claude runs on the machine, which could write any transcript it likes anyway.
 
 ## 4. Where a workspace lives (item 2)
 
@@ -117,8 +117,7 @@ scan) become **questions the agent answers**, with the same code on its own file
   deleted. An uncommitted working tree does not move; the console says so before the new one is opened.
 - **Repository delivery (section 12, DQ-4).** The server's clone and the seed live on the server (F3). **Recommendation: the server streams a `git bundle` of the clone's default branch** (bounded by the same
   `clone_max_bytes`) over a data stream, and the machine unbundles it into `work/` with the seed's own hardening (a fresh `git init`, `--no-local` equivalents, no hook, no submodule, the marker, the start guard). The
-  machine then needs **no GitHub login**, and the server's refresh (ADR-033 A1) stays the only fetch. The alternative, the machine cloning from GitHub with a login stored on it, adds a credential on every The bundle is data a compromised server chose (P3-7): the agent unpacks it with the seed's whole hardening list unchanged (a fresh `git init`, `protocol.allow=never`, `core.hooksPath=/dev/null`, `transfer.fsckObjects`, no filter, no submodule, no symlink out of the tree), in a case-sensitive file system.
-  machine.
+  machine then needs **no GitHub login**, and the server's refresh (ADR-033 A1) stays the only fetch. The alternative, the machine cloning from GitHub with a login stored on it, adds a credential on every machine. The bundle is data a compromised server chose (P3-7): the agent unpacks it with the seed's whole hardening list unchanged (a fresh `git init`, `protocol.allow=never`, `core.hooksPath=/dev/null`, `transfer.fsckObjects`, no filter, no submodule, no symlink out of the tree), in a case-sensitive file system.
 
 ## 5. A machine that sleeps or goes away (item 3)
 
@@ -156,9 +155,9 @@ proxy container on an internal network, and the disk watermark. None of that exi
 mounts from the host go through a file-sharing layer that maps ownership differently and is slow for trees of many small files (**UNVERIFIED** from memory, not measured).
 
 **Recommendation: the machine agent always runs on Linux.** Natively on a Linux computer; **inside a Linux virtual machine on macOS with no host mounts** (the VM's own disk holds the state, so no file-sharing layer is involved and the
-provider's assumptions hold unchanged: **a requirement, not a default**, next paragraph); **inside a WSL2 distribution on Windows** (the same). The platform-specific part is then a small launcher (`cirak machine vm up` for Colima, Lima or an OrbStack machine, a
+provider's assumptions hold unchanged: **a requirement, not a default**, next paragraph); **inside a WSL2 distribution on Windows** (the same). The platform-specific part is then a small launcher (`cirak machine vm up` for Colima or Lima, and for OrbStack only after an off-switch is found, a
 documented WSL2 setup), not a change of the provider. The agent in the VM runs the **Linux** build (arm64 on an Apple-silicon Mac, so the image digests are the arm64 ones of ADR-038 A11; amd64 on Intel and on most
-Windows). **UNVERIFIED, to be probed in the macOS slice:** rootless Docker with systemd inside a Lima, Colima or OrbStack Linux machine; that the VM's resource ceiling (set in the VM) is what `machine.json` must stay
+Windows). **UNVERIFIED, to be probed in the macOS slice:** rootless Docker with systemd inside a Colima or Lima Linux machine (OrbStack only after an off-switch is found); that the VM's resource ceiling (set in the VM) is what `machine.json` must stay
 under; and that the "only on mains" rule (section 8) needs a small helper **on the host** (macOS `pmset`, a Windows call) that tells the agent in the VM, which a VM alone cannot see.
 
 **No host mounts is a requirement (P2-3).** Review #1962 (a fetch agent reading the vendors' pages; **not re-read here**) reports that **Colima mounts the Mac's home directory into the VM, writable, by default**
@@ -169,7 +168,7 @@ mount whose file system is a host share: virtiofs, 9p, sshfs); (3) this is **an 
 supported Mac VM** for the agent (**UNVERIFIED**). The container boundary is then the only line inside the VM, as on the server.
 
 Licence facts that bear on this (F11): Docker Desktop is free for personal use and for small businesses and paid for professional use in larger organisations; OrbStack is free for personal use and paid for
-commercial use; Colima is MIT. For a person's own Mac the order of ease is OrbStack or Colima; the choice and its fee are the owner's, and the record names none as required.
+commercial use; Colima is MIT. For a person's own Mac the order of ease is Colima or Lima (OrbStack only after an off-switch is found: section 7's requirement of no host mounts decides, not the licence); the choice and its fee are the owner's, and the record names none as required.
 
 ## 8. Limits (D129) and the stack (D130) (item 6)
 
@@ -235,7 +234,7 @@ Each slice has two reviews and the usual gates; M1 is the first that writes prod
 
 - **DQ-1: Mac first, or Linux first?** The maintainer's first machine is the Mac (D131). The protocol (pairing, keys, streams, resume) is the same either way and is easiest to test on Linux, even on the
   server itself, before the Mac's VM questions come in. *Recommendation:* M1 on Linux (a test, then by hand), the Mac as M3, so that the first real Mac run uses a protocol that already works. If the maintainer prefers the Mac in the very first slice, M3's probes move into M1 and it becomes larger.
-- **DQ-2: on a Mac, may our daemon check be relaxed, or must the agent run in a Linux VM with a rootless Docker?** Docker Desktop runs its daemon as root, so our provider refuses it today (F4). *Recommendation:* keep the check, run the agent in a Linux VM (Colima or OrbStack) and say so in the guide; no relaxing.
+- **DQ-2: on a Mac, may our daemon check be relaxed, or must the agent run in a Linux VM with a rootless Docker?** Docker Desktop runs its daemon as root, so our provider refuses it today (F4). *Recommendation:* keep the check, run the agent in a Linux VM (Colima or Lima; OrbStack only after an off-switch is found) and say so in the guide; no relaxing.
 - **DQ-3: who reads Anthropic's terms before a second person's token is stored?** F8 and F9 allow one person's own token on their own machines, and are against one shared token; whether a Cirak that stores several persons' tokens "collects, stores or intermediates" credentials in the sense of the Claude Code page is a legal question I cannot answer. *Recommendation:* get a reading from a lawyer the maintainer trusts before M5; until then Cirak refuses a second person (section 9).
 - **DQ-R1: may Cirak open a second internet-facing listener, on its own host name and port, for the machines?** Without it no machine can dial in. It means a certificate, a firewall or tunnel rule, and a new thing anyone on the internet can talk to (it speaks only to paired keys, and nothing is parsed before the key is known). The first lines of section 3 assumed it; it is the maintainer's to decide (D19: network exposure and authentication). *Recommendation:* yes, after M1 has shown the pre-authentication limits of section 3 hold, with the Bridge's own TLS endpoint and no terminating proxy; if not, no machine joins.
 - **DQ-R2: how must a person prove it is their Cirak when pairing?** Section 3's options: (a) a code of 128 bits or more, copied; (b) the server key's fingerprint in the join command, checked first; (c) a password-authenticated key exchange. *Recommendation:* (b), with (a) when the person copies anyway. It is the maintainer's: it is how his machines are admitted. This record does not present it as decided.

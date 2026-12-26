@@ -109,8 +109,9 @@ func TestADR042TheComparisonNamesWhatIsBorrowedAndTheQuestionsStayQuestions(t *t
 // leaks), the pairing names its three options and leaves the choice to the maintainer, the listener's topology and the binding rule are said, and a VM with a shared Mac home is refused.
 func TestADR042TheReviewOfThePairingTheListenerAndTheMacVMIsAnswered(t *testing.T) {
 	s := adr042(t)
-	if strings.Contains(s, "learns nothing it can reuse. After that") {
-		t.Error("the sentence that a fake server teaches a machine nothing it can reuse is back")
+	// the old claim may be named only with its correction attached (review #1987 P3-4): every "learns nothing it can reuse" is "... from a fake server, but **the code is what leaks**"
+	if n, ok := strings.Count(s, "learns nothing it can reuse"), strings.Count(s, "learns nothing it can reuse from a fake server, but **the code is what leaks**"); n != ok {
+		t.Errorf("the claim that a fake server teaches a machine nothing is stated without its correction (%d of %d)", n-ok, n)
 	}
 	agent := adr042Section(t, s, "## 3. The machine agent")
 	adr042Need(t, "pairing (P2-1, P3-1)", agent, "the code is what leaks", "an *offline oracle*", "2^40", "(a) a code of 128 bits or more", "(b) the fingerprint in the join command", "(c) a password-authenticated key exchange",
@@ -132,4 +133,30 @@ func TestADR042TheReviewOfThePairingTheListenerAndTheMacVMIsAnswered(t *testing.
 	adr042Need(t, "facts", facts, "ExportKeyingMaterial", "review #1962", "Lima's default is not stated")
 	qs := adr042Section(t, s, "## 12. DESIGN-QUESTIONs")
 	adr042Need(t, "the maintainer's questions (D19)", qs, "**DQ-R1:", "second internet-facing listener", "**DQ-R2:", "how must a person prove it is their Cirak when pairing")
+}
+
+// Review #1987 (task #1995): (b) is a proof of possession, not a look at a public key; what the binding's "off" gives up is said truly; OrbStack is carried through; the broken sentence is
+// whole; the lockout and the trust in transcript.admit are said; and the maintainer's DQ-R2 is the maintainer's in section 12 too.
+func TestADR042TheFingerprintIsAProofOfPossessionAndTheReview1987Answers(t *testing.T) {
+	s := adr042(t)
+	agent := adr042Section(t, s, "## 3. The machine agent")
+	adr042Need(t, "proof of possession (P2-1)", agent, "as a proof of possession and not a look at a public key", "sends a fresh nonce of its own", "the server signs it with the key the fingerprint names", "verifies the signature under a key whose fingerprint is the one in the join command",
+		"only then sends anything derived from the code", "a public key can be shown by anyone")
+	adr042Need(t, "what off gives up (P3-1)", agent, "the terminator is trusted with the whole link, the Claude token frame included", "refuse the token frame while the binding is off", "a per-frame MAC key derived from the handshake", "options, not decided")
+	adr042Need(t, "the lockout (P3-4 of #1962)", agent, "**The first connection wins**", "locks it out until the owner revokes and pairs again")
+	adr042Need(t, "transcript.admit (P3-6 of #1962)", s, "**The server trusts the machine's answer to `transcript.admit`**")
+	for _, bad := range []string{"adds a credential on every The bundle", "an OrbStack machine", "the order of ease is OrbStack or Colima", "(Colima or OrbStack)"} {
+		if strings.Contains(s, bad) {
+			t.Errorf("a sentence of the old text is back: %q", bad)
+		}
+	}
+	adr042Need(t, "the bundle sentence is whole (P3-7)", adr042Section(t, s, "## 4. Where a workspace lives"), "adds a credential on every machine. The bundle is data a compromised server chose")
+	vm := adr042Section(t, s, "## 7. Platforms")
+	adr042Need(t, "OrbStack carried through (P3-2)", vm, "Colima or Lima", "OrbStack only after an off-switch is found")
+	adr042Need(t, "DQ-2 follows (P3-2)", adr042Section(t, s, "## 12. DESIGN-QUESTIONs"), "(Colima or Lima; OrbStack only after an off-switch is found)")
+	qs := adr042Section(t, s, "## 12. DESIGN-QUESTIONs")
+	i := strings.Index(qs, "**DQ-R2:")
+	if i < 0 || !strings.Contains(qs[i:], "It is the maintainer's") || !strings.Contains(qs[i:], "does not present it as decided") {
+		t.Error("DQ-R2 of section 12 does not say that it is the maintainer's and not decided")
+	}
 }
