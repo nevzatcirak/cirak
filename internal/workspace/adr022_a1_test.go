@@ -145,7 +145,8 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 		"internal/workspace/registry.go":           {"ProfileFiles"},
 		"internal/workspace/workspace.go":          {"ReasonSpecConflict", "ReasonProfileUntrusted", "ReasonQuota"},
 		"internal/workspace/docker/grant_linux.go": {"func GrantTree(", "O_NOFOLLOW", "SameFile"},
-		"internal/mcp/archive_claude.go":           {"c.auth.Authorize(ctx, sess.Root, lifecycle.ModeArchive)"},
+		"internal/mcp/archive_claude.go":           {"c.admitArchive(ctx, name, sess.Root, ev)"}, // WP4: it was c.auth.Authorize(ctx, sess.Root, ...) before
+		"internal/mcp/archive_workspace.go":        {"c.auth.Authorize(ctx, dir, lifecycle.ModeArchive)", "c.auth.CheckRoot(ctx, root.Path)", "c.ws.RootOf"},
 		"internal/mcp/archive.go":                  {"c.auth.Authorize(ctx, v.Directory, lifecycle.ModeArchive)"},
 		"internal/mcp/create_claude.go":            {"c.auth.CheckRoot(ctx, root.Path)", "c.ws.RootOf"},
 		"internal/lifecycle/authz.go":              {"causeRootReplaced", "root_replaced", "causeNoRoot", "func (a *Authorizer) CheckRoot"},
@@ -308,4 +309,10 @@ func TestADR022A1Section14RecordsTheJoin(t *testing.T) {
 	}
 	a22Need(t, "section 14", s[i:], "`workspaceSeeder.source` is gone", "`wsbind.Candidate`", "**Readiness is derived, there is no setter**", "seederWired()", "`useSeeder` and the `seederReady` flag are removed",
 		"**closed by default (D120; closes P2-X of #1847)**", "`Binder.BoundIDs`", "**no marker** is refused", "**and in `Wake`**", "**What WP3 (#1839) still had to do, and now does (task #1877, JOIN-WP3).**", "`seededBranch`", "`chatProjects.wired`", "**Fix of the review #1883 P2-1 (task #1885).**", "**A branch name is the remote owner's text:**", "`TestRehearsalAProjectIsBoundSeededCreatedPromptedAndSurvivesARestart`", "**No new branch is made**", "**UNVERIFIED:**")
+}
+
+// WP4 (task #1923): the record says what the archive of a workspace's session does, where it stops and what it does not run.
+func TestADR022A1SaysWhatWP4Built(t *testing.T) {
+	a22Need(t, "section 15", a22Text(t), "## 15. As built: WP4 (task #1923)", "`SetWorkspaces`", "`SetBindings`", "**`Authorize` is never called on a workspace path**", "**No host git.**",
+		"`create` and `archive` (never `delete` or `onboard`)", "the re-check before the write is this admission again", "not seen by it", "lists OpenCode sessions only")
 }
