@@ -356,6 +356,7 @@ func newRealRig(t *testing.T) *e2eRig {
 		Peer: func(net.Conn) (uint32, error) { return realDaemonUID, nil }, CheckRoot: func(context.Context, string) error { return nil },
 		AppsDir: r.apps, AppsFS: func(string) fs.FS { return tree }, ClaudeRunMax: 60 * time.Second,
 		Egress: &docker.EgressConfig{ProxyImage: pxImg},
+		ReapFromOutside: true, // as production builds it: the daemon's own process list is the witness of a run's end
 	})
 	if err != nil {
 		t.Fatalf("the provider over the runner's daemon: %v", err)
