@@ -67,8 +67,12 @@ var (
 )
 
 // workBodySentence is the same text as runner.WorkBodySentence (the MCP answer of the refusal); a test holds the two equal (the dashboard does not import the runner).
+// workOldSentence is runner.WorkOldSentence in the same way.
 const workBodySentence = "This workspace's container is not the one Cirak makes for runs that write and run commands (for example it was made before the /tmp fix), so no run starts in it. Its files are kept. " +
 	"Delete the workspace and create it again: the console's Delete or `cirak workspace delete` (both need the delete gate; where delete is not switched on yet the operator removes it on the host)."
+
+const workOldSentence = "This workspace's container was made by another release of Cirak (its parts folder, its /tmp or its git setup differ from what this release makes), so no run starts in it. Nothing of it was changed or removed: its files, sessions and download cache are where they were. " +
+	"Until Cirak can re-make it by itself, export what you need, then delete the workspace and create it again: the console's Delete or `cirak workspace delete` (delete is blocked while there are stashes or an unverified export)."
 
 // workspaceReasonSentences are the words of A6 5.2: what happened and what to do, and who does it. The key is the closed word; the word itself is never shown where its sentence is.
 // A reason that is not here shows the generic line. The list is pinned against the reasons a start or a delete can answer by a test.
@@ -96,6 +100,7 @@ var workspaceReasonSentences = map[string]string{
 	"workspace_sessions_not_archived": "Delete is blocked: a session of this workspace is not archived yet. Nothing was removed.",
 	"workspace_proxy":                 "The network proxy is not running. The operator restarts Cirak.",
 	"workspace_work_body":             workBodySentence,
+	"workspace_work_old":              workOldSentence,
 }
 
 // wsState is what one row says in words: a label, a chip class, the sentence of the page and the one line of the list.

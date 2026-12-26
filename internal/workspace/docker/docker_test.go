@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -264,7 +265,7 @@ func TestTheCreateBodyIsExactlySection73(t *testing.T) {
 	want := map[string]any{
 		"Image":  image,
 		"User":   "10001",
-		"Labels": map[string]any{"cirak.workspace": string(wsA), "cirak.bridge": bridg},
+		"Labels": map[string]any{"cirak.workspace": string(wsA), "cirak.bridge": bridg, LabelBody: strconv.Itoa(BodyRevision)},
 		"Env":    anyStrs(CacheEnv()), // HOME-CACHE (D124): the closed list of the cache's environment and nothing else
 		"HostConfig": map[string]any{
 			"NetworkMode": "cirak-ws-" + string(wsA), "CapDrop": []any{"ALL"}, "ReadonlyRootfs": true, "Tmpfs": map[string]any{"/tmp": "rw,exec,nosuid,nodev,size=1g"},

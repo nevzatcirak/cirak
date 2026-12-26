@@ -290,3 +290,27 @@ func TestARefusedWorkRunNamesTheClosedWordAndSaysWhatToDoForAWorkBody(t *testing
 		t.Errorf("the sentence does not say what to do: %q", WorkBodySentence)
 	}
 }
+
+// WS-UPGRADE slice 1 (ADR-038 A14): a run refused with `workspace_work_old` (a container another release of Cirak made) says so, in the same words in the MCP answer and on the console.
+func TestARunRefusedForAContainerOfAnotherReleaseSaysSo(t *testing.T) {
+	h, _, w := wsHarness(t, nil)
+	fakeRights(h, "work")
+	w.wsSession(t, "sub", rootUUID)
+	h.sp.failure = refusedStart{"workspace_work_old"}
+	x, _, err := h.send(rootUUID, "write a file", "key-wsold-0000010")
+	if err != nil {
+		t.Fatal(err)
+	}
+	y := h.wait(x.ID)
+	if y.State != "failed" || !strings.Contains(y.Error, "workspace_work_old: "+WorkOldSentence) {
+		t.Fatalf("state %q error %q", y.State, y.Error)
+	}
+	for _, want := range []string{"another release of Cirak", "files", "delete the workspace and create it again", "export"} {
+		if !strings.Contains(WorkOldSentence, want) {
+			t.Errorf("the sentence lacks %q: %q", want, WorkOldSentence)
+		}
+	}
+	if WorkOldSentence == WorkBodySentence {
+		t.Errorf("the sentence is the body sentence")
+	}
+}
