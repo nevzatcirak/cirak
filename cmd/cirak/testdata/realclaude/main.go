@@ -17,10 +17,11 @@ import (
 	"time"
 )
 
-// version is the Claude Code the desk measured (HOTFIX-RC23-INIT, #2006): the real CLI 2.1.333 with the argv of the container create and the container work run.
-const version = "2.1.333"
+// version is the Claude Code version the real-Docker rig pins (harness.claude.versions): the init of a container run is checked against it. The desk measured the REAL init
+// with the CLI 2.1.333 (HOTFIX-RC23-INIT, #2006); the plugins below are that init's, the version here must stay the rig's pin or every run ends in IDENTITY_MISMATCH "version".
+const version = "2.1.325"
 
-// builtinPlugins is what that real CLI reports in init under "plugins": four builtin plugins, as objects. The stand-in used to report "plugins": [], which is why CI could not see
+// builtinPlugins is what the real CLI reports in init under "plugins": four builtin plugins, as objects. The stand-in used to report "plugins": [], which is why CI could not see
 // the rc.22 refusal (IDENTITY_MISMATCH plugins=4) of every container run.
 var builtinPlugins = []map[string]string{
 	{"name": "cc-plugin-agents-md", "path": "builtin", "source": "cc-plugin-agents-md@builtin"},

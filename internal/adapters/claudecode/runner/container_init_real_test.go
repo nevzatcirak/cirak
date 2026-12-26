@@ -145,7 +145,7 @@ func TestTheStandInCLIReportsTheRealInitAndOnlyTheContainerPolicyAcceptsIt(t *te
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("building the stand-in: %v\n%s", err, out)
 	}
-	if out, err := exec.Command(bin, "--version").Output(); err != nil || !strings.HasPrefix(string(out), "2.1.333 ") {
+	if out, err := exec.Command(bin, "--version").Output(); err != nil || !strings.HasPrefix(string(out), "2.1.325 ") {
 		t.Fatalf("the stand-in's version: %q %v", out, err)
 	}
 	work := filepath.Join(tmp, "work")
@@ -167,7 +167,7 @@ func TestTheStandInCLIReportsTheRealInitAndOnlyTheContainerPolicyAcceptsIt(t *te
 	if n := strings.Count(lines[1], `@builtin"`); n != 4 {
 		t.Fatalf("the stand-in's init lists %d builtin plugins, want 4: %s", n, lines[1])
 	}
-	versions := []string{"2.1.333"}
+	versions := []string{"2.1.325"} // the real-Docker rig pins this version; the stand-in must report it
 	feed := func(m *claudecode.Machine) claudecode.Verdict {
 		for _, l := range lines {
 			m.Feed(claudecode.Step{Kind: claudecode.StepLine, Event: claudecode.DecodeLine([]byte(l))})
