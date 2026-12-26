@@ -176,7 +176,10 @@ func TestPrepareToolsKeepsAtMostEightProblems(t *testing.T) {
 // FIX-2057 (task #2060): the installer is asked about /work or /work/<name> and nothing else.
 func TestPrepareToolsTakesOnlyWorkOrAnAgentDirectoryBelowIt(t *testing.T) {
 	r := newExecRig(t, nil)
-	toolsScript(r, func(so, _ io.Writer) int { _, _ = so.Write([]byte(`{"present":[],"installed":[],"problems":[],"notes":[]}` + "\n")); return 0 })
+	toolsScript(r, func(so, _ io.Writer) int {
+		_, _ = so.Write([]byte(`{"present":[],"installed":[],"problems":[],"notes":[]}` + "\n"))
+		return 0
+	})
 	for _, bad := range []string{"", "work", "/", "/etc", "/work/", "/work/..", "/work/a/b", "/work/a b", "/work/-x/../..", "/workx", "/work/\x00", "/work/" + strings.Repeat("a", 65), "/work/.."} {
 		if _, err := r.p.PrepareTools(context.Background(), wsA, bad); err == nil {
 			t.Errorf("%q was accepted", bad)
