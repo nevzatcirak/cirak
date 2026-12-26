@@ -61,6 +61,8 @@ type Options struct {
 	Tools *toolinstall.Options
 	// ToolRepo is the repository directory whose version files name the toolchains of a run; empty means RepoDir (tests only).
 	ToolRepo string
+	// ToolWork stands in for /work when a test looks for the repository above the run's directory (FIX-2057).
+	ToolWork string
 	// RelayIdle ends a relay in which nothing crossed either way for this long. Zero means DefaultRelayIdle.
 	RelayIdle time.Duration
 }

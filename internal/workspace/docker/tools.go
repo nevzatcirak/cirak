@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -93,7 +94,10 @@ func parseTools(b []byte) (ToolsReport, bool) {
 // PrepareTools runs the first-open installer in the workspace's container and says what it found. It runs once per workspace at a time (several agents of one project ask together: the
 // second waits for the first and then asks again, which finds everything present and makes no request). While it runs Preparing(id) is true. It never fails the open: a wrapper without the
 // command, or an answer that is not the line, is a report with Skipped set.
-func (p *Provider) PrepareTools(ctx context.Context, id workspace.ID) (ToolsReport, error) {
+func (p *Provider) PrepareTools(ctx context.Context, id workspace.ID, dir string) (ToolsReport, error) {
+	if !toolsDirOK(dir) {
+		return ToolsReport{}, errors.New("docker: not a repository directory of the workspace")
+	}
 	l := p.toolLock(id)
 	select {
 	case l <- struct{}{}:
@@ -105,7 +109,7 @@ func (p *Provider) PrepareTools(ctx context.Context, id workspace.ID) (ToolsRepo
 	defer p.setPreparing(id, false)
 	ectx, cancel := context.WithTimeout(ctx, ToolsExecTimeout)
 	defer cancel()
-	eid, err := p.eng.CreateExec(ectx, ContainerName(id), ExecBody{AttachStdout: true, AttachStderr: true, Env: []string{}, WorkingDir: containerWork, Cmd: []string{WrapperPath, "prepare-tools", containerWork}})
+	eid, err := p.eng.CreateExec(ectx, ContainerName(id), ExecBody{AttachStdout: true, AttachStderr: true, Env: []string{}, WorkingDir: containerWork, Cmd: []string{WrapperPath, "prepare-tools", dir}})
 	if err != nil {
 		return ToolsReport{}, fail(err)
 	}
@@ -145,6 +149,13 @@ func (p *Provider) PrepareTools(ctx context.Context, id workspace.ID) (ToolsRepo
 		return ToolsReport{Skipped: "failed"}, nil
 	}
 	return r, nil
+}
+
+// toolsDirPattern is the one shape of the repository directory the installer is asked about: /work itself (layout 1) or /work/<name> (layout 2: an agent's own directory).
+var toolsDirPattern = regexp.MustCompile(`^/work(/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$`)
+
+func toolsDirOK(dir string) bool {
+	return toolsDirPattern.MatchString(dir) && !strings.Contains(dir, "..")
 }
 
 // Preparing says whether a preparation of this workspace is running now (the console shows `preparing`).

@@ -25,7 +25,7 @@ func TestPrepareToolsRunsTheWrappersCommandInTheWorkspaceAndReadsItsOneLine(t *t
 		_, _ = so.Write([]byte(`{"present":[{"tool":"go","want":"1.25","dir":"/x"}],"installed":[{"tool":"node","want":"22","dir":"/y"}],"problems":[{"tool":"java","want":"21","reason":"no_network","say":"IGNORED sentence"}],"notes":[]}` + "\n"))
 		return 0
 	})
-	rep, err := r.p.PrepareTools(context.Background(), wsA)
+	rep, err := r.p.PrepareTools(context.Background(), wsA, "/work")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestPrepareToolsReadsOnlyClosedWordsAndNeverFailsTheOpen(t *testing.T) {
 	} {
 		r := newExecRig(t, nil)
 		toolsScript(r, func(so, _ io.Writer) int { _, _ = so.Write([]byte(c.out)); return c.code })
-		rep, err := r.p.PrepareTools(context.Background(), wsA)
+		rep, err := r.p.PrepareTools(context.Background(), wsA, "/work")
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
@@ -107,7 +107,7 @@ func TestPrepareToolsRunsOnceAtATimePerWorkspaceAndSaysPreparing(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < 3; i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); _, _ = r.p.PrepareTools(context.Background(), wsA) }()
+		go func() { defer wg.Done(); _, _ = r.p.PrepareTools(context.Background(), wsA, "/work") }()
 	}
 	<-in
 	time.Sleep(100 * time.Millisecond) // the other two are waiting for the lock
@@ -137,11 +137,11 @@ func TestPrepareToolsStopsWaitingWhenTheCallerGivesUp(t *testing.T) {
 	hold := make(chan struct{})
 	started := make(chan struct{}, 1)
 	toolsScript(r, func(so, _ io.Writer) int { started <- struct{}{}; <-hold; return 0 })
-	go func() { _, _ = r.p.PrepareTools(context.Background(), wsA) }()
+	go func() { _, _ = r.p.PrepareTools(context.Background(), wsA, "/work") }()
 	<-started
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	if _, err := r.p.PrepareTools(ctx, wsA); err == nil {
+	if _, err := r.p.PrepareTools(ctx, wsA, "/work"); err == nil {
 		t.Error("a waiter that gave up got an answer")
 	}
 	close(hold)
@@ -151,7 +151,7 @@ func TestPrepareToolsStopsWaitingWhenTheCallerGivesUp(t *testing.T) {
 // vendor to reach, and a request would be a failure here).
 func TestTheRealWrapperAnswersAProjectThatAsksForNothingWithAnEmptyReport(t *testing.T) {
 	r := newExecRig(t, nil)
-	rep, err := r.p.PrepareTools(context.Background(), wsA)
+	rep, err := r.p.PrepareTools(context.Background(), wsA, "/work")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,8 +167,38 @@ func TestPrepareToolsKeepsAtMostEightProblems(t *testing.T) {
 		_, _ = so.Write([]byte(`{"present":[],"installed":[],"problems":[` + strings.Repeat(one+",", 11) + one + `]}` + "\n"))
 		return 0
 	})
-	rep, err := r.p.PrepareTools(context.Background(), wsA)
+	rep, err := r.p.PrepareTools(context.Background(), wsA, "/work")
 	if err != nil || len(rep.Problems) != 8 {
 		t.Errorf("%d problems, err %v", len(rep.Problems), err)
+	}
+}
+
+// FIX-2057 (task #2060): the installer is asked about /work or /work/<name> and nothing else.
+func TestPrepareToolsTakesOnlyWorkOrAnAgentDirectoryBelowIt(t *testing.T) {
+	r := newExecRig(t, nil)
+	toolsScript(r, func(so, _ io.Writer) int { _, _ = so.Write([]byte(`{"present":[],"installed":[],"problems":[],"notes":[]}` + "\n")); return 0 })
+	for _, bad := range []string{"", "work", "/", "/etc", "/work/", "/work/..", "/work/a/b", "/work/a b", "/work/-x/../..", "/workx", "/work/\x00", "/work/" + strings.Repeat("a", 65), "/work/.."} {
+		if _, err := r.p.PrepareTools(context.Background(), wsA, bad); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+	for _, c := range r.execBodies() {
+		if x := strs(c["Cmd"]); len(x) == 3 && x[1] == "prepare-tools" {
+			t.Errorf("an exec was made for a refused directory: %v", x)
+		}
+	}
+	for _, ok := range []string{"/work", "/work/main", "/work/a2", "/work/docs.v2"} {
+		if _, err := r.p.PrepareTools(context.Background(), wsA, ok); err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
+	var got []string
+	for _, c := range r.execBodies() {
+		if x := strs(c["Cmd"]); len(x) == 3 && x[1] == "prepare-tools" {
+			got = append(got, x[2])
+		}
+	}
+	if strings.Join(got, ",") != "/work,/work/main,/work/a2,/work/docs.v2" {
+		t.Errorf("asked about %v", got)
 	}
 }

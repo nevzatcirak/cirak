@@ -2,6 +2,7 @@ package wsrun
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -54,9 +55,29 @@ const RepoDir = "/work"
 // withTools is the environment of a run with the kept toolchains first on PATH (ADR-038 A11 slice 2 (c); ToolEnv). It changes PATH and JAVA_HOME and nothing else, only when the
 // repository asked for a toolchain the image lacks and an earlier start installed it.
 func withTools(o Options) []string {
-	repo := RepoDir
+	return toolinstall.ToolEnv(toolRepoOf(o), toolOptions(o), o.Env)
+}
+
+// toolRepoOf is the repository directory whose version files name the toolchains of a run (FIX-2057): in a layout 2 workspace that is the agent's own /work/<agent>, in a layout 1 workspace
+// /work itself. It is the nearest directory at or above the run's directory, never above /work, that has a `.git` entry (a link or a file there counts: only its existence is asked); none
+// found, or a run outside /work, is /work. ToolRepo (tests) names it directly and ToolWork is a test's stand-in for /work.
+func toolRepoOf(o Options) string {
 	if o.ToolRepo != "" {
-		repo = o.ToolRepo
+		return o.ToolRepo
 	}
-	return toolinstall.ToolEnv(repo, toolOptions(o), o.Env)
+	root := RepoDir
+	if o.ToolWork != "" {
+		root = o.ToolWork
+	}
+	d := filepath.Clean(o.Dir)
+	if o.Dir == "" || (d != root && !strings.HasPrefix(d, root+"/")) {
+		return root
+	}
+	for d != root {
+		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
+			return d
+		}
+		d = filepath.Dir(d)
+	}
+	return root
 }

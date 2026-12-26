@@ -60,7 +60,7 @@ type workspaceEnsurer struct {
 	seeder *workspaceSeeder
 	// tools is the first-open installer of toolchains (ADR-038 A11 slice 2, TOOLCHAIN-3): after the container is started and before the call returns (so before the first prompt is answered)
 	// it runs in the workspace's own container. nil: nothing is prepared. It is the Docker provider's PrepareTools.
-	tools func(ctx context.Context, id workspace.ID) (docker.ToolsReport, error)
+	tools func(ctx context.Context, id workspace.ID, dir string) (docker.ToolsReport, error)
 	// ADR-022 A1 WP1: the workspaces of cloned projects. binder nil: none is admitted. The workspace of a project is made like a templated root's, under the same fixed ID rule, with the
 	// binding in its Spec; its lock is made on first use (the set of projects is not fixed).
 	binder       projectBinder
@@ -121,7 +121,7 @@ func (e *workspaceEnsurer) setProjectLimits(f func(project string) workspace.Lim
 func (e *workspaceEnsurer) setSeeder(sd *workspaceSeeder) { e.seeder = sd }
 
 // useTools wires the first-open installer (TOOLCHAIN-3).
-func (e *workspaceEnsurer) useTools(f func(ctx context.Context, id workspace.ID) (docker.ToolsReport, error)) {
+func (e *workspaceEnsurer) useTools(f func(ctx context.Context, id workspace.ID, dir string) (docker.ToolsReport, error)) {
 	e.tools = f
 }
 
@@ -278,6 +278,7 @@ type ensured struct {
 	// TOOLCHAIN-3: this call ran the installer; toolProblems are one sentence each, built from closed words (docker.ToolsSentence).
 	toolsRan     bool
 	toolProblems []string
+	agentNew     bool // this call copied a new agent into the workspace (FIX-2057)
 	// SHARE-1: the agent the session runs in and the workspace's layout (0: not a project workspace, 1: work/ is the repository, 2: work/<agent>)
 	agent  string
 	layout int
@@ -400,23 +401,6 @@ func (e *workspaceEnsurer) workDirAgent(ctx context.Context, root, agent, subdir
 		got.status = workspace.StatusRunning
 		started = true
 	}
-	if started && e.tools != nil && !workspace.IsUntrusted(have.Template) {
-		// TOOLCHAIN-3: this call started the container, so this is an open: the installer runs now, before the call returns and so before the first prompt is answered. A project that asks for
-		// nothing the image lacks makes no request and costs one exec. A failure never refuses the open; it is told as a sentence.
-		tctx, ctools := context.WithTimeout(parent, toolsEnsureTimeout)
-		rep, terr := e.tools(tctx, id)
-		ctools()
-		got.toolsRan = terr == nil && rep.Skipped == ""
-		for _, p := range rep.Problems {
-			got.toolProblems = append(got.toolProblems, docker.ToolsSentence(p))
-		}
-		if terr != nil || rep.Skipped != "" || len(rep.Problems) > 0 {
-			log.Printf("workspace tools: %s skipped=%q problems=%d err=%v", id, rep.Skipped, len(rep.Problems), terr != nil)
-		}
-		var c3 context.CancelFunc
-		ctx, c3 = context.WithTimeout(parent, e.timeout)
-		defer c3()
-	}
 	work := filepath.Join(e.state, string(id), "work")
 	rel := subdir // the session's directory below work/
 	if bound {
@@ -432,6 +416,27 @@ func (e *workspaceEnsurer) workDirAgent(ctx context.Context, root, agent, subdir
 		}
 	} else if agent != "" {
 		return "", "", got, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonAgentLayout} // an agent is a project workspace's
+	}
+	// TOOLCHAIN-3 (FIX-2057): the installer runs for the directory the session's repository is in: /work/<agent> in a layout 2 workspace (the agent's own version files), /work otherwise. It runs
+	// at an open (this call started the container) and when this call made a new agent (a second agent in a running workspace may ask for another version).
+	if (started || got.agentNew) && e.tools != nil && !workspace.IsUntrusted(have.Template) {
+		repoDir := "/work"
+		if got.layout == 2 {
+			repoDir = "/work/" + got.agent
+		}
+		tctx, ctools := context.WithTimeout(parent, toolsEnsureTimeout)
+		rep, terr := e.tools(tctx, id, repoDir)
+		ctools()
+		got.toolsRan = terr == nil && rep.Skipped == ""
+		for _, p := range rep.Problems {
+			got.toolProblems = append(got.toolProblems, docker.ToolsSentence(p))
+		}
+		if terr != nil || rep.Skipped != "" || len(rep.Problems) > 0 {
+			log.Printf("workspace tools: %s skipped=%q problems=%d err=%v", id, rep.Skipped, len(rep.Problems), terr != nil)
+		}
+		var c3 context.CancelFunc
+		ctx, c3 = context.WithTimeout(parent, e.timeout)
+		defer c3()
 	}
 	dir := work
 	if rel != "" {
@@ -568,6 +573,7 @@ func (e *workspaceEnsurer) chooseAgent(parent context.Context, id workspace.ID, 
 		}
 		return "", 0, storage // no space, a failed clone, a failed grant: workspace_storage, nothing made
 	}
+	got.agentNew = true
 	return agent, 2, nil
 }
 
