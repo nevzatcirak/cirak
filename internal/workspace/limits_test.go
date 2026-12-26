@@ -91,3 +91,30 @@ func TestTheCeilingsOfATemplateAreWhatTheLimitsReportAndCopyKeepsThem(t *testing
 		t.Errorf("template limits: %+v", got)
 	}
 }
+
+// LIMITS-1 (ADR-022 A2 section 5.4): workspace.host_memory_mib is a whole number of MiB of the docker provider; unset, the bound is three quarters of the host's memory.
+func TestHostMemoryMiBIsAWholeNumberOfTheDockerProviderAndDefaultsToThreeQuartersOfTheHost(t *testing.T) {
+	env := dockerEnv()
+	if s, err := SettingsFromEnv(envOf(env)); err != nil || s.HostMemoryMiB != 0 {
+		t.Fatalf("unset: %+v %v", s, err)
+	}
+	env[EnvHostMemoryMiB] = "12288"
+	if s, err := SettingsFromEnv(envOf(env)); err != nil || s.HostMemoryMiB != 12288 {
+		t.Fatalf("set: %+v %v", s, err)
+	}
+	for _, bad := range []string{"0", "255", "-1", "12.5", "12GiB", " 1024", "16777217"} {
+		env[EnvHostMemoryMiB] = bad
+		if _, err := SettingsFromEnv(envOf(env)); err == nil || !strings.Contains(err.Error(), "workspace.host_memory_mib") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	if _, err := SettingsFromEnv(envOf(map[string]string{EnvHostMemoryMiB: "4096"})); err == nil {
+		t.Error("the host provider accepted the key")
+	}
+	if got := HostMemoryDefault(16384); got != 12288 {
+		t.Errorf("default for 16 GiB: %d", got)
+	}
+	if got := HostMemoryDefault(100); got != MinHostMemoryMiB {
+		t.Errorf("default for a tiny host: %d", got)
+	}
+}
