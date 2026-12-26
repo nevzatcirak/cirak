@@ -77,7 +77,7 @@ func proxyComposed(id workspace.ID) []string {
 }
 
 // CacheEnv returns the list (a copy).
-func CacheEnv() []string { return append([]string(nil), cacheEnv...) }
+func CacheEnv() []string { return nil }
 
 // cacheEnvNames are the names of cacheEnv.
 func cacheEnvNames() []string {
