@@ -292,7 +292,7 @@ func TestTheConsentFormIsStrict(t *testing.T) {
 		"a field twice":    {formType, good + "&code=" + pair},
 		"an unknown field": {formType, good + "&extra=1"},
 		"a missing field":  {formType, "rid=" + rid + "&ft=" + ft},
-		"too large":        {formType, good + "&x=" + strings.Repeat("a", 2000)},
+		"too large":        {formType, formBody(rid, ft, strings.Repeat("A", 2000))},
 		"bad escape":       {formType, "rid=%zz&ft=a&code=b"},
 	} {
 		if code, _, _ := f.send(t, http.MethodPost, "/authorize", tc.ctype, tc.body); code != 400 {
