@@ -48,7 +48,7 @@ func TestADR039A1RestsOnADR031AndKeepsTheMaintainersQuestionsHis(t *testing.T) {
 		// P2-1: CSRF and ADR-031 section 3
 		"Typing the fingerprint is **not** a CSRF defence", "per-request token", "`Origin` required and exactly `https://<console host>`", "ADR-031 must be amended",
 		// P2-2: the boundary
-		"never the admin socket", "ADR-020 (b)", "`console.oauth_socket`", "one operation", "`approved_by`", "a compromise of the gate or a bypass of oauth2-proxy could then mint a grant",
+		"never the admin socket", "ADR-020 (b)", "`console.oauth_socket`", "one operation", "an audit line that carries `approved_by`", "a compromise of the gate or a bypass of oauth2-proxy could then mint a grant",
 		// P3-1
 		"the fingerprint does **not** stop phishing", "the exact claude.ai callback", "redeeming the code needs the client secret",
 		// P3-2
