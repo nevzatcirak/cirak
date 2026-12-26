@@ -19,6 +19,8 @@ type projectPages struct {
 	template string // workspace.default_template
 	hostMiB  int
 	formOn   bool
+	// workspaces lists a project's workspaces with their agents for its page (SHARE-2); nil lists none.
+	workspaces func(ctx context.Context, project string) []dashboard.ProjectWorkspaceRow
 }
 
 // projectPagesSource is nil without a projects registry or a workspace runtime (no docker provider: there is no container to limit, so the pages do not exist).
@@ -26,12 +28,18 @@ func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspa
 	if pw == nil || pw.reg == nil || rt == nil || rt.templates == nil {
 		return nil
 	}
-	return &projectPages{reg: pw.reg, tpls: rt.templates, template: rt.defaultTemplate, hostMiB: rt.hostMemoryMiB,
+	pp := &projectPages{reg: pw.reg, tpls: rt.templates, template: rt.defaultTemplate, hostMiB: rt.hostMemoryMiB,
 		formOn: limitsFormOn(env(console.EnvProjectsSocket), pw.reg.Writable(), projectLimitsCheck(rt) != nil)}
+	if ens, prov := rt.Ensurer(), rt.Provider(); ens != nil && prov != nil { // SHARE-2: the agents of each project's workspaces
+		pp.workspaces = func(ctx context.Context, project string) []dashboard.ProjectWorkspaceRow {
+			return ens.projectWorkspaces(ctx, project, prov.AgentRunning)
+		}
+	}
+	return pp
 }
 
 // ProjectPages implements dashboard.ProjectPagesSource.
-func (p *projectPages) ProjectPages(context.Context) (dashboard.ProjectPagesModel, error) {
+func (p *projectPages) ProjectPages(ctx context.Context) (dashboard.ProjectPagesModel, error) {
 	if p == nil || p.reg == nil || p.tpls == nil {
 		return dashboard.ProjectPagesModel{}, errors.New("projects unreadable")
 	}
@@ -55,6 +63,9 @@ func (p *projectPages) ProjectPages(context.Context) (dashboard.ProjectPagesMode
 		}
 		for i := range row.Limits {
 			row.Limits[i] = dashboard.ProjectLimit{Value: vals[i], FromProject: set[i], Ceiling: ceils[i]}
+		}
+		if p.workspaces != nil {
+			row.Workspaces = p.workspaces(ctx, e.Name)
 		}
 		m.Rows = append(m.Rows, row)
 	}

@@ -34,6 +34,8 @@ const (
 type ProjectPageRow struct {
 	Name, Remote, State string
 	Limits              [5]ProjectLimit
+	// Workspaces are the project's workspaces with their agents (SHARE-2, projects_agents.go); nil: the source tells none.
+	Workspaces []ProjectWorkspaceRow
 }
 
 // ProjectPagesModel is what a source returns. Template is workspace.default_template (the template the limits are checked against; empty: none, so no form); HostMemoryMiB is the bound on the
@@ -80,6 +82,7 @@ type projCard struct {
 type projOne struct {
 	Name, Remote, State string
 	Limits              []projLimitView
+	Workspaces          []projWSView // SHARE-2: the project's workspaces with their agents
 }
 
 type projPage struct {
@@ -164,6 +167,7 @@ func (d *dash) projectsHandler(one bool) http.Handler {
 						}
 						o.Limits = append(o.Limits, lv)
 					}
+					o.Workspaces = projectWorkspaceViews(row.Workspaces)
 					v.One, v.Title = o, capText(o.Name, maxProjectField)+" - Cirak"
 				}
 				if !found {
@@ -231,7 +235,20 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype h
 {{if .HostText}}<p class="label">{{.HostText}}</p>
 {{end}}<p class="chip chip--wrap">{{.ReachText}}</p>
 </div>
-{{if .FormOn}}<div class="card">
+{{if .One.Workspaces}}<div class="card">
+<h2>Workspaces and agents</h2>
+<p class="label">Each agent works in its own copy of the repository, on its own branch, in the project's container.</p>
+{{range .One.Workspaces}}<h3>{{.Name}} <span class="chip">{{.State}}</span></h3>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Agents of {{.Name}}">
+<table class="sessions">
+<thead><tr><th scope="col">Agent</th><th scope="col">Directory</th><th scope="col">Branch</th><th scope="col">Now</th><th scope="col">Last run</th></tr></thead>
+<tbody>
+{{range .Agents}}<tr><th scope="row">{{.Name}}</th><td>{{.Directory}}</td><td>{{.Branch}}</td><td>{{.Running}}</td><td>{{.LastRun}}</td></tr>
+{{else}}<tr><td colspan="5">No agent yet.</td></tr>
+{{end}}</tbody></table></div>
+{{if .More}}<p class="label">{{.More}}</p>{{end}}
+{{end}}</div>
+{{end}}{{if .FormOn}}<div class="card">
 <form id="pl-form" data-project="{{.One.Name}}" action="/projects/{{.One.Name}}/limits" method="post" class="pform">
 <fieldset>
 <legend>Change the limits</legend>

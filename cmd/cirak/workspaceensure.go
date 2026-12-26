@@ -64,11 +64,14 @@ type workspaceEnsurer struct {
 	bindTemplate string // workspace.default_template; "" refuses a new binding (workspace_not_bound)
 	// projectLimits gives a project's limits (LIMITS-1, ADR-022 A2 section 5.1) to the Create of its workspace; nil or a zero answer: the template's own values.
 	projectLimits func(project string) workspace.Limits
-	maxProjects   int // projects.max_projects: no more live bound workspaces than this (0: no extra bound)
-	bindAudit     func(ctx context.Context, project, template, origin string) error
-	bindOrigin    string // who asks, for the `workspace_bind` line: `chat` or `console`, set by the wiring that owns the ensurer (review #1832 P3-5)
-	dynMu         sync.Mutex
-	dynLocks      map[string]chan struct{}
+	// branchOf and lastRuns are what the project page reads of an agent's repository and transcripts (task #2048); nil is the real reading (seededBranch, lastRunByAgent), a test replaces them.
+	branchOf    func(repo string) string
+	lastRuns    func(projectsDir string, agents []string, layout int) map[string]time.Time
+	maxProjects int // projects.max_projects: no more live bound workspaces than this (0: no extra bound)
+	bindAudit   func(ctx context.Context, project, template, origin string) error
+	bindOrigin  string // who asks, for the `workspace_bind` line: `chat` or `console`, set by the wiring that owns the ensurer (review #1832 P3-5)
+	dynMu       sync.Mutex
+	dynLocks    map[string]chan struct{}
 }
 
 // workspaceSeeder is the seam of WP2: "seed this workspace from this project's clone". The source is not a field: it is the admitted binding (wsbind.Candidate: the clone's root and the
