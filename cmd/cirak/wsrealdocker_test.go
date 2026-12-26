@@ -387,6 +387,8 @@ func realDiagnose(t *testing.T, r *e2eRig) {
 	if !t.Failed() {
 		return
 	}
+	t.Logf("docker events of the last ten minutes (create, start, die with the exit code, destroy; the Bridge's short-lived containers are gone by now):\n%s",
+		dockerQuiet("events", "--since", "10m", "--until", "1s", "--filter", "type=container", "--filter", "label="+realLabel, "--format", "{{.Time}} {{.Action}} {{index .Actor.Attributes \"name\"}} exit={{index .Actor.Attributes \"exitCode\"}}"))
 	t.Logf("docker ps -a:\n%s", dockerQuiet("ps", "-a", "--filter", "label="+realLabel, "--format", "{{.Names}} {{.Status}} {{.Image}}"))
 	for _, id := range strings.Fields(dockerQuiet("ps", "-aq", "--filter", "label="+realLabel)) {
 		t.Logf("logs of %s:\n%s", id, dockerQuiet("logs", "--tail", "40", id))
