@@ -903,6 +903,9 @@ func TestRealDockerAWorkspaceSurvivesAnUpgradeOfTheParts(t *testing.T) {
 		t.Logf("pin check of the lived workspace: no container uid: %v", err)
 	} else {
 		t.Logf("pin check of the lived workspace: %q (empty: every check passes)", docker.PinCheck(realFS{FS: docker.OSFS(), sock: r.sock}, r.state, id, realDaemonUID, uint32(os.Getuid()), cuid))
+		if i, err := (realFS{FS: docker.OSFS(), sock: r.sock}).Lstat(filepath.Join(wsDir, "work")); err == nil { // entries and ids only, never a path
+			t.Logf("work/: mode %v uid %d access %+v default %+v; expected access %+v default %+v", i.Mode, i.UID, i.Access, i.Default, docker.WorkACL(realDaemonUID, cuid), docker.WorkDefaultACL(uint32(os.Getuid()), cuid))
+		}
 	}
 
 	// the upgrade: a second parts directory, the same tree; the Bridge's provider is made again over it
