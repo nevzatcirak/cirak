@@ -226,7 +226,12 @@ case $T in
     can_path "$(who)" r "$SOCK" && can_path "$(who)" w "$SOCK" || { echo "permission denied while trying to connect to the Docker daemon socket" >&2; exit 1; }
     [ -f "$W/run/docker-active" ] || { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
     case "$1" in
-      info) [ "$2" = --format ] && [ "$3" = '{{json .SecurityOptions}}' ] && [ $# = 3 ] || refuse "$@"; echo "${STUB_SECURITY:-[\"name=seccomp,profile=builtin\",\"name=rootless\"]}" ;;
+      info) [ "$2" = --format ] && [ $# = 3 ] || refuse "$@"
+        case "$3" in
+          '{{json .SecurityOptions}}') echo "${STUB_SECURITY:-[\"name=seccomp,profile=builtin\",\"name=rootless\"]}" ;;
+          '{{.CPUCfsQuota}}') echo "${STUB_CPUCFS-true}" ;;
+          *) refuse "$@" ;;
+        esac ;;
       version) [ "$2" = --format ] && [ $# = 3 ] || refuse "$@"
         case "$3" in
           'server {{.Server.Version}} API {{.Server.APIVersion}} min {{.Server.MinAPIVersion}}') echo "${STUB_VERSION:-server 27.3.1 API 1.47 min 1.24}" ;;
