@@ -174,6 +174,7 @@ type e2eRig struct {
 	d         *dockerfake.Daemon
 	bridge    string // when the rig was built through openWorkspaceRuntime: the Bridge identity the runtime made (reapwitness_test.go)
 	state     string
+	sock      string // the real-Docker rig: the proxy socket its provider talks through
 	artifacts string // the real-Docker rig: the artifact directory of a removal (WS-DELETE-2); empty leaves delete off
 	root      string
 	store     *keepStore

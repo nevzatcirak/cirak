@@ -151,7 +151,7 @@ func TestADR038A6CitedIdentifiersExist(t *testing.T) {
 		t.Fatalf("the dashboard scripts were not found: %v %v", files, err)
 	}
 	for _, f := range files {
-		if filepath.Base(f) == "dashboard-connections.js" || filepath.Base(f) == "dashboard-workspaces.js" { // D107's and D112's own caps, outside the sum
+		if filepath.Base(f) == "dashboard-connections.js" || filepath.Base(f) == "dashboard-workspaces.js" || filepath.Base(f) == "dashboard-projects.js" { // D107's, D112's and the project form's (LIMITS-FORM) own caps, outside the sum
 			continue
 		}
 		b, err := os.ReadFile(f)

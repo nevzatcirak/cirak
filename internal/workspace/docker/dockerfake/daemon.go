@@ -92,6 +92,7 @@ type Daemon struct {
 	APIMin, APIMax string
 	VersionBody    string
 	FailInfo400    bool
+	NoSwapLimit    bool // LIMITS-1 (FIX-2022-2): a host whose kernel has no swap accounting: GET /info says SwapLimit false and a create with a memory limit is stored with MemorySwap -1, as moby's verifyPlatformContainerResources does
 	Srv            *http.Server
 	// W4: exec. execs are the exec instances; claudeMode and probeMode are the helper's behaviour for the claude child and for bubblewrap; execScript, when set,
 	// replaces the wrapper (a stream that ends without the wrapper's marker, a busy group); execRunning makes inspect say the instance still runs.
@@ -281,7 +282,7 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 		if d.Rootless {
 			sec = append(sec, "name=rootless")
 		}
-		writeJSON(w, 200, map[string]any{"SecurityOptions": sec, "DriverStatus": [][]string{{"Backing Filesystem", d.BackingFS}}})
+		writeJSON(w, 200, map[string]any{"SecurityOptions": sec, "SwapLimit": !d.NoSwapLimit, "DriverStatus": [][]string{{"Backing Filesystem", d.BackingFS}}})
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/images/") && strings.HasSuffix(p, "/json"):
 		if d.NoImage {
 			writeJSON(w, 404, map[string]string{"message": "No such image: SECRETREF"})
@@ -352,6 +353,11 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		img, _ := b["Image"].(string)
+		if hc, ok := b["HostConfig"].(map[string]any); ok && d.NoSwapLimit { // moby: Memory > 0, MemorySwap != -1 and no swap accounting: "Memory limited without swap", MemorySwap = -1
+			if m, _ := hc["Memory"].(float64); m > 0 && hc["MemorySwap"] != float64(-1) {
+				hc["MemorySwap"] = -1
+			}
+		}
 		d.Containers[name] = &Container{Name: name, Labels: labels, Image: img, State: "created", Body: b}
 		writeJSON(w, 201, map[string]string{"Id": "c-" + name})
 	case r.Method == http.MethodPost && strings.HasPrefix(p, "/containers/") && strings.HasSuffix(p, "/rename"):
@@ -424,7 +430,7 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 		out := map[string]any{"Id": "c-" + c.Name, "Config": map[string]any{"Labels": c.Labels, "User": c.Body["User"], "Cmd": c.Body["Cmd"], "Entrypoint": c.Body["Entrypoint"], "Env": c.Body["Env"]}, "State": d.stateOf(c)}
 		if hc, ok := c.Body["HostConfig"].(map[string]any); ok { // what a daemon reports of the settings the container was created with
 			rep := map[string]any{}
-			for _, k := range []string{"Privileged", "CapAdd", "CapDrop", "SecurityOpt", "ReadonlyRootfs", "NetworkMode", "PidMode", "IpcMode", "UsernsMode", "Devices", "Binds", "Tmpfs"} {
+			for _, k := range []string{"Privileged", "CapAdd", "CapDrop", "SecurityOpt", "ReadonlyRootfs", "NetworkMode", "PidMode", "IpcMode", "UsernsMode", "Devices", "Binds", "Tmpfs", "Memory", "MemorySwap", "NanoCpus", "PidsLimit"} {
 				if v, ok := hc[k]; ok {
 					rep[k] = v
 				}

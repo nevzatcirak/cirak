@@ -28,9 +28,12 @@ const consoleBodyMax = 4 << 10
 const (
 	routeRegister = "/projects"
 	routeOnboard  = "/projects/{name}/onboard"
+	// routeLimits (LIMITS-1, ADR-022 A2 section 5.1) sets one project's limits: the operator's, from the console, never Chat's.
+	routeLimits = "/projects/{name}/limits"
 
 	eventRegister = "project_register"
 	eventOnboard  = "project_onboard"
+	eventLimits   = "project_limits"
 	eventOther    = "project_console"
 
 	// consoleRecordMax bounds the register idempotency records (in memory, like the onboarding service's: a restart forgets them).
@@ -38,7 +41,7 @@ const (
 )
 
 // ConsoleTemplates lists the route templates the handler serves, in a fixed order.
-func ConsoleTemplates() []string { return []string{routeRegister, routeOnboard} }
+func ConsoleTemplates() []string { return []string{routeRegister, routeOnboard, routeLimits} }
 
 // ConsoleAudit is one audit record of the projects socket (ADR-033 section 2): event project_register or project_onboard, the operator login the gate
 // forwarded, the route template, the validated project name, the outcome (registered, replay, started, refused) and a closed error code and reason. KeyHash
@@ -53,9 +56,10 @@ type Onboarder interface {
 }
 
 type consoleHandler struct {
-	reg   *Registry
-	onb   Onboarder
-	audit func(ConsoleAudit)
+	reg    *Registry
+	onb    Onboarder
+	audit  func(ConsoleAudit)
+	limits LimitsChecker
 
 	mu      sync.Mutex
 	records map[string]registerRecord
@@ -69,13 +73,19 @@ type registerRecord struct {
 
 // NewConsoleHandler builds the handler over the registry and the onboarding service. audit nil writes the AUDIT-01 line through the process logger.
 func NewConsoleHandler(reg *Registry, onb Onboarder, audit func(ConsoleAudit)) http.Handler {
+	return NewConsoleHandlerWithLimits(reg, onb, audit, nil)
+}
+
+// NewConsoleHandlerWithLimits is NewConsoleHandler with the check of the limits route: the Bridge, which alone knows the templates' ceilings and the host's memory, supplies it. Without
+// one (nil) the limits route is FORBIDDEN `limits_disabled`: a process that cannot check a value does not store it.
+func NewConsoleHandlerWithLimits(reg *Registry, onb Onboarder, audit func(ConsoleAudit), limits LimitsChecker) http.Handler {
 	if audit == nil {
 		audit = slogConsoleAudit
 	}
 	if o, ok := onb.(*Service); ok && o == nil {
 		onb = nil // a typed nil pointer is not "enabled"
 	}
-	return &consoleHandler{reg: reg, onb: onb, audit: audit, records: map[string]registerRecord{}}
+	return &consoleHandler{reg: reg, onb: onb, audit: audit, limits: limits, records: map[string]registerRecord{}}
 }
 
 func slogConsoleAudit(a ConsoleAudit) {
@@ -139,6 +149,9 @@ func match(p string) (matched, bool) {
 		if name, ok := strings.CutSuffix(rest, "/onboard"); ok && ValidName(name) == nil {
 			return matched{route: routeOnboard, event: eventOnboard, name: name}, true
 		}
+		if name, ok := strings.CutSuffix(rest, "/limits"); ok && ValidName(name) == nil {
+			return matched{route: routeLimits, event: eventLimits, name: name}, true
+		}
 	}
 	return matched{}, false
 }
@@ -181,6 +194,10 @@ func (h *consoleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if m.route == routeRegister {
 		h.register(w, a, raw)
+		return
+	}
+	if m.route == routeLimits {
+		h.setLimits(w, a, m.name, raw)
 		return
 	}
 	h.onboard(w, a, m.name, raw)

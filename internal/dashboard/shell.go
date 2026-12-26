@@ -14,6 +14,7 @@ const siteHeader = `<header class="topbar"><div class="wrap bar">
 <li><a href="/health"{{if eq .Active "health"}} aria-current="page"{{end}}>Health</a></li>
 {{if .Profiles}}<li><a href="/profiles"{{if eq .Active "profiles"}} aria-current="page"{{end}}>Profiles</a></li>
 {{end}}{{if .Workspaces}}<li><a href="/workspaces"{{if eq .Active "workspaces"}} aria-current="page"{{end}}>Workspaces</a></li>
+{{end}}{{if .Projects}}<li><a href="/projects"{{if eq .Active "projects"}} aria-current="page"{{end}}>Projects</a></li>
 {{end}}</ul></nav>
 <div class="menu-extra">
 {{if .Operator}}<span class="label" id="operator">{{.Operator}}</span>

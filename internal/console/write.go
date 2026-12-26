@@ -29,6 +29,8 @@ import (
 const (
 	tmplRegister = "/projects"
 	tmplOnboard  = "/projects/{name}/onboard"
+	// tmplLimits (LIMITS-1, ADR-022 A2 section 5.1) sets one project's limits, proxied ONLY to console.projects_socket. The body is the five numbers, strictly decoded and re-encoded.
+	tmplLimits = "/projects/{name}/limits"
 	// tmplApprove is the third template (D85 item 4, ADR-040 "As built"): approve the observed extension set of one worker, proxied ONLY to console.extensions_socket.
 	tmplApprove = "/workers/{name}/extensions/approve"
 	// tmplAddWorker is the fourth (D91, task #1448): add a worker, proxied ONLY to console.workers_socket.
@@ -66,11 +68,11 @@ const (
 	projectsHost = "projects.invalid" // a placeholder authority: the transport dials the socket whatever the host is
 )
 
-// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly twelve: the two project templates (projects
-// socket), the extension approval (extensions socket), the add-worker template (workers socket, D91), the five profile templates (profiles socket, ADR-038 A2 HP1, HP4 and
+// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly thirteen: the three project templates (projects
+// socket: register, onboard and, since LIMITS-1, limits), the extension approval (extensions socket), the add-worker template (workers socket, D91), the five profile templates (profiles socket, ADR-038 A2 HP1, HP4 and
 // A4 CN5) and the three workspace templates (workspaces socket, ADR-038 A6 TF1c and A12).
 func WriteTemplates() []string {
-	return []string{tmplRegister, tmplOnboard, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop,
+	return []string{tmplRegister, tmplOnboard, tmplLimits, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop,
 		tmplWorkspaceClearCache}
 }
 
@@ -177,6 +179,9 @@ func matchWrite(raw string) (writeTarget, bool) {
 	if rest, ok := strings.CutPrefix(p, "/projects/"); ok {
 		if name, ok := strings.CutSuffix(rest, "/onboard"); ok && projects.ValidName(name) == nil {
 			return writeTarget{path: "/projects/" + name + "/onboard", template: tmplOnboard, event: "project_onboard", name: name, query: hasQuery}, true
+		}
+		if name, ok := strings.CutSuffix(rest, "/limits"); ok && projects.ValidName(name) == nil {
+			return writeTarget{path: "/projects/" + name + "/limits", template: tmplLimits, event: "project_limits", name: name, query: hasQuery}, true
 		}
 	}
 	return writeTarget{}, false
@@ -397,6 +402,13 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 			Digest string `json:"digest"`
 		}{d})
 		return b, "", err == nil
+	}
+	if wt.template == tmplLimits {
+		l, reason := projects.DecodeLimits(raw)
+		if reason != "" {
+			return nil, "", false
+		}
+		return projects.EncodeLimits(l), "", true
 	}
 	if wt.template == tmplOnboard {
 		key, reason := projects.DecodeOnboard(raw)

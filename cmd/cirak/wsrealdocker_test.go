@@ -24,7 +24,6 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
@@ -401,6 +400,7 @@ func newRealRigApps(t *testing.T, appsName string) *e2eRig {
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.sock = sock
 	fsx := realFS{FS: docker.OSFS(), sock: sock}
 	if err := fsx.SetACL(r.state, false, docker.TraverseACL(realDaemonUID)); err != nil {
 		t.Fatalf("the state directory cannot hold an access list on this runner: %v", err)
@@ -471,6 +471,18 @@ func TestRealDockerTheWholePathOfAWorkspace(t *testing.T) {
 	}
 	prompt("realdocker-send-0001", "first prompt")
 	prompt("realdocker-send-0002", "second prompt")
+
+	// FIX-2022-2: a daemon whose kernel has no swap accounting stores -1; the swap is the memory (no swap above the limit) only where `docker info` says SwapLimit true
+	wantSwap := "536870912"
+	if dockerQuiet("info", "-f", "{{.SwapLimit}}") != "true" {
+		wantSwap = "-1"
+	}
+	// LIMITS-1 (ADR-022 A2 section 5, D139 DQ-8): the limits the daemon reports are the recorded ones, and the swap is the memory (no swap above the limit). The raise and the lowering of a
+	// stopped or running container belong to PR 2 (the update call), which adds their cases here.
+	if got := strings.Fields(dockerQuiet("inspect", "-f", "{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}}", docker.ContainerName(r.id()))); len(got) != 4 ||
+		got[0] != "536870912" || got[1] != wantSwap || got[2] != "1000000000" || got[3] != "256" {
+		t.Errorf("the container's limits (memory, swap, cpus, pids) = %v, want 512 MiB, swap %s, one CPU and 256 processes", got, wantSwap)
+	}
 	transcript := filepath.Join(r.state, string(r.id()), "claude", "projects", "-work-proj", strings.TrimPrefix(sid, "claudecode:")+".jsonl")
 	last := func() string {
 		t.Helper()
@@ -603,13 +615,21 @@ func TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt(t *testing.T) {
 	}
 }
 
-// TestRealDockerAProjectIsSeededAndTheRunCommitsInIt is the project half of the path (ADR-022 A1): a bound project (a clone the Bridge holds), create_session{project}, the seed that
-// fills the work directory before the container ever runs, the access lists on the seeded tree as the container user meets them, a read of the repository and a commit by a run.
-// Onboarding itself (the clone over https from the forge) is not here: it needs the network and the forge's credential; the clone is made as the rehearsal makes it.
-func TestRealDockerAProjectIsSeededAndTheRunCommitsInIt(t *testing.T) {
-	r := newRealRig(t)
+// realProjectBridge is the rig of the project tests: a bound project (a clone the Bridge holds, made as the rehearsal makes it), the Bridge with the project wiring and the production seeder
+// and audit line, and the id and host directory of the project's workspace.
+func realProjectBridge(t *testing.T) (r *e2eRig, project string, cs *sdk.ClientSession, id workspace.ID, wsDir string) {
+	t.Helper()
+	r, project, cs, id, wsDir, _ = realProjectBridgeApps(t, "apps")
+	return r, project, cs, id, wsDir
+}
+
+// realProjectBridgeApps is realProjectBridge over a parts directory named appsName (an upgrade makes the Bridge again over another one: r.rebuild), and gives the wiring so that the
+// Bridge made again is wired the same way.
+func realProjectBridgeApps(t *testing.T, appsName string) (r *e2eRig, project string, cs *sdk.ClientSession, id workspace.ID, wsDir string, wire func(*lifecycleWiring, *workspaceRuntime, *claudewire.Harness, *security.Policy)) {
+	t.Helper()
+	r = newRealRigApps(t, appsName)
 	cloneRoot := filepath.Join(realDir(t), "clones")
-	project := filepath.Join(cloneRoot, "api")
+	project = filepath.Join(cloneRoot, "api")
 	if err := os.MkdirAll(project, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -630,7 +650,7 @@ func TestRealDockerAProjectIsSeededAndTheRunCommitsInIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := bindReg{"api": {Name: "api", Remote: "acme/api", State: projects.StateCloned}}
-	wire := func(lc *lifecycleWiring, rt *workspaceRuntime, harness *claudewire.Harness, policy *security.Policy) {
+	wire = func(lc *lifecycleWiring, rt *workspaceRuntime, harness *claudewire.Harness, policy *security.Policy) {
 		rt.defaultTemplate = "go-worker"
 		b := wsbind.New(cloneRoot, []string{"acme"}, reg, rt.Registry(), nil)
 		git, _ := exec.LookPath("git")
@@ -641,26 +661,34 @@ func TestRealDockerAProjectIsSeededAndTheRunCommitsInIt(t *testing.T) {
 			harness.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))
 		}
 	}
-	cs := rehearsalBridgeWith(t, r, wire)
-	id := workspaceIDFor(realBridge, project)
-	wsDir := filepath.Join(r.state, string(id))
+	cs = rehearsalBridgeWith(t, r, wire)
+	id = workspaceIDFor(realBridge, project)
+	wsDir = filepath.Join(r.state, string(id))
+	return r, project, cs, id, wsDir, wire
+}
+
+// TestRealDockerAProjectIsSeededAndTheRunCommitsInIt is the project half of the path (ADR-022 A1): a bound project (a clone the Bridge holds), create_session{project}, the seed that
+// fills the work directory before the container ever runs, the access lists on the seeded tree as the container user meets them, a read of the repository and a commit by a run.
+// Onboarding itself (the clone over https from the forge) is not here: it needs the network and the forge's credential; the clone is made as the rehearsal makes it.
+func TestRealDockerAProjectIsSeededAndTheRunCommitsInIt(t *testing.T) {
+	r, project, cs, id, wsDir := realProjectBridge(t)
 
 	created := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-proj-0001"})
 	sid, _ := created["session_id"].(string)
 	if !strings.HasPrefix(sid, "claudecode:") {
 		t.Fatalf("create_session = %v", created)
 	}
-	if w, _ := created["workspace"].(map[string]any); w == nil || w["seeded"] != true || w["branch"] != "main" || w["created"] != true {
+	if w, _ := created["workspace"].(map[string]any); w == nil || w["seeded"] != true || w["branch"] != "cirak/main" || w["created"] != true {
 		t.Errorf("the workspace of the answer: %v", created["workspace"])
 	}
 	if b, _ := os.ReadFile(filepath.Join(wsDir, "seed")); strings.TrimSpace(string(b)) != "done" {
 		t.Fatalf("the seed marker is %q", b)
 	}
-	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "src", "main.go")); err != nil || string(b) != "package main\n" {
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "main", "src", "main.go")); err != nil || string(b) != "package main\n" {
 		t.Fatalf("work/src/main.go: %q %v", b, err)
 	}
 	uuid := strings.TrimPrefix(sid, "claudecode:")
-	transcript := filepath.Join(wsDir, "claude", "projects", "-work", uuid+".jsonl")
+	transcript := filepath.Join(wsDir, "claude", "projects", "-work-main", uuid+".jsonl")
 	last := func() string {
 		t.Helper()
 		b, err := os.ReadFile(transcript)
@@ -678,7 +706,7 @@ func TestRealDockerAProjectIsSeededAndTheRunCommitsInIt(t *testing.T) {
 		}
 	}
 	prompt("realdocker-proj-0002", "read src/main.go")
-	if l := last(); !strings.Contains(l, "seen 1 earlier turn(s) in /work") || !strings.Contains(l, "file says: package main") {
+	if l := last(); !strings.Contains(l, "seen 1 earlier turn(s) in /work/main") || !strings.Contains(l, "file says: package main") {
 		t.Fatalf("the container user does not read the seeded repository: %s", l)
 	}
 	// D133 (HOTFIX-GIT, #1965): the tree is the Bridge's (the seed ran as the Bridge) and the container user is another uid. Plain git works there with no -c safe.directory and no
@@ -715,17 +743,100 @@ func TestRealDockerAProjectIsSeededAndTheRunCommitsInIt(t *testing.T) {
 		t.Errorf("the project's own clone changed: %q", b)
 	}
 	// the Bridge still reads what the run committed (a ref and the working tree, no git of the host on the container's tree) and can delete the tree it seeded
-	if b, err := os.ReadFile(filepath.Join(wsDir, "work", ".git", "refs", "heads", "agent-branch")); err != nil || len(strings.TrimSpace(string(b))) != 40 {
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "main", ".git", "refs", "heads", "agent-branch")); err != nil || len(strings.TrimSpace(string(b))) != 40 {
 		t.Errorf("the Bridge cannot read the run's branch: %q %v", b, err)
 	}
-	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "README.md")); err != nil || !strings.Contains(string(b), "changed by the run") {
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "main", "README.md")); err != nil || !strings.Contains(string(b), "changed by the run") {
 		t.Errorf("the Bridge cannot read the run's change: %q %v", b, err)
 	}
-	if err := os.RemoveAll(filepath.Join(wsDir, "work", ".git")); err != nil {
+	if err := os.RemoveAll(filepath.Join(wsDir, "work", "main", ".git")); err != nil {
 		t.Errorf("the Bridge cannot delete the repository the run wrote: %v", err)
 	}
-	if err := os.RemoveAll(filepath.Join(wsDir, "work", "src")); err != nil {
+	if err := os.RemoveAll(filepath.Join(wsDir, "work", "main", "src")); err != nil {
 		t.Errorf("the Bridge cannot delete the tree it seeded: %v", err)
+	}
+}
+
+// TestRealDockerTwoAgentsOfAProjectShareOneContainer is SHARE-1 (task #2012, ADR-022 A2 slice 3, D128, D139): create_session{project} twice puts two agents into the project's one container, each
+// with its own copy of the repository and its own branch; both write, neither sees the other's change, and both run at the same time. This case runs in CI only (a daemon is needed).
+func TestRealDockerTwoAgentsOfAProjectShareOneContainer(t *testing.T) {
+	r, project, cs, id, wsDir := realProjectBridge(t)
+	create := func(key string, extra map[string]any) map[string]any {
+		t.Helper()
+		a := map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": key}
+		for k, v := range extra {
+			a[k] = v
+		}
+		return rcall(t, cs, "create_session", a)
+	}
+	s1 := create("realdocker-share-0001", nil)
+	s2 := create("realdocker-share-0002", nil) // no name: a new agent in the same container
+	for i, c := range []map[string]any{s1, s2} {
+		w, _ := c["workspace"].(map[string]any)
+		want := []string{"main", "a2"}[i]
+		if w == nil || w["agent"] != want || w["directory"] != "/work/"+want || w["branch"] != "cirak/"+want || w["id"] != string(id) || w["seeded"] != true {
+			t.Errorf("session %d: the workspace of the answer is %v, want agent %s of workspace %s", i+1, c["workspace"], want, id)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(wsDir, "layout")); strings.TrimSpace(string(b)) != "2" {
+		t.Errorf("the layout file is %q", b)
+	}
+	for _, ag := range []string{"main", "a2"} {
+		if b, err := os.ReadFile(filepath.Join(wsDir, "work", ag, ".git", "HEAD")); err != nil || strings.TrimSpace(string(b)) != "ref: refs/heads/cirak/"+ag {
+			t.Errorf("the HEAD of %s: %q %v", ag, b, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(wsDir, "work", ag, "src", "main.go")); err != nil || string(b) != "package main\n" {
+			t.Errorf("work/%s/src/main.go: %q %v", ag, b, err)
+		}
+	}
+	if es, err := os.ReadDir(filepath.Join(wsDir, "stage")); err == nil && len(es) != 0 {
+		t.Errorf("the stage holds %d entries after the copy", len(es))
+	}
+	// one container: the daemon lists one workspace container for the project, not two
+	if out := dockerQuiet("ps", "-a", "--filter", "name="+docker.ContainerName(id), "--format", "{{.Names}}"); strings.Count(strings.TrimSpace(out), "\n") != 0 || !strings.Contains(out, docker.ContainerName(id)) {
+		t.Errorf("the project's containers: %q", out)
+	}
+	sid := func(c map[string]any) string { return c["session_id"].(string) }
+	// both can run at once: the first agent's run hangs, the second writes a file and runs a command meanwhile
+	hang := rcall(t, cs, "send_prompt", map[string]any{"session_id": sid(s1), "prompt": "hang", "idempotency_key": "realdocker-share-0003"})
+	hid := hang["execution_id"].(string)
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) && rcall(t, cs, "get_execution_status", map[string]any{"execution_id": hid})["state"] != "running" {
+		time.Sleep(100 * time.Millisecond)
+	}
+	w2 := rcall(t, cs, "send_prompt", map[string]any{"session_id": sid(s2), "prompt": "write a file and run a command", "idempotency_key": "realdocker-share-0004"})
+	if done := rawait(t, cs, w2["execution_id"].(string)); done["state"] != "completed" {
+		t.Fatalf("the second agent's run while the first runs: %v", done)
+	}
+	if st := rcall(t, cs, "get_execution_status", map[string]any{"execution_id": hid})["state"]; st != "running" {
+		t.Errorf("the first agent's run is %v while the second wrote: not at once", st)
+	}
+	// the provider's run slots (what list_catalog's agents read; the catalog itself needs a native upstream this rig does not have): the first agent runs, the second does not
+	if !r.p.AgentRunning(id, "/work/main") || r.p.AgentRunning(id, "/work/a2") || r.p.RunsOf(id) != 1 {
+		t.Errorf("run slots: main running %v, a2 running %v, runs %d; want true, false, 1", r.p.AgentRunning(id, "/work/main"), r.p.AgentRunning(id, "/work/a2"), r.p.RunsOf(id))
+	}
+	rcall(t, cs, "interrupt_execution", map[string]any{"execution_id": hid})
+	rawait(t, cs, hid)
+	// the second agent's change is in its own copy only
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "a2", "made.txt")); err != nil || string(b) != "written by the run\n" {
+		t.Errorf("work/a2/made.txt: %q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(wsDir, "work", "main", "made.txt")); err == nil {
+		t.Error("the first agent sees the second agent's file")
+	}
+	// and the first agent writes its own: the second does not see it either
+	w1 := rcall(t, cs, "send_prompt", map[string]any{"session_id": sid(s1), "prompt": "git first", "idempotency_key": "realdocker-share-0005"})
+	if done := rawait(t, cs, w1["execution_id"].(string)); done["state"] != "completed" {
+		t.Fatalf("the first agent's git run: %v", done)
+	}
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "main", "README.md")); err != nil || !strings.Contains(string(b), "changed by the run") {
+		t.Errorf("work/main/README.md: %q %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "a2", "README.md")); err != nil || strings.Contains(string(b), "changed by the run") {
+		t.Errorf("the second agent's README follows the first's change: %q %v", b, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(project, "README.md")); string(b) != "the api project\n" {
+		t.Errorf("the project's own clone changed: %q", b)
 	}
 }
 
@@ -856,7 +967,7 @@ func TestRealDockerAWorkspaceSurvivesAnUpgradeOfTheParts(t *testing.T) {
 	if !strings.HasPrefix(sid, "claudecode:") {
 		t.Fatalf("create_session = %v", created)
 	}
-	transcript := filepath.Join(wsDir, "claude", "projects", "-work", strings.TrimPrefix(sid, "claudecode:")+".jsonl")
+	transcript := filepath.Join(wsDir, "claude", "projects", "-work-main", strings.TrimPrefix(sid, "claudecode:")+".jsonl") // a new project workspace is layout 2: the session runs in /work/main
 	last := func() string {
 		t.Helper()
 		b, err := os.ReadFile(transcript)
@@ -897,6 +1008,34 @@ func TestRealDockerAWorkspaceSurvivesAnUpgradeOfTheParts(t *testing.T) {
 	if err := r.p.Stop(ctx, id); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
+	// review #2018 P3-3: the first run of this case was refused with workspace_ownership by a full PinDirs on a workspace that had lived; which of its checks refused was not read. It is read now and
+	// written to the job's log (a closed word, never a path); an empty word means every check of PinDirs passes on the runner's real daemon and directories.
+	if cuid, err := r.p.ContainerUID(ctx, id); err != nil {
+		t.Logf("pin check of the lived workspace: no container uid: %v", err)
+	} else {
+		t.Logf("pin check of the lived workspace: %q (empty: every check passes)", docker.PinCheck(realFS{FS: docker.OSFS(), sock: r.sock}, r.state, id, realDaemonUID, uint32(os.Getuid()), cuid))
+		if i, err := (realFS{FS: docker.OSFS(), sock: r.sock}).Lstat(filepath.Join(wsDir, "work")); err == nil { // entries and ids only, never a path
+			t.Logf("work/: mode %v uid %d access %+v default %+v; expected access %+v default %+v", i.Mode, i.UID, i.Access, i.Default, docker.WorkACL(realDaemonUID, cuid), docker.WorkDefaultACL(uint32(os.Getuid()), cuid))
+		}
+	}
+
+	// P1-1 of #2043 (task #2051): rc.22 made the container with Memory and no MemorySwap, which a daemon that accounts swap stores as 2 x Memory. Make this one look so (docker update on the
+	// stopped container: the daemon stores the value as it does for a create), so that the re-make has the swap of rc.22 to undo besides the old parts folder: without the swap row of
+	// madeByAnotherRelease the start below answers workspace_work_body.
+	swapAccounted := strings.TrimSpace(dockerCLI(t, "", "info", "--format", "{{.SwapLimit}}")) == "true"
+	if swapAccounted {
+		mem := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", "{{.HostConfig.Memory}}", name))
+		var memN int64
+		if _, err := fmt.Sscan(mem, &memN); err != nil || memN <= 0 {
+			t.Fatalf("the memory of the container: %q %v", mem, err)
+		}
+		dockerCLI(t, "", "update", "--memory", mem, "--memory-swap", fmt.Sprint(2*memN), name)
+		if got := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", "{{.HostConfig.MemorySwap}}", name)); got != fmt.Sprint(2*memN) {
+			t.Fatalf("the container does not carry the swap of rc.22: %s, want %d", got, 2*memN)
+		}
+	} else {
+		t.Log("the daemon does not account swap: the swap of rc.22 is not part of this case")
+	}
 
 	// the upgrade: a second parts directory, the same tree; the Bridge's provider is made again over it
 	newApps := filepath.Join(filepath.Dir(oldApps), "apps-rc23")
@@ -918,6 +1057,12 @@ func TestRealDockerAWorkspaceSurvivesAnUpgradeOfTheParts(t *testing.T) {
 	if got := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", `{{index .Config.Labels "`+docker.LabelBody+`"}}`, name)); got != "2" {
 		t.Errorf("the body label of the re-made container: %q", got)
 	}
+	if swapAccounted { // the re-made container has the swap of a create: the memory itself
+		mem := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", "{{.HostConfig.Memory}}", name))
+		if got := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", "{{.HostConfig.MemorySwap}}", name)); got != mem {
+			t.Errorf("the swap of the re-made container: %s, want its memory %s", got, mem)
+		}
+	}
 	if b, err := os.ReadFile(change); err != nil || string(b) != "not committed\n" {
 		t.Errorf("the uncommitted change in /work: %q %v", b, err)
 	}
@@ -928,5 +1073,82 @@ func TestRealDockerAWorkspaceSurvivesAnUpgradeOfTheParts(t *testing.T) {
 	prompt(cs2, "realdocker-up-0003", "read src/main.go")
 	if l := last(); !strings.Contains(l, "seen 2 earlier turn(s)") || !strings.Contains(l, "file says: package main") {
 		t.Errorf("the run after the upgrade does not see the earlier turns: %s", l)
+	}
+}
+
+// task #2044 (D140): the re-make keeps layout 2. Two agents in one container, an upgrade of the parts (the Bridge made again over a second, identical parts directory, the workspace started
+// again: the old container is replaced by one made like a create), and a second prompt to each session: both see their earlier turn, in their own directory, and what each wrote is where it was.
+func TestRealDockerTwoAgentsSurviveAnUpgradeOfTheParts(t *testing.T) {
+	r, _, cs, id, wsDir, wire := realProjectBridgeApps(t, "apps-rc22")
+	oldApps := r.apps
+	name := docker.ContainerName(id)
+	s1 := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-agup-0001"})
+	s2 := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-agup-0002"})
+	sids := map[string]string{"main": s1["session_id"].(string), "a2": s2["session_id"].(string)}
+	for ag, sid := range sids {
+		if !strings.HasPrefix(sid, "claudecode:") {
+			t.Fatalf("session of %s: %v", ag, sid)
+		}
+	}
+	last := func(ag string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(wsDir, "claude", "projects", "-work-"+ag, strings.TrimPrefix(sids[ag], "claudecode:")+".jsonl"))
+		if err != nil {
+			t.Fatalf("the transcript of %s: %v", ag, err)
+		}
+		ls := strings.Split(strings.TrimSpace(string(b)), "\n")
+		return ls[len(ls)-1]
+	}
+	prompt := func(c *sdk.ClientSession, ag, key string) {
+		t.Helper()
+		sent := rcall(t, c, "send_prompt", map[string]any{"session_id": sids[ag], "prompt": "read src/main.go", "idempotency_key": key})
+		if done := rawait(t, c, sent["execution_id"].(string)); done["state"] != "completed" {
+			t.Fatalf("the execution of %s ended %v", ag, done)
+		}
+	}
+	for i, ag := range []string{"main", "a2"} {
+		prompt(cs, ag, "realdocker-agup-01"+string(rune('0'+i)))
+		if l := last(ag); !strings.Contains(l, "seen 1 earlier turn(s) in /work/"+ag) {
+			t.Fatalf("the first run of %s: %s", ag, l)
+		}
+		if err := os.WriteFile(filepath.Join(wsDir, "work", ag, "UNCOMMITTED-"+ag+".txt"), []byte("mine\n"), 0o644); err != nil {
+			t.Fatalf("the change of %s: %v", ag, err)
+		}
+	}
+	ctx := context.Background()
+	if err := r.p.Stop(ctx, id); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	newApps := filepath.Join(filepath.Dir(oldApps), "apps-rc23")
+	copyTree(t, oldApps, newApps)
+	r.rebuild(newApps)
+	cs2 := rehearsalBridgeWith(t, r, wire)
+	if err := r.p.Start(ctx, id); err != nil {
+		t.Fatalf("Start over the new parts: %v", err)
+	}
+	if names := strings.Fields(dockerCLI(t, "", "ps", "-a", "--filter", "name=^"+name, "--format", "{{.Names}}")); len(names) != 1 || names[0] != name {
+		t.Errorf("the harness containers of the workspace: %v", names)
+	}
+	if m := dockerCLI(t, "", "inspect", "-f", `{{range .Mounts}}{{.Destination}}={{.Source}}{{"\n"}}{{end}}`, name); !strings.Contains(m, "/opt/cirak="+newApps+"\n") || strings.Contains(m, oldApps) {
+		t.Errorf("the parts of the re-made container:\n%s", m)
+	}
+	// layout 2 is still there: the file, the two agents, their branches, what each wrote
+	if b, _ := os.ReadFile(filepath.Join(wsDir, "layout")); strings.TrimSpace(string(b)) != "2" {
+		t.Errorf("the layout file after the re-make: %q", b)
+	}
+	for _, ag := range []string{"main", "a2"} {
+		if b, err := os.ReadFile(filepath.Join(wsDir, "work", ag, ".git", "HEAD")); err != nil || strings.TrimSpace(string(b)) != "ref: refs/heads/cirak/"+ag {
+			t.Errorf("the HEAD of %s after the re-make: %q %v", ag, b, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(wsDir, "work", ag, "UNCOMMITTED-"+ag+".txt")); err != nil || string(b) != "mine\n" {
+			t.Errorf("the change of %s after the re-make: %q %v", ag, b, err)
+		}
+	}
+	// a second prompt to each: it sees its first turn, in its own directory, in the re-made container
+	for i, ag := range []string{"main", "a2"} {
+		prompt(cs2, ag, "realdocker-agup-02"+string(rune('0'+i)))
+		if l := last(ag); !strings.Contains(l, "seen 2 earlier turn(s) in /work/"+ag) || !strings.Contains(l, "file says: package main") {
+			t.Errorf("the second run of %s after the upgrade: %s", ag, l)
+		}
 	}
 }
