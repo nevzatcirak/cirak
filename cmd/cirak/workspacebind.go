@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"sort"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/audit"
 	"github.com/nevzatcirak/cirak/internal/claudewire"
@@ -123,7 +124,16 @@ func projectSeeder(rt *workspaceRuntime, cfg *projects.Config, gitPath string, u
 		return nil
 	}
 	s := &seed.Seeder{Git: &seed.ExecGit{ExecRunner: projects.ExecRunner{Path: gitPath}}, HomeDir: cfg.RegistryDir, MaxBytes: cfg.CloneMaxBytes, BridgeUID: uint32(uid)}
-	return &workspaceSeeder{seed: s.Seed, neverStarted: rt.Provider().NeverStarted, seeded: seed.Seeded}
+	// WP5 (ADR-033 A1): the refresh of the Bridge's clone before the first seed, by the same git, in the same private environment as the clone, bound by the same timeout and size.
+	rf := projects.NewRefresher(cfg, &projects.ExecRunner{Path: gitPath})
+	refresh := func(ctx context.Context, name string, rem projects.Remote) (time.Duration, error) {
+		age, err := rf.Refresh(ctx, name, rem)
+		if err != nil {
+			return age, err // a *projects.Error: its Reason is a closed word
+		}
+		return 0, nil
+	}
+	return &workspaceSeeder{seed: s.Seed, neverStarted: rt.Provider().NeverStarted, seeded: seed.Seeded, refresh: refresh}
 }
 
 // bindAuditLine is the `workspace_bind` line: the project's registry name, the template and who asked. Never a path, a URL or a value.
