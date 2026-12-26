@@ -372,3 +372,17 @@ func TestTheADRRecordsTheBoundsOfS1(t *testing.T) {
 		t.Errorf("the code's bounds are not the record's: %v %d", TombstoneLife, TombstoneCount)
 	}
 }
+
+// The map of pairing codes has a sweep: a code past its life is gone when the next one is issued (FIX-1985 P3-3).
+func TestExpiredPairingCodesAreSweptWhenAnotherIsIssued(t *testing.T) {
+	c := &clock{t: time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)}
+	p := NewPairing(c.now)
+	for i := 0; i < 20; i++ {
+		p.Issue("req"+strings.Repeat("x", i), "ABCDEFGHJK")
+	}
+	c.t = c.t.Add(CodeLife + time.Second)
+	p.Issue("fresh", "ABCDEFGHJK")
+	if n := len(p.codes); n != 1 {
+		t.Errorf("%d codes held after the sweep, want 1", n)
+	}
+}
