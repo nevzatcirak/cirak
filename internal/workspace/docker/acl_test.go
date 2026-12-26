@@ -269,6 +269,9 @@ func TestPinCheckNamesTheFirstCheckThatRefuses(t *testing.T) {
 	if w := PinCheck(ok, state, wsA, tDaemon, tBridge, tCont); w != "" {
 		t.Fatalf("a pinned workspace: %q", w)
 	}
+	if w := PinCheck(ok, state, wsA, tBridge, tBridge, tCont); w != "uids" { // the daemon's user is the Bridge's own
+		t.Errorf("the daemon is the Bridge: %q", w)
+	}
 	work := state + "/" + string(wsA) + "/work"
 	idDir := state + "/" + string(wsA)
 	cases := []struct {
