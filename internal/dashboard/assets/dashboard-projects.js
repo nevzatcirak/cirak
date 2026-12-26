@@ -6,7 +6,7 @@
   var go = document.getElementById('pl-go');
   if (!f || !out || !go) { return; }
   var project = f.getAttribute('data-project') || '';
-  if (!/^[a-z0-9][a-z0-9-]{0,38}$/.test(project)) { return; }
+  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(project)) { return; }
   var fields = ['memory_mib', 'cpus', 'pids', 'disk_gib', 'max_runs'];
   var names = { memory_mib: 'memory', cpus: 'CPUs', pids: 'processes', disk_gib: 'disk', max_runs: 'agents at once' };
   var units = { memory_mib: ' MiB', disk_gib: ' GiB' };
@@ -17,6 +17,7 @@
     var r = body && typeof body.reason === 'string' ? body.reason : '';
     var fld = body && names[body.field] ? body.field : '';
     if (r === 'over_ceiling' && fld && num(body.limit)) { return 'The ' + names[fld] + ' is over the template\'s ceiling of ' + num(body.limit) + (units[fld] || '') + '.'; }
+    if (r === 'below_floor' && fld && num(body.limit)) { return 'The ' + names[fld] + ' must be at least ' + num(body.limit) + (units[fld] || '') + ' for a workspace to work (or empty for the template\'s value).'; }
     if (r === 'host_full' && num(body.limit) && num(body.need)) { return 'The running workspaces would need ' + num(body.need) + ' MiB of memory together and the host allows ' + num(body.limit) + ' MiB. Lower the memory or stop a workspace. A new value reaches only a workspace made afterwards.'; }
     if (r === 'no_template') { return 'No template is set for new projects (workspace.default_template), so the values cannot be checked.'; }
     if (r === 'limits_disabled') { return 'This Bridge does not run workspaces, so there are no limits to set.'; }

@@ -3,9 +3,9 @@ package dashboard
 import (
 	"bytes"
 	"context"
+	"github.com/nevzatcirak/cirak/internal/projects"
 	"html/template"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -57,7 +57,9 @@ const (
 	maxProjectField    = 64
 )
 
-var projectNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,38}$`)
+// projectName is the registry's own name rule, the one the gate's routes use too (projects.ValidName): one pattern in the page, the script and the tests (review #2036 P2-1; a narrower
+// one of the page's own made a project named my.repo or my_repo invisible).
+func projectName(n string) bool { return projects.ValidName(n) == nil }
 
 var projectLimitLabels = [5]struct{ Label, Field, Unit, Id string }{
 	{"Memory", "memory_mib", "MiB", "pl-memory"}, {"CPUs", "cpus", "", "pl-cpus"}, {"Processes", "pids", "", "pl-pids"}, {"Disk", "disk_gib", "GiB", "pl-disk"}, {"Agents at once", "max_runs", "", "pl-runs"},
@@ -127,7 +129,7 @@ func (d *dash) projectsHandler(one bool) http.Handler {
 		name := ""
 		if one {
 			name = strings.TrimPrefix(r.URL.Path, projectsPrefix)
-			if !projectNameRe.MatchString(name) {
+			if !projectName(name) {
 				http.NotFound(w, r)
 				return
 			}
@@ -184,7 +186,7 @@ func (d *dash) projectsHandler(one bool) http.Handler {
 				}
 			} else {
 				for _, row := range rows {
-					if !projectNameRe.MatchString(row.Name) {
+					if !projectName(row.Name) {
 						continue
 					}
 					v.Cards = append(v.Cards, projCard{Name: row.Name, Href: projectsPrefix + row.Name, Remote: capText(row.Remote, maxProjectField), State: capText(row.State, 20),

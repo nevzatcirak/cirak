@@ -115,6 +115,8 @@ func TestARefusalIsSaidInPlainWordsWithTheNumbers(t *testing.T) {
 	}{
 		{400, `{"error_code":"INVALID_INPUT","reason":"over_ceiling","field":"memory_mib","limit":6144}`, []string{"memory", "ceiling of 6144 MiB"}},
 		{400, `{"error_code":"INVALID_INPUT","reason":"over_ceiling","field":"cpus","limit":4}`, []string{"CPUs", "ceiling of 4."}},
+		{400, `{"error_code":"INVALID_INPUT","reason":"below_floor","field":"memory_mib","limit":512}`, []string{"The memory must be at least 512 MiB for a workspace to work"}},
+		{400, `{"error_code":"INVALID_INPUT","reason":"below_floor","field":"pids","limit":64}`, []string{"The processes must be at least 64 for a workspace to work"}},
 		{400, `{"error_code":"INVALID_INPUT","reason":"host_full","limit":12288,"need":14336}`, []string{"would need 14336 MiB of memory together and the host allows 12288 MiB", "reaches only a workspace made afterwards"}},
 		{400, `{"error_code":"INVALID_INPUT","reason":"no_template"}`, []string{"workspace.default_template"}},
 		{403, `{"error_code":"FORBIDDEN","reason":"limits_disabled"}`, []string{"no limits to set"}},
@@ -149,5 +151,20 @@ func TestTheScriptDoesNothingWithoutAGoodProjectName(t *testing.T) {
 	}
 	if r := runPlScript(t, map[string]any{"noProject": true}); r.Handled {
 		t.Error("no project name: handled")
+	}
+}
+
+// Review #2036 P2-1: the script takes the registry's names (dots, underscores, up to 64 characters) and nothing else.
+func TestTheScriptTakesTheNamesOfTheRegistryAndNoOther(t *testing.T) {
+	for _, n := range []string{"my.repo", "my_repo", "a", "a..b", "a" + strings.Repeat("b", 63)} {
+		r := runPlScript(t, map[string]any{"project": n, "values": map[string]any{"cpus": 1}})
+		if !r.Handled || len(r.Calls) != 1 || r.Calls[0].URL != "/projects/"+n+"/limits" {
+			t.Errorf("%q: %+v", n, r)
+		}
+	}
+	for _, n := range []string{"", ".x", "-x", "A", "a b", "a/b", "..", "a" + strings.Repeat("b", 64)} {
+		if r := runPlScript(t, map[string]any{"project": n, "values": map[string]any{"cpus": 1}}); r.Handled || len(r.Calls) != 0 {
+			t.Errorf("%q: %+v", n, r)
+		}
 	}
 }

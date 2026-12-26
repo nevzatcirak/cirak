@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/projects"
 )
 
 // LIMITS-FORM (ADR-022 A2 section 5.1, task #2030): the project pages show the limits in force, where each comes from and its ceiling, and carry the form that sets them. The pages READ
@@ -140,4 +142,49 @@ func TestTextOfASourceIsEscapedAndCapped(t *testing.T) {
 func TestAProjectPagesSourceHasOneReadMethod(t *testing.T) {
 	var s ProjectPagesSource = fakeProjectPages{}
 	_ = s
+}
+
+// Review #2036 P2-1: one name rule, the registry's (projects.ValidName: dots, underscores, up to 64 characters), for the list, the page and (in the script test) the form.
+func TestTheProjectPagesTakeEveryNameTheRegistryAcceptsAndOnlyThose(t *testing.T) {
+	long := "a" + strings.Repeat("b", 63) // 64 characters
+	good := []string{"my.repo", "my_repo", "a", "0x", "a..b", "api-v2", long, "a" + strings.Repeat("c", 49)}
+	bad := []string{"", ".x", "-x", "_x", "A", "a b", "a/b", "a%2Fb", "..", ".", long + "d", "a\x00b", "é"}
+	m := ProjectPagesModel{Template: "go-worker", FormOn: true}
+	for _, n := range good {
+		m.Rows = append(m.Rows, projectRow(n))
+	}
+	w, body := getProjects(t, m, "/projects")
+	if w.Code != 200 || strings.Contains(body, "No project yet") {
+		t.Fatalf("list: %d", w.Code)
+	}
+	for _, n := range good {
+		if !strings.Contains(body, `href="/projects/`+n+`"`) {
+			t.Errorf("the list leaves out %q", n)
+		}
+		if w, pb := getProjects(t, m, "/projects/"+n); w.Code != 200 || !strings.Contains(pb, `data-project="`+n+`"`) {
+			t.Errorf("the page of %q: %d", n, w.Code)
+		}
+	}
+	for _, n := range bad {
+		if projects.ValidName(n) == nil {
+			t.Errorf("the registry accepts %q: the table is wrong", n)
+		}
+		mb := ProjectPagesModel{Rows: []ProjectPageRow{projectRow(n)}, Template: "go-worker", FormOn: true}
+		if _, lb := getProjects(t, mb, "/projects"); strings.Contains(lb, `href="/projects/`+n+`"`) {
+			t.Errorf("the list links %q", n)
+		}
+		h := NewHandlerOptions(NullSource{}, nil, Options{Projects: fakeProjectPages{m: mb}})
+		rq := httptest.NewRequest("GET", "/", nil)
+		rq.URL.Path = "/projects/" + n // a path as the server would hand it over, whatever it holds
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, rq)
+		if w.Code == 200 {
+			t.Errorf("the page of %q: %d", n, w.Code)
+		}
+	}
+	for _, n := range good {
+		if err := projects.ValidName(n); err != nil {
+			t.Errorf("%q is not a registry name: %v", n, err)
+		}
+	}
 }
