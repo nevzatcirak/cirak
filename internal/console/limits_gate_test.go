@@ -64,3 +64,34 @@ func TestTheLimitsAnswerIsRelayedWithItsNumbers(t *testing.T) {
 		t.Fatalf("%d %q %+v", w.Code, w.Body.String(), rig.audit)
 	}
 }
+
+// LIMITS-FORM: the project pages are two read routes of the dashboard (the list and one project's page); the write stays the one POST template.
+func TestTheProjectPagesAreReadRoutesToTheDashboardOnly(t *testing.T) {
+	for _, c := range []struct {
+		target string
+		want   int
+		path   string
+	}{
+		{"/projects", 200, "/projects"},
+		{"/projects/shyntr", 200, "/projects/shyntr"},
+		{"/dashboard-projects.js", 200, "/dashboard-projects.js"},
+		{"/projects/SHYNTR", 404, ""},
+		{"/projects/a/b", 404, ""},
+		{"/projects/shyntr/limits", 404, ""}, // the write template is not a read
+		{"/projects/shyntr/onboard", 404, ""},
+		{"/projects/", 404, ""},
+		{"/projects/%2e%2e", 404, ""},
+	} {
+		rig := newWriteGate(t, true)
+		w := serve(rig.g, req("GET", c.target))
+		if w.Code != c.want {
+			t.Errorf("GET %s: %d, want %d", c.target, w.Code, c.want)
+		}
+		if c.want == 200 && (rig.dash.count() != 1 || rig.dash.calls[0].URL.Path != c.path || rig.proj.count() != 0) {
+			t.Errorf("GET %s did not reach the dashboard only (dashboard %d, projects %d)", c.target, rig.dash.count(), rig.proj.count())
+		}
+		if c.want != 200 && (rig.dash.count() != 0 || rig.proj.count() != 0) {
+			t.Errorf("GET %s reached a socket", c.target)
+		}
+	}
+}

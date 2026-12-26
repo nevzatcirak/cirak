@@ -157,7 +157,7 @@ func TestWriteSurfaceRefusalsNeverTouchEitherSocket(t *testing.T) {
 		{"POST to a read path", wreq("/health", regJSON), 405, "method", false},
 		{"POST to the sessions page", wreq("/sessions", regJSON), 405, "method", false},
 		{"POST to an unlisted path", wreq("/admin", regJSON), 404, "path", false},
-		{"POST to /projects/x", wreq("/projects/shyntr", regJSON), 404, "path", false},
+		{"POST to /projects/x (a page the dashboard serves for GET since LIMITS-FORM: the method is the refusal)", wreq("/projects/shyntr", regJSON), 405, "method", false},
 		{"POST to /projects/", wreq("/projects/", regJSON), 404, "path", false},
 		{"POST to an extra segment", wreq("/projects/shyntr/onboard/x", onbJSON), 404, "path", false},
 		{"POST with an upper-case path", wreq("/Projects", regJSON), 404, "path", false},
@@ -165,7 +165,7 @@ func TestWriteSurfaceRefusalsNeverTouchEitherSocket(t *testing.T) {
 		{"POST with a bad project name", wreq("/projects/SHYNTR/onboard", onbJSON), 404, "path", false},
 		{"POST with a dot-dot name", wreq("/projects/../onboard", onbJSON), 404, "path", false},
 		{"POST with an absolute-form target", wreq("https://"+testHost+"/projects", regJSON, func(r *http.Request) { r.RequestURI = "https://" + testHost + "/projects" }), 404, "path", false},
-		{"GET /projects (the dashboard has no such page)", req("GET", "/projects"), 404, "path", false},
+		{"GET /project (no such page)", req("GET", "/project"), 404, "path", false},
 		{"HEAD /projects/shyntr/onboard", req("HEAD", "/projects/shyntr/onboard"), 404, "path", false},
 	}
 	for _, tc := range cases {

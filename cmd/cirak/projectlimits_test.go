@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/nevzatcirak/cirak/internal/dashboard"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
@@ -130,5 +131,57 @@ func TestAPolicyWithNoHostBoundChecksTheCeilingsOnly(t *testing.T) {
 	}
 	if r := p.check("shyntr", projects.Limits{MemoryMiB: 6145}); r == nil || r.Reason != "over_ceiling" {
 		t.Fatalf("the ceiling still holds: %+v", r)
+	}
+}
+
+type listRegStub []projects.Entry
+
+func (l listRegStub) List() []projects.Entry { return l }
+
+func TestTheProjectPagesShowTheTemplatesValueOrTheProjectsAndTheCeilings(t *testing.T) {
+	p := policyOf(t, 6144, 12288)
+	pp := &projectPages{reg: listRegStub{
+		{Name: "api", Remote: "acme/api", State: "cloned", Limits: &projects.Limits{MemoryMiB: 3072, CPUs: 1, MaxRuns: 3}},
+		{Name: "db", Remote: "acme/db", State: "registered"},
+	}, tpls: p.templates, template: "go-worker", hostMiB: 12288, formOn: true}
+	m, err := pp.ProjectPages(context.Background())
+	if err != nil || m.Template != "go-worker" || m.HostMemoryMiB != 12288 || !m.FormOn || len(m.Rows) != 2 {
+		t.Fatalf("%+v %v", m, err)
+	}
+	api, db := m.Rows[0], m.Rows[1]
+	if api.Limits[0] != (dashboard.ProjectLimit{Value: 3072, FromProject: true, Ceiling: 6144}) || api.Limits[1] != (dashboard.ProjectLimit{Value: 1, FromProject: true, Ceiling: 4}) ||
+		api.Limits[2] != (dashboard.ProjectLimit{Value: 1024, Ceiling: 4096}) || api.Limits[4] != (dashboard.ProjectLimit{Value: 3, FromProject: true, Ceiling: projects.MaxLimitRuns}) {
+		t.Errorf("api: %+v", api.Limits)
+	}
+	if db.Limits[0] != (dashboard.ProjectLimit{Value: 4096, Ceiling: 6144}) || db.Limits[3] != (dashboard.ProjectLimit{Value: 20, Ceiling: 200}) || db.Limits[4].Value != 0 || db.Limits[4].FromProject {
+		t.Errorf("db: %+v", db.Limits)
+	}
+	// a template that is not there: no template name, the code's bounds, nothing of the template's values
+	pp.template = "gone"
+	m, _ = pp.ProjectPages(context.Background())
+	if m.Template != "" || m.Rows[1].Limits[0].Value != 0 || m.Rows[1].Limits[0].Ceiling != 32<<10 {
+		t.Errorf("no template: %+v", m.Rows[1].Limits[0])
+	}
+}
+
+func TestTheProjectPagesSourceExistsOnlyWithARegistryAndATemplateSet(t *testing.T) {
+	env := func(string) string { return "" }
+	if projectPagesSource(env, nil, nil) != nil {
+		t.Error("a source without a registry")
+	}
+	if projectPagesSource(env, &projectsWiring{}, &workspaceRuntime{}) != nil {
+		t.Error("a source without templates")
+	}
+}
+
+func TestTheLimitsFormIsOfferedOnlyWhereItsPostCanWork(t *testing.T) {
+	for _, c := range []struct {
+		socket          string
+		writer, checker bool
+		want            bool
+	}{{"/run/p.sock", true, true, true}, {"", true, true, false}, {"/run/p.sock", false, true, false}, {"/run/p.sock", true, false, false}} {
+		if got := limitsFormOn(c.socket, c.writer, c.checker); got != c.want {
+			t.Errorf("%+v: %v", c, got)
+		}
 	}
 }
