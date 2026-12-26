@@ -15,7 +15,7 @@ func TestADR033A1SaysWhatTheRefreshDoesAndWhatItDoesNot(t *testing.T) {
 	s := string(b)
 	for _, w := range []string{"# ADR-033 Amendment A1", "one exception", "`RefreshArgv`", "inside the project's root lock", "never refreshed for", "is ever touched by it", "`+HEAD:refs/heads/<branch>`",
 		"not touched", "no checkout", "`workspace.note`", "one fixed sentence", "`.git/cirak-refreshed`", "`core.hooksPath=/dev/null`", "`--no-recurse-submodules`", "`fetch.fsckObjects`", "built** from the validated remote",
-		"`projects.clone_timeout_s`", "`projects.clone_max_bytes`", "UNVERIFIED", "WP5-DQ-1", "WP5-DQ-2", "Not done, and not verified", "never stops the workspace"} {
+		"`projects.clone_timeout_s`", "`projects.clone_max_bytes`", "UNVERIFIED", "WP5-DQ-1", "WP5-DQ-2", "Not done, and not verified", "never stops the workspace", "`MaxRefreshTime`", "`cleanPartial`", "`objects/pack/tmp_pack_*`", "no reader of the clone's working-tree files exists", "only `create_session{project}` is a way", "Who waits, and for how long", "followRedirects=false", "WP5-DQ-3", "so the `branch` the answer tells is the old name"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("the record does not say %q", w)
 		}

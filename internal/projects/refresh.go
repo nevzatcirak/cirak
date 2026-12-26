@@ -76,8 +76,12 @@ func NewRefresher(cfg *Config, run Runner) *Refresher {
 	return &Refresher{cfg: cfg, run: run, now: time.Now, poll: 250 * time.Millisecond}
 }
 
-// Refresh fetches the default branch of the clone <clone_root>/<name> from rem and returns nil; on a refusal or a failure the clone is exactly as it was (git updates its refs last, after
-// every object is checked) and the error is closed. age is how old the clone's state is when the refresh did not happen (the last refresh, or the clone's own creation), and 0 when it
+// MaxRefreshTime is the longest one refresh may take: the clone's own bound (projects.clone_timeout_s, 600 s by default) is for the first clone of a whole repository, a refresh is a delta
+// that improves an interactive call (create_session) which holds the project's lock while it runs (FIX-1926, review #1934 P3-2).
+const MaxRefreshTime = 60 * time.Second
+
+// Refresh fetches the default branch of the clone <clone_root>/<name> from rem and returns nil; on a refusal or a failure the clone's refs and objects are as they were (git updates its refs
+// last, after every object is checked) and what git was writing when it was stopped (a partial pack) is removed, so the clone's disk measure is the one it had before (cleanPartial); the error is closed. age is how old the clone's state is when the refresh did not happen (the last refresh, or the clone's own creation), and 0 when it
 // did. The caller serialises a project's refresh and seed (the ensurer's lock of the project's root); a second refresh of the same clone at the same time is refused here as well.
 func (r *Refresher) Refresh(ctx context.Context, name string, rem Remote) (age time.Duration, err *Error) {
 	if r == nil || r.cfg == nil || r.run == nil {
@@ -146,6 +150,7 @@ func (r *Refresher) checkSource(dest string, rem Remote) (branch string, since t
 	}
 	defer root.Close()
 	since = clonedAt(root)
+	cleanPartial(root) // what a stopped fetch of an earlier run left is not the clone's size
 	for _, p := range []string{".git/objects/info/alternates", ".git/objects/info/http-alternates", ".git/shallow", ".git/info/grafts", ".git/commondir"} {
 		if _, lerr := root.Lstat(p); !errors.Is(lerr, fs.ErrNotExist) {
 			return "", since, fail("UPSTREAM_FAILURE", ReasonRefreshSource, "the clone has an entry the refresh does not accept")
@@ -212,7 +217,11 @@ func (r *Refresher) fetch(ctx context.Context, dest string, rem Remote, branch s
 	}
 	spec := RunSpec{Argv: RefreshArgv(rem, r.cfg.CredentialHelper, filepath.Join(dest, ".git"), branch), Env: CloneEnv(home, gitConfig), Dir: home}
 
-	rctx, cancel := context.WithTimeout(ctx, r.cfg.CloneTimeout)
+	bound := r.cfg.CloneTimeout
+	if bound <= 0 || bound > MaxRefreshTime {
+		bound = MaxRefreshTime
+	}
+	rctx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
 	var over atomic.Bool
 	stop := make(chan struct{})
@@ -240,6 +249,12 @@ func (r *Refresher) fetch(ctx context.Context, dest string, rem Remote, branch s
 	wg.Wait()
 	if n, derr := diskUse(dest); derr == nil && n > r.cfg.CloneMaxBytes { // the monitor polls: a fetch that passed the bound between two polls is measured once more
 		over.Store(true)
+	}
+	if rerr != nil || res.ExitCode != 0 { // git was stopped (SIGKILL: it cannot clean up) or failed: what it was writing is not part of the clone
+		if root, oerr := os.OpenRoot(dest); oerr == nil {
+			cleanPartial(root)
+			root.Close()
+		}
 	}
 	switch {
 	case errors.Is(rerr, ErrNotStarted):
@@ -277,4 +292,41 @@ func markRefreshed(dest string, now time.Time) error {
 		werr = cerr
 	}
 	return werr
+}
+
+// cleanPartial removes what git leaves behind when it is stopped in the middle of a fetch and cannot clean up after itself: `objects/pack/tmp_pack_*` and `tmp_idx_*` (regular files) and the
+// `objects/incoming-*` directories (their regular files, then the directory). Only those names, only regular files, all through the root (a link is never followed and never removed);
+// they are the Bridge's own files and part of no object the clone has: git moves a finished pack to its final name, so a name with these prefixes is never a pack in use. Errors are
+// ignored: a file that stays is only what it was before.
+func cleanPartial(root *os.Root) {
+	if d, err := root.Open(".git/objects/pack"); err == nil {
+		ents, _ := d.ReadDir(-1)
+		d.Close()
+		for _, e := range ents {
+			if n := e.Name(); e.Type().IsRegular() && (strings.HasPrefix(n, "tmp_pack_") || strings.HasPrefix(n, "tmp_idx_")) {
+				_ = root.Remove(".git/objects/pack/" + n)
+			}
+		}
+	}
+	if d, err := root.Open(".git/objects"); err == nil {
+		ents, _ := d.ReadDir(-1)
+		d.Close()
+		for _, e := range ents {
+			n := e.Name()
+			if !e.IsDir() || !strings.HasPrefix(n, "incoming-") {
+				continue
+			}
+			dir := ".git/objects/" + n
+			if sub, err := root.Open(dir); err == nil {
+				inner, _ := sub.ReadDir(-1)
+				sub.Close()
+				for _, f := range inner {
+					if f.Type().IsRegular() {
+						_ = root.Remove(dir + "/" + f.Name())
+					}
+				}
+			}
+			_ = root.Remove(dir)
+		}
+	}
 }

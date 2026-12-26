@@ -3,6 +3,7 @@ package projects
 import (
 	"context"
 	"errors"
+	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -332,5 +333,246 @@ func TestARealGitRefreshMovesTheBranchAndNothingElse(t *testing.T) {
 	}
 	if _, serr := os.Lstat(filepath.Join(seeded, "b.txt")); serr != nil {
 		t.Errorf("the seeded copy lacks b.txt: %v", serr)
+	}
+}
+
+// FIX-1926 P2-1 (reviews #1933 D and #1934 A): git is stopped with SIGKILL and cannot remove what it was writing: a partial pack stays in the clone, and counted against
+// projects.clone_max_bytes it made every later refresh (`refresh_too_large`) and the seed (`seed_too_large`) refuse the project.
+func leaveResidue(t *testing.T, dest string, size int) {
+	t.Helper()
+	pack := filepath.Join(dest, ".git", "objects", "pack")
+	inc := filepath.Join(dest, ".git", "objects", "incoming-x1y2z3")
+	for _, d := range []string{pack, inc} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{filepath.Join(pack, "tmp_pack_AbC123"), filepath.Join(pack, "tmp_idx_DeF456"), filepath.Join(inc, "obj")} {
+		if err := os.WriteFile(f, make([]byte, size), 0o444); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAFetchThatEndedBadlyLeavesNoPartialPackAndTheDiskMeasureIsTheFirstOne(t *testing.T) {
+	for name, c := range map[string]struct {
+		fn     func(g *refreshRig) func(context.Context, RunSpec) (RunResult, error)
+		reason string
+	}{
+		"stopped at the time bound": {func(g *refreshRig) func(context.Context, RunSpec) (RunResult, error) {
+			return func(ctx context.Context, _ RunSpec) (RunResult, error) {
+				leaveResidue(t, g.dest, 1<<10)
+				<-ctx.Done()
+				return RunResult{}, ctx.Err()
+			}
+		}, ReasonRefreshTimeout},
+		"stopped at the size bound": {func(g *refreshRig) func(context.Context, RunSpec) (RunResult, error) {
+			return func(ctx context.Context, _ RunSpec) (RunResult, error) {
+				leaveResidue(t, g.dest, 1<<20)
+				<-ctx.Done()
+				return RunResult{}, ctx.Err()
+			}
+		}, ReasonRefreshTooBig},
+		"git exits non-zero": {func(g *refreshRig) func(context.Context, RunSpec) (RunResult, error) {
+			return func(context.Context, RunSpec) (RunResult, error) {
+				leaveResidue(t, g.dest, 1<<10)
+				return RunResult{ExitCode: 128}, nil
+			}
+		}, ReasonRefreshFailed},
+		"the request is cancelled": {func(g *refreshRig) func(context.Context, RunSpec) (RunResult, error) {
+			return func(ctx context.Context, _ RunSpec) (RunResult, error) {
+				leaveResidue(t, g.dest, 1<<10)
+				<-ctx.Done()
+				return RunResult{}, ctx.Err()
+			}
+		}, ReasonRefreshFailed},
+	} {
+		g := newRefreshRig(t)
+		g.h.cfg.CloneTimeout = 150 * time.Millisecond
+		g.h.cfg.CloneMaxBytes = 1 << 20
+		// a finished pack of an earlier fetch is the clone's own and stays
+		keep := filepath.Join(g.dest, ".git", "objects", "pack", "pack-0123.pack")
+		if err := os.MkdirAll(filepath.Dir(keep), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(keep, make([]byte, 4<<10), 0o444); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := diskUse(g.dest)
+		g.run.fn = c.fn(g)
+		ctx := context.Background()
+		if name == "the request is cancelled" {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithCancel(ctx)
+			g.h.cfg.CloneTimeout = time.Minute
+			go func() { time.Sleep(60 * time.Millisecond); cancel() }()
+		}
+		if _, err := g.r.Refresh(ctx, "shyntr", g.rem); err == nil || err.Reason != c.reason {
+			t.Errorf("%s: %v, want %s", name, err, c.reason)
+			continue
+		}
+		if after, _ := diskUse(g.dest); after != before {
+			t.Errorf("%s: the clone measures %d after the failed fetch, %d before", name, after, before)
+		}
+		if _, err := os.Lstat(keep); err != nil {
+			t.Errorf("%s: a finished pack was removed: %v", name, err)
+		}
+		// the next refresh is not refused for what the last one left
+		g.run.fn = func(context.Context, RunSpec) (RunResult, error) { return RunResult{}, nil }
+		g.h.cfg.CloneTimeout = time.Minute
+		if _, err := g.r.Refresh(context.Background(), "shyntr", g.rem); err != nil {
+			t.Errorf("%s: the next refresh: %v", name, err)
+		}
+	}
+}
+
+// A clone that an earlier run (or an earlier release) left with a partial pack is cleaned before it is measured, so it is neither refused nor counted.
+func TestAPartialPackFromAnEarlierRunIsRemovedBeforeTheClonesSizeIsLookedAt(t *testing.T) {
+	g := newRefreshRig(t)
+	g.h.cfg.CloneMaxBytes = 1 << 20
+	leaveResidue(t, g.dest, 2<<20) // past the bound by itself
+	if _, err := g.r.Refresh(context.Background(), "shyntr", g.rem); err != nil {
+		t.Fatalf("a clone whose only excess is a partial pack: %v", err)
+	}
+	if n, _ := diskUse(g.dest); n > g.h.cfg.CloneMaxBytes {
+		t.Errorf("the clone still measures %d", n)
+	}
+	// only those names: a file of the same directory with another name is not touched, and a link is not followed
+	pack := filepath.Join(g.dest, ".git", "objects", "pack")
+	other := filepath.Join(pack, "tmp_notes.txt")
+	if err := os.WriteFile(other, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "victim")
+	if err := os.WriteFile(outside, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(pack, "tmp_pack_link")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.r.Refresh(context.Background(), "shyntr", g.rem); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("a file that is not a git temporary name was removed: %v", err)
+	}
+	if b, err := os.ReadFile(outside); err != nil || string(b) != "keep" {
+		t.Errorf("a link was followed: %q %v", b, err)
+	}
+}
+
+// P3-1 of review #1933: the check of the clone AFTER the fetch is the only proof that the fetch wrote no hook and no second remote.
+func TestWhatTheFetchLeftIsCheckedAsTheCloneIsChecked(t *testing.T) {
+	for name, leave := range map[string]func(dest string){
+		"an executable hook": func(dest string) {
+			_ = os.MkdirAll(filepath.Join(dest, ".git", "hooks"), 0o755)
+			_ = os.WriteFile(filepath.Join(dest, ".git", "hooks", "post-merge"), []byte("#!/bin/sh\n"), 0o755)
+		},
+		"another URL for the origin": func(dest string) {
+			_ = os.WriteFile(filepath.Join(dest, ".git", "config"), []byte("[remote \"origin\"]\n\turl = https://example.com/x/y.git\n"), 0o644)
+		},
+	} {
+		g := newRefreshRig(t)
+		g.run.fn = func(context.Context, RunSpec) (RunResult, error) { leave(g.dest); return RunResult{}, nil }
+		_, err := g.r.Refresh(context.Background(), "shyntr", g.rem)
+		if err == nil || err.Reason != ReasonRefreshSource {
+			t.Errorf("%s: %v, want %s", name, err, ReasonRefreshSource)
+		}
+		if _, serr := os.Lstat(filepath.Join(g.dest, RefreshedMarker)); serr == nil {
+			t.Errorf("%s: a refresh that failed the check recorded a time", name)
+		}
+	}
+}
+
+// The names cleanPartial removes are the ones real git leaves: a real `git index-pack --stdin` fed half a pack and killed with SIGKILL (the way ExecRunner stops git), in a real clone.
+func TestRealGitLeavesTheTemporaryNamesTheCleanupRemoves(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not installed")
+	}
+	env := []string{"HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "PATH=/usr/bin:/bin", "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@invalid"}
+	g := func(dir string, in []byte, args ...string) []byte {
+		cmd := exec.Command(git, args...)
+		cmd.Dir, cmd.Env = dir, env
+		if in != nil {
+			cmd.Stdin = strings.NewReader(string(in))
+		}
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return out
+	}
+	src := filepath.Join(t.TempDir(), "src")
+	g("", nil, "init", "-q", "-b", "main", src)
+	blob := make([]byte, 1<<20)
+	rnd := rand.New(rand.NewSource(7)) // incompressible: the pack is as large as the file
+	_, _ = rnd.Read(blob)
+	if err := os.WriteFile(filepath.Join(src, "big.bin"), blob, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g(src, nil, "add", "big.bin")
+	g(src, nil, "commit", "-q", "-m", "one")
+	pack := g(src, []byte("HEAD\n"), "pack-objects", "--revs", "--stdout")
+	g_ := newRefreshRig(t)
+	gitDir := filepath.Join(g_.dest, ".git")
+	if err := os.MkdirAll(filepath.Join(gitDir, "objects", "pack"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(gitDir, "refs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(git, "--git-dir="+gitDir, "index-pack", "--stdin")
+	cmd.Env = env
+	w, _ := cmd.StdinPipe()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write(pack[:len(pack)/2])
+	var left string
+	for i := 0; i < 200 && left == ""; i++ {
+		es, _ := os.ReadDir(filepath.Join(gitDir, "objects", "pack"))
+		for _, e := range es {
+			if strings.HasPrefix(e.Name(), "tmp_pack_") {
+				left = e.Name()
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	if left == "" {
+		t.Skip("this git keeps no tmp_pack_ file while it reads a pack")
+	}
+	if _, err := g_.r.Refresh(context.Background(), "shyntr", g_.rem); err != nil {
+		t.Fatalf("a clone that real git left with a partial pack: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(gitDir, "objects", "pack", left)); err == nil {
+		t.Errorf("%s of real git stayed", left)
+	}
+}
+
+// FIX-1926 (review #1934 P3-2): a refresh has a time bound of its own, 60 s at most, whatever projects.clone_timeout_s says.
+func TestARefreshIsBoundedBySixtySecondsWhateverTheCloneTimeoutSays(t *testing.T) {
+	for name, c := range map[string]struct {
+		cfg  time.Duration
+		want time.Duration
+	}{"the default clone timeout": {10 * time.Minute, MaxRefreshTime}, "a shorter one": {20 * time.Second, 20 * time.Second}} {
+		g := newRefreshRig(t)
+		g.h.cfg.CloneTimeout = c.cfg
+		var left time.Duration
+		g.run.fn = func(ctx context.Context, _ RunSpec) (RunResult, error) {
+			dl, ok := ctx.Deadline()
+			if ok {
+				left = time.Until(dl)
+			}
+			return RunResult{}, nil
+		}
+		if _, err := g.r.Refresh(context.Background(), "shyntr", g.rem); err != nil {
+			t.Fatal(err)
+		}
+		if left <= 0 || left > c.want || left < c.want-5*time.Second {
+			t.Errorf("%s: the fetch had %v, want about %v", name, left, c.want)
+		}
 	}
 }
