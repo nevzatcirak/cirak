@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -48,6 +49,16 @@ func TestADR022A2SaysWhatItDecidesSlicesAndLeavesOpen(t *testing.T) {
 	}
 	if n := strings.Count(s, "(default 4, at most 16)"); n != 2 { // max_runs and max_workspaces_per_project
 		t.Errorf("the record gives \"(default 4, at most 16)\" %d times, want 2 (max_runs, max_workspaces_per_project)", n)
+	}
+	// every question is an entry of section 8, not only a word elsewhere (DQ-1..6 of the record, DQ-7..11 of review #1964 and FIX-1950)
+	if q := strings.Index(s, "## 8. Design questions"); q < 0 {
+		t.Error("the record has no section 8 of design questions")
+	} else {
+		for n := 1; n <= 11; n++ {
+			if !strings.Contains(s[q:], fmt.Sprintf("\n- **SHARE-WS-DQ-%d", n)) {
+				t.Errorf("SHARE-WS-DQ-%d is not an entry of section 8", n)
+			}
+		}
 	}
 	if strings.Contains(s, "as the create body's intent") {
 		t.Error("the record again says the create body sets no swap above the limit: BuildBody sets no MemorySwap (review #1964 P2-1)")
