@@ -69,3 +69,30 @@ func TestADR022A2SaysWhatItDecidesSlicesAndLeavesOpen(t *testing.T) {
 		t.Error("the slices are not limits, then names, then agents")
 	}
 }
+
+// SHARE-1 (task #2012): the record says what slice 3 built, and the numbers and words it gives are the code's.
+func TestADR022A2Section10SaysWhatSlice3BuiltAndTheCodeAgrees(t *testing.T) {
+	b, err := os.ReadFile("../../docs/adr/ADR-022-A2-several-agents-of-a-project.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, "## 10. Slice 3 as built")
+	if i < 0 {
+		t.Fatal("the record has no section 10")
+	}
+	for _, w := range []string{"SHARE-1, task #2012", "`<state>/<id>/layout`", "**The layout is that file, not a field of `workspace.Record`**", "`Seeder.AddAgent`", "`renameat2(RENAME_NOREPLACE)`",
+		"**Before each new agent's copy the Bridge's clone is refreshed**", "**no name is a new agent**", "`limits.max_runs`", "1 to 16, default 4", "`workspace_runs_full`", "`workspace_agent_exists`",
+		"`workspace_agent_branch`", "`workspace_agent_layout`", "`workspace_agent_name`", "`list_catalog`", "`CleanCatalogProject`", "**Not built here", "**UNVERIFIED**", "Worker B"} {
+		if !strings.Contains(s[i:], w) {
+			t.Errorf("section 10 does not say %q", w)
+		}
+	}
+	if DefaultMaxRuns != 4 || MaxMaxRuns != 16 || ReasonRunsFull != "workspace_runs_full" || ReasonAgentExists != "workspace_agent_exists" || ReasonAgentBranch != "workspace_agent_branch" ||
+		ReasonAgentLayout != "workspace_agent_layout" || ReasonAgentName != "workspace_agent_name" {
+		t.Error("a number or a closed word of section 10 is not the code's")
+	}
+	if !strings.Contains(s[:i], "*(Built by SHARE-1, task #2012: section 10.)*") {
+		t.Error("slice 3 of section 7 does not point to section 10")
+	}
+}

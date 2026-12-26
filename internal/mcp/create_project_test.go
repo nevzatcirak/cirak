@@ -3,10 +3,16 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/mcpclient"
+	"github.com/nevzatcirak/cirak/internal/security"
 )
 
 // ADR-022 A1 WP3 (task #1835): create_session{project}: a name, never a path; the answer's workspace object says the truth; replay; the closed refusals.
@@ -249,7 +255,7 @@ func TestTheCreateSchemaOffersAProjectAndNoPathUrlTemplateOrSecretField(t *testi
 		if _, ok := tool.InputSchema.Properties["project"]; !ok {
 			t.Error("create_session has no project")
 		}
-		want := map[string]bool{"harness": true, "root": true, "project": true, "subdirectory": true, "title": true, "idempotency_key": true}
+		want := map[string]bool{"harness": true, "root": true, "project": true, "agent": true, "subdirectory": true, "title": true, "idempotency_key": true} // agent: SHARE-1 (ADR-022 A2 3.2, D139)
 		for k := range tool.InputSchema.Properties {
 			if !want[k] {
 				t.Errorf("create_session has the field %q", k)
@@ -274,10 +280,10 @@ func TestTheCreateSchemaOffersAProjectAndNoPathUrlTemplateOrSecretField(t *testi
 }
 
 func TestTheWorkspaceObjectHasExactlyTheFieldsOfTheADR(t *testing.T) {
-	raw, _ := json.Marshal(WorkspaceInfo{ID: "ws_x", State: "running", Reason: "not_seeded", Created: true, Seeded: true, Branch: "main", BranchUnknown: true, CanPush: true})
+	raw, _ := json.Marshal(WorkspaceInfo{ID: "ws_x", State: "running", Name: "main", Agent: "main", Directory: "/work/main", Reason: "not_seeded", Created: true, Seeded: true, Branch: "main", BranchUnknown: true, CanPush: true})
 	var m map[string]any
 	_ = json.Unmarshal(raw, &m)
-	want := map[string]bool{"id": true, "state": true, "reason": true, "created": true, "seeded": true, "branch": true, "branch_unknown": true, "can_push": true}
+	want := map[string]bool{"id": true, "state": true, "name": true, "agent": true, "directory": true, "reason": true, "created": true, "seeded": true, "branch": true, "branch_unknown": true, "can_push": true} // name, agent, directory: SHARE-1 (A2 section 6)
 	if len(m) != len(want) {
 		t.Errorf("%s", raw)
 	}
@@ -334,5 +340,123 @@ func TestTheWorkspaceRefusalNamesNoRootForAProject(t *testing.T) {
 	}
 	if got := workspaceRefusal(&WorkspaceError{Reason: "workspace_quota"}).Error(); !strings.Contains(got, "workspace_quota") {
 		t.Errorf("the closed reason is not told: %q", got)
+	}
+}
+
+// SHARE-1 (task #2012, ADR-022 A2 3.2): create_session{project, agent}.
+
+type agentWS struct {
+	*projWS
+	got []string // root|agent|subdir of each call
+}
+
+func (a *agentWS) ProjectAgentWorkDir(ctx context.Context, root, agent, subdir string) (string, string, WorkspaceView, error) {
+	a.got = append(a.got, root+"|"+agent+"|"+subdir)
+	d, id, err := a.fakeWorkspaces.WorkDir(ctx, root, "")
+	v := a.view
+	if agent != "" {
+		v.Agent, v.Dir = agent, "/work/"+agent
+	}
+	return d + "/" + agent, id, v, err
+}
+
+func TestAnAgentIsPassedToTheWorkspaceSourceAndTheAnswerNamesIt(t *testing.T) {
+	e, f, pw, _ := projEnv(t, "")
+	aw := &agentWS{projWS: pw}
+	e.cc.SetWorkspaces(aw)
+	out, err := e.create(args{Project: "api", Agent: "docs", Subdirectory: "pkg", IdempotencyKey: "key-agent-001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(aw.got) != 1 || aw.got[0] != boundRoot+"|docs|pkg" {
+		t.Fatalf("the source was asked %v", aw.got)
+	}
+	if out.Workspace == nil || out.Workspace.Agent != "docs" || out.Workspace.Directory != "/work/docs" || out.Workspace.Name != "main" {
+		t.Errorf("the workspace object: %+v", out.Workspace)
+	}
+	if f.n() != 1 || !strings.HasSuffix(f.calls[0].Dir, "/docs") {
+		t.Errorf("the bootstrap ran in %+v", f.calls)
+	}
+	// no agent is passed as empty (a new agent); the same key with another agent is another request
+	if _, err := e.create(args{Project: "api", IdempotencyKey: "key-agent-002"}); err != nil || aw.got[1] != boundRoot+"||" {
+		t.Errorf("no agent: %v %v", err, aw.got)
+	}
+	if _, err := e.create(args{Project: "api", Agent: "other", Subdirectory: "pkg", IdempotencyKey: "key-agent-001"}); codeOf(err) != "IDEMPOTENCY_CONFLICT" {
+		t.Errorf("the same key with another agent: %v", err)
+	}
+}
+
+func TestAnAgentThatIsNotANameOrComesWithoutAProjectIsRefusedBeforeAnything(t *testing.T) {
+	e, f, pw, _ := projEnv(t, "")
+	aw := &agentWS{projWS: pw}
+	e.cc.SetWorkspaces(aw)
+	for _, bad := range []string{"Docs", "a b", "../x", "a/b", ".git", "1a", strings.Repeat("a", 17)} {
+		if _, err := e.create(args{Project: "api", Agent: bad, IdempotencyKey: "key-agent-bad1"}); codeOf(err) != "INVALID_INPUT" {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	if _, err := e.create(args{Root: e.rootA, Agent: "docs", IdempotencyKey: "key-agent-bad2"}); codeOf(err) != "INVALID_INPUT" {
+		t.Errorf("an agent with a root: %v", err)
+	}
+	if len(aw.got) != 0 || f.n() != 0 {
+		t.Errorf("a refused agent reached the source (%v) or the bootstrap (%d)", aw.got, f.n())
+	}
+	// a source that serves no agent refuses one rather than opening the project in the shared directory
+	e2, f2, _, _ := projEnv(t, "")
+	if _, err := e2.create(args{Project: "api", Agent: "docs", IdempotencyKey: "key-agent-bad3"}); codeOf(err) != "FORBIDDEN" || f2.n() != 0 {
+		t.Errorf("an agent on a source without agents: %v (%d bootstraps)", err, f2.n())
+	}
+}
+
+func TestACatalogProjectIsCleanedToTheClosedWordsAndNoHostPath(t *testing.T) {
+	p := CleanCatalogProject(CatalogProject{Name: "api", State: "bound", Workspaces: []CatalogWorkspace{
+		{Name: "main", State: "running", Agents: []CatalogAgent{
+			{Name: "main", Directory: "/work/main", Running: true}, {Name: "a2", Directory: "/work/a2"},
+			{Name: "Bad", Directory: "/work/Bad"}, {Name: "x", Directory: "/var/lib/cirak/ws/x/work/x"}, {Name: "y", Directory: "/work/../etc"}, {Name: "z", Directory: "/work/z\n"},
+		}},
+		{Name: "../x", State: "running"},
+		{Name: "b", State: "/srv/state/leak"},
+	}})
+	if len(p.Workspaces) != 2 || p.Workspaces[0].State != "running" || p.Workspaces[1].State != "unknown" {
+		t.Fatalf("workspaces %+v", p.Workspaces)
+	}
+	if as := p.Workspaces[0].Agents; len(as) != 2 || as[0].Name != "main" || !as[0].Running || as[1].Name != "a2" {
+		t.Errorf("agents %+v", as)
+	}
+	if p.Workspaces[1].Agents == nil {
+		t.Error("a workspace with no agent lists null, not []")
+	}
+}
+
+// The agent travels the whole way: the tool's input, the conversion to args, the workspace source. (A mutant that drops it in the conversion is killed here.)
+func TestAnAgentOverTheMCPTransportReachesTheWorkspaceSource(t *testing.T) {
+	e, _, pw, _ := projEnv(t, "")
+	aw := &agentWS{projWS: pw}
+	e.cc.SetWorkspaces(aw)
+	pol, err := security.New([]string{e.rootA}, []string{"ses_none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.s.Policy = pol
+	e.s.Token = strings.Repeat("t", 32)
+	ts := httptest.NewServer(e.s)
+	t.Cleanup(ts.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	client, err := mcpclient.Connect(ctx, ts.URL, e.s.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	out := decode[CreateOutput](t, invoke(t, client, "create_session", map[string]any{"project": "api", "agent": "docs", "idempotency_key": "key-mcp-agent01"}, false))
+	if len(aw.got) != 1 || aw.got[0] != boundRoot+"|docs|" || out.Workspace == nil || out.Workspace.Agent != "docs" {
+		t.Fatalf("source %v, answer %+v", aw.got, out.Workspace)
+	}
+	// the schema refuses a name that is not an agent's before the handler runs
+	cctx, ccancel := context.WithTimeout(ctx, 3*time.Second)
+	defer ccancel()
+	r, err := client.CallTool(cctx, &sdk.CallToolParams{Name: "create_session", Arguments: map[string]any{"project": "api", "agent": "../x", "idempotency_key": "key-mcp-agent02"}})
+	if err == nil && (r == nil || !r.IsError) {
+		t.Error("a path as an agent was accepted")
 	}
 }

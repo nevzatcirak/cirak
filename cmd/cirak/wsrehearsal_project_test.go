@@ -96,7 +96,7 @@ func rehearseAProject(t *testing.T, r *e2eRig, rights string) {
 	var catalog mcp.ProjectOpenLister
 	listed := func() []mcp.CatalogProject { t.Helper(); return catalog.ChatProjects(context.Background()) }
 	catalog = chatProjects{b: wsbind.New(cloneRoot, []string{"acme"}, reg, workspace.NewRegistry(r.store), nil), reg: listReg{reg}, tpl: "go-worker", wired: func() bool { return r.ens.seederWired() }}
-	if ps := listed(); len(ps) != 1 || ps[0] != (mcp.CatalogProject{Name: "api", State: "bindable"}) {
+	if ps := listed(); len(ps) != 1 || (ps[0].Name != "api" || ps[0].State != "bindable") {
 		t.Fatalf("the catalog's projects before the create: %v", ps)
 	}
 
@@ -106,7 +106,7 @@ func rehearseAProject(t *testing.T, r *e2eRig, rights string) {
 	if !strings.HasPrefix(sid, "claudecode:") {
 		t.Fatalf("create_session = %v", created)
 	}
-	if w, _ := created["workspace"].(map[string]any); w == nil || w["seeded"] != true || w["branch"] != "main" || w["can_push"] == true || w["created"] != true || w["id"] != string(id) {
+	if w, _ := created["workspace"].(map[string]any); w == nil || w["seeded"] != true || w["branch"] != "cirak/main" || w["agent"] != "main" || w["directory"] != "/work/main" || w["can_push"] == true || w["created"] != true || w["id"] != string(id) {
 		t.Errorf("the workspace of the answer: %v", created["workspace"])
 	}
 	// WP5: the rig's clone is a plain `git init` with no origin, which the refresh's checks refuse (and a test must not reach a network): the workspace is still seeded from it, and the answer
@@ -124,16 +124,16 @@ func rehearseAProject(t *testing.T, r *e2eRig, rights string) {
 	if _, has := created["root"]; has {
 		t.Errorf("the project form told a root: %v", created)
 	}
-	if ps := listed(); len(ps) != 1 || ps[0] != (mcp.CatalogProject{Name: "api", State: "bound"}) {
+	if ps := listed(); len(ps) != 1 || (ps[0].Name != "api" || ps[0].State != "bound") {
 		t.Errorf("the catalog's projects after the create: %v", ps)
 	}
 	if b, _ := os.ReadFile(filepath.Join(wsDir, "seed")); strings.TrimSpace(string(b)) != "done" {
 		t.Fatalf("the seed marker is %q", b)
 	}
-	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "README.md")); err != nil || string(b) != "the api project\n" {
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "main", "README.md")); err != nil || string(b) != "the api project\n" {
 		t.Fatalf("work/README.md: %q %v", b, err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(wsDir, "work", ".git", "HEAD")); strings.TrimSpace(string(b)) != "ref: refs/heads/main" {
+	if b, _ := os.ReadFile(filepath.Join(wsDir, "work", "main", ".git", "HEAD")); strings.TrimSpace(string(b)) != "ref: refs/heads/cirak/main" {
 		t.Errorf(".git/HEAD says %q", b)
 	}
 	rec, err := workspace.NewRegistry(r.store).Get(context.Background(), id)
@@ -149,7 +149,7 @@ func rehearseAProject(t *testing.T, r *e2eRig, rights string) {
 		t.Fatal("the cache is inside the work tree")
 	}
 	uuid := strings.TrimPrefix(sid, "claudecode:")
-	transcript := filepath.Join(wsDir, "claude", "projects", "-work", uuid+".jsonl")
+	transcript := filepath.Join(wsDir, "claude", "projects", "-work-main", uuid+".jsonl")
 	last := func() string {
 		b, err := os.ReadFile(transcript)
 		if err != nil {
@@ -168,12 +168,12 @@ func rehearseAProject(t *testing.T, r *e2eRig, rights string) {
 
 	// 2. a prompt that reads a file of the repository: the container sees the project's own file, in /work
 	prompt(cs, "rehearsal-proj-0002", "read README.md")
-	if l := last(); !strings.Contains(l, "seen 1 earlier turn(s) in /work") || !strings.Contains(l, "file says: the api project") {
+	if l := last(); !strings.Contains(l, "seen 1 earlier turn(s) in /work/main") || !strings.Contains(l, "file says: the api project") {
 		t.Fatalf("the first prompt did not read the repository: %s", l)
 	}
 	// 3. a second prompt sees the first
 	prompt(cs, "rehearsal-proj-0003", "again")
-	if l := last(); !strings.Contains(l, "seen 2 earlier turn(s) in /work") {
+	if l := last(); !strings.Contains(l, "seen 2 earlier turn(s) in /work/main") {
 		t.Fatalf("the second prompt: %s", l)
 	}
 	if r.archive {
@@ -197,7 +197,7 @@ func rehearseAProject(t *testing.T, r *e2eRig, rights string) {
 		if l := last(); !strings.Contains(l, "last commit: a change by the run") {
 			t.Fatalf("the next prompt does not see the commit: %s", l)
 		}
-		if b, _ := os.ReadFile(filepath.Join(wsDir, "work", "README.md")); string(b) != "the api project\nchanged by the run\n" {
+		if b, _ := os.ReadFile(filepath.Join(wsDir, "work", "main", "README.md")); string(b) != "the api project\nchanged by the run\n" {
 			t.Errorf("the workspace's README.md: %q", b)
 		}
 		if b, _ := os.ReadFile(filepath.Join(project, "README.md")); string(b) != "the api project\n" {

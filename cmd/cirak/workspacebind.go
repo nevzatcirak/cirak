@@ -79,6 +79,8 @@ type chatProjects struct {
 	tpl string
 	// wired says whether a new bound workspace can be made at all (the ensurer's seederWired); nil is "no": a project is not offered as bindable that the build would refuse
 	wired func() bool
+	// agentsOf lists the agents of a bound workspace (SHARE-1, ADR-022 A2 section 6): name, container directory, and whether a run holds a slot in it; nil lists none.
+	agentsOf func(rec workspace.Record) []mcp.CatalogAgent
 }
 
 func (c chatProjects) ChatProjects(ctx context.Context) []mcp.CatalogProject {
@@ -93,7 +95,12 @@ func (c chatProjects) ChatProjects(ctx context.Context) []mcp.CatalogProject {
 		}
 		switch _, err := c.b.Lookup(ctx, root); {
 		case err == nil:
-			out = append(out, mcp.CatalogProject{Name: e.Name, State: "bound"})
+			p := mcp.CatalogProject{Name: e.Name, State: "bound"}
+			if c.agentsOf != nil {
+				rec, _ := c.b.Lookup(ctx, root) // the same record the case above admitted
+				p.Workspaces = []mcp.CatalogWorkspace{{Name: "main", State: string(rec.Status), Agents: c.agentsOf(rec)}}
+			}
+			out = append(out, mcp.CleanCatalogProject(p))
 		case errors.Is(err, wsbind.ErrNotBound):
 			// bindable means a create would make the workspace: a default template, and a seeder wired (review #1870 P3-1), else the list would offer what the build refuses
 			if _, err := c.b.Resolve(e.Name); err == nil && c.tpl != "" && c.wired != nil && c.wired() {
@@ -134,7 +141,10 @@ func projectSeeder(rt *workspaceRuntime, cfg *projects.Config, gitPath string, u
 		}
 		return 0, nil
 	}
-	return &workspaceSeeder{seed: s.Seed, neverStarted: rt.Provider().NeverStarted, seeded: seed.Seeded, refresh: refresh}
+	// SHARE-1 (ADR-022 A2 slice 3, D139): a workspace made now has the layout 2, and more agents are copied into it; one made before keeps the layout 1 (no layout file).
+	prov := rt.Provider()
+	return &workspaceSeeder{seed: s.Seed, neverStarted: prov.NeverStarted, seeded: seed.Seeded, refresh: refresh,
+		layout2: true, layout: seed.Layout, agents: seed.Agents, addAgent: s.AddAgent, space: prov.CheckSpaceOf}
 }
 
 // bindAuditLine is the `workspace_bind` line: the project's registry name, the template and who asked. Never a path, a URL or a value.
@@ -174,7 +184,7 @@ func wireProjectBindings(lc *lifecycleWiring, rt *workspaceRuntime, pw *projects
 	git, _ := exec.LookPath("git") // an absent git leaves no seeder: a project's workspace is then refused `seeder_not_wired`, never made empty
 	lc.setBindings(rt, b, pw.cfg.MaxProjects, projectSeeder(rt, pw.cfg, git, os.Getuid()))
 	if lc.catalog != nil {
-		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired}
+		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired, agentsOf: rt.Ensurer().catalogAgents(rt.Provider().AgentRunning)}
 	}
 	if claude != nil && claude.RootAdmission() && policy != nil {
 		claude.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))

@@ -76,6 +76,14 @@ type workspaceSeeder struct {
 	seed         func(ctx context.Context, req seed.Request) error
 	neverStarted func(ctx context.Context, id workspace.ID) (bool, error)
 	seeded       func(dir string) (bool, error)
+	// SHARE-1 (ADR-022 A2 slice 3): layout 2. layout2 turns it on for a workspace that is seeded now (its first agent is work/<agent>); layout says which a seeded workspace has (no file: 1);
+	// agents lists the agents of a layout 2 workspace; addAgent copies one more into it; space is the free-space watermark of the workspace. All are nil in a build without sharing, and the
+	// ensurer then behaves exactly as before (layout 1, no agent).
+	layout2  bool
+	layout   func(dir string) (int, error)
+	agents   func(dir string) ([]string, error)
+	addAgent func(ctx context.Context, req seed.AgentRequest) error
+	space    func(ctx context.Context, id workspace.ID) error
 	// refresh is the Bridge's own clone's refresh before the FIRST seed (ADR-033 A1, WP5, D117): "refresh the project <name> from this remote". It returns how old the clone's state is when the
 	// refresh did not happen and the closed reason as an error; nil error is a clone that is now the remote's present state. nil: no refresh (the seed is then the clone as it is).
 	refresh func(ctx context.Context, name string, rem projects.Remote) (time.Duration, error)
@@ -247,10 +255,22 @@ type ensured struct {
 	// WP5: this call seeded the workspace from a clone whose refresh failed; staleAge is the age of the copy it was seeded from. Never set for a call that did not seed.
 	refreshFailed bool
 	staleAge      time.Duration
+	// SHARE-1: the agent the session runs in and the workspace's layout (0: not a project workspace, 1: work/ is the repository, 2: work/<agent>)
+	agent  string
+	layout int
 }
 
 func (e *workspaceEnsurer) workDir(ctx context.Context, root, subdir string) (string, workspace.ID, ensured, error) {
+	return e.workDirAgent(ctx, root, "", subdir)
+}
+
+// workDirAgent is workDir for a session of an agent (ADR-022 A2 slice 3): agent "" is a new agent in a layout 2 workspace (the first one, `main`, when the workspace is made now), a name is that
+// agent (made when it is new). In a layout 1 workspace the one agent is `main`, whose directory is work/ itself.
+func (e *workspaceEnsurer) workDirAgent(ctx context.Context, root, agent, subdir string) (string, workspace.ID, ensured, error) {
 	var got ensured
+	if agent != "" && !seed.ValidAgent(agent) {
+		return "", "", got, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonAgentName}
+	}
 	tpl, ok := e.roots[root]
 	bound := false
 	if !ok && e.isBoundRoot(root) {
@@ -334,7 +354,7 @@ func (e *workspaceEnsurer) workDir(ctx context.Context, root, subdir string) (st
 	if bound {
 		seedCand = &cand
 	}
-	ran, err := e.seedBeforeStart(parent, id, seedCand, have.Status, &got)
+	ran, err := e.seedBeforeStart(parent, id, seedCand, have.Status, agent, &got)
 	if err != nil {
 		return "", "", got, err
 	}
@@ -352,9 +372,24 @@ func (e *workspaceEnsurer) workDir(ctx context.Context, root, subdir string) (st
 		got.status = workspace.StatusRunning
 	}
 	work := filepath.Join(e.state, string(id), "work")
+	rel := subdir // the session's directory below work/
+	if bound {
+		chosen, lay, err := e.chooseAgent(parent, id, cand, agent, ran, &got)
+		if err != nil {
+			return "", "", got, err
+		}
+		got.agent, got.layout = chosen, lay
+		if lay == 2 { // the agent's repository is work/<agent>, and the session's directory is in it
+			if rel = chosen; subdir != "" {
+				rel = chosen + "/" + subdir
+			}
+		}
+	} else if agent != "" {
+		return "", "", got, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonAgentLayout} // an agent is a project workspace's
+	}
 	dir := work
-	if subdir != "" {
-		dir += "/" + subdir
+	if rel != "" {
+		dir += "/" + rel
 		var want docker.ACL
 		if e.cuid != nil {
 			c, err := e.cuid(ctx, id)
@@ -363,17 +398,152 @@ func (e *workspaceEnsurer) workDir(ctx context.Context, root, subdir string) (st
 			}
 			want = docker.WorkDefaultACL(e.bridgeUID, c)
 		}
-		if err := e.mkSub(work, subdir, want); err != nil {
+		if err := e.mkSub(work, rel, want); err != nil {
 			return "", "", got, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
 		}
 	}
 	return dir, id, got, nil
 }
 
+// chooseAgent decides which agent a session of a project's workspace runs in, and the workspace's layout (ADR-022 A2 2.1, 3.2). A workspace without sharing wired, or made before A2 (no layout
+// file), has the layout 1: its one agent is `main` and its directory is work/ itself, so any other name is refused (workspace_agent_layout: sharing there is a new workspace). In a layout 2
+// workspace a name that is an agent is that agent; a new name is copied in now (AddAgent); no name is a new agent (`a2`, `a3`, ...), except for the workspace this very call seeded, whose
+// first agent is the one the caller gets. justSeeded says that.
+func (e *workspaceEnsurer) chooseAgent(parent context.Context, id workspace.ID, cand wsbind.Candidate, agent string, justSeeded bool, got *ensured) (string, int, error) {
+	storage := &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
+	sd := e.seeder
+	if sd == nil || !sd.layout2 || sd.layout == nil || sd.agents == nil {
+		if agent != "" && agent != "main" {
+			return "", 1, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonAgentLayout}
+		}
+		return "main", 1, nil
+	}
+	dir := filepath.Join(e.state, string(id))
+	lay, err := sd.layout(dir)
+	if err != nil {
+		log.Printf("workspace agents: the layout of %s is not readable", id)
+		return "", 0, storage
+	}
+	if lay != 2 {
+		if agent != "" && agent != "main" {
+			return "", 1, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonAgentLayout}
+		}
+		return "main", 1, nil
+	}
+	names, err := sd.agents(dir)
+	if err != nil {
+		log.Printf("workspace agents: the agents of %s are not listable", id)
+		return "", 0, storage
+	}
+	has := func(n string) bool {
+		for _, x := range names {
+			if x == n {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case agent != "" && has(agent):
+		return agent, 2, nil
+	case agent == "" && justSeeded && len(names) == 1:
+		return names[0], 2, nil
+	case agent == "":
+		for i := 2; i < 100; i++ {
+			if n := "a" + strconv.Itoa(i); !has(n) {
+				agent = n
+				break
+			}
+		}
+		if agent == "" {
+			return "", 0, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonQuota}
+		}
+	}
+	// a new agent: copied into the workspace (it may be running)
+	if sd.addAgent == nil || sd.space == nil || e.cuid == nil {
+		return "", 0, storage
+	}
+	rem, ok := remoteOf(cand.Binding.Remote)
+	if !ok {
+		return "", 0, storage
+	}
+	pre, cancelPre := context.WithTimeout(parent, e.timeout)
+	defer cancelPre()
+	c, err := e.cuid(pre, id)
+	if err != nil {
+		return "", 0, err
+	}
+	// DQ-11 (D139): the Bridge's clone is refreshed before each new agent's copy, under the root's lock; when the refresh fails the copy is made from what is there and the answer says so
+	if sd.refresh != nil {
+		if age, rerr := sd.refresh(parent, filepath.Base(cand.Root), rem); rerr != nil {
+			got.refreshFailed, got.staleAge = true, age
+			var pe *projects.Error
+			if errors.As(rerr, &pe) {
+				log.Printf("workspace agents: %s: the clone was not refreshed before the copy of %s: %s", id, agent, pe.Reason)
+			} else {
+				log.Printf("workspace agents: %s: the clone was not refreshed before the copy of %s", id, agent)
+			}
+		}
+	}
+	sctx, cancel := context.WithTimeout(parent, e.seedTimeout)
+	defer cancel()
+	err = sd.addAgent(sctx, seed.AgentRequest{Dir: dir, Source: cand.Root, Remote: rem, ContainerUID: c, Agent: agent, Space: func() error { return sd.space(pre, id) }})
+	if err != nil {
+		var se *seed.Error
+		if !errors.As(err, &se) {
+			log.Printf("workspace agents: %s: the copy of %s failed", id, agent)
+			return "", 0, storage
+		}
+		log.Printf("workspace agents: %s: the copy of %s refused: %s", id, agent, se.Reason)
+		switch se.Reason {
+		case seed.ReasonAgentExists:
+			return "", 0, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonAgentExists}
+		case seed.ReasonAgentBranch:
+			return "", 0, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonAgentBranch}
+		}
+		return "", 0, storage // no space, a failed clone, a failed grant: workspace_storage, nothing made
+	}
+	return agent, 2, nil
+}
+
+// catalogAgents is the list of a bound workspace's agents for list_catalog (ADR-022 A2 section 6): a layout 2 workspace's agents are the directories of its work/ that are repositories, a
+// layout 1 workspace has the one agent `main` whose directory is /work. running says whether a run holds a slot in a container directory (docker.Provider.AgentRunning). A workspace whose
+// layout or agents cannot be read lists none: the catalog never fails for it.
+func (e *workspaceEnsurer) catalogAgents(running func(id workspace.ID, dir string) bool) func(rec workspace.Record) []mcp.CatalogAgent {
+	return func(rec workspace.Record) []mcp.CatalogAgent {
+		sd := e.seeder
+		dir := filepath.Join(e.state, string(rec.ID))
+		lay := 1
+		if sd != nil && sd.layout2 && sd.layout != nil {
+			l, err := sd.layout(dir)
+			if err != nil {
+				return nil
+			}
+			lay = l
+		}
+		if lay != 2 {
+			return []mcp.CatalogAgent{{Name: "main", Directory: "/work", Running: running != nil && running(rec.ID, "/work")}}
+		}
+		if sd.agents == nil {
+			return nil
+		}
+		names, err := sd.agents(dir)
+		if err != nil {
+			return nil
+		}
+		out := make([]mcp.CatalogAgent, 0, len(names))
+		for _, n := range names {
+			d := "/work/" + n
+			out = append(out, mcp.CatalogAgent{Name: n, Directory: d, Running: running != nil && running(rec.ID, d)})
+		}
+		return out
+	}
+}
+
 // seedBeforeStart makes sure a project's workspace holds its repository before it is started (ADR-022 A1 section 5): the order is Create, seed, Start, and the container has never run
 // while the seed writes. A root that is not a project's is not touched. A project's workspace that is already running and is not seeded is refused (the seed cannot be made once the
 // container may have run); a seed that fails is refused with the existing storage word and its closed reason goes to the journal.
-func (e *workspaceEnsurer) seedBeforeStart(parent context.Context, id workspace.ID, cand *wsbind.Candidate, st workspace.Status, got *ensured) (ran bool, err error) {
+func (e *workspaceEnsurer) seedBeforeStart(parent context.Context, id workspace.ID, cand *wsbind.Candidate, st workspace.Status, agent string, got *ensured) (ran bool, err error) {
 	if cand == nil {
 		return false, nil // a root that is not a project's is never seeded
 	}
@@ -431,7 +601,13 @@ func (e *workspaceEnsurer) seedBeforeStart(parent context.Context, id workspace.
 	recheck := func(rc context.Context) (bool, error) { return sd.neverStarted(rc, id) }
 	sctx, cancelSeed := context.WithTimeout(parent, e.seedTimeout)
 	defer cancelSeed()
-	if err := sd.seed(sctx, seed.Request{Dir: dir, Source: src, Remote: rem, ContainerUID: c, NeverStarted: never, Recheck: recheck}); err != nil {
+	first := ""
+	if sd.layout2 { // a workspace made now has the layout 2: its first agent is the one asked for, or `main`
+		if first = agent; first == "" {
+			first = "main"
+		}
+	}
+	if err := sd.seed(sctx, seed.Request{Dir: dir, Source: src, Remote: rem, ContainerUID: c, NeverStarted: never, Recheck: recheck, Agent: first}); err != nil {
 		var se *seed.Error
 		if errors.As(err, &se) {
 			log.Printf("workspace seed: %s refused: %s", id, se.Reason)
@@ -626,7 +802,12 @@ func (c createWorkspaces) refusal(err error) error {
 // ProjectWorkDir is WorkDir for a project's workspace and says what the Chat answer says of it (mcp.ProjectWorkspaces). Nothing is seeded before WP2, so Seeded is false and no
 // branch is told; a push needs a seeded repository, so CanPush is false too.
 func (c createWorkspaces) ProjectWorkDir(ctx context.Context, root, subdir string) (string, string, mcp.WorkspaceView, error) {
-	dir, id, got, err := c.e.workDir(ctx, root, subdir)
+	return c.ProjectAgentWorkDir(ctx, root, "", subdir)
+}
+
+// ProjectAgentWorkDir is ProjectWorkDir for the session of an agent (mcp.ProjectAgentWorkspaces, ADR-022 A2 slice 3): the agent asked for, or a new one.
+func (c createWorkspaces) ProjectAgentWorkDir(ctx context.Context, root, agent, subdir string) (string, string, mcp.WorkspaceView, error) {
+	dir, id, got, err := c.e.workDirAgent(ctx, root, agent, subdir)
 	if err != nil {
 		return "", "", mcp.WorkspaceView{}, c.refusal(err)
 	}
@@ -638,14 +819,29 @@ func (c createWorkspaces) ProjectWorkDir(ctx context.Context, root, subdir strin
 		state := filepath.Join(c.e.state, string(id))
 		if ok, err := sd.seeded(state); err == nil && ok {
 			v.Seeded, v.Reason = true, "no_github_login" // nothing reads a profile login yet: a seeded workspace cannot push
-			v.Branch = seededBranch(filepath.Join(state, "work"))
+			repo := filepath.Join(state, "work")
+			if got.layout == 2 {
+				repo = filepath.Join(repo, got.agent) // layout 2: the agent's repository is work/<agent>, and its branch is cirak/<agent>
+			}
+			v.Branch = seededBranch(repo)
 			if workspace.IsUntrusted(got.template) {
 				v.Reason = "untrusted_template"
 			}
 		}
 	}
+	if got.layout == 2 {
+		v.Agent = got.agent
+		v.Dir = "/work/" + got.agent
+	} else if got.layout == 1 {
+		v.Dir = "/work"
+	}
+	if v.Dir != "" && subdir != "" {
+		v.Dir += "/" + subdir
+	}
 	return dir, string(id), v, nil
 }
+
+var _ mcp.ProjectAgentWorkspaces = createWorkspaces{}
 
 // seededBranch is the branch name of the repository in work/ (`ref: refs/heads/<name>` in .git/HEAD), or "" when it is not one (a detached HEAD, a file of another shape, any error). The
 // work directory is the container user's, so what is in it is data, and the container may have put anything there after its first start: it is opened through os.Root (nothing leaves

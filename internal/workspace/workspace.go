@@ -185,6 +185,12 @@ const (
 	ReasonSessionAmbiguous  = "session_ambiguous"    // two workspaces listed the same session ID: routed to neither
 	// ADR-038 A1 AG1 (D86 item 2 DQ1): the workspace agent's holder scan before a Claude start
 	ReasonSessionHeld = "workspace_session_held" // the agent found an interactive claude that holds the session's directory or one around it
+	// SHARE-1 (ADR-022 A2, task #2012): several agents in one workspace
+	ReasonRunsFull    = "workspace_runs_full"    // the workspace already runs max_runs agents at once: refused, not queued (DQ-3)
+	ReasonAgentExists = "workspace_agent_exists" // the agent's name is taken in the workspace
+	ReasonAgentBranch = "workspace_agent_branch" // cirak/<agent> cannot be made (the repository's own branch is named `cirak`)
+	ReasonAgentLayout = "workspace_agent_layout" // the workspace has the layout 1 (made before A2): it has the one agent main, and a second agent needs a new workspace
+	ReasonAgentName   = "workspace_agent_name"   // not an agent's name
 	ReasonAgentAnswer = "workspace_agent_answer" // the agent did not answer, answered malformed, stale or replayed, or could not complete its scan: refused (fail closed)
 	// W6 (delete, section 6.2): every refusal is one of these
 	ReasonDeleteOff           = "workspace_delete_off"            // the operator has not turned delete on (the default)

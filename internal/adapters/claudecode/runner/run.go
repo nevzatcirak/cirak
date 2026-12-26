@@ -22,6 +22,7 @@ type run struct {
 	model                string                // the effective per-run model (ADR-030 S3), "" when none is configured
 	transcript           string                // single-user mode: the admitted transcript path (the --resume value)
 	adm                  *claudecode.Admitted  // single-user root admission: the resolved directory, transcript and chain
+	startLimit           int                   // the limit of a workspace_runs_full refusal (StartRefusalLimit), 0 otherwise
 	startRefusal         string                // the closed word of a Spawner refusal before any exec (StartRefusal); read only after done
 	create               bool                  // the ADR-035 S1 create bootstrap: the create argv, no transcript to resume
 	workerRoot           string                // ADR-035 S2: the worker root of a worker run or of a create under a worker root, "" otherwise
@@ -212,7 +213,7 @@ func (r *run) sync() {
 	case "failed":
 		x.Error = v.Code + ": " + v.Detail
 		if v.Detail == "spawn_failed" && r.startRefusal != "" { // the Spawner refused before any exec with a closed word: the person is told which (HOTFIX-HOLDER FIX-1945)
-			if t := StartRefusalText(r.startRefusal); t != "" {
+			if t := StartRefusalTextLimit(r.startRefusal, r.startLimit); t != "" {
 				x.Error += ": " + t
 			}
 		}
@@ -458,6 +459,10 @@ func (e *Executor) work(r *run, prompt string) {
 		var sr StartRefusal
 		if errors.As(err, &sr) {
 			r.startRefusal = sr.StartRefusedWord()
+			var sl StartRefusalLimit
+			if errors.As(err, &sl) {
+				r.startLimit = sl.StartRefusedLimit()
+			}
 		}
 		r.feed(claudecode.Step{Kind: claudecode.StepSpawnFailed})
 		return
