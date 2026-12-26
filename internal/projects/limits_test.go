@@ -104,6 +104,8 @@ func TestDecodeLimitsTakesExactlyTheSixWholeNumbers(t *testing.T) {
 		"a duplicate field":   {`{"memory_mib":1,"memory_mib":2,"cpus":1,"pids":1,"disk_gib":1}`, "body"},
 		"data after":          {good + ` {}`, "body"},
 		"a fraction":          {`{"memory_mib":1.5,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1,"max_workspaces":1}`, "field"},
+		"the five of before":  {`{"memory_mib":1,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1}`, "body"}, // SPLIT-1: six fields, a page of before cannot reset the number
+		"17 workspaces":       {`{"memory_mib":0,"cpus":0,"pids":0,"disk_gib":0,"max_runs":0,"max_workspaces":17}`, "range"},
 		"an exponent":         {`{"memory_mib":1e3,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1,"max_workspaces":1}`, "field"},
 		"a string":            {`{"memory_mib":"1","cpus":1,"pids":1,"disk_gib":1,"max_runs":1,"max_workspaces":1}`, "field"},
 		"a leading zero":      {`{"memory_mib":01,"cpus":1,"pids":1,"disk_gib":1,"max_runs":1,"max_workspaces":1}`, "body"},

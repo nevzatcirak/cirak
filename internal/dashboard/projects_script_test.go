@@ -118,6 +118,7 @@ func TestARefusalIsSaidInPlainWordsWithTheNumbers(t *testing.T) {
 		{400, `{"error_code":"INVALID_INPUT","reason":"below_floor","field":"memory_mib","limit":512}`, []string{"The memory must be at least 512 MiB for a workspace to work"}},
 		{400, `{"error_code":"INVALID_INPUT","reason":"below_floor","field":"pids","limit":64}`, []string{"The processes must be at least 64 for a workspace to work"}},
 		{400, `{"error_code":"INVALID_INPUT","reason":"host_full","limit":12288,"need":14336}`, []string{"would need 14336 MiB of memory together and the host allows 12288 MiB", "reaches only a workspace made afterwards"}},
+		{400, `{"error_code":"INVALID_INPUT","reason":"disk_full","field":"disk_gib","limit":90,"need":120}`, []string{"would have 120 GiB of disk; the host allows 90 GiB", "delete a workspace"}}, // SPLIT-1
 		{400, `{"error_code":"INVALID_INPUT","reason":"no_template"}`, []string{"workspace.default_template"}},
 		{403, `{"error_code":"FORBIDDEN","reason":"limits_disabled"}`, []string{"no limits to set"}},
 		{404, `{"error_code":"NOT_FOUND","reason":"project_unknown"}`, []string{"Reload"}},
