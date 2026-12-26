@@ -35,6 +35,8 @@ type Config struct {
 	// HostMemoryMiB is workspace.host_memory_mib (LIMITS-1, ADR-022 A2 section 5.4): the most the memory limits of the running workspaces may add up to. A start that would pass it
 	// is refused workspace_host_full. Zero: not checked.
 	HostMemoryMiB int
+	// WantedLimits says what the limits of a workspace should be now (its project's settings under its template, LIMITS-2); false: nothing is wanted, the container keeps what it has. Nil: never.
+	WantedLimits func(ctx context.Context, r workspace.Record) (workspace.Limits, bool)
 	// SecretPath is W3's: the host path of a workspace's `opencode.password` once W3 has made it. Without it no secret is mounted.
 	SecretPath func(id workspace.ID) (string, bool)
 	// VP1: AppsDir is the host directory of Cirak's parts volume (the operator's, built like an image), AppsFS reads it (nil: the real directory). Empty AppsDir: no workspace gets apps.
@@ -102,6 +104,7 @@ type Provider struct {
 	cuidMu    sync.Mutex
 	cuser     map[workspace.ID]string    // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
 	cfwds     map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
+	limMu     sync.Mutex                 // LIMITS-2: one apply of limits at a time (the daemon's update and the record are one step)
 	memMu     sync.Mutex                 // FIX-2022: the check of the host memory bound and the reservation that follows it are one step under this lock
 	memResv   map[workspace.ID]memReservation
 }
@@ -606,6 +609,11 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	}
 	if err := p.verify(ctx); err != nil {
 		return err
+	}
+	if nr, _, err := p.settleLimits(ctx, id); err != nil { // LIMITS-2: a container that is not running takes every wanted limit before it starts (a lowering of memory included)
+		return err
+	} else {
+		r = nr
 	}
 	disk := p.disk(r.Template)
 	if !r.Limits.IsZero() {
