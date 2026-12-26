@@ -277,6 +277,80 @@ func (a AgentProc) Cmdline(int) ([]string, error) { return nil, nil }
 func (a AgentProc) Comm(int) (string, error)      { return "claude", nil }
 func (a AgentProc) PPid(int) (int, error)         { return 1, nil }
 
+// the pids of the processes every fake container has (a real one has them too): the wrapper's idle main process, a relay and the agent that answers the question.
+const (
+	mainIdlePid   = InitPid
+	mainRelayPid  = 4_000_001
+	mainAgentPid  = 4_000_002
+	containerComm = "cirak-ws-run"
+)
+
+// withContainerMain adds the processes of a container's own parts to a fake /proc.
+type withContainerMain struct {
+	inner          claudecode.ProcFS
+	wrapper, agent string
+}
+
+func (w withContainerMain) ours(pid int) (exe, cwd, comm string, ok bool) {
+	switch pid {
+	case mainIdlePid, mainRelayPid:
+		return w.wrapper, "/", containerComm, true
+	case mainAgentPid:
+		return w.agent, "/", "cirak-ws-agent", true
+	}
+	return "", "", "", false
+}
+
+func (w withContainerMain) PIDs() ([]int, error) {
+	ps, err := w.inner.PIDs()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]int, 0, len(ps)+3)
+	for _, p := range ps {
+		if _, _, _, ours := w.ours(p); !ours {
+			out = append(out, p)
+		}
+	}
+	return append(out, mainIdlePid, mainRelayPid, mainAgentPid), nil
+}
+func (w withContainerMain) Owner(pid int) (uint32, error) {
+	if _, _, _, ok := w.ours(pid); ok {
+		return 1000, nil
+	}
+	return w.inner.Owner(pid)
+}
+func (w withContainerMain) Exe(pid int) (string, error) {
+	if e, _, _, ok := w.ours(pid); ok {
+		return e, nil
+	}
+	return w.inner.Exe(pid)
+}
+func (w withContainerMain) Cwd(pid int) (string, error) {
+	if _, c, _, ok := w.ours(pid); ok {
+		return c, nil
+	}
+	return w.inner.Cwd(pid)
+}
+func (w withContainerMain) Cmdline(pid int) ([]string, error) {
+	if e, _, _, ok := w.ours(pid); ok {
+		return []string{e}, nil
+	}
+	return w.inner.Cmdline(pid)
+}
+func (w withContainerMain) Comm(pid int) (string, error) {
+	if _, _, c, ok := w.ours(pid); ok {
+		return c, nil
+	}
+	return w.inner.Comm(pid)
+}
+func (w withContainerMain) PPid(pid int) (int, error) {
+	if _, _, _, ok := w.ours(pid); ok {
+		return 0, nil
+	}
+	return w.inner.PPid(pid)
+}
+
 // serveHolders is the agent's side of the holder question in the fake container: the real wrapper and agent, or a hostile one.
 func (d *Daemon) ServeHolders(args []string, so, se io.Writer) int {
 	d.Mu.Lock()
@@ -289,7 +363,10 @@ func (d *Daemon) ServeHolders(args []string, so, se io.Writer) int {
 	if pfs == nil {
 		pfs = AgentProc{}
 	}
-	ag := &wsagent.Agent{Scan: claudecode.HolderScan{FS: pfs, UID: 1000, Families: []string{d.P.AppsMount + "/bin"}}, Self: 1, Now: time.Now}
+	// HOTFIX-HOLDER (#1930): every real container has the wrapper's `idle` as its main process (pid 1, cwd /), a relay from the same directory and the agent itself, all of the
+	// workspace's uid. They are in the list the agent scans, so a family that is the whole bin/ directory is found out by every rehearsal; the agent's own pid is the one the scan skips.
+	pfs = withContainerMain{inner: pfs, wrapper: d.P.WrapperPath, agent: d.P.AgentPath}
+	ag := &wsagent.Agent{Scan: claudecode.HolderScan{FS: pfs, UID: 1000, Families: wsagent.ClaudeFamily(d.P.AppsMount)}, Self: mainAgentPid, Now: time.Now}
 	answer := func(dir, nonce, verdict string, at time.Time) {
 		b, _ := json.Marshal(wsagent.Answer{V: wsagent.Version, Dir: dir, Nonce: nonce, Verdict: verdict, At: at.UTC().Format(time.RFC3339Nano)})
 		_, _ = so.Write(append(b, '\n'))
