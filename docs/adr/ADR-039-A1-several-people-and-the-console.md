@@ -155,3 +155,5 @@ at the refresh, switch). The old header connector keeps working in `both`. All s
 No code, no key, no change of D75's other items or of ADR-039's lifetimes. Nothing was run against claude.ai or ChatGPT: every vendor statement is from pages read on 2026-12-26, which show no revision date
 (the claude.ai support article says only "updated over a week ago"). **UNVERIFIED:** claude.ai's behaviour on a failed refresh; whether ChatGPT's form takes a client ID and secret; whether claude.ai fetches a CIMD
 document from a server that also offers a pre-registered client; the maintainer's ChatGPT plan and gateway.
+
+**Update (task #2020, D141):** what a fresh login on Approve (M1) needs from the gate and from each provider is in `ADR-031-A3-login-through-a-generic-oidc-provider.md`: oauth2-proxy cannot check `auth_time`, so the gate would; for GitHub the pairing code stays.
