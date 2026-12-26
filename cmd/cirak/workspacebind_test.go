@@ -393,14 +393,20 @@ func TestABoundWorkspaceIsRefusedWhileNoSeederIsWiredNewOrExisting(t *testing.T)
 	}
 }
 
-func TestATombstoneOfABoundWorkspaceIsRefusedNotLiveWhateverTheStateOfTheRest(t *testing.T) {
+func TestATombstoneOfABoundWorkspaceReleasesItsProjectWhateverTheStateOfTheRest(t *testing.T) {
 	x := newBindFx(t, "untrusted", 4)
 	id := workspaceIDFor("b1", bindClone+"/api")
-	x.ws.byID[id] = workspace.Workspace{ID: id, Root: bindClone + "/api", Template: "untrusted", Status: workspace.StatusDeleted, Binding: workspace.Binding{Project: "api", Remote: "acme/api", Dev: 7, Ino: 99}}
-	// today's answer (the provider keeps the record of a deleted workspace under its fixed ID): the binding layer says project_not_live, so create_session on it is refused for ever
-	// until a rule for re-binding exists (ADR-022 A1 section 12, DESIGN-QUESTION)
-	if _, found, why := (projectBindings{b: x.b, tpl: "untrusted"}).Bound(context.Background(), bindClone+"/api"); !found || why != wsbind.ReasonRecord {
-		t.Errorf("found %v, reason %q", found, why)
+	x.ws.byID[id] = workspace.Workspace{ID: id, Root: bindClone + "/api", Template: "untrusted", Status: workspace.StatusDeleted, Binding: workspace.Binding{Project: "api", Remote: "acme/api", Dev: 7, Ino: 5}}
+	// WS-DELETE (task #1973, ADR-038 A14) changed this answer: the provider keeps the record of a deleted workspace under its fixed ID, and that tombstone used to make the binding layer
+	// say project_not_live forever ("until a rule for re-binding exists"). A person can now delete a workspace, and the rule is: a tombstone is no workspace, the project is bindable again
+	// with the operator's default template, as one that never had a workspace.
+	r, found, why := (projectBindings{b: x.b, tpl: "untrusted"}).Bound(context.Background(), bindClone+"/api")
+	if !found || why != "" || !r.Bound || r.Template != "untrusted" {
+		t.Errorf("found %v, reason %q, %+v", found, why, r)
+	}
+	// without a default template a project that has no workspace is not bindable, and neither is one whose workspace was deleted
+	if _, found, why := (projectBindings{b: x.b, tpl: ""}).Bound(context.Background(), bindClone+"/api"); !found || why != ReasonNotBound {
+		t.Errorf("no default template: found %v, reason %q", found, why)
 	}
 }
 
