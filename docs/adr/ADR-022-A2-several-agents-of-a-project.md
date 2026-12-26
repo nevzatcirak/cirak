@@ -253,6 +253,11 @@ that D139 did not answer.
   a failed grant) is `workspace_storage` with nothing made.
 - **The seam for slice 2** is kept open and unbuilt: the workspace's name is the constant `main` in the answers, the ensurer's lock and id are as before, and `Binding.Workspace` does not exist yet.
 
+**After the reviews (task #2033, D142).** A create without an agent makes a new agent, and the server's instructions to Chat say so ("to go on with an agent, name it or continue its session"). The free-space
+check of a new agent's copy has a context of its own, so that a slow refresh of the clone cannot end it in `workspace_storage`. The chooser of a name skips **every name that exists in `work/` as anything**
+(`seed.WorkNames`: a plain directory, a file or a link the container made), and a `work/` that cannot be listed is `workspace_storage`. `max_runs` **fails closed**: a registry that cannot answer refuses the run
+(nothing is exec'd), and a template that is gone limits the workspace to one run. Two creates at the same moment without a name get two names: the root's lock holds the choice and the copy (a test pins it).
+
 **Not built here (the second PR of the slice, or later).** The console page's list of agents and the archive of one agent's directory (A2 section 6, after WP4); slice 1 (the project's limits and the
 change in place) and slice 2 (named workspaces and the v2 id), which are Worker B's afterwards; `max_runs` is a template value only, not yet a project setting; the number of agents of one workspace has
 no cap of its own (the session caps of `create_session` count the project's sessions, and the free-space check refuses a copy that does not fit).

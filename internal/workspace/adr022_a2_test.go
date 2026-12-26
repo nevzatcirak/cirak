@@ -83,7 +83,7 @@ func TestADR022A2Section10SaysWhatSlice3BuiltAndTheCodeAgrees(t *testing.T) {
 	}
 	for _, w := range []string{"SHARE-1, task #2012", "`<state>/<id>/layout`", "**The layout is that file, not a field of `workspace.Record`**", "`Seeder.AddAgent`", "`renameat2(RENAME_NOREPLACE)`",
 		"**Before each new agent's copy the Bridge's clone is refreshed**", "**no name is a new agent**", "`limits.max_runs`", "1 to 16, default 4", "`workspace_runs_full`", "`workspace_agent_exists`",
-		"`workspace_agent_branch`", "`workspace_agent_layout`", "`workspace_agent_name`", "`list_catalog`", "`CleanCatalogProject`", "**Not built here", "**UNVERIFIED**", "Worker B"} {
+		"`workspace_agent_branch`", "`workspace_agent_layout`", "`workspace_agent_name`", "`list_catalog`", "`CleanCatalogProject`", "**After the reviews (task #2033, D142).**", "`seed.WorkNames`", "**fails closed**", "**Not built here", "**UNVERIFIED**", "Worker B"} {
 		if !strings.Contains(s[i:], w) {
 			t.Errorf("section 10 does not say %q", w)
 		}
