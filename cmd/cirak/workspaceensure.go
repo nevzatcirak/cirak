@@ -318,7 +318,7 @@ func (e *workspaceEnsurer) workDir(ctx context.Context, root, subdir string) (st
 			if err != nil {
 				return "", "", got, err
 			}
-			want = docker.WorkDefaultACL(e.bridgeUID, c)
+			want = docker.WorkDefaultACL(e.bridgeUID, e.bridgeUID+c-c)
 		}
 		if err := e.mkSub(work, subdir, want); err != nil {
 			return "", "", got, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
