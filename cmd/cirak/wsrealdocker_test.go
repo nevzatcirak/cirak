@@ -920,6 +920,24 @@ func TestRealDockerAWorkspaceSurvivesAnUpgradeOfTheParts(t *testing.T) {
 		}
 	}
 
+	// P1-1 of #2043 (task #2051): rc.22 made the container with Memory and no MemorySwap, which a daemon that accounts swap stores as 2 x Memory. Make this one look so (docker update on the
+	// stopped container: the daemon stores the value as it does for a create), so that the re-make has the swap of rc.22 to undo besides the old parts folder: without the swap row of
+	// madeByAnotherRelease the start below answers workspace_work_body.
+	swapAccounted := strings.TrimSpace(dockerCLI(t, "", "info", "--format", "{{.SwapLimit}}")) == "true"
+	if swapAccounted {
+		mem := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", "{{.HostConfig.Memory}}", name))
+		var memN int64
+		if _, err := fmt.Sscan(mem, &memN); err != nil || memN <= 0 {
+			t.Fatalf("the memory of the container: %q %v", mem, err)
+		}
+		dockerCLI(t, "", "update", "--memory", mem, "--memory-swap", fmt.Sprint(2*memN), name)
+		if got := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", "{{.HostConfig.MemorySwap}}", name)); got != fmt.Sprint(2*memN) {
+			t.Fatalf("the container does not carry the swap of rc.22: %s, want %d", got, 2*memN)
+		}
+	} else {
+		t.Log("the daemon does not account swap: the swap of rc.22 is not part of this case")
+	}
+
 	// the upgrade: a second parts directory, the same tree; the Bridge's provider is made again over it
 	newApps := filepath.Join(filepath.Dir(oldApps), "apps-rc23")
 	copyTree(t, oldApps, newApps)
@@ -939,6 +957,12 @@ func TestRealDockerAWorkspaceSurvivesAnUpgradeOfTheParts(t *testing.T) {
 	}
 	if got := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", `{{index .Config.Labels "`+docker.LabelBody+`"}}`, name)); got != "2" {
 		t.Errorf("the body label of the re-made container: %q", got)
+	}
+	if swapAccounted { // the re-made container has the swap of a create: the memory itself
+		mem := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", "{{.HostConfig.Memory}}", name))
+		if got := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", "{{.HostConfig.MemorySwap}}", name)); got != mem {
+			t.Errorf("the swap of the re-made container: %s, want its memory %s", got, mem)
+		}
 	}
 	if b, err := os.ReadFile(change); err != nil || string(b) != "not committed\n" {
 		t.Errorf("the uncommitted change in /work: %q %v", b, err)

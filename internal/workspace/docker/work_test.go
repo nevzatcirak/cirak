@@ -207,7 +207,9 @@ func TestEveryRefusalOfTheWorkRightsHasItsClosedWordBeforeAnExec(t *testing.T) {
 		{"no work mount", pinned, func(r *execRig) { dropMount(r, "/work") }, workspace.ReasonWorkBody},
 		// LIMITS-1 (D139 DQ-8): the limits and the swap the container carries are the recorded ones
 		{"memory raised by someone", pinned, func(r *execRig) { hostCfg(r.container())["Memory"] = float64(int64(8192) << 20) }, workspace.ReasonWorkBody},
-		{"swap above memory (the daemon's default)", pinned, func(r *execRig) { hostCfg(r.container())["MemorySwap"] = float64(int64(8192) << 20) }, workspace.ReasonWorkBody},
+		// the daemon's default swap, 2 x Memory, is what rc.22 left (it set no MemorySwap): a difference of an earlier release, not somebody's change (P1-1 of #2043, task #2051)
+		{"swap above memory (the daemon's default: 2 x memory)", pinned, func(r *execRig) { hostCfg(r.container())["MemorySwap"] = float64(int64(8192) << 20) }, reasonOld},
+		{"swap above memory (3 x memory)", pinned, func(r *execRig) { hostCfg(r.container())["MemorySwap"] = float64(int64(12288) << 20) }, workspace.ReasonWorkBody},
 		{"no swap value (a container made before D139)", pinned, func(r *execRig) { delete(hostCfg(r.container()), "MemorySwap") }, workspace.ReasonWorkBody},
 		{"cpus changed", pinned, func(r *execRig) { hostCfg(r.container())["NanoCpus"] = float64(7_000_000_000) }, workspace.ReasonWorkBody},
 		{"pids changed", pinned, func(r *execRig) { hostCfg(r.container())["PidsLimit"] = float64(4000) }, workspace.ReasonWorkBody},
