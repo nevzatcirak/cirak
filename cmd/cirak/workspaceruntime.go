@@ -54,8 +54,11 @@ type workspaceRuntime struct {
 	gateOpen   bool
 	// defaultTemplate is workspace.default_template (ADR-022 A1 WP1): the template of a NEW binding of a cloned project; "" refuses one.
 	defaultTemplate string
-	artifactDir     string // workspace.artifact_dir: where exports are made and read (WS-DELETE)
-	once            sync.Once
+	// templates and hostMemoryMiB are what the console's limits of a project are checked against (LIMITS-1): the template's ceilings and workspace.host_memory_mib.
+	templates     *workspace.Templates
+	hostMemoryMiB int
+	artifactDir   string // workspace.artifact_dir: where exports are made and read (WS-DELETE)
+	once          sync.Once
 }
 
 func (r *workspaceRuntime) Provider() *docker.Provider    { return r.provider }
@@ -212,11 +215,12 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	// CS2 (workspace.code_server_exec_relay, off by default): the editor's upstream is the wrapper's relay exec, and the editor is started on the first connection. Unset, code-server
 	// stays unreachable (CS1's nil). This is the one place in the Bridge that selects the exec relay (the test in workspace_wire_test.go holds it to this).
 	p, err := docker.New(docker.Config{
-		Egress:     egress,
-		Delete:     deleteConfigOf(s), // WS-DELETE (ADR-038 A14): the provider's delete is available; only the operator's removal (wslife.Manager.Remove) calls it, the timers stay off (Manual)
-		UIDMap:     uidMapOf(d),       // CONTAINER-UID (#1763): the container user's mapped uid comes from the daemon's own map
-		CodeServer: codeServerConfig(s),
-		Socket:     strings.TrimPrefix(s.DockerHost, "unix://"), BridgeID: id, StateDir: s.StateDir, BridgeUID: uint32(uid),
+		Egress:        egress,
+		HostMemoryMiB: hostMemoryBound(s, d.hostMeminfo), // LIMITS-1 (ADR-022 A2 5.4): the sum of the running workspaces' memory limits stays under it
+		Delete:        deleteConfigOf(s),                 // WS-DELETE (ADR-038 A14): the provider's delete is available; only the operator's removal (wslife.Manager.Remove) calls it, the timers stay off (Manual)
+		UIDMap:        uidMapOf(d),                       // CONTAINER-UID (#1763): the container user's mapped uid comes from the daemon's own map
+		CodeServer:    codeServerConfig(s),
+		Socket:        strings.TrimPrefix(s.DockerHost, "unix://"), BridgeID: id, StateDir: s.StateDir, BridgeUID: uint32(uid),
 		Templates: ts, Registry: reg, Profiles: workspaceProfilesConfig(s.StateDir, s.ProfileGate), MaxWorkspaces: maxWS, AppsDir: s.AppsDir, AppsFS: d.appsFS, FS: d.fs, Peer: d.peer, ClaudeRunMax: runMax, ReapFromOutside: true,
 		// a root is admitted for a workspace only when it is a lifecycle root that names a template, and it exists as a directory
 		CheckRoot: func(_ context.Context, root string) error {
@@ -236,7 +240,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	}
 	ens = newWorkspaceEnsurer(p, id, s.StateDir, roots)
 	ens.useACL(uint32(uid), p.ContainerUID) // W7-ACL (D103): a session directory it makes must inherit the work directory's list (the Bridge's and the container user's entries)
-	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, artifactDir: validArtifactDir(s), ensurer: ens, defaultTemplate: s.DefaultTemplate,
+	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, artifactDir: validArtifactDir(s), ensurer: ens, defaultTemplate: s.DefaultTemplate, templates: ts, hostMemoryMiB: hostMemoryBound(s, d.hostMeminfo),
 		life: newWorkspaceLife(lifeDeps{cfg: lcfg, provider: p, records: reg, audit: workspaceAudit{audit.Default()}, startGuard: seedStartGuard(s.StateDir, ens.boundIDs)})}, nil
 }
 
@@ -382,7 +386,8 @@ func (w wsStateStore) Records(ctx context.Context) ([]workspace.Record, error) {
 	for _, r := range rs {
 		out = append(out, workspace.Record{ID: workspace.ID(r.ID), Template: r.Template, Root: r.Root, Worker: r.Worker, Status: workspace.Status(r.State), CreatedAt: r.CreatedAt,
 			UpdatedAt: r.UpdatedAt, Receipt: r.Receipt, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles,
-			Binding: workspace.Binding{Project: r.Project, Remote: r.ProjectRemote, Dev: r.RootDev, Ino: r.RootIno}})
+			Binding: workspace.Binding{Project: r.Project, Remote: r.ProjectRemote, Dev: r.RootDev, Ino: r.RootIno},
+			Limits:  workspace.Limits{MemoryMiB: r.Limits.MemoryMiB, CPUs: r.Limits.CPUs, PIDs: r.Limits.PIDs, DiskGiB: r.Limits.DiskGiB}})
 	}
 	return out, nil
 }
@@ -390,7 +395,8 @@ func (w wsStateStore) Records(ctx context.Context) ([]workspace.Record, error) {
 func (w wsStateStore) Put(ctx context.Context, r workspace.Record) error {
 	rec := overlay.WorkspaceRecord{ID: string(r.ID), Template: r.Template, Root: r.Root, Worker: r.Worker, State: string(r.Status), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		Receipt: r.Receipt, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles,
-		Project: r.Binding.Project, ProjectRemote: r.Binding.Remote, RootDev: r.Binding.Dev, RootIno: r.Binding.Ino}
+		Project: r.Binding.Project, ProjectRemote: r.Binding.Remote, RootDev: r.Binding.Dev, RootIno: r.Binding.Ino,
+		Limits: overlay.WorkspaceLimits{MemoryMiB: r.Limits.MemoryMiB, CPUs: r.Limits.CPUs, PIDs: r.Limits.PIDs, DiskGiB: r.Limits.DiskGiB}}
 	if old, err := w.s.WorkspaceRecords(); err == nil {
 		for _, o := range old {
 			if o.ID == rec.ID {

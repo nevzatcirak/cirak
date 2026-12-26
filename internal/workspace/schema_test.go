@@ -18,6 +18,7 @@ func TestTheEnvironmentNamesAreTheSchemasNames(t *testing.T) {
 		"workspace.egress_proxy_image":     EnvEgressProxyImage,
 		"workspace.default_template":       EnvDefaultTemplate,
 		"workspace.code_server_exec_relay": EnvCodeServerExecRelay,
+		"workspace.host_memory_mib":        EnvHostMemoryMiB,
 	} {
 		k, ok := config.Lookup(path)
 		if !ok || k.Env != env || !k.Guarded {

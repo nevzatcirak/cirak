@@ -24,6 +24,8 @@ type workspaceDeps struct {
 	appsFS func(dir string) fs.FS
 	// uidMap is the daemon's uid map (CONTAINER-UID, #1763); nil is the real one (SO_PEERCRED and /proc/<pid>/uid_map). Only a test sets it.
 	uidMap docker.UIDMapSource
+	// hostMeminfo reads the kernel's memory total (LIMITS-1); nil is /proc/meminfo. Only a test sets it.
+	hostMeminfo func() ([]byte, error)
 }
 
 func prodWorkspaceDeps() workspaceDeps { return workspaceDeps{fs: docker.OSFS(), procNet: prodProcNet} }

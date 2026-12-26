@@ -194,7 +194,7 @@ func TestWriteSurfaceRefusalsNeverTouchEitherSocket(t *testing.T) {
 			if a.Outcome != "refused" || a.Reason != tc.reason || (a.Operator != "") != tc.op {
 				t.Errorf("%s: audit %+v (operator expected: %v)", tc.name, a, tc.op)
 			}
-			if a.Event != "project_register" && a.Event != "project_onboard" && a.Event != "project_console" {
+			if a.Event != "project_register" && a.Event != "project_onboard" && a.Event != "project_limits" && a.Event != "project_console" {
 				t.Errorf("%s: audit event %q", tc.name, a.Event)
 			}
 		}
@@ -223,6 +223,8 @@ func TestRegisterAndOnboardReachOnlyTheProjectsSocket(t *testing.T) {
 		{"register without harnesses", "/projects", `{"name":"shyntr","remote":"shyntr/shyntr","idempotency_key":"key-0000-0001"}`, "/projects",
 			`{"name":"shyntr","remote":"shyntr/shyntr","idempotency_key":"key-0000-0001"}`, "project_register", "shyntr"},
 		{"onboard", "/projects/shyntr/onboard", ` {"idempotency_key":"key-0000-0002"} `, "/projects/shyntr/onboard", `{"idempotency_key":"key-0000-0002"}`, "project_onboard", "shyntr"},
+		// LIMITS-1: the third template; the body is the five numbers, re-encoded in a fixed order
+		{"limits", "/projects/shyntr/limits", ` {"max_runs":3, "disk_gib":10,"pids":512,"cpus":2,"memory_mib":3072} `, "/projects/shyntr/limits", `{"memory_mib":3072,"cpus":2,"pids":512,"disk_gib":10,"max_runs":3}`, "project_limits", "shyntr"},
 	} {
 		rig := newWriteGate(t, true)
 		r := wreq(tc.target, tc.body, with("Cookie", "session=SECRET-COOKIE"), with("Authorization", "Bearer SECRET-BEARER"), with("X-Forwarded-For", "6.6.6.6"), with("Referer", "https://x.test/"), with("Connection", "X-Cirak-Operator"))
@@ -312,8 +314,9 @@ func TestAnUnreachableOrOversizeProjectsSocketIsABadGateway(t *testing.T) {
 	}
 }
 
+// (the name is the one main has; LIMITS-1 made the count thirteen)
 func TestOnlyTwelvePostTemplatesExist(t *testing.T) {
-	if got := WriteTemplates(); len(got) != 12 || got[0] != "/projects" || got[1] != "/projects/{name}/onboard" || got[2] != "/workers/{name}/extensions/approve" || got[3] != "/workers/add" || got[4] != "/profiles/{name}" || got[5] != "/profiles/{name}/secrets/{secret}" || got[6] != "/profiles/{name}/opencode" || got[7] != "/profiles/{name}/connect/{account}" || got[8] != "/profiles/{name}/connect/{account}/cancel" || got[9] != "/workspaces/{id}/start" || got[10] != "/workspaces/{id}/stop" || got[11] != "/workspaces/{id}/clear-cache" {
+	if got := WriteTemplates(); len(got) != 13 || got[0] != "/projects" || got[1] != "/projects/{name}/onboard" || got[2] != "/projects/{name}/limits" || got[3] != "/workers/{name}/extensions/approve" || got[4] != "/workers/add" || got[5] != "/profiles/{name}" || got[6] != "/profiles/{name}/secrets/{secret}" || got[7] != "/profiles/{name}/opencode" || got[8] != "/profiles/{name}/connect/{account}" || got[9] != "/profiles/{name}/connect/{account}/cancel" || got[10] != "/workspaces/{id}/start" || got[11] != "/workspaces/{id}/stop" || got[12] != "/workspaces/{id}/clear-cache" {
 		t.Fatalf("write templates: %v", got)
 	}
 	// every path the gate allows for a read, and a spread of neighbours, refuses a POST without a call to either socket; the only POSTs that reach the

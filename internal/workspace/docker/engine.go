@@ -309,6 +309,11 @@ type containerInfo struct {
 		Devices        json.RawMessage   `json:"Devices"`
 		Binds          []string          `json:"Binds"`
 		Tmpfs          map[string]string `json:"Tmpfs"`
+		// LIMITS-1 (D139 DQ-8): the limits the container carries; the work check compares them with the record's
+		Memory     int64 `json:"Memory"`
+		MemorySwap int64 `json:"MemorySwap"`
+		NanoCpus   int64 `json:"NanoCpus"`
+		PidsLimit  int   `json:"PidsLimit"`
 	} `json:"HostConfig"`
 }
 

@@ -60,6 +60,17 @@ type WorkspaceRecord struct {
 	ProjectRemote string
 	RootDev       uint64
 	RootIno       uint64
+	// LIMITS-1 (ADR-022 A2 section 5.1): the limits the workspace's container was made with. All zero: none recorded, which is every earlier file.
+	Limits WorkspaceLimits
+}
+
+// WorkspaceLimits are the four container limits of a workspace record: memory in MiB, whole CPUs, processes and disk in GiB. The bounds are the templates' (8 CPUs, 32 GiB, 4096
+// processes, 200 GiB); a record holds all four or none.
+type WorkspaceLimits struct {
+	MemoryMiB int `json:"memory_mib"`
+	CPUs      int `json:"cpus"`
+	PIDs      int `json:"pids"`
+	DiskGiB   int `json:"disk_gib"`
 }
 
 // EffectiveTemplateVersion is the recorded template version, 1 for a record that never stored one.
@@ -92,6 +103,8 @@ type workspaceEntry struct {
 	ProjectRemote string `json:"project_remote,omitempty"`
 	RootDev       uint64 `json:"root_dev,omitempty"`
 	RootIno       uint64 `json:"root_ino,omitempty"`
+	// the limits are written only when the workspace has some, so a record without them is byte-identical to every earlier file
+	Limits *WorkspaceLimits `json:"limits,omitempty"`
 }
 
 type workspacesFile struct {
@@ -136,6 +149,9 @@ func validWorkspaceRecord(r WorkspaceRecord) error {
 	if err := validBindingState(r); err != nil {
 		return err
 	}
+	if err := validLimits(r.Limits); err != nil {
+		return err
+	}
 	if err := validOptionSet(r.Options); err != nil {
 		return errors.New("options: " + err.Error())
 	}
@@ -160,6 +176,17 @@ func validProfileState(r WorkspaceRecord) error {
 		if !wsProfileFilePat.MatchString(n) || (i > 0 && r.ProfileFiles[i-1] >= n) {
 			return errors.New("bad profile file list")
 		}
+	}
+	return nil
+}
+
+// validLimits accepts no limits at all, or all four fields from 1 to the templates' bounds.
+func validLimits(l WorkspaceLimits) error {
+	if l == (WorkspaceLimits{}) {
+		return nil
+	}
+	if l.MemoryMiB < 1 || l.MemoryMiB > 32<<10 || l.CPUs < 1 || l.CPUs > 8 || l.PIDs < 1 || l.PIDs > 4096 || l.DiskGiB < 1 || l.DiskGiB > 200 {
+		return errors.New("bad limits")
 	}
 	return nil
 }
@@ -399,6 +426,12 @@ func decodeWorkspaces(data []byte, recs map[string]WorkspaceRecord) error {
 		r := WorkspaceRecord{ID: e.ID, Template: e.Template, Root: e.Root, Worker: e.Worker, State: e.State, CreatedAt: c, UpdatedAt: u, Receipt: e.Receipt,
 			TemplateVersion: e.TemplateVersion, Options: e.Options, AsksAgain: e.AsksAgain, Profile: e.Profile, ProfileVersion: e.ProfileVersion, ProfileFiles: e.ProfileFiles,
 			Project: e.Project, ProjectRemote: e.ProjectRemote, RootDev: e.RootDev, RootIno: e.RootIno}
+		if e.Limits != nil {
+			r.Limits = *e.Limits
+			if r.Limits == (WorkspaceLimits{}) { // an object of zeros is not "none": the writer never makes one
+				return errors.New("bad entry")
+			}
+		}
 		if err1 != nil || err2 != nil || validWorkspaceRecord(r) != nil {
 			return errors.New("bad entry")
 		}
@@ -417,6 +450,10 @@ func (s *Store) writeWorkspacesLocked(recs map[string]WorkspaceRecord) error {
 			CreatedAt: r.CreatedAt.UTC().Format(timeLayout), UpdatedAt: r.UpdatedAt.UTC().Format(timeLayout), Receipt: r.Receipt,
 			TemplateVersion: r.TemplateVersion, Options: r.Options, AsksAgain: r.AsksAgain, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles,
 			Project: r.Project, ProjectRemote: r.ProjectRemote, RootDev: r.RootDev, RootIno: r.RootIno})
+		if r.Limits != (WorkspaceLimits{}) {
+			l := r.Limits
+			out.Workspaces[len(out.Workspaces)-1].Limits = &l
+		}
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

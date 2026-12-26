@@ -29,6 +29,7 @@ type hostConfig struct {
 	Tmpfs          map[string]string `json:"Tmpfs"`
 	PidsLimit      int               `json:"PidsLimit"`
 	Memory         int64             `json:"Memory"`
+	MemorySwap     int64             `json:"MemorySwap"` // = Memory (LIMITS-1, D139 DQ-8): no swap above the limit, so a later raise is not held by a daemon's default swap
 	NanoCpus       int64             `json:"NanoCpus"`
 	RestartPolicy  restartPolicy     `json:"RestartPolicy"`
 	Mounts         []mount           `json:"Mounts"`
@@ -113,7 +114,7 @@ func BuildBody(t workspace.Template, id workspace.ID, bridgeID, stateDir, user, 
 		Env:    CacheEnv(), // HOME-CACHE: the tools write below the cache mount (a root file system that is read-only gives them nowhere else)
 		HostConfig: hostConfig{
 			NetworkMode: NetworkName(id), CapDrop: []string{"ALL"}, ReadonlyRootfs: true, Tmpfs: map[string]string{"/tmp": WorkTmpfsOptions},
-			PidsLimit: t.PIDs, Memory: int64(t.MemoryMiB) << 20, NanoCpus: int64(t.CPUs) * 1_000_000_000, RestartPolicy: restartPolicy{Name: "no"}, Mounts: m, SecurityOpt: secOpt,
+			PidsLimit: t.PIDs, Memory: int64(t.MemoryMiB) << 20, MemorySwap: int64(t.MemoryMiB) << 20, NanoCpus: int64(t.CPUs) * 1_000_000_000, RestartPolicy: restartPolicy{Name: "no"}, Mounts: m, SecurityOpt: secOpt,
 		},
 	}
 	if appsDir != "" {

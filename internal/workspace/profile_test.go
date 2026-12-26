@@ -98,7 +98,7 @@ func TestASpecHasNoSecretOrProfileField(t *testing.T) {
 	for i := 0; i < rt.NumField(); i++ {
 		names = append(names, rt.Field(i).Name)
 	}
-	if !reflect.DeepEqual(names, []string{"ID", "Root", "Template", "Worker", "Binding"}) {
+	if !reflect.DeepEqual(names, []string{"ID", "Root", "Template", "Worker", "Binding", "Limits"}) {
 		t.Errorf("Spec fields: %v", names)
 	}
 }
