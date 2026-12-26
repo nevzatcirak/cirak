@@ -59,27 +59,33 @@ func PinDirs(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, contain
 // (WS-UPGRADE slice 2) needs exactly this half, because the directories of a workspace that has lived hold what the person made and are verified at create, not again. (The first run of the real-Docker case
 // of WS-UPGRADE-REAL, #2034, was refused with workspace_ownership before the new container was made, with a second full PinDirs as the only candidate on that path; the directory that failed was not read.)
 func pinFiles(fs FS, root string, bridgeUID, container uint32) error {
+	_, err := pinFilesAt(fs, root, bridgeUID, container)
+	return err
+}
+
+// pinFilesAt is pinFiles that also says which of its checks refused (a closed word, never a path): settings_file or git_file, "" when none did.
+func pinFilesAt(fs FS, root string, bridgeUID, container uint32) (string, error) {
 	// W4: the pinned settings.json that the container gets read-only (7.3): the Bridge's, readable by the daemon through its entry, 0640, a regular file
 	p := filepath.Join(root, "claude", "settings.json")
 	if _, err := fs.Lstat(p); err != nil {
 		if fs.CreateFile(p, 0o600) != nil || fs.SetACL(p, false, FileACL(container, false)) != nil {
-			return refuseOwnership()
+			return "settings_file", refuseOwnership()
 		}
 	}
 	if !pinnedFile(fs, p, bridgeUID, 0o640, FileACL(container, false)) {
-		return refuseOwnership()
+		return "settings_file", refuseOwnership()
 	}
 	// D133 (HOTFIX-GIT): the global git configuration Cirak provides, the same shape as settings.json: the Bridge's, read-only in the container, 0640 with the container user's read entry
 	g := filepath.Join(root, "claude", gitConfigFile)
 	if _, err := fs.Lstat(g); err != nil {
 		if fs.CreateFile(g, 0o600) != nil || fs.SetACL(g, false, FileACL(container, false)) != nil {
-			return refuseOwnership()
+			return "git_file", refuseOwnership()
 		}
 	}
 	if !pinnedFile(fs, g, bridgeUID, 0o640, FileACL(container, false)) {
-		return refuseOwnership()
+		return "git_file", refuseOwnership()
 	}
-	return nil
+	return "", nil
 }
 
 // CheckStateDir verifies the state directory the operator made: absent is not an error (the first create's PinDirs then refuses it), present means exactly the pinned shape.

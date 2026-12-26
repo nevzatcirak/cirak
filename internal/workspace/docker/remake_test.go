@@ -3,6 +3,8 @@ package docker
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -459,5 +461,57 @@ func TestARunningLeftoverIsNeverRemoved(t *testing.T) {
 	}
 	if r.d.Containers[oldName] == nil {
 		t.Error("it is gone")
+	}
+}
+
+// Review #2018 P3-3: a re-make refused with workspace_ownership tells the audit hook WHICH check refused (a closed word, never a path), and makes nothing.
+func TestARemakeRefusedForOwnershipNamesTheCheckAndMakesNothing(t *testing.T) {
+	root := func(r *execRig) string { return r.dir + "/" + string(wsA) }
+	file := func(r *execRig, rel string, f func(i FileInfo) FileInfo) {
+		p := root(r) + "/" + rel
+		r.fs.files[p] = f(r.fs.files[p])
+	}
+	cases := []struct {
+		name, want string
+		spoil      func(r *execRig)
+	}{
+		{"work owned by another", "dir_work_owner", func(r *execRig) { file(r, "work", func(i FileInfo) FileInfo { i.UID = 4242; return i }) }},
+		{"claude a link", "dir_claude_link", func(r *execRig) { file(r, "claude", func(i FileInfo) FileInfo { i.Mode |= os.ModeSymlink; return i }) }},
+		{"opencode a file", "dir_opencode_not_dir", func(r *execRig) { file(r, "opencode", func(i FileInfo) FileInfo { i.Mode = 0o600; return i }) }},
+		{"code gone", "dir_code_missing", func(r *execRig) { delete(r.fs.files, root(r)+"/code") }},
+		{"cache owned by another", "dir_cache_owner", func(r *execRig) { file(r, CacheDirName, func(i FileInfo) FileInfo { i.UID = 4242; return i }) }},
+		{"settings file of another owner", "settings_file", func(r *execRig) {
+			file(r, "claude/settings.json", func(i FileInfo) FileInfo { i.UID = 4242; return i })
+		}},
+		{"a secret outside the workspace", "secret_path", func(r *execRig) {
+			r.p.cfg.SecretPath = func(workspace.ID) (string, bool) { return "/etc/elsewhere/secret", true }
+		}},
+		{"git file of another mode", "git_file", func(r *execRig) {
+			file(r, "claude/"+gitConfigFile, func(i FileInfo) FileInfo { i.Mode = 0o666; return i })
+		}},
+	}
+	for _, c := range cases {
+		r := newWorkRig(t, "work")
+		var told []string
+		r.p.cfg.OnRemake = func(_ workspace.ID, o string, _ bool) { told = append(told, o) }
+		makeItOld(t, r)
+		c.spoil(r)
+		n := len(r.d.Requests())
+		err := r.p.Start(context.Background(), wsA)
+		var we *workspace.Error
+		if !errors.As(err, &we) || we.Reason != workspace.ReasonOwnership {
+			t.Errorf("%s: %v, want workspace_ownership", c.name, err)
+		}
+		if len(told) != 1 || told[0] != RemakeRefusedPrefix+c.want {
+			t.Errorf("%s: told %q, want one %q", c.name, told, RemakeRefusedPrefix+c.want)
+		}
+		if s := r.since(n); len(s) != 0 {
+			t.Errorf("%s: something was made: %q", c.name, s)
+		}
+		for _, o := range told {
+			if strings.ContainsAny(o, "/ ") || strings.Contains(o, r.dir) {
+				t.Errorf("%s: the word is not closed: %q", c.name, o)
+			}
+		}
 	}
 }
