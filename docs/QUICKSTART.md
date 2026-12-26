@@ -497,6 +497,12 @@ and an atomic move), or install the new package, then restart the service. `cira
 ([install.sh:236-260](../install.sh)). A restart loses in-memory executions, idempotency and parent-ID records, so
 reconcile any open execution first and never reuse an idempotency key from before the restart (ADR-010/ADR-019).
 
+**Going back from rc.23 to an older release.** From v0.1.0-rc.23 the workspace record (`workspaces.json`, in the overlay directory under `workspace.state_dir`) and the project registry
+(`projects.json`) carry the limits of workspaces and projects (ADR-022 A2). A binary older than rc.23 reads both files strictly and refuses a file with a field it does not know: **no workspace
+can be listed, started or stopped, and a Bridge with projects configured does not start on the registry**, until the files are put back. Nothing is lost. **Before you upgrade to rc.23, copy the two files**
+(`cp workspaces.json workspaces.json.rc22`, `cp projects.json projects.json.rc22`); to go back, stop the service, install the older binary, restore the two copies and start it. Workspaces made after the
+upgrade and limits set in the console are not in the copies.
+
 **After an upgrade, if the service refuses to start with "group- or other-writable" or "symbolic link":** from v0.1.0-rc.6 the lock,
 overlay and console directories are checked as a private path chain (every ancestor, not only the last directory; ADR-032 S1). Run
 `cirak doctor`, then `cirak doctor --fix` (it asks before each `chmod go-w`, only for directories you own), or `chmod g-w,o-w <path>`.
