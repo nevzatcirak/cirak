@@ -57,8 +57,8 @@ func cleanUnder(top string, bound, depth int, o Options) int {
 	return 0
 }
 
-// openDirHook is nil outside a test: a test sets it to swap the entry name between the look (Lstat) and the open ("open"), or between the chmod of the retry and the second open
-// ("reopen"), and proves that what is walked is still the directory that was looked at (review #1989 P2-1).
+// openDirHook is nil outside a test: a test sets it to swap the entry name between the look (Lstat) and the open ("open"), between the chmod of the retry and the second open
+// ("reopen"), or between the fchmod and the walk's own root ("root"), and proves that what is walked is still the directory that was looked at (review #1989 P2-1).
 var openDirHook func(stage, name string)
 
 type cleaner struct {
@@ -95,6 +95,9 @@ func (c *cleaner) openDir(r *os.Root, name string, li fs.FileInfo) (*os.Root, er
 	}
 	_ = f.Chmod(fi.Mode().Perm() | 0o700)
 	f.Close()
+	if openDirHook != nil {
+		openDirHook("root", name)
+	}
 	sub, err := r.OpenRoot(name)
 	if err != nil {
 		return nil, err

@@ -184,7 +184,7 @@ func TestCleanRefusesADirectorySwappedBetweenTheLookAndTheOpen(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root opens a 0300 directory at once: the retry is the workspace's own non-root uid")
 	}
-	for _, tc := range []struct{ stage, with string }{{"open", "dir"}, {"reopen", "dir"}, {"open", "link"}, {"reopen", "link"}} {
+	for _, tc := range []struct{ stage, with string }{{"open", "dir"}, {"reopen", "dir"}, {"root", "dir"}, {"open", "link"}, {"reopen", "link"}, {"root", "link"}} {
 		t.Run(tc.stage+"/"+tc.with, func(t *testing.T) {
 			base := t.TempDir()
 			top := filepath.Join(base, "clean")
