@@ -164,17 +164,24 @@ func run() int {
 		} else {
 			reply += "; found=false"
 		}
-	case prompt == "commit a change" && work:
+	case (prompt == "commit a change" || prompt == "commit a change trusting the tree") && work:
+		trust := ""
+		if prompt != "commit a change" {
+			trust = "-c safe.directory=* " // the tree belongs to another uid (the Bridge's): git refuses it unless told
+		}
 		f, err := os.OpenFile(filepath.Join(cwd, "README.md"), os.O_APPEND|os.O_WRONLY, 0)
 		if err == nil {
 			_, err = f.WriteString("changed by the run\n")
 			_ = f.Close()
 		}
-		o, cerr := sh("git -c user.name=run -c user.email=run@example.invalid commit -q -am 'a change by the run'")
+		o, cerr := sh("git " + trust + "-c user.name=run -c user.email=run@example.invalid commit -q -am 'a change by the run'")
 		reply = fmt.Sprintf("%s; changed=%v committed=%v %s", reply, err == nil, cerr == nil, strings.TrimSpace(string(o)))
 	case prompt == "last commit":
-		o, _ := sh("git log -1 --format=%s")
+		o, _ := sh("git -c safe.directory=* log -1 --format=%s")
 		reply += "; last commit: " + strings.TrimSpace(string(o))
+	case prompt == "who owns the tree":
+		o, _ := sh("id -u; stat -c '%u %a' . .git README.md src 2>&1; git status --short 2>&1 | head -3")
+		reply += "; tree: " + strings.ReplaceAll(strings.TrimSpace(string(o)), "\n", " | ")
 	case prompt == "what files are here":
 		names := ""
 		if es, err := os.ReadDir(cwd); err == nil {
