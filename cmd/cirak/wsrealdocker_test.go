@@ -72,7 +72,10 @@ func realDockerSocket(t *testing.T) string {
 	if realDockerRace {
 		t.Skip("REAL-DOCKER: skipped under -race: the same path runs in the plain test run")
 	}
-	const sock = "/var/run/docker.sock"
+	sock := "/var/run/docker.sock"
+	if v := os.Getenv("CIRAK_REAL_DOCKER_SOCKET"); v != "" { // a test of this gate points it at nothing, so that no daemon of the machine is ever asked
+		sock = v
+	}
 	c := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "unix", sock)
 	}}, Timeout: 5 * time.Second}
