@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,11 +65,14 @@ type workspaceEnsurer struct {
 	bindTemplate string // workspace.default_template; "" refuses a new binding (workspace_not_bound)
 	// projectLimits gives a project's limits (LIMITS-1, ADR-022 A2 section 5.1) to the Create of its workspace; nil or a zero answer: the template's own values.
 	projectLimits func(project string) workspace.Limits
-	maxProjects   int // projects.max_projects: no more live bound workspaces than this (0: no extra bound)
-	bindAudit     func(ctx context.Context, project, template, origin string) error
-	bindOrigin    string // who asks, for the `workspace_bind` line: `chat` or `console`, set by the wiring that owns the ensurer (review #1832 P3-5)
-	dynMu         sync.Mutex
-	dynLocks      map[string]chan struct{}
+	maxProjects   int // projects.max_projects: no more projects with a live bound workspace than this (a project's further names do not count again: SPLIT-1)
+	// projectMaxWorkspaces gives the number of workspaces a project may have (D136, SPLIT-1: set in the console only, next to the project's limits); nil or an answer under 1 is 1, so
+	// that nothing changes until the person raises it.
+	projectMaxWorkspaces func(project string) int
+	bindAudit            func(ctx context.Context, project, template, origin string) error
+	bindOrigin           string // who asks, for the `workspace_bind` line: `chat` or `console`, set by the wiring that owns the ensurer (review #1832 P3-5)
+	dynMu                sync.Mutex
+	dynLocks             map[string]chan struct{}
 }
 
 // workspaceSeeder is the seam of WP2: "seed this workspace from this project's clone". The source is not a field: it is the admitted binding (wsbind.Candidate: the clone's root and the
@@ -111,6 +115,21 @@ func (e *workspaceEnsurer) useBindings(b projectBinder, template string, max int
 // setProjectLimits wires the source of a project's limits (the registry's, read at the moment of each create: a later change reaches only a workspace made after it).
 func (e *workspaceEnsurer) setProjectLimits(f func(project string) workspace.Limits) {
 	e.projectLimits = f
+}
+
+// setProjectMaxWorkspaces wires the source of a project's number of workspaces (D136): the registry's, read at each create of a new name.
+func (e *workspaceEnsurer) setProjectMaxWorkspaces(f func(project string) int) {
+	e.projectMaxWorkspaces = f
+}
+
+// maxWorkspacesOf is the number of workspaces a project may have: its console setting, 1 when none (D136).
+func (e *workspaceEnsurer) maxWorkspacesOf(project string) int {
+	if e.projectMaxWorkspaces != nil {
+		if n := e.projectMaxWorkspaces(project); n >= 1 {
+			return n
+		}
+	}
+	return 1
 }
 
 // setSeeder gives the ensurer the seeder of the process (ADR-022 A1 WP2; main wires it with the binding rules). It is not a switch: whether a bound workspace may be made is derived
@@ -225,15 +244,29 @@ func workspaceIDForGen(bridgeID, root string, gen int) workspace.ID {
 	return workspace.ID("ws_" + strings.ToLower(idEnc.EncodeToString(sum[:16])))
 }
 
-// currentWorkspaceID is the ID of the root's workspace now: the first generation whose record is not a tombstone, or, when every earlier generation is a tombstone, the next one
-// that has no record. ok is false when all maxGenerations generations are tombstones.
-func currentWorkspaceID(bridgeID, root string, list []workspace.Workspace) (workspace.ID, bool) {
+// namedWorkspaceIDForGen is the ID of the gen-th workspace of the name `name` of a root (ADR-022 A2 3.1, SPLIT-1). The name `main` (or empty) keeps today's v1 ids, so every
+// existing record is its project's `main` with nothing to do; any other name is the v2 digest of the Bridge, the root and the name, and its later generations add the generation.
+func namedWorkspaceIDForGen(bridgeID, root, name string, gen int) workspace.ID {
+	if name == "" || name == workspace.MainWorkspace {
+		return workspaceIDForGen(bridgeID, root, gen)
+	}
+	in := "cirak-workspace-v2\x00" + bridgeID + "\x00" + root + "\x00" + name
+	if gen > 1 {
+		in += "\x00" + strconv.Itoa(gen)
+	}
+	sum := sha256.Sum256([]byte(in))
+	return workspace.ID("ws_" + strings.ToLower(idEnc.EncodeToString(sum[:16])))
+}
+
+// currentWorkspaceID is the ID of the workspace of the name `name` (empty: `main`) of a root now: the first generation whose record is not a tombstone, or, when every earlier
+// generation is a tombstone, the next one that has no record. ok is false when all maxGenerations generations are tombstones.
+func currentWorkspaceID(bridgeID, root, name string, list []workspace.Workspace) (workspace.ID, bool) {
 	byID := make(map[workspace.ID]workspace.Status, len(list))
 	for _, w := range list {
 		byID[w.ID] = w.Status
 	}
 	for g := 1; g <= maxGenerations; g++ {
-		id := workspaceIDForGen(bridgeID, root, g)
+		id := namedWorkspaceIDForGen(bridgeID, root, name, g)
 		if st, ok := byID[id]; !ok || st != workspace.StatusDeleted {
 			return id, true
 		}
@@ -270,15 +303,52 @@ type ensured struct {
 }
 
 func (e *workspaceEnsurer) workDir(ctx context.Context, root, subdir string) (string, workspace.ID, ensured, error) {
-	return e.workDirAgent(ctx, root, "", subdir)
+	return e.workDirNamed(ctx, root, "", "", subdir)
 }
 
 // workDirAgent is workDir for a session of an agent (ADR-022 A2 slice 3): agent "" is a new agent in a layout 2 workspace (the first one, `main`, when the workspace is made now), a name is that
 // agent (made when it is new). In a layout 1 workspace the one agent is `main`, whose directory is work/ itself.
 func (e *workspaceEnsurer) workDirAgent(ctx context.Context, root, agent, subdir string) (string, workspace.ID, ensured, error) {
+	return e.workDirNamed(ctx, root, "", agent, subdir)
+}
+
+// ReasonWorkspaceName is the closed word of a workspace name that is not one (ADR-022 A2 3.1: `^[a-z][a-z0-9-]{0,15}$`), or a name given for a root that is not a project's.
+const ReasonWorkspaceName = "workspace_name"
+
+// ReasonWorkspacesFull is the closed word of a new name of a project that already has as many workspaces as the console allows it (D136, SPLIT-1); the answer names the number and
+// where it is set (mcp.WorkspaceError.Limit).
+const ReasonWorkspacesFull = mcp.ReasonWorkspacesFull
+
+// workspacesFull is the refusal of a project at its number of workspaces: the reason, the number and the names that exist, which the Chat answer says in a closed sentence.
+type workspacesFull struct {
+	limit int
+	names []string
+}
+
+// ReasonMainFirst is the closed word of a further name asked for while the project has no live `main` (FIX-2054, P2-1 of review #2055): a further workspace is made only next to the
+// project's first, so that no create under another name can take the slot the default (`main`) needs. The answer names the workspaces that exist (mcp.WorkspaceError.Names).
+const ReasonMainFirst = mcp.ReasonMainFirst
+
+// mainFirst is that refusal, with the names of the project's live workspaces (sorted; none when it has none).
+type mainFirst struct{ names []string }
+
+func (e *mainFirst) Error() string { return ReasonMainFirst }
+
+func (e *workspacesFull) Error() string { return ReasonWorkspacesFull }
+
+// workDirNamed is workDirAgent for the workspace of the name `name` of a project (ADR-022 A2 slice 2, SPLIT-1): empty or `main` is the project's first workspace (the v1 id, an empty
+// Binding.Workspace); any other name is a further workspace on the same root, made when it does not exist, up to the project's number (D136). A root that is not a project's has only
+// `main`.
+func (e *workspaceEnsurer) workDirNamed(ctx context.Context, root, name, agent, subdir string) (string, workspace.ID, ensured, error) {
 	var got ensured
 	if agent != "" && !seed.ValidAgent(agent) {
 		return "", "", got, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonAgentName}
+	}
+	if name == workspace.MainWorkspace {
+		name = "" // `main` is recorded as the empty name, as every earlier record has it
+	}
+	if name != "" && !seed.ValidAgent(name) { // the same shape as an agent's name (A2 2.1 and 3.1)
+		return "", "", got, &wsbind.Refusal{Reason: ReasonWorkspaceName}
 	}
 	tpl, ok := e.roots[root]
 	bound := false
@@ -287,6 +357,9 @@ func (e *workspaceEnsurer) workDirAgent(ctx context.Context, root, agent, subdir
 	}
 	if !ok || !filepath.IsAbs(root) || filepath.Clean(root) != root || !cleanSubdir(subdir) {
 		return "", "", got, errEnsureRefused
+	}
+	if name != "" && !bound { // a configured templated root has its one workspace
+		return "", "", got, &wsbind.Refusal{Reason: ReasonWorkspaceName}
 	}
 	l := e.lockOf(root, bound)
 	select {
@@ -303,7 +376,7 @@ func (e *workspaceEnsurer) workDirAgent(ctx context.Context, root, agent, subdir
 		return "", "", got, err
 	}
 	// a deleted workspace is a tombstone (WS-DELETE, task #1973) and its id is never issued again (A5 section 3): the root's workspace is the first generation that is not one
-	id, found := currentWorkspaceID(e.bridge, root, list)
+	id, found := currentWorkspaceID(e.bridge, root, name, list)
 	if !found {
 		return "", "", got, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonQuota}
 	}
@@ -316,11 +389,12 @@ func (e *workspaceEnsurer) workDirAgent(ctx context.Context, root, agent, subdir
 	var cand wsbind.Candidate
 	if bound {
 		// ADR-022 A1: the binding is decided again here, under the lock, from the registry and the directory as they are now; the workspace of an existing binding keeps its own template
-		name, _ := e.binder.NameOf(root)
 		var err error
-		if cand, err = e.binder.Resolve(name); err != nil {
+		pname, _ := e.binder.NameOf(root)
+		if cand, err = e.binder.Resolve(pname); err != nil {
 			return "", "", got, err
 		}
+		cand.Binding.Workspace = name // the name is part of the binding (3.1): a record found under the id must carry it
 		if have != nil {
 			tpl = have.Template
 		} else if tpl = e.bindTemplate; tpl == "" {
@@ -330,14 +404,27 @@ func (e *workspaceEnsurer) workDirAgent(ctx context.Context, root, agent, subdir
 			return "", "", got, &wsbind.Refusal{Reason: ReasonSeederNotWired}
 		}
 		if have == nil {
-			n := 0
+			// projects.max_projects counts projects, not workspaces (3.3): a further name of a project that has a live workspace is not a new project. The project's own number of
+			// workspaces (D136) counts its live names, `main` included; both are read under the root's lock, so two first creates of one project cannot both pass.
+			projs, names, haveMain := map[string]bool{}, []string(nil), false
 			for i := range list {
-				if list[i].Binding.Bound() && list[i].Status != workspace.StatusDeleted {
-					n++
+				if b := list[i].Binding; b.Bound() && list[i].Status != workspace.StatusDeleted {
+					projs[b.Project] = true
+					if b.Project == cand.Binding.Project {
+						names = append(names, b.Name())
+						haveMain = haveMain || b.Workspace == ""
+					}
 				}
 			}
-			if n >= e.maxProjects {
+			sort.Strings(names)
+			if name != "" && !haveMain { // FIX-2054: a further name only next to a live main, which the default reaches
+				return "", "", got, &mainFirst{names: names}
+			}
+			if !projs[cand.Binding.Project] && len(projs) >= e.maxProjects {
 				return "", "", got, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonQuota}
+			}
+			if max := e.maxWorkspacesOf(cand.Binding.Project); len(names) >= max {
+				return "", "", got, &workspacesFull{limit: max, names: names}
 			}
 		}
 	}
@@ -820,6 +907,14 @@ func (c createWorkspaces) WorkDir(ctx context.Context, root, subdir string) (str
 }
 
 func (c createWorkspaces) refusal(err error) error {
+	var full *workspacesFull
+	if errors.As(err, &full) {
+		return &mcp.WorkspaceError{Reason: ReasonWorkspacesFull, Limit: full.limit, Names: full.names, Err: err}
+	}
+	var mf *mainFirst
+	if errors.As(err, &mf) {
+		return &mcp.WorkspaceError{Reason: ReasonMainFirst, Names: mf.names, Err: err}
+	}
 	var rf *wsbind.Refusal
 	if errors.As(err, &rf) {
 		return &mcp.WorkspaceError{Reason: rf.Reason, Err: err}
@@ -839,14 +934,20 @@ func (c createWorkspaces) ProjectWorkDir(ctx context.Context, root, subdir strin
 
 // ProjectAgentWorkDir is ProjectWorkDir for the session of an agent (mcp.ProjectAgentWorkspaces, ADR-022 A2 slice 3): the agent asked for, or a new one.
 func (c createWorkspaces) ProjectAgentWorkDir(ctx context.Context, root, agent, subdir string) (string, string, mcp.WorkspaceView, error) {
-	dir, id, got, err := c.e.workDirAgent(ctx, root, agent, subdir)
+	return c.ProjectNamedWorkDir(ctx, root, "", agent, subdir)
+}
+
+// ProjectNamedWorkDir is ProjectAgentWorkDir in the workspace of the name `name` of the project (mcp.ProjectNamedWorkspaces, ADR-022 A2 slice 2): empty is `main`.
+func (c createWorkspaces) ProjectNamedWorkDir(ctx context.Context, root, name, agent, subdir string) (string, string, mcp.WorkspaceView, error) {
+	dir, id, got, err := c.e.workDirNamed(ctx, root, name, agent, subdir)
 	if err != nil {
 		return "", "", mcp.WorkspaceView{}, c.refusal(err)
 	}
 	// Seeded is what the marker says NOW (never assumed from the call having returned): `done`. The branch is the one the seed's clone has, read from the new .git/HEAD; the container
 	// user owns that file, so it is read through os.Root, at most 256 bytes, only as `ref: refs/heads/<name>`, and mcp.SafeBranch still checks it before it is told. CanPush stays false:
 	// a push needs a login in the profile, which nothing here reads (DQ of #1835): a seeded workspace says `no_github_login`, an untrusted one `untrusted_template`.
-	v := mcp.WorkspaceView{State: string(got.status), Created: got.created, Reason: "not_seeded", RefreshFailed: got.refreshFailed, RepoAgeSeconds: int64(got.staleAge / time.Second)}
+	v := mcp.WorkspaceView{State: string(got.status), Created: got.created, Reason: "not_seeded", RefreshFailed: got.refreshFailed, RepoAgeSeconds: int64(got.staleAge / time.Second),
+		Name: workspace.Binding{Workspace: name}.Name()}
 	if sd := c.e.seeder; sd != nil && sd.seeded != nil {
 		state := filepath.Join(c.e.state, string(id))
 		if ok, err := sd.seeded(state); err == nil && ok {
@@ -873,7 +974,10 @@ func (c createWorkspaces) ProjectAgentWorkDir(ctx context.Context, root, agent, 
 	return dir, string(id), v, nil
 }
 
-var _ mcp.ProjectAgentWorkspaces = createWorkspaces{}
+var (
+	_ mcp.ProjectAgentWorkspaces = createWorkspaces{}
+	_ mcp.ProjectNamedWorkspaces = createWorkspaces{}
+)
 
 // seededBranch is the branch name of the repository in work/ (`ref: refs/heads/<name>` in .git/HEAD), or "" when it is not one (a detached HEAD, a file of another shape, any error). The
 // work directory is the container user's, so what is in it is data, and the container may have put anything there after its first start: it is opened through os.Root (nothing leaves
