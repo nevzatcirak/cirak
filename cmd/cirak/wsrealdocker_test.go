@@ -65,6 +65,8 @@ const (
 	realLabel     = "cirak.bridge=" + realBridge
 )
 
+// The tests run only when GITHUB_ACTIONS=true AND RUNNER_ENVIRONMENT=github-hosted; with the first and not the second they fail before any socket is opened (REAL-DOCKER-3).
+//
 // realDockerStrict is true where the test must not skip for a missing daemon: GitHub Actions, linux, the plain (not -race) run, and no explicit escape. There a missing daemon, a
 // moved socket or a missing docker command is a FAILURE: a runner image that loses its daemon must not turn the whole check into a green skip (review #1960 P2-1, FIX-1940). The one
 // escape is CIRAK_REAL_DOCKER_OPTIONAL=1 (for a runner that is known to have no daemon); it is read nowhere else.
@@ -87,6 +89,11 @@ func realDockerSocket(t *testing.T) string {
 	t.Helper()
 	if os.Getenv("GITHUB_ACTIONS") != "true" {
 		t.Skip("REAL-DOCKER: skipped: it runs only in GitHub Actions (GITHUB_ACTIONS=true); this machine's Docker daemon is never used")
+	}
+	// the guard for a worker's host (REAL-DOCKER-3): GITHUB_ACTIONS=true alone is not enough to touch a Docker socket; the runner must say it is GitHub-hosted. This comes before the
+	// race skip, before the escape and before any socket is looked at: a host that sets GITHUB_ACTIONS by mistake gets a failure with a clear line, never a connection.
+	if os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
+		t.Fatalf("REAL-DOCKER: GITHUB_ACTIONS=true but RUNNER_ENVIRONMENT=%q: this is not a GitHub-hosted runner, so no Docker socket is opened (a worker's host must not set GITHUB_ACTIONS)", os.Getenv("RUNNER_ENVIRONMENT"))
 	}
 	if realDockerRace {
 		t.Skip("REAL-DOCKER: skipped under -race: the same path runs in the plain test run")
@@ -723,7 +730,7 @@ func TestRealDockerGateFailsInCIWhenNoDaemonAnswers(t *testing.T) {
 	}
 	run := func(extra ...string) (string, error) {
 		c := exec.Command(os.Args[0], "-test.run", "^TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt$", "-test.v")
-		c.Env = append(os.Environ(), append([]string{"GITHUB_ACTIONS=true", "CIRAK_REAL_DOCKER_SOCKET=" + filepath.Join(t.TempDir(), "none.sock")}, extra...)...)
+		c.Env = append(os.Environ(), append([]string{"GITHUB_ACTIONS=true", "RUNNER_ENVIRONMENT=github-hosted", "CIRAK_REAL_DOCKER_SOCKET=" + filepath.Join(t.TempDir(), "none.sock")}, extra...)...)
 		out, err := c.CombinedOutput()
 		return string(out), err
 	}
@@ -734,5 +741,23 @@ func TestRealDockerGateFailsInCIWhenNoDaemonAnswers(t *testing.T) {
 	out, err = run("CIRAK_REAL_DOCKER_OPTIONAL=1")
 	if err != nil || !strings.Contains(out, "--- SKIP: TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt") {
 		t.Errorf("with the named escape the test did not skip (err=%v): %s", err, out)
+	}
+}
+
+// TestRealDockerRefusesARunnerThatIsNotGithubHosted is the guard for a worker's host (REAL-DOCKER-3): GITHUB_ACTIONS=true alone (a host that sets it by mistake, a self-hosted runner) is not
+// enough to touch a Docker socket. Without RUNNER_ENVIRONMENT=github-hosted the REAL-DOCKER tests FAIL with a clear line before any socket is opened, whatever CIRAK_REAL_DOCKER_OPTIONAL says.
+// The test points the socket at nothing and also proves that no connection was tried (the line says so).
+func TestRealDockerRefusesARunnerThatIsNotGithubHosted(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux only")
+	}
+	for _, env := range []string{"RUNNER_ENVIRONMENT=", "RUNNER_ENVIRONMENT=self-hosted"} {
+		c := exec.Command(os.Args[0], "-test.run", "^TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt$", "-test.v")
+		c.Env = append(os.Environ(), "GITHUB_ACTIONS=true", env, "CIRAK_REAL_DOCKER_OPTIONAL=1", "CIRAK_REAL_DOCKER_SOCKET="+filepath.Join(t.TempDir(), "none.sock"))
+		out, err := c.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "--- FAIL: TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt") || !strings.Contains(string(out), "not a GitHub-hosted runner") ||
+			strings.Contains(string(out), "no Docker daemon answers") {
+			t.Errorf("%s: the guard did not fail before the socket (err=%v): %s", env, err, out)
+		}
 	}
 }
