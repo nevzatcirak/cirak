@@ -22,37 +22,60 @@ var workDirs = []string{"work", "claude", "opencode", "code", CacheDirName}
 // the lists); one that exists is only **verified**: it may hold a clone, so it is never repaired, and one that is not exactly as pinned (a link, a file, another owner, another mode,
 // a list that is not the expected one) refuses the workspace. `<state_dir>` itself is made by the operator (the runbook's setfacl line) and only verified here.
 func PinDirs(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, container uint32) error {
+	_, err := pinDirsAt(fs, stateDir, id, daemon, bridgeUID, container)
+	return err
+}
+
+// PinCheck is PinDirs as a question about a workspace that has lived (review #2018 P3-3): "" when every check passes, else the closed word of the first one that refuses (uids; state_dir, id_dir or dir_<name> followed by missing, make, type, mode, owner,
+// access_acl or default_acl; settings_file; git_file; never a path). It may make a missing directory, as PinDirs does. The real-Docker case logs it so that a runner's refusal names its cause.
+func PinCheck(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, container uint32) string {
+	c, _ := pinDirsAt(fs, stateDir, id, daemon, bridgeUID, container)
+	return c
+}
+
+func pinDirsAt(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, container uint32) (string, error) {
 	if container == 0 || container == daemon || container == bridgeUID {
-		return refuseOwnership()
+		return "uids", refuseOwnership()
 	}
 	if daemon == 0 || daemon == bridgeUID {
-		return refuseOwnership()
+		return "uids", refuseOwnership()
 	}
 	st, err := fs.Lstat(stateDir)
-	if err != nil || !pinned(st, bridgeUID, 0o710, TraverseACL(daemon), nil) {
-		return refuseOwnership()
+	if err != nil {
+		return "state_dir_missing", refuseOwnership()
+	}
+	if w := pinWhy(st, bridgeUID, 0o710, TraverseACL(daemon), nil); w != "" {
+		return "state_dir_" + w, refuseOwnership()
 	}
 	root := filepath.Join(stateDir, string(id))
 	if _, err := fs.Lstat(root); err != nil {
 		if fs.Mkdir(root, 0o700) != nil || fs.SetACL(root, false, TraverseACL(daemon)) != nil {
-			return refuseOwnership()
+			return "id_dir", refuseOwnership()
 		}
 	}
-	if i, err := fs.Lstat(root); err != nil || !pinned(i, bridgeUID, 0o710, TraverseACL(daemon), nil) {
-		return refuseOwnership()
+	i, err := fs.Lstat(root)
+	if err != nil {
+		return "id_dir_missing", refuseOwnership()
+	}
+	if w := pinWhy(i, bridgeUID, 0o710, TraverseACL(daemon), nil); w != "" {
+		return "id_dir_" + w, refuseOwnership()
 	}
 	for _, d := range workDirs {
 		p := filepath.Join(root, d)
 		if _, err := fs.Lstat(p); err != nil {
 			if fs.Mkdir(p, 0o700) != nil || fs.SetACL(p, false, WorkACL(daemon, container)) != nil || fs.SetACL(p, true, WorkDefaultACL(bridgeUID, container)) != nil {
-				return refuseOwnership()
+				return "dir_" + d + "_make", refuseOwnership()
 			}
 		}
-		if i, err := fs.Lstat(p); err != nil || !pinned(i, bridgeUID, 0o770, WorkACL(daemon, container), WorkDefaultACL(bridgeUID, container)) {
-			return refuseOwnership()
+		i, err := fs.Lstat(p)
+		if err != nil {
+			return "dir_" + d + "_missing", refuseOwnership()
+		}
+		if w := pinWhy(i, bridgeUID, 0o770, WorkACL(daemon, container), WorkDefaultACL(bridgeUID, container)); w != "" {
+			return "dir_" + d + "_" + w, refuseOwnership()
 		}
 	}
-	return pinFiles(fs, root, bridgeUID, container)
+	return pinFilesAt(fs, root, bridgeUID, container)
 }
 
 // pinFiles makes and verifies the two files of claude/ that the container gets read-only: settings.json (W4) and the git configuration (D133). It is the file half of PinDirs; a re-made container
@@ -106,8 +129,24 @@ func CheckStateDir(fs FS, stateDir string, daemon, bridgeUID uint32) error {
 // pinned is the exact shape of a directory of the plane: a real directory of the Bridge, no setuid, setgid or sticky bit, the permission bits given, and exactly the access list and
 // the default list given (nil: none).
 func pinned(i FileInfo, owner uint32, perm os.FileMode, access, def ACL) bool {
-	return i.Mode&os.ModeSymlink == 0 && i.Mode.IsDir() && i.Mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) == 0 && i.Mode.Perm() == perm && i.UID == owner &&
-		aclIs(i, false, access) && aclIs(i, true, def)
+	return pinWhy(i, owner, perm, access, def) == ""
+}
+
+// pinWhy is pinned that says what is wrong: a closed word, "" when nothing is (type: not a real directory or a special bit is set, mode, owner, access_acl, default_acl).
+func pinWhy(i FileInfo, owner uint32, perm os.FileMode, access, def ACL) string {
+	switch {
+	case i.Mode&os.ModeSymlink != 0 || !i.Mode.IsDir() || i.Mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0:
+		return "type"
+	case i.Mode.Perm() != perm:
+		return "mode"
+	case i.UID != owner:
+		return "owner"
+	case !aclIs(i, false, access):
+		return "access_acl"
+	case !aclIs(i, true, def):
+		return "default_acl"
+	}
+	return ""
 }
 
 // pinnedFile is the exact shape of a file of the plane: a regular file of the Bridge, the permission bits given, exactly the list given, never a link.

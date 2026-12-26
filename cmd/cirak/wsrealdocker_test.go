@@ -401,6 +401,7 @@ func newRealRigApps(t *testing.T, appsName string) *e2eRig {
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.sock = sock
 	fsx := realFS{FS: docker.OSFS(), sock: sock}
 	if err := fsx.SetACL(r.state, false, docker.TraverseACL(realDaemonUID)); err != nil {
 		t.Fatalf("the state directory cannot hold an access list on this runner: %v", err)
@@ -895,6 +896,13 @@ func TestRealDockerAWorkspaceSurvivesAnUpgradeOfTheParts(t *testing.T) {
 	ctx := context.Background()
 	if err := r.p.Stop(ctx, id); err != nil {
 		t.Fatalf("Stop: %v", err)
+	}
+	// review #2018 P3-3: the first run of this case was refused with workspace_ownership by a full PinDirs on a workspace that had lived; which of its checks refused was not read. It is read now and
+	// written to the job's log (a closed word, never a path); an empty word means every check of PinDirs passes on the runner's real daemon and directories.
+	if cuid, err := r.p.ContainerUID(ctx, id); err != nil {
+		t.Logf("pin check of the lived workspace: no container uid: %v", err)
+	} else {
+		t.Logf("pin check of the lived workspace: %q (empty: every check passes)", docker.PinCheck(realFS{FS: docker.OSFS(), sock: r.sock}, r.state, id, realDaemonUID, uint32(os.Getuid()), cuid))
 	}
 
 	// the upgrade: a second parts directory, the same tree; the Bridge's provider is made again over it
