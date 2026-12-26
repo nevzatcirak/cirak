@@ -168,7 +168,7 @@ func TestTheWorkBodyCheckKnowsTheCacheMountAndItsEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !r.p.pinnedWorkBody(wsA, tpl, good) {
+	if !r.p.pinnedWorkBody(wsA, tpl, workspace.TemplateLimits(tpl), good) {
 		t.Fatal("a container made by this release is not the pinned work body")
 	}
 	cacheIdx := -1
@@ -212,7 +212,7 @@ func TestTheWorkBodyCheckKnowsTheCacheMountAndItsEnvironment(t *testing.T) {
 	} {
 		c := cp()
 		mod(&c)
-		if r.p.pinnedWorkBody(wsA, tpl, c) {
+		if r.p.pinnedWorkBody(wsA, tpl, workspace.TemplateLimits(tpl), c) {
 			t.Errorf("%s: the body check passes", name)
 		}
 	}

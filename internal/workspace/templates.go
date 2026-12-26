@@ -38,7 +38,10 @@ type Template struct {
 	MemoryMiB int
 	PIDs      int
 	DiskGiB   int
-	Egress    []string
+	// MaxMemoryMiB, MaxCPUs, MaxPIDs and MaxDiskGiB are the ceilings of the template's `limits` object (format 2; LIMITS-1, ADR-022 A2 section 5.1): the largest value a project may
+	// set. Zero: not stated, and the bound in code is the ceiling (Ceilings).
+	MaxMemoryMiB, MaxCPUs, MaxPIDs, MaxDiskGiB int
+	Egress                                     []string
 	// EgressSets are the named sets (egresssets.go) the template added to Egress, in the order written; Egress holds their hosts already (format 2 only, task #1891).
 	EgressSets []string
 	Secrets    map[string]string
@@ -253,6 +256,23 @@ func parseTemplate(body json.RawMessage, format int) (Template, error) {
 			return Template{}, errors.New(r.key + " is required, a whole number from 1 to its upper bound")
 		}
 		*r.dst = n
+	}
+	if format == 2 {
+		// LIMITS-1: an optional ceiling per limit, from the template's own value to the bound in code
+		for _, c := range []struct {
+			key      string
+			dst, own *int
+			max      int
+		}{{"max_cpus", &t.MaxCPUs, &t.CPUs, maxCPUs}, {"max_memory_mib", &t.MaxMemoryMiB, &t.MemoryMiB, maxMemoryMiB}, {"max_pids", &t.MaxPIDs, &t.PIDs, maxPIDs}, {"max_disk_gib", &t.MaxDiskGiB, &t.DiskGiB, maxDiskGiB}} {
+			if _, has := limits[c.key]; !has {
+				continue
+			}
+			var n int
+			if err := field(limits, c.key, &n); err != nil || n < *c.own || n > c.max {
+				return Template{}, errors.New(c.key + " is a whole number from the template's own value to its upper bound")
+			}
+			*c.dst = n
+		}
 	}
 	if raw, ok := f["egress"]; !ok {
 		t.Egress = append([]string(nil), defaultEgress...)

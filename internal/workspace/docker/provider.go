@@ -32,6 +32,9 @@ type Config struct {
 	Registry      *workspace.Registry
 	CheckRoot     func(ctx context.Context, root string) error // exists and is admitted (ADR-022); nil refuses every create
 	MaxWorkspaces int                                          // lifecycle `max_workspaces`
+	// HostMemoryMiB is workspace.host_memory_mib (LIMITS-1, ADR-022 A2 section 5.4): the most the memory limits of the running workspaces may add up to. A start that would pass it
+	// is refused workspace_host_full. Zero: not checked.
+	HostMemoryMiB int
 	// SecretPath is W3's: the host path of a workspace's `opencode.password` once W3 has made it. Without it no secret is mounted.
 	SecretPath func(id workspace.ID) (string, bool)
 	// VP1: AppsDir is the host directory of Cirak's parts volume (the operator's, built like an image), AppsFS reads it (nil: the real directory). Empty AppsDir: no workspace gets apps.
@@ -277,6 +280,48 @@ func (p *Provider) disk(t string) int {
 	return 1
 }
 
+// withLimits is the template with the limits a workspace is made with (its project's, checked by Effective) in place of its own.
+func withLimits(t workspace.Template, l workspace.Limits) workspace.Template {
+	t.MemoryMiB, t.CPUs, t.PIDs, t.DiskGiB = l.MemoryMiB, l.CPUs, l.PIDs, l.DiskGiB
+	return t
+}
+
+// limitsOf are the limits the record's container carries: the recorded ones, or the template's own for a record made before they were recorded (and a template that is gone: none).
+func (p *Provider) limitsOf(r workspace.Record) (workspace.Limits, bool) {
+	if !r.Limits.IsZero() {
+		return r.Limits, true
+	}
+	if tpl, ok := p.cfg.Templates.Lookup(r.Template); ok {
+		return workspace.TemplateLimits(tpl), true
+	}
+	return workspace.Limits{}, false
+}
+
+// checkHostMemory refuses a start that would take the memory limits of the running workspaces, with this one's, over workspace.host_memory_mib (ADR-022 A2 section 5.4: a limit is a
+// cap, not a reservation, so the sum is the operator's bound on the overcommit). The workspace being started is not counted twice when it already runs.
+func (p *Provider) checkHostMemory(ctx context.Context, r workspace.Record) error {
+	if p.cfg.HostMemoryMiB <= 0 {
+		return nil
+	}
+	recs, err := p.cfg.Registry.List(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	own, _ := p.limitsOf(r)
+	sum := own.MemoryMiB
+	for _, o := range recs {
+		if o.ID == r.ID || o.Status != workspace.StatusRunning {
+			continue
+		}
+		l, _ := p.limitsOf(o)
+		sum += l.MemoryMiB
+	}
+	if sum > p.cfg.HostMemoryMiB {
+		return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonHostFull}
+	}
+	return nil
+}
+
 func workspaceOf(r workspace.Record) workspace.Workspace {
 	return workspace.Workspace{ID: r.ID, Root: r.Root, Template: r.Template, Worker: r.Worker, Kind: "docker", Status: r.Status, Binding: r.Binding}
 }
@@ -352,7 +397,11 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if err := p.verify(ctx); err != nil {
 		return workspace.Workspace{}, err
 	}
-	if err := CheckSpace(p.cfg.FS, p.cfg.StateDir, tpl.DiskGiB); err != nil {
+	lim, err := tpl.Effective(spec.Limits) // LIMITS-1: the project's values between the template's own and its ceiling; a zero field is the template's
+	if err != nil {
+		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonLimits}
+	}
+	if err := CheckSpace(p.cfg.FS, p.cfg.StateDir, lim.DiskGiB); err != nil {
 		return workspace.Workspace{}, err
 	}
 	img, err := p.eng.InspectImage(ctx, tpl.Image)
@@ -391,7 +440,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		pxHosts = h
 	}
 	now := p.cfg.Now()
-	rec := workspace.Record{ID: spec.ID, Template: spec.Template, Root: spec.Root, Worker: spec.Worker, Status: workspace.StatusCreating, CreatedAt: now, UpdatedAt: now, Binding: spec.Binding}
+	rec := workspace.Record{ID: spec.ID, Template: spec.Template, Root: spec.Root, Worker: spec.Worker, Status: workspace.StatusCreating, CreatedAt: now, UpdatedAt: now, Binding: spec.Binding, Limits: lim}
 	if plan != nil {
 		rec.Profile, rec.ProfileVersion, rec.ProfileFiles = plan.data.Name, plan.data.Version, plan.files
 	}
@@ -453,7 +502,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if hasApps(tpl.Apps) {
 		appsDir = p.cfg.AppsDir
 	}
-	body := BuildBody(tpl, spec.ID, p.cfg.BridgeID, p.cfg.StateDir, img.Config.User, secret, appsDir)
+	body := BuildBody(withLimits(tpl, lim), spec.ID, p.cfg.BridgeID, p.cfg.StateDir, img.Config.User, secret, appsDir)
 	if plan != nil {
 		body.HostConfig.Mounts = append(body.HostConfig.Mounts, profileMounts(p.cfg.StateDir, spec.ID, plan.files)...)
 	}
@@ -510,7 +559,14 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	if err := p.verify(ctx); err != nil {
 		return err
 	}
-	if err := CheckSpace(p.cfg.FS, p.cfg.StateDir, p.disk(r.Template)); err != nil {
+	disk := p.disk(r.Template)
+	if !r.Limits.IsZero() {
+		disk = r.Limits.DiskGiB
+	}
+	if err := CheckSpace(p.cfg.FS, p.cfg.StateDir, disk); err != nil {
+		return err
+	}
+	if err := p.checkHostMemory(ctx, r); err != nil {
 		return err
 	}
 	if err := p.checkCacheRoom(ctx, r); err != nil { // HOME-CACHE (D124): a cache that has reached its limit is told, never grown without end

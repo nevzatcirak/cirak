@@ -37,7 +37,15 @@ func (p *Provider) workRights(ctx context.Context, id workspace.ID, tpl workspac
 	if has, _ := p.hasProxy(ctx, id); !has { // the proxy is the workspace's own (its labels), not another's: a missing one or an error is no proxy
 		return false, errWorkProxy
 	}
-	if !p.pinnedWorkBody(id, tpl, c) {
+	rec, err := p.cfg.Registry.Get(ctx, id)
+	if err != nil {
+		return false, errWorkBody
+	}
+	lim, ok := p.limitsOf(rec)
+	if !ok {
+		lim = workspace.TemplateLimits(tpl)
+	}
+	if !p.pinnedWorkBody(id, tpl, lim, c) {
 		return false, errWorkBody
 	}
 	return true, nil
@@ -52,11 +60,16 @@ func hasWord(list []string, want string) bool {
 	return false
 }
 
-// pinnedWorkBody is whether the container the daemon reports is the pinned body of 7.3 with the rights of a work template: every capability dropped and none added, no privileged
+// pinnedWorkBody is whether the container the daemon reports (with the limits the record says it was made with, lim) is the pinned body of 7.3 with the rights of a work template: every capability dropped and none added, no privileged
 // flag, no-new-privileges and no other security option, a read-only root, the workspace's own network, no device, no shared namespace, a numeric non-root user, and exactly the
 // mounts the Bridge makes (nothing else: not the OpenCode provider keys, not another secret).
-func (p *Provider) pinnedWorkBody(id workspace.ID, tpl workspace.Template, c containerInfo) bool {
+func (p *Provider) pinnedWorkBody(id workspace.ID, tpl workspace.Template, lim workspace.Limits, c containerInfo) bool {
 	h := c.HostConfig
+	// LIMITS-1 (D139 DQ-8): the container carries exactly the recorded limits, and its swap is its memory: a container whose limits anyone else changed, or that was made before the swap
+	// was set, is not the pinned one (it is re-made, not trusted)
+	if mem := int64(lim.MemoryMiB) << 20; lim.MemoryMiB < 1 || h.Memory != mem || h.MemorySwap != mem || h.NanoCpus != int64(lim.CPUs)*1_000_000_000 || h.PidsLimit != lim.PIDs {
+		return false
+	}
 	if h.Privileged || len(h.CapAdd) != 0 || !hasWord(h.CapDrop, "ALL") || !h.ReadonlyRootfs || h.NetworkMode != NetworkName(id) {
 		return false
 	}

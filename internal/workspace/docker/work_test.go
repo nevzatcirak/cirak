@@ -205,6 +205,18 @@ func TestEveryRefusalOfTheWorkRightsHasItsClosedWordBeforeAnExec(t *testing.T) {
 		{"the claude token from elsewhere", pinned, func(r *execRig) { addMount(r, "/etc/shadow", "/run/secrets/claude_oauth_token", false) }, workspace.ReasonWorkBody},
 		{"the same destination twice", pinned, func(r *execRig) { dupMount(r, "/work") }, workspace.ReasonWorkBody},
 		{"no work mount", pinned, func(r *execRig) { dropMount(r, "/work") }, workspace.ReasonWorkBody},
+		// LIMITS-1 (D139 DQ-8): the limits and the swap the container carries are the recorded ones
+		{"memory raised by someone", pinned, func(r *execRig) { hostCfg(r.container())["Memory"] = float64(int64(8192) << 20) }, workspace.ReasonWorkBody},
+		{"swap above memory (the daemon's default)", pinned, func(r *execRig) { hostCfg(r.container())["MemorySwap"] = float64(int64(8192) << 20) }, workspace.ReasonWorkBody},
+		{"no swap value (a container made before D139)", pinned, func(r *execRig) { delete(hostCfg(r.container()), "MemorySwap") }, workspace.ReasonWorkBody},
+		{"cpus changed", pinned, func(r *execRig) { hostCfg(r.container())["NanoCpus"] = float64(7_000_000_000) }, workspace.ReasonWorkBody},
+		{"pids changed", pinned, func(r *execRig) { hostCfg(r.container())["PidsLimit"] = float64(4000) }, workspace.ReasonWorkBody},
+		{"no pids limit", pinned, func(r *execRig) { delete(hostCfg(r.container()), "PidsLimit") }, workspace.ReasonWorkBody},
+		{"the record says less memory than the container has", pinned, func(r *execRig) {
+			rec := r.st.recs[wsA]
+			rec.Limits = workspace.Limits{MemoryMiB: 2048, CPUs: 2, PIDs: 1024, DiskGiB: 20}
+			r.st.recs[wsA] = rec
+		}, workspace.ReasonWorkBody},
 		{"no proxy configured", func(t *testing.T) *execRig {
 			return newExecRig(t, func(c *Config) { c.Templates = workTemplates(t, "work") })
 		}, nil, workspace.ReasonWorkProxy},
@@ -397,7 +409,7 @@ func TestThePinnedWorkBodyRefusesAWritableSettingsFileAndAnOpenCodeSecretOnItsOw
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !r.p.pinnedWorkBody(wsA, tpl, good) {
+	if !r.p.pinnedWorkBody(wsA, tpl, workspace.TemplateLimits(tpl), good) {
 		t.Fatal("the rig's own container is not the pinned work body")
 	}
 	rw := good
@@ -407,12 +419,12 @@ func TestThePinnedWorkBodyRefusesAWritableSettingsFileAndAnOpenCodeSecretOnItsOw
 			rw.Mounts[i].RW = true
 		}
 	}
-	if r.p.pinnedWorkBody(wsA, tpl, rw) {
+	if r.p.pinnedWorkBody(wsA, tpl, workspace.TemplateLimits(tpl), rw) {
 		t.Error("a writable settings.json passes the body check")
 	}
 	oc := good
 	oc.Mounts = append(append([]mountPoint(nil), good.Mounts...), mountPoint{Type: "bind", Source: filepath.Join(r.p.cfg.StateDir, string(wsA), "opencode-secret"), Destination: "/run/secrets/opencode"})
-	if r.p.pinnedWorkBody(wsA, tpl, oc) {
+	if r.p.pinnedWorkBody(wsA, tpl, workspace.TemplateLimits(tpl), oc) {
 		t.Error("an opencode secret mount passes the body check")
 	}
 }
