@@ -169,6 +169,7 @@ const (
 	ReasonWorkOff           = "workspace_work_off"   // a run that may write and run commands in a workspace that was not made with those rights (WS-WRITE, D119): never widened after the fact
 	ReasonWorkProxy         = "workspace_work_proxy" // such a run in a workspace with no running egress proxy of its own
 	ReasonWorkBody          = "workspace_work_body"  // such a run in a container that is not the pinned one (capabilities, no-new-privileges, user, network, mounts, command)
+	ReasonWorkOld           = "workspace_work_old"   // such a run in a container that another release of Cirak made (an earlier parts folder, /tmp or git configuration): nothing runs in it, and the message says whose it is (WS-UPGRADE, ADR-038 A14)
 	ReasonCacheFull         = "workspace_cache_full" // the workspace's download cache (HOME-CACHE, D124) has reached its limit: stop it and clear the cache, nothing is deleted by itself
 	ReasonAppCannotRun      = "app_cannot_run"       // an app of the template does not run from the volume in this workspace's image: refused at start, nothing is installed into the image (VP1)
 	ReasonProfileMissing    = "profile_missing"      // the template names a profile that does not exist (HP2), or the provider has no profile store

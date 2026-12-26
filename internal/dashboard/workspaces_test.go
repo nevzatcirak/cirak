@@ -270,7 +270,7 @@ func TestEveryReasonAStartOrADeleteCanAnswerHasASentence(t *testing.T) {
 		workspace.ReasonImage, workspace.ReasonAppsVolume, workspace.ReasonDaemonSocket, workspace.ReasonDaemonNotRootless, workspace.ReasonProfileMissing, workspace.ReasonSecretExpired,
 		workspace.ReasonSecretMissing, workspace.ReasonProfileUntrusted, workspace.ReasonProfileSecrets, workspace.ReasonClaudeAuthDefault, workspace.ReasonQuota, workspace.ReasonBusy,
 		workspace.ReasonOwnership, workspace.ReasonAppCannotRun, workspace.ReasonContainerExited, workspace.ReasonWrapperOld, workspace.ReasonProfileInvalid, workspace.ReasonStashes, workspace.ReasonExportUnverified, workspace.ReasonSessionsNotArchived,
-		workspace.ReasonProxy, workspace.ReasonCacheFull, workspace.ReasonWorkBody,
+		workspace.ReasonProxy, workspace.ReasonCacheFull, workspace.ReasonWorkBody, workspace.ReasonWorkOld,
 	}
 	seen := map[string]string{}
 	for _, r := range reasons {
@@ -284,7 +284,7 @@ func TestEveryReasonAStartOrADeleteCanAnswerHasASentence(t *testing.T) {
 		}
 		seen[r] = s
 	}
-	if len(reasons) != 23 {
+	if len(reasons) != 24 {
 		t.Errorf("the list holds %d reasons", len(reasons))
 	}
 	for r := range workspaceReasonSentences {
@@ -423,6 +423,17 @@ func TestTheWorkBodySentenceIsTheRunnersAndSaysWhatToDo(t *testing.T) {
 		t.Fatalf("the console says %q, the MCP answer says %q", s, runner.WorkBodySentence)
 	}
 	if !strings.Contains(s, "Delete the workspace and create it again") || !strings.Contains(s, "/tmp") || strings.Contains(s, workspace.ReasonWorkBody) {
+		t.Errorf("the sentence: %q", s)
+	}
+}
+
+// WS-UPGRADE slice 1: the console's sentence for workspace_work_old is the runner's, says whose container it is, and does not show the word.
+func TestTheWorkOldSentenceIsTheRunnersAndSaysWhoseContainerItIs(t *testing.T) {
+	s := workspaceReasonText(workspace.ReasonWorkOld)
+	if s != runner.WorkOldSentence {
+		t.Fatalf("the console says %q, the MCP answer says %q", s, runner.WorkOldSentence)
+	}
+	if !strings.Contains(s, "another release of Cirak") || strings.Contains(s, workspace.ReasonWorkOld) || s == workspaceReasonText(workspace.ReasonWorkBody) {
 		t.Errorf("the sentence: %q", s)
 	}
 }

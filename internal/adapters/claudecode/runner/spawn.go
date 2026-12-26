@@ -86,6 +86,11 @@ func RunsFullSentence(limit int) string {
 // StartRefusalLimit is optional on a StartRefusal: the limit a workspace_runs_full refusal was made against.
 type StartRefusalLimit interface{ StartRefusedLimit() int }
 
+// WorkOldSentence is what a person is told when a run is refused with `workspace_work_old` (WS-UPGRADE slice 1, ADR-038 A15): the container is one this Bridge made under another release of Cirak.
+// It is refused like any other container that is not the current pinned body, but the sentence says whose it is. The console shows the same text (the dashboard's test holds the two equal).
+const WorkOldSentence = "This workspace's container was made by another release of Cirak (its parts folder, its /tmp or its git setup differ from what this release makes), so no run starts in it. Nothing of it was changed or removed: its files, sessions and download cache are where they were. " +
+	"Stop the workspace and start it again: Cirak then makes the container again (what is in /tmp and any process left running are lost; the files, sessions and download cache are kept). If it is still refused after that, export what you need, then delete the workspace and create it again: the console's Delete or `cirak workspace delete` (delete is blocked while there are stashes or an unverified export)."
+
 var startRefusalWord = regexp.MustCompile(`^[a-z0-9_]{1,48}$`)
 
 // StartRefusalText is the text the run's failure carries for a closed refusal word of the Spawner: the sentence of a word that has one, else the word itself (a closed shape only).
@@ -98,6 +103,9 @@ func StartRefusalTextLimit(word string, limit int) string {
 	}
 	if word == "workspace_runs_full" && limit > 0 {
 		return word + ": " + RunsFullSentence(limit)
+	}
+	if word == "workspace_work_old" {
+		return word + ": " + WorkOldSentence
 	}
 	if startRefusalWord.MatchString(word) {
 		return word

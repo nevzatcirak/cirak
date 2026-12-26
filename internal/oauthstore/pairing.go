@@ -77,6 +77,13 @@ func (p *Pairing) Issue(requestID, code string) {
 	p.codes[requestID] = &pairCode{mac: p.mac(code), expires: p.now().Add(CodeLife)}
 }
 
+// Forget drops the code of a request that ended without it being spent (the operator dropped the request): it is not a try and counts toward nothing.
+func (p *Pairing) Forget(requestID string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.codes, requestID)
+}
+
 // Result of a Spend.
 type Result int
 

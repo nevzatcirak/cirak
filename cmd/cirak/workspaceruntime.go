@@ -213,8 +213,9 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	// stays unreachable (CS1's nil). This is the one place in the Bridge that selects the exec relay (the test in workspace_wire_test.go holds it to this).
 	p, err := docker.New(docker.Config{
 		Egress:     egress,
-		Delete:     deleteConfigOf(s), // WS-DELETE (ADR-038 A14): the provider's delete is available; only the operator's removal (wslife.Manager.Remove) calls it, the timers stay off (Manual)
-		UIDMap:     uidMapOf(d),       // CONTAINER-UID (#1763): the container user's mapped uid comes from the daemon's own map
+		OnRemake:   remakeAudit(audit.Default()), // WS-UPGRADE slice 2 (ADR-038 A15): a container re-made for a new release is told in the audit trail
+		Delete:     deleteConfigOf(s),            // WS-DELETE (ADR-038 A14): the provider's delete is available; only the operator's removal (wslife.Manager.Remove) calls it, the timers stay off (Manual)
+		UIDMap:     uidMapOf(d),                  // CONTAINER-UID (#1763): the container user's mapped uid comes from the daemon's own map
 		CodeServer: codeServerConfig(s),
 		Socket:     strings.TrimPrefix(s.DockerHost, "unix://"), BridgeID: id, StateDir: s.StateDir, BridgeUID: uint32(uid),
 		Templates: ts, Registry: reg, Profiles: workspaceProfilesConfig(s.StateDir, s.ProfileGate), MaxWorkspaces: maxWS, AppsDir: s.AppsDir, AppsFS: d.appsFS, FS: d.fs, Peer: d.peer, ClaudeRunMax: runMax, ReapFromOutside: true,
