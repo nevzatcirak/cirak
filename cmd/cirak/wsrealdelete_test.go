@@ -103,12 +103,12 @@ func TestRealDockerAProjectWorkspaceWithAnUncommittedChangeIsExportedVerifiedRem
 	}
 	// what the person made: a tracked change, a staged file and an untracked file (and an ignored one, which is not kept)
 	for p, s := range map[string]string{"README.md": "the api project\nchanged by the agent\n", "staged.txt": "staged\n", "untracked.txt": "not added\n", "src/new.go": "package main // new\n"} {
-		if err := os.WriteFile(filepath.Join(wsDir, "work", p), []byte(s), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(wsDir, "work", "main", p), []byte(s), 0o644); err != nil {
 			t.Fatalf("the change in /work: %v", err)
 		}
 	}
-	gitHere(t, filepath.Join(wsDir, "work"), "add", "staged.txt")
-	gitHere(t, filepath.Join(wsDir, "work"), "branch", "side") // a second branch that exists only in the workspace: the bundle must hold it
+	gitHere(t, filepath.Join(wsDir, "work", "main"), "add", "staged.txt")
+	gitHere(t, filepath.Join(wsDir, "work", "main"), "branch", "side") // a second branch that exists only in the workspace: the bundle must hold it
 	ctx := context.Background()
 	if err := r.p.Stop(ctx, id); err != nil {
 		t.Fatalf("Stop: %v", err)
@@ -139,16 +139,16 @@ func TestRealDockerAProjectWorkspaceWithAnUncommittedChangeIsExportedVerifiedRem
 	for _, f := range man.Files {
 		names = append(names, f.Name)
 	}
-	if strings.Join(names, ",") != "transcripts.tar,untracked.tar,work.bundle,working-tree.diff" && strings.Join(names, ",") != "work.bundle,working-tree.diff,untracked.tar,transcripts.tar" {
+	if strings.Join(names, ",") != "main.untracked.tar,main.work.bundle,main.working-tree.diff,transcripts.tar" && strings.Join(names, ",") != "main.work.bundle,main.working-tree.diff,main.untracked.tar,transcripts.tar" {
 		t.Errorf("the export's files: %v", names)
 	}
-	if out := gitHere2(t, project, "bundle", "list-heads", filepath.Join(exp, "work.bundle")); !strings.Contains(out, "refs/heads/main") || !strings.Contains(out, "refs/heads/side") {
-		t.Errorf("the bundle does not hold every branch:\n%s", out)
+	if out := gitHere2(t, project, "bundle", "list-heads", filepath.Join(exp, "main.work.bundle")); strings.Count(out, "refs/heads/") < 2 || !strings.Contains(out, "refs/heads/side") {
+		t.Errorf("the bundle does not hold every branch (the seeded one and side):\n%s", out)
 	}
-	if d, _ := os.ReadFile(filepath.Join(exp, "working-tree.diff")); !strings.Contains(string(d), "+changed by the agent") || !strings.Contains(string(d), "staged.txt") {
+	if d, _ := os.ReadFile(filepath.Join(exp, "main.working-tree.diff")); !strings.Contains(string(d), "+changed by the agent") || !strings.Contains(string(d), "staged.txt") {
 		t.Errorf("the diff:\n%s", d)
 	}
-	un := tarEntries(t, filepath.Join(exp, "untracked.tar"))
+	un := tarEntries(t, filepath.Join(exp, "main.untracked.tar"))
 	if !un["untracked.txt"] || !un["src/new.go"] || un["README.md"] || un["staged.txt"] {
 		t.Errorf("the untracked files: %v", un)
 	}
@@ -180,7 +180,7 @@ func TestRealDockerAProjectWorkspaceWithAnUncommittedChangeIsExportedVerifiedRem
 		t.Errorf("the record: %+v %v", rec, err)
 	}
 	// the export is kept after the workspace is gone
-	if _, err := os.Stat(filepath.Join(exp, "work.bundle")); err != nil {
+	if _, err := os.Stat(filepath.Join(exp, "main.work.bundle")); err != nil {
 		t.Errorf("the export was removed with the workspace: %v", err)
 	}
 

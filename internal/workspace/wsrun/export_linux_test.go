@@ -314,3 +314,51 @@ func TestTheExportsDiffIgnoresSubmodulesAndNoOtherCommandComparesTheTree(t *test
 		}
 	}
 }
+
+// ADR-022 A2 2.1 (layout 2): /work is not a repository, each /work/<agent> is. Each repository is exported under its own prefix; the stash counts are summed; the list of agents is written.
+func TestExportOfALayout2WorkTreeHasOneSetOfFilesPerAgent(t *testing.T) {
+	w := workTree(t)
+	top := t.TempDir()
+	if err := os.Rename(w, filepath.Join(top, "main")); err != nil {
+		t.Fatal(err)
+	}
+	w2 := filepath.Join(top, "second")
+	if err := os.Mkdir(w2, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, w2, "init", "-q")
+	write(t, filepath.Join(w2, "b.txt"), "b\n")
+	gitIn(t, w2, "add", "-A")
+	gitIn(t, w2, "commit", "-q", "-m", "b")
+	write(t, filepath.Join(w2, "b.txt"), "b\nchanged\n")
+	if err := os.Mkdir(filepath.Join(top, "not-a-repo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(top, "second"), filepath.Join(top, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(top, "stray.txt"), "x\n")
+	code, s, se := runExport(t, top, 1<<20)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, se)
+	}
+	for _, n := range []string{"main.work.bundle", "main.working-tree.diff", "main.untracked.tar", "second.work.bundle", "second.working-tree.diff", "second.untracked.tar", "stashes", "repos"} {
+		if _, err := os.Stat(filepath.Join(s, n)); err != nil {
+			t.Errorf("no %s: %v", n, err)
+		}
+	}
+	for _, n := range []string{"work.bundle", "working-tree.diff", "linked.work.bundle", "not-a-repo.work.bundle"} {
+		if _, err := os.Stat(filepath.Join(s, n)); err == nil {
+			t.Errorf("%s exists", n)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(s, "repos")); string(b) != "main\nsecond\n" {
+		t.Errorf("repos %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(s, "stashes")); string(b) != "1\n" {
+		t.Errorf("stashes %q", b)
+	}
+	if d, _ := os.ReadFile(filepath.Join(s, "second.working-tree.diff")); !strings.Contains(string(d), "+changed") {
+		t.Errorf("second's diff: %s", d)
+	}
+}

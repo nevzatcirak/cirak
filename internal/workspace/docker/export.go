@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -173,18 +174,25 @@ func readExport(scratch, claudeDir string, max int64, emit func(wslife.Item) err
 	if err != nil {
 		return wslife.NotKept{}, err
 	}
-	for _, n := range []string{wsrun.ExportBundle, wsrun.ExportDiff, wsrun.ExportUntracked} {
-		f, err := openRegular(root, n, max)
-		if errors.Is(err, fs.ErrNotExist) && n == wsrun.ExportBundle {
-			continue // a repository with no ref has no bundle
-		}
-		if err != nil {
-			return wslife.NotKept{}, err
-		}
-		err = emit(wslife.Item{Name: n, Data: f})
-		_ = f.Close()
-		if err != nil {
-			return wslife.NotKept{}, err
+	prefixes, err := readRepos(root)
+	if err != nil {
+		return wslife.NotKept{}, err
+	}
+	for _, pre := range prefixes {
+		for _, base := range []string{wsrun.ExportBundle, wsrun.ExportDiff, wsrun.ExportUntracked} {
+			n := pre + base
+			f, err := openRegular(root, n, max)
+			if errors.Is(err, fs.ErrNotExist) && base == wsrun.ExportBundle {
+				continue // a repository with no ref has no bundle
+			}
+			if err != nil {
+				return wslife.NotKept{}, err
+			}
+			err = emit(wslife.Item{Name: n, Data: f})
+			_ = f.Close()
+			if err != nil {
+				return wslife.NotKept{}, err
+			}
 		}
 	}
 	tr, err := transcriptsTar(claudeDir, max)
@@ -196,6 +204,35 @@ func readExport(scratch, claudeDir string, max int64, emit func(wslife.Item) err
 	}
 	return nk, nil
 }
+
+// readRepos is the prefixes of the files of each repository: "" for a work tree that is one repository (layout 1, no list), else "<agent>." for each agent of the helper's list (layout 2, ADR-022 A2 2.1).
+// The list is a small regular file of lines of the closed agent-name shape, at most 32 and no name twice; anything else is refused.
+func readRepos(root *os.Root) ([]string, error) {
+	f, err := openRegular(root, wsrun.ExportRepos, 4<<10)
+	if errors.Is(err, fs.ErrNotExist) {
+		return []string{""}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 4<<10+1))
+	if err != nil || len(b) > 4<<10 || len(b) == 0 || b[len(b)-1] != '\n' {
+		return nil, errExportFile
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, n := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
+		if !exportAgentName.MatchString(n) || seen[n] || len(out) >= 32 {
+			return nil, errExportFile
+		}
+		seen[n] = true
+		out = append(out, n+".")
+	}
+	return out, nil
+}
+
+var exportAgentName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 var errExportFile = errors.New("docker: an export file is not a regular file of one link within its bound")
 

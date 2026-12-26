@@ -392,3 +392,42 @@ func TestAStaleHelperOfOursIsRemovedAndTheExportGoesOn(t *testing.T) {
 		t.Fatalf("a stale helper of ours stopped the export: %v %v", got, err)
 	}
 }
+
+// Layout 2 (ADR-022 A2 2.1): the helper lists the agents whose repositories it exported, and the reader emits each one's files under the agent's prefix, in the list's order.
+func TestTheReaderEmitsOneSetOfFilesPerAgentOfALayout2WorkTree(t *testing.T) {
+	s := scratchWith(t, map[string]string{"repos": "main\nsecond\n", "main.work.bundle": "B1", "main.working-tree.diff": "D1", "main.untracked.tar": "U1",
+		"second.working-tree.diff": "D2", "second.untracked.tar": "U2", "stashes": "2\n"})
+	_, order, nk, err := readAll(t, s, claudeWith(t), 1<<20)
+	want := []string{"main.work.bundle", "main.working-tree.diff", "main.untracked.tar", "second.working-tree.diff", "second.untracked.tar", "transcripts.tar"}
+	if err != nil || !reflect.DeepEqual(order, want) || nk.Stashes != 2 {
+		t.Errorf("order %v, stashes %d, err %v", order, nk.Stashes, err)
+	}
+}
+
+func TestTheReaderRefusesAListOfAgentsTheHelperCouldNotHaveWritten(t *testing.T) {
+	base := map[string]string{"main.working-tree.diff": "D", "main.untracked.tar": "U", "stashes": "0\n"}
+	for name, list := range map[string]string{
+		"a path":           "../etc\n",
+		"a slash":          "a/b\n",
+		"a capital":        "Main\n",
+		"twice":            "main\nmain\n",
+		"no final newline": "main",
+		"an empty line":    "main\n\n",
+		"empty":            "",
+		"too many": strings.Repeat("a\n", 1) + func() string {
+			var b strings.Builder
+			for i := 0; i < 40; i++ {
+				b.WriteString("x" + strings.Repeat("y", i%5) + string(rune('a'+i%26)) + string(rune('a'+i/26)) + "\n")
+			}
+			return b.String()
+		}(),
+	} {
+		files := map[string]string{"repos": list}
+		for k, v := range base {
+			files[k] = v
+		}
+		if _, _, _, err := readAll(t, scratchWith(t, files), claudeWith(t), 1<<20); err == nil {
+			t.Errorf("%s: the list was accepted", name)
+		}
+	}
+}

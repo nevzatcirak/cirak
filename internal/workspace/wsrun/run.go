@@ -259,6 +259,7 @@ const (
 	ExportDiff      = "working-tree.diff"
 	ExportUntracked = "untracked.tar"
 	ExportStashes   = "stashes"
+	ExportRepos     = "repos" // layout 2 only: the agents whose repositories were exported, one per line; their files are named "<agent>." plus the names above
 )
 
 // IdleCommand is the wrapper's command that is the main process of a workspace's container (IDLE-MAIN, ADR-038 7.3): `cirak-ws-run idle`.
