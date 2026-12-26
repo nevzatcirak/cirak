@@ -276,6 +276,12 @@ type realFS struct {
 	sock string
 }
 
+// ClearDir is the real file system's optional facility, passed through (the embedded interface hides it from the provider's type assertion, which would
+// otherwise make ClearCache answer workspace_storage without ever reaching the cleaner).
+func (f realFS) ClearDir(p string) error {
+	return f.FS.(docker.CacheClearer).ClearDir(p)
+}
+
 func (f realFS) Lstat(p string) (docker.FileInfo, error) {
 	switch {
 	case p == f.sock:
