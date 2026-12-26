@@ -115,7 +115,7 @@ func TestARefusalIsSaidInPlainWordsWithTheNumbers(t *testing.T) {
 	}{
 		{400, `{"error_code":"INVALID_INPUT","reason":"over_ceiling","field":"memory_mib","limit":6144}`, []string{"memory", "ceiling of 6144 MiB"}},
 		{400, `{"error_code":"INVALID_INPUT","reason":"over_ceiling","field":"cpus","limit":4}`, []string{"CPUs", "ceiling of 4."}},
-		{400, `{"error_code":"INVALID_INPUT","reason":"host_full","limit":12288,"need":14336}`, []string{"14336 MiB", "12288 MiB"}},
+		{400, `{"error_code":"INVALID_INPUT","reason":"host_full","limit":12288,"need":14336}`, []string{"would need 14336 MiB of memory together and the host allows 12288 MiB"}},
 		{400, `{"error_code":"INVALID_INPUT","reason":"no_template"}`, []string{"workspace.default_template"}},
 		{403, `{"error_code":"FORBIDDEN","reason":"limits_disabled"}`, []string{"no limits to set"}},
 		{404, `{"error_code":"NOT_FOUND","reason":"project_unknown"}`, []string{"Reload"}},
