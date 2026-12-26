@@ -51,6 +51,8 @@ var cacheEnv = []string{
 	"UV_CACHE_DIR=" + ContainerCache + "/uv",
 	"CARGO_HOME=" + ContainerCache + "/cargo",
 	"CIRAK_TOOLS_DIR=" + ContainerCache + "/tools",
+	// D133 (HOTFIX-GIT): not a cache, but the same closed, pinned list: git's global configuration is the file Cirak renders (GitConfigText). Every exec of the container inherits it.
+	"GIT_CONFIG_GLOBAL=" + GitConfigPath,
 }
 
 func init() {
