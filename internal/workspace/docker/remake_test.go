@@ -398,3 +398,66 @@ func TestTheReMakeRefusesAMissingDirectoryBeforeAnythingIsMade(t *testing.T) {
 		t.Errorf("a call was made after the refusal: %q", s)
 	}
 }
+
+// Review #2018 P3-1: a source named as an install names it but in ANOTHER directory is somebody's own mount: never replaced, no call at all.
+func TestAPartsSourceWithAnInstallsNameInAnotherDirectoryIsNeverReplaced(t *testing.T) {
+	for _, src := range []string{"/home/x/apps-rc22", "/opt/other/apps", "/srv/sub/apps-rc22"} {
+		r := newWorkRig(t, "work")
+		if err := r.p.Stop(context.Background(), wsA); err != nil {
+			t.Fatal(err)
+		}
+		setMountSource(r, AppsMount, src)
+		n := len(r.d.Requests())
+		if err := r.p.Start(context.Background(), wsA); err != nil {
+			t.Fatal(err)
+		}
+		if s := r.since(n); len(s) != 0 {
+			t.Errorf("%s: replaced: %q", src, s)
+		}
+		if got := refusalOf(t, r); got != workspace.ReasonWorkBody {
+			t.Errorf("%s: %q", src, got)
+		}
+	}
+}
+
+// Review #2018 P3-2 (R4): the roll back renames `-old` to the main name only when it is this Bridge's own for this workspace: another Bridge's container under the name is left alone.
+func TestARollBackNeverTakesAnOldContainerThatIsNotOurs(t *testing.T) {
+	r := newWorkRig(t, "work")
+	makeItOld(t, r)
+	c := r.container()
+	delete(r.d.Containers, mainName) // the main name is free, as after the first rename of a swap
+	r.d.Containers[oldName] = c
+	c.Name = oldName
+	c.Labels["cirak.bridge"] = "somebody-else"
+	n := len(r.d.Requests())
+	_ = r.p.Start(context.Background(), wsA) // fails: there is no container under the main name
+	for _, s := range r.since(n) {
+		if strings.Contains(s, "rename") || strings.HasPrefix(s, "DELETE") {
+			t.Errorf("a container that is not ours was handled: %q", s)
+		}
+	}
+	if r.d.Containers[oldName] == nil || r.d.Containers[mainName] != nil {
+		t.Errorf("the names moved: %v", r.names())
+	}
+}
+
+// Review #2018 P3-2 (R5): a leftover `-old` of a current container is removed only when it is not running; a running one is never removed (the start refuses).
+func TestARunningLeftoverIsNeverRemoved(t *testing.T) {
+	r := newWorkRig(t, "work")
+	if err := r.p.Stop(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	r.d.Plant(oldName, string(wsA), r.p.cfg.BridgeID, "running") // ours, labelled so, and running
+	n := len(r.d.Requests())
+	if err := r.p.Start(context.Background(), wsA); err == nil {
+		t.Error("the start went on over a running leftover")
+	}
+	for _, s := range r.since(n) {
+		if strings.HasPrefix(s, "DELETE") {
+			t.Errorf("a running container was removed: %q", s)
+		}
+	}
+	if r.d.Containers[oldName] == nil {
+		t.Error("it is gone")
+	}
+}
