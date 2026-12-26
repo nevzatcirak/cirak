@@ -55,6 +55,9 @@ func (f *fakeWspActor) StartNow(ctx context.Context, id workspace.ID) error {
 func (f *fakeWspActor) StopNow(ctx context.Context, id workspace.ID) error {
 	return f.do(ctx, "stop", id)
 }
+func (f *fakeWspActor) ClearCache(ctx context.Context, id workspace.ID) error {
+	return f.do(ctx, "clear_cache", id)
+}
 func (f *fakeWspActor) count() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.calls) }
 
 type wspRig struct {
@@ -421,5 +424,41 @@ func TestTheWholeConfigCheckRunsTheWorkspacesSocketCheck(t *testing.T) {
 	checkConfigurationHome(rep, serveFlags{}, envFn(env), nil, os.Geteuid(), false, home(filepath.Join(d, "home", "svc")), false, nil)
 	if !strings.Contains(out.String(), "console.workspaces_socket is set but workspace.provider is not docker") {
 		t.Errorf("the check did not reach the workspaces socket rule:\n%s", out.String())
+	}
+}
+
+// WS-CLEAN-2 (ADR-038 A12 section 4): the third and last template of the socket, POST /workspaces/{id}/clear-cache, asks the manager's ClearCache with the same checks as start and
+// stop (operator, owner gate, exactly `{}`), audits the closed action `clear_cache`, and answers a refusal of the manager with its closed word only.
+func TestTheWorkspacesSocketClearsAStoppedWorkspacesDownloadsAndAuditsIt(t *testing.T) {
+	rig := newWspRig(t, "")
+	w := rig.post("/workspaces/"+wspA+"/clear-cache", `{}`)
+	if w.Code != 200 || w.Body.String() != `{}` {
+		t.Fatalf("clear-cache: %d %s", w.Code, w.Body.String())
+	}
+	if got := strings.Join(rig.actor.calls, ","); got != "clear_cache "+wspA {
+		t.Errorf("calls %s", got)
+	}
+	if want := (workspacesAudit{Operator: "nevzatcirak", Workspace: wspA, Template: "standard", Action: "clear_cache", Outcome: "accepted"}); len(rig.audit) != 1 || rig.audit[0] != want {
+		t.Errorf("audit %+v", rig.audit)
+	}
+	rig = newWspRig(t, "")
+	rig.actor.err = &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonBusy}
+	if w := rig.post("/workspaces/"+wspA+"/clear-cache", `{}`); w.Code != 409 || !strings.Contains(w.Body.String(), `"reason":"workspace_busy"`) {
+		t.Errorf("a running workspace: %d %s", w.Code, w.Body.String())
+	}
+	for _, tc := range []struct{ name, path, body string }{
+		{"a field", "/workspaces/" + wspA + "/clear-cache", `{"confirm":true}`},
+		{"another spelling", "/workspaces/" + wspA + "/clear_cache", `{}`},
+		{"a sub-path", "/workspaces/" + wspA + "/clear-cache/x", `{}`},
+		{"a cache path", "/workspaces/" + wspA + "/cache", `{}`},
+	} {
+		rig := newWspRig(t, "")
+		if w := rig.post(tc.path, tc.body); w.Code == 200 || rig.actor.count() != 0 {
+			t.Errorf("%s: %d, the manager asked %d times", tc.name, w.Code, rig.actor.count())
+		}
+	}
+	rig = newWspRig(t, gateSameUser)
+	if w := rig.post("/workspaces/"+wspA+"/clear-cache", `{}`); w.Code != 403 || rig.actor.count() != 0 {
+		t.Errorf("the same user: %d", w.Code)
 	}
 }

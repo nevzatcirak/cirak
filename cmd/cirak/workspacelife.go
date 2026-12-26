@@ -245,6 +245,14 @@ type lifeDeps struct {
 	healthWait, healthEvery time.Duration
 }
 
+// cacheOf is the provider's clear of a stopped workspace's cache (WS-CLEAN-2, ADR-038 A12 section 4), or nil (ClearCache then refuses, clear_off) for a provider that has none.
+func cacheOf(p any) wslife.CacheClearer {
+	if c, ok := p.(wslife.CacheClearer); ok {
+		return c
+	}
+	return nil
+}
+
 func newWorkspaceLife(d lifeDeps) *workspaceLife {
 	c := wslife.Config{IdleStopMinutes: lifecycle.DefaultIdleStopMinutes, WorkspaceStartPerHour: lifecycle.DefaultWorkspaceStartPerHour, ArtifactMaxBytes: lifecycle.DefaultArtifactMaxBytes}
 	if d.cfg != nil {
@@ -253,7 +261,7 @@ func newWorkspaceLife(d lifeDeps) *workspaceLife {
 	}
 	act := newWorkspaceActivity(d.now)
 	m := wslife.New(wslife.Deps{Config: c, Controls: d.provider, Records: d.records, Evidence: act, Humans: d.provider, Audit: d.audit, Kind: "docker",
-		Manual: true, StartGuard: d.startGuard, Health: healthOf(d.provider), HealthWait: d.healthWait, HealthEvery: d.healthEvery, Now: d.now})
+		Manual: true, StartGuard: d.startGuard, Health: healthOf(d.provider), HealthWait: d.healthWait, HealthEvery: d.healthEvery, Now: d.now, Cache: cacheOf(d.provider)})
 	ctx, cancel := context.WithCancel(context.Background())
 	return &workspaceLife{mgr: m, act: act, cancel: cancel, done: make(chan struct{}), ctx: ctx}
 }

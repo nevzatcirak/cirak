@@ -15,6 +15,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/audit"
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 	"github.com/nevzatcirak/cirak/internal/workspace/wslife"
 )
 
@@ -59,6 +60,18 @@ func (d *lifeDaemon) Start(_ context.Context, id workspace.ID) error {
 	d.st[id] = workspace.StatusRunning
 	return nil
 }
+
+// ClearCache is the provider's clear of a stopped workspace's cache (WS-CLEAN-2): it is in the log as "clear", and refused (busy) while the workspace runs.
+func (d *lifeDaemon) ClearCache(_ context.Context, id workspace.ID) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.st[id] == workspace.StatusRunning {
+		return &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonBusy}
+	}
+	d.events = append(d.events, "clear")
+	return nil
+}
+
 func (d *lifeDaemon) Stop(_ context.Context, id workspace.ID) error {
 	if d.onStop != nil {
 		d.onStop()
@@ -352,6 +365,9 @@ func TestTheAuditLineShapesAreOnesTheWriterAccepts(t *testing.T) {
 		{wslife.PhaseResult, wslife.Line{Transition: "stop", Outcome: "done", Reason: "idle_stop", Workspace: id}},
 		{wslife.PhaseResult, wslife.Line{Transition: "start", Outcome: "failed", Reason: "health_failed_compute_up", Workspace: id}},
 		{wslife.PhaseRefused, wslife.Line{Transition: "start", Outcome: "refused", Reason: "start_cap", Workspace: id}},
+		{wslife.PhaseAttempt, wslife.Line{Transition: "clear_cache", Reason: "clear_manual", Workspace: id}},
+		{wslife.PhaseResult, wslife.Line{Transition: "clear_cache", Outcome: "done", Reason: "clear_manual", Workspace: id}},
+		{wslife.PhaseResult, wslife.Line{Transition: "clear_cache", Outcome: "failed", Reason: "clear_failed", Workspace: id}},
 	} {
 		if _, err := audit.CheckForTesting(tc.phase, auditFields(tc.phase, tc.l)); err != nil {
 			t.Errorf("%s %+v: %v", tc.phase, tc.l, err)
@@ -622,4 +638,22 @@ func TestAnUnknownEndNeverCountsALeftover(t *testing.T) {
 	if a, _ := r.life.act.Activity(context.Background(), r.id); a.Left != 0 || !a.GuardHeld {
 		t.Fatalf("%+v", a)
 	}
+}
+
+// WS-CLEAN-2 (ADR-038 A12 section 4): the Bridge's manager is built WITH the provider's clear (slice 1 left it nil, so every ClearCache was "unavailable"). A stopped workspace is
+// cleared under the manager's lock with an attempt and an outcome line; a running one is refused by the provider and the outcome line says clear_failed.
+func TestTheBridgesManagerClearsAStoppedWorkspacesCacheThroughTheProvider(t *testing.T) {
+	r := newLifeRig(t, workspace.StatusStopped)
+	if err := r.life.mgr.ClearCache(context.Background(), r.id); err != nil {
+		t.Fatalf("ClearCache of a stopped workspace: %v", err)
+	}
+	if got := strings.Join(r.d.log(), ","); got != "clear" {
+		t.Errorf("the provider was asked %q", got)
+	}
+	r = newLifeRig(t, workspace.StatusRunning)
+	var we *workspace.Error
+	if err := r.life.mgr.ClearCache(context.Background(), r.id); !errors.As(err, &we) || we.Reason != workspace.ReasonBusy {
+		t.Fatalf("ClearCache of a running workspace: %v", err)
+	}
+	var _ wslife.CacheClearer = (*docker.Provider)(nil)
 }

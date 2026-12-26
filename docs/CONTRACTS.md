@@ -426,6 +426,10 @@ code has no exec call): the reload and start commands are printed, quoted, for t
   verifies the Sigstore bundle over `checksums.txt` (the tag must be the one asked), then the asset `cirak-ws-parts_linux_<arch>.tar.gz` against its entry; `--archive` checks it against a `checksums.txt` the operator
   verified and says the signature was not checked. Only two regular files of the archive are taken (`cirak-ws-run`, `cirak-ws-agent`: static 64-bit ELF of the machine `--arch` names, amd64 or arm64), `--claude` is the operator's own
   Claude Code binary (a regular file of the same machine, never a link; Cirak does not publish it), and the tree is written 0755 whatever the umask. The pin is `docker.VolumeDigest` of the result.
+- `cirak workspace cache clear <workspace id> --ticket <ticket> [--socket PATH]` (WS-CLEAN-2, task #1956, ADR-038 A12 section 8) empties the download cache of one **stopped** workspace through the
+  running Bridge's admin socket (the operation `workspace_cache_clear`, run as the service user, the socket resolved as for `cirak admin release-guard`). The Bridge's lifecycle manager holds the
+  workspace's lock and writes the `clear_cache` transition lines; the admin socket writes one `event=workspace_cache_clear` line with the principal and the ticket. A running workspace is refused
+  (`workspace_busy`); the answer carries only closed words. Exit 0 cleared, 1 refused or unreachable, 2 usage.
 
 ### Claude rows of the console for sessions the Bridge did not run (task #1099, rc.7)
 

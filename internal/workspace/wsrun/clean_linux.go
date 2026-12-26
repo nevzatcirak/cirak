@@ -22,11 +22,11 @@ func clean(argv []string, o Options) int {
 	if len(argv) != 2 || argv[0] != CleanCommand || (argv[1] != CleanCache && argv[1] != CleanAll) {
 		return refuse(o)
 	}
-	return cleanUnder(CleanMount, maxCleanEntries, o)
+	return cleanUnder(CleanMount, maxCleanEntries, maxCleanDepth, o)
 }
 
 // cleanUnder empties every directory directly under top. It is the testable core of clean (a test passes a directory of its own and a small bound).
-func cleanUnder(top string, bound int, o Options) int {
+func cleanUnder(top string, bound, depth int, o Options) int {
 	r, err := os.OpenRoot(top)
 	if err != nil {
 		return cleanFailed(o)
@@ -36,7 +36,7 @@ func cleanUnder(top string, bound int, o Options) int {
 	if err != nil {
 		return cleanFailed(o)
 	}
-	c := &cleaner{left: 0, bound: bound}
+	c := &cleaner{left: 0, bound: bound, depth: depth}
 	for _, n := range names {
 		li, err := r.Lstat(n)
 		if err != nil || !li.IsDir() { // only the mounted directories are emptied; nothing else is ever under the mount point
@@ -48,7 +48,7 @@ func cleanUnder(top string, bound int, o Options) int {
 			c.left++
 			continue
 		}
-		c.empty(sub)
+		c.empty(sub, 1)
 		sub.Close()
 	}
 	if c.left != 0 || c.over {
@@ -57,15 +57,34 @@ func cleanUnder(top string, bound int, o Options) int {
 	return 0
 }
 
+// openDirHook is nil outside a test: a test sets it to swap the entry name between the look (Lstat) and the open ("open"), between the chmod of the retry and the second open
+// ("reopen"), or between the fchmod and the walk's own root ("root"), and proves that what is walked is still the directory that was looked at (review #1989 P2-1).
+var openDirHook func(stage, name string)
+
 type cleaner struct {
 	seen, bound, left int
+	depth             int // the deepest level walked (a mounted directory is level 1): every level holds an open directory, so a deeper tree is left and counted
 	over              bool
 }
 
 // openDir opens the directory name of r without following a link (it was looked at by Lstat, and what is opened must be that same directory), makes it u+rwx through the
-// descriptor and returns it as a root of its own. A directory that is not this uid's keeps its mode (the fchmod fails; its entries are tried anyway).
+// descriptor and returns it as a root of its own. A directory that is not this uid's keeps its mode (the fchmod fails; its entries are tried anyway). A directory whose owner bits
+// lack `r` (0300, 0000) cannot be opened first: it is made u+rwx through r (Root.Chmod: inside the root, never a path out of it) and opened again, and what is opened is still
+// checked to be the directory that was looked at.
 func (c *cleaner) openDir(r *os.Root, name string, li fs.FileInfo) (*os.Root, error) {
+	if openDirHook != nil {
+		openDirHook("open", name)
+	}
 	f, err := r.OpenFile(name, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, fs.ErrPermission) && li.IsDir() && li.Mode().Perm()&0o500 != 0o500 {
+		if cerr := r.Chmod(name, li.Mode().Perm()|0o700); cerr != nil {
+			return nil, err
+		}
+		if openDirHook != nil {
+			openDirHook("reopen", name)
+		}
+		f, err = r.OpenFile(name, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -76,6 +95,9 @@ func (c *cleaner) openDir(r *os.Root, name string, li fs.FileInfo) (*os.Root, er
 	}
 	_ = f.Chmod(fi.Mode().Perm() | 0o700)
 	f.Close()
+	if openDirHook != nil {
+		openDirHook("root", name)
+	}
 	sub, err := r.OpenRoot(name)
 	if err != nil {
 		return nil, err
@@ -88,8 +110,8 @@ func (c *cleaner) openDir(r *os.Root, name string, li fs.FileInfo) (*os.Root, er
 }
 
 // empty removes every entry of the directory r, depth first. A link, a file, a FIFO, a socket or a device is unlinked as itself; a directory is opened, made u+rwx, emptied and
-// removed. Every entry counts against the bound; past it nothing more is removed.
-func (c *cleaner) empty(r *os.Root) {
+// removed. Every entry counts against the bound; past it nothing more is removed. A directory at the depth bound is not walked: it is left and counted.
+func (c *cleaner) empty(r *os.Root, level int) {
 	names, err := readNames(r)
 	if err != nil {
 		c.left++
@@ -108,12 +130,16 @@ func (c *cleaner) empty(r *os.Root) {
 			continue
 		}
 		if li.IsDir() {
+			if level >= c.depth {
+				c.left++
+				continue
+			}
 			sub, err := c.openDir(r, n, li)
 			if err != nil {
 				c.left++
 				continue
 			}
-			c.empty(sub)
+			c.empty(sub, level+1)
 			sub.Close()
 			if c.over {
 				return

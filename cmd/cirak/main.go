@@ -96,7 +96,9 @@ func main() {
 	// W7 (task #1693): `cirak workspace apps build|pin` makes the apps volume's directory and prints its pin; it reads no configuration and contacts no daemon.
 	if len(os.Args) > 1 && os.Args[1] == "workspace" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		code := runWorkspace(os.Args[2:], productionAppsDeps(ctx, os.Stdout, os.Stderr))
+		wd := productionAppsDeps(ctx, os.Stdout, os.Stderr)
+		wd.env, wd.adminConfig = envOnly, adminConfigSocket(envOnly) // `cirak workspace cache clear` resolves the admin socket as release-guard does
+		code := runWorkspace(os.Args[2:], wd)
 		stop()
 		os.Exit(code)
 	}
@@ -228,7 +230,7 @@ func main() {
 	if claude != nil {
 		claudeRelease = claude
 	}
-	adminServer, err := openAdmin(env, cfg.readOnly, runs, claudeRelease)
+	adminServer, err := openAdmin(env, cfg.readOnly, runs, claudeRelease, wsrt.AdminClear())
 	if err != nil {
 		log.Fatal(err)
 	}

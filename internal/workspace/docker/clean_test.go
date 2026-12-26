@@ -318,3 +318,20 @@ func TestACacheTooBigToCountRefusesTheStartAsFull(t *testing.T) {
 		t.Fatalf("an unreadable tree below the limit: %v", err)
 	}
 }
+
+// WS-CLEAN-2 (review #1921 P3-1): the cleaner's removal is armed only once its create succeeded. A create that fails (a container of that name made by someone else between the look
+// for a leftover and the create, or any daemon error) sends no stop and no delete of that name: what this call did not make, it never removes.
+func TestACleanerWhoseCreateFailedIsNeverStoppedOrDeleted(t *testing.T) {
+	r, _ := stoppedCacheRig(t)
+	r.d.Clean = (&cleanSeen{}).hook(0)
+	r.d.FailOn = "POST /containers/create"
+	before := len(r.d.Reqs)
+	if err := r.p.ClearCache(context.Background(), wsA); err == nil {
+		t.Fatal("a clear whose cleaner could not be made succeeded")
+	}
+	for _, q := range r.d.Reqs[before:] {
+		if strings.Contains(q.Path, "/containers/"+CleanerName(wsA)) && (strings.HasSuffix(q.Path, "/stop") || q.Method == "DELETE") {
+			t.Errorf("a cleaner this call never made was asked away: %s %s", q.Method, q.Path)
+		}
+	}
+}

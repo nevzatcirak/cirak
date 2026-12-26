@@ -93,15 +93,15 @@ func (p *Provider) runCleaner(ctx context.Context, id workspace.ID, word string,
 	if err := p.removeStaleCleaner(cctx, id, name); err != nil {
 		return err
 	}
-	defer func() { // whatever happened, the cleaner goes, on a context of its own
+	if err := p.eng.CreateContainer(cctx, name, BuildCleanBody(id, p.cfg.BridgeID, p.cfg.StateDir, tpl.Image, user, p.cfg.AppsDir, word, dirs)); err != nil {
+		return fail(err) // nothing was made by this call, so nothing of that name is removed (review #1921 P3-1): a container of that name is someone else's
+	}
+	defer func() { // whatever happened after the create, the cleaner goes, on a context of its own
 		rc, done := context.WithTimeout(context.Background(), 15*time.Second)
 		_ = p.eng.StopContainer(rc, name)
 		_ = p.eng.DeleteContainer(rc, name)
 		done()
 	}()
-	if err := p.eng.CreateContainer(cctx, name, BuildCleanBody(id, p.cfg.BridgeID, p.cfg.StateDir, tpl.Image, user, p.cfg.AppsDir, word, dirs)); err != nil {
-		return fail(err)
-	}
 	if err := p.eng.StartContainer(cctx, name); err != nil {
 		return fail(err)
 	}

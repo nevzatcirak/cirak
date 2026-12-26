@@ -17,9 +17,22 @@ import (
 	"time"
 )
 
+// version is the Claude Code version the real-Docker rig pins (harness.claude.versions): the init of a container run is checked against it. The desk measured the REAL init
+// with the CLI 2.1.333 (HOTFIX-RC23-INIT, #2006); the plugins below are that init's, the version here must stay the rig's pin or every run ends in IDENTITY_MISMATCH "version".
+const version = "2.1.325"
+
+// builtinPlugins is what the real CLI reports in init under "plugins": four builtin plugins, as objects. The stand-in used to report "plugins": [], which is why CI could not see
+// the rc.22 refusal (IDENTITY_MISMATCH plugins=4) of every container run.
+var builtinPlugins = []map[string]string{
+	{"name": "cc-plugin-agents-md", "path": "builtin", "source": "cc-plugin-agents-md@builtin"},
+	{"name": "cc-plugin-privacy", "path": "builtin", "source": "cc-plugin-privacy@builtin"},
+	{"name": "cc-plugin-plugin-authoring", "path": "builtin", "source": "cc-plugin-plugin-authoring@builtin"},
+	{"name": "cc-plugin-verbs", "path": "builtin", "source": "cc-plugin-verbs@builtin"},
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--version" {
-		fmt.Println("2.1.325 (Claude Code stand-in)")
+		fmt.Println(version + " (Claude Code stand-in)")
 		return
 	}
 	if os.Getenv("REALCLAUDE_SERVER") != "" {
@@ -72,6 +85,7 @@ func run() int {
 	cwd, _ := os.Getwd()
 	uuid, host := "", ""
 	mode, tools := "dontAsk", []string{}
+	creating := false
 	for i, a := range os.Args {
 		switch {
 		case a == "--permission-mode" && i+1 < len(os.Args):
@@ -79,6 +93,7 @@ func run() int {
 		case a == "--tools" && i+1 < len(os.Args) && os.Args[i+1] != "":
 			tools = strings.Split(os.Args[i+1], ",")
 		case a == "--session-id" && i+1 < len(os.Args):
+			creating = true
 			uuid = os.Args[i+1]
 			host = filepath.Join(cfg, "projects", encode(cwd), uuid+".jsonl")
 		case a == "--resume" && i+1 < len(os.Args) && strings.HasPrefix(os.Args[i+1], cfg+"/projects/"):
@@ -102,8 +117,12 @@ func run() int {
 	if b, err := os.ReadFile(host); err == nil {
 		earlier = strings.Count(string(b), `"type":"user"`)
 	}
+	if creating {
+		out(map[string]any{"type": "system", "subtype": "ui_invalidate"}) // a create prints this BEFORE init (the real CLI does)
+	}
 	out(map[string]any{"type": "system", "subtype": "init", "session_id": uuid, "cwd": cwd, "permissionMode": mode, "apiKeySource": "none",
-		"claude_code_version": "2.1.325", "tools": tools, "mcp_servers": []string{}, "plugins": []string{}})
+		"claude_code_version": version, "tools": tools, "mcp_servers": []string{}, "plugins": builtinPlugins})
+	out(map[string]any{"type": "rate_limit_event", "rate_limit_info": map[string]any{"status": "allowed", "resetsAt": 1770000000}}) // both a create and a resume print one
 	if prompt == "hang" {
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)

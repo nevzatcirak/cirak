@@ -23,7 +23,7 @@ func TestHelloAnswersProtocolVersionAndOpsAndWritesNoAuditLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Protocol != 1 || got.Version != "v0.4.0" || strings.Join(got.Ops, ",") != "hello,status,release_guard" {
+	if got.Protocol != 1 || got.Version != "v0.4.0" || strings.Join(got.Ops, ",") != "hello,status,release_guard,workspace_cache_clear" {
 		t.Fatalf("hello = %+v", got)
 	}
 	if n := len(h.logs.lines(t)); n != 0 {

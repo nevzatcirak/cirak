@@ -162,6 +162,7 @@ D94 counts every script but `theme.js` and `dashboard-connections.js` (D107) aga
 - **The write buttons cannot be plain HTML forms:** the gate requires a JSON body and `X-Cirak-Console-Action`, which a form cannot send. So **a script is needed for writes**.
 - **Options:** (a) **raise the D94 sum** by 3 KiB, a D-item change, **not made here**; (b) **a script of its own with its own cap**, as D107 did for `dashboard-connections.js` (4 096 bytes, not in the sum), and a test that pins that cap; (c) **reuse `dashboard-profiles.js`** through data attributes: refused, because that file is at 8 116 bytes and a page that loads secret-form code to start a container loads more than it needs.
 - **Recommendation (DESIGN-QUESTION 2): (b), decided by D112**, `dashboard-workspaces.js`, cap **4 096** bytes, **loaded only on the workspace pages and only when the write socket is on** (as the profile script is not loaded when the forms are disabled), so a read-only deployment loads no script on them, the sum is untouched and D94 stays "nearly used up" without being touched again.
+- **Built so far:** `dashboard-workspaces.js` **exists** (WS-CLEAN-2, task #1956), 4 096-byte cap pinned (`maxWorkspacesBytes`), outside the D94 sum, for **one** button only: **Clear downloads** of a stopped workspace (ADR-038 A12 section 8). It is loaded only on the page of a stopped workspace when the write socket is on. Start, stop and delete still have **no button** (TF1d and TF1h); they will extend this script within its cap.
 
 ## 8. Slices (one day each)
 

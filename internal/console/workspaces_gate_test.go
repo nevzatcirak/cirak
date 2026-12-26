@@ -259,11 +259,12 @@ func TestTheWorkspaceTemplatesDoNotReachAnyOtherSocketAndNoOtherWorkspacePOSTExi
 	var paths []string
 	paths = append(paths, exact...)
 	for _, p := range prefixes {
-		paths = append(paths, p+"x", p+wsGateA, p+wsGateA+"/start", p+wsGateA+"/stop")
+		paths = append(paths, p+"x", p+wsGateA, p+wsGateA+"/start", p+wsGateA+"/stop", p+wsGateA+"/clear-cache")
 	}
 	paths = append(paths, "/workspaces", "/workspaces/", "/workspaces/"+wsGateA, "/workspaces/"+wsGateA+"/delete", "/workspaces/"+wsGateA+"/wake", "/workspaces/"+wsGateA+"/create",
 		"/workspaces/"+wsGateA+"/start/", "/workspaces/"+wsGateA+"/restart", "/workspaces/"+wsGateA+"/exec", "/workspaces/"+wsGateA+"/ports", "/workspaces/"+wsGateA+"/code",
-		"/api/workspaces/"+wsGateA+"/start", "/workspace/"+wsGateA+"/start", "/workspaces/"+wsGateA+".json")
+		"/api/workspaces/"+wsGateA+"/start", "/workspace/"+wsGateA+"/start", "/workspaces/"+wsGateA+".json",
+		"/workspaces/"+wsGateA+"/clear_cache", "/workspaces/"+wsGateA+"/clear-cache/", "/workspaces/"+wsGateA+"/cache", "/workspaces/"+wsGateA+"/cache/clear", "/workspaces/"+wsGateA+"/clear")
 	reaching := map[string]bool{}
 	for _, p := range paths {
 		rig := newWsGate(t, true)
@@ -280,8 +281,8 @@ func TestTheWorkspaceTemplatesDoNotReachAnyOtherSocketAndNoOtherWorkspacePOSTExi
 			}
 		}
 	}
-	if len(reaching) != 2 || !reaching["/workspaces/"+wsGateA+"/start"] || !reaching["/workspaces/"+wsGateA+"/stop"] {
-		t.Errorf("paths that reached the workspaces socket: %v, want exactly the two templates", reaching)
+	if len(reaching) != 3 || !reaching["/workspaces/"+wsGateA+"/start"] || !reaching["/workspaces/"+wsGateA+"/stop"] || !reaching["/workspaces/"+wsGateA+"/clear-cache"] {
+		t.Errorf("paths that reached the workspaces socket: %v, want exactly the three templates", reaching)
 	}
 }
 
@@ -365,5 +366,25 @@ func TestTheServerHandsTheWorkspacesSocketToTheGate(t *testing.T) {
 	}
 	if !strings.Contains(string(b), "WorkspacesSocketPath: cfg.WorkspacesSocket") {
 		t.Error("server.go does not pass console.workspaces_socket to the gate")
+	}
+}
+
+// WS-CLEAN-2 (ADR-038 A12 section 4): the twelfth template, POST /workspaces/{id}/clear-cache, is proxied to the workspaces socket only, with the canonical `{}` body, and audited with
+// its template and the closed action clear_cache.
+func TestTheClearCacheTemplateReachesOnlyTheWorkspacesSocketAndIsAudited(t *testing.T) {
+	rig := newWsGate(t, true)
+	if w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/clear-cache", " { } ")); w.Code != 200 {
+		t.Fatalf("clear-cache: %d %s", w.Code, w.Body.String())
+	}
+	if rig.others() != 0 || rig.wsp.count() != 1 || rig.wsp.calls[0].URL.Path != "/workspaces/"+wsGateA+"/clear-cache" || rig.wsp.bodies[0] != `{}` {
+		t.Fatalf("calls: other %d workspaces %d", rig.others(), rig.wsp.count())
+	}
+	want := ProjectAudit{Event: "workspace_clear_cache", Operator: testUser, Route: "/workspaces/{id}/clear-cache", Workspace: wsGateA, Action: "clear_cache", Outcome: "accepted"}
+	if len(rig.audit) != 1 || rig.audit[0] != want {
+		t.Errorf("audit %+v, want %+v", rig.audit, want)
+	}
+	rig = newWsGate(t, true)
+	if w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/clear-cache", `{"confirm":true}`)); w.Code == 200 || rig.wsp.count() != 0 {
+		t.Errorf("a body with a field: %d, socket calls %d", w.Code, rig.wsp.count())
 	}
 }

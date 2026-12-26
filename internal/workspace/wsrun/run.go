@@ -238,6 +238,7 @@ const (
 	CleanAll        = "all"
 	CleanMount      = "/clean"
 	maxCleanEntries = 4_000_000
+	maxCleanDepth   = 256
 )
 
 // IdleCommand is the wrapper's command that is the main process of a workspace's container (IDLE-MAIN, ADR-038 7.3): `cirak-ws-run idle`.

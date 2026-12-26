@@ -151,7 +151,7 @@ func TestADR038A6CitedIdentifiersExist(t *testing.T) {
 		t.Fatalf("the dashboard scripts were not found: %v %v", files, err)
 	}
 	for _, f := range files {
-		if filepath.Base(f) == "dashboard-connections.js" {
+		if filepath.Base(f) == "dashboard-connections.js" || filepath.Base(f) == "dashboard-workspaces.js" { // D107's and D112's own caps, outside the sum
 			continue
 		}
 		b, err := os.ReadFile(f)
@@ -163,10 +163,9 @@ func TestADR038A6CitedIdentifiersExist(t *testing.T) {
 	if !strings.Contains(s, "**40 926** are used, **34** are free") || sum != 40926 {
 		t.Errorf("the record says 40 926 used and 34 free; the scripts hold %d bytes (update section 7)", sum)
 	}
-	for _, f := range []string{"dashboard-workspaces.js"} {
-		if _, err := os.Stat("../../internal/dashboard/assets/" + f); err == nil {
-			t.Errorf("%s exists: the record is a proposal and must say it is built", f)
-		}
+	// WS-CLEAN-2 (task #1956) built dashboard-workspaces.js for the Clear downloads button only: the record says so, and that start, stop and delete have no button yet
+	if _, err := os.Stat("../../internal/dashboard/assets/dashboard-workspaces.js"); err == nil && !strings.Contains(s, "`dashboard-workspaces.js` **exists** (WS-CLEAN-2, task #1956)") {
+		t.Error("dashboard-workspaces.js exists: the record must say what of it is built")
 	}
 }
 

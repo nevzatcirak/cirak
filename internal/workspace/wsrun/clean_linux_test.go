@@ -62,7 +62,7 @@ func cleanTree(t *testing.T) (top, outside string) {
 func TestCleanEmptiesEveryMountedDirectoryKeepsItAndFollowsNoLink(t *testing.T) {
 	top, outside := cleanTree(t)
 	var errb bytes.Buffer
-	if code := cleanUnder(top, 1000, Options{Stderr: &errb}); code != 0 {
+	if code := cleanUnder(top, 1000, maxCleanDepth, Options{Stderr: &errb}); code != 0 {
 		t.Fatalf("clean = %d (%s), want 0", code, errb.String())
 	}
 	for _, d := range []string{"cache", "work"} {
@@ -83,7 +83,7 @@ func TestCleanEmptiesEveryMountedDirectoryKeepsItAndFollowsNoLink(t *testing.T) 
 
 func TestCleanStopsAtItsBoundAndSaysSo(t *testing.T) {
 	top, _ := cleanTree(t)
-	if code := cleanUnder(top, 3, Options{}); code != 1 {
+	if code := cleanUnder(top, 3, maxCleanDepth, Options{}); code != 1 {
 		t.Fatalf("a clean past its bound = %d, want 1", code)
 	}
 }
@@ -107,5 +107,138 @@ func TestCleanAcceptsOnlyTheTwoWordsAndRunsUnderTheFixedMount(t *testing.T) {
 	}
 	if code := Run([]string{"clean", "cache"}, Options{}); code != 1 {
 		t.Errorf("clean cache with no mount = %d, want 1", code)
+	}
+}
+
+// WS-CLEAN-2 (gate of #1918): a directory whose owner bits lack `r` (0300) or everything (0000) cannot be opened before its mode is changed. The owner can still change it: the
+// walk makes it u+rwx through the root it is in (never a path outside it) and empties it, and a link put where the directory was is never followed.
+func TestCleanEmptiesADirectoryItsOwnerCannotReadOrSearch(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a 0000 directory anyway: the case is the workspace's own non-root uid")
+	}
+	base := t.TempDir()
+	top := filepath.Join(base, "clean")
+	for _, mode := range []os.FileMode{0o300, 0o000, 0o100} {
+		d := filepath.Join(top, "cache", "m"+mode.String()[1:], "inner")
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "f"), []byte("x"), 0o444); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(d, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(filepath.Dir(d), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_ = filepath.Walk(base, func(p string, _ os.FileInfo, _ error) error { _ = os.Chmod(p, 0o755); return nil })
+	})
+	var errb bytes.Buffer
+	if code := cleanUnder(top, 1000, maxCleanDepth, Options{Stderr: &errb}); code != 0 {
+		t.Fatalf("clean = %d (%s): a directory of its own uid was left", code, errb.String())
+	}
+	if ents, err := os.ReadDir(filepath.Join(top, "cache")); err != nil || len(ents) != 0 {
+		t.Fatalf("cache after the clean: %v %v", ents, err)
+	}
+}
+
+// WS-CLEAN-2 (review #1921 P3-2): the walk has a depth bound besides its entry bound. Every level holds an open directory, so a tree deeper than the bound is not followed down: what is
+// below is left, the clean says so (exit 1), and nothing above the bound is missed.
+func TestCleanStopsAtItsDepthBoundAndSaysSo(t *testing.T) {
+	base := t.TempDir()
+	top := filepath.Join(base, "clean")
+	deep := filepath.Join(top, "cache")
+	for i := 0; i < 6; i++ {
+		deep = filepath.Join(deep, "d")
+	}
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deep, "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(top, "cache", "shallow"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var errb bytes.Buffer
+	if code := cleanUnder(top, 1000, 3, Options{Stderr: &errb}); code != 1 {
+		t.Fatalf("clean = %d past its depth bound, want 1", code)
+	}
+	if _, err := os.Stat(filepath.Join(deep, "f")); err != nil {
+		t.Errorf("what is below the depth bound was touched: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(top, "cache", "shallow")); err == nil {
+		t.Errorf("an entry above the depth bound was left")
+	}
+	if code := cleanUnder(top, 1000, 16, Options{Stderr: &errb}); code != 0 {
+		t.Fatalf("clean = %d within the bound", code)
+	}
+}
+
+// FIX-1978 (review #1989 P2-1): what the walk opens must be the directory it looked at. A 0300 directory swapped, between the Lstat and the open (or between the chmod of the retry
+// and the second open), for another directory or for a link, is refused: the decoy put in its place is never walked, its canary stays, and the clean says something was left.
+func TestCleanRefusesADirectorySwappedBetweenTheLookAndTheOpen(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root opens a 0300 directory at once: the retry is the workspace's own non-root uid")
+	}
+	for _, tc := range []struct{ stage, with string }{{"open", "dir"}, {"reopen", "dir"}, {"root", "dir"}, {"open", "link"}, {"reopen", "link"}, {"root", "link"}} {
+		t.Run(tc.stage+"/"+tc.with, func(t *testing.T) {
+			base := t.TempDir()
+			top := filepath.Join(base, "clean")
+			m := filepath.Join(top, "cache", "m")
+			if err := os.MkdirAll(filepath.Join(m, "inner"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(m, 0o300); err != nil {
+				t.Fatal(err)
+			}
+			decoy := filepath.Join(base, "decoy")
+			if err := os.MkdirAll(decoy, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			canary := filepath.Join(decoy, "canary")
+			if err := os.WriteFile(canary, []byte("keep"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				openDirHook = nil
+				_ = filepath.Walk(base, func(p string, _ os.FileInfo, _ error) error { _ = os.Chmod(p, 0o755); return nil })
+			})
+			swapped := false
+			openDirHook = func(stage, name string) {
+				if swapped || stage != tc.stage || name != "m" {
+					return
+				}
+				swapped = true
+				if err := os.Rename(m, filepath.Join(base, "away")); err != nil {
+					t.Error(err)
+					return
+				}
+				var err error
+				if tc.with == "link" {
+					err = os.Symlink(decoy, m)
+				} else {
+					err = os.Rename(decoy, m)
+					canary = filepath.Join(m, "canary")
+				}
+				if err != nil {
+					t.Error(err)
+				}
+			}
+			var errb bytes.Buffer
+			code := cleanUnder(top, 1000, maxCleanDepth, Options{Stderr: &errb})
+			if !swapped {
+				t.Fatalf("the walk never reached the %s of m", tc.stage)
+			}
+			if _, err := os.Stat(canary); err != nil {
+				t.Fatalf("the directory put in m's place was walked and emptied: %v", err)
+			}
+			if code == 0 {
+				t.Errorf("clean = 0 after a swap: it must say something was left")
+			}
+		})
 	}
 }
