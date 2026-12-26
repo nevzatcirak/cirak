@@ -1,7 +1,7 @@
 package main
 
-// ADR-038 A6 TF1c: the Bridge's half of the console's workspace start and stop. The dedicated workspaces socket (console.workspaces_socket) has THREE templates,
-// POST /workspaces/{id}/start, POST /workspaces/{id}/stop and (WS-CLEAN-2, ADR-038 A12 section 4) POST /workspaces/{id}/clear-cache, and nothing else: no create, no delete, no
+// ADR-038 A6 TF1c: the Bridge's half of the console's workspace start and stop. The dedicated workspaces socket (console.workspaces_socket) has FOUR templates,
+// POST /workspaces/{id}/start, POST /workspaces/{id}/stop and (WS-CLEAN-2, ADR-038 A12 section 4) POST /workspaces/{id}/clear-cache and (WS-DELETE-2, ADR-038 A14 slice 3) POST /workspaces/{id}/remove, and nothing else: no create, no wake, no
 // wake, no page. It asks the lifecycle manager (wslife.Manager.StartNow, StopNow and ClearCache), which keeps the start cap, the health check, the busy refusal, the workspace's
 // lock and its own transition audit lines. Everything the socket says is a closed word. No MCP tool reaches
 // it, and the Claude deny list names its directory (it changes what runs on the host as the Bridge's user).
@@ -30,6 +30,8 @@ type workspaceActor interface {
 	StartNow(ctx context.Context, id workspace.ID) error
 	StopNow(ctx context.Context, id workspace.ID) error
 	ClearCache(ctx context.Context, id workspace.ID) error
+	// Remove is the removal of A14 (WS-DELETE-2): export, archive, delete. The socket asks it only for the console's remove template, which the console sends after its confirmation page.
+	Remove(ctx context.Context, id workspace.ID) error
 }
 
 // workspacesAudit is one AUDIT line of an action (ADR-033 section 2 shape): who, which workspace, its template, the closed action, the outcome and a closed reason. Never a path, a
@@ -94,7 +96,7 @@ func (s *workspacesService) ownerGate() (word, detail string) {
 }
 
 var (
-	wsPath          = regexp.MustCompile(`^/workspaces/(ws_[a-z2-7]{26})/(start|stop|clear-cache)$`)
+	wsPath          = regexp.MustCompile(`^/workspaces/(ws_[a-z2-7]{26})/(start|stop|clear-cache|remove)$`)
 	wsTemplateShape = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 	wsReasonShape   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}$`)
 )
@@ -102,7 +104,7 @@ var (
 const wsBodyMax = 4 << 10
 
 // wsActions maps the path's verb to the closed action word of the audit line.
-var wsActions = map[string]string{"start": "start", "stop": "stop", "clear-cache": "clear_cache"}
+var wsActions = map[string]string{"start": "start", "stop": "stop", "clear-cache": "clear_cache", "remove": "remove"}
 
 // ServeHTTP is the whole socket: every check before the manager is asked.
 func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -163,6 +165,11 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = s.actor.StartNow(ctx, id)
 	case "stop":
 		err = s.actor.StopNow(ctx, id)
+	case "remove": // WS-DELETE-2: export, archive, delete; its own bound (the export's), and never on a context a browser hanging up could cancel
+		cancel()
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(r.Context()), admin.WorkspaceRemoveTimeout)
+		defer cancel()
+		err = s.actor.Remove(ctx, id)
 	case "clear_cache": // bounded by the same context: a cleaner still running at its end is stopped and removed by the provider, and the answer is workspace_storage
 		err = s.actor.ClearCache(ctx, id)
 	default:

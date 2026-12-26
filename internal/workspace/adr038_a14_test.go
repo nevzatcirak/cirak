@@ -29,12 +29,33 @@ func TestADR038A14TheRecordStatesWhatWasMissingTheRuleTheReleaseAndTheQuestions(
 			t.Errorf("the record lacks %q", w)
 		}
 	}
-	if strings.Count(s, "**DQ-") != 3 {
-		t.Errorf("the record has %d design questions, want 3 (DQ-1, DQ-2 and the maintainer's DQ-R1977)", strings.Count(s, "**DQ-"))
+	if strings.Count(s, "**DQ-") != 4 {
+		t.Errorf("the record has %d design questions, want 4 (DQ-1, DQ-2, the maintainer's DQ-R1977 and slice 3's DQ-S3-1)", strings.Count(s, "**DQ-"))
 	}
 	for _, bad := range []string{"sk-ant-", "oat01", "Bearer sk"} {
 		if strings.Contains(s, bad) {
 			t.Errorf("a secret-shaped string: %q", bad)
+		}
+	}
+}
+
+// WS-DELETE-2 slice 3: the record says what the surfaces are, where the typed ID is checked and what is not, and names the tests that pin them.
+func TestADR038A14SaysWhatSlice3Built(t *testing.T) {
+	b, err := os.ReadFile("../../docs/adr/ADR-038-A14-removing-a-workspace.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, w := range []string{"## 7b. What slice 3 built", "`workspace_remove`", "`POST /workspaces/{id}/remove`", "the Bridge checks `confirm == workspace_id` too", "**Never through Chat:**",
+		"a removal that takes longer than the server's write timeout loses its answer in the browser", "**The console's typed ID is a page act, not a server check**", "DQ-S3-1",
+		"`TestTheDeleteCommandShowsTheTextAndRemovesOnlyOnTheTypedID`", "`TestTheWorkspacesSocketRemovesAWorkspaceAndAuditsIt`"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("the record lacks %q", w)
+		}
+	}
+	for _, f := range []string{"../../cmd/cirak/workspacedelete_linux_test.go", "../../internal/admin/workspaceremove_test.go", "../../internal/dashboard/workspaces_remove_test.go"} {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("the record's tests are not where it says: %v", err)
 		}
 	}
 }

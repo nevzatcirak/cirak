@@ -46,7 +46,7 @@ func (s *Server) handleWorkspaceClear(ctx context.Context, req Request, principa
 		}
 		return r
 	}
-	if req.SessionID != "" || req.ExecutionID != "" || req.AllowMissingUserMessage || req.RequestID != "" {
+	if req.SessionID != "" || req.ExecutionID != "" || req.AllowMissingUserMessage || req.RequestID != "" || req.Confirm != "" {
 		return refuse(&execution.Error{Code: "INVALID_INPUT", Message: "workspace_cache_clear takes a workspace and a ticket only"})
 	}
 	if !ValidTicket(req.Ticket) {

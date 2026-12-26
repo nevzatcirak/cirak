@@ -43,6 +43,9 @@ func (p *workspacePages) WorkspaceCache(ctx context.Context, id string) (dashboa
 	return dashboard.WorkspaceCache{Mounted: st.Mounted, Bytes: st.Bytes, Limit: st.Limit, Full: st.Full, ClearOn: p.clearOn}, nil
 }
 
+// RemoveOn implements dashboard.WorkspaceRemoveSwitch (WS-DELETE-2): the console's removal is on when its clear is (the same two facts).
+func (p *workspacePages) RemoveOn() bool { return p.clearOn }
+
 // workspaceClearOn is whether the console can clear a workspace's downloads: its workspaces socket is configured and the runtime has a lifecycle manager to ask.
 func workspaceClearOn(env func(string) string, rt *workspaceRuntime) bool {
 	return env(console.EnvWorkspacesSocket) != "" && rt.Actions() != nil

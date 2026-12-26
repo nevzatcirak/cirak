@@ -430,6 +430,9 @@ code has no exec call): the reload and start commands are printed, quoted, for t
   running Bridge's admin socket (the operation `workspace_cache_clear`, run as the service user, the socket resolved as for `cirak admin release-guard`). The Bridge's lifecycle manager holds the
   workspace's lock and writes the `clear_cache` transition lines; the admin socket writes one `event=workspace_cache_clear` line with the principal and the ticket. A running workspace is refused
   (`workspace_busy`); the answer carries only closed words. Exit 0 cleared, 1 refused or unreachable, 2 usage.
+- `cirak workspace delete <workspace id> --ticket <ticket> [--yes] [--socket PATH]` (WS-DELETE-2, task #2049, ADR-038 A14 section 7b) removes one workspace through the same admin socket (the operation `workspace_remove`): the
+  closed text of what is kept and what is lost, the workspace's ID typed again (the Bridge checks the typed `confirm` too; `--yes` takes the ID on the command line), then the lifecycle manager's `Remove` (stop, verified export, archive of
+  the sessions, delete). One `event=workspace_remove` line with the principal and the ticket; the answer carries only closed words. Exit 0 removed, 1 refused, not confirmed or unreachable, 2 usage. The console's page has the same act behind a typed ID.
 
 ### Claude rows of the console for sessions the Bridge did not run (task #1099, rc.7)
 

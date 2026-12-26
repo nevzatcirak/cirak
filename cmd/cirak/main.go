@@ -230,7 +230,7 @@ func main() {
 	if claude != nil {
 		claudeRelease = claude
 	}
-	adminServer, err := openAdmin(env, cfg.readOnly, runs, claudeRelease, wsrt.AdminClear())
+	adminServer, err := openAdmin(env, cfg.readOnly, runs, claudeRelease, wsrt.AdminClear(), wsrt.AdminRemove())
 	if err != nil {
 		log.Fatal(err)
 	}

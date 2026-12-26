@@ -259,9 +259,9 @@ func TestTheWorkspaceTemplatesDoNotReachAnyOtherSocketAndNoOtherWorkspacePOSTExi
 	var paths []string
 	paths = append(paths, exact...)
 	for _, p := range prefixes {
-		paths = append(paths, p+"x", p+wsGateA, p+wsGateA+"/start", p+wsGateA+"/stop", p+wsGateA+"/clear-cache")
+		paths = append(paths, p+"x", p+wsGateA, p+wsGateA+"/start", p+wsGateA+"/stop", p+wsGateA+"/clear-cache", p+wsGateA+"/remove")
 	}
-	paths = append(paths, "/workspaces", "/workspaces/", "/workspaces/"+wsGateA, "/workspaces/"+wsGateA+"/delete", "/workspaces/"+wsGateA+"/wake", "/workspaces/"+wsGateA+"/create",
+	paths = append(paths, "/workspaces", "/workspaces/", "/workspaces/"+wsGateA, "/workspaces/"+wsGateA+"/delete", "/workspaces/"+wsGateA+"/Remove", "/workspaces/"+wsGateA+"/remove/", "/workspaces/"+wsGateA+"/removal", "/workspaces/"+wsGateA+"/wake", "/workspaces/"+wsGateA+"/create",
 		"/workspaces/"+wsGateA+"/start/", "/workspaces/"+wsGateA+"/restart", "/workspaces/"+wsGateA+"/exec", "/workspaces/"+wsGateA+"/ports", "/workspaces/"+wsGateA+"/code",
 		"/api/workspaces/"+wsGateA+"/start", "/workspace/"+wsGateA+"/start", "/workspaces/"+wsGateA+".json",
 		"/workspaces/"+wsGateA+"/clear_cache", "/workspaces/"+wsGateA+"/clear-cache/", "/workspaces/"+wsGateA+"/cache", "/workspaces/"+wsGateA+"/cache/clear", "/workspaces/"+wsGateA+"/clear")
@@ -281,8 +281,8 @@ func TestTheWorkspaceTemplatesDoNotReachAnyOtherSocketAndNoOtherWorkspacePOSTExi
 			}
 		}
 	}
-	if len(reaching) != 3 || !reaching["/workspaces/"+wsGateA+"/start"] || !reaching["/workspaces/"+wsGateA+"/stop"] || !reaching["/workspaces/"+wsGateA+"/clear-cache"] {
-		t.Errorf("paths that reached the workspaces socket: %v, want exactly the three templates", reaching)
+	if len(reaching) != 4 || !reaching["/workspaces/"+wsGateA+"/remove"] || !reaching["/workspaces/"+wsGateA+"/start"] || !reaching["/workspaces/"+wsGateA+"/stop"] || !reaching["/workspaces/"+wsGateA+"/clear-cache"] {
+		t.Errorf("paths that reached the workspaces socket: %v, want exactly the four templates", reaching)
 	}
 }
 
@@ -386,5 +386,30 @@ func TestTheClearCacheTemplateReachesOnlyTheWorkspacesSocketAndIsAudited(t *test
 	rig = newWsGate(t, true)
 	if w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/clear-cache", `{"confirm":true}`)); w.Code == 200 || rig.wsp.count() != 0 {
 		t.Errorf("a body with a field: %d, socket calls %d", w.Code, rig.wsp.count())
+	}
+}
+
+// WS-DELETE-2 (ADR-038 A14 slice 3): the thirteenth template, POST /workspaces/{id}/remove, is proxied to the workspaces socket only, with the canonical `{}` body, with the longer bound of a
+// removal, and audited with its template and the closed action remove.
+func TestTheRemoveTemplateReachesOnlyTheWorkspacesSocketAndIsAudited(t *testing.T) {
+	rig := newWsGate(t, true)
+	if w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/remove", " { } ")); w.Code != 200 {
+		t.Fatalf("remove: %d %s", w.Code, w.Body.String())
+	}
+	if rig.others() != 0 || rig.wsp.count() != 1 || rig.wsp.calls[0].URL.Path != "/workspaces/"+wsGateA+"/remove" || rig.wsp.bodies[0] != `{}` {
+		t.Fatalf("calls: other %d workspaces %d", rig.others(), rig.wsp.count())
+	}
+	if d, ok := rig.wsp.calls[0].Context().Deadline(); !ok || time.Until(d) < 50*time.Minute {
+		t.Errorf("the gate gives a removal %v, less than the Bridge's own bound", time.Until(d))
+	}
+	want := ProjectAudit{Event: "workspace_remove", Operator: testUser, Route: "/workspaces/{id}/remove", Workspace: wsGateA, Action: "remove", Outcome: "accepted"}
+	if len(rig.audit) != 1 || rig.audit[0] != want {
+		t.Errorf("audit %+v, want %+v", rig.audit, want)
+	}
+	for _, body := range []string{`{"confirm":"` + wsGateA + `"}`, `{"confirm":true}`, `[]`, ``} {
+		rig = newWsGate(t, true)
+		if w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/remove", body)); w.Code == 200 || rig.wsp.count() != 0 {
+			t.Errorf("body %q: %d, socket calls %d", body, w.Code, rig.wsp.count())
+		}
 	}
 }
