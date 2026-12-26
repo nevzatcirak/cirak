@@ -82,3 +82,37 @@ func TestAnUnreadableCommandLineOfACandidateIsCountedByTheAgentScan(t *testing.T
 		}
 	}
 }
+
+// FIX-1925-2 (review #1961 P2-1): a same-uid copy the kernel makes non-dumpable (mode 0111) has exe and cwd denied but a readable command line and comm. The agent scan reads the command
+// line on an exe error too: a line that names a session is a hit (an unreadable cwd counts), one that cannot be read counts, one that names none keeps the comm rule; a vanished one,
+// another uid and another directory do not count; the host scan is unchanged.
+func TestANonDumpableCopyThatNamesASessionIsFoundByTheAgentScan(t *testing.T) {
+	const sid = "11111111-2222-4333-8444-555555555555"
+	named := []string{"/tmp/c", "-p", "--resume", sid}
+	for name, c := range map[string]struct {
+		p      fakeProcess
+		found  bool
+		reason string
+	}{
+		"exe and cwd denied, comm c, names a session":     {fakeProcess{uid: 1000, exeErr: fs.ErrPermission, cwdErr: fs.ErrPermission, comm: "c", cmdline: named}, true, HolderReasonUnreadable},
+		"exe denied, cwd readable and related":            {fakeProcess{uid: 1000, exeErr: fs.ErrPermission, cwd: holderDir, comm: "c", cmdline: named}, true, HolderReasonNamesSession},
+		"exe denied, cwd readable in another directory":   {fakeProcess{uid: 1000, exeErr: fs.ErrPermission, cwd: "/srv/elsewhere", comm: "c", cmdline: named}, false, ""},
+		"exe denied, command line unreadable":             {fakeProcess{uid: 1000, exeErr: fs.ErrPermission, cwdErr: fs.ErrPermission, comm: "c", cmdErr: fs.ErrPermission}, true, HolderReasonUnreadable},
+		"exe denied, command line vanished":               {fakeProcess{uid: 1000, exeErr: fs.ErrPermission, comm: "c", cmdErr: fs.ErrNotExist}, false, ""},
+		"exe denied, names no session, comm c":            {fakeProcess{uid: 1000, exeErr: fs.ErrPermission, cwdErr: fs.ErrPermission, comm: "c", cmdline: []string{"/tmp/c", "-p"}}, false, ""},
+		"exe denied, names no session, comm claude (D82)": {fakeProcess{uid: 1000, exeErr: fs.ErrPermission, cwdErr: fs.ErrPermission, comm: "claude", cmdline: []string{"/tmp/c", "-p"}}, true, HolderReasonUnreadable},
+		"another uid": {fakeProcess{uid: 1001, exeErr: fs.ErrPermission, cwdErr: fs.ErrPermission, comm: "c", cmdline: named}, false, ""},
+	} {
+		agent := HolderScan{FS: newFakeProc(map[int]fakeProcess{500: c.p}), UID: 1000, Families: []string{"/home/u/.local/share/claude/versions"}, NamesSession: true}
+		hits, err := agent.HolderHits(context.Background(), holderDir, nil, OwnRun{})
+		if err != nil || (len(hits) == 1) != c.found || (c.found && hits[0].Reason != c.reason) {
+			t.Errorf("%s: agent scan %+v %v, want found=%v reason %q", name, hits, err, c.found, c.reason)
+		}
+		host := agent
+		host.NamesSession = false
+		hostWant := c.found && c.reason == HolderReasonUnreadable && c.p.comm == "claude" // the host scan keeps the D82 comm rule only
+		if hits, _ := host.HolderHits(context.Background(), holderDir, nil, OwnRun{}); (len(hits) == 1) != hostWant {
+			t.Errorf("%s: the host scan says %+v, want found=%v", name, hits, hostWant)
+		}
+	}
+}

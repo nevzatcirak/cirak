@@ -165,17 +165,39 @@ func (s HolderScan) HolderHits(ctx context.Context, d string, own map[int]bool, 
 			continue
 		}
 		exe, err := s.FS.Exe(pid)
+		reason, unreadable := "", false
+		forced := false // a command line that cannot be read counts whatever the comm says (FIX-1925 P2-1)
+		exeDenied := false
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			continue
+		case err != nil && s.NamesSession:
+			// FIX-1925-2 (review #1961 P2-1): a same-uid copy the kernel makes non-dumpable (mode 0111) has exe and cwd denied but a readable command line and comm. The comm is its own to
+			// set, so the command line is read here too: one that names a session is a hit, one that cannot be read counts, one that names none leaves the D82 comm rule as it was.
+			args, cerr := s.FS.Cmdline(pid)
+			switch {
+			case errors.Is(cerr, fs.ErrNotExist):
+				continue
+			case cerr != nil:
+				hit(pid, HolderReasonUnreadable)
+				continue
+			case namesAnySession(args):
+				reason, forced, exeDenied = HolderReasonNamesSession, true, true // its cwd is denied as well: an unreadable cwd counts (forced)
+			default:
+				if s.unreadableCounts(pid) {
+					hit(pid, HolderReasonUnreadable)
+				}
+				continue
+			}
 		case err != nil:
 			if s.unreadableCounts(pid) {
 				hit(pid, HolderReasonUnreadable)
 			}
 			continue
 		}
-		reason, unreadable := s.claudeReason(pid, exe)
-		forced := false // a command line that cannot be read counts whatever the comm says (FIX-1925 P2-1)
+		if !exeDenied {
+			reason, unreadable = s.claudeReason(pid, exe)
+		}
 		if reason == "" && !unreadable && s.NamesSession {
 			// The agent scan reads the command line of every same-uid candidate. A line it cannot read (too long, denied, a read error) might resume any session and the comm is
 			// the process's own to set, so it is not a reason to skip: it counts as unreadable (a process that vanished does not). The check reads the process's own argv, which it

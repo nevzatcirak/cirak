@@ -42,3 +42,16 @@ func TestTheWorkRightsRecordIsA8AndSaysWhatItMust(t *testing.T) {
 		}
 	}
 }
+
+// FIX-1925-2 (review #1961 P2-1, P3-1): A8 6a says what the agent does with a copy the kernel makes non-dumpable and states the empty argv[0] limit.
+func TestTheWorkRightsRecordSaysTheNonDumpableCopyAndTheEmptyArgvLimit(t *testing.T) {
+	b, err := os.ReadFile(wsWriteADR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"A copy the kernel makes non-dumpable", "the command line is read when `exe` is denied", "its unreadable cwd counts", "`Cmdline` drops empty elements", "EMPTY `argv[0]`", "a stated limit like the rewrite of argv"} {
+		if !strings.Contains(string(b), w) {
+			t.Errorf("A8 6a lacks %q", w)
+		}
+	}
+}
