@@ -192,6 +192,7 @@ type e2eRig struct {
 	// rights is the rights key of the template go-worker ("" none), egress gives the provider its egress proxy, readRoot is a second templated root made from the template go-read
 	// (no rights key) in the same Bridge (WS-WRITE, task #1858)
 	rights   string
+	archive  bool // WP4: the lifecycle root grants archive and an overlay directory is configured, so the archive tools exist
 	egress   bool
 	readRoot string
 }

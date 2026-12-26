@@ -157,7 +157,7 @@ func TestW7RunbookQuotesCiraksOwnOutput(t *testing.T) {
 func TestW7RunbookByHandContainerHasTheProvidersFlagsAndNoEscapeHatch(t *testing.T) {
 	rb := readW7(t)
 	body := readSource(t, "../../internal/workspace/docker/body.go")
-	for _, f := range []string{`CapDrop: []string{"ALL"}`, `ReadonlyRootfs: true`, `"/tmp": "size=1g"`, `RestartPolicy: restartPolicy{Name: "no"}`} {
+	for _, f := range []string{`CapDrop: []string{"ALL"}`, `ReadonlyRootfs: true`, `"/tmp": WorkTmpfsOptions`, `RestartPolicy: restartPolicy{Name: "no"}`} {
 		if !strings.Contains(body, f) {
 			t.Fatalf("BuildBody no longer has %s: re-read the by-hand container of the runbook", f)
 		}
@@ -174,7 +174,7 @@ func TestW7RunbookByHandContainerHasTheProvidersFlagsAndNoEscapeHatch(t *testing
 			network = "--network bridge "
 			control++
 		}
-		for _, want := range []string{"--cap-drop ALL", "--read-only", "--tmpfs /tmp:size=1g", "--restart no", network} {
+		for _, want := range []string{"--cap-drop ALL", "--read-only", "--tmpfs /tmp:rw,exec,nosuid,nodev,size=1g", "--restart no", network} {
 			if !strings.Contains(r, want) {
 				t.Errorf("a docker run lacks %q: %s", want, r)
 			}

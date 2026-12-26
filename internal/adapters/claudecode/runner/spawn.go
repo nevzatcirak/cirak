@@ -2,6 +2,7 @@ package runner
 
 import (
 	"io"
+	"regexp"
 	"sync"
 )
 
@@ -68,6 +69,25 @@ type Spawner interface {
 type StartRefusal interface {
 	error
 	StartRefusedWord() string
+}
+
+// WorkBodySentence is what a person is told when a run is refused with `workspace_work_body` (the container is not the pinned work body: for example a workspace made before the /tmp fix of
+// D127 item 2, whose /tmp cannot run programs). It is the MCP answer of the run's refusal and the console's sentence for the word (the dashboard's test holds the two equal). Delete is
+// not wired in production yet, so the way out is stated as it is today: the operator deletes the workspace and a new one is made.
+const WorkBodySentence = "This workspace's container is not the one Cirak makes for runs that write and run commands (for example it was made before the /tmp fix), so no run starts in it. Its files are kept. " +
+	"Delete the workspace and create it again: the console's Delete or `cirak workspace delete` (both need the delete gate; where delete is not switched on yet the operator removes it on the host)."
+
+var startRefusalWord = regexp.MustCompile(`^[a-z0-9_]{1,48}$`)
+
+// StartRefusalText is the text the run's failure carries for a closed refusal word of the Spawner: the sentence of a word that has one, else the word itself (a closed shape only).
+func StartRefusalText(word string) string {
+	if word == "workspace_work_body" {
+		return word + ": " + WorkBodySentence
+	}
+	if startRefusalWord.MatchString(word) {
+		return word
+	}
+	return ""
 }
 
 // ContainerPreflighter is a Spawner that sends some runs into a container (D97 item 2, task #1585). ContainerPreflight reports whether a run in dir is one of them and, if

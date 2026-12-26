@@ -169,6 +169,12 @@ func SingleUserDenyEntries(home string, extra []string) ([]string, error) {
 }
 
 func renderSingleSettings(root string, entries []string) (string, error) {
+	return renderSettingsDoc(root, entries, true)
+}
+
+// renderSettingsDoc is the one renderer of the inline settings. blockReads is the permissions.blockReadsOutsideWorkingDirectories key: true in every shape but the container WORK run
+// (D127 item 1: with it a subshell or `python3 -c` of Bash is denied under dontAsk although Bash is allowed bare; the container is the boundary there).
+func renderSettingsDoc(root string, entries []string, blockReads bool) (string, error) {
 	if !validSettingsPath(root) {
 		return "", errors.New("claudecode: invalid root for the inline settings")
 	}
@@ -180,7 +186,7 @@ func renderSingleSettings(root string, entries []string) (string, error) {
 	d.Env = map[string]string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING": "1"}
 	d.DisableClaudeAiConnectors = true
 	d.SyncClaudeAiPlugins = false
-	d.Permissions.BlockReadsOutsideWorkingDirectories = true
+	d.Permissions.BlockReadsOutsideWorkingDirectories = blockReads
 	for _, tool := range singleDenyTools {
 		for _, p := range entries {
 			d.Permissions.Deny = append(d.Permissions.Deny, tool+"(/"+p+")", tool+"(/"+p+"/**)")
@@ -303,6 +309,10 @@ func CheckArgvSingleUser(argv []string, home string, deny []string) error {
 }
 
 func checkSingleSettings(s, home string, deny []string) error {
+	return checkSettingsDoc(s, home, deny, true)
+}
+
+func checkSettingsDoc(s, home string, deny []string, blockReads bool) error {
 	bad := errors.New("claudecode: --settings is not the pinned single-user document")
 	dec := json.NewDecoder(strings.NewReader(s))
 	dec.DisallowUnknownFields()
@@ -315,7 +325,7 @@ func checkSingleSettings(s, home string, deny []string) error {
 	if err != nil {
 		return bad
 	}
-	want, err := renderSingleSettings(root, entries)
+	want, err := renderSettingsDoc(root, entries, blockReads)
 	if err != nil || want != s {
 		return bad
 	}

@@ -136,6 +136,9 @@ func (f Fields) attrs(phase string) ([]any, error) {
 	if f["tool"] == workspaceTool {
 		return f.workspaceAttrs(phase)
 	}
+	if f["tool"] == bindTool {
+		return f.bindAttrs(phase)
+	}
 	if _, ok := phaseRequired[phase]; !ok {
 		return nil, fmt.Errorf("%w: unknown phase", ErrInvalid)
 	}
@@ -319,6 +322,9 @@ func (w *Writer) WritePhase(ctx context.Context, phase string, f Fields) error {
 	}
 	if f["tool"] == workspaceTool {
 		msg = workspaceMessages[phase]
+	}
+	if f["tool"] == bindTool {
+		msg = bindMessages[phase]
 	}
 	r := slog.NewRecord(w.now(), slog.LevelInfo, msg, 0)
 	r.Add(attrs...)

@@ -154,3 +154,37 @@ func TestRehearsalARunThatDownloadsAndLeavesAServerBehindIsFoundByTheNextPrompt(
 		t.Fatalf("after a stop the module stays and the server is gone: %v %s", done, out)
 	}
 }
+
+// ADR-022 A1 WP4 (task #1923): the sessions of a workspace are archived and unarchived over the MCP client, for a templated root. The session's directory lies under no configured root; the
+// root of its workspace is admitted instead. An archived session refuses a prompt, the unarchived one runs again, and a session of a root that does not grant archive is refused.
+func TestRehearsalASessionOfAWorkspaceIsArchivedAndUnarchived(t *testing.T) {
+	r := newE2ERig(t, func(r *e2eRig) {
+		r.d.ClaudeMode = "rehearsal"
+		r.archive = true
+	})
+	cs := rehearsalBridge(t, r)
+	created := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "root": r.root, "subdirectory": "proj", "idempotency_key": "rehearsal-arch-0001"})
+	sid, _ := created["session_id"].(string)
+	send := func(key string) map[string]any {
+		t.Helper()
+		sent := rcall(t, cs, "send_prompt", map[string]any{"session_id": sid, "prompt": "what files are here", "idempotency_key": key})
+		return rawait(t, cs, sent["execution_id"].(string))
+	}
+	if done := send("rehearsal-arch-0002"); done["state"] != "completed" {
+		t.Fatalf("the first prompt: %v", done)
+	}
+	out := rcall(t, cs, "archive_session", map[string]any{"session_id": sid})
+	if out["archived"] != true || out["changed"] != true {
+		t.Fatalf("archive: %v", out)
+	}
+	if out := rcall(t, cs, "archive_session", map[string]any{"session_id": sid}); out["changed"] != false || out["archived"] != true {
+		t.Fatalf("archive again is not a no-op: %v", out)
+	}
+	un := rcall(t, cs, "unarchive_session", map[string]any{"session_id": sid})
+	if un["archived"] == true || un["changed"] != true {
+		t.Fatalf("unarchive: %v", un)
+	}
+	if done := send("rehearsal-arch-0003"); done["state"] != "completed" {
+		t.Fatalf("after unarchive the session does not run: %v", done)
+	}
+}

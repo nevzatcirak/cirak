@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"sort"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/audit"
 	"github.com/nevzatcirak/cirak/internal/claudewire"
@@ -34,7 +35,7 @@ func (p projectBindings) Bound(ctx context.Context, root string) (lifecycle.Root
 	if !ok {
 		return lifecycle.Root{}, false, ""
 	}
-	r := lifecycle.Root{Path: root, Modes: []string{lifecycle.ModeCreate}, MaxSessions: lifecycle.DefaultMaxSessions, MaxDepth: lifecycle.BoundRootMaxDepth, Bound: true}
+	r := lifecycle.Root{Path: root, Modes: []string{lifecycle.ModeCreate, lifecycle.ModeArchive}, MaxSessions: lifecycle.DefaultMaxSessions, MaxDepth: lifecycle.BoundRootMaxDepth, Bound: true}
 	rec, err := p.b.Lookup(ctx, root)
 	switch {
 	case err == nil:
@@ -113,6 +114,7 @@ func (w *lifecycleWiring) setBindings(rt *workspaceRuntime, b *wsbind.Binder, ma
 	rt.Ensurer().useBindings(b, rt.defaultTemplate, maxProjects, "chat", bindAuditLine) // create_session is the only caller today: Chat
 	rt.Ensurer().setSeeder(sd)
 	w.create.SetBindings(projectBindings{b: b, tpl: rt.defaultTemplate})
+	w.archive.SetBindings(projectBindings{b: b, tpl: rt.defaultTemplate}) // WP4
 }
 
 // projectSeeder is the seeder of the process (ADR-022 A1 WP2, JOIN-SEED): the real git run directly (no shell), the Bridge's own private git homes under the registry directory, the
@@ -123,7 +125,16 @@ func projectSeeder(rt *workspaceRuntime, cfg *projects.Config, gitPath string, u
 		return nil
 	}
 	s := &seed.Seeder{Git: &seed.ExecGit{ExecRunner: projects.ExecRunner{Path: gitPath}}, HomeDir: cfg.RegistryDir, MaxBytes: cfg.CloneMaxBytes, BridgeUID: uint32(uid)}
-	return &workspaceSeeder{seed: s.Seed, neverStarted: rt.Provider().NeverStarted, seeded: seed.Seeded}
+	// WP5 (ADR-033 A1): the refresh of the Bridge's clone before the first seed, by the same git, in the same private environment as the clone, bound by the same timeout and size.
+	rf := projects.NewRefresher(cfg, &projects.ExecRunner{Path: gitPath})
+	refresh := func(ctx context.Context, name string, rem projects.Remote) (time.Duration, error) {
+		age, err := rf.Refresh(ctx, name, rem)
+		if err != nil {
+			return age, err // a *projects.Error: its Reason is a closed word
+		}
+		return 0, nil
+	}
+	return &workspaceSeeder{seed: s.Seed, neverStarted: rt.Provider().NeverStarted, seeded: seed.Seeded, refresh: refresh}
 }
 
 // bindAuditLine is the `workspace_bind` line: the project's registry name, the template and who asked. Never a path, a URL or a value.
