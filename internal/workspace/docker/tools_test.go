@@ -159,3 +159,16 @@ func TestTheRealWrapperAnswersAProjectThatAsksForNothingWithAnEmptyReport(t *tes
 		t.Errorf("%+v", rep)
 	}
 }
+
+func TestPrepareToolsKeepsAtMostEightProblems(t *testing.T) {
+	one := `{"tool":"node","want":"22","reason":"no_network"}`
+	r := newExecRig(t, nil)
+	toolsScript(r, func(so, _ io.Writer) int {
+		_, _ = so.Write([]byte(`{"present":[],"installed":[],"problems":[` + strings.Repeat(one+",", 11) + one + `]}` + "\n"))
+		return 0
+	})
+	rep, err := r.p.PrepareTools(context.Background(), wsA)
+	if err != nil || len(rep.Problems) != 8 {
+		t.Errorf("%d problems, err %v", len(rep.Problems), err)
+	}
+}
