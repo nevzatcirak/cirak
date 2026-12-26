@@ -24,6 +24,10 @@ type ContainerWorkArgvConfig struct {
 	Transcript   string // the admitted transcript as the container sees it (ContainerTranscript)
 }
 
+// ContainerWorkDeny is what a container work run denies besides the core set (D127 item 1): the secrets of the container, for Read, Glob, Grep and Edit (and the inert Bash belt of the
+// renderer), `//run/secrets` and below. The work run does not block reads outside its working directory: the container is the boundary (D119).
+var ContainerWorkDeny = []string{"/run/secrets"}
+
 // ContainerWorkTools is the tool set of a container work run, in its one --tools order (the worker's).
 func ContainerWorkTools() []string { return WorkerTools() }
 
@@ -51,11 +55,11 @@ func BuildContainerWorkArgv(c ContainerWorkArgvConfig) ([]string, error) {
 	case !ValidTranscriptPathIn(c.Transcript, ContainerClaude) || path.Base(c.Transcript) != c.UUID+".jsonl":
 		return nil, errors.New("claudecode: the resume path is not the admitted transcript of this session")
 	}
-	entries, err := denyEntries(ContainerHome, nil)
+	entries, err := denyEntries(ContainerHome, ContainerWorkDeny)
 	if err != nil {
 		return nil, err
 	}
-	settings, err := renderSingleSettings(c.Root, entries)
+	settings, err := renderSettingsDoc(c.Root, entries, false)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +107,7 @@ func CheckArgvContainerWork(argv []string) error {
 	}
 	settings := argv[i]
 	i++
-	if err := checkSingleSettings(settings, ContainerHome, nil); err != nil {
+	if err := checkSettingsDoc(settings, ContainerHome, ContainerWorkDeny, false); err != nil {
 		return err
 	}
 	root, err := settingsRootOf(settings)

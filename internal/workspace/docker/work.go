@@ -69,7 +69,7 @@ func (p *Provider) pinnedWorkBody(id workspace.ID, tpl workspace.Template, c con
 	if s := strings.TrimSpace(string(h.Devices)); s != "" && s != "null" && s != "[]" {
 		return false
 	}
-	if !numericUser.MatchString(c.Config.User) {
+	if !numericUser.MatchString(c.Config.User) || !pinnedTmpfs(h.Tmpfs) {
 		return false
 	}
 	if p.cfg.AppsDir != "" { // IDLE-MAIN (D118): the main process is the wrapper's idle from the volume and nothing of the image's own (no ENTRYPOINT, no other command)
@@ -120,6 +120,34 @@ func (p *Provider) pinnedWorkBody(id workspace.ID, tpl workspace.Template, c con
 		return false
 	}
 	return cacheBodyIsPinned(c.Config.Env, id, true) // a work workspace has its own proxy: workRights required it before this check
+}
+
+// WorkTmpfsOptions are the options of a workspace's /tmp (D127 item 2): Docker's tmpfs default is noexec, which breaks Maven's jansi, `go test`, `go run`, netty and sqlite natives. The uid
+// can execute in /work already, so noexec protected nothing; nosuid and nodev stay, written out so that the pin can ask for them.
+const WorkTmpfsOptions = "rw,exec,nosuid,nodev,size=1g"
+
+var tmpfsSize = regexp.MustCompile(`^size=[0-9]{1,6}[kmg]?$`)
+
+// pinnedTmpfs is whether the container's tmpfs mounts are exactly /tmp, with exec, nosuid and nodev and nothing else that widens it (no suid, no dev, no other option).
+func pinnedTmpfs(m map[string]string) bool {
+	if len(m) != 1 {
+		return false
+	}
+	opts, ok := m["/tmp"]
+	if !ok {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, o := range strings.Split(opts, ",") {
+		switch {
+		case o == "rw" || o == "exec" || o == "nosuid" || o == "nodev":
+			seen[o] = true
+		case tmpfsSize.MatchString(o):
+		default:
+			return false
+		}
+	}
+	return seen["exec"] && seen["nosuid"] && seen["nodev"]
 }
 
 // Rights is the rights of the runs this spawner starts, as the runner's container view states them: "work" when the checks of workRights passed, "read" otherwise.
