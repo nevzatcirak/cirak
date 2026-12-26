@@ -341,3 +341,29 @@ func TestWorkNamesListsEveryNameInWorkAndAgentsOnlyTheRepositories(t *testing.T)
 		t.Error("a relative directory was accepted")
 	}
 }
+
+// P3-1 of #2026 (task #2044): a directory is an agent only when its `.git` is a real directory; a file or a link under that name (the container can make either) is not.
+func TestADirectoryWhoseGitIsAFileOrALinkIsNotAnAgent(t *testing.T) {
+	aclOK(t)
+	r := newRig(t, nil)
+	r.real()
+	r.fillSource(filepath.Join(r.root, "SENTINEL"))
+	if err := r.s.Seed(context.Background(), r.layout2()); err != nil {
+		t.Fatal(err)
+	}
+	for name, mk := range map[string]func(dir string){
+		"a2": func(d string) { _ = os.WriteFile(filepath.Join(d, ".git"), []byte("gitdir: /etc\n"), 0o644) },
+		"a3": func(d string) { _ = os.Symlink(filepath.Join(r.work, "main", ".git"), filepath.Join(d, ".git")) },
+		"a4": func(d string) {},
+	} {
+		d := filepath.Join(r.work, name)
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mk(d)
+	}
+	_ = os.Symlink(filepath.Join(r.work, "main"), filepath.Join(r.work, "a5")) // a link to a real agent under another name
+	if ag, err := Agents(r.ws); err != nil || strings.Join(ag, ",") != "main" {
+		t.Errorf("Agents %v %v, want only main", ag, err)
+	}
+}

@@ -79,33 +79,35 @@ var (
 
 // Provider is the Docker provider of ADR-038 section 7: plain containers on a rootless daemon, one internal network per workspace.
 type Provider struct {
-	cfg       Config
-	daemonUID uint32 // the owner of the daemon's socket (CheckSocket): the one named user of the workspace plane besides the Bridge (W7-ACL, D103)
-	eng       *Engine
-	mu        sync.Mutex
-	ok        bool       // the daemon was seen to be rootless
-	swap      bool       // and its kernel accounts swap (GET /info SwapLimit): the value of a container's MemorySwap is then its memory, else -1 (swapFor), under mu
-	appsMu    sync.Mutex // A3 UP2: the answer of the apps volume's pin check for relay connections, kept for a minute
-	appsSeen  map[string]appsStamp
-	relayMu   sync.Mutex // A3 UP2: the relay connections per workspace and the ids of relay execs that ended
-	relayN    map[workspace.ID]int
-	relayQ    []string
-	codeN     map[workspace.ID]int // the connections an open editor holds, under relayMu (CS2)
-	csMu      sync.Mutex           // CS2: the code-server starts, one per workspace
-	cs        map[workspace.ID]*codeRun
-	relaySet  map[string]struct{}
-	ownMu     sync.Mutex
-	ownRun    map[string]execKind // which of own are Claude runs (the rest are service execs, attached.go)
-	own       map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
-	fmu       sync.Mutex
-	fwds      map[workspace.ID]Forwarder // the open forwarders (W3)
-	cuidMu    sync.Mutex
-	cuser     map[workspace.ID]string    // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
-	cfwds     map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
-	runMu     sync.Mutex                 // SHARE-1 (ADR-022 A2 2.5): the runs of each workspace that are starting or running, counted where the starts are made, against max_runs
-	runN      map[workspace.ID][]string  // the container working directory of each run that holds a slot, per workspace
-	memMu     sync.Mutex                 // FIX-2022: the check of the host memory bound and the reservation that follows it are one step under this lock
-	memResv   map[workspace.ID]memReservation
+	cfg        Config
+	daemonUID  uint32 // the owner of the daemon's socket (CheckSocket): the one named user of the workspace plane besides the Bridge (W7-ACL, D103)
+	eng        *Engine
+	mu         sync.Mutex
+	ok         bool       // the daemon was seen to be rootless
+	swap       bool       // and its kernel accounts swap (GET /info SwapLimit): the value of a container's MemorySwap is then its memory, else -1 (swapFor), under mu
+	appsMu     sync.Mutex // A3 UP2: the answer of the apps volume's pin check for relay connections, kept for a minute
+	appsSeen   map[string]appsStamp
+	relayMu    sync.Mutex // A3 UP2: the relay connections per workspace and the ids of relay execs that ended
+	relayN     map[workspace.ID]int
+	relayQ     []string
+	codeN      map[workspace.ID]int // the connections an open editor holds, under relayMu (CS2)
+	csMu       sync.Mutex           // CS2: the code-server starts, one per workspace
+	cs         map[workspace.ID]*codeRun
+	relaySet   map[string]struct{}
+	ownMu      sync.Mutex
+	ownRun     map[string]execKind // which of own are Claude runs (the rest are service execs, attached.go)
+	own        map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
+	fmu        sync.Mutex
+	fwds       map[workspace.ID]Forwarder // the open forwarders (W3)
+	cuidMu     sync.Mutex
+	cuser      map[workspace.ID]string    // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
+	cfwds      map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
+	runMu      sync.Mutex                 // SHARE-1 (ADR-022 A2 2.5): the runs of each workspace that are starting or running, counted where the starts are made, against max_runs
+	runN       map[workspace.ID][]string  // the container working directory of each run that holds a slot, per workspace
+	projRunsMu sync.Mutex                 // the source of a project's max_runs (SetProjectRuns)
+	projRuns   func(project string) int
+	memMu      sync.Mutex // FIX-2022: the check of the host memory bound and the reservation that follows it are one step under this lock
+	memResv    map[workspace.ID]memReservation
 }
 
 // runAcquire takes one of the workspace's run slots when fewer than max runs hold one; false is a full workspace (the caller refuses the run: no queue, a queued run is a run whose start
@@ -160,12 +162,37 @@ func (p *Provider) AgentRunning(id workspace.ID, dir string) bool {
 	return false
 }
 
-// runsLimit is max_runs of the workspace's template, and it fails closed (task #2033, P3-2 of #2027): a registry that cannot answer is an error (the run is refused, nothing is exec'd), and a
-// template that is gone limits the workspace to one run (the default may be above what the template said, so it is not used). Neither can allow more than the template would.
+// SetProjectRuns gives the provider the source of a project's max_runs (the console's, LIMITS-1: 0 is "not set"). It is read at each run, so a change takes effect at the next run, with no new
+// container; nil (the default) reads none and the template's value counts.
+func (p *Provider) SetProjectRuns(f func(project string) int) {
+	p.projRunsMu.Lock()
+	p.projRuns = f
+	p.projRunsMu.Unlock()
+}
+
+func (p *Provider) projectRuns(project string) int {
+	p.projRunsMu.Lock()
+	f := p.projRuns
+	p.projRunsMu.Unlock()
+	if f == nil || project == "" {
+		return 0
+	}
+	if n := f(project); n >= 1 && n <= workspace.MaxMaxRuns {
+		return n
+	}
+	return 0 // not set, or a value outside 1 to 16 (the registry holds none): the template's counts
+}
+
+// runsLimit is max_runs of the workspace: its project's, when the console set one, else its template's (task #2044, ADR-022 A2 5.1). It fails closed (task #2033, P3-2 of #2027): a registry that
+// cannot answer is an error (the run is refused, nothing is exec'd), and with neither a project's value nor a template (gone) the workspace is limited to one run (the default may be above what
+// the template said, so it is not used).
 func (p *Provider) runsLimit(ctx context.Context, id workspace.ID) (int, error) {
 	r, err := p.known(ctx, id)
 	if err != nil {
 		return 0, err
+	}
+	if n := p.projectRuns(r.Binding.Project); n > 0 {
+		return n, nil
 	}
 	if tpl, ok := p.cfg.Templates.Lookup(r.Template); ok {
 		return tpl.RunsLimit(), nil
@@ -173,13 +200,18 @@ func (p *Provider) runsLimit(ctx context.Context, id workspace.ID) (int, error) 
 	return 1, nil
 }
 
-// CheckSpaceOf is the free-space watermark of a workspace (the template's disk_gib), for the copy of an agent into a running workspace (ADR-022 A2 2.2 step 1).
+// CheckSpaceOf is the free-space watermark of a workspace, for the copy of an agent into a running workspace (ADR-022 A2 2.2 step 1): the disk_gib the record says the workspace was made with
+// (LIMITS-1, the project's or the template's), as Start reads it; a record without limits (made before them) has its template's.
 func (p *Provider) CheckSpaceOf(ctx context.Context, id workspace.ID) error {
 	r, err := p.known(ctx, id)
 	if err != nil {
 		return err
 	}
-	return CheckSpace(p.cfg.FS, p.cfg.StateDir, p.disk(r.Template))
+	disk := p.disk(r.Template)
+	if !r.Limits.IsZero() {
+		disk = r.Limits.DiskGiB
+	}
+	return CheckSpace(p.cfg.FS, p.cfg.StateDir, disk)
 }
 
 // memReservation is the memory a start in flight holds against the host bound from its check until its record is `running` (or it failed): n starts of one workspace hold one share.

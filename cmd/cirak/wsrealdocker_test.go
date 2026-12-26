@@ -617,7 +617,15 @@ func TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt(t *testing.T) {
 // and audit line, and the id and host directory of the project's workspace.
 func realProjectBridge(t *testing.T) (r *e2eRig, project string, cs *sdk.ClientSession, id workspace.ID, wsDir string) {
 	t.Helper()
-	r = newRealRig(t)
+	r, project, cs, id, wsDir, _ = realProjectBridgeApps(t, "apps")
+	return r, project, cs, id, wsDir
+}
+
+// realProjectBridgeApps is realProjectBridge over a parts directory named appsName (an upgrade makes the Bridge again over another one: r.rebuild), and gives the wiring so that the
+// Bridge made again is wired the same way.
+func realProjectBridgeApps(t *testing.T, appsName string) (r *e2eRig, project string, cs *sdk.ClientSession, id workspace.ID, wsDir string, wire func(*lifecycleWiring, *workspaceRuntime, *claudewire.Harness, *security.Policy)) {
+	t.Helper()
+	r = newRealRigApps(t, appsName)
 	cloneRoot := filepath.Join(realDir(t), "clones")
 	project = filepath.Join(cloneRoot, "api")
 	if err := os.MkdirAll(project, 0o700); err != nil {
@@ -640,7 +648,7 @@ func realProjectBridge(t *testing.T) (r *e2eRig, project string, cs *sdk.ClientS
 		t.Fatal(err)
 	}
 	reg := bindReg{"api": {Name: "api", Remote: "acme/api", State: projects.StateCloned}}
-	wire := func(lc *lifecycleWiring, rt *workspaceRuntime, harness *claudewire.Harness, policy *security.Policy) {
+	wire = func(lc *lifecycleWiring, rt *workspaceRuntime, harness *claudewire.Harness, policy *security.Policy) {
 		rt.defaultTemplate = "go-worker"
 		b := wsbind.New(cloneRoot, []string{"acme"}, reg, rt.Registry(), nil)
 		git, _ := exec.LookPath("git")
@@ -654,7 +662,7 @@ func realProjectBridge(t *testing.T) (r *e2eRig, project string, cs *sdk.ClientS
 	cs = rehearsalBridgeWith(t, r, wire)
 	id = workspaceIDFor(realBridge, project)
 	wsDir = filepath.Join(r.state, string(id))
-	return r, project, cs, id, wsDir
+	return r, project, cs, id, wsDir, wire
 }
 
 // TestRealDockerAProjectIsSeededAndTheRunCommitsInIt is the project half of the path (ADR-022 A1): a bound project (a clone the Bridge holds), create_session{project}, the seed that
@@ -957,7 +965,7 @@ func TestRealDockerAWorkspaceSurvivesAnUpgradeOfTheParts(t *testing.T) {
 	if !strings.HasPrefix(sid, "claudecode:") {
 		t.Fatalf("create_session = %v", created)
 	}
-	transcript := filepath.Join(wsDir, "claude", "projects", "-work", strings.TrimPrefix(sid, "claudecode:")+".jsonl")
+	transcript := filepath.Join(wsDir, "claude", "projects", "-work-main", strings.TrimPrefix(sid, "claudecode:")+".jsonl") // a new project workspace is layout 2: the session runs in /work/main
 	last := func() string {
 		t.Helper()
 		b, err := os.ReadFile(transcript)
@@ -1029,5 +1037,82 @@ func TestRealDockerAWorkspaceSurvivesAnUpgradeOfTheParts(t *testing.T) {
 	prompt(cs2, "realdocker-up-0003", "read src/main.go")
 	if l := last(); !strings.Contains(l, "seen 2 earlier turn(s)") || !strings.Contains(l, "file says: package main") {
 		t.Errorf("the run after the upgrade does not see the earlier turns: %s", l)
+	}
+}
+
+// task #2044 (D140): the re-make keeps layout 2. Two agents in one container, an upgrade of the parts (the Bridge made again over a second, identical parts directory, the workspace started
+// again: the old container is replaced by one made like a create), and a second prompt to each session: both see their earlier turn, in their own directory, and what each wrote is where it was.
+func TestRealDockerTwoAgentsSurviveAnUpgradeOfTheParts(t *testing.T) {
+	r, _, cs, id, wsDir, wire := realProjectBridgeApps(t, "apps-rc22")
+	oldApps := r.apps
+	name := docker.ContainerName(id)
+	s1 := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-agup-0001"})
+	s2 := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-agup-0002"})
+	sids := map[string]string{"main": s1["session_id"].(string), "a2": s2["session_id"].(string)}
+	for ag, sid := range sids {
+		if !strings.HasPrefix(sid, "claudecode:") {
+			t.Fatalf("session of %s: %v", ag, sid)
+		}
+	}
+	last := func(ag string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(wsDir, "claude", "projects", "-work-"+ag, strings.TrimPrefix(sids[ag], "claudecode:")+".jsonl"))
+		if err != nil {
+			t.Fatalf("the transcript of %s: %v", ag, err)
+		}
+		ls := strings.Split(strings.TrimSpace(string(b)), "\n")
+		return ls[len(ls)-1]
+	}
+	prompt := func(c *sdk.ClientSession, ag, key string) {
+		t.Helper()
+		sent := rcall(t, c, "send_prompt", map[string]any{"session_id": sids[ag], "prompt": "read src/main.go", "idempotency_key": key})
+		if done := rawait(t, c, sent["execution_id"].(string)); done["state"] != "completed" {
+			t.Fatalf("the execution of %s ended %v", ag, done)
+		}
+	}
+	for i, ag := range []string{"main", "a2"} {
+		prompt(cs, ag, "realdocker-agup-01"+string(rune('0'+i)))
+		if l := last(ag); !strings.Contains(l, "seen 1 earlier turn(s) in /work/"+ag) {
+			t.Fatalf("the first run of %s: %s", ag, l)
+		}
+		if err := os.WriteFile(filepath.Join(wsDir, "work", ag, "UNCOMMITTED-"+ag+".txt"), []byte("mine\n"), 0o644); err != nil {
+			t.Fatalf("the change of %s: %v", ag, err)
+		}
+	}
+	ctx := context.Background()
+	if err := r.p.Stop(ctx, id); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	newApps := filepath.Join(filepath.Dir(oldApps), "apps-rc23")
+	copyTree(t, oldApps, newApps)
+	r.rebuild(newApps)
+	cs2 := rehearsalBridgeWith(t, r, wire)
+	if err := r.p.Start(ctx, id); err != nil {
+		t.Fatalf("Start over the new parts: %v", err)
+	}
+	if names := strings.Fields(dockerCLI(t, "", "ps", "-a", "--filter", "name=^"+name, "--format", "{{.Names}}")); len(names) != 1 || names[0] != name {
+		t.Errorf("the harness containers of the workspace: %v", names)
+	}
+	if m := dockerCLI(t, "", "inspect", "-f", `{{range .Mounts}}{{.Destination}}={{.Source}}{{"\n"}}{{end}}`, name); !strings.Contains(m, "/opt/cirak="+newApps+"\n") || strings.Contains(m, oldApps) {
+		t.Errorf("the parts of the re-made container:\n%s", m)
+	}
+	// layout 2 is still there: the file, the two agents, their branches, what each wrote
+	if b, _ := os.ReadFile(filepath.Join(wsDir, "layout")); strings.TrimSpace(string(b)) != "2" {
+		t.Errorf("the layout file after the re-make: %q", b)
+	}
+	for _, ag := range []string{"main", "a2"} {
+		if b, err := os.ReadFile(filepath.Join(wsDir, "work", ag, ".git", "HEAD")); err != nil || strings.TrimSpace(string(b)) != "ref: refs/heads/cirak/"+ag {
+			t.Errorf("the HEAD of %s after the re-make: %q %v", ag, b, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(wsDir, "work", ag, "UNCOMMITTED-"+ag+".txt")); err != nil || string(b) != "mine\n" {
+			t.Errorf("the change of %s after the re-make: %q %v", ag, b, err)
+		}
+	}
+	// a second prompt to each: it sees its first turn, in its own directory, in the re-made container
+	for i, ag := range []string{"main", "a2"} {
+		prompt(cs2, ag, "realdocker-agup-02"+string(rune('0'+i)))
+		if l := last(ag); !strings.Contains(l, "seen 2 earlier turn(s) in /work/"+ag) || !strings.Contains(l, "file says: package main") {
+			t.Errorf("the second run of %s after the upgrade: %s", ag, l)
+		}
 	}
 }

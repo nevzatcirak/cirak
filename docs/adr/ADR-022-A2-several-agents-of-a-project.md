@@ -314,6 +314,13 @@ check of a new agent's copy has a context of its own, so that a slow refresh of 
 (`seed.WorkNames`: a plain directory, a file or a link the container made), and a `work/` that cannot be listed is `workspace_storage`. `max_runs` **fails closed**: a registry that cannot answer refuses the run
 (nothing is exec'd), and a template that is gone limits the workspace to one run. Two creates at the same moment without a name get two names: the root's lock holds the choice and the copy (a test pins it).
 
+**After LIMITS-1 and LIMITS-FORM (task #2044, D140).** This slice is merged on top of the project's limits. **`max_runs` of the project counts when the console set one, else the template's** (`Provider.SetProjectRuns`, read at
+each run: a change counts at the next run, in the same container; a value outside 1 to 16 is read as not set), and the project page shows the value in force with its source instead of "not enforced yet". The free-space check of
+an agent's copy reads **the disk of the workspace's record** (`Record.Limits`, as `Start` does; a record without limits has its template's). The refusal sentences of `workspace_runs_full` and `workspace_work_old` (WS-UPGRADE)
+are both in `StartRefusalTextLimit`. **The re-make keeps layout 2** (the real-Docker case: two agents, an upgrade of the parts, a second prompt to each). **The run slots are in the Bridge's memory** (review #2026 P3-2): after a
+restart `max_runs` counts from zero, while a run that was left in the container is counted only by the leftover count of section 4, which makes the idle stop later and does not refuse. `Agents` lists a directory only when
+its `.git` is a real directory (a file or a link there is not an agent; pinned).
+
 **Not built here (the second PR of the slice, or later).** The console page's list of agents and the archive of one agent's directory (A2 section 6, after WP4); slice 1 (the project's limits and the
 change in place) and slice 2 (named workspaces and the v2 id), which are Worker B's afterwards; `max_runs` is a template value only, not yet a project setting; the number of agents of one workspace has
 no cap of its own (the session caps of `create_session` count the project's sessions, and the free-space check refuses a copy that does not fit).

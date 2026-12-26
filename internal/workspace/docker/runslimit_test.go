@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -194,4 +195,81 @@ func runsTemplatesNamed(t *testing.T, name string, maxRuns int) *workspace.Templ
 		t.Fatal(err)
 	}
 	return ts
+}
+
+// task #2044 (ADR-022 A2 5.1): the project's max_runs counts when the console set one, else the template's; it is read at each run, so a change counts at the next run in the same container.
+func TestAProjectsMaxRunsCountsWhenSetElseTheTemplatesAndAChangeCountsAtTheNextRun(t *testing.T) {
+	r := newRunsRig(t, 2)
+	rec := r.st.recs[wsA]
+	rec.Binding = workspace.Binding{Project: "api", Remote: "acme/api", Dev: 1, Ino: 2}
+	r.st.recs[wsA] = rec
+	n := 3
+	r.p.SetProjectRuns(func(p string) int {
+		if p == "api" {
+			return n
+		}
+		return 99
+	})
+	sp := r.spawner(t)
+	var held []runner.Child
+	for i := 0; i < 3; i++ { // the template says 2, the project says 3
+		held = append(held, startHeld(t, r, sp, "sub"))
+	}
+	s := r.spec()
+	var lim runner.StartRefusalLimit
+	if _, err := sp.Start(s); err == nil || !asLimit(err, &lim) || lim.StartRefusedLimit() != 3 {
+		t.Fatalf("a fourth run with the project's 3: %v", err)
+	}
+	n = 1 // the console lowered it: the next run is counted against 1 (three still run: nothing is killed)
+	if _, err := sp.Start(s); err == nil || !asLimit(err, &lim) || lim.StartRefusedLimit() != 1 {
+		t.Errorf("after the console set 1: %v", err)
+	}
+	n = 0 // not set: the template's 2 counts
+	if _, err := sp.Start(s); err == nil || !asLimit(err, &lim) || lim.StartRefusedLimit() != 2 {
+		t.Errorf("after the project's value was cleared: %v", err)
+	}
+	n = 99 // out of the bound (the registry holds none): the template's counts
+	if _, err := sp.Start(s); err == nil || !asLimit(err, &lim) || lim.StartRefusedLimit() != 2 {
+		t.Errorf("a value over 16: %v", err)
+	}
+	for _, c := range held {
+		finish(t, c)
+	}
+}
+
+// A workspace that is not a project's never reads a project's value.
+func TestAWorkspaceWithoutAProjectReadsNoProjectsMaxRuns(t *testing.T) {
+	r := newRunsRig(t, 2)
+	r.p.SetProjectRuns(func(string) int { return 9 })
+	sp := r.spawner(t)
+	c1, c2 := startHeld(t, r, sp, "sub"), startHeld(t, r, sp, "sub")
+	var lim runner.StartRefusalLimit
+	if _, err := sp.Start(r.spec()); err == nil || !asLimit(err, &lim) || lim.StartRefusedLimit() != 2 {
+		t.Errorf("a third run: %v", err)
+	}
+	finish(t, c1)
+	finish(t, c2)
+}
+
+// The free-space check of an agent's copy reads the disk the record says (the project's, as Start reads it), not the template's.
+func TestCheckSpaceOfReadsTheDiskOfTheRecordAndATemplatesForARecordWithoutLimits(t *testing.T) {
+	r := newRunsRig(t, 2)
+	ctx := context.Background()
+	r.fs.fstype, r.fs.options, r.fs.free = "ext4", []string{"rw"}, 100<<30 // the template's 20 GiB needs 40 GiB free; a record's 80 GiB needs 160
+	rec := r.st.recs[wsA]
+	rec.Limits = workspace.Limits{}
+	r.st.recs[wsA] = rec
+	if err := r.p.CheckSpaceOf(ctx, wsA); err != nil {
+		t.Fatalf("a record without limits is checked with its template's disk: %v", err)
+	}
+	rec.Limits = workspace.Limits{MemoryMiB: 4096, CPUs: 2, PIDs: 1024, DiskGiB: 80}
+	r.st.recs[wsA] = rec
+	if err := r.p.CheckSpaceOf(ctx, wsA); err == nil {
+		t.Fatal("a record whose disk is 80 GiB passed with 100 GiB free")
+	}
+	rec.Limits.DiskGiB = 10
+	r.st.recs[wsA] = rec
+	if err := r.p.CheckSpaceOf(ctx, wsA); err != nil {
+		t.Errorf("a record whose disk is 10 GiB: %v", err)
+	}
 }

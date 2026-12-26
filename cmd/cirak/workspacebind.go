@@ -184,11 +184,24 @@ func wireProjectBindings(lc *lifecycleWiring, rt *workspaceRuntime, pw *projects
 	git, _ := exec.LookPath("git") // an absent git leaves no seeder: a project's workspace is then refused `seeder_not_wired`, never made empty
 	lc.setBindings(rt, b, pw.cfg.MaxProjects, projectSeeder(rt, pw.cfg, git, os.Getuid()))
 	rt.Ensurer().setProjectLimits(registryLimits(pw.reg)) // LIMITS-1: a project's console limits go into the Create of its workspace
+	rt.Provider().SetProjectRuns(registryRuns(pw.reg))    // its max_runs is read at each run (task #2044): a change counts at the next run, in the same container
 	if lc.catalog != nil {
 		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired, agentsOf: rt.Ensurer().catalogAgents(rt.Provider().AgentRunning)}
 	}
 	if claude != nil && claude.RootAdmission() && policy != nil {
 		claude.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))
+	}
+}
+
+// registryRuns reads a project's max_runs from the registry at each call: 0 is "not set", and the template's value then counts.
+func registryRuns(reg interface {
+	Get(name string) (projects.Entry, bool)
+}) func(string) int {
+	return func(name string) int {
+		if e, ok := reg.Get(name); ok && e.Limits != nil {
+			return e.Limits.MaxRuns
+		}
+		return 0
 	}
 }
 
