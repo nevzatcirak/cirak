@@ -329,7 +329,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		return workspace.Workspace{}, fail(err)
 	}
 	for _, r := range recs {
-		if r.ID == spec.ID {
+		if r.ID == spec.ID && r.Status != workspace.StatusDeleted { // a deleted workspace is a tombstone (WS-DELETE, task #1973): a create for its ID makes a new workspace over it
 			if r.Root != spec.Root || r.Template != spec.Template || r.Worker != spec.Worker || r.Binding != spec.Binding {
 				return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonSpecConflict}
 			}

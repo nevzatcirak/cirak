@@ -30,6 +30,9 @@ var (
 	shaPattern   = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
+// CheckDeleteConfig is checkDeleteConfig for the Bridge's wiring: whether an artifact directory is one the provider would accept (WS-DELETE).
+func CheckDeleteConfig(stateDir string, d *DeleteConfig) error { return checkDeleteConfig(stateDir, d) }
+
 func checkDeleteConfig(stateDir string, d *DeleteConfig) error {
 	bad := &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
 	if d.ArtifactDir == "" || !filepath.IsAbs(d.ArtifactDir) || filepath.Clean(d.ArtifactDir) != d.ArtifactDir {

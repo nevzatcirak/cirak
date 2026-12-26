@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/audit"
 	"github.com/nevzatcirak/cirak/internal/claudewire"
@@ -22,6 +23,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/overlay"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
+	"github.com/nevzatcirak/cirak/internal/workspace/wslife"
 )
 
 // WIRE-1a (task #1508, ADR-038 W7 DQ-1, D89): what the Bridge builds when workspace.provider is docker and every startup check passed. The runtime is the Docker provider
@@ -52,6 +54,7 @@ type workspaceRuntime struct {
 	gateOpen   bool
 	// defaultTemplate is workspace.default_template (ADR-022 A1 WP1): the template of a NEW binding of a cloned project; "" refuses one.
 	defaultTemplate string
+	artifactDir     string // workspace.artifact_dir: where exports are made and read (WS-DELETE)
 	once            sync.Once
 }
 
@@ -210,7 +213,8 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	// stays unreachable (CS1's nil). This is the one place in the Bridge that selects the exec relay (the test in workspace_wire_test.go holds it to this).
 	p, err := docker.New(docker.Config{
 		Egress:     egress,
-		UIDMap:     uidMapOf(d), // CONTAINER-UID (#1763): the container user's mapped uid comes from the daemon's own map
+		Delete:     deleteConfigOf(s), // WS-DELETE (ADR-038 A13): the provider's delete is available; only the operator's removal (wslife.Manager.Remove) calls it, the timers stay off (Manual)
+		UIDMap:     uidMapOf(d),       // CONTAINER-UID (#1763): the container user's mapped uid comes from the daemon's own map
 		CodeServer: codeServerConfig(s),
 		Socket:     strings.TrimPrefix(s.DockerHost, "unix://"), BridgeID: id, StateDir: s.StateDir, BridgeUID: uint32(uid),
 		Templates: ts, Registry: reg, Profiles: workspaceProfilesConfig(s.StateDir, s.ProfileGate), MaxWorkspaces: maxWS, AppsDir: s.AppsDir, AppsFS: d.appsFS, FS: d.fs, Peer: d.peer, ClaudeRunMax: runMax, ReapFromOutside: true,
@@ -224,7 +228,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 			}
 			return nil
 		},
-		// no OpenCode (WIRE-2), no code-server (CS1's upstream), no delete (W6 stays off), the profile store is WIRE-1p's (workspaceprofiles.go, SecretsGate false), the reap witness is ReapFromOutside above (the daemon's own process list, ADR-038 A7)
+		// no OpenCode (WIRE-2), no code-server (CS1's upstream), the profile store is WIRE-1p's (workspaceprofiles.go, SecretsGate false), the reap witness is ReapFromOutside above (the daemon's own process list, ADR-038 A7)
 	})
 	if err != nil {
 		store.Close()
@@ -232,7 +236,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	}
 	ens = newWorkspaceEnsurer(p, id, s.StateDir, roots)
 	ens.useACL(uint32(uid), p.ContainerUID) // W7-ACL (D103): a session directory it makes must inherit the work directory's list (the Bridge's and the container user's entries)
-	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, ensurer: ens, defaultTemplate: s.DefaultTemplate,
+	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, artifactDir: s.ArtifactDir, ensurer: ens, defaultTemplate: s.DefaultTemplate,
 		life: newWorkspaceLife(lifeDeps{cfg: lcfg, provider: p, records: reg, audit: workspaceAudit{audit.Default()}, startGuard: seedStartGuard(s.StateDir, ens.boundIDs)})}, nil
 }
 
@@ -419,4 +423,24 @@ func pinnedStateDirCheck(daemon uint32) func(*os.File) error {
 		}
 		return nil
 	}
+}
+
+// deleteConfigOf is the provider's delete configuration (ADR-038 A13): the artifact directory, when it is one the provider accepts (an absolute clean path that is not, lies inside or
+// contains the state directory: an export is never deleted with its workspace). Anything else leaves delete off (nil), so a configuration the provider would refuse never stops the
+// Bridge from starting; the removal then answers workspace_delete_off.
+func deleteConfigOf(s workspace.Settings) *docker.DeleteConfig {
+	if err := docker.CheckDeleteConfig(s.StateDir, &docker.DeleteConfig{ArtifactDir: s.ArtifactDir}); err != nil {
+		return nil
+	}
+	return &docker.DeleteConfig{ArtifactDir: s.ArtifactDir}
+}
+
+// installRemoval gives the lifecycle manager the parts of a removal that open after the runtime: the sessions of a workspace (the Claude harness's listing and the overlay's archive
+// label) and the artifact directory. The export's source is not installed here (the next slice), so Remove still answers workspace_export_off in production: nothing is exported,
+// archived or deleted by this call. nil list or store keeps the removal off.
+func (r *workspaceRuntime) installRemoval(list func(context.Context) ([]claudecode.Session, error), store sessionOverlay) {
+	if r == nil || r.life == nil || list == nil || store == nil {
+		return
+	}
+	r.life.mgr.SetRemoval(wslife.Removal{Sessions: workspaceSessions{state: r.state, list: list, store: store, principal: "operator"}, Deleter: r.provider, ArtifactDir: r.artifactDir})
 }

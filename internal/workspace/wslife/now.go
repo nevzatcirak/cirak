@@ -17,6 +17,11 @@ func (m *Manager) StartNow(ctx context.Context, id workspace.ID) error {
 // that cannot be read is not stopped: FORBIDDEN workspace_busy and one refused line. A workspace that is not running is left alone.
 func (m *Manager) StopNow(ctx context.Context, id workspace.ID) error {
 	defer m.lock(id)()
+	return m.stopLocked(ctx, id, "operator_stop")
+}
+
+// stopLocked is StopNow's body for a caller that holds the workspace's lock (the removal): the same evidence, the same refusals, the audit reason of the caller.
+func (m *Manager) stopLocked(ctx context.Context, id workspace.ID, reason string) error {
 	r, err := m.d.Records.Get(ctx, id)
 	if err != nil {
 		return closed(err)
@@ -37,7 +42,7 @@ func (m *Manager) StopNow(ctx context.Context, id workspace.ID) error {
 		return busyErr
 	}
 	raced := false
-	ok, err := m.transition(ctx, id, "stop", "operator_stop", func() (string, int, int64) {
+	ok, err := m.transition(ctx, id, "stop", reason, func() (string, int, int64) {
 		if b, _ := m.busy(ctx, id); b {
 			raced = true
 			return "became_busy", 0, 0

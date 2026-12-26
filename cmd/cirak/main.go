@@ -216,6 +216,9 @@ func main() {
 		log.Fatal(err)
 	}
 	defer lc.Close()
+	if wsrt != nil && claude != nil && lc.store != nil { // WS-DELETE: the sessions of a removal need the harness and the overlay
+		wsrt.installRemoval(claude.ListByRoot, lc.store)
+	}
 	lc.setWorkspaces(wsrt)                 // WIRE-1e-2: create_session on a templated root makes the root's workspace and runs the bootstrap in it (nil runtime: stays refused)
 	var claudeRelease admin.ClaudeReleaser // stays a nil interface unless the adapter runs
 	if claude != nil {

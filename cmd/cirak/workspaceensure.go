@@ -243,7 +243,7 @@ func (e *workspaceEnsurer) workDir(ctx context.Context, root, subdir string) (st
 	}
 	var have *workspace.Workspace
 	for i := range list {
-		if list[i].ID == id {
+		if list[i].ID == id && list[i].Status != workspace.StatusDeleted { // a deleted workspace is a tombstone (WS-DELETE, task #1973): the root is opened again as new
 			have = &list[i]
 		}
 	}

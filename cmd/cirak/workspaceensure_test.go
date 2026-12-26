@@ -68,7 +68,7 @@ func (f *fakeWS) Create(_ context.Context, s workspace.Spec) (workspace.Workspac
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	atomic.AddInt32(&f.creates, 1)
-	if w, ok := f.byID[s.ID]; ok {
+	if w, ok := f.byID[s.ID]; ok && w.Status != workspace.StatusDeleted { // as the Docker provider: a deleted workspace is a tombstone, a create over it makes a new one (WS-DELETE)
 		return w, nil
 	}
 	if f.quota {

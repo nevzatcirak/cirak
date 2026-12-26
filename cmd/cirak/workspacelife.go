@@ -249,11 +249,11 @@ func newWorkspaceLife(d lifeDeps) *workspaceLife {
 	c := wslife.Config{IdleStopMinutes: lifecycle.DefaultIdleStopMinutes, WorkspaceStartPerHour: lifecycle.DefaultWorkspaceStartPerHour, ArtifactMaxBytes: lifecycle.DefaultArtifactMaxBytes}
 	if d.cfg != nil {
 		c.IdleStopMinutes, c.WorkspaceStartPerHour, c.ArtifactMaxBytes = d.cfg.IdleStopMinutes, d.cfg.WorkspaceStartPerHour, d.cfg.ArtifactMaxBytes
-		// dormant_after_days and delete_after_days are read but stay unused: no Source, no Sessions and no Deleter are given (D67 Q2)
+		// dormant_after_days and delete_after_days are read but stay unused: the manager is Manual (WS-DELETE, ADR-038 A13): only the operator's removal exports, archives and deletes (D67 Q2)
 	}
 	act := newWorkspaceActivity(d.now)
 	m := wslife.New(wslife.Deps{Config: c, Controls: d.provider, Records: d.records, Evidence: act, Humans: d.provider, Audit: d.audit, Kind: "docker",
-		StartGuard: d.startGuard, Health: healthOf(d.provider), HealthWait: d.healthWait, HealthEvery: d.healthEvery, Now: d.now})
+		Manual: true, StartGuard: d.startGuard, Health: healthOf(d.provider), HealthWait: d.healthWait, HealthEvery: d.healthEvery, Now: d.now})
 	ctx, cancel := context.WithCancel(context.Background())
 	return &workspaceLife{mgr: m, act: act, cancel: cancel, done: make(chan struct{}), ctx: ctx}
 }

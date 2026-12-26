@@ -1166,3 +1166,33 @@ func TestAContainerWithThisBridgesLabelAndABadWorkspaceLabelIsAnOrphanByName(t *
 		t.Fatal("an orphan was touched")
 	}
 }
+
+// WS-DELETE (task #1973): a deleted workspace is a tombstone, not a workspace. A Create for the same ID (a person removed the workspace of a root and asks for one again) makes a new
+// workspace over it: the record is replaced (no old receipt, no old status), a different spec is not a conflict with a workspace that is gone, and the tombstone took no slot.
+func TestCreateOverATombstoneMakesAFreshWorkspace(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	rec := r.st.recs[wsA]
+	rec.Status, rec.Receipt = workspace.StatusDeleted, "20261226T100000Z:"+strings.Repeat("a", 64)
+	r.st.recs[wsA] = rec
+	delete(r.d.Containers, "cirak-ws-"+string(wsA))
+	delete(r.d.Networks, "cirak-ws-"+string(wsA))
+	other := spec
+	other.Worker = "w9" // not the tombstone's spec: nothing is in conflict with a workspace that is gone
+	ws, err := r.p.Create(ctx, other)
+	if err != nil {
+		t.Fatalf("a create over a tombstone: %v", err)
+	}
+	if ws.Status != workspace.StatusStopped || ws.Worker != "w9" {
+		t.Fatalf("workspace %+v", ws)
+	}
+	if got := r.st.recs[wsA]; got.Status != workspace.StatusStopped || got.Receipt != "" || got.Worker != "w9" {
+		t.Fatalf("the record is not fresh: %+v", got)
+	}
+	if r.d.Containers["cirak-ws-"+string(wsA)] == nil {
+		t.Fatal("no container was made")
+	}
+}
