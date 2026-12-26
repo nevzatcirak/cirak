@@ -343,3 +343,40 @@ func TestTheReplacementBodyBindsTheRecordsProfileFilesLikeACreate(t *testing.T) 
 		t.Errorf("mounts %+v", b.HostConfig.Mounts)
 	}
 }
+
+// A workspace that has lived is not pinned again from the top: its directories hold what the person made, and a re-make verifies only that they are there and the Bridge's (the real daemon
+// refused the first form of this case with workspace_ownership before the new container was made). A directory whose mode is no longer the create-time one does not stop the re-make.
+func TestTheReMakeDoesNotPinTheLivedInDirectoriesAgain(t *testing.T) {
+	r := newWorkRig(t, "work")
+	makeItOld(t, r)
+	dir := r.dir + "/" + string(wsA) + "/work"
+	i, ok := r.fs.files[dir]
+	if !ok {
+		t.Fatalf("the fake file system has no %s", dir)
+	}
+	i.Mode = i.Mode&^0o777 | 0o750 // not the create-time 0770
+	r.fs.files[dir] = i
+	if err := r.p.Start(context.Background(), wsA); err != nil {
+		t.Fatalf("the start: %v", err)
+	}
+	if _, err := r.p.ClaudeSpawner(wsA); err != nil {
+		t.Errorf("the re-made container is refused: %v", err)
+	}
+}
+
+// A directory that is not the Bridge's own (or is a link) is still refused before a container is made.
+func TestTheReMakeRefusesADirectoryThatIsNotTheBridgesBeforeAnythingIsMade(t *testing.T) {
+	r := newWorkRig(t, "work")
+	makeItOld(t, r)
+	dir := r.dir + "/" + string(wsA) + "/claude"
+	i := r.fs.files[dir]
+	i.UID = 4242
+	r.fs.files[dir] = i
+	n := len(r.d.Requests())
+	if err := r.p.Start(context.Background(), wsA); err == nil {
+		t.Fatal("the start went on")
+	}
+	for _, s := range r.since(n) {
+		t.Errorf("a call was made after the refusal: %q", s)
+	}
+}

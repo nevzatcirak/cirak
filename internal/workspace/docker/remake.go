@@ -3,6 +3,8 @@ package docker
 import (
 	"context"
 	"net/http"
+	"os"
+	"path/filepath"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
@@ -188,7 +190,13 @@ func (p *Provider) replacementBody(ctx context.Context, id workspace.ID, r works
 	if err != nil {
 		return ContainerBody{}, err
 	}
-	if err := PinDirs(p.cfg.FS, p.cfg.StateDir, id, p.daemonUID, p.cfg.BridgeUID, cuid); err != nil {
+	root := filepath.Join(p.cfg.StateDir, string(id))
+	for _, d := range workDirs { // the directories exist as they were made (they hold what the person made and are not pinned again); only the two files of claude/ are made good
+		if i, err := p.cfg.FS.Lstat(filepath.Join(root, d)); err != nil || i.Mode&os.ModeSymlink != 0 || !i.Mode.IsDir() || i.UID != p.cfg.BridgeUID {
+			return ContainerBody{}, refuseOwnership()
+		}
+	}
+	if err := pinFiles(p.cfg.FS, root, p.cfg.BridgeUID, cuid); err != nil {
 		return ContainerBody{}, err
 	}
 	if err := p.writeGitConfig(id); err != nil {

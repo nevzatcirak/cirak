@@ -50,6 +50,7 @@ func TestAContainerMadeByAnotherReleaseIsToldApartFromOneThatWasChanged(t *testi
 		}, reasonOld},
 		// review #2015 P3-1: a parts source that is not an install's sibling is somebody's own mount; P3-2: a second tmpfs hides behind the old /tmp; P3-4: no parts mount at all
 		{"a parts source elsewhere (not a sibling of the configured directory)", func(r *execRig) { setMountSource(r, AppsMount, "/home/x/bin") }, workspace.ReasonWorkBody},
+		{"a parts source named as an install names it but in another directory", func(r *execRig) { setMountSource(r, AppsMount, "/opt/other/apps-rc22") }, workspace.ReasonWorkBody},
 		{"a parts source named otherwise in the same directory", func(r *execRig) { setMountSource(r, AppsMount, "/srv/mybin") }, workspace.ReasonWorkBody},
 		{"a parts source in a sibling's subdirectory", func(r *execRig) { setMountSource(r, AppsMount, "/srv/apps-rc22/bin") }, workspace.ReasonWorkBody},
 		{"a parts source that is not a clean path", func(r *execRig) { setMountSource(r, AppsMount, "/srv/../srv/apps-rc22") }, workspace.ReasonWorkBody},
