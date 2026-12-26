@@ -42,9 +42,9 @@ func (e *Engine) Refused() int64 { return e.refused.Load() }
 
 var (
 	reImage        = regexp.MustCompile(`^/images/[a-z0-9][a-z0-9._:/@-]*/json$`)
-	reContainer    = regexp.MustCompile(`^/containers/cirak-(ws|px)-ws_[a-z2-7]{26}/(start|stop|json)$`)
+	reContainer    = regexp.MustCompile(`^/containers/cirak-(ws|px|clean)-ws_[a-z2-7]{26}/(start|stop|json)$`)
 	reNetwork      = regexp.MustCompile(`^/networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`)
-	reDelContainer = regexp.MustCompile(`^/containers/cirak-(ws|px)-ws_[a-z2-7]{26}$`)
+	reDelContainer = regexp.MustCompile(`^/containers/cirak-(ws|px|clean)-ws_[a-z2-7]{26}$`)
 	reDelNetwork   = regexp.MustCompile(`^/networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`)
 	reConnect      = regexp.MustCompile(`^/networks/cirak-eg-ws_[a-z2-7]{26}/connect$`)
 	reExecNew      = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/exec$`) // the workspace's own harness container only, never its proxy (cirak-px-)
@@ -62,7 +62,7 @@ var (
 // allowed is the allowlist of section 7, the only calls the engine will ever send (review #1162 F1): exactly `GET /info`, (task #1755) `GET /version` (the daemon's API
 // range, the one call sent without the version prefix), `GET /images/{ref}/json`, `POST /networks/create`,
 // `POST /containers/create`, `POST /containers/{name}/start`, `POST /containers/{name}/stop`, `GET /containers/json`, `GET /containers/{name}/json` and
-// `GET /networks/{name}`, (W3) `POST /networks/cirak-eg-{id}/connect`, where {name} is a workspace's own name (`cirak-ws-`, its proxy's `cirak-px-` or its egress network's `cirak-eg-`),
+// `GET /networks/{name}`, (W3) `POST /networks/cirak-eg-{id}/connect`, where {name} is a workspace's own name (`cirak-ws-`, its proxy's `cirak-px-`, its cleaner's `cirak-clean-` (WS-CLEAN: start, stop, inspect and remove, never an exec) or its egress network's `cirak-eg-`),
 // `GET /containers/cirak-ws-{id}/top?ps_args=-eo pid,ppid,stat,nlwp,lstart` (the reap witness: that one query and no other, the harness container only), and the three exec calls of W4: `POST /containers/cirak-ws-{id}/exec` (the harness container only), `POST /exec/{eid}/start` and `GET /exec/{eid}/json`, where {eid} is
 // the daemon's 64 hex digits. The method is exact (case included), the path has no query, fragment, escape, dot segment or empty segment, and
 // everything else (a DELETE, a prune, a kill, an update, an exec, a pull, a volume, a build) is refused before a request exists.
@@ -77,7 +77,7 @@ func allowed(method, path string) bool {
 	switch method {
 	case "GET":
 		return reTop.MatchString(path) || reImage.MatchString(path) || strings.HasSuffix(path, "/json") && (reContainer.MatchString(path) || reCnContainer.MatchString(path)) || reNetwork.MatchString(path) || reExecJSON.MatchString(path)
-	case "DELETE": // W6: a workspace's own container (harness or proxy) and its own network (workspace or egress), without a query
+	case "DELETE": // W6: a workspace's own container (harness, proxy or WS-CLEAN's cleaner) and its own network (workspace or egress), without a query
 		return reDelContainer.MatchString(path) || reDelNetwork.MatchString(path) || reCnDelete.MatchString(path)
 	case "POST":
 		return reContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reCnContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reConnect.MatchString(path) || reExecNew.MatchString(path) || reCnExecNew.MatchString(path) || reExecStart.MatchString(path)

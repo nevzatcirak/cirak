@@ -30,24 +30,26 @@ const (
 // ---- a fake file system ---------------------------------------------------------------------------------------------------------------------------------------
 
 type fakeFS struct {
-	written   map[string][]byte // D133: what WriteFile was given, by path
-	files     map[string]FileInfo
-	free      uint64
-	fstype    string
-	options   []string
-	chmods    []string
-	setACLs   []string // every SetACL call, def lists marked with a trailing "/default"
-	mkdirs    []string
-	removed   []string // RemoveAll calls (W6)
-	removeErr error
-	lstatErr  map[string]error // a path whose Lstat fails with this error (W6: an error that is not "does not exist")
-	setACLErr map[string]error // a path whose SetACL fails with this error (the Claude seed's file shape)
-	aclErr    error            // ACLSupported's answer
-	tree      map[string]int64 // TreeBytes' answers by path (HOME-CACHE); a path not here is empty
-	cleared   []string         // ClearDir calls
-	clearErr  error
-	noTree    bool  // the file system has no TreeBytes answer (an error): the cache check is then not made
-	treeErr   error // TreeBytes' error WITH the sum so far (a directory it could not read)
+	written    map[string][]byte // D133: what WriteFile was given, by path
+	files      map[string]FileInfo
+	free       uint64
+	fstype     string
+	options    []string
+	chmods     []string
+	setACLs    []string // every SetACL call, def lists marked with a trailing "/default"
+	mkdirs     []string
+	removed    []string // RemoveAll calls (W6)
+	removeErr  error
+	lstatErr   map[string]error // a path whose Lstat fails with this error (W6: an error that is not "does not exist")
+	setACLErr  map[string]error // a path whose SetACL fails with this error (the Claude seed's file shape)
+	aclErr     error            // ACLSupported's answer
+	tree       map[string]int64 // TreeBytes' answers by path (HOME-CACHE); a path not here is empty
+	cleared    []string         // ClearDir calls
+	clearErr   error
+	clearOnce  bool  // WS-CLEAN: clearErr answers the first ClearDir only (the Bridge's own removal fails, the one after the cleaner works)
+	removeOnce bool  // WS-CLEAN: removeErr answers the first RemoveAll only
+	noTree     bool  // the file system has no TreeBytes answer (an error): the cache check is then not made
+	treeErr    error // TreeBytes' error WITH the sum so far (a directory it could not read)
 }
 
 // idDirInfo is `<state>/<id>` as PinDirs leaves it: the Bridge's, 0710, exactly the daemon's search entry.
@@ -139,7 +141,7 @@ func (f *fakeFS) SetACL(p string, def bool, a ACL) error {
 	return nil
 }
 func (f *fakeFS) ACLSupported(string) error { return f.aclErr }
-func (f *fakeFS) TreeBytes(p string, limit int64) (int64, error) {
+func (f *fakeFS) TreeBytes(_ context.Context, p string, limit int64) (int64, error) {
 	if f.noTree {
 		return 0, errors.New("no")
 	}
@@ -147,16 +149,27 @@ func (f *fakeFS) TreeBytes(p string, limit int64) (int64, error) {
 }
 func (f *fakeFS) ClearDir(p string) error {
 	f.cleared = append(f.cleared, p)
-	return f.clearErr
+	err := f.clearErr
+	if f.clearOnce {
+		f.clearErr = nil
+	}
+	return err
 }
 func (f *fakeFS) RemoveAll(p string) error {
 	f.removed = append(f.removed, p)
+	if f.removeErr != nil { // a removal that failed left the tree (WS-CLEAN: the cleaner then finds the directories it is to empty)
+		err := f.removeErr
+		if f.removeOnce {
+			f.removeErr = nil
+		}
+		return err
+	}
 	for k := range f.files {
 		if k == p || strings.HasPrefix(k, p+"/") {
 			delete(f.files, k)
 		}
 	}
-	return f.removeErr
+	return nil
 }
 func (f *fakeFS) Chmod(p string, m os.FileMode) error {
 	f.chmods = append(f.chmods, p)
@@ -902,6 +915,9 @@ func TestTheAllowlistIsExactlyTheCallsOfSection7(t *testing.T) {
 		{"GET", "/containers/json"}, {"GET", "/containers/cirak-ws-" + string(wsA) + "/json"}, {"GET", "/networks/cirak-ws-" + string(wsA)},
 		// W6: the two removals, a workspace's own container (harness or proxy) and network (workspace or egress), nothing else
 		{"DELETE", "/containers/cirak-ws-" + string(wsA)}, {"DELETE", "/containers/cirak-px-" + string(wsA)}, {"DELETE", "/networks/cirak-ws-" + string(wsA)}, {"DELETE", "/networks/cirak-eg-" + string(wsA)},
+		// WS-CLEAN: the cleaner's start, stop, inspect and remove
+		{"POST", "/containers/cirak-clean-" + string(wsA) + "/start"}, {"POST", "/containers/cirak-clean-" + string(wsA) + "/stop"}, {"GET", "/containers/cirak-clean-" + string(wsA) + "/json"},
+		{"DELETE", "/containers/cirak-clean-" + string(wsA)},
 	}
 	for _, c := range ok {
 		if !allowed(c.m, c.p) {
@@ -922,6 +938,10 @@ func TestTheAllowlistIsExactlyTheCallsOfSection7(t *testing.T) {
 		{"GET", "/images/a/../../info/json"}, {"GET", "/images/registry.example/../cirak-ws-go@sha256:" + strings.Repeat("a", 64) + "/json"},
 		{"POST", "/containers/cirak-ws-" + string(wsA) + "/json"}, {"GET", "/containers/cirak-ws-" + string(wsA) + "/start"}, {"GET", "/containers/cirak-ws-" + string(wsA) + "/stop"},
 		{"POST", "/images/registry.example/x@sha256:" + strings.Repeat("a", 64) + "/json"}, {"POST", "/networks/cirak-ws-" + string(wsA)}, {"POST", "/containers/json"}, {"POST", "/info"},
+		// WS-CLEAN: never an exec, a kill, a log, an archive or a top in a cleaner; no cleaner network
+		{"POST", "/containers/cirak-clean-" + string(wsA) + "/exec"}, {"POST", "/containers/cirak-clean-" + string(wsA) + "/kill"}, {"GET", "/containers/cirak-clean-" + string(wsA) + "/logs"},
+		{"PUT", "/containers/cirak-clean-" + string(wsA) + "/archive"}, {"GET", "/containers/cirak-clean-" + string(wsA) + "/top"}, {"DELETE", "/networks/cirak-clean-" + string(wsA)},
+		{"POST", "/containers/cirak-clean-ws_x/start"},
 	}
 	for _, c := range bad {
 		if allowed(c.m, c.p) {

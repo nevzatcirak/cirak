@@ -423,10 +423,10 @@ func TestTheProductionFileSystemTotalsAndClearsATreeWithoutFollowingLinks(t *tes
 		t.Fatal(err)
 	}
 	ts := OSFS().(TreeSizer)
-	if n, err := ts.TreeBytes(cache, 1<<30); err != nil || n != 2000 {
+	if n, err := ts.TreeBytes(context.Background(), cache, 1<<30); err != nil || n != 2000 {
 		t.Fatalf("total %d %v: files only, links not followed", n, err)
 	}
-	if n, err := ts.TreeBytes(cache, 1000); err != nil || n < 1000 || n > 1000 {
+	if n, err := ts.TreeBytes(context.Background(), cache, 1000); err != nil || n < 1000 || n > 1000 {
 		t.Fatalf("a walk that stops at the limit: %d %v", n, err)
 	}
 	// a directory the walk cannot read: the sum so far comes back with the error (checkCacheRoom reads the sum)
@@ -437,7 +437,7 @@ func TestTheProductionFileSystemTotalsAndClearsATreeWithoutFollowingLinks(t *tes
 	if err := os.Chmod(locked, 0); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := ts.TreeBytes(cache, 1<<30); err == nil || n != 2000 {
+	if n, err := ts.TreeBytes(context.Background(), cache, 1<<30); err == nil || n != 2000 {
 		t.Errorf("an unreadable directory: %d %v, want the sum so far (2000) and an error", n, err)
 	}
 	_ = os.Chmod(locked, 0o700)

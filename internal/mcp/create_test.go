@@ -942,3 +942,31 @@ func TestCreateToolIsAbsentWithoutConfiguration(t *testing.T) {
 		t.Fatalf("the default tool set changed: %d %v", len(tools.Tools), err)
 	}
 }
+
+// WP5 (ADR-033 A1): the sentence of a workspace filled from a clone that could not be refreshed: built only from closed words and a rounded age, only for a seeded workspace.
+func TestTheStaleRepositoryNoteIsOneSentenceWithARoundedAge(t *testing.T) {
+	const head = "The repository could not be refreshed from its origin just now: the files in this workspace are the Bridge's copy "
+	const tail = ", so they may be behind the repository."
+	for sec, age := range map[int64]string{
+		30: "as it was less than a minute ago", 60: "as it was 1 minute ago", 119: "as it was 1 minute ago", 3599: "as it was 59 minutes ago", 7199: "as it was 119 minutes ago",
+		7200: "as it was 2 hours ago", 3600 * 47: "as it was 47 hours ago", 3600 * 48: "as it was 2 days ago", 3600 * 24 * 90: "as it was 90 days ago", 3600 * 24 * 100000: "as it was 3650 days ago",
+		0: "from an earlier time (its age is not known)", -5: "from an earlier time (its age is not known)",
+	} {
+		if got, want := RepoStaleNote(sec), head+age+tail; got != want {
+			t.Errorf("%d s: %q, want %q", sec, got, want)
+		}
+	}
+	if n := RepoStaleNote(1 << 40); strings.ContainsAny(n, "\n\r") || strings.Count(n, ". ") != 0 || !strings.HasSuffix(n, ".") {
+		t.Errorf("not one sentence: %q", n)
+	}
+	// only a seeded workspace carries it, and only when the refresh failed
+	if w := workspaceInfoOf("id", WorkspaceView{State: "running", Seeded: true, RefreshFailed: true, RepoAgeSeconds: 7200}); w.Note != head+"as it was 2 hours ago"+tail {
+		t.Errorf("seeded: %q", w.Note)
+	}
+	if w := workspaceInfoOf("id", WorkspaceView{State: "running", Seeded: true, RepoAgeSeconds: 7200}); w.Note != "" {
+		t.Errorf("a refresh that worked says %q", w.Note)
+	}
+	if w := workspaceInfoOf("id", WorkspaceView{State: "running", Seeded: false, RefreshFailed: true, RepoAgeSeconds: 7200}); w.Note != "" {
+		t.Errorf("a workspace with no files says %q", w.Note)
+	}
+}

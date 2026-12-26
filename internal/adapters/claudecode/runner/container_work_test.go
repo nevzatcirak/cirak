@@ -165,7 +165,7 @@ func TestACreateInAWorkWorkspaceIsStillTheToollessBootstrapAndSaysTheRights(t *t
 
 // R1868-C P3-2: the spawner of a workspace refuses the work argv before any exec (`workspace_work_off`, a StartRefusal): the run is a definite failure (no child, no unknown outcome,
 // no guard held), the session is free for the next prompt, and the run is not retried as anything else. For a prompt the person reads the generic failure class `spawn_failed`, as for
-// every other refusal of Start; the closed word itself reaches the person only on a create (create.go), which is never a work run.
+// every other refusal of Start, and since FIX-1945 (review #1952 P2-1) the failure also names the closed word (and, for workspace_work_body, says what to do: WorkBodySentence).
 func TestAWorkRunTheSpawnerRefusesBeforeAnyExecIsADefiniteFailureAndFreesTheSession(t *testing.T) {
 	h, _, w := wsHarness(t, nil)
 	fakeRights(h, "work")
@@ -255,5 +255,38 @@ func TestAnUnknownExitOfAWorkRunSaysNothingOfLeftovers(t *testing.T) {
 	}
 	if held, _ := h.ex.SessionGuard("claudecode:" + rootUUID); !held {
 		t.Fatal("an unknown run released its guard")
+	}
+}
+
+// FIX-1945 (review #1952 P2-1): a work run refused with `workspace_work_body` (a container made before the /tmp fix) is a definite failure whose answer says which refusal it was and what to do;
+// another closed word is named; a word that is not a closed shape is not repeated.
+func TestARefusedWorkRunNamesTheClosedWordAndSaysWhatToDoForAWorkBody(t *testing.T) {
+	for word, want := range map[string]string{
+		"workspace_work_body": "workspace_work_body: " + WorkBodySentence,
+		"workspace_work_off":  "spawn_failed: workspace_work_off",
+		"Not A Word!":         "",
+	} {
+		h, _, w := wsHarness(t, nil)
+		fakeRights(h, "work")
+		w.wsSession(t, "sub", rootUUID)
+		h.sp.failure = refusedStart{word}
+		x, _, err := h.send(rootUUID, "write a file", "key-wsbody-000010")
+		if err != nil {
+			t.Fatalf("%q: the send itself was refused: %v", word, err)
+		}
+		y := h.wait(x.ID)
+		if y.State != "failed" || !strings.HasPrefix(y.Error, "PRE_SUBMISSION_UNAVAILABLE: spawn_failed") {
+			t.Fatalf("%q: state %q error %q", word, y.State, y.Error)
+		}
+		if want == "" {
+			if y.Error != "PRE_SUBMISSION_UNAVAILABLE: spawn_failed" {
+				t.Errorf("%q: a word that is not a closed shape was repeated: %q", word, y.Error)
+			}
+		} else if !strings.Contains(y.Error, want) {
+			t.Errorf("%q: the answer %q lacks %q", word, y.Error, want)
+		}
+	}
+	if !strings.Contains(WorkBodySentence, "Delete the workspace and create it again") || !strings.Contains(WorkBodySentence, "/tmp") {
+		t.Errorf("the sentence does not say what to do: %q", WorkBodySentence)
 	}
 }
