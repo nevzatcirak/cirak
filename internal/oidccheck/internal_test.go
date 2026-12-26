@@ -1,0 +1,57 @@
+package oidccheck
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+// A row that failed stays failed: a later pass of the same row (a second walk that happened to be right) never washes the failure out.
+func TestARowThatFailedStaysFailed(t *testing.T) {
+	c := &checker{rows: map[string]*Row{}}
+	c.set(RowClaims, Fail, "first")
+	c.set(RowClaims, Pass, "second")
+	if r := c.rows[RowClaims]; r.Status != Fail || r.Detail != "first" {
+		t.Errorf("row %+v", *r)
+	}
+	c.set(RowSub, Pass, "a")
+	c.set(RowSub, Fail, "b")
+	if c.rows[RowSub].Status != Fail {
+		t.Error("a pass was not overwritten by a later failure")
+	}
+}
+
+// A redirect that carries a code for another state is refused: the walk fails, so a provider (or an attacker in the path) cannot hand the checker somebody else's code.
+type wrongState struct{ redirect string }
+
+func (w wrongState) Authorize(context.Context, string) (Result, error) {
+	u, _ := url.Parse(w.redirect + "?code=abc&state=not-mine")
+	return Result{Redirect: u}, nil
+}
+
+func TestAWalkWithAnotherStateIsRefused(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	c := &checker{cfg: Config{Issuer: srv.URL, ClientID: "c", RedirectURI: "http://127.0.0.1:1/cb", Client: srv.Client(), Driver: wrongState{"http://127.0.0.1:1/cb"}}, rows: map[string]*Row{}}
+	_, err := c.walk(context.Background(), discovery{AuthEndpoint: srv.URL + "/a", TokenEnd: srv.URL + "/t", JWKSURI: srv.URL + "/j"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "no code for this state") {
+		t.Errorf("err %v", err)
+	}
+}
+
+// The login-form finder answers only a form with a password field, and sends the hidden fields along.
+func TestTheDriverAnswersOnlyAFormWithAPasswordField(t *testing.T) {
+	d := &HTTPDriver{Username: "u", Password: "p"}
+	base, _ := url.Parse("http://x.example/a/b")
+	page := `<form action="/search"><input name="q" type="text"></form><form action="/login?x=1&amp;y=2" method="post"><input type="hidden" name="h" value="v&amp;w"><input name="username"><input name="password" type="password"></form>`
+	act, f, ok := d.loginForm(page, base)
+	if !ok || act != "http://x.example/login?x=1&y=2" || f.Get("h") != "v&w" || f.Get("username") != "u" || f.Get("password") != "p" || f.Get("q") != "" {
+		t.Errorf("%v %v %v", act, f, ok)
+	}
+	if _, _, ok := d.loginForm(`<form action="/s"><input name="q"></form>`, base); ok {
+		t.Error("a form without a password field was answered")
+	}
+}
