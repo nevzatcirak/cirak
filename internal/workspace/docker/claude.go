@@ -285,6 +285,18 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
+	// SHARE-1 (ADR-022 A2 2.5): at most max_runs runs of this workspace at once; one more is refused, with the limit in the refusal so that the sentence can say it. The slot is held from here
+	// to the end of the child (execChild.release), and given back on every refusal and failure before that.
+	limit := s.p.runsLimit(ctx, s.id)
+	if !s.p.runAcquire(s.id, limit, body.WorkingDir) {
+		return nil, &startRefused{we: &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonRunsFull}, limit: limit}
+	}
+	slot := true
+	defer func() {
+		if slot {
+			s.p.runRelease(s.id, body.WorkingDir)
+		}
+	}()
 	// AG1: no Claude starts in a workspace without the agent's fresh "none" for the run's own directory (fail closed, before any exec of the run).
 	if _, err := s.p.agentCheck(s.id).Holders(ctx, body.WorkingDir); err != nil {
 		return nil, refusedBeforeExec(holderRefusal(err))
@@ -320,7 +332,10 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 		return nil, fail(err)
 	}
 	c := newChild(s.eng, id, conn, br)
-	c.release = func() { s.p.ownDrop(id) }
+	slot = false // the child owns the slot now: its end gives it back
+	wd0 := body.WorkingDir
+	var once sync.Once // Wait may be called twice: the slot is given back once
+	c.release = func() { s.p.ownDrop(id); once.Do(func() { s.p.runRelease(s.id, wd0) }) }
 	if claudecode.IsWorkArgv(sp.Argv) { // D122: only a work run may end as proven with a process of its own left behind, and only on the agent's fresh "none"
 		wd := body.WorkingDir
 		c.work = true
@@ -345,7 +360,13 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 }
 
 // startRefused is a refusal before any exec of the run existed (runner.StartRefusal): its closed word is the workspace error's reason.
-type startRefused struct{ we *workspace.Error }
+type startRefused struct {
+	we    *workspace.Error
+	limit int // workspace_runs_full: max_runs, for the sentence; 0 for every other word
+}
+
+// StartRefusedLimit is the limit a workspace_runs_full refusal was made against (0 for any other refusal).
+func (e *startRefused) StartRefusedLimit() int { return e.limit }
 
 func (e *startRefused) Error() string            { return e.we.Error() }
 func (e *startRefused) Unwrap() error            { return e.we }
@@ -355,7 +376,7 @@ func (e *startRefused) StartRefusedWord() string { return e.we.Reason }
 func refusedBeforeExec(err error) error {
 	var we *workspace.Error
 	if errors.As(err, &we) && we.Reason != "" {
-		return &startRefused{we}
+		return &startRefused{we: we}
 	}
 	return err
 }

@@ -96,6 +96,79 @@ type Provider struct {
 	cuidMu    sync.Mutex
 	cuser     map[workspace.ID]string    // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
 	cfwds     map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
+	runMu     sync.Mutex                 // SHARE-1 (ADR-022 A2 2.5): the runs of each workspace that are starting or running, counted where the starts are made, against max_runs
+	runN      map[workspace.ID][]string  // the container working directory of each run that holds a slot, per workspace
+}
+
+// runAcquire takes one of the workspace's run slots when fewer than max runs hold one; false is a full workspace (the caller refuses the run: no queue, a queued run is a run whose start
+// the person does not see, DQ-3). The count and the check are one step under the provider's own mutex, so two starts at the same moment cannot both take the last slot.
+func (p *Provider) runAcquire(id workspace.ID, max int, wd string) bool {
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+	if p.runN == nil {
+		p.runN = map[workspace.ID][]string{}
+	}
+	if len(p.runN[id]) >= max {
+		return false
+	}
+	p.runN[id] = append(p.runN[id], wd)
+	return true
+}
+
+// runRelease gives the slot of the run in wd back; it drops an empty entry, and a release that has nothing to give back changes nothing.
+func (p *Provider) runRelease(id workspace.ID, wd string) {
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+	l := p.runN[id]
+	for i, d := range l {
+		if d == wd {
+			l = append(l[:i:i], l[i+1:]...)
+			break
+		}
+	}
+	if len(l) == 0 {
+		delete(p.runN, id)
+	} else {
+		p.runN[id] = l
+	}
+}
+
+// RunsOf is the number of runs of a workspace that hold a slot now (starting or running).
+func (p *Provider) RunsOf(id workspace.ID) int {
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+	return len(p.runN[id])
+}
+
+// AgentRunning says whether a run holds a slot in the agent's directory (/work/<agent> or below it; layout 1's one agent is "" and its directory /work, which holds every run).
+func (p *Provider) AgentRunning(id workspace.ID, dir string) bool {
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+	for _, d := range p.runN[id] {
+		if d == dir || strings.HasPrefix(d, dir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// runsLimit is max_runs of the workspace's template; a workspace the registry cannot answer for, or a template that is gone, has the default.
+func (p *Provider) runsLimit(ctx context.Context, id workspace.ID) int {
+	if r, err := p.known(ctx, id); err == nil {
+		if tpl, ok := p.cfg.Templates.Lookup(r.Template); ok {
+			return tpl.RunsLimit()
+		}
+	}
+	return workspace.DefaultMaxRuns
+}
+
+// CheckSpaceOf is the free-space watermark of a workspace (the template's disk_gib), for the copy of an agent into a running workspace (ADR-022 A2 2.2 step 1).
+func (p *Provider) CheckSpaceOf(ctx context.Context, id workspace.ID) error {
+	r, err := p.known(ctx, id)
+	if err != nil {
+		return err
+	}
+	return CheckSpace(p.cfg.FS, p.cfg.StateDir, p.disk(r.Template))
 }
 
 // DaemonUID is the owner of the daemon's socket, the one named user of the workspace plane besides the Bridge (W7-ACL, D103).

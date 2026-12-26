@@ -31,7 +31,7 @@ func TestTheProjectWorkspaceViewSaysWhatTheSeedMarkerSays(t *testing.T) {
 		t.Errorf("%s %s", id, dir)
 	}
 	// the fake seeder marked it done between the create and the start: seeded, an untrusted template says so, nothing can be pushed, no .git/HEAD on disk: no branch
-	if v != (mcp.WorkspaceView{State: "running", Created: true, Seeded: true, Reason: "untrusted_template", CanPush: false}) {
+	if v != (mcp.WorkspaceView{State: "running", Created: true, Seeded: true, Reason: "untrusted_template", CanPush: false, Dir: "/work/pkg"}) {
 		t.Errorf("%+v", v)
 	}
 	// the second call finds it: created is false, the state is the running one
@@ -151,7 +151,7 @@ func TestTheCatalogListsBoundAndBindableProjectsOnly(t *testing.T) {
 		return chatProjects{b: x.b, reg: listReg{x.reg}, tpl: tpl, wired: x.e.seederWired}
 	}
 	got := lister("untrusted").ChatProjects(ctx)
-	if len(got) != 2 || got[0] != (mcp.CatalogProject{Name: "api", State: "bindable"}) || got[1] != (mcp.CatalogProject{Name: "db", State: "bindable"}) {
+	if len(got) != 2 || (got[0].Name != "api" || got[0].State != "bindable") || (got[1].Name != "db" || got[1].State != "bindable") {
 		t.Fatalf("%+v", got)
 	}
 	// no seeder wired: nothing is bindable (a create would be refused seeder_not_wired), review #1870 P3-1; and a nil wired says no too
@@ -173,10 +173,10 @@ func TestTheCatalogListsBoundAndBindableProjectsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = lister("untrusted").ChatProjects(ctx)
-	if len(got) != 2 || got[0] != (mcp.CatalogProject{Name: "api", State: "bound"}) || got[1].State != "bindable" {
+	if len(got) != 2 || (got[0].Name != "api" || got[0].State != "bound") || got[1].State != "bindable" {
 		t.Errorf("%+v", got)
 	}
-	if got := lister("").ChatProjects(ctx); len(got) != 1 || got[0] != (mcp.CatalogProject{Name: "api", State: "bound"}) {
+	if got := lister("").ChatProjects(ctx); len(got) != 1 || (got[0].Name != "api" || got[0].State != "bound") {
 		t.Errorf("%+v", got)
 	}
 	// the directory is replaced: the binding is inert and is not offered
@@ -217,7 +217,7 @@ func TestTheWiringGivesTheCatalogTheEnsurersSeederReadiness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired}") {
+	if !strings.Contains(string(b), "lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired, agentsOf: rt.Ensurer().catalogAgents(rt.Provider().AgentRunning)}") {
 		t.Error("workspacebind.go does not give the catalog's project list the ensurer's seederWired")
 	}
 }

@@ -102,11 +102,15 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 		var wdir string
 		var werr error
 		if a.Project != "" {
-			pw, ok := c.ws.(ProjectWorkspaces)
-			if !ok {
-				return refuse(execution.Fail("FORBIDDEN", "workspace_not_bound: projects cannot be opened in a workspace on this bridge"))
+			if pa, ok := c.ws.(ProjectAgentWorkspaces); ok {
+				wdir, wsID, view, werr = pa.ProjectAgentWorkDir(ctx, root.Path, a.Agent, a.Subdirectory)
+			} else {
+				pw, ok := c.ws.(ProjectWorkspaces)
+				if !ok || a.Agent != "" {
+					return refuse(execution.Fail("FORBIDDEN", "workspace_not_bound: projects cannot be opened in a workspace on this bridge"))
+				}
+				wdir, wsID, view, werr = pw.ProjectWorkDir(ctx, root.Path, a.Subdirectory)
 			}
-			wdir, wsID, view, werr = pw.ProjectWorkDir(ctx, root.Path, a.Subdirectory)
 		} else {
 			wdir, _, werr = c.ws.WorkDir(ctx, root.Path, a.Subdirectory)
 		}

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -64,6 +65,45 @@ type CatalogConfig struct {
 type CatalogProject struct {
 	Name  string `json:"name"`
 	State string `json:"state"`
+	// Workspaces are the project's workspaces with their agents (SHARE-1, ADR-022 A2 section 6): only for a bound project. Until named workspaces (A2 slice 2) there is one, `main`.
+	Workspaces []CatalogWorkspace `json:"workspaces,omitempty"`
+}
+
+// CatalogWorkspace is one workspace of a project: its name and state word, and its agents.
+type CatalogWorkspace struct {
+	Name   string         `json:"name"`
+	State  string         `json:"state"`
+	Agents []CatalogAgent `json:"agents"`
+}
+
+// CatalogAgent is one agent of a workspace: its name, its directory in the container's own terms (/work/<agent>; never a host path) and whether a run holds a slot in it now.
+type CatalogAgent struct {
+	Name      string `json:"name"`
+	Directory string `json:"directory"`
+	Running   bool   `json:"running"`
+}
+
+// CleanCatalogProject keeps what Chat may be told: every word is checked against its closed set, a name that is not an agent's or a directory that is not /work or below it is dropped, so a
+// source can never put free text, a host path or a secret in front of Chat.
+func CleanCatalogProject(p CatalogProject) CatalogProject {
+	var out []CatalogWorkspace
+	for _, w := range p.Workspaces {
+		if !agentName.MatchString(w.Name) {
+			continue
+		}
+		cw := CatalogWorkspace{Name: w.Name, State: w.State, Agents: []CatalogAgent{}}
+		if !workspaceStates[cw.State] {
+			cw.State = "unknown"
+		}
+		for _, a := range w.Agents {
+			if agentName.MatchString(a.Name) && (a.Directory == "/work" || strings.HasPrefix(a.Directory, "/work/") && len(a.Directory) <= 40 && !strings.Contains(a.Directory, "..") && !strings.ContainsAny(a.Directory, "\x00\n\r")) {
+				cw.Agents = append(cw.Agents, a)
+			}
+		}
+		out = append(out, cw)
+	}
+	p.Workspaces = out
+	return p
 }
 
 // ProjectOpenLister is the read-only source of that list.

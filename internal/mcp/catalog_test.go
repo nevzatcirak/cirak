@@ -675,7 +675,7 @@ func TestCatalogListsProjectsByNameAndOneStateWordOnly(t *testing.T) {
 	}
 	e.s.Catalog.Projects = fakeProjectList{in}
 	c := e.mustCall(args{})
-	if len(c.Projects) != maxCatalogProjects || c.Projects[0] != (CatalogProject{Name: "api", State: "bound"}) || c.Projects[1] != (CatalogProject{Name: "db", State: "bindable"}) || c.Projects[2].Name != "p0" {
+	if len(c.Projects) != maxCatalogProjects || (c.Projects[0].Name != "api" || c.Projects[0].State != "bound") || (c.Projects[1].Name != "db" || c.Projects[1].State != "bindable") || c.Projects[2].Name != "p0" {
 		t.Errorf("projects: %d %+v", len(c.Projects), c.Projects[:3])
 	}
 	b, _ := json.Marshal(c)
@@ -688,7 +688,7 @@ func TestCatalogListsProjectsByNameAndOneStateWordOnly(t *testing.T) {
 			}
 		}
 	}
-	if ty := reflect.TypeOf(CatalogProject{}); ty.NumField() != 2 {
+	if ty := reflect.TypeOf(CatalogProject{}); ty.NumField() != 3 { // name, state and (SHARE-1, A2 section 6) the workspaces with their agents
 		t.Errorf("CatalogProject has %d fields", ty.NumField())
 	}
 	if lt := reflect.TypeOf((*ProjectOpenLister)(nil)).Elem(); lt.NumMethod() != 1 || lt.Method(0).Name != "ChatProjects" {
@@ -701,7 +701,7 @@ func TestTheCatalogFiltersAHostileProjectSource(t *testing.T) {
 	e := newCatalogEnv(t, nil)
 	e.s.Catalog.Projects = fakeProjectList{[]CatalogProject{{Name: "../x", State: "bound"}, {Name: "ok", State: "secret"}, {Name: "fine", State: "bindable"}}}
 	c := e.mustCall(args{})
-	if len(c.Projects) != 1 || c.Projects[0] != (CatalogProject{Name: "fine", State: "bindable"}) {
+	if len(c.Projects) != 1 || (c.Projects[0].Name != "fine" || c.Projects[0].State != "bindable") {
 		t.Errorf("%+v", c.Projects)
 	}
 }

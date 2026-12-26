@@ -191,7 +191,7 @@ allowlist accepts no query today except the one of `top` (`engine.go`): `/events
    call with its closed body, `pinnedWorkBody` checking the recorded values, lowering memory only when stopped, the host memory sum on a start **and on every raise**, the out-of-memory sentence (the change of the flag, never a kill of the Bridge's own) and the use on the page, the rootless `cpu`
    delegation line in the host check and the runbook.
 2. **Named workspaces (splitting).** The v2 id with `main` kept as v1, `Binding.Workspace`, the ensurer's map, lock and `RootOf` for several names on one root (3.1a), `create_session{workspace}`, `max_workspaces_per_project`, the disk sum, `list_catalog` names.
-3. **Agents in one workspace (sharing).** Layout 2 for new workspaces (git 2.46 or later in the image), the agent copy (free space, stage, clone from the Bridge's own clone, the seed's checks,
+3. **Agents in one workspace (sharing).** *(Built by SHARE-1, task #2012: section 10.)* Layout 2 for new workspaces (git 2.46 or later in the image), the agent copy (free space, stage, clone from the Bridge's own clone, the seed's checks,
    `cirak/<agent>` without a checkout, `GrantTree` in the stage, `RENAME_NOREPLACE`), `create_session{agent}`, `max_runs` and
    `workspace_runs_full`, the page's agents, the archive of one agent's directory (after WP4, PR #1936).
 4. **Bringing work back** (later): the push per agent and branch (A1's push record).
@@ -217,9 +217,49 @@ These questions are the maintainer's (D19): nothing above decides them.
 
 ## 9. What this record does not claim
 
-- It builds nothing; every value and word above is a proposal for its review.
+- It builds nothing beyond slice 3 (section 10, task #2012); every other value and word above is a proposal for its review.
 - **UNVERIFIED** here (no daemon may be touched): a rootless `update` on a running container, the `oom` event of a rootless daemon, the one-shot stats of a rootless container.
 - Agents of one workspace are not isolated from each other (2.4); the record does not make them so.
 - **UNVERIFIED** as well: the lifetime of `State.OOMKilled` (5.5), the daemon's default swap and its answer to a memory raise over it (5.2), `EXDEV` across xfs project ids (2.2), and the API version
   that first has every `ContainerUpdate` field (5.2).
 - **At acceptance** A1 section 2.4 gets one line pointing here (the Bridge then manages the one branch `cirak/<agent>`); until then A1 is unchanged.
+
+## 10. Slice 3 as built (SHARE-1, task #2012, rc.23)
+
+The maintainer's words (D128): four workers of one project must share one container, and split 2+2; **sharing comes before splitting**. D139 answered DQ-1 to DQ-6 and DQ-11 (the answers are applied
+below; DQ-7 to DQ-10 are for slices 1 and 2). This section says what the code does, where it differs from the proposal above, and what is not built. Nothing here decides a question of section 8
+that D139 did not answer.
+
+**Built (the first PR of the slice).**
+- **Layout 2 for every new project workspace.** The seed (`internal/workspace/seed`) makes the first agent at `work/<agent>` (`main` unless the caller named it) and writes `<state>/<id>/layout` with the
+  word `2`, before anything is written into `work/`. **The layout is that file, not a field of `workspace.Record`** (the record is unchanged; a workspace without the file has layout 1, which is every
+  workspace made before). A crashed layout 2 seed that is seeded again as layout 1 removes the file. A workspace of layout 1 keeps `/work` as its one repository and its one agent `main` (DQ-1).
+  `create_session{project}` on a layout 1 workspace answers as before; another agent there is refused `workspace_agent_layout`.
+- **The agent's copy** (`Seeder.AddAgent`), in the order of 2.2: the free-space check (`CheckSpaceOf`), the clone into `<state>/<id>/stage/<agent>` from the Bridge's own clone (independent, DQ-2),
+  `VerifyClone`, `cirak/<agent>` by `git branch` and `git symbolic-ref` with no checkout (DQ-5), the reflog removed after the branch, `GrantTree` in the stage, and one `renameat2(RENAME_NOREPLACE)` through
+  descriptors of the two directories (`x/sys/unix`, Linux; other systems refuse). A name that is taken is `workspace_agent_exists` and nothing in `work/` is touched; the stage copy is always removed.
+  **Before each new agent's copy the Bridge's clone is refreshed** (DQ-11, D139); a refresh that fails does not stop the copy, and the answer says the age as it does for the seed.
+- **`create_session{project, agent}`.** `agent` is a name of `^[a-z][a-z0-9-]{0,15}$` and goes with `project`. A name that is an agent is that agent's directory (a second session of it, as before
+  for the one directory); a new name is a new agent; **no name is a new agent** (`a2`, `a3`, ...), except that the first agent of a workspace made by this very call is the one the call gets (`main`).
+  This is 3.2's default read literally: a caller that wants the same directory again names the agent. The answer's `workspace` object gains `name` (`main`: the only name until slice 2), `agent` and
+  `directory` (`/work/<agent>[/<subdirectory>]`, in the container's terms, never a host path). The branch of the answer is the agent's (`cirak/<agent>`).
+- **`max_runs`** is `limits.max_runs` of a format 2 template, 1 to 16, default 4 (`Template.RunsLimit`). The provider's Claude spawner counts the runs that hold a slot per workspace under its own mutex,
+  from before the holder scan to the end of the child, and refuses the next one with `workspace_runs_full` (DQ-3: refused, not queued) and the sentence of 2.5 with the number. A refused create
+  makes no session. A slot is given back once, whatever the number of `Wait` calls.
+- **`list_catalog`** gives a bound project `workspaces` (`name`, `state`) and each its `agents` (`name`, `directory`, `running`: a run holds a slot in that directory or below it). Every word is
+  checked against its closed set before it is told (`CleanCatalogProject`).
+- **Closed words** added: `workspace_runs_full`, `workspace_agent_exists`, `workspace_agent_branch` (the three of this record), and two that it did not name: `workspace_agent_layout` (an agent other
+  than `main` in a layout 1 workspace, or an agent of a root that is not a project's) and `workspace_agent_name` (not an agent's name). Every other refusal of a copy (no space, a failed clone,
+  a failed grant) is `workspace_storage` with nothing made.
+- **The seam for slice 2** is kept open and unbuilt: the workspace's name is the constant `main` in the answers, the ensurer's lock and id are as before, and `Binding.Workspace` does not exist yet.
+
+**Not built here (the second PR of the slice, or later).** The console page's list of agents and the archive of one agent's directory (A2 section 6, after WP4); slice 1 (the project's limits and the
+change in place) and slice 2 (named workspaces and the v2 id), which are Worker B's afterwards; `max_runs` is a template value only, not yet a project setting; the number of agents of one workspace has
+no cap of its own (the session caps of `create_session` count the project's sessions, and the free-space check refuses a copy that does not fit).
+
+**Where this differs from the proposal, and what is unverified.**
+- The git version of the image is not checked per template (2.2 asked for a template with git older than 2.46 to keep layout 1): the pinned image has git 2.47.3 (the task's own statement), and
+  `GitConfigText` already trusts `/work/*`. A template whose image has an older git would make every agent directory "dubious ownership"; **UNVERIFIED** here, and a template check is a later change.
+- The stage and the work directory are under one `<state>/<id>`; **UNVERIFIED** (no xfs here) is what a rename across two xfs project ids does (2.2).
+- The real-Docker test of this slice (two agents in one container, both write, neither sees the other's change, both run at once) runs in CI only: no daemon was touched while writing it.
+

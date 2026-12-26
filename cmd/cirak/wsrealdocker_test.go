@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
@@ -585,13 +586,13 @@ func TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt(t *testing.T) {
 	}
 }
 
-// TestRealDockerAProjectIsSeededAndTheRunCommitsInIt is the project half of the path (ADR-022 A1): a bound project (a clone the Bridge holds), create_session{project}, the seed that
-// fills the work directory before the container ever runs, the access lists on the seeded tree as the container user meets them, a read of the repository and a commit by a run.
-// Onboarding itself (the clone over https from the forge) is not here: it needs the network and the forge's credential; the clone is made as the rehearsal makes it.
-func TestRealDockerAProjectIsSeededAndTheRunCommitsInIt(t *testing.T) {
-	r := newRealRig(t)
+// realProjectBridge is the rig of the project tests: a bound project (a clone the Bridge holds, made as the rehearsal makes it), the Bridge with the project wiring and the production seeder
+// and audit line, and the id and host directory of the project's workspace.
+func realProjectBridge(t *testing.T) (r *e2eRig, project string, cs *sdk.ClientSession, id workspace.ID, wsDir string) {
+	t.Helper()
+	r = newRealRig(t)
 	cloneRoot := filepath.Join(realDir(t), "clones")
-	project := filepath.Join(cloneRoot, "api")
+	project = filepath.Join(cloneRoot, "api")
 	if err := os.MkdirAll(project, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -623,26 +624,34 @@ func TestRealDockerAProjectIsSeededAndTheRunCommitsInIt(t *testing.T) {
 			harness.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))
 		}
 	}
-	cs := rehearsalBridgeWith(t, r, wire)
-	id := workspaceIDFor(realBridge, project)
-	wsDir := filepath.Join(r.state, string(id))
+	cs = rehearsalBridgeWith(t, r, wire)
+	id = workspaceIDFor(realBridge, project)
+	wsDir = filepath.Join(r.state, string(id))
+	return r, project, cs, id, wsDir
+}
+
+// TestRealDockerAProjectIsSeededAndTheRunCommitsInIt is the project half of the path (ADR-022 A1): a bound project (a clone the Bridge holds), create_session{project}, the seed that
+// fills the work directory before the container ever runs, the access lists on the seeded tree as the container user meets them, a read of the repository and a commit by a run.
+// Onboarding itself (the clone over https from the forge) is not here: it needs the network and the forge's credential; the clone is made as the rehearsal makes it.
+func TestRealDockerAProjectIsSeededAndTheRunCommitsInIt(t *testing.T) {
+	r, project, cs, id, wsDir := realProjectBridge(t)
 
 	created := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-proj-0001"})
 	sid, _ := created["session_id"].(string)
 	if !strings.HasPrefix(sid, "claudecode:") {
 		t.Fatalf("create_session = %v", created)
 	}
-	if w, _ := created["workspace"].(map[string]any); w == nil || w["seeded"] != true || w["branch"] != "main" || w["created"] != true {
+	if w, _ := created["workspace"].(map[string]any); w == nil || w["seeded"] != true || w["branch"] != "cirak/main" || w["created"] != true {
 		t.Errorf("the workspace of the answer: %v", created["workspace"])
 	}
 	if b, _ := os.ReadFile(filepath.Join(wsDir, "seed")); strings.TrimSpace(string(b)) != "done" {
 		t.Fatalf("the seed marker is %q", b)
 	}
-	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "src", "main.go")); err != nil || string(b) != "package main\n" {
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "main", "src", "main.go")); err != nil || string(b) != "package main\n" {
 		t.Fatalf("work/src/main.go: %q %v", b, err)
 	}
 	uuid := strings.TrimPrefix(sid, "claudecode:")
-	transcript := filepath.Join(wsDir, "claude", "projects", "-work", uuid+".jsonl")
+	transcript := filepath.Join(wsDir, "claude", "projects", "-work-main", uuid+".jsonl")
 	last := func() string {
 		t.Helper()
 		b, err := os.ReadFile(transcript)
@@ -660,7 +669,7 @@ func TestRealDockerAProjectIsSeededAndTheRunCommitsInIt(t *testing.T) {
 		}
 	}
 	prompt("realdocker-proj-0002", "read src/main.go")
-	if l := last(); !strings.Contains(l, "seen 1 earlier turn(s) in /work") || !strings.Contains(l, "file says: package main") {
+	if l := last(); !strings.Contains(l, "seen 1 earlier turn(s) in /work/main") || !strings.Contains(l, "file says: package main") {
 		t.Fatalf("the container user does not read the seeded repository: %s", l)
 	}
 	// D133 (HOTFIX-GIT, #1965): the tree is the Bridge's (the seed ran as the Bridge) and the container user is another uid. Plain git works there with no -c safe.directory and no
@@ -697,18 +706,116 @@ func TestRealDockerAProjectIsSeededAndTheRunCommitsInIt(t *testing.T) {
 		t.Errorf("the project's own clone changed: %q", b)
 	}
 	// the Bridge still reads what the run committed (a ref and the working tree, no git of the host on the container's tree) and can delete the tree it seeded
-	if b, err := os.ReadFile(filepath.Join(wsDir, "work", ".git", "refs", "heads", "agent-branch")); err != nil || len(strings.TrimSpace(string(b))) != 40 {
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "main", ".git", "refs", "heads", "agent-branch")); err != nil || len(strings.TrimSpace(string(b))) != 40 {
 		t.Errorf("the Bridge cannot read the run's branch: %q %v", b, err)
 	}
-	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "README.md")); err != nil || !strings.Contains(string(b), "changed by the run") {
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "main", "README.md")); err != nil || !strings.Contains(string(b), "changed by the run") {
 		t.Errorf("the Bridge cannot read the run's change: %q %v", b, err)
 	}
-	if err := os.RemoveAll(filepath.Join(wsDir, "work", ".git")); err != nil {
+	if err := os.RemoveAll(filepath.Join(wsDir, "work", "main", ".git")); err != nil {
 		t.Errorf("the Bridge cannot delete the repository the run wrote: %v", err)
 	}
-	if err := os.RemoveAll(filepath.Join(wsDir, "work", "src")); err != nil {
+	if err := os.RemoveAll(filepath.Join(wsDir, "work", "main", "src")); err != nil {
 		t.Errorf("the Bridge cannot delete the tree it seeded: %v", err)
 	}
+}
+
+// TestRealDockerTwoAgentsOfAProjectShareOneContainer is SHARE-1 (task #2012, ADR-022 A2 slice 3, D128, D139): create_session{project} twice puts two agents into the project's one container, each
+// with its own copy of the repository and its own branch; both write, neither sees the other's change, and both run at the same time. This case runs in CI only (a daemon is needed).
+func TestRealDockerTwoAgentsOfAProjectShareOneContainer(t *testing.T) {
+	r, project, cs, id, wsDir := realProjectBridge(t)
+	create := func(key string, extra map[string]any) map[string]any {
+		t.Helper()
+		a := map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": key}
+		for k, v := range extra {
+			a[k] = v
+		}
+		return rcall(t, cs, "create_session", a)
+	}
+	s1 := create("realdocker-share-0001", nil)
+	s2 := create("realdocker-share-0002", nil) // no name: a new agent in the same container
+	for i, c := range []map[string]any{s1, s2} {
+		w, _ := c["workspace"].(map[string]any)
+		want := []string{"main", "a2"}[i]
+		if w == nil || w["agent"] != want || w["directory"] != "/work/"+want || w["branch"] != "cirak/"+want || w["id"] != string(id) || w["seeded"] != true {
+			t.Errorf("session %d: the workspace of the answer is %v, want agent %s of workspace %s", i+1, c["workspace"], want, id)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(wsDir, "layout")); strings.TrimSpace(string(b)) != "2" {
+		t.Errorf("the layout file is %q", b)
+	}
+	for _, ag := range []string{"main", "a2"} {
+		if b, err := os.ReadFile(filepath.Join(wsDir, "work", ag, ".git", "HEAD")); err != nil || strings.TrimSpace(string(b)) != "ref: refs/heads/cirak/"+ag {
+			t.Errorf("the HEAD of %s: %q %v", ag, b, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(wsDir, "work", ag, "src", "main.go")); err != nil || string(b) != "package main\n" {
+			t.Errorf("work/%s/src/main.go: %q %v", ag, b, err)
+		}
+	}
+	if es, err := os.ReadDir(filepath.Join(wsDir, "stage")); err == nil && len(es) != 0 {
+		t.Errorf("the stage holds %d entries after the copy", len(es))
+	}
+	// one container: the daemon lists one workspace container for the project, not two
+	if out := dockerQuiet("ps", "-a", "--filter", "name="+docker.ContainerName(id), "--format", "{{.Names}}"); strings.Count(strings.TrimSpace(out), "\n") != 0 || !strings.Contains(out, docker.ContainerName(id)) {
+		t.Errorf("the project's containers: %q", out)
+	}
+	sid := func(c map[string]any) string { return c["session_id"].(string) }
+	// both can run at once: the first agent's run hangs, the second writes a file and runs a command meanwhile
+	hang := rcall(t, cs, "send_prompt", map[string]any{"session_id": sid(s1), "prompt": "hang", "idempotency_key": "realdocker-share-0003"})
+	hid := hang["execution_id"].(string)
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) && rcall(t, cs, "get_execution_status", map[string]any{"execution_id": hid})["state"] != "running" {
+		time.Sleep(100 * time.Millisecond)
+	}
+	w2 := rcall(t, cs, "send_prompt", map[string]any{"session_id": sid(s2), "prompt": "write a file and run a command", "idempotency_key": "realdocker-share-0004"})
+	if done := rawait(t, cs, w2["execution_id"].(string)); done["state"] != "completed" {
+		t.Fatalf("the second agent's run while the first runs: %v", done)
+	}
+	if st := rcall(t, cs, "get_execution_status", map[string]any{"execution_id": hid})["state"]; st != "running" {
+		t.Errorf("the first agent's run is %v while the second wrote: not at once", st)
+	}
+	// the catalog names both agents, and the first one is running
+	cat := rcall(t, cs, "list_catalog", map[string]any{})
+	var seen []string
+	if ps, _ := cat["projects"].([]any); len(ps) == 1 {
+		p, _ := ps[0].(map[string]any)
+		ws, _ := p["workspaces"].([]any)
+		if len(ws) == 1 {
+			w, _ := ws[0].(map[string]any)
+			ags, _ := w["agents"].([]any)
+			for _, a := range ags {
+				m, _ := a.(map[string]any)
+				seen = append(seen, fmt.Sprintf("%v:%v:%v", m["name"], m["directory"], m["running"]))
+			}
+		}
+	}
+	if strings.Join(seen, ",") != "a2:/work/a2:false,main:/work/main:true" {
+		t.Errorf("the catalog's agents: %v", seen)
+	}
+	rcall(t, cs, "interrupt_execution", map[string]any{"execution_id": hid})
+	rawait(t, cs, hid)
+	// the second agent's change is in its own copy only
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "a2", "made.txt")); err != nil || string(b) != "written by the run\n" {
+		t.Errorf("work/a2/made.txt: %q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(wsDir, "work", "main", "made.txt")); err == nil {
+		t.Error("the first agent sees the second agent's file")
+	}
+	// and the first agent writes its own: the second does not see it either
+	w1 := rcall(t, cs, "send_prompt", map[string]any{"session_id": sid(s1), "prompt": "git first", "idempotency_key": "realdocker-share-0005"})
+	if done := rawait(t, cs, w1["execution_id"].(string)); done["state"] != "completed" {
+		t.Fatalf("the first agent's git run: %v", done)
+	}
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "main", "README.md")); err != nil || !strings.Contains(string(b), "changed by the run") {
+		t.Errorf("work/main/README.md: %q %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "a2", "README.md")); err != nil || strings.Contains(string(b), "changed by the run") {
+		t.Errorf("the second agent's README follows the first's change: %q %v", b, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(project, "README.md")); string(b) != "the api project\n" {
+		t.Errorf("the project's own clone changed: %q", b)
+	}
+	_ = r
 }
 
 // knownDefect runs a step that is known to fail today because of a defect only a real host shows. While it fails the test logs the defect and goes on; the day the step passes the test
