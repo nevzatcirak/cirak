@@ -1412,3 +1412,34 @@ func TestAnOperatorStopIsNotRefusedForALeftoverAndForgetsIt(t *testing.T) {
 		t.Fatalf("a failed stop forgot the leftover: %v", w2.log)
 	}
 }
+
+// R1907-C P3-4: a container the manager did not stop (the daemon, a reboot) is started anew by the manager: what a run left in the old one is gone, so the count is forgotten at that start,
+// and never at the health re-check of a container that has been running.
+func TestAStartOfAStoppedWorkspaceForgetsTheLeftoverAndAHealthRecheckDoesNot(t *testing.T) {
+	w := newWorld(t, Config{IdleStopMinutes: 60})
+	w.add(wsA, workspace.StatusStopped, time.Hour)
+	w.act[wsA] = Activity{LastActive: w.now, Left: 2}
+	if err := w.m.Prompt(context.Background(), wsA, func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if w.has("start") != 1 || w.act[wsA].Left != 0 || w.has("forget") != 1 {
+		t.Fatalf("log %v left %d", w.log, w.act[wsA].Left)
+	}
+}
+
+// The health re-check of a container that has been running (the record says otherwise) is a "start" line too, but nothing started anew: what a run left is still there.
+func TestAHealthRecheckOfARunningContainerKeepsTheLeftover(t *testing.T) {
+	w := newWorld(t, Config{IdleStopMinutes: 60})
+	w.add(wsA, workspace.StatusStopped, time.Hour)
+	w.status[wsA] = workspace.StatusRunning // the daemon says it runs; the record is behind
+	w.act[wsA] = Activity{LastActive: w.now, Left: 2}
+	if err := w.m.Prompt(context.Background(), wsA, func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	if len(w.audit) == 0 || !strings.Contains(strings.Join(w.audit, "|"), "health_recheck") {
+		t.Fatalf("the re-check did not run: %q", w.audit)
+	}
+	if w.act[wsA].Left != 2 || w.has("forget") != 0 {
+		t.Fatalf("left %d, log %v", w.act[wsA].Left, w.log)
+	}
+}

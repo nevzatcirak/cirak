@@ -184,7 +184,7 @@ func (b *Binder) Lookup(ctx context.Context, root string) (workspace.Record, err
 		return workspace.Record{}, refuse(ReasonUnavailable)
 	}
 	for _, r := range list {
-		if r.Binding.Bound() && r.Root == root {
+		if r.Binding.Bound() && r.Root == root && r.Status != workspace.StatusDeleted { // a deleted workspace is a tombstone: its binding is released (WS-DELETE, task #1973)
 			return r, b.Admit(r)
 		}
 	}

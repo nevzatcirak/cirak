@@ -7,7 +7,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
-// WS-UPGRADE slice 1 (task #2009, ADR-038 A14): a work container made by ANOTHER release of Cirak is told apart from one that somebody changed. Both stay refused (nothing runs in either);
+// WS-UPGRADE slice 1 (task #2009, ADR-038 A15): a work container made by ANOTHER release of Cirak is told apart from one that somebody changed. Both stay refused (nothing runs in either);
 // only the closed word differs: workspace_work_old says "another release made this", workspace_work_body says "this is not the pinned body". A container counts as made by another release
 // only when it is this Bridge's own, and the pinned body is exactly what is left once the known differences of earlier releases are undone: the parts folder (every release so far installed its
 // parts in a new directory), the /tmp options before D127 item 2, and the git configuration mount before D133.
@@ -97,7 +97,7 @@ func TestACurrentContainerIsNotOldAndCarriesItsBodyRevision(t *testing.T) {
 	}
 }
 
-// The container names the parts it was made with: with a stable parts path (ADR-038 A14 section 5) the path would no longer say it, and a container must never run parts that the
+// The container names the parts it was made with: with a stable parts path (ADR-038 A15 section 5) the path would no longer say it, and a container must never run parts that the
 // current pin did not verify.
 func TestAContainerNamesThePartsItWasMadeWith(t *testing.T) {
 	r := newWorkRig(t, "work")

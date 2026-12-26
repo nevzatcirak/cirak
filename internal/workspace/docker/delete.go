@@ -30,6 +30,9 @@ var (
 	shaPattern   = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
+// CheckDeleteConfig is checkDeleteConfig for the Bridge's wiring: whether an artifact directory is one the provider would accept (WS-DELETE).
+func CheckDeleteConfig(stateDir string, d *DeleteConfig) error { return checkDeleteConfig(stateDir, d) }
+
 func checkDeleteConfig(stateDir string, d *DeleteConfig) error {
 	bad := &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec}
 	if d.ArtifactDir == "" || !filepath.IsAbs(d.ArtifactDir) || filepath.Clean(d.ArtifactDir) != d.ArtifactDir {
@@ -45,6 +48,10 @@ func checkDeleteConfig(stateDir string, d *DeleteConfig) error {
 func refuse(reason string) error {
 	return &workspace.Error{Code: workspace.CodeForbidden, Reason: reason}
 }
+
+// DeleteEnabled says whether the provider's delete is configured (an artifact directory it accepted): the removal asks first, so that nothing is stopped, exported or archived to end in
+// workspace_delete_off (WS-DELETE, review #1983 P3-2).
+func (p *Provider) DeleteEnabled() bool { return p.cfg.Delete != nil }
 
 // Delete removes a dormant workspace the provider created. Default off: without Config.Delete nothing is sent or removed. Every refusal is a closed reason; a failure after the
 // first removal leaves the record dormant, and the same call can be repeated (what is already gone is not an error).

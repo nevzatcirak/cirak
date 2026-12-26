@@ -51,6 +51,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "token" {
 		os.Exit(runToken(os.Args[2:], productionTokenDeps(envOnly)))
 	}
+	// ADR-039 S1 (A1): the grant store's own commands; they read no configuration and touch only the store file.
+	if len(os.Args) > 1 && os.Args[1] == "oauth" {
+		os.Exit(runOAuth(os.Args[2:], os.Stdout, os.Stderr, time.Now))
+	}
 	// ADR-029 S3: the user service commands read the same effective configuration as the daemon, after the
 	// ADR-026 conflict rule. They never need --config (the default discovery is used), never run a shell and
 	// never run as root.
@@ -216,6 +220,9 @@ func main() {
 		log.Fatal(err)
 	}
 	defer lc.Close()
+	if wsrt != nil && claude != nil && lc.store != nil { // WS-DELETE: the sessions of a removal need the harness and the overlay
+		wsrt.installRemoval(claude.ListByRootChecked, lc.store)
+	}
 	lc.setWorkspaces(wsrt)                 // WIRE-1e-2: create_session on a templated root makes the root's workspace and runs the bootstrap in it (nil runtime: stays refused)
 	var claudeRelease admin.ClaudeReleaser // stays a nil interface unless the adapter runs
 	if claude != nil {

@@ -291,7 +291,7 @@ func TestARefusedWorkRunNamesTheClosedWordAndSaysWhatToDoForAWorkBody(t *testing
 	}
 }
 
-// WS-UPGRADE slice 1 (ADR-038 A14): a run refused with `workspace_work_old` (a container another release of Cirak made) says so, in the same words in the MCP answer and on the console.
+// WS-UPGRADE slice 1 (ADR-038 A15): a run refused with `workspace_work_old` (a container another release of Cirak made) says so, in the same words in the MCP answer and on the console.
 func TestARunRefusedForAContainerOfAnotherReleaseSaysSo(t *testing.T) {
 	h, _, w := wsHarness(t, nil)
 	fakeRights(h, "work")

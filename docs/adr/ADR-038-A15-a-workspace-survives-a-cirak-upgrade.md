@@ -1,7 +1,7 @@
-# ADR-038 Amendment A14: a workspace survives a Cirak upgrade (WS-UPGRADE)
+# ADR-038 Amendment A15: a workspace survives a Cirak upgrade (WS-UPGRADE)
 
-Date: 2026-12-26. Status: **PROPOSED** (task #2009; the record and slice 1; stacked on nothing, main is closed for merges until the rc.23 tag). **Numbering:** A13 is taken by the stack-of-services record
-(PR #1947); this record takes the next free number. It changes **no D-item**; where it needs a decision it says so as a DESIGN-QUESTION (section 8).
+Date: 2026-12-26. Status: **PROPOSED** (task #2009; the record and slice 1; main is open again; the replacement is wanted in rc.23). **Numbering:** A13 is the stack-of-services record, A14 the removal of a workspace (WS-DELETE)
+(PR #1947); this record takes A15. It changes **no D-item**; where it needs a decision it says so as a DESIGN-QUESTION (section 8).
 
 ## 1. The problem (found in the code at rc.22, not seen live)
 
