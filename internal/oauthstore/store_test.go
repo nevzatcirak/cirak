@@ -254,7 +254,13 @@ func TestTwoConcurrentRotationsOfOneGrantAreSerialised(t *testing.T) {
 	}
 	a, b := make(chan res, 1), make(chan res, 1)
 	go func() { _, np, err := s.Rotate(p.Refresh); a <- res{np, err} }()
-	<-in // A is inside its write
+	select {
+	case <-in: // A is inside its write
+	case r := <-a:
+		t.Fatalf("the first rotation never reached its write (it returned %v)", r.err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first rotation never reached its write")
+	}
 	go func() { _, np, err := s.Rotate(p.Refresh); b <- res{np, err} }()
 	select {
 	case r := <-b:
@@ -443,6 +449,9 @@ func TestThreeInvalidatedCodesInAnHourLockAuthorizeUntilUnlock(t *testing.T) {
 	if l, _ := s.Locked(); l {
 		t.Errorf("unlock from another process was not seen")
 	}
+	if l, _ := s.RecordInvalidated(); l {
+		t.Errorf("after an unlock one more invalidated code locked /authorize again: the count was not cleared")
+	}
 	// spread over more than an hour: no lock
 	s3, _, c3 := newStore(t)
 	for i := 0; i < 3; i++ {
@@ -453,5 +462,31 @@ func TestThreeInvalidatedCodesInAnHourLockAuthorizeUntilUnlock(t *testing.T) {
 	}
 	if l, _ := s3.Locked(); l {
 		t.Errorf("three invalidations spread over 90 minutes locked /authorize")
+	}
+}
+
+// Every one of the 32 symbols is drawn equally often: 256 bytes (every value once) give each symbol exactly 8 times, so no symbol is favoured and none is missing.
+func TestThePairingAlphabetIsUsedEvenly(t *testing.T) {
+	var all []byte
+	for i := 0; i < 256; i++ {
+		all = append(all, byte(i))
+	}
+	count := map[rune]int{}
+	for off := 0; off+CodeLength <= len(all); off += CodeLength {
+		c, err := NewPairingCode(bytes.NewReader(all[off : off+CodeLength]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range c {
+			count[r]++
+		}
+	}
+	if len(count) != 32 {
+		t.Errorf("only %d of the 32 symbols were drawn", len(count))
+	}
+	for r, n := range count {
+		if n > 8 {
+			t.Errorf("symbol %c drawn %d times from a flat input", r, n)
+		}
 	}
 }
