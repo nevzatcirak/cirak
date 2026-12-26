@@ -706,6 +706,6 @@ This amends section 12 and answers its open DESIGN-QUESTION 3 the way D110 decid
 - **Keys:** `console.ws_domain`, `console.ws_login_host`, `console.ws_key_file`, `console.ws_console_cookies`, `console.ports_socket`, `console.ports_public`, `console.ports_public_max_minutes`, `console.ws_drop_cookies` (A5 section 7). All optional; without `ws_domain` the gate is exactly as before.
 - **Decisions and what is open (A5 section 9):** recorded: D112 (shared parent, one public port, the original `Host`), D113 (Chat opens private ports only). Open for the maintainer: DQ-P4 (keep-alive on the hop, D96) and DQ-P6 (what a public port may reach on the container's loopback: the editor on 8080 runs with `--auth none`). Nothing in this section is built.
 
-## 14. Amendment A3: console login through a generic OIDC provider (LOGIN-OIDC, task #2020, D141, PROPOSED)
+## 15. Amendment A4: console login through a generic OIDC provider (LOGIN-OIDC, task #2020, D141, D144, PROPOSED)
 
-A record, no code, rc.24: where a second (OIDC) login lives, how the gate checks a fresh login (`auth_time`), the identity `(iss, sub)`, the states of a provider and the way back in, and a checklist for Keycloak and Shyntr. See `ADR-031-A3-login-through-a-generic-oidc-provider.md`. It changes sections 2 and 3 only if its DESIGN-QUESTIONs are answered so.
+A record, no code, rc.24: where a second (OIDC) login lives, how the gate checks a fresh login (`auth_time`), the identity `(iss, sub)`, the states of a provider and the way back in, and a checklist for Keycloak and Shyntr. See `ADR-031-A4-login-through-a-generic-oidc-provider.md`. It changes sections 2 and 3 only if its DESIGN-QUESTIONs are answered so.

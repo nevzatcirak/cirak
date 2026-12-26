@@ -156,4 +156,4 @@ No code, no key, no change of D75's other items or of ADR-039's lifetimes. Nothi
 (the claude.ai support article says only "updated over a week ago"). **UNVERIFIED:** claude.ai's behaviour on a failed refresh; whether ChatGPT's form takes a client ID and secret; whether claude.ai fetches a CIMD
 document from a server that also offers a pre-registered client; the maintainer's ChatGPT plan and gateway.
 
-**Update (task #2020, D141):** what a fresh login on Approve (M1) needs from the gate and from each provider is in `ADR-031-A3-login-through-a-generic-oidc-provider.md`: oauth2-proxy cannot check `auth_time`, so the gate would; for GitHub the pairing code stays.
+**Update (task #2020, D141):** what a fresh login on Approve (M1) needs from the gate and from each provider is in `ADR-031-A4-login-through-a-generic-oidc-provider.md`: oauth2-proxy cannot check `auth_time`, so the gate would; for GitHub the pairing code stays.

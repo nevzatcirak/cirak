@@ -8,7 +8,7 @@ import (
 
 // LOGIN-OIDC (task #2020, D141): the record says where the login can live, how a fresh login reaches the gate, what an identity is, how a provider is tested before it is on and why the last
 // way in cannot be closed, what a provider must support, and the slices. It changes no D-item and puts the maintainer's questions to him.
-const loginOIDCRecord = "../../docs/adr/ADR-031-A3-login-through-a-generic-oidc-provider.md"
+const loginOIDCRecord = "../../docs/adr/ADR-031-A4-login-through-a-generic-oidc-provider.md"
 
 func readLoginRecord(t *testing.T) string {
 	t.Helper()
@@ -21,7 +21,7 @@ func readLoginRecord(t *testing.T) string {
 
 func TestLoginOIDCRecordSettlesTheSixPointsAndMarksWhatIsUnverified(t *testing.T) {
 	s := readLoginRecord(t)
-	for _, w := range []string{"# ADR-031 Amendment A3", "PROPOSED", "D141", "no code",
+	for _, w := range []string{"# ADR-031 Amendment A4", "PROPOSED", "D141", "no code",
 		// 1 where the login lives
 		"Multiple-providers is not yet working", "issues/926", "two instances", "another front", "the gate does OIDC itself", "oauth2-proxy stays the way in for GitHub",
 		// 2 fresh login
@@ -34,7 +34,9 @@ func TestLoginOIDCRecordSettlesTheSixPointsAndMarksWhatIsUnverified(t *testing.T
 		"`code_challenge_methods_supported`", "S256", "`end_session_endpoint`", "Keycloak", "Shyntr", "stand-in provider", "alg: none",
 		// 6 slices
 		"### Slices", "L0", "L1", "L2", "L3", "L4", "RED",
-		"DQ-OIDC-1", "DQ-OIDC-2", "DQ-OIDC-3", "DQ-OIDC-4", "UNVERIFIED", "VERIFIED", "not for rc.23"} {
+		"DQ-OIDC-1", "DQ-OIDC-2", "DQ-OIDC-3", "DQ-OIDC-4", "UNVERIFIED", "VERIFIED", "not for rc.23",
+		// D144
+		"## 8. Answered by D144", "**Decided (D144, DQ-OIDC-1): C**", "GitHub stays as it is, behind oauth2-proxy", "at most 4 identities per person", "two independent security reviews for every slice", "**Plus**", "no worker contacts it", "will be installed under `nevzatcirak.com`", "pinned by digest", "L0 to L3 do not wait for Shyntr"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("the record does not say %q", w)
 		}
@@ -47,7 +49,7 @@ func TestLoginOIDCRecordSettlesTheSixPointsAndMarksWhatIsUnverified(t *testing.T
 // What the record must not claim: that oauth2-proxy offers two providers, that it checks a fresh login, that GitHub can give auth_time, that the email links two logins, or that a setting can be on untested.
 func TestLoginOIDCRecordMakesNoClaimTheEvidenceDoesNotSupport(t *testing.T) {
 	s := readLoginRecord(t)
-	for _, bad := range []string{"oauth2-proxy offers two providers", "oauth2-proxy checks `auth_time`", "GitHub gives `auth_time`", "the email links", "may be switched on untested", "Shyntr supports PKCE", "Shyntr honours `max_age`"} {
+	for _, bad := range []string{"**Recommendation: C**", "(recommended: the only option", "oauth2-proxy offers two providers", "oauth2-proxy checks `auth_time`", "GitHub gives `auth_time`", "the email links", "may be switched on untested", "Shyntr supports PKCE", "Shyntr honours `max_age`"} {
 		if strings.Contains(s, bad) {
 			t.Errorf("the record says %q", bad)
 		}
@@ -61,8 +63,8 @@ func TestLoginOIDCRecordIsReachedFromTheRecordsItAmends(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(b), "ADR-031-A3-login-through-a-generic-oidc-provider.md") {
-			t.Errorf("%s does not point to the A3 record", f)
+		if !strings.Contains(string(b), "ADR-031-A4-login-through-a-generic-oidc-provider.md") {
+			t.Errorf("%s does not point to the A4 record", f)
 		}
 	}
 }

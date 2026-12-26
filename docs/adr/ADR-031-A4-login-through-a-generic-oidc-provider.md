@@ -1,6 +1,6 @@
-# ADR-031 Amendment A3: console login through a generic OIDC provider (LOGIN-OIDC, D141)
+# ADR-031 Amendment A4: console login through a generic OIDC provider (LOGIN-OIDC, D141)
 
-Date: 2026-12-26. Status: **PROPOSED** (task #2020; a record, **no code**; **not for rc.23**, rc.24, after OAUTH-S2 #2019). Principle: **D141** on #117. This record **changes no D-item**; where a D-item
+Date: 2026-12-26. Status: **PROPOSED** (D144 answered its DESIGN-QUESTIONs on 26 December, section 8; it stays PROPOSED until its review; it is Amendment A4 because ADR-031 section 14 and Amendment A3 are the console approval of PR #2019; task #2020; a record, **no code**; **not for rc.23**, rc.24, after OAUTH-S2 #2019). Principle: **D141** on #117. This record **changes no D-item**; where a D-item
 would have to change it says so as a DESIGN-QUESTION (section 8). It amends ADR-031 (sections 2 and 3: the gate and the identity) and answers the questions ADR-039 A1 section 2 left open about a fresh login (D137, M1).
 
 **Evidence base.** Facts about Cirak are read from `main` (`4cd0d854`, 2026-12-26): ADR-031 sections 2, 3, 12, 13; ADR-039 A1; `internal/console/gate.go` (`HeaderUser`, `HeaderEmail`) and `internal/config/console.go`
@@ -37,10 +37,10 @@ console can set.
 | **B. another front** | a broker in front (an OIDC broker or another forward-auth proxy that speaks several providers) | one more component with its own configuration, its own session and its own bugs; **not evaluated here** (no page read; UNVERIFIED) | No, unless the broker has its own console |
 | **C. the gate does OIDC itself** | the gate becomes an OIDC client for generic providers: discovery, authorization code with PKCE S256, `state`, `nonce`, ID-token validation, a signed session cookie (the gate already issues a signed login cookie for workspace hosts, ADR-031 A2; reuse is UNVERIFIED), identity match against Cirak's own list | the gate's own code handles tokens (the surface this record has to specify and test); **no extra process**; the gate already has the three gates, the journal and the rate budget | **Yes**: provider settings live in Cirak's configuration with a guarded write path (section 4) |
 
-**Recommendation: C**, because it is the only option that gives the **checker of `auth_time`** (section 2), the provider **test before it is on** (section 4) and a setting from the console. **oauth2-proxy stays the
+**Decided (D144, DQ-OIDC-1): C**, because it is the only option that gives the **checker of `auth_time`** (section 2), the provider **test before it is on** (section 4) and a setting from the console. **oauth2-proxy stays the
 way in for GitHub** (it keeps the GitHub provider, the verified primary email and `console.allowed_identities`) and is **not changed** by this record; the gate then has **two ways to authenticate a request**: the
 proxy's headers (as today) or its own OIDC session. **Deployment consequence (UNVERIFIED, the desk's, ix-deployment):** forwardAuth rejects a request before the gate sees it, so the login paths of the gate
-(`/login/*`) must be served by the gate without forwardAuth, or on a second console host (DQ-OIDC-2). The default is unchanged: `console.login=proxy` is today's behaviour byte for byte.
+(`/login/*`) must be served by the gate without forwardAuth, or on a second console host (the desk's choice; D144 on DQ-OIDC-2 keeps GitHub behind oauth2-proxy as it is). The default is unchanged: `console.login=proxy` is today's behaviour byte for byte.
 
 ## 2. A fresh login on Approve (D137)
 
@@ -106,7 +106,7 @@ environment variable or argv, with the same ancestry and mode rules as `console.
 - **A provider that is down or slow** (discovery, keys or token endpoint) answers its own sign-in with a closed error after a bounded time and **never falls through to allow**; the other `on` providers and the
   proxy path keep working (**fail closed** per provider, open for the others). Keys are cached for a bounded time and refetched on an unknown `kid` at most once a minute.
 - **The break-glass:** `cirak console login reset` (from a shell as the Bridge user, like `cirak oauth pair`) sets `console.login=proxy`, turns every provider to `draft` and keeps the identities. **A shell is
-  the second factor of this change** (DQ-OIDC-4). The GitHub way in via oauth2-proxy stays until the maintainer removes it by a separate decision.
+  the second factor of this change** (decided: D144 on DQ-OIDC-4, audited, and the console never closes the last way in). The GitHub way in via oauth2-proxy stays until the maintainer removes it by a separate decision.
 
 ## 5. What each provider must support (a checklist)
 
@@ -125,7 +125,7 @@ A provider is accepted only if the stand-in's checks pass against it. **VERIFIED
 | 9 | Maturity | a long-lived product | docs 1.1 current; **no release tag was visible**; Apache-2.0 (**VERIFIED**) |
 
 **Reading the table.** Keycloak is the first provider because most rows are documented (1, 2, 7, partly 4 and 5); the rows marked UNVERIFIED are **checked by the stand-in and by one run against a real
-Keycloak before the slice is accepted** (a run no worker can make: no instance here). Shyntr cannot be accepted from documentation: rows 2 to 6 are **UNSTATED**, so L4 begins with a real Shyntr and the
+Keycloak before the slice is accepted** (L0 turns them into a test result against a temporary official Keycloak container in CI, pinned by digest; no instance of the maintainer is ever contacted by a worker). Shyntr cannot be accepted from documentation: rows 2 to 6 are **UNSTATED**, so L4 begins after Shyntr is installed under `nevzatcirak.com` (D144) with a live check there, and the
 checklist, and **a provider that fails row 2 or 5 is refused for step-up** (it may still be accepted for sign-in if rows 1, 2 and 3 pass).
 
 **The stand-in provider in CI.** An in-process test provider (proposed package `internal/console/oidctest`, an `httptest` server): discovery, keys, authorize, token, with **knobs** that each produce a
@@ -135,15 +135,15 @@ that ignores `prompt` and `max_age`, an unknown `kid`, no `S256` in discovery, a
 
 ### Slices
 
-At most five, one PR each, RED first, mutants named; none before rc.24 and none before #2019 is merged.
+At most five, one PR each, RED first, mutants named, **two independent security reviews for every slice of this code (D144)**; none before rc.24 and none before #2019 is merged. L0 to L3 do not wait for Shyntr.
 
 | Slice | What | First RED tests |
 |---|---|---|
-| **L0** | the stand-in provider and the checklist runner (no gate change) | each knob makes exactly one check fail; a clean stand-in passes all; a provider without `S256` fails row 2 |
+| **L0** | the stand-in provider with its fault knobs and the checker (no login code in the gate), and a CI case against a temporary official Keycloak container pinned by digest that turns rows 4 to 6 (and `S256`, `auth_time`) from UNVERIFIED into a test result | each knob makes exactly one check fail; a clean stand-in passes all; a provider without `S256` fails row 2; the Keycloak case skips (never passes) where no container can run |
 | **L1** | the gate's login for **Keycloak**: code flow with PKCE S256, `state`, `nonce`, ID-token validation, signed session, identity `(iss, sub)` against the person's list, `console.login=proxy` byte-identical to today | an `alg: none` token, a wrong `aud`, a wrong `nonce`, a replayed `state`, an unknown `sub` are each refused and journalled with a closed reason; the proxy path is unchanged when the key is `proxy` |
 | **L2** | the identities list, the states `draft` / `tested` / `on`, the last-way-in invariant, `cirak console login reset`, the guarded key and the dedicated socket | an `on` without a fresh `tested` is refused; a write that leaves no way in is refused by the console, `config check` and start; a link from an unsigned-in session is refused; the email never links |
 | **L3** | the step-up on Approve (the gate side of ADR-039 A1 M1) | a missing or stale `auth_time` refuses (`stepup_stale`); `(iss, sub)` of the step-up must equal the session's; the token is single use and bound to the request id |
-| **L4** | **Shyntr**: the checklist against a real instance, the deltas | rows 2 to 6 recorded VERIFIED or the provider refused for step-up |
+| **L4** | **Shyntr**: starts after Shyntr is installed under `nevzatcirak.com` (D144); the checklist against that instance, the deltas | rows 2 to 6 recorded VERIFIED or the provider refused for step-up |
 
 ## 6. What this does not do
 
@@ -157,14 +157,18 @@ through a summary, so rows 3 to 6 of Keycloak are **UNVERIFIED**; Shyntr's docs 
 (admin API, headless login and consent, multi-tenancy). OIDC Core sections 3.1.2.1 and 3.1.3.7 were summarised, not read verbatim. Whether the gate's signed login cookie can carry an OIDC session, and how
 Traefik's forwardAuth is arranged around `/login/*`, are **UNVERIFIED** and belong to L1 and the desk.
 
-## 8. DESIGN-QUESTIONs
+## 8. Answered by D144 (the maintainer, 26 December), and what stays open
 
-- **DQ-OIDC-1 (for the maintainer; D19 exception for authentication; touches D141).** Where does the generic OIDC login live? (a) two oauth2-proxy instances, (b) another front, (c) **the gate does OIDC itself**
-  (recommended: the only option with an `auth_time` check, a test before `on` and a console setting). The cost of (c) is that the gate's own code handles tokens, so L1 needs two security reviews.
-- **DQ-OIDC-2 (for the maintainer).** With (c), **how does GitHub keep entering**? (a) oauth2-proxy unchanged, on a second console host or with the gate's `/login/*` outside forwardAuth (recommended: nothing about GitHub
-  changes), (b) the gate speaks GitHub's OAuth 2 itself (then the **numeric id** can be the identity and the proxy can go; a larger change and a second kind of login in the gate).
-- **DQ-OIDC-3 (for the maintainer; ties to DQ-A1-1).** For a GitHub-only person Approve keeps **the pairing code**; the step-up of section 2 serves a person who signs in through OIDC. **Is that split acceptable**, or
-  should console approval wait until every way in can prove a fresh login?
-- **DQ-OIDC-4 (for the maintainer).** **Is a shell the break-glass** (`cirak console login reset`)? It means a person who loses every provider and the proxy needs the host. Recommendation: yes; the alternative is a
-  second factor Cirak would have to build.
-- **DQ-OIDC-5 (for the planner).** Four identities per person and one person (D43) are proposed limits; several people are D131's and not decided here.
+The five questions of the first revision were answered "as recommended" (D144 on #117; the record stays PROPOSED until its review). Nothing here is the worker's decision.
+
+- **DQ-OIDC-1: yes.** The console gate does the OIDC login itself (option C, section 1).
+- **DQ-OIDC-2:** GitHub stays as it is, behind oauth2-proxy (section 1, option (a)). The gate does not speak GitHub's OAuth 2; the identity of a GitHub person stays the pair of ADR-031 section 3.
+- **DQ-OIDC-3** follows from D141: a fresh login (section 2) for a person signed in through OIDC, the pairing code for GitHub. Console approval for a GitHub-only person is not built.
+- **DQ-OIDC-4: yes.** One command on the server is the way back in (`cirak console login reset`, section 4), audited; the console never closes the last way in.
+- **DQ-OIDC-5 (planner):** at most 4 identities per person, one person now (D43).
+- **Two independent security reviews for every slice of this code.**
+- **DQ-A1-3 (ADR-039 A1): yes, after S6.** ChatGPT through CIMD with an allowlist of exact client documents, never DCR; until then ChatGPT stays on its present gateway. His ChatGPT plan is **Plus**: S7 must state what a custom connector can do on Plus **from the current official pages** (not read in this record; UNVERIFIED).
+- **Keycloak:** he has a running instance under `nevzatcirak.com`. CI uses the stand-in and a temporary Keycloak container; **his instance is for the live check only**, with a client of its own made by him, no change to existing clients or realms, and **no worker contacts it**.
+- **Shyntr** is not running yet; it **will be installed under `nevzatcirak.com`**. L4 starts after that, with a live check there.
+
+**Still open (none blocks L0):** the deployment of `/login/*` around forwardAuth (the desk's, section 1); whether the gate's signed login cookie can carry an OIDC session (L1); the rows of section 5 that L0 turns into results.
