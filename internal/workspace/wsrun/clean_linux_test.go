@@ -133,7 +133,9 @@ func TestCleanEmptiesADirectoryItsOwnerCannotReadOrSearch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Cleanup(func() { _ = filepath.Walk(base, func(p string, _ os.FileInfo, _ error) error { _ = os.Chmod(p, 0o755); return nil }) })
+	t.Cleanup(func() {
+		_ = filepath.Walk(base, func(p string, _ os.FileInfo, _ error) error { _ = os.Chmod(p, 0o755); return nil })
+	})
 	var errb bytes.Buffer
 	if code := cleanUnder(top, 1000, maxCleanDepth, Options{Stderr: &errb}); code != 0 {
 		t.Fatalf("clean = %d (%s): a directory of its own uid was left", code, errb.String())
