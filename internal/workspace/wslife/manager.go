@@ -159,7 +159,7 @@ func (m *Manager) transition(ctx context.Context, id workspace.ID, name, reason 
 		return false, err // fail closed: nothing ran
 	}
 	fr, files, bytes := act()
-	if fr == "" && (name == "stop" || name == "dormant" || name == "delete") { // the container is stopped (or gone): what a run left in it ended with it (D122)
+	if fr == "" && (name == "stop" || name == "dormant" || name == "delete" || name == "start" && reason != "health_recheck") { // the container is stopped (or gone), or was started anew (a stop the manager did not make: the daemon, a reboot): what a run left in it ended with it (D122, R1907-C P3-4)
 		if f, ok := m.d.Evidence.(LeftoverForgetter); ok {
 			f.ForgetLeftover(id)
 		}

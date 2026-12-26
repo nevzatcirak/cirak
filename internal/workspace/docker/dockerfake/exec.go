@@ -366,7 +366,7 @@ func (d *Daemon) ServeHolders(args []string, so, se io.Writer) int {
 	// HOTFIX-HOLDER (#1930): every real container has the wrapper's `idle` as its main process (pid 1, cwd /), a relay from the same directory and the agent itself, all of the
 	// workspace's uid. They are in the list the agent scans, so a family that is the whole bin/ directory is found out by every rehearsal; the agent's own pid is the one the scan skips.
 	pfs = withContainerMain{inner: pfs, wrapper: d.P.WrapperPath, agent: d.P.AgentPath}
-	ag := &wsagent.Agent{Scan: claudecode.HolderScan{FS: pfs, UID: 1000, Families: wsagent.ClaudeFamily(d.P.AppsMount)}, Self: mainAgentPid, Now: time.Now}
+	ag := &wsagent.Agent{Scan: claudecode.HolderScan{FS: pfs, UID: 1000, Families: wsagent.ClaudeFamily(d.P.AppsMount), NamesSession: true}, Self: mainAgentPid, Now: time.Now}
 	answer := func(dir, nonce, verdict string, at time.Time) {
 		b, _ := json.Marshal(wsagent.Answer{V: wsagent.Version, Dir: dir, Nonce: nonce, Verdict: verdict, At: at.UTC().Format(time.RFC3339Nano)})
 		_, _ = so.Write(append(b, '\n'))
