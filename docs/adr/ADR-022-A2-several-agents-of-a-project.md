@@ -256,5 +256,7 @@ These questions are the maintainer's (D19): nothing above decides them.
 - **Host memory.** `workspace.host_memory_mib` (default three quarters of the host's `MemTotal`, read at start-up; unreadable: the smallest bound, 256 MiB, never "none"). A start that would take the memory limits of
   the running workspaces over it is refused `workspace_host_full`, and the console refuses a setting that would do so for the running workspaces (the project's at the new value) with the numbers.
 - **Not in PR 1.** A change of a project's limits reaches a workspace made **after** it; an existing container keeps what it was made with until it is re-made (the engine's update call, the out-of-memory sentence,
-  the use on the page and the `cpu` delegation line of the host check are PR 2). `workspace.host_disk_gib` is slice 2 (the disk sum). The console form itself is **not** in PR 1: the console has no project page yet
-  (the write surface is the route above; DESIGN-QUESTION in the report on #2011).
+  the use on the page and the `cpu` delegation line of the host check are PR 2). `workspace.host_disk_gib` is slice 2 (the disk sum). The console form was not in PR 1; **LIMITS-FORM** (#2030) adds it: the dashboard's project pages (`GET /projects`, `GET /projects/{name}`, two read routes of the gate, a menu item
+  "Projects" when the Bridge runs a docker provider) show each limit in force, whether it comes from the template or was set for the project, and its ceiling, and carry the form (`dashboard-projects.js`,
+  one POST of the five numbers to `/projects/{name}/limits`; a refusal is said in plain words with the numbers). The page says that a change reaches a workspace made afterwards. The form is offered only
+  when `console.projects_socket` is set, this process writes the registry and `workspace.default_template` names a template to check against; otherwise the page says why not.
