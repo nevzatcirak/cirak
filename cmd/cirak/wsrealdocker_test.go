@@ -18,11 +18,16 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/claudewire"
+	"github.com/nevzatcirak/cirak/internal/projects"
+	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
+	"github.com/nevzatcirak/cirak/internal/wsbind"
 )
 
 // REAL-DOCKER (task #1931): the whole path of a workspace against a REAL Docker daemon. Two defects reached a real host in rc.21 (workspace_session_held, workspace_storage for a
@@ -408,9 +413,83 @@ func TestRealDockerTheWholePathOfAWorkspace(t *testing.T) {
 	prompt("realdocker-send-0001", "first prompt")
 	prompt("realdocker-send-0002", "second prompt")
 	transcript := filepath.Join(r.state, string(r.id()), "claude", "projects", "-work-proj", strings.TrimPrefix(sid, "claudecode:")+".jsonl")
-	b, err := os.ReadFile(transcript)
-	if err != nil || !strings.Contains(string(b), "seen 1 earlier turn(s) in /work/proj") {
-		t.Fatalf("the second prompt did not continue the session: %v %s", err, b)
+	last := func() string {
+		t.Helper()
+		b, err := os.ReadFile(transcript)
+		if err != nil {
+			t.Fatalf("the transcript: %v", err)
+		}
+		ls := strings.Split(strings.TrimSpace(string(b)), "\n")
+		return ls[len(ls)-1]
+	}
+	if l := last(); !strings.Contains(l, "seen 1 earlier turn(s) in /work/proj") {
+		t.Fatalf("the second prompt did not continue the session: %s", l)
+	}
+	wsDir := filepath.Join(r.state, string(r.id()))
+	work := filepath.Join(wsDir, "work", "proj")
+
+	// a work run writes a file and runs a command: the files are the container user's (uid 70000 on the real disk), and the Bridge reads and removes them through the access lists
+	prompt("realdocker-send-0003", "write a file and run a command")
+	if l := last(); !strings.Contains(l, "wrote=true ran=true") {
+		t.Fatalf("the work run: %s", l)
+	}
+	for _, f := range []string{"made.txt", "ran.txt"} {
+		fi, err := os.Stat(filepath.Join(work, f))
+		if err != nil {
+			t.Fatalf("%s of the run: %v", f, err)
+		}
+		if uid := fi.Sys().(*syscall.Stat_t).Uid; uid != realCtrUID {
+			t.Errorf("%s belongs to uid %d, want the container user's %d", f, uid, realCtrUID)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(work, "made.txt")); err != nil || string(b) != "written by the run\n" {
+		t.Errorf("the Bridge cannot read what the run wrote: %q %v", b, err)
+	}
+	// and the other way: a file the Bridge writes is read by the container user
+	if err := os.WriteFile(filepath.Join(work, "from-bridge.txt"), []byte("hello from the Bridge\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prompt("realdocker-send-0004", "read from-bridge.txt")
+	if l := last(); !strings.Contains(l, "file says: hello from the Bridge") {
+		t.Errorf("the container user does not read the Bridge's file: %s", l)
+	}
+
+	// a run leaves a server behind (D122): the next run reaches it
+	prompt("realdocker-send-0005", "start a server")
+	if l := last(); !strings.Contains(l, "server started=true") {
+		t.Fatalf("the run that starts a server: %s", l)
+	}
+	prompt("realdocker-send-0006", "reach the server")
+	if l := last(); !strings.Contains(l, "server says alive") {
+		t.Errorf("the next run does not reach the server the earlier run left: %s", l)
+	}
+
+	// the cache (D124) is written by a run into the workspace's cache directory, and is kept across a stop and a start; a process left behind is not
+	prompt("realdocker-send-0007", "download a module")
+	if l := last(); !strings.Contains(l, "downloaded=true") {
+		t.Fatalf("the run could not write the workspace's cache: %s", l)
+	}
+	mod := filepath.Join(docker.CacheDir(r.state, r.id()), "go-mod", "example.com", "m@v1.0.0", "go.mod")
+	if _, err := os.Stat(mod); err != nil {
+		t.Fatalf("the module is not in the workspace's cache directory: %v", err)
+	}
+	ctx := context.Background()
+	if err := r.p.Stop(ctx, r.id()); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if err := r.p.Start(ctx, r.id()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	prompt("realdocker-send-0008", "use the module")
+	if l := last(); !strings.Contains(l, "found=true") {
+		t.Errorf("the cache did not survive a stop and a start: %s", l)
+	}
+	prompt("realdocker-send-0009", "reach the server")
+	if l := last(); !strings.Contains(l, "no server") {
+		t.Errorf("a server left behind survived the stop: %s", l)
+	}
+	if b, err := os.ReadFile(filepath.Join(work, "made.txt")); err != nil || string(b) != "written by the run\n" {
+		t.Errorf("the work directory after a stop and a start: %q %v", b, err)
 	}
 }
 
@@ -428,5 +507,101 @@ func TestRealDockerOneRunOfTheWrapperAsTheRunnerMakesIt(t *testing.T) {
 	}
 	if !strings.Contains(out, `"cwd":"/work/proj"`) && !strings.Contains(out, `"cwd": "/work/proj"`) {
 		t.Errorf("the stand-in did not run in the container's /work/proj: %s", out)
+	}
+}
+
+// TestRealDockerAProjectIsSeededAndTheRunCommitsInIt is the project half of the path (ADR-022 A1): a bound project (a clone the Bridge holds), create_session{project}, the seed that
+// fills the work directory before the container ever runs, the access lists on the seeded tree as the container user meets them, a read of the repository and a commit by a run.
+// Onboarding itself (the clone over https from the forge) is not here: it needs the network and the forge's credential; the clone is made as the rehearsal makes it.
+func TestRealDockerAProjectIsSeededAndTheRunCommitsInIt(t *testing.T) {
+	r := newRealRig(t)
+	cloneRoot := filepath.Join(realDir(t), "clones")
+	project := filepath.Join(cloneRoot, "api")
+	if err := os.MkdirAll(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitHere(t, project, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(project, "README.md"), []byte("the api project\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(project, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "src", "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitHere(t, project, "add", "-A")
+	gitHere(t, project, "commit", "-q", "-m", "init")
+	githome := filepath.Join(realDir(t), "githome")
+	if err := os.Mkdir(githome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reg := bindReg{"api": {Name: "api", Remote: "acme/api", State: projects.StateCloned}}
+	wire := func(lc *lifecycleWiring, rt *workspaceRuntime, harness *claudewire.Harness, policy *security.Policy) {
+		rt.defaultTemplate = "go-worker"
+		b := wsbind.New(cloneRoot, []string{"acme"}, reg, rt.Registry(), nil)
+		git, _ := exec.LookPath("git")
+		cfg := &projects.Config{CloneRoot: cloneRoot, RegistryDir: githome, CloneMaxBytes: 1 << 30}
+		lc.setBindings(rt, b, 4, projectSeeder(rt, cfg, git, os.Getuid()))
+		rt.Ensurer().useBindings(b, rt.defaultTemplate, 4, "chat", func(context.Context, string, string, string) error { return nil })
+		if harness.RootAdmission() {
+			harness.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))
+		}
+	}
+	cs := rehearsalBridgeWith(t, r, wire)
+	id := workspaceIDFor(realBridge, project)
+	wsDir := filepath.Join(r.state, string(id))
+
+	created := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-proj-0001"})
+	sid, _ := created["session_id"].(string)
+	if !strings.HasPrefix(sid, "claudecode:") {
+		t.Fatalf("create_session = %v", created)
+	}
+	if w, _ := created["workspace"].(map[string]any); w == nil || w["seeded"] != true || w["branch"] != "main" || w["created"] != true {
+		t.Errorf("the workspace of the answer: %v", created["workspace"])
+	}
+	if b, _ := os.ReadFile(filepath.Join(wsDir, "seed")); strings.TrimSpace(string(b)) != "done" {
+		t.Fatalf("the seed marker is %q", b)
+	}
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "src", "main.go")); err != nil || string(b) != "package main\n" {
+		t.Fatalf("work/src/main.go: %q %v", b, err)
+	}
+	uuid := strings.TrimPrefix(sid, "claudecode:")
+	transcript := filepath.Join(wsDir, "claude", "projects", "-work", uuid+".jsonl")
+	last := func() string {
+		t.Helper()
+		b, err := os.ReadFile(transcript)
+		if err != nil {
+			t.Fatalf("the transcript: %v", err)
+		}
+		ls := strings.Split(strings.TrimSpace(string(b)), "\n")
+		return ls[len(ls)-1]
+	}
+	prompt := func(key, text string) {
+		t.Helper()
+		sent := rcall(t, cs, "send_prompt", map[string]any{"session_id": sid, "prompt": text, "idempotency_key": key})
+		if done := rawait(t, cs, sent["execution_id"].(string)); done["state"] != "completed" {
+			t.Fatalf("the execution of %q ended %v", text, done)
+		}
+	}
+	prompt("realdocker-proj-0002", "read src/main.go")
+	if l := last(); !strings.Contains(l, "seen 1 earlier turn(s) in /work") || !strings.Contains(l, "file says: package main") {
+		t.Fatalf("the container user does not read the seeded repository: %s", l)
+	}
+	prompt("realdocker-proj-0003", "commit a change")
+	if l := last(); !strings.Contains(l, "changed=true committed=true") {
+		t.Fatalf("the run could not change the seeded repository and commit: %s", l)
+	}
+	prompt("realdocker-proj-0004", "last commit")
+	if l := last(); !strings.Contains(l, "last commit: a change by the run") {
+		t.Fatalf("the next run does not see the commit: %s", l)
+	}
+	if b, _ := os.ReadFile(filepath.Join(project, "README.md")); string(b) != "the api project\n" {
+		t.Errorf("the project's own clone changed: %q", b)
+	}
+	// the Bridge reads the repository the run committed in (its object store belongs to the container user's uid)
+	out, err := exec.Command("git", "-c", "safe.directory=*", "-C", filepath.Join(wsDir, "work"), "log", "-1", "--format=%s").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "a change by the run" {
+		t.Errorf("the Bridge cannot read the run's commit: %v %s", err, out)
 	}
 }
