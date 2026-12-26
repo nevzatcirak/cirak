@@ -63,7 +63,7 @@ func TestPrepareToolsReadsOnlyClosedWordsAndNeverFailsTheOpen(t *testing.T) {
 		"not json":                           {"hello\n", 0, "failed", 0},
 		"two lines":                          {good + "\n" + good + "\n", 0, "failed", 0},
 		"nothing":                            {"", 0, "failed", 0},
-		"too much output":                    {strings.Repeat("a", 70<<10), 0, "failed", 0},
+		"too much output (a valid line)":     {`{"present":[],"installed":[],"problems":[],"notes":["` + strings.Repeat("a", 70<<10) + `"]}` + "\n", 0, "failed", 0},
 		"a good empty line":                  {good + "\n", 0, "", 0},
 		"hostile words are dropped": {`{"present":[],"installed":[],"problems":[` +
 			`{"tool":"rm","want":"1","reason":"failed"},{"tool":"node","want":"22; rm -rf /","reason":"failed"},{"tool":"node","want":"22","reason":"pwned"},{"tool":"go","want":"1.25","reason":"bad_hash"}]}` + "\n", 0, "", 1},
