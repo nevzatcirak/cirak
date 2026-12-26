@@ -543,7 +543,7 @@ func TestRealDockerAProjectIsSeededAndTheRunCommitsInIt(t *testing.T) {
 		git, _ := exec.LookPath("git")
 		cfg := &projects.Config{CloneRoot: cloneRoot, RegistryDir: githome, CloneMaxBytes: 1 << 30}
 		lc.setBindings(rt, b, 4, projectSeeder(rt, cfg, git, os.Getuid()))
-		rt.Ensurer().useBindings(b, rt.defaultTemplate, 4, "chat", func(context.Context, string, string, string) error { return nil })
+		rt.Ensurer().useBindings(b, rt.defaultTemplate, 4, "chat", bindAuditLine) // the production audit line, not a stub
 		if harness.RootAdmission() {
 			harness.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))
 		}
