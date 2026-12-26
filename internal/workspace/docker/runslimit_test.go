@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"path/filepath"
@@ -158,4 +159,39 @@ func asLimit(err error, l *runner.StartRefusalLimit) bool {
 		*l = e
 	}
 	return ok
+}
+
+// P3-2 of #2027: the limit fails closed. A registry that cannot answer refuses the run (nothing is exec'd, no slot is held); a template that is gone limits the workspace to one run, never
+// to the default that may be above what the template said.
+func TestARegistryThatCannotAnswerRefusesTheRunAndATemplateThatIsGoneAllowsOne(t *testing.T) {
+	r := newRunsRig(t, 3)
+	sp := r.spawner(t)
+	before := len(r.execBodies())
+	r.st.err = errors.New("the state file is unreadable")
+	s := r.spec()
+	s.Dir = filepath.Join(r.dir, string(wsA), "work", "sub")
+	if _, err := sp.Start(s); err == nil {
+		t.Fatal("a run started while the registry could not say its limit")
+	}
+	if got := len(r.execBodies()); got != before || r.p.RunsOf(wsA) != 0 {
+		t.Errorf("a refused run made %d execs and holds %d slots", got-before, r.p.RunsOf(wsA))
+	}
+	r.st.err = nil
+	r.p.cfg.Templates = runsTemplatesNamed(t, "other", 3) // the workspace's template is gone
+	c := startHeld(t, r, sp, "sub")
+	s.Dir = filepath.Join(r.dir, string(wsA), "work", "sub2")
+	if _, err := sp.Start(s); err == nil {
+		t.Error("a second run started although the template is gone and the limit is one")
+	}
+	finish(t, c)
+}
+
+// runsTemplatesNamed is a templates file with one template of another name (the workspace's own is not in it).
+func runsTemplatesNamed(t *testing.T, name string, maxRuns int) *workspace.Templates {
+	t.Helper()
+	ts, err := workspace.ParseTemplates([]byte(`{"formatVersion":2,"templates":{"` + name + `":{"version":1,"image":"` + image + `","harnesses":["claudecode"],"limits":{"cpus":2,"memory_mib":4096,"pids":1024,"disk_gib":20,"max_runs":` + strconv.Itoa(maxRuns) + `}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ts
 }

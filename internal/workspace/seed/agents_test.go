@@ -317,3 +317,27 @@ func TestANameTheContainerMakesJustBeforeTheRenameIsNotReplaced(t *testing.T) {
 		t.Errorf("the stage copy was left: %d entries", len(es))
 	}
 }
+
+// P3-1 of #2027: WorkNames lists every name in work/, whatever it is (a plain directory, a file, a link, a directory that holds no repository), and only those names; Agents lists the real ones.
+func TestWorkNamesListsEveryNameInWorkAndAgentsOnlyTheRepositories(t *testing.T) {
+	aclOK(t)
+	r := newRig(t, nil)
+	r.real()
+	r.fillSource(filepath.Join(r.root, "SENTINEL"))
+	if err := r.s.Seed(context.Background(), r.layout2()); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Mkdir(filepath.Join(r.work, "a2"), 0o755)
+	_ = os.WriteFile(filepath.Join(r.work, "a3"), []byte("x"), 0o644)
+	_ = os.Symlink("/etc", filepath.Join(r.work, "a4"))
+	got, err := WorkNames(r.ws)
+	if err != nil || strings.Join(got, ",") != "a2,a3,a4,main" {
+		t.Errorf("WorkNames %v %v", got, err)
+	}
+	if ag, _ := Agents(r.ws); strings.Join(ag, ",") != "main" {
+		t.Errorf("Agents %v", ag)
+	}
+	if _, err := WorkNames("relative/dir"); err == nil {
+		t.Error("a relative directory was accepted")
+	}
+}

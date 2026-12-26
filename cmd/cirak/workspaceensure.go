@@ -79,11 +79,13 @@ type workspaceSeeder struct {
 	// SHARE-1 (ADR-022 A2 slice 3): layout 2. layout2 turns it on for a workspace that is seeded now (its first agent is work/<agent>); layout says which a seeded workspace has (no file: 1);
 	// agents lists the agents of a layout 2 workspace; addAgent copies one more into it; space is the free-space watermark of the workspace. All are nil in a build without sharing, and the
 	// ensurer then behaves exactly as before (layout 1, no agent).
-	layout2  bool
-	layout   func(dir string) (int, error)
-	agents   func(dir string) ([]string, error)
-	addAgent func(ctx context.Context, req seed.AgentRequest) error
-	space    func(ctx context.Context, id workspace.ID) error
+	layout2 bool
+	layout  func(dir string) (int, error)
+	agents  func(dir string) ([]string, error)
+	// workNames lists every name in work/ whatever it is: a name that exists as anything is not free for a new agent (task #2033). nil: only the agents' names are taken.
+	workNames func(dir string) ([]string, error)
+	addAgent  func(ctx context.Context, req seed.AgentRequest) error
+	space     func(ctx context.Context, id workspace.ID) error
 	// refresh is the Bridge's own clone's refresh before the FIRST seed (ADR-033 A1, WP5, D117): "refresh the project <name> from this remote". It returns how old the clone's state is when the
 	// refresh did not happen and the closed reason as an error; nil error is a clone that is now the remote's present state. nil: no refresh (the seed is then the clone as it is).
 	refresh func(ctx context.Context, name string, rem projects.Remote) (time.Duration, error)
@@ -449,8 +451,22 @@ func (e *workspaceEnsurer) chooseAgent(parent context.Context, id workspace.ID, 
 	case agent == "" && justSeeded && len(names) == 1:
 		return names[0], 2, nil
 	case agent == "":
+		taken := map[string]bool{}
+		for _, n := range names {
+			taken[n] = true
+		}
+		if sd.workNames != nil { // a plain directory, a file or a link under a name is not free either
+			all, werr := sd.workNames(dir)
+			if werr != nil {
+				log.Printf("workspace agents: the names in work/ of %s are not listable", id)
+				return "", 0, storage
+			}
+			for _, n := range all {
+				taken[n] = true
+			}
+		}
 		for i := 2; i < 100; i++ {
-			if n := "a" + strconv.Itoa(i); !has(n) {
+			if n := "a" + strconv.Itoa(i); !taken[n] {
 				agent = n
 				break
 			}
@@ -487,7 +503,12 @@ func (e *workspaceEnsurer) chooseAgent(parent context.Context, id workspace.ID, 
 	}
 	sctx, cancel := context.WithTimeout(parent, e.seedTimeout)
 	defer cancel()
-	err = sd.addAgent(sctx, seed.AgentRequest{Dir: dir, Source: cand.Root, Remote: rem, ContainerUID: c, Agent: agent, Space: func() error { return sd.space(pre, id) }})
+	err = sd.addAgent(sctx, seed.AgentRequest{Dir: dir, Source: cand.Root, Remote: rem, ContainerUID: c, Agent: agent, Space: func() error {
+		// its own context: the refresh above may have used up the one the questions before it had
+		sc, cancelSpace := context.WithTimeout(parent, e.timeout)
+		defer cancelSpace()
+		return sd.space(sc, id)
+	}})
 	if err != nil {
 		var se *seed.Error
 		if !errors.As(err, &se) {

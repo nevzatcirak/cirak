@@ -91,6 +91,30 @@ func Agents(dir string) ([]string, error) {
 	return out, nil
 }
 
+// WorkNames lists every name in a workspace's `work/`, whatever it is: a repository, a plain directory, a file or a link (the container can make any of them). A name in this list is not
+// free for a new agent, even when Agents does not list it (task #2033, P3-1 of #2027: a plain directory `a2` must not block every create without a name). Sorted.
+func WorkNames(dir string) ([]string, error) {
+	if !cleanAbs(dir) {
+		return nil, refuse(ReasonInvalid)
+	}
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, refuse(ReasonInvalid)
+	}
+	defer r.Close()
+	w, err := r.OpenRoot("work")
+	if err != nil {
+		return nil, refuse(ReasonInvalid)
+	}
+	defer w.Close()
+	all, err := listNames(w)
+	if err != nil {
+		return nil, refuse(ReasonFailed)
+	}
+	sort.Strings(all)
+	return all, nil
+}
+
 // AgentRequest is one agent's copy into a workspace that may be running.
 type AgentRequest struct {
 	Dir          string          // the workspace's host directory, <state_dir>/<id>

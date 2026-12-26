@@ -152,14 +152,17 @@ func (p *Provider) AgentRunning(id workspace.ID, dir string) bool {
 	return false
 }
 
-// runsLimit is max_runs of the workspace's template; a workspace the registry cannot answer for, or a template that is gone, has the default.
-func (p *Provider) runsLimit(ctx context.Context, id workspace.ID) int {
-	if r, err := p.known(ctx, id); err == nil {
-		if tpl, ok := p.cfg.Templates.Lookup(r.Template); ok {
-			return tpl.RunsLimit()
-		}
+// runsLimit is max_runs of the workspace's template, and it fails closed (task #2033, P3-2 of #2027): a registry that cannot answer is an error (the run is refused, nothing is exec'd), and a
+// template that is gone limits the workspace to one run (the default may be above what the template said, so it is not used). Neither can allow more than the template would.
+func (p *Provider) runsLimit(ctx context.Context, id workspace.ID) (int, error) {
+	r, err := p.known(ctx, id)
+	if err != nil {
+		return 0, err
 	}
-	return workspace.DefaultMaxRuns
+	if tpl, ok := p.cfg.Templates.Lookup(r.Template); ok {
+		return tpl.RunsLimit(), nil
+	}
+	return 1, nil
 }
 
 // CheckSpaceOf is the free-space watermark of a workspace (the template's disk_gib), for the copy of an agent into a running workspace (ADR-022 A2 2.2 step 1).

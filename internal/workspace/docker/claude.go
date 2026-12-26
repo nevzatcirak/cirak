@@ -287,7 +287,10 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 	defer cancel()
 	// SHARE-1 (ADR-022 A2 2.5): at most max_runs runs of this workspace at once; one more is refused, with the limit in the refusal so that the sentence can say it. The slot is held from here
 	// to the end of the child (execChild.release), and given back on every refusal and failure before that.
-	limit := s.p.runsLimit(ctx, s.id)
+	limit, lerr := s.p.runsLimit(ctx, s.id)
+	if lerr != nil {
+		return nil, refusedBeforeExec(fail(lerr)) // the registry cannot say the limit: no run starts on a guess
+	}
 	if !s.p.runAcquire(s.id, limit, body.WorkingDir) {
 		return nil, &startRefused{we: &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonRunsFull}, limit: limit}
 	}

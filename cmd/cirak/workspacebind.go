@@ -144,7 +144,7 @@ func projectSeeder(rt *workspaceRuntime, cfg *projects.Config, gitPath string, u
 	// SHARE-1 (ADR-022 A2 slice 3, D139): a workspace made now has the layout 2, and more agents are copied into it; one made before keeps the layout 1 (no layout file).
 	prov := rt.Provider()
 	return &workspaceSeeder{seed: s.Seed, neverStarted: prov.NeverStarted, seeded: seed.Seeded, refresh: refresh,
-		layout2: true, layout: seed.Layout, agents: seed.Agents, addAgent: s.AddAgent, space: prov.CheckSpaceOf}
+		layout2: true, layout: seed.Layout, agents: seed.Agents, workNames: seed.WorkNames, addAgent: s.AddAgent, space: prov.CheckSpaceOf}
 }
 
 // bindAuditLine is the `workspace_bind` line: the project's registry name, the template and who asked. Never a path, a URL or a value.

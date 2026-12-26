@@ -24,6 +24,7 @@ type agentRig struct {
 	mu      sync.Mutex
 	layout  map[string]int      // the state directory -> its layout (absent: 1)
 	agents  map[string][]string // the state directory -> its agents
+	plain   map[string][]string // the state directory -> names in work/ that are not agents (a plain directory, a file, a link)
 	added   []seed.AgentRequest
 	addErr  error
 	spaceN  int
@@ -32,7 +33,7 @@ type agentRig struct {
 
 func newAgentRig(t *testing.T) *agentRig {
 	t.Helper()
-	r := &agentRig{seedRig: newSeedRig(t), layout: map[string]int{}, agents: map[string][]string{}}
+	r := &agentRig{seedRig: newSeedRig(t), layout: map[string]int{}, agents: map[string][]string{}, plain: map[string][]string{}}
 	old := r.e.seeder.seed
 	r.e.seeder.seed = func(ctx context.Context, q seed.Request) error {
 		if err := old(ctx, q); err != nil {
@@ -71,7 +72,12 @@ func newAgentRig(t *testing.T) *agentRig {
 		sort.Strings(r.agents[q.Dir])
 		return q.Space() // the free-space check is the request's own
 	}
-	sd.space = func(context.Context, workspace.ID) error { r.spaceN++; return nil }
+	sd.space = func(ctx context.Context, _ workspace.ID) error { r.spaceN++; return ctx.Err() } // the free-space check honours its context, as the provider's does
+	sd.workNames = func(dir string) ([]string, error) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return append(append([]string(nil), r.agents[dir]...), r.plain[dir]...), nil
+	}
 	r.e.mkSub = func(work, sub string, _ docker.ACL) error { r.subdirs = append(r.subdirs, sub); return nil }
 	return r
 }
@@ -302,5 +308,98 @@ func TestTheCloneIsRefreshedBeforeEachNewAgentsCopyAndAFailureStillCopies(t *tes
 	order = nil
 	if _, _, _, err := r.e.workDirAgent(ctx, seedProject, "a2", ""); err != nil || len(order) != 0 {
 		t.Errorf("an existing agent refreshed or copied: %v %v", order, err)
+	}
+}
+
+// FIX-2023 (task #2033), planner's note 1: the free-space check has a context of its own. A refresh of the clone that takes longer than the ensure's bound must not leave the check with a
+// context that has already ended (that was workspace_storage though nothing was wrong).
+func TestASlowRefreshDoesNotEndTheSpaceCheckInStorage(t *testing.T) {
+	r := newAgentRig(t)
+	r.e.timeout = 60 * time.Millisecond
+	r.withRefresh(func(context.Context, string, projects.Remote) (time.Duration, error) { return 0, nil })
+	ctx := context.Background()
+	if _, _, _, err := r.e.workDirAgent(ctx, seedProject, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	slow := r.e.seeder.refresh
+	r.e.seeder.refresh = func(c context.Context, name string, rem projects.Remote) (time.Duration, error) {
+		time.Sleep(120 * time.Millisecond) // longer than the ensure's own bound
+		return slow(c, name, rem)
+	}
+	_, _, got, err := r.e.workDirAgent(ctx, seedProject, "", "")
+	if err != nil || got.agent != "a2" {
+		t.Fatalf("a slow refresh ended the copy: %+v %v", got, err)
+	}
+}
+
+// P3-1 of #2027: a name that exists in work/ as anything (a plain directory, a file, a link) is not free: a create without a name skips it, so that one directory does not block every
+// create until a person removes it.
+func TestAPlainDirectoryUnderAFreeLookingNameDoesNotBlockACreateWithoutAName(t *testing.T) {
+	r := newAgentRig(t)
+	ctx := context.Background()
+	if _, _, _, err := r.e.workDirAgent(ctx, seedProject, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	r.plain[r.dirOf()] = []string{"a2", "a3"} // the container made them; neither is an agent
+	_, _, got, err := r.e.workDirAgent(ctx, seedProject, "", "")
+	if err != nil || got.agent != "a4" {
+		t.Fatalf("a create without a name: %+v %v, want a4", got, err)
+	}
+	// a name asked for that is taken by a plain directory is the seeder's refusal (agent_exists), not a guess
+	r.addErr = &seed.Error{Reason: seed.ReasonAgentExists}
+	_, _, _, err = r.e.workDirAgent(ctx, seedProject, "a3", "")
+	var we *workspace.Error
+	if !errors.As(err, &we) || we.Reason != workspace.ReasonAgentExists {
+		t.Errorf("a named agent over a plain directory: %v", err)
+	}
+}
+
+// P3-4 of #2027: two creates at the same moment without a name get two names (the root's lock holds the choice and the copy).
+func TestTwoCreatesAtOnceWithoutANameGetTwoNames(t *testing.T) {
+	r := newAgentRig(t)
+	ctx := context.Background()
+	if _, _, _, err := r.e.workDirAgent(ctx, seedProject, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	const n = 8
+	var wg sync.WaitGroup
+	names := make([]string, n)
+	errs := make([]error, n)
+	start := make(chan struct{})
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, _, got, err := r.e.workDirAgent(ctx, seedProject, "", "")
+			names[i], errs[i] = got.agent, err
+		}()
+	}
+	close(start)
+	wg.Wait()
+	seen := map[string]bool{}
+	for i := range names {
+		if errs[i] != nil || names[i] == "" || seen[names[i]] {
+			t.Fatalf("create %d: %q %v (names so far %v)", i, names[i], errs[i], seen)
+		}
+		seen[names[i]] = true
+	}
+	if len(seen) != n {
+		t.Errorf("%d names for %d creates: %v", len(seen), n, seen)
+	}
+}
+
+// A work/ whose names cannot be listed is storage, and nothing is copied (the chooser never guesses a name).
+func TestANamesListThatCannotBeReadEndsInStorageAndCopiesNothing(t *testing.T) {
+	r := newAgentRig(t)
+	ctx := context.Background()
+	if _, _, _, err := r.e.workDirAgent(ctx, seedProject, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	r.e.seeder.workNames = func(string) ([]string, error) { return nil, errors.New("unreadable") }
+	_, _, _, err := r.e.workDirAgent(ctx, seedProject, "", "")
+	var we *workspace.Error
+	if !errors.As(err, &we) || we.Reason != workspace.ReasonStorage || len(r.added) != 0 {
+		t.Errorf("an unlistable work/: %v (copies %d)", err, len(r.added))
 	}
 }
