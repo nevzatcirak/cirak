@@ -40,6 +40,7 @@ func makeItOld(t *testing.T, r *execRig) {
 	hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "size=1g"}
 	dropMount(r, GitConfigPath)
 	delete(r.fs.written, r.dir+"/"+string(wsA)+"/claude/"+gitConfigFile) // rc.22 never wrote the git configuration file: the replacement must
+	delete(r.fs.files, r.dir+"/"+string(wsA)+"/claude/"+gitConfigFile)   // nor had it made: the file does not exist, with the access list the container needs
 }
 
 func (r *execRig) names() []string {
@@ -77,6 +78,9 @@ func TestAStoppedWorkspaceWhoseContainerAnotherReleaseMadeIsRemadeLikeACreate(t 
 	}
 	if _, ok := r.fs.written[r.dir+"/"+string(wsA)+"/claude/"+gitConfigFile]; !ok {
 		t.Error("the git configuration file the new container mounts was not written")
+	}
+	if i, ok := r.fs.files[r.dir+"/"+string(wsA)+"/claude/"+gitConfigFile]; !ok || !i.Mode.IsRegular() {
+		t.Errorf("the git configuration file was not made with its access list: %+v %v", i, ok)
 	}
 	if ns := r.names(); len(ns) != 1 {
 		t.Errorf("containers after: %v", ns)
