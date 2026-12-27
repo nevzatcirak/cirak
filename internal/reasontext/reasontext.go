@@ -186,6 +186,7 @@ var sentences = map[string]string{
 	"workspace_limits":             "the project's limits are over what its template allows, or not whole numbers. Lower the value on the project's page in the Cirak console, or ask the operator to raise the template's ceiling",
 	"workspace_storage":            "Cirak could not make or copy the workspace's files on the host: most often the disk has too little free space for another agent's copy of the project. Free space on the disk or delete a workspace you no longer need, then try again; the Bridge's log names the cause",
 	"workspace_busy":               "an agent is still working in this workspace. Wait for it, or stop that run first",
+	"workspace_in_use":             "Cirak's own work is still in this workspace (a run, a prompt being sent, a wait for an approval, or a run whose end is not known), so even Stop anyway does not stop it. Wait for it to end, or interrupt that run, then stop the workspace again",
 	"workspace_opencode_not_wired": "OpenCode does not run in a workspace yet. Use the harness claudecode for a project",
 	"workspace_relay_busy":         "the workspace already holds the most connections it may (64). Close one, or try again later",
 	"workspace_code_server_start":  "code-server could not be started in the workspace. The next connection tries again; if it keeps failing, stop the workspace and start it again",
