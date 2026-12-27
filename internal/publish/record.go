@@ -8,29 +8,53 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
-// record is <registry_dir>/<project>/published.json (A3 section 3.3): per "<workspace>/<agent>", the last commit the Bridge pushed and when. It is the Bridge's own and outside every root a
-// container sees; what it holds is what "a branch the Bridge made" means.
+// record is <registry_dir>/<project>/published.json (A3 section 3.3, revised in FIX-2130): per WORKSPACE ID and agent (a removed workspace made again with the same name has a new id), the workspace's
+// name, the last commit the Bridge pushed, a `pending` tip written BEFORE a push (a crash between the push and the record leaves it, and the next publish reads a remote ref equal to it as already
+// pushed) and when. It is the Bridge's own and outside every root a container sees; what it holds is what "a branch the Bridge made" means.
 type record struct {
 	V       int              `json:"v"`
 	Entries map[string]entry `json:"entries"`
 }
 
 type entry struct {
-	Commit string `json:"commit"`
-	At     string `json:"at"`
-	PR     int    `json:"pr,omitempty"`
+	Name    string `json:"name"` // the workspace's name in its project
+	Commit  string `json:"commit,omitempty"`
+	Pending string `json:"pending,omitempty"`
+	At      string `json:"at"`
+	PR      int    `json:"pr,omitempty"`
 }
 
-func (r record) last(ws, agent string) string { return r.Entries[ws+"/"+agent].Commit }
+func key(id, agent string) string { return id + "/" + agent }
+
+// lookup is the commit and the pending tip of this workspace's agent; when the id has no entry, those of the latest entry of a FORMER id of the same workspace name and agent (the workspace was removed
+// and made again: the branch on GitHub is still the Bridge's), and former says so.
+func (r record) lookup(id workspace.ID, name, agent string) (commit, pending string, former bool) {
+	if e, ok := r.Entries[key(string(id), agent)]; ok {
+		return e.Commit, e.Pending, false
+	}
+	var best entry
+	found := false
+	for k, e := range r.Entries {
+		if e.Name == name && len(k) > len(agent)+1 && k[len(k)-len(agent)-1:] == "/"+agent && (!found || e.At > best.At) {
+			best, found = e, true
+		}
+	}
+	if found {
+		return best.Commit, best.Pending, true
+	}
+	return "", "", false
+}
 
 const recordFile = "published.json"
 
 const maxRecordBytes = 1 << 20
 
 func loadRecord(registryDir, project string) (record, error) {
-	rec := record{V: 1, Entries: map[string]entry{}}
+	rec := record{V: 2, Entries: map[string]entry{}}
 	b, err := readRegular(filepath.Join(registryDir, project), recordFile)
 	if errors.Is(err, fs.ErrNotExist) {
 		return rec, nil
@@ -41,12 +65,13 @@ func loadRecord(registryDir, project string) (record, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	var got record
-	if err := dec.Decode(&got); err != nil || got.V != 1 || dec.More() {
+	if err := dec.Decode(&got); err != nil || got.V != 2 || dec.More() {
 		return rec, errors.New("the publication record is not the shape the Bridge writes")
 	}
 	for k, e := range got.Entries {
-		if !oidShape.MatchString(e.Commit) || k == "" {
-			return rec, errors.New("the publication record holds a value that is not a commit")
+		okOid := func(s string) bool { return s == "" || oidShape.MatchString(s) }
+		if k == "" || !okOid(e.Commit) || !okOid(e.Pending) || !nameShape.MatchString(e.Name) || (e.Commit == "" && e.Pending == "") {
+			return rec, errors.New("the publication record holds a value the Bridge does not write")
 		}
 	}
 	if got.Entries == nil {
@@ -78,14 +103,17 @@ func readRegular(dir, name string) ([]byte, error) {
 	return buf.Bytes(), err
 }
 
-func saveRecord(registryDir, project, ws, agent, commit string, at time.Time) error {
+// saveRecord changes this workspace's entry with mutate and writes the file atomically (a temporary file of the Bridge's own, 0600, renamed over).
+func saveRecord(registryDir, project string, id workspace.ID, name, agent string, mutate func(*entry), at time.Time) error {
 	rec, err := loadRecord(registryDir, project)
 	if err != nil {
 		return err
 	}
-	e := rec.Entries[ws+"/"+agent]
-	e.Commit, e.At = commit, at.UTC().Format(time.RFC3339)
-	rec.Entries[ws+"/"+agent] = e
+	k := key(string(id), agent)
+	e := rec.Entries[k]
+	e.Name, e.At = name, at.UTC().Format(time.RFC3339)
+	mutate(&e)
+	rec.Entries[k] = e
 	dir := filepath.Join(registryDir, project)
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err

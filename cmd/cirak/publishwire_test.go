@@ -148,3 +148,38 @@ func TestDoctorExpectsPublishBranchOnlyForAWriterThatTurnedPublishingOn(t *testi
 		t.Error("publishing off: publish_branch expected")
 	}
 }
+
+// D155 (FIX-2143): where a Claude harness runs with a shell as the Bridge's own user the publishing token file is in the agent's reach; publishing then refuses to turn on unless the operator says in the
+// configuration that he knows it. Doctor says it in a sentence; the publisher itself refuses too.
+func TestPublishingRefusesWhereAHarnessRunsAsTheBridgesOwnUserUnlessTheOperatorSaysHeKnows(t *testing.T) {
+	uid := os.Geteuid()
+	f, pw, rt, env := publishFixture(t)
+	if err := checkPublish(env, uid, pw, rt); err != nil {
+		t.Fatalf("two_user: %v", err)
+	}
+	f.env["CIRAK_CLAUDE_MODE"], f.env["CIRAK_CLAUDE_COMMAND"] = "single_user", "/usr/bin/claude"
+	err := checkPublish(env, uid, pw, rt)
+	if err == nil || !strings.Contains(err.Error(), "Bridge's own user") || !strings.Contains(err.Error(), "`main`") {
+		t.Fatalf("single_user without the statement: %v", err)
+	}
+	var out strings.Builder
+	rep := &report{out: &out}
+	checkPublishHost(rep, env)
+	if rep.refused != 1 || !strings.Contains(out.String(), "publish.accept_same_user") {
+		t.Errorf("doctor: refused=%d %q", rep.refused, out.String())
+	}
+	f.env["CIRAK_PUBLISH_ACCEPT_SAME_USER"] = "1"
+	if err := checkPublish(env, uid, pw, rt); err != nil {
+		t.Fatalf("with the statement: %v", err)
+	}
+	out.Reset()
+	rep = &report{out: &out}
+	checkPublishHost(rep, env)
+	if rep.refused != 0 || rep.warnings != 1 {
+		t.Errorf("doctor with the statement: refused=%d warnings=%d %q", rep.refused, rep.warnings, out.String())
+	}
+	cfg := publishConfig(env, pw.cfg)
+	if !cfg.SameUserHarness || !cfg.AcceptSameUser || cfg.MaxObjectBytes <= 0 {
+		t.Errorf("the publisher does not know: %+v", cfg)
+	}
+}

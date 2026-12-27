@@ -56,7 +56,14 @@ func (s *seenGit) Run(ctx context.Context, spec GitSpec) (GitResult, error) {
 	s.mu.Lock()
 	s.specs = append(s.specs, spec)
 	s.mu.Unlock()
-	spec.Argv = append([]string{spec.Argv[0], "-c", "protocol.file.allow=always", "-c", "url." + s.remote + ".insteadOf=https://github.com/org/repo.git"}, spec.Argv[1:]...)
+	pre := []string{spec.Argv[0], "-c", "url." + s.remote + ".insteadOf=https://github.com/org/repo.git"}
+	for _, a := range spec.Argv { // only a git that talks to the remote may use the local path the URL is rewritten to; a bundle is read with the production's own protocol rules (review #2138 P2-3)
+		if a == "https://github.com/org/repo.git" {
+			pre = append(pre, "-c", "protocol.file.allow=always")
+			break
+		}
+	}
+	spec.Argv = append(pre, spec.Argv[1:]...)
 	return s.real.Run(ctx, spec)
 }
 
@@ -104,15 +111,16 @@ func newRig(t *testing.T) *rig {
 	git(t, src, "init", "-q", "-b", "main")
 	commit(t, src, "a.txt", "one\n")
 	git(t, base, "clone", "-q", "--bare", src, r.remote)
-	git(t, base, "clone", "-q", r.remote, r.clone)
+	git(t, base, "clone", "-q", "--template=", r.remote, r.clone) // the Bridge's own clone has an empty template (ADR-033 section 5)
 	git(t, base, "clone", "-q", "--no-local", r.clone, r.agent)
+	git(t, r.clone, "remote", "set-url", "origin", "https://github.com/org/repo.git") // the Bridge's clone names the URL the Bridge built (verifyClone); the test runner rewrites it to the local remote
 	git(t, r.agent, "switch", "-q", "-c", "cirak/a1")
 	r.mainHead = git(t, r.remote, "rev-parse", "refs/heads/main")
 	cred := filepath.Join(base, "cred")
 	helper := filepath.Join(base, "helper.sh")
 	_ = os.WriteFile(cred, []byte(token+"\n"), 0o600)
 	_ = os.WriteFile(helper, []byte("#!/bin/sh\nexit 0\n"), 0o755)
-	r.cfg = Config{Enabled: true, CredentialFile: cred, Helper: helper, MaxBundleBytes: 1 << 20, MaxCommits: 50, MaxPaths: 100, MaxPerHour: 100, RegistryDir: r.reg, CloneRoot: filepath.Dir(r.clone)}
+	r.cfg = Config{Enabled: true, CredentialFile: cred, Helper: helper, MaxBundleBytes: 1 << 20, MaxCommits: 50, MaxPaths: 100, MaxPerHour: 100, MaxObjectBytes: 16 << 20, RegistryDir: r.reg, CloneRoot: filepath.Dir(r.clone)}
 	r.g = &seenGit{remote: r.remote, real: &ExecGit{Path: "/usr/bin/git"}}
 	r.b = &fakeBundler{t: t, fn: r.bundleSince}
 	r.logs = &bytes.Buffer{}
@@ -135,6 +143,12 @@ func (r *rig) remoteRef(ref string) string {
 	c := exec.Command("git", "--git-dir="+r.remote, "rev-parse", "-q", "--verify", ref)
 	b, _ := c.Output()
 	return strings.TrimSpace(string(b))
+}
+
+// last is the test's view of the rig's one workspace
+func (r record) last(ws, agent string) string {
+	c, _, _ := r.lookup("ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", ws, agent)
+	return c
 }
 
 func word(e *Error) string {
@@ -352,7 +366,8 @@ func TestTheTableOfHostileBundles(t *testing.T) {
 			git(r.t, r.remote, "branch", "cirak/main/a1", r.mainHead)
 		}, make: std},
 		{name: "nothing new (the helper says so)", want: WordNoCommits, out: docker.BundleNothingNew},
-		{name: "no branch (the helper says so)", want: WordNoCommits, out: docker.BundleNoBranch},
+		{name: "no branch (the helper says so)", want: WordNotFound, out: docker.BundleNoBranch},
+		{name: "no repository for the agent (the helper says so)", want: WordNotFound, out: docker.BundleNoRepo},
 		{name: "the helper's bound", want: WordTooBig, out: docker.BundleTooBig},
 		{name: "off", want: WordOff, cfg: func(c *Config) { c.Enabled = false }, make: std},
 		{name: "no credential file", want: WordNoCredential, cfg: func(c *Config) { c.CredentialFile = "" }, make: std},
@@ -511,7 +526,9 @@ func TestTheRecordRefusesWhatTheBridgeNeverWrote(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.Mkdir(filepath.Join(dir, "p"), 0o700)
 	for name, body := range map[string]string{
-		"unknown field": `{"v":1,"entries":{},"x":1}`, "bad commit": `{"v":1,"entries":{"main/a1":{"commit":"zz","at":"x"}}}`, "version": `{"v":2,"entries":{}}`, "trailing": `{"v":1,"entries":{}} {}`,
+		"unknown field": `{"v":2,"entries":{},"x":1}`, "bad commit": `{"v":2,"entries":{"ws_a/a1":{"name":"main","commit":"zz","at":"x"}}}`, "bad pending": `{"v":2,"entries":{"ws_a/a1":{"name":"main","pending":"zz","at":"x"}}}`,
+		"no commit and no pending": `{"v":2,"entries":{"ws_a/a1":{"name":"main","at":"x"}}}`, "bad name": `{"v":2,"entries":{"ws_a/a1":{"name":"Main X","commit":"` + strings.Repeat("a", 40) + `","at":"x"}}}`,
+		"version 1": `{"v":1,"entries":{}}`, "version": `{"v":3,"entries":{}}`, "trailing": `{"v":2,"entries":{}} {}`,
 	} {
 		_ = os.WriteFile(filepath.Join(dir, "p", recordFile), []byte(body), 0o600)
 		if _, err := loadRecord(dir, "p"); err == nil {

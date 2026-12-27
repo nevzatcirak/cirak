@@ -10,11 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -42,6 +44,13 @@ const (
 	WordRemoteChanged     = "publish_remote_changed"
 	WordProtected         = "publish_protected"
 	WordUnreachable       = "publish_unreachable"
+	// FIX-2130 / FIX-2143: the words the reviews found missing.
+	WordProjectOff        = "publish_project_off" // the per-project switch (PUB-3); declared, not yet produced
+	WordCredentialExposed = "publish_credential_exposed"
+	WordNotFound          = "publish_not_found"
+	WordTimeout           = "publish_timeout"
+	WordPRLimit           = "publish_pr_limit" // PUB-2; declared, not yet produced
+	WordCloneUnsafe       = "publish_clone_unsafe"
 )
 
 var sentences = map[string]string{
@@ -60,6 +69,12 @@ var sentences = map[string]string{
 	WordRemoteChanged:     "the remote branch changed or refused the push; nothing was forced",
 	WordProtected:         "the target is protected",
 	WordUnreachable:       "GitHub could not be reached",
+	WordProjectOff:        "publishing is switched off for this project",
+	WordCredentialExposed: "the publishing credential file can be read by a program that runs agents; use another user's file, or the operator records that risk",
+	WordNotFound:          "this project, workspace or agent does not exist",
+	WordTimeout:           "the publication took longer than the Bridge allows and was stopped",
+	WordPRLimit:           "this project has as many open pull requests from Cirak as the Bridge allows",
+	WordCloneUnsafe:       "the Bridge's clone of the project is not as the Bridge made it",
 }
 
 // Error is a refusal or a failure with its closed word.
@@ -81,8 +96,13 @@ type Config struct {
 	MaxCommits     int    // publish.max_commits, default 200
 	MaxPaths       int    // changed paths, 5000
 	MaxPerHour     int    // publish.max_per_hour, default 10
-	RegistryDir    string // where published.json and the private git homes are
-	CloneRoot      string // <clone_root>/<project> is the Bridge's clone
+	MaxObjectBytes int64  // publish.max_object_bytes, default 16 MiB: the largest blob a bundle may carry
+	// SameUserHarness is true where a harness runs with a shell as the Bridge's own user (D155): the credential file is then readable by the agent. AcceptSameUser is the operator's statement, in the
+	// configuration, that he knows it and that `main` of the repository is protected; without it the publisher refuses (publish_credential_exposed).
+	SameUserHarness bool
+	AcceptSameUser  bool
+	RegistryDir     string // where published.json and the private git homes are
+	CloneRoot       string // <clone_root>/<project> is the Bridge's clone
 }
 
 // Defaults of the bounds (A3 section 3 and 8).
@@ -91,6 +111,7 @@ const (
 	DefaultMaxCommits     = 200
 	DefaultMaxPaths       = 5000
 	DefaultMaxPerHour     = 10
+	DefaultMaxObjectBytes = 16 << 20
 	MaxPublishTime        = 120 * time.Second
 )
 
@@ -104,16 +125,28 @@ type GitSpec struct {
 	Argv []string // Argv[0] is the literal "git"
 	Env  []string
 	Dir  string
+	// StdinFile, when set, is a regular file of the Bridge's own that is the git's standard input from StdinOffset on (the pack part of a bundle for `index-pack --stdin`).
+	StdinFile   string
+	StdinOffset int64
 }
 
 // GitResult is git's exit status and its standard output, cut off at MaxGitOutput; its standard error is discarded.
 type GitResult struct {
-	ExitCode int
-	Stdout   []byte
+	ExitCode  int
+	Stdout    []byte
+	Truncated bool // the output passed MaxGitOutput and was cut: a caller that reads a list refuses
 }
 
 // MaxGitOutput bounds what the Bridge reads of one git's output.
 const MaxGitOutput = 1 << 20
+
+// The limits every git child of a publication runs under (FIX-2143, P1-2 of review #2138: a few kilobytes of bundle can inflate to a 256 MiB object and make git use gigabytes): virtual memory in KiB
+// (`ulimit -v`), CPU seconds (`ulimit -t`) and the size of a file git writes in 512-byte blocks (`ulimit -f`).
+const (
+	GitMemoryKiB  = 512 << 10
+	GitCPUSeconds = 120
+	GitFileBlocks = 256 << 11
+)
 
 // Git starts git. ExecGit is the production one; a test may wrap it (to reach a local remote) but never to see a token.
 type Git interface {
@@ -141,10 +174,27 @@ func (g *ExecGit) Run(ctx context.Context, spec GitSpec) (GitResult, error) {
 	if g == nil || g.Path == "" || len(spec.Argv) == 0 {
 		return GitResult{}, errors.New("git could not be started")
 	}
-	cmd := exec.Command(g.Path, spec.Argv[1:]...)
-	cmd.Args[0] = spec.Argv[0]
+	// every git runs under the limits above: the shell below only sets them and executes git with the arguments as they are ("$@": nothing is interpreted), so a delta bomb or an endless
+	// loop in a pack ends in the child and not in the Bridge's host (review #2138 P1-2).
+	args := []string{"-c", `ulimit -v "$1" && ulimit -t "$2" && ulimit -f "$3" && shift 3 && exec "$0" "$@"`, g.Path,
+		strconv.Itoa(GitMemoryKiB), strconv.Itoa(GitCPUSeconds), strconv.Itoa(GitFileBlocks)}
+	cmd := exec.Command("/bin/sh", append(args, spec.Argv[1:]...)...)
 	cmd.Env = append(make([]string, 0, len(spec.Env)), spec.Env...)
 	cmd.Dir = spec.Dir
+	if spec.StdinFile != "" {
+		in, err := os.Open(spec.StdinFile)
+		if err != nil {
+			return GitResult{}, err
+		}
+		defer in.Close()
+		if fi, err := in.Stat(); err != nil || !fi.Mode().IsRegular() {
+			return GitResult{}, errors.New("the standard input is not a regular file")
+		}
+		if _, err := in.Seek(spec.StdinOffset, io.SeekStart); err != nil {
+			return GitResult{}, err
+		}
+		cmd.Stdin = in
+	}
 	out := &capWriter{}
 	cmd.Stdout, cmd.Stderr = out, io.Discard
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -158,9 +208,9 @@ func (g *ExecGit) Run(ctx context.Context, spec GitSpec) (GitResult, error) {
 		var ee *exec.ExitError
 		switch {
 		case err == nil:
-			return GitResult{Stdout: out.b.Bytes()}, nil
+			return GitResult{Stdout: out.b.Bytes(), Truncated: out.over}, nil
 		case errors.As(err, &ee):
-			return GitResult{ExitCode: ee.ExitCode(), Stdout: out.b.Bytes()}, nil
+			return GitResult{ExitCode: ee.ExitCode(), Stdout: out.b.Bytes(), Truncated: out.over}, nil
 		}
 		return GitResult{}, err
 	case <-ctx.Done():
@@ -198,14 +248,16 @@ var (
 
 // Publisher publishes branches. Its zero value is not usable: use New.
 type Publisher struct {
-	cfg  func() Config
-	b    Bundler
-	git  Git
-	now  func() time.Time
-	log  *slog.Logger
-	mu   sync.Mutex
-	busy map[string]*sync.Mutex
-	hist []time.Time
+	cfg func() Config
+	b   Bundler
+	git Git
+	now func() time.Time
+	log *slog.Logger
+	// timeout overrides MaxPublishTime (a test)
+	timeout time.Duration
+	mu      sync.Mutex
+	busy    map[string]*sync.Mutex
+	hist    []time.Time
 }
 
 // New builds a Publisher. cfg is read at every call.
@@ -268,13 +320,16 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 	if !cfg.Enabled {
 		return res, fail(WordOff)
 	}
+	if cfg.SameUserHarness && !cfg.AcceptSameUser { // D155: a harness with a shell runs as the Bridge's user, the credential file is within the agent's reach
+		return res, fail(WordCredentialExposed)
+	}
 	if branch == "" || req.Project == "" || ctx.Err() != nil || filepath.Base(req.Project) != req.Project || req.Project == ".." || req.Project == "." {
 		return res, fail(WordBadBundle)
 	}
 	if projects.CheckCredential(&projects.Config{CredentialFile: cfg.CredentialFile, CredentialHelper: cfg.Helper}) != nil || cfg.CredentialFile == "" || cfg.Helper == "" {
 		return res, fail(WordNoCredential)
 	}
-	if cfg.MaxBundleBytes <= 0 || cfg.MaxCommits <= 0 || cfg.MaxPaths <= 0 || cfg.MaxPerHour <= 0 || cfg.RegistryDir == "" || cfg.CloneRoot == "" {
+	if cfg.MaxBundleBytes <= 0 || cfg.MaxCommits <= 0 || cfg.MaxPaths <= 0 || cfg.MaxPerHour <= 0 || cfg.MaxObjectBytes <= 0 || cfg.RegistryDir == "" || cfg.CloneRoot == "" {
 		return res, fail(WordOff)
 	}
 	lk := p.lockFor(req.Project)
@@ -285,14 +340,23 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 	if !p.allow(cfg.MaxPerHour) {
 		return res, fail(WordLimit)
 	}
-	ctx, cancel := context.WithTimeout(ctx, MaxPublishTime)
+	bound := p.timeout
+	if bound <= 0 {
+		bound = MaxPublishTime
+	}
+	ctx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
+	defer func() {
+		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = fail(WordTimeout) // a stopped git is not "GitHub could not be reached"
+		}
+	}()
 
 	rec, rerr := loadRecord(cfg.RegistryDir, req.Project)
 	if rerr != nil {
 		return res, fail(WordBadBundle)
 	}
-	last := rec.last(req.Workspace, req.Agent)
+	last, _, _ := rec.lookup(req.WorkspaceID, req.Workspace, req.Agent)
 	base := "-"
 	if last != "" {
 		base = last
@@ -301,13 +365,15 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 	var out Result
 	var perr *Error
 	outcome, berr := p.b.Bundle(ctx, req.WorkspaceID, req.Agent, base, cfg.MaxBundleBytes, func(path string) error {
-		out, bytesN, perr = p.accept(ctx, cfg, req, branch, last, path)
+		out, bytesN, perr = p.accept(ctx, cfg, req, branch, rec, path)
 		return nil
 	})
 	switch {
 	case berr != nil:
 		return res, fail(WordUnreachable) // the provider's own refusal is its own closed answer; the publisher's word is the one fixed here
-	case outcome == docker.BundleNothingNew, outcome == docker.BundleNoBranch, outcome == docker.BundleNoRepo:
+	case outcome == docker.BundleNoBranch, outcome == docker.BundleNoRepo:
+		return res, fail(WordNotFound)
+	case outcome == docker.BundleNothingNew:
 		return res, fail(WordNoCommits)
 	case outcome == docker.BundleTooBig:
 		return res, fail(WordTooBig)
@@ -355,10 +421,11 @@ func copyBundle(src, dstDir string, max int64) (string, int64, error) {
 	return dst, n, nil
 }
 
-// header is the bundle's header: the version, the prerequisites and the references.
+// header is the bundle's header: the prerequisites, the references and where the pack begins.
 type header struct {
 	prereqs []string
 	refs    map[string]string
+	packAt  int64
 }
 
 // readHeader parses the text header of a bundle (v2 or v3, SHA-1 only) without git: at most 64 KiB, closed shapes.
@@ -370,24 +437,26 @@ func readHeader(path string) (header, bool) {
 	defer f.Close()
 	buf := make([]byte, 64<<10)
 	n, _ := io.ReadFull(f, buf)
-	lines := strings.Split(string(buf[:n]), "\n")
-	if len(lines) < 2 || (lines[0] != "# v2 git bundle" && lines[0] != "# v3 git bundle") {
+	text := string(buf[:n])
+	end := strings.Index(text, "\n\n")
+	if end < 0 {
 		return header{}, false
 	}
-	h := header{refs: map[string]string{}}
+	lines := strings.Split(text[:end], "\n")
+	if lines[0] != "# v2 git bundle" && lines[0] != "# v3 git bundle" {
+		return header{}, false
+	}
+	h := header{refs: map[string]string{}, packAt: int64(end + 2)}
 	i := 1
 	if lines[0] == "# v3 git bundle" {
 		for ; i < len(lines) && strings.HasPrefix(lines[i], "@"); i++ {
-			if lines[i] != "@object-format=sha1" {
+			if lines[i] != "@object-format=sha1" { // no @filter, no other object format
 				return header{}, false
 			}
 		}
 	}
 	for ; i < len(lines); i++ {
 		l := lines[i]
-		if l == "" {
-			return h, i < len(lines)-1 || n < len(buf) // the blank line ended the header inside what was read
-		}
 		if strings.HasPrefix(l, "-") {
 			f := strings.SplitN(l[1:], " ", 2)
 			if !oidShape.MatchString(f[0]) {
@@ -405,12 +474,37 @@ func readHeader(path string) (header, bool) {
 		}
 		h.refs[f[1]] = f[0]
 	}
-	return header{}, false
+	return h, true
 }
 
-// accept is steps 4 to 6 of A3 section 3: the copy, the checks, the fetch, the remote's answer, the push and the record.
-func (p *Publisher) accept(ctx context.Context, cfg Config, req Request, branch, last, src string) (Result, int64, *Error) {
+// checkClone is the preflight of the Bridge's clone before a publication touches it (review #2138 P3-1): the seed's rules on `.git` (a real directory, no alternates, no shallow file, no grafts, no
+// commondir, nothing but plain files and directories in the places that matter) and the projects' own check of the origin URL and the hooks.
+func checkClone(cloneRoot, project string, rem projects.Remote) error {
+	root, err := os.OpenRoot(filepath.Join(cloneRoot, project))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if gi, err := root.Lstat(".git"); err != nil || gi.Mode()&os.ModeSymlink != 0 || !gi.IsDir() {
+		return errors.New("`.git` is not a real directory")
+	}
+	for _, p := range []string{".git/objects/info/alternates", ".git/objects/info/http-alternates", ".git/shallow", ".git/info/grafts", ".git/commondir", ".git/replace"} {
+		if _, err := root.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
+			return errors.New(p + " exists")
+		}
+	}
+	if e := projects.VerifyClone(filepath.Join(cloneRoot, project), rem); e != nil {
+		return e
+	}
+	return nil
+}
+
+// accept is steps 4 to 6 of A3 section 3 as revised: the copy, the checks in a THROWAWAY bare repository (never the shared clone), the push from it, the branch fetched back from GitHub, the record.
+func (p *Publisher) accept(ctx context.Context, cfg Config, req Request, branch string, rec record, src string) (Result, int64, *Error) {
 	var res Result
+	if err := checkClone(cfg.CloneRoot, req.Project, req.Remote); err != nil {
+		return res, 0, fail(WordCloneUnsafe)
+	}
 	home, err := os.MkdirTemp(cfg.RegistryDir, "publish-home-")
 	if err != nil {
 		return res, 0, fail(WordUnreachable)
@@ -425,15 +519,25 @@ func (p *Publisher) accept(ctx context.Context, cfg Config, req Request, branch,
 		return res, size, fail(WordUnreachable)
 	}
 	env := projects.CloneEnv(home, gc)
-	gitDir := filepath.Join(cfg.CloneRoot, req.Project, ".git")
-	if li, err := os.Lstat(gitDir); err != nil || !li.IsDir() {
-		return res, size, fail(WordBadBundle)
-	}
-	run := func(c context.Context, creds bool, args ...string) (GitResult, error) {
+	cloneGit := filepath.Join(cfg.CloneRoot, req.Project, ".git")
+	quar := filepath.Join(home, "quarantine.git")
+	step := func(c context.Context, gitDir string, creds bool, args ...string) (GitResult, error) {
 		return p.git.Run(c, GitSpec{Argv: GitArgv(gitDir, creds, req.Remote, cfg.Helper, args...), Env: env, Dir: home})
 	}
+	run := func(c context.Context, creds bool, args ...string) (GitResult, error) {
+		return step(c, quar, creds, args...)
+	}
+	last, pending, _ := rec.lookup(req.WorkspaceID, req.Workspace, req.Agent)
 
-	// check 2: one ref, the agent's branch, prerequisites
+	// the throwaway repository: empty, with the clone's objects as its read-only alternate (so a thin pack and a prerequisite resolve) and nothing of the clone's configuration
+	if r, err := p.git.Run(ctx, GitSpec{Argv: []string{"git", "-c", "protocol.allow=never", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "init", "--bare", "-q", "--template=", quar}, Env: env, Dir: home}); err != nil || r.ExitCode != 0 {
+		return res, size, fail(WordUnreachable)
+	}
+	if os.WriteFile(filepath.Join(quar, "objects", "info", "alternates"), []byte(filepath.Join(cloneGit, "objects")+"\n"), 0o600) != nil {
+		return res, size, fail(WordUnreachable)
+	}
+
+	// check 2: one ref, the agent's branch, prerequisites, a header that is the one git would write
 	h, ok := readHeader(bpath)
 	want := "refs/heads/cirak/" + req.Agent
 	if !ok || len(h.refs) != 1 || h.refs[want] == "" || len(h.prereqs) == 0 {
@@ -453,31 +557,44 @@ func (p *Publisher) accept(ctx context.Context, cfg Config, req Request, branch,
 	if last != "" {
 		base = last
 	}
-	for _, pr := range h.prereqs { // each prerequisite is a commit of the Bridge's clone's own history
-		if r, err := run(ctx, false, "merge-base", "--is-ancestor", pr, "HEAD"); err != nil || r.ExitCode != 0 {
+	for _, pr := range h.prereqs { // each prerequisite is a commit of the Bridge's clone's own history (read-only, in the clone)
+		if r, err := step(ctx, cloneGit, false, "merge-base", "--is-ancestor", pr, "HEAD"); err != nil || r.ExitCode != 0 {
 			if last != "" && pr == last { // the last published commit is a commit of the agent's own history: its ref is the Bridge's
 				continue
 			}
 			return res, size, fail(WordNotDescendant)
 		}
 	}
-	// check 4: the fetch, checked on transfer, and connected
+	// check 4: the pack, checked STRICTLY by git's own fsck (`fetch.fsckObjects` does nothing for a bundle on git 2.43: review #2138 P1-1), into the throwaway repository, under the limits
+	pk, err := p.git.Run(ctx, GitSpec{Argv: GitArgv(quar, false, req.Remote, cfg.Helper, "index-pack", "--stdin", "--fix-thin", "--strict", "--fsck-objects", "--max-input-size="+strconv.FormatInt(cfg.MaxBundleBytes, 10)),
+		Env: env, Dir: home, StdinFile: bpath, StdinOffset: h.packAt})
+	if err != nil || pk.ExitCode != 0 {
+		return res, size, fail(WordBadBundle)
+	}
+	tip := h.refs[want]
 	inc := "refs/cirak/incoming/" + req.Workspace + "/" + req.Agent
-	if f, err := run(ctx, false, "-c", "fetch.fsckObjects=true", "fetch", "--no-tags", "--no-recurse-submodules", "--", bpath, "+"+want+":"+inc); err != nil || f.ExitCode != 0 {
+	if r, err := run(ctx, false, "rev-parse", "--verify", "-q", tip+"^{commit}"); err != nil || r.ExitCode != 0 {
 		return res, size, fail(WordBadBundle)
 	}
-	tipR, err := run(ctx, false, "rev-parse", "--verify", "-q", inc+"^{commit}")
-	tip := strings.TrimSpace(string(tipR.Stdout))
-	if err != nil || tipR.ExitCode != 0 || tip != h.refs[want] || !oidShape.MatchString(tip) {
+	if r, err := run(ctx, false, "update-ref", inc, tip); err != nil || r.ExitCode != 0 {
 		return res, size, fail(WordBadBundle)
 	}
-	connected := append([]string{"rev-list", "--objects", "--quiet", tip, "--not"}, h.prereqs...)
-	if r, err := run(ctx, false, connected...); err != nil || r.ExitCode != 0 {
+	// connected, and no blob over the bound (the omitted ones are listed with a leading "~")
+	obj := append([]string{"rev-list", "--objects", "--filter=blob:limit=" + strconv.FormatInt(cfg.MaxObjectBytes, 10), "--filter-print-omitted", tip, "--not"}, h.prereqs...)
+	ol, err := run(ctx, false, obj...)
+	if err != nil || ol.ExitCode != 0 {
 		return res, size, fail(WordBadBundle)
+	}
+	if ol.Truncated {
+		return res, size, fail(WordTooBig)
+	}
+	for _, l := range strings.Split(string(ol.Stdout), "\n") {
+		if strings.HasPrefix(l, "~") {
+			return res, size, fail(WordTooBig)
+		}
 	}
 	// check 5: bounds
-	cnt := append([]string{"rev-list", "--count", tip, "--not"}, h.prereqs...)
-	cr, err := run(ctx, false, cnt...)
+	cr, err := run(ctx, false, append([]string{"rev-list", "--count", tip, "--not"}, h.prereqs...)...)
 	if err != nil || cr.ExitCode != 0 {
 		return res, size, fail(WordBadBundle)
 	}
@@ -494,42 +611,68 @@ func (p *Publisher) accept(ctx context.Context, cfg Config, req Request, branch,
 	if r, err := run(ctx, false, "merge-base", "--is-ancestor", base, tip); err != nil || r.ExitCode != 0 {
 		return res, size, fail(WordNotDescendant)
 	}
-	dt, err := run(ctx, false, "diff-tree", "-r", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", base, tip)
-	if err != nil || dt.ExitCode != 0 {
+	// check 6: EVERY commit (merges per parent), raw bytes, not the net diff and not git's quoted names (review #2138 P2-1)
+	lg, err := run(ctx, false, append([]string{"log", "-m", "-z", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "--format=", tip, "--not"}, h.prereqs...)...)
+	if err != nil || lg.ExitCode != 0 {
 		return res, size, fail(WordBadBundle)
 	}
-	paths := strings.Split(strings.TrimSuffix(string(dt.Stdout), "\x00"), "\x00")
-	if len(dt.Stdout) >= MaxGitOutput || len(paths) > cfg.MaxPaths {
+	if lg.Truncated {
 		return res, size, fail(WordTooBig)
 	}
-	// check 6: the CI workflows
-	for _, pth := range paths {
-		if strings.HasPrefix(pth, ".github/workflows/") || pth == ".github/dependabot.yml" {
+	paths := map[string]bool{}
+	for _, pth := range strings.Split(string(lg.Stdout), "\x00") {
+		if pth == "" {
+			continue
+		}
+		if protectedPath(pth) {
 			return res, size, fail(WordWorkflowChange)
 		}
+		paths[pth] = true
 	}
-	// check 7: the remote's branch is absent, or the one the Bridge made
+	if len(paths) > cfg.MaxPaths {
+		return res, size, fail(WordTooBig)
+	}
+	// check 7: the remote's branch is absent, or the Bridge's own (its last publication, or the tip being published, or the intent written before a push that may have happened)
 	ls, err := run(ctx, true, "ls-remote", "--refs", "--", req.Remote.URL(), "refs/heads/"+branch)
 	if err != nil || ls.ExitCode != 0 {
 		return res, size, fail(WordUnreachable)
 	}
+	already := false
 	if got := strings.TrimSpace(string(ls.Stdout)); got != "" {
 		f := strings.Fields(got)
-		if len(f) != 2 || f[1] != "refs/heads/"+branch || last == "" || f[0] != last {
+		if len(f) != 2 || f[1] != "refs/heads/"+branch || !oidShape.MatchString(f[0]) {
 			return res, size, fail(WordNameTaken)
 		}
+		owned := f[0] == tip || (last != "" && f[0] == last) || (pending != "" && f[0] == pending)
+		if !owned {
+			return res, size, fail(WordNameTaken)
+		}
+		already = f[0] == tip // the push (or an earlier attempt of this very tip) landed: nothing to push
 	}
-	// the push: one fixed refspec, no force of any kind
-	if r, err := run(ctx, true, PushArgs(req.Remote, inc, branch)...); err != nil || r.ExitCode != 0 {
-		return res, size, fail(WordRemoteChanged)
+	// the intent first, then the push (A3 3.1 step 6)
+	if err := saveRecord(cfg.RegistryDir, req.Project, req.WorkspaceID, req.Workspace, req.Agent, func(e *entry) { e.Pending = tip }, p.now()); err != nil {
+		return res, size, fail(WordBadBundle)
 	}
+	if !already {
+		if r, err := run(ctx, true, PushArgs(req.Remote, inc, branch)...); err != nil || r.ExitCode != 0 {
+			return res, size, fail(WordRemoteChanged)
+		}
+	}
+	if err := saveRecord(cfg.RegistryDir, req.Project, req.WorkspaceID, req.Workspace, req.Agent, func(e *entry) { e.Commit, e.Pending = tip, "" }, p.now()); err != nil {
+		p.log.Warn("workspace_publish_record", "project", req.Project, "outcome", "failed:record") // the intent stays: the next publish reads the remote ref equal to it as already pushed
+	}
+	// the pushed branch comes back from GitHub (a real transport, objects checked on transfer) as the clone's own published ref: the next incremental bundle's base objects
 	pub := "refs/cirak/published/" + req.Workspace + "/" + req.Agent
-	_, _ = run(ctx, false, "update-ref", pub, tip)
-	_, _ = run(ctx, false, "update-ref", "-d", inc)
-	if err := saveRecord(cfg.RegistryDir, req.Project, req.Workspace, req.Agent, tip, p.now()); err != nil {
-		p.log.Warn("workspace_publish_record", "project", req.Project, "outcome", "failed:record")
+	if r, err := step(ctx, cloneGit, true, "fetch", "--no-tags", "--no-recurse-submodules", "--", req.Remote.URL(), "+refs/heads/"+branch+":"+pub); err != nil || r.ExitCode != 0 {
+		p.log.Warn("workspace_publish_fetch_back", "project", req.Project, "outcome", "failed:fetch_back")
 	}
 	return Result{Branch: branch, Base: base, Tip: tip, Commits: commits}, size, nil
+}
+
+// protectedPath is a path the Bridge never publishes a change to (D151, PUB-DQ-4): the whole of `.github/` and the CODEOWNERS files, compared case-folded and on raw bytes.
+func protectedPath(p string) bool {
+	l := strings.ToLower(p)
+	return l == ".github" || strings.HasPrefix(l, ".github/") || l == "codeowners" || l == "docs/codeowners"
 }
 
 func contains(l []string, s string) bool {

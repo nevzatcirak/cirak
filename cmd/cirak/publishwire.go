@@ -48,7 +48,34 @@ func envInt(env func(string) string, key string, def int) int {
 func publishConfig(env func(string) string, pcfg *projects.Config) publish.Config {
 	return publish.Config{Enabled: true, CredentialFile: env("CIRAK_PUBLISH_CREDENTIAL_FILE"), Helper: env("CIRAK_PUBLISH_CREDENTIAL_HELPER"),
 		MaxBundleBytes: int64(envInt(env, "CIRAK_PUBLISH_MAX_BUNDLE_BYTES", publish.DefaultMaxBundleBytes)), MaxCommits: envInt(env, "CIRAK_PUBLISH_MAX_COMMITS", publish.DefaultMaxCommits),
-		MaxPaths: publish.DefaultMaxPaths, MaxPerHour: envInt(env, "CIRAK_PUBLISH_MAX_PER_HOUR", publish.DefaultMaxPerHour), RegistryDir: pcfg.RegistryDir, CloneRoot: pcfg.CloneRoot}
+		MaxPaths: publish.DefaultMaxPaths, MaxPerHour: envInt(env, "CIRAK_PUBLISH_MAX_PER_HOUR", publish.DefaultMaxPerHour), RegistryDir: pcfg.RegistryDir, CloneRoot: pcfg.CloneRoot,
+		MaxObjectBytes:  int64(envInt(env, "CIRAK_PUBLISH_MAX_OBJECT_BYTES", publish.DefaultMaxObjectBytes)),
+		SameUserHarness: sameUserHarness(env), AcceptSameUser: env("CIRAK_PUBLISH_ACCEPT_SAME_USER") == "1"}
+}
+
+// sameUserHarness is true where a harness runs with a shell as the Bridge's own user (D155): Claude in single_user mode. The publishing credential file belongs to that user, so what the agent's
+// shell can read, the agent can read: "never in a container" is not "out of every agent's reach".
+func sameUserHarness(env func(string) string) bool {
+	m, err := claudeModeOf(env)
+	return err == nil && m == claudeModeSingleUser && env("CIRAK_CLAUDE_COMMAND") != ""
+}
+
+// publishExposedSentence is what `cirak doctor`, `config check` and the console say, in one sentence (D155).
+const publishExposedSentence = "publishing is refused while a Claude harness runs with a shell as the Bridge's own user: the agent can read the publishing token file; set publish.accept_same_user = 1 only when you know that and `main` of the repository is protected (never in a container is not out of every agent's reach)"
+
+// checkPublishHost is the doctor's line on publishing.
+func checkPublishHost(rep *report, env func(string) string) {
+	if !publishOn(env) {
+		return
+	}
+	switch {
+	case !sameUserHarness(env):
+		rep.ok("publishing: on; no harness shares the Bridge's user")
+	case env("CIRAK_PUBLISH_ACCEPT_SAME_USER") == "1":
+		rep.warn("publishing: on with a harness as the Bridge's own user; the operator has accepted that the token file is in the agent's reach and that `main` must be protected")
+	default:
+		rep.refuse("%s", publishExposedSentence)
+	}
 }
 
 // checkPublish is the start-time refusal (and `config check`'s): the conditions of the paragraph above.
@@ -65,6 +92,8 @@ func checkPublish(env func(string) string, uid int, pw *projectsWiring, rt *work
 		return fmt.Errorf("publish.enabled is set but %s is not a lifecycle root with mode publish", pw.cfg.CloneRoot)
 	case env("CIRAK_PUBLISH_CREDENTIAL_FILE") == "" || env("CIRAK_PUBLISH_CREDENTIAL_HELPER") == "":
 		return errors.New("publish.enabled needs publish.credential_file and publish.credential_helper")
+	case sameUserHarness(env) && env("CIRAK_PUBLISH_ACCEPT_SAME_USER") != "1":
+		return errors.New(publishExposedSentence)
 	case env("CIRAK_PUBLISH_CREDENTIAL_FILE") == pw.cfg.CredentialFile:
 		return errors.New("publish.credential_file must not be projects.credential_file: the publish token is a separate write token")
 	}

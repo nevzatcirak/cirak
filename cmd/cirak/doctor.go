@@ -259,6 +259,7 @@ func doctor(rep *report, o doctorOptions, d doctorDeps) {
 	checkLifecycleHost(rep, env, d.serviceUID(), d.unit)
 	checkACLHost(rep, env)
 	checkClaudeSingleUserHost(rep, env, d)
+	checkPublishHost(rep, env)
 	checkClaudeWorkerPrereqHost(rep, env, getenv, d, aclRootsQuiet(env, d), src.home, ld.path)
 	checkOpenCodeData(rep, getenv, src.home, d)
 	checkEnvironmentNames(rep, environ, o.fromUnit != "" || o.envFile != "")

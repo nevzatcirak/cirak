@@ -173,6 +173,8 @@ var Keys = []Key{
 	{Path: "publish.max_bundle_bytes", Env: "CIRAK_PUBLISH_MAX_BUNDLE_BYTES", Kind: Int, Guarded: true, Default: "67108864"},
 	{Path: "publish.max_commits", Env: "CIRAK_PUBLISH_MAX_COMMITS", Kind: Int, Guarded: true, Default: "200"},
 	{Path: "publish.max_per_hour", Env: "CIRAK_PUBLISH_MAX_PER_HOUR", Kind: Int, Guarded: true, Default: "10"},
+	{Path: "publish.max_object_bytes", Env: "CIRAK_PUBLISH_MAX_OBJECT_BYTES", Kind: Int, Guarded: true, Default: "16777216"},
+	{Path: "publish.accept_same_user", Env: "CIRAK_PUBLISH_ACCEPT_SAME_USER", Kind: Bool, Guarded: true, Default: "0"},
 	{Path: "limits.token_max_lifetime", Env: "CIRAK_TOKEN_MAX_LIFETIME", Guarded: true, Default: "24h"},
 	{Path: "limits.claude_max_turns", Env: "CIRAK_CLAUDE_MAX_TURNS", Kind: Int, Guarded: true, Default: "20"},
 	{Path: "limits.claude_max_budget_usd", Env: "CIRAK_CLAUDE_MAX_BUDGET_USD", Guarded: true},
