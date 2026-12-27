@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -24,8 +25,14 @@ import (
 // command line that turns off everything a repository can make git run: no hooks (core.hooksPath=/dev/null), no fsmonitor, no external diff and no textconv, no global or system
 // configuration, safe.directory for the work tree only. It writes, under ExportScratch, each of which is at most max-bytes: work.bundle (every ref; absent when the repository has none),
 // working-tree.diff (tracked changes against HEAD, binary; nothing inside a nested repository: --ignore-submodules=all), untracked.tar (the untracked files that are not ignored: regular files and links as links, never followed), and stashes (the
-// number of stashes, a decimal and a newline). Exit 0: done; 1: failed; 3: a file would pass max-bytes; 125: a command line that is not this one (nothing touched).
+// number of stashes, a decimal and a newline). Exit 0: done; 1: failed; 3: a file would pass max-bytes (or a repository names more programs than can be closed); 4: the git does not read the configuration overrides; 125: a command line that is not this one (nothing touched).
 var errExportOver = errors.New("wsrun: an export file passed its bound")
+
+// errTooManyPrograms is errExportOver for a repository whose configuration names more programs than the export can close (maxExportOverrides): the same over-bound answer, with its own words.
+var errTooManyPrograms = fmt.Errorf("wsrun: too many programs named: %w", errExportOver)
+
+// errGitIgnoresOverrides: the git does not read GIT_CONFIG_COUNT (older than 2.31), so a closing given through it would be ignored in silence (review #2090 P3-1).
+var errGitIgnoresOverrides = errors.New("wsrun: the git does not read the configuration overrides")
 
 const exportGitTimeout = 10 * time.Minute
 
@@ -73,9 +80,19 @@ func exportUnder(work, scratch string, max int64, git string, o Options) int {
 		g := &exportGit{git: git, work: r.dir, prefix: r.prefix, budget: &budget}
 		n, err := g.run(scratch, max)
 		if err != nil {
+			if errors.Is(err, errGitIgnoresOverrides) {
+				if o.Stderr != nil {
+					_, _ = io.WriteString(o.Stderr, "cirak-ws-run: export refused: the git does not read the configuration overrides (older than 2.31)\n")
+				}
+				return ExitExportGitIgnoresOverrides
+			}
 			if errors.Is(err, errExportOver) {
 				if o.Stderr != nil {
-					_, _ = io.WriteString(o.Stderr, "cirak-ws-run: export passed its bound\n")
+					if errors.Is(err, errTooManyPrograms) {
+						_, _ = io.WriteString(o.Stderr, "cirak-ws-run: export passed its bound (too many programs named by the repository's configuration)\n")
+					} else {
+						_, _ = io.WriteString(o.Stderr, "cirak-ws-run: export passed its bound\n")
+					}
 				}
 				return ExitExportOverBound
 			}
@@ -153,6 +170,7 @@ type exportGit struct {
 	git, work string
 	budget    *int64      // what is left of the bytes the whole export may write (nil: each file alone is bounded by max)
 	prefix    string      // "" for a work tree that is one repository (layout 1); "<agent>." for one of the repositories of /work/<agent> (layout 2, ADR-022 A2 2.1)
+	probe     bool        // the canary is asked: one more counted variable that git must read back (review #2090 P3-1)
 	over      [][2]string // the keys the repository configures that name a program, each with the value that closes it (given to git as GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n, which take a key as it is)
 }
 
@@ -160,9 +178,13 @@ type exportGit struct {
 func (g *exportGit) env() []string {
 	e := []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/nonexistent", "LC_ALL=C", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_PAGER=cat", "GIT_ATTR_NOSYSTEM=1"}
-	if len(g.over) > 0 { // FIX-2082: a key goes in as it is (a driver named `a=b`, or with a newline, is no command-line -c argument)
-		e = append(e, "GIT_CONFIG_COUNT="+strconv.Itoa(len(g.over)))
-		for i, kv := range g.over {
+	over := g.over
+	if g.probe { // the canary: one more variable that git must read back
+		over = append(append([][2]string(nil), over...), [2]string{canaryKey, "1"})
+	}
+	if len(over) > 0 { // FIX-2082: a key goes in as it is (a driver named `a=b`, or with a newline, is no command-line -c argument)
+		e = append(e, "GIT_CONFIG_COUNT="+strconv.Itoa(len(over)))
+		for i, kv := range over {
 			n := strconv.Itoa(i)
 			e = append(e, "GIT_CONFIG_KEY_"+n+"="+kv[0], "GIT_CONFIG_VALUE_"+n+"="+kv[1])
 		}
@@ -378,10 +400,27 @@ func (g *exportGit) closeFilters(ctx context.Context) error {
 	for _, k := range strings.Split(string(b), "\x00") {
 		if v, ok := closeKey(k); ok {
 			if len(g.over) >= maxExportOverrides {
-				return errors.New("wsrun: the repository names more programs than the export can close")
+				return errTooManyPrograms
 			}
 			g.over = append(g.over, [2]string{k, v})
 		}
+	}
+	return g.canary(ctx)
+}
+
+const canaryKey = "cirak.export-canary"
+
+// canary asks the git to read back a variable given through GIT_CONFIG_COUNT: a git older than 2.31 ignores them, and then no program the repository names would be closed. It is asked only when
+// there is something to close.
+func (g *exportGit) canary(ctx context.Context) error {
+	if len(g.over) == 0 {
+		return nil
+	}
+	g.probe = true
+	defer func() { g.probe = false }()
+	b, err := g.out(ctx, 1<<10, "config", "--get", canaryKey)
+	if err != nil || strings.TrimSpace(string(b)) != "1" {
+		return errGitIgnoresOverrides
 	}
 	return nil
 }
