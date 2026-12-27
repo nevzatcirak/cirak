@@ -103,6 +103,11 @@ func runConsoleLogin(args []string, d consoleDeps) int {
 			return fail(err)
 		}
 		fmt.Fprintf(d.stdout, "configured mode: %s\nread as: %s\nprovider state: %s\nsign-in: %t\n", orProxy(cfg.Login), loginstate.ReadAs(cfg.Login, r), loginstate.Effective(r, set), loginstate.SignIn(r, set))
+		if perr := st.CheckPlace(d.uid); perr != nil { // the directory chain and the owner, like the gate secret's (LOGIN-L2b)
+			fmt.Fprintf(d.stdout, "place: REFUSED (%v)\n", perr)
+		} else {
+			fmt.Fprintln(d.stdout, "place: ok")
+		}
 		if !r.TestedAt.IsZero() && loginstate.Effective(r, set) != loginstate.Draft {
 			fmt.Fprintf(d.stdout, "last test: %s (%s ago)\n", r.TestedAt.Format(time.RFC3339), time.Since(r.TestedAt).Round(time.Second))
 		}

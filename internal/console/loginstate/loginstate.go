@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -92,9 +93,12 @@ func (r Record) Valid() bool {
 
 // Store is the file and the clock. One Store is used by one process; the lock keeps its own read-change-write whole.
 type Store struct {
-	Path string
-	Now  func() time.Time
-	mu   sync.Mutex
+	Path   string
+	Now    func() time.Time
+	mu     sync.Mutex
+	reads  atomic.Int64 // files read by Read (a test counts them)
+	cmu    sync.Mutex   // the cache of ReadCached
+	cached *cachedRecord
 	// afterRead is a test hook: it runs in Test between the read and the write.
 	afterRead func()
 }
@@ -112,6 +116,7 @@ func (s *Store) Read() (Record, error) {
 	if s == nil || s.Path == "" {
 		return Record{}, ErrNoStateFile
 	}
+	s.reads.Add(1)
 	f, err := os.OpenFile(s.Path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return Record{Version: 1, State: Draft}, nil

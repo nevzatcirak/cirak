@@ -548,7 +548,7 @@ func checkConsoleLogin(rep *report, env func(string) string, uid int) {
 		rep.refuse("console.login=%s needs console.login_state_file, an absolute clean path: the provider is on only after a test, and the state is kept there", c.Login)
 		return
 	}
-	if err := console.CheckWayIn(c); err != nil { // LOGIN-L2: the last way in
+	if err := console.CheckWayIn(c, uint32(uid)); err != nil { // LOGIN-L2: the last way in
 		rep.refuse("%v", err)
 		return
 	}

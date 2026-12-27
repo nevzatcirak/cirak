@@ -235,3 +235,19 @@ func TestTheLoginCommandsRefuseRootButStatus(t *testing.T) {
 		t.Fatalf("status as root: %d", code)
 	}
 }
+
+func TestStatusSaysWhetherThePlaceOfTheStateFileIsRefused(t *testing.T) {
+	r, st, _ := loginRig(t, "both")
+	runConsoleLogin([]string{"status"}, r.deps)
+	if !strings.Contains(r.out.String(), "place: ok") {
+		t.Fatalf("%q", r.out.String())
+	}
+	if err := os.Chmod(filepath.Dir(st.Path), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(filepath.Dir(st.Path), 0o700)
+	r.out.Reset()
+	if code := runConsoleLogin([]string{"status"}, r.deps); code != 0 || !strings.Contains(r.out.String(), "place: REFUSED") {
+		t.Fatalf("%d %q", code, r.out.String())
+	}
+}
