@@ -382,3 +382,63 @@ func TestAWorkflowAddedAndRemovedInTheHistoryIsRefusedWhateverTheNameLooksLike(t
 		}
 	}
 }
+
+// F3 / P3-1 (#2138): the clone is checked as the seed checks a source before a publication uses it.
+func TestAClonePublishingWouldUseIsRefusedWhenItIsNotAsTheBridgeMadeIt(t *testing.T) {
+	for name, mk := range map[string]func(t *testing.T, r *rig){
+		"alternates": func(t *testing.T, r *rig) {
+			if err := os.WriteFile(filepath.Join(r.clone, ".git", "objects", "info", "alternates"), []byte("/tmp\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"shallow": func(t *testing.T, r *rig) {
+			if err := os.WriteFile(filepath.Join(r.clone, ".git", "shallow"), []byte(r.mainHead+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"grafts": func(t *testing.T, r *rig) {
+			if err := os.MkdirAll(filepath.Join(r.clone, ".git", "info"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(r.clone, ".git", "info", "grafts"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"hook": func(t *testing.T, r *rig) {
+			if err := os.MkdirAll(filepath.Join(r.clone, ".git", "hooks"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(r.clone, ".git", "hooks", "pre-push"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			commit(t, r.agent, "f1.txt", "1\n")
+			mk(t, r)
+			if _, err := r.pub.Publish(context.Background(), r.req()); word(err) != WordCloneUnsafe {
+				t.Fatalf("%q", word(err))
+			}
+			if got := r.remoteRef("refs/heads/cirak/main/a1"); got != "" {
+				t.Errorf("pushed: %q", got)
+			}
+		})
+	}
+}
+
+// P1-2: a blob over publish.max_object_bytes is refused whatever the bundle's size.
+func TestABlobOverTheObjectBoundIsRefused(t *testing.T) {
+	r := newRig(t)
+	commit(t, r.agent, "big.bin", strings.Repeat("x", 4096))
+	c := r.cfg
+	c.MaxObjectBytes = 1024
+	r.pub.cfg = func() Config { return c }
+	if _, err := r.pub.Publish(context.Background(), r.req()); word(err) != WordTooBig {
+		t.Fatalf("%q", word(err))
+	}
+	c.MaxObjectBytes = 1 << 20
+	if _, err := r.pub.Publish(context.Background(), r.req()); err != nil {
+		t.Fatalf("within the bound: %v", err)
+	}
+}
