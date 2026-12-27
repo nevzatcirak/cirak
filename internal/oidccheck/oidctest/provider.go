@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -69,6 +70,13 @@ type Provider struct {
 	codes    map[string]issued
 	logins   int
 	Now      func() time.Time
+
+	// LOGIN-L1: a client of its own (the gate's), with a secret and its exact redirect URIs; none until a test asks. The authorization requests seen are kept for the test to read.
+	redirects []string
+	secret    string
+	subFixed  string
+	asked     []url.Values
+	tokens    int
 }
 
 type issued struct {
@@ -110,6 +118,43 @@ func New(k Knobs) *Provider {
 }
 
 func (p *Provider) kid() string { return "stand-in-key-1" }
+
+// AllowRedirect adds one exact redirect URI the authorization and token endpoints accept (the gate's callback).
+func (p *Provider) AllowRedirect(uri string) {
+	p.mu.Lock()
+	p.redirects = append(p.redirects, uri)
+	p.mu.Unlock()
+}
+
+// RequireSecret makes the token endpoint ask for this client secret (client_secret_post or HTTP Basic), as a confidential client has.
+func (p *Provider) RequireSecret(secret string) { p.mu.Lock(); p.secret = secret; p.mu.Unlock() }
+
+// SetSub fixes the `sub` of every login from now on (the default is user-1).
+func (p *Provider) SetSub(sub string) { p.mu.Lock(); p.subFixed = sub; p.mu.Unlock() }
+
+// Authorizations are the query parameters of every authorization request the provider has answered, oldest first.
+func (p *Provider) Authorizations() []url.Values {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]url.Values(nil), p.asked...)
+}
+
+// TokenCalls is the number of calls the token endpoint has had.
+func (p *Provider) TokenCalls() int { p.mu.Lock(); defer p.mu.Unlock(); return p.tokens }
+
+func (p *Provider) redirectOK(uri string) bool {
+	if uri == RedirectURI {
+		return true
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, r := range p.redirects {
+		if r == uri {
+			return true
+		}
+	}
+	return false
+}
 
 func (p *Provider) alg() string {
 	if p.rsaKey != nil {
@@ -168,7 +213,10 @@ func (p *Provider) sessionOf(r *http.Request) (time.Time, bool) {
 
 func (p *Provider) authorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	if q.Get("client_id") != ClientID || q.Get("redirect_uri") != RedirectURI || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" {
+	p.mu.Lock()
+	p.asked = append(p.asked, q)
+	p.mu.Unlock()
+	if q.Get("client_id") != ClientID || !p.redirectOK(q.Get("redirect_uri")) || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -223,6 +271,9 @@ func (p *Provider) redirectWithCode(w http.ResponseWriter, r *http.Request, q ur
 	code := b64(randBytes(18))
 	sub := "user-1"
 	p.mu.Lock()
+	if p.subFixed != "" {
+		sub = p.subFixed
+	}
 	if p.k.SubChanges {
 		sub = "user-" + strconv.Itoa(p.logins) + "-" + b64(randBytes(4))
 	}
@@ -236,6 +287,23 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost || r.ParseForm() != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
+	}
+	p.mu.Lock()
+	p.tokens++
+	secret := p.secret
+	p.mu.Unlock()
+	if secret != "" {
+		u, pw, basic := r.BasicAuth()
+		given := r.PostForm.Get("client_secret")
+		if basic {
+			given = pw
+			_ = u
+		}
+		if subtle.ConstantTimeCompare([]byte(given), []byte(secret)) != 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			writeJSON(w, map[string]string{"error": "invalid_client"})
+			return
+		}
 	}
 	p.mu.Lock()
 	is, ok := p.codes[r.PostForm.Get("code")]

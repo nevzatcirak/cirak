@@ -107,6 +107,8 @@ type Options struct {
 	ProjectAudit func(ProjectAudit)
 	// Code turns the per-workspace code-server surface on (ADR-031 amendment, ADR-038 A1 CS1). nil leaves the gate as it was.
 	Code *CodeOptions
+	// OIDC turns the gate's own login through one OIDC provider on, beside the forward-auth path (LOGIN-L1, ADR-031 A4). nil leaves the gate byte for byte as it was.
+	OIDC *OIDCOptions
 }
 
 // Gate is the http.Handler of the console gate.
@@ -131,6 +133,8 @@ type Gate struct {
 	projectAudit func(ProjectAudit)
 	// code is the per-workspace code-server surface (ADR-038 A1 CS1); nil means it is off.
 	code *codeSurface
+	// oidc is the gate's own login (LOGIN-L1); nil means it is off and no /login route exists.
+	oidc *oidcLogin
 }
 
 var (
@@ -184,6 +188,14 @@ func NewGate(o Options) (*Gate, error) {
 		return nil, err
 	}
 	g.code = code
+	if o.OIDC != nil {
+		if g.oidc, err = newOIDCLogin(*o.OIDC); err != nil {
+			return nil, err
+		}
+		if !g.hosts[o.OIDC.LoginHost] {
+			return nil, errors.New("the OIDC login host must be one of console.hosts")
+		}
+	}
 	switch {
 	case o.ProjectsTransport != nil:
 		g.writeRT = o.ProjectsTransport
@@ -334,6 +346,10 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.serveCode(w, r, peer)
 		return
 	}
+	if g.oidc != nil && strings.HasPrefix(r.URL.Path, loginPrefix) { // LOGIN-L1: the gate's own login; with no provider this branch does not exist
+		g.serveLogin(w, r, peer)
+		return
+	}
 	if g.writeOn() && r.Method == http.MethodPost {
 		g.servePost(w, r, peer)
 		return
@@ -366,18 +382,14 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.refuse(w, peer, http.StatusForbidden, "origin", true, t)
 		return
 	}
-	// Gate 2: the shared secret, before the identity headers are looked at.
-	if !g.secretOK(r) {
-		g.refuse(w, peer, http.StatusForbidden, "secret", true, t)
+	// Gates 2 and 3: the shared secret, before the identity headers are looked at, then the identity pair (or, with the gate's own login on, a session of it).
+	op, via, reason := g.authenticate(r)
+	if reason != "" {
+		g.refuse(w, peer, http.StatusForbidden, reason, true, t)
 		return
 	}
-	// Gate 3: the identity pair.
-	if !g.identityOK(r) {
-		g.refuse(w, peer, http.StatusForbidden, "identity", true, t)
-		return
-	}
-	t.operator = g.ident.User
-	g.journal(Access{Operator: t.operator, Route: t.template, Outcome: "allowed", SessionID: t.session})
+	t.operator = op
+	g.journal(Access{Operator: t.operator, Route: t.template, Outcome: "allowed", SessionID: t.session, Via: via})
 	g.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), targetKey{}, t)))
 }
 
@@ -464,6 +476,24 @@ func originOK(r *http.Request, host string) bool {
 		return v[0] == "https://"+host
 	}
 	return false
+}
+
+// authenticate is gates 2 and 3 in one place. With the gate's own login off it is exactly the two checks that were here (the secret, then the pair) and says "secret" or "identity" as before.
+// With it on, a valid session of the gate wins; a request without one falls to the proxy path, whose refusals are the same words. It returns the operator, how it was proven ("" for the
+// proxy, "oidc" for a session: only the second is told in the journal) and the closed reason of a refusal.
+func (g *Gate) authenticate(r *http.Request) (operator, via, reason string) {
+	if g.oidc != nil {
+		if op, ok := g.oidc.session(r); ok {
+			return op, "oidc", ""
+		}
+	}
+	if !g.secretOK(r) {
+		return "", "", "secret"
+	}
+	if !g.identityOK(r) {
+		return "", "", "identity"
+	}
+	return g.ident.User, "", ""
 }
 
 func (g *Gate) secretOK(r *http.Request) bool {

@@ -13,6 +13,8 @@ type Access struct {
 	Outcome   string `json:"outcome"`
 	Reason    string `json:"reason,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
+	// Via is "oidc" for a request the gate's own login proved (LOGIN-L1) and for the login routes; empty for the forward-auth path, so its lines are as they were.
+	Via string `json:"via,omitempty"`
 }
 
 // slogAccess writes the one structured line of the gate, in the Bridge's AUDIT-01 shape.
@@ -23,6 +25,9 @@ func slogAccess(a Access) {
 	}
 	if a.SessionID != "" {
 		attrs = append(attrs, "session_id", a.SessionID)
+	}
+	if a.Via != "" {
+		attrs = append(attrs, "via", a.Via)
 	}
 	slog.Info("console access", attrs...)
 }

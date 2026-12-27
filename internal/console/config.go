@@ -27,6 +27,9 @@ const (
 	EnvHosts             = "CIRAK_CONSOLE_HOSTS"
 	EnvGateSecretFile    = "CIRAK_CONSOLE_GATE_SECRET_FILE"
 	EnvAllowedIdentities = "CIRAK_CONSOLE_ALLOWED_IDENTITIES"
+	// EnvLogin and EnvLoginProviders are console.login and console.login_providers (LOGIN-L1, ADR-031 A4).
+	EnvLogin          = "CIRAK_CONSOLE_LOGIN"
+	EnvLoginProviders = "CIRAK_CONSOLE_LOGIN_PROVIDERS"
 )
 
 // Config is the gate's configuration: the S1 subset of the console.* keys.
@@ -43,6 +46,10 @@ type Config struct {
 	Hosts            []string   // console.hosts: lower-case DNS names
 	GateSecretFile   string     // console.gate_secret_file
 	Identities       []Identity // console.allowed_identities: exactly one entry in v1
+	// Login is console.login: "" or "proxy" (the forward-auth path alone, today's behaviour) or "both" (that path and one OIDC provider, LOGIN-L1).
+	Login string
+	// Providers is console.login_providers: the one OIDC provider and who may enter through it; used only when Login is "both".
+	Providers []config.ConsoleLoginProvider
 }
 
 // ConfigFromEnv reads the console.* values through the injected environment (the effective configuration of ADR-027).
@@ -53,6 +60,14 @@ func ConfigFromEnv(env func(string) string) (Config, error) {
 		for _, e := range strings.Split(h, ",") {
 			c.Hosts = append(c.Hosts, strings.ToLower(strings.TrimSpace(e)))
 		}
+	}
+	c.Login = env(EnvLogin)
+	if raw := env(EnvLoginProviders); raw != "" {
+		ps, err := config.ParseConsoleLoginProviders(raw)
+		if err != nil {
+			return c, err
+		}
+		c.Providers = ps
 	}
 	if raw := env(EnvAllowedIdentities); raw != "" {
 		ids, err := ParseIdentities(raw)
@@ -125,6 +140,12 @@ func (c Config) Validate() error {
 				return errors.New("console.workspaces_socket must not be the dashboard, projects, extensions, workers or profiles socket: each write surface has its own socket")
 			}
 		}
+	}
+	if err := config.ValidateConsoleLoginMode(c.Login); err != nil {
+		return err
+	}
+	if c.Login == "both" && len(c.Providers) != 1 {
+		return errors.New("console.login=both needs exactly one provider in console.login_providers (the gate does not start with a login mode that has no provider)")
 	}
 	if len(c.Hosts) == 0 {
 		return errors.New("console.hosts is required: the gate does not start without a host list")

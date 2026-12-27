@@ -285,16 +285,13 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 		g.refuseWrite(w, peer, http.StatusForbidden, "origin", true, t, a)
 		return
 	}
-	// Gates 2 and 3: the shared secret, then the identity pair.
-	if !g.secretOK(r) {
-		g.refuseWrite(w, peer, http.StatusForbidden, "secret", true, t, a)
+	// Gates 2 and 3: the shared secret, then the identity pair (or a session of the gate's own login).
+	op, _, reason := g.authenticate(r)
+	if reason != "" {
+		g.refuseWrite(w, peer, http.StatusForbidden, reason, true, t, a)
 		return
 	}
-	if !g.identityOK(r) {
-		g.refuseWrite(w, peer, http.StatusForbidden, "identity", true, t, a)
-		return
-	}
-	a.Operator = g.ident.User
+	a.Operator = op
 	t.operator = a.Operator
 	// CSRF without a token store: the custom header, exactly once, and Sec-Fetch-Site when the browser sends it.
 	if v := headerValues(r.Header, HeaderAction); len(v) != 1 || v[0] != "1" {

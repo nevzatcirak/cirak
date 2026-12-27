@@ -1,0 +1,477 @@
+package console
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/config"
+	"github.com/nevzatcirak/cirak/internal/oidccheck"
+	"github.com/nevzatcirak/cirak/internal/oidccheck/oidctest"
+)
+
+// LOGIN-L1 (ADR-031 A4, D141, D144): the gate's own login through one generic OIDC provider, against the stand-in of slice L0 with each of its faults.
+
+const (
+	rigSecret   = "client-secret-of-the-gate"
+	rigSub      = "user-1" // the stand-in's default sub
+	callbackURL = "https://" + testHost + loginCallback
+)
+
+type journalBox struct {
+	mu  sync.Mutex
+	all []Access
+}
+
+func (j *journalBox) add(a Access) { j.mu.Lock(); j.all = append(j.all, a); j.mu.Unlock() }
+func (j *journalBox) snapshot() []Access {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return append([]Access(nil), j.all...)
+}
+func (j *journalBox) has(outcome, reason string) bool {
+	for _, a := range j.snapshot() {
+		if a.Outcome == outcome && a.Reason == reason {
+			return true
+		}
+	}
+	return false
+}
+
+type countingTransport struct {
+	base http.RoundTripper
+	jwks atomic.Int32
+}
+
+func (c *countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(r.URL.Path, "/jwks") {
+		c.jwks.Add(1)
+	}
+	return c.base.RoundTrip(r)
+}
+
+type oidcRig struct {
+	g    *Gate
+	up   *fakeUpstream
+	p    *oidctest.Provider
+	jr   *journalBox
+	ct   *countingTransport
+	drv  *oidccheck.HTTPDriver
+	mu   sync.Mutex
+	clk  time.Time
+	seen []string
+}
+
+func (r *oidcRig) now() time.Time          { r.mu.Lock(); defer r.mu.Unlock(); return r.clk }
+func (r *oidcRig) advance(d time.Duration) { r.mu.Lock(); r.clk = r.clk.Add(d); r.mu.Unlock() }
+
+func newOIDCRig(t *testing.T, k oidctest.Knobs, tweak ...func(*OIDCOptions)) *oidcRig {
+	t.Helper()
+	p := oidctest.New(k)
+	t.Cleanup(p.Server.Close)
+	p.AllowRedirect(callbackURL)
+	p.RequireSecret(rigSecret)
+	r := &oidcRig{p: p, jr: &journalBox{}, clk: time.Now()}
+	p.Now = r.now
+	r.ct = &countingTransport{base: http.DefaultTransport}
+	o := OIDCOptions{Issuer: p.Issuer, ClientID: oidctest.ClientID, ClientSecret: []byte(rigSecret), Identities: []config.ConsoleLoginIdentity{{Sub: rigSub, Name: "maintainer"}},
+		LoginHost: testHost, AllowHTTP: true, Now: r.now, Client: &http.Client{Transport: r.ct, Timeout: 2 * time.Second}}
+	for _, f := range tweak {
+		f(&o)
+	}
+	g, up, _ := newGate(t, func(g *Options) {
+		g.OIDC = &o
+		g.Journal = r.jr.add
+		g.Observe = func(s string) { r.mu.Lock(); r.seen = append(r.seen, s); r.mu.Unlock() }
+	})
+	r.g, r.up = g, up
+	r.drv = oidccheck.NewHTTPDriver(&http.Client{Timeout: 3 * time.Second}, callbackURL, oidctest.User, oidctest.Password)
+	return r
+}
+
+// bare is a browser request: no forward-auth headers.
+func bare(method, target string, cookies ...*http.Cookie) *http.Request {
+	r := req(method, target, without(HeaderGate), without(HeaderUser), without(HeaderEmail))
+	for _, c := range cookies {
+		r.AddCookie(c)
+	}
+	return r
+}
+
+func cookieOf(w *httptest.ResponseRecorder, name string) *http.Cookie {
+	for _, c := range w.Result().Cookies() {
+		if c.Name == name && c.MaxAge >= 0 && c.Value != "" {
+			return c
+		}
+	}
+	return nil
+}
+
+// walk starts a login, lets the browser do the provider's part and returns the callback request the provider sent it to, with the state cookie the gate set.
+func (r *oidcRig) walk(t *testing.T) (cb *url.URL, state *http.Cookie) {
+	t.Helper()
+	w := serve(r.g, bare("GET", loginStart))
+	if w.Code != http.StatusFound {
+		t.Fatalf("start: %d %q", w.Code, w.Body.String())
+	}
+	state = cookieOf(w, stateCookie)
+	if state == nil {
+		t.Fatal("start set no state cookie")
+	}
+	res, err := r.drv.Authorize(context.Background(), w.Header().Get("Location"))
+	if err != nil || res.Redirect == nil {
+		t.Fatalf("the provider's part: %v", err)
+	}
+	return res.Redirect, state
+}
+
+func (r *oidcRig) callback(cb *url.URL, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	return serve(r.g, bare("GET", cb.RequestURI(), cookies...))
+}
+
+func (r *oidcRig) login(t *testing.T) *http.Cookie {
+	t.Helper()
+	cb, st := r.walk(t)
+	w := r.callback(cb, st)
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "/" {
+		t.Fatalf("callback: %d %q", w.Code, w.Body.String())
+	}
+	c := cookieOf(w, sessionCookie)
+	if c == nil {
+		t.Fatal("no session cookie")
+	}
+	return c
+}
+
+func TestAProviderLoginGivesASessionTheGateAcceptsAndTheRequestIsTheStandardOne(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{})
+	cb, st := r.walk(t)
+	asks := r.p.Authorizations()
+	if len(asks) != 1 {
+		t.Fatalf("%d authorization requests", len(asks))
+	}
+	q := asks[0]
+	if q.Get("response_type") != "code" || q.Get("client_id") != oidctest.ClientID || q.Get("redirect_uri") != callbackURL || q.Get("scope") != "openid" ||
+		q.Get("code_challenge_method") != "S256" || len(q.Get("code_challenge")) != 43 || len(q.Get("state")) < 40 || len(q.Get("nonce")) < 40 || q.Get("prompt") != "" || q.Get("max_age") != "" {
+		t.Errorf("the authorization request: %v", q)
+	}
+	if st.Value != q.Get("state") || !st.Secure || !st.HttpOnly || st.SameSite != http.SameSiteLaxMode || st.Path != "/" || st.Domain != "" || !strings.HasPrefix(st.Name, "__Host-") {
+		t.Errorf("the state cookie: %+v", st)
+	}
+	w := r.callback(cb, st)
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "/" {
+		t.Fatalf("callback: %d %q", w.Code, w.Body.String())
+	}
+	ses := cookieOf(w, sessionCookie)
+	if ses == nil || !ses.Secure || !ses.HttpOnly || ses.SameSite != http.SameSiteLaxMode || ses.Path != "/" || ses.Domain != "" || !strings.HasPrefix(ses.Name, "__Host-") || len(ses.Value) < 40 || ses.MaxAge != int(defaultSession/time.Second) {
+		t.Fatalf("the session cookie: %+v", ses)
+	}
+	if cleared := w.Result().Cookies(); !hasCleared(cleared, stateCookie) {
+		t.Errorf("the state cookie was not cleared: %v", cleared)
+	}
+	if !r.jr.has("login", "") {
+		t.Errorf("no login line: %+v", r.jr.snapshot())
+	}
+	// the session is accepted with none of the forward-auth headers, and the Bridge is told the operator
+	w2 := serve(r.g, bare("GET", "/health", ses))
+	wantStatus(t, "session", w2, r.up, 200)
+	if got := r.up.last(t).Header.Get(HeaderOperator); got != "maintainer" {
+		t.Errorf("operator %q", got)
+	}
+	found := false
+	for _, a := range r.jr.snapshot() {
+		if a.Outcome == "allowed" && a.Via == "oidc" && a.Operator == "maintainer" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the journal does not say the request was proven by the login: %+v", r.jr.snapshot())
+	}
+	// no cookie, no headers: refused with the proxy path's own word
+	n := r.up.count()
+	if w3 := serve(r.g, bare("GET", "/health")); w3.Code != http.StatusForbidden || r.up.count() != n {
+		t.Errorf("no way: %d", w3.Code)
+	}
+}
+
+func hasCleared(cs []*http.Cookie, name string) bool {
+	for _, c := range cs {
+		if c.Name == name && c.MaxAge < 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Each fault of the stand-in makes exactly one refusal, with a closed reason, no session and no upstream call.
+func TestEveryFaultOfTheStandInIsRefusedWithNoSession(t *testing.T) {
+	for name, c := range map[string]struct {
+		k      oidctest.Knobs
+		reason string
+	}{
+		"a wrong issuer":       {oidctest.Knobs{WrongIss: true}, reasonID},
+		"a wrong audience":     {oidctest.Knobs{WrongAud: true}, reasonID},
+		"an expired token":     {oidctest.Knobs{Expired: true}, reasonID},
+		"a wrong nonce":        {oidctest.Knobs{WrongNonce: true}, reasonID},
+		"alg none":             {oidctest.Knobs{AlgNone: true}, reasonID},
+		"an HMAC with the key": {oidctest.Knobs{HMACWithPublic: true}, reasonID},
+		"an unknown key id":    {oidctest.Knobs{UnknownKid: true}, reasonID},
+		"an RS256 key set":     {oidctest.Knobs{Alg: "RS256"}, ""}, // honest: must pass
+	} {
+		r := newOIDCRig(t, c.k)
+		cb, st := r.walk(t)
+		w := r.callback(cb, st)
+		if c.reason == "" {
+			if w.Code != http.StatusFound || cookieOf(w, sessionCookie) == nil {
+				t.Errorf("%s: %d", name, w.Code)
+			}
+			continue
+		}
+		if w.Code != http.StatusForbidden || cookieOf(w, sessionCookie) != nil || !r.jr.has("refused", c.reason) {
+			t.Errorf("%s: %d session=%v journal=%+v", name, w.Code, cookieOf(w, sessionCookie) != nil, r.jr.snapshot())
+		}
+		if body := w.Body.String(); strings.Contains(body, "tester") || strings.Contains(body, "user-1") || strings.Contains(body, st.Value) {
+			t.Errorf("%s: the refusal says something: %q", name, body)
+		}
+		if r.up.count() != 0 {
+			t.Errorf("%s: an upstream call", name)
+		}
+	}
+}
+
+func TestAProviderThatCannotBeTrustedNeverGetsAPageOrASession(t *testing.T) {
+	for name, k := range map[string]oidctest.Knobs{"down": {Down: true}, "no S256": {NoS256: true}, "a discovery with another issuer": {IssuerMismatch: true}} {
+		r := newOIDCRig(t, k)
+		w := serve(r.g, bare("GET", loginStart))
+		if w.Code != http.StatusServiceUnavailable || cookieOf(w, stateCookie) != nil || w.Header().Get("Location") != "" || !r.jr.has("failed", reasonDown) {
+			t.Errorf("%s: %d %v", name, w.Code, r.jr.snapshot())
+		}
+		// the proxy path is untouched by a broken provider
+		wantStatus(t, name+": proxy", serve(r.g, req("GET", "/health")), r.up, 200)
+	}
+	r := newOIDCRig(t, oidctest.Knobs{Slow: true}, func(o *OIDCOptions) { o.Client = &http.Client{Timeout: 200 * time.Millisecond} })
+	start := time.Now()
+	w := serve(r.g, bare("GET", loginStart))
+	if w.Code != http.StatusServiceUnavailable || time.Since(start) > 3*time.Second {
+		t.Errorf("slow: %d after %v", w.Code, time.Since(start))
+	}
+}
+
+func TestAStateIsUsedOnceAndBelongsToTheBrowserThatStartedIt(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{})
+	cb, st := r.walk(t)
+	if w := r.callback(cb, st); w.Code != http.StatusFound {
+		t.Fatalf("first use: %d", w.Code)
+	}
+	if w := r.callback(cb, st); w.Code != http.StatusForbidden || !r.jr.has("refused", reasonState) {
+		t.Errorf("replay: %d %v", w.Code, r.jr.snapshot())
+	}
+	// a callback with no state cookie, with another browser's, with two, or with none in the URL
+	cb2, st2 := r.walk(t)
+	_, otherSt := r.walk(t)
+	for name, w := range map[string]*httptest.ResponseRecorder{
+		"no cookie":      r.callback(cb2),
+		"another cookie": r.callback(cb2, otherSt),
+		"two cookies":    r.callback(cb2, st2, st2),
+		"no state":       serve(r.g, bare("GET", loginCallback+"?code=x", st2)),
+		"two states":     serve(r.g, bare("GET", cb2.RequestURI()+"&state=other", st2)),
+		"an empty code":  serve(r.g, bare("GET", loginCallback+"?state="+url.QueryEscape(st2.Value)+"&code=", st2)),
+	} {
+		if w.Code != http.StatusForbidden || cookieOf(w, sessionCookie) != nil {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+	}
+	// the state of the second walk is still good for the browser that holds it
+	if w := r.callback(cb2, st2); w.Code != http.StatusFound {
+		t.Errorf("the right browser: %d", w.Code)
+	}
+}
+
+func TestAStateOlderThanTenMinutesIsRefused(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{})
+	cb, st := r.walk(t)
+	r.advance(pendingTTL + time.Second)
+	if w := r.callback(cb, st); w.Code != http.StatusForbidden || !r.jr.has("refused", reasonState) {
+		t.Errorf("%d %v", w.Code, r.jr.snapshot())
+	}
+}
+
+func TestAnIdentityNotInTheListIsRefusedAndTheEmailNeverMatters(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{})
+	r.p.SetSub("a-stranger")
+	cb, st := r.walk(t)
+	if w := r.callback(cb, st); w.Code != http.StatusForbidden || cookieOf(w, sessionCookie) != nil || !r.jr.has("refused", reasonIdentity) {
+		t.Errorf("a stranger: %d %v", w.Code, r.jr.snapshot())
+	}
+	// a sub that only looks like the allowed one
+	for _, sub := range []string{"user-1 ", "User-1", "user-1\u200b", "user-10", "user-"} {
+		r.p.SetSub(sub)
+		cb, st := r.walk(t)
+		if w := r.callback(cb, st); w.Code != http.StatusForbidden {
+			t.Errorf("%q: %d", sub, w.Code)
+		}
+	}
+}
+
+func TestAWrongClientSecretIsATokenExchangeFailure(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{}, func(o *OIDCOptions) { o.ClientSecret = []byte("not-the-secret") })
+	cb, st := r.walk(t)
+	if w := r.callback(cb, st); w.Code != http.StatusForbidden || !r.jr.has("refused", reasonToken) {
+		t.Errorf("%d %v", w.Code, r.jr.snapshot())
+	}
+}
+
+func TestAnErrorOrAnotherIssuerInTheCallbackIsRefused(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{})
+	cb, st := r.walk(t)
+	q := cb.Query()
+	q.Set("iss", "https://evil.example")
+	if w := serve(r.g, bare("GET", loginCallback+"?"+q.Encode(), st)); w.Code != http.StatusForbidden {
+		t.Errorf("another issuer: %d", w.Code)
+	}
+	cb, st = r.walk(t)
+	q = url.Values{"state": {st.Value}, "error": {"access_denied"}, "error_description": {"<script>"}}
+	w := serve(r.g, bare("GET", loginCallback+"?"+q.Encode(), st))
+	if w.Code != http.StatusForbidden || !r.jr.has("refused", reasonProvider) || strings.Contains(w.Body.String(), "script") {
+		t.Errorf("an error from the provider: %d %q", w.Code, w.Body.String())
+	}
+	// an honest issuer parameter is accepted
+	cb, st = r.walk(t)
+	q = cb.Query()
+	q.Set("iss", r.p.Issuer)
+	if w := serve(r.g, bare("GET", loginCallback+"?"+q.Encode(), st)); w.Code != http.StatusFound {
+		t.Errorf("the right issuer parameter: %d", w.Code)
+	}
+}
+
+func TestTheSessionExpiresEndsAtLogoutAndOnlyOneCookieCounts(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{}, func(o *OIDCOptions) { o.SessionTTL = time.Hour })
+	ses := r.login(t)
+	wantStatus(t, "fresh", serve(r.g, bare("GET", "/health", ses)), r.up, 200)
+	other := &http.Cookie{Name: sessionCookie, Value: strings.Repeat("x", 43)}
+	for name, w := range map[string]*httptest.ResponseRecorder{
+		"a guessed id":  serve(r.g, bare("GET", "/health", other)),
+		"two cookies":   serve(r.g, bare("GET", "/health", ses, other)),
+		"a short value": serve(r.g, bare("GET", "/health", &http.Cookie{Name: sessionCookie, Value: "abc"})),
+	} {
+		if w.Code != http.StatusForbidden {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+	}
+	n := r.up.count()
+	// logout ends it at once
+	w := serve(r.g, bare("GET", loginLogout, ses))
+	if w.Code != http.StatusFound || !hasCleared(w.Result().Cookies(), sessionCookie) {
+		t.Errorf("logout: %d", w.Code)
+	}
+	if w := serve(r.g, bare("GET", "/health", ses)); w.Code != http.StatusForbidden || r.up.count() != n {
+		t.Errorf("after logout: %d", w.Code)
+	}
+	ses = r.login(t)
+	r.advance(time.Hour + time.Second)
+	if w := serve(r.g, bare("GET", "/health", ses)); w.Code != http.StatusForbidden {
+		t.Errorf("expired: %d", w.Code)
+	}
+}
+
+func TestOnlySixteenSessionsAreHeld(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{})
+	first := r.login(t)
+	for i := 0; i < maxSessions; i++ {
+		r.advance(time.Second)
+		r.login(t)
+	}
+	if w := serve(r.g, bare("GET", "/health", first)); w.Code != http.StatusForbidden {
+		t.Errorf("the oldest session survived the cap: %d", w.Code)
+	}
+}
+
+func TestTheProxyPathIsUnchangedWithTheLoginOnAndTheLoginRoutesAreStrict(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{})
+	w := serve(r.g, req("GET", "/health"))
+	wantStatus(t, "proxy", w, r.up, 200)
+	if got := r.up.last(t).Header.Get(HeaderOperator); got != testUser {
+		t.Errorf("operator %q", got)
+	}
+	for _, a := range r.jr.snapshot() {
+		if a.Via != "" {
+			t.Errorf("the proxy path's line says %q", a.Via)
+		}
+	}
+	foreign := func(rq *http.Request) { rq.Host = "evil.example" }
+	origin := func(rq *http.Request) { rq.Header.Set("Origin", "https://evil.example") }
+	for name, c := range map[string]struct {
+		rq   *http.Request
+		want int
+	}{
+		"a POST to start":    {bare("POST", loginStart), http.StatusMethodNotAllowed},
+		"a query on start":   {bare("GET", loginStart+"?x=1"), http.StatusNotFound},
+		"a query on logout":  {bare("GET", loginLogout+"?x=1"), http.StatusNotFound},
+		"an unknown route":   {bare("GET", loginPrefix+"other"), http.StatusNotFound},
+		"a foreign host":     {req("GET", loginStart, without(HeaderGate), foreign), http.StatusForbidden},
+		"a foreign Origin":   {req("GET", loginStart, without(HeaderGate), origin), http.StatusForbidden},
+		"a body on callback": {func() *http.Request { q := bare("GET", loginCallback); q.ContentLength = 3; return q }(), http.StatusBadRequest},
+	} {
+		if w := serve(r.g, c.rq); w.Code != c.want {
+			t.Errorf("%s: %d, want %d", name, w.Code, c.want)
+		}
+	}
+}
+
+func TestAnUnknownKeyIdRefetchesTheKeysAtMostOncePerMinute(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{UnknownKid: true})
+	for i := 0; i < 4; i++ {
+		cb, st := r.walk(t)
+		if w := r.callback(cb, st); w.Code != http.StatusForbidden {
+			t.Fatalf("round %d: %d", i, w.Code)
+		}
+	}
+	if n := r.ct.jwks.Load(); n != 2 { // the first fetch, and one more for the unknown kid within the minute
+		t.Errorf("%d fetches of the key set in four logins within a minute, want 2", n)
+	}
+	r.advance(2 * time.Minute)
+	cb, st := r.walk(t)
+	r.callback(cb, st)
+	if n := r.ct.jwks.Load(); n != 3 {
+		t.Errorf("%d fetches after the minute, want 3", n)
+	}
+}
+
+func TestWithoutAProviderThereAreNoLoginRoutes(t *testing.T) {
+	g, up, _ := newGate(t)
+	for _, p := range []string{loginStart, loginCallback, loginLogout} {
+		wantStatus(t, p, serve(g, bare("GET", p)), up, 404)
+		wantStatus(t, p+" with the headers", serve(g, req("GET", p)), up, 404)
+	}
+	wantStatus(t, "no way", serve(g, bare("GET", "/health")), up, 403)
+}
+
+func TestTheLoginHostAndTheIssuerAreChecked(t *testing.T) {
+	good := OIDCOptions{Issuer: "https://id.example.test/realms/x", ClientID: "c", ClientSecret: []byte("sssssssss"), Identities: []config.ConsoleLoginIdentity{{Sub: "a"}}, LoginHost: testHost}
+	bad := map[string]func(*OIDCOptions){
+		"another host":              func(o *OIDCOptions) { o.LoginHost = "other.example.test" },
+		"an http issuer":            func(o *OIDCOptions) { o.Issuer = "http://id.example.test" },
+		"a trailing slash":          func(o *OIDCOptions) { o.Issuer = "https://id.example.test/" },
+		"no secret":                 func(o *OIDCOptions) { o.ClientSecret = nil },
+		"no identity":               func(o *OIDCOptions) { o.Identities = nil },
+		"five identities":           func(o *OIDCOptions) { o.Identities = make([]config.ConsoleLoginIdentity, 5) },
+		"an identity without a sub": func(o *OIDCOptions) { o.Identities = []config.ConsoleLoginIdentity{{Sub: ""}} },
+	}
+	for name, f := range bad {
+		o := good
+		f(&o)
+		if _, err := NewGate(Options{Hosts: []string{testHost}, Secret: []byte(testSecret), Identity: Identity{User: testUser, Email: testEmail}, Transport: &fakeUpstream{}, OIDC: &o}); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	o := good
+	if _, err := NewGate(Options{Hosts: []string{testHost}, Secret: []byte(testSecret), Identity: Identity{User: testUser, Email: testEmail}, Transport: &fakeUpstream{}, OIDC: &o}); err != nil {
+		t.Errorf("the good options: %v", err)
+	}
+}
