@@ -299,12 +299,12 @@ func main() {
 		log.Print("CIRAK_PERMISSION_INCARNATION=observed has no effect: CIRAK_PERMISSION_RELAY=off starts no tracker")
 	}
 	startNotices = previousStopRow(env) // task #1491: the Previous stop row of the Health page, from the run record and the manager's stop time
-	dash, err := openDashboardWith(env, func() dashboard.Source { return mcpServer.DashboardSource(nil) }, workspacePagesSource(env, wsrt))
+	dash, err := openDashboardWith(env, func() dashboard.Source { return mcpServer.DashboardSource(nil) }, workspacePagesSource(env, wsrt), projectPagesSource(env, pw, wsrt))
 	if err != nil {
 		log.Fatal(err)
 	}
 	// ADR-033 S5: the dedicated projects socket for the console's two POST templates; inert unless console.projects_socket is set.
-	psock, err := openProjectsSocket(env, pw, cfg.readOnly)
+	psock, err := openProjectsSocketWith(env, pw, cfg.readOnly, projectLimitsCheck(wsrt))
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -39,8 +39,16 @@ func (p *Provider) workRights(ctx context.Context, id workspace.ID, tpl workspac
 	if has, _ := p.hasProxy(ctx, id); !has { // the proxy is the workspace's own (its labels), not another's: a missing one or an error is no proxy
 		return false, errWorkProxy
 	}
-	if !p.pinnedWorkBody(id, tpl, c) {
-		if p.madeByAnotherRelease(id, tpl, c) {
+	rec, err := p.cfg.Registry.Get(ctx, id)
+	if err != nil {
+		return false, errWorkBody
+	}
+	lim, ok := p.limitsOf(rec)
+	if !ok {
+		lim = workspace.TemplateLimits(tpl)
+	}
+	if !p.pinnedWorkBody(id, tpl, lim, c) {
+		if p.madeByAnotherRelease(id, tpl, lim, c) {
 			return false, errWorkOld // still a refusal: nothing runs in it; only the word says whose it is (WS-UPGRADE slice 1)
 		}
 		return false, errWorkBody
@@ -56,7 +64,7 @@ var legacyTmpfs = []string{"size=1g", "rw,noexec,nosuid,nodev,size=1g"}
 // work rights label, and it becomes exactly the pinned body once the known differences of earlier releases are undone (the parts folder under another path, the /tmp of before D127, no git
 // configuration mount before D133) and at least one of them was undone. Anything else that differs (a capability, another source, a writable parts mount, an unknown /tmp) is not
 // "another release's" and stays workspace_work_body. It only chooses the closed word of a refusal: it never lets a run start.
-func (p *Provider) madeByAnotherRelease(id workspace.ID, tpl workspace.Template, c containerInfo) bool {
+func (p *Provider) madeByAnotherRelease(id workspace.ID, tpl workspace.Template, lim workspace.Limits, c containerInfo) bool {
 	if c.Config.Labels["cirak.workspace"] != string(id) || c.Config.Labels["cirak.bridge"] != p.cfg.BridgeID || c.Config.Labels[LabelRights] != workspace.RightsWork {
 		return false
 	}
@@ -79,7 +87,14 @@ func (p *Provider) madeByAnotherRelease(id workspace.ID, tpl workspace.Template,
 		n.Mounts = append(n.Mounts, mountPoint{Type: "bind", Source: filepath.Join(p.cfg.StateDir, string(id), "claude", gitConfigFile), Destination: GitConfigPath})
 		undone++
 	}
-	return undone > 0 && p.pinnedWorkBody(id, tpl, n)
+	// P1-1 of #2043 (task #2051): rc.22 made a work container with Memory and NO MemorySwap; a daemon that accounts swap stores that as 2 x Memory. Exactly that, with the Memory the limits in
+	// force say, is a difference of an earlier release (alone, too) and is undone to the swap this host stores for the limit (swapFor). Any other swap value, or a Memory that is not the one in
+	// force, is somebody else's change and stays workspace_work_body.
+	if mem := int64(lim.MemoryMiB) << 20; lim.MemoryMiB >= 1 && c.HostConfig.Memory == mem && c.HostConfig.MemorySwap == 2*mem && p.swapFor(mem) != 2*mem {
+		n.HostConfig.MemorySwap = p.swapFor(mem)
+		undone++
+	}
+	return undone > 0 && p.pinnedWorkBody(id, tpl, lim, n)
 }
 
 // partsSibling is the form an installation gives its parts directories: `apps` or `apps-<release>` (a word of letters, digits, dot, dash and underscore), next to each other in one directory.
@@ -113,11 +128,16 @@ func hasWord(list []string, want string) bool {
 	return false
 }
 
-// pinnedWorkBody is whether the container the daemon reports is the pinned body of 7.3 with the rights of a work template: every capability dropped and none added, no privileged
+// pinnedWorkBody is whether the container the daemon reports (with the limits the record says it was made with, lim) is the pinned body of 7.3 with the rights of a work template: every capability dropped and none added, no privileged
 // flag, no-new-privileges and no other security option, a read-only root, the workspace's own network, no device, no shared namespace, a numeric non-root user, and exactly the
 // mounts the Bridge makes (nothing else: not the OpenCode provider keys, not another secret).
-func (p *Provider) pinnedWorkBody(id workspace.ID, tpl workspace.Template, c containerInfo) bool {
+func (p *Provider) pinnedWorkBody(id workspace.ID, tpl workspace.Template, lim workspace.Limits, c containerInfo) bool {
 	h := c.HostConfig
+	// LIMITS-1 (D139 DQ-8): the container carries exactly the recorded limits, and its swap is its memory: a container whose limits anyone else changed, or that was made before the swap
+	// was set, is not the pinned one (it is re-made, not trusted)
+	if mem := int64(lim.MemoryMiB) << 20; lim.MemoryMiB < 1 || h.Memory != mem || h.MemorySwap != p.swapFor(mem) || h.NanoCpus != int64(lim.CPUs)*1_000_000_000 || h.PidsLimit != lim.PIDs {
+		return false
+	}
 	if h.Privileged || len(h.CapAdd) != 0 || !hasWord(h.CapDrop, "ALL") || !h.ReadonlyRootfs || h.NetworkMode != NetworkName(id) {
 		return false
 	}

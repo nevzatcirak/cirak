@@ -1,7 +1,9 @@
 package docker
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -85,6 +87,28 @@ func TestAContainerMadeByAnotherReleaseIsToldApartFromOneThatWasChanged(t *testi
 			setMountSource(r, AppsMount, oldParts("rc22"))
 			r.container().Labels["cirak.bridge"] = "someone-else"
 		}, workspace.ReasonWorkBody},
+		// P1-1 of #2043 (task #2051): rc.22 made a work container with Memory and no MemorySwap, which a daemon that accounts swap stores as 2 x Memory. That value, with the Memory the limits in
+		// force say, is a difference of an earlier release (alone, too); any other swap, or a changed Memory, is somebody else's change.
+		{"the swap rc.22 left (2 x memory) and nothing else", func(r *execRig) { setSwap(r, 2) }, reasonOld},
+		{"the swap rc.22 left AND its old parts folder", func(r *execRig) {
+			setSwap(r, 2)
+			setMountSource(r, AppsMount, oldParts("rc22"))
+		}, reasonOld},
+		{"the swap rc.22 left AND a capability added", func(r *execRig) {
+			setSwap(r, 2)
+			hostCfg(r.container())["CapAdd"] = []any{"SYS_ADMIN"}
+		}, workspace.ReasonWorkBody},
+		{"a swap of 3 x memory", func(r *execRig) { setSwap(r, 3) }, workspace.ReasonWorkBody},
+		{"a swap of 1.5 x memory", func(r *execRig) { setSwapMiB(r, 6144) }, workspace.ReasonWorkBody},
+		{"no swap at all (-1) where swap is accounted", func(r *execRig) { hostCfg(r.container())["MemorySwap"] = float64(-1) }, workspace.ReasonWorkBody},
+		{"2 x a memory that is not the limits in force", func(r *execRig) {
+			hostCfg(r.container())["Memory"] = float64(int64(8192) << 20)
+			hostCfg(r.container())["MemorySwap"] = float64(int64(16384) << 20)
+		}, workspace.ReasonWorkBody},
+		{"the memory of the limits in force, swap 2 x, CPUs changed", func(r *execRig) {
+			setSwap(r, 2)
+			hostCfg(r.container())["NanoCpus"] = float64(7_000_000_000)
+		}, workspace.ReasonWorkBody},
 		{"an old difference in a container of another workspace", func(r *execRig) {
 			setMountSource(r, AppsMount, oldParts("rc22"))
 			r.container().Labels["cirak.workspace"] = string(wsB)
@@ -117,5 +141,70 @@ func TestAContainerNamesThePartsItWasMadeWith(t *testing.T) {
 	want := digestOf(t, goodTree())
 	if got := r.container().Labels["cirak.parts"]; got != want {
 		t.Errorf("the parts label is %q, want the template's pin %q", got, want)
+	}
+}
+
+// setSwap sets the container's MemorySwap to k times its Memory; setSwapMiB to a number of MiB.
+func setSwap(r *execRig, k int) {
+	h := hostCfg(r.container())
+	h["MemorySwap"] = h["Memory"].(float64) * float64(k)
+}
+
+func setSwapMiB(r *execRig, mib int) {
+	hostCfg(r.container())["MemorySwap"] = float64(int64(mib) << 20)
+}
+
+// P1-1 of #2043: a container whose only difference is rc.22's swap is re-made at the next start, with the swap THIS host stores (the memory where swap is accounted, -1 where it is not), and
+// the run works in it; nothing else of it changes.
+func TestAContainerWithOnlyTheSwapOfRc22IsRemadeWithTheSwapOfTheHost(t *testing.T) {
+	for _, noSwap := range []bool{false, true} {
+		r := newWorkRig(t, "work")
+		mem := hostCfg(r.container())["Memory"].(float64)
+		if noSwap {
+			r.d.NoSwapLimit = true
+			r.p.mu.Lock()
+			r.p.ok = false
+			r.p.mu.Unlock()
+		}
+		if err := r.p.Stop(context.Background(), wsA); err != nil {
+			t.Fatal(err)
+		}
+		setSwap(r, 2)
+		n := len(r.d.Requests())
+		if err := r.p.Start(context.Background(), wsA); err != nil {
+			t.Fatalf("noSwap=%v: %v", noSwap, err)
+		}
+		want := mem
+		if noSwap {
+			want = -1
+		}
+		if got := hostCfg(r.container())["MemorySwap"]; got != want {
+			t.Errorf("noSwap=%v: the re-made container's swap is %v, want %v", noSwap, got, want)
+		}
+		made := false
+		for _, s := range r.since(n) {
+			made = made || strings.Contains(s, "containers/create")
+		}
+		if !made {
+			t.Errorf("noSwap=%v: no container was made: %q", noSwap, r.since(n))
+		}
+		if _, err := r.p.ClaudeSpawner(wsA); err != nil {
+			t.Errorf("noSwap=%v: the re-made container is refused: %v", noSwap, err)
+		}
+	}
+	// somebody else's swap is never undone: the start refuses and makes nothing
+	r := newWorkRig(t, "work")
+	if err := r.p.Stop(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	setSwap(r, 3)
+	n := len(r.d.Requests())
+	if err := r.p.Start(context.Background(), wsA); err != nil {
+		t.Logf("start: %v", err)
+	}
+	for _, s := range r.since(n) {
+		if strings.Contains(s, "containers/create") {
+			t.Errorf("a container with a swap of 3 x memory was replaced: %q", s)
+		}
 	}
 }

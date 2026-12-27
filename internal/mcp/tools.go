@@ -228,8 +228,16 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 			}
 			p.MaxLength = intp(128)
 		case "agent":
+			if name == "create_session" { // SHARE-1: an agent of a project's workspace, a directory name
+				p.Pattern, p.MaxLength = agentName.String(), intp(16)
+				break
+			}
 			p.Pattern = `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`
 			p.MaxLength = intp(64)
+		case "workspace":
+			if name == "create_session" { // SPLIT-1: the name of a project's workspace, the same shape as an agent's
+				p.Pattern, p.MaxLength = agentName.String(), intp(16)
+			}
 		case "confirm_tree_size":
 			// ADR-036 guard 6: the live tree size, 1 to 200.
 			p.Minimum, p.Maximum = floatp(1), floatp(deleteMaxNodes)

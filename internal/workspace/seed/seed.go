@@ -35,16 +35,23 @@ func (e *Error) Error() string { return "workspace seed refused: " + e.Reason }
 
 // The closed reasons.
 const (
-	ReasonInvalid       = "seed_invalid_request"   // the request itself is not clean (a path, a name, a remote)
-	ReasonSource        = "seed_source_unsafe"     // the project's clone is not a plain clone the seed will copy
-	ReasonTooLarge      = "seed_too_large"         // the source, or the copy while it was made, passed the bound
-	ReasonGitOld        = "git_too_old"            // git cannot run the seed's argv: its version does not parse or is below the feature floor 2.30 (not a security floor)
-	ReasonGitUnavail    = "git_unavailable"        // git could not be started
-	ReasonFailed        = "seed_failed"            // git, the check of its result or the grant failed
-	ReasonTimeout       = "seed_timeout"           // the seed did not finish in time (the half-made copy is removed at the next call)
-	ReasonStarted       = "seed_started"           // the container has run: nothing is written, nothing is removed
-	ReasonNotEmpty      = "seed_workdir_not_empty" // work/ holds something and no marker says the seed made it
-	ReasonMarker        = "seed_marker"            // the marker is not one of the two words
+	ReasonInvalid    = "seed_invalid_request"   // the request itself is not clean (a path, a name, a remote)
+	ReasonSource     = "seed_source_unsafe"     // the project's clone is not a plain clone the seed will copy
+	ReasonTooLarge   = "seed_too_large"         // the source, or the copy while it was made, passed the bound
+	ReasonGitOld     = "git_too_old"            // git cannot run the seed's argv: its version does not parse or is below the feature floor 2.30 (not a security floor)
+	ReasonGitUnavail = "git_unavailable"        // git could not be started
+	ReasonFailed     = "seed_failed"            // git, the check of its result or the grant failed
+	ReasonTimeout    = "seed_timeout"           // the seed did not finish in time (the half-made copy is removed at the next call)
+	ReasonStarted    = "seed_started"           // the container has run: nothing is written, nothing is removed
+	ReasonNotEmpty   = "seed_workdir_not_empty" // work/ holds something and no marker says the seed made it
+	ReasonMarker     = "seed_marker"            // the marker is not one of the two words
+	// SHARE-1 (ADR-022 A2): the closed words of an agent's copy. The caller maps them onto the provider's: agent_exists is workspace_agent_exists, agent_branch is workspace_agent_branch,
+	// agent_no_space is workspace_storage (and every other refusal of the copy is workspace_storage too).
+	ReasonAgentExists   = "agent_exists"   // work/<agent> is taken: nothing in work/ is touched
+	ReasonAgentBranch   = "agent_branch"   // cirak/<agent> cannot be made (the repository's own branch is named `cirak`, or git refused)
+	ReasonNoSpace       = "agent_no_space" // the free-space check ran before the clone and refused
+	layoutName          = "layout"         // `<dir>/layout`: the word 2 for a workspace of layout 2; no file is layout 1
+	stageName           = "stage"          // `<dir>/stage/<agent>`: where an agent's copy is made, a directory of the Bridge's own that the container never sees
 	maxMarkerBytes      = 16
 	markerName          = "seed"
 	markerCopying       = "copying"
@@ -56,6 +63,12 @@ const (
 )
 
 func refuse(reason string) error { return &Error{Reason: reason} }
+
+// agentPattern is an agent's name (ADR-022 A2 2.1): it is a directory name under work/, so it can never be a path.
+var agentPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
+
+// ValidAgent reports whether s is an agent name.
+func ValidAgent(s string) bool { return agentPattern.MatchString(s) }
 
 // Git is what the seed needs of git: run it, and ask its version. The production one is ExecGit; the tests use a fake (a fake git never touches a tree) or the real one.
 type Git interface {
@@ -125,6 +138,8 @@ type Request struct {
 	// Recheck asks that proof again. The seed calls it after the copy and before the grant, and again before the marker `done`: a start in between (the console's Start, any other starter)
 	// ends the seed as seed_started, with the marker left `copying` and no grant or `done` written. A request without it is not clean; an error from it is "started" (fail closed).
 	Recheck func(ctx context.Context) (neverStarted bool, err error)
+	// Agent is SHARE-1's layout 2: the name of the workspace's first agent, whose repository is made at work/<Agent> (and `<Dir>/layout` says 2). Empty is layout 1: the repository is work/ itself.
+	Agent string
 }
 
 var versionLine = regexp.MustCompile(`^git version ([0-9]+)\.([0-9]+)\.([0-9]+)(?:[.-][A-Za-z0-9._-]*)?$`)
@@ -160,6 +175,9 @@ func cleanAbs(p string) bool { return p != "" && filepath.IsAbs(p) && filepath.C
 // closed refusal and nothing is written.
 func (s *Seeder) Seed(ctx context.Context, req Request) error {
 	if s.Git == nil || !cleanAbs(s.HomeDir) || s.MaxBytes <= 0 || !cleanAbs(req.Dir) || !cleanAbs(req.Source) || req.ContainerUID == 0 || req.ContainerUID == s.BridgeUID || req.Recheck == nil {
+		return refuse(ReasonInvalid)
+	}
+	if req.Agent != "" && !ValidAgent(req.Agent) {
 		return refuse(ReasonInvalid)
 	}
 	if _, err := projects.ParseRemote(req.Remote.String(), []string{req.Remote.Org}); err != nil {
@@ -234,18 +252,34 @@ func (s *Seeder) Seed(ctx context.Context, req Request) error {
 			return refuse(ReasonFailed)
 		}
 	}
+	if req.Agent != "" { // layout 2: said before anything is written into work/, so that a crash leaves a seed that is seeded again as layout 2
+		if writeFileAtomic(wsRoot, layoutName, "2") != nil {
+			return refuse(ReasonFailed)
+		}
+	} else {
+		_ = wsRoot.Remove(layoutName) // a layout 1 seed after a crashed layout 2 one: the word of the old attempt is not this workspace's
+	}
 	work := filepath.Join(req.Dir, "work")
-	if err := s.clone(ctx, req, work, home, env); err != nil {
+	target := work
+	if req.Agent != "" {
+		target = filepath.Join(work, req.Agent)
+	}
+	if err := s.clone(ctx, req, target, home, env); err != nil {
 		return err
 	}
-	if projects.VerifyClone(work, req.Remote) != nil {
+	if projects.VerifyClone(target, req.Remote) != nil {
 		return refuse(ReasonFailed)
 	}
-	_ = workRoot.RemoveAll(".git/logs")                   // belt and braces for core.logAllRefUpdates=false: a reflog would name the source path and the Bridge host's identity
-	if err := s.stillNeverStarted(ctx, req); err != nil { // the proof is a snapshot: a start since it was taken leaves the copy as it is
+	if req.Agent != "" {
+		if err := s.agentBranch(ctx, home, env, target, req.Agent); err != nil {
+			return err
+		}
+	}
+	_ = workRoot.RemoveAll(filepath.Join(req.Agent, ".git/logs")) // belt and braces for core.logAllRefUpdates=false: a reflog would name the source path and the Bridge host's identity (after the branch, which may write one)
+	if err := s.stillNeverStarted(ctx, req); err != nil {         // the proof is a snapshot: a start since it was taken leaves the copy as it is
 		return err
 	}
-	if _, err := docker.GrantTree(work, s.BridgeUID, req.ContainerUID, 0); err != nil {
+	if _, err := docker.GrantTree(target, s.BridgeUID, req.ContainerUID, 0); err != nil {
 		return refuse(ReasonFailed)
 	}
 	if err := s.stillNeverStarted(ctx, req); err != nil {
@@ -490,8 +524,11 @@ func readMarker(r *os.Root) (string, error) {
 }
 
 // writeMarker replaces the marker atomically (a temporary file, a sync, a rename, a sync of the directory): a crash leaves the old word or the new one, never a torn one.
-func writeMarker(r *os.Root, word string) error {
-	const tmp = markerName + ".tmp"
+func writeMarker(r *os.Root, word string) error { return writeFileAtomic(r, markerName, word) }
+
+// writeFileAtomic is writeMarker for any one short file of the workspace directory.
+func writeFileAtomic(r *os.Root, name, word string) error {
+	tmp := name + ".tmp"
 	_ = r.Remove(tmp)
 	f, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
@@ -508,7 +545,7 @@ func writeMarker(r *os.Root, word string) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := r.Rename(tmp, markerName); err != nil {
+	if err := r.Rename(tmp, name); err != nil {
 		return err
 	}
 	d, err := r.Open(".")

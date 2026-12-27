@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/theme.js
+//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-projects.js assets/theme.js
 var assets embed.FS
 
 // The script files (ADR-023 A1.6, D34): a shared core that every page loads and one script per page kind, loaded
@@ -35,6 +35,9 @@ const (
 	// scriptWorkspaces is the script of the page of one workspace (ADR-038 A6 section 7, D112; WS-CLEAN-2): the Clear downloads button. It has a cap of its own (4 KiB) outside the
 	// D94 sum, and the page loads it only when the button is there (a stopped workspace, the write socket on).
 	scriptWorkspaces = "dashboard-workspaces.js"
+	// scriptProjects is the script of the page of one project (LIMITS-FORM, ADR-022 A2 section 5.1): the limits form. It has a cap of its own (4 KiB) outside the D94 sum, and the page
+	// loads it only when the form is there (the write surface on and a template to check against).
+	scriptProjects = "dashboard-projects.js"
 )
 
 // scriptFiles lists the four dashboard*.js scripts, in the order a page loads them at the end of its body.
@@ -42,7 +45,7 @@ var scriptFiles = []string{scriptCore, scriptList, scriptDetail, scriptAudit}
 
 // allScripts is every script the server serves: the four above, then theme.js. Every route, every cap and every
 // scan of the scripts runs over this one table.
-var allScripts = append(append([]string{}, scriptFiles...), scriptTheme, scriptExtensions, scriptTranscript, scriptProfiles, scriptConnections, scriptWorkspaces)
+var allScripts = append(append([]string{}, scriptFiles...), scriptTheme, scriptExtensions, scriptTranscript, scriptProfiles, scriptConnections, scriptWorkspaces, scriptProjects)
 
 // contentSecurityPolicy is the ADR-023 section 3 policy, verbatim.
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
@@ -143,6 +146,8 @@ type Options struct {
 	// Workspaces is the read-only reader of the workspace pages (ADR-038 A6 TF1b). Nil (no docker provider): both routes answer 404 and the menu has no entry. It carries no
 	// write method.
 	Workspaces WorkspacesSource
+	// Projects is the read-only reader of the project pages (LIMITS-FORM). Nil: both routes answer 404 and the menu has no entry. It carries no write method.
+	Projects ProjectPagesSource
 	// WorkerAdd is the read-only reader of the add-worker page (D91, task #1448). Nil: the page says it is not enabled. It carries no write method.
 	WorkerAdd WorkerAddSource
 }
@@ -166,6 +171,8 @@ func routes(src Source, opts Options) []Route {
 		{Path: workersPrefix, Methods: getHead, Handler: d.extensionsHandler(), Prefix: true, Data: true},
 		{Path: profilesRoute, Methods: getHead, Handler: d.profilesHandler(false), Data: true},
 		{Path: profilesPrefix, Methods: getHead, Handler: d.profilesHandler(true), Prefix: true, Data: true},
+		{Path: projectsRoute, Methods: getHead, Handler: d.projectsHandler(false), Data: true},
+		{Path: projectsPrefix, Methods: getHead, Handler: d.projectsHandler(true), Prefix: true, Data: true},
 		{Path: workspacesRoute, Methods: getHead, Handler: d.workspacesHandler(false), Data: true},
 		{Path: workspacesPrefix, Methods: getHead, Handler: d.workspacesHandler(true), Prefix: true, Data: true},
 		{Path: "/audit", Methods: getHead, Handler: d.auditPageHandler()},

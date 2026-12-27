@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -29,6 +30,12 @@ const (
 	// EnvCodeServerExecRelay (CS2-START, ADR-038 A1 CS2) is the ninth key, workspace.code_server_exec_relay: "1" lets the editor of a workspace whose template has `apps.code_server` be
 	// started on the first connection and reached through the wrapper's relay exec; "0" or unset keeps it closed. Docker provider only.
 	EnvCodeServerExecRelay = "CIRAK_WORKSPACE_CODE_SERVER_EXEC_RELAY"
+	// EnvHostMemoryMiB (LIMITS-1, ADR-022 A2 section 5.4) is workspace.host_memory_mib: the most the memory limits of the running workspaces may add up to, in MiB. Unset: three quarters of
+	// the host's memory, read at start-up. Docker provider only.
+	EnvHostMemoryMiB = "CIRAK_WORKSPACE_HOST_MEMORY_MIB"
+	// EnvHostDiskGiB (SPLIT-1, ADR-022 A2 section 5.4) is workspace.host_disk_gib: the most the disk_gib of the workspaces that are not deleted may add up to, in GiB. Unset: the size of
+	// the state directory's file system less 10 GiB, read at start-up. Not counted under an xfs project quota (the quota is the bound). Docker provider only.
+	EnvHostDiskGiB = "CIRAK_WORKSPACE_HOST_DISK_GIB"
 )
 
 // Settings are the validated workspace keys. Absent means the host provider and nothing else.
@@ -51,9 +58,43 @@ type Settings struct {
 	DefaultTemplate string
 	// CodeServerExecRelay is workspace.code_server_exec_relay (CS2): the editor is reachable. Default false.
 	CodeServerExecRelay bool
+	// HostMemoryMiB is workspace.host_memory_mib (LIMITS-1): zero means "not set": the Bridge then takes three quarters of the host's memory (HostMemoryDefault).
+	HostMemoryMiB int
+	// HostDiskGiB is workspace.host_disk_gib (SPLIT-1): zero means "not set": the Bridge then takes the state directory's file system size less 10 GiB (HostDiskDefault).
+	HostDiskGiB int
 	// ADR-038 A1 RG1: the global registry allowlist (nil: no restriction) and the operator's own registries.
 	RegistryAllow []string
 	OwnRegistries []OwnRegistry
+}
+
+// The bounds of workspace.host_memory_mib: 256 MiB to 16 TiB.
+const (
+	MinHostMemoryMiB = 256
+	MaxHostMemoryMiB = 16 << 20
+)
+
+// The bounds of workspace.host_disk_gib: 1 GiB to 1 PiB.
+const (
+	MinHostDiskGiB = 1
+	MaxHostDiskGiB = 1 << 20
+)
+
+// HostDiskDefault is the disk bound when workspace.host_disk_gib is not set: the state directory's file system size (fsGiB, read at start-up) less 10 GiB, and never less than the smallest
+// bound a key may name.
+func HostDiskDefault(fsGiB int) int {
+	if n := fsGiB - 10; n >= MinHostDiskGiB {
+		return n
+	}
+	return MinHostDiskGiB
+}
+
+// HostMemoryDefault is the memory bound when workspace.host_memory_mib is not set: three quarters of the host's memory (hostMiB, read at start-up), and never less than the smallest
+// bound a key may name.
+func HostMemoryDefault(hostMiB int) int {
+	if n := hostMiB * 3 / 4; n >= MinHostMemoryMiB {
+		return n
+	}
+	return MinHostMemoryMiB
 }
 
 var defaultTemplatePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
@@ -157,6 +198,26 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 		s.CodeServerExecRelay = true
 	default:
 		return Settings{}, errors.New("workspace.code_server_exec_relay must be 1 or 0")
+	}
+	if v := env(EnvHostMemoryMiB); v != "" {
+		if s.Provider != "docker" {
+			return Settings{}, errors.New("workspace.host_memory_mib is only for workspace.provider docker")
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < MinHostMemoryMiB || n > MaxHostMemoryMiB {
+			return Settings{}, errors.New("workspace.host_memory_mib must be a whole number of MiB from " + strconv.Itoa(MinHostMemoryMiB) + " to " + strconv.Itoa(MaxHostMemoryMiB))
+		}
+		s.HostMemoryMiB = n
+	}
+	if v := env(EnvHostDiskGiB); v != "" {
+		if s.Provider != "docker" {
+			return Settings{}, errors.New("workspace.host_disk_gib is only for workspace.provider docker")
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < MinHostDiskGiB || n > MaxHostDiskGiB {
+			return Settings{}, errors.New("workspace.host_disk_gib must be a whole number of GiB from " + strconv.Itoa(MinHostDiskGiB) + " to " + strconv.Itoa(MaxHostDiskGiB))
+		}
+		s.HostDiskGiB = n
 	}
 	var err error
 	if s.RegistryAllow, err = parseRegistryAllow(env(EnvRegistryAllow)); err != nil {

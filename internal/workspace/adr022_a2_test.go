@@ -14,13 +14,13 @@ func TestADR022A2SaysWhatItDecidesSlicesAndLeavesOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(b)
-	for _, w := range []string{"# ADR-022 Amendment A2: several agents of a project share a workspace", "D128", "D129", "**PROPOSED**", "no product code before its review",
+	for _, w := range []string{"# ADR-022 Amendment A2: several agents of a project share a workspace", "D128", "D129", "**PROPOSED**", "**ACCEPTED** by D139", "no product code before its review",
 		"/work/<agent>/", "layout **2**", "layout **1**", "neither a worktree nor a shared object store", "RENAME_NOREPLACE", "`cirak/<agent>`", "changes A1 section 2.4",
 		"**two\nprofiles are never in one workspace**", "one trust domain", "`max_runs`", "`workspace_runs_full`", "sha256(\"cirak-workspace-v2\\0\" + bridge_id", "**for `main` it stays the v1 id**", "`Binding.Workspace`",
 		"`create_session{project, workspace, agent}`", "`projects.max_workspaces_per_project`", "over-counts", "`POST /containers/{name}/update`", "closed body",
 		"**Lowering** memory is applied only to a **stopped** container", "`Record.Limits`", "`pinnedWorkBody`", "`Delegate=cpu", "**UNVERIFIED**", "a cap, not a reservation", "`workspace.host_memory_mib`",
 		"`workspace_host_full`", "`workspace.host_disk_gib`", "`State.OOMKilled`", "`workspace_out_of_memory`", "operator role only", "never through Chat or MCP",
-		"SHARE-WS-DQ-1", "SHARE-WS-DQ-2", "SHARE-WS-DQ-3", "SHARE-WS-DQ-4", "SHARE-WS-DQ-5", "SHARE-WS-DQ-6", "It builds nothing"} {
+		"SHARE-WS-DQ-1", "SHARE-WS-DQ-2", "SHARE-WS-DQ-3", "SHARE-WS-DQ-4", "SHARE-WS-DQ-5", "SHARE-WS-DQ-6", "When proposed it built nothing", "## 10. Decided (D139) and as built", "`MemorySwap = Memory`", "`POST /projects/{name}/limits`", "`max_memory_mib`"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("the record does not say %q", w)
 		}
@@ -67,5 +67,56 @@ func TestADR022A2SaysWhatItDecidesSlicesAndLeavesOpen(t *testing.T) {
 	i, j, k := strings.Index(s, "1. **The project's limits and the change in place"), strings.Index(s, "2. **Named workspaces"), strings.Index(s, "3. **Agents in one workspace")
 	if i < 0 || j < i || k < j {
 		t.Error("the slices are not limits, then names, then agents")
+	}
+}
+
+// FIX-2022-2 (task #2039): the record says what a rollback after LIMITS-1 looks like and how to go back, the swap value of a host without swap accounting, and the floors.
+func TestADR022A2SaysTheRollbackTheSwapOfAHostWithoutSwapAccountingAndTheFloors(t *testing.T) {
+	b, err := os.ReadFile("../../docs/adr/ADR-022-A2-several-agents-of-a-project.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, w := range []string{"Going back to a binary older than rc.23", "`DisallowUnknownFields`", "**What the person sees:**", "**How to go back:**", "workspaces.json.rc22", "projects.json.rc22", "**no version bump**",
+		"`SwapLimit`", "`GET /info`", "`MemorySwap = -1`", "`-1` where it is not", "`below_floor`", "512 MiB of memory and 64 processes", "bounded at **16**"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("the record does not say %q", w)
+		}
+	}
+	q, err := os.ReadFile("../../docs/QUICKSTART.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"Going back from rc.23 to an older release", "workspaces.json.rc22", "projects.json.rc22", "no workspace\ncan be listed, started or stopped"} {
+		if !strings.Contains(string(q), w) {
+			t.Errorf("QUICKSTART does not say %q", w)
+		}
+	}
+}
+
+// SHARE-1 (task #2012): the record says what slice 3 built, and the numbers and words it gives are the code's.
+func TestADR022A2Section11SaysWhatSlice3BuiltAndTheCodeAgrees(t *testing.T) {
+	b, err := os.ReadFile("../../docs/adr/ADR-022-A2-several-agents-of-a-project.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	i := strings.Index(s, "## 11. Slice 3 as built")
+	if i < 0 {
+		t.Fatal("the record has no section 11")
+	}
+	for _, w := range []string{"SHARE-1, task #2012", "`<state>/<id>/layout`", "**The layout is that file, not a field of `workspace.Record`**", "`Seeder.AddAgent`", "`renameat2(RENAME_NOREPLACE)`",
+		"**Before each new agent's copy the Bridge's clone is refreshed**", "**no name is a new agent**", "`limits.max_runs`", "1 to 16, default 4", "`workspace_runs_full`", "`workspace_agent_exists`",
+		"`workspace_agent_branch`", "`workspace_agent_layout`", "`workspace_agent_name`", "`list_catalog`", "`CleanCatalogProject`", "**After the reviews (task #2033, D142).**", "**After LIMITS-1 and LIMITS-FORM (task #2044, D140).**", "`Provider.SetProjectRuns`", "**the disk of the workspace's record**", "**The re-make keeps layout 2**", "**The run slots are in the Bridge's memory**", "`seed.WorkNames`", "**fails closed**", "**Not built here", "**UNVERIFIED**", "Worker B"} {
+		if !strings.Contains(s[i:], w) {
+			t.Errorf("section 11 does not say %q", w)
+		}
+	}
+	if DefaultMaxRuns != 4 || MaxMaxRuns != 16 || ReasonRunsFull != "workspace_runs_full" || ReasonAgentExists != "workspace_agent_exists" || ReasonAgentBranch != "workspace_agent_branch" ||
+		ReasonAgentLayout != "workspace_agent_layout" || ReasonAgentName != "workspace_agent_name" {
+		t.Error("a number or a closed word of section 10 is not the code's")
+	}
+	if !strings.Contains(s[:i], "*(Built by SHARE-1, task #2012: section 11.)*") {
+		t.Error("slice 3 of section 7 does not point to section 11")
 	}
 }
