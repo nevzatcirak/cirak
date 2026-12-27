@@ -376,7 +376,9 @@ func (e *Engine) InspectNetwork(ctx context.Context, name string) (networkInfo, 
 type containerInfo struct {
 	State struct {
 		Status string `json:"Status"`
-		Pid    int    `json:"Pid"` // the container's first process, as the daemon numbers it (the reap witness, reap.go)
+		// StartedAt is when the daemon last started the container ("0001-01-01T00:00:00Z" for one that never ran): the removal compares it with its own start (FIX-2063).
+		StartedAt string `json:"StartedAt"`
+		Pid       int    `json:"Pid"` // the container's first process, as the daemon numbers it (the reap witness, reap.go)
 		// ExitCode is the main process's exit code of a container that has ended (IDLE-MAIN: 125 is the wrapper's own refusal of a command line it does not know).
 		ExitCode int `json:"ExitCode"`
 	} `json:"State"`

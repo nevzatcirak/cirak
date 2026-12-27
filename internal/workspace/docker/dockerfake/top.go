@@ -24,6 +24,9 @@ const (
 
 func (d *Daemon) stateOf(c *Container) map[string]any {
 	st := map[string]any{"Status": c.State}
+	if c.StartedAt != "" {
+		st["StartedAt"] = c.StartedAt
+	}
 	if c.State == "running" {
 		st["Pid"] = InitPid
 	}
