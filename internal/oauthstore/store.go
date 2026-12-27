@@ -78,6 +78,7 @@ type grantRec struct {
 	Access      []tokenRec `json:"access"`
 	Refresh     string     `json:"refresh"`
 	Previous    string     `json:"previous_refresh,omitempty"`
+	Retired     []string   `json:"retired_refresh,omitempty"` // hashes of the refresh tokens before the previous one, the last maxRetired: presenting one is theft (S3)
 	Rotated     time.Time  `json:"rotated,omitempty"`
 	Revoked     bool       `json:"revoked,omitempty"`
 	RevokedAt   time.Time  `json:"revoked_at,omitempty"`
@@ -101,6 +102,9 @@ type Store struct {
 	owners map[string]bool
 	now    func() time.Time
 	rnd    io.Reader
+	grace  time.Duration
+	// replays holds, for the grace window only and in memory only, the pair the last rotation of each grant produced (never written: ADR-039 section 4 (B)).
+	replays map[string]replayRec
 
 	mu     sync.Mutex // the data and the file write
 	data   fileData
@@ -134,7 +138,7 @@ func Open(path string, owners []string, opts ...Option) (*Store, error) {
 	if !filepath.IsAbs(path) || len(owners) == 0 {
 		return nil, ErrNotPrivate
 	}
-	s := &Store{path: path, owners: map[string]bool{}, now: time.Now, rnd: rand.Reader, glocks: map[string]*sync.Mutex{}, syncDir: fsyncDir}
+	s := &Store{path: path, owners: map[string]bool{}, now: time.Now, rnd: rand.Reader, grace: RefreshGrace, replays: map[string]replayRec{}, glocks: map[string]*sync.Mutex{}, syncDir: fsyncDir}
 	for _, o := range owners {
 		if o == "" {
 			return nil, ErrNoOwner
