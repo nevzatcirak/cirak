@@ -37,6 +37,7 @@ type WorkspaceRow struct {
 	Profile        string
 	ProfileVersion int
 	ProfileStale   bool
+	Preparing      bool     // the first-open toolchain installer is running (ADR-038 A11 slice 2 (b))
 	ProfileFiles   []string // names only
 }
 
@@ -171,6 +172,8 @@ func workspaceStateOf(r WorkspaceRow) (st wsState, reasonText string) {
 		return wsState{"Creating", "chip chip--info", "The workspace is being made."}, ""
 	case r.DaemonKnown && dmn == "":
 		return wsState{"State not known", "chip chip--warn", "The state of this workspace is not known."}, ""
+	case r.DaemonKnown && dmn == "running" && r.Preparing:
+		return wsState{"Preparing", "chip chip--info", "The workspace is installing the toolchains its repository asks for. The first prompt waits for it."}, ""
 	case r.DaemonKnown && dmn == "running":
 		return wsState{"Running", "chip chip--ok", "The workspace is running."}, ""
 	case r.DaemonKnown && dmn == "stopped" && rec == "dormant", !r.DaemonKnown && rec == "dormant":

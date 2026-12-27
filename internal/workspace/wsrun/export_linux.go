@@ -58,12 +58,19 @@ func exportUnder(work, scratch string, max int64, git string, o Options) int {
 		return exportFailed(o, "the scratch directory is not an empty directory")
 	}
 	repos, err := exportRepos(work)
+	if errors.Is(err, errExportOver) {
+		if o.Stderr != nil {
+			_, _ = io.WriteString(o.Stderr, "cirak-ws-run: export passed its bound (too many repositories)\n")
+		}
+		return ExitExportOverBound
+	}
 	if err != nil {
 		return exportFailed(o, "the work tree cannot be read")
 	}
+	budget := max // FIX-2082 (P3-2 of #2065): max bounds the scratch directory as a whole, not each file of each repository
 	total, names := 0, ""
 	for _, r := range repos {
-		g := &exportGit{git: git, work: r.dir, prefix: r.prefix}
+		g := &exportGit{git: git, work: r.dir, prefix: r.prefix, budget: &budget}
 		n, err := g.run(scratch, max)
 		if err != nil {
 			if errors.Is(err, errExportOver) {
@@ -100,7 +107,7 @@ func exportUnder(work, scratch string, max int64, git string, o Options) int {
 // exportRepo is one repository of the work tree: its directory and the prefix of its files in the scratch directory.
 type exportRepo struct{ dir, prefix string }
 
-// maxExportRepos bounds the repositories of /work/<agent> that one export reads.
+// maxExportRepos bounds the repositories of /work/<agent> that one export reads; one more REFUSES the export (ExitExportOverBound), none is left out in silence (FIX-2082).
 const maxExportRepos = 32
 
 var exportAgentName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
@@ -132,7 +139,7 @@ func exportRepos(work string) ([]exportRepo, error) {
 			continue
 		}
 		if len(out) == maxExportRepos {
-			break
+			return nil, errExportOver // FIX-2082 (review #2075 P2-2): a repository that would be left out is work a removal would delete: the export is refused, never cut
 		}
 		out = append(out, exportRepo{dir: filepath.Join(work, e.Name()), prefix: e.Name() + "."})
 	}
@@ -144,21 +151,30 @@ func exportRepos(work string) ([]exportRepo, error) {
 
 type exportGit struct {
 	git, work string
-	prefix    string   // "" for a work tree that is one repository (layout 1); "<agent>." for one of the repositories of /work/<agent> (layout 2, ADR-022 A2 2.1)
-	filters   []string // -c arguments that replace every filter driver the repository configures
+	budget    *int64      // what is left of the bytes the whole export may write (nil: each file alone is bounded by max)
+	prefix    string      // "" for a work tree that is one repository (layout 1); "<agent>." for one of the repositories of /work/<agent> (layout 2, ADR-022 A2 2.1)
+	over      [][2]string // the keys the repository configures that name a program, each with the value that closes it (given to git as GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n, which take a key as it is)
 }
 
 // env is the whole environment of a git of the export: nothing of the container's is passed on.
 func (g *exportGit) env() []string {
-	return []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/nonexistent", "LC_ALL=C", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+	e := []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/nonexistent", "LC_ALL=C", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_PAGER=cat", "GIT_ATTR_NOSYSTEM=1"}
+	if len(g.over) > 0 { // FIX-2082: a key goes in as it is (a driver named `a=b`, or with a newline, is no command-line -c argument)
+		e = append(e, "GIT_CONFIG_COUNT="+strconv.Itoa(len(g.over)))
+		for i, kv := range g.over {
+			n := strconv.Itoa(i)
+			e = append(e, "GIT_CONFIG_KEY_"+n+"="+kv[0], "GIT_CONFIG_VALUE_"+n+"="+kv[1])
+		}
+	}
+	return e
 }
 
 // args puts the closed configuration in front of a git command.
 func (g *exportGit) args(rest ...string) []string {
 	a := []string{"-C", g.work, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "safe.directory=" + g.work,
 		"-c", "diff.external=", "-c", "protocol.allow=never", "--no-pager"}
-	return append(append(a, g.filters...), rest...)
+	return append(a, rest...)
 }
 
 func (g *exportGit) cmd(ctx context.Context, rest ...string) *exec.Cmd {
@@ -241,6 +257,21 @@ func (g *exportGit) run(scratch string, max int64) (int, error) {
 	return n, nil
 }
 
+// allow is the most the next file may take: max, and no more than the whole export has left.
+func (g *exportGit) allow(max int64) int64 {
+	if g.budget != nil && *g.budget < max {
+		return *g.budget
+	}
+	return max
+}
+
+// spend takes n bytes written off what the whole export may still write.
+func (g *exportGit) spend(n int64) {
+	if g.budget != nil {
+		*g.budget -= n
+	}
+}
+
 // toFile runs git with its standard output on a new file of the scratch directory, cut off at max.
 func (g *exportGit) toFile(ctx context.Context, scratch, name string, max int64, rest ...string) error {
 	f, err := newScratchFile(scratch, name)
@@ -248,8 +279,10 @@ func (g *exportGit) toFile(ctx context.Context, scratch, name string, max int64,
 		return err
 	}
 	c := g.cmd(ctx, rest...)
-	lw := &limitedWriter{w: f, left: max}
+	lw := &limitedWriter{w: f, left: g.allow(max)}
+	start := lw.left
 	c.Stdout = lw
+	defer func() { g.spend(start - lw.left) }()
 	err = c.Run()
 	if cerr := f.Close(); err == nil {
 		err = cerr
@@ -271,7 +304,9 @@ func (g *exportGit) untracked(ctx context.Context, scratch string, max int64) er
 	if err != nil {
 		return err
 	}
-	lw := &limitedWriter{w: f, left: max}
+	lw := &limitedWriter{w: f, left: g.allow(max)}
+	start := lw.left
+	defer func() { g.spend(start - lw.left) }()
 	tw := tar.NewWriter(lw)
 	root, err := os.OpenRoot(g.work)
 	if err != nil {
@@ -336,27 +371,48 @@ func (g *exportGit) untracked(ctx context.Context, scratch string, max int64) er
 // `git diff` runs a driver's clean command over the working files to compare them, which is a program the agent chose. A clean or smudge becomes `cat`, a process driver becomes empty
 // (it is not started); a driver that is `required` is not asked for, because a required one that fails ends git, and the export then fails closed.
 func (g *exportGit) closeFilters(ctx context.Context) error {
-	b, err := g.out(ctx, 1<<20, "config", "-z", "--name-only", "--get-regexp", `^filter\..*\.(clean|smudge|process|required)$`)
+	b, err := g.out(ctx, 1<<20, "config", "-z", "--list", "--name-only")
 	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && ee.ExitCode() == 1 { // no such key: no filter is configured
-			return nil
-		}
 		return err
 	}
 	for _, k := range strings.Split(string(b), "\x00") {
-		i := strings.LastIndexByte(k, '.')
-		if k == "" || i < 0 {
-			continue
-		}
-		switch k[i+1:] {
-		case "clean", "smudge":
-			g.filters = append(g.filters, "-c", k+"=cat")
-		case "process":
-			g.filters = append(g.filters, "-c", k+"=")
-		case "required":
-			g.filters = append(g.filters, "-c", k+"=false")
+		if v, ok := closeKey(k); ok {
+			if len(g.over) >= maxExportOverrides {
+				return errors.New("wsrun: the repository names more programs than the export can close")
+			}
+			g.over = append(g.over, [2]string{k, v})
 		}
 	}
 	return nil
+}
+
+// maxExportOverrides bounds the keys closed by one repository (an environment is not unbounded); a repository over it fails the export, closed.
+const maxExportOverrides = 2048
+
+// programVars is the CLOSED list of the variable names under which git reads a program to run from a configuration: whatever section or subsection they are in, whatever the subsection is called
+// (a driver, a tool, a remote, a credential helper), such a key is closed. filter.<driver>.clean and .smudge become `cat` (the content passes unchanged), .required false, every other is empty.
+var programVars = map[string]bool{"clean": true, "smudge": true, "process": true, "required": true, "textconv": true, "command": true, "driver": true, "program": true, "helper": true,
+	"cmd": true, "pager": true, "editor": true, "askpass": true, "sshcommand": true, "fsmonitor": true, "hookspath": true, "packobjectshook": true, "alternaterefscommand": true,
+	"gitproxy": true, "external": true, "uploadpack": true, "receivepack": true, "vcs": true, "mergetool": true, "difftool": true, "sequenceeditor": true}
+
+// closeKey is the value that closes a configuration key that names a program, or false for a key that does not. A key is section[.subsection].variable as git prints it with --name-only
+// (section and variable in lower case, the subsection as written, with any character in it).
+func closeKey(k string) (string, bool) {
+	i := strings.LastIndexByte(k, '.')
+	if k == "" || i <= 0 || i == len(k)-1 {
+		return "", false
+	}
+	v := strings.ToLower(k[i+1:])
+	if !programVars[v] {
+		return "", false
+	}
+	if sec, _, sub := strings.Cut(k, "."); sec == "filter" && sub {
+		switch v {
+		case "clean", "smudge":
+			return "cat", true
+		case "required":
+			return "false", true
+		}
+	}
+	return "", true
 }
