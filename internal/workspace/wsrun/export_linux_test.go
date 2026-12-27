@@ -523,3 +523,19 @@ func TestTheRepositoryBoundIsThirtyTwo(t *testing.T) {
 		t.Errorf("maxExportRepos = %d, the record says 32", maxExportRepos)
 	}
 }
+
+func TestTheOverridesGoToGitAsCountedKeyValueVariablesExactly(t *testing.T) {
+	g := &exportGit{over: [][2]string{{"filter.a=b.clean", "cat"}, {"core.editor", ""}}}
+	have := map[string]bool{}
+	for _, e := range g.env() {
+		have[e] = true
+	}
+	for _, w := range []string{"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=filter.a=b.clean", "GIT_CONFIG_VALUE_0=cat", "GIT_CONFIG_KEY_1=core.editor", "GIT_CONFIG_VALUE_1="} {
+		if !have[w] {
+			t.Errorf("the environment lacks %q: %v", w, g.env())
+		}
+	}
+	if e := (&exportGit{}).env(); strings.Contains(strings.Join(e, "\n"), "GIT_CONFIG_COUNT") {
+		t.Error("an empty list sets a count")
+	}
+}
