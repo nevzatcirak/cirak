@@ -87,25 +87,42 @@ func (p *Provider) runCleaner(ctx context.Context, id workspace.ID, word string,
 	if timeout <= 0 {
 		timeout = defaultCleanTimeout
 	}
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	name := CleanerName(id)
-	if err := p.removeStaleCleaner(cctx, id, name); err != nil {
+	code, err := p.runHelper(ctx, id, CleanerName(id), "clean", BuildCleanBody(id, p.cfg.BridgeID, p.cfg.StateDir, tpl.Image, user, p.cfg.AppsDir, word, dirs), timeout, p.cfg.CleanPoll)
+	if err != nil {
 		return err
 	}
-	if err := p.eng.CreateContainer(cctx, name, BuildCleanBody(id, p.cfg.BridgeID, p.cfg.StateDir, tpl.Image, user, p.cfg.AppsDir, word, dirs)); err != nil {
-		return fail(err) // nothing was made by this call, so nothing of that name is removed (review #1921 P3-1): a container of that name is someone else's
+	switch code {
+	case 0:
+		return nil
+	case 125:
+		return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonWrapperOld}
+	default:
+		return storage
 	}
-	defer func() { // whatever happened after the create, the cleaner goes, on a context of its own
+}
+
+// runHelper runs one short-lived helper container of this workspace (role "clean" or "export") to its end and returns the exit code it ended with. A container of that name that is not
+// this Bridge's helper of that role for this workspace is refused and never removed; whatever happens after the create, the helper is stopped and removed; a helper that has not ended
+// within timeout is a storage failure (the deferred stop and delete end it).
+func (p *Provider) runHelper(ctx context.Context, id workspace.ID, name, role string, body ContainerBody, timeout, poll time.Duration) (int, error) {
+	storage := &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := p.removeStaleHelper(cctx, id, name, role); err != nil {
+		return 0, err
+	}
+	if err := p.eng.CreateContainer(cctx, name, body); err != nil {
+		return 0, fail(err) // nothing was made by this call, so nothing of that name is removed (review #1921 P3-1): a container of that name is someone else's
+	}
+	defer func() { // whatever happened after the create, the helper goes, on a context of its own
 		rc, done := context.WithTimeout(context.Background(), 15*time.Second)
 		_ = p.eng.StopContainer(rc, name)
 		_ = p.eng.DeleteContainer(rc, name)
 		done()
 	}()
 	if err := p.eng.StartContainer(cctx, name); err != nil {
-		return fail(err)
+		return 0, fail(err)
 	}
-	poll := p.cfg.CleanPoll
 	if poll <= 0 {
 		poll = 250 * time.Millisecond
 	}
@@ -113,31 +130,24 @@ func (p *Provider) runCleaner(ctx context.Context, id workspace.ID, word string,
 		c, err := p.eng.InspectContainer(cctx, name)
 		if err != nil {
 			if cctx.Err() != nil {
-				return storage
+				return 0, storage
 			}
-			return fail(err)
+			return 0, fail(err)
 		}
 		if c.State.Status == "exited" || c.State.Status == "dead" {
-			switch c.State.ExitCode {
-			case 0:
-				return nil
-			case 125:
-				return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonWrapperOld}
-			default:
-				return storage
-			}
+			return c.State.ExitCode, nil
 		}
 		select {
 		case <-cctx.Done():
-			return storage // the bound: the deferred stop and delete end it
+			return 0, storage // the bound
 		case <-time.After(poll):
 		}
 	}
 }
 
-// removeStaleCleaner removes a cleaner of this workspace that an earlier run left (a crash between its create and its delete). A container of that name that is not this Bridge's
+// removeStaleHelper removes a helper (role "clean" or "export") of this workspace that an earlier run left (a crash between its create and its delete). A container of that name that is not this Bridge's
 // cleaner of this workspace is refused, never removed.
-func (p *Provider) removeStaleCleaner(ctx context.Context, id workspace.ID, name string) error {
+func (p *Provider) removeStaleHelper(ctx context.Context, id workspace.ID, name, role string) error {
 	c, err := p.eng.InspectContainer(ctx, name)
 	if err != nil {
 		if status(err) == http.StatusNotFound {
@@ -146,7 +156,7 @@ func (p *Provider) removeStaleCleaner(ctx context.Context, id workspace.ID, name
 		return fail(err)
 	}
 	l := c.Config.Labels
-	if l["cirak.role"] != "clean" || l["cirak.workspace"] != string(id) || l["cirak.bridge"] != p.cfg.BridgeID {
+	if l["cirak.role"] != role || l["cirak.workspace"] != string(id) || l["cirak.bridge"] != p.cfg.BridgeID {
 		return refuseOwnership()
 	}
 	_ = p.eng.StopContainer(ctx, name)

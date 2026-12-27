@@ -34,6 +34,9 @@ func TestLoginOIDCRecordSettlesTheSixPointsAndMarksWhatIsUnverified(t *testing.T
 		"`code_challenge_methods_supported`", "S256", "`end_session_endpoint`", "Keycloak", "Shyntr", "stand-in provider", "alg: none",
 		// 6 slices
 		"### Slices", "L0", "L1", "L2", "L3", "L4", "RED",
+		// D147, D148 and the review of L0 (#2116)
+		"### 4a. Counts and the way in", "sealed in a short-lived `__Host-` cookie", "The bound is two-sided", "ahead of now", "`azp` must be the client", "`iat` must be present and not more than the skew (30 s) ahead of now", "`nbf` is judged only when it is present", "On the login paths the gate reads no proxy identity", "checked first, in constant time", "never refused by any failure count",
+		"internal/oidccheck/oidctest",
 		"DQ-OIDC-1", "DQ-OIDC-2", "DQ-OIDC-3", "DQ-OIDC-4", "UNVERIFIED", "VERIFIED", "not for rc.23",
 		// D144
 		"## 8. Answered by D144", "**Decided (D144, DQ-OIDC-1): C**", "GitHub stays as it is, behind oauth2-proxy", "at most 4 identities per person", "two independent security reviews for every slice", "**Plus**", "no worker contacts it", "will be installed under `nevzatcirak.com`", "pinned by digest", "L0 to L3 do not wait for Shyntr"} {

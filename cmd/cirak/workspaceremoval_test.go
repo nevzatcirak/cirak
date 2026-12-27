@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -107,5 +108,22 @@ func TestTheRemovalGetsTheValidatedArtifactDirectoryOnly(t *testing.T) {
 		if got := validArtifactDir(workspace.Settings{StateDir: "/var/lib/cirak/ws-state", ArtifactDir: art}); got != "" {
 			t.Errorf("%q gave %q", art, got)
 		}
+	}
+}
+
+// WS-DELETE-2: with the provider present, the removal has its export source (the provider's helper container) and its deleter; a removal then no longer answers workspace_export_off (it goes on and is refused
+// later, by what it finds: the workspace of this life rig is not the provider's). Without the source line it would answer workspace_export_off.
+func TestInstallRemovalGivesTheProviderAsTheExportSourceAndTheDeleter(t *testing.T) {
+	lr := newLifeRig(t, workspace.StatusStopped)
+	e := newE2ERig(t, func(r *e2eRig) { r.artifacts = filepath.Join(filepath.Dir(r.state), "artifacts") })
+	rt := &workspaceRuntime{life: lr.life, state: lr.state, artifactDir: e.artifacts, provider: e.p}
+	rt.installRemoval(func(context.Context) ([]claudecode.Session, map[string]string, error) { return nil, nil, nil }, &sessStore{archived: map[string]bool{}})
+	err := lr.life.mgr.Remove(context.Background(), lr.id)
+	var we *workspace.Error
+	if err != nil && asWorkspaceError(err, &we) && we.Reason == workspace.ReasonExportOff {
+		t.Fatalf("the removal still answers %s: the provider was not installed as its export source", we.Reason)
+	}
+	if lr.life.artifactMax <= 0 {
+		t.Errorf("the export's bound is %d", lr.life.artifactMax)
 	}
 }

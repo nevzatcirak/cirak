@@ -39,6 +39,8 @@ type run struct {
 	verdict              claudecode.Verdict
 	decided, shut        bool
 	pendingInt           bool
+	startCtx             context.Context // START-23-2: ends when the run is interrupted or closed before its child exists, so the start of a stopped workspace is given up
+	startCancel          context.CancelFunc
 	pendingRelease       bool // a decided verdict frees the guard, but a child still runs
 	graceStarted, exited bool
 	gone                 bool // the child exited (a known exit) AND its process group is empty: nothing of the run is left alive (R4-INFLIGHT)
@@ -132,6 +134,7 @@ func (r *run) refreshView() {
 func (r *run) interrupt() {
 	if r.child == nil {
 		r.pendingInt = true
+		r.cancelStartLocked() // a child that does not exist yet is not waited for: the start that would make it is given up
 		return
 	}
 	if r.esc != escNone {
@@ -429,12 +432,89 @@ func (r *run) isShut() bool {
 	return r.shut
 }
 
+// startContextLocked is the context of the start of this run's child (Spec.Ctx), made on first use. Caller holds mu.
+func (r *run) startContextLocked() context.Context {
+	if r.startCtx == nil {
+		r.startCtx, r.startCancel = context.WithCancel(context.Background())
+	}
+	return r.startCtx
+}
+
+// cancelStartLocked ends the start context. Caller holds mu.
+func (r *run) cancelStartLocked() {
+	r.startContextLocked()
+	r.startCancel()
+}
+
+// startContext is the context for Spawner.Start: already over when the run was interrupted or closed before this point.
+func (r *run) startContext() context.Context {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ctx := r.startContextLocked()
+	if r.pendingInt || r.shut {
+		r.startCancel()
+	}
+	return ctx
+}
+
+// spawnFailed ends a run whose child was never made: a refusal of the Spawner with a closed word is kept for the person (and a create's definite refusal), whatever else it was is
+// only "spawn_failed".
+func (e *Executor) spawnFailed(r *run, err error) {
+	var sr StartRefusal
+	if errors.As(err, &sr) {
+		r.startRefusal = sr.StartRefusedWord()
+		var sl StartRefusalLimit
+		if errors.As(err, &sl) {
+			r.startLimit = sl.StartRefusedLimit()
+		}
+	}
+	r.feed(claudecode.Step{Kind: claudecode.StepSpawnFailed})
+}
+
+// readyContainer completes a Pending container view: the Spawner starts the workspace and gives the whole view, and the run's machine is made again from it (the init event of a work
+// run shows the work tools). Nothing was sent to any child yet, and the machine has seen no step.
+func (e *Executor) readyContainer(r *run) error {
+	cs, ok := e.cfg.Spawner.(ContainerStarter)
+	if !ok {
+		return errors.New("runner: a container run with a pending view and no starter")
+	}
+	v, err := cs.StartContainer(r.startContext(), r.root)
+	if err != nil {
+		return err
+	}
+	if v.Pending || !claudecode.ContainerWorkDir(v.Dir) || (v.Rights != "" && v.Rights != RightsRead && v.Rights != RightsWork) {
+		return errors.New("runner: the container view of a started workspace is not whole")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ctr.Dir != v.Dir || r.ctr.ClaudeHost != v.ClaudeHost {
+		return errors.New("runner: the container view changed while the workspace started")
+	}
+	r.ctr = &v
+	if !r.create {
+		r.m = e.containerMachine(r)
+	}
+	return nil
+}
+
 // work is the life of one child: spawn, prompt over stdin, decode, wait.
 func (e *Executor) work(r *run, prompt string) {
 	defer close(r.done)
 	defer e.childDone()
 	defer r.stopTimers()
+	defer func() {
+		r.mu.Lock()
+		r.cancelStartLocked() // nothing waits on the start once the run is over
+		r.mu.Unlock()
+	}()
 
+	if r.ctr != nil && r.ctr.Pending {
+		// START-23-2: the workspace is stopped. The call that sent the prompt has long been answered; its start goes on here, interruptible, and a refusal of it is this run's closed word.
+		if err := e.readyContainer(r); err != nil {
+			e.spawnFailed(r, err)
+			return
+		}
+	}
 	argv, envCfg, err := e.buildArgv(r)
 	if err == nil {
 		err = e.checkArgv(r, argv)
@@ -459,17 +539,9 @@ func (e *Executor) work(r *run, prompt string) {
 	if r.isShut() {
 		return // closed before any child existed: nothing was sent, the verdict stays as latched
 	}
-	child, err := e.cfg.Spawner.Start(Spec{Path: e.cfg.Wrapper, Argv: argv, Env: env, Dir: r.root})
+	child, err := e.cfg.Spawner.Start(Spec{Path: e.cfg.Wrapper, Argv: argv, Env: env, Dir: r.root, Ctx: r.startContext()})
 	if err != nil {
-		var sr StartRefusal
-		if errors.As(err, &sr) {
-			r.startRefusal = sr.StartRefusedWord()
-			var sl StartRefusalLimit
-			if errors.As(err, &sl) {
-				r.startLimit = sl.StartRefusedLimit()
-			}
-		}
-		r.feed(claudecode.Step{Kind: claudecode.StepSpawnFailed})
+		e.spawnFailed(r, err)
 		return
 	}
 	r.attach(child)

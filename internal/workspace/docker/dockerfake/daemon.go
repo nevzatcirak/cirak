@@ -20,6 +20,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 )
@@ -44,6 +45,8 @@ type Container struct {
 	Body   map[string]any
 	// ExitCode is what a container that has ended answers (State.ExitCode of its inspect).
 	ExitCode int
+	// StartedAt is the RFC 3339 time of the last start ("" for a container that never ran): State.StartedAt of its inspect. A test sets it to say when a start happened.
+	StartedAt string
 }
 
 type Daemon struct {
@@ -66,7 +69,10 @@ type Daemon struct {
 	OldWrapper bool
 	// Clean answers a cleaner container (WS-CLEAN: its command is the wrapper's `clean <word>`): it is called with the word and the mounts of the create body when the container is
 	// started, and its result is the exit code the container ends with (a negative one: it does not end); nil ends it at once with 0 and touches nothing.
-	Clean          func(word string, mounts []map[string]any) int
+	Clean func(word string, mounts []map[string]any) int
+	// Export answers an export helper container (WS-DELETE-2: its command is the wrapper's `export <max-bytes>`): called with the bound and the mounts of the create body when it is started;
+	// the result is its exit code (a negative one: it does not end); nil ends it at once with 0.
+	Export         func(max string, mounts []map[string]any) int
 	FailOn         string // "METHOD /path-suffix": answer 500 to that request
 	FailExecStart  bool   // the start of every exec answers 500
 	ForgetFinished bool   // UP2: a relay exec that has ended is gone for the exec inspect (404) while the container still lists its id, as a daemon that prunes finished instances does
@@ -164,12 +170,12 @@ var testAllowed = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /images/[a-z0-9][a-z0-9._:/@-]*/json$`),
 	regexp.MustCompile(`^POST /networks/create$`),
 	regexp.MustCompile(`^POST /containers/create$`),
-	regexp.MustCompile(`^POST /containers/cirak-(ws|px|clean)-ws_[a-z2-7]{26}/(start|stop)$`),
+	regexp.MustCompile(`^POST /containers/cirak-(ws|px|clean|export)-ws_[a-z2-7]{26}/(start|stop)$`),
 	regexp.MustCompile(`^GET /containers/json$`),
-	regexp.MustCompile(`^GET /containers/cirak-(ws|px|clean)-ws_[a-z2-7]{26}/json$`),
+	regexp.MustCompile(`^GET /containers/cirak-(ws|px|clean|export)-ws_[a-z2-7]{26}/json$`),
 	regexp.MustCompile(`^GET /networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`),
 	regexp.MustCompile(`^POST /networks/cirak-eg-ws_[a-z2-7]{26}/connect$`),
-	regexp.MustCompile(`^DELETE /containers/cirak-(ws|px|clean)-ws_[a-z2-7]{26}$`),
+	regexp.MustCompile(`^DELETE /containers/cirak-(ws|px|clean|export)-ws_[a-z2-7]{26}$`),
 	regexp.MustCompile(`^DELETE /networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`),
 	// WS-UPGRADE slice 2 (ADR-038 A15): a workspace's harness container under its two transitional names: inspect, remove, and the rename between the workspace's own three names
 	regexp.MustCompile(`^GET /containers/cirak-ws-ws_[a-z2-7]{26}-(new|old)/json$`),
@@ -435,6 +441,7 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c.State = "running"
+		c.StartedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		if code, ends := d.endsAtOnce(c); ends { // IDLE-MAIN: a body with no long-lived command ends right after its start, as a daemon's container does
 			c.State, c.ExitCode = "exited", code
 			d.closeStop(c.Name)

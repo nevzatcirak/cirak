@@ -35,12 +35,12 @@ console can set.
 |---|---|---|---|
 | **A. two instances** | a second oauth2-proxy (OIDC provider) beside the GitHub one, picked by host (two console hosts) or path | one more internet-facing process, one more cookie (`__Host-` named, D112), two forwardAuth rules; the gate trusts one more header source (the **secret must come from the auth-only endpoint of each**, ADR-031 section 2, review #711) | **No**: flags and a restart in the deployment |
 | **B. another front** | a broker in front (an OIDC broker or another forward-auth proxy that speaks several providers) | one more component with its own configuration, its own session and its own bugs; **not evaluated here** (no page read; UNVERIFIED) | No, unless the broker has its own console |
-| **C. the gate does OIDC itself** | the gate becomes an OIDC client for generic providers: discovery, authorization code with PKCE S256, `state`, `nonce`, ID-token validation, a signed session cookie (the gate already issues a signed login cookie for workspace hosts, ADR-031 A2; reuse is UNVERIFIED), identity match against Cirak's own list | the gate's own code handles tokens (the surface this record has to specify and test); **no extra process**; the gate already has the three gates, the journal and the rate budget | **Yes**: provider settings live in Cirak's configuration with a guarded write path (section 4) |
+| **C. the gate does OIDC itself** | the gate becomes an OIDC client for generic providers: discovery, authorization code with PKCE S256, `state`, `nonce`, ID-token validation, a signed session cookie (the gate already issues a signed login cookie for workspace hosts, ADR-031 A2; reuse is UNVERIFIED), identity match against Cirak's own list | the gate's own code handles tokens (the surface this record has to specify and test); **no extra process**; the gate already has the three gates and the journal; its failure budget is **not** shared with the login (section 4a, D147 and D148) | **Yes**: provider settings live in Cirak's configuration with a guarded write path (section 4) |
 
 **Decided (D144, DQ-OIDC-1): C**, because it is the only option that gives the **checker of `auth_time`** (section 2), the provider **test before it is on** (section 4) and a setting from the console. **oauth2-proxy stays the
 way in for GitHub** (it keeps the GitHub provider, the verified primary email and `console.allowed_identities`) and is **not changed** by this record; the gate then has **two ways to authenticate a request**: the
 proxy's headers (as today) or its own OIDC session. **Deployment consequence (UNVERIFIED, the desk's, ix-deployment):** forwardAuth rejects a request before the gate sees it, so the login paths of the gate
-(`/login/*`) must be served by the gate without forwardAuth, or on a second console host (the desk's choice; D144 on DQ-OIDC-2 keeps GitHub behind oauth2-proxy as it is). The default is unchanged: `console.login=proxy` is today's behaviour byte for byte.
+(`/login/*`) must be served by the gate without forwardAuth, or on a second console host (the desk's choice; D144 on DQ-OIDC-2 keeps GitHub behind oauth2-proxy as it is). The default is unchanged: `console.login=proxy` is today's behaviour byte for byte. **On the login paths the gate reads no proxy identity** (no `X-Auth-Request-*`, no gate-secret header decides anything there: the person is not signed in yet), and the provider's issuer and its three endpoints must be **`https`** (a loopback `http` only in a test); a discovery document that names a plain-`http` or another-scheme endpoint is refused (L1, FIX-2117, review #2116).
 
 ## 2. A fresh login on Approve (D137)
 
@@ -56,9 +56,15 @@ forward a cookie that is as old as the cookie.
 
 **What the gate would do (option C), for an Approve in the console (ADR-039 A1 section 2.3):**
 1. The Approve page does not approve; it sends the person to `/login/stepup?request=<id>` and the gate starts an authorization request with `prompt=login`, `max_age=60` (or `0`), a new `state` bound to the
-   pending request id and the console session, a new `nonce` and the PKCE verifier.
+   pending request id and the console session, a new `nonce` and the PKCE verifier. **Where they are kept (D147, item 2, as L1 builds it):** not in a table of the gate but **sealed in a short-lived `__Host-` cookie of the
+   browser that started the login** (authenticated encryption with a key made at start and held in memory only, `Secure`, `HttpOnly`, `SameSite=Lax`, ten minutes): `state`, `nonce`, the verifier and the time, **single use**
+   (a cookie is good for one exchange). A callback without a cookie that opens and matches its `state` is refused **before any call to the provider**; a restart ends the logins in flight. The same holds for the plain sign-in
+   of L1, not only for the step-up (login CSRF: a `state` that is not bound to the browser that started it proves nothing).
 2. On return the gate validates the ID token (issuer, audience, signature against the provider's keys, `exp`, `nonce`) and then **`auth_time` must be present** and `now - auth_time <= max_age + 30 s`, and
-   `(iss, sub)` must **equal the session's identity**. A missing or old `auth_time` is a refusal (`stepup_stale`), **never a pass**: fail closed.
+   `(iss, sub)` must **equal the session's identity**. A missing or old `auth_time` is a refusal (`stepup_stale`), **never a pass**: fail closed. **The bound is two-sided:** an `auth_time` more than the skew
+   **ahead of now** is refused as `stepup_stale` too (a login that has not happened yet is not a fresh one, and a negative age must never pass as "younger than `max_age`"; the checker of L0 has one helper for every row that
+   reads it, FIX-2117, review #2116 P2-1). The ID token's `aud` must name the client; **if it holds other audiences, `azp` must be the client** or the token is refused, and **`iat` must be present and not more than the skew (30 s) ahead of now** (it is REQUIRED in an ID token, OpenID Connect Core section 2;
+   UNVERIFIED here, read as a summary); L1 builds exactly this in `claimsOK`, and `nbf` is judged only when it is present (FIX-2035, review #2127 P2-1).
 3. Only then is the one-time Approve token for that request id issued (single use, ten minutes, ADR-039 A1 section 2.3 keeps its other checks: `POST`, `Origin`, the fixed header, the dedicated socket).
 - **Keycloak:** `prompt=login` "will always require user to actively re-authenticate" (**UNVERIFIED**: a summary of the server administration guide); `max_age` "can be currently used only to make the value shorter than
   the default five minutes" (**UNVERIFIED**, summary), so the gate sends `prompt=login` **and** `max_age` and trusts neither: it checks `auth_time`. Whether Keycloak puts `auth_time` in every ID token is **UNSTATED** in the text read.
@@ -108,6 +114,17 @@ environment variable or argv, with the same ancestry and mode rules as `console.
 - **The break-glass:** `cirak console login reset` (from a shell as the Bridge user, like `cirak oauth pair`) sets `console.login=proxy`, turns every provider to `draft` and keeps the identities. **A shell is
   the second factor of this change** (decided: D144 on DQ-OIDC-4, audited, and the console never closes the last way in). The GitHub way in via oauth2-proxy stays until the maintainer removes it by a separate decision.
 
+### 4a. Counts and the way in (D147, D148)
+
+The login routes must never be able to close another way in. Behind one reverse proxy every browser has the same TCP peer (ADR-031 section 3 stands: the peer is the TCP peer, `X-Forwarded-*` is not read), so **a
+count per peer cannot tell a person from a flood**. Therefore:
+- **The proxy secret is checked first, in constant time, on every route** (the console, the write surface and the code host); with it, a valid session of the gate's own login. **A request that carries the right secret
+  or a valid session is never refused by any failure count, none of its refusals is counted, and no count is looked at before that check.** The failure budget only slows requests that brought neither.
+- **Failures of `/login/oidc/*` and refusals of a forged or unknown session cookie never count into the budget of the forward-auth path**, and a login in flight is held by the browser (section 2, step 1), so a flood of
+  starts cannot push a person's login out and there is **no per-peer or global cap** of logins in flight to fill.
+- **Calls to the provider are bounded** (a few at once, each with a short timeout); past that a **new** login is answered "try again" and counts against nobody; the forward-auth path and a valid session never wait for it.
+- The tests use **one** peer address for everybody, as behind a proxy, and go through every closed refusal of the gate from it (D148).
+
 ## 5. What each provider must support (a checklist)
 
 A provider is accepted only if the stand-in's checks pass against it. **VERIFIED**/**UNVERIFIED** is what the reads of 2026-12-26 showed; **UNSTATED** means the pages did not say it.
@@ -128,8 +145,8 @@ A provider is accepted only if the stand-in's checks pass against it. **VERIFIED
 Keycloak before the slice is accepted** (L0 turns them into a test result against a temporary official Keycloak container in CI, pinned by digest; no instance of the maintainer is ever contacted by a worker). Shyntr cannot be accepted from documentation: rows 2 to 6 are **UNSTATED**, so L4 begins after Shyntr is installed under `nevzatcirak.com` (D144) with a live check there, and the
 checklist, and **a provider that fails row 2 or 5 is refused for step-up** (it may still be accepted for sign-in if rows 1, 2 and 3 pass).
 
-**The stand-in provider in CI.** An in-process test provider (proposed package `internal/console/oidctest`, an `httptest` server): discovery, keys, authorize, token, with **knobs** that each produce a
-defect the gate must refuse: a wrong `iss`, a wrong `aud`, `alg: none`, an HMAC token signed with the public key, an expired token, a wrong `nonce`, a missing `auth_time`, a stale `auth_time`, a provider
+**The stand-in provider in CI.** An in-process test provider (the package `internal/oidccheck/oidctest` of L0, PR #2042, an `httptest` server; the checker is `internal/oidccheck`): discovery, keys, authorize, token, with **knobs** that each produce a
+defect the gate must refuse: a wrong `iss`, a wrong `aud`, `alg: none`, an HMAC token signed with the public key, an expired token, a wrong `nonce`, a missing `auth_time`, a stale `auth_time`, an `auth_time` a day **ahead** of now (in the token of one request only, so the first walks look honest), a provider
 that ignores `prompt` and `max_age`, an unknown `kid`, no `S256` in discovery, a discovery document whose `issuer` differs from its URL, a down provider and a slow one. The same tests are the
 **checklist runner** (`cirak console login check`), so a real provider is judged by the code that judged the stand-in.
 
@@ -140,9 +157,9 @@ At most five, one PR each, RED first, mutants named, **two independent security 
 | Slice | What | First RED tests |
 |---|---|---|
 | **L0** | the stand-in provider with its fault knobs and the checker (no login code in the gate), and a CI case against a temporary official Keycloak container pinned by digest that turns rows 4 to 6 (and `S256`, `auth_time`) from UNVERIFIED into a test result | each knob makes exactly one check fail; a clean stand-in passes all; a provider without `S256` fails row 2; the Keycloak case skips (never passes) where no container can run |
-| **L1** | the gate's login for **Keycloak**: code flow with PKCE S256, `state`, `nonce`, ID-token validation, signed session, identity `(iss, sub)` against the person's list, `console.login=proxy` byte-identical to today | an `alg: none` token, a wrong `aud`, a wrong `nonce`, a replayed `state`, an unknown `sub` are each refused and journalled with a closed reason; the proxy path is unchanged when the key is `proxy` |
+| **L1** | the gate's login for **Keycloak**: code flow with PKCE S256, `state`, `nonce`, ID-token validation, signed session, identity `(iss, sub)` against the person's list, `console.login=proxy` byte-identical to today | an `alg: none` token, a wrong `aud`, a wrong `nonce`, a replayed, foreign or cookie-less `state`, a token whose `aud` holds other audiences without `azp`, an unknown `sub` are each refused and journalled with a closed reason; the proxy path is unchanged when the key is `proxy`; **a request that carries the right proxy secret or a valid session is never refused by a failure count, whatever the login routes have seen (D148)** |
 | **L2** | the identities list, the states `draft` / `tested` / `on`, the last-way-in invariant, `cirak console login reset`, the guarded key and the dedicated socket | an `on` without a fresh `tested` is refused; a write that leaves no way in is refused by the console, `config check` and start; a link from an unsigned-in session is refused; the email never links |
-| **L3** | the step-up on Approve (the gate side of ADR-039 A1 M1) | a missing or stale `auth_time` refuses (`stepup_stale`); `(iss, sub)` of the step-up must equal the session's; the token is single use and bound to the request id |
+| **L3** | the step-up on Approve (the gate side of ADR-039 A1 M1) | a missing, stale or **future** `auth_time` refuses (`stepup_stale`); `(iss, sub)` of the step-up must equal the session's; the token is single use and bound to the request id |
 | **L4** | **Shyntr**: starts after Shyntr is installed under `nevzatcirak.com` (D144); the checklist against that instance, the deltas | rows 2 to 6 recorded VERIFIED or the provider refused for step-up |
 
 ## 6. What this does not do
