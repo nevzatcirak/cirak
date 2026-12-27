@@ -77,7 +77,7 @@ const (
 var sentences = map[string]string{
 	WordOff:               "publishing a branch is not turned on",
 	WordNotGranted:        "this principal may not publish a branch",
-	WordNoCredential:      "the publish credential is not set up",
+	WordNoCredential:      "publishing is not set up yet: no token is entered (or the token file is not one the Bridge will use); enter it in the console's Publishing card",
 	WordCredentialRefused: "GitHub did not accept the publish token (wrong, revoked or expired); enter a new one in the console's Publishing card",
 	WordBusy:              "this project is being published or removed; try again",
 	WordLimit:             "too many publications this hour",

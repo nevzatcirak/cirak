@@ -115,7 +115,7 @@ func TestTheDoctorTellsTheSwitchesAndTheTokensExpiry(t *testing.T) {
 		checkPublishState(&report{out: &out}, env, now)
 		return out.String()
 	}
-	if got := run(); !strings.Contains(got, "operator's switch is off") || !strings.Contains(got, "warning  publishing: no token is set") {
+	if got := run(); !strings.Contains(got, "operator's switch is off") || !strings.Contains(got, "warning  publishing: not set up yet: no token is set") {
 		t.Errorf("fresh: %q", got)
 	}
 	sw := publish.NewSwitches(reg, cred, false)

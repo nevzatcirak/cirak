@@ -59,6 +59,8 @@ type walkGitHub struct {
 	posts   int
 	badAuth int
 	want    string
+	public  bool // the repository is public (FIX-W25: its visibility is read with the token)
+	repos   int  // GET /repos/acme/api calls
 }
 
 type walkPR struct {
@@ -78,12 +80,16 @@ func (g *walkGitHub) RoundTrip(req *http.Request) (*http.Response, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.calls = append(g.calls, req.Method+" "+req.URL.Scheme+"://"+req.URL.Host+req.URL.Path)
-	if req.URL.Scheme != "https" || req.URL.Host != "api.github.com" || req.URL.Path != "/repos/acme/api/pulls" {
+	if req.URL.Scheme != "https" || req.URL.Host != "api.github.com" || (req.URL.Path != "/repos/acme/api/pulls" && req.URL.Path != "/repos/acme/api") {
 		return walkReply(404, `{"message":"Not Found"}`), nil
 	}
 	if req.Header.Get("Authorization") != "Bearer "+g.want {
 		g.badAuth++
 		return walkReply(401, `{"message":"Bad credentials"}`), nil
+	}
+	if req.URL.Path == "/repos/acme/api" {
+		g.repos++
+		return walkReply(200, fmt.Sprintf(`{"full_name":"acme/api","private":%v}`, !g.public)), nil
 	}
 	item := func(p walkPR) string {
 		return fmt.Sprintf(`{"number":%d,"state":"open","html_url":"https://github.com/acme/api/pull/%d","head":{"ref":%q,"repo":{"full_name":"acme/api"}}}`, p.Number, p.Number, p.Head)
@@ -361,21 +367,16 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 		return v, ok
 	}
 
-	// 0. the start check with no token file: the form can only replace a file that is there
+	// 0. the start check with no token file yet: the Bridge starts (D158), nobody makes an empty file by hand; publishing is "not set up yet" until the form is used
 	t.Logf("WALK-25 step 0 (start with publish.enabled and no token file yet): %v", startRefusal)
-	if startRefusal == nil {
-		t.Logf("WALK-25 step 0: the start check accepted a Bridge whose token file does not exist (the gap below is closed)")
-	} else {
-		t.Logf("WALK-25 GAP step 0: a Bridge with publish.enabled and no token file yet does not start (%q), and the console's token form exists only on a running Bridge; the operator must make an empty file of mode 0600 first (the runbook says so)", startRefusal)
-		if strings.Contains(startRefusal.Error(), "projects.credential_file") {
-			t.Logf("WALK-25 GAP step 0: the refusal names projects.credential_file, but the file it could not inspect is publish.credential_file: the operator is sent to the wrong key")
-		}
+	if startRefusal != nil {
+		t.Errorf("step 0: a Bridge with publish.enabled and no token file yet does not start: %v", startRefusal)
 	}
-	if err := os.WriteFile(cred, nil, 0o600); err != nil {
-		t.Fatal(err)
+	if _, err := os.Lstat(cred); err == nil {
+		t.Fatal("step 0: the token file is there before the form was used")
 	}
 	if err := checkPublish(penv, os.Getuid(), pw, rtNow); err != nil {
-		t.Fatalf("step 0: the start check with the empty token file: %v", err)
+		t.Fatalf("step 0: the start check with no token file: %v", err)
 	}
 	cs = bridge()
 	if wired == nil || wired.Projects == nil || wired.Projects.Publisher == nil {
@@ -433,17 +434,28 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	if code, reason, body := console("/projects/api/publish", `{"on":true}`); code != http.StatusOK {
 		t.Fatalf("step 1: the project's switch: %d %q %s", code, reason, body)
 	}
-	_, said1b := publishCall("b", "a2", "walk25-1b", "")
-	t.Logf("WALK-25 step 1 (project on without the public yes): %q", said1b)
-	if !has(said1b, "publish_public_repository") {
-		t.Errorf("step 1: a repository whose visibility the Bridge cannot read: %q, want publish_public_repository", said1b)
+	// the repository is private (GitHub says so, to the token): no public yes is needed (FIX-W25 place 2)
+	if v, ok := canPublish(); !ok || !v {
+		t.Errorf("step 1: can_publish is %v (present %v) for a private repository with no public yes", v, ok)
 	}
-	t.Logf("WALK-25 GAP step 1 (named): until PUB-2's visibility client reads the repository, every project's switch needs the public yes, and the sentence for it says \"this repository is public, or the Bridge cannot tell\"")
-	if code, reason, body := console("/projects/api/publish", `{"on":true,"public_ok":true}`); code != http.StatusOK {
-		t.Fatalf("step 1: the project's switch with the public yes: %d %q %s", code, reason, body)
+	// it turns public meanwhile: a publication reads it afresh and asks for the yes
+	gh.mu.Lock()
+	gh.public = true
+	gh.mu.Unlock()
+	_, said1b := publishCall("b", "a2", "walk25-1b", "")
+	t.Logf("WALK-25 step 1 (the repository turned public, no yes): %q", said1b)
+	if !has(said1b, "publish_public_repository") {
+		t.Errorf("step 1: a public repository without the yes: %q, want publish_public_repository", said1b)
+	}
+	gh.mu.Lock()
+	gh.public = false
+	repoGets := gh.repos
+	gh.mu.Unlock()
+	if repoGets == 0 {
+		t.Errorf("step 1: the Bridge never asked GitHub for the repository's visibility")
 	}
 	if v, ok := canPublish(); !ok || !v {
-		t.Errorf("step 1: can_publish is %v (present %v) with the token, both switches and the yes", v, ok)
+		t.Errorf("step 1: can_publish is %v (present %v) with the token and both switches", v, ok)
 	}
 
 	// 2. an agent of the layout 2 workspace: nothing new first, then a commit
@@ -500,22 +512,16 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	gitHere(t, filepath.Join(dirMain, "work"), "commit", "-q", "-m", "walk25 layout 1")
 	_, saidRun := publishCall("main", "main", "walk25-3b", "Walk 25: layout 1")
 	t.Logf("WALK-25 step 3 (main of the layout 1 workspace, still running): %q", saidRun)
-	if !has(saidRun, "publish_busy") {
-		t.Errorf("step 3: a publication from a running workspace: %q, want publish_busy", saidRun)
-	} else {
-		t.Logf("WALK-25 GAP step 3 (named): the sentence of publish_busy says \"this project is being published or removed; try again\" for a RUNNING workspace; trying again does not help, the person must stop it first")
+	if !has(saidRun, "publish_workspace_running") || !has(saidRun, "stop it") {
+		t.Errorf("step 3: a publication from a running workspace: %q, want publish_workspace_running and its \"stop it\"", saidRun)
 	}
 	if err := r.p.Stop(ctx, idMain); err != nil {
 		t.Fatalf("step 3: Stop of main: %v", err)
 	}
 	_, saidL1 := publishCall("main", "main", "walk25-3c", "Walk 25: layout 1")
 	t.Logf("WALK-25 step 3 (main of the layout 1 workspace, stopped): %q", saidL1)
-	if saidL1 == "" {
-		t.Logf("WALK-25 step 3: a layout 1 workspace publishes (its /work is the repository)")
-	} else if has(saidL1, "publish_not_found") {
-		t.Logf("WALK-25 GAP step 3 (named): a layout 1 workspace (its /work is the repository, there is no work/<agent>) cannot publish; the answer is publish_not_found, whose sentence says \"this project, workspace or agent does not exist\", though it does")
-	} else {
-		t.Errorf("step 3: main of a layout 1 workspace, stopped: %q", saidL1)
+	if !has(saidL1, "publish_layout_old") || !has(saidL1, "new workspace") {
+		t.Errorf("step 3: main of a layout 1 workspace, stopped: %q, want publish_layout_old and its \"new workspace\"", saidL1)
 	}
 
 	// 4. a second commit and a second publication: the same branch moves on, the same pull request is found
@@ -553,8 +559,8 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	tipRun := commitIn(a2dir, "later.txt", "later\n")
 	_, said6 := publishCall("b", "a2", "walk25-6b", "")
 	t.Logf("WALK-25 step 6 (b is running): %q", said6)
-	if !has(said6, "publish_busy") {
-		t.Errorf("step 6: a publication while the workspace runs (state %q): %q, want publish_busy", docState(idB), said6)
+	if !has(said6, "publish_workspace_running") {
+		t.Errorf("step 6: a publication while the workspace runs (state %q): %q, want publish_workspace_running", docState(idB), said6)
 	}
 	_ = tipRun
 	if err := r.p.Stop(ctx, idB); err != nil {
@@ -575,11 +581,8 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	commitIn(maindir, "CODEOWNERS", "* @someone\n")
 	_, said5b := publishCall("b", "main", "walk25-5b", "")
 	t.Logf("WALK-25 step 5 (CODEOWNERS): %q", said5b)
-	if !has(said5b, "publish_workflow_change") && !has(said5b, "publish_protected") {
-		t.Errorf("step 5: a CODEOWNERS file: %q, want a refusal", said5b)
-	}
-	if has(said5b, "CI workflows") {
-		t.Logf("WALK-25 GAP step 5 (named): a CODEOWNERS file is refused with the sentence about the repository's CI workflows; it is not one")
+	if !has(said5b, "publish_codeowners_change") || !has(said5b, "CODEOWNERS") {
+		t.Errorf("step 5: a CODEOWNERS file: %q, want publish_codeowners_change with its own sentence", said5b)
 	}
 
 	// 7. a restart of the Bridge in between: the files are the only memory
@@ -605,6 +608,32 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 		t.Errorf("step 7: the refused branch after the restart: %q", said7)
 	}
 
+	// 7b. "Remove the token" and a restart (D158): the Bridge starts without the file, publishing is "not set up yet", and the form writes the file afresh
+	if code, reason, body := console("/publish/token", `{"action":"clear"}`); code != http.StatusOK {
+		t.Errorf("step 7b: Remove the token: %d %q %s", code, reason, body)
+	}
+	if _, err := os.Lstat(cred); err == nil {
+		t.Errorf("step 7b: the token file is still there after Remove")
+	}
+	cs = bridge()
+	if startRefusal != nil {
+		t.Errorf("step 7b: after Remove the restarted Bridge refuses to start: %v", startRefusal)
+	}
+	if v, ok := canPublish(); ok && v {
+		t.Errorf("step 7b: can_publish is true with no token")
+	}
+	_, said7b := publishCall("b", "a2", "walk25-7b", "")
+	t.Logf("WALK-25 step 7b (no token): %q", said7b)
+	if !has(said7b, "publish_no_credential") || !has(said7b, "not set up") {
+		t.Errorf("step 7b: a publication with no token: %q, want publish_no_credential and \"not set up\"", said7b)
+	}
+	if code, reason, body := console("/publish/token", `{"action":"set","value":"`+walkToken+`","expires":"`+expires+`"}`); code != http.StatusOK {
+		t.Errorf("step 7b: the form after Remove: %d %q %s", code, reason, body)
+	}
+	if v, ok := canPublish(); !ok || !v {
+		t.Errorf("step 7b: can_publish after the token is entered again: %v (present %v)", v, ok)
+	}
+
 	// 8. the removal afterwards, and "Forget this branch"
 	audR := &lineLog{}
 	sess := &sessionsDone{}
@@ -618,12 +647,8 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	}
 	_, said8 := publishCall("b", "a2", "walk25-8a", "")
 	t.Logf("WALK-25 step 8 (publish from the removed workspace): %q", said8)
-	switch {
-	case has(said8, "publish_not_found"):
-	case has(said8, "publish_no_commits"):
-		t.Logf("WALK-25 GAP step 8 (named): a publication from a REMOVED workspace answers publish_no_commits, \"nothing new on the agent's branch\": it does not say the workspace is gone")
-	default:
-		t.Errorf("step 8: a publication from a removed workspace: %q, want publish_not_found or publish_no_commits", said8)
+	if !has(said8, "publish_workspace_gone") || !has(said8, "removed") {
+		t.Errorf("step 8: a publication from a removed workspace: %q, want publish_workspace_gone and its \"removed\"", said8)
 	}
 	if code, reason, body := console("/projects/api/publish/forget", `{"workspace":"b","agent":"a2"}`); code != http.StatusOK {
 		t.Errorf("step 8: Forget this branch: %d %q %s", code, reason, body)
