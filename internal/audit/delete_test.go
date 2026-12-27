@@ -37,10 +37,10 @@ func TestDeleteLinesHaveTheirOwnEventAndMessages(t *testing.T) {
 	if err := w.WritePhase(context.Background(), PhaseRefused, ref); err != nil {
 		t.Fatal(err)
 	}
-	want := "INFO session delete attempt event=session_delete tool=delete_session phase=attempt session_id=opencode:ses_abc root_id=0 tree_size=3 archived_hours=25 key_hash=0123456789abcdef principal=local human_verified=false\n" +
-		"INFO session delete result event=session_delete tool=delete_session phase=result outcome=deleted session_id=opencode:ses_abc root_id=0 tree_size=3 archived_hours=25 key_hash=0123456789abcdef principal=local human_verified=false\n" +
-		"INFO session delete result event=session_delete tool=delete_session phase=result outcome=unknown error_code=UNKNOWN_OUTCOME session_id=opencode:ses_abc root_id=0 tree_size=3 still_present=1 archived_hours=25 key_hash=0123456789abcdef principal=local human_verified=false\n" +
-		"INFO session delete refused event=session_delete tool=delete_session phase=refused outcome=refused error_code=FORBIDDEN reason=archive_first session_id=opencode:ses_abc human_verified=false\n"
+	want := "INFO session delete attempt event=session_delete tool=delete_session phase=attempt session_id=opencode:ses_abc root_id=0 tree_size=3 archived_hours=25 key_hash=0123456789abcdef principal=local human_verified=false owner=default\n" +
+		"INFO session delete result event=session_delete tool=delete_session phase=result outcome=deleted session_id=opencode:ses_abc root_id=0 tree_size=3 archived_hours=25 key_hash=0123456789abcdef principal=local human_verified=false owner=default\n" +
+		"INFO session delete result event=session_delete tool=delete_session phase=result outcome=unknown error_code=UNKNOWN_OUTCOME session_id=opencode:ses_abc root_id=0 tree_size=3 still_present=1 archived_hours=25 key_hash=0123456789abcdef principal=local human_verified=false owner=default\n" +
+		"INFO session delete refused event=session_delete tool=delete_session phase=refused outcome=refused error_code=FORBIDDEN reason=archive_first session_id=opencode:ses_abc human_verified=false owner=default\n"
 	if buf.String() != want {
 		t.Fatalf("lines:\n%s\nwant:\n%s", buf.String(), want)
 	}
@@ -129,8 +129,8 @@ func TestPermissionPhaseLinesAreByteIdentical(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "INFO permission reply result event=permission_reply tool=reply_permission phase=result attempt=1 attempt_id=" + aid + " outcome=replied accepted=true decision=reject permission_id=per_abc123 execution_id=" + exID +
-		" session_id=opencode:ses_abc native_tool=bash kind=bash scope_digest=0123456789abcdef pattern_count=2 policy_mode=reject_only policy_rule=reject_always_allowed principal=local decided_by=chat_client human_verified=false\n" +
-		"INFO permission reply refused event=permission_reply tool=reply_permission phase=refused outcome=refused accepted=false error_code=FORBIDDEN reason=audit_unavailable principal=local decided_by=chat_client human_verified=false\n"
+		" session_id=opencode:ses_abc native_tool=bash kind=bash scope_digest=0123456789abcdef pattern_count=2 policy_mode=reject_only policy_rule=reject_always_allowed principal=local decided_by=chat_client human_verified=false owner=default\n" +
+		"INFO permission reply refused event=permission_reply tool=reply_permission phase=refused outcome=refused accepted=false error_code=FORBIDDEN reason=audit_unavailable principal=local decided_by=chat_client human_verified=false owner=default\n"
 	if buf.String() != want {
 		t.Fatalf("lines:\n%s\nwant:\n%s", buf.String(), want)
 	}

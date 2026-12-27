@@ -41,7 +41,9 @@ const (
 )
 
 // ConsoleTemplates lists the route templates the handler serves, in a fixed order.
-func ConsoleTemplates() []string { return []string{routeRegister, routeOnboard, routeLimits} }
+func ConsoleTemplates() []string {
+	return []string{routeRegister, routeOnboard, routeLimits, routePublishToken, routePublishSwitch, routePublishProj, routePublishForget}
+}
 
 // ConsoleAudit is one audit record of the projects socket (ADR-033 section 2): event project_register or project_onboard, the operator login the gate
 // forwarded, the route template, the validated project name, the outcome (registered, replay, started, refused) and a closed error code and reason. KeyHash
@@ -61,6 +63,7 @@ type consoleHandler struct {
 	audit  func(ConsoleAudit)
 	limits LimitsChecker
 	apply  LimitsApplier
+	pub    PublishAdmin // PUB-3: the token form and the two switches; nil means those three routes are FORBIDDEN
 
 	mu      sync.Mutex
 	records map[string]registerRecord
@@ -86,13 +89,18 @@ func NewConsoleHandlerWithLimits(reg *Registry, onb Onboarder, audit func(Consol
 // NewConsoleHandlerWithLimitsApplied is NewConsoleHandlerWithLimits with what happens after a setting is stored (LIMITS-2): the Bridge brings the project's existing workspaces to it in place
 // and the answer says how many were changed at once, how many wait (a lower memory waits for a stop) and how many could not be changed. Nil: nothing is applied to a workspace that exists.
 func NewConsoleHandlerWithLimitsApplied(reg *Registry, onb Onboarder, audit func(ConsoleAudit), limits LimitsChecker, apply LimitsApplier) http.Handler {
+	return NewConsoleHandlerWithPublish(reg, onb, audit, limits, apply, nil)
+}
+
+// NewConsoleHandlerWithPublish is NewConsoleHandlerWithLimitsApplied with the three routes of publishing (PUB-3). A nil PublishAdmin (a typed nil included) leaves them FORBIDDEN `publish_disabled`.
+func NewConsoleHandlerWithPublish(reg *Registry, onb Onboarder, audit func(ConsoleAudit), limits LimitsChecker, apply LimitsApplier, pub PublishAdmin) http.Handler {
 	if audit == nil {
 		audit = slogConsoleAudit
 	}
 	if o, ok := onb.(*Service); ok && o == nil {
 		onb = nil // a typed nil pointer is not "enabled"
 	}
-	return &consoleHandler{reg: reg, onb: onb, audit: audit, limits: limits, apply: apply, records: map[string]registerRecord{}}
+	return &consoleHandler{reg: reg, onb: onb, audit: audit, limits: limits, apply: apply, pub: pub, records: map[string]registerRecord{}}
 }
 
 func slogConsoleAudit(a ConsoleAudit) {
@@ -152,12 +160,24 @@ func match(p string) (matched, bool) {
 	if p == "/projects" {
 		return matched{route: routeRegister, event: eventRegister}, true
 	}
+	if p == routePublishToken {
+		return matched{route: routePublishToken, event: eventPublishToken}, true
+	}
+	if p == routePublishSwitch {
+		return matched{route: routePublishSwitch, event: eventPublishSwitch}, true
+	}
 	if rest, ok := strings.CutPrefix(p, "/projects/"); ok {
 		if name, ok := strings.CutSuffix(rest, "/onboard"); ok && ValidName(name) == nil {
 			return matched{route: routeOnboard, event: eventOnboard, name: name}, true
 		}
 		if name, ok := strings.CutSuffix(rest, "/limits"); ok && ValidName(name) == nil {
 			return matched{route: routeLimits, event: eventLimits, name: name}, true
+		}
+		if name, ok := strings.CutSuffix(rest, "/publish"); ok && ValidName(name) == nil {
+			return matched{route: routePublishProj, event: eventPublishProj, name: name}, true
+		}
+		if name, ok := strings.CutSuffix(rest, "/publish/forget"); ok && ValidName(name) == nil {
+			return matched{route: routePublishForget, event: eventPublishForget, name: name}, true
 		}
 	}
 	return matched{}, false
@@ -205,6 +225,20 @@ func (h *consoleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if m.route == routeLimits {
 		h.setLimits(w, a, m.name, raw)
+		return
+	}
+	switch m.route {
+	case routePublishToken:
+		h.publishToken(w, a, raw)
+		return
+	case routePublishSwitch:
+		h.publishSwitch(w, a, raw)
+		return
+	case routePublishProj:
+		h.publishProject(w, a, m.name, raw)
+		return
+	case routePublishForget:
+		h.publishForget(w, a, m.name, raw)
 		return
 	}
 	h.onboard(w, a, m.name, raw)

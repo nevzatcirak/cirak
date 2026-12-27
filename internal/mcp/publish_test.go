@@ -177,13 +177,13 @@ func TestPublishBranchRejectedBeforeTheHandlerAndReadOnlyAreEachAuditedOnce(t *t
 func TestEveryPublishWordHasACodeAndTheDescriptionListsTheProducedOnes(t *testing.T) {
 	for w, want := range map[string]string{
 		"publish_credential_exposed": "FORBIDDEN", "publish_clone_unsafe": "FORBIDDEN", "publish_clone_full": "FORBIDDEN", "publish_record_damaged": "FORBIDDEN",
-		"publish_timeout": "UPSTREAM_FAILURE", "publish_busy": "FORBIDDEN", "publish_unreachable": "UPSTREAM_FAILURE", "publish_base_lost": "INVALID_INPUT",
+		"publish_timeout": "UPSTREAM_FAILURE", "publish_busy": "FORBIDDEN", "publish_project_off": "FORBIDDEN", "publish_public_repository": "FORBIDDEN", "publish_unreachable": "UPSTREAM_FAILURE", "publish_base_lost": "INVALID_INPUT",
 	} {
 		if got, _ := publishCode(w); got != want {
 			t.Errorf("%s: %s, want %s", w, got, want)
 		}
 	}
-	for _, w := range []string{"publish_credential_exposed", "publish_not_found", "publish_timeout", "publish_clone_unsafe", "publish_clone_full", "publish_record_damaged", "publish_base_lost"} {
+	for _, w := range []string{"publish_credential_exposed", "publish_not_found", "publish_timeout", "publish_clone_unsafe", "publish_clone_full", "publish_record_damaged", "publish_base_lost", "publish_project_off", "publish_public_repository"} {
 		if !strings.Contains(publishBranchDescription, w) {
 			t.Errorf("the description does not list %s", w)
 		}

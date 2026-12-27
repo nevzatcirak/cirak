@@ -34,8 +34,10 @@ type Server struct {
 	// Remote binds one expiring credential to this server instance and ACL.
 	Remote *security.Remote
 	// OAuth is the authorization side of ADR-039 S2 (the consent and the pairing); nil leaves /authorize answering 404, and it stays nil in bearer mode.
-	OAuth  *oauthstore.Authorizer
-	Policy *security.Policy
+	OAuth *oauthstore.Authorizer
+	// afterAuth runs when a request has been authenticated in both and oauth mode, with the request as it is passed on (a test).
+	afterAuth func(*http.Request)
+	Policy    *security.Policy
 	// Locks is the lazy writer ownership of root admission (ADR-029 A1): with no explicit session list the
 	// session IDs are not known at start, so the lock of a session is taken at its first mutation. Unused (nil)
 	// in explicit-list mode, where ownership was taken for the whole list at start. A root-admission writer with
@@ -447,34 +449,34 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if mode != security.ModeBearer && s.serveOAuthPath(w, r) {
 		return
 	}
-	if mode == security.ModeOAuth {
-		// ADR-039 S0: no static token exists in oauth mode, and the access tokens are built in S1 to S4: every /mcp request is refused with the challenge that names the
-		// metadata (never a 500: an empty static token is this mode's normal state, section 5.1)
-		s.Remote.AuditAuth(false)
-		s.challenge(w, mode, false)
-		return
-	}
-	if s.Token == "" {
-		http.Error(w, "server misconfigured", 500)
-		return
-	}
-	header := r.Header.Get("Authorization")
-	auth := strings.TrimPrefix(header, "Bearer ")
-	if len(r.Header.Values("Authorization")) != 1 || !strings.HasPrefix(header, "Bearer ") || len(auth) != len(s.Token) || subtle.ConstantTimeCompare([]byte(auth), []byte(s.Token)) != 1 {
-		if s.Remote != nil {
-			s.Remote.AuditAuth(false)
+	if mode != security.ModeBearer {
+		// ADR-039 S4: in both and oauth the credential is the static token (both only) or an access token of the store; bearer is the block below, as it was
+		if !s.authenticateOAuth(w, r, mode) {
+			return
 		}
-		s.challenge(w, mode, false)
-		return
-	}
-	if mode == security.ModeBoth && s.Remote.StaticExpired() {
-		// the static token lapsed: it stops here, where it is checked; the OAuth paths and the documents never depended on it (section 5.1)
-		s.Remote.AuditAuth(false)
-		s.challenge(w, mode, true)
-		return
-	}
-	if s.Remote != nil {
-		s.Remote.AuditAuth(true)
+	} else {
+		if s.Token == "" {
+			http.Error(w, "server misconfigured", 500)
+			return
+		}
+		header := r.Header.Get("Authorization")
+		auth := strings.TrimPrefix(header, "Bearer ")
+		if len(r.Header.Values("Authorization")) != 1 || !strings.HasPrefix(header, "Bearer ") || len(auth) != len(s.Token) || subtle.ConstantTimeCompare([]byte(auth), []byte(s.Token)) != 1 {
+			if s.Remote != nil {
+				s.Remote.AuditAuth(false)
+			}
+			s.challenge(w, mode, false)
+			return
+		}
+		if mode == security.ModeBoth && s.Remote.StaticExpired() {
+			// the static token lapsed: it stops here, where it is checked; the OAuth paths and the documents never depended on it (section 5.1)
+			s.Remote.AuditAuth(false)
+			s.challenge(w, mode, true)
+			return
+		}
+		if s.Remote != nil {
+			s.Remote.AuditAuth(true)
+		}
 	}
 	// Keep H1's strict single-JSON and body-size boundary. Protocol decoding,
 	// dispatch, schemas and sessions are exclusively the official SDK's work.
@@ -532,7 +534,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		if s.Create != nil {
-			register[CreateInput, CreateOutput](server, s, "create_session", "Create a new OpenCode session (harness opencode, the default) or Claude Code session (harness claudecode, single_user mode only, read_only profile, no title stored) in a directory under a configured lifecycle root (the root itself unless max_depth allows a subdirectory). It never creates directories, never accepts a prompt, permission or model (the agent field of a project is a workspace's, below), makes exactly one native write per accepted request (for claudecode: one fixed no-tool bootstrap turn) and never retries it: an unknown outcome is UNKNOWN_OUTCOME and the session must be found through the catalog. For claudecode the call waits for the bootstrap (up to 120 s); if its response is lost, call again with the same idempotency_key to read the recorded outcome, never a new key. Send the first prompt with send_prompt. Instead of root, pass project (a name from list_catalog's projects, never a path or a URL; giving both is INVALID_INPUT) to open a Claude Code session in that cloned project's own workspace: the answer's workspace object says whether the project's files are in it (seeded, false until they are copied in), the branch they were taken from, and whether Claude Code can push (can_push); workspace.reason is one closed word (not_seeded, no_github_login, untrusted_template). Several agents of one project share the project's one container, each in its own copy of the repository on its own branch cirak/<agent> (the answer's workspace.agent and workspace.directory): pass agent (a name of 1 to 16 lower-case letters, digits and dashes, with project) to put a session in that agent's directory, a new name to add an agent, or nothing for a new agent (the first one, main, in a workspace made now); a workspace made before agents has the one agent main. A project may have several workspaces (containers), each with a name: pass workspace (the same shape as agent, with project; default main) to put the session in that workspace, made when it does not exist; four agents as 2+2 are two workspaces with two agents each. The number of workspaces a project may have is set by the person in the Cirak console only (default 1): one more is refused with workspace_names_full, naming the number. A further workspace is made only after the project's main: open the project without workspace first, else workspace_main_first. A workspace runs at most its max_runs agents at once (default 4): one more run is refused with workspace_runs_full, not queued. A workspace of the untrusted template has no login for Claude Code, which therefore cannot push. A project that has no workspace yet gets one only when the operator named a default template, else the answer is workspace_not_bound. Unavailable under BRIDGE_READ_ONLY.", func(a CreateInput) args {
+			register[CreateInput, CreateOutput](server, s, "create_session", "Create a new OpenCode session (harness opencode, the default) or Claude Code session (harness claudecode, single_user mode only, read_only profile, no title stored) in a directory under a configured lifecycle root (the root itself unless max_depth allows a subdirectory). It never creates directories, never accepts a prompt, permission or model (the agent field of a project is a workspace's, below), makes exactly one native write per accepted request (for claudecode: one fixed no-tool bootstrap turn) and never retries it: an unknown outcome is UNKNOWN_OUTCOME and the session must be found through the catalog. For claudecode the call waits for the bootstrap (up to 120 s); if its response is lost, call again with the same idempotency_key to read the recorded outcome, never a new key. Send the first prompt with send_prompt. Instead of root, pass project (a name from list_catalog's projects, never a path or a URL; giving both is INVALID_INPUT) to open a Claude Code session in that cloned project's own workspace: the answer's workspace object says whether the project's files are in it (seeded, false until they are copied in), the branch they were taken from, whether Claude Code can push (can_push) and whether the Bridge can publish an agent's branch for this project (can_publish: publishing is switched on for the project and a credential is set; it says nothing of commits, and publish_branch gives the closed reason when it refuses); workspace.reason is one closed word (not_seeded, no_github_login, untrusted_template). Several agents of one project share the project's one container, each in its own copy of the repository on its own branch cirak/<agent> (the answer's workspace.agent and workspace.directory): pass agent (a name of 1 to 16 lower-case letters, digits and dashes, with project) to put a session in that agent's directory, a new name to add an agent, or nothing for a new agent (the first one, main, in a workspace made now); a workspace made before agents has the one agent main. A project may have several workspaces (containers), each with a name: pass workspace (the same shape as agent, with project; default main) to put the session in that workspace, made when it does not exist; four agents as 2+2 are two workspaces with two agents each. The number of workspaces a project may have is set by the person in the Cirak console only (default 1): one more is refused with workspace_names_full, naming the number. A further workspace is made only after the project's main: open the project without workspace first, else workspace_main_first. A workspace runs at most its max_runs agents at once (default 4): one more run is refused with workspace_runs_full, not queued. A workspace of the untrusted template has no login for Claude Code, which therefore cannot push. A project that has no workspace yet gets one only when the operator named a default template, else the answer is workspace_not_bound. Unavailable under BRIDGE_READ_ONLY.", func(a CreateInput) args {
 				return args{Harness: a.Harness, Root: a.Root, Project: a.Project, Agent: a.Agent, Workspace: a.Workspace, Subdirectory: a.Subdirectory, Title: a.Title, IdempotencyKey: a.IdempotencyKey}
 			})
 		}
@@ -719,4 +721,64 @@ func (s *Server) serveOAuthPath(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(doc)
 	return true
+}
+
+// authenticateOAuth is the credential check of /mcp in both and oauth mode (ADR-039 S4, section 5.1): exactly one `Authorization: Bearer` header; in both, the static token (refused once it
+// lapsed, which stops only it); otherwise an access token of the store (`cat_...`): known, unexpired, unrevoked, of a grant for THIS server's resource. Every refusal is a 401 with the
+// challenge that names the metadata (error="invalid_token" when an access token or a lapsed static token was presented); a store that cannot be read is a 503 and nothing is accepted. In oauth
+// mode a static token is never accepted, even if the process holds one, and an empty one is not an error. The credential is not passed on: the request goes to the protocol layer without it.
+func (s *Server) authenticateOAuth(w http.ResponseWriter, r *http.Request, mode security.AuthMode) bool {
+	if mode == security.ModeBoth && s.Token == "" {
+		http.Error(w, "server misconfigured", 500)
+		return false
+	}
+	vals := r.Header.Values("Authorization")
+	tok, hasPrefix := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	one := len(vals) == 1 && hasPrefix
+	accept := func() bool {
+		r.Header.Del("Authorization") // the credential stops here: the SDK, the tool handlers and the native harness never see it
+		if s.afterAuth != nil {
+			s.afterAuth(r)
+		}
+		return true
+	}
+	if one && mode == security.ModeBoth && len(tok) == len(s.Token) && subtle.ConstantTimeCompare([]byte(tok), []byte(s.Token)) == 1 {
+		if s.Remote.StaticExpired() {
+			s.Remote.AuditAuth(false)
+			s.challenge(w, mode, true)
+			return false
+		}
+		s.Remote.AuditAuth(true)
+		return accept()
+	}
+	if one && s.OAuth != nil && oauthstore.IsAccessToken(tok) {
+		g, err := s.OAuth.Lookup(tok)
+		reason := ""
+		switch {
+		case err == nil && g.Resource != s.Remote.Origin()+security.PathMCP:
+			reason = "audience"
+		case err == nil:
+		case errors.Is(err, oauthstore.ErrRevoked):
+			reason = "revoked"
+		case errors.Is(err, oauthstore.ErrExpired):
+			reason = "expired"
+		case errors.Is(err, oauthstore.ErrUnknown):
+			reason = "unknown"
+		default:
+			s.Remote.AuditOAuth(false, "", "store")
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return false
+		}
+		if reason == "" {
+			s.Remote.AuditOAuth(true, g.ID, "")
+			return accept()
+		}
+		s.Remote.AuditOAuth(false, g.ID, reason)
+		s.challenge(w, mode, true)
+		return false
+	}
+	s.Remote.AuditAuth(false)
+	s.challenge(w, mode, false)
+	return false
 }

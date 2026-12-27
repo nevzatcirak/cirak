@@ -455,7 +455,7 @@ and ADR-036 section 7 carries the amendment that says which rule governs which.
 | `workspace.artifact_dir` | config | none | absolute path; required unless `host` |
 | `workspace.docker.host` | config | none | `unix://` path of the **rootless** daemon's socket (section 7.1) |
 | `template` | lifecycle root | none | a template name; only with a non-host provider |
-| `idle_stop_minutes` | lifecycle file | 60 | 10 to 1440 |
+| `idle_stop_minutes` | lifecycle file; a format 2 template's own `lifecycle.idle_stop_minutes` wins for its workspaces (task #2193) | 60 | 10 to 1440 |
 | `dormant_after_days` | lifecycle file | 14 when set (**off** unless the operator sets it, per D67 Q2 and ADR-036 section 7's opt-in rule) | 1 to 365 (14 matches ADR-036's recommended auto-archive) |
 | `delete_after_days` | lifecycle file | **off** | 7 to 365; allowed by D67 Q2 for provider-created workspaces only; 30 when on |
 | `max_workspaces` | lifecycle file | 8 | 1 to 64 (running plus stopped) |

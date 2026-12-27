@@ -189,7 +189,7 @@ func TestAnAgentsCommitsArePublishedUnderTheBridgesNameAndNothingElseMoves(t *te
 	if fi, _ := os.Stat(filepath.Join(r.reg, "proj", recordFile)); fi == nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("record file %v", fi)
 	}
-	if !strings.Contains(r.logs.String(), "workspace_publish") || !strings.Contains(r.logs.String(), "outcome=pushed") {
+	if !strings.Contains(r.logs.String(), "workspace_publish") || !strings.Contains(r.logs.String(), "outcome=pushed") || !strings.Contains(r.logs.String(), "owner=default") { // owner: ADR-042 M0
 		t.Errorf("audit: %s", r.logs.String())
 	}
 	// the second publication goes from the recorded commit, and the remote branch (the Bridge's own) is moved forward

@@ -90,7 +90,7 @@ func wantKV(t *testing.T, line map[string]any, kv map[string]any) {
 			t.Errorf("%s = %v (present %v), want %v; line %v", k, got, ok, v, line)
 		}
 	}
-	if line["tool"] != "create_session" || line["event"] != "session_create" || line["principal"] != "local" {
+	if line["tool"] != "create_session" || line["event"] != "session_create" || line["principal"] != "local" || line["owner"] != "default" { // ADR-042 M0: owner= on every audit line
 		t.Errorf("fixed fields: %v", line)
 	}
 }

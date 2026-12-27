@@ -2,7 +2,9 @@ package oauthstore
 
 import (
 	"crypto/subtle"
+	"errors"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -236,30 +238,58 @@ func (s *Store) NewGrant(owner, clientID, redirect, resource string) (gid string
 	return gid, p, nil
 }
 
-// Lookup finds the grant of an access token (S4's resource check): known, unexpired, unrevoked. It re-reads the file when the command line changed it, so a revoke needs no restart. The
-// principal of the request is GrantInfo.Owner and nothing else.
+// Lookup finds the grant of an access token (S4's resource check): known, unexpired, unrevoked. It reads the PUBLISHED state of the store, not the data under the write lock, so a request at
+// /mcp never waits behind a rotation's disk write; when the file has changed since that state (the command line revoked a grant), it re-reads it first, so a revoke needs no restart. If the
+// file changed and a write of this very process is in flight, the published state (which does not yet hold that write) answers: a revoke of the command line is then seen by the next
+// request after the write, a bounded delay of one write. The principal of the request is GrantInfo.Owner and nothing else.
 func (s *Store) Lookup(access string) (GrantInfo, error) {
 	h := hashOf(access)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.reloadIfChanged(); err != nil {
+	v, err := s.current()
+	if err != nil {
 		return GrantInfo{}, err
 	}
 	now := s.now().UTC()
-	for _, g := range s.data.Grants {
+	for _, g := range v.data.Grants {
 		for _, t := range g.Access {
 			if subtle.ConstantTimeCompare([]byte(t.Hash), []byte(h)) == 1 {
+				// the grant's id comes back with a refusal of a known token (revoked, expired): the audit names the grant, never the token
 				if err := g.live(now); err != nil {
-					return GrantInfo{}, err
+					return info(g), err
 				}
 				if !now.Before(t.Expires) {
-					return GrantInfo{}, ErrExpired
+					return info(g), ErrExpired
 				}
 				return info(g), nil
 			}
 		}
 	}
 	return GrantInfo{}, ErrUnknown
+}
+
+// current is the state the read path uses: the published one while the file is as that state saw it; otherwise the file is read again under the lock, unless a write of this process holds it.
+func (s *Store) current() (*readView, error) {
+	v := s.view.Load()
+	if v != nil {
+		fi, err := os.Lstat(s.path)
+		switch {
+		case err == nil && (!fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 || !ownedByMe(fi)):
+			return nil, ErrNotPrivate // the file was made readable (or replaced by a link) after it was loaded: nothing is answered from the memory of it
+		case err == nil && stampOf(fi) == v.stamp:
+			return v, nil
+		case errors.Is(err, os.ErrNotExist) && v.stamp == (fileStamp{}):
+			return v, nil
+		}
+		if !s.mu.TryLock() {
+			return v, nil // a write is in flight: the state before it answers, and the next request sees the file
+		}
+	} else {
+		s.mu.Lock()
+	}
+	defer s.mu.Unlock()
+	if err := s.reloadIfChanged(); err != nil {
+		return nil, err
+	}
+	return s.view.Load(), nil
 }
 
 // Rotate is one atomic read-rotate-write under the grant's lock: the presented refresh token must be the grant's current one; the new pair replaces it and the old one becomes the previous.

@@ -8,6 +8,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/console"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 	"github.com/nevzatcirak/cirak/internal/projects"
+	"github.com/nevzatcirak/cirak/internal/publish"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
@@ -25,6 +26,9 @@ type projectPages struct {
 	workspaces func(ctx context.Context, project string) []dashboard.ProjectWorkspaceRow
 	// use reads the use of one project's running workspaces (LIMITS-2); nil: the page shows none
 	use func(ctx context.Context, project string) (dashboard.ProjectUse, error)
+	// sw is the console's store of the publishing switches and of the token form (PUB-3); nil where publishing is not on. registryDir is where the project's record of publications is read from.
+	sw          *publish.Switches
+	registryDir string
 }
 
 // projectPagesSource is nil without a projects registry or a workspace runtime (no docker provider: there is no container to limit, so the pages do not exist).
@@ -34,6 +38,7 @@ func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspa
 	}
 	p := &projectPages{reg: pw.reg, tpls: rt.templates, template: rt.defaultTemplate, hostMiB: rt.hostMemoryMiB,
 		formOn: limitsFormOn(env(console.EnvProjectsSocket), pw.reg.Writable(), projectLimitsCheck(rt) != nil)}
+	p.sw, p.registryDir = newPublishSwitches(env, pw.cfg), pw.cfg.RegistryDir
 	if rt.Provider() != nil && rt.Registry() != nil {
 		p.use = func(ctx context.Context, project string) (dashboard.ProjectUse, error) {
 			return projectUse(ctx, project, rt.templates, rt.Registry().List, rt.Provider().Usage)
@@ -110,7 +115,7 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 		return dashboard.ProjectPagesModel{}, errors.New("projects unreadable")
 	}
 	var tpl workspace.Template
-	m := dashboard.ProjectPagesModel{HostMemoryMiB: p.hostMiB, FormOn: p.formOn}
+	m := dashboard.ProjectPagesModel{HostMemoryMiB: p.hostMiB, FormOn: p.formOn, Publish: p.publishPage()}
 	if t, ok := p.tpls.Lookup(p.template); ok && p.template != "" {
 		tpl, m.Template = t, p.template
 	}
@@ -133,6 +138,9 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 		if p.workspaces != nil && withWS && e.Name == only {
 			row.Workspaces = p.workspaces(ctx, e.Name)
 		}
+		if withWS && e.Name == only {
+			row.Publish = p.projectPublish(e.Name)
+		}
 		m.Rows = append(m.Rows, row)
 	}
 	return m, nil
@@ -141,3 +149,39 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 // limitsFormOn: the form is offered only where its POST can work: the projects socket is configured (the gate has the template), this process writes the registry (the socket is opened) and
 // the Bridge can check a value (a limits checker exists).
 func limitsFormOn(socket string, writer, checker bool) bool { return socket != "" && writer && checker }
+
+// publishPage is what the console tells of publishing on this Bridge (PUB-3): nil where publishing is not on. A state that cannot be read is said so (Problem) and no switch is offered.
+func (p *projectPages) publishPage() *dashboard.PublishPage {
+	if p == nil || p.sw == nil {
+		return nil
+	}
+	st, err := p.sw.Status()
+	if err != nil {
+		return &dashboard.PublishPage{Problem: true}
+	}
+	return &dashboard.PublishPage{OperatorOn: st.OperatorOn, SameUser: p.sw.SameUser, SameUserStated: st.SameUserStated, TokenSet: st.TokenSet, TokenExpires: st.TokenExpires, TokenExpired: st.TokenExpired}
+}
+
+// projectPublish is one project's switch and its last publishes; nil where publishing is not on.
+func (p *projectPages) projectPublish(name string) *dashboard.ProjectPublish {
+	if p == nil || p.sw == nil {
+		return nil
+	}
+	out := &dashboard.ProjectPublish{}
+	v, err := p.sw.View(name)
+	if err != nil {
+		out.Problem = true
+		return out
+	}
+	out.On = v.ProjectOn
+	out.PublicOK = v.PublicOK
+	rows, err := publish.ListPublished(p.registryDir, name, publish.MaxPublishedListed)
+	if err != nil {
+		out.Problem = true
+		return out
+	}
+	for _, r := range rows {
+		out.Published = append(out.Published, dashboard.PublishedRow{Workspace: r.Workspace, Agent: r.Agent, Commit: r.Commit, At: r.At, Pending: r.Pending})
+	}
+	return out
+}

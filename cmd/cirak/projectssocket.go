@@ -32,6 +32,11 @@ func openProjectsSocket(env func(string) string, pw *projectsWiring, readOnly bo
 
 // openProjectsSocketWith is openProjectsSocket with the check of the limits route (LIMITS-1); nil leaves that route FORBIDDEN `limits_disabled`.
 func openProjectsSocketWith(env func(string) string, pw *projectsWiring, readOnly bool, limits projects.LimitsChecker, apply projects.LimitsApplier) (*projectsSocket, error) {
+	return openProjectsSocketPublish(env, pw, readOnly, limits, apply, nil)
+}
+
+// openProjectsSocketPublish is openProjectsSocketWith with the three routes of publishing (PUB-3); nil leaves them FORBIDDEN `publish_disabled`.
+func openProjectsSocketPublish(env func(string) string, pw *projectsWiring, readOnly bool, limits projects.LimitsChecker, apply projects.LimitsApplier, pub projects.PublishAdmin) (*projectsSocket, error) {
 	path := env(console.EnvProjectsSocket)
 	if path == "" {
 		return nil, nil
@@ -55,7 +60,7 @@ func openProjectsSocketWith(env func(string) string, pw *projectsWiring, readOnl
 		onb = pw.onboard
 	}
 	srv := &http.Server{
-		Handler: projects.NewConsoleHandlerWithLimitsApplied(pw.reg, onb, nil, limits, apply), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		Handler: projects.NewConsoleHandlerWithPublish(pw.reg, onb, nil, limits, apply, pub), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10,
 	}
 	go func() {
@@ -63,7 +68,7 @@ func openProjectsSocketWith(env func(string) string, pw *projectsWiring, readOnl
 			log.Printf("projects socket: %v", err)
 		}
 	}()
-	log.Printf("projects socket (ADR-033 S5, three POST templates) listening on %s", path)
+	log.Printf("projects socket (ADR-033 S5, six POST templates) listening on %s", path)
 	return &projectsSocket{srv: srv, ln: ln}, nil
 }
 

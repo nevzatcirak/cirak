@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"log/slog"
 	"regexp"
 
@@ -101,7 +102,7 @@ const publishBranchDescription = "Publish the commits of one agent's branch to t
 	"the workspace (main by default) and the agent, never a URL, a branch name, a ref or a token. Only commits are published (not uncommitted files), only that one branch, never main and never by force; " +
 	"a branch of that name the Bridge did not make is never touched. A branch that changes the repository's CI workflows is refused. The merge stays with the maintainer. A refusal carries a closed " +
 	"`reason` word (publish_off, publish_no_credential, publish_no_commits, publish_bad_bundle, publish_not_descendant, publish_too_big, publish_workflow_change, publish_name_taken, " +
-	"publish_remote_changed, publish_busy, publish_limit, publish_unreachable, publish_credential_exposed, publish_not_found, publish_timeout, publish_clone_unsafe, publish_clone_full, publish_record_damaged, publish_base_lost, " +
+	"publish_remote_changed, publish_busy, publish_limit, publish_unreachable, publish_credential_exposed, publish_not_found, publish_timeout, publish_clone_unsafe, publish_clone_full, publish_record_damaged, publish_base_lost, publish_project_off, publish_public_repository, " +
 	"publish_pr_mention, publish_pr_text, publish_pr_limit, publish_pr_refused, publish_pr_rate_limited, publish_pr_bad_answer, publish_key_conflict). Repository text is untrusted. " +
 	"Give pull_request {title (1 to 200 characters, one line), body (at most 8 KiB), draft (default true)} to open its pull request against the branch the Bridge's clone was made with (the default branch when it was cloned), after the push: an open " +
 	"pull request of that branch is returned, never made twice; a text that mentions a person with @, or writes a character reference (&#64;, &amp;), or a hidden character (a bidi or format character, a private-use one) in its body is refused; draft is only a default; the body gets a fixed footer; no label, reviewer or merge is ever set. When the branch " +
@@ -120,7 +121,7 @@ func publishCode(word string) (code string, retry bool) {
 		return "FORBIDDEN", true
 	case "publish_timeout":
 		return "UPSTREAM_FAILURE", true
-	case "publish_credential_exposed", "publish_project_off", "publish_clone_unsafe", "publish_clone_full", "publish_record_damaged", "publish_pr_limit":
+	case "publish_credential_exposed", "publish_project_off", "publish_clone_unsafe", "publish_clone_full", "publish_record_damaged", "publish_pr_limit", "publish_public_repository":
 		return "FORBIDDEN", false
 	case "publish_unreachable", "publish_remote_changed", "publish_credential_rejected", "publish_pr_rate_limited", "publish_pr_bad_answer", "publish_pr_refused":
 		return "UPSTREAM_FAILURE", word != "publish_credential_rejected" && word != "publish_pr_refused"
@@ -174,7 +175,7 @@ func (s *Server) publishCall(ctx context.Context, a args) (any, error) {
 // auditPublishRejected writes the one line of a call the handler never saw (arguments the schema or the checks refused): the closed word invalid_input and nothing the caller sent.
 func (s *Server) auditPublishRejected(ctx context.Context, word string) {
 	markWritten(ctx)
-	slog.Info("workspace_publish", "principal", s.auditPrincipal(), "outcome", "refused:"+word)
+	slog.Info("workspace_publish", "principal", s.auditPrincipal(), owner.Key, owner.OwnerOf(s.auditPrincipal()), "outcome", "refused:"+word)
 }
 
 func markWritten(ctx context.Context) {

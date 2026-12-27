@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -55,6 +56,8 @@ const (
 	WordBaseLost      = "publish_base_lost"
 	WordCloneFull     = "publish_clone_full"
 	WordRecordDamaged = "publish_record_damaged"
+	// WordPublicRepo (PUB-3): the repository is public, or the Bridge cannot tell, and the project's own switch does not say yes to that (review #2138 P3-3, D152).
+	WordPublicRepo = "publish_public_repository"
 	// PUB-2 (task #2168): the pull request
 	WordPRMention     = "publish_pr_mention"
 	WordPRText        = "publish_pr_text"
@@ -89,6 +92,7 @@ var sentences = map[string]string{
 	WordBaseLost:          "the agent's repository no longer has the commit the Bridge published last (a workspace made again?); delete the branch cirak/<workspace>/<agent> on GitHub (it is the Bridge's own) and publish again",
 	WordCloneFull:         "the Bridge's clone of the project holds too much of published branches already; the operator frees it",
 	WordRecordDamaged:     "the Bridge's record of this project's publications cannot be read; the operator looks at published.json in the registry directory",
+	WordPublicRepo:        "this repository is public, or the Bridge cannot tell whether it is; the project's switch must say yes to publishing there (a branch is read by everyone the moment it is pushed)",
 	WordPRMention:         "the text may not mention a person with @ (nor write a character reference such as &#64; or &amp;, which GitHub renders before it looks for one)",
 	WordPRText:            "a pull request needs a title of 1 to 200 printable characters on one line, and a body of at most 8 KiB of text",
 	WordPRRefused:         "GitHub refused to open the pull request (the publish token may lack the right to pull requests of this repository, or the branch cannot be compared with the default branch)",
@@ -119,12 +123,17 @@ type Config struct {
 	CloneMaxBytes  int64  // projects.clone_max_bytes: a publication is refused while the clone passes half of it (published branches are kept in the clone)
 	MaxObjectBytes int64  // publish.max_object_bytes, default 16 MiB: the largest blob a bundle may carry
 	// SameUserHarness is true where a harness runs with a shell as the Bridge's own user (D155): the credential file is then readable by the agent. AcceptSameUser is the operator's statement, in the
-	// configuration, that he knows it and that `main` of the repository is protected; without it the publisher refuses (publish_credential_exposed).
+	// configuration, that he knows it, that the token is fine-grained and scoped to ONE repository and that `main` of it is protected by a ruleset (D156); without it the publisher refuses (publish_credential_exposed).
 	SameUserHarness bool
 	AcceptSameUser  bool
-	RegistryDir     string // where published.json and the private git homes are
-	CloneRoot       string // <clone_root>/<project> is the Bridge's clone
-	MaxOpenPRs      int    // publish.max_open_pull_requests (PUB-2), default 10, at most 100 (one page of GitHub's list)
+	// Switches is the console's two switches (PUB-3). Nil means there are none and the key `publish.enabled` alone decides (PUB-1's behaviour, kept for a Bridge built without the console's form);
+	// set, both the operator's switch and the project's must be ON, and a file that cannot be read is "off".
+	Switches SwitchReader
+	// Visibility reads the repository's visibility (PUB-2's GitHub client). Nil: unknown, which is treated as public (fail closed).
+	Visibility  VisibilityFunc
+	RegistryDir string // where published.json and the private git homes are
+	CloneRoot   string // <clone_root>/<project> is the Bridge's clone
+	MaxOpenPRs  int    // publish.max_open_pull_requests (PUB-2), default 10, at most 100 (one page of GitHub's list)
 }
 
 // Defaults of the bounds (A3 section 3 and 8).
@@ -284,7 +293,6 @@ type Publisher struct {
 	timeout time.Duration
 	gh      *GitHub // PUB-2: nil, and a pull request is refused (publish_off)
 	mu      sync.Mutex
-	busy    map[string]*sync.Mutex
 	hist    []time.Time
 }
 
@@ -293,19 +301,28 @@ func New(cfg func() Config, b Bundler, g Git, log *slog.Logger) *Publisher {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Publisher{cfg: cfg, b: b, git: g, now: time.Now, log: log, busy: map[string]*sync.Mutex{}}
+	return &Publisher{cfg: cfg, b: b, git: g, now: time.Now, log: log}
 }
 
 // UseGitHub sets the client of the pull request's calls (cmd/cirak: NewGitHub; a test: its fake).
 func (p *Publisher) UseGitHub(g *GitHub) { p.gh = g }
 
-func (p *Publisher) lockFor(project string) *sync.Mutex {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	m := p.busy[project]
+func (p *Publisher) lockFor(project string) *sync.Mutex { return lockFor(p.cfg().RegistryDir, project) }
+
+// projectLocks are the Bridge's locks per project, shared by every Publisher and by ForgetRecord of the process: a publication and a "forget" of one project never run together.
+var projectLocks = struct {
+	mu sync.Mutex
+	m  map[string]*sync.Mutex
+}{m: map[string]*sync.Mutex{}}
+
+func lockFor(registryDir, project string) *sync.Mutex {
+	projectLocks.mu.Lock()
+	defer projectLocks.mu.Unlock()
+	k := registryDir + "\x00" + project
+	m := projectLocks.m[k]
 	if m == nil {
 		m = &sync.Mutex{}
-		p.busy[project] = m
+		projectLocks.m[k] = m
 	}
 	return m
 }
@@ -351,11 +368,8 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 		}
 		p.audit(req, branch, res, out)
 	}()
-	if !cfg.Enabled {
-		return res, fail(WordOff)
-	}
-	if cfg.SameUserHarness && !cfg.AcceptSameUser { // D155: a harness with a shell runs as the Bridge's user, the credential file is within the agent's reach
-		return res, fail(WordCredentialExposed)
+	if e := p.personsGate(ctx, cfg, req); e != nil {
+		return res, e
 	}
 	if branch == "" || req.Project == "" || ctx.Err() != nil || filepath.Base(req.Project) != req.Project || req.Project == ".." || req.Project == "." {
 		return res, fail(WordBadBundle)
@@ -900,6 +914,51 @@ func (p *Publisher) audit(req Request, branch string, res Result, outcome string
 		}
 		pr = res.PR.Number
 	}
-	p.log.Info("workspace_publish", "principal", req.Principal, "project", req.Project, "workspace", string(req.WorkspaceID), "agent", req.Agent, "branch", branch,
+	p.log.Info("workspace_publish", "principal", req.Principal, owner.Key, owner.OwnerOf(req.Principal), "project", req.Project, "workspace", string(req.WorkspaceID), "agent", req.Agent, "branch", branch,
 		"base", res.Base, "tip", res.Tip, "commits", res.Commits, "bytes", res.Bytes, "outcome", outcome, "pr", pr, "pr_outcome", prOut)
+}
+
+// visibleAsPrivate is true only when the repository is KNOWN to be private. Unknown (no client, an error, a timeout) is public: fail closed.
+func (p *Publisher) visibleAsPrivate(ctx context.Context, cfg Config, req Request) bool {
+	if cfg.Visibility == nil {
+		return false
+	}
+	return cfg.Visibility(ctx, req.Remote).Private()
+}
+
+// personsGate is the part of the checks that is the PERSON's: the key `publish.enabled`, the same-user guard (D155, D156), the console's two switches and the project's own yes to a public repository.
+// Publish runs it first; Ready (what `can_publish` tells) runs the same function, so the two cannot disagree about a switch.
+func (p *Publisher) personsGate(ctx context.Context, cfg Config, req Request) *Error {
+	if !cfg.Enabled {
+		return fail(WordOff)
+	}
+	if cfg.SameUserHarness && !cfg.AcceptSameUser { // D155: a harness with a shell runs as the Bridge's user, the credential file is within the agent's reach
+		return fail(WordCredentialExposed)
+	}
+	if cfg.Switches != nil { // PUB-3: the console's switches, both off until a person turns them on (D151)
+		v, verr := cfg.Switches.View(req.Project)
+		switch {
+		case verr != nil || !v.OperatorOn:
+			return fail(WordOff)
+		case !v.ProjectOn:
+			return fail(WordProjectOff)
+		case !v.PublicOK && !p.visibleAsPrivate(ctx, cfg, req):
+			return fail(WordPublicRepo)
+		}
+	}
+	return nil
+}
+
+// Ready is nil when a publication of this project would not be refused for a reason that is the person's (the key, the guard, the two switches, the explicit yes for a public repository) or for the
+// credential (none set, or a file the Bridge refuses to read). It looks at no branch and calls nothing outside the Bridge: it is what the answer of create_session tells as `can_publish`, and it
+// does NOT say that the agent has commits or that GitHub will accept them.
+func (p *Publisher) Ready(ctx context.Context, req Request) *Error {
+	cfg := p.cfg()
+	if e := p.personsGate(ctx, cfg, req); e != nil {
+		return e
+	}
+	if cfg.CredentialFile == "" || cfg.Helper == "" || projects.CheckCredential(&projects.Config{CredentialFile: cfg.CredentialFile, CredentialHelper: cfg.Helper}) != nil {
+		return fail(WordNoCredential)
+	}
+	return nil
 }

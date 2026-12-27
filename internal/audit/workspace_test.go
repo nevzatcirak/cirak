@@ -42,11 +42,11 @@ func TestWorkspaceTransitionLinesHaveTheirOwnEventAndMessages(t *testing.T) {
 	if err := w.WritePhase(context.Background(), PhaseRefused, ref); err != nil {
 		t.Fatal(err)
 	}
-	want := "INFO workspace transition attempt event=workspace_transition tool=workspace_transition phase=attempt transition=stop reason=idle_stop workspace_id=" + wsID + "\n" +
-		"INFO workspace transition result event=workspace_transition tool=workspace_transition phase=result transition=stop outcome=done reason=idle_stop workspace_id=" + wsID + " files=3 bytes=12345\n" +
-		"INFO workspace transition result event=workspace_transition tool=workspace_transition phase=result transition=delete outcome=done reason=delete_manual workspace_id=" + wsID + "\n" +
-		"INFO workspace transition result event=workspace_transition tool=workspace_transition phase=result transition=dormant outcome=failed reason=export_over_bound workspace_id=" + wsID + "\n" +
-		"INFO workspace transition refused event=workspace_transition tool=workspace_transition phase=refused transition=start outcome=refused reason=start_cap workspace_id=" + wsID + "\n"
+	want := "INFO workspace transition attempt event=workspace_transition tool=workspace_transition phase=attempt transition=stop reason=idle_stop workspace_id=" + wsID + " owner=default\n" +
+		"INFO workspace transition result event=workspace_transition tool=workspace_transition phase=result transition=stop outcome=done reason=idle_stop workspace_id=" + wsID + " files=3 bytes=12345 owner=default\n" +
+		"INFO workspace transition result event=workspace_transition tool=workspace_transition phase=result transition=delete outcome=done reason=delete_manual workspace_id=" + wsID + " owner=default\n" +
+		"INFO workspace transition result event=workspace_transition tool=workspace_transition phase=result transition=dormant outcome=failed reason=export_over_bound workspace_id=" + wsID + " owner=default\n" +
+		"INFO workspace transition refused event=workspace_transition tool=workspace_transition phase=refused transition=start outcome=refused reason=start_cap workspace_id=" + wsID + " owner=default\n"
 	if buf.String() != want {
 		t.Fatalf("lines:\n%s\nwant:\n%s", buf.String(), want)
 	}

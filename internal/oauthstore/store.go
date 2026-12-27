@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -106,7 +107,10 @@ type Store struct {
 	// replays holds, for the grace window only and in memory only, the pair the last rotation of each grant produced (never written: ADR-039 section 4 (B)).
 	replays map[string]replayRec
 
-	mu     sync.Mutex // the data and the file write
+	mu sync.Mutex // the data and the file write
+	// view is what the read path (Lookup, S4) reads: an immutable copy of the committed data and the stamp of the file it came from, published after every load and every commit, so a
+	// request at /mcp never waits behind a rotation's disk write.
+	view   atomic.Pointer[readView]
 	data   fileData
 	stamp  fileStamp
 	glMu   sync.Mutex
@@ -118,6 +122,14 @@ type Store struct {
 	// afterLook runs between the look at the file and the open (a test replaces the file here, as another process would).
 	afterLook func()
 }
+
+// readView is one published state of the store: never changed after it is stored (the data it holds is never changed in place either: a commit replaces it whole).
+type readView struct {
+	data  fileData
+	stamp fileStamp
+}
+
+func (s *Store) publish() { s.view.Store(&readView{data: s.data, stamp: s.stamp}) }
 
 type fileStamp struct {
 	size int64
@@ -187,6 +199,7 @@ func (s *Store) loadOnce() error {
 	if errors.Is(err, os.ErrNotExist) {
 		s.data = fileData{Version: Version}
 		s.stamp = fileStamp{}
+		s.publish()
 		return nil
 	}
 	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 || !ownedByMe(fi) {
@@ -234,6 +247,7 @@ func (s *Store) loadOnce() error {
 	}
 	s.data = d
 	s.stamp = stampOf(fi)
+	s.publish()
 	return nil
 }
 
@@ -308,6 +322,7 @@ func (s *Store) reloadIfChanged() error {
 		// A file that was there and is gone is an EMPTY store, never the old memory: an operator who deletes it to cut everything off has cut it off (FIX-1985 P2-2).
 		s.data = fileData{Version: Version}
 		s.stamp = fileStamp{}
+		s.publish()
 		return nil
 	}
 	if err != nil {
@@ -345,6 +360,7 @@ func (s *Store) mutate(fn func(d *fileData, now time.Time) (bool, error)) error 
 		return err
 	}
 	s.data = d
+	s.publish()
 	return nil
 }
 

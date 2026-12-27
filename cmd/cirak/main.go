@@ -51,6 +51,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "token" {
 		os.Exit(runToken(os.Args[2:], productionTokenDeps(envOnly)))
 	}
+	// PUB-3: `cirak publish forget`, the host twin of the console's "Forget this branch"; it reads only the registry directory.
+	if len(os.Args) > 1 && os.Args[1] == "publish" {
+		os.Exit(runPublish(os.Args[2:], envOnly, os.Stdout, os.Stderr))
+	}
 	// ADR-039 S1 (A1): the grant store's own commands; they read no configuration and touch only the store file.
 	if len(os.Args) > 1 && os.Args[1] == "oauth" {
 		os.Exit(runOAuth(os.Args[2:], os.Stdout, os.Stderr, time.Now))
@@ -307,7 +311,7 @@ func main() {
 		log.Fatal(err)
 	}
 	// ADR-033 S5: the dedicated projects socket for the console's two POST templates; inert unless console.projects_socket is set.
-	psock, err := openProjectsSocketWith(env, pw, cfg.readOnly, projectLimitsCheck(wsrt), limitsApplier(wsrt))
+	psock, err := openProjectsSocketPublish(env, pw, cfg.readOnly, projectLimitsCheck(wsrt), limitsApplier(wsrt), publishAdmin(env, pw))
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -38,6 +38,8 @@ type ProjectPageRow struct {
 	Limits              [6]ProjectLimit
 	// Workspaces are the project's workspaces with their agents (SHARE-2, projects_agents.go); nil: the source tells none.
 	Workspaces []ProjectWorkspaceRow
+	// Publish (PUB-3) is the project's publishing state; nil on a Bridge without publishing.
+	Publish *ProjectPublish
 }
 
 // ProjectPagesModel is what a source returns. Template is workspace.default_template (the template the limits are checked against; empty: none, so no form); HostMemoryMiB is the bound on the
@@ -47,6 +49,8 @@ type ProjectPagesModel struct {
 	Template      string
 	HostMemoryMiB int
 	FormOn        bool
+	// Publish (PUB-3) is what the console tells of publishing on this Bridge; nil where publishing is not configured.
+	Publish *PublishPage
 }
 
 // ProjectPagesSource is the read-only reader of the project pages. Its method set is one read.
@@ -110,6 +114,9 @@ type projPage struct {
 	More       string
 	Script     bool
 	ScriptName string
+	PubScript  bool         // PUB-3: the page has a form or a button of the Publishing card, so it loads dashboard-publish.js
+	Pub        *pubListView // PUB-3: the card of the list page; nil when the Bridge has no publishing
+	OnePub     *pubOneView  // PUB-3: the card of one project's page
 }
 
 const projectReachText = "A raised limit reaches a running workspace at once, and fewer CPUs or processes too. A lower memory waits: it is applied when the workspace is stopped and started again, never under a run that is going. The number of agents at once counts at the next run, in the same container."
@@ -211,6 +218,7 @@ func (d *dash) projectsHandler(one bool) http.Handler {
 						o.Limits = append(o.Limits, lv)
 					}
 					o.Workspaces = projectWorkspaceViews(row.Workspaces)
+					v.OnePub = pubOneViewOf(row.Publish, m.Publish, m.FormOn)
 					v.One, v.Title = o, capText(o.Name, maxProjectField)+" - Cirak"
 					if us, ok := d.projects.(ProjectUseSource); ok {
 						if u, err := us.ProjectUse(r.Context(), row.Name); err != nil {
@@ -232,6 +240,7 @@ func (d *dash) projectsHandler(one bool) http.Handler {
 				default:
 					v.FormOn, v.Script, v.ScriptName = true, true, scriptProjects
 				}
+				v.PubScript = v.OnePub != nil && v.OnePub.FormOn
 			} else {
 				for _, row := range rows {
 					if !projectName(row.Name) {
@@ -241,6 +250,8 @@ func (d *dash) projectsHandler(one bool) http.Handler {
 						Summary: limitInForce(limMemory, row.Limits[limMemory]) + " memory, " + strconv.Itoa(clampInt(row.Limits[limCPUs].Value, 0, 1<<20)) + " CPUs"})
 				}
 				v.Empty = len(v.Cards) == 0
+				v.Pub = pubListViewOf(m.Publish, m.FormOn)
+				v.PubScript = v.Pub != nil && v.Pub.FormOn
 			}
 		}
 		var buf bytes.Buffer
@@ -299,7 +310,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype h
 {{end}}</tbody></table></div>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
 {{end}}</div>
-{{end}}{{if .FormOn}}<div class="card">
+{{end}}{{template "pubOneCard" .}}{{if .FormOn}}<div class="card">
 <form id="pl-form" data-project="{{.One.Name}}" action="/projects/{{.One.Name}}/limits" method="post" class="pform">
 <fieldset>
 <legend>Change the limits</legend>
@@ -314,6 +325,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype h
 {{else}}<div class="card"><p class="label" id="pl-note">{{.FormNote}}</p></div>
 {{end}}{{else if .Empty}}<h1 id="h-main">Projects</h1>
 <div class="card"><div class="state"><h2>No project yet.</h2><p>Register a project to set its limits here.</p></div></div>
+{{template "pubListCard" .}}
 {{else}}<h1 id="h-main">Projects</h1>
 <div class="card">
 <div class="table-wrap" tabindex="0" role="region" aria-labelledby="pj-cap">
@@ -325,9 +337,10 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype h
 {{end}}</tbody></table></div>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
 </div>
-{{end}}</section>
+{{template "pubListCard" .}}{{end}}</section>
 </main>
 {{if .Script}}<script src="/{{.ScriptName}}"></script>
+{{end}}{{if .PubScript}}<script src="/` + scriptPublish + `"></script>
 {{end}}</body>
 </html>
 `))

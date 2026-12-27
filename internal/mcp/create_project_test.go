@@ -284,7 +284,7 @@ func TestTheWorkspaceObjectHasExactlyTheFieldsOfTheADR(t *testing.T) {
 	raw, _ := json.Marshal(WorkspaceInfo{ID: "ws_x", State: "running", Name: "main", Agent: "main", Directory: "/work/main", Reason: "not_seeded", Created: true, Seeded: true, Branch: "main", BranchUnknown: true, CanPush: true})
 	var m map[string]any
 	_ = json.Unmarshal(raw, &m)
-	want := map[string]bool{"id": true, "state": true, "name": true, "agent": true, "directory": true, "reason": true, "created": true, "seeded": true, "branch": true, "branch_unknown": true, "can_push": true} // name, agent, directory: SHARE-1 (A2 section 6)
+	want := map[string]bool{"id": true, "state": true, "name": true, "agent": true, "directory": true, "reason": true, "created": true, "seeded": true, "branch": true, "branch_unknown": true, "can_push": true, "can_publish": true} // name, agent, directory: SHARE-1 (A2 section 6)
 	if len(m) != len(want) {
 		t.Errorf("%s", raw)
 	}
