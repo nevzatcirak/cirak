@@ -630,3 +630,42 @@ func TestWithoutAGitHubClientAPullRequestIsRefusedBeforeThePush(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// The base is the default branch the Bridge's clone names, never a constant and never Chat's; a clone whose HEAD names no plain branch refuses before the push.
+func TestTheBaseIsTheDefaultBranchOfTheBridgesClone(t *testing.T) {
+	r, f := prRig(t)
+	git(t, r.clone, "branch", "trunk")
+	git(t, r.clone, "symbolic-ref", "HEAD", "refs/heads/trunk")
+	commit(t, r.agent, "f1.txt", "1\n")
+	if _, err := r.pub.Publish(context.Background(), r.prReq("Add f1", "")); err != nil || len(f.posts) != 1 || f.posts[0]["base"] != "trunk" {
+		t.Fatalf("%v %v", err, f.posts)
+	}
+	for _, ref := range []string{"refs/heads/a..b", "refs/tags/v1", "refs/heads/x.lock"} {
+		r, f := prRig(t)
+		if err := os.WriteFile(filepath.Join(r.clone, ".git", "HEAD"), []byte("ref: "+ref+"\n"), 0o644); err != nil { // git itself refuses to write some of these
+			t.Fatal(err)
+		}
+		commit(t, r.agent, "f1.txt", "1\n")
+		if _, err := r.pub.Publish(context.Background(), r.prReq("Add f1", "")); word(err) != WordCloneUnsafe || r.remoteRef("refs/heads/cirak/main/a1") != "" || f.count("") != 0 {
+			t.Errorf("%s: %v", ref, err)
+		}
+	}
+}
+
+// With nothing new, the pull request of the published branch is opened only while the branch on GitHub is still the commit the Bridge recorded: a branch somebody moved is not the Bridge's.
+func TestAPublishedBranchSomebodyMovedGetsNoPullRequest(t *testing.T) {
+	r, f := prRig(t)
+	commit(t, r.agent, "f1.txt", "1\n")
+	if _, err := r.pub.Publish(context.Background(), r.req()); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), "other")
+	git(t, filepath.Dir(other), "clone", "-q", r.remote, other)
+	git(t, other, "switch", "-q", "cirak/main/a1")
+	commit(t, other, "x.txt", "someone else\n")
+	git(t, other, "push", "-q", "origin", "cirak/main/a1")
+	r.b.fn = func(*testing.T, string) (string, docker.BundleOutcome) { return "", docker.BundleNothingNew }
+	if _, err := r.pub.Publish(context.Background(), r.prReq("Add f1", "")); word(err) != WordNameTaken || f.count("POST") != 0 {
+		t.Fatalf("%v", err)
+	}
+}
