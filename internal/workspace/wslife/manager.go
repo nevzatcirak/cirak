@@ -447,7 +447,31 @@ func (m *Manager) healthFailed(ctx context.Context, id workspace.ID, noHealthChe
 
 // startHealthy starts the workspace and waits for it to report healthy for at most HealthWait; a workspace that does not is stopped and recorded failed.
 func (m *Manager) startHealthy(ctx context.Context, id workspace.ID) (string, int, int64) {
+	return m.startHealthyKeeping(ctx, id, nil)
+}
+
+var closedWord = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+// startRefusal is the refusal of the provider's Start that a person must be told as itself (FIX-G1, task #2170): a *workspace.Error with a closed reason other than workspace_unavailable
+// (workspace_host_full, workspace_quota, workspace_disk_full, workspace_work_old, ...), with its numbers (Detail). Anything else, an open error, the daemon's own text, is not passed on: it stays
+// workspace_unavailable, and nothing of its text is kept or told.
+func startRefusal(err error) *workspace.Error {
+	var we *workspace.Error
+	if !errors.As(err, &we) || we.Reason == "" || we.Reason == workspace.ReasonUnavailable || !closedWord.MatchString(we.Reason) {
+		return nil
+	}
+	return &workspace.Error{Code: we.Code, Reason: we.Reason, Detail: we.Detail}
+}
+
+// startHealthyKeeping is startHealthy, and a closed refusal of the provider's Start is put in *refused (when given) and its audit word is start_refused_<reason> (a closed word), not start_failed.
+func (m *Manager) startHealthyKeeping(ctx context.Context, id workspace.ID, refused **workspace.Error) (string, int, int64) {
 	if err := m.d.Controls.Start(ctx, id); err != nil {
+		if re := startRefusal(err); re != nil {
+			if refused != nil {
+				*refused = re
+			}
+			return "start_refused_" + re.Reason, 0, 0
+		}
 		return "start_failed", 0, 0
 	}
 	m.forget(id) // the workspace runs again: what was exported before is not what it will have
@@ -527,7 +551,11 @@ func (m *Manager) ensureRunning(ctx context.Context, id workspace.ID, reason str
 			// FIX-2142 (P2-2 of #2156): the start cap is told as itself, with its number, never as the count or disk bound of workspace_quota's other causes
 			return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota, Detail: &reasontext.Detail{Quota: reasontext.QuotaStarts, Max: m.d.Config.WorkspaceStartPerHour}}
 		}
-		ok, err := m.transition(ctx, id, "start", reason, func() (string, int, int64) { return m.startHealthy(ctx, id) })
+		var refused *workspace.Error
+		ok, err := m.transition(ctx, id, "start", reason, func() (string, int, int64) { return m.startHealthyKeeping(ctx, id, &refused) })
+		if refused != nil { // the provider refused the start with a closed reason (and its numbers): the person is told that, not "unavailable"
+			return refused
+		}
 		if err != nil || !ok {
 			return unavailable()
 		}
@@ -570,6 +598,7 @@ func (m *Manager) Wake(ctx context.Context, id workspace.ID) error {
 		_ = m.line(ctx, PhaseRefused, Line{Transition: "wake", Outcome: "refused", Reason: "not_seeded", Workspace: id})
 		return &workspace.Error{Code: workspace.CodeForbidden, Reason: ReasonNotSeeded}
 	}
+	var refused *workspace.Error
 	ok, err := m.transition(ctx, id, "wake", "wake_manual", func() (string, int, int64) {
 		if err := m.d.Sessions.UnarchiveAll(ctx, id); err != nil {
 			return "unarchive_failed", 0, 0
@@ -578,8 +607,11 @@ func (m *Manager) Wake(ctx context.Context, id workspace.ID) error {
 		if err := m.d.Records.Put(ctx, r); err != nil {
 			return "record_failed", 0, 0
 		}
-		return m.startHealthy(ctx, id)
+		return m.startHealthyKeeping(ctx, id, &refused)
 	})
+	if refused != nil {
+		return refused
+	}
 	if err != nil || !ok {
 		return unavailable()
 	}
