@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -134,5 +135,18 @@ func TestTheEnsurerPassesTheRefusalsNumbersToCreateSession(t *testing.T) {
 	var sd runner.StartRefusalDetail
 	if r := routedRefusal(&workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonHostFull, Detail: d}); !errors.As(r, &sd) || sd.StartRefusedDetail() != d {
 		t.Errorf("the routed refusal: %#v", r)
+	}
+}
+
+// FIX-2142 (P2-2 of #2156): the lifecycle manager's start cap reaches send_prompt as the start cap, with its number, through the router's wrapping.
+func TestTheStartCapIsToldAsItselfThroughTheRouter(t *testing.T) {
+	we := &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota, Detail: &reasontext.Detail{Quota: reasontext.QuotaStarts, Max: 7}}
+	var sd runner.StartRefusalDetail
+	if !errors.As(routedRefusal(fmt.Errorf("start: %w", we)), &sd) {
+		t.Fatal("the router's refusal carries no detail")
+	}
+	got := runner.StartRefusalTextDetail(workspace.ReasonQuota, 0, sd.StartRefusedDetail())
+	if !strings.HasPrefix(got, "workspace_quota: too many workspaces were started in the last hour: 7 workspaces") || !strings.Contains(got, "workspace_start_per_hour") || strings.Contains(got, "max_workspaces") {
+		t.Fatalf("%q", got)
 	}
 }
