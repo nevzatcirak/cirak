@@ -2,6 +2,8 @@ package console
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -34,9 +36,9 @@ const (
 	sessionCookie = "__Host-cirak_session"
 
 	oidcTimeout     = 5 * time.Second  // every call to the provider
-	pendingTTL      = 10 * time.Minute // a login must come back within this
-	maxPending      = 64
-	maxPerPeer      = 4
+	pendingTTL      = 10 * time.Minute // a login must come back within this (the life of the sealed cookie)
+	maxOutbound     = 4                // calls to the provider in flight at once; past it a new login is told to try again (D147)
+	maxSpentLogins  = 4096             // the cookies already used for an exchange that are remembered until they expire
 	maxSessions     = 16
 	defaultSession  = 8 * time.Hour
 	maxProviderBody = 256 << 10
@@ -63,10 +65,13 @@ type OIDCOptions struct {
 	Now func() time.Time
 }
 
-type pendingLogin struct {
-	verifier, nonce string
-	made            time.Time
-	peer            string // who started it: the bound is per peer, so one address cannot fill the table
+// loginPayload is what a login in flight is: it lives in the browser's own cookie, sealed (D147), never in a table of the gate, so no number of starts can push a person's login out.
+type loginPayload struct {
+	State    string `json:"s"`
+	Nonce    string `json:"n"`
+	Verifier string `json:"v"`
+	ID       string `json:"i"` // good for one exchange: remembered in l.spent until it expires
+	Made     int64  `json:"t"` // unix nanoseconds
 }
 
 type oidcSession struct {
@@ -80,8 +85,12 @@ type oidcLogin struct {
 	now    func() time.Time
 	ttl    time.Duration
 
+	// aead seals the logins in flight; its key is made at start and held in memory only, so a restart ends the logins in flight (D147).
+	aead  cipher.AEAD
+	slots chan struct{} // the calls to the provider that may be in flight at once
+
 	mu        sync.Mutex
-	pending   map[string]pendingLogin // state -> the login in flight
+	spent     map[string]time.Time // id of a sealed login that was used for an exchange -> when its cookie expires
 	sessions  map[[32]byte]oidcSession
 	disc      *discoveryDoc
 	discAt    time.Time
@@ -114,7 +123,19 @@ func newOIDCLogin(o OIDCOptions) (*oidcLogin, error) {
 			return nil, errors.New("an OIDC identity has no valid sub")
 		}
 	}
-	l := &oidcLogin{o: o, client: o.Client, now: o.Now, ttl: o.SessionTTL, pending: map[string]pendingLogin{}, sessions: map[[32]byte]oidcSession{}}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, errors.New("no randomness for the login key")
+	}
+	blk, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := cipher.NewGCM(blk)
+	if err != nil {
+		return nil, err
+	}
+	l := &oidcLogin{o: o, client: o.Client, now: o.Now, ttl: o.SessionTTL, aead: aead, slots: make(chan struct{}, maxOutbound), spent: map[string]time.Time{}, sessions: map[[32]byte]oidcSession{}}
 	if l.now == nil {
 		l.now = time.Now
 	}
@@ -141,8 +162,17 @@ func randomText(n int) string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
+// errBusy is the answer of a call that finds every outbound slot taken.
+var errBusy = errors.New("login busy")
+
 // getBounded does one GET or POST to the provider and reads at most maxProviderBody bytes; the status must be 200.
 func (l *oidcLogin) do(ctx context.Context, req *http.Request) ([]byte, error) {
+	select { // a small number of calls at once (D147): past it a new login is told to try again; the forward-auth path and a valid session never come here
+	case l.slots <- struct{}{}:
+		defer func() { <-l.slots }()
+	default:
+		return nil, errBusy
+	}
 	ctx, cancel := context.WithTimeout(ctx, oidcTimeout)
 	defer cancel()
 	resp, err := l.client.Do(req.WithContext(ctx))
@@ -224,30 +254,20 @@ func (l *oidcLogin) keySet(ctx context.Context, d *discoveryDoc, kid string) ([]
 	return b, nil
 }
 
-// begin makes one login in flight and returns the authorization URL and the state to bind to the browser.
-//
-// /login/oidc/start needs no proof, so the logins in flight are bounded without ever refusing the person's own start (review #2086, P2-1): at most maxPerPeer for one peer (the oldest of
-// that peer goes first) and maxPending in all (the oldest of all goes first). A flood from one address only replaces its own logins; many addresses can still push others out, which costs
-// a person one more click, never a refusal that lasts.
-func (l *oidcLogin) begin(ctx context.Context, peer string) (authURL, state string, err error) {
+// begin makes one login in flight: the authorization URL and the value of the browser's cookie that holds the whole login, sealed (D147). Nothing is kept per start, so a flood of starts
+// cannot push a person's login out, and the starts need no cap of their own.
+func (l *oidcLogin) begin(ctx context.Context) (authURL, cookie string, err error) {
 	d, err := l.discovery(ctx)
 	if err != nil {
 		return "", "", err
 	}
-	state, nonce, verifier := randomText(32), randomText(32), randomText(48)
-	sum := sha256.Sum256([]byte(verifier))
-	now := l.now()
-	l.mu.Lock()
-	for s, p := range l.pending {
-		if now.Sub(p.made) > pendingTTL {
-			delete(l.pending, s)
-		}
+	p := loginPayload{State: randomText(32), Nonce: randomText(32), Verifier: randomText(48), ID: randomText(16), Made: l.now().UnixNano()}
+	sum := sha256.Sum256([]byte(p.Verifier))
+	cookie, err = l.seal(p)
+	if err != nil {
+		return "", "", err
 	}
-	l.dropOldest(func(p pendingLogin) bool { return p.peer == peer }, maxPerPeer)
-	l.dropOldest(func(pendingLogin) bool { return true }, maxPending)
-	l.pending[state] = pendingLogin{verifier: verifier, nonce: nonce, made: now, peer: peer}
-	l.mu.Unlock()
-	q := url.Values{"response_type": {"code"}, "client_id": {l.o.ClientID}, "redirect_uri": {l.redirectURI()}, "scope": {"openid"}, "state": {state}, "nonce": {nonce},
+	q := url.Values{"response_type": {"code"}, "client_id": {l.o.ClientID}, "redirect_uri": {l.redirectURI()}, "scope": {"openid"}, "state": {p.State}, "nonce": {p.Nonce},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}}
 	u, _ := url.Parse(d.AuthorizationEndpoint)
 	if u.RawQuery != "" {
@@ -255,27 +275,82 @@ func (l *oidcLogin) begin(ctx context.Context, peer string) (authURL, state stri
 	} else {
 		u.RawQuery = q.Encode()
 	}
-	return u.String(), state, nil
+	return u.String(), cookie, nil
 }
 
-// dropOldest makes room for one more login among those that match: while limit or more are held, the oldest goes. The caller holds l.mu.
-func (l *oidcLogin) dropOldest(match func(pendingLogin) bool, limit int) {
-	for {
-		n, oldest := 0, ""
-		for s, p := range l.pending {
-			if !match(p) {
-				continue
-			}
-			n++
-			if oldest == "" || p.made.Before(l.pending[oldest].made) {
-				oldest = s
-			}
-		}
-		if n < limit {
-			return
-		}
-		delete(l.pending, oldest)
+const sealAAD = "cirak console login v1"
+
+func (l *oidcLogin) seal(p loginPayload) (string, error) {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return "", err
 	}
+	nonce := make([]byte, l.aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(l.aead.Seal(nonce, nonce, b, []byte(sealAAD))), nil
+}
+
+// open reads a sealed login back; a value that was not sealed by this gate since it started (another key, a cut or changed byte, a restart) does not open.
+func (l *oidcLogin) open(v string) (loginPayload, bool) {
+	var p loginPayload
+	if len(v) < 20 || len(v) > 1024 {
+		return p, false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(v)
+	ns := l.aead.NonceSize()
+	if err != nil || len(raw) <= ns {
+		return p, false
+	}
+	pt, err := l.aead.Open(nil, raw[:ns], raw[ns:], []byte(sealAAD))
+	if err != nil || json.Unmarshal(pt, &p) != nil || p.State == "" || p.Nonce == "" || p.Verifier == "" || p.ID == "" {
+		return p, false
+	}
+	return p, true
+}
+
+// release gives a login back that was taken but whose exchange never ran because every outbound slot was busy: the same callback may be tried again.
+func (l *oidcLogin) release(id string) {
+	l.mu.Lock()
+	delete(l.spent, id)
+	l.mu.Unlock()
+}
+
+// take opens the login of a callback and uses it up: it must open, be for this `state`, be younger than ten minutes and not have been used for an exchange before (a cookie is good for one
+// exchange). The used ones are remembered until they expire, in a bounded set that is looked at only after a cookie opened; when it is full the oldest mark goes (such a cookie's code is
+// single-use at the provider as well), so the set never turns a person away.
+func (l *oidcLogin) take(cookie, state string) (loginPayload, bool) {
+	p, ok := l.open(cookie)
+	if !ok || subtle.ConstantTimeCompare([]byte(p.State), []byte(state)) != 1 {
+		return p, false
+	}
+	now := l.now()
+	made := time.Unix(0, p.Made)
+	if now.Sub(made) > pendingTTL || made.After(now.Add(clockSkew)) {
+		return p, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, used := l.spent[p.ID]; used {
+		return p, false
+	}
+	for id, exp := range l.spent {
+		if !now.Before(exp) {
+			delete(l.spent, id)
+		}
+	}
+	if len(l.spent) >= maxSpentLogins {
+		oldest, at := "", time.Time{}
+		for id, exp := range l.spent {
+			if oldest == "" || exp.Before(at) {
+				oldest, at = id, exp
+			}
+		}
+		delete(l.spent, oldest)
+	}
+	l.spent[p.ID] = made.Add(pendingTTL)
+	return p, true
 }
 
 // the closed reasons a login is refused or fails with (the journal and the page say these and nothing the provider sent)
@@ -286,27 +361,29 @@ const (
 	reasonToken    = "token_exchange"
 	reasonID       = "id_token"
 	reasonIdentity = "identity"
+	reasonBusy     = "busy" // every outbound slot is taken: the person is told to try again, nothing is counted against anybody
 )
 
-// finish completes a login: the state is used once, the code is exchanged, the ID token is checked and the identity is looked up. It returns the session id and the operator label, or the reason.
-func (l *oidcLogin) finish(ctx context.Context, state, code string) (sid, operator, reason string) {
-	now := l.now()
-	l.mu.Lock()
-	p, ok := l.pending[state]
-	delete(l.pending, state) // a state is used once, whatever follows
-	l.mu.Unlock()
-	if !ok || now.Sub(p.made) > pendingTTL {
-		return "", "", reasonState
+// reasonOf is the closed reason of a failed call to the provider: busy when no slot was free, else def.
+func reasonOf(err error, def string) string {
+	if errors.Is(err, errBusy) {
+		return reasonBusy
 	}
+	return def
+}
+
+// finish completes a login: the state is used once, the code is exchanged, the ID token is checked and the identity is looked up. It returns the session id and the operator label, or the reason.
+func (l *oidcLogin) finish(ctx context.Context, p loginPayload, code string) (sid, operator, reason string) {
+	now := l.now()
 	d, err := l.discovery(ctx)
 	if err != nil {
-		return "", "", reasonDown
+		return "", "", reasonOf(err, reasonDown)
 	}
-	idToken, reason := l.exchange(ctx, d, code, p.verifier)
+	idToken, reason := l.exchange(ctx, d, code, p.Verifier)
 	if reason != "" {
 		return "", "", reason
 	}
-	sub, reason := l.checkToken(ctx, d, idToken, p.nonce, now)
+	sub, reason := l.checkToken(ctx, d, idToken, p.Nonce, now)
 	if reason != "" {
 		return "", "", reason
 	}
@@ -365,7 +442,7 @@ func (l *oidcLogin) exchange(ctx context.Context, d *discoveryDoc, code, verifie
 	}
 	b, err := l.do(ctx, req)
 	if err != nil {
-		return "", reasonToken
+		return "", reasonOf(err, reasonToken)
 	}
 	var tr struct {
 		TokenType string `json:"token_type"`
@@ -381,7 +458,7 @@ func (l *oidcLogin) exchange(ctx context.Context, d *discoveryDoc, code, verifie
 func (l *oidcLogin) checkToken(ctx context.Context, d *discoveryDoc, token, nonce string, now time.Time) (string, string) {
 	keys, err := l.keySet(ctx, d, oidccheck.KeyIDOf(token))
 	if err != nil {
-		return "", reasonDown
+		return "", reasonOf(err, reasonDown)
 	}
 	cl, err := oidccheck.VerifyIDToken(token, keys)
 	if err != nil {
@@ -491,7 +568,7 @@ func clearCookie(w http.ResponseWriter, name string) {
 	http.SetCookie(w, &http.Cookie{Name: name, Value: "", Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 }
 
-// serveLogin is the three routes of the flow. They are GET only, on the login host only, behind the gate's host and Origin checks and its failure budget; a failure of the flow counts as one.
+// serveLogin is the three routes of the flow. They are GET only, on the login host only, behind the gate's host and Origin checks. Nothing in them counts into the failure budget of the forward-auth path and no budget is looked at before them (D147).
 func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 	l := g.oidc
 	t := target{template: r.URL.Path}
@@ -510,11 +587,11 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 	}
 	host, ok := g.checkHost(r)
 	if !ok || host != l.o.LoginHost {
-		g.refuse(w, peer, http.StatusForbidden, "host", true, t)
+		g.refuse(w, peer, http.StatusForbidden, "host", false, t) // D147: a refusal of a login route never counts into the budget of the forward-auth path
 		return
 	}
 	if !originOK(r, host) {
-		g.refuse(w, peer, http.StatusForbidden, "origin", true, t)
+		g.refuse(w, peer, http.StatusForbidden, "origin", false, t)
 		return
 	}
 	switch r.URL.Path {
@@ -526,7 +603,7 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 		// SameSite=Lax sends the session on a cross-site navigation, so a page of another site could end the session with a link (review #2086, P3-1): when the browser says where the
 		// request comes from, it must be this site or the address bar. A client that sends no header (a script) is as free as before.
 		if v := headerValues(r.Header, "Sec-Fetch-Site"); len(v) > 1 || len(v) == 1 && v[0] != "same-origin" && v[0] != "none" {
-			g.refuse(w, peer, http.StatusForbidden, "origin", false, t) // not counted: the victim's own address must not be locked out by a link on another site
+			g.refuse(w, peer, http.StatusForbidden, "origin", false, t) // a login route never counts (D147)
 			return
 		}
 		l.end(r)
@@ -538,14 +615,19 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 			g.refuse(w, peer, http.StatusNotFound, "path", false, t)
 			return
 		}
-		authURL, state, err := l.begin(r.Context(), peer)
+		authURL, sealed, err := l.begin(r.Context())
 		if err != nil {
-			g.journal(Access{Route: loginStart, Outcome: "failed", Reason: reasonDown, Via: "oidc"})
+			reason := reasonOf(err, reasonDown)
+			g.journal(Access{Route: loginStart, Outcome: "failed", Reason: reason, Via: "oidc"})
 			setSecurityHeaders(w.Header())
+			if reason == reasonBusy {
+				tryAgain(w)
+				return
+			}
 			http.Error(w, "login unavailable\n", http.StatusServiceUnavailable)
 			return
 		}
-		http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: state, Path: "/", MaxAge: int(pendingTTL / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+		http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: sealed, Path: "/", MaxAge: int(pendingTTL / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 		g.journal(Access{Route: loginStart, Outcome: "started", Via: "oidc"})
 		http.Redirect(w, r, authURL, http.StatusFound)
 	case loginCallback:
@@ -553,11 +635,17 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 	}
 }
 
+// tryAgain is the answer to a new login while every outbound slot is taken: for the login only, never for the forward-auth path or a valid session (D147).
+func tryAgain(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "5")
+	http.Error(w, "try again\n", http.StatusTooManyRequests)
+}
+
 func (g *Gate) serveCallback(w http.ResponseWriter, r *http.Request, peer string) {
 	l := g.oidc
 	fail := func(status int, reason string) {
 		clearCookie(w, stateCookie)
-		g.budget.fail(peer)
+		// D147: nothing here counts into the failure budget of the forward-auth path, and nothing of the login routes is looked at before a forward-auth request or a valid session
 		if g.observe != nil {
 			g.observe("login_" + reason)
 		}
@@ -581,21 +669,20 @@ func (g *Gate) serveCallback(w http.ResponseWriter, r *http.Request, peer string
 			c, n = ck, n+1
 		}
 	}
-	if !ok || n != 1 || subtle.ConstantTimeCompare([]byte(c.Value), []byte(state)) != 1 {
-		fail(http.StatusForbidden, reasonState) // not the browser that started it, or no state: the pending login (if any) is left to expire
+	if !ok || n != 1 {
+		fail(http.StatusForbidden, reasonState) // no state, or not exactly one cookie: refused before anything outbound
+		return
+	}
+	p, taken := l.take(c.Value, state) // the cookie must open, match `state`, be fresh and unused: otherwise refused before any call to the provider
+	if !taken {
+		fail(http.StatusForbidden, reasonState)
 		return
 	}
 	if _, has := q["error"]; has {
-		l.mu.Lock()
-		delete(l.pending, state)
-		l.mu.Unlock()
 		fail(http.StatusForbidden, reasonProvider)
 		return
 	}
 	if iss, has := q["iss"]; has && (len(iss) != 1 || iss[0] != l.o.Issuer) { // RFC 9207: a response from another issuer is a mix-up
-		l.mu.Lock()
-		delete(l.pending, state)
-		l.mu.Unlock()
 		fail(http.StatusForbidden, reasonProvider)
 		return
 	}
@@ -604,7 +691,14 @@ func (g *Gate) serveCallback(w http.ResponseWriter, r *http.Request, peer string
 		fail(http.StatusForbidden, reasonProvider)
 		return
 	}
-	sid, op, reason := l.finish(r.Context(), state, code)
+	sid, op, reason := l.finish(r.Context(), p, code)
+	if reason == reasonBusy {
+		l.release(p.ID) // nothing was exchanged: the person may reload the callback, the cookie stays
+		g.journal(Access{Route: loginCallback, Outcome: "failed", Reason: reasonBusy, Via: "oidc"})
+		setSecurityHeaders(w.Header())
+		tryAgain(w)
+		return
+	}
 	if reason != "" {
 		st := http.StatusForbidden
 		if reason == reasonDown {

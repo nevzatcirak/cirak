@@ -55,6 +55,7 @@ type Knobs struct {
 	Slow           bool // every call waits (until the caller gives up)
 	SubChanges     bool // a new sub at every login of the same user (pairwise-like)
 	NoEndSession   bool // discovery has no end_session_endpoint (reported, never a failure)
+	WrongTokenType bool // the token response says token_type "MAC", not Bearer (FIX-2084-2, review #2095 P3-1)
 }
 
 // Provider is one running stand-in.
@@ -338,7 +339,11 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		}
 		claims["auth_time"] = at.Unix()
 	}
-	writeJSON(w, map[string]any{"access_token": b64(randBytes(16)), "token_type": "Bearer", "expires_in": 300, "id_token": p.sign(claims)})
+	tokenType := "Bearer"
+	if p.k.WrongTokenType {
+		tokenType = "MAC"
+	}
+	writeJSON(w, map[string]any{"access_token": b64(randBytes(16)), "token_type": tokenType, "expires_in": 300, "id_token": p.sign(claims)})
 }
 
 func (p *Provider) sign(claims map[string]any) string {

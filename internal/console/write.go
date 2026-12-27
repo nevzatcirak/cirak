@@ -288,7 +288,12 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 	// Gates 2 and 3: the shared secret, then the identity pair (or a session of the gate's own login).
 	op, _, reason := g.authenticate(r)
 	if reason != "" {
-		g.refuseWrite(w, peer, http.StatusForbidden, reason, true, t, a)
+		countable, limited := g.sessionRefusal(w, r, peer)
+		if limited {
+			g.refuseWrite(w, peer, http.StatusTooManyRequests, "rate", false, t, a)
+			return
+		}
+		g.refuseWrite(w, peer, http.StatusForbidden, reason, countable, t, a)
 		return
 	}
 	a.Operator = op

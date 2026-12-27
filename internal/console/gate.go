@@ -118,8 +118,11 @@ type Gate struct {
 	ident      Identity
 	proxy      *httputil.ReverseProxy
 	budget     *budget
-	observe    func(string)
-	journal    func(Access)
+	// sessionBudget is the failure budget of the requests that bring a session cookie of the gate's own login and are refused (a forged or unknown one): separate from budget, so that no
+	// number of them can close the forward-auth path (D147).
+	sessionBudget *budget
+	observe       func(string)
+	journal       func(Access)
 	// writeRT is the projects socket's round tripper; nil means the write surface is off (ADR-033 S5).
 	writeRT http.RoundTripper
 	// extRT is the extensions socket's round tripper; nil means the approval template is off (D85 item 4).
@@ -183,6 +186,7 @@ func NewGate(o Options) (*Gate, error) {
 		now = time.Now
 	}
 	g.budget = newBudget(now)
+	g.sessionBudget = newBudget(now)
 	code, err := newCodeSurface(o.Code, g.hosts)
 	if err != nil {
 		return nil, err
@@ -337,17 +341,23 @@ func headerValues(h http.Header, name string) []string {
 func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	setSecurityHeaders(w.Header())
 	peer := peerOf(r)
-	if wait, blocked := g.budget.blocked(peer); blocked {
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait/time.Second)+1))
-		g.refuse(w, peer, http.StatusTooManyRequests, "rate", false, target{})
-		return
-	}
-	if g.code != nil && g.code.hosts[strings.ToLower(r.Host)] { // the code host serves the code surface and nothing else
-		g.serveCode(w, r, peer)
-		return
-	}
-	if g.oidc != nil && strings.HasPrefix(r.URL.Path, loginPrefix) { // LOGIN-L1: the gate's own login; with no provider this branch does not exist
+	onCode := g.code != nil && g.code.hosts[strings.ToLower(r.Host)]
+	if !onCode && g.oidc != nil && strings.HasPrefix(r.URL.Path, loginPrefix) { // LOGIN-L1: the gate's own login; with no provider this branch does not exist
+		// D147: no count is looked at before a login route, and none of its failures counts into the budget of the forward-auth path (behind one proxy every browser is one peer)
 		g.serveLogin(w, r, peer)
+		return
+	}
+	// A request that brings a session cookie of the gate's own login is not stopped by the budget of the forward-auth path, and its refusal is not counted there (D147): a valid one is let in
+	// whatever the count, an invalid one is the session budget's.
+	if !g.carriesSession(r) {
+		if wait, blocked := g.budget.blocked(peer); blocked {
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait/time.Second)+1))
+			g.refuse(w, peer, http.StatusTooManyRequests, "rate", false, target{})
+			return
+		}
+	}
+	if onCode { // the code host serves the code surface and nothing else
+		g.serveCode(w, r, peer)
 		return
 	}
 	if g.writeOn() && r.Method == http.MethodPost {
@@ -385,7 +395,12 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Gates 2 and 3: the shared secret, before the identity headers are looked at, then the identity pair (or, with the gate's own login on, a session of it).
 	op, via, reason := g.authenticate(r)
 	if reason != "" {
-		g.refuse(w, peer, http.StatusForbidden, reason, true, t)
+		countable, limited := g.sessionRefusal(w, r, peer)
+		if limited {
+			g.refuse(w, peer, http.StatusTooManyRequests, "rate", false, t)
+			return
+		}
+		g.refuse(w, peer, http.StatusForbidden, reason, countable, t)
 		return
 	}
 	t.operator = op
@@ -494,6 +509,34 @@ func (g *Gate) authenticate(r *http.Request) (operator, via, reason string) {
 		return "", "", "identity"
 	}
 	return g.ident.User, "", ""
+}
+
+// carriesSession says that the request brings a cookie of the gate's own login (never true with the login off).
+func (g *Gate) carriesSession(r *http.Request) bool {
+	if g.oidc == nil {
+		return false
+	}
+	for _, c := range r.Cookies() {
+		if c.Name == sessionCookie {
+			return true
+		}
+	}
+	return false
+}
+
+// sessionRefusal decides where the refusal of a request that failed gates 2 and 3 is counted. A request without a session cookie of the gate's login is the forward-auth path's own: it counts
+// into the budget as it always did (countable). One that brings a session cookie (a forged or unknown one, since a valid one was let in) is counted in the separate session budget and never in
+// that one; past that budget's limit the answer is 429 (limited, Retry-After set), for such requests only (D147).
+func (g *Gate) sessionRefusal(w http.ResponseWriter, r *http.Request, peer string) (countable, limited bool) {
+	if !g.carriesSession(r) {
+		return true, false
+	}
+	if wait, blocked := g.sessionBudget.blocked(peer); blocked {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait/time.Second)+1))
+		return false, true
+	}
+	g.sessionBudget.fail(peer)
+	return false, false
 }
 
 func (g *Gate) secretOK(r *http.Request) bool {

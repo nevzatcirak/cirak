@@ -2,7 +2,6 @@ package console
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -48,9 +47,11 @@ func (j *journalBox) has(outcome, reason string) bool {
 type countingTransport struct {
 	base http.RoundTripper
 	jwks atomic.Int32
+	all  atomic.Int32 // every request to the provider
 }
 
 func (c *countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	c.all.Add(1)
 	if strings.HasSuffix(r.URL.Path, "/jwks") {
 		c.jwks.Add(1)
 	}
@@ -162,8 +163,14 @@ func TestAProviderLoginGivesASessionTheGateAcceptsAndTheRequestIsTheStandardOne(
 		q.Get("code_challenge_method") != "S256" || len(q.Get("code_challenge")) != 43 || len(q.Get("state")) < 40 || len(q.Get("nonce")) < 40 || q.Get("prompt") != "" || q.Get("max_age") != "" {
 		t.Errorf("the authorization request: %v", q)
 	}
-	if st.Value != q.Get("state") || !st.Secure || !st.HttpOnly || st.SameSite != http.SameSiteLaxMode || st.Path != "/" || st.Domain != "" || !strings.HasPrefix(st.Name, "__Host-") {
+	if !st.Secure || !st.HttpOnly || st.SameSite != http.SameSiteLaxMode || st.Path != "/" || st.Domain != "" || !strings.HasPrefix(st.Name, "__Host-") {
 		t.Errorf("the state cookie: %+v", st)
+	}
+	// D147: the login in flight is the browser's own cookie, sealed: it opens to the very state, nonce and verifier of the request, and none of them is readable in it
+	if p, ok := r.g.oidc.open(st.Value); !ok || p.State != q.Get("state") || p.Nonce != q.Get("nonce") || len(p.Verifier) < 43 {
+		t.Errorf("the sealed login does not open to what was asked: %+v %v", p, ok)
+	} else if strings.Contains(st.Value, p.State) || strings.Contains(st.Value, p.Nonce) || strings.Contains(st.Value, p.Verifier) {
+		t.Error("the sealed login shows its state, nonce or verifier")
 	}
 	w := r.callback(cb, st)
 	if w.Code != http.StatusFound || w.Header().Get("Location") != "/" {
@@ -216,14 +223,15 @@ func TestEveryFaultOfTheStandInIsRefusedWithNoSession(t *testing.T) {
 		k      oidctest.Knobs
 		reason string
 	}{
-		"a wrong issuer":       {oidctest.Knobs{WrongIss: true}, reasonID},
-		"a wrong audience":     {oidctest.Knobs{WrongAud: true}, reasonID},
-		"an expired token":     {oidctest.Knobs{Expired: true}, reasonID},
-		"a wrong nonce":        {oidctest.Knobs{WrongNonce: true}, reasonID},
-		"alg none":             {oidctest.Knobs{AlgNone: true}, reasonID},
-		"an HMAC with the key": {oidctest.Knobs{HMACWithPublic: true}, reasonID},
-		"an unknown key id":    {oidctest.Knobs{UnknownKid: true}, reasonID},
-		"an RS256 key set":     {oidctest.Knobs{Alg: "RS256"}, ""}, // honest: must pass
+		"a wrong issuer":                  {oidctest.Knobs{WrongIss: true}, reasonID},
+		"a wrong audience":                {oidctest.Knobs{WrongAud: true}, reasonID},
+		"an expired token":                {oidctest.Knobs{Expired: true}, reasonID},
+		"a wrong nonce":                   {oidctest.Knobs{WrongNonce: true}, reasonID},
+		"alg none":                        {oidctest.Knobs{AlgNone: true}, reasonID},
+		"an HMAC with the key":            {oidctest.Knobs{HMACWithPublic: true}, reasonID},
+		"an unknown key id":               {oidctest.Knobs{UnknownKid: true}, reasonID},
+		"a token type that is not Bearer": {oidctest.Knobs{WrongTokenType: true}, reasonToken}, // review #2095 P3-1
+		"an RS256 key set":                {oidctest.Knobs{Alg: "RS256"}, ""},                  // honest: must pass
 	} {
 		r := newOIDCRig(t, c.k)
 		cb, st := r.walk(t)
@@ -616,84 +624,6 @@ func startFrom(r *oidcRig, peer string) *httptest.ResponseRecorder {
 	q := bare("GET", loginStart)
 	q.RemoteAddr = peer + ":4000"
 	return serve(r.g, q)
-}
-
-func TestOnePeerCannotFillTheLoginsInFlightAndAnotherStillLogsIn(t *testing.T) {
-	r := newOIDCRig(t, oidctest.Knobs{})
-	var firstStates []string
-	for i := 0; i < maxPending+1; i++ { // A's probe: 64 starts from one peer, then the 65th
-		w := startFrom(r, "10.9.9.9")
-		if w.Code != http.StatusFound {
-			t.Fatalf("start %d from one peer: %d", i, w.Code)
-		}
-		firstStates = append(firstStates, cookieOf(w, stateCookie).Value)
-	}
-	// the person's own login, from another peer, still works
-	w := startFrom(r, "10.1.1.1")
-	if w.Code != http.StatusFound {
-		t.Fatalf("another peer's start: %d", w.Code)
-	}
-	st := cookieOf(w, stateCookie)
-	res, err := r.drv.Authorize(context.Background(), w.Header().Get("Location"))
-	if err != nil || res.Redirect == nil {
-		t.Fatal(err)
-	}
-	if w := serve(r.g, bare("GET", res.Redirect.RequestURI(), st)); w.Code != http.StatusFound || cookieOf(w, sessionCookie) == nil {
-		t.Errorf("the other peer's login: %d", w.Code)
-	}
-	r.g.oidc.mu.Lock()
-	n := len(r.g.oidc.pending)
-	r.g.oidc.mu.Unlock()
-	if n > maxPerPeer {
-		t.Errorf("%d logins in flight held for one peer, want at most %d", n, maxPerPeer)
-	}
-}
-
-func TestThePerPeerCapDropsTheOldestOfThatPeerAndNoOtherPeers(t *testing.T) {
-	r := newOIDCRig(t, oidctest.Knobs{})
-	other := startFrom(r, "10.2.2.2")
-	otherState := cookieOf(other, stateCookie).Value
-	var states []string
-	for i := 0; i < maxPerPeer+1; i++ {
-		r.advance(time.Second)
-		states = append(states, cookieOf(startFrom(r, "10.3.3.3"), stateCookie).Value)
-	}
-	r.g.oidc.mu.Lock()
-	defer r.g.oidc.mu.Unlock()
-	if _, ok := r.g.oidc.pending[states[0]]; ok {
-		t.Error("the oldest login of the peer was kept")
-	}
-	for _, s := range states[1:] {
-		if _, ok := r.g.oidc.pending[s]; !ok {
-			t.Errorf("a newer login of the peer was dropped (%d held, cap %d)", len(r.g.oidc.pending), maxPerPeer)
-		}
-	}
-	if _, ok := r.g.oidc.pending[otherState]; !ok {
-		t.Error("another peer's login was dropped")
-	}
-}
-
-func TestTheGlobalCapDropsTheOldestInsteadOfRefusing(t *testing.T) {
-	r := newOIDCRig(t, oidctest.Knobs{})
-	var first string
-	for i := 0; i < maxPending+5; i++ {
-		r.advance(time.Second)
-		w := startFrom(r, fmt.Sprintf("10.4.%d.%d", i/200, i%200))
-		if w.Code != http.StatusFound {
-			t.Fatalf("start %d: %d", i, w.Code)
-		}
-		if i == 0 {
-			first = cookieOf(w, stateCookie).Value
-		}
-	}
-	r.g.oidc.mu.Lock()
-	defer r.g.oidc.mu.Unlock()
-	if len(r.g.oidc.pending) != maxPending {
-		t.Errorf("%d held, want %d", len(r.g.oidc.pending), maxPending)
-	}
-	if _, ok := r.g.oidc.pending[first]; ok {
-		t.Error("the oldest login of all survived the global cap")
-	}
 }
 
 // P3-1: a cross-site navigation must not end the session.
