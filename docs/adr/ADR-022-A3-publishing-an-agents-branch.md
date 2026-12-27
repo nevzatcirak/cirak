@@ -378,3 +378,18 @@ The record stays **PROPOSED**; this section says what was built for section 5 an
 **Repository visibility (PUB-2).** Not built: `publish.VisibilityFunc` is nil, every repository is "unknown" and treated as public. PUB-2 sets it from its own client; there is **no second client**.
 
 **DQ-PUB-9.** Decided open → decided (D155, D156). **PUB-5 need not come before the first publish on such a host**; the two statements, the one-repository fine-grained token and the ruleset on `main` are what stand in its place, and the Bridge cannot verify them.
+
+## 16. As built: WALK-25 (task #2184): publishing from end to end, and the maintainer's page
+
+`cmd/cirak/wswalk25_realdocker_test.go` is the whole way in one real-Docker case (GitHub Actions only, like WALK-24): the token entered in the console's form, the operator's switch with both D156 statements, the project's switch with the public yes, `publish_branch` with a draft pull request from an agent of a layout 2 workspace, a second publication that moves the **same branch** and finds the **same pull request** (no second creation), a change of `.github/` and a CODEOWNERS file refused, a running workspace (`publish_busy`), a restart of the Bridge (the switches and the idempotency record survive; a replay asks GitHub nothing), a removal, and "Forget this branch". The remote is a local bare repository (the URL the Bridge builds is rewritten for git), GitHub is a fake in process behind `publish.NewGitHubOver` (the address stays `https://api.github.com`), and `installPublish` is `wirePublish` after its checks with the git runner and the client given: nothing else differs from what `main` runs. The token appears in no argv, environment, audit event, record or answer the case could see, and every call GitHub received carried the token entered in the form.
+
+**Where the parts do not fit (named, not changed; the sentence is what a person gets):**
+1. No token file yet: the Bridge does not start, `publish: projects.credential_file cannot be inspected`, which names the wrong key (it is `publish.credential_file`), and the form that would write the file exists only on a running Bridge. The operator makes an empty `0600` file first.
+2. Until PUB-2's visibility client reads a repository, every project's switch needs the public yes (`publish_public_repository`), a private repository included.
+3. A running workspace answers `publish_busy`, "this project is being published or removed; try again": trying again does not help, the workspace must be stopped.
+4. A layout 1 workspace cannot publish (`/work` is the repository; the bundle reads `work/<agent>`): `publish_not_found`, "this project, workspace or agent does not exist".
+5. A CODEOWNERS file is refused with the sentence about the repository's CI workflows.
+6. A removed workspace answers `publish_no_commits`, "nothing new on the agent's branch".
+
+The maintainer's page is `docs/deploy/PUBLISHING_RUNBOOK.md`. The record stays PROPOSED; no D-item is changed.
+

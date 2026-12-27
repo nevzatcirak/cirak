@@ -74,6 +74,15 @@ Switching off is one click each, with no statement.
 
 If something refuses, the answer carries a word (`publish_off`, `publish_project_off`, `publish_public_repository`, `publish_no_credential`, `publish_busy`, `publish_not_found`, ...) and a sentence; the words are in `docs/CONTRACTS.md`. The findings of the end-to-end case (WALK-25) that a person is likely to meet are in the next section.
 
-## 5. Where the parts do not fit yet (found by the end-to-end case)
+## 5. Where the parts do not fit yet (found by the end-to-end case, WALK-25)
 
-(Filled from the case's run: see the report of task #2184.)
+The case ran in real Docker with a local bare repository and a fake GitHub (CI, task #2184). Everything in sections 3 and 4 worked as written; these are the places a person will notice, with the sentence they get. None was changed by the case; they are listed in the report as follow-ups.
+
+| You do | You get | What it means |
+|---|---|---|
+| Start with `publish.enabled` before the token file exists | the Bridge does not start: `publish: projects.credential_file cannot be inspected` | The file is **`publish.credential_file`**, not `projects.credential_file` (the message names the wrong key). Make the empty file first (section 3, step 1); the form can only replace it. |
+| Turn the project's switch on | `publish_public_repository`: "this repository is public, or the Bridge cannot tell whether it is; the project's switch must say yes to publishing there" | Until the Bridge can read the repository's visibility, **every** repository counts as "cannot tell", a private one too. Tick the yes. |
+| Publish from a workspace that is **running** | `publish_busy`: "this project is being published or removed; try again" | Trying again does not help: **stop the workspace first** (the bundle is made from a stopped tree). The sentence does not say so. |
+| Publish from a workspace made **before layout 2** (the old shape, one agent, `/work` is the repository) | `publish_not_found`: "this project, workspace or agent does not exist" | It exists; it has no per-agent checkout the bundle can read. Make a new workspace and publish from there. |
+| Publish a branch that changes a `CODEOWNERS` file | `publish_workflow_change`: "this branch changes the repository's CI workflows ..." | Refused correctly (the whole of `.github/` and the CODEOWNERS files are), but the sentence speaks of workflows. |
+| Publish from a workspace that was **removed** | `publish_no_commits`: "nothing new on the agent's branch" | It does not say the workspace is gone. The branch at GitHub is still there, and so is the record until you **Forget this branch**. |
