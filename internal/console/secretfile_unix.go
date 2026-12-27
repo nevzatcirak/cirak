@@ -22,7 +22,7 @@ func ownerUID(info fs.FileInfo) (uint32, bool) {
 	return uint32(st.Uid), true
 }
 
-func readGateSecret(path string, serviceUID uint32) ([]byte, error) {
+func readGateSecret(path string, serviceUID uint32, parse func([]byte) ([]byte, error)) ([]byte, error) {
 	dir, base := filepath.Split(path)
 	realDir, err := filepath.EvalSymlinks(filepath.Clean(dir))
 	if err != nil {
@@ -55,7 +55,7 @@ func readGateSecret(path string, serviceUID uint32) ([]byte, error) {
 	if err != nil || len(b) < 1 || len(b) > maxSecretFile {
 		return nil, errors.New("gate secret file: unreadable or size out of range")
 	}
-	return parseSecret(b)
+	return parse(b)
 }
 
 // checkAncestors applies the every-ancestor rule from the root down to dir with the shared private path chain of ADR-032 S1

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -72,5 +74,52 @@ func TestConfigCheckRunsTheDeepLinkCheckAndKnowsTheNames(t *testing.T) {
 	out, code = check(t, f, map[string]string{console.EnvCodeURL: "https://code.example.test/", console.EnvCodeHosts: "code.example.test"}, "--config", f.cfg)
 	if code == 2 || strings.Contains(out, "unknown environment name") || !strings.Contains(out, "console deep link") {
 		t.Errorf("a valid pair: exit %d\n%s", code, out)
+	}
+}
+
+// LOGIN-L1: `config check` judges console.login and console.login_providers as the gate's start does.
+func TestConfigCheckJudgesTheConsoleLoginKeys(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(dir, "oidc.secret")
+	if err := os.WriteFile(secret, []byte("a-client-secret-value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prov := func(file string) string {
+		return `[{"issuer":"https://id.example.test/realms/cirak","client_id":"cirak-console","client_secret_file":"` + file + `","identities":[{"sub":"abc-123"}]}]`
+	}
+	run := func(env map[string]string) (int, string) {
+		var out strings.Builder
+		rep := &report{out: &out}
+		checkConsoleLogin(rep, func(k string) string { return env[k] }, os.Getuid())
+		return rep.refused, out.String()
+	}
+	if n, out := run(nil); n != 0 || out != "" {
+		t.Errorf("unset must be silent: %d %q", n, out)
+	}
+	if n, out := run(map[string]string{console.EnvLogin: "proxy"}); n != 0 || out != "" {
+		t.Errorf("proxy must be silent: %d %q", n, out)
+	}
+	if n, out := run(map[string]string{console.EnvLogin: "both", console.EnvLoginProviders: prov(secret)}); n != 0 || !strings.Contains(out, "console login through an OIDC provider") {
+		t.Errorf("a good setting: %d %q", n, out)
+	}
+	for name, env := range map[string]map[string]string{
+		"oidc alone":          {console.EnvLogin: "oidc", console.EnvLoginProviders: prov(secret)},
+		"both with none":      {console.EnvLogin: "both"},
+		"a bad provider":      {console.EnvLogin: "both", console.EnvLoginProviders: `[{"issuer":"http://x"}]`},
+		"a missing secret":    {console.EnvLogin: "both", console.EnvLoginProviders: prov(filepath.Join(dir, "none"))},
+		"a bad list in proxy": {console.EnvLoginProviders: `nonsense`},
+	} {
+		if n, out := run(env); n != 1 || strings.Contains(out, "a-client-secret-value") {
+			t.Errorf("%s: refused %d: %q", name, n, out)
+		}
+	}
+	if err := os.Chmod(secret, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := run(map[string]string{console.EnvLogin: "both", console.EnvLoginProviders: prov(secret)}); n != 1 {
+		t.Errorf("a secret file of mode 0644: refused %d", n)
 	}
 }
