@@ -214,6 +214,12 @@ func (s *Server) claudeRootSessions(ctx context.Context) ([]claudecode.Session, 
 // resolution admits by root (claudeRootSessions). A discovery that fails or exceeds its budget returns the Claude part as
 // unavailable (nothing, never a partial set) and logs it; the explicit list is unaffected.
 func (s *Server) claudeViews(ctx context.Context) []Session {
+	out, _ := s.claudeViewsPart(ctx)
+	return out
+}
+
+// claudeViewsPart is claudeViews and, when the root discovery failed, the Unavailable entry that says so (what was listed before it is still returned).
+func (s *Server) claudeViewsPart(ctx context.Context) ([]Session, *Unavailable) {
 	var out []Session
 	seen := map[string]bool{}
 	for _, sess := range s.Claude.Sessions() {
@@ -225,7 +231,11 @@ func (s *Server) claudeViews(ctx context.Context) []Session {
 	listed, err := s.claudeRootSessions(ctx)
 	if err != nil {
 		slog.Warn("claude code discovery unavailable", "event", "claude_discovery_unavailable", "reason", discoveryReason(err))
-		return out
+		reason := ReasonError
+		if errors.Is(err, claudecode.ErrBudget) {
+			reason = ReasonTimeout
+		}
+		return out, &Unavailable{Part: PartClaudeSessions, Reason: reason}
 	}
 	for _, sess := range listed {
 		if seen[sess.ID] {
@@ -234,7 +244,7 @@ func (s *Server) claudeViews(ctx context.Context) []Session {
 		out = append(out, s.claudeView(ctx, sess))
 		seen[sess.ID] = true
 	}
-	return out
+	return out, nil
 }
 
 func discoveryReason(err error) string {
@@ -247,9 +257,16 @@ func discoveryReason(err error) string {
 // mergeClaude appends the Claude sessions to a discovery list and restores the session-ID
 // order. It is only called when the adapter is enabled.
 func (s *Server) mergeClaude(ctx context.Context, list []Session) []Session {
-	list = append(list, s.claudeViews(ctx)...)
-	sort.SliceStable(list, func(i, j int) bool { return list[i].SessionID < list[j].SessionID })
+	list, _ = s.mergeClaudePart(ctx, list)
 	return list
+}
+
+// mergeClaudePart is mergeClaude and the Unavailable entry of a Claude part that could not be read.
+func (s *Server) mergeClaudePart(ctx context.Context, list []Session) ([]Session, *Unavailable) {
+	views, u := s.claudeViewsPart(ctx)
+	list = append(list, views...)
+	sort.SliceStable(list, func(i, j int) bool { return list[i].SessionID < list[j].SessionID })
+	return list, u
 }
 
 // claudeSessionCall serves get_session, read_session_history and send_prompt for a Claude ID.

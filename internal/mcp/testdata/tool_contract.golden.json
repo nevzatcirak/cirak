@@ -3166,7 +3166,7 @@
     }
   },
   {
-    "description": "Read-only catalog of the sessions the ACL authorizes, with an instance-qualified session_ref, optional exact-match filters (root, state, updated_since, created_by_bridge, harness_name), sorted by session ID; limit 1-200, offset 0-1000. Aggregates describe the returned page only. Overlay-archived sessions are hidden unless include_archived is true. Claude Code sessions are omitted until their adapter is wired.",
+    "description": "Read-only catalog of the sessions the ACL authorizes, with an instance-qualified session_ref, optional exact-match filters (root, state, updated_since, created_by_bridge, harness_name), sorted by session ID; limit 1-200, offset 0-1000. Aggregates describe the returned page only. Overlay-archived sessions are hidden unless include_archived is true. Claude Code sessions are not listed here. A part that could not be read, or is not listed, is named in unavailable (part, reason); an empty sessions list without such an entry was read.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -3435,6 +3435,28 @@
                 "null",
                 "array"
               ]
+            },
+            "unavailable": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "part": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "part",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
             }
           },
           "required": [
@@ -3672,7 +3694,7 @@
     }
   },
   {
-    "description": "List candidate sessions from the static ACL; select by repository/workspace, parent and task relevance before reading history",
+    "description": "List candidate sessions from the static ACL; select by repository/workspace, parent and task relevance before reading history. A harness part that could not be read is named in unavailable (part, reason)",
     "inputSchema": {
       "additionalProperties": false,
       "type": "object"
@@ -3917,6 +3939,28 @@
                   "directory",
                   "title",
                   "state"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "unavailable": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "part": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "part",
+                  "reason"
                 ],
                 "type": "object"
               },

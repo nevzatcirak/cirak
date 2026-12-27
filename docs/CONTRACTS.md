@@ -80,7 +80,7 @@ from Go structs in `internal/mcp/tools.go` and existing execution/native DTOs.
 
 | Tool | Required input fields | Success structuredContent |
 |---|---|---|
-| list_sessions | none (empty object) | `{sessions: Session[]}` |
+| list_sessions | none (empty object) | `{sessions: Session[], unavailable?: [{part, reason}]}` (G2-CAT: a harness part left out of the list, `opencode_sessions` or `claude_sessions`, with `upstream_unavailable`, `timeout` or `error`; absent when every part was read) |
 | get_session | session_id | `Session` |
 | read_session_history | session_id, optional limit (1–200, default 5), before, parts (`text_only` default, `all`) | `{messages: NativeMessage[], next_cursor?}` (text_only parts by default) |
 | send_prompt | session_id, prompt, idempotency_key, optional model/agent (model is `provider/model` for `opencode:` and an alias/full name for `claudecode:`; a `provider/model` value for `claudecode:` is rejected server-side; agent is OpenCode-only and is refused for `claudecode:`) | `Execution` |
@@ -1365,6 +1365,20 @@ title, state, updated_at?, created_by_bridge, archived}], next_offset?, aggregat
   ADR-012 versioned ID; the other tools keep the `opencode:<id>` form. Aggregates describe the
   returned page, not the fleet. Claude Code sessions are not listed (`harnesses` names the
   kinds that are).
+- **`unavailable` (G2-CAT, additive; absent when every part asked for was read):** `[{part, reason}]`.
+  `part` is `opencode_sessions` or `claude_sessions`; `reason` is `upstream_unavailable` (the server
+  did not answer, or answered with a failure), `timeout` (not within its share of the deadline: the
+  OpenCode listing gets four fifths of the 10 s), `error` or `not_listed`. When the OpenCode
+  listing fails with the upstream's failure or its timeout, **and the catalog has projects or
+  profiles to tell** (`projects` or `profiles` configured), the answer is not an error: it carries
+  the projects with their workspaces and agents, `sessions: []` and
+  `unavailable: [{part: "opencode_sessions", reason}]`. It is never a short page of the OpenCode
+  part and never a bare empty list for a listing that failed: an empty `sessions` with no
+  `unavailable` entry was read and has nothing in it. Without projects or profiles the error is as
+  before; a caller that gave up gets its error. **Claude Code sessions are not in this catalog by
+  design** (`harnesses: ["opencode"]`; `list_sessions` lists them): a `harness_name: "claudecode"`
+  filter therefore answers an empty `sessions` **with** `unavailable: [{part: "claude_sessions",
+  reason: "not_listed"}]`, so that an empty list is not taken for "no Claude sessions".
 - Errors, never a short page: `INVALID_INPUT` for a bad filter (before any native read);
   `UPSTREAM_TIMEOUT` (retryable) when the deadline passes; the native error code when a native
   read of a listed session fails; `INTERNAL` when the archive overlay cannot answer.

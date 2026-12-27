@@ -250,11 +250,20 @@ type discovered struct {
 }
 
 func (s *Server) discover(ctx context.Context) ([]Session, error) {
+	out, _, e := s.discoverParts(ctx)
+	return out, e
+}
+
+// discoverParts is discover and the parts that were left out of the list, each with its closed reason (G2-CAT, task #2181): a list_sessions answer says which harness's part is missing
+// instead of leaving the caller to take a short list for the whole.
+func (s *Server) discoverParts(ctx context.Context) ([]Session, []Unavailable, error) {
+	var unavailable []Unavailable
 	all, e := s.discoverNative(ctx)
 	if e != nil {
 		if !s.openCodeUnavailable(ctx, e) {
-			return nil, e
+			return nil, nil, e
 		}
+		unavailable = append(unavailable, Unavailable{Part: PartOpenCodeSessions, Reason: openCodeReason(e)})
 		// Task #1694: a slow or absent OpenCode makes the OpenCode part unavailable, as a failed Claude discovery makes the Claude part unavailable (claudeViews): one
 		// harness's whole part is left out and logged, never a partial set of it, and the Claude sessions are still listed.
 		slog.Warn("opencode discovery unavailable", "event", "opencode_discovery_unavailable")
@@ -265,9 +274,13 @@ func (s *Server) discover(ctx context.Context) ([]Session, error) {
 		out = append(out, d.view)
 	}
 	if s.Claude != nil {
-		out = s.mergeClaude(ctx, out)
+		var u *Unavailable
+		out, u = s.mergeClaudePart(ctx, out)
+		if u != nil {
+			unavailable = append(unavailable, *u)
+		}
 	}
-	return out, nil
+	return out, unavailable, nil
 }
 
 // openCodeUnavailable is whether a failed native discovery leaves out only the OpenCode part: the Claude adapter is on, the caller is still waiting (a caller that gave up gets

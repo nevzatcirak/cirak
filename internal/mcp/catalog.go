@@ -199,10 +199,13 @@ type Catalog struct {
 	// Profiles are the harness profiles Chat may name, by name and description only (ADR-038 A2 HP1 2.5).
 	Profiles []CatalogProfile `json:"profiles,omitempty"`
 	// Projects are the projects create_session may open by name (ADR-022 A1 WP3), sorted by name.
-	Projects   []CatalogProject  `json:"projects,omitempty"`
-	Sessions   []CatalogEntry    `json:"sessions"`
-	NextOffset *int              `json:"next_offset,omitempty"`
-	Aggregates CatalogAggregates `json:"aggregates"`
+	Projects []CatalogProject `json:"projects,omitempty"`
+	Sessions []CatalogEntry   `json:"sessions"`
+	// Unavailable names a part of the answer that could not be read, or that this tool does not list, and why (G2-CAT, task #2181). Absent when every part asked for was read: an empty
+	// sessions list with no entry here is a list that was read and has nothing in it.
+	Unavailable []Unavailable     `json:"unavailable,omitempty"`
+	NextOffset  *int              `json:"next_offset,omitempty"`
+	Aggregates  CatalogAggregates `json:"aggregates"`
 }
 
 var catalogStates = []string{"idle", "running", "waiting_for_permission", "unknown"}
@@ -275,12 +278,27 @@ func (s *Server) catalogCall(ctx context.Context, a args) (any, error) {
 	timedOut := func(e error) bool {
 		return errors.Is(e, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded
 	}
-	all, err := s.discoverNative(ctx)
+	var unavailable []Unavailable
+	if f.harness == projects.HarnessClaude {
+		unavailable = append(unavailable, Unavailable{Part: PartClaudeSessions, Reason: ReasonNotListed}) // list_catalog lists OpenCode only: an empty answer for this filter is not "none"
+	}
+	// The OpenCode listing gets four fifths of the deadline, so that a server that hangs leaves time for the rest of the answer (G2-CAT, task #2181).
+	nctx, ncancel := context.WithTimeout(ctx, catalogDeadline/5*4)
+	all, err := s.discoverNative(nctx)
+	ncancel()
 	if err != nil {
-		if timedOut(err) {
+		code := envelope(err).Code
+		// The projects, the profiles and their workspaces do not need OpenCode: when the caller still waits and the failure is the upstream's, or its share of the deadline, the answer
+		// gives what it can and names the OpenCode part as not read. It is never a short page of that part, and never "no sessions" for a listing that failed. Without anything else to
+		// give (no projects, no profiles) the error is unchanged.
+		if ctx.Err() == nil && (s.Catalog.Projects != nil || s.Catalog.Profiles != nil) && (code == "UPSTREAM_FAILURE" || code == "UPSTREAM_TIMEOUT" || errors.Is(err, context.DeadlineExceeded)) {
+			unavailable = append([]Unavailable{{Part: PartOpenCodeSessions, Reason: openCodeReason(err)}}, unavailable...)
+			all = nil
+		} else if timedOut(err) {
 			return nil, catalogUnavailable()
+		} else {
+			return nil, err
 		}
-		return nil, err
 	}
 	overlay := s.Catalog.overlay()
 	matched := []CatalogEntry{}
@@ -340,7 +358,7 @@ func (s *Server) catalogCall(ctx context.Context, a args) (any, error) {
 		end = len(matched)
 	}
 	page := matched[start:end]
-	out := Catalog{Harnesses: []string{"opencode"}, Sessions: nonnil(page)}
+	out := Catalog{Harnesses: []string{"opencode"}, Sessions: nonnil(page), Unavailable: unavailable}
 	if s.Catalog.Profiles != nil {
 		for i, p := range s.Catalog.Profiles.ChatProfiles() {
 			if i >= maxCatalogProfiles {
@@ -380,4 +398,30 @@ func (s *Server) catalogCall(ctx context.Context, a args) (any, error) {
 		}
 	}
 	return out, nil
+}
+
+// Unavailable is one part of a listing that was not read (or is not listed here) and the closed word that says why (G2-CAT, task #2181). Both words come from the sets below; no text of an
+// upstream, a path or an error is ever in one.
+type Unavailable struct {
+	Part   string `json:"part"`
+	Reason string `json:"reason"`
+}
+
+// The parts a listing can leave out, and the reasons.
+const (
+	PartOpenCodeSessions = "opencode_sessions"
+	PartClaudeSessions   = "claude_sessions"
+
+	ReasonUpstreamUnavailable = "upstream_unavailable" // the server of that harness did not answer, or answered with a failure
+	ReasonTimeout             = "timeout"              // it did not answer within its share of the deadline
+	ReasonError               = "error"                // its discovery failed for another reason
+	ReasonNotListed           = "not_listed"           // this tool does not list that harness at all (list_catalog and Claude Code)
+)
+
+// openCodeReason is the closed word for a failed OpenCode listing: a deadline is "timeout", anything else the upstream's own failure.
+func openCodeReason(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) || envelope(err).Code == "UPSTREAM_TIMEOUT" {
+		return ReasonTimeout
+	}
+	return ReasonUpstreamUnavailable
 }
