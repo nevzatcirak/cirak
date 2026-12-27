@@ -2,12 +2,15 @@ package config
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -38,13 +41,36 @@ var (
 	loginName     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`) // the shape the Bridge accepts for an operator (a GitHub login)
 )
 
-// ValidateConsoleLoginMode accepts "" (the default, proxy), "proxy" and "both".
+// ValidateConsoleLoginMode accepts "" (the default, proxy), "proxy", "both" and "oidc". `oidc` alone closes the forward-auth path: it is accepted only with a provider that is on and has a
+// tested identity (the gate's start and `cirak config check` look at that, LOGIN-L2), and `cirak console login reset` is the way back.
 func ValidateConsoleLoginMode(m string) error {
 	switch m {
-	case "", "proxy", "both":
+	case "", "proxy", "both", "oidc":
 		return nil
 	}
-	return errors.New("console.login must be proxy or both (the mode oidc alone needs the way back in of slice L2 and is not built)")
+	return errors.New("console.login must be proxy, both or oidc")
+}
+
+// Digest identifies the settings of a provider: the issuer, the client, the secret file's path and the subjects of the identities (sorted; a name is a label and not part of it). The state of
+// a provider (draft, tested, on) belongs to one digest: any other digest is draft (LOGIN-L2).
+func (p ConsoleLoginProvider) Digest() string {
+	subs := p.Subs()
+	h := sha256.New()
+	for _, s := range append([]string{"console-login-v1", p.Issuer, p.ClientID, p.ClientSecretFile}, subs...) {
+		h.Write([]byte(s))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Subs are the subjects of the identities, sorted.
+func (p ConsoleLoginProvider) Subs() []string {
+	out := make([]string, 0, len(p.Identities))
+	for _, id := range p.Identities {
+		out = append(out, id.Sub)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // ValidConsoleLoginIssuer is the one shape of an issuer the gate accepts: an https URL with a host, no userinfo, query, fragment or trailing slash, printable ASCII without spaces. It is

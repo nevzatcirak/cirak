@@ -1,0 +1,80 @@
+package loginstate
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"regexp"
+	"syscall"
+)
+
+// The commands D144 calls audited (ADR-031 A4 sections 4 and 8; FIX-2197): `cirak console login test|on|off|reset` each leave one line in `<state file>.audit`, a private append-only file
+// of JSON lines with closed fields: when, the event, the action, the outcome, a closed reason and the uid of the person. The ticket, a token or a provider's text are never in it.
+
+// Actions and outcomes of an audit line.
+const (
+	ActionTicket = "ticket" // `test`: a test ticket was made
+	ActionOn     = "on"
+	ActionOff    = "off"
+	ActionReset  = "reset"
+
+	OutcomeDone    = "done"
+	OutcomeRefused = "refused"
+)
+
+// maxAudit is the size past which the file is moved to `<file>.audit.1` (replacing the older one): two files of this size are all that is kept.
+const maxAudit = 256 << 10
+
+var wordRE = regexp.MustCompile(`^[a-z_]{1,48}$`)
+
+type auditLine struct {
+	T       string `json:"t"`
+	Event   string `json:"event"`
+	Action  string `json:"action"`
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason,omitempty"`
+	UID     int    `json:"uid"`
+}
+
+// Audit appends one line. reason is the closed word of the refusal (an error of this package) or empty; any other word is not written as given.
+func (s *Store) Audit(action, outcome string, err error, uid int) error {
+	if s == nil || s.Path == "" {
+		return ErrNoStateFile
+	}
+	switch action {
+	case ActionTicket, ActionOn, ActionOff, ActionReset:
+	default:
+		return errors.New("login_audit_action")
+	}
+	if outcome != OutcomeDone && outcome != OutcomeRefused {
+		return errors.New("login_audit_outcome")
+	}
+	reason := ""
+	if err != nil {
+		reason = "error"
+		if w := err.Error(); wordRE.MatchString(w) && len(w) > 6 && w[:6] == "login_" {
+			reason = w
+		}
+	}
+	b, e := json.Marshal(auditLine{T: s.now().UTC().Format("2006-01-02T15:04:05Z"), Event: "console_login", Action: action, Outcome: outcome, Reason: reason, UID: uid})
+	if e != nil {
+		return e
+	}
+	path := s.Path + ".audit"
+	if fi, e := os.Lstat(path); e == nil && fi.Mode().IsRegular() && fi.Size() > maxAudit {
+		_ = os.Rename(path, path+".1")
+	}
+	f, e := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	if fi, e := f.Stat(); e != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o077 != 0 {
+		return errors.New("login_audit_file")
+	}
+	_, e = f.Write(append(b, '\n'))
+	if e == nil {
+		e = f.Sync()
+	}
+	return e
+}
