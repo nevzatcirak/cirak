@@ -486,11 +486,14 @@ func (l *oidcLogin) claimsOK(cl map[string]any, nonce string, now time.Time) boo
 	if !ok || !now.Before(exp.Add(clockSkew)) {
 		return false
 	}
-	for _, k := range []string{"iat", "nbf"} {
-		if v, has := cl[k]; has {
-			if t, ok := claimTime(v); !ok || t.After(now.Add(clockSkew)) {
-				return false
-			}
+	// iat is REQUIRED in an ID token (OIDC Core 2) and must not be in the future beyond the skew (FIX-2035, P2-1 of review #2127); nbf is judged only when present.
+	iat, ok := claimTime(cl["iat"])
+	if !ok || iat.After(now.Add(clockSkew)) {
+		return false
+	}
+	if v, has := cl["nbf"]; has {
+		if t, ok := claimTime(v); !ok || t.After(now.Add(clockSkew)) {
+			return false
 		}
 	}
 	sub, _ := cl["sub"].(string)

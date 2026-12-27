@@ -518,6 +518,7 @@ func TestTheClaimsOfAnIDTokenAreCheckedOneByOne(t *testing.T) {
 		"no expiry":                             without("exp"),
 		"an expiry that is a string":            with("exp", "9999999999"),
 		"issued in the future":                  with("iat", float64(now.Add(time.Hour).Unix())),
+		"no iat (OIDC Core 2: REQUIRED)":        without("iat"),
 		"not before in the future":              with("nbf", float64(now.Add(time.Hour).Unix())),
 		"an iat that is a string":               with("iat", "1"),
 		"no sub":                                without("sub"),
@@ -535,10 +536,12 @@ func TestTheClaimsOfAnIDTokenAreCheckedOneByOne(t *testing.T) {
 	}
 	// the allowed shapes
 	okCases := map[string]map[string]any{
-		"a list with azp":           func() map[string]any { c := with("aud", []any{"cirak", "other"}); c["azp"] = "cirak"; return c }(),
-		"a one-element list":        with("aud", []any{"cirak"}),
-		"an expiry inside the skew": with("exp", float64(now.Add(-10*time.Second).Unix())),
-		"an iat inside the skew":    with("iat", float64(now.Add(10*time.Second).Unix())),
+		"a list with azp":                   func() map[string]any { c := with("aud", []any{"cirak", "other"}); c["azp"] = "cirak"; return c }(),
+		"a one-element list":                with("aud", []any{"cirak"}),
+		"an expiry inside the skew":         with("exp", float64(now.Add(-10*time.Second).Unix())),
+		"an iat inside the skew":            with("iat", float64(now.Add(10*time.Second).Unix())),
+		"no nbf (judged only when present)": without("nbf"),
+		"an nbf inside the skew":            with("nbf", float64(now.Add(10*time.Second).Unix())),
 	}
 	for name, c := range okCases {
 		if !l.claimsOK(c, "N", now) {
