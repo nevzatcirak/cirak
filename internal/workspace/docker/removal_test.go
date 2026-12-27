@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -212,5 +213,22 @@ func TestAnUnfinishedRemovalIsGivenBackAtTheNextStartAndSaysSo(t *testing.T) {
 	e2()
 	if d2.RemovalNote(wsA) != "" {
 		t.Error("the old note outlives a new removal")
+	}
+}
+
+// Only a regular file `removing` is a removal that did not end: a directory or a link of that name is left alone and nothing is said.
+func TestARemovingThatIsNotARegularFileIsNotAGivenBackRemoval(t *testing.T) {
+	d := newDelRig(t, true, 0)
+	path := state + "/" + string(wsA) + "/removing"
+	d.fs.files[path] = FileInfo{Mode: 0o700 | os.ModeDir, UID: d.p.cfg.BridgeUID}
+	if back := d.p.RecoverRemovals(context.Background(), []workspace.ID{wsA}); len(back) != 0 {
+		t.Errorf("a directory was given back: %v", back)
+	}
+	if _, ok := d.fs.files[path]; !ok {
+		t.Error("a directory named removing was removed")
+	}
+	d.fs.files[path] = FileInfo{Mode: 0o777 | os.ModeSymlink, UID: d.p.cfg.BridgeUID}
+	if back := d.p.RecoverRemovals(context.Background(), []workspace.ID{wsA}); len(back) != 0 {
+		t.Errorf("a link was given back: %v", back)
 	}
 }
