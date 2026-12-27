@@ -1,0 +1,242 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/mcp"
+	"github.com/nevzatcirak/cirak/internal/projects"
+	"github.com/nevzatcirak/cirak/internal/publish"
+	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
+)
+
+// PUB-1 (ADR-022 A3): the wiring of publish_branch. Off by default; on only with the key, the lifecycle word, the token file and its helper, and never with the projects' own read-only token.
+
+func publishFixture(t *testing.T) (*onboardFixture, *projectsWiring, *workspaceRuntime, func(string) string) {
+	t.Helper()
+	f := newOnboardFixture(t, true)
+	pcred, phelper := filepath.Join(filepath.Dir(f.root), "publish-token"), filepath.Join(filepath.Dir(f.root), "publish-helper")
+	if err := os.WriteFile(pcred, []byte("PUBLISH-CANARY\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(phelper, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.env["CIRAK_PUBLISH_ENABLED"], f.env["CIRAK_PUBLISH_CREDENTIAL_FILE"], f.env["CIRAK_PUBLISH_CREDENTIAL_HELPER"] = "1", pcred, phelper
+	writeLifecycle(t, f, `{"roots":[{"path":"`+f.root+`","modes":["onboard","publish"]}]}`)
+	cfg, err := projects.FromEnv(func(k string) string { return f.env[k] })
+	if err != nil || cfg == nil {
+		t.Fatalf("%v", err)
+	}
+	pw := &projectsWiring{cfg: cfg, reg: &projects.Registry{}}
+	rt := &workspaceRuntime{provider: &docker.Provider{}, registry: &workspace.Registry{}}
+	return f, pw, rt, func(k string) string { return f.env[k] }
+}
+
+func TestPublishingIsOffByDefaultAndRegistersNothing(t *testing.T) {
+	f, pw, rt, env := publishFixture(t)
+	delete(f.env, "CIRAK_PUBLISH_ENABLED")
+	s := &mcp.Server{}
+	w := &projectsWiring{cfg: pw.cfg}
+	w.apply(s, false, nil)
+	if err := wirePublish(env, os.Geteuid(), s, pw, rt, false); err != nil || s.Projects.Publisher != nil {
+		t.Fatalf("%v %v", err, s.Projects.Publisher)
+	}
+	f.env["CIRAK_PUBLISH_ENABLED"] = "0"
+	if err := wirePublish(env, os.Geteuid(), s, pw, rt, false); err != nil || s.Projects.Publisher != nil {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestPublishingNeedsEveryWordOfTheOperatorAndRefusesToStartWithoutOne(t *testing.T) {
+	uid := os.Geteuid()
+	f, pw, rt, env := publishFixture(t)
+	if err := checkPublish(env, uid, pw, rt); err != nil {
+		t.Fatalf("the complete configuration is refused: %v", err)
+	}
+	if err := checkPublish(env, uid, nil, rt); err == nil {
+		t.Error("no projects service accepted")
+	}
+	if err := checkPublish(env, uid, pw, nil); err == nil {
+		t.Error("no workspace runtime accepted")
+	}
+	writeLifecycle(t, f, `{"roots":[{"path":"`+f.root+`","modes":["onboard"]}]}`)
+	if err := checkPublish(env, uid, pw, rt); err == nil || !strings.Contains(err.Error(), "mode publish") {
+		t.Errorf("a root without the word publish: %v", err)
+	}
+	writeLifecycle(t, f, `{"roots":[{"path":"`+f.root+`","modes":["onboard","publish"]}]}`)
+	for key, want := range map[string]string{"CIRAK_PUBLISH_CREDENTIAL_FILE": "", "CIRAK_PUBLISH_CREDENTIAL_HELPER": "", "CIRAK_PUBLISH_CREDENTIAL_FILE=projects": f.cred} {
+		k := strings.SplitN(key, "=", 2)[0]
+		old := f.env[k]
+		f.env[k] = want
+		if err := checkPublish(env, uid, pw, rt); err == nil {
+			t.Errorf("%s = %q accepted", key, want)
+		}
+		f.env[k] = old
+	}
+	if err := os.Chmod(f.env["CIRAK_PUBLISH_CREDENTIAL_FILE"], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPublish(env, uid, pw, rt); err == nil {
+		t.Error("a token file others can read accepted")
+	}
+}
+
+func TestPublishingRegistersTheToolOnlyForAWriterAndTheTokenIsInTheDenyList(t *testing.T) {
+	f, pw, rt, env := publishFixture(t)
+	w := &projectsWiring{cfg: pw.cfg, reg: pw.reg}
+	s := &mcp.Server{}
+	w.apply(s, false, nil)
+	if err := wirePublish(env, os.Geteuid(), s, pw, rt, true); err != nil || s.Projects.Publisher != nil {
+		t.Errorf("a read-only process: %v", err)
+	}
+	if err := wirePublish(env, os.Geteuid(), s, pw, rt, false); err != nil || s.Projects.Publisher == nil {
+		t.Errorf("a writer: %v", err)
+	}
+	list := claudeDenyList(env, func(string) string { return "" }, t.TempDir(), "/nonexistent/cirak.json")
+	if !hasPath(list, f.env["CIRAK_PUBLISH_CREDENTIAL_FILE"]) {
+		t.Errorf("the deny list lacks the publish token: %v", list)
+	}
+}
+
+func TestThePublishAdapterTakesTheRemoteAndTheWorkspaceFromTheBridgesOwnRecords(t *testing.T) {
+	a := &publishAdapter{reg: fakeEntries{}, allow: []string{"shyntr"}, recs: func(context.Context) ([]workspace.Record, error) {
+		return []workspace.Record{{ID: "ws_gone", Status: workspace.StatusDeleted, Binding: workspace.Binding{Project: "p"}}}, nil
+	}}
+	_, err := a.Publish(context.Background(), mcp.PublishRequest{Principal: "chat", Project: "nope", Workspace: "main", Agent: "a1"})
+	var pf *mcp.PublishFailure
+	if !asFailure(err, &pf) || pf.Word != "publish_no_commits" {
+		t.Errorf("an unknown project: %v", err)
+	}
+	_, err = a.Publish(context.Background(), mcp.PublishRequest{Principal: "chat", Project: "p", Workspace: "main", Agent: "a1"}) // the only record of the project is a removed workspace
+	if !asFailure(err, &pf) || pf.Word != "publish_no_commits" || pf.Sentence == "" {
+		t.Errorf("a removed workspace: %v", err)
+	}
+}
+
+type fakeEntries struct{}
+
+func (fakeEntries) Get(n string) (projects.Entry, bool) {
+	if n == "p" {
+		return projects.Entry{Name: "p", Remote: "shyntr/shyntr"}, true
+	}
+	return projects.Entry{}, false
+}
+
+func asFailure(err error, target **mcp.PublishFailure) bool {
+	pf, ok := err.(*mcp.PublishFailure)
+	if ok {
+		*target = pf
+	}
+	return ok
+}
+
+func TestDoctorExpectsPublishBranchOnlyForAWriterThatTurnedPublishingOn(t *testing.T) {
+	f, _, _, env := publishFixture(t)
+	req, allowed := expectedTools(env, os.Geteuid(), false)
+	if !req["publish_branch"] || !allowed["publish_branch"] {
+		t.Error("a writer with publish.enabled: not expected")
+	}
+	if req, allowed := expectedTools(env, os.Geteuid(), true); req["publish_branch"] || allowed["publish_branch"] {
+		t.Error("a read-only process is expected to serve publish_branch")
+	}
+	f.env["CIRAK_PUBLISH_ENABLED"] = "0"
+	if req, allowed := expectedTools(env, os.Geteuid(), false); req["publish_branch"] || allowed["publish_branch"] {
+		t.Error("publishing off: publish_branch expected")
+	}
+}
+
+// D155 (FIX-2143): where a Claude harness runs with a shell as the Bridge's own user the publishing token file is in the agent's reach; publishing then refuses to turn on unless the operator says in the
+// configuration that he knows it. Doctor says it in a sentence; the publisher itself refuses too.
+func TestPublishingRefusesWhereAHarnessRunsAsTheBridgesOwnUserUnlessTheOperatorSaysHeKnows(t *testing.T) {
+	uid := os.Geteuid()
+	f, pw, rt, env := publishFixture(t)
+	if err := checkPublish(env, uid, pw, rt); err != nil {
+		t.Fatalf("two_user: %v", err)
+	}
+	f.env["CIRAK_CLAUDE_MODE"], f.env["CIRAK_CLAUDE_COMMAND"] = "single_user", "/usr/bin/claude"
+	err := checkPublish(env, uid, pw, rt)
+	if err == nil || !strings.Contains(err.Error(), "Bridge's own user") || !strings.Contains(err.Error(), "`main`") {
+		t.Fatalf("single_user without the statement: %v", err)
+	}
+	var out strings.Builder
+	rep := &report{out: &out}
+	checkPublishHost(rep, env)
+	if rep.refused != 1 || !strings.Contains(out.String(), "publish.accept_same_user") {
+		t.Errorf("doctor: refused=%d %q", rep.refused, out.String())
+	}
+	f.env["CIRAK_PUBLISH_ACCEPT_SAME_USER"] = "1"
+	if err := checkPublish(env, uid, pw, rt); err != nil {
+		t.Fatalf("with the statement: %v", err)
+	}
+	out.Reset()
+	rep = &report{out: &out}
+	checkPublishHost(rep, env)
+	if rep.refused != 0 || rep.warnings != 1 {
+		t.Errorf("doctor with the statement: refused=%d warnings=%d %q", rep.refused, rep.warnings, out.String())
+	}
+	cfg := publishConfig(env, pw.cfg)
+	if !cfg.SameUserHarness || !cfg.AcceptSameUser || cfg.MaxObjectBytes <= 0 {
+		t.Errorf("the publisher does not know: %+v", cfg)
+	}
+}
+
+// FIX-2165 (review #2161 P2-1): the guard fires for every harness that may run with a shell as the Bridge's user or whose user cannot be told: an OpenCode that is configured (ADR-033 section 4),
+// an unreadable Claude mode. Only a Claude in two_user mode with no OpenCode is known to be safe.
+func TestThePublishingGuardCoversOpenCodeAndWhatCannotBeKnown(t *testing.T) {
+	uid := os.Geteuid()
+	for name, set := range map[string]map[string]string{
+		"opencode url":        {"OPENCODE_URL": "http://127.0.0.1:4096"},
+		"opencode username":   {"OPENCODE_SERVER_USERNAME": "u"},
+		"opencode password":   {"OPENCODE_SERVER_PASSWORD_FILE": "/etc/x"},
+		"opencode agents":     {"CIRAK_OPENCODE_AGENTS": "build"},
+		"claude mode unknown": {"CIRAK_CLAUDE_MODE": "something_else"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, pw, rt, env := publishFixture(t)
+			if sameUserHarness(env) {
+				t.Fatal("the fixture already has a harness")
+			}
+			for k, v := range set {
+				f.env[k] = v
+			}
+			if err := checkPublish(env, uid, pw, rt); err == nil || !strings.Contains(err.Error(), "Bridge's own user") {
+				t.Fatalf("not refused: %v", err)
+			}
+			f.env["CIRAK_PUBLISH_ACCEPT_SAME_USER"] = "1"
+			if err := checkPublish(env, uid, pw, rt); err != nil {
+				t.Fatalf("with the statement: %v", err)
+			}
+		})
+	}
+	f, pw, rt, env := publishFixture(t)
+	f.env["CIRAK_CLAUDE_MODE"] = "two_user"
+	if err := checkPublish(env, uid, pw, rt); err != nil {
+		t.Fatalf("two_user and no OpenCode is known to be safe: %v", err)
+	}
+}
+
+// PUB-2: publish.max_open_pull_requests is 1 to 100 (one page of GitHub's list); another value does not start, and the default reaches the publisher.
+func TestTheOpenPullRequestBoundIsOneToAHundredAndReachesThePublisher(t *testing.T) {
+	uid := os.Geteuid()
+	f, pw, rt, env := publishFixture(t)
+	for _, v := range []string{"0", "101", "-1", "x", "10.5"} {
+		f.env["CIRAK_PUBLISH_MAX_OPEN_PULL_REQUESTS"] = v
+		if err := checkPublish(env, uid, pw, rt); err == nil || !strings.Contains(err.Error(), "max_open_pull_requests") {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+	for v, want := range map[string]int{"": publish.DefaultMaxOpenPRs, "1": 1, "100": 100} {
+		f.env["CIRAK_PUBLISH_MAX_OPEN_PULL_REQUESTS"] = v
+		if err := checkPublish(env, uid, pw, rt); err != nil {
+			t.Errorf("%q refused: %v", v, err)
+		}
+		if got := publishConfig(env, pw.cfg).MaxOpenPRs; got != want {
+			t.Errorf("%q: the publisher gets %d", v, got)
+		}
+	}
+}

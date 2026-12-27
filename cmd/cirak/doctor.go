@@ -259,6 +259,7 @@ func doctor(rep *report, o doctorOptions, d doctorDeps) {
 	checkLifecycleHost(rep, env, d.serviceUID(), d.unit)
 	checkACLHost(rep, env)
 	checkClaudeSingleUserHost(rep, env, d)
+	checkPublishHost(rep, env)
 	checkClaudeWorkerPrereqHost(rep, env, getenv, d, aclRootsQuiet(env, d), src.home, ld.path)
 	checkOpenCodeData(rep, getenv, src.home, d)
 	checkEnvironmentNames(rep, environ, o.fromUnit != "" || o.envFile != "")
@@ -664,6 +665,9 @@ func expectedTools(env func(string) string, uid int, readOnly bool) (required, a
 		required["list_projects"], allowed["list_projects"] = true, true // ADR-033 S1: the read-only registry listing
 		if onboardingEnabled(env, uid, pcfg, readOnly) {
 			required["onboard_repository"], allowed["onboard_repository"] = true, true // ADR-033 S2: a writer whose clone root is an onboard lifecycle root
+		}
+		if publishOn(env) && !readOnly {
+			required["publish_branch"], allowed["publish_branch"] = true, true // ADR-022 A3 PUB-1: a writer with publish.enabled (a process that cannot register it refuses to start)
 		}
 	}
 	if cfg, overlayDir, err := lifecycleConfig(env, uid); err == nil && cfg != nil {

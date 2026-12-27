@@ -168,6 +168,16 @@ var Keys = []Key{
 	{Path: "projects.clone_max_bytes", Env: "CIRAK_PROJECTS_CLONE_MAX_BYTES", Kind: Int, Guarded: true, Default: "2147483648"},
 	{Path: "projects.clone_timeout_s", Env: "CIRAK_PROJECTS_CLONE_TIMEOUT_S", Kind: Int, Guarded: true, Default: "600"},
 	{Path: "projects.trust_project_config", Env: "CIRAK_PROJECTS_TRUST_PROJECT_CONFIG", Kind: List, List: Comma, Guarded: true},
+	// PUB-1 (ADR-022 A3): publishing an agent's branch. Off by default; the token is the Bridge's own, separate from projects.credential_file and from the console's GitHub connection.
+	{Path: "publish.enabled", Env: "CIRAK_PUBLISH_ENABLED", Kind: Bool, Guarded: true, Default: "0"},
+	{Path: "publish.credential_file", Env: "CIRAK_PUBLISH_CREDENTIAL_FILE", Guarded: true, Secret: true, AbsPath: true},
+	{Path: "publish.credential_helper", Env: "CIRAK_PUBLISH_CREDENTIAL_HELPER", Guarded: true, AbsPath: true},
+	{Path: "publish.max_bundle_bytes", Env: "CIRAK_PUBLISH_MAX_BUNDLE_BYTES", Kind: Int, Guarded: true, Default: "67108864"},
+	{Path: "publish.max_commits", Env: "CIRAK_PUBLISH_MAX_COMMITS", Kind: Int, Guarded: true, Default: "200"},
+	{Path: "publish.max_per_hour", Env: "CIRAK_PUBLISH_MAX_PER_HOUR", Kind: Int, Guarded: true, Default: "10"},
+	{Path: "publish.max_object_bytes", Env: "CIRAK_PUBLISH_MAX_OBJECT_BYTES", Kind: Int, Guarded: true, Default: "16777216"},
+	{Path: "publish.accept_same_user", Env: "CIRAK_PUBLISH_ACCEPT_SAME_USER", Kind: Bool, Guarded: true, Default: "0"},
+	{Path: "publish.max_open_pull_requests", Env: "CIRAK_PUBLISH_MAX_OPEN_PULL_REQUESTS", Kind: Int, Guarded: true, Default: "10"}, // PUB-2 (ADR-022 A3 section 5): 1 to 100 (one page of GitHub's list), checked at start
 	{Path: "limits.token_max_lifetime", Env: "CIRAK_TOKEN_MAX_LIFETIME", Guarded: true, Default: "24h"},
 	{Path: "limits.claude_max_turns", Env: "CIRAK_CLAUDE_MAX_TURNS", Kind: Int, Guarded: true, Default: "20"},
 	{Path: "limits.claude_max_budget_usd", Env: "CIRAK_CLAUDE_MAX_BUDGET_USD", Guarded: true},

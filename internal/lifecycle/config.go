@@ -31,6 +31,9 @@ const (
 	// ModeOnboard (ADR-033 section 6, slice S2): the projects service may run ONE git clone directly under the root, and nothing else. It authorizes no
 	// session directory (the Authorizer refuses it) and no other mutation.
 	ModeOnboard = "onboard"
+	// ModePublish (ADR-022 A3, PUB-1): the Bridge may publish the branch of an agent of a project cloned under this root to the project's own GitHub repository. It authorizes no session directory and
+	// no other mutation; with publish.enabled it is the operator's second word (the first is the key, the third the token file).
+	ModePublish = "publish"
 	// ModeDelete (ADR-036 S1, D65): a session whose canonical directory passes Authorize(dir, ModeDelete) may be permanently deleted
 	// natively by delete_session, behind every guard of ADR-036 section 4. It is separate from archive: archive never implies delete.
 	ModeDelete = "delete"
@@ -538,11 +541,11 @@ func (v validator) checkRootPath(path string) error {
 
 func checkModes(path string, modes []string) ([]string, error) {
 	if len(modes) == 0 {
-		return nil, refuse(ReasonModes, path, "a root needs at least one mode (create, archive, onboard, delete)")
+		return nil, refuse(ReasonModes, path, "a root needs at least one mode (create, archive, onboard, publish, delete)")
 	}
 	seen := map[string]bool{}
 	for _, m := range modes {
-		if m != ModeCreate && m != ModeArchive && m != ModeOnboard && m != ModeDelete {
+		if m != ModeCreate && m != ModeArchive && m != ModeOnboard && m != ModePublish && m != ModeDelete {
 			return nil, refuse(ReasonModes, path, "unknown mode")
 		}
 		if seen[m] {

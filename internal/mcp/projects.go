@@ -22,6 +22,8 @@ type ProjectsConfig struct {
 	// Onboarder enables onboard_repository (ADR-033 S2). Nil leaves the tool unregistered: a deployment that only lists projects, and every read-only
 	// ingress, is unchanged.
 	Onboarder OnboardRunner
+	// Publisher enables publish_branch (ADR-022 A3, PUB-1). Nil leaves the tool unregistered: the tool set of a deployment that does not turn publishing on is unchanged.
+	Publisher PublishRunner
 	// Instructions enables the ADR-033 S4 instructions words and the first-execution preamble. Nil leaves get_session, get_repository and send_prompt
 	// unchanged.
 	Instructions InstructionsRegistry

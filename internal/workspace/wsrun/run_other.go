@@ -47,6 +47,13 @@ func clean(_ []string, o Options) int {
 	return 127
 }
 
+func bundle(_ []string, o Options) int {
+	if o.Stderr != nil {
+		_, _ = io.WriteString(o.Stderr, "cirak-ws-run: Linux only\n")
+	}
+	return 127
+}
+
 func export(_ []string, o Options) int {
 	if o.Stderr != nil {
 		_, _ = io.WriteString(o.Stderr, "cirak-ws-run: Linux only\n")

@@ -128,6 +128,8 @@ type args struct {
 	Name      string
 	Remote    string
 	Harnesses []string
+	// publish_branch (ADR-022 A3 section 5, PUB-2).
+	PullRequest *PublishPullRequest
 }
 
 // PermissionRelayConfig is the operator mode of ADR-024 section 5. Only reject_only exists in
@@ -311,6 +313,8 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		return s.listProjects(), nil
 	case "onboard_repository":
 		return s.onboardCall(ctx, a)
+	case "publish_branch":
+		return s.publishCall(ctx, a)
 	case "list_sessions":
 		list, un, e := s.discoverParts(ctx)
 		return Sessions{Sessions: nonnil(list), Unavailable: un}, e
@@ -517,6 +521,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return args{Name: a.Name, Remote: a.Remote, Harnesses: a.Harnesses, IdempotencyKey: a.IdempotencyKey}
 			})
 		}
+		if s.Projects != nil && s.Projects.Publisher != nil {
+			register[PublishInput, PublishOutput](server, s, "publish_branch", publishBranchDescription, func(a PublishInput) args {
+				return args{Project: a.Project, Workspace: a.Workspace, Agent: a.Agent, PullRequest: a.PullRequest, IdempotencyKey: a.IdempotencyKey}
+			})
+		}
 		if s.Catalog != nil && s.Catalog.Roots != nil {
 			register[CatalogInput, Catalog](server, s, "list_catalog", "Read-only catalog of the sessions the ACL authorizes, with an instance-qualified session_ref, optional exact-match filters (root, state, updated_since, created_by_bridge, harness_name), sorted by session ID; limit 1-200, offset 0-1000. Aggregates describe the returned page only. Overlay-archived sessions are hidden unless include_archived is true. Claude Code sessions are not listed here. A part that could not be read, or is not listed, is named in unavailable (part, reason); an empty sessions list without such an entry was read.", func(a CatalogInput) args {
 				return args{Root: a.Root, State: a.State, UpdatedSince: a.UpdatedSince, CreatedByBridge: a.CreatedByBridge, HarnessName: a.HarnessName, IncludeArchived: a.IncludeArchived, Limit: a.Limit, Offset: a.Offset}
@@ -589,6 +598,11 @@ func validateArgs(name string, a args) error {
 		}
 	case "create_session":
 		allowed["key"] = true
+	case "publish_branch":
+		allowed["key"] = true // PUB-2: required, as for every tool that changes something outside the Bridge
+		if a.Project == "" || a.Agent == "" {
+			return execution.Fail("INVALID_INPUT", "project and agent are required")
+		}
 	case "onboard_repository":
 		allowed["key"] = true
 		if a.Name == "" || a.Remote == "" || len(a.Remote) > projects.MaxRemoteInput || len(a.Harnesses) > 2 {
@@ -644,7 +658,10 @@ func validateArgs(name string, a args) error {
 	if name != "read_session_history" && a.Parts != "" {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
-	if name != "create_session" && a.Project != "" {
+	if name != "create_session" && name != "publish_branch" && a.Project != "" {
+		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
+	}
+	if name != "publish_branch" && a.PullRequest != nil {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "onboard_repository" && (a.Name != "" || a.Remote != "" || len(a.Harnesses) != 0) {
