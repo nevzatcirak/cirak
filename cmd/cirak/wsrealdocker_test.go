@@ -1525,6 +1525,11 @@ func TestRealDockerTheWholeWayOfRc23(t *testing.T) {
 	if said == "" || !strings.Contains(said, "workspace_agent_layout") {
 		t.Errorf("step 2: another agent name in a layout 1 workspace: %q, want a refusal with workspace_agent_layout", said)
 	}
+	for _, w := range []string{"made before", "the one agent main", "without an agent name", "second workspace"} { // plain words: why, and the ways on (WALK-23)
+		if !strings.Contains(said, w) {
+			t.Errorf("step 2: the refusal lacks %q: %q", w, said)
+		}
+	}
 	if strings.Contains(said, "/work") && strings.Contains(said, string(id)) || strings.Contains(said, r.state) {
 		t.Errorf("step 2: the refusal tells a path or the state directory: %q", said)
 	}
