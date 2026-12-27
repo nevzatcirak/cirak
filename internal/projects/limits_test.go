@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -212,5 +213,64 @@ func TestMaxRunsIsBoundedAtSixteenLikeTheTemplates(t *testing.T) {
 	}
 	if MaxLimitRuns != 16 {
 		t.Errorf("the bound is %d", MaxLimitRuns)
+	}
+}
+
+// LIMITS-2: after a setting is stored the Bridge brings the project's existing workspaces to it and the answer says how it went; a refusal applies nothing.
+func TestTheLimitsRouteAppliesWhatItStoredToTheExistingWorkspacesAndSaysHowItWent(t *testing.T) {
+	cfg, _ := testConfig(t)
+	ch := &consoleHarness{t: t, reg: open(t, cfg, true), onb: &fakeOnboarder{}}
+	var applied []string
+	ch.h = NewConsoleHandlerWithLimitsApplied(ch.reg, ch.onb, func(a ConsoleAudit) { ch.audit = append(ch.audit, a) },
+		func(string, Limits) *LimitsRefusal { return nil },
+		func(ctx context.Context, p string) LimitsEffect {
+			if _, ok := ctx.Deadline(); !ok {
+				t.Error("the application has no deadline")
+			}
+			applied = append(applied, p)
+			return LimitsEffect{Now: 2, Waiting: 1, Failed: 3}
+		})
+	if _, err := ch.reg.Add("shyntr", "shyntr/shyntr", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	rec, body := ch.do(creq{target: "/projects/shyntr/limits", body: limitsBody})
+	if rec.Code != 200 || len(applied) != 1 || applied[0] != "shyntr" {
+		t.Fatalf("%d %v %v", rec.Code, body, applied)
+	}
+	if a, _ := body["applied"].(map[string]any); a["now"] != float64(2) || a["waiting"] != float64(1) || a["failed"] != float64(3) {
+		t.Errorf("applied: %v", body["applied"])
+	}
+	// the value was stored before anything was applied, and a refusal applies nothing
+	cfg2, _ := testConfig(t)
+	ch2 := &consoleHarness{t: t, reg: open(t, cfg2, true), onb: &fakeOnboarder{}}
+	if _, err := ch2.reg.Add("shyntr", "shyntr/shyntr", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	ch2.h = NewConsoleHandlerWithLimitsApplied(ch2.reg, ch2.onb, func(a ConsoleAudit) { ch2.audit = append(ch2.audit, a) },
+		func(string, Limits) *LimitsRefusal { return &LimitsRefusal{Reason: "host_full", Limit: 1, Need: 2} },
+		func(context.Context, string) LimitsEffect { n++; return LimitsEffect{} })
+	ch2.do(creq{target: "/projects/shyntr/limits", body: limitsBody})
+	if n != 0 {
+		t.Errorf("a refused setting was applied %d times", n)
+	}
+}
+
+func TestAnApplierThatAnswersNonsenseGivesZerosAndNoApplierGivesNoField(t *testing.T) {
+	cfg, _ := testConfig(t)
+	ch := &consoleHarness{t: t, reg: open(t, cfg, true), onb: &fakeOnboarder{}}
+	ch.h = NewConsoleHandlerWithLimitsApplied(ch.reg, ch.onb, nil, func(string, Limits) *LimitsRefusal { return nil },
+		func(context.Context, string) LimitsEffect { return LimitsEffect{Now: -1, Waiting: 1 << 40} })
+	if _, err := ch.reg.Add("shyntr", "shyntr/shyntr", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	_, body := ch.do(creq{target: "/projects/shyntr/limits", body: limitsBody})
+	if a, _ := body["applied"].(map[string]any); a["now"] != float64(0) || a["waiting"] != float64(0) {
+		t.Errorf("%v", body["applied"])
+	}
+	ch2 := limitsHarness(t, func(string, Limits) *LimitsRefusal { return nil })
+	_, body = ch2.do(creq{target: "/projects/shyntr/limits", body: limitsBody})
+	if _, has := body["applied"]; has {
+		t.Errorf("an answer without an applier carries %v", body["applied"])
 	}
 }
