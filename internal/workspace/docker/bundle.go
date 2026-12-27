@@ -24,7 +24,8 @@ const (
 	BundleNoBranch
 	BundleNothingNew
 	BundleTooBig
-	BundleBadBase // the repository has no such commit as the base named
+	BundleBadBase   // the repository has no such commit as the base named
+	BundleLayoutOne // FIX-W25: a workspace of layout 1 (the repository is /work itself), which the bundle does not read
 )
 
 // The bundle helper is the workspace's export helper by name and role: the engine's allowlist has no new name, and an export and a bundle of one workspace can never run at once (the second finds the first's container and is refused).
@@ -95,6 +96,8 @@ func (p *Provider) Bundle(ctx context.Context, id workspace.ID, agent, base stri
 		return BundleNothingNew, nil
 	case wsrun.ExitBundleBadBase:
 		return BundleBadBase, nil
+	case wsrun.ExitBundleLayoutOne:
+		return BundleLayoutOne, nil
 	case wsrun.ExitExportOverBound:
 		return BundleTooBig, nil
 	case wsrun.ExitExportGitIgnoresOverrides:

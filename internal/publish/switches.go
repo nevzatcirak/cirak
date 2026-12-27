@@ -318,6 +318,8 @@ type Status struct {
 	TokenSet        bool
 	TokenExpires    string // YYYY-MM-DD
 	TokenExpired    bool
+	TokenUnusable   bool // a file is there (empty or not) but the Bridge refuses to use it (owner, mode, links, ancestors)
+	TokenNotRegular bool // what is there is a link, a directory or another kind of file: the form never writes through it, it is removed on the host
 	ProjectOn       map[string]bool
 	ProjectPublicOK map[string]bool
 }
@@ -332,8 +334,10 @@ func (s *Switches) Status() (Status, error) {
 	}
 	out := Status{OperatorOn: st.Operator.On, SameUserStated: st.Operator.SameUserStated, ProjectOn: map[string]bool{}, ProjectPublicOK: map[string]bool{}}
 	// the file is the truth: a token the operator put there by hand is "set" too, with no expiry said
-	if fi, statErr := os.Lstat(s.cred); statErr == nil && s.cred != "" && fi.Mode().IsRegular() {
-		out.TokenSet = true
+	if fi, statErr := os.Lstat(s.cred); statErr == nil && s.cred != "" {
+		out.TokenSet = fi.Mode().IsRegular() && fi.Size() > 0 // an empty file (the operator's placeholder) is no token
+		out.TokenNotRegular = !fi.Mode().IsRegular()
+		out.TokenUnusable = projects.CheckCredentialFile(s.cred, "publish.credential_file") != nil // present in any state: empty, link, directory, mode
 	}
 	out.TokenExpires = st.Token.Expires
 	if exp, err := time.Parse("2006-01-02", st.Token.Expires); err == nil && !s.now().UTC().Before(exp.Add(24*time.Hour)) {

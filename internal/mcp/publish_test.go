@@ -139,6 +139,9 @@ func TestPublishBranchMapsTheClosedWordsToTypedErrors(t *testing.T) {
 		"publish_off": {"FORBIDDEN", false}, "publish_busy": {"FORBIDDEN", true}, "publish_limit": {"FORBIDDEN", true}, "publish_no_commits": {"INVALID_INPUT", false},
 		"publish_workflow_change": {"INVALID_INPUT", false}, "publish_name_taken": {"INVALID_INPUT", false}, "publish_unreachable": {"UPSTREAM_FAILURE", true},
 		"publish_remote_changed": {"UPSTREAM_FAILURE", true}, "publish_credential_rejected": {"UPSTREAM_FAILURE", false},
+		// FIX-W25 (D158): a running workspace is the person's to stop (no retry), a token GitHub cannot see the repository with is the person's to replace (no retry); the others are plain refusals
+		"publish_workspace_running": {"FORBIDDEN", false}, "publish_token_scope": {"UPSTREAM_FAILURE", false}, "publish_layout_old": {"INVALID_INPUT", false},
+		"publish_workspace_gone": {"INVALID_INPUT", false}, "publish_codeowners_change": {"INVALID_INPUT", false},
 	} {
 		f := &fakePublisher{fn: func() (PublishResult, error) {
 			return PublishResult{}, &PublishFailure{Word: word, Sentence: "a fixed sentence"}

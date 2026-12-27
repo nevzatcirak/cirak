@@ -150,9 +150,21 @@ func checkPublishState(rep *report, env func(string) string, now time.Time) {
 	} else {
 		rep.ok("publishing: the operator's switch is off (the console's Publishing card turns it on)")
 	}
+	file := env("CIRAK_PUBLISH_CREDENTIAL_FILE")
+	if !projects.CredentialAbsent(file) { // present in any state, an empty file included
+		if err := projects.CheckCredentialFile(file, "publish.credential_file"); err != nil {
+			how := "enter the token again in the console's Publishing card, which writes the file afresh"
+			if fi, lerr := os.Lstat(file); lerr == nil && !fi.Mode().IsRegular() {
+				how = "it is a link, a directory or another kind of file, which the Bridge never writes through: remove it on the host, then enter the token in the console's Publishing card"
+			}
+			rep.warn("publishing: the token file is there but the Bridge will not use it (%v); %s", err, how)
+		}
+	} else if err := projects.CheckCredentialDir(file, "publish.credential_file"); err != nil {
+		rep.warn("publishing: the directory of the token file is not usable (%v); the console's form cannot write the token there until it exists, is the service user's and is not writable by others", err)
+	}
 	switch {
 	case !st.TokenSet:
-		rep.warn("publishing: no token is set; set it in the console's Publishing card (write-only), or nothing can be published")
+		rep.warn("publishing: not set up yet: no token is set; enter it in the console's Publishing card (write-only), or nothing can be published")
 	case st.TokenExpired:
 		rep.warn("publishing: the token expired on %s; GitHub no longer accepts it; replace it in the console's Publishing card", st.TokenExpires)
 	case st.TokenExpires == "":
@@ -212,7 +224,10 @@ func checkPublish(env func(string) string, uid int, pw *projectsWiring, rt *work
 	case !openPRBound(env("CIRAK_PUBLISH_MAX_OPEN_PULL_REQUESTS")):
 		return errors.New("publish.max_open_pull_requests must be 1 to 100 (the open pull requests are counted from one page of GitHub's list)")
 	}
-	if err := projects.CheckCredential(&projects.Config{CredentialFile: env("CIRAK_PUBLISH_CREDENTIAL_FILE"), CredentialHelper: env("CIRAK_PUBLISH_CREDENTIAL_HELPER")}); err != nil {
+	// D158, FIX-2203: publishing is switched on from the console alone. The token FILE is the console's to write, and whatever state it is in (none, empty, removed, or present but unsafe: a mode others can
+	// read, a link, a directory, a FIFO, two links) never stops the Bridge: publishing is then "not usable" (publish_no_credential; the card and the doctor say why). Only the HELPER, the operator's own
+	// executable, still refuses the start, naming its key.
+	if err := projects.CheckCredentialHelper(env("CIRAK_PUBLISH_CREDENTIAL_HELPER"), "publish.credential_helper"); err != nil {
 		return fmt.Errorf("publish: %w", err)
 	}
 	return nil
@@ -249,7 +264,7 @@ func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp
 	}
 	e, ok := a.reg.Get(project)
 	if !ok {
-		return mcp.PublishResult{}, fail(publish.WordNoCommits)
+		return mcp.PublishResult{}, fail(publish.WordNotFound)
 	}
 	rem, err := projects.ParseRemote(e.Remote, a.allow)
 	if err != nil {
@@ -260,14 +275,23 @@ func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp
 		return mcp.PublishResult{}, fail(publish.WordUnreachable)
 	}
 	var id workspace.ID
+	gone := false
 	for _, r := range recs {
-		if r.Binding.Project == project && r.Binding.Name() == ws && r.Status != workspace.StatusDeleted {
-			id = r.ID
-			break
+		if r.Binding.Project != project || r.Binding.Name() != ws {
+			continue
 		}
+		if r.Status == workspace.StatusDeleted {
+			gone = true // a workspace of that name was removed: the sentence says so (FIX-W25 place 6)
+			continue
+		}
+		id, gone = r.ID, false
+		break
 	}
 	if id == "" {
-		return mcp.PublishResult{}, fail(publish.WordNoCommits)
+		if gone {
+			return mcp.PublishResult{}, fail(publish.WordWorkspaceGone)
+		}
+		return mcp.PublishResult{}, fail(publish.WordNotFound)
 	}
 	req := publish.Request{Principal: principal, Project: project, Remote: rem, Workspace: ws, WorkspaceID: id, Agent: agent, Key: q.Key}
 	if q.PR != nil {
@@ -302,12 +326,18 @@ func wirePublish(env func(string) string, uid int, s *mcp.Server, pw *projectsWi
 	if err != nil {
 		return errors.New("publish.enabled is set but there is no git")
 	}
+	return installPublish(env, s, pw, rt, &publish.ExecGit{Path: git}, publish.NewGitHub())
+}
+
+// installPublish is the rest of wirePublish with the git runner and the GitHub client given: the production passes the real ones, the walk of WALK-25 a git that reaches a local bare repository and a
+// client that reaches a fake GitHub in process. Everything else (the configuration, the switches, the adapter, can_publish) is the same code.
+func installPublish(env func(string) string, s *mcp.Server, pw *projectsWiring, rt *workspaceRuntime, git publish.Git, gh *publish.GitHub) error {
 	if _, err := os.Stat(pw.cfg.RegistryDir); err != nil {
 		return fmt.Errorf("publish: the registry directory: %w", err)
 	}
 	cfg := publishConfig(env, pw.cfg)
-	pub := publish.New(func() publish.Config { return cfg }, rt.Provider(), &publish.ExecGit{Path: git}, slog.Default())
-	pub.UseGitHub(publish.NewGitHub()) // PUB-2: the two pull request calls to api.github.com
+	pub := publish.New(func() publish.Config { return cfg }, rt.Provider(), git, slog.Default())
+	pub.UseGitHub(gh) // PUB-2: the two pull request calls to api.github.com
 	ad := &publishAdapter{pub: pub, reg: pw.reg, allow: pw.cfg.RemoteAllow, recs: rt.Registry().List}
 	s.Projects.Publisher = ad
 	if en := rt.Ensurer(); en != nil {

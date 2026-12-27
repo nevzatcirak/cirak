@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/projects"
@@ -81,8 +83,8 @@ func TestPublishingNeedsEveryWordOfTheOperatorAndRefusesToStartWithoutOne(t *tes
 	if err := os.Chmod(f.env["CIRAK_PUBLISH_CREDENTIAL_FILE"], 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkPublish(env, uid, pw, rt); err == nil {
-		t.Error("a token file others can read accepted")
+	if err := checkPublish(env, uid, pw, rt); err != nil { // FIX-2203 (P2-1 of #2204): a file others can read stops publishing, never the Bridge
+		t.Errorf("a token file others can read stops the whole Bridge: %v", err)
 	}
 }
 
@@ -109,12 +111,16 @@ func TestThePublishAdapterTakesTheRemoteAndTheWorkspaceFromTheBridgesOwnRecords(
 	}}
 	_, err := a.Publish(context.Background(), mcp.PublishRequest{Principal: "chat", Project: "nope", Workspace: "main", Agent: "a1"})
 	var pf *mcp.PublishFailure
-	if !asFailure(err, &pf) || pf.Word != "publish_no_commits" {
+	if !asFailure(err, &pf) || pf.Word != "publish_not_found" {
 		t.Errorf("an unknown project: %v", err)
 	}
 	_, err = a.Publish(context.Background(), mcp.PublishRequest{Principal: "chat", Project: "p", Workspace: "main", Agent: "a1"}) // the only record of the project is a removed workspace
-	if !asFailure(err, &pf) || pf.Word != "publish_no_commits" || pf.Sentence == "" {
+	if !asFailure(err, &pf) || pf.Word != "publish_workspace_gone" || pf.Sentence == "" {                                         // FIX-W25 place 6: it says the workspace is gone
 		t.Errorf("a removed workspace: %v", err)
+	}
+	_, err = a.Publish(context.Background(), mcp.PublishRequest{Principal: "chat", Project: "p", Workspace: "never-made", Agent: "a1"})
+	if !asFailure(err, &pf) || pf.Word != "publish_not_found" {
+		t.Errorf("a workspace that never existed: %v", err)
 	}
 }
 
@@ -238,5 +244,151 @@ func TestTheOpenPullRequestBoundIsOneToAHundredAndReachesThePublisher(t *testing
 		if got := publishConfig(env, pw.cfg).MaxOpenPRs; got != want {
 			t.Errorf("%q: the publisher gets %d", v, got)
 		}
+	}
+}
+
+// FIX-W25 place 1 (D158): publishing is switched on from the console alone. No token file yet, an empty one or one just removed never stops the Bridge from starting; the helper and a file that is
+// there but unsafe still do, and the message names the key the person set.
+func TestNoTokenFileYetNeverStopsTheBridgeFromStarting(t *testing.T) {
+	uid := os.Geteuid()
+	f, pw, rt, env := publishFixture(t)
+	cred := f.env["CIRAK_PUBLISH_CREDENTIAL_FILE"]
+	if err := os.Remove(cred); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPublish(env, uid, pw, rt); err != nil {
+		t.Errorf("no token file: the start is refused: %v", err)
+	}
+	if err := os.WriteFile(cred, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPublish(env, uid, pw, rt); err != nil {
+		t.Errorf("an empty token file: the start is refused: %v", err)
+	}
+	if err := os.Remove(cred); err != nil {
+		t.Fatal(err)
+	}
+	h := f.env["CIRAK_PUBLISH_CREDENTIAL_HELPER"]
+	if err := os.Remove(h); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPublish(env, uid, pw, rt); err == nil || !strings.Contains(err.Error(), "publish.credential_helper") {
+		t.Errorf("no helper must still refuse, naming publish.credential_helper: %v", err)
+	}
+}
+
+// The doctor says what is missing, with the right key's name, and a file the Bridge will not use is a warning with the way out.
+func TestTheDoctorSaysWhatIsMissingOfTheTokenFile(t *testing.T) {
+	f, _, _, env := publishFixture(t)
+	f.env[projects.EnvRegistryDir] = t.TempDir()
+	cred := f.env["CIRAK_PUBLISH_CREDENTIAL_FILE"]
+	run := func() string {
+		var buf strings.Builder
+		checkPublishState(&report{out: &buf}, env, time.Now())
+		return buf.String()
+	}
+	if err := os.Remove(cred); err != nil {
+		t.Fatal(err)
+	}
+	if out := run(); !strings.Contains(out, "no token is set") {
+		t.Errorf("no file: %q", out)
+	}
+	if err := os.WriteFile(cred, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := run(); !strings.Contains(out, "no token is set") {
+		t.Errorf("an empty file is not a token: %q", out)
+	}
+	if err := os.WriteFile(cred, []byte("github_pat_"+strings.Repeat("A", 30)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(cred, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := run(); !strings.Contains(out, "publish.credential_file") || !strings.Contains(out, "will not use") {
+		t.Errorf("a file others can read: %q", out)
+	}
+}
+
+// FIX-2203 (P2-1 of #2204): a token file that is there but unsafe (an empty 0644 file made by `touch` above all) never stops the whole Bridge from starting; only the HELPER, the operator's own executable, does.
+func TestAnUnsafeTokenFileNeverStopsTheBridgeFromStarting(t *testing.T) {
+	uid := os.Geteuid()
+	f, pw, rt, env := publishFixture(t)
+	cred := f.env["CIRAK_PUBLISH_CREDENTIAL_FILE"]
+	other := filepath.Join(filepath.Dir(cred), "other")
+	if err := os.WriteFile(other, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, make := range map[string]func() error{
+		"empty 0644":      func() error { return os.WriteFile(cred, nil, 0o644) },
+		"empty 0666":      func() error { _ = os.WriteFile(cred, nil, 0o600); return os.Chmod(cred, 0o666) },
+		"empty 0000":      func() error { _ = os.WriteFile(cred, nil, 0o600); return os.Chmod(cred, 0) },
+		"a token 0644":    func() error { return os.WriteFile(cred, []byte("github_pat_"+strings.Repeat("A", 30)+"\n"), 0o644) },
+		"a symlink":       func() error { return os.Symlink(other, cred) },
+		"a dangling link": func() error { return os.Symlink(filepath.Join(filepath.Dir(cred), "nowhere"), cred) },
+		"a directory":     func() error { return os.Mkdir(cred, 0o700) },
+		"a FIFO":          func() error { return syscall.Mkfifo(cred, 0o600) },
+		"two links":       func() error { _ = os.WriteFile(cred, []byte("x"), 0o600); return os.Link(cred, cred+".2") },
+	} {
+		_ = os.RemoveAll(cred)
+		_ = os.Remove(cred + ".2")
+		if err := make(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if err := checkPublish(env, uid, pw, rt); err != nil {
+			t.Errorf("%s: the Bridge does not start: %v", name, err)
+		}
+	}
+	_ = os.RemoveAll(cred)
+	_ = os.Remove(cred + ".2")
+	if err := os.WriteFile(cred, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(f.env["CIRAK_PUBLISH_CREDENTIAL_HELPER"], 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPublish(env, uid, pw, rt); err == nil || !strings.Contains(err.Error(), "publish.credential_helper") {
+		t.Errorf("a helper others can write must still refuse: %v", err)
+	}
+}
+
+// the doctor says why for each of them, with the key's name
+func TestTheDoctorSaysWhyAPresentTokenFileIsNotUsed(t *testing.T) {
+	f, _, _, env := publishFixture(t)
+	f.env[projects.EnvRegistryDir] = t.TempDir()
+	cred := f.env["CIRAK_PUBLISH_CREDENTIAL_FILE"]
+	for name, make := range map[string]func() error{
+		"empty 0644": func() error { return os.WriteFile(cred, nil, 0o644) },
+		"a link":     func() error { return os.Symlink("/nonexistent", cred) },
+		"directory":  func() error { return os.Mkdir(cred, 0o700) },
+	} {
+		_ = os.RemoveAll(cred)
+		if err := make(); err != nil {
+			t.Fatal(err)
+		}
+		var buf strings.Builder
+		checkPublishState(&report{out: &buf}, env, time.Now())
+		if out := buf.String(); !strings.Contains(out, "publish.credential_file") || !strings.Contains(out, "will not use") {
+			t.Errorf("%s: %q", name, out)
+		}
+	}
+}
+
+// P3-6 of #2204: with no file yet, a directory the form cannot write in is told by the doctor
+func TestTheDoctorSaysWhenTheTokenFilesDirectoryIsNotUsable(t *testing.T) {
+	f, _, _, env := publishFixture(t)
+	f.env[projects.EnvRegistryDir] = t.TempDir()
+	d := filepath.Join(t.TempDir(), "open")
+	if err := os.Mkdir(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(d, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	f.env["CIRAK_PUBLISH_CREDENTIAL_FILE"] = filepath.Join(d, "tok")
+	var buf strings.Builder
+	checkPublishState(&report{out: &buf}, env, time.Now())
+	if out := buf.String(); !strings.Contains(out, "directory of the token file") || !strings.Contains(out, "publish.credential_file") {
+		t.Errorf("%q", out)
 	}
 }

@@ -1,0 +1,88 @@
+# Publishing an agent's branch: the maintainer's steps (ADR-022 A3, rc.25)
+
+For the person who turns publishing on. What it does: an agent's commits in a **stopped** workspace go to the project's own GitHub repository as a branch the Bridge names itself
+(`cirak/<workspace>/<agent>`), and Chat may ask for a **draft pull request** for it. Never `main`, never by force, and **Cirak never merges** (D150). The design is
+`docs/adr/ADR-022-A3-publishing-an-agents-branch.md` (PROPOSED); the keys are in `docs/CONTRACTS.md`. The Bridge cannot check what this page asks you to do at GitHub; each step says so.
+
+## 0. What the token can do, said plainly (D158)
+
+The token is **your own account's** (a fine-grained token of ONE repository). GitHub cannot tell the token from you, so **whatever you may do in that repository, whoever holds the token may do**
+within the permissions you give it. **Contents: write**, which the Bridge needs to push a branch, also lets the holder **create or move tags, create releases, push any other branch, and merge a
+pull request** where no approval by another person is required. Cirak itself calls none of that; the token file is the risk, and the rulesets below narrow it:
+
+| The ruleset | Stops the token from | Cannot stop |
+|---|---|---|
+| on `main` (section 1b) | pushing to or deleting `main`; merging without the checks that must pass | merging a pull request when **no other person** is required to approve (you cannot approve your own pull request, so with a second reviewer it does stop; alone it does not) |
+| on tags (1c) | creating, moving or deleting a tag | you tagging a release: switch the ruleset to Disabled for that minute |
+| on release branches (1d) | pushing to a branch that publishes or deploys | |
+
+A rule with a **bypass list** lets the token through when you are on it: keep every bypass list **empty**.
+
+## 1. At GitHub
+
+**a. The token.** Settings, Developer settings, Personal access tokens, **Fine-grained tokens**, Generate new token.
+
+| Field | Enter |
+|---|---|
+| Resource owner | the account or organisation that owns the repository (an organisation may have to allow fine-grained tokens, and may have to **approve** this one before it works) |
+| Expiration | a custom date, **90 days or less**; the console asks for the same date and warns 14 days before |
+| Repository access | **Only select repositories**: exactly **one**, the project's |
+| Repository permissions | **Contents: Read and write**, **Pull requests: Read and write**; Metadata: Read-only is added by GitHub. **Nothing else, in particular not Workflows.** |
+
+Copy the token once (`github_pat_...`). A classic token (`ghp_...`) reaches every repository of its owner: the console refuses it. The Bridge cannot see the token's scope or permissions, only the shape of the value and the date you type.
+
+**b. Ruleset on `main`.** Settings, Rules, Rulesets, New ruleset, New branch ruleset: name `protect-main`, **Enforcement: Active**, **Bypass list: empty**, Target: default branch. Tick **Restrict deletions**, **Block force pushes**, **Require a pull request before merging** (1 approval if somebody else reviews) and **Require status checks to pass** with your CI's checks. Check it with the token: `git push origin HEAD:main` must be refused, and `PUT /repos/<owner>/<repo>/pulls/<n>/merge` on a test pull request that has no approval must be refused too (that is what proves the second reviewer).
+
+**c. Ruleset on tags.** New tag ruleset, name `protect-tags`, Active, bypass empty, Target: all tags (`~ALL`) or `v*`; tick **Restrict creations**, **Restrict updates**, **Restrict deletions**.
+
+**d. Ruleset on release branches.** New branch ruleset, `protect-release`, Active, bypass empty, Target: include by pattern each branch that publishes or deploys (`release/**`, `gh-pages`); tick **Restrict creations**, **Restrict updates**, **Restrict deletions**. If you instead target **all branches**, add the exclusion **`cirak/**`**: the Bridge makes its branches there.
+
+**e. CI.** A pushed branch runs your CI **before a person has read it**. If workflows use secrets, put them in an **Environment** with **Required reviewers**. The Bridge never publishes a change of `.github/` or a CODEOWNERS file.
+
+**Plans.** Rulesets and environments with required reviewers may need a paid plan for a **private** repository (GitHub's own pages say which; on GitHub Free they are for public repositories). If you cannot make these rules, do not turn publishing on for that repository. The Bridge cannot see whether a ruleset exists.
+
+## 2. On the host and in the console
+
+On the host, as the user that runs Cirak:
+
+1. **The helper git runs** (mode 0700, yours):
+   ```sh
+   #!/bin/sh
+   [ "$1" = get ] || exit 0
+   cat >/dev/null
+   [ -s /path/to/publish-token ] || exit 0
+   printf 'username=x-access-token\npassword=%s\n' "$(cat /path/to/publish-token)"
+   ```
+2. **The configuration:** `publish.enabled = 1`, `publish.credential_file = /path/to/publish-token` (**not** `projects.credential_file`; the file need not exist yet, but **its directory must exist, be the service user's and not writable by others**: the form writes a temporary file there and renames it; `cirak doctor` says if not), `publish.credential_helper = /path/to/helper`, a lifecycle root with the mode `publish` on `projects.clone_root`, and `publish.accept_same_user = 1` **if a harness with a shell (Claude in `single_user` mode, any OpenCode) runs as the Bridge's own user** (`cirak doctor` says which). Restart the Bridge. It starts with no token yet; publishing says "not set up yet".
+
+In the console, **Projects**:
+
+3. **The Publishing card: the token.** Paste the token, give its expiry (`YYYY-MM-DD`, after today, within a year), **Save the token**. It is written to the file (mode 0600), never shown again, in no log. **Remove the token** deletes the file; the Bridge still starts, and publishing is "not set up yet" until you save one.
+4. **Switch publishing on.** Where a harness shares the Bridge's user the page asks two things in words; tick **both** only if true: the token is a fine-grained token of **one** repository; `main` is protected by a ruleset.
+5. **A project's page: Switch publishing on for this project.** Both switches are off until you do. A **private** repository needs nothing more (the Bridge asks GitHub, with the token, whether it is private); a **public** one, or one the Bridge could not read, needs the project's **public yes**.
+
+## 3. Try it once
+
+1. In a **new** workspace of the project (not `main` made before agents could share one: that one is "layout 1", see below), let an agent commit a harmless file and **stop the workspace**.
+2. In Chat: `publish_branch` with a `pull_request` title and body (`create_session{project}` tells `can_publish` first).
+3. At GitHub: the branch `cirak/<workspace>/<agent>` and a **draft** pull request. Commit again and publish again: the **same** branch moves on, the **same** pull request is found.
+4. The project's page lists the publishes. **Forget this branch** makes the Bridge stop calling it its own; the branch at GitHub stays. Delete the test branch and close the pull request yourself.
+
+## 4. What you see when something is wrong
+
+| You get | It means, and what to do |
+|---|---|
+| `publish_no_credential`: "publishing is not set up yet ..." | no token, an empty file, or a file the Bridge will not use (a mode others can read, another owner, a link, a directory): the card and `cirak doctor` say which; save the token in the card, or for a link or a directory remove it on the host first. **None of these stops the Bridge from starting.** |
+| `publish_credential_rejected`: "GitHub did not accept the publish token (wrong, revoked or expired) ..." | make a new token (section 1a) and save it |
+| `publish_token_scope`: "GitHub does not let the publish token see this repository ..." | the token is for another repository, or the organisation has not approved it: check section 1a at GitHub |
+| `publish_pr_refused`: "GitHub refused to open the pull request ..." | the token lacks **Pull requests: Read and write** (or the branch cannot be compared with the default branch): check the token's permissions |
+| `publish_unreachable`: "GitHub could not be reached" | the network (the token is fine, GitHub answered a call with it) |
+| `publish_public_repository` | the repository is public (or the Bridge could not read it): tick the project's public yes, or do not publish there |
+| `publish_workspace_running`: "this workspace is running; stop it ..." | stop it in the console (its work is kept) and publish again |
+| `publish_layout_old`: "... layout 1 ..." | a workspace made before agents could share one (your project's `main`, if old) cannot publish: make a new workspace and work there, or push by hand |
+| `publish_workspace_gone`: "this workspace was removed ..." | nothing of it to publish; the branch it published stays at GitHub |
+| `publish_workflow_change` / `publish_codeowners_change` | the branch changes `.github/` or a CODEOWNERS file: push that by hand |
+| `publish_busy`: "this project is being published or removed; try again" | another publication or a removal is in progress: try again in a minute |
+| `publish_remote_changed` | GitHub refused the push (a ruleset, **a token without Contents: Read and write**) or the branch moved; nothing was forced |
+
+The words are in `docs/CONTRACTS.md`. `publish_protected` is declared and never produced; you will not see it.
