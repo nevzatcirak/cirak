@@ -674,7 +674,7 @@ func (s *Server) challenge(w http.ResponseWriter, mode security.AuthMode, invali
 }
 
 // serveOAuthPath answers the paths of ADR-039 that are not /mcp, after the boundary admitted them (both and oauth modes only). The two metadata documents are public and
-// GET only; /authorize is S2 (the consent), /token is S3 and answers 404 until it is built. It reports whether it answered.
+// GET only; /authorize is S2 (the consent), /token is S3 (the code exchange and the refresh rotation). It reports whether it answered.
 func (s *Server) serveOAuthPath(w http.ResponseWriter, r *http.Request) bool {
 	var doc []byte
 	switch r.URL.Path {
@@ -686,6 +686,9 @@ func (s *Server) serveOAuthPath(w http.ResponseWriter, r *http.Request) bool {
 		doc = security.AuthorizationServerMetadata(s.Remote.Origin())
 	case security.PathAuthorize:
 		s.serveAuthorize(w, r)
+		return true
+	case security.PathToken:
+		s.serveToken(w, r)
 		return true
 	default:
 		http.NotFound(w, r)
