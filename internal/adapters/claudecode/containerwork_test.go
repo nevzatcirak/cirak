@@ -1,6 +1,7 @@
 package claudecode
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -255,8 +256,9 @@ func TestTheWorkRunsDenyListIsTheSecretFilesAndNotTheWholeOfProcAndSys(t *testin
 		t.Fatal(err)
 	}
 	for _, tool := range []string{"Read", "Glob", "Grep", "Edit"} {
-		for _, p := range []string{"home/ws/.claude", "home/ws/.config/anthropic", "home/ws/.config/gh", "run/secrets", "proc/*/environ", "proc/*/mem", "proc/*/maps", "proc/*/smaps", "proc/*/fd", "proc/*/task/*/environ",
-			"proc/*/task/*/mem", "proc/*/task/*/maps", "proc/kcore", "proc/keys", "sys/firmware", "sys/kernel/security"} {
+		for _, p := range []string{"home/ws/.claude", "home/ws/.config/anthropic", "home/ws/.config/gh", "run/secrets", "proc/*/environ", "proc/*/mem", "proc/*/maps", "proc/*/smaps", "proc/*/fd", "proc/*/map_files", "proc/*/root", "proc/*/cwd",
+			"proc/*/task/*/environ", "proc/*/task/*/mem", "proc/*/task/*/maps", "proc/*/task/*/smaps", "proc/*/task/*/fd", "proc/*/task/*/map_files", "proc/*/task/*/root", "proc/*/task/*/cwd",
+			"home/ws/.config/opencode", "home/ws/.local/share/opencode", "proc/kcore", "proc/keys", "sys/firmware", "sys/kernel/security"} {
 			for _, rule := range []string{tool + "(//" + p + ")", tool + "(//" + p + "/**)"} {
 				if !slices.Contains(d.Permissions.Deny, rule) {
 					t.Errorf("the deny list lacks %s", rule)
@@ -310,5 +312,41 @@ func TestTheWorkDenyEntriesAllowAStarAsAWholeSegmentOnly(t *testing.T) {
 	}
 	if es, err := containerWorkEntries(); err != nil || len(es) < 10 {
 		t.Errorf("containerWorkEntries: %v %v", es, err)
+	}
+}
+
+// FIX-2144 (reviews #2156 P2-1, P2-2 and P3-1): the files a process holds or leads to are denied in BOTH forms (`/proc/*/X` and `/proc/*/task/*/X`) for every X of workProcFiles, `root` and
+// `cwd` (the path aliases of a denied file, `/proc/self/root/run/secrets/x`) among them; the profile's OpenCode configuration (every secret reference replaced by its value) and its data
+// directory are on the list; the sentence of the record and the list say the same (the test reads the record).
+func TestTheWorkDenyListCoversEveryProcFileInBothFormsAndTheOpenCodeFiles(t *testing.T) {
+	have := map[string]bool{}
+	for _, p := range ContainerWorkDeny {
+		have[p] = true
+	}
+	for _, f := range workProcFiles {
+		for _, p := range []string{"/proc/*/" + f, "/proc/*/task/*/" + f} {
+			if !have[p] {
+				t.Errorf("the work deny list lacks %s", p)
+			}
+		}
+	}
+	for _, f := range []string{"environ", "mem", "maps", "smaps", "fd", "map_files", "root", "cwd"} {
+		if !slices.Contains(workProcFiles, f) {
+			t.Errorf("workProcFiles lacks %s", f)
+		}
+	}
+	for _, p := range []string{ContainerHome + "/.config/opencode", ContainerHome + "/.local/share/opencode", ContainerHome + "/.config/gh", "/run/secrets"} {
+		if !have[p] {
+			t.Errorf("the work deny list lacks %s", p)
+		}
+	}
+	b, err := os.ReadFile("../../../docs/adr/ADR-038-A8-claude-may-write-and-run-commands-in-a-workspace.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"`/proc/*/root`", "`/proc/*/cwd`", "`map_files`", "`/home/ws/.config/opencode`", "`/home/ws/.local/share/opencode`", "path aliases"} {
+		if !strings.Contains(string(b), w) {
+			t.Errorf("the record does not say %s", w)
+		}
 	}
 }

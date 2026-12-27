@@ -36,9 +36,24 @@ const ContainerWorkMode = "bypassPermissions"
 // files of a process that hold what it holds (its environment, where the Claude token also is, its memory and maps, its descriptors). **Not** the whole of `/proc` and `/sys` as before D153:
 // `/proc/meminfo`, `/proc/cpuinfo`, `/sys/fs/cgroup/memory.max` hold no secret and are what a developer's command asks for (LIVE-3). The work run does not block reads outside its working
 // directory either: the container is the boundary (D119). A `*` in an entry is a whole path segment (`/proc/*/environ`).
-var ContainerWorkDeny = []string{"/run/secrets", ContainerHome + "/.config/gh",
-	"/proc/*/environ", "/proc/*/mem", "/proc/*/maps", "/proc/*/smaps", "/proc/*/fd", "/proc/*/task/*/environ", "/proc/*/task/*/mem", "/proc/*/task/*/maps", "/proc/kcore", "/proc/keys",
-	"/sys/firmware", "/sys/kernel/security"}
+var ContainerWorkDeny = workDenyList()
+
+// workProcFiles are the files of a process (`/proc/<pid>/` and `/proc/<pid>/task/<tid>/`) that hold or lead to a secret: its environment (the Claude token is there), its memory and maps, its open
+// descriptors and `map_files` (the files it has open or mapped), and `root` and `cwd`, which are **path aliases** (`/proc/self/root/run/secrets/x` names a denied file by a path that matches no
+// textual entry; FIX-2144, P2-2 of review #2156).
+var workProcFiles = []string{"environ", "mem", "maps", "smaps", "fd", "map_files", "root", "cwd"}
+
+func workDenyList() []string {
+	out := []string{"/run/secrets", ContainerHome + "/.config/gh",
+		// the profile's OpenCode configuration holds every secret reference replaced by its VALUE and is bound read-only into the container (docker/profile.go: profOpenCodeTarget); its data directory too
+		// (FIX-2144, P2-1 of review #2156)
+		ContainerHome + "/.config/opencode", ContainerHome + "/.local/share/opencode",
+		"/proc/kcore", "/proc/keys", "/sys/firmware", "/sys/kernel/security"}
+	for _, f := range workProcFiles {
+		out = append(out, "/proc/*/"+f, "/proc/*/task/*/"+f)
+	}
+	return out
+}
 
 // containerWorkCore is the set a container work run denies whatever the caller's list holds: the CLI's own credential and settings directories (the pinned settings document is inside the first).
 func containerWorkCore() []string {
