@@ -111,3 +111,21 @@ func TestWithNoTokenAFailedGitCallKeepsItsWordAndAsksGitHubNothing(t *testing.T)
 		t.Errorf("GitHub was asked %d times with no token", n)
 	}
 }
+
+// an empty token file (the operator's placeholder) is "not set up yet" for a publication and for readiness, not a token that GitHub then refuses
+func TestAnEmptyTokenFileIsNotSetUpForAPublicationAndForReadiness(t *testing.T) {
+	r := newRig(t)
+	commit(t, r.agent, "f1.txt", "1\n")
+	if err := os.WriteFile(r.cfg.CredentialFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.pub.Publish(context.Background(), r.req()); word(err) != WordNoCredential {
+		t.Errorf("Publish: %q", word(err))
+	}
+	if e := r.pub.Ready(context.Background(), r.req()); e == nil || e.Word != WordNoCredential {
+		t.Errorf("Ready: %v", e)
+	}
+	if s := (&Error{Word: WordNoCredential}).Sentence(); !strings.Contains(s, "not set up yet") || !strings.Contains(s, "Publishing card") {
+		t.Errorf("the sentence: %q", s)
+	}
+}
