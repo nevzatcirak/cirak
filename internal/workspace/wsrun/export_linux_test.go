@@ -635,3 +635,17 @@ func TestTheCanaryIsOneMoreCountedVariableOnlyWhileItIsAsked(t *testing.T) {
 		}
 	}
 }
+
+// a git that answers the canary with another value (it read something else than it was given) is not trusted either
+func TestAGitThatReadsBackAnotherValueForTheCanaryRefusesTheExport(t *testing.T) {
+	real := needGit(t)
+	p := filepath.Join(t.TempDir(), "git")
+	write(t, p, "#!/bin/sh\nfor a in \"$@\"; do if [ \"$a\" = \"--get\" ]; then echo 0; exit 0; fi; done\nexec "+real+" \"$@\"\n")
+	if err := os.Chmod(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var se bytes.Buffer
+	if code := exportUnder(withDrivers(t, 1), t.TempDir(), 1<<20, p, Options{Stderr: &se}); code != ExitExportGitIgnoresOverrides {
+		t.Errorf("exit %d: %s", code, se.String())
+	}
+}
