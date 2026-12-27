@@ -147,6 +147,8 @@ var Keys = []Key{
 	{Path: "console.hosts", Env: "CIRAK_CONSOLE_HOSTS", Kind: List, List: Comma, Guarded: true},
 	{Path: "console.gate_secret_file", Env: "CIRAK_CONSOLE_GATE_SECRET_FILE", Guarded: true, Secret: true, AbsPath: true},
 	{Path: "console.allowed_identities", Env: "CIRAK_CONSOLE_ALLOWED_IDENTITIES", Guarded: true},
+	{Path: "console.login", Env: "CIRAK_CONSOLE_LOGIN", Guarded: true, Default: "proxy"},     // LOGIN-L1 (ADR-031 A4): proxy (today) or both (the proxy and one OIDC provider)
+	{Path: "console.login_providers", Env: "CIRAK_CONSOLE_LOGIN_PROVIDERS", Guarded: true},   // LOGIN-L1: a JSON array of one provider (issuer, client_id, client_secret_file, identities); the secret is a file, never a value
 	{Path: "console.agent_workspaces", Env: "CIRAK_CONSOLE_AGENT_WORKSPACES", Guarded: true}, // D78: a JSON array of objects, kept as one string
 	// ADR-031 S5: the "Open in VS Code" deep link (https only; the host must be one of code_hosts).
 	{Path: "console.code_url", Env: "CIRAK_CONSOLE_CODE_URL", Guarded: true},

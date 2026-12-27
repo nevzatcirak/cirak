@@ -45,6 +45,14 @@ type jwks struct {
 	Keys []jwk `json:"keys"`
 }
 
+func splitJWS(token string) []string {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 || len(token) > 64<<10 {
+		return nil
+	}
+	return parts
+}
+
 func b64(s string) ([]byte, error) { return base64.RawURLEncoding.DecodeString(s) }
 
 // verifyJWS checks the signature of token against the key set and returns its claims as a generic object. A token with a missing or unknown `kid` is matched only when the key set has exactly

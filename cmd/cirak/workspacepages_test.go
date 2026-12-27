@@ -125,3 +125,14 @@ func TestWorkspacePagesReadOneWorkspacesCacheWithABound(t *testing.T) {
 		t.Error("the clear is on without the socket or without a manager")
 	}
 }
+
+// STOP-BTN (task #2123): the list of the pages says whether the Start and Stop buttons are on, by the same switch as Clear downloads (the workspaces socket and a manager).
+func TestWorkspacePagesSayWhetherTheStartAndStopButtonsAreOn(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		p := &workspacePages{now: time.Now, views: fakeViewer{}, clearOn: on}
+		m, err := p.Workspaces(context.Background())
+		if err != nil || m.ActionsOn != on {
+			t.Errorf("clearOn %v: ActionsOn %v err %v", on, m.ActionsOn, err)
+		}
+	}
+}

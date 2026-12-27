@@ -480,24 +480,36 @@ func (p *Provider) reserveHostMemory(ctx context.Context, r workspace.Record) (f
 		return nil, fail(err)
 	}
 	own, _ := p.limitsOf(r)
-	sum := own.MemoryMiB
-	running := map[workspace.ID]bool{}
-	for _, o := range recs {
-		if o.ID == r.ID || o.Status != workspace.StatusRunning {
-			continue
+	sumOf := func(recs []workspace.Record) int {
+		sum := own.MemoryMiB
+		running := map[workspace.ID]bool{}
+		for _, o := range recs {
+			if o.ID == r.ID || o.Status != workspace.StatusRunning {
+				continue
+			}
+			running[o.ID] = true
+			l, _ := p.limitsOf(o)
+			m := l.MemoryMiB
+			if h, ok := p.memResv[o.ID]; ok && h.mib > m { // FIX-2058 (review #2061 P2-1): a raise in flight of a running workspace counts at its new value until its record is put
+				m = h.mib
+			}
+			sum += m
 		}
-		running[o.ID] = true
-		l, _ := p.limitsOf(o)
-		m := l.MemoryMiB
-		if h, ok := p.memResv[o.ID]; ok && h.mib > m { // FIX-2058 (review #2061 P2-1): a raise in flight of a running workspace counts at its new value until its record is put
-			m = h.mib
+		for id, h := range p.memResv {
+			if id != r.ID && !running[id] {
+				sum += h.mib
+			}
 		}
-		sum += m
+		return sum
 	}
-	for id, h := range p.memResv {
-		if id != r.ID && !running[id] {
-			sum += h.mib
+	sum := sumOf(recs)
+	if sum > p.cfg.HostMemoryMiB && p.settleStopped(ctx, recs, r.ID) {
+		// STOP-BTN (task #2123): a record that says `running` for a container the daemon says is stopped (by hand, a reboot, an OOM kill) counted for ever; the records are now the daemon's
+		// word and the sum is made again before the start is refused
+		if recs, err = p.cfg.Registry.List(ctx); err != nil {
+			return nil, fail(err)
 		}
+		sum = sumOf(recs)
 	}
 	if sum > p.cfg.HostMemoryMiB {
 		return nil, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonHostFull}
@@ -519,6 +531,27 @@ func (p *Provider) reserveHostMemory(ctx context.Context, r workspace.Record) (f
 			}
 		})
 	}, nil
+}
+
+// settleStopped brings the records of the running workspaces (but the one being started and the ones with a start or a raise in flight) to the daemon's word where the daemon says
+// `stopped`, and says whether it changed any. A daemon that cannot answer, or that does not know the container, changes nothing: the record stays and the memory counts. The caller holds memMu.
+func (p *Provider) settleStopped(ctx context.Context, recs []workspace.Record, self workspace.ID) bool {
+	changed := false
+	for _, o := range recs {
+		if o.ID == self || o.Status != workspace.StatusRunning {
+			continue
+		}
+		if _, inFlight := p.memResv[o.ID]; inFlight {
+			continue
+		}
+		if st, err := p.Status(ctx, o.ID); err != nil || st != workspace.StatusStopped {
+			continue
+		}
+		if _, err := p.put(ctx, o, workspace.StatusStopped); err == nil {
+			changed = true
+		}
+	}
+	return changed
 }
 
 func workspaceOf(r workspace.Record) workspace.Workspace {

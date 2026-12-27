@@ -57,6 +57,14 @@ func sampleFor(k Key) sample {
 	if k.Path == "console.agent_workspaces" {
 		return sample{`"[{\"path\":\"/srv/a\",\"label\":\"A\"}]"`, `"[{\"path\":\"/srv/b\",\"label\":\"B\"}]"`, `[{"path":"/srv/a","label":"A"}]`, `[{"path":"/srv/b","label":"B"}]`}
 	}
+	if k.Path == "console.login" {
+		return sample{`"proxy"`, `"both"`, "proxy", "both"}
+	}
+	if k.Path == "console.login_providers" {
+		one := strings.ReplaceAll(strings.ReplaceAll(goodProviders, `\`, `\\`), `"`, `\"`)
+		two := strings.Replace(one, "f1c2-3d4e", "other-sub", 1)
+		return sample{`"` + one + `"`, `"` + two + `"`, goodProviders, strings.Replace(goodProviders, "f1c2-3d4e", "other-sub", 1)}
+	}
 	if k.Path == "console.allowed_identities" {
 		return sample{`"[{\"user\":\"a\",\"email\":\"a@example.test\"}]"`, `"[{\"user\":\"b\",\"email\":\"b@example.test\"}]"`, `[{"user":"a","email":"a@example.test"}]`, `[{"user":"b","email":"b@example.test"}]`}
 	}
@@ -155,7 +163,7 @@ func TestPrecedenceTableForEveryKey(t *testing.T) {
 				}
 			}
 			for _, v := range []string{s.env1, s.env2} {
-				if len(v) > 3 && strings.Contains(err.Error(), v) {
+				if len(v) > 3 && k.Path != "console.login" && strings.Contains(err.Error(), v) { // console.login is a closed word (proxy or both), and the refusal says "both set"
 					t.Errorf("the refusal contains a value %q: %v", v, err)
 				}
 			}

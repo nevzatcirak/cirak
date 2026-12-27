@@ -2,6 +2,8 @@ package docker
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -82,8 +84,8 @@ func TestTheWorkerImageIsPinnedNumericNonRootAndHasWhatTheWrapperExecs(t *testin
 		}
 	}
 	pk := regexp.MustCompile(`apt-get install -y --no-install-recommends ([^&]+?) &&`).FindAllStringSubmatch(all, -1)
-	if len(pk) != 2 {
-		t.Fatalf("expected two apt-get install lines, found %d", len(pk))
+	if len(pk) != 3 { // the go stage's, and the final stage's two (its own, then the usual tools: LIVE-5)
+		t.Fatalf("expected three apt-get install lines, found %d", len(pk))
 	}
 	have := " " + pk[1][1] + " "
 	for _, want := range []string{"bubblewrap", "socat", "git", "gh", "ripgrep", "jq", "ca-certificates", "gcc", "libc6-dev"} {
@@ -116,5 +118,91 @@ func TestTheWorkerImageHoldsNoSecretNoLoginAndNoHarnessCLI(t *testing.T) {
 		if strings.HasPrefix(l, "ENV ") && regexp.MustCompile(`(?i)(key|token|secret|pass)`).MatchString(l) {
 			t.Errorf("an ENV that looks like a secret: %s", l)
 		}
+	}
+}
+
+// LIVE-5 (task #2121, LIVE-23-C): the usual small tools an agent uses all day are in both worker images: curl, ps, pgrep, free, ss, lsof, unzip, jq, less, make, patch, file. They are Debian
+// packages of the final stage, installed by a second apt-get line after the image's own, with a build check that the second line added no setuid or setgid file. These pins read the files.
+var usualTools = []string{"curl", "procps", "iproute2", "lsof", "unzip", "jq", "less", "make", "patch", "file"}
+
+var setIDFind = `find / -xdev -type f \( -perm -4000 -o -perm -2000 \)`
+
+func TestBothWorkerImagesHaveTheUsualSmallToolsAndAddNoSetuidProgram(t *testing.T) {
+	for _, path := range []string{"../../../deploy/cirak-worker/Containerfile", "../../../deploy/cirak-worker/Containerfile.polyglot"} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := string(b)
+		final := src[strings.LastIndex(src, "\nFROM ")+1:]
+		all := strings.Join(instructions(final), "\n")
+		run := regexp.MustCompile(`(?s)RUN printf.*?\n`).FindString(all)
+		if run == "" {
+			t.Fatalf("%s: no RUN of the final stage", path)
+		}
+		inst := regexp.MustCompile(`apt-get install -y --no-install-recommends ([^&]+?) &&`).FindAllStringSubmatch(run, -1)
+		if len(inst) != 2 {
+			t.Fatalf("%s: the final stage must install in two lines (the image's own, then the usual tools): %d", path, len(inst))
+		}
+		own, usual := " "+inst[0][1]+" ", " "+inst[1][1]+" "
+		for _, p := range usualTools {
+			if p == "jq" {
+				if !strings.Contains(own, " jq ") {
+					t.Errorf("%s: jq is not in the image", path)
+				}
+				continue
+			}
+			if !strings.Contains(usual, " "+p+" ") {
+				t.Errorf("%s: the usual tools lack %s (installed: %s)", path, p, usual)
+			}
+			if strings.Contains(own, " "+p+" ") {
+				t.Errorf("%s: %s is in the image's own line: the setuid check is for the usual tools alone", path, p)
+			}
+		}
+		// the setuid check: the set of setuid and setgid files is taken between the two installs, again after the second, and the build stops when they differ
+		i1, i2 := strings.Index(run, inst[0][0]), strings.Index(run, inst[1][0])
+		before := strings.Index(run, setIDFind+" | sort > /tmp/setid.before")
+		after := strings.Index(run, setIDFind+" | sort > /tmp/setid.after")
+		cmp := strings.Index(run, "cmp -s /tmp/setid.before /tmp/setid.after")
+		if !(i1 < before && before < i2 && i2 < after && after < cmp) || !strings.Contains(run, "exit 1") {
+			t.Errorf("%s: the build does not compare the setuid and setgid files from before and after the usual tools (before %d, install %d, after %d, cmp %d)", path, before, i2, after, cmp)
+		}
+		if !strings.Contains(run, "rm -rf /var/lib/apt/lists/*") || strings.Index(run, "rm -rf /var/lib/apt/lists/*") < cmp {
+			t.Errorf("%s: the package lists are not removed after the last install", path)
+		}
+		for _, bad := range []string{"chmod u+s", "chmod g+s", "chmod 4", "chmod 2", "wget", "| sh", "| bash"} {
+			if strings.Contains(all, bad) {
+				t.Errorf("%s: the final stage has %q", path, bad)
+			}
+		}
+	}
+}
+
+// the build's own comparison, run for real on fake lists: equal lists pass, a list with one more file stops the build with a message that names it (fake trees and values only)
+func TestTheSetidComparisonOfTheBuildStopsOnAnAddedFile(t *testing.T) {
+	b, err := os.ReadFile("../../../deploy/cirak-worker/Containerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(\{ cmp -s /tmp/setid\.before /tmp/setid\.after .*?exit 1; \}; \})`).FindStringSubmatch(strings.Join(instructions(string(b)), "\n"))
+	if m == nil {
+		t.Fatal("no comparison in the Containerfile")
+	}
+	dir := t.TempDir()
+	cmp := strings.ReplaceAll(strings.ReplaceAll(m[1], "/tmp/setid.before", filepath.Join(dir, "before")), "/tmp/setid.after", filepath.Join(dir, "after"))
+	write := func(name, s string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("before", "/usr/bin/fake-su\n")
+	write("after", "/usr/bin/fake-su\n")
+	if out, err := exec.Command("sh", "-c", cmp).CombinedOutput(); err != nil {
+		t.Fatalf("equal lists stopped the build: %v %s", err, out)
+	}
+	write("after", "/usr/bin/fake-su\n/usr/bin/fake-new\n")
+	out, err := exec.Command("sh", "-c", cmp).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "/usr/bin/fake-new") {
+		t.Errorf("an added setuid file did not stop the build: %v %s", err, out)
 	}
 }

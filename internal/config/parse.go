@@ -218,6 +218,16 @@ func leaf(k Key, raw any) (Value, error) {
 				return Value{}, err
 			}
 		}
+		if k.Path == "console.login" {
+			if err := ValidateConsoleLoginMode(s); err != nil {
+				return Value{}, err
+			}
+		}
+		if k.Path == "console.login_providers" && s != "" {
+			if _, err := ParseConsoleLoginProviders(s); err != nil {
+				return Value{}, err
+			}
+		}
 		if k.Path == "console.agent_workspaces" && s != "" {
 			if _, err := ParseAgentWorkspaces(s); err != nil {
 				return Value{}, err

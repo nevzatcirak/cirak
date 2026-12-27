@@ -368,13 +368,16 @@ func TestFailureBudgetKeysOnTheTCPPeer(t *testing.T) {
 			t.Fatalf("refusal %d = %d", i, w.Code)
 		}
 	}
-	// The eleventh request from the same host (any port, even a valid one) is 429 and never reaches the upstream.
-	if w := serve(g, req("GET", "/health", func(r *http.Request) { r.RemoteAddr = "10.0.0.5:2222" })); w.Code != 429 {
+	// The eleventh request from the same host (any port) that brings no proof is 429 and never reaches the upstream; one that carries the secret is not stopped by the count (D148).
+	if w := serve(g, req("GET", "/health", func(r *http.Request) { r.RemoteAddr = "10.0.0.5:2222" })); w.Code != 200 {
+		t.Fatalf("the secret is never stopped by the count = %d", w.Code)
+	}
+	if w := serve(g, req("GET", "/health", with(HeaderGate, "wrong"), func(r *http.Request) { r.RemoteAddr = "10.0.0.5:2223" })); w.Code != 429 {
 		t.Fatalf("over budget = %d", w.Code)
 	} else if w.Header().Get("Retry-After") == "" {
 		t.Error("no Retry-After on the 429")
 	}
-	if up.count() != 0 {
+	if up.count() != 1 {
 		t.Fatalf("upstream calls = %d", up.count())
 	}
 	// Another peer is untouched, and X-Forwarded-For plays no part in the key.
@@ -411,8 +414,11 @@ func TestOnlyAuthenticationRefusalsCountAgainstTheBudget(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		serve(g, req("GET", "/health", samePeer, with(HeaderGate, "wrong")))
 	}
-	if w := serve(g, req("GET", "/health", samePeer)); w.Code != 429 {
-		t.Fatalf("ten authentication refusals must block the peer: %d", w.Code)
+	if w := serve(g, req("GET", "/health", samePeer, with(HeaderGate, "wrong"))); w.Code != 429 {
+		t.Fatalf("ten authentication refusals must block the peer for what brings no proof: %d", w.Code)
+	}
+	if w := serve(g, req("GET", "/health", samePeer)); w.Code != 200 {
+		t.Fatalf("and never for the secret (D148): %d", w.Code)
 	}
 }
 
@@ -534,20 +540,20 @@ func TestCleanPathTable(t *testing.T) {
 	}
 }
 
-// R769 P3-1 (#772): every authentication refusal class counts against the budget, and the identity class is pinned on its
-// own: the secret is right and the identity is wrong, ten times, and the eleventh request of that peer is 429.
-func TestIdentityRefusalsCountAgainstTheBudget(t *testing.T) {
+// R769 P3-1 (#772), sharpened by D148: the identity class is pinned on its own. The secret is right and the identity is wrong: the request is refused 403 every time, but it carries the
+// proxy's secret, so it is never counted and never answered 429, and the next good request is let in.
+func TestIdentityRefusalsOfTheSecretNeverCountAgainstTheBudget(t *testing.T) {
 	g, up, _ := newGate(t)
 	peer := func(r *http.Request) { r.RemoteAddr = "10.7.7.7:5000" }
-	for i := 0; i < 10; i++ {
+	for i := 0; i < 30; i++ {
 		if w := serve(g, req("GET", "/health", peer, with(HeaderUser, "someone-else"))); w.Code != 403 {
 			t.Fatalf("identity refusal %d = %d", i, w.Code)
 		}
 	}
-	if w := serve(g, req("GET", "/health", peer)); w.Code != 429 {
-		t.Fatalf("ten identity refusals must block the peer: %d", w.Code)
+	if w := serve(g, req("GET", "/health", peer)); w.Code != 200 {
+		t.Fatalf("thirty identity refusals of the secret must not block the peer: %d", w.Code)
 	}
-	if up.count() != 0 {
+	if up.count() != 1 {
 		t.Fatalf("upstream calls = %d", up.count())
 	}
 }

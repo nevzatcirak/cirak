@@ -31,10 +31,17 @@ RUN printf '%s' "${BASE}" | grep -Eq '@sha256:[0-9a-f]{64}$' || { echo "BASE mus
 FROM ${BASE}
 ARG BASE
 # bubblewrap and socat are the wrapper's own: cirak-ws-run execs /usr/bin/bwrap and /usr/bin/socat and probes with /bin/true (cmd/cirak-ws-run/main.go). gcc and libc6-dev are
-# for `go test -race` (it needs cgo); git, gh, ripgrep and jq are the tools a worker uses. Nothing else is installed.
+# for `go test -race` (it needs cgo); git, gh, ripgrep and jq are the tools a worker uses. The second install line is the usual small tools of an agent's day (LIVE-5): curl, procps (ps,
+# pgrep, free), iproute2 (ss), lsof, unzip, less, make, patch and file, all Debian packages. The build takes the setuid and setgid files before and after it and stops if the second line added
+# one. curl is for what the workspace's egress proxy allows (HTTP(S)_PROXY is the network rule, unchanged); nothing is downloaded while the image is built by this line. Nothing else is installed.
 RUN printf '%s' "${BASE}" | grep -Eq '@sha256:[0-9a-f]{64}$' || { echo "BASE must be pinned by digest (name@sha256:<64 hex>)" >&2; exit 1; } \
  && apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git gh ripgrep jq bubblewrap socat gcc libc6-dev \
+ && find / -xdev -type f \( -perm -4000 -o -perm -2000 \) | sort > /tmp/setid.before \
+ && apt-get install -y --no-install-recommends curl procps iproute2 lsof unzip less make patch file \
+ && find / -xdev -type f \( -perm -4000 -o -perm -2000 \) | sort > /tmp/setid.after \
+ && { cmp -s /tmp/setid.before /tmp/setid.after || { echo "the usual tools added a file with a set-user-id or set-group-id bit:" >&2; diff /tmp/setid.before /tmp/setid.after >&2; exit 1; }; } \
+ && rm -f /tmp/setid.before /tmp/setid.after \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --gid 10001 ws \
  && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /home/ws --shell /bin/bash ws \

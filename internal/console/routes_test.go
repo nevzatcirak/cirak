@@ -74,7 +74,7 @@ func TestGateExactRoutesArePinned(t *testing.T) {
 	wantExact := []string{
 		"/", "/api/audit", "/api/state", "/api/state/catalog", "/api/state/executions",
 		"/api/state/health", "/api/state/overview", "/audit", "/catalog", "/dashboard-audit.js", "/dashboard-connections.js", "/dashboard-detail.js",
-		"/dashboard-extensions.js", "/dashboard-list.js", "/dashboard-profiles.js", "/dashboard-projects.js", "/dashboard-transcript.js", "/dashboard-workspaces.js", "/dashboard.css", "/dashboard.js", "/executions", "/health", "/profiles", "/projects", "/sessions", "/theme.js", "/workspaces",
+		"/dashboard-extensions.js", "/dashboard-list.js", "/dashboard-profiles.js", "/dashboard-projects.js", "/dashboard-transcript.js", "/dashboard-workspaces.js", "/dashboard-wsactions.js", "/dashboard.css", "/dashboard.js", "/executions", "/health", "/profiles", "/projects", "/sessions", "/theme.js", "/workspaces",
 	}
 	wantPrefixes := []string{"/api/session/", "/api/state/session/", "/profiles/", "/projects/", "/session/", "/workers/", "/workspaces/"}
 	if !equal(exact, wantExact) {

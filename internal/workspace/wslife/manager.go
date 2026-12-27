@@ -203,11 +203,17 @@ func (m *Manager) Tick(ctx context.Context) error {
 func (m *Manager) idle(ctx context.Context, id workspace.ID) {
 	defer m.lock(id)()
 	r, err := m.d.Records.Get(ctx, id)
-	if err != nil || r.Status != workspace.StatusRunning || m.d.Config.IdleStopMinutes <= 0 {
+	if err != nil || r.Status != workspace.StatusRunning {
 		return
 	}
 	if st, err := m.d.Controls.Status(ctx, id); err != nil || st != workspace.StatusRunning {
-		return // the daemon's word, not the record's
+		if err == nil && st == workspace.StatusStopped {
+			_ = m.settleStopped(ctx, r) // the daemon's word, not the record's: a container stopped behind the record's back no longer counts as running (STOP-BTN)
+		}
+		return
+	}
+	if m.d.Config.IdleStopMinutes <= 0 {
+		return
 	}
 	b, last := m.busy(ctx, id)
 	if b {

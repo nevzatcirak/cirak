@@ -263,6 +263,7 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	checkProjectsRoot(rep, env, roots)
 	checkDashboard(rep, env, uid)
 	checkConsoleCodeLink(rep, env)
+	checkConsoleLogin(rep, env, uid)
 	checkAgentWorkspaces(rep, env, uid)
 	checkConsolePaths(rep, env, uid)
 	checkExtensionsSocketOwner(rep, env, uid, extensionsProcNet)
@@ -517,6 +518,36 @@ func checkLifecycle(rep *report, env func(string) string, uid int) {
 		return
 	}
 	rep.ok("lifecycle (%d root(s))", len(cfg.Roots))
+}
+
+// checkConsoleLogin is LOGIN-L1's check of console.login and console.login_providers the way the gate's start does it: the mode, the one provider, and the client secret file read under the gate
+// secret's rules. Unset or `proxy` is silent: the forward-auth path alone is today's behaviour.
+func checkConsoleLogin(rep *report, env func(string) string, uid int) {
+	c := console.Config{Login: env(console.EnvLogin)}
+	if err := config.ValidateConsoleLoginMode(c.Login); err != nil {
+		rep.refuse("console.login: %v", err)
+		return
+	}
+	if raw := env(console.EnvLoginProviders); raw != "" {
+		ps, err := config.ParseConsoleLoginProviders(raw)
+		if err != nil {
+			rep.refuse("console.login_providers: %v", err)
+			return
+		}
+		c.Providers = ps
+	}
+	if c.Login != "both" {
+		return
+	}
+	if len(c.Providers) != 1 {
+		rep.refuse("console.login=both needs exactly one provider in console.login_providers")
+		return
+	}
+	if _, err := console.ReadClientSecret(c.Providers[0].ClientSecretFile, uint32(uid)); err != nil {
+		rep.refuse("console.login_providers: %v", err)
+		return
+	}
+	rep.ok("console login through an OIDC provider (the client secret file is private, the issuer and the identities are valid)")
 }
 
 // checkConsoleCodeLink validates the S5 deep-link keys the way the start does (ADR-031 S5): both or neither, https only, the
