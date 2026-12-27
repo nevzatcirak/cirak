@@ -59,6 +59,9 @@ type workspaceEnsurer struct {
 	// seeder puts a project's repository into a new workspace's work directory before its first start (ADR-022 A1 WP2). A bound workspace is made and served only while seederWired says
 	// it can be seeded (JOIN-SEED, D120): there is no flag to flip, so a half-wired seeder is not a ready one.
 	seeder *workspaceSeeder
+	// tools is the first-open installer of toolchains (ADR-038 A11 slice 2, TOOLCHAIN-3): after the container is started and before the call returns (so before the first prompt is answered)
+	// it runs in the workspace's own container. nil: nothing is prepared. It is the Docker provider's PrepareTools.
+	tools func(ctx context.Context, id workspace.ID, dir string) (docker.ToolsReport, error)
 	// ADR-022 A1 WP1: the workspaces of cloned projects. binder nil: none is admitted. The workspace of a project is made like a templated root's, under the same fixed ID rule, with the
 	// binding in its Spec; its lock is made on first use (the set of projects is not fixed).
 	binder       projectBinder
@@ -135,6 +138,14 @@ func (e *workspaceEnsurer) maxWorkspacesOf(project string) int {
 // setSeeder gives the ensurer the seeder of the process (ADR-022 A1 WP2; main wires it with the binding rules). It is not a switch: whether a bound workspace may be made is derived
 // from what the seeder really has (seederWired).
 func (e *workspaceEnsurer) setSeeder(sd *workspaceSeeder) { e.seeder = sd }
+
+// useTools wires the first-open installer (TOOLCHAIN-3).
+func (e *workspaceEnsurer) useTools(f func(ctx context.Context, id workspace.ID, dir string) (docker.ToolsReport, error)) {
+	e.tools = f
+}
+
+// toolsEnsureTimeout is the bound of the preparation inside one ensure: the installer's own ten minutes (D125) and its exec's minute, and a minute more for the answer.
+const toolsEnsureTimeout = docker.ToolsExecTimeout + time.Minute
 
 // seederWired is true only when a bound workspace can really be seeded: a binder to decide the source, every function of the seeder, and the container user's uid for the grant. It is
 // derived, never set (JOIN-SEED, D120, review #1847 P3-J1): a caller that wires a seeder without one of these gets `seeder_not_wired`, not a workspace that was made and started empty.
@@ -297,6 +308,10 @@ type ensured struct {
 	// WP5: this call seeded the workspace from a clone whose refresh failed; staleAge is the age of the copy it was seeded from. Never set for a call that did not seed.
 	refreshFailed bool
 	staleAge      time.Duration
+	// TOOLCHAIN-3: this call ran the installer; toolProblems are one sentence each, built from closed words (docker.ToolsSentence).
+	toolsRan     bool
+	toolProblems []string
+	agentNew     bool // this call copied a new agent into the workspace (FIX-2057)
 	// SHARE-1: the agent the session runs in and the workspace's layout (0: not a project workspace, 1: work/ is the repository, 2: work/<agent>)
 	agent  string
 	layout int
@@ -465,11 +480,13 @@ func (e *workspaceEnsurer) workDirNamed(ctx context.Context, root, name, agent, 
 	}
 	got.template = have.Template
 	got.status = have.Status
+	started := false
 	if have.Status != workspace.StatusRunning {
 		if err := e.p.Start(ctx, id); err != nil {
 			return "", "", got, err
 		}
 		got.status = workspace.StatusRunning
+		started = true
 	}
 	work := filepath.Join(e.state, string(id), "work")
 	rel := subdir // the session's directory below work/
@@ -486,6 +503,27 @@ func (e *workspaceEnsurer) workDirNamed(ctx context.Context, root, name, agent, 
 		}
 	} else if agent != "" {
 		return "", "", got, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonAgentLayout} // an agent is a project workspace's
+	}
+	// TOOLCHAIN-3 (FIX-2057): the installer runs for the directory the session's repository is in: /work/<agent> in a layout 2 workspace (the agent's own version files), /work otherwise. It runs
+	// at an open (this call started the container) and when this call made a new agent (a second agent in a running workspace may ask for another version).
+	if (started || got.agentNew) && e.tools != nil && !workspace.IsUntrusted(have.Template) {
+		repoDir := "/work"
+		if got.layout == 2 {
+			repoDir = "/work/" + got.agent
+		}
+		tctx, ctools := context.WithTimeout(parent, toolsEnsureTimeout)
+		rep, terr := e.tools(tctx, id, repoDir)
+		ctools()
+		got.toolsRan = terr == nil && rep.Skipped == ""
+		for _, p := range rep.Problems {
+			got.toolProblems = append(got.toolProblems, docker.ToolsSentence(p))
+		}
+		if terr != nil || rep.Skipped != "" || len(rep.Problems) > 0 {
+			log.Printf("workspace tools: %s skipped=%q problems=%d err=%v", id, rep.Skipped, len(rep.Problems), terr != nil)
+		}
+		var c3 context.CancelFunc
+		ctx, c3 = context.WithTimeout(parent, e.timeout)
+		defer c3()
 	}
 	dir := work
 	if rel != "" {
@@ -622,6 +660,7 @@ func (e *workspaceEnsurer) chooseAgent(parent context.Context, id workspace.ID, 
 		}
 		return "", 0, storage // no space, a failed clone, a failed grant: workspace_storage, nothing made
 	}
+	got.agentNew = true
 	return agent, 2, nil
 }
 
@@ -947,7 +986,7 @@ func (c createWorkspaces) ProjectNamedWorkDir(ctx context.Context, root, name, a
 	// user owns that file, so it is read through os.Root, at most 256 bytes, only as `ref: refs/heads/<name>`, and mcp.SafeBranch still checks it before it is told. CanPush stays false:
 	// a push needs a login in the profile, which nothing here reads (DQ of #1835): a seeded workspace says `no_github_login`, an untrusted one `untrusted_template`.
 	v := mcp.WorkspaceView{State: string(got.status), Created: got.created, Reason: "not_seeded", RefreshFailed: got.refreshFailed, RepoAgeSeconds: int64(got.staleAge / time.Second),
-		Name: workspace.Binding{Workspace: name}.Name()}
+		Name: workspace.Binding{Workspace: name}.Name(), ToolProblems: strings.Join(got.toolProblems, "\n")}
 	if sd := c.e.seeder; sd != nil && sd.seeded != nil {
 		state := filepath.Join(c.e.state, string(id))
 		if ok, err := sd.seeded(state); err == nil && ok {
