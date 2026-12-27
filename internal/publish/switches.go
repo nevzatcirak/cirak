@@ -331,8 +331,9 @@ func (s *Switches) Status() (Status, error) {
 		return Status{}, err
 	}
 	out := Status{OperatorOn: st.Operator.On, SameUserStated: st.Operator.SameUserStated, ProjectOn: map[string]bool{}, ProjectPublicOK: map[string]bool{}}
-	if _, statErr := os.Lstat(s.cred); statErr == nil && s.cred != "" {
-		out.TokenSet = st.Token.Set
+	// the file is the truth: a token the operator put there by hand is "set" too, with no expiry said
+	if fi, statErr := os.Lstat(s.cred); statErr == nil && s.cred != "" && fi.Mode().IsRegular() {
+		out.TokenSet = true
 	}
 	out.TokenExpires = st.Token.Expires
 	if exp, err := time.Parse("2006-01-02", st.Token.Expires); err == nil && !s.now().UTC().Before(exp.Add(24*time.Hour)) {

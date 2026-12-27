@@ -272,7 +272,6 @@ type Publisher struct {
 	// timeout overrides MaxPublishTime (a test)
 	timeout time.Duration
 	mu      sync.Mutex
-	busy    map[string]*sync.Mutex
 	hist    []time.Time
 }
 
@@ -281,16 +280,25 @@ func New(cfg func() Config, b Bundler, g Git, log *slog.Logger) *Publisher {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Publisher{cfg: cfg, b: b, git: g, now: time.Now, log: log, busy: map[string]*sync.Mutex{}}
+	return &Publisher{cfg: cfg, b: b, git: g, now: time.Now, log: log}
 }
 
-func (p *Publisher) lockFor(project string) *sync.Mutex {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	m := p.busy[project]
+func (p *Publisher) lockFor(project string) *sync.Mutex { return lockFor(p.cfg().RegistryDir, project) }
+
+// projectLocks are the Bridge's locks per project, shared by every Publisher and by ForgetRecord of the process: a publication and a "forget" of one project never run together.
+var projectLocks = struct {
+	mu sync.Mutex
+	m  map[string]*sync.Mutex
+}{m: map[string]*sync.Mutex{}}
+
+func lockFor(registryDir, project string) *sync.Mutex {
+	projectLocks.mu.Lock()
+	defer projectLocks.mu.Unlock()
+	k := registryDir + "\x00" + project
+	m := projectLocks.m[k]
 	if m == nil {
 		m = &sync.Mutex{}
-		p.busy[project] = m
+		projectLocks.m[k] = m
 	}
 	return m
 }
@@ -333,22 +341,8 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 		}
 		p.audit(req, branch, res, out)
 	}()
-	if !cfg.Enabled {
-		return res, fail(WordOff)
-	}
-	if cfg.SameUserHarness && !cfg.AcceptSameUser { // D155: a harness with a shell runs as the Bridge's user, the credential file is within the agent's reach
-		return res, fail(WordCredentialExposed)
-	}
-	if cfg.Switches != nil { // PUB-3: the console's switches, both off until a person turns them on (D151)
-		v, verr := cfg.Switches.View(req.Project)
-		switch {
-		case verr != nil || !v.OperatorOn:
-			return res, fail(WordOff)
-		case !v.ProjectOn:
-			return res, fail(WordProjectOff)
-		case !v.PublicOK && !p.visibleAsPrivate(ctx, cfg, req):
-			return res, fail(WordPublicRepo)
-		}
+	if e := p.personsGate(ctx, cfg, req); e != nil {
+		return res, e
 	}
 	if branch == "" || req.Project == "" || ctx.Err() != nil || filepath.Base(req.Project) != req.Project || req.Project == ".." || req.Project == "." {
 		return res, fail(WordBadBundle)
@@ -837,4 +831,41 @@ func (p *Publisher) visibleAsPrivate(ctx context.Context, cfg Config, req Reques
 		return false
 	}
 	return cfg.Visibility(ctx, req.Remote).Private()
+}
+
+// personsGate is the part of the checks that is the PERSON's: the key `publish.enabled`, the same-user guard (D155, D156), the console's two switches and the project's own yes to a public repository.
+// Publish runs it first; Ready (what `can_publish` tells) runs the same function, so the two cannot disagree about a switch.
+func (p *Publisher) personsGate(ctx context.Context, cfg Config, req Request) *Error {
+	if !cfg.Enabled {
+		return fail(WordOff)
+	}
+	if cfg.SameUserHarness && !cfg.AcceptSameUser { // D155: a harness with a shell runs as the Bridge's user, the credential file is within the agent's reach
+		return fail(WordCredentialExposed)
+	}
+	if cfg.Switches != nil { // PUB-3: the console's switches, both off until a person turns them on (D151)
+		v, verr := cfg.Switches.View(req.Project)
+		switch {
+		case verr != nil || !v.OperatorOn:
+			return fail(WordOff)
+		case !v.ProjectOn:
+			return fail(WordProjectOff)
+		case !v.PublicOK && !p.visibleAsPrivate(ctx, cfg, req):
+			return fail(WordPublicRepo)
+		}
+	}
+	return nil
+}
+
+// Ready is nil when a publication of this project would not be refused for a reason that is the person's (the key, the guard, the two switches, the explicit yes for a public repository) or for the
+// credential (none set, or a file the Bridge refuses to read). It looks at no branch and calls nothing outside the Bridge: it is what the answer of create_session tells as `can_publish`, and it
+// does NOT say that the agent has commits or that GitHub will accept them.
+func (p *Publisher) Ready(ctx context.Context, req Request) *Error {
+	cfg := p.cfg()
+	if e := p.personsGate(ctx, cfg, req); e != nil {
+		return e
+	}
+	if cfg.CredentialFile == "" || cfg.Helper == "" || projects.CheckCredential(&projects.Config{CredentialFile: cfg.CredentialFile, CredentialHelper: cfg.Helper}) != nil {
+		return fail(WordNoCredential)
+	}
+	return nil
 }

@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -148,14 +147,6 @@ func writeRecord(registryDir, project string, rec record) error {
 
 // dropRecord removes every entry of this workspace name and agent (any workspace id): the branch is gone from GitHub, nobody owns the name.
 func dropRecord(registryDir, project, name, agent string) error {
-	rec, err := loadRecord(registryDir, project)
-	if err != nil {
-		return err
-	}
-	for k, e := range rec.Entries {
-		if e.Name == name && strings.HasSuffix(k, "/"+agent) {
-			delete(rec.Entries, k)
-		}
-	}
-	return writeRecord(registryDir, project, rec)
+	_, err := forgetRecord(registryDir, project, name, agent)
+	return err
 }

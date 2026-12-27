@@ -36,6 +36,8 @@ const (
 	tmplPublishToken   = "/publish/token"
 	tmplPublishSwitch  = "/publish/switch"
 	tmplPublishProject = "/projects/{name}/publish"
+	// tmplPublishForget is the nineteenth (PUB-3 part 2): "Forget this branch", the Bridge stops calling a branch it made its own. The branch on GitHub is not touched.
+	tmplPublishForget = "/projects/{name}/publish/forget"
 	// tmplApprove is the third template (D85 item 4, ADR-040 "As built"): approve the observed extension set of one worker, proxied ONLY to console.extensions_socket.
 	tmplApprove = "/workers/{name}/extensions/approve"
 	// tmplAddWorker is the fourth (D91, task #1448): add a worker, proxied ONLY to console.workers_socket.
@@ -80,12 +82,12 @@ const (
 	projectsHost = "projects.invalid" // a placeholder authority: the transport dials the socket whatever the host is
 )
 
-// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly eighteen (PUB-3 added the last three, on the projects socket): the others are the fifteen of before: the three project templates (projects
+// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly nineteen (PUB-3 added the last four, on the projects socket): the others are the fifteen of before: the three project templates (projects
 // socket: register, onboard and, since LIMITS-1, limits), the extension approval (extensions socket), the add-worker template (workers socket, D91), the five profile templates (profiles socket, ADR-038 A2 HP1, HP4 and
 // A4 CN5) and the five workspace templates (workspaces socket, ADR-038 A6 TF1c, A12, A14 and STOP-BTN).
 func WriteTemplates() []string {
 	return []string{tmplRegister, tmplOnboard, tmplLimits, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop,
-		tmplWorkspaceClearCache, tmplWorkspaceRemove, tmplWorkspaceStopAnyway, tmplPublishToken, tmplPublishSwitch, tmplPublishProject}
+		tmplWorkspaceClearCache, tmplWorkspaceRemove, tmplWorkspaceStopAnyway, tmplPublishToken, tmplPublishSwitch, tmplPublishProject, tmplPublishForget}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -208,6 +210,9 @@ func matchWrite(raw string) (writeTarget, bool) {
 		}
 		if name, ok := strings.CutSuffix(rest, "/publish"); ok && projects.ValidName(name) == nil {
 			return writeTarget{path: "/projects/" + name + "/publish", template: tmplPublishProject, event: "project_publish", name: name, query: hasQuery, pub: true}, true
+		}
+		if name, ok := strings.CutSuffix(rest, "/publish/forget"); ok && projects.ValidName(name) == nil {
+			return writeTarget{path: "/projects/" + name + "/publish/forget", template: tmplPublishForget, event: "project_publish_forget", name: name, query: hasQuery, pub: true}, true
 		}
 	}
 	return writeTarget{}, false
@@ -443,6 +448,9 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 	case tmplPublishProject:
 		req, reason := projects.DecodePublishProject(raw)
 		return projects.EncodePublishProject(req), "", reason == ""
+	case tmplPublishForget:
+		req, reason := projects.DecodePublishForget(raw)
+		return projects.EncodePublishForget(req), "", reason == ""
 	}
 	if wt.template == tmplLimits {
 		l, reason := projects.DecodeLimits(raw)
@@ -699,6 +707,9 @@ func decodeRemoveConfirm(raw []byte, id string) bool {
 
 // publishAction is the closed action word of an already validated publishing body: set or clear for the token, on or off for a switch. Never a value.
 func publishAction(wt writeTarget, canonical []byte) string {
+	if wt.template == tmplPublishForget {
+		return "forget"
+	}
 	if wt.template == tmplPublishToken {
 		if req, reason := projects.DecodePublishToken(canonical); reason == "" {
 			return req.Action

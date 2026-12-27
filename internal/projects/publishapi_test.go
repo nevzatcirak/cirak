@@ -24,8 +24,9 @@ func (r refusal) Error() string        { return string(r) }
 func (r refusal) ClosedReason() string { return string(r) }
 
 type fakePub struct {
-	calls []string
-	err   error
+	calls  []string
+	err    error
+	forgot int
 }
 
 func (f *fakePub) SetToken(token, expires, op string) error {
@@ -40,6 +41,10 @@ func (f *fakePub) SetOperator(on, one, main bool, op string) error {
 func (f *fakePub) SetProject(name string, on, pub bool, op string) error {
 	f.calls = append(f.calls, "project:"+name+":"+boolS(on)+boolS(pub)+":"+op)
 	return f.err
+}
+func (f *fakePub) Forget(name, ws, agent, op string) (int, error) {
+	f.calls = append(f.calls, "forget:"+name+":"+ws+":"+agent+":"+op)
+	return f.forgot, f.err
 }
 
 func boolS(b bool) string {
@@ -215,4 +220,45 @@ func TestAProjectSwitchNamesARegisteredProjectOnly(t *testing.T) {
 		t.Fatalf("%d %s %v", w.Code, w.Body.String(), f.calls)
 	}
 	_ = httptest.NewRecorder
+}
+
+const forgetBody = `{"workspace":"main","agent":"a1"}`
+
+func TestForgetTakesBothNamesInTheirShapesAndNothingElse(t *testing.T) {
+	for _, c := range []struct{ body, reason string }{
+		{forgetBody, ""}, {`{"workspace":"main"}`, "body"}, {`{"agent":"a1"}`, "body"}, {`{"workspace":"main","agent":"a1","x":1}`, "body"},
+		{`{"workspace":"Main","agent":"a1"}`, "name"}, {`{"workspace":"main","agent":"a/1"}`, "name"}, {`{"workspace":"main","agent":"` + strings.Repeat("a", 17) + `"}`, "name"},
+		{`{"workspace":"","agent":"a1"}`, "name"}, {`{"workspace":"main","agent":"..\n"}`, "name"}, {`{"workspace":1,"agent":"a1"}`, "name"},
+	} {
+		if _, reason := DecodePublishForget([]byte(c.body)); reason != c.reason {
+			t.Errorf("%s: %q, want %q", c.body, reason, c.reason)
+		}
+	}
+}
+
+func TestForgetReachesTheStoreOnlyForARegisteredProjectAndSaysWhenThereWasNothing(t *testing.T) {
+	f := &fakePub{forgot: 1}
+	ch := pubHarness(t, f)
+	w, out := ch.do(creq{target: "/projects/shyntr/publish/forget", body: forgetBody})
+	if w.Code != 200 || len(f.calls) != 1 || f.calls[0] != "forget:shyntr:main:a1:nevzatcirak" || out["forgotten"] != float64(1) {
+		t.Fatalf("%d %s %v", w.Code, w.Body.String(), f.calls)
+	}
+	if len(ch.audit) != 1 || ch.audit[0].Event != "project_publish_forget" || ch.audit[0].Outcome != "forgotten" || ch.audit[0].Project != "shyntr" {
+		t.Errorf("audit %+v", ch.audit)
+	}
+	f.calls, f.forgot = nil, 0
+	if w, out := ch.do(creq{target: "/projects/shyntr/publish/forget", body: forgetBody}); w.Code != 404 || out["reason"] != "not_recorded" {
+		t.Errorf("nothing to forget: %d %s", w.Code, w.Body.String())
+	}
+	f.calls = nil
+	if w, out := ch.do(creq{target: "/projects/nothere/publish/forget", body: forgetBody}); w.Code != 404 || out["reason"] != "project_unknown" || len(f.calls) != 0 {
+		t.Errorf("an unknown project: %d %s %v", w.Code, w.Body.String(), f.calls)
+	}
+	f.err = refusal("busy")
+	if w, out := ch.do(creq{target: "/projects/shyntr/publish/forget", body: forgetBody}); w.Code != 409 || out["reason"] != "busy" {
+		t.Errorf("busy: %d %s", w.Code, w.Body.String())
+	}
+	if w, out := pubHarness(t, nil).do(creq{target: "/projects/shyntr/publish/forget", body: forgetBody}); w.Code != 403 || out["reason"] != "publish_disabled" {
+		t.Errorf("no store: %d %s", w.Code, w.Body.String())
+	}
 }

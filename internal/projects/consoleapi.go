@@ -42,7 +42,7 @@ const (
 
 // ConsoleTemplates lists the route templates the handler serves, in a fixed order.
 func ConsoleTemplates() []string {
-	return []string{routeRegister, routeOnboard, routeLimits, routePublishToken, routePublishSwitch, routePublishProj}
+	return []string{routeRegister, routeOnboard, routeLimits, routePublishToken, routePublishSwitch, routePublishProj, routePublishForget}
 }
 
 // ConsoleAudit is one audit record of the projects socket (ADR-033 section 2): event project_register or project_onboard, the operator login the gate
@@ -176,6 +176,9 @@ func match(p string) (matched, bool) {
 		if name, ok := strings.CutSuffix(rest, "/publish"); ok && ValidName(name) == nil {
 			return matched{route: routePublishProj, event: eventPublishProj, name: name}, true
 		}
+		if name, ok := strings.CutSuffix(rest, "/publish/forget"); ok && ValidName(name) == nil {
+			return matched{route: routePublishForget, event: eventPublishForget, name: name}, true
+		}
 	}
 	return matched{}, false
 }
@@ -233,6 +236,9 @@ func (h *consoleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case routePublishProj:
 		h.publishProject(w, a, m.name, raw)
+		return
+	case routePublishForget:
+		h.publishForget(w, a, m.name, raw)
 		return
 	}
 	h.onboard(w, a, m.name, raw)

@@ -141,6 +141,9 @@ type WorkspaceView struct {
 	Name    string // SPLIT-1: the workspace's name in its project; "" or anything that is not a name is told as `main`
 	Dir     string // SHARE-1: the session's directory in the container's own terms, /work[/<agent>][/<subdirectory>]
 	CanPush bool   // seeded, a GitHub login in the profile and a template that is not untrusted
+	// CanPublish (PUB-3, ADR-022 A3): the Bridge would not refuse a publication of this project for a reason that is the person's (the key, the two switches, the guard, the public yes) or the
+	// credential's. It says nothing of commits or of GitHub.
+	CanPublish bool
 	// WP5 (ADR-033 A1): this call seeded the workspace from the Bridge's clone and the refresh of that clone did not happen, so the files are the Bridge's copy as of RepoAgeSeconds ago.
 	// Only a number and a flag: the sentence is built here, from closed words, never from a git message.
 	RefreshFailed  bool
@@ -184,6 +187,9 @@ type WorkspaceInfo struct {
 	Branch        string `json:"branch,omitempty"`
 	BranchUnknown bool   `json:"branch_unknown,omitempty"`
 	CanPush       bool   `json:"can_push"`
+	// CanPublish: publish_branch would not be refused for a reason of the person's (publishing is switched on for this project and a credential is set) while the workspace is seeded. It says nothing of
+	// whether the agent has commits or whether GitHub will accept them.
+	CanPublish bool `json:"can_publish"`
 	// Note is one sentence, only when the repository could not be refreshed before this workspace was first filled: it says how old the copy is. Built from a closed template and a
 	// rounded age (RepoStaleNote); never git's words, a URL or a path.
 	Note string `json:"note,omitempty"`
@@ -216,7 +222,7 @@ func SafeBranch(b string) (name string, unknown bool) {
 
 // workspaceInfoOf builds the answer's object from the source's view: every word is checked against its closed set, so a source can never put free text in front of Chat.
 func workspaceInfoOf(id string, v WorkspaceView) *WorkspaceInfo {
-	w := &WorkspaceInfo{ID: id, State: v.State, Name: "main", Created: v.Created, Seeded: v.Seeded, CanPush: v.Seeded && v.CanPush}
+	w := &WorkspaceInfo{ID: id, State: v.State, Name: "main", Created: v.Created, Seeded: v.Seeded, CanPush: v.Seeded && v.CanPush, CanPublish: v.Seeded && v.CanPublish}
 	if agentName.MatchString(v.Name) { // a workspace's name has an agent's shape (A2 3.1)
 		w.Name = v.Name
 	}

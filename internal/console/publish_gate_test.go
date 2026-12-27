@@ -16,6 +16,7 @@ const (
 	pubTokenB = `{"action":"set","value":"` + pubTok + `","expires":"2027-02-01"}`
 	pubSwitch = `{"on":true,"one_repository":true,"main_ruleset":true}`
 	pubProjB  = `{"on":true,"public_ok":true}`
+	pubForget = `{"workspace":"main","agent":"a1"}`
 )
 
 func TestThePublishingTemplatesRefuseWithoutTheSocketBeingCalled(t *testing.T) {
@@ -26,7 +27,7 @@ func TestThePublishingTemplatesRefuseWithoutTheSocketBeingCalled(t *testing.T) {
 		reason string
 	}
 	var cases []tc
-	for _, p := range []struct{ path, body string }{{"/publish/token", pubTokenB}, {"/publish/switch", pubSwitch}, {"/projects/shyntr/publish", pubProjB}} {
+	for _, p := range []struct{ path, body string }{{"/publish/token", pubTokenB}, {"/publish/switch", pubSwitch}, {"/projects/shyntr/publish", pubProjB}, {"/projects/shyntr/publish/forget", pubForget}} {
 		cases = append(cases,
 			tc{p.path + ": no custom header", wreq(p.path, p.body, without("X-Cirak-Console-Action")), 403, "csrf"},
 			tc{p.path + ": another origin", wreq(p.path, p.body, with("Origin", "https://evil.test")), 403, "origin"},
@@ -55,6 +56,10 @@ func TestThePublishingTemplatesRefuseWithoutTheSocketBeingCalled(t *testing.T) {
 		tc{"project: public yes with off", wreq("/projects/shyntr/publish", `{"on":false,"public_ok":true}`), 400, "json"},
 		tc{"project: a bad name", wreq("/projects/SHYNTR/publish", pubProjB), 404, "path"},
 		tc{"project: an extra segment", wreq("/projects/shyntr/publish/x", pubProjB), 404, "path"},
+		tc{"forget: no agent", wreq("/projects/shyntr/publish/forget", `{"workspace":"main"}`), 400, "json"},
+		tc{"forget: a path as a name", wreq("/projects/shyntr/publish/forget", `{"workspace":"../x","agent":"a1"}`), 400, "json"},
+		tc{"forget: a bad project name", wreq("/projects/SHYNTR/publish/forget", pubForget), 404, "path"},
+		tc{"forget: an extra segment", wreq("/projects/shyntr/publish/forget/x", pubForget), 404, "path"},
 	)
 	for _, c := range cases {
 		rig := newWriteGate(t, true)
@@ -73,13 +78,13 @@ func TestThePublishingTemplatesRefuseWithoutTheSocketBeingCalled(t *testing.T) {
 }
 
 func TestThePublishingPathsAreNotReadsAndWithoutASocketTheyDoNotExist(t *testing.T) {
-	for _, p := range []string{"/publish/token", "/publish/switch", "/projects/shyntr/publish"} {
+	for _, p := range []string{"/publish/token", "/publish/switch", "/projects/shyntr/publish", "/projects/shyntr/publish/forget"} {
 		rig := newWriteGate(t, true)
 		if w := serve(rig.g, req("GET", p)); w.Code == 200 || rig.proj.count() != 0 {
 			t.Errorf("GET %s: %d", p, w.Code)
 		}
 		off := newWriteGate(t, false)
-		if w := serve(off.g, wreq(p, map[string]string{"/publish/token": pubTokenB, "/publish/switch": pubSwitch}[p]+map[bool]string{true: pubProjB}[p == "/projects/shyntr/publish"])); w.Code != 405 && w.Code != 404 || off.proj.count() != 0 {
+		if w := serve(off.g, wreq(p, map[string]string{"/publish/token": pubTokenB, "/publish/switch": pubSwitch, "/projects/shyntr/publish": pubProjB, "/projects/shyntr/publish/forget": pubForget}[p])); w.Code != 405 && w.Code != 404 || off.proj.count() != 0 {
 			t.Errorf("no socket %s: %d", p, w.Code)
 		}
 	}
@@ -95,6 +100,7 @@ func TestAnAdmittedPublishingRequestReachesTheProjectsSocketOnlyAndTheValueIsInN
 		{"/publish/switch", `{"on":false}`, "/publish/switch", "off"},
 		{"/projects/shyntr/publish", pubProjB, "/projects/shyntr/publish", "on"},
 		{"/projects/shyntr/publish", `{"on":false}`, "/projects/shyntr/publish", "off"},
+		{"/projects/shyntr/publish/forget", pubForget, "/projects/shyntr/publish/forget", "forget"},
 	} {
 		rig := newWriteGate(t, true)
 		// a hostile or careless socket that echoes the value, and a field of its own, back
@@ -162,7 +168,7 @@ func TestADR031AndTheRecordNameTheThreePublishingTemplates(t *testing.T) {
 	if j := strings.Index(am, "\n\n"); j >= 0 {
 		am = am[:j]
 	}
-	for _, want := range []string{"three more", "sixteenth to eighteenth", "`console.projects_socket`", "`/publish/token`", "`/publish/switch`", "`/projects/{name}/publish`", "write-only", "never a new socket", "is **not** a profile secret", "no audit line, no journal line and no answer", "rebuilds the answer", "`publish_token`", "`publish_switch`", "`project_publish`", "`FORBIDDEN publish_disabled`", "`one_repository`", "`main_ruleset`", "`public_ok`"} {
+	for _, want := range []string{"four more", "sixteenth to nineteenth", "`console.projects_socket`", "`/publish/token`", "`/publish/switch`", "`/projects/{name}/publish`", "`/projects/{name}/publish/forget`", "write-only", "never a new socket", "is **not** a profile secret", "no audit line, no journal line and no answer", "rebuilds the answer", "`publish_token`", "`publish_switch`", "`project_publish`", "`FORBIDDEN publish_disabled`", "`one_repository`", "`main_ruleset`", "`public_ok`"} {
 		if !strings.Contains(am, want) {
 			t.Errorf("the amendment lacks %q", want)
 		}

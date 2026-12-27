@@ -15,15 +15,17 @@ const (
 	routePublishToken  = "/publish/token"
 	routePublishSwitch = "/publish/switch"
 	routePublishProj   = "/projects/{name}/publish"
+	routePublishForget = "/projects/{name}/publish/forget"
 
 	eventPublishToken  = "publish_token"
 	eventPublishSwitch = "publish_switch"
 	eventPublishProj   = "project_publish"
+	eventPublishForget = "project_publish_forget"
 )
 
 // PublishTemplates lists the three routes, in a fixed order.
 func PublishTemplates() []string {
-	return []string{routePublishToken, routePublishSwitch, routePublishProj}
+	return []string{routePublishToken, routePublishSwitch, routePublishProj, routePublishForget}
 }
 
 // PublishAdmin is what the Bridge supplies: the store of the token and of the two switches. A nil PublishAdmin means this process cannot set them: the three routes are FORBIDDEN `publish_disabled`.
@@ -33,6 +35,8 @@ type PublishAdmin interface {
 	ClearToken(operator string) error
 	SetOperator(on, oneRepository, mainRuleset bool, operator string) error
 	SetProject(name string, on, publicOK bool, operator string) error
+	// Forget removes the Bridge's record of the branch it made for this workspace and agent (the branch on GitHub is not touched) and says how many entries it removed.
+	Forget(name, workspace, agent, operator string) (int, error)
 }
 
 // ClosedReasoner is implemented by an error with a closed reason word.
@@ -181,6 +185,8 @@ func publishReason(err error) *consoleError {
 		return cerr("FORBIDDEN", r)
 	case "store":
 		return cerr("INTERNAL", r)
+	case "busy":
+		return cerr("CONFLICT", r)
 	}
 	return cerr("INVALID_INPUT", r)
 }
@@ -257,4 +263,65 @@ func (h *consoleHandler) publishProject(w http.ResponseWriter, a ConsoleAudit, n
 	}
 	h.audit(a)
 	h.write(w, http.StatusOK, map[string]any{"project": name, "on": req.On, "public_ok": req.On && req.PublicOK})
+}
+
+// PublishForgetRequest is the body of POST /projects/{name}/publish/forget: the workspace and the agent whose branch the Bridge stops calling its own.
+type PublishForgetRequest struct {
+	Workspace string `json:"workspace"`
+	Agent     string `json:"agent"`
+}
+
+var (
+	forgetWorkspaceShape = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	forgetAgentShape     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
+)
+
+// DecodePublishForget decodes the forget body: both names, in the shapes of a workspace and of an agent, nothing else.
+func DecodePublishForget(raw []byte) (PublishForgetRequest, string) {
+	obj, err := strictObject(raw, "workspace", "agent")
+	if err != nil || len(obj) != 2 {
+		return PublishForgetRequest{}, "body"
+	}
+	var req PublishForgetRequest
+	ws, ok1 := str(obj, "workspace")
+	ag, ok2 := str(obj, "agent")
+	if !ok1 || !ok2 || !forgetWorkspaceShape.MatchString(ws) || !forgetAgentShape.MatchString(ag) {
+		return PublishForgetRequest{}, "name"
+	}
+	req.Workspace, req.Agent = ws, ag
+	return req, ""
+}
+
+// EncodePublishForget re-encodes a decoded request.
+func EncodePublishForget(r PublishForgetRequest) []byte {
+	b, _ := json.Marshal(r)
+	return b
+}
+
+func (h *consoleHandler) publishForget(w http.ResponseWriter, a ConsoleAudit, name string, raw []byte) {
+	req, reason := DecodePublishForget(raw)
+	if reason != "" {
+		h.refuse(w, a, cerr("INVALID_INPUT", reason))
+		return
+	}
+	if h.pub == nil {
+		h.refuse(w, a, cerr("FORBIDDEN", "publish_disabled"))
+		return
+	}
+	if _, ok := h.reg.Get(name); !ok {
+		h.refuse(w, a, cerr("NOT_FOUND", "project_unknown"))
+		return
+	}
+	n, err := h.pub.Forget(name, req.Workspace, req.Agent, a.Operator)
+	if err != nil {
+		h.refuse(w, a, publishReason(err))
+		return
+	}
+	if n <= 0 {
+		h.refuse(w, a, cerr("NOT_FOUND", "not_recorded"))
+		return
+	}
+	a.Outcome = "forgotten"
+	h.audit(a)
+	h.write(w, http.StatusOK, map[string]any{"project": name, "forgotten": n})
 }
