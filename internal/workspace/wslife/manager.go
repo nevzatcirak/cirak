@@ -54,6 +54,7 @@ type Manager struct {
 
 	pending map[workspace.ID]pendingExport // the one verified, unconsumed export of a workspace whose dormant attempt failed after it (review #1179 F2), bound to the stopped period it was made in (review #1182 G1)
 	stuck   map[workspace.ID]time.Time     // an export that did not verify, and the record's UpdatedAt of that period: no automatic dormant attempt again in it
+	held    map[workspace.ID]string        // the reason of the last "held in use" line of the idle check, so one line is written per reason (LIVE-23-D)
 	bad     map[workspace.ID]bool          // a health check failed and nothing since has passed: the next prompt is checked first (review #1179 F1)
 }
 
@@ -68,7 +69,7 @@ func New(d Deps) *Manager {
 	if d.HealthEvery <= 0 {
 		d.HealthEvery = time.Second
 	}
-	return &Manager{d: d, locks: map[workspace.ID]*sync.Mutex{}, pending: map[workspace.ID]pendingExport{}, stuck: map[workspace.ID]time.Time{}, bad: map[workspace.ID]bool{}}
+	return &Manager{d: d, locks: map[workspace.ID]*sync.Mutex{}, pending: map[workspace.ID]pendingExport{}, stuck: map[workspace.ID]time.Time{}, bad: map[workspace.ID]bool{}, held: map[workspace.ID]string{}}
 }
 
 func (m *Manager) lock(id workspace.ID) func() {
@@ -123,23 +124,72 @@ func closed(err error) error {
 // busy is true when anything of Cirak's own evidence says the workspace is in use or cannot be told to be idle (section 6.1): an execution running, submitting, waiting for
 // permission or unknown, a held guard, an attached human, or evidence that cannot be read. It also returns the last activity.
 func (m *Manager) busy(ctx context.Context, id workspace.ID) (bool, time.Time) {
+	why, last := m.holdWhy(ctx, id)
+	return why != "", last
+}
+
+// The closed words of why a running workspace is held in use (LIVE-23-D, task #2122): the audit line of an idle stop that did not happen says one of them.
+const (
+	HeldNoEvidence     = "held_no_evidence"     // the Bridge has no evidence or no attached-human source wired, or cannot read its evidence
+	HeldRun            = "held_run"             // an execution is running, submitting, waiting for permission or of unknown end
+	HeldGuard          = "held_guard"           // a guard is held
+	HeldAttached       = "held_attached"        // an exec the Bridge did not start, an open editor, or a Claude the agent found
+	HeldAttachedUnsure = "held_attached_unsure" // the daemon or the agent could not say who is attached
+)
+
+// holdWhy is busy with its reason: "" when nothing holds the workspace, else one of the Held words. The order is the order of busy's rules.
+func (m *Manager) holdWhy(ctx context.Context, id workspace.ID) (string, time.Time) {
 	if m.d.Evidence == nil || m.d.Humans == nil {
-		return true, time.Time{}
+		return HeldNoEvidence, time.Time{}
 	}
 	a, err := m.d.Evidence.Activity(ctx, id)
-	if err != nil || a.Running > 0 || a.Submitting > 0 || a.WaitingForPermission > 0 || a.Unknown > 0 || a.GuardHeld {
-		return true, time.Time{}
+	switch {
+	case err != nil:
+		return HeldNoEvidence, time.Time{}
+	case a.Running > 0 || a.Submitting > 0 || a.WaitingForPermission > 0 || a.Unknown > 0:
+		return HeldRun, time.Time{}
+	case a.GuardHeld:
+		return HeldGuard, time.Time{}
 	}
 	n, reliable, err := m.d.Humans.Attached(ctx, id)
-	if err != nil || !reliable || n > 0 {
-		return true, time.Time{}
+	switch {
+	case err != nil || !reliable:
+		return HeldAttachedUnsure, time.Time{}
+	case n > 0:
+		return HeldAttached, time.Time{}
 	}
-	return false, a.LastActive
+	return "", a.LastActive
+}
+
+// noteHeld writes ONE refused-stop line when a workspace that is quiet for its idle time is still held, and again only when the reason changes or after the hold ended: the person who asks
+// why a workspace has run for a day finds the word in the audit instead of nothing (LIVE-23-D). A failed write is not fatal and is tried again at the next tick.
+func (m *Manager) noteHeld(ctx context.Context, id workspace.ID, why string) {
+	m.mu.Lock()
+	same := m.held[id] == why
+	m.mu.Unlock()
+	if same {
+		return
+	}
+	if err := m.line(ctx, PhaseRefused, Line{Transition: "idle_hold", Outcome: "refused", Reason: why, Workspace: id}); err != nil {
+		return
+	}
+	m.mu.Lock()
+	m.held[id] = why
+	m.mu.Unlock()
+}
+
+func (m *Manager) clearHeld(id workspace.ID) {
+	m.mu.Lock()
+	delete(m.held, id)
+	m.mu.Unlock()
 }
 
 // idleTime is how long a workspace is quiet before the idle stop: the configured time, and when the last work run left processes behind (D122) at least LeftoverIdleMinutes.
 func (m *Manager) idleTime(ctx context.Context, id workspace.ID) time.Duration {
 	d := time.Duration(m.d.Config.IdleStopMinutes) * time.Minute
+	if m.d.Evidence == nil {
+		return d // no evidence wired: nothing to read (FIX-2140 P2-1)
+	}
 	if a, err := m.d.Evidence.Activity(ctx, id); err == nil && a.Left > 0 {
 		d = max(d, LeftoverIdleMinutes*time.Minute)
 	}
@@ -186,6 +236,9 @@ func (m *Manager) Tick(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if r.Status != workspace.StatusRunning {
+			m.clearHeld(r.ID) // what was said of a hold is forgotten when the workspace is seen not running (FIX-2140 P3-1)
+		}
 		switch r.Status {
 		case workspace.StatusRunning:
 			m.idle(ctx, r.ID)
@@ -216,10 +269,18 @@ func (m *Manager) idle(ctx context.Context, id workspace.ID) {
 	if m.d.Config.IdleStopMinutes <= 0 {
 		return
 	}
-	b, last := m.busy(ctx, id)
-	if b {
+	why, last := m.holdWhy(ctx, id)
+	if why != "" {
+		// The clock here is the record's (UpdatedAt), which is not activity (ADR-038 A6 section 11). A run is activity, never idle, so held_run is not said (FIX-2140 P2-2).
+		switch {
+		case why == HeldRun:
+			m.clearHeld(id) // activity ends what was said: the same reason is said again when it comes back
+		case m.d.Now().Sub(r.UpdatedAt) >= m.idleTime(ctx, id):
+			m.noteHeld(ctx, id, why)
+		}
 		return
 	}
+	m.clearHeld(id)
 	since := r.UpdatedAt
 	if last.After(since) {
 		since = last
