@@ -181,7 +181,8 @@ func (f *fakeGH) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(307)
 		case "big":
 			w.WriteHeader(201)
-			_, _ = w.Write([]byte(`{"number": 8, "pad": "` + strings.Repeat("x", 2<<20) + `"}`))
+			// valid JSON with what a careless reader would accept, then more than the bound of padding: only the bound refuses it
+			_, _ = w.Write([]byte(`{"number": 8, "head": {"ref": "cirak/main/a1"}}` + strings.Repeat(" ", 2<<20)))
 		case "slow":
 			select {
 			case <-r.Context().Done():
