@@ -27,11 +27,11 @@ type projectsSocket struct {
 // socket would serve nothing). Set in a read-only process, or one whose registry is not the writer: ignored with a log line, like the admin socket (no
 // socket is created, so the gate's POST answers 502). The path must be neither the admin socket nor the dashboard socket.
 func openProjectsSocket(env func(string) string, pw *projectsWiring, readOnly bool) (*projectsSocket, error) {
-	return openProjectsSocketWith(env, pw, readOnly, nil)
+	return openProjectsSocketWith(env, pw, readOnly, nil, nil)
 }
 
 // openProjectsSocketWith is openProjectsSocket with the check of the limits route (LIMITS-1); nil leaves that route FORBIDDEN `limits_disabled`.
-func openProjectsSocketWith(env func(string) string, pw *projectsWiring, readOnly bool, limits projects.LimitsChecker) (*projectsSocket, error) {
+func openProjectsSocketWith(env func(string) string, pw *projectsWiring, readOnly bool, limits projects.LimitsChecker, apply projects.LimitsApplier) (*projectsSocket, error) {
 	path := env(console.EnvProjectsSocket)
 	if path == "" {
 		return nil, nil
@@ -55,7 +55,7 @@ func openProjectsSocketWith(env func(string) string, pw *projectsWiring, readOnl
 		onb = pw.onboard
 	}
 	srv := &http.Server{
-		Handler: projects.NewConsoleHandlerWithLimits(pw.reg, onb, nil, limits), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		Handler: projects.NewConsoleHandlerWithLimitsApplied(pw.reg, onb, nil, limits, apply), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10,
 	}
 	go func() {

@@ -195,6 +195,7 @@ func wireProjectBindings(lc *lifecycleWiring, rt *workspaceRuntime, pw *projects
 	git, _ := exec.LookPath("git") // an absent git leaves no seeder: a project's workspace is then refused `seeder_not_wired`, never made empty
 	lc.setBindings(rt, b, pw.cfg.MaxProjects, projectSeeder(rt, pw.cfg, git, os.Getuid()))
 	rt.Ensurer().setProjectLimits(registryLimits(pw.reg))               // LIMITS-1: a project's console limits go into the Create of its workspace
+	rt.Provider().SetWantedLimits(wantedLimits(pw.reg, rt.templates))   // LIMITS-2: and into a start of one that exists (a lower memory), the console's change reaches a running one through limitsApplier
 	rt.Provider().SetProjectRuns(registryRuns(pw.reg))                  // its max_runs is read at each run (task #2044): a change counts at the next run, in the same container
 	rt.Ensurer().setProjectMaxWorkspaces(registryMaxWorkspaces(pw.reg)) // D136 (SPLIT-1): the number of workspaces is read at each create of a new name
 	if lc.catalog != nil {

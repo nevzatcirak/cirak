@@ -35,6 +35,8 @@ type Config struct {
 	// HostMemoryMiB is workspace.host_memory_mib (LIMITS-1, ADR-022 A2 section 5.4): the most the memory limits of the running workspaces may add up to. A start that would pass it
 	// is refused workspace_host_full. Zero: not checked.
 	HostMemoryMiB int
+	// WantedLimits says what the limits of a workspace should be now (its project's settings under its template, LIMITS-2); false: nothing is wanted, the container keeps what it has. Nil: never.
+	WantedLimits func(ctx context.Context, r workspace.Record) (workspace.Limits, bool)
 	// HostDiskGiB is workspace.host_disk_gib (SPLIT-1, ADR-022 A2 section 5.4): the most the disk_gib of the workspaces that are not deleted may add up to. A create that would pass it is
 	// refused workspace_disk_full; under an xfs project quota (DiskBound "quota") it is not counted, the quota is the bound. Zero: not checked.
 	HostDiskGiB int
@@ -105,6 +107,7 @@ type Provider struct {
 	cuidMu     sync.Mutex
 	cuser      map[workspace.ID]string    // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
 	cfwds      map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
+	limMu      sync.Mutex                 // LIMITS-2: one apply of limits at a time (the daemon's update and the record are one step)
 	runMu      sync.Mutex                 // SHARE-1 (ADR-022 A2 2.5): the runs of each workspace that are starting or running, counted where the starts are made, against max_runs
 	runN       map[workspace.ID][]string  // the container working directory of each run that holds a slot, per workspace
 	projRunsMu sync.Mutex                 // the source of a project's max_runs (SetProjectRuns)
@@ -457,8 +460,8 @@ func (p *Provider) checkDiskSum(recs []workspace.Record, disk int) error {
 
 // reserveHostMemory refuses a start that would take the memory limits of the running workspaces, with this one's, over workspace.host_memory_mib (ADR-022 A2 section 5.4: a limit is a
 // cap, not a reservation, so the sum is the operator's bound on the overcommit). The check and the reservation are one step under memMu, because a workspace's record becomes `running`
-// only at the end of Start, many daemon calls later (FIX-2022, review #2024 P2-1): the sum counts the running records and the reservations of the starts in flight (a workspace once: its
-// reservation is not added where its record already runs), and the caller releases its own with the returned function when its record is `running` or the start failed. The workspace being
+// only at the end of Start, many daemon calls later (FIX-2022, review #2024 P2-1): the sum counts the running records and the reservations of the starts in flight (a workspace once: a
+// running one at the larger of its record and its reservation, so that a raise in flight counts at its new value), and the caller releases its own with the returned function when its record is `running` or the start failed. The workspace being
 // started is not counted twice. Without a bound it reserves nothing.
 func (p *Provider) reserveHostMemory(ctx context.Context, r workspace.Record) (func(), error) {
 	if p.cfg.HostMemoryMiB <= 0 {
@@ -479,7 +482,11 @@ func (p *Provider) reserveHostMemory(ctx context.Context, r workspace.Record) (f
 		}
 		running[o.ID] = true
 		l, _ := p.limitsOf(o)
-		sum += l.MemoryMiB
+		m := l.MemoryMiB
+		if h, ok := p.memResv[o.ID]; ok && h.mib > m { // FIX-2058 (review #2061 P2-1): a raise in flight of a running workspace counts at its new value until its record is put
+			m = h.mib
+		}
+		sum += m
 	}
 	for id, h := range p.memResv {
 		if id != r.ID && !running[id] {
@@ -748,6 +755,11 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	}
 	if err := p.verify(ctx); err != nil {
 		return err
+	}
+	if nr, _, err := p.settleLimits(ctx, id); err != nil { // LIMITS-2: a container that is not running takes every wanted limit before it starts (a lowering of memory included)
+		return err
+	} else {
+		r = nr
 	}
 	disk := p.disk(r.Template)
 	if !r.Limits.IsZero() {
