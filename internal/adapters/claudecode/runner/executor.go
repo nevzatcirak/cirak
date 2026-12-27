@@ -273,6 +273,19 @@ func (e *Executor) checkCommandFor(dir string) error {
 	return checkCommandFile(e.cfg)
 }
 
+// preflightText is what a person is told when the preflight of a run refuses it: the closed word of a refusal of the Spawner (and its sentence, when the word has one: the workspace's
+// container is one of another release, its body is not the pinned one, its runs are full) and nothing else; any other failure is the generic sentence, as it always was (START-23, task
+// #2099: "the wrapper failed validation" said neither why nor what to do for a workspace an earlier release made).
+func preflightText(err error) string {
+	var sr StartRefusal
+	if errors.As(err, &sr) {
+		if t := StartRefusalText(sr.StartRefusedWord()); t != "" {
+			return t
+		}
+	}
+	return "the wrapper failed validation"
+}
+
 func checkRoot(root string) error {
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
 		return errors.New("root is not absolute and clean")
@@ -470,7 +483,7 @@ func (e *Executor) preflight(r *run) error {
 		return execution.Fail("FORBIDDEN", "session root failed the path checks")
 	}
 	if err := e.checkCommandFor(s.Root); err != nil {
-		return execution.Fail("FORBIDDEN", "the wrapper failed validation")
+		return execution.Fail("FORBIDDEN", preflightText(err))
 	}
 	if su := e.cfg.SingleUser; su != nil {
 		// ADR-021 A1: the resume value is the admitted transcript of exactly this session, and the root must not
