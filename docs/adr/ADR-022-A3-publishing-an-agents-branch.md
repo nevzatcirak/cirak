@@ -1,0 +1,228 @@
+# ADR-022 Amendment A3: the Bridge publishes an agent's branch, the credential never enters a container (PUSH-REC)
+
+Date: 2026-12-27. Status: **PROPOSED** (task #2125; a record only: **no code, nothing built**; two reviews follow). It answers the gap the live test of rc.23 left: the loop closes up to a **local commit**
+in the workspace, and nothing in the product can bring that commit to GitHub (`CanPush` is false in every answer: `cmd/cirak/workspaceensure.go`, "nothing reads a profile login yet: a seeded workspace
+cannot push"). **D150** (the maintainer, 27 December, "Önerin ile devam edelim"): **Chat may publish an agent's branch and open its pull request without his approval for each one**, inside the bounds
+this record proposes and he accepted: the GitHub credential never enters a container; the Bridge takes the branch out, checks it and pushes it itself; only names below `cirak/`; never `main` or
+another branch, never with force. **The merge stays his in every case.** The question the task carried is therefore answered and is not reopened here. This record changes **no D-item**; it changes
+ADR-022 A1 section 5 ("Origin and a push") only by adding a second way beside the one it describes. Facts are marked **VERIFIED** (read in the code or the record named, 2026-12-27, `main` `0db3eff2`)
+or **UNVERIFIED** (from memory, from a vendor page not re-read here, or not tried). Nothing was run: no GitHub, no daemon, no container.
+
+## 0. Summary
+
+1. **The tool.** `publish_branch{project, workspace, agent?, pull_request?}` for Chat (and the same action for the console). The Bridge asks the workspace's own image, in a **helper container
+   with no network and the work tree read-only**, for a **git bundle** of the one branch `cirak/<agent>` since a commit the Bridge's own clone knows (the method of the export of WS-DELETE-2). The
+   Bridge checks the bundle **on its own side**, in its own clone, with a closed git environment, and pushes the result itself, with its own credential, to **`cirak/<workspace>/<agent>`** on the
+   project's remote. It then, if asked, opens a pull request (draft by default) with a title and text from Chat. **The merge is never done by it.**
+2. **The credential** is a **write credential of the Bridge**, separate from the clone's read-only one (ADR-033) and **separate from every profile login** (ADR-038 A2/A4: those are mounted into
+   containers). It is read only by the push helper of the Bridge. **It never enters a container, a request, a log or an audit line.** First slice: a **fine-grained token in a `0600` file** the
+   maintainer makes, scoped to the repositories he names (the shape of ADR-033 section 4, Phase 1); then a write-only form in the console; later a GitHub App token per push (section 3).
+3. **What a push from inside the container would be, and why not.** Compared in section 2: a token in the container reads and writes **every repository the login reaches**, to any code the agent runs.
+4. **The checks** (section 4): a bundle that is not exactly the one branch, whose prerequisites the Bridge's clone does not hold, that is over the bounds, whose objects fail `fsck`, that is not a
+   descendant of the recorded base, that **changes `.github/workflows`** (refused by default, said in a sentence), or whose target name is not the closed one, is refused with a closed word and **nothing
+   is pushed**.
+5. **The honest residual (section 6):** a pushed branch **runs the repository's CI** before anyone looks (a `push` or `pull_request` workflow of the **same** repository gets its secrets). The workflow-file
+   refusal does not cover what the workflows run (`Makefile`, test files, `package.json` scripts). This is the largest new risk of the record; the options are section 6 and **PUB-DQ-1**.
+6. **Slices** (section 9), each with an estimate: PUB-1 the branch end to end (L), PUB-2 the pull request (M), PUB-3 the console form and card (M), PUB-4 the upkeep of the published refs (S), PUB-5 a per-push
+   App token or a fork (L, later, a decision).
+
+## 1. What is true today (read off `main` `0db3eff2`)
+
+| # | Fact | Status |
+|---|---|---|
+| F1 | A workspace's repository is the Bridge's own clone copied by `git clone --no-local --no-hardlinks --template= --no-tags --single-branch`, then `origin` set to the https URL built from the registry's `remote`; since A2 each agent has its own repository at `/work/<agent>` with the branch **`cirak/<agent>`** made by the Bridge (`git branch` + `git symbolic-ref`, no checkout). Layout 1 workspaces have one repository at `/work`. | **VERIFIED** (ADR-022 A1 section 5, A2 section 2) |
+| F2 | The container's user can write `work/`, including `.git/config`, hooks, refs and objects. **Everything in a workspace's repository is the agent's, and so is hostile until proven otherwise.** The Bridge runs git in `work/` once (the seed) and never again with its own identity; a host git over a repository the container wrote is refused by design (ADR-038 6.3, ADR-023 F1). | **VERIFIED** (A1 section 5 "Hooks and `core.fsmonitor`"; A2) |
+| F3 | The Bridge's clone has `origin` = the validated URL; `verifyClone` refuses a hook, an alternate, a graft, a second remote; it is fetched into once per first seed (ADR-033 A1) with `fetch.fsckObjects`, a private `HOME`, `GIT_CONFIG_NOSYSTEM`, and the clone's credential helper scoped to `https://github.com/<org>/` with `credential.useHttpPath`. | **VERIFIED** (ADR-033 A1 sections 2 and 3) |
+| F4 | The clone's credential is a fine-grained **read-only** PAT in a `0600` file read only by a helper git runs; ADR-033 section 4: "**this ADR grants no write credential**"; Phase 2 "together with the first write need (push, a pull request)": a **GitHub App** (1 h tokens). | **VERIFIED** (ADR-033 section 4) |
+| F5 | The console's GitHub connection (ADR-038 A4 CN5, device flow) stores **one broad token** ("all my repositories", least privilege: no) as the profile secret `github_token`, which a workspace of that profile receives as the `gh` host file; `untrusted` templates may name no profile with a secret. | **VERIFIED** (A4 sections 3 and the card, A2 2.1 (c)) |
+| F6 | WS-DELETE-2 (PR #2052, **not yet on `main` at this base**; it is the next to be merged) runs `cirak-ws-run export` in a short-lived **helper container** of the template's image, the workspace's uid, **no network**, root file system read-only, the work tree **read-only**, a scratch directory writable; git runs **there** with a closed environment (no hooks, no fsmonitor, no external diff or textconv, no global or system configuration, `safe.directory`), the configuration overrides that close every program the repository names (`GIT_CONFIG_COUNT`, with a canary for a git that ignores them), a bound on the bytes of the whole scratch directory and on the repositories (32); it writes `work.bundle` and the Bridge reads the files (no link followed, bounded). | **VERIFIED** (A14 slice 2 and the PR's code; the PR is not merged) |
+| F7 | `CanPush` and `branch` are in the answer of `create_session{project}` (`internal/mcp/create.go`); `CanPush` is false because no login is read. A push from **inside** the container needs the profile's GitHub login, the egress allow list and an `origin` that A1 set to the https URL. | **VERIFIED** (`create.go:186`, `workspaceensure.go`) |
+| F8 | The Bridge writes to a project through the console and Chat only by operator-granted words (`onboard`, ...): a Chat tool exists only for a principal whose file grants it. | **VERIFIED** (A1 section 6, ADR-033 section 2) |
+| F9 | ADR-042 puts the machine's workspaces behind a closed set of provider calls and streams; the registry, the clones, the audit, the **secrets** and the scheduler stay on the server. | **VERIFIED** (ADR-042 section 1, F1, F3) |
+| F10 | GitHub: a `push` event of a branch and a `pull_request` event of a branch **of the same repository** run the repository's workflows, and those get the repository's secrets (a fork's pull request does not). A fine-grained token that pushes a file under `.github/workflows` needs the **Workflows** permission (a classic token, the `workflow` scope). A branch protection or ruleset can forbid pushes to `main`. | **UNVERIFIED** (from memory of GitHub's documentation; not re-read for this record: PUB-1's review or the live check must read the pages and record their text) |
+
+## 2. Where the credential lives: four ways, compared
+
+| Way | Reach of the credential | Who can read it | What an injected or hostile agent can do with it | Cost |
+|---|---|---|---|---|
+| **A. A push from inside the container** (a profile's login mounted, `git push` by the agent) | **every repository the login reaches** (the device-flow token is "all my repositories"; even a fine-grained one reaches every repository chosen when it was made, for as long as it lives) | **every process of the container user**: the agent, the editor's terminal, any dependency it installs | read and write **any branch of any of those repositories, `main` included**, change workflows, delete a branch, push force if the repository allows, send the token out through whatever the egress list allows (`github.com` is on it, and gists, issues and the API are `github.com` too) | none: it exists (`CanPush`), needs the egress list and the login |
+| **B. A deploy key per repository** (SSH, write enabled) | exactly **one** repository | the container, if the key is mounted; or the Bridge, if it holds it | write to **every branch of that repository**, `main` unless protected; **cannot open a pull request** (no API); one key per repository, written and kept by hand | one key per project; SSH egress and host key pinning; no pull request |
+| **C. A token the Bridge holds and pushes with itself** (this record) | the repositories the maintainer chose when he made it (fine-grained: `contents:write`, `pull_requests:write`; **never** `workflows`, `administration`, `secrets`) | **only the Bridge's push helper** (a `0600` file read through git's helper protocol, as ADR-033's) | **nothing**: it is not in a container. What the agent can do is limited to what the Bridge's code does with a bundle it checked: one closed branch name, never `main`, never force | the Bridge's own checks (section 4); one more secret on the Bridge's host; the same-user residual of ADR-033 section 4 applies **if** OpenCode and the Bridge share an OS user |
+| **D. A GitHub App** (Phase 2 of ADR-033) | **one repository per token**, permissions narrowed per token, **1 hour** | the Bridge (the app's private key, `0600`) | as C, and the stolen token dies in an hour and names one repository | the Bridge signs a JWT and calls `api.github.com`; the maintainer registers an app (like the OAuth app of CN5); more code |
+
+**Choice: C now, D later.** C is the smallest thing that keeps the credential out of the container: **the agent never holds, sees or can ask for it**, which A and B cannot say. The one thing C does not
+solve is that a token with `contents:write` can write **any** branch the repository's rules allow: "never `main`, only `cirak/...`" is **the Bridge's code**, so the **second wall is the repository's own**
+(a branch protection or ruleset on `main`, and on every branch that matters, which the maintainer sets once and the record asks for in the deployment step). D narrows the reach in time and to one repository
+and is the right end state; it is a decision of its own (PUB-DQ-3), not a reason to wait.
+
+**Why not the console's GitHub connection (F5).** That token is **already a container secret** (delivered as the `gh` host file) and is the broad "all my repositories" class. Using it for the Bridge
+would make the agent's own login the Bridge's publisher: the exact credential the agent can read. The Bridge's publishing credential is **a second, separate entry**, named for what it is
+(`publish_github_token`), **never written to the profile, never mounted, never offered to a template**; the console's form for it (PUB-3) is the write-only form of HP1, on its own card, with an expiry
+date (30 to 90 days, as ADR-033).
+
+**Private repositories.** C and D work as they do for the clone: the token reaches the repositories chosen, public or private; the push goes to the same `remote` the clone came from (`Remote.URL()`,
+validated, never from a request). A project onboarded from a remote the token does not reach answers `publish_credential_rejected` (section 7), not a leak.
+
+## 3. The design
+
+### 3.1 The steps (one `publish_branch` call)
+
+1. **Gates, before any work.** `publish.enabled` (operator key, **off by default**); the principal's file grants `publish` (F8); the project and the workspace exist, the workspace is the project's and is
+   a Docker workspace of this Bridge (section 8 for others); the agent exists in it; the credential file is present and passes the same file checks as ADR-033's (owner, `0600`, no group or other
+   writable ancestor). A failure is a closed word (section 7) and **nothing else happens**.
+2. **One at a time per project.** The project's root lock (the lock of the seed and the refresh): no publish and no refresh of one project run together, and a second publish of the same
+   `<workspace>/<agent>` meanwhile is refused `publish_busy`. An **`idempotency_key`** (the same rule as the other write tools: 8 to 128 characters) makes a replay return the first answer and push
+   nothing twice.
+3. **The bundle, made inside.** The provider's closed call `Bundle(ctx, workspace, agent, base, max)` runs a helper container **exactly like the export's** (F6: no network, read-only root, work tree
+   read-only, the closed git environment and the closed programs) with a **new fixed command** of `cirak-ws-run`, `bundle <agent> <base-sha> <max-bytes>`: it makes
+   `git bundle create <scratch>/branch.bundle refs/heads/cirak/<agent> ^<base-sha>` for the **one** ref, and writes **nothing else** (no diff, no untracked files: **only commits are published**). The
+   agent name is checked against A2's `^[a-z][a-z0-9-]{0,15}$` and the base against 40 hex digits **before** git is started. The helper works on a **running** workspace too (the work tree is a bind of
+   the same host directory, read-only for the helper, as the export's); the bundle is whatever the branch pointed at when git read it. A branch that does not exist or has no commit since `base` is
+   `publish_no_commits` ("nothing new on `cirak/<agent>`"). **`base`** is the commit the Bridge itself recorded when it made the agent's copy (A2: "the page shows each agent's start commit"), or the
+   **last commit it published** for this agent (section 3.4): never a value from the request.
+4. **The bundle, checked outside** (section 4), in the **Bridge's own clone** of the project, as the refresh is: the same closed environment (private empty `HOME`, `GIT_CONFIG_NOSYSTEM`,
+   `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `protocol.allow=never` except the bundle file, `gc.auto=0`), no checkout, the working tree untouched. The bundle is **read from a file the Bridge
+   copied out of the scratch directory through an `os.Root`, a regular file, no link, within the byte bound**. No git ever runs in the container's repository.
+5. **The push**, by the Bridge, with git, from its own clone, in the closed environment plus the publish credential through a URL-scoped helper (never argv, environment, URL or the clone's
+   `.git/config`): `git push --atomic --no-follow-tags -- <remote URL> refs/cirak/incoming/<ws>/<agent>:refs/heads/cirak/<ws>/<agent>`. **No `+`, no `--force`, no `--force-with-lease`,
+   no `--delete`, no `--mirror`, no `--all`, no `--tags`**: the refspec is one fixed shape built element by element from validated names. **Before** it, `git ls-remote` of that one ref: if it exists
+   and is **not** the commit the Bridge recorded as its own last publication, the answer is `publish_name_taken` and nothing is pushed (a branch the Bridge did not make is never touched, even by a
+   fast-forward). GitHub's own refusal of a non-fast-forward is a second wall for the race between the two commands.
+6. **The record and the audit** (3.3), the answer, and the clone's refs updated (3.4).
+7. **Optionally the pull request** (PUB-2, section 5).
+
+### 3.2 The name
+
+`cirak/<workspace>/<agent>`: `<workspace>` is the workspace's name (A2: the one the person gave or the Bridge's `main` for the first), `<agent>` the agent's. Both are matched against
+`^[a-z][a-z0-9-]{0,31}$` **by the Bridge**, and the whole name must pass `git check-ref-format --branch` (run as a check, in the closed environment). It is **always built here**, never taken from a
+request: Chat chooses *which* agent, not a name. A remote that already has a branch `cirak/<workspace>` (a ref cannot be both a branch and a directory of branches, as in A2) is
+`publish_name_taken`. A name below `cirak/` that the **person** wants (a better one for the pull request) is PUB-DQ-7: Chat could give a **suffix** `[a-z0-9-]{1,32}`, never a whole name; not in the
+first slice.
+
+### 3.3 The audit line and the record
+
+An audit line `workspace_publish` (the AUDIT-01 family; attempt and result, as `workspace_action`): the principal, the project, the workspace id, the agent, the **branch name** (a closed, validated string),
+the base and the tip (40 hex digits each), the number of commits, the bytes, the outcome (`pushed`, `refused:<word>`, `failed:<word>`), and for a pull request its number. **Never** a token, a URL with
+credentials, git's output, a commit message, a file name, the PR title or body. The Bridge keeps a small record of its own, **`<registry_dir>/<project>/published.json`** (a decoder that refuses
+unknown fields, written atomically): per `<workspace>/<agent>`, the **last commit pushed**, its time, and the pull request number. It is what "a branch the Bridge made" means in step 5 and what the
+next bundle's `base` is. The record is the Bridge's, outside every root the container sees.
+
+### 3.4 How the project's clone learns the new branch
+
+The checked bundle is fetched into the Bridge's clone as **`refs/cirak/incoming/<ws>/<agent>`** (step 4), and after a successful push **moved to `refs/cirak/published/<ws>/<agent>`**: refs
+outside `refs/heads` and `refs/remotes`, so **no refresh, no seed and no `verifyClone` reads them as a branch**; the clone's single-branch refspec is unchanged. They keep the objects alive for the
+next incremental bundle and count against `projects.clone_max_bytes` (PUB-4: a published ref is dropped once the remote's default branch contains its commit, which the next refresh can see, or after a
+number of days). After the **maintainer merges**, the ordinary refresh (ADR-033 A1, before the next first seed) fetches the default branch with the merged work, as it does today.
+
+### 3.5 A stopped workspace
+
+The helper does not need the workspace's container: the work tree is on the host (`<state_dir>/<id>/work`), the helper is its **own** short-lived container (F6), so **a stopped or never-started
+workspace publishes**, and so does a running one. A workspace that is being **removed** (WS-DELETE) holds the same root lock and the answer is `publish_busy`. After a removal the branch lives on GitHub
+and in the published ref; the removal receipt's text can say "published as `cirak/...`" (PUB-4).
+
+## 4. What the Bridge checks, and what each check stops
+
+All of these run on the Bridge's side, after the helper, before anything leaves. Each is a closed word (section 7) and each has a test and a mutant in PUB-1.
+
+| # | Check | Stops |
+|---|---|---|
+| 1 | The scratch directory holds **exactly** `branch.bundle`, a regular file, within `publish.max_bundle_bytes` (default 64 MiB); copied through an `os.Root`, no link followed | a link or a planted file read as the bundle; an over-size answer |
+| 2 | `git bundle list-heads` shows **exactly one** ref and it is `refs/heads/cirak/<agent>`; the bundle format is v2 or v3, with **prerequisites** (a bundle with none carries the whole history: refused) | a bundle of every branch, a tag, another ref, a change of `main`, a "full" bundle that would hide an unrelated history |
+| 3 | `git bundle verify` against the **Bridge's clone**: every prerequisite is a commit the clone already has, and **`base` is among them** | a branch that does not descend from a commit the Bridge knows; objects the Bridge cannot place |
+| 4 | The fetch into `refs/cirak/incoming/...` with **`transfer.fsckObjects=true` and `fetch.fsckObjects=true`** and `--no-tags --no-recurse-submodules`, then `git rev-list --objects` is **connected** (`fsck --connectivity-only` on the new tip) | a malformed or truncated pack; a missing object; a hostile object git rejects |
+| 5 | **Bounds:** the commits since `base` at most `publish.max_commits` (default 200), the changed paths at most 5 000 (`git diff-tree -r --name-only --no-renames --no-ext-diff --no-textconv`, which reads trees only and runs **no** filter or driver), no merge commit of another history (`git merge-base --is-ancestor base tip`) | a push that is a rewrite of history, a flood of commits, a tree no person can review |
+| 6 | **`.github/workflows/` (and the file `.github/dependabot.yml`) changed since `base` is refused by default**, `publish_workflow_change`, with the sentence "this branch changes the repository's CI workflows; the Bridge's token has no right to, and does not publish them: push it by hand" (PUB-DQ-4: whether the whole of `.github/` and `CODEOWNERS` are on the list) | a token with the Workflows permission by accident; an agent that edits what runs with the repository's secrets |
+| 7 | The remote name is **built here** and passes `check-ref-format`; `ls-remote` shows the ref absent or equal to the recorded last commit | a branch of someone else overwritten, `main`, a name an agent chose |
+| 8 | The push is **one refspec, never forced**; a non-fast-forward is GitHub's refusal (`publish_remote_changed`) | any history rewrite on the remote |
+
+**What the checks do not do, said plainly.** They do not read the **content** of the commits: a commit can add a backdoor, a secret, a hostile dependency or a script a workflow runs (section 6).
+The maintainer's **merge is the review**; D150 puts the approval there and not on each push. They do not sign the commits (the author is whatever the agent set; the pusher is the token's owner).
+
+## 5. The pull request (PUB-2)
+
+`pull_request: {title, body, draft?}` on the same call (or a second call `open_pull_request` on a published branch). **Bridge-built request** to the REST API of `api.github.com` for the
+project's own `owner/repo` (never from the request): `POST /repos/{owner}/{repo}/pulls` with `head` = the branch name, `base` = the clone's default branch (read from the clone, not from Chat), `draft`
+**true by default**, `title` (at most 200 characters, no line break, printable) and `body` (at most 8 KiB). The body gets a **fixed footer** ("Opened by Cirak from workspace `<ws>`, agent `<agent>`; the merge is the maintainer's"), and a text with an `@` followed by a name character is **refused**, `publish_pr_mention`, with the sentence "the text may not mention a person with @", because rewriting text silently is worse than a clear refusal (PUB-DQ-6). The answer's URL is **built** by the Bridge from the number
+(`https://github.com/<owner>/<repo>/pull/<n>`), never copied from the response. A pull request that exists already for that head is **found** (`GET /pulls?head=<owner>:<branch>&state=open`) and
+returned, not made twice. If the branch is pushed and the PR call fails, the answer says **both** ("the branch is pushed; GitHub did not open the pull request: <word>"): a push is never rolled back.
+No label, assignee, reviewer or auto-merge is set in the first slice, and **no call but these two goes to GitHub**.
+
+## 6. Threat model and the residual that matters
+
+| Threat | What stops it | What is left |
+|---|---|---|
+| The agent reads or exfiltrates the credential | it is not in a container, a mount, a request, a log, an environment or an argv; it is read only through git's helper protocol by the Bridge's push; `untrusted` and every template are unchanged | the same-user residual of ADR-033 section 4 where OpenCode and the Bridge share an OS user (the file is `0600` of the same user): **no worse than the clone's token today, but write**, so the **write** token's file is added to `claudeDenyList` explicitly (the rule of ADR-033) and PUB-1 pins it with a test and a mutant |
+| A hostile `.git` in the work tree makes the Bridge run a program | no git runs on it: only a bundle, made by git **inside** the helper with the programs closed (F6), and read here as a pack | a git bug in the pack or bundle parser, the risk the clone and the refresh already take from GitHub's own data |
+| The agent publishes under another name, over `main`, over a branch of a person | the name is built here; one refspec; no force; `ls-remote` check against the Bridge's own record; the repository's branch protection | a token with `contents:write` can write any unprotected branch **if the Bridge's code were wrong**: the **ruleset on `main` is asked for** (deployment step), and PUB-1 has a test that no `refs/heads/main`, `refs/heads/<anything but cirak/>` and no `--force` ever reaches git's argv |
+| A flood: a loop of `publish_branch` | one at a time per project, `publish.max_per_hour` (default 10 per project) and `publish.max_open_pull_requests` (default 5 per project, counted from the record), refused in plain words (`publish_limit`) | a person can raise the numbers |
+| A huge or malformed bundle | the byte bound at the helper (`max-bytes`), at the copy, in the fetch; the commit and path bounds; the time bound (`MaxPublishTime`, 120 s) with `SIGKILL` and `cleanPartial` as the refresh | disk during the fetch (counted against `clone_max_bytes`; a clone past it is refused first) |
+| A pull request text with a link or `@` | the length bounds, no `@name`, a fixed footer, draft by default | a link is allowed; the text is Chat's and the merge is a person's |
+| **The pushed branch runs the repository's CI with its secrets** | the workflow files are refused (check 6); a draft PR; D150's bounds | **This is the real residual.** A workflow with `on: push` or `on: pull_request` of the **same** repository gets the repository's secrets (F10, UNVERIFIED). The agent can change a script, a test or a build file those workflows run, and the code runs on GitHub's runners **before a person sees the branch**. Mitigations that are the repository's, not the Bridge's: workflows that need secrets run only under an **environment with required reviewers**, or only on `main`/`pull_request_target` from a trusted base; `GITHUB_TOKEN` default permissions read-only. A **fork** removes it (a pull request from a fork gets no secrets): PUB-5, **PUB-DQ-1** |
+| The Bridge's token is stolen from the Bridge | a short expiry (30 to 90 days) in the runbook; scoped to the named repositories; no `workflows`, no `administration`; D (an App) makes it one hour and one repository | until D, a stolen token writes any unprotected branch of the repositories it was made for |
+
+## 7. Errors, in sentences
+
+Each answer carries a **closed word** and **one fixed sentence**, with no GitHub text, git output, path or URL:
+
+| Word | Sentence |
+|---|---|
+| `publish_off` | "Publishing is switched off on this Bridge." |
+| `publish_not_granted` | "This principal may not publish." |
+| `publish_no_credential` | "The Bridge has no GitHub credential for publishing. The person sets one in the console, or the operator in the file." |
+| `publish_credential_rejected` | "GitHub refused the Bridge's credential for this repository (expired, or not allowed). The person renews it." |
+| `publish_busy` | "Another publish or a removal of this project is running. Try again." |
+| `publish_limit` | "Too many publishes or open pull requests for this project this hour." |
+| `publish_no_commits` | "There is nothing new on `cirak/<agent>`. Commit the work on that branch first." |
+| `publish_bad_bundle` / `publish_not_descendant` | "The branch could not be taken out of the workspace safely." / "The branch does not continue from the commit the workspace was made from." |
+| `publish_too_big` | "The branch is larger than the Bridge publishes (bytes, commits or files)." |
+| `publish_workflow_change` | "This branch changes the repository's CI workflows. The Bridge does not publish those; push the branch by hand." |
+| `publish_name_taken` | "A branch of that name exists on GitHub and the Bridge did not make it (or it changed)." |
+| `publish_remote_changed` | "GitHub refused the push because the branch moved. Nothing was overwritten." |
+| `publish_protected` | "GitHub's branch rules refused the push." |
+| `publish_pr_mention` / `publish_pr_failed` | "The text may not mention a person with @." / "The branch is pushed; GitHub did not open the pull request." |
+| `publish_unreachable` | "The Bridge could not reach GitHub. Nothing was pushed." |
+
+## 8. Several machines (ADR-042)
+
+The bundle is the **one** thing that must come from the workspace's machine: it is a **new closed provider call** beside the export's (`Bundle(workspace, agent, base, max)`: a name, a name, 40 hex digits, a
+bound; the answer a bounded stream of one file), carried by the same link. **The credential, the clone, the checks, the push, the pull request and the record stay on the server** (F9): a machine
+**never holds the publishing credential**, which is the property that makes a Mac or a Windows machine of the person safe to add. A workspace of a machine that is off or whose link is down answers
+`publish_unreachable`. ADR-042's list of what the Docker provider has beside the interface gains one line.
+
+## 9. Slices (each a PR, RED first, mutants killed, reviews as always)
+
+| Slice | What | Estimate (one worker, with its review fixes) |
+|---|---|---|
+| **PUB-1: the branch, end to end** (the smallest slice that closes the loop) | `cirak-ws-run bundle` in the helper; `Provider.Bundle`; `internal/publish` (the checks of section 4, the push, `published.json`, the audit line, the limits, the idempotency key); the tool `publish_branch` **without** a pull request; `publish.enabled`, `publish.credential_file`, `publish.max_*` keys; `claudeDenyList` for the credential; the operator's `publish` word. **The credential is a file the maintainer makes**, read by a helper as ADR-033's. Tests: the fake daemon and **real git**, the remote a local bare repository (the https URL rewritten, as the clone's tests do), a table of hostile bundles (a second ref, a tag, no prerequisites, a foreign prerequisite, a truncated pack, a workflow change, a name that is taken, a non-descendant), a test that the **argv never contains `+`, `--force`, `main`**, a canary that no token reaches a log or an environment. Mutants for each check. | **L**: about 3 working days, plus review fixes (~2) |
+| **PUB-2: the pull request** | section 5: the REST call, draft by default, the mention refusal, the existing-PR lookup, the answer's built URL; a fake GitHub (`httptest` over TLS, the CN5 pattern) | **M**: about 1.5 days |
+| **PUB-3: the console** | the write-only credential form (HP1 pattern; its own card; the expiry date; never the profile's login), the "Publishing" card (on/off, credential present and its expiry, the last publishes), `cirak doctor` lines, `can_publish` in the answer of `create_session{project}` | **M**: about 2 days |
+| **PUB-4: upkeep** | published refs dropped when the default branch contains them; the removal receipt names a published branch; the count of open pull requests refreshed from the record | **S**: about 1 day |
+| **PUB-5: a per-push App token, or a fork** (a decision, **later**) | D: the Bridge mints a 1-hour token narrowed to one repository per push. Or a **fork** of the project under the maintainer's account, the push to the fork, the pull request from it (no repository secrets in its CI). | **L** each: 3 to 4 days |
+
+**UNVERIFIED across all slices:** a push to github.com with the credential helper (the tests use a local remote); GitHub's text for each refusal; the rate limits; the event rules of F10. The
+**live check** (the maintainer's, on a repository he names, with the ruleset on `main` set): publish a one-commit branch; publish a second commit (an incremental bundle); try to publish a workflow
+change (refused); try a name that exists (refused); open a draft PR; revoke the token and see `publish_credential_rejected`.
+
+## 10. Decided (D150), and questions left
+
+**Decided by D150 (27 December):** Chat may publish an agent's branch and open its pull request **without the maintainer's approval for each one**; the credential never enters a container; the Bridge
+takes the branch out, checks it and pushes it; names only below `cirak/`; never `main` or another branch; never force; **the merge is his**.
+
+**Left for him (none blocks PUB-1, none changes a D-item):**
+
+- **PUB-DQ-1: the pushed branch runs the repository's CI with its secrets (section 6).** (a) Accept for now and ask the repositories to run secret-using workflows only under an environment with
+  required reviewers (*recommended for PUB-1*); (b) publish to a **fork** (PUB-5), which also keeps `cirak/*` branches out of the repository.
+- **PUB-DQ-2: who may enable publishing.** The operator key `publish.enabled` (off) and the principal's `publish` word; a per-project switch (a project's `publish: true`) is cheap and *recommended*, so a
+  repository the maintainer does not want published stays closed even when the capability is on.
+- **PUB-DQ-3: the credential.** (a) a fine-grained token in a file, then the console form (*recommended*, C); (b) go straight to an App (D), more work before the first push.
+- **PUB-DQ-4: what a "workflow change" is.** The first slice refuses `.github/workflows/` and `.github/dependabot.yml`; the whole of `.github/`, `CODEOWNERS` and a repository's release scripts are candidates.
+- **PUB-DQ-5: draft by default.** *Recommended yes*; a person marks it ready.
+- **PUB-DQ-6: `@` in a pull request text.** Refused (this record) or neutralised; *recommended: refuse*.
+- **PUB-DQ-7: a name from the person** (a suffix Chat may give). Not in PUB-1.
+- **PUB-DQ-8: publishing a layout-1 workspace.** Its one agent is `main` and its branch is the seed's (A1 2.4: no `cirak/main` exists there); it needs either the branch to be made once (a second git run in `work/`, which A1 refuses) or a publish of the **current branch's** commits under `cirak/<workspace>/main` from the helper's own `HEAD`. *Recommended:* the second (the helper reads `HEAD`; the Bridge still names the remote branch), and a layout-1 workspace says so in the answer.
+
+## 11. What this record does not claim
+
+It builds nothing. It does not say GitHub's behaviour in F10 is as remembered. It does not make a **commit** (the agent does, in its workspace), does not pull a remote branch back into a workspace, does
+not sign anything, does not resolve a conflict, does not merge, does not publish **uncommitted** work, does not publish to a second remote or another forge, and does not make "a push from
+inside the container" safe: that way, with a profile's login, stays as it is (A1 section 5) and is **not** what Chat is given.
