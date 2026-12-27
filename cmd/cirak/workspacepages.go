@@ -92,7 +92,7 @@ func (p *workspacePages) Workspaces(ctx context.Context) (dashboard.WorkspacesMo
 		}
 		m.Rows = append(m.Rows, dashboard.WorkspaceRow{
 			ID: string(v.ID), Name: v.Name, Template: v.Template,
-			Record: string(v.Record), Daemon: string(v.Daemon), DaemonKnown: v.DaemonKnown, Drift: v.Drift,
+			Preparing: v.Preparing, Record: string(v.Record), Daemon: string(v.Daemon), DaemonKnown: v.DaemonKnown, Drift: v.Drift,
 			LastUse: v.LastUse, SessionsKnown: v.SessionsKnown, Sessions: v.Sessions, SessionsRunning: v.SessionsRunning,
 			Profile: v.Profile, ProfileVersion: v.ProfileVersion, ProfileStale: v.ProfileStale, ProfileFiles: v.ProfileFiles,
 		})

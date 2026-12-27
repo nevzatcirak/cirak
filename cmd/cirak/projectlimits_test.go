@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/dashboard"
@@ -155,7 +157,7 @@ func TestTheProjectPagesShowTheTemplatesValueOrTheProjectsAndTheCeilings(t *test
 		api.Limits[2] != (dashboard.ProjectLimit{Value: 1024, Ceiling: 4096}) || api.Limits[4] != (dashboard.ProjectLimit{Value: 3, FromProject: true, Ceiling: projects.MaxLimitRuns}) {
 		t.Errorf("api: %+v", api.Limits)
 	}
-	if db.Limits[0] != (dashboard.ProjectLimit{Value: 4096, Ceiling: 6144}) || db.Limits[3] != (dashboard.ProjectLimit{Value: 20, Ceiling: 200}) || db.Limits[4].Value != 0 || db.Limits[4].FromProject {
+	if db.Limits[0] != (dashboard.ProjectLimit{Value: 4096, Ceiling: 6144}) || db.Limits[3] != (dashboard.ProjectLimit{Value: 20, Ceiling: 200}) || db.Limits[4] != (dashboard.ProjectLimit{Value: workspace.DefaultMaxRuns, Ceiling: projects.MaxLimitRuns}) {
 		t.Errorf("db: %+v", db.Limits)
 	}
 	// a template that is not there: no template name, the code's bounds, nothing of the template's values
@@ -306,5 +308,34 @@ func TestTheUseOfAProjectSumsTheRunningWorkspacesAgainstTheirRecordedLimits(t *t
 	}
 	if _, err := projectUse(context.Background(), "api", ts, func(context.Context) ([]workspace.Record, error) { return nil, errors.New("x") }, nil); err == nil {
 		t.Error("an unreadable registry")
+	}
+}
+
+// task #2044: agents at once is enforced now. A project without its own value is shown with the template's (its max_runs, or the default 4), not as "not set".
+func TestAProjectWithoutMaxRunsIsShownWithTheTemplatesValue(t *testing.T) {
+	p := policyOf(t, 6144, 12288)
+	pp := &projectPages{reg: listRegStub{{Name: "db", Remote: "acme/db", State: "registered"}}, tpls: p.templates, template: "go-worker", hostMiB: 12288, formOn: true}
+	m, err := pp.ProjectPages(context.Background())
+	if err != nil || m.Rows[0].Limits[4] != (dashboard.ProjectLimit{Value: workspace.DefaultMaxRuns, Ceiling: projects.MaxLimitRuns}) {
+		t.Fatalf("%+v %v", m.Rows, err)
+	}
+}
+
+func TestRegistryRunsReadsTheProjectsMaxRunsAndIsZeroWhenItIsNotSet(t *testing.T) {
+	reg := limitsRegStub{"a": {Name: "a", Limits: &projects.Limits{MemoryMiB: 2048, MaxRuns: 7}}, "b": {Name: "b", Limits: &projects.Limits{MemoryMiB: 2048}}, "c": {Name: "c"}}
+	f := registryRuns(reg)
+	if f("a") != 7 || f("b") != 0 || f("c") != 0 || f("zz") != 0 {
+		t.Errorf("a %d b %d c %d zz %d", f("a"), f("b"), f("c"), f("zz"))
+	}
+}
+
+// task #2044 (source pin, as the catalog's): the Bridge's wiring gives the provider the source of a project's max_runs, or a console value would be stored and never counted.
+func TestTheWiringGivesTheProviderTheProjectsMaxRuns(t *testing.T) {
+	b, err := os.ReadFile("workspacebind.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "rt.Provider().SetProjectRuns(registryRuns(pw.reg))") {
+		t.Error("workspacebind.go does not give the provider the registry's max_runs")
 	}
 }

@@ -22,8 +22,8 @@ type fakeProjectPages struct {
 func (f fakeProjectPages) ProjectPages(context.Context) (ProjectPagesModel, error) { return f.m, f.err }
 
 func projectRow(name string) ProjectPageRow {
-	return ProjectPageRow{Name: name, Remote: "acme/" + name, State: "cloned", Limits: [5]ProjectLimit{
-		{Value: 4096, Ceiling: 8192}, {Value: 2, Ceiling: 4, FromProject: true}, {Value: 1024, Ceiling: 4096}, {Value: 20, Ceiling: 200}, {Value: 0, Ceiling: 64},
+	return ProjectPageRow{Name: name, Remote: "acme/" + name, State: "cloned", Limits: [6]ProjectLimit{
+		{Value: 4096, Ceiling: 8192}, {Value: 2, Ceiling: 4, FromProject: true}, {Value: 1024, Ceiling: 4096}, {Value: 20, Ceiling: 200}, {Value: 0, Ceiling: 64}, {Value: 1, Ceiling: 16},
 	}}
 }
 
@@ -238,5 +238,30 @@ func TestTheProjectPageShowsTheUseAgainstTheLimitsAndTheListNeverAsksForIt(t *te
 	// a source that has no use to give: no line at all
 	if _, body := getProjects(t, projectModel(), "/projects/api"); strings.Contains(body, "pl-use") {
 		t.Error("a use line without a source of it")
+	}
+}
+
+// task #2044: agents at once is enforced from the project's own value or the template's; the page no longer says "not enforced yet", shows the value in force with its source, and says
+// that this one counts at the next run.
+func TestAgentsAtOnceIsShownWithItsValueAndSourceAndCountsAtTheNextRun(t *testing.T) {
+	m := projectModel()
+	m.Rows[0].Limits[4] = ProjectLimit{Value: 4, Ceiling: 16}                    // the template's
+	m.Rows[1].Limits[4] = ProjectLimit{Value: 2, Ceiling: 16, FromProject: true} // the project's
+	_, a := getProjects(t, m, "/projects/api")
+	_, b := getProjects(t, m, "/projects/db")
+	for name, body := range map[string]string{"api": a, "db": b} {
+		if strings.Contains(body, "not enforced") || strings.Contains(body, "not set (") {
+			t.Errorf("%s: the page still says the limit is not enforced", name)
+		}
+		if !strings.Contains(body, "counts at the next run, in the same container") {
+			t.Errorf("%s: the page does not say when agents at once counts", name)
+		}
+	}
+	row := regexp.MustCompile(`<th scope="row">Agents at once</th><td>([^<]*)</td><td>([^<]*)</td><td>([^<]*)</td>`)
+	if m := row.FindStringSubmatch(a); m == nil || m[1] != "4" || m[2] != "from the template" || m[3] != "16" {
+		t.Errorf("api row: %v", m)
+	}
+	if m := row.FindStringSubmatch(b); m == nil || m[1] != "2" || m[2] != "set for this project" || m[3] != "16" {
+		t.Errorf("db row: %v", m)
 	}
 }

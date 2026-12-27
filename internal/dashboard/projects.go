@@ -22,19 +22,20 @@ type ProjectLimit struct {
 	Ceiling     int
 }
 
-// The five limits, in the order of ProjectPageRow.Limits.
+// The six values of the form, in the order of ProjectPageRow.Limits.
 const (
 	limMemory = iota
 	limCPUs
 	limPIDs
 	limDisk
 	limRuns
+	limWorkspaces // D136 (SPLIT-1): not a template's value; 1 unless the project sets more
 )
 
 // ProjectPageRow is one project. Remote is <org>/<repo>; State is the project's closed state word.
 type ProjectPageRow struct {
 	Name, Remote, State string
-	Limits              [5]ProjectLimit
+	Limits              [6]ProjectLimit
 }
 
 // ProjectPagesModel is what a source returns. Template is workspace.default_template (the template the limits are checked against; empty: none, so no form); HostMemoryMiB is the bound on the
@@ -62,8 +63,9 @@ const (
 // one of the page's own made a project named my.repo or my_repo invisible).
 func projectName(n string) bool { return projects.ValidName(n) == nil }
 
-var projectLimitLabels = [5]struct{ Label, Field, Unit, Id string }{
+var projectLimitLabels = [6]struct{ Label, Field, Unit, Id string }{
 	{"Memory", "memory_mib", "MiB", "pl-memory"}, {"CPUs", "cpus", "", "pl-cpus"}, {"Processes", "pids", "", "pl-pids"}, {"Disk", "disk_gib", "GiB", "pl-disk"}, {"Agents at once", "max_runs", "", "pl-runs"},
+	{"Workspaces", "max_workspaces", "", "pl-workspaces"}, // D136 (SPLIT-1): how many containers Chat may make for the project; set here only
 }
 
 type projLimitView struct {
@@ -101,7 +103,7 @@ type projPage struct {
 	ScriptName string
 }
 
-const projectReachText = "A raised limit reaches a running workspace at once, and fewer CPUs or processes too. A lower memory waits: it is applied when the workspace is stopped and started again, never under a run that is going."
+const projectReachText = "A raised limit reaches a running workspace at once, and fewer CPUs or processes too. A lower memory waits: it is applied when the workspace is stopped and started again, never under a run that is going. The number of agents at once counts at the next run, in the same container."
 
 // ProjectUse is what the running workspaces of one project use now against the limits their containers carry (LIMITS-2, ADR-022 A2 5.5): one sample of each, summed. Running 0: nothing runs.
 type ProjectUse struct {
@@ -128,9 +130,6 @@ func useText(u ProjectUse) string {
 }
 
 func limitInForce(i int, l ProjectLimit) string {
-	if i == limRuns && l.Value == 0 {
-		return "not set (not enforced yet)"
-	}
 	s := strconv.Itoa(clampInt(l.Value, 0, 1<<30))
 	if u := projectLimitLabels[i].Unit; u != "" {
 		s += " " + u
@@ -187,8 +186,8 @@ func (d *dash) projectsHandler(one bool) http.Handler {
 					for i, l := range row.Limits {
 						lv := projLimitView{Label: projectLimitLabels[i].Label, Field: projectLimitLabels[i].Field, Id: projectLimitLabels[i].Id, Unit: projectLimitLabels[i].Unit,
 							InForce: limitInForce(i, l), Source: "from the template", Ceiling: limitCeiling(i, l)}
-						if i == limRuns {
-							lv.Source = "not set"
+						if i == limWorkspaces {
+							lv.Source = "the default"
 						}
 						if l.FromProject {
 							lv.Source = "set for this project"

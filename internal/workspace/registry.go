@@ -16,6 +16,20 @@ type Binding struct {
 	Remote  string // "<org>/<repo>" as the registry held it when the project was bound
 	Dev     uint64 // st_dev and st_ino of the project directory when it was bound
 	Ino     uint64
+	// Workspace is the workspace's name in its project (ADR-022 A2 3.1, SPLIT-1): empty is `main`, which every earlier record is; a project's several workspaces share Project, Remote and
+	// the directory's identity, and differ here. The name is part of the binding's identity: a record found under a fixed id must carry the name asked for.
+	Workspace string
+}
+
+// MainWorkspace is the name of a project's first workspace (ADR-022 A2 3.1): the one an empty Binding.Workspace means.
+const MainWorkspace = "main"
+
+// Name is the workspace's name in its project: Workspace, or `main` when it is empty.
+func (b Binding) Name() string {
+	if b.Workspace == "" {
+		return MainWorkspace
+	}
+	return b.Workspace
 }
 
 // Bound reports whether the workspace is bound to a project.

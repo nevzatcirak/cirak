@@ -12,7 +12,7 @@ const goodUUID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 func TestParseAcceptsTheDocumentedShape(t *testing.T) {
 	f, err := Parse([]byte(`{
 	  "server": {"listen": "127.0.0.1:8080", "read_only": false, "public_origin": "", "principal": "", "tls": {"cert_file": "", "key_file": ""}},
-	  "auth": {"mode": "bearer"},
+	  "auth": {"mode": "bearer", "oauth_store": "/var/lib/cirak/oauth/grants.json"},
 	  "token": {"file": "/etc/cirak/token", "credential": "", "expires": "2026-11-28T13:07:47Z"},
 	  "harness": {"opencode": {"url": "http://127.0.0.1:4096", "username": "", "password_file": "/etc/cirak/opencode-password", "password_credential": "", "models": ["provider/a"], "agents": ["build"], "agent_permissions": "{}"},
 	              "claude": {"command": "", "sessions_file": "", "versions": "", "history_dir": "", "home": "", "model": "", "lang": "C.UTF-8", "models": ["sonnet"],
@@ -20,7 +20,7 @@ func TestParseAcceptsTheDocumentedShape(t *testing.T) {
 	  "acl": {"roots": ["/opt/harness-bridge-test/workspace"], "sessions": ["ses_example", "claudecode:` + goodUUID + `"]},
 	  "writer": {"lock_dir": "/var/lib/cirak/writer-locks", "admin_socket": "/run/cirak-admin/admin.sock"},
 	  "lifecycle": {"config_file": "/etc/cirak/lifecycle.json"}, "overlay": {"dir": "/var/lib/cirak/overlay"},
-	  "workspace": {"provider": "host", "templates_file": "", "state_dir": "", "artifact_dir": "", "docker": {"host": ""}, "apps_dir": "", "profile_secrets": false, "egress_proxy_image": "", "default_template": "", "code_server_exec_relay": false, "host_memory_mib": 0, "registry_allow": [], "own_registries": ""},
+	  "workspace": {"provider": "host", "templates_file": "", "state_dir": "", "artifact_dir": "", "docker": {"host": ""}, "apps_dir": "", "profile_secrets": false, "egress_proxy_image": "", "default_template": "", "code_server_exec_relay": false, "host_disk_gib": 0, "host_memory_mib": 0, "registry_allow": [], "own_registries": ""},
 	  "permission": {"relay": "off", "incarnation": "off"},
 	  "dashboard": {"socket": "/run/cirak-dashboard/dash.sock", "addr": "", "redact_extra": []},
 	  "console": {"listen": "10.0.0.2:9443", "tls_cert": "/etc/cirak/console.crt", "tls_key": "/etc/cirak/console.key", "socket": "/run/cirak-dashboard/dash.sock", "projects_socket": "/run/cirak-projects/projects.sock", "extensions_socket": "/run/cirak-extensions/extensions.sock", "github_client_id": "Iv1.0123456789abcdef", "profiles_socket": "/run/cirak-profiles/profiles.sock", "workspaces_socket": "/run/cirak-workspaces/ws.sock", "workers_socket": "/run/cirak-console-workers/workers.sock", "hosts": ["console.example.test"], "gate_secret_file": "/etc/cirak/console-gate.secret", "code_url": "https://code.example.test/", "code_hosts": ["code.example.test"], "agent_workspaces": "[{\"path\":\"/srv/a\",\"label\":\"A\"}]", "allowed_identities": "[{\"user\":\"maintainer\",\"email\":\"maintainer@example.test\"}]"},
@@ -123,8 +123,8 @@ func TestEveryKeyIsInTheSchemaOnceWithADistinctEnvName(t *testing.T) {
 			t.Errorf("Lookup(%s)", k.Path)
 		}
 	}
-	if len(Keys) != 95 {
-		t.Errorf("ADR-027 section 1.3, the WIRE-1a workspace.apps_dir key, the ADR-017 A2 liveness keys, the four ADR-030 S1 lists, the three ADR-021 A1 keys, the eight ADR-031 S1 and D78 console keys, the two S5 deep-link keys, the seven ADR-033 S1 and three S2 projects keys, the ADR-032 S1 doctor.acknowledge key, the #993 liveness.monitor_max_s key and the six ADR-035 S2 worker keys and the ADR-033 S3 projects.trust_project_config key and the ADR-033 S5 console.projects_socket key and the five ADR-038 W1 workspace keys and the ADR-039 S0 auth key and the two D81 worker-extension keys and the two ADR-038 A1 RG1 registry keys and the D85 console.extensions_socket key and the ADR-038 A2 HP1 console.profiles_socket key and the D98 workspace.profile_secrets key and the ADR-038 A4 CN5 console.github_client_id key and the D106 workspace.egress_proxy_image key and the CS2 workspace.code_server_exec_relay key and the ADR-038 A6 TF1c console.workspaces_socket key and the ADR-022 A1 WP1 workspace.default_template key have 94 keys, the schema has %d", len(Keys))
+	if len(Keys) != 97 {
+		t.Errorf("ADR-027 section 1.3, the WIRE-1a workspace.apps_dir key, the ADR-017 A2 liveness keys, the four ADR-030 S1 lists, the three ADR-021 A1 keys, the eight ADR-031 S1 and D78 console keys, the two S5 deep-link keys, the seven ADR-033 S1 and three S2 projects keys, the ADR-032 S1 doctor.acknowledge key, the #993 liveness.monitor_max_s key and the six ADR-035 S2 worker keys and the ADR-033 S3 projects.trust_project_config key and the ADR-033 S5 console.projects_socket key and the five ADR-038 W1 workspace keys and the ADR-039 S0 auth key, the S2 auth.oauth_store key and the two D81 worker-extension keys and the two ADR-038 A1 RG1 registry keys and the D85 console.extensions_socket key and the ADR-038 A2 HP1 console.profiles_socket key and the D98 workspace.profile_secrets key and the ADR-038 A4 CN5 console.github_client_id key and the D106 workspace.egress_proxy_image key and the CS2 workspace.code_server_exec_relay key and the ADR-038 A6 TF1c console.workspaces_socket key and the ADR-022 A1 WP1 workspace.default_template key and the ADR-039 S2 auth.oauth_store key and the LIMITS-1 workspace.host_memory_mib key and the SPLIT-1 workspace.host_disk_gib key have 97 keys, the schema has %d", len(Keys))
 	}
 	// Exactly one key is display-only (section 1.2).
 	var open []string
