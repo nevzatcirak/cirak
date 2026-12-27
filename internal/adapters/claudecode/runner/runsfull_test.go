@@ -16,7 +16,7 @@ func TestTheRunsFullSentenceSaysTheLimitAndTheWayOut(t *testing.T) {
 	if got := StartRefusalText("workspace_runs_full"); got != "workspace_runs_full" { // the limit is not known: the closed word only
 		t.Errorf("without a limit: %q", got)
 	}
-	if got := StartRefusalTextLimit("workspace_session_held", 9); got != "workspace_session_held" {
+	if got := StartRefusalTextLimit("workspace_session_held", 9); !strings.HasPrefix(got, "workspace_session_held: ") || strings.Contains(got, "9") { // its own sentence (LIVE-1), never the limit
 		t.Errorf("another word with a limit: %q", got)
 	}
 }

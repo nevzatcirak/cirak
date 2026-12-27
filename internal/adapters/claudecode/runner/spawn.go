@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"sync"
+
+	"github.com/nevzatcirak/cirak/internal/reasontext"
 )
 
 // Spec is one child to start. Argv is everything after Path; the prompt is never
@@ -96,8 +98,15 @@ var startRefusalWord = regexp.MustCompile(`^[a-z0-9_]{1,48}$`)
 // StartRefusalText is the text the run's failure carries for a closed refusal word of the Spawner: the sentence of a word that has one, else the word itself (a closed shape only).
 func StartRefusalText(word string) string { return StartRefusalTextLimit(word, 0) }
 
+// StartRefusalTextDetail is StartRefusalTextLimit with the numbers of the refusal (nil: none known).
+func StartRefusalTextDetail(word string, limit int, d *reasontext.Detail) string {
+	return startRefusalText(word, limit, d)
+}
+
 // StartRefusalTextLimit is StartRefusalText with the limit of a workspace_runs_full refusal (0: not known, the sentence then says "its limit" without the number).
-func StartRefusalTextLimit(word string, limit int) string {
+func StartRefusalTextLimit(word string, limit int) string { return startRefusalText(word, limit, nil) }
+
+func startRefusalText(word string, limit int, d *reasontext.Detail) string {
 	if word == "workspace_work_body" {
 		return word + ": " + WorkBodySentence
 	}
@@ -108,9 +117,17 @@ func StartRefusalTextLimit(word string, limit int) string {
 		return word + ": " + WorkOldSentence
 	}
 	if startRefusalWord.MatchString(word) {
+		if t := reasontext.Sentence(word, d); t != "" { // LIVE-1 (task #2120): the plain sentence, the closed word first
+			return t
+		}
 		return word
 	}
 	return ""
+}
+
+// StartRefusalDetail is a StartRefusal that carries the numbers of its refusal (workspace_host_full, workspace_disk_full, workspace_quota): the sentence then says them.
+type StartRefusalDetail interface {
+	StartRefusedDetail() *reasontext.Detail
 }
 
 // ContainerPreflighter is a Spawner that sends some runs into a container (D97 item 2, task #1585). ContainerPreflight reports whether a run in dir is one of them and, if

@@ -963,7 +963,7 @@ func (c createWorkspaces) refusal(err error) error {
 	}
 	var we *workspace.Error
 	if errors.As(err, &we) {
-		return &mcp.WorkspaceError{Reason: we.Reason, Err: err}
+		return &mcp.WorkspaceError{Reason: we.Reason, Detail: we.Detail, Err: err}
 	}
 	return err
 }

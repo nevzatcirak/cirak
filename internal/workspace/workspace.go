@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
+	"github.com/nevzatcirak/cirak/internal/reasontext"
 )
 
 // DockerAPIVersion is the one Engine API version both Docker clients speak, the provider (internal/workspace/docker) and the image build (internal/workspace/imagebuild):
@@ -226,6 +227,8 @@ const (
 type Error struct {
 	Code   string
 	Reason string
+	// Detail is the numbers of a workspace_host_full, workspace_disk_full or workspace_quota refusal (LIVE-1, task #2120), for the sentence a person reads; nil for every other.
+	Detail *reasontext.Detail
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("workspace: %s %s", e.Code, e.Reason) }

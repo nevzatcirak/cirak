@@ -1,0 +1,190 @@
+// Package reasontext puts the closed words of a workspace refusal in plain words for the person who reads a create_session or send_prompt answer (LIVE-1 of the rc.23 live test,
+// task #2120): what happened, and what they can do about it, and who does it. A word without a sentence here was told as "<word>: the workspace could not be made or started", which
+// says neither. Every sentence is fixed text; the only values in one are numbers and workspace labels of a Detail, and a label is checked against its pattern before it is told. Nothing
+// of a daemon, a path or a source's text is ever in one. It imports nothing of Cirak, so the provider, the runner and the MCP tools can all use it.
+package reasontext
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Detail is what a refusal can say in numbers (ADR-022 A2 section 5.4): how much is in use, how much this workspace needs, and the bound. A nil Detail, or a zero field, leaves the
+// numbers out of the sentence; the words and the way on stay.
+type Detail struct {
+	// workspace_host_full: the memory limits of the other running workspaces (Used), this one's (Own) and workspace.host_memory_mib (Bound), in MiB; Names are the running workspaces.
+	// workspace_disk_full: the disk limits of the other workspaces that exist (Used), this one's (Own) and workspace.host_disk_gib (Bound), in GiB; Names are those workspaces.
+	Used, Own, Bound int64
+	Names            []string
+	// workspace_quota: which of the two bounds refused. Count and Max for the number of workspaces (the lifecycle file's max_workspaces); FreeGiB and NeedGiB for the free space of the disk
+	// that holds the state directory (the larger of 10 GiB and twice the workspace's disk).
+	Quota            string // "count" or "free"; "" when not known
+	Count, Max       int
+	FreeGiB, NeedGiB int64
+}
+
+// Quota kinds.
+const (
+	QuotaCount = "count"
+	QuotaFree  = "free"
+)
+
+// labelPattern is a workspace label: `<project>/<workspace>` of a project's workspace, or the workspace ID of any other (Label).
+var labelPattern = regexp.MustCompile(`^([a-z0-9][a-z0-9._-]{0,63}/[a-z][a-z0-9-]{0,15}|ws_[a-z2-7]{26})$`)
+
+// maxNames is the most labels a sentence names; the rest are counted.
+const maxNames = 12
+
+// Label is how a sentence names a workspace: the project and the workspace's name in it, or its ID when it is no project's (or the project's name is not one a sentence may tell).
+func Label(project, name, id string) string {
+	if project != "" {
+		if name == "" {
+			name = "main"
+		}
+		if l := project + "/" + name; labelPattern.MatchString(l) {
+			return l
+		}
+	}
+	return id
+}
+
+// namesText is the labels a sentence may tell, sorted, at most maxNames, and how many more there are; "none" when there is none.
+func namesText(names []string) string {
+	var ok []string
+	for _, n := range names {
+		if labelPattern.MatchString(n) {
+			ok = append(ok, n)
+		}
+	}
+	if len(ok) == 0 {
+		return "none"
+	}
+	sort.Strings(ok)
+	more := ""
+	if len(ok) > maxNames {
+		more = fmt.Sprintf(" and %d more", len(ok)-maxNames)
+		ok = ok[:maxNames]
+	}
+	return strings.Join(ok, ", ") + more
+}
+
+// Sentence is the plain words of a closed word: "<word>: <sentence>". It is "" for a word that has none here (the caller then keeps its own words).
+func Sentence(word string, d *Detail) string {
+	switch word {
+	case "workspace_host_full":
+		return word + ": " + hostFull(d)
+	case "workspace_disk_full":
+		return word + ": " + diskFull(d)
+	case "workspace_quota":
+		return word + ": " + quota(d)
+	}
+	if s, ok := sentences[word]; ok {
+		return word + ": " + s
+	}
+	return ""
+}
+
+// Has says whether a word has a sentence here.
+func Has(word string) bool { return Sentence(word, nil) != "" }
+
+func hostFull(d *Detail) string {
+	s := "the host has no room for this workspace's memory"
+	if d != nil && d.Bound > 0 && d.Own > 0 {
+		s += fmt.Sprintf(": the running workspaces' memory limits come to %d MiB, this one needs %d MiB, and together that is over the host's bound of %d MiB (workspace.host_memory_mib)", d.Used, d.Own, d.Bound)
+	} else {
+		s += ": the memory limits of the running workspaces, with this one's, would pass the host's bound (workspace.host_memory_mib)"
+	}
+	if d != nil {
+		s += ". Running now: " + namesText(d.Names)
+	}
+	return s + ". To go on: stop a workspace that is not needed (the Cirak console, on its page), or lower a project's memory limit (the Cirak console, on the project's page, next to its workspaces), or have the operator raise workspace.host_memory_mib. Nothing was made or started"
+}
+
+func diskFull(d *Detail) string {
+	s := "the host has no room for this workspace's disk"
+	if d != nil && d.Bound > 0 && d.Own > 0 {
+		s += fmt.Sprintf(": the disk limits of the workspaces that exist come to %d GiB, this one needs %d GiB, and together that is over the host's bound of %d GiB (workspace.host_disk_gib)", d.Used, d.Own, d.Bound)
+	} else {
+		s += ": the disk limits of the workspaces that exist, with this one's, would pass the host's bound (workspace.host_disk_gib)"
+	}
+	if d != nil {
+		s += ". The workspaces that exist: " + namesText(d.Names)
+	}
+	return s + ". To go on: delete a workspace you no longer need (export what you want first), or lower a project's disk limit (the Cirak console, on the project's page), or have the operator raise workspace.host_disk_gib. Nothing was made or started"
+}
+
+func quota(d *Detail) string {
+	switch {
+	case d != nil && d.Quota == QuotaCount && d.Max > 0:
+		return fmt.Sprintf("the host already has %d workspaces, the most it may have (the lifecycle file's max_workspaces is %d). To go on: delete a workspace you no longer need (export what you want first), or have the operator raise max_workspaces in the lifecycle file. Nothing was made", d.Count, d.Max)
+	case d != nil && d.Quota == QuotaFree && d.NeedGiB > 0:
+		return fmt.Sprintf("the disk that holds the workspaces has %d GiB free, and a workspace is made or started only with at least %d GiB free (10 GiB, or twice the workspace's disk limit when that is more). To go on: free space on that disk, delete a workspace you no longer need, or lower the project's disk limit (the Cirak console, on the project's page). Nothing was made or started", d.FreeGiB, d.NeedGiB)
+	}
+	return "there is no room for this workspace: the number of workspaces is at the lifecycle file's max_workspaces, or the disk that holds them has too little free space (at least 10 GiB, or twice the workspace's disk limit). To go on: delete a workspace you no longer need, or free space on that disk, or have the operator raise the bound. Nothing was made or started"
+}
+
+// sentences are the fixed sentences of every other word a create_session or a send_prompt can answer. The keys are pinned against the closed words of the workspace provider, the
+// project binding and the ensurer by a test in cmd/cirak (a new word without a sentence fails it).
+var sentences = map[string]string{
+	// the workspace provider (internal/workspace)
+	"provider_not_built":           "the kind of workspace this Bridge is configured for is not built in this release, so no workspace can be made. The operator configures a provider this release has (docker or host)",
+	"invalid_spec":                 "the workspace this asks for is not one Cirak can make (a template, a root or a subdirectory it does not accept). Check the project, workspace and agent names, or open the project from list_catalog",
+	"root_not_admitted":            "this directory is not one a workspace may be made for. Open a project from list_catalog's projects, or ask the operator to configure the root",
+	"spec_conflict":                "a workspace for this directory already exists with other settings (another template). Open it as it is, or delete it in the Cirak console and open the project again",
+	"workspace_unavailable":        "Cirak could not reach the container daemon, or could not read its own workspace records, just now, so nothing was made or started. Try again in a minute; if it keeps failing, the operator runs `cirak doctor` and checks the container daemon",
+	"workspace_unknown":            "Cirak does not know this workspace (it was deleted, or never made). Open the project again: a new workspace is made for it",
+	"daemon_socket":                "the container daemon is not the private one Cirak needs, so nothing was started. The operator checks the deployment (docs/runbooks/ADR-038-A1-docker-live-check.md)",
+	"daemon_not_rootless":          "the container daemon is not the private (rootless) one Cirak needs, so nothing was started. The operator checks the deployment (docs/runbooks/ADR-038-A1-docker-live-check.md)",
+	"daemon_api_too_old":           "the container daemon is older than this release of Cirak can talk to, so nothing was started. The operator updates the container daemon",
+	"daemon_api_too_new":           "the container daemon no longer speaks the version this release of Cirak talks, so nothing was started. The operator updates Cirak",
+	"apps_volume":                  "the volume with Cirak's parts is missing or is not the pinned one, so the workspace was not started. The operator runs `cirak workspace apps build` and pins it once",
+	"container_exited":             "the workspace's container ended right after it started, so nothing ran. Stop the workspace and start it again once (the Cirak console, on its page); if it ends again, the operator checks the worker image and the parts volume (docs/runbooks/ADR-038-W7-live-check.md 3.1)",
+	"wrapper_old":                  "the parts volume holds an older wrapper than this release needs, so the workspace was not started. The operator rebuilds the volume, pins it again and makes the workspace again (docs/runbooks/ADR-038-A1-docker-live-check.md 3.1)",
+	"workspace_work_off":           "this run may write files and run commands, but the workspace was made without those rights, and rights are never widened after the fact. Use a template with work rights for a new workspace, or send a read-only request",
+	"workspace_work_proxy":         "the workspace's own network proxy is not running, so no run that writes may start in it. Stop the workspace and start it again (the Cirak console, on its page)",
+	"workspace_cache_full":         "the workspace's download cache is full. Stop the workspace, then clear its downloads (the Clear downloads button on its page in the Cirak console); nothing else is removed",
+	"app_cannot_run":               "a Cirak part does not run in this workspace's image, so it was not started. Pick a template with the standard worker image, or have the operator rebuild the image (deploy/cirak-worker/README.md)",
+	"profile_missing":              "the harness profile this workspace's template names does not exist. Make the profile in the Cirak console (Profiles), or pick another template",
+	"profile_untrusted":            "an untrusted template may not use a profile that holds a key. Pick a profile without one, or a trusted template",
+	"secret_expired":               "a key of the workspace's profile is out of date. Set it again in the Cirak console (Profiles), then try again",
+	"secret_missing":               "a key the workspace was made with is no longer in its profile. Set it again in the Cirak console (Profiles), then restart the workspace",
+	"profile_secrets":              "keys in workspaces are not switched on yet, and this profile has one. The operator turns workspace.profile_secrets on once the live checks have passed; a profile without a key works now",
+	"claude_auth_default":          "keys in workspaces are not switched on yet, and the default profile holds a Claude login. The operator turns workspace.profile_secrets on once the live checks have passed",
+	"profile_invalid":              "a setting of the workspace's profile is outside what a workspace accepts. Fix it in the Cirak console (Profiles), then try again",
+	"workspace_image":              "the worker image is missing, or would run as root, so nothing was started (Cirak never pulls one). The operator builds it once (deploy/cirak-worker/README.md)",
+	"workspace_ownership":          "the folders of this workspace are not owned the way Cirak expects, so it was not started. The operator checks the state directory (docs/runbooks/ADR-038-A1-docker-live-check.md); a workspace made before CONTAINER-UID is deleted and made again",
+	"workspace_uid_map":            "the container's own user cannot be told from the container daemon's user map, so the workspace was not started. The operator checks the daemon's subordinate id ranges (docs/runbooks/ADR-038-A1-docker-live-check.md)",
+	"session_unknown":              "no running workspace knows this session. Send it again (a stopped workspace is started first), or list the sessions again: it may have been archived",
+	"session_ambiguous":            "two workspaces list this session, so Cirak sends it to neither. The operator looks at the two workspaces in the Cirak console",
+	"workspace_session_held":       "an interactive claude in the workspace holds this session's directory, so this run did not start. Close that claude (or wait for it to end), then send again",
+	"workspace_agent_exists":       "an agent of that name already exists in this workspace. Pick another agent name",
+	"workspace_agent_branch":       "the agent's branch cirak/<agent> cannot be made, because the repository has a branch named cirak of its own. Rename that branch in the repository, or open the project without an agent name",
+	"workspace_agent_name":         "not an agent's name: an agent's name is 1 to 16 characters, a lowercase letter first, then lowercase letters, digits or -",
+	"workspace_agent_answer":       "the workspace's agent did not answer its check properly in time, so nothing was started (Cirak fails closed). Try again; if it keeps happening, stop the workspace and start it again",
+	"workspace_limits":             "the project's limits are over what its template allows, or not whole numbers. Lower the value on the project's page in the Cirak console, or ask the operator to raise the template's ceiling",
+	"workspace_storage":            "Cirak could not make or copy the workspace's files on the host: most often the disk has too little free space for another agent's copy of the project. Free space on the disk or delete a workspace you no longer need, then try again; the Bridge's log names the cause",
+	"workspace_busy":               "an agent is still working in this workspace. Wait for it, or stop that run first",
+	"workspace_opencode_not_wired": "OpenCode does not run in a workspace yet. Use the harness claudecode for a project",
+	"workspace_relay_busy":         "the workspace already holds the most connections it may (64). Close one, or try again later",
+	"workspace_code_server_start":  "code-server could not be started in the workspace. The next connection tries again; if it keeps failing, stop the workspace and start it again",
+	"workspace_path":               "this directory is inside Cirak's own state directory but is no workspace's work directory, so nothing runs there. Open the project instead",
+	"workspace_proxy":              "the workspace's network proxy could not be started, so nothing of the workspace was. Try again; if it keeps failing, the operator restarts Cirak",
+	// the project binding (internal/wsbind)
+	"project_name":           "not a project's name. Use a name from list_catalog's projects",
+	"project_unknown":        "no project of that name is registered. Use a name from list_catalog's projects, or add the project in the Cirak console",
+	"project_state":          "the project is not cloned: it is being cloned, its clone failed, or it is paused. Look at it in the Cirak console (Projects) and try again once it is cloned",
+	"project_remote":         "the project's remote is not one projects.remote_allow allows. The operator allows it, or the project is removed",
+	"project_remote_changed": "the project's remote is not the one its workspace was made from, so the workspace is not opened. Delete the workspace in the Cirak console (export what you want first), then open the project again",
+	"project_clone_root":     "projects.clone_root is not the safe directory it must be (the service user's own, not a link). The operator fixes it; `cirak doctor` names what is wrong",
+	"project_root_unsafe":    "the project's directory is missing, a link, not a directory or not the service user's. Clone the project again in the Cirak console",
+	"root_replaced":          "the project's directory is not the one its workspace was made from (it was deleted and cloned again, or replaced). Delete the workspace in the Cirak console (export what you want first), then open the project again",
+	"project_root":           "the workspace's record does not point at the project's directory. Delete the workspace in the Cirak console, then open the project again",
+	"project_not_live":       "the project's workspace is deleted or failed. Delete it in the Cirak console if it is still listed, then open the project again: a new one is made",
+	"project_unavailable":    "Cirak could not read its project registry or its workspace records just now. Try again in a minute; if it keeps failing, the operator runs `cirak doctor`",
+	// the ensurer (cmd/cirak)
+	"seeder_not_wired":    "this Bridge cannot fill a new workspace with the project (git is missing, or the container provider is not wired), so none is made. The operator runs `cirak doctor`",
+	"workspace_not_bound": "the project has no workspace yet and none can be made: workspace.default_template is not set. The operator sets it",
+	"workspace_name":      "not a workspace's name: 1 to 16 characters, a lowercase letter first, then lowercase letters, digits or -; a workspace is named only with a project",
+}

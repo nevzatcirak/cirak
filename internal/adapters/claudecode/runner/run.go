@@ -10,6 +10,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/execution"
+	"github.com/nevzatcirak/cirak/internal/reasontext"
 )
 
 // run is one execution: one child, one state machine, one history turn. Every
@@ -24,6 +25,7 @@ type run struct {
 	adm                  *claudecode.Admitted  // single-user root admission: the resolved directory, transcript and chain
 	startLimit           int                   // the limit of a workspace_runs_full refusal (StartRefusalLimit), 0 otherwise
 	startRefusal         string                // the closed word of a Spawner refusal before any exec (StartRefusal); read only after done
+	startDetail          *reasontext.Detail    // the numbers of that refusal (StartRefusalDetail, LIVE-1), nil when it has none
 	create               bool                  // the ADR-035 S1 create bootstrap: the create argv, no transcript to resume
 	workerRoot           string                // ADR-035 S2: the worker root of a worker run or of a create under a worker root, "" otherwise
 	worker               *claudecode.WorkerRun // ADR-035 S2: the worker run computed by the preflight; nil for every read-only run
@@ -218,7 +220,7 @@ func (r *run) sync() {
 	case "failed":
 		x.Error = v.Code + ": " + v.Detail
 		if v.Detail == "spawn_failed" && r.startRefusal != "" { // the Spawner refused before any exec with a closed word: the person is told which (HOTFIX-HOLDER FIX-1945)
-			if t := StartRefusalTextLimit(r.startRefusal, r.startLimit); t != "" {
+			if t := StartRefusalTextDetail(r.startRefusal, r.startLimit, r.startDetail); t != "" {
 				x.Error += ": " + t
 			}
 		}
@@ -467,6 +469,10 @@ func (e *Executor) work(r *run, prompt string) {
 			var sl StartRefusalLimit
 			if errors.As(err, &sl) {
 				r.startLimit = sl.StartRefusedLimit()
+			}
+			var sd StartRefusalDetail
+			if errors.As(err, &sd) {
+				r.startDetail = sd.StartRefusedDetail()
 			}
 		}
 		r.feed(claudecode.Step{Kind: claudecode.StepSpawnFailed})

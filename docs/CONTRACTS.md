@@ -1407,6 +1407,16 @@ no create under another name can take the slot the default needs; an existing fu
 The answer's `workspace` gains `name` (the workspace's name), `agent` and `directory` (`/work/<agent>[/<subdirectory>]`, never a host path). A source that serves only `main` refuses another name
 (`FORBIDDEN workspace_not_bound`). `list_catalog`'s bound project gains `workspaces: [{name, state, agents: [{name, directory, running}]}]`, `main` first, then by name.
 
+**LIVE-1 and LIVE-2 of the rc.23 live test (task #2120).** (1) A closed word of a workspace refusal in a `create_session` or `send_prompt` answer is followed by its **plain sentence**
+(`internal/reasontext`): what happened and what the person, or the operator, can do; the word stays first (`FORBIDDEN <word>: <sentence>`), so a caller that matches on it still can.
+`workspace_host_full` says the memory limits of the running workspaces in MiB, this workspace's, `workspace.host_memory_mib`, and the running workspaces by label (`<project>/<workspace>`,
+or the workspace ID of one that is no project's; at most 12, then "and N more"), and the ways on: stop one, lower a project's memory limit in the console, raise the bound.
+`workspace_disk_full` says the same in GiB against `workspace.host_disk_gib`; `workspace_quota` says which bound refused (the lifecycle file's `max_workspaces`, or the free space of the
+disk, with the GiB free and needed). The numbers are counts and the labels are checked against their pattern; no path, daemon text or source text is in a sentence. A word without a
+sentence keeps "<word>: the workspace could not be made or started"; a test reads every `Reason*` word of the provider, the binding and the ensurer and fails on one without a sentence
+(the W6 delete words are never a create's or a send's answer). (2) `list_catalog` keeps a bound project's `workspaces` as the source gives them (cleaned: a name that is not one is dropped,
+a state that is no word is `unknown`, an agent directory outside `/work` is dropped); the answer had rebuilt each project from its name and state only, so they never reached Chat.
+
 **ADR-030 section 5 worker flow.** The create stays bare: the model/agent are chosen on the
 **first `send_prompt`** of the returned session, after `get_harness_capabilities` has shown the
 allowed models/agents and each agent's permission summary. The first prompt takes the same
