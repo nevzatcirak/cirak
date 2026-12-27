@@ -98,3 +98,13 @@ func TestTheDiskAndQuotaRefusalsCarryTheirNumbers(t *testing.T) {
 		t.Errorf("free: %+v", *d)
 	}
 }
+
+// A start of a Claude run the provider refuses before any exec carries the refusal's numbers to the runner (runner.StartRefusalDetail), for its sentence.
+func TestARefusalBeforeExecCarriesItsNumbersToTheRunner(t *testing.T) {
+	d := &reasontext.Detail{Used: 1, Own: 2, Bound: 2}
+	r := refusedBeforeExec(&workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonHostFull, Detail: d})
+	got, ok := r.(interface{ StartRefusedDetail() *reasontext.Detail })
+	if !ok || got.StartRefusedDetail() != d {
+		t.Errorf("%#v", r)
+	}
+}
