@@ -151,8 +151,10 @@ func checkPublishState(rep *report, env func(string) string, now time.Time) {
 		rep.ok("publishing: the operator's switch is off (the console's Publishing card turns it on)")
 	}
 	file := env("CIRAK_PUBLISH_CREDENTIAL_FILE")
+	unusable := false                     // a warning was given about the token file or its directory: "not set up yet" is then not said again as ok
 	if !projects.CredentialAbsent(file) { // present in any state, an empty file included
 		if err := projects.CheckCredentialFile(file, "publish.credential_file"); err != nil {
+			unusable = true
 			how := "enter the token again in the console's Publishing card, which writes the file afresh"
 			if fi, lerr := os.Lstat(file); lerr == nil && !fi.Mode().IsRegular() {
 				how = "it is a link, a directory or another kind of file, which the Bridge never writes through: remove it on the host, then enter the token in the console's Publishing card"
@@ -160,11 +162,16 @@ func checkPublishState(rep *report, env func(string) string, now time.Time) {
 			rep.warn("publishing: the token file is there but the Bridge will not use it (%v); %s", err, how)
 		}
 	} else if err := projects.CheckCredentialDir(file, "publish.credential_file"); err != nil {
+		unusable = true
 		rep.warn("publishing: the directory of the token file is not usable (%v); the console's form cannot write the token there until it exists, is the service user's and is not writable by others", err)
 	}
 	switch {
+	case !st.TokenSet && unusable:
+		// the warning above says why; a second line would say the same twice
 	case !st.TokenSet:
-		rep.warn("publishing: not set up yet: no token is set; enter it in the console's Publishing card (write-only), or nothing can be published")
+		// D158 (FIX-2215 P2-2): the token is entered in the console AFTER the start, so "no token yet" is the normal state of a correct first setup: an ok line, never a warning (a warning
+		// would end `config check` with exit 1 on every new install)
+		rep.ok("publishing: not set up yet: no token is set; enter it in the console's Publishing card (write-only), or nothing can be published")
 	case st.TokenExpired:
 		rep.warn("publishing: the token expired on %s; GitHub no longer accepts it; replace it in the console's Publishing card", st.TokenExpires)
 	case st.TokenExpires == "":
@@ -203,6 +210,14 @@ func openPRBound(v string) bool {
 	return err == nil && n >= 1 && n <= 100
 }
 
+// publishNoRuntimeSentence is the start's refusal when no workspace runtime was made (the provider is not docker, or the process is read-only), which `config check` says too.
+const publishNoRuntimeSentence = "publish.enabled is set but there is no workspace runtime (the bundle is made in a helper container)"
+
+// publishRuntimeExpected is whether the start makes a workspace runtime from this environment: startWorkspaces returns none unless workspace.provider is docker and the process can write.
+func publishRuntimeExpected(env func(string) string, readOnly bool) bool {
+	return env("CIRAK_WORKSPACE_PROVIDER") == "docker" && !readOnly
+}
+
 // checkPublish is the start-time refusal: the presence of the services it needs, then the one set of rules (checkPublishRules) that `config check` runs too.
 func checkPublish(env func(string) string, uid int, pw *projectsWiring, rt *workspaceRuntime) error {
 	if !publishOn(env) {
@@ -212,7 +227,7 @@ func checkPublish(env func(string) string, uid int, pw *projectsWiring, rt *work
 	case pw == nil || pw.cfg == nil || pw.reg == nil:
 		return errors.New("publish.enabled is set but the projects service is not configured")
 	case rt == nil || rt.Provider() == nil || rt.Registry() == nil:
-		return errors.New("publish.enabled is set but there is no workspace runtime (the bundle is made in a helper container)")
+		return errors.New(publishNoRuntimeSentence)
 	}
 	return checkPublishRules(env, uid, pw.cfg)
 }
@@ -243,7 +258,7 @@ func checkPublishRules(env func(string) string, uid int, pcfg *projects.Config) 
 
 // checkPublishConfig is `config check`'s section on publishing (CHECK-25): silent while publishing is off; otherwise the start's rules as REFUSED lines with the start's own sentences, and the
 // doctor's lines on the console's switches and on the token file, which are warnings (D158: the token is the console's to write, and its state never stops the Bridge). It reads no token.
-func checkPublishConfig(rep *report, env func(string) string, uid int) {
+func checkPublishConfig(rep *report, env func(string) string, uid int, readOnly bool) {
 	if !publishOn(env) {
 		return
 	}
@@ -256,11 +271,15 @@ func checkPublishConfig(rep *report, env func(string) string, uid int) {
 		rep.refuse("publish.enabled is set but the projects service is not configured")
 		return
 	}
+	if !publishRuntimeExpected(env, readOnly) { // the start's second refusal, in its own order
+		rep.refuse("%s", publishNoRuntimeSentence)
+		return
+	}
 	if err := checkPublishRules(env, uid, pcfg); err != nil {
 		rep.refuse("%v", err)
 		return
 	}
-	rep.ok("publishing is on; the start's rules hold (a lifecycle root with mode publish, the token file and the helper named, the same-user statement where needed)")
+	rep.ok("publishing is on; the rules of the start that need no running service hold (workspace.provider docker in a process that can write, a lifecycle root with mode publish, the token file and the helper named, the same-user statement where needed, the helper's own check); whether the workspace runtime then opens is the start's to see")
 	checkPublishState(rep, env, time.Now())
 }
 
