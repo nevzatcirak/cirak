@@ -260,18 +260,29 @@ func checkCommandConfig(cfg Config) error {
 // command file: the host file check is replaced by the Spawner's own preflight of what the container gets (the provider's spawner checks: the workspace known, the apps
 // volume as pinned, the rootless daemon, the run cap, the token, the pinned settings.json mounted read-only). The configuration checks hold for every run.
 func (e *Executor) checkCommandFor(dir string) error {
-	if err := checkCommandConfig(e.cfg); err != nil {
+	later, err := e.commandCheckFor(dir)
+	if err != nil || later == nil {
 		return err
+	}
+	return later()
+}
+
+// commandCheckFor is checkCommandFor in two parts (START-23-2, review #2103 P3-1): the checks that need no container are made now (the configuration, the host's command file) and an
+// error is returned; the Spawner's own preflight of a container run is returned as later, to be run by the caller AFTER every other refusal of the run that does not need the
+// container. That check may take time or start a stopped workspace, so a run that will be refused for any other reason must never reach it. later is nil for a host run.
+func (e *Executor) commandCheckFor(dir string) (later func() error, err error) {
+	if err := checkCommandConfig(e.cfg); err != nil {
+		return nil, err
 	}
 	if cp, ok := e.cfg.Spawner.(ContainerPreflighter); ok {
 		if check, mine := cp.ContainerPreflight(dir); mine {
 			if check == nil {
-				return errors.New("runner: a container run without a preflight")
+				return nil, errors.New("runner: a container run without a preflight")
 			}
-			return check()
+			return check, nil
 		}
 	}
-	return checkCommandFile(e.cfg)
+	return nil, checkCommandFile(e.cfg)
 }
 
 // preflightText is what a person is told when the preflight of a run refuses it: the closed word of a refusal of the Spawner (and its sentence, when the word has one: the workspace's
@@ -488,7 +499,8 @@ func (e *Executor) preflight(r *run) error {
 	if err := e.cfg.RootCheck(s.Root); err != nil {
 		return execution.Fail("FORBIDDEN", "session root failed the path checks")
 	}
-	if err := e.checkCommandFor(s.Root); err != nil {
+	containerCheck, err := e.commandCheckFor(s.Root)
+	if err != nil {
 		return execution.Fail("FORBIDDEN", preflightText(err))
 	}
 	if su := e.cfg.SingleUser; su != nil {
@@ -514,7 +526,7 @@ func (e *Executor) preflight(r *run) error {
 		// resumes a transcript of the workspaces' tree.
 		view, ctr, verr := e.containerViewOf(s.Root)
 		if verr != nil {
-			return verr
+			return e.unmappedRefusal(verr, containerCheck)
 		}
 		transcriptOK := claudecode.ValidTranscriptPath(tp, su.Home)
 		switch {
@@ -555,17 +567,40 @@ func (e *Executor) preflight(r *run) error {
 			return execution.Fail("FORBIDDEN", "a container run needs the single_user mode")
 		}
 	}
+	// the container's own preflight is the LAST refusal: everything above needed no container (START-23-2)
+	if containerCheck != nil {
+		if err := containerCheck(); err != nil {
+			return execution.Fail("FORBIDDEN", preflightText(err))
+		}
+	}
 	r.root = s.Root
 	if r.ctr != nil {
-		// D101 item 3: the CLI in the container reports its own cwd, so the identity check is against the container path
-		// HOTFIX-RC23-INIT (task #2006): the baseline-only D81 policy, as in containerCreateMachine: the real CLI loads its builtin plugins, which are in the approved set in both modes.
-		cfg := claudecode.Config{RequestedUUID: r.uuid, CanonicalRoot: r.ctr.Dir, AllowedVersions: e.cfg.AllowedVersions, Tools: e.cfg.Tools, Extensions: &claudecode.ExtensionPolicy{}}
-		if r.ctr.Works() { // WS-WRITE: the init event must show the work tools and permission mode dontAsk
-			cfg.Tools, cfg.PermissionMode = claudecode.ContainerWorkTools(), "dontAsk"
-		}
-		r.m = claudecode.NewMachine(cfg)
+		r.m = e.containerMachine(r)
 	}
 	return nil
+}
+
+// unmappedRefusal is the refusal of a run whose container cannot be mapped (the Spawner has no view of its workspace). The generic sentence says neither why nor what to do, and the
+// Spawner knows: its check says it with the closed word (a running workspace of another release, a body that is not the pinned one). That check starts nothing and waits for nothing
+// (a stopped workspace passes it and has a Pending view, never a missing one), so it is asked here, only to give the reason.
+func (e *Executor) unmappedRefusal(refused error, check func() error) error {
+	if check != nil {
+		if err := check(); err != nil {
+			return execution.Fail("FORBIDDEN", preflightText(err))
+		}
+	}
+	return refused
+}
+
+// containerMachine is the verdict machine of a run in a workspace's container, from the run's container view (its rights, so: after a Pending view was completed).
+func (e *Executor) containerMachine(r *run) *claudecode.Machine {
+	// D101 item 3: the CLI in the container reports its own cwd, so the identity check is against the container path
+	// HOTFIX-RC23-INIT (task #2006): the baseline-only D81 policy, as in containerCreateMachine: the real CLI loads its builtin plugins, which are in the approved set in both modes.
+	cfg := claudecode.Config{RequestedUUID: r.uuid, CanonicalRoot: r.ctr.Dir, AllowedVersions: e.cfg.AllowedVersions, Tools: e.cfg.Tools, Extensions: &claudecode.ExtensionPolicy{}}
+	if r.ctr.Works() { // WS-WRITE: the init event must show the work tools and permission mode dontAsk
+		cfg.Tools, cfg.PermissionMode = claudecode.ContainerWorkTools(), "dontAsk"
+	}
+	return claudecode.NewMachine(cfg)
 }
 
 // hostTranscriptOutsideWorkspaces is the host run's guard against a workspace transcript (WIRE-1e-2): a Spawner that maps containers says which paths are the workspaces'. A

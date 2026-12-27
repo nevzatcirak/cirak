@@ -18,6 +18,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/reasontext"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/egressproxy"
+	"github.com/nevzatcirak/cirak/internal/workspace/wslife"
 )
 
 // Config is what the Docker provider needs. The wiring supplies the real file system (OSFS), the registry over workspaces.json and the admission check of ADR-022.
@@ -76,6 +77,8 @@ type Config struct {
 	// CleanTimeout bounds one cleaner run (WS-CLEAN, ADR-038 A12: the removal by the workspace's own uid when the Bridge's failed); zero means ten minutes. CleanPoll is how often
 	// the cleaner's end is asked for; zero means a quarter of a second.
 	CleanTimeout, CleanPoll time.Duration
+	// ExportTimeout bounds one export run (WS-DELETE-2, ADR-038 A14 slice 2: the helper container that reads the work tree); zero means thirty minutes.
+	ExportTimeout time.Duration
 }
 
 var (
@@ -86,8 +89,10 @@ var (
 // Provider is the Docker provider of ADR-038 section 7: plain containers on a rootless daemon, one internal network per workspace.
 type Provider struct {
 	cfg        Config
-	daemonUID  uint32 // the owner of the daemon's socket (CheckSocket): the one named user of the workspace plane besides the Bridge (W7-ACL, D103)
+	readExport func(scratch, claudeDir string, max int64, emit func(wslife.Item) error) (wslife.NotKept, error) // a test replaces it (the fake daemon writes no files); nil is the real reader
+	daemonUID  uint32                                                                                           // the owner of the daemon's socket (CheckSocket): the one named user of the workspace plane besides the Bridge (W7-ACL, D103)
 	eng        *Engine
+	rm         removalState // FIX-2063: the removals that are running (the mark that Start and Create refuse)
 	mu         sync.Mutex
 	ok         bool       // the daemon was seen to be rootless
 	swap       bool       // and its kernel accounts swap (GET /info SwapLimit): the value of a container's MemorySwap is then its memory, else -1 (swapFor), under mu
@@ -558,6 +563,9 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 			secret = s
 		}
 	}
+	if p.Removing(spec.ID) {
+		return workspace.Workspace{}, busyRemoving() // FIX-2063
+	}
 	if !workspace.ValidID(string(spec.ID)) || spec.Template == "" || spec.Root == "" || spec.Root[0] != '/' {
 		return workspace.Workspace{}, invalid
 	}
@@ -771,6 +779,11 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	if err != nil {
 		return err
 	}
+	leave, err := p.enterStart(id) // FIX-2063: a workspace being removed is not started (workspace_busy), and a start already inside is waited for by the removal
+	if err != nil {
+		return err
+	}
+	defer leave()
 	if err := p.verify(ctx); err != nil {
 		return err
 	}

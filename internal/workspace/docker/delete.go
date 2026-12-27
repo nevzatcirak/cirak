@@ -94,6 +94,11 @@ func (p *Provider) Delete(ctx context.Context, id workspace.ID, r workspace.Rece
 			return refuse(workspace.ReasonNotDormant)
 		}
 	}
+	if started, err := p.startedSince(ctx, id, names); err != nil {
+		return err
+	} else if started {
+		return refuse(workspace.ReasonBusy) // FIX-2063: a container was started since the removal began: the export may not hold what it has done, so nothing is deleted
+	}
 	nk, err := wslife.Verify(filepath.Join(p.cfg.Delete.ArtifactDir, string(id), stamp), sha)
 	if err != nil {
 		return refuse(workspace.ReasonExportUnverified)

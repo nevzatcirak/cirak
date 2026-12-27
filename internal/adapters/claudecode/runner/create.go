@@ -123,19 +123,15 @@ func (e *Executor) CreateSession(ctx context.Context, p claudecode.CreateParams)
 		return reject(execution.Fail("UPSTREAM_FAILURE", "history store unavailable"))
 	}
 	res.Started = true
-	if r.ctr != nil { // a create in a workspace's container: the rights word of that workspace (WS-WRITE); the bootstrap itself has no tool in any case
-		res.Rights = RightsRead
-		if r.ctr.Works() {
-			res.Rights = RightsWork
-		}
-	}
 	go e.work(r, claudecode.CirakBootstrapPrompt)
 	select {
 	case <-r.done:
 	case <-ctx.Done():
 		res.Outcome = "unknown" // the child goes on under its own cap; the caller learns nothing more
+		res.Rights = r.rightsWord()
 		return res, nil
 	}
+	res.Rights = r.rightsWord()
 	if r.startRefusal != "" {
 		// the Spawner refused before any exec existed: no bootstrap child ran, so this is a definite refusal with the closed word, not an unknown outcome
 		res.Started, res.Refusal = false, r.startRefusal
@@ -205,6 +201,20 @@ func containerCreateMachine(uuid, root string, versions []string) *claudecode.Ma
 		Extensions: &claudecode.ExtensionPolicy{}, FailOnExtensionRefusal: true, ReleaseRefusalByCheck: true})
 }
 
+// rightsWord is the rights word of a create in a workspace's container (WS-WRITE; the bootstrap itself has no tool in any case), "" for a host create. A stopped workspace's rights are
+// known once its start has finished (START-23-2), so it is read after the run, not before it.
+func (r *run) rightsWord() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case r.ctr == nil:
+		return ""
+	case r.ctr.Works():
+		return RightsWork
+	}
+	return RightsRead
+}
+
 // preflightCreate is the create preflight: the writer lock of the new id, the path checks and the Policy's identity check of
 // the directory, the wrapper, and the deny overlap. A failure starts no child.
 func (e *Executor) preflightCreate(ctx context.Context, r *run) error {
@@ -225,12 +235,13 @@ func (e *Executor) preflightCreate(ctx context.Context, r *run) error {
 		}
 	}
 	// D97 item 2 and D101 item 2: a create the Spawner sends into a container is checked by the container's own preflight, not the host's command file
-	if err := e.checkCommandFor(r.root); err != nil {
+	containerCheck, err := e.commandCheckFor(r.root)
+	if err != nil {
 		return execution.Fail("FORBIDDEN", preflightText(err))
 	}
 	view, ctr, verr := e.containerViewOf(r.root)
 	if verr != nil {
-		return verr
+		return e.unmappedRefusal(verr, containerCheck)
 	}
 	if ctr {
 		if r.workerRoot != "" {
@@ -248,6 +259,12 @@ func (e *Executor) preflightCreate(ctx context.Context, r *run) error {
 	for _, d := range entries {
 		if claudecode.PathsOverlap(r.root, d) {
 			return execution.Fail("FORBIDDEN", "the directory overlaps a protected path")
+		}
+	}
+	// the container's own preflight is the last refusal that needs no record: a create refused above starts no workspace (START-23-2)
+	if containerCheck != nil {
+		if err := containerCheck(); err != nil {
+			return execution.Fail("FORBIDDEN", preflightText(err))
 		}
 	}
 	if r.workerRoot != "" {

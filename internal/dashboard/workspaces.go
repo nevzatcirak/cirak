@@ -61,6 +61,22 @@ type WorkspaceCache struct {
 	ClearOn      bool
 }
 
+// WorkspaceRemoveSwitch is the optional third read of a WorkspacesSource (WS-DELETE-2, ADR-038 A14 slice 3): whether the console's removal is on (the workspaces socket is configured and the
+// Bridge has its lifecycle manager). A source without it shows no Remove part.
+type WorkspaceRemoveSwitch interface {
+	RemoveOn() bool
+}
+
+// WorkspaceRemovalNote is the optional fifth read (FIX-2063): the sentence about a removal that is running now or that an earlier Bridge left and this one gave back ("" for none).
+type WorkspaceRemovalNote interface {
+	RemovalNote(id string) string
+}
+
+// WorkspaceStashReader is the optional fourth read (FIX-2063, P3-4): how many stashes the workspace's repositories have, read only on that workspace's page. ok false is "could not be told".
+type WorkspaceStashReader interface {
+	WorkspaceStashes(id string) (n int, ok bool)
+}
+
 // WorkspaceCacheReader is the optional second read of a WorkspacesSource: the cache of ONE workspace, read only on that workspace's page (the list walks no cache). A source
 // without it shows no Downloads part.
 type WorkspaceCacheReader interface {
@@ -205,6 +221,7 @@ type wsPage struct {
 type wsOne struct {
 	wsCard
 	Cache             *wsCache
+	Remove            *wsRemove
 	Disk, ActionsText string
 	Profile           string
 	ProfileVersion    int
@@ -293,6 +310,18 @@ func (d *dash) workspacesHandler(one bool) http.Handler {
 					o := &wsOne{wsCard: d.workspaceCard(now, row), Disk: "not measured", ActionsText: "Start, stop and delete are not available from the console yet."}
 					if cr, ok := d.workspaces.(WorkspaceCacheReader); ok {
 						o.Cache = workspaceCacheView(r.Context(), cr, row)
+					}
+					if rs, ok := d.workspaces.(WorkspaceRemoveSwitch); ok {
+						o.Remove = workspaceRemoveView(row, rs.RemoveOn())
+						if o.Remove != nil {
+							if sr, ok := d.workspaces.(WorkspaceStashReader); ok {
+								n, known := sr.WorkspaceStashes(row.ID)
+								o.Remove.Stashes = stashText(n, known)
+							}
+							if nr, ok := d.workspaces.(WorkspaceRemovalNote); ok {
+								o.Remove.Note2 = nr.RemovalNote(row.ID)
+							}
+						}
 					}
 					switch {
 					case row.Profile == "":
@@ -402,6 +431,25 @@ var workspacesTemplate = template.Must(template.New("ws").Parse(`<!doctype html>
 <h2>Actions</h2>
 <p class="label">{{.One.ActionsText}}</p>
 </div>
+{{with .One.Remove}}<div class="card">
+<h2>Remove this workspace</h2>
+<p class="label">{{.Intro}}</p>
+<ul>
+<li><strong>Kept:</strong> {{.Kept}}</li>
+<li><strong>Lost:</strong> {{.Lost}}</li>
+<li>{{.Sessions}}</li>
+<li>{{.Project}}</li>
+{{if .Stashes}}<li><strong>Stashes:</strong> {{.Stashes}}</li>
+{{end}}</ul>
+{{if .Note2}}<p class="chip chip--warn chip--wrap">{{.Note2}}</p>
+{{end}}
+{{if .Button}}<p class="label">To remove <strong>{{.Name}}</strong> type its ID, <code>{{.ID}}</code>:</p>
+<p><input type="text" id="ws-remove-id" autocomplete="off" spellcheck="false" maxlength="40" aria-label="The workspace ID"></p>
+<p><button class="btn" type="button" id="ws-remove" data-ws="{{.ID}}" disabled>Remove workspace</button></p>
+<p class="label" id="ws-remove-out" role="status"></p>
+{{else}}<p class="label">{{.Note}}</p>
+{{end}}</div>
+{{end}}
 {{else if .Empty}}<h1 id="h-main">Workspaces</h1>
 <div class="card"><div class="state"><h2>No workspace yet.</h2><p>A workspace is a container where an agent works on one repository. Creating one from the console is not available yet; ask Chat to open a repository.</p></div></div>
 {{else}}<h1 id="h-main">Workspaces</h1>
@@ -416,10 +464,43 @@ var workspacesTemplate = template.Must(template.New("ws").Parse(`<!doctype html>
 {{end}}</div>
 {{end}}{{if .More}}<p class="label">{{.MoreText}}</p>{{end}}{{end}}</section>
 </main>
-{{if .One}}{{if .One.Cache}}{{if .One.Cache.Button}}<script src="/` + scriptWorkspaces + `"></script>
-{{end}}{{end}}{{end}}</body>
+{{if .One}}{{if .One.Script}}<script src="/` + scriptWorkspaces + `"></script>
+{{end}}{{end}}</body>
 </html>
 `))
+
+// Script is whether the page needs dashboard-workspaces.js: a button of either part is there.
+func (o *wsOne) Script() bool {
+	return (o.Cache != nil && o.Cache.Button) || (o.Remove != nil && o.Remove.Button)
+}
+
+// wsRemove is the Remove part of one workspace's page: the closed text of ADR-038 A14 section 3 (what is kept, what is lost), and the typed-ID field and button only when the console's
+// removal is on and the daemon's word about the workspace is known.
+type wsRemove struct {
+	Intro, Kept, Lost, Sessions, Project, Note, Stashes, Note2 string
+	Button                                                     bool
+	ID, Name                                                   string
+}
+
+// workspaceRemoveView says what the page shows of the removal. It never names a path or a container.
+func workspaceRemoveView(row WorkspaceRow, on bool) *wsRemove {
+	v := &wsRemove{
+		Intro:    "Removing a workspace is for good. The work tree is exported first (verified), then the container and the workspace's directory are deleted. A running workspace is stopped first.",
+		Kept:     "an export in the artifact directory: a git bundle of every branch, the diff of the working tree, the untracked files, the session transcripts and a manifest with their hashes.",
+		Lost:     "the container and its files, and what is not pushed and not in the export: ignored files, stashes (a workspace with stashes is refused until they are applied or dropped), changes inside a nested repository (an embedded repository or a gitlink: only the parent's own files are exported), special files (pipes, sockets, devices), the reflog, local git configuration and hooks, caches and downloads, anything over the export's bound.",
+		Sessions: "The sessions of the workspace are archived.",
+		Project:  "A project's workspace: the project, its clone and its registry entry stay; the next session of the project makes a new workspace.",
+	}
+	switch {
+	case !on:
+		v.Note = "Removing from the console is not switched on (console.workspaces_socket). As the service user on the host: cirak workspace delete " + row.ID + " --ticket <ticket>."
+	case !row.DaemonKnown:
+		v.Note = "The daemon does not answer for this workspace now, so it cannot be removed from here."
+	default:
+		v.Button, v.ID, v.Name = true, row.ID, capText(row.Name, maxWorkspaceName)
+	}
+	return v
+}
 
 // wsCache is the Downloads part of one workspace's page.
 type wsCache struct {
@@ -459,6 +540,19 @@ func workspaceCacheView(ctx context.Context, cr WorkspaceCacheReader, row Worksp
 		v.Note = "Stop the workspace to clear its downloads."
 	}
 	return v
+}
+
+// stashText says, before the ID is typed, what a removal would find: the number of stashes (which it refuses over) or that they could not be counted.
+func stashText(n int, known bool) string {
+	switch {
+	case !known:
+		return "could not be counted here; a removal refuses a workspace that has stashes."
+	case n == 0:
+		return "none."
+	case n == 1:
+		return "1 stash: a removal is refused until it is applied or dropped."
+	}
+	return fmt.Sprintf("%d stashes: a removal is refused until they are applied or dropped.", n)
 }
 
 // byteText is a size for a person: KiB, MiB or GiB with one decimal.

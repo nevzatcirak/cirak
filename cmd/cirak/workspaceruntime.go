@@ -23,6 +23,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/overlay"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
+	"github.com/nevzatcirak/cirak/internal/workspace/seed"
 	"github.com/nevzatcirak/cirak/internal/workspace/wslife"
 )
 
@@ -79,7 +80,14 @@ func (r *workspaceRuntime) WorkspaceDirs(ctx context.Context) ([]claudewire.Work
 			continue
 		}
 		id := string(rec.ID)
-		out = append(out, claudewire.WorkspaceDir{ID: id, Work: filepath.Join(r.state, id, "work"), Claude: filepath.Join(r.state, id, "claude"), Root: rec.Root, Project: rec.Binding.Project})
+		w := claudewire.WorkspaceDir{ID: id, Work: filepath.Join(r.state, id, "work"), Claude: filepath.Join(r.state, id, "claude"), Root: rec.Root, Project: rec.Binding.Project}
+		if w.Project != "" { // SHOW-PROJ (D138): a bound workspace's name in its project and its layout, for what get_session tells; a layout that cannot be read is 0 (nothing is guessed)
+			w.Workspace = rec.Binding.Name()
+			if l, err := seed.Layout(filepath.Join(r.state, id)); err == nil {
+				w.Layout = l
+			}
+		}
+		out = append(out, w)
 	}
 	return out, nil
 }
@@ -242,11 +250,14 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 		store.Close()
 		return nil, fmt.Errorf("workspace.provider docker: %v", err)
 	}
+	giveBackRemovals(p, reg) // FIX-2063: a removal an earlier Bridge left unfinished is given back before anything can start a workspace
 	ens = newWorkspaceEnsurer(p, id, s.StateDir, roots)
 	ens.useTools(p.PrepareTools)            // TOOLCHAIN-3 (ADR-038 A11 slice 2): the first-open installer, after a start and before the first prompt
 	ens.useACL(uint32(uid), p.ContainerUID) // W7-ACL (D103): a session directory it makes must inherit the work directory's list (the Bridge's and the container user's entries)
+	life := newWorkspaceLife(lifeDeps{cfg: lcfg, provider: p, records: reg, audit: workspaceAudit{audit.Default()}, startGuard: seedStartGuard(s.StateDir, ens.boundIDs)})
+	ens.useStart(life.autostart) // START-23-2: the start a create_session makes is the manager's (counted, guarded, audited)
 	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, artifactDir: validArtifactDir(s), ensurer: ens, defaultTemplate: s.DefaultTemplate, templates: ts, hostMemoryMiB: hostMemoryBound(s, d.hostMeminfo), hostDiskGiB: hostDiskBound(s, d.hostDiskTotal), diskQuota: p.DiskQuota,
-		life: newWorkspaceLife(lifeDeps{cfg: lcfg, provider: p, records: reg, audit: workspaceAudit{audit.Default()}, startGuard: seedStartGuard(s.StateDir, ens.boundIDs)})}, nil
+		life: life}, nil
 }
 
 // codeServerConfig is the provider's code-server configuration: nil (code-server unreachable, CS1's default) unless workspace.code_server_exec_relay is on (CS2). The one place the Bridge
@@ -455,8 +466,8 @@ func validArtifactDir(s workspace.Settings) string {
 }
 
 // installRemoval gives the lifecycle manager the parts of a removal that open after the runtime: the sessions of a workspace (the Claude harness's listing and the overlay's archive
-// label) and the artifact directory. The export's source is not installed here (the next slice), so Remove still answers workspace_export_off in production: nothing is exported,
-// archived or deleted by this call. nil list or store keeps the removal off.
+// label) and the artifact directory. The export's source is the provider's helper container (WS-DELETE-2); the removal has no surface yet (slice 3), so nothing calls Remove in production.
+// nil list or store keeps the removal off.
 func (r *workspaceRuntime) installRemoval(list func(context.Context) ([]claudecode.Session, map[string]string, error), store sessionOverlay) {
 	if r == nil || r.life == nil || list == nil || store == nil {
 		return
@@ -464,6 +475,21 @@ func (r *workspaceRuntime) installRemoval(list func(context.Context) ([]claudeco
 	rem := wslife.Removal{Sessions: workspaceSessions{state: r.state, list: list, store: store, principal: "operator"}, ArtifactDir: r.artifactDir}
 	if r.provider != nil { // never a typed nil in the interface
 		rem.Deleter = r.provider
+		rem.Source = r.provider.ExportSource(r.life.artifactMax) // WS-DELETE-2: git runs in a helper container of the workspace's own image, never on the host
 	}
 	r.life.mgr.SetRemoval(rem)
+}
+
+// giveBackRemovals runs once when the runtime is built: every workspace of the registry that has the provider's file `removing` had a removal that did not end; the provider gives it back
+// (the file is removed, nothing else is touched) and writes one line, and the workspace's page says so.
+func giveBackRemovals(p *docker.Provider, reg *workspace.Registry) {
+	recs, err := reg.List(context.Background())
+	if err != nil {
+		return
+	}
+	ids := make([]workspace.ID, 0, len(recs))
+	for _, r := range recs {
+		ids = append(ids, r.ID)
+	}
+	p.RecoverRemovals(context.Background(), ids)
 }

@@ -618,3 +618,44 @@ func TestTheCodeServerKeyIsTheOnlyThingThatSelectsTheExecRelay(t *testing.T) {
 		t.Fatalf("%v %+v", err, s)
 	}
 }
+
+// SHOW-PROJ (D138): a bound workspace carries its name in the project and its layout (read from `<state_dir>/<id>/layout`, the seeder's own file), for what get_session tells; a workspace of a
+// configured root carries neither, and its layout is not read.
+func TestTheRuntimeGivesABoundWorkspaceItsNameAndLayout(t *testing.T) {
+	rt, _ := wireRuntime(t)
+	defer rt.Close()
+	ctx := context.Background()
+	const one, two, plain, bad = "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", "ws_cccccccccccccccccccccccccc", "ws_dddddddddddddddddddddddddd"
+	for id, b := range map[string]workspace.Binding{one: {Project: "api", Remote: "acme/api", Ino: 7}, two: {Project: "api", Remote: "acme/api", Ino: 7, Workspace: "second"}, plain: {}, bad: {Project: "web", Remote: "acme/web", Ino: 8}} {
+		if err := os.MkdirAll(filepath.Join(rt.StateDir(), id), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		root := "/srv/r"
+		if b.Project != "" {
+			root = "/srv/clones/" + b.Project // a bound record's root is <clone_root>/<project>
+		}
+		rec := workspace.Record{ID: workspace.ID(id), Template: "go-worker", Root: root, Status: workspace.StatusRunning, CreatedAt: nowForTest(), UpdatedAt: nowForTest(), Binding: b}
+		if err := rt.Registry().Put(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(rt.StateDir(), two, "layout"), []byte("2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rt.StateDir(), bad, "layout"), []byte("seven\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := rt.WorkspaceDirs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][3]any{one: {"api", "main", 1}, two: {"api", "second", 2}, plain: {"", "", 0}, bad: {"web", "main", 0}}
+	if len(got) != len(want) {
+		t.Fatalf("%+v", got)
+	}
+	for _, w := range got {
+		if g := ([3]any{w.Project, w.Workspace, w.Layout}); g != want[w.ID] {
+			t.Errorf("%s: %v, want %v", w.ID, g, want[w.ID])
+		}
+	}
+}
