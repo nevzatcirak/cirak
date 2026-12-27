@@ -1,0 +1,98 @@
+package dashboard
+
+import (
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// SHARE-2 (task #2048, ADR-022 A2 section 6, slice 3 second PR): the project's page lists its workspaces with their agents: the name, the directory in the container's own terms, the
+// branch, whether a run holds a slot in it now, and when it last ran. The dashboard READS this through the same read-only source as the limits; it carries nothing a client could not already
+// be told by list_catalog, and no path of the host.
+
+// ProjectAgentRow is one agent of a workspace. Directory is /work/<agent> (or /work for the one agent of a workspace made before agents); Branch is its repository's branch, "" when unknown;
+// LastRun is the time of the newest session transcript of the agent, zero when none is known.
+type ProjectAgentRow struct {
+	Name, Directory, Branch string
+	Running                 bool
+	LastRun                 time.Time
+}
+
+// ProjectWorkspaceRow is one workspace of a project: its name in the project (`main` or a further name), its state word and its agents.
+type ProjectWorkspaceRow struct {
+	Name, State string
+	Agents      []ProjectAgentRow
+}
+
+const (
+	maxPageWorkspaces = 16 // the most names a project may have (ADR-022 A2 3.3)
+	maxPageAgents     = 32 // agents listed for one workspace; more are counted, not listed
+)
+
+var (
+	pageAgentName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
+	pageBranch    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`)
+	pageDir       = regexp.MustCompile(`^/work(/[a-z][a-z0-9-]{0,15})?$`)
+)
+
+// safeBranch is the branch name as the page may show it: the same rule as the Chat answer's (a name from a repository the operator did not write): closed characters, no `..`, `//` or `@{`,
+// not ending in `/`, `.` or `.lock`. Anything else is shown as "unknown".
+func safeBranch(b string) string {
+	if !pageBranch.MatchString(b) || strings.Contains(b, "..") || strings.Contains(b, "//") || strings.Contains(b, "@{") ||
+		strings.HasSuffix(b, "/") || strings.HasSuffix(b, ".") || strings.HasSuffix(b, ".lock") {
+		return ""
+	}
+	return b
+}
+
+type projAgentView struct {
+	Name, Directory, Branch, Running, LastRun string
+}
+
+type projWSView struct {
+	Name, State string
+	Agents      []projAgentView
+	More        string
+}
+
+// projectWorkspaceViews turns the source's rows into what the template shows: every name and word is checked against its closed shape here, so a source can never put free text, a host
+// path or a state it made up in front of the person. now is the page's clock (the last run is shown as a UTC time, and "today" is never guessed).
+func projectWorkspaceViews(rows []ProjectWorkspaceRow) []projWSView {
+	var out []projWSView
+	for i, w := range rows {
+		if i >= maxPageWorkspaces {
+			break
+		}
+		if !pageAgentName.MatchString(w.Name) {
+			continue
+		}
+		state := w.State
+		if !workspaceStates[state] {
+			state = "unknown"
+		}
+		v := projWSView{Name: w.Name, State: state}
+		for j, a := range w.Agents {
+			if j >= maxPageAgents {
+				v.More = strconv.Itoa(len(w.Agents)-maxPageAgents) + " more agents are not listed."
+				break
+			}
+			if !pageAgentName.MatchString(a.Name) || !pageDir.MatchString(a.Directory) {
+				continue
+			}
+			av := projAgentView{Name: a.Name, Directory: a.Directory, Branch: safeBranch(a.Branch), Running: "no", LastRun: "no run yet"}
+			if av.Branch == "" {
+				av.Branch = "unknown"
+			}
+			if a.Running {
+				av.Running = "running"
+			}
+			if !a.LastRun.IsZero() {
+				av.LastRun = a.LastRun.UTC().Format("2006-01-02 15:04 UTC")
+			}
+			v.Agents = append(v.Agents, av)
+		}
+		out = append(out, v)
+	}
+	return out
+}
