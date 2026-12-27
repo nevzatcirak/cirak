@@ -42,9 +42,9 @@ func (e *Engine) Refused() int64 { return e.refused.Load() }
 
 var (
 	reImage        = regexp.MustCompile(`^/images/[a-z0-9][a-z0-9._:/@-]*/json$`)
-	reContainer    = regexp.MustCompile(`^/containers/cirak-(ws|px|clean)-ws_[a-z2-7]{26}/(start|stop|json)$`)
+	reContainer    = regexp.MustCompile(`^/containers/cirak-(ws|px|clean|export)-ws_[a-z2-7]{26}/(start|stop|json)$`)
 	reNetwork      = regexp.MustCompile(`^/networks/cirak-(ws|eg)-ws_[a-z2-7]{26}$`)
-	reDelContainer = regexp.MustCompile(`^/containers/cirak-(ws|px|clean)-ws_[a-z2-7]{26}$`)
+	reDelContainer = regexp.MustCompile(`^/containers/cirak-(ws|px|clean|export)-ws_[a-z2-7]{26}$`)
 	// WS-UPGRADE slice 2 (ADR-038 A15 section 4): a workspace's harness container under its two transitional names, `-new` (the replacement, made but not yet the workspace's) and `-old` (the
 	// one it replaces): inspect and remove, and the rename between the three names of that one workspace; never a start, a stop or an exec on them.
 	reRemakeJSON = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}-(new|old)/json$`)
@@ -71,7 +71,7 @@ var (
 // allowed is the allowlist of section 7, the only calls the engine will ever send (review #1162 F1): exactly `GET /info`, (task #1755) `GET /version` (the daemon's API
 // range, the one call sent without the version prefix), `GET /images/{ref}/json`, `POST /networks/create`,
 // `POST /containers/create`, `POST /containers/{name}/start`, `POST /containers/{name}/stop`, `GET /containers/json`, `GET /containers/{name}/json` and
-// `GET /networks/{name}`, (W3) `POST /networks/cirak-eg-{id}/connect`, where {name} is a workspace's own name (`cirak-ws-`, its proxy's `cirak-px-`, its cleaner's `cirak-clean-` (WS-CLEAN: start, stop, inspect and remove, never an exec) or its egress network's `cirak-eg-`),
+// `GET /networks/{name}`, (W3) `POST /networks/cirak-eg-{id}/connect`, where {name} is a workspace's own name (`cirak-ws-`, its proxy's `cirak-px-`, its cleaner's `cirak-clean-` (WS-CLEAN) or its export helper's `cirak-export-` (WS-DELETE-2): start, stop, inspect and remove, never an exec or its egress network's `cirak-eg-`),
 // `GET /containers/cirak-ws-{id}/top?ps_args=-eo pid,ppid,stat,nlwp,lstart` (the reap witness: that one query and no other, the harness container only), and the three exec calls of W4: `POST /containers/cirak-ws-{id}/exec` (the harness container only), `POST /exec/{eid}/start` and `GET /exec/{eid}/json`, where {eid} is
 // the daemon's 64 hex digits. The method is exact (case included), the path has no query, fragment, escape, dot segment or empty segment, and
 // (LIMITS-2) `POST /containers/cirak-ws-{id}/update` with the closed body of `updateBodyOK` and `GET /containers/cirak-ws-{id}/stats?stream=false&one-shot=true`, and everything else (a DELETE, a prune, a kill, any other update, an exec, a pull, a volume, a build) is refused before a request exists.
