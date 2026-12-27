@@ -32,6 +32,9 @@ const lifeTick = time.Minute
 // lifeStartTimeout bounds one Start of a run that has to start its workspace first: the health wait (60 s) and the daemon calls around it, with room.
 const lifeStartTimeout = 3 * time.Minute
 
+// preflightStatusTimeout bounds the one status read of a preflight.
+const preflightStatusTimeout = 10 * time.Second
+
 type workspaceCount struct {
 	submitting, running, unknown int
 	left                         int // D122: the most a work run left behind since the workspace was last stopped (a later run does not see the earlier one's leftovers, so it never lowers this)
@@ -100,14 +103,13 @@ func (s *lifeSpawner) Start(sp runner.Spec) (runner.Child, error) {
 		return s.inner.Start(sp) // the router refuses or sends it to the host, as it always did
 	}
 	s.act.with(id, func(c *workspaceCount) { c.submitting++ })
-	ctx, cancel := context.WithTimeout(s.parent, lifeStartTimeout)
-	defer cancel()
 	var child runner.Child
-	err = s.mgr.Prompt(ctx, id, func(context.Context) error {
+	err = s.prompt(sp.Ctx, id, func() error {
 		var e error
 		child, e = s.inner.Start(sp)
 		return e
 	})
+	err = routedRefusal(err) // the closed word of a refusal of the manager (cap, guard, health, dormant) is the run's own (START-23-2)
 	if err != nil && child != nil {
 		// #1635 F1: the runner never reaps a child that came with an error. Its end is unknown, so it holds the workspace for good (never idle-stopped under it), and it is asked
 		// to stop.
@@ -125,6 +127,48 @@ func (s *lifeSpawner) Start(sp runner.Spec) (runner.Child, error) {
 	}
 	s.act.with(id, func(c *workspaceCount) { c.submitting--; c.running++ })
 	return &trackedChild{Child: child, act: s.act, id: id}, nil
+}
+
+// prompt is Manager.Prompt around the inner Start. The manager's lock wait cannot be cancelled, so a run interrupted while it still waits for the workspace (another run's start, a stop, a
+// cache clear) is given back at once and its turn at the lock finds the run gone and starts no child. The START is not the run's: its context is the Bridge's own with the start's bound, and it is
+// ended only when the manager's call returns, so an interrupt in the health wait gives the run up and the workspace the daemon has started is left to finish its start (a cancelled wait is
+// not an unhealthy workspace: nothing is stopped, nothing is audited failed; FIX-2112 P2-1). A run whose child is being made is waited for: its child exists or not, never both.
+func (s *lifeSpawner) prompt(run context.Context, id workspace.ID, send func() error) error {
+	ctx, cancel := context.WithTimeout(s.parent, lifeStartTimeout)
+	type result struct{ err error }
+	var mu sync.Mutex
+	var gone, sending bool
+	res := make(chan result, 1)
+	go func() {
+		defer cancel()
+		res <- result{s.mgr.Prompt(ctx, id, func(context.Context) error {
+			mu.Lock()
+			if gone || ctx.Err() != nil {
+				mu.Unlock()
+				return context.Canceled
+			}
+			sending = true
+			mu.Unlock()
+			return send()
+		})}
+	}()
+	var done <-chan struct{}
+	if run != nil {
+		done = run.Done()
+	}
+	select {
+	case r := <-res:
+		return r.err
+	case <-done:
+		mu.Lock()
+		if !sending {
+			gone = true
+			mu.Unlock()
+			return context.Canceled
+		}
+		mu.Unlock()
+		return (<-res).err
+	}
 }
 
 // ContainerPreflight is the inner router's check, run AFTER the workspace is started (START-23, task #2099): the runner preflights a run before it asks the spawner to start it, and the
@@ -145,22 +189,63 @@ func (s *lifeSpawner) ContainerPreflight(dir string) (func() error, bool) {
 		return check, mine
 	}
 	return func() error {
-		ctx, cancel := context.WithTimeout(s.parent, lifeStartTimeout)
+		// the preflight answers the MCP call that sent the prompt, so it starts nothing and waits for no lock (START-23-2, review #2104 P2-1). A STOPPED workspace passes: the run's own
+		// Start, in the run's background, starts it under the manager (cap, guard, health, audit) and makes the inner checks again, and a refusal there is the run's closed word. A
+		// running one, or one the daemon cannot answer for, is checked now, as before START-23.
+		ctx, cancel := context.WithTimeout(s.parent, preflightStatusTimeout)
 		defer cancel()
-		if !s.mgr.Stopped(ctx, id) { // FIX-2102 (P2-1 of review #2104): a running workspace is the inner check at once, with no wait on the workspace's lock (a start, a stop or a cache clear may hold it)
-			return check()
+		if s.mgr.Stopped(ctx, id) {
+			return nil
 		}
-		return routedRefusal(s.mgr.Prompt(ctx, id, func(context.Context) error { return check() }))
+		return check()
 	}, true
 }
 
 // ContainerView is the inner router's (D101 items 2 and 3, task #1657): the runner takes a workspace run's container paths from it. An inner spawner without a mapper gives no
-// view, and the runner then refuses the run (never a container run with host paths).
+// view, and the runner then refuses the run (never a container run with host paths). The view of a STOPPED workspace is Pending (START-23-2): its paths are known, its rights and its
+// spawner only once it runs, so the run's own background start completes it (StartContainer) instead of the call that sent the prompt starting the workspace.
 func (s *lifeSpawner) ContainerView(dir string) (runner.ContainerView, bool) {
+	if pm, ok := s.inner.(interface {
+		paths(string) (runner.ContainerView, workspace.ID, bool)
+	}); ok {
+		if v, id, ok := pm.paths(dir); ok {
+			ctx, cancel := context.WithTimeout(s.parent, preflightStatusTimeout)
+			defer cancel()
+			if s.mgr.Stopped(ctx, id) {
+				v.Pending = true
+				return v, true
+			}
+		}
+	}
 	if m, ok := s.inner.(runner.ContainerMapper); ok {
 		return m.ContainerView(dir)
 	}
 	return runner.ContainerView{}, false
+}
+
+// StartContainer implements runner.ContainerStarter: the start of the run's workspace and its whole view, in the background of the run. The workspace is started by the manager (cap,
+// guard, health check, audit line; a re-make of an older release's container happens there), under the busy count of a run that is submitting; ctx is the run's start context. A
+// refusal is the closed word of the manager's or the provider's refusal.
+func (s *lifeSpawner) StartContainer(ctx context.Context, dir string) (runner.ContainerView, error) {
+	vm, ok := s.inner.(interface {
+		wholeView(string) (runner.ContainerView, error)
+	})
+	id, host, err := s.route(dir)
+	if !ok || err != nil || host {
+		return runner.ContainerView{}, errRouterRefused
+	}
+	s.act.with(id, func(c *workspaceCount) { c.submitting++ })
+	defer s.act.with(id, func(c *workspaceCount) { c.submitting-- })
+	var v runner.ContainerView
+	err = s.prompt(ctx, id, func() error {
+		var e error
+		v, e = vm.wholeView(dir)
+		return e
+	})
+	if err != nil {
+		return runner.ContainerView{}, routedRefusal(err)
+	}
+	return v, nil
 }
 
 // Inside is the inner router's: whether a path is the workspaces' (a host run never resumes such a transcript). An inner spawner without a mapper cannot tell, so every path is
@@ -284,6 +369,12 @@ func newWorkspaceLife(d lifeDeps) *workspaceLife {
 		Manual: true, StartGuard: d.startGuard, Health: healthOf(d.provider), HealthWait: d.healthWait, HealthEvery: d.healthEvery, Now: d.now, Cache: cacheOf(d.provider)})
 	ctx, cancel := context.WithCancel(context.Background())
 	return &workspaceLife{mgr: m, act: act, cancel: cancel, done: make(chan struct{}), ctx: ctx, artifactMax: c.ArtifactMaxBytes}
+}
+
+// autostart is the manager's start of a workspace for a caller that has no prompt to send (the start a create_session makes, START-23-2): the same lock, guard, start cap, health check
+// and audit lines as a prompt's autostart, and a running workspace is left alone.
+func (l *workspaceLife) autostart(ctx context.Context, id workspace.ID) error {
+	return l.mgr.Prompt(ctx, id, func(context.Context) error { return nil })
 }
 
 // wrap puts the lifecycle on the router's path.

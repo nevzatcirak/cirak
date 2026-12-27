@@ -105,21 +105,36 @@ func (r *workspaceRouter) ContainerPreflight(dir string) (func() error, bool) {
 // ContainerView implements runner.ContainerMapper (WIRE-1e-2, D101 items 2 and 3) with Start's own routing: a workspace's work directory, or below it, is /work (or below) in
 // the container, and the transcript of its run is in the workspace's claude directory (bound at /home/ws/.claude). Every other directory, a refused one included, has no view.
 func (r *workspaceRouter) ContainerView(dir string) (runner.ContainerView, bool) {
+	v, err := r.wholeView(dir)
+	return v, err == nil
+}
+
+// paths is the view of a workspace's directory without its rights: the paths alone, which need no spawner (a stopped workspace has none). ok is false for a directory that is not a
+// workspace's.
+func (r *workspaceRouter) paths(dir string) (runner.ContainerView, workspace.ID, bool) {
 	id, host, err := r.route(dir)
 	if err != nil || host {
-		return runner.ContainerView{}, false
+		return runner.ContainerView{}, "", false
 	}
 	work := filepath.Join(r.state, string(id), "work")
-	v := runner.ContainerView{Dir: "/work" + strings.TrimPrefix(dir, work), ClaudeHost: filepath.Join(r.state, string(id), "claude")}
+	return runner.ContainerView{Dir: "/work" + strings.TrimPrefix(dir, work), ClaudeHost: filepath.Join(r.state, string(id), "claude")}, id, true
+}
+
+// wholeView is ContainerView with the reason of its refusal: the closed word of the provider's refusal (START-23-2), errRouterRefused for a directory that is not a workspace's.
+func (r *workspaceRouter) wholeView(dir string) (runner.ContainerView, error) {
+	v, id, ok := r.paths(dir)
+	if !ok {
+		return runner.ContainerView{}, errRouterRefused
+	}
 	// WS-WRITE (D119): the rights are the workspace's own spawner's (decided from its record and its container); a workspace whose spawner is refused has no view
 	s, err := r.forWorkspace(id)
 	if err != nil {
-		return runner.ContainerView{}, false
+		return runner.ContainerView{}, routedRefusal(err)
 	}
 	if rs, ok := s.(interface{ Rights() string }); ok {
 		v.Rights = rs.Rights()
 	}
-	return v, true
+	return v, nil
 }
 
 // Inside implements runner.ContainerMapper: whether a path lies in the state directory or one of its other spellings (cleaned or not). A router that cannot tell (over the

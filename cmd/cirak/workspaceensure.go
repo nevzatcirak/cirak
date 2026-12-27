@@ -62,6 +62,8 @@ type workspaceEnsurer struct {
 	// tools is the first-open installer of toolchains (ADR-038 A11 slice 2, TOOLCHAIN-3): after the container is started and before the call returns (so before the first prompt is answered)
 	// it runs in the workspace's own container. nil: nothing is prepared. It is the Docker provider's PrepareTools.
 	tools func(ctx context.Context, id workspace.ID, dir string) (docker.ToolsReport, error)
+	// start is how a stopped workspace is started (useStart); nil: the provider's Start.
+	start func(ctx context.Context, id workspace.ID) error
 	// ADR-022 A1 WP1: the workspaces of cloned projects. binder nil: none is admitted. The workspace of a project is made like a templated root's, under the same fixed ID rule, with the
 	// binding in its Spec; its lock is made on first use (the set of projects is not fixed).
 	binder       projectBinder
@@ -143,6 +145,12 @@ func (e *workspaceEnsurer) maxWorkspacesOf(project string) int {
 func (e *workspaceEnsurer) setSeeder(sd *workspaceSeeder) { e.seeder = sd }
 
 // useTools wires the first-open installer (TOOLCHAIN-3).
+// useStart makes the ensurer start a stopped workspace through f instead of the provider's own Start (START-23-2): the Bridge gives it the lifecycle manager's start, so the start a
+// create_session makes is counted in workspace_start_per_hour, guarded by the seed marker and audited like every other start. nil keeps the provider's.
+func (e *workspaceEnsurer) useStart(f func(ctx context.Context, id workspace.ID) error) {
+	e.start = f
+}
+
 func (e *workspaceEnsurer) useTools(f func(ctx context.Context, id workspace.ID, dir string) (docker.ToolsReport, error)) {
 	e.tools = f
 }
@@ -485,7 +493,11 @@ func (e *workspaceEnsurer) workDirNamed(ctx context.Context, root, name, agent, 
 	got.status = have.Status
 	started := false
 	if have.Status != workspace.StatusRunning {
-		if err := e.p.Start(ctx, id); err != nil {
+		start := e.p.Start
+		if e.start != nil {
+			start = e.start
+		}
+		if err := start(ctx, id); err != nil {
 			return "", "", got, err
 		}
 		got.status = workspace.StatusRunning
