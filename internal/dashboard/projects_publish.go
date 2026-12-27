@@ -35,9 +35,9 @@ type PublishedRow struct {
 }
 
 const (
-	pubSaidText = "Publishing lets Chat publish an agent's branch to the project's own GitHub repository, as a branch the Bridge names itself (cirak/<workspace>/<agent>); never main, never by force, and the merge stays yours. " +
+	pubSaidText = "Publishing lets Chat publish an agent's branch to the project's own GitHub repository, as a branch the Bridge names itself (cirak/<workspace>/<agent>), and open a draft pull request for it when Chat asks; never main, never by force, and the merge stays yours. " +
 		"A pushed branch runs the repository's CI before a person has read it: a repository whose CI holds secrets needs an environment with required reviewers at GitHub first. A public repository needs its own explicit yes, project by project."
-	pubTokenText = "The publishing token is its own entry and never a profile's login. Paste a fine-grained token scoped to ONE repository and say when it expires. The value is never shown again, logged or sent back; the Bridge keeps it in its own file."
+	pubTokenText = "The publishing token is its own entry and never a profile's login. Paste a fine-grained token scoped to ONE repository, with Contents and Pull requests read and write and nothing else, and say when it expires. The value is never shown again, logged or sent back; the Bridge keeps it in its own file."
 	pubGuardText = "A program that runs agents may run as the same user as this Bridge, and then it can read the token file. Switching on is allowed only when BOTH of these are true. The Bridge cannot check either of them. " +
 		"An agent that reads the token can still write the other branches of that one repository."
 	pubForgetText = "Forget this branch: the Bridge stops calling the branch its own. The branch on GitHub is not touched; delete it at GitHub yourself if you mean to publish under that name again, or the Bridge refuses the name."

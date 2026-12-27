@@ -43,7 +43,7 @@
     tf.addEventListener('submit', function (ev) {
       ev.preventDefault();
       var tok = d.getElementById('pub-token'), ex = d.getElementById('pub-expires'), v = String(tok.value).trim(), e = String(ex.value).trim();
-      if (!/^github_pat_[A-Za-z0-9_]{20,255}$/.test(v)) { res.textContent = WHY.bad_token + ' Nothing was changed.'; return; }
+      if (!/^github_pat_[A-Za-z0-9_]{20,289}$/.test(v)) { res.textContent = WHY.bad_token + ' Nothing was changed.'; return; }
       if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(e)) { res.textContent = WHY.bad_expiry + ' Nothing was changed.'; return; }
       var body = JSON.stringify({ action: 'set', value: v, expires: e });
       tok.value = '';

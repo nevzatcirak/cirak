@@ -231,9 +231,9 @@ func (s *Switches) SetProject(name string, on, publicOK bool, operator string) e
 }
 
 // fineGrained is the shape of a fine-grained personal access token. A classic token (`ghp_`) reaches every repository of its owner and cannot be scoped to one (D156 condition 1): refused.
-var fineGrained = regexp.MustCompile(`^github_pat_[A-Za-z0-9_]{20,255}$`)
+var fineGrained = regexp.MustCompile(`^github_pat_[A-Za-z0-9_]{20,289}$`) // 300 bytes in all: what PUB-2 reads from the helper
 
-var classicToken = regexp.MustCompile(`^(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,255}$`)
+var classicToken = regexp.MustCompile(`^(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,295}$`)
 
 // MaxTokenLifetime bounds the expiry a person may state (the runbook says 30 to 90 days; a year is the most GitHub allows without a long-lived exception).
 const MaxTokenLifetime = 366 * 24 * time.Hour

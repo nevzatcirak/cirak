@@ -33,7 +33,7 @@ func TestTheListCarriesTheTokenFormTheSwitchAndTheWordsWhereTheSwitchIs(t *testi
 		"Switch publishing on", `id="pub-token-clear"`, `<script src="/dashboard-publish.js">`, "(write-only)",
 		// said where the switch is (D152, D156)
 		"CI before a person has read it", "environment with required reviewers", "A public repository needs its own explicit yes",
-		"fine-grained token scoped to ONE repository", "The Bridge cannot check either of them", "can still write the other branches of that one repository", "scoped to one repository", "protected by a ruleset",
+		"fine-grained token scoped to ONE repository", "open a draft pull request", "Contents and Pull requests read and write", "The Bridge cannot check either of them", "can still write the other branches of that one repository", "scoped to one repository", "protected by a ruleset",
 		"A token is set; it expires on 2027-01-31."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the list lacks %q", want)
