@@ -463,3 +463,22 @@ func TestAWorkflowThatAppearsOnlyInAMergeIsRefused(t *testing.T) {
 		t.Fatalf("%q", word(err))
 	}
 }
+
+// P2-4: after a crash the agent went on; the remote holds the earlier intent, which is the Bridge's own, and the new tip goes on top of it as a fast-forward.
+func TestACrashFollowedByNewCommitsPushesOnTopOfTheIntent(t *testing.T) {
+	r := newRig(t)
+	commit(t, r.agent, "f1.txt", "1\n")
+	t1 := git(t, r.agent, "rev-parse", "HEAD")
+	git(t, r.agent, "push", "-q", r.remote, t1+":refs/heads/cirak/main/a1")
+	if err := saveRecord(r.reg, "proj", r.req().WorkspaceID, "main", "a1", func(e *entry) { e.Pending = t1 }, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	commit(t, r.agent, "f2.txt", "2\n")
+	t2 := git(t, r.agent, "rev-parse", "HEAD")
+	if _, err := r.pub.Publish(context.Background(), r.req()); err != nil {
+		t.Fatalf("%v", err)
+	}
+	if got := r.remoteRef("refs/heads/cirak/main/a1"); got != t2 {
+		t.Errorf("remote %s, want %s", got, t2)
+	}
+}
