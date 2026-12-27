@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/publish"
 )
@@ -114,7 +115,7 @@ func TestTheDoctorTellsTheSwitchesAndTheTokensExpiry(t *testing.T) {
 		checkPublishState(&report{out: &out}, env, now)
 		return out.String()
 	}
-	if got := run(); !strings.Contains(got, "operator's switch is off") || !strings.Contains(got, "warning  publishing: no token is set") {
+	if got := run(); !strings.Contains(got, "operator's switch is off") || !strings.Contains(got, "warning  publishing: not set up yet: no token is set") {
 		t.Errorf("fresh: %q", got)
 	}
 	sw := publish.NewSwitches(reg, cred, false)
@@ -161,5 +162,29 @@ func TestTheDoctorSaysNothingOfTheStateWithoutItsFilesAndTheHostCheckCallsIt(t *
 	checkPublishHost(&report{out: &out}, env)
 	if !strings.Contains(out.String(), "operator's switch") {
 		t.Errorf("the host check does not report the switches: %q", out.String())
+	}
+}
+
+// WALK-25: installPublish is the rest of wirePublish with the git runner and the client given. It installs the publisher and the readiness hook, and refuses a registry directory that is not there.
+func TestInstallPublishRegistersThePublisherAndTheReadinessHookAndNeedsTheRegistryDirectory(t *testing.T) {
+	_, pw, rt, env := publishFixture(t)
+	s := &mcp.Server{}
+	pw.apply(s, false, nil)
+	if s.Projects == nil || s.Projects.Publisher != nil {
+		t.Fatalf("before: %+v", s.Projects)
+	}
+	rt.ensurer = &workspaceEnsurer{}
+	if err := installPublish(env, s, pw, rt, &publish.ExecGit{Path: "/usr/bin/git"}, publish.NewGitHubOver(nil)); err != nil {
+		t.Fatalf("installPublish: %v", err)
+	}
+	if _, ok := s.Projects.Publisher.(*publishAdapter); !ok {
+		t.Errorf("the publisher is %T", s.Projects.Publisher)
+	}
+	if rt.ensurer.publishReady == nil {
+		t.Error("create_session's can_publish hook was not installed")
+	}
+	pw2 := &projectsWiring{cfg: &projects.Config{RegistryDir: t.TempDir() + "/nope", CloneRoot: pw.cfg.CloneRoot}, reg: pw.reg}
+	if err := installPublish(env, &mcp.Server{Projects: &mcp.ProjectsConfig{}}, pw2, rt, &publish.ExecGit{Path: "/usr/bin/git"}, publish.NewGitHubOver(nil)); err == nil {
+		t.Error("a registry directory that is not there was accepted")
 	}
 }

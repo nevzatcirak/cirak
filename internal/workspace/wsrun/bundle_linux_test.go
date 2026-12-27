@@ -140,3 +140,20 @@ func TestTheBundleRunsNothingTheRepositoryNamesAndRefusesAGitThatIgnoresTheOverr
 		t.Errorf("an old git: exit %d: %s", code, se.String())
 	}
 }
+
+// FIX-W25 place 4: the work tree of a layout-1 workspace (the repository is /work itself) is told by its own exit code, so the Bridge can say what it is and not "no such agent".
+func TestALayoutOneWorkTreeHasItsOwnExitCode(t *testing.T) {
+	one := workTree(t)
+	for _, c := range []struct {
+		agent string
+		want  int
+	}{{"main", ExitBundleLayoutOne}, {"a1", ExitBundleNoRepo}} { // only the one agent of layout 1, main, has its repository at /work
+		if code, _, se := runBundle(t, one, c.agent, "-", 1<<20); code != c.want {
+			t.Errorf("agent %s: exit %d, want %d: %s", c.agent, code, c.want, se)
+		}
+	}
+	two := agentTree(t, "a1", 1) // a layout-2 tree has no repository at /work
+	if code, _, se := runBundle(t, two, "main", "-", 1<<20); code != ExitBundleNoRepo {
+		t.Errorf("layout 2 without a main: exit %d, want %d: %s", code, ExitBundleNoRepo, se)
+	}
+}

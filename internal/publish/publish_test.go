@@ -73,10 +73,14 @@ type fakeBundler struct {
 	t    *testing.T
 	fn   bundlerFn
 	asks [][]string
+	err  error // when set, the provider's own refusal (a running workspace, say)
 }
 
 func (f *fakeBundler) Bundle(_ context.Context, id workspace.ID, agent, base string, max int64, use func(string) error) (docker.BundleOutcome, error) {
 	f.asks = append(f.asks, []string{string(id), agent, base})
+	if f.err != nil {
+		return 0, f.err
+	}
 	dir := f.t.TempDir()
 	path, out := f.fn(f.t, dir)
 	if out != docker.BundleMade {

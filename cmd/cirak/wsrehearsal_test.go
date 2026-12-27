@@ -23,6 +23,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/execution"
+	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/mcpclient"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -224,6 +225,13 @@ func rehearsalBridge(t *testing.T, r *e2eRig) *sdk.ClientSession {
 // rehearsalBridgeWith is rehearsalBridge with a step of wiring after the lifecycle is set up (the join of the workspaces of cloned projects, JOIN-SEED).
 func rehearsalBridgeWith(t *testing.T, r *e2eRig, extra func(lc *lifecycleWiring, rt *workspaceRuntime, harness *claudewire.Harness, policy *security.Policy)) *sdk.ClientSession {
 	t.Helper()
+	return rehearsalBridgeServing(t, r, extra, nil)
+}
+
+// rehearsalBridgeServing is rehearsalBridgeWith that also gives the MCP server to a hook after the lifecycle has been applied and before it serves (WALK-25: wirePublish installs publish_branch there,
+// as main does).
+func rehearsalBridgeServing(t *testing.T, r *e2eRig, extra func(lc *lifecycleWiring, rt *workspaceRuntime, harness *claudewire.Harness, policy *security.Policy), onServer func(srv *mcp.Server)) *sdk.ClientSession {
+	t.Helper()
 	c := newCSCheck(t)
 	c.roots = []string{r.root}
 	if r.readRoot != "" {
@@ -298,6 +306,9 @@ func rehearsalBridgeWith(t *testing.T, r *e2eRig, extra func(lc *lifecycleWiring
 	t.Cleanup(runs.Close)
 	srv := newMCPServer(oc, runs, strings.Repeat("t", 32), policy, nil, false, harness)
 	lc.apply(srv, runs)
+	if onServer != nil {
+		onServer(srv)
+	}
 	front := httptest.NewServer(srv)
 	t.Cleanup(front.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

@@ -69,6 +69,10 @@ func newGitHub(rt http.RoundTripper, timeout time.Duration) *GitHub {
 	return &GitHub{hc: &http.Client{Transport: rt, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, timeout: timeout}
 }
 
+// NewGitHubOver is the client over a given transport: the URL stays the constant https://api.github.com, only the way to it changes. A test's (the walk of WALK-25 routes the two calls to a fake
+// GitHub in process); production uses NewGitHub.
+func NewGitHubOver(rt http.RoundTripper) *GitHub { return newGitHub(rt, ghCallTimeout) }
+
 // PullRequest is what a publication asks for (A3 section 5): the title and body are Chat's, checked before anything moves; draft is true unless Chat says otherwise.
 type PullRequest struct {
 	Title string
@@ -362,6 +366,34 @@ func (g *GitHub) countOpen(ctx context.Context, tok []byte, rem projects.Remote,
 		}
 	}
 	return n, true, ""
+}
+
+// ghRepoMax bounds the answer of the repository call (GitHub's own is some ten KiB; only one flag of it is read).
+const ghRepoMax = 256 << 10
+
+// visibility reads GET /repos/<org>/<repo> with the publish token and takes ONE flag of the answer: "private": true is private, false is public. Anything else (a status, a shape, an error, a redirect)
+// is unknown, which the gate treats as public. Nothing else of the answer is read, kept or passed on.
+func (g *GitHub) visibility(ctx context.Context, tok []byte, rem projects.Remote) Visibility {
+	st, _, b, w := g.call(ctx, tok, http.MethodGet, "/repos/"+rem.Org+"/"+rem.Repo, nil, nil, ghRepoMax)
+	if w != "" || st != http.StatusOK {
+		return VisibilityUnknown
+	}
+	var v struct {
+		Private *bool `json:"private"`
+	}
+	if json.Unmarshal(b, &v) != nil || v.Private == nil {
+		return VisibilityUnknown
+	}
+	if *v.Private {
+		return VisibilityPrivate
+	}
+	return VisibilityPublic
+}
+
+// probe is the status (and headers) of the same repository call, for the one question "is it the token?" after a git call failed (Publisher.explain). The body is never read further than its bound and never used.
+func (g *GitHub) probe(ctx context.Context, tok []byte, rem projects.Remote) (int, http.Header, string) {
+	st, h, _, w := g.call(ctx, tok, http.MethodGet, "/repos/"+rem.Org+"/"+rem.Repo, nil, nil, ghRepoMax)
+	return st, h, w
 }
 
 // create opens the pull request. 0 with no word means GitHub refused because one exists for the head (422): the caller looks it up.
