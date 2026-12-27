@@ -90,9 +90,6 @@ func (r *run) shutdown() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.shut = true
-	if r.child == nil {
-		r.cancelStartLocked()
-	}
 	r.after(r.m.Feed(claudecode.Step{Kind: claudecode.StepShutdown}))
 }
 

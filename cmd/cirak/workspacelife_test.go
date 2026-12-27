@@ -55,12 +55,15 @@ type lifeDaemon struct {
 	// startWaits makes Start wait for its context to end (a start that takes as long as the daemon does) and fail with it
 	startWaits bool
 	ctxSeen    chan struct{} // closed when a waiting Start has begun
+	startEnded chan struct{} // closed when a waiting Start has returned
+	statuses   int           // the daemon was asked for a workspace's status this many times
 }
 
 func (d *lifeDaemon) Start(ctx context.Context, id workspace.ID) error {
 	if d.startWaits {
 		close(d.ctxSeen)
 		<-ctx.Done()
+		close(d.startEnded)
 		return ctx.Err()
 	}
 	d.mu.Lock()
@@ -94,6 +97,7 @@ func (d *lifeDaemon) Stop(_ context.Context, id workspace.ID) error {
 func (d *lifeDaemon) Status(_ context.Context, id workspace.ID) (workspace.Status, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.statuses++
 	return d.st[id], nil
 }
 func (d *lifeDaemon) Attached(context.Context, workspace.ID) (int, bool, error) {
@@ -920,8 +924,11 @@ func TestTheLifecycleLeavesTheInnerPreflightOfAHostDirectoryOrARefusedOneUnchang
 		if err := check(); err == nil || err.Error() != "inner check" || in.calls != 1 {
 			t.Errorf("%s: the inner check was not the one run unchanged: %v (%d calls)", dir, err, in.calls)
 		}
-		if got := r.d.log(); len(got) != 0 {
-			t.Errorf("%s: the workspace was touched: %v", dir, got)
+		r.d.mu.Lock()
+		asked := r.d.statuses
+		r.d.mu.Unlock()
+		if got := r.d.log(); len(got) != 0 || asked != 0 {
+			t.Errorf("%s: the workspace was touched: %v (status asked %d times)", dir, got, asked)
 		}
 	}
 }
@@ -940,7 +947,7 @@ func (p *preflightOver) ContainerPreflight(d string) (func() error, bool) {
 // the run's interrupt reaches the daemon calls of the start too, not only the wait for the lock
 func TestAnInterruptEndsTheDaemonCallsOfTheStartToo(t *testing.T) {
 	r := preflightRig(t, workspace.StatusStopped)
-	r.d.startWaits, r.d.ctxSeen = true, make(chan struct{})
+	r.d.startWaits, r.d.ctxSeen, r.d.startEnded = true, make(chan struct{}), make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
 	sp := r.spec()
 	sp.Ctx = ctx
@@ -955,6 +962,11 @@ func TestAnInterruptEndsTheDaemonCallsOfTheStartToo(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("the daemon's start was not given up when the run was interrupted")
+	}
+	select {
+	case <-r.d.startEnded:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the daemon's call of the start was left running after the run was interrupted")
 	}
 }
 
