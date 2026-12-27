@@ -41,9 +41,11 @@ After an upgrade the workspaces of the earlier release are no longer refused bec
 
 A stopped workspace's page in the console has a **Downloads** part (size and limit) and a **Clear downloads** button (the console's workspaces socket must be on); the command is `cirak workspace cache clear <id> --ticket <ticket>`, run as the service user. It empties the package caches (Go modules, npm, Maven, pip) and the installed toolchains with the workspace's own user, so read-only trees a tool made are removed too. Nothing else of the workspace changes.
 
-### Toolchains by version (the first half)
+### Toolchains by version
 
-The workspace's wrapper has a command that reads a project's version files (`.tool-versions`, `.nvmrc`, `.node-version`, `.java-version`, `.sdkmanrc`, `.python-version`, `go.mod`, `package.json`, `pom.xml`, Gradle files) and installs the Java, Node, Python or Go the project asks for into the workspace's downloads, through the egress proxy, from the vendors' own addresses only (https, a checksum checked, at most 600 MB and ten minutes). **This release does not run it by itself yet**: see "What is not in this release".
+When a workspace is opened (its container is started), before the first prompt is answered, Cirak looks at the project's version files (`.tool-versions`, `.nvmrc`, `.node-version`, `.java-version`, `.sdkmanrc`, `.python-version`, `go.mod`, `package.json`, `pom.xml`, the Gradle files) in the agent's own directory and installs the Java, Node, Python or Go it asks for, if the image does not already have it, into the workspace's downloads. It goes through the workspace's own egress proxy, to the vendors' own addresses only (https, the checksum checked, at most 600 MB and ten minutes). A project that asks for nothing the image lacks costs one short step and makes no request; what is already installed makes none either. A second agent copied into a running workspace gets the same step for its own directory.
+A run then has the installed toolchains first on its `PATH` (and `JAVA_HOME` for Java) when its own version files asked for them; another agent's version files do not change it. The console shows **Preparing** for a workspace while this runs, and `create_session`'s answer carries `tool_problems`: one plain sentence for each toolchain that could not be installed (for example "Node 22.99.0 was not installed: the vendor lists no such version."), at most eight. **A problem never stops the workspace from opening**; it works with what the image has. It is off for the `untrusted` template.
+**Who is affected.** Projects with version files that name something the image lacks; their first open takes longer (bounded at about ten minutes). **What to do.** If a toolchain "could not be reached", name the vendor's address in the template's egress set. Nothing else.
 
 ### Sign-in with OAuth is there, and off
 
@@ -58,7 +60,6 @@ On rc.22 every run in a workspace container could be refused at its start (`IDEN
 - **Removing a workspace** (a person's act, with an export of the work tree first): the Bridge's removal chain is in but is still refused in production (`workspace_export_off`), because the export source and the console button are not merged.
 - **The project page's list of agents and workspaces** (the console page of a project does not yet list its workspaces by name).
 - **A limit changed in place** on a running workspace, the use against the limit on the page, the out-of-memory sentence and the CPU check of `workspace-host.sh verify`.
-- **Toolchains installed at the first open** (the half that runs the command above by itself and puts the toolchain on the PATH of a run).
 - **Sign-in with another provider (OIDC)**, and the OAuth token endpoint.
 This list is rebuilt from the open pull requests at tag time; anything merged by then moves into a part above.
 
