@@ -364,3 +364,35 @@ func TestTheFormSavesATokenOfUpToThreeHundredBytesAndNoMore(t *testing.T) {
 		t.Errorf("a classic token of 300 bytes: %v", err)
 	}
 }
+
+// FIX-W25 place 1: an empty file (the operator's placeholder) and a removed one are "no token" on the card, and the form writes the file where none is.
+func TestAnEmptyOrRemovedTokenFileIsNoTokenAndTheFormWritesItAfresh(t *testing.T) {
+	dir := t.TempDir()
+	cred := filepath.Join(dir, "tok")
+	sw := NewSwitches(dir, cred, false)
+	exp := time.Now().AddDate(0, 1, 0).Format("2006-01-02")
+	if err := os.WriteFile(cred, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := sw.Status(); err != nil || st.TokenSet {
+		t.Errorf("an empty file is a token: %+v %v", st, err)
+	}
+	if err := sw.SetToken("github_pat_"+strings.Repeat("A", 30), exp, "op"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := sw.Status(); !st.TokenSet {
+		t.Error("the token just saved is not set")
+	}
+	if err := sw.ClearToken("op"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := sw.Status(); st.TokenSet {
+		t.Error("the token just removed is set")
+	}
+	if err := sw.SetToken("github_pat_"+strings.Repeat("B", 30), exp, "op"); err != nil {
+		t.Errorf("the form cannot write the file afresh after a removal: %v", err)
+	}
+	if fi, err := os.Lstat(cred); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the file: %v %v", fi, err)
+	}
+}

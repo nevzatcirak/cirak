@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/projects"
@@ -238,5 +239,74 @@ func TestTheOpenPullRequestBoundIsOneToAHundredAndReachesThePublisher(t *testing
 		if got := publishConfig(env, pw.cfg).MaxOpenPRs; got != want {
 			t.Errorf("%q: the publisher gets %d", v, got)
 		}
+	}
+}
+
+// FIX-W25 place 1 (D158): publishing is switched on from the console alone. No token file yet, an empty one or one just removed never stops the Bridge from starting; the helper and a file that is
+// there but unsafe still do, and the message names the key the person set.
+func TestNoTokenFileYetNeverStopsTheBridgeFromStarting(t *testing.T) {
+	uid := os.Geteuid()
+	f, pw, rt, env := publishFixture(t)
+	cred := f.env["CIRAK_PUBLISH_CREDENTIAL_FILE"]
+	if err := os.Remove(cred); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPublish(env, uid, pw, rt); err != nil {
+		t.Errorf("no token file: the start is refused: %v", err)
+	}
+	if err := os.WriteFile(cred, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPublish(env, uid, pw, rt); err != nil {
+		t.Errorf("an empty token file: the start is refused: %v", err)
+	}
+	if err := os.Chmod(cred, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPublish(env, uid, pw, rt); err == nil || !strings.Contains(err.Error(), "publish.credential_file") || strings.Contains(err.Error(), "projects.") {
+		t.Errorf("a token file others can read must still refuse, naming publish.credential_file: %v", err)
+	}
+	if err := os.Remove(cred); err != nil {
+		t.Fatal(err)
+	}
+	h := f.env["CIRAK_PUBLISH_CREDENTIAL_HELPER"]
+	if err := os.Remove(h); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPublish(env, uid, pw, rt); err == nil || !strings.Contains(err.Error(), "publish.credential_helper") {
+		t.Errorf("no helper must still refuse, naming publish.credential_helper: %v", err)
+	}
+}
+
+// The doctor says what is missing, with the right key's name, and a file the Bridge will not use is a warning with the way out.
+func TestTheDoctorSaysWhatIsMissingOfTheTokenFile(t *testing.T) {
+	f, _, _, env := publishFixture(t)
+	f.env[projects.EnvRegistryDir] = t.TempDir()
+	cred := f.env["CIRAK_PUBLISH_CREDENTIAL_FILE"]
+	run := func() string {
+		var buf strings.Builder
+		checkPublishState(&report{out: &buf}, env, time.Now())
+		return buf.String()
+	}
+	if err := os.Remove(cred); err != nil {
+		t.Fatal(err)
+	}
+	if out := run(); !strings.Contains(out, "no token is set") {
+		t.Errorf("no file: %q", out)
+	}
+	if err := os.WriteFile(cred, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := run(); !strings.Contains(out, "no token is set") {
+		t.Errorf("an empty file is not a token: %q", out)
+	}
+	if err := os.WriteFile(cred, []byte("github_pat_"+strings.Repeat("A", 30)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(cred, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := run(); !strings.Contains(out, "publish.credential_file") || !strings.Contains(out, "will not use") {
+		t.Errorf("a file others can read: %q", out)
 	}
 }

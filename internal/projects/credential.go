@@ -86,34 +86,59 @@ func CheckCredential(cfg *Config) error {
 	if cfg == nil {
 		return nil
 	}
-	if cfg.CredentialHelper != "" && cfg.CredentialFile == "" {
-		return errors.New("a credential helper needs projects.credential_file (the file it reads)")
+	return CheckCredentialNamed(cfg.CredentialFile, cfg.CredentialHelper, "projects.credential_file", "projects.credential_helper")
+}
+
+// CheckCredentialNamed is CheckCredential for a pair of files whose configuration keys are fileKey and helperKey: the messages name the key the person set (publishing has its own pair, FIX-W25).
+func CheckCredentialNamed(file, helper, fileKey, helperKey string) error {
+	if helper != "" && file == "" {
+		return fmt.Errorf("a credential helper needs %s (the file it reads)", fileKey)
 	}
-	if cfg.CredentialFile != "" {
-		fi, err := regularOwned(cfg.CredentialFile, "projects.credential_file")
-		if err != nil {
+	if file != "" {
+		if err := CheckCredentialFile(file, fileKey); err != nil {
 			return err
 		}
-		if fi.Mode().Perm()&0o077 != 0 || fi.Mode().Perm()&0o400 == 0 {
-			return errors.New("projects.credential_file must have no group or other permission bits (mode 0600)")
-		}
-		if nlink(fi) != 1 {
-			return errors.New("projects.credential_file must have a single link")
-		}
 	}
-	if cfg.CredentialHelper != "" {
-		fi, err := regularOwned(cfg.CredentialHelper, "projects.credential_helper")
-		if err != nil {
-			return err
-		}
-		if fi.Mode().Perm()&0o022 != 0 {
-			return errors.New("projects.credential_helper must not be group- or other-writable")
-		}
-		if fi.Mode().Perm()&0o100 == 0 {
-			return errors.New("projects.credential_helper must be executable by its owner")
-		}
+	if helper != "" {
+		return CheckCredentialHelper(helper, helperKey)
 	}
 	return nil
+}
+
+// CheckCredentialFile is the credential file's half: a regular, single-link file owned by the service user with no group or other bit, under safe ancestors.
+func CheckCredentialFile(file, key string) error {
+	fi, err := regularOwned(file, key)
+	if err != nil {
+		return err
+	}
+	if fi.Mode().Perm()&0o077 != 0 || fi.Mode().Perm()&0o400 == 0 {
+		return fmt.Errorf("%s must have no group or other permission bits (mode 0600)", key)
+	}
+	if nlink(fi) != 1 {
+		return fmt.Errorf("%s must have a single link", key)
+	}
+	return nil
+}
+
+// CheckCredentialHelper is the helper's half: a regular, executable file owned by the service user, not group- or other-writable, under safe ancestors.
+func CheckCredentialHelper(helper, key string) error {
+	fi, err := regularOwned(helper, key)
+	if err != nil {
+		return err
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s must not be group- or other-writable", key)
+	}
+	if fi.Mode().Perm()&0o100 == 0 {
+		return fmt.Errorf("%s must be executable by its owner", key)
+	}
+	return nil
+}
+
+// CredentialAbsent reports whether nothing is at path (Lstat says it does not exist): a file the console's form has yet to write.
+func CredentialAbsent(path string) bool {
+	_, err := os.Lstat(path)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // regularOwned Lstats path: a real regular file owned by the service user, under checked ancestors.

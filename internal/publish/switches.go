@@ -332,7 +332,7 @@ func (s *Switches) Status() (Status, error) {
 	}
 	out := Status{OperatorOn: st.Operator.On, SameUserStated: st.Operator.SameUserStated, ProjectOn: map[string]bool{}, ProjectPublicOK: map[string]bool{}}
 	// the file is the truth: a token the operator put there by hand is "set" too, with no expiry said
-	if fi, statErr := os.Lstat(s.cred); statErr == nil && s.cred != "" && fi.Mode().IsRegular() {
+	if fi, statErr := os.Lstat(s.cred); statErr == nil && s.cred != "" && fi.Mode().IsRegular() && fi.Size() > 0 { // an empty file (the operator's placeholder) is no token
 		out.TokenSet = true
 	}
 	out.TokenExpires = st.Token.Expires
