@@ -524,3 +524,16 @@ func TestTheRecordRefusesWhatTheBridgeNeverWrote(t *testing.T) {
 		t.Error("a link accepted")
 	}
 }
+
+// The base the Bridge asked for must be among the prerequisites: a helper that ignores it (a bundle of everything since the clone's refs) is refused, though its tip does descend from the last publication.
+func TestABundleThatIgnoresTheBaseTheBridgeAskedForIsRefused(t *testing.T) {
+	r := newRig(t)
+	commit(t, r.agent, "f1.txt", "1\n")
+	if _, err := r.pub.Publish(context.Background(), r.req()); err != nil {
+		t.Fatal(err)
+	}
+	commit(t, r.agent, "f2.txt", "2\n") // r.b.fn is still the "since the remote-tracking refs" bundle: it does not list the last publication as a prerequisite
+	if _, err := r.pub.Publish(context.Background(), r.req()); word(err) != WordNotDescendant {
+		t.Fatalf("%q", word(err))
+	}
+}

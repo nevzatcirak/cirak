@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -59,6 +60,10 @@ func TestTheBundleHoldsTheOneBranchSinceTheRepositorysOwnRemoteRefs(t *testing.T
 	}
 	if v := gitIn(t, w+"/a1", "bundle", "verify", filepath.Join(s, BundleFile)); !strings.Contains(v, "okay") {
 		t.Errorf("verify: %q", v)
+	}
+	// "since the repository's own remote-tracking refs" means a prerequisite: a bundle of the whole history would have none and hide an unrelated history
+	if hb, _ := os.ReadFile(filepath.Join(s, BundleFile)); !regexp.MustCompile(`(?m)^-[0-9a-f]{40}`).Match(hb[:min(len(hb), 4096)]) {
+		t.Errorf("the bundle has no prerequisite: %q", hb[:min(len(hb), 200)])
 	}
 	// since an explicit base: one commit only
 	base := strings.TrimSpace(gitIn(t, w+"/a1", "rev-parse", "HEAD~1"))
