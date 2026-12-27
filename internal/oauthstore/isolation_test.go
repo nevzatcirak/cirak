@@ -45,7 +45,7 @@ func TestNoServingPackageImportsTheStoreYet(t *testing.T) {
 		}
 		for _, im := range af.Imports {
 			if strings.Contains(im.Path.Value, "internal/oauthstore") && !allowedImporter(f) {
-				t.Errorf("%s imports the grant store; only the command line, the wiring and /authorize may (S4 adds the resource check on purpose)", f)
+				t.Errorf("%s imports the grant store; only the command line, the wiring, /authorize and /token may (S4 adds the resource check on purpose)", f)
 			}
 		}
 		return nil
@@ -58,11 +58,11 @@ func TestNoServingPackageImportsTheStoreYet(t *testing.T) {
 	}
 }
 
-// allowedImporter: the store's own command line (cirak oauth ...), the Bridge's wiring of it (S2: cmd/cirak/oauthwire.go) and the one server file that serves /authorize (internal/mcp). Nothing
+// allowedImporter: the store's own command line (cirak oauth ...), the Bridge's wiring of it (S2: cmd/cirak/oauthwire.go) and the two server files that serve /authorize and /token (internal/mcp). Nothing
 // else may import it, so the bearer mode cannot reach it by accident.
 func allowedImporter(f string) bool {
 	f = filepath.ToSlash(f)
-	for _, ok := range []string{"cmd/cirak/oauth.go", "cmd/cirak/oauthwire.go", "internal/mcp/server.go", "internal/mcp/authorize.go"} {
+	for _, ok := range []string{"cmd/cirak/oauth.go", "cmd/cirak/oauthwire.go", "internal/mcp/server.go", "internal/mcp/authorize.go", "internal/mcp/token.go"} {
 		if strings.HasSuffix(f, "/"+ok) {
 			return true
 		}

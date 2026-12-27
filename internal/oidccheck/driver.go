@@ -120,7 +120,7 @@ func (d *HTTPDriver) Authorize(ctx context.Context, authURL string) (Result, err
 			if err != nil {
 				return res, errors.New("a redirect without a usable Location")
 			}
-			if strings.HasPrefix(loc.String(), d.RedirectURI) {
+			if sameRedirect(loc, d.RedirectURI) {
 				res.Redirect = loc
 				return res, nil
 			}
@@ -138,4 +138,12 @@ func (d *HTTPDriver) Authorize(ctx context.Context, authURL string) (Result, err
 		next, method, body = action, http.MethodPost, fields
 	}
 	return res, errors.New("too many steps")
+}
+
+// sameRedirect says the URL the provider sent the browser to is the redirect URI exactly: scheme, host, port and path as configured, whatever its query or fragment (that is the provider's
+// answer). A URL that only starts with the redirect URI (a longer path, a longer host or port) is not it.
+func sameRedirect(loc *url.URL, want string) bool {
+	u := *loc
+	u.RawQuery, u.Fragment = "", ""
+	return want != "" && u.String() == want
 }

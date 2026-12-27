@@ -32,6 +32,7 @@ func (s *Store) clone() fileData {
 	d.Grants = make([]grantRec, len(s.data.Grants))
 	for i, g := range s.data.Grants {
 		g.Access = append([]tokenRec(nil), g.Access...)
+		g.Retired = append([]string(nil), g.Retired...)
 		d.Grants[i] = g
 	}
 	d.Lock.Failed = append([]time.Time(nil), s.data.Lock.Failed...)
@@ -301,12 +302,7 @@ func (s *Store) Rotate(refresh string) (GrantInfo, Pair, error) {
 		if err != nil {
 			return false, err
 		}
-		g.Previous, g.Refresh, g.Rotated, g.LastUsed = g.Refresh, rh, now, now
-		g.IdleExpires = now.Add(IdleLife)
-		if g.IdleExpires.After(g.AbsExpires) {
-			g.IdleExpires = g.AbsExpires
-		}
-		g.Access = append(pruneAccess(g.Access, now), acc)
+		g.rotateTo(rh, acc, now)
 		out, p = info(*g), pr
 		return true, nil
 	})
@@ -317,6 +313,32 @@ func (s *Store) Rotate(refresh string) (GrantInfo, Pair, error) {
 		return out, Pair{}, ErrPrevious
 	}
 	return out, p, nil
+}
+
+// rotateTo makes rh the grant's current refresh token: the current one becomes the previous, the previous one is remembered as retired (the last maxRetired), the idle time moves on and the
+// new access token is added.
+func (g *grantRec) rotateTo(rh string, acc tokenRec, now time.Time) {
+	if g.Previous != "" {
+		g.Retired = append(g.Retired, g.Previous)
+		if len(g.Retired) > maxRetired {
+			g.Retired = g.Retired[len(g.Retired)-maxRetired:]
+		}
+	}
+	g.Previous, g.Refresh, g.Rotated, g.LastUsed = g.Refresh, rh, now, now
+	g.IdleExpires = now.Add(IdleLife)
+	if g.IdleExpires.After(g.AbsExpires) {
+		g.IdleExpires = g.AbsExpires
+	}
+	g.Access = append(pruneAccess(g.Access, now), acc)
+}
+
+func (g *grantRec) hasRetired(h string) bool {
+	for _, r := range g.Retired {
+		if subtle.ConstantTimeCompare([]byte(r), []byte(h)) == 1 {
+			return true
+		}
+	}
+	return false
 }
 
 func pruneAccess(a []tokenRec, now time.Time) []tokenRec {
@@ -339,7 +361,7 @@ func (s *Store) grantOfRefresh(h string) (string, error) {
 		return "", err
 	}
 	for _, g := range s.data.Grants {
-		if subtle.ConstantTimeCompare([]byte(g.Refresh), []byte(h)) == 1 || g.Previous != "" && subtle.ConstantTimeCompare([]byte(g.Previous), []byte(h)) == 1 {
+		if subtle.ConstantTimeCompare([]byte(g.Refresh), []byte(h)) == 1 || g.Previous != "" && subtle.ConstantTimeCompare([]byte(g.Previous), []byte(h)) == 1 || g.hasRetired(h) {
 			return g.ID, nil
 		}
 	}

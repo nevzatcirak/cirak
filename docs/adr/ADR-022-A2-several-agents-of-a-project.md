@@ -344,7 +344,15 @@ are both in `StartRefusalTextLimit`. **The re-make keeps layout 2** (the real-Do
 restart `max_runs` counts from zero, while a run that was left in the container is counted only by the leftover count of section 4, which makes the idle stop later and does not refuse. `Agents` lists a directory only when
 its `.git` is a real directory (a file or a link there is not an agent; pinned).
 
-**Not built here (the second PR of the slice, or later).** The console page's list of agents and the archive of one agent's directory (A2 section 6, after WP4); slice 1 (the project's limits and the
+**The project's page lists the agents (SHARE-2, task #2048, the page part of the second PR).** `GET /projects/{name}` gains "Workspaces and agents": per workspace its name and state, and per agent
+its name, its directory in the container's own terms (`/work/<agent>`, `/work` for the one agent of a workspace made before agents), its **branch** (the repository's `.git/HEAD`, read through
+`os.Root` as the Chat answer reads it, shown only when it has a safe shape), whether a run holds a **slot** in it now (`Provider.AgentRunning`) and when it **last ran** (the newest session
+transcript of the agent under `claude/projects/`: the encoded directory `-work-<agent>[-<subdirectory>]` belongs to the agent with the **longest** name that is its name or a prefix of it before
+a `-`; layout 1's transcripts are all `main`'s; a link is not followed and the scan is bounded). The source is read-only and every name, directory, branch and state is checked against its
+closed shape before it is written (an unsafe branch is "unknown", a name that is not one is left out); at most 16 workspaces and 32 agents of each are listed, with a count of the rest. **The page lists every live workspace of the project** (SPLIT-1 is in: `LookupAll` of the root, `main` first and then the further names in order), each with its own agents. No host
+path leaves the reader. **The reader never trusts a tree the container writes** (review #2076, task #2079): the transcripts are read through an `os.Root` of the workspace's `claude/` directory (`projects` must be a real directory, a transcript directory and a file that are links count for nothing, one bounded batch of at most 512 directories and 256 files each, never `os.ReadDir`), an agent's branch through a root of `work/` (the name must still be a real directory), `Agents` and `WorkNames` fail closed past 4096 entries, and **only the page of one project reads its workspaces** (`ProjectPagesOf`): the list of projects reads none.
+
+**Not built here (the second PR of the slice, or later).** The archive of one agent's directory (A2 section 6, after WP4); slice 1 (the project's limits and the
 change in place) and slice 2 (named workspaces and the v2 id), which are Worker B's afterwards; `max_runs` is a template value only, not yet a project setting; the number of agents of one workspace has
 no cap of its own (the session caps of `create_session` count the project's sessions, and the free-space check refuses a copy that does not fit).
 

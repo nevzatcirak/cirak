@@ -132,10 +132,10 @@ func (r *Refresher) ageSince(t time.Time) time.Duration {
 	if t.IsZero() {
 		return 0
 	}
-	if d := r.now().Sub(t); d > 0 {
+	if d := r.now().Sub(t); d >= time.Second {
 		return d
 	}
-	return 0
+	return time.Second // the time is known and it is less than a second ago: a clone just made is "less than a minute", never "its age is not known" (START-23, task #2099)
 }
 
 // checkSource is the preflight of the clone to refresh: the post-clone checks of ADR-033 section 5 (a real directory of the Bridge's own, a real `.git`, the single origin equal to the built

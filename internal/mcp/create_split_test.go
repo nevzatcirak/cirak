@@ -169,3 +169,19 @@ func TestTheRefusalsOfANameSayWhichWorkspacesExist(t *testing.T) {
 		t.Errorf("the create: %v (%d bootstraps)", err, f.n())
 	}
 }
+
+// WALK-23 (task #2087): another agent in a layout 1 workspace was refused with "workspace_agent_layout: the workspace could not be made or started": no why, no way on.
+func TestAnotherAgentInAWorkspaceMadeBeforeIsRefusedInPlainWords(t *testing.T) {
+	got := workspaceRefusal(&WorkspaceError{Reason: ReasonAgentLayout}).Error()
+	for _, w := range []string{"workspace_agent_layout", "made before", "the one agent main", "without an agent name", "second workspace", "console"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("the refusal lacks %q: %s", w, got)
+		}
+	}
+	if strings.Contains(got, "could not be made or started") {
+		t.Errorf("the refusal is the generic sentence: %s", got)
+	}
+	if other := workspaceRefusal(&WorkspaceError{Reason: "workspace_quota"}).Error(); !strings.Contains(other, "could not be made or started") {
+		t.Errorf("another closed reason is no longer told as it was: %s", other)
+	}
+}

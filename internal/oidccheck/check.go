@@ -192,6 +192,10 @@ func (c *checker) skipFrom(why string, ids ...string) {
 	}
 }
 
+// future says an auth_time lies ahead of now by more than the skew. It is the one two-sided bound of every row that reads auth_time (FIX-2117, P2-1 of review #2116): a login that "has not
+// happened yet" is never a fresh one, and a negative age must not pass as "younger than max_age".
+func (c *checker) future(at int64) bool { return time.Unix(at, 0).After(c.now().Add(skew)) }
+
 func (c *checker) now() time.Time {
 	if c.cfg.Now != nil {
 		return c.cfg.Now()
@@ -433,7 +437,7 @@ func Check(ctx context.Context, cfg Config) Report {
 	at2, hasAT := num(w2.claims["auth_time"])
 	if !hasAT {
 		c.set(RowAuthTime, Fail, "no auth_time although max_age was asked (OpenID Connect Core section 2 requires it)")
-	} else if t := time.Unix(at2, 0); t.After(c.now().Add(skew)) {
+	} else if c.future(at2) {
 		c.set(RowAuthTime, Fail, "auth_time is in the future")
 	} else {
 		c.set(RowAuthTime, Pass, "auth_time is present when max_age is asked")
@@ -455,7 +459,9 @@ func Check(ctx context.Context, cfg Config) Report {
 	switch at3, has3 := num(w3.claims["auth_time"]); {
 	case !w3.loggedIn:
 		c.set(RowPromptLogn, Fail, "prompt=login did not show the login again")
-	case has3 && hasAT && at3 < at2:
+	case has3 && c.future(at3):
+		c.set(RowPromptLogn, Fail, "auth_time is in the future")
+	case has3 && c.status(RowAuthTime) == Pass && at3 < at2: // only against an auth_time that was itself accepted
 		c.set(RowPromptLogn, Fail, "auth_time went back after a new login")
 	default:
 		c.set(RowPromptLogn, Pass, "prompt=login shows the login again")
@@ -484,6 +490,8 @@ func Check(ctx context.Context, cfg Config) Report {
 			c.set(RowMaxAge, Fail, "max_age=1 after the session aged did not ask for a login")
 		case !has4:
 			c.set(RowMaxAge, Fail, "no auth_time after max_age")
+		case c.future(at4):
+			c.set(RowMaxAge, Fail, "auth_time is in the future")
 		case age > time.Second+skew:
 			c.set(RowMaxAge, Fail, "auth_time is older than the max_age that was asked")
 		default:
