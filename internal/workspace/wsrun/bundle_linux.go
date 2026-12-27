@@ -51,6 +51,9 @@ func bundleUnder(work, scratch, agent, base string, max int64, git string, o Opt
 	}
 	defer root.Close()
 	if li, err := root.Lstat(agent); err != nil || !li.IsDir() {
+		if _, gerr := root.Lstat(".git"); err != nil && agent == "main" && gerr == nil { // layout 1: the one agent main works in /work itself
+			return bundleExit(o, ExitBundleLayoutOne, "the work tree is one repository (layout 1)")
+		}
 		return bundleExit(o, ExitBundleNoRepo, "no repository for the agent")
 	}
 	if _, err := root.Lstat(agent + "/.git"); err != nil {

@@ -131,7 +131,7 @@ func (p *Publisher) remoteTip(ctx context.Context, cfg Config, req Request, bran
 	defer os.RemoveAll(home)
 	ls, err := p.git.Run(ctx, GitSpec{Argv: GitArgv(filepath.Join(cfg.CloneRoot, req.Project, ".git"), true, req.Remote, cfg.Helper, "ls-remote", "--refs", "--", req.Remote.URL(), "refs/heads/"+branch), Env: env, Dir: home})
 	if err != nil || ls.ExitCode != 0 {
-		return "", fail(WordUnreachable)
+		return "", p.explain(ctx, cfg, req, WordUnreachable)
 	}
 	got := strings.TrimSpace(string(ls.Stdout))
 	if got == "" {

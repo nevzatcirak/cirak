@@ -110,12 +110,16 @@ func TestThePublishAdapterTakesTheRemoteAndTheWorkspaceFromTheBridgesOwnRecords(
 	}}
 	_, err := a.Publish(context.Background(), mcp.PublishRequest{Principal: "chat", Project: "nope", Workspace: "main", Agent: "a1"})
 	var pf *mcp.PublishFailure
-	if !asFailure(err, &pf) || pf.Word != "publish_no_commits" {
+	if !asFailure(err, &pf) || pf.Word != "publish_not_found" {
 		t.Errorf("an unknown project: %v", err)
 	}
 	_, err = a.Publish(context.Background(), mcp.PublishRequest{Principal: "chat", Project: "p", Workspace: "main", Agent: "a1"}) // the only record of the project is a removed workspace
-	if !asFailure(err, &pf) || pf.Word != "publish_no_commits" || pf.Sentence == "" {
+	if !asFailure(err, &pf) || pf.Word != "publish_workspace_gone" || pf.Sentence == "" {                                         // FIX-W25 place 6: it says the workspace is gone
 		t.Errorf("a removed workspace: %v", err)
+	}
+	_, err = a.Publish(context.Background(), mcp.PublishRequest{Principal: "chat", Project: "p", Workspace: "never-made", Agent: "a1"})
+	if !asFailure(err, &pf) || pf.Word != "publish_not_found" {
+		t.Errorf("a workspace that never existed: %v", err)
 	}
 }
 

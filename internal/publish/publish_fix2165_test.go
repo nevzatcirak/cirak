@@ -117,12 +117,12 @@ func TestAHelperThatHasNotTheBaseIsABaseLost(t *testing.T) {
 	}
 }
 
-// the provider's "workspace busy" is a busy word, not "GitHub could not be reached" (review #2161 P3-3)
+// the provider's "workspace busy" is a word of its own, not "GitHub could not be reached" (review #2161 P3-3) and not "this project is being published, try again" (FIX-W25 place 3: trying again does not help, the workspace is to be stopped)
 func TestARunningWorkspaceIsBusyNotUnreachable(t *testing.T) {
 	r := newRig(t)
 	commit(t, r.agent, "f1.txt", "1\n")
 	r.pub.b = busyBundler{}
-	if _, err := r.pub.Publish(context.Background(), r.req()); word(err) != WordBusy {
+	if _, err := r.pub.Publish(context.Background(), r.req()); word(err) != WordWorkspaceRunning {
 		t.Fatalf("%q", word(err))
 	}
 }

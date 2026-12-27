@@ -262,7 +262,7 @@ func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp
 	}
 	e, ok := a.reg.Get(project)
 	if !ok {
-		return mcp.PublishResult{}, fail(publish.WordNoCommits)
+		return mcp.PublishResult{}, fail(publish.WordNotFound)
 	}
 	rem, err := projects.ParseRemote(e.Remote, a.allow)
 	if err != nil {
@@ -273,14 +273,23 @@ func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp
 		return mcp.PublishResult{}, fail(publish.WordUnreachable)
 	}
 	var id workspace.ID
+	gone := false
 	for _, r := range recs {
-		if r.Binding.Project == project && r.Binding.Name() == ws && r.Status != workspace.StatusDeleted {
-			id = r.ID
-			break
+		if r.Binding.Project != project || r.Binding.Name() != ws {
+			continue
 		}
+		if r.Status == workspace.StatusDeleted {
+			gone = true // a workspace of that name was removed: the sentence says so (FIX-W25 place 6)
+			continue
+		}
+		id, gone = r.ID, false
+		break
 	}
 	if id == "" {
-		return mcp.PublishResult{}, fail(publish.WordNoCommits)
+		if gone {
+			return mcp.PublishResult{}, fail(publish.WordWorkspaceGone)
+		}
+		return mcp.PublishResult{}, fail(publish.WordNotFound)
 	}
 	req := publish.Request{Principal: principal, Project: project, Remote: rem, Workspace: ws, WorkspaceID: id, Agent: agent, Key: q.Key}
 	if q.PR != nil {

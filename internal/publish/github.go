@@ -390,6 +390,12 @@ func (g *GitHub) visibility(ctx context.Context, tok []byte, rem projects.Remote
 	return VisibilityPublic
 }
 
+// probe is the status (and headers) of the same repository call, for the one question "is it the token?" after a git call failed (Publisher.explain). The body is never read further than its bound and never used.
+func (g *GitHub) probe(ctx context.Context, tok []byte, rem projects.Remote) (int, http.Header, string) {
+	st, h, _, w := g.call(ctx, tok, http.MethodGet, "/repos/"+rem.Org+"/"+rem.Repo, nil, nil, ghRepoMax)
+	return st, h, w
+}
+
 // create opens the pull request. 0 with no word means GitHub refused because one exists for the head (422): the caller looks it up.
 func (g *GitHub) create(ctx context.Context, tok []byte, rem projects.Remote, head, base, title, body string, draft bool) (int, string) {
 	payload, err := json.Marshal(map[string]any{"title": title, "head": head, "base": base, "body": body, "draft": draft})
