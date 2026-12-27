@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/reasontext"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
@@ -303,24 +304,113 @@ func TestTheIdleClockStartsAtTheLastActivityAndAnyNewExecutionResetsIt(t *testin
 	}
 }
 
-func TestAnythingTheBridgeStillHoldsBlocksTheStop(t *testing.T) {
-	for name, a := range map[string]Activity{
-		"a running execution":                 {Running: 1},
-		"a submitting execution":              {Submitting: 1},
-		"an execution waiting for permission": {WaitingForPermission: 2},
-		"an unknown execution":                {Unknown: 1},
-		"a held guard with no execution":      {GuardHeld: true},
-		"everything at once":                  {Running: 1, Submitting: 1, WaitingForPermission: 1, Unknown: 1, GuardHeld: true},
+func TestAnythingTheBridgeStillHoldsBlocksTheStopAndTheAuditSaysWhat(t *testing.T) {
+	for name, c := range map[string]struct {
+		a   Activity
+		why string
+	}{
+		"a running execution":                 {Activity{Running: 1}, HeldRun},
+		"a submitting execution":              {Activity{Submitting: 1}, HeldRun},
+		"an execution waiting for permission": {Activity{WaitingForPermission: 2}, HeldRun},
+		"an unknown execution":                {Activity{Unknown: 1}, HeldRun},
+		"a held guard with no execution":      {Activity{GuardHeld: true}, HeldGuard},
+		"everything at once":                  {Activity{Running: 1, Submitting: 1, WaitingForPermission: 1, Unknown: 1, GuardHeld: true}, HeldRun},
 	} {
 		w := newWorld(t, Config{})
 		w.add(wsA, workspace.StatusRunning, 48*time.Hour)
-		w.act[wsA] = a
+		w.act[wsA] = c.a
+		for i := 0; i < 3; i++ { // three ticks, one line: the same reason is said once
+			if err := w.m.Tick(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		wantLines := 1
+		if c.why == HeldRun {
+			wantLines = 0 // a run is activity, not quiet: the audit does not say "quiet and held" of it (FIX-2140 P2-2)
+		}
+		if w.has("stop") != 0 || w.status_(wsA) != workspace.StatusRunning || len(w.audit) != wantLines || wantLines == 1 && w.audit[0] != "refused idle_hold refused "+c.why {
+			t.Errorf("%s: stopped (%v, %q)", name, w.log, w.audit)
+		}
+	}
+}
+
+// LIVE-23-D (task #2122), LIVE-6: a workspace held in use says why in the audit, once per reason, only when it is quiet past its idle time, and says it again after the hold ended and came back.
+func TestAWorkspaceHeldInUseSaysWhyOncePerReasonAndOnlyWhenItIsQuietPastItsIdleTime(t *testing.T) {
+	w := newWorld(t, Config{IdleStopMinutes: 60})
+	w.add(wsA, workspace.StatusRunning, 30*time.Minute) // not quiet long enough: no line
+	w.humans[wsA] = 1
+	tick := func() {
+		t.Helper()
 		if err := w.m.Tick(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		if w.has("stop") != 0 || w.status_(wsA) != workspace.StatusRunning || len(w.audit) != 0 {
-			t.Errorf("%s: stopped (%v, %q)", name, w.log, w.audit)
-		}
+	}
+	tick()
+	if len(w.audit) != 0 {
+		t.Fatalf("a hold that has not outlasted the idle time was said: %q", w.audit)
+	}
+	w.now = w.now.Add(40 * time.Minute)
+	tick()
+	tick()
+	if len(w.audit) != 1 || w.audit[0] != "refused idle_hold refused "+HeldAttached {
+		t.Fatalf("audit %q", w.audit)
+	}
+	w.humans[wsA] = 0
+	w.reliable = false // the daemon cannot say: another reason, another line
+	tick()
+	if len(w.audit) != 2 || w.audit[1] != "refused idle_hold refused "+HeldAttachedUnsure {
+		t.Fatalf("audit %q", w.audit)
+	}
+	w.reliable = true
+	w.act[wsA] = Activity{LastActive: w.now} // quiet again for a moment: the hold is over, the workspace is not stopped yet
+	tick()
+	w.reliable = false // the same reason as before the hold ended: said again
+	tick()
+	if len(w.audit) != 3 || w.audit[2] != "refused idle_hold refused "+HeldAttachedUnsure {
+		t.Fatalf("a reason that came back was not said again: %q", w.audit)
+	}
+	w.reliable = true
+	w.act[wsA] = Activity{LastActive: w.now, Running: 1}
+	tick()
+	if len(w.audit) != 3 {
+		t.Fatalf("a run was said to be quiet and held: %q", w.audit)
+	}
+	w.humErr = errors.New("no") // an audit write that fails is tried again, and a failed read of the humans is the unsure reason
+	w.act[wsA] = Activity{}
+	w.auditErr = map[string]error{"refused idle_hold": errors.New("disk")}
+	tick()
+	if len(w.audit) != 3 {
+		t.Fatalf("a failed write was counted: %q", w.audit)
+	}
+	w.auditErr = nil
+	tick()
+	if len(w.audit) != 4 || w.audit[3] != "refused idle_hold refused "+HeldAttachedUnsure {
+		t.Fatalf("audit %q", w.audit)
+	}
+}
+
+// LIVE-23-D question 1: a rc.23 workspace with a process left behind is stopped after LeftoverIdleMinutes (240) of quiet, and after a Bridge restart, which forgets the count and the activity (both are
+// in the Bridge's memory), by the record's own clock and the configured idle time. A dev server nobody asked for is not held for ever either way.
+func TestAWorkspaceWithAProcessLeftBehindIsStoppedAfterTheLongTimeAndAfterARestartAfterTheConfiguredOne(t *testing.T) {
+	w := newWorld(t, Config{IdleStopMinutes: 30})
+	w.add(wsA, workspace.StatusRunning, 5*time.Hour)
+	w.act[wsA] = Activity{LastActive: w.now.Add(-3 * time.Hour), Left: 1}
+	_ = w.m.Tick(context.Background())
+	if w.has("stop") != 0 {
+		t.Fatalf("stopped after 3 hours with a leftover: %v", w.log)
+	}
+	w.now = w.now.Add(61 * time.Minute) // 4 hours 1 minute
+	_ = w.m.Tick(context.Background())
+	if w.has("stop") != 1 {
+		t.Fatalf("not stopped after 4 hours: %v", w.log)
+	}
+	// a restart: the evidence is empty, the record says when it last changed
+	w2 := newWorld(t, Config{IdleStopMinutes: 30})
+	w2.add(wsA, workspace.StatusRunning, 40*time.Minute)
+	w2.act[wsA] = Activity{}
+	_ = w2.m.Tick(context.Background())
+	if w2.has("stop") != 1 {
+		t.Fatalf("a restarted Bridge did not stop a workspace quiet by the record for 40 minutes: %v", w2.log)
 	}
 }
 
@@ -509,6 +599,14 @@ func TestTheStartsPerHourAreCappedAndTheWindowSlides(t *testing.T) {
 	starts := w.has("start")
 	err := w.m.Prompt(ctx, wsA, func(context.Context) error { t.Error("sent"); return nil })
 	wantReason(t, err, workspace.CodeUpstream, workspace.ReasonQuota)
+	// FIX-2142 (P2-2 of #2156): the start cap says it is the start cap, with its number, never the count or disk bound
+	var we *workspace.Error
+	if !errors.As(err, &we) || we.Detail == nil || we.Detail.Quota != reasontext.QuotaStarts || we.Detail.Max != 2 {
+		t.Fatalf("the start cap's detail: %+v", we)
+	}
+	if s := reasontext.Sentence(we.Reason, we.Detail); !strings.Contains(s, "workspace_start_per_hour") || strings.Contains(s, "max_workspaces") || strings.Contains(s, "GiB") {
+		t.Fatalf("the start cap's sentence: %q", s)
+	}
 	if w.has("start") != starts {
 		t.Fatal("the capped start was sent")
 	}
@@ -1445,5 +1543,68 @@ func TestAHealthRecheckOfARunningContainerKeepsTheLeftover(t *testing.T) {
 	}
 	if w.act[wsA].Left != 2 || w.has("forget") != 0 {
 		t.Fatalf("left %d, log %v", w.act[wsA].Left, w.log)
+	}
+}
+
+// FIX-2140 P2-1 (review #2147): a Manager with no Evidence holds the workspace (held_no_evidence) and says so; it must not read the evidence for the idle time.
+func TestAManagerWithNoEvidenceSaysHeldNoEvidenceAndDoesNotPanic(t *testing.T) {
+	w := newWorld(t, Config{IdleStopMinutes: 60})
+	w.add(wsA, workspace.StatusRunning, 48*time.Hour)
+	w.m.d.Evidence = nil
+	for i := 0; i < 2; i++ {
+		if err := w.m.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w.has("stop") != 0 || len(w.audit) != 1 || w.audit[0] != "refused idle_hold refused "+HeldNoEvidence {
+		t.Fatalf("stopped or wrong line: %v %q", w.log, w.audit)
+	}
+}
+
+// FIX-2140 P2-2 (review #2147): the clock of idle_hold is the record's (UpdatedAt), which is not activity. A run is activity, never idle: held_run is not said, so "quiet past its idle
+// time and still held" is never written for a workspace with a run in it (ADR-038 A6 section 11).
+func TestARunInTheWorkspaceIsNeverSaidToBeQuietAndHeld(t *testing.T) {
+	w := newWorld(t, Config{IdleStopMinutes: 60})
+	w.add(wsA, workspace.StatusRunning, 48*time.Hour) // the record is old, the run is current
+	w.act[wsA] = Activity{Running: 1}
+	for i := 0; i < 3; i++ {
+		if err := w.m.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w.has("stop") != 0 || len(w.audit) != 0 {
+		t.Fatalf("a run: %v %q", w.log, w.audit)
+	}
+	w.act[wsA] = Activity{GuardHeld: true} // a guard is said (it says nothing of activity either way: the record's clock, as ADR-038 A6 section 11 states)
+	if err := w.m.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.audit) != 1 || w.audit[0] != "refused idle_hold refused "+HeldGuard {
+		t.Fatalf("a guard: %q", w.audit)
+	}
+}
+
+// FIX-2140 P3-1 (review #2147): the memory of what was said is dropped when the workspace is seen not running, so the same reason is said again after a stop and a start.
+func TestAHeldReasonIsSaidAgainAfterTheWorkspaceWasStoppedAndStartedAgain(t *testing.T) {
+	w := newWorld(t, Config{IdleStopMinutes: 60})
+	w.add(wsA, workspace.StatusRunning, 48*time.Hour)
+	w.humans[wsA] = 1
+	tick := func() {
+		t.Helper()
+		if err := w.m.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tick()
+	tick()
+	if len(w.audit) != 1 {
+		t.Fatalf("audit %q", w.audit)
+	}
+	w.add(wsA, workspace.StatusStopped, 48*time.Hour) // stopped by hand between two ticks
+	tick()
+	w.add(wsA, workspace.StatusRunning, 48*time.Hour)
+	tick()
+	if len(w.audit) != 2 || w.audit[1] != "refused idle_hold refused "+HeldAttached {
+		t.Fatalf("the same reason after a stop and a start was not said again: %q", w.audit)
 	}
 }

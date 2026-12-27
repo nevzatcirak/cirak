@@ -200,6 +200,7 @@ func warnWorkRights(rep *report, ts *workspace.Templates) {
 	for _, n := range ts.Names() {
 		if t, ok := ts.Lookup(n); ok && t.Writes() {
 			rep.warn("workspace template %s has rights work (D119): a Claude session in its workspaces may write files and run commands there, and the container is the only boundary: no tool sandbox, no read-only mode; "+
+				"its Claude CLI is run with the permission mode bypassPermissions (D153): the CLI's own questions are lifted, and what stays refused to its file tools is the files that hold a secret (/run/secrets, the CLI's, the GitHub CLI's and OpenCode's directories, the environment, memory, descriptor and root/cwd files of processes under /proc): that list is a belt for the file tools only, and Bash reads whatever the container's user can read, those files included; "+
 				"it can read what the container's user can read (the workspace tree, its Claude token as a file and in the environment of its commands, and its profile files), and reach what its egress proxy allows; it gets no push right; "+
 				"a process a run leaves behind (a dev server, nohup, setsid) stays in the workspace and does not hold the session (D122): the run ends as completed, the result says how many processes stayed, the next prompt works, "+
 				"and the workspace's stop ends them (an idle workspace with one is stopped after the configured idle time or 240 minutes, whichever is longer); a workspace made before this key keeps the rights it was made with", n)

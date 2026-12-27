@@ -3,6 +3,7 @@ package docker
 import (
 	"strings"
 
+	"github.com/nevzatcirak/cirak/internal/reasontext"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
@@ -34,8 +35,12 @@ func CheckSpace(fs FS, stateDir string, diskGiB int) error {
 		need = 10 * gib
 	}
 	free, err := fs.FreeBytes(stateDir)
-	if err != nil || free < need {
+	if err != nil {
 		return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota}
+	}
+	if free < need { // LIVE-1 (task #2120): the sentence says how much is free and how much is needed, in whole GiB (free rounded down)
+		return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota,
+			Detail: &reasontext.Detail{Quota: reasontext.QuotaFree, FreeGiB: int64(free / gib), NeedGiB: int64(need / gib)}}
 	}
 	return nil
 }
