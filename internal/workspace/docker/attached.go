@@ -61,7 +61,18 @@ func (p *Provider) Attached(ctx context.Context, id workspace.ID) (n int, reliab
 		}
 	}
 	n += p.codeOpenN(id) // CS2: an open editor is use: it keeps the workspace (a code-server nobody is connected to does not)
+	if p.agentUntrusted(id, c) {
+		return n, true, nil
+	}
 	return p.agentAttached(ctx, id, n)
+}
+
+// agentUntrusted is true for a container this Bridge made whose parts folder is not the configured one: the agent inside it is the one of ANOTHER release (LIVE-23-D, task #2122, LIVE-6).
+// Before HOTFIX-HOLDER (#1930) that agent counted the container's own main process as a Claude, so such a workspace had one attached human for ever and was never stopped for idleness (33 h on
+// a real host). Its answer is not asked and not believed; the exec listing, the editor and the Bridge's own runs and guard (the manager's evidence) still decide. A container that is not
+// ours, or a Bridge with no parts folder, is left to the agent as before.
+func (p *Provider) agentUntrusted(id workspace.ID, c containerInfo) bool {
+	return p.cfg.AppsDir != "" && p.ours(id, c) && p.partsOld(c)
 }
 
 // agentAttached adds the agent's answer to the exec count (AG1, DQ1: the attached-human signal is the same answer): in a workspace whose template

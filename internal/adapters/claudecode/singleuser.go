@@ -332,6 +332,27 @@ func checkSettingsDoc(s, home string, deny []string, blockReads bool) error {
 	return nil
 }
 
+// checkWorkSettingsDoc is checkSettingsDoc for the container WORK run: the document must be the canonical rendering of the work deny set (containerWorkEntries), no read block.
+func checkWorkSettingsDoc(s string) error {
+	bad := errors.New("claudecode: --settings is not the pinned container work document")
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.DisallowUnknownFields()
+	var d singleSettingsDoc
+	if err := dec.Decode(&d); err != nil || dec.More() || len(d.ClaudeMdExcludes) != len(claudeMdNames) {
+		return bad
+	}
+	root := strings.TrimSuffix(d.ClaudeMdExcludes[0], "/"+claudeMdNames[0])
+	entries, err := containerWorkEntries()
+	if err != nil {
+		return bad
+	}
+	want, err := renderSettingsDoc(root, entries, false)
+	if err != nil || want != s {
+		return bad
+	}
+	return nil
+}
+
 // ValidateSingleUserCommand applies ADR-021 A1 section 2.5 item 9 and section 6 to the claude binary of the single-user
 // mode: an absolute clean path without whitespace to a regular executable file, not a symlink and not set-id, owned by
 // the caller or root and not group/other-writable, in directories that are real directories owned by the caller or

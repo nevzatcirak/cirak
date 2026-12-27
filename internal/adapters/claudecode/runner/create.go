@@ -138,6 +138,9 @@ func (e *Executor) CreateSession(ctx context.Context, p claudecode.CreateParams)
 		if r.startRefusal == "workspace_runs_full" && r.startLimit > 0 {
 			return res, execution.Fail("FORBIDDEN", r.startRefusal+": "+RunsFullSentence(r.startLimit)+" No session was made.")
 		}
+		if t := StartRefusalTextDetail(r.startRefusal, 0, r.startDetail); t != r.startRefusal && t != "" { // LIVE-1 (task #2120): its plain sentence
+			return res, execution.Fail("FORBIDDEN", t+". No session was made.")
+		}
 		return res, execution.Fail("FORBIDDEN", r.startRefusal+": the workspace refused to start the bootstrap child; no session was made")
 	}
 	v := r.verdictCopy()

@@ -357,7 +357,12 @@ func (s *Server) catalogCall(ctx context.Context, a args) (any, error) {
 			if projects.ValidName(p.Name) != nil || (p.State != "bound" && p.State != "bindable") {
 				continue // a source can say nothing but a valid name and one of two words
 			}
-			out.Projects = append(out.Projects, CatalogProject{Name: p.Name, State: p.State}) // rebuilt field by field
+			cp := CatalogProject{Name: p.Name, State: p.State} // rebuilt field by field
+			if p.State == "bound" {
+				// LIVE-2 (task #2120): a bound project's workspaces and agents (SHARE-1, SPLIT-1), each word checked again here; the rebuild dropped them, so Chat never saw them
+				cp.Workspaces = CleanCatalogProject(CatalogProject{Workspaces: p.Workspaces}).Workspaces
+			}
+			out.Projects = append(out.Projects, cp)
 		}
 	}
 	if end < len(matched) {

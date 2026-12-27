@@ -18,6 +18,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
+	"github.com/nevzatcirak/cirak/internal/reasontext"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/wsrun"
 )
@@ -374,6 +375,9 @@ func (e *startRefused) StartRefusedLimit() int { return e.limit }
 func (e *startRefused) Error() string            { return e.we.Error() }
 func (e *startRefused) Unwrap() error            { return e.we }
 func (e *startRefused) StartRefusedWord() string { return e.we.Reason }
+
+// StartRefusedDetail is the numbers of the refusal, for its sentence (LIVE-1, task #2120).
+func (e *startRefused) StartRefusedDetail() *reasontext.Detail { return e.we.Detail }
 
 // refusedBeforeExec marks a closed workspace error returned before the run's own exec was created; any other error is returned as it is.
 func refusedBeforeExec(err error) error {
