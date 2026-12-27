@@ -8,7 +8,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/mcp"
 )
 
-// PUB-3 (ADR-022 A3 section 13, D155, D156): the sentences name BOTH conditions, the console's store exists only where publishing is on, and the publisher starts with both switches off.
+// PUB-3 (ADR-022 A3 section 14, D155, D156): the sentences name BOTH conditions, the console's store exists only where publishing is on, and the publisher starts with both switches off.
 
 func TestTheSameUserSentencesNameBothConditionsOfD156AndSayTheBridgeCannotVerifyThem(t *testing.T) {
 	for _, want := range []string{"fine-grained", "ONE repository", "ruleset", "cannot verify", "publish.accept_same_user = 1"} {

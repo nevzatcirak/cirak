@@ -9,7 +9,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/projects"
 )
 
-// PUB-3 part 2 (ADR-022 A3 section 13): what the console's card lists and the one thing a person may do to the record by hand. The record (`published.json`) is the Bridge's own and says which
+// PUB-3 part 2 (ADR-022 A3 section 14): what the console's card lists and the one thing a person may do to the record by hand. The record (`published.json`) is the Bridge's own and says which
 // branches on GitHub it made. "Forget this branch" removes that statement and nothing else: the branch on GitHub is NOT touched, and the Bridge no longer calls it its own (so the next
 // publication under that name is refused as `publish_name_taken` until the person deletes the branch at GitHub).
 

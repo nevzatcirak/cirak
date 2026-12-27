@@ -12,7 +12,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/projects"
 )
 
-// PUB-3 (ADR-022 A3 section 13): the console's two switches and the write-only token form's store.
+// PUB-3 (ADR-022 A3 section 14): the console's two switches and the write-only token form's store.
 
 const fgTok = "github_pat_11AAAAAAA0abcdefghijklmnopqrstuvwxyzABCDEF"
 

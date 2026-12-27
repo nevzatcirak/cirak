@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// PUB-3 part 2 (ADR-022 A3 section 13): the "Publishing" card of the console. On the list of projects: whether publishing is on, the write-only form of the token (with its expiry) and the
+// PUB-3 part 2 (ADR-022 A3 section 14): the "Publishing" card of the console. On the list of projects: whether publishing is on, the write-only form of the token (with its expiry) and the
 // operator's switch. On the page of one project: the project's switch, the explicit yes to a public repository, the last publishes and "Forget this branch". Every value is text through
 // html/template and the script uses textContent only; nothing here reads a token, a path or a URL.
 

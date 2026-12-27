@@ -31,7 +31,7 @@ const (
 	tmplOnboard  = "/projects/{name}/onboard"
 	// tmplLimits (LIMITS-1, ADR-022 A2 section 5.1) sets one project's limits, proxied ONLY to console.projects_socket. The body is the six numbers (the five limits and, since SPLIT-1, max_workspaces), strictly decoded and re-encoded.
 	tmplLimits = "/projects/{name}/limits"
-	// The sixteenth to eighteenth (PUB-3, ADR-022 A3 section 13): the publishing token form, the operator's switch and one project's switch, proxied ONLY to console.projects_socket with every
+	// The sixteenth to eighteenth (PUB-3, ADR-022 A3 section 14): the publishing token form, the operator's switch and one project's switch, proxied ONLY to console.projects_socket with every
 	// check of the S5 write surface. The token's value passes through the gate once, in the validated body, and is in no record, no audit line and no answer.
 	tmplPublishToken   = "/publish/token"
 	tmplPublishSwitch  = "/publish/switch"

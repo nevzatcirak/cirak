@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  // PUB-3 (ADR-022 A3 section 13): the publishing card of the project pages. One POST each, with the console's action header; textContent only. The Bridge checks everything again, and the
+  // PUB-3 (ADR-022 A3 section 14): the publishing card of the project pages. One POST each, with the console's action header; textContent only. The Bridge checks everything again, and the
   // token's value is cleared from the field as soon as it is sent.
   var d = document;
   var H = { 'Content-Type': 'application/json', 'X-Cirak-Console-Action': '1' };

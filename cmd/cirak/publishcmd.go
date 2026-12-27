@@ -9,7 +9,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/publish"
 )
 
-// `cirak publish forget <project> <workspace> <agent>` (PUB-3, ADR-022 A3 section 13): the host command that does what the console's "Forget this branch" does. The Bridge stops calling the branch
+// `cirak publish forget <project> <workspace> <agent>` (PUB-3, ADR-022 A3 section 14): the host command that does what the console's "Forget this branch" does. The Bridge stops calling the branch
 // cirak/<workspace>/<agent> its own (the entry leaves the project's record of publications); the branch on GitHub is not touched. It reads only the registry directory of the configuration, calls nothing
 // and shows no token. It is another process than the Bridge and cannot share the Bridge's lock on the project: run it when nothing is being published.
 const publishUsage = `usage: cirak publish forget <project> <workspace> <agent>
