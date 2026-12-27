@@ -1,0 +1,73 @@
+## no token
+status: 401
+WWW-Authenticate: "Bearer realm=\"cirak\""
+Cache-Control: "no-store"
+X-Content-Type-Options: "nosniff"
+body: "unauthorized\n"
+
+## wrong token
+status: 401
+WWW-Authenticate: "Bearer realm=\"cirak\""
+Cache-Control: "no-store"
+X-Content-Type-Options: "nosniff"
+body: "unauthorized\n"
+
+## access-token shaped value
+status: 401
+WWW-Authenticate: "Bearer realm=\"cirak\""
+Cache-Control: "no-store"
+X-Content-Type-Options: "nosniff"
+body: "unauthorized\n"
+
+## right token, not json
+status: 400
+WWW-Authenticate: ""
+Cache-Control: "no-store"
+X-Content-Type-Options: "nosniff"
+body: "invalid JSON body\n"
+
+## right token, GET
+status: 400
+WWW-Authenticate: ""
+Cache-Control: "no-store"
+X-Content-Type-Options: "nosniff"
+body: "Accept must contain 'text/event-stream' for GET requests\n"
+
+## other path
+status: 400
+WWW-Authenticate: ""
+Cache-Control: "no-store"
+X-Content-Type-Options: "nosniff"
+body: "remote request denied\n"
+
+## query
+status: 400
+WWW-Authenticate: ""
+Cache-Control: "no-store"
+X-Content-Type-Options: "nosniff"
+body: "remote request denied\n"
+
+## authorize
+status: 400
+WWW-Authenticate: ""
+Cache-Control: "no-store"
+X-Content-Type-Options: "nosniff"
+body: "remote request denied\n"
+
+## token
+status: 400
+WWW-Authenticate: ""
+Cache-Control: "no-store"
+X-Content-Type-Options: "nosniff"
+body: "remote request denied\n"
+
+## metadata
+status: 400
+WWW-Authenticate: ""
+Cache-Control: "no-store"
+X-Content-Type-Options: "nosniff"
+body: "remote request denied\n"
+
+## no static token configured
+status: 500
+body: "server misconfigured\n"

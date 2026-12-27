@@ -125,6 +125,9 @@ type Session struct {
 }
 type Sessions struct {
 	Sessions []Session `json:"sessions"`
+	// Unavailable names a part of the answer that could not be read, and why (G2-CAT, task #2181). Absent when every part was read: an empty list with no entry here is a list that
+	// was read and has nothing in it.
+	Unavailable []Unavailable `json:"unavailable,omitempty"`
 }
 type History struct {
 	NextCursor string             `json:"next_cursor,omitempty"`

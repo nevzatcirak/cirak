@@ -50,3 +50,6 @@ func newSecret(r io.Reader, prefix string) (string, error) {
 	}
 	return prefix + t, nil
 }
+
+// IsAccessToken says whether v has the shape of an access token (the prefix every access token has): a credential of another kind is not looked up in the store.
+func IsAccessToken(v string) bool { return strings.HasPrefix(v, prefixAccess) }
