@@ -531,7 +531,7 @@ func TestAHelperThatGivesNoTokenOrABadOneRefusesBeforeThePush(t *testing.T) {
 		"no value":  "password=\n",
 		"space":     "password=ab cd\n",
 		"cr":        "password=abcd\r\n",
-		"too long":  "password=" + strings.Repeat("a", 300) + "\n",
+		"too long":  "password=" + strings.Repeat("a", 301) + "\n",
 		"two lines": "password=a\npassword=b\n",
 	} {
 		r, f := prRig(t)
@@ -668,5 +668,69 @@ func TestAPublishedBranchSomebodyMovedGetsNoPullRequest(t *testing.T) {
 	r.b.fn = func(*testing.T, string) (string, docker.BundleOutcome) { return "", docker.BundleNothingNew }
 	if _, err := r.pub.Publish(context.Background(), r.prReq("Add f1", "")); word(err) != WordNameTaken || f.count("POST") != 0 {
 		t.Fatalf("%v", err)
+	}
+}
+
+// FIX-2172 (P2-1 of review #2178): GitHub finds a mention in the RENDERED text, so a character reference that renders `@` is a mention too: every `&#...` and every named reference is refused.
+// (P3-1 of #2178 and of #2179) hidden characters in the body are refused like in the title: format characters (bidi overrides and isolates, zero widths, the BOM, the soft hyphen, the tags) and
+// private-use characters; the emoji joiner U+200D is allowed.
+func TestAReferenceThatRendersAnAtOrAHiddenCharacterIsRefused(t *testing.T) {
+	for _, c := range []struct{ title, body, want string }{
+		{"Fix", "thanks &#64;octocat", WordPRMention},
+		{"Fix", "thanks &#x40;octocat", WordPRMention},
+		{"Fix", "thanks &#X40;octocat", WordPRMention},
+		{"Fix", "thanks &commat;octocat", WordPRMention},
+		{"Fix", "thanks &#0064;org/team", WordPRMention},
+		{"thanks &#64;octocat", "", WordPRMention},
+		{"Tom &amp; Jerry", "", WordPRMention},
+		{"Fix", "half &frac12; done", WordPRMention},
+		{"Fix", "a\u202Eb", WordPRText},
+		{"Fix", "a\u2066b\u2069", WordPRText},
+		{"Fix", "a\u200Bb", WordPRText},
+		{"Fix", "\uFEFFa", WordPRText},
+		{"Fix", "soft\u00ADhyphen", WordPRText},
+		{"Fix", "tag\U000E0041", WordPRText},
+		{"Fix", "private\uE000use", WordPRText},
+		{"Fix", "private\U000F0000use", WordPRText},
+	} {
+		if e := checkPRText(&PullRequest{Title: c.title, Body: c.body}); word(e) != c.want {
+			t.Errorf("%q %q: %v, want %s", c.title, c.body, e, c.want)
+		}
+	}
+	for _, ok := range []string{"A & B", "a&b", "x && y", "50% & more", "family \U0001F468\u200D\U0001F469\u200D\U0001F467", "non\u00A0breaking", "Ünïcödé text", "tab\tand\r\nlines"} {
+		if e := checkPRText(&PullRequest{Title: "Fix", Body: ok}); e != nil {
+			t.Errorf("%q refused: %v", ok, e)
+		}
+	}
+}
+
+// FIX-2172 (P3-3 of review #2179): the token bound is the one PUB-3's form saves (a fine-grained token of up to 300 characters), so a token the form accepts is not refused here.
+func TestATokenOfUpTo300CharactersIsTaken(t *testing.T) {
+	for n, want := range map[int]string{300: "", 301: WordNoCredential} {
+		r, f := prRig(t)
+		tok := "github_pat_" + strings.Repeat("A", n-len("github_pat_"))
+		_ = os.WriteFile(r.cfg.Helper, []byte("#!/bin/sh\ncat >/dev/null\nprintf 'password="+tok+"\\n'\n"), 0o700)
+		got, e := readToken(context.Background(), r.cfg, r.req().Remote, nil, t.TempDir())
+		if word(e) != want || (want == "" && string(got) != tok) {
+			t.Errorf("%d: %v", n, e)
+		}
+		_ = f
+	}
+}
+
+// FIX-2172 (P3-4 of review #2178): a replay says the draft state the pull request was opened with.
+func TestAReplaySaysTheDraftStateTheRecordKept(t *testing.T) {
+	r, f := prRig(t)
+	commit(t, r.agent, "f1.txt", "1\n")
+	q := r.prReq("Add f1", "")
+	q.Key = "key-0123456789"
+	if _, err := r.pub.Publish(context.Background(), q); err != nil {
+		t.Fatal(err)
+	}
+	again := New(func() Config { return r.cfg }, r.b, r.g, r.pub.log)
+	again.UseGitHub(f.client(2 * time.Second))
+	res, err := again.Publish(context.Background(), q)
+	if err != nil || !res.Replayed || res.PR == nil || !res.PR.Draft {
+		t.Fatalf("%+v %v", res.PR, err)
 	}
 }
