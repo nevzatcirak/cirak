@@ -36,6 +36,7 @@ const (
 	oidcTimeout     = 5 * time.Second  // every call to the provider
 	pendingTTL      = 10 * time.Minute // a login must come back within this
 	maxPending      = 64
+	maxPerPeer      = 4
 	maxSessions     = 16
 	defaultSession  = 8 * time.Hour
 	maxProviderBody = 256 << 10
@@ -65,6 +66,7 @@ type OIDCOptions struct {
 type pendingLogin struct {
 	verifier, nonce string
 	made            time.Time
+	peer            string // who started it: the bound is per peer, so one address cannot fill the table
 }
 
 type oidcSession struct {
@@ -223,7 +225,11 @@ func (l *oidcLogin) keySet(ctx context.Context, d *discoveryDoc, kid string) ([]
 }
 
 // begin makes one login in flight and returns the authorization URL and the state to bind to the browser.
-func (l *oidcLogin) begin(ctx context.Context) (authURL, state string, err error) {
+//
+// /login/oidc/start needs no proof, so the logins in flight are bounded without ever refusing the person's own start (review #2086, P2-1): at most maxPerPeer for one peer (the oldest of
+// that peer goes first) and maxPending in all (the oldest of all goes first). A flood from one address only replaces its own logins; many addresses can still push others out, which costs
+// a person one more click, never a refusal that lasts.
+func (l *oidcLogin) begin(ctx context.Context, peer string) (authURL, state string, err error) {
 	d, err := l.discovery(ctx)
 	if err != nil {
 		return "", "", err
@@ -237,11 +243,9 @@ func (l *oidcLogin) begin(ctx context.Context) (authURL, state string, err error
 			delete(l.pending, s)
 		}
 	}
-	if len(l.pending) >= maxPending {
-		l.mu.Unlock()
-		return "", "", errors.New("too many logins in flight")
-	}
-	l.pending[state] = pendingLogin{verifier: verifier, nonce: nonce, made: now}
+	l.dropOldest(func(p pendingLogin) bool { return p.peer == peer }, maxPerPeer)
+	l.dropOldest(func(pendingLogin) bool { return true }, maxPending)
+	l.pending[state] = pendingLogin{verifier: verifier, nonce: nonce, made: now, peer: peer}
 	l.mu.Unlock()
 	q := url.Values{"response_type": {"code"}, "client_id": {l.o.ClientID}, "redirect_uri": {l.redirectURI()}, "scope": {"openid"}, "state": {state}, "nonce": {nonce},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}}
@@ -252,6 +256,26 @@ func (l *oidcLogin) begin(ctx context.Context) (authURL, state string, err error
 		u.RawQuery = q.Encode()
 	}
 	return u.String(), state, nil
+}
+
+// dropOldest makes room for one more login among those that match: while limit or more are held, the oldest goes. The caller holds l.mu.
+func (l *oidcLogin) dropOldest(match func(pendingLogin) bool, limit int) {
+	for {
+		n, oldest := 0, ""
+		for s, p := range l.pending {
+			if !match(p) {
+				continue
+			}
+			n++
+			if oldest == "" || p.made.Before(l.pending[oldest].made) {
+				oldest = s
+			}
+		}
+		if n < limit {
+			return
+		}
+		delete(l.pending, oldest)
+	}
 }
 
 // the closed reasons a login is refused or fails with (the journal and the page say these and nothing the provider sent)
@@ -499,6 +523,12 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 			g.refuse(w, peer, http.StatusNotFound, "path", false, t)
 			return
 		}
+		// SameSite=Lax sends the session on a cross-site navigation, so a page of another site could end the session with a link (review #2086, P3-1): when the browser says where the
+		// request comes from, it must be this site or the address bar. A client that sends no header (a script) is as free as before.
+		if v := headerValues(r.Header, "Sec-Fetch-Site"); len(v) > 1 || len(v) == 1 && v[0] != "same-origin" && v[0] != "none" {
+			g.refuse(w, peer, http.StatusForbidden, "origin", false, t) // not counted: the victim's own address must not be locked out by a link on another site
+			return
+		}
 		l.end(r)
 		clearCookie(w, sessionCookie)
 		g.journal(Access{Route: loginLogout, Outcome: "logout", Via: "oidc"})
@@ -508,7 +538,7 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 			g.refuse(w, peer, http.StatusNotFound, "path", false, t)
 			return
 		}
-		authURL, state, err := l.begin(r.Context())
+		authURL, state, err := l.begin(r.Context(), peer)
 		if err != nil {
 			g.journal(Access{Route: loginStart, Outcome: "failed", Reason: reasonDown, Via: "oidc"})
 			setSecurityHeaders(w.Header())

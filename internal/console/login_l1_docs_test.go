@@ -10,7 +10,7 @@ import (
 func TestTheRecordAndTheConsolePageSayWhatSliceL1Does(t *testing.T) {
 	s := readLoginRecord(t)
 	for _, w := range []string{"## 9. Slice L1 as built (task #2083)", "`console.login`", "`console.login_providers`", "`oidc` alone is **refused**", "`/login/oidc/callback`", "byte-equal", "`oidccheck.VerifyIDToken`", "`__Host-cirak_session`",
-		"`via=oidc`", "never** falls through to allow", "RFC 9207", "is never read", "The code-server hosts stay on the forward-auth path"} {
+		"`via=oidc`", "never** falls through to allow", "RFC 9207", "is never read", "The code-server hosts stay on the forward-auth path", "at most 4 in flight for one peer and 64 in all", "`Sec-Fetch-Site` with any value but `same-origin` or `none`", "with **no port**"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("the record does not say %q", w)
 		}

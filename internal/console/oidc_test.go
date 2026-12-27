@@ -2,6 +2,7 @@ package console
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -595,5 +596,130 @@ func TestTheGateFollowsNoRedirectAndReadsAtMostAQuarterMegabyte(t *testing.T) {
 	}
 	if b, err := get("/edge"); err != nil || len(b) != maxProviderBody {
 		t.Errorf("a body at the bound: %d %v", len(b), err)
+	}
+}
+
+// FIX-2084 (review #2086, P2-1): /login/oidc/start needs no proof, so the logins in flight are bounded per peer and the global bound drops the oldest instead of refusing.
+// logoutWith is a logout request that carries the given Sec-Fetch-Site values (none when the list is empty).
+func logoutWith(ses *http.Cookie, vals ...string) *http.Request {
+	q := bare("GET", loginLogout, ses)
+	if len(vals) > 0 {
+		q.Header["Sec-Fetch-Site"] = vals
+	}
+	return q
+}
+
+func startFrom(r *oidcRig, peer string) *httptest.ResponseRecorder {
+	q := bare("GET", loginStart)
+	q.RemoteAddr = peer + ":4000"
+	return serve(r.g, q)
+}
+
+func TestOnePeerCannotFillTheLoginsInFlightAndAnotherStillLogsIn(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{})
+	var firstStates []string
+	for i := 0; i < maxPending+1; i++ { // A's probe: 64 starts from one peer, then the 65th
+		w := startFrom(r, "10.9.9.9")
+		if w.Code != http.StatusFound {
+			t.Fatalf("start %d from one peer: %d", i, w.Code)
+		}
+		firstStates = append(firstStates, cookieOf(w, stateCookie).Value)
+	}
+	// the person's own login, from another peer, still works
+	w := startFrom(r, "10.1.1.1")
+	if w.Code != http.StatusFound {
+		t.Fatalf("another peer's start: %d", w.Code)
+	}
+	st := cookieOf(w, stateCookie)
+	res, err := r.drv.Authorize(context.Background(), w.Header().Get("Location"))
+	if err != nil || res.Redirect == nil {
+		t.Fatal(err)
+	}
+	if w := serve(r.g, bare("GET", res.Redirect.RequestURI(), st)); w.Code != http.StatusFound || cookieOf(w, sessionCookie) == nil {
+		t.Errorf("the other peer's login: %d", w.Code)
+	}
+	r.g.oidc.mu.Lock()
+	n := len(r.g.oidc.pending)
+	r.g.oidc.mu.Unlock()
+	if n > maxPerPeer {
+		t.Errorf("%d logins in flight held for one peer, want at most %d", n, maxPerPeer)
+	}
+}
+
+func TestThePerPeerCapDropsTheOldestOfThatPeerAndNoOtherPeers(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{})
+	other := startFrom(r, "10.2.2.2")
+	otherState := cookieOf(other, stateCookie).Value
+	var states []string
+	for i := 0; i < maxPerPeer+1; i++ {
+		r.advance(time.Second)
+		states = append(states, cookieOf(startFrom(r, "10.3.3.3"), stateCookie).Value)
+	}
+	r.g.oidc.mu.Lock()
+	defer r.g.oidc.mu.Unlock()
+	if _, ok := r.g.oidc.pending[states[0]]; ok {
+		t.Error("the oldest login of the peer was kept")
+	}
+	for _, s := range states[1:] {
+		if _, ok := r.g.oidc.pending[s]; !ok {
+			t.Errorf("a newer login of the peer was dropped (%d held, cap %d)", len(r.g.oidc.pending), maxPerPeer)
+		}
+	}
+	if _, ok := r.g.oidc.pending[otherState]; !ok {
+		t.Error("another peer's login was dropped")
+	}
+}
+
+func TestTheGlobalCapDropsTheOldestInsteadOfRefusing(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{})
+	var first string
+	for i := 0; i < maxPending+5; i++ {
+		r.advance(time.Second)
+		w := startFrom(r, fmt.Sprintf("10.4.%d.%d", i/200, i%200))
+		if w.Code != http.StatusFound {
+			t.Fatalf("start %d: %d", i, w.Code)
+		}
+		if i == 0 {
+			first = cookieOf(w, stateCookie).Value
+		}
+	}
+	r.g.oidc.mu.Lock()
+	defer r.g.oidc.mu.Unlock()
+	if len(r.g.oidc.pending) != maxPending {
+		t.Errorf("%d held, want %d", len(r.g.oidc.pending), maxPending)
+	}
+	if _, ok := r.g.oidc.pending[first]; ok {
+		t.Error("the oldest login of all survived the global cap")
+	}
+}
+
+// P3-1: a cross-site navigation must not end the session.
+func TestALogoutFromAnotherSiteDoesNotEndTheSession(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{})
+	ses := r.login(t)
+	for _, v := range []string{"cross-site", "same-site", "bogus", ""} {
+		w := serve(r.g, logoutWith(ses, v))
+		if w.Code != http.StatusForbidden {
+			t.Errorf("Sec-Fetch-Site %q: %d", v, w.Code)
+		}
+	}
+	if w := serve(r.g, logoutWith(ses, "same-origin", "same-origin")); w.Code != http.StatusForbidden {
+		t.Errorf("two values: %d", w.Code)
+	}
+	wantStatus(t, "still signed in", serve(r.g, bare("GET", "/health", ses)), r.up, 200)
+	for _, v := range []string{"same-origin", "none"} {
+		ses := r.login(t)
+		w := serve(r.g, logoutWith(ses, v))
+		if w.Code != http.StatusFound {
+			t.Errorf("Sec-Fetch-Site %q: %d", v, w.Code)
+		}
+		if w := serve(r.g, bare("GET", "/health", ses)); w.Code != http.StatusForbidden {
+			t.Errorf("%q: the session survived the logout", v)
+		}
+	}
+	// a browser that sends no header at all (old, or a script) still logs out
+	ses = r.login(t)
+	if w := serve(r.g, logoutWith(ses)); w.Code != http.StatusFound {
+		t.Errorf("no header: %d", w.Code)
 	}
 }
