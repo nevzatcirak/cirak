@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -419,5 +420,53 @@ func TestTokenIsNothingWithoutAStoreAndInBearerModeTheBoundaryRefusesIt(t *testi
 	g.s.OAuth = nil
 	if status, _, _ := g.raw(t, "POST", "/token", map[string]string{"Content-Type": formType}, "grant_type=refresh_token"); status != 404 {
 		t.Errorf("no store: %d", status)
+	}
+}
+
+// A name sent twice is refused even when both copies are good: the last one must not win quietly.
+func TestARepeatedNameIsRefusedEvenWhenBothCopiesAreTheSame(t *testing.T) {
+	f := newTokFixture(t, security.ModeOAuth)
+	rt := f.issue(t)["refresh_token"].(string)
+	u := refreshForm(rt)
+	u.Set("client_id", f.cid)
+	u.Set("client_secret", f.secret)
+	status, _, out := f.tokenWith(t, nil, u.Encode()+"&refresh_token="+url.QueryEscape(rt))
+	if status != 400 || out["error"] != "invalid_request" {
+		t.Errorf("%d %v", status, out)
+	}
+	if status, _, _ := f.tokenWith(t, nil, u.Encode()); status != 200 { // the refusal spent nothing
+		t.Errorf("the single copy afterwards: %d", status)
+	}
+}
+
+func TestAGoodFormUnderTheWrongContentTypeIsRefusedAndSpendsNothing(t *testing.T) {
+	f := newTokFixture(t, security.ModeOAuth)
+	rt := f.issue(t)["refresh_token"].(string)
+	u := refreshForm(rt)
+	u.Set("client_id", f.cid)
+	u.Set("client_secret", f.secret)
+	for _, ct := range []string{"application/json", "text/plain", "application/x-www-form-urlencoded-x"} {
+		status, _, out := f.tokenWith(t, map[string]string{"Content-Type": ct}, u.Encode())
+		if status != 400 || out["error"] != "invalid_request" {
+			t.Errorf("%s: %d %v", ct, status, out)
+		}
+	}
+	if status, _, _ := f.tokenWith(t, map[string]string{"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"}, u.Encode()); status != 200 {
+		t.Errorf("a charset parameter is fine: %d", status)
+	}
+}
+
+// The handler sets its own headers: the boundary's are not what keeps a token out of a cache.
+func TestTheHandlerAloneMarksEveryAnswerNoStore(t *testing.T) {
+	f := newTokFixture(t, security.ModeOAuth)
+	for _, body := range []string{"", "grant_type=password"} {
+		rec := httptest.NewRecorder()
+		rq := httptest.NewRequest("POST", "/token", strings.NewReader(body))
+		rq.Header.Set("Content-Type", formType)
+		f.s.serveToken(rec, rq)
+		h := rec.Result().Header
+		if h.Get("Cache-Control") != "no-store" || h.Get("Pragma") != "no-cache" || h.Get("Content-Type") != "application/json" || h.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%q: %v", body, h)
+		}
 	}
 }

@@ -65,7 +65,7 @@ func (s *Store) Refresh(clientID, refresh, resource string) (GrantInfo, Pair, Ou
 			return false, ErrTarget
 		}
 		for gid, r := range s.replays { // a pair is kept for the window and not a moment more
-			if !now.Before(r.until) {
+			if now.After(r.until) { // closed at its end, as the grant's own Rotated check is
 				delete(s.replays, gid)
 			}
 		}

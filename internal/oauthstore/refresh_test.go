@@ -183,22 +183,89 @@ func TestARefreshOfAnExpiredGrantFailsAndTheIdleTimeMovesOnUse(t *testing.T) {
 }
 
 func TestOnlyEightRetiredTokensAreRemembered(t *testing.T) {
-	s, _, _ := newStore(t)
-	_, cid, p := grantFor(t, s)
-	first := p.Refresh
-	cur := p
-	for i := 0; i < maxRetired+3; i++ {
-		var err error
-		_, cur, _, err = s.Refresh(cid, cur.Refresh, "")
-		if err != nil {
-			t.Fatal(err)
+	// after n rotations the first token is remembered iff n <= maxRetired+1: the previous one and the last maxRetired before it
+	for n, remembered := range map[int]bool{maxRetired + 1: true, maxRetired + 2: false} {
+		s, _, _ := newStore(t)
+		_, cid, p := grantFor(t, s)
+		first, cur := p.Refresh, p
+		for i := 0; i < n; i++ {
+			var err error
+			_, cur, _, err = s.Refresh(cid, cur.Refresh, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, _, _, err := s.Refresh(cid, first, "")
+		if remembered && !errors.Is(err, ErrReuse) {
+			t.Errorf("after %d rotations the first token should be remembered as spent: %v", n, err)
+		}
+		if !remembered {
+			if !errors.Is(err, ErrUnknown) { // older than the memory: unknown, not a revocation
+				t.Errorf("after %d rotations a token older than the memory: %v", n, err)
+			}
+			if _, _, _, err := s.Refresh(cid, cur.Refresh, ""); err != nil {
+				t.Errorf("the grant should be alive: %v", err)
+			}
 		}
 	}
-	// the very first token is older than the memory: unknown, not a revocation
-	if _, _, _, err := s.Refresh(cid, first, ""); !errors.Is(err, ErrUnknown) {
-		t.Errorf("a token older than the memory: %v", err)
+}
+
+// A revoked grant keeps no access token hash, and a pair held for the grace window is gone from memory once the window has passed.
+func TestARevokedGrantKeepsNoAccessTokenAndTheReplayIsDroppedAfterTheWindow(t *testing.T) {
+	s, _, c := newStore(t)
+	_, cid, p := grantFor(t, s)
+	_, _, _, _ = s.Refresh(cid, p.Refresh, "")
+	if len(s.replays) != 1 {
+		t.Fatalf("%d replays held after a rotation", len(s.replays))
 	}
-	if _, _, _, err := s.Refresh(cid, cur.Refresh, ""); err != nil {
-		t.Errorf("the grant should be alive: %v", err)
+	c.t = c.t.Add(RefreshGrace + time.Second)
+	if _, _, _, err := s.Refresh(cid, p.Refresh, ""); !errors.Is(err, ErrReuse) {
+		t.Fatal(err)
+	}
+	if len(s.replays) != 0 {
+		t.Errorf("%d replays held after the window and a revocation", len(s.replays))
+	}
+	for _, g := range s.data.Grants {
+		if g.Revoked && len(g.Access) != 0 {
+			t.Error("a revoked grant keeps access token hashes")
+		}
+	}
+	// a second grant: its pair is dropped by the sweep of the next refresh after the window, without any use of that token
+	_, cid2, q := grantFor(t, s)
+	_, q2, _, _ := s.Refresh(cid2, q.Refresh, "")
+	if len(s.replays) != 1 {
+		t.Fatalf("%d replays", len(s.replays))
+	}
+	c.t = c.t.Add(RefreshGrace + time.Second)
+	if _, _, _, err := s.Refresh(cid2, q2.Refresh, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range s.replays {
+		if !c.t.Before(r.until) && r.pair == q2 {
+			t.Error("the old pair of a window that is over is still in memory")
+		}
+	}
+}
+
+// The window is closed at its end: the previous token at exactly the grace is still answered with the pair; one nanosecond later it is theft.
+func TestTheGraceWindowEndsExactlyAtTheGrace(t *testing.T) {
+	for name, c := range map[string]struct {
+		after time.Duration
+		reuse bool
+	}{"at the grace": {RefreshGrace, false}, "just after": {RefreshGrace + time.Nanosecond, true}} {
+		s, _, clk := newStore(t)
+		_, cid, p := grantFor(t, s)
+		_, first, _, _ := s.Refresh(cid, p.Refresh, "")
+		clk.t = clk.t.Add(c.after)
+		_, again, oc, err := s.Refresh(cid, p.Refresh, "")
+		if c.reuse {
+			if !errors.Is(err, ErrReuse) {
+				t.Errorf("%s: %v", name, err)
+			}
+			continue
+		}
+		if err != nil || oc != Replayed || again != first {
+			t.Errorf("%s: %v %v", name, oc, err)
+		}
 	}
 }

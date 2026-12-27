@@ -253,3 +253,26 @@ func TestTheADRRecordsWhatS3BuiltAndWhatItLeavesOut(t *testing.T) {
 		t.Errorf("the code's bounds are not the record's: %d %v", maxRetired, RefreshGrace)
 	}
 }
+
+// The owner of a grant is the owner of the consent, not a name the exchange knows (A1: several people).
+func TestTheGrantBelongsToTheOwnerOfTheConsent(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c := &clock{t: time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)}
+	s, err := Open(dir+"/oauth.json", []string{tOwner, "alice"}, WithClock(c.now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cid, secret, _ := s.CreateClient([]string{tRedir})
+	a := NewAuthorizer(s, AuthorizerConfig{Origin: tOrigin, Resource: tRes, Owner: "alice", Now: c.now})
+	r := &tokRig{a: a, s: s, c: c, cid: cid, secret: secret}
+	res, err := a.ExchangeCode(r.creds(), r.good(r.code(t, tVerifier)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gi, err := s.Lookup(res.Pair.Access); err != nil || gi.Owner != "alice" {
+		t.Errorf("%+v %v", gi, err)
+	}
+}
