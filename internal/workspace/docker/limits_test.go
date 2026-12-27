@@ -372,3 +372,77 @@ func TestWhereSwapIsAccountedTheSwapExpectedIsTheMemory(t *testing.T) {
 		t.Errorf("swapFor %d", got)
 	}
 }
+
+// STOP-BTN (task #2123, point 3): a workspace whose container is in truth stopped (by hand, a reboot, an OOM kill) while its record says `running` counted for ever against
+// workspace.host_memory_mib. Before a start is refused for memory the records of the running workspaces are brought to the daemon's word, and the sum is made again.
+func TestAStartIsNotRefusedForTheMemoryOfAContainerThatIsInTruthStopped(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, func(c *Config) {
+		c.CheckRoot = func(context.Context, string) error { return nil }
+		c.HostMemoryMiB = 6000 // one 4096 MiB workspace fits, two do not
+	})
+	twoWorkspaces(t, r)
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	r.d.SetState(ContainerName(wsA), "exited") // stopped behind the record's back: the record still says running
+	if r.st.recs[wsA].Status != workspace.StatusRunning {
+		t.Fatalf("the rig's record says %s", r.st.recs[wsA].Status)
+	}
+	if err := r.p.Start(ctx, wsB); err != nil {
+		t.Fatalf("a stopped container's memory still counts: %v", err)
+	}
+	if got := r.st.recs[wsA].Status; got != workspace.StatusStopped {
+		t.Errorf("the record of the stopped container says %s", got)
+	}
+	if r.st.recs[wsB].Status != workspace.StatusRunning {
+		t.Errorf("B is %s", r.st.recs[wsB].Status)
+	}
+}
+
+// What is in truth running still counts, and a daemon that cannot answer counts as running (the record is kept), so the refusal stands.
+func TestARunningContainerStillCountsAndAnUnreadableDaemonKeepsTheRecord(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, func(c *Config) {
+		c.CheckRoot = func(context.Context, string) error { return nil }
+		c.HostMemoryMiB = 6000
+	})
+	twoWorkspaces(t, r)
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, r.p.Start(ctx, wsB), workspace.CodeUpstream, workspace.ReasonHostFull)
+	if r.st.recs[wsA].Status != workspace.StatusRunning {
+		t.Errorf("a running container's record was changed to %s", r.st.recs[wsA].Status)
+	}
+	delete(r.d.Containers, ContainerName(wsA)) // the daemon does not know it any more (failed): not "stopped", so the record stays and the refusal stands
+	wantErr(t, r.p.Start(ctx, wsB), workspace.CodeUpstream, workspace.ReasonHostFull)
+	if r.st.recs[wsA].Status != workspace.StatusRunning {
+		t.Errorf("a missing container's record was changed to %s", r.st.recs[wsA].Status)
+	}
+}
+
+// A workspace with a start or a raise in flight is not settled behind its back: its record stays and its share counts, whatever the daemon says at that moment.
+func TestAWorkspaceWithAStartInFlightIsNotSettledToStoppedAndStillCounts(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, func(c *Config) {
+		c.CheckRoot = func(context.Context, string) error { return nil }
+		c.HostMemoryMiB = 6000
+	})
+	twoWorkspaces(t, r)
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	r.d.SetState(ContainerName(wsA), "exited")
+	rel, err := r.p.reserveHostMemory(ctx, r.st.recs[wsA]) // a second start of A in flight: its reservation is held
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rel()
+	if _, err := r.p.reserveHostMemory(ctx, r.st.recs[wsB]); !isHostFull(err) {
+		t.Fatalf("the share of a workspace with a start in flight was dropped: %v", err)
+	}
+	if got := r.st.recs[wsA].Status; got != workspace.StatusRunning {
+		t.Errorf("the record of a workspace with a start in flight was settled to %s", got)
+	}
+}

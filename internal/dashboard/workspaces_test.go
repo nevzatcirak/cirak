@@ -160,7 +160,7 @@ func TestThePageSaysTheStateTheNextStepAndLeavesTheSlotsForPortsAndVSCode(t *tes
 		`<h2>VS Code</h2>`, `id="ws-vscode"`,
 		`<h2>Profile</h2>`, `<a href="/profiles/default">default</a>`, `version 3`, `claude_oauth_token`, `github_token`,
 		`The profile changed after this workspace started. Restart it to apply.`,
-		`Start, stop and delete are not available from the console yet.`,
+		`Start and stop from the console are not switched on (set console.workspaces_socket). Removing the workspace is the Remove card below.`,
 		`<a href="/workspaces">All workspaces</a>`,
 	} {
 		if !strings.Contains(body, want) {

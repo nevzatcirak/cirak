@@ -32,10 +32,17 @@ RUN printf '%s' "${BASE}" | grep -Eq '@sha256:[0-9a-f]{64}$' || { echo "BASE mus
 FROM ${BASE}
 ARG BASE
 # As the Go-only image (bubblewrap and socat are the wrapper's own, gcc and libc6-dev are for `go test -race`), plus Python from Debian: python3, its venv module and pip (Debian marks
-# its Python as externally managed, so a project uses a virtual environment).
+# its Python as externally managed, so a project uses a virtual environment). The second install line is the usual small tools of an agent's day (LIVE-5): curl, procps (ps, pgrep, free),
+# iproute2 (ss), lsof, unzip, less, make, patch and file (jq is above), checked as in the Go-only image: the build stops if that line added a setuid or setgid file. curl is for what the
+# workspace's egress proxy allows (the network rule is unchanged).
 RUN printf '%s' "${BASE}" | grep -Eq '@sha256:[0-9a-f]{64}$' || { echo "BASE must be pinned by digest (name@sha256:<64 hex>)" >&2; exit 1; } \
  && apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git gh ripgrep jq bubblewrap socat gcc libc6-dev python3 python3-venv python3-pip \
+ && find / -xdev -type f \( -perm -4000 -o -perm -2000 \) | sort > /tmp/setid.before \
+ && apt-get install -y --no-install-recommends curl procps iproute2 lsof unzip less make patch file \
+ && find / -xdev -type f \( -perm -4000 -o -perm -2000 \) | sort > /tmp/setid.after \
+ && { cmp -s /tmp/setid.before /tmp/setid.after || { echo "the usual tools added a file with a set-user-id or set-group-id bit:" >&2; diff /tmp/setid.before /tmp/setid.after >&2; exit 1; }; } \
+ && rm -f /tmp/setid.before /tmp/setid.after \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --gid 10001 ws \
  && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /home/ws --shell /bin/bash ws \

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -245,6 +246,27 @@ func run() int {
 			}
 		}
 		reply += "; files: " + names
+	case prompt == "orphan and kill":
+		// LIVE-4 (task #2119): what a Bash tool does when a command leaves a background child and the tool kills it: the child is in a session of its own, its parent is gone, so it is adopted
+		// by the nearest subreaper (the wrapper of this run, not PID 1), and it is killed while this run goes on. It must be gone, not a zombie until the run ends.
+		c := exec.Command("sh", "-c", "(sleep 300 & echo $! > /tmp/orphan.pid)")
+		c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		_ = c.Run()
+		pb, _ := os.ReadFile("/tmp/orphan.pid")
+		pid := strings.TrimSpace(string(pb))
+		state := "unknown"
+		if n, e := strconv.Atoi(pid); e == nil {
+			_ = syscall.Kill(n, syscall.SIGKILL)
+			time.Sleep(1500 * time.Millisecond)
+			if st, e := os.ReadFile("/proc/" + pid + "/stat"); e != nil {
+				state = "gone"
+			} else if i := strings.LastIndexByte(string(st), ')'); i >= 0 && i+2 < len(st) {
+				state = "present-" + string(st[i+2])
+			} else {
+				state = "present"
+			}
+		}
+		reply += "; orphan=" + state
 	case strings.HasPrefix(prompt, "read "):
 		b, err := os.ReadFile(filepath.Join(cwd, filepath.Clean("/"+strings.TrimPrefix(prompt, "read "))))
 		if err != nil {

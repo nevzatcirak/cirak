@@ -69,6 +69,10 @@ func sampleEnv(k Key) string {
 		return `[{"path":"/srv/a","label":"A"}]`
 	case k.Path == "console.allowed_identities":
 		return `[{"user":"maintainer","email":"maintainer@example.test"}]`
+	case k.Path == "console.login":
+		return "both"
+	case k.Path == "console.login_providers":
+		return goodProviders
 	}
 	return "value"
 }

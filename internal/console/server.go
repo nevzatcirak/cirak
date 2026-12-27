@@ -31,7 +31,16 @@ func Open(cfg Config, serviceUID uint32) (*Server, error) {
 	if err != nil {
 		return nil, errors.New("console.tls_cert / console.tls_key: cannot load the certificate and key pair")
 	}
-	gate, err := NewGate(Options{Hosts: cfg.Hosts, Secret: secret, Identity: cfg.Identities[0], SocketPath: cfg.Socket, ProjectsSocketPath: cfg.ProjectsSocket, ExtensionsSocketPath: cfg.ExtensionsSocket, WorkersSocketPath: cfg.WorkersSocket, ProfilesSocketPath: cfg.ProfilesSocket, WorkspacesSocketPath: cfg.WorkspacesSocket})
+	opts := Options{Hosts: cfg.Hosts, Secret: secret, Identity: cfg.Identities[0], SocketPath: cfg.Socket, ProjectsSocketPath: cfg.ProjectsSocket, ExtensionsSocketPath: cfg.ExtensionsSocket, WorkersSocketPath: cfg.WorkersSocket, ProfilesSocketPath: cfg.ProfilesSocket, WorkspacesSocketPath: cfg.WorkspacesSocket}
+	if cfg.Login == "both" { // LOGIN-L1: the gate's own login through one provider, beside the forward-auth path
+		p := cfg.Providers[0]
+		cs, err := ReadClientSecret(p.ClientSecretFile, serviceUID)
+		if err != nil {
+			return nil, err
+		}
+		opts.OIDC = &OIDCOptions{Issuer: p.Issuer, ClientID: p.ClientID, ClientSecret: cs, Identities: p.Identities, LoginHost: cfg.Hosts[0]}
+	}
+	gate, err := NewGate(opts)
 	if err != nil {
 		return nil, err
 	}
