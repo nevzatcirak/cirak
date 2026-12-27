@@ -20,7 +20,7 @@ const oauthUsage = `usage: cirak oauth <client|list|revoke|unlock> --store <file
 
   client --redirect <uri> [--redirect <uri>]   register a confidential client; prints its id and its secret ONCE (only a hash is kept); https or loopback URIs only
   client --delete <client-id>                  retire a client (a leaked secret) and revoke every grant of it
-  list                                         grants: id, owner, client, times (never a token or a hash)
+  list                                         grants: id, owner, client, times and live|expired|revoked (never a token or a hash)
   revoke <grant-id>                            end one grant; a running Bridge sees it on its next request
   unlock                                       clear the lockout of /authorize (three invalidated pairing codes within an hour)
   pair [<fingerprint>]                         (the running Bridge, over the admin socket) list the waiting authorization requests, or print the pairing code of the one with that fingerprint
@@ -95,23 +95,49 @@ func runOAuth(args []string, stdout, stderr io.Writer, now func() time.Time) int
 			fmt.Fprintln(stderr, "oauth list:", err)
 			return 1
 		}
+		at := now()
 		for _, g := range gs {
+			// ids, owner, client and times and the state, never a token, a hash or a secret (ADR-039 A1 section 1, S5)
 			state := "live"
-			if g.Revoked {
+			switch {
+			case g.Revoked:
 				state = "revoked"
+			case !at.Before(g.IdleExpires) || !at.Before(g.AbsExpires):
+				state = "expired"
 			}
-			fmt.Fprintf(stdout, "%s owner=%s client=%s created=%s last_used=%s %s\n", g.ID, g.Owner, g.ClientID, g.Created.Format(time.RFC3339), g.LastUsed.Format(time.RFC3339), state)
+			fmt.Fprintf(stdout, "%s owner=%s client=%s created=%s last_used=%s idle_ends=%s ends=%s %s\n", g.ID, g.Owner, g.ClientID, g.Created.Format(time.RFC3339), g.LastUsed.Format(time.RFC3339),
+				g.IdleExpires.Format(time.RFC3339), g.AbsExpires.Format(time.RFC3339), state)
 		}
 	case "revoke":
 		if fs.NArg() != 1 {
 			fmt.Fprintln(stderr, "oauth revoke: give one grant id")
 			return 2
 		}
-		if err := s.Revoke(fs.Arg(0)); err != nil {
+		id := fs.Arg(0)
+		gs, err := s.List()
+		if err != nil {
 			fmt.Fprintln(stderr, "oauth revoke:", err)
 			return 1
 		}
-		fmt.Fprintln(stdout, "revoked", fs.Arg(0))
+		var found *oauthstore.GrantInfo
+		for i := range gs {
+			if gs[i].ID == id {
+				found = &gs[i]
+			}
+		}
+		if found != nil && found.Revoked {
+			fmt.Fprintf(stdout, "already revoked %s\n", id)
+			return 0
+		}
+		if err := s.Revoke(id); err != nil {
+			fmt.Fprintln(stderr, "oauth revoke:", err)
+			return 1
+		}
+		if found == nil { // made by another process between the listing and the revoke
+			fmt.Fprintf(stdout, "revoked %s; a running Bridge refuses its tokens on its next request\n", id)
+			return 0
+		}
+		fmt.Fprintf(stdout, "revoked %s owner=%s client=%s; a running Bridge refuses its tokens on its next request\n", id, found.Owner, found.ClientID)
 	case "unlock":
 		if err := s.Unlock(); err != nil {
 			fmt.Fprintln(stderr, "oauth unlock:", err)

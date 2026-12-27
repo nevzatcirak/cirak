@@ -18,12 +18,12 @@ func TestSummaryCountsClientsAndGrantsByStateAndSaysWhenTheNextOneEnds(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, _, err := s.NewGrant(tOwner, cid, tRedir, tRes) // made 91 days before the others: past its 90 days
+	old, _, err := s.NewGrant(tOwner, cid, tRedir, tRes) // made 31 days before the others: past its 30 idle days, dead for one day (a grant dead for a week is dropped)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = old
-	c.t = t0.Add(91 * 24 * time.Hour)
+	c.t = t0.Add(31 * 24 * time.Hour)
 	live, _, err := s.NewGrant(tOwner, cid, tRedir, tRes)
 	if err != nil {
 		t.Fatal(err)

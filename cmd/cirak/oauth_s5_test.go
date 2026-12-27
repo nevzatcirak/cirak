@@ -59,8 +59,8 @@ func TestOAuthListShowsIdsAndTimesAndStatesAndNeverATokenOrAHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	*st.clock = s5Now.Add(-91 * 24 * time.Hour)
-	oldID, oldP := st.grant(t, "operator", cid) // past its 90 days by the time of the listing
+	*st.clock = s5Now.Add(-31 * 24 * time.Hour)
+	oldID, oldP := st.grant(t, "operator", cid) // past its 30 idle days by the time of the listing, dead for one day (a week later the store drops it)
 	*st.clock = s5Now
 	liveID, liveP := st.grant(t, "operator", cid)
 	revID, revP := st.grant(t, "operator", cid)
