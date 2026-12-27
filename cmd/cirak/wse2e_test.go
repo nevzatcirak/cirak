@@ -171,17 +171,18 @@ func (h *hostSpy) Start(sp runner.Spec) (runner.Child, error) {
 func (h *hostSpy) n() int { h.mu.Lock(); defer h.mu.Unlock(); return len(h.dirs) }
 
 type e2eRig struct {
-	d      *dockerfake.Daemon
-	bridge string // when the rig was built through openWorkspaceRuntime: the Bridge identity the runtime made (reapwitness_test.go)
-	state  string
-	sock   string // the real-Docker rig: the proxy socket its provider talks through
-	root   string
-	store  *keepStore
-	free   *uint64
-	fsmu   *sync.Mutex
-	apps   string
-	tree   fstest.MapFS
-	p      *docker.Provider
+	d         *dockerfake.Daemon
+	bridge    string // when the rig was built through openWorkspaceRuntime: the Bridge identity the runtime made (reapwitness_test.go)
+	state     string
+	sock      string // the real-Docker rig: the proxy socket its provider talks through
+	artifacts string // the real-Docker rig: the artifact directory of a removal (WS-DELETE-2); empty leaves delete off
+	root      string
+	store     *keepStore
+	free      *uint64
+	fsmu      *sync.Mutex
+	apps      string
+	tree      fstest.MapFS
+	p         *docker.Provider
 	// rebuild, in the real-Docker rig, makes the provider, the ensurer and the router again over another parts directory (an upgrade); nil elsewhere
 	rebuild func(appsDir string)
 	ens     *workspaceEnsurer
@@ -255,6 +256,7 @@ func (r *e2eRig) boot(t *testing.T) {
 		FS:   e2eFS{osACLFS: r.acl, free: r.free, mu: r.fsmu},
 		Peer: func(net.Conn) (uint32, error) { return 1005, nil }, CheckRoot: func(context.Context, string) error { return nil },
 		AppsDir: r.apps, AppsFS: func(string) fs.FS { return tree }, ClaudeRunMax: 30 * time.Second,
+		Delete:          deleteOfRig(r.artifacts),
 		ReapFromOutside: r.witness == nil, // as production builds it: the daemon's own process list (review #1769 P3-4)
 	}
 	if r.egress {
@@ -740,4 +742,12 @@ func (r *e2eRig) templated() map[string]string {
 		m[r.readRoot] = "go-read"
 	}
 	return m
+}
+
+// deleteOfRig is the provider's delete switch of a rig that has an artifact directory (WS-DELETE-2); none leaves delete off, as every other case has it.
+func deleteOfRig(artifacts string) *docker.DeleteConfig {
+	if artifacts == "" {
+		return nil
+	}
+	return &docker.DeleteConfig{ArtifactDir: artifacts}
 }

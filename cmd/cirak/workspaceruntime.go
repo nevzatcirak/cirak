@@ -454,8 +454,8 @@ func validArtifactDir(s workspace.Settings) string {
 }
 
 // installRemoval gives the lifecycle manager the parts of a removal that open after the runtime: the sessions of a workspace (the Claude harness's listing and the overlay's archive
-// label) and the artifact directory. The export's source is not installed here (the next slice), so Remove still answers workspace_export_off in production: nothing is exported,
-// archived or deleted by this call. nil list or store keeps the removal off.
+// label) and the artifact directory. The export's source is the provider's helper container (WS-DELETE-2); the removal has no surface yet (slice 3), so nothing calls Remove in production.
+// nil list or store keeps the removal off.
 func (r *workspaceRuntime) installRemoval(list func(context.Context) ([]claudecode.Session, map[string]string, error), store sessionOverlay) {
 	if r == nil || r.life == nil || list == nil || store == nil {
 		return
@@ -463,6 +463,7 @@ func (r *workspaceRuntime) installRemoval(list func(context.Context) ([]claudeco
 	rem := wslife.Removal{Sessions: workspaceSessions{state: r.state, list: list, store: store, principal: "operator"}, ArtifactDir: r.artifactDir}
 	if r.provider != nil { // never a typed nil in the interface
 		rem.Deleter = r.provider
+		rem.Source = r.provider.ExportSource(r.life.artifactMax) // WS-DELETE-2: git runs in a helper container of the workspace's own image, never on the host
 	}
 	r.life.mgr.SetRemoval(rem)
 }
