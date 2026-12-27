@@ -95,8 +95,8 @@ func TestADR042TheComparisonNamesWhatIsBorrowedAndTheQuestionsStayQuestions(t *t
 	adr042Need(t, "section 11", adr042Section(t, s, "## 11. Slices"), "**M0 (no link): the owner seam**", "**M1: one second Linux machine, tested on the server itself.**", "**M3: the Mac**", "**M4: Windows through WSL2.**", "**M5 (not before the five conditions of section 9):**", "nothing is built before the maintainer records the D-item")
 	qs := adr042Section(t, s, "## 12. DESIGN-QUESTIONs")
 	adr042Need(t, "section 12", qs, "**DQ-1:", "**DQ-2:", "**DQ-3:", "**DQ-4:", "*Recommendation:*")
-	if n := strings.Count(qs, "**DQ-"); n != 6 {
-		t.Errorf("%d questions, want 6 (DQ-1 to DQ-4 and the maintainer's DQ-R1 and DQ-R2 of review #1962)", n)
+	if n := strings.Count(qs, "**DQ-"); n != 10 {
+		t.Errorf("%d questions, want 10 (DQ-1 to DQ-4, the maintainer's DQ-R1 and DQ-R2 of review #1962 and DQ-A1 to DQ-A4 of review #2220)", n)
 	}
 	for _, bad := range []string{"sk-ant-", "oat01", "Bearer sk"} {
 		if strings.Contains(s, bad) {
@@ -184,8 +184,24 @@ func TestADR042TheProofOfPossessionSignsATranscriptAndABareNonceIsNotWritten(t *
 	}
 }
 
-// ADR-042 A1 (task #2217): D159 and D160 are written in, DQ-R2 and the host name are NOT, and M1 is checked against the open points.
-func TestADR042A1WritesD159AndD160AndLeavesDQR2AndTheHostNameOpen(t *testing.T) {
+// ADR-042 A1 (task #2217, fixed by task #2222 after review #2220): D159 and D160 are written in, and ONLY what the maintainer said is written as decided. Every number and name that is the record's own
+// sits in a subsection whose heading says "proposed by this record, for the maintainer's yes"; DQ-R2, the host name, DQ-2, DQ-4 and the questions of review #2220 are open.
+const adr042Marker = "proposed by this record, for the maintainer's yes"
+
+func adr042Subsections(a1 string) map[string]string {
+	out := map[string]string{}
+	parts := strings.Split(a1, "\n### ")
+	for _, p := range parts[1:] {
+		head := p
+		if j := strings.Index(p, "\n"); j >= 0 {
+			head = p[:j]
+		}
+		out[head] = p
+	}
+	return out
+}
+
+func TestADR042A1WritesD159AndD160AndSeparatesWhatIsDecidedFromWhatIsProposed(t *testing.T) {
 	s := adr042(t)
 	qs := adr042Section(t, s, "## 12. DESIGN-QUESTIONs")
 	adr042Need(t, "DQ-1 decided", qs[strings.Index(qs, "**DQ-1:"):strings.Index(qs, "**DQ-2:")], "DECIDED by D159", "Linux first, then the Mac")
@@ -193,19 +209,102 @@ func TestADR042A1WritesD159AndD160AndLeavesDQR2AndTheHostNameOpen(t *testing.T) 
 	adr042Need(t, "DQ-R1 decided", r1, "DECIDED by D160", "TLS passthrough", "never appears in the approval list", "Nothing is opened to the internet by this decision")
 	r2 := qs[strings.Index(qs, "**DQ-R2:"):]
 	adr042Need(t, "DQ-R2 open", r2, "STILL OPEN", "does not present it as decided")
-	if strings.Contains(r2, "DECIDED by") {
+	if strings.Contains(qs[strings.Index(qs, "**DQ-R2:"):strings.Index(qs, "**DQ-4:")], "DECIDED by") {
 		t.Error("DQ-R2 is written as decided")
 	}
-	a1 := adr042Section(t, s, "## 14. A1")
-	adr042Need(t, "A1 containers", a1, "**only containers**", "`no_container_runtime`", "no provider that runs a session on the machine's own system", "`machines.provider`", "**never falls back** to running on the host")
-	adr042Need(t, "A1 address", a1, "a new address", "IPv4 address", "/64 prefix", "**once**", "**always**", "**refuse**", "ten minutes", "at most 8 waiting entries", "`machine.address_waiting`", "`machine.address_approved`", "`machine.address_refused`", "`machine.address_expired`", "`machine.unpaired_refused`", "`machine.address_unknown`")
-	adr042Need(t, "A1 running work", a1, "running work is not cancelled", "no work and no secret")
-	adr042Need(t, "A1 proxy protocol", a1, "PROXY protocol", "only from a trusted peer", "refuses to be switched on", "never the proxy's own address", "`machines.trusted_proxies`")
-	adr042Need(t, "A1 sources", a1, "https://doc.traefik.io/traefik/reference/routing-configuration/tcp/tls/", "https://doc.traefik.io/traefik/middlewares/tcp/inflightconn/", "https://www.haproxy.org/download/1.8/doc/proxy-protocol.txt", "https://docs.docker.com/engine/swarm/ingress/", "**UNVERIFIED**")
-	adr042Need(t, "A1 open points", a1, "DQ-R2", "the host name", "`nodes.nevzatcirak.com`", "not confirmed")
-	adr042Need(t, "A1 M1", a1, "M1 depends on none of the open points", "M1.1", "M1.2", "M1.3")
-	if strings.Contains(a1, "DQ-R2 is decided") || strings.Contains(a1, "host name is decided") {
-		t.Error("an open point is written as decided")
+	// the questions of review #2220 are open, each with a recommendation, and are the maintainer's
+	for _, q := range []string{"**DQ-A1:", "**DQ-A2:", "**DQ-A3:", "**DQ-A4:"} {
+		i := strings.Index(qs, q)
+		if i < 0 {
+			t.Errorf("no %s", q)
+			continue
+		}
+		rest := qs[i+1:]
+		if j := strings.Index(rest, "\n- **"); j >= 0 {
+			rest = rest[:j]
+		}
+		adr042Need(t, q, rest, "*Recommendation:*", "maintainer's")
 	}
-	adr042Need(t, "the head still PROPOSED", s, "Status: **PROPOSED**", "It changes **no D-item**")
+	a1 := adr042Section(t, s, "## 14. A1")
+	subs := adr042Subsections(a1)
+	var decided string
+	for h, body := range subs {
+		if strings.HasPrefix(h, "14.1 ") {
+			decided = body
+			if strings.Contains(h, "proposed") {
+				t.Error("14.1 is headed as a proposal")
+			}
+		}
+	}
+	if decided == "" {
+		t.Fatal("no 14.1")
+	}
+	// decided points come first, and say what they are
+	adr042Need(t, "14.1", decided, "D159", "D160", "only containers", "TLS passthrough", "never appears in the approval list", "once, always, or refuse", "no work and no secret", "PROXY protocol", "Nothing is opened to the internet", "DQ-R2", "the host name", "open")
+	if strings.Index(a1, "### 14.1 ") > strings.Index(a1, "### 14.2 ") {
+		t.Error("the decided points do not come first")
+	}
+	// none of the record's own numbers or names is in the decided block
+	own := []string{"/64", "24 hours", "ten minutes", "at most 8", "2 per machine", "30 seconds", "`address_waiting`", "`machine.address_waiting`", "`machine.address_approved`", "`machine.address_refused`", "`machine.address_expired`", "`machine.unpaired_refused`", "`machine.address_unknown`", "`machines.trusted_proxies`", "256 bytes", "`LOCAL`", "rootless", "`no_container_runtime`", "`machines.provider`", "M1.1", "M1.2", "M1.3", "IPv4-mapped"}
+	for _, w := range own {
+		if strings.Contains(decided, w) {
+			t.Errorf("14.1 (decided) holds the record's own %q", w)
+		}
+	}
+	// every subsection that holds one of them says "proposed by this record, for the maintainer's yes" in its heading
+	for h, body := range subs {
+		if strings.HasPrefix(h, "14.1 ") {
+			continue
+		}
+		for _, w := range own {
+			if strings.Contains(body, w) && !strings.Contains(h, adr042Marker) {
+				t.Errorf("subsection %q holds %q and is not marked %q", h, w, adr042Marker)
+				break
+			}
+		}
+	}
+	// the proposal marker is present in at least the five subsections that propose
+	if n := strings.Count(a1, "\n### 14."); n < 7 || strings.Count(a1, adr042Marker) < 5 {
+		t.Errorf("%d subsections, marker %d times", n, strings.Count(a1, adr042Marker))
+	}
+	// DQ-R2, the host name, DQ-2 and DQ-4 are never named in a paragraph that does not say open, proposed or not decided
+	for _, para := range strings.Split(strings.ReplaceAll(a1, "\n- ", "\n\n- "), "\n\n") {
+		low := strings.ToLower(para)
+		if !(strings.Contains(para, "DQ-R2") || strings.Contains(low, "host name") || strings.Contains(para, "nodes.nevzatcirak.com")) {
+			continue
+		}
+		if !(strings.Contains(low, "open") || strings.Contains(low, "proposed") || strings.Contains(low, "not decided") || strings.Contains(low, "not confirmed")) {
+			t.Errorf("a paragraph names DQ-R2 or the host name without saying that it is open: %.80s", para)
+		}
+		if strings.Contains(low, "is decided") || strings.Contains(low, "is settled") || strings.Contains(low, "is confirmed") || strings.Contains(low, "was decided") {
+			t.Errorf("an open point is written as decided: %.80s", para)
+		}
+	}
+	// the rootless requirement is DQ-2's, not a consequence of D159
+	adr042Need(t, "14.2", a1, "DQ-2", "never falls back", "no provider that runs a session on the machine's own system")
+	if strings.Contains(a1, "because of D159") || strings.Contains(a1, "a consequence of D159") {
+		t.Error("the rootless requirement is written as D159's consequence")
+	}
+	adr042Need(t, "section 3 overridden", s, "section 14 overrides this line")
+	adr042Need(t, "head", s, "Status: **PROPOSED**", "It changes **no D-item**")
+}
+
+// P2-2, P2-3 and the P3s of review #2220: the gaps of the approval, written as proposals.
+func TestADR042A1AnswersTheStolenKeySharedAddressesAndThePs(t *testing.T) {
+	s := adr042(t)
+	a1 := adr042Section(t, s, "## 14. A1")
+	adr042Need(t, "stolen key (P2-2)", a1, "this was not me: revoke the machine", "suspends the machine", "one live connection per machine key", "the Bridge, not the machine, enforces the back-off", "a speed bump, not a second factor")
+	adr042Need(t, "shared addresses (P2-3)", a1, "unused approval ends by itself", "last use", "the ninth replaces the oldest unused one and says so", "shared address", "NAT")
+	adr042Need(t, "P3-4", a1, "TCP only", "roaming")
+	adr042Need(t, "P3-6", a1, "dedicated address or a Unix socket", "layer 1", "sees one address")
+	adr042Need(t, "audit (P3)", a1, "per machine and address", "only after the signature proves the key")
+	adr042Need(t, "P3-7", a1, "departs from the specification")
+	adr042Need(t, "DQ-A4 not chosen", a1, "This record does not choose.**")
+	adr042Need(t, "P3-8", a1, "DQ-4", "the join line", "SSH tunnel", "direct", "every local user and process")
+	if strings.Contains(a1, "M1 depends on none of the open points") {
+		t.Error("the claim that M1 depends on none of the open points is back")
+	}
+	adr042Need(t, "the claim is bounded", a1, "M1.1 and M1.3 depend on none of the open points")
+	// the earlier checks that still hold
+	adr042Need(t, "sources", a1, "https://doc.traefik.io/traefik/reference/routing-configuration/tcp/tls/", "https://doc.traefik.io/traefik/middlewares/tcp/inflightconn/", "https://www.haproxy.org/download/1.8/doc/proxy-protocol.txt", "https://docs.docker.com/engine/swarm/ingress/", "**UNVERIFIED**")
 }
