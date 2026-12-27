@@ -108,8 +108,12 @@ func TestThePolyglotContainerfileIsPinnedVerifiedAndNotRoot(t *testing.T) {
 			t.Errorf("the final stage lacks %q", w)
 		}
 	}
-	// the final stage downloads nothing and holds no download tool of its own; no pipe into a shell anywhere
-	for _, bad := range []string{"curl", "wget", "| sh", "| bash", "sudo", "npm install", "docker"} {
+	// the final stage downloads nothing while it is built; curl is in it only as the usual small tool of an agent (LIVE-5: a package of the second install line, never a command of the
+	// build), wget is not, and no pipe into a shell anywhere
+	for _, c := range regexp.MustCompile(`(?m)^[^#\n]*(&&|RUN)\s+curl\b`).FindAllString(final, -1) {
+		t.Errorf("the final stage runs curl in its build: %q", c)
+	}
+	for _, bad := range []string{"wget", "| sh", "| bash", "sudo", "npm install", "docker"} {
 		if strings.Contains(strings.ReplaceAll(final, "# ", "#"), bad) && !strings.Contains(bad, "docker") {
 			t.Errorf("the final stage mentions %q", bad)
 		}
