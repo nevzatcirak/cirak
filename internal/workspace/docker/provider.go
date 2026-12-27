@@ -321,8 +321,8 @@ func (p *Provider) limitsOf(r workspace.Record) (workspace.Limits, bool) {
 
 // reserveHostMemory refuses a start that would take the memory limits of the running workspaces, with this one's, over workspace.host_memory_mib (ADR-022 A2 section 5.4: a limit is a
 // cap, not a reservation, so the sum is the operator's bound on the overcommit). The check and the reservation are one step under memMu, because a workspace's record becomes `running`
-// only at the end of Start, many daemon calls later (FIX-2022, review #2024 P2-1): the sum counts the running records and the reservations of the starts in flight (a workspace once: its
-// reservation is not added where its record already runs), and the caller releases its own with the returned function when its record is `running` or the start failed. The workspace being
+// only at the end of Start, many daemon calls later (FIX-2022, review #2024 P2-1): the sum counts the running records and the reservations of the starts in flight (a workspace once: a
+// running one at the larger of its record and its reservation, so that a raise in flight counts at its new value), and the caller releases its own with the returned function when its record is `running` or the start failed. The workspace being
 // started is not counted twice. Without a bound it reserves nothing.
 func (p *Provider) reserveHostMemory(ctx context.Context, r workspace.Record) (func(), error) {
 	if p.cfg.HostMemoryMiB <= 0 {
@@ -343,7 +343,11 @@ func (p *Provider) reserveHostMemory(ctx context.Context, r workspace.Record) (f
 		}
 		running[o.ID] = true
 		l, _ := p.limitsOf(o)
-		sum += l.MemoryMiB
+		m := l.MemoryMiB
+		if h, ok := p.memResv[o.ID]; ok && h.mib > m { // FIX-2058 (review #2061 P2-1): a raise in flight of a running workspace counts at its new value until its record is put
+			m = h.mib
+		}
+		sum += m
 	}
 	for id, h := range p.memResv {
 		if id != r.ID && !running[id] {

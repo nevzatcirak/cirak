@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -328,5 +329,83 @@ func TestTheEngineRefusesABadUpdateBodyOrQueryBeforeAnythingIsSent(t *testing.T)
 	}
 	if n := len(updates(r)); n != 0 {
 		t.Errorf("%d updates reached the daemon", n)
+	}
+}
+
+// FIX-2058 (review #2061 P2-1, P3-4): the raise of a running workspace reserves its new value, and that reservation counts against another start for as long as it is held (until the record
+// is put), although the raised workspace's record already runs: the sum takes the larger of the record's value and the reservation.
+func TestARaiseInFlightOfARunningWorkspaceCountsAgainstAnotherStart(t *testing.T) {
+	ctx := context.Background()
+	want := base
+	r := limRig(t, &want, func(c *Config) { c.HostMemoryMiB = 10000 })
+	b := spec
+	b.ID, b.Root = wsB, "/srv/work/other"
+	if _, err := r.p.Create(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Start(ctx, wsA); err != nil { // A runs at 4096
+		t.Fatal(err)
+	}
+	// the reviewer's case: A's raise to 8192 holds its reservation; B (4096) would take the sum to 12288
+	a := r.st.recs[wsA]
+	a.Limits.MemoryMiB = 8192
+	rel, err := r.p.reserveHostMemory(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.p.reserveHostMemory(ctx, r.st.recs[wsB]); !isHostFull(err) {
+		t.Fatalf("B passed while A's raise to 8192 was in flight: %v", err)
+	}
+	rel()
+	// the same through the apply: B is refused while A's raise waits at its record, and allowed once A is put back down to 4096 MiB
+	want.MemoryMiB = 8192
+	held, release := make(chan struct{}), make(chan struct{})
+	r.st.putHook = func(rec workspace.Record) {
+		if rec.ID == wsA && rec.Limits.MemoryMiB == 8192 {
+			close(held)
+			<-release
+		}
+	}
+	done := make(chan error, 1)
+	go func() { _, err := r.p.ApplyWanted(ctx, wsA); done <- err }()
+	<-held
+	r.st.putHook = nil
+	if _, err := r.p.reserveHostMemory(ctx, r.st.recs[wsB]); !isHostFull(err) {
+		t.Errorf("B passed while A's raise waited at its record: %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	// a smaller reservation than the record does not lower what the running record counts
+	a = r.st.recs[wsA]
+	a.Limits.MemoryMiB = 1024
+	rel, err = r.p.reserveHostMemory(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.p.reserveHostMemory(ctx, r.st.recs[wsB]); !isHostFull(err) {
+		t.Errorf("B passed against A's smaller reservation although A's record runs at 8192: %v", err)
+	}
+	rel()
+}
+
+// FIX-2058 (review #2061 P3-4, M6): the stats call is one sample, never the stream, and carries no other parameter.
+func TestTheStatsQueryIsOneSampleAndNothingElse(t *testing.T) {
+	ok := url.Values{"stream": {"false"}, "one-shot": {"true"}}
+	if !statsQueryOK(ok) {
+		t.Fatal("the one-shot query was refused")
+	}
+	for _, q := range []url.Values{
+		{"stream": {"true"}, "one-shot": {"true"}},
+		{"stream": {"1"}, "one-shot": {"true"}},
+		{"one-shot": {"true"}},
+		{"stream": {"false"}},
+		{"stream": {"false", "false"}, "one-shot": {"true"}},
+		{"stream": {"false"}, "one-shot": {"true"}, "x": {"1"}},
+	} {
+		if statsQueryOK(q) {
+			t.Errorf("allowed: %v", q)
+		}
 	}
 }

@@ -296,4 +296,9 @@ These questions are the maintainer's (D19): nothing above decides them.
   - **CPU delegation.** `workspace-host.sh verify` asks `docker info` for `CpuCfsQuota` and fails the probe `the daemon cannot limit CPU` with the fix (the `Delegate=cpu ...` line that `apply` writes). Read from moby's
     `verifyPlatformContainerResources` (**UNVERIFIED** on a live host): a container made with `NanoCPUs` on a daemon without CPU CFS is an **error**, not a discarded value, so there is no "not enforced on this host" middle
     state for CPU; the sentence of 5.2 ("shown not enforced") does not describe what the daemon does, and the page does not say it (DESIGN-QUESTION in the report).
+  - **After review #2061 (FIX-2058, task #2074).** A raise of a running workspace reserves its new memory; the host sum counts a running workspace at the **larger of its record and its
+    reservation**, so another start is checked against the raise while it is in flight (P2-1; before, the running record's old value was counted until the record was put). Two windows are
+    stated, not closed (P3-1, P3-2): if the record cannot be written after the daemon answered, the reservation is given back and the sum counts the old value until the next apply or start
+    repairs the record from the container; and an apply that read the container as stopped may lower the memory of a container that a start is just starting (a fresh container uses almost
+    nothing, so no reclaim is expected).
   - **Not in this PR: the out-of-memory sentence (5.5)**, as the task allowed ("as its own PR").
