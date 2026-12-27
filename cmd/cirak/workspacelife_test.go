@@ -52,9 +52,17 @@ type lifeDaemon struct {
 	events   []string
 	healthy  bool
 	onStop   func() // called at each stop, before the status changes (without d.mu)
+	// startWaits makes Start wait for its context to end (a start that takes as long as the daemon does) and fail with it
+	startWaits bool
+	ctxSeen    chan struct{} // closed when a waiting Start has begun
 }
 
-func (d *lifeDaemon) Start(_ context.Context, id workspace.ID) error {
+func (d *lifeDaemon) Start(ctx context.Context, id workspace.ID) error {
+	if d.startWaits {
+		close(d.ctxSeen)
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.events = append(d.events, "start")
@@ -927,4 +935,72 @@ type preflightOver struct {
 func (p *preflightOver) Start(sp runner.Spec) (runner.Child, error) { return p.router.Start(sp) }
 func (p *preflightOver) ContainerPreflight(d string) (func() error, bool) {
 	return p.in.ContainerPreflight(d)
+}
+
+// the run's interrupt reaches the daemon calls of the start too, not only the wait for the lock
+func TestAnInterruptEndsTheDaemonCallsOfTheStartToo(t *testing.T) {
+	r := preflightRig(t, workspace.StatusStopped)
+	r.d.startWaits, r.d.ctxSeen = true, make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	sp := r.spec()
+	sp.Ctx = ctx
+	res := make(chan error, 1)
+	go func() { _, err := r.sp.Start(sp); res <- err }()
+	<-r.d.ctxSeen
+	cancel()
+	select {
+	case err := <-res:
+		if err == nil {
+			t.Error("the interrupted start went on")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the daemon's start was not given up when the run was interrupted")
+	}
+}
+
+// a run whose child is already being made is waited for: its child exists or not, never both
+func TestAnInterruptWhileTheChildIsBeingMadeWaitsForTheChild(t *testing.T) {
+	r := preflightRig(t, workspace.StatusRunning)
+	hold, release := make(chan struct{}), make(chan struct{})
+	r.inner.check = func() { close(hold); <-release }
+	ctx, cancel := context.WithCancel(context.Background())
+	sp := r.spec()
+	sp.Ctx = ctx
+	type out struct {
+		c   runner.Child
+		err error
+	}
+	res := make(chan out, 1)
+	go func() { c, err := r.sp.Start(sp); res <- out{c, err} }()
+	<-hold
+	cancel()
+	select {
+	case <-res:
+		t.Fatal("the start was given back while its child was being made")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	o := <-res
+	if o.err != nil || o.c == nil {
+		t.Errorf("the child that was made is lost: %v %v", o.c, o.err)
+	}
+}
+
+func TestAStartThatTheRoutersCheckRefusesWithAWordIsTheRunsWordAndAPreflightOfARunningWorkspaceTellsIt(t *testing.T) {
+	r := newLifeRig(t, workspace.StatusRunning)
+	router := newWorkspaceRouter(r.state, r.host, func(workspace.ID) (runner.Spawner, error) {
+		return nil, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonWorkOld}
+	})
+	r.sp = r.life.wrap(router)
+	check, mine := r.sp.(runner.ContainerPreflighter).ContainerPreflight(r.spec().Dir)
+	if !mine {
+		t.Fatal("the router's")
+	}
+	var sr runner.StartRefusal
+	if err := check(); !errors.As(err, &sr) || sr.StartRefusedWord() != "workspace_work_old" {
+		t.Errorf("the preflight of a running workspace does not carry the router's word: %v", err)
+	}
+	if _, err := r.sp.Start(r.spec()); !errors.As(err, &sr) || sr.StartRefusedWord() != "workspace_work_old" {
+		t.Errorf("the start does not carry the router's word: %v", err)
+	}
 }

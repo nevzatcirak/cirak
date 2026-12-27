@@ -211,3 +211,39 @@ func TestARunThatPassesEveryOtherCheckStillMeetsTheContainersPreflightOnce(t *te
 		t.Errorf("the container's preflight ran %d times, want 1", n)
 	}
 }
+
+func TestTheStartContextIsOverForARunInterruptedOrClosedBeforeItsStartAndEndsWithTheRun(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		set  func(r *run)
+	}{{"interrupted", func(r *run) { r.pendingInt = true }}, {"closed", func(r *run) { r.shut = true }}} {
+		r := &run{}
+		c.set(r)
+		if r.startContext().Err() == nil {
+			t.Errorf("a run %s before its start has a live start context", c.name)
+		}
+	}
+	live := &run{}
+	if live.startContext().Err() != nil {
+		t.Error("a run nobody interrupted has a start context that is over")
+	}
+	h, ss, sub := slowHarness(t)
+	x, _, err := h.send(rootUUID, "hello", "key-start-0000009")
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-ss.entered
+	close(ss.release)
+	finishWith(h, sub, initFor(rootUUID, "/work/sub"))
+	h.wait(x.ID)
+	ss.mu.Lock()
+	ctx := ss.ctxSeen
+	ss.mu.Unlock()
+	deadline := time.Now().Add(3 * time.Second)
+	for ctx.Err() == nil && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if ctx.Err() == nil {
+		t.Error("the start context outlives its run")
+	}
+}
