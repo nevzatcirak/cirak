@@ -62,6 +62,7 @@ On rc.22 every run in a workspace container could be refused at its start (`IDEN
 ### What is not in this release
 
 - **Removing a workspace** (a person's act, with an export of the work tree first): the Bridge's removal chain is in but is still refused in production (`workspace_export_off`), because the export source and the console button are not merged.
+- **Archiving one agent** of a workspace from the console (the agent's directory stays until the workspace goes).
 - **The out-of-memory sentence** (a run killed for memory is not yet said plainly; the daemon's own record of it is there).
 - **Sign-in with another provider (OIDC)**, and the OAuth token endpoint.
 This list is rebuilt from the open pull requests at tag time; anything merged by then moves into a part above.
