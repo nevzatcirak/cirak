@@ -25,7 +25,7 @@ func TestTheDefaultLoginIsTheProxyAndNothingElseIsRead(t *testing.T) {
 	}
 }
 
-func TestLoginBothNeedsExactlyOneProviderAndOidcAloneIsRefused(t *testing.T) {
+func TestLoginBothNeedsExactlyOneProviderAndAStateFileAndOidcNeedsThemToo(t *testing.T) {
 	e := goodEnv()
 	e["CIRAK_CONSOLE_LOGIN"] = "both"
 	if _, err := load(e); err == nil || !strings.Contains(err.Error(), "console.login_providers") {
@@ -36,11 +36,28 @@ func TestLoginBothNeedsExactlyOneProviderAndOidcAloneIsRefused(t *testing.T) {
 		t.Error("both with an empty list")
 	}
 	e["CIRAK_CONSOLE_LOGIN_PROVIDERS"] = loginProviders
+	if _, err := load(e); err == nil || !strings.Contains(err.Error(), "console.login_state_file") {
+		t.Errorf("both with a provider and no state file (LOGIN-L2: the provider is on only after a test): %v", err)
+	}
+	e["CIRAK_CONSOLE_LOGIN_STATE_FILE"] = "relative/state.json"
+	if _, err := load(e); err == nil {
+		t.Error("a relative state file")
+	}
+	e["CIRAK_CONSOLE_LOGIN_STATE_FILE"] = "/var/lib/cirak/console-login.json"
 	c, err := load(e)
 	if err != nil || c.Login != "both" || c.Providers[0].ClientID != "cirak-console" || c.Providers[0].Identities[0].Sub != "abc-123" {
 		t.Errorf("both with one: %+v %v", c, err)
 	}
-	for _, mode := range []string{"oidc", "OIDC", "both ", "github"} {
+	e["CIRAK_CONSOLE_LOGIN"] = "oidc"
+	if c, err := load(e); err != nil || c.Login != "oidc" { // the mode is valid; the way in is checked by CheckWayIn at the start
+		t.Errorf("oidc with a provider and a state file: %+v %v", c, err)
+	}
+	delete(e, "CIRAK_CONSOLE_LOGIN_STATE_FILE")
+	if _, err := load(e); err == nil {
+		t.Error("oidc with no state file")
+	}
+	e["CIRAK_CONSOLE_LOGIN_STATE_FILE"] = "/var/lib/cirak/console-login.json"
+	for _, mode := range []string{"OIDC", "both ", "github"} {
 		e["CIRAK_CONSOLE_LOGIN"] = mode
 		if _, err := load(e); err == nil {
 			t.Errorf("mode %q accepted", mode)

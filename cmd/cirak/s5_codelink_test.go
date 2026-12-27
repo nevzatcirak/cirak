@@ -102,14 +102,16 @@ func TestConfigCheckJudgesTheConsoleLoginKeys(t *testing.T) {
 	if n, out := run(map[string]string{console.EnvLogin: "proxy"}); n != 0 || out != "" {
 		t.Errorf("proxy must be silent: %d %q", n, out)
 	}
-	if n, out := run(map[string]string{console.EnvLogin: "both", console.EnvLoginProviders: prov(secret)}); n != 0 || !strings.Contains(out, "console login through an OIDC provider") {
+	state := filepath.Join(dir, "console-login.json")
+	if n, out := run(map[string]string{console.EnvLogin: "both", console.EnvLoginProviders: prov(secret), console.EnvLoginStateFile: state}); n != 0 || !strings.Contains(out, "console login through an OIDC provider") {
 		t.Errorf("a good setting: %d %q", n, out)
 	}
 	for name, env := range map[string]map[string]string{
-		"oidc alone":          {console.EnvLogin: "oidc", console.EnvLoginProviders: prov(secret)},
+		"oidc with no way in": {console.EnvLogin: "oidc", console.EnvLoginProviders: prov(secret), console.EnvLoginStateFile: state}, // LOGIN-L2: never tested, not on
+		"both with no state":  {console.EnvLogin: "both", console.EnvLoginProviders: prov(secret)},
 		"both with none":      {console.EnvLogin: "both"},
 		"a bad provider":      {console.EnvLogin: "both", console.EnvLoginProviders: `[{"issuer":"http://x"}]`},
-		"a missing secret":    {console.EnvLogin: "both", console.EnvLoginProviders: prov(filepath.Join(dir, "none"))},
+		"a missing secret":    {console.EnvLogin: "both", console.EnvLoginProviders: prov(filepath.Join(dir, "none")), console.EnvLoginStateFile: state},
 		"a bad list in proxy": {console.EnvLoginProviders: `nonsense`},
 	} {
 		if n, out := run(env); n != 1 || strings.Contains(out, "a-client-secret-value") {
@@ -119,7 +121,7 @@ func TestConfigCheckJudgesTheConsoleLoginKeys(t *testing.T) {
 	if err := os.Chmod(secret, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := run(map[string]string{console.EnvLogin: "both", console.EnvLoginProviders: prov(secret)}); n != 1 {
+	if n, _ := run(map[string]string{console.EnvLogin: "both", console.EnvLoginProviders: prov(secret), console.EnvLoginStateFile: state}); n != 1 {
 		t.Errorf("a secret file of mode 0644: refused %d", n)
 	}
 }
