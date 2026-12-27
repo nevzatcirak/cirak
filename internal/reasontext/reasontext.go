@@ -18,17 +18,18 @@ type Detail struct {
 	// workspace_disk_full: the disk limits of the other workspaces that exist (Used), this one's (Own) and workspace.host_disk_gib (Bound), in GiB; Names are those workspaces.
 	Used, Own, Bound int64
 	Names            []string
-	// workspace_quota: which of the two bounds refused. Count and Max for the number of workspaces (the lifecycle file's max_workspaces); FreeGiB and NeedGiB for the free space of the disk
-	// that holds the state directory (the larger of 10 GiB and twice the workspace's disk).
-	Quota            string // "count" or "free"; "" when not known
+	// workspace_quota: which bound refused. Count and Max for the number of workspaces (the lifecycle file's max_workspaces); FreeGiB and NeedGiB for the free space of the disk
+	// that holds the state directory (the larger of 10 GiB and twice the workspace's disk); Max alone for the starts of the last hour (the lifecycle file's workspace_start_per_hour).
+	Quota            string // "count", "free" or "starts"; "" when not known
 	Count, Max       int
 	FreeGiB, NeedGiB int64
 }
 
 // Quota kinds.
 const (
-	QuotaCount = "count"
-	QuotaFree  = "free"
+	QuotaCount  = "count"
+	QuotaFree   = "free"
+	QuotaStarts = "starts" // the lifecycle manager's cap on starts per hour (FIX-2142, P2-2 of #2156)
 )
 
 // labelPattern is a workspace label: `<project>/<workspace>` of a project's workspace, or the workspace ID of any other (Label).
@@ -119,15 +120,34 @@ func quota(d *Detail) string {
 	switch {
 	case d != nil && d.Quota == QuotaCount && d.Max > 0:
 		return fmt.Sprintf("the host already has %d workspaces, the most it may have (the lifecycle file's max_workspaces is %d). To go on: delete a workspace you no longer need (export what you want first), or have the operator raise max_workspaces in the lifecycle file. Nothing was made", d.Count, d.Max)
+	case d != nil && d.Quota == QuotaStarts:
+		n := "as many workspaces as"
+		if d.Max > 0 {
+			n = fmt.Sprintf("%d workspaces, which is", d.Max)
+		}
+		return "too many workspaces were started in the last hour: " + n + " the most the lifecycle file's workspace_start_per_hour allows. To go on: try again later (a start counts for one hour), or have the operator raise workspace_start_per_hour. Nothing was started"
 	case d != nil && d.Quota == QuotaFree && d.NeedGiB > 0:
 		return fmt.Sprintf("the disk that holds the workspaces has %d GiB free, and a workspace is made or started only with at least %d GiB free (10 GiB, or twice the workspace's disk limit when that is more). To go on: free space on that disk, delete a workspace you no longer need, or lower the project's disk limit (the Cirak console, on the project's page). Nothing was made or started", d.FreeGiB, d.NeedGiB)
 	}
 	return "there is no room for this workspace: the number of workspaces is at the lifecycle file's max_workspaces, or the disk that holds them has too little free space (at least 10 GiB, or twice the workspace's disk limit). To go on: delete a workspace you no longer need, or free space on that disk, or have the operator raise the bound. Nothing was made or started"
 }
 
+// Words are the closed words that have a sentence here, sorted: those of the sentences map and the three that carry numbers.
+func Words() []string {
+	out := []string{"workspace_disk_full", "workspace_host_full", "workspace_quota"}
+	for w := range sentences {
+		out = append(out, w)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // sentences are the fixed sentences of every other word a create_session or a send_prompt can answer. The keys are pinned against the closed words of the workspace provider, the
 // project binding and the ensurer by a test in cmd/cirak (a new word without a sentence fails it).
 var sentences = map[string]string{
+	// the lifecycle manager (internal/workspace/wslife; FIX-2142, P2-1 of #2156). No tool of this release wakes a dormant workspace, so the sentence names none.
+	"workspace_dormant":    "the workspace is dormant: it was put away after it went unused for the lifecycle file's dormant_after_days, its container is down and its files are kept, so a prompt cannot start it. This release has no way for a session to wake it; ask the operator. Nothing was started",
+	"workspace_not_seeded": "the project's files are still being copied into this workspace (or Cirak could not read whether the copy finished), so it was not started. Try again in a few minutes, when the copy is done; if it keeps happening, ask the operator to check the workspace. Nothing was started",
 	// the workspace provider (internal/workspace)
 	"provider_not_built":           "the kind of workspace this Bridge is configured for is not built in this release, so no workspace can be made. The operator configures a provider this release has (docker or host)",
 	"invalid_spec":                 "the workspace this asks for is not one Cirak can make (a template, a root or a subdirectory it does not accept). Check the project, workspace and agent names, or open the project from list_catalog",

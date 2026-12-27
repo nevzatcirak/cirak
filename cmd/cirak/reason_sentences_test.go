@@ -73,6 +73,8 @@ func TestEveryClosedWordOfACreateOrASendHasItsSentence(t *testing.T) {
 		"workspace_work_body":             "runner.WorkBodySentence",
 		"workspace_work_old":              "runner.WorkOldSentence",
 		"workspace_agent_layout":          "mcp agentLayoutSentence",
+		"workspace_main_first":            "mcp mainFirstSentence (with the names)",
+		"workspace_names_full":            "mcp workspacesFullSentence (with the limit and the names)",
 	}
 	words := closedWords(t, filepath.Join("..", "..", "internal", "workspace"))
 	for w, n := range closedWords(t, filepath.Join("..", "..", "internal", "wsbind")) {
@@ -80,6 +82,15 @@ func TestEveryClosedWordOfACreateOrASendHasItsSentence(t *testing.T) {
 	}
 	for w, n := range closedWords(t, ".") {
 		words[w] = n
+	}
+	// FIX-2142 (P2-1 of #2156): the lifecycle manager's words (a send to a dormant or unseeded workspace) and the MCP tools' own words are read too
+	for _, dir := range []string{filepath.Join("..", "..", "internal", "workspace", "wslife"), filepath.Join("..", "..", "internal", "mcp")} {
+		for w, n := range closedWords(t, dir) {
+			words[w] = n
+		}
+	}
+	if words["workspace_dormant"] == "" || words["workspace_not_seeded"] == "" || words["workspace_main_first"] == "" {
+		t.Fatal("the lifecycle manager's and the MCP tools' words were not read")
 	}
 	if len(words) < 60 || words["workspace_host_full"] == "" || words["root_replaced"] == "" || words["seeder_not_wired"] == "" {
 		t.Fatalf("the words were not all read: %d", len(words))
@@ -96,6 +107,12 @@ func TestEveryClosedWordOfACreateOrASendHasItsSentence(t *testing.T) {
 		}
 		if got := runner.StartRefusalText(w); w != "workspace_runs_full" && !strings.HasPrefix(got, w+": ") {
 			t.Errorf("send_prompt tells %s as %q", w, got)
+		}
+	}
+	// FIX-2142 (P3-1 of #2156): no sentence is kept for a word nothing answers any more
+	for _, w := range reasontext.Words() {
+		if words[w] == "" {
+			t.Errorf("reasontext has a sentence for %s, which no scanned Reason* constant is", w)
 		}
 	}
 	for _, w := range []string{"workspace_work_body", "workspace_work_old"} {

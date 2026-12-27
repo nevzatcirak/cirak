@@ -1421,10 +1421,11 @@ are never told. Additive: no field changed or went away.
 (`internal/reasontext`): what happened and what the person, or the operator, can do; the word stays first (`FORBIDDEN <word>: <sentence>`), so a caller that matches on it still can.
 `workspace_host_full` says the memory limits of the running workspaces in MiB, this workspace's, `workspace.host_memory_mib`, and the running workspaces by label (`<project>/<workspace>`,
 or the workspace ID of one that is no project's; at most 12, then "and N more"), and the ways on: stop one, lower a project's memory limit in the console, raise the bound.
-`workspace_disk_full` says the same in GiB against `workspace.host_disk_gib`; `workspace_quota` says which bound refused (the lifecycle file's `max_workspaces`, or the free space of the
-disk, with the GiB free and needed). The numbers are counts and the labels are checked against their pattern; no path, daemon text or source text is in a sentence. A word without a
-sentence keeps "<word>: the workspace could not be made or started"; a test reads every `Reason*` word of the provider, the binding and the ensurer and fails on one without a sentence
-(the W6 delete words are never a create's or a send's answer). (2) `list_catalog` keeps a bound project's `workspaces` as the source gives them (cleaned: a name that is not one is dropped,
+`workspace_disk_full` says the same in GiB against `workspace.host_disk_gib`; `workspace_quota` says which bound refused (the lifecycle file's `max_workspaces`, the free space of the
+disk, with the GiB free and needed, or the lifecycle file's `workspace_start_per_hour` with its number: FIX-2142). `workspace_dormant` and `workspace_not_seeded` of the lifecycle manager
+have their sentences too (a dormant workspace: no tool of this release wakes one, so the sentence names none). The numbers are counts and the labels are checked against their pattern; no path, daemon text or source text is in a sentence. A word without a
+sentence keeps "<word>: the workspace could not be made or started"; a test reads every `Reason*` word of the provider, the lifecycle manager, the binding, the ensurer and the MCP tools
+and fails on one without a sentence (the W6 delete words are never a create's or a send's answer), and on a sentence whose word none of them has. (2) `list_catalog` keeps a bound project's `workspaces` as the source gives them (cleaned: a name that is not one is dropped,
 a state that is no word is `unknown`, an agent directory outside `/work` is dropped); the answer had rebuilt each project from its name and state only, so they never reached Chat.
 
 **ADR-030 section 5 worker flow.** The create stays bare: the model/agent are chosen on the
