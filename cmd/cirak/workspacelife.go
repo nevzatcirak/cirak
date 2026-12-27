@@ -103,10 +103,8 @@ func (s *lifeSpawner) Start(sp runner.Spec) (runner.Child, error) {
 		return s.inner.Start(sp) // the router refuses or sends it to the host, as it always did
 	}
 	s.act.with(id, func(c *workspaceCount) { c.submitting++ })
-	ctx, cancel := context.WithTimeout(s.parent, lifeStartTimeout)
-	defer cancel()
 	var child runner.Child
-	err = s.prompt(ctx, sp.Ctx, id, func() error {
+	err = s.prompt(sp.Ctx, id, func() error {
 		var e error
 		child, e = s.inner.Start(sp)
 		return e
@@ -132,13 +130,17 @@ func (s *lifeSpawner) Start(sp runner.Spec) (runner.Child, error) {
 }
 
 // prompt is Manager.Prompt around the inner Start. The manager's lock wait cannot be cancelled, so a run interrupted while it still waits for the workspace (another run's start, a stop, a
-// cache clear) is given back at once, and Start's deferred cancel ends the daemon calls of its start; its turn at the lock then finds the run gone and starts no child. A run whose child is being made is waited for: its child exists or not, never both.
-func (s *lifeSpawner) prompt(ctx, run context.Context, id workspace.ID, send func() error) error {
+// cache clear) is given back at once and its turn at the lock finds the run gone and starts no child. The START is not the run's: its context is the Bridge's own with the start's bound, and it is
+// ended only when the manager's call returns, so an interrupt in the health wait gives the run up and the workspace the daemon has started is left to finish its start (a cancelled wait is
+// not an unhealthy workspace: nothing is stopped, nothing is audited failed; FIX-2112 P2-1). A run whose child is being made is waited for: its child exists or not, never both.
+func (s *lifeSpawner) prompt(run context.Context, id workspace.ID, send func() error) error {
+	ctx, cancel := context.WithTimeout(s.parent, lifeStartTimeout)
 	type result struct{ err error }
 	var mu sync.Mutex
 	var gone, sending bool
 	res := make(chan result, 1)
 	go func() {
+		defer cancel()
 		res <- result{s.mgr.Prompt(ctx, id, func(context.Context) error {
 			mu.Lock()
 			if gone || ctx.Err() != nil {
@@ -234,10 +236,8 @@ func (s *lifeSpawner) StartContainer(ctx context.Context, dir string) (runner.Co
 	}
 	s.act.with(id, func(c *workspaceCount) { c.submitting++ })
 	defer s.act.with(id, func(c *workspaceCount) { c.submitting-- })
-	pctx, cancel := context.WithTimeout(s.parent, lifeStartTimeout)
-	defer cancel()
 	var v runner.ContainerView
-	err = s.prompt(pctx, ctx, id, func() error {
+	err = s.prompt(ctx, id, func() error {
 		var e error
 		v, e = vm.wholeView(dir)
 		return e

@@ -944,8 +944,8 @@ func (p *preflightOver) ContainerPreflight(d string) (func() error, bool) {
 	return p.in.ContainerPreflight(d)
 }
 
-// the run's interrupt reaches the daemon calls of the start too, not only the wait for the lock
-func TestAnInterruptEndsTheDaemonCallsOfTheStartToo(t *testing.T) {
+// the run's interrupt gives the RUN up; the start under the manager is not the run's (FIX-2112 P2-1) and ends only with its own bound or the Bridge's close
+func TestAnInterruptGivesTheRunUpButTheStartEndsWithTheBridgesClose(t *testing.T) {
 	r := preflightRig(t, workspace.StatusStopped)
 	r.d.startWaits, r.d.ctxSeen, r.d.startEnded = true, make(chan struct{}), make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -958,15 +958,21 @@ func TestAnInterruptEndsTheDaemonCallsOfTheStartToo(t *testing.T) {
 	select {
 	case err := <-res:
 		if err == nil {
-			t.Error("the interrupted start went on")
+			t.Error("the interrupted run went on")
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("the daemon's start was not given up when the run was interrupted")
+		t.Fatal("the run was not given up when it was interrupted")
 	}
 	select {
 	case <-r.d.startEnded:
+		t.Fatal("the interrupt cancelled the daemon's start (the start is the manager's, not the run's)")
+	case <-time.After(200 * time.Millisecond):
+	}
+	r.life.Close() // the Bridge closes: now the start ends
+	select {
+	case <-r.d.startEnded:
 	case <-time.After(3 * time.Second):
-		t.Fatal("the daemon's call of the start was left running after the run was interrupted")
+		t.Fatal("the daemon's start outlived the Bridge")
 	}
 }
 
@@ -1196,5 +1202,61 @@ func TestTheRuntimesEnsurerStartsThroughTheLifecycleManager(t *testing.T) {
 	defer rt.Close()
 	if rt.Ensurer() == nil || rt.Ensurer().start == nil {
 		t.Fatal("the ensurer of the Bridge's runtime starts workspaces with the provider's own Start, past the manager's cap and audit")
+	}
+}
+
+// FIX-2112 P2-1 (review #2115, A's probe): a run interrupted while its workspace is in the health wait of the start gives the RUN up, never the start: the workspace is not stopped, the
+// audit does not say failed, and the start finishes under the manager's own bound (the next message finds a running workspace).
+func TestAnInterruptDuringTheHealthWaitOfTheStartLeavesTheStartToFinish(t *testing.T) {
+	r := preflightRig(t, workspace.StatusStopped)
+	r.life.Close()
+	r.life = newWorkspaceLife(lifeDeps{provider: r.d, records: workspace.NewRegistry(r.st), audit: r.aud, now: r.clock, healthWait: 10 * time.Second, healthEvery: 5 * time.Millisecond})
+	t.Cleanup(r.life.Close)
+	router := newWorkspaceRouter(r.state, r.host, func(workspace.ID) (runner.Spawner, error) { return r.inner, nil })
+	r.sp = r.life.wrap(router)
+	r.d.healthy = false // the container is up, its health check does not pass yet
+	ctx, cancel := context.WithCancel(context.Background())
+	sp := r.spec()
+	sp.Ctx = ctx
+	res := make(chan error, 1)
+	go func() { _, err := r.sp.Start(sp); res <- err }()
+	deadline := time.Now().Add(3 * time.Second)
+	for len(r.d.log()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond) // inside the health wait
+	cancel()
+	select {
+	case err := <-res:
+		if err == nil {
+			t.Error("the interrupted run went on")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the interrupt did not give the run up")
+	}
+	time.Sleep(200 * time.Millisecond)
+	for _, e := range r.d.log() {
+		if e == "stop" {
+			t.Fatalf("an interrupt stopped the workspace it had started: %v (audit %v)", r.d.log(), r.aud.all())
+		}
+	}
+	r.d.mu.Lock()
+	r.d.healthy = true // the workspace comes up
+	r.d.mu.Unlock()
+	deadline = time.Now().Add(3 * time.Second)
+	for len(r.aud.all()) < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := strings.Join(r.aud.all(), "|"); got != "attempt:start:autostart:|result:start:autostart:done" {
+		t.Errorf("the start did not finish as a good start: %v", r.aud.all())
+	}
+	r.inner.mu.Lock()
+	n := r.inner.starts
+	r.inner.mu.Unlock()
+	if n != 0 {
+		t.Errorf("the given-up run started %d children", n)
+	}
+	if st, _ := r.d.Status(context.Background(), r.id); st != workspace.StatusRunning {
+		t.Errorf("the workspace is %s after the interrupted start", st)
 	}
 }
