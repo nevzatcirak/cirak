@@ -38,11 +38,14 @@ type Deps struct {
 	// StartGuard is asked before a stopped workspace is started, by every start the manager makes (a prompt's autostart and the console's Start), before the start cap, the daemon and the
 	// health check. A non-nil answer refuses the start as FORBIDDEN workspace_not_seeded and one audit line; what the guard said is never passed on (ADR-022 A1 WP2: a created, unseeded
 	// workspace that is started can never be seeded). Nil asks nothing.
-	StartGuard  func(ctx context.Context, id workspace.ID) error
-	Health      func(ctx context.Context, id workspace.ID) error // nil refuses every start: no prompt is ever sent to a workspace nobody checked
-	HealthWait  time.Duration                                    // 60 s when zero (section 6.2)
-	HealthEvery time.Duration                                    // the poll interval, 1 s when zero
-	Now         func() time.Time
+	StartGuard func(ctx context.Context, id workspace.ID) error
+	// TemplateIdleMinutes is a template's own lifecycle.idle_stop_minutes (10 to 1440) by its name, 0 when it names none or is not known (task #2193: the key was parsed and never read).
+	// A template's time is the idle time of the workspaces made from it; nil, or 0, leaves the lifecycle file's.
+	TemplateIdleMinutes func(template string) int
+	Health              func(ctx context.Context, id workspace.ID) error // nil refuses every start: no prompt is ever sent to a workspace nobody checked
+	HealthWait          time.Duration                                    // 60 s when zero (section 6.2)
+	HealthEvery         time.Duration                                    // the poll interval, 1 s when zero
+	Now                 func() time.Time
 }
 
 // Manager is the lifecycle of section 6. One workspace's transitions are serialised; a Tick looks at every workspace once.
@@ -184,9 +187,19 @@ func (m *Manager) clearHeld(id workspace.ID) {
 	m.mu.Unlock()
 }
 
+// idleMinutes is the idle time of a workspace in minutes: its template's own when the template names one, else the lifecycle file's (0 turns the idle stop off).
+func (m *Manager) idleMinutes(r workspace.Record) int {
+	if m.d.TemplateIdleMinutes != nil {
+		if n := m.d.TemplateIdleMinutes(r.Template); n > 0 {
+			return n
+		}
+	}
+	return m.d.Config.IdleStopMinutes
+}
+
 // idleTime is how long a workspace is quiet before the idle stop: the configured time, and when the last work run left processes behind (D122) at least LeftoverIdleMinutes.
-func (m *Manager) idleTime(ctx context.Context, id workspace.ID) time.Duration {
-	d := time.Duration(m.d.Config.IdleStopMinutes) * time.Minute
+func (m *Manager) idleTime(ctx context.Context, id workspace.ID, minutes int) time.Duration {
+	d := time.Duration(minutes) * time.Minute
 	if m.d.Evidence == nil {
 		return d // no evidence wired: nothing to read (FIX-2140 P2-1)
 	}
@@ -266,7 +279,8 @@ func (m *Manager) idle(ctx context.Context, id workspace.ID) {
 		}
 		return
 	}
-	if m.d.Config.IdleStopMinutes <= 0 {
+	minutes := m.idleMinutes(r)
+	if minutes <= 0 {
 		return
 	}
 	why, last := m.holdWhy(ctx, id)
@@ -275,7 +289,7 @@ func (m *Manager) idle(ctx context.Context, id workspace.ID) {
 		switch {
 		case why == HeldRun:
 			m.clearHeld(id) // activity ends what was said: the same reason is said again when it comes back
-		case m.d.Now().Sub(r.UpdatedAt) >= m.idleTime(ctx, id):
+		case m.d.Now().Sub(r.UpdatedAt) >= m.idleTime(ctx, id, minutes):
 			m.noteHeld(ctx, id, why)
 		}
 		return
@@ -285,7 +299,7 @@ func (m *Manager) idle(ctx context.Context, id workspace.ID) {
 	if last.After(since) {
 		since = last
 	}
-	if m.d.Now().Sub(since) < m.idleTime(ctx, id) {
+	if m.d.Now().Sub(since) < m.idleTime(ctx, id, minutes) {
 		return
 	}
 	_, _ = m.transition(ctx, id, "stop", "idle_stop", func() (string, int, int64) {

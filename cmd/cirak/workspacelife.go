@@ -346,6 +346,8 @@ type lifeDeps struct {
 	now     func() time.Time
 	// startGuard refuses the start of a workspace whose seed is not finished (ADR-022 A1 WP2); nil asks nothing. The production guard is seedStartGuard.
 	startGuard func(context.Context, workspace.ID) error
+	// templateIdle is a template's own lifecycle.idle_stop_minutes by name (0: none); nil in a test that has no templates.
+	templateIdle func(string) int
 	// healthWait and healthEvery are a test's: zero is wslife's own 60 s and 1 s
 	healthWait, healthEvery time.Duration
 }
@@ -366,7 +368,7 @@ func newWorkspaceLife(d lifeDeps) *workspaceLife {
 	}
 	act := newWorkspaceActivity(d.now)
 	m := wslife.New(wslife.Deps{Config: c, Controls: d.provider, Records: d.records, Evidence: act, Humans: d.provider, Audit: d.audit, Kind: "docker",
-		Manual: true, StartGuard: d.startGuard, Health: healthOf(d.provider), HealthWait: d.healthWait, HealthEvery: d.healthEvery, Now: d.now, Cache: cacheOf(d.provider)})
+		Manual: true, StartGuard: d.startGuard, TemplateIdleMinutes: d.templateIdle, Health: healthOf(d.provider), HealthWait: d.healthWait, HealthEvery: d.healthEvery, Now: d.now, Cache: cacheOf(d.provider)})
 	ctx, cancel := context.WithCancel(context.Background())
 	return &workspaceLife{mgr: m, act: act, cancel: cancel, done: make(chan struct{}), ctx: ctx, artifactMax: c.ArtifactMaxBytes}
 }
@@ -433,5 +435,18 @@ func remakeAudit(w *audit.Writer) func(workspace.ID, string, bool) {
 		if w != nil {
 			_ = w.WritePhase(context.Background(), wslife.PhaseResult, remakeFields(id, outcome, oldParts))
 		}
+	}
+}
+
+// templateIdleMinutes is a template's own lifecycle.idle_stop_minutes by name, 0 for a name that is not a template or a template that names none (task #2193).
+func templateIdleMinutes(ts *workspace.Templates) func(string) int {
+	if ts == nil {
+		return nil
+	}
+	return func(name string) int {
+		if t, ok := ts.Lookup(name); ok {
+			return t.Lifecycle.IdleStopMinutes
+		}
+		return 0
 	}
 }
