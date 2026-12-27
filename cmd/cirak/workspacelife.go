@@ -105,11 +105,6 @@ func (s *lifeSpawner) Start(sp runner.Spec) (runner.Child, error) {
 	s.act.with(id, func(c *workspaceCount) { c.submitting++ })
 	ctx, cancel := context.WithTimeout(s.parent, lifeStartTimeout)
 	defer cancel()
-	if sp.Ctx != nil {
-		// the run's start context (its interrupt, the Bridge's close) ends the daemon calls of the start too
-		stop := context.AfterFunc(sp.Ctx, cancel)
-		defer stop()
-	}
 	var child runner.Child
 	err = s.prompt(ctx, sp, id, &child)
 	err = routedRefusal(err) // the closed word of a refusal of the manager (cap, guard, health, dormant) is the run's own (START-23-2)
@@ -133,7 +128,7 @@ func (s *lifeSpawner) Start(sp runner.Spec) (runner.Child, error) {
 }
 
 // prompt is Manager.Prompt around the inner Start. The manager's lock wait cannot be cancelled, so a run interrupted while it still waits for the workspace (another run's start, a stop, a
-// cache clear) is given back at once; its turn at the lock then finds the run gone and starts no child. A run whose child is being made is waited for: its child exists or not, never both.
+// cache clear) is given back at once, and Start's deferred cancel ends the daemon calls of its start; its turn at the lock then finds the run gone and starts no child. A run whose child is being made is waited for: its child exists or not, never both.
 func (s *lifeSpawner) prompt(ctx context.Context, sp runner.Spec, id workspace.ID, child *runner.Child) error {
 	type result struct{ err error }
 	var mu sync.Mutex
