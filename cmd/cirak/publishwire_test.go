@@ -1,0 +1,135 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/mcp"
+	"github.com/nevzatcirak/cirak/internal/projects"
+	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
+)
+
+// PUB-1 (ADR-022 A3): the wiring of publish_branch. Off by default; on only with the key, the lifecycle word, the token file and its helper, and never with the projects' own read-only token.
+
+func publishFixture(t *testing.T) (*onboardFixture, *projectsWiring, *workspaceRuntime, func(string) string) {
+	t.Helper()
+	f := newOnboardFixture(t, true)
+	pcred, phelper := filepath.Join(filepath.Dir(f.root), "publish-token"), filepath.Join(filepath.Dir(f.root), "publish-helper")
+	if err := os.WriteFile(pcred, []byte("PUBLISH-CANARY\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(phelper, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.env["CIRAK_PUBLISH_ENABLED"], f.env["CIRAK_PUBLISH_CREDENTIAL_FILE"], f.env["CIRAK_PUBLISH_CREDENTIAL_HELPER"] = "1", pcred, phelper
+	writeLifecycle(t, f, `{"roots":[{"path":"`+f.root+`","modes":["onboard","publish"]}]}`)
+	cfg, err := projects.FromEnv(func(k string) string { return f.env[k] })
+	if err != nil || cfg == nil {
+		t.Fatalf("%v", err)
+	}
+	pw := &projectsWiring{cfg: cfg, reg: &projects.Registry{}}
+	rt := &workspaceRuntime{provider: &docker.Provider{}, registry: &workspace.Registry{}}
+	return f, pw, rt, func(k string) string { return f.env[k] }
+}
+
+func TestPublishingIsOffByDefaultAndRegistersNothing(t *testing.T) {
+	f, pw, rt, env := publishFixture(t)
+	delete(f.env, "CIRAK_PUBLISH_ENABLED")
+	s := &mcp.Server{}
+	w := &projectsWiring{cfg: pw.cfg}
+	w.apply(s, false, nil)
+	if err := wirePublish(env, os.Geteuid(), s, pw, rt, false); err != nil || s.Projects.Publisher != nil {
+		t.Fatalf("%v %v", err, s.Projects.Publisher)
+	}
+	f.env["CIRAK_PUBLISH_ENABLED"] = "0"
+	if err := wirePublish(env, os.Geteuid(), s, pw, rt, false); err != nil || s.Projects.Publisher != nil {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestPublishingNeedsEveryWordOfTheOperatorAndRefusesToStartWithoutOne(t *testing.T) {
+	uid := os.Geteuid()
+	f, pw, rt, env := publishFixture(t)
+	if err := checkPublish(env, uid, pw, rt); err != nil {
+		t.Fatalf("the complete configuration is refused: %v", err)
+	}
+	if err := checkPublish(env, uid, nil, rt); err == nil {
+		t.Error("no projects service accepted")
+	}
+	if err := checkPublish(env, uid, pw, nil); err == nil {
+		t.Error("no workspace runtime accepted")
+	}
+	writeLifecycle(t, f, `{"roots":[{"path":"`+f.root+`","modes":["onboard"]}]}`)
+	if err := checkPublish(env, uid, pw, rt); err == nil || !strings.Contains(err.Error(), "mode publish") {
+		t.Errorf("a root without the word publish: %v", err)
+	}
+	writeLifecycle(t, f, `{"roots":[{"path":"`+f.root+`","modes":["onboard","publish"]}]}`)
+	for key, want := range map[string]string{"CIRAK_PUBLISH_CREDENTIAL_FILE": "", "CIRAK_PUBLISH_CREDENTIAL_HELPER": "", "CIRAK_PUBLISH_CREDENTIAL_FILE=projects": f.cred} {
+		k := strings.SplitN(key, "=", 2)[0]
+		old := f.env[k]
+		f.env[k] = want
+		if err := checkPublish(env, uid, pw, rt); err == nil {
+			t.Errorf("%s = %q accepted", key, want)
+		}
+		f.env[k] = old
+	}
+	if err := os.Chmod(f.env["CIRAK_PUBLISH_CREDENTIAL_FILE"], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPublish(env, uid, pw, rt); err == nil {
+		t.Error("a token file others can read accepted")
+	}
+}
+
+func TestPublishingRegistersTheToolOnlyForAWriterAndTheTokenIsInTheDenyList(t *testing.T) {
+	f, pw, rt, env := publishFixture(t)
+	w := &projectsWiring{cfg: pw.cfg, reg: pw.reg}
+	s := &mcp.Server{}
+	w.apply(s, false, nil)
+	if err := wirePublish(env, os.Geteuid(), s, pw, rt, true); err != nil || s.Projects.Publisher != nil {
+		t.Errorf("a read-only process: %v", err)
+	}
+	if err := wirePublish(env, os.Geteuid(), s, pw, rt, false); err != nil || s.Projects.Publisher == nil {
+		t.Errorf("a writer: %v", err)
+	}
+	list := claudeDenyList(env, func(string) string { return "" }, t.TempDir(), "/nonexistent/cirak.json")
+	if !hasPath(list, f.env["CIRAK_PUBLISH_CREDENTIAL_FILE"]) {
+		t.Errorf("the deny list lacks the publish token: %v", list)
+	}
+}
+
+func TestThePublishAdapterTakesTheRemoteAndTheWorkspaceFromTheBridgesOwnRecords(t *testing.T) {
+	a := &publishAdapter{reg: fakeEntries{}, allow: []string{"shyntr"}, recs: func(context.Context) ([]workspace.Record, error) {
+		return []workspace.Record{{ID: "ws_gone", Status: workspace.StatusDeleted, Binding: workspace.Binding{Project: "p"}}}, nil
+	}}
+	_, err := a.Publish(context.Background(), "chat", "nope", "main", "a1")
+	var pf *mcp.PublishFailure
+	if !asFailure(err, &pf) || pf.Word != "publish_no_commits" {
+		t.Errorf("an unknown project: %v", err)
+	}
+	_, err = a.Publish(context.Background(), "chat", "p", "main", "a1") // the only record of the project is a removed workspace
+	if !asFailure(err, &pf) || pf.Word != "publish_no_commits" || pf.Sentence == "" {
+		t.Errorf("a removed workspace: %v", err)
+	}
+}
+
+type fakeEntries struct{}
+
+func (fakeEntries) Get(n string) (projects.Entry, bool) {
+	if n == "p" {
+		return projects.Entry{Name: "p", Remote: "shyntr/shyntr"}, true
+	}
+	return projects.Entry{}, false
+}
+
+func asFailure(err error, target **mcp.PublishFailure) bool {
+	pf, ok := err.(*mcp.PublishFailure)
+	if ok {
+		*target = pf
+	}
+	return ok
+}

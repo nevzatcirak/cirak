@@ -684,6 +684,8 @@ func claudeDenyList(env, sys func(string) string, home, cfgPath string) []string
 	// ADR-033 S2 (section 4): the token file of the projects service, named EXPLICITLY (the unit-secret scan below reads unit files and does not know this key).
 	// The file itself, not its directory: the directory may hold things the maintainer wants Claude to read. This protects the Claude side only.
 	add(env("CIRAK_PROJECTS_CREDENTIAL_FILE"))
+	// PUB-1 (ADR-022 A3): the publish token, a separate write token, named explicitly for the same reason; the file, not its directory.
+	add(env("CIRAK_PUBLISH_CREDENTIAL_FILE"))
 	// the OpenCode user service's own EnvironmentFile and credential sources (a provider key), read from the caller's unit files
 	// (R3-LIVE #809 R3-2): protected at every start, whatever deny_paths says
 	secrets := scanOpenCodeUnits(unitEnvFrom(home, os.Getuid(), sys)).Paths

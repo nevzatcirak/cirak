@@ -1,0 +1,142 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"strconv"
+
+	"github.com/nevzatcirak/cirak/internal/lifecycle"
+	"github.com/nevzatcirak/cirak/internal/mcp"
+	"github.com/nevzatcirak/cirak/internal/projects"
+	"github.com/nevzatcirak/cirak/internal/publish"
+	"github.com/nevzatcirak/cirak/internal/workspace"
+)
+
+// PUB-1 (ADR-022 A3, task #2137): publish_branch, off by default. It is registered only when ALL of these hold, and a configuration that names the key but not the rest is a refusal to start
+// (never "start without it"): publish.enabled = 1, the projects service and the workspace runtime exist, the clone root is a lifecycle root with the mode `publish`, and the publish token file and
+// its helper pass the same checks as the projects' own (a regular 0600 file of the service user, a helper nobody else can write). The token is a SEPARATE Bridge-held write token: it is not
+// projects.credential_file (read-only) and not the console's GitHub connection (that is a container secret).
+
+func publishOn(env func(string) string) bool { return env("CIRAK_PUBLISH_ENABLED") == "1" }
+
+// publishRoot reports whether the lifecycle configuration grants the mode publish on exactly projects.clone_root.
+func publishRoot(env func(string) string, uid int, cloneRoot string) bool {
+	cfg, _, err := lifecycleConfig(env, uid)
+	if err != nil || cfg == nil {
+		return false
+	}
+	for _, r := range cfg.Roots {
+		if r.Path == cloneRoot && r.Allows(lifecycle.ModePublish) {
+			return true
+		}
+	}
+	return false
+}
+
+func envInt(env func(string) string, key string, def int) int {
+	if n, err := strconv.Atoi(env(key)); err == nil && n > 0 {
+		return n
+	}
+	return def
+}
+
+// publishConfig is the publisher's configuration from the validated environment.
+func publishConfig(env func(string) string, pcfg *projects.Config) publish.Config {
+	return publish.Config{Enabled: true, CredentialFile: env("CIRAK_PUBLISH_CREDENTIAL_FILE"), Helper: env("CIRAK_PUBLISH_CREDENTIAL_HELPER"),
+		MaxBundleBytes: int64(envInt(env, "CIRAK_PUBLISH_MAX_BUNDLE_BYTES", publish.DefaultMaxBundleBytes)), MaxCommits: envInt(env, "CIRAK_PUBLISH_MAX_COMMITS", publish.DefaultMaxCommits),
+		MaxPaths: publish.DefaultMaxPaths, MaxPerHour: envInt(env, "CIRAK_PUBLISH_MAX_PER_HOUR", publish.DefaultMaxPerHour), RegistryDir: pcfg.RegistryDir, CloneRoot: pcfg.CloneRoot}
+}
+
+// checkPublish is the start-time refusal (and `config check`'s): the conditions of the paragraph above.
+func checkPublish(env func(string) string, uid int, pw *projectsWiring, rt *workspaceRuntime) error {
+	if !publishOn(env) {
+		return nil
+	}
+	switch {
+	case pw == nil || pw.cfg == nil || pw.reg == nil:
+		return errors.New("publish.enabled is set but the projects service is not configured")
+	case rt == nil || rt.Provider() == nil || rt.Registry() == nil:
+		return errors.New("publish.enabled is set but there is no workspace runtime (the bundle is made in a helper container)")
+	case !publishRoot(env, uid, pw.cfg.CloneRoot):
+		return fmt.Errorf("publish.enabled is set but %s is not a lifecycle root with mode publish", pw.cfg.CloneRoot)
+	case env("CIRAK_PUBLISH_CREDENTIAL_FILE") == "" || env("CIRAK_PUBLISH_CREDENTIAL_HELPER") == "":
+		return errors.New("publish.enabled needs publish.credential_file and publish.credential_helper")
+	case env("CIRAK_PUBLISH_CREDENTIAL_FILE") == pw.cfg.CredentialFile:
+		return errors.New("publish.credential_file must not be projects.credential_file: the publish token is a separate write token")
+	}
+	if err := projects.CheckCredential(&projects.Config{CredentialFile: env("CIRAK_PUBLISH_CREDENTIAL_FILE"), CredentialHelper: env("CIRAK_PUBLISH_CREDENTIAL_HELPER")}); err != nil {
+		return fmt.Errorf("publish: %w", err)
+	}
+	return nil
+}
+
+// publishAdapter is the mcp.PublishRunner over the publisher: it resolves the project's remote from the registry and the workspace's id from the workspace records (never from Chat).
+type publishAdapter struct {
+	pub *publish.Publisher
+	reg interface {
+		Get(string) (projects.Entry, bool)
+	}
+	allow []string
+	recs  func(context.Context) ([]workspace.Record, error)
+}
+
+func (a *publishAdapter) Publish(ctx context.Context, principal, project, ws, agent string) (mcp.PublishResult, error) {
+	fail := func(w string) error {
+		return &mcp.PublishFailure{Word: w, Sentence: (&publish.Error{Word: w}).Sentence()}
+	}
+	e, ok := a.reg.Get(project)
+	if !ok {
+		return mcp.PublishResult{}, fail(publish.WordNoCommits)
+	}
+	rem, err := projects.ParseRemote(e.Remote, a.allow)
+	if err != nil {
+		return mcp.PublishResult{}, fail(publish.WordBadBundle)
+	}
+	recs, err := a.recs(ctx)
+	if err != nil {
+		return mcp.PublishResult{}, fail(publish.WordUnreachable)
+	}
+	var id workspace.ID
+	for _, r := range recs {
+		if r.Binding.Project == project && r.Binding.Name() == ws && r.Status != workspace.StatusDeleted {
+			id = r.ID
+			break
+		}
+	}
+	if id == "" {
+		return mcp.PublishResult{}, fail(publish.WordNoCommits)
+	}
+	res, perr := a.pub.Publish(ctx, publish.Request{Principal: principal, Project: project, Remote: rem, Workspace: ws, WorkspaceID: id, Agent: agent})
+	if perr != nil {
+		return mcp.PublishResult{}, fail(perr.Word)
+	}
+	return mcp.PublishResult{Branch: res.Branch, Base: res.Base, Tip: res.Tip, Commits: res.Commits, Bytes: res.Bytes}, nil
+}
+
+// wirePublish registers publish_branch on the server when publishing is on and the process may write. It returns the start refusal, if any.
+func wirePublish(env func(string) string, uid int, s *mcp.Server, pw *projectsWiring, rt *workspaceRuntime, readOnly bool) error {
+	if !publishOn(env) {
+		return nil
+	}
+	if err := checkPublish(env, uid, pw, rt); err != nil {
+		return err
+	}
+	if readOnly || s == nil || s.Projects == nil {
+		return nil // a read-only process registers no mutation
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		return errors.New("publish.enabled is set but there is no git")
+	}
+	if _, err := os.Stat(pw.cfg.RegistryDir); err != nil {
+		return fmt.Errorf("publish: the registry directory: %w", err)
+	}
+	cfg := publishConfig(env, pw.cfg)
+	pub := publish.New(func() publish.Config { return cfg }, rt.Provider(), &publish.ExecGit{Path: git}, slog.Default())
+	s.Projects.Publisher = &publishAdapter{pub: pub, reg: pw.reg, allow: pw.cfg.RemoteAllow, recs: rt.Registry().List}
+	return nil
+}

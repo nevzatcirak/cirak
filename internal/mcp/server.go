@@ -311,6 +311,8 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		return s.listProjects(), nil
 	case "onboard_repository":
 		return s.onboardCall(ctx, a)
+	case "publish_branch":
+		return s.publishCall(ctx, a)
 	case "list_sessions":
 		list, e := s.discover(ctx)
 		return Sessions{Sessions: nonnil(list)}, e
@@ -517,6 +519,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return args{Name: a.Name, Remote: a.Remote, Harnesses: a.Harnesses, IdempotencyKey: a.IdempotencyKey}
 			})
 		}
+		if s.Projects != nil && s.Projects.Publisher != nil {
+			register[PublishInput, PublishOutput](server, s, "publish_branch", publishBranchDescription, func(a PublishInput) args {
+				return args{Project: a.Project, Workspace: a.Workspace, Agent: a.Agent}
+			})
+		}
 		if s.Catalog != nil && s.Catalog.Roots != nil {
 			register[CatalogInput, Catalog](server, s, "list_catalog", "Read-only catalog of the sessions the ACL authorizes, with an instance-qualified session_ref, optional exact-match filters (root, state, updated_since, created_by_bridge, harness_name), sorted by session ID; limit 1-200, offset 0-1000. Aggregates describe the returned page only. Overlay-archived sessions are hidden unless include_archived is true. Claude Code sessions are omitted until their adapter is wired.", func(a CatalogInput) args {
 				return args{Root: a.Root, State: a.State, UpdatedSince: a.UpdatedSince, CreatedByBridge: a.CreatedByBridge, HarnessName: a.HarnessName, IncludeArchived: a.IncludeArchived, Limit: a.Limit, Offset: a.Offset}
@@ -589,6 +596,10 @@ func validateArgs(name string, a args) error {
 		}
 	case "create_session":
 		allowed["key"] = true
+	case "publish_branch":
+		if a.Project == "" || a.Agent == "" {
+			return execution.Fail("INVALID_INPUT", "project and agent are required")
+		}
 	case "onboard_repository":
 		allowed["key"] = true
 		if a.Name == "" || a.Remote == "" || len(a.Remote) > projects.MaxRemoteInput || len(a.Harnesses) > 2 {
@@ -644,7 +655,7 @@ func validateArgs(name string, a args) error {
 	if name != "read_session_history" && a.Parts != "" {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
-	if name != "create_session" && a.Project != "" {
+	if name != "create_session" && name != "publish_branch" && a.Project != "" {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "onboard_repository" && (a.Name != "" || a.Remote != "" || len(a.Harnesses) != 0) {

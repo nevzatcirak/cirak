@@ -1,0 +1,171 @@
+package mcp
+
+import (
+	"context"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/nevzatcirak/cirak/internal/execution"
+	"github.com/nevzatcirak/cirak/internal/mcpclient"
+)
+
+// PUB-1: the publish_branch tool's boundary. The service is a fake: these tests pin what Chat can say and what comes back, never a git or a push.
+
+type fakePublisher struct {
+	mu    sync.Mutex
+	calls [][4]string
+	fn    func() (PublishResult, error)
+}
+
+func (f *fakePublisher) Publish(_ context.Context, principal, project, ws, agent string) (PublishResult, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, [4]string{principal, project, ws, agent})
+	f.mu.Unlock()
+	if f.fn != nil {
+		return f.fn()
+	}
+	return PublishResult{Branch: "cirak/main/a1", Base: strings.Repeat("a", 40), Tip: strings.Repeat("b", 40), Commits: 2, Bytes: 1234}, nil
+}
+
+func publishServer(t *testing.T, readOnly bool, p PublishRunner) (*sdk.ClientSession, context.Context) {
+	t.Helper()
+	s := &Server{Token: strings.Repeat("t", 32), ReadOnly: readOnly, Projects: &ProjectsConfig{Registry: fakeLister{}, Max: 5, Publisher: p}}
+	ts := httptest.NewServer(s)
+	t.Cleanup(ts.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	t.Cleanup(cancel)
+	c, err := mcpclient.Connect(ctx, ts.URL, s.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c, ctx
+}
+
+func TestPublishBranchIsRegisteredOnlyWithAPublisher(t *testing.T) {
+	c, ctx := publishServer(t, false, nil)
+	for _, n := range toolNames(t, c, ctx) {
+		if n == "publish_branch" {
+			t.Fatal("registered without a publisher")
+		}
+	}
+	c, ctx = publishServer(t, false, &fakePublisher{})
+	found := false
+	for _, n := range toolNames(t, c, ctx) {
+		found = found || n == "publish_branch"
+	}
+	if !found {
+		t.Fatal("not registered with a publisher")
+	}
+}
+
+func TestPublishBranchTakesExactlyAProjectAWorkspaceAndAnAgent(t *testing.T) {
+	c, ctx := publishServer(t, false, &fakePublisher{})
+	tools, _ := c.ListTools(ctx, nil)
+	for _, tl := range tools.Tools {
+		if tl.Name != "publish_branch" {
+			continue
+		}
+		props := tl.InputSchema.(map[string]any)["properties"].(map[string]any)
+		if len(props) != 3 || props["project"] == nil || props["workspace"] == nil || props["agent"] == nil {
+			t.Errorf("the input has %v", props)
+		}
+	}
+	// a field the tool does not have is refused before the service
+	f := &fakePublisher{}
+	c, ctx = publishServer(t, false, f)
+	for _, extra := range []string{"branch", "url", "token", "remote", "ref", "force", "pull_request"} {
+		r, err := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1", extra: "x"}})
+		if err == nil && !r.IsError {
+			t.Errorf("%s accepted", extra)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("the service was called %v", f.calls)
+	}
+}
+
+func TestPublishBranchPassesNamesAndReturnsTheBranchOnly(t *testing.T) {
+	f := &fakePublisher{}
+	c, ctx := publishServer(t, false, f)
+	r, err := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "shyntr", "agent": "a1"}})
+	if err != nil || r.IsError {
+		t.Fatalf("%v %+v", err, r)
+	}
+	out := decode[PublishOutput](t, r)
+	if out.Branch != "cirak/main/a1" || out.Commits != 2 || len(out.Tip) != 40 {
+		t.Errorf("%+v", out)
+	}
+	if len(f.calls) != 1 || f.calls[0][1] != "shyntr" || f.calls[0][2] != "main" || f.calls[0][3] != "a1" {
+		t.Errorf("calls %v", f.calls)
+	}
+}
+
+func TestPublishBranchIsForbiddenUnderReadOnlyAndBadNamesNeverReachTheService(t *testing.T) {
+	f := &fakePublisher{}
+	c, ctx := publishServer(t, true, f)
+	r, _ := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1"}})
+	if !r.IsError || decode[execution.Error](t, r).Code != "FORBIDDEN" {
+		t.Errorf("read-only: %+v", r)
+	}
+	c, ctx = publishServer(t, false, f)
+	for _, bad := range []map[string]any{
+		{"project": "p", "agent": "A1"}, {"project": "p", "agent": "a/../b"}, {"project": "../p", "agent": "a1"}, {"project": "p", "agent": "a1", "workspace": "Main"},
+		{"project": "p", "agent": "a1", "workspace": "x y"}, {"project": "p", "agent": ""}, {"agent": "a1"}, {"project": "p", "agent": strings.Repeat("a", 40)},
+	} {
+		r, err := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: bad})
+		if err == nil && !r.IsError {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("the service was called %v", f.calls)
+	}
+}
+
+func TestPublishBranchMapsTheClosedWordsToTypedErrors(t *testing.T) {
+	for word, want := range map[string]struct {
+		code  string
+		retry bool
+	}{
+		"publish_off": {"FORBIDDEN", false}, "publish_busy": {"FORBIDDEN", true}, "publish_limit": {"FORBIDDEN", true}, "publish_no_commits": {"INVALID_INPUT", false},
+		"publish_workflow_change": {"INVALID_INPUT", false}, "publish_name_taken": {"INVALID_INPUT", false}, "publish_unreachable": {"UPSTREAM_FAILURE", true},
+		"publish_remote_changed": {"UPSTREAM_FAILURE", true}, "publish_credential_rejected": {"UPSTREAM_FAILURE", false},
+	} {
+		f := &fakePublisher{fn: func() (PublishResult, error) {
+			return PublishResult{}, &PublishFailure{Word: word, Sentence: "a fixed sentence"}
+		}}
+		c, ctx := publishServer(t, false, f)
+		r, _ := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1"}})
+		e := decode[execution.Error](t, r)
+		if !r.IsError || e.Code != want.code || e.Retryable != want.retry || e.Reason != word || e.Message != "a fixed sentence" {
+			t.Errorf("%s: %+v", word, e)
+		}
+	}
+}
+
+func TestPublishBranchRejectedBeforeTheHandlerAndReadOnlyAreEachAuditedOnce(t *testing.T) {
+	buf := captureLogs(t)
+	c, ctx := publishServer(t, false, &fakePublisher{})
+	_, _ = c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1", "token": "SECRET-TOKEN-VALUE"}})
+	if n := strings.Count(buf.String(), "workspace_publish"); n != 1 || strings.Contains(buf.String(), "SECRET-TOKEN-VALUE") {
+		t.Errorf("%d lines:\n%s", n, buf.String())
+	}
+	buf = captureLogs(t)
+	c, ctx = publishServer(t, true, &fakePublisher{})
+	_, _ = c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1"}})
+	if n := strings.Count(buf.String(), "workspace_publish"); n != 1 || !strings.Contains(buf.String(), "refused:read_only") {
+		t.Errorf("%d lines:\n%s", n, buf.String())
+	}
+	buf = captureLogs(t) // a call the service received is audited by the service alone
+	c, ctx = publishServer(t, false, &fakePublisher{})
+	_, _ = c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1"}})
+	if strings.Contains(buf.String(), "workspace_publish") {
+		t.Errorf("the tool wrote a line of the service's:\n%s", buf.String())
+	}
+}
