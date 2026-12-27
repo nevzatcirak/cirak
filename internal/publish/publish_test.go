@@ -319,6 +319,17 @@ func TestTheTableOfHostileBundles(t *testing.T) {
 			_ = os.Symlink(p+".real", p)
 		}},
 		{name: "over its byte bound", want: WordBadBundle, cfg: func(c *Config) { c.MaxBundleBytes = 50 }, make: std},
+		{name: "a prerequisite the clone has but its default branch does not", want: WordNotDescendant, setup: func(r *rig) {
+			git(r.t, r.clone, "switch", "-q", "-c", "side")
+			commit(r.t, r.clone, "side.txt", "side\n")
+			side := git(r.t, r.clone, "rev-parse", "HEAD")
+			git(r.t, r.clone, "switch", "-q", "main")
+			git(r.t, r.agent, "fetch", "-q", r.clone, "side")
+			git(r.t, r.agent, "checkout", "-q", "-B", "cirak/a1", side)
+			commit(r.t, r.agent, "g.txt", "x\n")
+		}, make: func(t *testing.T, r *rig, p string) {
+			git(t, r.agent, "bundle", "create", p, "refs/heads/cirak/a1", "^refs/heads/cirak/a1~1")
+		}},
 		{name: "a workflow change", want: WordWorkflowChange, setup: func(r *rig) { commit(r.t, r.agent, ".github/workflows/ci.yml", "on: push\n") }, make: std},
 		{name: "a dependabot change", want: WordWorkflowChange, setup: func(r *rig) { commit(r.t, r.agent, ".github/dependabot.yml", "version: 2\n") }, make: std},
 		{name: "a workflow change under a deep path later in the history", want: WordWorkflowChange, setup: func(r *rig) {

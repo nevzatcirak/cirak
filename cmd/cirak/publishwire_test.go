@@ -133,3 +133,18 @@ func asFailure(err error, target **mcp.PublishFailure) bool {
 	}
 	return ok
 }
+
+func TestDoctorExpectsPublishBranchOnlyForAWriterThatTurnedPublishingOn(t *testing.T) {
+	f, _, _, env := publishFixture(t)
+	req, allowed := expectedTools(env, os.Geteuid(), false)
+	if !req["publish_branch"] || !allowed["publish_branch"] {
+		t.Error("a writer with publish.enabled: not expected")
+	}
+	if req, allowed := expectedTools(env, os.Geteuid(), true); req["publish_branch"] || allowed["publish_branch"] {
+		t.Error("a read-only process is expected to serve publish_branch")
+	}
+	f.env["CIRAK_PUBLISH_ENABLED"] = "0"
+	if req, allowed := expectedTools(env, os.Geteuid(), false); req["publish_branch"] || allowed["publish_branch"] {
+		t.Error("publishing off: publish_branch expected")
+	}
+}

@@ -1213,6 +1213,10 @@ The message of `clone_failed`, a timeout and `destination_exists` names the exac
 `CONFLICT` (`project_state`), with any key, and no start-up step changes it. The manual operator step: **stop the Bridge**; look at `<clone_root>/<name>` and remove it by hand; edit
 `<registry_dir>/projects.json` and set that entry's `state` to `clone_failed` (keep the file owned by the service user, mode `0600`, a single link); start the Bridge; onboard again with a new key.
 
+### ADR-022 A3 PUB-1: `publish_branch` (a mutation of a remote; registered only when publishing is on)
+
+`publish_branch {project, workspace?, agent}`: the commits of the agent's branch `cirak/<agent>` are bundled in a helper container (no network, work tree read-only), the bundle is checked on the Bridge's side (one ref, prerequisites the Bridge's own clone has, objects checked on transfer, at most `publish.max_commits` commits and 5000 changed paths, no change under `.github/workflows/` or to `.github/dependabot.yml`) and pushed as **`cirak/<workspace>/<agent>`**, a name the Bridge builds: never `main`, never another branch, never by force (`git push --atomic --no-follow-tags -- <url> <incoming ref>:refs/heads/cirak/<workspace>/<agent>`, no `+`). A remote branch of that name the Bridge did not make is `publish_name_taken` and is never touched. No pull request in this slice. The answer is `{branch, base, tip, commits, bytes}`; a refusal carries the closed `reason` word (`publish_off`, `publish_no_credential`, `publish_no_commits`, `publish_bad_bundle`, `publish_not_descendant`, `publish_too_big`, `publish_workflow_change`, `publish_name_taken`, `publish_remote_changed`, `publish_busy`, `publish_limit`, `publish_unreachable`). One line `workspace_publish` per call (principal, project, workspace id, agent, branch, base, tip, commits, bytes, outcome; never a token, URL, git output or commit message). The record of what the Bridge published is `<projects.registry_dir>/<project>/published.json`.
+
 ### ADR-033 S3: sessions after the clone (no new tool; the step runs inside `onboard_repository`)
 
 After a successful clone the projects service does, **per harness the project uses**, and records each outcome in the registry entry's `steps` (closed words only; a step for a
@@ -2138,6 +2142,12 @@ SSH forwarding recipe: `docs/deploy/DASHBOARD.md`.
 | `CIRAK_PROJECTS_CLONE_MAX_BYTES` (`projects.clone_max_bytes`) | ADR-033 S2: 1 MiB to 100 GiB (default 2 GiB); the destination is measured while git runs and the clone is aborted past it. |
 | `CIRAK_PROJECTS_CLONE_TIMEOUT_S` (`projects.clone_timeout_s`) | ADR-033 S2: 10 to 3600 seconds (default 600); a clone that passes it is stopped and is `UNKNOWN_OUTCOME`, never retried. |
 | `CIRAK_PROJECTS_TRUST_PROJECT_CONFIG` (`projects.trust_project_config`) | ADR-033 S3: comma-separated project **names** (the name shape, no duplicate, no empty element) whose OpenCode project configuration (`.opencode`, `opencode.json(c)`) the operator trusts, so the session after the clone is created in spite of it (default: none). File-only; no tool or console field can change it. |
+| `CIRAK_PUBLISH_ENABLED` (`publish.enabled`) | ADR-022 A3 PUB-1: `1` or `0` (default `0`). Turns on `publish_branch`; it also needs the lifecycle mode `publish` on `projects.clone_root`, `publish.credential_file` and `publish.credential_helper`, and a workspace runtime; a configuration that sets the key without the rest does not start. |
+| `CIRAK_PUBLISH_CREDENTIAL_FILE` (`publish.credential_file`) | ADR-022 A3 PUB-1: the Bridge's own write token for the branches it publishes, a regular `0600` file of the service user. It is **not** `projects.credential_file` (refused if equal) and not the console's GitHub connection. Named in the Claude deny list. Read only by the helper git runs. |
+| `CIRAK_PUBLISH_CREDENTIAL_HELPER` (`publish.credential_helper`) | ADR-022 A3 PUB-1: the absolute path of the credential helper git runs for the one repository it pushes to (checked as `projects.credential_helper`). |
+| `CIRAK_PUBLISH_MAX_BUNDLE_BYTES` (`publish.max_bundle_bytes`) | ADR-022 A3 PUB-1: the largest bundle the Bridge accepts from a helper container (default 64 MiB). |
+| `CIRAK_PUBLISH_MAX_COMMITS` (`publish.max_commits`) | ADR-022 A3 PUB-1: the most commits one publication may hold (default 200). |
+| `CIRAK_PUBLISH_MAX_PER_HOUR` (`publish.max_per_hour`) | ADR-022 A3 PUB-1: publications an hour in all (default 10). |
 
 - **Routes:** `/` (Overview, ADR-023 A2 S4) and `/sessions` (the session list, grouped), `/session/<harness>/<id>` (detail, executions, diffs),
   `/session/<harness>/<id>/turn/<message>` (one turn's diff), `/session/<harness>/<id>/timeline` with its JSON twin
