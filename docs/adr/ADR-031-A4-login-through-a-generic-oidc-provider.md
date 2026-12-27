@@ -63,8 +63,8 @@ forward a cookie that is as old as the cookie.
 2. On return the gate validates the ID token (issuer, audience, signature against the provider's keys, `exp`, `nonce`) and then **`auth_time` must be present** and `now - auth_time <= max_age + 30 s`, and
    `(iss, sub)` must **equal the session's identity**. A missing or old `auth_time` is a refusal (`stepup_stale`), **never a pass**: fail closed. **The bound is two-sided:** an `auth_time` more than the skew
    **ahead of now** is refused as `stepup_stale` too (a login that has not happened yet is not a fresh one, and a negative age must never pass as "younger than `max_age`"; the checker of L0 has one helper for every row that
-   reads it, FIX-2117, review #2116 P2-1). The ID token's `aud` must name the client; **if it holds other audiences, `azp` must be the client** or the token is refused, and `iat` must be present (OpenID Connect Core
-   section 3.1.3.7; UNVERIFIED here, read as a summary).
+   reads it, FIX-2117, review #2116 P2-1). The ID token's `aud` must name the client; **if it holds other audiences, `azp` must be the client** or the token is refused, and **`iat` must be present and not more than the skew (30 s) ahead of now** (it is REQUIRED in an ID token, OpenID Connect Core section 2;
+   UNVERIFIED here, read as a summary); L1 builds exactly this in `claimsOK`, and `nbf` is judged only when it is present (FIX-2035, review #2127 P2-1).
 3. Only then is the one-time Approve token for that request id issued (single use, ten minutes, ADR-039 A1 section 2.3 keeps its other checks: `POST`, `Origin`, the fixed header, the dedicated socket).
 - **Keycloak:** `prompt=login` "will always require user to actively re-authenticate" (**UNVERIFIED**: a summary of the server administration guide); `max_age` "can be currently used only to make the value shorter than
   the default five minutes" (**UNVERIFIED**, summary), so the gate sends `prompt=login` **and** `max_age` and trusts neither: it checks `auth_time`. Whether Keycloak puts `auth_time` in every ID token is **UNSTATED** in the text read.
