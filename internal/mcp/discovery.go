@@ -258,7 +258,11 @@ func (s *Server) discover(ctx context.Context) ([]Session, error) {
 // instead of leaving the caller to take a short list for the whole.
 func (s *Server) discoverParts(ctx context.Context) ([]Session, []Unavailable, error) {
 	var unavailable []Unavailable
-	all, e := s.discoverNative(ctx)
+	var failed int
+	all, e := s.discoverNativeCounting(ctx, &failed)
+	if e == nil && failed > 0 { // a project or a root whose listing failed: the OpenCode part is a short list, and says so
+		unavailable = append(unavailable, Unavailable{Part: PartOpenCodeSessions, Reason: WhyPartial})
+	}
 	if e != nil {
 		if !s.openCodeUnavailable(ctx, e) {
 			return nil, nil, e
@@ -309,21 +313,24 @@ const maxProjects = 64
 // #867 P1-1). The root's own scoped query resolves the project that contains the root, global or a git top level
 // above it, which also covers a root below its repository's toplevel (P2-2). Every listed session is still only a
 // candidate: rootCandidates and authorized() re-check it per call.
-func (s *Server) listNativeProjects(ctx context.Context) ([]opencode.Session, []string, error) {
+//
+// failed counts the projects and roots whose scoped listing was tried and did not answer (FIX-2185, task #2202): the list is then short, and the caller is told so with the closed word
+// `partial`. A project left out by the policy (a worktree that is not a real path under the roots) is not a failure and is not counted.
+func (s *Server) listNativeProjects(ctx context.Context) (listed []opencode.Session, notes []string, failed int, err error) {
 	projects, e := s.Client.Projects(ctx)
 	if e != nil {
 		var he *opencode.HTTPError
 		if errors.As(e, &he) && he.Status == 404 {
 			listed, e2 := s.Client.ListLimit(ctx, maxDiscovered+1)
 			if e2 != nil {
-				return nil, nil, e2
+				return nil, nil, 0, e2
 			}
 			s.projects404Once.Do(func() {
 				log.Printf("opencode discovery: the server has no /project endpoint; only its current project is listed")
 			})
-			return listed, nil, nil
+			return listed, nil, 0, nil
 		}
-		return nil, nil, e
+		return nil, nil, 0, e
 	}
 	// The cap applies to the projects that are in scope, not to every project OpenCode ever opened
 	// (review #866 P2-1, #867 P2-2): narrowing the roots must be able to make discovery succeed.
@@ -335,10 +342,8 @@ func (s *Server) listNativeProjects(ctx context.Context) ([]opencode.Session, []
 		inScope = append(inScope, p)
 	}
 	if len(inScope) > maxProjects {
-		return nil, nil, execution.Fail("INVALID_INPUT", "discovery exceeds 64 OpenCode projects under the allowed roots; narrow acl.roots or list the sessions in acl.sessions")
+		return nil, nil, 0, execution.Fail("INVALID_INPUT", "discovery exceeds 64 OpenCode projects under the allowed roots; narrow acl.roots or list the sessions in acl.sessions")
 	}
-	var listed []opencode.Session
-	var notes []string
 	seen := map[string]bool{}
 	add := func(sessions []opencode.Session) {
 		for _, v := range sessions {
@@ -359,6 +364,7 @@ func (s *Server) listNativeProjects(ctx context.Context) ([]opencode.Session, []
 			// A slow, unreachable or oversized project must not fail the others; the one warning carries the project id
 			// and the error class, never session content or a prompt.
 			notes = append(notes, fmt.Sprintf("project %s skipped: %v", p.ID, e))
+			failed++
 			continue
 		}
 		add(sessions)
@@ -374,11 +380,12 @@ func (s *Server) listNativeProjects(ctx context.Context) ([]opencode.Session, []
 		sessions, e := s.Client.WithDirectory(root).ListScoped(ctx, maxDiscovered+1)
 		if e != nil {
 			notes = append(notes, fmt.Sprintf("root %s skipped: %v", root, e))
+			failed++
 			continue
 		}
 		add(sessions)
 	}
-	return listed, notes, nil
+	return listed, notes, failed, nil
 }
 
 // rootCandidates is the candidate set of root admission: the native sessions with a valid OpenCode ID whose
@@ -401,6 +408,11 @@ func (s *Server) rootCandidates(listed []opencode.Session) ([]string, error) {
 }
 
 func (s *Server) discoverNative(ctx context.Context) ([]discovered, error) {
+	return s.discoverNativeCounting(ctx, nil)
+}
+
+// discoverNativeCounting is discoverNative that also says, in *failed when it is not nil, how many projects or roots were tried and did not answer: the list is then short (FIX-2185).
+func (s *Server) discoverNativeCounting(ctx context.Context, failed *int) ([]discovered, error) {
 	budget := s.nativeBudget
 	if budget <= 0 {
 		budget = 10 * time.Second
@@ -428,9 +440,12 @@ func (s *Server) discoverNative(ctx context.Context) ([]discovered, error) {
 		// candidates: every one still goes through authorized() below (a per-session read and the per-call
 		// directory check), exactly like a listed session. R4-DISC: every project whose worktree is under a
 		// root is enumerated, not only the server's current project; a failing project is partial with a reason.
-		listed, notes, e := s.listNativeProjects(ctx)
+		listed, notes, nfailed, e := s.listNativeProjects(ctx)
 		if e != nil {
 			return nil, e
+		}
+		if failed != nil {
+			*failed = nfailed
 		}
 		for _, n := range notes {
 			log.Printf("opencode discovery: %s", n)

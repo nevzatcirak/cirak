@@ -1400,13 +1400,19 @@ title, state, updated_at?, created_by_bridge, archived}], next_offset?, aggregat
 - **`unavailable` (G2-CAT, additive; absent when every part asked for was read):** `[{part, reason}]`.
   `part` is `opencode_sessions` or `claude_sessions`; `reason` is `upstream_unavailable` (the server
   did not answer, or answered with a failure), `timeout` (not within its share of the deadline: the
-  OpenCode listing gets four fifths of the 10 s), `error` or `not_listed`. When the OpenCode
+  OpenCode listing gets four fifths of the 10 s, so a healthy fleet whose discovery takes 8 to 10 s now
+  answers `timeout` in `list_catalog`; `list_sessions` has no such split, its listing runs under the caller's
+  own deadline), `partial` (**the OpenCode part was listed, but a project or a root of it did not answer
+  and was left out: the list is short**; the reason of the skip stays in the log, never in the answer; a
+  project left out by the policy is not a failure), `error` (the Claude part only: its discovery failed for
+  another reason; OpenCode failures are `upstream_unavailable`, `timeout` or an error as before) or
+  `not_listed`. When the OpenCode
   listing fails with the upstream's failure or its timeout, **and the catalog has projects or
   profiles to tell** (`projects` or `profiles` configured), the answer is not an error: it carries
   the projects with their workspaces and agents, `sessions: []` and
   `unavailable: [{part: "opencode_sessions", reason}]`. It is never a short page of the OpenCode
-  part and never a bare empty list for a listing that failed: an empty `sessions` with no
-  `unavailable` entry was read and has nothing in it. Without projects or profiles the error is as
+  part without the word `partial`, and never a bare empty list for a listing that failed: an empty
+  or short `sessions` with no `unavailable` entry was read whole. Without projects or profiles the error is as
   before; a caller that gave up gets its error. **Claude Code sessions are not in this catalog by
   design** (`harnesses: ["opencode"]`; `list_sessions` lists them): a `harness_name: "claudecode"`
   filter therefore answers an empty `sessions` **with** `unavailable: [{part: "claude_sessions",

@@ -284,8 +284,12 @@ func (s *Server) catalogCall(ctx context.Context, a args) (any, error) {
 	}
 	// The OpenCode listing gets four fifths of the deadline, so that a server that hangs leaves time for the rest of the answer (G2-CAT, task #2181).
 	nctx, ncancel := context.WithTimeout(ctx, catalogDeadline/5*4)
-	all, err := s.discoverNative(nctx)
+	var failed int
+	all, err := s.discoverNativeCounting(nctx, &failed)
 	ncancel()
+	if err == nil && failed > 0 { // a project or a root whose listing failed: the sessions are a short list, and the answer says so (FIX-2185)
+		unavailable = append(unavailable, Unavailable{Part: PartOpenCodeSessions, Reason: WhyPartial})
+	}
 	if err != nil {
 		code := envelope(err).Code
 		// The projects, the profiles and their workspaces do not need OpenCode: when the caller still waits and the failure is the upstream's, or its share of the deadline, the answer
@@ -415,6 +419,7 @@ const (
 	WhyUpstreamUnavailable = "upstream_unavailable" // the server of that harness did not answer, or answered with a failure
 	WhyTimeout             = "timeout"              // it did not answer within its share of the deadline
 	WhyError               = "error"                // its discovery failed for another reason
+	WhyPartial             = "partial"              // the part was listed, but a project or root of it failed to answer and was left out: the list is short
 	WhyNotListed           = "not_listed"           // this tool does not list that harness at all (list_catalog and Claude Code)
 )
 
