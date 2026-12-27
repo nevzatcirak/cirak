@@ -6,6 +6,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -170,6 +172,7 @@ type exportGit struct {
 	git, work string
 	budget    *int64      // what is left of the bytes the whole export may write (nil: each file alone is bounded by max)
 	prefix    string      // "" for a work tree that is one repository (layout 1); "<agent>." for one of the repositories of /work/<agent> (layout 2, ADR-022 A2 2.1)
+	canaryVal string      // the value the canary is asked with: random for each question, so nothing in the repository can answer it (review #2133 P2-1)
 	probe     bool        // the canary is asked: one more counted variable that git must read back (review #2090 P3-1)
 	over      [][2]string // the keys the repository configures that name a program, each with the value that closes it (given to git as GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n, which take a key as it is)
 }
@@ -180,7 +183,7 @@ func (g *exportGit) env() []string {
 		"GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_PAGER=cat", "GIT_ATTR_NOSYSTEM=1"}
 	over := g.over
 	if g.probe { // the canary: one more variable that git must read back
-		over = append(append([][2]string(nil), over...), [2]string{canaryKey, "1"})
+		over = append(append([][2]string(nil), over...), [2]string{canaryKey, g.canaryVal})
 	}
 	if len(over) > 0 { // FIX-2082: a key goes in as it is (a driver named `a=b`, or with a newline, is no command-line -c argument)
 		e = append(e, "GIT_CONFIG_COUNT="+strconv.Itoa(len(over)))
@@ -416,10 +419,14 @@ func (g *exportGit) canary(ctx context.Context) error {
 	if len(g.over) == 0 {
 		return nil
 	}
+	g.canaryVal = newCanaryValue()
+	if g.canaryVal == "" {
+		return errGitIgnoresOverrides
+	}
 	g.probe = true
-	defer func() { g.probe = false }()
+	defer func() { g.probe, g.canaryVal = false, "" }()
 	b, err := g.out(ctx, 1<<10, "config", "--get", canaryKey)
-	if err != nil || strings.TrimSpace(string(b)) != "1" {
+	if err != nil || strings.TrimSpace(string(b)) != g.canaryVal {
 		return errGitIgnoresOverrides
 	}
 	return nil
@@ -454,4 +461,13 @@ func closeKey(k string) (string, bool) {
 		}
 	}
 	return "", true
+}
+
+// newCanaryValue is a fresh unguessable value for one canary question.
+func newCanaryValue() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "" // the canary then cannot pass: an empty value is refused below
+	}
+	return hex.EncodeToString(b)
 }

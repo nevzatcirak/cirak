@@ -618,12 +618,12 @@ func TestAGitThatIgnoresTheOverridesRefusesTheExportWhenAProgramIsToBeClosed(t *
 }
 
 func TestTheCanaryIsOneMoreCountedVariableOnlyWhileItIsAsked(t *testing.T) {
-	g := &exportGit{over: [][2]string{{"core.editor", ""}}, probe: true}
+	g := &exportGit{over: [][2]string{{"core.editor", ""}}, probe: true, canaryVal: "abc123"}
 	have := map[string]bool{}
 	for _, e := range g.env() {
 		have[e] = true
 	}
-	for _, w := range []string{"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_1=cirak.export-canary", "GIT_CONFIG_VALUE_1=1"} {
+	for _, w := range []string{"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_1=cirak.export-canary", "GIT_CONFIG_VALUE_1=abc123"} {
 		if !have[w] {
 			t.Errorf("the probe's environment lacks %q: %v", w, g.env())
 		}
@@ -646,6 +646,69 @@ func TestAGitThatReadsBackAnotherValueForTheCanaryRefusesTheExport(t *testing.T)
 	}
 	var se bytes.Buffer
 	if code := exportUnder(withDrivers(t, 1), t.TempDir(), 1<<20, p, Options{Stderr: &se}); code != ExitExportGitIgnoresOverrides {
+		t.Errorf("exit %d: %s", code, se.String())
+	}
+}
+
+// review #2133 P2-1: the repository's own configuration must not be able to answer the canary. A git that ignores GIT_CONFIG_COUNT reads back what the repository's file says, so the canary's
+// value is random per export and the repository cannot know it: with the old constant "1" this repository made the canary pass and its program run.
+func TestARepositoryCannotAnswerTheCanaryForAGitThatIgnoresTheOverrides(t *testing.T) {
+	needGit(t)
+	ran := filepath.Join(t.TempDir(), "RAN")
+	script := filepath.Join(t.TempDir(), "x.sh")
+	write(t, script, "#!/bin/sh\necho ran >> "+ran+"\ncat\n")
+	_ = os.Chmod(script, 0o755)
+	for _, answer := range []string{"1", "0", "true", "", strings.Repeat("a", 32)} {
+		w := withDrivers(t, 0)
+		write(t, filepath.Join(w, "b.dat"), "B\n")
+		f, err := os.OpenFile(filepath.Join(w, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = f.WriteString("\n[filter \"x\"]\n\tclean = " + script + "\n[cirak]\n\texport-canary = " + answer + "\n")
+		_ = f.Close()
+		write(t, filepath.Join(w, ".gitattributes"), "*.dat filter=x\n")
+		var se bytes.Buffer
+		code := exportUnder(w, t.TempDir(), 1<<20, oldGit(t), Options{Stderr: &se})
+		if code != ExitExportGitIgnoresOverrides {
+			t.Errorf("the repository answers %q: exit %d, stderr %q", answer, code, se.String())
+		}
+		if _, err := os.Stat(ran); err == nil {
+			t.Fatalf("the repository answers %q: its program ran", answer)
+		}
+	}
+}
+
+// the value is fresh for every export and long enough to be unguessable
+func TestTheCanaryValueIsRandomPerQuestion(t *testing.T) {
+	seen := map[string]bool{}
+	for i := 0; i < 20; i++ {
+		g := &exportGit{over: [][2]string{{"core.editor", ""}}, probe: true}
+		g.canaryVal = newCanaryValue()
+		if len(g.canaryVal) < 32 {
+			t.Fatalf("the value %q is short", g.canaryVal)
+		}
+		seen[g.canaryVal] = true
+		var got string
+		for _, e := range g.env() {
+			if strings.HasPrefix(e, "GIT_CONFIG_VALUE_1=") {
+				got = strings.TrimPrefix(e, "GIT_CONFIG_VALUE_1=")
+			}
+		}
+		if got != g.canaryVal {
+			t.Errorf("the environment carries %q, not the value %q", got, g.canaryVal)
+		}
+	}
+	if len(seen) != 20 {
+		t.Errorf("%d distinct values in 20", len(seen))
+	}
+}
+
+// review #2133 P3-2: the export's own `-c` keys are always on the list, so the canary is asked for every repository: an old git does not export even a repository that names no program.
+func TestAnOldGitDoesNotExportEvenARepositoryThatNamesNoProgram(t *testing.T) {
+	needGit(t)
+	var se bytes.Buffer
+	if code := exportUnder(withDrivers(t, 0), t.TempDir(), 1<<20, oldGit(t), Options{Stderr: &se}); code != ExitExportGitIgnoresOverrides {
 		t.Errorf("exit %d: %s", code, se.String())
 	}
 }
