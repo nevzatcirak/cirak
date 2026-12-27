@@ -602,7 +602,10 @@ func TestTheGateFollowsNoRedirectAndReadsAtMostAQuarterMegabyte(t *testing.T) {
 // FIX-2084 (review #2086, P2-1): /login/oidc/start needs no proof, so the logins in flight are bounded per peer and the global bound drops the oldest instead of refusing.
 // logoutWith is a logout request that carries the given Sec-Fetch-Site values (none when the list is empty).
 func logoutWith(ses *http.Cookie, vals ...string) *http.Request {
-	q := bare("GET", loginLogout, ses)
+	q := bare("GET", loginLogout)
+	if ses != nil {
+		q.AddCookie(ses)
+	}
 	if len(vals) > 0 {
 		q.Header["Sec-Fetch-Site"] = vals
 	}
@@ -721,5 +724,22 @@ func TestALogoutFromAnotherSiteDoesNotEndTheSession(t *testing.T) {
 	ses = r.login(t)
 	if w := serve(r.g, logoutWith(ses)); w.Code != http.StatusFound {
 		t.Errorf("no header: %d", w.Code)
+	}
+}
+
+// A link on another site makes the victim's browser send these; they must not use up the victim's failure budget (and so lock the address out).
+func TestCrossSiteLogoutsDoNotSpendTheFailureBudget(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{})
+	for i := 0; i < 30; i++ {
+		q := logoutWith(nil, "cross-site")
+		q.RemoteAddr = "10.7.7.7:4000"
+		if w := serve(r.g, q); w.Code != http.StatusForbidden {
+			t.Fatalf("logout %d: %d", i, w.Code)
+		}
+	}
+	q := bare("GET", loginStart)
+	q.RemoteAddr = "10.7.7.7:4000"
+	if w := serve(r.g, q); w.Code != http.StatusFound {
+		t.Errorf("the same address after 30 cross-site logouts: %d", w.Code)
 	}
 }
