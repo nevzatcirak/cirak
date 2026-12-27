@@ -186,6 +186,9 @@ func (m *Manager) clearHeld(id workspace.ID) {
 // idleTime is how long a workspace is quiet before the idle stop: the configured time, and when the last work run left processes behind (D122) at least LeftoverIdleMinutes.
 func (m *Manager) idleTime(ctx context.Context, id workspace.ID) time.Duration {
 	d := time.Duration(m.d.Config.IdleStopMinutes) * time.Minute
+	if m.d.Evidence == nil {
+		return d // no evidence wired: nothing to read (FIX-2140 P2-1)
+	}
 	if a, err := m.d.Evidence.Activity(ctx, id); err == nil && a.Left > 0 {
 		d = max(d, LeftoverIdleMinutes*time.Minute)
 	}
@@ -232,6 +235,9 @@ func (m *Manager) Tick(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if r.Status != workspace.StatusRunning {
+			m.clearHeld(r.ID) // what was said of a hold is forgotten when the workspace is seen not running (FIX-2140 P3-1)
+		}
 		switch r.Status {
 		case workspace.StatusRunning:
 			m.idle(ctx, r.ID)
@@ -258,7 +264,11 @@ func (m *Manager) idle(ctx context.Context, id workspace.ID) {
 	}
 	why, last := m.holdWhy(ctx, id)
 	if why != "" {
-		if m.d.Now().Sub(r.UpdatedAt) >= m.idleTime(ctx, id) { // quiet by the record's own clock and still held: say by what
+		// The clock here is the record's (UpdatedAt), which is not activity (ADR-038 A6 section 11). A run is activity, never idle, so held_run is not said (FIX-2140 P2-2).
+		switch {
+		case why == HeldRun:
+			m.clearHeld(id) // activity ends what was said: the same reason is said again when it comes back
+		case m.d.Now().Sub(r.UpdatedAt) >= m.idleTime(ctx, id):
 			m.noteHeld(ctx, id, why)
 		}
 		return

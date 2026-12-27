@@ -323,7 +323,11 @@ func TestAnythingTheBridgeStillHoldsBlocksTheStopAndTheAuditSaysWhat(t *testing.
 				t.Fatal(err)
 			}
 		}
-		if w.has("stop") != 0 || w.status_(wsA) != workspace.StatusRunning || len(w.audit) != 1 || w.audit[0] != "refused idle_hold refused "+c.why {
+		wantLines := 1
+		if c.why == HeldRun {
+			wantLines = 0 // a run is activity, not quiet: the audit does not say "quiet and held" of it (FIX-2140 P2-2)
+		}
+		if w.has("stop") != 0 || w.status_(wsA) != workspace.StatusRunning || len(w.audit) != wantLines || wantLines == 1 && w.audit[0] != "refused idle_hold refused "+c.why {
 			t.Errorf("%s: stopped (%v, %q)", name, w.log, w.audit)
 		}
 	}
@@ -367,19 +371,19 @@ func TestAWorkspaceHeldInUseSaysWhyOncePerReasonAndOnlyWhenItIsQuietPastItsIdleT
 	w.reliable = true
 	w.act[wsA] = Activity{LastActive: w.now, Running: 1}
 	tick()
-	if len(w.audit) != 4 || w.audit[3] != "refused idle_hold refused "+HeldRun {
-		t.Fatalf("audit %q", w.audit)
+	if len(w.audit) != 3 {
+		t.Fatalf("a run was said to be quiet and held: %q", w.audit)
 	}
 	w.humErr = errors.New("no") // an audit write that fails is tried again, and a failed read of the humans is the unsure reason
 	w.act[wsA] = Activity{}
 	w.auditErr = map[string]error{"refused idle_hold": errors.New("disk")}
 	tick()
-	if len(w.audit) != 4 {
+	if len(w.audit) != 3 {
 		t.Fatalf("a failed write was counted: %q", w.audit)
 	}
 	w.auditErr = nil
 	tick()
-	if len(w.audit) != 5 || w.audit[4] != "refused idle_hold refused "+HeldAttachedUnsure {
+	if len(w.audit) != 4 || w.audit[3] != "refused idle_hold refused "+HeldAttachedUnsure {
 		t.Fatalf("audit %q", w.audit)
 	}
 }
@@ -1530,5 +1534,68 @@ func TestAHealthRecheckOfARunningContainerKeepsTheLeftover(t *testing.T) {
 	}
 	if w.act[wsA].Left != 2 || w.has("forget") != 0 {
 		t.Fatalf("left %d, log %v", w.act[wsA].Left, w.log)
+	}
+}
+
+// FIX-2140 P2-1 (review #2147): a Manager with no Evidence holds the workspace (held_no_evidence) and says so; it must not read the evidence for the idle time.
+func TestAManagerWithNoEvidenceSaysHeldNoEvidenceAndDoesNotPanic(t *testing.T) {
+	w := newWorld(t, Config{IdleStopMinutes: 60})
+	w.add(wsA, workspace.StatusRunning, 48*time.Hour)
+	w.m.d.Evidence = nil
+	for i := 0; i < 2; i++ {
+		if err := w.m.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w.has("stop") != 0 || len(w.audit) != 1 || w.audit[0] != "refused idle_hold refused "+HeldNoEvidence {
+		t.Fatalf("stopped or wrong line: %v %q", w.log, w.audit)
+	}
+}
+
+// FIX-2140 P2-2 (review #2147): the clock of idle_hold is the record's (UpdatedAt), which is not activity. A run is activity, never idle: held_run is not said, so "quiet past its idle
+// time and still held" is never written for a workspace with a run in it (ADR-038 A6 section 11).
+func TestARunInTheWorkspaceIsNeverSaidToBeQuietAndHeld(t *testing.T) {
+	w := newWorld(t, Config{IdleStopMinutes: 60})
+	w.add(wsA, workspace.StatusRunning, 48*time.Hour) // the record is old, the run is current
+	w.act[wsA] = Activity{Running: 1}
+	for i := 0; i < 3; i++ {
+		if err := w.m.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if w.has("stop") != 0 || len(w.audit) != 0 {
+		t.Fatalf("a run: %v %q", w.log, w.audit)
+	}
+	w.act[wsA] = Activity{GuardHeld: true} // a guard is said (it says nothing of activity either way: the record's clock, as ADR-038 A6 section 11 states)
+	if err := w.m.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.audit) != 1 || w.audit[0] != "refused idle_hold refused "+HeldGuard {
+		t.Fatalf("a guard: %q", w.audit)
+	}
+}
+
+// FIX-2140 P3-1 (review #2147): the memory of what was said is dropped when the workspace is seen not running, so the same reason is said again after a stop and a start.
+func TestAHeldReasonIsSaidAgainAfterTheWorkspaceWasStoppedAndStartedAgain(t *testing.T) {
+	w := newWorld(t, Config{IdleStopMinutes: 60})
+	w.add(wsA, workspace.StatusRunning, 48*time.Hour)
+	w.humans[wsA] = 1
+	tick := func() {
+		t.Helper()
+		if err := w.m.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tick()
+	tick()
+	if len(w.audit) != 1 {
+		t.Fatalf("audit %q", w.audit)
+	}
+	w.add(wsA, workspace.StatusStopped, 48*time.Hour) // stopped by hand between two ticks
+	tick()
+	w.add(wsA, workspace.StatusRunning, 48*time.Hour)
+	tick()
+	if len(w.audit) != 2 || w.audit[1] != "refused idle_hold refused "+HeldAttached {
+		t.Fatalf("the same reason after a stop and a start was not said again: %q", w.audit)
 	}
 }

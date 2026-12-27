@@ -65,3 +65,14 @@ func TestAContainerThatIsNotOursIsStillAskedEvenWithAnotherPartsFolder(t *testin
 		t.Fatalf("a container that is not this Bridge's: %d, want the agent's 1", n)
 	}
 }
+
+// A Bridge with no parts folder (AppsDir "") has nothing to compare a container's folder with, so it asks the agent as before (review #2147 P3-2: kills the mutant that drops that guard).
+func TestABridgeWithNoPartsFolderStillAsksTheAgentOfAnyContainer(t *testing.T) {
+	r := newWorkRig(t, "work")
+	r.setAgent("", agentProc{77: {AppsMount + "/bin/claude", "/tmp"}})
+	setMountSource(r, AppsMount, oldParts("rc22"))
+	r.p.cfg.AppsDir = ""
+	if n, _, _ := r.p.Attached(context.Background(), wsA); n != 1 {
+		t.Fatalf("no parts folder configured: %d, want the agent's 1", n)
+	}
+}
