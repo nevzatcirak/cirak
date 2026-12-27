@@ -363,21 +363,134 @@ func TestExportOfALayout2WorkTreeHasOneSetOfFilesPerAgent(t *testing.T) {
 	}
 }
 
-func TestExportOfALayout2WorkTreeReadsAtMostThirtyTwoRepositories(t *testing.T) {
-	top := t.TempDir()
-	for i := 0; i < maxExportRepos+2; i++ {
-		d := filepath.Join(top, "a"+string(rune('a'+i/26))+string(rune('a'+i%26)))
-		if err := os.Mkdir(d, 0o755); err != nil {
-			t.Fatal(err)
+// FIX-2082 (review #2075 P2-2): thirty-two repositories are exported; a thirty-third REFUSES the export (the over-bound word), it is never left out in silence.
+func TestExportOfALayout2WorkTreeExportsThirtyTwoRepositoriesAndRefusesMore(t *testing.T) {
+	mk := func(n int) string {
+		top := t.TempDir()
+		for i := 0; i < n; i++ {
+			d := filepath.Join(top, "a"+string(rune('a'+i/26))+string(rune('a'+i%26)))
+			if err := os.Mkdir(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			gitIn(t, d, "init", "-q")
 		}
-		gitIn(t, d, "init", "-q")
+		return top
 	}
-	code, s, se := runExport(t, top, 1<<20)
+	code, s, se := runExport(t, mk(maxExportRepos), 1<<20)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, se)
 	}
 	b, _ := os.ReadFile(filepath.Join(s, "repos"))
 	if n := strings.Count(string(b), "\n"); n != maxExportRepos {
 		t.Errorf("%d repositories exported, want %d", n, maxExportRepos)
+	}
+	code, s, _ = runExport(t, mk(maxExportRepos+1), 1<<20)
+	if code != ExitExportOverBound {
+		t.Errorf("33 repositories: exit %d, want %d", code, ExitExportOverBound)
+	}
+	if ents, _ := os.ReadDir(s); len(ents) != 0 {
+		t.Errorf("a refused export left %d files", len(ents))
+	}
+}
+
+// FIX-2082 (P3-2 of #2065): max bounds the scratch directory as a whole. Three repositories each with a diff under max but over it together are refused.
+func TestExportBoundsTheScratchDirectoryAsAWhole(t *testing.T) {
+	top := t.TempDir()
+	for _, n := range []string{"aa", "bb", "cc"} {
+		d := filepath.Join(top, n)
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, d, "init", "-q")
+		write(t, filepath.Join(d, "f.txt"), strings.Repeat("x", 3000))
+	}
+	// each repository's untracked.tar is ~4 KiB; 3 together are ~12 KiB
+	if code, _, se := runExport(t, top, 1<<20); code != 0 {
+		t.Fatalf("with room: exit %d: %s", code, se)
+	}
+	if code, _, _ := runExport(t, top, 9000); code != ExitExportOverBound {
+		t.Errorf("three files of ~4 KiB under a bound of 9000: exit %d, want %d", code, ExitExportOverBound)
+	}
+}
+
+// FIX-2082 (review #2075 P2-1): a filter driver whose NAME holds an `=` is no command-line -c argument (`-c filter.a=b.clean=cat` is the key `filter.a`), so its command ran. The closings now go
+// in through GIT_CONFIG_COUNT/KEY/VALUE, which take a key as it is; and every key that names a program is closed whatever its section, from a closed list of variable names.
+func TestExportRunsNoFilterWhoseNameHoldsAnEqualsSignOrOtherAwkwardCharacters(t *testing.T) {
+	for _, name := range []string{"a=b", "a=", "=", "x y", "d.o.t", `q"uote`, "back\\slash", "semi;colon", "$(id)", "ünï", "a'b", "tab\tname"} {
+		w := workTree(t)
+		write(t, filepath.Join(w, "b.dat"), "b\n")
+		gitIn(t, w, "add", "b.dat")
+		gitIn(t, w, "commit", "-q", "-m", "dat")
+		marker := filepath.Join(t.TempDir(), "RAN")
+		script := filepath.Join(t.TempDir(), "x.sh")
+		write(t, script, "#!/bin/sh\necho ran >> "+marker+"\ncat\n")
+		_ = os.Chmod(script, 0o755)
+		esc := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(name)
+		f, err := os.OpenFile(filepath.Join(w, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = f.WriteString("\n[filter \"" + esc + "\"]\n\tclean = " + script + "\n\tsmudge = " + script + "\n\tprocess = " + script + "\n")
+		_ = f.Close()
+		write(t, filepath.Join(w, ".gitattributes"), "*.dat filter="+name+"\n")
+		write(t, filepath.Join(w, "b.dat"), "B\n")
+		code, s, se := runExport(t, w, 1<<20)
+		if code != 0 {
+			t.Errorf("%q: exit %d: %s", name, code, se)
+			continue
+		}
+		if _, err := os.Stat(marker); err == nil {
+			t.Errorf("a filter named %q was run", name)
+		}
+		if d, _ := os.ReadFile(filepath.Join(s, ExportDiff)); !strings.Contains(string(d), "+B") {
+			t.Errorf("%q: the diff does not hold the file's content:\n%s", name, d)
+		}
+	}
+}
+
+func TestExportRunsNothingAnIncludedConfigurationOrAnotherProgramKeyNames(t *testing.T) {
+	w := workTree(t)
+	write(t, filepath.Join(w, "b.dat"), "b\n")
+	gitIn(t, w, "add", "b.dat")
+	gitIn(t, w, "commit", "-q", "-m", "dat")
+	marker := filepath.Join(t.TempDir(), "RAN")
+	script := filepath.Join(t.TempDir(), "x.sh")
+	write(t, script, "#!/bin/sh\necho ran >> "+marker+"\ncat\n")
+	_ = os.Chmod(script, 0o755)
+	inc := filepath.Join(t.TempDir(), "inc.conf")
+	write(t, inc, "[filter \"a=b\"]\n\tclean = "+script+"\n[diff \"x\"]\n\ttextconv = "+script+"\n\tcommand = "+script+"\n[merge \"m\"]\n\tdriver = "+script+"\n[credential]\n\thelper = "+script+"\n[core]\n\teditor = "+script+"\n\taskPass = "+script+"\n\tgitProxy = "+script+"\n\talternateRefsCommand = "+script+"\n[uploadpack]\n\tpackObjectsHook = "+script+"\n[gpg]\n\tprogram = "+script+"\n[sequence]\n\teditor = "+script+"\n")
+	f, _ := os.OpenFile(filepath.Join(w, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+	_, _ = f.WriteString("\n[include]\n\tpath = " + inc + "\n[extensions]\n\tworktreeConfig = false\n")
+	_ = f.Close()
+	write(t, filepath.Join(w, ".gitattributes"), "*.dat filter=a=b diff=x merge=m\n")
+	write(t, filepath.Join(w, "b.dat"), "B\n")
+	code, _, se := runExport(t, w, 1<<20)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, se)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		b, _ := os.ReadFile(marker)
+		t.Fatalf("something an included file names was run: %s", b)
+	}
+}
+
+func TestEveryKeyThatNamesAProgramIsClosedWhateverItsSectionAndSubsection(t *testing.T) {
+	for k, want := range map[string]string{
+		"filter.a=b.clean": "cat", "filter.a=b.smudge": "cat", "filter.x.process": "", "filter.x.required": "false", "diff.t.textconv": "", "diff.t.command": "", "merge.m.driver": "",
+		"credential.helper": "", "credential.https://h.helper": "", "core.editor": "", "core.askpass": "", "gpg.x509.program": "", "mergetool.m.cmd": "", "uploadpack.packobjectshook": "",
+		"core.alternaterefscommand": "", "core.gitproxy": "", "core.sshcommand": "", "sequence.editor": "", "remote.o.uploadpack": "", "difftool.d.cmd": "",
+	} {
+		if v, ok := closeKey(k); !ok || v != want {
+			t.Errorf("%q: %q %v, want %q", k, v, ok, want)
+		}
+	}
+	for _, k := range []string{"", "core.filemode", "user.name", "remote.origin.url", "branch.main.merge", "core.", ".clean", "clean", "filter.x", "core.repositoryformatversion"} {
+		if _, ok := closeKey(k); ok {
+			t.Errorf("%q is closed", k)
+		}
+	}
+	// a filter value is `cat` only under the section filter: another section's clean is a program to close, never one that passes content
+	if v, ok := closeKey("other.x.clean"); !ok || v != "" {
+		t.Errorf("other.x.clean: %q %v", v, ok)
 	}
 }

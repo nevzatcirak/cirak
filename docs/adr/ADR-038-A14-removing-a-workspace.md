@@ -108,3 +108,9 @@ It writes under `/scratch`, each file cut off at the bound: `work.bundle` (every
 
 **Limitations of this record:** nothing ran against a real daemon; the helper container's behaviour on a Mac or Windows daemon is not considered here (ADR-042); Docker's refusal to remove a container that is still
 stopping, and a removal interrupted between the daemon's and the disk's steps, are the provider's existing behaviour (W6: the same call can be repeated).
+
+## 7d. The export's closed corners (FIX-2082, review #2075)
+
+- **Programs a repository names.** The helper reads every key of the repository's configuration (includes and worktree configuration followed, `git config --list --name-only`) and closes each whose variable name is on a CLOSED list of the names under which git reads a program (`clean`, `smudge`, `process`, `required`, `textconv`, `command`, `driver`, `helper`, `editor`, `askpass`, `sshcommand`, `fsmonitor`, `hookspath`, `packobjecthook`, `alternaterefscommand`, `gitproxy`, `external`, `uploadpack`, `receivepack` and the others of `programVars`), whatever the section or the subsection is called. The closings go in through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`, which take a key as it is: a driver named `a=b` (or with a quote, a dot, a space) is closed like any other. A repository with more than 2048 such keys fails the export (closed).
+- **More repositories than the bound refuse the export.** Thirty-two repositories of `/work/<agent>` are exported; a thirty-third makes the helper exit with the over-bound code before anything is written. Nothing is left out in silence.
+- **`artifact_max_bytes` bounds the scratch directory as a whole**, the sum of every repository's files, not each file alone.
