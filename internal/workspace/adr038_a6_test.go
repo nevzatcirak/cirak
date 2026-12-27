@@ -209,3 +209,17 @@ func TestADR038A6PinsTheDecisionsNotOnlyTheWords(t *testing.T) {
 	a6Need(t, "section 3.4", s, "**the list is advisory.**", "reported by the workspace", "**a new agent verb**", "is run **by absolute path**, with `-c core.fsmonitor=false -c core.hooksPath=/dev/null`", "`--no-optional-locks`, a **closed environment**", "**The hard protection is not this list:**")
 	a6Need(t, "section 3.2", s, "**A binding lives exactly as long as its workspace record:**", "a stolen console login that made a binding widens what Chat may open")
 }
+
+// LIVE-23-D (task #2122): the record says why a workspace stays up and what the Bridge does about an earlier release's container.
+func TestADR038A6SaysWhyAWorkspaceStaysUp(t *testing.T) {
+	b, err := os.ReadFile("../../docs/adr/ADR-038-A6-workspace-pages-in-the-console.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, w := range []string{"LIVE-23-D, task #2122", "`agentUntrusted`", "`idle_hold`", "`held_attached_unsure`", "`LeftoverIdleMinutes`", "HOTFIX-HOLDER (#1930)"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("the A6 record does not say %q", w)
+		}
+	}
+}

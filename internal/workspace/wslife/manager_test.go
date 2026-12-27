@@ -299,24 +299,109 @@ func TestTheIdleClockStartsAtTheLastActivityAndAnyNewExecutionResetsIt(t *testin
 	}
 }
 
-func TestAnythingTheBridgeStillHoldsBlocksTheStop(t *testing.T) {
-	for name, a := range map[string]Activity{
-		"a running execution":                 {Running: 1},
-		"a submitting execution":              {Submitting: 1},
-		"an execution waiting for permission": {WaitingForPermission: 2},
-		"an unknown execution":                {Unknown: 1},
-		"a held guard with no execution":      {GuardHeld: true},
-		"everything at once":                  {Running: 1, Submitting: 1, WaitingForPermission: 1, Unknown: 1, GuardHeld: true},
+func TestAnythingTheBridgeStillHoldsBlocksTheStopAndTheAuditSaysWhat(t *testing.T) {
+	for name, c := range map[string]struct {
+		a   Activity
+		why string
+	}{
+		"a running execution":                 {Activity{Running: 1}, HeldRun},
+		"a submitting execution":              {Activity{Submitting: 1}, HeldRun},
+		"an execution waiting for permission": {Activity{WaitingForPermission: 2}, HeldRun},
+		"an unknown execution":                {Activity{Unknown: 1}, HeldRun},
+		"a held guard with no execution":      {Activity{GuardHeld: true}, HeldGuard},
+		"everything at once":                  {Activity{Running: 1, Submitting: 1, WaitingForPermission: 1, Unknown: 1, GuardHeld: true}, HeldRun},
 	} {
 		w := newWorld(t, Config{})
 		w.add(wsA, workspace.StatusRunning, 48*time.Hour)
-		w.act[wsA] = a
+		w.act[wsA] = c.a
+		for i := 0; i < 3; i++ { // three ticks, one line: the same reason is said once
+			if err := w.m.Tick(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if w.has("stop") != 0 || w.status_(wsA) != workspace.StatusRunning || len(w.audit) != 1 || w.audit[0] != "refused idle_hold refused "+c.why {
+			t.Errorf("%s: stopped (%v, %q)", name, w.log, w.audit)
+		}
+	}
+}
+
+// LIVE-23-D (task #2122), LIVE-6: a workspace held in use says why in the audit, once per reason, only when it is quiet past its idle time, and says it again after the hold ended and came back.
+func TestAWorkspaceHeldInUseSaysWhyOncePerReasonAndOnlyWhenItIsQuietPastItsIdleTime(t *testing.T) {
+	w := newWorld(t, Config{IdleStopMinutes: 60})
+	w.add(wsA, workspace.StatusRunning, 30*time.Minute) // not quiet long enough: no line
+	w.humans[wsA] = 1
+	tick := func() {
+		t.Helper()
 		if err := w.m.Tick(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		if w.has("stop") != 0 || w.status_(wsA) != workspace.StatusRunning || len(w.audit) != 0 {
-			t.Errorf("%s: stopped (%v, %q)", name, w.log, w.audit)
-		}
+	}
+	tick()
+	if len(w.audit) != 0 {
+		t.Fatalf("a hold that has not outlasted the idle time was said: %q", w.audit)
+	}
+	w.now = w.now.Add(40 * time.Minute)
+	tick()
+	tick()
+	if len(w.audit) != 1 || w.audit[0] != "refused idle_hold refused "+HeldAttached {
+		t.Fatalf("audit %q", w.audit)
+	}
+	w.humans[wsA] = 0
+	w.reliable = false // the daemon cannot say: another reason, another line
+	tick()
+	if len(w.audit) != 2 || w.audit[1] != "refused idle_hold refused "+HeldAttachedUnsure {
+		t.Fatalf("audit %q", w.audit)
+	}
+	w.reliable = true
+	w.act[wsA] = Activity{LastActive: w.now} // quiet again for a moment: the hold is over, the workspace is not stopped yet
+	tick()
+	w.reliable = false // the same reason as before the hold ended: said again
+	tick()
+	if len(w.audit) != 3 || w.audit[2] != "refused idle_hold refused "+HeldAttachedUnsure {
+		t.Fatalf("a reason that came back was not said again: %q", w.audit)
+	}
+	w.reliable = true
+	w.act[wsA] = Activity{LastActive: w.now, Running: 1}
+	tick()
+	if len(w.audit) != 4 || w.audit[3] != "refused idle_hold refused "+HeldRun {
+		t.Fatalf("audit %q", w.audit)
+	}
+	w.humErr = errors.New("no") // an audit write that fails is tried again, and a failed read of the humans is the unsure reason
+	w.act[wsA] = Activity{}
+	w.auditErr = map[string]error{"refused idle_hold": errors.New("disk")}
+	tick()
+	if len(w.audit) != 4 {
+		t.Fatalf("a failed write was counted: %q", w.audit)
+	}
+	w.auditErr = nil
+	tick()
+	if len(w.audit) != 5 || w.audit[4] != "refused idle_hold refused "+HeldAttachedUnsure {
+		t.Fatalf("audit %q", w.audit)
+	}
+}
+
+// LIVE-23-D question 1: a rc.23 workspace with a process left behind is stopped after LeftoverIdleMinutes (240) of quiet, and after a Bridge restart, which forgets the count and the activity (both are
+// in the Bridge's memory), by the record's own clock and the configured idle time. A dev server nobody asked for is not held for ever either way.
+func TestAWorkspaceWithAProcessLeftBehindIsStoppedAfterTheLongTimeAndAfterARestartAfterTheConfiguredOne(t *testing.T) {
+	w := newWorld(t, Config{IdleStopMinutes: 30})
+	w.add(wsA, workspace.StatusRunning, 5*time.Hour)
+	w.act[wsA] = Activity{LastActive: w.now.Add(-3 * time.Hour), Left: 1}
+	_ = w.m.Tick(context.Background())
+	if w.has("stop") != 0 {
+		t.Fatalf("stopped after 3 hours with a leftover: %v", w.log)
+	}
+	w.now = w.now.Add(61 * time.Minute) // 4 hours 1 minute
+	_ = w.m.Tick(context.Background())
+	if w.has("stop") != 1 {
+		t.Fatalf("not stopped after 4 hours: %v", w.log)
+	}
+	// a restart: the evidence is empty, the record says when it last changed
+	w2 := newWorld(t, Config{IdleStopMinutes: 30})
+	w2.add(wsA, workspace.StatusRunning, 40*time.Minute)
+	w2.act[wsA] = Activity{}
+	_ = w2.m.Tick(context.Background())
+	if w2.has("stop") != 1 {
+		t.Fatalf("a restarted Bridge did not stop a workspace quiet by the record for 40 minutes: %v", w2.log)
 	}
 }
 
