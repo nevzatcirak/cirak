@@ -39,6 +39,8 @@ type run struct {
 	verdict              claudecode.Verdict
 	decided, shut        bool
 	pendingInt           bool
+	startCtx             context.Context // START-23-2: ends when the run is interrupted or closed before its child exists, so the start of a stopped workspace is given up
+	startCancel          context.CancelFunc
 	pendingRelease       bool // a decided verdict frees the guard, but a child still runs
 	graceStarted, exited bool
 	gone                 bool // the child exited (a known exit) AND its process group is empty: nothing of the run is left alive (R4-INFLIGHT)
@@ -88,6 +90,9 @@ func (r *run) shutdown() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.shut = true
+	if r.child == nil {
+		r.cancelStartLocked()
+	}
 	r.after(r.m.Feed(claudecode.Step{Kind: claudecode.StepShutdown}))
 }
 
@@ -132,6 +137,7 @@ func (r *run) refreshView() {
 func (r *run) interrupt() {
 	if r.child == nil {
 		r.pendingInt = true
+		r.cancelStartLocked() // a child that does not exist yet is not waited for: the start that would make it is given up
 		return
 	}
 	if r.esc != escNone {
@@ -429,11 +435,41 @@ func (r *run) isShut() bool {
 	return r.shut
 }
 
+// startContextLocked is the context of the start of this run's child (Spec.Ctx), made on first use. Caller holds mu.
+func (r *run) startContextLocked() context.Context {
+	if r.startCtx == nil {
+		r.startCtx, r.startCancel = context.WithCancel(context.Background())
+	}
+	return r.startCtx
+}
+
+// cancelStartLocked ends the start context. Caller holds mu.
+func (r *run) cancelStartLocked() {
+	r.startContextLocked()
+	r.startCancel()
+}
+
+// startContext is the context for Spawner.Start: already over when the run was interrupted or closed before this point.
+func (r *run) startContext() context.Context {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ctx := r.startContextLocked()
+	if r.pendingInt || r.shut {
+		r.startCancel()
+	}
+	return ctx
+}
+
 // work is the life of one child: spawn, prompt over stdin, decode, wait.
 func (e *Executor) work(r *run, prompt string) {
 	defer close(r.done)
 	defer e.childDone()
 	defer r.stopTimers()
+	defer func() {
+		r.mu.Lock()
+		r.cancelStartLocked() // nothing waits on the start once the run is over
+		r.mu.Unlock()
+	}()
 
 	argv, envCfg, err := e.buildArgv(r)
 	if err == nil {
@@ -459,7 +495,7 @@ func (e *Executor) work(r *run, prompt string) {
 	if r.isShut() {
 		return // closed before any child existed: nothing was sent, the verdict stays as latched
 	}
-	child, err := e.cfg.Spawner.Start(Spec{Path: e.cfg.Wrapper, Argv: argv, Env: env, Dir: r.root})
+	child, err := e.cfg.Spawner.Start(Spec{Path: e.cfg.Wrapper, Argv: argv, Env: env, Dir: r.root, Ctx: r.startContext()})
 	if err != nil {
 		var sr StartRefusal
 		if errors.As(err, &sr) {

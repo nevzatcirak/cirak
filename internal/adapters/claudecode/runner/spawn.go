@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"io"
 	"regexp"
 	"strconv"
@@ -9,11 +10,15 @@ import (
 
 // Spec is one child to start. Argv is everything after Path; the prompt is never
 // in it. Env is the complete scrubbed environment; Dir is the session root.
+//
+// Ctx (START-23-2) ends when the run is interrupted or the Bridge shuts down before the child exists: a Spawner that has to start something first (a stopped workspace) gives that
+// start up when it is done. A nil Ctx never ends.
 type Spec struct {
 	Path string
 	Argv []string
 	Env  []string
 	Dir  string
+	Ctx  context.Context
 }
 
 // Exit is what wait reported.

@@ -32,6 +32,9 @@ const lifeTick = time.Minute
 // lifeStartTimeout bounds one Start of a run that has to start its workspace first: the health wait (60 s) and the daemon calls around it, with room.
 const lifeStartTimeout = 3 * time.Minute
 
+// preflightStatusTimeout bounds the one status read of a preflight.
+const preflightStatusTimeout = 10 * time.Second
+
 type workspaceCount struct {
 	submitting, running, unknown int
 	left                         int // D122: the most a work run left behind since the workspace was last stopped (a later run does not see the earlier one's leftovers, so it never lowers this)
@@ -102,12 +105,14 @@ func (s *lifeSpawner) Start(sp runner.Spec) (runner.Child, error) {
 	s.act.with(id, func(c *workspaceCount) { c.submitting++ })
 	ctx, cancel := context.WithTimeout(s.parent, lifeStartTimeout)
 	defer cancel()
+	if sp.Ctx != nil {
+		// the run's start context (its interrupt, the Bridge's close) ends the daemon calls of the start too
+		stop := context.AfterFunc(sp.Ctx, cancel)
+		defer stop()
+	}
 	var child runner.Child
-	err = s.mgr.Prompt(ctx, id, func(context.Context) error {
-		var e error
-		child, e = s.inner.Start(sp)
-		return e
-	})
+	err = s.prompt(ctx, sp, id, &child)
+	err = routedRefusal(err) // the closed word of a refusal of the manager (cap, guard, health, dormant) is the run's own (START-23-2)
 	if err != nil && child != nil {
 		// #1635 F1: the runner never reaps a child that came with an error. Its end is unknown, so it holds the workspace for good (never idle-stopped under it), and it is asked
 		// to stop.
@@ -125,6 +130,46 @@ func (s *lifeSpawner) Start(sp runner.Spec) (runner.Child, error) {
 	}
 	s.act.with(id, func(c *workspaceCount) { c.submitting--; c.running++ })
 	return &trackedChild{Child: child, act: s.act, id: id}, nil
+}
+
+// prompt is Manager.Prompt around the inner Start. The manager's lock wait cannot be cancelled, so a run interrupted while it still waits for the workspace (another run's start, a stop, a
+// cache clear) is given back at once; its turn at the lock then finds the run gone and starts no child. A run whose child is being made is waited for: its child exists or not, never both.
+func (s *lifeSpawner) prompt(ctx context.Context, sp runner.Spec, id workspace.ID, child *runner.Child) error {
+	type result struct{ err error }
+	var mu sync.Mutex
+	var gone, sending bool
+	res := make(chan result, 1)
+	go func() {
+		res <- result{s.mgr.Prompt(ctx, id, func(context.Context) error {
+			mu.Lock()
+			if gone || ctx.Err() != nil {
+				mu.Unlock()
+				return context.Canceled
+			}
+			sending = true
+			mu.Unlock()
+			var e error
+			*child, e = s.inner.Start(sp)
+			return e
+		})}
+	}()
+	var done <-chan struct{}
+	if sp.Ctx != nil {
+		done = sp.Ctx.Done()
+	}
+	select {
+	case r := <-res:
+		return r.err
+	case <-done:
+		mu.Lock()
+		if !sending {
+			gone = true
+			mu.Unlock()
+			return context.Canceled
+		}
+		mu.Unlock()
+		return (<-res).err
+	}
 }
 
 // ContainerPreflight is the inner router's check, run AFTER the workspace is started (START-23, task #2099): the runner preflights a run before it asks the spawner to start it, and the
@@ -145,9 +190,15 @@ func (s *lifeSpawner) ContainerPreflight(dir string) (func() error, bool) {
 		return check, mine
 	}
 	return func() error {
-		ctx, cancel := context.WithTimeout(s.parent, lifeStartTimeout)
+		// the preflight answers the MCP call that sent the prompt, so it starts nothing and waits for no lock (START-23-2, review #2104 P2-1). A STOPPED workspace passes: the run's own
+		// Start, in the run's background, starts it under the manager (cap, guard, health, audit) and makes the inner checks again, and a refusal there is the run's closed word. A
+		// running one, or one the daemon cannot answer for, is checked now, as before START-23.
+		ctx, cancel := context.WithTimeout(s.parent, preflightStatusTimeout)
 		defer cancel()
-		return routedRefusal(s.mgr.Prompt(ctx, id, func(context.Context) error { return check() }))
+		if s.mgr.Stopped(ctx, id) {
+			return nil
+		}
+		return check()
 	}, true
 }
 

@@ -259,18 +259,29 @@ func checkCommandConfig(cfg Config) error {
 // command file: the host file check is replaced by the Spawner's own preflight of what the container gets (the provider's spawner checks: the workspace known, the apps
 // volume as pinned, the rootless daemon, the run cap, the token, the pinned settings.json mounted read-only). The configuration checks hold for every run.
 func (e *Executor) checkCommandFor(dir string) error {
-	if err := checkCommandConfig(e.cfg); err != nil {
+	later, err := e.commandCheckFor(dir)
+	if err != nil || later == nil {
 		return err
+	}
+	return later()
+}
+
+// commandCheckFor is checkCommandFor in two parts (START-23-2, review #2103 P3-1): the checks that need no container are made now (the configuration, the host's command file) and an
+// error is returned; the Spawner's own preflight of a container run is returned as later, to be run by the caller AFTER every other refusal of the run that does not need the
+// container. That check may take time or start a stopped workspace, so a run that will be refused for any other reason must never reach it. later is nil for a host run.
+func (e *Executor) commandCheckFor(dir string) (later func() error, err error) {
+	if err := checkCommandConfig(e.cfg); err != nil {
+		return nil, err
 	}
 	if cp, ok := e.cfg.Spawner.(ContainerPreflighter); ok {
 		if check, mine := cp.ContainerPreflight(dir); mine {
 			if check == nil {
-				return errors.New("runner: a container run without a preflight")
+				return nil, errors.New("runner: a container run without a preflight")
 			}
-			return check()
+			return check, nil
 		}
 	}
-	return checkCommandFile(e.cfg)
+	return nil, checkCommandFile(e.cfg)
 }
 
 // preflightText is what a person is told when the preflight of a run refuses it: the closed word of a refusal of the Spawner (and its sentence, when the word has one: the workspace's
@@ -482,7 +493,8 @@ func (e *Executor) preflight(r *run) error {
 	if err := e.cfg.RootCheck(s.Root); err != nil {
 		return execution.Fail("FORBIDDEN", "session root failed the path checks")
 	}
-	if err := e.checkCommandFor(s.Root); err != nil {
+	containerCheck, err := e.commandCheckFor(s.Root)
+	if err != nil {
 		return execution.Fail("FORBIDDEN", preflightText(err))
 	}
 	if su := e.cfg.SingleUser; su != nil {
@@ -547,6 +559,12 @@ func (e *Executor) preflight(r *run) error {
 	if e.cfg.SingleUser == nil {
 		if _, ctr, err := e.containerViewOf(s.Root); err != nil || ctr {
 			return execution.Fail("FORBIDDEN", "a container run needs the single_user mode")
+		}
+	}
+	// the container's own preflight is the LAST refusal: everything above needed no container (START-23-2)
+	if containerCheck != nil {
+		if err := containerCheck(); err != nil {
+			return execution.Fail("FORBIDDEN", preflightText(err))
 		}
 	}
 	r.root = s.Root

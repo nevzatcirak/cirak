@@ -14,6 +14,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/audit"
+	"github.com/nevzatcirak/cirak/internal/lifecycle"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 	"github.com/nevzatcirak/cirak/internal/workspace/wslife"
@@ -677,45 +678,194 @@ func preflightRig(t *testing.T, status workspace.Status) *lifeRig {
 	return r
 }
 
-func TestThePreflightOfARunInAStoppedWorkspaceStartsItFirstAndIsAuditedOnce(t *testing.T) {
+// START-23-2 (task #2109, reviews #2103 P3-2 and #2104 P2-1): the preflight of a run in a STOPPED workspace starts nothing and waits for nothing (the MCP call that sent the prompt
+// must answer at once); the start is the one of Start, in the background of the run, under the manager's lock, cap, guard, health check and audit line.
+func TestThePreflightOfARunInAStoppedWorkspaceStartsNothingAndAnswersAtOnce(t *testing.T) {
 	r := preflightRig(t, workspace.StatusStopped)
 	check, mine := r.sp.(runner.ContainerPreflighter).ContainerPreflight(r.spec().Dir)
 	if !mine || check == nil {
 		t.Fatal("the preflight of a workspace's directory is the router's")
 	}
 	if err := check(); err != nil {
-		t.Fatalf("the preflight of a stopped workspace is refused: %v (it must start it first)", err)
+		t.Fatalf("the preflight of a stopped workspace is refused: %v (the start is the run's, in the background)", err)
 	}
-	if got := strings.Join(r.d.log(), ","); got != "start,check" {
-		t.Errorf("the workspace is started before it is checked: %s", got)
+	if got := r.d.log(); len(got) != 0 || len(r.aud.all()) != 0 {
+		t.Errorf("the preflight started or checked something: %v %v", got, r.aud.all())
+	}
+	if _, err := r.sp.Start(r.spec()); err != nil { // the run's own start does it, once
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.d.log(), ","); got != "start,check,child" {
+		t.Errorf("events after the run: %s", got)
 	}
 	if got := strings.Join(r.aud.all(), "|"); got != "attempt:start:autostart:|result:start:autostart:done" {
 		t.Errorf("audit lines %v", r.aud.all())
 	}
-	if _, err := r.sp.Start(r.spec()); err != nil { // and the run that follows starts nothing again
-		t.Fatal(err)
+}
+
+func TestThePreflightOfARunInARunningWorkspaceStartsNothingAndDoesNotWaitForTheWorkspacesLock(t *testing.T) {
+	r := preflightRig(t, workspace.StatusRunning)
+	hold, release := make(chan struct{}), make(chan struct{})
+	r.inner.check = func() { close(hold); <-release } // a run's Start holds the manager's lock for the workspace
+	go func() { _, _ = r.sp.Start(r.spec()) }()
+	<-hold
+	got := make(chan error, 1)
+	go func() {
+		check, _ := r.sp.(runner.ContainerPreflighter).ContainerPreflight(r.spec().Dir)
+		got <- check()
+	}()
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Errorf("a running workspace's preflight: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("the preflight waits for the workspace's lock")
 	}
-	if got := strings.Join(r.d.log(), ","); got != "start,check,check,child" {
-		t.Errorf("events after the run: %s", got)
+	close(release)
+	if n := len(r.aud.all()); n != 0 {
+		t.Errorf("a running workspace needs no start: %v", r.aud.all())
 	}
 }
 
-func TestThePreflightOfARunInARunningWorkspaceStartsNothingAndAnUnhealthyOneIsRefusedWithItsWord(t *testing.T) {
-	r := preflightRig(t, workspace.StatusRunning)
-	check, _ := r.sp.(runner.ContainerPreflighter).ContainerPreflight(r.spec().Dir)
-	if err := check(); err != nil {
-		t.Fatal(err)
+func TestThePreflightOfAStoppedWorkspaceDoesNotWaitForTheWorkspacesLockEither(t *testing.T) {
+	r := preflightRig(t, workspace.StatusStopped)
+	hold, release := make(chan struct{}), make(chan struct{})
+	r.inner.check = func() { close(hold); <-release }
+	go func() { _, _ = r.sp.Start(r.spec()) }() // starts the workspace, then holds the lock in the inner start
+	<-hold
+	got := make(chan error, 1)
+	go func() {
+		check, _ := r.sp.(runner.ContainerPreflighter).ContainerPreflight(r.spec().Dir)
+		got <- check()
+	}()
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Errorf("the preflight: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("the preflight waits for the workspace's lock")
 	}
-	if got := strings.Join(r.d.log(), ","); got != "check" || len(r.aud.all()) != 0 {
-		t.Errorf("a running workspace needs no start: %s %v", got, r.aud.all())
-	}
+	close(release)
+}
+
+func TestAStartThatTheManagerRefusesIsTheClosedWordOfTheRunsOwnRefusal(t *testing.T) {
 	u := preflightRig(t, workspace.StatusStopped)
 	u.d.healthy = false
-	check, _ = u.sp.(runner.ContainerPreflighter).ContainerPreflight(u.spec().Dir)
-	err := check()
+	_, err := u.sp.Start(u.spec())
 	var sr runner.StartRefusal
 	if err == nil || !errors.As(err, &sr) || sr.StartRefusedWord() == "" {
-		t.Errorf("a workspace that is not healthy is refused with a closed word: %v", err)
+		t.Fatalf("a workspace that does not come up healthy is refused with a closed word: %v", err)
+	}
+}
+
+// item 4 (lasting): two runs in one stopped workspace at the same moment start it once and both go on
+func TestTwoRunsInOneStoppedWorkspaceAtOnceStartItOnce(t *testing.T) {
+	r := preflightRig(t, workspace.StatusStopped)
+	pf := r.sp.(runner.ContainerPreflighter)
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			check, _ := pf.ContainerPreflight(r.spec().Dir)
+			if err := check(); err != nil {
+				errs <- err
+				return
+			}
+			if _, err := r.sp.Start(r.spec()); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Errorf("a run was refused: %v", err)
+	}
+	n := 0
+	for _, e := range r.d.log() {
+		if e == "start" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("the workspace was started %d times: %v", n, r.d.log())
+	}
+	// (the fake provider's Start leaves the record at "stopped", so the second run's turn at the lock is a health re-check, never a second start)
+	auto := 0
+	for _, l := range r.aud.all() {
+		if strings.Contains(l, ":start:autostart:") {
+			auto++
+		}
+	}
+	if auto != 2 { // one attempt line and one result line
+		t.Errorf("audit lines %v", r.aud.all())
+	}
+}
+
+// item 3: the start of a create_session (a run like any other: Spawner.Start) is the manager's: counted in workspace_start_per_hour, audited, refused by the cap with its word
+func TestTheStartOfAStoppedWorkspaceIsCountedInTheStartsPerHourAndRefusedByTheCapWithItsWord(t *testing.T) {
+	cfg := lifecycle.Config{IdleStopMinutes: lifecycle.DefaultIdleStopMinutes, WorkspaceStartPerHour: 1, ArtifactMaxBytes: lifecycle.DefaultArtifactMaxBytes}
+	r := preflightRig(t, workspace.StatusStopped)
+	r.life = newWorkspaceLife(lifeDeps{cfg: &cfg, provider: r.d, records: workspace.NewRegistry(r.st), audit: r.aud, now: r.clock, healthWait: 20 * time.Millisecond, healthEvery: 5 * time.Millisecond})
+	t.Cleanup(r.life.Close)
+	router := newWorkspaceRouter(r.state, r.host, func(workspace.ID) (runner.Spawner, error) { return r.inner, nil })
+	r.sp = r.life.wrap(router)
+	if _, err := r.sp.Start(r.spec()); err != nil {
+		t.Fatal(err)
+	}
+	r.d.mu.Lock()
+	r.d.st[r.id] = workspace.StatusStopped // stopped again within the hour
+	r.d.mu.Unlock()
+	_, err := r.sp.Start(r.spec())
+	var sr runner.StartRefusal
+	if err == nil || !errors.As(err, &sr) || sr.StartRefusedWord() != workspace.ReasonQuota {
+		t.Fatalf("the second start within the hour: %v, want the cap's word %q", err, workspace.ReasonQuota)
+	}
+	if got := strings.Join(r.aud.all(), "|"); !strings.Contains(got, "attempt:start:autostart:") || !strings.Contains(got, "refused") {
+		t.Errorf("audit lines %v", r.aud.all())
+	}
+}
+
+// item 2: an interrupt of the run gives the start up
+func TestARunsStartThatWaitsForTheWorkspaceIsGivenUpWhenTheRunIsInterrupted(t *testing.T) {
+	r := preflightRig(t, workspace.StatusStopped)
+	hold, release := make(chan struct{}), make(chan struct{})
+	r.inner.check = func() { close(hold); <-release }
+	go func() { _, _ = r.sp.Start(r.spec()) }() // holds the workspace's lock
+	<-hold
+	ctx, cancel := context.WithCancel(context.Background())
+	sp := r.spec()
+	sp.Ctx = ctx
+	res := make(chan error, 1)
+	go func() { _, err := r.sp.Start(sp); res <- err }()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-res:
+		if err == nil {
+			t.Error("the interrupted start went on")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the interrupt did not give the start up")
+	}
+	close(release)
+	time.Sleep(50 * time.Millisecond)
+	r.inner.mu.Lock()
+	n := r.inner.starts
+	r.inner.mu.Unlock()
+	if n != 1 {
+		t.Errorf("the interrupted run started a child anyway (%d child starts)", n)
+	}
+	r.life.act.mu.Lock()
+	c := r.life.act.m[r.id]
+	sub, run := c.submitting, c.running
+	r.life.act.mu.Unlock()
+	if sub != 0 || run != 1 {
+		t.Errorf("the activity count after the give-up is submitting %d running %d, want 0 and 1", sub, run)
 	}
 }
 
@@ -737,4 +887,44 @@ func TestTheRoutersPreflightCarriesTheClosedWordOfTheProvidersRefusal(t *testing
 	if err := check(); err != nil {
 		t.Errorf("a workspace that passes is not refused: %v", err)
 	}
+}
+
+// review #2104 P3-2: a directory the router sends to the HOST (or refuses) keeps the inner check unchanged, whatever the inner preflighter says about it: the manager is never asked
+type claimsEverything struct {
+	*lifeInner
+	calls int
+}
+
+func (c *claimsEverything) ContainerPreflight(string) (func() error, bool) {
+	return func() error { c.calls++; return errors.New("inner check") }, true
+}
+
+func TestTheLifecycleLeavesTheInnerPreflightOfAHostDirectoryOrARefusedOneUnchanged(t *testing.T) {
+	for _, dir := range []string{"/srv/not-a-workspace/project", "relative/dir"} {
+		r := newLifeRig(t, workspace.StatusStopped)
+		in := &claimsEverything{lifeInner: r.inner}
+		router := newWorkspaceRouter(r.state, r.host, func(workspace.ID) (runner.Spawner, error) { return in, nil })
+		sp := &lifeSpawner{inner: &preflightOver{in: in, router: router}, route: router.route, mgr: r.life.mgr, act: r.life.act, parent: r.life.ctx}
+		check, mine := sp.ContainerPreflight(dir)
+		if !mine || check == nil {
+			t.Fatalf("%s: the inner preflighter claimed it", dir)
+		}
+		if err := check(); err == nil || err.Error() != "inner check" || in.calls != 1 {
+			t.Errorf("%s: the inner check was not the one run unchanged: %v (%d calls)", dir, err, in.calls)
+		}
+		if got := r.d.log(); len(got) != 0 {
+			t.Errorf("%s: the workspace was touched: %v", dir, got)
+		}
+	}
+}
+
+// preflightOver is an inner spawner that claims every directory for its preflight
+type preflightOver struct {
+	in     *claimsEverything
+	router *workspaceRouter
+}
+
+func (p *preflightOver) Start(sp runner.Spec) (runner.Child, error) { return p.router.Start(sp) }
+func (p *preflightOver) ContainerPreflight(d string) (func() error, bool) {
+	return p.in.ContainerPreflight(d)
 }

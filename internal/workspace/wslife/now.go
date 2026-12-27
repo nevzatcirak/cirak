@@ -60,3 +60,10 @@ func (m *Manager) stopLocked(ctx context.Context, id workspace.ID, reason string
 	}
 	return nil
 }
+
+// Stopped reports whether the daemon says the workspace is stopped, without the workspace's lock and without any change: one read of the daemon's status. It is for a caller that must
+// not wait (START-23-2: the preflight of a message to a workspace); an answer it cannot get is not "stopped".
+func (m *Manager) Stopped(ctx context.Context, id workspace.ID) bool {
+	st, err := m.d.Controls.Status(ctx, id)
+	return err == nil && st == workspace.StatusStopped
+}
