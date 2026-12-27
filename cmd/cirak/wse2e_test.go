@@ -176,13 +176,15 @@ type e2eRig struct {
 	state     string
 	sock      string // the real-Docker rig: the proxy socket its provider talks through
 	artifacts string // the real-Docker rig: the artifact directory of a removal (WS-DELETE-2); empty leaves delete off
-	root      string
-	store     *keepStore
-	free      *uint64
-	fsmu      *sync.Mutex
-	apps      string
-	tree      fstest.MapFS
-	p         *docker.Provider
+	// hostMemoryMiB is workspace.host_memory_mib for the real-Docker rig's provider (LIMITS-1): 0 leaves the sum of the running workspaces' memory unbounded (WALK-24 sets it)
+	hostMemoryMiB int
+	root          string
+	store         *keepStore
+	free          *uint64
+	fsmu          *sync.Mutex
+	apps          string
+	tree          fstest.MapFS
+	p             *docker.Provider
 	// templates, in the real-Docker rig, is the template set the provider was made over (the console's limits are checked against it)
 	templates *workspace.Templates
 	// rebuild, in the real-Docker rig, makes the provider, the ensurer and the router again over another parts directory (an upgrade); nil elsewhere

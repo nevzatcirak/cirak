@@ -416,6 +416,7 @@ func newRealRigApps(t *testing.T, appsName string) *e2eRig {
 			AppsDir: appsDir, AppsFS: func(string) fs.FS { return tr }, ClaudeRunMax: 60 * time.Second,
 			Egress:          &docker.EgressConfig{ProxyImage: pxImg},
 			Delete:          deleteOfRig(r.artifacts),
+			HostMemoryMiB:   r.hostMemoryMiB,
 			ReapFromOutside: true, // as production builds it: the daemon's own process list is the witness of a run's end
 		})
 		if err != nil {
