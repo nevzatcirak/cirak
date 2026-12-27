@@ -147,6 +147,9 @@ func (s *lifeSpawner) ContainerPreflight(dir string) (func() error, bool) {
 	return func() error {
 		ctx, cancel := context.WithTimeout(s.parent, lifeStartTimeout)
 		defer cancel()
+		if !s.mgr.Stopped(ctx, id) { // FIX-2102 (P2-1 of review #2104): a running workspace is the inner check at once, with no wait on the workspace's lock (a start, a stop or a cache clear may hold it)
+			return check()
+		}
 		return routedRefusal(s.mgr.Prompt(ctx, id, func(context.Context) error { return check() }))
 	}, true
 }
