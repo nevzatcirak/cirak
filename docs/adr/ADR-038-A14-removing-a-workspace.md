@@ -88,17 +88,43 @@ It writes under `/scratch`, each file cut off at the bound: `work.bundle` (every
 
 **Not done here, by design:** the surfaces (slice 3); the reading of ignored files, the reflog and local git configuration, which 6.3 lists as not kept. **Limits:** the helper needs `git` in the template's image (an image without it ends the export with `workspace_storage`; the real-Docker image has it); an untracked file that changes while it is read ends the export; a work tree with more than the bound is refused, not cut.
 
+## 7b. What slice 3 built (WS-DELETE-2, task #2049)
+
+The two surfaces ask the one `wslife.Manager.Remove` and add nothing to it. **Never through Chat:** no MCP tool names either; the admin socket is the service user's own and the console's template needs an operator.
+
+- **`cirak workspace delete <id> --ticket <ticket> [--yes] [--socket <path>]`** is the admin operation `workspace_remove` (the socket of `release-guard` and `cache clear`: the service user's, peer uid checked). It prints the closed text of section 3 (KEPT and LOST),
+  asks for the workspace's ID typed again and sends the typed text as `confirm`; **the Bridge checks `confirm == workspace_id` too**, so that a hand-written request without it is refused (`INVALID_INPUT`) before the manager is asked. `--yes` takes the ID on
+  the command line as the answer (for a script; the text is not printed). A typed ID that is not the workspace's, an empty line and a closed stdin all refuse with exit 1 and ask nothing. The answer is the closed code and reason of a workspace error only; the command says each
+  closed word in a sentence. Bound: 50 minutes (`admin.WorkspaceRemoveTimeout`: the export's thirty and the delete's ten, with room). One `AUDIT` line `event=workspace_remove` (principal, ticket, workspace, outcome, closed reason) besides the manager's own transition lines.
+- **The console**: the fourth template of the workspaces socket, `POST /workspaces/{id}/remove` (the gate's thirteenth), body exactly `{}`, the operator, the owner gate, the `workspace_action` line with `action=remove` (who, which workspace, template, outcome, closed reason).
+  The workspace's page has a **Remove this workspace** part with the text of section 3 and a field for the workspace's ID; the button is disabled until the field holds the ID exactly (the script, `dashboard-workspaces.js`, 4081 of 4096 bytes), and a success goes to the list.
+  The part is offered for a running workspace too (the removal stops it first, under the evidence of a stop) and is replaced by the command's line when `console.workspaces_socket` is off, or by a sentence when the daemon does not answer for the workspace.
+  The Bridge runs the removal on a context a hanging-up browser cannot cancel. The console server's write timeout is 60 seconds and the gate gives a removal 55 minutes: **a removal that takes longer than the server's write timeout loses its answer in the browser**; the page then says "no answer, the removal may still be running: wait, then reload", and the list shows the result.
+- Tests: `TestTheAdminSocketRemovesAWorkspaceOnATicketAndTheTypedID`, `TestTheAdminRemoveRefusesBeforeTheManagerIsAsked`, `TestTheDeleteCommandShowsTheTextAndRemovesOnlyOnTheTypedID`, `TestTheWorkspacesSocketRemovesAWorkspaceAndAuditsIt`, `TestTheRemoveTemplateReachesOnlyTheWorkspacesSocketAndIsAudited`,
+  `TestTheRemoveButtonIsEnabledOnlyWhileTheExactIDIsTyped`, `TestThePageOfAWorkspaceShowsWhatARemovalKeepsAndLosesAndAFieldForTheID`.
+- **The typed ID is checked by the Bridge (D145, FIX-2063):** the console sends `{"confirm":"<id>"}` for this template only (the other three keep `{}`); the gate and the socket both accept exactly that body (one key, once, equal to the workspace's ID in the path, nothing after it) and refuse anything else (`TestTheRemoveTemplateTakesOnlyTheWorkspacesOwnIDAsItsConfirmation`, `TestTheWorkspacesSocketRemovesAWorkspaceAndAuditsIt`). Slice 3 first sent `{}`; DQ-S3-1 is decided by D145.
+
+## 7c. A removal never loses work (FIX-2063, review #2065 P2, P3-4)
+
+- **A start during a removal.** `Manager.Remove` first asks the deleter, when it can (the Docker provider: `BeginRemoval`), to **mark the workspace as being removed**; the mark is held under the manager's lock until the removal ends, whatever it ends with. The provider's own `Start` and `Create` (which the ensurer and the console call without the manager) refuse a marked workspace with `workspace_busy`; a start that was already inside `Start` is waited for before the removal goes on (and the removal gives up with `workspace_busy` when its context ends first). Right before the delete the provider reads the daemon's `StartedAt` of each container: one started after the mark began, or a time that cannot be read, means **nothing is deleted** (`workspace_busy`). The timers' own delete has no mark and no such check. Tests: `TestAWorkspaceBeingRemovedIsNeitherStartedNorCreated`, `TestARemovalWaitsForAStartThatIsAlreadyInsideStart`, `TestAContainerStartedSinceTheRemovalBeganIsNeverDeleted`, `TestTheMarkIsTakenBeforeTheStopAndHeldUntilTheDeleteIsDone`, `TestTheMarkIsGivenBackWhateverTheRemovalEndsWith`; real-Docker: `TestRealDockerAStartDuringARemovalIsRefusedAndAFailedRemovalLeavesTheWorkspaceWhole`.
+- **A crash.** The mark has a file `removing` in the workspace's state directory. At the next start of the Bridge, before the ensurer exists, `RecoverRemovals` **gives every such workspace back**: the file is removed, nothing is deleted, one `workspace_removal_given_back` line is written, and the page says "an earlier removal did not finish ... nothing was deleted" until the next removal. A removal that had already recorded the workspace dormant leaves it dormant, with its export; the person may remove it again (the export is made again: exports are never overwritten). Finishing an interrupted removal on its own is **not** done: a removal is a person's act (DQ-S3-2).
+- **The page** says, before the ID is typed, the number of stashes (the lines of `.git/logs/refs/stash` of each repository, read without following a link, a hint; the export's own count is what a removal goes by), that changes inside a nested repository and special files are not exported, and the running or given-back note.
+
 ## 8. Slices
 
 - **Slice 2: the export source.** (Built: section 7a.) A short-lived **helper container** from the template's image (as the cleaner of A12), the workspace's uid, no network, the root file system read-only, the work tree mounted
   **read-only**, a scratch directory writable under the workspace's cache, running a new `cirak-ws-run export` that runs git **inside the container, not on the host** (6.3, ADR-023 F1) with a closed
   environment: `core.hooksPath=/dev/null`, `core.fsmonitor=false`, no external diff or textconv, `safe.directory` for `/work` (D133); it writes the bundle of every branch, the diff, a tar of the untracked
   files and the stash count; the Bridge reads the scratch files (no link followed, bounded), adds the transcripts from `claude/`, and writes the export of 6.3. Tested against the fake daemon and real git.
-- **Slice 3: the surfaces.** `cirak workspace delete <id>` (an admin-channel op: operator only, the confirmation text of section 3 and the id typed, or `--yes`), the console action "Kaldır" on the workspace
+- **Slice 3: the surfaces.** (Built: section 7b.) `cirak workspace delete <id>` (an admin-channel op: operator only, the confirmation text of section 3 and the id typed, or `--yes`), the console action "Kaldır" on the workspace
   page (operator role, a confirmation page with the text of section 3, the console socket's third template), the `workspace_action` audit line, the page's state after.
 - Two reviews after each slice.
 
 ## 9. DESIGN-QUESTIONs
+
+- **DQ-S3-2: should a removal an earlier Bridge left unfinished be finished at the next start, instead of given back?** Giving back is the safe default (nothing is lost, the person decides again); finishing would delete on the strength of a request from before a restart. *Recommendation:* keep giving back. Not decided here.
+
+- **DQ-S3-1 (decided by D145, FIX-2063: yes): should the console's removal check the typed ID on the server too?** The CLI does (`confirm` in the admin request); the console's `{}` body does not. *Recommendation:* keep `{}` (every template of the socket has it, and the gate's tests pin it); if wanted, a body `{"confirm":"<id>"}` for this template only is a small change of the gate and the socket. Not decided here.
 
 - **DQ-1: may a person remove a workspace whose export cannot be made?** (an export over the bound, stashes, a broken git) W6 and D67 Q2 say no: delete needs a verified export. A person with a full disk
   and a 5 GiB workspace of a throw-away experiment will want to. *Recommendation:* **no** in these slices; the person raises `artifact_max_bytes`, drops the stashes, or the maintainer decides a typed-confirmation

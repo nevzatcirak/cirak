@@ -6,6 +6,7 @@ import (
 	"archive/tar"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/projects"
@@ -48,16 +51,18 @@ func (l *lineLog) Line(_ context.Context, phase string, x wslife.Line) error {
 	return nil
 }
 
-func TestRealDockerAProjectWorkspaceWithAnUncommittedChangeIsExportedVerifiedRemovedAndMadeAgain(t *testing.T) {
-	r := newRealRigApps(t, "apps-rc23")
-	art := filepath.Join(filepath.Dir(r.state), "artifacts")
+// realDeleteWorld is the real-Docker world of the removal cases: a project workspace made through the Bridge with its first run done, delete on, an artifact directory.
+func realDeleteWorld(t *testing.T) (r *e2eRig, cs *sdk.ClientSession, art, project, sid string, id workspace.ID, wsDir, name string) {
+	t.Helper()
+	r = newRealRigApps(t, "apps-rc23")
+	art = filepath.Join(filepath.Dir(r.state), "artifacts")
 	if err := os.Mkdir(art, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	r.artifacts = art
 	r.rebuild(r.apps) // the provider again, with delete on
 	cloneRoot := filepath.Join(realDir(t), "clones")
-	project := filepath.Join(cloneRoot, "api")
+	project = filepath.Join(cloneRoot, "api")
 	if err := os.MkdirAll(filepath.Join(project, "src"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -87,13 +92,13 @@ func TestRealDockerAProjectWorkspaceWithAnUncommittedChangeIsExportedVerifiedRem
 			harness.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))
 		}
 	}
-	cs := rehearsalBridgeWith(t, r, wire)
-	id := workspaceIDFor(realBridge, project)
-	wsDir := filepath.Join(r.state, string(id))
-	name := docker.ContainerName(id)
+	cs = rehearsalBridgeWith(t, r, wire)
+	id = workspaceIDFor(realBridge, project)
+	wsDir = filepath.Join(r.state, string(id))
+	name = docker.ContainerName(id)
 
 	created := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-del-0001"})
-	sid, _ := created["session_id"].(string)
+	sid, _ = created["session_id"].(string)
 	if !strings.HasPrefix(sid, "claudecode:") {
 		t.Fatalf("create_session = %v", created)
 	}
@@ -101,6 +106,11 @@ func TestRealDockerAProjectWorkspaceWithAnUncommittedChangeIsExportedVerifiedRem
 	if done := rawait(t, cs, sent["execution_id"].(string)); done["state"] != "completed" {
 		t.Fatalf("the first run ended %v", done)
 	}
+	return
+}
+
+func TestRealDockerAProjectWorkspaceWithAnUncommittedChangeIsExportedVerifiedRemovedAndMadeAgain(t *testing.T) {
+	r, cs, art, project, sid, id, wsDir, name := realDeleteWorld(t)
 	// what the person made: a tracked change, a staged file and an untracked file (and an ignored one, which is not kept)
 	for p, s := range map[string]string{"README.md": "the api project\nchanged by the agent\n", "staged.txt": "staged\n", "untracked.txt": "not added\n", "src/new.go": "package main // new\n"} {
 		if err := os.WriteFile(filepath.Join(wsDir, "work", "main", p), []byte(s), 0o644); err != nil {
@@ -196,6 +206,71 @@ func TestRealDockerAProjectWorkspaceWithAnUncommittedChangeIsExportedVerifiedRem
 	nowNames := strings.Fields(dockerCLI(t, "", "ps", "-a", "--filter", "name=^cirak-ws-", "--format", "{{.Names}}"))
 	if len(nowNames) != 1 || nowNames[0] == name {
 		t.Errorf("the containers of the new workspace: %v (the removed one was %s)", nowNames, name)
+	}
+}
+
+// startsDuringExport is a Source that, while the real helper container exports, asks the provider (and, through the Bridge, a run) to start the workspace, and then fails the export.
+type startsDuringExport struct {
+	inner   wslife.Source
+	p       *docker.Provider
+	id      workspace.ID
+	started error
+	ranFine bool
+}
+
+func (s *startsDuringExport) Export(ctx context.Context, id workspace.ID, emit func(wslife.Item) error) (wslife.NotKept, error) {
+	nk, err := s.inner.Export(ctx, id, emit) // the real export, by the helper container
+	s.started = s.p.Start(ctx, s.id)         // a start between the export and the end of the removal
+	if err != nil {
+		return nk, err
+	}
+	return nk, errors.New("the removal is made to fail after its export")
+}
+
+// FIX-2063, REAL-DOCKER: a start while the removal runs is refused (workspace_busy) and starts no container; a removal that fails leaves the workspace whole (marked no more, startable, its files
+// there, its record not deleted); a run in the Bridge afterwards works.
+func TestRealDockerAStartDuringARemovalIsRefusedAndAFailedRemovalLeavesTheWorkspaceWhole(t *testing.T) {
+	r, cs, art, _, _, id, wsDir, name := realDeleteWorld(t)
+	ctx := context.Background()
+	if err := os.WriteFile(filepath.Join(wsDir, "work", "main", "kept.txt"), []byte("still here\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Stop(ctx, id); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	src := &startsDuringExport{inner: r.p.ExportSource(1 << 30), p: r.p, id: id}
+	mgr := wslife.New(wslife.Deps{Config: wslife.Config{ArtifactMaxBytes: 1 << 30}, Controls: r.p, Records: workspace.NewRegistry(r.store), Evidence: quietEvidence{}, Humans: r.p,
+		Sessions: &sessionsDone{}, Source: src, Audit: &lineLog{}, Deleter: r.p, Manual: true, Kind: "docker", ArtifactDir: art, Now: time.Now, Health: func(context.Context, workspace.ID) error { return nil }})
+	if err := mgr.Remove(ctx, id); err == nil {
+		t.Fatal("the removal that was made to fail succeeded")
+	}
+	var we *workspace.Error
+	if !errors.As(src.started, &we) || we.Reason != workspace.ReasonBusy {
+		t.Errorf("a start during the removal: %v, want workspace_busy", src.started)
+	}
+	if r.p.Removing(id) {
+		t.Error("the workspace is still marked after the removal ended")
+	}
+	if got := strings.Fields(dockerCLI(t, "", "ps", "--filter", "name=^"+name, "--format", "{{.Names}}")); len(got) != 0 {
+		t.Errorf("a container of the workspace is running after the refused start: %v", got)
+	}
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "main", "kept.txt")); err != nil || string(b) != "still here\n" {
+		t.Errorf("the workspace's files after the failed removal: %q %v", b, err)
+	}
+	if rec, err := workspace.NewRegistry(r.store).Get(ctx, id); err != nil || rec.Status == workspace.StatusDeleted {
+		t.Errorf("the record: %+v %v", rec, err)
+	}
+	// whole: it starts again, and a run of the Bridge works in it
+	if err := r.p.Start(ctx, id); err != nil {
+		t.Fatalf("Start after the failed removal: %v", err)
+	}
+	if got := strings.Fields(dockerCLI(t, "", "ps", "--filter", "name=^"+name, "--format", "{{.Names}}")); len(got) != 1 {
+		t.Errorf("the workspace does not run after the failed removal: %v", got)
+	}
+	sess := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-del-0005"})
+	sent := rcall(t, cs, "send_prompt", map[string]any{"session_id": sess["session_id"], "prompt": "read src/main.go", "idempotency_key": "realdocker-del-0006"})
+	if done := rawait(t, cs, sent["execution_id"].(string)); done["state"] != "completed" {
+		t.Errorf("a run after the failed removal ended %v", done)
 	}
 }
 

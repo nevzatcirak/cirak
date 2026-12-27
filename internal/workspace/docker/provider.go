@@ -92,6 +92,7 @@ type Provider struct {
 	bundleDir  string                                                                                           // a test points the reading of the bundle at a real directory (the fake daemon and file system write none); empty is the scratch directory
 	daemonUID  uint32                                                                                           // the owner of the daemon's socket (CheckSocket): the one named user of the workspace plane besides the Bridge (W7-ACL, D103)
 	eng        *Engine
+	rm         removalState // FIX-2063: the removals that are running (the mark that Start and Create refuse)
 	mu         sync.Mutex
 	ok         bool       // the daemon was seen to be rootless
 	swap       bool       // and its kernel accounts swap (GET /info SwapLimit): the value of a container's MemorySwap is then its memory, else -1 (swapFor), under mu
@@ -546,6 +547,9 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 			secret = s
 		}
 	}
+	if p.Removing(spec.ID) {
+		return workspace.Workspace{}, busyRemoving() // FIX-2063
+	}
 	if !workspace.ValidID(string(spec.ID)) || spec.Template == "" || spec.Root == "" || spec.Root[0] != '/' {
 		return workspace.Workspace{}, invalid
 	}
@@ -758,6 +762,11 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	if err != nil {
 		return err
 	}
+	leave, err := p.enterStart(id) // FIX-2063: a workspace being removed is not started (workspace_busy), and a start already inside is waited for by the removal
+	if err != nil {
+		return err
+	}
+	defer leave()
 	if err := p.verify(ctx); err != nil {
 		return err
 	}

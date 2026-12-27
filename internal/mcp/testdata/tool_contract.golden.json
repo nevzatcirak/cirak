@@ -630,6 +630,32 @@
                       "integer"
                     ]
                   },
+                  "project": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "agent": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "string"
+                      },
+                      "workspace": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "workspace",
+                      "path"
+                    ],
+                    "type": [
+                      "null",
+                      "object"
+                    ]
+                  },
                   "repository": {
                     "additionalProperties": false,
                     "properties": {
@@ -2534,6 +2560,32 @@
                 "integer"
               ]
             },
+            "project": {
+              "additionalProperties": false,
+              "properties": {
+                "agent": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "workspace": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "workspace",
+                "path"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
             "repository": {
               "additionalProperties": false,
               "properties": {
@@ -3730,6 +3782,32 @@
                     "type": [
                       "null",
                       "integer"
+                    ]
+                  },
+                  "project": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "agent": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "string"
+                      },
+                      "workspace": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "workspace",
+                      "path"
+                    ],
+                    "type": [
+                      "null",
+                      "object"
                     ]
                   },
                   "repository": {

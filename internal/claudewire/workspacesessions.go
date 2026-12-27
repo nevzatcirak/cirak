@@ -29,6 +29,10 @@ type WorkspaceDir struct {
 	// Project is the registry name of the project this workspace is bound to (ADR-022 A1), "" for the workspace of a configured templated root. For a bound workspace Root is
 	// `<projects.clone_root>/<Project>`, operator configuration that a client is never told (task #1882): ClientDir answers the relative path below the project instead.
 	Project string
+	// Workspace is the workspace's name in its project (ADR-022 A2 3.1), "" for `main`; Layout is the workspace's layout (1: work/ is the project's clone and its one agent `main`;
+	// 2: work/<agent> is each agent's clone), 0 when it could not be read. Both only matter for a bound workspace: they are what ClientPlace tells (SHOW-PROJ, D138).
+	Workspace string
+	Layout    int
 }
 
 // WorkspaceSource lists the registered workspaces on every call (nothing is remembered between calls: a removed workspace admits nothing from the next call on).
@@ -376,22 +380,22 @@ func (h *Harness) SetWorkspaceRootCheck(f WorkspaceRootCheckFunc) {
 // workspace's and the host's own rules decide it. mine true with ok false: dir is inside a workspace's state directory but is not a directory the workspace check may be asked about (its
 // claude directory, its own directory, an unclean spelling, a registry that cannot be read, an entry that is not the fixed shape): refused without asking anyone. ok true: root and rel
 // are the record's lifecycle root and the path below the work directory, and project is the registry name when the workspace is bound to a project ("" otherwise).
-func (h *Harness) locateWorkspaceDir(ctx context.Context, dir string) (root, rel, project string, ok, mine bool, err error) {
+func (h *Harness) locateWorkspaceDir(ctx context.Context, dir string) (root, rel string, entry WorkspaceDir, ok, mine bool, err error) {
 	src := h.workspaceSource()
 	if src == nil {
-		return "", "", "", false, false, nil
+		return "", "", WorkspaceDir{}, false, false, nil
 	}
 	if !cleanAbs(dir) { // a relative or unclean spelling is nobody's directory: never handed to the host's check while workspaces exist
-		return "", "", "", false, true, nil
+		return "", "", WorkspaceDir{}, false, true, nil
 	}
 	dirs, err := src(ctx)
 	if err != nil {
-		return "", "", "", false, true, errWorkspaces
+		return "", "", WorkspaceDir{}, false, true, errWorkspaces
 	}
 	known := h.stateDirsKnown()
 	for _, w := range dirs {
 		if !w.valid() && !known { // without the state directories a malformed entry cannot be fenced off: closed
-			return "", "", "", false, true, errWorkspaces
+			return "", "", WorkspaceDir{}, false, true, errWorkspaces
 		}
 	}
 	for _, w := range dirs {
@@ -404,14 +408,14 @@ func (h *Harness) locateWorkspaceDir(ctx context.Context, dir string) (root, rel
 		}
 		r, inWork := strings.CutPrefix(dir, w.Work)
 		if !inWork || r != "" && r[0] != '/' || !cleanAbs(w.Root) || w.Root == "/" {
-			return "", "", "", false, true, nil
+			return "", "", WorkspaceDir{}, false, true, nil
 		}
-		return w.Root, strings.TrimPrefix(r, "/"), w.Project, true, true, nil
+		return w.Root, strings.TrimPrefix(r, "/"), w, true, true, nil
 	}
 	if h.underStateDir(dir) { // under the state directory but no registered workspace's work directory: refused, never the host's to decide (#1647 P3-1)
-		return "", "", "", false, true, nil
+		return "", "", WorkspaceDir{}, false, true, nil
 	}
-	return "", "", "", false, false, nil
+	return "", "", WorkspaceDir{}, false, false, nil
 }
 
 // checkWorkspaceRoot is the workspace half of CheckRoot (D101 item 1): a directory that is a registered workspace's work directory, or below it, is asked of the Policy as the record's
@@ -436,18 +440,50 @@ func (h *Harness) checkWorkspaceRoot(ctx context.Context, session, dir string) (
 // workspace** (WorkspaceDir.Project set) is told as the path below the project, relative, "" at the project's own root: the lifecycle root of such a workspace is the clone root, operator
 // configuration (ADR-022 A1 sections 6 and 13).
 func (h *Harness) ClientDir(ctx context.Context, dir string) string {
-	root, rel, project, ok, mine, err := h.locateWorkspaceDir(ctx, dir)
+	root, rel, w, ok, mine, err := h.locateWorkspaceDir(ctx, dir)
 	switch {
 	case err != nil || mine && !ok:
 		return ""
 	case !mine:
 		return dir
-	case project != "": // a bound workspace: its root is the Bridge's clone of the project, never told (task #1882); the path below the project is
+	case w.Project != "": // a bound workspace: its root is the Bridge's clone of the project, never told (task #1882); the path below the project is
 		return rel
 	case rel == "":
 		return root
 	}
 	return root + "/" + rel
+}
+
+// agentName is the shape of an agent's name (ADR-022 A2: the same as create_session's `name`).
+var agentName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
+
+// ClientPlace is where a session of a project's workspace is, as a client is told it (SHOW-PROJ, D138): the project's registry name, the workspace's name in the project, the agent and the
+// path below the agent's clone of the project ("" at its root). ok is false for every directory that is no bound workspace's work directory or below it (a configured root's workspace, a host
+// directory, anything else of the state directory). Nothing of it is a path of Cirak's own (the clone root, the state directory) or a text from inside the container: the names are the
+// registry's and the record's, the agent and the path are the session directory's own components below the work directory, which the admission checked. When the layout is not known, or the
+// directory is work/ itself or no agent's directory of a layout 2 workspace, the agent and the path are "" (never guessed).
+func (h *Harness) ClientPlace(ctx context.Context, dir string) (project, workspace, agent, path string, ok bool) {
+	if h == nil {
+		return "", "", "", "", false
+	}
+	_, rel, w, found, mine, err := h.locateWorkspaceDir(ctx, dir)
+	if err != nil || !mine || !found || w.Project == "" {
+		return "", "", "", "", false
+	}
+	workspace = w.Workspace
+	if workspace == "" {
+		workspace = "main"
+	}
+	switch w.Layout {
+	case 1:
+		return w.Project, workspace, "main", rel, true
+	case 2:
+		a, below, _ := strings.Cut(rel, "/")
+		if agentName.MatchString(a) {
+			return w.Project, workspace, a, below, true
+		}
+	}
+	return w.Project, workspace, "", "", true
 }
 
 // inWorkspaceClaudeDir reports whether a transcript path lies under `projects/` of a registered workspace's claude directory. It asks the registry on every call: a workspace that

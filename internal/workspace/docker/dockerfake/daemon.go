@@ -20,6 +20,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 )
@@ -44,6 +45,8 @@ type Container struct {
 	Body   map[string]any
 	// ExitCode is what a container that has ended answers (State.ExitCode of its inspect).
 	ExitCode int
+	// StartedAt is the RFC 3339 time of the last start ("" for a container that never ran): State.StartedAt of its inspect. A test sets it to say when a start happened.
+	StartedAt string
 }
 
 type Daemon struct {
@@ -440,6 +443,7 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c.State = "running"
+		c.StartedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		if code, ends := d.endsAtOnce(c); ends { // IDLE-MAIN: a body with no long-lived command ends right after its start, as a daemon's container does
 			c.State, c.ExitCode = "exited", code
 			d.closeStop(c.Name)

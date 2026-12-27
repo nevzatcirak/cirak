@@ -17,12 +17,18 @@ const clearWS = "ws_abcdefghijklmnopqrstuvwxyz"
 
 // cacheActor is the lifecycle manager's ClearCache as the admin adapter sees it.
 type cacheActor struct {
-	ids []workspace.ID
-	err error
+	ids     []workspace.ID
+	err     error
+	removed []workspace.ID
+	rerr    error
 }
 
 func (c *cacheActor) StartNow(context.Context, workspace.ID) error { return nil }
 func (c *cacheActor) StopNow(context.Context, workspace.ID) error  { return nil }
+func (c *cacheActor) Remove(_ context.Context, id workspace.ID) error {
+	c.removed = append(c.removed, id)
+	return c.rerr
+}
 func (c *cacheActor) ClearCache(_ context.Context, id workspace.ID) error {
 	c.ids = append(c.ids, id)
 	return c.err
@@ -32,7 +38,7 @@ func (c *cacheActor) ClearCache(_ context.Context, id workspace.ID) error {
 func clearCLI(t *testing.T, actor *cacheActor, args ...string) (int, string, string) {
 	t.Helper()
 	path := filepath.Join(adminDir(t), "admin.sock")
-	srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), false, &countingReleaser{}, nil, adminWorkspaceClear{actor})
+	srv, err := openAdmin(envOf(map[string]string{"CIRAK_ADMIN_SOCKET": path}), false, &countingReleaser{}, nil, adminWorkspaceClear{actor}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +104,7 @@ func TestMainGivesTheAdminSocketTheWorkspacesClear(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "openAdmin(env, cfg.readOnly, runs, claudeRelease, wsrt.AdminClear())") {
+	if !strings.Contains(string(b), "openAdmin(env, cfg.readOnly, runs, claudeRelease, wsrt.AdminClear(), wsrt.AdminRemove())") {
 		t.Fatal("main does not hand the admin socket the workspace runtime's clear")
 	}
 	if (*workspaceRuntime)(nil).AdminClear() != nil || (&workspaceRuntime{}).AdminClear() != nil {

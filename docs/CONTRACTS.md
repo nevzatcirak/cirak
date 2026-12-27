@@ -430,6 +430,9 @@ code has no exec call): the reload and start commands are printed, quoted, for t
   running Bridge's admin socket (the operation `workspace_cache_clear`, run as the service user, the socket resolved as for `cirak admin release-guard`). The Bridge's lifecycle manager holds the
   workspace's lock and writes the `clear_cache` transition lines; the admin socket writes one `event=workspace_cache_clear` line with the principal and the ticket. A running workspace is refused
   (`workspace_busy`); the answer carries only closed words. Exit 0 cleared, 1 refused or unreachable, 2 usage.
+- `cirak workspace delete <workspace id> --ticket <ticket> [--yes] [--socket PATH]` (WS-DELETE-2, task #2049, ADR-038 A14 section 7b) removes one workspace through the same admin socket (the operation `workspace_remove`): the
+  closed text of what is kept and what is lost, the workspace's ID typed again (the Bridge checks the typed `confirm` too; `--yes` takes the ID on the command line), then the lifecycle manager's `Remove` (stop, verified export, archive of
+  the sessions, delete). One `event=workspace_remove` line with the principal and the ticket; the answer carries only closed words. Exit 0 removed, 1 refused, not confirmed or unreachable, 2 usage. The console's page has the same act behind a typed ID.
 
 ### Claude rows of the console for sessions the Bridge did not run (task #1099, rc.7)
 
@@ -1410,6 +1413,13 @@ the project's page (Workspaces, next to its limits)" and the names it has. **A f
 no create under another name can take the slot the default needs; an existing further name is always served. `main` has the workspace id of before; another name has the v2 id (ADR-022 A2 section 12). `agent` names the agent in that workspace (section 11).
 The answer's `workspace` gains `name` (the workspace's name), `agent` and `directory` (`/work/<agent>[/<subdirectory>]`, never a host path). A source that serves only `main` refuses another name
 (`FORBIDDEN workspace_not_bound`). `list_catalog`'s bound project gains `workspaces: [{name, state, agents: [{name, directory, running}]}]`, `main` first, then by name.
+
+**SHOW-PROJ (D138): where a project's session is.** `get_session`, `list_sessions` and `find_sessions` of a Claude Code session of a project's workspace gain `project {name, workspace,
+agent?, path}`: `name` is the project's registry name, `workspace` its workspace's name in the project (`main` for the first), `agent` the agent (`main` in a workspace made before ADR-022 A2,
+whose one agent is the project's clone itself; else the directory `work/<agent>` the session is in) and `path` the path below the agent's clone of the project (`""` at its root). `agent` is
+absent, and `path` is `""`, when the workspace's layout could not be read or the session is in `work/` itself and not in an agent's directory: nothing is guessed. Every other session has no
+`project`. `directory` is unchanged (for such a session the relative path below the project, as since task #1882); the clone root, the state directory and any text from inside the container
+are never told. Additive: no field changed or went away.
 
 **ADR-030 section 5 worker flow.** The create stays bare: the model/agent are chosen on the
 **first `send_prompt`** of the returned session, after `get_harness_capabilities` has shown the

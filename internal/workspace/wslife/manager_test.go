@@ -42,6 +42,7 @@ type world struct {
 	actSeq      []Activity    // when set, consumed one per Activity call (then the last one repeats)
 	startDelay  time.Duration // a slow start, so unserialised prompts would overlap
 	stopErr     error
+	statusErr   error // the daemon cannot answer Status
 	src         *fakeSource
 	override    Source // replaces src when set
 	now         time.Time
@@ -89,6 +90,9 @@ func (c ctl) Stop(_ context.Context, id workspace.ID) error {
 func (c ctl) Status(_ context.Context, id workspace.ID) (workspace.Status, error) {
 	c.w.mu.Lock()
 	defer c.w.mu.Unlock()
+	if c.w.statusErr != nil {
+		return "", c.w.statusErr
+	}
 	return c.w.status[id], nil
 }
 
