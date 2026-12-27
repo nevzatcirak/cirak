@@ -421,6 +421,7 @@ func newRealRigApps(t *testing.T, appsName string) *e2eRig {
 		r.apps = appsDir
 		r.ens = newWorkspaceEnsurer(r.p, realBridge, r.state, r.templated())
 		r.ens.useACL(uint32(os.Getuid()), r.p.ContainerUID)
+		r.ens.useTools(r.p.PrepareTools) // as workspaceruntime.go wires it (FIX-2057)
 		r.router = newWorkspaceRouter(r.state, r.host, r.p.ClaudeSpawner)
 	}
 	build(r.apps)
@@ -1228,5 +1229,41 @@ func TestRealDockerTwoAgentsSurviveAnUpgradeOfTheParts(t *testing.T) {
 		if l := last(ag); !strings.Contains(l, "seen 2 earlier turn(s) in /work/"+ag) || !strings.Contains(l, "file says: package main") {
 			t.Errorf("the second run of %s after the upgrade: %s", ag, l)
 		}
+	}
+}
+
+// FIX-2057 (task #2060): in a layout 2 workspace the installer is asked about the agent's own directory. The clone names Node 99.99.99 for the first agent; before the second agent is copied it
+// names Node 98.98.98. Each answer says the version of ITS OWN agent's version file (no vendor lists either, or none is reachable from the workspace: a closed problem sentence either way),
+// so the step ran in /work/<agent>, not in /work (where there is no version file at all). The vendor itself is not stood in for here (the wrapper takes the vendors' own addresses); the proof
+// is the sentence with the agent's own version, from a real wrapper in a real container.
+func TestRealDockerTheInstallerReadsTheVersionFileOfTheAgentsOwnDirectory(t *testing.T) {
+	_, project, cs, _, _ := realProjectBridge(t)
+	setVersion := func(v string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(project, ".nvmrc"), []byte(v+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitHere(t, project, "add", "-A")
+		gitHere(t, project, "commit", "-q", "-m", "node "+v)
+	}
+	sentence := func(c map[string]any) string {
+		t.Helper()
+		w, _ := c["workspace"].(map[string]any)
+		ps, _ := w["tool_problems"].([]any)
+		if len(ps) != 1 {
+			t.Fatalf("tool_problems of %v: %v", c["workspace"], ps)
+		}
+		s, _ := ps[0].(string)
+		return s
+	}
+	setVersion("99.99.99")
+	s1 := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-tools-0001"})
+	if s := sentence(s1); !strings.HasPrefix(s, "Node 99.99.99 was not installed: ") {
+		t.Errorf("the first agent: %q", s)
+	}
+	setVersion("98.98.98")
+	s2 := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-tools-0002"}) // a new agent in the running workspace
+	if s := sentence(s2); !strings.HasPrefix(s, "Node 98.98.98 was not installed: ") {
+		t.Errorf("the second agent: %q", s)
 	}
 }

@@ -360,7 +360,7 @@ func TestShowGivesThePageBackOnlyForTheTokenOfItsOwnRequest(t *testing.T) {
 	if _, tok, ok := a.Show(info.ID, ft); !ok || tok != ft {
 		t.Fatalf("the right token: %v", ok)
 	}
-	for name, tok := range map[string]string{"none": "", "garbage": "x", "another request's": ft2, "one byte off": ft[:len(ft)-1] + "0"} {
+	for name, tok := range map[string]string{"none": "", "garbage": "x", "another request's": ft2, "one byte off": oneByteOff(ft)} {
 		if _, got, ok := a.Show(info.ID, tok); ok || got != "" {
 			t.Errorf("%s: the page was given back (%q)", name, got)
 		}
@@ -502,5 +502,26 @@ func TestADropDoesNotCountTowardTheLockout(t *testing.T) {
 	}
 	if locked, err := s.Locked(); err != nil || locked {
 		t.Errorf("locked after drops: %v %v", locked, err)
+	}
+}
+
+// oneByteOff is the token with its last byte changed to another one. It was `ft[:len(ft)-1] + "0"`, the token itself whenever the token ends in "0" (the same fault as in internal/mcp,
+// found in #2057; it made main's run on 37084531 red, task #2073).
+func oneByteOff(ft string) string {
+	if ft == "" {
+		return "0"
+	}
+	last := "0"
+	if strings.HasSuffix(ft, "0") {
+		last = "1"
+	}
+	return ft[:len(ft)-1] + last
+}
+
+func TestOneByteOffIsNeverTheTokenItself(t *testing.T) {
+	for _, ft := range []string{"abc0", "abc1", "0", "ffff0000", "x"} {
+		if got := oneByteOff(ft); got == ft || len(got) != len(ft) || got[:len(got)-1] != ft[:len(ft)-1] {
+			t.Errorf("oneByteOff(%q) = %q", ft, got)
+		}
 	}
 }
