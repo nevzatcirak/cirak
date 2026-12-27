@@ -69,6 +69,10 @@ func newGitHub(rt http.RoundTripper, timeout time.Duration) *GitHub {
 	return &GitHub{hc: &http.Client{Transport: rt, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, timeout: timeout}
 }
 
+// NewGitHubOver is the client over a given transport: the URL stays the constant https://api.github.com, only the way to it changes. A test's (the walk of WALK-25 routes the two calls to a fake
+// GitHub in process); production uses NewGitHub.
+func NewGitHubOver(rt http.RoundTripper) *GitHub { return newGitHub(rt, ghCallTimeout) }
+
 // PullRequest is what a publication asks for (A3 section 5): the title and body are Chat's, checked before anything moves; draft is true unless Chat says otherwise.
 type PullRequest struct {
 	Title string

@@ -302,12 +302,18 @@ func wirePublish(env func(string) string, uid int, s *mcp.Server, pw *projectsWi
 	if err != nil {
 		return errors.New("publish.enabled is set but there is no git")
 	}
+	return installPublish(env, s, pw, rt, &publish.ExecGit{Path: git}, publish.NewGitHub())
+}
+
+// installPublish is the rest of wirePublish with the git runner and the GitHub client given: the production passes the real ones, the walk of WALK-25 a git that reaches a local bare repository and a
+// client that reaches a fake GitHub in process. Everything else (the configuration, the switches, the adapter, can_publish) is the same code.
+func installPublish(env func(string) string, s *mcp.Server, pw *projectsWiring, rt *workspaceRuntime, git publish.Git, gh *publish.GitHub) error {
 	if _, err := os.Stat(pw.cfg.RegistryDir); err != nil {
 		return fmt.Errorf("publish: the registry directory: %w", err)
 	}
 	cfg := publishConfig(env, pw.cfg)
-	pub := publish.New(func() publish.Config { return cfg }, rt.Provider(), &publish.ExecGit{Path: git}, slog.Default())
-	pub.UseGitHub(publish.NewGitHub()) // PUB-2: the two pull request calls to api.github.com
+	pub := publish.New(func() publish.Config { return cfg }, rt.Provider(), git, slog.Default())
+	pub.UseGitHub(gh) // PUB-2: the two pull request calls to api.github.com
 	ad := &publishAdapter{pub: pub, reg: pw.reg, allow: pw.cfg.RemoteAllow, recs: rt.Registry().List}
 	s.Projects.Publisher = ad
 	if en := rt.Ensurer(); en != nil {
