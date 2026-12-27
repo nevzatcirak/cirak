@@ -198,6 +198,9 @@ func TestRealDockerAWorkspaceOfAnOlderReleaseMeetsTheNewBridgeStoppedAndRunning(
 	newApps := filepath.Join(filepath.Dir(oldApps), "apps-rc23")
 	copyTree(t, oldApps, newApps)
 	r.rebuild(newApps)
+	// the Bridge's spawner as main installs it: the router over the provider with the lifecycle manager (a message to a stopped workspace starts it) and its audit
+	aud := &lifeAudit{}
+	r.withLife(t, aud)
 	cs2 := rehearsalBridgeWith(t, r, wire(false))
 	mounts := func(w *ws) string {
 		return dockerQuiet("inspect", "-f", `{{.State.Status}} {{range .Mounts}}{{if eq .Destination "/opt/cirak"}}{{.Source}}{{end}}{{end}}`, docker.ContainerName(w.id))
@@ -208,6 +211,7 @@ func TestRealDockerAWorkspaceOfAnOlderReleaseMeetsTheNewBridgeStoppedAndRunning(
 	a := all["wa"]
 	st, said := send(cs2, a.sid, a.key+"-A")
 	t.Logf("A (stopped, send_prompt): %s: %s", st, said)
+	t.Logf("the manager's audit so far: %v", aud.all())
 	if st != "completed" {
 		t.Errorf("A: a message to the session of a stopped workspace of rc.22 ended %q: %s (want it started and re-made by the message, and the session to go on)", st, said)
 	} else {
@@ -238,6 +242,7 @@ func TestRealDockerAWorkspaceOfAnOlderReleaseMeetsTheNewBridgeStoppedAndRunning(
 	}
 	st, said = send(cs2, b.sid, b.key+"-B2")
 	t.Logf("B after a stop (send_prompt): %s: %s", st, said)
+	t.Logf("the manager's audit so far: %v", aud.all())
 	if st != "completed" {
 		t.Errorf("B: after the stop the message ended %q: %s", st, said)
 	} else if !reMade(b) {
@@ -267,6 +272,7 @@ func TestRealDockerAWorkspaceOfAnOlderReleaseMeetsTheNewBridgeStoppedAndRunning(
 	d := all["wd"]
 	m, said = try(cs2, "create_session", map[string]any{"harness": "claudecode", "project": "wd", "idempotency_key": d.key + "-D"})
 	t.Logf("D (running, create_session): %v %q", m["workspace"], said)
+	t.Logf("the manager's audit so far: %v", aud.all())
 	if said == "" {
 		t.Errorf("D: create_session started a session in a container of another release: %v", m)
 	} else if !strings.Contains(said, "workspace_work_old") || !strings.Contains(said, "another release") {
