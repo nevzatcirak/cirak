@@ -83,3 +83,35 @@ func TestARedirectIsTheRedirectURIExactlyNeverOneThatOnlyStartsWithIt(t *testing
 		t.Error("an empty redirect URI matches nothing")
 	}
 }
+
+// FIX-2035 (P3-1 of review #2127): the call site of sameRedirect, through the real HTTPDriver against a stand-in that redirects through the look-alikes of the redirect URI. The walk must not stop at
+// /callbackx or at /callback/ (a prefix and a trailing slash), and stops only at /callback itself, with the code and state the provider put on it.
+func TestTheDriverDoesNotStopAtALookAlikeOfTheRedirectURI(t *testing.T) {
+	var srv *httptest.Server
+	var visited []string
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		visited = append(visited, r.URL.Path)
+		switch r.URL.Path {
+		case "/authorize":
+			http.Redirect(w, r, srv.URL+"/callbackx?code=evil&state=s", http.StatusFound)
+		case "/callbackx":
+			http.Redirect(w, r, srv.URL+"/callback/?code=evil&state=s", http.StatusFound)
+		case "/callback/":
+			http.Redirect(w, r, srv.URL+"/callback?code=good&state=s", http.StatusFound)
+		default:
+			http.Error(w, "the walk went past the redirect URI", http.StatusTeapot)
+		}
+	}))
+	defer srv.Close()
+	d := NewHTTPDriver(srv.Client(), srv.URL+"/callback", "u", "p")
+	res, err := d.Authorize(context.Background(), srv.URL+"/authorize")
+	if err != nil {
+		t.Fatalf("Authorize: %v (visited %v)", err, visited)
+	}
+	if res.Redirect == nil || res.Redirect.Path != "/callback" || res.Redirect.Query().Get("code") != "good" {
+		t.Fatalf("stopped at %v, visited %v", res.Redirect, visited)
+	}
+	if strings.Join(visited, " ") != "/authorize /callbackx /callback/" {
+		t.Errorf("visited %v", visited)
+	}
+}
