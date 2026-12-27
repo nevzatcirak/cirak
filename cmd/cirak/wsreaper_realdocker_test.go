@@ -33,3 +33,23 @@ func TestRealDockerPID1OfAWorkspaceReapsAnOrphanThatIsKilled(t *testing.T) {
 		t.Errorf("the orphan did not end gone: %s", out)
 	}
 }
+
+// The same, as it happens in a run: the orphan of a command that the run's tool kills is adopted by the WRAPPER of the run (the subreaper), not by PID 1, and the wrapper reaped only the
+// members of the child's own process group while the run went on, so an orphan of another session stayed a zombie until the run ended (the live test: "the child of git survived the timeout").
+func TestRealDockerAnOrphanOfARunThatIsKilledIsReapedWhileTheRunGoesOn(t *testing.T) {
+	r := newRealRig(t)
+	dir, _, err := r.workDir(context.Background(), "proj")
+	if err != nil {
+		t.Fatalf("the workspace: %v", err)
+	}
+	out, err := r.run(t, dir, r.transcriptOf("/work/proj"), "orphan and kill")
+	if err != nil {
+		t.Fatalf("one run: %v\nstdout: %s", err, out)
+	}
+	if !strings.Contains(out, "orphan=") {
+		t.Fatalf("the run did not say what became of the orphan: %s", out)
+	}
+	if !strings.Contains(out, "orphan=gone") {
+		t.Errorf("the killed orphan was not reaped while the run went on: %s", out[max(0, strings.Index(out, "orphan=")-20):min(len(out), strings.Index(out, "orphan=")+40)])
+	}
+}
