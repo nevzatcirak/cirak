@@ -268,7 +268,11 @@ func TestTheWorkspaceTemplatesDoNotReachAnyOtherSocketAndNoOtherWorkspacePOSTExi
 	reaching := map[string]bool{}
 	for _, p := range paths {
 		rig := newWsGate(t, true)
-		serve(rig.g, wreq(p, `{}`))
+		body := `{}`
+		if strings.HasSuffix(p, "/remove") { // the removal alone takes its confirmation (D145)
+			body = `{"confirm":"` + strings.TrimSuffix(strings.TrimPrefix(p, "/workspaces/"), "/remove") + `"}`
+		}
+		serve(rig.g, wreq(p, body))
 		if rig.dash.count() != 0 {
 			t.Errorf("POST %s reached the dashboard socket", p)
 		}
@@ -389,15 +393,15 @@ func TestTheClearCacheTemplateReachesOnlyTheWorkspacesSocketAndIsAudited(t *test
 	}
 }
 
-// WS-DELETE-2 (ADR-038 A14 slice 3): the thirteenth template, POST /workspaces/{id}/remove, is proxied to the workspaces socket only, with the canonical `{}` body, with the longer bound of a
-// removal, and audited with its template and the closed action remove.
+// WS-DELETE-2 (ADR-038 A14 slice 3, D145 and FIX-2063): the removal template, POST /workspaces/{id}/remove, is proxied to the workspaces socket only, with the canonical body
+// {"confirm":"<id>"} (the one template whose body is not `{}`), with the longer bound of a removal, and audited with its template and the closed action remove.
 func TestTheRemoveTemplateReachesOnlyTheWorkspacesSocketAndIsAudited(t *testing.T) {
 	rig := newWsGate(t, true)
-	if w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/remove", " { } ")); w.Code != 200 {
+	if w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/remove", ` { "confirm" : "`+wsGateA+`" } `)); w.Code != 200 {
 		t.Fatalf("remove: %d %s", w.Code, w.Body.String())
 	}
-	if rig.others() != 0 || rig.wsp.count() != 1 || rig.wsp.calls[0].URL.Path != "/workspaces/"+wsGateA+"/remove" || rig.wsp.bodies[0] != `{}` {
-		t.Fatalf("calls: other %d workspaces %d", rig.others(), rig.wsp.count())
+	if rig.others() != 0 || rig.wsp.count() != 1 || rig.wsp.calls[0].URL.Path != "/workspaces/"+wsGateA+"/remove" || rig.wsp.bodies[0] != `{"confirm":"`+wsGateA+`"}` {
+		t.Fatalf("calls: other %d workspaces %d bodies %v", rig.others(), rig.wsp.count(), rig.wsp.bodies)
 	}
 	if d, ok := rig.wsp.calls[0].Context().Deadline(); !ok || time.Until(d) < 50*time.Minute {
 		t.Errorf("the gate gives a removal %v, less than the Bridge's own bound", time.Until(d))
@@ -406,10 +410,34 @@ func TestTheRemoveTemplateReachesOnlyTheWorkspacesSocketAndIsAudited(t *testing.
 	if len(rig.audit) != 1 || rig.audit[0] != want {
 		t.Errorf("audit %+v, want %+v", rig.audit, want)
 	}
-	for _, body := range []string{`{"confirm":"` + wsGateA + `"}`, `{"confirm":true}`, `[]`, ``} {
-		rig = newWsGate(t, true)
+}
+
+// A missing, another or an extra confirmation sends nothing to the socket; and no other template takes a confirm.
+func TestTheRemoveTemplateTakesOnlyTheWorkspacesOwnIDAsItsConfirmation(t *testing.T) {
+	other := "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+	for name, body := range map[string]string{
+		"empty object":     `{}`,
+		"nothing":          ``,
+		"another ID":       `{"confirm":"` + other + `"}`,
+		"a boolean":        `{"confirm":true}`,
+		"null":             `{"confirm":null}`,
+		"a prefix":         `{"confirm":"` + wsGateA[:10] + `"}`,
+		"with a space":     `{"confirm":"` + wsGateA + ` "}`,
+		"an extra field":   `{"confirm":"` + wsGateA + `","force":true}`,
+		"twice":            `{"confirm":"` + other + `","confirm":"` + wsGateA + `"}`,
+		"after the object": `{"confirm":"` + wsGateA + `"}{}`,
+		"an array":         `["` + wsGateA + `"]`,
+		"the other case":   `{"Confirm":"` + wsGateA + `","x":1}`,
+	} {
+		rig := newWsGate(t, true)
 		if w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/remove", body)); w.Code == 200 || rig.wsp.count() != 0 {
-			t.Errorf("body %q: %d, socket calls %d", body, w.Code, rig.wsp.count())
+			t.Errorf("%s: %d, socket calls %d", name, w.Code, rig.wsp.count())
+		}
+	}
+	for _, p := range []string{"start", "stop", "clear-cache"} {
+		rig := newWsGate(t, true)
+		if w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/"+p, `{"confirm":"`+wsGateA+`"}`)); w.Code == 200 || rig.wsp.count() != 0 {
+			t.Errorf("%s took a confirm: %d", p, w.Code)
 		}
 	}
 }

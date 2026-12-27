@@ -359,6 +359,10 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 // canonicalBody decodes the body with the projects package's own strict decoders and re-encodes it: the bytes the socket receives are the validated fields,
 // in a fixed order, and nothing else the client sent.
 func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok bool) {
+	if wt.template == tmplWorkspaceRemove {
+		// D145 (FIX-2063): the removal alone has a body, exactly {"confirm":"<the workspace's ID>"}: the page sends what the person typed, and the Bridge checks it again
+		return removeBody(wt.name), "", decodeRemoveConfirm(raw, wt.name)
+	}
 	if wt.wsp {
 		// exactly `{}` (the strict decoder of the connect templates): the workspace is in the path, so nothing a client sends in the body is read
 		return profiles.EncodeConnect(), "", profiles.DecodeConnect(raw)
@@ -639,4 +643,21 @@ func (g *Gate) upstreamFailed(w http.ResponseWriter, a ProjectAudit) {
 	g.auditProject(a)
 	setSecurityHeaders(w.Header())
 	http.Error(w, "bad gateway", http.StatusBadGateway)
+}
+
+// removeBody is the one body of the removal template: the workspace's own ID as the confirmation, in this fixed form.
+func removeBody(id string) []byte { return []byte(`{"confirm":"` + id + `"}`) }
+
+// decodeRemoveConfirm is true for exactly {"confirm":"<id>"} (one key, once, a string equal to id, nothing after it): a missing, another or an extra value is refused.
+func decodeRemoveConfirm(raw []byte, id string) bool {
+	var v struct {
+		Confirm *string `json:"confirm"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&v) != nil || v.Confirm == nil || *v.Confirm != id || bytes.Count(raw, []byte(`"confirm"`)) != 1 {
+		return false
+	}
+	var rest json.RawMessage
+	return dec.Decode(&rest) == io.EOF // nothing but the object
 }

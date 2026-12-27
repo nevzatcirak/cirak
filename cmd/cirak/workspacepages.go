@@ -24,6 +24,9 @@ type workspacePages struct {
 	// and the runtime has its manager), so that the page may offer the Clear downloads button.
 	cache   func(context.Context, workspace.ID) (docker.CacheState, error)
 	clearOn bool
+	// stashes counts the stashes of a workspace (the provider's StashCount) and removal says what is running or was given back (the provider's RemovalNote); nil says nothing.
+	stashes func(workspace.ID) (int, bool)
+	removal func(workspace.ID) string
 }
 
 // pageCacheWalk bounds the walk of one cache for a page (a cache of a million entries is not walked to its end while a person waits: the page then says "not measured").
@@ -45,6 +48,22 @@ func (p *workspacePages) WorkspaceCache(ctx context.Context, id string) (dashboa
 
 // RemoveOn implements dashboard.WorkspaceRemoveSwitch (WS-DELETE-2): the console's removal is on when its clear is (the same two facts).
 func (p *workspacePages) RemoveOn() bool { return p.clearOn }
+
+// WorkspaceStashes implements dashboard.WorkspaceStashReader: the provider's count of the stashes of the workspace's repositories (FIX-2063, P3-4).
+func (p *workspacePages) WorkspaceStashes(id string) (int, bool) {
+	if p.stashes == nil || !cliWorkspaceID.MatchString(id) {
+		return 0, false
+	}
+	return p.stashes(workspace.ID(id))
+}
+
+// RemovalNote implements dashboard.WorkspaceRemovalNote: a removal that is running, or one an earlier Bridge left and this one gave back.
+func (p *workspacePages) RemovalNote(id string) string {
+	if p.removal == nil || !cliWorkspaceID.MatchString(id) {
+		return ""
+	}
+	return p.removal(workspace.ID(id))
+}
 
 // workspaceClearOn is whether the console can clear a workspace's downloads: its workspaces socket is configured and the runtime has a lifecycle manager to ask.
 func workspaceClearOn(env func(string) string, rt *workspaceRuntime) bool {
@@ -79,7 +98,7 @@ func workspacePagesSource(env func(string) string, rt *workspaceRuntime) dashboa
 	if dir := profilesStoreDir(env); dir != "" {
 		d.Profiles = profileVersions{store: &profiles.Store{Dir: dir}}
 	}
-	return &workspacePages{views: wslife.NewViews(d), now: time.Now, cache: rt.provider.CacheState, clearOn: workspaceClearOn(env, rt)}
+	return &workspacePages{views: wslife.NewViews(d), now: time.Now, cache: rt.provider.CacheState, clearOn: workspaceClearOn(env, rt), stashes: rt.provider.StashCount, removal: rt.provider.RemovalNote}
 }
 
 // Workspaces implements dashboard.WorkspacesSource.

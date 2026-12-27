@@ -14,8 +14,14 @@ import (
 
 type removeWorkspaces struct {
 	*fakeWorkspaces
-	on bool
+	on      bool
+	stashes int
+	known   bool
+	note    string
 }
+
+func (r *removeWorkspaces) WorkspaceStashes(string) (int, bool) { return r.stashes, r.known }
+func (r *removeWorkspaces) RemovalNote(string) string           { return r.note }
 
 func (r *removeWorkspaces) RemoveOn() bool { return r.on }
 
@@ -173,13 +179,13 @@ func TestTheRemoveButtonIsEnabledOnlyWhileTheExactIDIsTyped(t *testing.T) {
 	}
 }
 
-func TestARemovalSendsOnePostOfAnEmptyBodyAndGoesToTheListAndAsksNoPopup(t *testing.T) {
+func TestARemovalSendsOnePostWithTheTypedIDAsItsConfirmationAndGoesToTheList(t *testing.T) {
 	r := runRemoveScript(t, map[string]any{"button": removeButton(), "typed": []string{wsB}})
 	if len(r.Calls) != 1 || r.Reloads != 0 || len(r.Assigned) != 1 || r.Assigned[0] != "/workspaces" {
 		t.Fatalf("a typed ID: %+v", r)
 	}
 	c := r.Calls[0]
-	if c.URL != "/workspaces/"+wsB+"/remove" || c.Opts.Method != "POST" || c.Opts.Body != "{}" || c.Opts.Credentials != "same-origin" || c.Opts.Redirect != "error" {
+	if c.URL != "/workspaces/"+wsB+"/remove" || c.Opts.Method != "POST" || c.Opts.Body != `{"confirm":"`+wsB+`"}` || c.Opts.Credentials != "same-origin" || c.Opts.Redirect != "error" {
 		t.Errorf("the request: %+v", c)
 	}
 	if len(c.Opts.Headers) != 2 || c.Opts.Headers["Content-Type"] != "application/json" || c.Opts.Headers["X-Cirak-Console-Action"] != "1" {
@@ -203,7 +209,7 @@ func TestARefusedRemovalShowsItsSentenceAndLeavesThePageAndTheButtonOffUntilType
 		{"stashes", map[string]any{"status": 409, "body": `{"error_code":"CONFLICT","reason":"workspace_has_stashes"}`}, "stashes"},
 		{"over the bound", map[string]any{"status": 409, "body": `{"reason":"workspace_export_over_bound"}`}, "over its bound"},
 		{"busy", map[string]any{"status": 409, "body": `{"reason":"workspace_busy"}`}, "Nothing was removed"},
-		{"storage with a 503", map[string]any{"status": 503, "body": `{"error_code":"UPSTREAM_FAILURE","reason":"workspace_storage"}`}, "export is kept"},
+		{"storage with a 503", map[string]any{"status": 503, "body": `{"error_code":"UPSTREAM_FAILURE","reason":"workspace_storage"}`}, "Try again"},
 		{"another closed word", map[string]any{"status": 409, "body": `{"reason":"workspace_export_unverified"}`}, "Not removed (409, workspace_export_unverified)."},
 		{"a word of another shape", map[string]any{"status": 500, "body": `{"reason":"<img src=x>"}`}, "Not removed (500)."},
 		{"no answer", map[string]any{"network": true}, "may still be running"},
@@ -229,5 +235,43 @@ func TestTheRemoveScriptDoesNothingWithoutAWorkspaceOfTheClosedShape(t *testing.
 		if len(r.Calls) != 0 {
 			t.Errorf("%s: %+v", name, r)
 		}
+	}
+}
+
+func TestThePageSaysHowManyStashesAndWhatIsNotExportedBeforeTheIDIsTyped(t *testing.T) {
+	for name, tc := range map[string]struct {
+		n     int
+		known bool
+		want  string
+	}{
+		"none":    {0, true, "<strong>Stashes:</strong> none."},
+		"one":     {1, true, "1 stash: a removal is refused until it is applied or dropped."},
+		"several": {3, true, "3 stashes: a removal is refused until they are applied or dropped."},
+		"unknown": {0, false, "could not be counted here"},
+	} {
+		src := removeSrc(true)
+		src.stashes, src.known = tc.n, tc.known
+		body := wsGet(t, src, "/workspaces/"+wsB).Body.String()
+		i, j := strings.Index(body, tc.want), strings.Index(body, `id="ws-remove-id"`)
+		if i < 0 || j < 0 || i > j {
+			t.Errorf("%s: %q is not on the page before the field", name, tc.want)
+		}
+	}
+	body := wsGet(t, removeSrc(true), "/workspaces/"+wsB).Body.String()
+	for _, want := range []string{"changes inside a nested repository", "special files (pipes, sockets, devices)"} {
+		if i, j := strings.Index(body, want), strings.Index(body, `id="ws-remove-id"`); i < 0 || i > j {
+			t.Errorf("the page does not say %q before the field", want)
+		}
+	}
+}
+
+func TestThePageSaysARemovalIsRunningOrWasGivenBack(t *testing.T) {
+	src := removeSrc(true)
+	src.note = "An earlier removal of this workspace did not finish (the Bridge stopped in it)."
+	if body := wsGet(t, src, "/workspaces/"+wsB).Body.String(); !strings.Contains(body, "did not finish") {
+		t.Error("the note is not on the page")
+	}
+	if body := wsGet(t, removeSrc(true), "/workspaces/"+wsB).Body.String(); strings.Contains(body, "did not finish") {
+		t.Error("a note with none to say")
 	}
 }

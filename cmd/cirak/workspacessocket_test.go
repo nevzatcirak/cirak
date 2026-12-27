@@ -466,11 +466,13 @@ func TestTheWorkspacesSocketClearsAStoppedWorkspacesDownloadsAndAuditsIt(t *test
 	}
 }
 
+const wspConfirm = `{"confirm":"` + wspA + `"}`
+
 // WS-DELETE-2 (ADR-038 A14 slice 3): the fourth template of the socket, POST /workspaces/{id}/remove, asks the manager's Remove with the same checks (operator, owner gate, exactly `{}`),
 // audits the closed action `remove`, runs it on a context a hanging-up browser cannot cancel and with the longer bound of a removal, and answers a refusal with its closed word only.
 func TestTheWorkspacesSocketRemovesAWorkspaceAndAuditsIt(t *testing.T) {
 	rig := newWspRig(t, "")
-	w := rig.post("/workspaces/"+wspA+"/remove", `{}`)
+	w := rig.post("/workspaces/"+wspA+"/remove", wspConfirm)
 	if w.Code != 200 || w.Body.String() != `{}` {
 		t.Fatalf("remove: %d %s", w.Code, w.Body.String())
 	}
@@ -487,13 +489,13 @@ func TestTheWorkspacesSocketRemovesAWorkspaceAndAuditsIt(t *testing.T) {
 	ctx, cancelReq := context.WithCancel(context.Background())
 	cancelReq()
 	rig = newWspRig(t, "")
-	rig.post("/workspaces/"+wspA+"/remove", `{}`, func(r *http.Request) { *r = *r.WithContext(ctx) })
+	rig.post("/workspaces/"+wspA+"/remove", wspConfirm, func(r *http.Request) { *r = *r.WithContext(ctx) })
 	if rig.actor.count() != 1 || rig.actor.errs[0] != nil {
 		t.Errorf("the removal ran on a cancelled context: %v", rig.actor.errs)
 	}
 	rig = newWspRig(t, "")
 	rig.actor.err = &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonStashes}
-	if w := rig.post("/workspaces/"+wspA+"/remove", `{}`); w.Code != 409 || !strings.Contains(w.Body.String(), `"reason":"workspace_has_stashes"`) {
+	if w := rig.post("/workspaces/"+wspA+"/remove", wspConfirm); w.Code != 409 || !strings.Contains(w.Body.String(), `"reason":"workspace_has_stashes"`) {
 		t.Errorf("stashes: %d %s", w.Code, w.Body.String())
 	}
 	if len(rig.audit) != 1 || rig.audit[0].Action != "remove" || rig.audit[0].Outcome != "refused" || rig.audit[0].Reason != "workspace_has_stashes" {
@@ -501,14 +503,19 @@ func TestTheWorkspacesSocketRemovesAWorkspaceAndAuditsIt(t *testing.T) {
 	}
 	rig = newWspRig(t, "")
 	rig.actor.err = &workspace.Error{Code: workspace.CodeUpstream, Reason: wspCanary}
-	if w := rig.post("/workspaces/"+wspA+"/remove", `{}`); strings.Contains(w.Body.String(), "CANARY") || !strings.Contains(w.Body.String(), "workspace_unavailable") {
+	if w := rig.post("/workspaces/"+wspA+"/remove", wspConfirm); strings.Contains(w.Body.String(), "CANARY") || !strings.Contains(w.Body.String(), "workspace_unavailable") {
 		t.Errorf("a canary: %d %s", w.Code, w.Body.String())
 	}
 	for _, tc := range []struct{ name, path, body string }{
-		{"a field", "/workspaces/" + wspA + "/remove", `{"confirm":"` + wspA + `"}`},
-		{"another spelling", "/workspaces/" + wspA + "/Remove", `{}`},
-		{"a delete path", "/workspaces/" + wspA + "/delete", `{}`},
-		{"a sub-path", "/workspaces/" + wspA + "/remove/x", `{}`},
+		{"a field", "/workspaces/" + wspA + "/remove", `{"confirm":"` + wspA + `","force":true}`},
+		{"no confirmation", "/workspaces/" + wspA + "/remove", `{}`},
+		{"another ID", "/workspaces/" + wspA + "/remove", `{"confirm":"ws_bbbbbbbbbbbbbbbbbbbbbbbbbb"}`},
+		{"twice", "/workspaces/" + wspA + "/remove", `{"confirm":"ws_bbbbbbbbbbbbbbbbbbbbbbbbbb","confirm":"` + wspA + `"}`},
+		{"after the object", "/workspaces/" + wspA + "/remove", `{"confirm":"` + wspA + `"} x`},
+		{"null", "/workspaces/" + wspA + "/remove", `{"confirm":null}`},
+		{"another spelling", "/workspaces/" + wspA + "/Remove", wspConfirm},
+		{"a delete path", "/workspaces/" + wspA + "/delete", wspConfirm},
+		{"a sub-path", "/workspaces/" + wspA + "/remove/x", wspConfirm},
 	} {
 		rig := newWspRig(t, "")
 		if w := rig.post(tc.path, tc.body); w.Code == 200 || rig.actor.count() != 0 {
@@ -516,11 +523,11 @@ func TestTheWorkspacesSocketRemovesAWorkspaceAndAuditsIt(t *testing.T) {
 		}
 	}
 	rig = newWspRig(t, gateSameUser)
-	if w := rig.post("/workspaces/"+wspA+"/remove", `{}`); w.Code != 403 || rig.actor.count() != 0 {
+	if w := rig.post("/workspaces/"+wspA+"/remove", wspConfirm); w.Code != 403 || rig.actor.count() != 0 {
 		t.Errorf("the same user: %d", w.Code)
 	}
 	rig = newWspRig(t, "")
-	if w := rig.post("/workspaces/"+wspA+"/remove", `{}`, func(r *http.Request) { r.Header.Del("X-Cirak-Operator") }); w.Code != 403 || rig.actor.count() != 0 {
+	if w := rig.post("/workspaces/"+wspA+"/remove", wspConfirm, func(r *http.Request) { r.Header.Del("X-Cirak-Operator") }); w.Code != 403 || rig.actor.count() != 0 {
 		t.Errorf("no operator: %d", w.Code)
 	}
 }

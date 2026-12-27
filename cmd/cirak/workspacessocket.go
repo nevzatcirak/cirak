@@ -7,7 +7,9 @@ package main
 // it, and the Claude deny list names its directory (it changes what runs on the host as the Bridge's user).
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -149,7 +151,12 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "INVALID_INPUT", "body")
 		return
 	}
-	if !profiles.DecodeConnect(raw) { // exactly `{}`
+	if a.Action == "remove" { // D145 (FIX-2063): the removal alone takes {"confirm":"<the workspace's ID>"} and nothing else: a missing, another or an extra value removes nothing
+		if !decodeRemoveConfirm(raw, a.Workspace) {
+			refuse(http.StatusBadRequest, "INVALID_INPUT", "confirm")
+			return
+		}
+	} else if !profiles.DecodeConnect(raw) { // exactly `{}`
 		refuse(http.StatusBadRequest, "INVALID_INPUT", "json")
 		return
 	}
@@ -208,6 +215,20 @@ func workspaceErrorAnswer(err error) (int, string, string) {
 		return http.StatusServiceUnavailable, "UPSTREAM_FAILURE", reason
 	}
 	return http.StatusInternalServerError, "INTERNAL", "workspace_unavailable"
+}
+
+// decodeRemoveConfirm is true for exactly {"confirm":"<id>"}: one key, once, a string equal to the workspace's ID, nothing after the object.
+func decodeRemoveConfirm(raw []byte, id string) bool {
+	var v struct {
+		Confirm *string `json:"confirm"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&v) != nil || v.Confirm == nil || *v.Confirm != id || bytes.Count(raw, []byte(`"confirm"`)) != 1 {
+		return false
+	}
+	var rest json.RawMessage
+	return dec.Decode(&rest) == io.EOF
 }
 
 type workspacesSocket struct{ srv *http.Server }

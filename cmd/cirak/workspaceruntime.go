@@ -242,6 +242,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 		store.Close()
 		return nil, fmt.Errorf("workspace.provider docker: %v", err)
 	}
+	giveBackRemovals(p, reg) // FIX-2063: a removal an earlier Bridge left unfinished is given back before anything can start a workspace
 	ens = newWorkspaceEnsurer(p, id, s.StateDir, roots)
 	ens.useACL(uint32(uid), p.ContainerUID) // W7-ACL (D103): a session directory it makes must inherit the work directory's list (the Bridge's and the container user's entries)
 	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, artifactDir: validArtifactDir(s), ensurer: ens, defaultTemplate: s.DefaultTemplate, templates: ts, hostMemoryMiB: hostMemoryBound(s, d.hostMeminfo), hostDiskGiB: hostDiskBound(s, d.hostDiskTotal), diskQuota: p.DiskQuota,
@@ -466,4 +467,18 @@ func (r *workspaceRuntime) installRemoval(list func(context.Context) ([]claudeco
 		rem.Source = r.provider.ExportSource(r.life.artifactMax) // WS-DELETE-2: git runs in a helper container of the workspace's own image, never on the host
 	}
 	r.life.mgr.SetRemoval(rem)
+}
+
+// giveBackRemovals runs once when the runtime is built: every workspace of the registry that has the provider's file `removing` had a removal that did not end; the provider gives it back
+// (the file is removed, nothing else is touched) and writes one line, and the workspace's page says so.
+func giveBackRemovals(p *docker.Provider, reg *workspace.Registry) {
+	recs, err := reg.List(context.Background())
+	if err != nil {
+		return
+	}
+	ids := make([]workspace.ID, 0, len(recs))
+	for _, r := range recs {
+		ids = append(ids, r.ID)
+	}
+	p.RecoverRemovals(context.Background(), ids)
 }

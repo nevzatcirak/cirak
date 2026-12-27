@@ -29,8 +29,8 @@ func TestADR038A14TheRecordStatesWhatWasMissingTheRuleTheReleaseAndTheQuestions(
 			t.Errorf("the record lacks %q", w)
 		}
 	}
-	if strings.Count(s, "**DQ-") != 4 {
-		t.Errorf("the record has %d design questions, want 4 (DQ-1, DQ-2, the maintainer's DQ-R1977 and slice 3's DQ-S3-1)", strings.Count(s, "**DQ-"))
+	if strings.Count(s, "**DQ-") != 5 {
+		t.Errorf("the record has %d design questions, want 5 (DQ-1, DQ-2, the maintainer's DQ-R1977, slice 3's DQ-S3-1 and DQ-S3-2)", strings.Count(s, "**DQ-"))
 	}
 	for _, bad := range []string{"sk-ant-", "oat01", "Bearer sk"} {
 		if strings.Contains(s, bad) {
@@ -47,7 +47,7 @@ func TestADR038A14SaysWhatSlice3Built(t *testing.T) {
 	}
 	s := string(b)
 	for _, w := range []string{"## 7b. What slice 3 built", "`workspace_remove`", "`POST /workspaces/{id}/remove`", "the Bridge checks `confirm == workspace_id` too", "**Never through Chat:**",
-		"a removal that takes longer than the server's write timeout loses its answer in the browser", "**The console's typed ID is a page act, not a server check**", "DQ-S3-1",
+		"a removal that takes longer than the server's write timeout loses its answer in the browser", "**The typed ID is checked by the Bridge (D145, FIX-2063):**", "DQ-S3-1",
 		"`TestTheDeleteCommandShowsTheTextAndRemovesOnlyOnTheTypedID`", "`TestTheWorkspacesSocketRemovesAWorkspaceAndAuditsIt`"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("the record lacks %q", w)
@@ -56,6 +56,19 @@ func TestADR038A14SaysWhatSlice3Built(t *testing.T) {
 	for _, f := range []string{"../../cmd/cirak/workspacedelete_linux_test.go", "../../internal/admin/workspaceremove_test.go", "../../internal/dashboard/workspaces_remove_test.go"} {
 		if _, err := os.Stat(f); err != nil {
 			t.Errorf("the record's tests are not where it says: %v", err)
+		}
+	}
+}
+
+func TestADR038A14SaysAremovalNeverLosesWork(t *testing.T) {
+	b, err := os.ReadFile("../../docs/adr/ADR-038-A14-removing-a-workspace.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"## 7c. A removal never loses work", "`BeginRemoval`", "`StartedAt`", "`RecoverRemovals`", "gives every such workspace back", "D145", "DQ-S3-2",
+		"`TestRealDockerAStartDuringARemovalIsRefusedAndAFailedRemovalLeavesTheWorkspaceWhole`", "number of stashes"} {
+		if !strings.Contains(string(b), w) {
+			t.Errorf("the record lacks %q", w)
 		}
 	}
 }

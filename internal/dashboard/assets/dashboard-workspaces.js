@@ -1,13 +1,14 @@
 (function () {
   'use strict';
-  // WS-CLEAN-2 (A12 s4, D112): Clear downloads; WS-DELETE-2 (A14 slice 3): Remove workspace, enabled while the workspace's ID is typed. One POST of {} each; the Bridge checks again.
+  // Clear downloads (A12) and Remove workspace (A14, FIX-2063; body {"confirm":ID}); the Bridge checks again.
   var ID = /^ws_[a-z2-7]{26}$/;
   function post(id, verb, out, btn, ok, words, none, cmd) {
+    var body = verb === 'remove' ? '{"confirm":"' + id + '"}' : '{}';
     btn.disabled = true;
     fetch('/workspaces/' + id + '/' + verb, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Cirak-Console-Action': '1' },
-      body: '{}',
+      body: body,
       credentials: 'same-origin',
       redirect: 'error'
     }).then(function (r) {
@@ -17,7 +18,7 @@
       var reason = '';
       try { reason = String(JSON.parse(res.text).reason || ''); } catch (e) { reason = ''; }
       if (!words[reason] && (res.status === 502 || res.status === 503) && (verb !== 'remove' || !reason)) {
-        out.textContent = 'The console cannot reach the Bridge for this. Nothing was ' + (verb === 'remove' ? 'removed' : 'cleared') + '. On the host, as the service user: ' + cmd + ' ' + id + ' --ticket <ticket>';
+        out.textContent = 'The console cannot reach the Bridge. Nothing was ' + (verb === 'remove' ? 'removed' : 'cleared') + '. On the host, as the service user: ' + cmd + ' ' + id + ' --ticket <ticket>';
         btn.disabled = verb === 'remove';
         return;
       }
@@ -57,12 +58,12 @@
         workspace_has_stashes: 'It has stashes: apply or drop them. Nothing was removed.',
         workspace_export_over_bound: 'The export would be over its bound. Nothing was removed.',
         workspace_delete_off: 'Removal is not turned on. Nothing was removed.',
-        workspace_storage: 'Something could not be removed. The export is kept. Try again.'
+        workspace_storage: 'Something could not be removed. Try again.'
       };
       ri.addEventListener('input', function () { rb.disabled = ri.value !== rid; });
       rb.addEventListener('click', function () {
         if (ri.value !== rid) { return; }
-        ro.textContent = 'Removing: the export comes first, it can take minutes...';
+        ro.textContent = 'Removing: the export comes first...';
         post(rid, 'remove', ro, rb, 'Removed.', rw, 'No answer. The removal may still be running: wait, then reload.', 'cirak workspace delete');
       });
     }
