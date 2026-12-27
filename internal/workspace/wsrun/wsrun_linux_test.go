@@ -4,10 +4,12 @@ package wsrun
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,6 +57,30 @@ func helper(mode string) int {
 		c := exec.Command(os.Args[0])
 		c.Env = []string{"WSRUN_HELPER=" + child}
 		_ = c.Start()
+		return 0
+	case "orphan-spawner": // LIVE-4: starts a descendant (sleep8) and exits at once, so the descendant is an orphan; its pid is written to WSRUN_PIDFILE
+		c := exec.Command(os.Args[0])
+		c.Env = []string{"WSRUN_HELPER=sleep8"}
+		if err := c.Start(); err != nil {
+			return 1
+		}
+		_ = os.WriteFile(os.Getenv("WSRUN_PIDFILE"), []byte(strconv.Itoa(c.Process.Pid)), 0o600)
+		return 0
+	case "orphan-killed": // LIVE-4: a tool of the run leaves an orphan in a session of its own and kills it while the run goes on; says whether it is gone or still in /proc
+		pf := os.Getenv("WSRUN_PIDFILE")
+		m := exec.Command(os.Args[0])
+		m.Env = []string{"WSRUN_HELPER=orphan-spawner", "WSRUN_PIDFILE=" + pf}
+		m.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		_ = m.Run()
+		b, _ := os.ReadFile(pf)
+		pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		time.Sleep(700 * time.Millisecond)
+		if st, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err != nil {
+			fmt.Println("orphan=gone")
+		} else {
+			fmt.Println("orphan=present-" + string(st[strings.LastIndexByte(string(st), ')')+2]))
+		}
 		return 0
 	case "setsid-hold": // a descendant in a session of its own (outside the group) that holds the child's stdout and stderr, then the child exits at once
 		c := exec.Command(os.Args[0])
@@ -557,5 +583,17 @@ func TestAZombieOfTheGroupIsNotAMember(t *testing.T) {
 	m, ok := g.members()
 	if !ok || len(m) != 1 || m[0] != cmd.Process.Pid {
 		t.Fatalf("members %v %v: a zombie was counted", m, ok)
+	}
+}
+
+// LIVE-4 (task #2119, the rc.23 live test: "the child of git survived the timeout"): the wrapper of a run is the subreaper, so an orphan of a tool of the run is adopted by it even when it
+// is in a session of its own, and it must be reaped when it ends, not at the end of the run: waiting for the child's process group only left it a zombie for the whole run.
+func TestAnOrphanOfAnotherSessionThatIsKilledWhileTheRunGoesOnIsReapedAtOnce(t *testing.T) {
+	pf := filepath.Join(t.TempDir(), "pid")
+	r := start(t, "orphan-killed", "60", Options{Subreaper: true, Env: []string{"WSRUN_PIDFILE=" + pf}})
+	r.send(t, FrameEOF, nil)
+	r.wait(t, 15*time.Second)
+	if got := r.stdout.String(); !strings.Contains(got, "orphan=gone") {
+		t.Fatalf("the killed orphan was not reaped while the run went on: %q", got)
 	}
 }

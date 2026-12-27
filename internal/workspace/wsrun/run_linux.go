@@ -237,7 +237,7 @@ func reap(g *group, pid int, exited chan struct{}, bound, settle time.Duration) 
 	ok := false
 	for {
 		var ws syscall.WaitStatus
-		wpid, err := syscall.Wait4(-g.pgid, &ws, 0, nil)
+		wpid, err := syscall.Wait4(-1, &ws, 0, nil) // LIVE-4: any child, not only the group's: an orphan of another session is adopted here as the subreaper and must be reaped as it ends, not at the end of the run
 		if err == syscall.EINTR {
 			continue
 		}
@@ -257,7 +257,7 @@ func reap(g *group, pid int, exited chan struct{}, bound, settle time.Duration) 
 	left := 0
 	for !g.empty() && time.Now().Before(end) {
 		var ws syscall.WaitStatus
-		if wpid, err := syscall.Wait4(-g.pgid, &ws, syscall.WNOHANG, nil); err == nil && wpid > 0 {
+		if wpid, err := syscall.Wait4(-1, &ws, syscall.WNOHANG, nil); err == nil && wpid > 0 {
 			continue
 		}
 		if m, readable := g.members(); readable {
