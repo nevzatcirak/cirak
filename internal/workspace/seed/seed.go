@@ -556,6 +556,37 @@ func writeFileAtomic(r *os.Root, name, word string) error {
 	return d.Sync()
 }
 
+// maxWorkEntries bounds what the page's and the chooser's readers take from a work/ the container can fill with anything: more is an error (the reader fails closed), never a long scan
+// (task #2079, review #2076 P2-2).
+const maxWorkEntries = 4096
+
+var errTooManyEntries = errors.New("seed: too many entries in a directory the container writes")
+
+// listNamesBounded is listNames that stops at max entries and says so.
+func listNamesBounded(r *os.Root, max int) ([]string, error) {
+	d, err := r.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	var out []string
+	for {
+		ents, err := d.ReadDir(256)
+		for _, e := range ents {
+			if len(out) >= max {
+				return nil, errTooManyEntries
+			}
+			out = append(out, e.Name())
+		}
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
 func listNames(r *os.Root) ([]string, error) {
 	d, err := r.Open(".")
 	if err != nil {

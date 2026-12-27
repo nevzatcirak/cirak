@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -365,5 +366,29 @@ func TestADirectoryWhoseGitIsAFileOrALinkIsNotAnAgent(t *testing.T) {
 	_ = os.Symlink(filepath.Join(r.work, "main"), filepath.Join(r.work, "a5")) // a link to a real agent under another name
 	if ag, err := Agents(r.ws); err != nil || strings.Join(ag, ",") != "main" {
 		t.Errorf("Agents %v %v, want only main", ag, err)
+	}
+}
+
+// task #2079, review #2076 P2-2: a work/ the container filled with more entries than the readers take is an error, not a long scan.
+func TestAWorkDirectoryWithTooManyEntriesIsAnErrorForTheReaders(t *testing.T) {
+	aclOK(t)
+	r := newRig(t, nil)
+	r.real()
+	r.fillSource(filepath.Join(r.root, "SENTINEL"))
+	if err := r.s.Seed(context.Background(), r.layout2()); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxWorkEntries+10; i++ {
+		f, err := os.Create(filepath.Join(r.work, "x"+strconv.Itoa(i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+	}
+	if _, err := Agents(r.ws); err == nil {
+		t.Error("Agents listed a work/ with more entries than the bound")
+	}
+	if _, err := WorkNames(r.ws); err == nil {
+		t.Error("WorkNames listed a work/ with more entries than the bound")
 	}
 }
