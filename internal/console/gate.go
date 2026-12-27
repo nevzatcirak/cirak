@@ -107,6 +107,8 @@ type Options struct {
 	ProjectAudit func(ProjectAudit)
 	// Code turns the per-workspace code-server surface on (ADR-031 amendment, ADR-038 A1 CS1). nil leaves the gate as it was.
 	Code *CodeOptions
+	// OIDC turns the gate's own login through one OIDC provider on, beside the forward-auth path (LOGIN-L1, ADR-031 A4). nil leaves the gate byte for byte as it was.
+	OIDC *OIDCOptions
 }
 
 // Gate is the http.Handler of the console gate.
@@ -131,6 +133,8 @@ type Gate struct {
 	projectAudit func(ProjectAudit)
 	// code is the per-workspace code-server surface (ADR-038 A1 CS1); nil means it is off.
 	code *codeSurface
+	// oidc is the gate's own login (LOGIN-L1); nil means it is off and no /login route exists.
+	oidc *oidcLogin
 }
 
 var (
@@ -184,6 +188,14 @@ func NewGate(o Options) (*Gate, error) {
 		return nil, err
 	}
 	g.code = code
+	if o.OIDC != nil {
+		if g.oidc, err = newOIDCLogin(*o.OIDC); err != nil {
+			return nil, err
+		}
+		if !g.hosts[o.OIDC.LoginHost] {
+			return nil, errors.New("the OIDC login host must be one of console.hosts")
+		}
+	}
 	switch {
 	case o.ProjectsTransport != nil:
 		g.writeRT = o.ProjectsTransport
@@ -325,12 +337,24 @@ func headerValues(h http.Header, name string) []string {
 func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	setSecurityHeaders(w.Header())
 	peer := peerOf(r)
+	onCode := g.code != nil && g.code.hosts[strings.ToLower(r.Host)]
+	if !onCode && g.oidc != nil && strings.HasPrefix(r.URL.Path, loginPrefix) { // LOGIN-L1: the gate's own login; with no provider this branch does not exist
+		// D147: no count is looked at before a login route, and none of its failures counts into the budget of the forward-auth path (behind one proxy every browser is one peer)
+		g.serveLogin(w, r, peer)
+		return
+	}
+	// D148: the proxy secret is checked FIRST, in constant time, on every route (and a valid session of the gate's own login with it). A request that carries either is never refused by a failure
+	// count, none of its refusals is counted, and no count is looked at before that check: the failure budget slows only requests that brought neither. No list of "which refusal counts where" has to
+	// be complete: the budget is keyed on the peer, and a proven request has no peer of the budget's.
+	if g.proven(r, onCode) {
+		peer = provenPeer
+	}
 	if wait, blocked := g.budget.blocked(peer); blocked {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait/time.Second)+1))
 		g.refuse(w, peer, http.StatusTooManyRequests, "rate", false, target{})
 		return
 	}
-	if g.code != nil && g.code.hosts[strings.ToLower(r.Host)] { // the code host serves the code surface and nothing else
+	if onCode { // the code host serves the code surface and nothing else
 		g.serveCode(w, r, peer)
 		return
 	}
@@ -366,18 +390,14 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.refuse(w, peer, http.StatusForbidden, "origin", true, t)
 		return
 	}
-	// Gate 2: the shared secret, before the identity headers are looked at.
-	if !g.secretOK(r) {
-		g.refuse(w, peer, http.StatusForbidden, "secret", true, t)
+	// Gates 2 and 3: the shared secret, before the identity headers are looked at, then the identity pair (or, with the gate's own login on, a session of it).
+	op, via, reason := g.authenticate(r)
+	if reason != "" {
+		g.refuse(w, peer, http.StatusForbidden, reason, true, t)
 		return
 	}
-	// Gate 3: the identity pair.
-	if !g.identityOK(r) {
-		g.refuse(w, peer, http.StatusForbidden, "identity", true, t)
-		return
-	}
-	t.operator = g.ident.User
-	g.journal(Access{Operator: t.operator, Route: t.template, Outcome: "allowed", SessionID: t.session})
+	t.operator = op
+	g.journal(Access{Operator: t.operator, Route: t.template, Outcome: "allowed", SessionID: t.session, Via: via})
 	g.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), targetKey{}, t)))
 }
 
@@ -462,6 +482,39 @@ func originOK(r *http.Request, host string) bool {
 		return true
 	case 1:
 		return v[0] == "https://"+host
+	}
+	return false
+}
+
+// authenticate is gates 2 and 3 in one place. With the gate's own login off it is exactly the two checks that were here (the secret, then the pair) and says "secret" or "identity" as before.
+// With it on, a valid session of the gate wins; a request without one falls to the proxy path, whose refusals are the same words. It returns the operator, how it was proven ("" for the
+// proxy, "oidc" for a session: only the second is told in the journal) and the closed reason of a refusal.
+func (g *Gate) authenticate(r *http.Request) (operator, via, reason string) {
+	if g.oidc != nil {
+		if op, ok := g.oidc.session(r); ok {
+			return op, "oidc", ""
+		}
+	}
+	if !g.secretOK(r) {
+		return "", "", "secret"
+	}
+	if !g.identityOK(r) {
+		return "", "", "identity"
+	}
+	return g.ident.User, "", ""
+}
+
+// provenPeer is the budget key of a request that carried the right secret or a valid session (D148): the budget neither counts it nor blocks it.
+const provenPeer = "\x00proven"
+
+// proven says that the request carries the right proxy secret (checked first, in constant time) or, off the code host, a valid session of the gate's own login.
+func (g *Gate) proven(r *http.Request, onCode bool) bool {
+	if g.secretOK(r) {
+		return true
+	}
+	if g.oidc != nil && !onCode {
+		_, ok := g.oidc.session(r)
+		return ok
 	}
 	return false
 }
@@ -967,6 +1020,9 @@ func (b *budget) state(peer string, create bool) *peerState {
 }
 
 func (b *budget) blocked(peer string) (time.Duration, bool) {
+	if peer == provenPeer {
+		return 0, false
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.state(peer, false)
@@ -984,6 +1040,9 @@ func (b *budget) blocked(peer string) (time.Duration, bool) {
 }
 
 func (b *budget) fail(peer string) {
+	if peer == provenPeer {
+		return
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()

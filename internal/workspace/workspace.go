@@ -210,6 +210,7 @@ const (
 	ReasonLimits              = "workspace_limits"                // a project's limits are over the template's ceiling or not whole numbers (LIMITS-1)
 	ReasonSessionsNotArchived = "workspace_sessions_not_archived" // a session of the workspace is not archived (6.2)
 	ReasonBusy                = "workspace_busy"                  // an execution, a guard, an attached human or unreadable evidence holds the workspace (6.1)
+	ReasonInUse               = "workspace_in_use"                // STOP-BTN: a run, a submit, a wait for approval, a guard or an unknown end of the Bridges own is in the workspace: Stop anyway never stops it
 	// WIRE-1b (task #1528, D95 item 3): OpenCode in a docker workspace has no upstream yet: a closed reason of its own, not "not built"
 	ReasonOpenCodeNotWired = "workspace_opencode_not_wired"
 	// ADR-038 A3 UP2: a workspace already holds the most relay connections it may (64); the Upstream over the exec relay is refused for the next one

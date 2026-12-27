@@ -316,7 +316,7 @@ func TestAnUnreachableOrOversizeProjectsSocketIsABadGateway(t *testing.T) {
 
 // (the name is the one main has; LIMITS-1 made the count thirteen)
 func TestOnlyTwelvePostTemplatesExist(t *testing.T) {
-	if got := WriteTemplates(); len(got) != 14 || got[0] != "/projects" || got[1] != "/projects/{name}/onboard" || got[2] != "/projects/{name}/limits" || got[3] != "/workers/{name}/extensions/approve" || got[4] != "/workers/add" || got[5] != "/profiles/{name}" || got[6] != "/profiles/{name}/secrets/{secret}" || got[7] != "/profiles/{name}/opencode" || got[8] != "/profiles/{name}/connect/{account}" || got[9] != "/profiles/{name}/connect/{account}/cancel" || got[10] != "/workspaces/{id}/start" || got[11] != "/workspaces/{id}/stop" || got[12] != "/workspaces/{id}/clear-cache" || got[13] != "/workspaces/{id}/remove" {
+	if got := WriteTemplates(); len(got) != 15 || got[0] != "/projects" || got[1] != "/projects/{name}/onboard" || got[2] != "/projects/{name}/limits" || got[3] != "/workers/{name}/extensions/approve" || got[4] != "/workers/add" || got[5] != "/profiles/{name}" || got[6] != "/profiles/{name}/secrets/{secret}" || got[7] != "/profiles/{name}/opencode" || got[8] != "/profiles/{name}/connect/{account}" || got[9] != "/profiles/{name}/connect/{account}/cancel" || got[10] != "/workspaces/{id}/start" || got[11] != "/workspaces/{id}/stop" || got[12] != "/workspaces/{id}/clear-cache" || got[13] != "/workspaces/{id}/remove" {
 		t.Fatalf("write templates: %v", got)
 	}
 	// every path the gate allows for a read, and a spread of neighbours, refuses a POST without a call to either socket; the only POSTs that reach the
@@ -358,15 +358,25 @@ func TestWriteRefusalsCountAgainstTheBudgetOnlyWhenTheyAreAuthenticationFailures
 			t.Fatalf("round %d: %d", i, w.Code)
 		}
 	}
-	// a missing custom header or a foreign Origin is a cross-site signal: ten of them block the peer
+	// a foreign Origin from a request with no proof is a cross-site signal: ten of them block the peer for what brings no proof ...
+	noproof := func(r *http.Request) { r.Header.Del(HeaderGate); r.RemoteAddr = "10.8.8.8:1" }
 	for i := 0; i < failBudget; i++ {
-		serve(rig.g, wreq("/projects", regJSON, without("X-Cirak-Console-Action"), func(r *http.Request) { r.RemoteAddr = "10.8.8.8:1" }))
+		serve(rig.g, wreq("/projects", regJSON, noproof, with("Origin", "https://evil.example")))
 	}
-	if w := serve(rig.g, wreq("/projects", regJSON, func(r *http.Request) { r.RemoteAddr = "10.8.8.8:1" })); w.Code != 429 {
-		t.Errorf("after %d CSRF refusals the peer is not blocked: %d", failBudget, w.Code)
+	if w := serve(rig.g, wreq("/projects", regJSON, noproof)); w.Code != 429 {
+		t.Errorf("after %d refusals with no proof the peer is not blocked: %d", failBudget, w.Code)
 	}
-	if rig.proj.count() != 0 {
-		t.Error("a refused or blocked request reached the projects socket")
+	// ... but a request that carries the secret is refused for its own reason and never counted or stopped (D148)
+	for i := 0; i < 3*failBudget; i++ {
+		if w := serve(rig.g, wreq("/projects", regJSON, without("X-Cirak-Console-Action"), func(r *http.Request) { r.RemoteAddr = "10.8.8.8:1" })); w.Code != 403 {
+			t.Fatalf("CSRF refusal %d of the secret: %d", i, w.Code)
+		}
+	}
+	if w := serve(rig.g, wreq("/projects", regJSON, func(r *http.Request) { r.RemoteAddr = "10.8.8.8:1" })); w.Code != 200 {
+		t.Errorf("a good write of the secret after the CSRF refusals: %d", w.Code)
+	}
+	if rig.proj.count() != 1 {
+		t.Errorf("projects socket calls = %d, want 1 (only the good write)", rig.proj.count())
 	}
 }
 

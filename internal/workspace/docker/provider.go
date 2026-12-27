@@ -488,31 +488,44 @@ func (p *Provider) reserveHostMemory(ctx context.Context, r workspace.Record) (f
 		return nil, fail(err)
 	}
 	own, _ := p.limitsOf(r)
-	sum := own.MemoryMiB
-	running := map[workspace.ID]bool{}
-	var names []string // LIVE-1 (task #2120): the workspaces the sum counts, by label, for the sentence
-	for _, o := range recs {
-		if o.ID == r.ID || o.Status != workspace.StatusRunning {
-			continue
+	// LIVE-1 (task #2120): the sum names the workspaces it counts, by label, for the sentence; made again from the settled records (STOP-BTN) like the sum
+	sumOf := func(recs []workspace.Record) (int, []string) {
+		sum := own.MemoryMiB
+		running := map[workspace.ID]bool{}
+		var names []string
+		for _, o := range recs {
+			if o.ID == r.ID || o.Status != workspace.StatusRunning {
+				continue
+			}
+			running[o.ID] = true
+			names = append(names, recordLabel(o))
+			l, _ := p.limitsOf(o)
+			m := l.MemoryMiB
+			if h, ok := p.memResv[o.ID]; ok && h.mib > m { // FIX-2058 (review #2061 P2-1): a raise in flight of a running workspace counts at its new value until its record is put
+				m = h.mib
+			}
+			sum += m
 		}
-		running[o.ID] = true
-		names = append(names, recordLabel(o))
-		l, _ := p.limitsOf(o)
-		m := l.MemoryMiB
-		if h, ok := p.memResv[o.ID]; ok && h.mib > m { // FIX-2058 (review #2061 P2-1): a raise in flight of a running workspace counts at its new value until its record is put
-			m = h.mib
-		}
-		sum += m
-	}
-	for id, h := range p.memResv {
-		if id != r.ID && !running[id] {
-			sum += h.mib
-			for _, o := range recs { // a start in flight: its record is not running yet, but it counts
-				if o.ID == id {
-					names = append(names, recordLabel(o))
+		for id, h := range p.memResv {
+			if id != r.ID && !running[id] {
+				sum += h.mib
+				for _, o := range recs { // a start in flight: its record is not running yet, but it counts
+					if o.ID == id {
+						names = append(names, recordLabel(o))
+					}
 				}
 			}
 		}
+		return sum, names
+	}
+	sum, names := sumOf(recs)
+	if sum > p.cfg.HostMemoryMiB && p.settleStopped(ctx, recs, r.ID) {
+		// STOP-BTN (task #2123): a record that says `running` for a container the daemon says is stopped (by hand, a reboot, an OOM kill) counted for ever; the records are now the daemon's
+		// word and the sum is made again before the start is refused
+		if recs, err = p.cfg.Registry.List(ctx); err != nil {
+			return nil, fail(err)
+		}
+		sum, names = sumOf(recs)
 	}
 	if sum > p.cfg.HostMemoryMiB {
 		return nil, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonHostFull,
@@ -535,6 +548,27 @@ func (p *Provider) reserveHostMemory(ctx context.Context, r workspace.Record) (f
 			}
 		})
 	}, nil
+}
+
+// settleStopped brings the records of the running workspaces (but the one being started and the ones with a start or a raise in flight) to the daemon's word where the daemon says
+// `stopped`, and says whether it changed any. A daemon that cannot answer, or that does not know the container, changes nothing: the record stays and the memory counts. The caller holds memMu.
+func (p *Provider) settleStopped(ctx context.Context, recs []workspace.Record, self workspace.ID) bool {
+	changed := false
+	for _, o := range recs {
+		if o.ID == self || o.Status != workspace.StatusRunning {
+			continue
+		}
+		if _, inFlight := p.memResv[o.ID]; inFlight {
+			continue
+		}
+		if st, err := p.Status(ctx, o.ID); err != nil || st != workspace.StatusStopped {
+			continue
+		}
+		if _, err := p.put(ctx, o, workspace.StatusStopped); err == nil {
+			changed = true
+		}
+	}
+	return changed
 }
 
 func workspaceOf(r workspace.Record) workspace.Workspace {

@@ -259,12 +259,12 @@ func TestTheWorkspaceTemplatesDoNotReachAnyOtherSocketAndNoOtherWorkspacePOSTExi
 	var paths []string
 	paths = append(paths, exact...)
 	for _, p := range prefixes {
-		paths = append(paths, p+"x", p+wsGateA, p+wsGateA+"/start", p+wsGateA+"/stop", p+wsGateA+"/clear-cache", p+wsGateA+"/remove")
+		paths = append(paths, p+"x", p+wsGateA, p+wsGateA+"/start", p+wsGateA+"/stop", p+wsGateA+"/clear-cache", p+wsGateA+"/remove", p+wsGateA+"/stop-anyway")
 	}
 	paths = append(paths, "/workspaces", "/workspaces/", "/workspaces/"+wsGateA, "/workspaces/"+wsGateA+"/delete", "/workspaces/"+wsGateA+"/Remove", "/workspaces/"+wsGateA+"/remove/", "/workspaces/"+wsGateA+"/removal", "/workspaces/"+wsGateA+"/wake", "/workspaces/"+wsGateA+"/create",
 		"/workspaces/"+wsGateA+"/start/", "/workspaces/"+wsGateA+"/restart", "/workspaces/"+wsGateA+"/exec", "/workspaces/"+wsGateA+"/ports", "/workspaces/"+wsGateA+"/code",
 		"/api/workspaces/"+wsGateA+"/start", "/workspace/"+wsGateA+"/start", "/workspaces/"+wsGateA+".json",
-		"/workspaces/"+wsGateA+"/clear_cache", "/workspaces/"+wsGateA+"/clear-cache/", "/workspaces/"+wsGateA+"/cache", "/workspaces/"+wsGateA+"/cache/clear", "/workspaces/"+wsGateA+"/clear")
+		"/workspaces/"+wsGateA+"/stop_anyway", "/workspaces/"+wsGateA+"/stop-anyway/", "/workspaces/"+wsGateA+"/force-stop", "/workspaces/"+wsGateA+"/clear_cache", "/workspaces/"+wsGateA+"/clear-cache/", "/workspaces/"+wsGateA+"/cache", "/workspaces/"+wsGateA+"/cache/clear", "/workspaces/"+wsGateA+"/clear")
 	reaching := map[string]bool{}
 	for _, p := range paths {
 		rig := newWsGate(t, true)
@@ -285,7 +285,7 @@ func TestTheWorkspaceTemplatesDoNotReachAnyOtherSocketAndNoOtherWorkspacePOSTExi
 			}
 		}
 	}
-	if len(reaching) != 4 || !reaching["/workspaces/"+wsGateA+"/remove"] || !reaching["/workspaces/"+wsGateA+"/start"] || !reaching["/workspaces/"+wsGateA+"/stop"] || !reaching["/workspaces/"+wsGateA+"/clear-cache"] {
+	if len(reaching) != 5 || !reaching["/workspaces/"+wsGateA+"/remove"] || !reaching["/workspaces/"+wsGateA+"/stop-anyway"] || !reaching["/workspaces/"+wsGateA+"/start"] || !reaching["/workspaces/"+wsGateA+"/stop"] || !reaching["/workspaces/"+wsGateA+"/clear-cache"] {
 		t.Errorf("paths that reached the workspaces socket: %v, want exactly the four templates", reaching)
 	}
 }
@@ -389,6 +389,26 @@ func TestTheClearCacheTemplateReachesOnlyTheWorkspacesSocketAndIsAudited(t *test
 	}
 	rig = newWsGate(t, true)
 	if w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/clear-cache", `{"confirm":true}`)); w.Code == 200 || rig.wsp.count() != 0 {
+		t.Errorf("a body with a field: %d, socket calls %d", w.Code, rig.wsp.count())
+	}
+}
+
+// STOP-BTN (task #2123): the fourteenth template, POST /workspaces/{id}/stop-anyway, is proxied to the workspaces socket only, with the canonical `{}` body, and audited with its own
+// closed action stop_anyway (never as a plain stop).
+func TestTheStopAnywayTemplateReachesOnlyTheWorkspacesSocketAndIsAuditedAsItself(t *testing.T) {
+	rig := newWsGate(t, true)
+	if w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/stop-anyway", " { } ")); w.Code != 200 {
+		t.Fatalf("stop-anyway: %d %s", w.Code, w.Body.String())
+	}
+	if rig.others() != 0 || rig.wsp.count() != 1 || rig.wsp.calls[0].URL.Path != "/workspaces/"+wsGateA+"/stop-anyway" || rig.wsp.bodies[0] != `{}` {
+		t.Fatalf("calls: other %d workspaces %d", rig.others(), rig.wsp.count())
+	}
+	want := ProjectAudit{Event: "workspace_stop_anyway", Operator: testUser, Route: "/workspaces/{id}/stop-anyway", Workspace: wsGateA, Action: "stop_anyway", Outcome: "accepted"}
+	if len(rig.audit) != 1 || rig.audit[0] != want {
+		t.Errorf("audit %+v, want %+v", rig.audit, want)
+	}
+	rig = newWsGate(t, true)
+	if w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/stop-anyway", `{"force":true}`)); w.Code == 200 || rig.wsp.count() != 0 {
 		t.Errorf("a body with a field: %d, socket calls %d", w.Code, rig.wsp.count())
 	}
 }
