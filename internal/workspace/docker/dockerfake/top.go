@@ -67,6 +67,26 @@ func (d *Daemon) endsAtOnce(c *Container) (int, bool) {
 		}
 		return 0, false
 	}
+	if len(cmd) == 5 && cmd[0] == d.P.WrapperPath && cmd[1] == "bundle" { // PUB-1: the bundle helper runs its one command and ends
+		if d.OldWrapper {
+			return 125, true
+		}
+		if d.Bundle == nil {
+			return 0, true
+		}
+		var mounts []map[string]any
+		hc, _ := c.Body["HostConfig"].(map[string]any)
+		ms, _ := hc["Mounts"].([]any)
+		for _, m := range ms {
+			if mm, ok := m.(map[string]any); ok {
+				mounts = append(mounts, mm)
+			}
+		}
+		if code := d.Bundle(cmd[2:], mounts); code >= 0 {
+			return code, true
+		}
+		return 0, false
+	}
 	if len(cmd) == 3 && cmd[0] == d.P.WrapperPath && cmd[1] == "clean" { // WS-CLEAN: the cleaner runs its one command and ends
 		if d.OldWrapper {
 			return 125, true

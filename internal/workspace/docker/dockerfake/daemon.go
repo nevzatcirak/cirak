@@ -69,7 +69,9 @@ type Daemon struct {
 	Clean func(word string, mounts []map[string]any) int
 	// Export answers an export helper container (WS-DELETE-2: its command is the wrapper's `export <max-bytes>`): called with the bound and the mounts of the create body when it is started;
 	// the result is its exit code (a negative one: it does not end); nil ends it at once with 0.
-	Export         func(max string, mounts []map[string]any) int
+	Export func(max string, mounts []map[string]any) int
+	// Bundle answers a bundle helper container (PUB-1: its command is the wrapper's `bundle <agent> <base> <max-bytes>`): called with those three words and the mounts; nil answers 0.
+	Bundle         func(args []string, mounts []map[string]any) int
 	FailOn         string // "METHOD /path-suffix": answer 500 to that request
 	FailExecStart  bool   // the start of every exec answers 500
 	ForgetFinished bool   // UP2: a relay exec that has ended is gone for the exec inspect (404) while the container still lists its id, as a daemon that prunes finished instances does

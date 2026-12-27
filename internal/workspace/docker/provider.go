@@ -89,6 +89,7 @@ var (
 type Provider struct {
 	cfg        Config
 	readExport func(scratch, claudeDir string, max int64, emit func(wslife.Item) error) (wslife.NotKept, error) // a test replaces it (the fake daemon writes no files); nil is the real reader
+	bundleDir  string                                                                                           // a test points the reading of the bundle at a real directory (the fake daemon and file system write none); empty is the scratch directory
 	daemonUID  uint32                                                                                           // the owner of the daemon's socket (CheckSocket): the one named user of the workspace plane besides the Bridge (W7-ACL, D103)
 	eng        *Engine
 	mu         sync.Mutex
