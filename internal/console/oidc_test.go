@@ -519,6 +519,7 @@ func TestTheClaimsOfAnIDTokenAreCheckedOneByOne(t *testing.T) {
 		"an expiry that is a string":            with("exp", "9999999999"),
 		"issued in the future":                  with("iat", float64(now.Add(time.Hour).Unix())),
 		"no iat (OIDC Core 2: REQUIRED)":        without("iat"),
+		"an iat 31 s ahead (the skew is 30 s)":  with("iat", float64(now.Add(31*time.Second).Unix())),
 		"not before in the future":              with("nbf", float64(now.Add(time.Hour).Unix())),
 		"an iat that is a string":               with("iat", "1"),
 		"no sub":                                without("sub"),
@@ -540,6 +541,7 @@ func TestTheClaimsOfAnIDTokenAreCheckedOneByOne(t *testing.T) {
 		"a one-element list":                with("aud", []any{"cirak"}),
 		"an expiry inside the skew":         with("exp", float64(now.Add(-10*time.Second).Unix())),
 		"an iat inside the skew":            with("iat", float64(now.Add(10*time.Second).Unix())),
+		"an iat 29 s ahead":                 with("iat", float64(now.Add(29*time.Second).Unix())),
 		"no nbf (judged only when present)": without("nbf"),
 		"an nbf inside the skew":            with("nbf", float64(now.Add(10*time.Second).Unix())),
 	}
