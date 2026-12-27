@@ -3,6 +3,66 @@
 Operator-facing changes that need an action on upgrade. The GitHub release page carries the generated changelog; this file carries what an
 operator must do.
 
+## v0.1.0-rc.25 (what main holds at the cut-off; see the last part for what is not in it)
+
+This part is written for the person who runs Cirak and its workspaces.
+
+### Before you upgrade
+
+1. **No file to copy.** `workspaces.json`, `projects.json`, the profiles and the archive entries each get an optional field (`owner`, and `machine` for a workspace, see "Who owns a record", below), but this release **never writes it**: the files stay byte for byte what rc.24 wrote. Copying them as for rc.24 does no harm, but nothing needs it.
+2. **Going back.** To go back to rc.24: stop the service, install the older release, start it. rc.24 reads every record of this release unchanged. Two things it refuses, and you take them out before you go back: a `publish` part of `config.json` (rc.24 knows no `publish.*` key: `unknown config key`) and the mode `publish` of a lifecycle root (rc.24 knows no such mode). The two files publishing writes in `projects.registry_dir` (`published.json`, `publish_switches.json`) and the token file are left where they are; rc.24 does not read them, and the branches already at GitHub stay there.
+3. **Parts folder: build it again if you will publish.** Publishing makes its bundle in a helper container (the export helper of rc.24, with the template's image, no network, the work tree read-only) that runs the new command `cirak-ws-run bundle`, which comes from the parts folder. Without a new parts folder everything else runs as before, and a publication fails with nothing pushed. Build and pin it as for rc.24. **No new worker image** is needed.
+4. **A template's idle time now counts.** If a template names `lifecycle.idle_stop_minutes`, its workspaces are stopped after that time from now on, not after the lifecycle file's (see below). Read your templates before you upgrade.
+
+### Publishing an agent's branch to GitHub (off until you turn it on)
+
+**What it does.** Chat's new tool `publish_branch {project, workspace?, agent, pull_request?, idempotency_key}` takes an agent's commits from a **stopped** workspace of a project and pushes them to the project's own GitHub repository as a branch the Bridge names itself, `cirak/<workspace>/<agent>`. With `pull_request` it also opens a **draft** pull request for that branch (title and body checked first; a text that mentions a person with `@` is refused, never rewritten). A second publication moves the same branch on and finds the same pull request; the same `idempotency_key` gives the recorded answer, also after a restart. `create_session{project}` says `can_publish` first. The console's project pages list the last publications, and **Forget this branch** (or `cirak publish forget`) makes the Bridge stop calling a branch its own.
+
+**What it never does.** It never pushes to `main` or to the default branch, never pushes by force, never deletes a branch, and **Cirak never merges** a pull request (D150), never makes a tag or a release. It never publishes a change of `.github/` or of a CODEOWNERS file (`publish_workflow_change`, `publish_codeowners_change`: push those by hand). It never publishes a running workspace (`publish_workspace_running`: stop it first, its work is kept) or a workspace made before agents could share one (`publish_layout_old`: "layout 1", for example an old `main`). The bundle is made with no network and a read-only work tree, and it is checked on the Bridge's side before anything is pushed (one branch, the Bridge's own history, at most `publish.max_commits` commits, `publish.max_bundle_bytes` and `publish.max_object_bytes`). At most `publish.max_per_hour` publications an hour (10) and `publish.max_open_pull_requests` open pull requests of the Bridge's (10). The token is in no answer, no log and no audit line.
+
+**It is off until three things are done, in this order.**
+1. **The configuration** (yours, on the host; read by the Bridge at start): `publish.enabled = 1`; `publish.credential_file`, a path of its own (**not** `projects.credential_file`; the file need not exist yet); `publish.credential_helper`, the helper git asks for the token (a regular file of the service user, executable, not group- or other-writable); the mode `publish` on the lifecycle root that is `projects.clone_root`; and `publish.accept_same_user = 1` **where a harness may run with a shell as the Bridge's own user** (Claude in `single_user` mode, any OpenCode). With that statement you say that the token file is in the agent's reach, that the token is a fine-grained token of **one** repository and that `main` of it is protected by a ruleset; the Bridge cannot verify either, and without the statement it refuses to start with a sentence that names both. The start refuses a missing mode, a missing helper and an unsafe token file, by the key; a token file that is not there yet never stops it (D158).
+2. **The token, in the console** (Projects, the Publishing card): a fine-grained token (`github_pat_...`; a classic `ghp_...` is refused) and its expiry date. It is written once to `publish.credential_file` (mode 0600) and never shown again. Until then publishing says "not set up yet" (`publish_no_credential`). `cirak doctor` warns 14 days before the expiry.
+3. **Two switches, both off:** the operator's switch on the Publishing card (where a harness shares the Bridge's user it asks the two statements again, in words) and one switch per project on its page. The Bridge asks GitHub whether the repository is private; a **public** repository, or one it could not read, also needs the project's own "public yes".
+
+The console's card, the switches and Forget need `console.projects_socket`. **Read `docs/deploy/PUBLISHING_RUNBOOK.md` before you start:** what a token with "Contents: write" can still do in your repository (tags, releases, a merge where nobody else must approve), the three rulesets that narrow it, why your CI then runs on a branch before a person has read it, one trial publication, and what each refusal means (`publish_credential_rejected`, `publish_token_scope`, `publish_remote_changed`, ...).
+
+**Who is affected.** Nobody until you turn it on. **What to do.** If you want it: GitHub first (token, rulesets), then the configuration and a restart, then the console.
+
+### Who owns a record (ADR-042, the first step)
+
+Cirak has one owner and one machine. This release writes that down in the code, so that a later release can have more: a workspace's record, a project's entry, a profile and an archive entry may hold `owner` (and a workspace `machine`); **absent means the one owner (`default`) and this machine (`server`)**, and this release never writes either. A record that names another owner or machine is refused, not read as yours. The audit lines that name a principal now also carry `owner=default`, and a format 2 template accepts the key `owner` (only `default`). Nothing changes in what you see or do.
+
+**Who is affected.** Readers of the audit log: a line has one more key at its end.
+
+### A template's idle time counts
+
+A template of format 2 could already say `lifecycle.idle_stop_minutes` (10 to 1440), but the idle stop used the lifecycle file's `idle_stop_minutes` (default 60) for every workspace. A workspace is now stopped after its template's time when the template names one; a template that names none, and a workspace whose template is no longer known, keep the lifecycle file's time. The floor for a workspace of an earlier release (D122) still applies.
+
+**Who is affected.** Operators whose template names its own time (the maintainer's says 30): those workspaces stop sooner than in rc.24.
+
+### `list_catalog` says what it could not read
+
+`list_catalog` used to fail as a whole when the OpenCode server could not be reached, although a project's workspaces do not need it (the "Known limit" of rc.24). It now answers with the projects and profiles it has, `sessions: []` and `unavailable: [{part: "opencode_sessions", reason}]`; the OpenCode listing gets 8 of the 10 seconds, so a hung server leaves time for the rest. `list_sessions` names a part it left out the same way (`opencode_sessions`, `claude_sessions`). The reasons are closed words (`upstream_unavailable`, `timeout`, `error`, `not_listed`), never an upstream's text, and `unavailable` is absent when every part was read. `list_catalog` lists OpenCode sessions only; asked for `harness_name: claudecode` it now says `unavailable: [{claude_sessions, not_listed}]` instead of a bare empty list.
+
+### What is off in this release
+
+- **OAuth for the connector.** `/mcp` now takes an access token of the OAuth store in `auth.mode` `oauth` and `both` (checked on every request: unexpired, grant not revoked, issued for this server's `/mcp`; a revoke takes effect without a restart). But `cirak doctor` and `config check` do not check that mode yet, and it has not been tried against the real Claude connector: **keep `auth.mode = bearer`** (the default), which is unchanged byte for byte.
+- **Sign-in to the console through an OIDC provider.** As in rc.24: with the default `console.login = proxy` nothing changes. The console's own state of the sign-in (draft, tested, on, `cirak console login ...`) is not in this release.
+- **Publishing** is in this release but off until you turn it on (above).
+
+### What is not in this release
+
+- **Publishing a running workspace** without a stop, and **publishing a layout 1 workspace's `/work`** (ADR-022 A3 section 17): each has its own refusal instead.
+- **More than one owner or machine** (ADR-042 beyond its first step).
+- **The console's sign-in state** (LOGIN-L2a) and the OAuth checks of `doctor` and `config check` (S5) and its live test (S6).
+- **Archiving one agent** of a workspace from the console, and **the out-of-memory sentence**, as in rc.24.
+This list is rebuilt from the open pull requests at tag time; anything merged by then moves into a part above.
+
+### For the reader of the records
+
+Publishing: ADR-022 A3 (PUB-1 `publish_branch`, PUB-2 the pull request, PUB-3 sections 14 and 15 the console's card and switches, sections 16 and 17 WALK-25 and D158), D150, D151, D152, D155, D156, D158, `docs/CONTRACTS.md`, `docs/deploy/PUBLISHING_RUNBOOK.md`. Owner and machine: ADR-042 section 13 (M0), `docs/CONTRACTS.md` ("ADR-042 M0"). A template's idle time: ADR-038 (the idle-stop table), `docs/CONTRACTS.md`. What `list_catalog` could not read: `docs/CONTRACTS.md` (G2-CAT). OAuth at `/mcp`: ADR-039 section 10 (S4).
+
 ## v0.1.0-rc.24 (what main holds at the cut-off; see the last part for what is not in it)
 
 This part is written for the person who runs Cirak and its workspaces.
