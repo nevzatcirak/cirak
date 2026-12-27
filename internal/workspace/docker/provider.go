@@ -111,6 +111,9 @@ type Provider struct {
 	projRuns   func(project string) int
 	memMu      sync.Mutex // FIX-2022: the check of the host memory bound and the reservation that follows it are one step under this lock
 	memResv    map[workspace.ID]memReservation
+	toolMu     sync.Mutex // TOOLCHAIN-3: the first-open installer, one at a time per workspace, and who is running it now
+	toolLocks  map[workspace.ID]chan struct{}
+	preparing  map[workspace.ID]int
 }
 
 // runAcquire takes one of the workspace's run slots when fewer than max runs hold one; false is a full workspace (the caller refuses the run: no queue, a queued run is a run whose start

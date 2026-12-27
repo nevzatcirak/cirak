@@ -359,7 +359,7 @@ func TestARefusedPostWithoutTheFormTokenGetsNoPageNoTokenAndSpendsNoTry(t *testi
 	if pair == wrong {
 		wrong = "YYYYYYYYYY"
 	}
-	for name, tok := range map[string]string{"garbage": "garbage", "empty": "", "one byte off": ft[:len(ft)-1] + "0"} {
+	for name, tok := range map[string]string{"garbage": "garbage", "empty": "", "one byte off": oneByteOff(ft)} {
 		for i := 0; i < oauthstore.MaxTries+2; i++ { // more than the tries a code has
 			code, hdr, body := f.send(t, http.MethodPost, "/authorize", formType, formBody(rid, tok, wrong))
 			if code != 403 {
@@ -424,5 +424,29 @@ func TestTheConsentPageSaysTwoMinutesUnpairedAndTenAtMost(t *testing.T) {
 	_, _, page := f.get(t, f.query(nil))
 	if !strings.Contains(page, "two minutes") || !strings.Contains(page, "ten minutes") || strings.Contains(page, "This request ends after ten minutes.") {
 		t.Errorf("the page does not state the lives:\n%s", page)
+	}
+}
+
+// oneByteOff is the token with its last byte changed to another one. It was `ft[:len(ft)-1] + "0"`, which is the token itself when the token ends in "0" (1 time in 16 for hex): a flaky
+// case found in #2049 (FIX-2057).
+func oneByteOff(ft string) string {
+	if ft == "" {
+		return "0"
+	}
+	last := "0"
+	if strings.HasSuffix(ft, "0") {
+		last = "1"
+	}
+	return ft[:len(ft)-1] + last
+}
+
+func TestOneByteOffIsNeverTheTokenItself(t *testing.T) {
+	for _, ft := range []string{"abc0", "abc1", "0", "ffff0000", "x"} {
+		if got := oneByteOff(ft); got == ft || len(got) != len(ft) || got[:len(got)-1] != ft[:len(ft)-1] {
+			t.Errorf("oneByteOff(%q) = %q", ft, got)
+		}
+	}
+	if oneByteOff("") == "" {
+		t.Error("an empty token gave an empty one")
 	}
 }

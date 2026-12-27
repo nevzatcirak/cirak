@@ -145,6 +145,8 @@ type WorkspaceView struct {
 	// Only a number and a flag: the sentence is built here, from closed words, never from a git message.
 	RefreshFailed  bool
 	RepoAgeSeconds int64
+	// TOOLCHAIN-3 (ADR-038 A11 slice 2): one sentence per toolchain the repository asks for that could not be installed at this open; each is checked again here (toolSentenceOK).
+	ToolProblems string // the sentences joined by "\n" (a view stays comparable)
 }
 
 // ProjectWorkspaces is the workspace source for a project: WorkDir and the view of the workspace. A WorkspaceSessions that does not implement it cannot open a project.
@@ -185,6 +187,9 @@ type WorkspaceInfo struct {
 	// Note is one sentence, only when the repository could not be refreshed before this workspace was first filled: it says how old the copy is. Built from a closed template and a
 	// rounded age (RepoStaleNote); never git's words, a URL or a path.
 	Note string `json:"note,omitempty"`
+	// ToolProblems: one sentence for each toolchain the repository asks for (a version file) that was not installed when the workspace opened; the workspace opened anyway and works with what the
+	// image has. Never more than 8, each built from closed words (the tool, the version, the reason) and checked again here.
+	ToolProblems []string `json:"tool_problems,omitempty"`
 }
 
 // workspaceReasons are the only words `reason` can carry: not_seeded (the project's files are not in the workspace: nothing seeds it yet), no_github_login (the profile has no
@@ -230,6 +235,11 @@ func workspaceInfoOf(id string, v WorkspaceView) *WorkspaceInfo {
 	if !w.Seeded {
 		w.Reason = "not_seeded" // the truth, whatever the source said: a session is never reported as having the repository when it does not
 	}
+	for _, s := range strings.Split(v.ToolProblems, "\n") {
+		if len(w.ToolProblems) < 8 && toolSentenceOK(s) {
+			w.ToolProblems = append(w.ToolProblems, s)
+		}
+	}
 	if w.Seeded {
 		w.Branch, w.BranchUnknown = SafeBranch(v.Branch)
 		if v.RefreshFailed {
@@ -238,6 +248,11 @@ func workspaceInfoOf(id string, v WorkspaceView) *WorkspaceInfo {
 	}
 	return w
 }
+
+// toolSentencePattern is the shape of a tool problem's sentence: "<Tool> <version> was not installed: <words>." with the closed tools and a version of the installer's own pattern.
+var toolSentencePattern = regexp.MustCompile(`^(Java|Node|Python|Go) [0-9A-Za-z._+-]{1,40} was not installed: [a-z][a-z ()'.,-]{3,120}\.$`)
+
+func toolSentenceOK(s string) bool { return len(s) <= 220 && toolSentencePattern.MatchString(s) }
 
 // RepoStaleNote is the one sentence of a project's workspace that was filled from a clone the Bridge could not refresh (ADR-033 A1, WP5). The age is rounded down to one unit (minutes, hours or
 // days; "less than a minute" below one; capped at 3650 days; an age that is not known says so), so the sentence has a closed shape.
