@@ -183,6 +183,8 @@ type e2eRig struct {
 	apps      string
 	tree      fstest.MapFS
 	p         *docker.Provider
+	// templates, in the real-Docker rig, is the template set the provider was made over (the console's limits are checked against it)
+	templates *workspace.Templates
 	// rebuild, in the real-Docker rig, makes the provider, the ensurer and the router again over another parts directory (an upgrade); nil elsewhere
 	rebuild func(appsDir string)
 	ens     *workspaceEnsurer

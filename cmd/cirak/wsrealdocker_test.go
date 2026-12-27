@@ -402,6 +402,7 @@ func newRealRigApps(t *testing.T, appsName string) *e2eRig {
 		t.Fatal(err)
 	}
 	r.sock = sock
+	r.templates = ts
 	fsx := realFS{FS: docker.OSFS(), sock: sock}
 	if err := fsx.SetACL(r.state, false, docker.TraverseACL(realDaemonUID)); err != nil {
 		t.Fatalf("the state directory cannot hold an access list on this runner: %v", err)
@@ -1321,4 +1322,343 @@ func TestRealDockerTheInstallerReadsTheVersionFileOfTheAgentsOwnDirectory(t *tes
 	if s := sentence(s2); !strings.HasPrefix(s, "Node 98.98.98 was not installed: ") {
 		t.Errorf("the second agent: %q", s)
 	}
+}
+
+// WALK-23 (task #2087): the whole way of rc.23 in one case, as the maintainer goes through it, through the Bridge's own paths (create_session, send_prompt, the console's projects socket).
+//  1. a project workspace as rc.22 made it (layout 1: /work is the repository, no layout file; the old parts directory; the swap value of rc.22; no limits in its record) with a session and an
+//     uncommitted change; the new Bridge starts, the workspace is re-made at its next start, the session goes on, the change is there;
+//  2. in that layout 1 workspace another agent name is refused in plain words;
+//  3. the number of workspaces of the project is set to 2 through the projects socket (the body the form sends, projects.EncodeLimits); a second workspace is made from Chat with two agents,
+//     both run at once and both write;
+//  4. the memory of the project is raised in place through the same socket while the workspaces run; the daemon and the record agree; a run after it works;
+//  5. the Bridge is restarted: both workspaces and all sessions are still there and go on.
+func TestRealDockerTheWholeWayOfRc23(t *testing.T) {
+	r := newRealRigApps(t, "apps-rc22")
+	oldApps := r.apps
+	ctx := context.Background()
+	cloneRoot := filepath.Join(realDir(t), "clones")
+	project := filepath.Join(cloneRoot, "api")
+	if err := os.MkdirAll(filepath.Join(project, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitHere(t, project, "init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(project, "README.md"), []byte("the api project\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "src", "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitHere(t, project, "add", "-A")
+	gitHere(t, project, "commit", "-q", "-m", "init")
+	githome := filepath.Join(realDir(t), "githome")
+	if err := os.Mkdir(githome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// the project registry is the real one (the file the console's socket writes), not a map: the form's POST changes what the Bridge reads at its next create and run
+	pcfg := &projects.Config{RemoteAllow: []string{"acme"}, CloneRoot: cloneRoot, RegistryDir: githome, DefaultHarnesses: []string{projects.HarnessClaude}, MaxProjects: 4, CloneMaxBytes: 1 << 30, OnboardPerHour: 10}
+	preg, err := projects.Open(pcfg, map[string]bool{projects.HarnessClaude: true}, true)
+	if err != nil {
+		t.Fatalf("the project registry: %v", err)
+	}
+	t.Cleanup(preg.Close)
+	if _, err := preg.Add("api", "acme/api", []string{projects.HarnessClaude}, false); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if err := preg.SetState("api", projects.StateRegistered, projects.StateCloned); err != nil {
+		t.Fatalf("SetState: %v", err)
+	}
+	pw := &projectsWiring{cfg: pcfg, reg: preg}
+	sockPath := filepath.Join(sockDir(t), "projects.sock")
+	var psock *projectsSocket
+	t.Cleanup(func() { psock.Close() })
+	wire := func(rc22 bool) func(*lifecycleWiring, *workspaceRuntime, *claudewire.Harness, *security.Policy) {
+		return func(lc *lifecycleWiring, rt *workspaceRuntime, harness *claudewire.Harness, policy *security.Policy) {
+			rt.defaultTemplate = "go-worker"
+			rt.templates = r.templates
+			rt.hostMemoryMiB = 8192
+			wireProjectBindings(lc, rt, pw, harness, policy) // the production wiring of a project's workspaces and of the console's limits
+			if rc22 {
+				rt.Ensurer().seeder.layout2 = false // the seeder of rc.22: no sharing, /work is the repository
+			}
+			psock.Close()
+			s, err := openProjectsSocketWith(psEnv(map[string]string{"CIRAK_CONSOLE_PROJECTS_SOCKET": sockPath}), pw, false, projectLimitsCheck(rt), limitsApplier(rt))
+			if err != nil || s == nil {
+				t.Fatalf("the projects socket: %v %v", s, err)
+			}
+			psock = s
+		}
+	}
+	// the console's POST: the body the form sends (the six fields, projects.EncodeLimits), over the socket
+	post := func(l projects.Limits) (int, string) {
+		t.Helper()
+		c := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", sockPath)
+		}}, Timeout: 60 * time.Second}
+		req, _ := http.NewRequest(http.MethodPost, "http://projects.invalid/projects/api/limits", bytes.NewReader(projects.EncodeLimits(l)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Cirak-Operator", "nevzatcirak")
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatalf("the limits POST: %v", err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	// a call that may be refused: the plain words of the refusal, not a failure of the test
+	try := func(c *sdk.ClientSession, tool string, args map[string]any) (map[string]any, string) {
+		t.Helper()
+		cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+		res, err := c.CallTool(cctx, &sdk.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			return nil, err.Error()
+		}
+		if res.IsError {
+			var txt []string
+			for _, ct := range res.Content {
+				if tc, ok := ct.(*sdk.TextContent); ok {
+					txt = append(txt, tc.Text)
+				}
+			}
+			return nil, strings.Join(txt, " ")
+		}
+		var m map[string]any
+		b, _ := json.Marshal(res.StructuredContent)
+		_ = json.Unmarshal(b, &m)
+		return m, ""
+	}
+	seenRe := regexp.MustCompile(`seen (\d+) earlier turn`)
+	lastSeen := func(transcript string) int { // the number the run says it has seen: the transcript's last line
+		t.Helper()
+		b, err := os.ReadFile(transcript)
+		if err != nil {
+			t.Fatalf("the transcript %s: %v", transcript, err)
+		}
+		ls := strings.Split(strings.TrimSpace(string(b)), "\n")
+		m := seenRe.FindStringSubmatch(ls[len(ls)-1])
+		if m == nil {
+			t.Fatalf("the last line of %s says no number of turns: %s", transcript, ls[len(ls)-1])
+		}
+		n, _ := strconv.Atoi(m[1])
+		return n
+	}
+	runIn := func(c *sdk.ClientSession, sid, key, text string) {
+		t.Helper()
+		sent := rcall(t, c, "send_prompt", map[string]any{"session_id": sid, "prompt": text, "idempotency_key": key})
+		if done := rawait(t, c, sent["execution_id"].(string)); done["state"] != "completed" {
+			t.Fatalf("the run %q (%s) ended %v", text, key, done)
+		}
+	}
+	memOf := func(name string) string {
+		return strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", "{{.HostConfig.Memory}}", name))
+	}
+
+	// ---- step 1: a workspace as rc.22 made it
+	cs := rehearsalBridgeWith(t, r, wire(true))
+	id := workspaceIDFor(realBridge, project)
+	wsDir := filepath.Join(r.state, string(id))
+	name := docker.ContainerName(id)
+	created := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-walk-0001"})
+	sid, _ := created["session_id"].(string)
+	if !strings.HasPrefix(sid, "claudecode:") {
+		t.Fatalf("create_session = %v", created)
+	}
+	t.Logf("step 1: the answer of the rc.22 style create_session: %v", created["workspace"])
+	if _, err := os.Stat(filepath.Join(wsDir, "layout")); err == nil {
+		t.Fatal("the workspace of the rc.22 style Bridge has a layout file: it is not layout 1")
+	}
+	if _, err := os.Stat(filepath.Join(wsDir, "work", ".git")); err != nil {
+		t.Fatalf("/work is not the repository itself in the rc.22 style workspace: %v", err)
+	}
+	transcript1 := filepath.Join(wsDir, "claude", "projects", "-work", strings.TrimPrefix(sid, "claudecode:")+".jsonl")
+	runIn(cs, sid, "realdocker-walk-0002", "read src/main.go")
+	if n := lastSeen(transcript1); n != 1 {
+		t.Fatalf("the first run saw %d turns, want 1", n)
+	}
+	change := filepath.Join(wsDir, "work", "UNCOMMITTED.txt")
+	if err := os.WriteFile(change, []byte("not committed\n"), 0o644); err != nil {
+		t.Fatalf("the change in /work: %v", err)
+	}
+	if err := r.p.Stop(ctx, id); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	// what rc.22 left: the swap value (2 x memory, as a daemon that accounts swap stores a create without one) and a record with no limits
+	if strings.TrimSpace(dockerCLI(t, "", "info", "--format", "{{.SwapLimit}}")) == "true" {
+		mem := memOf(name)
+		var memN int64
+		if _, err := fmt.Sscan(mem, &memN); err != nil || memN <= 0 {
+			t.Fatalf("the memory of the container: %q %v", mem, err)
+		}
+		dockerCLI(t, "", "update", "--memory", mem, "--memory-swap", fmt.Sprint(2*memN), name)
+	}
+	r.store.mu.Lock()
+	rec := r.store.recs[id]
+	t.Logf("step 1: the record the new code made: limits %+v", rec.Limits)
+	rec.Limits = workspace.Limits{}
+	r.store.recs[id] = rec
+	r.store.mu.Unlock()
+	// the new Bridge: a second parts directory, the same tree; the provider made again over it
+	newApps := filepath.Join(filepath.Dir(oldApps), "apps-rc23")
+	copyTree(t, oldApps, newApps)
+	r.rebuild(newApps)
+	cs2 := rehearsalBridgeWith(t, r, wire(false))
+	if err := r.p.Start(ctx, id); err != nil {
+		t.Fatalf("step 1: Start over the new parts: %v", err)
+	}
+	if m := dockerCLI(t, "", "inspect", "-f", `{{range .Mounts}}{{.Destination}}={{.Source}}{{"\n"}}{{end}}`, name); !strings.Contains(m, "/opt/cirak="+newApps+"\n") || strings.Contains(m, oldApps) {
+		t.Errorf("step 1: the re-made container is not over the new parts:\n%s", m)
+	}
+	if b, err := os.ReadFile(change); err != nil || string(b) != "not committed\n" {
+		t.Errorf("step 1: the uncommitted change: %q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(wsDir, "layout")); err == nil {
+		t.Error("step 1: the re-make gave the layout 1 workspace a layout file")
+	}
+	runIn(cs2, sid, "realdocker-walk-0003", "read src/main.go")
+	if n := lastSeen(transcript1); n != 2 {
+		t.Errorf("step 1: the run after the re-make saw %d turns, want 2 (the session goes on)", n)
+	}
+
+	// ---- step 2: another agent name in that workspace is refused in plain words
+	_, said := try(cs2, "create_session", map[string]any{"harness": "claudecode", "project": "api", "agent": "second", "idempotency_key": "realdocker-walk-0004"})
+	t.Logf("step 2: the refusal of another agent in a layout 1 workspace: %q", said)
+	if said == "" || !strings.Contains(said, "workspace_agent_layout") {
+		t.Errorf("step 2: another agent name in a layout 1 workspace: %q, want a refusal with workspace_agent_layout", said)
+	}
+	for _, w := range []string{"made before", "the one agent main", "without an agent name", "second workspace"} { // plain words: why, and the ways on (WALK-23)
+		if !strings.Contains(said, w) {
+			t.Errorf("step 2: the refusal lacks %q: %q", w, said)
+		}
+	}
+	if strings.Contains(said, "/work") && strings.Contains(said, string(id)) || strings.Contains(said, r.state) {
+		t.Errorf("step 2: the refusal tells a path or the state directory: %q", said)
+	}
+	if _, err := os.Stat(filepath.Join(wsDir, "work", "second")); err == nil {
+		t.Error("step 2: a refused agent got a directory")
+	}
+
+	// ---- step 3: two workspaces, two agents in the second
+	idB := namedWorkspaceIDForGen(realBridge, project, "b", 1)
+	if _, said := try(cs2, "create_session", map[string]any{"harness": "claudecode", "project": "api", "workspace": "b", "idempotency_key": "realdocker-walk-0005"}); !strings.Contains(said, "workspace_names_full") {
+		t.Errorf("step 3: a second workspace before the number is raised: %q, want workspace_names_full", said)
+	}
+	if code, body := post(projects.Limits{MaxWorkspaces: 2}); code != http.StatusOK {
+		t.Fatalf("step 3: the number of workspaces POST: %d %s", code, body)
+	} else {
+		t.Logf("step 3: the answer of the console to the number of workspaces: %s", body)
+	}
+	var bSess []string
+	for i, agent := range []string{"main", "a2"} {
+		c := rcall(t, cs2, "create_session", map[string]any{"harness": "claudecode", "project": "api", "workspace": "b", "idempotency_key": fmt.Sprintf("realdocker-walk-001%d", i)})
+		w, _ := c["workspace"].(map[string]any)
+		if w == nil || w["name"] != "b" || w["id"] != string(idB) || w["agent"] != agent || w["directory"] != "/work/"+agent {
+			t.Fatalf("step 3: session %d of b: the workspace of the answer is %v, want b agent %s", i+1, c["workspace"], agent)
+		}
+		bSess = append(bSess, c["session_id"].(string))
+	}
+	dirB := filepath.Join(r.state, string(idB))
+	// both run at once: both hang, both are running together, both are interrupted
+	var hung []string
+	for i, s := range bSess {
+		h := rcall(t, cs2, "send_prompt", map[string]any{"session_id": s, "prompt": "hang", "idempotency_key": fmt.Sprintf("realdocker-walk-002%d", i)})
+		hung = append(hung, h["execution_id"].(string))
+	}
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		if rcall(t, cs2, "get_execution_status", map[string]any{"execution_id": hung[0]})["state"] == "running" && rcall(t, cs2, "get_execution_status", map[string]any{"execution_id": hung[1]})["state"] == "running" {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	for i, h := range hung {
+		if st := rcall(t, cs2, "get_execution_status", map[string]any{"execution_id": h})["state"]; st != "running" {
+			t.Errorf("step 3: the run %d of workspace b is %v, want both running at once", i+1, st)
+		}
+	}
+	if n := r.p.RunsOf(idB); n != 2 {
+		t.Errorf("step 3: the provider counts %d runs in workspace b, want 2", n)
+	}
+	for _, h := range hung {
+		rcall(t, cs2, "interrupt_execution", map[string]any{"execution_id": h})
+		rawait(t, cs2, h)
+	}
+	for i, s := range bSess {
+		runIn(cs2, s, fmt.Sprintf("realdocker-walk-003%d", i), "write a file and run a command")
+	}
+	for _, ag := range []string{"main", "a2"} {
+		if b, err := os.ReadFile(filepath.Join(dirB, "work", ag, "made.txt")); err != nil || string(b) != "written by the run\n" {
+			t.Errorf("step 3: b work/%s/made.txt: %q %v", ag, b, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(wsDir, "work", "made.txt")); err == nil {
+		t.Error("step 3: a write in b shows in the first workspace")
+	}
+
+	// ---- step 4: the memory of the project is raised in place while both run
+	const raised = 768
+	for _, n := range []string{name, docker.ContainerName(idB)} {
+		if got := memOf(n); got != fmt.Sprint(512<<20) {
+			t.Errorf("step 4: the memory of %s before the raise: %s", n, got)
+		}
+	}
+	code, body := post(projects.Limits{MemoryMiB: raised, MaxWorkspaces: 2})
+	t.Logf("step 4: the answer of the console to the raise: %d %s", code, body)
+	if code != http.StatusOK {
+		t.Fatalf("step 4: the memory POST: %d %s", code, body)
+	}
+	for _, w := range []workspace.ID{id, idB} {
+		n := docker.ContainerName(w)
+		if got := memOf(n); got != fmt.Sprint(int64(raised)<<20) {
+			t.Errorf("step 4: the daemon's memory of %s after the raise: %s, want %d", w, got, int64(raised)<<20)
+		}
+		if sw := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", "{{.HostConfig.MemorySwap}}", n)); sw != memOf(n) {
+			t.Logf("step 4: the swap of %s is %s with the memory %s", n, sw, memOf(n))
+		}
+		r.store.mu.Lock()
+		got := r.store.recs[w].Limits.MemoryMiB
+		r.store.mu.Unlock()
+		if got != raised {
+			t.Errorf("step 4: the record of %s says %d MiB, the daemon %s", w, got, memOf(n))
+		}
+	}
+	runIn(cs2, sid, "realdocker-walk-0040", "read src/main.go")
+	if n := lastSeen(transcript1); n != 3 {
+		t.Errorf("step 4: the run after the raise saw %d turns, want 3", n)
+	}
+	runIn(cs2, bSess[0], "realdocker-walk-0041", "read src/main.go")
+
+	// ---- step 5: the Bridge is restarted
+	seenB := []int{lastSeen(filepath.Join(dirB, "claude", "projects", "-work-main", strings.TrimPrefix(bSess[0], "claudecode:")+".jsonl")),
+		lastSeen(filepath.Join(dirB, "claude", "projects", "-work-a2", strings.TrimPrefix(bSess[1], "claudecode:")+".jsonl"))}
+	r.rebuild(r.apps)
+	cs3 := rehearsalBridgeWith(t, r, wire(false))
+	for _, w := range []workspace.ID{id, idB} {
+		if out := strings.Fields(dockerQuiet("ps", "-a", "--filter", "name=^"+docker.ContainerName(w), "--format", "{{.Names}}")); len(out) != 1 {
+			t.Errorf("step 5: the containers of %s after the restart: %v", w, out)
+		}
+	}
+	runIn(cs3, sid, "realdocker-walk-0050", "read src/main.go")
+	if n := lastSeen(transcript1); n != 4 {
+		t.Errorf("step 5: the first workspace's session saw %d turns after the restart, want 4", n)
+	}
+	for i, s := range bSess {
+		runIn(cs3, s, fmt.Sprintf("realdocker-walk-006%d", i), "read src/main.go")
+	}
+	after := []int{lastSeen(filepath.Join(dirB, "claude", "projects", "-work-main", strings.TrimPrefix(bSess[0], "claudecode:")+".jsonl")),
+		lastSeen(filepath.Join(dirB, "claude", "projects", "-work-a2", strings.TrimPrefix(bSess[1], "claudecode:")+".jsonl"))}
+	for i := range after {
+		if after[i] <= seenB[i] {
+			t.Errorf("step 5: session %d of b saw %d turns after the restart, %d before: the session did not go on", i+1, after[i], seenB[i])
+		}
+	}
+	if b, err := os.ReadFile(change); err != nil || string(b) != "not committed\n" {
+		t.Errorf("step 5: the uncommitted change after the restart: %q %v", b, err)
+	}
+	for _, ag := range []string{"main", "a2"} {
+		if b, err := os.ReadFile(filepath.Join(dirB, "work", ag, "made.txt")); err != nil || string(b) != "written by the run\n" {
+			t.Errorf("step 5: b work/%s/made.txt after the restart: %q %v", ag, b, err)
+		}
+	}
+	_ = created
 }

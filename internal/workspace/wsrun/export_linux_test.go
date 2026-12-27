@@ -5,10 +5,12 @@ package wsrun
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -537,5 +539,113 @@ func TestTheOverridesGoToGitAsCountedKeyValueVariablesExactly(t *testing.T) {
 	}
 	if e := (&exportGit{}).env(); strings.Contains(strings.Join(e, "\n"), "GIT_CONFIG_COUNT") {
 		t.Error("an empty list sets a count")
+	}
+}
+
+// a repository whose configuration names n filter drivers: n program keys to close
+func withDrivers(t *testing.T, n int) string {
+	t.Helper()
+	w := workTree(t)
+	write(t, filepath.Join(w, "b.dat"), "b\n")
+	gitIn(t, w, "add", "b.dat")
+	gitIn(t, w, "commit", "-q", "-m", "dat")
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		b.WriteString("[filter \"d" + strconv.Itoa(i) + "\"]\n\tclean = /bin/false\n")
+	}
+	f, err := os.OpenFile(filepath.Join(w, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("\n" + b.String())
+	_ = f.Close()
+	return w
+}
+
+// FIX #2090 P3-2: the bound of 2048 closed programs is tested at its edge, and the refusal is the over-bound code with its own words, not the generic "a step failed".
+func TestARepositoryThatNamesMoreThan2048ProgramsRefusesTheExportWithTheOverBoundCode(t *testing.T) {
+	if maxExportOverrides != 2048 {
+		t.Fatalf("maxExportOverrides = %d, the record says 2048", maxExportOverrides)
+	}
+	// the export's own command line already makes some closable keys visible: the edge is counted from them
+	g0 := &exportGit{git: needGit(t), work: withDrivers(t, 0)}
+	if err := g0.closeFilters(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	base := len(g0.over)
+	if code, _, se := runExport(t, withDrivers(t, 2048-base), 1<<20); code != 0 {
+		t.Errorf("2048 programs: exit %d: %s", code, se)
+	}
+	code, s, se := runExport(t, withDrivers(t, 2049-base), 1<<20)
+	if code != ExitExportOverBound || !strings.Contains(se, "too many programs") || strings.Contains(se, "a step failed") {
+		t.Errorf("2049 programs: exit %d, stderr %q", code, se)
+	}
+	if names, _ := os.ReadDir(s); len(names) != 0 {
+		t.Errorf("a refused export left %d files", len(names))
+	}
+}
+
+// oldGit is a git that ignores GIT_CONFIG_COUNT, as one older than 2.31 does: the real git behind a script that drops the variable.
+func oldGit(t *testing.T) string {
+	t.Helper()
+	real := needGit(t)
+	p := filepath.Join(t.TempDir(), "git")
+	write(t, p, "#!/bin/sh\nunset GIT_CONFIG_COUNT\nexec "+real+" \"$@\"\n")
+	if err := os.Chmod(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// FIX #2090 P3-1: a git that does not read the overrides closes nothing, so the export is refused with its own code when there is something to close, and nothing is written.
+func TestAGitThatIgnoresTheOverridesRefusesTheExportWhenAProgramIsToBeClosed(t *testing.T) {
+	needGit(t)
+	run := func(w, git string) (int, string, string) {
+		s := t.TempDir()
+		var se bytes.Buffer
+		return exportUnder(w, s, 1<<20, git, Options{Stderr: &se}), s, se.String()
+	}
+	code, s, se := run(withDrivers(t, 1), oldGit(t))
+	if code != ExitExportGitIgnoresOverrides || !strings.Contains(se, "git does not read") {
+		t.Errorf("an old git, a filter to close: exit %d, stderr %q", code, se)
+	}
+	if names, _ := os.ReadDir(s); len(names) != 0 {
+		t.Errorf("a refused export left %d files", len(names))
+	}
+	if code, _, se := run(withDrivers(t, 1), needGit(t)); code != 0 {
+		t.Errorf("the control, a git that reads them: exit %d: %s", code, se)
+	}
+}
+
+func TestTheCanaryIsOneMoreCountedVariableOnlyWhileItIsAsked(t *testing.T) {
+	g := &exportGit{over: [][2]string{{"core.editor", ""}}, probe: true}
+	have := map[string]bool{}
+	for _, e := range g.env() {
+		have[e] = true
+	}
+	for _, w := range []string{"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_1=cirak.export-canary", "GIT_CONFIG_VALUE_1=1"} {
+		if !have[w] {
+			t.Errorf("the probe's environment lacks %q: %v", w, g.env())
+		}
+	}
+	g.probe = false
+	for _, e := range g.env() {
+		if strings.Contains(e, "canary") {
+			t.Errorf("the canary stays in the environment: %q", e)
+		}
+	}
+}
+
+// a git that answers the canary with another value (it read something else than it was given) is not trusted either
+func TestAGitThatReadsBackAnotherValueForTheCanaryRefusesTheExport(t *testing.T) {
+	real := needGit(t)
+	p := filepath.Join(t.TempDir(), "git")
+	write(t, p, "#!/bin/sh\nfor a in \"$@\"; do if [ \"$a\" = \"--get\" ]; then echo 0; exit 0; fi; done\nexec "+real+" \"$@\"\n")
+	if err := os.Chmod(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var se bytes.Buffer
+	if code := exportUnder(withDrivers(t, 1), t.TempDir(), 1<<20, p, Options{Stderr: &se}); code != ExitExportGitIgnoresOverrides {
+		t.Errorf("exit %d: %s", code, se.String())
 	}
 }

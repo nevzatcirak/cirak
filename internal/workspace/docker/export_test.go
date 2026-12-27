@@ -157,6 +157,10 @@ func TestTheExitCodesOfTheHelperAreTheClosedAnswersOfTheExport(t *testing.T) {
 		name string
 	}{
 		{wsrun.ExitExportOverBound, func(e error) bool { return errors.Is(e, wslife.ErrOverBound) }, "over the bound"},
+		{wsrun.ExitExportGitIgnoresOverrides, func(e error) bool {
+			var w *workspace.Error
+			return errors.As(e, &w) && w.Code == workspace.CodeForbidden && w.Reason == workspace.ReasonExportUnverified
+		}, "a git that ignores the overrides"},
 		{125, func(e error) bool {
 			var w *workspace.Error
 			return errors.As(e, &w) && w.Reason == workspace.ReasonWrapperOld

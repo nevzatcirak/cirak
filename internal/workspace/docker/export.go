@@ -125,6 +125,8 @@ func (s helperExport) Export(ctx context.Context, id workspace.ID, emit func(wsl
 	case 0:
 	case wsrun.ExitExportOverBound:
 		return wslife.NotKept{}, wslife.ErrOverBound
+	case wsrun.ExitExportGitIgnoresOverrides:
+		return wslife.NotKept{}, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonExportUnverified} // the image's git cannot close what the repository names: no export, nothing removed
 	case 125:
 		return wslife.NotKept{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonWrapperOld}
 	default:

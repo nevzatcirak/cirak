@@ -256,6 +256,8 @@ const (
 	ExportScratch = "/scratch"
 
 	ExitExportOverBound = 3
+	// ExitExportGitIgnoresOverrides: the git of the image does not read GIT_CONFIG_COUNT (it is older than 2.31), so no program the repository names could be closed: the export is refused, nothing runs (review #2090 P3-1).
+	ExitExportGitIgnoresOverrides = 4
 )
 
 // the names of the files the export writes under the scratch directory; the Bridge reads exactly these.
