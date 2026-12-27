@@ -1,6 +1,8 @@
 package console
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 
 	"github.com/nevzatcirak/cirak/internal/config"
@@ -26,11 +28,18 @@ type LoginState struct {
 	Store    *loginstate.Store
 	Provider config.ConsoleLoginProvider
 	Mode     string // console.login
+	Host     string // the login host: the first of console.hosts
 }
 
-func (s *LoginState) settings() loginstate.Settings {
-	return loginstate.Settings{Digest: s.Provider.Digest(), Identities: s.Provider.Subs()}
+// LoginSettings is what a state is reached for: the provider's settings and the host the flow runs on (the first of console.hosts, which is in the redirect URI), so that moving the
+// console to another host returns the provider to draft like any other change of it (FIX-2197, R2199 P3). The secret's VALUE at the same path is not part of it: it is a file the
+// operator may rotate without a change of the provider, and the test the operator makes after a rotation is the proof.
+func LoginSettings(p config.ConsoleLoginProvider, host string) loginstate.Settings {
+	h := sha256.Sum256([]byte(p.Digest() + "\x00host\x00" + host))
+	return loginstate.Settings{Digest: hex.EncodeToString(h[:]), Identities: p.Subs()}
 }
+
+func (s *LoginState) settings() loginstate.Settings { return LoginSettings(s.Provider, s.Host) }
 
 // SignIn implements LoginStateGate.
 func (s *LoginState) SignIn() bool {
@@ -59,7 +68,7 @@ func CheckWayIn(c Config) error {
 	if c.Login != "oidc" {
 		return nil
 	}
-	if len(c.Providers) != 1 || c.LoginStateFile == "" {
+	if len(c.Providers) != 1 || c.LoginStateFile == "" || len(c.Hosts) == 0 {
 		return errors.New("console.login=oidc needs one provider in console.login_providers and console.login_state_file")
 	}
 	st := &loginstate.Store{Path: c.LoginStateFile}
@@ -68,7 +77,7 @@ func CheckWayIn(c Config) error {
 		return errors.New("console.login=oidc: the login state file cannot be read (" + err.Error() + "): the gate does not start with the forward-auth path closed and no way in; run `cirak console login reset`")
 	}
 	p := c.Providers[0]
-	if err := loginstate.WayIn(c.Login, r, loginstate.Settings{Digest: p.Digest(), Identities: p.Subs()}, true); err != nil {
+	if err := loginstate.WayIn(c.Login, r, LoginSettings(p, c.Hosts[0]), true); err != nil {
 		return errors.New("console.login=oidc would leave no way in (" + err.Error() + "): the provider must be on, for these settings, with a tested identity; `cirak console login reset` makes the forward-auth path the way in again")
 	}
 	return nil

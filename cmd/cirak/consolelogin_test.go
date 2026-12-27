@@ -1,12 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/config"
+	"github.com/nevzatcirak/cirak/internal/console"
 	"github.com/nevzatcirak/cirak/internal/console/loginstate"
 )
 
@@ -24,7 +26,7 @@ func loginRig(t *testing.T, mode string) (*consoleRig, *loginstate.Store, logins
 	if err != nil {
 		t.Fatal(err)
 	}
-	return r, &loginstate.Store{Path: state}, loginstate.Settings{Digest: ps[0].Digest(), Identities: ps[0].Subs()}
+	return r, &loginstate.Store{Path: state}, console.LoginSettings(ps[0], "console.example.test")
 }
 
 func TestLoginCommandWalksDraftTestedOnAndOff(t *testing.T) {
@@ -139,5 +141,97 @@ func TestConfigCheckRefusesLoginOidcWithoutAWayIn(t *testing.T) {
 	checkConsoleLogin(rep, func(k string) string { return env[k] }, os.Getuid())
 	if rep.code() == 0 {
 		t.Fatalf("oidc with a provider that was never tested passed config check")
+	}
+}
+
+// FIX-2197 (R2201 P2-1, D144): the commands that change the way in leave an audit line.
+func readAudit(t *testing.T, st *loginstate.Store) []map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(st.Path + ".audit")
+	if err != nil {
+		t.Fatalf("no audit file: %v", err)
+	}
+	var out []map[string]any
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatalf("%q: %v", l, err)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func TestEveryCommandThatChangesTheWayInWritesOneAuditLine(t *testing.T) {
+	r, st, _ := loginRig(t, "oidc")
+	run := func(sub string) string {
+		r.out.Reset()
+		r.errb.Reset()
+		runConsoleLogin([]string{sub}, r.deps)
+		return r.out.String()
+	}
+	run("status")
+	if _, err := os.Stat(st.Path + ".audit"); err == nil {
+		t.Fatal("status wrote an audit line: it changes nothing")
+	}
+	run("on") // refused: no test
+	out := run("test")
+	run("off") // refused too (nothing is on: still no way... it is allowed under oidc? the provider is not on), whatever the outcome it is audited
+	run("reset")
+	lines := readAudit(t, st)
+	if len(lines) != 4 {
+		t.Fatalf("lines: %v", lines)
+	}
+	want := []struct{ action, outcome, reason string }{{"on", "refused", "login_not_tested"}, {"ticket", "done", ""}, {"", "", ""}, {"reset", "done", ""}}
+	for i, w := range want {
+		if i == 2 {
+			if lines[i]["action"] != "off" || lines[i]["event"] != "console_login" {
+				t.Errorf("line 2: %v", lines[i])
+			}
+			continue
+		}
+		if lines[i]["action"] != w.action || lines[i]["outcome"] != w.outcome || (w.reason != "" && lines[i]["reason"] != w.reason) || lines[i]["event"] != "console_login" {
+			t.Errorf("line %d: %v, want %+v", i, lines[i], w)
+		}
+		if int(lines[i]["uid"].(float64)) != os.Geteuid() {
+			t.Errorf("line %d uid %v", i, lines[i]["uid"])
+		}
+	}
+	b, _ := os.ReadFile(st.Path + ".audit")
+	tk := out[strings.Index(out, "ticket=")+7:]
+	if strings.Contains(string(b), strings.TrimSpace(tk)) || strings.Contains(string(b), "ticket=") {
+		t.Fatal("the ticket is in the audit file")
+	}
+}
+
+func TestAnAuditLineThatCannotBeWrittenIsSaidAndNeverStopsTheReset(t *testing.T) {
+	r, st, _ := loginRig(t, "oidc")
+	if err := os.Mkdir(st.Path+".audit", 0o700); err != nil { // the audit file cannot be opened
+		t.Fatal(err)
+	}
+	if code := runConsoleLogin([]string{"reset"}, r.deps); code != 0 {
+		t.Fatalf("reset: %d %q", code, r.errb.String())
+	}
+	if !strings.Contains(r.errb.String(), "WARNING: the audit line could not be written") {
+		t.Fatalf("stderr: %q", r.errb.String())
+	}
+	if rec, _ := st.Read(); !rec.Forced {
+		t.Fatal("reset not done")
+	}
+}
+
+func TestTheLoginCommandsRefuseRootButStatus(t *testing.T) {
+	r, st, _ := loginRig(t, "both")
+	r.deps.uid = 0
+	for _, sub := range []string{"on", "off", "test", "reset"} {
+		if code := runConsoleLogin([]string{sub}, r.deps); code == 0 || !strings.Contains(r.errb.String(), "not as root") {
+			t.Errorf("%s as root: %d %q", sub, code, r.errb.String())
+		}
+	}
+	if _, err := os.Stat(st.Path); err == nil {
+		t.Fatal("root wrote the state file")
+	}
+	if code := runConsoleLogin([]string{"status"}, r.deps); code != 0 {
+		t.Fatalf("status as root: %d", code)
 	}
 }

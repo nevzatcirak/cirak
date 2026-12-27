@@ -35,7 +35,7 @@ func newL2Rig(t *testing.T, mode string, k oidctest.Knobs, subs ...string) *l2Ri
 		}
 		o.Identities = ids
 		l.st = &loginstate.Store{Path: filepath.Join(t.TempDir(), "login-state.json")}
-		l.state = &LoginState{Store: l.st, Provider: config.ConsoleLoginProvider{Issuer: o.Issuer, ClientID: o.ClientID, ClientSecretFile: "/etc/cirak/oidc.secret", Identities: ids}, Mode: mode}
+		l.state = &LoginState{Store: l.st, Provider: config.ConsoleLoginProvider{Issuer: o.Issuer, ClientID: o.ClientID, ClientSecretFile: "/etc/cirak/oidc.secret", Identities: ids}, Mode: mode, Host: testHost}
 		o.State = l.state
 	})
 	l.st.Now = l.oidcRig.now
@@ -241,11 +241,11 @@ func TestAStateOfOtherSettingsDoesNotCount(t *testing.T) {
 func TestCheckWayInRefusesOidcWithoutAProviderThatIsOnAndTested(t *testing.T) {
 	st := &loginstate.Store{Path: filepath.Join(t.TempDir(), "s.json")}
 	p := config.ConsoleLoginProvider{Issuer: "https://id.example.com", ClientID: "c", ClientSecretFile: "/s", Identities: []config.ConsoleLoginIdentity{{Sub: "a"}}}
-	c := Config{Login: "oidc", Providers: []config.ConsoleLoginProvider{p}, LoginStateFile: st.Path}
+	c := Config{Login: "oidc", Providers: []config.ConsoleLoginProvider{p}, LoginStateFile: st.Path, Hosts: []string{"console.example.test"}}
 	if err := CheckWayIn(c); err == nil {
 		t.Fatal("oidc with a provider that was never tested")
 	}
-	set := loginstate.Settings{Digest: p.Digest(), Identities: p.Subs()}
+	set := LoginSettings(p, "console.example.test")
 	_ = st.Test(set, "a")
 	if err := CheckWayIn(c); err == nil {
 		t.Fatal("oidc with a provider that is tested and not on")
@@ -305,5 +305,22 @@ func TestUnderBothAnOnProviderDoesNotCloseTheProxyPath(t *testing.T) {
 	}
 	if !l.g.proven(req("GET", "/health"), false) {
 		t.Fatal("proven")
+	}
+}
+
+// FIX-2197 (R2199 P3): the host the flow runs on is part of what a state is reached for.
+func TestAProviderOnForOneLoginHostIsDraftForAnother(t *testing.T) {
+	l := newL2Rig(t, "both", oidctest.Knobs{})
+	l.turnOn(t)
+	if !l.state.SignIn() {
+		t.Fatal("on")
+	}
+	moved := *l.state
+	moved.Host = "console-new.example.test"
+	if moved.SignIn() {
+		t.Fatal("the console moved to another host and the provider is still on")
+	}
+	if a, b := LoginSettings(l.state.Provider, "a.example.test"), LoginSettings(l.state.Provider, "b.example.test"); a.Digest == b.Digest {
+		t.Fatal("two hosts share a digest")
 	}
 }

@@ -212,7 +212,7 @@ func TestTheFileIsPrivateAndWrittenWhole(t *testing.T) {
 		t.Fatalf("%v %v", fi, err)
 	}
 	ents, _ := os.ReadDir(filepath.Dir(s.Path))
-	if len(ents) != 1 {
+	if len(ents) != 2 { // the state file and its lock file
 		t.Fatalf("a temporary file is left: %v", ents)
 	}
 	b, _ := os.ReadFile(s.Path)

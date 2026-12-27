@@ -57,9 +57,25 @@ func runConsoleLogin(args []string, d consoleDeps) int {
 		fmt.Fprintln(d.stderr, "cirak console login: console.login_state_file is not set; the provider has no state to change")
 		return 1
 	}
+	if sub != "status" && d.uid == 0 { // a state file written by root cannot be read by the service user: the gate would then keep the forward-auth path open and refuse to start
+		fmt.Fprintln(d.stderr, "cirak console login: run it as the service user, not as root")
+		return 1
+	}
 	st := &loginstate.Store{Path: cfg.LoginStateFile}
+	// audited reports a command in `<state file>.audit` (D144, FIX-2197); a line that cannot be written is said and never stops the way back in
+	audited := func(action string, err error) {
+		out := loginstate.OutcomeDone
+		if err != nil {
+			out = loginstate.OutcomeRefused
+		}
+		if aerr := st.Audit(action, out, err, int(d.uid)); aerr != nil {
+			fmt.Fprintf(d.stderr, "cirak console login: WARNING: the audit line could not be written (%v)\n", aerr)
+		}
+	}
 	if sub == "reset" { // the way back in needs nothing else: no provider, no host, not even a readable file
-		if err := st.Reset(); err != nil {
+		err := st.Reset()
+		audited(loginstate.ActionReset, err)
+		if err != nil {
 			fmt.Fprintf(d.stderr, "cirak console login: reset: %v\n", err)
 			return 1
 		}
@@ -71,7 +87,11 @@ func runConsoleLogin(args []string, d consoleDeps) int {
 		return 1
 	}
 	p := cfg.Providers[0]
-	set := loginstate.Settings{Digest: p.Digest(), Identities: p.Subs()}
+	if len(cfg.Hosts) == 0 {
+		fmt.Fprintln(d.stderr, "cirak console login: console.hosts is empty")
+		return 1
+	}
+	set := console.LoginSettings(p, cfg.Hosts[0])
 	fail := func(err error) int {
 		fmt.Fprintf(d.stderr, "cirak console login %s: refused: %v\n", sub, err)
 		return 1
@@ -98,6 +118,7 @@ func runConsoleLogin(args []string, d consoleDeps) int {
 			return fail(errors.New("console.hosts is empty"))
 		}
 		tk, err := st.NewTicket()
+		audited(loginstate.ActionTicket, err)
 		if err != nil {
 			return fail(err)
 		}
@@ -105,13 +126,17 @@ func runConsoleLogin(args []string, d consoleDeps) int {
 		fmt.Fprintf(d.stdout, "Open this link in a browser within %d minutes and sign in as one of the identities of the provider; it works once:\n%s\n", int(loginstate.TicketFor/time.Minute), u.String())
 		return 0
 	case "on":
-		if err := st.On(set); err != nil {
+		err := st.On(set)
+		audited(loginstate.ActionOn, err)
+		if err != nil {
 			return fail(err)
 		}
 		fmt.Fprintln(d.stdout, "the provider is on")
 		return 0
 	case "off":
-		if err := st.Off(cfg.Login, set); err != nil {
+		err := st.Off(cfg.Login, set)
+		audited(loginstate.ActionOff, err)
+		if err != nil {
 			return fail(err)
 		}
 		fmt.Fprintln(d.stdout, "the provider is off")

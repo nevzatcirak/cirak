@@ -95,6 +95,8 @@ type Store struct {
 	Path string
 	Now  func() time.Time
 	mu   sync.Mutex
+	// afterRead is a test hook: it runs in Test between the read and the write.
+	afterRead func()
 }
 
 func (s *Store) now() time.Time {
@@ -173,6 +175,9 @@ func (s *Store) write(r Record) error {
 	if err := os.Rename(name, s.Path); err != nil {
 		return ErrBadState
 	}
+	if err := syncDir(dir); err != nil { // the rename is durable before the caller is told: a power cut cannot bring back the record before a reset
+		return ErrBadState
+	}
 	return nil
 }
 
@@ -231,14 +236,20 @@ func WayIn(mode string, r Record, set Settings, haveProvider bool) error {
 // Test records a passed test: sub is the subject the provider's ID token named, and it must be one of the identities. A record of other settings starts again from draft. A provider
 // that is on stays on (a second test refreshes the time); one that is draft or tested becomes tested.
 func (s *Store) Test(set Settings, sub string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if !set.has(sub) || !subRE.MatchString(sub) {
 		return ErrNoIdentity
 	}
 	r, err := s.Read()
 	if err != nil {
 		return err
+	}
+	if s.afterRead != nil {
+		s.afterRead()
 	}
 	if r.Digest != set.Digest {
 		r = Record{Version: 1, State: Draft, Digest: set.Digest, Forced: r.Forced, ResetAt: r.ResetAt}
@@ -252,8 +263,11 @@ func (s *Store) Test(set Settings, sub string) error {
 
 // On turns the provider on. It needs a test of exactly these settings, passed at most ten minutes ago. It also ends the reset's mark: the provider is the way in again.
 func (s *Store) On(set Settings) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	r, err := s.Read()
 	if err != nil {
 		return err
@@ -270,8 +284,11 @@ func (s *Store) On(set Settings) error {
 
 // Off turns the provider off (back to tested: the test still stands). It is refused when it would leave no way in.
 func (s *Store) Off(mode string, set Settings) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	r, err := s.Read()
 	if err != nil {
 		return err
@@ -288,17 +305,35 @@ func (s *Store) Off(mode string, set Settings) error {
 
 // Reset is the break-glass (D144, DQ-OIDC-4): from a shell as the service user, every provider becomes draft, console.login is read as `proxy`, and the identities are kept (they are
 // the configuration's, not the file's). It cannot be refused: it is the way back in.
+//
+// It takes the inter-process lock when it can; when it cannot (the lock file is not usable, or another process holds it too long) it goes on without it, since the way back in is never refused,
+// and it then reads the file back: a write of the gate that began before it and landed after it is seen (the mark is gone) and the reset is written again (FIX-2197).
 func (s *Store) Reset() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r, _ := s.Read() // a file that cannot be read is replaced
-	return s.write(Record{Version: 1, State: Draft, Digest: r.Digest, Forced: true, ResetAt: s.now().UTC()})
+	if un, err := s.flock(); err == nil {
+		defer un()
+	}
+	var last error
+	for i := 0; i < 5; i++ {
+		r, _ := s.Read() // a file that cannot be read is replaced
+		if last = s.write(Record{Version: 1, State: Draft, Digest: r.Digest, Forced: true, ResetAt: s.now().UTC()}); last != nil {
+			return last
+		}
+		if back, err := s.Read(); err == nil && back.Forced && back.State == Draft {
+			return nil
+		}
+	}
+	return ErrBadState
 }
 
 // NewTicket makes the one test ticket (it replaces any earlier): the returned value is shown once, only its hash is kept.
 func (s *Store) NewTicket() (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	r, err := s.Read()
 	if err != nil {
 		return "", err
@@ -320,8 +355,11 @@ var ticketRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // TakeTicket spends the test ticket: it must be the one asked for, not used and not old. It is gone after the first try that names it rightly; a wrong value spends nothing.
 func (s *Store) TakeTicket(ticket string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return ErrNoTicket
+	}
+	defer unlock()
 	if !ticketRE.MatchString(ticket) {
 		return ErrNoTicket
 	}
