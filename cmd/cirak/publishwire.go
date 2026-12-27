@@ -46,12 +46,16 @@ func envInt(env func(string) string, key string, def int) int {
 
 // publishConfig is the publisher's configuration from the validated environment.
 func publishConfig(env func(string) string, pcfg *projects.Config) publish.Config {
-	return publish.Config{Enabled: true, CredentialFile: env("CIRAK_PUBLISH_CREDENTIAL_FILE"), Helper: env("CIRAK_PUBLISH_CREDENTIAL_HELPER"),
+	c := publish.Config{Enabled: true, CredentialFile: env("CIRAK_PUBLISH_CREDENTIAL_FILE"), Helper: env("CIRAK_PUBLISH_CREDENTIAL_HELPER"),
 		MaxBundleBytes: int64(envInt(env, "CIRAK_PUBLISH_MAX_BUNDLE_BYTES", publish.DefaultMaxBundleBytes)), MaxCommits: envInt(env, "CIRAK_PUBLISH_MAX_COMMITS", publish.DefaultMaxCommits),
 		MaxPaths: publish.DefaultMaxPaths, MaxPerHour: envInt(env, "CIRAK_PUBLISH_MAX_PER_HOUR", publish.DefaultMaxPerHour), RegistryDir: pcfg.RegistryDir, CloneRoot: pcfg.CloneRoot,
 		CloneMaxBytes:   pcfg.CloneMaxBytes,
 		MaxObjectBytes:  int64(envInt(env, "CIRAK_PUBLISH_MAX_OBJECT_BYTES", publish.DefaultMaxObjectBytes)),
 		SameUserHarness: sameUserHarness(env), AcceptSameUser: env("CIRAK_PUBLISH_ACCEPT_SAME_USER") == "1"}
+	if sw := newPublishSwitches(env, pcfg); sw != nil {
+		c.Switches = sw // PUB-3: both switches off until a person turns them on in the console; a nil store is never stored as a typed nil
+	}
+	return c
 }
 
 // newPublishSwitches is the store of the console's two switches and of the token form (PUB-3), or nil when publishing is not on or has no credential file to write. The same-user flag is the
@@ -210,9 +214,6 @@ func wirePublish(env func(string) string, uid int, s *mcp.Server, pw *projectsWi
 		return fmt.Errorf("publish: the registry directory: %w", err)
 	}
 	cfg := publishConfig(env, pw.cfg)
-	if sw := newPublishSwitches(env, pw.cfg); sw != nil {
-		cfg.Switches = sw // PUB-3: both switches off until a person turns them on in the console
-	}
 	pub := publish.New(func() publish.Config { return cfg }, rt.Provider(), &publish.ExecGit{Path: git}, slog.Default())
 	s.Projects.Publisher = &publishAdapter{pub: pub, reg: pw.reg, allow: pw.cfg.RemoteAllow, recs: rt.Registry().List}
 	return nil

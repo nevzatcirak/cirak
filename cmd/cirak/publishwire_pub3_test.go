@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/mcp"
-	"github.com/nevzatcirak/cirak/internal/publish"
 )
 
 // PUB-3 (ADR-022 A3 section 13, D155, D156): the sentences name BOTH conditions, the console's store exists only where publishing is on, and the publisher starts with both switches off.
@@ -54,7 +53,7 @@ func TestTheConsolesStoreExistsOnlyWhereAPublicationCouldRunAndItsAdminIsNeverAT
 
 // A Bridge that was started with publishing on publishes nothing until a person has switched it on in the console.
 func TestAFreshlyStartedBridgePublishesNothingUntilBothSwitchesAreOn(t *testing.T) {
-	_, pw, rt, env := publishFixture(t)
+	f, pw, rt, env := publishFixture(t)
 	w := &projectsWiring{cfg: pw.cfg, reg: pw.reg}
 	s := &mcp.Server{}
 	w.apply(s, false, nil)
@@ -62,15 +61,18 @@ func TestAFreshlyStartedBridgePublishesNothingUntilBothSwitchesAreOn(t *testing.
 		t.Fatalf("%v", err)
 	}
 	cfg := publishConfig(env, pw.cfg)
-	sw := newPublishSwitches(env, pw.cfg)
-	if cfg.Switches != nil || sw == nil {
-		t.Fatal("publishConfig is the switchless configuration; wirePublish adds the switches")
+	if cfg.Switches == nil {
+		t.Fatal("the publisher has no switches: it would publish as soon as the key is set")
 	}
-	v, err := sw.View("shyntr")
+	v, err := cfg.Switches.View("shyntr")
 	if err != nil || v.OperatorOn || v.ProjectOn || v.PublicOK {
 		t.Errorf("a fresh store: %+v %v", v, err)
 	}
-	_ = publish.ReasonStore
+	// without a store the field is a nil interface, not a typed nil that would panic
+	delete(f.env, "CIRAK_PUBLISH_CREDENTIAL_FILE")
+	if c := publishConfig(env, pw.cfg); c.Switches != nil {
+		t.Errorf("a store without a credential file: %T", c.Switches)
+	}
 }
 
 func TestTheConsolesAdapterPassesBothStatementsAndTheValueOnlyToTheStore(t *testing.T) {

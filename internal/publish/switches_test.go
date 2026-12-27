@@ -145,6 +145,13 @@ func TestSwitchingOnWhereAHarnessSharesTheUserNeedsBothStatements(t *testing.T) 
 	if st, _ := s.Status(); st.OperatorOn || st.SameUserStated {
 		t.Errorf("switching off keeps the statement: %+v", st)
 	}
+	// a statement made with the switch OFF is not recorded either (the console's decoder refuses it; the store does not trust the decoder)
+	if err := s.SetOperator(false, Statement{OneRepository: true, MainRuleset: true}, "op"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := s.Status(); st.OperatorOn || st.SameUserStated {
+		t.Errorf("a statement recorded with the switch off: %+v", st)
+	}
 	// where no harness shares the user, nothing is asked and nothing is recorded as stated
 	s2, _, _ := newSwitches(t, false)
 	if err := s2.SetOperator(true, Statement{}, "op"); err != nil {
