@@ -209,7 +209,25 @@ func TestRealDockerAWorkspaceOfAnOlderReleaseMeetsTheNewBridgeStoppedAndRunning(
 
 	// ---- A: stopped, send_prompt to its session
 	a := all["wa"]
-	st, said := send(cs2, a.sid, a.key+"-A")
+	// START-23-2: the message to a stopped workspace is answered at once with its execution; the start of the workspace goes on in the background (it is not part of the MCP call)
+	began := time.Now()
+	am, asaid := try(cs2, "send_prompt", map[string]any{"session_id": a.sid, "prompt": "read src/main.go", "idempotency_key": a.key + "-A"})
+	if asaid != "" {
+		t.Fatalf("A: send_prompt to the session of a stopped workspace was refused at once: %s", asaid)
+	}
+	answered := time.Since(began)
+	first, _ := am["state"].(string)
+	t.Logf("A (stopped, send_prompt): answered in %s with state %q", answered, first)
+	if first != "submitting" && first != "running" {
+		t.Errorf("A: the answer says state %q, want the execution at once (submitting while the workspace starts)", first)
+	}
+	if answered > 20*time.Second {
+		t.Errorf("A: the message took %s to be answered: the start of the workspace is in the call", answered)
+	}
+	adone := rawait(t, cs2, am["execution_id"].(string))
+	ab, _ := json.Marshal(adone)
+	st, _ := adone["state"].(string)
+	said := string(ab)
 	t.Logf("A (stopped, send_prompt): %s: %s", st, said)
 	t.Logf("the manager's audit so far: %v", aud.all())
 	if st != "completed" {
@@ -266,6 +284,17 @@ func TestRealDockerAWorkspaceOfAnOlderReleaseMeetsTheNewBridgeStoppedAndRunning(
 		if st, s := send(cs2, c.sid, c.key+"-C2"); st != "completed" {
 			t.Errorf("C: the old session's run ended %q: %s", st, s)
 		}
+	}
+
+	// the starts of A, B (after the stop) and C went through the manager: counted and audited, one attempt line each
+	starts := 0
+	for _, l := range aud.all() {
+		if strings.HasPrefix(l, "attempt:start:autostart") {
+			starts++
+		}
+	}
+	if starts != 3 {
+		t.Errorf("the manager audited %d autostarts of A, B and C, want 3: %v", starts, aud.all())
 	}
 
 	// ---- D: running, create_session for the project: not touched; the closed word and its sentence

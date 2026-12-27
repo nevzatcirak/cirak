@@ -64,6 +64,15 @@ type HistoryInput struct {
 	Before    string `json:"before,omitempty"`
 	Parts     string `json:"parts,omitempty"`
 }
+
+// ProjectPlace is a project session's place (SHOW-PROJ, D138). Agent is absent when it is not known (a layout that could not be read, work/ itself); Path is "" at the agent's clone's root.
+type ProjectPlace struct {
+	Name      string `json:"name"`
+	Workspace string `json:"workspace"`
+	Agent     string `json:"agent,omitempty"`
+	Path      string `json:"path"`
+}
+
 type Session struct {
 	Repository        *repository.Repository `json:"repository,omitempty"`
 	Workspace         *repository.Workspace  `json:"workspace,omitempty"`
@@ -87,6 +96,10 @@ type Session struct {
 	// Rights is what a Claude Code session of a Docker workspace may do (WS-WRITE, D119): "read" or "work" (it may write files and run commands, the container being the only
 	// boundary). get_session only; empty for a session that is not a workspace's.
 	Rights string `json:"rights,omitempty"`
+
+	// Project is where a session of a project's workspace is (SHOW-PROJ, D138): the project, the workspace, the agent and the path below the project. Absent for every other session.
+	// `directory` is unchanged; the clone root and the state directory are never told.
+	Project *ProjectPlace `json:"project,omitempty"`
 
 	// Instructions is the ADR-033 S4 block (absent/file/unsafe for AGENTS.md and CLAUDE.md), set by get_session only, only for a session whose directory
 	// is exactly a registered project's root.

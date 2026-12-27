@@ -54,10 +54,13 @@ const (
 	// tmplWorkspaceClearCache is the twelfth (WS-CLEAN-2, ADR-038 A12 section 4): empty the download cache of one stopped workspace, proxied ONLY to console.workspaces_socket, the
 	// body exactly `{}` as for start and stop. The page asks the person to confirm first and shows the size; the Bridge refuses a running workspace (workspace_busy).
 	tmplWorkspaceClearCache = "/workspaces/{id}/clear-cache"
-	// tmplWorkspaceStopAnyway is the fourteenth (STOP-BTN, task #2123): "Stop anyway", the stop of a workspace that the plain stop refused (workspace_busy) because of what is not the
+	// tmplWorkspaceStopAnyway is the fifteenth (STOP-BTN, task #2123): "Stop anyway", the stop of a workspace that the plain stop refused (workspace_busy) because of what is not the
 	// Bridge's own (an attached exec, an old release's agent, an exec list the daemon cannot give). Proxied ONLY to console.workspaces_socket, the body exactly `{}`; the page asks twice,
 	// and the Bridge never stops a run of its own by it (workspace_in_use).
 	tmplWorkspaceStopAnyway = "/workspaces/{id}/stop-anyway"
+	// tmplWorkspaceRemove is the thirteenth (WS-DELETE-2, ADR-038 A14 slice 3): remove one workspace (export, archive, delete), proxied ONLY to console.workspaces_socket, the body exactly
+	// `{}`. The page makes the person read what is kept and what is lost and type the workspace's ID before it sends this; the Bridge checks everything again and no MCP tool reaches it.
+	tmplWorkspaceRemove = "/workspaces/{id}/remove"
 
 	// HeaderAction is the custom header every POST must carry, exactly once, with the value 1.
 	HeaderAction = "X-Cirak-Console-Action"
@@ -72,12 +75,12 @@ const (
 	projectsHost = "projects.invalid" // a placeholder authority: the transport dials the socket whatever the host is
 )
 
-// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly fourteen: the three project templates (projects
+// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly fifteen: the three project templates (projects
 // socket: register, onboard and, since LIMITS-1, limits), the extension approval (extensions socket), the add-worker template (workers socket, D91), the five profile templates (profiles socket, ADR-038 A2 HP1, HP4 and
-// A4 CN5) and the four workspace templates (workspaces socket, ADR-038 A6 TF1c, A12 and STOP-BTN).
+// A4 CN5) and the five workspace templates (workspaces socket, ADR-038 A6 TF1c, A12, A14 and STOP-BTN).
 func WriteTemplates() []string {
 	return []string{tmplRegister, tmplOnboard, tmplLimits, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop,
-		tmplWorkspaceClearCache, tmplWorkspaceStopAnyway}
+		tmplWorkspaceClearCache, tmplWorkspaceRemove, tmplWorkspaceStopAnyway}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -168,6 +171,8 @@ func matchWrite(raw string) (writeTarget, bool) {
 			return writeTarget{path: workspacesPrefix + id + "/clear-cache", template: tmplWorkspaceClearCache, event: "workspace_clear_cache", name: id, query: hasQuery, wsp: true}, true
 		case "stop-anyway":
 			return writeTarget{path: workspacesPrefix + id + "/stop-anyway", template: tmplWorkspaceStopAnyway, event: "workspace_stop_anyway", name: id, query: hasQuery, wsp: true}, true
+		case "remove":
+			return writeTarget{path: workspacesPrefix + id + "/remove", template: tmplWorkspaceRemove, event: "workspace_remove", name: id, query: hasQuery, wsp: true}, true
 		}
 		return writeTarget{}, false
 	}
@@ -360,6 +365,10 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 // canonicalBody decodes the body with the projects package's own strict decoders and re-encodes it: the bytes the socket receives are the validated fields,
 // in a fixed order, and nothing else the client sent.
 func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok bool) {
+	if wt.template == tmplWorkspaceRemove {
+		// D145 (FIX-2063): the removal alone has a body, exactly {"confirm":"<the workspace's ID>"}: the page sends what the person typed, and the Bridge checks it again
+		return removeBody(wt.name), "", decodeRemoveConfirm(raw, wt.name)
+	}
 	if wt.wsp {
 		// exactly `{}` (the strict decoder of the connect templates): the workspace is in the path, so nothing a client sends in the body is read
 		return profiles.EncodeConnect(), "", profiles.DecodeConnect(raw)
@@ -443,6 +452,8 @@ func workspaceAction(wt writeTarget) string {
 		return "clear_cache"
 	case tmplWorkspaceStopAnyway:
 		return "stop_anyway"
+	case tmplWorkspaceRemove:
+		return "remove"
 	}
 	return "start"
 }
@@ -506,6 +517,9 @@ func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt write
 	timeout := 60 * time.Second
 	if wt.wsp {
 		timeout = workspaceActionTimeout // the longest of the three: a start waits for the health check (60 s), a stop for the daemon, a clear for the cleaner (3 min)
+	}
+	if wt.template == tmplWorkspaceRemove {
+		timeout = workspaceRemoveTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -574,6 +588,11 @@ func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt write
 // still inside it.
 const workspaceActionTimeout = 4 * time.Minute
 
+// workspaceRemoveTimeout bounds a removal at the gate: longer than the Bridge's own bound (admin.WorkspaceRemoveTimeout, 50 minutes: the export, then the delete), so that the gate never hangs
+// up on a removal that is still inside it. The console server's own write timeout is shorter (60 s): a browser may lose the answer of a long removal while the Bridge finishes it, and the
+// page then tells the person to reload (the removal does not depend on the browser).
+const workspaceRemoveTimeout = 55 * time.Minute
+
 // cleanWorkspaceAnswer keeps, of the answer of the workspaces socket, nothing for a success (the page reloads and reads the state itself) and only the closed error_code and
 // reason for a refusal.
 func cleanWorkspaceAnswer(status int, answer []byte) []byte {
@@ -632,4 +651,21 @@ func (g *Gate) upstreamFailed(w http.ResponseWriter, a ProjectAudit) {
 	g.auditProject(a)
 	setSecurityHeaders(w.Header())
 	http.Error(w, "bad gateway", http.StatusBadGateway)
+}
+
+// removeBody is the one body of the removal template: the workspace's own ID as the confirmation, in this fixed form.
+func removeBody(id string) []byte { return []byte(`{"confirm":"` + id + `"}`) }
+
+// decodeRemoveConfirm is true for exactly {"confirm":"<id>"} (one key, once, a string equal to id, nothing after it): a missing, another or an extra value is refused.
+func decodeRemoveConfirm(raw []byte, id string) bool {
+	var v struct {
+		Confirm *string `json:"confirm"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&v) != nil || v.Confirm == nil || *v.Confirm != id || bytes.Count(raw, []byte(`"confirm"`)) != 1 {
+		return false
+	}
+	var rest json.RawMessage
+	return dec.Decode(&rest) == io.EOF // nothing but the object
 }

@@ -472,3 +472,31 @@ func TestStopAnywayThatFailsIsUnavailableAndWithoutAnAuditLineStopsNothing(t *te
 		t.Fatalf("err %v log %v", err, w2.log)
 	}
 }
+
+// START-23-2: Stopped is one read of the daemon's status: it changes nothing, takes no lock, and a daemon that cannot answer is not "stopped"
+func TestStoppedIsOneReadOfTheDaemonsStatusThatTakesNoLockAndChangesNothing(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusStopped, time.Hour)
+	w.add(wsB, workspace.StatusRunning, time.Hour)
+	ctx := context.Background()
+	release := w.m.lock(wsA) // another transition of the workspace is in progress
+	defer release()
+	if !w.m.Stopped(ctx, wsA) {
+		t.Error("a stopped workspace is not Stopped")
+	}
+	if w.m.Stopped(ctx, wsB) {
+		t.Error("a running workspace is Stopped")
+	}
+	w.mu.Lock()
+	w.statusErr = errors.New("the daemon does not answer")
+	w.mu.Unlock()
+	if w.m.Stopped(ctx, wsA) {
+		t.Error("a daemon that cannot answer is not a stopped workspace")
+	}
+	w.mu.Lock()
+	log, audit := len(w.log), len(w.audit)
+	w.mu.Unlock()
+	if log != 0 || audit != 0 {
+		t.Errorf("Stopped did something: %v %v", w.log, w.audit)
+	}
+}

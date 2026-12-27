@@ -30,6 +30,7 @@ type appsDeps struct {
 	ctx            context.Context
 	goarch         string
 	stdout, stderr io.Writer
+	stdin          io.Reader // the person's typed confirmation of `cirak workspace delete`; nil reads nothing (the command then does not confirm)
 	// fetch is the https client of the fixed release base and verify checks the Sigstore bundle over checksums.txt, as for `cirak console install-extension --from-release`.
 	fetch  func(ctx context.Context, base, tag, name string) ([]byte, error)
 	verify func(bundle, checksums []byte) (*release.Verified, error)
@@ -39,7 +40,7 @@ type appsDeps struct {
 }
 
 func productionAppsDeps(ctx context.Context, stdout, stderr io.Writer) appsDeps {
-	return appsDeps{ctx: ctx, goarch: runtime.GOARCH, stdout: stdout, stderr: stderr, fetch: httpsFetch,
+	return appsDeps{ctx: ctx, goarch: runtime.GOARCH, stdout: stdout, stderr: stderr, stdin: os.Stdin, fetch: httpsFetch,
 		verify: func(bundle, checksums []byte) (*release.Verified, error) {
 			return release.Verify(bundle, checksums, release.VerifyOptions{})
 		}}
@@ -49,6 +50,9 @@ func productionAppsDeps(ctx context.Context, stdout, stderr io.Writer) appsDeps 
 func runWorkspace(args []string, d appsDeps) int {
 	if len(args) >= 1 && args[0] == "cache" {
 		return runCacheClear(args[1:], d)
+	}
+	if len(args) >= 1 && args[0] == "delete" { // WS-DELETE-2 (ADR-038 A14 slice 3)
+		return runWorkspaceDelete(args[1:], d)
 	}
 	if len(args) < 2 || args[0] != "apps" {
 		fmt.Fprint(d.stderr, appsUsage)

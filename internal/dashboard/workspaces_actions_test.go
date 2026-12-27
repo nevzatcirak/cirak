@@ -41,8 +41,8 @@ func TestTheRunningWorkspacesPageHasStopAndAHiddenStopAnywayAndTheScript(t *test
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	if strings.Contains(body, "are not available from the console yet") && !strings.Contains(body, "Delete is not available") {
-		t.Error("the page still says start and stop are not available")
+	if strings.Contains(body, "are not available from the console yet") || strings.Contains(body, "Delete is not available") {
+		t.Error("the page still says start and stop, or removing, are not available")
 	}
 }
 

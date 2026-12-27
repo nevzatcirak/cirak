@@ -171,17 +171,18 @@ func (h *hostSpy) Start(sp runner.Spec) (runner.Child, error) {
 func (h *hostSpy) n() int { h.mu.Lock(); defer h.mu.Unlock(); return len(h.dirs) }
 
 type e2eRig struct {
-	d      *dockerfake.Daemon
-	bridge string // when the rig was built through openWorkspaceRuntime: the Bridge identity the runtime made (reapwitness_test.go)
-	state  string
-	sock   string // the real-Docker rig: the proxy socket its provider talks through
-	root   string
-	store  *keepStore
-	free   *uint64
-	fsmu   *sync.Mutex
-	apps   string
-	tree   fstest.MapFS
-	p      *docker.Provider
+	d         *dockerfake.Daemon
+	bridge    string // when the rig was built through openWorkspaceRuntime: the Bridge identity the runtime made (reapwitness_test.go)
+	state     string
+	sock      string // the real-Docker rig: the proxy socket its provider talks through
+	artifacts string // the real-Docker rig: the artifact directory of a removal (WS-DELETE-2); empty leaves delete off
+	root      string
+	store     *keepStore
+	free      *uint64
+	fsmu      *sync.Mutex
+	apps      string
+	tree      fstest.MapFS
+	p         *docker.Provider
 	// templates, in the real-Docker rig, is the template set the provider was made over (the console's limits are checked against it)
 	templates *workspace.Templates
 	// rebuild, in the real-Docker rig, makes the provider, the ensurer and the router again over another parts directory (an upgrade); nil elsewhere
@@ -257,6 +258,7 @@ func (r *e2eRig) boot(t *testing.T) {
 		FS:   e2eFS{osACLFS: r.acl, free: r.free, mu: r.fsmu},
 		Peer: func(net.Conn) (uint32, error) { return 1005, nil }, CheckRoot: func(context.Context, string) error { return nil },
 		AppsDir: r.apps, AppsFS: func(string) fs.FS { return tree }, ClaudeRunMax: 30 * time.Second,
+		Delete:          deleteOfRig(r.artifacts),
 		ReapFromOutside: r.witness == nil, // as production builds it: the daemon's own process list (review #1769 P3-4)
 	}
 	if r.egress {
@@ -577,6 +579,9 @@ func (r *e2eRig) withLife(t *testing.T, aud *lifeAudit) *workspaceRuntime {
 	rt := &workspaceRuntime{provider: r.p, state: r.state, configured: r.state, life: newWorkspaceLife(lifeDeps{provider: r.p, records: workspace.NewRegistry(r.store), audit: aud,
 		healthWait: 10 * time.Second, healthEvery: 20 * time.Millisecond})}
 	t.Cleanup(rt.life.Close)
+	if r.ens != nil {
+		r.ens.useStart(rt.life.autostart) // as newWorkspaceRuntime does: the start a create_session makes is the manager's
+	}
 	sp := rt.Spawner(r.host)
 	m, ok := sp.(e2eSpawner)
 	if !ok {
@@ -742,4 +747,12 @@ func (r *e2eRig) templated() map[string]string {
 		m[r.readRoot] = "go-read"
 	}
 	return m
+}
+
+// deleteOfRig is the provider's delete switch of a rig that has an artifact directory (WS-DELETE-2); none leaves delete off, as every other case has it.
+func deleteOfRig(artifacts string) *docker.DeleteConfig {
+	if artifacts == "" {
+		return nil
+	}
+	return &docker.DeleteConfig{ArtifactDir: artifacts}
 }

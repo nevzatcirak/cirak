@@ -1,13 +1,15 @@
 package main
 
-// ADR-038 A6 TF1c: the Bridge's half of the console's workspace start and stop. The dedicated workspaces socket (console.workspaces_socket) has THREE templates,
-// POST /workspaces/{id}/start, POST /workspaces/{id}/stop and (WS-CLEAN-2, ADR-038 A12 section 4) POST /workspaces/{id}/clear-cache, and nothing else: no create, no delete, no
+// ADR-038 A6 TF1c: the Bridge's half of the console's workspace start and stop. The dedicated workspaces socket (console.workspaces_socket) has FOUR templates,
+// POST /workspaces/{id}/start, POST /workspaces/{id}/stop and (WS-CLEAN-2, ADR-038 A12 section 4) POST /workspaces/{id}/clear-cache and (WS-DELETE-2, ADR-038 A14 slice 3) POST /workspaces/{id}/remove, and nothing else: no create, no wake, no
 // wake, no page. It asks the lifecycle manager (wslife.Manager.StartNow, StopNow and ClearCache), which keeps the start cap, the health check, the busy refusal, the workspace's
 // lock and its own transition audit lines. Everything the socket says is a closed word. No MCP tool reaches
 // it, and the Claude deny list names its directory (it changes what runs on the host as the Bridge's user).
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -24,13 +26,15 @@ import (
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
-// workspaceActor is the whole of what the socket may ask: the four calls of the lifecycle manager. It has no delete, no wake and no create. ClearCache empties the download
+// workspaceActor is the whole of what the socket may ask: the five calls of the lifecycle manager. It has no delete, no wake and no create. ClearCache empties the download
 // cache of a STOPPED workspace (the provider refuses a running one, workspace_busy) and nothing else of it.
 type workspaceActor interface {
 	StartNow(ctx context.Context, id workspace.ID) error
 	StopNow(ctx context.Context, id workspace.ID) error
 	StopAnyway(ctx context.Context, id workspace.ID) error
 	ClearCache(ctx context.Context, id workspace.ID) error
+	// Remove is the removal of A14 (WS-DELETE-2): export, archive, delete. The socket asks it only for the console's remove template, which the console sends after its confirmation page.
+	Remove(ctx context.Context, id workspace.ID) error
 }
 
 // workspacesAudit is one AUDIT line of an action (ADR-033 section 2 shape): who, which workspace, its template, the closed action, the outcome and a closed reason. Never a path, a
@@ -79,7 +83,7 @@ func registryTemplate(get func(context.Context, workspace.ID) (workspace.Record,
 	}
 }
 
-// Actions is the manager's four calls, or nil when there is no runtime or no manager.
+// Actions is the manager's five calls, or nil when there is no runtime or no manager.
 func (r *workspaceRuntime) Actions() workspaceActor {
 	if r == nil || r.life == nil || r.life.mgr == nil {
 		return nil
@@ -95,7 +99,7 @@ func (s *workspacesService) ownerGate() (word, detail string) {
 }
 
 var (
-	wsPath          = regexp.MustCompile(`^/workspaces/(ws_[a-z2-7]{26})/(start|stop|stop-anyway|clear-cache)$`)
+	wsPath          = regexp.MustCompile(`^/workspaces/(ws_[a-z2-7]{26})/(start|stop|stop-anyway|clear-cache|remove)$`)
 	wsTemplateShape = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 	wsReasonShape   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}$`)
 )
@@ -103,7 +107,7 @@ var (
 const wsBodyMax = 4 << 10
 
 // wsActions maps the path's verb to the closed action word of the audit line.
-var wsActions = map[string]string{"start": "start", "stop": "stop", "stop-anyway": "stop_anyway", "clear-cache": "clear_cache"}
+var wsActions = map[string]string{"start": "start", "stop": "stop", "stop-anyway": "stop_anyway", "clear-cache": "clear_cache", "remove": "remove"}
 
 // ServeHTTP is the whole socket: every check before the manager is asked.
 func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -148,7 +152,12 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "INVALID_INPUT", "body")
 		return
 	}
-	if !profiles.DecodeConnect(raw) { // exactly `{}`
+	if a.Action == "remove" { // D145 (FIX-2063): the removal alone takes {"confirm":"<the workspace's ID>"} and nothing else: a missing, another or an extra value removes nothing
+		if !decodeRemoveConfirm(raw, a.Workspace) {
+			refuse(http.StatusBadRequest, "INVALID_INPUT", "confirm")
+			return
+		}
+	} else if !profiles.DecodeConnect(raw) { // exactly `{}`
 		refuse(http.StatusBadRequest, "INVALID_INPUT", "json")
 		return
 	}
@@ -166,6 +175,11 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = s.actor.StopNow(ctx, id)
 	case "stop_anyway": // STOP-BTN: the manager never stops a run of the Bridge's own by it (workspace_in_use)
 		err = s.actor.StopAnyway(ctx, id)
+	case "remove": // WS-DELETE-2: export, archive, delete; its own bound (the export's), and never on a context a browser hanging up could cancel
+		cancel()
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(r.Context()), admin.WorkspaceRemoveTimeout)
+		defer cancel()
+		err = s.actor.Remove(ctx, id)
 	case "clear_cache": // bounded by the same context: a cleaner still running at its end is stopped and removed by the provider, and the answer is workspace_storage
 		err = s.actor.ClearCache(ctx, id)
 	default:
@@ -204,6 +218,20 @@ func workspaceErrorAnswer(err error) (int, string, string) {
 		return http.StatusServiceUnavailable, "UPSTREAM_FAILURE", reason
 	}
 	return http.StatusInternalServerError, "INTERNAL", "workspace_unavailable"
+}
+
+// decodeRemoveConfirm is true for exactly {"confirm":"<id>"}: one key, once, a string equal to the workspace's ID, nothing after the object.
+func decodeRemoveConfirm(raw []byte, id string) bool {
+	var v struct {
+		Confirm *string `json:"confirm"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&v) != nil || v.Confirm == nil || *v.Confirm != id || bytes.Count(raw, []byte(`"confirm"`)) != 1 {
+		return false
+	}
+	var rest json.RawMessage
+	return dec.Decode(&rest) == io.EOF
 }
 
 type workspacesSocket struct{ srv *http.Server }

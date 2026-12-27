@@ -114,6 +114,10 @@ func TestWorkspacePagesReadOneWorkspacesCacheWithABound(t *testing.T) {
 		t.Errorf("error %v", err)
 	}
 	var _ dashboard.WorkspaceCacheReader = (*workspacePages)(nil)
+	var _ dashboard.WorkspaceRemoveSwitch = (*workspacePages)(nil)
+	if !(&workspacePages{clearOn: true}).RemoveOn() || (&workspacePages{}).RemoveOn() {
+		t.Error("the console's removal is not on with the socket and the manager, or is on without them")
+	}
 	if !workspaceClearOn(func(k string) string { return map[string]string{console.EnvWorkspacesSocket: "/run/cirak/ws.sock"}[k] }, &workspaceRuntime{life: &workspaceLife{mgr: &wslife.Manager{}}}) {
 		t.Error("the clear is off with the socket set and a manager")
 	}

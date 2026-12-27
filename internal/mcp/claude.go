@@ -89,6 +89,24 @@ type ClaudeDirTranslator interface {
 	ClientDir(ctx context.Context, dir string) string
 }
 
+// ClaudePlaceSource is the optional seam that says where a session of a project's workspace is (claudewire.Harness.ClientPlace, SHOW-PROJ, D138); ok false for every other directory.
+type ClaudePlaceSource interface {
+	ClientPlace(ctx context.Context, dir string) (project, workspace, agent, path string, ok bool)
+}
+
+// claudePlace is the project place of a session directory, or nil.
+func (s *Server) claudePlace(ctx context.Context, dir string) *ProjectPlace {
+	ps, ok := s.Claude.(ClaudePlaceSource)
+	if !ok {
+		return nil
+	}
+	project, workspace, agent, path, ok := ps.ClientPlace(ctx, dir)
+	if !ok {
+		return nil
+	}
+	return &ProjectPlace{Name: project, Workspace: workspace, Agent: agent, Path: path}
+}
+
 // claudeDirAllowed is the one admission of a Claude session's resolved directory, for the get, the send, the listing, the catalog, the dashboard and the archive: the adapter's own check when
 // it has one (the workspace's first, then the host's), the Policy's otherwise. Nothing is admitted that the workspace's own lifecycle root does not allow.
 func (s *Server) claudeDirAllowed(ctx context.Context, id, dir string) (bool, error) {
@@ -148,7 +166,8 @@ func (s *Server) claudeSession(ctx context.Context, id string) (claudecode.Sessi
 }
 
 func (s *Server) claudeView(ctx context.Context, sess claudecode.Session) Session {
-	v := Session{SessionID: sess.ID, NativeID: sess.UUID(), Harness: "claudecode", Directory: s.claudeClientDir(ctx, sess.Root), Title: sess.Label, State: s.Claude.State(sess.ID)}
+	v := Session{SessionID: sess.ID, NativeID: sess.UUID(), Harness: "claudecode", Directory: s.claudeClientDir(ctx, sess.Root), Title: sess.Label, State: s.Claude.State(sess.ID),
+		Project: s.claudePlace(ctx, sess.Root)}
 	// D70: a session that reads idle and whose native transcript ends with an unanswered question is waiting for input. Only "idle" is refined: a run of this Bridge, or
 	// an unknown outcome, is already a stronger statement and the transcript is not even read.
 	if v.State == "idle" {

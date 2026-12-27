@@ -259,16 +259,20 @@ func TestTheWorkspaceTemplatesDoNotReachAnyOtherSocketAndNoOtherWorkspacePOSTExi
 	var paths []string
 	paths = append(paths, exact...)
 	for _, p := range prefixes {
-		paths = append(paths, p+"x", p+wsGateA, p+wsGateA+"/start", p+wsGateA+"/stop", p+wsGateA+"/clear-cache", p+wsGateA+"/stop-anyway")
+		paths = append(paths, p+"x", p+wsGateA, p+wsGateA+"/start", p+wsGateA+"/stop", p+wsGateA+"/clear-cache", p+wsGateA+"/remove", p+wsGateA+"/stop-anyway")
 	}
-	paths = append(paths, "/workspaces", "/workspaces/", "/workspaces/"+wsGateA, "/workspaces/"+wsGateA+"/delete", "/workspaces/"+wsGateA+"/wake", "/workspaces/"+wsGateA+"/create",
+	paths = append(paths, "/workspaces", "/workspaces/", "/workspaces/"+wsGateA, "/workspaces/"+wsGateA+"/delete", "/workspaces/"+wsGateA+"/Remove", "/workspaces/"+wsGateA+"/remove/", "/workspaces/"+wsGateA+"/removal", "/workspaces/"+wsGateA+"/wake", "/workspaces/"+wsGateA+"/create",
 		"/workspaces/"+wsGateA+"/start/", "/workspaces/"+wsGateA+"/restart", "/workspaces/"+wsGateA+"/exec", "/workspaces/"+wsGateA+"/ports", "/workspaces/"+wsGateA+"/code",
 		"/api/workspaces/"+wsGateA+"/start", "/workspace/"+wsGateA+"/start", "/workspaces/"+wsGateA+".json",
 		"/workspaces/"+wsGateA+"/stop_anyway", "/workspaces/"+wsGateA+"/stop-anyway/", "/workspaces/"+wsGateA+"/force-stop", "/workspaces/"+wsGateA+"/clear_cache", "/workspaces/"+wsGateA+"/clear-cache/", "/workspaces/"+wsGateA+"/cache", "/workspaces/"+wsGateA+"/cache/clear", "/workspaces/"+wsGateA+"/clear")
 	reaching := map[string]bool{}
 	for _, p := range paths {
 		rig := newWsGate(t, true)
-		serve(rig.g, wreq(p, `{}`))
+		body := `{}`
+		if strings.HasSuffix(p, "/remove") { // the removal alone takes its confirmation (D145)
+			body = `{"confirm":"` + strings.TrimSuffix(strings.TrimPrefix(p, "/workspaces/"), "/remove") + `"}`
+		}
+		serve(rig.g, wreq(p, body))
 		if rig.dash.count() != 0 {
 			t.Errorf("POST %s reached the dashboard socket", p)
 		}
@@ -281,7 +285,7 @@ func TestTheWorkspaceTemplatesDoNotReachAnyOtherSocketAndNoOtherWorkspacePOSTExi
 			}
 		}
 	}
-	if len(reaching) != 4 || !reaching["/workspaces/"+wsGateA+"/stop-anyway"] || !reaching["/workspaces/"+wsGateA+"/start"] || !reaching["/workspaces/"+wsGateA+"/stop"] || !reaching["/workspaces/"+wsGateA+"/clear-cache"] {
+	if len(reaching) != 5 || !reaching["/workspaces/"+wsGateA+"/remove"] || !reaching["/workspaces/"+wsGateA+"/stop-anyway"] || !reaching["/workspaces/"+wsGateA+"/start"] || !reaching["/workspaces/"+wsGateA+"/stop"] || !reaching["/workspaces/"+wsGateA+"/clear-cache"] {
 		t.Errorf("paths that reached the workspaces socket: %v, want exactly the four templates", reaching)
 	}
 }
@@ -406,5 +410,54 @@ func TestTheStopAnywayTemplateReachesOnlyTheWorkspacesSocketAndIsAuditedAsItself
 	rig = newWsGate(t, true)
 	if w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/stop-anyway", `{"force":true}`)); w.Code == 200 || rig.wsp.count() != 0 {
 		t.Errorf("a body with a field: %d, socket calls %d", w.Code, rig.wsp.count())
+	}
+}
+
+// WS-DELETE-2 (ADR-038 A14 slice 3, D145 and FIX-2063): the removal template, POST /workspaces/{id}/remove, is proxied to the workspaces socket only, with the canonical body
+// {"confirm":"<id>"} (the one template whose body is not `{}`), with the longer bound of a removal, and audited with its template and the closed action remove.
+func TestTheRemoveTemplateReachesOnlyTheWorkspacesSocketAndIsAudited(t *testing.T) {
+	rig := newWsGate(t, true)
+	if w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/remove", ` { "confirm" : "`+wsGateA+`" } `)); w.Code != 200 {
+		t.Fatalf("remove: %d %s", w.Code, w.Body.String())
+	}
+	if rig.others() != 0 || rig.wsp.count() != 1 || rig.wsp.calls[0].URL.Path != "/workspaces/"+wsGateA+"/remove" || rig.wsp.bodies[0] != `{"confirm":"`+wsGateA+`"}` {
+		t.Fatalf("calls: other %d workspaces %d bodies %v", rig.others(), rig.wsp.count(), rig.wsp.bodies)
+	}
+	if d, ok := rig.wsp.calls[0].Context().Deadline(); !ok || time.Until(d) < 50*time.Minute {
+		t.Errorf("the gate gives a removal %v, less than the Bridge's own bound", time.Until(d))
+	}
+	want := ProjectAudit{Event: "workspace_remove", Operator: testUser, Route: "/workspaces/{id}/remove", Workspace: wsGateA, Action: "remove", Outcome: "accepted"}
+	if len(rig.audit) != 1 || rig.audit[0] != want {
+		t.Errorf("audit %+v, want %+v", rig.audit, want)
+	}
+}
+
+// A missing, another or an extra confirmation sends nothing to the socket; and no other template takes a confirm.
+func TestTheRemoveTemplateTakesOnlyTheWorkspacesOwnIDAsItsConfirmation(t *testing.T) {
+	other := "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb"
+	for name, body := range map[string]string{
+		"empty object":     `{}`,
+		"nothing":          ``,
+		"another ID":       `{"confirm":"` + other + `"}`,
+		"a boolean":        `{"confirm":true}`,
+		"null":             `{"confirm":null}`,
+		"a prefix":         `{"confirm":"` + wsGateA[:10] + `"}`,
+		"with a space":     `{"confirm":"` + wsGateA + ` "}`,
+		"an extra field":   `{"confirm":"` + wsGateA + `","force":true}`,
+		"twice":            `{"confirm":"` + other + `","confirm":"` + wsGateA + `"}`,
+		"after the object": `{"confirm":"` + wsGateA + `"}{}`,
+		"an array":         `["` + wsGateA + `"]`,
+		"the other case":   `{"Confirm":"` + wsGateA + `","x":1}`,
+	} {
+		rig := newWsGate(t, true)
+		if w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/remove", body)); w.Code == 200 || rig.wsp.count() != 0 {
+			t.Errorf("%s: %d, socket calls %d", name, w.Code, rig.wsp.count())
+		}
+	}
+	for _, p := range []string{"start", "stop", "clear-cache"} {
+		rig := newWsGate(t, true)
+		if w := serve(rig.g, wreq("/workspaces/"+wsGateA+"/"+p, `{"confirm":"`+wsGateA+`"}`)); w.Code == 200 || rig.wsp.count() != 0 {
+			t.Errorf("%s took a confirm: %d", p, w.Code)
+		}
 	}
 }
