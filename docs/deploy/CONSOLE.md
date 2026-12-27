@@ -40,6 +40,8 @@ are file references only, never a value in the file, the environment or argv.
 | `console.hosts` | `CIRAK_CONSOLE_HOSTS` | the Host names the gate answers to (lower-case DNS names; none by default) |
 | `console.gate_secret_file` | `CIRAK_CONSOLE_GATE_SECRET_FILE` | a `0600` file of at least 32 random bytes, owned by the service user, read once at start; the proxy sends its content in `X-Cirak-Console-Gate` |
 | `console.allowed_identities` | `CIRAK_CONSOLE_ALLOWED_IDENTITIES` | a JSON array with exactly one `{"user", "email"}` entry: the GitHub login and the verified email, both must match `X-Auth-Request-User` and `X-Auth-Request-Email` |
+| `console.login` | `CIRAK_CONSOLE_LOGIN` | optional (LOGIN-L1, ADR-031 A4, rc.24): `proxy` (the default: the forward-auth path alone, as before) or `both` (that path and one OIDC provider). `oidc` alone is refused until the way back in of slice L2 exists |
+| `console.login_providers` | `CIRAK_CONSOLE_LOGIN_PROVIDERS` | optional, used when `console.login=both`: a JSON array of exactly one `{"issuer", "client_id", "client_secret_file", "identities": [{"sub", "name"}]}` object. The issuer is an `https` URL (no trailing slash, query or user); `client_secret_file` is a `0600` file like the gate secret (8 to 512 printable bytes, never the secret itself in the configuration); `identities` are 1 to 4 provider subjects (`sub`, never an e-mail) and an optional display name |
 | `console.code_url` | `CIRAK_CONSOLE_CODE_URL` | the code-server address of the deep link: `https://<host>` only (no userinfo, port, path, query or fragment) |
 | `console.code_hosts` | `CIRAK_CONSOLE_CODE_HOSTS` | the hosts the deep link may use (lower-case DNS names); the host of `console.code_url` must be byte-equal to one of them |
 | `console.agent_workspaces` | `CIRAK_CONSOLE_AGENT_WORKSPACES` | optional, D78: a JSON array of `{"path","label","project","harness"}` naming the directories that are the home of an agent (for example `/opt/cirak/workspace/workers/a`, `/b`, `/c`). Sessions whose directory is **exactly** one of them are shown in an "Agents" section (Overview and Sessions), not under Repositories. `path` is absolute, clean and under a lifecycle root; `label` is 1 to 40 printable characters; `project` and `harness` (`opencode` or `claudecode`, a hint) are optional; at most 16 entries, no duplicate path. An invalid list is a start error and a `cirak config check` refusal; unset changes nothing. |
@@ -49,6 +51,19 @@ invalid pair (an `http` URL, a host outside the list, an upper-case host, a trai
 start. Without them the session page shows neither the link nor the terminal commands.
 
 Rotation of the gate secret is a replacement of its file followed by a restart of the gate.
+
+## Login through an OIDC provider (LOGIN-L1, ADR-031 A4, rc.24)
+
+Off unless `console.login=both`. The gate then speaks to **one** OpenID Connect provider itself (Keycloak first): an authorization-code flow with PKCE `S256`, an exact redirect URI,
+`state` bound to your browser, `nonce`, a signed ID token checked against the provider's keys (RS256 or ES256 only), and the person is known by the provider's `(issuer, sub)`, which must
+be in `console.login_providers`. **Signing in gives no right of its own: a provider that authenticates a stranger lets nobody in.** The forward-auth path (GitHub behind oauth2-proxy)
+stays and is the way back in if the provider is broken: nothing in this slice can lock it out.
+
+- **Register** in the provider a confidential client with the redirect URI **exactly** `https://<first host of console.hosts>/login/oidc/callback`, the standard flow only, PKCE `S256`, and read its `sub` for your user once (the id of the user in the provider, not the e-mail).
+- **Routes** (GET only, on the first console host only): `/login/oidc/start` begins, `/login/oidc/callback` is the provider's return, `/login/oidc/logout` ends the session. The gate keeps the session in memory for eight hours (at most 16): a restart or a logout signs you out.
+- **Deployment (yours):** the `/login/oidc/*` paths and the requests that carry the gate's session cookie must reach the gate **without** a forward-auth rejection in front (forwardAuth refuses a request before the gate sees it): a second console host without forwardAuth, or a path exemption, as you decide. The code-server hosts stay on the forward-auth path in this slice.
+- **What you see:** every login, refusal and request proven by the login is a `console_access` line with `via=oidc` and a closed reason (`state`, `provider_error`, `provider_down`, `token_exchange`, `id_token`, `identity`); the provider's own text, tokens and the code are never written. A provider that is down, slow or lacks `S256` answers `503` and the page shows nothing from it.
+- **Not yet:** the console cannot edit the provider (slice L2), there is no `cirak console login reset` (L2), no fresh login on Approve (L3), and no Shyntr (L4). Until L2 the settings are these two keys.
 
 ## Connect GitHub with a device code (ADR-038 A4 CN5)
 

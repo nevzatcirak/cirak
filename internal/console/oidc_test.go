@@ -475,3 +475,65 @@ func TestTheLoginHostAndTheIssuerAreChecked(t *testing.T) {
 		t.Errorf("the good options: %v", err)
 	}
 }
+
+// The claims of an ID token, one defect at a time (OIDC Core 3.1.3.7): the checks the stand-in cannot make a signed token fail on (a list of audiences, azp, the not-before times).
+func TestTheClaimsOfAnIDTokenAreCheckedOneByOne(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	l, err := newOIDCLogin(OIDCOptions{Issuer: "https://id.example.test/realms/x", ClientID: "cirak", ClientSecret: []byte("sssssssss"), Identities: []config.ConsoleLoginIdentity{{Sub: "a"}}, LoginHost: testHost})
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := func() map[string]any {
+		return map[string]any{"iss": "https://id.example.test/realms/x", "aud": "cirak", "sub": "abc", "nonce": "N", "exp": float64(now.Add(5 * time.Minute).Unix()), "iat": float64(now.Unix())}
+	}
+	if !l.claimsOK(good(), "N", now) {
+		t.Fatal("the good claims were refused")
+	}
+	with := func(k string, v any) map[string]any { c := good(); c[k] = v; return c }
+	without := func(k string) map[string]any { c := good(); delete(c, k); return c }
+	cases := map[string]map[string]any{
+		"another issuer":                        with("iss", "https://id.example.test/realms/y"),
+		"an issuer with a slash":                with("iss", "https://id.example.test/realms/x/"),
+		"no issuer":                             without("iss"),
+		"another audience":                      with("aud", "other"),
+		"no audience":                           without("aud"),
+		"a list without the client":             with("aud", []any{"a", "b"}),
+		"a list, no azp":                        with("aud", []any{"cirak", "other"}),
+		"a list, another azp":                   func() map[string]any { c := with("aud", []any{"cirak", "other"}); c["azp"] = "other"; return c }(),
+		"a single audience, azp not the client": with("azp", "other"),
+		"an audience that is a number":          with("aud", 7.0),
+		"another nonce":                         with("nonce", "M"),
+		"no nonce":                              without("nonce"),
+		"a nonce that is a number":              with("nonce", 1.0),
+		"expired":                               with("exp", float64(now.Add(-time.Minute).Unix())),
+		"no expiry":                             without("exp"),
+		"an expiry that is a string":            with("exp", "9999999999"),
+		"issued in the future":                  with("iat", float64(now.Add(time.Hour).Unix())),
+		"not before in the future":              with("nbf", float64(now.Add(time.Hour).Unix())),
+		"an iat that is a string":               with("iat", "1"),
+		"no sub":                                without("sub"),
+		"an empty sub":                          with("sub", ""),
+		"a sub with a space":                    with("sub", "a b"),
+		"a sub that is a number":                with("sub", 5.0),
+	}
+	for name, c := range cases {
+		if l.claimsOK(c, "N", now) {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if l.claimsOK(good(), "", now) {
+		t.Error("an empty expected nonce matched")
+	}
+	// the allowed shapes
+	okCases := map[string]map[string]any{
+		"a list with azp":           func() map[string]any { c := with("aud", []any{"cirak", "other"}); c["azp"] = "cirak"; return c }(),
+		"a one-element list":        with("aud", []any{"cirak"}),
+		"an expiry inside the skew": with("exp", float64(now.Add(-10*time.Second).Unix())),
+		"an iat inside the skew":    with("iat", float64(now.Add(10*time.Second).Unix())),
+	}
+	for name, c := range okCases {
+		if !l.claimsOK(c, "N", now) {
+			t.Errorf("%s: refused", name)
+		}
+	}
+}

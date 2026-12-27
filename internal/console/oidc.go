@@ -363,34 +363,37 @@ func (l *oidcLogin) checkToken(ctx context.Context, d *discoveryDoc, token, nonc
 	if err != nil {
 		return "", reasonID
 	}
-	if iss, _ := cl["iss"].(string); iss != l.o.Issuer {
+	if !l.claimsOK(cl, nonce, now) {
 		return "", reasonID
+	}
+	sub, _ := cl["sub"].(string)
+	return sub, ""
+}
+
+// claimsOK is the check of the ID token's claims (OIDC Core 3.1.3.7): issuer, audience, nonce, expiry and the two not-before times, and a valid `sub`.
+func (l *oidcLogin) claimsOK(cl map[string]any, nonce string, now time.Time) bool {
+	if iss, _ := cl["iss"].(string); iss != l.o.Issuer {
+		return false
 	}
 	if !l.audOK(cl) {
-		return "", reasonID
+		return false
 	}
 	if n, ok := cl["nonce"].(string); !ok || nonce == "" || subtle.ConstantTimeCompare([]byte(n), []byte(nonce)) != 1 {
-		return "", reasonID
+		return false
 	}
 	exp, ok := claimTime(cl["exp"])
 	if !ok || !now.Before(exp.Add(clockSkew)) {
-		return "", reasonID
+		return false
 	}
-	if iat, has := cl["iat"]; has {
-		if t, ok := claimTime(iat); !ok || t.After(now.Add(clockSkew)) {
-			return "", reasonID
-		}
-	}
-	if nbf, has := cl["nbf"]; has {
-		if t, ok := claimTime(nbf); !ok || t.After(now.Add(clockSkew)) {
-			return "", reasonID
+	for _, k := range []string{"iat", "nbf"} {
+		if v, has := cl[k]; has {
+			if t, ok := claimTime(v); !ok || t.After(now.Add(clockSkew)) {
+				return false
+			}
 		}
 	}
 	sub, _ := cl["sub"].(string)
-	if !config.ValidConsoleLoginSub(sub) {
-		return "", reasonID
-	}
-	return sub, ""
+	return config.ValidConsoleLoginSub(sub)
 }
 
 // audOK: `aud` is the client id, or a list that holds it; with several audiences `azp` must be the client id too (OIDC Core 3.1.3.7), and a present `azp` is always the client id.
