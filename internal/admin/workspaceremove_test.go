@@ -44,7 +44,7 @@ func TestTheAdminSocketRemovesAWorkspaceOnATicketAndTheTypedID(t *testing.T) {
 		t.Errorf("the removal has no bound of its own: %v", r.deadline)
 	}
 	line := buf.String()
-	for _, want := range []string{"event=workspace_remove", "outcome=removed", "workspace_id=" + wsOK, "ticket=T-1", `principal="admin:uid=1005"`} {
+	for _, want := range []string{"event=workspace_remove", "outcome=removed", "workspace_id=" + wsOK, "ticket=T-1", `principal="admin:uid=1005"`, "owner=default"} { // owner: ADR-042 M0
 		if !strings.Contains(line, want) {
 			t.Errorf("the audit line lacks %q: %s", want, line)
 		}

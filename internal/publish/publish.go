@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -913,7 +914,7 @@ func (p *Publisher) audit(req Request, branch string, res Result, outcome string
 		}
 		pr = res.PR.Number
 	}
-	p.log.Info("workspace_publish", "principal", req.Principal, "project", req.Project, "workspace", string(req.WorkspaceID), "agent", req.Agent, "branch", branch,
+	p.log.Info("workspace_publish", "principal", req.Principal, owner.Key, owner.OwnerOf(req.Principal), "project", req.Project, "workspace", string(req.WorkspaceID), "agent", req.Agent, "branch", branch,
 		"base", res.Base, "tip", res.Tip, "commits", res.Commits, "bytes", res.Bytes, "outcome", outcome, "pr", pr, "pr_outcome", prOut)
 }
 

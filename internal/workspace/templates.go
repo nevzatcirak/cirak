@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"io"
 	"regexp"
 	"sort"
@@ -65,6 +66,9 @@ type Template struct {
 	// Rights is what a Claude session in a workspace made from the template may do (WS-WRITE, D119): RightsRead (also "", the default) reads files, RightsWork also writes files and
 	// runs commands in the workspace, with the container as the only boundary. It is opt-in per template and is stated on the workspace when it is created: see Writes.
 	Rights string
+	// Owner is the template's owner (ADR-042 M0): owner.Fixed, the absent key included. A format 2 template that names a second owner refuses the file (owners_not_supported), at
+	// start and by `cirak config check`; format 1's key list stays what it was, so an `owner` there is an unknown key and refuses the file too.
+	Owner string
 }
 
 // The two rights of a template. A template that states none has RightsRead.
@@ -243,6 +247,16 @@ func parseTemplate(body json.RawMessage, format int) (Template, error) {
 		seen[h] = true
 	}
 	t.Harnesses = hs
+	t.Owner = owner.Fixed
+	if _, named := f["owner"]; named {
+		var o string
+		if err := field(f, "owner", &o); err != nil || o == "" {
+			return Template{}, errors.New("owner must be a name")
+		}
+		if err := owner.Check(o); err != nil {
+			return Template{}, err // ADR-042 M0: a second owner
+		}
+	}
 	limits := f
 	if format == 2 {
 		// format 2 names the four limits in one object (A1 section 2, the `limits` field); the top-level keys of format 1 are not accepted beside it

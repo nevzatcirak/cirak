@@ -13,7 +13,7 @@ import (
 // Nothing here calls a daemon or a registry: it is parsing and state.
 
 var templateKeys2 = []string{"version", "image", "harnesses", "limits", "egress", "egress_sets", "secrets", "provider", "description_for_chat", "hidden_from_chat", "toolchain", "registries", "apps",
-	"lifecycle", "ready_pool", "questions", "profile", "rights"}
+	"lifecycle", "ready_pool", "questions", "profile", "rights", "owner"}
 
 const (
 	// MaxTemplateVersion bounds a template's own version (an integer the operator raises when any field changes).

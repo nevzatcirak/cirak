@@ -93,7 +93,7 @@ func TestFormatTwoLoadsEveryFieldOfTheA1List(t *testing.T) {
 		t.Fatal("no template")
 	}
 	want := Template{
-		Version: 3, Provider: "docker", DescriptionForChat: "The trusted template for our own repositories.",
+		Version: 3, Owner: "default", Provider: "docker", DescriptionForChat: "The trusted template for our own repositories.",
 		Toolchain: &Toolchain{Source: "preset", Preset: "go"}, Registries: &Registries{Global: true, Own: []string{"registry.example:5000/team/base"}},
 		Apps: Apps{CodeServer: true, Agent: true}, Harnesses: []string{"claudecode", "opencode"},
 		CPUs: 2, MemoryMiB: 4096, PIDs: 1024, DiskGiB: 20, Egress: []string{"github.com", "proxy.golang.org"}, Secrets: map[string]string{"gh_dir": "worker"},

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"io"
 	"log/slog"
 	"net"
@@ -492,23 +493,23 @@ func (s *Server) handleOAuth(req Request, principal string) Response {
 		log = slog.Default()
 	}
 	if req.SessionID != "" || req.ExecutionID != "" || req.Ticket != "" || req.AllowMissingUserMessage || req.WorkspaceID != "" || req.Confirm != "" || !requestIDPattern.MatchString(req.RequestID) {
-		log.Info("oauth pairing", "event", "oauth_pair", "tool", "admin", "principal", principal, "outcome", "refused", "error_code", "INVALID_INPUT")
+		log.Info("oauth pairing", "event", "oauth_pair", "tool", "admin", "principal", principal, owner.Key, owner.OwnerOf(principal), "outcome", "refused", "error_code", "INVALID_INPUT")
 		return Response{Outcome: "refused", Error: &execution.Error{Code: "INVALID_INPUT", Message: "oauth_pair takes one request_id"}}
 	}
 	if req.Op == OpOAuthDrop {
 		if err := s.OAuth.Drop(req.RequestID); err != nil {
-			log.Info("oauth drop", "event", "oauth_drop", "tool", "admin", "principal", principal, "outcome", "refused", "request_id", shortRequestID(req.RequestID), "error_code", "NOT_FOUND")
+			log.Info("oauth drop", "event", "oauth_drop", "tool", "admin", "principal", principal, owner.Key, owner.OwnerOf(principal), "outcome", "refused", "request_id", shortRequestID(req.RequestID), "error_code", "NOT_FOUND")
 			return Response{Outcome: "refused", Error: &execution.Error{Code: "NOT_FOUND", Message: "no such pending request (it may have expired)"}}
 		}
-		log.Info("oauth drop", "event", "oauth_drop", "tool", "admin", "principal", principal, "outcome", "dropped", "request_id", shortRequestID(req.RequestID))
+		log.Info("oauth drop", "event", "oauth_drop", "tool", "admin", "principal", principal, owner.Key, owner.OwnerOf(principal), "outcome", "dropped", "request_id", shortRequestID(req.RequestID))
 		return Response{Outcome: "dropped"}
 	}
 	code, err := s.OAuth.Pair(req.RequestID)
 	if err != nil {
-		log.Info("oauth pairing", "event", "oauth_pair", "tool", "admin", "principal", principal, "outcome", "refused", "request_id", shortRequestID(req.RequestID), "error_code", "NOT_FOUND")
+		log.Info("oauth pairing", "event", "oauth_pair", "tool", "admin", "principal", principal, owner.Key, owner.OwnerOf(principal), "outcome", "refused", "request_id", shortRequestID(req.RequestID), "error_code", "NOT_FOUND")
 		return Response{Outcome: "refused", Error: &execution.Error{Code: "NOT_FOUND", Message: "no such pending request (it may have expired)"}}
 	}
-	log.Info("oauth pairing", "event", "oauth_pair", "tool", "admin", "principal", principal, "outcome", "paired", "request_id", shortRequestID(req.RequestID))
+	log.Info("oauth pairing", "event", "oauth_pair", "tool", "admin", "principal", principal, owner.Key, owner.OwnerOf(principal), "outcome", "paired", "request_id", shortRequestID(req.RequestID))
 	return Response{Outcome: "paired", PairingCode: code}
 }
 
@@ -585,7 +586,7 @@ func (s *Server) auditClaude(principal string, req Request, ev *claudecode.Relea
 	if ValidTicket(req.Ticket) {
 		attrs = append(attrs, "ticket", req.Ticket)
 	}
-	attrs = append(attrs, "principal", principal)
+	attrs = append(attrs, "principal", principal, owner.Key, owner.OwnerOf(principal))
 	s.logger().Info("guard release", attrs...)
 }
 
@@ -647,7 +648,7 @@ func (s *Server) audit(principal string, req Request, ev *execution.ReleaseEvide
 	if ValidTicket(req.Ticket) {
 		attrs = append(attrs, "ticket", req.Ticket)
 	}
-	attrs = append(attrs, "principal", principal)
+	attrs = append(attrs, "principal", principal, owner.Key, owner.OwnerOf(principal))
 	s.logger().Info("guard release", attrs...)
 }
 

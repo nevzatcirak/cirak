@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"io"
 	"os"
 	"sort"
@@ -50,6 +51,9 @@ type Entry struct {
 	Steps map[string]string `json:"steps,omitempty"`
 	// Limits are the project's own limits for every workspace of it (LIMITS-1, ADR-022 A2 section 5.1); nil: none set, the template's values apply. Written only by SetLimits.
 	Limits *Limits `json:"limits,omitempty"`
+	// Owner is the project's owner (ADR-042 M0): absent is owner.Fixed (owner.Read), which is every entry of rc.24 and every entry this release writes; an entry that names a
+	// second owner never loads. Held empty in memory, so the file keeps rc.24's bytes.
+	Owner string `json:"owner,omitempty"`
 }
 
 type fileBody struct {
@@ -184,6 +188,7 @@ func (r *Registry) load() error {
 			r.warnings = append(r.warnings, fmt.Sprintf("registry entry %d ignored: the name is listed twice", i))
 			continue
 		}
+		e.Owner = owner.Stored(e.Owner)
 		r.entries[e.Name] = e
 	}
 	if len(r.entries) > r.cfg.MaxProjects {
@@ -212,6 +217,9 @@ func (r *Registry) check(e Entry) error {
 	}
 	if !states[e.State] {
 		return fmt.Errorf("state %q is not a project state", e.State)
+	}
+	if err := owner.Check(e.Owner); err != nil {
+		return err // ADR-042 M0: a second owner's project
 	}
 	if _, err := time.Parse(timeForm, e.CreatedAt); err != nil {
 		return errors.New("created_at is not an RFC 3339 UTC time")
@@ -248,6 +256,7 @@ func (r *Registry) Get(name string) (Entry, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	e, ok := r.entries[name]
+	ok = ok && owner.Read(e.Owner) == owner.OwnerOf(name) // ADR-042 M0: by name and owner
 	if ok {
 		e.Harnesses = append([]string(nil), e.Harnesses...)
 		e.Steps = copySteps(e.Steps)

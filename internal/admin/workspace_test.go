@@ -47,7 +47,7 @@ func TestTheAdminSocketClearsAStoppedWorkspacesCacheWithATicket(t *testing.T) {
 		t.Errorf("the clear has no bound of its own: %v", c.deadline)
 	}
 	line := buf.String()
-	for _, want := range []string{"event=workspace_cache_clear", "outcome=cleared", "workspace_id=" + wsOK, "ticket=T-1", `principal="admin:uid=1005"`} {
+	for _, want := range []string{"event=workspace_cache_clear", "outcome=cleared", "workspace_id=" + wsOK, "ticket=T-1", `principal="admin:uid=1005"`, "owner=default"} { // owner: ADR-042 M0
 		if !strings.Contains(line, want) {
 			t.Errorf("the audit line lacks %q: %s", want, line)
 		}
