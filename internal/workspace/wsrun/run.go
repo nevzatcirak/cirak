@@ -135,6 +135,9 @@ func Run(argv []string, o Options) int {
 	if len(argv) > 0 && argv[0] == CleanCommand { // WS-CLEAN (ADR-038 A12): clean <cache|all>, the removal of what the workspace's tools made, as the workspace's own uid
 		return clean(argv, o)
 	}
+	if len(argv) > 0 && argv[0] == BundleCommand { // PUB-1 (ADR-022 A3): bundle <agent> <base|-> <max-bytes>, one branch as a git bundle
+		return bundle(argv, o)
+	}
 	if len(argv) > 0 && argv[0] == ExportCommand { // WS-DELETE-2 (ADR-038 A14): export <max-bytes>, git inside the container over the read-only work tree
 		return export(argv, o)
 	}
@@ -258,6 +261,14 @@ const (
 	ExitExportOverBound = 3
 	// ExitExportGitIgnoresOverrides: the git of the image does not read GIT_CONFIG_COUNT (it is older than 2.31), so no program the repository names could be closed: the export is refused, nothing runs (review #2090 P3-1).
 	ExitExportGitIgnoresOverrides = 4
+
+	// PUB-1 (ADR-022 A3): `cirak-ws-run bundle <agent> <base|-> <max-bytes>` in the same kind of helper container: the one branch cirak/<agent> of /work/<agent>, as a git bundle
+	// since <base> (40 hex digits, or "-": everything the repository's own remote-tracking refs do not already hold), written to ExportScratch/BundleFile and nothing else.
+	BundleCommand        = "bundle"
+	BundleFile           = "branch.bundle"
+	ExitBundleNoRepo     = 5 // no repository at /work/<agent> (a layout-1 work tree has none)
+	ExitBundleNoBranch   = 6 // the repository has no branch cirak/<agent>
+	ExitBundleNothingNew = 7 // the branch holds nothing since the base
 )
 
 // the names of the files the export writes under the scratch directory; the Bridge reads exactly these.
