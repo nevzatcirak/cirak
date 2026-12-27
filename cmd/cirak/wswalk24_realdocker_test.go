@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -296,7 +297,9 @@ func TestRealDockerWalk24TheWholeWayOfRc24(t *testing.T) {
 		}
 	}
 	t.Logf("WALK-24 step 6 (catalog source): workspaces %v, agents %v", wsNames, agentNames)
-	if len(wsNames) != 2 || strings.Join(agentNames, ",") != "main/main,b/main,b/a2" && strings.Join(agentNames, ",") != "b/main,b/a2,main/main" {
+	sort.Strings(wsNames)
+	sort.Strings(agentNames)
+	if strings.Join(wsNames, ",") != "b,main" || strings.Join(agentNames, ",") != "b/a2,b/main,main/main" {
 		t.Errorf("step 6: the catalog names workspaces %v and agents %v, want main and b with main/main, b/main and b/a2", wsNames, agentNames)
 	}
 
