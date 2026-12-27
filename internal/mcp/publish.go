@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"log/slog"
 	"regexp"
 
@@ -174,7 +175,7 @@ func (s *Server) publishCall(ctx context.Context, a args) (any, error) {
 // auditPublishRejected writes the one line of a call the handler never saw (arguments the schema or the checks refused): the closed word invalid_input and nothing the caller sent.
 func (s *Server) auditPublishRejected(ctx context.Context, word string) {
 	markWritten(ctx)
-	slog.Info("workspace_publish", "principal", s.auditPrincipal(), "outcome", "refused:"+word)
+	slog.Info("workspace_publish", "principal", s.auditPrincipal(), owner.Key, owner.OwnerOf(s.auditPrincipal()), "outcome", "refused:"+word)
 }
 
 func markWritten(ctx context.Context) {

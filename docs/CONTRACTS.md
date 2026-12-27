@@ -639,6 +639,25 @@ error, and the audit records them the same way, as one line with
 cannot be decoded at all never reach the audit middleware (the tool name is
 unknown), so they write no audit line; this path is untested.
 
+## ADR-042 M0: the owner seam and the machine field (task #2192)
+
+ADR-042 section 9 and 11, slice M0, with no machine and no link: one fixed owner for everything that exists, and no behaviour changes for one user.
+
+- **The owner.** It is the constant `default` (`internal/owner`). `owner.OwnerOf(subject)` is the one lookup: today it returns `default` for any principal, identity or id. The second person will be a change of its source.
+- **The records.** The workspace record (`workspaces.json`), the project (`projects.json`), the profile (`profiles.json`) and the session record (the archive entry of `overlay.json`) each gain an optional `owner`.
+  - Absent means `default`, and so does `default` itself.
+  - This release never writes it, so every file keeps the bytes rc.24 writes. For `overlay.json` that includes the sum.
+  - Any other value is a second owner, refused with the closed reason `owners_not_supported`:
+    - the workspace or profile file does not load (fail closed);
+    - a project entry is ignored with a warning, like every entry the registry refuses;
+    - an archive file does not load.
+  - The registry's `Get` compares the entry's owner with `OwnerOf`.
+- **The machine.** The workspace record gains `machine`. Absent is `server` (the only value until M1). It is never written; another machine refuses the file.
+- **Audit lines.** Every line of the audit writer (`permission_reply`, `session_delete`, `workspace_transition`, `workspace_bind`) ends in `owner=default`. The writer adds it, so no caller can set it. Every AUDIT-01-shaped line that names a `principal` gets `owner=` next to it: the MCP tool lines, `session_create`, `session_lifecycle`, `project_onboard*`, `workspace_publish`, the admin socket's lines and the remote authentication lines.
+- **Templates.** A format 2 template may name `"owner"`: `default` loads, and anything else refuses the file with `owners_not_supported`, at start and by `cirak config check`. Format 1's key list is unchanged, so an `owner` there is an unknown key and is refused too.
+- **What rc.24 does with a file of this release:** it reads it unchanged, because the bytes are the same. A file a later release writes with an explicit `owner` or `machine` is refused by rc.24's strict decoders (an unknown field). That fails closed: rc.24 never guesses an owner.
+- **Not in M0:** there is no machine record and no pairing code, because both come with M1. Several console login identities (`console.allowed_identities`, the OIDC provider's `identities`) are one person's logins and are left as they are (see the DESIGN-QUESTION of task #2192).
+
 ## H3 late-completion contract (ADR-011)
 
 This section supersedes the old frozen-snapshot behavior after monitoring ends.

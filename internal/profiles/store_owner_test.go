@@ -35,7 +35,7 @@ func TestAProfileIsTheFixedOwnersAndASecondOwnersProfileRefusesTheStore(t *testi
 	if p, err := s.Get("work"); err != nil || p.Owner != owner.Fixed {
 		t.Fatalf("%+v %v", p, err)
 	}
-	explicit := strings.Replace(string(raw), `"description":"w"`, `"description":"w","owner":"default"`, 1)
+	explicit := strings.Replace(string(raw), `"description": "w"`, `"description": "w", "owner": "default"`, 1)
 	if explicit == string(raw) {
 		t.Fatal("no edit")
 	}
@@ -43,7 +43,15 @@ func TestAProfileIsTheFixedOwnersAndASecondOwnersProfileRefusesTheStore(t *testi
 	if p, err := s.Get("work"); err != nil || p.Owner != owner.Fixed {
 		t.Fatalf("the fixed owner named: %+v %v", p, err)
 	}
-	_ = os.WriteFile(s.path(FileName), []byte(strings.Replace(string(raw), `"description":"w"`, `"description":"w","owner":"alice"`, 1)), 0o600)
+	// the next write drops it again: the file is rc.24's shape once more
+	if _, err := s.SetFields("work", 1, Fields{Description: "w"}); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := os.ReadFile(s.path(FileName)); strings.Contains(string(again), `"owner"`) {
+		t.Fatalf("an explicit fixed owner was written back: %s", again)
+	}
+	_ = os.WriteFile(s.path(FileName), raw, 0o600)
+	_ = os.WriteFile(s.path(FileName), []byte(strings.Replace(string(raw), `"description": "w"`, `"description": "w", "owner": "alice"`, 1)), 0o600)
 	if _, err := s.Get("work"); !errors.Is(err, ErrStore) {
 		t.Fatalf("a second owner's profile: %v", err)
 	}

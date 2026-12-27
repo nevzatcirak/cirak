@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"errors"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"regexp"
 	"time"
 
@@ -95,6 +96,6 @@ func (s *Server) auditClear(principal string, req Request, outcome string, e *ex
 	if ValidTicket(req.Ticket) {
 		attrs = append(attrs, "ticket", req.Ticket)
 	}
-	attrs = append(attrs, "principal", principal)
+	attrs = append(attrs, "principal", principal, owner.Key, owner.OwnerOf(principal))
 	s.logger().Info("workspace cache clear", attrs...)
 }

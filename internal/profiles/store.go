@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"io"
 	"os"
 	"path/filepath"
@@ -91,6 +92,8 @@ type Profile struct {
 	OpenCode          string // the canonical OpenCode body (HP4): secret references, never a value; empty: none
 	GitName, GitEmail string
 	Secrets           []SecretMeta // sorted by name
+	// Owner is the profile's owner (ADR-042 M0): always owner.Fixed; a file with a second owner's profile is refused whole.
+	Owner string
 }
 
 // Fields are the non-secret fields the console edits.
@@ -108,6 +111,7 @@ type profileRec struct {
 	GitName     string               `json:"git_name"`
 	GitEmail    string               `json:"git_email"`
 	OpenCode    string               `json:"opencode,omitempty"`
+	Owner       string               `json:"owner,omitempty"` // ADR-042 M0: absent is owner.Fixed; never written by this release, so the file keeps rc.24's bytes
 	Secrets     map[string]secretRec `json:"secrets"`
 }
 type fileRec struct {
@@ -264,6 +268,11 @@ func (s *Store) load() (fileRec, error) {
 		if !nameRe.MatchString(n) || p.Version < 1 || len(p.Secrets) > MaxSecrets || (Fields{p.Description, p.Model, p.GitName, p.GitEmail}).Validate() != nil {
 			return fileRec{}, ErrStore
 		}
+		if owner.Check(p.Owner) != nil {
+			return fileRec{}, ErrStore // ADR-042 M0: a second owner's profile
+		}
+		p.Owner = owner.Stored(p.Owner)
+		rec.Profiles[n] = p
 		for sn, sr := range p.Secrets {
 			if !secretRe.MatchString(sn) || len(sr.Fingerprint) != 8 {
 				return fileRec{}, ErrStore
@@ -399,7 +408,7 @@ func (s *Store) save(rec fileRec) error {
 }
 
 func toProfile(name string, r profileRec) Profile {
-	p := Profile{Name: name, Description: r.Description, Version: r.Version, Model: r.Model, GitName: r.GitName, GitEmail: r.GitEmail, OpenCode: r.OpenCode}
+	p := Profile{Name: name, Description: r.Description, Version: r.Version, Model: r.Model, GitName: r.GitName, GitEmail: r.GitEmail, OpenCode: r.OpenCode, Owner: owner.Read(r.Owner)}
 	for sn, sr := range r.Secrets {
 		m := SecretMeta{Name: sn, Fingerprint: sr.Fingerprint}
 		m.SetAt, _ = time.Parse(time.RFC3339, sr.SetAt)

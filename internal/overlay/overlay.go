@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"io"
 	"os"
@@ -108,6 +109,9 @@ type Entry struct {
 	SessionID  string
 	ArchivedAt time.Time
 	Principal  string
+	// Owner is the session's owner as the file states it (ADR-042 M0): empty (every file of rc.24, and every entry this release writes) or owner.Fixed; owner.Read gives the
+	// owner. It is kept as stated so the file's sum is computed over the same bytes; a second owner never loads.
+	Owner string
 }
 
 type snapshot struct {
@@ -354,6 +358,7 @@ type canonEntry struct {
 	SessionID  string `json:"session_id"`
 	ArchivedAt string `json:"archived_at"`
 	Principal  string `json:"principal"`
+	Owner      string `json:"owner,omitempty"` // ADR-042 M0: never written by this release, so the file and its sum keep rc.24's bytes
 }
 
 type canonBody struct {
@@ -492,7 +497,10 @@ func decode(data []byte) (*snapshot, error) {
 		if !principalShape.MatchString(e.Principal) {
 			return nil, errors.New("overlay entry has a malformed principal")
 		}
-		snap.entries[e.SessionID] = Entry{SessionID: e.SessionID, ArchivedAt: at, Principal: e.Principal}
+		if owner.Check(e.Owner) != nil {
+			return nil, owner.ErrNotSupported // ADR-042 M0: a second owner's session
+		}
+		snap.entries[e.SessionID] = Entry{SessionID: e.SessionID, ArchivedAt: at, Principal: e.Principal, Owner: e.Owner}
 	}
 	if checksum(snap.body()) != *f.Sum {
 		return nil, errors.New("overlay checksum mismatch")
@@ -503,7 +511,7 @@ func decode(data []byte) (*snapshot, error) {
 func (sn *snapshot) body() canonBody {
 	b := canonBody{V: formatVersion, Generation: sn.generation, Entries: make([]canonEntry, 0, len(sn.entries))}
 	for _, e := range sn.entries {
-		b.Entries = append(b.Entries, canonEntry{SessionID: e.SessionID, ArchivedAt: e.ArchivedAt.UTC().Format(timeLayout), Principal: e.Principal})
+		b.Entries = append(b.Entries, canonEntry{SessionID: e.SessionID, ArchivedAt: e.ArchivedAt.UTC().Format(timeLayout), Principal: e.Principal, Owner: e.Owner})
 	}
 	sort.Slice(b.Entries, func(i, j int) bool { return b.Entries[i].SessionID < b.Entries[j].SessionID })
 	return b

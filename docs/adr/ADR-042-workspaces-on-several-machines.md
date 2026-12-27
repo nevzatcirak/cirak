@@ -242,3 +242,15 @@ Each slice has two reviews and the usual gates; M1 is the first that writes prod
 - **DQ-4: how does the repository get to a machine?** (a) The server sends a bundle of the clone; the machine has no GitHub login. (b) The machine clones from GitHub itself with a login stored on it. *Recommendation:* (a).
 
 **Limitations of this record:** no code was read for what a Mac's file sharing does to the provider (only its assumptions listed from the code); no VM, daemon or second computer was run; F12's polling, F15, the VM rootless claims and the proxy probe are UNVERIFIED and each has its probe in a slice; the licence pages' agreements (Docker's, OrbStack's terms) were not read; the legal pages were read as of 2026-12-26 and can change; none of this is legal advice.
+
+## 13. As built: M0 (task #2192)
+
+The record stays **PROPOSED** and no D-item changes. M0 is built as sections 9 and 11 say, with no machine and no link; `docs/CONTRACTS.md` has the contract under "ADR-042 M0".
+
+- **The owner.** The fixed owner is the constant `default` in `internal/owner`, and `OwnerOf` returns it for any subject.
+- **The records.** The workspace, project, profile and session records (the archive entry of `overlay.json`) gain an optional `owner`. Absent is `default`, and it is never written, so every file keeps rc.24's bytes and rc.24 reads it unchanged. A second owner is refused with `owners_not_supported`.
+- **The machine.** The workspace record gains `machine`, absent being `server`, never written; another value is refused.
+- **Audit lines.** Every line of the audit writer, and every audit line that names a principal, carries `owner=`.
+- **Templates.** A format 2 template that names a second owner refuses the templates file at start and in `cirak config check`.
+- **Not built.** A machine record and a pairing code do not exist before M1, so neither has an owner yet. "More than one identity for the workspace plane" was not made a refusal: today's several console login identities are one person's logins, and refusing them would change behaviour for one user (DESIGN-QUESTION in the report of task #2192).
+

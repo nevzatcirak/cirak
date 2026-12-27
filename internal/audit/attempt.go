@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"log/slog"
 	"regexp"
 	"strconv"
@@ -328,6 +329,7 @@ func (w *Writer) WritePhase(ctx context.Context, phase string, f Fields) error {
 	}
 	r := slog.NewRecord(w.now(), slog.LevelInfo, msg, 0)
 	r.Add(attrs...)
+	r.Add(owner.Key, owner.OwnerOf(f["principal"])) // ADR-042 M0: every line names its owner; not a field, so no caller can set it
 	return w.handle(ctx, h, r)
 }
 

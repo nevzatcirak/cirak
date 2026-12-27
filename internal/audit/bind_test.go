@@ -21,7 +21,7 @@ func TestTheWorkspaceBindLineIsWrittenByTheRealWriterWithItsClosedFields(t *test
 	if err := w.Write(context.Background(), f); err != nil {
 		t.Fatalf("the real writer refused the bind line: %v", err)
 	}
-	want := "INFO workspace bind attempt event=workspace_bind tool=workspace_bind phase=attempt project=api template=go-worker origin=chat\n"
+	want := "INFO workspace bind attempt event=workspace_bind tool=workspace_bind phase=attempt project=api template=go-worker origin=chat owner=default\n"
 	if buf.String() != want {
 		t.Fatalf("the line:\n%q\nwant\n%q", buf.String(), want)
 	}

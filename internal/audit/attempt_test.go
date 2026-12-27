@@ -30,7 +30,7 @@ func good() Fields {
 
 const goodLine = "INFO permission reply attempt event=permission_reply tool=reply_permission phase=attempt attempt=1 attempt_id=" + aid +
 	" decision=reject permission_id=per_abc123 execution_id=" + exID + " session_id=opencode:ses_abc native_tool=bash kind=bash" +
-	" scope_digest=0123456789abcdef pattern_count=2 policy_mode=reject_only policy_rule=reject_always_allowed principal=local decided_by=chat_client human_verified=false\n"
+	" scope_digest=0123456789abcdef pattern_count=2 policy_mode=reject_only policy_rule=reject_always_allowed principal=local decided_by=chat_client human_verified=false owner=default\n" // owner: ADR-042 M0
 
 // capture routes the process logger (slog default and log package) to w with no timestamp, and
 // restores both.
@@ -83,7 +83,7 @@ func TestShapeIsAudit01(t *testing.T) {
 	}
 	var ref bytes.Buffer
 	log.SetOutput(&ref)
-	slog.Info(Message, attrs...)
+	slog.Info(Message, append(attrs, "owner", "default")...) // owner: ADR-042 M0, added by the writer
 	if ref.String() != buf.String() {
 		t.Fatalf("slog.Info writes %q, the attempt writer %q", ref.String(), buf.String())
 	}
@@ -275,7 +275,7 @@ func TestNoSecretInLine(t *testing.T) {
 	}
 	for _, kv := range strings.Fields(strings.TrimPrefix(buf.String(), "INFO permission reply attempt")) {
 		k, _, _ := strings.Cut(kv, "=")
-		if _, ok := fields[k]; !ok && k != "event" && k != "phase" && k != "decided_by" && k != "human_verified" {
+		if _, ok := fields[k]; !ok && k != "event" && k != "phase" && k != "decided_by" && k != "human_verified" && k != "owner" {
 			t.Fatalf("key %q is not allowlisted", k)
 		}
 	}
@@ -421,10 +421,10 @@ func TestPhaseLinesAreClosedAndShareTheWriter(t *testing.T) {
 	}
 	wantResult := "INFO permission reply result event=permission_reply tool=reply_permission phase=result attempt=1 attempt_id=" + aid +
 		" outcome=replied accepted=true decision=reject permission_id=per_abc123 execution_id=" + exID + " session_id=opencode:ses_abc native_tool=bash kind=bash" +
-		" scope_digest=0123456789abcdef pattern_count=2 policy_mode=reject_only policy_rule=reject_always_allowed principal=local decided_by=chat_client human_verified=false\n"
+		" scope_digest=0123456789abcdef pattern_count=2 policy_mode=reject_only policy_rule=reject_always_allowed principal=local decided_by=chat_client human_verified=false owner=default\n"
 	wantRefused := "INFO permission reply refused event=permission_reply tool=reply_permission phase=refused outcome=refused accepted=false error_code=NOT_FOUND" +
 		" decision=reject process_start=2026-11-15T10:00:00Z permission_id=per_abc123 execution_id=" + exID + " session_id=opencode:ses_abc policy_mode=reject_only" +
-		" reason=resolved_elsewhere_or_dropped principal=local decided_by=chat_client human_verified=false\n"
+		" reason=resolved_elsewhere_or_dropped principal=local decided_by=chat_client human_verified=false owner=default\n"
 	if buf.String() != wantResult+wantRefused {
 		t.Fatalf("lines =\n%q\nwant\n%q", buf.String(), wantResult+wantRefused)
 	}

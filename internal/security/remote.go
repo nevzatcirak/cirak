@@ -3,6 +3,7 @@ package security
 import (
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -127,12 +128,12 @@ func (r *Remote) Expires() time.Time {
 // startup. Remote holds no token, so none can be logged here.
 func (p *Remote) LogConfig() {
 	if p.mode != ModeBearer {
-		slog.Info("remote auth mode", "principal", p.principal, "auth_mode", string(p.mode))
+		slog.Info("remote auth mode", "principal", p.principal, owner.Key, owner.OwnerOf(p.principal), "auth_mode", string(p.mode))
 	}
 	if p.mode == ModeOAuth {
 		return // no static token, so no expiry to report (a zero time would read as "expired in year 1")
 	}
-	slog.Info("remote token lifetime", "principal", p.principal, "token_expires", p.expires.UTC().Format(time.RFC3339), "token_max_lifetime", p.maxLifetime.String())
+	slog.Info("remote token lifetime", "principal", p.principal, owner.Key, owner.OwnerOf(p.principal), "token_expires", p.expires.UTC().Format(time.RFC3339), "token_max_lifetime", p.maxLifetime.String())
 }
 
 // Check is the remote boundary. In bearer mode it is exactly the boundary of ADR-019 (checkBearer); in both and oauth the rules of ADR-039 section 5.1 apply (checkOAuth).
@@ -161,7 +162,7 @@ func (p *Remote) checkBearer(w http.ResponseWriter, r *http.Request) bool {
 		status = http.StatusUnauthorized
 	}
 	// Only configured identity and outcome; never log headers, URL or payload.
-	slog.Info("remote boundary", "principal", p.principal, "boundary_allowed", status == 0)
+	slog.Info("remote boundary", "principal", p.principal, owner.Key, owner.OwnerOf(p.principal), "boundary_allowed", status == 0)
 	if status != 0 {
 		http.Error(w, "remote request denied", status)
 		return false
@@ -171,7 +172,7 @@ func (p *Remote) checkBearer(w http.ResponseWriter, r *http.Request) bool {
 
 // AuditAuth records only configured identity and authentication outcome.
 func (p *Remote) AuditAuth(accepted bool) {
-	slog.Info("remote authentication", "principal", p.principal, "accepted", accepted)
+	slog.Info("remote authentication", "principal", p.principal, owner.Key, owner.OwnerOf(p.principal), "accepted", accepted)
 }
 
 // Principal returns the configured operator name. It is an audit label, not a
@@ -217,7 +218,7 @@ func (p *Remote) checkOAuth(w http.ResponseWriter, r *http.Request) bool {
 	case !oauthRequestShapeOK(r):
 		status = http.StatusBadRequest
 	}
-	slog.Info("remote boundary", "principal", p.principal, "boundary_allowed", status == 0)
+	slog.Info("remote boundary", "principal", p.principal, owner.Key, owner.OwnerOf(p.principal), "boundary_allowed", status == 0)
 	if status != 0 {
 		http.Error(w, "remote request denied", status)
 		return false
