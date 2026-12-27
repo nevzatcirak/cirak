@@ -268,7 +268,7 @@ func TestConfigCheckWarnsWhenTheStoreIsNotPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, code = check(t, f, s5Env(f, st.path, nil), "--config", f.cfg)
-	if code != 1 || !strings.Contains(out, "oauth store is not private") || !strings.Contains(out, "directory") {
+	if code != 1 || !strings.Contains(out, "oauth store is not private: its directory") {
 		t.Fatalf("a group-writable directory: exit %d\n%s", code, out)
 	}
 	if err := os.Chmod(st.dir, 0o700); err != nil {
@@ -341,7 +341,7 @@ func TestConfigCheckWarnsOnAGrantWhoseOwnerTheConfigurationDoesNotList(t *testin
 	f.write(t, s5NoTokenConfig)
 	st, _ := s5WorkingStore(t) // its grant belongs to "operator"
 	out, code := check(t, f, s5Env(f, st.path, map[string]string{"CIRAK_PRINCIPAL": "somebody-else"}), "--config", f.cfg)
-	if code != 1 || !strings.Contains(out, "owner") || strings.Contains(out, "live grant(s)") {
+	if code != 1 || !strings.Contains(out, "an owner that server.principal does not name") || strings.Contains(out, "live grant(s)") {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
 }
