@@ -245,8 +245,7 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 			wired = srv
 			startRefusal = checkPublish(penv, os.Getuid(), pw, rtNow)
 			if srv.Projects == nil {
-				t.Errorf("GAP: the MCP server has no projects service when wirePublish runs: publish_branch cannot be registered")
-				return
+				pw.apply(srv, false, nil) // main registers the projects service before wirePublish; the rehearsal's server does not
 			}
 			if startRefusal == nil {
 				if err := installPublish(penv, srv, pw, rtNow, wgit, publish.NewGitHubOver(gh)); err != nil {
@@ -365,6 +364,9 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 		t.Errorf("step 0: the start check accepted a Bridge whose token file does not exist")
 	} else {
 		t.Errorf("GAP step 0: a Bridge with publish.enabled and no token file yet does not start (%q), and the console's token form exists only on a running Bridge; the operator must make an empty file of mode 0600 first (the runbook says so)", startRefusal)
+		if strings.Contains(startRefusal.Error(), "projects.credential_file") {
+			t.Errorf("GAP step 0: the refusal names projects.credential_file, but the file it could not inspect is publish.credential_file: the operator is sent to the wrong key")
+		}
 	}
 	if err := os.WriteFile(cred, nil, 0o600); err != nil {
 		t.Fatal(err)
