@@ -55,3 +55,31 @@ func TestTheDriverAnswersOnlyAFormWithAPasswordField(t *testing.T) {
 		t.Error("a form without a password field was answered")
 	}
 }
+
+// FIX-2117 (P2-1 of review #2116, and a P3): a redirect is the redirect URI exactly (its query is the provider's), never a URL that merely starts with it.
+func TestARedirectIsTheRedirectURIExactlyNeverOneThatOnlyStartsWithIt(t *testing.T) {
+	const want = "http://127.0.0.1:18999/cb"
+	for loc, ok := range map[string]bool{
+		want:                                  true,
+		want + "?code=a&state=b":              true,
+		want + "?error=access_denied#frag":    true,
+		want + "evil":                         false,
+		want + "/":                            false,
+		want + ".evil.example":                false,
+		"http://127.0.0.1:189990/cb?code=a":   false,
+		"http://127.0.0.1:18999@evil.test/cb": false,
+		"https://127.0.0.1:18999/cb?code=a":   false,
+		"http://127.0.0.1:18999/CB?code=a":    false,
+	} {
+		u, err := url.Parse(loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := sameRedirect(u, want); got != ok {
+			t.Errorf("sameRedirect(%q) = %v, want %v", loc, got, ok)
+		}
+	}
+	if sameRedirect(&url.URL{}, "") {
+		t.Error("an empty redirect URI matches nothing")
+	}
+}

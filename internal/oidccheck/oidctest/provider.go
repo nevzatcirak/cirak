@@ -54,6 +54,11 @@ type Knobs struct {
 	Slow           bool // every call waits (until the caller gives up)
 	SubChanges     bool // a new sub at every login of the same user (pairwise-like)
 	NoEndSession   bool // discovery has no end_session_endpoint (reported, never a failure)
+
+	// FIX-2117 (P2-1 of review #2116): an auth_time a day ahead of now, only in the token of one request, so that the first walks look honest.
+	FutureAuthTimeAtFirstMaxAge bool // the token of the first max_age request (max_age=3600), where auth_time is first required
+	FutureAuthTimeAtPrompt      bool // the token of a prompt=login request
+	FutureAuthTimeAtMaxAge      bool // the token of a max_age=1 request (the one that must be fresh)
 }
 
 // Provider is one running stand-in.
@@ -75,6 +80,7 @@ type issued struct {
 	clientID, redirect, challenge, nonce string
 	authTime                             time.Time
 	sub                                  string
+	prompt, maxAge                       string
 }
 
 // New starts a stand-in. Close it with Provider.Server.Close.
@@ -226,7 +232,7 @@ func (p *Provider) redirectWithCode(w http.ResponseWriter, r *http.Request, q ur
 	if p.k.SubChanges {
 		sub = "user-" + strconv.Itoa(p.logins) + "-" + b64(randBytes(4))
 	}
-	p.codes[code] = issued{clientID: q.Get("client_id"), redirect: q.Get("redirect_uri"), challenge: q.Get("code_challenge"), nonce: q.Get("nonce"), authTime: authTime, sub: sub}
+	p.codes[code] = issued{clientID: q.Get("client_id"), redirect: q.Get("redirect_uri"), challenge: q.Get("code_challenge"), nonce: q.Get("nonce"), authTime: authTime, sub: sub, prompt: q.Get("prompt"), maxAge: q.Get("max_age")}
 	p.mu.Unlock()
 	loc := q.Get("redirect_uri") + "?code=" + url.QueryEscape(code) + "&state=" + url.QueryEscape(q.Get("state"))
 	http.Redirect(w, r, loc, http.StatusFound)
@@ -267,6 +273,9 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		at := is.authTime
 		if p.k.StaleAuthTime {
 			at = at.Add(-time.Hour)
+		}
+		if p.k.FutureAuthTimeAtPrompt && is.prompt == "login" || p.k.FutureAuthTimeAtMaxAge && is.maxAge == "1" || p.k.FutureAuthTimeAtFirstMaxAge && is.maxAge == "3600" {
+			at = now.Add(24 * time.Hour)
 		}
 		claims["auth_time"] = at.Unix()
 	}
