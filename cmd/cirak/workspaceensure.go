@@ -69,7 +69,7 @@ type workspaceEnsurer struct {
 	// projectLimits gives a project's limits (LIMITS-1, ADR-022 A2 section 5.1) to the Create of its workspace; nil or a zero answer: the template's own values.
 	projectLimits func(project string) workspace.Limits
 	// branchOf and lastRuns are what the project page reads of an agent's repository and transcripts (task #2048); nil is the real reading (seededBranch, lastRunByAgent), a test replaces them.
-	branchOf    func(repo string) string
+	branchOf    func(work, agent string) string // agent "": the repository is work/ itself (layout 1)
 	lastRuns    func(projectsDir string, agents []string, layout int) map[string]time.Time
 	maxProjects int // projects.max_projects: no more projects with a live bound workspace than this (a project's further names do not count again: SPLIT-1)
 	// projectMaxWorkspaces gives the number of workspaces a project may have (D136, SPLIT-1: set in the console only, next to the project's limits); nil or an answer under 1 is 1, so
@@ -994,11 +994,11 @@ func (c createWorkspaces) ProjectNamedWorkDir(ctx context.Context, root, name, a
 		state := filepath.Join(c.e.state, string(id))
 		if ok, err := sd.seeded(state); err == nil && ok {
 			v.Seeded, v.Reason = true, "no_github_login" // nothing reads a profile login yet: a seeded workspace cannot push
-			repo := filepath.Join(state, "work")
+			agent := ""                                  // layout 1: the repository is work/ itself
 			if got.layout == 2 {
-				repo = filepath.Join(repo, got.agent) // layout 2: the agent's repository is work/<agent>, and its branch is cirak/<agent>
+				agent = got.agent // layout 2: the agent's repository is work/<agent>, and its branch is cirak/<agent>
 			}
-			v.Branch = seededBranch(repo)
+			v.Branch = agentBranch(filepath.Join(state, "work"), agent)
 			if workspace.IsUntrusted(got.template) {
 				v.Reason = "untrusted_template"
 			}
@@ -1031,6 +1031,33 @@ func seededBranch(work string) string {
 		return ""
 	}
 	defer r.Close()
+	return branchOfRoot(r)
+}
+
+// agentBranch is the branch of the repository work/<agent> (agent "": work/ itself), read with the agent's directory opened THROUGH a root of work/ (no link followed, the directory must
+// be a real one): between the listing of the agents and the read, a container that can write work/ must not be able to point the name at another tree (review #2076 P3-2).
+func agentBranch(work, agent string) string {
+	if agent == "" {
+		return seededBranch(work)
+	}
+	r, err := os.OpenRoot(work)
+	if err != nil {
+		return ""
+	}
+	defer r.Close()
+	if fi, err := r.Lstat(agent); err != nil || !fi.IsDir() {
+		return ""
+	}
+	sub, err := r.OpenRoot(agent)
+	if err != nil {
+		return ""
+	}
+	defer sub.Close()
+	return branchOfRoot(sub)
+}
+
+// branchOfRoot is the branch of the repository whose work tree is r.
+func branchOfRoot(r *os.Root) string {
 	if st, err := r.Lstat(".git"); err != nil || !st.IsDir() {
 		return ""
 	}

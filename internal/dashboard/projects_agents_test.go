@@ -1,7 +1,9 @@
 package dashboard
 
 import (
+	"context"
 	"fmt"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -93,5 +95,36 @@ func TestTheAgentsAndTheWorkspacesOfAPageAreCapped(t *testing.T) {
 	}
 	if n := len(regexp.MustCompile(`<h3>w\d+ `).FindAllString(body, -1)); n != 16 {
 		t.Errorf("%d workspaces listed, want 16", n)
+	}
+}
+
+// task #2079, review #2076 P2-2 (a): a source that offers the page of one project is asked for it by that page and by no other; the list is asked for the whole model, which carries no workspace.
+type oneSource struct {
+	fakeProjectPages
+	list, one []string
+}
+
+func (o *oneSource) ProjectPages(ctx context.Context) (ProjectPagesModel, error) {
+	o.list = append(o.list, "list")
+	return o.fakeProjectPages.ProjectPages(ctx)
+}
+
+func (o *oneSource) ProjectPagesOf(ctx context.Context, name string) (ProjectPagesModel, error) {
+	o.one = append(o.one, name)
+	return o.fakeProjectPages.ProjectPages(ctx)
+}
+
+func TestTheListOfProjectsNeverAsksForAProjectsWorkspacesAndAPageAsksForItsOwn(t *testing.T) {
+	src := &oneSource{fakeProjectPages: fakeProjectPages{m: agentsModel(ProjectWorkspaceRow{Name: "main", State: "running", Agents: []ProjectAgentRow{{Name: "main", Directory: "/work/main", Branch: "cirak/main"}}})}}
+	h := NewHandlerOptions(NullSource{}, nil, Options{Projects: src})
+	for _, path := range []string{"/projects", "/projects/api", "/projects/db"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 200 {
+			t.Fatalf("%s: %d", path, w.Code)
+		}
+	}
+	if len(src.list) != 1 || strings.Join(src.one, ",") != "api,db" {
+		t.Errorf("the list was asked %d times, the pages for %v; want 1 and [api db]", len(src.list), src.one)
 	}
 }

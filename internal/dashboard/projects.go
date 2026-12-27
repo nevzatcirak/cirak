@@ -53,6 +53,12 @@ type ProjectPagesSource interface {
 	ProjectPages(ctx context.Context) (ProjectPagesModel, error)
 }
 
+// ProjectOneSource is optional on a source: the page of ONE project asks for its own workspaces and agents, so that the list of projects never reads a workspace (SHARE-2 review #2076 P2-2:
+// what a workspace costs to read is the container's to make big). A source without it is asked for the whole model, as before.
+type ProjectOneSource interface {
+	ProjectPagesOf(ctx context.Context, name string) (ProjectPagesModel, error)
+}
+
 const (
 	projectsRoute      = "/projects"
 	projectsPrefix     = "/projects/"
@@ -138,7 +144,13 @@ func (d *dash) projectsHandler(one bool) http.Handler {
 		}
 		v := projPage{Title: "Projects - Cirak", topBar: d.topBarFor(r.Context(), "projects"), ReachText: projectReachText}
 		status := http.StatusOK
-		m, err := d.projects.ProjectPages(r.Context())
+		var m ProjectPagesModel
+		var err error
+		if os, ok := d.projects.(ProjectOneSource); ok && one {
+			m, err = os.ProjectPagesOf(r.Context(), name)
+		} else {
+			m, err = d.projects.ProjectPages(r.Context())
+		}
 		if err != nil {
 			v.Note = "The projects could not be read just now. Nothing was changed."
 			status = http.StatusServiceUnavailable
@@ -242,7 +254,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype h
 </div>
 {{if .One.Workspaces}}<div class="card">
 <h2>Workspaces and agents</h2>
-<p class="label">Each agent works in its own copy of the repository, on its own branch, in the project's container.</p>
+<p class="label">Each agent works in its own copy of the repository, on its own branch, in its workspace's container; a workspace made before agents has one agent, main, on the repository's own branch.</p>
 {{range .One.Workspaces}}<h3>{{.Name}} <span class="chip">{{.State}}</span></h3>
 <div class="table-wrap" tabindex="0" role="region" aria-label="Agents of {{.Name}}">
 <table class="sessions">

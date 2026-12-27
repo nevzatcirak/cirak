@@ -40,6 +40,16 @@ func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspa
 
 // ProjectPages implements dashboard.ProjectPagesSource.
 func (p *projectPages) ProjectPages(ctx context.Context) (dashboard.ProjectPagesModel, error) {
+	return p.build(ctx, "", false)
+}
+
+// ProjectPagesOf implements dashboard.ProjectOneSource: the model with the workspaces and agents of the one project asked for, and of no other (the list page asks for none).
+func (p *projectPages) ProjectPagesOf(ctx context.Context, name string) (dashboard.ProjectPagesModel, error) {
+	return p.build(ctx, name, true)
+}
+
+// build is the model; the workspaces of a project are read only when withWS and the project is `only`.
+func (p *projectPages) build(ctx context.Context, only string, withWS bool) (dashboard.ProjectPagesModel, error) {
 	if p == nil || p.reg == nil || p.tpls == nil {
 		return dashboard.ProjectPagesModel{}, errors.New("projects unreadable")
 	}
@@ -64,7 +74,7 @@ func (p *projectPages) ProjectPages(ctx context.Context) (dashboard.ProjectPages
 		for i := range row.Limits {
 			row.Limits[i] = dashboard.ProjectLimit{Value: vals[i], FromProject: set[i], Ceiling: ceils[i]}
 		}
-		if p.workspaces != nil {
+		if p.workspaces != nil && withWS && e.Name == only {
 			row.Workspaces = p.workspaces(ctx, e.Name)
 		}
 		m.Rows = append(m.Rows, row)
