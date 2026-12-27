@@ -1407,6 +1407,13 @@ no create under another name can take the slot the default needs; an existing fu
 The answer's `workspace` gains `name` (the workspace's name), `agent` and `directory` (`/work/<agent>[/<subdirectory>]`, never a host path). A source that serves only `main` refuses another name
 (`FORBIDDEN workspace_not_bound`). `list_catalog`'s bound project gains `workspaces: [{name, state, agents: [{name, directory, running}]}]`, `main` first, then by name.
 
+**SHOW-PROJ (D138): where a project's session is.** `get_session`, `list_sessions` and `find_sessions` of a Claude Code session of a project's workspace gain `project {name, workspace,
+agent?, path}`: `name` is the project's registry name, `workspace` its workspace's name in the project (`main` for the first), `agent` the agent (`main` in a workspace made before ADR-022 A2,
+whose one agent is the project's clone itself; else the directory `work/<agent>` the session is in) and `path` the path below the agent's clone of the project (`""` at its root). `agent` is
+absent, and `path` is `""`, when the workspace's layout could not be read or the session is in `work/` itself and not in an agent's directory: nothing is guessed. Every other session has no
+`project`. `directory` is unchanged (for such a session the relative path below the project, as since task #1882); the clone root, the state directory and any text from inside the container
+are never told. Additive: no field changed or went away.
+
 **ADR-030 section 5 worker flow.** The create stays bare: the model/agent are chosen on the
 **first `send_prompt`** of the returned session, after `get_harness_capabilities` has shown the
 allowed models/agents and each agent's permission summary. The first prompt takes the same

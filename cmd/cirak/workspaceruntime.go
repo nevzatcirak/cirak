@@ -23,6 +23,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/overlay"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
+	"github.com/nevzatcirak/cirak/internal/workspace/seed"
 	"github.com/nevzatcirak/cirak/internal/workspace/wslife"
 )
 
@@ -79,7 +80,14 @@ func (r *workspaceRuntime) WorkspaceDirs(ctx context.Context) ([]claudewire.Work
 			continue
 		}
 		id := string(rec.ID)
-		out = append(out, claudewire.WorkspaceDir{ID: id, Work: filepath.Join(r.state, id, "work"), Claude: filepath.Join(r.state, id, "claude"), Root: rec.Root, Project: rec.Binding.Project})
+		w := claudewire.WorkspaceDir{ID: id, Work: filepath.Join(r.state, id, "work"), Claude: filepath.Join(r.state, id, "claude"), Root: rec.Root, Project: rec.Binding.Project}
+		if w.Project != "" { // SHOW-PROJ (D138): a bound workspace's name in its project and its layout, for what get_session tells; a layout that cannot be read is 0 (nothing is guessed)
+			w.Workspace = rec.Binding.Name()
+			if l, err := seed.Layout(filepath.Join(r.state, id)); err == nil {
+				w.Layout = l
+			}
+		}
+		out = append(out, w)
 	}
 	return out, nil
 }
