@@ -312,7 +312,7 @@ func TestOnboardRepositoryWritesOneClosedAuditLinePerOutcomeAndNoURLKeyOrQuery(t
 	}
 	want := []string{"started", "replay", "rejected"}
 	for i, l := range lines {
-		if l["tool"] != "onboard_repository" || l["outcome"] != want[i] || l["principal"] != "local" {
+		if l["tool"] != "onboard_repository" || l["outcome"] != want[i] || l["principal"] != "local" || l["owner"] != "default" {
 			t.Errorf("line %d: %v", i, l)
 		}
 		if l["accepted"] != (want[i] != "rejected") {

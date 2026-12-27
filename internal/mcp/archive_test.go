@@ -517,7 +517,7 @@ func TestArchiveAuditOneLinePerCall(t *testing.T) {
 	got := map[string]int{}
 	for _, l := range lines {
 		got[fmt.Sprint(l["outcome"])]++
-		for _, k := range []string{"tool", "accepted", "principal", "overlay_generation", "overlay_entries"} {
+		for _, k := range []string{"tool", "accepted", "principal", "owner", "overlay_generation", "overlay_entries"} { // owner: ADR-042 M0
 			if _, ok := l[k]; !ok {
 				t.Fatalf("line lacks %s: %v", k, l)
 			}
