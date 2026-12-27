@@ -639,6 +639,25 @@ error, and the audit records them the same way, as one line with
 cannot be decoded at all never reach the audit middleware (the tool name is
 unknown), so they write no audit line; this path is untested.
 
+## ADR-042 M0: the owner seam and the machine field (task #2192)
+
+ADR-042 section 9 and 11, slice M0, with no machine and no link: one fixed owner for everything that exists, and no behaviour changes for one user.
+
+- **The owner.** It is the constant `default` (`internal/owner`). `owner.OwnerOf(subject)` is the one lookup: today it returns `default` for any principal, identity or id. The second person will be a change of its source.
+- **The records.** The workspace record (`workspaces.json`), the project (`projects.json`), the profile (`profiles.json`) and the session record (the archive entry of `overlay.json`) each gain an optional `owner`.
+  - Absent means `default`, and so does `default` itself.
+  - This release never writes it, so every file keeps the bytes rc.24 writes. For `overlay.json` that includes the sum.
+  - Any other value is a second owner, refused with the closed reason `owners_not_supported`:
+    - the workspace or profile file does not load (fail closed);
+    - a project entry is ignored with a warning, like every entry the registry refuses;
+    - an archive file does not load.
+  - The registry's `Get` compares the entry's owner with `OwnerOf`.
+- **The machine.** The workspace record gains `machine`. Absent is `server` (the only value until M1). It is never written; another machine refuses the file.
+- **Audit lines.** Every line of the audit writer (`permission_reply`, `session_delete`, `workspace_transition`, `workspace_bind`) ends in `owner=default`. The writer adds it, so no caller can set it. Every AUDIT-01-shaped line that names a `principal` gets `owner=` next to it: the MCP tool lines, `session_create`, `session_lifecycle`, `project_onboard*`, `workspace_publish`, the admin socket's lines and the remote authentication lines.
+- **Templates.** A format 2 template may name `"owner"`: `default` loads, and anything else refuses the file with `owners_not_supported`, at start and by `cirak config check`. Format 1's key list is unchanged, so an `owner` there is an unknown key and is refused too.
+- **What rc.24 does with a file of this release:** it reads it unchanged, because the bytes are the same. A file a later release writes with an explicit `owner` or `machine` is refused by rc.24's strict decoders (an unknown field). That fails closed: rc.24 never guesses an owner.
+- **Not in M0:** there is no machine record and no pairing code, because both come with M1. Several console login identities (`console.allowed_identities`, the OIDC provider's `identities`) are one person's logins and are left as they are (see the DESIGN-QUESTION of task #2192).
+
 ## H3 late-completion contract (ADR-011)
 
 This section supersedes the old frozen-snapshot behavior after monitoring ends.
@@ -1957,7 +1976,7 @@ The schema rejects every other property (no title, pattern, list, `force`, direc
 ### ADR-038 WIRE-1f (task #1588): the lifecycle manager in the running Bridge
 
 - With `workspace.provider docker` the Bridge builds one `wslife.Manager` with the runtime (`cmd/cirak/workspacelife.go`) and runs its `Tick` every minute until shutdown. **Evidence** is the Bridge's own runs: a run is *submitting* from its start request, *running* until its child is reaped, and *unknown for good* (until the Bridge restarts) when its exit status could not be read; an unknown run also counts as a held guard. **Humans** is the provider's `Attached`; **Health** is "the daemon says the container runs and lists its exec instances"; **Audit** is the attempt writer's `workspace_transition` line (one intent line, one result line per transition; a line that cannot be written means the transition does not run).
-- **Idle stop:** a running workspace with no run, no unknown run, no attached human (and a daemon that can say so) for `idle_stop_minutes` is stopped. **Restart:** a Claude run in the work directory of a stopped workspace goes through `Manager.Prompt`: the workspace is started (counted against `workspace_start_per_hour`), must pass Health within 60 s, and only then is the child started; a workspace that does not is stopped and its record says `failed`, which is what the console's workspace state shows, and no child is started. A run outside the state directory is the host's, untouched.
+- **Idle stop:** a running workspace with no run, no unknown run, no attached human (and a daemon that can say so) for `idle_stop_minutes` is stopped. **The template's own `lifecycle.idle_stop_minutes` (format 2, 10 to 1440) is the time of the workspaces made from it (task #2193; before, it was checked and never read); a template that names none, and a workspace whose template is not known, use the lifecycle file's key.** **Restart:** a Claude run in the work directory of a stopped workspace goes through `Manager.Prompt`: the workspace is started (counted against `workspace_start_per_hour`), must pass Health within 60 s, and only then is the child started; a workspace that does not is stopped and its record says `failed`, which is what the console's workspace state shows, and no child is started. A run outside the state directory is the host's, untouched.
 - **Stays off (D67 Q2):** the manager is given no `Source`, no `Sessions` and no `Deleter`: nothing is exported, archived, made dormant or deleted. `close` stops the loop and stops no workspace.
 - **Limits, said plainly:** the Health check is the daemon's word, not a probe of a process inside the container (DESIGN-QUESTION in the report of #1588). Since WIRE-1e part 2 (#1642) `create_session` makes a session in a workspace; the restart on a prompt has been exercised end to end on the fake daemon only (`TestE2EAPromptToAStoppedWorkspaceStartsItFirst`, `cmd/cirak/wse2e_test.go`), never against a live daemon.
 

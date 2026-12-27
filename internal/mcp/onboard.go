@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"log/slog"
 	"regexp"
 
@@ -137,7 +138,7 @@ func (s *Server) auditOnboard(ctx context.Context, ev *onboardEvidence, a args, 
 		sum := sha256.Sum256([]byte(a.IdempotencyKey))
 		attrs = append(attrs, "key_hash", hex.EncodeToString(sum[:])[:16])
 	}
-	attrs = append(attrs, "principal", s.auditPrincipal())
+	attrs = append(attrs, "principal", s.auditPrincipal(), owner.Key, owner.OwnerOf(s.auditPrincipal()))
 	slog.Info("project onboard", attrs...)
 }
 
@@ -175,7 +176,7 @@ func (s *Server) AuditOnboardResult(f projects.Finished) {
 	if len(f.KeyHash) >= 16 {
 		attrs = append(attrs, "key_hash", f.KeyHash[:16])
 	}
-	attrs = append(attrs, "principal", s.auditPrincipal())
+	attrs = append(attrs, "principal", s.auditPrincipal(), owner.Key, owner.OwnerOf(s.auditPrincipal()))
 	slog.Info("project onboard result", attrs...)
 }
 

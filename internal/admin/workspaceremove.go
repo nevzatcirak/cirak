@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/execution"
@@ -72,6 +73,6 @@ func (s *Server) auditRemove(principal string, req Request, outcome string, e *e
 	if ValidTicket(req.Ticket) {
 		attrs = append(attrs, "ticket", req.Ticket)
 	}
-	attrs = append(attrs, "principal", principal)
+	attrs = append(attrs, "principal", principal, owner.Key, owner.OwnerOf(principal))
 	s.logger().Info("workspace remove", attrs...)
 }

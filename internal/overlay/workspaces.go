@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"io"
 	"os"
 	"path/filepath"
@@ -64,6 +65,10 @@ type WorkspaceRecord struct {
 	ProjectWorkspace string
 	// LIMITS-1 (ADR-022 A2 section 5.1): the limits the workspace's container was made with. All zero: none recorded, which is every earlier file.
 	Limits WorkspaceLimits
+	// ADR-042 M0 (section 9 and 11): the workspace's owner and the machine it lives on. Read from a file they are always owner.Fixed and owner.Machine (absent is those, which is
+	// every earlier file); empty in a record a caller builds means the same. Neither is written for those values, so the file keeps its bytes; anything else is refused.
+	Owner   string
+	Machine string
 }
 
 // WorkspaceLimits are the four container limits of a workspace record: memory in MiB, whole CPUs, processes and disk in GiB. The bounds are the templates' (8 CPUs, 32 GiB, 4096
@@ -109,6 +114,9 @@ type workspaceEntry struct {
 	ProjectWorkspace string `json:"project_workspace,omitempty"`
 	// the limits are written only when the workspace has some, so a record without them is byte-identical to every earlier file
 	Limits *WorkspaceLimits `json:"limits,omitempty"`
+	// ADR-042 M0: written only for a second owner or another machine, which are refused, so never: every file stays byte-identical to rc.24's
+	Owner   string `json:"owner,omitempty"`
+	Machine string `json:"machine,omitempty"`
 }
 
 type workspacesFile struct {
@@ -147,6 +155,10 @@ func validWorkspaceRecord(r WorkspaceRecord) error {
 		return errors.New("bad receipt")
 	case r.TemplateVersion < 0 || r.TemplateVersion > MaxTemplateVersion:
 		return errors.New("bad template version")
+	case owner.Check(r.Owner) != nil:
+		return owner.ErrNotSupported // ADR-042 M0: a second owner
+	case owner.CheckMachine(r.Machine) != nil:
+		return owner.CheckMachine(r.Machine) // ADR-042 M0: a workspace lives on the server
 	}
 	if err := validProfileState(r); err != nil {
 		return err
@@ -433,7 +445,7 @@ func decodeWorkspaces(data []byte, recs map[string]WorkspaceRecord) error {
 		u, err2 := time.Parse(timeLayout, e.UpdatedAt)
 		r := WorkspaceRecord{ID: e.ID, Template: e.Template, Root: e.Root, Worker: e.Worker, State: e.State, CreatedAt: c, UpdatedAt: u, Receipt: e.Receipt,
 			TemplateVersion: e.TemplateVersion, Options: e.Options, AsksAgain: e.AsksAgain, Profile: e.Profile, ProfileVersion: e.ProfileVersion, ProfileFiles: e.ProfileFiles,
-			Project: e.Project, ProjectRemote: e.ProjectRemote, RootDev: e.RootDev, RootIno: e.RootIno, ProjectWorkspace: e.ProjectWorkspace}
+			Project: e.Project, ProjectRemote: e.ProjectRemote, RootDev: e.RootDev, RootIno: e.RootIno, ProjectWorkspace: e.ProjectWorkspace, Owner: e.Owner, Machine: e.Machine}
 		if e.Limits != nil {
 			r.Limits = *e.Limits
 			if r.Limits == (WorkspaceLimits{}) { // an object of zeros is not "none": the writer never makes one
@@ -443,6 +455,7 @@ func decodeWorkspaces(data []byte, recs map[string]WorkspaceRecord) error {
 		if err1 != nil || err2 != nil || validWorkspaceRecord(r) != nil {
 			return errors.New("bad entry")
 		}
+		r.Owner, r.Machine = owner.Read(r.Owner), owner.ReadMachine(r.Machine)
 		if _, dup := recs[r.ID]; dup {
 			return errors.New("duplicate workspace ID")
 		}
@@ -457,7 +470,8 @@ func (s *Store) writeWorkspacesLocked(recs map[string]WorkspaceRecord) error {
 		out.Workspaces = append(out.Workspaces, workspaceEntry{ID: r.ID, Template: r.Template, Root: r.Root, Worker: r.Worker, State: r.State,
 			CreatedAt: r.CreatedAt.UTC().Format(timeLayout), UpdatedAt: r.UpdatedAt.UTC().Format(timeLayout), Receipt: r.Receipt,
 			TemplateVersion: r.TemplateVersion, Options: r.Options, AsksAgain: r.AsksAgain, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles,
-			Project: r.Project, ProjectRemote: r.ProjectRemote, RootDev: r.RootDev, RootIno: r.RootIno, ProjectWorkspace: r.ProjectWorkspace})
+			Project: r.Project, ProjectRemote: r.ProjectRemote, RootDev: r.RootDev, RootIno: r.RootIno, ProjectWorkspace: r.ProjectWorkspace,
+			Owner: owner.Stored(r.Owner), Machine: owner.StoredMachine(r.Machine)})
 		if r.Limits != (WorkspaceLimits{}) {
 			l := r.Limits
 			out.Workspaces[len(out.Workspaces)-1].Limits = &l

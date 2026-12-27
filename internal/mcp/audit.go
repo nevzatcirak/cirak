@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"log/slog"
 	"regexp"
 	"sync/atomic"
@@ -224,7 +225,7 @@ func (s *Server) audit(ctx context.Context, r *auditRecord, a args, out any, err
 		// live directory). Never a path.
 		attrs = append(attrs, "admitted_by", by)
 	}
-	attrs = append(attrs, "principal", s.principalFor(ctx))
+	attrs = append(attrs, "principal", s.principalFor(ctx), owner.Key, owner.OwnerOf(s.principalFor(ctx)))
 	message := "prompt submission"
 	switch {
 	case r.readOnly:
@@ -317,7 +318,7 @@ func (s *Server) auditCreate(ctx context.Context, ev *createEvidence, a args, ou
 	if ev.refusal != "" {
 		attrs = append(attrs, "refusal", ev.refusal) // a closed word of the workspace provider, never free text
 	}
-	attrs = append(attrs, "principal", s.auditPrincipal())
+	attrs = append(attrs, "principal", s.auditPrincipal(), owner.Key, owner.OwnerOf(s.auditPrincipal()))
 	slog.Info("session create", attrs...)
 }
 
@@ -383,6 +384,6 @@ func (s *Server) auditArchive(ctx context.Context, ev *archiveEvidence, a args, 
 	if isAutoArchive(ctx) {
 		attrs = append(attrs, "trigger", autoArchiveTrigger)
 	}
-	attrs = append(attrs, "principal", s.principalFor(ctx))
+	attrs = append(attrs, "principal", s.principalFor(ctx), owner.Key, owner.OwnerOf(s.principalFor(ctx)))
 	slog.Info("session lifecycle", attrs...)
 }
