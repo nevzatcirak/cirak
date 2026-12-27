@@ -380,6 +380,17 @@ func TestInstructionsKeepTheS1S2AndS3Sentences(t *testing.T) {
 	}
 }
 
+// D142 (task #2033): the instructions say what a create without an agent does, so that a Chat that wants to go on with an agent knows how.
+func TestInstructionsSayThatACreateWithoutAnAgentMakesANewOne(t *testing.T) {
+	client, _, _, _ := integration(t, true)
+	instr := client.InitializeResult().Instructions
+	for _, want := range []string{"create_session with a project and no agent makes a new agent", "to go on with an agent, name it or continue its session"} {
+		if !strings.Contains(instr, want) {
+			t.Errorf("the server instructions lack %q", want)
+		}
+	}
+}
+
 // R940-FIX-2 (#958 P3-2): max_bytes reaches the full view over MCP. A cursor is bound to the max_bytes it was issued for, so a cursor for 9000 is
 // accepted with max_bytes 9000 and refused with the default; a server that dropped max_bytes from the registration would see the default for both.
 func TestResultMaxBytesReachesTheFullViewOverMCP(t *testing.T) {

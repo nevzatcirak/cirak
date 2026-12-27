@@ -163,6 +163,7 @@ component for secrets and the config itself).
 | `token.file` | string | `CIRAK_TOKEN_FILE` / `BRIDGE_TOKEN_FILE` | `""` | **yes (file)** |
 | `token.credential` | string | `CIRAK_TOKEN_CREDENTIAL` (new; no legacy name) | `""` | **yes (systemd credential name)** |
 | `auth.mode` | `bearer`, `both` or `oauth` | `CIRAK_AUTH_MODE` | `bearer` | no |
+| `auth.oauth_store` | an absolute path (the grant store of ADR-039; required in `both` and `oauth`) | `CIRAK_OAUTH_STORE` | none | no |
 | `token.expires` | RFC3339 | `CIRAK_TOKEN_EXPIRES` / `BRIDGE_TOKEN_EXPIRES` | `""` | no |
 | `harness.opencode.url` | string | `OPENCODE_URL` (unchanged, not legacy) | `http://127.0.0.1:4096` | no |
 | `harness.opencode.username` | string | `OPENCODE_SERVER_USERNAME` (unchanged) | `""` | no |

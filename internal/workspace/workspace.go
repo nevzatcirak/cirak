@@ -81,6 +81,8 @@ type Spec struct {
 	Worker   string // optional: the ADR-035 worker the secrets belong to
 	// Binding is ADR-022 A1 WP1: set when the workspace is the one of a cloned project (Root is then <projects.clone_root>/<Project>); the zero value for a configured templated root.
 	Binding Binding
+	// Limits is what the project asks for (LIMITS-1, ADR-022 A2 section 5.1): a zero field is the template's own value; the provider checks the rest against the template's ceiling.
+	Limits Limits
 }
 
 // Workspace is a created workspace.
@@ -186,6 +188,12 @@ const (
 	ReasonSessionAmbiguous  = "session_ambiguous"    // two workspaces listed the same session ID: routed to neither
 	// ADR-038 A1 AG1 (D86 item 2 DQ1): the workspace agent's holder scan before a Claude start
 	ReasonSessionHeld = "workspace_session_held" // the agent found an interactive claude that holds the session's directory or one around it
+	// SHARE-1 (ADR-022 A2, task #2012): several agents in one workspace
+	ReasonRunsFull    = "workspace_runs_full"    // the workspace already runs max_runs agents at once: refused, not queued (DQ-3)
+	ReasonAgentExists = "workspace_agent_exists" // the agent's name is taken in the workspace
+	ReasonAgentBranch = "workspace_agent_branch" // cirak/<agent> cannot be made (the repository's own branch is named `cirak`)
+	ReasonAgentLayout = "workspace_agent_layout" // the workspace has the layout 1 (made before A2): it has the one agent main, and a second agent needs a new workspace
+	ReasonAgentName   = "workspace_agent_name"   // not an agent's name
 	ReasonAgentAnswer = "workspace_agent_answer" // the agent did not answer, answered malformed, stale or replayed, or could not complete its scan: refused (fail closed)
 	// W6 (delete, section 6.2): every refusal is one of these
 	ReasonDeleteOff           = "workspace_delete_off"            // the operator has not turned delete on (the default)
@@ -196,6 +204,9 @@ const (
 	ReasonExportUnverified    = "workspace_export_unverified"     // the export does not re-verify (hashes, sizes, modes, owner)
 	ReasonStashes             = "workspace_has_stashes"           // the export says stashes: never deleted automatically, reported
 	ReasonStorage             = "workspace_storage"               // the workspace directory could not be removed
+	ReasonHostFull            = "workspace_host_full"             // the memory limits of the running workspaces, with this one's, would pass workspace.host_memory_mib (LIMITS-1, ADR-022 A2 section 5.4)
+	ReasonDiskFull            = "workspace_disk_full"             // the disk_gib of the workspaces that are not deleted, with this one's, would pass workspace.host_disk_gib (SPLIT-1, ADR-022 A2 section 5.4)
+	ReasonLimits              = "workspace_limits"                // a project's limits are over the template's ceiling or not whole numbers (LIMITS-1)
 	ReasonSessionsNotArchived = "workspace_sessions_not_archived" // a session of the workspace is not archived (6.2)
 	ReasonBusy                = "workspace_busy"                  // an execution, a guard, an attached human or unreadable evidence holds the workspace (6.1)
 	// WIRE-1b (task #1528, D95 item 3): OpenCode in a docker workspace has no upstream yet: a closed reason of its own, not "not built"

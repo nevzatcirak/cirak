@@ -45,6 +45,12 @@ func workspaceReasonWords(err error) string {
 	switch we.Reason {
 	case workspace.ReasonProfileSecrets:
 		return secretsGateWords
+	case workspace.ReasonHostFull:
+		return "the host has no room for this workspace's memory (the memory limits of the running workspaces, with this one's, would pass workspace.host_memory_mib): stop another workspace or lower a project's memory limit"
+	case workspace.ReasonDiskFull:
+		return "the host has no room for this workspace's disk (the disk limits of the workspaces that exist, with this one's, would pass workspace.host_disk_gib): delete a workspace you no longer need or lower a project's disk limit"
+	case workspace.ReasonLimits:
+		return "the project's limits are over what its template allows: lower the value in the project's settings, or ask the operator to raise the template's ceiling"
 	case workspace.ReasonProfileMissing:
 		return "the template names a harness profile that does not exist in the profile store (or the Bridge has no profile store): make the profile in the console, or name another one in the template"
 	}

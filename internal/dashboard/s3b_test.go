@@ -48,6 +48,12 @@ func scriptCapFailures(sizes map[string]int) []string {
 			}
 			continue
 		}
+		if name == scriptProjects { // LIMITS-FORM: a cap of its own, outside the D94 sum, like the workspace page's
+			if n > maxWorkspacesBytes {
+				out = append(out, name+" is over its 4 KiB cap (LIMITS-FORM)")
+			}
+			continue
+		}
 		total += n
 		if n > maxScriptBytes {
 			out = append(out, name+" is over the 16 KiB cap of one script")
@@ -96,7 +102,7 @@ func TestS3bTheScriptTableAndTheRealSizes(t *testing.T) {
 	if got := scriptCapFailures(sizes); len(got) != 0 {
 		t.Errorf("the real scripts break their caps: %v (sizes %v)", got, sizes)
 	}
-	if len(allScripts) != len(scriptFiles)+6 || allScripts[len(allScripts)-6] != scriptTheme || allScripts[len(allScripts)-5] != scriptExtensions || allScripts[len(allScripts)-4] != scriptTranscript || allScripts[len(allScripts)-3] != scriptProfiles || allScripts[len(allScripts)-2] != scriptConnections || allScripts[len(allScripts)-1] != scriptWorkspaces {
+	if len(allScripts) != len(scriptFiles)+7 || allScripts[len(allScripts)-7] != scriptTheme || allScripts[len(allScripts)-6] != scriptExtensions || allScripts[len(allScripts)-5] != scriptTranscript || allScripts[len(allScripts)-4] != scriptProfiles || allScripts[len(allScripts)-3] != scriptConnections || allScripts[len(allScripts)-2] != scriptWorkspaces || allScripts[len(allScripts)-1] != scriptProjects {
 		t.Errorf("allScripts = %v: the four dashboard scripts, then theme.js, the extension page's script, the transcript's (ADR-041 T5), the profile forms' (task #1529), the Connections part's (CN6, D107) and the workspace page's (D112, WS-CLEAN-2)", allScripts)
 	}
 	for _, n := range scriptFiles {

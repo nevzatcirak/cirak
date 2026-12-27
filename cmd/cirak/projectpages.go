@@ -1,0 +1,123 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/console"
+	"github.com/nevzatcirak/cirak/internal/dashboard"
+	"github.com/nevzatcirak/cirak/internal/projects"
+	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
+)
+
+// LIMITS-FORM (task #2030, ADR-022 A2 section 5.1): the reader of the console's project pages. It reads the project registry and the template the limits are checked against; it writes
+// nothing (the form's POST goes through the gate to the projects socket, where projectLimitsCheck decides).
+
+type projectPages struct {
+	reg      interface{ List() []projects.Entry }
+	tpls     *workspace.Templates
+	template string // workspace.default_template
+	hostMiB  int
+	formOn   bool
+	// use reads the use of one project's running workspaces (LIMITS-2); nil: the page shows none
+	use func(ctx context.Context, project string) (dashboard.ProjectUse, error)
+}
+
+// projectPagesSource is nil without a projects registry or a workspace runtime (no docker provider: there is no container to limit, so the pages do not exist).
+func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspaceRuntime) dashboard.ProjectPagesSource {
+	if pw == nil || pw.reg == nil || rt == nil || rt.templates == nil {
+		return nil
+	}
+	p := &projectPages{reg: pw.reg, tpls: rt.templates, template: rt.defaultTemplate, hostMiB: rt.hostMemoryMiB,
+		formOn: limitsFormOn(env(console.EnvProjectsSocket), pw.reg.Writable(), projectLimitsCheck(rt) != nil)}
+	if rt.Provider() != nil && rt.Registry() != nil {
+		p.use = func(ctx context.Context, project string) (dashboard.ProjectUse, error) {
+			return projectUse(ctx, project, rt.templates, rt.Registry().List, rt.Provider().Usage)
+		}
+	}
+	return p
+}
+
+// projectUseTimeout bounds the reading of the use for one page: one sample of each running workspace of the project.
+const projectUseTimeout = 6 * time.Second
+
+// ProjectUse implements dashboard.ProjectUseSource: the use of the project's running workspaces against the limits their containers were given (the recorded ones).
+func (p *projectPages) ProjectUse(ctx context.Context, name string) (dashboard.ProjectUse, error) {
+	if p == nil || p.use == nil {
+		return dashboard.ProjectUse{}, errors.New("use unreadable")
+	}
+	ctx, cancel := context.WithTimeout(ctx, projectUseTimeout)
+	defer cancel()
+	return p.use(ctx, name)
+}
+
+// projectUse sums one sample of every running workspace of the project; a workspace that does not run is not counted, and a sample that fails fails the whole reading (the page says so, never
+// a partial number as if it were the whole).
+func projectUse(ctx context.Context, project string, ts *workspace.Templates, list func(context.Context) ([]workspace.Record, error), usage func(context.Context, workspace.ID) (docker.Usage, bool, error)) (dashboard.ProjectUse, error) {
+	var out dashboard.ProjectUse
+	recs, err := list(ctx)
+	if err != nil {
+		return out, err
+	}
+	for _, r := range recs {
+		if r.Binding.Project != project {
+			continue
+		}
+		u, ok, err := usage(ctx, r.ID)
+		if err != nil {
+			return dashboard.ProjectUse{}, err
+		}
+		if !ok {
+			continue
+		}
+		lim := r.Limits
+		if lim.IsZero() && ts != nil { // a record from before limits were recorded: its template's values are what its container was made with
+			if t, found := ts.Lookup(r.Template); found {
+				lim = workspace.TemplateLimits(t)
+			}
+		}
+		out.Running++
+		out.MemoryMiB += u.MemoryMiB
+		out.PIDs += u.PIDs
+		out.MemoryLimit += lim.MemoryMiB
+		out.PIDsLimit += lim.PIDs
+	}
+	return out, nil
+}
+
+// ProjectPages implements dashboard.ProjectPagesSource.
+func (p *projectPages) ProjectPages(context.Context) (dashboard.ProjectPagesModel, error) {
+	if p == nil || p.reg == nil || p.tpls == nil {
+		return dashboard.ProjectPagesModel{}, errors.New("projects unreadable")
+	}
+	var tpl workspace.Template
+	m := dashboard.ProjectPagesModel{HostMemoryMiB: p.hostMiB, FormOn: p.formOn}
+	if t, ok := p.tpls.Lookup(p.template); ok && p.template != "" {
+		tpl, m.Template = t, p.template
+	}
+	own, ceil := workspace.TemplateLimits(tpl), tpl.Ceilings()
+	for _, e := range p.reg.List() {
+		row := dashboard.ProjectPageRow{Name: e.Name, Remote: e.Remote, State: e.State}
+		vals := [6]int{own.MemoryMiB, own.CPUs, own.PIDs, own.DiskGiB, tpl.RunsLimit(), 1} // agents at once: the template's value (its max_runs or the default) unless the project sets one; workspaces: 1 (D136)
+		ceils := [6]int{ceil.MemoryMiB, ceil.CPUs, ceil.PIDs, ceil.DiskGiB, projects.MaxLimitRuns, projects.MaxLimitWorkspaces}
+		set := [6]bool{}
+		if l := e.Limits; l != nil {
+			for i, v := range [6]int{l.MemoryMiB, l.CPUs, l.PIDs, l.DiskGiB, l.MaxRuns, l.MaxWorkspaces} {
+				if v > 0 {
+					vals[i], set[i] = v, true
+				}
+			}
+		}
+		for i := range row.Limits {
+			row.Limits[i] = dashboard.ProjectLimit{Value: vals[i], FromProject: set[i], Ceiling: ceils[i]}
+		}
+		m.Rows = append(m.Rows, row)
+	}
+	return m, nil
+}
+
+// limitsFormOn: the form is offered only where its POST can work: the projects socket is configured (the gate has the template), this process writes the registry (the socket is opened) and
+// the Bridge can check a value (a limits checker exists).
+func limitsFormOn(socket string, writer, checker bool) bool { return socket != "" && writer && checker }

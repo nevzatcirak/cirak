@@ -220,8 +220,12 @@ func TestApproveRelaysTheClosedRefusalAndNeverTrustsTheCount(t *testing.T) {
 // Each template reaches only its own socket, and a template whose socket is not configured does not exist.
 func TestEachTemplateHasItsOwnSocketAndIsOffWithoutIt(t *testing.T) {
 	only := newExtGate(t, false, true)
-	for _, c := range []struct{ target, body string }{{"/projects", regJSON}, {"/projects/shyntr/onboard", onbJSON}} {
-		if w := serve(only.g, wreq(c.target, c.body)); w.Code != 404 {
+	// /projects is a page the dashboard serves for GET since LIMITS-FORM: without its socket the POST is a method refusal there, a 404 for the paths that are no page
+	for _, c := range []struct {
+		target, body string
+		want         int
+	}{{"/projects", regJSON, 405}, {"/projects/shyntr/onboard", onbJSON, 404}, {"/projects/shyntr/limits", limitsJSON, 404}} {
+		if w := serve(only.g, wreq(c.target, c.body)); w.Code != c.want {
 			t.Errorf("POST %s with only the extensions socket: %d", c.target, w.Code)
 		}
 	}
