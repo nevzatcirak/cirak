@@ -396,3 +396,28 @@ func TestAnEmptyOrRemovedTokenFileIsNoTokenAndTheFormWritesItAfresh(t *testing.T
 		t.Errorf("the file: %v %v", fi, err)
 	}
 }
+
+// FIX-W25 place 1: a token file the Bridge will not use (others can read it) is "set" but unusable on the card, and saving the token again repairs it.
+func TestATokenFileTheBridgeWillNotUseIsToldAndTheFormRepairsIt(t *testing.T) {
+	dir := t.TempDir()
+	cred := filepath.Join(dir, "tok")
+	sw := NewSwitches(dir, cred, false)
+	if err := os.WriteFile(cred, []byte("github_pat_"+strings.Repeat("A", 30)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := sw.Status(); !st.TokenSet || st.TokenUnusable {
+		t.Errorf("a good file: %+v", st)
+	}
+	if err := os.Chmod(cred, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := sw.Status(); !st.TokenSet || !st.TokenUnusable {
+		t.Errorf("a file others can read: %+v", st)
+	}
+	if err := sw.SetToken("github_pat_"+strings.Repeat("B", 30), time.Now().AddDate(0, 1, 0).Format("2006-01-02"), "op"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := sw.Status(); st.TokenUnusable {
+		t.Errorf("the form did not repair it: %+v", st)
+	}
+}

@@ -67,7 +67,8 @@ func TestTheTokenIsNeverInTheListAndTheStateIsToldInWords(t *testing.T) {
 		p    PublishPage
 		want string
 	}{
-		{PublishPage{}, "No token is set."},
+		{PublishPage{}, "Not set up yet: no token is set. Enter it below"},
+		{PublishPage{TokenSet: true, TokenUnusable: true}, "will not use it"},
 		{PublishPage{TokenSet: true}, "A token is set; no expiry was said."},
 		{PublishPage{TokenSet: true, TokenExpires: "2026-12-01", TokenExpired: true}, "expired on 2026-12-01"},
 		{PublishPage{TokenSet: true, TokenExpires: "<b>x</b>"}, "A token is set; it expires on &lt;b&gt;x&lt;/b&gt;."},

@@ -17,6 +17,7 @@ type PublishPage struct {
 	TokenSet       bool
 	TokenExpires   string // YYYY-MM-DD, "" when none was said
 	TokenExpired   bool
+	TokenUnusable  bool // the file is there but the Bridge will not use it (its owner, mode or a link): saving the token again writes it afresh
 	Problem        bool // the state could not be read: the card says so and offers no switch
 }
 
@@ -83,6 +84,8 @@ func pubListViewOf(p *PublishPage, formOn bool) *pubListView {
 		v.StateText = "Publishing is switched off for this Bridge."
 	}
 	switch {
+	case p.TokenSet && p.TokenUnusable:
+		v.TokenText = "A token file is there but the Bridge will not use it (its owner, its permissions or a link are not as they must be). Save the token again below: that writes the file afresh."
 	case p.TokenSet && p.TokenExpired:
 		v.TokenText = "A token is set and it expired on " + capText(p.TokenExpires, 10) + ": GitHub no longer accepts it. Replace it."
 	case p.TokenSet && p.TokenExpires != "":
@@ -90,7 +93,7 @@ func pubListViewOf(p *PublishPage, formOn bool) *pubListView {
 	case p.TokenSet:
 		v.TokenText = "A token is set; no expiry was said."
 	default:
-		v.TokenText = "No token is set."
+		v.TokenText = "Not set up yet: no token is set. Enter it below (it is written, never shown); nothing can be published until you do."
 	}
 	return v
 }
