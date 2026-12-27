@@ -81,9 +81,9 @@ func TestAContainerRunAcceptsTheRealInitWithItsFourBuiltinPlugins(t *testing.T) 
 			t.Fatalf("%s: the run was refused: %v", rights, err)
 		}
 		c := h.sp.child(t, dir)
-		mode := "default" // the read run's permission mode; the work run's is dontAsk
+		mode := "default" // the read run's permission mode; the work run's is bypassPermissions (D153)
 		if rights == "work" {
-			mode = "dontAsk"
+			mode = "bypassPermissions"
 		}
 		c.emit(realInitMode(rootUUID, "/work/sub", tools, `[]`, realBuiltinPlugins, mode))
 		c.emit(realRateLimit)
@@ -238,7 +238,7 @@ func TestAContainerRunRefusesAnMCPToolInTheInit(t *testing.T) {
 		tools, mode := `["Read","Glob","Grep","mcp__srv__exec"]`, "default"
 		if rights == "work" {
 			fakeRights(h, "work")
-			tools, mode = `["Bash","Edit","Glob","Grep","Read","Write","mcp__srv__exec"]`, "dontAsk"
+			tools, mode = `["Bash","Edit","Glob","Grep","Read","Write","mcp__srv__exec"]`, "bypassPermissions"
 		}
 		dir, _ := w.wsSession(t, "sub", rootUUID)
 		x, _, err := h.send(rootUUID, "a prompt", "key-mcptool-"+rights+"-1")
