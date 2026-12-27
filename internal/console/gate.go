@@ -495,6 +495,9 @@ func (g *Gate) authenticate(r *http.Request) (operator, via, reason string) {
 			return op, "oidc", ""
 		}
 	}
+	if g.proxyClosed() { // console.login=oidc and the provider is on: the forward-auth path is not a way in (LOGIN-L2)
+		return "", "", "identity"
+	}
 	if !g.secretOK(r) {
 		return "", "", "secret"
 	}
@@ -509,7 +512,7 @@ const provenPeer = "\x00proven"
 
 // proven says that the request carries the right proxy secret (checked first, in constant time) or, off the code host, a valid session of the gate's own login.
 func (g *Gate) proven(r *http.Request, onCode bool) bool {
-	if g.secretOK(r) {
+	if g.secretOK(r) && (onCode || !g.proxyClosed()) { // the code hosts stay on the forward-auth path
 		return true
 	}
 	if g.oidc != nil && !onCode {
@@ -517,6 +520,11 @@ func (g *Gate) proven(r *http.Request, onCode bool) bool {
 		return ok
 	}
 	return false
+}
+
+// proxyClosed is true when the forward-auth path is closed as a way in: console.login=oidc with the provider on.
+func (g *Gate) proxyClosed() bool {
+	return g.oidc != nil && g.oidc.o.State != nil && g.oidc.o.State.ProxyClosed()
 }
 
 func (g *Gate) secretOK(r *http.Request) bool {

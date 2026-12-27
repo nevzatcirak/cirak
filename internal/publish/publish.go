@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,13 +66,20 @@ const (
 	WordPRRateLimited = "publish_pr_rate_limited"
 	WordPRBadAnswer   = "publish_pr_bad_answer"
 	WordKeyConflict   = "publish_key_conflict"
+
+	// FIX-W25 (D158): each of the places where the parts did not fit has its own word, with the sentence that says what is true and what to do next.
+	WordWorkspaceRunning = "publish_workspace_running"
+	WordLayoutOld        = "publish_layout_old"
+	WordWorkspaceGone    = "publish_workspace_gone"
+	WordCodeowners       = "publish_codeowners_change"
+	WordTokenScope       = "publish_token_scope"
 )
 
 var sentences = map[string]string{
 	WordOff:               "publishing a branch is not turned on",
 	WordNotGranted:        "this principal may not publish a branch",
-	WordNoCredential:      "the publish credential is not set up",
-	WordCredentialRefused: "GitHub did not accept the publish credential",
+	WordNoCredential:      "publishing is not set up yet: no token is entered (or the token file is not one the Bridge will use); enter it in the console's Publishing card",
+	WordCredentialRefused: "GitHub did not accept the publish token (wrong, revoked or expired); enter a new one in the console's Publishing card",
 	WordBusy:              "this project is being published or removed; try again",
 	WordLimit:             "too many publications this hour",
 	WordNoCommits:         "nothing new on the agent's branch",
@@ -99,6 +107,12 @@ var sentences = map[string]string{
 	WordPRRateLimited:     "GitHub's rate limit for the publish token is reached; try again later",
 	WordPRBadAnswer:       "GitHub's answer was not one the Bridge reads (a redirect, too large, or not the expected shape); nothing of it is passed on",
 	WordKeyConflict:       "this idempotency_key was used for a different publication",
+
+	WordWorkspaceRunning: "this workspace is running; stop it (its work is kept), then publish again: the Bridge makes the bundle from a tree that does not change",
+	WordLayoutOld:        "this workspace was made before agents could share one (layout 1): its repository is its whole /work, which the Bridge does not publish from; make a new workspace of the project and work there, or push this one's branch by hand",
+	WordWorkspaceGone:    "this workspace was removed, so there is nothing of it to publish; a branch it published before stays on GitHub",
+	WordCodeowners:       "this branch changes a CODEOWNERS file, which says who must review the repository's code; the Bridge does not publish it: push it by hand",
+	WordTokenScope:       "GitHub does not let the publish token see this repository: the token is for another repository, the organisation has not approved it, or it lacks permissions; enter a right one in the console's Publishing card",
 }
 
 // Error is a refusal or a failure with its closed word.
@@ -129,7 +143,7 @@ type Config struct {
 	// Switches is the console's two switches (PUB-3). Nil means there are none and the key `publish.enabled` alone decides (PUB-1's behaviour, kept for a Bridge built without the console's form);
 	// set, both the operator's switch and the project's must be ON, and a file that cannot be read is "off".
 	Switches SwitchReader
-	// Visibility reads the repository's visibility (PUB-2's GitHub client). Nil: unknown, which is treated as public (fail closed).
+	// Visibility reads the repository's visibility (a test sets it). Nil: the Bridge asks GitHub itself with the publish token (FIX-W25); what it cannot read is unknown, treated as public (fail closed).
 	Visibility  VisibilityFunc
 	RegistryDir string // where published.json and the private git homes are
 	CloneRoot   string // <clone_root>/<project> is the Bridge's clone
@@ -294,6 +308,13 @@ type Publisher struct {
 	gh      *GitHub // PUB-2: nil, and a pull request is refused (publish_off)
 	mu      sync.Mutex
 	hist    []time.Time
+	vmu     sync.Mutex
+	vseen   map[string]visSeen // the repositories' visibility as readiness last read it (FIX-W25), kept visKeep
+}
+
+type visSeen struct {
+	v  Visibility
+	at time.Time
 }
 
 // New builds a Publisher. cfg is read at every call.
@@ -368,13 +389,13 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 		}
 		p.audit(req, branch, res, out)
 	}()
-	if e := p.personsGate(ctx, cfg, req); e != nil {
+	if e := p.personsGate(ctx, cfg, req, true); e != nil {
 		return res, e
 	}
 	if branch == "" || req.Project == "" || ctx.Err() != nil || filepath.Base(req.Project) != req.Project || req.Project == ".." || req.Project == "." {
 		return res, fail(WordBadBundle)
 	}
-	if projects.CheckCredential(&projects.Config{CredentialFile: cfg.CredentialFile, CredentialHelper: cfg.Helper}) != nil || cfg.CredentialFile == "" || cfg.Helper == "" {
+	if !credentialSet(cfg) {
 		return res, fail(WordNoCredential)
 	}
 	if cfg.MaxBundleBytes <= 0 || cfg.MaxCommits <= 0 || cfg.MaxPaths <= 0 || cfg.MaxPerHour <= 0 || cfg.MaxObjectBytes <= 0 || cfg.RegistryDir == "" || cfg.CloneRoot == "" {
@@ -466,9 +487,11 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 	case berr != nil:
 		var we *workspace.Error
 		if errors.As(berr, &we) && we.Reason == workspace.ReasonBusy {
-			return res, fail(WordBusy) // a running workspace: the helper needs it stopped
+			return res, fail(WordWorkspaceRunning) // a running workspace: the helper needs it stopped
 		}
 		return res, fail(WordUnreachable) // the provider's own refusal is its own closed answer; the publisher's word is the one fixed here
+	case outcome == docker.BundleLayoutOne:
+		return res, fail(WordLayoutOld)
 	case outcome == docker.BundleNoBranch, outcome == docker.BundleNoRepo:
 		return res, fail(WordNotFound)
 	case outcome == docker.BundleNothingNew:
@@ -660,7 +683,7 @@ func (p *Publisher) accept(ctx context.Context, cfg Config, req Request, branch 
 	if last != "" {
 		if r, err := step(ctx, cloneGit, false, "cat-file", "-e", last+"^{commit}"); err != nil || r.ExitCode != 0 {
 			if !fetchBack() {
-				return res, size, fail(WordUnreachable)
+				return res, size, p.explain(ctx, cfg, req, WordUnreachable)
 			}
 			if r, err := step(ctx, cloneGit, false, "cat-file", "-e", last+"^{commit}"); err != nil || r.ExitCode != 0 {
 				return res, size, fail(WordBaseLost)
@@ -766,6 +789,9 @@ func (p *Publisher) accept(ctx context.Context, cfg Config, req Request, branch 
 			continue
 		}
 		if protectedPath(pth) {
+			if isCodeowners(pth) {
+				return res, size, fail(WordCodeowners)
+			}
 			return res, size, fail(WordWorkflowChange)
 		}
 		paths[pth] = true
@@ -776,7 +802,7 @@ func (p *Publisher) accept(ctx context.Context, cfg Config, req Request, branch 
 	// check 7: the remote's branch is absent, or the Bridge's own (its last publication, or the tip being published, or the intent written before a push that may have happened)
 	ls, err := run(ctx, true, "ls-remote", "--refs", "--", req.Remote.URL(), "refs/heads/"+branch)
 	if err != nil || ls.ExitCode != 0 {
-		return res, size, fail(WordUnreachable)
+		return res, size, p.explain(ctx, cfg, req, WordUnreachable)
 	}
 	already := false
 	if got := strings.TrimSpace(string(ls.Stdout)); got != "" {
@@ -796,7 +822,7 @@ func (p *Publisher) accept(ctx context.Context, cfg Config, req Request, branch 
 	}
 	if !already {
 		if r, err := run(ctx, true, PushArgs(req.Remote, inc, branch)...); err != nil || r.ExitCode != 0 {
-			return res, size, fail(WordRemoteChanged)
+			return res, size, p.explain(ctx, cfg, req, WordRemoteChanged)
 		}
 	}
 	if err := saveRecord(cfg.RegistryDir, req.Project, req.WorkspaceID, req.Workspace, req.Agent, func(e *entry) { e.Commit, e.Pending = tip, ""; req.stamp(e) }, p.now()); err != nil {
@@ -838,7 +864,7 @@ func (p *Publisher) reconcile(ctx context.Context, cfg Config, req Request, bran
 	defer os.RemoveAll(home)
 	ls, err := p.git.Run(ctx, GitSpec{Argv: GitArgv(filepath.Join(cfg.CloneRoot, req.Project, ".git"), true, req.Remote, cfg.Helper, "ls-remote", "--refs", "--", req.Remote.URL(), "refs/heads/"+branch), Env: env, Dir: home})
 	if err != nil || ls.ExitCode != 0 {
-		return fail(WordUnreachable)
+		return p.explain(ctx, cfg, req, WordUnreachable)
 	}
 	if strings.TrimSpace(string(ls.Stdout)) == "" {
 		if err := dropRecord(cfg.RegistryDir, req.Project, req.Workspace, req.Agent); err != nil {
@@ -866,6 +892,12 @@ func diskUse(dir string) int64 {
 func protectedPath(p string) bool {
 	l := strings.ToLower(p)
 	return l == ".github" || strings.HasPrefix(l, ".github/") || l == "codeowners" || l == "docs/codeowners"
+}
+
+// isCodeowners says the protected path is a CODEOWNERS file (and not something below `.github/`): its refusal has its own sentence.
+func isCodeowners(p string) bool {
+	l := strings.ToLower(p)
+	return l == "codeowners" || l == "docs/codeowners" || l == ".github/codeowners"
 }
 
 func contains(l []string, s string) bool {
@@ -918,17 +950,103 @@ func (p *Publisher) audit(req Request, branch string, res Result, outcome string
 		"base", res.Base, "tip", res.Tip, "commits", res.Commits, "bytes", res.Bytes, "outcome", outcome, "pr", pr, "pr_outcome", prOut)
 }
 
-// visibleAsPrivate is true only when the repository is KNOWN to be private. Unknown (no client, an error, a timeout) is public: fail closed.
-func (p *Publisher) visibleAsPrivate(ctx context.Context, cfg Config, req Request) bool {
-	if cfg.Visibility == nil {
+// visKeep is how long the readiness answer (can_publish) remembers what GitHub said of a repository's visibility; a publication always asks afresh. visCall bounds that one call.
+const (
+	visKeep = time.Minute
+	visCall = 8 * time.Second
+)
+
+// credentialSet is true when the credential file and its helper are the ones the Bridge will use and the file holds something: no file, an empty one (the operator's placeholder) or an unsafe one is "not set up".
+func credentialSet(cfg Config) bool {
+	if cfg.CredentialFile == "" || cfg.Helper == "" || projects.CheckCredential(&projects.Config{CredentialFile: cfg.CredentialFile, CredentialHelper: cfg.Helper}) != nil {
 		return false
 	}
-	return cfg.Visibility(ctx, req.Remote).Private()
+	fi, err := os.Lstat(cfg.CredentialFile)
+	return err == nil && fi.Size() > 0
+}
+
+// visibility is what the Bridge knows of the repository's visibility: the configured reader if there is one (a test), else GitHub's own answer read with the publish token. Unknown (no client, no token,
+// an error, a timeout, an answer it does not read) is treated as public by the gate: fail closed. fresh asks GitHub again; otherwise a known answer is kept for visKeep.
+func (p *Publisher) visibility(ctx context.Context, cfg Config, req Request, fresh bool) Visibility {
+	if cfg.Visibility != nil {
+		return cfg.Visibility(ctx, req.Remote)
+	}
+	if p.gh == nil || !credentialSet(cfg) || cfg.RegistryDir == "" {
+		return VisibilityUnknown
+	}
+	key := strings.ToLower(req.Remote.Org + "/" + req.Remote.Repo)
+	now := p.now()
+	p.vmu.Lock()
+	if e, ok := p.vseen[key]; ok && !fresh && now.Sub(e.at) < visKeep {
+		p.vmu.Unlock()
+		return e.v
+	}
+	p.vmu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, visCall)
+	defer cancel()
+	home, env, err := gitHome(cfg)
+	if err != nil {
+		return VisibilityUnknown
+	}
+	defer os.RemoveAll(home)
+	tok, e := readToken(ctx, cfg, req.Remote, env, home)
+	if e != nil {
+		return VisibilityUnknown
+	}
+	defer wipe(tok)
+	v := p.gh.visibility(ctx, tok, req.Remote)
+	p.vmu.Lock()
+	if p.vseen == nil {
+		p.vseen = map[string]visSeen{}
+	}
+	if v == VisibilityUnknown {
+		delete(p.vseen, key)
+	} else {
+		p.vseen[key] = visSeen{v, now}
+	}
+	p.vmu.Unlock()
+	return v
+}
+
+// explain is the word of a git call to GitHub that failed (its own message is discarded by design): one call with the same token to the repository says whether GitHub is the problem or the token is. 401 is a
+// token GitHub does not accept (wrong, revoked, expired); 403 (not a rate limit) and 404 are a token that cannot see this repository (another repository's, one the organisation has not approved, or
+// without the permission); anything else, and any failure of the call itself, keeps the word given. Nothing of the answer is passed on.
+func (p *Publisher) explain(ctx context.Context, cfg Config, req Request, fallback string) *Error {
+	if p.gh == nil || !credentialSet(cfg) || cfg.RegistryDir == "" || ctx.Err() != nil {
+		return fail(fallback)
+	}
+	ctx, cancel := context.WithTimeout(ctx, visCall)
+	defer cancel()
+	home, env, err := gitHome(cfg)
+	if err != nil {
+		return fail(fallback)
+	}
+	defer os.RemoveAll(home)
+	tok, e := readToken(ctx, cfg, req.Remote, env, home)
+	if e != nil {
+		return fail(fallback)
+	}
+	defer wipe(tok)
+	st, h, w := p.gh.probe(ctx, tok, req.Remote)
+	switch {
+	case w != "":
+		return fail(fallback)
+	case st == http.StatusUnauthorized:
+		return fail(WordCredentialRefused)
+	case st == http.StatusNotFound, st == http.StatusForbidden && h.Get("X-RateLimit-Remaining") != "0" && h.Get("Retry-After") == "":
+		return fail(WordTokenScope)
+	}
+	return fail(fallback)
+}
+
+// visibleAsPrivate is true only when the repository is KNOWN to be private.
+func (p *Publisher) visibleAsPrivate(ctx context.Context, cfg Config, req Request, fresh bool) bool {
+	return p.visibility(ctx, cfg, req, fresh).Private()
 }
 
 // personsGate is the part of the checks that is the PERSON's: the key `publish.enabled`, the same-user guard (D155, D156), the console's two switches and the project's own yes to a public repository.
 // Publish runs it first; Ready (what `can_publish` tells) runs the same function, so the two cannot disagree about a switch.
-func (p *Publisher) personsGate(ctx context.Context, cfg Config, req Request) *Error {
+func (p *Publisher) personsGate(ctx context.Context, cfg Config, req Request, fresh bool) *Error {
 	if !cfg.Enabled {
 		return fail(WordOff)
 	}
@@ -942,7 +1060,9 @@ func (p *Publisher) personsGate(ctx context.Context, cfg Config, req Request) *E
 			return fail(WordOff)
 		case !v.ProjectOn:
 			return fail(WordProjectOff)
-		case !v.PublicOK && !p.visibleAsPrivate(ctx, cfg, req):
+		case !v.PublicOK && !credentialSet(cfg):
+			return fail(WordNoCredential) // the repository's visibility is read with the token: with none, "not set up" is the true sentence
+		case !v.PublicOK && !p.visibleAsPrivate(ctx, cfg, req, fresh):
 			return fail(WordPublicRepo)
 		}
 	}
@@ -954,10 +1074,10 @@ func (p *Publisher) personsGate(ctx context.Context, cfg Config, req Request) *E
 // does NOT say that the agent has commits or that GitHub will accept them.
 func (p *Publisher) Ready(ctx context.Context, req Request) *Error {
 	cfg := p.cfg()
-	if e := p.personsGate(ctx, cfg, req); e != nil {
+	if e := p.personsGate(ctx, cfg, req, false); e != nil {
 		return e
 	}
-	if cfg.CredentialFile == "" || cfg.Helper == "" || projects.CheckCredential(&projects.Config{CredentialFile: cfg.CredentialFile, CredentialHelper: cfg.Helper}) != nil {
+	if !credentialSet(cfg) {
 		return fail(WordNoCredential)
 	}
 	return nil

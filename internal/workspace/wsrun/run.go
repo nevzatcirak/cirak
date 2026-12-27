@@ -270,6 +270,7 @@ const (
 	ExitBundleNoBranch   = 6 // the repository has no branch cirak/<agent>
 	ExitBundleNothingNew = 7 // the branch holds nothing since the base
 	ExitBundleBadBase    = 8 // the repository has no such commit as the base the Bridge named (a workspace made again; review #2161 P2-2 c)
+	ExitBundleLayoutOne  = 9 // FIX-W25: no repository at /work/main, but /work is one (a layout-1 work tree: its one agent main has its repository at /work itself, which the bundle does not read)
 )
 
 // the names of the files the export writes under the scratch directory; the Bridge reads exactly these.
