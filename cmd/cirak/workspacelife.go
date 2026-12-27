@@ -106,7 +106,11 @@ func (s *lifeSpawner) Start(sp runner.Spec) (runner.Child, error) {
 	ctx, cancel := context.WithTimeout(s.parent, lifeStartTimeout)
 	defer cancel()
 	var child runner.Child
-	err = s.prompt(ctx, sp, id, &child)
+	err = s.prompt(ctx, sp.Ctx, id, func() error {
+		var e error
+		child, e = s.inner.Start(sp)
+		return e
+	})
 	err = routedRefusal(err) // the closed word of a refusal of the manager (cap, guard, health, dormant) is the run's own (START-23-2)
 	if err != nil && child != nil {
 		// #1635 F1: the runner never reaps a child that came with an error. Its end is unknown, so it holds the workspace for good (never idle-stopped under it), and it is asked
@@ -129,7 +133,7 @@ func (s *lifeSpawner) Start(sp runner.Spec) (runner.Child, error) {
 
 // prompt is Manager.Prompt around the inner Start. The manager's lock wait cannot be cancelled, so a run interrupted while it still waits for the workspace (another run's start, a stop, a
 // cache clear) is given back at once, and Start's deferred cancel ends the daemon calls of its start; its turn at the lock then finds the run gone and starts no child. A run whose child is being made is waited for: its child exists or not, never both.
-func (s *lifeSpawner) prompt(ctx context.Context, sp runner.Spec, id workspace.ID, child *runner.Child) error {
+func (s *lifeSpawner) prompt(ctx, run context.Context, id workspace.ID, send func() error) error {
 	type result struct{ err error }
 	var mu sync.Mutex
 	var gone, sending bool
@@ -143,14 +147,12 @@ func (s *lifeSpawner) prompt(ctx context.Context, sp runner.Spec, id workspace.I
 			}
 			sending = true
 			mu.Unlock()
-			var e error
-			*child, e = s.inner.Start(sp)
-			return e
+			return send()
 		})}
 	}()
 	var done <-chan struct{}
-	if sp.Ctx != nil {
-		done = sp.Ctx.Done()
+	if run != nil {
+		done = run.Done()
 	}
 	select {
 	case r := <-res:
@@ -198,12 +200,52 @@ func (s *lifeSpawner) ContainerPreflight(dir string) (func() error, bool) {
 }
 
 // ContainerView is the inner router's (D101 items 2 and 3, task #1657): the runner takes a workspace run's container paths from it. An inner spawner without a mapper gives no
-// view, and the runner then refuses the run (never a container run with host paths).
+// view, and the runner then refuses the run (never a container run with host paths). The view of a STOPPED workspace is Pending (START-23-2): its paths are known, its rights and its
+// spawner only once it runs, so the run's own background start completes it (StartContainer) instead of the call that sent the prompt starting the workspace.
 func (s *lifeSpawner) ContainerView(dir string) (runner.ContainerView, bool) {
+	if pm, ok := s.inner.(interface {
+		paths(string) (runner.ContainerView, workspace.ID, bool)
+	}); ok {
+		if v, id, ok := pm.paths(dir); ok {
+			ctx, cancel := context.WithTimeout(s.parent, preflightStatusTimeout)
+			defer cancel()
+			if s.mgr.Stopped(ctx, id) {
+				v.Pending = true
+				return v, true
+			}
+		}
+	}
 	if m, ok := s.inner.(runner.ContainerMapper); ok {
 		return m.ContainerView(dir)
 	}
 	return runner.ContainerView{}, false
+}
+
+// StartContainer implements runner.ContainerStarter: the start of the run's workspace and its whole view, in the background of the run. The workspace is started by the manager (cap,
+// guard, health check, audit line; a re-make of an older release's container happens there), under the busy count of a run that is submitting; ctx is the run's start context. A
+// refusal is the closed word of the manager's or the provider's refusal.
+func (s *lifeSpawner) StartContainer(ctx context.Context, dir string) (runner.ContainerView, error) {
+	vm, ok := s.inner.(interface {
+		wholeView(string) (runner.ContainerView, error)
+	})
+	id, host, err := s.route(dir)
+	if !ok || err != nil || host {
+		return runner.ContainerView{}, errRouterRefused
+	}
+	s.act.with(id, func(c *workspaceCount) { c.submitting++ })
+	defer s.act.with(id, func(c *workspaceCount) { c.submitting-- })
+	pctx, cancel := context.WithTimeout(s.parent, lifeStartTimeout)
+	defer cancel()
+	var v runner.ContainerView
+	err = s.prompt(pctx, ctx, id, func() error {
+		var e error
+		v, e = vm.wholeView(dir)
+		return e
+	})
+	if err != nil {
+		return runner.ContainerView{}, routedRefusal(err)
+	}
+	return v, nil
 }
 
 // Inside is the inner router's: whether a path is the workspaces' (a host run never resumes such a transcript). An inner spawner without a mapper cannot tell, so every path is

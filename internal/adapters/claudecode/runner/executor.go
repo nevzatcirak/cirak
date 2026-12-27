@@ -569,15 +569,20 @@ func (e *Executor) preflight(r *run) error {
 	}
 	r.root = s.Root
 	if r.ctr != nil {
-		// D101 item 3: the CLI in the container reports its own cwd, so the identity check is against the container path
-		// HOTFIX-RC23-INIT (task #2006): the baseline-only D81 policy, as in containerCreateMachine: the real CLI loads its builtin plugins, which are in the approved set in both modes.
-		cfg := claudecode.Config{RequestedUUID: r.uuid, CanonicalRoot: r.ctr.Dir, AllowedVersions: e.cfg.AllowedVersions, Tools: e.cfg.Tools, Extensions: &claudecode.ExtensionPolicy{}}
-		if r.ctr.Works() { // WS-WRITE: the init event must show the work tools and permission mode dontAsk
-			cfg.Tools, cfg.PermissionMode = claudecode.ContainerWorkTools(), "dontAsk"
-		}
-		r.m = claudecode.NewMachine(cfg)
+		r.m = e.containerMachine(r)
 	}
 	return nil
+}
+
+// containerMachine is the verdict machine of a run in a workspace's container, from the run's container view (its rights, so: after a Pending view was completed).
+func (e *Executor) containerMachine(r *run) *claudecode.Machine {
+	// D101 item 3: the CLI in the container reports its own cwd, so the identity check is against the container path
+	// HOTFIX-RC23-INIT (task #2006): the baseline-only D81 policy, as in containerCreateMachine: the real CLI loads its builtin plugins, which are in the approved set in both modes.
+	cfg := claudecode.Config{RequestedUUID: r.uuid, CanonicalRoot: r.ctr.Dir, AllowedVersions: e.cfg.AllowedVersions, Tools: e.cfg.Tools, Extensions: &claudecode.ExtensionPolicy{}}
+	if r.ctr.Works() { // WS-WRITE: the init event must show the work tools and permission mode dontAsk
+		cfg.Tools, cfg.PermissionMode = claudecode.ContainerWorkTools(), "dontAsk"
+	}
+	return claudecode.NewMachine(cfg)
 }
 
 // hostTranscriptOutsideWorkspaces is the host run's guard against a workspace transcript (WIRE-1e-2): a Spawner that maps containers says which paths are the workspaces'. A

@@ -1058,3 +1058,83 @@ func TestThePreflightOfAHostDirectoryOrARefusedOneNeverGoesThroughTheManager(t *
 		t.Errorf("the manager was touched: %v %v", r.d.log(), r.aud.all())
 	}
 }
+
+// START-23-2: the view of a STOPPED workspace is Pending; the run's own background start (StartContainer) completes it
+func TestTheViewOfAStoppedWorkspaceIsPendingAndOfARunningOneIsWhole(t *testing.T) {
+	r := preflightRig(t, workspace.StatusStopped)
+	cm := r.sp.(runner.ContainerMapper)
+	v, ok := cm.ContainerView(r.spec().Dir)
+	if !ok || !v.Pending || v.Dir != "/work" || v.ClaudeHost != r.state+"/"+string(r.id)+"/claude" || v.Rights != "" {
+		t.Errorf("the view of a stopped workspace: %+v %v", v, ok)
+	}
+	if got := r.d.log(); len(got) != 0 {
+		t.Errorf("asking for the view touched the workspace: %v", got)
+	}
+	run := preflightRig(t, workspace.StatusRunning)
+	if v, ok := run.sp.(runner.ContainerMapper).ContainerView(run.spec().Dir); !ok || v.Pending || v.Dir != "/work" {
+		t.Errorf("the view of a running workspace: %+v %v", v, ok)
+	}
+}
+
+func TestStartContainerStartsTheWorkspaceOnceUnderTheManagerAndGivesTheWholeView(t *testing.T) {
+	r := preflightRig(t, workspace.StatusStopped)
+	st := r.sp.(runner.ContainerStarter)
+	v, err := st.StartContainer(context.Background(), r.spec().Dir)
+	if err != nil || v.Pending || v.Dir != "/work" {
+		t.Fatalf("StartContainer: %+v %v", v, err)
+	}
+	if got := strings.Join(r.d.log(), ","); got != "start,check" {
+		t.Errorf("events %s", got)
+	}
+	if got := strings.Join(r.aud.all(), "|"); got != "attempt:start:autostart:|result:start:autostart:done" {
+		t.Errorf("audit lines %v", r.aud.all())
+	}
+	r.life.act.mu.Lock()
+	c := r.life.act.m[r.id]
+	sub := c.submitting
+	r.life.act.mu.Unlock()
+	if sub != 0 {
+		t.Errorf("the busy count was not given back: %d", sub)
+	}
+}
+
+func TestStartContainerTellsTheClosedWordOfARefusalAndGivesTheStartUpWhenInterrupted(t *testing.T) {
+	u := preflightRig(t, workspace.StatusStopped)
+	u.d.healthy = false
+	var sr runner.StartRefusal
+	if _, err := u.sp.(runner.ContainerStarter).StartContainer(context.Background(), u.spec().Dir); !errors.As(err, &sr) || sr.StartRefusedWord() == "" {
+		t.Errorf("a workspace that does not come up healthy: %v", err)
+	}
+	i := preflightRig(t, workspace.StatusStopped)
+	hold, release := make(chan struct{}), make(chan struct{})
+	i.inner.check = func() { close(hold); <-release }
+	go func() { _, _ = i.sp.Start(i.spec()) }() // holds the workspace's lock
+	<-hold
+	ctx, cancel := context.WithCancel(context.Background())
+	res := make(chan error, 1)
+	go func() { _, err := i.sp.(runner.ContainerStarter).StartContainer(ctx, i.spec().Dir); res <- err }()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-res:
+		if err == nil {
+			t.Error("the interrupted start went on")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the interrupt did not give the start up")
+	}
+	close(release)
+}
+
+func TestStartContainerTellsTheProvidersClosedWordWhenTheStartedWorkspaceIsOfAnotherRelease(t *testing.T) {
+	r := newLifeRig(t, workspace.StatusStopped)
+	router := newWorkspaceRouter(r.state, r.host, func(workspace.ID) (runner.Spawner, error) {
+		return nil, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonWorkOld}
+	})
+	r.sp = r.life.wrap(router)
+	_, err := r.sp.(runner.ContainerStarter).StartContainer(context.Background(), r.spec().Dir)
+	var sr runner.StartRefusal
+	if !errors.As(err, &sr) || sr.StartRefusedWord() != "workspace_work_old" {
+		t.Errorf("the refusal after the start does not carry the provider's word: %v", err)
+	}
+}

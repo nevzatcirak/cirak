@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"os"
 	"path/filepath"
 	"sync"
@@ -245,5 +246,139 @@ func TestTheStartContextIsOverForARunInterruptedOrClosedBeforeItsStartAndEndsWit
 	}
 	if ctx.Err() == nil {
 		t.Error("the start context outlives its run")
+	}
+}
+
+// ---- START-23-2: a STOPPED workspace's view is Pending (its rights are known once it runs); the run's own background start completes it
+
+// pendingSpawner is a container Spawner whose workspace is stopped: its view is Pending, and StartContainer (its start) takes as long as the test lets it.
+type pendingSpawner struct {
+	*containerSpawner
+	entered chan struct{}
+	release chan struct{}
+	rights  string
+	err     error
+	mu      sync.Mutex
+	ctx     context.Context
+}
+
+func (p *pendingSpawner) ContainerView(dir string) (ContainerView, bool) {
+	v, ok := p.containerSpawner.ContainerView(dir)
+	v.Pending = ok
+	return v, ok
+}
+
+func (p *pendingSpawner) StartContainer(ctx context.Context, dir string) (ContainerView, error) {
+	p.mu.Lock()
+	p.ctx = ctx
+	p.mu.Unlock()
+	close(p.entered)
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+		return ContainerView{}, ctx.Err()
+	}
+	if p.err != nil {
+		return ContainerView{}, p.err
+	}
+	v, _ := p.containerSpawner.ContainerView(dir)
+	v.Rights = p.rights
+	return v, nil
+}
+
+func pendingHarness(t *testing.T, rights string, err error) (*dynHarness, *pendingSpawner, string) {
+	t.Helper()
+	h, cs, sub := containerHarness(t, nil)
+	ps := &pendingSpawner{containerSpawner: cs, entered: make(chan struct{}), release: make(chan struct{}), rights: rights, err: err}
+	h.ex.cfg.Spawner = ps
+	return h, ps, sub
+}
+
+func TestARunInAStoppedWorkspaceIsAnsweredAtOnceAndIsBuiltFromTheWholeViewAfterTheStart(t *testing.T) {
+	h, ps, sub := pendingHarness(t, RightsWork, nil)
+	x, _, err := h.send(rootUUID, "hello", "key-pend-00000001")
+	if err != nil {
+		t.Fatalf("the send was refused: %v", err)
+	}
+	if x.State != "submitting" {
+		t.Errorf("the execution says %q while the workspace starts", x.State)
+	}
+	<-ps.entered
+	if n := ps.fakeSpawner.count(); n != 0 {
+		t.Fatalf("a child was started before the workspace was (%d)", n)
+	}
+	close(ps.release)
+	deadline := time.Now().Add(3 * time.Second)
+	for ps.fakeSpawner.count() == 0 && time.Now().Before(deadline) { // the child exists once the start is over
+		time.Sleep(2 * time.Millisecond)
+	}
+	ps.fakeSpawner.mu.Lock()
+	argv := ps.fakeSpawner.specs[0].Argv
+	ps.fakeSpawner.mu.Unlock()
+	if !claudecode.IsWorkArgv(argv) {
+		t.Errorf("the work rights of the started workspace did not reach the argv: %v", argv)
+	}
+	// and the machine that checks the init event is the work machine (work tools, dontAsk), not the read-only one the run was built with before its workspace ran
+	c := ps.fakeSpawner.child(t, sub)
+	c.emit(workInit(rootUUID, "/work/sub", "dontAsk"))
+	c.emit(`{"type":"result","subtype":"success","is_error":false,"num_turns":2,"session_id":"` + rootUUID + `","terminal_reason":"completed","total_cost_usd":0.01,"permission_denials":[],"result":"ok"}`)
+	c.finish(Exit{Code: 0})
+	if y := h.wait(x.ID); y.State != "completed" {
+		t.Errorf("the run of a started work workspace ended %q %q", y.State, y.Error)
+	}
+}
+
+func TestAnInterruptDuringTheStartOfAStoppedWorkspaceGivesItUpAndStartsNoChild(t *testing.T) {
+	h, ps, _ := pendingHarness(t, RightsRead, nil)
+	x, _, err := h.send(rootUUID, "hello", "key-pend-00000002")
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-ps.entered
+	if _, err := h.ex.Interrupt(x.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := h.wait(x.ID)
+	if done.State != "failed" {
+		t.Errorf("the interrupted run is %q", done.State)
+	}
+	if n := ps.fakeSpawner.count(); n != 0 {
+		t.Errorf("%d children were started after the interrupt", n)
+	}
+}
+
+func TestARefusalOfTheStartOfAStoppedWorkspaceIsTheRunsClosedWordAndSentence(t *testing.T) {
+	h, ps, _ := pendingHarness(t, RightsRead, refusedStart{"workspace_work_old"})
+	x, _, err := h.send(rootUUID, "hello", "key-pend-00000003")
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(ps.release)
+	done := h.wait(x.ID)
+	if want := StartRefusalText("workspace_work_old"); done.State != "failed" || !contains(done.Error, want) {
+		t.Errorf("the run is %q %q, want the word and sentence %q", done.State, done.Error, want)
+	}
+	if n := ps.fakeSpawner.count(); n != 0 {
+		t.Errorf("%d children were started", n)
+	}
+}
+
+func TestACreateInAStoppedWorkspaceTellsTheRightsOfTheStartedWorkspace(t *testing.T) {
+	h := newCreateHarness(t, newUUID1)
+	dir := filepath.Join(h.w.root, "w1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cs := &containerSpawner{fakeSpawner: h.sp, prefix: h.w.root, claude: filepath.Join(h.w.root, ".claude-ctr"), state: h.w.root}
+	ps := &pendingSpawner{containerSpawner: cs, entered: make(chan struct{}), release: make(chan struct{}), rights: RightsWork}
+	close(ps.release)
+	h.ex.cfg.Spawner = ps
+	ch := h.start(dir)
+	c := h.sp.child(t, dir)
+	c.emit(bootstrapInit(newUUID1, "/work/w1"))
+	c.finish(Exit{Code: 0})
+	o := await(t, ch)
+	if o.res.Rights != RightsWork {
+		t.Errorf("the create in a started work workspace says rights %q (err %v)", o.res.Rights, o.err)
 	}
 }

@@ -134,6 +134,16 @@ type ContainerView struct {
 	// (claudecode.BuildContainerWorkArgv). Any other word refuses the run. The Spawner states it from the workspace's record and its container; the runner only chooses the
 	// shape, and the Spawner decides again before an exec (it never runs the work shape in a workspace that does not have the rights).
 	Rights string
+	// Pending (START-23-2) says the workspace is stopped: Dir and ClaudeHost are the workspace's, but its rights are known only once it runs (its spawner cannot be made before, and an
+	// older release's container is made again by the start). Rights is "" then; the run's own background start (ContainerStarter) gives the whole view before anything is built from it.
+	Pending bool
+}
+
+// ContainerStarter is a ContainerMapper that can give a Pending view its rights: StartContainer makes the run's container ready (a stopped workspace is started, under whatever cap,
+// guard and audit the Spawner has) and returns the whole view. It ends with ctx (the run was interrupted, or the Bridge closes). An error that is a StartRefusal is the run's closed
+// word. It is called in the background of the run, never inside the call that sent the prompt.
+type ContainerStarter interface {
+	StartContainer(ctx context.Context, dir string) (ContainerView, error)
 }
 
 // Rights of a container view.
