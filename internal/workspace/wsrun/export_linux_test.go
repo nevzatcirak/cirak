@@ -494,3 +494,32 @@ func TestEveryKeyThatNamesAProgramIsClosedWhateverItsSectionAndSubsection(t *tes
 		t.Errorf("other.x.clean: %q %v", v, ok)
 	}
 }
+
+// The count of the overrides is exact: the LAST key git lists is closed too (a config holding one driver with one command), and the bound is thirty-two as the record says.
+func TestExportClosesTheLastOverrideToo(t *testing.T) {
+	w := workTree(t)
+	write(t, filepath.Join(w, "b.dat"), "b\n")
+	gitIn(t, w, "add", "b.dat")
+	gitIn(t, w, "commit", "-q", "-m", "dat")
+	marker := filepath.Join(t.TempDir(), "RAN")
+	script := filepath.Join(t.TempDir(), "x.sh")
+	write(t, script, "#!/bin/sh\necho ran >> "+marker+"\ncat\n")
+	_ = os.Chmod(script, 0o755)
+	f, _ := os.OpenFile(filepath.Join(w, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+	_, _ = f.WriteString("\n[filter \"a=b\"]\n\tclean = " + script + "\n")
+	_ = f.Close()
+	write(t, filepath.Join(w, ".gitattributes"), "*.dat filter=a=b\n")
+	write(t, filepath.Join(w, "b.dat"), "B\n")
+	if code, _, se := runExport(t, w, 1<<20); code != 0 {
+		t.Fatalf("exit %d: %s", code, se)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the only filter, listed last, was run")
+	}
+}
+
+func TestTheRepositoryBoundIsThirtyTwo(t *testing.T) {
+	if maxExportRepos != 32 {
+		t.Errorf("maxExportRepos = %d, the record says 32", maxExportRepos)
+	}
+}
