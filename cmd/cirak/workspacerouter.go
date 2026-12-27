@@ -98,7 +98,7 @@ func (r *workspaceRouter) ContainerPreflight(dir string) (func() error, bool) {
 	}
 	return func() error {
 		_, err := r.forWorkspace(id)
-		return err
+		return routedRefusal(err) // the closed word of a refusal reaches the person (START-23); nil stays nil
 	}, true
 }
 

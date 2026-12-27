@@ -223,7 +223,7 @@ func (e *Executor) preflightCreate(ctx context.Context, r *run) error {
 	}
 	// D97 item 2 and D101 item 2: a create the Spawner sends into a container is checked by the container's own preflight, not the host's command file
 	if err := e.checkCommandFor(r.root); err != nil {
-		return execution.Fail("FORBIDDEN", "the wrapper failed validation")
+		return execution.Fail("FORBIDDEN", preflightText(err))
 	}
 	view, ctr, verr := e.containerViewOf(r.root)
 	if verr != nil {
