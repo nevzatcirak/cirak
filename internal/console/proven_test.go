@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/oidccheck/oidctest"
 )
@@ -165,5 +166,25 @@ func TestNoRefusalOfTheCodeHostFromOneProxyAddressClosesAGoodRequest(t *testing.
 				t.Errorf("a good code request after 50 of %q: %d", name, w.Code)
 			}
 		})
+	}
+}
+
+// The budget itself has no peer for a proven request: it neither counts it nor blocks it (D148), each on its own.
+func TestTheBudgetNeitherCountsNorBlocksAProvenRequest(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	b := newBudget(func() time.Time { return now })
+	for i := 0; i < 5*failBudget; i++ {
+		b.fail(provenPeer)
+	}
+	if b.state(provenPeer, false) != nil {
+		t.Error("a proven request was counted")
+	}
+	b.peers[provenPeer] = &peerState{blocked: now.Add(time.Hour)}
+	if _, blocked := b.blocked(provenPeer); blocked {
+		t.Error("a proven request was blocked")
+	}
+	b.fail("10.0.0.1")
+	if b.state("10.0.0.1", false) == nil {
+		t.Error("the control: a peer's failure is counted")
 	}
 }
