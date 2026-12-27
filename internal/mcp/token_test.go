@@ -470,3 +470,20 @@ func TestTheHandlerAloneMarksEveryAnswerNoStore(t *testing.T) {
 		}
 	}
 }
+
+// A name the grant does not take is refused even when the rest of the request is good (and spends nothing).
+func TestAForeignNameIsRefusedEvenOnAGoodRequest(t *testing.T) {
+	f := newTokFixture(t, security.ModeOAuth)
+	rt := f.issue(t)["refresh_token"].(string)
+	u := refreshForm(rt)
+	u.Set("client_id", f.cid)
+	u.Set("client_secret", f.secret)
+	for _, extra := range []string{"&extra=1", "&code=cac_x", "&redirect_uri=" + url.QueryEscape(cbURL), "&code_verifier=" + tkVerifier, "&password=x"} {
+		if status, _, out := f.tokenWith(t, nil, u.Encode()+extra); status != 400 || out["error"] != "invalid_request" {
+			t.Errorf("%s: %d %v", extra, status, out)
+		}
+	}
+	if status, _, _ := f.tokenWith(t, nil, u.Encode()); status != 200 {
+		t.Errorf("the clean request afterwards: %d", status)
+	}
+}
