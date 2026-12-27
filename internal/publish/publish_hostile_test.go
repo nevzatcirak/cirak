@@ -442,3 +442,24 @@ func TestABlobOverTheObjectBoundIsRefused(t *testing.T) {
 		t.Fatalf("within the bound: %v", err)
 	}
 }
+
+// P2-1 (#2138): a workflow that exists only in a merge commit's own result (an "evil merge") is seen because merges are diffed against every parent.
+func TestAWorkflowThatAppearsOnlyInAMergeIsRefused(t *testing.T) {
+	r := newRig(t)
+	commit(t, r.agent, "f1.txt", "1\n")
+	git(t, r.agent, "checkout", "-q", "-b", "side", "HEAD~1")
+	commit(t, r.agent, "side.txt", "s\n")
+	git(t, r.agent, "checkout", "-q", "cirak/a1")
+	git(t, r.agent, "merge", "-q", "--no-ff", "--no-commit", "side")
+	if err := os.MkdirAll(filepath.Join(r.agent, ".github", "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.agent, ".github", "workflows", "x.yml"), []byte("on: push\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, r.agent, "add", "-A")
+	git(t, r.agent, "commit", "-q", "-m", "merge")
+	if _, err := r.pub.Publish(context.Background(), r.req()); word(err) != WordWorkflowChange {
+		t.Fatalf("%q", word(err))
+	}
+}
