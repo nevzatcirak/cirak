@@ -56,6 +56,18 @@ func (m *Manager) Remove(ctx context.Context, id workspace.ID) error {
 	case m.d.Source == nil || m.d.Sessions == nil || m.d.ArtifactDir == "":
 		return refuse("export_off", workspace.ReasonExportOff)
 	}
+	// FIX-2063: from here until the removal ends the workspace is marked as being removed where its start is made (the provider's own Start and Create, which the ensurer calls without
+	// this manager), so that no start slips in between the export and the delete; a provider that cannot mark is not one the removal is asked of.
+	if b, ok := m.d.Deleter.(interface {
+		BeginRemoval(context.Context, workspace.ID) (func(), error)
+	}); ok {
+		end, err := b.BeginRemoval(ctx, id)
+		if err != nil {
+			_ = m.line(ctx, PhaseRefused, Line{Transition: "remove", Outcome: "refused", Reason: "busy", Workspace: id})
+			return closed(err)
+		}
+		defer end()
+	}
 	r, err := m.d.Records.Get(ctx, id)
 	if err != nil {
 		return closed(err)

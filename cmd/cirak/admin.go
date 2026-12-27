@@ -19,8 +19,9 @@ import (
 // openAdmin opens the ADR-020 (b) admin socket in writer mode only, after
 // writer ownership is acquired. It returns nil when CIRAK_ADMIN_SOCKET is
 // unset or the ingress is read-only.
+// remove is the workspace removal (WS-DELETE-2, `cirak workspace delete`); nil refuses that operation.
 // clear is the workspaces' cache clear (WS-CLEAN-2, `cirak workspace cache clear`); nil refuses that operation.
-func openAdmin(env func(string) string, readOnly bool, runs admin.Releaser, claude admin.ClaudeReleaser, clear admin.WorkspaceCacheClearer) (*admin.Server, error) {
+func openAdmin(env func(string) string, readOnly bool, runs admin.Releaser, claude admin.ClaudeReleaser, clear admin.WorkspaceCacheClearer, remove admin.WorkspaceRemover) (*admin.Server, error) {
 	path := env("CIRAK_ADMIN_SOCKET")
 	if path == "" {
 		return nil, nil
@@ -34,7 +35,7 @@ func openAdmin(env func(string) string, readOnly bool, runs admin.Releaser, clau
 	if err != nil {
 		return nil, err
 	}
-	srv := &admin.Server{Runs: runs, UID: uid, Version: version.Version(), Workspaces: clear}
+	srv := &admin.Server{Runs: runs, UID: uid, Version: version.Version(), Workspaces: clear, Remover: remove}
 	// The production manager reports the read-only in-flight count (ADR-029 S3), but it cannot see
 	// Claude Code executions. With the Claude adapter enabled the answer is the sum with the adapter's own count when it reports one,
 	// otherwise unknown (the guard fails closed) rather than a misleading zero (review #652 P2-3).

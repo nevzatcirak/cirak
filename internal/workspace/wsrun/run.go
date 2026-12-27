@@ -135,6 +135,9 @@ func Run(argv []string, o Options) int {
 	if len(argv) > 0 && argv[0] == CleanCommand { // WS-CLEAN (ADR-038 A12): clean <cache|all>, the removal of what the workspace's tools made, as the workspace's own uid
 		return clean(argv, o)
 	}
+	if len(argv) > 0 && argv[0] == ExportCommand { // WS-DELETE-2 (ADR-038 A14): export <max-bytes>, git inside the container over the read-only work tree
+		return export(argv, o)
+	}
 	if len(argv) > 0 && argv[0] == "listening" { // ADR-038 A5 PT5: the application ports something listens on, for the card's suggestions
 		return listening(argv, o)
 	}
@@ -244,6 +247,26 @@ const (
 	CleanMount      = "/clean"
 	maxCleanEntries = 4_000_000
 	maxCleanDepth   = 256
+)
+
+// WS-DELETE-2 (ADR-038 A14 slice 2): `cirak-ws-run export <max-bytes>` in the export container (see export_linux.go): the work tree read-only at ExportWork, one writable scratch directory.
+const (
+	ExportCommand = "export"
+	ExportWork    = "/work"
+	ExportScratch = "/scratch"
+
+	ExitExportOverBound = 3
+	// ExitExportGitIgnoresOverrides: the git of the image does not read GIT_CONFIG_COUNT (it is older than 2.31), so no program the repository names could be closed: the export is refused, nothing runs (review #2090 P3-1).
+	ExitExportGitIgnoresOverrides = 4
+)
+
+// the names of the files the export writes under the scratch directory; the Bridge reads exactly these.
+const (
+	ExportBundle    = "work.bundle"
+	ExportDiff      = "working-tree.diff"
+	ExportUntracked = "untracked.tar"
+	ExportStashes   = "stashes"
+	ExportRepos     = "repos" // layout 2 only: the agents whose repositories were exported, one per line; their files are named "<agent>." plus the names above
 )
 
 // IdleCommand is the wrapper's command that is the main process of a workspace's container (IDLE-MAIN, ADR-038 7.3): `cirak-ws-run idle`.

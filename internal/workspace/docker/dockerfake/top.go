@@ -24,6 +24,9 @@ const (
 
 func (d *Daemon) stateOf(c *Container) map[string]any {
 	st := map[string]any{"Status": c.State}
+	if c.StartedAt != "" {
+		st["StartedAt"] = c.StartedAt
+	}
 	if c.State == "running" {
 		st["Pid"] = InitPid
 	}
@@ -46,6 +49,26 @@ func (d *Daemon) endsAtOnce(c *Container) (int, bool) {
 	}
 	if d.OldWrapper && len(cmd) == 2 && cmd[0] == d.P.WrapperPath && cmd[1] == "idle" {
 		return 125, true
+	}
+	if len(cmd) == 3 && cmd[0] == d.P.WrapperPath && cmd[1] == "export" { // WS-DELETE-2: the export helper runs its one command and ends
+		if d.OldWrapper {
+			return 125, true
+		}
+		if d.Export == nil {
+			return 0, true
+		}
+		var mounts []map[string]any
+		hc, _ := c.Body["HostConfig"].(map[string]any)
+		ms, _ := hc["Mounts"].([]any)
+		for _, m := range ms {
+			if mm, ok := m.(map[string]any); ok {
+				mounts = append(mounts, mm)
+			}
+		}
+		if code := d.Export(cmd[2], mounts); code >= 0 {
+			return code, true
+		}
+		return 0, false
 	}
 	if len(cmd) == 3 && cmd[0] == d.P.WrapperPath && cmd[1] == "clean" { // WS-CLEAN: the cleaner runs its one command and ends
 		if d.OldWrapper {
