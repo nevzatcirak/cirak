@@ -11,7 +11,7 @@ import (
 )
 
 // WS-WRITE (task #1858, D119): a run the Spawner sends into a container whose view says Rights "work" is built and checked as the container work shape; the init event must show the
-// work tools and permission mode dontAsk, and its environment carries the subprocess scrub. A view that says anything else is the read-only run it always was; a view with a word
+// work tools and permission mode bypassPermissions (D153), and its environment carries the subprocess scrub. A view that says anything else is the read-only run it always was; a view with a word
 // the runner does not know is refused before any child starts.
 
 func workInit(uuid, cwd, mode string, tools ...string) string {
@@ -40,7 +40,7 @@ func TestAWorkViewRunsTheContainerWorkShape(t *testing.T) {
 		t.Fatalf("a work run was refused: %v", err)
 	}
 	c := h.sp.child(t, dir)
-	c.emit(workInit(rootUUID, "/work/sub", "dontAsk"))
+	c.emit(workInit(rootUUID, "/work/sub", "bypassPermissions"))
 	c.emit(`{"type":"result","subtype":"success","is_error":false,"num_turns":2,"session_id":"` + rootUUID + `","terminal_reason":"completed","total_cost_usd":0.01,"permission_denials":[],"result":"ok"}`)
 	c.finish(Exit{Code: 0})
 	if y := h.wait(x.ID); y.State != "completed" {
@@ -70,12 +70,12 @@ func TestAWorkViewRunsTheContainerWorkShape(t *testing.T) {
 
 func TestAWorkRunWhoseInitShowsAnotherToolSetOrModeEndsUnknownOrFailed(t *testing.T) {
 	for name, init := range map[string]func(string) string{
-		"the read-only tools": func(u string) string { return workInit(u, "/work/sub", "dontAsk", "Read", "Glob", "Grep") },
+		"the read-only tools": func(u string) string { return workInit(u, "/work/sub", "bypassPermissions", "Read", "Glob", "Grep") },
 		"another mode":        func(u string) string { return workInit(u, "/work/sub", "default") },
 		"a tool more": func(u string) string {
-			return workInit(u, "/work/sub", "dontAsk", "Read", "Glob", "Grep", "Edit", "Write", "Bash", "WebFetch")
+			return workInit(u, "/work/sub", "bypassPermissions", "Read", "Glob", "Grep", "Edit", "Write", "Bash", "WebFetch")
 		},
-		"bypass": func(u string) string { return workInit(u, "/work/sub", "bypassPermissions") },
+		"dontAsk (the mode before D153)": func(u string) string { return workInit(u, "/work/sub", "dontAsk") },
 	} {
 		h, _, w := wsHarness(t, nil)
 		fakeRights(h, "work")
@@ -194,7 +194,7 @@ func TestAWorkRunTheSpawnerRefusesBeforeAnyExecIsADefiniteFailureAndFreesTheSess
 		t.Fatalf("the next prompt: %v", err)
 	}
 	c := h.sp.child(t, dir)
-	c.emit(workInit(rootUUID, "/work/sub", "dontAsk"))
+	c.emit(workInit(rootUUID, "/work/sub", "bypassPermissions"))
 	c.emit(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"session_id":"` + rootUUID + `","terminal_reason":"completed","total_cost_usd":0.01,"permission_denials":[],"result":"ok"}`)
 	c.finish(Exit{Code: 0})
 	if z := h.wait(x2.ID); z.State != "completed" {
@@ -221,7 +221,7 @@ func TestAWorkRunThatLeftProcessesBehindCompletesFreesItsSessionAndSaysHowManySt
 			t.Fatal(err)
 		}
 		ch := h.sp.child(t, dir)
-		ch.emit(workInit(rootUUID, "/work/sub", "dontAsk"))
+		ch.emit(workInit(rootUUID, "/work/sub", "bypassPermissions"))
 		ch.emit(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"session_id":"` + rootUUID + `","terminal_reason":"completed","total_cost_usd":0.01,"permission_denials":[],"result":"ok"}`)
 		ch.finish(c.exit)
 		y := h.wait(x.ID)
@@ -247,7 +247,7 @@ func TestAnUnknownExitOfAWorkRunSaysNothingOfLeftovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	ch := h.sp.child(t, dir)
-	ch.emit(workInit(rootUUID, "/work/sub", "dontAsk"))
+	ch.emit(workInit(rootUUID, "/work/sub", "bypassPermissions"))
 	ch.finish(Exit{Unknown: true, Left: 4})
 	y := h.wait(x.ID)
 	if y.LeftProcesses != 0 || y.State != "unknown" {

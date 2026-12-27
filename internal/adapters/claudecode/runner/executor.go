@@ -554,8 +554,8 @@ func (e *Executor) preflight(r *run) error {
 		// D101 item 3: the CLI in the container reports its own cwd, so the identity check is against the container path
 		// HOTFIX-RC23-INIT (task #2006): the baseline-only D81 policy, as in containerCreateMachine: the real CLI loads its builtin plugins, which are in the approved set in both modes.
 		cfg := claudecode.Config{RequestedUUID: r.uuid, CanonicalRoot: r.ctr.Dir, AllowedVersions: e.cfg.AllowedVersions, Tools: e.cfg.Tools, Extensions: &claudecode.ExtensionPolicy{}}
-		if r.ctr.Works() { // WS-WRITE: the init event must show the work tools and permission mode dontAsk
-			cfg.Tools, cfg.PermissionMode = claudecode.ContainerWorkTools(), "dontAsk"
+		if r.ctr.Works() { // WS-WRITE: the init event must show the work tools and the work permission mode (D153: bypassPermissions)
+			cfg.Tools, cfg.PermissionMode = claudecode.ContainerWorkTools(), claudecode.ContainerWorkMode
 		}
 		r.m = claudecode.NewMachine(cfg)
 	}

@@ -7,7 +7,7 @@ import (
 )
 
 // WS-WRITE (task #1858, D119): the argv of a run that may write files and run commands in a workspace's container. A closed shape of its own: the resume argv of the container with
-// the worker's tool set, dontAsk (nothing asks, whatever is not allowed is denied), an allow list that is the closed function of the run's directory, hooks and MCP off.
+// the worker's tool set, bypassPermissions (D153: the CLI's questions are lifted; the deny rules stay), an allow list that is the closed function of the run's directory, hooks and MCP off.
 
 const cwUUID = "0b7d6c1e-4f5a-4b8c-9d2e-1a2b3c4d5e6f"
 
@@ -26,7 +26,7 @@ func cwBuild(t *testing.T) []string {
 
 func TestTheContainerWorkArgvShapeIsPinned(t *testing.T) {
 	argv := cwBuild(t)
-	entries, err := denyEntries(ContainerHome, []string{"/run/secrets"})
+	entries, err := containerWorkEntries()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestTheContainerWorkArgvShapeIsPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"-p", "--resume", cwConfig().Transcript, "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk", "--permission-prompts", "none",
+	want := []string{"-p", "--resume", cwConfig().Transcript, "--output-format", "stream-json", "--verbose", "--permission-mode", "bypassPermissions", "--permission-prompts", "none",
 		"--setting-sources", "user", "--strict-mcp-config", "--settings", settings, "--tools", "Read,Glob,Grep,Edit,Write,Bash",
 		"--allowedTools", "Read,Glob,Grep,Bash,Edit(//work/proj/**),Write(//work/proj/**)", "--disallowedTools", "mcp__*", "--max-turns", "40"}
 	if !slices.Equal(argv, want) {
@@ -76,31 +76,31 @@ func TestTheContainerWorkArgvRefusesWhatIsNotThatShape(t *testing.T) {
 	}
 	set := func(i int, v string) func([]string) []string { return func(a []string) []string { a[i] = v; return a } }
 	cases := map[string]func([]string) []string{
-		"default mode":          set(at("--permission-mode")+1, "default"),
-		"acceptEdits":           set(at("--permission-mode")+1, "acceptEdits"),
-		"bypass":                set(at("--permission-mode")+1, "bypassPermissions"),
-		"prompts asked":         set(at("--permission-prompts")+1, "stdio"),
-		"a tool more":           set(at("--tools")+1, "Read,Glob,Grep,Edit,Write,Bash,WebFetch"),
-		"a tool less":           set(at("--tools")+1, "Read,Glob,Grep,Edit,Write"),
-		"another order":         set(at("--tools")+1, "Bash,Read,Glob,Grep,Edit,Write"),
-		"web search":            set(at("--tools")+1, "Read,Glob,Grep,Edit,Write,Bash,WebSearch"),
-		"allow everything":      set(at("--allowedTools")+1, "Read,Glob,Grep,Bash,Edit,Write"),
-		"allow another dir":     set(at("--allowedTools")+1, "Read,Glob,Grep,Bash,Edit(//work/**),Write(//work/**)"),
-		"allow the host":        set(at("--allowedTools")+1, "Read,Glob,Grep,Bash,Edit(//**),Write(//**)"),
-		"allow a web tool":      set(at("--allowedTools")+1, "Read,Glob,Grep,Bash,Edit(//work/proj/**),Write(//work/proj/**),WebFetch"),
-		"mcp not disallowed":    set(at("--disallowedTools")+1, "none"),
-		"project settings":      set(at("--setting-sources")+1, "user,project"),
-		"turns zero":            set(at("--max-turns")+1, "0"),
-		"turns word":            set(at("--max-turns")+1, "many"),
-		"turns past the limit":  set(at("--max-turns")+1, "100000"),
-		"a host transcript":     set(at("--resume")+1, "/home/u/.claude/projects/-work-proj/"+cwUUID+".jsonl"),
-		"transcript not .jsonl": set(at("--resume")+1, ContainerClaude+"/projects/-work-proj/"+cwUUID),
-		"an extra flag":         func(a []string) []string { return append(a, "--dangerously-skip-permissions") },
-		"a second allowed list": func(a []string) []string { return append(a, "--allowedTools", "WebFetch") },
-		"a trailing word":       func(a []string) []string { return append(a, "x") },
-		"a bad budget":          func(a []string) []string { return append(a, "--max-budget-usd", "lots") },
-		"a word after a budget": func(a []string) []string { return append(a, "--max-budget-usd", "2.50", "x") },
-		"a second budget":       func(a []string) []string { return append(a, "--max-budget-usd", "2.50", "--max-budget-usd", "3") },
+		"default mode":                   set(at("--permission-mode")+1, "default"),
+		"acceptEdits":                    set(at("--permission-mode")+1, "acceptEdits"),
+		"dontAsk (the mode before D153)": set(at("--permission-mode")+1, "dontAsk"),
+		"prompts asked":                  set(at("--permission-prompts")+1, "stdio"),
+		"a tool more":                    set(at("--tools")+1, "Read,Glob,Grep,Edit,Write,Bash,WebFetch"),
+		"a tool less":                    set(at("--tools")+1, "Read,Glob,Grep,Edit,Write"),
+		"another order":                  set(at("--tools")+1, "Bash,Read,Glob,Grep,Edit,Write"),
+		"web search":                     set(at("--tools")+1, "Read,Glob,Grep,Edit,Write,Bash,WebSearch"),
+		"allow everything":               set(at("--allowedTools")+1, "Read,Glob,Grep,Bash,Edit,Write"),
+		"allow another dir":              set(at("--allowedTools")+1, "Read,Glob,Grep,Bash,Edit(//work/**),Write(//work/**)"),
+		"allow the host":                 set(at("--allowedTools")+1, "Read,Glob,Grep,Bash,Edit(//**),Write(//**)"),
+		"allow a web tool":               set(at("--allowedTools")+1, "Read,Glob,Grep,Bash,Edit(//work/proj/**),Write(//work/proj/**),WebFetch"),
+		"mcp not disallowed":             set(at("--disallowedTools")+1, "none"),
+		"project settings":               set(at("--setting-sources")+1, "user,project"),
+		"turns zero":                     set(at("--max-turns")+1, "0"),
+		"turns word":                     set(at("--max-turns")+1, "many"),
+		"turns past the limit":           set(at("--max-turns")+1, "100000"),
+		"a host transcript":              set(at("--resume")+1, "/home/u/.claude/projects/-work-proj/"+cwUUID+".jsonl"),
+		"transcript not .jsonl":          set(at("--resume")+1, ContainerClaude+"/projects/-work-proj/"+cwUUID),
+		"an extra flag":                  func(a []string) []string { return append(a, "--dangerously-skip-permissions") },
+		"a second allowed list":          func(a []string) []string { return append(a, "--allowedTools", "WebFetch") },
+		"a trailing word":                func(a []string) []string { return append(a, "x") },
+		"a bad budget":                   func(a []string) []string { return append(a, "--max-budget-usd", "lots") },
+		"a word after a budget":          func(a []string) []string { return append(a, "--max-budget-usd", "2.50", "x") },
+		"a second budget":                func(a []string) []string { return append(a, "--max-budget-usd", "2.50", "--max-budget-usd", "3") },
 		"a bad model": func(a []string) []string {
 			i := at("--verbose") + 1
 			return append(append(append([]string{}, a[:i]...), "--model", "x y"), a[i:]...)
@@ -236,5 +236,79 @@ func TestTheWorkRunsSettingsHaveNoReadBlockAndDenyTheContainersSecrets(t *testin
 	ro, err := BuildContainerArgv(ContainerArgvConfig{UUID: cwUUID, MaxTurns: 3, Root: "/work/proj", Tools: []string{"Read"}, Transcript: cwConfig().Transcript})
 	if err != nil || !strings.Contains(strings.Join(ro, " "), `\"blockReadsOutsideWorkingDirectories\":true`) && !strings.Contains(strings.Join(ro, " "), `"blockReadsOutsideWorkingDirectories":true`) {
 		t.Errorf("the read-only container run lost its read block: %v", err)
+	}
+}
+
+// D153 (task #2141, DQ-LIVE3-a): the deny list of a container work run is the FILES THAT HOLD A SECRET, not the whole of /proc and /sys (the Grep of /proc/meminfo of the rc.23 live test was
+// refused by Cirak's own `Grep(//proc/**)`). What stays denied, for Read, Glob, Grep and Edit: the CLI's credential and settings directory, the GitHub CLI's, /run/secrets (the Claude
+// token's file and the profile's secrets), and below /proc the files of a process that hold what it holds. The read-only container shape keeps the whole of /proc and /sys (golden test).
+func TestTheWorkRunsDenyListIsTheSecretFilesAndNotTheWholeOfProcAndSys(t *testing.T) {
+	argv := cwBuild(t)
+	var settings string
+	for i, a := range argv {
+		if a == "--settings" {
+			settings = argv[i+1]
+		}
+	}
+	var d singleSettingsDoc
+	if err := jsonUnmarshalStrict(settings, &d); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"Read", "Glob", "Grep", "Edit"} {
+		for _, p := range []string{"home/ws/.claude", "home/ws/.config/anthropic", "home/ws/.config/gh", "run/secrets", "proc/*/environ", "proc/*/mem", "proc/*/maps", "proc/*/smaps", "proc/*/fd", "proc/*/task/*/environ",
+			"proc/*/task/*/mem", "proc/*/task/*/maps", "proc/kcore", "proc/keys", "sys/firmware", "sys/kernel/security"} {
+			for _, rule := range []string{tool + "(//" + p + ")", tool + "(//" + p + "/**)"} {
+				if !slices.Contains(d.Permissions.Deny, rule) {
+					t.Errorf("the deny list lacks %s", rule)
+				}
+			}
+		}
+		for _, rule := range []string{tool + "(//proc)", tool + "(//proc/**)", tool + "(//sys)", tool + "(//sys/**)"} {
+			if slices.Contains(d.Permissions.Deny, rule) {
+				t.Errorf("the deny list of a work run still holds %s: /proc/meminfo, /proc/cpuinfo and /sys/fs/cgroup hold no secret", rule)
+			}
+		}
+	}
+	// the checker takes that document and no other: the whole of /proc back, or a secret file dropped, is refused
+	swap := func(f func(string) string) []string {
+		out := slices.Clone(argv)
+		for i, a := range out {
+			if a == "--settings" {
+				out[i+1] = f(out[i+1])
+			}
+		}
+		return out
+	}
+	if err := CheckArgvContainerWork(swap(func(s string) string {
+		return strings.Replace(s, `"Read(//proc/*/environ)",`, `"Read(//proc/**)","Read(//proc/*/environ)",`, 1)
+	})); err == nil {
+		t.Error("the checker accepts the whole of /proc denied again")
+	}
+	if err := CheckArgvContainerWork(swap(func(s string) string {
+		return strings.ReplaceAll(s, `"Read(//proc/*/environ)",`, "")
+	})); err == nil {
+		t.Error("the checker accepts a work run that does not deny /proc/*/environ")
+	}
+	if err := CheckArgvContainerWork(swap(func(s string) string {
+		return strings.ReplaceAll(s, `"Read(//home/ws/.config/gh)",`, "")
+	})); err == nil {
+		t.Error("the checker accepts a work run that does not deny the GitHub CLI's directory")
+	}
+}
+
+func TestTheWorkDenyEntriesAllowAStarAsAWholeSegmentOnly(t *testing.T) {
+	for p, ok := range map[string]bool{"/proc/*/environ": true, "/proc/*/task/*/mem": true, "/run/secrets": true, "/proc/kcore": true,
+		"/proc/a*/environ": false, "/proc/**/environ": false, "/proc/*x": false, "/proc/[a]/x": false, "/proc/?/x": false, "/proc/{a,b}": false, "/proc/a(b": false, "/proc/a,b": false,
+		"": false, "/": false, "proc/*": false, "/proc/../etc": false, "/proc//x": false} {
+		if got := validWorkDenyEntry(p); got != ok {
+			t.Errorf("validWorkDenyEntry(%q) = %v, want %v", p, got, ok)
+		}
+	}
+	// the single-user and read shapes still refuse a `*`: the star is the work run's alone
+	if _, err := denyEntries("/home/ws", []string{"/proc/*/environ"}); err == nil {
+		t.Error("the common deny validator accepts a star")
+	}
+	if es, err := containerWorkEntries(); err != nil || len(es) < 10 {
+		t.Errorf("containerWorkEntries: %v %v", es, err)
 	}
 }

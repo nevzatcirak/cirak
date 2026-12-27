@@ -134,7 +134,7 @@ func run() int {
 		}
 	}
 	reply := fmt.Sprintf("seen %d earlier turn(s) in %s", earlier, cwd)
-	work := mode == "dontAsk" && has(tools, "Bash") && has(tools, "Write")
+	work := mode == "bypassPermissions" && has(tools, "Bash") && has(tools, "Write") // D153: the work run's permission mode
 	sh := func(script string) ([]byte, error) {
 		c := exec.Command("/bin/sh", "-c", script)
 		c.Dir = cwd
