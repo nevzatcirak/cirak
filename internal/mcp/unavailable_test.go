@@ -46,7 +46,7 @@ func TestCatalogWithOpenCodeDownGivesTheProjectsAndNamesTheMissingPart(t *testin
 	if len(c.Sessions) != 0 || c.Sessions == nil {
 		t.Fatalf("sessions %+v: want an empty list that is not null", c.Sessions)
 	}
-	wantUnavailable(t, c.Unavailable, Unavailable{PartOpenCodeSessions, ReasonUpstreamUnavailable})
+	wantUnavailable(t, c.Unavailable, Unavailable{PartOpenCodeSessions, WhyUpstreamUnavailable})
 	b, _ := json.Marshal(c)
 	if !strings.Contains(string(b), `"unavailable":[{"part":"opencode_sessions","reason":"upstream_unavailable"}]`) {
 		t.Fatalf("the answer on the wire: %s", b)
@@ -76,7 +76,7 @@ func TestCatalogWithAHungOpenCodeAnswersWithinItsDeadlineAndSaysTimeout(t *testi
 	if time.Since(start) > 2*time.Second || len(c.Projects) != 1 {
 		t.Fatalf("answered in %s with %+v", time.Since(start), c.Projects)
 	}
-	wantUnavailable(t, c.Unavailable, Unavailable{PartOpenCodeSessions, ReasonTimeout})
+	wantUnavailable(t, c.Unavailable, Unavailable{PartOpenCodeSessions, WhyTimeout})
 }
 
 func TestCatalogHasNothingElseToGiveKeepsItsError(t *testing.T) {
@@ -131,7 +131,7 @@ func TestCatalogFilteredByClaudecodeSaysTheHarnessIsNotListedHere(t *testing.T) 
 	if len(c.Sessions) != 0 {
 		t.Fatalf("sessions %v", ids(c))
 	}
-	wantUnavailable(t, c.Unavailable, Unavailable{PartClaudeSessions, ReasonNotListed})
+	wantUnavailable(t, c.Unavailable, Unavailable{PartClaudeSessions, WhyNotListed})
 	if c = e.mustCall(args{HarnessName: "opencode"}); c.Unavailable != nil || len(c.Sessions) == 0 {
 		t.Fatalf("opencode filter: %+v", c)
 	}
@@ -142,11 +142,11 @@ func TestCatalogFilteredByClaudecodeSaysTheHarnessIsNotListedHere(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantUnavailable(t, c.Unavailable, Unavailable{PartOpenCodeSessions, ReasonUpstreamUnavailable}, Unavailable{PartClaudeSessions, ReasonNotListed})
+	wantUnavailable(t, c.Unavailable, Unavailable{PartOpenCodeSessions, WhyUpstreamUnavailable}, Unavailable{PartClaudeSessions, WhyNotListed})
 }
 
 func TestListSessionsNamesTheOpenCodePartWhenItIsLeftOut(t *testing.T) {
-	for hang, reason := range map[bool]string{true: ReasonTimeout, false: ReasonUpstreamUnavailable} {
+	for hang, reason := range map[bool]string{true: WhyTimeout, false: WhyUpstreamUnavailable} {
 		s := downServer(t, hang)
 		enableClaude(t, s)
 		out, err := s.call(context.Background(), "list_sessions", args{})
@@ -185,7 +185,7 @@ func TestListSessionsNamesTheClaudePartWhenItsDiscoveryFails(t *testing.T) {
 	f := &fakeRootClaude{fakeClaude: base, admit: map[string]claudecode.Session{id: {ID: id, Root: dir}}, list: []claudecode.Session{{ID: id, Root: dir}}}
 	e.s.Claude = f
 	e.s.Policy.EnableClaudeRootAdmission()
-	for err, reason := range map[error]string{claudecode.ErrBudget: ReasonTimeout, os.ErrInvalid: ReasonError} {
+	for err, reason := range map[error]string{claudecode.ErrBudget: WhyTimeout, os.ErrInvalid: WhyError} {
 		f.listErr = err
 		out, cerr := e.s.call(context.Background(), "list_sessions", args{})
 		if cerr != nil {
@@ -203,7 +203,7 @@ func TestListSessionsNamesTheClaudePartWhenItsDiscoveryFails(t *testing.T) {
 // The words are closed: nothing of an upstream's text can reach the field.
 func TestTheUnavailableWordsAreAClosedSet(t *testing.T) {
 	parts := map[string]bool{PartOpenCodeSessions: true, PartClaudeSessions: true}
-	reasons := map[string]bool{ReasonUpstreamUnavailable: true, ReasonTimeout: true, ReasonError: true, ReasonNotListed: true}
+	reasons := map[string]bool{WhyUpstreamUnavailable: true, WhyTimeout: true, WhyError: true, WhyNotListed: true}
 	for _, err := range []error{execution.Fail("UPSTREAM_FAILURE", "dial tcp 10.0.0.1:4096: secret-token-abc"), context.DeadlineExceeded, os.ErrInvalid, execution.Fail("UPSTREAM_TIMEOUT", "x")} {
 		if r := openCodeReason(err); !reasons[r] {
 			t.Errorf("reason %q of %v is outside the closed set", r, err)

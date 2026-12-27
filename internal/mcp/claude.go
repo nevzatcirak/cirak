@@ -231,9 +231,9 @@ func (s *Server) claudeViewsPart(ctx context.Context) ([]Session, *Unavailable) 
 	listed, err := s.claudeRootSessions(ctx)
 	if err != nil {
 		slog.Warn("claude code discovery unavailable", "event", "claude_discovery_unavailable", "reason", discoveryReason(err))
-		reason := ReasonError
+		reason := WhyError
 		if errors.Is(err, claudecode.ErrBudget) {
-			reason = ReasonTimeout
+			reason = WhyTimeout
 		}
 		return out, &Unavailable{Part: PartClaudeSessions, Reason: reason}
 	}

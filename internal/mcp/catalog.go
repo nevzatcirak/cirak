@@ -280,7 +280,7 @@ func (s *Server) catalogCall(ctx context.Context, a args) (any, error) {
 	}
 	var unavailable []Unavailable
 	if f.harness == projects.HarnessClaude {
-		unavailable = append(unavailable, Unavailable{Part: PartClaudeSessions, Reason: ReasonNotListed}) // list_catalog lists OpenCode only: an empty answer for this filter is not "none"
+		unavailable = append(unavailable, Unavailable{Part: PartClaudeSessions, Reason: WhyNotListed}) // list_catalog lists OpenCode only: an empty answer for this filter is not "none"
 	}
 	// The OpenCode listing gets four fifths of the deadline, so that a server that hangs leaves time for the rest of the answer (G2-CAT, task #2181).
 	nctx, ncancel := context.WithTimeout(ctx, catalogDeadline/5*4)
@@ -412,16 +412,16 @@ const (
 	PartOpenCodeSessions = "opencode_sessions"
 	PartClaudeSessions   = "claude_sessions"
 
-	ReasonUpstreamUnavailable = "upstream_unavailable" // the server of that harness did not answer, or answered with a failure
-	ReasonTimeout             = "timeout"              // it did not answer within its share of the deadline
-	ReasonError               = "error"                // its discovery failed for another reason
-	ReasonNotListed           = "not_listed"           // this tool does not list that harness at all (list_catalog and Claude Code)
+	WhyUpstreamUnavailable = "upstream_unavailable" // the server of that harness did not answer, or answered with a failure
+	WhyTimeout             = "timeout"              // it did not answer within its share of the deadline
+	WhyError               = "error"                // its discovery failed for another reason
+	WhyNotListed           = "not_listed"           // this tool does not list that harness at all (list_catalog and Claude Code)
 )
 
 // openCodeReason is the closed word for a failed OpenCode listing: a deadline is "timeout", anything else the upstream's own failure.
 func openCodeReason(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) || envelope(err).Code == "UPSTREAM_TIMEOUT" {
-		return ReasonTimeout
+		return WhyTimeout
 	}
-	return ReasonUpstreamUnavailable
+	return WhyUpstreamUnavailable
 }
