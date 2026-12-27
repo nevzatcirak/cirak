@@ -135,6 +135,9 @@ func helper(mode string) int {
 		c.Env = []string{"WSRUN_HELPER=quick"}
 		_ = c.Start()
 		return 0
+	case "toolenv": // prints the PATH and JAVA_HOME the child sees (ADR-038 A11 slice 2 (c))
+		_, _ = os.Stdout.WriteString("PATH=" + os.Getenv("PATH") + "\nJAVA_HOME=" + os.Getenv("JAVA_HOME") + "\n")
+		return 0
 	case "tokenenv": // prints what the child sees of the Claude token (ADR-038 A2 HP3)
 		n := 0
 		for _, kv := range os.Environ() {

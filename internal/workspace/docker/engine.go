@@ -56,7 +56,11 @@ var (
 	reExecStart  = regexp.MustCompile(`^/exec/[0-9a-f]{64}/start$`)
 	reExecJSON   = regexp.MustCompile(`^/exec/[0-9a-f]{64}/json$`)
 	reExecID     = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	reTop        = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/top$`) // the reap witness (reap.go): the harness container only, with one fixed query
+	// LIMITS-2 (ADR-022 A2 5.2 and 5.5): the update of a workspace's own harness container (never its proxy, cleaner or a transitional name) with the closed body of updateBodyOK, and its
+	// one-shot stats, read for the use against the limit with exactly the query of statsQueryOK.
+	reUpdate = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/update$`)
+	reStats  = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/stats$`)
+	reTop    = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/top$`) // the reap witness (reap.go): the harness container only, with one fixed query
 	// CN2 (ADR-038 A4 3.2): the login helper's own throwaway container, `cirak-cn-` and 26 base32 characters: start, stop, inspect, remove and one exec. No kill, update, logs, attach or archive.
 	reCnName      = regexp.MustCompile(`^cirak-cn-[a-z2-7]{26}$`)
 	reCnContainer = regexp.MustCompile(`^/containers/cirak-cn-[a-z2-7]{26}/(start|stop|json)$`)
@@ -70,7 +74,7 @@ var (
 // `GET /networks/{name}`, (W3) `POST /networks/cirak-eg-{id}/connect`, where {name} is a workspace's own name (`cirak-ws-`, its proxy's `cirak-px-`, its cleaner's `cirak-clean-` (WS-CLEAN) or its export helper's `cirak-export-` (WS-DELETE-2): start, stop, inspect and remove, never an exec or its egress network's `cirak-eg-`),
 // `GET /containers/cirak-ws-{id}/top?ps_args=-eo pid,ppid,stat,nlwp,lstart` (the reap witness: that one query and no other, the harness container only), and the three exec calls of W4: `POST /containers/cirak-ws-{id}/exec` (the harness container only), `POST /exec/{eid}/start` and `GET /exec/{eid}/json`, where {eid} is
 // the daemon's 64 hex digits. The method is exact (case included), the path has no query, fragment, escape, dot segment or empty segment, and
-// everything else (a DELETE, a prune, a kill, an update, an exec, a pull, a volume, a build) is refused before a request exists.
+// (LIMITS-2) `POST /containers/cirak-ws-{id}/update` with the closed body of `updateBodyOK` and `GET /containers/cirak-ws-{id}/stats?stream=false&one-shot=true`, and everything else (a DELETE, a prune, a kill, any other update, an exec, a pull, a volume, a build) is refused before a request exists.
 func allowed(method, path string) bool {
 	if strings.Contains(path, "..") || strings.Contains(path, "//") {
 		return false
@@ -81,13 +85,53 @@ func allowed(method, path string) bool {
 	}
 	switch method {
 	case "GET":
-		return reTop.MatchString(path) || reRemakeJSON.MatchString(path) || reImage.MatchString(path) || strings.HasSuffix(path, "/json") && (reContainer.MatchString(path) || reCnContainer.MatchString(path)) || reNetwork.MatchString(path) || reExecJSON.MatchString(path)
+		return reTop.MatchString(path) || reStats.MatchString(path) || reRemakeJSON.MatchString(path) || reImage.MatchString(path) || strings.HasSuffix(path, "/json") && (reContainer.MatchString(path) || reCnContainer.MatchString(path)) || reNetwork.MatchString(path) || reExecJSON.MatchString(path)
 	case "DELETE": // W6: a workspace's own container (harness, proxy or WS-CLEAN's cleaner) and its own network (workspace or egress), without a query
 		return reDelContainer.MatchString(path) || reRemakeDel.MatchString(path) || reDelNetwork.MatchString(path) || reCnDelete.MatchString(path)
 	case "POST":
-		return reRename.MatchString(path) || reContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reCnContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reConnect.MatchString(path) || reExecNew.MatchString(path) || reCnExecNew.MatchString(path) || reExecStart.MatchString(path)
+		return reUpdate.MatchString(path) || reRename.MatchString(path) || reContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reCnContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reConnect.MatchString(path) || reExecNew.MatchString(path) || reCnExecNew.MatchString(path) || reExecStart.MatchString(path)
 	}
 	return false
+}
+
+// statsQueryOK is true only for `?stream=false&one-shot=true`: a single sample, never the stream (which would hold the connection) and no other parameter.
+func statsQueryOK(q url.Values) bool {
+	return len(q) == 2 && len(q["stream"]) == 1 && q.Get("stream") == "false" && len(q["one-shot"]) == 1 && q.Get("one-shot") == "true"
+}
+
+// UpdateBody is the closed body of the update of a workspace's container (ADR-022 A2 5.2): the four values a limit changes, all four every time, so the daemon is never left to merge or to
+// default one (a memory raised over an older swap is one call with both).
+type UpdateBody struct {
+	Memory     int64 `json:"Memory"`
+	MemorySwap int64 `json:"MemorySwap"`
+	NanoCpus   int64 `json:"NanoCpus"`
+	PidsLimit  int64 `json:"PidsLimit"`
+}
+
+// updateBodyOK is true only for exactly the four keys of UpdateBody, each a whole number inside the code's bounds (memory 1 MiB to 32 GiB, never 0 = unlimited; swap the memory itself, or -1 where the
+// daemon has no swap accounting; whole CPUs 1 to 8; processes 1 to 4096, never -1 = unlimited), checked on the bytes that are about to be sent.
+func updateBodyOK(raw []byte) bool {
+	var m map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if len(raw) == 0 || dec.Decode(&m) != nil || dec.More() || len(m) != 4 {
+		return false
+	}
+	v := map[string]int64{}
+	for _, k := range []string{"Memory", "MemorySwap", "NanoCpus", "PidsLimit"} {
+		n, ok := m[k].(json.Number) // a number token only: a quoted string is not one
+		if !ok {
+			return false
+		}
+		i, err := n.Int64()
+		if err != nil {
+			return false
+		}
+		v[k] = i
+	}
+	const mib, gib = int64(1) << 20, int64(1) << 30
+	return v["Memory"] >= mib && v["Memory"] <= 32*gib && (v["MemorySwap"] == v["Memory"] || v["MemorySwap"] == -1) &&
+		v["NanoCpus"] >= 1_000_000_000 && v["NanoCpus"] <= 8_000_000_000 && v["NanoCpus"]%1_000_000_000 == 0 && v["PidsLimit"] >= 1 && v["PidsLimit"] <= 4096
 }
 
 // renameQueryOK is true only for `?name=<n>` and nothing else, where n is the same workspace's harness container under one of its three names and not the name it already has: a
@@ -142,7 +186,7 @@ func (e *engineError) Error() string { return fmt.Sprintf("the daemon answered %
 
 // call makes one request. The daemon's own error text is read (bounded) and dropped: only the status leaves.
 func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in, out any) error {
-	if !allowed(method, path) || method == "DELETE" && len(q) > 0 || reRename.MatchString(path) && !renameQueryOK(path, q) || reTop.MatchString(path) && !topQueryOK(q) {
+	if !allowed(method, path) || method == "DELETE" && len(q) > 0 || reRename.MatchString(path) && !renameQueryOK(path, q) || reTop.MatchString(path) && !topQueryOK(q) || reStats.MatchString(path) && !statsQueryOK(q) || reUpdate.MatchString(path) && len(q) > 0 {
 		e.refused.Add(1)
 		return errNotAllowed
 	}
@@ -163,6 +207,11 @@ func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in
 	}
 	// the connect call's body is bound too (review #1169 F2): the container is exactly the proxy of the network's own workspace
 	if method == http.MethodPost && reConnect.MatchString(path) && !connectBodyOK(path, raw) {
+		e.refused.Add(1)
+		return errNotAllowed
+	}
+	// the update's body is closed (LIMITS-2): four numbers of the bounds below and nothing else, whoever built it
+	if method == http.MethodPost && reUpdate.MatchString(path) && !updateBodyOK(raw) {
 		e.refused.Add(1)
 		return errNotAllowed
 	}
@@ -267,6 +316,28 @@ func (e *Engine) ConnectNetwork(ctx context.Context, network, container string) 
 
 func (e *Engine) CreateContainer(ctx context.Context, name string, body ContainerBody) error {
 	return e.call(ctx, http.MethodPost, "/containers/create", url.Values{"name": {name}}, body, nil)
+}
+
+// UpdateContainer changes the limits of a workspace's harness container in place (the allowlist and updateBodyOK bound the call).
+func (e *Engine) UpdateContainer(ctx context.Context, name string, body UpdateBody) error {
+	return e.call(ctx, http.MethodPost, "/containers/"+name+"/update", nil, body, nil)
+}
+
+// statsInfo is what the one-shot stats are read for: the memory in use and the processes, nothing else.
+type statsInfo struct {
+	MemoryStats struct {
+		Usage uint64            `json:"usage"`
+		Stats map[string]uint64 `json:"stats"`
+	} `json:"memory_stats"`
+	PidsStats struct {
+		Current uint64 `json:"current"`
+	} `json:"pids_stats"`
+}
+
+// Stats is one sample of a workspace's harness container (GET /containers/{name}/stats?stream=false&one-shot=true).
+func (e *Engine) Stats(ctx context.Context, name string) (statsInfo, error) {
+	var s statsInfo
+	return s, e.call(ctx, http.MethodGet, "/containers/"+name+"/stats", url.Values{"stream": {"false"}, "one-shot": {"true"}}, nil, &s)
 }
 
 func (e *Engine) StartContainer(ctx context.Context, name string) error {

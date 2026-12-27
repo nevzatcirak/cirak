@@ -52,6 +52,9 @@ func (v *views) build(ctx context.Context, r workspace.Record) workspace.View {
 			out.Drift = st != r.Status && !(r.Status == workspace.StatusDormant && (st == workspace.StatusStopped || st == workspace.StatusDeleted))
 		}
 	}
+	if pr, ok := v.d.Controls.(interface{ Preparing(workspace.ID) bool }); ok && pr.Preparing(r.ID) { // TOOLCHAIN-3: the provider knows when its installer runs
+		out.Preparing = true
+	}
 	if v.d.Evidence != nil {
 		if a, err := v.d.Evidence.Activity(ctx, r.ID); err == nil && a.LastActive.After(out.LastUse) {
 			out.LastUse = a.LastActive

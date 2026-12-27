@@ -224,7 +224,7 @@ func TestRegisterAndOnboardReachOnlyTheProjectsSocket(t *testing.T) {
 			`{"name":"shyntr","remote":"shyntr/shyntr","idempotency_key":"key-0000-0001"}`, "project_register", "shyntr"},
 		{"onboard", "/projects/shyntr/onboard", ` {"idempotency_key":"key-0000-0002"} `, "/projects/shyntr/onboard", `{"idempotency_key":"key-0000-0002"}`, "project_onboard", "shyntr"},
 		// LIMITS-1: the third template; the body is the five numbers, re-encoded in a fixed order
-		{"limits", "/projects/shyntr/limits", ` {"max_runs":3, "disk_gib":10,"pids":512,"cpus":2,"memory_mib":3072} `, "/projects/shyntr/limits", `{"memory_mib":3072,"cpus":2,"pids":512,"disk_gib":10,"max_runs":3}`, "project_limits", "shyntr"},
+		{"limits", "/projects/shyntr/limits", ` {"max_workspaces":0,"max_runs":3, "disk_gib":10,"pids":512,"cpus":2,"memory_mib":3072} `, "/projects/shyntr/limits", `{"memory_mib":3072,"cpus":2,"pids":512,"disk_gib":10,"max_runs":3,"max_workspaces":0}`, "project_limits", "shyntr"},
 	} {
 		rig := newWriteGate(t, true)
 		r := wreq(tc.target, tc.body, with("Cookie", "session=SECRET-COOKIE"), with("Authorization", "Bearer SECRET-BEARER"), with("X-Forwarded-For", "6.6.6.6"), with("Referer", "https://x.test/"), with("Connection", "X-Cirak-Operator"))

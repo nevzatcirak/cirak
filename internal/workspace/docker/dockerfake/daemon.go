@@ -92,6 +92,10 @@ type Daemon struct {
 	APIMin, APIMax string
 	VersionBody    string
 	FailInfo400    bool
+	UpdateStatus   int    // LIMITS-2: a status other than 0 answers every update with it (the daemon refused or failed)
+	StatsMemBytes  uint64 // LIMITS-2: what the stats of any container say of its memory and processes
+	StatsPids      uint64
+	StatsStatus    int  // a status other than 0 answers every stats call with it
 	NoSwapLimit    bool // LIMITS-1 (FIX-2022-2): a host whose kernel has no swap accounting: GET /info says SwapLimit false and a create with a memory limit is stored with MemorySwap -1, as moby's verifyPlatformContainerResources does
 	Srv            *http.Server
 	// W4: exec. execs are the exec instances; claudeMode and probeMode are the helper's behaviour for the claude child and for bubblewrap; execScript, when set,
@@ -146,6 +150,9 @@ func New(t *testing.T, p Paths) *Daemon {
 			if strings.HasSuffix(r.Path, "/top") && r.Query != "ps_args=-eo+pid%2Cppid%2Cstat%2Cnlwp%2Clstart" {
 				ok = false
 			}
+			if strings.HasSuffix(r.Path, "/stats") && r.Query != "one-shot=true&stream=false" || strings.HasSuffix(r.Path, "/update") && (r.Query != "" || !updateBodyShape(r.Body)) { // LIMITS-2, written out here
+				ok = false
+			}
 			if !ok || strings.Contains(r.Path, "prune") || r.Query != "" && r.Method == "DELETE" {
 				t.Errorf("the daemon was sent a call that is not on the allowlist: %s", key)
 			}
@@ -175,7 +182,9 @@ var testAllowed = []*regexp.Regexp{
 	regexp.MustCompile(`^POST /containers/cirak-ws-ws_[a-z2-7]{26}/exec$`),
 	regexp.MustCompile(`^POST /exec/[0-9a-f]{64}/start$`),
 	regexp.MustCompile(`^GET /exec/[0-9a-f]{64}/json$`),
-	regexp.MustCompile(`^GET /containers/cirak-ws-ws_[a-z2-7]{26}/top$`), // ADR-038 A7: the reap witness; the query is checked below, written out here
+	regexp.MustCompile(`^POST /containers/cirak-ws-ws_[a-z2-7]{26}/update$`), // LIMITS-2: the limits of a workspace's harness container, in place (the body is checked below)
+	regexp.MustCompile(`^GET /containers/cirak-ws-ws_[a-z2-7]{26}/stats$`),   // LIMITS-2: one sample, for the use against the limit (the query is checked below)
+	regexp.MustCompile(`^GET /containers/cirak-ws-ws_[a-z2-7]{26}/top$`),     // ADR-038 A7: the reap witness; the query is checked below, written out here
 }
 
 var reVersioned = regexp.MustCompile(`^/v([0-9]+\.[0-9]+)/`)
@@ -360,6 +369,49 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 		}
 		d.Containers[name] = &Container{Name: name, Labels: labels, Image: img, State: "created", Body: b}
 		writeJSON(w, 201, map[string]string{"Id": "c-" + name})
+	case r.Method == http.MethodPost && strings.HasPrefix(p, "/containers/") && strings.HasSuffix(p, "/update"):
+		c := d.Containers[strings.TrimSuffix(strings.TrimPrefix(p, "/containers/"), "/update")]
+		if c == nil {
+			writeJSON(w, 404, map[string]string{"message": "no such container"})
+			return
+		}
+		if d.UpdateStatus != 0 {
+			writeJSON(w, d.UpdateStatus, map[string]string{"message": "SECRETREF update refused"})
+			return
+		}
+		var u map[string]float64
+		if json.Unmarshal(body, &u) != nil {
+			writeJSON(w, 400, map[string]string{"message": "bad body"})
+			return
+		}
+		if sw := u["MemorySwap"]; sw > 0 && sw < u["Memory"] { // moby: "Minimum memoryswap limit should be larger than memory limit"
+			writeJSON(w, 400, map[string]string{"message": "memoryswap smaller than memory"})
+			return
+		}
+		hc, _ := c.Body["HostConfig"].(map[string]any)
+		if hc == nil {
+			hc = map[string]any{}
+			c.Body["HostConfig"] = hc
+		}
+		for _, k := range []string{"Memory", "MemorySwap", "NanoCpus", "PidsLimit"} {
+			if v, ok := u[k]; ok {
+				hc[k] = v
+			}
+		}
+		if m, _ := hc["Memory"].(float64); d.NoSwapLimit && m > 0 { // moby: no swap accounting, the swap is stored as -1
+			hc["MemorySwap"] = float64(-1)
+		}
+		writeJSON(w, 200, map[string]any{"Warnings": []string{}})
+	case r.Method == http.MethodGet && strings.HasPrefix(p, "/containers/") && strings.HasSuffix(p, "/stats"):
+		if d.Containers[strings.TrimSuffix(strings.TrimPrefix(p, "/containers/"), "/stats")] == nil {
+			writeJSON(w, 404, map[string]string{"message": "no such container"})
+			return
+		}
+		if d.StatsStatus != 0 {
+			writeJSON(w, d.StatsStatus, map[string]string{"message": "SECRETREF stats failed"})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"memory_stats": map[string]any{"usage": d.StatsMemBytes + 1<<20, "stats": map[string]uint64{"inactive_file": 1 << 20}}, "pids_stats": map[string]uint64{"current": d.StatsPids}})
 	case r.Method == http.MethodPost && strings.HasPrefix(p, "/containers/") && strings.HasSuffix(p, "/rename"):
 		from, to := strings.TrimSuffix(strings.TrimPrefix(p, "/containers/"), "/rename"), r.URL.Query().Get("name")
 		c := d.Containers[from]
@@ -594,4 +646,18 @@ func (d *Daemon) PlantExec(container string, n int, running bool) string {
 	id := fmt.Sprintf("%064x", n+1)
 	d.Execs[id] = &Exec{Container: container, Running: running, Started: true}
 	return id
+}
+
+// updateBodyShape is the closed body of the update call, written out for the fake (not taken from the engine): exactly Memory, MemorySwap, NanoCpus and PidsLimit.
+func updateBodyShape(b []byte) bool {
+	var m map[string]float64
+	if json.Unmarshal(b, &m) != nil || len(m) != 4 {
+		return false
+	}
+	for _, k := range []string{"Memory", "MemorySwap", "NanoCpus", "PidsLimit"} {
+		if _, ok := m[k]; !ok {
+			return false
+		}
+	}
+	return true
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -116,7 +117,7 @@ func TestAReplayOfAProjectCreateGivesTheSameAnswerAndNoSecondWorkspace(t *testin
 		t.Fatal(err)
 	}
 	again, err := e.create(a)
-	if err != nil || !again.Replay || again.SessionID != first.SessionID || again.Workspace == nil || *again.Workspace != *first.Workspace {
+	if err != nil || !again.Replay || again.SessionID != first.SessionID || again.Workspace == nil || !reflect.DeepEqual(*again.Workspace, *first.Workspace) {
 		t.Fatalf("%+v %v", again, err)
 	}
 	if f.n() != 1 || w.n() != 1 {
@@ -255,13 +256,13 @@ func TestTheCreateSchemaOffersAProjectAndNoPathUrlTemplateOrSecretField(t *testi
 		if _, ok := tool.InputSchema.Properties["project"]; !ok {
 			t.Error("create_session has no project")
 		}
-		want := map[string]bool{"harness": true, "root": true, "project": true, "agent": true, "subdirectory": true, "title": true, "idempotency_key": true} // agent: SHARE-1 (ADR-022 A2 3.2, D139)
+		want := map[string]bool{"harness": true, "root": true, "project": true, "agent": true, "workspace": true, "subdirectory": true, "title": true, "idempotency_key": true} // agent: SHARE-1 (ADR-022 A2 3.2, D139); workspace: SPLIT-1 (A2 3.2, D136), a name, never a path
 		for k := range tool.InputSchema.Properties {
 			if !want[k] {
 				t.Errorf("create_session has the field %q", k)
 			}
 		}
-		for _, k := range []string{"path", "url", "remote", "template", "profile", "secret", "token", "delete", "public", "branch", "workspace", "image", "mount"} {
+		for _, k := range []string{"path", "url", "remote", "template", "profile", "secret", "token", "delete", "public", "branch", "workspace_id", "image", "mount"} {
 			if _, ok := tool.InputSchema.Properties[k]; ok {
 				t.Errorf("create_session has %q", k)
 			}

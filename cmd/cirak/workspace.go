@@ -26,6 +26,8 @@ type workspaceDeps struct {
 	uidMap docker.UIDMapSource
 	// hostMeminfo reads the kernel's memory total (LIMITS-1); nil is /proc/meminfo. Only a test sets it.
 	hostMeminfo func() ([]byte, error)
+	// hostDiskTotal reads the size of the state directory's file system (SPLIT-1); nil is statfs. Only a test sets it.
+	hostDiskTotal func(dir string) (uint64, error)
 }
 
 func prodWorkspaceDeps() workspaceDeps { return workspaceDeps{fs: docker.OSFS(), procNet: prodProcNet} }

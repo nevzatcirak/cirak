@@ -57,7 +57,9 @@ type workspaceRuntime struct {
 	// templates and hostMemoryMiB are what the console's limits of a project are checked against (LIMITS-1): the template's ceilings and workspace.host_memory_mib.
 	templates     *workspace.Templates
 	hostMemoryMiB int
-	artifactDir   string // workspace.artifact_dir: where exports are made and read (WS-DELETE)
+	hostDiskGiB   int         // workspace.host_disk_gib or its default (SPLIT-1): the console's disk raise is checked against it
+	diskQuota     func() bool // an xfs project quota bounds each workspace (docker.DiskBound): the disk sum is not counted
+	artifactDir   string      // workspace.artifact_dir: where exports are made and read (WS-DELETE)
 	once          sync.Once
 }
 
@@ -217,6 +219,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	p, err := docker.New(docker.Config{
 		Egress:        egress,
 		HostMemoryMiB: hostMemoryBound(s, d.hostMeminfo), // LIMITS-1 (ADR-022 A2 5.4): the sum of the running workspaces' memory limits stays under it
+		HostDiskGiB:   hostDiskBound(s, d.hostDiskTotal), // SPLIT-1 (ADR-022 A2 5.4): the sum of the disk limits of the workspaces that exist stays under it
 		OnRemake:      remakeAudit(audit.Default()),      // WS-UPGRADE slice 2 (ADR-038 A15): a container re-made for a new release is told in the audit trail
 		Delete:        deleteConfigOf(s),                 // WS-DELETE (ADR-038 A14): the provider's delete is available; only the operator's removal (wslife.Manager.Remove) calls it, the timers stay off (Manual)
 		UIDMap:        uidMapOf(d),                       // CONTAINER-UID (#1763): the container user's mapped uid comes from the daemon's own map
@@ -240,8 +243,9 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 		return nil, fmt.Errorf("workspace.provider docker: %v", err)
 	}
 	ens = newWorkspaceEnsurer(p, id, s.StateDir, roots)
+	ens.useTools(p.PrepareTools)            // TOOLCHAIN-3 (ADR-038 A11 slice 2): the first-open installer, after a start and before the first prompt
 	ens.useACL(uint32(uid), p.ContainerUID) // W7-ACL (D103): a session directory it makes must inherit the work directory's list (the Bridge's and the container user's entries)
-	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, artifactDir: validArtifactDir(s), ensurer: ens, defaultTemplate: s.DefaultTemplate, templates: ts, hostMemoryMiB: hostMemoryBound(s, d.hostMeminfo),
+	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, artifactDir: validArtifactDir(s), ensurer: ens, defaultTemplate: s.DefaultTemplate, templates: ts, hostMemoryMiB: hostMemoryBound(s, d.hostMeminfo), hostDiskGiB: hostDiskBound(s, d.hostDiskTotal), diskQuota: p.DiskQuota,
 		life: newWorkspaceLife(lifeDeps{cfg: lcfg, provider: p, records: reg, audit: workspaceAudit{audit.Default()}, startGuard: seedStartGuard(s.StateDir, ens.boundIDs)})}, nil
 }
 
@@ -387,7 +391,7 @@ func (w wsStateStore) Records(ctx context.Context) ([]workspace.Record, error) {
 	for _, r := range rs {
 		out = append(out, workspace.Record{ID: workspace.ID(r.ID), Template: r.Template, Root: r.Root, Worker: r.Worker, Status: workspace.Status(r.State), CreatedAt: r.CreatedAt,
 			UpdatedAt: r.UpdatedAt, Receipt: r.Receipt, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles,
-			Binding: workspace.Binding{Project: r.Project, Remote: r.ProjectRemote, Dev: r.RootDev, Ino: r.RootIno},
+			Binding: workspace.Binding{Project: r.Project, Remote: r.ProjectRemote, Dev: r.RootDev, Ino: r.RootIno, Workspace: r.ProjectWorkspace},
 			Limits:  workspace.Limits{MemoryMiB: r.Limits.MemoryMiB, CPUs: r.Limits.CPUs, PIDs: r.Limits.PIDs, DiskGiB: r.Limits.DiskGiB}})
 	}
 	return out, nil
@@ -396,7 +400,7 @@ func (w wsStateStore) Records(ctx context.Context) ([]workspace.Record, error) {
 func (w wsStateStore) Put(ctx context.Context, r workspace.Record) error {
 	rec := overlay.WorkspaceRecord{ID: string(r.ID), Template: r.Template, Root: r.Root, Worker: r.Worker, State: string(r.Status), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		Receipt: r.Receipt, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles,
-		Project: r.Binding.Project, ProjectRemote: r.Binding.Remote, RootDev: r.Binding.Dev, RootIno: r.Binding.Ino,
+		Project: r.Binding.Project, ProjectRemote: r.Binding.Remote, RootDev: r.Binding.Dev, RootIno: r.Binding.Ino, ProjectWorkspace: r.Binding.Workspace,
 		Limits: overlay.WorkspaceLimits{MemoryMiB: r.Limits.MemoryMiB, CPUs: r.Limits.CPUs, PIDs: r.Limits.PIDs, DiskGiB: r.Limits.DiskGiB}}
 	if old, err := w.s.WorkspaceRecords(); err == nil {
 		for _, o := range old {

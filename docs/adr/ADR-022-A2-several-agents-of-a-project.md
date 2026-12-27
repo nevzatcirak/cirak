@@ -279,6 +279,29 @@ These questions are the maintainer's (D19): nothing above decides them.
 - **Floors and the `max_runs` bound (FIX-2022-2, review #2025 P3-2 and P3-3).** A value that is set must be at least 512 MiB of memory and 64 processes (0 still means the template's value), refused by
   the console's check as `below_floor` with the field and the floor, so a project cannot be made unusable from the page. `max_runs` is bounded at **16**, the template's own bound in SHARE-1 (#2023),
   so the two slices agree.
+- **LIMITS-2 (task #2046): a limit changed in place, as built.**
+  - **The call.** The engine's allowlist gains exactly `POST /containers/cirak-ws-{id}/update` (the harness container only: not its proxy, cleaner or a transitional name) and `GET /containers/cirak-ws-{id}/stats?stream=false&one-shot=true`
+    (the query is exactly that). The update's body is closed (`updateBodyOK`, checked on the bytes about to be sent): exactly `Memory`, `MemorySwap`, `NanoCpus`, `PidsLimit`, whole numbers; memory 1 MiB to 32 GiB (never 0 =
+    unlimited), swap equal to memory or `-1`, whole CPUs 1 to 8, processes 1 to 4096 (never -1). All four go every time, so a memory raised over an older swap is one call with both (moby refuses a swap under the memory).
+    The API range the engine speaks (`v1.44` and later) has every one of those fields in `ContainerUpdate`; the "enabled only by version" gate of P3-7 is therefore not needed (**not verified against the swagger of each version**).
+  - **The rules.** `Config.WantedLimits` says what a workspace's limits should be (the project's own settings under the workspace's template; nothing where the project has none: clearing a project's settings
+    leaves existing workspaces as they are). `ApplyWanted` compares it with what the **container** carries (a crash between the daemon's answer and the record is then repaired, not trusted), **raises at once**, applies
+    fewer CPUs or processes at once, and applies a lower memory **only to a container that is not running** (the next start applies it, before `StartContainer`; a start that cannot apply is refused). A raise of a running
+    workspace's memory is checked against the host sum (the running records and the starts in flight, FIX-2022) **before** the call, and refused `workspace_host_full` if it passes (D139 DQ-9). The record gets the new
+    limits **only after** the daemon answered; a refused or failed update leaves the record as it was. One apply at a time (`limMu`).
+  - **Who triggers it.** A start (above), and the console's limits route: after it stored a setting it applies it to every workspace of the project, one after the other, bounded at 12 seconds, and answers
+    `applied: {now, waiting, failed}` (the sum of the whole change was checked before it was stored); the form says what happened and then reloads.
+  - **Use on the page.** The one-project page reads one-shot stats of each running workspace of the project (memory without the reclaimable file cache, as `docker stats` does, and processes) and shows "In use now: X of Y MiB ...
+    in N running workspaces" against the limits the containers carry (the record's); the list never asks the daemon. The page text no longer says a change reaches only a workspace made afterwards.
+  - **CPU delegation.** `workspace-host.sh verify` asks `docker info` for `CpuCfsQuota` and fails the probe `the daemon cannot limit CPU` with the fix (the `Delegate=cpu ...` line that `apply` writes). Read from moby's
+    `verifyPlatformContainerResources` (**UNVERIFIED** on a live host): a container made with `NanoCPUs` on a daemon without CPU CFS is an **error**, not a discarded value, so there is no "not enforced on this host" middle
+    state for CPU; the sentence of 5.2 ("shown not enforced") does not describe what the daemon does, and the page does not say it (DESIGN-QUESTION in the report).
+  - **After review #2061 (FIX-2058, task #2074).** A raise of a running workspace reserves its new memory; the host sum counts a running workspace at the **larger of its record and its
+    reservation**, so another start is checked against the raise while it is in flight (P2-1; before, the running record's old value was counted until the record was put). Two windows are
+    stated, not closed (P3-1, P3-2): if the record cannot be written after the daemon answered, the reservation is given back and the sum counts the old value until the next apply or start
+    repairs the record from the container; and an apply that read the container as stopped may lower the memory of a container that a start is just starting (a fresh container uses almost
+    nothing, so no reclaim is expected).
+  - **Not in this PR: the out-of-memory sentence (5.5)**, as the task allowed ("as its own PR").
 
 ## 11. Slice 3 as built (SHARE-1, task #2012, rc.23)
 
@@ -330,3 +353,55 @@ no cap of its own (the session caps of `create_session` count the project's sess
   `GitConfigText` already trusts `/work/*`. A template whose image has an older git would make every agent directory "dubious ownership"; **UNVERIFIED** here, and a template check is a later change.
 - The stage and the work directory are under one `<state>/<id>`; **UNVERIFIED** (no xfs here) is what a rename across two xfs project ids does (2.2).
 - The real-Docker test of this slice (two agents in one container, both write, neither sees the other's change, both run at once) runs in CI only: no daemon was touched while writing it.
+
+## 12. Slice 2 as built (SPLIT-1, task #2047, rc.23)
+
+The maintainer's words (D128): four workers of one project share and split 2+2; D136: Chat may open a further container for a project, up to the number the person sets in the console, set there
+only, and at the number the call names the limit and where it is set. This section says what the code does on top of slice 3 (section 11) and the project's limits (section 10), where it differs from
+3.1 to 3.3, and what is not built. It decides nothing D128, D136 and D139 did not.
+
+**Built.**
+- **The identity (3.1).** A workspace's name is `^[a-z][a-z0-9-]{0,15}$` (an agent's shape). `main` keeps the v1 id of today (`workspaceIDFor`, and its WS-DELETE generations), so every record that
+  exists is its project's `main` with nothing to do. Any other name is `ws_` and base32 of the first 16 bytes of `sha256("cirak-workspace-v2\0" + bridge_id + "\0" + root + "\0" + name)`; its later
+  generations (after a delete) add `"\0" + generation`, as v1 does (`namedWorkspaceIDForGen`). `workspace.Binding.Workspace` holds the name; **empty is `main`** and `main` is never stored by name.
+  `workspaces.json` writes it as `project_workspace` only for a further name (so every earlier record and every `main` keeps its bytes); the reader refuses `main`, a name that is not one and a name
+  without a project.
+- **The ensurer (3.1a).** `workDirNamed(root, name, agent, subdir)`; `workDirAgent` is `main`. The id is derived from the root and the name; a record found under it must carry the root, the template
+  and the whole binding, the name included, else `workspace_spec_conflict` (never used). **The lock stays one per root**, so the first creates of two names of one project are serialised (both seed
+  from one Bridge clone); it is held for the create, the seed and an agent's copy, never for a run. A further name gets a workspace of layout 2 and its first agent `main` (section 11), seeded from the
+  project's clone like the first. A configured templated root has only `main`: a name there is `workspace_name`, as is a name that is not one.
+- **The number (D136).** A project's console limits gain **`max_workspaces`** (`projects.json`, next to the five limits; 0 or none is **1**, so nothing changes until the person raises it; at most 16).
+  The project page shows it as "Workspaces" with its source ("the default" or "set for this project"), and the form posts **six** numbers (the gate and the projects socket decode exactly six). It is
+  set only there: Chat has no way to change it. A new name is refused when the project already has that many live workspaces (`main` counts; a tombstone does not), with the closed word
+  `workspace_names_full` and the sentence "the project already has N workspaces, the most it may have; the number is set in the Cirak console only, on the project's page (Workspaces, next to its
+  limits)". Lowering the number never takes a workspace away: an existing name is always served. **A further name needs a live `main`** (FIX-2054, P2-1 of review #2055): a create
+  under another name on a project without one is refused `workspace_main_first`, naming the names that exist (both refusals name them), so a Chat call cannot take the only slot of the default
+  `main` and lock it out of the number the person set. Refusing, rather than making `main` first, is the planner's default where A2, D128 and D136 do not settle it (DESIGN-QUESTION of #2062). **`projects.max_projects` counts projects**, not workspaces (3.3): a further name of a project that
+  has a live workspace is not a new project.
+- **Chat (3.2, section 6).** `create_session{project, workspace, agent}`: `workspace` (default `main`) has the agent's schema pattern and goes with `project`; it is in the idempotency key's
+  fingerprint. The answer's `workspace.name` is the workspace's name. `list_catalog` gives a bound project every admitted workspace, `main` first and then by name, each with its agents. The binding
+  layer's `Lookup` (the admission of the root: create_session's template of an existing binding and the run-time directory check) answers with `main` when it exists, else with the first other
+  name: the admission is the project's (its remote and its directory), the same for every name; `LookupAll` is every live record of the root.
+- **The session caps (3.1a, DQ-10).** Unchanged: the sessions of every name of a project count together under its root (`RootOf` maps any of its workspaces' directories to the root through the
+  records, `BoundRoots`).
+- **The host sums (5.4).** The memory sum already counted every running workspace, so several names of one project count once each. The **disk sum** is new: `workspace.host_disk_gib`
+  (`CIRAK_WORKSPACE_HOST_DISK_GIB`, docker only, 1 to 1048576 GiB, unset in the product: the state directory's file system size less 10 GiB, read once at start-up; a size that cannot be read is
+  1 GiB, which refuses every create, never "no limit"). A create whose `disk_gib` with that of every workspace that is not deleted (the record's own, the template's where it records none) would pass it
+  is refused `workspace_disk_full`; a console change of a project's `disk_gib` that would raise the sum past it (every workspace of the project at the new value, one when it has none) is refused
+  `disk_full` with the two numbers. Under an xfs project quota the sum is not counted (the quota is the bound), as 5.4 says.
+- **The real-Docker case** (`TestRealDockerTwoWorkspacesOfAProjectWithTwoAgentsEach`, CI only): two containers of one project (`main` and `b`, the v2 id), two agents in each, all four write in
+  their own copies, nobody sees another's file, each container has the project's memory, and a third name is refused with the number and no container.
+
+**Where this differs from the proposal.**
+- 3.3 proposed a host key `projects.max_workspaces_per_project` (default 4); D136 put the number in the console, per project, and the planner's task set its default to 1. There is no host key.
+- 3.1a proposed `WorkspaceOf(dir)` next to `RootOf` "for the pages and the per-name counts". With DQ-10 (counts together per project) and no page listing a project's workspaces yet, nothing needs it,
+  and it is not built.
+
+**Going back to an older binary.** Section 10's text holds and grows by two fields: a record of a further name carries `project_workspace`, and a project entry whose number was set carries
+`max_workspaces`; an older binary refuses both files as it refuses `limits`. A copy of the two files from before the upgrade has no further name and no number.
+
+**Not built, and unverified.**
+- The console's project page does not list the project's workspaces by name (section 6); the dashboard's workspace pages list every workspace as before, each under its id.
+- The disk sum is read from the records under the root's lock of one project: two first creates of two different projects at the same moment can both pass it once (as the watermark can); the memory
+  sum of a start has its own lock, the disk sum does not.
+- The real-Docker case runs in CI only: no daemon was touched while writing it.

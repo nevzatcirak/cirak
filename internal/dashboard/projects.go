@@ -3,11 +3,12 @@ package dashboard
 import (
 	"bytes"
 	"context"
-	"github.com/nevzatcirak/cirak/internal/projects"
 	"html/template"
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/nevzatcirak/cirak/internal/projects"
 )
 
 // LIMITS-FORM (task #2030, ADR-022 A2 section 5.1): the project pages. The dashboard READS the projects and their limits through a read-only source; a change is the page script's POST to
@@ -21,19 +22,20 @@ type ProjectLimit struct {
 	Ceiling     int
 }
 
-// The five limits, in the order of ProjectPageRow.Limits.
+// The six values of the form, in the order of ProjectPageRow.Limits.
 const (
 	limMemory = iota
 	limCPUs
 	limPIDs
 	limDisk
 	limRuns
+	limWorkspaces // D136 (SPLIT-1): not a template's value; 1 unless the project sets more
 )
 
 // ProjectPageRow is one project. Remote is <org>/<repo>; State is the project's closed state word.
 type ProjectPageRow struct {
 	Name, Remote, State string
-	Limits              [5]ProjectLimit
+	Limits              [6]ProjectLimit
 }
 
 // ProjectPagesModel is what a source returns. Template is workspace.default_template (the template the limits are checked against; empty: none, so no form); HostMemoryMiB is the bound on the
@@ -61,8 +63,9 @@ const (
 // one of the page's own made a project named my.repo or my_repo invisible).
 func projectName(n string) bool { return projects.ValidName(n) == nil }
 
-var projectLimitLabels = [5]struct{ Label, Field, Unit, Id string }{
+var projectLimitLabels = [6]struct{ Label, Field, Unit, Id string }{
 	{"Memory", "memory_mib", "MiB", "pl-memory"}, {"CPUs", "cpus", "", "pl-cpus"}, {"Processes", "pids", "", "pl-pids"}, {"Disk", "disk_gib", "GiB", "pl-disk"}, {"Agents at once", "max_runs", "", "pl-runs"},
+	{"Workspaces", "max_workspaces", "", "pl-workspaces"}, // D136 (SPLIT-1): how many containers Chat may make for the project; set here only
 }
 
 type projLimitView struct {
@@ -91,6 +94,7 @@ type projPage struct {
 	One        *projOne
 	Template   string
 	HostText   string
+	UseText    string
 	FormOn     bool
 	FormNote   string
 	ReachText  string
@@ -99,7 +103,31 @@ type projPage struct {
 	ScriptName string
 }
 
-const projectReachText = "A change reaches a workspace that is made afterwards. A workspace that already exists keeps the limits it was made with until it is made again; changing a running one is not built yet. The number of agents at once is the exception: it counts at the next run, in the same container."
+const projectReachText = "A raised limit reaches a running workspace at once, and fewer CPUs or processes too. A lower memory waits: it is applied when the workspace is stopped and started again, never under a run that is going. The number of agents at once counts at the next run, in the same container."
+
+// ProjectUse is what the running workspaces of one project use now against the limits their containers carry (LIMITS-2, ADR-022 A2 5.5): one sample of each, summed. Running 0: nothing runs.
+type ProjectUse struct {
+	Running                int
+	MemoryMiB, MemoryLimit int
+	PIDs, PIDsLimit        int
+}
+
+// ProjectUseSource is the optional second method of a source: the use of one project's running workspaces, read from the daemon when the one-project page is asked for (never for the list).
+type ProjectUseSource interface {
+	ProjectUse(ctx context.Context, name string) (ProjectUse, error)
+}
+
+func useText(u ProjectUse) string {
+	if u.Running <= 0 {
+		return "No workspace of this project is running, so there is no use to show."
+	}
+	ws := "workspace"
+	if u.Running > 1 {
+		ws = "workspaces"
+	}
+	return "In use now: " + strconv.Itoa(clampInt(u.MemoryMiB, 0, 1<<30)) + " of " + strconv.Itoa(clampInt(u.MemoryLimit, 0, 1<<30)) + " MiB of memory and " + strconv.Itoa(clampInt(u.PIDs, 0, 1<<30)) + " of " +
+		strconv.Itoa(clampInt(u.PIDsLimit, 0, 1<<30)) + " processes, in " + strconv.Itoa(clampInt(u.Running, 0, 1<<20)) + " running " + ws + "."
+}
 
 func limitInForce(i int, l ProjectLimit) string {
 	s := strconv.Itoa(clampInt(l.Value, 0, 1<<30))
@@ -158,6 +186,9 @@ func (d *dash) projectsHandler(one bool) http.Handler {
 					for i, l := range row.Limits {
 						lv := projLimitView{Label: projectLimitLabels[i].Label, Field: projectLimitLabels[i].Field, Id: projectLimitLabels[i].Id, Unit: projectLimitLabels[i].Unit,
 							InForce: limitInForce(i, l), Source: "from the template", Ceiling: limitCeiling(i, l)}
+						if i == limWorkspaces {
+							lv.Source = "the default"
+						}
 						if l.FromProject {
 							lv.Source = "set for this project"
 							lv.Own = strconv.Itoa(clampInt(l.Value, 0, 1<<30))
@@ -165,6 +196,13 @@ func (d *dash) projectsHandler(one bool) http.Handler {
 						o.Limits = append(o.Limits, lv)
 					}
 					v.One, v.Title = o, capText(o.Name, maxProjectField)+" - Cirak"
+					if us, ok := d.projects.(ProjectUseSource); ok {
+						if u, err := us.ProjectUse(r.Context(), row.Name); err != nil {
+							v.UseText = "The use could not be read just now."
+						} else {
+							v.UseText = useText(u)
+						}
+					}
 				}
 				if !found {
 					http.NotFound(w, r)
@@ -229,6 +267,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype h
 {{range .One.Limits}}<tr><th scope="row">{{.Label}}</th><td>{{.InForce}}</td><td>{{.Source}}</td><td>{{.Ceiling}}</td></tr>
 {{end}}</tbody></table></div>
 {{if .HostText}}<p class="label">{{.HostText}}</p>
+{{end}}{{if .UseText}}<p class="label" id="pl-use">{{.UseText}}</p>
 {{end}}<p class="chip chip--wrap">{{.ReachText}}</p>
 </div>
 {{if .FormOn}}<div class="card">

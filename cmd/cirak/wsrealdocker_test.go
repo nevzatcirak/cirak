@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -422,6 +423,7 @@ func newRealRigApps(t *testing.T, appsName string) *e2eRig {
 		r.apps = appsDir
 		r.ens = newWorkspaceEnsurer(r.p, realBridge, r.state, r.templated())
 		r.ens.useACL(uint32(os.Getuid()), r.p.ContainerUID)
+		r.ens.useTools(r.p.PrepareTools) // as workspaceruntime.go wires it (FIX-2057)
 		r.router = newWorkspaceRouter(r.state, r.host, r.p.ClaudeSpawner)
 	}
 	build(r.apps)
@@ -482,6 +484,59 @@ func TestRealDockerTheWholePathOfAWorkspace(t *testing.T) {
 	if got := strings.Fields(dockerQuiet("inspect", "-f", "{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}}", docker.ContainerName(r.id()))); len(got) != 4 ||
 		got[0] != "536870912" || got[1] != wantSwap || got[2] != "1000000000" || got[3] != "256" {
 		t.Errorf("the container's limits (memory, swap, cpus, pids) = %v, want 512 MiB, swap %s, one CPU and 256 processes", got, wantSwap)
+	}
+	// LIMITS-2 (ADR-022 A2 5.2, D139 DQ-8): one raise of the running workspace, applied at once through the update call, and one lowering, which waits for the stop and is applied by the next
+	// start. The record carries what is applied after each.
+	{
+		ctx := context.Background()
+		recorded := func() workspace.Limits {
+			recs, _ := r.store.Records(ctx)
+			for _, x := range recs {
+				if x.ID == r.id() {
+					return x.Limits
+				}
+			}
+			return workspace.Limits{}
+		}
+		wanted := workspace.Limits{MemoryMiB: 768, CPUs: 1, PIDs: 320, DiskGiB: 1}
+		r.p.SetWantedLimits(func(context.Context, workspace.Record) (workspace.Limits, bool) { return wanted, true })
+		limits := func() []string {
+			return strings.Fields(dockerQuiet("inspect", "-f", "{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}}", docker.ContainerName(r.id())))
+		}
+		swapOf := func(mib int) string {
+			if wantSwap == "-1" {
+				return "-1"
+			}
+			return strconv.FormatInt(int64(mib)<<20, 10)
+		}
+		if eff, err := r.p.ApplyWanted(ctx, r.id()); err != nil || eff != docker.LimitsApplied {
+			t.Fatalf("the raise of a running workspace: %v %v", eff, err)
+		}
+		if got := limits(); len(got) != 4 || got[0] != "805306368" || got[1] != swapOf(768) || got[2] != "1000000000" || got[3] != "320" {
+			t.Errorf("after the raise (memory, swap, cpus, pids) = %v, want 768 MiB, swap %s, one CPU and 320 processes", got, swapOf(768))
+		}
+		if l := recorded(); l.MemoryMiB != 768 || l.PIDs != 320 {
+			t.Errorf("the record after the raise: %+v", l)
+		}
+		wanted.MemoryMiB = 640
+		if eff, err := r.p.ApplyWanted(ctx, r.id()); err != nil || eff != docker.LimitsWaits {
+			t.Fatalf("the lowering of a running workspace: %v %v", eff, err)
+		}
+		if got := limits(); len(got) != 4 || got[0] != "805306368" {
+			t.Errorf("a lowering under a running container changed it: %v", got)
+		}
+		if err := r.p.Stop(ctx, r.id()); err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+		if err := r.p.Start(ctx, r.id()); err != nil {
+			t.Fatalf("Start after the lowering: %v", err)
+		}
+		if got := limits(); len(got) != 4 || got[0] != "671088640" || got[1] != swapOf(640) || got[3] != "320" {
+			t.Errorf("after the next start (memory, swap, cpus, pids) = %v, want 640 MiB, swap %s and 320 processes", got, swapOf(640))
+		}
+		if l := recorded(); l.MemoryMiB != 640 {
+			t.Errorf("the record after the start: %+v", l)
+		}
 	}
 	transcript := filepath.Join(r.state, string(r.id()), "claude", "projects", "-work-proj", strings.TrimPrefix(sid, "claudecode:")+".jsonl")
 	last := func() string {
@@ -649,7 +704,8 @@ func realProjectBridgeApps(t *testing.T, appsName string) (r *e2eRig, project st
 	if err := os.Mkdir(githome, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	reg := bindReg{"api": {Name: "api", Remote: "acme/api", State: projects.StateCloned}}
+	// the project may have two workspaces (D136, SPLIT-1): what the console sets; a case that opens only `main` is not changed by it
+	reg := bindReg{"api": {Name: "api", Remote: "acme/api", State: projects.StateCloned, Limits: &projects.Limits{MaxWorkspaces: 2}}}
 	wire = func(lc *lifecycleWiring, rt *workspaceRuntime, harness *claudewire.Harness, policy *security.Policy) {
 		rt.defaultTemplate = "go-worker"
 		b := wsbind.New(cloneRoot, []string{"acme"}, reg, rt.Registry(), nil)
@@ -657,6 +713,7 @@ func realProjectBridgeApps(t *testing.T, appsName string) (r *e2eRig, project st
 		cfg := &projects.Config{CloneRoot: cloneRoot, RegistryDir: githome, CloneMaxBytes: 1 << 30}
 		lc.setBindings(rt, b, 4, projectSeeder(rt, cfg, git, os.Getuid()))
 		rt.Ensurer().useBindings(b, rt.defaultTemplate, 4, "chat", bindAuditLine) // the production audit line, not a stub
+		rt.Ensurer().setProjectMaxWorkspaces(registryMaxWorkspaces(reg))          // as wireProjectBindings
 		if harness.RootAdmission() {
 			harness.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))
 		}
@@ -837,6 +894,83 @@ func TestRealDockerTwoAgentsOfAProjectShareOneContainer(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(project, "README.md")); string(b) != "the api project\n" {
 		t.Errorf("the project's own clone changed: %q", b)
+	}
+}
+
+// TestRealDockerTwoWorkspacesOfAProjectWithTwoAgentsEach is SPLIT-1 (task #2047, ADR-022 A2 slice 2, D128, D136): the 2+2 split. create_session{project, workspace} makes a second
+// container of the project (`b`, the v2 id) next to `main`; two agents in each; all four write, each in its own copy, and no workspace sees another's files. A third name is refused at
+// the project's number (2, set as the console sets it). This case runs in CI only (a daemon is needed).
+func TestRealDockerTwoWorkspacesOfAProjectWithTwoAgentsEach(t *testing.T) {
+	r, project, cs, id, wsDir := realProjectBridge(t)
+	idB := namedWorkspaceIDForGen(realBridge, project, "b", 1)
+	dirOf := map[workspace.ID]string{id: wsDir, idB: filepath.Join(r.state, string(idB))}
+	type sess struct {
+		ws    workspace.ID
+		agent string
+		sid   string
+	}
+	var all []sess
+	for i, name := range []string{"main", "main", "b", "b"} {
+		c := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "workspace": name, "idempotency_key": fmt.Sprintf("realdocker-split-%04d", i+1)})
+		w, _ := c["workspace"].(map[string]any)
+		wantID, wantAgent := id, []string{"main", "a2"}[i%2]
+		if name == "b" {
+			wantID = idB
+		}
+		if w == nil || w["name"] != name || w["id"] != string(wantID) || w["agent"] != wantAgent || w["directory"] != "/work/"+wantAgent || w["seeded"] != true {
+			t.Fatalf("session %d: the workspace of the answer is %v, want %s agent %s of %s", i+1, c["workspace"], name, wantAgent, wantID)
+		}
+		all = append(all, sess{ws: wantID, agent: wantAgent, sid: c["session_id"].(string)})
+	}
+	if idB == id {
+		t.Fatal("b has main's id")
+	}
+	// two containers of one project, each with the project's limits
+	for _, w := range []workspace.ID{id, idB} {
+		if out := dockerQuiet("ps", "-a", "--filter", "name="+docker.ContainerName(w), "--format", "{{.Names}}"); strings.TrimSpace(out) != docker.ContainerName(w) {
+			t.Errorf("the container of %s: %q", w, out)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dirOf[w], "layout")); strings.TrimSpace(string(b)) != "2" {
+			t.Errorf("the layout of %s is %q", w, b)
+		}
+		if got := dockerQuiet("inspect", "-f", "{{.HostConfig.Memory}}", docker.ContainerName(w)); strings.TrimSpace(got) != "536870912" {
+			t.Errorf("the memory of %s: %q", w, got)
+		}
+	}
+	// all four write: each run writes made.txt in its own agent's copy
+	for i, s := range all {
+		x := rcall(t, cs, "send_prompt", map[string]any{"session_id": s.sid, "prompt": "write a file and run a command", "idempotency_key": fmt.Sprintf("realdocker-split-w%03d", i+1)})
+		if done := rawait(t, cs, x["execution_id"].(string)); done["state"] != "completed" {
+			t.Fatalf("the run of %s/%s: %v", s.ws, s.agent, done)
+		}
+		if b, err := os.ReadFile(filepath.Join(dirOf[s.ws], "work", s.agent, "made.txt")); err != nil || string(b) != "written by the run\n" {
+			t.Errorf("%s work/%s/made.txt: %q %v", s.ws, s.agent, b, err)
+		}
+		for _, o := range all[i+1:] { // nobody after this one has written yet: its file is in no other copy
+			if _, err := os.Stat(filepath.Join(dirOf[o.ws], "work", o.agent, "made.txt")); err == nil {
+				t.Errorf("the write of %s/%s shows in %s/%s", s.ws, s.agent, o.ws, o.agent)
+			}
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(project, "README.md")); string(b) != "the api project\n" {
+		t.Errorf("the project's own clone changed: %q", b)
+	}
+	// a third name is over the project's number: refused with the number and where it is set, and no container is made
+	res, err := cs.CallTool(context.Background(), &sdk.CallToolParams{Name: "create_session", Arguments: map[string]any{"harness": "claudecode", "project": "api", "workspace": "c", "idempotency_key": "realdocker-split-0099"}})
+	var said []string
+	if res != nil {
+		for _, c := range res.Content {
+			if tc, ok := c.(*sdk.TextContent); ok {
+				said = append(said, tc.Text)
+			}
+		}
+	}
+	if txt := strings.Join(said, " "); err != nil || res == nil || !res.IsError || !strings.Contains(txt, "workspace_names_full") || !strings.Contains(txt, "2 workspaces") {
+		t.Errorf("a third name: %v %q", err, txt)
+	}
+	idC := namedWorkspaceIDForGen(realBridge, project, "c", 1)
+	if out := dockerQuiet("ps", "-a", "--filter", "name="+docker.ContainerName(idC), "--format", "{{.Names}}"); strings.TrimSpace(out) != "" {
+		t.Errorf("a refused name made a container: %q", out)
 	}
 }
 
@@ -1150,5 +1284,41 @@ func TestRealDockerTwoAgentsSurviveAnUpgradeOfTheParts(t *testing.T) {
 		if l := last(ag); !strings.Contains(l, "seen 2 earlier turn(s) in /work/"+ag) || !strings.Contains(l, "file says: package main") {
 			t.Errorf("the second run of %s after the upgrade: %s", ag, l)
 		}
+	}
+}
+
+// FIX-2057 (task #2060): in a layout 2 workspace the installer is asked about the agent's own directory. The clone names Node 99.99.99 for the first agent; before the second agent is copied it
+// names Node 98.98.98. Each answer says the version of ITS OWN agent's version file (no vendor lists either, or none is reachable from the workspace: a closed problem sentence either way),
+// so the step ran in /work/<agent>, not in /work (where there is no version file at all). The vendor itself is not stood in for here (the wrapper takes the vendors' own addresses); the proof
+// is the sentence with the agent's own version, from a real wrapper in a real container.
+func TestRealDockerTheInstallerReadsTheVersionFileOfTheAgentsOwnDirectory(t *testing.T) {
+	_, project, cs, _, _ := realProjectBridge(t)
+	setVersion := func(v string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(project, ".nvmrc"), []byte(v+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitHere(t, project, "add", "-A")
+		gitHere(t, project, "commit", "-q", "-m", "node "+v)
+	}
+	sentence := func(c map[string]any) string {
+		t.Helper()
+		w, _ := c["workspace"].(map[string]any)
+		ps, _ := w["tool_problems"].([]any)
+		if len(ps) != 1 {
+			t.Fatalf("tool_problems of %v: %v", c["workspace"], ps)
+		}
+		s, _ := ps[0].(string)
+		return s
+	}
+	setVersion("99.99.99")
+	s1 := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-tools-0001"})
+	if s := sentence(s1); !strings.HasPrefix(s, "Node 99.99.99 was not installed: ") {
+		t.Errorf("the first agent: %q", s)
+	}
+	setVersion("98.98.98")
+	s2 := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-tools-0002"}) // a new agent in the running workspace
+	if s := sentence(s2); !strings.HasPrefix(s, "Node 98.98.98 was not installed: ") {
+		t.Errorf("the second agent: %q", s)
 	}
 }

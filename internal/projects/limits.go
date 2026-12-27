@@ -1,11 +1,13 @@
 package projects
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
+	"time"
 )
 
 // Limits are a project's limits (ADR-022 A2 section 5.1, LIMITS-1): applied to every workspace of the project, set by the operator in the console and never through Chat. A zero field
@@ -17,15 +19,19 @@ type Limits struct {
 	PIDs      int `json:"pids"`
 	DiskGiB   int `json:"disk_gib"`
 	MaxRuns   int `json:"max_runs"`
+	// MaxWorkspaces is the number of workspaces (containers) the project may have (D136, SPLIT-1): set in the console only, never from Chat; 0 is 1, so nothing changes until the person
+	// raises it. Unlike the four limits it is not a container's value: no template has it and the re-make never reads it.
+	MaxWorkspaces int `json:"max_workspaces"`
 }
 
 // The code's bounds of a project limit.
 const (
-	MaxLimitMemoryMiB = 32 << 10
-	MaxLimitCPUs      = 8
-	MaxLimitPIDs      = 4096
-	MaxLimitDiskGiB   = 200
-	MaxLimitRuns      = 16 // as the template's own max_runs (SHARE-1, #2023); FIX-2022-2 (review #2025 P3-3): one bound for both slices
+	MaxLimitMemoryMiB  = 32 << 10
+	MaxLimitCPUs       = 8
+	MaxLimitPIDs       = 4096
+	MaxLimitDiskGiB    = 200
+	MaxLimitWorkspaces = 16 // ADR-022 A2 3.3: at most 16 names of one project
+	MaxLimitRuns       = 16 // as the template's own max_runs (SHARE-1, #2023); FIX-2022-2 (review #2025 P3-3): one bound for both slices
 	// the floors: below these a workspace does not work (an editor, a build and a shell do not fit in less; a few processes are all a shell and its children can have), so the console refuses
 	// a value under them in words (FIX-2022-2, review #2025 P3-2); 0 stays "the template's value"
 	MinLimitMemoryMiB = 512
@@ -40,7 +46,7 @@ func (l Limits) Check() error {
 	for _, f := range []struct {
 		name     string
 		v, bound int
-	}{{"memory_mib", l.MemoryMiB, MaxLimitMemoryMiB}, {"cpus", l.CPUs, MaxLimitCPUs}, {"pids", l.PIDs, MaxLimitPIDs}, {"disk_gib", l.DiskGiB, MaxLimitDiskGiB}, {"max_runs", l.MaxRuns, MaxLimitRuns}} {
+	}{{"memory_mib", l.MemoryMiB, MaxLimitMemoryMiB}, {"cpus", l.CPUs, MaxLimitCPUs}, {"pids", l.PIDs, MaxLimitPIDs}, {"disk_gib", l.DiskGiB, MaxLimitDiskGiB}, {"max_runs", l.MaxRuns, MaxLimitRuns}, {"max_workspaces", l.MaxWorkspaces, MaxLimitWorkspaces}} {
 		if f.v < 0 || f.v > f.bound {
 			return fmt.Errorf("%s must be 0 (the template's value) or a whole number up to %d", f.name, f.bound)
 		}
@@ -82,16 +88,16 @@ func (r *Registry) SetLimits(name string, l Limits) error {
 	return nil
 }
 
-// DecodeLimits is the one strict decoding of a limits body, shared by the gate and the handler: exactly one object with the five fields, each a whole number written without a fraction,
+// DecodeLimits is the one strict decoding of a limits body, shared by the gate and the handler: exactly one object with the six fields, each a whole number written without a fraction,
 // an exponent or a sign other than a leading minus, no unknown or duplicate field and no data after it. reason is "" or the closed word body, field or range (a number outside the
 // code's bound; the template's own ceiling is the Bridge's check).
 func DecodeLimits(raw []byte) (Limits, string) {
 	var l Limits
-	obj, err := strictObject(raw, "memory_mib", "cpus", "pids", "disk_gib", "max_runs")
-	if err != nil || len(obj) != 5 {
+	obj, err := strictObject(raw, "memory_mib", "cpus", "pids", "disk_gib", "max_runs", "max_workspaces")
+	if err != nil || len(obj) != 6 {
 		return l, "body"
 	}
-	for k, dst := range map[string]*int{"memory_mib": &l.MemoryMiB, "cpus": &l.CPUs, "pids": &l.PIDs, "disk_gib": &l.DiskGiB, "max_runs": &l.MaxRuns} {
+	for k, dst := range map[string]*int{"memory_mib": &l.MemoryMiB, "cpus": &l.CPUs, "pids": &l.PIDs, "disk_gib": &l.DiskGiB, "max_runs": &l.MaxRuns, "max_workspaces": &l.MaxWorkspaces} {
 		n, ok := wholeNumber(obj[k])
 		if !ok {
 			return Limits{}, "field"
@@ -115,12 +121,12 @@ func wholeNumber(v []byte) (int, bool) {
 	return n, err == nil
 }
 
-// EncodeLimits is the canonical body of a limits request: the five fields in a fixed order.
+// EncodeLimits is the canonical body of a limits request: the six fields in a fixed order.
 func EncodeLimits(l Limits) []byte {
-	return []byte(fmt.Sprintf(`{"memory_mib":%d,"cpus":%d,"pids":%d,"disk_gib":%d,"max_runs":%d}`, l.MemoryMiB, l.CPUs, l.PIDs, l.DiskGiB, l.MaxRuns))
+	return []byte(fmt.Sprintf(`{"memory_mib":%d,"cpus":%d,"pids":%d,"disk_gib":%d,"max_runs":%d,"max_workspaces":%d}`, l.MemoryMiB, l.CPUs, l.PIDs, l.DiskGiB, l.MaxRuns, l.MaxWorkspaces))
 }
 
-// LimitsRefusal is the Bridge's answer to a limits request it will not store: a closed reason (over_ceiling: the template's ceiling of Field; host_full: the memory the running
+// LimitsRefusal is the Bridge's answer to a limits request it will not store: a closed reason (over_ceiling: the template's ceiling of Field; disk_full: the disk the workspaces that exist would then add up to, Need, against workspace.host_disk_gib, Limit; host_full: the memory the running
 // workspaces would then add up to, Need, against the host bound, Limit; bad_value), the closed field name and the two numbers, so the page can say them in plain words (D139 DQ-9).
 type LimitsRefusal struct {
 	Reason string
@@ -128,6 +134,20 @@ type LimitsRefusal struct {
 	Limit  int
 	Need   int
 }
+
+// LimitsEffect says what the application of a project's limits to its existing workspaces did (LIMITS-2): changed at once, waiting for a stop (a lower memory), or not changed (the daemon
+// refused, the host sum would be passed, the workspace is unreachable).
+type LimitsEffect struct {
+	Now     int `json:"now"`
+	Waiting int `json:"waiting"`
+	Failed  int `json:"failed"`
+}
+
+// LimitsApplier brings the existing workspaces of a project to its stored limits; it is bounded by the context it is given.
+type LimitsApplier func(ctx context.Context, project string) LimitsEffect
+
+// limitsApplyTimeout bounds the whole application to one project's workspaces: the answer of the console's request does not wait for a slow daemon beyond it.
+const limitsApplyTimeout = 12 * time.Second
 
 // LimitsChecker decides whether the limits may be set on the project: nil means yes.
 type LimitsChecker func(name string, l Limits) *LimitsRefusal
@@ -172,7 +192,17 @@ func (h *consoleHandler) setLimits(w http.ResponseWriter, a ConsoleAudit, name s
 	a.Outcome = "limits_set"
 	h.audit(a)
 	e, _ := h.reg.Get(name)
-	h.write(w, http.StatusOK, map[string]any{"project": e})
+	out := map[string]any{"project": e}
+	if h.apply != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), limitsApplyTimeout)
+		eff := h.apply(ctx, name)
+		cancel()
+		if eff.Now < 0 || eff.Waiting < 0 || eff.Failed < 0 || eff.Now > 1<<16 || eff.Waiting > 1<<16 || eff.Failed > 1<<16 {
+			eff = LimitsEffect{}
+		}
+		out["applied"] = eff
+	}
+	h.write(w, http.StatusOK, out)
 }
 
-var limitFieldShape = regexp.MustCompile(`^(memory_mib|cpus|pids|disk_gib|max_runs)$`)
+var limitFieldShape = regexp.MustCompile(`^(memory_mib|cpus|pids|disk_gib|max_runs|max_workspaces)$`)

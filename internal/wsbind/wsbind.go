@@ -168,27 +168,46 @@ func (b *Binder) Admit(rec workspace.Record) error {
 }
 
 // Lookup finds the record bound at root and says whether it is admitted. ErrNotBound: no record is bound at that root (it is a root for another rule to decide). A record that is bound but
-// not admitted is returned with the closed refusal, so the caller can tell the person why.
+// not admitted is returned with the closed refusal, so the caller can tell the person why. A project with several workspaces (ADR-022 A2 slice 2) answers with its `main` when it has one,
+// else with its first other name in the records' order: the admission is the project's (its remote and its directory), the same for every name.
 func (b *Binder) Lookup(ctx context.Context, root string) (workspace.Record, error) {
+	all, err := b.LookupAll(ctx, root)
+	if err != nil {
+		return workspace.Record{}, err
+	}
+	for _, r := range all {
+		if r.Binding.Workspace == "" {
+			return r, b.Admit(r)
+		}
+	}
+	return all[0], b.Admit(all[0])
+}
+
+// LookupAll is every live record bound at root, one per workspace name (SPLIT-1), in the records' order, not admitted (the caller asks Admit). ErrNotBound: none.
+func (b *Binder) LookupAll(ctx context.Context, root string) ([]workspace.Record, error) {
 	if _, ok := b.NameOf(root); !ok {
-		return workspace.Record{}, ErrNotBound
+		return nil, ErrNotBound
 	}
 	if b.recs == nil {
-		return workspace.Record{}, refuse(ReasonUnavailable)
+		return nil, refuse(ReasonUnavailable)
 	}
 	list, err := b.recs.List(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
-			return workspace.Record{}, ctx.Err()
+			return nil, ctx.Err()
 		}
-		return workspace.Record{}, refuse(ReasonUnavailable)
+		return nil, refuse(ReasonUnavailable)
 	}
+	var out []workspace.Record
 	for _, r := range list {
 		if r.Binding.Bound() && r.Root == root && r.Status != workspace.StatusDeleted { // a deleted workspace is a tombstone: its binding is released (WS-DELETE, task #1973)
-			return r, b.Admit(r)
+			out = append(out, r)
 		}
 	}
-	return workspace.Record{}, ErrNotBound
+	if len(out) == 0 {
+		return nil, ErrNotBound
+	}
+	return out, nil
 }
 
 // RecordsBound is the one bound of a read of the workspace records by this package (RootOfID, BoundRoots, BoundIDs): review #1847 P3-W1-1, one constant, not two.
