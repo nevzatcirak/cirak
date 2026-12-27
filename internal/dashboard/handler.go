@@ -41,7 +41,7 @@ const (
 	// scriptWsActions is the script of the Start, Stop and Stop anyway buttons of a workspace (STOP-BTN, task #2123), on the page of one workspace and on its row of the list. It has a cap of
 	// its own (4 KiB) outside the D94 sum, and a page loads it only when a button is there (the workspaces socket on, a workspace the daemon says runs or is stopped).
 	scriptWsActions = "dashboard-wsactions.js"
-	// scriptPublish is the script of the Publishing card of the project pages (PUB-3, ADR-022 A3 section 13): the token form, the operator's switch, a project's switch and "Forget this branch".
+	// scriptPublish is the script of the Publishing card of the project pages (PUB-3, ADR-022 A3 section 14): the token form, the operator's switch, a project's switch and "Forget this branch".
 	// It has a cap of its own (8 KiB, maxPublishBytes in the tests) outside the D94 sum, and a page loads it only when a form or button of the card is there (the write surface on, publishing
 	// configured). No existing script's cap is changed.
 	scriptPublish = "dashboard-publish.js"

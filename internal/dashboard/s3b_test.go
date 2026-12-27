@@ -23,7 +23,7 @@ const maxConnectionsBytes = 4 << 10
 // maxWorkspacesBytes is the cap of dashboard-workspaces.js (ADR-038 A6 section 7, D112; WS-CLEAN-2): the page of one workspace has a script of its own, 4 KiB, outside the D94 sum.
 const maxWorkspacesBytes = 4 << 10
 
-// maxPublishBytes is the cap of dashboard-publish.js (PUB-3, ADR-022 A3 section 13): the Publishing card of the project pages has a script of its own, 8 KiB, outside the D94 sum. It is a new
+// maxPublishBytes is the cap of dashboard-publish.js (PUB-3, ADR-022 A3 section 14): the Publishing card of the project pages has a script of its own, 8 KiB, outside the D94 sum. It is a new
 // cap; the cap of no existing script was changed.
 const maxPublishBytes = 8 << 10
 

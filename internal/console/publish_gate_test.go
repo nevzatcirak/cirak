@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// PUB-3 (ADR-022 A3 section 13, ADR-031 amendment): the three publishing templates have every check of the S5 write surface, bodies of their own, and only the projects socket. The token's value
+// PUB-3 (ADR-022 A3 section 14, ADR-031 amendment): the three publishing templates have every check of the S5 write surface, bodies of their own, and only the projects socket. The token's value
 // is in no audit line and no answer.
 
 const (
@@ -174,14 +174,14 @@ func TestADR031AndTheRecordNameTheThreePublishingTemplates(t *testing.T) {
 		}
 	}
 	rec := readDoc(t, "docs/adr/ADR-022-A3-publishing-an-agents-branch.md")
-	k := strings.Index(rec, "## 13. As built: PUB-3 part 1")
+	k := strings.Index(rec, "## 14. As built: PUB-3 part 1")
 	if k < 0 {
-		t.Fatal("the record lacks section 13")
+		t.Fatal("the record lacks section 14")
 	}
 	sec := rec[k:]
 	for _, want := range []string{"D155", "D156", "same_user_unstated", "classic_token", "bad_expiry", "publish_project_off", "publish_off", "publish_public_repository", "never a value", "cannot verify", "fine-grained", "PUB-2's GitHub client is not built", "nothing is enforced at the expiry"} {
 		if !strings.Contains(sec, want) {
-			t.Errorf("section 13 lacks %q", want)
+			t.Errorf("section 14 lacks %q", want)
 		}
 	}
 	// DQ-PUB-9 is decided, not open, and PUB-5 no longer has to come first

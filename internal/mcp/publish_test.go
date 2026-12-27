@@ -19,12 +19,14 @@ import (
 type fakePublisher struct {
 	mu    sync.Mutex
 	calls [][4]string
+	reqs  []PublishRequest
 	fn    func() (PublishResult, error)
 }
 
-func (f *fakePublisher) Publish(_ context.Context, principal, project, ws, agent string) (PublishResult, error) {
+func (f *fakePublisher) Publish(_ context.Context, req PublishRequest) (PublishResult, error) {
 	f.mu.Lock()
-	f.calls = append(f.calls, [4]string{principal, project, ws, agent})
+	f.calls = append(f.calls, [4]string{req.Principal, req.Project, req.Workspace, req.Agent})
+	f.reqs = append(f.reqs, req)
 	f.mu.Unlock()
 	if f.fn != nil {
 		return f.fn()
@@ -72,15 +74,15 @@ func TestPublishBranchTakesExactlyAProjectAWorkspaceAndAnAgent(t *testing.T) {
 			continue
 		}
 		props := tl.InputSchema.(map[string]any)["properties"].(map[string]any)
-		if len(props) != 3 || props["project"] == nil || props["workspace"] == nil || props["agent"] == nil {
+		if len(props) != 5 || props["project"] == nil || props["workspace"] == nil || props["agent"] == nil || props["pull_request"] == nil || props["idempotency_key"] == nil {
 			t.Errorf("the input has %v", props)
 		}
 	}
 	// a field the tool does not have is refused before the service
 	f := &fakePublisher{}
 	c, ctx = publishServer(t, false, f)
-	for _, extra := range []string{"branch", "url", "token", "remote", "ref", "force", "pull_request"} {
-		r, err := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1", extra: "x"}})
+	for _, extra := range []string{"branch", "url", "token", "remote", "ref", "force", "base", "head", "labels", "reviewers"} {
+		r, err := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1", "idempotency_key": "key-01234567", extra: "x"}})
 		if err == nil && !r.IsError {
 			t.Errorf("%s accepted", extra)
 		}
@@ -93,7 +95,7 @@ func TestPublishBranchTakesExactlyAProjectAWorkspaceAndAnAgent(t *testing.T) {
 func TestPublishBranchPassesNamesAndReturnsTheBranchOnly(t *testing.T) {
 	f := &fakePublisher{}
 	c, ctx := publishServer(t, false, f)
-	r, err := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "shyntr", "agent": "a1"}})
+	r, err := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "shyntr", "agent": "a1", "idempotency_key": "key-01234567"}})
 	if err != nil || r.IsError {
 		t.Fatalf("%v %+v", err, r)
 	}
@@ -109,7 +111,7 @@ func TestPublishBranchPassesNamesAndReturnsTheBranchOnly(t *testing.T) {
 func TestPublishBranchIsForbiddenUnderReadOnlyAndBadNamesNeverReachTheService(t *testing.T) {
 	f := &fakePublisher{}
 	c, ctx := publishServer(t, true, f)
-	r, _ := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1"}})
+	r, _ := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1", "idempotency_key": "key-01234567"}})
 	if !r.IsError || decode[execution.Error](t, r).Code != "FORBIDDEN" {
 		t.Errorf("read-only: %+v", r)
 	}
@@ -118,6 +120,7 @@ func TestPublishBranchIsForbiddenUnderReadOnlyAndBadNamesNeverReachTheService(t 
 		{"project": "p", "agent": "A1"}, {"project": "p", "agent": "a/../b"}, {"project": "../p", "agent": "a1"}, {"project": "p", "agent": "a1", "workspace": "Main"},
 		{"project": "p", "agent": "a1", "workspace": "x y"}, {"project": "p", "agent": ""}, {"agent": "a1"}, {"project": "p", "agent": strings.Repeat("a", 40)},
 	} {
+		bad["idempotency_key"] = "key-01234567" // only the names are wrong
 		r, err := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: bad})
 		if err == nil && !r.IsError {
 			t.Errorf("%v accepted", bad)
@@ -141,7 +144,7 @@ func TestPublishBranchMapsTheClosedWordsToTypedErrors(t *testing.T) {
 			return PublishResult{}, &PublishFailure{Word: word, Sentence: "a fixed sentence"}
 		}}
 		c, ctx := publishServer(t, false, f)
-		r, _ := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1"}})
+		r, _ := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1", "idempotency_key": "key-01234567"}})
 		e := decode[execution.Error](t, r)
 		if !r.IsError || e.Code != want.code || e.Retryable != want.retry || e.Reason != word || e.Message != "a fixed sentence" {
 			t.Errorf("%s: %+v", word, e)
@@ -158,13 +161,13 @@ func TestPublishBranchRejectedBeforeTheHandlerAndReadOnlyAreEachAuditedOnce(t *t
 	}
 	buf = captureLogs(t)
 	c, ctx = publishServer(t, true, &fakePublisher{})
-	_, _ = c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1"}})
+	_, _ = c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1", "idempotency_key": "key-01234567"}})
 	if n := strings.Count(buf.String(), "workspace_publish"); n != 1 || !strings.Contains(buf.String(), "refused:read_only") {
 		t.Errorf("%d lines:\n%s", n, buf.String())
 	}
 	buf = captureLogs(t) // a call the service received is audited by the service alone
 	c, ctx = publishServer(t, false, &fakePublisher{})
-	_, _ = c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1"}})
+	_, _ = c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1", "idempotency_key": "key-01234567"}})
 	if strings.Contains(buf.String(), "workspace_publish") {
 		t.Errorf("the tool wrote a line of the service's:\n%s", buf.String())
 	}
@@ -183,6 +186,93 @@ func TestEveryPublishWordHasACodeAndTheDescriptionListsTheProducedOnes(t *testin
 	for _, w := range []string{"publish_credential_exposed", "publish_not_found", "publish_timeout", "publish_clone_unsafe", "publish_clone_full", "publish_record_damaged", "publish_base_lost", "publish_project_off", "publish_public_repository"} {
 		if !strings.Contains(publishBranchDescription, w) {
 			t.Errorf("the description does not list %s", w)
+		}
+	}
+}
+
+// PUB-2 (ADR-022 A3 section 5): the pull_request object and the required idempotency_key at the tool's boundary; the service is the fake.
+func TestPublishBranchPassesThePullRequestDraftByDefaultAndTheKey(t *testing.T) {
+	f := &fakePublisher{fn: func() (PublishResult, error) {
+		return PublishResult{Branch: "cirak/main/a1", Tip: strings.Repeat("b", 40), Commits: 1, PR: &PublishPRResult{Number: 7, URL: "https://github.com/org/repo/pull/7", Draft: true}}, nil
+	}}
+	c, ctx := publishServer(t, false, f)
+	r, err := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1", "idempotency_key": "key-01234567",
+		"pull_request": map[string]any{"title": "Add f1", "body": "text"}}})
+	if err != nil || r.IsError {
+		t.Fatalf("%v %+v", err, r)
+	}
+	out := decode[PublishOutput](t, r)
+	if out.PullRequest == nil || !out.PullRequest.Opened || out.PullRequest.Number != 7 || out.PullRequest.URL != "https://github.com/org/repo/pull/7" || !out.PullRequest.Draft {
+		t.Fatalf("%+v", out.PullRequest)
+	}
+	if q := f.reqs[0]; q.Key != "key-01234567" || q.PR == nil || q.PR.Title != "Add f1" || q.PR.Body != "text" || !q.PR.Draft {
+		t.Fatalf("%+v %+v", q, q.PR)
+	}
+	_, _ = c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1", "idempotency_key": "key-01234567",
+		"pull_request": map[string]any{"title": "Ready", "draft": false}}})
+	if q := f.reqs[1]; q.PR == nil || q.PR.Draft {
+		t.Fatalf("draft false was not passed: %+v", q.PR)
+	}
+	_, _ = c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1", "idempotency_key": "key-01234567"}})
+	if f.reqs[2].PR != nil {
+		t.Fatal("a pull request was asked for without pull_request")
+	}
+}
+
+func TestPublishBranchSaysBothWhenTheBranchIsPushedAndThePullRequestIsNot(t *testing.T) {
+	f := &fakePublisher{fn: func() (PublishResult, error) {
+		return PublishResult{Branch: "cirak/main/a1", Tip: strings.Repeat("b", 40), Commits: 1, PR: &PublishPRResult{Word: "publish_pr_refused", Sentence: "the branch is pushed; GitHub did not open the pull request: publish_pr_refused: x"}}, nil
+	}}
+	c, ctx := publishServer(t, false, f)
+	r, err := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "p", "agent": "a1", "idempotency_key": "key-01234567",
+		"pull_request": map[string]any{"title": "Add f1"}}})
+	if err != nil || r.IsError {
+		t.Fatalf("the pushed branch was answered as a failure: %v %+v", err, r)
+	}
+	out := decode[PublishOutput](t, r)
+	if out.Branch != "cirak/main/a1" || out.PullRequest == nil || out.PullRequest.Opened || out.PullRequest.Reason != "publish_pr_refused" || out.PullRequest.Number != 0 || out.PullRequest.URL != "" ||
+		!strings.HasPrefix(out.PullRequest.Note, "the branch is pushed; GitHub did not open the pull request: publish_pr_refused") {
+		t.Fatalf("%+v %+v", out, out.PullRequest)
+	}
+}
+
+func TestPublishBranchNeedsAKeyAndAPullRequestOfItsShape(t *testing.T) {
+	f := &fakePublisher{}
+	c, ctx := publishServer(t, false, f)
+	for _, bad := range []map[string]any{
+		{"project": "p", "agent": "a1"},
+		{"project": "p", "agent": "a1", "idempotency_key": "short"},
+		{"project": "p", "agent": "a1", "idempotency_key": "key-01234567", "pull_request": map[string]any{"body": "no title"}},
+		{"project": "p", "agent": "a1", "idempotency_key": "key-01234567", "pull_request": map[string]any{"title": strings.Repeat("t", 201)}},
+		{"project": "p", "agent": "a1", "idempotency_key": "key-01234567", "pull_request": map[string]any{"title": "t", "body": strings.Repeat("b", 8<<10+1)}},
+		{"project": "p", "agent": "a1", "idempotency_key": "key-01234567", "pull_request": map[string]any{"title": "t", "labels": []string{"x"}}},
+		{"project": "p", "agent": "a1", "idempotency_key": "key-01234567", "pull_request": map[string]any{"title": "t", "base": "release"}},
+		{"project": "p", "agent": "a1", "idempotency_key": "key-01234567", "pull_request": map[string]any{"title": "t", "reviewers": []string{"x"}}},
+		{"project": "p", "agent": "a1", "idempotency_key": "key-01234567", "pull_request": "a string"},
+	} {
+		r, err := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: bad})
+		if err == nil && !r.IsError {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("the service was called %v", f.calls)
+	}
+}
+
+func TestThePullRequestsWordsHaveTheirCodes(t *testing.T) {
+	for word, want := range map[string]struct {
+		code  string
+		retry bool
+	}{
+		"publish_pr_mention": {"INVALID_INPUT", false}, "publish_pr_text": {"INVALID_INPUT", false}, "publish_key_conflict": {"INVALID_INPUT", false}, "publish_pr_limit": {"FORBIDDEN", false},
+		"publish_pr_refused": {"UPSTREAM_FAILURE", false}, "publish_pr_rate_limited": {"UPSTREAM_FAILURE", true}, "publish_pr_bad_answer": {"UPSTREAM_FAILURE", true},
+	} {
+		if code, retry := publishCode(word); code != want.code || retry != want.retry {
+			t.Errorf("%s: %s %v", word, code, retry)
+		}
+		if !strings.Contains(publishBranchDescription, word) {
+			t.Errorf("the description does not list %s", word)
 		}
 	}
 }

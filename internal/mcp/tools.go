@@ -231,6 +231,14 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 		case "idempotency_key":
 			p.MinLength = intp(8)
 			p.MaxLength = intp(128)
+		case "pull_request":
+			// PUB-2 (ADR-022 A3 section 5): the bounds of the title and body, re-checked by the service (which also refuses a line break, a control character and an @ mention)
+			if t := p.Properties["title"]; t != nil {
+				t.MinLength, t.MaxLength = intp(1), intp(200)
+			}
+			if b := p.Properties["body"]; b != nil {
+				b.MaxLength = intp(8 << 10)
+			}
 		case "model":
 			// ADR-030 S2/S3: the one input serves both harnesses. OpenCode is an exact
 			// provider/model; Claude is an exact alias/full name. The server re-validates and

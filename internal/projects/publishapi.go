@@ -7,7 +7,7 @@ import (
 	"regexp"
 )
 
-// PUB-3 (ADR-022 A3 section 13, ADR-031 amendment): the three routes of publishing on the projects socket. They carry the console's write-only token form, the operator's switch and one
+// PUB-3 (ADR-022 A3 section 14, ADR-031 amendment): the three routes of publishing on the projects socket. They carry the console's write-only token form, the operator's switch and one
 // project's switch. The rules of the other templates apply again here (method, no query, one content type, 4 KiB, a strict body, a valid operator login); the VALUE of a token passes
 // through this handler once, into PublishAdmin.SetToken, and is in no answer, no log and no audit line.
 
