@@ -284,3 +284,25 @@ func TestNoRefusalOfALoginRouteCountsAgainstTheForwardAuthPath(t *testing.T) {
 	}
 	wantStatus(t, "forward-auth after 240 login-route refusals", serve(r.g, fromProxy(req("GET", "/health"))), r.up, 200)
 }
+
+// The write surface reads the same two counts: a POST with a forged session cookie is the session budget's, never the forward-auth path's.
+func TestForgedSessionCookiesOnPostsNeverCloseTheForwardAuthPath(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{})
+	r.g.writeRT = &fakeProjects{}
+	limited := false
+	for i := 0; i < 40; i++ {
+		q := fromProxy(wreq("/projects", regJSON, without(HeaderGate), without(HeaderUser), without(HeaderEmail)))
+		q.AddCookie(&http.Cookie{Name: sessionCookie, Value: randomText(32)})
+		switch w := serve(r.g, q); w.Code {
+		case http.StatusTooManyRequests:
+			limited = true
+		case http.StatusForbidden:
+		default:
+			t.Fatalf("forged POST %d: %d", i, w.Code)
+		}
+	}
+	if !limited {
+		t.Error("forged cookies on POSTs are never limited")
+	}
+	wantStatus(t, "forward-auth after the forged POSTs", serve(r.g, fromProxy(req("GET", "/health"))), r.up, 200)
+}
