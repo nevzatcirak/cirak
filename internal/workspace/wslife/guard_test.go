@@ -199,7 +199,9 @@ func scanSources(files map[string]string) []string {
 
 // importAllowed is the set of packages the non-test sources import today (review #1184 H3).
 var importAllowed = set("bytes", "context", "crypto/sha256", "encoding/hex", "encoding/json", "errors", "io", "os", "path/filepath", "regexp", "sort", "strings", "sync", "syscall", "time",
-	"github.com/nevzatcirak/cirak/internal/workspace")
+	"github.com/nevzatcirak/cirak/internal/workspace",
+	// FIX-2142: the start cap's sentence detail; reviewed, a leaf of fmt, regexp, sort and strings only (TestTheReasonTextPackageStaysALeaf), it removes nothing
+	"github.com/nevzatcirak/cirak/internal/reasontext")
 
 func set(n ...string) map[string]bool {
 	m := map[string]bool{}

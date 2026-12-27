@@ -16,6 +16,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/execution"
+	"github.com/nevzatcirak/cirak/internal/reasontext"
 )
 
 // Config is everything an Executor needs. Nothing here is read from the
@@ -290,7 +291,12 @@ func (e *Executor) commandCheckFor(dir string) (later func() error, err error) {
 func preflightText(err error) string {
 	var sr StartRefusal
 	if errors.As(err, &sr) {
-		if t := StartRefusalText(sr.StartRefusedWord()); t != "" {
+		var d *reasontext.Detail
+		var sd StartRefusalDetail
+		if errors.As(err, &sd) {
+			d = sd.StartRefusedDetail()
+		}
+		if t := StartRefusalTextDetail(sr.StartRefusedWord(), 0, d); t != "" {
 			return t
 		}
 	}

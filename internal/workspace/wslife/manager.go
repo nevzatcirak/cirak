@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/reasontext"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
@@ -523,7 +524,8 @@ func (m *Manager) ensureRunning(ctx context.Context, id workspace.ID, reason str
 		}
 		if !m.allowStart() {
 			_ = m.line(ctx, PhaseRefused, Line{Transition: "start", Outcome: "refused", Reason: "start_cap", Workspace: id})
-			return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota}
+			// FIX-2142 (P2-2 of #2156): the start cap is told as itself, with its number, never as the count or disk bound of workspace_quota's other causes
+			return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota, Detail: &reasontext.Detail{Quota: reasontext.QuotaStarts, Max: m.d.Config.WorkspaceStartPerHour}}
 		}
 		ok, err := m.transition(ctx, id, "start", reason, func() (string, int, int64) { return m.startHealthy(ctx, id) })
 		if err != nil || !ok {

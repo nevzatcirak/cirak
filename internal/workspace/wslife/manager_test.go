@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/reasontext"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
@@ -598,6 +599,14 @@ func TestTheStartsPerHourAreCappedAndTheWindowSlides(t *testing.T) {
 	starts := w.has("start")
 	err := w.m.Prompt(ctx, wsA, func(context.Context) error { t.Error("sent"); return nil })
 	wantReason(t, err, workspace.CodeUpstream, workspace.ReasonQuota)
+	// FIX-2142 (P2-2 of #2156): the start cap says it is the start cap, with its number, never the count or disk bound
+	var we *workspace.Error
+	if !errors.As(err, &we) || we.Detail == nil || we.Detail.Quota != reasontext.QuotaStarts || we.Detail.Max != 2 {
+		t.Fatalf("the start cap's detail: %+v", we)
+	}
+	if s := reasontext.Sentence(we.Reason, we.Detail); !strings.Contains(s, "workspace_start_per_hour") || strings.Contains(s, "max_workspaces") || strings.Contains(s, "GiB") {
+		t.Fatalf("the start cap's sentence: %q", s)
+	}
 	if w.has("start") != starts {
 		t.Fatal("the capped start was sent")
 	}

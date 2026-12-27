@@ -7,6 +7,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
+	"github.com/nevzatcirak/cirak/internal/reasontext"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
@@ -191,6 +192,9 @@ type routedStartRefusal struct{ we *workspace.Error }
 func (e *routedStartRefusal) Error() string            { return e.we.Error() }
 func (e *routedStartRefusal) Unwrap() error            { return e.we }
 func (e *routedStartRefusal) StartRefusedWord() string { return e.we.Reason }
+
+// StartRefusedDetail is the numbers of the refusal (a workspace_host_full of the start of a stopped workspace, START-23), for its sentence (LIVE-1, task #2120).
+func (e *routedStartRefusal) StartRefusedDetail() *reasontext.Detail { return e.we.Detail }
 
 func routedRefusal(err error) error {
 	var we *workspace.Error
