@@ -246,6 +246,8 @@ func run() int {
 			}
 		}
 		reply += "; files: " + names
+	case prompt == "which mode":
+		reply += "; mode=" + mode // WALK-24: the permission mode the run's argv asked for, as the CLI would report it in its init event
 	case prompt == "orphan and kill":
 		// LIVE-4 (task #2119): what a Bash tool does when a command leaves a background child and the tool kills it: the child is in a session of its own, its parent is gone, so it is adopted
 		// by the nearest subreaper (the wrapper of this run, not PID 1), and it is killed while this run goes on. It must be gone, not a zombie until the run ends.
