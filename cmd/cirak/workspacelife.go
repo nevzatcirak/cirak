@@ -127,12 +127,28 @@ func (s *lifeSpawner) Start(sp runner.Spec) (runner.Child, error) {
 	return &trackedChild{Child: child, act: s.act, id: id}, nil
 }
 
-// ContainerPreflight is the inner router's (the lifecycle manager changes no preflight).
+// ContainerPreflight is the inner router's check, run AFTER the workspace is started (START-23, task #2099): the runner preflights a run before it asks the spawner to start it, and the
+// inner check refuses a workspace that is not running (its egress proxy is stopped with it), so a message to the session of a STOPPED workspace was refused ("the wrapper failed
+// validation") and never reached the autostart of Start. The check now runs inside Manager.Prompt, which starts a stopped workspace (the same cap, health check and audit line as the
+// autostart of Start; a re-make of an older release's container happens there) and then makes the inner check; a refusal of the start is the closed word of a workspace error.
 func (s *lifeSpawner) ContainerPreflight(dir string) (func() error, bool) {
-	if p, ok := s.inner.(runner.ContainerPreflighter); ok {
-		return p.ContainerPreflight(dir)
+	p, ok := s.inner.(runner.ContainerPreflighter)
+	if !ok {
+		return nil, false
 	}
-	return nil, false
+	check, mine := p.ContainerPreflight(dir)
+	if !mine || check == nil {
+		return check, mine
+	}
+	id, host, err := s.route(dir)
+	if err != nil || host {
+		return check, mine
+	}
+	return func() error {
+		ctx, cancel := context.WithTimeout(s.parent, lifeStartTimeout)
+		defer cancel()
+		return routedRefusal(s.mgr.Prompt(ctx, id, func(context.Context) error { return check() }))
+	}, true
 }
 
 // ContainerView is the inner router's (D101 items 2 and 3, task #1657): the runner takes a workspace run's container paths from it. An inner spawner without a mapper gives no
