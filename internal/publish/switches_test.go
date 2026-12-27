@@ -12,7 +12,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/projects"
 )
 
-// PUB-3 (ADR-022 A3 section 13): the console's two switches and the write-only token form's store.
+// PUB-3 (ADR-022 A3 section 14): the console's two switches and the write-only token form's store.
 
 const fgTok = "github_pat_11AAAAAAA0abcdefghijklmnopqrstuvwxyzABCDEF"
 
@@ -343,5 +343,24 @@ func TestAPublicYesSaidWhileSwitchingOffIsNotKept(t *testing.T) {
 	}
 	if v, _ := sw.View("api"); v.PublicOK {
 		t.Fatalf("a yes that was never said on: %+v", v)
+	}
+}
+
+// MERGE-2173: PUB-2 reads a token of at most 300 bytes from the helper, so the form saves up to 300 bytes in all and no more: a value PUB-2 would refuse is never stored.
+func TestTheFormSavesATokenOfUpToThreeHundredBytesAndNoMore(t *testing.T) {
+	dir := t.TempDir()
+	sw := NewSwitches(dir, filepath.Join(dir, "tok"), false)
+	exp := time.Now().AddDate(0, 3, 0).Format("2006-01-02")
+	long := func(n int) string { return "github_pat_" + strings.Repeat("A", n-len("github_pat_")) }
+	if err := sw.SetToken(long(300), exp, "op"); err != nil {
+		t.Errorf("a token of 300 bytes: %v", err)
+	}
+	err := sw.SetToken(long(301), exp, "op")
+	var rf *Refusal
+	if !errors.As(err, &rf) || rf.Reason != ReasonBadToken {
+		t.Errorf("a token of 301 bytes: %v, want bad_token", err)
+	}
+	if err := sw.SetToken("ghp_"+strings.Repeat("A", 296), exp, "op"); err == nil || !strings.Contains(err.Error(), "classic") && !errors.As(err, &rf) {
+		t.Errorf("a classic token of 300 bytes: %v", err)
 	}
 }

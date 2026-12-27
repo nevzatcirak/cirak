@@ -15,7 +15,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/projects"
 )
 
-// PUB-3 (ADR-022 A3 section 13, task #2169): what the console sets. Two switches, both OFF until a person turns them on (D151, PUB-DQ-2): the operator's, and one per project. The file
+// PUB-3 (ADR-022 A3 section 14, task #2169): what the console sets. Two switches, both OFF until a person turns them on (D151, PUB-DQ-2): the operator's, and one per project. The file
 // `publish_switches.json` is the Bridge's own, in the registry directory (outside every root a container sees), 0600, written atomically and read strictly; a file that cannot be read is
 // "off" everywhere (fail closed). The token form's store is `publish.credential_file` itself (D151): the form writes the value there, and nothing but that file holds it; the state below
 // holds only WHEN it was set and when it expires.
@@ -231,9 +231,9 @@ func (s *Switches) SetProject(name string, on, publicOK bool, operator string) e
 }
 
 // fineGrained is the shape of a fine-grained personal access token. A classic token (`ghp_`) reaches every repository of its owner and cannot be scoped to one (D156 condition 1): refused.
-var fineGrained = regexp.MustCompile(`^github_pat_[A-Za-z0-9_]{20,255}$`)
+var fineGrained = regexp.MustCompile(`^github_pat_[A-Za-z0-9_]{20,289}$`) // 300 bytes in all: what PUB-2 reads from the helper
 
-var classicToken = regexp.MustCompile(`^(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,255}$`)
+var classicToken = regexp.MustCompile(`^(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,295}$`)
 
 // MaxTokenLifetime bounds the expiry a person may state (the runbook says 30 to 90 days; a year is the most GitHub allows without a long-lived exception).
 const MaxTokenLifetime = 366 * 24 * time.Hour

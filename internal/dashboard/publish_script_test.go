@@ -125,6 +125,19 @@ func TestTheTokenFormSendsOnePostClearsTheFieldAndReloads(t *testing.T) {
 	}
 }
 
+// PUB-2 reads a token of at most 300 bytes: the script lets one of 300 go and stops one of 301.
+func TestTheScriptLetsATokenOfThreeHundredBytesGoAndStopsOneOfThreeHundredAndOne(t *testing.T) {
+	tok := func(n int) string { return "github_pat_" + strings.Repeat("A", n-len("github_pat_")) }
+	r := runPubScript(t, m{"elements": listEls(false, false, m{"token": tok(300), "expires": "2027-01-31"}), "actions": []m{{"id": "pub-token-form", "event": "submit"}}})
+	if len(r.Calls) != 1 {
+		t.Errorf("300 bytes: %+v", r)
+	}
+	r = runPubScript(t, m{"elements": listEls(false, false, m{"token": tok(301), "expires": "2027-01-31"}), "actions": []m{{"id": "pub-token-form", "event": "submit"}}})
+	if len(r.Calls) != 0 || !strings.Contains(r.Text["pub-result"], "fine-grained") {
+		t.Errorf("301 bytes: %+v", r)
+	}
+}
+
 func TestABadTokenOrDateSendsNothing(t *testing.T) {
 	for _, c := range []struct{ tok, exp, say string }{
 		{"ghp_" + strings.Repeat("a", 36), "2027-01-31", "fine-grained"},

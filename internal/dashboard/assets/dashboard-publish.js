@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  // PUB-3 (ADR-022 A3 section 13): the publishing card of the project pages. One POST each, with the console's action header; textContent only. The Bridge checks everything again, and the
+  // PUB-3 (ADR-022 A3 section 14): the publishing card of the project pages. One POST each, with the console's action header; textContent only. The Bridge checks everything again, and the
   // token's value is cleared from the field as soon as it is sent.
   var d = document;
   var H = { 'Content-Type': 'application/json', 'X-Cirak-Console-Action': '1' };
@@ -43,7 +43,7 @@
     tf.addEventListener('submit', function (ev) {
       ev.preventDefault();
       var tok = d.getElementById('pub-token'), ex = d.getElementById('pub-expires'), v = String(tok.value).trim(), e = String(ex.value).trim();
-      if (!/^github_pat_[A-Za-z0-9_]{20,255}$/.test(v)) { res.textContent = WHY.bad_token + ' Nothing was changed.'; return; }
+      if (!/^github_pat_[A-Za-z0-9_]{20,289}$/.test(v)) { res.textContent = WHY.bad_token + ' Nothing was changed.'; return; }
       if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(e)) { res.textContent = WHY.bad_expiry + ' Nothing was changed.'; return; }
       var body = JSON.stringify({ action: 'set', value: v, expires: e });
       tok.value = '';
