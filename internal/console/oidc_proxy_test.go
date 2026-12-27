@@ -30,7 +30,7 @@ func TestAnonymousCallbacksFromTheProxyAddressNeverLockTheForwardAuthPath(t *tes
 	for i := 0; i < 60; i++ {
 		q := fromProxy(bare("GET", "/health"))
 		q.AddCookie(&http.Cookie{Name: sessionCookie, Value: randomText(32)})
-		if w := serve(r.g, q); w.Code != http.StatusForbidden && w.Code != http.StatusTooManyRequests { // refused: 403, then 429 from the session budget's own count
+		if w := serve(r.g, q); w.Code != http.StatusForbidden && w.Code != http.StatusTooManyRequests { // refused: 403, then 429 once the count of requests with no proof is spent
 			t.Fatalf("forged session %d: %d", i, w.Code)
 		}
 	}
@@ -232,7 +232,7 @@ func TestWhenEveryOutboundSlotIsTakenANewLoginIsToldToTryAgainAndNothingElseIs(t
 
 // ---- the two counts are separate (D147 point 1) ------------------------------------------------------------------------------------------------------------------------
 
-func TestRefusalsOfForgedSessionCookiesAreTheirOwnCountAndTheForwardAuthPathStaysOpen(t *testing.T) {
+func TestForgedSessionCookiesAreSlowedLikeAnyRequestWithNoProofAndTheForwardAuthPathStaysOpen(t *testing.T) {
 	r := newOIDCRig(t, oidctest.Knobs{})
 	ses := r.login(t)
 	forged := func() *http.Request {
@@ -247,7 +247,7 @@ func TestRefusalsOfForgedSessionCookiesAreTheirOwnCountAndTheForwardAuthPathStay
 		}
 	}
 	if !got429 {
-		t.Error("forged cookies are never limited: the session budget does not exist")
+		t.Error("forged cookies are never limited: a request with no proof is not slowed")
 	}
 	wantStatus(t, "forward-auth", serve(r.g, fromProxy(req("GET", "/health"))), r.up, 200)
 	wantStatus(t, "a valid session", serve(r.g, fromProxy(bare("GET", "/health", ses))), r.up, 200)
@@ -285,8 +285,8 @@ func TestNoRefusalOfALoginRouteCountsAgainstTheForwardAuthPath(t *testing.T) {
 	wantStatus(t, "forward-auth after 240 login-route refusals", serve(r.g, fromProxy(req("GET", "/health"))), r.up, 200)
 }
 
-// The write surface reads the same two counts: a POST with a forged session cookie is the session budget's, never the forward-auth path's.
-func TestForgedSessionCookiesOnPostsNeverCloseTheForwardAuthPath(t *testing.T) {
+// The write surface follows the same rule (D148): a POST with a forged session cookie brings no proof, is slowed like any such request, and never closes the forward-auth path.
+func TestForgedSessionCookiesOnPostsAreSlowedAndNeverCloseTheForwardAuthPath(t *testing.T) {
 	r := newOIDCRig(t, oidctest.Knobs{})
 	r.g.writeRT = &fakeProjects{}
 	limited := false
