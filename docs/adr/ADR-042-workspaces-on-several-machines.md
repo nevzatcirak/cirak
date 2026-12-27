@@ -253,4 +253,3 @@ The record stays **PROPOSED** and no D-item changes. M0 is built as sections 9 a
 - **Audit lines.** Every line of the audit writer, and every audit line that names a principal, carries `owner=`.
 - **Templates.** A format 2 template that names a second owner refuses the templates file at start and in `cirak config check`.
 - **Not built.** A machine record and a pairing code do not exist before M1, so neither has an owner yet. "More than one identity for the workspace plane" was not made a refusal: today's several console login identities are one person's logins, and refusing them would change behaviour for one user (DESIGN-QUESTION in the report of task #2192).
-
