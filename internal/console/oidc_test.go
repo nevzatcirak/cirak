@@ -537,3 +537,63 @@ func TestTheClaimsOfAnIDTokenAreCheckedOneByOne(t *testing.T) {
 		}
 	}
 }
+
+func TestTwoValidSessionCookiesAreNotOneSession(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{})
+	a, b := r.login(t), r.login(t)
+	wantStatus(t, "one", serve(r.g, bare("GET", "/health", a)), r.up, 200)
+	n := r.up.count()
+	if w := serve(r.g, bare("GET", "/health", a, b)); w.Code != http.StatusForbidden || r.up.count() != n {
+		t.Errorf("two valid cookies: %d", w.Code)
+	}
+}
+
+func TestTheLoginRoutesAnswerOnTheFirstHostOnly(t *testing.T) {
+	p := oidctest.New(oidctest.Knobs{})
+	t.Cleanup(p.Server.Close)
+	o := OIDCOptions{Issuer: p.Issuer, ClientID: oidctest.ClientID, ClientSecret: []byte(rigSecret), Identities: []config.ConsoleLoginIdentity{{Sub: rigSub}}, LoginHost: testHost, AllowHTTP: true, Client: p.Server.Client()}
+	g, up, _ := newGate(t, func(g *Options) { g.Hosts = []string{testHost, "second.example.test"}; g.OIDC = &o })
+	other := bare("GET", loginStart)
+	other.Host = "second.example.test"
+	if w := serve(g, other); w.Code != http.StatusForbidden || up.count() != 0 {
+		t.Errorf("the second host: %d", w.Code)
+	}
+	if w := serve(g, bare("GET", loginStart)); w.Code != http.StatusFound {
+		t.Errorf("the first host: %d", w.Code)
+	}
+}
+
+// What the provider says is bounded and a redirect is an answer, not a path (the token endpoint of a rogue provider must not send the gate, and its client secret, elsewhere).
+func TestTheGateFollowsNoRedirectAndReadsAtMostAQuarterMegabyte(t *testing.T) {
+	var hits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	defer target.Close()
+	big := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/redirect":
+			http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+		case "/big":
+			_, _ = w.Write([]byte(strings.Repeat("a", maxProviderBody+1)))
+		case "/edge":
+			_, _ = w.Write([]byte(strings.Repeat("a", maxProviderBody)))
+		}
+	}))
+	defer big.Close()
+	l, err := newOIDCLogin(OIDCOptions{Issuer: "https://id.example.test/x", ClientID: "c", ClientSecret: []byte("sssssssss"), Identities: []config.ConsoleLoginIdentity{{Sub: "a"}}, LoginHost: testHost})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) ([]byte, error) {
+		rq, _ := http.NewRequest("POST", big.URL+path, strings.NewReader("client_secret=x"))
+		return l.do(context.Background(), rq)
+	}
+	if _, err := get("/redirect"); err == nil || hits.Load() != 0 {
+		t.Errorf("a redirect was followed (%d hits) or accepted: %v", hits.Load(), err)
+	}
+	if _, err := get("/big"); err == nil {
+		t.Error("a body over the bound was accepted")
+	}
+	if b, err := get("/edge"); err != nil || len(b) != maxProviderBody {
+		t.Errorf("a body at the bound: %d %v", len(b), err)
+	}
+}
