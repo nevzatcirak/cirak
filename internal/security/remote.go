@@ -174,6 +174,11 @@ func (p *Remote) AuditAuth(accepted bool) {
 	slog.Info("remote authentication", "principal", p.principal, "accepted", accepted)
 }
 
+// AuditOAuth records the outcome of an access token at /mcp (ADR-039 S4): the configured principal, the grant's id (never a token, a hash or a client secret) and a closed reason when it was refused.
+func (p *Remote) AuditOAuth(accepted bool, grant, reason string) {
+	slog.Info("remote authentication", "principal", p.principal, "accepted", accepted, "grant", grant, "reason", reason)
+}
+
 // Principal returns the configured operator name. It is an audit label, not a
 // credential, and is already logged by the boundary and authentication lines.
 func (p *Remote) Principal() string { return p.principal }

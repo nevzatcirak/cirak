@@ -30,6 +30,7 @@ var tkVerifier = strings.Repeat("k", 43)
 type tokFixture struct {
 	*authFixture
 	st     *oauthstore.Store
+	dir    string
 	az     *oauthstore.Authorizer
 	cid    string
 	secret string
@@ -56,6 +57,7 @@ func newTokFixture(t *testing.T, mode security.AuthMode) *tokFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.dir = dir
 	f.cid, f.secret, err = st.CreateClient([]string{cbURL})
 	if err != nil {
 		t.Fatal(err)
