@@ -28,6 +28,31 @@ const (
 	RemakeStrayGone = "stray_removed" // a leftover transitional container of this workspace was removed
 )
 
+// RemakeRefusedPrefix starts the outcome of a re-make that was refused with workspace_ownership before anything was made (review #2018 P3-3): the word after it names the check that refused, from the
+// closed set of RefusalChecks (a directory of the workspace and what was wrong with it, one of the two pinned files, the secret path), never a path.
+const RemakeRefusedPrefix = "refused_"
+
+// refuseAt tells the audit hook which check refused and returns the ownership refusal the start always answered.
+func (p *Provider) refuseAt(id workspace.ID, check string) error {
+	p.remakeNote(id, RemakeRefusedPrefix+check, false)
+	return refuseOwnership()
+}
+
+// dirCheck is the word of what is wrong with a directory of the workspace, "" when it is as a re-make needs it (a real directory of the Bridge).
+func dirCheck(i FileInfo, err error, owner uint32) string {
+	switch {
+	case err != nil:
+		return "missing"
+	case i.Mode&os.ModeSymlink != 0:
+		return "link"
+	case !i.Mode.IsDir():
+		return "not_dir"
+	case i.UID != owner:
+		return "owner"
+	}
+	return ""
+}
+
 func (p *Provider) remakeNote(id workspace.ID, outcome string, oldParts bool) {
 	if p.cfg.OnRemake != nil {
 		p.cfg.OnRemake(id, outcome, oldParts)
@@ -80,6 +105,7 @@ func (p *Provider) settleOnce(ctx context.Context, id workspace.ID, r workspace.
 	if !ok || !tpl.Writes() {
 		return false, nil
 	}
+	lim, _ := p.limitsOf(r) // LIMITS-1: the container is pinned to the limits the record says (the template's where it says none), and the replacement is made with them
 	main, newName, oldName := ContainerName(id), ContainerName(id)+remakeSuffixNew, ContainerName(id)+remakeSuffixOld
 	mc, haveMain, err := p.peek(ctx, main)
 	if err != nil {
@@ -95,7 +121,7 @@ func (p *Provider) settleOnce(ctx context.Context, id workspace.ID, r workspace.
 	}
 	if !haveMain {
 		switch {
-		case haveNew && p.ours(id, nc) && p.pinnedWorkBody(id, tpl, nc): // cut short after the old one was renamed away: forward
+		case haveNew && p.ours(id, nc) && p.pinnedWorkBody(id, tpl, lim, nc): // cut short after the old one was renamed away: forward
 			if err := p.eng.RenameContainer(ctx, newName, main); err != nil {
 				return false, fail(err)
 			}
@@ -121,7 +147,7 @@ func (p *Provider) settleOnce(ctx context.Context, id workspace.ID, r workspace.
 	if stateOf(mc.State.Status) == workspace.StatusRunning {
 		return false, nil // never replaced under a run, a terminal or a dev server: only a stopped workspace is re-made
 	}
-	current := p.pinnedWorkBody(id, tpl, mc)
+	current := p.pinnedWorkBody(id, tpl, lim, mc)
 	if current {
 		if haveOld { // cut short after the swap: the old one is what is left
 			if err := p.dropStray(ctx, id, oldName, oc); err != nil {
@@ -133,7 +159,7 @@ func (p *Provider) settleOnce(ctx context.Context, id workspace.ID, r workspace.
 		}
 		return false, nil
 	}
-	if !p.madeByAnotherRelease(id, tpl, mc) {
+	if !p.madeByAnotherRelease(id, tpl, lim, mc) {
 		return false, nil // somebody else's change: refused by the run as workspace_work_body, never replaced
 	}
 	if haveOld { // a leftover of an earlier attempt: the main name is the workspace's, so this is not the old one of a swap in progress
@@ -141,7 +167,7 @@ func (p *Provider) settleOnce(ctx context.Context, id workspace.ID, r workspace.
 			return false, err
 		}
 	}
-	if haveNew && !(p.ours(id, nc) && p.pinnedWorkBody(id, tpl, nc)) { // the replacement of an earlier attempt, but not what this release makes now
+	if haveNew && !(p.ours(id, nc) && p.pinnedWorkBody(id, tpl, lim, nc)) { // the replacement of an earlier attempt, but not what this release makes now
 		if err := p.dropStray(ctx, id, newName, nc); err != nil {
 			return false, err
 		}
@@ -192,11 +218,15 @@ func (p *Provider) replacementBody(ctx context.Context, id workspace.ID, r works
 	}
 	root := filepath.Join(p.cfg.StateDir, string(id))
 	for _, d := range workDirs { // the directories exist as they were made (they hold what the person made and are not pinned again); only the two files of claude/ are made good
-		if i, err := p.cfg.FS.Lstat(filepath.Join(root, d)); err != nil || i.Mode&os.ModeSymlink != 0 || !i.Mode.IsDir() || i.UID != p.cfg.BridgeUID {
-			return ContainerBody{}, refuseOwnership()
+		i, err := p.cfg.FS.Lstat(filepath.Join(root, d))
+		if w := dirCheck(i, err, p.cfg.BridgeUID); w != "" {
+			return ContainerBody{}, p.refuseAt(id, "dir_"+d+"_"+w)
 		}
 	}
-	if err := pinFiles(p.cfg.FS, root, p.cfg.BridgeUID, cuid); err != nil {
+	if check, err := pinFilesAt(p.cfg.FS, root, p.cfg.BridgeUID, cuid); err != nil {
+		if check != "" {
+			return ContainerBody{}, p.refuseAt(id, check)
+		}
 		return ContainerBody{}, err
 	}
 	if err := p.writeGitConfig(id); err != nil {
@@ -206,7 +236,7 @@ func (p *Provider) replacementBody(ctx context.Context, id workspace.ID, r works
 	if p.cfg.SecretPath != nil {
 		if s, ok := p.cfg.SecretPath(id); ok {
 			if !SecretInside(p.cfg.StateDir, id, s) {
-				return ContainerBody{}, refuseOwnership()
+				return ContainerBody{}, p.refuseAt(id, "secret_path")
 			}
 			secret = s
 		}
@@ -223,7 +253,9 @@ func (p *Provider) replacementBody(ctx context.Context, id workspace.ID, r works
 	if hasApps(tpl.Apps) {
 		appsDir = p.cfg.AppsDir
 	}
-	body := BuildBody(tpl, id, p.cfg.BridgeID, p.cfg.StateDir, img.Config.User, secret, appsDir)
+	lim, _ := p.limitsOf(r)
+	body := BuildBody(withLimits(tpl, lim), id, p.cfg.BridgeID, p.cfg.StateDir, img.Config.User, secret, appsDir)
+	body.HostConfig.MemorySwap = p.swapFor(body.HostConfig.Memory) // what this daemon stores for it (FIX-2022-2)
 	if len(r.ProfileFiles) > 0 {
 		body.HostConfig.Mounts = append(body.HostConfig.Mounts, profileMounts(p.cfg.StateDir, id, r.ProfileFiles)...)
 	}

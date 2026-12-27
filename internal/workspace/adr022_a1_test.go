@@ -213,7 +213,7 @@ func TestADR022A1CitedIdentifiersExistAndTheSeedIsNotBuilt(t *testing.T) {
 		if d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules") {
 			return filepath.SkipDir
 		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || strings.HasPrefix(filepath.Base(path), "grant") || strings.HasSuffix(filepath.ToSlash(path), "internal/workspace/seed/seed.go") {
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || strings.HasPrefix(filepath.Base(path), "grant") || strings.HasSuffix(filepath.ToSlash(path), "internal/workspace/seed/seed.go") || strings.HasSuffix(filepath.ToSlash(path), "internal/workspace/seed/agents.go") {
 			return nil
 		}
 		b, err := os.ReadFile(path)

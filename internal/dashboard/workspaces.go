@@ -37,6 +37,7 @@ type WorkspaceRow struct {
 	Profile        string
 	ProfileVersion int
 	ProfileStale   bool
+	Preparing      bool     // the first-open toolchain installer is running (ADR-038 A11 slice 2 (b))
 	ProfileFiles   []string // names only
 }
 
@@ -86,7 +87,7 @@ var (
 const workBodySentence = "This workspace's container is not the one Cirak makes for runs that write and run commands (for example it was made before the /tmp fix), so no run starts in it. Its files are kept. " +
 	"Delete the workspace and create it again: the console's Delete or `cirak workspace delete` (both need the delete gate; where delete is not switched on yet the operator removes it on the host)."
 
-const workOldSentence = "This workspace's container was made by another release of Cirak (its parts folder, its /tmp or its git setup differ from what this release makes), so no run starts in it. Nothing of it was changed or removed: its files, sessions and download cache are where they were. " +
+const workOldSentence = "This workspace's container was made by another release of Cirak (its parts folder, its /tmp, its git setup or its swap differ from what this release makes), so no run starts in it. Nothing of it was changed or removed: its files, sessions and download cache are where they were. " +
 	"Stop the workspace and start it again: Cirak then makes the container again (what is in /tmp and any process left running are lost; the files, sessions and download cache are kept). If it is still refused after that, export what you need, then delete the workspace and create it again: the console's Delete or `cirak workspace delete` (delete is blocked while there are stashes or an unverified export)."
 
 // workspaceReasonSentences are the words of A6 5.2: what happened and what to do, and who does it. The key is the closed word; the word itself is never shown where its sentence is.
@@ -155,6 +156,8 @@ func workspaceStateOf(r WorkspaceRow) (st wsState, reasonText string) {
 		return wsState{"Creating", "chip chip--info", "The workspace is being made."}, ""
 	case r.DaemonKnown && dmn == "":
 		return wsState{"State not known", "chip chip--warn", "The state of this workspace is not known."}, ""
+	case r.DaemonKnown && dmn == "running" && r.Preparing:
+		return wsState{"Preparing", "chip chip--info", "The workspace is installing the toolchains its repository asks for. The first prompt waits for it."}, ""
 	case r.DaemonKnown && dmn == "running":
 		return wsState{"Running", "chip chip--ok", "The workspace is running."}, ""
 	case r.DaemonKnown && dmn == "stopped" && rec == "dormant", !r.DaemonKnown && rec == "dormant":

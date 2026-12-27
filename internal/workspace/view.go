@@ -16,6 +16,8 @@ type View struct {
 	Daemon      Status // the provider's word; StatusUnknown when it could not be read
 	DaemonKnown bool
 	Drift       bool // the record and the daemon disagree: shown, never guessed away
+	// Preparing: the first-open installer of toolchains is running in the container now (ADR-038 A11 slice 2 (b)); the first prompt waits for it.
+	Preparing bool
 
 	CreatedAt time.Time
 	LastUse   time.Time // the newest of the record's last change and the last execution activity

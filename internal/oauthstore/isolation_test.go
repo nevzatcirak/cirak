@@ -14,8 +14,8 @@ import (
 
 func randReader() io.Reader { return rand.Reader }
 
-// Behind auth.mode: S1 wires the store into nothing that serves /mcp, so bearer mode is byte for byte what it was. No non-test Go file of the whole module imports it except the store's own
-// command line (cmd/cirak/oauth.go): a later slice that wires it adds its importer here on purpose, not by accident (FIX-1985 P3-7).
+// Behind auth.mode: the store is wired only through the files allowedImporter names, so bearer mode is byte for byte what it was. No other non-test Go file of the whole module imports it:
+// a later slice that wires it adds its importer here on purpose, not by accident (FIX-1985 P3-7).
 func TestNoServingPackageImportsTheStoreYet(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -45,7 +45,7 @@ func TestNoServingPackageImportsTheStoreYet(t *testing.T) {
 		}
 		for _, im := range af.Imports {
 			if strings.Contains(im.Path.Value, "internal/oauthstore") && !allowedImporter(f) {
-				t.Errorf("%s imports the grant store before S2 and S4 wire it", f)
+				t.Errorf("%s imports the grant store; only the command line, the wiring and /authorize may (S4 adds the resource check on purpose)", f)
 			}
 		}
 		return nil
@@ -58,7 +58,14 @@ func TestNoServingPackageImportsTheStoreYet(t *testing.T) {
 	}
 }
 
-// allowedImporter: only the command line of the store (cirak oauth ...) may import it in S1.
+// allowedImporter: the store's own command line (cirak oauth ...), the Bridge's wiring of it (S2: cmd/cirak/oauthwire.go) and the one server file that serves /authorize (internal/mcp). Nothing
+// else may import it, so the bearer mode cannot reach it by accident.
 func allowedImporter(f string) bool {
-	return filepath.Base(f) == "oauth.go" && strings.Contains(filepath.ToSlash(f), "cmd/cirak/")
+	f = filepath.ToSlash(f)
+	for _, ok := range []string{"cmd/cirak/oauth.go", "cmd/cirak/oauthwire.go", "internal/mcp/server.go", "internal/mcp/authorize.go"} {
+		if strings.HasSuffix(f, "/"+ok) {
+			return true
+		}
+	}
+	return false
 }

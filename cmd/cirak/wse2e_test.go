@@ -174,6 +174,7 @@ type e2eRig struct {
 	d      *dockerfake.Daemon
 	bridge string // when the rig was built through openWorkspaceRuntime: the Bridge identity the runtime made (reapwitness_test.go)
 	state  string
+	sock   string // the real-Docker rig: the proxy socket its provider talks through
 	root   string
 	store  *keepStore
 	free   *uint64

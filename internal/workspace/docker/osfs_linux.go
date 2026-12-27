@@ -116,6 +116,15 @@ func (osFS) FreeBytes(p string) (uint64, error) {
 	return s.Bavail * uint64(s.Bsize), nil
 }
 
+// TotalBytes is the size of the file system holding p (SPLIT-1: the default of workspace.host_disk_gib).
+func TotalBytes(p string) (uint64, error) {
+	var s syscall.Statfs_t
+	if err := syscall.Statfs(p, &s); err != nil {
+		return 0, err
+	}
+	return s.Blocks * uint64(s.Bsize), nil
+}
+
 // Backing reads /proc/self/mountinfo (bounded) for the mount holding p: the one with the longest mount point that is a prefix of p.
 func (osFS) Backing(p string) (string, []string, error) {
 	f, err := os.Open("/proc/self/mountinfo")

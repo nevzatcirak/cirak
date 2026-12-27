@@ -241,6 +241,12 @@ func main() {
 	// CIRAK_DASHBOARD_ADDR is set; local transports only.
 	// The one server builder (#291): a nil Claude adapter never reaches the interface.
 	mcpServer := newMCPServer(client, runs, token, policy, cfg.remote, cfg.readOnly, claude)
+	// ADR-039 S2: the authorization side (the consent page and the pairing), only in the both and oauth modes; bearer opens no store.
+	oauthAz, err := openOAuth(env, cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	attachOAuth(mcpServer, adminServer, oauthAz)
 	mcpServer.ClaudeActiveWindow = time.Duration(liveness.NoProgressS) * time.Second // task #1237: a terminal-run Claude session reads active inside liveness.no_progress_s
 	routing, err := routingConfig(env)
 	if err != nil {
@@ -293,12 +299,12 @@ func main() {
 		log.Print("CIRAK_PERMISSION_INCARNATION=observed has no effect: CIRAK_PERMISSION_RELAY=off starts no tracker")
 	}
 	startNotices = previousStopRow(env) // task #1491: the Previous stop row of the Health page, from the run record and the manager's stop time
-	dash, err := openDashboardWith(env, func() dashboard.Source { return mcpServer.DashboardSource(nil) }, workspacePagesSource(env, wsrt))
+	dash, err := openDashboardWith(env, func() dashboard.Source { return mcpServer.DashboardSource(nil) }, workspacePagesSource(env, wsrt), projectPagesSource(env, pw, wsrt))
 	if err != nil {
 		log.Fatal(err)
 	}
 	// ADR-033 S5: the dedicated projects socket for the console's two POST templates; inert unless console.projects_socket is set.
-	psock, err := openProjectsSocket(env, pw, cfg.readOnly)
+	psock, err := openProjectsSocketWith(env, pw, cfg.readOnly, projectLimitsCheck(wsrt), limitsApplier(wsrt))
 	if err != nil {
 		log.Fatal(err)
 	}

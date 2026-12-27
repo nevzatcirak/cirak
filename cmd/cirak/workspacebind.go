@@ -79,6 +79,8 @@ type chatProjects struct {
 	tpl string
 	// wired says whether a new bound workspace can be made at all (the ensurer's seederWired); nil is "no": a project is not offered as bindable that the build would refuse
 	wired func() bool
+	// agentsOf lists the agents of a bound workspace (SHARE-1, ADR-022 A2 section 6): name, container directory, and whether a run holds a slot in it; nil lists none.
+	agentsOf func(rec workspace.Record) []mcp.CatalogAgent
 }
 
 func (c chatProjects) ChatProjects(ctx context.Context) []mcp.CatalogProject {
@@ -93,7 +95,23 @@ func (c chatProjects) ChatProjects(ctx context.Context) []mcp.CatalogProject {
 		}
 		switch _, err := c.b.Lookup(ctx, root); {
 		case err == nil:
-			out = append(out, mcp.CatalogProject{Name: e.Name, State: "bound"})
+			p := mcp.CatalogProject{Name: e.Name, State: "bound"}
+			if c.agentsOf != nil {
+				// every workspace of the project by its name (SPLIT-1, A2 section 6): `main` first, then the other names in order; a name whose record is not admitted is not listed
+				all, _ := c.b.LookupAll(ctx, root)
+				sort.SliceStable(all, func(i, j int) bool {
+					if (all[i].Binding.Workspace == "") != (all[j].Binding.Workspace == "") {
+						return all[i].Binding.Workspace == ""
+					}
+					return all[i].Binding.Workspace < all[j].Binding.Workspace
+				})
+				for _, rec := range all {
+					if c.b.Admit(rec) == nil {
+						p.Workspaces = append(p.Workspaces, mcp.CatalogWorkspace{Name: rec.Binding.Name(), State: string(rec.Status), Agents: c.agentsOf(rec)})
+					}
+				}
+			}
+			out = append(out, mcp.CleanCatalogProject(p))
 		case errors.Is(err, wsbind.ErrNotBound):
 			// bindable means a create would make the workspace: a default template, and a seeder wired (review #1870 P3-1), else the list would offer what the build refuses
 			if _, err := c.b.Resolve(e.Name); err == nil && c.tpl != "" && c.wired != nil && c.wired() {
@@ -134,7 +152,10 @@ func projectSeeder(rt *workspaceRuntime, cfg *projects.Config, gitPath string, u
 		}
 		return 0, nil
 	}
-	return &workspaceSeeder{seed: s.Seed, neverStarted: rt.Provider().NeverStarted, seeded: seed.Seeded, refresh: refresh}
+	// SHARE-1 (ADR-022 A2 slice 3, D139): a workspace made now has the layout 2, and more agents are copied into it; one made before keeps the layout 1 (no layout file).
+	prov := rt.Provider()
+	return &workspaceSeeder{seed: s.Seed, neverStarted: prov.NeverStarted, seeded: seed.Seeded, refresh: refresh,
+		layout2: true, layout: seed.Layout, agents: seed.Agents, workNames: seed.WorkNames, addAgent: s.AddAgent, space: prov.CheckSpaceOf}
 }
 
 // bindAuditLine is the `workspace_bind` line: the project's registry name, the template and who asked. Never a path, a URL or a value.
@@ -173,10 +194,51 @@ func wireProjectBindings(lc *lifecycleWiring, rt *workspaceRuntime, pw *projects
 	b := wsbind.New(pw.cfg.CloneRoot, pw.cfg.RemoteAllow, pw.reg, rt.Registry(), nil)
 	git, _ := exec.LookPath("git") // an absent git leaves no seeder: a project's workspace is then refused `seeder_not_wired`, never made empty
 	lc.setBindings(rt, b, pw.cfg.MaxProjects, projectSeeder(rt, pw.cfg, git, os.Getuid()))
+	rt.Ensurer().setProjectLimits(registryLimits(pw.reg))               // LIMITS-1: a project's console limits go into the Create of its workspace
+	rt.Provider().SetWantedLimits(wantedLimits(pw.reg, rt.templates))   // LIMITS-2: and into a start of one that exists (a lower memory), the console's change reaches a running one through limitsApplier
+	rt.Provider().SetProjectRuns(registryRuns(pw.reg))                  // its max_runs is read at each run (task #2044): a change counts at the next run, in the same container
+	rt.Ensurer().setProjectMaxWorkspaces(registryMaxWorkspaces(pw.reg)) // D136 (SPLIT-1): the number of workspaces is read at each create of a new name
 	if lc.catalog != nil {
-		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired}
+		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired, agentsOf: rt.Ensurer().catalogAgents(rt.Provider().AgentRunning)}
 	}
 	if claude != nil && claude.RootAdmission() && policy != nil {
 		claude.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))
+	}
+}
+
+// registryRuns reads a project's max_runs from the registry at each call: 0 is "not set", and the template's value then counts.
+func registryRuns(reg interface {
+	Get(name string) (projects.Entry, bool)
+}) func(string) int {
+	return func(name string) int {
+		if e, ok := reg.Get(name); ok && e.Limits != nil {
+			return e.Limits.MaxRuns
+		}
+		return 0
+	}
+}
+
+// registryMaxWorkspaces reads a project's number of workspaces from the registry at each call (D136): 0 is "not set", which the ensurer takes as 1.
+func registryMaxWorkspaces(reg interface {
+	Get(name string) (projects.Entry, bool)
+}) func(string) int {
+	return func(name string) int {
+		if e, ok := reg.Get(name); ok && e.Limits != nil {
+			return e.Limits.MaxWorkspaces
+		}
+		return 0
+	}
+}
+
+// registryLimits reads a project's limits from the registry at each call; a project without any gives the zero value, which a Create takes as "the template's own".
+func registryLimits(reg interface {
+	Get(name string) (projects.Entry, bool)
+}) func(string) workspace.Limits {
+	return func(name string) workspace.Limits {
+		e, ok := reg.Get(name)
+		if !ok || e.Limits == nil {
+			return workspace.Limits{}
+		}
+		return workspace.Limits{MemoryMiB: e.Limits.MemoryMiB, CPUs: e.Limits.CPUs, PIDs: e.Limits.PIDs, DiskGiB: e.Limits.DiskGiB}
 	}
 }
