@@ -87,6 +87,7 @@ func TestTheBundleRefusesWithItsOwnCodes(t *testing.T) {
 		{"nothing since the tip", "a1", head, 1 << 20, ExitBundleNothingNew},
 		{"no such agent", "a2", "-", 1 << 20, ExitBundleNoRepo},
 		{"over its bound", "a1", "-", 10, ExitExportOverBound},
+		{"a base the repository does not have (a workspace made again)", "a1", strings.Repeat("a", 40), 1 << 20, ExitBundleBadBase},
 	} {
 		if code, s, se := runBundle(t, w, c.agent, c.base, c.max); code != c.want {
 			t.Errorf("%s: exit %d, want %d: %s", c.name, code, c.want, se)

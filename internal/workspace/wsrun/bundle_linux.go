@@ -74,6 +74,11 @@ func bundleUnder(work, scratch, agent, base string, max int64, git string, o Opt
 	if _, err := g.out(ctx, 1<<10, "rev-parse", "--verify", "-q", ref+"^{commit}"); err != nil {
 		return bundleExit(o, ExitBundleNoBranch, "no branch cirak/"+agent)
 	}
+	if base != "-" {
+		if _, err := g.out(ctx, 1<<10, "rev-parse", "--verify", "-q", base+"^{commit}"); err != nil {
+			return bundleExit(o, ExitBundleBadBase, "the repository has no commit "+base)
+		}
+	}
 	rng := []string{ref}
 	if base == "-" {
 		rng = append(rng, "--not", "--remotes=origin")

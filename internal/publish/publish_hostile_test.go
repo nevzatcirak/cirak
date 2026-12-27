@@ -129,10 +129,20 @@ func TestATreeThatHoldsADotGitADotDotOrABadGitmodulesIsRefused(t *testing.T) {
 }
 
 // bombBundle makes a bundle whose one blob is `base` repeated 2^depth times, by a thin chain of ofs-deltas each copying the previous object twice (review #2138 P1-2: 4.8 kB of bundle, a 256 MiB blob).
-func bombBundle(t *testing.T, r *rig, p string, depth int) {
+func bombBundle(t *testing.T, r *rig, p string, depth int) { bombObject(t, r, p, depth, false) }
+
+// bombObject is bombBundle; with asCommit the object that doubles is the COMMIT itself (a commit text repeated: header, a blank line, a long message), so only a bound on every object type stops it
+// (review #2161 P3-1).
+func bombObject(t *testing.T, r *rig, p string, depth int, asCommit bool) {
 	t.Helper()
 	head := git(t, r.agent, "rev-parse", "refs/remotes/origin/main") // a commit the Bridge's clone has
 	base := bytes.Repeat([]byte("A"), 1024)
+	kind := byte(3)
+	if asCommit {
+		kind = 1
+		hd := fmt.Sprintf("tree %s\nparent %s\nauthor a <a@a> 1 +0000\ncommitter a <a@a> 1 +0000\n\n", git(t, r.agent, "rev-parse", "refs/remotes/origin/main^{tree}"), head)
+		base = append([]byte(hd), bytes.Repeat([]byte("A"), 1024-len(hd)%1024)...)
+	}
 	type obj struct {
 		kind byte
 		data []byte
@@ -145,6 +155,9 @@ func bombBundle(t *testing.T, r *rig, p string, depth int) {
 	binary.BigEndian.PutUint32(n[:], 2)
 	pack.Write(n[:])
 	count := depth + 1 + 2 // chain, tree, commit
+	if asCommit {
+		count = depth + 1
+	}
 	binary.BigEndian.PutUint32(n[:], uint32(count))
 	pack.Write(n[:])
 	zl := func(b []byte) []byte {
@@ -185,7 +198,7 @@ func bombBundle(t *testing.T, r *rig, p string, depth int) {
 		return b
 	}
 	prevOff := pack.Len()
-	pack.Write(hdr(3, int64(len(base))))
+	pack.Write(hdr(kind, int64(len(base))))
 	pack.Write(zl(base))
 	size := int64(len(base))
 	for i := 0; i < depth; i++ {
@@ -219,6 +232,22 @@ func bombBundle(t *testing.T, r *rig, p string, depth int) {
 		pack.Write(zl(d.Bytes()))
 		prevOff = here
 		size *= 2
+	}
+	if asCommit {
+		h := sha1.New()
+		_, _ = fmt.Fprintf(h, "commit %d\x00", size)
+		for i := int64(0); i < size/int64(len(base)); i++ {
+			h.Write(base)
+		}
+		sum := sha1.Sum(pack.Bytes())
+		pack.Write(sum[:])
+		var out bytes.Buffer
+		fmt.Fprintf(&out, "# v2 git bundle\n-%s x\n%x refs/heads/cirak/a1\n\n", head, h.Sum(nil))
+		out.Write(pack.Bytes())
+		if err := os.WriteFile(p, out.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
 	}
 	// the blob's id is the hash of "blob <size>\0" + base repeated
 	h := sha1.New()

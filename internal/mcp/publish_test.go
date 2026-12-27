@@ -169,3 +169,20 @@ func TestPublishBranchRejectedBeforeTheHandlerAndReadOnlyAreEachAuditedOnce(t *t
 		t.Errorf("the tool wrote a line of the service's:\n%s", buf.String())
 	}
 }
+
+// FIX-2165 (review #2161 P3-3): the words the publisher produces have an error code of their own, and the tool's description lists them.
+func TestEveryPublishWordHasACodeAndTheDescriptionListsTheProducedOnes(t *testing.T) {
+	for w, want := range map[string]string{
+		"publish_credential_exposed": "FORBIDDEN", "publish_clone_unsafe": "FORBIDDEN", "publish_clone_full": "FORBIDDEN", "publish_record_damaged": "FORBIDDEN",
+		"publish_timeout": "UPSTREAM_FAILURE", "publish_busy": "FORBIDDEN", "publish_unreachable": "UPSTREAM_FAILURE", "publish_base_lost": "INVALID_INPUT",
+	} {
+		if got, _ := publishCode(w); got != want {
+			t.Errorf("%s: %s, want %s", w, got, want)
+		}
+	}
+	for _, w := range []string{"publish_credential_exposed", "publish_not_found", "publish_timeout", "publish_clone_unsafe", "publish_clone_full", "publish_record_damaged", "publish_base_lost"} {
+		if !strings.Contains(publishBranchDescription, w) {
+			t.Errorf("the description does not list %s", w)
+		}
+	}
+}

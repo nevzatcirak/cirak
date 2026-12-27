@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -114,6 +115,10 @@ func saveRecord(registryDir, project string, id workspace.ID, name, agent string
 	e.Name, e.At = name, at.UTC().Format(time.RFC3339)
 	mutate(&e)
 	rec.Entries[k] = e
+	return writeRecord(registryDir, project, rec)
+}
+
+func writeRecord(registryDir, project string, rec record) error {
 	dir := filepath.Join(registryDir, project)
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
@@ -139,4 +144,18 @@ func saveRecord(registryDir, project string, id workspace.ID, name, agent string
 		return err
 	}
 	return os.Rename(tmp.Name(), filepath.Join(dir, recordFile))
+}
+
+// dropRecord removes every entry of this workspace name and agent (any workspace id): the branch is gone from GitHub, nobody owns the name.
+func dropRecord(registryDir, project, name, agent string) error {
+	rec, err := loadRecord(registryDir, project)
+	if err != nil {
+		return err
+	}
+	for k, e := range rec.Entries {
+		if e.Name == name && strings.HasSuffix(k, "/"+agent) {
+			delete(rec.Entries, k)
+		}
+	}
+	return writeRecord(registryDir, project, rec)
 }

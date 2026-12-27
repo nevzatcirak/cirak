@@ -183,3 +183,38 @@ func TestPublishingRefusesWhereAHarnessRunsAsTheBridgesOwnUserUnlessTheOperatorS
 		t.Errorf("the publisher does not know: %+v", cfg)
 	}
 }
+
+// FIX-2165 (review #2161 P2-1): the guard fires for every harness that may run with a shell as the Bridge's user or whose user cannot be told: an OpenCode that is configured (ADR-033 section 4),
+// an unreadable Claude mode. Only a Claude in two_user mode with no OpenCode is known to be safe.
+func TestThePublishingGuardCoversOpenCodeAndWhatCannotBeKnown(t *testing.T) {
+	uid := os.Geteuid()
+	for name, set := range map[string]map[string]string{
+		"opencode url":        {"OPENCODE_URL": "http://127.0.0.1:4096"},
+		"opencode username":   {"OPENCODE_SERVER_USERNAME": "u"},
+		"opencode password":   {"OPENCODE_SERVER_PASSWORD_FILE": "/etc/x"},
+		"opencode agents":     {"CIRAK_OPENCODE_AGENTS": "build"},
+		"claude mode unknown": {"CIRAK_CLAUDE_MODE": "something_else"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, pw, rt, env := publishFixture(t)
+			if sameUserHarness(env) {
+				t.Fatal("the fixture already has a harness")
+			}
+			for k, v := range set {
+				f.env[k] = v
+			}
+			if err := checkPublish(env, uid, pw, rt); err == nil || !strings.Contains(err.Error(), "Bridge's own user") {
+				t.Fatalf("not refused: %v", err)
+			}
+			f.env["CIRAK_PUBLISH_ACCEPT_SAME_USER"] = "1"
+			if err := checkPublish(env, uid, pw, rt); err != nil {
+				t.Fatalf("with the statement: %v", err)
+			}
+		})
+	}
+	f, pw, rt, env := publishFixture(t)
+	f.env["CIRAK_CLAUDE_MODE"] = "two_user"
+	if err := checkPublish(env, uid, pw, rt); err != nil {
+		t.Fatalf("two_user and no OpenCode is known to be safe: %v", err)
+	}
+}

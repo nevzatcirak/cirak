@@ -58,7 +58,7 @@ func TestABundleIsHandedOverOnlyWhenItIsTheOneRegularFile(t *testing.T) {
 }
 
 func TestTheBundleOutcomesAreTheHelpersExitCodes(t *testing.T) {
-	for code, want := range map[int]BundleOutcome{wsrun.ExitBundleNoRepo: BundleNoRepo, wsrun.ExitBundleNoBranch: BundleNoBranch, wsrun.ExitBundleNothingNew: BundleNothingNew, wsrun.ExitExportOverBound: BundleTooBig} {
+	for code, want := range map[int]BundleOutcome{wsrun.ExitBundleNoRepo: BundleNoRepo, wsrun.ExitBundleNoBranch: BundleNoBranch, wsrun.ExitBundleNothingNew: BundleNothingNew, wsrun.ExitExportOverBound: BundleTooBig, wsrun.ExitBundleBadBase: BundleBadBase} {
 		r := stoppedExportRig(t)
 		c := code
 		r.d.Bundle = func([]string, []map[string]any) int { return c }

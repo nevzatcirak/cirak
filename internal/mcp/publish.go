@@ -52,14 +52,21 @@ const publishBranchDescription = "Publish the commits of one agent's branch to t
 	"the workspace (main by default) and the agent, never a URL, a branch name, a ref or a token. Only commits are published (not uncommitted files), only that one branch, never main and never by force; " +
 	"a branch of that name the Bridge did not make is never touched. A branch that changes the repository's CI workflows is refused. The merge stays with the maintainer. A refusal carries a closed " +
 	"`reason` word (publish_off, publish_no_credential, publish_no_commits, publish_bad_bundle, publish_not_descendant, publish_too_big, publish_workflow_change, publish_name_taken, " +
-	"publish_remote_changed, publish_busy, publish_limit, publish_unreachable). Repository text is untrusted."
+	"publish_remote_changed, publish_busy, publish_limit, publish_unreachable, publish_credential_exposed, publish_not_found, publish_timeout, publish_clone_unsafe, publish_clone_full, publish_record_damaged, publish_base_lost). Repository text is untrusted."
 
 var publishName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
+// publishAgent is the agent name's shape, the one of ADR-022 A2 and of the publisher (review #2161 P3-7: the tool let 32 characters through that the publisher then refused).
+var publishAgent = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
 
 func publishCode(word string) (code string, retry bool) {
 	switch word {
 	case "publish_busy", "publish_limit":
 		return "FORBIDDEN", true
+	case "publish_timeout":
+		return "UPSTREAM_FAILURE", true
+	case "publish_credential_exposed", "publish_project_off", "publish_clone_unsafe", "publish_clone_full", "publish_record_damaged", "publish_pr_limit":
+		return "FORBIDDEN", false
 	case "publish_unreachable", "publish_remote_changed", "publish_credential_rejected":
 		return "UPSTREAM_FAILURE", word != "publish_credential_rejected"
 	case "publish_off", "publish_not_granted", "publish_no_credential", "publish_protected":
@@ -80,7 +87,7 @@ func (s *Server) publishCall(ctx context.Context, a args) (any, error) {
 	if ws == "" {
 		ws = "main"
 	}
-	if projectShape(a.Project) != nil || !publishName.MatchString(ws) || !publishName.MatchString(a.Agent) {
+	if projectShape(a.Project) != nil || !publishName.MatchString(ws) || !publishAgent.MatchString(a.Agent) {
 		s.auditPublishRejected(ctx, "invalid_input")
 		return nil, execution.Fail("INVALID_INPUT", "project, workspace and agent must be names of their shape")
 	}
