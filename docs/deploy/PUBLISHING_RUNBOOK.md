@@ -61,6 +61,8 @@ In the console, **Projects**:
 4. **Switch publishing on.** Where a harness shares the Bridge's user the page asks two things in words; tick **both** only if true: the token is a fine-grained token of **one** repository; `main` is protected by a ruleset.
 5. **A project's page: Switch publishing on for this project.** Both switches are off until you do. A **private** repository needs nothing more (the Bridge asks GitHub, with the token, whether it is private); a **public** one, or one the Bridge could not read, needs the project's **public yes**.
 
+**Check before you restart (CHECK-25).** `cirak config check` runs the same rules the start does, so a configuration the Bridge would refuse is refused there first (and the host script, which swaps a configuration in only when `config check` passes, never swaps it in): a lifecycle root without the mode `publish`, a missing credential file or helper, `publish.accept_same_user` missing where a harness shares the Bridge's user (the D155 sentence), a helper that others may write, the projects' own token file named as the publishing one, a bad `max_open_pull_requests`. It prints `ok`, a warning or `REFUSED` with the start's own sentence. The token file is the console's to write and never stops the Bridge, so a missing token (not set up yet), a file mode others can read, or an expired token are **warnings**. Nothing of the token is read or printed.
+
 ## 3. Try it once
 
 1. In a **new** workspace of the project (not `main` made before agents could share one: that one is "layout 1", see below), let an agent commit a harmless file and **stop the workspace**.

@@ -203,7 +203,7 @@ func openPRBound(v string) bool {
 	return err == nil && n >= 1 && n <= 100
 }
 
-// checkPublish is the start-time refusal (and `config check`'s): the conditions of the paragraph above.
+// checkPublish is the start-time refusal: the presence of the services it needs, then the one set of rules (checkPublishRules) that `config check` runs too.
 func checkPublish(env func(string) string, uid int, pw *projectsWiring, rt *workspaceRuntime) error {
 	if !publishOn(env) {
 		return nil
@@ -213,13 +213,21 @@ func checkPublish(env func(string) string, uid int, pw *projectsWiring, rt *work
 		return errors.New("publish.enabled is set but the projects service is not configured")
 	case rt == nil || rt.Provider() == nil || rt.Registry() == nil:
 		return errors.New("publish.enabled is set but there is no workspace runtime (the bundle is made in a helper container)")
-	case !publishRoot(env, uid, pw.cfg.CloneRoot):
-		return fmt.Errorf("publish.enabled is set but %s is not a lifecycle root with mode publish", pw.cfg.CloneRoot)
+	}
+	return checkPublishRules(env, uid, pw.cfg)
+}
+
+// checkPublishRules is every rule of the start about the configuration of publishing that needs no running service (CHECK-25, task #2213): the start and `cirak config check` call this one
+// function, so that the host script, which swaps a configuration in only when `config check` passes, never swaps in one the Bridge refuses to start with. It reads no token.
+func checkPublishRules(env func(string) string, uid int, pcfg *projects.Config) error {
+	switch {
+	case !publishRoot(env, uid, pcfg.CloneRoot):
+		return fmt.Errorf("publish.enabled is set but %s is not a lifecycle root with mode publish", pcfg.CloneRoot)
 	case env("CIRAK_PUBLISH_CREDENTIAL_FILE") == "" || env("CIRAK_PUBLISH_CREDENTIAL_HELPER") == "":
 		return errors.New("publish.enabled needs publish.credential_file and publish.credential_helper")
 	case sameUserHarness(env) && env("CIRAK_PUBLISH_ACCEPT_SAME_USER") != "1":
 		return errors.New(publishExposedSentence)
-	case env("CIRAK_PUBLISH_CREDENTIAL_FILE") == pw.cfg.CredentialFile:
+	case env("CIRAK_PUBLISH_CREDENTIAL_FILE") == pcfg.CredentialFile:
 		return errors.New("publish.credential_file must not be projects.credential_file: the publish token is a separate write token")
 	case !openPRBound(env("CIRAK_PUBLISH_MAX_OPEN_PULL_REQUESTS")):
 		return errors.New("publish.max_open_pull_requests must be 1 to 100 (the open pull requests are counted from one page of GitHub's list)")
@@ -231,6 +239,29 @@ func checkPublish(env func(string) string, uid int, pw *projectsWiring, rt *work
 		return fmt.Errorf("publish: %w", err)
 	}
 	return nil
+}
+
+// checkPublishConfig is `config check`'s section on publishing (CHECK-25): silent while publishing is off; otherwise the start's rules as REFUSED lines with the start's own sentences, and the
+// doctor's lines on the console's switches and on the token file, which are warnings (D158: the token is the console's to write, and its state never stops the Bridge). It reads no token.
+func checkPublishConfig(rep *report, env func(string) string, uid int) {
+	if !publishOn(env) {
+		return
+	}
+	pcfg, err := projects.FromEnv(env)
+	switch {
+	case err != nil:
+		rep.refuse("publish.enabled is set but the projects configuration is refused: %v", err)
+		return
+	case pcfg == nil:
+		rep.refuse("publish.enabled is set but the projects service is not configured")
+		return
+	}
+	if err := checkPublishRules(env, uid, pcfg); err != nil {
+		rep.refuse("%v", err)
+		return
+	}
+	rep.ok("publishing is on; the start's rules hold (a lifecycle root with mode publish, the token file and the helper named, the same-user statement where needed)")
+	checkPublishState(rep, env, time.Now())
 }
 
 // publishAdapter is the mcp.PublishRunner over the publisher: it resolves the project's remote from the registry and the workspace's id from the workspace records (never from Chat).

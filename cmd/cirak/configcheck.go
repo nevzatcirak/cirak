@@ -260,6 +260,7 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	checkLifecycle(rep, env, uid)
 	checkWorkspace(rep, env, uid)
 	checkProjects(rep, env, cfg.readOnly)
+	checkPublishConfig(rep, env, uid)
 	checkProjectsRoot(rep, env, roots)
 	checkDashboard(rep, env, uid)
 	checkConsoleCodeLink(rep, env)
