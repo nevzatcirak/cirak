@@ -230,20 +230,19 @@ func TestARevokedGrantKeepsNoAccessTokenAndTheReplayIsDroppedAfterTheWindow(t *t
 			t.Error("a revoked grant keeps access token hashes")
 		}
 	}
-	// a second grant: its pair is dropped by the sweep of the next refresh after the window, without any use of that token
+	// another grant whose pair is held, and a third whose refresh comes after that window: the sweep of the third drops the second's pair, which nobody used again
 	_, cid2, q := grantFor(t, s)
 	_, q2, _, _ := s.Refresh(cid2, q.Refresh, "")
+	_, cid3, r3 := grantFor(t, s)
 	if len(s.replays) != 1 {
-		t.Fatalf("%d replays", len(s.replays))
+		t.Fatalf("%d replays, want the second grant's only", len(s.replays))
 	}
 	c.t = c.t.Add(RefreshGrace + time.Second)
-	if _, _, _, err := s.Refresh(cid2, q2.Refresh, ""); err != nil {
+	if _, _, _, err := s.Refresh(cid3, r3.Refresh, ""); err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range s.replays {
-		if !c.t.Before(r.until) && r.pair == q2 {
-			t.Error("the old pair of a window that is over is still in memory")
-		}
+	if len(s.replays) != 1 {
+		t.Errorf("%d replays held, want only the fresh one (the pair of %.8s... outlived its window)", len(s.replays), q2.Refresh)
 	}
 }
 
