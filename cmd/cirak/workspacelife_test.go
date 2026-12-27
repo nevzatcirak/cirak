@@ -62,6 +62,7 @@ func (d *lifeDaemon) Start(_ context.Context, id workspace.ID) error {
 }
 
 // ClearCache is the provider's clear of a stopped workspace's cache (WS-CLEAN-2): it is in the log as "clear", and refused (busy) while the workspace runs.
+func (d *lifeDaemon) Remove(context.Context, workspace.ID) error { return nil }
 func (d *lifeDaemon) ClearCache(_ context.Context, id workspace.ID) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()

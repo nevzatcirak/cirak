@@ -24,7 +24,7 @@ import (
 //   - Health: the daemon says the container runs and can list its exec instances (healthOf).
 //   - Audit: one line per transition on the attempt writer (workspaceAudit), the same writer and latch as the permission lines.
 //
-// Dormancy and delete stay off: wslife is given no Source, no Sessions and no Deleter, so a stopped workspace is never exported, archived or deleted (D67 Q2, W6).
+// Dormancy and delete stay off: wslife is given no Source, no Sessions and no Deleter here (the operator's removal installs them later, installRemoval), so a stopped workspace is never exported, archived or deleted by a timer (D67 Q2, W6).
 
 // lifeTick is how often the idle check runs. The idle limit itself is lifecycle's idle_stop_minutes (10 to 1440): a minute is fine grained enough for it.
 const lifeTick = time.Minute
@@ -241,12 +241,13 @@ func healthOf(p interface {
 
 // workspaceLife is the manager with its tick loop.
 type workspaceLife struct {
-	mgr    *wslife.Manager
-	act    *workspaceActivity
-	cancel context.CancelFunc
-	done   chan struct{}
-	ctx    context.Context
-	began  bool
+	artifactMax int64 // artifact_max_bytes: the bound of an export (WS-DELETE-2)
+	mgr         *wslife.Manager
+	act         *workspaceActivity
+	cancel      context.CancelFunc
+	done        chan struct{}
+	ctx         context.Context
+	began       bool
 }
 
 type lifeDeps struct {
@@ -282,7 +283,7 @@ func newWorkspaceLife(d lifeDeps) *workspaceLife {
 	m := wslife.New(wslife.Deps{Config: c, Controls: d.provider, Records: d.records, Evidence: act, Humans: d.provider, Audit: d.audit, Kind: "docker",
 		Manual: true, StartGuard: d.startGuard, Health: healthOf(d.provider), HealthWait: d.healthWait, HealthEvery: d.healthEvery, Now: d.now, Cache: cacheOf(d.provider)})
 	ctx, cancel := context.WithCancel(context.Background())
-	return &workspaceLife{mgr: m, act: act, cancel: cancel, done: make(chan struct{}), ctx: ctx}
+	return &workspaceLife{mgr: m, act: act, cancel: cancel, done: make(chan struct{}), ctx: ctx, artifactMax: c.ArtifactMaxBytes}
 }
 
 // wrap puts the lifecycle on the router's path.

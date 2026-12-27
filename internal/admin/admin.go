@@ -37,6 +37,9 @@ const (
 	OpOAuthPair    = "oauth_pair"
 	// OpOAuthDrop ends one waiting authorization request at once (D143, `cirak oauth pair --drop`).
 	OpOAuthDrop = "oauth_drop"
+	// OpWorkspaceRemove removes one workspace (WS-DELETE-2, ADR-038 A14 slice 3, `cirak workspace delete`): export, archive, delete. It is the service user's own act on the admin socket
+	// and takes the workspace, a ticket and the workspace's ID typed again as the confirmation.
+	OpWorkspaceRemove = "workspace_remove"
 	// OpHello is the versioned handshake of ADR-032 item 2: the request is exactly {"op":"hello"}, the answer names the protocol,
 	// the version and the operations this server serves. It is read-only and writes no audit line.
 	OpHello = "hello"
@@ -70,6 +73,8 @@ type Request struct {
 	AllowMissingUserMessage bool   `json:"allow_missing_user_message,omitempty"`
 	// RequestID names the pending authorization request of OpOAuthPair.
 	RequestID string `json:"request_id,omitempty"`
+	// Confirm is the workspace ID typed again by the person (OpWorkspaceRemove); every other operation refuses it.
+	Confirm string `json:"confirm,omitempty"`
 	// WorkspaceID names the workspace of OpWorkspaceCacheClear (WS-CLEAN-2); every other operation refuses it.
 	WorkspaceID string `json:"workspace_id,omitempty"`
 }
@@ -128,7 +133,7 @@ type Report struct {
 }
 
 // ops is the operation list of OpHello, in a fixed order.
-var ops = []string{OpHello, OpStatus, OpReleaseGuard, OpWorkspaceCacheClear}
+var ops = []string{OpHello, OpStatus, OpReleaseGuard, OpWorkspaceCacheClear, OpWorkspaceRemove}
 
 // Response is the JSON evidence returned to the operator.
 type Response struct {
@@ -184,6 +189,8 @@ type Server struct {
 	Claude ClaudeReleaser
 	// Workspaces clears a stopped workspace's download cache (OpWorkspaceCacheClear, WS-CLEAN-2); nil refuses it.
 	Workspaces WorkspaceCacheClearer
+	// Remover removes a workspace (OpWorkspaceRemove, WS-DELETE-2); nil refuses it.
+	Remover WorkspaceRemover
 	// UID is the only peer UID accepted (the service user's effective UID).
 	UID int
 	// Settle overrides the release settle interval (0: the manager default).
@@ -348,6 +355,12 @@ func (s *Server) serveConn(base context.Context, conn net.Conn) {
 		defer ccancel()
 		ctx = cctx
 	}
+	if req.Op == OpWorkspaceRemove { // a removal exports a work tree: it has the longest bound
+		_ = conn.SetDeadline(time.Now().Add(WorkspaceRemoveTimeout + 15*time.Second))
+		cctx, ccancel := context.WithTimeout(base, WorkspaceRemoveTimeout+10*time.Second)
+		defer ccancel()
+		ctx = cctx
+	}
 	s.reply(conn, s.Handle(ctx, req, principal))
 }
 
@@ -402,7 +415,7 @@ func (s *Server) listener() *Listener {
 // exactly one audit line; the read-only hello and status operations write none.
 func (s *Server) Handle(ctx context.Context, req Request, principal string) Response {
 	if req.Op == OpHello {
-		if req.SessionID != "" || req.ExecutionID != "" || req.Ticket != "" || req.AllowMissingUserMessage || req.RequestID != "" || req.WorkspaceID != "" {
+		if req.SessionID != "" || req.ExecutionID != "" || req.Ticket != "" || req.AllowMissingUserMessage || req.RequestID != "" || req.WorkspaceID != "" || req.Confirm != "" {
 			// the hello request is exactly {"op":"hello"} on the server side too (#986 A P3-6): refused and audited
 			// like any malformed request
 			return s.refuse(principal, req, nil, execution.Fail("INVALID_INPUT", "hello takes no fields"))
@@ -429,11 +442,14 @@ func (s *Server) Handle(ctx context.Context, req Request, principal string) Resp
 	if req.Op == OpWorkspaceCacheClear {
 		return s.handleWorkspaceClear(ctx, req, principal)
 	}
+	if req.Op == OpWorkspaceRemove {
+		return s.handleWorkspaceRemove(ctx, req, principal)
+	}
 	if req.Op != OpReleaseGuard {
 		return s.refuse(principal, req, nil, execution.Fail("INVALID_INPUT", "unsupported operation"))
 	}
-	if req.WorkspaceID != "" || req.RequestID != "" {
-		return s.refuse(principal, req, nil, execution.Fail("INVALID_INPUT", "release_guard takes no workspace and no request id"))
+	if req.WorkspaceID != "" || req.RequestID != "" || req.Confirm != "" {
+		return s.refuse(principal, req, nil, execution.Fail("INVALID_INPUT", "release_guard takes no workspace, no request id and no confirmation"))
 	}
 	if !ValidTicket(req.Ticket) {
 		return s.refuse(principal, req, nil, execution.Fail("INVALID_INPUT", "ticket must match [A-Za-z0-9._-]{1,64}"))
@@ -466,7 +482,7 @@ func shortRequestID(id string) string {
 // handleOAuth is the operator's side of the consent (ADR-039 S2). Listing is read-only and writes no audit line; pairing and dropping write one each, with the short request id and never the code.
 func (s *Server) handleOAuth(req Request, principal string) Response {
 	if req.Op == OpOAuthPending {
-		if req.SessionID != "" || req.ExecutionID != "" || req.Ticket != "" || req.AllowMissingUserMessage || req.RequestID != "" || req.WorkspaceID != "" {
+		if req.SessionID != "" || req.ExecutionID != "" || req.Ticket != "" || req.AllowMissingUserMessage || req.RequestID != "" || req.WorkspaceID != "" || req.Confirm != "" {
 			return Response{Outcome: "refused", Error: &execution.Error{Code: "INVALID_INPUT", Message: "oauth_pending takes no fields"}}
 		}
 		return Response{Outcome: "ok", OAuthPending: s.OAuth.PendingRequests()}
@@ -475,7 +491,7 @@ func (s *Server) handleOAuth(req Request, principal string) Response {
 	if log == nil {
 		log = slog.Default()
 	}
-	if req.SessionID != "" || req.ExecutionID != "" || req.Ticket != "" || req.AllowMissingUserMessage || req.WorkspaceID != "" || !requestIDPattern.MatchString(req.RequestID) {
+	if req.SessionID != "" || req.ExecutionID != "" || req.Ticket != "" || req.AllowMissingUserMessage || req.WorkspaceID != "" || req.Confirm != "" || !requestIDPattern.MatchString(req.RequestID) {
 		log.Info("oauth pairing", "event", "oauth_pair", "tool", "admin", "principal", principal, "outcome", "refused", "error_code", "INVALID_INPUT")
 		return Response{Outcome: "refused", Error: &execution.Error{Code: "INVALID_INPUT", Message: "oauth_pair takes one request_id"}}
 	}
