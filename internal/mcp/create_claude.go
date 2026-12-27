@@ -338,6 +338,15 @@ func mainFirstSentence(names []string) string {
 	return fmt.Sprintf("%s: a further workspace is made only after the project's workspace main; open the project without workspace (or with workspace main) first (it has: %s)", ReasonMainFirst, namesText(names))
 }
 
+// ReasonAgentLayout is the closed word of another agent asked for in a workspace made before agents could share one (layout 1: its one agent is main): WALK-23 found it told only as "could not
+// be made or started", which says neither why nor what to do.
+const ReasonAgentLayout = "workspace_agent_layout"
+
+// agentLayoutSentence is the closed sentence of workspace_agent_layout: why, and the two ways on (nothing from a source is in it).
+func agentLayoutSentence() string {
+	return ReasonAgentLayout + ": this project's workspace was made before several agents could share one, so it has the one agent main and no other agent can be added to it; open the project without an agent name to use it, or have a second workspace made for the project (the number of workspaces is set in the Cirak console, on the project's page)"
+}
+
 func (e *WorkspaceError) Error() string { return "workspace: " + e.Reason }
 func (e *WorkspaceError) Unwrap() error { return e.Err }
 
@@ -362,6 +371,8 @@ func workspaceRefusal(err error) error {
 		return execution.Fail("FORBIDDEN", workspacesFullSentence(we.Limit, we.Names))
 	case errors.As(err, &we) && we.Reason == ReasonMainFirst:
 		return execution.Fail("FORBIDDEN", mainFirstSentence(we.Names))
+	case errors.As(err, &we) && we.Reason == ReasonAgentLayout:
+		return execution.Fail("FORBIDDEN", agentLayoutSentence())
 	case errors.As(err, &we) && we.Reason != "":
 		return execution.Fail("FORBIDDEN", we.Reason+": the workspace could not be made or started")
 	}
