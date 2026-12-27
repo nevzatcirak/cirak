@@ -327,3 +327,21 @@ func TestTheNewWordsHaveSentencesAndTheSwitchFileIs0600(t *testing.T) {
 		t.Errorf("%v %v", fi, err)
 	}
 }
+
+// A public yes belongs to a switch that is on: said while switching off (or sent by a careless caller), it is not kept, so the next switch-on must say it again.
+func TestAPublicYesSaidWhileSwitchingOffIsNotKept(t *testing.T) {
+	dir := t.TempDir()
+	sw := NewSwitches(dir, filepath.Join(dir, "tok"), false)
+	if err := sw.SetProject("api", false, true, "op"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := sw.View("api"); err != nil || v.PublicOK || v.ProjectOn {
+		t.Fatalf("off with a yes: %+v %v", v, err)
+	}
+	if err := sw.SetProject("api", true, false, "op"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := sw.View("api"); v.PublicOK {
+		t.Fatalf("a yes that was never said on: %+v", v)
+	}
+}
