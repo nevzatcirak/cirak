@@ -713,3 +713,7 @@ This amends section 12 and answers its open DESIGN-QUESTION 3 the way D110 decid
 - Every check of the S5 write amendment: `Origin` required and exactly `https://<console host>`, `X-Cirak-Console-Action: 1` once, `Sec-Fetch-Site: same-origin`, no query, `application/json`, a strict body of at most 4 KiB; plus a **per-request token** made by the Bridge for the pending request (bound to the request id and the console session, single use). Typing the fingerprint is not a CSRF defence (the attacker who starts the request knows it).
 - **A second factor on the approval** that the Bridge can verify (not a GitHub re-login, which cannot be proven): this is the content of the DESIGN-QUESTION's option (b).
 - The cookie's `SameSite` is read from the deployed configuration, not assumed.
+
+## 15. Amendment A4: console login through a generic OIDC provider (LOGIN-OIDC, task #2020, D141, D144, PROPOSED)
+
+A record, no code, rc.24: where a second (OIDC) login lives, how the gate checks a fresh login (`auth_time`), the identity `(iss, sub)`, the states of a provider and the way back in, and a checklist for Keycloak and Shyntr. See `ADR-031-A4-login-through-a-generic-oidc-provider.md`. It changes sections 2 and 3 only if its DESIGN-QUESTIONs are answered so.
