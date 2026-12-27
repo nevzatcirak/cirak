@@ -3,6 +3,74 @@
 Operator-facing changes that need an action on upgrade. The GitHub release page carries the generated changelog; this file carries what an
 operator must do.
 
+## v0.1.0-rc.23 (what main holds at the cut-off; see the last part for what is not in it)
+
+This part is written for the person who runs Cirak and its workspaces. The names of the records behind each item are in the last part, "For the reader of the records".
+
+### Before you upgrade
+
+1. **Copy two files.** This release writes new fields into `workspaces.json` (in the overlay directory under `workspace.state_dir`) and `projects.json` (in the projects directory). An older release cannot read them. Before you upgrade, in each of those two directories:
+   `cp workspaces.json workspaces.json.rc22` and `cp projects.json projects.json.rc22`.
+2. **Going back.** To go back to rc.22: stop the service, install the older release, put the two copies back, start it. Without the copies the older release refuses the files (no workspace can be listed, started or stopped, and a Bridge with projects does not start): it is a refusal, nothing is lost. A workspace made after the upgrade, and a limit set in the console, are not in the copies; the older release does not know that workspace, its container stays.
+3. **Disk.** Every new workspace needs at least **10 GiB free** on the disk of `workspace.state_dir` (more for a template with a large disk setting: twice its `disk_gib`) at the time it is made and each time it starts, and so does every new agent copied into a workspace. A start or a creation that cannot have it is refused with `workspace_quota` (`agent_no_space` for an agent's copy) and nothing is made.
+4. **Parts folder.** Build and pin the new parts folder as you did for rc.22 (`cirak workspace apps build`, then the template's pin). Existing workspaces are no longer refused for it (see "A workspace survives an upgrade").
+
+### Several agents of a project in one container
+
+A project's workspace now holds each agent in its own directory (`/work/<agent>`), with its own clone of the project and its own branch (`cirak/<agent>`). `create_session` for a project takes an optional `agent` name (lowercase letters, digits and `-`, starting with a letter, at most 16): a name that is there is that agent, a new name copies a new agent in (the project's clone is refreshed first; when the refresh fails the copy is made from what is there and the answer says so), and no name starts a new one. `list_catalog` names the workspaces and their agents. At most `max_runs` runs go at once in one workspace (the project's own number when it is set in the console, else the template's key, default 4, at most 16; a change counts at the next run); one more is refused with `workspace_runs_full` and a plain sentence, it is not queued.
+The console's page of a project lists its workspaces (name and state) and, for each, its agents: the directory in the container, the branch, whether a run is going there now and when it last ran. The list of projects reads none of this; only the page of one project does.
+**Who is affected.** Everyone who opens a project from Chat. **What to do.** Nothing. A workspace that was made before this release keeps its old shape (the repository is `/work` itself, one agent, `main`) and any other agent name is refused there with `workspace_agent_layout`; an existing project's workspace is not converted in this release, and removing one to make it again is not available yet (see the last part).
+
+### A second workspace for a project
+
+A project can have more than one workspace, each with its own container and its own agents, so that for example four agents run as two and two. In the console's limits form of a project there is now a number of workspaces (default 1, at most 16). `create_session` for a project takes an optional `workspace` name (same shape as an agent name, starting with a letter, with the project; `main` is the project's first workspace and is what every existing project already has). The answer names the workspace, and `list_catalog` lists every workspace of a project, `main` first. At the number, Chat gets `workspace_names_full` with the number and where it is set. **Lowering the number never removes a workspace.** A second workspace is made like the first (its own clone, its own agents) and counts against the same limits and the same host bounds. A further name is made only while the project's `main` exists; before that, Chat gets `workspace_main_first` with the names that exist, so the default keeps its place.
+**A project made on rc.22 or before** keeps its one workspace as it is: one agent, `main`, on the repository itself. Raising the number to 2 gives the project a second workspace in the new shape, where several agents work, each in its own directory and branch.
+A new key `workspace.host_disk_gib` (default: the size of the file system under `workspace.state_dir` less 10 GiB) bounds the sum of the disk settings of all workspaces: past it, a new workspace is refused with `workspace_disk_full` and a console raise of a disk setting is refused with `disk_full`. It is not counted where a disk quota (xfs project quota) is in force.
+**Who is affected.** Operators who want to split a project's agents; nobody else. **What to do.** Nothing. To use it, raise the number of workspaces of the project in the console, then name the workspace in `create_session`. **Going back:** a record of a further workspace and a project that has a number carry fields an older release refuses; the copies of the two files you took before the upgrade have neither.
+
+### Limits of a project, set in the console
+
+The console has a **Projects** page (when the Bridge runs the Docker provider and `console.projects_socket` is set): for each project it shows memory, CPUs, processes, disk and the number of runs at once, whether each comes from the template or was set for the project, and the most the template allows; a form changes them. The Bridge checks the numbers again (the template's ceilings, and the sum of the memory limits of the running workspaces against `workspace.host_memory_mib`, default three quarters of the host's memory) and answers with the numbers when it refuses. A new key `workspace.host_memory_mib` bounds that sum; a start that would pass it is refused with `workspace_host_full`. Templates may name ceilings (`max_memory_mib`, `max_cpus`, `max_pids`, `max_disk_gib`).
+**A change reaches the workspaces that exist.** When you save, the Bridge applies the new numbers to every workspace of the project and the form says how it went. **A raise** (more memory, more CPUs, more processes) is applied **at once**, also to a running workspace, after the sum of the memory limits of the running workspaces has been checked against the host's bound (over it, the raise is refused with `workspace_host_full` and nothing is sent). **Fewer CPUs or fewer processes** are applied at once too. **A lower memory** is never applied under a run that is going: it waits, and is applied when the workspace is stopped and started again (the form says how many wait). A workspace that cannot be changed now is tried again at its next start. A change is written to the workspace's record only after the daemon has accepted it. A container is made with a memory limit and no extra swap (on a host whose kernel does not account swap, the daemon's own rule applies).
+The project's page also shows **what the running workspaces use now** against their limits (memory and processes, summed over the running workspaces of the project) when you open it.
+**CPU needs delegation.** A rootless daemon can only limit CPUs when the `cpu` controller is delegated to its user's manager (`Delegate=cpu cpuset io memory pids`, which `workspace-host.sh apply` writes). `workspace-host.sh verify` now has a line for it (`the daemon can limit CPU`, or a failed probe naming the fix). Without it the daemon refuses to make a container with a CPU limit, so no workspace can be made until it is fixed. Read from the daemon's source; not yet seen on a live host.
+**What to do.** Nothing; set limits only if you want other values than the template's. The page and its form need `console.projects_socket` set (and the Docker provider); without it the console has no Projects page. After the upgrade run `workspace-host.sh verify` once.
+
+### A workspace survives an upgrade
+
+After an upgrade the workspaces of the earlier release are no longer refused because Cirak's own parts folder changed (`apps-rcNN`) or its container shape changed. A **stopped** workspace whose container another release made is built again, from its record and today's configuration, **at its next start**; a running one is never touched. What is lost by it: `/tmp` and processes left running. What is kept: the files and uncommitted changes in `/work`, the Claude sessions, the downloads cache, the editor data. A container that someone else changed is never replaced; it stays refused (`workspace_work_body`), and a container of an earlier release that still waits is refused with the plainer `workspace_work_old` until it is stopped and started.
+**What to do.** Nothing, except that a workspace you have not stopped yet is replaced the first time it is stopped and started. A container of rc.22 that differs from the new shape only in its swap setting counts as an earlier release's too, and is built again the same way.
+
+### Clear a workspace's downloads
+
+A stopped workspace's page in the console has a **Downloads** part (size and limit) and a **Clear downloads** button (the console's workspaces socket must be on); the command is `cirak workspace cache clear <id> --ticket <ticket>`, run as the service user. It empties the package caches (Go modules, npm, Maven, pip) and the installed toolchains with the workspace's own user, so read-only trees a tool made are removed too. Nothing else of the workspace changes.
+
+### Toolchains by version
+
+When a workspace is opened (its container is started), before the first prompt is answered, Cirak looks at the project's version files (`.tool-versions`, `.nvmrc`, `.node-version`, `.java-version`, `.sdkmanrc`, `.python-version`, `go.mod`, `package.json`, `pom.xml`, the Gradle files) in the agent's own directory and installs the Java, Node, Python or Go it asks for, if the image does not already have it, into the workspace's downloads. It goes through the workspace's own egress proxy, to the vendors' own addresses only (https, the checksum checked, at most 600 MB and ten minutes). A project that asks for nothing the image lacks costs one short step and makes no request; what is already installed makes none either. A second agent copied into a running workspace gets the same step for its own directory.
+A run then has the installed toolchains first on its `PATH` (and `JAVA_HOME` for Java) when its own version files asked for them; another agent's version files do not change it. The console shows **Preparing** for a workspace while this runs, and `create_session`'s answer carries `tool_problems`: one plain sentence for each toolchain that could not be installed (for example "Node 22.99.0 was not installed: the vendor lists no such version."), at most eight. **A problem never stops the workspace from opening**; it works with what the image has. It is off for the `untrusted` template.
+**Who is affected.** Projects with version files that name something the image lacks; their first open takes longer (bounded at about ten minutes). **What to do.** If a toolchain "could not be reached", name the vendor's address in the template's egress set. Nothing else.
+
+### Sign-in with OAuth is there, and off
+
+The pieces of an OAuth sign-in (a store of grants with an owner, the pairing-code page of `/authorize`, `cirak oauth pair`) are in, behind `auth.mode` (`both` or `oauth`) and `auth.oauth_store`. With the default `auth.mode: bearer` nothing changes: `/authorize` is refused as before and no store file is opened. **What to do.** Nothing; do not turn it on yet, it is not complete (no token endpoint).
+
+### A container run starts again (hotfix)
+
+On rc.22 every run in a workspace container could be refused at its start (`IDENTITY_MISMATCH`, four plugins) because the Claude CLI reports its own four built-in plugins. A run now accepts exactly those; an MCP server or an unknown plugin is still refused.
+
+### What is not in this release
+
+- **Removing a workspace** (a person's act, with an export of the work tree first): the Bridge's removal chain is in but is still refused in production (`workspace_export_off`), because the export source and the console button are not merged.
+- **Archiving one agent** of a workspace from the console (the agent's directory stays until the workspace goes).
+- **The out-of-memory sentence** (a run killed for memory is not yet said plainly; the daemon's own record of it is there).
+- **Sign-in with another provider (OIDC)**, and the OAuth token endpoint.
+This list is rebuilt from the open pull requests at tag time; anything merged by then moves into a part above.
+
+### For the reader of the records
+
+Several agents: ADR-022 A2 section 11 (SHARE-1, SHARE-2). A second workspace: ADR-022 A2 section 12 (SPLIT-1, `workspace_main_first`). Limits: ADR-022 A2 section 10 (LIMITS-1, LIMITS-FORM, LIMITS-2), `docs/CONTRACTS.md`. Upgrade: ADR-038 A15 (WS-UPGRADE, `workspace_work_old`). Downloads: ADR-038 A12 (WS-CLEAN-2). Toolchains: ADR-038 A11 (slice 1, and slice 2 (a) to (c): TOOLCHAIN-3, the first-open installer). Removal: ADR-038 A14 (slice 1). OAuth: ADR-039 (S1, S2). Going back: `docs/QUICKSTART.md` section 8.
+
 ## v0.1.0-rc.15 (what main holds at the cut-off; the rest is listed as upcoming)
 
 Entries are written from the merged pull requests since v0.1.0-rc.14 (main at 2026-12-20 19:02 +03:00). The cut-off takes whatever is merged by then, so the last entry is a list of work that is **not in this release** and may change.
