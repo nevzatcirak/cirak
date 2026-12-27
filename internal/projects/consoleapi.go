@@ -60,6 +60,7 @@ type consoleHandler struct {
 	onb    Onboarder
 	audit  func(ConsoleAudit)
 	limits LimitsChecker
+	apply  LimitsApplier
 
 	mu      sync.Mutex
 	records map[string]registerRecord
@@ -79,13 +80,19 @@ func NewConsoleHandler(reg *Registry, onb Onboarder, audit func(ConsoleAudit)) h
 // NewConsoleHandlerWithLimits is NewConsoleHandler with the check of the limits route: the Bridge, which alone knows the templates' ceilings and the host's memory, supplies it. Without
 // one (nil) the limits route is FORBIDDEN `limits_disabled`: a process that cannot check a value does not store it.
 func NewConsoleHandlerWithLimits(reg *Registry, onb Onboarder, audit func(ConsoleAudit), limits LimitsChecker) http.Handler {
+	return NewConsoleHandlerWithLimitsApplied(reg, onb, audit, limits, nil)
+}
+
+// NewConsoleHandlerWithLimitsApplied is NewConsoleHandlerWithLimits with what happens after a setting is stored (LIMITS-2): the Bridge brings the project's existing workspaces to it in place
+// and the answer says how many were changed at once, how many wait (a lower memory waits for a stop) and how many could not be changed. Nil: nothing is applied to a workspace that exists.
+func NewConsoleHandlerWithLimitsApplied(reg *Registry, onb Onboarder, audit func(ConsoleAudit), limits LimitsChecker, apply LimitsApplier) http.Handler {
 	if audit == nil {
 		audit = slogConsoleAudit
 	}
 	if o, ok := onb.(*Service); ok && o == nil {
 		onb = nil // a typed nil pointer is not "enabled"
 	}
-	return &consoleHandler{reg: reg, onb: onb, audit: audit, limits: limits, records: map[string]registerRecord{}}
+	return &consoleHandler{reg: reg, onb: onb, audit: audit, limits: limits, apply: apply, records: map[string]registerRecord{}}
 }
 
 func slogConsoleAudit(a ConsoleAudit) {

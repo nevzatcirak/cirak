@@ -391,7 +391,7 @@ exact_list() { # exact_list <path> <line>...: getfacl prints exactly these entri
 docker_as() { local u=$1; shift; as_user "$u" env DOCKER_HOST="unix://$SOCK" docker "$@"; }
 
 verify() {
-  local info ver api min free
+  local info ver api min free cfs
   FAILS=0
   expect "the socket exists" is_sock "$SOCK"
   expect "the socket is 660 and $DAEMON_USER's" test "$(mode "$SOCK")/$(owner "$SOCK")" = "660/$DAEMON_USER"
@@ -400,6 +400,13 @@ verify() {
   expect "the directory's list is exactly the Bridge's --x" exact_list "$SOCK_DIR" "user::rwx" "user:$BRIDGE_USER:--x" "group::---" "mask::--x" "other::---" "default:user::rw-" "default:user:$BRIDGE_USER:rw-" "default:group::---" "default:mask::rw-" "default:other::---"
   info=$(docker_as "$DAEMON_USER" info --format '{{json .SecurityOptions}}' 2>/dev/null || true)
   case "$info" in *'"name=rootless"'*) ok "the daemon is rootless" ;; *) warn "FAILED: the daemon does not say name=rootless"; FAILS=$((FAILS+1)) ;; esac
+  # LIMITS-2 (ADR-022 A2 5.2): the daemon says whether it can limit CPU. A rootless daemon can only where the cpu controller is delegated to its user's manager (Delegate=cpu ... in $DELEGATE_CONF);
+  # without it the daemon refuses a container made with a CPU limit ("NanoCPUs can not be set, as your kernel does not support CPU CFS scheduler or the cgroup is not mounted"), and every workspace is.
+  cfs=$(docker_as "$DAEMON_USER" info --format '{{.CPUCfsQuota}}' 2>/dev/null || true)
+  case "$cfs" in
+    true) ok "the daemon can limit CPU (the cpu controller is delegated to $DAEMON_USER's manager)" ;;
+    *) warn "FAILED: the daemon cannot limit CPU (CpuCfsQuota is '$cfs'): a workspace cannot be made with a CPU limit; delegate the cpu controller (Delegate=cpu cpuset io memory pids in $DELEGATE_CONF), log $DAEMON_USER's manager out and in, and run verify again"; FAILS=$((FAILS+1)) ;;
+  esac
   ver=$(docker_as "$DAEMON_USER" version --format 'server {{.Server.Version}} API {{.Server.APIVersion}} min {{.Server.MinAPIVersion}}' 2>/dev/null || true)
   api=$(printf '%s\n' "$ver" | sed -n 's/.* API \([0-9.]*\) min .*/\1/p'); min=$(printf '%s\n' "$ver" | sed -n 's/.* min \([0-9.]*\).*/\1/p')
   if [ -n "$api" ] && [ -n "$min" ] && version_ge "$api" "$API_WANT" && version_ge "$API_WANT" "$min"; then ok "API $api (min $min) includes v$API_WANT"; else warn "FAILED: the server's API range ($ver) does not include v$API_WANT"; FAILS=$((FAILS+1)); fi

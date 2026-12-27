@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
 
 // LIMITS-1 (ADR-022 A2 sections 5.1 and 5.4, D139 DQ-9 and DQ-10): the console's limits are checked as a whole against the template's ceilings and the host's memory before any is stored,
@@ -204,6 +206,108 @@ func TestTheLimitsPolicyRefusesAValueUnderTheFloorWithTheFloor(t *testing.T) {
 		if r := p.check("shyntr", ok); r != nil {
 			t.Errorf("%+v refused: %+v", ok, r)
 		}
+	}
+}
+
+type getStub map[string]projects.Entry
+
+func (g getStub) Get(n string) (projects.Entry, bool) { e, ok := g[n]; return e, ok }
+
+// LIMITS-2: a workspace wants the limits its project's settings give under its template, and nothing where there are none to give.
+func TestAWorkspaceWantsItsProjectsSettingsUnderItsTemplateAndNothingElse(t *testing.T) {
+	ts := policyOf(t, 6144, 0).templates
+	rec := func(project, tpl string) workspace.Record {
+		return workspace.Record{Template: tpl, Binding: workspace.Binding{Project: project}}
+	}
+	want := wantedLimits(getStub{
+		"set":     {Name: "set", Limits: &projects.Limits{MemoryMiB: 3072, PIDs: 256}},
+		"over":    {Name: "over", Limits: &projects.Limits{MemoryMiB: 99999}},
+		"nothing": {Name: "nothing"},
+		"zero":    {Name: "zero", Limits: &projects.Limits{}},
+	}, ts)
+	ctx := context.Background()
+	if got, ok := want(ctx, rec("set", "go-worker")); !ok || got != (workspace.Limits{MemoryMiB: 3072, CPUs: 2, PIDs: 256, DiskGiB: 20}) {
+		t.Errorf("a project with settings: %+v %v", got, ok)
+	}
+	for name, r := range map[string]workspace.Record{
+		"no project": rec("", "go-worker"), "an unknown project": rec("ghost", "go-worker"), "a project without settings": rec("nothing", "go-worker"), "all zero settings": rec("zero", "go-worker"),
+		"a template that is gone": rec("set", "gone"), "settings over the template's ceiling": rec("over", "go-worker"),
+	} {
+		if got, ok := want(ctx, r); ok || !got.IsZero() {
+			t.Errorf("%s: %+v %v", name, got, ok)
+		}
+	}
+	if _, ok := wantedLimits(nil, ts)(ctx, rec("set", "go-worker")); ok {
+		t.Error("no registry")
+	}
+	if _, ok := wantedLimits(getStub{"set": {Limits: &projects.Limits{CPUs: 1}}}, nil)(ctx, rec("set", "go-worker")); ok {
+		t.Error("no templates")
+	}
+}
+
+func TestNoApplierWithoutAWorkspaceRuntime(t *testing.T) {
+	if limitsApplier(nil) != nil || limitsApplier(&workspaceRuntime{}) != nil {
+		t.Error("an applier without a provider")
+	}
+}
+
+func TestTheApplicationCountsEachWorkspaceOfTheProjectAndOnlyThose(t *testing.T) {
+	mk := func(id, project string) workspace.Record {
+		return workspace.Record{ID: workspace.ID(id), Binding: workspace.Binding{Project: project}}
+	}
+	recs := []workspace.Record{mk("ws_a", "api"), mk("ws_b", "api"), mk("ws_c", "api"), mk("ws_d", "api"), mk("ws_e", "api"), mk("ws_o", "other")}
+	var asked []workspace.ID
+	got := applyProjectLimits(context.Background(), "api", func(context.Context) ([]workspace.Record, error) { return recs, nil },
+		func(_ context.Context, id workspace.ID) (docker.LimitsEffect, error) {
+			asked = append(asked, id)
+			switch id {
+			case "ws_a", "ws_b":
+				return docker.LimitsApplied, nil
+			case "ws_c":
+				return docker.LimitsWaits, nil
+			case "ws_d":
+				return docker.LimitsSame, nil
+			}
+			return docker.LimitsSame, errors.New("host full")
+		})
+	if got != (projects.LimitsEffect{Now: 2, Waiting: 1, Failed: 1}) || len(asked) != 5 {
+		t.Errorf("%+v %v", got, asked)
+	}
+	if got := applyProjectLimits(context.Background(), "api", func(context.Context) ([]workspace.Record, error) { return nil, errors.New("x") }, nil); got.Failed != 1 {
+		t.Errorf("an unreadable registry: %+v", got)
+	}
+}
+
+func TestTheUseOfAProjectSumsTheRunningWorkspacesAgainstTheirRecordedLimits(t *testing.T) {
+	ts := policyOf(t, 6144, 0).templates
+	mk := func(id, project string, l workspace.Limits) workspace.Record {
+		return workspace.Record{ID: workspace.ID(id), Template: "go-worker", Binding: workspace.Binding{Project: project}, Limits: l}
+	}
+	recs := []workspace.Record{mk("ws_a", "api", workspace.Limits{MemoryMiB: 2048, CPUs: 1, PIDs: 256, DiskGiB: 10}), mk("ws_b", "api", workspace.Limits{}), mk("ws_c", "api", workspace.Limits{MemoryMiB: 512, CPUs: 1, PIDs: 64, DiskGiB: 1}),
+		mk("ws_o", "other", workspace.Limits{MemoryMiB: 9999, CPUs: 1, PIDs: 99, DiskGiB: 1})}
+	list := func(context.Context) ([]workspace.Record, error) { return recs, nil }
+	var asked []workspace.ID
+	got, err := projectUse(context.Background(), "api", ts, list, func(_ context.Context, id workspace.ID) (docker.Usage, bool, error) {
+		asked = append(asked, id)
+		switch id {
+		case "ws_a":
+			return docker.Usage{MemoryMiB: 100, PIDs: 10}, true, nil
+		case "ws_b":
+			return docker.Usage{MemoryMiB: 200, PIDs: 20}, true, nil
+		}
+		return docker.Usage{}, false, nil // ws_c does not run
+	})
+	// ws_b has no recorded limits: its template's own (4096 MiB, 1024 processes)
+	if err != nil || got != (dashboard.ProjectUse{Running: 2, MemoryMiB: 300, MemoryLimit: 2048 + 4096, PIDs: 30, PIDsLimit: 256 + 1024}) || len(asked) != 3 {
+		t.Errorf("%+v %v %v", got, err, asked)
+	}
+	if _, err := projectUse(context.Background(), "api", ts, list, func(context.Context, workspace.ID) (docker.Usage, bool, error) {
+		return docker.Usage{}, false, errors.New("daemon")
+	}); err == nil {
+		t.Error("a failing sample gave a partial number")
+	}
+	if _, err := projectUse(context.Background(), "api", ts, func(context.Context) ([]workspace.Record, error) { return nil, errors.New("x") }, nil); err == nil {
+		t.Error("an unreadable registry")
 	}
 }
 

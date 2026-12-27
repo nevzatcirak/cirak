@@ -522,7 +522,7 @@ func TestHostScriptVerifyHasTeethAndControls(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("verify %d:\n%s", code, out)
 		}
-		mustHave(t, out, "the daemon is rootless", "cirak connects to the socket", "cirak-oc cannot connect", "nobody cannot connect", "control: cirak reads the profile store",
+		mustHave(t, out, "the daemon is rootless", "the daemon can limit CPU", "cirak connects to the socket", "cirak-oc cannot connect", "nobody cannot connect", "control: cirak reads the profile store",
 			"cirak-ws cannot read the profile store", "control: cirak reads bridge-id", "cirak-ws cannot read bridge-id", "cirak-ws cannot read or list "+hwSD, "free disk")
 		h.assertSafe()
 	})
@@ -530,10 +530,12 @@ func TestHostScriptVerifyHasTeethAndControls(t *testing.T) {
 		mod  func(h *hostWorld)
 		want string
 	}{
-		"the daemon is not rootless": {func(h *hostWorld) { h.setenv(`STUB_SECURITY=["name=seccomp,profile=builtin"]`) }, "does not say name=rootless"},
-		"the API is too old":         {func(h *hostWorld) { h.setenv("STUB_VERSION=server 20.10 API 1.40 min 1.12") }, "does not include v1.44"},
-		"Docker 24 is too old":       {func(h *hostWorld) { h.setenv("STUB_VERSION=server 24.0.9 API 1.43 min 1.12") }, "does not include v1.44"},
-		"the minimum is too new":     {func(h *hostWorld) { h.setenv("STUB_VERSION=server 30.0 API 1.60 min 1.50") }, "does not include v1.44"},
+		"the daemon is not rootless":  {func(h *hostWorld) { h.setenv(`STUB_SECURITY=["name=seccomp,profile=builtin"]`) }, "does not say name=rootless"},
+		"the daemon cannot limit CPU": {func(h *hostWorld) { h.setenv("STUB_CPUCFS=false") }, "the daemon cannot limit CPU"},
+		"the CPU answer is empty":     {func(h *hostWorld) { h.setenv("STUB_CPUCFS=") }, "the daemon cannot limit CPU"},
+		"the API is too old":          {func(h *hostWorld) { h.setenv("STUB_VERSION=server 20.10 API 1.40 min 1.12") }, "does not include v1.44"},
+		"Docker 24 is too old":        {func(h *hostWorld) { h.setenv("STUB_VERSION=server 24.0.9 API 1.43 min 1.12") }, "does not include v1.44"},
+		"the minimum is too new":      {func(h *hostWorld) { h.setenv("STUB_VERSION=server 30.0 API 1.60 min 1.50") }, "does not include v1.44"},
 		"a stranger may connect": {func(h *hostWorld) {
 			h.meta(hwSock, "cirak-ws", "cirak-ws", "666", "socket")
 			h.file("acl/%run%cirak-ws-sock%docker.sock", "user::rw-\nuser:cirak:rw-\nuser:nobody:rw-\ngroup::---\nmask::rw-\nother::---\n")
