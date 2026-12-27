@@ -392,4 +392,3 @@ The record stays **PROPOSED**; this section says what was built for section 5 an
 6. A removed workspace answers `publish_no_commits`, "nothing new on the agent's branch".
 
 The maintainer's page is `docs/deploy/PUBLISHING_RUNBOOK.md`. The record stays PROPOSED; no D-item is changed.
-
