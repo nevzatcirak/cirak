@@ -1246,6 +1246,8 @@ for the call after it, held only as bytes for those calls and wiped after them (
 line, a URL, an argv or an environment, and a helper answer that is not one header-safe value (printable ASCII, no space, at most 255 bytes, one `password=` line) is `publish_no_credential`. The
 audit line `workspace_publish` gains `pr` (the number) and `pr_outcome` (`opened`, `existing`, `replayed` or `refused:<word>`); its `outcome` is `replayed` for a replay.
 
+**FIX-2172 (task #2180).** A character reference (`&#...` or `&name;`) in the title or the body is `publish_pr_mention` (GitHub mentions in the rendered text). The body refuses format characters (bidi, zero width, BOM, soft hyphen, tag characters; U+200D allowed) and private-use characters as `publish_pr_text`. The helper's token may be up to 300 bytes. A replay says the recorded `draft`. The base is the branch the Bridge's clone was made with. Idempotency keeps the last key of each workspace and agent (ADR-022 A3 section 13.1).
+
 ### ADR-033 S3: sessions after the clone (no new tool; the step runs inside `onboard_repository`)
 
 After a successful clone the projects service does, **per harness the project uses**, and records each outcome in the registry entry's `steps` (closed words only; a step for a

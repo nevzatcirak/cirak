@@ -336,3 +336,18 @@ The record stays **PROPOSED**; this section says what was built for section 5 an
 - **Said, not built:** the console (PUB-3); refreshing the count from the record (PUB-4); the App token (PUB-5). The open pull requests are counted from one page; the record does not lower the count
   when a pull request is merged (GitHub's list does). A proxy is not supported for the API calls (git's own pushes follow git's configuration, which the closed environment empties). GitHub's
   refusals are told in closed words only: the reason GitHub gives for a 422 is never read.
+
+### 13.1 FIX-2172 (task #2180, reviews #2178 and #2179)
+
+- **A character reference is refused (P2-1 of #2178).** GitHub finds a mention in the rendered text, so `&#64;octocat` or `&commat;octocat` would be one. Every `&#` and every `&name;` in the title or the body is `publish_pr_mention`, whatever it renders: which reference renders `@` is GitHub's table, not the Bridge's. A bare `&` is text. That GitHub would mention on a reference is UNVERIFIED (no live call); refusing costs a writer `&amp;`, nothing more.
+- **No hidden character in the body (P3-1 of both).** Like the title, the body refuses format characters (bidi overrides and isolates, zero widths, the BOM, the soft hyphen, the tag characters) and private-use characters; U+200D (the emoji joiner) is allowed.
+- **The token bound is 300 bytes**, the bound PUB-3's form saves (P3-3 of #2179).
+- **A replay says the draft state** the record kept (`draft` in the entry; P3-4 of #2178).
+- **Said, not changed:**
+  - The `@` check stays wide: an e-mail, `@Override` or `@types/node` is refused even inside a code span. Allowing a code span would mean the Bridge parses Markdown the way GitHub does, which is the gap P2-1 came from (P3-2 of #2178).
+  - Chat's text may still carry a Markdown link or image, a cross-repository reference (a back-reference event in that repository) and a closing keyword (`Fixes #2`, which closes the issue when the maintainer merges). This is the residual of PUB-DQ-6: the reader is the maintainer and the merge is theirs (P3-3 of #2178).
+  - Idempotency remembers the last key of each workspace and agent. A replay of an older key after a later publication runs again: it finds nothing new (`publish_no_commits`) or pushes the agent's newer commits, never twice the same (P3-4 of #2178, P3-2 of #2179).
+  - The base is the branch the clone was made with, not GitHub's current default. After an upstream rename the create is refused (`publish_pr_refused`), so this fails closed (P3-6 of #2178).
+  - `draft` is a default (PUB-DQ-5): with `draft: false`, a ready pull request asks the code owners for review at once (P3-7 of #2178).
+  - The `Authorization` string is Go's and is never wiped (P3-5 of #2178, as section 13 says).
+  - Go's system roots read `SSL_CERT_FILE` and `SSL_CERT_DIR` of the Bridge's own environment.

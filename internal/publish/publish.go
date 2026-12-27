@@ -89,7 +89,7 @@ var sentences = map[string]string{
 	WordBaseLost:          "the agent's repository no longer has the commit the Bridge published last (a workspace made again?); delete the branch cirak/<workspace>/<agent> on GitHub (it is the Bridge's own) and publish again",
 	WordCloneFull:         "the Bridge's clone of the project holds too much of published branches already; the operator frees it",
 	WordRecordDamaged:     "the Bridge's record of this project's publications cannot be read; the operator looks at published.json in the registry directory",
-	WordPRMention:         "the text may not mention a person with @",
+	WordPRMention:         "the text may not mention a person with @ (nor write a character reference such as &#64; or &amp;, which GitHub renders before it looks for one)",
 	WordPRText:            "a pull request needs a title of 1 to 200 printable characters on one line, and a body of at most 8 KiB of text",
 	WordPRRefused:         "GitHub refused to open the pull request (the publish token may lack the right to pull requests of this repository, or the branch cannot be compared with the default branch)",
 	WordPRRateLimited:     "GitHub's rate limit for the publish token is reached; try again later",
@@ -394,7 +394,7 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 			if e.Pending == "" && e.Commit != "" && (req.PR == nil || e.PR > 0) { // finished: its recorded outcome, and nothing is asked of GitHub or of the workspace
 				res = Result{Branch: branch, Tip: e.Commit, Replayed: true}
 				if req.PR != nil {
-					res.PR = &PRResult{Number: e.PR, URL: prURL(req.Remote, e.PR)}
+					res.PR = &PRResult{Number: e.PR, URL: prURL(req.Remote, e.PR), Draft: e.Draft}
 				}
 				return res, nil
 			}

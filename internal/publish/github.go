@@ -37,7 +37,7 @@ const (
 	ghPerPage      = 100              // the most GitHub gives in one page; more open pull requests than one page fail closed (publish_pr_limit)
 	helperTimeout  = 10 * time.Second // the credential helper's whole run
 	helperOutMax   = 4 << 10
-	tokenMaxBytes  = 255
+	tokenMaxBytes  = 300 // the bound PUB-3's form saves (a fine-grained token; review #2179 P3-3)
 	prTitleMaxRune = 200
 	prBodyMaxBytes = 8 << 10
 )
@@ -114,14 +114,40 @@ func checkPRText(pr *PullRequest) *Error {
 		}
 	}
 	for _, c := range b {
-		if c != '\n' && c != '\t' && c != '\r' && (unicode.IsControl(c) || c == ' ' || c == ' ') {
+		if c != '\n' && c != '\t' && c != '\r' && (unicode.IsControl(c) || c == '\u2028' || c == '\u2029') {
+			return fail(WordPRText)
+		}
+		// FIX-2172 (P3-1 of reviews #2178 and #2179): no hidden text a reader is not shown: format characters (bidi overrides and isolates, zero widths, the BOM, the soft hyphen, the tag
+		// characters) and private-use characters; the emoji joiner U+200D only joins what is visible
+		if (unicode.Is(unicode.Cf, c) && c != '\u200D') || unicode.Is(unicode.Co, c) {
 			return fail(WordPRText)
 		}
 	}
-	if mentions(t) || mentions(b) {
+	if mentions(t) || mentions(b) || references(t) || references(b) {
 		return fail(WordPRMention)
 	}
 	return nil
+}
+
+// references is a character reference: `&#` (decimal or hexadecimal) or `&name;`. GitHub finds a mention in the RENDERED text, so `&#64;octocat` or `&commat;octocat` would be one (FIX-2172, P2-1
+// of review #2178); every reference is refused, whatever it renders, because which one renders `@` is GitHub's table and not the Bridge's. A bare `&` is text.
+func references(s string) bool {
+	for i := 0; i+1 < len(s); i++ {
+		if s[i] != '&' {
+			continue
+		}
+		if s[i+1] == '#' {
+			return true
+		}
+		j := i + 1
+		for j < len(s) && j-i <= 32 && (s[j] >= 'a' && s[j] <= 'z' || s[j] >= 'A' && s[j] <= 'Z' || j > i+1 && s[j] >= '0' && s[j] <= '9') {
+			j++
+		}
+		if j > i+1 && j < len(s) && s[j] == ';' {
+			return true
+		}
+	}
+	return false
 }
 
 // mentions is an `@` followed by a name character (a letter, a digit, `-` or `_`): what GitHub could read as a person or a team.

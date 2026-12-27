@@ -113,7 +113,7 @@ func (p *Publisher) openPR(ctx context.Context, cfg Config, req Request, branch 
 		out.Draft = req.PR.Draft
 	}
 	out.Number, out.URL, out.Existing = n, prURL(req.Remote, n), existing
-	if err := saveRecord(cfg.RegistryDir, req.Project, req.WorkspaceID, req.Workspace, req.Agent, func(e *entry) { e.PR = n; req.stamp(e) }, p.now()); err != nil {
+	if err := saveRecord(cfg.RegistryDir, req.Project, req.WorkspaceID, req.Workspace, req.Agent, func(e *entry) { e.PR, e.Draft = n, out.Draft; req.stamp(e) }, p.now()); err != nil {
 		p.log.Warn("workspace_publish_record", "project", req.Project, "outcome", "failed:record") // the pull request is open: the next call finds it by its head
 	}
 	return out

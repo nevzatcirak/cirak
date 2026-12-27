@@ -28,6 +28,7 @@ type entry struct {
 	Pending string `json:"pending,omitempty"`
 	At      string `json:"at"`
 	PR      int    `json:"pr,omitempty"`    // PUB-2: the number of the branch's pull request
+	Draft   bool   `json:"draft,omitempty"` // FIX-2172 (P3-4 of #2178): it was opened as a draft (a replay says so)
 	Key     string `json:"key,omitempty"`   // PUB-2: the hash of the idempotency_key that wrote the entry last (never the key)
 	Input   string `json:"input,omitempty"` // PUB-2: the hash of the request it was used for
 }
