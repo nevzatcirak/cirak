@@ -54,6 +54,10 @@ const (
 	// tmplWorkspaceClearCache is the twelfth (WS-CLEAN-2, ADR-038 A12 section 4): empty the download cache of one stopped workspace, proxied ONLY to console.workspaces_socket, the
 	// body exactly `{}` as for start and stop. The page asks the person to confirm first and shows the size; the Bridge refuses a running workspace (workspace_busy).
 	tmplWorkspaceClearCache = "/workspaces/{id}/clear-cache"
+	// tmplWorkspaceStopAnyway is the fifteenth (STOP-BTN, task #2123): "Stop anyway", the stop of a workspace that the plain stop refused (workspace_busy) because of what is not the
+	// Bridge's own (an attached exec, an old release's agent, an exec list the daemon cannot give). Proxied ONLY to console.workspaces_socket, the body exactly `{}`; the page asks twice,
+	// and the Bridge never stops a run of its own by it (workspace_in_use).
+	tmplWorkspaceStopAnyway = "/workspaces/{id}/stop-anyway"
 	// tmplWorkspaceRemove is the thirteenth (WS-DELETE-2, ADR-038 A14 slice 3): remove one workspace (export, archive, delete), proxied ONLY to console.workspaces_socket, the body exactly
 	// `{}`. The page makes the person read what is kept and what is lost and type the workspace's ID before it sends this; the Bridge checks everything again and no MCP tool reaches it.
 	tmplWorkspaceRemove = "/workspaces/{id}/remove"
@@ -71,12 +75,12 @@ const (
 	projectsHost = "projects.invalid" // a placeholder authority: the transport dials the socket whatever the host is
 )
 
-// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly fourteen: the three project templates (projects
+// WriteTemplates lists the POST templates the gate serves, in a fixed order. A test pins that there are exactly fifteen: the three project templates (projects
 // socket: register, onboard and, since LIMITS-1, limits), the extension approval (extensions socket), the add-worker template (workers socket, D91), the five profile templates (profiles socket, ADR-038 A2 HP1, HP4 and
-// A4 CN5) and the four workspace templates (workspaces socket, ADR-038 A6 TF1c, A12 and A14).
+// A4 CN5) and the five workspace templates (workspaces socket, ADR-038 A6 TF1c, A12, A14 and STOP-BTN).
 func WriteTemplates() []string {
 	return []string{tmplRegister, tmplOnboard, tmplLimits, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop,
-		tmplWorkspaceClearCache, tmplWorkspaceRemove}
+		tmplWorkspaceClearCache, tmplWorkspaceRemove, tmplWorkspaceStopAnyway}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -165,6 +169,8 @@ func matchWrite(raw string) (writeTarget, bool) {
 			return writeTarget{path: workspacesPrefix + id + "/stop", template: tmplWorkspaceStop, event: "workspace_stop", name: id, query: hasQuery, wsp: true}, true
 		case "clear-cache":
 			return writeTarget{path: workspacesPrefix + id + "/clear-cache", template: tmplWorkspaceClearCache, event: "workspace_clear_cache", name: id, query: hasQuery, wsp: true}, true
+		case "stop-anyway":
+			return writeTarget{path: workspacesPrefix + id + "/stop-anyway", template: tmplWorkspaceStopAnyway, event: "workspace_stop_anyway", name: id, query: hasQuery, wsp: true}, true
 		case "remove":
 			return writeTarget{path: workspacesPrefix + id + "/remove", template: tmplWorkspaceRemove, event: "workspace_remove", name: id, query: hasQuery, wsp: true}, true
 		}
@@ -441,6 +447,8 @@ func workspaceAction(wt writeTarget) string {
 		return "stop"
 	case tmplWorkspaceClearCache:
 		return "clear_cache"
+	case tmplWorkspaceStopAnyway:
+		return "stop_anyway"
 	case tmplWorkspaceRemove:
 		return "remove"
 	}

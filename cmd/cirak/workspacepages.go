@@ -107,7 +107,7 @@ func (p *workspacePages) Workspaces(ctx context.Context) (dashboard.WorkspacesMo
 	if err != nil {
 		return dashboard.WorkspacesModel{}, errors.New("workspaces unreadable") // the closed error's text is never carried to the page
 	}
-	m := dashboard.WorkspacesModel{Now: p.now()}
+	m := dashboard.WorkspacesModel{Now: p.now(), ActionsOn: p.clearOn} // the same switch as the Clear downloads button: the workspaces socket is configured and has its manager
 	for _, v := range vs {
 		if v.Record == workspace.StatusDeleted {
 			continue // a deleted workspace is not a workspace of the list
