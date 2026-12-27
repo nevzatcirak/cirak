@@ -337,3 +337,138 @@ func TestAStartGuardRefusesAWakeBeforeAnythingIsUnarchivedOrStarted(t *testing.T
 		t.Fatalf("after the guard: %v", err)
 	}
 }
+
+// ---- STOP-BTN (task #2123): the record follows the daemon, and Stop anyway ----
+
+// A container stopped by hand, by a reboot or by an OOM kill leaves its record `running`: the daemon's word wins, and the record is brought to it (its memory then no longer counts).
+func TestStopNowOfAContainerTheDaemonSaysIsStoppedBringsTheRecordToTheDaemonsWord(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusRunning, 5*time.Hour)
+	w.status[wsA] = workspace.StatusStopped // stopped behind the record's back
+	if err := w.m.StopNow(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	if w.has("stop") != 0 {
+		t.Errorf("a stop was sent to a container the daemon says is stopped: %v", w.log)
+	}
+	if w.status_(wsA) != workspace.StatusStopped {
+		t.Errorf("the record still says %s", w.status_(wsA))
+	}
+	if len(w.audit) != 2 || w.audit[0] != "attempt stop  daemon_stopped" || w.audit[1] != "result stop done daemon_stopped" {
+		t.Errorf("audit %q", w.audit)
+	}
+}
+
+func TestTheTickBringsARunningRecordOfAStoppedContainerToTheDaemonsWordAtOnce(t *testing.T) {
+	w := newWorld(t, Config{IdleStopMinutes: 1440})
+	w.add(wsA, workspace.StatusRunning, time.Minute) // used a minute ago: the idle rule would wait a day
+	w.status[wsA] = workspace.StatusStopped
+	if err := w.m.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if w.status_(wsA) != workspace.StatusStopped || w.has("stop") != 0 {
+		t.Errorf("record %s log %v", w.status_(wsA), w.log)
+	}
+	// a record that agrees with its container is left alone
+	w2 := newWorld(t, Config{IdleStopMinutes: 1440})
+	w2.add(wsA, workspace.StatusRunning, time.Minute)
+	_ = w2.m.Tick(context.Background())
+	if w2.status_(wsA) != workspace.StatusRunning || len(w2.audit) != 0 {
+		t.Errorf("a running container: record %s audit %q", w2.status_(wsA), w2.audit)
+	}
+}
+
+func TestStopAnywayStopsWhatOnlyUnreadableOrForeignEvidenceHolds(t *testing.T) {
+	for name, set := range map[string]func(*world){
+		"an attached human or an old release's agent": func(w *world) { w.humans[wsA] = 1 },
+		"attachment that cannot be read":              func(w *world) { w.reliable = false },
+		"attachment that fails":                       func(w *world) { w.humErr = errors.New("daemon") },
+	} {
+		w := newWorld(t, Config{})
+		w.add(wsA, workspace.StatusRunning, 5*time.Hour)
+		set(w)
+		wantReason(t, w.m.StopNow(context.Background(), wsA), workspace.CodeForbidden, workspace.ReasonBusy) // the plain Stop still refuses it
+		before := len(w.audit)
+		if err := w.m.StopAnyway(context.Background(), wsA); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if w.has("stop") != 1 || w.status_(wsA) != workspace.StatusStopped {
+			t.Errorf("%s: log %v status %s", name, w.log, w.status_(wsA))
+		}
+		if got := w.audit[before:]; len(got) != 2 || got[0] != "attempt stop  operator_stop_anyway" || got[1] != "result stop done operator_stop_anyway" {
+			t.Errorf("%s: audit %q", name, got)
+		}
+	}
+}
+
+// A run of the Bridge's own is never stopped by it: an execution, a submit, a wait for approval, an unknown end, a held guard, evidence of the Bridge that cannot be read.
+func TestStopAnywayNeverStopsWhatTheBridgeItselfRuns(t *testing.T) {
+	for name, set := range map[string]func(*world){
+		"an execution running":              func(w *world) { w.act[wsA] = Activity{Running: 1} },
+		"an execution submitting":           func(w *world) { w.act[wsA] = Activity{Submitting: 1} },
+		"an execution waiting for approval": func(w *world) { w.act[wsA] = Activity{WaitingForPermission: 1} },
+		"an execution of unknown state":     func(w *world) { w.act[wsA] = Activity{Unknown: 1} },
+		"a held guard":                      func(w *world) { w.act[wsA] = Activity{GuardHeld: true} },
+		"evidence that fails":               func(w *world) { w.actErr = errors.New("store") },
+		"a run and an attached human":       func(w *world) { w.act[wsA] = Activity{Running: 1}; w.humans[wsA] = 3 },
+	} {
+		w := newWorld(t, Config{})
+		w.add(wsA, workspace.StatusRunning, 5*time.Hour)
+		set(w)
+		wantReason(t, w.m.StopAnyway(context.Background(), wsA), workspace.CodeForbidden, workspace.ReasonInUse)
+		if w.has("stop") != 0 || w.status_(wsA) != workspace.StatusRunning {
+			t.Errorf("%s: stopped (log %v)", name, w.log)
+		}
+		if len(w.audit) != 1 || w.audit[0] != "refused stop refused in_use" {
+			t.Errorf("%s: audit %q", name, w.audit)
+		}
+	}
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusRunning, 5*time.Hour)
+	w.m.d.Evidence = nil
+	wantReason(t, w.m.StopAnyway(context.Background(), wsA), workspace.CodeForbidden, workspace.ReasonInUse)
+	if w.has("stop") != 0 {
+		t.Error("stopped without any evidence of the Bridge's own runs")
+	}
+}
+
+func TestStopAnywayReadsTheBridgesRunsAgainAfterTheIntentLine(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusRunning, 5*time.Hour)
+	w.actSeq = []Activity{{}, {Running: 1}} // none at the first look, a run by the second
+	wantReason(t, w.m.StopAnyway(context.Background(), wsA), workspace.CodeForbidden, workspace.ReasonInUse)
+	if w.has("stop") != 0 || len(w.audit) != 2 || w.audit[1] != "result stop failed became_busy" {
+		t.Fatalf("log %v audit %q", w.log, w.audit)
+	}
+}
+
+func TestStopAnywayOfAWorkspaceThatIsNotRunningOrWhoseContainerIsStoppedDoesNothingMore(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusStopped, time.Hour)
+	if err := w.m.StopAnyway(context.Background(), wsA); err != nil || w.has("stop") != 0 || len(w.audit) != 0 {
+		t.Fatalf("err %v log %v audit %q", err, w.log, w.audit)
+	}
+	w.add(wsB, workspace.StatusRunning, time.Hour)
+	w.status[wsB] = workspace.StatusStopped
+	if err := w.m.StopAnyway(context.Background(), wsB); err != nil || w.status_(wsB) != workspace.StatusStopped || w.has("stop") != 0 {
+		t.Fatalf("err %v status %s log %v", err, w.status_(wsB), w.log)
+	}
+	wantReason(t, w.m.StopAnyway(context.Background(), "ws_nobody"), workspace.CodeForbidden, workspace.ReasonUnknown)
+}
+
+func TestStopAnywayThatFailsIsUnavailableAndWithoutAnAuditLineStopsNothing(t *testing.T) {
+	w := newWorld(t, Config{})
+	w.add(wsA, workspace.StatusRunning, 5*time.Hour)
+	w.stopErr = errors.New("daemon down")
+	wantReason(t, w.m.StopAnyway(context.Background(), wsA), workspace.CodeUpstream, workspace.ReasonUnavailable)
+	if len(w.audit) != 2 || w.audit[1] != "result stop failed stop_failed" {
+		t.Fatalf("audit %q", w.audit)
+	}
+	w2 := newWorld(t, Config{})
+	w2.add(wsA, workspace.StatusRunning, 5*time.Hour)
+	w2.auditErr["attempt"] = errors.New("disk full")
+	if err := w2.m.StopAnyway(context.Background(), wsA); err == nil || w2.has("stop") != 0 {
+		t.Fatalf("err %v log %v", err, w2.log)
+	}
+}

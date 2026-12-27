@@ -55,6 +55,9 @@ func (f *fakeWspActor) StartNow(ctx context.Context, id workspace.ID) error {
 func (f *fakeWspActor) StopNow(ctx context.Context, id workspace.ID) error {
 	return f.do(ctx, "stop", id)
 }
+func (f *fakeWspActor) StopAnyway(ctx context.Context, id workspace.ID) error {
+	return f.do(ctx, "stop_anyway", id)
+}
 func (f *fakeWspActor) ClearCache(ctx context.Context, id workspace.ID) error {
 	return f.do(ctx, "clear_cache", id)
 }
@@ -459,6 +462,42 @@ func TestTheWorkspacesSocketClearsAStoppedWorkspacesDownloadsAndAuditsIt(t *test
 	}
 	rig = newWspRig(t, gateSameUser)
 	if w := rig.post("/workspaces/"+wspA+"/clear-cache", `{}`); w.Code != 403 || rig.actor.count() != 0 {
+		t.Errorf("the same user: %d", w.Code)
+	}
+}
+
+// STOP-BTN (task #2123): the fourth template of the socket, POST /workspaces/{id}/stop-anyway, asks the manager's StopAnyway with the same checks as stop (operator, owner gate, exactly
+// `{}`), audits the closed action stop_anyway, and answers a refusal with its closed word (workspace_in_use for a run of the Bridge's own).
+func TestTheWorkspacesSocketStopsAnywayAndAuditsItAsItself(t *testing.T) {
+	rig := newWspRig(t, "")
+	w := rig.post("/workspaces/"+wspA+"/stop-anyway", `{}`)
+	if w.Code != 200 || w.Body.String() != `{}` {
+		t.Fatalf("stop-anyway: %d %s", w.Code, w.Body.String())
+	}
+	if got := strings.Join(rig.actor.calls, ","); got != "stop_anyway "+wspA {
+		t.Errorf("calls %s", got)
+	}
+	if want := (workspacesAudit{Operator: "nevzatcirak", Workspace: wspA, Template: "standard", Action: "stop_anyway", Outcome: "accepted"}); len(rig.audit) != 1 || rig.audit[0] != want {
+		t.Errorf("audit %+v", rig.audit)
+	}
+	rig = newWspRig(t, "")
+	rig.actor.err = &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonInUse}
+	if w := rig.post("/workspaces/"+wspA+"/stop-anyway", `{}`); w.Code != 409 || !strings.Contains(w.Body.String(), `"reason":"workspace_in_use"`) {
+		t.Errorf("a run of the Bridge's own: %d %s", w.Code, w.Body.String())
+	}
+	for _, tc := range []struct{ name, path, body string }{
+		{"a field", "/workspaces/" + wspA + "/stop-anyway", `{"force":true}`},
+		{"another spelling", "/workspaces/" + wspA + "/stop_anyway", `{}`},
+		{"a sub-path", "/workspaces/" + wspA + "/stop-anyway/x", `{}`},
+		{"a force path", "/workspaces/" + wspA + "/force-stop", `{}`},
+	} {
+		rig := newWspRig(t, "")
+		if w := rig.post(tc.path, tc.body); w.Code == 200 || rig.actor.count() != 0 {
+			t.Errorf("%s: %d, the manager asked %d times", tc.name, w.Code, rig.actor.count())
+		}
+	}
+	rig = newWspRig(t, gateSameUser)
+	if w := rig.post("/workspaces/"+wspA+"/stop-anyway", `{}`); w.Code != 403 || rig.actor.count() != 0 {
 		t.Errorf("the same user: %d", w.Code)
 	}
 }

@@ -151,7 +151,7 @@ func TestADR038A6CitedIdentifiersExist(t *testing.T) {
 		t.Fatalf("the dashboard scripts were not found: %v %v", files, err)
 	}
 	for _, f := range files {
-		if filepath.Base(f) == "dashboard-connections.js" || filepath.Base(f) == "dashboard-workspaces.js" || filepath.Base(f) == "dashboard-projects.js" { // D107's, D112's and the project form's (LIMITS-FORM) own caps, outside the sum
+		if filepath.Base(f) == "dashboard-connections.js" || filepath.Base(f) == "dashboard-workspaces.js" || filepath.Base(f) == "dashboard-projects.js" || filepath.Base(f) == "dashboard-wsactions.js" { // D107's, D112's and the project form's (LIMITS-FORM) own caps, outside the sum
 			continue
 		}
 		b, err := os.ReadFile(f)
@@ -166,6 +166,12 @@ func TestADR038A6CitedIdentifiersExist(t *testing.T) {
 	// WS-CLEAN-2 (task #1956) built dashboard-workspaces.js for the Clear downloads button only: the record says so, and that start, stop and delete have no button yet
 	if _, err := os.Stat("../../internal/dashboard/assets/dashboard-workspaces.js"); err == nil && !strings.Contains(s, "`dashboard-workspaces.js` **exists** (WS-CLEAN-2, task #1956)") {
 		t.Error("dashboard-workspaces.js exists: the record must say what of it is built")
+	}
+	// STOP-BTN (task #2123): the Start, Stop and Stop anyway script has a cap of its own and the record says what is built
+	for _, w := range []string{"`dashboard-wsactions.js`", "STOP-BTN, task #2123", "Stop anyway", "`workspace_in_use`", "`stop_anyway`", "`daemon_stopped`", "never stops a run of its own"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("the A6 record does not say %q", w)
+		}
 	}
 }
 

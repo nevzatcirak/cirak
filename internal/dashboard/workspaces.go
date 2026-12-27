@@ -45,6 +45,8 @@ type WorkspaceRow struct {
 type WorkspacesModel struct {
 	Rows []WorkspaceRow
 	Now  time.Time
+	// ActionsOn says the console's workspaces socket is on, so that the pages may offer Start and Stop (STOP-BTN, task #2123).
+	ActionsOn bool
 }
 
 // WorkspacesSource is the read-only reader of the workspace pages. Its method set is one read, pinned by a test.
@@ -186,6 +188,36 @@ type wsCard struct {
 	DriftText                string
 	Used, SessionsText       string
 	Stale                    bool
+	Acts                     *wsActs
+}
+
+// wsActs is the Start and Stop buttons of one workspace (STOP-BTN, task #2123): Start for a stopped one, Stop (and the hidden Stop anyway) for a running one; none for anything else
+// (failed, being made, dormant, not known to the daemon).
+type wsActs struct {
+	ID, Name    string
+	Start, Stop bool
+	Running     int
+}
+
+// workspaceActs is nil unless the socket is on and the workspace is, by the daemon's word, Running (or Preparing) or Stopped (not dormant).
+func workspaceActs(r WorkspaceRow, on bool, name string) *wsActs {
+	if !on || !workspaceIDRe.MatchString(r.ID) {
+		return nil
+	}
+	st, _ := workspaceStateOf(r)
+	a := &wsActs{ID: r.ID, Name: name}
+	switch st.Label {
+	case "Running", "Preparing":
+		a.Stop = true
+		if r.SessionsKnown {
+			a.Running = clampInt(r.SessionsRunning, 0, 1<<20)
+		}
+	case "Stopped":
+		a.Start = true
+	default:
+		return nil
+	}
+	return a
 }
 
 type wsPage struct {
@@ -200,6 +232,8 @@ type wsPage struct {
 	StaleText   string
 	NoProfile   string
 	ProfileHref string
+	Script      bool // a button of Start or Stop is on the page: it loads dashboard-wsactions.js (STOP-BTN)
+	ActionsOn   bool
 }
 
 type wsOne struct {
@@ -210,6 +244,14 @@ type wsOne struct {
 	ProfileVersion    int
 	ProfileOdd        bool
 	Files             []string
+}
+
+// workspaceActionsText is what the Actions part of a workspace's page says besides its buttons.
+func workspaceActionsText(on bool) string {
+	if on {
+		return "Start and stop are here. Delete is not available from the console yet."
+	}
+	return "Start and stop from the console are not switched on (set console.workspaces_socket). Delete is not available from the console yet."
 }
 
 const workspaceStaleText = "The profile changed after this workspace started. Restart it to apply."
@@ -290,7 +332,9 @@ func (d *dash) workspacesHandler(one bool) http.Handler {
 						continue
 					}
 					found = true
-					o := &wsOne{wsCard: d.workspaceCard(now, row), Disk: "not measured", ActionsText: "Start, stop and delete are not available from the console yet."}
+					o := &wsOne{wsCard: d.workspaceCard(now, row), Disk: "not measured", ActionsText: workspaceActionsText(m.ActionsOn)}
+					o.Acts = workspaceActs(row, m.ActionsOn, o.Name)
+					v.Script = o.Acts != nil
 					if cr, ok := d.workspaces.(WorkspaceCacheReader); ok {
 						o.Cache = workspaceCacheView(r.Context(), cr, row)
 					}
@@ -318,7 +362,10 @@ func (d *dash) workspacesHandler(one bool) http.Handler {
 			} else {
 				for _, row := range rows {
 					if workspaceIDRe.MatchString(row.ID) {
-						v.Cards = append(v.Cards, d.workspaceCard(now, row))
+						c := d.workspaceCard(now, row)
+						c.Acts = workspaceActs(row, m.ActionsOn, c.Name)
+						v.Script = v.Script || c.Acts != nil
+						v.Cards = append(v.Cards, c)
 					}
 				}
 				v.Empty = len(v.Cards) == 0
@@ -337,7 +384,8 @@ func (d *dash) workspacesHandler(one bool) http.Handler {
 	})
 }
 
-var workspacesTemplate = template.Must(template.New("ws").Parse(`<!doctype html>
+var workspacesTemplate = template.Must(template.Must(template.New("ws").Parse(`{{define "wsacts"}}{{with .}}<p class="ws-acts">{{if .Stop}}<button class="btn" type="button" data-act="stop" data-ws="{{.ID}}" data-name="{{.Name}}" data-running="{{.Running}}">Stop</button> <button class="btn" type="button" data-act="stop-anyway" data-ws="{{.ID}}" data-name="{{.Name}}" hidden>Stop anyway</button>{{end}}{{if .Start}}<button class="btn" type="button" data-act="start" data-ws="{{.ID}}" data-name="{{.Name}}">Start</button>{{end}} <span class="label" data-out role="status"></span></p>
+{{end}}{{end}}`)).Parse(`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -400,7 +448,7 @@ var workspacesTemplate = template.Must(template.New("ws").Parse(`<!doctype html>
 {{end}}</div>
 <div class="card">
 <h2>Actions</h2>
-<p class="label">{{.One.ActionsText}}</p>
+{{template "wsacts" .One.Acts}}<p class="label">{{.One.ActionsText}}</p>
 </div>
 {{else if .Empty}}<h1 id="h-main">Workspaces</h1>
 <div class="card"><div class="state"><h2>No workspace yet.</h2><p>A workspace is a container where an agent works on one repository. Creating one from the console is not available yet; ask Chat to open a repository.</p></div></div>
@@ -411,13 +459,14 @@ var workspacesTemplate = template.Must(template.New("ws").Parse(`<!doctype html>
 <p><span class="{{.State.Class}}">{{.State.Label}}</span> {{.Used}}</p>
 {{if .Reason}}<p>{{.Reason}}</p>
 {{end}}{{if .DriftText}}<p class="label">{{.DriftText}}</p>
-{{end}}<p class="label">{{.Template}} · {{.SessionsText}}</p>
+{{end}}{{template "wsacts" .Acts}}<p class="label">{{.Template}} · {{.SessionsText}}</p>
 {{if .Stale}}<p class="chip chip--warn chip--wrap">{{$.StaleText}}</p>
 {{end}}</div>
 {{end}}{{if .More}}<p class="label">{{.MoreText}}</p>{{end}}{{end}}</section>
 </main>
 {{if .One}}{{if .One.Cache}}{{if .One.Cache.Button}}<script src="/` + scriptWorkspaces + `"></script>
-{{end}}{{end}}{{end}}</body>
+{{end}}{{end}}{{end}}{{if .Script}}<script src="/` + scriptWsActions + `"></script>
+{{end}}</body>
 </html>
 `))
 

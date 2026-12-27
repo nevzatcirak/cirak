@@ -24,11 +24,12 @@ import (
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
-// workspaceActor is the whole of what the socket may ask: the three calls of the lifecycle manager. It has no delete, no wake and no create. ClearCache empties the download
+// workspaceActor is the whole of what the socket may ask: the four calls of the lifecycle manager. It has no delete, no wake and no create. ClearCache empties the download
 // cache of a STOPPED workspace (the provider refuses a running one, workspace_busy) and nothing else of it.
 type workspaceActor interface {
 	StartNow(ctx context.Context, id workspace.ID) error
 	StopNow(ctx context.Context, id workspace.ID) error
+	StopAnyway(ctx context.Context, id workspace.ID) error
 	ClearCache(ctx context.Context, id workspace.ID) error
 }
 
@@ -78,7 +79,7 @@ func registryTemplate(get func(context.Context, workspace.ID) (workspace.Record,
 	}
 }
 
-// Actions is the manager's three calls, or nil when there is no runtime or no manager.
+// Actions is the manager's four calls, or nil when there is no runtime or no manager.
 func (r *workspaceRuntime) Actions() workspaceActor {
 	if r == nil || r.life == nil || r.life.mgr == nil {
 		return nil
@@ -94,7 +95,7 @@ func (s *workspacesService) ownerGate() (word, detail string) {
 }
 
 var (
-	wsPath          = regexp.MustCompile(`^/workspaces/(ws_[a-z2-7]{26})/(start|stop|clear-cache)$`)
+	wsPath          = regexp.MustCompile(`^/workspaces/(ws_[a-z2-7]{26})/(start|stop|stop-anyway|clear-cache)$`)
 	wsTemplateShape = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 	wsReasonShape   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}$`)
 )
@@ -102,7 +103,7 @@ var (
 const wsBodyMax = 4 << 10
 
 // wsActions maps the path's verb to the closed action word of the audit line.
-var wsActions = map[string]string{"start": "start", "stop": "stop", "clear-cache": "clear_cache"}
+var wsActions = map[string]string{"start": "start", "stop": "stop", "stop-anyway": "stop_anyway", "clear-cache": "clear_cache"}
 
 // ServeHTTP is the whole socket: every check before the manager is asked.
 func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -163,6 +164,8 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = s.actor.StartNow(ctx, id)
 	case "stop":
 		err = s.actor.StopNow(ctx, id)
+	case "stop_anyway": // STOP-BTN: the manager never stops a run of the Bridge's own by it (workspace_in_use)
+		err = s.actor.StopAnyway(ctx, id)
 	case "clear_cache": // bounded by the same context: a cleaner still running at its end is stopped and removed by the provider, and the answer is workspace_storage
 		err = s.actor.ClearCache(ctx, id)
 	default:
@@ -240,7 +243,7 @@ func openWorkspacesSocket(env func(string) string, svc *workspacesService, readO
 			log.Printf("workspaces socket: %v", err)
 		}
 	}(ln)
-	log.Printf("workspaces socket (ADR-038 A6 TF1c and A12, three POST templates) listening on %s", path)
+	log.Printf("workspaces socket (ADR-038 A6 TF1c and A12 and STOP-BTN, four POST templates) listening on %s", path)
 	return &workspacesSocket{srv: srv}, nil
 }
 

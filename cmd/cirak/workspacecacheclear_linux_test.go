@@ -21,8 +21,9 @@ type cacheActor struct {
 	err error
 }
 
-func (c *cacheActor) StartNow(context.Context, workspace.ID) error { return nil }
-func (c *cacheActor) StopNow(context.Context, workspace.ID) error  { return nil }
+func (c *cacheActor) StartNow(context.Context, workspace.ID) error   { return nil }
+func (c *cacheActor) StopNow(context.Context, workspace.ID) error    { return nil }
+func (c *cacheActor) StopAnyway(context.Context, workspace.ID) error { return nil }
 func (c *cacheActor) ClearCache(_ context.Context, id workspace.ID) error {
 	c.ids = append(c.ids, id)
 	return c.err
