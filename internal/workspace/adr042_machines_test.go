@@ -183,3 +183,29 @@ func TestADR042TheProofOfPossessionSignsATranscriptAndABareNonceIsNotWritten(t *
 		t.Error("section 3's recommendation of (b) does not say that it needs the transcript signature")
 	}
 }
+
+// ADR-042 A1 (task #2217): D159 and D160 are written in, DQ-R2 and the host name are NOT, and M1 is checked against the open points.
+func TestADR042A1WritesD159AndD160AndLeavesDQR2AndTheHostNameOpen(t *testing.T) {
+	s := adr042(t)
+	qs := adr042Section(t, s, "## 12. DESIGN-QUESTIONs")
+	adr042Need(t, "DQ-1 decided", qs[strings.Index(qs, "**DQ-1:"):strings.Index(qs, "**DQ-2:")], "DECIDED by D159", "Linux first, then the Mac")
+	r1 := qs[strings.Index(qs, "**DQ-R1:"):strings.Index(qs, "**DQ-R2:")]
+	adr042Need(t, "DQ-R1 decided", r1, "DECIDED by D160", "TLS passthrough", "never appears in the approval list", "Nothing is opened to the internet by this decision")
+	r2 := qs[strings.Index(qs, "**DQ-R2:"):]
+	adr042Need(t, "DQ-R2 open", r2, "STILL OPEN", "does not present it as decided")
+	if strings.Contains(r2, "DECIDED by") {
+		t.Error("DQ-R2 is written as decided")
+	}
+	a1 := adr042Section(t, s, "## 14. A1")
+	adr042Need(t, "A1 containers", a1, "**only containers**", "`no_container_runtime`", "no provider that runs a session on the machine's own system", "`machines.provider`", "**never falls back** to running on the host")
+	adr042Need(t, "A1 address", a1, "a new address", "IPv4 address", "/64 prefix", "**once**", "**always**", "**refuse**", "ten minutes", "at most 8 waiting entries", "`machine.address_waiting`", "`machine.address_approved`", "`machine.address_refused`", "`machine.address_expired`", "`machine.unpaired_refused`", "`machine.address_unknown`")
+	adr042Need(t, "A1 running work", a1, "running work is not cancelled", "no work and no secret")
+	adr042Need(t, "A1 proxy protocol", a1, "PROXY protocol", "only from a trusted peer", "refuses to be switched on", "never the proxy's own address", "`machines.trusted_proxies`")
+	adr042Need(t, "A1 sources", a1, "https://doc.traefik.io/traefik/reference/routing-configuration/tcp/tls/", "https://doc.traefik.io/traefik/middlewares/tcp/inflightconn/", "https://www.haproxy.org/download/1.8/doc/proxy-protocol.txt", "https://docs.docker.com/engine/swarm/ingress/", "**UNVERIFIED**")
+	adr042Need(t, "A1 open points", a1, "DQ-R2", "the host name", "`nodes.nevzatcirak.com`", "not confirmed")
+	adr042Need(t, "A1 M1", a1, "M1 depends on none of the open points", "M1.1", "M1.2", "M1.3")
+	if strings.Contains(a1, "DQ-R2 is decided") || strings.Contains(a1, "host name is decided") {
+		t.Error("an open point is written as decided")
+	}
+	adr042Need(t, "the head still PROPOSED", s, "Status: **PROPOSED**", "It changes **no D-item**")
+}
