@@ -135,6 +135,15 @@ func CheckCredentialHelper(helper, key string) error {
 	return nil
 }
 
+// CheckCredentialDir is the check of the directory a token file is to be written in: it exists, and it and every ancestor are the service user's (or root's) and not group- or other-writable. The console's form
+// writes a temporary file there and renames it, so a directory that is missing or open to others makes the first Save fail.
+func CheckCredentialDir(file, key string) error {
+	if err := checkAncestors(filepath.Dir(file)); err != nil {
+		return fmt.Errorf("%s: %w", key, err)
+	}
+	return nil
+}
+
 // CredentialAbsent reports whether nothing is at path (Lstat says it does not exist): a file the console's form has yet to write.
 func CredentialAbsent(path string) bool {
 	_, err := os.Lstat(path)

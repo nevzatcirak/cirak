@@ -159,7 +159,7 @@ func (p *projectPages) publishPage() *dashboard.PublishPage {
 	if err != nil {
 		return &dashboard.PublishPage{Problem: true}
 	}
-	return &dashboard.PublishPage{OperatorOn: st.OperatorOn, SameUser: p.sw.SameUser, SameUserStated: st.SameUserStated, TokenSet: st.TokenSet, TokenExpires: st.TokenExpires, TokenExpired: st.TokenExpired, TokenUnusable: st.TokenUnusable}
+	return &dashboard.PublishPage{OperatorOn: st.OperatorOn, SameUser: p.sw.SameUser, SameUserStated: st.SameUserStated, TokenSet: st.TokenSet, TokenExpires: st.TokenExpires, TokenExpired: st.TokenExpired, TokenUnusable: st.TokenUnusable, TokenNotRegular: st.TokenNotRegular}
 }
 
 // projectPublish is one project's switch and its last publishes; nil where publishing is not on.

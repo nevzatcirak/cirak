@@ -150,10 +150,17 @@ func checkPublishState(rep *report, env func(string) string, now time.Time) {
 	} else {
 		rep.ok("publishing: the operator's switch is off (the console's Publishing card turns it on)")
 	}
-	if st.TokenSet {
-		if err := projects.CheckCredentialFile(env("CIRAK_PUBLISH_CREDENTIAL_FILE"), "publish.credential_file"); err != nil {
-			rep.warn("publishing: the token file is there but the Bridge will not use it (%v); enter the token again in the console's Publishing card, which writes the file afresh", err)
+	file := env("CIRAK_PUBLISH_CREDENTIAL_FILE")
+	if !projects.CredentialAbsent(file) { // present in any state, an empty file included
+		if err := projects.CheckCredentialFile(file, "publish.credential_file"); err != nil {
+			how := "enter the token again in the console's Publishing card, which writes the file afresh"
+			if fi, lerr := os.Lstat(file); lerr == nil && !fi.Mode().IsRegular() {
+				how = "it is a link, a directory or another kind of file, which the Bridge never writes through: remove it on the host, then enter the token in the console's Publishing card"
+			}
+			rep.warn("publishing: the token file is there but the Bridge will not use it (%v); %s", err, how)
 		}
+	} else if err := projects.CheckCredentialDir(file, "publish.credential_file"); err != nil {
+		rep.warn("publishing: the directory of the token file is not usable (%v); the console's form cannot write the token there until it exists, is the service user's and is not writable by others", err)
 	}
 	switch {
 	case !st.TokenSet:
@@ -217,16 +224,11 @@ func checkPublish(env func(string) string, uid int, pw *projectsWiring, rt *work
 	case !openPRBound(env("CIRAK_PUBLISH_MAX_OPEN_PULL_REQUESTS")):
 		return errors.New("publish.max_open_pull_requests must be 1 to 100 (the open pull requests are counted from one page of GitHub's list)")
 	}
-	// D158: publishing is switched on from the console alone. The token FILE is the console's to write: none yet (or an empty one, or one just removed) never stops the Bridge, publishing is then "not set up
-	// yet" (publish_no_credential, the card and the doctor say so). A file that is there but unsafe, and the helper, are the operator's and still refuse, naming the keys he set.
-	file := env("CIRAK_PUBLISH_CREDENTIAL_FILE")
+	// D158, FIX-2203: publishing is switched on from the console alone. The token FILE is the console's to write, and whatever state it is in (none, empty, removed, or present but unsafe: a mode others can
+	// read, a link, a directory, a FIFO, two links) never stops the Bridge: publishing is then "not usable" (publish_no_credential; the card and the doctor say why). Only the HELPER, the operator's own
+	// executable, still refuses the start, naming its key.
 	if err := projects.CheckCredentialHelper(env("CIRAK_PUBLISH_CREDENTIAL_HELPER"), "publish.credential_helper"); err != nil {
 		return fmt.Errorf("publish: %w", err)
-	}
-	if !projects.CredentialAbsent(file) {
-		if err := projects.CheckCredentialFile(file, "publish.credential_file"); err != nil {
-			return fmt.Errorf("publish: %w", err)
-		}
 	}
 	return nil
 }

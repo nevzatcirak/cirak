@@ -421,3 +421,28 @@ func TestATokenFileTheBridgeWillNotUseIsToldAndTheFormRepairsIt(t *testing.T) {
 		t.Errorf("the form did not repair it: %+v", st)
 	}
 }
+
+// FIX-2203: what the card is told for each present file: an empty 0644 file and a link are unusable, a link or a directory also "not a plain file".
+func TestTheCardIsToldWhatIsWhereTheTokenFileBelongs(t *testing.T) {
+	for _, c := range []struct {
+		name                 string
+		make                 func(p string) error
+		set, unusable, plain bool // plain: reported as not a plain file
+	}{
+		{"absent", func(string) error { return nil }, false, false, false},
+		{"empty 0600", func(p string) error { return os.WriteFile(p, nil, 0o600) }, false, false, false},
+		{"empty 0644", func(p string) error { return os.WriteFile(p, nil, 0o644) }, false, true, false},
+		{"a link", func(p string) error { return os.Symlink(os.Args[0], p) }, false, true, true},
+		{"a directory", func(p string) error { return os.Mkdir(p, 0o700) }, false, true, true},
+	} {
+		dir := t.TempDir()
+		cred := filepath.Join(dir, "tok")
+		if err := c.make(cred); err != nil {
+			t.Fatal(err)
+		}
+		st, err := NewSwitches(dir, cred, false).Status()
+		if err != nil || st.TokenSet != c.set || st.TokenUnusable != c.unusable || st.TokenNotRegular != c.plain {
+			t.Errorf("%s: %+v %v", c.name, st, err)
+		}
+	}
+}

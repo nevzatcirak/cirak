@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -127,5 +128,33 @@ func TestAnEmptyTokenFileIsNotSetUpForAPublicationAndForReadiness(t *testing.T) 
 	}
 	if s := (&Error{Word: WordNoCredential}).Sentence(); !strings.Contains(s, "not set up yet") || !strings.Contains(s, "Publishing card") {
 		t.Errorf("the sentence: %q", s)
+	}
+}
+
+// FIX-2203 (P2-1 of #2204): every state of a file that is there but unsafe is "not usable" for a publication and for readiness, never a token read through a link or a file others can read.
+func TestAPresentButUnsafeTokenFileIsNotUsable(t *testing.T) {
+	for name, make := range map[string]func(p string) error{
+		"empty 0644":   func(p string) error { return os.WriteFile(p, nil, 0o644) },
+		"a token 0666": func(p string) error { _ = os.WriteFile(p, []byte("x\n"), 0o600); return os.Chmod(p, 0o666) },
+		"a symlink":    func(p string) error { return os.Symlink(os.Args[0], p) },
+		"dangling":     func(p string) error { return os.Symlink(p+".nowhere", p) },
+		"a directory":  func(p string) error { return os.Mkdir(p, 0o700) },
+		"a FIFO":       func(p string) error { return syscall.Mkfifo(p, 0o600) },
+		"two links":    func(p string) error { _ = os.WriteFile(p, []byte("x\n"), 0o600); return os.Link(p, p+".2") },
+	} {
+		t.Run(strings.ReplaceAll(name, " ", "_"), func(t *testing.T) {
+			r := newRig(t)
+			commit(t, r.agent, "f1.txt", "1\n")
+			_ = os.Remove(r.cfg.CredentialFile)
+			if err := make(r.cfg.CredentialFile); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.pub.Publish(context.Background(), r.req()); word(err) != WordNoCredential {
+				t.Errorf("Publish: %q", word(err))
+			}
+			if e := r.pub.Ready(context.Background(), r.req()); e == nil || e.Word != WordNoCredential {
+				t.Errorf("Ready: %v", e)
+			}
+		})
 	}
 }

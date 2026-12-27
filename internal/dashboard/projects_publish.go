@@ -11,14 +11,15 @@ import (
 
 // PublishPage is what the console tells of publishing on this Bridge; nil on a Bridge where publishing is not configured (`publish.enabled`).
 type PublishPage struct {
-	OperatorOn     bool
-	SameUser       bool // a program that runs agents may share the Bridge's user: switching on asks both statements (D155, D156)
-	SameUserStated bool
-	TokenSet       bool
-	TokenExpires   string // YYYY-MM-DD, "" when none was said
-	TokenExpired   bool
-	TokenUnusable  bool // the file is there but the Bridge will not use it (its owner, mode or a link): saving the token again writes it afresh
-	Problem        bool // the state could not be read: the card says so and offers no switch
+	OperatorOn      bool
+	SameUser        bool // a program that runs agents may share the Bridge's user: switching on asks both statements (D155, D156)
+	SameUserStated  bool
+	TokenSet        bool
+	TokenExpires    string // YYYY-MM-DD, "" when none was said
+	TokenExpired    bool
+	TokenNotRegular bool // a link, a directory or another kind of file is where the token file is: only removing it on the host helps
+	TokenUnusable   bool // the file is there but the Bridge will not use it (its owner, mode or a link): saving the token again writes it afresh
+	Problem         bool // the state could not be read: the card says so and offers no switch
 }
 
 // ProjectPublish is one project's publishing state; nil on a Bridge without publishing.
@@ -84,7 +85,9 @@ func pubListViewOf(p *PublishPage, formOn bool) *pubListView {
 		v.StateText = "Publishing is switched off for this Bridge."
 	}
 	switch {
-	case p.TokenSet && p.TokenUnusable:
+	case p.TokenNotRegular:
+		v.TokenText = "Something that is not a plain file (a link, a directory) is where the token file belongs. The Bridge never writes through it: remove it on the host, then save the token here."
+	case p.TokenUnusable:
 		v.TokenText = "A token file is there but the Bridge will not use it (its owner, its permissions or a link are not as they must be). Save the token again below: that writes the file afresh."
 	case p.TokenSet && p.TokenExpired:
 		v.TokenText = "A token is set and it expired on " + capText(p.TokenExpires, 10) + ": GitHub no longer accepts it. Replace it."

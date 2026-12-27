@@ -31,7 +31,7 @@ A rule with a **bypass list** lets the token through when you are on it: keep ev
 
 Copy the token once (`github_pat_...`). A classic token (`ghp_...`) reaches every repository of its owner: the console refuses it. The Bridge cannot see the token's scope or permissions, only the shape of the value and the date you type.
 
-**b. Ruleset on `main`.** Settings, Rules, Rulesets, New ruleset, New branch ruleset: name `protect-main`, **Enforcement: Active**, **Bypass list: empty**, Target: default branch. Tick **Restrict deletions**, **Block force pushes**, **Require a pull request before merging** (1 approval if somebody else reviews) and **Require status checks to pass** with your CI's checks. Check it: `git push origin HEAD:main` with the token must be refused.
+**b. Ruleset on `main`.** Settings, Rules, Rulesets, New ruleset, New branch ruleset: name `protect-main`, **Enforcement: Active**, **Bypass list: empty**, Target: default branch. Tick **Restrict deletions**, **Block force pushes**, **Require a pull request before merging** (1 approval if somebody else reviews) and **Require status checks to pass** with your CI's checks. Check it with the token: `git push origin HEAD:main` must be refused, and `PUT /repos/<owner>/<repo>/pulls/<n>/merge` on a test pull request that has no approval must be refused too (that is what proves the second reviewer).
 
 **c. Ruleset on tags.** New tag ruleset, name `protect-tags`, Active, bypass empty, Target: all tags (`~ALL`) or `v*`; tick **Restrict creations**, **Restrict updates**, **Restrict deletions**.
 
@@ -53,7 +53,7 @@ On the host, as the user that runs Cirak:
    [ -s /path/to/publish-token ] || exit 0
    printf 'username=x-access-token\npassword=%s\n' "$(cat /path/to/publish-token)"
    ```
-2. **The configuration:** `publish.enabled = 1`, `publish.credential_file = /path/to/publish-token` (**not** `projects.credential_file`; the file need not exist yet), `publish.credential_helper = /path/to/helper`, a lifecycle root with the mode `publish` on `projects.clone_root`, and `publish.accept_same_user = 1` **if a harness with a shell (Claude in `single_user` mode, any OpenCode) runs as the Bridge's own user** (`cirak doctor` says which). Restart the Bridge. It starts with no token yet; publishing says "not set up yet".
+2. **The configuration:** `publish.enabled = 1`, `publish.credential_file = /path/to/publish-token` (**not** `projects.credential_file`; the file need not exist yet, but **its directory must exist, be the service user's and not writable by others**: the form writes a temporary file there and renames it; `cirak doctor` says if not), `publish.credential_helper = /path/to/helper`, a lifecycle root with the mode `publish` on `projects.clone_root`, and `publish.accept_same_user = 1` **if a harness with a shell (Claude in `single_user` mode, any OpenCode) runs as the Bridge's own user** (`cirak doctor` says which). Restart the Bridge. It starts with no token yet; publishing says "not set up yet".
 
 In the console, **Projects**:
 
@@ -72,9 +72,10 @@ In the console, **Projects**:
 
 | You get | It means, and what to do |
 |---|---|
-| `publish_no_credential`: "publishing is not set up yet ..." | no token, an empty file, or a file the Bridge will not use (owner, mode, a link): save the token in the card |
+| `publish_no_credential`: "publishing is not set up yet ..." | no token, an empty file, or a file the Bridge will not use (a mode others can read, another owner, a link, a directory): the card and `cirak doctor` say which; save the token in the card, or for a link or a directory remove it on the host first. **None of these stops the Bridge from starting.** |
 | `publish_credential_rejected`: "GitHub did not accept the publish token (wrong, revoked or expired) ..." | make a new token (section 1a) and save it |
-| `publish_token_scope`: "GitHub does not let the publish token see this repository ..." | the token is for another repository, an organisation has not approved it, or it lacks Contents or Pull requests: check section 1a at GitHub |
+| `publish_token_scope`: "GitHub does not let the publish token see this repository ..." | the token is for another repository, or the organisation has not approved it: check section 1a at GitHub |
+| `publish_pr_refused`: "GitHub refused to open the pull request ..." | the token lacks **Pull requests: Read and write** (or the branch cannot be compared with the default branch): check the token's permissions |
 | `publish_unreachable`: "GitHub could not be reached" | the network (the token is fine, GitHub answered a call with it) |
 | `publish_public_repository` | the repository is public (or the Bridge could not read it): tick the project's public yes, or do not publish there |
 | `publish_workspace_running`: "this workspace is running; stop it ..." | stop it in the console (its work is kept) and publish again |
@@ -82,6 +83,6 @@ In the console, **Projects**:
 | `publish_workspace_gone`: "this workspace was removed ..." | nothing of it to publish; the branch it published stays at GitHub |
 | `publish_workflow_change` / `publish_codeowners_change` | the branch changes `.github/` or a CODEOWNERS file: push that by hand |
 | `publish_busy`: "this project is being published or removed; try again" | another publication or a removal is in progress: try again in a minute |
-| `publish_remote_changed` | GitHub refused the push (a ruleset, a permission) or the branch moved; nothing was forced |
+| `publish_remote_changed` | GitHub refused the push (a ruleset, **a token without Contents: Read and write**) or the branch moved; nothing was forced |
 
 The words are in `docs/CONTRACTS.md`. `publish_protected` is declared and never produced; you will not see it.
