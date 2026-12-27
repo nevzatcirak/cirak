@@ -194,7 +194,7 @@ func run(deadline time.Duration, path string, args []string, o Options) int {
 	defer timer.Stop()
 
 	stopRepair := startRepair(o.RepairDir, o.RepairTick)
-	status, ok, left := reap(g, proc.Pid, exited, o.GroupWait, o.Settle)
+	status, ok, left := reap(g, proc.Pid, exited, o.GroupWait, o.Settle, o.Subreaper)
 	stopRepair() // the last pass is made once the child is reaped and before the marker is written
 	res := Result{GroupEmpty: ok && g.empty()}
 	if ok && !res.GroupEmpty {
@@ -232,12 +232,18 @@ func run(deadline time.Duration, path string, args []string, o Options) int {
 // reap waits for the child (the group leader) and reaps every other member of its group that is the wrapper's child (an orphan, with the subreaper), then waits for the group to
 // empty: up to bound, and no longer than settle once its live members have stopped changing (D122: a group that stays is not waited for to the end of bound). It returns the child's
 // own status and, when the group stays, how many live members it counted.
-func reap(g *group, pid int, exited chan struct{}, bound, settle time.Duration) (syscall.WaitStatus, bool, int) {
+func reap(g *group, pid int, exited chan struct{}, bound, settle time.Duration, subreaper bool) (syscall.WaitStatus, bool, int) {
+	// LIVE-4: as the subreaper (the production wrapper, a process of its own with one child) every child is the wrapper's: an orphan of another session, adopted here, is reaped as it ends. A wrapper
+	// that is not (a test that runs several wrappers in one process) waits for its child's group only, so it never takes another run's child.
+	who := -g.pgid
+	if subreaper {
+		who = -1
+	}
 	var status syscall.WaitStatus
 	ok := false
 	for {
 		var ws syscall.WaitStatus
-		wpid, err := syscall.Wait4(-1, &ws, 0, nil) // LIVE-4: any child, not only the group's: an orphan of another session is adopted here as the subreaper and must be reaped as it ends, not at the end of the run
+		wpid, err := syscall.Wait4(who, &ws, 0, nil)
 		if err == syscall.EINTR {
 			continue
 		}
@@ -257,7 +263,7 @@ func reap(g *group, pid int, exited chan struct{}, bound, settle time.Duration) 
 	left := 0
 	for !g.empty() && time.Now().Before(end) {
 		var ws syscall.WaitStatus
-		if wpid, err := syscall.Wait4(-1, &ws, syscall.WNOHANG, nil); err == nil && wpid > 0 {
+		if wpid, err := syscall.Wait4(who, &ws, syscall.WNOHANG, nil); err == nil && wpid > 0 {
 			continue
 		}
 		if m, readable := g.members(); readable {
