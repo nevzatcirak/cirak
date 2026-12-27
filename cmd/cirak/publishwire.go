@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
 	"github.com/nevzatcirak/cirak/internal/mcp"
@@ -46,13 +47,66 @@ func envInt(env func(string) string, key string, def int) int {
 
 // publishConfig is the publisher's configuration from the validated environment.
 func publishConfig(env func(string) string, pcfg *projects.Config) publish.Config {
-	return publish.Config{Enabled: true, CredentialFile: env("CIRAK_PUBLISH_CREDENTIAL_FILE"), Helper: env("CIRAK_PUBLISH_CREDENTIAL_HELPER"),
+	c := publish.Config{Enabled: true, CredentialFile: env("CIRAK_PUBLISH_CREDENTIAL_FILE"), Helper: env("CIRAK_PUBLISH_CREDENTIAL_HELPER"),
 		MaxBundleBytes: int64(envInt(env, "CIRAK_PUBLISH_MAX_BUNDLE_BYTES", publish.DefaultMaxBundleBytes)), MaxCommits: envInt(env, "CIRAK_PUBLISH_MAX_COMMITS", publish.DefaultMaxCommits),
 		MaxPaths: publish.DefaultMaxPaths, MaxPerHour: envInt(env, "CIRAK_PUBLISH_MAX_PER_HOUR", publish.DefaultMaxPerHour), RegistryDir: pcfg.RegistryDir, CloneRoot: pcfg.CloneRoot,
 		CloneMaxBytes:   pcfg.CloneMaxBytes,
 		MaxObjectBytes:  int64(envInt(env, "CIRAK_PUBLISH_MAX_OBJECT_BYTES", publish.DefaultMaxObjectBytes)),
 		SameUserHarness: sameUserHarness(env), AcceptSameUser: env("CIRAK_PUBLISH_ACCEPT_SAME_USER") == "1",
 		MaxOpenPRs: envInt(env, "CIRAK_PUBLISH_MAX_OPEN_PULL_REQUESTS", publish.DefaultMaxOpenPRs)}
+	if sw := newPublishSwitches(env, pcfg); sw != nil {
+		c.Switches = sw // PUB-3: both switches off until a person turns them on in the console; a nil store is never stored as a typed nil
+	}
+	return c
+}
+
+// newPublishSwitches is the store of the console's two switches and of the token form (PUB-3), or nil when publishing is not on or has no credential file to write. The same-user flag is the
+// guard's own (D155, D156): switching ON where a harness with a shell may run as the Bridge's user needs the operator's statement of both conditions.
+func newPublishSwitches(env func(string) string, pcfg *projects.Config) *publish.Switches {
+	if !publishOn(env) || pcfg == nil || pcfg.RegistryDir == "" || env("CIRAK_PUBLISH_CREDENTIAL_FILE") == "" {
+		return nil
+	}
+	return publish.NewSwitches(pcfg.RegistryDir, env("CIRAK_PUBLISH_CREDENTIAL_FILE"), sameUserHarness(env))
+}
+
+// publishAdmin is the console's PublishAdmin over the store; nil (a nil interface, never a typed nil) when there is no store.
+func publishAdmin(env func(string) string, pw *projectsWiring) projects.PublishAdmin {
+	if pw == nil {
+		return nil
+	}
+	sw := newPublishSwitches(env, pw.cfg)
+	if sw == nil {
+		return nil
+	}
+	return publishAdminAdapter{sw: sw, registryDir: pw.cfg.RegistryDir}
+}
+
+type publishAdminAdapter struct {
+	sw          *publish.Switches
+	registryDir string
+}
+
+func (a publishAdminAdapter) SetToken(token, expires, operator string) error {
+	return a.sw.SetToken(token, expires, operator)
+}
+func (a publishAdminAdapter) ClearToken(operator string) error { return a.sw.ClearToken(operator) }
+func (a publishAdminAdapter) SetOperator(on, one, main bool, operator string) error {
+	return a.sw.SetOperator(on, publish.Statement{OneRepository: one, MainRuleset: main}, operator)
+}
+func (a publishAdminAdapter) SetProject(name string, on, publicOK bool, operator string) error {
+	return a.sw.SetProject(name, on, publicOK, operator)
+}
+
+// Forget removes the record of one branch the Bridge made; the branch on GitHub is not touched. It shares the project's lock with every publication of this process.
+func (a publishAdminAdapter) Forget(name, workspace, agent, operator string) (int, error) {
+	n, err := publish.ForgetRecord(a.registryDir, name, workspace, agent)
+	switch {
+	case errors.Is(err, publish.ErrBusy):
+		return 0, &publish.Refusal{Reason: "busy"}
+	case err != nil:
+		return 0, &publish.Refusal{Reason: publish.ReasonStore}
+	}
+	return n, nil
 }
 
 // sameUserHarness is true where a harness with a shell may run as the Bridge's own user, or where that cannot be known (D155, review #2161 P2-1): Claude in single_user mode, an OpenCode that is
@@ -73,18 +127,56 @@ func sameUserHarness(env func(string) string) bool {
 }
 
 // publishExposedSentence is what `cirak doctor`, `config check` and the console say, in one sentence (D155).
-const publishExposedSentence = "publishing is refused while a harness (Claude in single_user mode, or an OpenCode, which cannot be told apart from the Bridge's own user) may run with a shell as the Bridge's own user: the agent can read the publishing token file; set publish.accept_same_user = 1 only when you know that and `main` of the repository is protected (never in a container is not out of every agent's reach)"
+const publishExposedSentence = "publishing is refused while a harness (Claude in single_user mode, or an OpenCode, which cannot be told apart from the Bridge's own user) may run with a shell as the Bridge's own user: the agent can read the publishing token file; set publish.accept_same_user = 1 only when BOTH hold: the token is a fine-grained token scoped to ONE repository, and `main` of that repository is protected by a ruleset (the Bridge cannot verify either, and an agent that reads the token can still write the other branches of that repository; never in a container is not out of every agent's reach)"
+
+// publishTokenSoon is how near an expiry the doctor warns of (PUB-3: nothing is enforced at the expiry; GitHub refuses the token then).
+const publishTokenSoon = 14 * 24 * time.Hour
+
+// checkPublishState is the doctor's lines on the console's two switches and the token's expiry (PUB-3). It reads only the Bridge's own two files.
+func checkPublishState(rep *report, env func(string) string, now time.Time) {
+	dir := env(projects.EnvRegistryDir)
+	if dir == "" || env("CIRAK_PUBLISH_CREDENTIAL_FILE") == "" {
+		return
+	}
+	sw := publish.NewSwitches(dir, env("CIRAK_PUBLISH_CREDENTIAL_FILE"), sameUserHarness(env))
+	sw.SetClock(func() time.Time { return now })
+	st, err := sw.Status()
+	if err != nil {
+		rep.warn("publishing: the state of the console's switches (%s in the registry directory) cannot be read; the publisher answers publish_off until it can", "publish_switches.json")
+		return
+	}
+	if st.OperatorOn {
+		rep.ok("publishing: the operator's switch is on (each project has its own, off until it is turned on)")
+	} else {
+		rep.ok("publishing: the operator's switch is off (the console's Publishing card turns it on)")
+	}
+	switch {
+	case !st.TokenSet:
+		rep.warn("publishing: no token is set; set it in the console's Publishing card (write-only), or nothing can be published")
+	case st.TokenExpired:
+		rep.warn("publishing: the token expired on %s; GitHub no longer accepts it; replace it in the console's Publishing card", st.TokenExpires)
+	case st.TokenExpires == "":
+		rep.ok("publishing: a token is set; no expiry was said")
+	default:
+		if exp, perr := time.Parse("2006-01-02", st.TokenExpires); perr == nil && exp.Sub(now) < publishTokenSoon {
+			rep.warn("publishing: the token expires on %s (within 14 days); replace it in the console's Publishing card", st.TokenExpires)
+		} else {
+			rep.ok("publishing: a token is set; it expires on %s", st.TokenExpires)
+		}
+	}
+}
 
 // checkPublishHost is the doctor's line on publishing.
 func checkPublishHost(rep *report, env func(string) string) {
 	if !publishOn(env) {
 		return
 	}
+	checkPublishState(rep, env, time.Now())
 	switch {
 	case !sameUserHarness(env):
 		rep.ok("publishing: on; no harness that can share the Bridge's user is configured")
 	case env("CIRAK_PUBLISH_ACCEPT_SAME_USER") == "1":
-		rep.warn("publishing: on with a harness as the Bridge's own user; the operator has accepted that the token file is in the agent's reach and that `main` must be protected")
+		rep.warn("publishing: on with a harness as the Bridge's own user; the operator has stated that the token file is in the agent's reach, that the token is a fine-grained token of ONE repository and that `main` of it is protected by a ruleset (the Bridge cannot verify either)")
 	default:
 		rep.refuse("%s", publishExposedSentence)
 	}
@@ -134,6 +226,20 @@ type publishAdapter struct {
 	}
 	allow []string
 	recs  func(context.Context) ([]workspace.Record, error)
+}
+
+// Ready is what create_session tells as can_publish: a publication of this project would not be refused for a reason of the person's (the key, the two switches, the guard, the public yes) or the
+// credential's. It reads the registry and the Bridge's own files and calls nothing outside.
+func (a *publishAdapter) Ready(ctx context.Context, project string) bool {
+	e, ok := a.reg.Get(project)
+	if !ok {
+		return false
+	}
+	rem, err := projects.ParseRemote(e.Remote, a.allow)
+	if err != nil {
+		return false
+	}
+	return a.pub.Ready(ctx, publish.Request{Project: project, Remote: rem}) == nil
 }
 
 func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp.PublishResult, error) {
@@ -202,6 +308,10 @@ func wirePublish(env func(string) string, uid int, s *mcp.Server, pw *projectsWi
 	cfg := publishConfig(env, pw.cfg)
 	pub := publish.New(func() publish.Config { return cfg }, rt.Provider(), &publish.ExecGit{Path: git}, slog.Default())
 	pub.UseGitHub(publish.NewGitHub()) // PUB-2: the two pull request calls to api.github.com
-	s.Projects.Publisher = &publishAdapter{pub: pub, reg: pw.reg, allow: pw.cfg.RemoteAllow, recs: rt.Registry().List}
+	ad := &publishAdapter{pub: pub, reg: pw.reg, allow: pw.cfg.RemoteAllow, recs: rt.Registry().List}
+	s.Projects.Publisher = ad
+	if en := rt.Ensurer(); en != nil {
+		en.publishReady = ad.Ready // PUB-3: create_session{project} tells can_publish
+	}
 	return nil
 }
