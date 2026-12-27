@@ -64,7 +64,7 @@ func Agents(dir string) ([]string, error) {
 		return nil, refuse(ReasonInvalid)
 	}
 	defer w.Close()
-	all, err := listNames(w)
+	all, err := listNamesBounded(w, maxWorkEntries)
 	if err != nil {
 		return nil, refuse(ReasonFailed)
 	}
@@ -107,7 +107,7 @@ func WorkNames(dir string) ([]string, error) {
 		return nil, refuse(ReasonInvalid)
 	}
 	defer w.Close()
-	all, err := listNames(w)
+	all, err := listNamesBounded(w, maxWorkEntries)
 	if err != nil {
 		return nil, refuse(ReasonFailed)
 	}
