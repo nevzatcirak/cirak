@@ -24,7 +24,7 @@ import (
 // keys through the same effective configuration as the daemon (flag, environment, file), refuses to start on any gap
 // (invariant 3), and never prints a secret: the gate secret is only ever a file reference.
 
-const consoleUsage = "usage: cirak console serve [--config path]\n       cirak console install-extension (--vsix FILE | --from-release TAG | --check) [--code-server PATH]\n       cirak console install-extension --print-settings [--config path]\n\nserve runs the ADR-031 gate: TLS on console.listen, the shared secret and the identity pair, in front of the dashboard\nsocket (console.socket). Every setting is a console.* key (CIRAK_CONSOLE_* names); secrets are file references.\n"
+const consoleUsage = "usage: cirak console serve [--config path]\n       cirak console install-extension (--vsix FILE | --from-release TAG | --check) [--code-server PATH]\n       cirak console install-extension --print-settings [--config path]\n\nserve runs the ADR-031 gate: TLS on console.listen, the shared secret and the identity pair, in front of the dashboard\nsocket (console.socket). Every setting is a console.* key (CIRAK_CONSOLE_* names); secrets are file references.\n\n       cirak console login (status|test|on|off|reset) [--config path]"
 
 // consoleServer is the part of console.Server the command needs (a fake in the tests).
 type consoleServer interface {
@@ -60,6 +60,9 @@ func productionConsoleDeps(ctx context.Context, env func(string) string, stdout,
 func runConsole(args []string, d consoleDeps) int {
 	if len(args) > 0 && args[0] == "install-extension" {
 		return runInstallExtension(args[1:], d)
+	}
+	if len(args) > 0 && args[0] == "login" { // LOGIN-L2: the state of the OIDC provider, from a shell as the service user
+		return runConsoleLogin(args[1:], d)
 	}
 	if len(args) == 0 || args[0] != "serve" {
 		fmt.Fprint(d.stderr, consoleUsage)

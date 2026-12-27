@@ -30,6 +30,8 @@ const (
 	// EnvLogin and EnvLoginProviders are console.login and console.login_providers (LOGIN-L1, ADR-031 A4).
 	EnvLogin          = "CIRAK_CONSOLE_LOGIN"
 	EnvLoginProviders = "CIRAK_CONSOLE_LOGIN_PROVIDERS"
+	// EnvLoginStateFile is console.login_state_file (LOGIN-L2): the file with the provider's state.
+	EnvLoginStateFile = "CIRAK_CONSOLE_LOGIN_STATE_FILE"
 )
 
 // Config is the gate's configuration: the S1 subset of the console.* keys.
@@ -50,6 +52,8 @@ type Config struct {
 	Login string
 	// Providers is console.login_providers: the one OIDC provider and who may enter through it; used only when Login is "both".
 	Providers []config.ConsoleLoginProvider
+	// LoginStateFile is console.login_state_file: where the provider's state (draft, tested, on) and the reset's mark are kept (LOGIN-L2). Required with login=both or oidc.
+	LoginStateFile string
 }
 
 // ConfigFromEnv reads the console.* values through the injected environment (the effective configuration of ADR-027).
@@ -62,6 +66,7 @@ func ConfigFromEnv(env func(string) string) (Config, error) {
 		}
 	}
 	c.Login = env(EnvLogin)
+	c.LoginStateFile = env(EnvLoginStateFile)
 	if raw := env(EnvLoginProviders); raw != "" {
 		ps, err := config.ParseConsoleLoginProviders(raw)
 		if err != nil {
@@ -144,8 +149,13 @@ func (c Config) Validate() error {
 	if err := config.ValidateConsoleLoginMode(c.Login); err != nil {
 		return err
 	}
-	if c.Login == "both" && len(c.Providers) != 1 {
-		return errors.New("console.login=both needs exactly one provider in console.login_providers (the gate does not start with a login mode that has no provider)")
+	if (c.Login == "both" || c.Login == "oidc") && len(c.Providers) != 1 {
+		return errors.New("console.login=" + c.Login + " needs exactly one provider in console.login_providers (the gate does not start with a login mode that has no provider)")
+	}
+	if c.Login == "both" || c.Login == "oidc" {
+		if c.LoginStateFile == "" || !filepath.IsAbs(c.LoginStateFile) || filepath.Clean(c.LoginStateFile) != c.LoginStateFile {
+			return errors.New("console.login=" + c.Login + " needs console.login_state_file, an absolute clean path: the provider is on only after a test, and the state is kept there")
+		}
 	}
 	if len(c.Hosts) == 0 {
 		return errors.New("console.hosts is required: the gate does not start without a host list")

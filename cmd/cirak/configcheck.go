@@ -524,7 +524,7 @@ func checkLifecycle(rep *report, env func(string) string, uid int) {
 // checkConsoleLogin is LOGIN-L1's check of console.login and console.login_providers the way the gate's start does it: the mode, the one provider, and the client secret file read under the gate
 // secret's rules. Unset or `proxy` is silent: the forward-auth path alone is today's behaviour.
 func checkConsoleLogin(rep *report, env func(string) string, uid int) {
-	c := console.Config{Login: env(console.EnvLogin)}
+	c := console.Config{Login: env(console.EnvLogin), LoginStateFile: env(console.EnvLoginStateFile)}
 	if err := config.ValidateConsoleLoginMode(c.Login); err != nil {
 		rep.refuse("console.login: %v", err)
 		return
@@ -537,18 +537,26 @@ func checkConsoleLogin(rep *report, env func(string) string, uid int) {
 		}
 		c.Providers = ps
 	}
-	if c.Login != "both" {
+	if c.Login != "both" && c.Login != "oidc" {
 		return
 	}
 	if len(c.Providers) != 1 {
-		rep.refuse("console.login=both needs exactly one provider in console.login_providers")
+		rep.refuse("console.login=%s needs exactly one provider in console.login_providers", c.Login)
+		return
+	}
+	if c.LoginStateFile == "" || !filepath.IsAbs(c.LoginStateFile) || filepath.Clean(c.LoginStateFile) != c.LoginStateFile {
+		rep.refuse("console.login=%s needs console.login_state_file, an absolute clean path: the provider is on only after a test, and the state is kept there", c.Login)
+		return
+	}
+	if err := console.CheckWayIn(c); err != nil { // LOGIN-L2: the last way in
+		rep.refuse("%v", err)
 		return
 	}
 	if _, err := console.ReadClientSecret(c.Providers[0].ClientSecretFile, uint32(uid)); err != nil {
 		rep.refuse("console.login_providers: %v", err)
 		return
 	}
-	rep.ok("console login through an OIDC provider (the client secret file is private, the issuer and the identities are valid)")
+	rep.ok("console login through an OIDC provider (the client secret file is private, the issuer and the identities are valid; the way in is left)")
 }
 
 // checkConsoleCodeLink validates the S5 deep-link keys the way the start does (ADR-031 S5): both or neither, https only, the

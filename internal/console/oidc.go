@@ -32,6 +32,7 @@ const (
 	loginStart    = loginPrefix + "start"
 	loginCallback = loginPrefix + "callback"
 	loginLogout   = loginPrefix + "logout"
+	loginTest     = loginPrefix + "test" // LOGIN-L2: the test of the provider, opened by a ticket a shell asked for
 	stateCookie   = "__Host-cirak_oidc"
 	sessionCookie = "__Host-cirak_session"
 
@@ -63,6 +64,9 @@ type OIDCOptions struct {
 	SessionTTL time.Duration
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
+	// State is the state of the provider (LOGIN-L2): people sign in only while it is on, and a test of it is made through the test route. nil is a provider that is always on and cannot be
+	// tested (the L1 tests).
+	State LoginStateGate
 }
 
 // loginPayload is what a login in flight is: it lives in the browser's own cookie, sealed (D147), never in a table of the gate, so no number of starts can push a person's login out.
@@ -70,8 +74,9 @@ type loginPayload struct {
 	State    string `json:"s"`
 	Nonce    string `json:"n"`
 	Verifier string `json:"v"`
-	ID       string `json:"i"` // good for one exchange: remembered in l.spent until it expires
-	Made     int64  `json:"t"` // unix nanoseconds
+	ID       string `json:"i"`           // good for one exchange: remembered in l.spent until it expires
+	Made     int64  `json:"t"`           // unix nanoseconds
+	Test     bool   `json:"x,omitempty"` // a test of the provider (LOGIN-L2): it records a passed test and makes no session; sealed with the rest, so the browser cannot change it
 }
 
 type oidcSession struct {
@@ -256,12 +261,15 @@ func (l *oidcLogin) keySet(ctx context.Context, d *discoveryDoc, kid string) ([]
 
 // begin makes one login in flight: the authorization URL and the value of the browser's cookie that holds the whole login, sealed (D147). Nothing is kept per start, so a flood of starts
 // cannot push a person's login out, and the starts need no cap of their own.
-func (l *oidcLogin) begin(ctx context.Context) (authURL, cookie string, err error) {
+// signIn says whether people may sign in now: the provider is on (a nil State is an always-on provider).
+func (l *oidcLogin) signIn() bool { return l.o.State == nil || l.o.State.SignIn() }
+
+func (l *oidcLogin) begin(ctx context.Context, test bool) (authURL, cookie string, err error) {
 	d, err := l.discovery(ctx)
 	if err != nil {
 		return "", "", err
 	}
-	p := loginPayload{State: randomText(32), Nonce: randomText(32), Verifier: randomText(48), ID: randomText(16), Made: l.now().UnixNano()}
+	p := loginPayload{State: randomText(32), Nonce: randomText(32), Verifier: randomText(48), ID: randomText(16), Made: l.now().UnixNano(), Test: test}
 	sum := sha256.Sum256([]byte(p.Verifier))
 	cookie, err = l.seal(p)
 	if err != nil {
@@ -361,7 +369,9 @@ const (
 	reasonToken    = "token_exchange"
 	reasonID       = "id_token"
 	reasonIdentity = "identity"
-	reasonBusy     = "busy" // every outbound slot is taken: the person is told to try again, nothing is counted against anybody
+	reasonBusy     = "busy"         // every outbound slot is taken: the person is told to try again, nothing is counted against anybody
+	reasonOff      = "provider_off" // the provider is not on (LOGIN-L2): nobody signs in through it
+	reasonTicket   = "ticket"       // the test route was opened without a good ticket
 )
 
 // reasonOf is the closed reason of a failed call to the provider: busy when no slot was free, else def.
@@ -386,6 +396,15 @@ func (l *oidcLogin) finish(ctx context.Context, p loginPayload, code string) (si
 	sub, reason := l.checkToken(ctx, d, idToken, p.Nonce, now)
 	if reason != "" {
 		return "", "", reason
+	}
+	if p.Test { // a test: the subject must be one of the identities, and what is recorded is the passed test; no session is made
+		if l.o.State == nil || l.o.State.Tested(sub) != nil {
+			return "", "", reasonIdentity
+		}
+		return "", "", ""
+	}
+	if !l.signIn() { // the provider was turned off or reset since this login began
+		return "", "", reasonOff
 	}
 	op := ""
 	for _, id := range l.o.Identities {
@@ -545,6 +564,9 @@ func (l *oidcLogin) session(r *http.Request) (string, bool) {
 	if n != 1 || len(val) < 32 || len(val) > 128 {
 		return "", false
 	}
+	if !l.signIn() { // a provider that is off (or reset) ends every session at once, whatever the gate still holds in memory
+		return "", false
+	}
 	key := sha256.Sum256([]byte(val))
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -584,7 +606,7 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 		g.refuse(w, peer, http.StatusBadRequest, "body", false, t)
 		return
 	}
-	if r.URL.Path != loginStart && r.URL.Path != loginCallback && r.URL.Path != loginLogout {
+	if r.URL.Path != loginStart && r.URL.Path != loginCallback && r.URL.Path != loginLogout && r.URL.Path != loginTest {
 		g.refuse(w, peer, http.StatusNotFound, "path", false, t)
 		return
 	}
@@ -613,12 +635,28 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 		clearCookie(w, sessionCookie)
 		g.journal(Access{Route: loginLogout, Outcome: "logout", Via: "oidc"})
 		http.Redirect(w, r, "/", http.StatusFound)
-	case loginStart:
-		if r.URL.RawQuery != "" {
-			g.refuse(w, peer, http.StatusNotFound, "path", false, t)
-			return
+	case loginStart, loginTest:
+		test := r.URL.Path == loginTest
+		if test {
+			// the test is opened by one ticket a shell asked for (`cirak console login test`), in the query, exactly once; the route reads no proxy identity (it is outside forward-auth)
+			q := r.URL.Query()
+			if len(q) != 1 || len(q["ticket"]) != 1 || l.o.State == nil || l.o.State.Ticket(q["ticket"][0]) != nil {
+				g.journal(Access{Route: loginTest, Outcome: "refused", Reason: reasonTicket, Via: "oidc"})
+				g.refuse(w, peer, http.StatusForbidden, "identity", false, t) // a login route never counts (D147)
+				return
+			}
+		} else {
+			if r.URL.RawQuery != "" {
+				g.refuse(w, peer, http.StatusNotFound, "path", false, t)
+				return
+			}
+			if !l.signIn() { // the provider is not on: the start does not exist for anybody
+				g.journal(Access{Route: loginStart, Outcome: "refused", Reason: reasonOff, Via: "oidc"})
+				g.refuse(w, peer, http.StatusNotFound, "path", false, t)
+				return
+			}
 		}
-		authURL, sealed, err := l.begin(r.Context())
+		authURL, sealed, err := l.begin(r.Context(), test)
 		if err != nil {
 			reason := reasonOf(err, reasonDown)
 			g.journal(Access{Route: loginStart, Outcome: "failed", Reason: reason, Via: "oidc"})
@@ -631,7 +669,7 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: sealed, Path: "/", MaxAge: int(pendingTTL / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
-		g.journal(Access{Route: loginStart, Outcome: "started", Via: "oidc"})
+		g.journal(Access{Route: r.URL.Path, Outcome: "started", Via: "oidc"})
 		http.Redirect(w, r, authURL, http.StatusFound)
 	case loginCallback:
 		g.serveCallback(w, r, peer)
@@ -711,6 +749,12 @@ func (g *Gate) serveCallback(w http.ResponseWriter, r *http.Request, peer string
 		return
 	}
 	clearCookie(w, stateCookie)
+	if p.Test { // a passed test: recorded, no session
+		g.journal(Access{Route: loginCallback, Outcome: "tested", Via: "oidc"})
+		setSecurityHeaders(w.Header())
+		http.Error(w, "The login test passed. Turn the provider on from a shell: cirak console login on\n", http.StatusOK)
+		return
+	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: sid, Path: "/", MaxAge: int(l.ttl / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	g.journal(Access{Operator: op, Route: loginCallback, Outcome: "login", Via: "oidc"})
 	http.Redirect(w, r, "/", http.StatusFound)

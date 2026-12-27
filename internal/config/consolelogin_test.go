@@ -10,13 +10,13 @@ import (
 const goodProviders = `[{"issuer":"https://id.example.com/realms/cirak","client_id":"cirak-console","client_secret_file":"/etc/cirak/oidc.secret","identities":[{"sub":"f1c2-3d4e","name":"maintainer"}]}]`
 
 func TestConsoleLoginModeIsClosed(t *testing.T) {
-	for _, ok := range []string{"", "proxy", "both"} {
+	for _, ok := range []string{"", "proxy", "both", "oidc"} {
 		if err := ValidateConsoleLoginMode(ok); err != nil {
 			t.Errorf("%q refused: %v", ok, err)
 		}
 	}
-	// oidc alone is not built: the way back in (L2) does not exist yet, so the console never closes the proxy path
-	for _, bad := range []string{"oidc", "OIDC", "Proxy", "both ", "none", "github"} {
+	// oidc alone closes the proxy path: the mode is accepted here and the gate's start refuses it without a provider that is on and tested (LOGIN-L2, internal/console)
+	for _, bad := range []string{"OIDC", "Proxy", "both ", "none", "github"} {
 		if ValidateConsoleLoginMode(bad) == nil {
 			t.Errorf("%q accepted", bad)
 		}
@@ -91,5 +91,50 @@ func TestTheLoginKeysAreGuardedAndHookedIntoTheParse(t *testing.T) {
 	}
 	if !login || !providers {
 		t.Errorf("login %v providers %v", login, providers)
+	}
+}
+
+func TestTheDigestOfAProviderNamesItsSettingsAndNotItsLabels(t *testing.T) {
+	ps, err := ParseConsoleLoginProviders(goodProviders)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := ps[0].Digest()
+	if len(base) != 64 || base != ps[0].Digest() {
+		t.Fatalf("digest %q", base)
+	}
+	change := map[string]func(p *ConsoleLoginProvider){
+		"issuer":      func(p *ConsoleLoginProvider) { p.Issuer = "https://other.example.com" },
+		"client":      func(p *ConsoleLoginProvider) { p.ClientID = "other" },
+		"secret file": func(p *ConsoleLoginProvider) { p.ClientSecretFile = "/etc/cirak/other.secret" },
+		"identity": func(p *ConsoleLoginProvider) {
+			p.Identities = append(p.Identities, ConsoleLoginIdentity{Sub: "second"})
+		},
+		"a sub": func(p *ConsoleLoginProvider) { p.Identities = []ConsoleLoginIdentity{{Sub: "f1c2-3d4f"}} },
+	}
+	for name, f := range change {
+		q := ps[0]
+		q.Identities = append([]ConsoleLoginIdentity(nil), q.Identities...)
+		f(&q)
+		if q.Digest() == base {
+			t.Errorf("%s does not change the digest", name)
+		}
+	}
+	q := ps[0]
+	q.Identities = []ConsoleLoginIdentity{{Sub: "f1c2-3d4e", Name: "another-label"}}
+	if q.Digest() != base {
+		t.Error("a name, which is a label, changed the digest")
+	}
+	a := ConsoleLoginProvider{Issuer: "https://i.example.com", ClientID: "c", ClientSecretFile: "/s", Identities: []ConsoleLoginIdentity{{Sub: "a"}, {Sub: "b"}}}
+	b := a
+	b.Identities = []ConsoleLoginIdentity{{Sub: "b"}, {Sub: "a"}}
+	if a.Digest() != b.Digest() {
+		t.Error("the order of the identities changed the digest")
+	}
+	// a field cannot slide into its neighbour
+	x := ConsoleLoginProvider{Issuer: "https://i.example.com", ClientID: "ab", ClientSecretFile: "/c"}
+	y := ConsoleLoginProvider{Issuer: "https://i.example.com", ClientID: "a", ClientSecretFile: "b/c"}
+	if x.Digest() == y.Digest() {
+		t.Error("two settings share a digest")
 	}
 }
