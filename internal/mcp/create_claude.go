@@ -13,6 +13,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
+	"github.com/nevzatcirak/cirak/internal/reasontext"
 )
 
 // ClaudeCreator is the part of the Claude adapter that creates a session (internal/claudewire). CanCreate is true only in the
@@ -301,7 +302,9 @@ type WorkspaceError struct {
 	Limit int
 	// Names are the names of the project's live workspaces, for workspace_names_full and workspace_main_first (FIX-2054): each is checked against the name's pattern before it is told.
 	Names []string
-	Err   error
+	// Detail is the numbers of a workspace_host_full, workspace_disk_full or workspace_quota refusal (LIVE-1, task #2120): how much is in use, the bound, the workspaces by label.
+	Detail *reasontext.Detail
+	Err    error
 }
 
 // ReasonMainFirst is the closed word of a further workspace name asked for while the project has no live `main` (FIX-2054): the default must keep its place.
@@ -373,6 +376,8 @@ func workspaceRefusal(err error) error {
 		return execution.Fail("FORBIDDEN", mainFirstSentence(we.Names))
 	case errors.As(err, &we) && we.Reason == ReasonAgentLayout:
 		return execution.Fail("FORBIDDEN", agentLayoutSentence())
+	case errors.As(err, &we) && reasontext.Has(we.Reason):
+		return execution.Fail("FORBIDDEN", reasontext.Sentence(we.Reason, we.Detail)) // LIVE-1 (task #2120): what happened and what to do, in plain words
 	case errors.As(err, &we) && we.Reason != "":
 		return execution.Fail("FORBIDDEN", we.Reason+": the workspace could not be made or started")
 	}

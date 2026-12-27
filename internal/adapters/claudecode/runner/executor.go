@@ -16,6 +16,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/execution"
+	"github.com/nevzatcirak/cirak/internal/reasontext"
 )
 
 // Config is everything an Executor needs. Nothing here is read from the
@@ -290,7 +291,12 @@ func (e *Executor) commandCheckFor(dir string) (later func() error, err error) {
 func preflightText(err error) string {
 	var sr StartRefusal
 	if errors.As(err, &sr) {
-		if t := StartRefusalText(sr.StartRefusedWord()); t != "" {
+		var d *reasontext.Detail
+		var sd StartRefusalDetail
+		if errors.As(err, &sd) {
+			d = sd.StartRefusedDetail()
+		}
+		if t := StartRefusalTextDetail(sr.StartRefusedWord(), 0, d); t != "" {
 			return t
 		}
 	}
@@ -591,8 +597,8 @@ func (e *Executor) containerMachine(r *run) *claudecode.Machine {
 	// D101 item 3: the CLI in the container reports its own cwd, so the identity check is against the container path
 	// HOTFIX-RC23-INIT (task #2006): the baseline-only D81 policy, as in containerCreateMachine: the real CLI loads its builtin plugins, which are in the approved set in both modes.
 	cfg := claudecode.Config{RequestedUUID: r.uuid, CanonicalRoot: r.ctr.Dir, AllowedVersions: e.cfg.AllowedVersions, Tools: e.cfg.Tools, Extensions: &claudecode.ExtensionPolicy{}}
-	if r.ctr.Works() { // WS-WRITE: the init event must show the work tools and permission mode dontAsk
-		cfg.Tools, cfg.PermissionMode = claudecode.ContainerWorkTools(), "dontAsk"
+	if r.ctr.Works() { // WS-WRITE: the init event must show the work tools and the work permission mode (D153: bypassPermissions)
+		cfg.Tools, cfg.PermissionMode = claudecode.ContainerWorkTools(), claudecode.ContainerWorkMode
 	}
 	return claudecode.NewMachine(cfg)
 }

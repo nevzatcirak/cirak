@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -444,5 +445,38 @@ func TestAWorkspaceWithAStartInFlightIsNotSettledToStoppedAndStillCounts(t *test
 	}
 	if got := r.st.recs[wsA].Status; got != workspace.StatusRunning {
 		t.Errorf("the record of a workspace with a start in flight was settled to %s", got)
+	}
+}
+
+// FIX-2142 (task #2160, merge of STOP-BTN): a refusal made after the settle names the workspaces of the settled records, so a workspace whose container is in truth stopped is
+// neither counted nor named in the sentence.
+func TestAHostFullRefusalAfterTheSettleNamesOnlyWhatIsInTruthRunning(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, func(c *Config) {
+		c.CheckRoot = func(context.Context, string) error { return nil }
+		c.HostMemoryMiB = 9000 // two 4096 MiB workspaces fit
+	})
+	twoWorkspaces(t, r)
+	const wsC workspace.ID = "ws_cccccccccccccccccccccccccc"
+	c := spec
+	c.ID, c.Root = wsC, "/srv/work/third"
+	if _, err := r.p.Create(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []workspace.ID{wsA, wsB} {
+		if err := r.p.Start(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.d.SetState(ContainerName(wsB), "exited") // B is stopped behind its record's back
+	r.p.cfg.HostMemoryMiB = 6000               // now A alone fits: C is refused even after B is settled
+	err := r.p.Start(ctx, wsC)
+	wantErr(t, err, workspace.CodeUpstream, workspace.ReasonHostFull)
+	var we *workspace.Error
+	if !errors.As(err, &we) || we.Detail == nil {
+		t.Fatalf("no detail: %v", err)
+	}
+	if !reflect.DeepEqual(we.Detail.Names, []string{string(wsA)}) || we.Detail.Used != 4096 {
+		t.Fatalf("the refusal names %v with %d MiB used; want only %s with 4096", we.Detail.Names, we.Detail.Used, wsA)
 	}
 }

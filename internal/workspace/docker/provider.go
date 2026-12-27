@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/reasontext"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/egressproxy"
 	"github.com/nevzatcirak/cirak/internal/workspace/wslife"
@@ -445,20 +446,28 @@ func (p *Provider) DiskQuota() bool { return DiskBound(p.cfg.FS, p.cfg.StateDir)
 // one project count once each. A disk limit is not reserved by the file system, so the sum is the operator's bound on the overcommit, as the memory's is. Under an xfs project quota the
 // quota bounds each workspace and the sum is not counted; without a bound nothing is checked. recs is the list Create read (under the provider's own create path: a workspace made
 // concurrently by another ensure of another project may pass once, as the watermark may).
+// recordLabel is how a refusal's sentence names a workspace (reasontext.Label): `<project>/<workspace>` of a project's, its ID otherwise.
+func recordLabel(r workspace.Record) string {
+	return reasontext.Label(r.Binding.Project, r.Binding.Workspace, string(r.ID))
+}
+
 func (p *Provider) checkDiskSum(recs []workspace.Record, disk int) error {
 	if p.cfg.HostDiskGiB <= 0 || DiskBound(p.cfg.FS, p.cfg.StateDir) == "quota" {
 		return nil
 	}
 	sum := disk
+	var names []string
 	for _, r := range recs {
 		if r.Status == workspace.StatusDeleted {
 			continue
 		}
 		l, _ := p.limitsOf(r) // the record's own disk, the template's where it records none
 		sum += l.DiskGiB
+		names = append(names, recordLabel(r))
 	}
 	if sum > p.cfg.HostDiskGiB {
-		return &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonDiskFull}
+		return &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonDiskFull,
+			Detail: &reasontext.Detail{Used: int64(sum - disk), Own: int64(disk), Bound: int64(p.cfg.HostDiskGiB), Names: names}}
 	}
 	return nil
 }
@@ -479,14 +488,17 @@ func (p *Provider) reserveHostMemory(ctx context.Context, r workspace.Record) (f
 		return nil, fail(err)
 	}
 	own, _ := p.limitsOf(r)
-	sumOf := func(recs []workspace.Record) int {
+	// LIVE-1 (task #2120): the sum names the workspaces it counts, by label, for the sentence; made again from the settled records (STOP-BTN) like the sum
+	sumOf := func(recs []workspace.Record) (int, []string) {
 		sum := own.MemoryMiB
 		running := map[workspace.ID]bool{}
+		var names []string
 		for _, o := range recs {
 			if o.ID == r.ID || o.Status != workspace.StatusRunning {
 				continue
 			}
 			running[o.ID] = true
+			names = append(names, recordLabel(o))
 			l, _ := p.limitsOf(o)
 			m := l.MemoryMiB
 			if h, ok := p.memResv[o.ID]; ok && h.mib > m { // FIX-2058 (review #2061 P2-1): a raise in flight of a running workspace counts at its new value until its record is put
@@ -497,21 +509,27 @@ func (p *Provider) reserveHostMemory(ctx context.Context, r workspace.Record) (f
 		for id, h := range p.memResv {
 			if id != r.ID && !running[id] {
 				sum += h.mib
+				for _, o := range recs { // a start in flight: its record is not running yet, but it counts
+					if o.ID == id {
+						names = append(names, recordLabel(o))
+					}
+				}
 			}
 		}
-		return sum
+		return sum, names
 	}
-	sum := sumOf(recs)
+	sum, names := sumOf(recs)
 	if sum > p.cfg.HostMemoryMiB && p.settleStopped(ctx, recs, r.ID) {
 		// STOP-BTN (task #2123): a record that says `running` for a container the daemon says is stopped (by hand, a reboot, an OOM kill) counted for ever; the records are now the daemon's
 		// word and the sum is made again before the start is refused
 		if recs, err = p.cfg.Registry.List(ctx); err != nil {
 			return nil, fail(err)
 		}
-		sum = sumOf(recs)
+		sum, names = sumOf(recs)
 	}
 	if sum > p.cfg.HostMemoryMiB {
-		return nil, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonHostFull}
+		return nil, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonHostFull,
+			Detail: &reasontext.Detail{Used: int64(sum - own.MemoryMiB), Own: int64(own.MemoryMiB), Bound: int64(p.cfg.HostMemoryMiB), Names: names}}
 	}
 	if p.memResv == nil {
 		p.memResv = map[workspace.ID]memReservation{}
@@ -622,7 +640,8 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		}
 	}
 	if live >= p.cfg.MaxWorkspaces {
-		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota}
+		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota,
+			Detail: &reasontext.Detail{Quota: reasontext.QuotaCount, Count: live, Max: p.cfg.MaxWorkspaces}}
 	}
 	plan, err := p.planProfile(ctx, spec.Template, tpl) // HP2: every refusal of the profile comes before the daemon or the disk is touched
 	if err != nil {

@@ -186,6 +186,27 @@ var runnerImportsExtra = map[string]bool{
 	"context": true, "crypto/rand": true, "os/exec": true, "os/signal": false, "path/filepath": true, "sync/atomic": true, "math/rand": false,
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode": true,
 	"github.com/nevzatcirak/cirak/internal/execution":           true,
+	// LIVE-1 (task #2120): the plain sentences of a workspace refusal; a leaf of the standard library only (pinned by TestTheReasonTextPackageStaysALeaf)
+	"github.com/nevzatcirak/cirak/internal/reasontext": true,
+}
+
+// The runner may import internal/reasontext only while it stays a leaf: no import beyond the pure core's own set, so nothing new reaches the runner through it.
+func TestTheReasonTextPackageStaysALeaf(t *testing.T) {
+	pure := map[string]bool{}
+	for _, p := range pureCoreImports {
+		pure[p] = true
+	}
+	files := parseGoFiles(t, "../../reasontext")
+	if len(files) == 0 {
+		t.Fatal("internal/reasontext has no Go file")
+	}
+	for name, af := range files {
+		for _, im := range af.Imports {
+			if p := strings.Trim(im.Path.Value, `"`); !pure[p] {
+				t.Errorf("reasontext/%s imports %q, which is not in the pure core's set", name, p)
+			}
+		}
+	}
 }
 
 func TestExecIsConfinedToTheSpawnFile(t *testing.T) {

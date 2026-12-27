@@ -181,7 +181,7 @@ func TestAnotherAgentInAWorkspaceMadeBeforeIsRefusedInPlainWords(t *testing.T) {
 	if strings.Contains(got, "could not be made or started") {
 		t.Errorf("the refusal is the generic sentence: %s", got)
 	}
-	if other := workspaceRefusal(&WorkspaceError{Reason: "workspace_quota"}).Error(); !strings.Contains(other, "could not be made or started") {
+	if other := workspaceRefusal(&WorkspaceError{Reason: "a_word_with_no_sentence"}).Error(); !strings.Contains(other, "could not be made or started") { // LIVE-1: every known word has its own sentence now
 		t.Errorf("another closed reason is no longer told as it was: %s", other)
 	}
 }
