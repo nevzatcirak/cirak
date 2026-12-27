@@ -1016,3 +1016,45 @@ func TestAStartThatTheRoutersCheckRefusesWithAWordIsTheRunsWordAndAPreflightOfAR
 		t.Errorf("the start does not carry the router's word: %v", err)
 	}
 }
+
+// FIX-2102 (P2-1 of review #2104): the preflight runs inside the request (Submit), so it must not wait behind another transition of the workspace: a RUNNING workspace is the inner check at once.
+func TestThePreflightOfARunInARunningWorkspaceDoesNotWaitBehindTheWorkspacesLock(t *testing.T) {
+	r := preflightRig(t, workspace.StatusRunning)
+	held, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() { // another transition of the workspace holds its lock (a start with its health wait, a stop, a cache clear)
+		done <- r.life.mgr.Prompt(context.Background(), r.id, func(context.Context) error { close(held); <-release; return nil })
+	}()
+	<-held
+	defer func() { close(release); <-done }()
+	check, _ := r.sp.(runner.ContainerPreflighter).ContainerPreflight(r.spec().Dir)
+	got := make(chan error, 1)
+	go func() { got <- check() }()
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Errorf("the preflight of a running workspace is refused: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the preflight of a running workspace waits behind the workspace's lock")
+	}
+}
+
+// A directory that is the host's, or that the router refuses, never goes through the manager (P3-2 of #2104).
+func TestThePreflightOfAHostDirectoryOrARefusedOneNeverGoesThroughTheManager(t *testing.T) {
+	r := preflightRig(t, workspace.StatusStopped)
+	pf := r.sp.(runner.ContainerPreflighter)
+	if check, mine := pf.ContainerPreflight("/srv/some/host/dir"); mine || check != nil {
+		t.Errorf("a host directory is not the router's: %v %v", check != nil, mine)
+	}
+	check, mine := pf.ContainerPreflight("relative/dir")
+	if !mine || check == nil {
+		t.Fatal("a directory the router refuses has a check that refuses")
+	}
+	if err := check(); err == nil {
+		t.Error("a refused directory passed its preflight")
+	}
+	if len(r.d.log()) != 0 || len(r.aud.all()) != 0 {
+		t.Errorf("the manager was touched: %v %v", r.d.log(), r.aud.all())
+	}
+}

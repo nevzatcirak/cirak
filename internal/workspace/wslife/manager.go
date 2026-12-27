@@ -390,6 +390,13 @@ func (m *Manager) startHealthy(ctx context.Context, id workspace.ID) (string, in
 	return "", 0, 0
 }
 
+// Stopped says, WITHOUT the workspace's lock, whether the daemon reports the workspace stopped. It is the question of a preflight that must not wait behind another transition (a start, a stop, a
+// cache clear): a state that changes after the answer ends in the inner check's own closed word or in the Prompt of the run's Start, never in a wait. An error is "not stopped".
+func (m *Manager) Stopped(ctx context.Context, id workspace.ID) bool {
+	st, err := m.d.Controls.Status(ctx, id)
+	return err == nil && st == workspace.StatusStopped
+}
+
 // Prompt makes sure the workspace is running and healthy, then calls send. A stopped workspace is started (counted against workspace_start_per_hour) and must report healthy
 // within HealthWait before send is called; otherwise the answer is UPSTREAM workspace_unavailable and no prompt is sent. A dormant workspace is FORBIDDEN workspace_dormant.
 // A workspace the daemon says is running while its record says otherwise, or after a failed health check whose consequences could not all be written, is checked first: no path
