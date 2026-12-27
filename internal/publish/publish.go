@@ -49,12 +49,19 @@ const (
 	WordCredentialExposed = "publish_credential_exposed"
 	WordNotFound          = "publish_not_found"
 	WordTimeout           = "publish_timeout"
-	WordPRLimit           = "publish_pr_limit" // PUB-2; declared, not yet produced
+	WordPRLimit           = "publish_pr_limit" // PUB-2: counted from GitHub's open list and the record (section 5); more than one page fails closed
 	WordCloneUnsafe       = "publish_clone_unsafe"
 	// FIX-2165 (review #2161): a base the agent no longer has, a clone that is full, a record that cannot be read
 	WordBaseLost      = "publish_base_lost"
 	WordCloneFull     = "publish_clone_full"
 	WordRecordDamaged = "publish_record_damaged"
+	// PUB-2 (task #2168): the pull request
+	WordPRMention     = "publish_pr_mention"
+	WordPRText        = "publish_pr_text"
+	WordPRRefused     = "publish_pr_refused"
+	WordPRRateLimited = "publish_pr_rate_limited"
+	WordPRBadAnswer   = "publish_pr_bad_answer"
+	WordKeyConflict   = "publish_key_conflict"
 )
 
 var sentences = map[string]string{
@@ -77,11 +84,17 @@ var sentences = map[string]string{
 	WordCredentialExposed: "the publishing credential file can be read by a program that runs agents; use another user's file, or the operator records that risk",
 	WordNotFound:          "this project, workspace or agent does not exist",
 	WordTimeout:           "the publication took longer than the Bridge allows and was stopped",
-	WordPRLimit:           "this project has as many open pull requests from Cirak as the Bridge allows",
+	WordPRLimit:           "this project has as many open pull requests from Cirak as the Bridge allows (or more open pull requests than one page of GitHub's list, which the Bridge does not count): merge or close some first",
 	WordCloneUnsafe:       "the Bridge's clone of the project is not as the Bridge made it",
 	WordBaseLost:          "the agent's repository no longer has the commit the Bridge published last (a workspace made again?); delete the branch cirak/<workspace>/<agent> on GitHub (it is the Bridge's own) and publish again",
 	WordCloneFull:         "the Bridge's clone of the project holds too much of published branches already; the operator frees it",
 	WordRecordDamaged:     "the Bridge's record of this project's publications cannot be read; the operator looks at published.json in the registry directory",
+	WordPRMention:         "the text may not mention a person with @ (nor write a character reference such as &#64; or &amp;, which GitHub renders before it looks for one)",
+	WordPRText:            "a pull request needs a title of 1 to 200 printable characters on one line, and a body of at most 8 KiB of text",
+	WordPRRefused:         "GitHub refused to open the pull request (the publish token may lack the right to pull requests of this repository, or the branch cannot be compared with the default branch)",
+	WordPRRateLimited:     "GitHub's rate limit for the publish token is reached; try again later",
+	WordPRBadAnswer:       "GitHub's answer was not one the Bridge reads (a redirect, too large, or not the expected shape); nothing of it is passed on",
+	WordKeyConflict:       "this idempotency_key was used for a different publication",
 }
 
 // Error is a refusal or a failure with its closed word.
@@ -111,6 +124,7 @@ type Config struct {
 	AcceptSameUser  bool
 	RegistryDir     string // where published.json and the private git homes are
 	CloneRoot       string // <clone_root>/<project> is the Bridge's clone
+	MaxOpenPRs      int    // publish.max_open_pull_requests (PUB-2), default 10, at most 100 (one page of GitHub's list)
 }
 
 // Defaults of the bounds (A3 section 3 and 8).
@@ -120,6 +134,7 @@ const (
 	DefaultMaxPaths       = 5000
 	DefaultMaxPerHour     = 10
 	DefaultMaxObjectBytes = 16 << 20
+	DefaultMaxOpenPRs     = 10
 	MaxPublishTime        = 120 * time.Second
 )
 
@@ -237,15 +252,19 @@ type Request struct {
 	Workspace   string
 	WorkspaceID workspace.ID
 	Agent       string
+	PR          *PullRequest // PUB-2: the pull request to open (or find) for the branch; nil for none
+	Key         string       // the tool's idempotency_key: a replay of a finished publication returns its recorded outcome and touches neither GitHub nor the workspace
 }
 
 // Result is a successful publication.
 type Result struct {
-	Branch  string // cirak/<workspace>/<agent>
-	Base    string
-	Tip     string
-	Commits int
-	Bytes   int64
+	Branch   string // cirak/<workspace>/<agent>
+	Base     string
+	Tip      string
+	Commits  int
+	Bytes    int64
+	PR       *PRResult // PUB-2
+	Replayed bool      // the recorded outcome of an earlier call with the same idempotency_key
 }
 
 var (
@@ -263,6 +282,7 @@ type Publisher struct {
 	log *slog.Logger
 	// timeout overrides MaxPublishTime (a test)
 	timeout time.Duration
+	gh      *GitHub // PUB-2: nil, and a pull request is refused (publish_off)
 	mu      sync.Mutex
 	busy    map[string]*sync.Mutex
 	hist    []time.Time
@@ -275,6 +295,9 @@ func New(cfg func() Config, b Bundler, g Git, log *slog.Logger) *Publisher {
 	}
 	return &Publisher{cfg: cfg, b: b, git: g, now: time.Now, log: log, busy: map[string]*sync.Mutex{}}
 }
+
+// UseGitHub sets the client of the pull request's calls (cmd/cirak: NewGitHub; a test: its fake).
+func (p *Publisher) UseGitHub(g *GitHub) { p.gh = g }
 
 func (p *Publisher) lockFor(project string) *sync.Mutex {
 	p.mu.Lock()
@@ -320,8 +343,11 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 	branch := BranchName(req.Workspace, req.Agent)
 	defer func() {
 		out := "pushed"
-		if err != nil {
+		switch {
+		case err != nil:
 			out = "refused:" + err.Word
+		case res.Replayed:
+			out = "replayed"
 		}
 		p.audit(req, branch, res, out)
 	}()
@@ -340,11 +366,41 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 	if cfg.MaxBundleBytes <= 0 || cfg.MaxCommits <= 0 || cfg.MaxPaths <= 0 || cfg.MaxPerHour <= 0 || cfg.MaxObjectBytes <= 0 || cfg.RegistryDir == "" || cfg.CloneRoot == "" {
 		return res, fail(WordOff)
 	}
+	if req.PR != nil { // PUB-2: the text is checked before anything moves, and a pull request needs its client and its bound
+		if e := checkPRText(req.PR); e != nil {
+			return res, e
+		}
+		if p.gh == nil || cfg.MaxOpenPRs <= 0 || cfg.MaxOpenPRs > ghPerPage {
+			return res, fail(WordOff)
+		}
+	}
 	lk := p.lockFor(req.Project)
 	if !lk.TryLock() {
 		return res, fail(WordBusy)
 	}
 	defer lk.Unlock()
+	if kh, ih := req.hashes(); kh != "" { // the tool's idempotency_key (PUB-2): its hash is in the record, so a replay after a restart finds it
+		rec0, rerr := loadRecord(cfg.RegistryDir, req.Project)
+		if rerr != nil {
+			return res, fail(WordRecordDamaged)
+		}
+		for _, e := range rec0.Entries {
+			if e.Key != kh {
+				continue
+			}
+			if e.Input != ih {
+				return res, fail(WordKeyConflict)
+			}
+			if e.Pending == "" && e.Commit != "" && (req.PR == nil || e.PR > 0) { // finished: its recorded outcome, and nothing is asked of GitHub or of the workspace
+				res = Result{Branch: branch, Tip: e.Commit, Replayed: true}
+				if req.PR != nil {
+					res.PR = &PRResult{Number: e.PR, URL: prURL(req.Remote, e.PR), Draft: e.Draft}
+				}
+				return res, nil
+			}
+			// unfinished (a crash, or a pull request GitHub did not open): the publication runs again, and each of its steps finds what is already done
+		}
+	}
 	if !p.allow(cfg.MaxPerHour) {
 		return res, fail(WordLimit)
 	}
@@ -375,6 +431,12 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 		}
 		last, _, _ = rec.lookup(req.WorkspaceID, req.Workspace, req.Agent)
 	}
+	var plan prPlan
+	if req.PR != nil { // PUB-2: the default branch, the branch's own open pull request and the count are known before anything is pushed: a refusal here moves nothing
+		if plan, err = p.preparePR(ctx, cfg, req, branch, rec); err != nil {
+			return res, err
+		}
+	}
 	base := "-"
 	if last != "" {
 		base = last
@@ -396,7 +458,20 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 	case outcome == docker.BundleNoBranch, outcome == docker.BundleNoRepo:
 		return res, fail(WordNotFound)
 	case outcome == docker.BundleNothingNew:
-		return res, fail(WordNoCommits)
+		if req.PR == nil || last == "" {
+			return res, fail(WordNoCommits)
+		}
+		// the branch is published already and its pull request is asked for now (or again, after GitHub did not open it): nothing is pushed
+		tip, e := p.remoteTip(ctx, cfg, req, branch)
+		if e != nil {
+			return res, e
+		}
+		if tip != last {
+			return res, fail(WordNameTaken)
+		}
+		res = Result{Branch: branch, Tip: last}
+		res.PR = p.openPR(ctx, cfg, req, branch, plan)
+		return res, nil
 	case outcome == docker.BundleTooBig:
 		return res, fail(WordTooBig)
 	case outcome == docker.BundleBadBase:
@@ -406,6 +481,9 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 		return res, perr
 	}
 	out.Bytes = bytesN
+	if req.PR != nil {
+		out.PR = p.openPR(ctx, cfg, req, branch, plan) // the branch is pushed: whatever GitHub answers now, the push stands
+	}
 	return out, nil
 }
 
@@ -699,7 +777,7 @@ func (p *Publisher) accept(ctx context.Context, cfg Config, req Request, branch 
 		already = f[0] == tip // the push (or an earlier attempt of this very tip) landed: nothing to push
 	}
 	// the intent first, then the push (A3 3.1 step 6)
-	if err := saveRecord(cfg.RegistryDir, req.Project, req.WorkspaceID, req.Workspace, req.Agent, func(e *entry) { e.Pending = tip }, p.now()); err != nil {
+	if err := saveRecord(cfg.RegistryDir, req.Project, req.WorkspaceID, req.Workspace, req.Agent, func(e *entry) { e.Pending = tip; req.stamp(e) }, p.now()); err != nil {
 		return res, size, fail(WordBadBundle)
 	}
 	if !already {
@@ -707,7 +785,7 @@ func (p *Publisher) accept(ctx context.Context, cfg Config, req Request, branch 
 			return res, size, fail(WordRemoteChanged)
 		}
 	}
-	if err := saveRecord(cfg.RegistryDir, req.Project, req.WorkspaceID, req.Workspace, req.Agent, func(e *entry) { e.Commit, e.Pending = tip, "" }, p.now()); err != nil {
+	if err := saveRecord(cfg.RegistryDir, req.Project, req.WorkspaceID, req.Workspace, req.Agent, func(e *entry) { e.Commit, e.Pending = tip, ""; req.stamp(e) }, p.now()); err != nil {
 		p.log.Warn("workspace_publish_record", "project", req.Project, "outcome", "failed:record") // the intent stays: the next publish reads the remote ref equal to it as already pushed
 	}
 	// the pushed branch comes back from GitHub (a real transport, objects checked on transfer) as the clone's own published ref: the next incremental bundle's base objects
@@ -808,6 +886,20 @@ func PushArgs(rem projects.Remote, incoming, branch string) []string {
 
 // audit writes the one line of the publication: closed words, names that passed their shapes, hashes and numbers; never a token, a URL, git's output or a commit message.
 func (p *Publisher) audit(req Request, branch string, res Result, outcome string) {
+	pr, prOut := 0, ""
+	if res.PR != nil { // PUB-2: the number and a closed word, never GitHub's text
+		switch {
+		case res.PR.Word != "":
+			prOut = "refused:" + res.PR.Word
+		case res.Replayed:
+			prOut = "replayed"
+		case res.PR.Existing:
+			prOut = "existing"
+		default:
+			prOut = "opened"
+		}
+		pr = res.PR.Number
+	}
 	p.log.Info("workspace_publish", "principal", req.Principal, "project", req.Project, "workspace", string(req.WorkspaceID), "agent", req.Agent, "branch", branch,
-		"base", res.Base, "tip", res.Tip, "commits", res.Commits, "bytes", res.Bytes, "outcome", outcome)
+		"base", res.Base, "tip", res.Tip, "commits", res.Commits, "bytes", res.Bytes, "outcome", outcome, "pr", pr, "pr_outcome", prOut)
 }

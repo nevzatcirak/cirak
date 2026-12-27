@@ -177,6 +177,7 @@ var Keys = []Key{
 	{Path: "publish.max_per_hour", Env: "CIRAK_PUBLISH_MAX_PER_HOUR", Kind: Int, Guarded: true, Default: "10"},
 	{Path: "publish.max_object_bytes", Env: "CIRAK_PUBLISH_MAX_OBJECT_BYTES", Kind: Int, Guarded: true, Default: "16777216"},
 	{Path: "publish.accept_same_user", Env: "CIRAK_PUBLISH_ACCEPT_SAME_USER", Kind: Bool, Guarded: true, Default: "0"},
+	{Path: "publish.max_open_pull_requests", Env: "CIRAK_PUBLISH_MAX_OPEN_PULL_REQUESTS", Kind: Int, Guarded: true, Default: "10"}, // PUB-2 (ADR-022 A3 section 5): 1 to 100 (one page of GitHub's list), checked at start
 	{Path: "limits.token_max_lifetime", Env: "CIRAK_TOKEN_MAX_LIFETIME", Guarded: true, Default: "24h"},
 	{Path: "limits.claude_max_turns", Env: "CIRAK_CLAUDE_MAX_TURNS", Kind: Int, Guarded: true, Default: "20"},
 	{Path: "limits.claude_max_budget_usd", Env: "CIRAK_CLAUDE_MAX_BUDGET_USD", Guarded: true},

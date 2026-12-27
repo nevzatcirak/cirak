@@ -9,6 +9,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/projects"
+	"github.com/nevzatcirak/cirak/internal/publish"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
@@ -106,12 +107,12 @@ func TestThePublishAdapterTakesTheRemoteAndTheWorkspaceFromTheBridgesOwnRecords(
 	a := &publishAdapter{reg: fakeEntries{}, allow: []string{"shyntr"}, recs: func(context.Context) ([]workspace.Record, error) {
 		return []workspace.Record{{ID: "ws_gone", Status: workspace.StatusDeleted, Binding: workspace.Binding{Project: "p"}}}, nil
 	}}
-	_, err := a.Publish(context.Background(), "chat", "nope", "main", "a1")
+	_, err := a.Publish(context.Background(), mcp.PublishRequest{Principal: "chat", Project: "nope", Workspace: "main", Agent: "a1"})
 	var pf *mcp.PublishFailure
 	if !asFailure(err, &pf) || pf.Word != "publish_no_commits" {
 		t.Errorf("an unknown project: %v", err)
 	}
-	_, err = a.Publish(context.Background(), "chat", "p", "main", "a1") // the only record of the project is a removed workspace
+	_, err = a.Publish(context.Background(), mcp.PublishRequest{Principal: "chat", Project: "p", Workspace: "main", Agent: "a1"}) // the only record of the project is a removed workspace
 	if !asFailure(err, &pf) || pf.Word != "publish_no_commits" || pf.Sentence == "" {
 		t.Errorf("a removed workspace: %v", err)
 	}
@@ -216,5 +217,26 @@ func TestThePublishingGuardCoversOpenCodeAndWhatCannotBeKnown(t *testing.T) {
 	f.env["CIRAK_CLAUDE_MODE"] = "two_user"
 	if err := checkPublish(env, uid, pw, rt); err != nil {
 		t.Fatalf("two_user and no OpenCode is known to be safe: %v", err)
+	}
+}
+
+// PUB-2: publish.max_open_pull_requests is 1 to 100 (one page of GitHub's list); another value does not start, and the default reaches the publisher.
+func TestTheOpenPullRequestBoundIsOneToAHundredAndReachesThePublisher(t *testing.T) {
+	uid := os.Geteuid()
+	f, pw, rt, env := publishFixture(t)
+	for _, v := range []string{"0", "101", "-1", "x", "10.5"} {
+		f.env["CIRAK_PUBLISH_MAX_OPEN_PULL_REQUESTS"] = v
+		if err := checkPublish(env, uid, pw, rt); err == nil || !strings.Contains(err.Error(), "max_open_pull_requests") {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+	for v, want := range map[string]int{"": publish.DefaultMaxOpenPRs, "1": 1, "100": 100} {
+		f.env["CIRAK_PUBLISH_MAX_OPEN_PULL_REQUESTS"] = v
+		if err := checkPublish(env, uid, pw, rt); err != nil {
+			t.Errorf("%q refused: %v", v, err)
+		}
+		if got := publishConfig(env, pw.cfg).MaxOpenPRs; got != want {
+			t.Errorf("%q: the publisher gets %d", v, got)
+		}
 	}
 }

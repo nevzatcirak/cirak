@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -26,7 +27,23 @@ type entry struct {
 	Commit  string `json:"commit,omitempty"`
 	Pending string `json:"pending,omitempty"`
 	At      string `json:"at"`
-	PR      int    `json:"pr,omitempty"`
+	PR      int    `json:"pr,omitempty"`    // PUB-2: the number of the branch's pull request
+	Draft   bool   `json:"draft,omitempty"` // FIX-2172 (P3-4 of #2178): it was opened as a draft (a replay says so)
+	Key     string `json:"key,omitempty"`   // PUB-2: the hash of the idempotency_key that wrote the entry last (never the key)
+	Input   string `json:"input,omitempty"` // PUB-2: the hash of the request it was used for
+}
+
+// branches are the branch names the record lists (cirak/<workspace>/<agent>): what the open pull requests are counted against (A3 section 5).
+func (r record) branches() map[string]bool {
+	out := map[string]bool{}
+	for k, e := range r.Entries {
+		if i := strings.LastIndex(k, "/"); i > 0 {
+			if b := BranchName(e.Name, k[i+1:]); b != "" {
+				out[b] = true
+			}
+		}
+	}
+	return out
 }
 
 func key(id, agent string) string { return id + "/" + agent }
@@ -52,6 +69,8 @@ func (r record) lookup(id workspace.ID, name, agent string) (commit, pending str
 
 const recordFile = "published.json"
 
+var hashShape = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
 const maxRecordBytes = 1 << 20
 
 func loadRecord(registryDir, project string) (record, error) {
@@ -71,7 +90,8 @@ func loadRecord(registryDir, project string) (record, error) {
 	}
 	for k, e := range got.Entries {
 		okOid := func(s string) bool { return s == "" || oidShape.MatchString(s) }
-		if k == "" || !okOid(e.Commit) || !okOid(e.Pending) || !nameShape.MatchString(e.Name) || (e.Commit == "" && e.Pending == "") {
+		okHash := func(s string) bool { return s == "" || hashShape.MatchString(s) }
+		if k == "" || !okOid(e.Commit) || !okOid(e.Pending) || !nameShape.MatchString(e.Name) || (e.Commit == "" && e.Pending == "") || e.PR < 0 || !okHash(e.Key) || !okHash(e.Input) || (e.Key == "") != (e.Input == "") {
 			return rec, errors.New("the publication record holds a value the Bridge does not write")
 		}
 	}
