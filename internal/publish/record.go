@@ -1,0 +1,161 @@
+package publish
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/workspace"
+)
+
+// record is <registry_dir>/<project>/published.json (A3 section 3.3, revised in FIX-2130): per WORKSPACE ID and agent (a removed workspace made again with the same name has a new id), the workspace's
+// name, the last commit the Bridge pushed, a `pending` tip written BEFORE a push (a crash between the push and the record leaves it, and the next publish reads a remote ref equal to it as already
+// pushed) and when. It is the Bridge's own and outside every root a container sees; what it holds is what "a branch the Bridge made" means.
+type record struct {
+	V       int              `json:"v"`
+	Entries map[string]entry `json:"entries"`
+}
+
+type entry struct {
+	Name    string `json:"name"` // the workspace's name in its project
+	Commit  string `json:"commit,omitempty"`
+	Pending string `json:"pending,omitempty"`
+	At      string `json:"at"`
+	PR      int    `json:"pr,omitempty"`
+}
+
+func key(id, agent string) string { return id + "/" + agent }
+
+// lookup is the commit and the pending tip of this workspace's agent; when the id has no entry, those of the latest entry of a FORMER id of the same workspace name and agent (the workspace was removed
+// and made again: the branch on GitHub is still the Bridge's), and former says so.
+func (r record) lookup(id workspace.ID, name, agent string) (commit, pending string, former bool) {
+	if e, ok := r.Entries[key(string(id), agent)]; ok {
+		return e.Commit, e.Pending, false
+	}
+	var best entry
+	found := false
+	for k, e := range r.Entries {
+		if e.Name == name && len(k) > len(agent)+1 && k[len(k)-len(agent)-1:] == "/"+agent && (!found || e.At > best.At) {
+			best, found = e, true
+		}
+	}
+	if found {
+		return best.Commit, best.Pending, true
+	}
+	return "", "", false
+}
+
+const recordFile = "published.json"
+
+const maxRecordBytes = 1 << 20
+
+func loadRecord(registryDir, project string) (record, error) {
+	rec := record{V: 2, Entries: map[string]entry{}}
+	b, err := readRegular(filepath.Join(registryDir, project), recordFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return rec, nil
+	}
+	if err != nil {
+		return rec, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	var got record
+	if err := dec.Decode(&got); err != nil || got.V != 2 || dec.More() {
+		return rec, errors.New("the publication record is not the shape the Bridge writes")
+	}
+	for k, e := range got.Entries {
+		okOid := func(s string) bool { return s == "" || oidShape.MatchString(s) }
+		if k == "" || !okOid(e.Commit) || !okOid(e.Pending) || !nameShape.MatchString(e.Name) || (e.Commit == "" && e.Pending == "") {
+			return rec, errors.New("the publication record holds a value the Bridge does not write")
+		}
+	}
+	if got.Entries == nil {
+		got.Entries = map[string]entry{}
+	}
+	return got, nil
+}
+
+func readRegular(dir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	li, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !li.Mode().IsRegular() || li.Size() > maxRecordBytes {
+		return nil, errors.New("not a regular file within the bound")
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var buf bytes.Buffer
+	_, err = buf.ReadFrom(f)
+	return buf.Bytes(), err
+}
+
+// saveRecord changes this workspace's entry with mutate and writes the file atomically (a temporary file of the Bridge's own, 0600, renamed over).
+func saveRecord(registryDir, project string, id workspace.ID, name, agent string, mutate func(*entry), at time.Time) error {
+	rec, err := loadRecord(registryDir, project)
+	if err != nil {
+		return err
+	}
+	k := key(string(id), agent)
+	e := rec.Entries[k]
+	e.Name, e.At = name, at.UTC().Format(time.RFC3339)
+	mutate(&e)
+	rec.Entries[k] = e
+	return writeRecord(registryDir, project, rec)
+}
+
+func writeRecord(registryDir, project string, rec record) error {
+	dir := filepath.Join(registryDir, project)
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, recordFile+".tmp-")
+	if err != nil {
+		return err
+	}
+	_, werr := tmp.Write(b)
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		_ = os.Remove(tmp.Name())
+		return werr
+	}
+	if err := os.Chmod(tmp.Name(), 0o600); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(dir, recordFile))
+}
+
+// dropRecord removes every entry of this workspace name and agent (any workspace id): the branch is gone from GitHub, nobody owns the name.
+func dropRecord(registryDir, project, name, agent string) error {
+	rec, err := loadRecord(registryDir, project)
+	if err != nil {
+		return err
+	}
+	for k, e := range rec.Entries {
+		if e.Name == name && strings.HasSuffix(k, "/"+agent) {
+			delete(rec.Entries, k)
+		}
+	}
+	return writeRecord(registryDir, project, rec)
+}
