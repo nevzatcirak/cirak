@@ -520,7 +520,7 @@ func (e *Executor) preflight(r *run) error {
 		// resumes a transcript of the workspaces' tree.
 		view, ctr, verr := e.containerViewOf(s.Root)
 		if verr != nil {
-			return verr
+			return e.unmappedRefusal(verr, containerCheck)
 		}
 		transcriptOK := claudecode.ValidTranscriptPath(tp, su.Home)
 		switch {
@@ -572,6 +572,18 @@ func (e *Executor) preflight(r *run) error {
 		r.m = e.containerMachine(r)
 	}
 	return nil
+}
+
+// unmappedRefusal is the refusal of a run whose container cannot be mapped (the Spawner has no view of its workspace). The generic sentence says neither why nor what to do, and the
+// Spawner knows: its check says it with the closed word (a running workspace of another release, a body that is not the pinned one). That check starts nothing and waits for nothing
+// (a stopped workspace passes it and has a Pending view, never a missing one), so it is asked here, only to give the reason.
+func (e *Executor) unmappedRefusal(refused error, check func() error) error {
+	if check != nil {
+		if err := check(); err != nil {
+			return execution.Fail("FORBIDDEN", preflightText(err))
+		}
+	}
+	return refused
 }
 
 // containerMachine is the verdict machine of a run in a workspace's container, from the run's container view (its rights, so: after a Pending view was completed).

@@ -577,6 +577,9 @@ func (r *e2eRig) withLife(t *testing.T, aud *lifeAudit) *workspaceRuntime {
 	rt := &workspaceRuntime{provider: r.p, state: r.state, configured: r.state, life: newWorkspaceLife(lifeDeps{provider: r.p, records: workspace.NewRegistry(r.store), audit: aud,
 		healthWait: 10 * time.Second, healthEvery: 20 * time.Millisecond})}
 	t.Cleanup(rt.life.Close)
+	if r.ens != nil {
+		r.ens.useStart(rt.life.autostart) // as newWorkspaceRuntime does: the start a create_session makes is the manager's
+	}
 	sp := rt.Spawner(r.host)
 	m, ok := sp.(e2eSpawner)
 	if !ok {

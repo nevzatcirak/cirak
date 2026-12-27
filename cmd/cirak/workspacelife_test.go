@@ -1138,3 +1138,63 @@ func TestStartContainerTellsTheProvidersClosedWordWhenTheStartedWorkspaceIsOfAno
 		t.Errorf("the refusal after the start does not carry the provider's word: %v", err)
 	}
 }
+
+// START-23-2 item 3: the start a create_session makes (the ensurer's) is the manager's
+func TestTheEnsurersStartGoesThroughTheStartFunctionItWasGiven(t *testing.T) {
+	f := newFakeWS()
+	e := newEnsurer(f, "b1")
+	var asked []workspace.ID
+	e.useStart(func(_ context.Context, id workspace.ID) error {
+		asked = append(asked, id)
+		f.mu.Lock()
+		w := f.byID[id]
+		w.Status = workspace.StatusRunning
+		f.byID[id] = w
+		f.mu.Unlock()
+		return nil
+	})
+	if _, id, err := e.WorkDir(context.Background(), "/srv/go", ""); err != nil || len(asked) != 1 || asked[0] != id || f.starts != 0 {
+		t.Fatalf("the ensurer's start: %v asked %v provider starts %d", err, asked, f.starts)
+	}
+	refuse := newEnsurer(newFakeWS(), "b1")
+	refuse.useStart(func(context.Context, workspace.ID) error {
+		return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota}
+	})
+	var we *workspace.Error
+	if _, _, err := refuse.WorkDir(context.Background(), "/srv/go", ""); !errors.As(err, &we) || we.Reason != workspace.ReasonQuota {
+		t.Errorf("a refused start is the call's error: %v", err)
+	}
+}
+
+func TestTheManagersAutostartIsCountedInTheStartsPerHourAuditedAndLeavesARunningWorkspaceAlone(t *testing.T) {
+	cfg := lifecycle.Config{IdleStopMinutes: lifecycle.DefaultIdleStopMinutes, WorkspaceStartPerHour: 1, ArtifactMaxBytes: lifecycle.DefaultArtifactMaxBytes}
+	r := newLifeRig(t, workspace.StatusStopped)
+	r.life = newWorkspaceLife(lifeDeps{cfg: &cfg, provider: r.d, records: workspace.NewRegistry(r.st), audit: r.aud, now: r.clock, healthWait: 20 * time.Millisecond, healthEvery: 5 * time.Millisecond})
+	t.Cleanup(r.life.Close)
+	if err := r.life.autostart(context.Background(), r.id); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.aud.all(), "|"); got != "attempt:start:autostart:|result:start:autostart:done" {
+		t.Errorf("audit lines %v", r.aud.all())
+	}
+	n := len(r.d.log())
+	if err := r.life.autostart(context.Background(), r.id); err != nil || len(r.d.log()) != n {
+		t.Errorf("a running workspace was started again: %v %v", err, r.d.log())
+	}
+	r.d.mu.Lock()
+	r.d.st[r.id] = workspace.StatusStopped
+	r.d.mu.Unlock()
+	var we *workspace.Error
+	if err := r.life.autostart(context.Background(), r.id); !errors.As(err, &we) || we.Reason != workspace.ReasonQuota {
+		t.Errorf("the second start within the hour: %v, want the cap's word", err)
+	}
+}
+
+// START-23-2: the Bridge's runtime gives its ensurer the manager's start, so the start of a create_session is counted and audited
+func TestTheRuntimesEnsurerStartsThroughTheLifecycleManager(t *testing.T) {
+	rt, _ := wireRuntime(t)
+	defer rt.Close()
+	if rt.Ensurer() == nil || rt.Ensurer().start == nil {
+		t.Fatal("the ensurer of the Bridge's runtime starts workspaces with the provider's own Start, past the manager's cap and audit")
+	}
+}

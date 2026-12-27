@@ -166,7 +166,6 @@ func TestARunRefusedForAnotherReasonNeverReachesTheContainersPreflight(t *testin
 		{"the transcript is not in the workspaces claude directory", func(h *dynHarness, cs *containerSpawner) {
 			cs.claude = filepath.Join(filepath.Dir(cs.claude), "elsewhere") // the admitted transcript is not under the workspace's claude directory
 		}},
-		{"the container cannot be mapped", func(h *dynHarness, cs *containerSpawner) { cs.claude = "" }},
 	}
 	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -185,18 +184,45 @@ func TestARunRefusedForAnotherReasonNeverReachesTheContainersPreflight(t *testin
 
 func TestACreateRefusedForAnotherReasonNeverReachesTheContainersPreflight(t *testing.T) {
 	h := newCreateHarness(t, newUUID1)
-	dir := filepath.Join(h.w.root, "w1")
+	dir := filepath.Join(h.w.root, "secret", "w1")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cs := &containerSpawner{fakeSpawner: h.sp, prefix: h.w.root} // no claude directory: the container cannot be mapped, so the create is refused
+	h.ex.cfg.SingleUser.Deny = []string{filepath.Join(h.w.root, "secret")} // the directory overlaps a protected path
+	cs := &containerSpawner{fakeSpawner: h.sp, prefix: h.w.root, claude: filepath.Join(h.w.root, ".claude-ctr"), state: h.w.root}
 	h.ex.cfg.Spawner = cs
 	o := await(t, h.start(dir))
-	if errCode(o.err) != "FORBIDDEN" {
-		t.Fatalf("the create was not refused: %v", o.err)
+	if errCode(o.err) != "FORBIDDEN" || !contains(o.err.Error(), "protected") {
+		t.Fatalf("the create was not refused for the deny list: %v", o.err)
 	}
 	if n := cs.calls.Load(); n != 0 {
 		t.Errorf("the container's preflight ran %d times for a create that is refused anyway", n)
+	}
+}
+
+// a container the Spawner cannot map is refused with the reason the Spawner gives (its check starts nothing and waits for nothing), never the generic sentence
+func TestARunOrCreateThatCannotBeMappedIsToldTheSpawnersClosedWord(t *testing.T) {
+	h, cs, _ := containerHarness(t, refusedStart{"workspace_work_old"})
+	cs.claude = "" // no view
+	_, _, err := h.send(rootUUID, "hello", "key-unmap-0000001")
+	if errCode(err) != "FORBIDDEN" || err == nil || !contains(err.Error(), StartRefusalText("workspace_work_old")) {
+		t.Errorf("the run: %v", err)
+	}
+	c := newCreateHarness(t, newUUID1)
+	dir := filepath.Join(c.w.root, "w1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c.ex.cfg.Spawner = &containerSpawner{fakeSpawner: c.sp, prefix: c.w.root, err: refusedStart{"workspace_work_old"}}
+	o := await(t, c.start(dir))
+	if errCode(o.err) != "FORBIDDEN" || o.err == nil || !contains(o.err.Error(), StartRefusalText("workspace_work_old")) {
+		t.Errorf("the create: %v", o.err)
+	}
+	// without a word the refusal stays the mapping one
+	h2, cs2, _ := containerHarness(t, nil)
+	cs2.claude = ""
+	if _, _, err := h2.send(rootUUID, "hello", "key-unmap-0000002"); err == nil || !contains(err.Error(), "could not be mapped") {
+		t.Errorf("a container that cannot be mapped and has no word: %v", err)
 	}
 }
 

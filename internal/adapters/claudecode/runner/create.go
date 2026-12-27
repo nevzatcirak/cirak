@@ -238,7 +238,7 @@ func (e *Executor) preflightCreate(ctx context.Context, r *run) error {
 	}
 	view, ctr, verr := e.containerViewOf(r.root)
 	if verr != nil {
-		return verr
+		return e.unmappedRefusal(verr, containerCheck)
 	}
 	if ctr {
 		if r.workerRoot != "" {

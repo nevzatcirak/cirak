@@ -370,6 +370,12 @@ func newWorkspaceLife(d lifeDeps) *workspaceLife {
 	return &workspaceLife{mgr: m, act: act, cancel: cancel, done: make(chan struct{}), ctx: ctx}
 }
 
+// autostart is the manager's start of a workspace for a caller that has no prompt to send (the start a create_session makes, START-23-2): the same lock, guard, start cap, health check
+// and audit lines as a prompt's autostart, and a running workspace is left alone.
+func (l *workspaceLife) autostart(ctx context.Context, id workspace.ID) error {
+	return l.mgr.Prompt(ctx, id, func(context.Context) error { return nil })
+}
+
 // wrap puts the lifecycle on the router's path.
 func (l *workspaceLife) wrap(router *workspaceRouter) runner.Spawner {
 	return &lifeSpawner{inner: router, route: router.route, mgr: l.mgr, act: l.act, parent: l.ctx}
