@@ -34,8 +34,10 @@ type Server struct {
 	// Remote binds one expiring credential to this server instance and ACL.
 	Remote *security.Remote
 	// OAuth is the authorization side of ADR-039 S2 (the consent and the pairing); nil leaves /authorize answering 404, and it stays nil in bearer mode.
-	OAuth  *oauthstore.Authorizer
-	Policy *security.Policy
+	OAuth *oauthstore.Authorizer
+	// afterAuth runs when a request has been authenticated in both and oauth mode, with the request as it is passed on (a test).
+	afterAuth func(*http.Request)
+	Policy    *security.Policy
 	// Locks is the lazy writer ownership of root admission (ADR-029 A1): with no explicit session list the
 	// session IDs are not known at start, so the lock of a session is taken at its first mutation. Unused (nil)
 	// in explicit-list mode, where ownership was taken for the whole list at start. A root-admission writer with
@@ -447,34 +449,34 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if mode != security.ModeBearer && s.serveOAuthPath(w, r) {
 		return
 	}
-	if mode == security.ModeOAuth {
-		// ADR-039 S0: no static token exists in oauth mode, and the access tokens are built in S1 to S4: every /mcp request is refused with the challenge that names the
-		// metadata (never a 500: an empty static token is this mode's normal state, section 5.1)
-		s.Remote.AuditAuth(false)
-		s.challenge(w, mode, false)
-		return
-	}
-	if s.Token == "" {
-		http.Error(w, "server misconfigured", 500)
-		return
-	}
-	header := r.Header.Get("Authorization")
-	auth := strings.TrimPrefix(header, "Bearer ")
-	if len(r.Header.Values("Authorization")) != 1 || !strings.HasPrefix(header, "Bearer ") || len(auth) != len(s.Token) || subtle.ConstantTimeCompare([]byte(auth), []byte(s.Token)) != 1 {
-		if s.Remote != nil {
-			s.Remote.AuditAuth(false)
+	if mode != security.ModeBearer {
+		// ADR-039 S4: in both and oauth the credential is the static token (both only) or an access token of the store; bearer is the block below, as it was
+		if !s.authenticateOAuth(w, r, mode) {
+			return
 		}
-		s.challenge(w, mode, false)
-		return
-	}
-	if mode == security.ModeBoth && s.Remote.StaticExpired() {
-		// the static token lapsed: it stops here, where it is checked; the OAuth paths and the documents never depended on it (section 5.1)
-		s.Remote.AuditAuth(false)
-		s.challenge(w, mode, true)
-		return
-	}
-	if s.Remote != nil {
-		s.Remote.AuditAuth(true)
+	} else {
+		if s.Token == "" {
+			http.Error(w, "server misconfigured", 500)
+			return
+		}
+		header := r.Header.Get("Authorization")
+		auth := strings.TrimPrefix(header, "Bearer ")
+		if len(r.Header.Values("Authorization")) != 1 || !strings.HasPrefix(header, "Bearer ") || len(auth) != len(s.Token) || subtle.ConstantTimeCompare([]byte(auth), []byte(s.Token)) != 1 {
+			if s.Remote != nil {
+				s.Remote.AuditAuth(false)
+			}
+			s.challenge(w, mode, false)
+			return
+		}
+		if mode == security.ModeBoth && s.Remote.StaticExpired() {
+			// the static token lapsed: it stops here, where it is checked; the OAuth paths and the documents never depended on it (section 5.1)
+			s.Remote.AuditAuth(false)
+			s.challenge(w, mode, true)
+			return
+		}
+		if s.Remote != nil {
+			s.Remote.AuditAuth(true)
+		}
 	}
 	// Keep H1's strict single-JSON and body-size boundary. Protocol decoding,
 	// dispatch, schemas and sessions are exclusively the official SDK's work.
@@ -719,4 +721,64 @@ func (s *Server) serveOAuthPath(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(doc)
 	return true
+}
+
+// authenticateOAuth is the credential check of /mcp in both and oauth mode (ADR-039 S4, section 5.1): exactly one `Authorization: Bearer` header; in both, the static token (refused once it
+// lapsed, which stops only it); otherwise an access token of the store (`cat_...`): known, unexpired, unrevoked, of a grant for THIS server's resource. Every refusal is a 401 with the
+// challenge that names the metadata (error="invalid_token" when an access token or a lapsed static token was presented); a store that cannot be read is a 503 and nothing is accepted. In oauth
+// mode a static token is never accepted, even if the process holds one, and an empty one is not an error. The credential is not passed on: the request goes to the protocol layer without it.
+func (s *Server) authenticateOAuth(w http.ResponseWriter, r *http.Request, mode security.AuthMode) bool {
+	if mode == security.ModeBoth && s.Token == "" {
+		http.Error(w, "server misconfigured", 500)
+		return false
+	}
+	vals := r.Header.Values("Authorization")
+	tok, hasPrefix := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	one := len(vals) == 1 && hasPrefix
+	accept := func() bool {
+		r.Header.Del("Authorization") // the credential stops here: the SDK, the tool handlers and the native harness never see it
+		if s.afterAuth != nil {
+			s.afterAuth(r)
+		}
+		return true
+	}
+	if one && mode == security.ModeBoth && len(tok) == len(s.Token) && subtle.ConstantTimeCompare([]byte(tok), []byte(s.Token)) == 1 {
+		if s.Remote.StaticExpired() {
+			s.Remote.AuditAuth(false)
+			s.challenge(w, mode, true)
+			return false
+		}
+		s.Remote.AuditAuth(true)
+		return accept()
+	}
+	if one && s.OAuth != nil && oauthstore.IsAccessToken(tok) {
+		g, err := s.OAuth.Lookup(tok)
+		reason := ""
+		switch {
+		case err == nil && g.Resource != s.Remote.Origin()+security.PathMCP:
+			reason = "audience"
+		case err == nil:
+		case errors.Is(err, oauthstore.ErrRevoked):
+			reason = "revoked"
+		case errors.Is(err, oauthstore.ErrExpired):
+			reason = "expired"
+		case errors.Is(err, oauthstore.ErrUnknown):
+			reason = "unknown"
+		default:
+			s.Remote.AuditOAuth(false, "", "store")
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return false
+		}
+		if reason == "" {
+			s.Remote.AuditOAuth(true, g.ID, "")
+			return accept()
+		}
+		s.Remote.AuditOAuth(false, g.ID, reason)
+		s.challenge(w, mode, true)
+		return false
+	}
+	s.Remote.AuditAuth(false)
+	s.challenge(w, mode, false)
+	return false
 }

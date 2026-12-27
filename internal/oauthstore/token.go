@@ -142,3 +142,6 @@ func refreshRefusal(err error) error {
 	}
 	return tokErr("invalid_grant", 400, "store", "the refresh token is not valid")
 }
+
+// Lookup is the store's access-token check for /mcp (S4); see Store.Lookup. It reads, never writes: the grant's last use and idle expiry are not moved by a request.
+func (a *Authorizer) Lookup(access string) (GrantInfo, error) { return a.st.Lookup(access) }
