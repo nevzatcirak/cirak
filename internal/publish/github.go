@@ -368,6 +368,28 @@ func (g *GitHub) countOpen(ctx context.Context, tok []byte, rem projects.Remote,
 	return n, true, ""
 }
 
+// ghRepoMax bounds the answer of the repository call (GitHub's own is some ten KiB; only one flag of it is read).
+const ghRepoMax = 256 << 10
+
+// visibility reads GET /repos/<org>/<repo> with the publish token and takes ONE flag of the answer: "private": true is private, false is public. Anything else (a status, a shape, an error, a redirect)
+// is unknown, which the gate treats as public. Nothing else of the answer is read, kept or passed on.
+func (g *GitHub) visibility(ctx context.Context, tok []byte, rem projects.Remote) Visibility {
+	st, _, b, w := g.call(ctx, tok, http.MethodGet, "/repos/"+rem.Org+"/"+rem.Repo, nil, nil, ghRepoMax)
+	if w != "" || st != http.StatusOK {
+		return VisibilityUnknown
+	}
+	var v struct {
+		Private *bool `json:"private"`
+	}
+	if json.Unmarshal(b, &v) != nil || v.Private == nil {
+		return VisibilityUnknown
+	}
+	if *v.Private {
+		return VisibilityPrivate
+	}
+	return VisibilityPublic
+}
+
 // create opens the pull request. 0 with no word means GitHub refused because one exists for the head (422): the caller looks it up.
 func (g *GitHub) create(ctx context.Context, tok []byte, rem projects.Remote, head, base, title, body string, draft bool) (int, string) {
 	payload, err := json.Marshal(map[string]any{"title": title, "head": head, "base": base, "body": body, "draft": draft})

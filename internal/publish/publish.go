@@ -128,7 +128,7 @@ type Config struct {
 	// Switches is the console's two switches (PUB-3). Nil means there are none and the key `publish.enabled` alone decides (PUB-1's behaviour, kept for a Bridge built without the console's form);
 	// set, both the operator's switch and the project's must be ON, and a file that cannot be read is "off".
 	Switches SwitchReader
-	// Visibility reads the repository's visibility (PUB-2's GitHub client). Nil: unknown, which is treated as public (fail closed).
+	// Visibility reads the repository's visibility (a test sets it). Nil: the Bridge asks GitHub itself with the publish token (FIX-W25); what it cannot read is unknown, treated as public (fail closed).
 	Visibility  VisibilityFunc
 	RegistryDir string // where published.json and the private git homes are
 	CloneRoot   string // <clone_root>/<project> is the Bridge's clone
@@ -293,6 +293,13 @@ type Publisher struct {
 	gh      *GitHub // PUB-2: nil, and a pull request is refused (publish_off)
 	mu      sync.Mutex
 	hist    []time.Time
+	vmu     sync.Mutex
+	vseen   map[string]visSeen // the repositories' visibility as readiness last read it (FIX-W25), kept visKeep
+}
+
+type visSeen struct {
+	v  Visibility
+	at time.Time
 }
 
 // New builds a Publisher. cfg is read at every call.
@@ -367,13 +374,13 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 		}
 		p.audit(req, branch, res, out)
 	}()
-	if e := p.personsGate(ctx, cfg, req); e != nil {
+	if e := p.personsGate(ctx, cfg, req, true); e != nil {
 		return res, e
 	}
 	if branch == "" || req.Project == "" || ctx.Err() != nil || filepath.Base(req.Project) != req.Project || req.Project == ".." || req.Project == "." {
 		return res, fail(WordBadBundle)
 	}
-	if projects.CheckCredential(&projects.Config{CredentialFile: cfg.CredentialFile, CredentialHelper: cfg.Helper}) != nil || cfg.CredentialFile == "" || cfg.Helper == "" {
+	if !credentialSet(cfg) {
 		return res, fail(WordNoCredential)
 	}
 	if cfg.MaxBundleBytes <= 0 || cfg.MaxCommits <= 0 || cfg.MaxPaths <= 0 || cfg.MaxPerHour <= 0 || cfg.MaxObjectBytes <= 0 || cfg.RegistryDir == "" || cfg.CloneRoot == "" {
@@ -917,17 +924,72 @@ func (p *Publisher) audit(req Request, branch string, res Result, outcome string
 		"base", res.Base, "tip", res.Tip, "commits", res.Commits, "bytes", res.Bytes, "outcome", outcome, "pr", pr, "pr_outcome", prOut)
 }
 
-// visibleAsPrivate is true only when the repository is KNOWN to be private. Unknown (no client, an error, a timeout) is public: fail closed.
-func (p *Publisher) visibleAsPrivate(ctx context.Context, cfg Config, req Request) bool {
-	if cfg.Visibility == nil {
+// visKeep is how long the readiness answer (can_publish) remembers what GitHub said of a repository's visibility; a publication always asks afresh. visCall bounds that one call.
+const (
+	visKeep = time.Minute
+	visCall = 8 * time.Second
+)
+
+// credentialSet is true when the credential file and its helper are the ones the Bridge will use and the file holds something: no file, an empty one (the operator's placeholder) or an unsafe one is "not set up".
+func credentialSet(cfg Config) bool {
+	if cfg.CredentialFile == "" || cfg.Helper == "" || projects.CheckCredential(&projects.Config{CredentialFile: cfg.CredentialFile, CredentialHelper: cfg.Helper}) != nil {
 		return false
 	}
-	return cfg.Visibility(ctx, req.Remote).Private()
+	fi, err := os.Lstat(cfg.CredentialFile)
+	return err == nil && fi.Size() > 0
+}
+
+// visibility is what the Bridge knows of the repository's visibility: the configured reader if there is one (a test), else GitHub's own answer read with the publish token. Unknown (no client, no token,
+// an error, a timeout, an answer it does not read) is treated as public by the gate: fail closed. fresh asks GitHub again; otherwise a known answer is kept for visKeep.
+func (p *Publisher) visibility(ctx context.Context, cfg Config, req Request, fresh bool) Visibility {
+	if cfg.Visibility != nil {
+		return cfg.Visibility(ctx, req.Remote)
+	}
+	if p.gh == nil || !credentialSet(cfg) || cfg.RegistryDir == "" {
+		return VisibilityUnknown
+	}
+	key := strings.ToLower(req.Remote.Org + "/" + req.Remote.Repo)
+	now := p.now()
+	p.vmu.Lock()
+	if e, ok := p.vseen[key]; ok && !fresh && now.Sub(e.at) < visKeep {
+		p.vmu.Unlock()
+		return e.v
+	}
+	p.vmu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, visCall)
+	defer cancel()
+	home, env, err := gitHome(cfg)
+	if err != nil {
+		return VisibilityUnknown
+	}
+	defer os.RemoveAll(home)
+	tok, e := readToken(ctx, cfg, req.Remote, env, home)
+	if e != nil {
+		return VisibilityUnknown
+	}
+	defer wipe(tok)
+	v := p.gh.visibility(ctx, tok, req.Remote)
+	p.vmu.Lock()
+	if p.vseen == nil {
+		p.vseen = map[string]visSeen{}
+	}
+	if v == VisibilityUnknown {
+		delete(p.vseen, key)
+	} else {
+		p.vseen[key] = visSeen{v, now}
+	}
+	p.vmu.Unlock()
+	return v
+}
+
+// visibleAsPrivate is true only when the repository is KNOWN to be private.
+func (p *Publisher) visibleAsPrivate(ctx context.Context, cfg Config, req Request, fresh bool) bool {
+	return p.visibility(ctx, cfg, req, fresh).Private()
 }
 
 // personsGate is the part of the checks that is the PERSON's: the key `publish.enabled`, the same-user guard (D155, D156), the console's two switches and the project's own yes to a public repository.
 // Publish runs it first; Ready (what `can_publish` tells) runs the same function, so the two cannot disagree about a switch.
-func (p *Publisher) personsGate(ctx context.Context, cfg Config, req Request) *Error {
+func (p *Publisher) personsGate(ctx context.Context, cfg Config, req Request, fresh bool) *Error {
 	if !cfg.Enabled {
 		return fail(WordOff)
 	}
@@ -941,7 +1003,9 @@ func (p *Publisher) personsGate(ctx context.Context, cfg Config, req Request) *E
 			return fail(WordOff)
 		case !v.ProjectOn:
 			return fail(WordProjectOff)
-		case !v.PublicOK && !p.visibleAsPrivate(ctx, cfg, req):
+		case !v.PublicOK && !credentialSet(cfg):
+			return fail(WordNoCredential) // the repository's visibility is read with the token: with none, "not set up" is the true sentence
+		case !v.PublicOK && !p.visibleAsPrivate(ctx, cfg, req, fresh):
 			return fail(WordPublicRepo)
 		}
 	}
@@ -953,10 +1017,10 @@ func (p *Publisher) personsGate(ctx context.Context, cfg Config, req Request) *E
 // does NOT say that the agent has commits or that GitHub will accept them.
 func (p *Publisher) Ready(ctx context.Context, req Request) *Error {
 	cfg := p.cfg()
-	if e := p.personsGate(ctx, cfg, req); e != nil {
+	if e := p.personsGate(ctx, cfg, req, false); e != nil {
 		return e
 	}
-	if cfg.CredentialFile == "" || cfg.Helper == "" || projects.CheckCredential(&projects.Config{CredentialFile: cfg.CredentialFile, CredentialHelper: cfg.Helper}) != nil {
+	if !credentialSet(cfg) {
 		return fail(WordNoCredential)
 	}
 	return nil
