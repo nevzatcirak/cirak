@@ -128,6 +128,8 @@ type args struct {
 	Name      string
 	Remote    string
 	Harnesses []string
+	// publish_branch (ADR-022 A3 section 5, PUB-2).
+	PullRequest *PublishPullRequest
 }
 
 // PermissionRelayConfig is the operator mode of ADR-024 section 5. Only reject_only exists in
@@ -521,7 +523,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if s.Projects != nil && s.Projects.Publisher != nil {
 			register[PublishInput, PublishOutput](server, s, "publish_branch", publishBranchDescription, func(a PublishInput) args {
-				return args{Project: a.Project, Workspace: a.Workspace, Agent: a.Agent}
+				return args{Project: a.Project, Workspace: a.Workspace, Agent: a.Agent, PullRequest: a.PullRequest, IdempotencyKey: a.IdempotencyKey}
 			})
 		}
 		if s.Catalog != nil && s.Catalog.Roots != nil {
@@ -597,6 +599,7 @@ func validateArgs(name string, a args) error {
 	case "create_session":
 		allowed["key"] = true
 	case "publish_branch":
+		allowed["key"] = true // PUB-2: required, as for every tool that changes something outside the Bridge
 		if a.Project == "" || a.Agent == "" {
 			return execution.Fail("INVALID_INPUT", "project and agent are required")
 		}
@@ -656,6 +659,9 @@ func validateArgs(name string, a args) error {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "create_session" && name != "publish_branch" && a.Project != "" {
+		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
+	}
+	if name != "publish_branch" && a.PullRequest != nil {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "onboard_repository" && (a.Name != "" || a.Remote != "" || len(a.Harnesses) != 0) {

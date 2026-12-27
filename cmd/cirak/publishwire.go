@@ -51,7 +51,8 @@ func publishConfig(env func(string) string, pcfg *projects.Config) publish.Confi
 		MaxPaths: publish.DefaultMaxPaths, MaxPerHour: envInt(env, "CIRAK_PUBLISH_MAX_PER_HOUR", publish.DefaultMaxPerHour), RegistryDir: pcfg.RegistryDir, CloneRoot: pcfg.CloneRoot,
 		CloneMaxBytes:   pcfg.CloneMaxBytes,
 		MaxObjectBytes:  int64(envInt(env, "CIRAK_PUBLISH_MAX_OBJECT_BYTES", publish.DefaultMaxObjectBytes)),
-		SameUserHarness: sameUserHarness(env), AcceptSameUser: env("CIRAK_PUBLISH_ACCEPT_SAME_USER") == "1"}
+		SameUserHarness: sameUserHarness(env), AcceptSameUser: env("CIRAK_PUBLISH_ACCEPT_SAME_USER") == "1",
+		MaxOpenPRs: envInt(env, "CIRAK_PUBLISH_MAX_OPEN_PULL_REQUESTS", publish.DefaultMaxOpenPRs)}
 }
 
 // sameUserHarness is true where a harness with a shell may run as the Bridge's own user, or where that cannot be known (D155, review #2161 P2-1): Claude in single_user mode, an OpenCode that is
@@ -89,6 +90,15 @@ func checkPublishHost(rep *report, env func(string) string) {
 	}
 }
 
+// openPRBound is publish.max_open_pull_requests unset (the default, 10) or 1 to 100 (PUB-2).
+func openPRBound(v string) bool {
+	if v == "" {
+		return true
+	}
+	n, err := strconv.Atoi(v)
+	return err == nil && n >= 1 && n <= 100
+}
+
 // checkPublish is the start-time refusal (and `config check`'s): the conditions of the paragraph above.
 func checkPublish(env func(string) string, uid int, pw *projectsWiring, rt *workspaceRuntime) error {
 	if !publishOn(env) {
@@ -107,6 +117,8 @@ func checkPublish(env func(string) string, uid int, pw *projectsWiring, rt *work
 		return errors.New(publishExposedSentence)
 	case env("CIRAK_PUBLISH_CREDENTIAL_FILE") == pw.cfg.CredentialFile:
 		return errors.New("publish.credential_file must not be projects.credential_file: the publish token is a separate write token")
+	case !openPRBound(env("CIRAK_PUBLISH_MAX_OPEN_PULL_REQUESTS")):
+		return errors.New("publish.max_open_pull_requests must be 1 to 100 (the open pull requests are counted from one page of GitHub's list)")
 	}
 	if err := projects.CheckCredential(&projects.Config{CredentialFile: env("CIRAK_PUBLISH_CREDENTIAL_FILE"), CredentialHelper: env("CIRAK_PUBLISH_CREDENTIAL_HELPER")}); err != nil {
 		return fmt.Errorf("publish: %w", err)
@@ -124,7 +136,8 @@ type publishAdapter struct {
 	recs  func(context.Context) ([]workspace.Record, error)
 }
 
-func (a *publishAdapter) Publish(ctx context.Context, principal, project, ws, agent string) (mcp.PublishResult, error) {
+func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp.PublishResult, error) {
+	principal, project, ws, agent := q.Principal, q.Project, q.Workspace, q.Agent
 	fail := func(w string) error {
 		return &mcp.PublishFailure{Word: w, Sentence: (&publish.Error{Word: w}).Sentence()}
 	}
@@ -150,11 +163,22 @@ func (a *publishAdapter) Publish(ctx context.Context, principal, project, ws, ag
 	if id == "" {
 		return mcp.PublishResult{}, fail(publish.WordNoCommits)
 	}
-	res, perr := a.pub.Publish(ctx, publish.Request{Principal: principal, Project: project, Remote: rem, Workspace: ws, WorkspaceID: id, Agent: agent})
+	req := publish.Request{Principal: principal, Project: project, Remote: rem, Workspace: ws, WorkspaceID: id, Agent: agent, Key: q.Key}
+	if q.PR != nil {
+		req.PR = &publish.PullRequest{Title: q.PR.Title, Body: q.PR.Body, Draft: q.PR.Draft}
+	}
+	res, perr := a.pub.Publish(ctx, req)
 	if perr != nil {
 		return mcp.PublishResult{}, fail(perr.Word)
 	}
-	return mcp.PublishResult{Branch: res.Branch, Base: res.Base, Tip: res.Tip, Commits: res.Commits, Bytes: res.Bytes}, nil
+	out := mcp.PublishResult{Branch: res.Branch, Base: res.Base, Tip: res.Tip, Commits: res.Commits, Bytes: res.Bytes, Replayed: res.Replayed}
+	if pr := res.PR; pr != nil {
+		out.PR = &mcp.PublishPRResult{Number: pr.Number, URL: pr.URL, Draft: pr.Draft, Existing: pr.Existing, Word: pr.Word}
+		if pr.Word != "" {
+			out.PR.Sentence = publish.PRFailedSentence(pr.Word)
+		}
+	}
+	return out, nil
 }
 
 // wirePublish registers publish_branch on the server when publishing is on and the process may write. It returns the start refusal, if any.
@@ -177,6 +201,7 @@ func wirePublish(env func(string) string, uid int, s *mcp.Server, pw *projectsWi
 	}
 	cfg := publishConfig(env, pw.cfg)
 	pub := publish.New(func() publish.Config { return cfg }, rt.Provider(), &publish.ExecGit{Path: git}, slog.Default())
+	pub.UseGitHub(publish.NewGitHub()) // PUB-2: the two pull request calls to api.github.com
 	s.Projects.Publisher = &publishAdapter{pub: pub, reg: pw.reg, allow: pw.cfg.RemoteAllow, recs: rt.Registry().List}
 	return nil
 }
