@@ -2,15 +2,19 @@ package claudecode
 
 // WS-WRITE (task #1858, D119): the argv of a Claude run in a workspace's container that may WRITE files and RUN commands. In a workspace the container is the boundary (ADR-038 A8),
 // so there is no tool sandbox: this shape is the container resume shape (the container's paths, the single-user settings document, hooks and MCP off, settings sources pinned to
-// the user layer) with the worker's tool set, and the permission mode `dontAsk` with `--permission-prompts none`: nothing asks, a call that is not allowed is denied (the CLI's
-// documented non-interactive mode, https://code.claude.com/docs/en/permission-modes and /headless). What is allowed is a closed function of the run's directory: Read, Glob, Grep and
-// Bash bare, Edit and Write only below the run's directory. It is a shape of its own: no other checker of this package accepts it, and it accepts no other shape.
+// the user layer) with the worker's tool set, and (D153, task #2141, ADR-038 A8 section 9 item 6) the permission mode `bypassPermissions` with `--permission-prompts none`: the CLI's own
+// questions are lifted for a session that has no person to answer them and whose boundary is the container (D119); the few calls that would still ask (a recognized critical removal) are
+// denied, never waited for. **Deny rules still block in every mode, bypass included** (https://code.claude.com/docs/en/permission-modes): the deny list below is what keeps the files that
+// hold a secret away from the CLI's file tools, and `--tools` and `--disallowedTools mcp__*` stay. The allow list is kept (a closed function of the run's directory: Read, Glob, Grep and
+// Bash bare, Edit and Write below the run's directory) but **has no effect in this mode**: it is what a CLI that honoured it would narrow to. It is a shape of its own: no other checker of
+// this package accepts it, and it accepts no other shape. A run reaches it only as a container run of a workspace with rights `work` whose container is the pinned non-root body.
 
 import (
 	"encoding/json"
 	"errors"
 	"io"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -24,9 +28,67 @@ type ContainerWorkArgvConfig struct {
 	Transcript   string // the admitted transcript as the container sees it (ContainerTranscript)
 }
 
-// ContainerWorkDeny is what a container work run denies besides the core set (D127 item 1): the secrets of the container, for Read, Glob, Grep and Edit (and the inert Bash belt of the
-// renderer), `//run/secrets` and below. The work run does not block reads outside its working directory: the container is the boundary (D119).
-var ContainerWorkDeny = []string{"/run/secrets"}
+// ContainerWorkMode is the permission mode of a container work run (D153). Every other shape of this package keeps the mode it had.
+const ContainerWorkMode = "bypassPermissions"
+
+// ContainerWorkDeny is what a container work run denies besides the Claude credential directories (D127 item 1, D153): **the files that hold a secret**, for Read, Glob, Grep and Edit (and the
+// inert Bash belt of the renderer). `/run/secrets` and below (the Claude token's file and the profile's secrets), the CLI's own and the GitHub CLI's directories, and, below `/proc`, the
+// files of a process that hold what it holds (its environment, where the Claude token also is, its memory and maps, its descriptors). **Not** the whole of `/proc` and `/sys` as before D153:
+// `/proc/meminfo`, `/proc/cpuinfo`, `/sys/fs/cgroup/memory.max` hold no secret and are what a developer's command asks for (LIVE-3). The work run does not block reads outside its working
+// directory either: the container is the boundary (D119). A `*` in an entry is a whole path segment (`/proc/*/environ`).
+var ContainerWorkDeny = workDenyList()
+
+// workProcFiles are the files of a process (`/proc/<pid>/` and `/proc/<pid>/task/<tid>/`) that hold or lead to a secret: its environment (the Claude token is there), its memory and maps, its open
+// descriptors and `map_files` (the files it has open or mapped), and `root` and `cwd`, which are **path aliases** (`/proc/self/root/run/secrets/x` names a denied file by a path that matches no
+// textual entry; FIX-2144, P2-2 of review #2156).
+var workProcFiles = []string{"environ", "mem", "maps", "smaps", "fd", "map_files", "root", "cwd"}
+
+func workDenyList() []string {
+	out := []string{"/run/secrets", ContainerHome + "/.config/gh",
+		// the profile's OpenCode configuration holds every secret reference replaced by its VALUE and is bound read-only into the container (docker/profile.go: profOpenCodeTarget); its data directory too
+		// (FIX-2144, P2-1 of review #2156)
+		ContainerHome + "/.config/opencode", ContainerHome + "/.local/share/opencode",
+		"/proc/kcore", "/proc/keys", "/sys/firmware", "/sys/kernel/security"}
+	for _, f := range workProcFiles {
+		out = append(out, "/proc/*/"+f, "/proc/*/task/*/"+f)
+	}
+	return out
+}
+
+// containerWorkCore is the set a container work run denies whatever the caller's list holds: the CLI's own credential and settings directories (the pinned settings document is inside the first).
+func containerWorkCore() []string {
+	return []string{ContainerHome + "/.claude", ContainerHome + "/.config/anthropic"}
+}
+
+// validWorkDenyEntry is validSettingsPath that also accepts `*` as a WHOLE path segment (the one pattern the narrowed `/proc` entries need); every other pattern character is refused.
+func validWorkDenyEntry(p string) bool {
+	if p == "" || p == "/" || !path.IsAbs(p) || path.Clean(p) != p || len(p) > 1024 || strings.ContainsAny(p, "?[]{}\\\x00\n\r\t\"'(),") {
+		return false
+	}
+	for _, seg := range strings.Split(p[1:], "/") {
+		if strings.Contains(seg, "*") && seg != "*" {
+			return false
+		}
+	}
+	return true
+}
+
+// containerWorkEntries is the deny set of a container work run: the core, `ContainerWorkDeny`, sorted and unique.
+func containerWorkEntries() ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	for _, p := range append(containerWorkCore(), ContainerWorkDeny...) {
+		if !validWorkDenyEntry(p) {
+			return nil, errors.New("claudecode: invalid deny path for a container work run")
+		}
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
 
 // ContainerWorkTools is the tool set of a container work run, in its one --tools order (the worker's).
 func ContainerWorkTools() []string { return WorkerTools() }
@@ -55,7 +117,7 @@ func BuildContainerWorkArgv(c ContainerWorkArgvConfig) ([]string, error) {
 	case !ValidTranscriptPathIn(c.Transcript, ContainerClaude) || path.Base(c.Transcript) != c.UUID+".jsonl":
 		return nil, errors.New("claudecode: the resume path is not the admitted transcript of this session")
 	}
-	entries, err := denyEntries(ContainerHome, ContainerWorkDeny)
+	entries, err := containerWorkEntries()
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +129,7 @@ func BuildContainerWorkArgv(c ContainerWorkArgvConfig) ([]string, error) {
 	if c.Model != "" {
 		argv = append(argv, "--model", c.Model)
 	}
-	argv = append(argv, "--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "user", "--strict-mcp-config", "--settings", settings,
+	argv = append(argv, "--permission-mode", ContainerWorkMode, "--permission-prompts", "none", "--setting-sources", "user", "--strict-mcp-config", "--settings", settings,
 		"--tools", strings.Join(workerTools, ","), "--allowedTools", containerWorkAllowed(c.Root), "--disallowedTools", "mcp__*", "--max-turns", strconv.Itoa(c.MaxTurns))
 	if c.MaxBudgetUSD != "" {
 		argv = append(argv, "--max-budget-usd", c.MaxBudgetUSD)
@@ -102,12 +164,12 @@ func CheckArgvContainerWork(argv []string) error {
 		}
 		i += 2
 	}
-	if !expect("--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "user", "--strict-mcp-config", "--settings") || i >= len(argv) {
+	if !expect("--permission-mode", ContainerWorkMode, "--permission-prompts", "none", "--setting-sources", "user", "--strict-mcp-config", "--settings") || i >= len(argv) {
 		return bad
 	}
 	settings := argv[i]
 	i++
-	if err := checkSettingsDoc(settings, ContainerHome, ContainerWorkDeny, false); err != nil {
+	if err := checkWorkSettingsDoc(settings); err != nil {
 		return err
 	}
 	root, err := settingsRootOf(settings)

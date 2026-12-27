@@ -344,9 +344,9 @@ func TestARunInAStoppedWorkspaceIsAnsweredAtOnceAndIsBuiltFromTheWholeViewAfterT
 	if !claudecode.IsWorkArgv(argv) {
 		t.Errorf("the work rights of the started workspace did not reach the argv: %v", argv)
 	}
-	// and the machine that checks the init event is the work machine (work tools, dontAsk), not the read-only one the run was built with before its workspace ran
+	// and the machine that checks the init event is the work machine (work tools, bypassPermissions (D153)), not the read-only one the run was built with before its workspace ran
 	c := ps.fakeSpawner.child(t, sub)
-	c.emit(workInit(rootUUID, "/work/sub", "dontAsk"))
+	c.emit(workInit(rootUUID, "/work/sub", "bypassPermissions"))
 	c.emit(`{"type":"result","subtype":"success","is_error":false,"num_turns":2,"session_id":"` + rootUUID + `","terminal_reason":"completed","total_cost_usd":0.01,"permission_denials":[],"result":"ok"}`)
 	c.finish(Exit{Code: 0})
 	if y := h.wait(x.ID); y.State != "completed" {
