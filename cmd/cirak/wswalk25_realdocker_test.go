@@ -454,9 +454,7 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	if repoGets == 0 {
 		t.Errorf("step 1: the Bridge never asked GitHub for the repository's visibility")
 	}
-	if v, ok := canPublish(); !ok || !v {
-		t.Errorf("step 1: can_publish is %v (present %v) with the token and both switches", v, ok)
-	}
+	// (can_publish remembers what GitHub said for a minute, the public answer of the publication just now included; the restart of step 7 starts it afresh)
 
 	// 2. an agent of the layout 2 workspace: nothing new first, then a commit
 	commitIn := func(dir, file, content string) string {
@@ -693,8 +691,8 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 		t.Errorf("GitHub got %d calls with a token that was not the one entered in the form", bad)
 	}
 	for _, c := range gh.calls {
-		if !strings.Contains(c, "https://api.github.com/repos/acme/api/pulls") {
-			t.Errorf("a call to GitHub that is not one of the two: %q", c)
+		if c != "GET https://api.github.com/repos/acme/api" && !strings.Contains(c, "https://api.github.com/repos/acme/api/pulls") { // the two pull request calls, and the one read of the repository's visibility (FIX-W25)
+			t.Errorf("a call to GitHub that is not one of the three: %q", c)
 		}
 	}
 	if got := remoteRef("refs/heads/main"); got != mainHead {
