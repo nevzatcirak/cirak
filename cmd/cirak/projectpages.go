@@ -21,6 +21,8 @@ type projectPages struct {
 	template string // workspace.default_template
 	hostMiB  int
 	formOn   bool
+	// workspaces lists a project's workspaces with their agents for its page (SHARE-2); nil lists none.
+	workspaces func(ctx context.Context, project string) []dashboard.ProjectWorkspaceRow
 	// use reads the use of one project's running workspaces (LIMITS-2); nil: the page shows none
 	use func(ctx context.Context, project string) (dashboard.ProjectUse, error)
 }
@@ -35,6 +37,11 @@ func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspa
 	if rt.Provider() != nil && rt.Registry() != nil {
 		p.use = func(ctx context.Context, project string) (dashboard.ProjectUse, error) {
 			return projectUse(ctx, project, rt.templates, rt.Registry().List, rt.Provider().Usage)
+		}
+	}
+	if ens, prov := rt.Ensurer(), rt.Provider(); ens != nil && prov != nil { // SHARE-2: the agents of each project's workspaces
+		p.workspaces = func(ctx context.Context, project string) []dashboard.ProjectWorkspaceRow {
+			return ens.projectWorkspaces(ctx, project, prov.AgentRunning)
 		}
 	}
 	return p
@@ -88,7 +95,17 @@ func projectUse(ctx context.Context, project string, ts *workspace.Templates, li
 }
 
 // ProjectPages implements dashboard.ProjectPagesSource.
-func (p *projectPages) ProjectPages(context.Context) (dashboard.ProjectPagesModel, error) {
+func (p *projectPages) ProjectPages(ctx context.Context) (dashboard.ProjectPagesModel, error) {
+	return p.build(ctx, "", false)
+}
+
+// ProjectPagesOf implements dashboard.ProjectOneSource: the model with the workspaces and agents of the one project asked for, and of no other (the list page asks for none).
+func (p *projectPages) ProjectPagesOf(ctx context.Context, name string) (dashboard.ProjectPagesModel, error) {
+	return p.build(ctx, name, true)
+}
+
+// build is the model; the workspaces of a project are read only when withWS and the project is `only`.
+func (p *projectPages) build(ctx context.Context, only string, withWS bool) (dashboard.ProjectPagesModel, error) {
 	if p == nil || p.reg == nil || p.tpls == nil {
 		return dashboard.ProjectPagesModel{}, errors.New("projects unreadable")
 	}
@@ -112,6 +129,9 @@ func (p *projectPages) ProjectPages(context.Context) (dashboard.ProjectPagesMode
 		}
 		for i := range row.Limits {
 			row.Limits[i] = dashboard.ProjectLimit{Value: vals[i], FromProject: set[i], Ceiling: ceils[i]}
+		}
+		if p.workspaces != nil && withWS && e.Name == only {
+			row.Workspaces = p.workspaces(ctx, e.Name)
 		}
 		m.Rows = append(m.Rows, row)
 	}

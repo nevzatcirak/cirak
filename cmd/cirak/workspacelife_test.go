@@ -657,3 +657,126 @@ func TestTheBridgesManagerClearsAStoppedWorkspacesCacheThroughTheProvider(t *tes
 	}
 	var _ wslife.CacheClearer = (*docker.Provider)(nil)
 }
+
+// START-23 (task #2099): the runner preflights a run BEFORE it asks the spawner to start it, and the provider's own check refuses a workspace that is not running (its proxy is stopped with
+// it): a message to the session of a stopped workspace was refused ("the wrapper failed validation") and the autostart of Start never ran. The preflight now runs inside the autostart.
+func preflightRig(t *testing.T, status workspace.Status) *lifeRig {
+	t.Helper()
+	r := newLifeRig(t, status)
+	router := newWorkspaceRouter(r.state, r.host, func(id workspace.ID) (runner.Spawner, error) {
+		r.d.mu.Lock()
+		st := r.d.st[id]
+		r.d.events = append(r.d.events, "check")
+		r.d.mu.Unlock()
+		if st != workspace.StatusRunning { // the provider's spawner: its proxy and its container must be running
+			return nil, &workspace.Error{Code: workspace.CodeUpstream, Reason: "unavailable"}
+		}
+		return r.inner, nil
+	})
+	r.sp = r.life.wrap(router)
+	return r
+}
+
+func TestThePreflightOfARunInAStoppedWorkspaceStartsItFirstAndIsAuditedOnce(t *testing.T) {
+	r := preflightRig(t, workspace.StatusStopped)
+	check, mine := r.sp.(runner.ContainerPreflighter).ContainerPreflight(r.spec().Dir)
+	if !mine || check == nil {
+		t.Fatal("the preflight of a workspace's directory is the router's")
+	}
+	if err := check(); err != nil {
+		t.Fatalf("the preflight of a stopped workspace is refused: %v (it must start it first)", err)
+	}
+	if got := strings.Join(r.d.log(), ","); got != "start,check" {
+		t.Errorf("the workspace is started before it is checked: %s", got)
+	}
+	if got := strings.Join(r.aud.all(), "|"); got != "attempt:start:autostart:|result:start:autostart:done" {
+		t.Errorf("audit lines %v", r.aud.all())
+	}
+	if _, err := r.sp.Start(r.spec()); err != nil { // and the run that follows starts nothing again
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.d.log(), ","); got != "start,check,check,child" {
+		t.Errorf("events after the run: %s", got)
+	}
+}
+
+func TestThePreflightOfARunInARunningWorkspaceStartsNothingAndAnUnhealthyOneIsRefusedWithItsWord(t *testing.T) {
+	r := preflightRig(t, workspace.StatusRunning)
+	check, _ := r.sp.(runner.ContainerPreflighter).ContainerPreflight(r.spec().Dir)
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.d.log(), ","); got != "check" || len(r.aud.all()) != 0 {
+		t.Errorf("a running workspace needs no start: %s %v", got, r.aud.all())
+	}
+	u := preflightRig(t, workspace.StatusStopped)
+	u.d.healthy = false
+	check, _ = u.sp.(runner.ContainerPreflighter).ContainerPreflight(u.spec().Dir)
+	err := check()
+	var sr runner.StartRefusal
+	if err == nil || !errors.As(err, &sr) || sr.StartRefusedWord() == "" {
+		t.Errorf("a workspace that is not healthy is refused with a closed word: %v", err)
+	}
+}
+
+func TestTheRoutersPreflightCarriesTheClosedWordOfTheProvidersRefusal(t *testing.T) {
+	id := workspaceIDFor("b1", "/srv/go")
+	router := newWorkspaceRouter("/var/state", &lifeInner{child: &lifeChild{}}, func(workspace.ID) (runner.Spawner, error) {
+		return nil, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonWorkOld}
+	})
+	check, mine := router.ContainerPreflight("/var/state/" + string(id) + "/work")
+	if !mine || check == nil {
+		t.Fatal("a workspace's directory is the router's")
+	}
+	var sr runner.StartRefusal
+	if err := check(); !errors.As(err, &sr) || sr.StartRefusedWord() != "workspace_work_old" {
+		t.Errorf("the preflight's refusal does not carry its word: %v", err)
+	}
+	ok := newWorkspaceRouter("/var/state", &lifeInner{child: &lifeChild{}}, func(workspace.ID) (runner.Spawner, error) { return &lifeInner{}, nil })
+	check, _ = ok.ContainerPreflight("/var/state/" + string(id) + "/work")
+	if err := check(); err != nil {
+		t.Errorf("a workspace that passes is not refused: %v", err)
+	}
+}
+
+// FIX-2102 (P2-1 of review #2104): the preflight runs inside the request (Submit), so it must not wait behind another transition of the workspace: a RUNNING workspace is the inner check at once.
+func TestThePreflightOfARunInARunningWorkspaceDoesNotWaitBehindTheWorkspacesLock(t *testing.T) {
+	r := preflightRig(t, workspace.StatusRunning)
+	held, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() { // another transition of the workspace holds its lock (a start with its health wait, a stop, a cache clear)
+		done <- r.life.mgr.Prompt(context.Background(), r.id, func(context.Context) error { close(held); <-release; return nil })
+	}()
+	<-held
+	defer func() { close(release); <-done }()
+	check, _ := r.sp.(runner.ContainerPreflighter).ContainerPreflight(r.spec().Dir)
+	got := make(chan error, 1)
+	go func() { got <- check() }()
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Errorf("the preflight of a running workspace is refused: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the preflight of a running workspace waits behind the workspace's lock")
+	}
+}
+
+// A directory that is the host's, or that the router refuses, never goes through the manager (P3-2 of #2104).
+func TestThePreflightOfAHostDirectoryOrARefusedOneNeverGoesThroughTheManager(t *testing.T) {
+	r := preflightRig(t, workspace.StatusStopped)
+	pf := r.sp.(runner.ContainerPreflighter)
+	if check, mine := pf.ContainerPreflight("/srv/some/host/dir"); mine || check != nil {
+		t.Errorf("a host directory is not the router's: %v %v", check != nil, mine)
+	}
+	check, mine := pf.ContainerPreflight("relative/dir")
+	if !mine || check == nil {
+		t.Fatal("a directory the router refuses has a check that refuses")
+	}
+	if err := check(); err == nil {
+		t.Error("a refused directory passed its preflight")
+	}
+	if len(r.d.log()) != 0 || len(r.aud.all()) != 0 {
+		t.Errorf("the manager was touched: %v %v", r.d.log(), r.aud.all())
+	}
+}
