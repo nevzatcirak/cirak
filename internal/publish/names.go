@@ -3,8 +3,6 @@ package publish
 import (
 	"regexp"
 	"strings"
-
-	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
 // D168 (ADR-022 A3 section 14): a published branch has a conventional name, `<type>/cirak-<workspace>` for a workspace's only agent and `<type>/cirak-<workspace>-<agent>` for one of several, where
@@ -74,8 +72,8 @@ func (r record) branchOf(k string, e entry) string {
 
 // entryFor is the entry of this workspace's agent, or that of the latest FORMER id of the same workspace name and agent (the workspace was removed and made again: the branch on GitHub is still the
 // Bridge's).
-func (r record) entryFor(id workspace.ID, name, agent string) (k string, e entry, ok bool) {
-	k = key(string(id), agent)
+func (r record) entryFor(id, name, agent string) (k string, e entry, ok bool) {
+	k = key(id, agent)
 	if e, ok = r.Entries[k]; ok {
 		return k, e, true
 	}
@@ -90,7 +88,7 @@ func (r record) entryFor(id workspace.ID, name, agent string) (k string, e entry
 // chooseBranch says which branch this publication goes to. A branch the record knows keeps its name; asking for another type is publish_type_changed (no type asked keeps the recorded one). A new one
 // is `<type>/cirak-<workspace>`, or `<type>/cirak-<workspace>-<agent>` when another agent of the workspace has published, and is refused (publish_name_clash) when the record gives that name, in any case,
 // to another workspace or agent: `x-y` with agent `z` and `x` with agent `y-z` would otherwise be one branch.
-func (r record) chooseBranch(id workspace.ID, name, agent, typ string) (string, *Error) {
+func (r record) chooseBranch(id, name, agent, typ string) (string, *Error) {
 	if typ != "" && !ValidType(typ) {
 		return "", fail(WordBadBundle)
 	}

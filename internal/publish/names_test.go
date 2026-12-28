@@ -73,21 +73,21 @@ func entryOf(name, branch string) entry {
 func TestAWorkspacesOnlyAgentGetsTheShortNameAndTheSecondOneTheLongName(t *testing.T) {
 	var rec record
 	rec.Entries = map[string]entry{}
-	b, err := rec.chooseBranch(wsA, "main", "a1", "")
+	b, err := rec.chooseBranch(string(wsA), "main", "a1", "")
 	if err != nil || b != "feat/cirak-main" {
 		t.Fatalf("%q %v", b, err)
 	}
 	rec.Entries[key(string(wsA), "a1")] = entryOf("main", b)
-	if b, err = rec.chooseBranch(wsA, "main", "a2", "fix"); err != nil || b != "fix/cirak-main-a2" {
+	if b, err = rec.chooseBranch(string(wsA), "main", "a2", "fix"); err != nil || b != "fix/cirak-main-a2" {
 		t.Fatalf("a second agent: %q %v", b, err)
 	}
 	// the first agent keeps its name when the second one has published
 	rec.Entries[key(string(wsA), "a2")] = entryOf("main", "fix/cirak-main-a2")
-	if b, err = rec.chooseBranch(wsA, "main", "a1", ""); err != nil || b != "feat/cirak-main" {
+	if b, err = rec.chooseBranch(string(wsA), "main", "a1", ""); err != nil || b != "feat/cirak-main" {
 		t.Fatalf("the first agent after the second: %q %v", b, err)
 	}
 	// another workspace of the same project is not another agent of this one
-	if b, err = rec.chooseBranch(wsB, "other", "a1", ""); err != nil || b != "feat/cirak-other" {
+	if b, err = rec.chooseBranch(string(wsB), "other", "a1", ""); err != nil || b != "feat/cirak-other" {
 		t.Fatalf("another workspace: %q %v", b, err)
 	}
 }
@@ -97,27 +97,27 @@ func TestARecordedBranchKeepsItsNameAndItsType(t *testing.T) {
 		key(string(wsA), "a1"): entryOf("main", "fix/cirak-main"),
 		key(string(wsA), "a2"): entryOf("main", ""), // published before D168
 	}}
-	if b, err := rec.chooseBranch(wsA, "main", "a1", ""); err != nil || b != "fix/cirak-main" { // no type asked: the recorded one
+	if b, err := rec.chooseBranch(string(wsA), "main", "a1", ""); err != nil || b != "fix/cirak-main" { // no type asked: the recorded one
 		t.Fatalf("%q %v", b, err)
 	}
-	if b, err := rec.chooseBranch(wsA, "main", "a1", "fix"); err != nil || b != "fix/cirak-main" {
+	if b, err := rec.chooseBranch(string(wsA), "main", "a1", "fix"); err != nil || b != "fix/cirak-main" {
 		t.Fatalf("the same type: %q %v", b, err)
 	}
-	if b, err := rec.chooseBranch(wsA, "main", "a1", "feat"); err == nil || err.Word != WordTypeChanged || b != "" {
+	if b, err := rec.chooseBranch(string(wsA), "main", "a1", "feat"); err == nil || err.Word != WordTypeChanged || b != "" {
 		t.Fatalf("another type: %q %v", b, err)
 	}
 	// an entry of before keeps cirak/<workspace>/<agent>, and a type asked for it is a change
-	if b, err := rec.chooseBranch(wsA, "main", "a2", ""); err != nil || b != "cirak/main/a2" {
+	if b, err := rec.chooseBranch(string(wsA), "main", "a2", ""); err != nil || b != "cirak/main/a2" {
 		t.Fatalf("the old name: %q %v", b, err)
 	}
-	if _, err := rec.chooseBranch(wsA, "main", "a2", "feat"); err == nil || err.Word != WordTypeChanged {
+	if _, err := rec.chooseBranch(string(wsA), "main", "a2", "feat"); err == nil || err.Word != WordTypeChanged {
 		t.Fatalf("a type for an old branch: %v", err)
 	}
 	// a workspace made again under the same name finds the former id's branch
-	if b, err := rec.chooseBranch(wsB, "main", "a1", ""); err != nil || b != "fix/cirak-main" {
+	if b, err := rec.chooseBranch(string(wsB), "main", "a1", ""); err != nil || b != "fix/cirak-main" {
 		t.Fatalf("the former id: %q %v", b, err)
 	}
-	if _, err := rec.chooseBranch(wsA, "main", "a1", "bug"); err == nil || err.Word != WordBadBundle {
+	if _, err := rec.chooseBranch(string(wsA), "main", "a1", "bug"); err == nil || err.Word != WordBadBundle {
 		t.Fatalf("an unknown type: %v", err)
 	}
 }
@@ -130,17 +130,17 @@ func TestTwoWorkspacesWhoseNamesJoinIntoOneBranchAreNotOneBranch(t *testing.T) {
 		key(string(wsB), "q"):                     entryOf("x", "feat/cirak-x-q"),
 		key("ws_cccccccccccccccccccccccccc", "w"): entryOf("x", "feat/cirak-x-w"),
 	}}
-	b, err := rec.chooseBranch(wsB, "x", "y-z", "")
+	b, err := rec.chooseBranch(string(wsB), "x", "y-z", "")
 	if err == nil || err.Word != WordNameClash || b != "" {
 		t.Fatalf("the clash: %q %v", b, err)
 	}
 	// the same name in another case is the same name (a file system of a person's clone may fold it)
 	rec.Entries[key(string(wsA), "z")] = entryOf("x-y", "feat/cirak-X-Y-Z")
-	if _, err := rec.chooseBranch(wsB, "x", "y-z", ""); err == nil || err.Word != WordNameClash {
+	if _, err := rec.chooseBranch(string(wsB), "x", "y-z", ""); err == nil || err.Word != WordNameClash {
 		t.Fatalf("the clash in another case: %v", err)
 	}
 	// an old name cannot clash with a new one (cirak/<ws>/<agent> has two slashes), and the entry itself is never its own clash
-	if b, err := rec.chooseBranch(wsA, "x-y", "z2", ""); err != nil || b != "feat/cirak-x-y-z2" {
+	if b, err := rec.chooseBranch(string(wsA), "x-y", "z2", ""); err != nil || b != "feat/cirak-x-y-z2" {
 		t.Fatalf("its own entry: %q %v", b, err)
 	}
 }
@@ -339,5 +339,46 @@ func TestTheDocumentsSayTheNamesTheRulesetsAndTheWayBack(t *testing.T) {
 		if !strings.Contains(adr, "`"+ty+"`") || !strings.Contains(con, ty) {
 			t.Errorf("the type %s is not named", ty)
 		}
+	}
+}
+
+// D168: the open pull requests are counted against the record's list, whatever the shape of the name: a new one, an old one, and not one that only looks like the Bridge's.
+func TestOpenPullRequestsOfNewAndOldNamesAreCountedByTheRecordOnly(t *testing.T) {
+	r, f := prRig(t)
+	r.cfg.MaxOpenPRs = 3
+	h := strings.Repeat("a", 40)
+	if err := writeRecord(r.reg, "proj", record{V: 2, Entries: map[string]entry{
+		"ws_bbbbbbbbbbbbbbbbbbbbbbbbbb/a2": {Name: "x", Commit: h, At: "2026-12-27T00:00:00Z", Branch: "feat/cirak-x"},
+		"ws_cccccccccccccccccccccccccc/a3": {Name: "y", Commit: h, At: "2026-12-27T00:00:00Z", Branch: "fix/cirak-y-a3"},
+		"ws_dddddddddddddddddddddddddd/a5": {Name: "q", Commit: h, At: "2026-12-27T00:00:00Z"}, // before D168: cirak/q/a5
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// three listed (one new, one new with a type, one old), one that only looks like a Bridge's (not listed), one of a fork
+	f.open = []ghPR{{11, "feat/cirak-x", "org/repo"}, {12, "fix/cirak-y-a3", "org/repo"}, {13, "cirak/q/a5", "org/repo"}, {14, "feat/cirak-z", "org/repo"}, {15, "feat/cirak-x", "fork/repo"}}
+	commit(t, r.agent, "f1.txt", "1\n")
+	_, err := r.pub.Publish(context.Background(), r.prReq("Add f1", ""))
+	if word(err) != WordPRLimit {
+		t.Fatalf("%v, want %s", err, WordPRLimit)
+	}
+	r.cfg.MaxOpenPRs = 4 // the three listed fill 3 of 4; the unlisted and the fork's are not counted
+	if res, err := r.pub.Publish(context.Background(), r.prReq("Add f1", "")); err != nil || res.PR == nil {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+// A replay of a finished publication after a restart answers with the branch the entry made (the record), and the entry carries its branch from the first write of the intent.
+func TestTheEntryCarriesItsBranchFromTheIntentOnAndAReplayNamesIt(t *testing.T) {
+	r := newRig(t)
+	commit(t, r.agent, "f1.txt", "1\n")
+	tip := git(t, r.agent, "rev-parse", "HEAD")
+	q := r.req()
+	q.Type = "perf"
+	if _, err := r.pub.Publish(context.Background(), q); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := loadRecord(r.reg, "proj")
+	if e := rec.Entries[key(string(wsA), "a1")]; e.Branch != "perf/cirak-main" || e.Commit != tip || e.Pending != "" {
+		t.Fatalf("%+v", e)
 	}
 }

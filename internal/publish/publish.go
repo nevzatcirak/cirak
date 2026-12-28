@@ -462,7 +462,7 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 		return res, fail(WordRecordDamaged)
 	}
 	var berr0 *Error
-	if branch, berr0 = rec.chooseBranch(req.WorkspaceID, req.Workspace, req.Agent, req.Type); berr0 != nil {
+	if branch, berr0 = rec.chooseBranch(string(req.WorkspaceID), req.Workspace, req.Agent, req.Type); berr0 != nil {
 		return res, berr0
 	}
 	last, pend, _ := rec.lookup(req.WorkspaceID, req.Workspace, req.Agent)

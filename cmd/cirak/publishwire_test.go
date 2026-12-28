@@ -404,3 +404,15 @@ func TestTheToolsBranchTypesAndThePublishersAreOneList(t *testing.T) {
 		}
 	}
 }
+
+func TestThePublishersRequestCarriesEverythingChatGaveAndTheBridgesOwnIds(t *testing.T) {
+	q := mcp.PublishRequest{Principal: "chat", Project: "p", Workspace: "main", Agent: "a2", Type: "docs", Key: "key-01234567", PR: &mcp.PublishPR{Title: "T", Body: "B", Draft: true}}
+	got := publishRequestOf(q, projects.Remote{Org: "org", Repo: "repo"}, "ws_x")
+	if got.Principal != "chat" || got.Project != "p" || got.Workspace != "main" || got.WorkspaceID != "ws_x" || got.Agent != "a2" || got.Type != "docs" || got.Key != "key-01234567" ||
+		got.Remote != (projects.Remote{Org: "org", Repo: "repo"}) || got.PR == nil || got.PR.Title != "T" || got.PR.Body != "B" || !got.PR.Draft {
+		t.Errorf("%+v", got)
+	}
+	if publishRequestOf(mcp.PublishRequest{}, projects.Remote{}, "").PR != nil {
+		t.Error("a pull request out of nothing")
+	}
+}
