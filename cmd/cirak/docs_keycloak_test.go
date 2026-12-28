@@ -76,7 +76,7 @@ func TestTheKeycloakGuideSaysWhatTheRehearsalShowed(t *testing.T) {
 	doc := string(b)
 	for _, w := range []string{
 		// #2303 item 1: the logout ends the console's session only
-		"It ends **the console's** session", "It does not end your session at Keycloak", "without showing Keycloak's login form", "sign out at Keycloak too", "KC-DQ-1", "if Keycloak still has your session it asks for nothing",
+		"It ends **the console's** session", "It does not end your session at Keycloak", "without showing Keycloak's login form", "sign out at Keycloak too", "D165", "if Keycloak still has your session it asks for nothing",
 		// #2303 item 2: the private-address route does not make the provider draft
 		"On the private-address route", "is NOT draft", "the provider is still on and signs in at once", "every new sign-in fails with `token_exchange`", "After you change the secret at Keycloak, this is what every new sign-in says",
 		// #2303 items 3 to 5
