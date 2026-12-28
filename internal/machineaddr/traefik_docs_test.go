@@ -96,7 +96,7 @@ func TestTheDocumentSaysWhatIsVerifiedWhatIsNotAndWhoDecides(t *testing.T) {
 		"the TCP routers will apply before the HTTP routers", "keeping all data encrypted", "closes the connection if there are already `amount` connections opened",
 		"An empty `proxyProtocol` section enables Proxy Protocol version 2", "Do not set `entryPoints.websecure.proxyProtocol`",
 		"counts by the client's address with a passthrough router", "never reaches the backend",
-		"DESIGN-QUESTION", "a dedicated address or a Unix socket that only Traefik can reach", "not** a setup rule 1 would accept in production",
+		"**DESIGN-QUESTION (the maintainer's; this document does not decide it): what is the Bridge's trusted peer?**", "a dedicated address or a Unix socket that only Traefik can reach", "not** a setup rule 1 would accept in production",
 		"scripts/probe-traefik-real-address.sh", "answer: yes", "no secret, no label, no environment value, no router or rule and no address",
 		"GITHUB_ACTIONS", "masquerade", "Swarm, the routing mesh",
 		"MUST not try to guess", "only trusted proxies",
