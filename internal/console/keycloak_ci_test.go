@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -152,6 +153,18 @@ func TestKeycloakContainerSignsTheGateInThroughTheWholeGuide(t *testing.T) {
 		}
 	})
 
+	step("the same gate WITHOUT the key console.login_allow_private_issuer cannot call a provider on 127.0.0.1: provider_address (the last section of the guide)", func(t *testing.T) {
+		rp := newKCRig(t, kc, "gate", kc.secret, r.st.Path, "alice", false) // the same state file and the same secret path: the provider is on for it too
+		if !rp.state.SignIn() {
+			t.Fatal("the provider is not on for the gate without the key")
+		}
+		w := serve(rp.g, bare("GET", loginStart))
+		if w.Code != http.StatusServiceUnavailable || !rp.jr.has("failed", reasonAddress) {
+			t.Fatalf("without the key: %d %q (journal %+v)", w.Code, w.Body.String(), rp.jr.snapshot())
+		}
+		t.Logf("without the key the person sees %d %q and the journal says provider_address", w.Code, strings.TrimSpace(w.Body.String()))
+	})
+
 	step("sign out and in (Step 7)", func(t *testing.T) {
 		sess, form := r.loginShowingForm(t)
 		t.Logf("the first sign-in of this browser showed Keycloak's login form: %v", form)
@@ -174,6 +187,15 @@ func TestKeycloakContainerSignsTheGateInThroughTheWholeGuide(t *testing.T) {
 		w := r.callback(cb, st)
 		if w.Code != http.StatusForbidden || cookieOf(w, sessionCookie) != nil || !r.jr.has("refused", reasonIdentity) {
 			t.Fatalf("bob: %d %q", w.Code, w.Body.String())
+		}
+		viaOIDC := false // Step 8 says the journal has a line with via=oidc and the reason identity
+		for _, a := range r.jr.snapshot() {
+			if a.Outcome == "refused" && a.Reason == reasonIdentity && a.Via == "oidc" {
+				viaOIDC = true
+			}
+		}
+		if !viaOIDC {
+			t.Error("the journal line of a refused person has no via=oidc")
 		}
 		r.drv = kc.driver("carol") // and a user Keycloak knows and the console never heard of
 		cb, st = r.walk(t)
@@ -289,6 +311,25 @@ func TestKeycloakContainerSignsTheGateInThroughTheWholeGuide(t *testing.T) {
 		r = r2
 	})
 
+	step("a new secret in the configuration of a PRIVATE-address provider does NOT make the provider draft (Step 9 says it does)", func(t *testing.T) {
+		old := kc.secret
+		kc.regenerateSecret()
+		if kc.secret == old {
+			t.Fatal("the same secret")
+		}
+		// the person edits the secret file and restarts: a new gate, the same state file, the same secret PATH ("gate2" is the label that gave the path), a new secret
+		r3 := newKCRig(t, kc, "gate2", kc.secret, r.st.Path, "alice")
+		on := r3.state.SignIn()
+		t.Logf("after a new client secret in the secret FILE of a provider named in console.login_providers, and a restart, the provider is still on: %v (the digest holds the path of the file, not the secret; only a provider made on the Sign-in page has a secret id that changes it)", on)
+		if !on {
+			t.Fatal("the provider went draft: the finding below no longer holds")
+		}
+		if sess := r3.login(t); !r3.g.oidc.sessionGood(sess) {
+			t.Fatal("no sign-in with the new secret")
+		}
+		r = r3
+	})
+
 	step("turn it off (Step 10): nobody signs in, the GitHub path is untouched", func(t *testing.T) {
 		sess := r.login(t)
 		rec, _ := r.st.Read()
@@ -327,11 +368,11 @@ func TestKeycloakContainerSignsTheGateInThroughTheWholeGuide(t *testing.T) {
 
 // ---- the gate, built as the guide's private-address route builds it ----
 
-func newKCRig(t *testing.T, kc *kcServer, label, secret, statePath, first string) *loginSockRig {
+func newKCRig(t *testing.T, kc *kcServer, label, secret, statePath, first string, allowPrivate ...bool) *loginSockRig {
 	t.Helper()
 	ids := []config.ConsoleLoginIdentity{{Sub: kc.users[first].id, Name: first}} // a person linked later is in the state file, not in the key
 	r := &oidcRig{jr: &journalBox{}, clk: time.Now()}
-	tr := publicOnlyTransport(true) // the gate's own client, with the key console.login_allow_private_issuer; only a CA is added
+	tr := publicOnlyTransport(len(allowPrivate) == 0 || allowPrivate[0]) // the gate's own client, with the key console.login_allow_private_issuer unless said otherwise; only a CA is added
 	tr.TLSClientConfig = &tls.Config{RootCAs: kc.pool, MinVersion: tls.VersionTLS12}
 	o := OIDCOptions{Issuer: kc.issuer(), ClientID: kcClientID, ClientSecret: []byte(secret), Identities: ids, LoginHost: testHost, Now: time.Now,
 		Client: &http.Client{Transport: tr, Timeout: 15 * time.Second}}
@@ -564,6 +605,9 @@ func (k *kcServer) makeRealm() {
 			t.Fatalf("create user %s: %d %s", name, st, b)
 		}
 		u.id = loc[strings.LastIndex(loc, "/")+1:] // Step 3: the user's ID, the console's `sub`
+		if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`).MatchString(u.id) {
+			t.Errorf("the user's ID is not the UUID the guide says (Step 3): %q", u.id)
+		}
 		k.users[name] = u
 	}
 }
