@@ -22,7 +22,9 @@ type ProjectAgentRow struct {
 // ProjectWorkspaceRow is one workspace of a project: its name in the project (`main` or a further name), its state word and its agents.
 type ProjectWorkspaceRow struct {
 	Name, State string
-	Agents      []ProjectAgentRow
+	// ID is the workspace's ID (AGENT-ARCHIVE-BTN): the archive button's path carries it; one not of the ID's shape offers no button.
+	ID     string
+	Agents []ProjectAgentRow
 }
 
 const (
@@ -48,17 +50,29 @@ func safeBranch(b string) string {
 
 type projAgentView struct {
 	Name, Directory, Branch, Running, LastRun string
+	// Archive (AGENT-ARCHIVE-BTN) is what the Archive column says: "button" (a stopped workspace, an agent of its own directory), or a sentence; "" when the column is not shown.
+	Archive string
 }
 
 type projWSView struct {
 	Name, State string
+	ID          string // the workspace's ID, only when the archive column is shown
+	Arch        bool   // the archive column is shown: the workspaces socket is on and the ID is of its shape
 	Agents      []projAgentView
 	More        string
 }
 
+// archiveButton is projAgentView.Archive for a row whose button is offered.
+const archiveButton = "button"
+
+var pageWorkspaceID = regexp.MustCompile(`^ws_[a-z2-7]{26}$`)
+
 // projectWorkspaceViews turns the source's rows into what the template shows: every name and word is checked against its closed shape here, so a source can never put free text, a host
 // path or a state it made up in front of the person. now is the page's clock (the last run is shown as a UTC time, and "today" is never guessed).
-func projectWorkspaceViews(rows []ProjectWorkspaceRow) []projWSView {
+//
+// archiveOn (AGENT-ARCHIVE-BTN) says the console's workspaces socket is on: each workspace whose ID is of its shape gets an Archive column. A button only in a stopped workspace and for an
+// agent of its own directory (/work/<agent>); a running workspace says to stop it first, and the one agent of a workspace made before agents says it cannot be archived.
+func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool) []projWSView {
 	var out []projWSView
 	for i, w := range rows {
 		if i >= maxPageWorkspaces {
@@ -72,6 +86,9 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow) []projWSView {
 			state = "unknown"
 		}
 		v := projWSView{Name: w.Name, State: state}
+		if archiveOn && pageWorkspaceID.MatchString(w.ID) {
+			v.ID, v.Arch = w.ID, true
+		}
 		for j, a := range w.Agents {
 			if j >= maxPageAgents {
 				v.More = strconv.Itoa(len(w.Agents)-maxPageAgents) + " more agents are not listed."
@@ -89,6 +106,15 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow) []projWSView {
 			}
 			if !a.LastRun.IsZero() {
 				av.LastRun = a.LastRun.UTC().Format("2006-01-02 15:04 UTC")
+			}
+			switch {
+			case !v.Arch:
+			case a.Directory == "/work":
+				av.Archive = "Made before agents: its one agent is not archived."
+			case state != "stopped":
+				av.Archive = "Stop the workspace first."
+			default:
+				av.Archive = archiveButton
 			}
 			v.Agents = append(v.Agents, av)
 		}

@@ -90,6 +90,7 @@ var (
 type Provider struct {
 	cfg        Config
 	readExport func(scratch, claudeDir string, max int64, emit func(wslife.Item) error) (wslife.NotKept, error) // a test replaces it (the fake daemon writes no files); nil is the real reader
+	recheckDir string                                                                                           // FIX-2270: a test points the recheck before an agent's removal at a real directory (the fake daemon writes none); empty is the scratch directory
 	bundleDir  string                                                                                           // a test points the reading of the bundle at a real directory (the fake daemon and file system write none); empty is the scratch directory
 	daemonUID  uint32                                                                                           // the owner of the daemon's socket (CheckSocket): the one named user of the workspace plane besides the Bridge (W7-ACL, D103)
 	eng        *Engine
@@ -112,13 +113,14 @@ type Provider struct {
 	fmu        sync.Mutex
 	fwds       map[workspace.ID]Forwarder // the open forwarders (W3)
 	cuidMu     sync.Mutex
-	cuser      map[workspace.ID]string    // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
-	cfwds      map[workspace.ID]Forwarder // the open code-server forwarders (CS1), under the same lock
-	limMu      sync.Mutex                 // LIMITS-2: one apply of limits at a time (the daemon's update and the record are one step)
-	runMu      sync.Mutex                 // SHARE-1 (ADR-022 A2 2.5): the runs of each workspace that are starting or running, counted where the starts are made, against max_runs
-	runN       map[workspace.ID][]string  // the container working directory of each run that holds a slot, per workspace
-	stops      map[workspace.ID]uint64    // OOM-SENTENCE: how many times the Bridge itself stopped each workspace's container (under runMu); a run that saw it change ended by the Bridge's own kill
-	projRunsMu sync.Mutex                 // the source of a project's max_runs (SetProjectRuns)
+	cuser      map[workspace.ID]string          // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
+	cfwds      map[workspace.ID]Forwarder       // the open code-server forwarders (CS1), under the same lock
+	limMu      sync.Mutex                       // LIMITS-2: one apply of limits at a time (the daemon's update and the record are one step)
+	runMu      sync.Mutex                       // SHARE-1 (ADR-022 A2 2.5): the runs of each workspace that are starting or running, counted where the starts are made, against max_runs
+	runN       map[workspace.ID][]string        // the container working directory of each run that holds a slot, per workspace
+	archiving  map[workspace.ID]map[string]bool // AGENT-ARCHIVE: the container directories (/work/<agent>) of the agents being archived, per workspace (under runMu)
+	stops      map[workspace.ID]uint64          // OOM-SENTENCE: how many times the Bridge itself stopped each workspace's container (under runMu); a run that saw it change ended by the Bridge's own kill
+	projRunsMu sync.Mutex                       // the source of a project's max_runs (SetProjectRuns)
 	projRuns   func(project string) int
 	memMu      sync.Mutex // FIX-2022: the check of the host memory bound and the reservation that follows it are one step under this lock
 	memResv    map[workspace.ID]memReservation
@@ -129,17 +131,23 @@ type Provider struct {
 
 // runAcquire takes one of the workspace's run slots when fewer than max runs hold one; false is a full workspace (the caller refuses the run: no queue, a queued run is a run whose start
 // the person does not see, DQ-3). The count and the check are one step under the provider's own mutex, so two starts at the same moment cannot both take the last slot.
-func (p *Provider) runAcquire(id workspace.ID, max int, wd string) bool {
+// AGENT-ARCHIVE: a run in the directory of an agent being archived (or below it) is refused (archiving true) in the same step, so that no run starts between the archive's check and its removal.
+func (p *Provider) runAcquire(id workspace.ID, max int, wd string) (ok, archiving bool) {
 	p.runMu.Lock()
 	defer p.runMu.Unlock()
+	for d := range p.archiving[id] {
+		if wd == d || strings.HasPrefix(wd, d+"/") {
+			return false, true
+		}
+	}
 	if p.runN == nil {
 		p.runN = map[workspace.ID][]string{}
 	}
 	if len(p.runN[id]) >= max {
-		return false
+		return false, false
 	}
 	p.runN[id] = append(p.runN[id], wd)
-	return true
+	return true, false
 }
 
 // runRelease gives the slot of the run in wd back; it drops an empty entry, and a release that has nothing to give back changes nothing.

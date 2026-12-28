@@ -158,7 +158,7 @@ func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string
 			names = append(names, a.Name)
 		}
 		last := lastRuns(filepath.Join(e.state, string(rec.ID), "claude"), names, layout)
-		row := dashboard.ProjectWorkspaceRow{Name: rec.Binding.Name(), State: string(rec.Status)}
+		row := dashboard.ProjectWorkspaceRow{Name: rec.Binding.Name(), State: string(rec.Status), ID: string(rec.ID)} // AGENT-ARCHIVE-BTN: the archive button's path
 		for _, a := range agents {
 			agent := "" // layout 1: the repository is work/ itself
 			if layout == 2 {
