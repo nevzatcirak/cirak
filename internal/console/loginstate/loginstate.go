@@ -69,8 +69,9 @@ type Record struct {
 	// The ticket is what makes a test the act of a person with a shell (D144): the test route is outside forward-auth, so it cannot read a proxy identity.
 	TicketHash  string    `json:"ticket_hash,omitempty"`
 	TicketUntil time.Time `json:"ticket_until,omitzero"`
-	// TicketKind is what the ticket opens: "" or "test" the test route, "link" the link route (LOGIN-L2b-2). A ticket of one kind never opens the other route.
-	TicketKind string `json:"ticket_kind,omitempty"`
+	// LinkHash and LinkUntil are the link ticket's own slot (LOGIN-L2b-2, FIX-2234): a test ticket never replaces it and it never replaces a test ticket.
+	LinkHash  string    `json:"link_hash,omitempty"`
+	LinkUntil time.Time `json:"link_until,omitzero"`
 	// Linked are the subjects the console linked beside the configured identities (LOGIN-L2b-2, D161): after a fresh login at the provider. At most MaxLinked. They are identities of the
 	// provider like the configured ones, so linking changes the settings and returns the provider to draft.
 	Linked []string `json:"linked,omitempty"`
@@ -108,7 +109,7 @@ func (r Record) Valid() bool {
 	if r.TicketHash != "" && !digestRE.MatchString(r.TicketHash) {
 		return false
 	}
-	if r.TicketKind != "" && r.TicketKind != KindLink {
+	if r.LinkHash != "" && !digestRE.MatchString(r.LinkHash) {
 		return false
 	}
 	if r.CodeHash != "" && !digestRE.MatchString(r.CodeHash) {
@@ -386,7 +387,7 @@ func (s *Store) NewTicket() (string, error) { return s.NewTicketFor("") }
 
 // NewTicketFor is NewTicket for a kind: "" (the test route) or KindLink (the link route).
 func (s *Store) NewTicketFor(kind string) (string, error) {
-	if kind != "" && kind != KindLink {
+	if kind != "" { // the link ticket is made by NewLinkTicket, which spends the shell code in the same write
 		return "", ErrNoTicket
 	}
 	unlock, err := s.lock()
@@ -404,7 +405,7 @@ func (s *Store) NewTicketFor(kind string) (string, error) {
 	}
 	t := hex.EncodeToString(b)
 	h := sha256.Sum256([]byte(t))
-	r.TicketHash, r.TicketUntil, r.TicketKind = hex.EncodeToString(h[:]), s.now().UTC().Add(TicketFor), kind
+	r.TicketHash, r.TicketUntil = hex.EncodeToString(h[:]), s.now().UTC().Add(TicketFor)
 	if err := s.write(r); err != nil {
 		return "", err
 	}
@@ -427,13 +428,20 @@ func (s *Store) TakeTicketFor(ticket, kind string) error {
 		return ErrNoTicket
 	}
 	r, err := s.Read()
-	if err != nil || r.TicketHash == "" || r.TicketKind != kind {
+	if err != nil {
+		return ErrNoTicket
+	}
+	hash, until := &r.TicketHash, &r.TicketUntil
+	if kind == KindLink {
+		hash, until = &r.LinkHash, &r.LinkUntil
+	}
+	if *hash == "" {
 		return ErrNoTicket
 	}
 	h := sha256.Sum256([]byte(ticket))
-	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(h[:])), []byte(r.TicketHash)) != 1 || s.now().After(r.TicketUntil) {
+	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(h[:])), []byte(*hash)) != 1 || s.now().After(*until) {
 		return ErrNoTicket
 	}
-	r.TicketHash, r.TicketUntil, r.TicketKind = "", time.Time{}, ""
+	*hash, *until = "", time.Time{}
 	return s.write(r)
 }

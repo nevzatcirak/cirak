@@ -88,7 +88,7 @@ const (
 func WriteTemplates() []string {
 	return []string{tmplRegister, tmplOnboard, tmplLimits, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop,
 		tmplWorkspaceClearCache, tmplWorkspaceRemove, tmplWorkspaceStopAnyway, tmplPublishToken, tmplPublishSwitch, tmplPublishProject, tmplPublishForget,
-		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink}
+		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -371,6 +371,10 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 	}
 	if wt.login {
 		a.Action = loginAction(wt.template)
+		if (wt.template == tmplLoginLink || wt.template == tmplLoginConfirm) && g.oidc == nil {
+			g.refuseWrite(w, peer, http.StatusConflict, "link", false, t, a)
+			return
+		}
 		if reason := loginProofRefusal(wt.template, via, buf.Bytes()); reason != "" {
 			g.refuseWrite(w, peer, http.StatusForbidden, reason, false, t, a)
 			return
@@ -392,6 +396,11 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 	}
 	if wt.pub {
 		a.Action = publishAction(wt, canonical)
+	}
+	if wt.template == tmplLoginConfirm { // the gate's own: no socket, the pending link of this operator and browser
+		g.journal(Access{Operator: a.Operator, Route: wt.template, Outcome: "allowed"})
+		g.serveConfirm(w, r, a)
+		return
 	}
 	g.journal(Access{Operator: a.Operator, Route: wt.template, Outcome: "allowed"})
 	g.forwardWrite(w, r.Context(), wt, canonical, a)
@@ -620,6 +629,22 @@ func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt write
 	}
 	if wt.login {
 		answer = cleanLoginAnswer(resp.StatusCode, answer) // the ticket of a test or a link is the only value that passes; the code never does
+		if wt.template == tmplLoginLink && a.Outcome == "accepted" {
+			// the link ticket is bound to this browser and this operator: the cookie below is what the link route asks for (FIX-2234)
+			var t struct {
+				Ticket string `json:"ticket"`
+			}
+			if g.oidc == nil || json.Unmarshal(answer, &t) != nil || t.Ticket == "" {
+				g.upstreamFailed(w, a)
+				return
+			}
+			bind, ok := g.oidc.newPending(a.Operator, t.Ticket)
+			if !ok {
+				g.upstreamFailed(w, a)
+				return
+			}
+			http.SetCookie(w, &http.Cookie{Name: linkCookie, Value: bind, Path: "/", MaxAge: int(pendingLinkTTL / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+		}
 	}
 	if wt.wsp || wt.pub {
 		// a publishing answer is rebuilt the same way: `{}` for a success, only the closed code and reason for a refusal; nothing the socket said beyond that reaches the browser (a token form must never echo)

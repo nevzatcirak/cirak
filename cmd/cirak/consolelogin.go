@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/console"
@@ -120,6 +121,13 @@ func runConsoleLogin(args []string, d consoleDeps) int {
 		}
 		fmt.Fprintf(d.stdout, "configured mode: %s\nread as: %s\nprovider state: %s\nsign-in: %t\n", orProxy(cfg.Login), loginstate.ReadAs(cfg.Login, r), loginstate.Effective(r, set), loginstate.SignIn(r, set))
 		fmt.Fprint(d.stdout, placeLine)
+		if len(r.Linked) > 0 { // the subjects the console linked, as hashes: never the subject (FIX-2234)
+			var hs []string
+			for _, l := range r.Linked {
+				hs = append(hs, loginstate.SubHash(p.Issuer, l))
+			}
+			fmt.Fprintf(d.stdout, "linked identities (%d): %s\n", len(hs), strings.Join(hs, " "))
+		}
 		if !r.TestedAt.IsZero() && loginstate.Effective(r, set) != loginstate.Draft {
 			fmt.Fprintf(d.stdout, "last test: %s (%s ago)\n", r.TestedAt.Format(time.RFC3339), time.Since(r.TestedAt).Round(time.Second))
 		}

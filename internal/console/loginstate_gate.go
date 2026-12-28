@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"os"
 
 	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/console/loginstate"
@@ -21,12 +22,6 @@ type LoginStateGate interface {
 	// ProxyClosed is true when console.login is `oidc` and the provider is on for the configured settings: then, and only then, the forward-auth path is not a way in. An unreadable state
 	// is false: a gate that cannot read its state keeps the proxy path open, so that the way back in is never closed by a broken file.
 	ProxyClosed() bool
-}
-
-// linkGate is what the link flow asks of the state beyond LoginStateGate (LOGIN-L2b-2): the spending of a link ticket and the adding of a freshly logged-in subject.
-type linkGate interface {
-	LinkTicket(ticket string) error
-	Link(sub string) error
 }
 
 // identityLister gives the identities the gate accepts now: the configured ones and the linked ones.
@@ -78,6 +73,16 @@ func (s *LoginState) Identities() []config.ConsoleLoginIdentity {
 
 // LinkTicket implements linkGate.
 func (s *LoginState) LinkTicket(t string) error { return s.Store.TakeTicketFor(t, loginstate.KindLink) }
+
+// CanLink implements linkGate: the refusals of Link, without writing.
+func (s *LoginState) CanLink(sub string) error {
+	return s.Store.CanLink(s.Mode, s.Provider.Subs(), sub)
+}
+
+// AuditLink implements linkGate: one line in `<state file>.audit` with the operator and the hash of the subject (never the subject).
+func (s *LoginState) AuditLink(action, outcome string, err error, operator, subHash string) {
+	_ = s.Store.AuditSub(action, outcome, err, os.Geteuid(), operator, subHash)
+}
 
 // Link implements linkGate: it adds sub after a fresh login; refused under `oidc` (the provider goes back to draft, which would close the last way in).
 func (s *LoginState) Link(sub string) error {

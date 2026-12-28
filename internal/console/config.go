@@ -32,7 +32,7 @@ const (
 	EnvLoginProviders = "CIRAK_CONSOLE_LOGIN_PROVIDERS"
 	// EnvLoginStateFile is console.login_state_file (LOGIN-L2): the file with the provider's state.
 	EnvLoginStateFile = "CIRAK_CONSOLE_LOGIN_STATE_FILE"
-	// EnvLoginSocket is console.login_socket (LOGIN-L2b-2, D161): the dedicated socket of the console login's five POST templates.
+	// EnvLoginSocket is console.login_socket (LOGIN-L2b-2, D161): the dedicated socket of the console login's POST templates.
 	EnvLoginSocket = "CIRAK_CONSOLE_LOGIN_SOCKET"
 )
 

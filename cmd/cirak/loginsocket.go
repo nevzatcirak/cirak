@@ -125,7 +125,7 @@ func (s *loginService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "test":
 		ticket, err = st.NewTicketFor("")
 	case "link":
-		ticket, err = st.NewLinkTicket(code)
+		ticket, err = st.NewLinkTicket(code, s.cfg.Login, s.cfg.Providers[0].Subs())
 	case "on":
 		err = st.OnWith(set, code)
 	case "off":
@@ -139,6 +139,13 @@ func (s *loginService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{}
 	if ticket != "" {
 		out["ticket"] = ticket
+	}
+	if back, err := st.Read(); err == nil && len(back.Linked) > 0 { // for the page: the hashes of the linked subjects, never a subject (FIX-2234)
+		var hs []string
+		for _, l := range back.Linked {
+			hs = append(hs, loginstate.SubHash(s.cfg.Providers[0].Issuer, l))
+		}
+		out["linked"] = hs
 	}
 	writeExtJSON(w, http.StatusOK, out)
 }
@@ -167,6 +174,12 @@ func loginErrorAnswer(err error) (int, string, string) {
 		return http.StatusConflict, "CONFLICT", "login_test_stale"
 	case errors.Is(err, loginstate.ErrLastWayIn):
 		return http.StatusConflict, "CONFLICT", "login_last_way_in"
+	case errors.Is(err, loginstate.ErrLinkFull):
+		return http.StatusConflict, "CONFLICT", "login_link_full"
+	case errors.Is(err, loginstate.ErrLinkKnown):
+		return http.StatusConflict, "CONFLICT", "login_link_known"
+	case errors.Is(err, loginstate.ErrBusy):
+		return http.StatusServiceUnavailable, "UPSTREAM_FAILURE", "login_state_busy"
 	}
 	return http.StatusServiceUnavailable, "UPSTREAM_FAILURE", "login_state_file"
 }
@@ -189,8 +202,9 @@ func openLoginSocket(env func(string) string, svc *loginService, readOnly bool) 
 		log.Printf("console.login_socket ignored: a read-only process opens no write socket")
 		return nil, nil
 	}
-	if svc == nil || svc.cfg == nil {
-		return nil, errors.New("console.login_socket is set but console.login is not both or oidc with one provider, console.hosts and console.login_state_file")
+	if svc == nil || svc.cfg == nil { // a typo in the console's settings must not take the Bridge down: said and ignored, the gate's POST answers 502
+		log.Printf("console.login_socket not opened: console.login is not both or oidc with one provider, console.hosts and console.login_state_file")
+		return nil, nil
 	}
 	if word, detail := svc.ownerGate(); word != "" {
 		log.Printf("console.login_socket not opened (%s): %s", word, detail)

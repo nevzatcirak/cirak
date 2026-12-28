@@ -17,8 +17,9 @@ const (
 	ActionOn     = "on"
 	ActionOff    = "off"
 	ActionReset  = "reset"
-	ActionCode   = "code" // `code`: a one-time shell code was made (LOGIN-L2b-2)
-	ActionLink   = "link" // the console asked for a link ticket
+	ActionCode   = "code"   // `code`: a one-time shell code was made (LOGIN-L2b-2)
+	ActionLink   = "link"   // the console asked for a link ticket
+	ActionLinked = "linked" // a person confirmed the link of a subject (its hash is in the line)
 
 	OutcomeDone    = "done"
 	OutcomeRefused = "refused"
@@ -38,6 +39,8 @@ type auditLine struct {
 	UID     int    `json:"uid"`
 	// Operator is the console operator who asked, for a change made through the login socket (LOGIN-L2b-2); empty for a shell command.
 	Operator string `json:"operator,omitempty"`
+	// Sub is SubHash of the subject a link added or removed (never the subject).
+	Sub string `json:"sub,omitempty"`
 }
 
 // Audit appends one line. reason is the closed word of the refusal (an error of this package) or empty; any other word is not written as given.
@@ -49,6 +52,16 @@ var operatorRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$`)
 
 // AuditAs is Audit for a change the console asked for through the login socket: operator is the validated operator the gate named (anything else is not written).
 func (s *Store) AuditAs(action, outcome string, err error, uid int, operator string) error {
+	return s.AuditSub(action, outcome, err, uid, operator, "")
+}
+
+var subHashRE = regexp.MustCompile(`^[0-9a-f]{12}$`)
+
+// AuditSub is AuditAs with the hash of the subject a link concerns (FIX-2234); anything that is not a SubHash is not written.
+func (s *Store) AuditSub(action, outcome string, err error, uid int, operator, subHash string) error {
+	if !subHashRE.MatchString(subHash) {
+		subHash = ""
+	}
 	if operator != "" && !operatorRE.MatchString(operator) {
 		operator = ""
 	}
@@ -56,7 +69,7 @@ func (s *Store) AuditAs(action, outcome string, err error, uid int, operator str
 		return ErrNoStateFile
 	}
 	switch action {
-	case ActionTicket, ActionOn, ActionOff, ActionReset, ActionCode, ActionLink:
+	case ActionTicket, ActionOn, ActionOff, ActionReset, ActionCode, ActionLink, ActionLinked:
 	default:
 		return errors.New("login_audit_action")
 	}
@@ -70,7 +83,7 @@ func (s *Store) AuditAs(action, outcome string, err error, uid int, operator str
 			reason = w
 		}
 	}
-	b, e := json.Marshal(auditLine{T: s.now().UTC().Format("2006-01-02T15:04:05Z"), Event: "console_login", Action: action, Outcome: outcome, Reason: reason, UID: uid, Operator: operator})
+	b, e := json.Marshal(auditLine{T: s.now().UTC().Format("2006-01-02T15:04:05Z"), Event: "console_login", Action: action, Outcome: outcome, Reason: reason, UID: uid, Operator: operator, Sub: subHash})
 	if e != nil {
 		return e
 	}

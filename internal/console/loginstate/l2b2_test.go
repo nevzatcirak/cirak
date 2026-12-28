@@ -138,11 +138,11 @@ func TestOnWithSpendsTheCodeOnlyWhenTheTestStandsAndOnlyOnce(t *testing.T) {
 
 func TestALinkTicketNeedsTheCodeAndOpensOnlyTheLinkRoute(t *testing.T) {
 	s, _ := newStore(t)
-	if _, err := s.NewLinkTicket(strings.Repeat("a", 20)); !errors.Is(err, ErrNoCode) {
+	if _, err := s.NewLinkTicket(strings.Repeat("a", 20), "both", []string{"alice"}); !errors.Is(err, ErrNoCode) {
 		t.Fatalf("no code asked for: %v", err)
 	}
 	code, _ := s.NewCode()
-	tk, err := s.NewLinkTicket(code)
+	tk, err := s.NewLinkTicket(code, "both", []string{"alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestALinkTicketNeedsTheCodeAndOpensOnlyTheLinkRoute(t *testing.T) {
 	if err := s.TakeTicketFor(tk, KindLink); !errors.Is(err, ErrNoTicket) {
 		t.Fatalf("twice: %v", err)
 	}
-	if _, err := s.NewLinkTicket(code); !errors.Is(err, ErrNoCode) {
+	if _, err := s.NewLinkTicket(code, "both", []string{"alice"}); !errors.Is(err, ErrNoCode) {
 		t.Fatalf("the code twice: %v", err)
 	}
 	tt, _ := s.NewTicket()
@@ -192,4 +192,73 @@ func readAll(t *testing.T, p string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// FIX-2234 (reviews #2237, #2238)
+
+func TestAnImpossibleLinkIsRefusedBeforeTheCodeIsSpent(t *testing.T) {
+	s, _ := newStore(t)
+	code, _ := s.NewCode()
+	if _, err := s.NewLinkTicket(code, "oidc", []string{"alice"}); !errors.Is(err, ErrLastWayIn) {
+		t.Fatalf("under oidc: %v", err)
+	}
+	for _, sub := range []string{"b", "c", "d"} {
+		_ = s.Link("both", []string{"alice"}, sub)
+	}
+	if _, err := s.NewLinkTicket(code, "both", []string{"alice"}); !errors.Is(err, ErrLinkFull) {
+		t.Fatalf("a full list: %v", err)
+	}
+	if r, _ := s.Read(); r.CodeHash == "" || r.LinkHash != "" {
+		t.Fatalf("a refusal spent the code or made a ticket: %+v", r)
+	}
+	_ = s.Unlink("both", "d")
+	if _, err := s.NewLinkTicket(code, "both", []string{"alice"}); err != nil {
+		t.Fatalf("with room, the same code: %v", err)
+	}
+}
+
+func TestTheTestTicketAndTheLinkTicketHaveASlotEach(t *testing.T) {
+	s, _ := newStore(t)
+	code, _ := s.NewCode()
+	lt, err := s.NewLinkTicket(code, "both", []string{"alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tt, _ := s.NewTicket() // a test ticket must not cancel a pending link ticket
+	if err := s.TakeTicketFor(lt, KindLink); err != nil {
+		t.Fatalf("the link ticket was replaced by a test ticket: %v", err)
+	}
+	if err := s.TakeTicket(tt); err != nil {
+		t.Fatalf("the test ticket was replaced by the link ticket: %v", err)
+	}
+}
+
+func TestSubHashIsStableTwelveHexAndNeverTheSubject(t *testing.T) {
+	h := SubHash("https://id.example.test", "abc-123")
+	if len(h) != 12 || strings.Contains(h, "abc") || h != SubHash("https://id.example.test", "abc-123") || h == SubHash("https://other.example.test", "abc-123") || h == SubHash("https://id.example.test", "abc-124") {
+		t.Fatalf("%q", h)
+	}
+	s, _ := newStore(t)
+	_ = s.AuditSub(ActionLinked, OutcomeDone, nil, 1000, "maintainer", h)
+	_ = s.AuditSub(ActionLinked, OutcomeDone, nil, 1000, "maintainer", "abc-123")
+	b := readAll(t, s.Path+".audit")
+	if strings.Count(b, `"sub":"`+h+`"`) != 1 || strings.Contains(b, "abc-123") {
+		t.Fatalf("%s", b)
+	}
+}
+
+func TestCanLinkSaysTheRefusalsWithoutWriting(t *testing.T) {
+	s, _ := newStore(t)
+	if err := s.CanLink("both", []string{"alice"}, "alice"); !errors.Is(err, ErrLinkKnown) {
+		t.Fatal(err)
+	}
+	if err := s.CanLink("oidc", []string{"alice"}, "bob"); !errors.Is(err, ErrLastWayIn) {
+		t.Fatal(err)
+	}
+	if err := s.CanLink("both", []string{"alice"}, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.Path); err == nil {
+		t.Fatal("CanLink wrote the state file")
+	}
 }

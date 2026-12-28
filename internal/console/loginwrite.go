@@ -27,7 +27,7 @@ const (
 
 func loginTemplate(p string) (string, bool) {
 	switch p {
-	case tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink:
+	case tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm:
 		return p, true
 	}
 	return "", false
@@ -42,6 +42,8 @@ func loginAction(t string) string {
 		return "off"
 	case tmplLoginLink:
 		return "link"
+	case tmplLoginConfirm:
+		return "confirm"
 	}
 	return "test"
 }
@@ -66,11 +68,15 @@ func DecodeLoginBody(raw []byte) (code string, ok bool) {
 	if _, err := dec.Token(); err != io.EOF {
 		return "", false
 	}
-	if v.Code == nil {
-		var probe map[string]json.RawMessage
-		return "", json.Unmarshal(raw, &probe) == nil && len(probe) == 0
+	// the keys exactly as written (encoding/json matches them case-insensitively, and `null` would pass as an empty object)
+	var probe map[string]json.RawMessage
+	if json.Unmarshal(raw, &probe) != nil || probe == nil {
+		return "", false
 	}
-	if !loginCode.MatchString(*v.Code) || bytes.Count(raw, []byte(`"code"`)) != 1 {
+	if v.Code == nil {
+		return "", len(probe) == 0
+	}
+	if _, exact := probe["code"]; !exact || len(probe) != 1 || !loginCode.MatchString(*v.Code) || bytes.Count(raw, []byte(`"code"`)) != 1 {
 		return "", false
 	}
 	return *v.Code, true
@@ -105,20 +111,32 @@ func loginProofRefusal(t, via string, raw []byte) string {
 	return ""
 }
 
+var loginSubHash = regexp.MustCompile(`^[0-9a-f]{12}$`)
+
 var loginTicketShape = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // cleanLoginAnswer keeps, of the login socket's answer, `{}` or the one ticket (a success of test or link) and, for a refusal, only the closed error_code and reason.
 func cleanLoginAnswer(status int, answer []byte) []byte {
 	var in struct {
-		Ticket string `json:"ticket"`
-		Code   string `json:"error_code"`
-		Reason string `json:"reason"`
+		Ticket string   `json:"ticket"`
+		Linked []string `json:"linked"`
+		Code   string   `json:"error_code"`
+		Reason string   `json:"reason"`
 	}
 	_ = json.Unmarshal(answer, &in)
 	out := map[string]any{}
 	if status >= 200 && status < 300 {
 		if loginTicketShape.MatchString(in.Ticket) {
 			out["ticket"] = in.Ticket
+		}
+		var hashes []string // the hashes of the linked subjects, for the page (FIX-2234); never a subject
+		for _, h := range in.Linked {
+			if len(hashes) < 3 && loginSubHash.MatchString(h) {
+				hashes = append(hashes, h)
+			}
+		}
+		if len(hashes) > 0 {
+			out["linked"] = hashes
 		}
 	} else {
 		if closedCode.MatchString(in.Code) {

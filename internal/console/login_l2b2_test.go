@@ -3,10 +3,13 @@ package console
 import (
 	"encoding/json"
 	"github.com/nevzatcirak/cirak/internal/config"
+	"github.com/nevzatcirak/cirak/internal/console/loginstate"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/oidccheck/oidctest"
 )
@@ -36,7 +39,7 @@ func TestTheFourLoginTemplatesAreExactlyTheLoginSocketsAndNoOtherSocketGetsThem(
 			got = append(got, p)
 		}
 	}
-	if strings.Join(got, ",") != "/login/test,/login/on,/login/off,/login/link" || len(WriteTemplates()) != 23 {
+	if strings.Join(got, ",") != "/login/test,/login/on,/login/off,/login/link,/login/link/confirm" || len(WriteTemplates()) != 24 {
 		t.Fatalf("%v (%d templates)", got, len(WriteTemplates()))
 	}
 	// without console.login_socket a login POST does not exist
@@ -133,6 +136,10 @@ func TestLoginWriteBodiesAreStrictAndEveryRefusalNeverTouchesTheSocket(t *testin
 		"null code":       `{"code":null}`,
 		"empty":           ``,
 	}
+	bad["null"] = `null`
+	bad["a case variant beside the key"] = `{"code":"` + codeOK + `","Code":"` + codeOK + `"}`
+	bad["a case variant alone"] = `{"CODE":"` + codeOK + `"}`
+	bad["an escaped value"] = `{"code":"\u0030123456789abcdef0123"}`
 	for name, b := range bad {
 		if w := serve(r.g, wreq("/login/on", b)); w.Code != 400 && w.Code != 403 {
 			t.Errorf("%s: %d", name, w.Code)
@@ -173,127 +180,239 @@ func TestARefusedLoginWriteGivesOnlyTheClosedWords(t *testing.T) {
 	}
 }
 
-// the link flow
+// the link flow (FIX-2234: a link is never a bearer)
 
-func (l *l2Rig) linkTicket(t *testing.T) string {
+const confirmP = "/login/link/confirm"
+
+// asSession turns a write request into one of a session of the gate's own login.
+func asSession(c *http.Cookie, extra ...*http.Cookie) func(*http.Request) {
+	return func(q *http.Request) {
+		q.Header.Del(HeaderGate)
+		q.Header.Del(HeaderUser)
+		q.Header.Del(HeaderEmail)
+		q.AddCookie(c)
+		for _, e := range extra {
+			q.AddCookie(e)
+		}
+	}
+}
+
+func withCookie(c *http.Cookie) func(*http.Request) { return func(q *http.Request) { q.AddCookie(c) } }
+
+// startLink does what the page does: a shell code, POST /login/link, and the answer's cookie. The fake socket answers with a ticket the store really made.
+func (r *loginSockRig) startLink(t *testing.T, mods ...func(*http.Request)) (ticket string, bind *http.Cookie) {
 	t.Helper()
-	code, _ := l.st.NewCode()
-	tk, err := l.st.NewLinkTicket(code)
+	code, _ := r.st.NewCode()
+	tk, err := r.st.NewLinkTicket(code, "both", r.state.Provider.Subs())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return tk
+	r.sock.status, r.sock.body = 200, `{"ticket":"`+tk+`"}`
+	w := serve(r.g, wreq("/login/link", `{"code":"`+code+`"}`, mods...))
+	if w.Code != 200 {
+		t.Fatalf("POST /login/link: %d %q", w.Code, w.Body.String())
+	}
+	for _, c := range w.Result().Cookies() {
+		if c.Name == linkCookie {
+			bind = c
+		}
+	}
+	if bind == nil || !bind.Secure || !bind.HttpOnly || !strings.HasPrefix(bind.Name, "__Host-") || bind.MaxAge <= 0 || strings.Contains(w.Body.String(), bind.Value) {
+		t.Fatalf("the link cookie: %+v", bind)
+	}
+	return tk, bind
 }
 
-func (l *l2Rig) walkLink(t *testing.T, tk string) (*http.Request, int) {
+// walk is the browser's part: the link route with the ticket (and the cookies it holds), the provider, and the callback; it returns the callback's answer.
+func (r *loginSockRig) walkLink(t *testing.T, tk string, route []*http.Cookie, callback []*http.Cookie) (*httptest.ResponseRecorder, *httptest.ResponseRecorder) {
 	t.Helper()
-	w := serve(l.g, bare("GET", loginLink+"?ticket="+tk))
+	w := serve(r.g, bare("GET", loginLink+"?ticket="+tk, route...))
 	if w.Code != http.StatusFound {
-		return nil, w.Code
+		return w, nil
 	}
 	st := cookieOf(w, stateCookie)
-	res, err := l.drv.Authorize(t.Context(), w.Header().Get("Location"))
+	res, err := r.drv.Authorize(t.Context(), w.Header().Get("Location"))
 	if err != nil || res.Redirect == nil {
 		t.Fatalf("the provider's part: %v", err)
 	}
-	return bare("GET", res.Redirect.RequestURI(), st), 0
+	return w, serve(r.g, bare("GET", res.Redirect.RequestURI(), append([]*http.Cookie{st}, callback...)...))
 }
 
-func TestALinkIsAFreshLoginWhoseSubjectIsAddedAndTheProviderIsDraftAfterIt(t *testing.T) {
-	l := newL2Rig(t, "both", oidctest.Knobs{})
-	l.turnOn(t)
-	l.p.SetSub("user-2")
-	tk := l.linkTicket(t)
-	cb, code := l.walkLink(t, tk)
-	if cb == nil {
-		t.Fatalf("the link route: %d", code)
+func (r *loginSockRig) linked(t *testing.T) []string {
+	rec, _ := r.st.Read()
+	return rec.Linked
+}
+
+func TestALinkIsPendingAfterTheFreshLoginAndTheSamePersonConfirmsIt(t *testing.T) {
+	r := newLoginSockRig(t, "both", oidctest.Knobs{})
+	r.turnOn(t)
+	r.p.SetSub("user-2")
+	tk, bind := r.startLink(t)
+	_, cb := r.walkLink(t, tk, []*http.Cookie{bind}, []*http.Cookie{bind})
+	if cb == nil || cb.Code != 200 || cookieOf(cb, sessionCookie) != nil || !strings.Contains(cb.Body.String(), "Nothing is linked yet") || !r.jr.has("link_pending", "") {
+		t.Fatalf("the callback: %+v", cb)
 	}
-	asks := l.p.Authorizations()
-	q := asks[len(asks)-1]
-	if q.Get("prompt") != "login" || q.Get("max_age") != "0" {
+	asks := r.p.Authorizations()
+	if q := asks[len(asks)-1]; q.Get("prompt") != "login" || q.Get("max_age") != "0" {
 		t.Fatalf("the link must ask for a fresh login: %v", q)
 	}
-	w := serve(l.g, cb)
-	if w.Code != 200 || cookieOf(w, sessionCookie) != nil || !strings.Contains(w.Body.String(), "linked") || !l.jr.has("linked", "") {
-		t.Fatalf("%d %q cookies %v", w.Code, w.Body.String(), w.Result().Cookies())
+	if len(r.linked(t)) != 0 || !r.state.SignIn() {
+		t.Fatalf("a login alone changed the identities or the state: %v", r.linked(t))
 	}
-	r, _ := l.st.Read()
-	if len(r.Linked) != 1 || r.Linked[0] != "user-2" || r.State != "draft" {
-		t.Fatalf("%+v", r)
+	w := serve(r.g, wreq(confirmP, `{}`, withCookie(bind)))
+	if w.Code != 200 || w.Body.String() != "{}" {
+		t.Fatalf("confirm: %d %q", w.Code, w.Body.String())
 	}
-	if l.state.SignIn() {
-		t.Fatal("a linked provider is on before its new test")
+	if got := r.linked(t); len(got) != 1 || got[0] != "user-2" {
+		t.Fatalf("%v", got)
 	}
-	// the new identity is one of the provider's now: a test by user-2 passes, and then it signs in under its stranger's label
-	if w := l.test(t); w.Code != 200 {
-		t.Fatalf("a test as the new identity: %d %q", w.Code, w.Body.String())
+	if rec, _ := r.st.Read(); rec.State != "draft" || r.state.SignIn() {
+		t.Fatalf("the provider must be draft after a link: %+v", rec)
 	}
-	if err := l.st.On(l.state.settingsOf(r)); err != nil {
-		t.Fatal(err)
+	if w := serve(r.g, wreq(confirmP, `{}`, withCookie(bind))); w.Code != 409 {
+		t.Fatalf("a second confirm: %d", w.Code)
 	}
-	c := l.login(t)
-	op, ok := l.g.oidc.session(&http.Request{Header: http.Header{"Cookie": {c.String()}}})
-	if !ok || !strings.HasPrefix(op, "oidc-") {
-		t.Fatalf("the linked identity's operator label: %q %v", op, ok)
-	}
-	if l.p.Authorizations() == nil {
-		t.Fatal("no authorizations")
+	// the audit line has the hash of the subject, never the subject
+	b, _ := os.ReadFile(r.st.Path + ".audit")
+	if h := loginstate.SubHash(r.state.Provider.Issuer, "user-2"); !strings.Contains(string(b), `"action":"linked"`) || !strings.Contains(string(b), h) || strings.Contains(string(b), "user-2") {
+		t.Fatalf("audit: %s", b)
 	}
 }
 
-func TestALinkWithoutAFreshLoginIsRefusedAndAddsNothing(t *testing.T) {
+func TestALeakedLinkTicketLinksNobody(t *testing.T) {
+	r := newLoginSockRig(t, "both", oidctest.Knobs{})
+	r.p.SetSub("stranger")
+	tk, bind := r.startLink(t)
+	// the URL alone (a proxy log, the history): no cookie, no way in, and the ticket is NOT spent by the attempt
+	if w, _ := r.walkLink(t, tk, nil, nil); w.Code != http.StatusForbidden {
+		t.Fatalf("the ticket without the browser: %d", w.Code)
+	}
+	// another browser that holds a cookie of its own (another operator's pending link)
+	otherBind, _ := r.g.oidc.newPending("other-op", strings.Repeat("c", 32))
+	other := &http.Cookie{Name: linkCookie, Value: otherBind}
+	if w, _ := r.walkLink(t, tk, []*http.Cookie{other}, nil); w.Code != http.StatusForbidden {
+		t.Fatalf("the ticket with another operator's cookie: %d", w.Code)
+	}
+	// the right browser starts, but the stranger finishes the login elsewhere: no link cookie at the callback
+	_, cb := r.walkLink(t, tk, []*http.Cookie{bind}, nil)
+	if cb == nil || cb.Code != 403 {
+		t.Fatalf("a login finished without the browser's cookie: %+v", cb)
+	}
+	if w := serve(r.g, wreq(confirmP, `{}`, withCookie(bind))); w.Code != 409 {
+		t.Fatalf("confirm after a refused login: %d", w.Code)
+	}
+	if len(r.linked(t)) != 0 {
+		t.Fatalf("a stranger was linked: %v", r.linked(t))
+	}
+}
+
+func TestAConfirmByAnotherOperatorOrBrowserOrAfterTenMinutesAddsNothing(t *testing.T) {
+	r := newLoginSockRig(t, "both", oidctest.Knobs{})
+	r.turnOn(t)
+	r.p.SetSub("user-2")
+	tk, bind := r.startLink(t)
+	if _, cb := r.walkLink(t, tk, []*http.Cookie{bind}, []*http.Cookie{bind}); cb == nil || cb.Code != 200 {
+		t.Fatalf("%+v", cb)
+	}
+	// the same cookie, but another operator (a session of the gate's login is "maintainer", the proxy path is the decoy)
+	r.p.SetSub(rigSub)
+	sess := r.l2Rig.login(t)
+	if w := serve(r.g, wreq(confirmP, `{}`, asSession(sess, bind))); w.Code != 409 {
+		t.Fatalf("another operator's confirm: %d", w.Code)
+	}
+	if w := serve(r.g, wreq(confirmP, `{}`)); w.Code != 409 { // right operator, wrong browser (no cookie)
+		t.Fatalf("a confirm without the browser: %d", w.Code)
+	}
+	if w := serve(r.g, wreq(confirmP, `{}`, withCookie(&http.Cookie{Name: linkCookie, Value: strings.Repeat("a", 43)}))); w.Code != 409 {
+		t.Fatalf("a confirm with a guessed cookie: %d", w.Code)
+	}
+	if w := serve(r.g, wreq(confirmP, `{"x":1}`, withCookie(bind))); w.Code != 400 {
+		t.Fatalf("a confirm with a body: %d", w.Code)
+	}
+	r.advance(pendingLinkTTL + time.Second)
+	if w := serve(r.g, wreq(confirmP, `{}`, withCookie(bind))); w.Code != 409 {
+		t.Fatalf("a confirm after ten minutes: %d", w.Code)
+	}
+	if len(r.linked(t)) != 0 {
+		t.Fatalf("%v", r.linked(t))
+	}
+}
+
+func TestOnePendingLinkPerOperatorAndTheNewerReplacesTheOlder(t *testing.T) {
+	r := newLoginSockRig(t, "both", oidctest.Knobs{})
+	r.p.SetSub("user-2")
+	tk1, bind1 := r.startLink(t)
+	tk2, bind2 := r.startLink(t)
+	if n := len(r.g.oidc.pend); n != 1 {
+		t.Fatalf("%d pending links for one operator", n)
+	}
+	if w, _ := r.walkLink(t, tk1, []*http.Cookie{bind1}, nil); w.Code != http.StatusForbidden {
+		t.Fatalf("the replaced pending link still opens: %d", w.Code)
+	}
+	if w, _ := r.walkLink(t, tk2, []*http.Cookie{bind2}, []*http.Cookie{bind2}); w.Code != http.StatusFound {
+		t.Fatalf("the newer one: %d", w.Code)
+	}
+}
+
+func TestALinkWithoutAFreshLoginIsRefusedAndNothingIsPending(t *testing.T) {
 	for name, k := range map[string]oidctest.Knobs{"no auth_time": {NoAuthTime: true}, "a stale auth_time": {StaleAuthTime: true}, "a future auth_time": {FutureAuthTimeAtPrompt: true}} {
-		l := newL2Rig(t, "both", k)
-		l.p.SetSub("user-2")
-		cb, code := l.walkLink(t, l.linkTicket(t))
-		if cb == nil {
-			t.Fatalf("%s: %d", name, code)
+		r := newLoginSockRig(t, "both", k)
+		r.p.SetSub("user-2")
+		tk, bind := r.startLink(t)
+		_, cb := r.walkLink(t, tk, []*http.Cookie{bind}, []*http.Cookie{bind})
+		if cb == nil || cb.Code == 200 {
+			t.Errorf("%s: a stale login passed: %+v", name, cb)
 		}
-		w := serve(l.g, cb)
-		if w.Code == 200 {
-			t.Errorf("%s: a stale login linked: %q", name, w.Body.String())
-		}
-		if r, _ := l.st.Read(); len(r.Linked) != 0 {
-			t.Errorf("%s: %+v", name, r)
+		if w := serve(r.g, wreq(confirmP, `{}`, withCookie(bind))); w.Code != 409 || len(r.linked(t)) != 0 {
+			t.Errorf("%s: confirm %d linked %v", name, w.Code, r.linked(t))
 		}
 	}
 }
 
 func TestALinkTicketIsOnlyForTheLinkRouteAndATestTicketIsOnlyForTheTestRoute(t *testing.T) {
-	l := newL2Rig(t, "both", oidctest.Knobs{})
-	lt := l.linkTicket(t)
-	if w := serve(l.g, bare("GET", loginTest+"?ticket="+lt)); w.Code != http.StatusForbidden {
+	r := newLoginSockRig(t, "both", oidctest.Knobs{})
+	lt, bind := r.startLink(t)
+	if w := serve(r.g, bare("GET", loginTest+"?ticket="+lt, bind)); w.Code != http.StatusForbidden {
 		t.Fatalf("a link ticket on the test route: %d", w.Code)
 	}
-	tt, _ := l.st.NewTicket()
-	if w := serve(l.g, bare("GET", loginLink+"?ticket="+tt)); w.Code != http.StatusForbidden {
+	tt, _ := r.st.NewTicket()
+	if w := serve(r.g, bare("GET", loginLink+"?ticket="+tt, bind)); w.Code != http.StatusForbidden {
 		t.Fatalf("a test ticket on the link route: %d", w.Code)
 	}
-	if w := serve(l.g, bare("GET", loginLink)); w.Code != http.StatusForbidden {
+	if w := serve(r.g, bare("GET", loginLink, bind)); w.Code != http.StatusForbidden {
 		t.Fatalf("no ticket: %d", w.Code)
 	}
-	if !l.jr.has("refused", reasonTicket) {
+	// a test ticket made meanwhile does not cancel the link ticket (a slot each)
+	if w, _ := r.walkLink(t, lt, []*http.Cookie{bind}, nil); w.Code != http.StatusFound {
+		t.Fatalf("the link ticket after a test ticket was made: %d", w.Code)
+	}
+	if !r.jr.has("refused", reasonTicket) {
 		t.Fatal("no closed reason")
 	}
 }
 
-func TestALinkOfAKnownSubjectOrUnderOidcAddsNothing(t *testing.T) {
-	// the configured subject again
-	l := newL2Rig(t, "both", oidctest.Knobs{})
-	cb, _ := l.walkLink(t, l.linkTicket(t))
-	if w := serve(l.g, cb); w.Code == 200 {
-		t.Fatalf("a known subject linked: %q", w.Body.String())
+func TestALinkOfAKnownSubjectOrUnderOidcHoldsNothing(t *testing.T) {
+	r := newLoginSockRig(t, "both", oidctest.Knobs{}) // the configured subject again
+	tk, bind := r.startLink(t)
+	if _, cb := r.walkLink(t, tk, []*http.Cookie{bind}, []*http.Cookie{bind}); cb == nil || cb.Code == 200 {
+		t.Fatalf("a known subject was held: %+v", cb)
 	}
-	// under oidc: the provider must be on first; a link would return it to draft and close the last way in
-	o := newL2Rig(t, "oidc", oidctest.Knobs{})
+	o := newLoginSockRig(t, "oidc", oidctest.Knobs{}) // oidc: the provider must be on first, and a link would close the last way in
 	o.turnOn(t)
 	o.p.SetSub("user-2")
-	cb, _ = o.walkLink(t, o.linkTicket(t))
-	if w := serve(o.g, cb); w.Code == 200 {
-		t.Fatalf("a link under oidc: %q", w.Body.String())
+	code, _ := o.st.NewCode()
+	tk, err := o.st.NewLinkTicket(code, "both", o.state.Provider.Subs()) // made as a `both` console would have
+	if err != nil {
+		t.Fatal(err)
 	}
-	if r, _ := o.st.Read(); len(r.Linked) != 0 || !o.state.SignIn() {
-		t.Fatalf("%+v", r)
+	bv, _ := o.g.oidc.newPending(testUser, tk) // the proxy path is closed under oidc while on, so the pending link is made as the page's POST would have
+	bind2 := &http.Cookie{Name: linkCookie, Value: bv}
+	_ = code
+	if _, cb := o.walkLink(t, tk, []*http.Cookie{bind2}, []*http.Cookie{bind2}); cb == nil || cb.Code == 200 {
+		t.Fatalf("a link under oidc was held: %+v", cb)
+	}
+	if len(o.linked(t)) != 0 || !o.state.SignIn() {
+		t.Fatal("the state changed")
 	}
 }
 
@@ -325,5 +444,44 @@ func TestCheckWayInCountsTheLinkedIdentitiesOfTheStateFile(t *testing.T) {
 	}
 	if err := CheckWayIn(c, uint32(os.Geteuid())); err != nil {
 		t.Fatalf("on for the settings with the linked identity: %v", err)
+	}
+}
+
+func TestTheLinkRouteAsksForExactlyOneGoodCookieAndAReplayDoesNotKillThePendingLink(t *testing.T) {
+	r := newLoginSockRig(t, "both", oidctest.Knobs{})
+	r.p.SetSub("user-2")
+	tk, bind := r.startLink(t)
+	two := []*http.Cookie{bind, bind}
+	if w := serve(r.g, bare("GET", loginLink+"?ticket="+tk, two...)); w.Code != http.StatusForbidden {
+		t.Fatalf("two link cookies: %d", w.Code)
+	}
+	if w := serve(r.g, bare("GET", loginLink+"?ticket="+tk, &http.Cookie{Name: linkCookie, Value: "short"})); w.Code != http.StatusForbidden {
+		t.Fatalf("a short cookie: %d", w.Code)
+	}
+	w := serve(r.g, bare("GET", loginLink+"?ticket="+tk, bind))
+	if w.Code != http.StatusFound {
+		t.Fatalf("the right browser: %d", w.Code)
+	}
+	st := cookieOf(w, stateCookie)
+	res, err := r.drv.Authorize(t.Context(), w.Header().Get("Location"))
+	if err != nil || res.Redirect == nil {
+		t.Fatal(err)
+	}
+	// somebody replays the URL in the same browser meanwhile: refused, and the pending link of the first start stands
+	if w := serve(r.g, bare("GET", loginLink+"?ticket="+tk, bind)); w.Code != http.StatusForbidden {
+		t.Fatalf("a replay: %d", w.Code)
+	}
+	if cb := serve(r.g, bare("GET", res.Redirect.RequestURI(), st, bind)); cb.Code != 200 {
+		t.Fatalf("the first login could not finish after a replay: %d", cb.Code)
+	}
+}
+
+func TestANullBodyIsNotAnEmptyObject(t *testing.T) {
+	r := newLoginSockRig(t, "both", oidctest.Knobs{})
+	if w := serve(r.g, wreq("/login/test", `null`)); w.Code != 400 {
+		t.Fatalf("%d", w.Code)
+	}
+	if len(r.sock.calls) != 0 {
+		t.Fatal("reached the socket")
 	}
 }

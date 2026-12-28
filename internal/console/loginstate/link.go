@@ -37,8 +37,8 @@ func (s *Store) Link(mode string, configured []string, sub string) error {
 			return ErrLinkKnown
 		}
 	}
-	if len(configured)+len(r.Linked)+1 > config.MaxLoginIdentities || len(r.Linked) >= MaxLinked {
-		return ErrLinkFull
+	if err := canLink(mode, configured, r); err != nil {
+		return err
 	}
 	r.Linked = append(append([]string{}, r.Linked...), sub)
 	return s.write(draftOf(r))
@@ -76,7 +76,7 @@ func (s *Store) Unlink(mode string, sub string) error {
 
 // draftOf is the record after a change of the identities: draft, no digest, no tested subject. The linked list, the ticket, the code and the reset's mark are kept.
 func draftOf(r Record) Record {
-	return Record{Version: 1, State: Draft, Linked: r.Linked, Forced: r.Forced, ResetAt: r.ResetAt, TicketHash: r.TicketHash, TicketUntil: r.TicketUntil, TicketKind: r.TicketKind, CodeHash: r.CodeHash, CodeUntil: r.CodeUntil}
+	return Record{Version: 1, State: Draft, Linked: r.Linked, Forced: r.Forced, ResetAt: r.ResetAt, TicketHash: r.TicketHash, TicketUntil: r.TicketUntil, LinkHash: r.LinkHash, LinkUntil: r.LinkUntil, CodeHash: r.CodeHash, CodeUntil: r.CodeUntil}
 }
 
 // NewCode makes the one shell code (it replaces any earlier): shown once, only its hash is kept. 80 random bits.
@@ -103,8 +103,9 @@ func (s *Store) NewCode() (string, error) {
 	return c, nil
 }
 
-// NewLinkTicket makes the link ticket (it replaces any earlier ticket) after spending the shell code, in one write.
-func (s *Store) NewLinkTicket(code string) (string, error) {
+// NewLinkTicket makes the link ticket (it replaces any earlier link ticket) after spending the shell code, in one write. A link that cannot happen is refused BEFORE the code is spent
+// (FIX-2234, review #2238 P2-1): under `oidc` (ErrLastWayIn) and with no room left (ErrLinkFull); a known subject is only known after the login, and stays the callback's.
+func (s *Store) NewLinkTicket(code, mode string, configured []string) (string, error) {
 	unlock, err := s.lock()
 	if err != nil {
 		return "", err
@@ -112,6 +113,9 @@ func (s *Store) NewLinkTicket(code string) (string, error) {
 	defer unlock()
 	r, err := s.Read()
 	if err != nil {
+		return "", err
+	}
+	if err := canLink(mode, configured, r); err != nil {
 		return "", err
 	}
 	if err := s.spendCode(&r, code); err != nil {
@@ -123,7 +127,7 @@ func (s *Store) NewLinkTicket(code string) (string, error) {
 	}
 	t := hex.EncodeToString(b)
 	h := sha256.Sum256([]byte(t))
-	r.TicketHash, r.TicketUntil, r.TicketKind = hex.EncodeToString(h[:]), s.now().UTC().Add(TicketFor), KindLink
+	r.LinkHash, r.LinkUntil = hex.EncodeToString(h[:]), s.now().UTC().Add(TicketFor)
 	if err := s.write(r); err != nil {
 		return "", err
 	}
@@ -144,3 +148,40 @@ func (s *Store) spendCode(r *Record, code string) error {
 }
 
 var codeRE = regexp.MustCompile(`^[0-9a-f]{20}$`)
+
+// canLink is what is known before any login: not under `oidc`, and room for one more identity.
+func canLink(mode string, configured []string, r Record) error {
+	if ReadAs(mode, r) == "oidc" {
+		return ErrLastWayIn
+	}
+	if len(configured)+len(r.Linked)+1 > config.MaxLoginIdentities || len(r.Linked) >= MaxLinked {
+		return ErrLinkFull
+	}
+	return nil
+}
+
+// CanLink says whether a login of sub could be linked now (the same refusals as Link, without writing): the gate asks it before it keeps a pending link.
+func (s *Store) CanLink(mode string, configured []string, sub string) error {
+	if !subRE.MatchString(sub) {
+		return ErrNoIdentity
+	}
+	r, err := s.ReadCached()
+	if err != nil {
+		return err
+	}
+	if ReadAs(mode, r) == "oidc" {
+		return ErrLastWayIn
+	}
+	for _, c := range append(append([]string{}, configured...), r.Linked...) {
+		if c == sub {
+			return ErrLinkKnown
+		}
+	}
+	return canLink(mode, configured, r)
+}
+
+// SubHash is what an operator sees of a subject: twelve hex digits of the hash of the issuer and the subject. Never the subject, never the email.
+func SubHash(issuer, sub string) string {
+	h := sha256.Sum256([]byte("console-link-v1\x00" + issuer + "\x00" + sub))
+	return hex.EncodeToString(h[:6])
+}

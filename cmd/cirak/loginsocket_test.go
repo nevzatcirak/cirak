@@ -185,8 +185,8 @@ func TestTheLoginSocketIsNotOpenedWithoutAProviderOrOnAForeignPlace(t *testing.T
 		}
 		return ""
 	}
-	if _, err := openLoginSocket(env, loginServiceFromEnv(env), false); err == nil {
-		t.Fatal("a socket with no console configuration was opened")
+	if sk, err := openLoginSocket(env, loginServiceFromEnv(env), false); sk != nil || err != nil { // said and ignored: a typo in the console's settings must not take the Bridge down (FIX-2234)
+		t.Fatalf("a socket with no console configuration: %v %v", sk, err)
 	}
 	if s, err := openLoginSocket(env, nil, true); s != nil || err != nil {
 		t.Fatalf("a read-only process: %v %v", s, err)
@@ -219,5 +219,39 @@ func TestTheShellsCodeCommandMakesOneCodeAndAuditsItWithoutTheCode(t *testing.T)
 	b, _ := os.ReadFile(st.Path + ".audit")
 	if !strings.Contains(string(b), `"action":"code"`) || strings.Contains(string(b), c) {
 		t.Fatalf("%s", b)
+	}
+}
+
+func TestAnImpossibleLinkSpendsNoCodeAtTheSocketAndTheAnswerCarriesTheLinkedHashes(t *testing.T) {
+	l := newLoginSockRig(t, "oidc")
+	shell, _ := l.st.NewCode()
+	if code, o := l.post("/login/link", `{"code":"`+shell+`"}`); code != 409 || o["reason"] != "login_last_way_in" {
+		t.Fatalf("under oidc: %d %v", code, o)
+	}
+	if r, _ := l.st.Read(); r.CodeHash == "" {
+		t.Fatal("the refused link spent the code")
+	}
+	b := newLoginSockRig(t, "both")
+	for _, s := range []string{"b", "c"} {
+		_ = b.st.Link("both", []string{"abc-123"}, s)
+	}
+	if code, o := b.post("/login/test", `{}`); code != 200 {
+		t.Fatalf("%d %v", code, o)
+	} else if hs, _ := o["linked"].([]any); len(hs) != 2 || hs[0] != loginstate.SubHash(b.svc.cfg.Providers[0].Issuer, "b") {
+		t.Fatalf("the linked hashes: %v", o)
+	}
+	_ = b.st.Link("both", []string{"abc-123"}, "d")
+	shell, _ = b.st.NewCode()
+	if code, o := b.post("/login/link", `{"code":"`+shell+`"}`); code != 409 || o["reason"] != "login_link_full" {
+		t.Fatalf("a full list: %d %v", code, o)
+	}
+}
+
+func TestStatusListsTheLinkedIdentitiesAsHashesNeverTheSubject(t *testing.T) {
+	r, st, _ := loginRig(t, "both")
+	_ = st.Link("both", []string{"abc-123"}, "second-sub")
+	r.out.Reset()
+	if code := runConsoleLogin([]string{"status"}, r.deps); code != 0 || !strings.Contains(r.out.String(), "linked identities (1): ") || strings.Contains(r.out.String(), "second-sub") {
+		t.Fatalf("%d %q", code, r.out.String())
 	}
 }

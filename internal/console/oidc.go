@@ -78,7 +78,8 @@ type loginPayload struct {
 	ID       string `json:"i"`           // good for one exchange: remembered in l.spent until it expires
 	Made     int64  `json:"t"`           // unix nanoseconds
 	Test     bool   `json:"x,omitempty"` // a test of the provider (LOGIN-L2): it records a passed test and makes no session; sealed with the rest, so the browser cannot change it
-	Link     bool   `json:"l,omitempty"` // a link (LOGIN-L2b-2): a fresh login whose subject is added to the identities; no session; sealed like Test
+	Link     bool   `json:"l,omitempty"` // a link (LOGIN-L2b-2): a fresh login whose subject is held as a pending link; no session; sealed like Test
+	PL       string `json:"o,omitempty"` // the operator whose pending link this login is for (FIX-2234)
 }
 
 type oidcSession struct {
@@ -97,7 +98,8 @@ type oidcLogin struct {
 	slots chan struct{} // the calls to the provider that may be in flight at once
 
 	mu        sync.Mutex
-	spent     map[string]time.Time // id of a sealed login that was used for an exchange -> when its cookie expires
+	pend      map[string]*pendingLink // the pending links, by operator (FIX-2234)
+	spent     map[string]time.Time    // id of a sealed login that was used for an exchange -> when its cookie expires
 	sessions  map[[32]byte]oidcSession
 	disc      *discoveryDoc
 	discAt    time.Time
@@ -142,7 +144,7 @@ func newOIDCLogin(o OIDCOptions) (*oidcLogin, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &oidcLogin{o: o, client: o.Client, now: o.Now, ttl: o.SessionTTL, aead: aead, slots: make(chan struct{}, maxOutbound), spent: map[string]time.Time{}, sessions: map[[32]byte]oidcSession{}}
+	l := &oidcLogin{o: o, client: o.Client, now: o.Now, ttl: o.SessionTTL, aead: aead, slots: make(chan struct{}, maxOutbound), spent: map[string]time.Time{}, sessions: map[[32]byte]oidcSession{}, pend: map[string]*pendingLink{}}
 	if l.now == nil {
 		l.now = time.Now
 	}
@@ -274,12 +276,12 @@ func (l *oidcLogin) identities() []config.ConsoleLoginIdentity {
 	return l.o.Identities
 }
 
-func (l *oidcLogin) begin(ctx context.Context, test, link bool) (authURL, cookie string, err error) {
+func (l *oidcLogin) begin(ctx context.Context, test, link bool, linkOp string) (authURL, cookie string, err error) {
 	d, err := l.discovery(ctx)
 	if err != nil {
 		return "", "", err
 	}
-	p := loginPayload{State: randomText(32), Nonce: randomText(32), Verifier: randomText(48), ID: randomText(16), Made: l.now().UnixNano(), Test: test, Link: link}
+	p := loginPayload{State: randomText(32), Nonce: randomText(32), Verifier: randomText(48), ID: randomText(16), Made: l.now().UnixNano(), Test: test, Link: link, PL: linkOp}
 	sum := sha256.Sum256([]byte(p.Verifier))
 	cookie, err = l.seal(p)
 	if err != nil {
@@ -417,11 +419,7 @@ func (l *oidcLogin) finish(ctx context.Context, p loginPayload, code string) (si
 		if !freshLogin(cl, now) {
 			return "", "", reasonStale
 		}
-		lg, ok := l.o.State.(linkGate)
-		if !ok || lg.Link(sub) != nil {
-			return "", "", reasonLink
-		}
-		return "", "", ""
+		return "", sub, "" // the subject goes back in the operator's place: the callback holds it as a pending link, it adds nothing
 	}
 	if p.Test { // a test: the subject must be one of the identities, and what is recorded is the passed test; no session is made
 		if l.o.State == nil || l.o.State.Tested(sub) != nil {
@@ -676,10 +674,17 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 		http.Redirect(w, r, "/", http.StatusFound)
 	case loginStart, loginTest, loginLink:
 		test, link := r.URL.Path == loginTest, r.URL.Path == loginLink
+		linkOp := ""
 		if test || link {
 			// the test is opened by one ticket a shell asked for (`cirak console login test`), in the query, exactly once; the route reads no proxy identity (it is outside forward-auth)
 			q := r.URL.Query()
-			if len(q) != 1 || len(q["ticket"]) != 1 || !l.ticketOK(link, q["ticket"][0]) {
+			ok := len(q) == 1 && len(q["ticket"]) == 1
+			if ok && link {
+				linkOp, ok = l.startLink(r, q["ticket"][0]) // the browser must hold the cookie of the operator's pending link: a URL alone is nothing
+			} else if ok {
+				ok = l.ticketOK(false, q["ticket"][0])
+			}
+			if !ok {
 				g.journal(Access{Route: r.URL.Path, Outcome: "refused", Reason: reasonTicket, Via: "oidc"})
 				g.refuse(w, peer, http.StatusForbidden, "identity", false, t) // a login route never counts (D147)
 				return
@@ -695,7 +700,7 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 				return
 			}
 		}
-		authURL, sealed, err := l.begin(r.Context(), test, link)
+		authURL, sealed, err := l.begin(r.Context(), test, link, linkOp)
 		if err != nil {
 			reason := reasonOf(err, reasonDown)
 			g.journal(Access{Route: loginStart, Outcome: "failed", Reason: reason, Via: "oidc"})
@@ -721,11 +726,7 @@ func (l *oidcLogin) ticketOK(link bool, ticket string) bool {
 	if l.o.State == nil {
 		return false
 	}
-	if link {
-		lg, ok := l.o.State.(linkGate)
-		return ok && lg.LinkTicket(ticket) == nil
-	}
-	return l.o.State.Ticket(ticket) == nil
+	return !link && l.o.State.Ticket(ticket) == nil
 }
 
 func tryAgain(w http.ResponseWriter) {
@@ -800,10 +801,14 @@ func (g *Gate) serveCallback(w http.ResponseWriter, r *http.Request, peer string
 		return
 	}
 	clearCookie(w, stateCookie)
-	if p.Link { // a linked identity: no session; the provider is draft until it is tested again
-		g.journal(Access{Route: loginCallback, Outcome: "linked", Via: "oidc"})
+	if p.Link { // a fresh login passed: the subject is only PENDING; the person confirms it on the console, in this browser (FIX-2234)
+		if !l.holdSub(r, p.PL, op) {
+			fail(http.StatusForbidden, reasonLink)
+			return
+		}
+		g.journal(Access{Route: loginCallback, Outcome: "link_pending", Via: "oidc"})
 		setSecurityHeaders(w.Header())
-		http.Error(w, "The login was linked. The provider is draft: test it again, then turn it on.\n", http.StatusOK)
+		http.Error(w, "The login passed. Nothing is linked yet: confirm it on the console's login page, in this browser, within ten minutes.\n", http.StatusOK)
 		return
 	}
 	if p.Test { // a passed test: recorded, no session
