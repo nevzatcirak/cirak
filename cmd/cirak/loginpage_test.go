@@ -133,6 +133,9 @@ func TestThePageSourceKnowsTheSettingsFileAsASourceAndTheFirstSetup(t *testing.T
 		return m
 	}
 	m := get()
+	if m.RedirectURI != "https://console.example.test/login/oidc/callback" { // LOGIN-KEYCLOAK: the address to register at the provider, from the first console host
+		t.Fatalf("redirect address %q", m.RedirectURI)
+	}
 	if len(m.Missing) != 0 || !m.Setup || !m.SettingsOn || m.Problem || m.HasSettings || m.Mode != "both" {
 		t.Fatalf("first setup: %+v", m)
 	}
@@ -144,6 +147,9 @@ func TestThePageSourceKnowsTheSettingsFileAsASourceAndTheFirstSetup(t *testing.T
 		t.Fatal(err)
 	}
 	m = get()
+	if m.RedirectURI != "https://console.example.test/login/oidc/callback" {
+		t.Fatalf("redirect address with settings %q", m.RedirectURI)
+	}
 	if m.Setup || !m.SettingsOn || !m.HasSettings || m.ClientID != "c1" || m.Issuer != "id.example.test" || m.State != "draft" || m.Problem {
 		t.Fatalf("with settings: %+v", m)
 	}

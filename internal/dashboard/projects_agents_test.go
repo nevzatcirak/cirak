@@ -128,3 +128,13 @@ func TestTheListOfProjectsNeverAsksForAProjectsWorkspacesAndAPageAsksForItsOwn(t
 		t.Errorf("the list was asked %d times, the pages for %v; want 1 and [api db]", len(src.list), src.one)
 	}
 }
+
+// FIX-2270 (P2-1 of #2273): the agents card says what archiving an agent keeps and what it does not, where the person reads it before typing the agent's name.
+func TestTheAgentsCardSaysWhatArchivingAnAgentDoesNotKeep(t *testing.T) {
+	_, body := getProjects(t, agentsModel(ProjectWorkspaceRow{Name: "main", State: "stopped", Agents: []ProjectAgentRow{{Name: "a1", Directory: "/work/a1"}}}), "/projects/api")
+	for _, want := range []string{`id="pl-archive-terms"`, "only in a stopped workspace", "files git ignores", "linked worktrees", "hooks", "the reflog", "own configuration", "A stash or a repository inside the agent's refuses the archive", "any change after the export"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the card lacks %q", want)
+		}
+	}
+}

@@ -266,11 +266,12 @@ const (
 	// since <base> (40 hex digits, or "-": everything the repository's own remote-tracking refs do not already hold), written to ExportScratch/BundleFile and nothing else.
 	BundleCommand        = "bundle"
 	BundleFile           = "branch.bundle"
-	ExitBundleNoRepo     = 5 // no repository at /work/<agent> (a layout-1 work tree has none)
-	ExitBundleNoBranch   = 6 // the repository has no branch cirak/<agent>
-	ExitBundleNothingNew = 7 // the branch holds nothing since the base
-	ExitBundleBadBase    = 8 // the repository has no such commit as the base the Bridge named (a workspace made again; review #2161 P2-2 c)
-	ExitBundleLayoutOne  = 9 // FIX-W25: no repository at /work/main, but /work is one (a layout-1 work tree: its one agent main has its repository at /work itself, which the bundle does not read)
+	ExitBundleNoRepo     = 5  // no repository at /work/<agent> (a layout-1 work tree has none)
+	ExitBundleNoBranch   = 6  // the repository has no branch cirak/<agent>
+	ExitBundleNothingNew = 7  // the branch holds nothing since the base
+	ExitBundleBadBase    = 8  // the repository has no such commit as the base the Bridge named (a workspace made again; review #2161 P2-2 c)
+	ExitAgentNested      = 10 // FIX-2270 (P2-1 of #2273): the agent's tree holds a repository of its own below its top (a nested or linked one), whose work the export does not keep: nothing is written
+	ExitBundleLayoutOne  = 9  // FIX-W25: no repository at /work/main, but /work is one (a layout-1 work tree: its one agent main has its repository at /work itself, which the bundle does not read)
 )
 
 // the names of the files the export writes under the scratch directory; the Bridge reads exactly these.
@@ -279,6 +280,7 @@ const (
 	ExportDiff      = "working-tree.diff"
 	ExportUntracked = "untracked.tar"
 	ExportStashes   = "stashes"
+	ExportRefs      = "refs"  // FIX-2270: the export of one agent only: HEAD and every ref of its repository with the object it names (show-ref --head) (the recheck before the removal compares it)
 	ExportRepos     = "repos" // layout 2 only: the agents whose repositories were exported, one per line; their files are named "<agent>." plus the names above
 )
 

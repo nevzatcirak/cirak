@@ -532,3 +532,20 @@ func TestSigninNamesTheProviderAddressReasonOnlyWhenThereIsOne(t *testing.T) {
 		t.Error("a reason without one")
 	}
 }
+
+// LOGIN-KEYCLOAK (task #2296): the page gives the redirect address to register and says where the subject is.
+func TestSigninGivesTheRedirectAddressAndSaysWhereToFindTheSubject(t *testing.T) {
+	_, b := signinGet(t, base(func(m *LoginPageModel) {
+		m.RedirectURI = "https://console.example.test/login/oidc/callback"
+		m.SettingsOn = true
+	}))
+	for _, w := range []string{`id="si-redirect"`, "https://console.example.test/login/oidc/callback", "Redirect address to register at the provider", "your user's ID there, not the e-mail", "Users, your user, ID"} {
+		if !strings.Contains(b, w) {
+			t.Errorf("lacks %q", w)
+		}
+	}
+	_, b = signinGet(t, base(func(m *LoginPageModel) { m.RedirectURI = "" }))
+	if strings.Contains(b, "si-redirect") {
+		t.Error("an address without a host")
+	}
+}

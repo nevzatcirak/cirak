@@ -26,6 +26,7 @@ type removalState struct {
 	marks     map[workspace.ID]time.Time // the removals that are running, with the time each began
 	starts    map[workspace.ID]int       // the starts that are inside the provider's Start, per workspace
 	givenBack map[workspace.ID]bool      // removals an earlier Bridge left unfinished, given back at this start
+	archives  map[workspace.ID]bool      // FIX-2270: the archives of one agent that are running: the workspace stays stopped until each ends
 }
 
 func busyRemoving() error { return refuse(workspace.ReasonBusy) }
@@ -36,6 +37,9 @@ func (p *Provider) enterStart(id workspace.ID) (leave func(), err error) {
 	defer p.rm.mu.Unlock()
 	if _, on := p.rm.marks[id]; on {
 		return nil, busyRemoving()
+	}
+	if p.rm.archives[id] {
+		return nil, refuse(workspace.ReasonAgentArchiving) // FIX-2270: an agent of the workspace is being archived, which needs it stopped
 	}
 	if p.rm.starts == nil {
 		p.rm.starts = map[workspace.ID]int{}

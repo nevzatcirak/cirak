@@ -22,6 +22,8 @@ type projectPages struct {
 	template string // workspace.default_template
 	hostMiB  int
 	formOn   bool
+	// archiveOn (AGENT-ARCHIVE-BTN): the page may offer the archive of an agent: the console's workspaces socket is configured with its manager, and the Bridge has an artifact directory
+	archiveOn bool
 	// workspaces lists a project's workspaces with their agents for its page (SHARE-2); nil lists none.
 	workspaces func(ctx context.Context, project string) []dashboard.ProjectWorkspaceRow
 	// use reads the use of one project's running workspaces (LIMITS-2); nil: the page shows none
@@ -39,6 +41,7 @@ func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspa
 	p := &projectPages{reg: pw.reg, tpls: rt.templates, template: rt.defaultTemplate, hostMiB: rt.hostMemoryMiB,
 		formOn: limitsFormOn(env(console.EnvProjectsSocket), pw.reg.Writable(), projectLimitsCheck(rt) != nil)}
 	p.sw, p.registryDir = newPublishSwitches(env, pw.cfg), pw.cfg.RegistryDir
+	p.archiveOn = agentArchiveOn(env, rt)
 	if rt.Provider() != nil && rt.Registry() != nil {
 		p.use = func(ctx context.Context, project string) (dashboard.ProjectUse, error) {
 			return projectUse(ctx, project, rt.templates, rt.Registry().List, rt.Provider().Usage)
@@ -115,7 +118,7 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 		return dashboard.ProjectPagesModel{}, errors.New("projects unreadable")
 	}
 	var tpl workspace.Template
-	m := dashboard.ProjectPagesModel{HostMemoryMiB: p.hostMiB, FormOn: p.formOn, Publish: p.publishPage()}
+	m := dashboard.ProjectPagesModel{HostMemoryMiB: p.hostMiB, FormOn: p.formOn, ArchiveOn: p.archiveOn, Publish: p.publishPage()}
 	if t, ok := p.tpls.Lookup(p.template); ok && p.template != "" {
 		tpl, m.Template = t, p.template
 	}
@@ -144,6 +147,12 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 		m.Rows = append(m.Rows, row)
 	}
 	return m, nil
+}
+
+// agentArchiveOn says the archive of an agent can work from the page: the workspaces socket and its manager (the switch of the workspace page's buttons) and an artifact directory the
+// provider accepts (the export's home; without it every archive is refused).
+func agentArchiveOn(env func(string) string, rt *workspaceRuntime) bool {
+	return workspaceClearOn(env, rt) && rt.artifactDir != ""
 }
 
 // limitsFormOn: the form is offered only where its POST can work: the projects socket is configured (the gate has the template), this process writes the registry (the socket is opened) and

@@ -292,7 +292,9 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 	if lerr != nil {
 		return nil, refusedBeforeExec(fail(lerr)) // the registry cannot say the limit: no run starts on a guess
 	}
-	if !s.p.runAcquire(s.id, limit, body.WorkingDir) {
+	if ok, archiving := s.p.runAcquire(s.id, limit, body.WorkingDir); archiving {
+		return nil, refusedBeforeExec(&workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonAgentArchiving})
+	} else if !ok {
 		return nil, &startRefused{we: &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonRunsFull}, limit: limit}
 	}
 	slot := true

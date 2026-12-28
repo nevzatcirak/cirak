@@ -40,8 +40,10 @@ type LoginPageModel struct {
 	SettingsOn, HasSettings, Setup, TwoSources bool
 	// Reason is the closed word of why the provider cannot work as configured, "" when none is known: "provider_address" says its address is one the console does not call (a private,
 	// loopback or link-local address, or a number written as a host). A name that resolves to such an address is not known here: the journal says it when the console dials.
-	Reason   string
-	ClientID string
+	Reason string
+	// RedirectURI is the address to register at the provider as the client's redirect address: https://<first console host>/login/oidc/callback ("" when no host is known).
+	RedirectURI string
+	ClientID    string
 	// Problem says the state could not be read (its place, its owner, its contents): the page offers no change.
 	Problem bool
 }
@@ -77,21 +79,22 @@ type signinView struct {
 	Headline, Detail string
 	Issuer           string
 	// the one next step
-	Next       string // "", "test", "on", "off"
-	NextLabel  string
-	NextWhy    string
-	NeedsCode  bool
-	Cmd, Why   string
-	FormOn     bool
-	NoSocket   bool
-	Problem    bool
-	Linked     []signinLinked
-	LinkRoom   bool
-	LinkText   string
-	ConfirmTxt string
-	Mode       string
-	Script     bool
-	Reason     string
+	Next        string // "", "test", "on", "off"
+	NextLabel   string
+	NextWhy     string
+	NeedsCode   bool
+	Cmd, Why    string
+	FormOn      bool
+	NoSocket    bool
+	Problem     bool
+	Linked      []signinLinked
+	LinkRoom    bool
+	LinkText    string
+	ConfirmTxt  string
+	Mode        string
+	Script      bool
+	Reason      string
+	RedirectURI string
 	// the settings card (LOGIN-L2b-3)
 	SettingsForm bool
 	HasSettings  bool
@@ -116,6 +119,7 @@ func signinViewOf(m LoginPageModel, tb topBar) *signinView {
 		return v
 	}
 	v.Problem = m.Problem
+	v.RedirectURI = capText(m.RedirectURI, 200)
 	v.FormOn = m.SocketOn && !m.Problem
 	v.NoSocket = !m.SocketOn
 	if m.Reason == "provider_address" {
@@ -258,6 +262,7 @@ var signinTemplate = template.Must(template.New("signin").Parse(`<!doctype html>
 <h2>{{.Headline}}</h2>
 <p>{{.Detail}}</p>
 {{if .Issuer}}<p class="label">Provider: <code>{{.Issuer}}</code></p>
+{{end}}{{if .RedirectURI}}<p class="label">Redirect address to register at the provider: <code id="si-redirect">{{.RedirectURI}}</code></p>
 {{end}}{{if .Reason}}<p class="label" id="si-reason">{{.Reason}}</p>
 {{end}}{{if .Missing}}<ul id="si-missing">
 {{range .Missing}}<li><code>{{.}}</code></li>
@@ -275,7 +280,7 @@ var signinTemplate = template.Must(template.New("signin").Parse(`<!doctype html>
 <div class="field"><label for="si-issuer">Issuer</label><input id="si-issuer" type="url" autocomplete="off" spellcheck="false" maxlength="256" class="input"></div>
 <div class="field"><label for="si-client">Client ID</label><input id="si-client" type="text" autocomplete="off" spellcheck="false" maxlength="128" class="input"></div>
 <div class="field"><label for="si-secret">Client secret{{if .HasSettings}} (leave empty to keep the one that is kept; a changed issuer needs a new one){{end}}</label><input id="si-secret" type="password" autocomplete="new-password" spellcheck="false" maxlength="256" class="input"></div>
-<div class="field"><label for="si-sub">Your subject at the provider (its <code>sub</code>)</label><input id="si-sub" type="text" autocomplete="off" spellcheck="false" maxlength="255" class="input"></div>
+<div class="field"><label for="si-sub">Your subject at the provider (its <code>sub</code>: your user's ID there, not the e-mail; in Keycloak: Users, your user, ID)</label><input id="si-sub" type="text" autocomplete="off" spellcheck="false" maxlength="255" class="input"></div>
 <div class="field"><label for="si-name">A name for it (optional)</label><input id="si-name" type="text" autocomplete="off" spellcheck="false" maxlength="39" class="input"></div>
 <p class="label">{{.Why}}</p>
 <p><code class="cmd">{{.Cmd}}</code></p>

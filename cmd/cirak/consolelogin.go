@@ -20,7 +20,7 @@ const consoleLoginUsage = `usage: cirak console login status [--config path]
        cirak console login test   [--config path]   a one-time link that tests the provider with a real login
        cirak console login on     [--config path]   turn the provider on (needs a test of these settings, at most ten minutes old)
        cirak console login off    [--config path]   turn the provider off (refused when it would leave no way in)
-       cirak console login code   [--config path]   a one-time code the console page asks for before it turns the provider on or links a login
+       cirak console login code   [--config path]   a one-time code the console page asks for before it saves the provider's settings, turns the provider on or links a login
        cirak console login reset  [--config path]   the way back in: console.login is read as proxy, the provider is draft, the identities are kept
 `
 
@@ -159,7 +159,7 @@ func runConsoleLogin(args []string, d consoleDeps) int {
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Fprintf(d.stdout, "Type this code on the console's login page within %d minutes; it works once, for one change (turning the provider on, or linking a login):\n%s\n", int(loginstate.CodeFor/time.Minute), c)
+		fmt.Fprintf(d.stdout, "Type this code on the console's login page within %d minutes; it works once, for one change (saving the provider's settings, turning the provider on, or linking a login):\n%s\n", int(loginstate.CodeFor/time.Minute), c)
 		return 0
 	case "on":
 		err := st.On(set)
