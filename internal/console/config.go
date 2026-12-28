@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/config"
+	"github.com/nevzatcirak/cirak/internal/console/loginsettings"
 	"github.com/nevzatcirak/cirak/internal/security"
 )
 
@@ -32,8 +33,12 @@ const (
 	EnvLoginProviders = "CIRAK_CONSOLE_LOGIN_PROVIDERS"
 	// EnvLoginStateFile is console.login_state_file (LOGIN-L2): the file with the provider's state.
 	EnvLoginStateFile = "CIRAK_CONSOLE_LOGIN_STATE_FILE"
+	// EnvLoginSettingsFile is console.login_settings_file (LOGIN-L2b-3, D161 item 1): the provider's settings as the console writes them; the other source than console.login_providers.
+	EnvLoginSettingsFile = "CIRAK_CONSOLE_LOGIN_SETTINGS_FILE"
 	// EnvLoginSocket is console.login_socket (LOGIN-L2b-2, D161): the dedicated socket of the console login's POST templates.
 	EnvLoginSocket = "CIRAK_CONSOLE_LOGIN_SOCKET"
+	// EnvLoginAllowPrivateIssuer is console.login_allow_private_issuer (FIX-2269): "1" lets a provider NAMED BY console.login_providers sit at a private address; never one typed in the console.
+	EnvLoginAllowPrivateIssuer = "CIRAK_CONSOLE_LOGIN_ALLOW_PRIVATE_ISSUER"
 )
 
 // Config is the gate's configuration: the S1 subset of the console.* keys.
@@ -58,6 +63,12 @@ type Config struct {
 	LoginStateFile string
 	// LoginSocket is console.login_socket (LOGIN-L2b-2, D161): the Bridge's guarded socket for the login's writes (test, on, off, link); empty means the console cannot write the login state.
 	LoginSocket string
+	// LoginSettingsFile is console.login_settings_file (LOGIN-L2b-3): the settings the console wrote. ProvidersFromKey says console.login_providers was set (the other source): the two are never
+	// both in force.
+	LoginSettingsFile string
+	ProvidersFromKey  bool
+	// LoginAllowPrivate is console.login_allow_private_issuer; it counts only for a provider from console.login_providers (AllowPrivate says whether it does).
+	LoginAllowPrivate bool
 }
 
 // ConfigFromEnv reads the console.* values through the injected environment (the effective configuration of ADR-027).
@@ -72,12 +83,32 @@ func ConfigFromEnv(env func(string) string) (Config, error) {
 	c.Login = env(EnvLogin)
 	c.LoginStateFile = env(EnvLoginStateFile)
 	c.LoginSocket = env(EnvLoginSocket)
-	if raw := env(EnvLoginProviders); raw != "" {
+	switch v := env(EnvLoginAllowPrivateIssuer); v {
+	case "", "0", "false":
+	case "1", "true":
+		c.LoginAllowPrivate = true
+	default:
+		return c, errors.New("console.login_allow_private_issuer must be true or false")
+	}
+	raw := env(EnvLoginProviders)
+	if raw != "" {
 		ps, err := config.ParseConsoleLoginProviders(raw)
 		if err != nil {
 			return c, err
 		}
-		c.Providers = ps
+		c.Providers, c.ProvidersFromKey = ps, true
+	}
+	if c.LoginSettingsFile = env(EnvLoginSettingsFile); c.LoginSettingsFile != "" { // LOGIN-L2b-3: the other source; one at a time
+		p, present, err := loginsettings.Read(c.LoginSettingsFile)
+		if present && raw != "" {
+			return c, loginsettings.ErrTwoSources
+		}
+		if err != nil {
+			return c, errors.New("console.login_settings_file: it is not a settings file this version wrote, or it is a link or not private (" + err.Error() + "); remove it and enter the settings again on the Sign-in page")
+		}
+		if present {
+			c.Providers = []config.ConsoleLoginProvider{p}
+		}
 	}
 	if raw := env(EnvAllowedIdentities); raw != "" {
 		ids, err := ParseIdentities(raw)
@@ -167,7 +198,12 @@ func (c Config) Validate() error {
 	if err := config.ValidateConsoleLoginMode(c.Login); err != nil {
 		return err
 	}
-	if (c.Login == "both" || c.Login == "oidc") && len(c.Providers) != 1 {
+	if c.LoginSettingsFile != "" && (!filepath.IsAbs(c.LoginSettingsFile) || filepath.Clean(c.LoginSettingsFile) != c.LoginSettingsFile) {
+		return errors.New("console.login_settings_file must be an absolute, clean path")
+	}
+	// `both` with console.login_settings_file and no settings yet is the first setup: the gate starts with the forward-auth path alone and the Sign-in page enters the settings; `oidc` alone never does
+	firstSetup := c.Login == "both" && c.LoginSettingsFile != "" && !c.ProvidersFromKey && len(c.Providers) == 0
+	if (c.Login == "both" || c.Login == "oidc") && len(c.Providers) != 1 && !firstSetup {
 		return errors.New("console.login=" + c.Login + " needs exactly one provider in console.login_providers (the gate does not start with a login mode that has no provider)")
 	}
 	if c.Login == "both" || c.Login == "oidc" {
@@ -185,3 +221,7 @@ func (c Config) Validate() error {
 	}
 	return ValidateIdentityAllowlist(c.Identities)
 }
+
+// AllowPrivate says the provider may be at a private address: the key is set AND the provider is the operator's own (console.login_providers). A provider typed in the console is always
+// public-only, whatever the key says.
+func (c Config) AllowPrivate() bool { return c.LoginAllowPrivate && c.ProvidersFromKey }

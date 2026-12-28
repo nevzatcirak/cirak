@@ -593,7 +593,7 @@ func TestTheGateFollowsNoRedirectAndReadsAtMostAQuarterMegabyte(t *testing.T) {
 		}
 	}))
 	defer big.Close()
-	l, err := newOIDCLogin(OIDCOptions{Issuer: "https://id.example.test/x", ClientID: "c", ClientSecret: []byte("sssssssss"), Identities: []config.ConsoleLoginIdentity{{Sub: "a"}}, LoginHost: testHost})
+	l, err := newOIDCLogin(OIDCOptions{Issuer: "https://id.example.test/x", ClientID: "c", ClientSecret: []byte("sssssssss"), Identities: []config.ConsoleLoginIdentity{{Sub: "a"}}, LoginHost: testHost, Client: &http.Client{Timeout: 5 * time.Second}}) // a plain client: the default one refuses loopback (LOGIN-L2b-3), which is not what this test is about
 	if err != nil {
 		t.Fatal(err)
 	}

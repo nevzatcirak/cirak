@@ -19,7 +19,13 @@
     no_pending_link: 'There is no link to confirm in this browser. Link first, and confirm in the browser you signed in with.',
     no_provider: 'The provider is not configured.',
     link: 'The link is not available here.',
-    json: 'The request was not understood.'
+    json: 'The request was not understood.',
+    login_settings_issuer: 'The issuer is not an https address of a public host (no query, fragment, trailing slash, private or loopback address).',
+    login_settings_input: 'A value is not valid (client ID, secret or subject).',
+    login_settings_no_secret: 'The first settings, and a changed issuer, need a client secret.',
+    login_settings_file: 'The Bridge could not write the settings.',
+    login_two_sources: 'console.login_providers is set as well: remove it first.',
+    no_settings_file: 'console.login_settings_file is not set.'
   };
   function why(st, b) {
     var r = b && typeof b.reason === 'string' ? b.reason : '';
@@ -89,6 +95,18 @@
     cf.addEventListener('submit', function (ev) {
       ev.preventDefault();
       post('/login/link/confirm', '{}', 'The sign-in is linked. The provider needs a new test.').then(function (x) { if (x) { reloadSoon(); } });
+    });
+  }
+  var sf = d.getElementById('si-settings-form');
+  if (sf && show('si-set-go')) {
+    sf.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      function v(id) { var e = d.getElementById(id); return e ? String(e.value).trim() : ''; }
+      function clear(id) { var e = d.getElementById(id); if (e) { e.value = ''; } }
+      var c = v('si-set-code').toLowerCase(), b = { issuer: v('si-issuer'), client_id: v('si-client'), client_secret: d.getElementById('si-secret').value, sub: v('si-sub'), name: v('si-name'), code: c };
+      clear('si-set-code'); clear('si-secret');
+      if (!/^[0-9a-f]{20}$/.test(c)) { res.textContent = 'The code is 20 characters, 0 to 9 and a to f. Nothing was changed.'; return; }
+      post('/login/settings', JSON.stringify(b), 'Saved. The provider is draft. Restart the console to read the new settings, then test the provider.').then(function (x) { if (x) { b = null; } });
     });
   }
   var armed = null;

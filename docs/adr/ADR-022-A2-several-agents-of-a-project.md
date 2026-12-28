@@ -186,7 +186,7 @@ allowlist accepts no query today except the one of `top` (`engine.go`): `/events
   W6's delete, and never a neighbour's; the agent `main` of a layout-1 workspace is never removed this way (its directory is `/work`).
 
   **Built (AGENT-ARCHIVE, task #2264; FIX-2270, task #2279):** from the console's template `POST /workspaces/{id}/agents/{agent}/archive` (`{"confirm":"<agent>"}`, ADR-031's
-  twenty-sixth), on the workspaces socket, `wslife.Manager.ArchiveAgent` runs, under the workspace's lock and with its own `archive_agent` lines, **only in a stopped workspace**
+  twenty-seventh), on the workspaces socket, `wslife.Manager.ArchiveAgent` runs, under the workspace's lock and with its own `archive_agent` lines, **only in a stopped workspace**
   (`workspace_not_stopped`): every agent of a workspace shares its one container, its uid and the whole `/work`, so a run of another agent, a run in `/work` itself or a person's
   terminal could write into the agent's tree, and only a stopped container keeps them all out (review #2273 P1-1). (1) The provider's **mark**: a door on the workspace's own Start
   (a start is refused, `workspace_agent_archiving`, until the archive ends; the mark is not taken while a start is inside the door, nor while another archive of the workspace runs,

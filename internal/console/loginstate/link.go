@@ -185,3 +185,31 @@ func SubHash(issuer, sub string) string {
 	h := sha256.Sum256([]byte("console-link-v1\x00" + issuer + "\x00" + sub))
 	return hex.EncodeToString(h[:6])
 }
+
+// Changed records that the provider's settings are being changed from the console (LOGIN-L2b-3): it spends the one-time shell code, and writes the state as draft for the NEW settings, so
+// that the provider is draft whatever it was (the gate that still holds the old settings sees a digest that is not its own, and ends its sessions and its tests). Refused with ErrLastWayIn
+// under `oidc` (the provider would go back to draft and close the last way in) and with ErrNoCode when the code is not the one asked for; a refusal spends nothing. next gets the subjects
+// that stay linked and gives the settings the state is for and the linked subjects that remain: a linked subject of another issuer is dropped by the caller.
+func (s *Store) Changed(mode, code string, next func(linked []string) (Settings, []string)) error {
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	r, err := s.Read()
+	if err != nil {
+		return err
+	}
+	if ReadAs(mode, r) == "oidc" {
+		return ErrLastWayIn
+	}
+	if err := s.spendCode(&r, code); err != nil {
+		return err
+	}
+	set, linked := next(r.Linked)
+	r.Linked = linked
+	r.State, r.Digest = Draft, set.Digest
+	r.TestedAt, r.TestedSub = time.Time{}, ""
+	r.TicketHash, r.TicketUntil, r.LinkHash, r.LinkUntil = "", time.Time{}, "", time.Time{}
+	return s.write(r)
+}
