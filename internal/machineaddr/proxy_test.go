@@ -176,7 +176,7 @@ func TestVersion1FromTheTrustedPeer(t *testing.T) {
 func TestVersion1IsInvalidAfter107Characters(t *testing.T) {
 	tr := trust(t)
 	// the longest legal line: TCP6, two full addresses, two five-digit ports: 104 characters
-	long := "PROXY TCP6 ffff:ffff:ffff:ffff:ffff:ffff:ffff:fff1 ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff 65535 65535\r\n"
+	long := "PROXY TCP6 fd00:ffff:ffff:ffff:ffff:ffff:ffff:fff1 ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff 65535 65535\r\n"
 	if len(long) > 107 {
 		t.Fatalf("%d", len(long))
 	}

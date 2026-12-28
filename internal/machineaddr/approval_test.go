@@ -78,7 +78,7 @@ func TestAnAddressIsComparedWholeForIPv4AndByItsSlash64ForIPv6(t *testing.T) {
 			t.Errorf("%s: %q, want %q", in, got, want)
 		}
 	}
-	for _, bad := range []string{"0.0.0.0", "::", "fe80::1%eth0", "224.0.0.1", "ff02::1"} {
+	for _, bad := range []string{"0.0.0.0", "::", "fe80::1%eth0", "fe80::1", "169.254.1.1", "::ffff:169.254.1.1", "224.0.0.1", "ff02::1"} {
 		if _, err := Normalize(netip.MustParseAddr(bad)); err == nil {
 			t.Errorf("%s was normalised", bad)
 		}
@@ -165,6 +165,16 @@ func TestTheBridgeEnforcesTheBackOffAndAnEarlyAttemptRenewsNothing(t *testing.T)
 	r2.try("m1", "203.0.113.7")
 	if r2.count("machine.address_waiting") != 2 {
 		t.Fatalf("%v", r2.names())
+	}
+	// an attempt inside the back-off is not a renewal: it does not write the line the minute would allow
+	r3 := newRig(t)
+	r3.try("m1", "203.0.113.7")
+	r3.tick(40 * time.Second)
+	r3.try("m1", "203.0.113.7") // a renewal, not logged (inside the minute)
+	r3.tick(25 * time.Second)
+	r3.try("m1", "203.0.113.7") // 65 s after the line, but 25 s after the renewal: inside the back-off
+	if r3.count("machine.address_waiting") != 1 {
+		t.Fatalf("an attempt inside the back-off renewed the entry: %v", r3.names())
 	}
 	// another machine's lines are not hidden by the first one's
 	r2.try("m2", "198.51.100.9")
@@ -382,6 +392,7 @@ func TestThreeNewAddressesRefusedOrExpiredInADaySuspendTheMachine(t *testing.T) 
 	r.try("m1", "203.0.113.2")
 	r.tick(11 * time.Minute) // expired
 	k3 := r.try("m1", "203.0.113.3").Key
+	r.try("m1", "203.0.113.4") // waits beside the third; the suspension takes it away
 	if r.a.Suspended("default", "m1") {
 		t.Fatal("suspended after two")
 	}
@@ -393,7 +404,7 @@ func TestThreeNewAddressesRefusedOrExpiredInADaySuspendTheMachine(t *testing.T) 
 		t.Fatalf("%+v", d)
 	}
 	if len(r.a.Waiting("default")) != 0 {
-		t.Fatal("a suspended machine made an entry")
+		t.Fatal("a suspended machine keeps or makes an entry")
 	}
 	// even an approved address waits for the lift
 	if err := r.a.Lift("default", "m1"); err != nil {
@@ -428,6 +439,7 @@ func TestThisWasNotMeRevokesTheMachineAndEndsItsConnection(t *testing.T) {
 	}
 	r.a.End(live.Conn)
 	w := r.try("m1", "198.51.100.1")
+	r.try("m1", "192.0.2.77") // a second entry, which the revoke takes away too
 	live = r.try("m1", "203.0.113.7")
 	res, err := r.a.Answer("default", "m1", w.Key, Revoke, "alice")
 	if err != nil || res.Closed != live.Conn {
@@ -520,9 +532,13 @@ func TestAnAuditLineHoldsNoSecretAndNoFreeText(t *testing.T) {
 		}
 	}
 	r := newRig(t)
-	r.a.Admit(Attempt{Owner: "default", MachineID: "m1", MachineName: "evil\nname=x", Addr: netip.MustParseAddr("203.0.113.7"), Proven: true, Paired: true})
+	k := r.a.Admit(Attempt{Owner: "default", MachineID: "m1", MachineName: "evil\nname=x", Addr: netip.MustParseAddr("203.0.113.7"), Proven: true, Paired: true}).Key
 	if e := r.events[0]; e.MachineName != "" {
 		t.Fatalf("a name outside the closed shape reached the audit: %q", e.MachineName)
+	}
+	_, _ = r.a.Answer("default", "m1", k, Once, "alice owner=x")
+	if e := r.events[len(r.events)-1]; e.Name != "machine.address_approved" || e.By != "" {
+		t.Fatalf("an answerer outside the closed shape reached the audit: %+v", e)
 	}
 	for _, e := range r.events {
 		if !strings.HasPrefix(e.Name, "machine.") {
