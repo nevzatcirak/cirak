@@ -5,7 +5,7 @@ import (
 	"math/big"
 )
 
-// A machine's key must be a canonical point of the prime-order subgroup of Ed25519 (FIX-2243, review #2248 P2-1). A key of small order (the identity, y = 0, the order-8 points) lets ANY
+// A machine's key must be a canonical point of Ed25519 that is not of small order (FIX-2243, review #2248 P2-1). A key of small order (the identity, y = 0, the order-8 points) lets ANY
 // process forge a signature that crypto/ed25519 accepts for every message: R = the base point, S = 1 verifies under the identity. The standard library has no check for it, so it is made here
 // with math/big: decode the point (refusing y >= p and a sign bit on x = 0), and refuse it when eight times the point is the identity.
 

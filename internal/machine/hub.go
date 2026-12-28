@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -156,7 +157,11 @@ func (h *Hub) connState(c net.Conn, st http.ConnState) {
 // line does not hide another's). A line that follows swallowed ones says how many. The caller holds h.mu.
 func (h *Hub) auditLocked(event, machine, detail string) {
 	now := h.now()
+	h.pruneAuditLocked(now)
 	key := event + "|" + machine
+	if _, ok := h.lastAudit[key]; !ok && len(h.lastAudit) >= maxAuditKeys {
+		machine, key = "", event+"|" // the table is full: one more id gets no key of its own (review #2258 P2-A: the id may be a caller's invention)
+	}
 	if last, ok := h.lastAudit[key]; ok && now.Sub(last) < time.Second {
 		h.swallowed[key]++
 		return
@@ -167,6 +172,21 @@ func (h *Hub) auditLocked(event, machine, detail string) {
 		h.audit("audit_suppressed", machine, strconv.Itoa(n))
 	}
 	h.audit(event, machine, detail)
+}
+
+// pruneAuditLocked drops the limiter's keys that were quiet for a minute and says how many lines they swallowed, so the tables are bounded by maxAuditKeys and by time.
+func (h *Hub) pruneAuditLocked(now time.Time) {
+	for key, last := range h.lastAudit {
+		if now.Sub(last) < time.Minute {
+			continue
+		}
+		_, machine, _ := strings.Cut(key, "|")
+		if n := h.swallowed[key]; n > 0 {
+			delete(h.swallowed, key)
+			h.audit("audit_suppressed", machine, strconv.Itoa(n))
+		}
+		delete(h.lastAudit, key)
+	}
 }
 
 func (h *Hub) auditNow(event, machine, detail string) {
@@ -355,7 +375,11 @@ func (h *Hub) handleAttach(w http.ResponseWriter, r *http.Request) {
 	s := h.sessions[machine]
 	h.mu.Unlock()
 	if !known || s == nil || s.id != sid || !verify(pub, attachTranscript(stream, machine, sid), r.Header.Get("X-Cirak-Sig")) {
-		h.auditNow("attach_refused", machine, "")
+		if known {
+			h.auditNow("attach_refused", machine, "")
+		} else {
+			h.auditNow("attach_refused", "", "") // an id the registry does not know is a caller's invention: it is not written and not kept
+		}
 		refuse(w, http.StatusForbidden)
 		return
 	}

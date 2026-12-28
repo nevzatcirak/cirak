@@ -14,6 +14,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"sync/atomic"
 	"time"
 )
 
@@ -33,6 +34,7 @@ const (
 	MaxConnsPerAddress   = 8
 	maxChallenges        = 64
 	challengesPerMachine = 4
+	maxAuditKeys         = 64
 	challengeLife        = 10 * time.Second
 	MaxStreams           = 8
 	maxList              = 200
@@ -205,7 +207,11 @@ func verify(pub ed25519.PublicKey, msg []byte, sigHex string) bool {
 		return false
 	}
 	sig, err := hex.DecodeString(sigHex)
-	return err == nil && ed25519.Verify(pub, msg, sig)
+	if err != nil {
+		return false
+	}
+	edChecks.Add(1)
+	return ed25519.Verify(pub, msg, sig)
 }
 
 // dummyKey is a valid key nobody holds: an unknown machine id is checked against it, so the check costs the same.
@@ -213,3 +219,6 @@ var dummyKey = func() ed25519.PublicKey {
 	k := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
 	return k.Public().(ed25519.PublicKey)
 }()
+
+// edChecks counts the Ed25519 verifications that really ran: a test pins that an unknown id costs one, like a bad signature (review #2255 P3-2).
+var edChecks atomic.Int64

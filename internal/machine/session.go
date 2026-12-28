@@ -21,7 +21,7 @@ type session struct {
 	nextID  uint64
 	pending map[uint64]chan Frame
 	streams map[string]*streamWait
-	forgot  []uint64 // ids of calls that were given up (timeout or cancel): a late honest answer to one of them is ignored
+	forgot  []forgotten // ids of calls that were given up (timeout or cancel): a late honest answer to one of them is ignored
 	done    chan struct{}
 	ready   bool // the machine's hello was read: only then is the session one that calls and streams may use
 	once    sync.Once
@@ -161,22 +161,39 @@ func (s *session) call(ctx context.Context, call string, args any) (json.RawMess
 	}
 }
 
+// forgotten is a call that was given up, and when.
+type forgotten struct {
+	id uint64
+	at time.Time
+}
+
+// forget gives up a call. Its id is remembered for twice callWait (a machine that answers later than that is wrong), and at most maxForgotten ids at all: the oldest go first when a flood
+// of calls fills the list (an honest answer later than that many other given-up calls ends the session, which is acceptable).
 func (s *session) forget(id uint64) {
+	now := s.h.now()
 	s.mu.Lock()
 	delete(s.pending, id)
-	if s.forgot = append(s.forgot, id); len(s.forgot) > maxForgotten {
+	keep := s.forgot[:0]
+	for _, f := range s.forgot {
+		if now.Sub(f.at) < 2*callWait {
+			keep = append(keep, f)
+		}
+	}
+	s.forgot = append(keep, forgotten{id, now})
+	if len(s.forgot) > maxForgotten {
 		s.forgot = s.forgot[len(s.forgot)-maxForgotten:]
 	}
 	s.mu.Unlock()
 }
 
-const maxForgotten = 64
+const maxForgotten = 1024
 
 func (s *session) wasForgotten(id uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := s.h.now()
 	for _, f := range s.forgot {
-		if f == id {
+		if f.id == id && now.Sub(f.at) < 2*callWait {
 			return true
 		}
 	}
