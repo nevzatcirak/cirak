@@ -1,0 +1,69 @@
+package execution
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+// MESSAGE-RUNNING (task #2350, D173): the record names what was observed, the three ways with their states, ids, restart and idempotency, the waiting message, the console's gate, the slices and the
+// questions, and claims nothing it does not build.
+func TestADR043SaysWhatTheHarnessesDoAndWhatABridgeMayDoAboutIt(t *testing.T) {
+	b, err := os.ReadFile("../../docs/adr/ADR-043-writing-to-a-working-agent.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, w := range []string{"# ADR-043: Writing to an agent that is working", "**PROPOSED**", "**no product code**", "**D173**", "**OBSERVED**", "**VERIFIED (docs)**", "**UNVERIFIED**",
+		// the evidence
+		"Claude Code 2.1.354", "OpenCode 1.19.6", "--input-format stream-json", "--replay-user-messages", "`isReplay: true`", "`user_message_uuids`", "The user sent a new message while you were working:",
+		"after the tool result", "**one `result`**", "**message 2 became the next turn**", "the process stays alive", "`error_during_execution`", "`cancel_async_message`", "**does not depend on it**",
+		"`prompt_async`", "**Both answered 204.**", "`SESSION_BUSY`", "**The refusal is the Bridge's.**", "`priority`",
+		// today
+		"`CheckArgvContainerWork`", "`CloseStdin()`", "`unresolved`", "one execution at a time per session",
+		// the three ways and the recommendation
+		"### (b) When it finishes", "### (c) Stop and do this now", "### (a) At its next step", "**no change to either runner**", "**no new execution**", "`message_id`", "`taken_back`", "`expired`",
+		"**lost with the child**", "`unknown`", "not sent automatically", "**Recommendation: build (b) alone first**", "**DQ-MSG-1: which way first?",
+		// the waiting message
+		"**One per session**", "`waiting_messages.json`", "**8 KiB**", "deleted from the file the moment it is sent", "**never the text**", "`message_waiting_exists`",
+		// the console
+		"**A prompt is a command.**", "**A switch per project, off by default**", "rights `work` in a container", "`message_host_session`", "one-time code", "`console_message`", "6 messages per session per hour",
+		"**That is the residual**",
+		// the slices
+		"MSG-1: (b) for Chat", "MSG-5: (a) for Claude Code", "`send_message{session_id, prompt, idempotency_key, when: \"after\"}`", "DQ-MSG-8", "do not build on them",
+		"**Nothing is**"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("the record does not say %q", w)
+		}
+	}
+	for _, w := range []string{"## 0. Summary", "## 1. The spike", "### 1.1 Claude Code 2.1.354", "### 1.2 OpenCode 1.19.6", "## 2. What is true today", "## 3. The three ways", "## 4. A waiting message",
+		"## 5. The console writes prompts for the first time", "## 6. Errors, in sentences", "## 7. Slices", "## 8. DESIGN-QUESTIONs", "## 9. What this record does not claim"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("the record lacks the section %q", w)
+		}
+	}
+	for _, w := range []string{"**BUILT**", "has been built", "Status: **ACCEPTED**"} {
+		if strings.Contains(s, w) {
+			t.Errorf("the record claims %q", w)
+		}
+	}
+}
+
+// The spike's scripts are in the repository, say they are not the program, and use no real credential or host path.
+func TestADR043SpikeScriptsAreSandboxedAndNotTheProgram(t *testing.T) {
+	for _, f := range []string{"fake_anthropic.py", "drive_claude.py", "scenarios_claude.py", "drive_opencode.py", "README.md"} {
+		b, err := os.ReadFile("../../scripts/spikes/message-running/" + f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(b)
+		for _, bad := range []string{"/opt/cirak", "/home/cirak", ".claude/", ".config/opencode", "sk-ant-api03-REAL"} {
+			if strings.Contains(s, bad) {
+				t.Errorf("%s names %q", f, bad)
+			}
+		}
+		if f == "README.md" && !strings.Contains(s, "not part of the program") {
+			t.Error("the README does not say the scripts are not part of the program")
+		}
+	}
+}
