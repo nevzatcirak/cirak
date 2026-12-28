@@ -31,7 +31,11 @@ func TestADR043SaysWhatTheHarnessesDoAndWhatABridgeMayDoAboutIt(t *testing.T) {
 		"The page has **no button and no field**", "**A person cannot take it back from the console**", "`workspace_message`", "6 messages per session per hour", "MSG-2: the agent's page",
 		// the slices
 		"MSG-1: (b) for Chat", "MSG-5: (a) for Claude Code", "`send_message{session_id, prompt, idempotency_key, when: \"after\"}`", "DQ-MSG-7", "do not build on them",
-		"**Nothing is**"} {
+		"**Nothing is**",
+		// review #2368 (task #2387): an interrupt or an unresolved run never sends a held message by itself
+		"ends **`finished` or `failed`** (and only then)", "does NOT go out by itself", "**`held`**", "`resolve_message{session_id, message_id, action: \"send_now\" | \"take_back\"}`", "`message_not_held`", "`message_not_found`",
+		"**releasing the guard does not send it**", "tells (c) from a plain interrupt by the cause it records", "**30 minutes by default, at most 4 hours**", "**the expiry is the only thing between a forgotten message and a send**",
+		"a fence by principal is not claimed", "built only after a live check on the OpenCode version in production", "this record names no number"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("the record does not say %q", w)
 		}
@@ -66,6 +70,28 @@ func TestADR043SpikeScriptsAreSandboxedAndNotTheProgram(t *testing.T) {
 		}
 		if f == "README.md" && !strings.Contains(s, "not part of the program") {
 			t.Error("the README does not say the scripts are not part of the program")
+		}
+	}
+}
+
+// The spike's directory holds no compiled Python (a .pyc names the author's host path) and the repository ignores it (review #2368 P3-1).
+func TestADR043SpikeHoldsNoCompiledPython(t *testing.T) {
+	entries, err := os.ReadDir("../../scripts/spikes/message-running")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() == "__pycache__" || strings.HasSuffix(e.Name(), ".pyc") {
+			t.Errorf("the spike directory holds %s", e.Name())
+		}
+	}
+	ign, err := os.ReadFile("../../.gitignore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"__pycache__/", "*.pyc"} {
+		if !strings.Contains(string(ign), want) {
+			t.Errorf(".gitignore does not ignore %s", want)
 		}
 	}
 }
