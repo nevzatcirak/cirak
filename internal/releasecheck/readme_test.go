@@ -49,3 +49,26 @@ func TestTheReadmeSaysOnlyWhatIsTrue(t *testing.T) {
 		}
 	}
 }
+
+// README-USER item 3 (task #2354): the pages a user meets first hold no ADR, D- or task number, no file:line and no evidence words, and say what to do.
+var userPages = []string{"README.md", "SECURITY.md"}
+
+func TestTheUserPagesHoldNoInnerReference(t *testing.T) {
+	for _, f := range userPages {
+		doc := read(t, f)
+		for _, re := range []string{`ADR-\d`, `\bD\d{2,3}\b`, `#\d{3,}`, `\.go:\d+`, `UNVERIFIED`, `\bP[0-3]-\d`, `§`} {
+			if m := regexp.MustCompile(re).FindString(doc); m != "" {
+				t.Errorf("%s holds an inner reference %q", f, m)
+			}
+		}
+	}
+	sec := read(t, "SECURITY.md")
+	for _, want := range []string{"**Report a vulnerability**", "no security mail address", "Do not put a token"} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("SECURITY.md does not say %q", want)
+		}
+	}
+	if strings.Contains(sec, "read-only dashboard") {
+		t.Error("SECURITY.md still calls the console a read-only dashboard")
+	}
+}
