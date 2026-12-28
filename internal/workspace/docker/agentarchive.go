@@ -325,9 +325,6 @@ func (p *Provider) RemoveAgent(ctx context.Context, id workspace.ID, agent, stam
 	if err := p.archivingAgent(id, agent); err != nil {
 		return err
 	}
-	if err := p.stoppedNow(ctx, id); err != nil {
-		return err
-	}
 	exp := filepath.Join(p.cfg.Delete.ArtifactDir, string(id), stamp)
 	nk, err := wslife.Verify(exp, sha)
 	if err != nil {
@@ -358,7 +355,7 @@ func (p *Provider) RemoveAgent(ctx context.Context, id workspace.ID, agent, stam
 	case i.Mode&os.ModeSymlink != 0 || !i.Mode.IsDir() || i.UID != p.cfg.BridgeUID:
 		return refuseOwnership() // checked before anything is removed
 	}
-	// FIX-2270 (P1-1 of #2273): the tree is compared with the export right before the removal: the same helper runs again, and what it writes must be the export's, byte for byte;
+	// FIX-2270 (P1-1 of #2273): the tree is compared with the export right before the removal: the same helper runs again (it asks the daemon whether the workspace is stopped first), and what it writes must be the export's, byte for byte;
 	// anything that changed since (a commit, a change, a new untracked file, a stash) refuses and removes nothing.
 	same := false
 	if err := p.agentHelper(ctx, id, agent, maxBytes, p.recheckDir, func(now string) error {

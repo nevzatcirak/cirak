@@ -416,3 +416,30 @@ func (g *agentRemoveRig) removedNow() []string {
 	}
 	return out
 }
+
+// FIX-2270: the reading of what the helper wrote takes an agent's refs when there are some (the export of one agent) and does without them otherwise (the workspace's export).
+func TestTheReadingOfAnExportTakesAnAgentsRefsWhenThereAreSome(t *testing.T) {
+	for _, withRefs := range []bool{true, false} {
+		s := t.TempDir()
+		files := map[string]string{wsrun.ExportRepos: "a1\n", wsrun.ExportStashes: "0\n", "a1." + wsrun.ExportDiff: "D", "a1." + wsrun.ExportUntracked: "U"}
+		if withRefs {
+			files["a1."+wsrun.ExportRefs] = "R"
+		}
+		for n, v := range files {
+			if err := os.WriteFile(filepath.Join(s, n), []byte(v), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var got []string
+		if _, err := readExport(s, t.TempDir(), 1<<20, func(it wslife.Item) error { got = append(got, it.Name); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"a1." + wsrun.ExportDiff, "a1." + wsrun.ExportUntracked, "transcripts.tar"}
+		if withRefs {
+			want = []string{"a1." + wsrun.ExportDiff, "a1." + wsrun.ExportUntracked, "a1." + wsrun.ExportRefs, "transcripts.tar"}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("refs %v: items %v, want %v", withRefs, got, want)
+		}
+	}
+}
