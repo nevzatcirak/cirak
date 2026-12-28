@@ -66,7 +66,10 @@ func newPairRig(t *testing.T) *pairRig {
 	if r.addr, err = r.h.Serve("127.0.0.1:0"); err != nil {
 		t.Fatal(err)
 	}
-	r.p = r.h.EnablePairing(r.key, r.reg, joinName)
+	var perr error
+	if r.p, perr = r.h.EnablePairing(r.key, r.reg, joinName); perr != nil {
+		t.Fatal(perr)
+	}
 	t.Cleanup(r.h.Close)
 	return r
 }
@@ -128,6 +131,13 @@ func (h *handJoin) request(name string, wrongProof bool) joinRequest {
 	return joinRequest{NS: h.snonce, KID: CodeID(h.code), Pub: pubHex, Name: name, Proof: proof, PSig: sign(h.priv, ownTranscript(h.mnonce, h.snonce, joinName, pubHex, name))}
 }
 
+// approve is the owner's last approval of the machine of that name, with the fingerprint of the entry it was shown (D164).
+func (r *pairRig) approve(name string) error {
+	r.t.Helper()
+	pi := waitPending(r.t, r.p, name)
+	return r.p.Approve("default", name, pi.Fingerprint)
+}
+
 func waitPending(t *testing.T, p *Pairing, name string) PendingInfo {
 	t.Helper()
 	for i := 0; i < 300; i++ {
@@ -179,16 +189,16 @@ func TestAMachineJoinsWithTheFingerprintAndOnlyTheOwnersApprovalByNameLetsItIn(t
 			t.Fatal("a pending machine connected")
 		}
 	}
-	if err := r.p.Approve("default", "laptop-2"); !errors.Is(err, ErrNoPending) {
+	if err := r.p.Approve("default", "laptop-2", Fingerprint(ed25519.PublicKey(make([]byte, 32)))); !errors.Is(err, ErrNoPending) {
 		t.Fatalf("approval by another name: %v", err)
 	}
-	if err := r.p.Approve("default", "Laptop"); !errors.Is(err, ErrNoPending) {
+	if err := r.p.Approve("default", "Laptop", Fingerprint(ed25519.PublicKey(make([]byte, 32)))); !errors.Is(err, ErrNoPending) {
 		t.Fatalf("approval by another case: %v", err)
 	}
 	if r.reg.Len() != 0 {
 		t.Fatal("a wrong name wrote the registry")
 	}
-	if err := r.p.Approve("default", "laptop"); err != nil {
+	if err := r.approve("laptop"); err != nil {
 		t.Fatal(err)
 	}
 	out := <-done
@@ -369,7 +379,7 @@ func TestAnOldCodeAndAUsedCodeAreRefused(t *testing.T) {
 	// a pending machine that nobody approved expires, and an approval after that finds nothing
 	pid := r.pendingID(t)
 	r.advance(PendingLife + time.Second)
-	if err := r.p.Approve("default", "one"); !errors.Is(err, ErrNoPending) {
+	if err := r.p.Approve("default", "one", Fingerprint(ed25519.PublicKey(make([]byte, 32)))); !errors.Is(err, ErrNoPending) {
 		t.Fatalf("an expired approval: %v", err)
 	}
 	if st, body := post(t, r.addr, joinName, "/v1/pair/wait", map[string]string{"pending": pid}); st != 200 || !strings.Contains(body, "expired") {
@@ -478,7 +488,7 @@ func TestANameThatExistsOrWaitsIsRefusedAndTheCodeIsNotSpent(t *testing.T) {
 	if st, _ := post(t, r.addr, joinName, "/v1/pair/join", h.request("laptop", false)); st != 200 {
 		t.Fatal("first")
 	}
-	if err := r.p.Approve("default", "laptop"); err != nil {
+	if err := r.approve("laptop"); err != nil {
 		t.Fatal(err)
 	}
 	code2, _, _ := r.p.NewCode("default")
@@ -546,7 +556,7 @@ func TestRevokeRemovesTheMachineAndEndsItsSession(t *testing.T) {
 	code, _, _ := r.p.NewCode("default")
 	h := r.hand(t, code)
 	post(t, r.addr, joinName, "/v1/pair/join", h.request("laptop", false))
-	if err := r.p.Approve("default", "laptop"); err != nil {
+	if err := r.approve("laptop"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.p.Revoke("default", "laptop"); err != nil {

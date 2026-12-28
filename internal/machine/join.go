@@ -221,6 +221,10 @@ type joinedFile struct {
 
 const joinedName = "machine.json"
 
+// PreflightJoined says, BEFORE a join is tried, whether this state directory can take an identity afterwards: it is made (0700) if absent and must be private and the user's own, and no identity file may be
+// there already (readable or not).
+func PreflightJoined(dir string) error { return nil } // RED stub
+
 // SaveJoined writes the identity into dir (made 0700 if absent), 0600, and never over an existing one.
 func SaveJoined(dir string, j Joined) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {

@@ -50,11 +50,12 @@ func runMachine(args []string, env func(string) string, stdout, stderr io.Writer
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return runMachineJoin(ctx, args[1:], env, stdout, stderr, nil)
+	return runMachineJoin(ctx, args[1:], env, os.Stdin, stdout, stderr, nil)
 }
 
 // runMachineJoin is `cirak machine join`; dialFn is a test's way to a listener.
-func runMachineJoin(ctx context.Context, args []string, env func(string) string, stdout, stderr io.Writer, tweak func(*machine.JoinOptions)) int {
+func runMachineJoin(ctx context.Context, args []string, env func(string) string, stdin io.Reader, stdout, stderr io.Writer, tweak func(*machine.JoinOptions)) int {
+	_ = stdin // RED stub
 	fs := flag.NewFlagSet("machine join", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var code, fp, name, dial, dir string

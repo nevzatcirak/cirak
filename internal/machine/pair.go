@@ -52,6 +52,8 @@ var (
 	ErrTooManyCodes = errors.New("machines_too_many_codes")
 	ErrNoPending    = errors.New("machines_no_pending_machine")
 	ErrNoMachine    = errors.New("machines_no_machine")
+	ErrApproveKey   = errors.New("machines_approve_key_differs") // the key behind the name is not the one the owner was shown (D164)
+	ErrPairRegistry = errors.New("machines_pairing_registry")    // pairing must write the registry the hub reads
 )
 
 var (
@@ -140,8 +142,12 @@ type pendingJoin struct {
 type PendingInfo struct {
 	Name        string
 	Fingerprint string
+	Short       string // the first 12 hex digits of the fingerprint: what a person compares (D164)
 	Expires     time.Time
 }
+
+// ShortFingerprint is the short form of a fingerprint that the owner compares with the one the machine prints (D164): 12 hex digits.
+func ShortFingerprint(fp string) string { return "" } // RED stub
 
 type auditEvent struct{ event, machine, detail string }
 
@@ -160,13 +166,13 @@ type Pairing struct {
 
 // EnablePairing switches pairing on: the server key (whose fingerprint the join command carries), the registry that a last approval writes, and the host names this server answers to besides its listen
 // address (the name of the join command, from configuration). Without it the three routes do not exist.
-func (h *Hub) EnablePairing(key *ServerKey, reg *FileRegistry, names ...string) *Pairing {
+func (h *Hub) EnablePairing(key *ServerKey, reg *FileRegistry, names ...string) (*Pairing, error) {
 	p := &Pairing{h: h, key: key, reg: reg, codes: map[string]*joinCode{}, pending: map[string]*pendingJoin{}, nonces: map[string]joinNonce{}, addrs: map[string]*addrFails{}}
 	h.mu.Lock()
 	h.pair, h.srvKey = p, key
 	h.names = append(h.names[:0:0], names...)
 	h.mu.Unlock()
-	return p
+	return p, nil
 }
 
 // Pairing is the owner's side of pairing, nil when it is off.
@@ -236,6 +242,9 @@ func (p *Pairing) NewCode(own string) (code string, expires time.Time, err error
 	return codeText.EncodeToString(b), exp, nil
 }
 
+// CancelCodes ends the owner's live codes (a join line pasted in the wrong place) and says how many it ended.
+func (p *Pairing) CancelCodes(own string) (int, error) { return 0, nil } // RED stub
+
 // Pending lists the machines that proved a code and wait for the owner.
 func (p *Pairing) Pending(own string) []PendingInfo {
 	var out []auditEvent
@@ -244,7 +253,7 @@ func (p *Pairing) Pending(own string) []PendingInfo {
 	var list []PendingInfo
 	for _, j := range p.pending {
 		if j.state == statePending && j.owner == owner.Read(own) {
-			list = append(list, PendingInfo{Name: j.id, Fingerprint: Fingerprint(j.pub), Expires: j.exp})
+			list = append(list, PendingInfo{Name: j.id, Fingerprint: Fingerprint(j.pub), Short: ShortFingerprint(Fingerprint(j.pub)), Expires: j.exp})
 		}
 	}
 	p.mu.Unlock()
@@ -263,7 +272,7 @@ func (p *Pairing) find(own, name string) *pendingJoin {
 
 // Approve is the LAST APPROVAL BY NAME: the owner types the name of a pending machine, exactly, and only then is the machine written into the registry. A name that matches no pending machine is
 // ErrNoPending and changes nothing.
-func (p *Pairing) Approve(own, typed string) error {
+func (p *Pairing) Approve(own, typed, fingerprint string) error {
 	var out []auditEvent
 	p.mu.Lock()
 	p.sweepLocked(p.h.now(), &out)
