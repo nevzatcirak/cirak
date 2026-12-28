@@ -9,11 +9,18 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/nevzatcirak/cirak/internal/unixsock"
 )
+
+// ErrSocketInUse is a socket a running process answers on: Listen never removes it (FIX-SECOND-SERVE, incident #2315).
+var ErrSocketInUse = unixsock.ErrInUse
 
 // Listen opens the admin socket at path. The parent directory must be owned by
 // uid with mode exactly 0700. A stale socket is unlinked only if it is a socket
-// owned by uid; anything else at path refuses startup. The socket is 0600.
+// owned by uid and only when nobody answers on it (a process that answers is a running
+// one: ErrSocketInUse, nothing is changed); anything else at path refuses startup. The
+// socket is 0600.
 func Listen(path string, uid int) (net.Listener, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, fmt.Errorf("CIRAK_ADMIN_SOCKET must be a clean absolute path")
@@ -36,6 +43,9 @@ func Listen(path string, uid int) (net.Listener, error) {
 	case err == nil:
 		if st.Mode&syscall.S_IFMT != syscall.S_IFSOCK || st.Uid != uint32(uid) {
 			return nil, fmt.Errorf("refusing to replace a non-socket or foreign file at the admin socket path")
+		}
+		if err = unixsock.CheckStale(path, "socket"); err != nil {
+			return nil, err
 		}
 		if err = syscall.Unlink(path); err != nil {
 			return nil, fmt.Errorf("remove stale admin socket: %w", err)
@@ -76,6 +86,3 @@ func peerUID(conn net.Conn) (int, error) {
 	}
 	return int(cred.Uid), nil
 }
-
-// ErrSocketInUse: RED stub (FIX-SECOND-SERVE).
-var ErrSocketInUse = errors.New("socket in use")
