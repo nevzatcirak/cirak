@@ -137,3 +137,31 @@ func TestTheWayBackToRc25NamesWhatItRefusesAndWhatToRun(t *testing.T) {
 		t.Error("the going-back-to-rc.24 text still gives the rc.26 reset as the remedy")
 	}
 }
+
+// R1430-C (task #2322): #2307 is merged and told, the guide's own words are not contradicted, and FIX-SECOND-SERVE has its mark until its pull request is merged.
+func TestTheRc26PartTellsWhatTheRefusedReturnShowsAndKeepsTheMarkOfTheSecondServe(t *testing.T) {
+	part := rc26Part(t)
+	for _, w := range []string{"A refused return from the sign-in provider says why", "`Reason: id_token`", "nothing of the token", "the status codes are unchanged"} {
+		if !strings.Contains(part, w) {
+			t.Errorf("the rc.26 part does not say %q", w)
+		}
+	}
+	// the sentence that was true before #2307 is gone from the limits
+	if strings.Contains(part, "A failed login shows only a closed word") {
+		t.Error("the limit that #2307 ended is still said")
+	}
+	// the mark of FIX-SECOND-SERVE (#2319): exactly one, with its number; the cut replaces it with the text of the merged pull request (and this test is changed then)
+	if n := strings.Count(part, "[FILL AT MERGE: FIX-SECOND-SERVE, #2319]"); n != 1 {
+		t.Errorf("the mark of FIX-SECOND-SERVE appears %d times", n)
+	}
+	// the notes say the guide's table still calls the page "forbidden"; that stays true only while the guide does: when the guide is mended the sentence must go
+	guide := read(t, "docs/deploy/LOGIN_KEYCLOAK.md")
+	says := strings.Contains(part, "still describes the page as \"forbidden\"")
+	if has := strings.Contains(guide, "| \"forbidden\""); says != has {
+		t.Errorf("the notes say the guide still has the old words: %v, the guide has them: %v", says, has)
+	}
+	// the guide's first box is not described with the words it had before the rehearsal
+	if strings.Contains(part, "its first box still says no Keycloak container was run") {
+		t.Error("the notes describe the guide's first box as it was before #2305")
+	}
+}
