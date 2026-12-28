@@ -87,7 +87,7 @@ type loginPayload struct {
 
 type oidcSession struct {
 	operator string
-	epoch    string // the turn-on of the provider the session was made in (FIX-2280); STUB
+	epoch    string // the turn-on of the provider the session was made in: a session of an earlier turn-on is never one again (FIX-2280)
 	sub      string // the identity the session was made for: a step-up must be the same (iss, sub) (LOGIN-L3)
 	expires  time.Time
 }
@@ -435,7 +435,7 @@ func (l *oidcLogin) finish(ctx context.Context, p loginPayload, code string) (si
 		return "", "", reason
 	}
 	if p.SU != "" { // a step-up: the login had to be fresh, by the gate's own check; the callback binds it to the session and the identity (LOGIN-L3)
-		if !freshLogin(cl, now) {
+		if !freshLogin(cl, now) || !loginAfter(cl, time.Unix(0, p.Made)) { // fresh, and made after the step-up began: a provider that ignores prompt=login gives a login of 50 seconds ago
 			return "", "", reasonStepStale
 		}
 		return "", sub, ""
@@ -486,7 +486,7 @@ func (l *oidcLogin) finish(ctx context.Context, p loginPayload, code string) (si
 		}
 		delete(l.sessions, oldest)
 	}
-	l.sessions[key] = oidcSession{operator: op, sub: sub, expires: now.Add(l.ttl)}
+	l.sessions[key] = oidcSession{operator: op, sub: sub, epoch: l.epoch(), expires: now.Add(l.ttl)}
 	l.mu.Unlock()
 	return sid, op, ""
 }
@@ -547,6 +547,12 @@ func (l *oidcLogin) checkTokenClaims(ctx context.Context, d *discoveryDoc, token
 
 // freshLogin is the check of a login that had to be fresh (ADR-031 A4 section 2): auth_time must be present, not older than a minute and a skew, and not ahead of now by more than the skew. A
 // missing, stale or future auth_time is never a pass.
+// loginAfter says the login of the token happened at or after since (less the skew): the authentication the step-up asked for, not one that was already there.
+func loginAfter(cl map[string]any, since time.Time) bool {
+	at, ok := claimTime(cl["auth_time"])
+	return ok && !at.Before(since.Add(-clockSkew))
+}
+
 func freshLogin(cl map[string]any, now time.Time) bool {
 	at, ok := claimTime(cl["auth_time"])
 	return ok && !at.After(now.Add(clockSkew)) && now.Sub(at) <= time.Minute+clockSkew
@@ -636,18 +642,19 @@ func (l *oidcLogin) sessionEntry(r *http.Request) ([32]byte, oidcSession, bool) 
 		return [32]byte{}, oidcSession{}, false
 	}
 	key := sha256.Sum256([]byte(val))
+	epoch := l.epoch()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s, ok := l.sessions[key]
-	if !ok || !l.now().Before(s.expires) {
-		delete(l.sessions, key)
+	if !ok || !l.now().Before(s.expires) || s.epoch != epoch { // a session of an earlier turn-on of the provider is gone for good, with what it held (FIX-2280)
+		l.dropSessionLocked(key)
 		return [32]byte{}, oidcSession{}, false
 	}
 	return key, s, true
 }
 
 const (
-	maxStepUps  = 64               // the approvals the gate holds at once; the oldest goes (LOGIN-L3)
+	maxStepUps  = maxSessions * maxStepUpsPerSession // the approvals the gate holds at once: a second bound behind the per-session one (LOGIN-L3, FIX-2280)
 	stepUpTTL   = 10 * time.Minute // an approval a step-up gave is good this long, once
 	stepReqMax  = 64
 	stepReqMin  = 8
@@ -688,6 +695,22 @@ func (l *oidcLogin) holdStepUpKey(key [32]byte, req string) {
 		}
 	}
 	k := stepKey{key, req}
+	if _, has := l.steps[k]; !has { // one session holds few, so it cannot push another's out (the oldest of ITS OWN goes)
+		n := 0
+		var oldest stepKey
+		var at time.Time
+		for kk, t := range l.steps {
+			if kk.sess == key {
+				n++
+				if at.IsZero() || t.Before(at) {
+					oldest, at = kk, t
+				}
+			}
+		}
+		if n >= maxStepUpsPerSession {
+			delete(l.steps, oldest)
+		}
+	}
 	if _, has := l.steps[k]; !has && len(l.steps) >= maxStepUps {
 		var oldest stepKey
 		var at time.Time
@@ -708,7 +731,7 @@ func (l *oidcLogin) passStepUp(r *http.Request, p loginPayload, sub string) stri
 	if !ok || subtle.ConstantTimeCompare([]byte(p.SK), []byte(hex.EncodeToString(key[:]))) != 1 {
 		return reasonStepSession
 	}
-	if subtle.ConstantTimeCompare([]byte(s.sub), []byte(sub)) != 1 || s.sub == "" {
+	if subtle.ConstantTimeCompare([]byte(s.sub), []byte(sub)) != 1 || s.sub == "" { // the empty-sub guard is a second line: a token's sub is never empty (checkTokenClaims), so the comparison alone refuses a session made without one
 		return reasonStepIdentity
 	}
 	listed := false
@@ -750,12 +773,7 @@ func (l *oidcLogin) end(r *http.Request) {
 		if c.Name == sessionCookie {
 			key := sha256.Sum256([]byte(c.Value))
 			l.mu.Lock()
-			delete(l.sessions, key)
-			for k := range l.steps { // what the session held ends with it (LOGIN-L3)
-				if k.sess == key {
-					delete(l.steps, k)
-				}
-			}
+			l.dropSessionLocked(key) // what the session held ends with it (LOGIN-L3)
 			l.mu.Unlock()
 		}
 	}
@@ -978,7 +996,7 @@ type stepKey struct {
 // refused (SameSite=Lax sends the session on it). It reads no proxy identity: the GitHub path has no fresh login to prove and keeps the pairing code. Nothing here counts into the failure budget.
 func (g *Gate) serveStepUp(w http.ResponseWriter, r *http.Request, peer string, t target) {
 	l := g.oidc
-	if v := headerValues(r.Header, "Sec-Fetch-Site"); len(v) > 1 || len(v) == 1 && v[0] != "same-origin" && v[0] != "none" {
+	if v := headerValues(r.Header, "Sec-Fetch-Site"); len(v) > 1 || len(v) == 1 && v[0] != "same-origin" { // `none` (the address bar, a native app) is not the Approve page: the id must come from the page, not from a link
 		g.refuse(w, peer, http.StatusForbidden, "origin", false, t)
 		return
 	}
@@ -1010,11 +1028,29 @@ func (g *Gate) serveStepUp(w http.ResponseWriter, r *http.Request, peer string, 
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
-// maxStepUpsPerSession is how many approvals one session holds at once (FIX-2280, P3-3 of #2273); STUB of the RED commit.
+// maxStepUpsPerSession is how many approvals one session holds at once (FIX-2280, P3-3 of #2273): one person cannot push another's out.
 const maxStepUpsPerSession = 4
 
-// epoch is the turn-on the provider is in now ("" when the state has none); STUB of the RED commit.
-func (l *oidcLogin) epoch() string { return "" }
+// epochGate is the state a provider with a state file gives: the id of the turn-on it is in.
+type epochGate interface{ Epoch() string }
+
+// epoch is the turn-on the provider is in now ("" for a provider with no state file, which is always on, and for a state with none).
+func (l *oidcLogin) epoch() string {
+	if e, ok := l.o.State.(epochGate); ok {
+		return e.Epoch()
+	}
+	return ""
+}
+
+// dropSessionLocked ends a session and what it held. Caller holds mu.
+func (l *oidcLogin) dropSessionLocked(key [32]byte) {
+	delete(l.sessions, key)
+	for k := range l.steps {
+		if k.sess == key {
+			delete(l.steps, k)
+		}
+	}
+}
 
 // putSessionForTest and sessionGood are the tests' hands on the session table.
 func (l *oidcLogin) putSessionForTest(cookie string, s oidcSession) {

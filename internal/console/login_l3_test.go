@@ -191,22 +191,6 @@ func TestAnApprovalEndsAfterTenMinutesWithTheProviderOrWithTheSession(t *testing
 	}
 }
 
-func TestTheApprovalsAreFewAndTheOldestGoes(t *testing.T) {
-	r, sess := newStepRig(t, oidctest.Knobs{})
-	for i := 0; i < maxStepUps+3; i++ {
-		r.g.oidc.holdStepUp(bare("GET", "/", sess), "req_"+strings.Repeat("x", 8)+string(rune('a'+i%26))+string(rune('a'+i/26)))
-	}
-	r.g.oidc.mu.Lock()
-	n := len(r.g.oidc.steps)
-	r.g.oidc.mu.Unlock()
-	if n != maxStepUps {
-		t.Fatalf("%d approvals held, want %d: the cap, and the newest ones kept", n, maxStepUps)
-	}
-	if !r.ok(sess, "req_"+strings.Repeat("x", 8)+string(rune('a'+(maxStepUps+2)%26))+string(rune('a'+(maxStepUps+2)/26))) {
-		t.Fatal("the newest approval was dropped")
-	}
-}
-
 func TestWithTheProxyLoginTheStepUpRouteDoesNotExist(t *testing.T) {
 	g, _, _ := newGate(t) // console.login=proxy: no provider, no login routes
 	a := serve(g, bare("GET", loginStepUp+"?request="+stepReq))
