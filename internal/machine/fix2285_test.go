@@ -490,3 +490,30 @@ func TestTheServerKeyIsNotMadeInADirectoryOthersCanWriteTo(t *testing.T) {
 		t.Fatal("a key file was left behind in a directory that is not private")
 	}
 }
+
+// a wait that never gets an answer ends after a few network errors in a row: it does not go on for ever
+func TestAJoinEndsWhenTheNetworkStaysDownWhileItWaits(t *testing.T) {
+	r := newPairRig(t)
+	code, _, _ := r.p.NewCode("default")
+	o := r.opts(code, "laptop")
+	var after atomic.Int32
+	base := func(ctx context.Context, addr string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", addr)
+	}
+	o.DialFunc = func(ctx context.Context, addr string) (net.Conn, error) {
+		if len(r.p.Pending("default")) == 1 {
+			after.Add(1)
+			return nil, errors.New("the network is down")
+		}
+		return base(ctx, addr)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := Join(ctx, o); !errors.Is(err, ErrJoinRefused) {
+		t.Fatalf("a network that stays down: %v", err)
+	}
+	if n := after.Load(); n < 2 || n > maxWaitErrors+2 {
+		t.Fatalf("%d asks while the network was down, want a few", n)
+	}
+}

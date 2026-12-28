@@ -156,7 +156,7 @@ func TestMachineJoinTakesTheCodeFromStandardInputSoItIsNotOnTheCommandLine(t *te
 	for i := 0; i < 100 && !strings.Contains(out.String(), pi[0].Short); i++ {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !strings.Contains(out.String(), pi[0].Short) || strings.Contains(out.String()+errb.String(), code) {
+	if !strings.Contains(out.String(), pi[0].Short) || strings.Contains(out.String()+errb.String(), code) || strings.Contains(out.String(), strings.TrimPrefix(pi[0].Fingerprint, "sha256:")) {
 		t.Fatalf("%q", out.String())
 	}
 	if err := r.p.Approve("default", "laptop", pi[0].Fingerprint); err != nil {
