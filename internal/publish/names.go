@@ -122,3 +122,15 @@ func (r record) chooseBranch(id, name, agent, typ string) (string, *Error) {
 	}
 	return cand, nil
 }
+
+// branchFits says whether a recorded branch is one the Bridge could have written for this entry (FIX-2357, P3-1 of review #2370): the name of before D168 for this workspace name and agent, or
+// `<type>/cirak-<name>` or `<type>/cirak-<name>-<agent>` of a type of the closed list. A branch of the right shape for another workspace or agent is a damaged record.
+func branchFits(name, agent, b string) bool {
+	if !ValidBranch(b) {
+		return false
+	}
+	if t := BranchType(b); t != "" {
+		return b == NewBranchName(t, name, agent, true) || b == NewBranchName(t, name, agent, false)
+	}
+	return b == BranchName(name, agent)
+}

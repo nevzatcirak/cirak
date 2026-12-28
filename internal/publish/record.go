@@ -92,7 +92,7 @@ func loadRecord(registryDir, project string) (record, error) {
 	for k, e := range got.Entries {
 		okOid := func(s string) bool { return s == "" || oidShape.MatchString(s) }
 		okHash := func(s string) bool { return s == "" || hashShape.MatchString(s) }
-		if k == "" || !okOid(e.Commit) || !okOid(e.Pending) || !nameShape.MatchString(e.Name) || (e.Commit == "" && e.Pending == "") || e.PR < 0 || (e.Branch != "" && !ValidBranch(e.Branch)) || !okHash(e.Key) || !okHash(e.Input) || (e.Key == "") != (e.Input == "") {
+		if k == "" || !okOid(e.Commit) || !okOid(e.Pending) || !nameShape.MatchString(e.Name) || (e.Commit == "" && e.Pending == "") || e.PR < 0 || (e.Branch != "" && !branchFits(e.Name, agentOf(k), e.Branch)) || !okHash(e.Key) || !okHash(e.Input) || (e.Key == "") != (e.Input == "") {
 			return rec, errors.New("the publication record holds a value the Bridge does not write")
 		}
 	}

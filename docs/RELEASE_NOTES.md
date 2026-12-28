@@ -8,7 +8,7 @@ operator must do.
 ### Published branches have conventional names (D168, ADR-022 A3 section 18)
 
 - **`publish_branch` makes `feat/cirak-<workspace>`** (a workspace's only agent) **or `feat/cirak-<workspace>-<agent>`** instead of `cirak/<workspace>/<agent>`. A new optional `type` takes `feat` (the default), `fix`, `docs`, `refactor`, `test`, `perf` or `chore`; a published branch keeps its type (`publish_type_changed`), and two names that join into one branch are `publish_name_clash`. **Branches already published keep their old name** and go on under it. The Bridge still touches only branches its own record lists, never one by its prefix.
-- **At GitHub:** a ruleset or CI trigger that names `cirak/**` does not match new branches: add `*/cirak-*` (`docs/deploy/PUBLISHING_RUNBOOK.md`).
+- **At GitHub:** a ruleset or CI trigger that names `cirak/**` does not match new branches: add `feat/cirak-*`, `fix/cirak-*`, `docs/cirak-*`, `refactor/cirak-*`, `test/cirak-*`, `perf/cirak-*` and `chore/cirak-*` (`docs/deploy/PUBLISHING_RUNBOOK.md`), and keep `cirak/**` while branches published before it live.
 - **Going back to rc.26:** the publication record gets a `branch` key per entry, which rc.26's strict reader refuses (`publish_record_damaged`) until you restore the record from before the first new-style publish.
 
 ## v0.1.0-rc.26 (not cut yet: what main will hold)

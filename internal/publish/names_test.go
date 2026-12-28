@@ -324,9 +324,9 @@ func TestTheDocumentsSayTheNamesTheRulesetsAndTheWayBack(t *testing.T) {
 	adr, run, con, notes := read("../../docs/adr/ADR-022-A3-publishing-an-agents-branch.md"), read("../../docs/deploy/PUBLISHING_RUNBOOK.md"), read("../../docs/CONTRACTS.md"), read("../../docs/RELEASE_NOTES.md")
 	for f, ws := range map[string][]string{
 		"ADR":       {"## 18. Conventional branch names (D168", "<type>/cirak-<workspace>-<agent>", "Ownership is the record, not the prefix", "publish_type_changed", "publish_name_clash", "Going back to rc.26", "Amended by section 18"},
-		"runbook":   {"*/cirak-*", "publish_type_changed", "publish_name_clash", "The Bridge never touches a branch it did not make", "exactly `feat`"},
+		"runbook":   {"`feat/cirak-*`", "publish_type_changed", "publish_name_clash", "The Bridge never touches a branch it did not make", "exactly `feat`"},
 		"contracts": {"publish_branch {project, workspace?, agent, type?}", "by the record, not by a prefix"},
-		"notes":     {"Published branches have conventional names (D168", "`*/cirak-*`", "publish_record_damaged", "## v0.1.0-rc.27"},
+		"notes":     {"Published branches have conventional names (D168", "`chore/cirak-*`", "publish_record_damaged", "## v0.1.0-rc.27"},
 	} {
 		src := map[string]string{"ADR": adr, "runbook": run, "contracts": con, "notes": notes}[f]
 		for _, w := range ws {

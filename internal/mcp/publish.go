@@ -112,7 +112,7 @@ const publishBranchDescription = "Publish the commits of one agent's branch to t
 	"(nothing new to push) opens it. Publishing again with nothing new and a pull_request opens the pull request of the branch already published. idempotency_key (8 to 128 characters) is required: " +
 	"the same key returns the recorded outcome, also after a restart, and a different publication with it is publish_key_conflict."
 
-// PublishTypes is the closed list of branch types (D168); the publisher has the same list, and a test pins that they are one.
+// PublishTypes is the closed list of branch types (D168); the publisher has the same list, and the two lists are separate and a test (`cmd/cirak/publishwire_test.go`) pins them equal.
 var PublishTypes = []string{"feat", "fix", "docs", "refactor", "test", "perf", "chore"}
 
 func validPublishType(t string) bool {
