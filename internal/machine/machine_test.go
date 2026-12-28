@@ -144,6 +144,9 @@ type rig struct {
 	keys  map[string]ed25519.PrivateKey
 }
 
+// preAuthForTest is the pre-auth time a rig's hub gets: the default is the production 10 s, one test shortens it so it need not wait.
+var preAuthForTest = PreAuthTimeout
+
 func newRig(t *testing.T, machines ...string) *rig {
 	t.Helper()
 	r := &rig{t: t, audit: &auditLog{}, keys: map[string]ed25519.PrivateKey{}}
@@ -154,6 +157,7 @@ func newRig(t *testing.T, machines ...string) *rig {
 		r.keys[m] = priv
 	}
 	r.hub = NewHub(reg, r.audit.add)
+	r.hub.preAuth = preAuthForTest
 	addr, err := r.hub.Serve("127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -511,7 +515,7 @@ func TestAnUnknownKeyABadSignatureAReplayAnExpiredChallengeAndAnotherHostAreRefu
 	// an expired challenge
 	mn = randHex(16)
 	ch, _ = a.challenge(context.Background(), r.addr, mn)
-	r.hub.now = func() time.Time { return time.Now().Add(challengeLife + time.Second) }
+	r.hub.setNow(func() time.Time { return time.Now().Add(challengeLife + time.Second) })
 	hdr["X-Cirak-Challenge"], hdr["X-Cirak-Sig"] = ch, sign(r.keys["m-1"], connectTranscript("m-1", mn, ch, r.addr))
 	refused("an expired challenge", do(t, r, "GET", "/v1/control", "", hdr, nil))
 	if !r.audit.has("handshake_refused") {
@@ -562,11 +566,9 @@ func TestTheBoundsBeforeTheKeyIsKnown(t *testing.T) {
 	if PreAuthTimeout != 10*time.Second || MaxHeaderBytes != 8<<10 || MaxChallengeBody != 1<<10 || MaxConnsPerAddress != 8 || MaxFrame != 64<<10 || HeartbeatEvery != 15*time.Second {
 		t.Fatal("the constants are not the ones of ADR-042 section 3")
 	}
+	preAuthForTest = 300 * time.Millisecond
+	defer func() { preAuthForTest = PreAuthTimeout }()
 	r := newRig(t, "m-1")
-	r.hub.mu.Lock()
-	r.hub.srv.ReadHeaderTimeout = 300 * time.Millisecond
-	r.hub.srv.ReadTimeout = 300 * time.Millisecond
-	r.hub.mu.Unlock()
 	// at most 8 connections for one address: the ninth is closed without a byte read
 	var held []net.Conn
 	for i := 0; i < MaxConnsPerAddress; i++ {
@@ -613,8 +615,8 @@ func TestTheBoundsBeforeTheKeyIsKnown(t *testing.T) {
 	br := bufio.NewReader(big)
 	_ = big.SetReadDeadline(time.Now().Add(2 * time.Second))
 	line, _ := br.ReadString('\n')
-	if strings.Contains(line, " 200") || strings.Contains(line, " 101") {
-		t.Errorf("a header over 8 KiB was served: %q", line)
+	if line != "" && !strings.Contains(line, " 431") {
+		t.Errorf("a header over 8 KiB was not refused with 431: %q", line)
 	}
 	// a body of more than 1 KiB for the challenge is refused, and nothing is stored
 	resp := do(t, r, "POST", "/v1/challenge", "", map[string]string{"Content-Type": "application/json"}, []byte(`{"machine":"m-1","nonce":"`+strings.Repeat("a", MaxChallengeBody+10)+`"}`))

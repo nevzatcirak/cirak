@@ -37,7 +37,8 @@ type Audit func(event, machine, detail string)
 type Hub struct {
 	reg   Registry
 	audit Audit
-	now   func() time.Time
+	nowMu sync.Mutex
+	nowFn func() time.Time
 	// preAuth is how long a connection may take before it is a machine's (a test shortens it; the production value is PreAuthTimeout).
 	preAuth time.Duration
 	// hbLimit is how long a session may be silent (a test shortens it; production is HeartbeatLimit).
@@ -64,7 +65,20 @@ func NewHub(reg Registry, audit Audit) *Hub {
 	if audit == nil {
 		audit = func(string, string, string) {}
 	}
-	return &Hub{reg: reg, audit: audit, now: time.Now, preAuth: PreAuthTimeout, hbLimit: HeartbeatLimit, challenges: map[string]challenge{}, sessions: map[string]*session{}, pre: map[net.Conn]string{}, preCount: map[string]int{}, lastAudit: map[string]time.Time{}}
+	return &Hub{reg: reg, audit: audit, nowFn: time.Now, preAuth: PreAuthTimeout, hbLimit: HeartbeatLimit, challenges: map[string]challenge{}, sessions: map[string]*session{}, pre: map[net.Conn]string{}, preCount: map[string]int{}, lastAudit: map[string]time.Time{}}
+}
+
+func (h *Hub) now() time.Time {
+	h.nowMu.Lock()
+	f := h.nowFn
+	h.nowMu.Unlock()
+	return f()
+}
+
+func (h *Hub) setNow(f func() time.Time) {
+	h.nowMu.Lock()
+	h.nowFn = f
+	h.nowMu.Unlock()
 }
 
 // Serve starts listening on addr (checked by ListenAddr) and returns the address it listens on.
@@ -83,7 +97,7 @@ func (h *Hub) Serve(addr string) (string, error) {
 	mux.HandleFunc("/v1/challenge", h.handleChallenge)
 	mux.HandleFunc("/v1/control", h.handleControl)
 	mux.HandleFunc("/v1/attach", h.handleAttach)
-	h.srv = &http.Server{Handler: mux, ReadHeaderTimeout: h.preAuth, ReadTimeout: h.preAuth, WriteTimeout: h.preAuth, IdleTimeout: h.preAuth, MaxHeaderBytes: MaxHeaderBytes, ConnState: h.connState}
+	h.srv = &http.Server{Handler: mux, ReadHeaderTimeout: h.preAuth, ReadTimeout: h.preAuth, WriteTimeout: h.preAuth, IdleTimeout: h.preAuth, MaxHeaderBytes: MaxHeaderBytes - 4096 /* net/http adds 4096 for the request line: the whole head is at most 8 KiB */, ConnState: h.connState}
 	srv, listen := h.srv, h.listen
 	h.mu.Unlock()
 	go func() { _ = srv.Serve(loopbackOnly{ln}) }()
@@ -373,10 +387,20 @@ func (h *Hub) OpenRun(ctx context.Context, machine, workspace string, deadline t
 // Connected says whether the machine has a live control session.
 func (h *Hub) Connected(machine string) bool { return h.session(machine) != nil }
 
+// session is the machine's live session once its hello has been read; before that nobody may call it or open a stream on it.
 func (h *Hub) session(machine string) *session {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.sessions[machine]
+	s := h.sessions[machine]
+	h.mu.Unlock()
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.ready {
+		return nil
+	}
+	return s
 }
 
 func (h *Hub) dropSession(s *session) {

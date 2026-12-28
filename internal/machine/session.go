@@ -22,6 +22,7 @@ type session struct {
 	pending map[uint64]chan Frame
 	streams map[string]chan *streamConn
 	done    chan struct{}
+	ready   bool // the machine's hello was read: only then is the session one that calls and streams may use
 	once    sync.Once
 }
 
@@ -68,6 +69,9 @@ func (s *session) run(conn net.Conn, br *bufio.Reader) {
 		s.h.auditNow("frame_refused", s.machine, "hello")
 		return
 	}
+	s.mu.Lock()
+	s.ready = true
+	s.mu.Unlock()
 	s.h.auditNow("machine_connected", s.machine, "")
 	go s.heartbeats()
 	for {
