@@ -201,7 +201,7 @@ allowlist accepts no query today except the one of `top` (`engine.go`): `/events
   (`workspace_agent_changed`) and nothing is removed. What the Bridge's uid cannot remove is emptied by a cleaner that mounts the agent's directory alone. A removal that fails takes
   the label off the agent's sessions again. The workspace's record and container are untouched; an export is never removed. **What the export does not keep** (the project page's
   agents card says it, before the person types the name; `wslife.AgentArchiveNotKept`): the files git ignores (an `.env`, build outputs, caches), linked worktrees' files, hooks, the
-  reflog and the repository's own configuration. **Not built:** the page's button (the project page's agent rows carry no workspace ID, and its script is at its cap).
+  reflog and the repository's own configuration. **Not built:** the page's button (the project page's agent rows carry no workspace ID, and its script is at its cap). When it is built, **the list of what the export does not keep travels with its confirm field** (the dialog where the person types the agent's name says it, not only the agents card above; review #2288 P3-1). An export older than 30 minutes is refused with `workspace_receipt`, whose sentence says so and says to archive the agent again (review #2288 P3-3).
 
 ## 7. Slices
 

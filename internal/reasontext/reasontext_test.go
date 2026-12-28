@@ -80,7 +80,7 @@ func TestALabelIsTheProjectsOrTheID(t *testing.T) {
 func TestTheReceiptSentenceSaysWhyAnOldExportIsRefused(t *testing.T) {
 	s := Sentence("workspace_receipt", nil)
 	for _, want := range []string{"30 minutes", "archive the agent again", "export"} {
-		if !strings.Contains(s, want) {
+		if !strings.Contains(strings.ToLower(s), want) {
 			t.Errorf("the sentence lacks %q: %q", want, s)
 		}
 	}

@@ -65,7 +65,6 @@ func TestEveryClosedWordOfACreateOrASendHasItsSentence(t *testing.T) {
 		"workspace_delete_off":            "delete only",
 		"workspace_export_off":            "delete only",
 		"workspace_export_over_bound":     "delete only",
-		"workspace_receipt":               "delete only",
 		"workspace_not_dormant":           "delete only",
 		"workspace_export_unverified":     "delete only",
 		"workspace_has_stashes":           "delete only",

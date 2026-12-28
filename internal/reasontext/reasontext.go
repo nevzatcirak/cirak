@@ -186,6 +186,7 @@ var sentences = map[string]string{
 	"workspace_agent_archiving":    "that agent is being archived: its work is being exported and its directory removed, so nothing new starts there. Use another agent of the workspace",
 	"workspace_agent_unknown":      "the workspace has no agent of that name. Look at the workspace's page for its agents",
 	"workspace_not_stopped":        "the workspace is running. An agent is archived only in a stopped workspace, because every agent of it can write in the others' directories. Stop the workspace, then archive the agent",
+	"workspace_receipt":            "the export this asks for is not the one Cirak can trust now: an agent's archive uses only the export it made itself, at most 30 minutes old, and a delete only the workspace's own dormant export. Nothing was removed (every export is kept). Archive the agent again, or export the workspace again, then go on",
 	"workspace_agent_changed":      "the agent's directory changed after its work was exported, so nothing was removed (the export is kept). Archive the agent again",
 	"workspace_agent_nested_repo":  "the agent's directory holds a repository of its own, whose work the archive would not keep, so nothing was removed. Move that work into the agent's own repository or out of the workspace, then archive the agent again",
 	"workspace_agent_answer":       "the workspace's agent did not answer its check properly in time, so nothing was started (Cirak fails closed). Try again; if it keeps happening, stop the workspace and start it again",
