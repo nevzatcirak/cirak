@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign-in - Cirak</title>
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="topbar"><div class="wrap bar">
+<span class="brand">Cirak</span>
+<details class="menu" id="menu" open data-narrow="60rem"><summary>Menu</summary><div class="menu-body"><nav aria-label="Main"><ul>
+<li><a href="/">Overview</a></li>
+<li><a href="/sessions">Sessions</a></li>
+<li><a href="/audit">Audit</a></li>
+<li><a href="/health">Health</a></li>
+<li><a href="/signin" aria-current="page">Sign-in</a></li>
+</ul></nav>
+<div class="menu-extra">
+<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
+<span class="label">Read-only</span>
+</div></div></details>
+</div></header>
+<main id="content" tabindex="-1" class="wrap">
+<section aria-labelledby="h-main" class="cards">
+<h1 id="h-main">Sign-in</h1>
+<div class="card" id="si-state">
+<h2>The sign-in with the provider is on, beside the GitHub path.</h2>
+<p>People may sign in with either. Turning it off changes nothing for the GitHub path.</p>
+<p class="label">Provider: <code>id.example.test</code></p>
+</div>
+<div class="card" id="si-nosocket">
+<p>The buttons of this page are off: <code>console.login_socket</code> is not set, so the console cannot write the sign-in's state. Set it to an absolute path of its own (no other socket's), restart the Bridge and the console, and they appear. Everything on the page is read-only until then.</p>
+</div>
+<div class="card" id="si-linked">
+<h2>Sign-ins linked on this console</h2>
+<p class="label">None. The identities of the configuration are the only ones.</p>
+</div>
+</section>
+</main>
+</body>
+</html>

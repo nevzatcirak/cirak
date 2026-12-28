@@ -1,0 +1,114 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/console/loginstate"
+)
+
+// LOGIN-L2b-page: what the Bridge tells the Sign-in page. Closed words, the keys exactly, hashes and never a subject.
+
+func pageOf(t *testing.T, env func(string) string, readOnly bool) (m struct {
+	Missing  []string
+	State    string
+	Linked   []string
+	Socket   bool
+	Problem  bool
+	LinkRoom bool
+	TestGood bool
+	Issuer   string
+	ReadAs   string
+}, menu bool) {
+	t.Helper()
+	p := &loginPage{env: env, readOnly: readOnly, now: time.Now}
+	got, err := p.LoginPage(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Missing, m.State, m.Linked, m.Socket, m.Problem, m.LinkRoom, m.TestGood, m.Issuer, m.ReadAs = got.Missing, got.State, got.Linked, got.SocketOn, got.Problem, got.LinkRoom, got.TestGood, got.Issuer, got.ReadAs
+	return m, p.InMenu()
+}
+
+func TestThePageSourceNamesTheMissingKeysAndHasNoMenuEntryWithoutAnyLoginKey(t *testing.T) {
+	none := func(string) string { return "" }
+	m, menu := pageOf(t, none, false)
+	if menu || strings.Join(m.Missing, ",") != "console.login,console.login_providers,console.login_state_file,console.hosts" || m.Socket {
+		t.Fatalf("%+v menu=%v", m, menu)
+	}
+	m, menu = pageOf(t, func(k string) string {
+		if k == "CIRAK_CONSOLE_LOGIN_SOCKET" {
+			return "/run/x"
+		}
+		return ""
+	}, false)
+	if !menu || !m.Socket || len(m.Missing) != 4 {
+		t.Fatalf("a socket alone puts the page in the menu and names the keys: %+v menu=%v", m, menu)
+	}
+	if m, _ = pageOf(t, func(k string) string {
+		if k == "CIRAK_CONSOLE_LOGIN_SOCKET" {
+			return "/run/x"
+		}
+		return ""
+	}, true); m.Socket {
+		t.Error("a read-only process opens no socket")
+	}
+}
+
+func TestThePageSourceReadsTheStateAndGivesHashesNeverASubject(t *testing.T) {
+	r, st, _ := loginRig(t, "both")
+	env := func(k string) string {
+		if k == "CIRAK_CONSOLE_LOGIN_SOCKET" {
+			return "/run/cirak-login.sock"
+		}
+		return r.deps.env(k)
+	}
+	m, menu := pageOf(t, env, false)
+	if !menu || len(m.Missing) != 0 || m.Problem || m.State != loginstate.Draft || !m.Socket || !m.LinkRoom || m.Issuer == "" || strings.Contains(m.Issuer, "/") || len(m.Linked) != 0 {
+		t.Fatalf("%+v", m)
+	}
+	if err := st.Link("both", []string{"abc-123"}, "second-sub"); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = pageOf(t, env, false)
+	if len(m.Linked) != 1 || len(m.Linked[0]) != 12 || strings.Contains(strings.Join(m.Linked, ""), "second") {
+		t.Fatalf("%+v", m)
+	}
+	for _, s := range []string{"b", "c"} {
+		_ = st.Link("both", []string{"abc-123"}, s)
+	}
+	if m, _ = pageOf(t, env, false); m.LinkRoom {
+		t.Error("room to link although three are linked")
+	}
+}
+
+func TestThePageSourceSaysProblemForAnUnreadableStateAndNotAnError(t *testing.T) {
+	r, st, _ := loginRig(t, "both")
+	if err := os.WriteFile(st.Path, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := pageOf(t, func(k string) string { return r.deps.env(k) }, false)
+	if !m.Problem || m.State != "" {
+		t.Fatalf("%+v", m)
+	}
+}
+
+func TestThePageSourceSaysATestIsGoodOnlyWithinTenMinutes(t *testing.T) {
+	r, st, set := loginRig(t, "both")
+	env := func(k string) string { return r.deps.env(k) }
+	for age, want := range map[time.Duration]bool{2 * time.Minute: true, 9 * time.Minute: true, 11 * time.Minute: false, time.Hour: false} {
+		rec := loginstate.Record{Version: 1, State: loginstate.Tested, Digest: set.Digest, TestedAt: time.Now().UTC().Add(-age), TestedSub: "abc-123"}
+		b, _ := json.Marshal(rec)
+		if err := os.WriteFile(st.Path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m, _ := pageOf(t, env, false)
+		if m.State != loginstate.Tested || m.TestGood != want {
+			t.Errorf("age %v: state %q good %v, want good %v", age, m.State, m.TestGood, want)
+		}
+	}
+}

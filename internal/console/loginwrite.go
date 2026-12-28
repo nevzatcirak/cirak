@@ -25,7 +25,16 @@ const (
 	tmplLoginLink = "/login/link"
 )
 
+// tmplLoginUnlink removes one linked sign-in: the path names it by the twelve hex digits the page and `status` show (the hash of the issuer and the subject), the body is `{}`, and no proof is
+// needed (like `off`, it only closes a way in, and the state refuses the last one). LOGIN-L2b-page.
+const tmplLoginUnlink = "/login/unlink/{id}"
+
+var loginUnlinkPath = regexp.MustCompile(`^/login/unlink/([0-9a-f]{12})$`)
+
 func loginTemplate(p string) (string, bool) {
+	if loginUnlinkPath.MatchString(p) {
+		return tmplLoginUnlink, true
+	}
 	switch p {
 	case tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm:
 		return p, true
@@ -44,6 +53,8 @@ func loginAction(t string) string {
 		return "link"
 	case tmplLoginConfirm:
 		return "confirm"
+	case tmplLoginUnlink:
+		return "unlink"
 	}
 	return "test"
 }

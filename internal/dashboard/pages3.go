@@ -79,7 +79,7 @@ func (d *dash) health(ctx context.Context) (Health, error) {
 // mode, the token-expiry badge. A Source that cannot answer just leaves the badge out: the page never fails for it.
 func (d *dash) decorate(ctx context.Context, p *page) {
 	tb := d.topBarFor(ctx, p.Active)
-	p.TopLabel, p.Operator, p.TopBadge, p.Profiles, p.Workspaces, p.Projects = tb.TopLabel, tb.Operator, tb.TopBadge, tb.Profiles, tb.Workspaces, tb.Projects
+	p.TopLabel, p.Operator, p.TopBadge, p.Profiles, p.Workspaces, p.Projects, p.Signin = tb.TopLabel, tb.Operator, tb.TopBadge, tb.Profiles, tb.Workspaces, tb.Projects, tb.Signin
 }
 
 // topBar is what the header of every page needs (task #1646): the one header template (siteHeader) reads these names, so the pages that are not the shell's
@@ -94,10 +94,12 @@ type topBar struct {
 	Workspaces bool
 	// Projects: the project pages exist (LIMITS-FORM): the menu has a Projects item
 	Projects bool
+	// Signin: the console's login is configured or its socket is set (LOGIN-L2b-page): the menu has a Sign-in item
+	Signin bool
 }
 
 func (d *dash) topBarFor(ctx context.Context, active string) topBar {
-	tb := topBar{Active: active, TopLabel: d.label, Operator: operatorFrom(ctx), Profiles: d.profiles != nil, Workspaces: d.workspaces != nil, Projects: d.projects != nil}
+	tb := topBar{Active: active, TopLabel: d.label, Operator: operatorFrom(ctx), Profiles: d.profiles != nil, Workspaces: d.workspaces != nil, Projects: d.projects != nil, Signin: d.signin != nil && d.signin.InMenu()}
 	if h, err := d.health(ctx); err == nil && h.TokenExpires != nil {
 		b := expiryBadge(d.now().UTC(), *h.TokenExpires)
 		tb.TopBadge = &b

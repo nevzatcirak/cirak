@@ -255,3 +255,54 @@ func TestStatusListsTheLinkedIdentitiesAsHashesNeverTheSubject(t *testing.T) {
 		t.Fatalf("%d %q", code, r.out.String())
 	}
 }
+
+func TestTheLoginSocketUnlinksByHashAndRefusesWhatIsNotLinkedOrTheLastWayIn(t *testing.T) {
+	l := newLoginSockRig(t, "both")
+	cfgSubs := []string{"abc-123"}
+	for _, s := range []string{"second-sub", "third-sub"} {
+		if err := l.st.Link("both", cfgSubs, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	issuer := l.svc.cfg.Providers[0].Issuer
+	h2, h3 := loginstate.SubHash(issuer, "second-sub"), loginstate.SubHash(issuer, "third-sub")
+	// an id that is not linked, and a configured identity's hash, are refused with a closed word and change nothing
+	for _, id := range []string{strings.Repeat("0", 12), loginstate.SubHash(issuer, "abc-123")} {
+		if code, o := l.post("/login/unlink/"+id, `{}`); code != 409 || o["reason"] != "login_no_identity" {
+			t.Fatalf("%s: %d %v", id, code, o)
+		}
+	}
+	if r, _ := l.st.Read(); len(r.Linked) != 2 {
+		t.Fatalf("a refused unlink changed the state: %v", r.Linked)
+	}
+	// a path that is not twelve hex digits, a code, a body, a path without the id, and an id on another action do not exist
+	for _, bad := range []struct{ p, b string }{{"/login/unlink/" + h2[:11], `{}`}, {"/login/unlink/" + strings.ToUpper(h2), `{}`}, {"/login/unlink", `{}`}, {"/login/unlink/" + h2 + "/x", `{}`}, {"/login/off/" + h2, `{}`}, {"/login/test/" + h2, `{}`}} {
+		if code, _ := l.post(bad.p, bad.b); code != 404 {
+			t.Errorf("%s: %d", bad.p, code)
+		}
+	}
+	if code, o := l.post("/login/unlink/"+h2, `{"code":"0123456789abcdef0123"}`); code != 400 {
+		t.Errorf("a code on unlink: %d %v", code, o)
+	}
+	code, o := l.post("/login/unlink/"+h2, `{}`)
+	if code != 200 {
+		t.Fatalf("%d %v", code, o)
+	}
+	r, _ := l.st.Read()
+	if len(r.Linked) != 1 || r.Linked[0] != "third-sub" || r.State != loginstate.Draft {
+		t.Fatalf("after the unlink: %+v", r)
+	}
+	if hs, _ := o["linked"].([]any); len(hs) != 1 || hs[0] != h3 {
+		t.Errorf("the answer's hashes: %v", o)
+	}
+	b, _ := os.ReadFile(l.st.Path + ".audit")
+	if !strings.Contains(string(b), `"action":"unlinked"`) || !strings.Contains(string(b), h2) || strings.Contains(string(b), "second-sub") || strings.Contains(string(b), "third-sub") {
+		t.Errorf("audit: %s", b)
+	}
+	// under oidc the provider is the way in: an unlink would be the last way in only when no configured identity is left; the state decides
+	o2 := newLoginSockRig(t, "oidc")
+	_ = o2.st.Link("both", []string{"abc-123"}, "second-sub")
+	if code, o := o2.post("/login/unlink/"+loginstate.SubHash(o2.svc.cfg.Providers[0].Issuer, "second-sub"), `{}`); code != 409 || o["reason"] != "login_last_way_in" {
+		t.Errorf("under oidc: %d %v", code, o)
+	}
+}

@@ -39,7 +39,7 @@ func TestTheFourLoginTemplatesAreExactlyTheLoginSocketsAndNoOtherSocketGetsThem(
 			got = append(got, p)
 		}
 	}
-	if strings.Join(got, ",") != "/login/test,/login/on,/login/off,/login/link,/login/link/confirm" || len(WriteTemplates()) != 24 {
+	if strings.Join(got, ",") != "/login/test,/login/on,/login/off,/login/link,/login/link/confirm,/login/unlink/{id}" || len(WriteTemplates()) != 25 {
 		t.Fatalf("%v (%d templates)", got, len(WriteTemplates()))
 	}
 	// without console.login_socket a login POST does not exist
@@ -483,5 +483,49 @@ func TestANullBodyIsNotAnEmptyObject(t *testing.T) {
 	}
 	if len(r.sock.calls) != 0 {
 		t.Fatal("reached the socket")
+	}
+}
+
+// LOGIN-L2b-page: /login/unlink/{id} names one linked sign-in by its twelve-hex fingerprint in the PATH; the body is `{}`, there is no proof, and only the login socket is called.
+func TestUnlinkGoesToTheLoginSocketWithTheFingerprintInThePathAndAnEmptyBody(t *testing.T) {
+	r := newLoginSockRig(t, "both", oidctest.Knobs{})
+	r.sock.body = `{"linked":["0123456789ab","not a hash"],"junk":"x"}`
+	w := serve(r.g, wreq("/login/unlink/0123456789ab", `{}`))
+	if w.Code != 200 || w.Body.String() != `{"linked":["0123456789ab"]}` {
+		t.Fatalf("%d %q", w.Code, w.Body.String())
+	}
+	if len(r.sock.calls) != 1 || r.sock.calls[0].URL.Path != "/login/unlink/0123456789ab" || r.sock.bodies[0] != `{}` || r.sock.calls[0].Method != "POST" || r.sock.calls[0].URL.RawQuery != "" {
+		t.Fatalf("%+v %q", r.sock.calls, r.sock.bodies)
+	}
+	// a session of the gate's own login may unlink (it only closes a way in, like off)
+	r.turnOn(t)
+	r.p.SetSub(rigSub)
+	sess := r.l2Rig.login(t)
+	if w := serve(r.g, wreq("/login/unlink/0123456789ab", `{}`, asSession(sess))); w.Code != 200 {
+		t.Errorf("a session's unlink: %d", w.Code)
+	}
+	n := len(r.sock.calls)
+	// everything else does not reach the socket: a code, another body, a short or upper-case or longer id, a query, a trailing slash, GET
+	for name, q := range map[string]*http.Request{
+		"a code":      wreq("/login/unlink/0123456789ab", `{"code":"`+codeOK+`"}`),
+		"a body":      wreq("/login/unlink/0123456789ab", `{"id":"x"}`),
+		"short":       wreq("/login/unlink/0123456789a", `{}`),
+		"upper":       wreq("/login/unlink/0123456789AB", `{}`),
+		"long":        wreq("/login/unlink/0123456789abc", `{}`),
+		"slash":       wreq("/login/unlink/0123456789ab/", `{}`),
+		"a query":     wreq("/login/unlink/0123456789ab?x=1", `{}`),
+		"no id":       wreq("/login/unlink", `{}`),
+		"escaped":     wreq("/login/unlink/0123456789%61b", `{}`),
+		"no operator": wreq("/login/unlink/0123456789ab", `{}`, func(q *http.Request) { q.Header.Del(HeaderGate) }),
+	} {
+		if w := serve(r.g, q); w.Code == 200 {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+	}
+	if len(r.sock.calls) != n {
+		t.Errorf("a refused unlink reached the socket: %d calls", len(r.sock.calls)-n)
+	}
+	if w := serve(r.g, bare("GET", "/login/unlink/0123456789ab")); w.Code == 200 {
+		t.Error("a GET of the unlink template")
 	}
 }

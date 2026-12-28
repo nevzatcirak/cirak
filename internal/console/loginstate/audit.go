@@ -20,6 +20,8 @@ const (
 	ActionCode   = "code"   // `code`: a one-time shell code was made (LOGIN-L2b-2)
 	ActionLink   = "link"   // the console asked for a link ticket
 	ActionLinked = "linked" // a person confirmed the link of a subject (its hash is in the line)
+	// ActionUnlinked is the removal of a linked subject (its hash is in the line); LOGIN-L2b-page.
+	ActionUnlinked = "unlinked"
 
 	OutcomeDone    = "done"
 	OutcomeRefused = "refused"
@@ -69,7 +71,7 @@ func (s *Store) AuditSub(action, outcome string, err error, uid int, operator, s
 		return ErrNoStateFile
 	}
 	switch action {
-	case ActionTicket, ActionOn, ActionOff, ActionReset, ActionCode, ActionLink, ActionLinked:
+	case ActionTicket, ActionOn, ActionOff, ActionReset, ActionCode, ActionLink, ActionLinked, ActionUnlinked:
 	default:
 		return errors.New("login_audit_action")
 	}
