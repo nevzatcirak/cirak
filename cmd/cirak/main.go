@@ -342,6 +342,12 @@ func main() {
 		log.Fatal(err)
 	}
 	defer mhub.Close()
+	// LOGIN-L2b-2 (D161): the console login's write socket (test, on, off, link); inert unless console.login_socket is set.
+	lgsock, err := openLoginSocket(env, loginServiceFromEnv(env), cfg.readOnly)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer lgsock.Close()
 	// D91 (task #1448): the add-worker socket, and the end of an add whose restart brought this Bridge up.
 	wsvc := workerAddServiceFromEnv(env, cfg.readOnly)
 	wsock, err := openWorkersSocket(env, wsvc, cfg.readOnly)

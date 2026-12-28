@@ -1,0 +1,15 @@
+environment source: this process (your shell). Use --from-unit <name> for what a service sees.
+config: using @DIR@/config.json
+ok       ingress settings (listen, mode, token lifetime)
+ok       token source readable, private and long enough
+ok       harness.opencode (url and credentials shape)
+ok       acl (1 root(s); admission: acl list (1 session(s)); roots owned by root or the service user and readable)
+ok       writer.lock_dir is a private directory
+ok       harness.claude is off
+ok       lifecycle is off
+ok       workspace provider host
+ok       projects are off
+ok       dashboard settings
+ok       permission relay and incarnation
+ok       liveness thresholds (no_progress_s, tool_long_s)
+result: clean

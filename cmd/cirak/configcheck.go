@@ -210,6 +210,8 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	// EnvironmentFile=) is UNVERIFIED, never PASS.
 	token, tokenKnown := "", false
 	switch {
+	case authModeOf(env) == security.ModeOAuth: // ADR-039 S5: no static token to find, read or time (a leftover one is named by checkOAuthAuth, unread)
+		rep.ok("token: not used (auth.mode=oauth has no static token)")
 	case unresolved(ld, "token.credential"):
 		if fromSrc {
 			rep.unverified("token: the unit delivers it as a systemd credential; `systemctl show` does not expose $CREDENTIALS_DIRECTORY, so this command cannot resolve it and never reads /run/credentials (check the token file the credential is loaded from)")
@@ -253,6 +255,7 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 		}
 	}
 
+	checkOAuthAuth(rep, env, uid) // ADR-039 S5: nothing in bearer mode
 	checkOpenCode(rep, ld, env, unit)
 	roots, sessions := checkACL(rep, env, uid, unit)
 	checkWriter(rep, env, sessions, cfg.readOnly, uid)
@@ -549,7 +552,7 @@ func checkConsoleLogin(rep *report, env func(string) string, uid int) {
 		rep.refuse("console.login=%s needs console.login_state_file, an absolute clean path: the provider is on only after a test, and the state is kept there", c.Login)
 		return
 	}
-	if err := console.CheckWayIn(c); err != nil { // LOGIN-L2: the last way in
+	if err := console.CheckWayIn(c, uint32(uid)); err != nil { // LOGIN-L2: the last way in
 		rep.refuse("%v", err)
 		return
 	}

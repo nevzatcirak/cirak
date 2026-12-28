@@ -32,6 +32,8 @@ const (
 	EnvLoginProviders = "CIRAK_CONSOLE_LOGIN_PROVIDERS"
 	// EnvLoginStateFile is console.login_state_file (LOGIN-L2): the file with the provider's state.
 	EnvLoginStateFile = "CIRAK_CONSOLE_LOGIN_STATE_FILE"
+	// EnvLoginSocket is console.login_socket (LOGIN-L2b-2, D161): the dedicated socket of the console login's POST templates.
+	EnvLoginSocket = "CIRAK_CONSOLE_LOGIN_SOCKET"
 )
 
 // Config is the gate's configuration: the S1 subset of the console.* keys.
@@ -54,6 +56,8 @@ type Config struct {
 	Providers []config.ConsoleLoginProvider
 	// LoginStateFile is console.login_state_file: where the provider's state (draft, tested, on) and the reset's mark are kept (LOGIN-L2). Required with login=both or oidc.
 	LoginStateFile string
+	// LoginSocket is console.login_socket (LOGIN-L2b-2, D161): the Bridge's guarded socket for the login's writes (test, on, off, link); empty means the console cannot write the login state.
+	LoginSocket string
 }
 
 // ConfigFromEnv reads the console.* values through the injected environment (the effective configuration of ADR-027).
@@ -67,6 +71,7 @@ func ConfigFromEnv(env func(string) string) (Config, error) {
 	}
 	c.Login = env(EnvLogin)
 	c.LoginStateFile = env(EnvLoginStateFile)
+	c.LoginSocket = env(EnvLoginSocket)
 	if raw := env(EnvLoginProviders); raw != "" {
 		ps, err := config.ParseConsoleLoginProviders(raw)
 		if err != nil {
@@ -144,6 +149,19 @@ func (c Config) Validate() error {
 			if c.WorkspacesSocket == other {
 				return errors.New("console.workspaces_socket must not be the dashboard, projects, extensions, workers or profiles socket: each write surface has its own socket")
 			}
+		}
+	}
+	if c.LoginSocket != "" {
+		if !filepath.IsAbs(c.LoginSocket) || filepath.Clean(c.LoginSocket) != c.LoginSocket {
+			return errors.New("console.login_socket must be an absolute, clean path")
+		}
+		for _, other := range []string{c.Socket, c.ProjectsSocket, c.ExtensionsSocket, c.WorkersSocket, c.ProfilesSocket, c.WorkspacesSocket} {
+			if c.LoginSocket == other {
+				return errors.New("console.login_socket must not be the dashboard, projects, extensions, workers, profiles or workspaces socket: each write surface has its own socket")
+			}
+		}
+		if c.LoginStateFile == "" {
+			return errors.New("console.login_socket needs console.login_state_file: the writes are to the state file")
 		}
 	}
 	if err := config.ValidateConsoleLoginMode(c.Login); err != nil {

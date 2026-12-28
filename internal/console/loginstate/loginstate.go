@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -47,6 +48,9 @@ var (
 	ErrBadState    = errors.New("login_state_file")    // the file is not a state file of this version
 	ErrNoStateFile = errors.New("login_no_state_file") // console.login_state_file is not set
 	ErrNoTicket    = errors.New("login_no_ticket")     // the test ticket is wrong, used or old
+	ErrNoCode      = errors.New("login_no_code")       // the shell code is wrong, used or old (LOGIN-L2b-2)
+	ErrLinkFull    = errors.New("login_link_full")     // the provider already has four identities
+	ErrLinkKnown   = errors.New("login_link_known")    // the subject is already an identity of the provider
 )
 
 // Record is the file's content.
@@ -65,7 +69,25 @@ type Record struct {
 	// The ticket is what makes a test the act of a person with a shell (D144): the test route is outside forward-auth, so it cannot read a proxy identity.
 	TicketHash  string    `json:"ticket_hash,omitempty"`
 	TicketUntil time.Time `json:"ticket_until,omitzero"`
+	// LinkHash and LinkUntil are the link ticket's own slot (LOGIN-L2b-2, FIX-2234): a test ticket never replaces it and it never replaces a test ticket.
+	LinkHash  string    `json:"link_hash,omitempty"`
+	LinkUntil time.Time `json:"link_until,omitzero"`
+	// Linked are the subjects the console linked beside the configured identities (LOGIN-L2b-2, D161): after a fresh login at the provider. At most MaxLinked. They are identities of the
+	// provider like the configured ones, so linking changes the settings and returns the provider to draft.
+	Linked []string `json:"linked,omitempty"`
+	// CodeHash and CodeUntil are the one-time code a shell asked for (NewCode): the proof of a person with a shell that a write from the GitHub (proxy) path needs, which proves no fresh login (D161 item 2).
+	CodeHash  string    `json:"code_hash,omitempty"`
+	CodeUntil time.Time `json:"code_until,omitzero"`
 }
+
+// KindLink is the ticket kind of the link route; the test route's tickets have no kind.
+const KindLink = "link"
+
+// MaxLinked is how many identities the console may link beside the configured ones; the sum stays within config.MaxLoginIdentities (4), so one configured identity leaves three.
+const MaxLinked = 3
+
+// CodeFor is how long a shell code is good for.
+const CodeFor = 10 * time.Minute
 
 // TicketFor is how long a test ticket is good for.
 const TicketFor = 10 * time.Minute
@@ -87,14 +109,35 @@ func (r Record) Valid() bool {
 	if r.TicketHash != "" && !digestRE.MatchString(r.TicketHash) {
 		return false
 	}
+	if r.LinkHash != "" && !digestRE.MatchString(r.LinkHash) {
+		return false
+	}
+	if r.CodeHash != "" && !digestRE.MatchString(r.CodeHash) {
+		return false
+	}
+	if len(r.Linked) > MaxLinked {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, l := range r.Linked {
+		if !subRE.MatchString(l) || seen[l] {
+			return false
+		}
+		seen[l] = true
+	}
 	return true
 }
 
 // Store is the file and the clock. One Store is used by one process; the lock keeps its own read-change-write whole.
 type Store struct {
 	Path string
-	Now  func() time.Time
-	mu   sync.Mutex
+	// Place, when set, is the service user whose place rules ReadCached applies again whenever it has to read the file (FIX-2226); nil: not checked there.
+	Place  *uint32
+	Now    func() time.Time
+	mu     sync.Mutex
+	reads  atomic.Int64 // files read by Read (a test counts them)
+	cmu    sync.Mutex   // the cache of ReadCached
+	cached *cachedRecord
 	// afterRead is a test hook: it runs in Test between the read and the write.
 	afterRead func()
 }
@@ -112,7 +155,8 @@ func (s *Store) Read() (Record, error) {
 	if s == nil || s.Path == "" {
 		return Record{}, ErrNoStateFile
 	}
-	f, err := os.OpenFile(s.Path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	s.reads.Add(1)
+	f, err := os.OpenFile(s.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // a FIFO must not block the gate
 	if errors.Is(err, os.ErrNotExist) {
 		return Record{Version: 1, State: Draft}, nil
 	}
@@ -252,7 +296,7 @@ func (s *Store) Test(set Settings, sub string) error {
 		s.afterRead()
 	}
 	if r.Digest != set.Digest {
-		r = Record{Version: 1, State: Draft, Digest: set.Digest, Forced: r.Forced, ResetAt: r.ResetAt}
+		r = Record{Version: 1, State: Draft, Digest: set.Digest, Forced: r.Forced, ResetAt: r.ResetAt, Linked: r.Linked, CodeHash: r.CodeHash, CodeUntil: r.CodeUntil}
 	}
 	if r.State != On {
 		r.State = Tested
@@ -262,7 +306,13 @@ func (s *Store) Test(set Settings, sub string) error {
 }
 
 // On turns the provider on. It needs a test of exactly these settings, passed at most ten minutes ago. It also ends the reset's mark: the provider is the way in again.
-func (s *Store) On(set Settings) error {
+func (s *Store) On(set Settings) error { return s.on(set, "", false) }
+
+// OnWith is On for the console: it spends the one-time shell code in the same write, and only when the test stands. A code is not spent by a refusal of the state (the person asks again
+// without a new code), and a wrong code turns nothing on.
+func (s *Store) OnWith(set Settings, code string) error { return s.on(set, code, true) }
+
+func (s *Store) on(set Settings, code string, withCode bool) error {
 	unlock, err := s.lock()
 	if err != nil {
 		return err
@@ -277,6 +327,11 @@ func (s *Store) On(set Settings) error {
 	}
 	if s.now().Sub(r.TestedAt) > TestedFor || r.TestedAt.After(s.now().Add(time.Minute)) {
 		return ErrTestStale
+	}
+	if withCode {
+		if err := s.spendCode(&r, code); err != nil {
+			return err
+		}
 	}
 	r.State, r.Forced = On, false
 	return s.write(r)
@@ -317,7 +372,7 @@ func (s *Store) Reset() error {
 	var last error
 	for i := 0; i < 5; i++ {
 		r, _ := s.Read() // a file that cannot be read is replaced
-		if last = s.write(Record{Version: 1, State: Draft, Digest: r.Digest, Forced: true, ResetAt: s.now().UTC()}); last != nil {
+		if last = s.write(Record{Version: 1, State: Draft, Digest: r.Digest, Forced: true, ResetAt: s.now().UTC(), Linked: r.Linked}); last != nil {
 			return last
 		}
 		if back, err := s.Read(); err == nil && back.Forced && back.State == Draft {
@@ -328,7 +383,13 @@ func (s *Store) Reset() error {
 }
 
 // NewTicket makes the one test ticket (it replaces any earlier): the returned value is shown once, only its hash is kept.
-func (s *Store) NewTicket() (string, error) {
+func (s *Store) NewTicket() (string, error) { return s.NewTicketFor("") }
+
+// NewTicketFor is NewTicket for a kind: "" (the test route) or KindLink (the link route).
+func (s *Store) NewTicketFor(kind string) (string, error) {
+	if kind != "" { // the link ticket is made by NewLinkTicket, which spends the shell code in the same write
+		return "", ErrNoTicket
+	}
 	unlock, err := s.lock()
 	if err != nil {
 		return "", err
@@ -354,7 +415,10 @@ func (s *Store) NewTicket() (string, error) {
 var ticketRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // TakeTicket spends the test ticket: it must be the one asked for, not used and not old. It is gone after the first try that names it rightly; a wrong value spends nothing.
-func (s *Store) TakeTicket(ticket string) error {
+func (s *Store) TakeTicket(ticket string) error { return s.TakeTicketFor(ticket, "") }
+
+// TakeTicketFor is TakeTicket for a kind: a ticket made for the other route is refused and spends nothing.
+func (s *Store) TakeTicketFor(ticket, kind string) error {
 	unlock, err := s.lock()
 	if err != nil {
 		return ErrNoTicket
@@ -364,13 +428,20 @@ func (s *Store) TakeTicket(ticket string) error {
 		return ErrNoTicket
 	}
 	r, err := s.Read()
-	if err != nil || r.TicketHash == "" {
+	if err != nil {
+		return ErrNoTicket
+	}
+	hash, until := &r.TicketHash, &r.TicketUntil
+	if kind == KindLink {
+		hash, until = &r.LinkHash, &r.LinkUntil
+	}
+	if *hash == "" {
 		return ErrNoTicket
 	}
 	h := sha256.Sum256([]byte(ticket))
-	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(h[:])), []byte(r.TicketHash)) != 1 || s.now().After(r.TicketUntil) {
+	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(h[:])), []byte(*hash)) != 1 || s.now().After(*until) {
 		return ErrNoTicket
 	}
-	r.TicketHash, r.TicketUntil = "", time.Time{}
+	*hash, *until = "", time.Time{}
 	return s.write(r)
 }

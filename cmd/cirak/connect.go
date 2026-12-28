@@ -163,9 +163,20 @@ func runConnect(args []string, d connectDeps) int {
 func (c *connector) connectorValues(url string, env func(string) string) {
 	c.say("Connector values (Claude Chat, custom connector):")
 	c.say("  URL:     %s", url)
+	mode := authModeOf(env)
+	if mode == security.ModeOAuth { // ADR-039 S5: no static token, so no header and no token to show
+		c.say("  Auth:    %s", oauthConnectorAuth)
+		return
+	}
 	c.say("  Header:  Authorization: Bearer <%s>", tokenReference(env))
 	c.tokenSection(env)
+	if mode == security.ModeBoth {
+		c.say("  Or OAuth, \"Your own OAuth client\": the client id and secret that `cirak oauth client` printed")
+	}
 }
+
+// oauthConnectorAuth is the values screen's line for auth.mode=oauth: where the connector's credentials come from.
+const oauthConnectorAuth = "OAuth, \"Your own OAuth client\": the client id and secret that `cirak oauth client` printed; there is no header and no token"
 
 func tokenReference(env func(string) string) string {
 	switch {
@@ -304,6 +315,9 @@ func (c *connector) tunnelFlow(l *loaded, env func(string) string, scfg serviceC
 		proc.Stop()
 		return code
 	}
+	if authModeOf(env) == security.ModeBoth {
+		c.say("auth.mode=both: an OAuth grant is bound to the connector's address, so every OAuth grant made for this address is refused after the tunnel restarts; the static token keeps working.")
+	}
 	c.connectorValues(origin+"/mcp", env)
 	c.say("Quick tunnel (experimental): the address changes every time the tunnel starts.")
 	c.say("Keep this command running: when it ends the address stops working, and the connector must be removed and added again.")
@@ -322,6 +336,9 @@ type tunnelPre struct {
 func (c *connector) preconditions(path string, env func(string) string) (tunnelPre, int) {
 	var p tunnelPre
 	fail := func(format string, a ...any) (tunnelPre, int) { return p, c.fail(format, a...) }
+	if authModeOf(env) == security.ModeOAuth { // ADR-039 S5: every grant is bound to the address it was made for, and a quick tunnel has a new one at every start
+		return fail("connect --tunnel is refused in auth.mode=oauth: the quick-tunnel address changes every time the tunnel starts, and every OAuth grant is bound to the address it was made for. Use your own public host (docs/deploy/PRIVATE_HTTPS_PREPARATION.md)")
+	}
 	originDir := filepath.Join(filepath.Dir(path), "origin")
 	ownCert, ownKey := filepath.Join(originDir, "origin.crt"), filepath.Join(originDir, "origin.key")
 	cert, key, origin := env("CIRAK_TLS_CERT"), env("CIRAK_TLS_KEY"), env("CIRAK_PUBLIC_ORIGIN")

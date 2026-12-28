@@ -206,3 +206,33 @@ func TestTheProfilesAndWorkersSocketsAreNeverTheSamePath(t *testing.T) {
 		t.Errorf("the refusal does not come from the workers socket check: %v", err)
 	}
 }
+
+// LOGIN-L2b-2 (D161): console.login_socket is optional, absolute and clean, none of the other sockets, and needs the state file it writes.
+func TestLoginSocketKeyIsOptionalAbsoluteItsOwnSocketAndNeedsTheStateFile(t *testing.T) {
+	c, err := load(goodEnv())
+	if err != nil || c.LoginSocket != "" {
+		t.Fatalf("unset: %+v %v", c, err)
+	}
+	ok := goodEnv()
+	ok["CIRAK_CONSOLE_LOGIN_SOCKET"] = "/run/user/1000/cirak/login.sock"
+	ok["CIRAK_CONSOLE_LOGIN_STATE_FILE"] = "/var/lib/cirak/console-login.json"
+	if c, err := load(ok); err != nil || c.LoginSocket != "/run/user/1000/cirak/login.sock" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	for name, v := range map[string]string{"relative": "login.sock", "unclean": "/run/x/../login.sock", "trailing slash": "/run/x/", "the dashboard socket": "/run/user/1000/cirak/dashboard.sock",
+		"the profiles socket": "/run/user/1000/cirak/profiles.sock", "the workspaces socket": "/run/user/1000/cirak/workspaces.sock"} {
+		e := goodEnv()
+		e["CIRAK_CONSOLE_PROFILES_SOCKET"] = "/run/user/1000/cirak/profiles.sock"
+		e["CIRAK_CONSOLE_WORKSPACES_SOCKET"] = "/run/user/1000/cirak/workspaces.sock"
+		e["CIRAK_CONSOLE_LOGIN_STATE_FILE"] = "/var/lib/cirak/console-login.json"
+		e["CIRAK_CONSOLE_LOGIN_SOCKET"] = v
+		if _, err := load(e); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	no := goodEnv()
+	no["CIRAK_CONSOLE_LOGIN_SOCKET"] = "/run/user/1000/cirak/login.sock"
+	if _, err := load(no); err == nil {
+		t.Error("a login socket with no state file")
+	}
+}
