@@ -235,14 +235,14 @@ func TestASignInStillAsksForNoFreshLoginAndAnOldAuthTimeDoesNotRefuseIt(t *testi
 
 func TestTheRecordSaysWhatL3BuiltAndWhatItDoesNot(t *testing.T) {
 	s := readLoginRecord(t)
-	i := strings.Index(s, "## 13. Slice L3 as built")
+	i := strings.Index(s, "## 14. Slice L3 as built")
 	if i < 0 {
-		t.Fatal("no section 13")
+		t.Fatal("no section 14")
 	}
 	for _, w := range []string{"/login/oidc/stepup", "`prompt=login` and `max_age=0`", "`stepup_stale`", "`stepup_identity`", "`stepup_session`", "single use", "`freshLogin`", "keeps the pairing code", "StepUpOK",
 		"not built here", "DESIGN-QUESTION", "does not exist", "ahead of now", "ten minutes"} {
 		if !strings.Contains(s[i:], w) {
-			t.Errorf("section 13 does not say %q", w)
+			t.Errorf("section 14 does not say %q", w)
 		}
 	}
 	if !strings.HasSuffix(s, "\n") || strings.HasSuffix(s, "\n\n") {

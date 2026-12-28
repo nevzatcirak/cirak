@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"regexp"
+
+	"github.com/nevzatcirak/cirak/internal/console/loginsettings"
 )
 
 // LOGIN-L2b-2 (D161, ADR-031 A4 section 4): the four templates of the console login's write socket (console.login_socket), proxied ONLY to it, with every check of the S5 write surface (Host,
@@ -36,7 +38,7 @@ func loginTemplate(p string) (string, bool) {
 		return tmplLoginUnlink, true
 	}
 	switch p {
-	case tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm:
+	case tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginSettings:
 		return p, true
 	}
 	return "", false
@@ -55,11 +57,15 @@ func loginAction(t string) string {
 		return "confirm"
 	case tmplLoginUnlink:
 		return "unlink"
+	case tmplLoginSettings:
+		return "settings"
 	}
 	return "test"
 }
 
-func loginNeedsProof(t string) bool { return t == tmplLoginOn || t == tmplLoginLink }
+func loginNeedsProof(t string) bool {
+	return t == tmplLoginOn || t == tmplLoginLink || t == tmplLoginSettings
+}
 
 var loginCode = regexp.MustCompile(`^[0-9a-f]{20}$`)
 
@@ -104,6 +110,11 @@ func encodeLoginBody(code string) []byte {
 // (`stepup`); the proxy path needs the code for those two and none for the others (`code`). A body that does not decode is left to canonicalBody (`json`).
 func loginProofRefusal(t, via string, raw []byte) string {
 	code, ok := DecodeLoginBody(raw)
+	if t == tmplLoginSettings {
+		var sb LoginSettingsBody
+		sb, ok = DecodeLoginSettings(raw)
+		code = sb.Code
+	}
 	if !ok {
 		return ""
 	}
@@ -159,4 +170,66 @@ func cleanLoginAnswer(status int, answer []byte) []byte {
 	}
 	b, _ := json.Marshal(out)
 	return b
+}
+
+// tmplLoginSettings writes the provider's settings (LOGIN-L2b-3, D161 item 1): the issuer, the client ID, the client secret (write-only: it goes in, it never comes out), the one subject of the
+// person and a name for it. It needs the proof like `on` and `link` (a code from a shell; from a session of the gate's own login `stepup`), changes the provider to draft whatever it was, and
+// its answer is `{}`: the page says the console must be restarted to read the new settings.
+const tmplLoginSettings = "/login/settings"
+
+// LoginSettingsBody is the body of /login/settings, with the code. ClientSecret may be empty after the first setup (the secret stays as it is).
+type LoginSettingsBody struct {
+	Issuer       string `json:"issuer"`
+	ClientID     string `json:"client_id"`
+	ClientSecret string `json:"client_secret"`
+	Sub          string `json:"sub"`
+	Name         string `json:"name"`
+	Code         string `json:"code"`
+}
+
+const loginSettingsFieldMax = 512
+
+// DecodeLoginSettings decodes exactly one object with exactly the six keys of LoginSettingsBody, each once, written as here, each a string of at most 512 bytes, no escape and nothing after it.
+// Every field but the secret and the name must be non-empty; the code is empty (the gate then answers `code`) or the shell code's shape. It checks shapes only: the Bridge checks every value again, and the secret is never in an error.
+func DecodeLoginSettings(raw []byte) (LoginSettingsBody, bool) {
+	var out LoginSettingsBody
+	if bytes.IndexByte(raw, '\\') >= 0 {
+		return out, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return out, false
+	}
+	seen := map[string]bool{}
+	dst := map[string]*string{"issuer": &out.Issuer, "client_id": &out.ClientID, "client_secret": &out.ClientSecret, "sub": &out.Sub, "name": &out.Name, "code": &out.Code}
+	for dec.More() {
+		kt, err := dec.Token()
+		k, isStr := kt.(string)
+		if err != nil || !isStr || dst[k] == nil || seen[k] {
+			return LoginSettingsBody{}, false
+		}
+		seen[k] = true
+		vt, err := dec.Token()
+		v, isStr := vt.(string)
+		if err != nil || !isStr || len(v) > loginSettingsFieldMax {
+			return LoginSettingsBody{}, false
+		}
+		*dst[k] = v
+	}
+	if t, err := dec.Token(); err != nil || t != json.Delim('}') {
+		return LoginSettingsBody{}, false
+	}
+	if _, err := dec.Token(); err != io.EOF || len(seen) != len(dst) {
+		return LoginSettingsBody{}, false
+	}
+	if out.Issuer == "" || out.ClientID == "" || out.Sub == "" || (out.Code != "" && !loginCode.MatchString(out.Code)) || (out.ClientSecret != "" && !loginsettings.ValidSecret(out.ClientSecret)) {
+		return LoginSettingsBody{}, false
+	}
+	return out, true
+}
+
+// EncodeLoginSettings is the one form the socket receives: the six keys in a fixed order.
+func EncodeLoginSettings(b LoginSettingsBody) []byte {
+	out, _ := json.Marshal(b)
+	return out
 }
