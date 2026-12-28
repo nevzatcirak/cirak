@@ -39,7 +39,7 @@ Expect `result: clean` (or the warnings below). In `bearer` the output is the sa
    cirak config check
    ```
 
-   Expect `auth.mode=both: /mcp takes the static token or an OAuth access token` and a warning `oauth store: no store file yet`. The static token keeps working: nothing breaks.
+   Expect `auth.mode=both: /mcp takes the static token or an OAuth access token` and a warning `oauth store: no store file yet`. The static token keeps working: nothing breaks. **Run it as the service user.** Run as another user, `config check` cannot see a corrupt store file or one that another user owns, and it can exit 0 for a store the Bridge would refuse to start with; a host script that swaps a configuration in when `config check` exits 0 must run it as the service user too.
 
 4. Register the connector's client (it prints its id and secret **once**; only a hash is kept):
 
@@ -118,7 +118,7 @@ Stay in `both` while you watch: the audit shows `oauth_token` lines with `refres
 
 1. To `both`. `cirak token rotate` needs a token file that the config names, and it only looks at the file (it never reads it), so:
    1. Set `"mode": "both"` and put `token.file` back in the config, naming the file you kept in section 2. If you deleted it, make an empty one at the same path first (it is never used as a token): `install -m 0600 /dev/null <the old token.file path>` (in the same private directory).
-   2. Make the new token and its deadline (it writes a new file next to the old one and points `token.file` and `token.expires` at it):
+   2. Make the new token and its deadline (it writes a new file next to the old one and points `token.file` and `token.expires` at it; the deadline is **168 hours** from now, or `limits.token_max_lifetime` when that is smaller, and the header connector stops working after it, so rotate again before then):
 
       ```sh
       cirak token rotate

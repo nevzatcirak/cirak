@@ -75,3 +75,38 @@ func TestTheGateGivesItsLoginStateStoreThePlaceOfTheServiceUser(t *testing.T) {
 		t.Fatal("a second loginstate.Store is built in server.go: check its Place too")
 	}
 }
+
+// NITS-26 (review #2247 P3-3): one pending link for an operator, a new one replacing it, and at most eight at once.
+func TestAtMostEightPendingLinksAndANewOneReplacesTheOperatorsOwn(t *testing.T) {
+	now := time.Date(2027, 1, 4, 10, 0, 0, 0, time.UTC)
+	l := &oidcLogin{o: OIDCOptions{State: linkStateStub{}}, now: func() time.Time { return now }, pend: map[string]*pendingLink{}}
+	for i := 0; i < maxPendingLinks; i++ {
+		if _, ok := l.newPending("op-"+string(rune('a'+i)), "t"); !ok {
+			t.Fatalf("pending link %d refused", i)
+		}
+	}
+	if _, ok := l.newPending("op-z", "t"); ok {
+		t.Fatal("a ninth operator got a pending link")
+	}
+	old := l.pend["op-a"]
+	if _, ok := l.newPending("op-a", "t2"); !ok {
+		t.Fatal("an operator who has one could not replace it")
+	}
+	if l.pend["op-a"] == old || len(l.pend) != maxPendingLinks {
+		t.Fatalf("the replaced link stayed or another was added: %d", len(l.pend))
+	}
+	// ten minutes on, the old ones end and a new operator may start one
+	now = now.Add(pendingLinkTTL + time.Second)
+	if _, ok := l.newPending("op-z", "t"); !ok {
+		t.Fatal("old pending links were not purged")
+	}
+}
+
+// NITS-26 (review #2247 P3-3): of the socket's answer the gate passes at most three hashes of the shape of a fingerprint, and nothing else.
+func TestTheGatePassesAtMostThreeFingerprintsOfTheSocketsAnswer(t *testing.T) {
+	in := `{"linked":["0123456789ab","not-a-hash","ba9876543210","0000000000aa","1111111111bb","2222222222cc"],"junk":"x","ticket":"not a ticket"}`
+	got := string(cleanLoginAnswer(200, []byte(in)))
+	if got != `{"linked":["0123456789ab","ba9876543210","0000000000aa"]}` {
+		t.Fatalf("%s", got)
+	}
+}
