@@ -194,3 +194,31 @@ func TestS1PlacesAndSectionsWithEverySource(t *testing.T) {
 		t.Errorf("bare console: %s", got)
 	}
 }
+
+// The phone (under 60rem): the four places are the bar at the bottom of the screen, fixed, with room left under the page; on the desktop they are the row of the header.
+func TestS1OnAPhoneThePlacesAreTheBottomBarAndTheDesktopHasThemInTheHeader(t *testing.T) {
+	css := cssComment.ReplaceAllString(readCSS(t, embeddedCSS), "")
+	const phone = "@media (max-width: 59.99rem) >> "
+	body := func(sel string) string {
+		for _, r := range flatRules(css) {
+			if r.Sel == sel {
+				return r.Body
+			}
+		}
+		return ""
+	}
+	if b := body(phone + ".bar > nav"); !strings.Contains(b, "position: fixed") || !strings.Contains(b, "inset: auto 0 0 0") {
+		t.Errorf("the phone's nav is not fixed at the bottom: %q", b)
+	}
+	if b := body(phone + "body"); !strings.Contains(b, "padding-bottom") {
+		t.Errorf("the phone's page has no room under the bar: %q", b)
+	}
+	if b := body(".bar > nav"); strings.Contains(b, "fixed") {
+		t.Errorf("the desktop's nav is fixed: %q", b)
+	}
+	for _, sel := range []string{".bar > nav a[aria-current=\"page\"]", ".subnav a[aria-current=\"page\"]"} {
+		if b := body(sel); !strings.Contains(b, "color: var(--primary)") {
+			t.Errorf("%s is not in the action colour: %q", sel, b)
+		}
+	}
+}
