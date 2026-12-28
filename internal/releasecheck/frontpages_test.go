@@ -133,12 +133,14 @@ func TestTheQuickstartFollowsAPersonsFirstHour(t *testing.T) {
 		last = i
 	}
 	for _, w := range []string{"**The Docker way comes first soon.**", "Workspace root [", "Press Enter to accept", "Show the token now so you can paste it into Claude? [y/N]", "valid for 7 days",
-		"journalctl --user -u cirak.service", "cirak doctor", "[docs/runbooks/bridge-down.md](runbooks/bridge-down.md)", "a public HTTPS address", "cirak upgrade", "--valid-for", "rootless"} {
+		"journalctl --user -u cirak.service", "cirak doctor", "[docs/runbooks/bridge-down.md](https://github.com/nevzatcirak/cirak/blob/main/docs/runbooks/bridge-down.md)", "a public HTTPS address", "--valid-for", "rootless",
+		// FIX-2394-2 (task #2408, P2-2 and P3 of #2404): rc.26 cannot read the release list, so the page says --version until rc.27; a rotated token needs a restart
+		"cirak upgrade --version v0.1.0-rc.", "`--channel rc` works from rc.27 on", "the old token stays valid until `cirak restart`"} {
 		if !strings.Contains(q, w) {
 			t.Errorf("the quickstart does not say %q", w)
 		}
 	}
-	for _, bad := range []string{"--valid-for 168h", "§"} {
+	for _, bad := range []string{"--valid-for 168h", "§", "(`--channel rc` for the newest release candidate)", "small pages of"} {
 		if strings.Contains(q, bad) {
 			t.Errorf("the quickstart says %q", bad)
 		}
