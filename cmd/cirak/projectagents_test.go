@@ -172,6 +172,9 @@ func TestTheProjectPagesSourceIsGivenTheEnsurersReaderAndTheRunSlots(t *testing.
 	if !strings.Contains(string(b), "ens.projectWorkspaces(ctx, project, prov.AgentRunning)") {
 		t.Error("projectpages.go does not give the page the agents of a project's workspaces")
 	}
+	if !strings.Contains(string(b), "\tp.archiveOn = agentArchiveOn(env, rt)\n") { // AGENT-ARCHIVE-BTN: the archive switch is the socket's and the artifact directory's (agentArchiveOn, tested above)
+		t.Error("projectpages.go does not give the page the archive switch")
+	}
 }
 
 // task #2075 (SPLIT-1 is in main): the page lists every workspace of the project, `main` first and then the further names in order, each with its own agents in its own directory.
