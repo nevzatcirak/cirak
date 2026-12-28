@@ -34,9 +34,6 @@ func (p *Provider) BeginAgentArchive(ctx context.Context, id workspace.ID, agent
 	if !workspace.ValidID(string(id)) || !archiveAgentName.MatchString(agent) {
 		return nil, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonAgentName}
 	}
-	if true { // RED stub
-		return func() {}, nil
-	}
 	p.rm.mu.Lock()
 	_, removing := p.rm.marks[id]
 	p.rm.mu.Unlock()
@@ -73,9 +70,6 @@ func (p *Provider) BeginAgentArchive(ctx context.Context, id workspace.ID, agent
 
 // archivingAgent says whether the agent's mark is held and none of its runs holds a slot (which the mark makes true for its whole span; it is asked again before each step all the same).
 func (p *Provider) archivingAgent(id workspace.ID, agent string) error {
-	if true { // RED stub
-		return refuse(workspace.ReasonBusy)
-	}
 	dir := agentContainerDir(agent)
 	p.runMu.Lock()
 	defer p.runMu.Unlock()
@@ -190,9 +184,6 @@ func (s agentExport) Export(ctx context.Context, id workspace.ID, emit func(wsli
 func (p *Provider) RemoveAgent(ctx context.Context, id workspace.ID, agent, stamp, sha string) error {
 	if err := ctx.Err(); err != nil {
 		return err
-	}
-	if true { // RED stub
-		return refuse(workspace.ReasonBusy)
 	}
 	if p.cfg.Delete == nil {
 		return refuse(workspace.ReasonDeleteOff)

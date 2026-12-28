@@ -26,9 +26,6 @@ type AgentSessions interface {
 
 // ArchiveAgent archives the agent of the workspace id. It returns nil when the agent's directory is removed.
 func (m *Manager) ArchiveAgent(ctx context.Context, id workspace.ID, agent string) error {
-	if true { // RED stub
-		return unavailable()
-	}
 	defer m.lock(id)()
 	line := func(phase, outcome, why string, files int, bytes int64) error {
 		return m.line(ctx, phase, Line{Transition: "archive_agent", Outcome: outcome, Reason: why, Workspace: id, Files: files, Bytes: bytes})

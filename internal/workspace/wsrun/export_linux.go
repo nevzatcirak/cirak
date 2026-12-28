@@ -60,9 +60,6 @@ func export(argv []string, o Options) int {
 // name the only line of the list, so that the export of an agent about to be removed holds all of its work and nothing of a neighbour's (whose tree may change under a run meanwhile). A
 // layout-1 work tree (its one agent main is /work itself) is ExitBundleLayoutOne and a missing repository ExitBundleNoRepo: nothing is written.
 func exportAgentUnder(work, scratch, agent string, max int64, git string, o Options) int {
-	if true { // RED stub
-		return exportFailed(o, "not built")
-	}
 	syscall.Umask(0)
 	if names, err := os.ReadDir(scratch); err != nil || len(names) != 0 {
 		return exportFailed(o, "the scratch directory is not an empty directory")

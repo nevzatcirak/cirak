@@ -198,7 +198,7 @@ func matchWrite(raw string) (writeTarget, bool) {
 			return writeTarget{path: workspacesPrefix + id + "/remove", template: tmplWorkspaceRemove, event: "workspace_remove", name: id, query: hasQuery, wsp: true}, true
 		}
 		if a, ok := strings.CutPrefix(verb, "agents/"); ok {
-			if agent, ok := strings.CutSuffix(a, "/archive"); ok && false && consoleAgentName.MatchString(agent) { // RED stub
+			if agent, ok := strings.CutSuffix(a, "/archive"); ok && consoleAgentName.MatchString(agent) {
 				return writeTarget{path: workspacesPrefix + id + "/agents/" + agent + "/archive", template: tmplWorkspaceArchiveAgent, event: "workspace_archive_agent", name: id, agent: agent, query: hasQuery, wsp: true}, true
 			}
 		}

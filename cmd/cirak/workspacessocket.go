@@ -126,7 +126,7 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.Operator = op
 	}
 	m := wsPath.FindStringSubmatch(r.URL.Path)
-	if am := wsAgentPath.FindStringSubmatch(r.URL.Path); false && m == nil && am != nil { // RED stub
+	if am := wsAgentPath.FindStringSubmatch(r.URL.Path); m == nil && am != nil {
 		m = []string{am[0], am[1], "archive-agent"}
 		a.Agent = am[2]
 	}

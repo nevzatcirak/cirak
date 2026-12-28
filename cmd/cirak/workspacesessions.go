@@ -80,7 +80,7 @@ func (s workspaceSessions) ArchiveAll(ctx context.Context, id workspace.ID) (int
 // ArchiveAgent labels archived every session of the workspace's agent (AGENT-ARCHIVE): those whose directory is work/<agent> or below it, never a neighbour's (work/<agent>x is
 // another agent). A name of another shape archives nothing.
 func (s workspaceSessions) ArchiveAgent(ctx context.Context, id workspace.ID, agent string) (int, error) {
-	if true || !wsAgentName.MatchString(agent) { // RED stub
+	if !wsAgentName.MatchString(agent) {
 		return 0, errSessionsUnknown
 	}
 	ids, err := s.under(ctx, id, "work/"+agent)

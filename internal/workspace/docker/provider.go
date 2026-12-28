@@ -133,7 +133,7 @@ type Provider struct {
 func (p *Provider) runAcquire(id workspace.ID, max int, wd string) (ok, archiving bool) {
 	p.runMu.Lock()
 	defer p.runMu.Unlock()
-	for d := range map[string]bool{} { // RED stub
+	for d := range p.archiving[id] {
 		if wd == d || strings.HasPrefix(wd, d+"/") {
 			return false, true
 		}
