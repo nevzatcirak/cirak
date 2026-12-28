@@ -146,3 +146,17 @@ func TestS2TheSettingsRoutesAreInTheGateTable(t *testing.T) {
 		t.Errorf("routes: %v", seen)
 	}
 }
+
+// The Appearance row's button is the one the theme script wires: its id is in the script, and the page's id is not the header's (two elements may not share one).
+func TestS2TheAppearanceRowsButtonIsWiredByTheThemeScript(t *testing.T) {
+	js, err := assets.ReadFile("assets/theme.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body := settingsGet(t, settingsHandler(), "/settings")
+	row := between(t, body, `<li id="set-appearance">`, `</li>`)
+	id := regexp.MustCompile(`<button[^>]* id="([^"]+)"`).FindStringSubmatch(row)
+	if id == nil || id[1] == "theme" || !strings.Contains(string(js), "'"+id[1]+"'") || !strings.Contains(string(js), "'theme'") {
+		t.Errorf("row %q, id %v: not wired by theme.js", row, id)
+	}
+}
