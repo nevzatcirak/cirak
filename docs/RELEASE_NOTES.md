@@ -16,6 +16,10 @@ operator must do.
 - **The way out, for a provider you named yourself:** set **`console.login_allow_private_issuer`** (`CIRAK_CONSOLE_LOGIN_ALLOW_PRIVATE_ISSUER=1`) in the operator's own configuration. It lets the console call a loopback, private, unique-local or carrier-grade NAT address; a link-local address (the cloud metadata address is there), multicast and reserved ranges are never allowed. **It counts only for `console.login_providers`:** a provider typed on the Sign-in page (`console.login_settings_file`) must always be at a public address, and the key is then ignored with a warning in `config check`.
 - Under `console.login = oidc` alone a provider that fails this way locks the console until you set the key or run `cirak console login reset`; under `both` the forward-auth path stays.
 
+### A refused return from the sign-in provider says why (LOGIN-KEYCLOAK, task #2302)
+
+- **The page the console shows when a sign-in at the provider is refused** was only "forbidden" (or empty, for a provider that could not be reached). It now says a plain sentence and the closed reason word that the journal already carried, for example `Reason: id_token`, `Reason: identity` or `Reason: provider_down`. The text is fixed: nothing of the token, of the person or of the provider's own answer is in it. The status codes are unchanged.
+
 ### Going back to rc.24: three corrections to the rc.25 text below (WALK-UP25)
 
 The rc.25 notes (below) are left as they were cut; read item 3 of "Before you upgrade" with these three things added. They are about going back from rc.25 or rc.26 to rc.24.
