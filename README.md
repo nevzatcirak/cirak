@@ -2,6 +2,11 @@
 
 **Run your coding agents from a chat.** Cirak connects Claude to the agents that work on your own server. You say what you want in the conversation; Cirak opens a workspace, gives the job to an agent, follows it, and brings back the result as a pull request.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-dark.svg">
+  <img src="docs/images/how-it-works.svg" alt="You write to Claude. Cirak, on your own server, opens a workspace for each task and an agent works in it. The result comes back as a pull request that you say yes to." width="100%">
+</picture>
+
 *Çırak* is Turkish for apprentice.
 
 > **Status:** release candidate for v0.1. Used every day by its maintainer; details may still change before the first release.
@@ -12,15 +17,8 @@
 - **Keep every project in its own container.** Each workspace has the project's tools, its own limits, and a copy of the code for every agent, so agents do not step on each other.
 - **Work with the agents you already use.** Claude Code and OpenCode, with your own accounts.
 - **Get a pull request, not a pile of files.** Cirak publishes an agent's branch and opens a draft pull request. It never pushes to `main`.
+- **Keep it yours.** Cirak is a single program on your own server, with no database. Your code, your logins and your sessions stay there.
 - **See everything in the browser.** Sessions, changes, workspaces and settings in one console, on the phone too, with VS Code one click away.
-
-## How it works
-
-1. **Cirak runs on your machine**, a single program with no database.
-2. **Claude connects to it** through a connector that you add once.
-3. **You talk.** "Open a workspace for the login page and fix the redirect." Claude uses Cirak to do it and tells you when something needs your decision.
-
-Your code, your logins and your sessions stay on your server.
 
 ## Install
 
@@ -37,17 +35,6 @@ The script checks what it downloads before it installs anything. From v0.1.0 on,
 brew install nevzatcirak/tap/cirak
 npm install -g @nevzatcirak/cirak
 ```
-
-<details>
-<summary>Build from source</summary>
-
-```sh
-git clone https://github.com/nevzatcirak/cirak.git
-cd cirak
-go build -o cirak ./cmd/cirak
-```
-
-</details>
 
 ## First steps
 
