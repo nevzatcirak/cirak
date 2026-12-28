@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign-in - Cirak</title>
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="topbar"><div class="wrap bar">
+<span class="brand">Cirak</span>
+<details class="menu" id="menu" open data-narrow="60rem"><summary>Menu</summary><div class="menu-body"><nav aria-label="Main"><ul>
+<li><a href="/">Overview</a></li>
+<li><a href="/sessions">Sessions</a></li>
+<li><a href="/audit">Audit</a></li>
+<li><a href="/health">Health</a></li>
+<li><a href="/signin" aria-current="page">Sign-in</a></li>
+</ul></nav>
+<div class="menu-extra">
+<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
+<span class="label">Read-only</span>
+</div></div></details>
+</div></header>
+<main id="content" tabindex="-1" class="wrap">
+<section aria-labelledby="h-main" class="cards">
+<h1 id="h-main">Sign-in</h1>
+<div class="card" id="si-state">
+<h2>The provider is saved but not tested: nobody can sign in with it yet.</h2>
+<p>A test is a real sign-in at the provider. It changes nothing a person can sign in with.</p>
+<p class="label">Provider: <code>id.example.test</code></p>
+</div>
+<div class="card" id="si-settings">
+<h2>The provider's settings</h2>
+<p class="label">The issuer, the client ID and the client secret of the provider, and the one identity (its subject) that may sign in. The client secret is written once and is never shown again, here or anywhere. Saving needs a code from a shell, like turning the sign-in on, and it makes the provider draft: it has to be tested again.</p>
+<p class="label">The issuer must be an https address of the form https://host or https://host/path (no query, no fragment, no trailing slash) whose host is a public address: a private, loopback or link-local address, and a name that resolves to one, is refused. The console follows no redirect when it calls the provider.</p>
+<p class="label">The console reads the settings when it starts: after saving, restart the console. Until then it keeps the settings it started with, and the provider is draft.</p>
+<p class="label">Client ID now: <code>cirak-console</code> (a client secret is kept)</p>
+<form id="si-settings-form" class="pform" action="/login/settings" method="post">
+<fieldset>
+<legend>Save the settings</legend>
+<div class="field"><label for="si-issuer">Issuer</label><input id="si-issuer" type="url" autocomplete="off" spellcheck="false" maxlength="256" class="input"></div>
+<div class="field"><label for="si-client">Client ID</label><input id="si-client" type="text" autocomplete="off" spellcheck="false" maxlength="128" class="input"></div>
+<div class="field"><label for="si-secret">Client secret (leave empty to keep the one that is kept)</label><input id="si-secret" type="password" autocomplete="new-password" spellcheck="false" maxlength="256" class="input"></div>
+<div class="field"><label for="si-sub">Your subject at the provider (its <code>sub</code>)</label><input id="si-sub" type="text" autocomplete="off" spellcheck="false" maxlength="255" class="input"></div>
+<div class="field"><label for="si-name">A name for it (optional)</label><input id="si-name" type="text" autocomplete="off" spellcheck="false" maxlength="39" class="input"></div>
+<p class="label">Turning the sign-in on, linking another one, or saving the provider&#39;s settings is the act of a person at the host. In a shell on the host, as the service user, run the command below: it prints a code that works once, for ten minutes. This is why: the page is reached through the GitHub sign-in or through the provider itself, and neither proves that a person with a shell is at the other end.</p>
+<p><code class="cmd">cirak console login code</code></p>
+<div class="field"><label for="si-set-code">The code it printed</label><input id="si-set-code" type="text" autocomplete="off" spellcheck="false" maxlength="20" class="input"></div>
+<p><button class="btn btn--primary" type="submit" id="si-set-go" hidden>Save the settings</button></p>
+</fieldset>
+</form>
+</div>
+<div class="card" id="si-next">
+<h2>Next step</h2>
+<p class="label">You are sent to the provider to sign in, and back here.</p>
+<form id="si-form" class="pform" action="/login/test" method="post" data-step="test">
+<fieldset>
+<legend>Test the sign-in</legend>
+<p><button class="btn btn--primary" type="submit" id="si-go" hidden>Test the sign-in</button></p>
+</fieldset>
+</form>
+</div>
+<div class="card" id="si-linked">
+<h2>Sign-ins linked on this console</h2>
+<p class="label">None. The identities of the configuration are the only ones.</p>
+<form id="si-link-form" class="pform" action="/login/link" method="post">
+<fieldset>
+<legend>Link another sign-in</legend>
+<p class="label">Link another sign-in of yours at the same provider: you sign in there once more, fresh, and the console adds that identity after you confirm it here. The provider then needs a new test.</p>
+<p class="label">Turning the sign-in on, linking another one, or saving the provider&#39;s settings is the act of a person at the host. In a shell on the host, as the service user, run the command below: it prints a code that works once, for ten minutes. This is why: the page is reached through the GitHub sign-in or through the provider itself, and neither proves that a person with a shell is at the other end.</p>
+<p><code class="cmd">cirak console login code</code></p>
+<div class="field"><label for="si-link-code">The code it printed</label><input id="si-link-code" name="code" type="text" inputmode="text" autocomplete="off" spellcheck="false" maxlength="20" class="input"></div>
+<p><button class="btn btn--primary" type="submit" id="si-link-go" hidden>Link another sign-in</button></p>
+</fieldset>
+</form>
+<form id="si-confirm-form" class="pform" action="/login/link/confirm" method="post">
+<fieldset>
+<legend>Confirm a link</legend>
+<p class="label">After the provider sent you back and said &#34;Nothing is linked yet&#34;, press this in the same browser, within ten minutes. If you did not just sign in at the provider to link, it only says there is nothing to confirm.</p>
+<p><button class="btn" type="submit" id="si-confirm-go" hidden>Confirm the link</button></p>
+</fieldset>
+</form>
+</div>
+<p class="label" id="si-result" role="status" aria-live="polite"></p>
+<noscript><p class="label">The buttons need the page script.</p></noscript>
+</section>
+</main>
+<script src="/dashboard-signin.js"></script>
+</body>
+</html>

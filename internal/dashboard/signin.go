@@ -34,6 +34,11 @@ type LoginPageModel struct {
 	LinkRoom bool
 	// SocketOn says console.login_socket is set and the Bridge opened it: the buttons exist only then.
 	SocketOn bool
+	// SettingsOn says the provider's settings can be entered here: console.login_settings_file is the source (console.login_providers is not set) and the socket is on. HasSettings says the
+	// settings file exists (so its secret is kept when the field is left empty); Setup says there is no provider yet; ClientID is the client's public identifier. TwoSources says both
+	// sources are set (the console does not start with that).
+	SettingsOn, HasSettings, Setup, TwoSources bool
+	ClientID                                   string
 	// Problem says the state could not be read (its place, its owner, its contents): the page offers no change.
 	Problem bool
 }
@@ -51,8 +56,12 @@ const (
 )
 
 const (
-	signinWhyCode = "Turning the sign-in on, or linking another one, is the act of a person at the host. In a shell on the host, as the service user, run the command below: it prints a code that works once, for ten minutes. This is why: the page is reached through the GitHub sign-in or through the provider itself, and neither proves that a person with a shell is at the other end."
+	signinWhyCode = "Turning the sign-in on, linking another one, or saving the provider's settings is the act of a person at the host. In a shell on the host, as the service user, run the command below: it prints a code that works once, for ten minutes. This is why: the page is reached through the GitHub sign-in or through the provider itself, and neither proves that a person with a shell is at the other end."
 	signinCmd     = "cirak console login code"
+
+	signinSettingsText = "The issuer, the client ID and the client secret of the provider, and the one identity (its subject) that may sign in. The client secret is written once and is never shown again, here or anywhere. Saving needs a code from a shell, like turning the sign-in on, and it makes the provider draft: it has to be tested again."
+	signinLimitsText   = "The issuer must be an https address of the form https://host or https://host/path (no query, no fragment, no trailing slash) whose host is a public address: a private, loopback or link-local address, and a name that resolves to one, is refused. The console follows no redirect when it calls the provider."
+	signinRestartText  = "The console reads the settings when it starts: after saving, restart the console. Until then it keeps the settings it started with, and the provider is draft."
 )
 
 type signinView struct {
@@ -78,6 +87,13 @@ type signinView struct {
 	ConfirmTxt string
 	Mode       string
 	Script     bool
+	// the settings card (LOGIN-L2b-3)
+	SettingsForm bool
+	HasSettings  bool
+	ClientID     string
+	SettingsText string
+	LimitsText   string
+	RestartText  string
 }
 
 type signinLinked struct{ Hash string }
@@ -97,7 +113,15 @@ func signinViewOf(m LoginPageModel, tb topBar) *signinView {
 	v.Problem = m.Problem
 	v.FormOn = m.SocketOn && !m.Problem
 	v.NoSocket = !m.SocketOn
+	v.SettingsForm, v.HasSettings, v.ClientID = m.SettingsOn && v.FormOn, m.HasSettings, capText(m.ClientID, 130)
+	v.SettingsText, v.LimitsText, v.RestartText = signinSettingsText, signinLimitsText, signinRestartText
 	switch {
+	case m.TwoSources:
+		v.Headline = "Two places name the sign-in provider, and only one may."
+		v.Detail = "Both console.login_providers and console.login_settings_file are set, so the console does not start. Remove console.login_providers from the config and restart: then enter the issuer, the client ID and the client secret here (the secret is entered again; the old client secret file is not read any more)."
+	case m.Setup:
+		v.Headline = "No provider is set up yet."
+		v.Detail = "Enter the provider's issuer, the client ID and the client secret below, and the one identity (the provider's own subject for you) that may sign in. Nothing can sign in until the provider has been tested and turned on."
 	case m.Problem:
 		v.Headline = "The state of the sign-in could not be read just now."
 		v.Detail = "Its file may be a link, owned by someone else or damaged. Nothing was changed, and nothing can be changed from here until it is readable. `cirak console login status` on the host says why."
@@ -230,7 +254,28 @@ var signinTemplate = template.Must(template.New("signin").Parse(`<!doctype html>
 {{range .Missing}}<li><code>{{.}}</code></li>
 {{end}}</ul>
 {{end}}</div>
-{{if not .Missing}}{{if .NoSocket}}<div class="card" id="si-nosocket">
+{{if not .Missing}}{{if .SettingsForm}}<div class="card" id="si-settings">
+<h2>The provider's settings</h2>
+<p class="label">{{.SettingsText}}</p>
+<p class="label">{{.LimitsText}}</p>
+<p class="label">{{.RestartText}}</p>
+{{if .ClientID}}<p class="label">Client ID now: <code>{{.ClientID}}</code>{{if .HasSettings}} (a client secret is kept){{end}}</p>
+{{end}}<form id="si-settings-form" class="pform" action="/login/settings" method="post">
+<fieldset>
+<legend>Save the settings</legend>
+<div class="field"><label for="si-issuer">Issuer</label><input id="si-issuer" type="url" autocomplete="off" spellcheck="false" maxlength="256" class="input"></div>
+<div class="field"><label for="si-client">Client ID</label><input id="si-client" type="text" autocomplete="off" spellcheck="false" maxlength="128" class="input"></div>
+<div class="field"><label for="si-secret">Client secret{{if .HasSettings}} (leave empty to keep the one that is kept){{end}}</label><input id="si-secret" type="password" autocomplete="new-password" spellcheck="false" maxlength="256" class="input"></div>
+<div class="field"><label for="si-sub">Your subject at the provider (its <code>sub</code>)</label><input id="si-sub" type="text" autocomplete="off" spellcheck="false" maxlength="255" class="input"></div>
+<div class="field"><label for="si-name">A name for it (optional)</label><input id="si-name" type="text" autocomplete="off" spellcheck="false" maxlength="39" class="input"></div>
+<p class="label">{{.Why}}</p>
+<p><code class="cmd">{{.Cmd}}</code></p>
+<div class="field"><label for="si-set-code">The code it printed</label><input id="si-set-code" type="text" autocomplete="off" spellcheck="false" maxlength="20" class="input"></div>
+<p><button class="btn btn--primary" type="submit" id="si-set-go" hidden>Save the settings</button></p>
+</fieldset>
+</form>
+</div>
+{{end}}{{if .NoSocket}}<div class="card" id="si-nosocket">
 <p>The buttons of this page are off: <code>console.login_socket</code> is not set, so the console cannot write the sign-in's state. Set it to an absolute path of its own (no other socket's), restart the Bridge and the console, and they appear. Everything on the page is read-only until then.</p>
 </div>
 {{end}}{{if .Next}}<div class="card" id="si-next">

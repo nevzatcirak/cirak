@@ -36,7 +36,7 @@ func Open(cfg Config, serviceUID uint32) (*Server, error) {
 	if err := CheckWayIn(cfg, serviceUID); err != nil { // LOGIN-L2: the forward-auth path is never closed without a way in
 		return nil, err
 	}
-	if cfg.Login == "both" || cfg.Login == "oidc" { // LOGIN-L1: the gate's own login through one provider, beside the forward-auth path (alone with login=oidc, LOGIN-L2)
+	if (cfg.Login == "both" || cfg.Login == "oidc") && len(cfg.Providers) == 1 { // LOGIN-L1: the gate's own login through one provider, beside the forward-auth path (alone with login=oidc, LOGIN-L2)
 		p := cfg.Providers[0]
 		cs, err := ReadClientSecret(p.ClientSecretFile, serviceUID)
 		if err != nil {

@@ -12,10 +12,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/config"
@@ -153,6 +155,9 @@ func newOIDCLogin(o OIDCOptions) (*oidcLogin, error) {
 	}
 	if l.client == nil {
 		l.client = &http.Client{Timeout: oidcTimeout}
+		if !o.AllowHTTP { // AllowHTTP is the tests' knob (an http issuer on loopback); a configuration never has it
+			l.client.Transport = publicOnlyTransport()
+		}
 	}
 	// the provider may never send the gate somewhere else with a redirect: a redirect is an answer, not a path to follow
 	hc := *l.client
@@ -820,4 +825,18 @@ func (g *Gate) serveCallback(w http.ResponseWriter, r *http.Request, peer string
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: sid, Path: "/", MaxAge: int(l.ttl / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	g.journal(Access{Operator: op, Route: loginCallback, Outcome: "login", Via: "oidc"})
 	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+// publicOnlyTransport is the default transport of the provider's client (LOGIN-L2b-3, D161 item 5). The issuer is an address the console calls, so the console calls a PUBLIC address only:
+// the check is made on the address the connection is really made to, after the name was resolved (Dialer.Control), so a name that resolves to a loopback, private, link-local or otherwise
+// non-public address is refused, and so is one that changes its answer between two lookups. No proxy of the environment is used and no redirect is followed (see newOIDCLogin).
+func publicOnlyTransport() *http.Transport {
+	d := &net.Dialer{Timeout: oidcTimeout, Control: func(_, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil || !config.PublicIP(net.ParseIP(host)) {
+			return errors.New("provider address is not public")
+		}
+		return nil
+	}}
+	return &http.Transport{Proxy: nil, DialContext: d.DialContext, TLSHandshakeTimeout: oidcTimeout, ResponseHeaderTimeout: oidcTimeout, MaxResponseHeaderBytes: 32 << 10, ForceAttemptHTTP2: true}
 }

@@ -5,11 +5,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/console"
+	"github.com/nevzatcirak/cirak/internal/console/loginsettings"
 	"github.com/nevzatcirak/cirak/internal/console/loginstate"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 )
@@ -41,7 +43,7 @@ func (p *loginPage) missing() []string {
 	if p.mode() == "proxy" {
 		out = append(out, "console.login")
 	}
-	if p.env(console.EnvLoginProviders) == "" {
+	if p.env(console.EnvLoginProviders) == "" && p.env(console.EnvLoginSettingsFile) == "" { // either source names the provider (LOGIN-L2b-3)
 		out = append(out, "console.login_providers")
 	}
 	if p.env(console.EnvLoginStateFile) == "" {
@@ -61,11 +63,25 @@ func (p *loginPage) LoginPage(_ context.Context) (dashboard.LoginPageModel, erro
 		return m, nil
 	}
 	cfg, err := console.ConfigFromEnv(p.env)
+	if errors.Is(err, loginsettings.ErrTwoSources) {
+		m.Problem, m.TwoSources = true, true
+		return m, nil
+	}
+	fromFile := err == nil && cfg.LoginSettingsFile != "" && !cfg.ProvidersFromKey
+	m.SettingsOn = fromFile && m.SocketOn
+	if fromFile && len(cfg.Providers) == 0 && cfg.Login == "both" && len(cfg.Hosts) > 0 && cfg.LoginStateFile != "" { // the first setup: no settings written yet
+		m.Setup, m.Mode, m.ReadAs = true, "both", "both"
+		return m, nil
+	}
 	if err != nil || len(cfg.Providers) != 1 || len(cfg.Hosts) == 0 || cfg.LoginStateFile == "" {
 		m.Problem = true // the keys are there but the configuration is not valid: the console says why when it starts
 		return m, nil
 	}
 	pr := cfg.Providers[0]
+	m.HasSettings = fromFile
+	if fromFile {
+		m.ClientID = pr.ClientID
+	}
 	if u, err := url.Parse(pr.Issuer); err == nil {
 		m.Issuer = u.Host
 	}
