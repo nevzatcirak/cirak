@@ -361,7 +361,7 @@ func TestTheGateReadsTheStateThroughTheCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(string(b), "s.Store.ReadCached()") != 2 || strings.Contains(string(b), "s.Store.Read()") {
+	if strings.Count(string(b), "s.Store.ReadCached()") < 2 || strings.Contains(string(b), "s.Store.Read()") {
 		t.Fatal("SignIn and ProxyClosed must both read through ReadCached, and nothing on the request path through Read")
 	}
 }

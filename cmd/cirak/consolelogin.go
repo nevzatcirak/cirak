@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/console"
@@ -19,6 +20,7 @@ const consoleLoginUsage = `usage: cirak console login status [--config path]
        cirak console login test   [--config path]   a one-time link that tests the provider with a real login
        cirak console login on     [--config path]   turn the provider on (needs a test of these settings, at most ten minutes old)
        cirak console login off    [--config path]   turn the provider off (refused when it would leave no way in)
+       cirak console login code   [--config path]   a one-time code the console page asks for before it turns the provider on or links a login
        cirak console login reset  [--config path]   the way back in: console.login is read as proxy, the provider is draft, the identities are kept
 `
 
@@ -28,7 +30,7 @@ func runConsoleLogin(args []string, d consoleDeps) int {
 		return 2
 	}
 	sub := args[0]
-	if sub != "status" && sub != "test" && sub != "on" && sub != "off" && sub != "reset" {
+	if sub != "status" && sub != "test" && sub != "on" && sub != "off" && sub != "reset" && sub != "code" {
 		fmt.Fprint(d.stderr, consoleLoginUsage)
 		return 2
 	}
@@ -91,7 +93,12 @@ func runConsoleLogin(args []string, d consoleDeps) int {
 		fmt.Fprintln(d.stderr, "cirak console login: console.hosts is empty")
 		return 1
 	}
-	set := console.LoginSettings(p, cfg.Hosts[0])
+	rec, rerr := st.Read()
+	if rerr != nil && sub != "status" {
+		fmt.Fprintf(d.stderr, "cirak console login %s: refused: %v\n", sub, rerr)
+		return 1
+	}
+	set := console.LoginSettings(console.EffectiveProvider(p, rec.Linked), cfg.Hosts[0]) // the configured identities and the ones the console linked (LOGIN-L2b-2)
 	fail := func(err error) int {
 		fmt.Fprintf(d.stderr, "cirak console login %s: refused: %v\n", sub, err)
 		return 1
@@ -114,6 +121,13 @@ func runConsoleLogin(args []string, d consoleDeps) int {
 		}
 		fmt.Fprintf(d.stdout, "configured mode: %s\nread as: %s\nprovider state: %s\nsign-in: %t\n", orProxy(cfg.Login), loginstate.ReadAs(cfg.Login, r), loginstate.Effective(r, set), loginstate.SignIn(r, set))
 		fmt.Fprint(d.stdout, placeLine)
+		if len(r.Linked) > 0 { // the subjects the console linked, as hashes: never the subject (FIX-2234)
+			var hs []string
+			for _, l := range r.Linked {
+				hs = append(hs, loginstate.SubHash(p.Issuer, l))
+			}
+			fmt.Fprintf(d.stdout, "linked identities (%d): %s\n", len(hs), strings.Join(hs, " "))
+		}
 		if !r.TestedAt.IsZero() && loginstate.Effective(r, set) != loginstate.Draft {
 			fmt.Fprintf(d.stdout, "last test: %s (%s ago)\n", r.TestedAt.Format(time.RFC3339), time.Since(r.TestedAt).Round(time.Second))
 		}
@@ -135,6 +149,17 @@ func runConsoleLogin(args []string, d consoleDeps) int {
 		}
 		u := url.URL{Scheme: "https", Host: cfg.Hosts[0], Path: "/login/oidc/test", RawQuery: url.Values{"ticket": {tk}}.Encode()}
 		fmt.Fprintf(d.stdout, "Open this link in a browser within %d minutes and sign in as one of the identities of the provider; it works once:\n%s\n", int(loginstate.TicketFor/time.Minute), u.String())
+		return 0
+	case "code":
+		if cfg.Login != "both" && cfg.Login != "oidc" {
+			return fail(errors.New("console.login must be both or oidc"))
+		}
+		c, err := st.NewCode()
+		audited(loginstate.ActionCode, err)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Fprintf(d.stdout, "Type this code on the console's login page within %d minutes; it works once, for one change (turning the provider on, or linking a login):\n%s\n", int(loginstate.CodeFor/time.Minute), c)
 		return 0
 	case "on":
 		err := st.On(set)
