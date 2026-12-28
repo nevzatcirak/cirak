@@ -59,6 +59,8 @@ type traefikEnv struct {
 	seen     chan traefikSeen
 	tPort    int
 	backend  string
+	dir      string
+	dynamic  string
 	cert     tls.Certificate
 	name     string
 }
@@ -110,32 +112,49 @@ func TestARealTraefikPassesTheClientsAddressByProxyProtocolAndRefusesTheRest(t *
 	t.Run("a header from a peer that is not trusted is refused", e.untrusted)
 	t.Run("a header a client sends through Traefik never reaches the backend", e.forgedThroughTraefik)
 	t.Run("inFlightConn counts by the client's address with a passthrough router", e.inFlight)
+	t.Run("the checks fail against a Traefik that is set wrongly", e.controls)
 }
 
 // ---- the parts ----
 
 func (e *traefikEnv) realAddress(t *testing.T) {
-	conn, cs := e.dialTLS(e.clientIP, e.name, e.tPort)
-	defer conn.Close()
-	if got := cs.PeerCertificates[0].Subject.CommonName; got != e.name {
-		t.Fatalf("the certificate the client sees is %q, want the backend's %q: Traefik opened the TLS", got, e.name)
+	if err := e.checkRealAddress(); err != nil {
+		t.Fatal(err)
 	}
-	s := e.wantSeen(2 * time.Second)
+}
+
+// checkRealAddress is the case's central claim, as a function that returns what is wrong: the client's own address and port arrive in the PROXY header, from Traefik's own address, and the
+// TLS the client sees is the backend's. The negative controls below run it against a Traefik that is set wrongly and need it to say so.
+func (e *traefikEnv) checkRealAddress() error {
+	conn, err := e.tlsDial(e.clientIP, e.name, e.tPort, 6*time.Second)
+	if conn != nil {
+		defer conn.Close()
+	}
+	s, serr := e.seenWithin(2 * time.Second)
+	if err != nil {
+		return fmt.Errorf("the handshake through Traefik failed: %v (the backend saw: %v %v)", err, s.src, s.err)
+	}
+	if got := conn.ConnectionState().PeerCertificates[0].Subject.CommonName; got != e.name {
+		return fmt.Errorf("the certificate the client sees is %q, want the backend's %q: Traefik opened the TLS", got, e.name)
+	}
+	if serr != nil {
+		return fmt.Errorf("the backend saw no connection: %v", serr)
+	}
 	if s.err != nil {
-		t.Fatalf("the backend could not read the header: %v", s.err)
+		return fmt.Errorf("the backend could not read the header: %v", s.err)
 	}
 	local := conn.LocalAddr().(*net.TCPAddr)
 	if s.src.Addr() != e.clientIP || int(s.src.Port()) != local.Port {
-		t.Fatalf("the header says %v, the client is %v:%d: the real address did not arrive", s.src, e.clientIP, local.Port)
+		return fmt.Errorf("the header says %v, the client is %v:%d: the real address did not arrive", s.src, e.clientIP, local.Port)
 	}
 	peer := s.peer.(*net.TCPAddr).AddrPort().Addr()
 	if peer != e.proxyIP || s.src.Addr() == peer {
-		t.Fatalf("the backend's peer is %v (want Traefik's %v) and the header's address %v must not be the proxy's", peer, e.proxyIP, s.src.Addr())
+		return fmt.Errorf("the backend's peer is %v (want Traefik's %v) and the header's address %v must not be the proxy's", peer, e.proxyIP, s.src.Addr())
 	}
-	key, err := Normalize(s.src.Addr())
-	if err != nil || string(key) != e.clientIP.String() {
-		t.Fatalf("the key of the address is %q %v", key, err)
+	if key, err := Normalize(s.src.Addr()); err != nil || string(key) != e.clientIP.String() {
+		return fmt.Errorf("the key of the address is %q %v", key, err)
 	}
+	return nil
 }
 
 func (e *traefikEnv) httpRouter(t *testing.T) {
@@ -212,6 +231,14 @@ func (e *traefikEnv) forgedThroughTraefik(t *testing.T) {
 }
 
 func (e *traefikEnv) inFlight(t *testing.T) {
+	if err := e.checkInFlight(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// checkInFlight: with amount 2, two held connections of one address make a third from it be closed by Traefik before the backend is asked; another address is another count; and when the
+// held ones end the address may connect again.
+func (e *traefikEnv) checkInFlight() error {
 	time.Sleep(time.Second) // what the cases before closed has been released
 	var held []net.Conn
 	defer func() {
@@ -231,45 +258,87 @@ func (e *traefikEnv) inFlight(t *testing.T) {
 			}
 		}
 		if !ok {
-			t.Fatalf("held connection %d could not be made", i+1)
+			return fmt.Errorf("held connection %d could not be made", i+1)
 		}
 	}
 	for len(e.seen) > 0 {
 		<-e.seen
 	}
-	// a third from the same address is closed by Traefik before the backend is asked
 	if c, err := e.tlsDial(e.clientIP, e.name, e.tPort, 4*time.Second); err == nil {
 		c.Close()
-		t.Fatal("a third connection from one address went through `inFlightConn` with amount 2")
+		return errors.New("a third connection from one address went through `inFlightConn` with amount 2")
 	}
-	e.wantNoSeen(500 * time.Millisecond)
-	// another address is another count: it reaches the backend, which reads its own address from the header
+	if s, err := e.seenWithin(500 * time.Millisecond); err == nil {
+		return fmt.Errorf("the backend was asked for the closed third connection: %v", s.peer)
+	}
 	oc, err := e.tlsDial(e.otherIP, e.name, e.tPort, 4*time.Second)
 	if err != nil {
-		t.Fatalf("a connection from another address was closed with two held from the first: %v", err)
+		return fmt.Errorf("a connection from another address was closed with two held from the first: %v", err)
 	}
 	oc.Close()
-	if s := e.wantSeen(3 * time.Second); s.err != nil || s.src.Addr() != e.otherIP {
-		t.Fatalf("the other address arrived as %v %v", s.src, s.err)
+	if s, err := e.seenWithin(3 * time.Second); err != nil || s.err != nil || s.src.Addr() != e.otherIP {
+		return fmt.Errorf("the other address arrived as %v %v %v", s.src, s.err, err)
 	}
-	// the held ones end, the count goes down, the address may connect again
 	for _, c := range held {
 		c.Close()
 	}
 	held = nil
 	time.Sleep(time.Second)
-	var again net.Conn
-	for try := 0; try < 10 && again == nil; try++ {
+	for try := 0; try < 10; try++ {
 		if c, err := e.tlsDial(e.clientIP, e.name, e.tPort, 4*time.Second); err == nil {
-			again = c
+			c.Close()
+			return nil
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	return errors.New("the count of an address did not go down when its connections ended")
+}
+
+// The negative controls: the same checks against a Traefik that is set wrongly must FAIL, or the checks would pass on anything. The dynamic file is rewritten (the file provider watches it).
+func (e *traefikEnv) controls(t *testing.T) {
+	good := e.dynamic
+	defer func() {
+		e.setDynamic(t, good)
+		time.Sleep(2 * time.Second)
+	}()
+	cases := []struct {
+		name  string
+		edit  func(string) string
+		check func() error
+	}{
+		{"no PROXY protocol to the backend", func(s string) string {
+			return strings.Replace(s, "      proxyProtocol:\n        version: 2\n", "      dialTimeout: 5s\n", 1)
+		}, e.checkRealAddress},
+		{"PROXY protocol version 1 instead of 2 (the header is still read, so this one must PASS)", func(s string) string { return strings.Replace(s, "version: 2", "version: 1", 1) }, nil},
+		{"TLS terminated by Traefik instead of passed", func(s string) string {
+			return strings.Replace(s, "        passthrough: true", "        passthrough: false", 1)
+		}, e.checkRealAddress},
+		{"no limit of connections", func(s string) string {
+			return strings.Replace(s, "      middlewares:\n        - machines-limit\n", "", 1)
+		}, e.checkInFlight},
+	}
+	for _, c := range cases {
+		edited := c.edit(good)
+		if edited == good {
+			t.Fatalf("%s: the edit changed nothing in the dynamic file", c.name)
+		}
+		e.setDynamic(t, edited)
+		time.Sleep(3 * time.Second) // the file provider reloads
+		for len(e.seen) > 0 {
+			<-e.seen
+		}
+		if c.check == nil {
+			if err := e.checkRealAddress(); err != nil {
+				t.Errorf("%s: %v", c.name, err)
+			}
+			continue
+		}
+		if err := c.check(); err == nil {
+			t.Errorf("%s: the check passed against a Traefik that is set wrongly: it would pass on anything", c.name)
 		} else {
-			time.Sleep(300 * time.Millisecond)
+			t.Logf("%s: the check fails as it must: %v", c.name, err)
 		}
 	}
-	if again == nil {
-		t.Fatal("the count of an address did not go down when its connections ended")
-	}
-	again.Close()
 }
 
 // ---- the backend, the web service, Traefik ----
@@ -334,6 +403,7 @@ func (e *traefikEnv) startWeb() string {
 
 func (e *traefikEnv) writeConfig(dir, backend, web string, amount int) {
 	vars := map[string]any{"TraefikPort": e.tPort, "MachinesHost": e.name, "Amount": amount, "BackendAddr": backend, "WebHost": "web.test", "WebAddr": web}
+	e.dir = dir
 	for _, name := range []string{"traefik.yml", "dynamic.yml"} {
 		tpl, err := template.ParseFiles(filepath.Join("testdata", "traefik", name+".tmpl"))
 		if err != nil {
@@ -346,6 +416,20 @@ func (e *traefikEnv) writeConfig(dir, backend, web string, amount int) {
 		if err := os.WriteFile(filepath.Join(dir, name), b.Bytes(), 0o644); err != nil {
 			e.t.Fatal(err)
 		}
+		if name == "dynamic.yml" {
+			e.dynamic = b.String()
+		}
+	}
+}
+
+func (e *traefikEnv) setDynamic(t *testing.T, content string) {
+	t.Helper()
+	tmp := filepath.Join(e.dir, "dynamic.yml.new")
+	if err := os.WriteFile(tmp, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, filepath.Join(e.dir, "dynamic.yml")); err != nil { // a whole file at once
+		t.Fatal(err)
 	}
 }
 
@@ -411,6 +495,15 @@ func (e *traefikEnv) waitReady() {
 }
 
 // ---- helpers ----
+
+func (e *traefikEnv) seenWithin(d time.Duration) (traefikSeen, error) {
+	select {
+	case s := <-e.seen:
+		return s, nil
+	case <-time.After(d):
+		return traefikSeen{}, fmt.Errorf("the backend saw no connection in %v", d)
+	}
+}
 
 func (e *traefikEnv) wantSeen(d time.Duration) traefikSeen {
 	e.t.Helper()
