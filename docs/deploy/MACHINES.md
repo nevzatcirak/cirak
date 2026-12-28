@@ -16,4 +16,3 @@ Both unset: nothing is opened. There is no pairing yet: you write the registry f
 - A crashed machine keeps its key locked for up to 45 s (the heartbeat limit); its reconnect in that time is refused and audited as `machine_key_second_connection`, which can fire after every crash. That is by design.
 - A stranger and a known machine are answered the same way at every step, so ids cannot be probed. Every local process shares the loopback address: the 8 connections and the challenge table are shared by all of them.
 - `audit_suppressed` says how many audit lines of the same event and machine were swallowed by the one-a-second limit.
-
