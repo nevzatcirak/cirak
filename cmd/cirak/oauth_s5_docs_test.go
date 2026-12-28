@@ -58,6 +58,57 @@ func TestTheS6RunbookIsWrittenNotRunAndKeepsSecretsOutOfTheEvidence(t *testing.T
 	}
 }
 
+// A P2-1 of review #2233: the way back to `both` has to be possible in the state the page itself has reached. The page keeps the token file when it leaves `both`, and `cirak token rotate` really works
+// from a file that is only there (it looks at the file and never reads it), so the page's second route, an empty file made on purpose, is a route that exists.
+func TestTheWayBackToBothCanBeDoneAfterTheStepsOfTheDocument(t *testing.T) {
+	doc := readRepoFile(t, "docs/deploy/OAUTH.md")
+	two := doc[strings.Index(doc, "## 2. From `both` to `oauth`"):strings.Index(doc, "## 3. Back")]
+	three := doc[strings.Index(doc, "## 3. Back"):strings.Index(doc, "## 4. Day to day")]
+	if strings.Contains(two, "and the token file from the host") || strings.Contains(two, "(`rm` of the file") {
+		t.Error("section 2 still has the operator delete the token file that section 3 needs")
+	}
+	for _, w := range []string{"Keep the token file", "do not delete"} {
+		if !strings.Contains(two, w) {
+			t.Errorf("section 2 does not say %q", w)
+		}
+	}
+	for _, w := range []string{"cirak token rotate", "`token.file`", "install -m 0600 /dev/null", "cirak restart", "re-add the header connector"} {
+		if !strings.Contains(strings.ToLower(three), strings.ToLower(w)) {
+			t.Errorf("section 3 does not say %q", w)
+		}
+	}
+	rb := readRepoFile(t, "docs/runbooks/ADR-039-S6-live-check.md")
+	if !strings.Contains(rb, "S6.10") || !strings.Contains(rb, "OAUTH.md") {
+		t.Error("the S6 runbook has no back step (S6.10) that points at the document")
+	}
+	// the commands do what the page says: an old file that is only a regular file (here an empty one) is enough for the rotation
+	h := newRotHarness(t)
+	if err := os.WriteFile(h.oldPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := h.rotate(); code != 0 {
+		t.Fatalf("rotate from an empty regular file: exit %d: %s", code, h.all())
+	}
+	if f, e := h.configToken(); f == h.oldPath || e == "" {
+		t.Errorf("the config was not pointed at a new token: %q %q", f, e)
+	}
+}
+
+// A P3-3: the changed output of `oauth list` and `revoke` is in the notes, in the part for the release that carries it.
+func TestTheReleaseNotesNameTheChangedOutputOfOAuthListAndRevoke(t *testing.T) {
+	n := readRepoFile(t, "docs/RELEASE_NOTES.md")
+	i := strings.Index(n, "## v0.1.0-rc.26")
+	if i < 0 || i > strings.Index(n, "## v0.1.0-rc.25") {
+		t.Fatal("no rc.26 part before rc.25")
+	}
+	part := n[i:strings.Index(n, "## v0.1.0-rc.25")]
+	for _, w := range []string{"oauth list", "idle_ends", "expired", "already revoked", "script"} {
+		if !strings.Contains(part, w) {
+			t.Errorf("the rc.26 notes do not say %q", w)
+		}
+	}
+}
+
 func readRepoFile(t *testing.T, rel string) string {
 	t.Helper()
 	b, err := os.ReadFile("../../" + rel)

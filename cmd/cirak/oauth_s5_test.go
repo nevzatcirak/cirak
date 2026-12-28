@@ -250,39 +250,109 @@ func TestConfigCheckWarnsOnALeftoverTokenFileInOAuthModeWithoutReadingIt(t *test
 	}
 }
 
-func TestConfigCheckWarnsWhenTheStoreIsNotPrivate(t *testing.T) {
+// FIX-2227 (review #2230 P2-1): the four store states that make the Bridge's start fail (oauthstore.Open's error is log.Fatal in main) are REFUSED by the check, with the start's sentence, not warned
+// with a 503 that only a running Bridge answers. A store file that is missing is not one of them: the Bridge starts with an empty store.
+// B P3-2: the leftover token of oauth mode is found in each of its three forms, named by what it is.
+func TestConfigCheckNamesEachFormOfALeftoverStaticTokenInOAuthMode(t *testing.T) {
+	for env, name := range map[string]string{"CIRAK_TOKEN_CREDENTIAL": "token.credential", "CIRAK_TOKEN": "CIRAK_TOKEN", "CIRAK_TOKEN_FILE": "token.file"} {
+		f := newFixture(t)
+		f.write(t, s5NoTokenConfig)
+		st, _ := s5WorkingStore(t)
+		out, code := check(t, f, s5Env(f, st.path, map[string]string{env: "/nonexistent/value-that-must-not-be-read"}), "--config", f.cfg)
+		if !strings.Contains(out, name+" is still set") || strings.Contains(out, "value-that-must-not-be-read") {
+			t.Errorf("%s: exit %d\n%s", env, code, out)
+		}
+	}
+}
+
+func TestConfigCheckRefusesTheStoreStatesTheStartRefuses(t *testing.T) {
+	const start = "the Bridge does not start"
 	f := newFixture(t)
 	f.write(t, s5NoTokenConfig)
 	st, _ := s5WorkingStore(t)
+	refused := func(what string, want ...string) {
+		t.Helper()
+		out, code := check(t, f, s5Env(f, st.path, nil), "--config", f.cfg)
+		if code != 2 || !strings.Contains(out, "REFUSED") || !strings.Contains(out, start) || strings.Contains(out, "live grant(s)") || strings.Contains(out, "warning  oauth store is not private") {
+			t.Fatalf("%s: exit %d\n%s", what, code, out)
+		}
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s: no %q\n%s", what, w, out)
+			}
+		}
+	}
+	// 1. the file is not 0600
 	if err := os.Chmod(st.path, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, code := check(t, f, s5Env(f, st.path, nil), "--config", f.cfg)
-	if code != 1 || !strings.Contains(out, "oauth store is not private") || !strings.Contains(out, "chmod 600") || strings.Contains(out, "live grant(s)") {
-		t.Fatalf("a group-readable store file: exit %d\n%s", code, out)
-	}
+	refused("a group-readable file", "chmod 600", "a running one answers 503")
 	if err := os.Chmod(st.path, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// 2. the directory is writable by others
 	if err := os.Chmod(st.dir, 0o770); err != nil {
 		t.Fatal(err)
 	}
-	out, code = check(t, f, s5Env(f, st.path, nil), "--config", f.cfg)
-	if code != 1 || !strings.Contains(out, "oauth store is not private: its directory") {
-		t.Fatalf("a group-writable directory: exit %d\n%s", code, out)
-	}
+	refused("a group-writable directory", "oauth store is not private: its directory")
 	if err := os.Chmod(st.dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// 3. a link in place of the file
+	good, _ := os.ReadFile(st.path)
 	if err := os.Remove(st.path); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("/etc/hostname", st.path); err != nil {
 		t.Fatal(err)
 	}
+	refused("a link in place of the store", "oauth store is not private")
+	// 4. a broken file
+	if err := os.Remove(st.path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(st.path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused("a broken file", "not a valid store file")
+	// 5. a grant whose owner server.principal does not name
+	if err := os.WriteFile(st.path, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, code := check(t, f, s5Env(f, st.path, map[string]string{"CIRAK_PRINCIPAL": "somebody-else"}), "--config", f.cfg)
+	if code != 2 || !strings.Contains(out, "REFUSED") || !strings.Contains(out, start) || !strings.Contains(out, "server.principal") {
+		t.Fatalf("an owner mismatch: exit %d\n%s", code, out)
+	}
+	// 6. the directory is missing: Open refuses it too
+	out, code = check(t, f, s5Env(f, filepath.Join(st.dir, "nope", "oauth.json"), nil), "--config", f.cfg)
+	if code != 2 || !strings.Contains(out, "REFUSED") || !strings.Contains(out, start) {
+		t.Fatalf("a missing directory: exit %d\n%s", code, out)
+	}
+	// a missing FILE in a private directory stays a warning: the Bridge starts with an empty store
+	if err := os.Remove(st.path); err != nil {
+		t.Fatal(err)
+	}
 	out, code = check(t, f, s5Env(f, st.path, nil), "--config", f.cfg)
-	if code != 1 || !strings.Contains(out, "oauth store is not private") {
-		t.Fatalf("a link in place of the store: exit %d\n%s", code, out)
+	if code != 1 || strings.Contains(out, "REFUSED") || !strings.Contains(out, "no store file yet") {
+		t.Fatalf("a missing store file: exit %d\n%s", code, out)
+	}
+}
+
+// B's probe of the 503 sentence: a doctor says the same, and OAUTH.md no longer says the Bridge answers 503 for a store the start refuses.
+func TestDoctorRefusesAStoreThatIsNotPrivateAndTheDocumentSaysTheStartFails(t *testing.T) {
+	h := newDH(t)
+	h.f.write(t, s5NoTokenConfig)
+	st, _ := s5WorkingStore(t)
+	if err := os.Chmod(st.path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.env = s5Env(h.f, st.path, nil)
+	if code := h.run("--config", h.f.cfg); code != 2 || !strings.Contains(h.all(), "the Bridge does not start") {
+		t.Fatalf("doctor exit %d\n%s", code, h.all())
+	}
+	doc := readRepoFile(t, "docs/deploy/OAUTH.md")
+	if strings.Contains(doc, "otherwise the Bridge answers `503` to every `/mcp` request") || !strings.Contains(doc, "the Bridge does not start") {
+		t.Error("OAUTH.md section 4 still gives the 503 as what the start does with a store that is not private")
 	}
 }
 
@@ -492,5 +562,22 @@ func TestConnectTunnelInBothModeSaysTheGrantsDoNotSurviveTheAddress(t *testing.T
 	h.await(done)
 	if !strings.Contains(h.out.String(), "OAuth grant") {
 		t.Errorf("both: the tunnel screen does not say what happens to OAuth grants:\n%s", h.out.String())
+	}
+}
+
+// B P3-3: `--owner` is server.principal; a different one is said so (the store's own sentence is about the configuration, which the file commands do not read).
+func TestOAuthCommandsSayThatOwnerMustBeTheServerPrincipalWhenTheOwnerDiffers(t *testing.T) {
+	st := newS5Store(t, "operator")
+	cid, _, _ := st.s.CreateClient(s5Redirect())
+	st.grant(t, "operator", cid)
+	for _, sub := range []string{"list", "revoke"} {
+		args := []string{sub, "--store", st.path, "--owner", "me"}
+		if sub == "revoke" {
+			args = append(args, "gnt_x")
+		}
+		code, _, errs := oauthRun(t, args...)
+		if code != 1 || !strings.Contains(errs, "--owner") || !strings.Contains(errs, "server.principal") {
+			t.Errorf("%s: exit %d, %q", sub, code, errs)
+		}
 	}
 }
