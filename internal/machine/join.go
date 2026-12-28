@@ -68,6 +68,9 @@ type joinClient struct {
 	hc   *http.Client
 }
 
+// ValidJoinHost says whether a host (a name or an address, with an optional port) is of the shape the join command carries; the Bridge's `machines.host` is checked with it.
+func ValidJoinHost(h string) bool { return joinHostRE.MatchString(h) }
+
 func (c *joinClient) post(ctx context.Context, path string, in any) (int, []byte, error) {
 	b, _ := json.Marshal(in)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+c.dial+path, bytes.NewReader(b))

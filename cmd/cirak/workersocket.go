@@ -468,10 +468,8 @@ func openWorkersSocket(env func(string) string, svc *workerAddService, readOnly 
 	if path == "" {
 		return nil, nil
 	}
-	for _, other := range []string{"CIRAK_ADMIN_SOCKET", "CIRAK_DASHBOARD_SOCKET", console.EnvProjectsSocket, console.EnvExtensionsSocket} {
-		if env(other) == path {
-			return nil, errors.New("console.workers_socket must not be the admin, dashboard, projects or extensions socket: every write surface has its own socket")
-		}
+	if other := sharedSocket(env, console.EnvWorkersSocket); other != "" { // FIX-2308: the one list of the schema
+		return nil, errors.New("console.workers_socket must not be another socket of the Bridge (" + other + "): every write surface has its own socket")
 	}
 	if readOnly {
 		log.Printf("console.workers_socket ignored: a read-only process opens no write socket")
