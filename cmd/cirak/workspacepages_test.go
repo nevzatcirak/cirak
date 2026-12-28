@@ -124,6 +124,13 @@ func TestWorkspacePagesReadOneWorkspacesCacheWithABound(t *testing.T) {
 	if workspaceClearOn(func(string) string { return "" }, &workspaceRuntime{life: &workspaceLife{mgr: &wslife.Manager{}}}) || workspaceClearOn(func(k string) string { return "/x" }, &workspaceRuntime{}) {
 		t.Error("the clear is on without the socket or without a manager")
 	}
+	// AGENT-ARCHIVE-BTN: the project page's archive button needs the same switch AND an artifact directory (the export's home)
+	sock := func(k string) string { return map[string]string{console.EnvWorkspacesSocket: "/run/cirak/ws.sock"}[k] }
+	if !agentArchiveOn(sock, &workspaceRuntime{life: &workspaceLife{mgr: &wslife.Manager{}}, artifactDir: "/srv/cirak/artifacts"}) ||
+		agentArchiveOn(sock, &workspaceRuntime{life: &workspaceLife{mgr: &wslife.Manager{}}}) ||
+		agentArchiveOn(func(string) string { return "" }, &workspaceRuntime{life: &workspaceLife{mgr: &wslife.Manager{}}, artifactDir: "/srv/cirak/artifacts"}) {
+		t.Error("the archive switch")
+	}
 }
 
 // STOP-BTN (task #2123): the list of the pages says whether the Start and Stop buttons are on, by the same switch as Clear downloads (the workspaces socket and a manager).

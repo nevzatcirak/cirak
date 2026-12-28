@@ -49,6 +49,8 @@ type ProjectPagesModel struct {
 	Template      string
 	HostMemoryMiB int
 	FormOn        bool
+	// ArchiveOn (AGENT-ARCHIVE-BTN) says the console's workspaces socket is on, so the page of one project may offer the archive of an agent.
+	ArchiveOn bool
 	// Publish (PUB-3) is what the console tells of publishing on this Bridge; nil where publishing is not configured.
 	Publish *PublishPage
 }
@@ -114,6 +116,7 @@ type projPage struct {
 	More       string
 	Script     bool
 	ScriptName string
+	ArchScript bool         // AGENT-ARCHIVE-BTN: an archive button is on the page, so it loads dashboard-agents.js
 	PubScript  bool         // PUB-3: the page has a form or a button of the Publishing card, so it loads dashboard-publish.js
 	Pub        *pubListView // PUB-3: the card of the list page; nil when the Bridge has no publishing
 	OnePub     *pubOneView  // PUB-3: the card of one project's page
@@ -217,7 +220,12 @@ func (d *dash) projectsHandler(one bool) http.Handler {
 						}
 						o.Limits = append(o.Limits, lv)
 					}
-					o.Workspaces = projectWorkspaceViews(row.Workspaces)
+					o.Workspaces = projectWorkspaceViews(row.Workspaces, m.ArchiveOn)
+					for _, w := range o.Workspaces {
+						for _, a := range w.Agents {
+							v.ArchScript = v.ArchScript || a.Archive == archiveButton
+						}
+					}
 					v.OnePub = pubOneViewOf(row.Publish, m.Publish, m.FormOn)
 					v.One, v.Title = o, capText(o.Name, maxProjectField)+" - Cirak"
 					if us, ok := d.projects.(ProjectUseSource); ok {
@@ -300,13 +308,20 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype h
 {{if .One.Workspaces}}<div class="card">
 <h2>Workspaces and agents</h2>
 <p class="label">Each agent works in its own copy of the repository, on its own branch, in its workspace's container; a workspace made before agents has one agent, main, on the repository's own branch.</p>
+<p class="label" id="pl-archive-terms">Archiving an agent (only in a stopped workspace) first exports its repository: every commit of its branches and HEAD, its changes and its untracked files. The export does not keep the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog or the repository's own configuration. A stash or a repository inside the agent's refuses the archive, and so does any change after the export; then nothing is removed.</p>
 {{range .One.Workspaces}}<h3>{{.Name}} <span class="chip">{{.State}}</span></h3>
 <div class="table-wrap" tabindex="0" role="region" aria-label="Agents of {{.Name}}">
 <table class="sessions">
-<thead><tr><th scope="col">Agent</th><th scope="col">Directory</th><th scope="col">Branch</th><th scope="col">Now</th><th scope="col">Last run</th></tr></thead>
+<thead><tr><th scope="col">Agent</th><th scope="col">Directory</th><th scope="col">Branch</th><th scope="col">Now</th><th scope="col">Last run</th>{{if .Arch}}<th scope="col">Archive</th>{{end}}</tr></thead>
 <tbody>
-{{range .Agents}}<tr><th scope="row">{{.Name}}</th><td>{{.Directory}}</td><td>{{.Branch}}</td><td>{{.Running}}</td><td>{{.LastRun}}</td></tr>
-{{else}}<tr><td colspan="5">No agent yet.</td></tr>
+{{$ws := .}}{{range .Agents}}<tr><th scope="row">{{.Name}}</th><td>{{.Directory}}</td><td>{{.Branch}}</td><td>{{.Running}}</td><td>{{.LastRun}}</td>{{if $ws.Arch}}<td>{{if eq .Archive "button"}}<details><summary>Archive {{.Name}}</summary>
+<p class="label">Its work is exported first: every commit of its branches and HEAD, its changes and its untracked files. <strong>Not kept:</strong> the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog, the repository's own configuration. Then its directory is removed.</p>
+<label for="ar-{{$ws.ID}}-{{.Name}}">Type {{.Name}} to archive it</label>
+<input id="ar-{{$ws.ID}}-{{.Name}}" class="input" type="text" data-arch-in autocomplete="off" autocapitalize="none" spellcheck="false">
+<button class="btn" type="button" data-arch data-ws="{{$ws.ID}}" data-agent="{{.Name}}" disabled>Archive {{.Name}}</button>
+<p class="label" data-arch-out role="status" aria-live="polite"></p>
+<noscript><p class="label">The button needs the page script.</p></noscript></details>{{else}}{{.Archive}}{{end}}</td>{{end}}</tr>
+{{else}}<tr><td colspan="{{if .Arch}}6{{else}}5{{end}}">No agent yet.</td></tr>
 {{end}}</tbody></table></div>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
 {{end}}</div>
@@ -340,6 +355,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype h
 {{template "pubListCard" .}}{{end}}</section>
 </main>
 {{if .Script}}<script src="/{{.ScriptName}}"></script>
+{{end}}{{if .ArchScript}}<script src="/` + scriptAgents + `"></script>
 {{end}}{{if .PubScript}}<script src="/` + scriptPublish + `"></script>
 {{end}}</body>
 </html>

@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/theme.js
+//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/theme.js
 var assets embed.FS
 
 // The script files (ADR-023 A1.6, D34): a shared core that every page loads and one script per page kind, loaded
@@ -48,6 +48,9 @@ const (
 	// scriptSignin is the script of the Sign-in page (LOGIN-L2b-page, D161): the test, on, off, link, confirm and unlink buttons. It has a cap of its own (8 KiB, maxSigninBytes in the tests)
 	// outside the D94 sum, and the page loads it only when the buttons are there (the login socket on). No existing script's cap is changed.
 	scriptSignin = "dashboard-signin.js"
+	// scriptAgents is the script of the archive buttons of the agents card of one project's page (AGENT-ARCHIVE-BTN, ADR-022 A2 6): the typed name and the POST. It has a cap of its own
+	// (4 KiB, maxWorkspacesBytes in the tests) outside the D94 sum, as D107, D112 and D162's, because the project page's own script is at its cap; the page loads it only when a button is there.
+	scriptAgents = "dashboard-agents.js"
 )
 
 // scriptFiles lists the four dashboard*.js scripts, in the order a page loads them at the end of its body.
@@ -55,7 +58,7 @@ var scriptFiles = []string{scriptCore, scriptList, scriptDetail, scriptAudit}
 
 // allScripts is every script the server serves: the four above, then theme.js. Every route, every cap and every
 // scan of the scripts runs over this one table.
-var allScripts = append(append([]string{}, scriptFiles...), scriptTheme, scriptExtensions, scriptTranscript, scriptProfiles, scriptConnections, scriptWorkspaces, scriptProjects, scriptWsActions, scriptPublish, scriptSignin)
+var allScripts = append(append([]string{}, scriptFiles...), scriptTheme, scriptExtensions, scriptTranscript, scriptProfiles, scriptConnections, scriptWorkspaces, scriptProjects, scriptWsActions, scriptPublish, scriptSignin, scriptAgents)
 
 // contentSecurityPolicy is the ADR-023 section 3 policy, verbatim.
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"

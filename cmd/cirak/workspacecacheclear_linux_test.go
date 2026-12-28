@@ -23,9 +23,10 @@ type cacheActor struct {
 	rerr    error
 }
 
-func (c *cacheActor) StartNow(context.Context, workspace.ID) error   { return nil }
-func (c *cacheActor) StopNow(context.Context, workspace.ID) error    { return nil }
-func (c *cacheActor) StopAnyway(context.Context, workspace.ID) error { return nil }
+func (c *cacheActor) StartNow(context.Context, workspace.ID) error             { return nil }
+func (c *cacheActor) StopNow(context.Context, workspace.ID) error              { return nil }
+func (c *cacheActor) StopAnyway(context.Context, workspace.ID) error           { return nil }
+func (c *cacheActor) ArchiveAgent(context.Context, workspace.ID, string) error { return nil }
 func (c *cacheActor) Remove(_ context.Context, id workspace.ID) error {
 	c.removed = append(c.removed, id)
 	return c.rerr

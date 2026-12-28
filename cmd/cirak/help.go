@@ -38,7 +38,7 @@ var commandHelp = []commandInfo{
 	{"workspace", "apps build --out DIR --claude FILE (--from-release TAG | --archive FILE --checksums FILE) | apps pin DIR | cache clear WS_ID --ticket ID | delete WS_ID --ticket ID [--yes]", "make the apps volume's directory of a Docker workspace (cirak-ws-run and cirak-ws-agent from a verified release, your own Claude Code binary) and print its apps.volume pin, reading no configuration and contacting no daemon; or empty one stopped workspace's download cache through the Bridge's admin socket (as the service user, audited with the ticket)"},
 	{"machine", "join HOST --code CODE|- --server-key FINGERPRINT [--name N] [--dial ADDR] [--state-dir DIR] | code | pending | approve NAME FINGERPRINT | deny NAME | revoke NAME | cancel [--socket PATH]", "ADR-042 M1.2/M1.2b: pair this computer with a server (join: checks the server's key fingerprint and signature first, loopback only in this release); on the Bridge, through machines.pair_socket: make a join code, list the machines that wait, approve one by name and key, refuse, remove, end the live codes."},
 	{"version", "", "print the version"},
-	{"serve", "", "run Cirak in the foreground (the default when no command is given)"},
+	{"serve", "", "run Cirak in the foreground (the default when no command is given, except on a terminal: there a bare cirak prints this help); a second start of the same configuration refuses and changes nothing"},
 	{"help", "", "print this list"},
 }
 
@@ -65,6 +65,19 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, strings.TrimSpace(`
 The manual first-run steps are in docs/QUICKSTART.md; ADR-029 describes the setup commands.`))
+}
+
+// bareOnTerminal is a bare `cirak` (no argument at all) with a terminal on standard input or standard output: a person who typed it to see what it is
+// (FIX-SECOND-SERVE, incident #2315: it started a second Bridge beside the running one). It prints the help and a note and starts nothing. The service units
+// (the package's and the user unit `cirak start` writes) start the bare command with no terminal, so they go on serving; `cirak serve` serves on a terminal.
+func bareOnTerminal(args []string, stdinTTY, stdoutTTY bool, w io.Writer) bool {
+	if len(args) != 0 || !stdinTTY && !stdoutTTY {
+		return false
+	}
+	printUsage(w)
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "A bare cirak on a terminal starts nothing. To run the Bridge in the foreground: cirak serve. As a service: cirak start (and cirak status).")
+	return true
 }
 
 // topLevelHelp prints the command list for `help`, `--help` and `-h` given alone, and reports whether it did. A

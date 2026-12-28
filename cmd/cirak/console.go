@@ -104,7 +104,7 @@ func runConsole(args []string, d consoleDeps) int {
 	}
 	ln, err := srv.Listen()
 	if err != nil {
-		fmt.Fprintf(d.stderr, "cirak console: %v\n", err)
+		fmt.Fprintf(d.stderr, "cirak console: %v\n", secondStartRefusal("the console gate", srv.Addr(), err)) // FIX-SECOND-SERVE: a gate already running is said in plain words
 		return 1
 	}
 	fmt.Fprintf(d.stdout, "console gate listening on %s (TLS only) in front of the dashboard socket\n", srv.Addr())

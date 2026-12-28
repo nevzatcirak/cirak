@@ -35,17 +35,20 @@ type workspaceActor interface {
 	ClearCache(ctx context.Context, id workspace.ID) error
 	// Remove is the removal of A14 (WS-DELETE-2): export, archive, delete. The socket asks it only for the console's remove template, which the console sends after its confirmation page.
 	Remove(ctx context.Context, id workspace.ID) error
+	// ArchiveAgent is AGENT-ARCHIVE (ADR-022 A2 6): the export of one agent, its sessions archived, its directory removed; the workspace and its other agents untouched.
+	ArchiveAgent(ctx context.Context, id workspace.ID, agent string) error
 }
 
 // workspacesAudit is one AUDIT line of an action (ADR-033 section 2 shape): who, which workspace, its template, the closed action, the outcome and a closed reason. Never a path, a
 // container, a daemon text or a body.
 type workspacesAudit struct {
 	Operator, Workspace, Template, Action, Outcome, Reason string
+	Agent                                                  string // the agent of archive_agent (the path's closed name), "" for every other action
 }
 
 func slogWorkspacesAudit(a workspacesAudit) {
 	attrs := []any{"event", "workspace_action", "source", "console_socket", "operator", a.Operator, "workspace", a.Workspace, "action", a.Action, "outcome", a.Outcome}
-	for _, kv := range [][2]string{{"template", a.Template}, {"reason", a.Reason}} {
+	for _, kv := range [][2]string{{"agent", a.Agent}, {"template", a.Template}, {"reason", a.Reason}} {
 		if kv[1] != "" {
 			attrs = append(attrs, kv[0], kv[1])
 		}
@@ -102,12 +105,14 @@ var (
 	wsPath          = regexp.MustCompile(`^/workspaces/(ws_[a-z2-7]{26})/(start|stop|stop-anyway|clear-cache|remove)$`)
 	wsTemplateShape = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 	wsReasonShape   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}$`)
+	// wsAgentPath is AGENT-ARCHIVE's one path: the archive of one agent, its name of the closed shape (ADR-022 A2 2.1)
+	wsAgentPath = regexp.MustCompile(`^/workspaces/(ws_[a-z2-7]{26})/agents/([a-z][a-z0-9-]{0,15})/archive$`)
 )
 
 const wsBodyMax = 4 << 10
 
 // wsActions maps the path's verb to the closed action word of the audit line.
-var wsActions = map[string]string{"start": "start", "stop": "stop", "stop-anyway": "stop_anyway", "clear-cache": "clear_cache", "remove": "remove"}
+var wsActions = map[string]string{"start": "start", "stop": "stop", "stop-anyway": "stop_anyway", "clear-cache": "clear_cache", "remove": "remove", "archive-agent": "archive_agent"}
 
 // ServeHTTP is the whole socket: every check before the manager is asked.
 func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -121,6 +126,10 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.Operator = op
 	}
 	m := wsPath.FindStringSubmatch(r.URL.Path)
+	if am := wsAgentPath.FindStringSubmatch(r.URL.Path); m == nil && am != nil {
+		m = []string{am[0], am[1], "archive-agent"}
+		a.Agent = am[2]
+	}
 	if m == nil || r.URL.RawQuery != "" || r.URL.RawPath != "" {
 		a.Outcome, a.Reason = "refused", "path"
 		s.audit(a)
@@ -152,7 +161,12 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "INVALID_INPUT", "body")
 		return
 	}
-	if a.Action == "remove" { // D145 (FIX-2063): the removal alone takes {"confirm":"<the workspace's ID>"} and nothing else: a missing, another or an extra value removes nothing
+	if a.Action == "archive_agent" { // AGENT-ARCHIVE: {"confirm":"<the agent's name>"} and nothing else, as the removal's confirm
+		if !decodeRemoveConfirm(raw, a.Agent) {
+			refuse(http.StatusBadRequest, "INVALID_INPUT", "confirm")
+			return
+		}
+	} else if a.Action == "remove" { // D145 (FIX-2063): the removal alone takes {"confirm":"<the workspace's ID>"} and nothing else: a missing, another or an extra value removes nothing
 		if !decodeRemoveConfirm(raw, a.Workspace) {
 			refuse(http.StatusBadRequest, "INVALID_INPUT", "confirm")
 			return
@@ -180,6 +194,11 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(r.Context()), admin.WorkspaceRemoveTimeout)
 		defer cancel()
 		err = s.actor.Remove(ctx, id)
+	case "archive_agent": // AGENT-ARCHIVE: the export's bound, as the removal, never on a context a browser hanging up could cancel
+		cancel()
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(r.Context()), admin.WorkspaceRemoveTimeout)
+		defer cancel()
+		err = s.actor.ArchiveAgent(ctx, id, a.Agent)
 	case "clear_cache": // bounded by the same context: a cleaner still running at its end is stopped and removed by the provider, and the answer is workspace_storage
 		err = s.actor.ClearCache(ctx, id)
 	default:

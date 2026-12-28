@@ -76,6 +76,16 @@ func TestALabelIsTheProjectsOrTheID(t *testing.T) {
 	}
 }
 
+// MERGE-2270 (review #2288 P3-3): an archive whose export is more than 30 minutes old is refused with workspace_receipt; the sentence says why, and what to do, for it and for a delete.
+func TestTheReceiptSentenceSaysWhyAnOldExportIsRefused(t *testing.T) {
+	s := Sentence("workspace_receipt", nil)
+	for _, want := range []string{"30 minutes", "archive the agent again", "export"} {
+		if !strings.Contains(strings.ToLower(s), want) {
+			t.Errorf("the sentence lacks %q: %q", want, s)
+		}
+	}
+}
+
 // OOM-SENTENCE: the out-of-memory end names the workspace and its limit, and what to do.
 func TestTheOutOfMemorySentence(t *testing.T) {
 	s := Sentence("workspace_out_of_memory", &Detail{Own: 3072})

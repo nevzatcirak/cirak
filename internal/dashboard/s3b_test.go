@@ -61,6 +61,12 @@ func scriptCapFailures(sizes map[string]int) []string {
 			}
 			continue
 		}
+		if name == scriptAgents { // AGENT-ARCHIVE-BTN: a cap of its own, outside the D94 sum, like the workspace page's
+			if n > maxWorkspacesBytes {
+				out = append(out, name+" is over its 4 KiB cap (AGENT-ARCHIVE-BTN)")
+			}
+			continue
+		}
 		if name == scriptSignin { // LOGIN-L2b-page: a cap of its own, outside the D94 sum
 			if n > maxSigninBytes {
 				out = append(out, name+" is over its 8 KiB cap (LOGIN-L2b-page)")
@@ -106,6 +112,8 @@ func TestS3bScriptCapBoundaries(t *testing.T) {
 		{"theme.js at 1025", map[string]int{scriptTheme: 1025}, 1},
 		{"theme.js is not part of the 40 KiB", map[string]int{"dashboard.js": 16384, "dashboard-list.js": 16384, "dashboard-detail.js": 8192, scriptTheme: 1024}, 0},
 		{"theme.js over its cap does not hide behind a small total", map[string]int{"dashboard.js": 100, scriptTheme: 4096}, 1},
+		{"the agents card's script at 4096, outside the sum", map[string]int{"dashboard.js": 16384, "dashboard-list.js": 16384, "dashboard-detail.js": 8192, scriptAgents: 4096}, 0},
+		{"the agents card's script at 4097", map[string]int{scriptAgents: 4097}, 1},
 	}
 	for _, c := range cases {
 		if got := scriptCapFailures(c.sizes); len(got) != c.fails {
@@ -127,7 +135,7 @@ func TestS3bTheScriptTableAndTheRealSizes(t *testing.T) {
 	if got := scriptCapFailures(sizes); len(got) != 0 {
 		t.Errorf("the real scripts break their caps: %v (sizes %v)", got, sizes)
 	}
-	if len(allScripts) != len(scriptFiles)+10 || allScripts[len(allScripts)-10] != scriptTheme || allScripts[len(allScripts)-9] != scriptExtensions || allScripts[len(allScripts)-8] != scriptTranscript || allScripts[len(allScripts)-7] != scriptProfiles || allScripts[len(allScripts)-6] != scriptConnections || allScripts[len(allScripts)-5] != scriptWorkspaces || allScripts[len(allScripts)-4] != scriptProjects || allScripts[len(allScripts)-3] != scriptWsActions || allScripts[len(allScripts)-2] != scriptPublish || allScripts[len(allScripts)-1] != scriptSignin {
+	if len(allScripts) != len(scriptFiles)+11 || allScripts[len(allScripts)-11] != scriptTheme || allScripts[len(allScripts)-10] != scriptExtensions || allScripts[len(allScripts)-9] != scriptTranscript || allScripts[len(allScripts)-8] != scriptProfiles || allScripts[len(allScripts)-7] != scriptConnections || allScripts[len(allScripts)-6] != scriptWorkspaces || allScripts[len(allScripts)-5] != scriptProjects || allScripts[len(allScripts)-4] != scriptWsActions || allScripts[len(allScripts)-3] != scriptPublish || allScripts[len(allScripts)-2] != scriptSignin || allScripts[len(allScripts)-1] != scriptAgents {
 		t.Errorf("allScripts = %v: the four dashboard scripts, then theme.js, the extension page's script, the transcript's (ADR-041 T5), the profile forms' (task #1529), the Connections part's (CN6, D107) and the workspace page's (D112, WS-CLEAN-2)", allScripts)
 	}
 	for _, n := range scriptFiles {

@@ -25,6 +25,10 @@ func main() {
 	if topLevelHelp(os.Args[1:], os.Stdout) {
 		return
 	}
+	// FIX-SECOND-SERVE (incident #2315): a bare `cirak` typed on a terminal prints the help and starts nothing; the service units start it with no terminal.
+	if bareOnTerminal(os.Args[1:], isTerminal(int(os.Stdin.Fd())), isTerminal(int(os.Stdout.Fd())), os.Stdout) {
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "version" {
 		fmt.Print(version.Text())
 		return
@@ -146,6 +150,18 @@ func main() {
 	}
 	for _, w := range cfg.warnings {
 		log.Print(w)
+	}
+	// FIX-SECOND-SERVE (incident #2315): the TCP listener is bound FIRST, before any lock, state or audit file and before any socket. It is the one instance of this
+	// configuration's address: a second start refuses HERE, having changed nothing, and every socket below is opened only while it is held (a socket a process
+	// answers on is never removed either: internal/unixsock). The admin status gets the bound listener once the admin server exists.
+	var bound admin.Listener
+	ln, line, err := bindBridge(cfg.addr, cfg.remote != nil, func(l admin.Listener) { bound = l }, time.Now)
+	if err != nil {
+		log.Fatal(secondStartRefusal("the Bridge", cfg.addr, err))
+	}
+	// FIX-2324 (review #2320 P2-1): a configuration copied with another port gets past the bind; its sockets are the live Bridge's, probed before anything else
+	if err := refuseLiveSockets(env); err != nil {
+		log.Fatal(err)
 	}
 	// ADR-017 A2 S3: the operator liveness thresholds are validated before any
 	// writer lock, native client or adapter is opened; an invalid value stops the
@@ -377,13 +393,8 @@ func main() {
 			_ = dash.Shutdown(c)
 		}
 	}()
-	var record func(admin.Listener)
 	if adminServer != nil {
-		record = adminServer.SetListen // the admin status reports the listener the process bound (ADR-032 S2)
-	}
-	ln, line, err := bindBridge(cfg.addr, cfg.remote != nil, record, time.Now)
-	if err != nil {
-		log.Fatal(err)
+		adminServer.SetListen(bound) // the admin status reports the listener the process bound (ADR-032 S2), bound at the start (FIX-SECOND-SERVE)
 	}
 	log.Print(line)
 	var serveErr error

@@ -199,6 +199,24 @@ only (a bounded log, lost at its restart), so a kill whose event was pushed out 
 - **The archive (WP4)** of one agent's sessions removes that agent's directory (`work/<agent>`) only after its sessions are archived and its branch is exported (A1's export), by the same pinned removal as
   W6's delete, and never a neighbour's; the agent `main` of a layout-1 workspace is never removed this way (its directory is `/work`).
 
+  **Built (AGENT-ARCHIVE, task #2264; FIX-2270, task #2279):** from the console's template `POST /workspaces/{id}/agents/{agent}/archive` (`{"confirm":"<agent>"}`, ADR-031's
+  twenty-seventh), on the workspaces socket, `wslife.Manager.ArchiveAgent` runs, under the workspace's lock and with its own `archive_agent` lines, **only in a stopped workspace**
+  (`workspace_not_stopped`): every agent of a workspace shares its one container, its uid and the whole `/work`, so a run of another agent, a run in `/work` itself or a person's
+  terminal could write into the agent's tree, and only a stopped container keeps them all out (review #2273 P1-1). (1) The provider's **mark**: a door on the workspace's own Start
+  (a start is refused, `workspace_agent_archiving`, until the archive ends; the mark is not taken while a start is inside the door, nor while another archive of the workspace runs,
+  `workspace_busy`), and then the daemon must say the workspace is stopped; (2) **A1's export of the agent alone**: the export helper (the same closed container, the work tree
+  read-only) with `cirak-ws-run export <max-bytes> <agent>`, which writes the files of `/work/<agent>` only: the bundle of every ref, the tracked changes, the untracked files, the
+  stash count and `<agent>.refs` (HEAD and every ref with the object it names, `show-ref --head`), and the workspace's transcripts; a repository of its own anywhere below the agent's
+  top (a nested clone, a linked worktree's `.git`) refuses it (`workspace_agent_nested_repo`), because git never looks inside one; (3) the export **verified** by the archive itself
+  and holding **no stash** (`workspace_has_stashes`); (4) the agent's **sessions archived** (those under `work/<agent>`); (5) the **pinned removal** of `work/<agent>`: only against
+  the export this archive just made (at most 30 minutes old), re-verified (hashes, sizes, modes, owner; holding this agent's diff), the workspace's directory, `work/` and the agent's
+  directory real directories of the Bridge's own, `work/.git` absent (layout 1 is `workspace_agent_layout`), the workspace still stopped, and then **the same helper runs again and
+  what it writes must be the export's, byte for byte** (the refs, the tracked changes, the untracked files and the stash count): any work written after the export refuses
+  (`workspace_agent_changed`) and nothing is removed. What the Bridge's uid cannot remove is emptied by a cleaner that mounts the agent's directory alone. A removal that fails takes
+  the label off the agent's sessions again. The workspace's record and container are untouched; an export is never removed. **What the export does not keep** (the project page's
+  agents card says it, before the person types the name; `wslife.AgentArchiveNotKept`): the files git ignores (an `.env`, build outputs, caches), linked worktrees' files, hooks, the
+  reflog and the repository's own configuration. **The page's button (AGENT-ARCHIVE-BTN, task #2297):** the agents card of one project's page carries each workspace's ID and, when the console's workspaces socket is on and the Bridge has an artifact directory, an **Archive** column: a button only in a **stopped** workspace and for an agent of its own directory (`/work/<agent>`); a running workspace says "Stop the workspace first.", and the one agent of a workspace made before agents says it is not archived. The button opens a disclosure that says **what the export keeps and what it does not keep** (review #2288 P3-1) **before** the field where the person types the agent's name; the button is enabled only when the name is typed exactly, and sends one `POST` of `{"confirm":"<agent>"}` with the console's action header. Each refusal is said in plain words; a success says where the export lies (the Bridge's `workspace.artifact_dir`, under the workspace's ID and the export's UTC time). The project page's own script is at its cap, so the button has a script of its own, `dashboard-agents.js` (4 KiB, outside the D94 sum, as D107, D112 and D162's), loaded only when a button is on the page. An export older than 30 minutes is refused with `workspace_receipt`, whose sentence says so and says to archive the agent again (review #2288 P3-3).
+
 ## 7. Slices
 
 1. **The project's limits and the change in place (D129, first: useful before any sharing).** Project settings in the console (operator only), template defaults and ceilings, `Record.Limits`, the update
