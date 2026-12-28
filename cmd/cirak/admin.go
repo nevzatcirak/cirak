@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -29,6 +30,9 @@ func openAdmin(env func(string) string, readOnly bool, runs admin.Releaser, clau
 	if readOnly {
 		log.Printf("CIRAK_ADMIN_SOCKET ignored: read-only ingress opens no admin socket")
 		return nil, nil
+	}
+	if other := sharedSocket(env, "CIRAK_ADMIN_SOCKET"); other != "" { // FIX-2308 (review #2347 P3-1): the admin socket too; with the others' own checks every pair, the dashboard's included, is refused at the start
+		return nil, errors.New("writer.admin_socket must not be another socket of the Bridge (" + other + "): every socket has its own path")
 	}
 	uid := os.Geteuid()
 	ln, err := admin.Listen(path, uid)

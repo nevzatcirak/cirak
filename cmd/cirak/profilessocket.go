@@ -395,10 +395,8 @@ func openProfilesSocket(env func(string) string, svc *profilesService, readOnly 
 	if path == "" {
 		return nil, nil
 	}
-	for _, other := range []string{"CIRAK_ADMIN_SOCKET", "CIRAK_DASHBOARD_SOCKET", console.EnvProjectsSocket, console.EnvExtensionsSocket} {
-		if env(other) == path {
-			return nil, errors.New("console.profiles_socket must not be the admin, dashboard, projects or extensions socket: every write surface has its own socket")
-		}
+	if other := sharedSocket(env, console.EnvProfilesSocket); other != "" { // FIX-2308: the one list of the schema
+		return nil, errors.New("console.profiles_socket must not be another socket of the Bridge (" + other + "): every write surface has its own socket")
 	}
 	if svc == nil {
 		return nil, errors.New("console.profiles_socket is set but workspace.state_dir is not: the profile store has no directory")
