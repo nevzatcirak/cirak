@@ -73,7 +73,7 @@ func TestTheLastRunOfAnAgentIsItsNewestTranscriptAndTheLongestNameWins(t *testin
 func TestTheProjectsWorkspaceIsListedWithItsAgentsBranchesRunningAndLastRun(t *testing.T) {
 	r := newAgentRig(t)
 	ctx := context.Background()
-	for i := 0; i < 2; i++ { // main, nakkas
+	for i := 0; i < 2; i++ { // main, nightingale
 		if _, _, _, err := r.e.workDirAgent(ctx, seedProject, "", ""); err != nil {
 			t.Fatal(err)
 		}
@@ -87,15 +87,15 @@ func TestTheProjectsWorkspaceIsListedWithItsAgentsBranchesRunningAndLastRun(t *t
 		if layout != 2 || len(agents) != 2 {
 			t.Errorf("last runs asked with layout %d and agents %v", layout, agents)
 		}
-		return map[string]time.Time{"nakkas": when}
+		return map[string]time.Time{"nightingale": when}
 	}
 	running := func(w workspace.ID, dir string) bool { return w == id && dir == "/work/main" }
 	rows := r.e.projectWorkspaces(ctx, "api", running)
 	if len(rows) != 1 || rows[0].Name != "main" || len(rows[0].Agents) != 2 || rows[0].ID != string(id) { // AGENT-ARCHIVE-BTN: the archive button's path carries the ID
 		t.Fatalf("rows %+v", rows)
 	}
-	main, a2 := rows[0].Agents[0], rows[0].Agents[1] // listed by name: main, nakkas
-	if a2.Name != "nakkas" || a2.Directory != "/work/nakkas" || a2.Branch != "cirak/nakkas" || a2.Running || !a2.LastRun.Equal(when) ||
+	main, a2 := rows[0].Agents[0], rows[0].Agents[1] // listed by name: main, nightingale
+	if a2.Name != "nightingale" || a2.Directory != "/work/nightingale" || a2.Branch != "cirak/nightingale" || a2.Running || !a2.LastRun.Equal(when) ||
 		main.Name != "main" || main.Directory != "/work/main" || main.Branch != "cirak/main" || !main.Running || !main.LastRun.IsZero() {
 		t.Errorf("agents %+v %+v", a2, main)
 	}

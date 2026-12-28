@@ -116,13 +116,13 @@ func TestAnAgentIsNewWhenNoNameIsGivenAndExistingWhenItsNameIsKnown(t *testing.T
 	if _, _, _, err := r.e.workDirAgent(ctx, seedProject, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	for i, want := range []string{"nakkas", "demirci"} {
+	for i, want := range []string{"nightingale", "cezeri"} {
 		dir, _, got, err := r.e.workDirAgent(ctx, seedProject, "", "")
 		if err != nil || got.agent != want || !strings.HasSuffix(dir, "/work/"+want) {
 			t.Fatalf("call %d: %q %+v %v, want a new agent %s", i, dir, got, err, want)
 		}
 	}
-	if len(r.added) != 2 || r.added[0].Agent != "nakkas" || r.added[1].Agent != "demirci" {
+	if len(r.added) != 2 || r.added[0].Agent != "nightingale" || r.added[1].Agent != "cezeri" {
 		t.Fatalf("copies %v", r.added)
 	}
 	q := r.added[0]
@@ -131,12 +131,12 @@ func TestAnAgentIsNewWhenNoNameIsGivenAndExistingWhenItsNameIsKnown(t *testing.T
 	}
 	// an agent that exists: the same directory, a subdirectory below it, no copy
 	n := len(r.added)
-	dir, _, got, err := r.e.workDirAgent(ctx, seedProject, "nakkas", "pkg/x")
-	if err != nil || got.agent != "nakkas" || !strings.HasSuffix(dir, "/work/nakkas/pkg/x") || len(r.added) != n {
+	dir, _, got, err := r.e.workDirAgent(ctx, seedProject, "nightingale", "pkg/x")
+	if err != nil || got.agent != "nightingale" || !strings.HasSuffix(dir, "/work/nightingale/pkg/x") || len(r.added) != n {
 		t.Errorf("an existing agent: %q %+v %v, copies %d", dir, got, err, len(r.added))
 	}
-	if last := r.subdirs[len(r.subdirs)-1]; last != "nakkas/pkg/x" {
-		t.Errorf("the subdirectory is made as %q, want nakkas/pkg/x", last)
+	if last := r.subdirs[len(r.subdirs)-1]; last != "nightingale/pkg/x" {
+		t.Errorf("the subdirectory is made as %q, want nightingale/pkg/x", last)
 	}
 	// a new name is copied in
 	if dir, _, got, err = r.e.workDirAgent(ctx, seedProject, "docs", ""); err != nil || got.agent != "docs" || !strings.HasSuffix(dir, "/work/docs") || len(r.added) != n+1 || r.added[n].Agent != "docs" {
@@ -234,7 +234,7 @@ func TestTheProjectViewNamesTheAgentAndItsContainerDirectory(t *testing.T) {
 		t.Fatalf("%+v %v", v, err)
 	}
 	_, _, v, err = cw.ProjectAgentWorkDir(context.Background(), seedProject, "", "pkg")
-	if err != nil || v.Agent != "nakkas" || v.Dir != "/work/nakkas/pkg" {
+	if err != nil || v.Agent != "nightingale" || v.Dir != "/work/nightingale/pkg" {
 		t.Errorf("%+v %v", v, err)
 	}
 }
@@ -250,13 +250,13 @@ func TestTheCatalogListsTheAgentsOfAWorkspaceAndWhichOnesRun(t *testing.T) {
 		}
 	}
 	id := workspaceIDFor("b1", seedProject)
-	running := func(w workspace.ID, dir string) bool { return w == id && dir == "/work/nakkas" }
+	running := func(w workspace.ID, dir string) bool { return w == id && dir == "/work/nightingale" }
 	got := r.e.catalogAgents(running)(workspace.Record{ID: id})
-	if len(got) != 3 || got[0].Name != "demirci" || got[1].Name != "main" || got[2].Name != "nakkas" {
+	if len(got) != 3 || got[0].Name != "cezeri" || got[1].Name != "main" || got[2].Name != "nightingale" {
 		t.Fatalf("agents %+v", got)
 	}
 	for _, a := range got {
-		if a.Directory != "/work/"+a.Name || a.Running != (a.Name == "nakkas") {
+		if a.Directory != "/work/"+a.Name || a.Running != (a.Name == "nightingale") {
 			t.Errorf("agent %+v", a)
 		}
 	}
@@ -294,19 +294,19 @@ func TestTheCloneIsRefreshedBeforeEachNewAgentsCopyAndAFailureStillCopies(t *tes
 	}
 	order = nil
 	if _, _, got, err := r.e.workDirAgent(ctx, seedProject, "", ""); err != nil || got.refreshFailed {
-		t.Fatalf("nakkas: %+v %v", got, err)
+		t.Fatalf("nightingale: %+v %v", got, err)
 	}
 	failNext = true
 	_, _, got, err := r.e.workDirAgent(ctx, seedProject, "", "")
-	if err != nil || !got.refreshFailed || got.staleAge != 30*time.Hour || got.agent != "demirci" {
+	if err != nil || !got.refreshFailed || got.staleAge != 30*time.Hour || got.agent != "cezeri" {
 		t.Fatalf("a refresh that failed stopped the copy or was not told: %+v %v", got, err)
 	}
-	if want := "refresh:api,copy:nakkas,refresh:api,copy:demirci"; strings.Join(order, ",") != want {
+	if want := "refresh:api,copy:nightingale,refresh:api,copy:cezeri"; strings.Join(order, ",") != want {
 		t.Errorf("the order is %q, want %q", strings.Join(order, ","), want)
 	}
 	// an agent that exists is not a copy: no refresh
 	order = nil
-	if _, _, _, err := r.e.workDirAgent(ctx, seedProject, "nakkas", ""); err != nil || len(order) != 0 {
+	if _, _, _, err := r.e.workDirAgent(ctx, seedProject, "nightingale", ""); err != nil || len(order) != 0 {
 		t.Errorf("an existing agent refreshed or copied: %v %v", order, err)
 	}
 }
@@ -327,7 +327,7 @@ func TestASlowRefreshDoesNotEndTheSpaceCheckInStorage(t *testing.T) {
 		return slow(c, name, rem)
 	}
 	_, _, got, err := r.e.workDirAgent(ctx, seedProject, "", "")
-	if err != nil || got.agent != "nakkas" {
+	if err != nil || got.agent != "nightingale" {
 		t.Fatalf("a slow refresh ended the copy: %+v %v", got, err)
 	}
 }
@@ -340,10 +340,10 @@ func TestAPlainDirectoryUnderAFreeLookingNameDoesNotBlockACreateWithoutAName(t *
 	if _, _, _, err := r.e.workDirAgent(ctx, seedProject, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	r.plain[r.dirOf()] = []string{"nakkas", "demirci"} // the container made them; neither is an agent
+	r.plain[r.dirOf()] = []string{"nightingale", "cezeri"} // the container made them; neither is an agent
 	_, _, got, err := r.e.workDirAgent(ctx, seedProject, "", "")
-	if err != nil || got.agent != "cilingir" {
-		t.Fatalf("a create without a name: %+v %v, want cilingir", got, err)
+	if err != nil || got.agent != "kindi" {
+		t.Fatalf("a create without a name: %+v %v, want kindi", got, err)
 	}
 	// a name asked for that is taken by a plain directory is the seeder's refusal (agent_exists), not a guess
 	r.addErr = &seed.Error{Reason: seed.ReasonAgentExists}

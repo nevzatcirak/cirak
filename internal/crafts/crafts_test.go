@@ -11,12 +11,12 @@ var shape = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
 
 // D169 (task #2338): the list is one place, plain ASCII, with a gloss for each, and a word chooses one craft only.
 func TestTheListIsOnePlainAsciiPlaceWithAGlossForEachAndAWordInOneCraftOnly(t *testing.T) {
-	if len(List) != 12 {
-		t.Fatalf("the list has %d crafts (D169 names twelve)", len(List))
+	if len(List) != 18 {
+		t.Fatalf("the list has %d crafts (D171 names eighteen)", len(List))
 	}
 	seenName, seenWord := map[string]bool{}, map[string]string{}
 	for _, c := range List {
-		if !shape.MatchString(c.Name) || len(c.Name) > 8 || seenName[c.Name] {
+		if !shape.MatchString(c.Name) || len(c.Name) > 11 || seenName[c.Name] {
 			t.Errorf("the name %q is not a plain short unique agent name", c.Name)
 		}
 		seenName[c.Name] = true
@@ -33,13 +33,13 @@ func TestTheListIsOnePlainAsciiPlaceWithAGlossForEachAndAWordInOneCraftOnly(t *t
 			seenWord[w] = c.Name
 		}
 	}
-	for _, n := range []string{"nakkas", "demirci", "cilingir", "hattat", "sarraf", "tamirci", "mimar", "kasif", "marangoz", "saatci", "terzi", "dokumaci"} {
+	for _, n := range []string{"nightingale", "cezeri", "kindi", "popper", "katipcelebi", "hopper", "sinan", "curie", "harezmi", "amdahl", "shannon", "turing", "lovelace", "arf", "biruni", "noether", "euler", "gauss"} {
 		if !seenName[n] {
 			t.Errorf("D169's %s is not in the list", n)
 		}
 	}
 	// the five plain words of the task are there
-	for w, c := range map[string]string{"test": "sarraf", "docs": "hattat", "fix": "tamirci", "ui": "nakkas", "security": "cilingir"} {
+	for w, c := range map[string]string{"test": "popper", "docs": "katipcelebi", "fix": "hopper", "ui": "nightingale", "security": "kindi"} {
 		if seenWord[w] != c {
 			t.Errorf("the word %q chooses %q, want %q", w, seenWord[w], c)
 		}
@@ -47,7 +47,7 @@ func TestTheListIsOnePlainAsciiPlaceWithAGlossForEachAndAWordInOneCraftOnly(t *t
 }
 
 func TestGlossKnowsACraftAndItsNumberedOnes(t *testing.T) {
-	for in, want := range map[string]string{"nakkas": "page work", "nakkas-2": "page work", "demirci-12": "infrastructure", "": "", "a2": "", "nakkas2": "", "nakkas-": "", "nakkas-x": "", "login-keycloak": "", "main": ""} {
+	for in, want := range map[string]string{"nightingale": "pages and charts", "nightingale-2": "pages and charts", "cezeri-12": "infrastructure", "": "", "a2": "", "nightingale2": "", "nightingale-": "", "nightingale-x": "", "login-keycloak": "", "main": ""} {
 		if got := Gloss(in); got != want {
 			t.Errorf("Gloss(%q) = %q, want %q", in, got, want)
 		}
@@ -82,20 +82,20 @@ func TestAWordOfTheTitleChoosesTheCraftElseTheNextFreeOne(t *testing.T) {
 		taken func(string) bool
 		want  string
 	}{
-		{"tests for the parser", none, "sarraf"},
-		{"Docs: traefik", none, "hattat"},
-		{"fix the login", none, "tamirci"}, // fix comes before login
-		{"login page", none, "cilingir"},   // the first word that has one
-		{"ui polish", none, "nakkas"},
-		{"security review", none, "cilingir"},
-		{"something else entirely", none, "nakkas"},                        // no plain word: the next free one of the list
-		{"", none, "nakkas"},                                               // no title
-		{"something else", set("nakkas"), "demirci"},                       // the next free one
-		{"something else", set("nakkas", "demirci", "cilingir"), "hattat"}, //
-		{"tests", set("sarraf"), "nakkas"},                                 // the craft of the word is taken: the next free one of the list
-		{"fix tests", set("tamirci"), "sarraf"},                            // a later word of the title has a free craft
-		{"tests", set("sarraf", "nakkas"), "demirci"},                      //
-		{"security", set("cilingir", "cilingir-2"), "nakkas"},              // free crafts first, numbers only when every craft is taken
+		{"tests for the parser", none, "popper"},
+		{"Docs: traefik", none, "katipcelebi"},
+		{"fix the login", none, "hopper"}, // fix comes before login
+		{"login page", none, "kindi"},     // the first word that has one
+		{"ui polish", none, "nightingale"},
+		{"security review", none, "kindi"},
+		{"something else entirely", none, "nightingale"},                    // no plain word: the next free one of the list
+		{"", none, "nightingale"},                                           // no title
+		{"something else", set("nightingale"), "cezeri"},                    // the next free one
+		{"something else", set("nightingale", "cezeri", "kindi"), "popper"}, //
+		{"tests", set("popper"), "nightingale"},                             // the craft of the word is taken: the next free one of the list
+		{"fix tests", set("hopper"), "popper"},                              // a later word of the title has a free craft
+		{"tests", set("popper", "nightingale"), "cezeri"},                   //
+		{"security", set("kindi", "kindi-2"), "nightingale"},                // free crafts first, numbers only when every craft is taken
 	} {
 		if got := Pick(Words(c.title), c.taken); got != c.want {
 			t.Errorf("Pick(%q) = %q, want %q", c.title, got, c.want)
@@ -121,12 +121,12 @@ func TestAWordOfTheTitleChoosesTheCraftElseTheNextFreeOne(t *testing.T) {
 		taken func(string) bool
 		want  string
 	}{
-		{"tests", all(), "sarraf-2"},
-		{"tests", all("sarraf-2"), "nakkas-2"}, // the numbers go round the crafts: every craft has its -2 before any has a -3
-		{"", all(), "nakkas-2"},
-		{"nothing plain", all("nakkas-2"), "demirci-2"}, // no craft of a word: the list's order
-		{"ui", all("nakkas-2", "nakkas-3"), "demirci-2"},
-		{"tests", all(numbered(2)...), "sarraf-3"},
+		{"tests", all(), "popper-2"},
+		{"tests", all("popper-2"), "nightingale-2"}, // the numbers go round the crafts: every craft has its -2 before any has a -3
+		{"", all(), "nightingale-2"},
+		{"nothing plain", all("nightingale-2"), "cezeri-2"}, // no craft of a word: the list's order
+		{"ui", all("nightingale-2", "nightingale-3"), "cezeri-2"},
+		{"tests", all(numbered(2)...), "popper-3"},
 	} {
 		if got := Pick(Words(c.title), c.taken); got != c.want {
 			t.Errorf("all taken, Pick(%q) = %q, want %q", c.title, got, c.want)
@@ -152,7 +152,7 @@ func TestNamesIsTheListInOneLine(t *testing.T) {
 			t.Errorf("Names() lacks %s (%s)", c.Name, c.Gloss)
 		}
 	}
-	if strings.ContainsAny(n, "\n") || len(n) > 300 {
+	if strings.ContainsAny(n, "\n") || len(n) > 450 {
 		t.Errorf("Names() is %d bytes: %q", len(n), n)
 	}
 }

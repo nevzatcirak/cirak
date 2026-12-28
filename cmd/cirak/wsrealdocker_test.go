@@ -832,7 +832,7 @@ func TestRealDockerTwoAgentsOfAProjectShareOneContainer(t *testing.T) {
 	s2 := create("realdocker-share-0002", nil) // no name: a new agent in the same container
 	for i, c := range []map[string]any{s1, s2} {
 		w, _ := c["workspace"].(map[string]any)
-		want := []string{"main", "nakkas"}[i]
+		want := []string{"main", "nightingale"}[i]
 		if w == nil || w["agent"] != want || w["directory"] != "/work/"+want || w["branch"] != "cirak/"+want || w["id"] != string(id) || w["seeded"] != true {
 			t.Errorf("session %d: the workspace of the answer is %v, want agent %s of workspace %s", i+1, c["workspace"], want, id)
 		}
@@ -840,7 +840,7 @@ func TestRealDockerTwoAgentsOfAProjectShareOneContainer(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(wsDir, "layout")); strings.TrimSpace(string(b)) != "2" {
 		t.Errorf("the layout file is %q", b)
 	}
-	for _, ag := range []string{"main", "nakkas"} {
+	for _, ag := range []string{"main", "nightingale"} {
 		if b, err := os.ReadFile(filepath.Join(wsDir, "work", ag, ".git", "HEAD")); err != nil || strings.TrimSpace(string(b)) != "ref: refs/heads/cirak/"+ag {
 			t.Errorf("the HEAD of %s: %q %v", ag, b, err)
 		}
@@ -871,14 +871,14 @@ func TestRealDockerTwoAgentsOfAProjectShareOneContainer(t *testing.T) {
 		t.Errorf("the first agent's run is %v while the second wrote: not at once", st)
 	}
 	// the provider's run slots (what list_catalog's agents read; the catalog itself needs a native upstream this rig does not have): the first agent runs, the second does not
-	if !r.p.AgentRunning(id, "/work/main") || r.p.AgentRunning(id, "/work/nakkas") || r.p.RunsOf(id) != 1 {
-		t.Errorf("run slots: main running %v, nakkas running %v, runs %d; want true, false, 1", r.p.AgentRunning(id, "/work/main"), r.p.AgentRunning(id, "/work/nakkas"), r.p.RunsOf(id))
+	if !r.p.AgentRunning(id, "/work/main") || r.p.AgentRunning(id, "/work/nightingale") || r.p.RunsOf(id) != 1 {
+		t.Errorf("run slots: main running %v, nightingale running %v, runs %d; want true, false, 1", r.p.AgentRunning(id, "/work/main"), r.p.AgentRunning(id, "/work/nightingale"), r.p.RunsOf(id))
 	}
 	rcall(t, cs, "interrupt_execution", map[string]any{"execution_id": hid})
 	rawait(t, cs, hid)
 	// the second agent's change is in its own copy only
-	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "nakkas", "made.txt")); err != nil || string(b) != "written by the run\n" {
-		t.Errorf("work/nakkas/made.txt: %q %v", b, err)
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "nightingale", "made.txt")); err != nil || string(b) != "written by the run\n" {
+		t.Errorf("work/nightingale/made.txt: %q %v", b, err)
 	}
 	if _, err := os.Stat(filepath.Join(wsDir, "work", "main", "made.txt")); err == nil {
 		t.Error("the first agent sees the second agent's file")
@@ -891,7 +891,7 @@ func TestRealDockerTwoAgentsOfAProjectShareOneContainer(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "main", "README.md")); err != nil || !strings.Contains(string(b), "changed by the run") {
 		t.Errorf("work/main/README.md: %q %v", b, err)
 	}
-	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "nakkas", "README.md")); err != nil || strings.Contains(string(b), "changed by the run") {
+	if b, err := os.ReadFile(filepath.Join(wsDir, "work", "nightingale", "README.md")); err != nil || strings.Contains(string(b), "changed by the run") {
 		t.Errorf("the second agent's README follows the first's change: %q %v", b, err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(project, "README.md")); string(b) != "the api project\n" {
@@ -915,7 +915,7 @@ func TestRealDockerTwoWorkspacesOfAProjectWithTwoAgentsEach(t *testing.T) {
 	for i, name := range []string{"main", "main", "b", "b"} {
 		c := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "workspace": name, "idempotency_key": fmt.Sprintf("realdocker-split-%04d", i+1)})
 		w, _ := c["workspace"].(map[string]any)
-		wantID, wantAgent := id, []string{"main", "nakkas"}[i%2]
+		wantID, wantAgent := id, []string{"main", "nightingale"}[i%2]
 		if name == "b" {
 			wantID = idB
 		}
@@ -1220,7 +1220,7 @@ func TestRealDockerTwoAgentsSurviveAnUpgradeOfTheParts(t *testing.T) {
 	name := docker.ContainerName(id)
 	s1 := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-agup-0001"})
 	s2 := rcall(t, cs, "create_session", map[string]any{"harness": "claudecode", "project": "api", "idempotency_key": "realdocker-agup-0002"})
-	sids := map[string]string{"main": s1["session_id"].(string), "nakkas": s2["session_id"].(string)}
+	sids := map[string]string{"main": s1["session_id"].(string), "nightingale": s2["session_id"].(string)}
 	for ag, sid := range sids {
 		if !strings.HasPrefix(sid, "claudecode:") {
 			t.Fatalf("session of %s: %v", ag, sid)
@@ -1242,7 +1242,7 @@ func TestRealDockerTwoAgentsSurviveAnUpgradeOfTheParts(t *testing.T) {
 			t.Fatalf("the execution of %s ended %v", ag, done)
 		}
 	}
-	for i, ag := range []string{"main", "nakkas"} {
+	for i, ag := range []string{"main", "nightingale"} {
 		prompt(cs, ag, "realdocker-agup-01"+string(rune('0'+i)))
 		if l := last(ag); !strings.Contains(l, "seen 1 earlier turn(s) in /work/"+ag) {
 			t.Fatalf("the first run of %s: %s", ag, l)
@@ -1272,7 +1272,7 @@ func TestRealDockerTwoAgentsSurviveAnUpgradeOfTheParts(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(wsDir, "layout")); strings.TrimSpace(string(b)) != "2" {
 		t.Errorf("the layout file after the re-make: %q", b)
 	}
-	for _, ag := range []string{"main", "nakkas"} {
+	for _, ag := range []string{"main", "nightingale"} {
 		if b, err := os.ReadFile(filepath.Join(wsDir, "work", ag, ".git", "HEAD")); err != nil || strings.TrimSpace(string(b)) != "ref: refs/heads/cirak/"+ag {
 			t.Errorf("the HEAD of %s after the re-make: %q %v", ag, b, err)
 		}
@@ -1281,7 +1281,7 @@ func TestRealDockerTwoAgentsSurviveAnUpgradeOfTheParts(t *testing.T) {
 		}
 	}
 	// a second prompt to each: it sees its first turn, in its own directory, in the re-made container
-	for i, ag := range []string{"main", "nakkas"} {
+	for i, ag := range []string{"main", "nightingale"} {
 		prompt(cs2, ag, "realdocker-agup-02"+string(rune('0'+i)))
 		if l := last(ag); !strings.Contains(l, "seen 2 earlier turn(s) in /work/"+ag) || !strings.Contains(l, "file says: package main") {
 			t.Errorf("the second run of %s after the upgrade: %s", ag, l)
@@ -1550,7 +1550,7 @@ func TestRealDockerTheWholeWayOfRc23(t *testing.T) {
 		t.Logf("step 3: the answer of the console to the number of workspaces: %s", body)
 	}
 	var bSess []string
-	for i, agent := range []string{"main", "nakkas"} {
+	for i, agent := range []string{"main", "nightingale"} {
 		c := rcall(t, cs2, "create_session", map[string]any{"harness": "claudecode", "project": "api", "workspace": "b", "idempotency_key": fmt.Sprintf("realdocker-walk-001%d", i)})
 		w, _ := c["workspace"].(map[string]any)
 		if w == nil || w["name"] != "b" || w["id"] != string(idB) || w["agent"] != agent || w["directory"] != "/work/"+agent {
@@ -1587,7 +1587,7 @@ func TestRealDockerTheWholeWayOfRc23(t *testing.T) {
 	for i, s := range bSess {
 		runIn(cs2, s, fmt.Sprintf("realdocker-walk-003%d", i), "write a file and run a command")
 	}
-	for _, ag := range []string{"main", "nakkas"} {
+	for _, ag := range []string{"main", "nightingale"} {
 		if b, err := os.ReadFile(filepath.Join(dirB, "work", ag, "made.txt")); err != nil || string(b) != "written by the run\n" {
 			t.Errorf("step 3: b work/%s/made.txt: %q %v", ag, b, err)
 		}
@@ -1631,7 +1631,7 @@ func TestRealDockerTheWholeWayOfRc23(t *testing.T) {
 
 	// ---- step 5: the Bridge is restarted
 	seenB := []int{lastSeen(filepath.Join(dirB, "claude", "projects", "-work-main", strings.TrimPrefix(bSess[0], "claudecode:")+".jsonl")),
-		lastSeen(filepath.Join(dirB, "claude", "projects", "-work-nakkas", strings.TrimPrefix(bSess[1], "claudecode:")+".jsonl"))}
+		lastSeen(filepath.Join(dirB, "claude", "projects", "-work-nightingale", strings.TrimPrefix(bSess[1], "claudecode:")+".jsonl"))}
 	r.rebuild(r.apps)
 	cs3 := rehearsalBridgeWith(t, r, wire(false))
 	for _, w := range []workspace.ID{id, idB} {
@@ -1647,7 +1647,7 @@ func TestRealDockerTheWholeWayOfRc23(t *testing.T) {
 		runIn(cs3, s, fmt.Sprintf("realdocker-walk-006%d", i), "read src/main.go")
 	}
 	after := []int{lastSeen(filepath.Join(dirB, "claude", "projects", "-work-main", strings.TrimPrefix(bSess[0], "claudecode:")+".jsonl")),
-		lastSeen(filepath.Join(dirB, "claude", "projects", "-work-nakkas", strings.TrimPrefix(bSess[1], "claudecode:")+".jsonl"))}
+		lastSeen(filepath.Join(dirB, "claude", "projects", "-work-nightingale", strings.TrimPrefix(bSess[1], "claudecode:")+".jsonl"))}
 	for i := range after {
 		if after[i] <= seenB[i] {
 			t.Errorf("step 5: session %d of b saw %d turns after the restart, %d before: the session did not go on", i+1, after[i], seenB[i])
@@ -1656,7 +1656,7 @@ func TestRealDockerTheWholeWayOfRc23(t *testing.T) {
 	if b, err := os.ReadFile(change); err != nil || string(b) != "not committed\n" {
 		t.Errorf("step 5: the uncommitted change after the restart: %q %v", b, err)
 	}
-	for _, ag := range []string{"main", "nakkas"} {
+	for _, ag := range []string{"main", "nightingale"} {
 		if b, err := os.ReadFile(filepath.Join(dirB, "work", ag, "made.txt")); err != nil || string(b) != "written by the run\n" {
 			t.Errorf("step 5: b work/%s/made.txt after the restart: %q %v", ag, b, err)
 		}

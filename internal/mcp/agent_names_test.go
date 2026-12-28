@@ -10,7 +10,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/crafts"
 )
 
-// D166 and D169 (tasks #2337 and #2338, rc.27): a workspace is named after its task, an agent after a craft by the kind of work. Chat is told to choose from the list or to give a good name of its
+// D166 and D169 (tasks #2337 and #2338, rc.27): a workspace is named after its task, an agent after a scientist by the kind of work. Chat is told to choose from the list or to give a good name of its
 // own; when it gave none for a new agent, the Bridge picks from the list by the plain words of the title, else the next free one, and the answer says what it chose. The list is internal/crafts.
 
 func TestTheTitleRidesTheContextAsItsPlainWords(t *testing.T) {
@@ -47,7 +47,7 @@ func TestTheTitleChoosesTheCraftOfANewAgentOnly(t *testing.T) {
 	h := &craftWS{agentWS: &agentWS{projWS: pw}}
 	e.cc.SetWorkspaces(h)
 	out, err := e.create(args{Project: "api", Title: "Fix the login bug", IdempotencyKey: "key-craft-0001"})
-	if err != nil || out.Workspace == nil || out.Workspace.Agent != "tamirci" || strings.Join(h.words[0], " ") != "fix the login bug" {
+	if err != nil || out.Workspace == nil || out.Workspace.Agent != "hopper" || strings.Join(h.words[0], " ") != "fix the login bug" {
 		t.Fatalf("a title: %+v %v words %v", out.Workspace, err, h.words)
 	}
 	// a name that is given wins: no title reaches the source
@@ -56,7 +56,7 @@ func TestTheTitleChoosesTheCraftOfANewAgentOnly(t *testing.T) {
 	}
 	// no title: the next free craft
 	out, err = e.create(args{Project: "api", IdempotencyKey: "key-craft-0003"})
-	if err != nil || out.Workspace.Agent != "nakkas" || len(h.words[2]) != 0 {
+	if err != nil || out.Workspace.Agent != "nightingale" || len(h.words[2]) != 0 {
 		t.Errorf("no title: %+v %v words %v", out.Workspace, err, h.words)
 	}
 }
@@ -66,11 +66,11 @@ func TestTheAnswerSaysWhichCraftTheBridgeChoseAndThatChatMayChoose(t *testing.T)
 	h := &craftWS{agentWS: &agentWS{projWS: pw}}
 	e.cc.SetWorkspaces(h)
 	out, err := e.create(args{Project: "api", Title: "tests for the parser", IdempotencyKey: "key-note-0001"})
-	if err != nil || out.Workspace == nil || out.Workspace.Agent != "sarraf" {
+	if err != nil || out.Workspace == nil || out.Workspace.Agent != "popper" {
 		t.Fatalf("%+v %v", out.Workspace, err)
 	}
 	n := out.Workspace.NameNote
-	for _, w := range []string{"sarraf (tests)", "no name was given", "craft's name by the kind of work", "a good one of your own"} {
+	for _, w := range []string{"popper (tests)", "no name was given", "scientist's name by the kind of work", "a good one of your own"} {
 		if !strings.Contains(n, w) {
 			t.Errorf("the note %q lacks %q", n, w)
 		}
@@ -79,7 +79,7 @@ func TestTheAnswerSaysWhichCraftTheBridgeChoseAndThatChatMayChoose(t *testing.T)
 		t.Errorf("the note is not one plain sentence: %q", n)
 	}
 	// a name that was given, a craft's too, is Chat's own: no note
-	if out, err = e.create(args{Project: "api", Agent: "sarraf", IdempotencyKey: "key-note-0002"}); err != nil || out.Workspace.NameNote != "" {
+	if out, err = e.create(args{Project: "api", Agent: "popper", IdempotencyKey: "key-note-0002"}); err != nil || out.Workspace.NameNote != "" {
 		t.Errorf("a given craft: %+v %v", out.Workspace, err)
 	}
 	// the one agent main of a workspace made before agents is not the Bridge's pick: no note
@@ -88,11 +88,11 @@ func TestTheAnswerSaysWhichCraftTheBridgeChoseAndThatChatMayChoose(t *testing.T)
 		t.Errorf("main: %+v %v", out.Workspace, err)
 	}
 	// a numbered craft is the Bridge's too, with the gloss of its craft
-	h.first = "demirci-2"
-	if out, err = e.create(args{Project: "api", IdempotencyKey: "key-note-0004"}); err != nil || !strings.Contains(out.Workspace.NameNote, "demirci-2 (infrastructure)") {
+	h.first = "cezeri-2"
+	if out, err = e.create(args{Project: "api", IdempotencyKey: "key-note-0004"}); err != nil || !strings.Contains(out.Workspace.NameNote, "cezeri-2 (infrastructure)") {
 		t.Errorf("numbered: %+v %v", out.Workspace, err)
 	}
-	raw, _ := json.Marshal(WorkspaceInfo{Agent: "sarraf", NameNote: "x."})
+	raw, _ := json.Marshal(WorkspaceInfo{Agent: "popper", NameNote: "x."})
 	if !strings.Contains(string(raw), `"name_note":"x."`) {
 		t.Errorf("json %s", raw)
 	}
@@ -118,13 +118,13 @@ func TestChatIsToldToNameTheWorkspaceAfterTheTaskAndTheAgentAfterACraft(t *testi
 			continue
 		}
 		found = true
-		for _, w := range []string{crafts.Names(), "after the task", "login-keycloak", "after a craft by the kind of work", "your own good name", "never a letter or a number", "plain words of title"} {
+		for _, w := range []string{crafts.Names(), "after the task", "login-keycloak", "after a scientist by the kind of work", "your own good name", "never a letter or a number", "plain words of title"} {
 			if !strings.Contains(tl.Description, w) {
 				t.Errorf("the description of create_session lacks %q", w)
 			}
 		}
 		agent, ws, title := tl.InputSchema.Properties["agent"].Description, tl.InputSchema.Properties["workspace"].Description, tl.InputSchema.Properties["title"].Description
-		for _, w := range []string{"a craft's name by the kind of work", "nakkas", "your own good name", "never a letter or a number"} {
+		for _, w := range []string{"a scientist's name by the kind of work", "nightingale", "your own good name", "never a letter or a number"} {
 			if !strings.Contains(agent, w) {
 				t.Errorf("the field agent lacks %q (%q)", w, agent)
 			}
@@ -134,10 +134,10 @@ func TestChatIsToldToNameTheWorkspaceAfterTheTaskAndTheAgentAfterACraft(t *testi
 				t.Errorf("the field workspace lacks %q (%q)", w, ws)
 			}
 		}
-		if !strings.Contains(title, "choose the new agent's craft name") {
+		if !strings.Contains(title, "choose the new agent's scientist name") {
 			t.Errorf("the title field: %q", title)
 		}
-		if len(tl.Description) > 3700 {
+		if len(tl.Description) > 3800 {
 			t.Errorf("the description of create_session is %d bytes", len(tl.Description))
 		}
 	}
@@ -146,7 +146,7 @@ func TestChatIsToldToNameTheWorkspaceAfterTheTaskAndTheAgentAfterACraft(t *testi
 	}
 	client, _, _, _ := integration(t, true)
 	instr := client.InitializeResult().Instructions
-	for _, w := range []string{"after the task", "login-keycloak", "after a craft by the kind of work", "nakkas for pages", "never a letter or a number"} {
+	for _, w := range []string{"after the task", "login-keycloak", "after a scientist by the kind of work", "nightingale for pages", "never a letter or a number"} {
 		if !strings.Contains(instr, w) {
 			t.Errorf("the server instructions lack %q", w)
 		}
@@ -162,7 +162,7 @@ func TestTheDecisionsOfD166AndD169AreWrittenDown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, w := range []string{"D166", "D169", "stays 16", "rc.26", "skips a directory", "cirak/<workspace>/<agent>", "name_note", "internal/crafts", "no title stored", "stays `main`"} {
+	for _, w := range []string{"D166", "D169", "D171", "stays 16", "rc.26", "skips a directory", "cirak/<workspace>/<agent>", "name_note", "internal/crafts", "no title stored", "stays `main`"} {
 		if !strings.Contains(string(adr), w) {
 			t.Errorf("the ADR lacks %q", w)
 		}

@@ -1,6 +1,7 @@
-// Package crafts is the one place of D169's agent names: an agent is named after a craft by the kind of work it does (`nakkas` for pages, `demirci` for infrastructure), which is what
-// Cirak (apprentice) means. The workspace is named after the task (D166). The list, its short English glosses and the plain words of a title that choose from it are here, and nowhere else:
-// the tool's description, the Bridge's pick and the console's page all read this.
+// Package crafts is the one place of the agent names (D171, which replaced the craft names of D169): an agent is named after a person of science whose work fits the kind of work it does
+// (`kindi` for security, `popper` for tests, `curie` for research). The workspace is named after the task (D166). The list, its short English glosses (one or two words of the work, not a
+// biography) and the plain words of a title that choose from it are here, and nowhere else: the tool's description, the Bridge's pick and the console's page all read this.
+// No living person is ever added to the list. (The package keeps its name and its `Craft` type from D169.)
 package crafts
 
 import (
@@ -16,20 +17,27 @@ type Craft struct {
 	Words []string // the plain words of a title that choose it (lower case, ASCII); a word is in one craft only
 }
 
-// List is D169's list, in the order of the next free one. The first eight are the maintainer's desk proposal by kind of work; the last four are "for the rest" and their glosses are the desk's.
+// List is D171's list, in the order of the next free one. The first eleven are the maintainer's desk list by kind of work; the other seven (`turing` and after) are "then", for the rest: their
+// glosses and the plain words of a title that choose any of them are the desk's. All plain ASCII, all of people no longer living.
 var List = []Craft{
-	{"nakkas", "page work", []string{"ui", "page", "pages", "css", "html", "frontend", "layout", "style", "console"}},
-	{"demirci", "infrastructure", []string{"infra", "infrastructure", "docker", "ci", "deploy", "build", "pipeline", "workflow", "systemd"}},
-	{"cilingir", "security", []string{"security", "auth", "login", "oidc", "secret", "secrets", "cve", "vuln", "permission"}},
-	{"hattat", "documents", []string{"docs", "doc", "documentation", "readme", "guide", "notes", "adr", "changelog"}},
-	{"sarraf", "tests", []string{"test", "tests", "testing", "coverage", "mutant", "mutants"}},
-	{"tamirci", "fixes", []string{"fix", "fixes", "bug", "bugfix", "hotfix", "repair", "regression"}},
-	{"mimar", "design", []string{"design", "architecture", "plan", "spec"}},
-	{"kasif", "research", []string{"research", "investigate", "investigation", "explore", "review", "audit", "analysis"}},
-	{"marangoz", "new features", []string{"feat", "feature", "features", "add", "implement", "new"}},
-	{"saatci", "speed", []string{"perf", "performance", "speed", "latency", "slow", "timeout"}},
-	{"terzi", "refactoring", []string{"refactor", "cleanup", "rename", "tidy", "simplify"}},
-	{"dokumaci", "integration", []string{"integrate", "integration", "api", "connector", "merge", "glue"}},
+	{"nightingale", "pages and charts", []string{"ui", "page", "pages", "css", "html", "frontend", "layout", "style", "console", "chart", "charts"}},
+	{"cezeri", "infrastructure", []string{"infra", "infrastructure", "docker", "ci", "deploy", "build", "pipeline", "workflow", "systemd"}},
+	{"kindi", "security", []string{"security", "auth", "login", "oidc", "secret", "secrets", "cve", "vuln", "permission"}},
+	{"popper", "tests", []string{"test", "tests", "testing", "coverage", "mutant", "mutants"}},
+	{"katipcelebi", "documents", []string{"docs", "doc", "documentation", "readme", "guide", "notes", "adr", "changelog"}},
+	{"hopper", "fixes", []string{"fix", "fixes", "bug", "bugfix", "hotfix", "repair", "regression"}},
+	{"sinan", "architecture", []string{"design", "architecture", "plan", "spec"}},
+	{"curie", "research", []string{"research", "investigate", "investigation", "explore", "review", "audit", "analysis"}},
+	{"harezmi", "algorithms", []string{"algorithm", "algorithms", "sort", "parse", "parser", "logic"}},
+	{"amdahl", "performance", []string{"perf", "performance", "speed", "latency", "slow", "timeout"}},
+	{"shannon", "data and networks", []string{"data", "network", "networking", "database", "db", "sql", "protocol", "http"}},
+	{"turing", "new features", []string{"feat", "feature", "features", "add", "implement", "new"}},
+	{"lovelace", "interfaces", []string{"api", "sdk", "cli", "integrate", "integration", "connector", "glue", "merge"}},
+	{"arf", "mathematics", []string{"math", "maths", "formula", "calculation"}},
+	{"biruni", "measurement", []string{"metric", "metrics", "measure", "benchmark", "monitoring", "telemetry"}},
+	{"noether", "refactoring", []string{"refactor", "cleanup", "rename", "tidy", "simplify"}},
+	{"euler", "graphs", []string{"graph", "graphs", "tree", "dependency", "dependencies"}},
+	{"gauss", "statistics", []string{"statistics", "stats", "estimate", "probability"}},
 }
 
 // Gloss is the gloss of a craft name, also of a numbered one (`demirci-2`); "" for any other name.
@@ -115,7 +123,7 @@ func namesOf(l []Craft) []string {
 	return out
 }
 
-// Names is the list's names with their glosses, in one line for the tool's description: `nakkas (page work), demirci (infrastructure), ...`.
+// Names is the list's names with their glosses, in one line for the tool's description: `nightingale (pages and charts), cezeri (infrastructure), ...`.
 func Names() string {
 	parts := make([]string, len(List))
 	for i, c := range List {

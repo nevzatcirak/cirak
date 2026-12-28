@@ -304,7 +304,7 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 		return true
 	}
 
-	// ---- the world as rc.23 made it: main (layout 1, running), b (layout 2, agents main and nakkas, stopped)
+	// ---- the world as rc.23 made it: main (layout 1, running), b (layout 2, agents main and nightingale, stopped)
 	cs1 := rehearsalBridgeWith(t, r, wire(true))
 	idMain := workspaceIDFor(realBridge, project)
 	dirMain := filepath.Join(r.state, string(idMain))
@@ -335,7 +335,7 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 		t.Fatalf("Stop of workspace b: %v", err)
 	}
 	t.Logf("WALK-25 world: main %s (layout 1) %s; b %s (layout 2, 2 agents) %s", idMain, docState(idMain), idB, docState(idB))
-	for _, a := range []string{"main", "nakkas"} {
+	for _, a := range []string{"main", "nightingale"} {
 		b := strings.TrimSpace(gitHere2(t, filepath.Join(dirB, "work", a), "branch", "--show-current"))
 		t.Logf("WALK-25 the checkout of agent %s of b is on branch %q (the bundle reads refs/heads/cirak/%s)", a, b, a)
 		if b != "cirak/"+a {
@@ -383,7 +383,7 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 		t.Fatal("step 0: publish_branch is not registered")
 	}
 	// nothing is on yet: the refusal in words, and can_publish false
-	_, said0 := publishCall("b", "nakkas", "walk25-0", "")
+	_, said0 := publishCall("b", "nightingale", "walk25-0", "")
 	t.Logf("WALK-25 step 0 (publish before any switch): %q", said0)
 	if !has(said0, "publish_off") {
 		t.Errorf("step 0: a publication with both switches off: %q, want publish_off", said0)
@@ -426,7 +426,7 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	if code, reason, body := console("/publish/switch", `{"on":true,"one_repository":true,"main_ruleset":true}`); code != http.StatusOK {
 		t.Fatalf("step 1: the operator's switch with both statements: %d %q %s", code, reason, body)
 	}
-	_, said1 := publishCall("b", "nakkas", "walk25-1a", "")
+	_, said1 := publishCall("b", "nightingale", "walk25-1a", "")
 	t.Logf("WALK-25 step 1 (operator on, project off): %q", said1)
 	if !has(said1, "publish_project_off") {
 		t.Errorf("step 1: the project's switch is off: %q, want publish_project_off", said1)
@@ -442,7 +442,7 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	gh.mu.Lock()
 	gh.public = true
 	gh.mu.Unlock()
-	_, said1b := publishCall("b", "nakkas", "walk25-1b", "")
+	_, said1b := publishCall("b", "nightingale", "walk25-1b", "")
 	t.Logf("WALK-25 step 1 (the repository turned public, no yes): %q", said1b)
 	if !has(said1b, "publish_public_repository") {
 		t.Errorf("step 1: a public repository without the yes: %q, want publish_public_repository", said1b)
@@ -469,24 +469,24 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 		gitHere(t, dir, "commit", "-q", "-m", "walk25 "+file)
 		return strings.TrimSpace(gitHere2(t, dir, "rev-parse", "HEAD"))
 	}
-	a2dir := filepath.Join(dirB, "work", "nakkas")
+	a2dir := filepath.Join(dirB, "work", "nightingale")
 	maindir := filepath.Join(dirB, "work", "main")
-	_, said2 := publishCall("b", "nakkas", "walk25-2a", "")
+	_, said2 := publishCall("b", "nightingale", "walk25-2a", "")
 	t.Logf("WALK-25 step 2 (nothing new): %q", said2)
 	if !has(said2, "publish_no_commits") {
 		t.Errorf("step 2: nothing new on the agent's branch: %q, want publish_no_commits", said2)
 	}
 	tip1 := commitIn(a2dir, "feature.txt", "one\n")
-	ans2, said2b := publishCall("b", "nakkas", "walk25-2b", "Walk 25: the first branch")
+	ans2, said2b := publishCall("b", "nightingale", "walk25-2b", "Walk 25: the first branch")
 	if said2b != "" {
-		t.Errorf("step 2: the publication of b/nakkas: %q", said2b)
+		t.Errorf("step 2: the publication of b/nightingale: %q", said2b)
 	} else {
 		pr, _ := ans2["pull_request"].(map[string]any)
-		if ans2["branch"] != "cirak/b/nakkas" || ans2["tip"] != tip1 || pr == nil || pr["opened"] != true || pr["draft"] != true || pr["number"] != float64(1) {
-			t.Errorf("step 2: the answer: %v, want branch cirak/b/nakkas at %s and a draft pull request #1", ans2, tip1)
+		if ans2["branch"] != "cirak/b/nightingale" || ans2["tip"] != tip1 || pr == nil || pr["opened"] != true || pr["draft"] != true || pr["number"] != float64(1) {
+			t.Errorf("step 2: the answer: %v, want branch cirak/b/nightingale at %s and a draft pull request #1", ans2, tip1)
 		}
 	}
-	if got := remoteRef("refs/heads/cirak/b/nakkas"); got != tip1 {
+	if got := remoteRef("refs/heads/cirak/b/nightingale"); got != tip1 {
 		t.Errorf("step 2: the remote branch is %q, want %q", got, tip1)
 	}
 	if got := remoteRef("refs/heads/main"); got != mainHead {
@@ -525,15 +525,15 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	// 4. a second commit and a second publication: the same branch moves on, the same pull request is found
 	getsBefore, postsBefore, _, _ := gh.snapshot()
 	tip2 := commitIn(a2dir, "feature.txt", "one\ntwo\n")
-	if ans, said := publishCall("b", "nakkas", "walk25-4", "Walk 25: the first branch"); said != "" {
-		t.Errorf("step 4: the second publication of b/nakkas: %q", said)
+	if ans, said := publishCall("b", "nightingale", "walk25-4", "Walk 25: the first branch"); said != "" {
+		t.Errorf("step 4: the second publication of b/nightingale: %q", said)
 	} else {
 		pr, _ := ans["pull_request"].(map[string]any)
 		if ans["tip"] != tip2 || pr == nil || pr["number"] != float64(1) || pr["existing"] != true {
 			t.Errorf("step 4: the answer: %v, want tip %s and the same pull request #1 found", ans, tip2)
 		}
 	}
-	if got := remoteRef("refs/heads/cirak/b/nakkas"); got != tip2 {
+	if got := remoteRef("refs/heads/cirak/b/nightingale"); got != tip2 {
 		t.Errorf("step 4: the remote branch is %q, want %q", got, tip2)
 	}
 	if out := gitHere2(t, remote, "merge-base", "--is-ancestor", tip1, tip2); out != "" {
@@ -555,7 +555,7 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 		t.Errorf("step 6: a message to the stopped workspace b ended %q", fin)
 	}
 	tipRun := commitIn(a2dir, "later.txt", "later\n")
-	_, said6 := publishCall("b", "nakkas", "walk25-6b", "")
+	_, said6 := publishCall("b", "nightingale", "walk25-6b", "")
 	t.Logf("WALK-25 step 6 (b is running): %q", said6)
 	if !has(said6, "publish_workspace_running") {
 		t.Errorf("step 6: a publication while the workspace runs (state %q): %q, want publish_workspace_running", docState(idB), said6)
@@ -566,14 +566,14 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	}
 
 	// 5. .github/ and CODEOWNERS are refused and nothing moves
-	tipBefore := remoteRef("refs/heads/cirak/b/nakkas")
+	tipBefore := remoteRef("refs/heads/cirak/b/nightingale")
 	commitIn(a2dir, ".github/workflows/ci.yml", "name: ci\n")
-	_, said5 := publishCall("b", "nakkas", "walk25-5a", "")
+	_, said5 := publishCall("b", "nightingale", "walk25-5a", "")
 	t.Logf("WALK-25 step 5 (a workflow): %q", said5)
 	if !has(said5, "publish_workflow_change") && !has(said5, "publish_protected") {
 		t.Errorf("step 5: a change of .github/workflows: %q, want a refusal naming the CI workflows", said5)
 	}
-	if got := remoteRef("refs/heads/cirak/b/nakkas"); got != tipBefore {
+	if got := remoteRef("refs/heads/cirak/b/nightingale"); got != tipBefore {
 		t.Errorf("step 5: the remote branch moved to %q", got)
 	}
 	commitIn(maindir, "CODEOWNERS", "* @someone\n")
@@ -600,8 +600,8 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	if g2, p2, _, _ := gh.snapshot(); g2 != getsR || p2 != postsR {
 		t.Errorf("step 7: the replay asked GitHub (%d lists, %d creations more)", g2-getsR, p2-postsR)
 	}
-	// the one refused earlier still is: the .github commit is on the branch of b/nakkas
-	_, said7 := publishCall("b", "nakkas", "walk25-7", "")
+	// the one refused earlier still is: the .github commit is on the branch of b/nightingale
+	_, said7 := publishCall("b", "nightingale", "walk25-7", "")
 	if !has(said7, "publish_workflow_change") && !has(said7, "publish_protected") {
 		t.Errorf("step 7: the refused branch after the restart: %q", said7)
 	}
@@ -620,7 +620,7 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	if v, ok := canPublish(); ok && v {
 		t.Errorf("step 7b: can_publish is true with no token")
 	}
-	_, said7b := publishCall("b", "nakkas", "walk25-7b", "")
+	_, said7b := publishCall("b", "nightingale", "walk25-7b", "")
 	t.Logf("WALK-25 step 7b (no token): %q", said7b)
 	if !has(said7b, "publish_no_credential") || !has(said7b, "not set up") {
 		t.Errorf("step 7b: a publication with no token: %q, want publish_no_credential and \"not set up\"", said7b)
@@ -640,21 +640,21 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	if err := mgr.Remove(ctx, idB); err != nil {
 		t.Errorf("step 8: Remove of b: %v (audit %v)", err, audR.lines)
 	}
-	if got := remoteRef("refs/heads/cirak/b/nakkas"); got == "" {
+	if got := remoteRef("refs/heads/cirak/b/nightingale"); got == "" {
 		t.Errorf("step 8: the branch on GitHub went with the workspace; the Bridge never deletes one")
 	}
-	_, said8 := publishCall("b", "nakkas", "walk25-8a", "")
+	_, said8 := publishCall("b", "nightingale", "walk25-8a", "")
 	t.Logf("WALK-25 step 8 (publish from the removed workspace): %q", said8)
 	if !has(said8, "publish_workspace_gone") || !has(said8, "removed") {
 		t.Errorf("step 8: a publication from a removed workspace: %q, want publish_workspace_gone and its \"removed\"", said8)
 	}
-	if code, reason, body := console("/projects/api/publish/forget", `{"workspace":"b","agent":"nakkas"}`); code != http.StatusOK {
+	if code, reason, body := console("/projects/api/publish/forget", `{"workspace":"b","agent":"nightingale"}`); code != http.StatusOK {
 		t.Errorf("step 8: Forget this branch: %d %q %s", code, reason, body)
 	}
-	if code, reason, _ := console("/projects/api/publish/forget", `{"workspace":"b","agent":"nakkas"}`); code == http.StatusOK || reason != "not_recorded" {
+	if code, reason, _ := console("/projects/api/publish/forget", `{"workspace":"b","agent":"nightingale"}`); code == http.StatusOK || reason != "not_recorded" {
 		t.Errorf("step 8: Forget of a branch the Bridge has no record of: %d %q, want not_recorded", code, reason)
 	}
-	if got := remoteRef("refs/heads/cirak/b/nakkas"); got == "" {
+	if got := remoteRef("refs/heads/cirak/b/nightingale"); got == "" {
 		t.Errorf("step 8: Forget touched the branch on GitHub")
 	}
 	rows, err := publish.ListPublished(githome, "api", publish.MaxPublishedListed)
@@ -662,8 +662,8 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 		t.Errorf("step 8: the record: %v", err)
 	}
 	for _, p := range rows {
-		if p.Workspace == "b" && p.Agent == "nakkas" {
-			t.Errorf("step 8: b/nakkas is still in the record after Forget")
+		if p.Workspace == "b" && p.Agent == "nightingale" {
+			t.Errorf("step 8: b/nightingale is still in the record after Forget")
 		}
 	}
 

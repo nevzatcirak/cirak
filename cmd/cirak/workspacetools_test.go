@@ -139,11 +139,11 @@ func TestTheInstallerIsAskedAboutTheAgentsOwnDirectoryAtTheOpenAndForANewAgent(t
 		agent string
 		want  []string
 	}{
-		{"", []string{"/work/main"}},                                   // the open: the workspace is made, started and seeded with its first agent
-		{"main", []string{"/work/main"}},                               // an existing agent in a running workspace: nothing new
-		{"", []string{"/work/main", "/work/nakkas"}},                   // a new agent (nakkas) in the running workspace: its own directory
-		{"nakkas", []string{"/work/main", "/work/nakkas"}},             // nakkas again: nothing
-		{"docs", []string{"/work/main", "/work/nakkas", "/work/docs"}}, // a new agent by name
+		{"", []string{"/work/main"}},                                        // the open: the workspace is made, started and seeded with its first agent
+		{"main", []string{"/work/main"}},                                    // an existing agent in a running workspace: nothing new
+		{"", []string{"/work/main", "/work/nightingale"}},                   // a new agent (nightingale) in the running workspace: its own directory
+		{"nightingale", []string{"/work/main", "/work/nightingale"}},        // nightingale again: nothing
+		{"docs", []string{"/work/main", "/work/nightingale", "/work/docs"}}, // a new agent by name
 	}
 	for i, s := range steps {
 		if _, _, _, err := r.e.workDirAgent(ctx, seedProject, s.agent, ""); err != nil {
