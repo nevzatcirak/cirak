@@ -1,0 +1,51 @@
+package releasecheck
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// README-USER (task #2354, D177): the README says only what the code does, in words for the people who use Cirak: no claim wider than the code, no inner reference.
+func TestTheReadmeSaysOnlyWhatIsTrue(t *testing.T) {
+	readme := read(t, "README.md")
+	for _, wrong := range []string{
+		"nothing gets in without a login",            // the console's sign-in is the reverse proxy's in the default proxy mode: Cirak cannot enforce it
+		"An agent never sees your GitHub token",      // an agent that runs as the Bridge's own user can read the token file
+		"do so inside a container",                   // the workspace runtime is the host by default
+		"Tokens are entered once and are never",      // `cirak connect --show-token` prints the connector's token on a terminal
+		"Keep every project in its own container.**", // only with the container runtime
+	} {
+		if strings.Contains(readme, wrong) {
+			t.Errorf("the README still says %q", wrong)
+		}
+	}
+	for _, want := range []string{
+		"with a token",                                  // the connector needs the token
+		"your sign-in",                                  // the console sits behind a sign-in the user sets up
+		"in a container",                                // agents in a container workspace
+		"`cirak/<workspace>/<agent>`",                   // the branch the Bridge names itself, never main
+		"releases/download/v0.1.0-rc.",                  // a release candidate is installed by its tag: GitHub's latest skips pre-releases
+		"--version v0.1.0-rc.",                          // install.sh's default is the latest release, which a pre-release is not
+		"https://github.com/nevzatcirak/cirak/releases", // where the newest tag is
+		"container runtime",                             // the container is a choice
+		"docs/deploy/CONSOLE.md",                        // the console guide
+	} {
+		if !strings.Contains(readme, want) {
+			t.Errorf("the README does not say %q", want)
+		}
+	}
+	// no inner reference: no ADR, D- or task number, no file:line, no evidence words
+	for _, re := range []string{`ADR-\d`, `\bD\d{2,3}\b`, `#\d{3,}`, `\.go:\d+`, `UNVERIFIED`, `\bP[0-3]-\d`} {
+		if m := regexp.MustCompile(re).FindString(readme); m != "" {
+			t.Errorf("the README holds an inner reference %q", m)
+		}
+	}
+	// the commands it tells a user to run are commands of the program
+	help := read(t, "cmd/cirak/help.go")
+	for _, m := range regexp.MustCompile("(?m)^cirak ([a-z]+)").FindAllStringSubmatch(readme, -1) {
+		if !strings.Contains(help, `{"`+m[1]+`", `) {
+			t.Errorf("the README runs `cirak %s`, which is not a command", m[1])
+		}
+	}
+}
