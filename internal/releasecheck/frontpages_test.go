@@ -133,7 +133,7 @@ func TestTheQuickstartFollowsAPersonsFirstHour(t *testing.T) {
 		last = i
 	}
 	for _, w := range []string{"**The Docker way comes first soon.**", "Workspace root [", "Press Enter to accept", "Show the token now so you can paste it into Claude? [y/N]", "valid for 7 days",
-		"journalctl --user -u cirak.service", "cirak doctor", "runbooks/bridge-down.md", "a public HTTPS address", "cirak upgrade", "--valid-for", "rootless"} {
+		"journalctl --user -u cirak.service", "cirak doctor", "[docs/runbooks/bridge-down.md](runbooks/bridge-down.md)", "a public HTTPS address", "cirak upgrade", "--valid-for", "rootless"} {
 		if !strings.Contains(q, w) {
 			t.Errorf("the quickstart does not say %q", w)
 		}

@@ -114,7 +114,7 @@ journalctl --user -u cirak.service --no-pager | tail -50   # what Cirak itself w
 
 - **Claude does not see the connector's tools:** check that `cirak status` says it is running, that the address ends in `/mcp`, and that the token is the current one.
 - **A session is missing:** its directory is not under the workspace root you chose. Run `cirak init --force` to choose again (it keeps a backup).
-- **Cirak was stopped and stays down:** [the Bridge is down](runbooks/bridge-down.md) explains each "last stop" line.
+- **Cirak was stopped and stays down:** [docs/runbooks/bridge-down.md](runbooks/bridge-down.md) explains each "last stop" line.
 
 ## Windows (WSL2)
 
