@@ -5,7 +5,6 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/console/loginstate"
@@ -153,7 +152,7 @@ func (l *oidcLogin) confirmLink(r *http.Request, operator string) string {
 	}
 	lg.AuditLink(loginstate.ActionLinked, out, err, operator, hash)
 	if err != nil {
-		return strings.TrimPrefix(err.Error(), "")
+		return err.Error()
 	}
 	return ""
 }

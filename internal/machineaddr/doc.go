@@ -15,5 +15,10 @@
 //	if d.Outcome != machineaddr.Admitted { close with the closed reason d.Reason: no work and no secret }
 //	defer gate.End(d.Conn)
 //
+// What the caller owes (reviews #2256 and #2257, NITS-26): Owner, MachineID and MachineName come from the registry of paired machines, never from anything the machine
+// sent (a `hello` included), or a key holder could name itself; an Owner or MachineID that is not the shape of a name is treated as unpaired. The audit lines are queued
+// inside each call and written after the lock is released, so the order of the lines of different goroutines is not the order of their decisions: a reader that needs an
+// order uses the times, not the position.
+//
 // The two seams the listener depends on are the function ReadProxy and the interface Admitter, which *Approvals implements.
 package machineaddr

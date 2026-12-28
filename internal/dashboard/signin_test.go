@@ -328,6 +328,9 @@ func TestSigninOffLinkConfirmAndUnlinkEachSendOnePost(t *testing.T) {
 	if len(r.Calls) != 1 || r.Calls[0].URL != "/login/unlink/0123456789ab" || r.Calls[0].Opts.Body != "{}" || r.Reloads != 1 {
 		t.Errorf("unlink %+v", r)
 	}
+	if !strings.Contains(r.Text["si-result"], "every sign-in made through it has ended") { // NITS-26 (#2259 P3-5): the answer says what the unlink cost
+		t.Errorf("the unlink answer does not say that the sign-ins ended: %q", r.Text["si-result"])
+	}
 	if !r.Hidden["si-unlink-1"] {
 		t.Error("a button with a bad hash was shown")
 	}
@@ -416,5 +419,32 @@ func TestSigninGolden(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != len(pages) {
 		t.Errorf("%d golden files for %d pages", len(entries), len(pages))
+	}
+}
+
+// NITS-26 (review #2260 P3-1): after a reset (`Forced`) the page offers no link form even if the source says there is room: a link needs a provider that is not reset.
+func TestSigninOffersNoLinkFormAfterAReset(t *testing.T) {
+	_, b := signinGet(t, base(func(m *LoginPageModel) { m.Linked = []string{"0123456789ab"}; m.LinkRoom = true; m.Forced = true }))
+	if strings.Contains(b, `action="/login/link"`) || strings.Contains(b, `si-confirm-form`) {
+		t.Error("a link form although a reset is in force")
+	}
+	_, b = signinGet(t, base(func(m *LoginPageModel) { m.Linked = []string{"0123456789ab"}; m.LinkRoom = true }))
+	if !strings.Contains(b, `action="/login/link"`) {
+		t.Error("the control: no link form without a reset")
+	}
+}
+
+// NITS-26 (reviews #2259 P3-5, #2260 P3-4, #2247 P3-1): the page says, where there is an Unlink button, that unlinking ends every sign-in made through the provider, and, at the link form,
+// that it is done from the console's login host. The sentence about unlinking is not there when there is no button.
+func TestSigninSaysWhatUnlinkingAndLinkingFromAnotherHostCost(t *testing.T) {
+	_, b := signinGet(t, base(func(m *LoginPageModel) { m.Linked = []string{"0123456789ab"}; m.LinkRoom = true }))
+	for _, w := range []string{"every sign-in made through it ends at once, yours included", "needs a new test and a new code", "from the console&#39;s login host (the first of its hosts)", "the code is spent for nothing"} {
+		if !strings.Contains(b, w) {
+			t.Errorf("the page does not say %q", w)
+		}
+	}
+	_, b = signinGet(t, base(func(m *LoginPageModel) { m.SocketOn = false; m.Linked = []string{"0123456789ab"} }))
+	if strings.Contains(b, "every sign-in made through it ends") {
+		t.Error("the unlink sentence is on a page with no unlink button")
 	}
 }

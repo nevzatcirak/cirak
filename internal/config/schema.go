@@ -156,6 +156,9 @@ var Keys = []Key{
 	{Path: "console.code_url", Env: "CIRAK_CONSOLE_CODE_URL", Guarded: true},
 	{Path: "console.code_hosts", Env: "CIRAK_CONSOLE_CODE_HOSTS", Kind: List, List: Comma, Guarded: true},
 	// ADR-032 S1 (D54 Q5): closed tokens the doctor prints as acknowledged instead of counting as a warning; never a refusal.
+	// ADR-042 M1.1 (task #2240): the machines' loopback listener and the file of the machines it lets in. Both unset: nothing is opened and the Bridge is byte for byte what it was.
+	{Path: "machines.listen", Env: "CIRAK_MACHINES_LISTEN", Guarded: true},
+	{Path: "machines.registry_file", Env: "CIRAK_MACHINES_REGISTRY_FILE", Guarded: true, AbsPath: true},
 	{Path: "doctor.acknowledge", Env: "CIRAK_DOCTOR_ACKNOWLEDGE", Kind: List, List: Comma, Guarded: true},
 	// ADR-033 S1 (D55): the project registry. remote_allow is a list of GitHub ORGANISATION names (never a URL); clone_root and registry_dir are absolute
 	// directories; credential_file is a REFERENCE to the read-only token file (a secret reference, never read in S1); the two caps are integers.

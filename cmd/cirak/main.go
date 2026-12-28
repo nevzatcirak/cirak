@@ -336,6 +336,12 @@ func main() {
 		log.Fatal(err)
 	}
 	defer wspsock.Close()
+	// ADR-042 M1.1 (task #2240): the machines' loopback listener; inert unless machines.listen is set.
+	mhub, err := openMachineHub(env, cfg.readOnly)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer mhub.Close()
 	// LOGIN-L2b-2 (D161): the console login's write socket (test, on, off, link); inert unless console.login_socket is set.
 	lgsock, err := openLoginSocket(env, loginServiceFromEnv(env), cfg.readOnly)
 	if err != nil {
