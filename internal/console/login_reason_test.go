@@ -74,7 +74,7 @@ func TestTheCallbackPageSaysTheReasonOfAFailedLoginAndNeverTheProvidersText(t *t
 }
 
 func TestTheDocumentsSayTheCallbackPageNamesTheReason(t *testing.T) {
-	b, err := os.ReadFile("../../docs/deploy/CONSOLE.md")
+	b, err := os.ReadFile("../../docs/internal/CONSOLE.md")
 	if err != nil {
 		t.Fatal(err)
 	}

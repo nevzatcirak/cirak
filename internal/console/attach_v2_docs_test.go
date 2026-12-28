@@ -33,7 +33,7 @@ func TestADR037AttachV2NoteRecordsTheDecisionsAndWhatWasBuilt(t *testing.T) {
 		}
 	}
 	for doc, wants := range map[string][]string{
-		"docs/deploy/CONSOLE.md":           {"task #1201", "D72 items 1 and 2", "cirakAttach.consoleSocket", "exactly one", "Tell me when it is idle", "UNVERIFIED"},
+		"docs/internal/CONSOLE.md":           {"task #1201", "D72 items 1 and 2", "cirakAttach.consoleSocket", "exactly one", "Tell me when it is idle", "UNVERIFIED"},
 		"docs/evidence/RC8_RUNBOOK.md":     {"task #1201", "not in the `v0.1.0-rc.8` tag", "cirakAttach.consoleSocket", "Attach to opencode:<id>", "Verdict (folder picker)"},
 		"extension/cirak-attach/README.md": {"cirakAttach.consoleSocket", "exactly one of `consoleSocket` and `consoleUrl`", "node --test test/*.test.ts"},
 		"docs/CONTRACTS.md":                {"ADR-037 ATTACH-V2", "cirakAttach.consoleSocket", "exactly one", "Live behaviour is UNVERIFIED"},
