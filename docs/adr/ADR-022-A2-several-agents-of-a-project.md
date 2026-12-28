@@ -185,6 +185,18 @@ allowlist accepts no query today except the one of `top` (`engine.go`): `/events
 - **The archive (WP4)** of one agent's sessions removes that agent's directory (`work/<agent>`) only after its sessions are archived and its branch is exported (A1's export), by the same pinned removal as
   W6's delete, and never a neighbour's; the agent `main` of a layout-1 workspace is never removed this way (its directory is `/work`).
 
+  **Built (AGENT-ARCHIVE, task #2264):** from the console's template `POST /workspaces/{id}/agents/{agent}/archive` (`{"confirm":"<agent>"}`, ADR-031's twenty-sixth), on the workspaces
+  socket, `wslife.Manager.ArchiveAgent` runs, under the workspace's lock and with its own `archive_agent` lines: (1) the provider's **mark** of the agent, refused while a run of the agent
+  holds a slot (`workspace_agent_running`); from the mark to the end no run starts in the agent's directory (`workspace_agent_archiving`, in the slot's own step), while the other agents run
+  as before; (2) **A1's export of the agent alone**: the export helper (the same closed container, the work tree read-only) with `cirak-ws-run export <max-bytes> <agent>`, which writes the
+  files of `/work/<agent>` only (bundle of every ref, tracked changes, untracked files, the stash count) and the workspace's transcripts; the workspace may run, because the tree it reads
+  belongs to an agent that cannot run; (3) the export **verified** and holding **no stash** (a stash is never removed; `workspace_has_stashes`); (4) the agent's **sessions archived** (those
+  under `work/<agent>`); (5) the **pinned removal** of `work/<agent>` against that export re-verified at removal time (hashes, sizes, modes, owner; one that holds this agent's diff), the
+  workspace's directory, `work/` and the agent's directory real directories of the Bridge's own, `work/.git` absent (layout 1 is `workspace_agent_layout`); what the Bridge's uid cannot
+  remove is emptied by a cleaner that mounts the agent's directory alone. The workspace's record and container are untouched; an export is never removed. **Not built:** the page's button
+  (the project page's agent rows carry no workspace ID, and the project page's script is at its cap); sessions archived by a step that then fails stay archived (the agent's directory and
+  its export stay too, and the same archive can be asked again).
+
 ## 7. Slices
 
 1. **The project's limits and the change in place (D129, first: useful before any sharing).** Project settings in the console (operator only), template defaults and ceilings, `Record.Limits`, the update
