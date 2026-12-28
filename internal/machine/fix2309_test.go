@@ -74,10 +74,13 @@ func TestARefusedApprovalWritesOneClosedAuditLine(t *testing.T) {
 	go func() { _, err := Join(context.Background(), o); done <- err }()
 	pi := waitPending(t, r.p, "laptop")
 	other := "sha256:" + strings.Repeat("ab", 32)
-	if err := r.p.Approve("default", "laptop", other); !errors.Is(err, ErrApproveKey) {
+	if err := r.p.Approve("default", "phone", pi.Fingerprint); !errors.Is(err, ErrNoPending) { // first, alone: a name that waits for nobody writes no refusal line
 		t.Fatalf("%v", err)
 	}
-	if err := r.p.Approve("default", "phone", pi.Fingerprint); !errors.Is(err, ErrNoPending) {
+	if strings.Contains(r.audit.text(), "machine_approve_refused") {
+		t.Fatalf("a name that waits for nobody was audited as a refused key:\n%s", r.audit.text())
+	}
+	if err := r.p.Approve("default", "laptop", other); !errors.Is(err, ErrApproveKey) {
 		t.Fatalf("%v", err)
 	}
 	var n int
