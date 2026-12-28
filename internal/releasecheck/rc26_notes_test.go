@@ -116,7 +116,7 @@ func TestTheWayBackToRc25NamesWhatItRefusesAndWhatToRun(t *testing.T) {
 		}
 	}
 	// P3-2, P3-3, P3-4: reset of rc.26 keeps `linked`, `off` keeps `epoch`; rc.25's own reset (or moving the file aside) is the remedy; the step ends with status
-	for _, w := range []string{"keeps `linked`", "`off` leaves", "rc.25's own `cirak console login reset`", "move the file aside", "linked sign-ins are lost", "then run `cirak console login status`"} {
+	for _, w := range []string{"keeps `linked`", "`off` leaves", "rc.25's own `cirak console login reset`", "move the file aside", "linked sign-ins are lost", "After the downgrade run `cirak console login status`"} {
 		if !strings.Contains(back, w) {
 			t.Errorf("the way back does not say %q", w)
 		}
