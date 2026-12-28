@@ -150,10 +150,6 @@ func TestTheRc26PartTellsWhatTheRefusedReturnShowsAndKeepsTheMarkOfTheSecondServ
 	if strings.Contains(part, "A failed login shows only a closed word") {
 		t.Error("the limit that #2307 ended is still said")
 	}
-	// the mark of FIX-SECOND-SERVE (#2319): exactly one, with its number; the cut replaces it with the text of the merged pull request (and this test is changed then)
-	if n := strings.Count(part, "[FILL AT MERGE: FIX-SECOND-SERVE, #2319]"); n != 1 {
-		t.Errorf("the mark of FIX-SECOND-SERVE appears %d times", n)
-	}
 	// KC-GUIDE-2 (#2326): the guide's table says what the page says now (the sentence and `Reason: <word>`): the notes no longer say it is behind, and the guide really has the words
 	guide := read(t, "docs/deploy/LOGIN_KEYCLOAK.md")
 	if strings.Contains(part, "still describes the page as \"forbidden\"") || strings.Contains(part, "read the `Reason:` line of the page as the word of its first column") {
@@ -168,5 +164,45 @@ func TestTheRc26PartTellsWhatTheRefusedReturnShowsAndKeepsTheMarkOfTheSecondServ
 	// the guide's first box is not described with the words it had before the rehearsal
 	if strings.Contains(part, "its first box still says no Keycloak container was run") {
 		t.Error("the notes describe the guide's first box as it was before #2305")
+	}
+}
+
+// NOTES-26-2 (task #2334): the mark of FIX-SECOND-SERVE is filled from PR #2324 at its last head (after FIX-2324): what a second start says, what a bare `cirak` on a terminal does, what nobody has to do.
+func TestTheRc26PartSaysWhatASecondCirakAndABareCirakDo(t *testing.T) {
+	part := rc26Part(t)
+	if strings.Contains(part, "FILL AT MERGE") {
+		t.Error("the mark of FIX-SECOND-SERVE is still there")
+	}
+	i := strings.Index(part, "A second `cirak` never takes over")
+	if i < 0 {
+		t.Fatal("the part does not say that a second cirak never takes over the running Bridge's sockets")
+	}
+	item := part[i:]
+	if j := strings.Index(item, "\n5. "); j > 0 {
+		item = item[:j]
+	}
+	for _, w := range []string{
+		"refusing to start: the Bridge is already running on", "nothing was changed", "(or another program listens there)", // the sentence of a second start
+		"binds its TCP address first", "with another port", "a process answers on the socket", // the instance check and the probe of every socket
+		"only when nobody answers", "start as before", // a stale socket file after a crash or a restart
+		"A bare `cirak` typed on a terminal", "starts nothing", "`cirak serve`", "`cirak start`", // the terminal
+		"packaged unit", "no terminal", "unchanged", "Nothing to do", // what nobody has to do
+		"`cirak console serve`", "the console gate is already running on",
+		"shutting down", "wait", "backlog", // the two short windows (P3-3 and P3-5 of #2320)
+	} {
+		if !strings.Contains(item, w) {
+			t.Errorf("the FIX-SECOND-SERVE item does not say %q", w)
+		}
+	}
+	// the commands it names are commands of the code
+	src := goSource(t)
+	for _, c := range []string{"cirak status", "cirak stop", "cirak start", "cirak serve"} {
+		if !strings.Contains(src, c) {
+			t.Errorf("%q is not a command of the code", c)
+		}
+	}
+	// it is in "Before you upgrade", where a person who runs the Bridge by hand reads it
+	if k := strings.Index(part, "### Before you upgrade"); k < 0 || i < k || i > strings.Index(part, "### What you will see") {
+		t.Error("the item is not in Before you upgrade")
 	}
 }
