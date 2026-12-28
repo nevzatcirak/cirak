@@ -50,7 +50,7 @@ cirak doctor      # says what is missing, if anything is
 
 `cirak stop` stops it, `cirak restart` applies a changed configuration, and `cirak uninstall` removes the service it wrote.
 
-If Cirak is stopped and you did not stop it, `cirak status` and `cirak doctor` say why; the steps are in docs/runbooks/bridge-down.md.
+If Cirak is stopped and you did not stop it, `cirak status` and `cirak doctor` say why; [what each "last stop" line means](https://github.com/nevzatcirak/cirak/blob/main/docs/runbooks/bridge-down.md).
 
 ## 4. Connect Claude
 
@@ -85,7 +85,7 @@ Answer the agent's permission questions in OpenCode itself; Cirak never approves
 
 ## 6. Keep it running
 
-- **The token expires.** `cirak status` shows when, and warns from 5 days before. `cirak token rotate` makes a new one (`--valid-for 168h` for a week). Claude cannot edit a connector's header, so remove the connector and add it again with the new token.
+- **The token expires.** `cirak status` shows when, and warns from 5 days before. `cirak token rotate` makes a new one valid for a week (`--valid-for` sets another lifetime, at most 30 days). Claude cannot edit a connector's header, so remove the connector and add it again with the new token.
 - **Upgrade** with `cirak upgrade` (`--channel rc` for the newest release candidate). It checks the signed release before it replaces anything. Then reconnect the connector in Claude, so it sees the new tools.
 - **Claude Code workers** next to OpenCode: `cirak worker add <name> --repo <owner/repo>` sets one up in one command; the reference says what it does.
 - **The console** in your browser: [Console](deploy/CONSOLE.md).

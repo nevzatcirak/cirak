@@ -2,7 +2,7 @@
 
 `auth.mode` has three values. **`bearer` is the default and stays exactly what it was**: one static token in the connector's header. **`both`** accepts that token **or** an OAuth access token, so the two connectors can run side by side. **`oauth`** accepts access tokens only; the static token is refused.
 
-Everything here is a command you run as the **service user** on the Bridge's host. A block names the one command of the step, and what you should see after it. Nothing here has been run against claude.ai by its author yet: the maintainer checks it live before it is called done ([notes for developers](../internal/OAUTH.md)).
+Everything here is a command you run as the **service user** on the Bridge's host. A block names the one command of the step, and what you should see after it. The whole path has not been tried against claude.ai from start to end yet ([notes for developers](../internal/OAUTH.md)).
 
 Fixed values used below (change them to yours):
 
@@ -85,7 +85,7 @@ Expect `result: clean` (or the warnings below). In `bearer` the output is the sa
 
     Expect `oauth store: 1 client(s), 1 live grant(s)`. In `both` the doctor's token lines say that a rotation stops only the static token.
 
-Stay in `both` while you watch: the audit shows `oauth_token` lines with `refreshed` (about once an hour while claude.ai is in use). The ADR asks for a week of refreshes seen before the next step.
+Stay in `both` while you watch: the audit shows `oauth_token` lines with `refreshed` (about once an hour while claude.ai is in use). Wait until you have seen a week of refreshes before the next step.
 
 ## 2. From `both` to `oauth`
 
@@ -155,4 +155,4 @@ Run `cirak config check` as the service user: another user can see that the stor
 
 - No DCR and no CIMD: the client is the one `cirak oauth client` made.
 - No page in the console for the grants, and no approval in the console yet: `cirak oauth pair` is the way.
-- What claude.ai does when a refresh fails, and the token lifetimes it applies, have not been seen yet: they are checked live by the maintainer.
+- What claude.ai does when a refresh fails, and the token lifetimes it applies, have not been seen yet.
