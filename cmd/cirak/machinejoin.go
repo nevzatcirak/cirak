@@ -1,0 +1,142 @@
+package main
+
+// ADR-042 M1.2 (D163): `cirak machine join <host> --code <code> --server-key <fingerprint> [--name <name>] [--dial <addr>] [--state-dir <dir>]`, the machine's half of pairing. It checks the fingerprint of the
+// server's key and the server's signature BEFORE it sends anything derived from the code, then waits for the owner's last approval by name, and only then writes the identity (a private file in the state
+// directory). The Bridge's half (the code, the approval) is the library's; its shell commands and its keys are M1.2b. Nothing here reads a configuration file.
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+
+	"github.com/nevzatcirak/cirak/internal/machine"
+)
+
+// machineStateDir is where a machine's identity lives when --state-dir is not given: $XDG_STATE_HOME/cirak/machine, else $HOME/.local/state/cirak/machine.
+func machineStateDir(env func(string) string) string {
+	if x := env("XDG_STATE_HOME"); x != "" && filepath.IsAbs(x) {
+		return filepath.Join(x, "cirak", "machine")
+	}
+	if h := env("HOME"); h != "" && filepath.IsAbs(h) {
+		return filepath.Join(h, ".local", "state", "cirak", "machine")
+	}
+	return ""
+}
+
+// joinWords turn the closed errors of a join into what a person can act on.
+var joinWords = map[error]string{
+	machine.ErrBadJoinInput:        "the host, the code, the fingerprint or the name is not of its shape: copy the whole join line again",
+	machine.ErrFingerprintMismatch: "the server's key is NOT the one in the join command. Nothing derived from the code was sent. Check the host name you dialed; do not go on",
+	machine.ErrServerSignature:     "the server could not prove it is the server of the join command (a fake server or a relay). Nothing derived from the code was sent. Check the host name you dialed",
+	machine.ErrJoinRefused:         "the server refused the join: the code is wrong, old, used or burned, or this address waited too long. Ask the owner for a new join line",
+	machine.ErrNameTaken:           "a machine of that name exists or waits: use --name with another name",
+	machine.ErrTooManyPending:      "the owner has too many machines waiting: ask the owner to approve or deny one",
+	machine.ErrApprovalDenied:      "the owner did not approve this machine",
+	machine.ErrApprovalExpired:     "nobody approved this machine in time: ask the owner for a new join line",
+	machine.ErrNotLoopback:         "this release joins over a loopback address only (an SSH tunnel to the server's loopback listener, with --dial)",
+	machine.ErrAlreadyJoined:       "this state directory already holds a machine's identity: use another --state-dir, or remove that one",
+}
+
+func runMachine(args []string, env func(string) string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] != "join" {
+		fmt.Fprintln(stderr, "usage: cirak machine join <host> --code <code> --server-key <fingerprint> [--name <name>] [--dial <loopback address>] [--state-dir <dir>]")
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runMachineJoin(ctx, args[1:], env, stdout, stderr, nil)
+}
+
+// runMachineJoin is `cirak machine join`; dialFn is a test's way to a listener.
+func runMachineJoin(ctx context.Context, args []string, env func(string) string, stdout, stderr io.Writer, tweak func(*machine.JoinOptions)) int {
+	fs := flag.NewFlagSet("machine join", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var code, fp, name, dial, dir string
+	fs.StringVar(&code, "code", "", "the one-time join code")
+	fs.StringVar(&fp, "server-key", "", "the fingerprint of the server's key")
+	fs.StringVar(&name, "name", "", "the name this machine asks for (default: the host's own name)")
+	fs.StringVar(&dial, "dial", "", "where to connect when that is not the host (a loopback address: an SSH tunnel)")
+	fs.StringVar(&dir, "state-dir", "", "where the identity is kept")
+	// the host comes first, then the flags
+	if len(args) == 0 || len(args[0]) == 0 || args[0][0] == '-' {
+		fmt.Fprintln(stderr, "usage: cirak machine join <host> --code <code> --server-key <fingerprint> [--name <name>]")
+		return 2
+	}
+	host := args[0]
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
+		return 2
+	}
+	if name == "" {
+		if h, err := os.Hostname(); err == nil {
+			name = sanitizeMachineName(h)
+		}
+	}
+	if dir == "" {
+		dir = machineStateDir(env)
+	}
+	if dir == "" {
+		fmt.Fprintln(stderr, "machine join: no state directory (set --state-dir)")
+		return 2
+	}
+	if _, err := machine.LoadJoined(dir); err == nil {
+		fmt.Fprintln(stderr, "machine join: "+joinWords[machine.ErrAlreadyJoined])
+		return 1
+	}
+	o := machine.JoinOptions{Host: host, Dial: dial, Code: code, Fingerprint: fp, Name: name, OnPending: func(n, kfp string) {
+		fmt.Fprintf(stdout, "waiting for the owner to approve the machine %q: its key is %s (the owner sees the same)\n", n, kfp)
+	}}
+	if tweak != nil {
+		tweak(&o)
+	}
+	j, err := machine.Join(ctx, o)
+	if err != nil {
+		w := joinWords[err]
+		if w == "" {
+			var known bool
+			for k, v := range joinWords {
+				if errors.Is(err, k) {
+					w, known = v, true
+				}
+			}
+			if !known {
+				w = "the join did not complete (" + err.Error() + ")"
+			}
+		}
+		fmt.Fprintln(stderr, "machine join: "+w)
+		return 1
+	}
+	if err := machine.SaveJoined(dir, j); err != nil {
+		fmt.Fprintln(stderr, "machine join: the owner approved this machine but its identity could not be saved ("+err.Error()+"): ask the owner to revoke it, then join again")
+		return 1
+	}
+	fmt.Fprintf(stdout, "joined as %q; the server's key %s is pinned; the identity is in %s\n", j.ID, j.Fingerprint, dir)
+	return 0
+}
+
+// sanitizeMachineName makes a host's own name into an id: lowercase letters, digits and -, a letter or digit first, at most 32.
+func sanitizeMachineName(h string) string {
+	out := make([]byte, 0, len(h))
+	for _, c := range []byte(h) {
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+			out = append(out, c)
+		case c >= 'A' && c <= 'Z':
+			out = append(out, c+'a'-'A')
+		case c == '-' || c == '.' || c == '_':
+			out = append(out, '-')
+		}
+	}
+	for len(out) > 0 && out[0] == '-' {
+		out = out[1:]
+	}
+	if len(out) > 32 {
+		out = out[:32]
+	}
+	return string(out)
+}
