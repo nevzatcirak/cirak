@@ -176,6 +176,14 @@ MiB), and a process of it was ended; raise the project's memory in its settings.
 the **workspace**, never "your run". The workspace page shows use against the limit (the engine's one-shot stats, `GET /containers/{name}/stats?stream=false`, memory and pids only). The engine's
 allowlist accepts no query today except the one of `top` (`engine.go`): `/events` and `stats` each get a validator of their own (exactly these parameters, values of the closed shape).
 
+**Built (OOM-SENTENCE, task #2264):** the first signal, the **change** of `State.OOMKilled` (read by the spawner just before the run's exec, and again at its end only when the run ended
+by SIGKILL), on the **same container start** (`State.StartedAt` unchanged: a new start clears the flag) and with **no stop of the Bridge's own** between (the provider counts its own stops
+before it asks the daemon). A flag that cannot be read at the start says nothing for that run. The run's error is `<code or reason>: workspace_out_of_memory: <sentence>` for a failed or
+unknown end (the verdict and the guard rules are unchanged; a completed or interrupted run is never told), Chat reads it in `get_execution_result`'s error, and the console's execution row
+shows the sentence. The Bridge never sends SIGKILL to a run itself (the escalation stops at SIGTERM, ADR-021 section 4), so "its own SIGKILL after the interrupt's grace" above is the
+daemon's kill of a stop, which the stop count covers. **Not built:** the second signal (`GET /events` with `event=oom` in the run's window); the flag's change covers a run whose window
+holds the container's first out-of-memory kill since its start, and a later one in a container whose flag is already true is not said.
+
 ## 6. Chat and the console
 
 - `list_catalog` gives each project its workspaces (`name`, `state`) and each workspace its agents (`name`, `directory`, `running`).
