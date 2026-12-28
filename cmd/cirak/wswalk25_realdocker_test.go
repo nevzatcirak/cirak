@@ -482,11 +482,12 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 		t.Errorf("step 2: the publication of b/a2: %q", said2b)
 	} else {
 		pr, _ := ans2["pull_request"].(map[string]any)
-		if ans2["branch"] != "cirak/b/a2" || ans2["tip"] != tip1 || pr == nil || pr["opened"] != true || pr["draft"] != true || pr["number"] != float64(1) {
-			t.Errorf("step 2: the answer: %v, want branch cirak/b/a2 at %s and a draft pull request #1", ans2, tip1)
+		// D168 (task #2339): the first agent of b to publish is the one the record knows, so it takes the short name; b/main publishes second and takes the long one (step 3)
+		if ans2["branch"] != "feat/cirak-b" || ans2["tip"] != tip1 || pr == nil || pr["opened"] != true || pr["draft"] != true || pr["number"] != float64(1) {
+			t.Errorf("step 2: the answer: %v, want branch feat/cirak-b at %s and a draft pull request #1", ans2, tip1)
 		}
 	}
-	if got := remoteRef("refs/heads/cirak/b/a2"); got != tip1 {
+	if got := remoteRef("refs/heads/feat/cirak-b"); got != tip1 {
 		t.Errorf("step 2: the remote branch is %q, want %q", got, tip1)
 	}
 	if got := remoteRef("refs/heads/main"); got != mainHead {
@@ -500,7 +501,7 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	tipM := commitIn(maindir, "main-agent.txt", "main agent\n")
 	if ans, said := publishCall("b", "main", "walk25-3a", "Walk 25: the main agent"); said != "" {
 		t.Errorf("step 3: the publication of b/main: %q", said)
-	} else if pr, _ := ans["pull_request"].(map[string]any); ans["branch"] != "cirak/b/main" || ans["tip"] != tipM || pr == nil || pr["number"] != float64(2) {
+	} else if pr, _ := ans["pull_request"].(map[string]any); ans["branch"] != "feat/cirak-b-main" || ans["tip"] != tipM || pr == nil || pr["number"] != float64(2) {
 		t.Errorf("step 3: the answer of b/main: %v", ans)
 	}
 	if err := os.WriteFile(filepath.Join(dirMain, "work", "layout1.txt"), []byte("layout 1\n"), 0o644); err != nil {
@@ -533,7 +534,7 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 			t.Errorf("step 4: the answer: %v, want tip %s and the same pull request #1 found", ans, tip2)
 		}
 	}
-	if got := remoteRef("refs/heads/cirak/b/a2"); got != tip2 {
+	if got := remoteRef("refs/heads/feat/cirak-b"); got != tip2 {
 		t.Errorf("step 4: the remote branch is %q, want %q", got, tip2)
 	}
 	if out := gitHere2(t, remote, "merge-base", "--is-ancestor", tip1, tip2); out != "" {
@@ -566,14 +567,14 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	}
 
 	// 5. .github/ and CODEOWNERS are refused and nothing moves
-	tipBefore := remoteRef("refs/heads/cirak/b/a2")
+	tipBefore := remoteRef("refs/heads/feat/cirak-b")
 	commitIn(a2dir, ".github/workflows/ci.yml", "name: ci\n")
 	_, said5 := publishCall("b", "a2", "walk25-5a", "")
 	t.Logf("WALK-25 step 5 (a workflow): %q", said5)
 	if !has(said5, "publish_workflow_change") && !has(said5, "publish_protected") {
 		t.Errorf("step 5: a change of .github/workflows: %q, want a refusal naming the CI workflows", said5)
 	}
-	if got := remoteRef("refs/heads/cirak/b/a2"); got != tipBefore {
+	if got := remoteRef("refs/heads/feat/cirak-b"); got != tipBefore {
 		t.Errorf("step 5: the remote branch moved to %q", got)
 	}
 	commitIn(maindir, "CODEOWNERS", "* @someone\n")
@@ -640,7 +641,7 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	if err := mgr.Remove(ctx, idB); err != nil {
 		t.Errorf("step 8: Remove of b: %v (audit %v)", err, audR.lines)
 	}
-	if got := remoteRef("refs/heads/cirak/b/a2"); got == "" {
+	if got := remoteRef("refs/heads/feat/cirak-b"); got == "" {
 		t.Errorf("step 8: the branch on GitHub went with the workspace; the Bridge never deletes one")
 	}
 	_, said8 := publishCall("b", "a2", "walk25-8a", "")
@@ -654,7 +655,7 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	if code, reason, _ := console("/projects/api/publish/forget", `{"workspace":"b","agent":"a2"}`); code == http.StatusOK || reason != "not_recorded" {
 		t.Errorf("step 8: Forget of a branch the Bridge has no record of: %d %q, want not_recorded", code, reason)
 	}
-	if got := remoteRef("refs/heads/cirak/b/a2"); got == "" {
+	if got := remoteRef("refs/heads/feat/cirak-b"); got == "" {
 		t.Errorf("step 8: Forget touched the branch on GitHub")
 	}
 	rows, err := publish.ListPublished(githome, "api", publish.MaxPublishedListed)
