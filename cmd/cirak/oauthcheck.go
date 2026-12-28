@@ -62,13 +62,13 @@ func checkOAuthAuth(rep *report, env func(string) string, uid int) {
 	}
 	switch {
 	case errors.Is(err, oauthstore.ErrNoOwner):
-		rep.warn("oauth store: a grant belongs to an owner that server.principal does not name; the Bridge refuses to open the store until they agree")
+		rep.refuse("oauth store: a grant belongs to an owner that server.principal does not name: the Bridge does not start (and a running one answers 503) until they agree; --owner of the file commands must be server.principal")
 	case errors.Is(err, oauthstore.ErrNotPrivate):
-		rep.warn("oauth store is not private: %s must be a regular file of the service user with mode 0600, in a directory only that user can write", path)
+		rep.refuse("oauth store is not private: %s must be a regular file of the service user with mode 0600, in a directory only that user can write: the Bridge does not start (and a running one answers 503)", path)
 	case errors.Is(err, oauthstore.ErrCorrupt):
-		rep.warn("oauth store: %s is not a valid store file; the Bridge refuses it", path)
+		rep.refuse("oauth store: %s is not a valid store file: the Bridge does not start (and a running one answers 503)", path)
 	default:
-		rep.warn("oauth store: %s cannot be read: %v", path, err)
+		rep.refuse("oauth store: %s cannot be read: %v; the Bridge does not start (and a running one answers 503)", path, err)
 	}
 }
 
@@ -91,14 +91,14 @@ func storeIsPrivate(rep *report, path string, uid int) bool {
 	di, err := os.Lstat(dir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		rep.warn("oauth store: its directory %s does not exist; create it (owned by the service user, mode 0700) before `cirak oauth client`", dir)
+		rep.refuse("oauth store: its directory %s does not exist: the Bridge does not start (and a running one answers 503); create it, owned by the service user with mode 0700, before `cirak oauth client`", dir)
 		return false
 	case err != nil:
-		rep.warn("oauth store: its directory %s cannot be looked at: %v", dir, err)
+		rep.refuse("oauth store: its directory %s cannot be looked at: %v; the Bridge does not start (and a running one answers 503)", dir, err)
 		return false
 	}
 	if owner, ok := fileOwner(di); !di.IsDir() || di.Mode()&os.ModeSymlink != 0 || di.Mode().Perm()&0o022 != 0 || !ok || owner != uint32(uid) {
-		rep.warn("oauth store is not private: its directory %s must be a real directory of the service user that group and others cannot write (chmod go-w); the Bridge refuses the store, and every /mcp request is answered 503", dir)
+		rep.refuse("oauth store is not private: its directory %s must be a real directory of the service user that group and others cannot write (chmod go-w); the Bridge does not start (and a running one answers 503)", dir)
 		return false
 	}
 	fi, err := os.Lstat(path)
@@ -107,11 +107,11 @@ func storeIsPrivate(rep *report, path string, uid int) bool {
 		rep.warn("oauth store: no store file yet (%s); `cirak oauth client` creates it with the first client", path)
 		return false
 	case err != nil:
-		rep.warn("oauth store: %s cannot be looked at: %v", path, err)
+		rep.refuse("oauth store: %s cannot be looked at: %v; the Bridge does not start (and a running one answers 503)", path, err)
 		return false
 	}
 	if owner, ok := fileOwner(fi); !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 || !ok || owner != uint32(uid) {
-		rep.warn("oauth store is not private: %s must be a regular file of the service user with mode 0600 (chmod 600); the Bridge refuses it, and every /mcp request is answered 503", path)
+		rep.refuse("oauth store is not private: %s must be a regular file of the service user with mode 0600 (chmod 600); the Bridge does not start (and a running one answers 503)", path)
 		return false
 	}
 	return true

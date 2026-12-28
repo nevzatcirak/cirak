@@ -3,6 +3,13 @@
 Operator-facing changes that need an action on upgrade. The GitHub release page carries the generated changelog; this file carries what an
 operator must do.
 
+## v0.1.0-rc.26 (not cut yet: what main will hold)
+
+### OAuth for the connector: the commands and the checks (ADR-039 S5)
+
+- **`cirak oauth list` prints more, and `cirak oauth revoke` says more.** A line of `list` is now `<id> owner=.. client=.. created=.. last_used=.. idle_ends=.. ends=.. live|expired|revoked`: two new fields (`idle_ends`, `ends`) and a new state word, `expired` (a grant past its idle or absolute end that was not revoked). `revoke` prints `revoked <id> owner=.. client=..`, and `already revoked <id>` (exit 0) the second time. **A script that parses these lines must be told**: it should read the fields by name and accept `expired`.
+- **`config check` and `doctor` in `auth.mode` `both` and `oauth`** now check the grant store (it must be private, or the Bridge does not start; it says how many grants are live and whether `/authorize` is locked). `bearer` is unchanged byte for byte. The change-over, one command per step, is `docs/deploy/OAUTH.md`.
+
 ## v0.1.0-rc.25 (what main holds at the cut-off; see the last part for what is not in it)
 
 This part is written for the person who runs Cirak and its workspaces.

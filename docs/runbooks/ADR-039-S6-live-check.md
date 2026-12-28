@@ -82,6 +82,10 @@ A single owner may hold at most **3 live grants**. Make a fourth connection and 
 
 When S6.3 to S6.6 pass: follow `docs/deploy/OAUTH.md` section 2 (`auth.mode=oauth`, no static token). Use the connector once more. Record: `S6.9 PASS` or `FAIL`, and that the old header connector is refused (`401`).
 
+### S6.10 The way back
+
+After S6.9, go back as `docs/deploy/OAUTH.md` section 3 says (token file kept, `token.file` named again, `cirak token rotate`, `cirak restart`, the header connector added again with the new token). Use the header connector once. Record: `S6.10 PASS` or `FAIL`, and the step that did not work as the page says (the page is the thing under test).
+
 ## 3. What to do with the results
 
 - Put every verdict line in `docs/evidence/ADR039_S6_EVIDENCE_<date>.md` and send it to the planner.

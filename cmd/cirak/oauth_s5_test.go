@@ -254,12 +254,13 @@ func TestConfigCheckWarnsOnALeftoverTokenFileInOAuthModeWithoutReadingIt(t *test
 // with a 503 that only a running Bridge answers. A store file that is missing is not one of them: the Bridge starts with an empty store.
 // B P3-2: the leftover token of oauth mode is found in each of its three forms, named by what it is.
 func TestConfigCheckNamesEachFormOfALeftoverStaticTokenInOAuthMode(t *testing.T) {
+	val := map[string]string{"CIRAK_TOKEN_CREDENTIAL": "must-not-be-read", "CIRAK_TOKEN": "value-that-must-not-be-read", "CIRAK_TOKEN_FILE": "/nonexistent/value-that-must-not-be-read"}
 	for env, name := range map[string]string{"CIRAK_TOKEN_CREDENTIAL": "token.credential", "CIRAK_TOKEN": "CIRAK_TOKEN", "CIRAK_TOKEN_FILE": "token.file"} {
 		f := newFixture(t)
 		f.write(t, s5NoTokenConfig)
 		st, _ := s5WorkingStore(t)
-		out, code := check(t, f, s5Env(f, st.path, map[string]string{env: "/nonexistent/value-that-must-not-be-read"}), "--config", f.cfg)
-		if !strings.Contains(out, name+" is still set") || strings.Contains(out, "value-that-must-not-be-read") {
+		out, code := check(t, f, s5Env(f, st.path, map[string]string{env: val[env]}), "--config", f.cfg)
+		if !strings.Contains(out, name+" is still set") || strings.Contains(out, "must-not-be-read") {
 			t.Errorf("%s: exit %d\n%s", env, code, out)
 		}
 	}
@@ -406,12 +407,12 @@ func TestConfigCheckSaysWhenOAuthModeHasNoClientOrNoLiveGrantOrNoFile(t *testing
 	}
 }
 
-func TestConfigCheckWarnsOnAGrantWhoseOwnerTheConfigurationDoesNotList(t *testing.T) {
+func TestConfigCheckRefusesAGrantWhoseOwnerTheConfigurationDoesNotList(t *testing.T) {
 	f := newFixture(t)
 	f.write(t, s5NoTokenConfig)
 	st, _ := s5WorkingStore(t) // its grant belongs to "operator"
 	out, code := check(t, f, s5Env(f, st.path, map[string]string{"CIRAK_PRINCIPAL": "somebody-else"}), "--config", f.cfg)
-	if code != 1 || !strings.Contains(out, "an owner that server.principal does not name") || strings.Contains(out, "live grant(s)") {
+	if code != 2 || !strings.Contains(out, "an owner that server.principal does not name") || strings.Contains(out, "live grant(s)") {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
 }
@@ -552,8 +553,9 @@ func TestConnectTunnelIsRefusedInOAuthModeBecauseAGrantIsBoundToItsAddress(t *te
 func TestConnectTunnelInBothModeSaysTheGrantsDoNotSurviveTheAddress(t *testing.T) {
 	h := newConnectHarness(t)
 	h.outTTY = false
+	st := newS5Store(t, defaultPrincipal) // a store the start accepts (an owner the principal names): the config check after the tunnel's config change REFUSES one it does not
 	h.writeConfig(func(m map[string]any) {
-		m["auth"] = map[string]any{"mode": "both", "oauth_store": "/var/lib/cirak/oauth.json"}
+		m["auth"] = map[string]any{"mode": "both", "oauth_store": st.path}
 	})
 	h.stdin = "y\n"
 	done := h.runAsync("--tunnel", "cloudflared")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -63,6 +64,9 @@ func runOAuth(args []string, stdout, stderr io.Writer, now func() time.Time) int
 	s, err := oauthstore.Open(*store, []string{*owner}, oauthstore.WithClock(now))
 	if err != nil {
 		fmt.Fprintln(stderr, "oauth:", err)
+		if errors.Is(err, oauthstore.ErrNoOwner) { // the store's sentence is about the configuration, which these commands do not read
+			fmt.Fprintln(stderr, "oauth: --owner must be the Bridge's server.principal (CIRAK_PRINCIPAL), the owner the grants were made for")
+		}
 		return 1
 	}
 	switch sub {

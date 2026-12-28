@@ -89,7 +89,7 @@ Stay in `both` while you watch: the audit shows `oauth_token` lines with `refres
 
 ## 2. From `both` to `oauth`
 
-1. In the config file set `"mode": "oauth"` and **remove** `token.file` (or `token.credential`) and `token.expires`.
+1. In the config file set `"mode": "oauth"` and **remove** `token.file` (or `token.credential`) and `token.expires` **from the config**. **Keep the token file on the host** (step 4 says why).
 2. Check it:
 
    ```sh
@@ -103,7 +103,7 @@ Stay in `both` while you watch: the audit shows `oauth_token` lines with `refres
    cirak restart
    ```
 
-4. Delete the old header connector in claude.ai and the token file from the host (`rm` of the file you removed from the config). The old token is dead the moment the mode changed; the file is only a secret that is no longer needed.
+4. Delete the old header connector in claude.ai. **Keep the token file on the host, unused, and do not delete it yet**: `cirak token rotate` (the way back, section 3) works only from a token file that the config names, and the file is the one thing that makes the way back one command. The old token opens nothing in `oauth` (the static token is refused), so keeping the file costs nothing, but it is still a secret: it stays `0600` in its private directory. Delete it only when you have decided not to go back, after the week in `oauth` has passed.
 5. Check:
 
    ```sh
@@ -116,7 +116,19 @@ Stay in `both` while you watch: the audit shows `oauth_token` lines with `refres
 
 ## 3. Back: `oauth` to `both` to `bearer`
 
-1. To `both`: set `"mode": "both"`, put `token.file` and a `token.expires` back (`cirak token rotate` makes a new token and a deadline), then `cirak restart`. Re-add the header connector with the new token.
+1. To `both`. `cirak token rotate` needs a token file that the config names, and it only looks at the file (it never reads it), so:
+   1. Set `"mode": "both"` and put `token.file` back in the config, naming the file you kept in section 2. If you deleted it, make an empty one at the same path first (it is never used as a token): `install -m 0600 /dev/null <the old token.file path>` (in the same private directory).
+   2. Make the new token and its deadline (it writes a new file next to the old one and points `token.file` and `token.expires` at it):
+
+      ```sh
+      cirak token rotate
+      ```
+
+   3. Restart, then re-add the header connector in claude.ai with the new token (`cirak connect --show-token` on a terminal shows it):
+
+      ```sh
+      cirak restart
+      ```
 2. To `bearer` (today's behaviour): set `"mode": "bearer"` (or remove `auth.mode`), then:
 
    ```sh
@@ -135,7 +147,7 @@ Stay in `both` while you watch: the audit shows `oauth_token` lines with `refres
 | `/authorize` answers 429 (three pairing codes were invalidated within an hour) | `cirak oauth unlock --store <file> --owner <name>` |
 | The whole picture and its warnings | `cirak config check`, `cirak doctor` |
 
-`config check` and `doctor` in `both` and `oauth` say, in this order: the mode, a leftover static token (in `oauth`), whether the store is private (a file of the service user, `0600`, in a directory others cannot write; otherwise the Bridge answers `503` to every `/mcp` request), the store's counts (clients, live, expired and revoked grants, the date the next one ends), a locked `/authorize`, and, in `oauth`, no client or no live grant. They show **numbers only**: never a grant id, a client id, a token, a hash or a secret.
+`config check` and `doctor` in `both` and `oauth` say, in this order: the mode, a leftover static token (in `oauth`), whether the store is private (a file of the service user, `0600`, in a directory others cannot write; otherwise the Bridge does not start, and a running one answers `503`; `config check` REFUSES it, exit 2), the store's counts (clients, live, expired and revoked grants, the date the next one ends), a locked `/authorize`, and, in `oauth`, no client or no live grant. They show **numbers only**: never a grant id, a client id, a token, a hash or a secret.
 
 Run `cirak config check` as the service user: another user can see that the store is private but cannot read what is in it (the check says so).
 
