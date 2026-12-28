@@ -317,6 +317,15 @@ const tokenWarnWithin = 5 * 24 * time.Hour
 
 // checkTokenDeadline reports the recorded rotation deadline of a local token (no runtime expiry, ADR-019).
 func checkTokenDeadline(rep *report, env func(string) string, now time.Time) {
+	mode := authModeOf(env)
+	if mode == security.ModeOAuth { // ADR-039 S5: no static token, so no deadline to keep (a leftover one is named by the oauth check)
+		rep.ok("token deadline: not used (auth.mode=oauth has no static token)")
+		return
+	}
+	only := ""
+	if mode == security.ModeBoth { // a rotation stops only the static token (ADR-039 section 5.1)
+		only = " (the static token only; OAuth grants are not affected)"
+	}
 	v := env("CIRAK_TOKEN_EXPIRES")
 	if v == "" {
 		rep.ok("token deadline: none recorded")
@@ -329,10 +338,10 @@ func checkTokenDeadline(rep *report, env func(string) string, now time.Time) {
 	left := t.Sub(now)
 	switch {
 	case left <= 0:
-		rep.warn("token deadline passed on %s: run `cirak token rotate` (local mode enforces no expiry, ADR-019)", t.UTC().Format("2006-01-02"))
+		rep.warn("token deadline passed on %s: run `cirak token rotate` (local mode enforces no expiry, ADR-019)%s", t.UTC().Format("2006-01-02"), only)
 		rep.block(fixTokenRotate())
 	case left < tokenWarnWithin:
-		rep.warn("token deadline in %d hour(s), on %s: run `cirak token rotate` soon", int(left.Hours()), t.UTC().Format("2006-01-02"))
+		rep.warn("token deadline in %d hour(s), on %s: run `cirak token rotate` soon%s", int(left.Hours()), t.UTC().Format("2006-01-02"), only)
 		rep.block(fixTokenRotate())
 	default:
 		rep.ok("token deadline in %d day(s), on %s", int(left.Hours()/24), t.UTC().Format("2006-01-02"))
@@ -341,7 +350,7 @@ func checkTokenDeadline(rep *report, env func(string) string, now time.Time) {
 
 // checkTunnelOrigin is the ADR-029 S5 hint for a connector URL that is a Cloudflare quick tunnel: that address
 // changes every time the tunnel restarts, so a restart means a new URL and the connector has to be added again. It
-// is a hint, never a warning (the exit code does not change), and it names only the host, which is public.
+// is a hint, never a warning (the exit code does not change), and it names only the host, which is public. In auth.mode both and oauth it is also one warning (ADR-039 S5): a grant is bound to the address.
 func checkTunnelOrigin(rep *report, env func(string) string) {
 	// The same strict parser `cirak connect` uses (one host label, https, no port, path or userinfo, not the
 	// cloudflared API endpoint), so the hint is shown for exactly the addresses connect would have written.
@@ -350,6 +359,9 @@ func checkTunnelOrigin(rep *report, env func(string) string) {
 		return
 	}
 	rep.ok("hint: server.public_origin is a Cloudflare quick-tunnel address (%s): it changes every time the tunnel restarts; after a restart run `cirak connect` and add the connector in claude.ai again (ADR-029 C)", host)
+	if mode := authModeOf(env); mode != security.ModeBearer { // ADR-039 S5: a grant is bound to the address it was made for
+		rep.warn("auth.mode=%s with a quick-tunnel address: every OAuth grant is bound to the connector's address (origin + /mcp), so each one is refused after the tunnel restarts and the connector must be paired again; use your own host (docs/deploy/PRIVATE_HTTPS_PREPARATION.md)", mode)
+	}
 }
 
 // checkTLS reports a TLS pair: the certificate's expiry and the key's presence and mode. Neither content is

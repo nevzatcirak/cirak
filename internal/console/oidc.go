@@ -33,6 +33,7 @@ const (
 	loginCallback = loginPrefix + "callback"
 	loginLogout   = loginPrefix + "logout"
 	loginTest     = loginPrefix + "test" // LOGIN-L2: the test of the provider, opened by a ticket a shell asked for
+	loginLink     = loginPrefix + "link" // LOGIN-L2b-2 (D161): link a second subject after a fresh login, opened by a link ticket the socket made
 	stateCookie   = "__Host-cirak_oidc"
 	sessionCookie = "__Host-cirak_session"
 
@@ -77,6 +78,8 @@ type loginPayload struct {
 	ID       string `json:"i"`           // good for one exchange: remembered in l.spent until it expires
 	Made     int64  `json:"t"`           // unix nanoseconds
 	Test     bool   `json:"x,omitempty"` // a test of the provider (LOGIN-L2): it records a passed test and makes no session; sealed with the rest, so the browser cannot change it
+	Link     bool   `json:"l,omitempty"` // a link (LOGIN-L2b-2): a fresh login whose subject is held as a pending link; no session; sealed like Test
+	PL       string `json:"o,omitempty"` // the operator whose pending link this login is for (FIX-2234)
 }
 
 type oidcSession struct {
@@ -95,7 +98,8 @@ type oidcLogin struct {
 	slots chan struct{} // the calls to the provider that may be in flight at once
 
 	mu        sync.Mutex
-	spent     map[string]time.Time // id of a sealed login that was used for an exchange -> when its cookie expires
+	pend      map[string]*pendingLink // the pending links, by operator (FIX-2234)
+	spent     map[string]time.Time    // id of a sealed login that was used for an exchange -> when its cookie expires
 	sessions  map[[32]byte]oidcSession
 	disc      *discoveryDoc
 	discAt    time.Time
@@ -140,7 +144,7 @@ func newOIDCLogin(o OIDCOptions) (*oidcLogin, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &oidcLogin{o: o, client: o.Client, now: o.Now, ttl: o.SessionTTL, aead: aead, slots: make(chan struct{}, maxOutbound), spent: map[string]time.Time{}, sessions: map[[32]byte]oidcSession{}}
+	l := &oidcLogin{o: o, client: o.Client, now: o.Now, ttl: o.SessionTTL, aead: aead, slots: make(chan struct{}, maxOutbound), spent: map[string]time.Time{}, sessions: map[[32]byte]oidcSession{}, pend: map[string]*pendingLink{}}
 	if l.now == nil {
 		l.now = time.Now
 	}
@@ -264,12 +268,20 @@ func (l *oidcLogin) keySet(ctx context.Context, d *discoveryDoc, kid string) ([]
 // signIn says whether people may sign in now: the provider is on (a nil State is an always-on provider).
 func (l *oidcLogin) signIn() bool { return l.o.State == nil || l.o.State.SignIn() }
 
-func (l *oidcLogin) begin(ctx context.Context, test bool) (authURL, cookie string, err error) {
+// identities are the provider's identities now: the configured ones and the ones the console linked (LOGIN-L2b-2). A State that cannot say keeps the configured ones.
+func (l *oidcLogin) identities() []config.ConsoleLoginIdentity {
+	if il, ok := l.o.State.(identityLister); ok {
+		return il.Identities()
+	}
+	return l.o.Identities
+}
+
+func (l *oidcLogin) begin(ctx context.Context, test, link bool, linkOp string) (authURL, cookie string, err error) {
 	d, err := l.discovery(ctx)
 	if err != nil {
 		return "", "", err
 	}
-	p := loginPayload{State: randomText(32), Nonce: randomText(32), Verifier: randomText(48), ID: randomText(16), Made: l.now().UnixNano(), Test: test}
+	p := loginPayload{State: randomText(32), Nonce: randomText(32), Verifier: randomText(48), ID: randomText(16), Made: l.now().UnixNano(), Test: test, Link: link, PL: linkOp}
 	sum := sha256.Sum256([]byte(p.Verifier))
 	cookie, err = l.seal(p)
 	if err != nil {
@@ -277,6 +289,10 @@ func (l *oidcLogin) begin(ctx context.Context, test bool) (authURL, cookie strin
 	}
 	q := url.Values{"response_type": {"code"}, "client_id": {l.o.ClientID}, "redirect_uri": {l.redirectURI()}, "scope": {"openid"}, "state": {p.State}, "nonce": {p.Nonce},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}}
+	if link { // a fresh login (ADR-031 A4 section 2): the provider is asked to authenticate again, and the gate checks auth_time itself on return
+		q.Set("prompt", "login")
+		q.Set("max_age", "0")
+	}
 	u, _ := url.Parse(d.AuthorizationEndpoint)
 	if u.RawQuery != "" {
 		u.RawQuery += "&" + q.Encode()
@@ -370,6 +386,8 @@ const (
 	reasonID       = "id_token"
 	reasonIdentity = "identity"
 	reasonBusy     = "busy"         // every outbound slot is taken: the person is told to try again, nothing is counted against anybody
+	reasonStale    = "stale_login"  // a link whose login was not fresh (LOGIN-L2b-2)
+	reasonLink     = "link"         // the subject could not be linked: it is known, the list is full, or the way in would close
 	reasonOff      = "provider_off" // the provider is not on (LOGIN-L2): nobody signs in through it
 	reasonTicket   = "ticket"       // the test route was opened without a good ticket
 )
@@ -393,9 +411,15 @@ func (l *oidcLogin) finish(ctx context.Context, p loginPayload, code string) (si
 	if reason != "" {
 		return "", "", reason
 	}
-	sub, reason := l.checkToken(ctx, d, idToken, p.Nonce, now)
+	sub, cl, reason := l.checkTokenClaims(ctx, d, idToken, p.Nonce, now)
 	if reason != "" {
 		return "", "", reason
+	}
+	if p.Link { // a link: the login had to be fresh, and the subject must be nobody's yet; it is added, no session is made (LOGIN-L2b-2)
+		if !freshLogin(cl, now) {
+			return "", "", reasonStale
+		}
+		return "", sub, "" // the subject goes back in the operator's place: the callback holds it as a pending link, it adds nothing
 	}
 	if p.Test { // a test: the subject must be one of the identities, and what is recorded is the passed test; no session is made
 		if l.o.State == nil || l.o.State.Tested(sub) != nil {
@@ -407,7 +431,7 @@ func (l *oidcLogin) finish(ctx context.Context, p loginPayload, code string) (si
 		return "", "", reasonOff
 	}
 	op := ""
-	for _, id := range l.o.Identities {
+	for _, id := range l.identities() {
 		if subtle.ConstantTimeCompare([]byte(id.Sub), []byte(sub)) == 1 {
 			op = id.Name
 			if op == "" {
@@ -475,19 +499,32 @@ func (l *oidcLogin) exchange(ctx context.Context, d *discoveryDoc, code, verifie
 
 // checkToken verifies the signature and the claims of the ID token and returns its `sub`.
 func (l *oidcLogin) checkToken(ctx context.Context, d *discoveryDoc, token, nonce string, now time.Time) (string, string) {
+	sub, _, reason := l.checkTokenClaims(ctx, d, token, nonce, now)
+	return sub, reason
+}
+
+// checkTokenClaims is checkToken that also gives the verified claims (the link needs auth_time).
+func (l *oidcLogin) checkTokenClaims(ctx context.Context, d *discoveryDoc, token, nonce string, now time.Time) (string, map[string]any, string) {
 	keys, err := l.keySet(ctx, d, oidccheck.KeyIDOf(token))
 	if err != nil {
-		return "", reasonOf(err, reasonDown)
+		return "", nil, reasonOf(err, reasonDown)
 	}
 	cl, err := oidccheck.VerifyIDToken(token, keys)
 	if err != nil {
-		return "", reasonID
+		return "", nil, reasonID
 	}
 	if !l.claimsOK(cl, nonce, now) {
-		return "", reasonID
+		return "", nil, reasonID
 	}
 	sub, _ := cl["sub"].(string)
-	return sub, ""
+	return sub, cl, ""
+}
+
+// freshLogin is the check of a login that had to be fresh (ADR-031 A4 section 2): auth_time must be present, not older than a minute and a skew, and not ahead of now by more than the skew. A
+// missing, stale or future auth_time is never a pass.
+func freshLogin(cl map[string]any, now time.Time) bool {
+	at, ok := claimTime(cl["auth_time"])
+	return ok && !at.After(now.Add(clockSkew)) && now.Sub(at) <= time.Minute+clockSkew
 }
 
 // claimsOK is the check of the ID token's claims (OIDC Core 3.1.3.7): issuer, audience, nonce, expiry and the two not-before times, and a valid `sub`.
@@ -606,7 +643,7 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 		g.refuse(w, peer, http.StatusBadRequest, "body", false, t)
 		return
 	}
-	if r.URL.Path != loginStart && r.URL.Path != loginCallback && r.URL.Path != loginLogout && r.URL.Path != loginTest {
+	if r.URL.Path != loginStart && r.URL.Path != loginCallback && r.URL.Path != loginLogout && r.URL.Path != loginTest && r.URL.Path != loginLink {
 		g.refuse(w, peer, http.StatusNotFound, "path", false, t)
 		return
 	}
@@ -635,13 +672,20 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 		clearCookie(w, sessionCookie)
 		g.journal(Access{Route: loginLogout, Outcome: "logout", Via: "oidc"})
 		http.Redirect(w, r, "/", http.StatusFound)
-	case loginStart, loginTest:
-		test := r.URL.Path == loginTest
-		if test {
+	case loginStart, loginTest, loginLink:
+		test, link := r.URL.Path == loginTest, r.URL.Path == loginLink
+		linkOp := ""
+		if test || link {
 			// the test is opened by one ticket a shell asked for (`cirak console login test`), in the query, exactly once; the route reads no proxy identity (it is outside forward-auth)
 			q := r.URL.Query()
-			if len(q) != 1 || len(q["ticket"]) != 1 || l.o.State == nil || l.o.State.Ticket(q["ticket"][0]) != nil {
-				g.journal(Access{Route: loginTest, Outcome: "refused", Reason: reasonTicket, Via: "oidc"})
+			ok := len(q) == 1 && len(q["ticket"]) == 1
+			if ok && link {
+				linkOp, ok = l.startLink(r, q["ticket"][0]) // the browser must hold the cookie of the operator's pending link: a URL alone is nothing
+			} else if ok {
+				ok = l.ticketOK(false, q["ticket"][0])
+			}
+			if !ok {
+				g.journal(Access{Route: r.URL.Path, Outcome: "refused", Reason: reasonTicket, Via: "oidc"})
 				g.refuse(w, peer, http.StatusForbidden, "identity", false, t) // a login route never counts (D147)
 				return
 			}
@@ -656,7 +700,7 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 				return
 			}
 		}
-		authURL, sealed, err := l.begin(r.Context(), test)
+		authURL, sealed, err := l.begin(r.Context(), test, link, linkOp)
 		if err != nil {
 			reason := reasonOf(err, reasonDown)
 			g.journal(Access{Route: loginStart, Outcome: "failed", Reason: reason, Via: "oidc"})
@@ -677,6 +721,14 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 }
 
 // tryAgain is the answer to a new login while every outbound slot is taken: for the login only, never for the forward-auth path or a valid session (D147).
+// ticketOK spends the ticket of a shell (test) or of the socket (link). A State that cannot spend one refuses.
+func (l *oidcLogin) ticketOK(link bool, ticket string) bool {
+	if l.o.State == nil {
+		return false
+	}
+	return !link && l.o.State.Ticket(ticket) == nil
+}
+
 func tryAgain(w http.ResponseWriter) {
 	w.Header().Set("Retry-After", "5")
 	http.Error(w, "try again\n", http.StatusTooManyRequests)
@@ -749,6 +801,16 @@ func (g *Gate) serveCallback(w http.ResponseWriter, r *http.Request, peer string
 		return
 	}
 	clearCookie(w, stateCookie)
+	if p.Link { // a fresh login passed: the subject is only PENDING; the person confirms it on the console, in this browser (FIX-2234)
+		if !l.holdSub(r, p.PL, op) {
+			fail(http.StatusForbidden, reasonLink)
+			return
+		}
+		g.journal(Access{Route: loginCallback, Outcome: "link_pending", Via: "oidc"})
+		setSecurityHeaders(w.Header())
+		http.Error(w, "The login passed. Nothing is linked yet: confirm it on the console's login page, in this browser, within ten minutes.\n", http.StatusOK)
+		return
+	}
 	if p.Test { // a passed test: recorded, no session
 		g.journal(Access{Route: loginCallback, Outcome: "tested", Via: "oidc"})
 		setSecurityHeaders(w.Header())
