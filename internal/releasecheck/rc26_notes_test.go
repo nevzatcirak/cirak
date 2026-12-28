@@ -206,3 +206,62 @@ func TestTheRc26PartSaysWhatASecondCirakAndABareCirakDo(t *testing.T) {
 		t.Error("the item is not in Before you upgrade")
 	}
 }
+
+// NOTES-26-3 (task #2345, #2333 part 3): item 1 counts the three things that change without a key, item 4 does not claim the state directory is checked, the second
+// start is told once, and the release text holds no open question, no broken sentence and no wrong count.
+func TestTheRc26PartCountsWhatChangesAndToldTheSecondStartOnce(t *testing.T) {
+	part := rc26Part(t)
+	upgrade := part[strings.Index(part, "### Before you upgrade"):]
+	upgrade = upgrade[:strings.Index(upgrade, "### What you will see")]
+	one := upgrade[strings.Index(upgrade, "\n1. "):strings.Index(upgrade, "\n2. ")]
+	// P2-1: three things, and the third is named with what to type instead
+	if strings.Contains(one, "Two things") || !strings.Contains(one, "Three things can still change") || !strings.Contains(one, "a bare `cirak` typed on a terminal") || !strings.Contains(one, "`cirak serve`") {
+		t.Errorf("item 1 does not count the bare cirak on a terminal as the third thing: %q", one)
+	}
+	four := upgrade[strings.Index(upgrade, "\n4. "):strings.Index(upgrade, "\n5. ")]
+	// P2-2: the state directory is not checked; two Bridges that share only it are not stopped
+	if strings.Contains(four, "or the state directory") {
+		t.Error("item 4 says a shared state directory is refused: it is not checked")
+	}
+	for _, w := range []string{"share only the state directory", "are not stopped by this release", "no instance lock"} {
+		if !strings.Contains(four, w) {
+			t.Errorf("item 4 does not say %q", w)
+		}
+	}
+	// P3-4: one text of the second start: #2324's own section is gone, item 4 stays
+	if n := strings.Count(part, "A second `cirak` never takes over"); n != 1 {
+		t.Errorf("the second start is told %d times, want once (item 4)", n)
+	}
+	if strings.Contains(part, "no lock, state file or socket is touched before it") {
+		t.Error("the section of #2324 is still in the part")
+	}
+	// P3-3: no open question in release text; the edge of the terminal rule is said, with the command to use
+	if strings.Contains(part, "maintainer's to confirm") || strings.Contains(part, "stays as built until then") {
+		t.Error("the part still holds an open question")
+	}
+	for _, w := range []string{"`cirak > log 2>&1 &`", "writes the help to the log and exits 0", "start it with `cirak serve`"} {
+		if !strings.Contains(four, w) {
+			t.Errorf("item 4 does not say the edge %q", w)
+		}
+	}
+	// P3-5: the window after a stop is the worst case, not the rule
+	if !strings.Contains(four, "can, not does") {
+		t.Error("the window after a stop does not say it is the worst case")
+	}
+	// P3-1: the way back to rc.25 is two whole sentences and names the right moment
+	if strings.Contains(part, "after the upgrade). and then") || !strings.Contains(part, "add them again with a link when you upgrade again). After the downgrade run `cirak console login status`") {
+		t.Error("the state-file item of the way back to rc.25 is still the broken sentence")
+	}
+	// P3-2: the heading counts its bullets
+	i := strings.Index(part, "### Going back to rc.24: four corrections")
+	if i < 0 {
+		t.Fatal("the heading of the rc.24 corrections does not say four")
+	}
+	sec := part[i+4:]
+	if j := strings.Index(sec, "\n### "); j > 0 {
+		sec = sec[:j]
+	}
+	if n := strings.Count(sec, "\n- **"); n != 4 || !strings.Contains(sec, "these four things") {
+		t.Errorf("the rc.24 corrections have %d bullets or do not say four in the text", n)
+	}
+}
