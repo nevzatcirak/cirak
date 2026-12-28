@@ -80,7 +80,7 @@ func TestTheKeycloakGuideSaysWhatTheRehearsalShowed(t *testing.T) {
 		// #2303 item 2: the private-address route does not make the provider draft
 		"On the private-address route", "is NOT draft", "the provider is still on and signs in at once", "every new sign-in fails with `token_exchange`", "After you change the secret at Keycloak, this is what every new sign-in says",
 		// #2303 items 3 to 5
-		"503 at the start, 502 at the return", "not \"forbidden\"", "is not the one you entered**", "a discovery document whose `issuer` is not the one you entered is refused before any login", "not `id_token`",
+		"503 at the start, 502 at the return", "not \"forbidden\"", "is not the one you entered**", "`provider_down` in the journal, not `id_token`", "a discovery document whose `issuer` is not the one you entered is refused before any login", "not `id_token`",
 		"For a wrong redirect address Keycloak shows its own page", "with no Keycloak page to look at", "**not verified**, the rehearsal read the container's log only", "while Keycloak's discovery document names the right one",
 		// #2304 P3-1 to P3-4
 		"The six labels quoted", "whenever the provider lists it, even beside `client_secret_basic`", "All five are needed for this guide's route", "needs only `console.login`, `console.hosts` and `console.login_state_file`", "can be left out",
