@@ -9,13 +9,19 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/nevzatcirak/cirak/internal/unixsock"
 )
+
+// ErrSocketInUse is a socket a running process answers on: it is never removed (FIX-SECOND-SERVE, incident #2315).
+var ErrSocketInUse = unixsock.ErrInUse
 
 // listenUnix opens the dashboard socket at path, with the same checks as the
 // ADR-020 admin socket (internal/admin/socket_linux.go): a clean absolute path;
 // a parent directory owned by uid with mode exactly 0700; a stale socket
-// unlinked only if it is a socket owned by uid, anything else at path refuses
-// startup; the socket itself is 0600.
+// unlinked only if it is a socket owned by uid and nobody answers on it (a running
+// process answers: ErrSocketInUse, nothing is changed), anything else at path
+// refuses startup; the socket itself is 0600.
 //
 // Scope of "no symlink following": the parent directory is opened with
 // O_NOFOLLOW, which refuses a symlink only as the FINAL component. Ancestor
@@ -52,6 +58,9 @@ func listenUnix(path string, uid int) (net.Listener, error) {
 	case err == nil:
 		if st.Mode&syscall.S_IFMT != syscall.S_IFSOCK || st.Uid != uint32(uid) {
 			return nil, fmt.Errorf("refusing to replace a non-socket or foreign file at the dashboard socket path")
+		}
+		if err = unixsock.CheckStale(path, "dashboard socket"); err != nil {
+			return nil, err
 		}
 		if err = syscall.Unlink(path); err != nil {
 			return nil, fmt.Errorf("remove stale dashboard socket: %w", err)

@@ -145,40 +145,46 @@ func TestR985RemotePortMismatchIsNotCalledFiltered(t *testing.T) {
 	}
 }
 
-// TestR985MainRecordsTheBoundListenerInTheAdminStatus pins the wiring A's mutant removed: main passes
-// adminServer.SetListen to bindBridge, so the admin status reports the listener the process bound.
+// TestR985MainRecordsTheBoundListenerInTheAdminStatus pins the wiring A's mutant removed: main records the listener bindBridge bound and gives
+// it to adminServer.SetListen, so the admin status reports the listener the process bound. Since FIX-SECOND-SERVE the bind is the first step of the
+// start and the admin server comes later: bindBridge is given a function that keeps the listener in a variable, and SetListen is called with it.
 func TestR985MainRecordsTheBoundListenerInTheAdminStatus(t *testing.T) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "main.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	recorder := ""
-	var bindArg ast.Expr
+	kept, given := "", ""
 	ast.Inspect(f, func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.AssignStmt:
-			if len(x.Lhs) == 1 && len(x.Rhs) == 1 {
-				if s, ok := x.Rhs[0].(*ast.SelectorExpr); ok && s.Sel.Name == "SetListen" {
-					if r, ok := s.X.(*ast.Ident); ok && r.Name == "adminServer" {
-						if id, ok := x.Lhs[0].(*ast.Ident); ok {
-							recorder = id.Name
-						}
+		x, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "bindBridge" && len(x.Args) == 4 {
+			if fl, ok := x.Args[2].(*ast.FuncLit); ok && len(fl.Body.List) == 1 && len(fl.Type.Params.List) == 1 && len(fl.Type.Params.List[0].Names) == 1 {
+				if as, ok := fl.Body.List[0].(*ast.AssignStmt); ok && len(as.Lhs) == 1 && len(as.Rhs) == 1 {
+					lhs, ok1 := as.Lhs[0].(*ast.Ident)
+					rhs, ok2 := as.Rhs[0].(*ast.Ident)
+					if ok1 && ok2 && rhs.Name == fl.Type.Params.List[0].Names[0].Name {
+						kept = lhs.Name
 					}
 				}
 			}
-		case *ast.CallExpr:
-			if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "bindBridge" && len(x.Args) == 4 {
-				bindArg = x.Args[2]
+		}
+		if s, ok := x.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "SetListen" && len(x.Args) == 1 {
+			if r, ok := s.X.(*ast.Ident); ok && r.Name == "adminServer" {
+				if a, ok := x.Args[0].(*ast.Ident); ok {
+					given = a.Name
+				}
 			}
 		}
 		return true
 	})
-	if recorder == "" {
-		t.Fatal("main never assigns adminServer.SetListen: the admin status would never report the bound listener")
+	if kept == "" {
+		t.Fatal("bindBridge is not given a function that keeps the bound listener: the admin status would never report it")
 	}
-	if id, ok := bindArg.(*ast.Ident); !ok || id.Name != recorder {
-		t.Fatalf("bindBridge is not given %s (got %#v): the bound listener is never recorded", recorder, bindArg)
+	if given != kept {
+		t.Fatalf("adminServer.SetListen is given %q, not the listener bindBridge bound (%q)", given, kept)
 	}
 }
 
