@@ -431,7 +431,7 @@ func TestSigninGolden(t *testing.T) {
 
 func TestSigninSettingsFormAppearsOnlyWhereTheConsoleWritesTheSettingsAndHasNoSecretValue(t *testing.T) {
 	_, b := signinGet(t, base(func(m *LoginPageModel) { m.SettingsOn = true; m.HasSettings = true; m.ClientID = "cirak-console" }))
-	for _, w := range []string{`id="si-settings"`, `id="si-settings-form"`, `id="si-issuer"`, `id="si-client"`, `id="si-secret"`, `type="password"`, `autocomplete="new-password"`, `id="si-sub"`, `id="si-set-code"`, "cirak console login code", "restart the console", "no redirect", "(leave empty to keep the one that is kept)", "<code>cirak-console</code>", "dashboard-signin.js"} {
+	for _, w := range []string{`id="si-settings"`, `id="si-settings-form"`, `id="si-issuer"`, `id="si-client"`, `id="si-secret"`, `type="password"`, `autocomplete="new-password"`, `id="si-sub"`, `id="si-set-code"`, "cirak console login code", "restart the console", "no redirect", "(leave empty to keep the one that is kept; a changed issuer needs a new one)", "<code>cirak-console</code>", "dashboard-signin.js"} {
 		if !strings.Contains(b, w) {
 			t.Errorf("lacks %q", w)
 		}
@@ -516,5 +516,19 @@ func TestSigninSaysWhatUnlinkingAndLinkingFromAnotherHostCost(t *testing.T) {
 	_, b = signinGet(t, base(func(m *LoginPageModel) { m.SocketOn = false; m.Linked = []string{"0123456789ab"} }))
 	if strings.Contains(b, "every sign-in made through it ends") {
 		t.Error("the unlink sentence is on a page with no unlink button")
+	}
+}
+
+// FIX-2269 (review #2271 P2-1, #2272 P3-2): the page says provider_address, and says what to change.
+func TestSigninNamesTheProviderAddressReasonOnlyWhenThereIsOne(t *testing.T) {
+	_, b := signinGet(t, base(func(m *LoginPageModel) { m.Reason = "provider_address" }))
+	for _, w := range []string{`id="si-reason"`, "provider_address", "console.login_allow_private_issuer", "public address"} {
+		if !strings.Contains(b, w) {
+			t.Errorf("lacks %q", w)
+		}
+	}
+	_, b = signinGet(t, base(nil))
+	if strings.Contains(b, "si-reason") || strings.Contains(b, "provider_address") {
+		t.Error("a reason without one")
 	}
 }

@@ -208,37 +208,81 @@ func hasDuplicateKey(raw []byte) bool {
 	return walk()
 }
 
+// ReasonProviderAddress is the closed word for a provider whose address the console will not call: the journal, the page, `config check` and `doctor` say it.
+const ReasonProviderAddress = "provider_address"
+
 // ErrIssuerAddress is the closed refusal of an issuer whose host is an address the console must not call (LOGIN-L2b-3, D161 item 5).
 var ErrIssuerAddress = errors.New("the issuer's host is a private, loopback, link-local or otherwise non-public address, or a name that means one")
 
-// PublicIP says whether ip is an address the console may call as a provider: not loopback, private (RFC 1918, unique local), link-local, carrier-grade NAT (100.64.0.0/10), benchmark
-// (198.18.0.0/15), reserved (240.0.0.0/4 and 0.0.0.0/8), multicast or unspecified. The address embedded in an IPv4-mapped, NAT64 (64:ff9b::/96) or 6to4 (2002::/16) address is judged as
-// the IPv4 address it stands for.
+// PublicIP says whether ip is an address the console may call as a provider. It is an ALLOW-list: an IPv4 address that is global unicast and in none of the special ranges (this network 0/8,
+// private 10/8 172.16/12 192.168/16, carrier-grade NAT 100.64/10, loopback, link-local, IETF protocol 192.0.0/24, the three documentation ranges, 6to4 relay 192.88.99/24, benchmark 198.18/15,
+// multicast and reserved 224/3), or an IPv6 address inside 2000::/3 that is in none of 2001::/23 (Teredo and the IETF assignments), 2001:db8::/32 and 3fff::/20 (documentation), 5f00::/16
+// (segment routing); every other IPv6 range is refused, so a range nobody listed is never public by omission. The address embedded in an IPv4-mapped, NAT64 (64:ff9b::/96) or 6to4
+// (2002::/16) address is judged as the IPv4 address it stands for.
 func PublicIP(ip net.IP) bool {
 	if ip == nil {
 		return false
 	}
 	if v4 := ip.To4(); v4 != nil {
-		ip = v4
-	} else if len(ip) == net.IPv6len {
-		switch {
-		case bytes.HasPrefix(ip, []byte{0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0}): // NAT64
-			return PublicIP(net.IP(ip[12:16]))
-		case ip[0] == 0x20 && ip[1] == 0x02: // 6to4
-			return PublicIP(net.IP(ip[2:6]))
-		}
+		return publicV4(v4)
 	}
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+	if len(ip) != net.IPv6len {
 		return false
 	}
-	if v4 := ip.To4(); v4 != nil {
-		switch {
-		case v4[0] == 0, v4[0] >= 240, v4[0] == 100 && v4[1]&0xc0 == 64, v4[0] == 198 && v4[1]&0xfe == 18, v4[0] == 192 && v4[1] == 0 && v4[2] == 0:
-			return false
-		}
+	switch {
+	case bytes.HasPrefix(ip, []byte{0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0}): // NAT64: only what the embedded IPv4 address allows
+		return publicV4(net.IP(ip[12:16]))
+	case ip[0] == 0x20 && ip[1] == 0x02: // 6to4
+		return publicV4(net.IP(ip[2:6]))
+	}
+	if ip[0]&0xe0 != 0x20 { // not 2000::/3
+		return false
+	}
+	switch {
+	case ip[0] == 0x20 && ip[1] == 0x01 && ip[2] <= 0x01, // 2001::/23
+		ip[0] == 0x20 && ip[1] == 0x01 && ip[2] == 0x0d && ip[3] == 0xb8, // 2001:db8::/32
+		ip[0] == 0x3f && ip[1] == 0xff && ip[2]&0xf0 == 0x00,             // 3fff::/20
+		ip[0] == 0x5f && ip[1] == 0x00:                                   // 5f00::/16
+		return false
 	}
 	return true
 }
+
+func publicV4(v4 net.IP) bool {
+	v4 = v4.To4()
+	if v4 == nil || !v4.IsGlobalUnicast() || v4.IsPrivate() || v4.IsLoopback() || v4.IsLinkLocalUnicast() {
+		return false
+	}
+	switch {
+	case v4[0] == 0, v4[0] >= 224,
+		v4[0] == 100 && v4[1]&0xc0 == 64,
+		v4[0] == 198 && v4[1]&0xfe == 18,
+		v4[0] == 192 && v4[1] == 0 && v4[2] == 0,
+		v4[0] == 192 && v4[1] == 0 && v4[2] == 2,
+		v4[0] == 198 && v4[1] == 51 && v4[2] == 100,
+		v4[0] == 203 && v4[1] == 0 && v4[2] == 113,
+		v4[0] == 192 && v4[1] == 88 && v4[2] == 99:
+		return false
+	}
+	return true
+}
+
+// AllowedDial says whether a connection to ip may be made: a public address always; with allowPrivate (the operator's own configuration named the provider) a loopback, private or unique-local
+// address too, but never link-local (the cloud metadata address is there), multicast, unspecified or reserved.
+func AllowedDial(ip net.IP, allowPrivate bool) bool {
+	if PublicIP(ip) {
+		return true
+	}
+	if !allowPrivate || ip == nil {
+		return false
+	}
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || (len(ip) == net.IPv4len && ip[0] == 100 && ip[1]&0xc0 == 64)
+}
+
+var numericHost = regexp.MustCompile(`^(0[xX][0-9a-fA-F]+|[0-9]+)(\.(0[xX][0-9a-fA-F]+|[0-9]+))*$`)
 
 // CheckIssuerAddress is the write-time check of an issuer's host: an address literal must be public, and `localhost` (and any name under it) is refused. A name is checked again when it is
 // dialed (the console's own client refuses to connect to a non-public address, whatever the name resolved to), so a name that points at one later is refused there too.
@@ -252,6 +296,9 @@ func CheckIssuerAddress(issuer string) error {
 		return ErrIssuerAddress
 	}
 	if ip := net.ParseIP(h); ip != nil && !PublicIP(ip) {
+		return ErrIssuerAddress
+	}
+	if net.ParseIP(h) == nil && numericHost.MatchString(h) { // 127.1, 0x7f000001, 2130706433: a number is not a name, and some resolvers read it as an address
 		return ErrIssuerAddress
 	}
 	return nil

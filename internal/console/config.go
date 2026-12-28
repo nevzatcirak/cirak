@@ -37,6 +37,8 @@ const (
 	EnvLoginSettingsFile = "CIRAK_CONSOLE_LOGIN_SETTINGS_FILE"
 	// EnvLoginSocket is console.login_socket (LOGIN-L2b-2, D161): the dedicated socket of the console login's POST templates.
 	EnvLoginSocket = "CIRAK_CONSOLE_LOGIN_SOCKET"
+	// EnvLoginAllowPrivateIssuer is console.login_allow_private_issuer (FIX-2269): "1" lets a provider NAMED BY console.login_providers sit at a private address; never one typed in the console.
+	EnvLoginAllowPrivateIssuer = "CIRAK_CONSOLE_LOGIN_ALLOW_PRIVATE_ISSUER"
 )
 
 // Config is the gate's configuration: the S1 subset of the console.* keys.
@@ -65,6 +67,8 @@ type Config struct {
 	// both in force.
 	LoginSettingsFile string
 	ProvidersFromKey  bool
+	// LoginAllowPrivate is console.login_allow_private_issuer; it counts only for a provider from console.login_providers (AllowPrivate says whether it does).
+	LoginAllowPrivate bool
 }
 
 // ConfigFromEnv reads the console.* values through the injected environment (the effective configuration of ADR-027).
@@ -79,6 +83,13 @@ func ConfigFromEnv(env func(string) string) (Config, error) {
 	c.Login = env(EnvLogin)
 	c.LoginStateFile = env(EnvLoginStateFile)
 	c.LoginSocket = env(EnvLoginSocket)
+	switch v := env(EnvLoginAllowPrivateIssuer); v {
+	case "", "0", "false":
+	case "1", "true":
+		c.LoginAllowPrivate = true
+	default:
+		return c, errors.New("console.login_allow_private_issuer must be true or false")
+	}
 	raw := env(EnvLoginProviders)
 	if raw != "" {
 		ps, err := config.ParseConsoleLoginProviders(raw)
@@ -210,3 +221,7 @@ func (c Config) Validate() error {
 	}
 	return ValidateIdentityAllowlist(c.Identities)
 }
+
+// AllowPrivate says the provider may be at a private address: the key is set AND the provider is the operator's own (console.login_providers). A provider typed in the console is always
+// public-only, whatever the key says.
+func (c Config) AllowPrivate() bool { return c.LoginAllowPrivate && c.ProvidersFromKey }

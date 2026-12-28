@@ -4,6 +4,7 @@ package console
 
 import (
 	"crypto/tls"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -168,5 +169,94 @@ func TestTheProviderClientCallsNoNonPublicAddressWhateverTheNameResolvedTo(t *te
 	}
 	if l.client.Timeout <= 0 || l.client.Timeout > 10*time.Second {
 		t.Fatalf("timeout %v", l.client.Timeout)
+	}
+}
+
+// FIX-2269 (review #2271 P2-1): a provider at a private address says why, and the operator's own key may allow it.
+
+func TestARefusedProviderAddressIsSaidAsProviderAddressNotAsUnreachable(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	srv.TLS = &tls.Config{}
+	srv.StartTLS()
+	defer srv.Close()
+	l, err := newOIDCLogin(OIDCOptions{Issuer: "https://id.example.test", ClientID: "c", ClientSecret: []byte("sssssssss"), Identities: []config.ConsoleLoginIdentity{{Sub: "a"}}, LoginHost: testHost})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rq, _ := http.NewRequest("GET", srv.URL, nil)
+	_, err = l.do(t.Context(), rq)
+	if !errors.Is(err, errProviderAddress) || reasonOf(err, reasonDown) != "provider_address" || reasonOf(errors.New("x"), reasonDown) != reasonDown {
+		t.Fatalf("%v %q", err, reasonOf(err, reasonDown))
+	}
+}
+
+func TestAnOperatorsOwnPrivateProviderIsCalledWhenTheKeyAllowsItButNeverALinkLocalOne(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			hits.Add(1)
+		}
+	}
+	srv.StartTLS()
+	defer srv.Close()
+	l, err := newOIDCLogin(OIDCOptions{Issuer: "https://id.example.test", ClientID: "c", ClientSecret: []byte("sssssssss"), Identities: []config.ConsoleLoginIdentity{{Sub: "a"}}, LoginHost: testHost, AllowPrivate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rq, _ := http.NewRequest("GET", srv.URL, nil)
+	_, _ = l.do(t.Context(), rq) // the certificate is not trusted: the connection itself is what counts
+	if hits.Load() == 0 {
+		t.Fatal("the allowed private provider was not connected to")
+	}
+	tr := l.client.Transport.(*http.Transport)
+	for _, a := range []string{"169.254.169.254:443", "[fe80::1]:443", "224.0.0.1:443"} {
+		if c, err := tr.DialContext(t.Context(), "tcp", a); err == nil {
+			c.Close()
+			t.Fatalf("%s was dialed", a)
+		} else if !errors.Is(err, errProviderAddress) && !strings.Contains(err.Error(), errProviderAddress.Error()) {
+			t.Fatalf("%s: %v", a, err)
+		}
+	}
+}
+
+func TestThePrivateIssuerKeyCountsOnlyForAProviderOfTheOperatorsOwnKey(t *testing.T) {
+	c := Config{LoginAllowPrivate: true, ProvidersFromKey: true}
+	if !c.AllowPrivate() {
+		t.Fatal("the key was ignored")
+	}
+	if (Config{LoginAllowPrivate: true}).AllowPrivate() || (Config{ProvidersFromKey: true}).AllowPrivate() {
+		t.Fatal("a provider typed in the console, or no key, may be private")
+	}
+	for v, want := range map[string]bool{"": false, "0": false, "1": true, "true": true} {
+		cfg, err := ConfigFromEnv(func(k string) string {
+			if k == EnvLoginAllowPrivateIssuer {
+				return v
+			}
+			return ""
+		})
+		if err != nil || cfg.LoginAllowPrivate != want {
+			t.Errorf("%q: %v %v", v, cfg.LoginAllowPrivate, err)
+		}
+	}
+	if _, err := ConfigFromEnv(func(k string) string {
+		if k == EnvLoginAllowPrivateIssuer {
+			return "yes"
+		}
+		return ""
+	}); err == nil {
+		t.Error("a bad value was accepted")
+	}
+}
+
+func TestTheGateIsBuiltWithThePrivateKeyOnlyForAProviderOfTheOperatorsOwnKey(t *testing.T) {
+	p := config.ConsoleLoginProvider{Issuer: "https://10.0.0.5/realms/home", ClientID: "c", Identities: []config.ConsoleLoginIdentity{{Sub: "a"}}}
+	cfg := Config{Hosts: []string{testHost}, LoginAllowPrivate: true, ProvidersFromKey: true}
+	if !oidcOptionsOf(cfg, p, []byte("sssssssss")).AllowPrivate {
+		t.Fatal("the key did not reach the client")
+	}
+	cfg.ProvidersFromKey = false
+	if oidcOptionsOf(cfg, p, []byte("sssssssss")).AllowPrivate {
+		t.Fatal("a provider of the settings file was allowed a private address")
 	}
 }

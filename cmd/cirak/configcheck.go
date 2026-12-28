@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -576,9 +578,20 @@ func checkConsoleLogin(rep *report, env func(string) string, uid int) {
 		rep.refuse("%v", err)
 		return
 	}
+	allow := env(console.EnvLoginAllowPrivateIssuer) == "1" || env(console.EnvLoginAllowPrivateIssuer) == "true"
+	if allow && !c.ProvidersFromKey {
+		rep.warn("console.login_allow_private_issuer is ignored: the provider is the one entered in the console, which must be at a public address")
+	}
 	if firstSetup {
 		rep.ok("console login through an OIDC provider: no settings yet (the forward-auth path is the way in; enter the issuer, the client ID and the client secret on the Sign-in page)")
 		return
+	}
+	if refuse, msg := issuerAddressProblem(c.Providers[0].Issuer, allow && c.ProvidersFromKey, lookupProviderHost); msg != "" {
+		if refuse {
+			rep.refuse("%s", msg)
+			return
+		}
+		rep.warn("%s", msg)
 	}
 	if _, err := console.ReadClientSecret(c.Providers[0].ClientSecretFile, uint32(uid)); err != nil {
 		rep.refuse("console login provider: %v", err)
@@ -866,4 +879,41 @@ func checkDaemonRange(rep *report, probe func(ctx context.Context, socket string
 
 func prodDaemonRange(ctx context.Context, socket string, uid int) (docker.APIRange, error) {
 	return docker.DaemonRange(ctx, docker.OSFS(), socket, uint32(uid), nil)
+}
+
+// lookupProviderHost resolves the provider's host for `config check` (a seam for the tests).
+var lookupProviderHost = func(host string) ([]net.IP, error) { return net.LookupIP(host) }
+
+// issuerAddressProblem says whether the console would refuse to call the provider (FIX-2269): the closed word is `provider_address`. An address literal (or a number written as a host) that is
+// not allowed is a refusal; a NAME that resolves, now, to an address that is not allowed is a warning (the answer of a resolver may change; the console checks the address it really connects to).
+// allowPrivate is console.login_allow_private_issuer for a provider of console.login_providers.
+func issuerAddressProblem(issuer string, allowPrivate bool, lookup func(string) ([]net.IP, error)) (refuse bool, msg string) {
+	u, err := url.Parse(issuer)
+	if err != nil || u.Hostname() == "" {
+		return false, ""
+	}
+	h := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	fix := "set console.login_allow_private_issuer=true to allow a provider at a private address (not link-local), or move the provider to a public address; "
+	if ip := net.ParseIP(h); ip != nil {
+		if !config.AllowedDial(ip, allowPrivate) {
+			return true, config.ReasonProviderAddress + ": the console will not call the provider of console.login_providers at " + ip.String() + ", so nobody can sign in through it (" + fix + "a link-local address is never allowed)"
+		}
+		return false, ""
+	}
+	if config.CheckIssuerAddress(issuer) != nil && !allowPrivate { // localhost, *.localhost, a number written as a host
+		return true, config.ReasonProviderAddress + ": the console will not call the provider's host " + h + ", so nobody can sign in through it (" + fix + "a number or localhost is never a public name)"
+	}
+	if lookup == nil {
+		return false, ""
+	}
+	ips, err := lookup(h)
+	if err != nil {
+		return false, ""
+	}
+	for _, ip := range ips {
+		if !config.AllowedDial(ip, allowPrivate) {
+			return false, config.ReasonProviderAddress + ": the provider's host " + h + " resolves to " + ip.String() + ", which the console will not call, so sign-in through it will fail (" + fix + "the answer of a resolver may differ where the console runs)"
+		}
+	}
+	return false, ""
 }

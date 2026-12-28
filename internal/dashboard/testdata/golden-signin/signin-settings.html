@@ -42,7 +42,7 @@
 <legend>Save the settings</legend>
 <div class="field"><label for="si-issuer">Issuer</label><input id="si-issuer" type="url" autocomplete="off" spellcheck="false" maxlength="256" class="input"></div>
 <div class="field"><label for="si-client">Client ID</label><input id="si-client" type="text" autocomplete="off" spellcheck="false" maxlength="128" class="input"></div>
-<div class="field"><label for="si-secret">Client secret (leave empty to keep the one that is kept)</label><input id="si-secret" type="password" autocomplete="new-password" spellcheck="false" maxlength="256" class="input"></div>
+<div class="field"><label for="si-secret">Client secret (leave empty to keep the one that is kept; a changed issuer needs a new one)</label><input id="si-secret" type="password" autocomplete="new-password" spellcheck="false" maxlength="256" class="input"></div>
 <div class="field"><label for="si-sub">Your subject at the provider (its <code>sub</code>)</label><input id="si-sub" type="text" autocomplete="off" spellcheck="false" maxlength="255" class="input"></div>
 <div class="field"><label for="si-name">A name for it (optional)</label><input id="si-name" type="text" autocomplete="off" spellcheck="false" maxlength="39" class="input"></div>
 <p class="label">Turning the sign-in on, linking another one, or saving the provider&#39;s settings is the act of a person at the host. In a shell on the host, as the service user, run the command below: it prints a code that works once, for ten minutes. This is why: the page is reached through the GitHub sign-in or through the provider itself, and neither proves that a person with a shell is at the other end.</p>

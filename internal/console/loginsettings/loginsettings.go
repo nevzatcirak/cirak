@@ -152,7 +152,7 @@ func (p Plan) Provider(settingsPath string) (config.ConsoleLoginProvider, error)
 	return p.File.Provider(settingsPath)
 }
 
-// Prepare checks the input and makes the plan. existing is the file now (present=false: the first setup, which needs a secret).
+// Prepare checks the input and makes the plan. existing is the file now (present=false: the first setup, which needs a secret; a changed issuer needs one too).
 func Prepare(in Input, existing config.ConsoleLoginProvider, present bool) (Plan, error) {
 	if !config.ValidConsoleLoginIssuer(in.Issuer) {
 		return Plan{}, ErrIssuer
@@ -172,8 +172,10 @@ func Prepare(in Input, existing config.ConsoleLoginProvider, present bool) (Plan
 			return Plan{}, ErrFile
 		}
 		f.SecretID = hex.EncodeToString(raw)
-	case present:
+	case present && existing.Issuer == in.Issuer:
 		f.SecretID = existing.SecretID
+	case present: // the issuer changed: the secret that is kept is the old issuer's, and it must never be sent to another one (review #2272 P3-1)
+		return Plan{}, ErrNoSecret
 	default:
 		return Plan{}, ErrNoSecret
 	}

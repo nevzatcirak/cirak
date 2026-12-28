@@ -61,6 +61,8 @@ type OIDCOptions struct {
 	LoginHost string
 	// Client is the provider's HTTP client (a test seam); nil makes one with a bounded timeout that follows no redirect.
 	Client *http.Client
+	// AllowPrivate lets the default client call a loopback, private or unique-local address (not link-local, never multicast): the operator's own configuration named the provider (FIX-2269).
+	AllowPrivate bool
 	// AllowHTTP lets a test use an http issuer; the configuration refuses one.
 	AllowHTTP bool
 	// SessionTTL is how long a session lives; zero means eight hours.
@@ -156,7 +158,7 @@ func newOIDCLogin(o OIDCOptions) (*oidcLogin, error) {
 	if l.client == nil {
 		l.client = &http.Client{Timeout: oidcTimeout}
 		if !o.AllowHTTP { // AllowHTTP is the tests' knob (an http issuer on loopback); a configuration never has it
-			l.client.Transport = publicOnlyTransport()
+			l.client.Transport = publicOnlyTransport(o.AllowPrivate)
 		}
 	}
 	// the provider may never send the gate somewhere else with a redirect: a redirect is an answer, not a path to follow
@@ -176,6 +178,9 @@ func randomText(n int) string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
+// errProviderAddress is the dial refusal of an address the console does not call (FIX-2269): it reaches the journal and the page as `provider_address`, not as "unreachable".
+var errProviderAddress = errors.New("provider address is not one the console calls")
+
 // errBusy is the answer of a call that finds every outbound slot taken.
 var errBusy = errors.New("login busy")
 
@@ -191,6 +196,9 @@ func (l *oidcLogin) do(ctx context.Context, req *http.Request) ([]byte, error) {
 	defer cancel()
 	resp, err := l.client.Do(req.WithContext(ctx))
 	if err != nil {
+		if errors.Is(err, errProviderAddress) {
+			return nil, errProviderAddress
+		}
 		return nil, errors.New("provider unreachable")
 	}
 	defer resp.Body.Close()
@@ -387,6 +395,7 @@ const (
 	reasonState    = "state"
 	reasonProvider = "provider_error"
 	reasonDown     = "provider_down"
+	reasonAddress  = config.ReasonProviderAddress // the provider's address is one the console does not call (FIX-2269)
 	reasonToken    = "token_exchange"
 	reasonID       = "id_token"
 	reasonIdentity = "identity"
@@ -401,6 +410,9 @@ const (
 func reasonOf(err error, def string) string {
 	if errors.Is(err, errBusy) {
 		return reasonBusy
+	}
+	if errors.Is(err, errProviderAddress) {
+		return reasonAddress
 	}
 	return def
 }
@@ -799,7 +811,7 @@ func (g *Gate) serveCallback(w http.ResponseWriter, r *http.Request, peer string
 	}
 	if reason != "" {
 		st := http.StatusForbidden
-		if reason == reasonDown {
+		if reason == reasonDown || reason == reasonAddress {
 			st = http.StatusBadGateway
 		}
 		fail(st, reason)
@@ -830,11 +842,11 @@ func (g *Gate) serveCallback(w http.ResponseWriter, r *http.Request, peer string
 // publicOnlyTransport is the default transport of the provider's client (LOGIN-L2b-3, D161 item 5). The issuer is an address the console calls, so the console calls a PUBLIC address only:
 // the check is made on the address the connection is really made to, after the name was resolved (Dialer.Control), so a name that resolves to a loopback, private, link-local or otherwise
 // non-public address is refused, and so is one that changes its answer between two lookups. No proxy of the environment is used and no redirect is followed (see newOIDCLogin).
-func publicOnlyTransport() *http.Transport {
+func publicOnlyTransport(allowPrivate bool) *http.Transport {
 	d := &net.Dialer{Timeout: oidcTimeout, Control: func(_, address string, _ syscall.RawConn) error {
 		host, _, err := net.SplitHostPort(address)
-		if err != nil || !config.PublicIP(net.ParseIP(host)) {
-			return errors.New("provider address is not public")
+		if err != nil || !config.AllowedDial(net.ParseIP(host), allowPrivate) {
+			return errProviderAddress
 		}
 		return nil
 	}}

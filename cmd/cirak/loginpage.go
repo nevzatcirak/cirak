@@ -79,6 +79,9 @@ func (p *loginPage) LoginPage(_ context.Context) (dashboard.LoginPageModel, erro
 	}
 	pr := cfg.Providers[0]
 	m.HasSettings = fromFile
+	if refuse, _ := issuerAddressProblem(pr.Issuer, cfg.AllowPrivate(), nil); refuse { // a literal or a number the console will not call; a name is judged when it is dialed
+		m.Reason = config.ReasonProviderAddress
+	}
 	if fromFile {
 		m.ClientID = pr.ClientID
 	}

@@ -179,3 +179,25 @@ func TestAFileThatIsNotOneOfThisVersionIsNeverRead(t *testing.T) {
 		t.Error("no key")
 	}
 }
+
+func TestAChangedIssuerNeedsANewSecretAndTheSameIssuerKeepsTheOld(t *testing.T) {
+	path := filepath.Join(dir(t), "s.json")
+	pl, _ := Prepare(in(), config.ConsoleLoginProvider{}, false)
+	_ = Commit(path, pl)
+	old, _, _ := Read(path)
+	other := in()
+	other.ClientSecret = ""
+	other.Issuer = "https://other.example.test/realms/a"
+	if _, err := Prepare(other, old, true); !errors.Is(err, ErrNoSecret) {
+		t.Fatalf("the old secret would go to another issuer: %v", err)
+	}
+	other.ClientSecret = "NewIssuerS3cret-123456"
+	if p, err := Prepare(other, old, true); err != nil || p.Secret == nil || p.File.SecretID == old.SecretID {
+		t.Fatalf("%+v %v", p, err)
+	}
+	same := in()
+	same.ClientSecret = ""
+	if p, err := Prepare(same, old, true); err != nil || p.Secret != nil || p.File.SecretID != old.SecretID {
+		t.Fatalf("the same issuer: %+v %v", p, err)
+	}
+}

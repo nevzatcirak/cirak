@@ -22,7 +22,7 @@
     json: 'The request was not understood.',
     login_settings_issuer: 'The issuer is not an https address of a public host (no query, fragment, trailing slash, private or loopback address).',
     login_settings_input: 'A value is not valid (client ID, secret or subject).',
-    login_settings_no_secret: 'The first settings need a client secret.',
+    login_settings_no_secret: 'The first settings, and a changed issuer, need a client secret.',
     login_settings_file: 'The Bridge could not write the settings.',
     login_two_sources: 'console.login_providers is set as well: remove it first.',
     no_settings_file: 'console.login_settings_file is not set.'

@@ -73,3 +73,49 @@ func TestOneValidatorForBothSources(t *testing.T) {
 		}
 	}
 }
+
+// FIX-2269 (reviews #2271 P3-1 and #2272 P3-2): the address list is an allow-list, and a number is not a name.
+
+func TestTheAddressListIsAnAllowListSoARangeNobodyListedIsNeverPublic(t *testing.T) {
+	no := []string{"::a00:1", "::7f00:1", "::ffff:0:a00:1", "64:ff9b:1::a00:1", "2001::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "2001:1::1", "2001:db8::1", "3fff::1", "5f00::1", "fec0::1", "100::1", "fe80::1", "fc00::1", "ff02::1", "4000::1", "8000::1",
+		"192.0.2.1", "198.51.100.7", "203.0.113.9", "192.88.99.1", "192.0.0.8", "255.255.255.255", "2002:c000:201::1"}
+	for _, s := range no {
+		if PublicIP(net.ParseIP(s)) {
+			t.Errorf("%s was taken for a public address", s)
+		}
+	}
+	for _, s := range []string{"2a00:1450:4001::1", "2600:1f18::1", "2001:4860:4860::8888", "2001:200::1", "2606:4700:4700::1111", "64:ff9b::808:808", "8.8.8.8", "2002:808:808::"} {
+		if !PublicIP(net.ParseIP(s)) {
+			t.Errorf("%s was refused", s)
+		}
+	}
+}
+
+func TestAnIssuerThatIsANumberIsRefusedAtTheWrite(t *testing.T) {
+	for _, s := range []string{"https://127.1", "https://0x7f000001", "https://2130706433", "https://017700000001", "https://0x7f.0.0.1", "https://1.2.3", "https://10.1"} {
+		if CheckIssuerAddress(s) == nil {
+			t.Errorf("%s was accepted", s)
+		}
+	}
+	for _, s := range []string{"https://id.example.test", "https://a1.example.test", "https://1password.example.test", "https://x.0x.example.test"} {
+		if err := CheckIssuerAddress(s); err != nil {
+			t.Errorf("%s: %v", s, err)
+		}
+	}
+}
+
+func TestAllowedDialLetsAnOperatorsPrivateProviderInAndNeverALinkLocalOne(t *testing.T) {
+	for _, s := range []string{"10.0.0.5", "192.168.1.9", "172.16.3.4", "127.0.0.1", "::1", "fd12::1", "100.64.1.1"} {
+		if AllowedDial(net.ParseIP(s), false) || !AllowedDial(net.ParseIP(s), true) {
+			t.Errorf("%s", s)
+		}
+	}
+	for _, s := range []string{"169.254.169.254", "fe80::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1", "240.0.0.1", "192.0.2.1"} {
+		if AllowedDial(net.ParseIP(s), true) {
+			t.Errorf("%s was allowed to an operator's provider", s)
+		}
+	}
+	if !AllowedDial(net.ParseIP("8.8.8.8"), false) || AllowedDial(nil, true) {
+		t.Error("public or nil")
+	}
+}
