@@ -493,3 +493,60 @@ func TestASecondStartOnAnotherPortIsRefusedBeforeTheWriterLock(t *testing.T) {
 		t.Fatalf("the second start was not refused at the probe, before the writer lock:\n%s", out)
 	}
 }
+
+// Review #2325 P2-1: when the first socket two configurations share is NOT the admin socket (here only the dashboard socket is configured), the second start used to
+// open the lifecycle, the projects and the run record (previousStopRow, which can rewrite the record) and, in docker mode, recover removals, before the dashboard
+// socket refused it. The probe right after the bind refuses it before any of them: none of their lines is in its output and no file changes.
+func TestSecondStartOnTheDashboardSocketOnly(t *testing.T) {
+	r := newServeRig(t)
+	var env []string
+	for _, e := range r.env {
+		if !strings.HasPrefix(e, "CIRAK_ADMIN_SOCKET=") {
+			env = append(env, e)
+		}
+	}
+	r.env = env
+	var socks []string
+	for _, p := range r.socks {
+		if filepath.Base(p) == "dashboard.sock" {
+			socks = append(socks, p)
+		}
+	}
+	r.socks = socks
+	_, buf1, done1 := r.start()
+	r.waitAnswering(buf1, done1)
+	time.Sleep(200 * time.Millisecond)
+	before := snapshot(t, r.dir)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := l.Addr().String()
+	l.Close()
+	second := &serveRig{t: t, bin: r.bin, dir: r.dir, addr: other, socks: r.socks}
+	for _, e := range r.env {
+		if strings.HasPrefix(e, "CIRAK_LISTEN=") {
+			e = "CIRAK_LISTEN=" + other
+		}
+		second.env = append(second.env, e)
+	}
+	c2, buf2, done2 := second.start()
+	if code := waitExit(t, c2, buf2, done2); code == 0 {
+		t.Fatalf("the second daemon exited 0:\n%s", buf2.String())
+	}
+	out := buf2.String()
+	if !strings.Contains(out, "a process answers on the socket") || !strings.Contains(out, "dashboard.sock") {
+		t.Fatalf("not refused at the dashboard socket's probe:\n%s", out)
+	}
+	for _, later := range []string{"lifecycle:", "projects are off", "permission relay"} {
+		if strings.Contains(out, later) {
+			t.Errorf("the second daemon opened %q before it refused:\n%s", later, out)
+		}
+	}
+	after := snapshot(t, r.dir)
+	for p, v := range before {
+		if after[p] != v {
+			t.Errorf("the second start changed %s", p)
+		}
+	}
+}

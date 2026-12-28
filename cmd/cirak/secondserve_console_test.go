@@ -58,5 +58,8 @@ func TestTheSecondStartSentenceAndTheBareTerminalRule(t *testing.T) {
 		if got := bareOnTerminal(c.args, c.stdin, c.stdout, &b); got != c.want || got != (b.Len() > 0) {
 			t.Errorf("%v stdin=%v stdout=%v: %v (printed %d bytes)", c.args, c.stdin, c.stdout, got, b.Len())
 		}
+		if c.want && !strings.Contains(b.String(), "A bare cirak on a terminal starts nothing. To run the Bridge in the foreground: cirak serve. As a service: cirak start (and cirak status).") {
+			t.Errorf("the note is not said (review #2325 P3-3): %q", b.String())
+		}
 	}
 }
