@@ -84,7 +84,9 @@ func TestTheOutOfMemorySentence(t *testing.T) {
 			t.Errorf("%q lacks %q", s, want)
 		}
 	}
-	if s := Sentence("workspace_out_of_memory", nil); strings.Contains(s, "MiB") || !strings.HasPrefix(s, "workspace_out_of_memory: ") {
-		t.Errorf("%q", s)
+	for _, d := range []*Detail{nil, {}} {
+		if s := Sentence("workspace_out_of_memory", d); strings.Contains(s, "MiB") || !strings.HasPrefix(s, "workspace_out_of_memory: ") {
+			t.Errorf("%+v: %q", d, s)
+		}
 	}
 }

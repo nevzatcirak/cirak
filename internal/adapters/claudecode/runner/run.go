@@ -268,9 +268,10 @@ func (r *run) sync() {
 }
 
 // sayOOM gives a failed or unknown end the out-of-memory sentence when the child's Exit said the workspace ran out of memory in the run's window (ADR-022 A2 5.5, OOM-SENTENCE): the
-// error becomes "<code or reason>: workspace_out_of_memory: <sentence>". It runs when the verdict is decided and again when the exit is known, whichever comes last. Caller holds mu.
+// error becomes "<code or reason>: workspace_out_of_memory: <sentence>". It runs when the verdict is decided: a verdict decided before the exit (an init refusal, the cap) was decided for
+// another reason and is not told memory was its cause. Caller holds mu.
 func (r *run) sayOOM() {
-	if !r.oom || !r.decided {
+	if !r.oom {
 		return
 	}
 	x := &r.view
@@ -615,8 +616,7 @@ func (e *Executor) work(r *run, prompt string) {
 	x := child.Wait()
 	if !x.Unknown && x.OutOfMemory {
 		r.mu.Lock()
-		r.oom, r.oomMiB = true, x.MemoryMiB
-		r.sayOOM() // a verdict decided before the exit was known is told too
+		r.oom, r.oomMiB = true, x.MemoryMiB // read by sync when the exit decides the verdict
 		r.mu.Unlock()
 	}
 	groupEmpty := true

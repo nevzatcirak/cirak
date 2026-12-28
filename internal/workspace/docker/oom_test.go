@@ -73,7 +73,11 @@ func TestOnlyTheFlagsChangeDuringASIGKILLedRunSaysOutOfMemory(t *testing.T) {
 // The daemon that cannot say the flag at the run's start: nothing is ever said about memory for that run.
 func TestAFlagThatCouldNotBeReadAtTheStartSaysNothing(t *testing.T) {
 	r := workOutsideRig(t)
-	w := oomWatch{} // what watchOOM gives when the inspect fails
+	r.d.Mu.Lock()
+	r.d.Containers[ContainerName(wsA)].OOMKilled = true // the flag is true at the end: only the missing start makes the answer "no"
+	started := r.d.Containers[ContainerName(wsA)].StartedAt
+	r.d.Mu.Unlock()
+	w := oomWatch{startedAt: started, stops: r.p.stopsOf(wsA)} // what watchOOM gives when the inspect fails (ok false), with everything else as it would be
 	if _, ok := r.p.outOfMemory(context.Background(), wsA, w); ok {
 		t.Fatal("a run without the start's flag said out of memory")
 	}

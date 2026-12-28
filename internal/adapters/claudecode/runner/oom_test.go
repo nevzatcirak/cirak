@@ -68,3 +68,16 @@ func TestTheSentenceWithoutAKnownLimit(t *testing.T) {
 		t.Fatalf("view = %+v", x)
 	}
 }
+
+// An exit whose status could not be obtained proves nothing, so nothing about memory is said even if the flag is set (the provider never sets it then; this guards the runner).
+func TestAnUnknownExitIsNotToldItRanOutOfMemory(t *testing.T) {
+	h := newHarness(t, nil)
+	x := h.mustSend(1, "p", "key-oom-0000005")
+	c := h.next(1)
+	c.emit(h.initLine(1))
+	c.finish(Exit{Unknown: true, OutOfMemory: true, MemoryMiB: 2048})
+	x = h.wait(x.ID)
+	if strings.Contains(x.Error, "memory") {
+		t.Fatalf("view = %+v", x)
+	}
+}
