@@ -52,7 +52,7 @@ func TestTheUserGuidesKeepTheirDeveloperNotesUnderInternal(t *testing.T) {
 	}
 	for f, g := range guides {
 		doc := read(t, f)
-		for _, re := range []string{`ADR-\d`, `\bD\d{2,3}\b`, `#\d{3,}`, `\.go:\d+`, `UNVERIFIED`, `CHECK-\d`} {
+		for _, re := range []string{`ADR-\d`, `\bD\d{2,3}\b`, `#\d{3,}`, `[a-z_]+\.go\b`, `UNVERIFIED`, `CHECK-\d`, `KC-DQ`} {
 			if m := regexp.MustCompile(re).FindString(doc); m != "" {
 				t.Errorf("%s holds an inner reference %q", f, m)
 			}
