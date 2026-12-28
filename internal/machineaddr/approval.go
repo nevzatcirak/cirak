@@ -118,7 +118,7 @@ type Decision struct {
 
 // Event is one audit line: closed names and validated values only. It has no field for a key, a code, a nonce or any text (section 14.4).
 type Event struct {
-	Name        string // machine.address_waiting, machine.address_approved, machine.address_refused, machine.address_expired, machine.unpaired_refused, machine.address_unknown, machine.suspended
+	Name        string // machine.address_waiting, machine.address_approved, machine.address_refused, machine.address_expired, machine.unpaired_refused, machine.address_unknown, machine.suspended, machine.revoked
 	Owner       string
 	MachineID   string
 	MachineName string
@@ -129,7 +129,9 @@ type Event struct {
 	Suppressed  int    // rate-limited lines counted into this one
 }
 
-// Admitter is what the listener of M1.1 depends on: one call per connection after the signature, one when it ends.
+// Admitter is what the listener of M1.1 depends on: one call per connection after the signature, one when it ends. End must be called as soon as
+// the connection ends, including when the heartbeat limit ends a half-open session: until then the machine's one live slot is held, and a reconnect
+// from a new address gets connection_live and makes no entry (review #2250 P3-4).
 type Admitter interface {
 	Admit(Attempt) Decision
 	End(*Conn)
@@ -153,6 +155,11 @@ type entry struct {
 	loggedAt time.Time
 }
 
+type limit struct {
+	at   time.Time
+	skip int
+}
+
 type approval struct {
 	added, lastUsed time.Time
 }
@@ -167,6 +174,7 @@ type machine struct {
 	suspended bool
 	revoked   bool
 	live      *Conn
+	lines     map[string]*limit // the rate limit of the lines a key holder can repeat
 }
 
 // Approvals is the state of the approvals, in memory. Nothing here is written to disk in this slice (see the package's limits).
@@ -179,6 +187,20 @@ type Approvals struct {
 	machines     map[mkey]*machine
 	unpairedAt   time.Time
 	unpairedSkip int
+	out          []Event // the lines of the call that holds mu, written by unlock after it is released
+}
+
+// lock and unlock bracket every exported method: the audit callback runs after the lock is released (review #2250 P3-7), so a slow sink blocks no
+// other decision and a sink may ask the state.
+func (a *Approvals) lock() { a.mu.Lock() }
+
+func (a *Approvals) unlock() {
+	out := a.out
+	a.out = nil
+	a.mu.Unlock()
+	for _, e := range out {
+		a.audit(e)
+	}
 }
 
 // New makes the state. now and audit are required; a nil audit drops the lines.
@@ -193,14 +215,31 @@ func (a *Approvals) machine(owner, id string) *machine {
 	k := mkey{owner, id}
 	m := a.machines[k]
 	if m == nil {
-		m = &machine{waiting: map[Key]*entry{}, approved: map[Key]*approval{}, once: map[Key]time.Time{}, refused: map[Key]time.Time{}, strikes: map[Key]time.Time{}}
+		m = &machine{waiting: map[Key]*entry{}, approved: map[Key]*approval{}, once: map[Key]time.Time{}, refused: map[Key]time.Time{}, strikes: map[Key]time.Time{}, lines: map[string]*limit{}}
 		a.machines[k] = m
 	}
 	return m
 }
 
-// emit writes one line. Every value in it was validated where it entered: names by clean, addresses by Normalize.
-func (a *Approvals) emit(e Event) { a.audit(e) }
+// emit queues one line for unlock. Every value in it was validated where it entered: names by clean, addresses by Normalize.
+func (a *Approvals) emit(e Event) { a.out = append(a.out, e) }
+
+// limited emits a line that a key holder can repeat at will (refused, unknown) at most once per AuditEvery per machine and line name, with the count
+// of the ones it stands for (review #2250 P2-1, section 14.4: one machine's flood cannot hide another's lines). It is per machine, not per address,
+// so a flood that varies its address is still one line a minute and the state it keeps is bounded by the paired machines.
+func (a *Approvals) limited(m *machine, e Event, now time.Time) {
+	l := m.lines[e.Name]
+	if l == nil {
+		l = &limit{}
+		m.lines[e.Name] = l
+	}
+	if !l.at.IsZero() && now.Sub(l.at) < a.p.AuditEvery {
+		l.skip++
+		return
+	}
+	e.Suppressed, l.at, l.skip = l.skip, now, 0
+	a.emit(e)
+}
 
 // sweep ends what has run out for one owner: entries without an answer (expired, a strike), unused approvals, ended refusals and onces, old strikes.
 func (a *Approvals) sweep(owner string, now time.Time) {
@@ -227,6 +266,9 @@ func (a *Approvals) sweep(owner string, now time.Time) {
 			}
 		}
 		for k, ap := range m.approved {
+			if m.live != nil && m.live.Key == k && m.live.Answer == Always { // in use: its end is its last use (review #2250 P3-3)
+				continue
+			}
 			if now.Sub(ap.lastUsed) > a.p.UnusedFor {
 				delete(m.approved, k)
 			}
@@ -277,8 +319,8 @@ func (a *Approvals) waitingOf(owner string) int {
 
 // Admit decides one connection.
 func (a *Approvals) Admit(at Attempt) Decision {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.lock()
+	defer a.unlock()
 	now := a.now()
 	if !at.Proven || !at.Paired || at.Owner == "" || at.MachineID == "" {
 		// nothing is stored per attempt: a count, and one line per AuditEvery with the count of the ones it stands for
@@ -297,7 +339,7 @@ func (a *Approvals) Admit(at Attempt) Decision {
 	}
 	k, err := Normalize(at.Addr)
 	if err != nil {
-		a.emit(Event{Name: "machine.address_unknown", Owner: at.Owner, MachineID: at.MachineID, MachineName: m.name})
+		a.limited(m, Event{Name: "machine.address_unknown", Owner: at.Owner, MachineID: at.MachineID, MachineName: m.name}, now)
 		return Decision{Outcome: Refused, Reason: ReasonUnknown}
 	}
 	switch {
@@ -331,7 +373,7 @@ func (a *Approvals) Admit(at Attempt) Decision {
 		return Decision{Outcome: Waiting, Reason: ReasonWaiting, Key: k}
 	}
 	if len(m.waiting) >= a.p.MaxWaitingMachine || a.waitingOf(at.Owner) >= a.p.MaxWaitingOwner {
-		a.emit(Event{Name: "machine.address_refused", Owner: at.Owner, MachineID: at.MachineID, MachineName: m.name, Address: k})
+		a.limited(m, Event{Name: "machine.address_refused", Owner: at.Owner, MachineID: at.MachineID, MachineName: m.name, Address: k}, now)
 		return Decision{Outcome: Refused, Reason: ReasonRefused, Key: k}
 	}
 	m.waiting[k] = &entry{name: m.name, made: now, last: now, loggedAt: now}
@@ -350,10 +392,13 @@ func (a *Approvals) End(c *Conn) {
 	if c == nil {
 		return
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.lock()
+	defer a.unlock()
 	if m := a.machines[mkey{c.Owner, c.MachineID}]; m != nil && m.live == c {
 		m.live = nil
+		if ap := m.approved[c.Key]; ap != nil && c.Answer == Always {
+			ap.lastUsed = a.now()
+		}
 	}
 }
 
@@ -372,8 +417,8 @@ var (
 
 // Answer is the owner's answer to a waiting address of one of their machines. by is who answered (for the audit line).
 func (a *Approvals) Answer(owner, machineID string, k Key, ans Answer, by string) (Result, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.lock()
+	defer a.unlock()
 	now := a.now()
 	if ans != Once && ans != Always && ans != Refuse && ans != Revoke {
 		return Result{}, ErrAnswer
@@ -406,8 +451,8 @@ func (a *Approvals) Answer(owner, machineID string, k Key, ans Answer, by string
 		return res, nil
 	case Revoke:
 		res.Closed = m.live
-		*m = machine{name: m.name, revoked: true, waiting: map[Key]*entry{}, approved: map[Key]*approval{}, once: map[Key]time.Time{}, refused: map[Key]time.Time{}, strikes: map[Key]time.Time{}}
-		ev.Name = "machine.address_refused"
+		*m = machine{name: m.name, revoked: true, waiting: map[Key]*entry{}, approved: map[Key]*approval{}, once: map[Key]time.Time{}, refused: map[Key]time.Time{}, strikes: map[Key]time.Time{}, lines: m.lines}
+		ev.Name = "machine.revoked"
 	}
 	a.emit(ev)
 	return res, nil
@@ -433,8 +478,8 @@ type WaitingEntry struct {
 
 // Waiting is the owner's list of addresses that wait, oldest first.
 func (a *Approvals) Waiting(owner string) []WaitingEntry {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.lock()
+	defer a.unlock()
 	a.sweep(owner, a.now())
 	var out []WaitingEntry
 	for k, m := range a.machines {
@@ -462,8 +507,8 @@ type Approval struct {
 
 // Approved is a machine's approved addresses.
 func (a *Approvals) Approved(owner, machineID string) []Approval {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.lock()
+	defer a.unlock()
 	a.sweep(owner, a.now())
 	m := a.machines[mkey{owner, machineID}]
 	if m == nil {
@@ -479,8 +524,8 @@ func (a *Approvals) Approved(owner, machineID string) []Approval {
 
 // Remove is the owner's removal of an approved address.
 func (a *Approvals) Remove(owner, machineID string, k Key) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.lock()
+	defer a.unlock()
 	m := a.machines[mkey{owner, machineID}]
 	if m == nil || m.approved[k] == nil {
 		return ErrNoEntry
@@ -491,8 +536,8 @@ func (a *Approvals) Remove(owner, machineID string, k Key) error {
 
 // Lift is the owner's end of a suspension.
 func (a *Approvals) Lift(owner, machineID string) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.lock()
+	defer a.unlock()
 	m := a.machines[mkey{owner, machineID}]
 	if m == nil || !m.suspended {
 		return ErrNoMachine
@@ -504,16 +549,16 @@ func (a *Approvals) Lift(owner, machineID string) error {
 
 // Suspended says whether the machine is suspended.
 func (a *Approvals) Suspended(owner, machineID string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.lock()
+	defer a.unlock()
 	m := a.machines[mkey{owner, machineID}]
 	return m != nil && m.suspended
 }
 
 // Replace is the owner's act that ends the machine's live connection so that a new one may come (section 14.5); the caller closes the returned one.
 func (a *Approvals) Replace(owner, machineID string) (*Conn, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.lock()
+	defer a.unlock()
 	m := a.machines[mkey{owner, machineID}]
 	if m == nil || m.live == nil {
 		return nil, ErrNoMachine

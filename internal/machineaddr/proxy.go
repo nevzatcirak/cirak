@@ -78,6 +78,9 @@ func (t *Trust) Trusted(peer net.Addr) bool {
 	}
 	switch p := peer.(type) {
 	case *net.TCPAddr:
+		if p == nil {
+			return false
+		}
 		a, ok := netip.AddrFromSlice(p.IP)
 		return ok && p.Zone == "" && t.addrs[a.Unmap()]
 	case *net.UnixAddr:
@@ -96,7 +99,7 @@ func ReadProxy(br *bufio.Reader, peer net.Addr, t *Trust) (netip.AddrPort, error
 		if looks {
 			return netip.AddrPort{}, ErrUntrustedHeader
 		}
-		if p, ok := peer.(*net.TCPAddr); ok && p.Zone == "" {
+		if p, ok := peer.(*net.TCPAddr); ok && p != nil && p.Zone == "" {
 			if a, ok := netip.AddrFromSlice(p.IP); ok && p.Port >= 0 && p.Port <= 65535 {
 				return netip.AddrPortFrom(a.Unmap(), uint16(p.Port)), nil
 			}
@@ -105,9 +108,11 @@ func ReadProxy(br *bufio.Reader, peer net.Addr, t *Trust) (netip.AddrPort, error
 	}
 	switch {
 	case bytes.HasPrefix(head, sigV2Bytes):
-		return readV2(br)
+		src, err := readV2(br)
+		return t.fromHeader(src, err)
 	case bytes.HasPrefix(head, []byte(v1Prefix)):
-		return readV1(br)
+		src, err := readV1(br)
+		return t.fromHeader(src, err)
 	case looks:
 		return netip.AddrPort{}, ErrMalformed // the start of a header and then the end of the stream
 	}
@@ -236,6 +241,20 @@ func tlvsOK(b []byte) bool {
 		b = b[3+l:]
 	}
 	return true
+}
+
+// fromHeader refuses a header's source that no client has: loopback, the address of a trusted proxy (the proxy's own address is never the client's,
+// section 14.6), and the IPv4 addresses that are never a host's source (0.0.0.0/8, 240.0.0.0/4 with the broadcast). Review #2250 P3-5.
+func (t *Trust) fromHeader(src netip.AddrPort, err error) (netip.AddrPort, error) {
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	a := src.Addr()
+	b := a.As16()
+	if a.IsLoopback() || t.addrs[a] || (a.Is4() && (b[12] == 0 || b[12] >= 240)) {
+		return netip.AddrPort{}, ErrNoAddress
+	}
+	return src, nil
 }
 
 // client is the header's source address, refused when it cannot be compared (unspecified, multicast, link-local).

@@ -180,3 +180,15 @@ func TestThisWasNotMeHasItsOwnAuditLine(t *testing.T) {
 		t.Fatalf("%+v", r.events)
 	}
 }
+
+// A revoke does not reset the rate limit of a machine's lines: the flood goes on as one line a minute.
+func TestARevokeKeepsTheRateLimitOfTheMachinesLines(t *testing.T) {
+	r := newRig(t)
+	k := r.try("m1", "203.0.113.7").Key
+	r.a.Admit(Attempt{Owner: "default", MachineID: "m1", Proven: true, Paired: true})
+	_, _ = r.a.Answer("default", "m1", k, Revoke, "alice")
+	r.a.Admit(Attempt{Owner: "default", MachineID: "m1", Proven: true, Paired: true})
+	if n := r.count("machine.address_unknown"); n != 1 {
+		t.Fatalf("%d unknown lines in one minute", n)
+	}
+}
