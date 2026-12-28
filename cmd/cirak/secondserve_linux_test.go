@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -229,6 +231,15 @@ func TestTheBridgeBindsItsTCPListenerBeforeAnyLockStateOrSocket(t *testing.T) {
 			t.Errorf("main calls %s before it binds its TCP listener: a second start would change it before it refuses", call)
 		}
 	}
+	probe := strings.Index(main, "refuseLiveSockets(")
+	if probe < bind {
+		t.Error("the configured sockets are not probed right after the bind (FIX-2324)")
+	}
+	for _, call := range []string{"execution.OpenSessionLocks(", "acquireOpenCodeOwnership(", "startWorkspaces(", "openClaudeAt(", "openLifecycle(", "openAdmin("} {
+		if i := strings.Index(main, call); i >= 0 && i < probe {
+			t.Errorf("main calls %s before it probes the configured sockets", call)
+		}
+	}
 	if !strings.Contains(main[:bind+200], "secondStartRefusal(") {
 		t.Error("a taken address is not refused with the plain sentence")
 	}
@@ -337,4 +348,114 @@ func TestABareCirakOnATerminalPrintsTheHelpAndStartsNothing(t *testing.T) {
 	go func() { _ = c.Wait(); close(done) }()
 	t.Cleanup(func() { _ = c.Process.Kill() })
 	r.waitAnswering(&buf, done)
+}
+
+// snapshot is every file under dir: its path, kind, size, modification time and inode. A start that changes nothing leaves the same snapshot.
+func snapshot(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	m := map[string]string{}
+	_ = filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
+		if err != nil {
+			return nil
+		}
+		var ino uint64
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+			ino = st.Ino
+		}
+		m[p] = fi.Mode().String() + " " + strconv.FormatInt(fi.Size(), 10) + " " + fi.ModTime().String() + " " + strconv.FormatUint(ino, 10)
+		return nil
+	})
+	return m
+}
+
+// FIX-2324 (#2320 P2-1): a configuration copied with ANOTHER port (the same sockets, the same state) gets past the TCP bind; it must still refuse before anything
+// that opens or writes (the workspaces, the Claude adapter, the lifecycle state and, in docker mode, the recovery of removals), at the first sockets it meets: the
+// configured socket paths are probed right after the bind, without removing anything. No file changes, the plain sentence is said, and the live Bridge's own audit
+// gains no line from the probe (#2320 P3-1).
+func TestASecondStartOnAnotherPortRefusesBeforeItOpensAnything(t *testing.T) {
+	r := newServeRig(t)
+	_, buf1, done1 := r.start()
+	r.waitAnswering(buf1, done1)
+	time.Sleep(200 * time.Millisecond)
+	before := snapshot(t, r.dir)
+	liveLog := len(buf1.String())
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := l.Addr().String()
+	l.Close()
+	second := &serveRig{t: t, bin: r.bin, dir: r.dir, addr: other, socks: r.socks}
+	for _, e := range r.env {
+		if strings.HasPrefix(e, "CIRAK_LISTEN=") {
+			e = "CIRAK_LISTEN=" + other
+		}
+		second.env = append(second.env, e)
+	}
+	c2, buf2, done2 := second.start("serve")
+	code := waitExit(t, c2, buf2, done2)
+	out := buf2.String()
+	if code == 0 {
+		t.Fatalf("the second daemon exited 0:\n%s", out)
+	}
+	if !strings.Contains(out, "a process answers on the") || !strings.Contains(out, "already running") || !strings.Contains(out, "nothing was changed") {
+		t.Errorf("the refusal is not the plain sentence:\n%s", out)
+	}
+	for _, later := range []string{"lifecycle:", "projects are off", "permission relay", "dashboard (read-only) listening"} { // the lines of the steps after the probe
+		if strings.Contains(out, later) {
+			t.Errorf("the second daemon reached a later step (%q) before it refused:\n%s", later, out)
+		}
+	}
+	time.Sleep(300 * time.Millisecond)
+	after := snapshot(t, r.dir)
+	for p, v := range before {
+		if after[p] != v {
+			t.Errorf("the second start changed %s: %q -> %q", p, v, after[p])
+		}
+	}
+	for p := range after {
+		if _, ok := before[p]; !ok {
+			t.Errorf("the second start made %s", p)
+		}
+	}
+	if tail := buf1.String()[liveLog:]; strings.Contains(tail, "guard_release") || strings.Contains(tail, "refused") {
+		t.Errorf("the probe left a line in the live Bridge's audit:\n%s", tail)
+	}
+	if got := r.answering(); len(got) != len(r.socks) || !r.tcpAnswers() {
+		t.Errorf("the live Bridge stopped answering: %v", got)
+	}
+}
+
+// Every socket the Bridge opens through admin.Listen (and the dashboard's) is probed at the start: its key is in liveSocketKeys. A new socket (the machines' pair
+// socket of PR #2308, for one) turns this red until it is added.
+func TestEverySocketOfTheBridgeIsProbedAtTheStart(t *testing.T) {
+	keys, err := os.ReadFile("secondserve.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := string(keys)
+	files, _ := filepath.Glob("*.go")
+	n := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, _ := os.ReadFile(f)
+		src := string(b)
+		if !strings.Contains(src, "admin.Listen(path") {
+			continue
+		}
+		for _, m := range regexp.MustCompile(`path := env\(([^)]+)\)`).FindAllStringSubmatch(src, -1) {
+			n++
+			if !strings.Contains(list, m[1]+",") {
+				t.Errorf("%s opens a socket from %s that the start does not probe (liveSocketKeys)", f, m[1])
+			}
+		}
+	}
+	if n < 7 {
+		t.Fatalf("found %d socket openers, expected at least 7", n)
+	}
+	if !strings.Contains(list, `"CIRAK_DASHBOARD_SOCKET",`) {
+		t.Error("the dashboard socket is not probed")
+	}
 }

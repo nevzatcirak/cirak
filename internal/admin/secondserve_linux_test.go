@@ -107,3 +107,38 @@ func TestListenReplacesASocketThatNobodyAnswersOn(t *testing.T) {
 	}
 	second.Close()
 }
+
+// FIX-2324 (#2320 P3-1): a connection that sends nothing and closes (a second start that asks "is anybody here?") is answered by nobody and audited by nobody: the
+// live Bridge's audit gains no refused guard_release line from a probe. A connection that sends a partial request is still refused and audited.
+func TestAnEmptyConnectionIsNotAuditedAndAPartialOneIs(t *testing.T) {
+	h := start(t, os.Geteuid(), &stubReleaser{})
+	c, err := net.DialTimeout("unix", h.socket, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	time.Sleep(300 * time.Millisecond)
+	if s := h.logs.String(); s != "" {
+		t.Fatalf("an empty connection was audited: %s", s)
+	}
+	c, err = net.DialTimeout("unix", h.socket, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = c.Write([]byte(`{"op":`))
+	_ = c.(*net.UnixConn).CloseWrite()
+	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	b := make([]byte, 512)
+	n, _ := c.Read(b)
+	c.Close()
+	if !strings.Contains(string(b[:n]), "INVALID_INPUT") {
+		t.Fatalf("a partial request was not refused: %q", b[:n])
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !strings.Contains(h.logs.String(), "refused") {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !strings.Contains(h.logs.String(), `"outcome":"refused"`) {
+		t.Fatalf("a partial request was not audited: %s", h.logs.String())
+	}
+}
