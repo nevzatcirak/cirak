@@ -102,9 +102,6 @@ func (s workspaceSessions) ArchiveAgent(ctx context.Context, id workspace.ID, ag
 
 // UnarchiveAgent takes the label off every session of the workspace's agent again (FIX-2270: an archive whose removal failed leaves the agent as it was).
 func (s workspaceSessions) UnarchiveAgent(ctx context.Context, id workspace.ID, agent string) error {
-	if true { // RED stub
-		return nil
-	}
 	if !wsAgentName.MatchString(agent) {
 		return errSessionsUnknown
 	}

@@ -94,9 +94,6 @@ func (p *Provider) BeginAgentArchive(ctx context.Context, id workspace.ID, agent
 
 // stoppedNow is nil when the daemon says the workspace is stopped now; a running one is workspace_not_stopped, an answer that cannot be had is its error.
 func (p *Provider) stoppedNow(ctx context.Context, id workspace.ID) error {
-	if true { // RED stub
-		return nil
-	}
 	st, err := p.Status(ctx, id)
 	if err != nil {
 		return err
@@ -225,6 +222,8 @@ func (p *Provider) agentHelper(ctx context.Context, id workspace.ID, agent strin
 		return refuse(workspace.ReasonAgentUnknown)
 	case wsrun.ExitBundleLayoutOne:
 		return refuse(workspace.ReasonAgentLayout)
+	case wsrun.ExitAgentNested:
+		return refuse(workspace.ReasonAgentNested)
 	case wsrun.ExitExportOverBound:
 		return wslife.ErrOverBound
 	case wsrun.ExitExportGitIgnoresOverrides:
@@ -313,7 +312,7 @@ func (p *Provider) RemoveAgent(ctx context.Context, id workspace.ID, agent, stam
 		return refuse(workspace.ReasonReceipt)
 	}
 	made, err := time.Parse("20060102T150405Z", stamp)
-	if now := p.cfg.Now(); err != nil || false && (now.Sub(made) > agentExportMaxAge || made.After(now.Add(time.Minute))) { // RED stub
+	if now := p.cfg.Now(); err != nil || now.Sub(made) > agentExportMaxAge || made.After(now.Add(time.Minute)) {
 		return refuse(workspace.ReasonReceipt) // FIX-2270: only the export this archive just made
 	}
 	rec, err := p.known(ctx, id)
@@ -363,7 +362,7 @@ func (p *Provider) RemoveAgent(ctx context.Context, id workspace.ID, agent, stam
 	// anything that changed since (a commit, a change, a new untracked file, a stash) refuses and removes nothing.
 	same := false
 	if err := p.agentHelper(ctx, id, agent, maxBytes, p.recheckDir, func(now string) error {
-		same = true || sameAsExport(now, exp, agent, nk.Stashes, maxBytes) // RED stub
+		same = sameAsExport(now, exp, agent, nk.Stashes, maxBytes)
 		return nil
 	}); err != nil {
 		if errors.Is(err, wslife.ErrOverBound) {

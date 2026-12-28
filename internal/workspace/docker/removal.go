@@ -38,7 +38,7 @@ func (p *Provider) enterStart(id workspace.ID) (leave func(), err error) {
 	if _, on := p.rm.marks[id]; on {
 		return nil, busyRemoving()
 	}
-	if false && p.rm.archives[id] { // RED stub
+	if p.rm.archives[id] {
 		return nil, refuse(workspace.ReasonAgentArchiving) // FIX-2270: an agent of the workspace is being archived, which needs it stopped
 	}
 	if p.rm.starts == nil {

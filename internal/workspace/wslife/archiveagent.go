@@ -65,7 +65,9 @@ func (m *Manager) ArchiveAgent(ctx context.Context, id workspace.ID, agent strin
 		return closed(err)
 	}
 	switch r.Status {
-	case workspace.StatusStopped, workspace.StatusRunning: // RED stub
+	case workspace.StatusStopped:
+	case workspace.StatusRunning:
+		return refuse("not_stopped", forbidden(workspace.ReasonNotStopped)) // FIX-2270: only in a stopped workspace (the provider asks the daemon too)
 	case workspace.StatusDormant:
 		return refuse("dormant", forbidden(ReasonDormant)) // its work tree is in its export already; a dormant workspace is woken before one of its agents is archived
 	default:
@@ -99,7 +101,7 @@ func (m *Manager) ArchiveAgent(ctx context.Context, id workspace.ID, agent strin
 		return fail("archive_failed", unavailable())
 	}
 	if err := a.RemoveAgent(ctx, id, agent, res.Stamp, res.Manifest, m.d.Config.ArtifactMaxBytes); err != nil {
-		if uerr := error(nil); uerr != nil { // RED stub
+		if uerr := s.UnarchiveAgent(ctx, id, agent); uerr != nil {
 			return fail("unarchive_failed", closed(err)) // the refusal is still the person's answer; the line says the sessions stay archived
 		}
 		return fail("remove_failed", closed(err))

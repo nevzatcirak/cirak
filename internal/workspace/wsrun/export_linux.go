@@ -95,9 +95,6 @@ const maxNestedWalk = 2_000_000
 // nestedRepo says whether the tree of top (a directory of root) holds an entry named .git anywhere below its own top level: a nested repository or a linked worktree, whose commits and
 // files the agent's export (which never looks inside one, --ignore-submodules=all) would not keep. Its own .git directory is not walked. No link is followed.
 func nestedRepo(root *os.Root, top string, bound int) (bool, error) {
-	if true { // RED stub
-		return false, nil
-	}
 	n := 0
 	found := false
 	err := fs.WalkDir(root.FS(), top, func(p string, d fs.DirEntry, err error) error {
@@ -152,7 +149,7 @@ func exportRepoList(scratch string, repos []exportRepo, max int64, git string, o
 	for _, r := range repos {
 		g := &exportGit{git: git, work: r.dir, prefix: r.prefix, budget: &budget}
 		n, err := g.run(scratch, max)
-		if err == nil && r.refs && false { // RED stub
+		if err == nil && r.refs {
 			err = g.refsFile(scratch, max)
 		}
 		if err != nil {
