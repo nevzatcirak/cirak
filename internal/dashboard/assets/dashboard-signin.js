@@ -125,7 +125,7 @@
           return;
         }
         armed = null;
-        post('/login/unlink/' + h, '{}', 'It is unlinked. The provider needs a new test.').then(function (x) { if (x) { reloadSoon(); } });
+        post('/login/unlink/' + h, '{}', 'It is unlinked. The provider needs a new test, and every sign-in made through it has ended.').then(function (x) { if (x) { reloadSoon(); } });
       });
     }(ub));
   }

@@ -269,6 +269,7 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	checkDashboard(rep, env, uid)
 	checkConsoleCodeLink(rep, env)
 	checkConsoleLogin(rep, env, uid)
+	checkMachines(rep, env, uid)
 	checkAgentWorkspaces(rep, env, uid)
 	checkConsolePaths(rep, env, uid)
 	checkExtensionsSocketOwner(rep, env, uid, extensionsProcNet)
