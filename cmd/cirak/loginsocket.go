@@ -28,7 +28,7 @@ type loginService struct {
 	userGate func() (word, detail string)
 }
 
-var loginPath = regexp.MustCompile(`^/login/(test|on|off|link)$`)
+var loginPath = regexp.MustCompile(`^/login/(test|on|off|link|unlink)(?:/([0-9a-f]{12}))?$`)
 
 const loginBodyMax = 4 << 10
 
@@ -79,6 +79,10 @@ func (s *loginService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action = m[1]
+	if (action == "unlink") != (m[2] != "") { // the hash is for unlink and for nothing else
+		refuse(http.StatusNotFound, "NOT_FOUND", "path")
+		return
+	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		refuse(http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method")
@@ -120,7 +124,7 @@ func (s *loginService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p := console.EffectiveProvider(s.cfg.Providers[0], rec.Linked)
 	set := console.LoginSettings(p, s.cfg.Hosts[0])
-	var ticket string
+	var ticket, unlinked string
 	switch action {
 	case "test":
 		ticket, err = st.NewTicketFor("")
@@ -130,12 +134,18 @@ func (s *loginService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = st.OnWith(set, code)
 	case "off":
 		err = st.Off(s.cfg.Login, set)
+	case "unlink":
+		err = unlinkByHash(st, s.cfg, rec.Linked, m[2], &unlinked)
 	}
 	if err != nil {
 		fail(auditAction(action), err)
 		return
 	}
-	_ = st.AuditAs(auditAction(action), loginstate.OutcomeDone, nil, s.uid, operator)
+	if action == "unlink" {
+		_ = st.AuditSub(loginstate.ActionUnlinked, loginstate.OutcomeDone, nil, s.uid, operator, m[2])
+	} else {
+		_ = st.AuditAs(auditAction(action), loginstate.OutcomeDone, nil, s.uid, operator)
+	}
 	out := map[string]any{}
 	if ticket != "" {
 		out["ticket"] = ticket
@@ -150,6 +160,17 @@ func (s *loginService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	writeExtJSON(w, http.StatusOK, out)
 }
 
+// unlinkByHash removes the linked subject whose hash (twelve hex digits of the issuer and the subject) is id. A configured identity is never one of them, and an id that names none is refused.
+func unlinkByHash(st *loginstate.Store, cfg *console.Config, linked []string, id string, done *string) error {
+	for _, l := range linked {
+		if loginstate.SubHash(cfg.Providers[0].Issuer, l) == id {
+			*done = id
+			return st.Unlink(cfg.Login, l)
+		}
+	}
+	return loginstate.ErrNoIdentity
+}
+
 // auditAction is the audit word of a socket action: the test is the ticket of the shell command, the rest are their own.
 func auditAction(a string) string {
 	switch a {
@@ -159,6 +180,8 @@ func auditAction(a string) string {
 		return loginstate.ActionOff
 	case "link":
 		return loginstate.ActionLink
+	case "unlink":
+		return loginstate.ActionUnlinked
 	}
 	return loginstate.ActionTicket
 }
@@ -176,6 +199,8 @@ func loginErrorAnswer(err error) (int, string, string) {
 		return http.StatusConflict, "CONFLICT", "login_last_way_in"
 	case errors.Is(err, loginstate.ErrLinkFull):
 		return http.StatusConflict, "CONFLICT", "login_link_full"
+	case errors.Is(err, loginstate.ErrNoIdentity):
+		return http.StatusConflict, "CONFLICT", "login_no_identity"
 	case errors.Is(err, loginstate.ErrLinkKnown):
 		return http.StatusConflict, "CONFLICT", "login_link_known"
 	case errors.Is(err, loginstate.ErrBusy):
