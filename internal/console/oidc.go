@@ -34,8 +34,9 @@ const (
 	loginStart    = loginPrefix + "start"
 	loginCallback = loginPrefix + "callback"
 	loginLogout   = loginPrefix + "logout"
-	loginTest     = loginPrefix + "test" // LOGIN-L2: the test of the provider, opened by a ticket a shell asked for
-	loginLink     = loginPrefix + "link" // LOGIN-L2b-2 (D161): link a second subject after a fresh login, opened by a link ticket the socket made
+	loginTest     = loginPrefix + "test"   // LOGIN-L2: the test of the provider, opened by a ticket a shell asked for
+	loginLink     = loginPrefix + "link"   // LOGIN-L2b-2 (D161): link a second subject after a fresh login, opened by a link ticket the socket made
+	loginStepUp   = loginPrefix + "stepup" // LOGIN-L3: the fresh login on Approve, for a session of the gate's own login
 	stateCookie   = "__Host-cirak_oidc"
 	sessionCookie = "__Host-cirak_session"
 
@@ -84,10 +85,14 @@ type loginPayload struct {
 	Test     bool   `json:"x,omitempty"` // a test of the provider (LOGIN-L2): it records a passed test and makes no session; sealed with the rest, so the browser cannot change it
 	Link     bool   `json:"l,omitempty"` // a link (LOGIN-L2b-2): a fresh login whose subject is held as a pending link; no session; sealed like Test
 	PL       string `json:"o,omitempty"` // the operator whose pending link this login is for (FIX-2234)
+	SU       string `json:"u,omitempty"` // the request id a step-up is for (LOGIN-L3): a fresh login on Approve; sealed, so the browser cannot change it
+	SK       string `json:"k,omitempty"` // the hash of the session cookie that asked for the step-up: the callback must come in that browser (LOGIN-L3)
 }
 
 type oidcSession struct {
 	operator string
+	epoch    string // the turn-on of the provider the session was made in: a session of an earlier turn-on is never one again (FIX-2280)
+	sub      string // the identity the session was made for: a step-up must be the same (iss, sub) (LOGIN-L3)
 	expires  time.Time
 }
 
@@ -103,6 +108,7 @@ type oidcLogin struct {
 
 	mu        sync.Mutex
 	pend      map[string]*pendingLink // the pending links, by operator (FIX-2234)
+	steps     map[stepKey]time.Time   // the approvals a step-up gave (LOGIN-L3)
 	spent     map[string]time.Time    // id of a sealed login that was used for an exchange -> when its cookie expires
 	sessions  map[[32]byte]oidcSession
 	disc      *discoveryDoc
@@ -148,7 +154,7 @@ func newOIDCLogin(o OIDCOptions) (*oidcLogin, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &oidcLogin{o: o, client: o.Client, now: o.Now, ttl: o.SessionTTL, aead: aead, slots: make(chan struct{}, maxOutbound), spent: map[string]time.Time{}, sessions: map[[32]byte]oidcSession{}, pend: map[string]*pendingLink{}}
+	l := &oidcLogin{o: o, client: o.Client, now: o.Now, ttl: o.SessionTTL, aead: aead, slots: make(chan struct{}, maxOutbound), spent: map[string]time.Time{}, sessions: map[[32]byte]oidcSession{}, pend: map[string]*pendingLink{}, steps: map[stepKey]time.Time{}}
 	if l.now == nil {
 		l.now = time.Now
 	}
@@ -290,11 +296,20 @@ func (l *oidcLogin) identities() []config.ConsoleLoginIdentity {
 }
 
 func (l *oidcLogin) begin(ctx context.Context, test, link bool, linkOp string) (authURL, cookie string, err error) {
+	return l.beginWith(ctx, loginPayload{Test: test, Link: link, PL: linkOp}, link) // a link is a fresh login (ADR-031 A4 section 2): the gate checks auth_time itself on return
+}
+
+// beginStepUp starts the fresh login of an Approve (LOGIN-L3): prompt=login and max_age=0, sealed with the request id and the hash of the session that asked.
+func (l *oidcLogin) beginStepUp(ctx context.Context, req string, sess [32]byte) (authURL, cookie string, err error) {
+	return l.beginWith(ctx, loginPayload{SU: req, SK: hex.EncodeToString(sess[:])}, true)
+}
+
+func (l *oidcLogin) beginWith(ctx context.Context, p loginPayload, fresh bool) (authURL, cookie string, err error) {
 	d, err := l.discovery(ctx)
 	if err != nil {
 		return "", "", err
 	}
-	p := loginPayload{State: randomText(32), Nonce: randomText(32), Verifier: randomText(48), ID: randomText(16), Made: l.now().UnixNano(), Test: test, Link: link, PL: linkOp}
+	p.State, p.Nonce, p.Verifier, p.ID, p.Made = randomText(32), randomText(32), randomText(48), randomText(16), l.now().UnixNano()
 	sum := sha256.Sum256([]byte(p.Verifier))
 	cookie, err = l.seal(p)
 	if err != nil {
@@ -302,7 +317,7 @@ func (l *oidcLogin) begin(ctx context.Context, test, link bool, linkOp string) (
 	}
 	q := url.Values{"response_type": {"code"}, "client_id": {l.o.ClientID}, "redirect_uri": {l.redirectURI()}, "scope": {"openid"}, "state": {p.State}, "nonce": {p.Nonce},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}}
-	if link { // a fresh login (ADR-031 A4 section 2): the provider is asked to authenticate again, and the gate checks auth_time itself on return
+	if fresh { // the provider is asked to authenticate again, and the gate checks auth_time itself on return
 		q.Set("prompt", "login")
 		q.Set("max_age", "0")
 	}
@@ -404,6 +419,10 @@ const (
 	reasonLink     = "link"         // the subject could not be linked: it is known, the list is full, or the way in would close
 	reasonOff      = "provider_off" // the provider is not on (LOGIN-L2): nobody signs in through it
 	reasonTicket   = "ticket"       // the test route was opened without a good ticket
+
+	reasonStepStale    = "stepup_stale"    // a step-up whose auth_time is missing, old or in the future (LOGIN-L3)
+	reasonStepIdentity = "stepup_identity" // a step-up whose (iss, sub) is not the session's, or no longer an identity of the list
+	reasonStepSession  = "stepup_session"  // the step-up came back in a browser that is not the session that asked, or the session ended
 )
 
 // reasonOf is the closed reason of a failed call to the provider: busy when no slot was free, else def.
@@ -431,6 +450,12 @@ func (l *oidcLogin) finish(ctx context.Context, p loginPayload, code string) (si
 	sub, cl, reason := l.checkTokenClaims(ctx, d, idToken, p.Nonce, now)
 	if reason != "" {
 		return "", "", reason
+	}
+	if p.SU != "" { // a step-up: the login had to be fresh, by the gate's own check; the callback binds it to the session and the identity (LOGIN-L3)
+		if !freshLogin(cl, now) || !loginAfter(cl, time.Unix(0, p.Made)) { // fresh, and made after the step-up began: a provider that ignores prompt=login gives a login of 50 seconds ago
+			return "", "", reasonStepStale
+		}
+		return "", sub, ""
 	}
 	if p.Link { // a link: the login had to be fresh, and the subject must be nobody's yet; it is added, no session is made (LOGIN-L2b-2)
 		if !freshLogin(cl, now) {
@@ -478,7 +503,7 @@ func (l *oidcLogin) finish(ctx context.Context, p loginPayload, code string) (si
 		}
 		delete(l.sessions, oldest)
 	}
-	l.sessions[key] = oidcSession{operator: op, expires: now.Add(l.ttl)}
+	l.sessions[key] = oidcSession{operator: op, sub: sub, epoch: l.epoch(), expires: now.Add(l.ttl)}
 	l.mu.Unlock()
 	return sid, op, ""
 }
@@ -539,6 +564,12 @@ func (l *oidcLogin) checkTokenClaims(ctx context.Context, d *discoveryDoc, token
 
 // freshLogin is the check of a login that had to be fresh (ADR-031 A4 section 2): auth_time must be present, not older than a minute and a skew, and not ahead of now by more than the skew. A
 // missing, stale or future auth_time is never a pass.
+// loginAfter says the login of the token happened at or after since (less the skew): the authentication the step-up asked for, not one that was already there.
+func loginAfter(cl map[string]any, since time.Time) bool {
+	at, ok := claimTime(cl["auth_time"])
+	return ok && !at.Before(since.Add(-clockSkew))
+}
+
 func freshLogin(cl map[string]any, now time.Time) bool {
 	at, ok := claimTime(cl["auth_time"])
 	return ok && !at.After(now.Add(clockSkew)) && now.Sub(at) <= time.Minute+clockSkew
@@ -608,6 +639,12 @@ func claimTime(v any) (time.Time, bool) {
 
 // session says who a request's session cookie is (exactly one cookie of the name, one that the gate holds and that has not expired).
 func (l *oidcLogin) session(r *http.Request) (string, bool) {
+	_, s, ok := l.sessionEntry(r)
+	return s.operator, ok
+}
+
+// sessionEntry is the session of a request: its key (the hash of the cookie), the session and whether it is good.
+func (l *oidcLogin) sessionEntry(r *http.Request) ([32]byte, oidcSession, bool) {
 	var val string
 	n := 0
 	for _, c := range r.Cookies() {
@@ -616,20 +653,136 @@ func (l *oidcLogin) session(r *http.Request) (string, bool) {
 		}
 	}
 	if n != 1 || len(val) < 32 || len(val) > 128 {
-		return "", false
+		return [32]byte{}, oidcSession{}, false
 	}
 	if !l.signIn() { // a provider that is off (or reset) ends every session at once, whatever the gate still holds in memory
-		return "", false
+		return [32]byte{}, oidcSession{}, false
 	}
 	key := sha256.Sum256([]byte(val))
+	epoch := l.epoch()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s, ok := l.sessions[key]
-	if !ok || !l.now().Before(s.expires) {
-		delete(l.sessions, key)
-		return "", false
+	if !ok || !l.now().Before(s.expires) || s.epoch != epoch { // a session of an earlier turn-on of the provider is gone for good, with what it held (FIX-2280)
+		l.dropSessionLocked(key)
+		return [32]byte{}, oidcSession{}, false
 	}
-	return s.operator, true
+	return key, s, true
+}
+
+const (
+	maxStepUps  = maxSessions * maxStepUpsPerSession // the approvals the gate holds at once: a second bound behind the per-session one (LOGIN-L3, FIX-2280)
+	stepUpTTL   = 10 * time.Minute                   // an approval a step-up gave is good this long, once
+	stepReqMax  = 64
+	stepReqMin  = 8
+	stepReqSafe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+)
+
+// stepRequestOK is the shape of a request id in the step-up route's query: 8 to 64 of letters, digits, `_` and `-`. The route does not know whether such a request exists (the Bridge does); it only
+// carries the id, sealed, into the approval it may give.
+func stepRequestOK(s string) bool {
+	if len(s) < stepReqMin || len(s) > stepReqMax {
+		return false
+	}
+	for _, c := range s {
+		if !strings.ContainsRune(stepReqSafe, c) {
+			return false
+		}
+	}
+	return true
+}
+
+// holdStepUp holds one approval for request req of the session r carries: it replaces an earlier one of the same pair, and the oldest goes when the gate holds the most it may.
+func (l *oidcLogin) holdStepUp(r *http.Request, req string) bool {
+	key, _, ok := l.sessionEntry(r)
+	if !ok {
+		return false
+	}
+	l.holdStepUpKey(key, req)
+	return true
+}
+
+func (l *oidcLogin) holdStepUpKey(key [32]byte, req string) {
+	now := l.now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for k, at := range l.steps {
+		if now.Sub(at) > stepUpTTL {
+			delete(l.steps, k)
+		}
+	}
+	k := stepKey{key, req}
+	if _, has := l.steps[k]; !has { // one session holds few, so it cannot push another's out (the oldest of ITS OWN goes)
+		n := 0
+		var oldest stepKey
+		var at time.Time
+		for kk, t := range l.steps {
+			if kk.sess == key {
+				n++
+				if at.IsZero() || t.Before(at) {
+					oldest, at = kk, t
+				}
+			}
+		}
+		if n >= maxStepUpsPerSession {
+			delete(l.steps, oldest)
+		}
+	}
+	if _, has := l.steps[k]; !has && len(l.steps) >= maxStepUps {
+		var oldest stepKey
+		var at time.Time
+		for kk, t := range l.steps {
+			if at.IsZero() || t.Before(at) {
+				oldest, at = kk, t
+			}
+		}
+		delete(l.steps, oldest)
+	}
+	l.steps[k] = now
+}
+
+// passStepUp is what the callback of a step-up checks after the ID token was (the fresh login included): the browser holds the very session that asked, and the subject is that session's and still
+// one of the identities. Then the approval is held. It returns the closed reason of a refusal.
+func (l *oidcLogin) passStepUp(r *http.Request, p loginPayload, sub string) string {
+	key, s, ok := l.sessionEntry(r)
+	if !ok || subtle.ConstantTimeCompare([]byte(p.SK), []byte(hex.EncodeToString(key[:]))) != 1 {
+		return reasonStepSession
+	}
+	if subtle.ConstantTimeCompare([]byte(s.sub), []byte(sub)) != 1 || s.sub == "" { // the empty-sub guard is a second line: a token's sub is never empty (checkTokenClaims), so the comparison alone refuses a session made without one
+		return reasonStepIdentity
+	}
+	listed := false
+	for _, id := range l.identities() {
+		if subtle.ConstantTimeCompare([]byte(id.Sub), []byte(sub)) == 1 {
+			listed = true
+		}
+	}
+	if !listed {
+		return reasonStepIdentity
+	}
+	l.holdStepUpKey(key, p.SU)
+	return ""
+}
+
+// stepUpOK spends the approval of this session for this request: once, within ten minutes.
+func (l *oidcLogin) stepUpOK(r *http.Request, req string) bool {
+	key, _, ok := l.sessionEntry(r)
+	if !ok {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	k := stepKey{key, req}
+	at, has := l.steps[k]
+	delete(l.steps, k) // spent whatever the answer: an old one is gone too
+	return has && l.now().Sub(at) <= stepUpTTL
+}
+
+// StepUpOK is the Approve's question (LOGIN-L3): did the session of this request pass a step-up, the fresh login of ADR-031 A4 section 2, for this request id? It says yes once. The Approve of ADR-039
+// A1 section 2.3 (not built here) asks it before it makes a grant; a person on the GitHub path has no session of the gate's login, so the answer is no and the pairing code stays their second
+// factor (D137, D141).
+func (g *Gate) StepUpOK(r *http.Request, req string) bool {
+	return g.oidc != nil && g.oidc.stepUpOK(r, req)
 }
 
 func (l *oidcLogin) end(r *http.Request) {
@@ -637,7 +790,7 @@ func (l *oidcLogin) end(r *http.Request) {
 		if c.Name == sessionCookie {
 			key := sha256.Sum256([]byte(c.Value))
 			l.mu.Lock()
-			delete(l.sessions, key)
+			l.dropSessionLocked(key) // what the session held ends with it (LOGIN-L3)
 			l.mu.Unlock()
 		}
 	}
@@ -660,7 +813,7 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 		g.refuse(w, peer, http.StatusBadRequest, "body", false, t)
 		return
 	}
-	if r.URL.Path != loginStart && r.URL.Path != loginCallback && r.URL.Path != loginLogout && r.URL.Path != loginTest && r.URL.Path != loginLink {
+	if r.URL.Path != loginStart && r.URL.Path != loginCallback && r.URL.Path != loginLogout && r.URL.Path != loginTest && r.URL.Path != loginLink && r.URL.Path != loginStepUp {
 		g.refuse(w, peer, http.StatusNotFound, "path", false, t)
 		return
 	}
@@ -689,6 +842,8 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 		clearCookie(w, sessionCookie)
 		g.journal(Access{Route: loginLogout, Outcome: "logout", Via: "oidc"})
 		http.Redirect(w, r, "/", http.StatusFound)
+	case loginStepUp:
+		g.serveStepUp(w, r, peer, t)
 	case loginStart, loginTest, loginLink:
 		test, link := r.URL.Path == loginTest, r.URL.Path == loginLink
 		linkOp := ""
@@ -818,6 +973,16 @@ func (g *Gate) serveCallback(w http.ResponseWriter, r *http.Request, peer string
 		return
 	}
 	clearCookie(w, stateCookie)
+	if p.SU != "" { // a fresh login passed: it is held as the approval of this session for this request, once (LOGIN-L3)
+		if reason := l.passStepUp(r, p, op); reason != "" {
+			fail(http.StatusForbidden, reason)
+			return
+		}
+		g.journal(Access{Route: loginCallback, Outcome: "stepup", Via: "oidc"})
+		setSecurityHeaders(w.Header())
+		http.Error(w, "The fresh login passed. Go back to the Approve page and approve within ten minutes.\n", http.StatusOK)
+		return
+	}
 	if p.Link { // a fresh login passed: the subject is only PENDING; the person confirms it on the console, in this browser (FIX-2234)
 		if !l.holdSub(r, p.PL, op) {
 			fail(http.StatusForbidden, reasonLink)
@@ -837,6 +1002,85 @@ func (g *Gate) serveCallback(w http.ResponseWriter, r *http.Request, peer string
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: sid, Path: "/", MaxAge: int(l.ttl / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	g.journal(Access{Operator: op, Route: loginCallback, Outcome: "login", Via: "oidc"})
 	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+type stepKey struct {
+	sess [32]byte
+	req  string
+}
+
+// serveStepUp is the route of the fresh login on Approve (LOGIN-L3): a GET of a browser that holds a session of the gate's own login, with exactly one `request`. A link from another site is
+// refused (SameSite=Lax sends the session on it). It reads no proxy identity: the GitHub path has no fresh login to prove and keeps the pairing code. Nothing here counts into the failure budget.
+func (g *Gate) serveStepUp(w http.ResponseWriter, r *http.Request, peer string, t target) {
+	l := g.oidc
+	if v := headerValues(r.Header, "Sec-Fetch-Site"); len(v) > 1 || len(v) == 1 && v[0] != "same-origin" { // `none` (the address bar, a native app) is not the Approve page: the id must come from the page, not from a link
+		g.refuse(w, peer, http.StatusForbidden, "origin", false, t)
+		return
+	}
+	q := r.URL.Query()
+	if len(q) != 1 || len(q["request"]) != 1 || !stepRequestOK(q["request"][0]) {
+		g.refuse(w, peer, http.StatusNotFound, "path", false, t)
+		return
+	}
+	key, _, ok := l.sessionEntry(r)
+	if !ok {
+		g.journal(Access{Route: loginStepUp, Outcome: "refused", Reason: reasonStepSession, Via: "oidc"})
+		g.refuse(w, peer, http.StatusForbidden, "identity", false, t)
+		return
+	}
+	authURL, sealed, err := l.beginStepUp(r.Context(), q["request"][0], key)
+	if err != nil {
+		reason := reasonOf(err, reasonDown)
+		g.journal(Access{Route: loginStepUp, Outcome: "failed", Reason: reason, Via: "oidc"})
+		setSecurityHeaders(w.Header())
+		if reason == reasonBusy {
+			tryAgain(w)
+			return
+		}
+		http.Error(w, "login unavailable\n", http.StatusServiceUnavailable)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: sealed, Path: "/", MaxAge: int(pendingTTL / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	g.journal(Access{Route: loginStepUp, Outcome: "started", Via: "oidc"})
+	http.Redirect(w, r, authURL, http.StatusFound)
+}
+
+// maxStepUpsPerSession is how many approvals one session holds at once (FIX-2280, P3-3 of #2273): one person cannot push another's out.
+const maxStepUpsPerSession = 4
+
+// epochGate is the state a provider with a state file gives: the id of the turn-on it is in.
+type epochGate interface{ Epoch() string }
+
+// epoch is the turn-on the provider is in now ("" for a provider with no state file, which is always on, and for a state with none).
+func (l *oidcLogin) epoch() string {
+	if e, ok := l.o.State.(epochGate); ok {
+		return e.Epoch()
+	}
+	return ""
+}
+
+// dropSessionLocked ends a session and what it held. Caller holds mu.
+func (l *oidcLogin) dropSessionLocked(key [32]byte) {
+	delete(l.sessions, key)
+	for k := range l.steps {
+		if k.sess == key {
+			delete(l.steps, k)
+		}
+	}
+}
+
+// putSessionForTest and sessionGood are the tests' hands on the session table.
+func (l *oidcLogin) putSessionForTest(cookie string, s oidcSession) {
+	l.mu.Lock()
+	l.sessions[sha256.Sum256([]byte(cookie))] = s
+	l.mu.Unlock()
+}
+
+func (l *oidcLogin) sessionGood(c *http.Cookie) bool {
+	r, _ := http.NewRequest("GET", "/", nil)
+	r.AddCookie(c)
+	_, ok := l.session(r)
+	return ok
 }
 
 // publicOnlyTransport is the default transport of the provider's client (LOGIN-L2b-3, D161 item 5). The issuer is an address the console calls, so the console calls a PUBLIC address only:
