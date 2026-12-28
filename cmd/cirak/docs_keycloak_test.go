@@ -80,7 +80,7 @@ func TestTheKeycloakGuideSaysWhatTheRehearsalShowed(t *testing.T) {
 		// #2303 item 2: the private-address route does not make the provider draft
 		"On the private-address route", "is NOT draft", "the provider is still on and signs in at once", "every new sign-in fails with `token_exchange`", "After you change the secret at Keycloak, this is what every new sign-in says",
 		// #2303 items 3 to 5
-		"503 at the start, 502 at the return", "not \"forbidden\"", "is not the one you entered**", "`provider_down` in the journal, not `id_token`", "a discovery document whose `issuer` is not the one you entered is refused before any login", "not `id_token`",
+		"503 at the start, 502 at the return", "is not the one you entered**", "`provider_down` in the journal, not `id_token`", "a discovery document whose `issuer` is not the one you entered is refused before any login", "not `id_token`",
 		"For a wrong redirect address Keycloak shows its own page", "with no Keycloak page to look at", "**not verified**, the rehearsal read the container's log only", "while Keycloak's discovery document names the right one",
 		// #2304 P3-1 to P3-4
 		"The six labels quoted", "whenever the provider lists it, even beside `client_secret_basic`", "All five are needed for this guide's route", "needs only `console.login`, `console.hosts` and `console.login_state_file`", "can be left out",
@@ -131,5 +131,51 @@ func TestWhatTheKeycloakGuideSaysOfTheConsolesCodeIsStillTrueOfIt(t *testing.T) 
 	// the shell commands do not use the login socket
 	if strings.Contains(read("cmd/cirak/consolelogin.go"), "LoginSocket") {
 		t.Error("`cirak console login` uses the login socket now: the guide says a person who skips the buttons can leave it out")
+	}
+}
+
+// KC-GUIDE-2 (task #2326, P2-1 of #2311): after #2307 the page that answers the return from the provider says a fixed sentence and `Reason: <word>`. The guide's table says what the page says: the
+// start of each sentence is quoted, and it is a sentence the console really has; "forbidden" is no longer given as the page's words.
+func TestTheKeycloakGuideTableQuotesTheSentencesTheCallbackPageSays(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "docs", "deploy", "LOGIN_KEYCLOAK.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(b)
+	src, err := os.ReadFile(filepath.Join("..", "..", "internal", "console", "oidc.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for reason, start := range map[string]string{
+		"state":            "This sign-in cannot be completed",
+		"provider_error":   "The provider refused the sign-in",
+		"provider_down":    "The console could not reach the provider or read its settings",
+		"provider_address": "The console does not call the provider's address",
+		"token_exchange":   "The provider did not give the console a token for this sign-in",
+		"id_token":         "The provider's answer did not pass the console's checks",
+		"identity":         "This sign-in is not one of the identities that may sign in here",
+		"provider_off":     "The sign-in with the provider is off",
+	} {
+		if !strings.Contains(string(src), `"`+start) {
+			t.Errorf("%s: the console has no sentence that starts %q", reason, start)
+		}
+		var row string
+		for _, l := range strings.Split(doc, "\n") {
+			if strings.HasPrefix(l, "| ") && strings.Contains(l, "| `"+reason+"` |") {
+				row = l
+			}
+		}
+		if row == "" || !strings.Contains(row, start) || !strings.Contains(row, "`Reason: "+reason+"`") {
+			t.Errorf("%s: the table row does not quote %q and `Reason: %s`: %q", reason, start, reason, row)
+		}
+	}
+	for _, old := range []string{`the page says only "forbidden"`, `see only "forbidden"`, `shows "forbidden" or "login unavailable" and nothing more`, "| \"forbidden\" |"} {
+		if strings.Contains(doc, old) {
+			t.Errorf("the guide still describes the page as it was before #2307: %q", old)
+		}
+	}
+	// the start of a sign-in still answers 503 "login unavailable" and the guide says so
+	if !strings.Contains(doc, `"login unavailable" (503`) || !strings.Contains(string(src), `"login unavailable\n", http.StatusServiceUnavailable`) {
+		t.Error("the guide does not keep the 503 of the start route")
 	}
 }
