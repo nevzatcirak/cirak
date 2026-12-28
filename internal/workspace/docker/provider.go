@@ -192,7 +192,7 @@ func (p *Provider) watchOOM(ctx context.Context, id workspace.ID) oomWatch {
 	if err != nil {
 		return oomWatch{}
 	}
-	return oomWatch{ok: !ci.State.OOMKilled, startedAt: ci.State.StartedAt, stops: stops, since: since}
+	return oomWatch{ok: true, startedAt: ci.State.StartedAt, stops: stops, since: since}
 }
 
 // outOfMemory says whether a run that started with w and ended by SIGKILL had an out-of-memory kill of the workspace in its window, and the workspace's memory limit: the daemon has an
@@ -207,7 +207,7 @@ func (p *Provider) outOfMemory(ctx context.Context, id workspace.ID, w oomWatch)
 	if err != nil || ci.State.StartedAt != w.startedAt || p.stopsOf(id) != w.stops {
 		return 0, false
 	}
-	if !ci.State.OOMKilled { // RED stub: the old flag
+	if n, err := p.eng.OOMEvents(ctx, ContainerName(id), w.since, p.cfg.Now()); err != nil || n == 0 {
 		return 0, false
 	}
 	mib := 0

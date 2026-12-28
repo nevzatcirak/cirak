@@ -618,7 +618,7 @@ func (e *Executor) work(r *run, prompt string) {
 	if !x.Unknown {
 		groupEmpty = r.waitGroupEmpty(child)
 	}
-	if !x.Unknown && x.OutOfMemory { // RED stub // FIX-2267 (review #2272 P3-4): only an exit that stays known (below, a live group makes it unknown) is told memory ended it
+	if !x.Unknown && groupEmpty && x.OutOfMemory { // FIX-2267 (review #2272 P3-4): only an exit that stays known (below, a live group makes it unknown) is told memory ended it
 		r.mu.Lock()
 		r.oom, r.oomMiB = true, x.MemoryMiB // read by sync when the exit decides the verdict
 		r.mu.Unlock()

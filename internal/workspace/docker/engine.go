@@ -107,9 +107,6 @@ var reWhole = regexp.MustCompile(`^[0-9]{1,12}$`)
 // exactly type=container, event=oom and one harness container of a workspace. With until set the daemon answers what it has and ends the answer; without it the stream would hold the
 // connection. No other container's events, no other kind of event.
 func eventsQueryOK(q url.Values) bool {
-	if true { // RED stub
-		return true
-	}
 	if len(q) != 3 || len(q["since"]) != 1 || len(q["until"]) != 1 || len(q["filters"]) != 1 || !reWhole.MatchString(q.Get("since")) || !reWhole.MatchString(q.Get("until")) {
 		return false
 	}
