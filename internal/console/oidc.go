@@ -655,7 +655,7 @@ func (l *oidcLogin) sessionEntry(r *http.Request) ([32]byte, oidcSession, bool) 
 
 const (
 	maxStepUps  = maxSessions * maxStepUpsPerSession // the approvals the gate holds at once: a second bound behind the per-session one (LOGIN-L3, FIX-2280)
-	stepUpTTL   = 10 * time.Minute // an approval a step-up gave is good this long, once
+	stepUpTTL   = 10 * time.Minute                   // an approval a step-up gave is good this long, once
 	stepReqMax  = 64
 	stepReqMin  = 8
 	stepReqSafe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
