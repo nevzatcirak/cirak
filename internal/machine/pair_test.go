@@ -681,3 +681,69 @@ func TestAJoinWithABadInputSendsNothing(t *testing.T) {
 		t.Errorf("%d requests were sent", n)
 	}
 }
+
+// a hello's nonce is for one join request: a wrong proof spends it, so the proofs cannot be tried one after another on one hello
+func TestAHelloNonceIsSpentByTheFirstJoinRequestWhateverItWas(t *testing.T) {
+	r := newPairRig(t)
+	code, _, _ := r.p.NewCode("default")
+	h := r.hand(t, code)
+	if st, _ := post(t, r.addr, joinName, "/v1/pair/join", h.request("laptop", true)); st == 200 {
+		t.Fatal("a wrong proof")
+	}
+	if st, _ := post(t, r.addr, joinName, "/v1/pair/join", h.request("laptop", false)); st == 200 {
+		t.Fatal("the right proof on a nonce a wrong one already used")
+	}
+}
+
+// the join must come under the host name the hello came under
+func TestAJoinUnderAnotherHostNameThanTheHelloIsRefused(t *testing.T) {
+	r := newPairRig(t)
+	code, _, _ := r.p.NewCode("default")
+	h := r.hand(t, code) // hello under joinName
+	if st, _ := post(t, r.addr, r.addr, "/v1/pair/join", h.request("laptop", false)); st == 200 {
+		t.Fatal("a join under the listen address after a hello under the join name")
+	}
+}
+
+// the holder of the code must also hold the private key it names, and the pending list is bounded without spending the code of the one refused
+func TestTheKeyMustBeHeldAndThePendingListIsBounded(t *testing.T) {
+	r := newPairRig(t)
+	code, _, _ := r.p.NewCode("default")
+	h := r.hand(t, code)
+	req := h.request("laptop", false)
+	_, other, _ := ed25519.GenerateKey(rand.Reader)
+	req.PSig = sign(other, ownTranscript(h.mnonce, h.snonce, joinName, req.Pub, req.Name)) // a key that is not the one it names
+	if st, body := post(t, r.addr, joinName, "/v1/pair/join", req); st != http.StatusBadRequest || !strings.Contains(body, "bad_key") {
+		t.Fatalf("a key that is not held: %d %s", st, body)
+	}
+	h = r.hand(t, code)
+	if st, body := post(t, r.addr, joinName, "/v1/pair/join", h.request("m-0", false)); st != 200 {
+		t.Fatalf("the code was spent by the refusal: %d %s", st, body)
+	}
+	for i := 1; i < maxPendingJoins; i++ {
+		c, _, err := r.p.NewCode("default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		hh := r.hand(t, c)
+		if st, body := post(t, r.addr, joinName, "/v1/pair/join", hh.request("m-"+string(rune('0'+i)), false)); st != 200 {
+			t.Fatalf("pending %d: %d %s", i, st, body)
+		}
+	}
+	// the code of the fifth is not spent by the refusal
+	c5, _, err := r.p.NewCode("default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hh := r.hand(t, c5)
+	if st, body := post(t, r.addr, joinName, "/v1/pair/join", hh.request("m-5", false)); st != http.StatusTooManyRequests || !strings.Contains(body, "too_many_pending") {
+		t.Fatalf("a fifth waiting machine: %d %s", st, body)
+	}
+	if err := r.p.Deny("default", "m-0"); err != nil {
+		t.Fatal(err)
+	}
+	hh = r.hand(t, c5)
+	if st, body := post(t, r.addr, joinName, "/v1/pair/join", hh.request("m-5", false)); st != 200 {
+		t.Fatalf("the code was spent by the cap: %d %s", st, body)
+	}
+}
