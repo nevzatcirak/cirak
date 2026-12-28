@@ -2663,3 +2663,4 @@ existing operator-controlled restart reconciliation boundary remain unchanged.
 This detects observed replacement; it is not an atomic native-filesystem lease,
 full isolation or protection from inode reuse, mount changes or swaps between
 checks. Existing sessions whose workspace spelling is noncanonical are rejected.
+- **Names after the task (D166, task #2337):** `create_session{project}` with no `agent` names a new agent from `title` when it has words (`login-keycloak`), else `a2`, `a3`, ... as before; then the answer's `workspace.name_note` (one sentence, only then) says that a name would be better. The shape of a name stays `^[a-z][a-z0-9-]{0,15}$` (ADR-022 A2, D166).

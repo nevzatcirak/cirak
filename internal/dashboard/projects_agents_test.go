@@ -138,3 +138,16 @@ func TestTheAgentsCardSaysWhatArchivingAnAgentDoesNotKeep(t *testing.T) {
 		}
 	}
 }
+
+// D166 (task #2337): the project's page says, where the workspaces and agents are listed, that Chat names them after the task; the names a letter and a number make (a2) say nothing.
+func TestTheProjectPageSaysThatWorkspacesAndAgentsAreNamedAfterTheirTask(t *testing.T) {
+	_, body := getProjects(t, agentsModel(ProjectWorkspaceRow{Name: "main", State: "running", Agents: []ProjectAgentRow{{Name: "main", Directory: "/work/main", Branch: "cirak/main"}}}), "/projects/api")
+	for _, want := range []string{"Chat names a workspace and an agent after their task", "login-keycloak", "never a letter or a number"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	if strings.Count(body, "never a letter or a number") != 1 {
+		t.Error("the hint is not said once")
+	}
+}

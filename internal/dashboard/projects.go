@@ -307,6 +307,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype h
 </div>
 {{if .One.Workspaces}}<div class="card">
 <h2>Workspaces and agents</h2>
+<p class="label">Chat names a workspace and an agent after their task, a few words such as login-keycloak or docs-traefik, never a letter or a number; a name it did not give (a2) says nothing about the work.</p>
 <p class="label">Each agent works in its own copy of the repository, on its own branch, in its workspace's container; a workspace made before agents has one agent, main, on the repository's own branch.</p>
 <p class="label" id="pl-archive-terms">Archiving an agent (only in a stopped workspace) first exports its repository: every commit of its branches and HEAD, its changes and its untracked files. The export does not keep the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog or the repository's own configuration. A stash or a repository inside the agent's refuses the archive, and so does any change after the export; then nothing is removed.</p>
 {{range .One.Workspaces}}<h3>{{.Name}} <span class="chip">{{.State}}</span></h3>

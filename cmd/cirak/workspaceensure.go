@@ -619,10 +619,10 @@ func (e *workspaceEnsurer) chooseAgent(parent context.Context, id workspace.ID, 
 				taken[n] = true
 			}
 		}
-		for i := 2; i < 100; i++ {
+		agent = hintedAgentName(mcp.AgentHint(parent), taken) // D166: the session's title makes the name when there is one and it is free
+		for i := 2; agent == "" && i < 100; i++ {
 			if n := "a" + strconv.Itoa(i); !taken[n] {
 				agent = n
-				break
 			}
 		}
 		if agent == "" {
@@ -1107,3 +1107,25 @@ func (c createWorkspaces) RootResolver(ctx context.Context) (func(string) (strin
 }
 
 var _ mcp.WorkspaceSessions = createWorkspaces{}
+
+// hintedAgentName is the hint (an agent's name made from a session's title, D166) when no agent or directory of the workspace has it, else the hint with -2, -3, ... (the hint is cut so
+// the name stays within 16 characters); "" when there is no hint, or every number is taken (the caller then names it as before, a2, a3, ...).
+func hintedAgentName(hint string, taken map[string]bool) string {
+	if !seed.ValidAgent(hint) { // "" is not a name
+		return ""
+	}
+	if !taken[hint] {
+		return hint
+	}
+	for i := 2; i < 10; i++ {
+		suffix := "-" + strconv.Itoa(i)
+		base := hint
+		if len(base)+len(suffix) > 16 {
+			base = strings.TrimRight(base[:16-len(suffix)], "-")
+		}
+		if n := base + suffix; seed.ValidAgent(n) && !taken[n] {
+			return n
+		}
+	}
+	return ""
+}

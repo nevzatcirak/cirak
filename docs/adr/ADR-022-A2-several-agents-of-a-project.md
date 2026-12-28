@@ -440,6 +440,21 @@ only, and at the number the call names the limit and where it is set. This secti
 **Going back to an older binary.** Section 10's text holds and grows by two fields: a record of a further name carries `project_workspace`, and a project entry whose number was set carries
 `max_workspaces`; an older binary refuses both files as it refuses `limits`. A copy of the two files from before the upgrade has no further name and no number.
 
+**Names after the task (D166, 2026-12-28, task #2337).** A workspace and an agent are named after their task (`login-keycloak`, `docs-traefik`), never `a`, `b`, `1`, `2`.
+- *Chat names them:* `create_session`'s description, its `agent`, `workspace` and `title` fields and the server's instructions say so, with the examples. The tool contract (the golden file) changed by exactly these texts and the new `name_note` field of the answer's `workspace` object.
+- *No name given for a new agent:* before, the Bridge made `a2`, `a3`, ... (the first agent of a workspace made now is `main` and stays so). Now, when the call has a `title`, the Bridge makes the name from it (`NameFromTitle`:
+  lower case, ASCII letters, digits and dashes, the Turkish letters turned into their plain ones, a letter first, at most 16 characters, cut at a dash when the cut would fall inside a word) and passes it to the
+  workspace source as a hint (a context value, no new parameter). The source uses it when no agent or directory of the workspace has the name, else adds `-2`, `-3`, ... within the 16 characters. A title with no usable
+  word, no title, or a hint every number of which is taken gives `a2`, `a3`, ... as before, and the answer's `workspace.name_note` says in one sentence that a name would be better. The call never fails for it.
+  A name that is given is the person's own: no hint and no note, even `a2`. Nothing that exists is renamed.
+- *Length:* **stays 16.** 32 was weighed and not raised. It would touch the shape (`^[a-z][a-z0-9-]{0,15}$`) in seventeen places of the Go code and two page scripts (the seed, the ensurer, the Chat tool, the publish branch check, the archive paths and wrapper, the console's
+  and the dashboard's patterns, the closed reason texts, the contract golden), none of them a number kept in one place; the container names come from the workspace's id and no socket carries an agent's name, and the publish branch
+  `cirak/<workspace>/<agent>` (at most 6 + 32 + 1 + 32 = 71) and the records would hold. What does not hold is **rc.26 after a rollback**: its agent listing skips a directory whose name is not of its shape, so an agent of 17 to 32
+  characters would vanish from the catalog, the project page and the archive, and could not be published, while its directory stays under `work/`. A rollback must not hide a person's work. The examples of the decision
+  (`login-keycloak`, 14; `docs-traefik`, 12) fit in 16. It can be raised in a release after the one that has the longer shape in its readers.
+- *The console:* the project's page says the same sentence where the workspaces and agents are listed. The console has no field for a workspace's or an agent's name (the only field is the number of workspaces), so there is no field to put
+  a hint at. The task's title beside a name is **not built**: a Claude Code session of a workspace has no title stored (`no title stored` in the tool's description), so the Bridge has none to show.
+
 **Not built, and unverified.**
 - The console's project page does not list the project's workspaces by name (section 6); the dashboard's workspace pages list every workspace as before, each under its id.
 - The disk sum is read from the records under the root's lock of one project: two first creates of two different projects at the same moment can both pass it once (as the watermark can); the memory
