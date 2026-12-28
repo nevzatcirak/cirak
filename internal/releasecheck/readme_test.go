@@ -75,3 +75,31 @@ func TestTheUserPagesHoldNoInnerReference(t *testing.T) {
 		t.Error("SECURITY.md still calls the console a read-only dashboard")
 	}
 }
+
+// README-USER-2 (task #2358): the drawing explains Cirak, so the README has no part on renaming and compatibility, no ADR name, and no long text under Install: a line
+// above the commands and a line between them, no more.
+func TestTheReadmeInstallIsShortAndTheDrawingIsThere(t *testing.T) {
+	readme := read(t, "README.md")
+	if strings.Contains(strings.ToLower(readme), "renaming") || strings.Contains(strings.ToLower(readme), "compatibility") {
+		t.Error("the README has a part on renaming and compatibility")
+	}
+	if regexp.MustCompile(`ADR-?\d`).MatchString(readme) {
+		t.Error("the README names an ADR")
+	}
+	for _, img := range []string{"docs/images/how-it-works.svg", "docs/images/how-it-works-dark.svg"} {
+		if !strings.Contains(readme, img) {
+			t.Errorf("the README does not show %s", img)
+		}
+	}
+	i := strings.Index(readme, "## Install")
+	j := strings.Index(readme[i+1:], "\n## ")
+	if i < 0 || j < 0 {
+		t.Fatal("no Install part")
+	}
+	install := readme[i : i+1+j]
+	prose := regexp.MustCompile("(?s)```.*?```").ReplaceAllString(install, "")
+	prose = strings.TrimPrefix(prose, "## Install")
+	if n := len(strings.Fields(prose)); n > 40 {
+		t.Errorf("the text under Install has %d words outside the commands, want at most 40", n)
+	}
+}
