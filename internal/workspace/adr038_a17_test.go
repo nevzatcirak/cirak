@@ -24,7 +24,7 @@ func TestADR038A17SaysHowCirakInAContainerIsInstalledAndBuildsNothing(t *testing
 		// the provider facts
 		"`ReasonDaemonNotRootless`", "**The provider refuses a daemon that is not rootless**", "`ValidateListen`", "refuses a wildcard",
 		// the proof
-		"`internal/workspace/docker/filterproof_test.go`", "**21 hostile calls are refused with 403", "**nothing refused, and every admitted call reached the daemon**", "**all six are caught by a failing test**", "**the proof does not exercise it**",
+		"`internal/workspace/docker/filterproof_test.go`", "**47 hostile calls are refused with 403", "**nothing refused, and every admitted call reached the daemon**", "each by the rule meant to refuse it", "**I cut 19 mutants of the test's own filter on this version**", "the `..` test is redundant behind `filepath.Clean`", "**the proof does not exercise it**",
 		// paths
 		"**resolved by the daemon on the host, not in Cirak's container**", "the same absolute path on both sides", "`${CIRAK_DATA}:${CIRAK_DATA}`", "`volume-subpath`",
 		// images, first start, upgrade
@@ -35,7 +35,7 @@ func TestADR038A17SaysHowCirakInAContainerIsInstalledAndBuildsNothing(t *testing
 		// the move, the loss
 		"nothing about his state moves", "a plan, not run", "sessions made by a harness **on the host**", "OpenCode sessions", "**kept**: the store moves with the state",
 		// slices and questions
-		"DF-1: the filter", "DF-7: the live check", "about 20 to 26 working days", "DQ-DOCKER-1", "DQ-DOCKER-8", "nothing is**", "**none was**"} {
+		"DF-1: the filter", "DF-1b: volume mode", "DF-7: the live check", "about 24 to 31 working days", "DQ-DOCKER-1", "DQ-DOCKER-8", "### 2.2a A string is not a path", "**Revised (FIX-2395-2, task #2407", "Whether the daemon follows such a link when it mounts is UNVERIFIED", "this record does not claim the attack works, or that it fails", "**volume mode (design 2) for a rootful daemon, first**", "named volume with `volume-subpath`", "The residual, named:", "`user: \"${CIRAK_FILTER_UID}:${CIRAK_FILTER_GID}\"`", "the filter runs as its own uid", "whether the console accepts a **loopback host**", "What the first version of the proof left open and what was done", "the helper containers' create bodies (egress proxy", "the exec body unchecked", "`POST /networks/create` with any body", "nothing is**", "**none was**"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("the record does not say %q", w)
 		}
@@ -46,7 +46,7 @@ func TestADR038A17SaysHowCirakInAContainerIsInstalledAndBuildsNothing(t *testing
 			t.Errorf("the record lacks the section %q", w)
 		}
 	}
-	for _, w := range []string{"**BUILT**", "has been built", "Status: **ACCEPTED**", "an image was pushed", "20 hostile calls", "Amendment A16", "ADR-038 A16"} {
+	for _, w := range []string{"**BUILT**", "has been built", "Status: **ACCEPTED**", "an image was pushed", "20 hostile calls", "21 hostile calls refused and never", "Amendment A16", "ADR-038 A16", "the same absolute path on both sides first (a bind at its own path); named volumes (`volume-subpath`) later", "**all six are caught by a failing test**"} {
 		if strings.Contains(s, w) {
 			t.Errorf("the record claims %q", w)
 		}
@@ -60,12 +60,17 @@ func TestADR038A17TheProofIsInTheTreeAndCountsWhatTheRecordSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(b)
-	n := strings.Count(s[strings.Index(s, "hostile := []struct"):], "\t\t{\"")
-	if !strings.Contains(s, "TestTheProvidersWholeFlowPassesAClosedFilter") || !strings.Contains(s, "TestAHostileCallIsRefusedByTheFilterAndNeverReachesTheDaemon") || !strings.Contains(s, "TestTheFilterProofHasTeeth") {
-		t.Error("a proof test is missing")
+	i := strings.Index(s, "func proofHostile(")
+	j := strings.Index(s[i:], "\n}\n")
+	n := strings.Count(s[i:i+j], "\n\t\t{\"")
+	for _, want := range []string{"TestTheProvidersWholeFlowPassesAClosedFilter", "TestAHostileCallIsRefusedByTheFilterAndNeverReachesTheDaemon", "TestEachRuleOfTheFilterIsTheOnlyThingThatRefusesItsCall",
+		"TestASymlinkInTheTreeCirakWritesIsRefusedByAFilterThatLooksAtTheFiles", "TestTheProvidersOwnExecBodyPassesTheClosedShape", "TestTheFilterAdmitsTheReadOnlyPartsMountAndNoOtherSourceOutsideTheStateDirectory"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("a proof test is missing: %s", want)
+		}
 	}
-	// the record says 21 hostile calls; the proof lists at least that many
-	if n < 21 {
-		t.Errorf("the proof lists %d hostile calls, the record says 21", n)
+	// the record says 47 hostile calls; the proof lists at least that many
+	if n < 47 {
+		t.Errorf("the proof lists %d hostile calls, the record says 47", n)
 	}
 }
