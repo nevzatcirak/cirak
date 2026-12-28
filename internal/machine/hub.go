@@ -59,6 +59,9 @@ type Hub struct {
 	swallowed  map[string]int
 	srv        *http.Server
 	closed     bool
+	pair       *Pairing   // M1.2: nil unless EnablePairing
+	srvKey     *ServerKey // the server's key: it signs the answer to a challenge and the first step of a join
+	names      []string   // host names this server answers to besides its listen address (the name of the join command, from configuration)
 }
 
 type challenge struct {
@@ -103,6 +106,9 @@ func (h *Hub) Serve(addr string) (string, error) {
 	mux.HandleFunc("/v1/challenge", h.handleChallenge)
 	mux.HandleFunc("/v1/control", h.handleControl)
 	mux.HandleFunc("/v1/attach", h.handleAttach)
+	mux.HandleFunc("/v1/pair/hello", h.handlePairHello)
+	mux.HandleFunc("/v1/pair/join", h.handlePairJoin)
+	mux.HandleFunc("/v1/pair/wait", h.handlePairWait)
 	h.srv = &http.Server{Handler: mux, ReadHeaderTimeout: h.preAuth, ReadTimeout: h.preAuth, WriteTimeout: h.preAuth, IdleTimeout: h.preAuth, MaxHeaderBytes: MaxHeaderBytes - 4096 /* net/http adds 4096 for the request line: the whole head is at most 8 KiB */, ConnState: h.connState}
 	srv, listen := h.srv, h.listen
 	h.mu.Unlock()
@@ -223,7 +229,7 @@ func refuse(w http.ResponseWriter, status int) {
 func (h *Hub) handleChallenge(w http.ResponseWriter, r *http.Request) {
 	// one request on a connection: a keep-alive connection must not be a way to fill the table (review #2249 P2-1)
 	w.Header().Set("Connection", "close")
-	if r.Method != http.MethodPost || r.URL.RawQuery != "" || r.Host != h.hostName() || r.Header.Get("Content-Type") != "application/json" || len(r.Header.Values("Origin")) > 0 {
+	if r.Method != http.MethodPost || r.URL.RawQuery != "" || !h.hostOK(r.Host) || r.Header.Get("Content-Type") != "application/json" || len(r.Header.Values("Origin")) > 0 {
 		h.auditNow("handshake_refused", "", "challenge")
 		refuse(w, http.StatusForbidden) // a page in a browser sends an Origin and may not send this content type with it: it never gets a challenge (review #2248 P3-7)
 		return
@@ -274,13 +280,35 @@ func (h *Hub) handleChallenge(w http.ResponseWriter, r *http.Request) {
 		h.mu.Unlock()
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"challenge": c})
+	ans := map[string]string{"challenge": c}
+	h.mu.Lock()
+	key := h.srvKey
+	h.mu.Unlock()
+	if key != nil { // the pinned key (ADR-042 M1.2): the server signs this challenge, so a machine that paired with it knows it is the same server before it signs; a stranger gets the same shape
+		ans["server_sig"] = key.sign(serverTranscript(in.Machine, in.Nonce, c, r.Host))
+	}
+	_ = json.NewEncoder(w).Encode(ans)
 }
 
 func (h *Hub) hostName() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.listen
+}
+
+// hostOK says whether a Host header is a name of this server: its listen address, or a name it was given (the join command's host name).
+func (h *Hub) hostOK(host string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if host == h.listen {
+		return true
+	}
+	for _, n := range h.names {
+		if host == n {
+			return true
+		}
+	}
+	return false
 }
 
 func strictJSON(b []byte, v any) bool {
@@ -318,7 +346,7 @@ func headerHasToken(v, tok string) bool {
 // handleControl is step two: the upgrade to the control stream, signed over the challenge. One live control connection per machine key: the first wins.
 func (h *Hub) handleControl(w http.ResponseWriter, r *http.Request) {
 	machine := r.Header.Get("X-Cirak-Machine")
-	if !wantUpgrade(r) || r.Host != h.hostName() || !machineIDRE.MatchString(machine) || len(r.Header.Values("Origin")) > 0 {
+	if !wantUpgrade(r) || !h.hostOK(r.Host) || !machineIDRE.MatchString(machine) || len(r.Header.Values("Origin")) > 0 {
 		h.auditNow("handshake_refused", "", "control")
 		refuse(w, http.StatusForbidden)
 		return
@@ -365,7 +393,7 @@ func (h *Hub) handleControl(w http.ResponseWriter, r *http.Request) {
 // handleAttach opens a data stream: the id was issued to THIS live session of this machine, is single use, and the request is signed like the connect.
 func (h *Hub) handleAttach(w http.ResponseWriter, r *http.Request) {
 	machine, stream, sid := r.Header.Get("X-Cirak-Machine"), r.Header.Get("X-Cirak-Stream"), r.Header.Get("X-Cirak-Session")
-	if !wantUpgrade(r) || r.Host != h.hostName() || !machineIDRE.MatchString(machine) || !hexRE32.MatchString(stream) || !hexRE32.MatchString(sid) || len(r.Header.Values("Origin")) > 0 {
+	if !wantUpgrade(r) || !h.hostOK(r.Host) || !machineIDRE.MatchString(machine) || !hexRE32.MatchString(stream) || !hexRE32.MatchString(sid) || len(r.Header.Values("Origin")) > 0 {
 		h.auditNow("attach_refused", "", "")
 		refuse(w, http.StatusForbidden)
 		return

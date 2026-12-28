@@ -37,6 +37,7 @@ type Agent struct {
 	calls   chan struct{} // at most maxAgentCalls calls run at once
 	attachs chan struct{} // and at most maxAgentAttach data streams are opened at once
 	dial    func(ctx context.Context, addr string) (net.Conn, error)
+	pinned  ed25519.PublicKey // the key of the server this machine paired with, or nil
 }
 
 // NewAgent makes an agent. The provider must be the container one: any other (the host provider, none) is ErrNoContainerRuntime, and the agent never starts.
@@ -61,7 +62,12 @@ func loopbackAddr(addr string) bool {
 
 type challengeAnswer struct {
 	Challenge string `json:"challenge"`
+	ServerSig string `json:"server_sig,omitempty"`
 }
+
+// Pin makes the agent check, before it signs a connect, that the server's answer is signed by the key it paired with (ADR-042 M1.2, the pinned key). An agent that is not pinned (M1.1's provisioned
+// key) does not check.
+func (a *Agent) Pin(server ed25519.PublicKey) { a.pinned = server }
 
 // Serve connects once and serves the control stream until it ends, the context is done or the server closes it. The caller decides whether to connect again.
 func (a *Agent) Serve(ctx context.Context, addr string) error {
@@ -190,8 +196,14 @@ func (a *Agent) challenge(ctx context.Context, addr, mnonce string) (string, err
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<10)).Decode(&ans); err != nil || !hexRE32.MatchString(ans.Challenge) {
 		return "", errors.New("machine: the server refused")
 	}
+	if a.pinned != nil && !verify(a.pinned, serverTranscript(a.id, mnonce, ans.Challenge, addr), ans.ServerSig) {
+		return "", ErrServerNotPinned
+	}
 	return ans.Challenge, nil
 }
+
+// ErrServerNotPinned is the closed refusal of a server that does not sign with the key this machine paired with: a connect is not signed for it.
+var ErrServerNotPinned = errors.New("server_key_mismatch")
 
 // upgrade opens a connection and upgrades it to the link protocol.
 func (a *Agent) upgrade(ctx context.Context, addr, path string, hdr map[string]string) (net.Conn, *bufio.Reader, string, error) {
@@ -374,3 +386,13 @@ var workerRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // workerOK: a worker name has a charset (review #2248 P3-11); empty is allowed.
 func workerOK(w string) bool { return w == "" || workerRE.MatchString(w) }
+
+// AgentFromJoined makes the agent of a joined machine: its key is the one it made, and it checks the server's signature with the key it pinned at pairing before it signs a connect.
+func AgentFromJoined(j Joined, p workspace.Provider, run RunHandler) (*Agent, error) {
+	a, err := NewAgent(j.ID, j.Key, p, run)
+	if err != nil {
+		return nil, err
+	}
+	a.Pin(j.Server)
+	return a, nil
+}
