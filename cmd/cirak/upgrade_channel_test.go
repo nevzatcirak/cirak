@@ -64,7 +64,7 @@ func TestFetchReleasesReadsOnlyTheFixedAPIAndSendsNoToken(t *testing.T) {
 	if got.Method != http.MethodGet || got.Header.Get("Authorization") != "" || got.Header.Get("User-Agent") != "cirak-upgrade" || !strings.Contains(got.Header.Get("Accept"), "json") {
 		t.Errorf("request: %s %v", got.Method, got.Header)
 	}
-	if releasesAPIURL != "https://api.github.com/repos/nevzatcirak/cirak/releases?per_page=30" {
+	if releasesAPIURL != "https://api.github.com/repos/nevzatcirak/cirak/releases?per_page=3" {
 		t.Errorf("the fixed API url is %q", releasesAPIURL)
 	}
 }

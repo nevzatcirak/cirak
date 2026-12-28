@@ -144,3 +144,26 @@ func TestTheQuickstartFollowsAPersonsFirstHour(t *testing.T) {
 		}
 	}
 }
+
+// FIX-2365 (task #2397, P3-1 of review #2386): the OAuth guide says what a person waits for without the inner words (the ADR, the author, the maintainer), the fact stays in the
+// developer notes, and the quickstart's runbook is a web link, since a person who installed with install.sh has no repository files.
+func TestTheOAuthGuideHasNoInnerWordsAndTheQuickstartLinksTheRunbook(t *testing.T) {
+	o := read(t, "docs/deploy/OAUTH.md")
+	for _, bad := range []string{"The ADR asks", "by its author", "the maintainer checks", "by the maintainer"} {
+		if strings.Contains(o, bad) {
+			t.Errorf("the OAuth guide says %q", bad)
+		}
+	}
+	for _, w := range []string{"Wait until you have seen a week of refreshes", "has not been tried against claude.ai from start to end yet"} {
+		if !strings.Contains(o, w) {
+			t.Errorf("the OAuth guide does not say %q", w)
+		}
+	}
+	if !strings.Contains(read(t, "docs/internal/OAUTH.md"), "a week of refreshes seen in `both`") {
+		t.Error("the developer notes lost the week of refreshes")
+	}
+	q := read(t, "docs/QUICKSTART.md")
+	if !strings.Contains(q, "(https://github.com/nevzatcirak/cirak/blob/main/docs/runbooks/bridge-down.md)") || strings.Contains(q, "the steps are in docs/runbooks/bridge-down.md") {
+		t.Error("the quickstart does not link the runbook on the web")
+	}
+}
