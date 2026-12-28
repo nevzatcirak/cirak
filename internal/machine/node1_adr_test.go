@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
@@ -61,8 +62,8 @@ func TestTheNodeRecordAnswersTheFourItemsAndD181(t *testing.T) {
 func TestEveryQuestionOfTheNodeRecordHasARecommendationAndEverySliceItsTests(t *testing.T) {
 	s := readNodeADR(t)
 	qs := regexp.MustCompile(`(?m)^- \*\*DQ-N(\d+):`).FindAllStringSubmatch(s, -1)
-	if len(qs) < 7 {
-		t.Fatalf("%d questions, want at least 7", len(qs))
+	if len(qs) != 9 {
+		t.Fatalf("%d questions, want exactly DQ-N1 to DQ-N9", len(qs))
 	}
 	for _, q := range qs {
 		i := strings.Index(s, "**DQ-N"+q[1]+":")
@@ -77,8 +78,8 @@ func TestEveryQuestionOfTheNodeRecordHasARecommendationAndEverySliceItsTests(t *
 		}
 	}
 	sl := regexp.MustCompile(`(?m)^- \*\*N(\d):`).FindAllStringSubmatch(s, -1)
-	if len(sl) < 7 {
-		t.Fatalf("%d slices, want at least 7", len(sl))
+	if len(sl) != 8 {
+		t.Fatalf("%d slices, want exactly N0 to N7", len(sl))
 	}
 	for _, m := range sl {
 		i := strings.Index(s, "**N"+m[1]+":")
@@ -107,5 +108,128 @@ func TestTheNodeRecordIsMarkedAsADesignAndTheMainRecordPointsToIt(t *testing.T) 
 	}
 	if !strings.Contains(string(b), "ADR-042-A2-the-node-form.md") {
 		t.Error("ADR-042 does not point to its amendment A2")
+	}
+}
+
+// FIX-2393 (task #2410, the four P2 and the P3 of review #2403): the record's counts are exact, its numbers are the same wherever they appear, and what the review found is said where it belongs.
+
+func nodeSection(t *testing.T, s, heading string) string {
+	t.Helper()
+	i := strings.Index(s, heading)
+	if i < 0 {
+		t.Fatalf("no section %q", heading)
+	}
+	rest := s[i+len(heading):]
+	if j := strings.Index(rest, "\n## "); j >= 0 {
+		rest = rest[:j]
+	}
+	return rest
+}
+
+func TestTheSlicesAndTheQuestionsAreCountedInOrderAndTheNumbersAgree(t *testing.T) {
+	s := readNodeADR(t)
+	for i, m := range regexp.MustCompile(`(?m)^- \*\*N(\d):`).FindAllStringSubmatch(s, -1) {
+		if m[1] != fmt.Sprint(i) {
+			t.Errorf("slice %d is called N%s", i, m[1])
+		}
+	}
+	for i, m := range regexp.MustCompile(`(?m)^- \*\*DQ-N(\d+):`).FindAllStringSubmatch(s, -1) {
+		if m[1] != fmt.Sprint(i+1) {
+			t.Errorf("question %d is called DQ-N%s", i+1, m[1])
+		}
+	}
+	// the numbers of the record are the same wherever they appear
+	for _, c := range []struct {
+		re   string
+		want string
+		min  int
+	}{
+		{`busy at ([0-9.]+) or more`, "0.80", 1},
+		{`free again at ([0-9.]+) or less`, "0.60", 1},
+		{`(\d+)-day tombstone`, "180", 1},
+		{`tombstone\*\* of (\d+) days`, "180", 1},
+		{`(\d+) days end the tombstone`, "180", 1},
+		{`for \*\*(\d+) days\*\* \(proposed\)`, "180", 1},
+		{`\*\*(\d+) days, (\d+) days, (\d+) days, or never\*\*`, "", 1},
+	} {
+		ms := regexp.MustCompile(c.re).FindAllStringSubmatch(s, -1)
+		if len(ms) < c.min {
+			t.Errorf("%q is not in the record", c.re)
+		}
+		for _, m := range ms {
+			if c.want != "" && m[1] != c.want {
+				t.Errorf("%q: %s, want %s", c.re, m[1], c.want)
+			}
+			if c.want == "" && (m[1] != "7" || m[2] != "30" || m[3] != "90") {
+				t.Errorf("the removal choices are %v", m[1:])
+			}
+		}
+	}
+	if n := strings.Count(s, "7|30|90|never"); n != 1 {
+		t.Errorf("the command's choices appear %d times", n)
+	}
+}
+
+func TestTheRecordSaysWhatReview2403Found(t *testing.T) {
+	s := readNodeADR(t)
+	page := nodeSection(t, s, "## 1. The node form")
+	way := nodeSection(t, s, "## 3. Away, removal and the way back")
+	place := nodeSection(t, s, "## 4. Placement")
+	attacks := nodeSection(t, s, "## 5. Attacks")
+	slices := nodeSection(t, s, "## 7. Slices")
+	dq := nodeSection(t, s, "## 8. DESIGN-QUESTIONs")
+	dqOf := func(n string) string {
+		i := strings.Index(dq, "**DQ-N"+n+":")
+		if i < 0 {
+			t.Fatalf("no DQ-N%s", n)
+		}
+		rest := dq[i+1:]
+		if j := strings.Index(rest, "\n- **DQ-N"); j >= 0 {
+			rest = rest[:j]
+		}
+		return rest
+	}
+	for name, c := range map[string]struct{ in, w string }{
+		// P2-1: the first step without a terminal
+		"where the code is for a person with buttons": {page, "Containers, this container, Logs"},
+		"a run path with no command line":             {page, "port field"},
+		"N7 pins the run path with no command line":   {slices, "no command line"},
+		// P2-2: Docker before 28
+		"Docker 28 in the page":     {page, "28.0.0"},
+		"Docker 28 in the table":    {attacks, "28.0.0"},
+		"Docker 28 in DQ-N2":        {dqOf("2"), "28.0.0"},
+		"Docker 28 in the doctor":   {slices, "older than 28"},
+		"the new question":          {dqOf("9"), "*Recommendation:* refuse"},
+		"the new question's origin": {dqOf("9"), "DQ-R2393-1"},
+		// P2-3: the lockout
+		"which requests count":     {page, "passed the Host, Origin and CSRF checks"},
+		"the reset is the way out": {page, "the owner's way out"},
+		"the lockout is in DQ-N2":  {dqOf("2"), "lockout"},
+		"the reset's cost is said": {page, "deletes the password"},
+		// P2-4: remove and forget
+		"remove and forget":          {way, "Remove and forget"},
+		"a stolen computer wants it": {way, "stolen"},
+		"remove and forget in DQ-N1": {dqOf("1"), "Remove and forget"},
+		"remove and forget in N5":    {slices, "Remove and forget"},
+		// P3
+		"the cookie goes to every program on localhost": {page, "every program on `localhost`"},
+		"the Secure cookie is tested per browser":       {slices, "`__Host-`"},
+		"any port":                     {page, "any port"},
+		"the 421 line is rate-limited": {page, "at most one audit line"},
+		"busy has one unit":            {place, "`cpu_used`"},
+		"busy is never negative":       {place, "max(0,"},
+		"a not-owner machine's memory": {place, "a failed start"},
+		"pbkdf2 signature is verified": {dqOf("6"), "**VERIFIED** on pkg.go.dev"},
+		"pbkdf2 count is not":          {dqOf("6"), "iteration count"},
+	} {
+		if !strings.Contains(c.in, c.w) {
+			t.Errorf("%s: %q is missing", name, c.w)
+		}
+	}
+	if strings.Contains(place, "busy = load1") || strings.Contains(place, "`load1`") {
+		t.Error("busy still takes the one-minute load average against a 15-second share")
+	}
+	if strings.Contains(page, "(with the port)") {
+		t.Error("the Host allowlist still says it checks the port")
 	}
 }

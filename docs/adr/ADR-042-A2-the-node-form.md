@@ -29,11 +29,11 @@ provider is the Docker provider, and its own checks are unchanged) and **one pag
 
 **The page: this computer only.**
 - It listens on `node.listen`, whose default is `127.0.0.1:<port>`. **Outside a container** a non-loopback address is refused at the start. **In a container** the process must listen on the container's own address for a published
-  port to reach it, so the rule moves to the person's run line: the image's documented line publishes it as **`127.0.0.1:<port>:<port>`** and no other way (compose and `docker run` examples carry exactly that).
-- **A person who publishes it wider** (`-p 8080:8080`, `0.0.0.0`) is met by the **Host header**: the page serves only a request whose `Host` is `localhost`, `127.0.0.1` or `[::1]` (with the port), and answers every other host with one
-  fixed page and a status 421 that says in plain words: "This page opens only on the computer it runs on. It was reached as <the host, escaped>. Publish its port as 127.0.0.1:<port>." and writes one audit line. **Said plainly:
+  port to reach it, so the rule moves to the person's run line: the image's documented line publishes it as **`127.0.0.1:<port>:<port>`** and no other way (compose and `docker run` examples carry exactly that). **A person who uses Docker Desktop's buttons and no command line** gets the same run: the image's port field is set with the host address `127.0.0.1` (the box beside the port; the guide shows the screen), and the setup code is found in words: **Docker Desktop, Containers, this container, Logs** (the line that starts with "Setup code"); `cirak node code` is the second way, for a person with a terminal. N7 pins a run path with no command line, and a test fails if the guide's first run needs one.
+- **A person who publishes it wider** (`-p 8080:8080`, `0.0.0.0`) is met by the **Host header**: the page serves only a request whose `Host` is `localhost`, `127.0.0.1` or `[::1]` (**any port**: `-p 127.0.0.1:9000:8080` and `ssh -L 9000:...` give `localhost:9000`, so the port cannot be checked), and answers every other host with one
+  fixed page and a status 421 that says in plain words: "This page opens only on the computer it runs on. It was reached as <the host, escaped>. Publish its port as 127.0.0.1:<port>." and writes an audit line (**at most one audit line a minute**, with the count of the requests since the last one, as ADR-042 14.4 does per machine: a neighbour cannot fill the log). **Said plainly:
   the Host header stops a browser on another computer that is told a LAN address, and it stops DNS rebinding; it does not stop a person on the network who forges `Host: localhost` with a tool.** What stops them is the next
-  paragraph, not the header. See DQ-N2.
+  paragraph, not the header. **Docker Engine older than 28.0.0 does not keep even the `127.0.0.1:` wall:** the Docker documentation (its page on port publishing, read on 2026-12-28 by review #2403 through a fetch agent) says releases before 28.0.0 let hosts on the same layer-2 segment reach ports published to `127.0.0.1`; on such a daemon the setup code, the password and the lockout stand alone. `cirak node doctor` checks the daemon's version and the page says it (DQ-N9). See DQ-N2.
 - **Before the first password** the only things served are the setup page and its form. **A one-time setup code** (D181 2) stands before it: the node prints it in its log when it starts without a password, and `cirak node code` (on
   the computer, as the same user, reading a file of mode 0600 in the state directory) prints it again; without it, the first visitor would own the machine. The code is **100 bits** (20 characters of base32, copied from the log, shown
   in groups of four), good until used or until the process ends (a new start without a password makes a new code), **used once** (a compare-and-delete under one lock), and **five wrong tries burn it and print a new one in the
@@ -41,11 +41,11 @@ provider is the Docker provider, and its own checks are unchanged) and **one pag
 - **The password:** at least 12 characters (the screen says so), asked twice, never shown back; kept as a salted, slow hash in `node.json` in the state directory (0600 in a 0700 directory, the same checks as the machine's key file).
   Hashing: DQ-N6.
 - **Lockout:** every request comes from loopback, so the lockout cannot be per address: it is **per node**. Five wrong passwords in ten minutes close the login for **15 minutes, then 30, then 60 (the cap)**; a right password resets
-  the count; each wrong try waits at least one second before it answers; the login page says "locked until <time>". A lockout never blocks the **local reset**.
+  the count; each wrong try waits at least one second before it answers; the login page says "locked until <time>". Only a request that **passed the Host, Origin and CSRF checks and has the shape of a login** counts as a try: a request those checks refuse (a forged Host, another page's POST) never counts, so a web page or a neighbour that cannot pass them cannot lock the owner out. A neighbour who can pass them (a forged `Host` on the LAN, or a Docker older than 28) still can, and **then the reset is the owner's way out**: `cirak node password reset` **deletes the password** and ends every session (the owner sets a new one with a new setup code); the machine's key, name and join stay. A lockout never blocks the **local reset**. See DQ-N2.
 - **Reset by a local command:** `cirak node password reset` (on the computer, same user; in a container `docker exec`) deletes the hash, ends every session, and makes a new setup code. It touches nothing else: the machine's key,
   its name and its join stay.
 - **Sessions:** a 256-bit random token in a cookie `HttpOnly; SameSite=Strict; Path=/` (no `__Host-` prefix: it needs `Secure`, and some browsers refuse `Secure` cookies on plain `http://localhost`; UNVERIFIED for each browser);
-  idle 30 minutes, 12 hours at most, kept in memory only, so a restart signs everyone out; a "Sign out" on every page.
+  idle 30 minutes, 12 hours at most, kept in memory only, so a restart signs everyone out; a "Sign out" on every page. Cookies are not separated by port, so a program of the computer on another port of `localhost` (a dev server) **receives the node's session cookie and can set its own**: the CSRF token (in the form, not in the cookie) and the Origin check keep it from using the page, but the cookie is not private from every program on `localhost`. N2 tests `__Host-` with `Secure` on the browsers the desk names (some accept `Secure` on `localhost`, UNVERIFIED for Safari) and keeps the prefix where they do.
 - **Defence against another web page in the same browser (CSRF) and rebinding:** (1) the **Host allowlist** above on **every** request, before the route is chosen; (2) a state-changing request is `POST` only, with a **per-session
   CSRF token** in the form (not a cookie value read by script), and an `Origin` header that equals the page's own origin (a missing `Origin` on a POST is refused; `Sec-Fetch-Site`, when the browser sends it, must be `same-origin`);
   (3) **no CORS headers at all**, no `OPTIONS` answer, no JSONP, no cross-origin read of anything; (4) `X-Frame-Options: DENY` and `Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self';
@@ -99,6 +99,7 @@ entry (`remove_after_days`, `0` is never), changed in the console or by `cirak m
   is the only place where a machine appears in the list without a code, and it is a machine this owner already approved once. **This is a departure the maintainer must accept: DQ-N1.** The node's page shows "Removed by the main
   Cirak. It is asking to come back; it works after your yes there." (E-Machines' sentence: "A removed machine can come back: it asks again, and works after your yes."). After 180 days the tombstone goes, and a new join text is the
   way.
+- **Two removals: "Remove now" and "Remove and forget" (E-Machine gets a second button).** *Remove now* is what the time limit does, and what a person wants for a computer that is only away: it revokes the key and leaves the tombstone, so the machine can ask to come back. **A stolen or lost computer wants *Remove and forget*:** it revokes the key and leaves **no tombstone**, so nothing of that key appears in the approval list again; its connect gets `unpaired_refused` and no entry, exactly like a stranger's (D160), and a person who changes their mind pairs the computer again with a new join text. The notice before a limit removal names both buttons and says which one a stolen computer wants. Neither deletes anything on the computer. See DQ-N1.
 - **Disconnect on the node** (E-Running): the node sends one closed `bye` frame, closes the link and stops dialing; the main Cirak shows **`left`** ("disconnected by its owner at <time>") and not an alarm; its identity stays, so
   **Connect** again needs no new text; the removal clock runs as for a machine that is away (a person who disconnects and forgets gets the same notice).
 - **What happens to the agents' unpublished work, said once.** Nothing is deleted by Cirak at any step. The containers on the node go on under **the machine's own** lifecycle rules (ADR-042 section 5 "Who keeps time": the idle stop
@@ -110,17 +111,17 @@ entry (`remove_after_days`, `0` is never), changed in the console or by `cirak m
 
 **What the machine reports** (a new **closed** frame, `load`, in place of today's empty heartbeat payload: **UNBUILT**; at most 1 KiB, every 15 seconds with the heartbeat; the server **clamps and validates every number** and ignores
 what is out of range; the machine's lie only changes the placement on that machine, whose owner it is, and the thief of a key is section 14.5's problem):
-`memory_total`, `memory_available` (bytes), `cpu_cores`, `load1` and `load5` (as a fraction of the cores), `agents_cpu` (the share of the cores the agents' containers used in the last 15 seconds, from the provider's own container
+`memory_total`, `memory_available` (bytes), `cpu_cores`, `cpu_used` (the whole computer's processor use over the last 15 seconds as a fraction of its cores, from the operating system's counters: the same unit and the same 15 seconds as `agents_cpu`), `agents_cpu` (the share of the cores the agents' containers used in the last 15 seconds, from the provider's own container
 statistics), `agents_memory` (bytes), `disk_free` (the state directory's file system), `arch` (`amd64` or `arm64`; also in `hello`: it decides which image digest the machine may run), `agents_running`, `docker` (`ok`,
 `rootful_refused`, `down`; the provider's own check, unchanged), `power` (`mains`, `battery` or unknown; battery percentage when known), `accept` (the owner's choice: `always`, `idle`, `never`; E-Running's "Take new work"), and
-`share` (the owner's ceiling: memory, cores, disk, number of workspaces; ADR-042 section 8). Nothing else: no process list, no host name, no path.
+`share` (the owner's ceiling: memory, cores, disk, number of workspaces; ADR-042 section 8). Nothing else: no process list, no host name, no path. **`memory_available` of a machine that is not the owner's (a share) is a claim the server cannot check:** a machine that reports more than it has is found only by a failed start; the clamp is to `memory_total` and to the share's ceiling, nothing more, and a machine that is not the owner's never receives a project's first copy by placement alone (the `not_allowed` limit: the owner names it).
 
 **First the limits (a machine that fails one is out), in this order, and the reason is the word of the first that fails** (the closed reasons the console and Chat show):
 1. `away` / `offline` / `left` (not `connected`); 2. `removed` or `suspended`; 3. `not_allowed` (the project or the owner does not allow this machine: ADR-042 section 4's default and labels; "the owner's or a share": the machine is
    the owner's, or the owner gave a share of it); 4. `paused` (`accept` is `never`, or on battery with the "only on mains" rule, or a quiet hour); 5. `arch` (the project's image has no digest for the machine's architecture);
    6. `no_room_memory`, `no_room_disk`, `share_full` (the sum of the workspaces' limits plus the new one does not fit the share, section 8 of ADR-042); 7. `busy` (below).
 
-**"Busy".** The machine is busy when the load of the computer **minus the agents' own** is high: `busy = load1 − agents_cpu`, proposed: **busy at 0.80 or more for three samples in a row (45 seconds), free again at 0.60 or less for
+**"Busy".** The machine is busy when the load of the computer **minus the agents' own** is high: `busy = max(0, cpu_used − agents_cpu)`, proposed: **busy at 0.80 or more for three samples in a row (45 seconds), free again at 0.60 or less for
 four**, so that it does not flap. It is the person's own use of the computer (a game, a build) that makes it busy, **not Cirak's agents**: a machine with two agents at full speed is "busy" only by what is not them, and "Its
 agent goes on" (E-Machines): a busy machine takes **no new work**; **work that runs is never moved or stopped**. **What cannot be seen from inside a container or Docker Desktop's virtual machine (UNVERIFIED, from memory, not
 tried): `/proc/loadavg` and `/proc/meminfo` in a container describe the host kernel (Linux), not the container's limit, unless the daemon says otherwise; on Docker Desktop (Mac, Windows) the "host" the container sees is the Linux
@@ -143,9 +144,11 @@ person is never left with a spinner. (DQ-N3.)
 | DNS rebinding (a host name that resolves to 127.0.0.1) | Host allowlist before routing | N1 |
 | The first visitor sets the password | the setup code; nothing else is served before it | N2 |
 | Brute force of the code or the password | 100-bit code with five tries; per-node lockout 15/30/60 minutes; 1 s per wrong try | N2 |
-| A published-wider port | 421 page by Host; the run line publishes `127.0.0.1:`; the code and the password stand behind it (a forged `Host` on the LAN is NOT stopped by the header: DQ-N2) | N1, N7 |
+| A published-wider port | 421 page by Host; the run line publishes `127.0.0.1:`; the code and the password stand behind it (a forged `Host` on the LAN is NOT stopped by the header, and on Docker older than 28.0.0 even `127.0.0.1:` is reachable from the same network segment: the doctor checks the version; DQ-N2, DQ-N9) | N1, N7 |
+| The lockout used against the owner | only a request that passed the Host, Origin and CSRF checks counts; the local reset is the way out | N2 |
 | A page that frames the node (clickjacking) | `X-Frame-Options`, `frame-ancestors 'none'` | N1 |
 | A fake main Cirak | the fingerprint is checked before anything derived from the code is sent (D163), unchanged | N3 |
+| A stolen computer asks to come back | "Remove and forget" leaves no tombstone | N5 |
 | A stranger asks to come back | a signature of a tombstoned key is needed; entries are capped; the owner names the machine and the full fingerprint | N5 |
 | A machine that lies in `load` | clamped; it only changes the placement on itself | N4, N6 |
 | A node that never leaves a stale password | `cirak node password reset` is local only | N2 |
@@ -154,7 +157,7 @@ person is never left with a spinner. (DQ-N3.)
 
 Nothing was run: no node, no second computer, no browser, no Docker. The browser behaviours named (`Secure` cookies on `localhost`, `Sec-Fetch-Site`, private-network access) are UNVERIFIED and each belongs to a test of N1 or N2
 with the browsers the desk names. The host-side facts about `/proc` in containers and Docker Desktop are from memory (UNVERIFIED). Every number marked proposed (the code's 100 bits and five tries, the lockout steps, 12 hours and
-30 minutes of session, the 5-minute sweep, the 180-day tombstone, 0.80 and 0.60 busy) is this record's own and has no source. The screens E-* were read as text (the pages' words), not seen.
+30 minutes of session, the 5-minute sweep, the 180-day tombstone, 0.80 and 0.60 busy) is this record's own and has no source. The screens E-* were read as text (the pages' words), not seen. Read again by review #2403 on official pages through a fetch agent: the signature of `crypto/pbkdf2` and that Docker Desktop runs the engine in a Linux virtual machine are VERIFIED; the cookie scope across ports and that `http://localhost` counts as a trustworthy URL for `Sec-Fetch-Site` came from a summary of the page and stay UNVERIFIED; `/proc/loadavg` in a container stays UNVERIFIED.
 
 ## 7. Slices, smallest useful first, each with its tests
 
@@ -165,10 +168,10 @@ Each slice has two reviews and the usual gates. **N3 and N4 need the machine's `
   socket of the Bridge.
 - **N1: the page's shell.** The loopback listener, the Host allowlist, the 421 page and its audit line, the headers, the CSRF and Origin rules, no CORS, 404 for every other path. **Tests:** rebinding (a Host of another name on
   every route), a cross-origin POST with and without a token, an `Origin` missing, framing, a reflected host escaped, a port published wider (simulated by a Host of a LAN address), no CORS header and no `OPTIONS` answer; the
-  non-loopback address refused outside a container.
+  non-loopback address refused outside a container; a Host with any port is allowed; the 421 audit line is rate-limited (a flood writes one line a minute with a count).
 - **N2: the setup code, the password, the lockout, the reset, the sessions.** **Tests:** the first visitor without the code gets nothing; the code is used once and five wrong tries burn it; the password's length; the hash is
   salted and the file is 0600 in a 0700 directory (a looser file is refused); the lockout steps 15/30/60 and the reset of the count; the one-second wait; the local reset (a locked node is reset; the machine's key is untouched);
-  the session's idle and absolute limits; a restart signs out; the same sentence and timing class for a right or a wrong code.
+  the session's idle and absolute limits; a restart signs out; the same sentence and timing class for a right or a wrong code; a request the Host, Origin or CSRF checks refuse never counts toward the lockout (a flood of them does not lock the owner out); `__Host-` with `Secure` on each browser the desk names.
 - **N3: connect from the page.** The join text parser; the page's Connect, wait and result screens with the same sentences as the command (the map moved to one place); the waiting words/fingerprint; the identity written only after
   the approval (M1.2a's rules). **Tests:** the text in every spacing, case and dash, and as a whole command; a short fingerprint refused; every error of `machine join` gives the same sentence on the page and in the command; a fake
   server of another key gets nothing but the machine's own nonce; a non-loopback host is refused with the sentence.
@@ -177,20 +180,20 @@ Each slice has two reviews and the usual gates. **N3 and N4 need the machine's `
   after a kill reconciles as section 5 of ADR-042 says; `bye` gives `left`, a silence gives `away` at 45 seconds.
 - **N5: the main side: away clock, notice, removal, the way back.** The registry fields (`away_s`, `remove_after_days`, tombstones), the sweep, the notice and its closed reason, the removal (nothing sent to the machine), "wants to
   come back". **Tests:** the clock does not count the Bridge's own downtime; 7/30/90/never; the notice at day 7 and at half of 7; Keep it; removal revokes the key and keeps the records marked; the tombstone answers only after a
-  proof; a key that is no tombstone gets no entry (D160's rule is pinned); the caps; the full fingerprint is needed to say yes; 180 days end the tombstone.
+  proof; a key that is no tombstone gets no entry (D160's rule is pinned); the caps; the full fingerprint is needed to say yes; 180 days end the tombstone; "Remove and forget" leaves no tombstone and the key's connect gets `unpaired_refused` and no entry.
 - **N6: placement.** The rules of section 4 as one function of the machines' reports. **Tests:** a table over every limit in its order and its reason word; the order (the project's copy, then room, then name); hysteresis; busy
-  from the load minus the agents' own; nothing moves a running workspace; `waiting_for_machine` and its words; a lying report is clamped.
-- **N7: the image, the run line, the doctor and the guide.** The node image's documented line with `127.0.0.1:`; `cirak node doctor` (rootless daemon, Docker Desktop's VM, what cannot be seen); the user guide. **Tests:** the
-  documents say the same numbers as the code; the doctor's closed sentences; a guide pin of the run line.
+  from the computer's use minus the agents' own, never negative; nothing moves a running workspace; `waiting_for_machine` and its words; a lying report is clamped.
+- **N7: the image, the run line, the doctor and the guide.** The node image's documented line with `127.0.0.1:`; `cirak node doctor` (rootless daemon, **Docker Engine older than 28.0.0**, Docker Desktop's VM, what cannot be seen); the user guide, with a run path that needs **no command line** (Docker Desktop's port field set to `127.0.0.1`, and where the setup code is: Containers, this container, Logs). **Tests:** the
+  documents say the same numbers as the code; the doctor's closed sentences (a daemon older than 28.0.0 is refused with a sentence, DQ-N9); a guide pin of the run line and of the no-command-line path.
 
 ## 8. DESIGN-QUESTIONs, in plain words
 
 - **DQ-N1: may a removed machine ask to come back without a new code?** D160 says an unpaired machine is refused at once and never appears in the approval list; E-Machines says a removed one "asks again". Section 3's answer
   is a **tombstone** of 180 days: only the key the owner already approved, proven by its signature, makes one entry; every other key gets D160's refusal. *Recommendation:* yes, with the tombstone; the alternative (a new join text after
-  every removal) loses the machine's workspaces' link and makes "Remove after 7 days" costly for a laptop. It is the maintainer's.
+  every removal) loses the machine's workspaces' link and makes "Remove after 7 days" costly for a laptop. **A stolen computer must not keep a door that asks for 180 days:** E-Machine gets a second button, **Remove and forget** (no tombstone, the key is a stranger's again), and the notice says which one a stolen computer wants; "Remove now" and the limit keep the tombstone. It is the maintainer's.
 - **DQ-N2: is the Host header enough for a node in a container?** It stops browsers and rebinding, not a person on the network who forges it. *Recommendation:* the Host allowlist, the run line that publishes `127.0.0.1:` only,
   `cirak node doctor` that says it, and the setup code and password behind it; and say the residual in the guide ("anyone who can reach the port still needs the code and the password"). A stronger rule (a secret in the URL,
-  or a token printed with the code) costs the "open the page, type the password" simplicity. It is the maintainer's.
+  or a token printed with the code) costs the "open the page, type the password" simplicity. **On Docker Engine older than 28.0.0 the residual is wider, not only a forged header: a neighbour on the same network segment reaches even a `127.0.0.1:` port (DQ-N9).** **The same residual has a second face, the lockout:** whoever can pass the Host, Origin and CSRF checks (a forged `Host` on the LAN, a daemon older than 28) can keep the owner out at the 60-minute cap, and the owner's way in is `cirak node password reset`, which deletes the password; the guide says so. It is the maintainer's.
 - **DQ-N3: when no machine fits, queue or answer at once?** *Recommendation:* answer at once with `waiting_for_machine` and the reasons (no queue, no hidden state); a queue that places work later makes a run start when nobody
   is looking. It is the maintainer's.
 - **DQ-N4: Docker Desktop (Mac, Windows) as a node.** The provider refuses a rootful daemon (ADR-042 DQ-2, DQ-A3: still open). *Recommendation:* do not relax; on a Mac or Windows the node runs **inside a Linux VM** (Colima, Lima,
@@ -198,11 +201,13 @@ Each slice has two reviews and the usual gates. **N3 and N4 need the machine's `
   what cannot be seen and leaves the daemon rule as it is. It is the maintainer's.
 - **DQ-N5: E-Wait shows four words; D164 and M1.2a show 12 hex digits.** *Recommendation:* both stay, as two renderings of the **same 48 bits** (four words of a 4096-word fixed list, plain English, no homophones, in the repository),
   the hex on the command line and the words on the pages; the approval still carries the whole fingerprint (D164). The word list is the desk's to choose. It is the maintainer's.
-- **DQ-N6: how is the password hashed?** The module has no `x/crypto` (VERIFIED: `go.mod` holds the MCP SDK, a schema library and `x/sys`). *Recommendation:* the standard library's `crypto/pbkdf2` (Go 1.24 and later;
-  UNVERIFIED: the signature and the iteration count to use, which the slice's RED test pins) with HMAC-SHA-256 and a high count, **now**, and say it is not memory-hard; an `x/crypto/argon2` dependency is a later
+- **DQ-N6: how is the password hashed?** The module has no `x/crypto` (VERIFIED: `go.mod` holds the MCP SDK, a schema library and `x/sys`). *Recommendation:* the standard library's `crypto/pbkdf2` (Go 1.24 and later; **VERIFIED** on pkg.go.dev by review #2403: `func Key[Hash hash.Hash](h func() Hash, password string, salt []byte, iter, keyLength int) ([]byte, error)`; UNVERIFIED: the
+  iteration count to use, which the slice's RED test pins) with HMAC-SHA-256 and a high count, **now**, and say it is not memory-hard; an `x/crypto/argon2` dependency is a later
   decision. A password on a loopback page with a lockout and a local reset is not a remote login. It is the maintainer's.
 - **DQ-N7: the away clock counts only while the main Cirak runs.** *Recommendation:* yes (`away_s`), so that a week of downtime of the main Cirak does not remove every machine.
 - **DQ-N8: the notice's time for a 7-day machine.** "A week before" does not fit a seven-day choice. *Recommendation:* the notice starts at the smaller of 7 days and half of the choice (3.5 days), once, and "Keep it" restarts the
   clock. It is the desk's.
+
+- **DQ-N9: Docker Engine older than 28.0.0 as a node daemon (C's DQ-R2393-1).** Before 28.0.0, hosts on the same layer-2 segment can reach a port published to `127.0.0.1` (the Docker documentation, as review #2403 read it); the run line is then not a wall, and the setup code, password and lockout are alone. Refuse such a daemon, or accept it with the setup code as the only wall? *Recommendation:* refuse in `cirak node doctor` (it says the version it found and what to do) and say it on the page; do not start the node's page on it unless the person sets a named key that says they accept it. It is the maintainer's; **this record does not decide it.**
 
 Kubernetes (D181 3, "one Cirak, one cluster") and the direct install as the last way are **not touched** here; the node form is one more way to run the same binary and does not change them.
