@@ -29,7 +29,7 @@ curl -fsSL https://github.com/nevzatcirak/cirak/releases/download/v0.1.0-rc.26/i
 sh install.sh --version v0.1.0-rc.26
 ```
 
-Until v0.1.0 there are only release candidates: take the newest tag from the [releases page](https://github.com/nevzatcirak/cirak/releases) and put it in both places. The script checks what it downloads before it installs anything. From v0.1.0 on, these work as well:
+Until v0.1.0, put the newest tag from the [releases page](https://github.com/nevzatcirak/cirak/releases) in both places. From v0.1.0 on:
 
 ```sh
 brew install nevzatcirak/tap/cirak
