@@ -130,7 +130,7 @@ func TestTheRc26NotesCorrectTheGoingBackTextOfRc25(t *testing.T) {
 		t.Fatal("no rc.26 part before rc.25")
 	}
 	rc26, rc25 := n[i:j], n[j:]
-	for _, w := range []string{"Going back to rc.24: three corrections", "template <name>: unknown key", "`owner`", "an environment file or a unit drop-in", "unknown environment name CIRAK_", "`config.json`", "`draft` or `off`", "makes it live", "console.login = proxy"} {
+	for _, w := range []string{"Going back to rc.24: four corrections", "template <name>: unknown key", "`owner`", "an environment file or a unit drop-in", "unknown environment name CIRAK_", "`config.json`", "`draft` or `off`", "makes it live", "console.login = proxy"} {
 		if !strings.Contains(rc26, w) {
 			t.Errorf("the rc.26 notes do not say %q", w)
 		}

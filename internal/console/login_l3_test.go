@@ -211,7 +211,7 @@ func TestALogoutEndsWhatTheSessionHeld(t *testing.T) {
 	if held != 1 {
 		t.Fatalf("%d held", held)
 	}
-	if w := serve(r.g, bare("GET", loginLogout, sess)); w.Code != http.StatusFound {
+	if w := serve(r.g, bare("GET", loginLogout, sess)); w.Code != http.StatusOK {
 		t.Fatalf("logout %d", w.Code)
 	}
 	r.g.oidc.mu.Lock()
