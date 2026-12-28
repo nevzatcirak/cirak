@@ -84,6 +84,12 @@ func TestTheExportOfOneAgentRefusesWhatIsNotAnAgentsRepository(t *testing.T) {
 	if code := exportAgentUnder(plain, t.TempDir(), "a1", 1<<20, g, Options{}); code != ExitBundleNoRepo {
 		t.Errorf("a directory without a repository: exit %d", code)
 	}
+	if err := os.WriteFile(filepath.Join(plain, "a1", ".git"), []byte("gitdir: /elsewhere\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := exportAgentUnder(plain, t.TempDir(), "a1", 1<<20, g, Options{}); code != ExitBundleNoRepo {
+		t.Errorf("a .git that is a file (a repository elsewhere): exit %d", code)
+	}
 	for _, argv := range [][]string{
 		{ExportCommand, "100", "A1"},
 		{ExportCommand, "100", "../a1"},

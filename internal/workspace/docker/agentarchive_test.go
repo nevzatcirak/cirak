@@ -289,10 +289,10 @@ func TestAnAgentsDirectoryTheBridgeCannotRemoveIsEmptiedByACleanerOfItsOwn(t *te
 		t.Errorf("removed %v", g.fs.removed)
 	}
 	g2 := newAgentRemoveRig(t, 0, nil)
-	g2.fs.removeErr = errors.New("permission denied")
+	g2.fs.removeErr, g2.fs.removeOnce = errors.New("permission denied"), true // a second removal would succeed: only the cleaner's answer stops it
 	g2.d.Clean = func(string, []map[string]any) int { return 1 }
-	if err := g2.remove(); agentReason(err) != workspace.ReasonStorage || strings.Contains(err.Error(), g2.root) {
-		t.Errorf("a cleaner that left something: %v", err)
+	if err := g2.remove(); agentReason(err) != workspace.ReasonStorage || strings.Contains(err.Error(), g2.root) || len(g2.fs.removed) != 1 {
+		t.Errorf("a cleaner that left something: %v, removed %v", err, g2.fs.removed)
 	}
 }
 

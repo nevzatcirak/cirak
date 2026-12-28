@@ -173,3 +173,22 @@ func TestArchivingAnAgentIsOffUnlessTheWholeChainIsWired(t *testing.T) {
 		}
 	}
 }
+
+// Export passes on a closed refusal of its source as itself, and nothing else: an upstream error, even a workspace one, is still the export's own failure.
+func TestExportPassesOnOnlyAClosedRefusalOfItsSource(t *testing.T) {
+	w := newWorld(t, Config{})
+	for _, c := range []struct {
+		err  error
+		pass bool
+	}{
+		{&workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonAgentUnknown}, true},
+		{&workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}, false},
+		{&workspace.Error{Code: workspace.CodeForbidden}, false},
+	} {
+		_, err := Export(context.Background(), w.dir, wsA, &fakeSource{err: c.err}, 1<<20, w.now)
+		var we *workspace.Error
+		if got := errors.As(err, &we); got != c.pass {
+			t.Errorf("%v: passed on %v (%v)", c.err, got, err)
+		}
+	}
+}
