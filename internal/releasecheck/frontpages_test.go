@@ -38,3 +38,31 @@ func TestTheFrontPagesExistAndSpeakToAPerson(t *testing.T) {
 		t.Error("docs/README.md puts the developers before the users")
 	}
 }
+
+// README-USER item 3 (task #2354): a guide a user meets first holds no ADR, D- or task number and no `file:line`; what a developer needs of it is kept in a document of
+// its own under docs/internal/, not deleted.
+func TestTheUserGuidesKeepTheirDeveloperNotesUnderInternal(t *testing.T) {
+	guides := map[string]struct {
+		internal string
+		keeps    []string
+	}{
+		"docs/deploy/PUBLISHING_RUNBOOK.md": {"docs/internal/PUBLISHING.md", []string{"ADR-022-A3", "D150", "D158", "publish_protected", "CHECK-25"}},
+	}
+	for f, g := range guides {
+		doc := read(t, f)
+		for _, re := range []string{`ADR-\d`, `\bD\d{2,3}\b`, `#\d{3,}`, `\.go:\d+`, `UNVERIFIED`, `CHECK-\d`} {
+			if m := regexp.MustCompile(re).FindString(doc); m != "" {
+				t.Errorf("%s holds an inner reference %q", f, m)
+			}
+		}
+		if !strings.Contains(doc, strings.TrimPrefix(g.internal, "docs/")) {
+			t.Errorf("%s does not point a developer at %s", f, g.internal)
+		}
+		in := read(t, g.internal)
+		for _, k := range g.keeps {
+			if !strings.Contains(in, k) {
+				t.Errorf("%s does not keep %q", g.internal, k)
+			}
+		}
+	}
+}
