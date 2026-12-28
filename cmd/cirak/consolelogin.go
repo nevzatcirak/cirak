@@ -85,7 +85,7 @@ func runConsoleLogin(args []string, d consoleDeps) int {
 		return 0
 	}
 	if len(cfg.Providers) != 1 {
-		fmt.Fprintln(d.stderr, "cirak console login: console.login_providers must hold exactly one provider")
+		fmt.Fprintln(d.stderr, "cirak console login: the provider is not set: console.login_providers must hold exactly one provider, or console.login_settings_file must hold the settings written from the Sign-in page")
 		return 1
 	}
 	p := cfg.Providers[0]

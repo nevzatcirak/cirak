@@ -349,6 +349,7 @@ func execRows(execs []Execution, red *Redactor) (out []execRow, truncated string
 			row.TokensText, row.CostText = declaredText(tokensText(u)), declaredText(costText(u))
 		}
 		row.StopText = displayText(red, e.Stop, maxStopRunes)
+		row.TroubleText = displayText(red, e.Trouble, maxStopRunes)
 		if e.Current {
 			row.Report = buildReport(e.Liveness, e.UnavailableSince)
 			row.Perm = permissionRow(e.Permission)
