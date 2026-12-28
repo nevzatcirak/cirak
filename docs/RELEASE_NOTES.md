@@ -16,6 +16,47 @@ operator must do.
 - **The way out, for a provider you named yourself:** set **`console.login_allow_private_issuer`** (`CIRAK_CONSOLE_LOGIN_ALLOW_PRIVATE_ISSUER=1`) in the operator's own configuration. It lets the console call a loopback, private, unique-local or carrier-grade NAT address; a link-local address (the cloud metadata address is there), multicast and reserved ranges are never allowed. **It counts only for `console.login_providers`:** a provider typed on the Sign-in page (`console.login_settings_file`) must always be at a public address, and the key is then ignored with a warning in `config check`.
 - Under `console.login = oidc` alone a provider that fails this way locks the console until you set the key or run `cirak console login reset`; under `both` the forward-auth path stays.
 
+### Before you upgrade
+
+1. **Nothing is switched on by the upgrade, and no file needs to be copied.** Every new key below is unset by default and an unset key leaves the Bridge byte for byte as it was. Two things can still change what you see without a key: the out-of-memory sentence (below) and the output of `cirak oauth list`/`revoke` (above).
+2. **A sign-in provider on a private address:** read "The console calls a provider only at an address it may call" above before you upgrade; it can lock a `console.login = oidc` console out.
+3. **The out-of-memory sentence asks the container daemon a question it did not ask before:** `GET /events` with a closed filter (the harness container, the event `oom`, the run's own time window). If you put a filtering proxy in front of the daemon's socket, it must let that call through; if it does not, the sentence is simply not said for that run and nothing else fails (UNVERIFIED on a real daemon: no daemon was used to write this).
+4. **If you use the console login, keep the way back in:** `console.login = both` keeps the forward-auth path, and `cirak console login reset` works whatever the page did and needs no restart.
+
+### What you will see
+
+- **The Sign-in page** (`https://<console host>/signin`, the **Sign-in** item of the console's menu; there when `console.login` is configured or `console.login_socket` is set). It says in words where the sign-in stands, offers the one next step as a button (test, turn on, turn off), lists the linked sign-ins as short fingerprints with an **Unlink** button, and has **Link another sign-in**. It works on a phone. Turning on, linking and saving the settings ask for **a one-time code** from `cirak console login code` (works once, ten minutes). Keys: `console.login_socket` (the buttons), `console.login_state_file` (now checked like the gate's secret: its directories must be private to the service user), and `console.login_settings_file` (a form for the issuer, client ID, client secret and your subject, written once, the secret to a file of its own, **the provider is `draft` after every save and the console must be restarted to read it**).
+- **A step-up on Approve is built in the gate** (ADR-031 A4 L3, `/login/oidc/stepup`): a fresh login (`prompt=login`, `max_age=0`, the provider's `auth_time` checked) that an approval of the connector's OAuth request would need, single use and ten minutes. **It is not asked by anything yet** (see "What is off").
+- **A session belongs to one turn-on.** The state file has a new key `epoch`, set when the provider is turned on; turning it off, a reset or a change of the settings ends every session made through the provider.
+- **When an agent's run is killed for lack of memory** (the daemon's own `oom` event inside the run's window), `get_execution_result` carries the error `<code>: workspace_out_of_memory: <sentence>` and the console's execution row shows the sentence, also for the second kill after a person raised the memory in place. A run that ended for another reason, or whose event the daemon no longer holds, says nothing about memory.
+- **Small things (NITS-26):** the Sign-in page says what an unlink and a link from another host cost; the shell code's help says what it is for; guards that were unpinned now have tests.
+- **A document for the machines' Traefik:** `docs/deploy/MACHINES_TRAEFIK.md` says what the reverse proxy must do for the machines (a TCP router with `HostSNI` and TLS passthrough, `inFlightConn`, PROXY protocol v2), and a read-only probe `scripts/probe-traefik-real-address.sh` for your own server.
+
+### What is off in this release
+
+- **Workspaces on several machines.** `machines.listen` and `machines.registry_file` open a loopback-only listener (both unset: nothing is opened; a half-set pair is refused). **Nothing in the Bridge asks a machine for anything yet**, there is no pairing, and the address-approval package (`internal/machineaddr`) is called by nothing in the running program. Do not set the keys on a production host in this release.
+- **The step-up on Approve** exists in the gate but Approve does not ask it; Approve still needs its pairing code as in rc.25.
+- **Editing the provider from the page** needs `console.login_settings_file` (and not `console.login_providers`: both set is refused at the start and by `cirak config check`). Without it the identities stay in `console.login_providers`.
+- **Shyntr** is not supported (a later slice, L4) and has not been tried.
+
+### Going back to rc.25
+
+Stop the service, install rc.25, start it. rc.25 reads every record of this release, **except** what is listed here:
+
+1. **The sign-in state file** has the keys `epoch` and `linked`, which rc.25's strict reader refuses (details in "Going back to rc.24" above): the provider is then not on and the proxy path stays open, but nobody can sign in through the provider. Before you go back, run `cirak console login reset`, and after the downgrade test the provider and turn it on again.
+2. **New keys in `config.json`** are refused by rc.25 (`unknown config key`): `console.login_socket`, `console.login_settings_file`, `console.login_allow_private_issuer`, `machines.listen` and `machines.registry_file`. Take them out first. In an environment file or a unit drop-in rc.25 only warns and ignores them.
+3. **A provider you entered on the Sign-in page** lives in the settings file (and its `.secret` file), which rc.25 never reads: after the downgrade the console has no provider until you put it in `console.login_providers` yourself. Set `console.login = proxy` before you go back if the provider was the only way you meant to sign in, and keep the two files; they are not deleted.
+4. **The out-of-memory sentence, the Sign-in page and the Traefik document** have no state to undo.
+
+### Known limits
+
+- **The console must be restarted** after the provider's settings are saved on the page; a restart is a terminal step. Turning on and linking also need a code from a shell: a person who uses no terminal cannot finish the first setup alone.
+- **People sign in at `/login/oidc/start` and out at `/login/oidc/logout`;** there is no button for either yet.
+- **A failed login shows only a closed word** ("forbidden", "login unavailable"); the reason is in the journal.
+- **Traefik:** the CI case ran a real Traefik 3.8.3 on a plain Linux host. What `mode: host` in Swarm does to the client's address is UNVERIFIED and has the probe.
+- **The out-of-memory sentence relies on the daemon's recent events,** which it keeps in memory only and loses at its restart; a kill whose event is gone is not said (UNVERIFIED on a real daemon).
+- **This part is refreshed at the cut:** what is merged by then moves in; what is not (the pairing with the fingerprint, the archive button of one agent, the Keycloak guide) is not here.
+
 ### Going back to rc.24: three corrections to the rc.25 text below (WALK-UP25)
 
 The rc.25 notes (below) are left as they were cut; read item 3 of "Before you upgrade" with these three things added. They are about going back from rc.25 or rc.26 to rc.24.
