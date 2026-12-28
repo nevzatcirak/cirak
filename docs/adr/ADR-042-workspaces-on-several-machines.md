@@ -6,6 +6,8 @@ then **Windows**; everything is managed from the console and the person says the
 D129 (limits per project) and D130 (a stack of several projects) as constraints. It changes **no D-item**; the questions for the maintainer are in section 12. Facts are marked **VERIFIED** (read in the code of
 `main` `049da4a3`, or read on the page named, 2026-12-26) or **UNVERIFIED** (from memory, from a summary, or not tried). Nothing was run: no second machine, no daemon, no VM.
 
+**Amendment A2 (NODE-1, task #2372, D180 and D181, PROPOSED): a second computer joins from a page, not a terminal: the node form, its page, removal of a machine that stays away, and placement are in [ADR-042-A2-the-node-form.md](ADR-042-A2-the-node-form.md).**
+
 ## 1. What this is, in one paragraph
 
 A **machine** is a computer of the person that runs the same `cirak` binary in a second mode, `cirak machine join`. It dials **out** to the one Cirak over HTTPS (no open port at home, behind NAT and a VPN), pairs
