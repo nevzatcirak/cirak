@@ -3,3 +3,5 @@
 .env
 dist/
 /cirak
+__pycache__/
+*.pyc
