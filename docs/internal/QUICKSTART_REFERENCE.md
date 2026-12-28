@@ -22,18 +22,17 @@ everything runs inside a WSL2 Linux distribution.
 
 ## 1. Install
 
-The first public tag is **v0.1.0**. The GitHub release assets and the four channels below exist from that tag; the
-repository rename to `nevzatcirak/cirak` is a maintainer step done last (ADR-026 §2.4). Until then use §1.5 (build
-from source).
+Until **v0.1.0** there are only release candidates. They install with `install.sh` (§1.1); put the newest tag from the
+[releases page](https://github.com/nevzatcirak/cirak/releases) in both places. The other channels below work from v0.1.0 on.
 
 ### 1.1 `install.sh` (GitHub Releases)
 
 Download and inspect the released script (the page also shows the `curl | sh` form):
 
 ```sh
-curl -fsSL https://github.com/nevzatcirak/cirak/releases/latest/download/install.sh -o install.sh
+curl -fsSL https://github.com/nevzatcirak/cirak/releases/download/v0.1.0-rc.26/install.sh -o install.sh
 less install.sh
-sh install.sh
+sh install.sh --version v0.1.0-rc.26
 ```
 
 The script installs `$HOME/.local/bin/cirak` by default, or `/usr/local/bin/cirak` with `--system` (sudo only for
@@ -51,7 +50,7 @@ cosign bundle of `checksums.txt` when `cosign` is on the PATH; a mismatch or a f
 sha256sum --ignore-missing -c checksums.txt
 cosign verify-blob \
   --bundle checksums.txt.sigstore.json \
-  --certificate-identity "https://github.com/nevzatcirak/cirak/.github/workflows/release.yml@refs/tags/v0.1.0" \
+  --certificate-identity "https://github.com/nevzatcirak/cirak/.github/workflows/release.yml@refs/tags/v0.1.0-rc.26" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   checksums.txt
 gh attestation verify cirak_linux_amd64.tar.gz -R nevzatcirak/cirak   # optional, needs gh
@@ -619,9 +618,9 @@ Cirak at a Windows-side OpenCode binary.
 After the v0.1.0 release exists (the channels are release assets; before then build from source):
 
 ```sh
-curl -fsSL https://github.com/nevzatcirak/cirak/releases/latest/download/install.sh -o install.sh
+curl -fsSL https://github.com/nevzatcirak/cirak/releases/download/v0.1.0-rc.26/install.sh -o install.sh
 less install.sh
-sh install.sh                 # $HOME/.local/bin/cirak; "sh install.sh --system" uses /usr/local/bin and sudo
+sh install.sh --version v0.1.0-rc.26   # $HOME/.local/bin/cirak; "sh install.sh --system" uses /usr/local/bin and sudo
 export PATH="$HOME/.local/bin:$PATH"   # if the installer says the directory is not on PATH
 cirak version
 ```

@@ -1117,7 +1117,9 @@ func TestChannelsWorkflowHasNoInjectionNoUnpinnedWorkAndNoOtherPublication(t *te
 
 func TestChannelsRunbookAndReadmeNameTheChannelsAndTheNewRepository(t *testing.T) {
 	readme := read(t, "README.md")
-	for _, want := range []string{"brew install nevzatcirak/tap/cirak", "@nevzatcirak/cirak", "https://github.com/nevzatcirak/cirak.git", "docs/deploy/CHANNELS_RUNBOOK.md"} {
+	// README-USER (task #2354): the README is for the people who use Cirak; it keeps what protects them (the repository's address, the channels) and no longer has to name
+	// the inner runbook of the channels.
+	for _, want := range []string{"brew install nevzatcirak/tap/cirak", "@nevzatcirak/cirak", "https://github.com/nevzatcirak/cirak/"} {
 		if !strings.Contains(readme, want) {
 			t.Errorf("README.md lacks %q", want)
 		}
