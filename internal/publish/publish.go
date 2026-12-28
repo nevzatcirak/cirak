@@ -73,6 +73,8 @@ const (
 	WordWorkspaceGone    = "publish_workspace_gone"
 	WordCodeowners       = "publish_codeowners_change"
 	WordTokenScope       = "publish_token_scope"
+	WordTypeChanged      = "publish_type_changed" // D168: a published branch keeps its type
+	WordNameClash        = "publish_name_clash"   // D168: the record gives that branch name to another workspace or agent
 )
 
 var sentences = map[string]string{
@@ -84,10 +86,12 @@ var sentences = map[string]string{
 	WordLimit:             "too many publications this hour",
 	WordNoCommits:         "nothing new on the agent's branch",
 	WordBadBundle:         "the agent's branch could not be accepted as a safe bundle",
-	WordNotDescendant:     "the agent's branch does not descend from a commit the Bridge knows; if the agent rewrote its history, delete the branch cirak/<workspace>/<agent> on GitHub (it is the Bridge's own) and publish again",
+	WordNotDescendant:     "the agent's branch does not descend from a commit the Bridge knows; if the agent rewrote its history, delete the branch the Bridge made for it on GitHub (it is the Bridge's own) and publish again",
 	WordTooBig:            "the agent's branch is larger than a publication may be",
 	WordWorkflowChange:    "this branch changes the repository's CI workflows; the Bridge's token has no right to, and does not publish them: push it by hand",
 	WordNameTaken:         "a branch of that name exists that the Bridge did not make",
+	WordTypeChanged:       "this branch is published under another type (feat, fix, ...) and keeps it: leave `type` out, or give the type it has",
+	WordNameClash:         "the branch name that follows from this workspace and agent is already another one's (a workspace and agent whose names join into the same words): give the workspace or the agent another name",
 	WordRemoteChanged:     "the remote branch changed or refused the push; nothing was forced",
 	WordProtected:         "the target is protected",
 	WordUnreachable:       "GitHub could not be reached",
@@ -97,7 +101,7 @@ var sentences = map[string]string{
 	WordTimeout:           "the publication took longer than the Bridge allows and was stopped",
 	WordPRLimit:           "this project has as many open pull requests from Cirak as the Bridge allows (or more open pull requests than one page of GitHub's list, which the Bridge does not count): merge or close some first",
 	WordCloneUnsafe:       "the Bridge's clone of the project is not as the Bridge made it",
-	WordBaseLost:          "the agent's repository no longer has the commit the Bridge published last (a workspace made again?); delete the branch cirak/<workspace>/<agent> on GitHub (it is the Bridge's own) and publish again",
+	WordBaseLost:          "the agent's repository no longer has the commit the Bridge published last (a workspace made again?); delete the branch the Bridge made for it on GitHub (it is the Bridge's own) and publish again",
 	WordCloneFull:         "the Bridge's clone of the project holds too much of published branches already; the operator frees it",
 	WordRecordDamaged:     "the Bridge's record of this project's publications cannot be read; the operator looks at published.json in the registry directory",
 	WordPublicRepo:        "this repository is public, or the Bridge cannot tell whether it is; the project's switch must say yes to publishing there (a branch is read by everyone the moment it is pushed)",
@@ -276,12 +280,13 @@ type Request struct {
 	WorkspaceID workspace.ID
 	Agent       string
 	PR          *PullRequest // PUB-2: the pull request to open (or find) for the branch; nil for none
+	Type        string       // D168: the branch type (feat, fix, ...); "" keeps the recorded type, or feat for a branch that has none
 	Key         string       // the tool's idempotency_key: a replay of a finished publication returns its recorded outcome and touches neither GitHub nor the workspace
 }
 
 // Result is a successful publication.
 type Result struct {
-	Branch   string // cirak/<workspace>/<agent>
+	Branch   string // <type>/cirak-<workspace>[-<agent>] (D168), or cirak/<workspace>/<agent> for a branch published before
 	Base     string
 	Tip      string
 	Commits  int
@@ -378,7 +383,7 @@ func BranchName(ws, agent string) string {
 // Publish publishes the agent's branch. The refusal or failure is a closed word; the audit line is written whatever the outcome.
 func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *Error) {
 	cfg := p.cfg()
-	branch := BranchName(req.Workspace, req.Agent)
+	branch := "" // D168: known once the record is read (a recorded branch keeps its name); the audit line says what it was when the call ended
 	defer func() {
 		out := "pushed"
 		switch {
@@ -392,7 +397,7 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 	if e := p.personsGate(ctx, cfg, req, true); e != nil {
 		return res, e
 	}
-	if branch == "" || req.Project == "" || ctx.Err() != nil || filepath.Base(req.Project) != req.Project || req.Project == ".." || req.Project == "." {
+	if !nameShape.MatchString(req.Workspace) || !agentShape.MatchString(req.Agent) || (req.Type != "" && !ValidType(req.Type)) || req.Project == "" || ctx.Err() != nil || filepath.Base(req.Project) != req.Project || req.Project == ".." || req.Project == "." {
 		return res, fail(WordBadBundle)
 	}
 	if !credentialSet(cfg) {
@@ -419,10 +424,11 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 		if rerr != nil {
 			return res, fail(WordRecordDamaged)
 		}
-		for _, e := range rec0.Entries {
+		for k0, e := range rec0.Entries {
 			if e.Key != kh {
 				continue
 			}
+			branch = rec0.branchOf(k0, e)
 			if e.Input != ih {
 				return res, fail(WordKeyConflict)
 			}
@@ -454,6 +460,10 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 	rec, rerr := loadRecord(cfg.RegistryDir, req.Project)
 	if rerr != nil {
 		return res, fail(WordRecordDamaged)
+	}
+	var berr0 *Error
+	if branch, berr0 = rec.chooseBranch(req.WorkspaceID, req.Workspace, req.Agent, req.Type); berr0 != nil {
+		return res, berr0
 	}
 	last, pend, _ := rec.lookup(req.WorkspaceID, req.Workspace, req.Agent)
 	if last != "" || pend != "" {
@@ -817,7 +827,7 @@ func (p *Publisher) accept(ctx context.Context, cfg Config, req Request, branch 
 		already = f[0] == tip // the push (or an earlier attempt of this very tip) landed: nothing to push
 	}
 	// the intent first, then the push (A3 3.1 step 6)
-	if err := saveRecord(cfg.RegistryDir, req.Project, req.WorkspaceID, req.Workspace, req.Agent, func(e *entry) { e.Pending = tip; req.stamp(e) }, p.now()); err != nil {
+	if err := saveRecord(cfg.RegistryDir, req.Project, req.WorkspaceID, req.Workspace, req.Agent, func(e *entry) { e.Pending, e.Branch = tip, branch; req.stamp(e) }, p.now()); err != nil {
 		return res, size, fail(WordBadBundle)
 	}
 	if !already {
@@ -825,7 +835,7 @@ func (p *Publisher) accept(ctx context.Context, cfg Config, req Request, branch 
 			return res, size, p.explain(ctx, cfg, req, WordRemoteChanged)
 		}
 	}
-	if err := saveRecord(cfg.RegistryDir, req.Project, req.WorkspaceID, req.Workspace, req.Agent, func(e *entry) { e.Commit, e.Pending = tip, ""; req.stamp(e) }, p.now()); err != nil {
+	if err := saveRecord(cfg.RegistryDir, req.Project, req.WorkspaceID, req.Workspace, req.Agent, func(e *entry) { e.Commit, e.Pending, e.Branch = tip, "", branch; req.stamp(e) }, p.now()); err != nil {
 		p.log.Warn("workspace_publish_record", "project", req.Project, "outcome", "failed:record") // the intent stays: the next publish reads the remote ref equal to it as already pushed
 	}
 	// the pushed branch comes back from GitHub (a real transport, objects checked on transfer) as the clone's own published ref: the next incremental bundle's base objects

@@ -26,7 +26,7 @@ var commandHelp = []commandInfo{
 	{"connect", "[--tunnel cloudflared]", "print the connector values for Claude Chat; --tunnel starts an EXPERIMENTAL Cloudflare quick tunnel (a third party sees the traffic)"},
 	{"token", "rotate [--valid-for 168h]", "write a fresh token to a new file and point the config at it; --valid-for sets its lifetime (within limits.token_max_lifetime, at most 720h)"},
 	{"oauth", "client|list|revoke|unlock --store F --owner N | pair", "the OAuth grant store (ADR-039 S1): register a client, list or revoke grants, clear the /authorize lockout; pair lists the waiting authorization requests of the running Bridge and prints one pairing code"},
-	{"publish", "forget <project> <workspace> <agent>", "forget one branch the Bridge published (ADR-022 A3): it stops calling cirak/<workspace>/<agent> its own; the branch on GitHub is not touched; run it when nothing is being published"},
+	{"publish", "forget <project> <workspace> <agent>", "forget one branch the Bridge published (ADR-022 A3): it stops calling that workspace and agent's branch its own; the branch on GitHub is not touched; run it when nothing is being published"},
 	{"upgrade", "", "download and verify the signed release (cosign bundle over checksums.txt) and replace the running binary; --channel stable|rc picks the latest release or the newest published rc; --if-idle skips instead of forcing; --insecure-checksum-only for sha256 only"},
 	{"autoupdate", "on [--channel stable|rc] | off | status", "opt-in: a daily timer runs the verified upgrade on a channel, only when nothing is in flight, and rolls back on a failed start (systemd user timer or launchd agent)"},
 	{"uninstall", "", "remove the user service file Cirak wrote (--purge: also its own config, token and state)"},

@@ -38,7 +38,7 @@ func TestTheCardListsTheLastPublishesNewestFirstWithoutAPathOrAnUrl(t *testing.T
 	if err != nil || len(got) != 3 {
 		t.Fatalf("%v %+v", err, got)
 	}
-	want := []Published{{"main", "a2", c2[:12], "2026-12-27T12:00:00Z", false}, {"other", "a1", c3[:12], "2026-12-27T11:00:00Z", true}, {"main", "a1", c1[:12], "2026-12-27T10:00:00Z", false}}
+	want := []Published{{"main", "a2", c2[:12], "2026-12-27T12:00:00Z", false, "cirak/main/a2"}, {"other", "a1", c3[:12], "2026-12-27T11:00:00Z", true, "cirak/other/a1"}, {"main", "a1", c1[:12], "2026-12-27T10:00:00Z", false, "cirak/main/a1"}}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Errorf("%d: %+v, want %+v", i, got[i], want[i])
@@ -139,14 +139,14 @@ func TestAForgottenBranchStaysOnGitHubAndIsRefusedAsATakenName(t *testing.T) {
 	if e != nil || n != 1 {
 		t.Fatalf("%d %v", n, e)
 	}
-	if got := r.remoteRef("refs/heads/cirak/main/a1"); got != tip {
+	if got := r.remoteRef("refs/heads/feat/cirak-main"); got != tip {
 		t.Errorf("the branch on GitHub was touched: %q", got)
 	}
 	commit(t, r.agent, "f2.txt", "2\n")
 	if _, err := r.pub.Publish(context.Background(), r.req()); word(err) != WordNameTaken {
 		t.Errorf("after a forget: %q", word(err))
 	}
-	if got := r.remoteRef("refs/heads/cirak/main/a1"); got != tip {
+	if got := r.remoteRef("refs/heads/feat/cirak-main"); got != tip {
 		t.Errorf("the refused publication moved the branch: %q", got)
 	}
 }

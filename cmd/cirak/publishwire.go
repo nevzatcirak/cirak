@@ -347,7 +347,7 @@ func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp
 		}
 		return mcp.PublishResult{}, fail(publish.WordNotFound)
 	}
-	req := publish.Request{Principal: principal, Project: project, Remote: rem, Workspace: ws, WorkspaceID: id, Agent: agent, Key: q.Key}
+	req := publish.Request{Principal: principal, Project: project, Remote: rem, Workspace: ws, WorkspaceID: id, Agent: agent, Type: q.Type, Key: q.Key}
 	if q.PR != nil {
 		req.PR = &publish.PullRequest{Title: q.PR.Title, Body: q.PR.Body, Draft: q.PR.Draft}
 	}

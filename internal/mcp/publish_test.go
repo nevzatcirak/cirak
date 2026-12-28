@@ -74,7 +74,7 @@ func TestPublishBranchTakesExactlyAProjectAWorkspaceAndAnAgent(t *testing.T) {
 			continue
 		}
 		props := tl.InputSchema.(map[string]any)["properties"].(map[string]any)
-		if len(props) != 5 || props["project"] == nil || props["workspace"] == nil || props["agent"] == nil || props["pull_request"] == nil || props["idempotency_key"] == nil {
+		if len(props) != 6 || props["type"] == nil || props["project"] == nil || props["workspace"] == nil || props["agent"] == nil || props["pull_request"] == nil || props["idempotency_key"] == nil {
 			t.Errorf("the input has %v", props)
 		}
 	}
@@ -276,6 +276,83 @@ func TestThePullRequestsWordsHaveTheirCodes(t *testing.T) {
 		}
 		if !strings.Contains(publishBranchDescription, word) {
 			t.Errorf("the description does not list %s", word)
+		}
+	}
+}
+
+// D168 (task #2339): the type of the branch is one of a closed list at the tool's boundary; the service gets it as given, "" when none.
+func TestPublishBranchPassesTheTypeAndRefusesOneThatIsNotOnTheList(t *testing.T) {
+	f := &fakePublisher{}
+	c, ctx := publishServer(t, false, f)
+	call := func(extra map[string]any) *sdk.CallToolResult {
+		a := map[string]any{"project": "p", "agent": "a1", "idempotency_key": "key-01234567"}
+		for k, v := range extra {
+			a[k] = v
+		}
+		r, err := c.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: a})
+		if err != nil {
+			return &sdk.CallToolResult{IsError: true}
+		}
+		return r
+	}
+	for _, typ := range []string{"feat", "fix", "docs", "refactor", "test", "perf", "chore"} {
+		if r := call(map[string]any{"type": typ}); r.IsError {
+			t.Errorf("%s refused", typ)
+		}
+	}
+	if r := call(nil); r.IsError {
+		t.Error("no type refused")
+	}
+	if n := len(f.reqs); n != 8 || f.reqs[0].Type != "feat" || f.reqs[1].Type != "fix" || f.reqs[7].Type != "" {
+		t.Fatalf("what the service got: %d %+v", n, f.reqs)
+	}
+	before := len(f.reqs)
+	for _, bad := range []string{"bug", "Feat", "feature", "", " fix", "fix/x", "feat\n", "build", "ci", "style", "revert"} {
+		if bad == "" { // an empty type is the same as none
+			continue
+		}
+		if r := call(map[string]any{"type": bad}); !r.IsError {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if len(f.reqs) != before {
+		t.Errorf("a type that is not on the list reached the service")
+	}
+}
+
+func TestPublishBranchSchemaListsTheTypesAndTheDescriptionSaysTheNames(t *testing.T) {
+	c, ctx := publishServer(t, false, &fakePublisher{})
+	tools, _ := c.ListTools(ctx, nil)
+	found := false
+	for _, tl := range tools.Tools {
+		if tl.Name != "publish_branch" {
+			continue
+		}
+		found = true
+		ty := tl.InputSchema.(map[string]any)["properties"].(map[string]any)["type"].(map[string]any)
+		en, _ := ty["enum"].([]any)
+		if len(en) != 7 || en[0] != "feat" || en[1] != "fix" {
+			t.Errorf("the enum: %v", ty)
+		}
+	}
+	if !found {
+		t.Fatal("no tool")
+	}
+	for _, w := range []string{"<type>/cirak-<workspace>", "<type>/cirak-<workspace>-<agent>", "feat by default", "keeps its type", "publish_type_changed", "publish_name_clash"} {
+		if !strings.Contains(publishBranchDescription, w) {
+			t.Errorf("the description lacks %q", w)
+		}
+	}
+	if strings.Contains(publishBranchDescription, "(cirak/<workspace>/<agent>)") {
+		t.Error("the description still names the old branch")
+	}
+	// only publish_branch takes a type
+	for _, tl := range tools.Tools {
+		if tl.Name == "publish_branch" {
+			continue
+		}
+		if props, ok := tl.InputSchema.(map[string]any)["properties"].(map[string]any); ok && props["type"] != nil {
+			t.Errorf("%s takes a type", tl.Name)
 		}
 	}
 }

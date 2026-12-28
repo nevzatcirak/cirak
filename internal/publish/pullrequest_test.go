@@ -183,7 +183,7 @@ func (f *fakeGH) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "big":
 			w.WriteHeader(201)
 			// valid JSON with what a careless reader would accept, then more than the bound of padding: only the bound refuses it
-			_, _ = w.Write([]byte(`{"number": 8, "head": {"ref": "cirak/main/a1"}}` + strings.Repeat(" ", 2<<20)))
+			_, _ = w.Write([]byte(`{"number": 8, "head": {"ref": "feat/cirak-main"}}` + strings.Repeat(" ", 2<<20)))
 		case "slow":
 			select {
 			case <-r.Context().Done():
@@ -280,7 +280,7 @@ func TestAPullRequestIsOpenedAsADraftOfTheBridgesBranchAgainstTheDefaultBranch(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.remoteRef("refs/heads/cirak/main/a1") != tip {
+	if r.remoteRef("refs/heads/feat/cirak-main") != tip {
 		t.Fatal("the branch was not pushed")
 	}
 	if res.PR == nil || res.PR.Number != 7 || res.PR.URL != "https://github.com/org/repo/pull/7" || !res.PR.Draft || res.PR.Existing || res.PR.Word != "" {
@@ -291,7 +291,7 @@ func TestAPullRequestIsOpenedAsADraftOfTheBridgesBranchAgainstTheDefaultBranch(t
 	}
 	p := f.posts[0]
 	body, _ := p["body"].(string)
-	if p["head"] != "cirak/main/a1" || p["base"] != "main" || p["draft"] != true || p["title"] != "Add f1" || len(p) != 5 {
+	if p["head"] != "feat/cirak-main" || p["base"] != "main" || p["draft"] != true || p["title"] != "Add f1" || len(p) != 5 {
 		t.Errorf("the request %v", p)
 	}
 	if !strings.HasPrefix(body, "The agent's work.") || !strings.HasSuffix(body, "Opened by Cirak from workspace `main`, agent `a1`; the merge is the maintainer's.") {
@@ -324,7 +324,7 @@ func TestADraftIsTheDefaultButAReadyPullRequestMayBeAskedFor(t *testing.T) {
 
 func TestAnOpenPullRequestOfTheHeadIsReturnedAndNeverMadeTwice(t *testing.T) {
 	r, f := prRig(t)
-	f.open = []ghPR{{Number: 3, Ref: "cirak/main/a1", Repo: "org/repo"}, {Number: 4, Ref: "cirak/main/a1", Repo: "fork/repo"}}
+	f.open = []ghPR{{Number: 3, Ref: "feat/cirak-main", Repo: "org/repo"}, {Number: 4, Ref: "feat/cirak-main", Repo: "fork/repo"}}
 	commit(t, r.agent, "f1.txt", "1\n")
 	res, err := r.pub.Publish(context.Background(), r.prReq("Add f1", ""))
 	if err != nil {
@@ -371,7 +371,7 @@ func TestAMentionOrABadTextIsRefusedBeforeAnythingMoves(t *testing.T) {
 		if word(err) != c.want {
 			t.Errorf("%q %q: %v, want %s", c.title, c.body, err, c.want)
 		}
-		if r.remoteRef("refs/heads/cirak/main/a1") != "" || f.count("") != 0 || len(r.b.asks) != 0 {
+		if r.remoteRef("refs/heads/feat/cirak-main") != "" || f.count("") != 0 || len(r.b.asks) != 0 {
 			t.Errorf("%q: something moved before the refusal", c.title)
 		}
 	}
@@ -408,7 +408,7 @@ func TestWhenOnlyThePullRequestFailsTheBranchIsPushedAndTheAnswerSaysBoth(t *tes
 			if err != nil {
 				t.Fatalf("the publication failed as a whole: %v", err)
 			}
-			if r.remoteRef("refs/heads/cirak/main/a1") != tip || res.Tip != tip {
+			if r.remoteRef("refs/heads/feat/cirak-main") != tip || res.Tip != tip {
 				t.Fatal("the pushed branch was rolled back or not pushed")
 			}
 			if res.PR == nil || res.PR.Word != c.want || res.PR.Number != 0 || res.PR.URL != "" {
@@ -460,7 +460,7 @@ func TestTheOpenPullRequestsAreCountedFromGitHubAndTheRecord(t *testing.T) {
 	if word(err) != WordPRLimit {
 		t.Fatalf("%v, want %s", err, WordPRLimit)
 	}
-	if r.remoteRef("refs/heads/cirak/main/a1") != "" || len(r.b.asks) != 0 || f.count("POST") != 0 {
+	if r.remoteRef("refs/heads/feat/cirak-main") != "" || len(r.b.asks) != 0 || f.count("POST") != 0 {
 		t.Error("something moved before the refusal")
 	}
 	r.cfg.MaxOpenPRs = 3 // the third, unlisted, and the others are not counted
@@ -476,7 +476,7 @@ func TestMoreOpenPullRequestsThanOnePageFailClosed(t *testing.T) {
 		f.list = mode
 		commit(t, r.agent, "f1.txt", "1\n")
 		_, err := r.pub.Publish(context.Background(), r.prReq("Add f1", ""))
-		if word(err) != WordPRLimit || r.remoteRef("refs/heads/cirak/main/a1") != "" || f.count("POST") != 0 {
+		if word(err) != WordPRLimit || r.remoteRef("refs/heads/feat/cirak-main") != "" || f.count("POST") != 0 {
 			t.Errorf("%s: %v", mode, err)
 		}
 	}
@@ -486,7 +486,7 @@ func TestALookupThatFailsBeforeThePushRefusesAndPushesNothing(t *testing.T) {
 	r, f := prRig(t)
 	f.list = "500"
 	commit(t, r.agent, "f1.txt", "1\n")
-	if _, err := r.pub.Publish(context.Background(), r.prReq("Add f1", "")); word(err) != WordUnreachable || r.remoteRef("refs/heads/cirak/main/a1") != "" || len(r.b.asks) != 0 {
+	if _, err := r.pub.Publish(context.Background(), r.prReq("Add f1", "")); word(err) != WordUnreachable || r.remoteRef("refs/heads/feat/cirak-main") != "" || len(r.b.asks) != 0 {
 		t.Fatalf("%v", err)
 	}
 }
@@ -561,7 +561,7 @@ func TestAHelperThatGivesNoTokenOrABadOneRefusesBeforeThePush(t *testing.T) {
 		}
 		_ = os.WriteFile(r.cfg.Helper, []byte(script), 0o700)
 		commit(t, r.agent, "f1.txt", "1\n")
-		if _, err := r.pub.Publish(context.Background(), r.prReq("Add f1", "")); word(err) != WordNoCredential || r.remoteRef("refs/heads/cirak/main/a1") != "" || f.count("") != 0 {
+		if _, err := r.pub.Publish(context.Background(), r.prReq("Add f1", "")); word(err) != WordNoCredential || r.remoteRef("refs/heads/feat/cirak-main") != "" || f.count("") != 0 {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -647,7 +647,7 @@ func TestWithoutAGitHubClientAPullRequestIsRefusedBeforeThePush(t *testing.T) {
 	r, _ := prRig(t)
 	r.pub.UseGitHub(nil)
 	commit(t, r.agent, "f1.txt", "1\n")
-	if _, err := r.pub.Publish(context.Background(), r.prReq("Add f1", "")); word(err) != WordOff || r.remoteRef("refs/heads/cirak/main/a1") != "" {
+	if _, err := r.pub.Publish(context.Background(), r.prReq("Add f1", "")); word(err) != WordOff || r.remoteRef("refs/heads/feat/cirak-main") != "" {
 		t.Fatalf("%v", err)
 	}
 }
@@ -667,7 +667,7 @@ func TestTheBaseIsTheDefaultBranchOfTheBridgesClone(t *testing.T) {
 			t.Fatal(err)
 		}
 		commit(t, r.agent, "f1.txt", "1\n")
-		if _, err := r.pub.Publish(context.Background(), r.prReq("Add f1", "")); word(err) != WordCloneUnsafe || r.remoteRef("refs/heads/cirak/main/a1") != "" || f.count("") != 0 {
+		if _, err := r.pub.Publish(context.Background(), r.prReq("Add f1", "")); word(err) != WordCloneUnsafe || r.remoteRef("refs/heads/feat/cirak-main") != "" || f.count("") != 0 {
 			t.Errorf("%s: %v", ref, err)
 		}
 	}
@@ -682,9 +682,9 @@ func TestAPublishedBranchSomebodyMovedGetsNoPullRequest(t *testing.T) {
 	}
 	other := filepath.Join(t.TempDir(), "other")
 	git(t, filepath.Dir(other), "clone", "-q", r.remote, other)
-	git(t, other, "switch", "-q", "cirak/main/a1")
+	git(t, other, "switch", "-q", "feat/cirak-main")
 	commit(t, other, "x.txt", "someone else\n")
-	git(t, other, "push", "-q", "origin", "cirak/main/a1")
+	git(t, other, "push", "-q", "origin", "feat/cirak-main")
 	r.b.fn = func(*testing.T, string) (string, docker.BundleOutcome) { return "", docker.BundleNothingNew }
 	if _, err := r.pub.Publish(context.Background(), r.prReq("Add f1", "")); word(err) != WordNameTaken || f.count("POST") != 0 {
 		t.Fatalf("%v", err)

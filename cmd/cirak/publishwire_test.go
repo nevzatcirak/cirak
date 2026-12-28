@@ -392,3 +392,15 @@ func TestTheDoctorSaysWhenTheTokenFilesDirectoryIsNotUsable(t *testing.T) {
 		t.Errorf("%q", out)
 	}
 }
+
+// D168 (task #2339): the tool's list of branch types and the publisher's are one list, in one order, and the Bridge's publishers' words are all in the tool's description.
+func TestTheToolsBranchTypesAndThePublishersAreOneList(t *testing.T) {
+	if strings.Join(mcp.PublishTypes, ",") != strings.Join(publish.BranchTypes, ",") {
+		t.Errorf("the tool %v, the publisher %v", mcp.PublishTypes, publish.BranchTypes)
+	}
+	for _, ty := range publish.BranchTypes {
+		if !publish.ValidType(ty) || publish.NewBranchName(ty, "main", "a1", true) != ty+"/cirak-main" {
+			t.Errorf("%s", ty)
+		}
+	}
+}
