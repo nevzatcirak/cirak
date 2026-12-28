@@ -21,15 +21,15 @@ func TestTheReadmeSaysOnlyWhatIsTrue(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"with a token",                                  // the connector needs the token
-		"your sign-in",                                  // the console sits behind a sign-in the user sets up
-		"in a container",                                // agents in a container workspace
-		"`cirak/<workspace>/<agent>`",                   // the branch the Bridge names itself, never main
-		"releases/download/v0.1.0-rc.",                  // a release candidate is installed by its tag: GitHub's latest skips pre-releases
-		"--version v0.1.0-rc.",                          // install.sh's default is the latest release, which a pre-release is not
-		"https://github.com/nevzatcirak/cirak/releases", // where the newest tag is
-		"container runtime",                             // the container is a choice
-		"docs/deploy/CONSOLE.md",                        // the console guide
+		"with a token",                                    // the connector needs the token
+		"your sign-in",                                    // the console sits behind a sign-in the user sets up
+		"in a container",                                  // agents in a container workspace
+		"`cirak/<workspace>/<agent>`",                     // the branch the Bridge names itself, never main
+		"releases/download/v0.1.0-rc.",                    // a release candidate is installed by its tag: GitHub's latest skips pre-releases
+		"--version v0.1.0-rc.",                            // install.sh's default is the latest release, which a pre-release is not
+		"(https://github.com/nevzatcirak/cirak/releases)", // where the newest tag is: the link itself, not the download URL
+		"container runtime",                               // the container is a choice
+		"docs/deploy/CONSOLE.md",                          // the console guide
 	} {
 		if !strings.Contains(readme, want) {
 			t.Errorf("the README does not say %q", want)

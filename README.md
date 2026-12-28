@@ -9,9 +9,9 @@
 ## What you can do with it
 
 - **Hand out work in plain words.** Start an agent, ask how it is going, read what it did, send it back with a correction, all in one conversation.
-- **Keep every project in its own container.** Each workspace has the project's tools, its own limits, and a copy of the code for every agent, so agents do not step on each other.
+- **Keep every project in its own container**, once you choose the container runtime. Each workspace has the project's tools, its own limits, and a copy of the code for every agent, so agents do not step on each other.
 - **Work with the agents you already use.** Claude Code and OpenCode, with your own accounts.
-- **Get a pull request, not a pile of files.** Cirak publishes an agent's branch and opens a draft pull request. It never pushes to `main`.
+- **Get a pull request, not a pile of files.** When you ask, Cirak publishes an agent's work to a branch it names itself, `cirak/<workspace>/<agent>`, and opens a draft pull request. It never pushes to `main`.
 - **See everything in the browser.** Sessions, changes, workspaces and settings in one console, on the phone too, with VS Code one click away.
 
 ## How it works
@@ -31,7 +31,7 @@ curl -fsSL https://github.com/nevzatcirak/cirak/releases/download/v0.1.0-rc.26/i
 sh install.sh --version v0.1.0-rc.26
 ```
 
-The script checks what it downloads before it installs anything. From v0.1.0 on, these work as well:
+Until v0.1.0 there are only release candidates: take the newest tag from the [releases page](https://github.com/nevzatcirak/cirak/releases) and put it in both places. The script checks what it downloads before it installs anything. From v0.1.0 on, these work as well:
 
 ```sh
 brew install nevzatcirak/tap/cirak
@@ -75,10 +75,10 @@ The [quickstart](docs/QUICKSTART.md) takes you through each step.
 
 ## Safety
 
-- Cirak listens only on your own machine until you decide otherwise, and nothing gets in without a login.
-- Agents that may write files and run commands do so inside a container.
-- Tokens are entered once and are never shown again, not in the console and not in the chat.
-- Publishing is off until you switch it on, for each project. An agent never sees your GitHub token.
+- Cirak listens only on your own machine until you decide otherwise. Claude reaches it only with a token, and the console only through your sign-in (your reverse proxy's, or a provider such as Keycloak).
+- With the container runtime, an agent writes files and runs commands in a container, not on your server.
+- A token you paste into the console is never shown again, not on a page and not in the chat.
+- Publishing is off until you switch it on, for each project. An agent in a container never sees your GitHub token; the publishing guide says how to protect `main` from an agent that runs as your own user.
 
 Found a security problem? Please report it privately, as [SECURITY.md](SECURITY.md) says.
 
