@@ -3,10 +3,16 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/config"
+	"github.com/nevzatcirak/cirak/internal/console/loginsettings"
+	"github.com/nevzatcirak/cirak/internal/dashboard"
 
 	"github.com/nevzatcirak/cirak/internal/console/loginstate"
 )
@@ -110,6 +116,54 @@ func TestThePageSourceSaysATestIsGoodOnlyWithinTenMinutes(t *testing.T) {
 		if m.State != loginstate.Tested || m.TestGood != want {
 			t.Errorf("age %v: state %q good %v, want good %v", age, m.State, m.TestGood, want)
 		}
+	}
+}
+
+// LOGIN-L2b-3 (task #2262): the page source with the settings file as the source.
+
+func TestThePageSourceKnowsTheSettingsFileAsASourceAndTheFirstSetup(t *testing.T) {
+	d := t.TempDir()
+	env := map[string]string{"CIRAK_CONSOLE_LOGIN": "both", "CIRAK_CONSOLE_LOGIN_STATE_FILE": filepath.Join(d, "state.json"), "CIRAK_CONSOLE_LOGIN_SETTINGS_FILE": filepath.Join(d, "settings.json"),
+		"CIRAK_CONSOLE_HOSTS": "console.example.test", "CIRAK_CONSOLE_LOGIN_SOCKET": "/run/x"}
+	get := func() dashboard.LoginPageModel {
+		m, err := (&loginPage{env: func(k string) string { return env[k] }, now: time.Now}).LoginPage(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	m := get()
+	if len(m.Missing) != 0 || !m.Setup || !m.SettingsOn || m.Problem || m.HasSettings || m.Mode != "both" {
+		t.Fatalf("first setup: %+v", m)
+	}
+	pl, err := loginsettings.Prepare(loginsettings.Input{Issuer: "https://id.example.test", ClientID: "c1", ClientSecret: "Canary-Secret-123", Sub: "s1"}, config.ConsoleLoginProvider{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := loginsettings.Commit(env["CIRAK_CONSOLE_LOGIN_SETTINGS_FILE"], pl); err != nil {
+		t.Fatal(err)
+	}
+	m = get()
+	if m.Setup || !m.SettingsOn || !m.HasSettings || m.ClientID != "c1" || m.Issuer != "id.example.test" || m.State != "draft" || m.Problem {
+		t.Fatalf("with settings: %+v", m)
+	}
+	if fmt.Sprintf("%+v", m) != strings.ReplaceAll(fmt.Sprintf("%+v", m), "Canary-Secret-123", "") {
+		t.Fatal("the model holds the secret")
+	}
+	// both sources: the page says so and offers nothing
+	env["CIRAK_CONSOLE_LOGIN_PROVIDERS"] = l2Providers
+	if m = get(); !m.TwoSources || !m.Problem || m.SettingsOn {
+		t.Fatalf("two sources: %+v", m)
+	}
+	// the key alone: not the page's to write
+	delete(env, "CIRAK_CONSOLE_LOGIN_SETTINGS_FILE")
+	if m = get(); m.SettingsOn || m.TwoSources || m.Setup {
+		t.Fatalf("the key as the source: %+v", m)
+	}
+	// neither source: the exact keys
+	delete(env, "CIRAK_CONSOLE_LOGIN_PROVIDERS")
+	if m = get(); strings.Join(m.Missing, ",") != "console.login_providers" {
+		t.Fatalf("%+v", m)
 	}
 }
 
