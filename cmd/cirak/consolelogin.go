@@ -24,6 +24,13 @@ const consoleLoginUsage = `usage: cirak console login status [--config path]
        cirak console login reset  [--config path]   the way back in: console.login is read as proxy, the provider is draft, the identities are kept
 `
 
+// what a person with a shell must know before they press Enter (GUARDS, task #2327): a console that is running reads the state file at each request, so these commands act on it at once, with no restart and
+// no question; and a provider turned off or reset ends the sessions that were made through it.
+const (
+	consoleAppliesNow = "A running console applies this at its next request."
+	consoleSignsOut   = "Everyone who is signed in through the provider is signed out then."
+)
+
 func runConsoleLogin(args []string, d consoleDeps) int {
 	if len(args) == 0 {
 		fmt.Fprint(d.stderr, consoleLoginUsage)
@@ -81,7 +88,7 @@ func runConsoleLogin(args []string, d consoleDeps) int {
 			fmt.Fprintf(d.stderr, "cirak console login: reset: %v\n", err)
 			return 1
 		}
-		fmt.Fprintln(d.stdout, "console login reset: console.login is read as proxy, every provider is draft, the identities are kept; the forward-auth path is the way in. Restart is not needed.")
+		fmt.Fprintln(d.stdout, "console login reset: console.login is read as proxy, every provider is draft, the identities are kept; the forward-auth path is the way in. Restart is not needed. "+consoleAppliesNow+" "+consoleSignsOut)
 		return 0
 	}
 	if len(cfg.Providers) != 1 {
@@ -167,7 +174,7 @@ func runConsoleLogin(args []string, d consoleDeps) int {
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Fprintln(d.stdout, "the provider is on")
+		fmt.Fprintln(d.stdout, "the provider is on. "+consoleAppliesNow)
 		return 0
 	case "off":
 		err := st.Off(cfg.Login, set)
@@ -175,7 +182,7 @@ func runConsoleLogin(args []string, d consoleDeps) int {
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Fprintln(d.stdout, "the provider is off")
+		fmt.Fprintln(d.stdout, "the provider is off. "+consoleAppliesNow+" "+consoleSignsOut)
 		return 0
 	}
 	return 2

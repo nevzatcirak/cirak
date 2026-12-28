@@ -20,6 +20,7 @@ var liveSocketKeys = []string{
 	console.EnvWorkspacesSocket,
 	console.EnvLoginSocket,
 	console.EnvWorkersSocket,
+	envMachinesPairSocket, // FIX-2308 (review #2347 P2-1): the machines' pair socket of PR #2308, opened through admin.Listen
 }
 
 // refuseLiveSockets is the second half of the start's instance check (FIX-2324, review #2320 P2-1). The TCP bind stops a second start of the SAME address; a
