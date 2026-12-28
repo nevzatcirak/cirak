@@ -265,3 +265,30 @@ func TestTheRecordSaysWhatL3BuiltAndWhatItDoesNot(t *testing.T) {
 		t.Error("the record must end with exactly one newline")
 	}
 }
+
+// the subject must still be an identity of the list when the step-up comes back (a gate without a state file: the list is the option's)
+func TestAStepUpOfASubjectNoLongerOnTheListHoldsNothing(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{})
+	sess := r.login(t)
+	rr := &stepRig{&l2Rig{oidcRig: r}}
+	r.g.oidc.o.Identities = nil
+	if _, cb := rr.walk(t, stepReq, sess); cb == nil || cb.Code != http.StatusForbidden || !r.jr.has("refused", "stepup_identity") || rr.ok(sess, stepReq) {
+		t.Fatalf("%+v", cb)
+	}
+}
+
+func TestAnExpiredApprovalDoesNotTakeTheRoomOfANewOne(t *testing.T) {
+	r, sess := newStepRig(t, oidctest.Knobs{})
+	for i := 0; i < maxStepUps; i++ {
+		r.g.oidc.holdStepUp(bare("GET", "/", sess), "req_old_"+strings.Repeat("x", i%30)+string(rune('a'+i/30)))
+	}
+	r.advance(11 * time.Minute)
+	sess = r.login(t) // the session of the first login has expired too: a new one
+	r.g.oidc.holdStepUp(bare("GET", "/", sess), stepReq)
+	r.g.oidc.mu.Lock()
+	n := len(r.g.oidc.steps)
+	r.g.oidc.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("%d approvals held, the expired ones must be gone", n)
+	}
+}
