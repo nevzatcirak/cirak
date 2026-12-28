@@ -87,7 +87,8 @@ const (
 // A4 CN5) and the five workspace templates (workspaces socket, ADR-038 A6 TF1c, A12, A14 and STOP-BTN).
 func WriteTemplates() []string {
 	return []string{tmplRegister, tmplOnboard, tmplLimits, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop,
-		tmplWorkspaceClearCache, tmplWorkspaceRemove, tmplWorkspaceStopAnyway, tmplPublishToken, tmplPublishSwitch, tmplPublishProject, tmplPublishForget}
+		tmplWorkspaceClearCache, tmplWorkspaceRemove, tmplWorkspaceStopAnyway, tmplPublishToken, tmplPublishSwitch, tmplPublishProject, tmplPublishForget,
+		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -127,6 +128,7 @@ type writeTarget struct {
 	add                         bool // the add-worker action: its own socket, its own body
 	prof                        bool // a profile template: the profiles socket
 	wsp                         bool // a workspace template: the workspaces socket
+	login                       bool // a login template: the login socket (LOGIN-L2b-2)
 	secret                      string
 }
 
@@ -139,6 +141,9 @@ func matchWrite(raw string) (writeTarget, bool) {
 	p, _, hasQuery := strings.Cut(raw, "?")
 	if !cleanPath(p) {
 		return writeTarget{}, false
+	}
+	if t, ok := loginTemplate(p); ok {
+		return writeTarget{path: p, template: t, event: "login_" + loginAction(t), query: hasQuery, login: true}, true
 	}
 	switch p {
 	case tmplPublishToken:
@@ -220,7 +225,7 @@ func matchWrite(raw string) (writeTarget, bool) {
 
 // writeOn reports whether any write template is on.
 func (g *Gate) writeOn() bool {
-	return g.writeRT != nil || g.extRT != nil || g.profRT != nil || g.workRT != nil || g.wspRT != nil
+	return g.writeRT != nil || g.extRT != nil || g.profRT != nil || g.workRT != nil || g.wspRT != nil || g.logRT != nil
 }
 
 // rtFor is the round tripper of one template: the projects socket for the two project templates, the extensions socket for the approval; nil when that
@@ -237,6 +242,9 @@ func (g *Gate) rtFor(wt writeTarget) http.RoundTripper {
 	}
 	if wt.wsp {
 		return g.wspRT
+	}
+	if wt.login {
+		return g.logRT
 	}
 	return g.writeRT
 }
@@ -317,7 +325,7 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 		return
 	}
 	// Gates 2 and 3: the shared secret, then the identity pair (or a session of the gate's own login).
-	op, _, reason := g.authenticate(r)
+	op, via, reason := g.authenticate(r)
 	if reason != "" {
 		g.refuseWrite(w, peer, http.StatusForbidden, reason, true, t, a)
 		return
@@ -361,6 +369,13 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 			return
 		}
 	}
+	if wt.login {
+		a.Action = loginAction(wt.template)
+		if reason := loginProofRefusal(wt.template, via, buf.Bytes()); reason != "" {
+			g.refuseWrite(w, peer, http.StatusForbidden, reason, false, t, a)
+			return
+		}
+	}
 	canonical, name, ok := canonicalBody(wt, buf.Bytes())
 	if !ok {
 		g.refuseWrite(w, peer, http.StatusBadRequest, "json", false, t, a)
@@ -385,6 +400,10 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 // canonicalBody decodes the body with the projects package's own strict decoders and re-encodes it: the bytes the socket receives are the validated fields,
 // in a fixed order, and nothing else the client sent.
 func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok bool) {
+	if wt.login {
+		code, ok := DecodeLoginBody(raw)
+		return encodeLoginBody(code), "", ok
+	}
 	if wt.template == tmplWorkspaceRemove {
 		// D145 (FIX-2063): the removal alone has a body, exactly {"confirm":"<the workspace's ID>"}: the page sends what the person typed, and the Bridge checks it again
 		return removeBody(wt.name), "", decodeRemoveConfirm(raw, wt.name)
@@ -598,6 +617,9 @@ func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt write
 	if wt.prof {
 		// the answer of the profiles socket is rebuilt from its closed fields: nothing else the socket said reaches the browser or the audit
 		answer = cleanProfileAnswer(resp.StatusCode, answer)
+	}
+	if wt.login {
+		answer = cleanLoginAnswer(resp.StatusCode, answer) // the ticket of a test or a link is the only value that passes; the code never does
 	}
 	if wt.wsp || wt.pub {
 		// a publishing answer is rebuilt the same way: `{}` for a success, only the closed code and reason for a refusal; nothing the socket said beyond that reaches the browser (a token form must never echo)

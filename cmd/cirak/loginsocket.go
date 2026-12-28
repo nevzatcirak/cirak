@@ -1,0 +1,223 @@
+package main
+
+// LOGIN-L2b-2 (D161, ADR-031 A4 section 4): the Bridge's half of the console login's writes. The dedicated login socket (console.login_socket) has four POST templates,
+// /login/test, /login/on, /login/off and /login/link, and nothing else. It changes only console.login_state_file, as the Bridge's user (which must be the console's: the file is the
+// service user's, and the place check refuses another owner). No MCP tool reaches it and the admin socket never does. The shell code and the tickets are never in an audit line.
+
+import (
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"regexp"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/admin"
+	"github.com/nevzatcirak/cirak/internal/console"
+	"github.com/nevzatcirak/cirak/internal/console/loginstate"
+)
+
+// loginService is what the socket needs of the console's configuration: the one provider, the host of its flow, the mode and the state file. A nil cfg means the socket refuses everything
+// (no_provider): console.login is proxy, or the provider is not configured.
+type loginService struct {
+	cfg *console.Config
+	uid int
+	// userGate is the ADR-040 same-user rule, asked on every write, like the other write sockets.
+	userGate func() (word, detail string)
+}
+
+var loginPath = regexp.MustCompile(`^/login/(test|on|off|link)$`)
+
+const loginBodyMax = 4 << 10
+
+// loginServiceFromEnv reads the same configuration the console reads. Anything that is not a valid console configuration with one provider gives a service that refuses.
+func loginServiceFromEnv(env func(string) string) *loginService {
+	svc := &loginService{uid: os.Geteuid(), userGate: prodExtensionsGate(env, os.Geteuid(), prodProcNet)}
+	cfg, err := console.ConfigFromEnv(env)
+	if err != nil || len(cfg.Providers) != 1 || len(cfg.Hosts) == 0 || cfg.LoginStateFile == "" || (cfg.Login != "both" && cfg.Login != "oidc") {
+		return svc
+	}
+	svc.cfg = &cfg
+	return svc
+}
+
+func (s *loginService) store() *loginstate.Store {
+	return &loginstate.Store{Path: s.cfg.LoginStateFile}
+}
+
+func (s *loginService) ownerGate() (word, detail string) {
+	if s.userGate == nil {
+		return gateOwnerUnknown, "no same-user gate is configured"
+	}
+	return s.userGate()
+}
+
+// ServeHTTP is the whole socket: every check before the state is touched.
+func (s *loginService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	operator, action := "", ""
+	st := (*loginstate.Store)(nil)
+	audited := false
+	refuse := func(status int, code, reason string) {
+		writeExtJSON(w, status, map[string]any{"error_code": code, "reason": reason})
+	}
+	fail := func(act string, err error) {
+		if st != nil && !audited {
+			audited = true
+			_ = st.AuditAs(act, loginstate.OutcomeRefused, err, s.uid, operator)
+		}
+		status, code, reason := loginErrorAnswer(err)
+		refuse(status, code, reason)
+	}
+	if op := r.Header.Get("X-Cirak-Operator"); profOperatorShape.MatchString(op) {
+		operator = op
+	}
+	m := loginPath.FindStringSubmatch(r.URL.Path)
+	if m == nil || r.URL.RawQuery != "" || r.URL.RawPath != "" {
+		refuse(http.StatusNotFound, "NOT_FOUND", "path")
+		return
+	}
+	action = m[1]
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		refuse(http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method")
+		return
+	}
+	if operator == "" {
+		refuse(http.StatusForbidden, "FORBIDDEN", "operator")
+		return
+	}
+	if word, detail := s.ownerGate(); word != "" {
+		log.Printf("login socket: write refused (%s): %s", word, detail)
+		refuse(http.StatusForbidden, "FORBIDDEN", word)
+		return
+	}
+	if s.cfg == nil {
+		refuse(http.StatusConflict, "CONFLICT", "no_provider")
+		return
+	}
+	if ct := r.Header.Values("Content-Type"); len(ct) != 1 || ct[0] != "application/json" {
+		refuse(http.StatusBadRequest, "INVALID_INPUT", "content_type")
+		return
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, loginBodyMax))
+	if err != nil {
+		refuse(http.StatusBadRequest, "INVALID_INPUT", "body")
+		return
+	}
+	code, ok := console.DecodeLoginBody(raw)
+	needs := action == "on" || action == "link"
+	if !ok || needs != (code != "") { // the code is for on and link and for nothing else
+		refuse(http.StatusBadRequest, "INVALID_INPUT", "json")
+		return
+	}
+	st = s.store()
+	rec, err := st.Read()
+	if err != nil {
+		fail(auditAction(action), err)
+		return
+	}
+	p := console.EffectiveProvider(s.cfg.Providers[0], rec.Linked)
+	set := console.LoginSettings(p, s.cfg.Hosts[0])
+	var ticket string
+	switch action {
+	case "test":
+		ticket, err = st.NewTicketFor("")
+	case "link":
+		ticket, err = st.NewLinkTicket(code)
+	case "on":
+		err = st.OnWith(set, code)
+	case "off":
+		err = st.Off(s.cfg.Login, set)
+	}
+	if err != nil {
+		fail(auditAction(action), err)
+		return
+	}
+	_ = st.AuditAs(auditAction(action), loginstate.OutcomeDone, nil, s.uid, operator)
+	out := map[string]any{}
+	if ticket != "" {
+		out["ticket"] = ticket
+	}
+	writeExtJSON(w, http.StatusOK, out)
+}
+
+// auditAction is the audit word of a socket action: the test is the ticket of the shell command, the rest are their own.
+func auditAction(a string) string {
+	switch a {
+	case "on":
+		return loginstate.ActionOn
+	case "off":
+		return loginstate.ActionOff
+	case "link":
+		return loginstate.ActionLink
+	}
+	return loginstate.ActionTicket
+}
+
+// loginErrorAnswer maps the closed refusals of the state to a status, a closed code and a closed reason. Nothing else is passed on.
+func loginErrorAnswer(err error) (int, string, string) {
+	switch {
+	case errors.Is(err, loginstate.ErrNoCode):
+		return http.StatusForbidden, "FORBIDDEN", "login_no_code"
+	case errors.Is(err, loginstate.ErrNotTested):
+		return http.StatusConflict, "CONFLICT", "login_not_tested"
+	case errors.Is(err, loginstate.ErrTestStale):
+		return http.StatusConflict, "CONFLICT", "login_test_stale"
+	case errors.Is(err, loginstate.ErrLastWayIn):
+		return http.StatusConflict, "CONFLICT", "login_last_way_in"
+	}
+	return http.StatusServiceUnavailable, "UPSTREAM_FAILURE", "login_state_file"
+}
+
+type loginSocket struct{ srv *http.Server }
+
+// openLoginSocket serves the login socket when console.login_socket is set. Unset: nil, nil. Set in a read-only process or in a deployment the same-user rule refuses (ADR-040 3.1): ignored
+// with a log line, so the gate's POST answers 502. A state file whose place is refused for this process's user is not opened either: the console would refuse that file.
+func openLoginSocket(env func(string) string, svc *loginService, readOnly bool) (*loginSocket, error) {
+	path := env(console.EnvLoginSocket)
+	if path == "" {
+		return nil, nil
+	}
+	for _, other := range []string{"CIRAK_ADMIN_SOCKET", "CIRAK_DASHBOARD_SOCKET", console.EnvProjectsSocket, console.EnvExtensionsSocket, console.EnvProfilesSocket, console.EnvWorkersSocket, console.EnvWorkspacesSocket} {
+		if env(other) == path {
+			return nil, errors.New("console.login_socket must not be another socket: every write surface has its own socket")
+		}
+	}
+	if readOnly {
+		log.Printf("console.login_socket ignored: a read-only process opens no write socket")
+		return nil, nil
+	}
+	if svc == nil || svc.cfg == nil {
+		return nil, errors.New("console.login_socket is set but console.login is not both or oidc with one provider, console.hosts and console.login_state_file")
+	}
+	if word, detail := svc.ownerGate(); word != "" {
+		log.Printf("console.login_socket not opened (%s): %s", word, detail)
+		return nil, nil
+	}
+	if err := svc.store().CheckPlace(uint32(svc.uid)); err != nil {
+		log.Printf("console.login_socket not opened: console.login_state_file: %v", err)
+		return nil, nil
+	}
+	ln, err := admin.Listen(path, os.Geteuid())
+	if err != nil {
+		return nil, err
+	}
+	srv := &http.Server{Handler: svc, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10}
+	go func(ln net.Listener) {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("login socket: %v", err)
+		}
+	}(ln)
+	log.Printf("login socket (LOGIN-L2b-2, four POST templates) listening on %s", path)
+	return &loginSocket{srv: srv}, nil
+}
+
+// Close stops serving. It is safe on a nil value.
+func (p *loginSocket) Close() {
+	if p == nil {
+		return
+	}
+	_ = p.srv.Close()
+}
