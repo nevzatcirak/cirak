@@ -2,6 +2,7 @@ package machine
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -43,6 +45,8 @@ type Hub struct {
 	preAuth time.Duration
 	// hbLimit is how long a session may be silent (a test shortens it; production is HeartbeatLimit).
 	hbLimit time.Duration
+	// verifyCalls counts the signature checks of the control step (a test pins that an unknown id costs the same check).
+	verifyCalls atomic.Int64
 
 	mu         sync.Mutex
 	listen     string
@@ -51,6 +55,7 @@ type Hub struct {
 	pre        map[net.Conn]string
 	preCount   map[string]int
 	lastAudit  map[string]time.Time
+	swallowed  map[string]int
 	srv        *http.Server
 	closed     bool
 }
@@ -65,7 +70,7 @@ func NewHub(reg Registry, audit Audit) *Hub {
 	if audit == nil {
 		audit = func(string, string, string) {}
 	}
-	return &Hub{reg: reg, audit: audit, nowFn: time.Now, preAuth: PreAuthTimeout, hbLimit: HeartbeatLimit, challenges: map[string]challenge{}, sessions: map[string]*session{}, pre: map[net.Conn]string{}, preCount: map[string]int{}, lastAudit: map[string]time.Time{}}
+	return &Hub{reg: reg, audit: audit, nowFn: time.Now, preAuth: PreAuthTimeout, hbLimit: HeartbeatLimit, challenges: map[string]challenge{}, sessions: map[string]*session{}, pre: map[net.Conn]string{}, preCount: map[string]int{}, lastAudit: map[string]time.Time{}, swallowed: map[string]int{}}
 }
 
 func (h *Hub) now() time.Time {
@@ -147,13 +152,20 @@ func (h *Hub) connState(c net.Conn, st http.ConnState) {
 	}
 }
 
-// auditLocked writes an audit line for a refused handshake, at most one line a second for each event (a flood is one line, not a flood of lines). The caller holds h.mu.
+// auditLocked writes an audit line for a refused handshake, at most one line a second for each event of each machine (a flood is one line, not a flood of lines, and one machine's
+// line does not hide another's). A line that follows swallowed ones says how many. The caller holds h.mu.
 func (h *Hub) auditLocked(event, machine, detail string) {
 	now := h.now()
-	if last, ok := h.lastAudit[event]; ok && now.Sub(last) < time.Second {
+	key := event + "|" + machine
+	if last, ok := h.lastAudit[key]; ok && now.Sub(last) < time.Second {
+		h.swallowed[key]++
 		return
 	}
-	h.lastAudit[event] = now
+	h.lastAudit[key] = now
+	if n := h.swallowed[key]; n > 0 {
+		delete(h.swallowed, key)
+		h.audit("audit_suppressed", machine, strconv.Itoa(n))
+	}
 	h.audit(event, machine, detail)
 }
 
@@ -189,8 +201,11 @@ func refuse(w http.ResponseWriter, status int) {
 // handleChallenge is step one of a connect: the machine says who it is and gives a nonce, the server answers with a challenge of its own. It answers the same way for an id it does not know (a stranger
 // learns nothing about which ids exist).
 func (h *Hub) handleChallenge(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost || r.URL.RawQuery != "" || r.Host != h.hostName() {
-		refuse(w, http.StatusForbidden)
+	// one request on a connection: a keep-alive connection must not be a way to fill the table (review #2249 P2-1)
+	w.Header().Set("Connection", "close")
+	if r.Method != http.MethodPost || r.URL.RawQuery != "" || r.Host != h.hostName() || r.Header.Get("Content-Type") != "application/json" || len(r.Header.Values("Origin")) > 0 {
+		h.auditNow("handshake_refused", "", "challenge")
+		refuse(w, http.StatusForbidden) // a page in a browser sends an Origin and may not send this content type with it: it never gets a challenge (review #2248 P3-7)
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxChallengeBody))
@@ -204,21 +219,40 @@ func (h *Hub) handleChallenge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := randHex(16)
-	h.mu.Lock()
-	now := h.now()
-	for k, v := range h.challenges {
-		if now.After(v.exp) {
-			delete(h.challenges, k)
+	// only a machine of the registry gets a challenge STORED: a stranger is answered the same way, with a challenge that is never kept, so the table cannot be filled with ids that do not exist
+	if _, known := h.reg.Key(in.Machine); known {
+		h.mu.Lock()
+		now := h.now()
+		for k, v := range h.challenges {
+			if now.After(v.exp) {
+				delete(h.challenges, k)
+			}
 		}
-	}
-	if len(h.challenges) >= maxChallenges {
-		h.auditLocked("handshake_refused", "", "challenge_full")
+		// at most challengesPerMachine for one id: the oldest goes, so a flood in one id's name costs that id only
+		for {
+			n, oldest, oldestExp := 0, "", time.Time{}
+			for k, v := range h.challenges {
+				if v.machine == in.Machine {
+					n++
+					if oldest == "" || v.exp.Before(oldestExp) {
+						oldest, oldestExp = k, v.exp
+					}
+				}
+			}
+			if n < challengesPerMachine {
+				break
+			}
+			delete(h.challenges, oldest)
+		}
+		if len(h.challenges) >= maxChallenges {
+			h.auditLocked("handshake_refused", "", "challenge_full")
+			h.mu.Unlock()
+			refuse(w, http.StatusServiceUnavailable)
+			return
+		}
+		h.challenges[c] = challenge{machine: in.Machine, nonce: in.Nonce, exp: now.Add(challengeLife)}
 		h.mu.Unlock()
-		refuse(w, http.StatusServiceUnavailable)
-		return
 	}
-	h.challenges[c] = challenge{machine: in.Machine, nonce: in.Nonce, exp: now.Add(challengeLife)}
-	h.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{"challenge": c})
 }
@@ -230,6 +264,9 @@ func (h *Hub) hostName() string {
 }
 
 func strictJSON(b []byte, v any) bool {
+	if !exactKeys(b, v) {
+		return false
+	}
 	dec := json.NewDecoder(bytesReader(b))
 	dec.DisallowUnknownFields()
 	if dec.Decode(v) != nil {
@@ -261,7 +298,7 @@ func headerHasToken(v, tok string) bool {
 // handleControl is step two: the upgrade to the control stream, signed over the challenge. One live control connection per machine key: the first wins.
 func (h *Hub) handleControl(w http.ResponseWriter, r *http.Request) {
 	machine := r.Header.Get("X-Cirak-Machine")
-	if !wantUpgrade(r) || r.Host != h.hostName() || !machineIDRE.MatchString(machine) {
+	if !wantUpgrade(r) || r.Host != h.hostName() || !machineIDRE.MatchString(machine) || len(r.Header.Values("Origin")) > 0 {
 		h.auditNow("handshake_refused", "", "control")
 		refuse(w, http.StatusForbidden)
 		return
@@ -272,7 +309,12 @@ func (h *Hub) handleControl(w http.ResponseWriter, r *http.Request) {
 	delete(h.challenges, chal) // single use, whatever follows
 	h.mu.Unlock()
 	pub, known := h.reg.Key(machine)
-	if !ok || !known || c.machine != machine || h.now().After(c.exp) || !verify(pub, connectTranscript(machine, c.nonce, chal, r.Host), r.Header.Get("X-Cirak-Sig")) {
+	if !known {
+		pub = dummyKey // an unknown id costs the same signature check as a bad signature: nothing tells them apart (review #2248 P3-3)
+	}
+	h.verifyCalls.Add(1)
+	sigOK := verify(pub, connectTranscript(machine, c.nonce, chal, r.Host), r.Header.Get("X-Cirak-Sig"))
+	if !ok || !known || c.machine != machine || h.now().After(c.exp) || !sigOK {
 		h.auditNow("handshake_refused", "", "control")
 		refuse(w, http.StatusForbidden)
 		return
@@ -303,7 +345,7 @@ func (h *Hub) handleControl(w http.ResponseWriter, r *http.Request) {
 // handleAttach opens a data stream: the id was issued to THIS live session of this machine, is single use, and the request is signed like the connect.
 func (h *Hub) handleAttach(w http.ResponseWriter, r *http.Request) {
 	machine, stream, sid := r.Header.Get("X-Cirak-Machine"), r.Header.Get("X-Cirak-Stream"), r.Header.Get("X-Cirak-Session")
-	if !wantUpgrade(r) || r.Host != h.hostName() || !machineIDRE.MatchString(machine) || !hexRE32.MatchString(stream) || !hexRE32.MatchString(sid) {
+	if !wantUpgrade(r) || r.Host != h.hostName() || !machineIDRE.MatchString(machine) || !hexRE32.MatchString(stream) || !hexRE32.MatchString(sid) || len(r.Header.Values("Origin")) > 0 {
 		h.auditNow("attach_refused", "", "")
 		refuse(w, http.StatusForbidden)
 		return
@@ -317,8 +359,8 @@ func (h *Hub) handleAttach(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusForbidden)
 		return
 	}
-	ch := s.takeStream(stream)
-	if ch == nil {
+	sw := s.takeStream(stream)
+	if sw == nil {
 		h.auditNow("attach_refused", machine, "stream")
 		refuse(w, http.StatusForbidden)
 		return
@@ -327,7 +369,9 @@ func (h *Hub) handleAttach(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	ch <- &streamConn{Conn: conn, r: br}
+	if !sw.deliver(&streamConn{Conn: conn, r: br}) { // OpenRun gave up in the same instant: nobody will read this connection
+		_ = conn.Close()
+	}
 }
 
 func upgrade(w http.ResponseWriter, session string) (net.Conn, *bufio.Reader, error) {
@@ -346,7 +390,9 @@ func upgrade(w http.ResponseWriter, session string) (net.Conn, *bufio.Reader, er
 		return nil, nil, errors.New("upgrade")
 	}
 	_ = conn.SetWriteDeadline(time.Time{})
-	br := NewReader(conn) // the bytes the HTTP reader already took are in rw.Reader, which is empty at this point: a machine sends nothing before the 101
+	// what the HTTP reader already took (a hello pipelined behind the request) is kept: it is read first, then the connection
+	pre, _ := rw.Reader.Peek(rw.Reader.Buffered())
+	br := NewReader(io.MultiReader(bytes.NewReader(append([]byte(nil), pre...)), conn))
 	return conn, br, nil
 }
 

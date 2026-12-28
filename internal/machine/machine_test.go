@@ -932,13 +932,13 @@ func TestTheRegistryIsStrictAndAPrivateFile(t *testing.T) {
 	if err := os.WriteFile(f, []byte(ok), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadRegistry(f, uint32(os.Geteuid())); err != nil {
+	if _, err := LoadRegistry(f); err != nil {
 		t.Fatalf("a private file: %v", err)
 	}
 	if err := os.Chmod(f, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadRegistry(f, uint32(os.Geteuid())); err == nil {
+	if _, err := LoadRegistry(f); err == nil {
 		t.Error("a file others can read was loaded")
 	}
 	link := filepath.Join(dir, "link.json")
@@ -946,10 +946,10 @@ func TestTheRegistryIsStrictAndAPrivateFile(t *testing.T) {
 	if err := os.Symlink(f, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadRegistry(link, uint32(os.Geteuid())); err == nil {
+	if _, err := LoadRegistry(link); err == nil {
 		t.Error("a link was followed")
 	}
-	if _, err := LoadRegistry(filepath.Join(dir, "none.json"), uint32(os.Geteuid())); err == nil {
+	if _, err := LoadRegistry(filepath.Join(dir, "none.json")); err == nil {
 		t.Error("a missing file was loaded")
 	}
 }

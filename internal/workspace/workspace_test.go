@@ -411,6 +411,19 @@ func TestOnlyTheStartupValidationImportsTheWorkspacePackage(t *testing.T) {
 			t.Fatalf("imported by %v", hits)
 		}
 	}
+	// ADR-042 M1.1 (review #2249): the machine's agent maps calls onto a Provider it is GIVEN; it never builds one
+	if ents, err := os.ReadDir("../machine"); err == nil {
+		for _, e := range ents {
+			if strings.HasSuffix(e.Name(), ".go") && !strings.HasSuffix(e.Name(), "_test.go") {
+				mb, _ := os.ReadFile(filepath.Join("..", "machine", e.Name()))
+				for _, w := range []string{"workspace.New(", "NewRegistry(", "docker.New(", "host.New("} {
+					if strings.Contains(string(mb), w) {
+						t.Errorf("internal/machine/%s builds a provider with %s: the machine's provider is injected", e.Name(), w)
+					}
+				}
+			}
+		}
+	}
 	b, _ := os.ReadFile("../../cmd/cirak/workspace.go")
 	for _, w := range []string{"workspace.New(", ".Create(", "NewRegistry(", "docker.New("} {
 		if strings.Contains(string(b), w) {

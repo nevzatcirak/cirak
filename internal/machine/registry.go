@@ -75,6 +75,9 @@ func ParseRegistry(b []byte) (StaticRegistry, error) {
 		if err != nil || len(k) != ed25519.PublicKeySize {
 			return nil, ErrRegistry
 		}
+		if !ValidPublicKey(ed25519.PublicKey(k)) { // small-order and non-canonical points are not keys (review #2248 P2-1)
+			return nil, ErrRegistry
+		}
 		if _, dup := out[e.ID]; dup {
 			return nil, ErrRegistry
 		}
@@ -85,7 +88,7 @@ func ParseRegistry(b []byte) (StaticRegistry, error) {
 
 // LoadRegistry reads the registry file. It is held to the rule of a private file (regular, the service user's, no group or other bits, one link, every directory above it private):
 // a person who can write it can add a machine.
-func LoadRegistry(path string, uid uint32) (StaticRegistry, error) {
+func LoadRegistry(path string) (StaticRegistry, error) {
 	if err := projects.CheckCredentialFile(path, "machines.registry_file"); err != nil {
 		return nil, err
 	}

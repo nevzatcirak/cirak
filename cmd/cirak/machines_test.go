@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -36,7 +37,7 @@ func machinesRegistry(t *testing.T, mode os.FileMode) string {
 
 func TestMachinesUnsetChangesNothing(t *testing.T) {
 	env := machinesEnv(nil)
-	if reg, key, msg := machinesCheck(env, 0); reg != nil || key != "" || msg != "" {
+	if reg, key, msg := machinesCheck(env); reg != nil || key != "" || msg != "" {
 		t.Fatalf("%v %q %q", reg, key, msg)
 	}
 	h, err := openMachineHub(env, false)
@@ -65,7 +66,7 @@ func TestMachinesCheckRefusesWhatIsNotLoopbackAndHalfSetKeys(t *testing.T) {
 		"a missing file":    {envMachinesListen: "127.0.0.1:0", envMachinesRegistry: filepath.Join(t.TempDir(), "none.json")},
 		"a readable file":   {envMachinesListen: "127.0.0.1:0", envMachinesRegistry: machinesRegistry(t, 0o644)},
 	} {
-		if _, key, msg := machinesCheck(machinesEnv(env), uint32(os.Geteuid())); msg == "" || !strings.HasPrefix(key, "machines.") {
+		if _, key, msg := machinesCheck(machinesEnv(env)); msg == "" || !strings.HasPrefix(key, "machines.") {
 			t.Errorf("%s: accepted (%q %q)", name, key, msg)
 		}
 		if h, err := openMachineHub(machinesEnv(env), false); err == nil {
@@ -83,8 +84,17 @@ func TestMachinesCheckRefusesWhatIsNotLoopbackAndHalfSetKeys(t *testing.T) {
 
 func TestMachinesHubListensOnLoopbackOnlyAndNotInAReadOnlyProcess(t *testing.T) {
 	env := machinesEnv(map[string]string{envMachinesListen: "127.0.0.1:0", envMachinesRegistry: machinesRegistry(t, 0o600)})
+	var logbuf bytes.Buffer
+	log.SetOutput(&logbuf)
+	defer log.SetOutput(os.Stderr)
 	if h, err := openMachineHub(env, true); h != nil || err != nil {
 		t.Fatalf("a read-only process opened a listener: %v %v", h, err)
+	}
+	// a read-only start says what `cirak config check` refuses (review #2248 P3-12)
+	bad := machinesEnv(map[string]string{envMachinesListen: "0.0.0.0:9443", envMachinesRegistry: machinesRegistry(t, 0o600)})
+	logbuf.Reset()
+	if h, err := openMachineHub(bad, true); h != nil || err != nil || !strings.Contains(logbuf.String(), "machines.listen") || !strings.Contains(logbuf.String(), "loopback") {
+		t.Fatalf("a read-only start with a bad listener: %v %v log=%q", h, err, logbuf.String())
 	}
 	h, err := openMachineHub(env, false)
 	if err != nil || h == nil {

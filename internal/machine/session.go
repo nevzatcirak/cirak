@@ -20,14 +20,15 @@ type session struct {
 	conn    net.Conn
 	nextID  uint64
 	pending map[uint64]chan Frame
-	streams map[string]chan *streamConn
+	streams map[string]*streamWait
+	forgot  []uint64 // ids of calls that were given up (timeout or cancel): a late honest answer to one of them is ignored
 	done    chan struct{}
 	ready   bool // the machine's hello was read: only then is the session one that calls and streams may use
 	once    sync.Once
 }
 
 func newSession(h *Hub, machine string) *session {
-	return &session{h: h, machine: machine, id: randHex(16), pending: map[uint64]chan Frame{}, streams: map[string]chan *streamConn{}, done: make(chan struct{})}
+	return &session{h: h, machine: machine, id: randHex(16), pending: map[uint64]chan Frame{}, streams: map[string]*streamWait{}, done: make(chan struct{})}
 }
 
 func (s *session) close() {
@@ -94,8 +95,11 @@ func (s *session) run(conn net.Conn, br *bufio.Reader) {
 			ch := s.pending[f.ID]
 			delete(s.pending, f.ID)
 			s.mu.Unlock()
-			if ch == nil { // an answer to nothing: the machine is confused or lying
-				s.h.auditNow("frame_refused", s.machine, "answer")
+			if ch == nil {
+				if s.wasForgotten(f.ID) { // the caller gave up before the machine answered: that is not the machine's fault
+					continue
+				}
+				s.h.auditNow("frame_refused", s.machine, "answer") // an answer to an id never issued: the machine is confused or lying
 				return
 			}
 			ch <- f
@@ -160,10 +164,58 @@ func (s *session) call(ctx context.Context, call string, args any) (json.RawMess
 func (s *session) forget(id uint64) {
 	s.mu.Lock()
 	delete(s.pending, id)
+	if s.forgot = append(s.forgot, id); len(s.forgot) > maxForgotten {
+		s.forgot = s.forgot[len(s.forgot)-maxForgotten:]
+	}
 	s.mu.Unlock()
 }
 
-func (s *session) takeStream(id string) chan *streamConn {
+const maxForgotten = 64
+
+func (s *session) wasForgotten(id uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, f := range s.forgot {
+		if f == id {
+			return true
+		}
+	}
+	return false
+}
+
+// streamWait is a data stream that was asked for and has not come: delivery and giving up cannot both win, so a connection that arrives after the caller gave up is closed, not leaked.
+type streamWait struct {
+	mu   sync.Mutex
+	ch   chan *streamConn
+	gone bool
+}
+
+func newStreamWait() *streamWait { return &streamWait{ch: make(chan *streamConn, 1)} }
+
+// deliver hands the connection to the waiter; false when the waiter has gone.
+func (w *streamWait) deliver(c *streamConn) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.gone {
+		return false
+	}
+	w.ch <- c
+	return true
+}
+
+// abandon ends the wait and closes a connection that was delivered but not taken.
+func (w *streamWait) abandon() {
+	w.mu.Lock()
+	w.gone = true
+	w.mu.Unlock()
+	select {
+	case c := <-w.ch:
+		_ = c.Close()
+	default:
+	}
+}
+
+func (s *session) takeStream(id string) *streamWait {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ch := s.streams[id]
@@ -177,25 +229,26 @@ func (s *session) openRun(ctx context.Context, workspace string, deadline time.D
 		return nil, &CallError{Code: "INVALID_INPUT", Reason: ReasonBadArgs}
 	}
 	id := randHex(16) // 128 bits, unguessable
-	ch := make(chan *streamConn, 1)
+	sw := newStreamWait()
 	s.mu.Lock()
 	if len(s.streams) >= MaxStreams {
 		s.mu.Unlock()
 		return nil, &CallError{Code: "UPSTREAM_FAILURE", Reason: ReasonTooMany}
 	}
-	s.streams[id] = ch
+	s.streams[id] = sw
 	s.mu.Unlock()
 	if err := s.send(Frame{T: tAttach, Stream: id, Kind: KindRun, Workspace: workspace, DeadlineS: secs}); err != nil {
 		s.takeStream(id)
 		return nil, &CallError{Code: "UPSTREAM_FAILURE", Reason: ReasonMachineAway}
 	}
 	select {
-	case c := <-ch:
+	case c := <-sw.ch:
 		return c, nil
 	case <-ctx.Done():
 	case <-time.After(PreAuthTimeout):
 	case <-s.done:
 	}
 	s.takeStream(id)
+	sw.abandon()
 	return nil, &CallError{Code: "UPSTREAM_FAILURE", Reason: ReasonTimeout}
 }

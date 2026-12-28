@@ -7,7 +7,6 @@ package main
 import (
 	"errors"
 	"log"
-	"os"
 
 	"github.com/nevzatcirak/cirak/internal/machine"
 	"github.com/nevzatcirak/cirak/internal/owner"
@@ -19,7 +18,7 @@ const (
 )
 
 // machinesCheck says what is wrong with the two keys, or "" when they are fine or both unset. Used by the start and by `cirak config check`.
-func machinesCheck(env func(string) string, uid uint32) (machine.Registry, string, string) {
+func machinesCheck(env func(string) string) (machine.Registry, string, string) {
 	listen, file := env(envMachinesListen), env(envMachinesRegistry)
 	if listen == "" && file == "" {
 		return nil, "", ""
@@ -34,7 +33,7 @@ func machinesCheck(env func(string) string, uid uint32) (machine.Registry, strin
 	if file == "" {
 		return nil, "machines.registry_file", "machines.listen is set but machines.registry_file is not: nobody could connect"
 	}
-	reg, err := machine.LoadRegistry(file, uid)
+	reg, err := machine.LoadRegistry(file)
 	if err != nil {
 		return nil, "machines.registry_file", err.Error()
 	}
@@ -47,7 +46,7 @@ func checkMachines(rep *report, env func(string) string, uid int) {
 	if env(envMachinesListen) == "" && env(envMachinesRegistry) == "" {
 		return
 	}
-	if _, key, msg := machinesCheck(env, uint32(uid)); msg != "" {
+	if _, key, msg := machinesCheck(env); msg != "" {
 		rep.refuse("%s: %s", key, msg)
 		return
 	}
@@ -69,11 +68,16 @@ func openMachineHub(env func(string) string, readOnly bool) (*machineHub, error)
 	if env(envMachinesListen) == "" && env(envMachinesRegistry) == "" {
 		return nil, nil
 	}
+	reg, key, msg := machinesCheck(env)
 	if readOnly {
-		log.Printf("machines.listen ignored: a read-only process opens no listener")
+		// not an error (this process uses neither key), but the same refusal `cirak config check` gives is said, so a wrong pair is not silent until the first writing start (review #2248 P3-12)
+		if msg != "" {
+			log.Printf("machines: %s: %s (a read-only process opens no listener; `cirak config check` refuses this)", key, msg)
+		} else {
+			log.Printf("machines.listen ignored: a read-only process opens no listener")
+		}
 		return nil, nil
 	}
-	reg, key, msg := machinesCheck(env, uint32(os.Geteuid()))
 	if msg != "" {
 		return nil, errors.New(key + ": " + msg)
 	}

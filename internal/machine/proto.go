@@ -24,17 +24,18 @@ const (
 	labelConnect = "cirak-machine-connect-v1"
 	labelAttach  = "cirak-machine-attach-v1"
 
-	MaxFrame           = 64 << 10
-	HeartbeatEvery     = 15 * time.Second
-	HeartbeatLimit     = 45 * time.Second
-	PreAuthTimeout     = 10 * time.Second
-	MaxHeaderBytes     = 8 << 10
-	MaxChallengeBody   = 1 << 10
-	MaxConnsPerAddress = 8
-	maxChallenges      = 64
-	challengeLife      = 10 * time.Second
-	MaxStreams         = 8
-	maxList            = 200
+	MaxFrame             = 64 << 10
+	HeartbeatEvery       = 15 * time.Second
+	HeartbeatLimit       = 45 * time.Second
+	PreAuthTimeout       = 10 * time.Second
+	MaxHeaderBytes       = 8 << 10
+	MaxChallengeBody     = 1 << 10
+	MaxConnsPerAddress   = 8
+	maxChallenges        = 64
+	challengesPerMachine = 4
+	challengeLife        = 10 * time.Second
+	MaxStreams           = 8
+	maxList              = 200
 )
 
 // The frame types and the calls of the closed set. Anything else closes the connection and is audited.
@@ -75,6 +76,7 @@ const (
 	ReasonUnknownCall        = "unknown_call"
 	ReasonMachineAway        = "machine_unavailable"
 	ReasonTooMany            = "too_many_streams"
+	ReasonTooManyCalls       = "too_many_calls"
 	ReasonRunNotWired        = "run_not_wired"
 	ReasonTimeout            = "machine_timeout"
 )
@@ -160,6 +162,9 @@ func ReadFrame(r *bufio.Reader, d Direction) (Frame, error) {
 	if len(line) > MaxFrame+1 {
 		return Frame{}, errFrame
 	}
+	if !exactKeys(line, Frame{}) { // the keys exactly as written, none twice (encoding/json would match them without regard to case and take the last of two)
+		return Frame{}, errFrame
+	}
 	dec := json.NewDecoder(bytes.NewReader(line))
 	dec.DisallowUnknownFields()
 	var f Frame
@@ -196,9 +201,15 @@ func attachTranscript(stream, machine, session string) []byte {
 func sign(k ed25519.PrivateKey, msg []byte) string { return hex.EncodeToString(ed25519.Sign(k, msg)) }
 
 func verify(pub ed25519.PublicKey, msg []byte, sigHex string) bool {
-	if !hexRE128.MatchString(sigHex) || len(pub) != ed25519.PublicKeySize {
+	if !hexRE128.MatchString(sigHex) || !ValidPublicKey(pub) { // a small-order key would verify a forged signature of every message
 		return false
 	}
 	sig, err := hex.DecodeString(sigHex)
 	return err == nil && ed25519.Verify(pub, msg, sig)
 }
+
+// dummyKey is a valid key nobody holds: an unknown machine id is checked against it, so the check costs the same.
+var dummyKey = func() ed25519.PublicKey {
+	k := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
+	return k.Public().(ed25519.PublicKey)
+}()

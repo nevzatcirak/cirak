@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"time"
 
@@ -29,11 +30,13 @@ type RunHandler func(ctx context.Context, ws workspace.ID, deadline time.Duratio
 
 // Agent is the machine half.
 type Agent struct {
-	id   string
-	key  ed25519.PrivateKey
-	p    workspace.Provider
-	run  RunHandler
-	dial func(ctx context.Context, addr string) (net.Conn, error)
+	id      string
+	key     ed25519.PrivateKey
+	p       workspace.Provider
+	run     RunHandler
+	calls   chan struct{} // at most maxAgentCalls calls run at once
+	attachs chan struct{} // and at most maxAgentAttach data streams are opened at once
+	dial    func(ctx context.Context, addr string) (net.Conn, error)
 }
 
 // NewAgent makes an agent. The provider must be the container one: any other (the host provider, none) is ErrNoContainerRuntime, and the agent never starts.
@@ -44,7 +47,7 @@ func NewAgent(id string, key ed25519.PrivateKey, p workspace.Provider, run RunHa
 	if !machineIDRE.MatchString(id) || len(key) != ed25519.PrivateKeySize {
 		return nil, errors.New("machine: a valid id and key are needed")
 	}
-	return &Agent{id: id, key: key, p: p, run: run, dial: func(ctx context.Context, addr string) (net.Conn, error) {
+	return &Agent{id: id, key: key, p: p, run: run, calls: make(chan struct{}, maxAgentCalls), attachs: make(chan struct{}, maxAgentAttach), dial: func(ctx context.Context, addr string) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, "tcp", addr)
 	}}, nil
@@ -123,7 +126,20 @@ func (a *Agent) Serve(ctx context.Context, addr string) error {
 		}
 		switch f.T {
 		case tCall:
+			if a.calls != nil {
+				select {
+				case a.calls <- struct{}{}:
+				default: // the server asks for more than the machine will run: answered at once, with a closed word, and nothing is started
+					if send(Frame{T: tAnswer, ID: f.ID, Code: "UPSTREAM_FAILURE", Reason: ReasonTooManyCalls}) != nil {
+						cancel()
+					}
+					continue
+				}
+			}
 			go func(f Frame) {
+				if a.calls != nil {
+					defer func() { <-a.calls }()
+				}
 				res, code, reason := a.handle(ctx, f.Call, f.Args)
 				ans := Frame{T: tAnswer, ID: f.ID}
 				if code == "" {
@@ -136,7 +152,19 @@ func (a *Agent) Serve(ctx context.Context, addr string) error {
 				}
 			}(f)
 		case tAttach:
-			go a.attach(ctx, addr, session, f)
+			if a.attachs != nil {
+				select {
+				case a.attachs <- struct{}{}:
+				default:
+					continue // the waiting caller times out: that is the refusal
+				}
+			}
+			go func(f Frame) {
+				if a.attachs != nil {
+					defer func() { <-a.attachs }()
+				}
+				a.attach(ctx, addr, session, f)
+			}(f)
 		}
 	}
 }
@@ -276,7 +304,7 @@ func (a *Agent) handle(ctx context.Context, call string, raw json.RawMessage) (j
 	switch call {
 	case CallCreate:
 		var c createArgs
-		if !decodeArgs(raw, &c) || !workspace.ValidID(c.ID) || !filepath.IsAbs(c.Root) || filepath.Clean(c.Root) != c.Root || !templateRE.MatchString(c.Template) || len(c.Worker) > 64 {
+		if !decodeArgs(raw, &c) || !workspace.ValidID(c.ID) || !filepath.IsAbs(c.Root) || filepath.Clean(c.Root) != c.Root || !templateRE.MatchString(c.Template) || !workerOK(c.Worker) {
 			return bad()
 		}
 		w, err := a.p.Create(ctx, workspace.Spec{ID: workspace.ID(c.ID), Root: c.Root, Template: c.Template, Worker: c.Worker})
@@ -336,3 +364,13 @@ func (a *Agent) handle(ctx context.Context, call string, raw json.RawMessage) (j
 	}
 	return nil, "INVALID_INPUT", ReasonUnknownCall
 }
+
+const (
+	maxAgentCalls  = 8
+	maxAgentAttach = 8
+)
+
+var workerRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// workerOK: a worker name has a charset (review #2248 P3-11); empty is allowed.
+func workerOK(w string) bool { return w == "" || workerRE.MatchString(w) }

@@ -10,3 +10,10 @@ Off by default. This slice is the first half of "workspaces on several machines"
 Both unset: nothing is opened. There is no pairing yet: you write the registry file, and the machine's key is one you made by hand. A machine runs only containers (D159): its provider must be the container one, or it refuses with `no_container_runtime`; there is no key to choose the host.
 
 `cirak config check` refuses a half-set pair, a listener that is not loopback and a registry file that is not private. The listener's audit lines are in the Bridge's log with `owner=default`: `machine_connected`, `machine_key_second_connection`, `handshake_refused`, `attach_refused`, `frame_refused`, `too_many_connections`.
+
+**Good to know (FIX-2243).**
+- The registry is read **once, at start**: a machine you remove from the file is let in until the Bridge restarts. Its keys must be real Ed25519 public keys: a small-order key (all zeros, the identity) is refused by `cirak config check` and by the hub, because it would let any local process sign in as that machine.
+- A crashed machine keeps its key locked for up to 45 s (the heartbeat limit); its reconnect in that time is refused and audited as `machine_key_second_connection`, which can fire after every crash. That is by design.
+- A stranger and a known machine are answered the same way at every step, so ids cannot be probed. Every local process shares the loopback address: the 8 connections and the challenge table are shared by all of them.
+- `audit_suppressed` says how many audit lines of the same event and machine were swallowed by the one-a-second limit.
+
