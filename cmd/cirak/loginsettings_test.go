@@ -291,7 +291,13 @@ func TestLinkedIdentitiesStayForTheSameIssuerAndGoWithAnotherOne(t *testing.T) {
 	if rec, _ := r.st.Read(); len(rec.Linked) != 1 || rec.Linked[0] != "linked-2" {
 		t.Fatalf("the new subject is not kept twice: %v", rec.Linked)
 	}
-	_, _, _ = r.post(r.body(map[string]string{"client_secret": "", "issuer": "https://other.example.test"}, r.code(t)))
+	if st, _, _ := r.post(r.body(map[string]string{"client_secret": "", "issuer": "https://other.example.test"}, r.code(t))); st == 200 { // FIX-2269 (review #2272 P3-1): the old secret never goes to another issuer
+		t.Fatal("a changed issuer was saved with the old secret")
+	}
+	if rec, _ := r.st.Read(); len(rec.Linked) != 1 {
+		t.Fatalf("a refused change touched the state: %v", rec.Linked)
+	}
+	_, _, _ = r.post(r.body(map[string]string{"client_secret": "NewIssuerS3cret-123456", "issuer": "https://other.example.test"}, r.code(t)))
 	if rec, _ := r.st.Read(); len(rec.Linked) != 0 {
 		t.Fatalf("a subject of another issuer was kept: %v", rec.Linked)
 	}
