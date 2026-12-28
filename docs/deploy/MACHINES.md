@@ -19,6 +19,27 @@ Both unset: nothing is opened. There is no pairing yet: you write the registry f
 
 ## Pairing (M1.2a, ADR-042 section 16): the library and `cirak machine join`
 
-Not switched on in any release yet: the Bridge's keys, the socket and the shell commands that make a code and approve are M1.2b. What exists is the machine's half, `cirak machine join <host> --code <code>|- --server-key <fingerprint> [--name <name>] [--dial <loopback address>] [--state-dir <dir>]`: it checks the server's key against the fingerprint and the server's signature against the host name you typed **before it sends anything derived from the code**, waits for the owner to approve the machine by name, and then saves its identity (a private `machine.json`, 0600, in the state directory; `$XDG_STATE_HOME/cirak/machine` or `~/.local/state/cirak/machine`). A mismatch says so and sends nothing: do not go on, check the host name. This release joins over a loopback address only: an SSH tunnel to the server's loopback listener, with `--dial 127.0.0.1:<port>` (the host you type stays the server's name). A mixed-up code is the same as an old one: ask for a new join line.
+The Bridge's side (M1.2b) is the section below. The machine's half is the machine's half, `cirak machine join <host> --code <code>|- --server-key <fingerprint> [--name <name>] [--dial <loopback address>] [--state-dir <dir>]`: it checks the server's key against the fingerprint and the server's signature against the host name you typed **before it sends anything derived from the code**, waits for the owner to approve the machine by name, and then saves its identity (a private `machine.json`, 0600, in the state directory; `$XDG_STATE_HOME/cirak/machine` or `~/.local/state/cirak/machine`). A mismatch says so and sends nothing: do not go on, check the host name. This release joins over a loopback address only: an SSH tunnel to the server's loopback listener, with `--dial 127.0.0.1:<port>` (the host you type stays the server's name). A mixed-up code is the same as an old one: ask for a new join line.
 
 **D164: the owner's approval names the key, not only the name.** While it waits the machine prints the first 12 hex digits of its own key's fingerprint; whoever approves it (the console and the shell commands of M1.2b) is shown the same 12 digits next to the name and approves **that** entry, so a different machine that took the same name with a leaked code is refused. **Keep the code off the command line:** `--code -` reads it from standard input (paste it, press Enter), and `CIRAK_MACHINE_JOIN_CODE` is read when no `--code` is given; a code in an argument is visible in the process list and the shell history of that computer for its ten minutes. The state directory must be a private directory of yours (it is made 0700 if absent); an identity that could not be kept is found before the server is asked, not after the owner approved.
+
+## Pairing on the Bridge (M1.2b, ADR-042 section 17): three more keys and the owner's commands
+
+Off by default. Three more guarded keys, all three or none, next to `machines.listen` and `machines.registry_file`:
+
+| key | env | meaning |
+| --- | --- | --- |
+| `machines.server_key_file` | `CIRAK_MACHINES_SERVER_KEY_FILE` | absolute path of the server's key (a private `0600` file of the service user). The start makes it when it does not exist and never overwrites it; `cirak config check` makes nothing |
+| `machines.host` | `CIRAK_MACHINES_HOST` | the name (and port) of the join command, e.g. `nodes.nevzatcirak.com` (D163: a value). On loopback in M1 a machine reaches it through a tunnel with `--dial` |
+| `machines.pair_socket` | `CIRAK_MACHINES_PAIR_SOCKET` | absolute path of the pair socket (the service user's, `0600`, in a private directory). It is not the admin socket or a console socket |
+
+With them the registry file is made by the start when it is missing (an empty registry is fine) and an approval writes it; the hub reads the same registry, so an approved machine is let in at once and a removed one is cut off at once (its live session is closed). Run as the service user:
+
+- `cirak machine code` makes a one-time code (good 10 minutes, at most 4 live) and prints it once with the join command: `cirak machine join HOST --server-key sha256:... --code -`, to be typed on the machine. The code is never logged.
+- `cirak machine pending` lists the machines that proved a code and wait: name, the first 12 hex digits of their key, the whole fingerprint, and until when.
+- `cirak machine approve NAME FINGERPRINT` approves one. **The fingerprint is the one the machine printed** (12 digits, or all of it); the command finds the waiting entry of that name with that key and sends the **whole** fingerprint of that entry (D164), so a name taken by someone else with a leaked code is refused (`machines_approve_key_differs`). Only an approval writes the registry.
+- `cirak machine deny NAME` refuses a waiting machine; `cirak machine revoke NAME` removes an approved one; `cirak machine cancel` ends every live code (a join line pasted in the wrong place).
+
+`--socket PATH` names the socket; without it `CIRAK_MACHINES_PAIR_SOCKET`, then `machines.pair_socket` of the configuration. The audit lines (`machine_paired` with the fingerprint, `machine_pair_denied`, `machine_revoked`, `pair_code_cancelled`) are in the Bridge's log; a line per socket call (`machines pair socket: op=... outcome=...`) never holds a code, a name or a key.
+
+**Limits, said.** The 12 digits are 48 bits: the command compares them with the live list only, so use the whole fingerprint where a collision is a worry. The console page is M1.4. Opening the listener beyond loopback (TLS) is still the maintainer's decision. This is switched on by no release.
