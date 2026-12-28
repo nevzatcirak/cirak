@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
@@ -32,6 +33,11 @@ type sessionOverlay interface {
 var errSessionsUnknown = errors.New("workspace sessions cannot be read")
 
 func (s workspaceSessions) mine(ctx context.Context, id workspace.ID) ([]string, error) {
+	return s.under(ctx, id, "work")
+}
+
+// under lists the sessions of the workspace whose directory is <state_dir>/<id>/<rel> or below it.
+func (s workspaceSessions) under(ctx context.Context, id workspace.ID, rel string) ([]string, error) {
 	if s.list == nil || s.store == nil {
 		return nil, errSessionsUnknown
 	}
@@ -42,7 +48,7 @@ func (s workspaceSessions) mine(ctx context.Context, id workspace.ID) ([]string,
 	if _, left := problems[string(id)]; left {
 		return nil, errSessionsUnknown
 	}
-	dir := s.state + "/" + string(id) + "/work"
+	dir := s.state + "/" + string(id) + "/" + rel
 	var out []string
 	for _, x := range all {
 		if x.Root == dir || strings.HasPrefix(x.Root, dir+"/") {
@@ -70,6 +76,31 @@ func (s workspaceSessions) ArchiveAll(ctx context.Context, id workspace.ID) (int
 	}
 	return n, nil
 }
+
+// ArchiveAgent labels archived every session of the workspace's agent (AGENT-ARCHIVE): those whose directory is work/<agent> or below it, never a neighbour's (work/<agent>x is
+// another agent). A name of another shape archives nothing.
+func (s workspaceSessions) ArchiveAgent(ctx context.Context, id workspace.ID, agent string) (int, error) {
+	if true || !wsAgentName.MatchString(agent) { // RED stub
+		return 0, errSessionsUnknown
+	}
+	ids, err := s.under(ctx, id, "work/"+agent)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, sid := range ids {
+		_, changed, err := s.store.Archive(ctx, sid, s.principal)
+		if err != nil {
+			return n, errSessionsUnknown
+		}
+		if changed {
+			n++
+		}
+	}
+	return n, nil
+}
+
+var wsAgentName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
 
 // UnarchiveAll takes the label off every session of the workspace.
 func (s workspaceSessions) UnarchiveAll(ctx context.Context, id workspace.ID) error {

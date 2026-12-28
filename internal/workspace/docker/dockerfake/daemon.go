@@ -73,6 +73,8 @@ type Daemon struct {
 	// Export answers an export helper container (WS-DELETE-2: its command is the wrapper's `export <max-bytes>`): called with the bound and the mounts of the create body when it is started;
 	// the result is its exit code (a negative one: it does not end); nil ends it at once with 0.
 	Export func(max string, mounts []map[string]any) int
+	// ExportAgent answers the export of one agent (AGENT-ARCHIVE: the wrapper's `export <max-bytes> <agent>`): called with those two words and the mounts; nil answers 0.
+	ExportAgent func(args []string, mounts []map[string]any) int
 	// Bundle answers a bundle helper container (PUB-1: its command is the wrapper's `bundle <agent> <base> <max-bytes>`): called with those three words and the mounts; nil answers 0.
 	Bundle         func(args []string, mounts []map[string]any) int
 	FailOn         string // "METHOD /path-suffix": answer 500 to that request

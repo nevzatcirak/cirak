@@ -1,0 +1,99 @@
+package wslife
+
+import (
+	"context"
+	"errors"
+
+	"github.com/nevzatcirak/cirak/internal/workspace"
+)
+
+// AGENT-ARCHIVE (ADR-022 A2 6, task #2264): the operator's archive of ONE agent of a workspace from the console. Its directory work/<agent> is removed only after the agent's export (A1's
+// export, of that agent's repository alone: AgentArchiver.AgentSource) is made and verified, holds no stash, and the agent's sessions are archived, by the pinned removal of W6's delete.
+// The workspace stays as it is (running or stopped; its record is not changed) and so does every other agent, which may run meanwhile; the agent itself cannot start a run from the
+// mark to the end. Whatever refuses, refuses the archive, and the agent is as it was (an export already made stays where it is: it is never removed with the agent).
+
+// AgentArchiver is the part of a provider the archive of one agent needs (the Docker provider).
+type AgentArchiver interface {
+	BeginAgentArchive(ctx context.Context, id workspace.ID, agent string) (end func(), err error)
+	AgentSource(agent string, maxBytes int64) Source
+	RemoveAgent(ctx context.Context, id workspace.ID, agent, stamp, sha string) error
+}
+
+// AgentSessions is the part of Sessions the archive of one agent needs: the sessions whose directory is the agent's (work/<agent> or below it).
+type AgentSessions interface {
+	ArchiveAgent(ctx context.Context, id workspace.ID, agent string) (archived int, err error)
+}
+
+// ArchiveAgent archives the agent of the workspace id. It returns nil when the agent's directory is removed.
+func (m *Manager) ArchiveAgent(ctx context.Context, id workspace.ID, agent string) error {
+	if true { // RED stub
+		return unavailable()
+	}
+	defer m.lock(id)()
+	line := func(phase, outcome, why string, files int, bytes int64) error {
+		return m.line(ctx, phase, Line{Transition: "archive_agent", Outcome: outcome, Reason: why, Workspace: id, Files: files, Bytes: bytes})
+	}
+	refuse := func(why string, err error) error {
+		_ = line(PhaseRefused, "refused", why, 0, 0)
+		return err
+	}
+	forbidden := func(code string) error { return &workspace.Error{Code: workspace.CodeForbidden, Reason: code} }
+	a, isArchiver := m.d.Deleter.(AgentArchiver)
+	s, hasSessions := m.d.Sessions.(AgentSessions)
+	switch {
+	case m.d.Deleter == nil || !deleteConfigured(m.d.Deleter) || !isArchiver:
+		return refuse("delete_off", forbidden(workspace.ReasonDeleteOff))
+	case m.d.Kind == "" || m.d.Kind == "host":
+		return refuse("host_workspace", forbidden(workspace.ReasonHostWorkspace))
+	case m.d.Sessions == nil || !hasSessions || m.d.ArtifactDir == "":
+		return refuse("export_off", forbidden(workspace.ReasonExportOff))
+	}
+	end, err := a.BeginAgentArchive(ctx, id, agent)
+	if err != nil {
+		return refuse("busy", closed(err))
+	}
+	defer end()
+	r, err := m.d.Records.Get(ctx, id)
+	if err != nil {
+		return closed(err)
+	}
+	switch r.Status {
+	case workspace.StatusRunning, workspace.StatusStopped:
+	case workspace.StatusDormant:
+		return refuse("dormant", forbidden(ReasonDormant)) // its work tree is in its export already; a dormant workspace is woken before one of its agents is archived
+	default:
+		return refuse("not_ready", forbidden(workspace.ReasonBusy))
+	}
+	if err := line(PhaseAttempt, "", "operator_archive_agent", 0, 0); err != nil {
+		return unavailable() // fail closed: nothing is exported or removed without its intent line
+	}
+	fail := func(why string, err error) error {
+		_ = line(PhaseResult, "failed", why, 0, 0)
+		return err
+	}
+	res, err := Export(ctx, m.d.ArtifactDir, id, a.AgentSource(agent, m.d.Config.ArtifactMaxBytes), m.d.Config.ArtifactMaxBytes, m.d.Now())
+	switch {
+	case errors.Is(err, ErrOverBound):
+		return fail("export_over_bound", forbidden(workspace.ReasonExportOverBound))
+	case err != nil:
+		var we *workspace.Error
+		if errors.As(err, &we) && we.Code == workspace.CodeForbidden {
+			return fail("export_refused", we) // the agent is unknown, the work tree is of layout 1, its git cannot be closed: a closed word
+		}
+		return fail("export_failed", unavailable())
+	}
+	if _, err := Verify(res.Dir, res.Manifest); err != nil {
+		return fail("export_unverified", forbidden(workspace.ReasonExportUnverified))
+	}
+	if res.NotKept.Stashes > 0 {
+		return fail("stashes", forbidden(workspace.ReasonStashes)) // a stash is never removed with its agent: the export keeps its copy, the agent stays
+	}
+	if _, err := s.ArchiveAgent(ctx, id, agent); err != nil {
+		return fail("archive_failed", unavailable())
+	}
+	if err := a.RemoveAgent(ctx, id, agent, res.Stamp, res.Manifest); err != nil {
+		return fail("remove_failed", closed(err))
+	}
+	_ = line(PhaseResult, "done", "operator_archive_agent", res.Files, res.Bytes)
+	return nil
+}

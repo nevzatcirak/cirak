@@ -39,7 +39,7 @@ var errGitIgnoresOverrides = errors.New("wsrun: the git does not read the config
 const exportGitTimeout = 10 * time.Minute
 
 func export(argv []string, o Options) int {
-	if len(argv) != 2 || argv[0] != ExportCommand {
+	if (len(argv) != 2 && len(argv) != 3) || argv[0] != ExportCommand || (len(argv) == 3 && !bundleAgent.MatchString(argv[2])) {
 		return refuse(o)
 	}
 	max, err := strconv.ParseInt(argv[1], 10, 64)
@@ -50,7 +50,38 @@ func export(argv []string, o Options) int {
 	if err != nil {
 		return exportFailed(o, "no git")
 	}
+	if len(argv) == 3 {
+		return exportAgentUnder(ExportWork, ExportScratch, argv[2], max, git, o)
+	}
 	return exportUnder(ExportWork, ExportScratch, max, git, o)
+}
+
+// exportAgentUnder is AGENT-ARCHIVE's export of ONE agent (ADR-022 A2 6, task #2264: `export <max-bytes> <agent>`): the files of exportUnder for the repository /work/<agent> alone, its
+// name the only line of the list, so that the export of an agent about to be removed holds all of its work and nothing of a neighbour's (whose tree may change under a run meanwhile). A
+// layout-1 work tree (its one agent main is /work itself) is ExitBundleLayoutOne and a missing repository ExitBundleNoRepo: nothing is written.
+func exportAgentUnder(work, scratch, agent string, max int64, git string, o Options) int {
+	if true { // RED stub
+		return exportFailed(o, "not built")
+	}
+	syscall.Umask(0)
+	if names, err := os.ReadDir(scratch); err != nil || len(names) != 0 {
+		return exportFailed(o, "the scratch directory is not an empty directory")
+	}
+	root, err := os.OpenRoot(work)
+	if err != nil {
+		return exportFailed(o, "the work tree cannot be read")
+	}
+	defer root.Close()
+	if _, err := root.Lstat(".git"); err == nil {
+		return bundleExit(o, ExitBundleLayoutOne, "the work tree is one repository (layout 1)")
+	}
+	if li, err := root.Lstat(agent); err != nil || !li.IsDir() {
+		return bundleExit(o, ExitBundleNoRepo, "no repository for the agent")
+	}
+	if gi, err := root.Lstat(agent + "/.git"); err != nil || !gi.IsDir() {
+		return bundleExit(o, ExitBundleNoRepo, "no repository for the agent")
+	}
+	return exportRepoList(scratch, []exportRepo{{dir: filepath.Join(work, agent), prefix: agent + "."}}, max, git, o)
 }
 
 func exportFailed(o Options, why string) int {
@@ -76,6 +107,11 @@ func exportUnder(work, scratch string, max int64, git string, o Options) int {
 	if err != nil {
 		return exportFailed(o, "the work tree cannot be read")
 	}
+	return exportRepoList(scratch, repos, max, git, o)
+}
+
+// exportRepoList writes the files of each repository of repos and the two lists: the core of exportUnder and of exportAgentUnder.
+func exportRepoList(scratch string, repos []exportRepo, max int64, git string, o Options) int {
 	budget := max // FIX-2082 (P3-2 of #2065): max bounds the scratch directory as a whole, not each file of each repository
 	total, names := 0, ""
 	for _, r := range repos {

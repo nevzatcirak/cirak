@@ -195,7 +195,11 @@ const (
 	ReasonAgentBranch = "workspace_agent_branch" // cirak/<agent> cannot be made (the repository's own branch is named `cirak`)
 	ReasonAgentLayout = "workspace_agent_layout" // the workspace has the layout 1 (made before A2): it has the one agent main, and a second agent needs a new workspace
 	ReasonAgentName   = "workspace_agent_name"   // not an agent's name
-	ReasonAgentAnswer = "workspace_agent_answer" // the agent did not answer, answered malformed, stale or replayed, or could not complete its scan: refused (fail closed)
+	// AGENT-ARCHIVE (ADR-022 A2 6, task #2264): the archive of one agent of a workspace
+	ReasonAgentRunning   = "workspace_agent_running"   // a run of the agent holds a slot: its directory is not exported or removed under it
+	ReasonAgentArchiving = "workspace_agent_archiving" // a run in the directory of an agent being archived: refused until the archive ends
+	ReasonAgentUnknown   = "workspace_agent_unknown"   // the workspace has no agent of that name (no repository at work/<agent>)
+	ReasonAgentAnswer    = "workspace_agent_answer"    // the agent did not answer, answered malformed, stale or replayed, or could not complete its scan: refused (fail closed)
 	// W6 (delete, section 6.2): every refusal is one of these
 	ReasonDeleteOff           = "workspace_delete_off"            // the operator has not turned delete on (the default)
 	ReasonExportOff           = "workspace_export_off"            // removal needs the export and the archive of the sessions wired, and one of them is not (WS-DELETE, ADR-038 A14)

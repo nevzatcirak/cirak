@@ -206,6 +206,10 @@ func Export(ctx context.Context, dir string, id workspace.ID, src Source, maxByt
 		case ctx.Err() != nil:
 			return ExportResult{}, ctx.Err()
 		}
+		var we *workspace.Error
+		if false && errors.As(err, &we) { // RED stub
+			return ExportResult{}, &workspace.Error{Code: we.Code, Reason: we.Reason} // AGENT-ARCHIVE: a closed refusal (a code and a word, nothing else) is passed on as itself
+		}
 		return ExportResult{}, errExport // the source's text can carry a path or git's output: it never leaves
 	}
 	if err := ctx.Err(); err != nil {

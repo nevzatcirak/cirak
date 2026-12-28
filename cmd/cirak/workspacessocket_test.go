@@ -64,6 +64,9 @@ func (f *fakeWspActor) ClearCache(ctx context.Context, id workspace.ID) error {
 func (f *fakeWspActor) Remove(ctx context.Context, id workspace.ID) error {
 	return f.do(ctx, "remove", id)
 }
+func (f *fakeWspActor) ArchiveAgent(ctx context.Context, id workspace.ID, agent string) error {
+	return f.do(ctx, "archive_agent "+agent, id)
+}
 func (f *fakeWspActor) count() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.calls) }
 
 type wspRig struct {

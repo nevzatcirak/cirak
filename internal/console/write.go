@@ -68,6 +68,9 @@ const (
 	// tmplWorkspaceRemove is the thirteenth (WS-DELETE-2, ADR-038 A14 slice 3): remove one workspace (export, archive, delete), proxied ONLY to console.workspaces_socket, the body exactly
 	// `{}`. The page makes the person read what is kept and what is lost and type the workspace's ID before it sends this; the Bridge checks everything again and no MCP tool reaches it.
 	tmplWorkspaceRemove = "/workspaces/{id}/remove"
+	// tmplWorkspaceArchiveAgent is AGENT-ARCHIVE's (ADR-022 A2 6, task #2264): archive ONE agent of a workspace (its export, its sessions archived, its directory removed), proxied ONLY to
+	// console.workspaces_socket, the body exactly {"confirm":"<the agent's name>"} as the removal's (the person types the agent's name). The workspace and its other agents are untouched.
+	tmplWorkspaceArchiveAgent = "/workspaces/{id}/agents/{agent}/archive"
 
 	// HeaderAction is the custom header every POST must carry, exactly once, with the value 1.
 	HeaderAction = "X-Cirak-Console-Action"
@@ -88,7 +91,7 @@ const (
 func WriteTemplates() []string {
 	return []string{tmplRegister, tmplOnboard, tmplLimits, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop,
 		tmplWorkspaceClearCache, tmplWorkspaceRemove, tmplWorkspaceStopAnyway, tmplPublishToken, tmplPublishSwitch, tmplPublishProject, tmplPublishForget,
-		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink}
+		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink, tmplWorkspaceArchiveAgent}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -123,12 +126,13 @@ func slogProjectAudit(a ProjectAudit) {
 type writeTarget struct {
 	path, template, event, name string
 	query                       bool
-	pub                         bool // a publishing template: the projects socket, its own bodies
-	ext                         bool // the extension approval: its own socket, its own body
-	add                         bool // the add-worker action: its own socket, its own body
-	prof                        bool // a profile template: the profiles socket
-	wsp                         bool // a workspace template: the workspaces socket
-	login                       bool // a login template: the login socket (LOGIN-L2b-2)
+	pub                         bool   // a publishing template: the projects socket, its own bodies
+	ext                         bool   // the extension approval: its own socket, its own body
+	add                         bool   // the add-worker action: its own socket, its own body
+	prof                        bool   // a profile template: the profiles socket
+	wsp                         bool   // a workspace template: the workspaces socket
+	agent                       string // AGENT-ARCHIVE: the agent of tmplWorkspaceArchiveAgent, of the closed name shape
+	login                       bool   // a login template: the login socket (LOGIN-L2b-2)
 	secret                      string
 }
 
@@ -192,6 +196,11 @@ func matchWrite(raw string) (writeTarget, bool) {
 			return writeTarget{path: workspacesPrefix + id + "/stop-anyway", template: tmplWorkspaceStopAnyway, event: "workspace_stop_anyway", name: id, query: hasQuery, wsp: true}, true
 		case "remove":
 			return writeTarget{path: workspacesPrefix + id + "/remove", template: tmplWorkspaceRemove, event: "workspace_remove", name: id, query: hasQuery, wsp: true}, true
+		}
+		if a, ok := strings.CutPrefix(verb, "agents/"); ok {
+			if agent, ok := strings.CutSuffix(a, "/archive"); ok && false && consoleAgentName.MatchString(agent) { // RED stub
+				return writeTarget{path: workspacesPrefix + id + "/agents/" + agent + "/archive", template: tmplWorkspaceArchiveAgent, event: "workspace_archive_agent", name: id, agent: agent, query: hasQuery, wsp: true}, true
+			}
 		}
 		return writeTarget{}, false
 	}
@@ -413,6 +422,9 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 		code, ok := DecodeLoginBody(raw)
 		return encodeLoginBody(code), "", ok
 	}
+	if wt.template == tmplWorkspaceArchiveAgent {
+		return removeBody(wt.agent), "", decodeRemoveConfirm(raw, wt.agent) // the agent's name, typed by the person, checked again by the Bridge
+	}
 	if wt.template == tmplWorkspaceRemove {
 		// D145 (FIX-2063): the removal alone has a body, exactly {"confirm":"<the workspace's ID>"}: the page sends what the person typed, and the Bridge checks it again
 		return removeBody(wt.name), "", decodeRemoveConfirm(raw, wt.name)
@@ -516,6 +528,8 @@ func workspaceAction(wt writeTarget) string {
 		return "stop_anyway"
 	case tmplWorkspaceRemove:
 		return "remove"
+	case tmplWorkspaceArchiveAgent:
+		return "archive_agent"
 	}
 	return "start"
 }
@@ -580,8 +594,8 @@ func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt write
 	if wt.wsp {
 		timeout = workspaceActionTimeout // the longest of the three: a start waits for the health check (60 s), a stop for the daemon, a clear for the cleaner (3 min)
 	}
-	if wt.template == tmplWorkspaceRemove {
-		timeout = workspaceRemoveTimeout
+	if wt.template == tmplWorkspaceRemove || wt.template == tmplWorkspaceArchiveAgent {
+		timeout = workspaceRemoveTimeout // the export's bound
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -776,3 +790,6 @@ func publishAction(wt writeTarget, canonical []byte) string {
 	}
 	return "off"
 }
+
+// consoleAgentName is an agent's name (ADR-022 A2 2.1): the only names tmplWorkspaceArchiveAgent matches.
+var consoleAgentName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
