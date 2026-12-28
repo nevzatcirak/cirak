@@ -365,3 +365,22 @@ func TestTheGateReadsTheStateThroughTheCache(t *testing.T) {
 		t.Fatal("SignIn and ProxyClosed must both read through ReadCached, and nothing on the request path through Read")
 	}
 }
+
+// LOGIN-KEYCLOAK (task #2296): the answer a passed test gives says where to go on from the console, not only from a shell.
+func TestThePassedTestPageSendsThePersonBackToTheSigninPage(t *testing.T) {
+	l := newL2Rig(t, "both", oidctest.Knobs{})
+	w := l.test(t)
+	b := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(b, "Sign-in page") || !strings.Contains(b, "cirak console login code") || !strings.Contains(b, "cirak console login on") {
+		t.Fatalf("%d %q", w.Code, b)
+	}
+}
+
+// LOGIN-KEYCLOAK (task #2296): a callback that fails because the provider could not be reached (502) used to be an empty page.
+func TestEveryRefusalTheLoginCallbackCanGiveHasWords(t *testing.T) {
+	for _, st := range []int{http.StatusForbidden, http.StatusBadGateway} {
+		if strings.TrimSpace(refusalText[st]) == "" {
+			t.Errorf("status %d has no words", st)
+		}
+	}
+}
