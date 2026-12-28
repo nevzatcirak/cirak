@@ -54,7 +54,7 @@ func openDashboardWith(env func(string) string, source func() dashboard.Source, 
 	// line unchanged, and the admin server, which logs through slog.Default() at call
 	// time, is covered by the same tee.
 	ring := dashboard.NewAuditRing()
-	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, AgentWorkspaces: dashboardAgentWorkspaces(agents), CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code), DataNotice: withPreviousStop(dataNoticeFunc(env, processHome, os.Geteuid(), ocdata.OS{}, time.Now), startNotices), Extensions: extensionsSource(env), WorkerAdd: workerAddSource(env, env("CIRAK_READ_ONLY") == "1"), Profiles: profilesSource(env), Workspaces: workspaces, Projects: projectPages})
+	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, AgentWorkspaces: dashboardAgentWorkspaces(agents), CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code), DataNotice: withPreviousStop(dataNoticeFunc(env, processHome, os.Geteuid(), ocdata.OS{}, time.Now), startNotices), Extensions: extensionsSource(env), WorkerAdd: workerAddSource(env, env("CIRAK_READ_ONLY") == "1"), Profiles: profilesSource(env), Workspaces: workspaces, Projects: projectPages, Signin: loginPageSource(env, env("CIRAK_READ_ONLY") == "1")})
 	if err != nil {
 		return nil, err
 	}
