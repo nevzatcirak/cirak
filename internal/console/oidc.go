@@ -996,7 +996,7 @@ func (g *Gate) serveCallback(w http.ResponseWriter, r *http.Request, peer string
 	if p.Test { // a passed test: recorded, no session
 		g.journal(Access{Route: loginCallback, Outcome: "tested", Via: "oidc"})
 		setSecurityHeaders(w.Header())
-		http.Error(w, "The login test passed. Turn the provider on from a shell: cirak console login on\n", http.StatusOK)
+		http.Error(w, "The login test passed. Go back to the console's Sign-in page and turn the sign-in on there (it asks for a code from `cirak console login code`), or run `cirak console login on` in a shell.\n", http.StatusOK)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: sid, Path: "/", MaxAge: int(l.ttl / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})

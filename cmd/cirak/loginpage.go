@@ -71,6 +71,7 @@ func (p *loginPage) LoginPage(_ context.Context) (dashboard.LoginPageModel, erro
 	m.SettingsOn = fromFile && m.SocketOn
 	if fromFile && len(cfg.Providers) == 0 && cfg.Login == "both" && len(cfg.Hosts) > 0 && cfg.LoginStateFile != "" { // the first setup: no settings written yet
 		m.Setup, m.Mode, m.ReadAs = true, "both", "both"
+		m.RedirectURI = "https://" + cfg.Hosts[0] + "/login/oidc/callback"
 		return m, nil
 	}
 	if err != nil || len(cfg.Providers) != 1 || len(cfg.Hosts) == 0 || cfg.LoginStateFile == "" {
@@ -78,6 +79,7 @@ func (p *loginPage) LoginPage(_ context.Context) (dashboard.LoginPageModel, erro
 		return m, nil
 	}
 	pr := cfg.Providers[0]
+	m.RedirectURI = "https://" + cfg.Hosts[0] + "/login/oidc/callback"
 	m.HasSettings = fromFile
 	if refuse, _ := issuerAddressProblem(pr.Issuer, cfg.AllowPrivate(), nil); refuse { // a literal or a number the console will not call; a name is judged when it is dialed
 		m.Reason = config.ReasonProviderAddress
