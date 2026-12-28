@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/nevzatcirak/cirak/internal/machine"
@@ -41,6 +42,7 @@ var joinWords = map[error]string{
 	machine.ErrApprovalExpired:     "nobody approved this machine in time: ask the owner for a new join line",
 	machine.ErrNotLoopback:         "this release joins over a loopback address only (an SSH tunnel to the server's loopback listener, with --dial)",
 	machine.ErrAlreadyJoined:       "this state directory already holds a machine's identity: use another --state-dir, or remove that one",
+	machine.ErrJoinedFile:          "the state directory cannot hold the identity: it must be a private directory of yours (mode 0700, no group or other write on it or above it); use another --state-dir",
 }
 
 func runMachine(args []string, env func(string) string, stdout, stderr io.Writer) int {
@@ -55,11 +57,11 @@ func runMachine(args []string, env func(string) string, stdout, stderr io.Writer
 
 // runMachineJoin is `cirak machine join`; dialFn is a test's way to a listener.
 func runMachineJoin(ctx context.Context, args []string, env func(string) string, stdin io.Reader, stdout, stderr io.Writer, tweak func(*machine.JoinOptions)) int {
-	_ = stdin // RED stub
+
 	fs := flag.NewFlagSet("machine join", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var code, fp, name, dial, dir string
-	fs.StringVar(&code, "code", "", "the one-time join code")
+	fs.StringVar(&code, "code", "", "the one-time join code; `-` reads it from standard input (so it is not in the process list or the shell history); without the flag the environment variable CIRAK_MACHINE_JOIN_CODE is read")
 	fs.StringVar(&fp, "server-key", "", "the fingerprint of the server's key")
 	fs.StringVar(&name, "name", "", "the name this machine asks for (default: the host's own name)")
 	fs.StringVar(&dial, "dial", "", "where to connect when that is not the host (a loopback address: an SSH tunnel)")
@@ -73,6 +75,17 @@ func runMachineJoin(ctx context.Context, args []string, env func(string) string,
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return 2
 	}
+	switch {
+	case code == "-": // the code is on standard input: one line, not an argument of the command (review #2289 DQ, #2290 P2-1)
+		line, err := readCodeLine(stdin)
+		if err != nil {
+			fmt.Fprintln(stderr, "machine join: no join code on standard input")
+			return 2
+		}
+		code = line
+	case code == "":
+		code = strings.TrimSpace(env("CIRAK_MACHINE_JOIN_CODE"))
+	}
 	if name == "" {
 		if h, err := os.Hostname(); err == nil {
 			name = sanitizeMachineName(h)
@@ -85,18 +98,28 @@ func runMachineJoin(ctx context.Context, args []string, env func(string) string,
 		fmt.Fprintln(stderr, "machine join: no state directory (set --state-dir)")
 		return 2
 	}
-	if _, err := machine.LoadJoined(dir); err == nil {
-		fmt.Fprintln(stderr, "machine join: "+joinWords[machine.ErrAlreadyJoined])
+	// BEFORE the server is asked: an identity that could not be kept after the owner approved would leave an approved machine whose key nobody holds (reviews #2289 P3-2 and #2290 P3-2)
+	_, statErr := os.Lstat(dir)
+	made := errors.Is(statErr, os.ErrNotExist) // the preflight makes the directory: a join that then fails takes the empty directory away again
+	if err := machine.PreflightJoined(dir); err != nil {
+		w := joinWords[err]
+		if w == "" {
+			w = "the state directory cannot hold an identity"
+		}
+		fmt.Fprintln(stderr, "machine join: "+w)
 		return 1
 	}
 	o := machine.JoinOptions{Host: host, Dial: dial, Code: code, Fingerprint: fp, Name: name, OnPending: func(n, kfp string) {
-		fmt.Fprintf(stdout, "waiting for the owner to approve the machine %q: its key is %s (the owner sees the same)\n", n, kfp)
+		fmt.Fprintf(stdout, "waiting for the owner to approve the machine %q: its key starts with %s (the owner compares it with the one they are shown, and approves that one)\n", n, machine.ShortFingerprint(kfp))
 	}}
 	if tweak != nil {
 		tweak(&o)
 	}
 	j, err := machine.Join(ctx, o)
 	if err != nil {
+		if made {
+			_ = os.Remove(dir) // only an empty directory goes
+		}
 		w := joinWords[err]
 		if w == "" {
 			var known bool
@@ -121,6 +144,22 @@ func runMachineJoin(ctx context.Context, args []string, env func(string) string,
 }
 
 // sanitizeMachineName makes a host's own name into an id: lowercase letters, digits and -, a letter or digit first, at most 32.
+// readCodeLine reads the first line of r, at most 128 bytes.
+func readCodeLine(r io.Reader) (string, error) {
+	if r == nil {
+		return "", io.EOF
+	}
+	b, err := io.ReadAll(io.LimitReader(r, 129))
+	if err != nil || len(b) > 128 {
+		return "", errors.New("code too long")
+	}
+	line := strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0])
+	if line == "" {
+		return "", io.EOF
+	}
+	return line, nil
+}
+
 func sanitizeMachineName(h string) string {
 	out := make([]byte, 0, len(h))
 	for _, c := range []byte(h) {

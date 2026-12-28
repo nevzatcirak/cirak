@@ -17,6 +17,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/projects"
 )
 
 // ADR-042 M1.2: the machine's half of pairing (`cirak machine join`). The order is the point: the machine checks the fingerprint of the server's key and the server's signature over the transcript
@@ -36,6 +38,7 @@ var (
 	ErrNoJoined            = errors.New("not_joined")           // the state directory holds none
 	ErrJoinedFile          = errors.New("machine_state_file")   // the identity file cannot be read as it must be
 	maxJoinReply           = int64(1 << 10)
+	maxWaitErrors          = 5 // network errors in a row that a wait goes on through
 	joinHostRE             = regexp.MustCompile(`^[A-Za-z0-9._:\[\]-]{1,260}$`)
 )
 
@@ -178,11 +181,22 @@ func Join(ctx context.Context, o JoinOptions) (Joined, error) {
 
 	// 3. wait for the owner's last approval by name
 	deadline := time.Now().Add(o.Wait)
+	failed := 0
 	for {
 		st, body, err = c.post(ctx, "/v1/pair/wait", map[string]string{"pending": pend.Pending})
+		if err != nil && ctx.Err() == nil && failed < maxWaitErrors { // one transient network error does not end a join the owner is about to approve (review #2290 P3-2)
+			failed++
+			select {
+			case <-ctx.Done():
+				return Joined{}, ctx.Err()
+			case <-time.After(o.Poll):
+			}
+			continue
+		}
 		if err != nil || st != http.StatusOK {
 			return Joined{}, ErrJoinRefused
 		}
+		failed = 0
 		var w struct {
 			State string `json:"state"`
 		}
@@ -223,12 +237,29 @@ const joinedName = "machine.json"
 
 // PreflightJoined says, BEFORE a join is tried, whether this state directory can take an identity afterwards: it is made (0700) if absent and must be private and the user's own, and no identity file may be
 // there already (readable or not).
-func PreflightJoined(dir string) error { return nil } // RED stub
+func PreflightJoined(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ErrJoinedFile
+	}
+	path := filepath.Join(dir, joinedName)
+	if _, err := os.Lstat(path); err == nil {
+		return ErrAlreadyJoined // whatever it is: readable or not, it is not replaced
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return ErrJoinedFile
+	}
+	if err := projects.CheckCredentialDir(path, "the machine's state directory"); err != nil {
+		return ErrJoinedFile
+	}
+	return nil
+}
 
 // SaveJoined writes the identity into dir (made 0700 if absent), 0600, and never over an existing one.
 func SaveJoined(dir string, j Joined) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return ErrJoinedFile
+	}
+	if err := projects.CheckCredentialDir(filepath.Join(dir, joinedName), "the machine's state directory"); err != nil {
+		return ErrJoinedFile // private, the user's own, and every ancestor too (review #2289 P3-2)
 	}
 	b, _ := json.Marshal(joinedFile{ID: j.ID, Host: j.Host, ServerKey: hex.EncodeToString(j.Server), Seed: hex.EncodeToString(j.Key.Seed())})
 	f, err := os.OpenFile(filepath.Join(dir, joinedName), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
@@ -252,7 +283,7 @@ func LoadJoined(dir string) (Joined, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return Joined{}, ErrNoJoined
 	}
-	if err != nil || !li.Mode().IsRegular() || li.Mode().Perm()&0o077 != 0 {
+	if err != nil || !li.Mode().IsRegular() || projects.CheckCredentialFile(path, "the machine's identity file") != nil { // regular, the user's own, 0600, one link, private ancestors
 		return Joined{}, ErrJoinedFile
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)

@@ -74,6 +74,9 @@ func (k *ServerKey) sign(msg []byte) string { return sign(k.priv, msg) }
 // exist and create is true it is made, 0600, and never overwritten.
 func LoadServerKey(path string, create bool) (*ServerKey, error) {
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) && create {
+		if err := projects.CheckCredentialDir(path, "machines.server_key_file"); err != nil {
+			return nil, err // the directory is private first: a key is never made where it would be refused and left behind (review #2289 P3-5)
+		}
 		k, err := NewServerKey()
 		if err != nil {
 			return nil, ErrServerKey

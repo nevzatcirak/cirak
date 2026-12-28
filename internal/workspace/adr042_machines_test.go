@@ -308,3 +308,11 @@ func TestADR042A1AnswersTheStolenKeySharedAddressesAndThePs(t *testing.T) {
 	// the earlier checks that still hold
 	adr042Need(t, "sources", a1, "https://doc.traefik.io/traefik/reference/routing-configuration/tcp/tls/", "https://doc.traefik.io/traefik/middlewares/tcp/inflightconn/", "https://www.haproxy.org/download/1.8/doc/proxy-protocol.txt", "https://docs.docker.com/engine/swarm/ingress/", "**UNVERIFIED**")
 }
+
+// FIX-2285 (D164, review #2290 P2-1): the last approval binds the key as well as the name, and the record says what was left.
+func TestADR042D164TheApprovalBindsTheKey(t *testing.T) {
+	s := adr042(t)
+	sec := adr042Section(t, s, "## 16. As built: M1.2a")
+	adr042Need(t, "section 16, D164", sec, "**D164**", "carries the full fingerprint of the key of the entry that was shown", "`machines_approve_key_differs`", "`ShortFingerprint`", "the `machine_paired` audit line holds the fingerprint",
+		"`--code -`", "`CIRAK_MACHINE_JOIN_CODE`", "`PreflightJoined`", "`Pairing.CancelCodes(owner)`", "only a wrong proof **against a live code** counts", "**Left, said**")
+}

@@ -13,6 +13,8 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,7 +39,7 @@ const (
 	PendingLife = 10 * time.Minute
 
 	pairNonceLife   = 30 * time.Second
-	pairDoneKeep    = 2 * time.Minute
+	pairDoneKeep    = PendingLife // a finished state is kept as long as a waiting one lives: a slow machine still hears "approved" (review #2290 P3-2)
 	maxJoinNonces   = 64
 	maxJoinCodes    = 4
 	maxPendingJoins = 4
@@ -147,7 +149,12 @@ type PendingInfo struct {
 }
 
 // ShortFingerprint is the short form of a fingerprint that the owner compares with the one the machine prints (D164): 12 hex digits.
-func ShortFingerprint(fp string) string { return "" } // RED stub
+func ShortFingerprint(fp string) string {
+	if !ValidFingerprint(fp) {
+		return ""
+	}
+	return strings.TrimPrefix(fp, "sha256:")[:12]
+}
 
 type auditEvent struct{ event, machine, detail string }
 
@@ -167,6 +174,9 @@ type Pairing struct {
 // EnablePairing switches pairing on: the server key (whose fingerprint the join command carries), the registry that a last approval writes, and the host names this server answers to besides its listen
 // address (the name of the join command, from configuration). Without it the three routes do not exist.
 func (h *Hub) EnablePairing(key *ServerKey, reg *FileRegistry, names ...string) (*Pairing, error) {
+	if key == nil || reg == nil || h.reg != Registry(reg) { // review #2289 P3-3: a machine approved into a registry the hub does not read could never connect, a revoked one could
+		return nil, ErrPairRegistry
+	}
 	p := &Pairing{h: h, key: key, reg: reg, codes: map[string]*joinCode{}, pending: map[string]*pendingJoin{}, nonces: map[string]joinNonce{}, addrs: map[string]*addrFails{}}
 	h.mu.Lock()
 	h.pair, h.srvKey = p, key
@@ -243,7 +253,27 @@ func (p *Pairing) NewCode(own string) (code string, expires time.Time, err error
 }
 
 // CancelCodes ends the owner's live codes (a join line pasted in the wrong place) and says how many it ended.
-func (p *Pairing) CancelCodes(own string) (int, error) { return 0, nil } // RED stub
+func (p *Pairing) CancelCodes(own string) (int, error) {
+	if owner.Check(own) != nil {
+		return 0, owner.ErrNotSupported
+	}
+	var out []auditEvent
+	p.mu.Lock()
+	p.sweepLocked(p.h.now(), &out)
+	n := 0
+	for k, c := range p.codes {
+		if c.owner == owner.Read(own) {
+			delete(p.codes, k)
+			n++
+		}
+	}
+	if n > 0 {
+		out = append(out, auditEvent{"pair_code_cancelled", "", strconv.Itoa(n)})
+	}
+	p.mu.Unlock()
+	p.flush(out)
+	return n, nil
+}
 
 // Pending lists the machines that proved a code and wait for the owner.
 func (p *Pairing) Pending(own string) []PendingInfo {
@@ -270,8 +300,9 @@ func (p *Pairing) find(own, name string) *pendingJoin {
 	return nil
 }
 
-// Approve is the LAST APPROVAL BY NAME: the owner types the name of a pending machine, exactly, and only then is the machine written into the registry. A name that matches no pending machine is
-// ErrNoPending and changes nothing.
+// Approve is the LAST APPROVAL: the owner names a pending machine, exactly, AND carries the full fingerprint of the key of the entry that was shown to them (D164: a name can be taken by whoever holds a
+// leaked code, so the approval binds the key as well), and only then is the machine written into the registry. A name that matches no pending machine is ErrNoPending; a fingerprint that is not the
+// key behind that name is ErrApproveKey; neither changes anything. The audit line holds the fingerprint.
 func (p *Pairing) Approve(own, typed, fingerprint string) error {
 	var out []auditEvent
 	p.mu.Lock()
@@ -281,6 +312,11 @@ func (p *Pairing) Approve(own, typed, fingerprint string) error {
 		p.mu.Unlock()
 		p.flush(out)
 		return ErrNoPending
+	}
+	if !ValidFingerprint(fingerprint) || !FingerprintEqual(Fingerprint(j.pub), fingerprint) {
+		p.mu.Unlock()
+		p.flush(out)
+		return ErrApproveKey
 	}
 	err := p.reg.Add(Entry{ID: j.id, PublicKey: hex.EncodeToString(j.pub), Owner: ownerStored(j.owner)})
 	if err != nil {
@@ -292,7 +328,7 @@ func (p *Pairing) Approve(own, typed, fingerprint string) error {
 		return err
 	}
 	j.state, j.done = stateApproved, p.h.now()
-	out = append(out, auditEvent{"machine_paired", j.id, ""})
+	out = append(out, auditEvent{"machine_paired", j.id, Fingerprint(j.pub)})
 	p.mu.Unlock()
 	p.flush(out)
 	return nil
@@ -342,7 +378,7 @@ func (p *Pairing) Revoke(own, id string) error {
 	return nil
 }
 
-// failLocked counts a wrong proof or an unknown code from an address. Ten in a minute block the address for the rest of the minute and burn the code it named.
+// failLocked counts a wrong proof against a live code from an address. Ten in a minute block the address for the rest of the minute and burn the code it named.
 func (p *Pairing) failLocked(addr, kid string, now time.Time, out *[]auditEvent) {
 	a := p.addrs[addr]
 	if a == nil || now.Sub(a.since) > addressWindow {
@@ -415,13 +451,11 @@ func (p *Pairing) join(addr, host string, in joinRequest) pairStatus {
 	n, ok := p.nonces[in.NS]
 	delete(p.nonces, in.NS) // single use, whatever follows
 	if !ok || now.After(n.exp) || n.host != host {
-		p.failLocked(addr, in.KID, now, &out)
-		return pairRefused
+		return pairRefused // not counted against the address: it names no code, and the address is shared on a loopback listener (reviews #2289 and #2290 P3-1)
 	}
 	c := p.codes[in.KID]
 	if c == nil || now.After(c.exp) {
-		p.failLocked(addr, in.KID, now, &out)
-		return pairRefused
+		return pairRefused // the same: only a wrong proof against a live code counts
 	}
 	want := joinProof(c.key, n.mnonce, in.NS, n.host, in.Pub, in.Name)
 	if !hmac.Equal([]byte(want), []byte(in.Proof)) {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -139,7 +140,7 @@ func TestMachineJoinTakesTheCodeFromStandardInputSoItIsNotOnTheCommandLine(t *te
 	r := newJoinRig(t)
 	code, _, _ := r.p.NewCode("default")
 	state := filepath.Join(t.TempDir(), "state")
-	var out, errb bytes.Buffer
+	var out, errb lockedBuf
 	done := make(chan int, 1)
 	go func() {
 		done <- runMachineJoin(ctxT(t), []string{"nodes.test", "--code", "-", "--server-key", r.key.Fingerprint(), "--name", "laptop", "--dial", r.addr, "--state-dir", state}, noEnv, strings.NewReader(code+"\n"), &out, &errb, func(o *machine.JoinOptions) { o.Poll = 10 * time.Millisecond })
@@ -230,3 +231,16 @@ func ctxT(t *testing.T) context.Context {
 	t.Cleanup(cancel)
 	return ctx
 }
+
+// lockedBuf is a buffer the test may read while the command writes.
+type lockedBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+func (l *lockedBuf) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }

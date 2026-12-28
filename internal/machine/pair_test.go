@@ -447,10 +447,13 @@ func TestFiveWrongProofsBurnTheCodeAndTenInAMinuteBlockTheAddress(t *testing.T) 
 		t.Fatal("the right proof of a burned code")
 	}
 	// ten wrong proofs in a minute from one address block it for the rest of the minute, a fresh code with them
-	code2, _, _ := r.p.NewCode("default")
-	for i := 0; i < wrongPerAddress; i++ {
-		h := r.hand(t, code2)
-		post(t, r.addr, joinName, "/v1/pair/join", h.request("laptop", true))
+	// (a wrong proof counts against the address only against a LIVE code, and a code dies at five: two codes make ten)
+	for c := 0; c < wrongPerAddress/wrongPerCode; c++ {
+		code2, _, _ := r.p.NewCode("default")
+		for i := 0; i < wrongPerCode; i++ {
+			h := r.hand(t, code2)
+			post(t, r.addr, joinName, "/v1/pair/join", h.request("laptop", true))
+		}
 	}
 	code3, _, _ := r.p.NewCode("default")
 	h = r.hand(t, code3)
