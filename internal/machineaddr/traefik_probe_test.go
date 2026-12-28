@@ -228,6 +228,13 @@ func TestTheProbeReadsTheLinesOfDockerServiceLogsWhateverTheirTaskPrefix(t *test
 	if !strings.Contains(asked, "service logs --raw --tail ") {
 		t.Errorf("--raw was not asked first:\n%s", asked)
 	}
+	// where --raw works the logs are read ONCE; a Docker without it is asked a second time, without
+	if n := strings.Count(strings.Join(runProbe(t, map[string]string{"STUB_LOGS": clf}).calls, "\n"), "service logs"); n != 1 {
+		t.Errorf("the logs were read %d times where --raw works", n)
+	}
+	if n := strings.Count(asked, "service logs"); n != 2 {
+		t.Errorf("a Docker without --raw: %d reads, want the --raw try and the plain one", n)
+	}
 	// private addresses behind the prefix are still private: the prefix does not turn them into anything else
 	if r := runProbe(t, map[string]string{"STUB_LOGS": "10.0.0.2 - - [x] \"GET / HTTP/1.1\" 200\n172.18.0.1 - - [x] \"GET / HTTP/1.1\" 200\n"}); r.code != 2 {
 		t.Errorf("private addresses behind the prefix: %d\n%s", r.code, r.out)

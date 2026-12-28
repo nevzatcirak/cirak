@@ -100,6 +100,12 @@ func TestTheDocumentSaysWhatIsVerifiedWhatIsNotAndWhoDecides(t *testing.T) {
 		"scripts/probe-traefik-real-address.sh", "answer: yes", "no secret, no label, no environment value, no router or rule and no address",
 		"GITHUB_ACTIONS", "masquerade", "Swarm, the routing mesh",
 		"MUST not try to guess", "only trusted proxies",
+		// FIX-2284 (review #2288): the departure from the specification, the logs flag, the balancer caveat and D163
+		"It departs from the specification on purpose", "do not point a health check at that port", "`service logs` has no `--format`", "`docker service logs --raw --tail`",
+		"A `yes` does not prove the address is the client's", "**D163**", "its text is not in this repository's record",
+		// FIX-2284 (review #2288): the departure from the specification, the logs flag, the balancer caveat and D163
+		"It departs from the specification on purpose", "do not point a health check at that port", "`service logs` has no `--format`", "`docker service logs --raw --tail`",
+		"A `yes` does not prove the address is the client's", "**D163**", "its text is not in this repository's record",
 	} {
 		if !strings.Contains(doc, w) && w != "GITHUB_ACTIONS" {
 			t.Errorf("the document does not say %q", w)
