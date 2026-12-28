@@ -354,7 +354,7 @@ func (e *traefikEnv) startTraefik(docker, dir string) {
 	}
 	t.Cleanup(func() {
 		if t.Failed() {
-			logs, _ := exec.Command(docker, "logs", "--tail", "80", name).CombinedOutput()
+			logs, _ := exec.Command(docker, "logs", "--tail", "150", name).CombinedOutput()
 			t.Logf("the Traefik log (last lines):\n%s", logs)
 		}
 		_ = exec.Command(docker, "rm", "-f", name).Run()
@@ -368,20 +368,40 @@ func (e *traefikEnv) startTraefik(docker, dir string) {
 }
 
 func (e *traefikEnv) waitReady() {
-	deadline := time.Now().Add(90 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
+	errs := map[string]int{}
+	var records []string
 	for time.Now().Before(deadline) {
-		c, err := e.tlsDial(e.clientIP, e.name, e.tPort, 2*time.Second)
-		if err == nil {
-			c.Close()
-			time.Sleep(300 * time.Millisecond)
-			for len(e.seen) > 0 {
-				<-e.seen
+		for _, from := range []netip.Addr{e.clientIP, e.proxyIP} {
+			c, err := e.tlsDial(from, e.name, e.tPort, 2*time.Second)
+			for drained := false; !drained; {
+				select {
+				case s := <-e.seen:
+					records = append(records, fmt.Sprintf("peer %v src %v err %v", s.peer, s.src, s.err))
+				default:
+					drained = true
+				}
 			}
-			return
+			if err == nil {
+				c.Close()
+				time.Sleep(300 * time.Millisecond)
+				for len(e.seen) > 0 {
+					<-e.seen
+				}
+				return
+			}
+			errs[fmt.Sprintf("from %v: %v", from, err)]++
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	e.t.Fatal("Traefik did not route the machines' name in 90 seconds")
+	var sb strings.Builder
+	for k, n := range errs {
+		fmt.Fprintf(&sb, "  %d x %s\n", n, k)
+	}
+	if len(records) > 8 {
+		records = records[:8]
+	}
+	e.t.Fatalf("Traefik did not route the machines' name in 60 seconds.\nthe client's errors:\n%sthe backend saw %d connections, the first ones: %q", sb.String(), len(records), records)
 }
 
 // ---- helpers ----
