@@ -176,13 +176,19 @@ MiB), and a process of it was ended; raise the project's memory in its settings.
 the **workspace**, never "your run". The workspace page shows use against the limit (the engine's one-shot stats, `GET /containers/{name}/stats?stream=false`, memory and pids only). The engine's
 allowlist accepts no query today except the one of `top` (`engine.go`): `/events` and `stats` each get a validator of their own (exactly these parameters, values of the closed shape).
 
-**Built (OOM-SENTENCE, task #2264):** the first signal, the **change** of `State.OOMKilled` (read by the spawner just before the run's exec, and again at its end only when the run ended
-by SIGKILL), on the **same container start** (`State.StartedAt` unchanged: a new start clears the flag) and with **no stop of the Bridge's own** between (the provider counts its own stops
-before it asks the daemon). A flag that cannot be read at the start says nothing for that run. The run's error is `<code or reason>: workspace_out_of_memory: <sentence>` for a failed or
-unknown end (the verdict and the guard rules are unchanged; a completed or interrupted run is never told), Chat reads it in `get_execution_result`'s error, and the console's execution row
-shows the sentence. The Bridge never sends SIGKILL to a run itself (the escalation stops at SIGTERM, ADR-021 section 4), so "its own SIGKILL after the interrupt's grace" above is the
-daemon's kill of a stop, which the stop count covers. **Not built:** the second signal (`GET /events` with `event=oom` in the run's window); the flag's change covers a run whose window
-holds the container's first out-of-memory kill since its start, and a later one in a container whose flag is already true is not said.
+**Built (OOM-SENTENCE, task #2264; FIX-2267, task #2279):** the **second** signal, the daemon's `oom` event of the workspace's harness container **inside the run's own window**: the
+spawner takes the window's start just before the run's exec (with the container's `State.StartedAt` and the Bridge's own stop count), and only when the run ended by SIGKILL the
+provider asks `GET /events?since=<s>&until=<u>&filters={"container":["cirak-ws-<id>"],"event":["oom"],"type":["container"]}`: whole seconds (the start rounded down, the end rounded
+up, so the daemon answers what it has and ends the answer), a window of at most a week, the answer bounded like every answer, and each event checked again (its kind, its container, its
+time inside the window to the nanosecond). The engine's own validator (`eventsQueryOK`) refuses any other query before sending it. The daemon emits one `oom` event for each kill, so a
+second kill in the same container is said too, also the one after a person raised the memory in place as the sentence advises (review #2272 P2-1: the first signal, the **change** of
+`State.OOMKilled`, missed every kill after the first because the flag stays true until the next start; it is no longer used). The **same container start** (`State.StartedAt` unchanged)
+and **no stop of the Bridge's own** between (counted before it asks the daemon) are still required. A start that cannot be inspected, and an events answer that fails or cannot be read,
+say nothing for that run. The run's error is `<code or reason>: workspace_out_of_memory: <sentence>` for a failed or unknown end whose exit **stayed known** (a known exit that a live
+process group turns into an unknown one is not told, review #2272 P3-4; the verdict and the guard rules are unchanged; a completed or interrupted run is never told), Chat reads it in
+`get_execution_result`'s error, and the console's execution row shows the sentence. The Bridge never sends SIGKILL to a run itself (the escalation stops at SIGTERM, ADR-021 section 4), so
+"its own SIGKILL after the interrupt's grace" above is the daemon's kill of a stop, which the stop count covers. **Limit (UNVERIFIED here):** the daemon keeps its recent events in memory
+only (a bounded log, lost at its restart), so a kill whose event was pushed out or lost is not said; the sentence is never said without one.
 
 ## 6. Chat and the console
 

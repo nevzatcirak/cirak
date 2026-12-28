@@ -614,14 +614,14 @@ func (e *Executor) work(r *run, prompt string) {
 	}
 	r.feed(claudecode.Step{Kind: claudecode.StepEOF})
 	x := child.Wait()
-	if !x.Unknown && x.OutOfMemory {
-		r.mu.Lock()
-		r.oom, r.oomMiB = true, x.MemoryMiB // read by sync when the exit decides the verdict
-		r.mu.Unlock()
-	}
 	groupEmpty := true
 	if !x.Unknown {
 		groupEmpty = r.waitGroupEmpty(child)
+	}
+	if !x.Unknown && x.OutOfMemory { // RED stub // FIX-2267 (review #2272 P3-4): only an exit that stays known (below, a live group makes it unknown) is told memory ended it
+		r.mu.Lock()
+		r.oom, r.oomMiB = true, x.MemoryMiB // read by sync when the exit decides the verdict
+		r.mu.Unlock()
 	}
 	r.markExited(x, groupEmpty)
 	if !x.Unknown && groupEmpty && x.Left > 0 && r.ctr != nil && r.ctr.Works() { // D122: only a work run in a workspace's container has a count; a host run or a read-only run never does, whatever its child says: said before the terminal state is, so the first status that says the run ended says how many processes stayed

@@ -176,33 +176,38 @@ func (p *Provider) stopped(id workspace.ID) {
 	p.stops[id]++
 }
 
-// oomWatch is read at a run's start: the container's out-of-memory flag and start time then, and the Bridge's own stops of it so far. ok is false when the daemon cannot say, and a run
-// that started without it never says it ran out of memory (OOM-SENTENCE).
+// oomWatch is read at a run's start: when its window starts, the container's start time then, and the Bridge's own stops of it so far. ok is false when the daemon cannot say, and a
+// run that started without it never says it ran out of memory (OOM-SENTENCE).
 type oomWatch struct {
 	ok        bool
-	flag      bool
 	startedAt string
 	stops     uint64
+	since     time.Time // the run's window starts here (taken before the daemon is asked anything)
 }
 
 func (p *Provider) watchOOM(ctx context.Context, id workspace.ID) oomWatch {
+	since := p.cfg.Now()
 	stops := p.stopsOf(id)
 	ci, err := p.eng.InspectContainer(ctx, ContainerName(id))
 	if err != nil {
 		return oomWatch{}
 	}
-	return oomWatch{ok: true, flag: ci.State.OOMKilled, startedAt: ci.State.StartedAt, stops: stops}
+	return oomWatch{ok: !ci.State.OOMKilled, startedAt: ci.State.StartedAt, stops: stops, since: since}
 }
 
-// outOfMemory says whether a run that started with w and ended by SIGKILL had an out-of-memory kill of the workspace in its window, and the workspace's memory limit: the flag changed from
-// false to true, the container was not started again meanwhile (a new start clears the flag), and no stop of the Bridge's own fell between (its stop ends a container by SIGKILL after
-// the daemon's grace). Anything the daemon cannot say is "no": the sentence is never said on a guess.
+// outOfMemory says whether a run that started with w and ended by SIGKILL had an out-of-memory kill of the workspace in its window, and the workspace's memory limit: the daemon has an
+// `oom` event of the container in the window (one per kill, FIX-2267: the container's OOMKilled flag stays true until its next start, so its change missed every kill after the first,
+// also the one after a person raised the memory as the sentence advises), the container was not started again meanwhile, and no stop of the Bridge's own fell between (its stop ends a
+// container by SIGKILL after the daemon's grace). Anything the daemon cannot say is "no": the sentence is never said on a guess.
 func (p *Provider) outOfMemory(ctx context.Context, id workspace.ID, w oomWatch) (int, bool) {
-	if !w.ok || w.flag {
+	if !w.ok {
 		return 0, false
 	}
 	ci, err := p.eng.InspectContainer(ctx, ContainerName(id))
-	if err != nil || !ci.State.OOMKilled || ci.State.StartedAt != w.startedAt || p.stopsOf(id) != w.stops {
+	if err != nil || ci.State.StartedAt != w.startedAt || p.stopsOf(id) != w.stops {
+		return 0, false
+	}
+	if !ci.State.OOMKilled { // RED stub: the old flag
 		return 0, false
 	}
 	mib := 0

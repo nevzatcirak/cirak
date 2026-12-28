@@ -325,7 +325,7 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 			log.Printf("workspace: reap baseline unavailable, this run cannot be proven ended: %v", berr) // the error text is the engine's constant text, never the daemon's
 		}
 	}
-	oom := s.p.watchOOM(ctx, s.id) // OOM-SENTENCE: the container's flag before the run, so that only its change during the run speaks
+	oom := s.p.watchOOM(ctx, s.id) // OOM-SENTENCE: the run's window starts here; only an oom event inside it speaks (FIX-2267)
 	id, err := s.eng.CreateExec(ctx, ContainerName(s.id), body)
 	if err != nil {
 		return nil, fail(err)

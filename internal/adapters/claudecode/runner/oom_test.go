@@ -81,3 +81,20 @@ func TestAnUnknownExitIsNotToldItRanOutOfMemory(t *testing.T) {
 		t.Fatalf("view = %+v", x)
 	}
 }
+
+// FIX-2267 (review #2272 P3-4): a known SIGKILL exit with the workspace's out-of-memory kill whose process group is still populated becomes an unknown exit (the wrapper's end does not
+// prove the run ended): nothing about memory is said then, as for any unknown exit, since the run is not known to have ended for memory or at all.
+func TestAnExitMadeUnknownByALiveGroupIsNotToldItRanOutOfMemory(t *testing.T) {
+	h := newHarness(t, nil)
+	x := h.mustSend(1, "p", "key-oom-0000006")
+	c := h.next(1)
+	c.emit(h.initLine(1))
+	c.mu.Lock()
+	c.groupBusy = true
+	c.mu.Unlock()
+	c.finish(Exit{Code: 137, Signal: "killed", OutOfMemory: true, MemoryMiB: 2048})
+	x = h.wait(x.ID)
+	if x.State != "unknown" || strings.Contains(x.Error, "memory") {
+		t.Fatalf("view = %+v", x)
+	}
+}
