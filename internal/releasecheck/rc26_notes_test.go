@@ -45,11 +45,16 @@ func TestTheRc26PartHasTheFourPartsOfAReleaseNote(t *testing.T) {
 
 func TestTheRc26PartNamesOnlyKeysThatExistAndNoOpenPullRequest(t *testing.T) {
 	part := rc26Part(t)
-	paths, envs := map[string]bool{}, map[string]bool{}
+	paths, envs, prefixes := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, k := range config.Keys {
 		paths[k.Path], envs[k.Env] = true, true
+		prefixes[strings.SplitN(k.Path, ".", 2)[0]] = true // P3-2 of #2312: every prefix the schema has, not four
 	}
-	for _, m := range regexp.MustCompile("`((?:console|machines|auth|publish)\\.[a-z_.]+)`").FindAllStringSubmatch(part, -1) {
+	var alt []string
+	for p := range prefixes {
+		alt = append(alt, regexp.QuoteMeta(p))
+	}
+	for _, m := range regexp.MustCompile("`((?:"+strings.Join(alt, "|")+")\\.[a-z_.]+)`").FindAllStringSubmatch(part, -1) {
 		if !paths[m[1]] {
 			t.Errorf("the rc.26 part names a key that does not exist: %s", m[1])
 		}
@@ -59,10 +64,76 @@ func TestTheRc26PartNamesOnlyKeysThatExistAndNoOpenPullRequest(t *testing.T) {
 			t.Errorf("the rc.26 part names a variable that does not exist: %s", m[1])
 		}
 	}
-	// #2285, #2298 and #2299 are not on main at the time of writing: the notes are refreshed at the cut
-	for _, gone := range []string{"#2285", "#2298", "#2299", "LOGIN_KEYCLOAK"} {
+	// #2285 (the pairing) is open at the time of writing; #2298, #2299 and #2305 are merged and named below. The list is short on purpose: a test cannot ask GitHub, so it is
+	// shortened by hand at the cut (P3-1 of #2312), and the notes say they are refreshed then.
+	for _, gone := range []string{"#2285"} {
 		if strings.Contains(part, gone) {
 			t.Errorf("the rc.26 part cites %q, which is not on main", gone)
 		}
+	}
+}
+
+// FIX-2306 (#2312 D P2-1, #2315 WALK-UP26 P3-1 to P3-5): what is merged since the first text is told, and the way back to rc.25 says what rc.25 refuses and what to run.
+func TestTheRc26PartNamesTheKeycloakGuideAndTheArchiveButtonWithOnlyWhatIsTrue(t *testing.T) {
+	part := rc26Part(t)
+	seen := part[strings.Index(part, "### What you will see"):strings.Index(part, "### What is off in this release")]
+	for _, w := range []string{"docs/deploy/LOGIN_KEYCLOAK.md", "admin API", "not verified", "Shyntr", "Archive", "stopped", "/work"} {
+		if !strings.Contains(seen, w) {
+			t.Errorf("What you will see does not say %q", w)
+		}
+	}
+	// the last bullet no longer lists as unmerged what is merged
+	for _, stale := range []string{"the archive button of one agent, the Keycloak guide", "the Keycloak guide) is not here"} {
+		if strings.Contains(part, stale) {
+			t.Errorf("a stale sentence is left: %q", stale)
+		}
+	}
+	for _, f := range []string{"docs/deploy/LOGIN_KEYCLOAK.md"} {
+		if b := read(t, f); len(b) == 0 {
+			t.Errorf("%s named by the notes is empty", f)
+		}
+	}
+}
+
+func TestTheWayBackToRc25NamesWhatItRefusesAndWhatToRun(t *testing.T) {
+	part := rc26Part(t)
+	i, j := strings.Index(part, "### Going back to rc.25"), strings.Index(part, "### Known limits")
+	if i < 0 || j < i {
+		t.Fatal("no going-back part")
+	}
+	back := part[i:j]
+	// P3-1: the five keys rc.25 refuses are named, and they exist
+	for _, k := range []string{"console.login_socket", "console.login_settings_file", "console.login_allow_private_issuer", "machines.listen", "machines.registry_file"} {
+		found := false
+		for _, c := range config.Keys {
+			found = found || c.Path == k
+		}
+		if !found {
+			t.Errorf("%s is not a key", k)
+		}
+		if !strings.Contains(back, "`"+k+"`") {
+			t.Errorf("the way back does not name %s", k)
+		}
+	}
+	// P3-2, P3-3, P3-4: reset of rc.26 keeps `linked`, `off` keeps `epoch`; rc.25's own reset (or moving the file aside) is the remedy; the step ends with status
+	for _, w := range []string{"keeps `linked`", "`off` leaves", "rc.25's own `cirak console login reset`", "move the file aside", "linked sign-ins are lost", "then run `cirak console login status`"} {
+		if !strings.Contains(back, w) {
+			t.Errorf("the way back does not say %q", w)
+		}
+	}
+	// the commands named exist in the code
+	src := goSource(t)
+	for _, w := range []string{"cirak console login reset", "cirak console login status"} {
+		if !strings.Contains(src, w) {
+			t.Errorf("%q is not a command of the code", w)
+		}
+	}
+	// P3-5: oauth list and revoke need --owner, and the flag exists
+	if !strings.Contains(part, "`--owner`") || !strings.Contains(src, "--store <file> --owner <name>") {
+		t.Error("the notes do not say that oauth list and revoke need --owner")
+	}
+	// the rc.24 corrections no longer send a person with a linked sign-in to rc.26's reset
+	if strings.Contains(part, "Before you go back to rc.25, run `cirak console login reset`, then test") {
+		t.Error("the going-back-to-rc.24 text still gives the rc.26 reset as the remedy")
 	}
 }
