@@ -916,7 +916,7 @@ func (g *Gate) serveCallback(w http.ResponseWriter, r *http.Request, peer string
 		}
 		g.journal(Access{Route: loginCallback, Outcome: "refused", Reason: reason, Via: "oidc"})
 		setSecurityHeaders(w.Header())
-		http.Error(w, refusalText[status], status)
+		http.Error(w, callbackWords(reason), status)
 	}
 	q := r.URL.Query()
 	one := func(k string) (string, bool) {
@@ -1095,4 +1095,31 @@ func publicOnlyTransport(allowPrivate bool) *http.Transport {
 		return nil
 	}}
 	return &http.Transport{Proxy: nil, DialContext: d.DialContext, TLSHandshakeTimeout: oidcTimeout, ResponseHeaderTimeout: oidcTimeout, MaxResponseHeaderBytes: 32 << 10, ForceAttemptHTTP2: true}
+}
+
+// callbackSentences are the plain sentences of the page that answers the return from the provider, one for each closed reason of a refused login (LOGIN-KEYCLOAK, task #2302). They are fixed text: nothing of
+// the token, of the person or of the provider's own answer is in them, so the page tells a stranger no more than the journal's closed word does.
+var callbackSentences = map[string]string{
+	reasonState:        "This sign-in cannot be completed: it took longer than ten minutes, was started in another browser, or was already used. Start it again from the Sign-in page, in the same browser.",
+	reasonProvider:     "The provider refused the sign-in. Look at the provider's own page, and check that the redirect address registered there is exactly the one the Sign-in page shows.",
+	reasonDown:         "The console could not reach the provider or read its settings. Check that the provider is up and that the issuer is right.",
+	reasonAddress:      "The console does not call the provider's address (it is private, loopback or link-local, or written as a number). The Sign-in page says what to do.",
+	reasonToken:        "The provider did not give the console a token for this sign-in. The client secret may be wrong, or the client may not be a confidential one.",
+	reasonID:           "The provider's answer did not pass the console's checks (its issuer, audience, signature or time). Check the issuer you entered and that the clocks agree.",
+	reasonIdentity:     "This sign-in is not one of the identities that may sign in here.",
+	reasonStale:        "The sign-in was not fresh enough to be linked. Link again and sign in at the provider when it asks.",
+	reasonLink:         "The sign-in could not be linked: it is already linked, the list is full, or the way in would close.",
+	reasonOff:          "The sign-in with the provider is off.",
+	reasonStepStale:    "The fresh login was not fresh enough. Start the approval again.",
+	reasonStepIdentity: "The fresh login was made by another identity than the one signed in. Start the approval again.",
+	reasonStepSession:  "The fresh login came back in another browser than the one that asked. Start the approval again there.",
+}
+
+// callbackWords is the body of a refused return from the provider: the sentence of the reason and the closed word, nothing else.
+func callbackWords(reason string) string {
+	s, ok := callbackSentences[reason]
+	if !ok {
+		s = "The sign-in did not complete."
+	}
+	return s + "\nReason: " + reason + "\n"
 }
