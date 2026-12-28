@@ -47,6 +47,7 @@ func TestTheUserGuidesKeepTheirDeveloperNotesUnderInternal(t *testing.T) {
 		keeps    []string
 	}{
 		"docs/deploy/PUBLISHING_RUNBOOK.md": {"docs/internal/PUBLISHING.md", []string{"ADR-022-A3", "D150", "D158", "publish_protected", "CHECK-25"}},
+		"docs/deploy/OAUTH.md":              {"docs/internal/OAUTH.md", []string{"ADR-039", "ADR-019", "ADR-039-S6-live-check.md", "DQ-A1-1", "S6"}},
 	}
 	for f, g := range guides {
 		doc := read(t, f)
