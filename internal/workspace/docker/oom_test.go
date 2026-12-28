@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,5 +162,52 @@ func TestTheEventsCallIsOneClosedQuery(t *testing.T) {
 	e := NewEngine(filepath.Join(t.TempDir(), "none.sock"), func(net.Conn) error { t.Fatal("a refused call was sent"); return nil })
 	if _, err := e.OOMEvents(context.Background(), "cirak-px-"+string(wsA), time.Unix(100, 0), time.Unix(101, 0)); err == nil || e.Refused() != 1 {
 		t.Fatalf("another container's events: %v %d", err, e.Refused())
+	}
+}
+
+// The engine checks every event the daemon sends again, whatever the daemon filtered: only an `oom` event of a container, of the one named, inside [from, to] to the nanosecond
+// counts; the window is asked in whole seconds, the start rounded down and the end rounded up; an answer that is not a stream of JSON objects is an error.
+func TestTheEngineChecksEveryOOMEventAgain(t *testing.T) {
+	name := ContainerName(wsA)
+	from, to := time.Unix(1000, 500), time.Unix(1010, 200)
+	ev := func(typ, action, who string, at time.Time) string {
+		b, _ := json.Marshal(map[string]any{"Type": typ, "Action": action, "Actor": map[string]any{"Attributes": map[string]string{"name": who}}, "timeNano": at.UnixNano()})
+		return string(b) + "\n"
+	}
+	var body, query string
+	sock := filepath.Join(t.TempDir(), "d.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { query = r.URL.RawQuery; _, _ = w.Write([]byte(body)) })}
+	go func() { _ = srv.Serve(l) }()
+	defer srv.Close()
+	e := NewEngine(sock, func(net.Conn) error { return nil })
+	count := func(b string) (int, error) { body = b; return e.OOMEvents(context.Background(), name, from, to) }
+	if n, err := count(ev("container", "oom", name, from) + ev("container", "oom", name, to) + ev("container", "oom", name, time.Unix(1005, 0))); n != 3 || err != nil {
+		t.Fatalf("three kills in the window: %d %v", n, err)
+	}
+	if v, _ := url.ParseQuery(query); v.Get("since") != "1000" || v.Get("until") != "1011" {
+		t.Errorf("the window asked: %s", query)
+	}
+	for what, b := range map[string]string{
+		"another container":         ev("container", "oom", ContainerName(wsB), from),
+		"another action":            ev("container", "die", name, from),
+		"another type":              ev("network", "oom", name, from),
+		"before the window":         ev("container", "oom", name, from.Add(-time.Nanosecond)),
+		"after the window":          ev("container", "oom", name, to.Add(time.Nanosecond)),
+		"in the second, not window": ev("container", "oom", name, time.Unix(1000, 0)),
+	} {
+		if n, err := count(b); n != 0 || err != nil {
+			t.Errorf("%s: %d %v", what, n, err)
+		}
+	}
+	if _, err := count(ev("container", "oom", name, from) + "not json"); err == nil {
+		t.Error("an answer that cannot be read")
+	}
+	body = ""
+	if _, err := e.OOMEvents(context.Background(), name, from, time.Unix(1010, 0)); err != nil || !strings.Contains(query, "until=1010") {
+		t.Errorf("an end on the second is not rounded up: %s %v", query, err)
 	}
 }
