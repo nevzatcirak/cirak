@@ -117,3 +117,26 @@ func readRepoFile(t *testing.T, rel string) string {
 	}
 	return string(b)
 }
+
+// NITS-26 (WALK-UP25 P3-1 to P3-3): the rc.26 notes correct the going-back text of rc.25 (which is left as cut) in three things.
+func TestTheRc26NotesCorrectTheGoingBackTextOfRc25(t *testing.T) {
+	b, err := os.ReadFile("../../docs/RELEASE_NOTES.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := string(b)
+	i, j := strings.Index(n, "## v0.1.0-rc.26"), strings.Index(n, "## v0.1.0-rc.25")
+	if i < 0 || j < i {
+		t.Fatal("no rc.26 part before rc.25")
+	}
+	rc26, rc25 := n[i:j], n[j:]
+	for _, w := range []string{"Going back to rc.24: three corrections", "template <name>: unknown key", "`owner`", "an environment file or a unit drop-in", "unknown environment name CIRAK_", "`config.json`", "`draft` or `off`", "makes it live", "console.login = proxy"} {
+		if !strings.Contains(rc26, w) {
+			t.Errorf("the rc.26 notes do not say %q", w)
+		}
+	}
+	// the rc.25 text is as it was cut: item 3 still starts the way it did
+	if !strings.Contains(rc25, "3. **Going back.** To go back to rc.24: stop the service, install the older release, start it.") {
+		t.Error("the rc.25 going-back item was changed: the rc.25 text is tagged as it is")
+	}
+}

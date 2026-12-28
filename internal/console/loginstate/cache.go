@@ -12,8 +12,8 @@ type stamp struct {
 	ino  uint64
 	size int64
 	mod  time.Time
-	ctim int64 // the change time: a user cannot set it back, so an edit in place with the old modification time put back is seen
-	uid  uint32
+	ctim int64       // the change time: a user cannot set it back, so an edit in place with the old modification time put back is seen
+	uid  uint32      // the owner: a chown changes the ctime, which is in the stamp too, so this field alone is never what notices a change (review #2245, NITS-26); it is kept as a cheap second witness
 	mode os.FileMode // a chmod changes neither the inode nor the time, and a file others can read is refused by Read
 }
 
