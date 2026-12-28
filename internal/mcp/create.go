@@ -193,7 +193,7 @@ type WorkspaceInfo struct {
 	// Note is one sentence, only when the repository could not be refreshed before this workspace was first filled: it says how old the copy is. Built from a closed template and a
 	// rounded age (RepoStaleNote); never git's words, a URL or a path.
 	Note string `json:"note,omitempty"`
-	// NameNote (D166): one sentence, set only when no name was given for a new agent and the Bridge had none to make from a title, so it made a letter and a number (a2); it asks Chat to name the next one after its task.
+	// NameNote (D169): one sentence, set only when no name was given for a new agent and the Bridge picked a craft's name from the list: it says which, and asks Chat to choose one by the kind of work or give its own.
 	NameNote string `json:"name_note,omitempty"`
 	// ToolProblems: one sentence for each toolchain the repository asks for (a version file) that was not installed when the workspace opened; the workspace opened anyway and works with what the
 	// image has. Never more than 8, each built from closed words (the tool, the version, the reason) and checked again here.
@@ -327,12 +327,12 @@ type CreateInput struct {
 	Project string `json:"project,omitempty"`
 	// Agent (SHARE-1, ADR-022 A2 3.2) names the agent of the project's workspace the session runs in: a name that is an agent is that agent's directory (a second session of it), a new name
 	// is a new agent (its own copy and branch), none is a new agent (the first one, `main`, for a workspace made now). Only with project.
-	Agent string `json:"agent,omitempty" jsonschema:"with project: a short name made from the task, for example login-keycloak, never a letter or a number; an existing name goes on with that agent, a new name adds one, none adds one named from title"`
+	Agent string `json:"agent,omitempty" jsonschema:"with project: a craft's name by the kind of work, chosen from the list in the tool description (nakkas for pages), or your own good name, never a letter or a number; an existing name goes on with that agent, a new name adds one, none adds one the Bridge picks"`
 	// Workspace (SPLIT-1, ADR-022 A2 3.2) names the project's workspace the session runs in: `main` (the default) or a further name, made when it does not exist, up to the number of
 	// workspaces the person set for the project in the console (D136). Only with project.
-	Workspace      string `json:"workspace,omitempty" jsonschema:"with project: a short name made from the task, for example docs-traefik, never a letter or a number; default main"`
+	Workspace      string `json:"workspace,omitempty" jsonschema:"with project: the task's name, a few words such as login-keycloak or docs-traefik, never a letter or a number; default main"`
 	Subdirectory   string `json:"subdirectory,omitempty"`
-	Title          string `json:"title,omitempty" jsonschema:"a few words that say the task; with project and no agent it names the new agent"`
+	Title          string `json:"title,omitempty" jsonschema:"a few words that say the task; with project and no agent its plain words (test, docs, fix, ui, security) choose the new agent's craft name"`
 	IdempotencyKey string `json:"idempotency_key"`
 }
 

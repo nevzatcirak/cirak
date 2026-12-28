@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/crafts"
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -563,7 +564,7 @@ func (e *workspaceEnsurer) workDirNamed(ctx context.Context, root, name, agent, 
 
 // chooseAgent decides which agent a session of a project's workspace runs in, and the workspace's layout (ADR-022 A2 2.1, 3.2). A workspace without sharing wired, or made before A2 (no layout
 // file), has the layout 1: its one agent is `main` and its directory is work/ itself, so any other name is refused (workspace_agent_layout: sharing there is a new workspace). In a layout 2
-// workspace a name that is an agent is that agent; a new name is copied in now (AddAgent); no name is a new agent (`a2`, `a3`, ...), except for the workspace this very call seeded, whose
+// workspace a name that is an agent is that agent; a new name is copied in now (AddAgent); no name is a new agent (a craft of the list by the title's plain words, D169), except for the workspace this very call seeded, whose
 // first agent is the one the caller gets. justSeeded says that.
 func (e *workspaceEnsurer) chooseAgent(parent context.Context, id workspace.ID, cand wsbind.Candidate, agent string, justSeeded bool, got *ensured) (string, int, error) {
 	storage := &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
@@ -619,15 +620,7 @@ func (e *workspaceEnsurer) chooseAgent(parent context.Context, id workspace.ID, 
 				taken[n] = true
 			}
 		}
-		agent = hintedAgentName(mcp.AgentHint(parent), taken) // D166: the session's title makes the name when there is one and it is free
-		for i := 2; agent == "" && i < 100; i++ {
-			if n := "a" + strconv.Itoa(i); !taken[n] {
-				agent = n
-			}
-		}
-		if agent == "" {
-			return "", 0, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonQuota}
-		}
+		agent = crafts.Pick(mcp.AgentWords(parent), func(n string) bool { return taken[n] }) // D169: a craft of the list by the title's plain words, never a taken name
 	}
 	// a new agent: copied into the workspace (it may be running)
 	if sd.addAgent == nil || sd.space == nil || e.cuid == nil {
@@ -778,9 +771,9 @@ func (e *workspaceEnsurer) seedBeforeStart(parent context.Context, id workspace.
 	sctx, cancelSeed := context.WithTimeout(parent, e.seedTimeout)
 	defer cancelSeed()
 	first := ""
-	if sd.layout2 { // a workspace made now has the layout 2: its first agent is the one asked for, or `main`
-		if first = agent; first == "" {
-			first = "main"
+	if sd.layout2 { // a workspace made now has the layout 2: its first agent is the one asked for, or a craft of the list (D169)
+		if first = agent; first == "" { // D169: the first agent of a workspace made now is named like any other new one: a craft chosen by the title's plain words; nothing is taken yet
+			first = crafts.Pick(mcp.AgentWords(parent), func(string) bool { return false })
 		}
 	}
 	if err := sd.seed(sctx, seed.Request{Dir: dir, Source: src, Remote: rem, ContainerUID: c, NeverStarted: never, Recheck: recheck, Agent: first}); err != nil {
@@ -1107,25 +1100,3 @@ func (c createWorkspaces) RootResolver(ctx context.Context) (func(string) (strin
 }
 
 var _ mcp.WorkspaceSessions = createWorkspaces{}
-
-// hintedAgentName is the hint (an agent's name made from a session's title, D166) when no agent or directory of the workspace has it, else the hint with -2, -3, ... (the hint is cut so
-// the name stays within 16 characters); "" when there is no hint, or every number is taken (the caller then names it as before, a2, a3, ...).
-func hintedAgentName(hint string, taken map[string]bool) string {
-	if !seed.ValidAgent(hint) { // "" is not a name
-		return ""
-	}
-	if !taken[hint] {
-		return hint
-	}
-	for i := 2; i < 10; i++ {
-		suffix := "-" + strconv.Itoa(i)
-		base := hint
-		if len(base)+len(suffix) > 16 {
-			base = strings.TrimRight(base[:16-len(suffix)], "-")
-		}
-		if n := base + suffix; seed.ValidAgent(n) && !taken[n] {
-			return n
-		}
-	}
-	return ""
-}

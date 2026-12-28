@@ -139,11 +139,11 @@ func TestTheInstallerIsAskedAboutTheAgentsOwnDirectoryAtTheOpenAndForANewAgent(t
 		agent string
 		want  []string
 	}{
-		{"", []string{"/work/main"}},                               // the open: the workspace is made, started and seeded with its first agent
-		{"main", []string{"/work/main"}},                           // an existing agent in a running workspace: nothing new
-		{"", []string{"/work/main", "/work/a2"}},                   // a new agent (a2) in the running workspace: its own directory
-		{"a2", []string{"/work/main", "/work/a2"}},                 // a2 again: nothing
-		{"docs", []string{"/work/main", "/work/a2", "/work/docs"}}, // a new agent by name
+		{"", []string{"/work/nakkas"}},                                    // the open: the workspace is made, started and seeded with its first agent
+		{"nakkas", []string{"/work/nakkas"}},                              // an existing agent in a running workspace: nothing new
+		{"", []string{"/work/nakkas", "/work/demirci"}},                   // a new agent (demirci) in the running workspace: its own directory
+		{"demirci", []string{"/work/nakkas", "/work/demirci"}},            // demirci again: nothing
+		{"docs", []string{"/work/nakkas", "/work/demirci", "/work/docs"}}, // a new agent by name
 	}
 	for i, s := range steps {
 		if _, _, _, err := r.e.workDirAgent(ctx, seedProject, s.agent, ""); err != nil {
@@ -234,7 +234,7 @@ func TestTheInstallerIsAskedPerWorkspaceAndAgent(t *testing.T) {
 	if id1 == id2 {
 		t.Fatal("two names, one workspace")
 	}
-	if len(asks) != 2 || asks[0] != (ask{id1, "/work/main"}) || asks[1] != (ask{id2, "/work/main"}) {
-		t.Errorf("asked %v, want (%s /work/main) then (%s /work/main)", asks, id1, id2)
+	if len(asks) != 2 || asks[0] != (ask{id1, "/work/nakkas"}) || asks[1] != (ask{id2, "/work/nakkas"}) {
+		t.Errorf("asked %v, want (%s /work/nakkas) then (%s /work/nakkas)", asks, id1, id2)
 	}
 }

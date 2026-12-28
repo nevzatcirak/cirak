@@ -6,106 +6,71 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/crafts"
 )
 
-// D166 (task #2337, rc.27): a workspace and an agent are named after their task, never a letter or a number. Chat is told to name them; when it did not name a new agent, the Bridge makes the
-// name from the session's title (else as before: a2, a3), and the answer says that a name would be better.
+// D166 and D169 (tasks #2337 and #2338, rc.27): a workspace is named after its task, an agent after a craft by the kind of work. Chat is told to choose from the list or to give a good name of its
+// own; when it gave none for a new agent, the Bridge picks from the list by the plain words of the title, else the next free one, and the answer says what it chose. The list is internal/crafts.
 
-func TestANameIsMadeFromATitle(t *testing.T) {
-	for in, want := range map[string]string{
-		"Login Keycloak":                     "login-keycloak",
-		"  docs: Traefik!  ":                 "docs-traefik",
-		"Şifre ığdır çözümü":                 "sifre-igdir",
-		"İstanbul ÖĞRENCİ Üniversitesi":      "istanbul-ogrenci",
-		"fix the login-keycloak guide today": "fix-the-login",
-		"abcdefghijklmnopqrstuvwxyz":         "abcdefghijklmnop",
-		"123 fix --- the Thing":              "fix-the-thing",
-		"ödev şablonu ığdır çay üzüm":        "odev-sablonu",
-		"ÖDEV ŞABLONU":                       "odev-sablonu",
-		"ığ çö üş":                           "ig-co-us",
-		"ĞIÇ":                                "gic",
-		"a--b":                               "a-b",
-		"":                                   "",
-		"1234":                               "",
-		"---":                                "",
-		"日本語":                                "",
-	} {
-		if got := NameFromTitle(in); got != want {
-			t.Errorf("NameFromTitle(%q) = %q, want %q", in, got, want)
-		}
-		if got := NameFromTitle(in); got != "" && !agentName.MatchString(got) {
-			t.Errorf("NameFromTitle(%q) = %q is not an agent's name", in, got)
-		}
+func TestTheTitleRidesTheContextAsItsPlainWords(t *testing.T) {
+	if len(AgentWords(context.Background())) != 0 {
+		t.Error("a context without a title has words")
+	}
+	if got := strings.Join(AgentWords(WithAgentTitle(context.Background(), "Fix: the ŞİFRE page!")), " "); got != "fix the sifre page" {
+		t.Errorf("words %q", got)
 	}
 }
 
-func TestTheHintRidesTheContext(t *testing.T) {
-	if AgentHint(context.Background()) != "" {
-		t.Error("a context without a hint has one")
-	}
-	if got := AgentHint(WithAgentHint(context.Background(), "docs-traefik")); got != "docs-traefik" {
-		t.Errorf("hint %q", got)
-	}
-	for _, bad := range []string{"../x", "A", "a b", strings.Repeat("a", 17), "1a"} {
-		if got := AgentHint(WithAgentHint(context.Background(), bad)); got != "" {
-			t.Errorf("the hint %q was carried as %q", bad, got)
-		}
-	}
-}
-
-type hintWS struct {
+// the source of the test: a call with no agent gets the craft the real source would pick (the first of the list that is not taken: nothing is)
+type craftWS struct {
 	*agentWS
-	hints []string
-	next  string // the agent a call without a name gets
+	words [][]string
+	first string // the answer of a workspace whose agent is not picked (layout 1: main)
 }
 
-func (h *hintWS) ProjectAgentWorkDir(ctx context.Context, root, agent, subdir string) (string, string, WorkspaceView, error) {
-	h.hints = append(h.hints, AgentHint(ctx))
+func (h *craftWS) ProjectAgentWorkDir(ctx context.Context, root, agent, subdir string) (string, string, WorkspaceView, error) {
+	h.words = append(h.words, AgentWords(ctx))
 	d, id, v, err := h.agentWS.ProjectAgentWorkDir(ctx, root, agent, subdir)
 	if agent == "" {
-		v.Agent, v.Dir = h.next, "/work/"+h.next
-		if AgentHint(ctx) != "" {
-			v.Agent, v.Dir = AgentHint(ctx), "/work/"+AgentHint(ctx)
+		n := h.first
+		if n == "" {
+			n = crafts.Pick(AgentWords(ctx), func(string) bool { return false })
 		}
+		v.Agent, v.Dir = n, "/work/"+n
 	}
 	return d, id, v, err
 }
 
-func TestTheTitleMakesTheHintOfANewAgentOnly(t *testing.T) {
+func TestTheTitleChoosesTheCraftOfANewAgentOnly(t *testing.T) {
 	e, _, pw, _ := projEnv(t, "")
-	h := &hintWS{agentWS: &agentWS{projWS: pw}, next: "a2"}
+	h := &craftWS{agentWS: &agentWS{projWS: pw}}
 	e.cc.SetWorkspaces(h)
-	out, err := e.create(args{Project: "api", Title: "Login Keycloak", IdempotencyKey: "key-hint-0001"})
-	if err != nil || out.Workspace == nil || out.Workspace.Agent != "login-keycloak" || h.hints[0] != "login-keycloak" {
-		t.Fatalf("a title: %+v %v hints %v", out.Workspace, err, h.hints)
+	out, err := e.create(args{Project: "api", Title: "Fix the login bug", IdempotencyKey: "key-craft-0001"})
+	if err != nil || out.Workspace == nil || out.Workspace.Agent != "tamirci" || strings.Join(h.words[0], " ") != "fix the login bug" {
+		t.Fatalf("a title: %+v %v words %v", out.Workspace, err, h.words)
 	}
-	if out.Workspace.NameNote != "" {
-		t.Errorf("a name made from the title says %q", out.Workspace.NameNote)
+	// a name that is given wins: no title reaches the source
+	if _, err := e.create(args{Project: "api", Agent: "docs", Title: "Fix the login bug", IdempotencyKey: "key-craft-0002"}); err != nil || len(h.words[1]) != 0 {
+		t.Errorf("a given name: %v words %v", err, h.words)
 	}
-	// a name given wins: no hint is sent
-	if _, err := e.create(args{Project: "api", Agent: "docs", Title: "Login Keycloak", IdempotencyKey: "key-hint-0002"}); err != nil || h.hints[1] != "" {
-		t.Errorf("a given name: %v hints %v", err, h.hints)
-	}
-	// no title: no hint
-	if _, err := e.create(args{Project: "api", IdempotencyKey: "key-hint-0003"}); err != nil || h.hints[2] != "" {
-		t.Errorf("no title: %v hints %v", err, h.hints)
-	}
-	// a title with no usable word: no hint
-	if _, err := e.create(args{Project: "api", Title: "1234", IdempotencyKey: "key-hint-0004"}); err != nil || h.hints[3] != "" {
-		t.Errorf("a number title: %v hints %v", err, h.hints)
+	// no title: the next free craft
+	out, err = e.create(args{Project: "api", IdempotencyKey: "key-craft-0003"})
+	if err != nil || out.Workspace.Agent != "nakkas" || len(h.words[2]) != 0 {
+		t.Errorf("no title: %+v %v words %v", out.Workspace, err, h.words)
 	}
 }
 
-func TestTheAnswerSaysANameWouldBeBetterWhenTheBridgeMadeALetterAndANumber(t *testing.T) {
+func TestTheAnswerSaysWhichCraftTheBridgeChoseAndThatChatMayChoose(t *testing.T) {
 	e, _, pw, _ := projEnv(t, "")
-	h := &hintWS{agentWS: &agentWS{projWS: pw}, next: "a2"}
+	h := &craftWS{agentWS: &agentWS{projWS: pw}}
 	e.cc.SetWorkspaces(h)
-	out, err := e.create(args{Project: "api", IdempotencyKey: "key-note-0001"}) // no name, no title: a2, never a failure
-	if err != nil || out.Workspace == nil || out.Workspace.Agent != "a2" {
+	out, err := e.create(args{Project: "api", Title: "tests for the parser", IdempotencyKey: "key-note-0001"})
+	if err != nil || out.Workspace == nil || out.Workspace.Agent != "sarraf" {
 		t.Fatalf("%+v %v", out.Workspace, err)
 	}
 	n := out.Workspace.NameNote
-	for _, w := range []string{"a2", "no name was given", "a short name made from the task", "login-keycloak"} {
+	for _, w := range []string{"sarraf (tests)", "no name was given", "craft's name by the kind of work", "a good one of your own"} {
 		if !strings.Contains(n, w) {
 			t.Errorf("the note %q lacks %q", n, w)
 		}
@@ -113,25 +78,28 @@ func TestTheAnswerSaysANameWouldBeBetterWhenTheBridgeMadeALetterAndANumber(t *te
 	if strings.Count(n, ".") != 1 || strings.ContainsAny(n, "\n<>") {
 		t.Errorf("the note is not one plain sentence: %q", n)
 	}
-	// the first agent main is as it is: no note
-	h.next = "main"
-	if out, err = e.create(args{Project: "api", IdempotencyKey: "key-note-0002"}); err != nil || out.Workspace.Agent != "main" || out.Workspace.NameNote != "" {
+	// a name that was given, a craft's too, is Chat's own: no note
+	if out, err = e.create(args{Project: "api", Agent: "sarraf", IdempotencyKey: "key-note-0002"}); err != nil || out.Workspace.NameNote != "" {
+		t.Errorf("a given craft: %+v %v", out.Workspace, err)
+	}
+	// the one agent main of a workspace made before agents is not the Bridge's pick: no note
+	h.first = "main"
+	if out, err = e.create(args{Project: "api", IdempotencyKey: "key-note-0003"}); err != nil || out.Workspace.Agent != "main" || out.Workspace.NameNote != "" {
 		t.Errorf("main: %+v %v", out.Workspace, err)
 	}
-	// a name that was given (even a2) is the person's own: no note
-	h.next = "a2"
-	if out, err = e.create(args{Project: "api", Agent: "a2", IdempotencyKey: "key-note-0003"}); err != nil || out.Workspace.NameNote != "" {
-		t.Errorf("a given a2: %+v %v", out.Workspace, err)
+	// a numbered craft is the Bridge's too, with the gloss of its craft
+	h.first = "demirci-2"
+	if out, err = e.create(args{Project: "api", IdempotencyKey: "key-note-0004"}); err != nil || !strings.Contains(out.Workspace.NameNote, "demirci-2 (infrastructure)") {
+		t.Errorf("numbered: %+v %v", out.Workspace, err)
 	}
-	// the note is in the JSON the client reads
-	raw, _ := json.Marshal(WorkspaceInfo{Agent: "a3", NameNote: "x."})
+	raw, _ := json.Marshal(WorkspaceInfo{Agent: "sarraf", NameNote: "x."})
 	if !strings.Contains(string(raw), `"name_note":"x."`) {
 		t.Errorf("json %s", raw)
 	}
 }
 
-// Chat names workspace and agent: the tool's description, its fields and the server's instructions say so, with examples and never a letter or a number.
-func TestChatIsToldToNameWorkspaceAndAgentAfterTheTask(t *testing.T) {
+// Chat names them: the tool's description (with the list, read from internal/crafts), its fields and the server's instructions say so, and never a letter or a number.
+func TestChatIsToldToNameTheWorkspaceAfterTheTaskAndTheAgentAfterACraft(t *testing.T) {
 	var tools []struct {
 		Name        string
 		Description string
@@ -150,23 +118,26 @@ func TestChatIsToldToNameWorkspaceAndAgentAfterTheTask(t *testing.T) {
 			continue
 		}
 		found = true
-		for _, w := range []string{"short name made from the task", "login-keycloak", "never a letter or a number", "named from title"} {
+		for _, w := range []string{crafts.Names(), "after the task", "login-keycloak", "after a craft by the kind of work", "your own good name", "never a letter or a number", "plain words of title"} {
 			if !strings.Contains(tl.Description, w) {
 				t.Errorf("the description of create_session lacks %q", w)
 			}
 		}
-		for _, f := range []string{"agent", "workspace"} {
-			d := tl.InputSchema.Properties[f].Description
-			for _, w := range []string{"short name made from the task", "never a letter or a number"} {
-				if !strings.Contains(d, w) {
-					t.Errorf("the field %s lacks %q (%q)", f, w, d)
-				}
+		agent, ws, title := tl.InputSchema.Properties["agent"].Description, tl.InputSchema.Properties["workspace"].Description, tl.InputSchema.Properties["title"].Description
+		for _, w := range []string{"a craft's name by the kind of work", "nakkas", "your own good name", "never a letter or a number"} {
+			if !strings.Contains(agent, w) {
+				t.Errorf("the field agent lacks %q (%q)", w, agent)
 			}
 		}
-		if d := tl.InputSchema.Properties["title"].Description; !strings.Contains(d, "names the new agent") {
-			t.Errorf("the title field does not say it names the new agent: %q", d)
+		for _, w := range []string{"the task's name", "login-keycloak", "never a letter or a number"} {
+			if !strings.Contains(ws, w) {
+				t.Errorf("the field workspace lacks %q (%q)", w, ws)
+			}
 		}
-		if len(tl.Description) > 3400 {
+		if !strings.Contains(title, "choose the new agent's craft name") {
+			t.Errorf("the title field: %q", title)
+		}
+		if len(tl.Description) > 3700 {
 			t.Errorf("the description of create_session is %d bytes", len(tl.Description))
 		}
 	}
@@ -175,44 +146,37 @@ func TestChatIsToldToNameWorkspaceAndAgentAfterTheTask(t *testing.T) {
 	}
 	client, _, _, _ := integration(t, true)
 	instr := client.InitializeResult().Instructions
-	for _, w := range []string{"short name made from the task", "login-keycloak", "never a letter or a number"} {
+	for _, w := range []string{"after the task", "login-keycloak", "after a craft by the kind of work", "nakkas for pages", "never a letter or a number"} {
 		if !strings.Contains(instr, w) {
 			t.Errorf("the server instructions lack %q", w)
 		}
 	}
-	if len(instr) > 2700 {
+	if len(instr) > 2800 {
 		t.Errorf("the instructions are %d bytes", len(instr))
 	}
 }
 
-// The length stays 16 and the reason is written down (D166, task #2337): the ADR says what 32 would touch and why it was not raised, and the contract names the field of the answer.
-func TestTheLengthDecisionOfD166IsWrittenDown(t *testing.T) {
+// The length stays 16 and the reason is written down; the craft names are in the ADR (D166, D169).
+func TestTheDecisionsOfD166AndD169AreWrittenDown(t *testing.T) {
 	adr, err := os.ReadFile("../../docs/adr/ADR-022-A2-several-agents-of-a-project.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, w := range []string{"D166", "stays 16", "rc.26", "skips a directory", "cirak/<workspace>/<agent>", "name_note", "NameFromTitle", "no title stored", "a2"} {
+	for _, w := range []string{"D166", "D169", "stays 16", "rc.26", "skips a directory", "cirak/<workspace>/<agent>", "name_note", "internal/crafts", "no title stored", "first agent of a workspace made now"} {
 		if !strings.Contains(string(adr), w) {
 			t.Errorf("the ADR lacks %q", w)
+		}
+	}
+	for _, c := range crafts.List {
+		if !strings.Contains(string(adr), "`"+c.Name+"`") {
+			t.Errorf("the ADR does not name the craft %s", c.Name)
 		}
 	}
 	c, err := os.ReadFile("../../docs/CONTRACTS.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(c), "name_note") {
-		t.Error("CONTRACTS.md does not name name_note")
-	}
-}
-
-// A title that makes a letter, or a letter and a number, is as empty of the task as a2: the note says so; a name of words does not.
-func TestATitleOfALetterAndANumberGetsTheNoteToo(t *testing.T) {
-	for title, want := range map[string]bool{"b": true, "B2": true, "x 7": false, "ab2": false, "Login": false} {
-		e, _, pw, _ := projEnv(t, "") // a fresh environment each: the create limit of an hour is 5
-		e.cc.SetWorkspaces(&hintWS{agentWS: &agentWS{projWS: pw}, next: "a2"})
-		o, err := e.create(args{Project: "api", Title: title, IdempotencyKey: "key-note-title-1"})
-		if err != nil || (o.Workspace.NameNote != "") != want {
-			t.Errorf("title %q: agent %q note %q (%v)", title, o.Workspace.Agent, o.Workspace.NameNote, err)
-		}
+	if !strings.Contains(string(c), "name_note") || !strings.Contains(string(c), "D169") {
+		t.Error("CONTRACTS.md does not name name_note and D169")
 	}
 }

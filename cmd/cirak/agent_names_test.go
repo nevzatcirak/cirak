@@ -5,15 +5,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nevzatcirak/cirak/internal/crafts"
 	"github.com/nevzatcirak/cirak/internal/mcp"
 )
 
-// D166 (task #2337): a new agent with no name is named from the hint (the session's title) when the name is free; else as before (a2, a3, ...). The first agent main, a name that is given
-// and a name that exists stay as they are.
-func TestANewAgentWithNoNameIsNamedFromTheHint(t *testing.T) {
+// D169 (task #2338): a new agent with no name is a craft of the list chosen by the title's plain words; the first agent of a workspace made now too. Never a taken name; every craft taken: a numbered one.
+func TestANewAgentWithNoNameIsACraftOfTheList(t *testing.T) {
 	r := newAgentRig(t)
 	ctx := context.Background()
-	hinted := func(h string) context.Context { return mcp.WithAgentHint(ctx, h) }
+	titled := func(s string) context.Context { return mcp.WithAgentTitle(ctx, s) }
 	agentOf := func(c context.Context, name string) string {
 		t.Helper()
 		_, _, got, err := r.e.workDirAgent(c, seedProject, name, "")
@@ -22,41 +22,56 @@ func TestANewAgentWithNoNameIsNamedFromTheHint(t *testing.T) {
 		}
 		return got.agent
 	}
-	// the first agent of a workspace made now is main, whatever the hint says
-	if got := agentOf(hinted("login-keycloak"), ""); got != "main" {
+	// the first agent of a workspace made now: the craft of the title (main only for a workspace made before agents)
+	if got := agentOf(titled("Fix the login"), ""); got != "tamirci" {
 		t.Fatalf("the first agent is %q", got)
 	}
-	if got := agentOf(hinted("login-keycloak"), ""); got != "login-keycloak" {
-		t.Errorf("a free hint: %q", got)
+	// its craft is taken now: the next craft of the title's words, else the next free one of the list
+	if got := agentOf(titled("fix login"), ""); got != "cilingir" {
+		t.Errorf("a later word of the title: %q", got)
 	}
-	// the hint is taken now: a number is added, within the 16 characters
-	if got := agentOf(hinted("login-keycloak"), ""); got != "login-keycloak-2" {
-		t.Errorf("a taken hint: %q", got)
+	if got := agentOf(titled("fix"), ""); got != "nakkas" {
+		t.Errorf("the next free craft: %q", got)
 	}
-	if got := agentOf(hinted("login-keycloak"), ""); got != "login-keycloak-3" {
-		t.Errorf("a second taken hint: %q", got)
+	if got := agentOf(ctx, ""); got != "demirci" {
+		t.Errorf("no title: %q", got)
 	}
-	// a hint of 16 characters that is taken leaves room for the number
-	agentOf(hinted("abcdefghijklmnop"), "")
-	if got := agentOf(hinted("abcdefghijklmnop"), ""); got != "abcdefghijklmn-2" || len(got) > 16 {
-		t.Errorf("a taken 16-character hint: %q", got)
-	}
-	// no hint: as today
-	if got := agentOf(ctx, ""); got != "a2" {
-		t.Errorf("no hint: %q", got)
-	}
-	// a name that is given wins over the hint; a name that exists is that agent (no new one)
-	if got := agentOf(hinted("docs-traefik"), "docs"); got != "docs" {
+	// a name that is given wins over the title; a name that exists is that agent (no new one); a craft's name that is free given by Chat is made as it is
+	if got := agentOf(titled("docs"), "sarraf"); got != "sarraf" {
 		t.Errorf("a given name: %q", got)
 	}
-	if got := agentOf(hinted("docs-traefik"), "docs"); got != "docs" {
+	if got := agentOf(titled("docs"), "sarraf"); got != "sarraf" {
 		t.Errorf("an existing name: %q", got)
 	}
-	if got := agentOf(hinted("docs-traefik"), ""); got != "docs-traefik" {
-		t.Errorf("a hint after a given name: %q", got)
+	if got := agentOf(titled("docs"), "login-keycloak"); got != "login-keycloak" {
+		t.Errorf("a name of Chat's own: %q", got)
 	}
-	// a hint that is not a name is dropped
-	if got := agentOf(hinted("../x"), ""); !strings.HasPrefix(got, "a") || strings.Contains(got, "/") {
-		t.Errorf("a bad hint: %q", got)
+}
+
+// Every craft taken: a numbered one, the craft of the title's word first, the numbers round the list, always within 16 characters and never a taken name.
+func TestEveryCraftTakenGivesNumberedOnes(t *testing.T) {
+	r := newAgentRig(t)
+	ctx := mcp.WithAgentTitle(context.Background(), "something plain")
+	agentOf := func(c context.Context) string {
+		t.Helper()
+		_, _, got, err := r.e.workDirAgent(c, seedProject, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.agent
+	}
+	for i := 0; i < len(crafts.List); i++ { // the twelve crafts, the first agent among them
+		if got := agentOf(ctx); crafts.Gloss(got) == "" || strings.Contains(got, "-") {
+			t.Fatalf("craft %d is %q", i, got)
+		}
+	}
+	tests := mcp.WithAgentTitle(context.Background(), "tests")
+	seen := map[string]bool{}
+	for i, want := range []string{"sarraf-2", "nakkas-2", "demirci-2"} {
+		got := agentOf(tests)
+		if got != want || seen[got] || len(got) > 16 {
+			t.Errorf("number %d: %q, want %q", i, got, want)
+		}
+		seen[got] = true
 	}
 }

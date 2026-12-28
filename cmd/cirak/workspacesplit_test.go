@@ -73,7 +73,7 @@ func TestAFurtherWorkspaceIsMadeOnlyUpToTheProjectsNumberFromTheConsole(t *testi
 		t.Fatalf("%d workspaces after a refusal, want 1", n)
 	}
 	// `main` by its name is the same workspace, never a new one
-	if _, id, _, err := r.e.workDirNamed(ctx, seedProject, "main", "main", ""); err != nil || id != workspaceIDFor("b1", seedProject) {
+	if _, id, _, err := r.e.workDirNamed(ctx, seedProject, "main", "", ""); err != nil || id != workspaceIDFor("b1", seedProject) {
 		t.Fatalf("main by name: %s %v", id, err)
 	}
 	asked := ""
@@ -82,7 +82,7 @@ func TestAFurtherWorkspaceIsMadeOnlyUpToTheProjectsNumberFromTheConsole(t *testi
 	if err != nil || asked != "api" {
 		t.Fatalf("b with 2 allowed: %v (asked %q)", err, asked)
 	}
-	if id != namedWorkspaceIDForGen("b1", seedProject, "b", 1) || dir != ensureState+"/"+string(id)+"/work/main" || got.agent != "main" || !got.created {
+	if id != namedWorkspaceIDForGen("b1", seedProject, "b", 1) || dir != ensureState+"/"+string(id)+"/work/nakkas" || got.agent != "nakkas" || !got.created {
 		t.Fatalf("b: %s %q %+v", id, dir, got)
 	}
 	if w := r.ws.byID[id]; w.Binding.Workspace != "b" || w.Binding.Project != "api" || w.Root != seedProject {
@@ -124,7 +124,7 @@ func TestTwoWorkspacesOfOneProjectWithTwoAgentsEach(t *testing.T) {
 		}
 	}
 	m, b := ensureState+"/"+string(workspaceIDFor("b1", seedProject)), ensureState+"/"+string(namedWorkspaceIDForGen("b1", seedProject, "b", 1))
-	for _, want := range []string{m + "/work/main", m + "/work/a2", b + "/work/main", b + "/work/a2"} {
+	for _, want := range []string{m + "/work/nakkas", m + "/work/demirci", b + "/work/nakkas", b + "/work/demirci"} {
 		if !dirs[want] {
 			t.Errorf("no session in %s (have %v)", want, dirs)
 		}
@@ -216,7 +216,7 @@ func TestTheProjectViewNamesTheWorkspace(t *testing.T) {
 		t.Fatalf("main: %+v %v", v, err)
 	}
 	_, id, v, err := c.ProjectNamedWorkDir(context.Background(), seedProject, "b", "", "")
-	if err != nil || v.Name != "b" || v.Dir != "/work/main" || id != string(namedWorkspaceIDForGen("b1", seedProject, "b", 1)) {
+	if err != nil || v.Name != "b" || v.Dir != "/work/nakkas" || id != string(namedWorkspaceIDForGen("b1", seedProject, "b", 1)) {
 		t.Fatalf("b: %s %+v %v", id, v, err)
 	}
 }
@@ -244,7 +244,7 @@ func TestTheCatalogListsEveryWorkspaceOfAProjectByName(t *testing.T) {
 	if ws[0].Name != "main" || ws[1].Name != "b" || ws[2].Name != "zeta" {
 		t.Fatalf("names %+v", ws)
 	}
-	if len(ws[0].Agents) != 1 || len(ws[1].Agents) != 2 || ws[1].Agents[0].Name != "a2" || ws[1].Agents[1].Name != "main" || len(ws[2].Agents) != 1 {
+	if len(ws[0].Agents) != 1 || len(ws[1].Agents) != 2 || ws[1].Agents[0].Name != "demirci" || ws[1].Agents[1].Name != "nakkas" || len(ws[2].Agents) != 1 {
 		t.Errorf("agents %+v", ws)
 	}
 }

@@ -307,7 +307,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype h
 </div>
 {{if .One.Workspaces}}<div class="card">
 <h2>Workspaces and agents</h2>
-<p class="label">Chat names a workspace and an agent after their task, a few words such as login-keycloak or docs-traefik, never a letter or a number; a name it did not give (a2) says nothing about the work.</p>
+<p class="label">Chat names a workspace after its task (login-keycloak, docs-traefik) and an agent after a craft by the kind of work, never a letter or a number; a craft name has what it does beside it, in English.</p>
 <p class="label">Each agent works in its own copy of the repository, on its own branch, in its workspace's container; a workspace made before agents has one agent, main, on the repository's own branch.</p>
 <p class="label" id="pl-archive-terms">Archiving an agent (only in a stopped workspace) first exports its repository: every commit of its branches and HEAD, its changes and its untracked files. The export does not keep the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog or the repository's own configuration. A stash or a repository inside the agent's refuses the archive, and so does any change after the export; then nothing is removed.</p>
 {{range .One.Workspaces}}<h3>{{.Name}} <span class="chip">{{.State}}</span></h3>
@@ -315,7 +315,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype h
 <table class="sessions">
 <thead><tr><th scope="col">Agent</th><th scope="col">Directory</th><th scope="col">Branch</th><th scope="col">Now</th><th scope="col">Last run</th>{{if .Arch}}<th scope="col">Archive</th>{{end}}</tr></thead>
 <tbody>
-{{$ws := .}}{{range .Agents}}<tr><th scope="row">{{.Name}}</th><td>{{.Directory}}</td><td>{{.Branch}}</td><td>{{.Running}}</td><td>{{.LastRun}}</td>{{if $ws.Arch}}<td>{{if eq .Archive "button"}}<details><summary>Archive {{.Name}}</summary>
+{{$ws := .}}{{range .Agents}}<tr><th scope="row">{{.Name}}{{if .Gloss}} <span class="label">({{.Gloss}})</span>{{end}}</th><td>{{.Directory}}</td><td>{{.Branch}}</td><td>{{.Running}}</td><td>{{.LastRun}}</td>{{if $ws.Arch}}<td>{{if eq .Archive "button"}}<details><summary>Archive {{.Name}}</summary>
 <p class="label">Its work is exported first: every commit of its branches and HEAD, its changes and its untracked files. <strong>Not kept:</strong> the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog, the repository's own configuration. Then its directory is removed.</p>
 <label for="ar-{{$ws.ID}}-{{.Name}}">Type {{.Name}} to archive it</label>
 <input id="ar-{{$ws.ID}}-{{.Name}}" class="input" type="text" data-arch-in autocomplete="off" autocapitalize="none" spellcheck="false">

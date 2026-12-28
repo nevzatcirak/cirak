@@ -139,15 +139,20 @@ func TestTheAgentsCardSaysWhatArchivingAnAgentDoesNotKeep(t *testing.T) {
 	}
 }
 
-// D166 (task #2337): the project's page says, where the workspaces and agents are listed, that Chat names them after the task; the names a letter and a number make (a2) say nothing.
-func TestTheProjectPageSaysThatWorkspacesAndAgentsAreNamedAfterTheirTask(t *testing.T) {
-	_, body := getProjects(t, agentsModel(ProjectWorkspaceRow{Name: "main", State: "running", Agents: []ProjectAgentRow{{Name: "main", Directory: "/work/main", Branch: "cirak/main"}}}), "/projects/api")
-	for _, want := range []string{"Chat names a workspace and an agent after their task", "login-keycloak", "never a letter or a number"} {
+// D166 and D169 (tasks #2337, #2338): the project's page says that Chat names a workspace after its task and an agent after a craft, and shows a craft name with its gloss once, beside the name.
+func TestTheProjectPageSaysTheNamesAndGivesTheCraftsGlossOnce(t *testing.T) {
+	_, body := getProjects(t, agentsModel(ProjectWorkspaceRow{Name: "main", State: "running", Agents: []ProjectAgentRow{
+		{Name: "nakkas", Directory: "/work/nakkas", Branch: "cirak/nakkas"}, {Name: "demirci-2", Directory: "/work/demirci-2", Branch: "cirak/demirci-2"},
+		{Name: "login-keycloak", Directory: "/work/login-keycloak", Branch: "cirak/login-keycloak"}, {Name: "main", Directory: "/work/main", Branch: "cirak/main"}}}), "/projects/api")
+	for _, want := range []string{"Chat names a workspace after its task", "an agent after a craft by the kind of work", "never a letter or a number",
+		`<th scope="row">nakkas <span class="label">(page work)</span></th><td>/work/nakkas</td>`,
+		`<th scope="row">demirci-2 <span class="label">(infrastructure)</span></th>`,
+		`<th scope="row">login-keycloak</th><td>/work/login-keycloak</td>`, `<th scope="row">main</th><td>/work/main</td>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	if strings.Count(body, "never a letter or a number") != 1 {
-		t.Error("the hint is not said once")
+	if strings.Count(body, "page work") != 1 {
+		t.Errorf("the gloss is not said once: %d", strings.Count(body, "page work"))
 	}
 }
