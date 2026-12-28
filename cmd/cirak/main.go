@@ -336,6 +336,12 @@ func main() {
 		log.Fatal(err)
 	}
 	defer wspsock.Close()
+	// ADR-042 M1.1 (task #2240): the machines' loopback listener; inert unless machines.listen is set.
+	mhub, err := openMachineHub(env, cfg.readOnly)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer mhub.Close()
 	// D91 (task #1448): the add-worker socket, and the end of an add whose restart brought this Bridge up.
 	wsvc := workerAddServiceFromEnv(env, cfg.readOnly)
 	wsock, err := openWorkersSocket(env, wsvc, cfg.readOnly)
