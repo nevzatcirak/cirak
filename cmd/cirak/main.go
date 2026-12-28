@@ -155,6 +155,10 @@ func main() {
 	if err != nil {
 		log.Fatal(secondStartRefusal("the Bridge", cfg.addr, err))
 	}
+	// FIX-2324 (review #2320 P2-1): a configuration copied with another port gets past the bind; its sockets are the live Bridge's, probed before anything else
+	if err := refuseLiveSockets(env); err != nil {
+		log.Fatal(err)
+	}
 	// ADR-017 A2 S3: the operator liveness thresholds are validated before any
 	// writer lock, native client or adapter is opened; an invalid value stops the
 	// start naming its variable. They resolve through the same effective

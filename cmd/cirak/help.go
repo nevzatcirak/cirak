@@ -66,8 +66,6 @@ func printUsage(w io.Writer) {
 The manual first-run steps are in docs/QUICKSTART.md; ADR-029 describes the setup commands.`))
 }
 
-// topLevelHelp prints the command list for `help`, `--help` and `-h` given alone, and reports whether it did. A
-// command's own help (`serve --help`, `init --help`) is never taken over.
 // bareOnTerminal is a bare `cirak` (no argument at all) with a terminal on standard input or standard output: a person who typed it to see what it is
 // (FIX-SECOND-SERVE, incident #2315: it started a second Bridge beside the running one). It prints the help and a note and starts nothing. The service units
 // (the package's and the user unit `cirak start` writes) start the bare command with no terminal, so they go on serving; `cirak serve` serves on a terminal.
@@ -81,6 +79,8 @@ func bareOnTerminal(args []string, stdinTTY, stdoutTTY bool, w io.Writer) bool {
 	return true
 }
 
+// topLevelHelp prints the command list for `help`, `--help` and `-h` given alone, and reports whether it did. A
+// command's own help (`serve --help`, `init --help`) is never taken over.
 func topLevelHelp(args []string, w io.Writer) bool {
 	if len(args) == 1 && (args[0] == "help" || args[0] == "--help" || args[0] == "-h") {
 		printUsage(w)

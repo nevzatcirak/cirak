@@ -442,10 +442,14 @@ func TestEverySocketOfTheBridgeIsProbedAtTheStart(t *testing.T) {
 		}
 		b, _ := os.ReadFile(f)
 		src := string(b)
-		if !strings.Contains(src, "admin.Listen(path") {
+		if !strings.Contains(src, "admin.Listen(") {
 			continue
 		}
-		for _, m := range regexp.MustCompile(`path := env\(([^)]+)\)`).FindAllStringSubmatch(src, -1) {
+		found := regexp.MustCompile(`path := env\(([^)]+)\)`).FindAllStringSubmatch(src, -1)
+		if len(found) == 0 { // an opener that is given its path (the pair socket of #2308 is): its key must be named here and probed
+			t.Errorf("%s opens a socket through admin.Listen and its key is not read as `path := env(KEY)`: add the key to liveSocketKeys and make it visible here", f)
+		}
+		for _, m := range found {
 			n++
 			if !strings.Contains(list, m[1]+",") {
 				t.Errorf("%s opens a socket from %s that the start does not probe (liveSocketKeys)", f, m[1])
@@ -457,5 +461,35 @@ func TestEverySocketOfTheBridgeIsProbedAtTheStart(t *testing.T) {
 	}
 	if !strings.Contains(list, `"CIRAK_DASHBOARD_SOCKET",`) {
 		t.Error("the dashboard socket is not probed")
+	}
+}
+
+// The same with a session list: the writer lock (taken after the bind) would stop the second start with "writer ownership unavailable"; the probe comes first, so
+// the refusal is the plain sentence about the live Bridge's socket, and the lock directory is not touched.
+func TestASecondStartOnAnotherPortIsRefusedBeforeTheWriterLock(t *testing.T) {
+	r := newServeRig(t)
+	r.env = append(r.env, "CIRAK_ALLOWED_SESSIONS=ses_second")
+	_, buf1, done1 := r.start()
+	r.waitAnswering(buf1, done1)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := l.Addr().String()
+	l.Close()
+	second := &serveRig{t: t, bin: r.bin, dir: r.dir, addr: other, socks: r.socks}
+	for _, e := range r.env {
+		if strings.HasPrefix(e, "CIRAK_LISTEN=") {
+			e = "CIRAK_LISTEN=" + other
+		}
+		second.env = append(second.env, e)
+	}
+	c2, buf2, done2 := second.start()
+	if code := waitExit(t, c2, buf2, done2); code == 0 {
+		t.Fatalf("the second daemon exited 0:\n%s", buf2.String())
+	}
+	out := buf2.String()
+	if !strings.Contains(out, "a process answers on the") || strings.Contains(out, "writer ownership") {
+		t.Fatalf("the second start was not refused at the probe, before the writer lock:\n%s", out)
 	}
 }

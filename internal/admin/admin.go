@@ -345,6 +345,9 @@ func (s *Server) serveConn(base context.Context, conn net.Conn) {
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(orDefault(s.ReadTimeout, 5*time.Second)))
 	req, err := readRequest(conn)
+	if errors.Is(err, errEmptyConnection) {
+		return // FIX-2324 (review #2320 P3-1): a connection that sent nothing (a second start asking whether anybody answers) is no request: no answer, no audit line
+	}
 	if err != nil {
 		s.reply(conn, s.refuse(principal, Request{}, nil, err))
 		return
@@ -373,10 +376,16 @@ func (s *Server) reply(conn net.Conn, r Response) {
 	_, _ = conn.Write(append(b, '\n'))
 }
 
-// readRequest reads exactly one bounded JSON object terminated by a newline.
+// errEmptyConnection is a connection closed before its first byte: not a request.
+var errEmptyConnection = errors.New("empty connection")
+
+// readRequest reads exactly one bounded JSON object terminated by a newline. A connection closed before its first byte is errEmptyConnection.
 func readRequest(r io.Reader) (Request, error) {
 	var req Request
 	line, err := bufio.NewReaderSize(io.LimitReader(r, MaxRequestBytes+1), MaxRequestBytes+1).ReadBytes('\n')
+	if len(line) == 0 && errors.Is(err, io.EOF) {
+		return req, errEmptyConnection
+	}
 	if len(line) > MaxRequestBytes {
 		return req, execution.Fail("INVALID_INPUT", "request too large")
 	}
