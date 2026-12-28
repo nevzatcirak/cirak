@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Changes of an agent, phone</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap">
+<style>
+body{margin:0}
+a{color:#0B5A5E}a:hover{color:#17262B}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #FFFFFF; color: #17262B; font-family: 'Schibsted Grotesk', sans-serif; font-size: 16px; line-height: 1.4; display: flex; flex-direction: column">
+<header style="padding: 8px 20px 0; display: flex; flex-direction: column"><a href="#" style="line-height: 44px; font-size: 15px; font-weight: 500; text-decoration: none">stuck-worker</a><h1 style="margin: 0; font-size: 32px; line-height: 1.08; font-weight: 600; letter-spacing: -0.03em">Hopper changed 3 files</h1></header><main style="flex: 1; min-height: 0; padding-top: 18px; display: flex; flex-direction: column">
+<div style="padding: 0 20px 14px; color: #4A5E63">A second Cirak now stops before it touches the running one.</div>
+<h2 style="margin: 0; padding: 12px 20px; font-size: 16px; font-weight: 600; background: #F0F4F4">main.go</h2>
+<div style="font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.55; padding: 8px 0"><div style="display: flex; background: transparent; padding: 1px 20px"><span style="width: 16px; flex: none"> </span><span style="white-space: pre-wrap; overflow-wrap: anywhere">addr := cfg.Listen</span></div><div style="display: flex; background: #F8E2DC; padding: 1px 20px"><span style="width: 16px; flex: none">−</span><span style="white-space: pre-wrap; overflow-wrap: anywhere">sockets := openSockets(cfg)</span></div><div style="display: flex; background: #F8E2DC; padding: 1px 20px"><span style="width: 16px; flex: none">−</span><span style="white-space: pre-wrap; overflow-wrap: anywhere">l, err := net.Listen("tcp", addr)</span></div><div style="display: flex; background: #DDF0E6; padding: 1px 20px"><span style="width: 16px; flex: none">+</span><span style="white-space: pre-wrap; overflow-wrap: anywhere">l, err := net.Listen("tcp", addr)</span></div><div style="display: flex; background: #DDF0E6; padding: 1px 20px"><span style="width: 16px; flex: none">+</span><span style="white-space: pre-wrap; overflow-wrap: anywhere">if err != nil {</span></div><div style="display: flex; background: #DDF0E6; padding: 1px 20px"><span style="width: 16px; flex: none">+</span><span style="white-space: pre-wrap; overflow-wrap: anywhere">    return alreadyRunning(err)</span></div><div style="display: flex; background: #DDF0E6; padding: 1px 20px"><span style="width: 16px; flex: none">+</span><span style="white-space: pre-wrap; overflow-wrap: anywhere">}</span></div><div style="display: flex; background: #DDF0E6; padding: 1px 20px"><span style="width: 16px; flex: none">+</span><span style="white-space: pre-wrap; overflow-wrap: anywhere">sockets := openSockets(cfg)</span></div></div>
+<a href="#" style="display: flex; justify-content: space-between; padding: 0 20px; line-height: 52px; border-top: 1px solid #D5DFDF; text-decoration: none; color: #17262B"><span>listener.go</span><span style="color: #4A5E63">+31 −4</span></a>
+<a href="#" style="display: flex; justify-content: space-between; padding: 0 20px; line-height: 52px; border-top: 1px solid #D5DFDF; border-bottom: 1px solid #D5DFDF; text-decoration: none; color: #17262B"><span>listener_test.go</span><span style="color: #4A5E63">+88 −0</span></a>
+</main>
+<footer style="border-top: 1px solid #D5DFDF; padding: 14px 20px 20px; display: flex; flex-direction: column; gap: 10px"><span>All checks passed</span><div style="display: flex; gap: 10px"><button style="font: inherit; font-weight: 600; color: #FFFFFF; background: #0B5A5E; border: 0; border-radius: 4px; height: 44px; padding: 0 16px; flex: 1; height: 48px">Merge</button><button style="font: inherit; font-weight: 500; color: #0B5A5E; background: #FFFFFF; border: 1px solid #9DB6B7; border-radius: 4px; height: 44px; padding: 0 16px; height: 48px">Open in VS Code</button></div></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
