@@ -110,6 +110,10 @@ func main() {
 		stop()
 		os.Exit(code)
 	}
+	// ADR-042 M1.2 (D163): `cirak machine join` pairs this computer with a server; it reads no configuration.
+	if len(os.Args) > 1 && os.Args[1] == "machine" {
+		os.Exit(runMachine(os.Args[2:], envOnly, os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "console" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		code := runConsole(os.Args[2:], productionConsoleDeps(ctx, envOnly, os.Stdout, os.Stderr))

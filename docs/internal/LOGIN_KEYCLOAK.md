@@ -13,7 +13,7 @@ The guide was rehearsed once in CI (task #2303): `internal/console/keycloak_ci_t
 - The client secret is sent in the form (`client_secret_post`) whenever the provider lists it, by HTTP Basic otherwise: `internal/console/oidc.go`, `exchange`.
 - Turning on and linking from a session made by the provider itself wait for the step-up (ADR-031 A4, L3). Shyntr is a later slice (L4).
 - The shell commands need no socket (`cmd/cirak/consolelogin.go`); a secret id is added to the provider only for one made on the Sign-in page (`internal/config/consolelogin.go`).
-- Whether the console should call Keycloak's end-session address on logout: KC-DQ-1, the maintainer's question; nothing was changed.
+- The console's logout and Keycloak's end-session address: decided by D165 (it was the open question of the first text): it does not, and the page after signing out says the provider's session stays open. The rehearsal that showed it is CI run 52295287848.
 
 ## Things that were unclear while writing the guide, and what was done
 

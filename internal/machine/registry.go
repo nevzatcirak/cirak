@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
+	"sync"
 	"syscall"
 
 	"github.com/nevzatcirak/cirak/internal/owner"
@@ -51,39 +53,44 @@ var ErrRegistry = errors.New("machines_registry")
 
 // ParseRegistry reads a registry strictly: one object, unknown keys refused, 1 to MaxMachines distinct machines with a valid id and a 32-byte key, no second owner.
 func ParseRegistry(b []byte) (StaticRegistry, error) {
+	_, m, err := parseEntries(b, false)
+	return m, err
+}
+
+func parseEntries(b []byte, allowEmpty bool) ([]Entry, StaticRegistry, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	var d fileDoc
 	if err := dec.Decode(&d); err != nil {
-		return nil, ErrRegistry
+		return nil, nil, ErrRegistry
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return nil, ErrRegistry
+		return nil, nil, ErrRegistry
 	}
-	if len(d.Machines) == 0 || len(d.Machines) > MaxMachines {
-		return nil, ErrRegistry
+	if len(d.Machines) > MaxMachines || len(d.Machines) == 0 && !allowEmpty {
+		return nil, nil, ErrRegistry
 	}
 	out := StaticRegistry{}
 	for _, e := range d.Machines {
 		if !machineIDRE.MatchString(e.ID) || len(e.Name) > 64 {
-			return nil, ErrRegistry
+			return nil, nil, ErrRegistry
 		}
 		if owner.Check(e.Owner) != nil {
-			return nil, ErrRegistry
+			return nil, nil, ErrRegistry
 		}
 		k, err := hex.DecodeString(e.PublicKey)
 		if err != nil || len(k) != ed25519.PublicKeySize {
-			return nil, ErrRegistry
+			return nil, nil, ErrRegistry
 		}
 		if !ValidPublicKey(ed25519.PublicKey(k)) { // small-order and non-canonical points are not keys (review #2248 P2-1)
-			return nil, ErrRegistry
+			return nil, nil, ErrRegistry
 		}
 		if _, dup := out[e.ID]; dup {
-			return nil, ErrRegistry
+			return nil, nil, ErrRegistry
 		}
 		out[e.ID] = ed25519.PublicKey(k)
 	}
-	return out, nil
+	return d.Machines, out, nil
 }
 
 // LoadRegistry reads the registry file. It is held to the rule of a private file (regular, the service user's, no group or other bits, one link, every directory above it private):
@@ -102,4 +109,137 @@ func LoadRegistry(path string) (StaticRegistry, error) {
 		return nil, ErrRegistry
 	}
 	return ParseRegistry(b)
+}
+
+// FileRegistry is a Registry that pairing writes (ADR-042 M1.2): the same private file as LoadRegistry reads, rewritten whole and atomically (a private temporary file in the same private directory,
+// synced, renamed) at every change, under one lock. A machine is in it only after the owner's last approval by name. It is read at open; a change made by hand while the Bridge runs is not seen.
+type FileRegistry struct {
+	path    string
+	mu      sync.RWMutex
+	entries []Entry
+	keys    StaticRegistry
+}
+
+// ErrRegistryFull is the closed refusal of a seventeenth machine.
+var ErrRegistryFull = errors.New("machines_registry_full")
+
+// ErrMachineKnown is the closed refusal of an id that is already a machine.
+var ErrMachineKnown = errors.New("machines_name_taken")
+
+// OpenFileRegistry opens the registry file. When it does not exist and create is true, an empty one is made (0600, never overwritten); an empty registry is valid here, because pairing fills it.
+func OpenFileRegistry(path string, create bool) (*FileRegistry, error) {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) && create {
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+		if err != nil {
+			return nil, ErrRegistry
+		}
+		if _, err := f.WriteString("{\"machines\":[]}\n"); err != nil || f.Sync() != nil || f.Close() != nil {
+			_ = os.Remove(path)
+			return nil, ErrRegistry
+		}
+	}
+	if err := projects.CheckCredentialFile(path, "machines.registry_file"); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, ErrRegistry
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxRegistryFile+1))
+	if err != nil || len(b) > maxRegistryFile {
+		return nil, ErrRegistry
+	}
+	entries, keys, err := parseEntries(b, true)
+	if err != nil {
+		return nil, err
+	}
+	return &FileRegistry{path: path, entries: entries, keys: keys}, nil
+}
+
+// Key implements Registry.
+func (r *FileRegistry) Key(m string) (ed25519.PublicKey, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	k, ok := r.keys[m]
+	return k, ok
+}
+
+// Len is the number of machines.
+func (r *FileRegistry) Len() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.entries)
+}
+
+// Add adds a machine and writes the file. The id must be new, the key a real one, the owner the fixed one, and there must be room.
+func (r *FileRegistry) Add(e Entry) error {
+	k, err := hex.DecodeString(e.PublicKey)
+	if err != nil || len(k) != ed25519.PublicKeySize || !ValidPublicKey(ed25519.PublicKey(k)) || !machineIDRE.MatchString(e.ID) || len(e.Name) > 64 || owner.Check(e.Owner) != nil {
+		return ErrRegistry
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, dup := r.keys[e.ID]; dup {
+		return ErrMachineKnown
+	}
+	if len(r.entries) >= MaxMachines {
+		return ErrRegistryFull
+	}
+	next := append(append([]Entry(nil), r.entries...), e)
+	if err := r.write(next); err != nil {
+		return err
+	}
+	r.entries = next
+	r.keys[e.ID] = ed25519.PublicKey(k)
+	return nil
+}
+
+// Remove removes a machine and writes the file; false when there was none.
+func (r *FileRegistry) Remove(id string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.keys[id]; !ok {
+		return false, nil
+	}
+	var next []Entry
+	for _, e := range r.entries {
+		if e.ID != id {
+			next = append(next, e)
+		}
+	}
+	if err := r.write(next); err != nil {
+		return false, err
+	}
+	r.entries = next
+	delete(r.keys, id)
+	return true, nil
+}
+
+// write replaces the file: a private temporary file beside it, synced, renamed over it, the directory synced. The caller holds the lock.
+func (r *FileRegistry) write(entries []Entry) error {
+	b, err := json.Marshal(fileDoc{Machines: append([]Entry{}, entries...)})
+	if err != nil || len(b) > maxRegistryFile {
+		return ErrRegistry
+	}
+	dir := filepath.Dir(r.path)
+	tmp := filepath.Join(dir, "."+filepath.Base(r.path)+".tmp")
+	_ = os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return ErrRegistry
+	}
+	if _, err := f.Write(append(b, '\n')); err != nil || f.Sync() != nil || f.Close() != nil {
+		_ = os.Remove(tmp)
+		return ErrRegistry
+	}
+	if err := os.Rename(tmp, r.path); err != nil {
+		_ = os.Remove(tmp)
+		return ErrRegistry
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
 }

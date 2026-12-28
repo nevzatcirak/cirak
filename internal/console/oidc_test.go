@@ -376,7 +376,7 @@ func TestTheSessionExpiresEndsAtLogoutAndOnlyOneCookieCounts(t *testing.T) {
 	n := r.up.count()
 	// logout ends it at once
 	w := serve(r.g, bare("GET", loginLogout, ses))
-	if w.Code != http.StatusFound || !hasCleared(w.Result().Cookies(), sessionCookie) {
+	if w.Code != http.StatusOK || !hasCleared(w.Result().Cookies(), sessionCookie) {
 		t.Errorf("logout: %d", w.Code)
 	}
 	if w := serve(r.g, bare("GET", "/health", ses)); w.Code != http.StatusForbidden || r.up.count() != n {
@@ -648,7 +648,7 @@ func TestALogoutFromAnotherSiteDoesNotEndTheSession(t *testing.T) {
 	for _, v := range []string{"same-origin", "none"} {
 		ses := r.login(t)
 		w := serve(r.g, logoutWith(ses, v))
-		if w.Code != http.StatusFound {
+		if w.Code != http.StatusOK {
 			t.Errorf("Sec-Fetch-Site %q: %d", v, w.Code)
 		}
 		if w := serve(r.g, bare("GET", "/health", ses)); w.Code != http.StatusForbidden {
@@ -657,7 +657,7 @@ func TestALogoutFromAnotherSiteDoesNotEndTheSession(t *testing.T) {
 	}
 	// a browser that sends no header at all (old, or a script) still logs out
 	ses = r.login(t)
-	if w := serve(r.g, logoutWith(ses)); w.Code != http.StatusFound {
+	if w := serve(r.g, logoutWith(ses)); w.Code != http.StatusOK {
 		t.Errorf("no header: %d", w.Code)
 	}
 }
