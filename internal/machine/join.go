@@ -17,8 +17,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
 // ADR-042 M1.2: the machine's half of pairing (`cirak machine join`). The order is the point: the machine checks the fingerprint of the server's key and the server's signature over the transcript
@@ -211,16 +209,6 @@ func Join(ctx context.Context, o JoinOptions) (Joined, error) {
 		case <-time.After(o.Poll):
 		}
 	}
-}
-
-// AgentFromJoined makes the agent of a joined machine: its key is the one it made, and it checks the server's signature with the key it pinned at pairing before it signs a connect.
-func AgentFromJoined(j Joined, p workspace.Provider, run RunHandler) (*Agent, error) {
-	a, err := NewAgent(j.ID, j.Key, p, run)
-	if err != nil {
-		return nil, err
-	}
-	a.Pin(j.Server)
-	return a, nil
 }
 
 // the identity file of a joined machine: `machine.json` in the state directory, 0600, the seed of its key and the key it pinned.

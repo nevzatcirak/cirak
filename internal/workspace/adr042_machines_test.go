@@ -63,7 +63,7 @@ func TestADR042TheLinkIsOutboundClosedAndNeverTheDockerSocket(t *testing.T) {
 	s := adr042(t)
 	agent := adr042Section(t, s, "## 3. The machine agent")
 	adr042Need(t, "section 3", agent, "`cirak machine join <server> --code <code>`", "one HTTPS connection, HTTP/2, on port 443, opened by the machine", "before it is parsed", "heartbeat every 15 seconds", "**separate** host name and port",
-		"one-time code", "40 bits at least", "valid 10 minutes", "consumed atomically", "Ed25519", "TLS channel binding", "rotates over the link every 30 days", "**revokes** one",
+		"one-time code", "the code is 128 bits, copied and never typed", "valid 10 minutes", "consumed atomically", "Ed25519", "TLS channel binding", "rotates over the link every 30 days", "**revokes** one",
 		"**There is no frame that means \"run this", "the Docker socket is never exposed, forwarded or mentioned on the link", "builds the command line itself",
 		"**The machine's own policy is the ceiling.**", "What a compromised central Cirak can do to a machine", "What a compromised machine can do to Cirak and to other machines",
 		"the server never forwards a request from one machine to another", "`workspace id -> machine id`", "`Spec.Root` stays the server's path")
@@ -115,7 +115,7 @@ func TestADR042TheReviewOfThePairingTheListenerAndTheMacVMIsAnswered(t *testing.
 	}
 	agent := adr042Section(t, s, "## 3. The machine agent")
 	adr042Need(t, "pairing (P2-1, P3-1)", agent, "the code is what leaks", "an *offline oracle*", "2^40", "(a) a code of 128 bits or more", "(b) the fingerprint in the join command", "(c) a password-authenticated key exchange",
-		"**Recommendation: (b)", "**DQ-R2**", "does not present it as decided", "checks that the server's key is the one named by the fingerprint", "five wrong proofs", "compare-and-delete")
+		"**Recommendation: (b)", "**DQ-R2**", "DECIDED by D163", "checks that the server's key is the one named by the fingerprint", "five wrong proofs", "compare-and-delete")
 	adr042Need(t, "the listener (P2-2)", agent, "the Bridge's own TLS endpoint, with no terminating proxy in front of it", "`ExportKeyingMaterial`", "fail closed", "`channel_binding_mismatch`", "`machines.channel_binding: off`", "never a silent fallback")
 	adr042Need(t, "before the key is known (P3-2)", agent, "At most 8 connections per address", "handshake and first-request timeout of 10 seconds", "nothing else is read or allocated for an unauthenticated peer")
 	adr042Need(t, "data streams (P3-3)", agent, "unguessable (128 bits), single use and bound to the authenticated control session", "`workspace id -> machine id`")
@@ -156,8 +156,8 @@ func TestADR042TheFingerprintIsAProofOfPossessionAndTheReview1987Answers(t *test
 	adr042Need(t, "DQ-2 follows (P3-2)", adr042Section(t, s, "## 12. DESIGN-QUESTIONs"), "(Colima or Lima; OrbStack only after an off-switch is found)")
 	qs := adr042Section(t, s, "## 12. DESIGN-QUESTIONs")
 	i := strings.Index(qs, "**DQ-R2:")
-	if i < 0 || !strings.Contains(qs[i:], "It is the maintainer's") || !strings.Contains(qs[i:], "does not present it as decided") {
-		t.Error("DQ-R2 of section 12 does not say that it is the maintainer's and not decided")
+	if i < 0 || !strings.Contains(qs[i:], "DECIDED by D163") || !strings.Contains(qs[i:], "nodes.nevzatcirak.com") || !strings.Contains(qs[i:], "last approval") {
+		t.Error("DQ-R2 of section 12 does not say that D163 decided it (the fingerprint, the code of 128 bits, the last approval, the host name)")
 	}
 }
 
@@ -168,7 +168,7 @@ func TestADR042TheProofOfPossessionSignsATranscriptAndABareNonceIsNotWritten(t *
 	agent := adr042Section(t, s, "## 3. The machine agent")
 	adr042Need(t, "the transcript (review #2002 P2-1)", agent, "the server signs a **transcript**, not the bare nonce", "a fixed label, `cirak-machine-join-v1`", "the machine's nonce", "what ties it to this connection",
 		"the host name the machine dialed", "the server refuses a name that is not its own", "the machine puts the name it typed into the transcript it verifies", "the TLS exporter of the machine's own session",
-		"a relay's session has another exporter", "A signed bare nonce can be relayed", "a signing oracle for chosen bytes", "the label stops the signature from being used for anything else", "Both are options")
+		"a relay's session has another exporter", "A signed bare nonce can be relayed", "a signing oracle for chosen bytes", "the label stops the signature from being used for anything else", "M1.2 uses the host name dialed")
 	for _, bare := range []string{"the server signs it with the key the fingerprint names", "signs the nonce", "signs the machine's nonce"} {
 		if strings.Contains(s, bare) {
 			t.Errorf("the bare-nonce form of the proof is written: %q", bare)
@@ -176,8 +176,8 @@ func TestADR042TheProofOfPossessionSignsATranscriptAndABareNonceIsNotWritten(t *
 	}
 	qs := adr042Section(t, s, "## 12. DESIGN-QUESTIONs")
 	i := strings.Index(qs, "**DQ-R2:")
-	if i < 0 || !strings.Contains(qs[i:], "(b) is acceptable only with the transcript signature") || !strings.Contains(qs[i:], "It is the maintainer's") {
-		t.Error("DQ-R2's recommendation does not say that (b) is acceptable only with the transcript signature, or is no longer the maintainer's")
+	if i < 0 || !strings.Contains(qs[i:], "(b) is acceptable only with the transcript signature") || !strings.Contains(qs[i:], "DECIDED by D163") {
+		t.Error("DQ-R2's recommendation does not say that (b) is acceptable only with the transcript signature, or that D163 decided it")
 	}
 	if !strings.Contains(agent, "acceptable only with the transcript signature above") {
 		t.Error("section 3's recommendation of (b) does not say that it needs the transcript signature")
@@ -208,9 +208,9 @@ func TestADR042A1WritesD159AndD160AndSeparatesWhatIsDecidedFromWhatIsProposed(t 
 	r1 := qs[strings.Index(qs, "**DQ-R1:"):strings.Index(qs, "**DQ-R2:")]
 	adr042Need(t, "DQ-R1 decided", r1, "DECIDED by D160", "TLS passthrough", "never appears in the approval list", "Nothing is opened to the internet by this decision")
 	r2 := qs[strings.Index(qs, "**DQ-R2:"):]
-	adr042Need(t, "DQ-R2 open", r2, "STILL OPEN", "does not present it as decided")
-	if strings.Contains(qs[strings.Index(qs, "**DQ-R2:"):strings.Index(qs, "**DQ-4:")], "DECIDED by") {
-		t.Error("DQ-R2 is written as decided")
+	adr042Need(t, "DQ-R2 decided by D163", r2, "DECIDED by D163", "the server key's fingerprint in the join command", "a code of 128 bits", "The host name for the machines is `nodes.nevzatcirak.com`", "Still his: DQ-4, DQ-A4")
+	if strings.Contains(qs[strings.Index(qs, "**DQ-R2:"):strings.Index(qs, "**DQ-4:")], "STILL OPEN") {
+		t.Error("DQ-R2 is still written as open after D163")
 	}
 	// the questions of review #2220 are open, each with a recommendation, and are the maintainer's
 	for _, q := range []string{"**DQ-A1:", "**DQ-A2:", "**DQ-A3:", "**DQ-A4:"} {
@@ -270,8 +270,8 @@ func TestADR042A1WritesD159AndD160AndSeparatesWhatIsDecidedFromWhatIsProposed(t 
 	// DQ-R2, the host name, DQ-2 and DQ-4 are never named in a paragraph that does not say open, proposed or not decided
 	for _, para := range strings.Split(strings.ReplaceAll(a1, "\n- ", "\n\n- "), "\n\n") {
 		low := strings.ToLower(para)
-		if !(strings.Contains(para, "DQ-R2") || strings.Contains(low, "host name") || strings.Contains(para, "nodes.nevzatcirak.com")) {
-			continue
+		if !(strings.Contains(para, "DQ-R2") || strings.Contains(low, "host name") || strings.Contains(para, "nodes.nevzatcirak.com")) || strings.Contains(para, "D163") {
+			continue // D163 (the maintainer, 2026-12-28) decided DQ-R2 and the host name: a paragraph that names D163 says so
 		}
 		if !(strings.Contains(low, "open") || strings.Contains(low, "proposed") || strings.Contains(low, "not decided") || strings.Contains(low, "not confirmed")) {
 			t.Errorf("a paragraph names DQ-R2 or the host name without saying that it is open: %.80s", para)

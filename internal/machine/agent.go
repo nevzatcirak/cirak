@@ -386,3 +386,13 @@ var workerRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // workerOK: a worker name has a charset (review #2248 P3-11); empty is allowed.
 func workerOK(w string) bool { return w == "" || workerRE.MatchString(w) }
+
+// AgentFromJoined makes the agent of a joined machine: its key is the one it made, and it checks the server's signature with the key it pinned at pairing before it signs a connect.
+func AgentFromJoined(j Joined, p workspace.Provider, run RunHandler) (*Agent, error) {
+	a, err := NewAgent(j.ID, j.Key, p, run)
+	if err != nil {
+		return nil, err
+	}
+	a.Pin(j.Server)
+	return a, nil
+}
