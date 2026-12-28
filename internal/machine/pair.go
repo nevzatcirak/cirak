@@ -314,6 +314,7 @@ func (p *Pairing) Approve(own, typed, fingerprint string) error {
 		return ErrNoPending
 	}
 	if !ValidFingerprint(fingerprint) || !FingerprintEqual(Fingerprint(j.pub), fingerprint) {
+		out = append(out, auditEvent{"machine_approve_refused", "", ""}) // ONE closed word: no name, no fingerprint (reviews #2301 P3-1, #2302 P3-D)
 		p.mu.Unlock()
 		p.flush(out)
 		return ErrApproveKey
