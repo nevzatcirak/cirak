@@ -16,7 +16,12 @@ func TestADR022A4SaysWhenChatMayMergeAndBuildsNothing(t *testing.T) {
 	s := string(b)
 	for _, w := range []string{"# ADR-022 Amendment A4: Chat may merge a pull request the Bridge opened", "**PROPOSED**", "**no code, nothing built**", "**D167**", "off by default", "D150's \"the merge stays his in every case\"",
 		"`merge_pull_request{project, workspace, agent?, expected_head}`", "`expected_head` (40 hex digits) is **required**", "registered **only where publishing is available**", "**off** (the default", "**ask**", "**allow**",
-		"set only from the console", "never by a tool", "`merge_requests.json`", "**30 minutes**", "(the **twentieth**)", "`can_merge`",
+		"set only from the console", "never by a tool", "`merge_requests.json`", "**30 minutes**", "A new `POST` template on the projects socket", "`can_merge`",
+		// review #2360 (task #2367): the check-runs reading is first, with safe steps and a design for each answer
+		"**MRG-0 first: the maintainer reads the check runs", "### 11.1 MRG-0", "**Why first.**", "**never** on a command line", "**never** in a chat or an issue", "`-v`, `-i`, `--trace` or `--trace-ascii`", "TOKEN_FILE=", "`printf` is a shell builtin",
+		"`curl -K -`", "the token never leaves standard input", "revoke it at GitHub at once", "**Merging from Chat is not built for this repository.**", "**The Bridge claims no re-check of its own for check runs.**",
+		"**UNVERIFIED**", "Whether `mergeable_state` takes a red or missing REQUIRED CHECK RUN into account", "UNVERIFIED that GitHub counts a required check run", "this record names no number", "`GET /repos/{o}/{r}`",
+		"**fixed text `Cirak: pull request #<n>`**", "no text of the agent's is in the merge commit", "`changed_files`", "**a declined head is blocked for an hour**", "**or set again**", "`cirak-` part is how the Bridge knows its own", "DQ-MRG-8", "DQ-MRG-9", "is not offered for such a repository.**",
 		// the rules (section 4): each with its word, and fail closed
 		"**fail closed, nothing merged, a closed word**", "`merge_not_ours`", "`merge_head_mismatch`", "`merge_head_not_pushed`", "`merge_changed`", "`merge_checks_failed`", "`merge_checks_pending`", "`merge_checks_none`",
 		"`merge_checks_unreadable`", "`merge_protected_path`", "`merge_files_unreadable`", "`merge_blocked`", "`merge_rule_unknown`", "`merge_queue_required`", "`merge_draft`", "`merge_method_not_allowed`",
@@ -41,7 +46,8 @@ func TestADR022A4SaysWhenChatMayMergeAndBuildsNothing(t *testing.T) {
 		}
 	}
 	// it builds nothing and changes no D-item: the words that would say otherwise are absent
-	for _, w := range []string{"**BUILT**", "has been built", "Status: **ACCEPTED**"} {
+	// the counts and the title that review #2360 found wrong are gone
+	for _, w := range []string{"(the **twentieth**)", "**nineteen**", "from the pull request's title **as read**", "GitHub counts required check runs in it)", "**BUILT**", "has been built", "Status: **ACCEPTED**"} {
 		if strings.Contains(s, w) {
 			t.Errorf("the record claims %q", w)
 		}
