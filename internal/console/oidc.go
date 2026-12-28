@@ -841,7 +841,9 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 		l.end(r)
 		clearCookie(w, sessionCookie)
 		g.journal(Access{Route: loginLogout, Outcome: "logout", Via: "oidc"})
-		http.Redirect(w, r, "/", http.StatusFound)
+		// D165: the console's session ends, the provider's stays open, and the page says so in one plain sentence. The provider's end-session endpoint is never called (a test pins that).
+		setSecurityHeaders(w.Header())
+		http.Error(w, logoutSentence, http.StatusOK)
 	case loginStepUp:
 		g.serveStepUp(w, r, peer, t)
 	case loginStart, loginTest, loginLink:
@@ -1123,3 +1125,7 @@ func callbackWords(reason string) string {
 	}
 	return s + "\nReason: " + reason + "\n"
 }
+
+// logoutSentence is the page after signing out of the provider login (D165, task #2329): the console's session has ended, the provider's session stays open, and signing in again may ask for no
+// password. It is fixed text; the console does not call the provider's end-session endpoint.
+const logoutSentence = "You are signed out of the console, but your session at the provider stays open, so signing in again may ask for no password: sign out at the provider too if this is not your own computer."
