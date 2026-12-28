@@ -593,4 +593,5 @@ h1 { font-weight: 600; }
   .bar > nav ul { justify-content: space-between; }
   .bar > nav a { justify-content: center; flex: 1 1 0; }
   body { padding-bottom: calc(var(--hit) + var(--space-5)); }
+  html { scroll-padding-bottom: calc(var(--hit) + var(--space-5)); } /* a focused element is scrolled clear of the bar (WCAG 2.2 SC 2.4.11) */
 }

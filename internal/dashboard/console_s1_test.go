@@ -222,3 +222,46 @@ func TestS1OnAPhoneThePlacesAreTheBottomBarAndTheDesktopHasThemInTheHeader(t *te
 		}
 	}
 }
+
+// FIX-2377 (review #2382 P2-1, WCAG 2.2 SC 2.4.11): the bar at the bottom of the phone must not cover the element that has the focus, so the page scrolls it clear of the bar.
+func TestS1TheFocusedElementIsScrolledClearOfTheBottomBar(t *testing.T) {
+	css := cssComment.ReplaceAllString(readCSS(t, embeddedCSS), "")
+	var phone, bar string
+	for _, r := range flatRules(css) {
+		switch r.Sel {
+		case "@media (max-width: 59.99rem) >> html":
+			phone = r.Body
+		case "@media (max-width: 59.99rem) >> body":
+			bar = r.Body
+		}
+	}
+	// the same room as the page's own padding under its last row (the bar's height and a margin)
+	if !strings.Contains(phone, "scroll-padding-bottom: calc(var(--hit) + var(--space-5))") || !strings.Contains(bar, "padding-bottom: calc(var(--hit) + var(--space-5))") {
+		t.Errorf("html: %q, body: %q", phone, bar)
+	}
+	for _, r := range flatRules(css) {
+		if r.Sel == "html" && strings.Contains(r.Body, "scroll-padding-bottom") {
+			t.Errorf("the desktop has no bar at the bottom but html scrolls clear of one: %q", r.Body)
+		}
+	}
+}
+
+// FIX-2377 (review #2382 P3-1): the focus ring is pinned: a visible 2 px outline in the action colour, never `none`, in a rule of its own.
+func TestS1TheFocusRingIsAVisibleOutlineInTheActionColour(t *testing.T) {
+	css := cssComment.ReplaceAllString(readCSS(t, embeddedCSS), "")
+	found := false
+	for _, r := range flatRules(css) {
+		if r.Sel == ":focus-visible" {
+			found = true
+			if !strings.Contains(r.Body, "outline: 2px solid var(--primary)") || !strings.Contains(r.Body, "outline-offset: 2px") || strings.Contains(r.Body, "none") {
+				t.Errorf(":focus-visible = %q", r.Body)
+			}
+		}
+		if strings.Contains(r.Body, "outline: none") || strings.Contains(r.Body, "outline: 0") {
+			t.Errorf("%s removes the outline (%q): a control then has no visible focus", r.Sel, r.Body)
+		}
+	}
+	if !found {
+		t.Error("no :focus-visible rule")
+	}
+}
