@@ -139,7 +139,12 @@ func TestTheStartReadsTheSettingsFileAndRefusesTwoSourcesAndABadPlace(t *testing
 
 func TestTheProviderClientCallsNoNonPublicAddressWhateverTheNameResolvedTo(t *testing.T) {
 	var hits atomic.Int32
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) { // a connection that is made at all, whatever happens to it after (the certificate is not trusted, so no request ever arrives)
+		if s == http.StateNew {
+			hits.Add(1)
+		}
+	}
 	srv.TLS = &tls.Config{}
 	srv.StartTLS()
 	defer srv.Close()
@@ -150,13 +155,13 @@ func TestTheProviderClientCallsNoNonPublicAddressWhateverTheNameResolvedTo(t *te
 	// the server is on 127.0.0.1: the default client refuses the connection itself, so the server sees none
 	rq, _ := http.NewRequest("GET", srv.URL, nil)
 	if _, err := l.do(t.Context(), rq); err == nil || hits.Load() != 0 {
-		t.Fatalf("a loopback address was called (%d hits): %v", hits.Load(), err)
+		t.Fatalf("a loopback address was connected to (%d connections): %v", hits.Load(), err)
 	}
 	// the same with a name: localhost resolves to loopback and is refused at the dial
 	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
 	rq, _ = http.NewRequest("GET", "https://localhost:"+port, nil)
 	if _, err := l.do(t.Context(), rq); err == nil || hits.Load() != 0 {
-		t.Fatalf("a name that resolves to loopback was called (%d hits): %v", hits.Load(), err)
+		t.Fatalf("a name that resolves to loopback was connected to (%d connections): %v", hits.Load(), err)
 	}
 	if tr, ok := l.client.Transport.(*http.Transport); !ok || tr.Proxy != nil {
 		t.Fatal("the default client uses a proxy of the environment or another transport")
