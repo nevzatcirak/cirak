@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -72,6 +74,30 @@ func TestMachinesPairingNeedsAllThreeKeysWithTheListenerAndTheRegistry(t *testin
 		}
 		if h, err := openMachineHub(machinesEnv(env), false); err == nil || h != nil {
 			t.Errorf("%s: the Bridge started", name)
+		}
+	}
+}
+
+// any ONE of the three keys switches the rule on: the others are then needed, so a half-set pairing is never started as a plain M1.1 link.
+func TestAnyOneOfTheThreePairingKeysAloneMakesTheOthersNeeded(t *testing.T) {
+	for _, only := range []string{envMachinesServerKey, envMachinesHost, envMachinesPairSocket} {
+		env, _ := pairEnv(t)
+		for _, k := range []string{envMachinesServerKey, envMachinesHost, envMachinesPairSocket} {
+			if k != only {
+				delete(env, k)
+			}
+		}
+		if _, key, msg := machinesCheck(machinesEnv(env)); msg == "" || !strings.HasPrefix(key, "machines.") {
+			t.Errorf("only %s: not refused: %q %q", only, key, msg)
+		}
+		if h, err := openMachineHub(machinesEnv(env), false); err == nil || h != nil {
+			t.Errorf("only %s: the Bridge started", only)
+		}
+		var out bytes.Buffer
+		rep := &report{out: &out}
+		checkMachines(rep, machinesEnv(map[string]string{only: env[only]}), os.Geteuid()) // even with no listener and no registry the check says it
+		if rep.refused == 0 {
+			t.Errorf("only %s: the check was silent", only)
 		}
 	}
 }
@@ -290,14 +316,21 @@ func TestApproveCarriesTheFullFingerprintOfTheMatchingEntryOnly(t *testing.T) {
 	for name, args := range map[string][]string{
 		"another machine's key": {"laptop", "cdcdcdcdcdcd"}, "no such name": {"phone", "abababababab"}, "a short of the wrong length": {"laptop", "ababab"},
 		"a whole fingerprint of no entry": {"laptop", "sha256:" + strings.Repeat("ef", 32)}, "not hex": {"laptop", "zzzzzzzzzzzz"},
+		"a short that differs in its last digit": {"laptop", "abababababac"}, "a short that differs after four digits": {"laptop", "abab00000000"},
 	} {
 		sent = nil
 		errb.Reset()
-		if rc := runMachineOwner(context.Background(), "approve", args, call, &out, &errb); rc == 0 {
+		rc := runMachineOwner(context.Background(), "approve", args, call, &out, &errb)
+		if rc == 0 {
 			t.Errorf("%s: approved", name)
 		}
 		if n, _ := approves(); n != 0 {
 			t.Errorf("%s: an approve call was sent", name)
+		}
+		if strings.Contains(name, "wrong length") || name == "not hex" { // a value not of its shape is refused before the socket is asked at all
+			if len(sent) != 0 || rc != 2 {
+				t.Errorf("%s: the socket was asked (%d calls) or the code is %d", name, len(sent), rc)
+			}
 		}
 	}
 }
@@ -388,7 +421,8 @@ func TestThePairSocketRefusesUnknownFieldsExtraDocumentsAndBigRequests(t *testin
 	}
 	for name, b := range map[string][]byte{
 		"unknown field": []byte(`{"op":"pending","owner":"x"}`), "two documents": []byte(`{"op":"pending"}{"op":"cancel"}`), "not json": []byte(`pending`),
-		"too big": append([]byte(`{"op":"pending","name":"`), bytes.Repeat([]byte("a"), 2<<10)...),
+		"too big":                              append([]byte(`{"op":"pending","name":"`), bytes.Repeat([]byte("a"), 2<<10)...),
+		"a good request padded past the bound": append([]byte(`{"op":"pending"}`), bytes.Repeat([]byte(" "), 2<<10)...),
 	} {
 		if resp := raw(b); resp.OK || resp.Error != "pair_bad_request" {
 			t.Errorf("%s: %+v", name, resp)
@@ -464,5 +498,66 @@ func TestOwnerCommandsFindTheSocketFromTheFlagThenTheEnvironment(t *testing.T) {
 	errb.Reset()
 	if rc := runMachineOwnerCLI(context.Background(), "pending", []string{"--socket", filepath.Join(pairDir(t), "none.sock")}, noEnv, &out, &errb); rc != 1 || !strings.Contains(errb.String(), "cannot be reached") {
 		t.Fatalf("no socket: %d %q", rc, errb.String())
+	}
+}
+
+// an error the library does not name never reaches the person: only a closed word does.
+func TestAnUnnamedErrorIsSentAsAClosedWordWithoutItsText(t *testing.T) {
+	if w := pairWord(errors.New("open /home/svc/.secret: permission denied")); w != "pair_failed" {
+		t.Fatalf("%q", w)
+	}
+	if w := pairWord(fmt.Errorf("wrapped: %w", machine.ErrNoMachine)); w != "machines_no_machine" {
+		t.Fatalf("%q", w)
+	}
+}
+
+// the listener cannot be opened: the pair socket opened before it is closed again, not left behind.
+func TestAListenerThatCannotBeOpenedTakesThePairSocketDownWithIt(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	env, _ := pairEnv(t)
+	env[envMachinesListen] = busy.Addr().String()
+	if h, err := openMachineHub(machinesEnv(env), false); err == nil || h != nil {
+		t.Fatalf("the Bridge started on a busy port: %v", err)
+	}
+	if _, err := callPairSocket(context.Background(), env[envMachinesPairSocket], pairReq{Op: pairOpPending}); err == nil {
+		t.Fatal("the pair socket still answers after the start failed")
+	}
+}
+
+// the list prints the name, the 12 digits AND the whole fingerprint of each waiting machine: the person compares the first and `approve` binds the second (D164).
+func TestPendingPrintsTheNameTheShortAndTheWholeFingerprint(t *testing.T) {
+	full := "sha256:" + strings.Repeat("ab", 32)
+	call := func(context.Context, pairReq) (pairResp, error) {
+		return pairResp{OK: true, Waiting: []pairWaiting{{Name: "laptop", Fingerprint: full, Short: "abababababab", Expires: "2026-12-28T10:00:00Z"}}}, nil
+	}
+	var out, errb bytes.Buffer
+	if rc := runMachineOwner(context.Background(), "pending", nil, call, &out, &errb); rc != 0 {
+		t.Fatal(errb.String())
+	}
+	if f := strings.Fields(out.String()); len(f) < 4 || f[0] != "laptop" || f[1] != "abababababab" || f[2] != full {
+		t.Fatalf("%q", out.String())
+	}
+}
+
+// the socket is found from the configuration when neither the flag nor the environment gives it.
+func TestOwnerCommandsFindTheSocketInTheConfiguration(t *testing.T) {
+	r := newJoinRig(t)
+	sock := filepath.Join(pairDir(t), "p.sock")
+	ps, err := openPairSocket(sock, &pairService{p: r.p, host: "nodes.test", serverKey: r.key.Fingerprint()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ps.Close()
+	cfg := filepath.Join(pairDir(t), "cirak.json")
+	if err := os.WriteFile(cfg, []byte(`{"machines":{"pair_socket":"`+sock+`"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if rc := runMachineOwnerCLI(context.Background(), "pending", []string{"--config", cfg}, noEnv, &out, &errb); rc != 0 || !strings.Contains(out.String(), "no machine is waiting") {
+		t.Fatalf("%d %q %q", rc, out.String(), errb.String())
 	}
 }
