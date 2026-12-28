@@ -10,6 +10,14 @@ operator must do.
 - **`cirak oauth list` prints more, and `cirak oauth revoke` says more.** A line of `list` is now `<id> owner=.. client=.. created=.. last_used=.. idle_ends=.. ends=.. live|expired|revoked`: two new fields (`idle_ends`, `ends`) and a new state word, `expired` (a grant past its idle or absolute end that was not revoked). `revoke` prints `revoked <id> owner=.. client=..`, and `already revoked <id>` (exit 0) the second time. **A script that parses these lines must be told**: it should read the fields by name and accept `expired`.
 - **`config check` and `doctor` in `auth.mode` `both` and `oauth`** now check the grant store (it must be private, or the Bridge does not start; it says how many grants are live and whether `/authorize` is locked). `bearer` is unchanged byte for byte. The change-over, one command per step, is `docs/deploy/OAUTH.md`.
 
+### Going back to rc.24: three corrections to the rc.25 text below (WALK-UP25)
+
+The rc.25 notes (below) are left as they were cut; read item 3 of "Before you upgrade" with these three things added. They are about going back from rc.25 or rc.26 to rc.24.
+
+- **A template with the key `owner` (rc.25 accepts it, and only `default`).** rc.24 refuses such a template (`template <name>: unknown key`). Nobody has to write it; if you did, take the key out before you go back.
+- **Where rc.24 refuses a new name and where it only warns.** The list of item 3 (a `publish` part, the lifecycle mode `publish`, `console.login_state_file`, `console.login = oidc`) is the list for **`config.json`**, where rc.24 refuses an unknown key. In **an environment file or a unit drop-in** rc.24 refuses none of the new names: it warns `unknown environment name CIRAK_... is not read by the daemon` and starts with the setting ignored (publishing simply stays off), except that the lifecycle mode `publish` and `console.login = oidc` are refused in both places.
+- **The provider you left in `draft` or `off` is on again in rc.24.** rc.24's `console.login = both` has no states: the provider is simply on. If you left it `draft` or turned it `off` in rc.25 or rc.26 (a test not done, or a provider you did not trust yet), going back **makes it live**. Set `console.login = proxy` before you go back if you do not want that.
+
 ## v0.1.0-rc.25 (what main holds at the cut-off; see the last part for what is not in it)
 
 This part is written for the person who runs Cirak and its workspaces.

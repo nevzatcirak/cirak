@@ -156,6 +156,10 @@ func checkPublishState(rep *report, env func(string) string, now time.Time) {
 		if err := projects.CheckCredentialFile(file, "publish.credential_file"); err != nil {
 			unusable = true
 			how := "enter the token again in the console's Publishing card, which writes the file afresh"
+			if fi, lerr := os.Lstat(file); lerr == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o077 != 0 {
+				// NITS-26 (WALK-UP25 P3-5): a token that others could read may have been read: the same words as the notes and the runbook
+				how = "others could read this file, so treat its token as leaked: revoke it at GitHub, then enter a new one in the console's Publishing card, which writes the file afresh"
+			}
 			if fi, lerr := os.Lstat(file); lerr == nil && !fi.Mode().IsRegular() {
 				how = "it is a link, a directory or another kind of file, which the Bridge never writes through: remove it on the host, then enter the token in the console's Publishing card"
 			}
@@ -211,7 +215,7 @@ func openPRBound(v string) bool {
 }
 
 // publishNoRuntimeSentence is the start's refusal when no workspace runtime was made (the provider is not docker, or the process is read-only), which `config check` says too.
-const publishNoRuntimeSentence = "publish.enabled is set but there is no workspace runtime (the bundle is made in a helper container)"
+const publishNoRuntimeSentence = "publish.enabled is set but there is no workspace runtime (the bundle is made in a helper container): set workspace.provider to docker, in a process that can write (not read-only)"
 
 // publishRuntimeExpected is whether the start makes a workspace runtime from this environment: startWorkspaces returns none unless workspace.provider is docker and the process can write.
 func publishRuntimeExpected(env func(string) string, readOnly bool) bool {

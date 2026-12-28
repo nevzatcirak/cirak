@@ -139,7 +139,7 @@ func signinViewOf(m LoginPageModel, tb topBar) *signinView {
 		}
 	}
 	v.LinkRoom = m.LinkRoom && v.FormOn && m.Mode == "both" && !m.Forced
-	v.LinkText = "Link another sign-in of yours at the same provider: you sign in there once more, fresh, and the console adds that identity after you confirm it here. The provider then needs a new test."
+	v.LinkText = "Link another sign-in of yours at the same provider: you sign in there once more, fresh, and the console adds that identity after you confirm it here. The provider then needs a new test. Do this from the console's login host (the first of its hosts): from any other host the link cannot finish and the code is spent for nothing."
 	v.ConfirmTxt = "After the provider sent you back and said \"Nothing is linked yet\", press this in the same browser, within ten minutes. If you did not just sign in at the provider to link, it only says there is nothing to confirm."
 	v.Script = v.FormOn
 	return v
@@ -248,7 +248,7 @@ var signinTemplate = template.Must(template.New("signin").Parse(`<!doctype html>
 </div>
 {{end}}<div class="card" id="si-linked">
 <h2>Sign-ins linked on this console</h2>
-{{if .Linked}}<p class="label">Each is shown by a short fingerprint, never by the identity itself. They are signed in at the same provider, beside the identities in the configuration.</p>
+{{if .Linked}}<p class="label">Each is shown by a short fingerprint, never by the identity itself. They are signed in at the same provider, beside the identities in the configuration.{{if .FormOn}} Unlinking one puts the provider back to "saved but not tested" for everybody: every sign-in made through it ends at once, yours included, and it needs a new test and a new code before anyone can sign in with it again.{{end}}</p>
 <ul>
 {{range $i, $l := .Linked}}<li><code>{{$l.Hash}}</code>{{if $.FormOn}} <button class="btn" type="button" id="si-unlink-{{$i}}" data-hash="{{$l.Hash}}" hidden>Unlink</button>{{end}}</li>
 {{end}}</ul>

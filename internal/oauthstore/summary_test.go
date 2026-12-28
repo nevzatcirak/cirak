@@ -85,3 +85,31 @@ func TestSummarySeesAChangeOfAnotherProcess(t *testing.T) {
 		t.Fatalf("after another process revoked it: %+v", got)
 	}
 }
+
+// NITS-26 (review #2245 P3-3): with two live grants the next end is the EARLIER of their ends, not the later or the last one counted; and a grant whose absolute end is
+// before its idle end ends on the absolute one.
+func TestTheNextEndOfTwoLiveGrantsIsTheEarlierOne(t *testing.T) {
+	s, _, c := newStore(t)
+	t0 := c.t
+	cid, _, err := s.CreateClient([]string{tRedir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.NewGrant(tOwner, cid, tRedir, tRes); err != nil { // the first: made at t0, ends first
+		t.Fatal(err)
+	}
+	c.t = t0.Add(48 * time.Hour)
+	if _, _, err := s.NewGrant(tOwner, cid, tRedir, tRes); err != nil { // the second: made later, ends later
+		t.Fatal(err)
+	}
+	got, err := s.Summary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Live != 2 {
+		t.Fatalf("%+v", got)
+	}
+	if want := t0.Add(IdleLife); !got.NextEnd.Equal(want) {
+		t.Fatalf("the next end is the earlier grant's: %v, want %v", got.NextEnd, want)
+	}
+}
