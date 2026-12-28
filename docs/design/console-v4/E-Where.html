@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Where this computer connects</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap">
+<style>
+body{margin:0}
+a{color:#0B5A5E}a:hover{color:#17262B}
+</style>
+</helmet>
+<div style="width: 560px; height: 640px; box-sizing: border-box; background: #FFFFFF; color: #17262B; font-family: 'Schibsted Grotesk', sans-serif; font-size: 16px; line-height: 1.4; display: flex; flex-direction: column">
+<header style="background: #DDEBEA; padding: 18px 24px 20px; display: flex; flex-direction: column; gap: 4px"><span style="font-size: 15px; color: #3D5357"><strong style="font-weight: 700; color: #17262B">cirak</strong> on this computer</span><h1 style="margin: 0; font-size: 30px; line-height: 1.1; font-weight: 600; letter-spacing: -0.03em">Where should it work?</h1><span style="color: #3D5357">Get the join text from your main Cirak: Settings, Machines, Add a machine.</span></header><main style="flex: 1; min-height: 0; padding: 20px 24px 0; display: flex; flex-direction: column; gap: 18px"><div style="display: flex; flex-direction: column; gap: 5px"><label for="j" style="font-weight: 600">Join text</label><textarea id="j" rows="3" style="font: inherit; color: #17262B; border: 1px solid #8FA5A7; border-radius: 4px; padding: 10px 12px; resize: none; box-sizing: border-box; width: 100%">nodes.example.com 4F1C 9A27 E0B3 58D6 code H7QX-2MKD-93TB-VW5C</textarea><span style="color: #4A5E63; font-size: 15px">Good for 10 minutes, for one computer.</span></div><div style="display: flex; flex-direction: column; gap: 5px"><label for="n" style="font-weight: 600">Name of this computer</label><input type="text" id="n" value="Office PC" style="font: inherit; color: #17262B; border: 1px solid #8FA5A7; border-radius: 4px; height: 46px; box-sizing: border-box; padding: 0 12px; width: 100%"></div><div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px"><div style="display: flex; flex-direction: column; gap: 5px"><label for="m" style="font-weight: 600">Memory it may use</label><input id="m" value="8 GB" style="font: inherit; color: #17262B; border: 1px solid #8FA5A7; border-radius: 4px; height: 46px; box-sizing: border-box; padding: 0 12px; width: 100%"></div><div style="display: flex; flex-direction: column; gap: 5px"><label for="c" style="font-weight: 600">Processor</label><input id="c" value="4 cores" style="font: inherit; color: #17262B; border: 1px solid #8FA5A7; border-radius: 4px; height: 46px; box-sizing: border-box; padding: 0 12px; width: 100%"></div></div></main><footer style="border-top: 1px solid #D5DFDF; padding: 14px 24px 20px"><button style="font: inherit; font-weight: 600; color: #FFFFFF; background: #0B5A5E; border: 0; border-radius: 4px; height: 44px; padding: 0 16px; width: 100%; height: 48px">Connect</button></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":560,"height":640}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

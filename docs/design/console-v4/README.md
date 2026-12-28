@@ -1,6 +1,6 @@
 # Console v4: the approved design (D172, D174, D175)
 
-The maintainer approved these screens on 2026-12-28. Files: `Main` (home, phone), `A-Desktop` (home, desktop), `C-Dark`, `A-Agent`, `C-Project`, `C-Changes`, `C-Settings`, `C-History`, `C-Team` (the agents). **Not approved yet:** `D-*` (several users, D176).
+The maintainer approved these screens on 2026-12-28. Files: `Main` (home, phone), `A-Desktop` (home, desktop), `C-Dark`, `A-Agent`, `C-Project`, `C-Changes`, `C-Settings`, `C-History`, `C-Team` (the agents). Approved on the same day as well (D180, D181): the remote machine, `E-Password`, `E-Where`, `E-Wait`, `E-Running` (the page on that computer, reachable from it only), `E-Machines` and `E-Machine` (the main Cirak). **Not approved yet:** `D-*` (several users, D176, D179).
 
 - **Four places:** Home (what needs a yes, then who works now), Projects (project, workspace, agent, changes), History (the day's tracks), Settings.
 - **Colours:** ground `#FFFFFF`, ink `#17262B`, quiet text `#4A5E63`, lines `#D5DFDF`, tint `#DDEBEA`, action `#0B5A5E`, needs you `#F2B824`. Dark: `#122024`, `#E8F0F0`, `#A3B6B9`, `#2C4247`, `#1F3D40`, `#7CCFCB`, `#F2B824`. No blue.
