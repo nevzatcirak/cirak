@@ -36,12 +36,12 @@ func TestS1TheMenuIsFourPlacesAndTheCurrentOneIsMarked(t *testing.T) {
 		target string
 		want   string
 	}{
-		{"/", "Home=/*,Projects=/catalog,History=/sessions,Settings=/health"},
-		{"/sessions", "Home=/,Projects=/catalog,History=/sessions*,Settings=/health"},
-		{"/audit", "Home=/,Projects=/catalog,History=/sessions*,Settings=/health"},
-		{"/executions", "Home=/,Projects=/catalog,History=/sessions*,Settings=/health"},
-		{"/catalog", "Home=/,Projects=/catalog*,History=/sessions,Settings=/health"},
-		{"/health", "Home=/,Projects=/catalog,History=/sessions,Settings=/health*"},
+		{"/", "Home=/*,Projects=/catalog,History=/sessions,Settings=/settings"},
+		{"/sessions", "Home=/,Projects=/catalog,History=/sessions*,Settings=/settings"},
+		{"/audit", "Home=/,Projects=/catalog,History=/sessions*,Settings=/settings"},
+		{"/executions", "Home=/,Projects=/catalog,History=/sessions*,Settings=/settings"},
+		{"/catalog", "Home=/,Projects=/catalog*,History=/sessions,Settings=/settings"},
+		{"/health", "Home=/,Projects=/catalog,History=/sessions,Settings=/settings*"},
 	} {
 		code, body, _ := v2Get(t, h, c.target)
 		if code != 200 {
@@ -70,7 +70,7 @@ func TestS1TheSectionRowKeepsEveryOldPageReachable(t *testing.T) {
 		{"/audit", []string{`<a href="/sessions">Sessions</a>`, `<a href="/audit" aria-current="page">Audit</a>`}, nil},
 		{"/catalog", nil, []string{`aria-label="This place"`}}, // one page only on this console: no row
 		{"/", nil, []string{`aria-label="This place"`}},
-		{"/health", nil, []string{`aria-label="This place"`}},
+		{"/health", []string{`<a href="/settings">Settings</a>`, `<a href="/health" aria-current="page">Health</a>`}, nil}, // CONSOLE-S2: Settings is its own page, so Health has a row
 	} {
 		_, body, _ := v2Get(t, h, c.target)
 		for _, w := range c.want {
@@ -173,14 +173,14 @@ func TestS1PlacesAndSectionsWithEverySource(t *testing.T) {
 		return strings.Join(out, ",")
 	}
 	for _, c := range []struct{ active, places, section string }{
-		{"overview", "Home=/*,Projects=/projects,History=/sessions,Settings=/profiles", ""},
-		{"projects", "Home=/,Projects=/projects*,History=/sessions,Settings=/profiles", "Projects=/projects*,Workspaces=/workspaces,Catalog=/catalog"},
-		{"workspaces", "Home=/,Projects=/projects*,History=/sessions,Settings=/profiles", "Projects=/projects,Workspaces=/workspaces*,Catalog=/catalog"},
-		{"sessions", "Home=/,Projects=/projects,History=/sessions*,Settings=/profiles", "Sessions=/sessions*,Executions=/executions,Audit=/audit"},
-		{"profiles", "Home=/,Projects=/projects,History=/sessions,Settings=/profiles*", "Profiles=/profiles*,Sign-in=/signin,Health=/health"},
-		{"signin", "Home=/,Projects=/projects,History=/sessions,Settings=/profiles*", "Profiles=/profiles,Sign-in=/signin*,Health=/health"},
-		{"health", "Home=/,Projects=/projects,History=/sessions,Settings=/profiles*", "Profiles=/profiles,Sign-in=/signin,Health=/health*"},
-		{"", "Home=/,Projects=/projects,History=/sessions,Settings=/profiles", ""}, // the extension and worker pages: no current place
+		{"overview", "Home=/*,Projects=/projects,History=/sessions,Settings=/settings", ""},
+		{"projects", "Home=/,Projects=/projects*,History=/sessions,Settings=/settings", "Projects=/projects*,Workspaces=/workspaces,Catalog=/catalog"},
+		{"workspaces", "Home=/,Projects=/projects*,History=/sessions,Settings=/settings", "Projects=/projects,Workspaces=/workspaces*,Catalog=/catalog"},
+		{"sessions", "Home=/,Projects=/projects,History=/sessions*,Settings=/settings", "Sessions=/sessions*,Executions=/executions,Audit=/audit"},
+		{"profiles", "Home=/,Projects=/projects,History=/sessions,Settings=/settings*", "Settings=/settings,Profiles=/profiles*,Sign-in=/signin,Publishing=/settings/publishing,Health=/health"},
+		{"signin", "Home=/,Projects=/projects,History=/sessions,Settings=/settings*", "Settings=/settings,Profiles=/profiles,Sign-in=/signin*,Publishing=/settings/publishing,Health=/health"},
+		{"health", "Home=/,Projects=/projects,History=/sessions,Settings=/settings*", "Settings=/settings,Profiles=/profiles,Sign-in=/signin,Publishing=/settings/publishing,Health=/health*"},
+		{"", "Home=/,Projects=/projects,History=/sessions,Settings=/settings", ""}, // the extension and worker pages: no current place
 	} {
 		if got := str(navPlaces(c.active, true, true, true, true)); got != c.places {
 			t.Errorf("%q: places = %s, want %s", c.active, got, c.places)
@@ -189,8 +189,8 @@ func TestS1PlacesAndSectionsWithEverySource(t *testing.T) {
 			t.Errorf("%q: section = %s, want %s", c.active, got, c.section)
 		}
 	}
-	// no workspaces, no projects: Projects lands on the catalog; no profile store and no login: Settings lands on Health
-	if got := str(navPlaces("overview", false, false, false, false)); got != "Home=/*,Projects=/catalog,History=/sessions,Settings=/health" {
+	// no workspaces, no projects: Projects lands on the catalog; Settings is always its own page
+	if got := str(navPlaces("overview", false, false, false, false)); got != "Home=/*,Projects=/catalog,History=/sessions,Settings=/settings" {
 		t.Errorf("bare console: %s", got)
 	}
 }

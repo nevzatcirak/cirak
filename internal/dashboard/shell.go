@@ -3,7 +3,7 @@ package dashboard
 import "html/template"
 
 // siteHeader is the top bar of EVERY page (task #1646): the shell, the profile pages, the extension page and the add-a-worker page all include this one text, so the
-// menu, the current item, the token chip, the theme button and the Read-only word cannot differ between them. It reads .Active, .Operator, .TopLabel, .TopBadge and
+// menu, the current item, the token chip, the theme button cannot differ between them. It reads .Active, .Operator, .TopLabel, .TopBadge and
 // .Profiles (the shell's page, and topBar embedded in the other views). Nothing in it is inline.
 const siteHeader = `<header class="topbar"><div class="wrap bar">
 <span class="brand">cirak</span>
@@ -15,7 +15,6 @@ const siteHeader = `<header class="topbar"><div class="wrap bar">
 {{end}}{{if .TopLabel}}<span class="label" id="instance">{{.TopLabel}}</span>
 {{end}}{{with .TopBadge}}<span class="{{.Class}}" title="{{.Title}}">{{.Text}}</span>
 {{end}}<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
-<span class="label">Read-only</span>
 </div></div></details>
 {{with .TopBadge}}{{if .Soon}}<span class="{{.Class}} tok-row" title="{{.Title}}">{{.Text}}</span>
 {{end}}{{end}}</div>{{with .Section}}<nav class="wrap subnav" aria-label="This place"><ul>
@@ -37,7 +36,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
-<meta name="description" content="Read-only view of the sessions, executions and audit trail of this Cirak instance.">
+<meta name="description" content="The sessions, executions and audit trail of this Cirak instance.">
 <link rel="stylesheet" href="/dashboard.css">
 <script src="/theme.js"></script>
 </head>

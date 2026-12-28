@@ -58,8 +58,8 @@ func TestIndexIsHTMLWithCSP(t *testing.T) {
 	if !strings.Contains(body, `src="/dashboard.js"`) || !strings.Contains(body, `href="/dashboard.css"`) {
 		t.Errorf("index must reference the two embedded assets: %s", body)
 	}
-	if !strings.Contains(strings.ToLower(body), "read-only") {
-		t.Errorf("index must say read-only")
+	if strings.Contains(strings.ToLower(body), "read-only") { // CONSOLE-S2 (D174): the word is gone from every page; the handler still refuses every method but GET and HEAD
+		t.Errorf("index says read-only")
 	}
 }
 

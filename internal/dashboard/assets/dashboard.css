@@ -572,7 +572,7 @@ a.chip-link:hover, a.ob-link:hover, a.hero-link:hover { text-decoration: underli
 /* CONSOLE-S1 (D172, D174, D175, D178): the new shell. Lines and space divide, not cards; the wordmark is `cirak`; the four places are text links, the current one in the action colour; the section row holds the old pages of a place. Yellow (--attention) is only for what waits for a person. */
 body { font-size: 1rem; line-height: 1.4; }
 .topbar { background: var(--bg); }
-.brand { font-size: 1.375rem; margin-inline-end: var(--space-5); line-height: var(--hit); }
+.brand { font-size: 1.375rem; margin-inline-end: var(--space-5); line-height: var(--hit); letter-spacing: -0.03em; } /* the approved letter-spacing: the wordmark and h1 only (D178) */
 .bar > nav ul { list-style: none; margin: 0; padding: 0; display: flex; gap: var(--space-4); }
 .bar > nav a { display: inline-flex; align-items: center; min-height: var(--hit); padding: 0 var(--space-2); color: var(--text-muted); font-weight: 400; text-decoration: none; }
 .bar > nav a:hover { color: var(--text); }
@@ -584,7 +584,7 @@ body { font-size: 1rem; line-height: 1.4; }
 .subnav a[aria-current="page"] { color: var(--primary); font-weight: 600; text-decoration: underline; text-underline-offset: 0.3em; }
 .card { background: none; border: 0; border-top: 1px solid var(--hairline); border-radius: 0; padding: var(--space-4) 0; }
 .cards { gap: 0; }
-h1 { font-weight: 600; }
+h1 { font-weight: 600; letter-spacing: -0.03em; }
 /* The phone (under 60rem): the four places are the bar at the bottom of the screen, as in the approved screens; the rest of the header is the name and "More". */
 @media (max-width: 59.99rem) {
   .subnav { padding-block: 0 var(--space-1); }
@@ -595,3 +595,12 @@ h1 { font-weight: 600; }
   body { padding-bottom: calc(var(--hit) + var(--space-5)); }
   html { scroll-padding-bottom: calc(var(--hit) + var(--space-5)); } /* a focused element is scrolled clear of the bar (WCAG 2.2 SC 2.4.11) */
 }
+
+/* CONSOLE-S2 (D174, D175): Settings, one page of rows. A row is a name on the left and its state on the right, a hairline under it; the rows that are not pages say the command. */
+.srows { list-style: none; margin: 0; padding: 0; }
+.srows li { border-bottom: 1px solid var(--hairline); }
+.srow { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: calc(var(--hit) + var(--space-4)); color: var(--text); text-decoration: none; }
+a.srow:hover .sname { color: var(--primary); }
+.sname { font-weight: 600; }
+.sval { color: var(--text-muted); font-size: var(--fs-1); text-align: end; overflow-wrap: anywhere; }
+.snote { margin: 0 0 var(--space-3); }

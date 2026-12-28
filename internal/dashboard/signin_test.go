@@ -48,11 +48,11 @@ func TestSigninWithoutASourceIs404AndTheMenuHasNoEntry(t *testing.T) {
 		t.Error("the menu has Sign-in although the login is not configured")
 	}
 	_, home, _ = v2Get(t, NewHandlerOptions(NullSource{}, nil, Options{Signin: fakeSignin{inMenu: true}}), "/")
-	if !strings.Contains(home, `<li><a href="/signin">Settings</a></li>`) {
-		t.Error("the menu lacks the way to Sign-in (Settings lands on it when there is no profile store)")
+	if !strings.Contains(home, `<li><a href="/settings">Settings</a></li>`) {
+		t.Error("the menu lacks Settings, the page whose row is Sign-in") // CONSOLE-S2: Settings is its own page
 	}
 	_, page := signinGet(t, base(nil))
-	if !strings.Contains(page, `<a href="/signin" aria-current="page">Settings</a>`) || !strings.Contains(page, `<a href="/signin" aria-current="page">Sign-in</a>`) {
+	if !strings.Contains(page, `<a href="/settings" aria-current="page">Settings</a>`) || !strings.Contains(page, `<a href="/signin" aria-current="page">Sign-in</a>`) {
 		t.Error("the current place and page are not marked")
 	}
 }

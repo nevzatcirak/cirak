@@ -259,7 +259,7 @@ func TestV2S1ShellHasOnlyExistingDestinations(t *testing.T) {
 		for _, l := range links {
 			got = append(got, l[1])
 		}
-		if strings.Join(got, " ") != "/ /catalog /sessions /health" {
+		if strings.Join(got, " ") != "/ /catalog /sessions /settings" {
 			t.Errorf("%s: the menu is %v", name, got)
 		}
 	}

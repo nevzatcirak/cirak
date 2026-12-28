@@ -43,13 +43,13 @@ func TestPhoneTheHeaderRowHoldsTheNameTheMenuAndNothingElse(t *testing.T) {
 			t.Errorf("%s: want exactly one menu, open without script and narrowing at 60rem", name)
 		}
 		row, extra := topbarParts(t, name, body)
-		for _, moved := range []string{`id="theme"`, "Read-only", `id="instance"`, `id="operator"`} {
+		for _, moved := range []string{`id="theme"`, `id="instance"`, `id="operator"`} {
 			if strings.Contains(row, moved) {
 				t.Errorf("%s: %s is in the 48 px row, it belongs in the menu", name, moved)
 			}
 		}
-		if !strings.Contains(extra, `id="theme"`) || !strings.Contains(extra, "Read-only") {
-			t.Errorf("%s: the menu lacks the theme button or Read-only:\n%s", name, extra)
+		if !strings.Contains(extra, `id="theme"`) || strings.Contains(extra, "Read-only") { // CONSOLE-S2 (D174): the word is gone from every page
+			t.Errorf("%s: the menu lacks the theme button, or still says Read-only:\n%s", name, extra)
 		}
 		if !strings.Contains(row, `<span class="brand">cirak</span>`) {
 			t.Errorf("%s: the name is not in the row", name)

@@ -186,6 +186,8 @@ func routes(src Source, opts Options) []Route {
 		{Path: workersPrefix, Methods: getHead, Handler: d.extensionsHandler(), Prefix: true, Data: true},
 		{Path: profilesRoute, Methods: getHead, Handler: d.profilesHandler(false), Data: true},
 		{Path: profilesPrefix, Methods: getHead, Handler: d.profilesHandler(true), Prefix: true, Data: true},
+		{Path: settingsRoute, Methods: getHead, Handler: d.settingsHandler(), Data: true},
+		{Path: publishingRoute, Methods: getHead, Handler: d.publishingHandler(), Data: true},
 		{Path: projectsRoute, Methods: getHead, Handler: d.projectsHandler(false), Data: true},
 		{Path: projectsPrefix, Methods: getHead, Handler: d.projectsHandler(true), Prefix: true, Data: true},
 		{Path: workspacesRoute, Methods: getHead, Handler: d.workspacesHandler(false), Data: true},

@@ -120,6 +120,7 @@ type projPage struct {
 	PubScript  bool         // PUB-3: the page has a form or a button of the Publishing card, so it loads dashboard-publish.js
 	Pub        *pubListView // PUB-3: the card of the list page; nil when the Bridge has no publishing
 	OnePub     *pubOneView  // PUB-3: the card of one project's page
+	PubPage    bool         // CONSOLE-S2: the page is Settings > GitHub publishing (the token and the operator's switch left the list of projects)
 }
 
 const projectReachText = "A raised limit reaches a running workspace at once, and fewer CPUs or processes too. A lower memory waits: it is applied when the workspace is stopped and started again, never under a run that is going. The number of agents at once counts at the next run, in the same container."
@@ -164,7 +165,12 @@ func limitCeiling(i int, l ProjectLimit) string {
 	return s
 }
 
-func (d *dash) projectsHandler(one bool) http.Handler {
+func (d *dash) projectsHandler(one bool) http.Handler { return d.projectPagesHandler(one, false) }
+
+// publishingHandler is Settings > GitHub publishing (CONSOLE-S2): the card of the token and the operator's switch that used to sit under the list of projects.
+func (d *dash) publishingHandler() http.Handler { return d.projectPagesHandler(false, true) }
+
+func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if d.projects == nil {
 			http.NotFound(w, r)
@@ -179,6 +185,9 @@ func (d *dash) projectsHandler(one bool) http.Handler {
 			}
 		}
 		v := projPage{Title: "Projects - Cirak", topBar: d.topBarFor(r.Context(), "projects"), ReachText: projectReachText}
+		if publishing {
+			v.Title, v.topBar = "GitHub publishing - Cirak", d.topBarFor(r.Context(), "publishing")
+		}
 		status := http.StatusOK
 		var m ProjectPagesModel
 		var err error
@@ -258,8 +267,11 @@ func (d *dash) projectsHandler(one bool) http.Handler {
 						Summary: limitInForce(limMemory, row.Limits[limMemory]) + " memory, " + strconv.Itoa(clampInt(row.Limits[limCPUs].Value, 0, 1<<20)) + " CPUs"})
 				}
 				v.Empty = len(v.Cards) == 0
-				v.Pub = pubListViewOf(m.Publish, m.FormOn)
-				v.PubScript = v.Pub != nil && v.Pub.FormOn
+				if publishing {
+					v.PubPage = true
+					v.Pub = pubListViewOf(m.Publish, m.FormOn)
+					v.PubScript = v.Pub != nil && v.Pub.FormOn
+				}
 			}
 		}
 		var buf bytes.Buffer
@@ -287,7 +299,10 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype h
 <a class="skip" href="#content">Skip to content</a>
 ` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
-{{if .Note}}<h1 id="h-main">Projects</h1>
+{{if .PubPage}}<h1 id="h-main">GitHub publishing</h1>
+{{if .Note}}<div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
+{{else}}{{template "pubListCard" .}}{{end}}
+{{else if .Note}}<h1 id="h-main">Projects</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
 {{else if .One}}<h1 id="h-main">{{.One.Name}}</h1>
 <p class="label"><a href="/projects">All projects</a> · {{.One.Remote}} · {{.One.State}}</p>
@@ -340,7 +355,6 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype h
 {{else}}<div class="card"><p class="label" id="pl-note">{{.FormNote}}</p></div>
 {{end}}{{else if .Empty}}<h1 id="h-main">Projects</h1>
 <div class="card"><div class="state"><h2>No project yet.</h2><p>Register a project to set its limits here.</p></div></div>
-{{template "pubListCard" .}}
 {{else}}<h1 id="h-main">Projects</h1>
 <div class="card">
 <div class="table-wrap" tabindex="0" role="region" aria-labelledby="pj-cap">
@@ -352,7 +366,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype h
 {{end}}</tbody></table></div>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
 </div>
-{{template "pubListCard" .}}{{end}}</section>
+{{end}}</section>
 </main>
 {{if .Script}}<script src="/{{.ScriptName}}"></script>
 {{end}}{{if .ArchScript}}<script src="/` + scriptAgents + `"></script>

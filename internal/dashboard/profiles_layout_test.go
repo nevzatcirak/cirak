@@ -64,7 +64,7 @@ func TestProfilePagesUseTheSharedHeader(t *testing.T) {
 		if got != want {
 			t.Errorf("%s: the header is not the shell's:\n--- got\n%s\n--- want\n%s", name, got, want)
 		}
-		for _, w := range []string{"Read-only", `id="operator"`, `id="instance"`, `Connector token expiry`, `tok-row`} {
+		for _, w := range []string{`id="operator"`, `id="instance"`, `Connector token expiry`, `tok-row`} {
 			if !strings.Contains(got, w) {
 				t.Errorf("%s: the header lacks %q", name, w)
 			}
@@ -75,7 +75,7 @@ func TestProfilePagesUseTheSharedHeader(t *testing.T) {
 // The current item is marked on the profile pages (and only there: the two other pages have no item of their own).
 func TestProfilePagesMarkTheirItemAsCurrent(t *testing.T) {
 	pages := layoutPages(t, true)
-	place := `<li><a href="/profiles" aria-current="page">Settings</a></li>` // the place (CONSOLE-S1) ...
+	place := `<li><a href="/settings" aria-current="page">Settings</a></li>` // the place (CONSOLE-S1) ...
 	page := `<li><a href="/profiles" aria-current="page">Profiles</a></li>`  // ... and its page in the section row
 	for _, name := range []string{"profiles", "profile"} {
 		if !strings.Contains(pages[name], place) || !strings.Contains(pages[name], page) || strings.Count(pages[name], ` aria-current="page"`) != 2 {
@@ -91,14 +91,14 @@ func TestProfilePagesMarkTheirItemAsCurrent(t *testing.T) {
 
 // Nothing linked to /profiles: the item is in the main menu of every page when the store is there, and in none when it is not.
 func TestTheMainMenuLinksToProfilesWhenTheStoreIsConfigured(t *testing.T) {
-	link := `<li><a href="/profiles"`
+	link := `<li><a href="/settings"` // CONSOLE-S2: Settings is the page of rows; Profiles is a row of it and an item of its section row
 	for name, body := range layoutPages(t, true) {
 		if !strings.Contains(between(t, body, `<header class="topbar">`, `</header>`), link) {
-			t.Errorf("%s: the menu does not link to /profiles", name)
+			t.Errorf("%s: the menu does not link to /settings", name)
 		}
 		// the link is in the main navigation, which the phone shows as its bottom bar (CONSOLE-S1)
 		if !strings.Contains(body[strings.Index(body, `<nav aria-label="Main">`):strings.Index(body, `<details class="menu"`)], link) {
-			t.Errorf("%s: the link is not in the main navigation", name)
+			t.Errorf("%s: the Settings link is not in the main navigation", name)
 		}
 	}
 	for name, body := range layoutPages(t, false) {

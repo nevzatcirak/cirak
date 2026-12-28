@@ -42,13 +42,7 @@ func navPlaces(active string, profiles, workspaces, projects, signin bool) []nav
 	case workspaces:
 		projectsHref = workspacesRoute
 	}
-	settingsHref := "/health"
-	switch {
-	case profiles:
-		settingsHref = profilesRoute
-	case signin:
-		settingsHref = signinRoute
-	}
+	settingsHref := settingsRoute // CONSOLE-S2: one page of rows; every place of Settings is a row of it
 	return []navItem{
 		{"Home", "/", g == "home"},
 		{"Projects", projectsHref, g == "projects"},
@@ -83,11 +77,15 @@ func navSection(active string, profiles, workspaces, projects, signin bool) []na
 		add("Executions", "/executions", "executions")
 		add("Audit", "/audit", "audit")
 	case "settings":
+		add("Settings", settingsRoute, "settings")
 		if profiles {
 			add("Profiles", profilesRoute, "profiles")
 		}
 		if signin {
 			add("Sign-in", signinRoute, "signin")
+		}
+		if projects {
+			add("Publishing", publishingRoute, "publishing")
 		}
 		add("Health", "/health", "health")
 	}

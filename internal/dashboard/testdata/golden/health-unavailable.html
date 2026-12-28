@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>About and health - Cirak</title>
-<meta name="description" content="Read-only view of the sessions, executions and audit trail of this Cirak instance.">
+<meta name="description" content="The sessions, executions and audit trail of this Cirak instance.">
 <link rel="stylesheet" href="/dashboard.css">
 <script src="/theme.js"></script>
 </head>
@@ -16,13 +16,15 @@
 <li><a href="/">Home</a></li>
 <li><a href="/catalog">Projects</a></li>
 <li><a href="/sessions">History</a></li>
-<li><a href="/health" aria-current="page">Settings</a></li>
+<li><a href="/settings" aria-current="page">Settings</a></li>
 </ul></nav>
 <details class="menu" id="menu" open data-narrow="60rem"><summary>More</summary><div class="menu-body"><div class="menu-extra">
 <button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
-<span class="label">Read-only</span>
 </div></div></details>
-</div></header>
+</div><nav class="wrap subnav" aria-label="This place"><ul>
+<li><a href="/settings">Settings</a></li>
+<li><a href="/health" aria-current="page">Health</a></li>
+</ul></nav></header>
 <main id="content" tabindex="-1" class="wrap">
 <p class="banner" id="stale" role="status" hidden></p>
 

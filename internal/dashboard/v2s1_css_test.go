@@ -487,7 +487,6 @@ func TestV2S1StylesheetTypographyAndFloors(t *testing.T) {
 	src := cssComment.ReplaceAllString(readCSS(t, embeddedCSS), "")
 	for _, re := range []struct{ re, what string }{
 		{`text-transform\s*:\s*(uppercase|capitalize)`, "text-transform uppercase/capitalize"},
-		{`letter-spacing`, "letter-spacing"},
 		{`font-variant(-caps)?\s*:\s*[^;]*small-caps`, "small-caps"},
 		{`transition\s*:\s*all`, "transition: all"},
 		{`100vw`, "100vw"},
@@ -496,6 +495,24 @@ func TestV2S1StylesheetTypographyAndFloors(t *testing.T) {
 		if regexp.MustCompile(re.re).MatchString(src) {
 			t.Errorf("the stylesheet uses %s", re.what)
 		}
+	}
+	// CONSOLE-S2 (D178): the one letter-spacing there is is the approved one, on the wordmark and the h1 and nowhere else (the approved screens set -0.03em on both; every
+	// other text keeps the normal spacing, A1.10 floor 2).
+	seenLS := map[string]bool{}
+	for _, r := range flatRules(src) {
+		if !strings.Contains(r.Body, "letter-spacing") {
+			continue
+		}
+		sel := strings.TrimPrefix(r.Sel, "@media (max-width: 59.99rem) >> ")
+		decl := regexp.MustCompile(`letter-spacing\s*:\s*([^;]+)`).FindStringSubmatch(r.Body)
+		if (sel != "h1" && sel != ".brand") || decl == nil || strings.TrimSpace(decl[1]) != "-0.03em" {
+			t.Errorf("letter-spacing in %q: %q (only -0.03em on .brand and h1 is allowed)", r.Sel, r.Body)
+			continue
+		}
+		seenLS[sel] = true
+	}
+	if !seenLS["h1"] || !seenLS[".brand"] {
+		t.Errorf("the wordmark and the h1 lack the approved letter-spacing: %v", seenLS)
 	}
 	// Transitions are state only: colour and background colour, nothing that moves or resizes.
 	for _, m := range regexp.MustCompile(`transition\s*:\s*([^;]+);`).FindAllStringSubmatch(src, -1) {
