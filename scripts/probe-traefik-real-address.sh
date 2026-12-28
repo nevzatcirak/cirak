@@ -7,7 +7,7 @@
 #   2. whether the entry point's port is published in `mode: host` (the routing mesh is bypassed) or in `ingress` mode;
 #   3. whether the addresses in Traefik's access log (the HTTP routers' lines) are outside the private, loopback and shared-address ranges, which no routing-mesh address is.
 #
-# What it runs: `docker info`, `docker service inspect` and `docker service logs --tail`, each with a --format that selects a few fields, and `awk` over the lines it reads. It changes nothing,
+# What it runs: `docker info` and `docker service inspect`, each with a --format that selects a few fields, `docker service logs --raw --tail`, and `awk` over the lines it reads. It changes nothing,
 # starts nothing and reads no file but the access log you name. What it PRINTS: the version, a port and a mode word, and COUNTS of log lines: never a label, an environment value, a router, a rule,
 # a token, a secret or an address. It does not touch the network. It does not prove that the address reaches the Bridge: that is the PROXY protocol's part (ADR-042 section 14.6), and the CI case of
 # `internal/machineaddr` (TestARealTraefikPasses...) shows it for the pinned Traefik image only.
@@ -95,7 +95,7 @@ case $name in
 esac
 case $tag in
 v[0-9]*.[0-9]* | [0-9]*.[0-9]*)
-	ver=${tag#v}
+	ver=$(printf '%s\n' "$tag" | sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\(\.[0-9][0-9]*\)\{0,1\}\).*$/\1/p') # only the numbers: the rest of a tag is not printed (review #2288 P3-1)
 	say "version: $ver (the pages the document cites describe 3.8)"
 	case $ver in
 	3.8 | 3.8.*) say "version check: the version of the cited pages" ;;
@@ -131,7 +131,11 @@ if [ -n "$logfile" ]; then
 		src=$(tail -n "$lines" "$logfile" 2>/dev/null || true)
 	fi
 else
-	src=$("$DOCKER" service logs --tail "$lines" "$service" 2>/dev/null || true)
+	# `docker service logs` starts every line with the task id and the node ("traefik.1.<id>@<node>    | ..."): --raw leaves that out; a Docker without --raw gets the plain call and the awk
+	# below takes the prefix off (FIX-2284, review #2288 P2-1)
+	if ! src=$("$DOCKER" service logs --raw --tail "$lines" "$service" 2>/dev/null); then
+		src=$("$DOCKER" service logs --tail "$lines" "$service" 2>/dev/null || true)
+	fi
 fi
 counts=$(printf '%s\n' "$src" | awk '
 function priv4(a, o, n) {
@@ -154,6 +158,7 @@ function priv6(a, l) {
 	return 0
 }
 {
+	if ($0 ~ /^[^ \t|]+[ \t]+\| /) sub(/^[^ \t|]+[ \t]+\| /, "") # the task id and node `docker service logs` puts first: a word, spaces, then a bar
 	a = ""
 	if (match($0, /"ClientHost":"[^"]*"/)) {
 		a = substr($0, RSTART + 14, RLENGTH - 15)

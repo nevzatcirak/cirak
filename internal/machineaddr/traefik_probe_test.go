@@ -39,7 +39,12 @@ service)
 		*PublishMode*) printf '%s' "$STUB_PORTS" ;;
 		*) echo "` + probeCanary + `" ;;
 		esac ;;
-	logs) printf '%s' "$STUB_LOGS" ;;
+	logs)
+		# what Docker does: every line of service logs starts with the task id and the node, unless --raw is given (STUB_NORAW: an old Docker that has no --raw)
+		case "$*" in
+		*--raw*) if [ -n "$STUB_NORAW" ]; then echo "unknown flag: --raw" >&2; exit 125; fi; printf '%s' "$STUB_LOGS" ;;
+		*) printf '%s' "$STUB_LOGS" | sed 's/^/traefik.1.abcdefghijklmnopqrstuvwxy@node-1    | /' ;;
+		esac ;;
 	*) echo "` + probeCanary + `" ;;
 	esac ;;
 *) echo "` + probeCanary + `" ;;
@@ -193,9 +198,48 @@ func TestTheProbeRefusesBadArgumentsAndPrintsNoSecretNoLabelNoRouterNoAddress(t 
 		switch {
 		case strings.HasPrefix(c, "info --format "):
 		case strings.HasPrefix(c, "service inspect traefik --format "):
-		case strings.HasPrefix(c, "service logs --tail "):
+		case strings.HasPrefix(c, "service logs --raw --tail "), strings.HasPrefix(c, "service logs --tail "):
 		default:
 			t.Errorf("the probe ran `docker %s`", c)
+		}
+	}
+}
+
+// FIX-2284 (review #2288 P2-1): `docker service logs` puts the task id and the node before every line (`traefik.1.<id>@<node>    | 203.0.113.9 - - ...`), so the first word of a line is never the
+// address. The probe asks for the raw lines, and where Docker has no --raw it takes the prefix off itself; a line that merely holds a `|` later on is left alone.
+func TestTheProbeReadsTheLinesOfDockerServiceLogsWhateverTheirTaskPrefix(t *testing.T) {
+	clf := "203.0.113.9 - - [28/Dec/2026:10:00:00 +0000] \"GET / HTTP/2.0\" 200 5 \"-\" \"-\" 1 \"web@file\" \"http://x\" 3ms\n198.51.100.4 - - [28/Dec/2026:10:00:01 +0000] \"GET /a|b HTTP/2.0\" 200 5 \"-\" \"Bot | v2\" 2 \"web@file\" \"http://x\" 1ms\n"
+	for name, env := range map[string]map[string]string{
+		"common log format, --raw":                  {"STUB_LOGS": clf},
+		"common log format, a Docker without --raw": {"STUB_LOGS": clf, "STUB_NORAW": "1"},
+		"json, --raw":                               {"STUB_LOGS": jsonLog},
+		"json, a Docker without --raw":              {"STUB_LOGS": jsonLog, "STUB_NORAW": "1"},
+	} {
+		r := runProbe(t, env)
+		if r.code != 0 || !strings.Contains(r.out, "lines with a client address") || strings.Contains(r.out, "access log: unknown") {
+			t.Errorf("%s: %d\n%s", name, r.code, r.out)
+		}
+	}
+	r := runProbe(t, map[string]string{"STUB_LOGS": clf, "STUB_NORAW": "1"})
+	if !strings.Contains(r.out, "2 lines with a client address, 2 outside") { // the `|` inside a request line did not make a line vanish or change its address
+		t.Errorf("the prefix was stripped wrongly:\n%s", r.out)
+	}
+	asked := strings.Join(r.calls, "\n")
+	if !strings.Contains(asked, "service logs --raw --tail ") {
+		t.Errorf("--raw was not asked first:\n%s", asked)
+	}
+	// private addresses behind the prefix are still private: the prefix does not turn them into anything else
+	if r := runProbe(t, map[string]string{"STUB_LOGS": "10.0.0.2 - - [x] \"GET / HTTP/1.1\" 200\n172.18.0.1 - - [x] \"GET / HTTP/1.1\" 200\n"}); r.code != 2 {
+		t.Errorf("private addresses behind the prefix: %d\n%s", r.code, r.out)
+	}
+}
+
+// FIX-2284 (review #2288 P3-1): only MAJOR.MINOR[.PATCH] of the image tag is printed, never the rest of a tag (a build id, a branch name).
+func TestTheProbePrintsOnlyTheNumbersOfTheVersionTag(t *testing.T) {
+	for img, want := range map[string]string{"traefik:v3.8.3-secret-build-4711": "version: 3.8.3 ", "traefik:3.8-rc-internal-branch": "version: 3.8 ", "traefik:v3.7.23": "version: 3.7.23 ", "traefik:v3.8.3_x": "version: 3.8.3 "} {
+		r := runProbe(t, map[string]string{"STUB_IMAGE": img, "STUB_LOGS": jsonLog})
+		if !strings.Contains(r.out, want) || strings.Contains(r.out, "secret") || strings.Contains(r.out, "internal") || strings.Contains(r.out, "build") || strings.Contains(r.out, "_x") {
+			t.Errorf("%s:\n%s", img, r.out)
 		}
 	}
 }
