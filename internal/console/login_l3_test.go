@@ -292,3 +292,187 @@ func TestAnExpiredApprovalDoesNotTakeTheRoomOfANewOne(t *testing.T) {
 		t.Fatalf("%d approvals held, the expired ones must be gone", n)
 	}
 }
+
+// FIX-2280 (P2-1 of #2273): a session and what it holds belong to ONE turn-on of the provider; off and on again, or a reset and on again, is another one
+
+func TestASessionAndItsApprovalDoNotComeBackWhenTheProviderIsTurnedOffAndOnAgain(t *testing.T) {
+	r, sess := newStepRig(t, oidctest.Knobs{})
+	if _, cb := r.walk(t, stepReq, sess); cb == nil || cb.Code != 200 {
+		t.Fatalf("%+v", cb)
+	}
+	if err := r.st.Off("both", r.state.settings()); err != nil {
+		t.Fatal(err)
+	}
+	if r.ok(sess, stepReq) { // off: nothing is good (and the ask spends it, so the next one cannot tell)
+		t.Fatal("an approval was good while the provider was off")
+	}
+	if _, cb := r.walk(t, stepReq, sess); cb != nil {
+		t.Fatalf("a step-up started while the provider was off: %+v", cb)
+	}
+	if err := r.st.On(r.state.settings()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.g.oidc.session(bare("GET", "/", sess)); ok {
+		t.Fatal("a session of the earlier turn-on is a session again")
+	}
+	if w := serve(r.g, bare("GET", loginStepUp+"?request="+stepReq, sess)); w.Code == http.StatusFound {
+		t.Fatal("a session of the earlier turn-on started a step-up")
+	}
+}
+
+func TestAnApprovalHeldBeforeTheOffIsNotGoodAfterTheOn(t *testing.T) {
+	r, sess := newStepRig(t, oidctest.Knobs{})
+	if _, cb := r.walk(t, stepReq, sess); cb == nil || cb.Code != 200 {
+		t.Fatalf("%+v", cb)
+	}
+	if err := r.st.Off("both", r.state.settings()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.st.On(r.state.settings()); err != nil {
+		t.Fatal(err)
+	}
+	if r.ok(sess, stepReq) {
+		t.Fatal("an approval came back with the turn-on")
+	}
+}
+
+func TestASessionAndItsApprovalDoNotComeBackAfterAResetAndANewTurnOn(t *testing.T) {
+	r, sess := newStepRig(t, oidctest.Knobs{})
+	if _, cb := r.walk(t, stepReq, sess); cb == nil || cb.Code != 200 {
+		t.Fatalf("%+v", cb)
+	}
+	if err := r.st.Reset(); err != nil {
+		t.Fatal(err)
+	}
+	r.turnOn(t)
+	if r.ok(sess, stepReq) {
+		t.Fatal("an approval came back after a reset and a turn-on")
+	}
+	if _, ok := r.g.oidc.session(bare("GET", "/", sess)); ok {
+		t.Fatal("a session came back after a reset and a turn-on")
+	}
+	if fresh := r.login(t); !r.g.oidc.sessionGood(fresh) { // a login of this turn-on works
+		t.Fatal("a new sign-in does not work")
+	}
+}
+
+func TestATurnOnThatChangesNothingKeepsTheSessionsAndASecondTestWhileOnToo(t *testing.T) {
+	r, sess := newStepRig(t, oidctest.Knobs{})
+	if err := r.st.On(r.state.settings()); err != nil { // already on: no new turn-on
+		t.Fatal(err)
+	}
+	if w := r.test(t); w.Code != http.StatusOK { // a test while on refreshes the time and keeps the state
+		t.Fatalf("%d", w.Code)
+	}
+	if !r.g.oidc.sessionGood(sess) {
+		t.Fatal("a session ended without a turn-off")
+	}
+}
+
+func TestTheEpochIsNewAtEveryTurnOnAndGoneAtAResetAndAtAChange(t *testing.T) {
+	r, _ := newStepRig(t, oidctest.Knobs{})
+	e1 := r.readEpoch(t)
+	if len(e1) != 32 {
+		t.Fatalf("epoch %q", e1)
+	}
+	_ = r.st.On(r.state.settings())
+	if r.readEpoch(t) != e1 {
+		t.Fatal("a turn-on of a provider that is on changed the epoch")
+	}
+	_ = r.st.Off("both", r.state.settings())
+	if r.readEpoch(t) != e1 {
+		t.Fatal("a turn-off changed the epoch (the sessions are hidden by the state anyway)")
+	}
+	_ = r.st.On(r.state.settings())
+	if e2 := r.readEpoch(t); len(e2) != 32 || e2 == e1 {
+		t.Fatalf("a new turn-on kept the epoch %q", e2)
+	}
+	_ = r.st.Reset()
+	if r.readEpoch(t) != "" {
+		t.Fatal("a reset kept the epoch")
+	}
+}
+
+func (r *stepRig) readEpoch(t *testing.T) string {
+	t.Helper()
+	rec, err := r.st.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec.Epoch
+}
+
+// the cheap P3 of #2271 and #2273
+
+func TestASessionMadeWithoutASubRefusesTheStepUp(t *testing.T) { // P3-1 of #2271
+	r, _ := newStepRig(t, oidctest.Knobs{})
+	cookie := &http.Cookie{Name: sessionCookie, Value: strings.Repeat("s", 43)}
+	r.g.oidc.putSessionForTest(cookie.Value, oidcSession{operator: "maintainer", epoch: r.g.oidc.epoch(), expires: r.now().Add(time.Hour)})
+	if _, cb := r.walk(t, stepReq, cookie); cb == nil || cb.Code != http.StatusForbidden || !r.jr.has("refused", "stepup_identity") || r.ok(cookie, stepReq) {
+		t.Fatalf("%+v", cb)
+	}
+}
+
+func TestTheStepUpRouteTakesOnlyANavigationOfTheSameOrigin(t *testing.T) { // P3-3 of #2271: `none` (the address bar, a native app) is refused; no header at all is still taken
+	r, sess := newStepRig(t, oidctest.Knobs{})
+	for _, v := range []string{"none", "cross-site", "same-site", ""} {
+		q := bare("GET", loginStepUp+"?request="+stepReq, sess)
+		if v != "" {
+			q.Header.Set("Sec-Fetch-Site", v)
+		}
+		if w := serve(r.g, q); (w.Code == http.StatusFound) != (v == "") {
+			t.Errorf("Sec-Fetch-Site %q: %d", v, w.Code)
+		}
+	}
+	q := bare("GET", loginStepUp+"?request="+stepReq, sess)
+	q.Header.Set("Sec-Fetch-Site", "same-origin")
+	if w := serve(r.g, q); w.Code != http.StatusFound {
+		t.Errorf("same-origin: %d", w.Code)
+	}
+}
+
+func TestAProviderThatIgnoresPromptAndGivesALoginOf50SecondsAgoHoldsNothing(t *testing.T) { // P3-1 of #2273: the login must be after the step-up began
+	r, sess := newStepRig(t, oidctest.Knobs{IgnorePrompt: true, IgnoreMaxAge: true})
+	r.advance(50 * time.Second)
+	if _, cb := r.walk(t, stepReq, sess); cb == nil || cb.Code != http.StatusForbidden || !r.jr.has("refused", "stepup_stale") || r.ok(sess, stepReq) {
+		t.Fatalf("a login from before the step-up began was taken: %+v", cb)
+	}
+}
+
+func TestOneSessionHoldsFewApprovalsAndCannotPushAnotherOnesOut(t *testing.T) { // P3-3 of #2273
+	r, sess := newStepRig(t, oidctest.Knobs{})
+	other := r.login(t)
+	r.g.oidc.holdStepUp(bare("GET", "/", other), "req_other_01")
+	for i := 0; i < maxStepUpsPerSession+3; i++ {
+		r.advance(time.Second)
+		r.g.oidc.holdStepUp(bare("GET", "/", sess), "req_mine_"+string(rune('a'+i)))
+	}
+	if !r.ok(other, "req_other_01") {
+		t.Fatal("another session's approval was pushed out")
+	}
+	n := 0
+	for i := 0; i < maxStepUpsPerSession+3; i++ {
+		if r.ok(sess, "req_mine_"+string(rune('a'+i))) {
+			n++
+			if i < 3 {
+				t.Errorf("an old approval (%d) is still held", i)
+			}
+		}
+	}
+	if n != maxStepUpsPerSession {
+		t.Fatalf("%d held, want %d", n, maxStepUpsPerSession)
+	}
+}
+
+func TestTheRecordSaysWhatTheApproveMustDoAndWhatIsNotBuilt(t *testing.T) { // P3-2, P3-4, P3-5 of #2271 and P3-2, P3-4, P3-5 of #2273
+	s := readLoginRecord(t)
+	i := strings.Index(s, "Slice L3 as built")
+	if i < 0 {
+		t.Fatal("no L3 section")
+	}
+	for _, w := range []string{"the Approve must", "from its own page", "in the same request", "unpredictable", "a turn-off and a new turn-on", "epoch", "not when they approve", "the second provider", "per session"} {
+		if !strings.Contains(s[i:], w) {
+			t.Errorf("the L3 section does not say %q", w)
+		}
+	}
+}

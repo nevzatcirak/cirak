@@ -87,6 +87,7 @@ type loginPayload struct {
 
 type oidcSession struct {
 	operator string
+	epoch    string // the turn-on of the provider the session was made in (FIX-2280); STUB
 	sub      string // the identity the session was made for: a step-up must be the same (iss, sub) (LOGIN-L3)
 	expires  time.Time
 }
@@ -1007,4 +1008,24 @@ func (g *Gate) serveStepUp(w http.ResponseWriter, r *http.Request, peer string, 
 	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: sealed, Path: "/", MaxAge: int(pendingTTL / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	g.journal(Access{Route: loginStepUp, Outcome: "started", Via: "oidc"})
 	http.Redirect(w, r, authURL, http.StatusFound)
+}
+
+// maxStepUpsPerSession is how many approvals one session holds at once (FIX-2280, P3-3 of #2273); STUB of the RED commit.
+const maxStepUpsPerSession = 4
+
+// epoch is the turn-on the provider is in now ("" when the state has none); STUB of the RED commit.
+func (l *oidcLogin) epoch() string { return "" }
+
+// putSessionForTest and sessionGood are the tests' hands on the session table.
+func (l *oidcLogin) putSessionForTest(cookie string, s oidcSession) {
+	l.mu.Lock()
+	l.sessions[sha256.Sum256([]byte(cookie))] = s
+	l.mu.Unlock()
+}
+
+func (l *oidcLogin) sessionGood(c *http.Cookie) bool {
+	r, _ := http.NewRequest("GET", "/", nil)
+	r.AddCookie(c)
+	_, ok := l.session(r)
+	return ok
 }

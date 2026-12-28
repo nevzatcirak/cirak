@@ -78,6 +78,9 @@ type Record struct {
 	// CodeHash and CodeUntil are the one-time code a shell asked for (NewCode): the proof of a person with a shell that a write from the GitHub (proxy) path needs, which proves no fresh login (D161 item 2).
 	CodeHash  string    `json:"code_hash,omitempty"`
 	CodeUntil time.Time `json:"code_until,omitzero"`
+	// Epoch is a random id of the turn-on (FIX-2280, P2-1 of #2273): every time the provider goes from not-on to on it is new, and a reset and a change of the settings clear it. A session of the gate
+	// holds the epoch it was made in, so a session of an earlier turn-on is never a session again. STUB of the RED commit: nothing sets it yet.
+	Epoch string `json:"epoch,omitempty"`
 }
 
 // KindLink is the ticket kind of the link route; the test route's tickets have no kind.
