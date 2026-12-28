@@ -246,7 +246,7 @@ func TestKeycloakContainerSignsTheGateInThroughTheWholeGuide(t *testing.T) {
 			t.Fatalf("after a link the provider must be draft: %q", rec.State)
 		}
 		r.drv = kc.driver("alice")
-		r.turnOn(t) // test and on again, as the guide says
+		r.turnOnEffective(t) // test and on again, as the guide says
 		r.drv = kc.driver("bob")
 		if sess := r.login(t); !r.g.oidc.sessionGood(sess) {
 			t.Fatal("bob, linked, does not sign in")
@@ -270,7 +270,8 @@ func TestKeycloakContainerSignsTheGateInThroughTheWholeGuide(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cur := r.state.settings()
+		rec0, _ := r.st.Read()
+		cur := r.state.settingsOf(rec0)
 		if err := r.st.Changed("both", code, func(l []string) (loginstate.Settings, []string) { return cur, l }); err != nil {
 			t.Fatal(err)
 		}
@@ -281,7 +282,7 @@ func TestKeycloakContainerSignsTheGateInThroughTheWholeGuide(t *testing.T) {
 		if w := serve(r2.g, bare("GET", loginStart)); w.Code != http.StatusNotFound {
 			t.Fatalf("a draft provider starts: %d", w.Code)
 		}
-		r2.turnOn(t) // test (Step 5) and on (Step 6)
+		r2.turnOnEffective(t) // test (Step 5) and on (Step 6)
 		if sess := r2.login(t); !r2.g.oidc.sessionGood(sess) {
 			t.Fatal("no sign-in with the new secret")
 		}
@@ -290,7 +291,8 @@ func TestKeycloakContainerSignsTheGateInThroughTheWholeGuide(t *testing.T) {
 
 	step("turn it off (Step 10): nobody signs in, the GitHub path is untouched", func(t *testing.T) {
 		sess := r.login(t)
-		if err := r.st.Off("both", r.state.settings()); err != nil {
+		rec, _ := r.st.Read()
+		if err := r.st.Off("both", r.state.settingsOf(rec)); err != nil {
 			t.Fatal(err)
 		}
 		if r.g.oidc.sessionGood(sess) {
@@ -305,7 +307,7 @@ func TestKeycloakContainerSignsTheGateInThroughTheWholeGuide(t *testing.T) {
 	})
 
 	step("the way back in: cirak console login reset (Step 10)", func(t *testing.T) {
-		r.turnOn(t)
+		r.turnOnEffective(t)
 		sess := r.login(t)
 		if err := r.st.Reset(); err != nil {
 			t.Fatal(err)
@@ -356,6 +358,22 @@ func newKCRig(t *testing.T, kc *kcServer, label, secret, statePath, first string
 func (k *kcServer) driver(who string) *oidccheck.HTTPDriver {
 	u := k.users[who]
 	return oidccheck.NewHTTPDriver(&http.Client{Transport: k.hc.Transport, Timeout: 30 * time.Second}, callbackURL, u.name, u.pass)
+}
+
+// turnOnEffective is turnOn with the settings the Bridge uses: the configured identities AND the ones linked (`console.EffectiveProvider`). The existing helper turnOn uses the configured ones only,
+// which is right until somebody is linked; after a link the digest is the effective one, and `cirak console login on` computes it the same way.
+func (l *l2Rig) turnOnEffective(t *testing.T) {
+	t.Helper()
+	if w := l.test(t); w.Code != http.StatusOK || cookieOf(w, sessionCookie) != nil {
+		t.Fatalf("the test: %d %q", w.Code, w.Body.String())
+	}
+	rec, err := l.st.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.st.On(l.state.settingsOf(rec)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // loginShowingForm is login that also says whether Keycloak showed its login form (a person typed the password) or answered from its own single sign-on session.
