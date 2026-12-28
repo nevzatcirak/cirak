@@ -161,6 +161,10 @@ var Keys = []Key{
 	// ADR-042 M1.1 (task #2240): the machines' loopback listener and the file of the machines it lets in. Both unset: nothing is opened and the Bridge is byte for byte what it was.
 	{Path: "machines.listen", Env: "CIRAK_MACHINES_LISTEN", Guarded: true},
 	{Path: "machines.registry_file", Env: "CIRAK_MACHINES_REGISTRY_FILE", Guarded: true, AbsPath: true},
+	// ADR-042 M1.2b (task #2300): the pairing's three keys. All three or none (with the two above); none: no pairing route, no pair socket, byte for byte M1.1.
+	{Path: "machines.server_key_file", Env: "CIRAK_MACHINES_SERVER_KEY_FILE", Guarded: true, Secret: true, AbsPath: true},
+	{Path: "machines.host", Env: "CIRAK_MACHINES_HOST", Guarded: true},
+	{Path: "machines.pair_socket", Env: "CIRAK_MACHINES_PAIR_SOCKET", Guarded: true, AbsPath: true},
 	{Path: "doctor.acknowledge", Env: "CIRAK_DOCTOR_ACKNOWLEDGE", Kind: List, List: Comma, Guarded: true},
 	// ADR-033 S1 (D55): the project registry. remote_allow is a list of GitHub ORGANISATION names (never a URL); clone_root and registry_dir are absolute
 	// directories; credential_file is a REFERENCE to the read-only token file (a secret reference, never read in S1); the two caps are integers.

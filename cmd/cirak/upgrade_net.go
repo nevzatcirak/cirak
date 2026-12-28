@@ -53,10 +53,24 @@ func httpsFetch(ctx context.Context, base, tag, name string) ([]byte, error) {
 }
 
 // releasesAPIURL is the one fixed address of the release list (task #1308): the GitHub API host, this repository, no token and no parameter an operator can set.
-const releasesAPIURL = "https://api.github.com/repos/nevzatcirak/cirak/releases?per_page=30"
+//
+// UPGRADE-LIST (task #2363): the list is read in SMALL PAGES, one after the other, because one release of today weighs about 50 KB (its notes and 20 assets), so 30 of them
+// were 1.2 MB and passed the old single bound of 1 MiB. A page of releasesPerPage releases is bound by maxReleasesBytes (about seven times a page of today), and the pages by
+// maxReleasePages, so neither the notes growing nor the number of releases growing can push one answer over its bound, and the whole read stays bound (10 pages of 1 MiB at most).
+// A fixed smaller source (one file of tags) was not chosen: it would be one more thing the release workflow must publish and sign, and this reads the list GitHub already keeps.
+const releasesAPIURL = "https://api.github.com/repos/nevzatcirak/cirak/releases?per_page=3"
 
-// maxReleasesBytes bounds the release list answer.
+// releasesPerPage is the page size of releasesAPIURL; maxReleasePages bounds the pages read (30 releases, as before).
+const (
+	releasesPerPage = 3
+	maxReleasePages = 10
+)
+
+// maxReleasesBytes bounds ONE page of the release list.
 const maxReleasesBytes = 1 << 20
+
+// releaseListWayOut is what an error of the list says to do: the list is only a way to find the newest rc, and a version named by the person needs none.
+const releaseListWayOut = "; name the version instead: cirak upgrade --version vX.Y.Z-rc.N"
 
 // releaseInfo is what --channel rc reads of one release: its tag and whether it is a draft or a prerelease. Nothing else of the answer is kept.
 type releaseInfo struct {
@@ -81,7 +95,25 @@ func newestRC(list []releaseInfo) (string, bool) {
 	return best, best != ""
 }
 
-// fetchReleases reads the release list over https only: no token, a bounded body, a 200 only, an array only.
+// fetchReleasePages reads the pages of the release list (newest first, as GitHub orders it) one after the other, at most maxReleasePages, and stops at the first page that holds
+// a published rc or is short (the last): the newest rc is then the highest of what was read, found as soon as it is on a page, so the usual answer is ONE small request. Pages
+// are asked by `&page=N` on the fixed address; a failing page fails the whole read (an answer from part of the list is never taken for the list when a page could not be read).
+func fetchReleasePages(ctx context.Context, client *http.Client, base string) ([]releaseInfo, error) {
+	var all []releaseInfo
+	for page := 1; page <= maxReleasePages; page++ {
+		got, err := fetchReleases(ctx, client, fmt.Sprintf("%s&page=%d", base, page))
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, got...)
+		if _, ok := newestRC(got); ok || len(got) < releasesPerPage {
+			break
+		}
+	}
+	return all, nil
+}
+
+// fetchReleases reads ONE page of the release list over https only: no token, a bounded body, a 200 only, an array only.
 func fetchReleases(ctx context.Context, client *http.Client, url string) ([]releaseInfo, error) {
 	if !strings.HasPrefix(url, "https://") {
 		return nil, errors.New("the release list is read over https only")
@@ -105,7 +137,7 @@ func fetchReleases(ctx context.Context, client *http.Client, url string) ([]rele
 		return nil, err
 	}
 	if len(data) > maxReleasesBytes {
-		return nil, errors.New("the release list is larger than the bound")
+		return nil, errors.New("a page of the release list is larger than the bound")
 	}
 	var raw []struct {
 		Tag        string `json:"tag_name"`

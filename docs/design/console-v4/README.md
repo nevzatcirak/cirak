@@ -1,0 +1,12 @@
+# Console v4: the approved design (D172, D174, D175)
+
+The maintainer approved these screens on 2026-12-28. Files: `Main` (home, phone), `A-Desktop` (home, desktop), `C-Dark`, `A-Agent`, `C-Project`, `C-Changes`, `C-Settings`, `C-History`, `C-Team` (the agents). Approved on the same day as well (D180, D181): the remote machine, `E-Password`, `E-Where`, `E-Wait`, `E-Running` (the page on that computer, reachable from it only), `E-Machines` and `E-Machine` (the main Cirak). Approved as well (D182): `D-*` (several users, D176, D179).
+
+- **Four places:** Home (what needs a yes, then who works now), Projects (project, workspace, agent, changes), History (the day's tracks), Settings.
+- **Colours:** ground `#FFFFFF`, ink `#17262B`, quiet text `#4A5E63`, lines `#D5DFDF`, tint `#DDEBEA`, action `#0B5A5E`, needs you `#F2B824`. Dark: `#122024`, `#E8F0F0`, `#A3B6B9`, `#2C4247`, `#1F3D40`, `#7CCFCB`, `#F2B824`. No blue.
+- **Type:** Schibsted Grotesk (SIL OFL), served by the console itself; sentence case; body 16 px.
+- **No card around everything:** lines and space divide. Yellow only for what waits for a person.
+- **Faces** (`faces/`): own drawings, one for each name of D171, round, never used for a person.
+- **Words:** what a person knows ("Working for 14 minutes"), never `Guard: Held`, `Lifecycle root`, an em dash for a missing value. A value that is not known is not shown.
+- **The console acts, it does not talk with agents** (D174).
+- The pages are static examples with invented content; the real ones stay server-rendered under the present CSP.
