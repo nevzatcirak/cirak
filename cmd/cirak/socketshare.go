@@ -43,16 +43,18 @@ func sharedSocket(env func(string) string, self string) string {
 // checkSocketsDistinct is the `cirak config check` rule: no two socket keys name one path (a listener never replaces another's socket file).
 func checkSocketsDistinct(rep *report, env func(string) string) {
 	seen := map[string]string{}
+	var order []string // schema order: the lines of a refusal come in the same order every time (review #2347 P3-4)
 	for _, k := range socketEnvKeys() {
 		v := env(k)
 		if v == "" {
 			continue
 		}
-		for prev, pv := range seen {
-			if pv == v && !socketsMayMatch(prev, k) {
+		for _, prev := range order {
+			if seen[prev] == v && !socketsMayMatch(prev, k) {
 				rep.refuse("%s: names the same path as %s: every socket of the Bridge has its own path", k, prev)
 			}
 		}
 		seen[k] = v
+		order = append(order, k)
 	}
 }

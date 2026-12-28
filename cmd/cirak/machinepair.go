@@ -144,6 +144,10 @@ type pairSocket struct {
 	slot chan struct{}
 }
 
+// pairSocketKey is the key of the socket openPairSocket opens (its path is given by the plan). TestEverySocketOfTheBridgeIsProbedAtTheStart reads it from here and
+// requires it in liveSocketKeys, so a second start is stopped by a live pair socket.
+var pairSocketKey = envMachinesPairSocket
+
 // openPairSocket opens the socket and serves it. The file is the service user's and 0600 in a 0700 directory of theirs (admin.Listen refuses anything else).
 func openPairSocket(path string, s *pairService) (*pairSocket, error) {
 	ln, err := admin.Listen(path, os.Geteuid())

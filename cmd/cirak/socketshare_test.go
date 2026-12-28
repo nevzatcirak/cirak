@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/config"
+	"github.com/nevzatcirak/cirak/internal/console"
 )
 
 // FIX-2308 (P2-1 of #2321 D and #2322 C): every socket key of the schema is in the one list, and every listener walks that list.
@@ -141,5 +142,57 @@ func TestBinaryConfigCheckRefusesTwoSocketKeysOnOnePath(t *testing.T) {
 	out, _ = run(t, bin, append(env, "CIRAK_MACHINES_PAIR_SOCKET="+same, "CIRAK_CONSOLE_PROFILES_SOCKET="+same+"2"), "config", "check", "--config", cfg)
 	if strings.Contains(out, "names the same path as") {
 		t.Fatalf("two different paths were said to be one:\n%s", out)
+	}
+}
+
+// Review #2347 P3-3: the exemption is exactly one pair. (The loop above skips a pair the exemption names, so a widened exemption would not have been seen there.)
+func TestTheExemptionIsExactlyTheConsoleGateAndTheDashboard(t *testing.T) {
+	keys := socketEnvKeys()
+	n := 0
+	for _, a := range keys {
+		for _, b := range keys {
+			want := a == "CIRAK_CONSOLE_SOCKET" && b == "CIRAK_DASHBOARD_SOCKET" || a == "CIRAK_DASHBOARD_SOCKET" && b == "CIRAK_CONSOLE_SOCKET"
+			if got := socketsMayMatch(a, b); got != want {
+				t.Errorf("socketsMayMatch(%s, %s) = %v", a, b, got)
+			}
+			if want {
+				n++
+			}
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d exempt ordered pairs, want the one pair both ways", n)
+	}
+}
+
+// Review #2347 P3-4: three keys on one path are refused in the schema's order, the same lines every time.
+func TestTheRefusalLinesOfSocketsOnOnePathComeInSchemaOrder(t *testing.T) {
+	env := machinesEnv(map[string]string{console.EnvWorkersSocket: "/p", "CIRAK_ADMIN_SOCKET": "/p", console.EnvProjectsSocket: "/p", console.EnvProfilesSocket: "/p"})
+	var first string
+	for i := 0; i < 30; i++ {
+		var b strings.Builder
+		rep := report{out: &b}
+		checkSocketsDistinct(&rep, env)
+		if rep.refused != 6 {
+			t.Fatalf("%d refusals, want 6 (every pair of four keys)", rep.refused)
+		}
+		if i == 0 {
+			first = b.String()
+			continue
+		}
+		if b.String() != first {
+			t.Fatalf("the refusal lines changed order between runs:\n%s\n---\n%s", first, b.String())
+		}
+	}
+}
+
+// Review #2347 P3-1: the admin socket opener refuses a path another socket key has (the others do already); with it every pair, the dashboard's included, is refused at the start.
+func TestTheAdminSocketRefusesAPathAnotherSocketHas(t *testing.T) {
+	for _, other := range []string{"CIRAK_DASHBOARD_SOCKET", console.EnvProjectsSocket, envMachinesPairSocket} {
+		env := machinesEnv(map[string]string{"CIRAK_ADMIN_SOCKET": "/run/x.sock", other: "/run/x.sock"})
+		ln, err := openAdmin(env, false, nil, nil, nil, nil)
+		if err == nil || !strings.Contains(err.Error(), other) {
+			t.Errorf("admin = %s: err = %v, listener = %v", other, err, ln)
+		}
 	}
 }
