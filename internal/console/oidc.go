@@ -32,8 +32,9 @@ const (
 	loginStart    = loginPrefix + "start"
 	loginCallback = loginPrefix + "callback"
 	loginLogout   = loginPrefix + "logout"
-	loginTest     = loginPrefix + "test" // LOGIN-L2: the test of the provider, opened by a ticket a shell asked for
-	loginLink     = loginPrefix + "link" // LOGIN-L2b-2 (D161): link a second subject after a fresh login, opened by a link ticket the socket made
+	loginTest     = loginPrefix + "test"   // LOGIN-L2: the test of the provider, opened by a ticket a shell asked for
+	loginLink     = loginPrefix + "link"   // LOGIN-L2b-2 (D161): link a second subject after a fresh login, opened by a link ticket the socket made
+	loginStepUp   = loginPrefix + "stepup" // LOGIN-L3: the fresh login on Approve, for a session of the gate's own login
 	stateCookie   = "__Host-cirak_oidc"
 	sessionCookie = "__Host-cirak_session"
 
@@ -99,6 +100,7 @@ type oidcLogin struct {
 
 	mu        sync.Mutex
 	pend      map[string]*pendingLink // the pending links, by operator (FIX-2234)
+	steps     map[stepKey]time.Time   // the approvals a step-up gave (LOGIN-L3)
 	spent     map[string]time.Time    // id of a sealed login that was used for an exchange -> when its cookie expires
 	sessions  map[[32]byte]oidcSession
 	disc      *discoveryDoc
@@ -820,4 +822,17 @@ func (g *Gate) serveCallback(w http.ResponseWriter, r *http.Request, peer string
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: sid, Path: "/", MaxAge: int(l.ttl / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	g.journal(Access{Operator: op, Route: loginCallback, Outcome: "login", Via: "oidc"})
 	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+// maxStepUps is the number of approvals the gate holds at once (LOGIN-L3).
+const maxStepUps = 64
+
+// StepUpOK is the Approve's question (LOGIN-L3): did this session pass a step-up for this request? It is answered once. STUB of the RED commit: nothing is held yet.
+func (g *Gate) StepUpOK(r *http.Request, req string) bool { return false }
+
+func (l *oidcLogin) holdStepUp(r *http.Request, req string) {}
+
+type stepKey struct {
+	sess [32]byte
+	req  string
 }

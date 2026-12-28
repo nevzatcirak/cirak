@@ -1,0 +1,214 @@
+package console
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/oidccheck/oidctest"
+)
+
+// LOGIN-L3 (ADR-031 A4 section 2 and the L3 row; the gate side of ADR-039 A1 M1, task #2263): the step-up on the console's Approve. A person who signed in through the gate's own provider asks
+// for `/login/oidc/stepup?request=<id>`; the gate sends them to the provider with prompt=login and max_age=0, checks auth_time ITSELF on return, and only then holds ONE approval for that
+// request id and that session. Fake provider only.
+
+const stepReq = "req_0a1b2c3d4e5f"
+
+type stepRig struct{ *l2Rig }
+
+func newStepRig(t *testing.T, k oidctest.Knobs) (*stepRig, *http.Cookie) {
+	t.Helper()
+	r := &stepRig{newL2Rig(t, "both", k, rigSub, "user-2")}
+	r.turnOn(t)
+	return r, r.login(t)
+}
+
+// walk is the browser's part: the step-up route with the session, the provider, the callback with the cookies given (nil: the session and the state cookie).
+func (r *stepRig) walk(t *testing.T, req string, sess *http.Cookie, callbackSess ...*http.Cookie) (route, cb *httptest.ResponseRecorder) {
+	t.Helper()
+	route = serve(r.g, bare("GET", loginStepUp+"?request="+req, sess))
+	if route.Code != http.StatusFound {
+		return route, nil
+	}
+	st := cookieOf(route, stateCookie)
+	res, err := r.drv.Authorize(t.Context(), route.Header().Get("Location"))
+	if err != nil || res.Redirect == nil {
+		t.Fatalf("the provider's part: %v", err)
+	}
+	if callbackSess == nil {
+		callbackSess = []*http.Cookie{sess}
+	}
+	return route, serve(r.g, bare("GET", res.Redirect.RequestURI(), append([]*http.Cookie{st}, callbackSess...)...))
+}
+
+func (r *stepRig) ok(sess *http.Cookie, req string) bool {
+	return r.g.StepUpOK(bare("GET", "/", sess), req)
+}
+
+func TestAStepUpAsksTheProviderForAFreshLoginAndHoldsOneApprovalForOneRequestOfOneSession(t *testing.T) {
+	r, sess := newStepRig(t, oidctest.Knobs{})
+	route, cb := r.walk(t, stepReq, sess)
+	if cb == nil || cb.Code != http.StatusOK || cookieOf(cb, sessionCookie) != nil || !strings.Contains(cb.Body.String(), "approve") {
+		t.Fatalf("route %d, callback %+v", route.Code, cb)
+	}
+	asks := r.p.Authorizations()
+	if q := asks[len(asks)-1]; q.Get("prompt") != "login" || q.Get("max_age") != "0" {
+		t.Fatalf("the step-up must ask for a fresh login: %v", q)
+	}
+	if !r.jr.has("stepup", "") {
+		t.Fatal("no journal line for a passed step-up")
+	}
+	other := r.login(t) // another browser of the same person
+	if r.ok(other, stepReq) || r.ok(sess, "req_ffffffffffff") || r.ok(nil, stepReq) {
+		t.Fatal("the approval is not bound to the session and the request id")
+	}
+	if !r.ok(sess, stepReq) {
+		t.Fatal("the session that stepped up does not hold the approval")
+	}
+	if r.ok(sess, stepReq) {
+		t.Fatal("the approval is good more than once")
+	}
+}
+
+func TestAStepUpWithoutAFreshLoginIsRefusedAndHoldsNothing(t *testing.T) {
+	for name, k := range map[string]oidctest.Knobs{"no auth_time": {NoAuthTime: true}, "a stale auth_time": {StaleAuthTime: true}, "a future auth_time": {FutureAuthTimeAtPrompt: true}} {
+		r, sess := newStepRig(t, k)
+		_, cb := r.walk(t, stepReq, sess)
+		if cb == nil || cb.Code != http.StatusForbidden || !r.jr.has("refused", "stepup_stale") {
+			t.Errorf("%s: %+v", name, cb)
+		}
+		if r.ok(sess, stepReq) {
+			t.Errorf("%s: an approval was held", name)
+		}
+	}
+	// a provider that ignores prompt=login and max_age answers with the old login: the gate's own check is what refuses
+	r, sess := newStepRig(t, oidctest.Knobs{IgnorePrompt: true, IgnoreMaxAge: true})
+	r.advance(10 * time.Minute)
+	if _, cb := r.walk(t, stepReq, sess); cb == nil || cb.Code != http.StatusForbidden || r.ok(sess, stepReq) {
+		t.Errorf("a provider that ignores prompt and max_age: %+v", cb)
+	}
+}
+
+func TestAStepUpByAnotherSubjectOrAnotherBrowserHoldsNothing(t *testing.T) {
+	r, sess := newStepRig(t, oidctest.Knobs{})
+	// the login at the provider is finished as another identity of the list: (iss, sub) is not the session's
+	r.p.SetSub("user-2")
+	if _, cb := r.walk(t, stepReq, sess); cb == nil || cb.Code != http.StatusForbidden || !r.jr.has("refused", "stepup_identity") || r.ok(sess, stepReq) {
+		t.Fatalf("another identity of the list: %+v", cb)
+	}
+	r.p.SetSub("stranger")
+	if _, cb := r.walk(t, stepReq, sess); cb == nil || cb.Code != http.StatusForbidden || r.ok(sess, stepReq) {
+		t.Fatalf("a stranger: %+v", cb)
+	}
+	r.p.SetSub(rigSub)
+	other := r.login(t)
+	// the callback in a browser that holds no session, or another session of the same person, is not the browser that asked
+	for name, c := range map[string][]*http.Cookie{"no session": {}, "another session": {other}} {
+		if _, cb := r.walk(t, stepReq, sess, c...); cb == nil || cb.Code != http.StatusForbidden || !r.jr.has("refused", "stepup_session") || r.ok(sess, stepReq) || r.ok(other, stepReq) {
+			t.Errorf("%s: %+v", name, cb)
+		}
+	}
+}
+
+func TestTheStepUpRouteNeedsASessionOfTheGatesOwnLoginAndTheGitHubPathKeepsThePairingCode(t *testing.T) {
+	r, sess := newStepRig(t, oidctest.Knobs{})
+	// the forward-auth headers are not a session: the proxy path has no fresh login to prove, its Approve needs the pairing code
+	if w := serve(r.g, req("GET", loginStepUp+"?request="+stepReq)); w.Code != http.StatusForbidden {
+		t.Fatalf("the proxy path stepped up: %d", w.Code)
+	}
+	if w := serve(r.g, bare("GET", loginStepUp+"?request="+stepReq)); w.Code != http.StatusForbidden {
+		t.Fatalf("no session: %d", w.Code)
+	}
+	forged := &http.Cookie{Name: sessionCookie, Value: strings.Repeat("a", 43)}
+	if w := serve(r.g, bare("GET", loginStepUp+"?request="+stepReq, forged)); w.Code != http.StatusForbidden {
+		t.Fatalf("a forged session: %d", w.Code)
+	}
+	n := len(r.p.Authorizations())
+	if w := serve(r.g, bare("GET", loginStepUp+"?request="+stepReq, sess)); w.Code != http.StatusFound || len(r.p.Authorizations()) != n {
+		t.Fatalf("the session of the gate's own login does start it: %d", w.Code) // the one that must work, so the refusals above are not a dead route
+	}
+}
+
+func TestTheStepUpRouteIsStrictAboutTheRequestAndTheNavigation(t *testing.T) {
+	r, sess := newStepRig(t, oidctest.Knobs{})
+	n := len(r.p.Authorizations())
+	for name, target := range map[string]string{
+		"no request":      loginStepUp,
+		"an empty one":    loginStepUp + "?request=",
+		"two requests":    loginStepUp + "?request=" + stepReq + "&request=req_999999999999",
+		"an extra key":    loginStepUp + "?request=" + stepReq + "&prompt=none",
+		"a bad shape":     loginStepUp + "?request=a%20b%0d%0a",
+		"too long":        loginStepUp + "?request=" + strings.Repeat("a", 65),
+		"too short":       loginStepUp + "?request=ab",
+		"a slash":         loginStepUp + "?request=req_/../../x1234",
+		"a fragment-like": loginStepUp + "?request=req_0a1b2c3d4e5f%23x",
+	} {
+		if w := serve(r.g, bare("GET", target, sess)); w.Code == http.StatusFound || w.Code == http.StatusOK {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+	}
+	// SameSite=Lax sends the session on a link from another site: a cross-site navigation is refused, as the logout is
+	for _, v := range []string{"cross-site", "same-site"} {
+		q := bare("GET", loginStepUp+"?request="+stepReq, sess)
+		q.Header.Set("Sec-Fetch-Site", v)
+		if w := serve(r.g, q); w.Code != http.StatusForbidden {
+			t.Errorf("Sec-Fetch-Site %s: %d", v, w.Code)
+		}
+	}
+	for _, m := range []string{http.MethodPost, http.MethodHead, http.MethodPut} {
+		if w := serve(r.g, bare(m, loginStepUp+"?request="+stepReq, sess)); w.Code == http.StatusFound {
+			t.Errorf("%s: %d", m, w.Code)
+		}
+	}
+	if len(r.p.Authorizations()) != n {
+		t.Fatal("a refused step-up reached the provider")
+	}
+}
+
+func TestAnApprovalEndsAfterTenMinutesWithTheProviderOrWithTheSession(t *testing.T) {
+	r, sess := newStepRig(t, oidctest.Knobs{})
+	if _, cb := r.walk(t, stepReq, sess); cb == nil || cb.Code != 200 {
+		t.Fatalf("%+v", cb)
+	}
+	r.advance(11 * time.Minute)
+	if r.ok(sess, stepReq) {
+		t.Fatal("an approval older than ten minutes")
+	}
+	// a reset ends the sessions and with them what they held
+	if _, cb := r.walk(t, stepReq, sess); cb == nil || cb.Code != 200 {
+		t.Fatalf("%+v", cb)
+	}
+	if err := r.st.Reset(); err != nil {
+		t.Fatal(err)
+	}
+	if r.ok(sess, stepReq) {
+		t.Fatal("an approval outlived the provider's turn-off")
+	}
+}
+
+func TestTheApprovalsAreFewAndTheOldestGoes(t *testing.T) {
+	r, sess := newStepRig(t, oidctest.Knobs{})
+	for i := 0; i < maxStepUps+3; i++ {
+		r.g.oidc.holdStepUp(bare("GET", "/", sess), "req_"+strings.Repeat("x", 8)+string(rune('a'+i%26))+string(rune('a'+i/26)))
+	}
+	r.g.oidc.mu.Lock()
+	n := len(r.g.oidc.steps)
+	r.g.oidc.mu.Unlock()
+	if n != maxStepUps {
+		t.Fatalf("%d approvals held, want %d: the cap, and the newest ones kept", n, maxStepUps)
+	}
+	if !r.ok(sess, "req_"+strings.Repeat("x", 8)+string(rune('a'+(maxStepUps+2)%26))+string(rune('a'+(maxStepUps+2)/26))) {
+		t.Fatal("the newest approval was dropped")
+	}
+}
+
+func TestWithTheProxyLoginTheStepUpRouteDoesNotExist(t *testing.T) {
+	g, _, _ := newGate(t) // console.login=proxy: no provider, no login routes
+	a := serve(g, bare("GET", loginStepUp+"?request="+stepReq))
+	b := serve(g, bare("GET", loginPrefix+"nothing"))
+	if a.Code != b.Code || a.Body.String() != b.Body.String() || g.StepUpOK(bare("GET", "/"), stepReq) {
+		t.Fatalf("%d %q vs %d %q", a.Code, a.Body.String(), b.Code, b.Body.String())
+	}
+}
