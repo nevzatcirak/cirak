@@ -38,7 +38,7 @@ var joinWords = map[error]string{
 	machine.ErrJoinRefused:         "the server refused the join: the code is wrong, old, used or burned, or this address waited too long. Ask the owner for a new join line",
 	machine.ErrNameTaken:           "a machine of that name exists or waits: use --name with another name",
 	machine.ErrTooManyPending:      "the owner has too many machines waiting: ask the owner to approve or deny one",
-	machine.ErrApprovalDenied:      "the owner did not approve this machine",
+	machine.ErrApprovalDenied:      "the owner did not approve this machine. If the owner is shown a waiting machine of this name now, it is not this one, and it must be refused",
 	machine.ErrApprovalExpired:     "nobody approved this machine in time: ask the owner for a new join line",
 	machine.ErrNotLoopback:         "this release joins over a loopback address only (an SSH tunnel to the server's loopback listener, with --dial)",
 	machine.ErrAlreadyJoined:       "this state directory already holds a machine's identity: use another --state-dir, or remove that one",
@@ -60,7 +60,6 @@ func runMachine(args []string, env func(string) string, stdout, stderr io.Writer
 
 // runMachineJoin is `cirak machine join`; dialFn is a test's way to a listener.
 func runMachineJoin(ctx context.Context, args []string, env func(string) string, stdin io.Reader, stdout, stderr io.Writer, tweak func(*machine.JoinOptions)) int {
-
 	fs := flag.NewFlagSet("machine join", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var code, fp, name, dial, dir string
@@ -77,6 +76,9 @@ func runMachineJoin(ctx context.Context, args []string, env func(string) string,
 	host := args[0]
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return 2
+	}
+	if code != "" && code != "-" {
+		fmt.Fprintln(stderr, "machine join: warning: the code is on the command line, so the process list and the shell history show it; use --code - (typed or piped) or CIRAK_MACHINE_JOIN_CODE next time")
 	}
 	switch {
 	case code == "-": // the code is on standard input: one line, not an argument of the command (review #2289 DQ, #2290 P2-1)
@@ -146,23 +148,37 @@ func runMachineJoin(ctx context.Context, args []string, env func(string) string,
 	return 0
 }
 
-// sanitizeMachineName makes a host's own name into an id: lowercase letters, digits and -, a letter or digit first, at most 32.
-// readCodeLine reads the first line of r, at most 128 bytes.
+// readCodeLine reads the first line of r, at most 128 bytes before its newline, and returns on that newline: a terminal gives no end of input, so it is never waited for (review #2301 P2-1). It reads one
+// byte at a time, so nothing after the line is taken from the input. The pipe form (a line with no newline, then the end) works too.
 func readCodeLine(r io.Reader) (string, error) {
 	if r == nil {
 		return "", io.EOF
 	}
-	b, err := io.ReadAll(io.LimitReader(r, 129))
-	if err != nil || len(b) > 128 {
-		return "", errors.New("code too long")
+	var line []byte
+	one := make([]byte, 1)
+	for {
+		n, err := r.Read(one)
+		if n == 1 {
+			if one[0] == '\n' {
+				break
+			}
+			if len(line) >= 128 {
+				return "", errors.New("code too long")
+			}
+			line = append(line, one[0])
+		}
+		if err != nil {
+			break // the end of input ends the line
+		}
 	}
-	line := strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0])
-	if line == "" {
+	code := strings.TrimSpace(string(line))
+	if code == "" {
 		return "", io.EOF
 	}
-	return line, nil
+	return code, nil
 }
 
+// sanitizeMachineName makes a host's own name into an id: lowercase letters, digits and -, a letter or digit first, at most 32.
 func sanitizeMachineName(h string) string {
 	out := make([]byte, 0, len(h))
 	for _, c := range []byte(h) {

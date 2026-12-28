@@ -424,6 +424,7 @@ var refusalText = map[int]string{
 	http.StatusRequestEntityTooLarge: "payload too large\n",
 	http.StatusUnsupportedMediaType:  "unsupported media type\n",
 	http.StatusTooManyRequests:       "too many refusals\n",
+	http.StatusBadGateway:            "login unavailable\n", // the login's callback when the provider could not be reached: it used to be an empty page
 }
 
 // refuse answers with a fixed body that echoes nothing. Only authentication-class refusals (host, origin, secret,

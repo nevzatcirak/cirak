@@ -78,6 +78,9 @@ type Record struct {
 	// CodeHash and CodeUntil are the one-time code a shell asked for (NewCode): the proof of a person with a shell that a write from the GitHub (proxy) path needs, which proves no fresh login (D161 item 2).
 	CodeHash  string    `json:"code_hash,omitempty"`
 	CodeUntil time.Time `json:"code_until,omitzero"`
+	// Epoch is a random id of the turn-on (FIX-2280, P2-1 of #2273): every time the provider goes from not-on to on it is new, and a reset and a change of the settings clear it. A session of the gate
+	// holds the epoch it was made in, so a session of an earlier turn-on is never a session again.
+	Epoch string `json:"epoch,omitempty"`
 }
 
 // KindLink is the ticket kind of the link route; the test route's tickets have no kind.
@@ -92,6 +95,7 @@ const CodeFor = 10 * time.Minute
 // TicketFor is how long a test ticket is good for.
 const TicketFor = 10 * time.Minute
 
+var epochRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var digestRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var subRE = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
 
@@ -101,6 +105,9 @@ func (r Record) Valid() bool {
 		return false
 	}
 	if r.Digest != "" && !digestRE.MatchString(r.Digest) {
+		return false
+	}
+	if r.Epoch != "" && !epochRE.MatchString(r.Epoch) {
 		return false
 	}
 	if r.TestedSub != "" && !subRE.MatchString(r.TestedSub) {
@@ -332,6 +339,13 @@ func (s *Store) on(set Settings, code string, withCode bool) error {
 		if err := s.spendCode(&r, code); err != nil {
 			return err
 		}
+	}
+	if r.State != On { // a new turn-on is a new epoch: the sessions of an earlier one do not come back (FIX-2280)
+		raw := make([]byte, 16)
+		if _, err := rand.Read(raw); err != nil {
+			return ErrBadState
+		}
+		r.Epoch = hex.EncodeToString(raw)
 	}
 	r.State, r.Forced = On, false
 	return s.write(r)

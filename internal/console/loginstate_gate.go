@@ -95,6 +95,15 @@ func (s *LoginState) SignIn() bool {
 	return err == nil && loginstate.SignIn(r, s.settingsOf(r))
 }
 
+// Epoch is the id of the turn-on the provider is in (FIX-2280): "" when the provider is not on, or its file has none.
+func (s *LoginState) Epoch() string {
+	r, err := s.Store.ReadCached()
+	if err != nil || !loginstate.SignIn(r, s.settingsOf(r)) {
+		return ""
+	}
+	return r.Epoch
+}
+
 // ProxyClosed implements LoginStateGate.
 func (s *LoginState) ProxyClosed() bool {
 	if s.Mode != "oidc" {

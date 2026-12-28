@@ -240,10 +240,17 @@ const joinedName = "machine.json"
 
 // PreflightJoined says, BEFORE a join is tried, whether this state directory can take an identity afterwards: it is made (0700) if absent and must be private and the user's own, and no identity file may be
 // there already (readable or not).
-func PreflightJoined(dir string) error {
+func PreflightJoined(dir string) (err error) {
+	_, statErr := os.Lstat(dir)
+	made := errors.Is(statErr, os.ErrNotExist)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return ErrJoinedFile
 	}
+	defer func() {
+		if err != nil && made {
+			_ = os.Remove(dir) // a directory this call made and then refused is taken away again; only an empty one goes (review #2301 nit)
+		}
+	}()
 	path := filepath.Join(dir, joinedName)
 	if _, err := os.Lstat(path); err == nil {
 		return ErrAlreadyJoined // whatever it is: readable or not, it is not replaced
