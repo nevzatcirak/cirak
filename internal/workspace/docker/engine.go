@@ -74,7 +74,8 @@ var (
 // `GET /networks/{name}`, (W3) `POST /networks/cirak-eg-{id}/connect`, where {name} is a workspace's own name (`cirak-ws-`, its proxy's `cirak-px-`, its cleaner's `cirak-clean-` (WS-CLEAN) or its export helper's `cirak-export-` (WS-DELETE-2): start, stop, inspect and remove, never an exec or its egress network's `cirak-eg-`),
 // `GET /containers/cirak-ws-{id}/top?ps_args=-eo pid,ppid,stat,nlwp,lstart` (the reap witness: that one query and no other, the harness container only), and the three exec calls of W4: `POST /containers/cirak-ws-{id}/exec` (the harness container only), `POST /exec/{eid}/start` and `GET /exec/{eid}/json`, where {eid} is
 // the daemon's 64 hex digits. The method is exact (case included), the path has no query, fragment, escape, dot segment or empty segment, and
-// (LIMITS-2) `POST /containers/cirak-ws-{id}/update` with the closed body of `updateBodyOK` and `GET /containers/cirak-ws-{id}/stats?stream=false&one-shot=true`, and everything else (a DELETE, a prune, a kill, any other update, an exec, a pull, a volume, a build) is refused before a request exists.
+// (LIMITS-2) `POST /containers/cirak-ws-{id}/update` with the closed body of `updateBodyOK` and `GET /containers/cirak-ws-{id}/stats?stream=false&one-shot=true`, (FIX-2267) `GET /events` with
+// the one query of `eventsQueryOK` (one harness container's oom events in a window that has ended), and everything else (a DELETE, a prune, a kill, any other update, an exec, a pull, a volume, a build) is refused before a request exists.
 func allowed(method, path string) bool {
 	if strings.Contains(path, "..") || strings.Contains(path, "//") {
 		return false
@@ -85,13 +86,84 @@ func allowed(method, path string) bool {
 	}
 	switch method {
 	case "GET":
-		return reTop.MatchString(path) || reStats.MatchString(path) || reRemakeJSON.MatchString(path) || reImage.MatchString(path) || strings.HasSuffix(path, "/json") && (reContainer.MatchString(path) || reCnContainer.MatchString(path)) || reNetwork.MatchString(path) || reExecJSON.MatchString(path)
+		return path == "/events" || reTop.MatchString(path) || reStats.MatchString(path) || reRemakeJSON.MatchString(path) || reImage.MatchString(path) || strings.HasSuffix(path, "/json") && (reContainer.MatchString(path) || reCnContainer.MatchString(path)) || reNetwork.MatchString(path) || reExecJSON.MatchString(path)
 	case "DELETE": // W6: a workspace's own container (harness, proxy or WS-CLEAN's cleaner) and its own network (workspace or egress), without a query
 		return reDelContainer.MatchString(path) || reRemakeDel.MatchString(path) || reDelNetwork.MatchString(path) || reCnDelete.MatchString(path)
 	case "POST":
 		return reUpdate.MatchString(path) || reRename.MatchString(path) || reContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reCnContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reConnect.MatchString(path) || reExecNew.MatchString(path) || reCnExecNew.MatchString(path) || reExecStart.MatchString(path)
 	}
 	return false
+}
+
+// rawAnswer takes the daemon's answer as bytes (bounded like every answer), for an answer that is not one JSON value.
+type rawAnswer []byte
+
+// eventsMaxWindow bounds the events call's window (seconds): a run's wall-clock cap is far below it, and a longer one is not the provider's.
+const eventsMaxWindow = 7 * 24 * 3600
+
+var reWhole = regexp.MustCompile(`^[0-9]{1,12}$`)
+
+// eventsQueryOK is true only for the one events query of FIX-2267: `since` and `until` whole seconds (until not before since, a window of at most eventsMaxWindow) and `filters`
+// exactly type=container, event=oom and one harness container of a workspace. With until set the daemon answers what it has and ends the answer; without it the stream would hold the
+// connection. No other container's events, no other kind of event.
+func eventsQueryOK(q url.Values) bool {
+	if len(q) != 3 || len(q["since"]) != 1 || len(q["until"]) != 1 || len(q["filters"]) != 1 || !reWhole.MatchString(q.Get("since")) || !reWhole.MatchString(q.Get("until")) {
+		return false
+	}
+	since, _ := strconv.ParseInt(q.Get("since"), 10, 64)
+	until, _ := strconv.ParseInt(q.Get("until"), 10, 64)
+	if until < since || until-since > eventsMaxWindow {
+		return false
+	}
+	var f map[string][]string
+	dec := json.NewDecoder(strings.NewReader(q.Get("filters")))
+	if dec.Decode(&f) != nil || dec.More() || len(f) != 3 {
+		return false
+	}
+	c := f["container"]
+	return len(f["type"]) == 1 && f["type"][0] == "container" && len(f["event"]) == 1 && f["event"][0] == "oom" && len(c) == 1 && reHarness.MatchString(c[0])
+}
+
+var reHarness = regexp.MustCompile(`^cirak-ws-ws_[a-z2-7]{26}$`)
+
+type daemonEvent struct {
+	Type     string `json:"Type"`
+	Action   string `json:"Action"`
+	TimeNano int64  `json:"timeNano"`
+	Actor    struct {
+		Attributes map[string]string `json:"Attributes"`
+	} `json:"Actor"`
+}
+
+// OOMEvents counts the daemon's `oom` events of a workspace's harness container between from and to (FIX-2267, review #2272 P2-1): the daemon emits one for each out-of-memory kill
+// of a process of the container, whereas the container's OOMKilled flag stays true until its next start. The window is asked in whole seconds (from rounded down, to rounded up) and
+// every event is checked again here (its kind, its container, its time inside [from, to] to the nanosecond), so nothing outside the run's window counts. An answer that cannot be read
+// is an error: the caller says nothing about memory then.
+func (e *Engine) OOMEvents(ctx context.Context, name string, from, to time.Time) (int, error) {
+	until := to.Unix()
+	if to.After(time.Unix(until, 0)) {
+		until++
+	}
+	filters, _ := json.Marshal(map[string][]string{"type": {"container"}, "event": {"oom"}, "container": {name}})
+	var raw rawAnswer
+	if err := e.call(ctx, http.MethodGet, "/events", url.Values{"since": {strconv.FormatInt(from.Unix(), 10)}, "until": {strconv.FormatInt(until, 10)}, "filters": {string(filters)}}, nil, &raw); err != nil {
+		return 0, err
+	}
+	n := 0
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	for {
+		var ev daemonEvent
+		err := dec.Decode(&ev)
+		if err == io.EOF {
+			return n, nil
+		}
+		if err != nil {
+			return 0, errors.New("the daemon's answer is not understood")
+		}
+		if ev.Type == "container" && ev.Action == "oom" && ev.Actor.Attributes["name"] == name && ev.TimeNano >= from.UnixNano() && ev.TimeNano <= to.UnixNano() {
+			n++
+		}
+	}
 }
 
 // statsQueryOK is true only for `?stream=false&one-shot=true`: a single sample, never the stream (which would hold the connection) and no other parameter.
@@ -186,7 +258,7 @@ func (e *engineError) Error() string { return fmt.Sprintf("the daemon answered %
 
 // call makes one request. The daemon's own error text is read (bounded) and dropped: only the status leaves.
 func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in, out any) error {
-	if !allowed(method, path) || method == "DELETE" && len(q) > 0 || reRename.MatchString(path) && !renameQueryOK(path, q) || reTop.MatchString(path) && !topQueryOK(q) || reStats.MatchString(path) && !statsQueryOK(q) || reUpdate.MatchString(path) && len(q) > 0 {
+	if !allowed(method, path) || method == "DELETE" && len(q) > 0 || reRename.MatchString(path) && !renameQueryOK(path, q) || reTop.MatchString(path) && !topQueryOK(q) || reStats.MatchString(path) && !statsQueryOK(q) || reUpdate.MatchString(path) && len(q) > 0 || path == "/events" && !eventsQueryOK(q) {
 		e.refused.Add(1)
 		return errNotAllowed
 	}
@@ -251,6 +323,10 @@ func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in
 	}
 	if resp.StatusCode == http.StatusNotModified {
 		return &engineError{Status: resp.StatusCode}
+	}
+	if raw, ok := out.(*rawAnswer); ok {
+		*raw = data // a stream of JSON objects (the events call), read by its caller
+		return nil
 	}
 	if out != nil && len(data) > 0 {
 		if err := json.Unmarshal(data, out); err != nil {
@@ -381,6 +457,9 @@ type containerInfo struct {
 		Pid       int    `json:"Pid"` // the container's first process, as the daemon numbers it (the reap witness, reap.go)
 		// ExitCode is the main process's exit code of a container that has ended (IDLE-MAIN: 125 is the wrapper's own refusal of a command line it does not know).
 		ExitCode int `json:"ExitCode"`
+		// OOMKilled is the daemon's flag that the kernel ended a process of the container for memory. It is a flag of the CONTAINER, not of a run: it stays true from the first
+		// out-of-memory kill until the container's next start, so it cannot say a later kill happened; the provider reads the daemon's oom events instead (FIX-2267).
+		OOMKilled bool `json:"OOMKilled"`
 	} `json:"State"`
 	ExecIDs json.RawMessage `json:"ExecIDs"` // absent when the daemon cannot list them; null when there are none
 	Mounts  []mountPoint    `json:"Mounts"`  // what the daemon reports as mounted in the container

@@ -23,7 +23,7 @@ const (
 )
 
 func (d *Daemon) stateOf(c *Container) map[string]any {
-	st := map[string]any{"Status": c.State}
+	st := map[string]any{"Status": c.State, "OOMKilled": c.OOMKilled}
 	if c.StartedAt != "" {
 		st["StartedAt"] = c.StartedAt
 	}

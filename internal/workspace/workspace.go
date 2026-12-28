@@ -190,7 +190,9 @@ const (
 	// ADR-038 A1 AG1 (D86 item 2 DQ1): the workspace agent's holder scan before a Claude start
 	ReasonSessionHeld = "workspace_session_held" // the agent found an interactive claude that holds the session's directory or one around it
 	// SHARE-1 (ADR-022 A2, task #2012): several agents in one workspace
-	ReasonRunsFull    = "workspace_runs_full"    // the workspace already runs max_runs agents at once: refused, not queued (DQ-3)
+	ReasonRunsFull = "workspace_runs_full" // the workspace already runs max_runs agents at once: refused, not queued (DQ-3)
+	// ReasonOutOfMemory is the error of a run during which the workspace's container ran out of memory (ADR-022 A2 5.5, OOM-SENTENCE): never a refusal, always a run's end.
+	ReasonOutOfMemory = "workspace_out_of_memory"
 	ReasonAgentExists = "workspace_agent_exists" // the agent's name is taken in the workspace
 	ReasonAgentBranch = "workspace_agent_branch" // cirak/<agent> cannot be made (the repository's own branch is named `cirak`)
 	ReasonAgentLayout = "workspace_agent_layout" // the workspace has the layout 1 (made before A2): it has the one agent main, and a second agent needs a new workspace
