@@ -80,6 +80,8 @@ func Sentence(word string, d *Detail) string {
 		return word + ": " + diskFull(d)
 	case "workspace_quota":
 		return word + ": " + quota(d)
+	case "workspace_out_of_memory":
+		return word + ": " + outOfMemory(d)
 	}
 	if s, ok := sentences[word]; ok {
 		return word + ": " + s

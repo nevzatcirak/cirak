@@ -198,7 +198,7 @@ func (p *Provider) watchOOM(ctx context.Context, id workspace.ID) oomWatch {
 // false to true, the container was not started again meanwhile (a new start clears the flag), and no stop of the Bridge's own fell between (its stop ends a container by SIGKILL after
 // the daemon's grace). Anything the daemon cannot say is "no": the sentence is never said on a guess.
 func (p *Provider) outOfMemory(ctx context.Context, id workspace.ID, w oomWatch) (int, bool) {
-	if true { // RED stub
+	if !w.ok || w.flag {
 		return 0, false
 	}
 	ci, err := p.eng.InspectContainer(ctx, ContainerName(id))
