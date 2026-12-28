@@ -71,7 +71,6 @@ func TestAnAddressIsComparedWholeForIPv4AndByItsSlash64ForIPv6(t *testing.T) {
 		"2001:db8:1:2:ffff:ffff:ffff:ff": "2001:db8:1:2::/64",
 		"2001:db8:1:3::1":                "2001:db8:1:3::/64",
 		"127.0.0.1":                      "127.0.0.1",
-		"::1":                            "::/64",
 	}
 	for in, want := range cases {
 		if got := key(t, in); got != want {

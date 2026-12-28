@@ -112,3 +112,21 @@ func TestThePageSourceSaysATestIsGoodOnlyWithinTenMinutes(t *testing.T) {
 		}
 	}
 }
+
+// NITS-26 (review #2260 P3-1): the source says there is room to link only under `both`; under `oidc` it never does, whatever the count (the view checks the mode too, the source must not rely on it).
+func TestThePageSourceSaysThereIsNoRoomToLinkUnderOidc(t *testing.T) {
+	r, _, _ := loginRig(t, "oidc")
+	env := func(k string) string {
+		if k == "CIRAK_CONSOLE_LOGIN_SOCKET" {
+			return "/run/cirak-login.sock"
+		}
+		return r.deps.env(k)
+	}
+	m, _ := pageOf(t, env, false)
+	if m.LinkRoom {
+		t.Errorf("room to link under oidc: %+v", m)
+	}
+	if m.State == "" || m.Problem || len(m.Missing) != 0 {
+		t.Fatalf("the rig did not give a readable oidc state: %+v", m)
+	}
+}

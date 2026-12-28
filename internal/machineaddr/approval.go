@@ -29,11 +29,24 @@ func Normalize(a netip.Addr) (Key, error) {
 	if a.Is4() {
 		return Key(a.String()), nil
 	}
+	// a client's source is never in ::/96 (IPv4-compatible, ::1, ::2 ...) nor in 64:ff9b::/96 (a NAT64 prefix is a destination range): all of them would share one /64 key (reviews #2257 P3-6, NITS-26)
+	if b := a.As16(); allZero(b[:12]) || (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && allZero(b[4:12])) {
+		return "", ErrNoAddress
+	}
 	p, err := a.Prefix(64)
 	if err != nil {
 		return "", ErrNoAddress
 	}
 	return Key(p.String()), nil
+}
+
+func allZero(b []byte) bool {
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Policy holds the numbers of sections 14.4 and 14.5. EVERY ONE IS THE RECORD'S PROPOSAL, for the maintainer's yes, except AuditEvery, which the
@@ -322,7 +335,8 @@ func (a *Approvals) Admit(at Attempt) Decision {
 	a.lock()
 	defer a.unlock()
 	now := a.now()
-	if !at.Proven || !at.Paired || at.Owner == "" || at.MachineID == "" {
+	// an id of no shape of a name is the same as an unpaired one: the ids go into audit lines and into the keys of the state (reviews #2257 P3-3, NITS-26)
+	if !at.Proven || !at.Paired || clean(at.Owner) == "" || clean(at.MachineID) == "" {
 		// nothing is stored per attempt: a count, and one line per AuditEvery with the count of the ones it stands for
 		if a.unpairedAt.IsZero() || now.Sub(a.unpairedAt) >= a.p.AuditEvery {
 			a.emit(Event{Name: "machine.unpaired_refused", Suppressed: a.unpairedSkip})
@@ -437,7 +451,7 @@ func (a *Approvals) Answer(owner, machineID string, k Key, ans Answer, by string
 		ev.Name = "machine.address_approved"
 	case Always:
 		if len(m.approved) >= a.p.MaxApproved {
-			res.Replaced = oldestUnused(m.approved)
+			res.Replaced = oldestUnused(m.approved, m.live, now)
 			delete(m.approved, res.Replaced)
 			ev.Replaced = string(res.Replaced)
 		}
@@ -458,12 +472,18 @@ func (a *Approvals) Answer(owner, machineID string, k Key, ans Answer, by string
 	return res, nil
 }
 
-func oldestUnused(m map[Key]*approval) Key {
+// oldestUnused is the approval the ninth "always" replaces. The approval a live connection came in by is in use now, whatever its lastUsed says (its end is its last use):
+// it is the newest, so a connection that has lasted long is never the one replaced (reviews #2256 P3-1, #2257 P3-8, NITS-26).
+func oldestUnused(m map[Key]*approval, live *Conn, now time.Time) Key {
 	var out Key
 	var at time.Time
 	for _, k := range sortedKeys(m) {
-		if ap := m[k]; out == "" || ap.lastUsed.Before(at) {
-			out, at = k, ap.lastUsed
+		used := m[k].lastUsed
+		if live != nil && live.Answer == Always && live.Key == k {
+			used = now
+		}
+		if out == "" || used.Before(at) {
+			out, at = k, used
 		}
 	}
 	return out
