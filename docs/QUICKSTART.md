@@ -48,7 +48,7 @@ cosign bundle of `checksums.txt` when `cosign` is on the PATH; a mismatch or a f
 sha256sum --ignore-missing -c checksums.txt
 cosign verify-blob \
   --bundle checksums.txt.sigstore.json \
-  --certificate-identity "https://github.com/nevzatcirak/cirak/.github/workflows/release.yml@refs/tags/v0.1.0" \
+  --certificate-identity "https://github.com/nevzatcirak/cirak/.github/workflows/release.yml@refs/tags/v0.1.0-rc.26" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   checksums.txt
 gh attestation verify cirak_linux_amd64.tar.gz -R nevzatcirak/cirak   # optional, needs gh

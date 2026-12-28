@@ -29,8 +29,10 @@ func TestTheReadmeSaysOnlyWhatIsTrue(t *testing.T) {
 		"releases/download/v0.1.0-rc.",                    // a release candidate is installed by its tag: GitHub's latest skips pre-releases
 		"--version v0.1.0-rc.",                            // install.sh's default is the latest release, which a pre-release is not
 		"(https://github.com/nevzatcirak/cirak/releases)", // where the newest tag is: the link itself, not the download URL
-		"once you choose the container runtime",           // the container is a choice
-		"docs/deploy/CONSOLE.md",                          // the console guide
+		"A GitHub login that you connect for an agent's own use does", // the connected login is given to the workspace
+		"When you set it up, a workspace also opens in VS Code",       // code-server is off by default
+		"once you choose the container runtime",                       // the container is a choice
+		"docs/deploy/CONSOLE.md",                                      // the console guide
 	} {
 		if !strings.Contains(readme, want) {
 			t.Errorf("the README does not say %q", want)

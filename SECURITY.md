@@ -14,7 +14,7 @@ This is the only way to report a vulnerability: the project has no security mail
 
 ## Supported versions
 
-Only the latest minor of the latest release gets fixes. Older lines may get none, and no backport is promised.
+Until v0.1.0, only the newest release candidate gets fixes.
 
 | Version | Supported |
 |---|---|

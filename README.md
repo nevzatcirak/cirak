@@ -18,7 +18,7 @@
 - **Work with the agents you already use.** Claude Code and OpenCode, with your own accounts.
 - **Get a pull request, not a pile of files.** When you ask, Cirak publishes an agent's work to a branch it names itself, `cirak/<workspace>/<agent>`, and opens a draft pull request. It never pushes to `main`.
 - **Keep it yours.** Cirak is a single program on your own server, with no database. Your code, your logins and your sessions stay there.
-- **See everything in the browser.** Sessions, changes, workspaces and settings in one console, on the phone too, and a workspace opens in VS Code in the browser.
+- **See everything in the browser.** Sessions, changes, workspaces and settings in one console, on the phone too. When you set it up, a workspace also opens in VS Code in the browser.
 
 ## Install
 
