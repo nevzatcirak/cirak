@@ -48,6 +48,7 @@ func TestTheUserGuidesKeepTheirDeveloperNotesUnderInternal(t *testing.T) {
 	}{
 		"docs/deploy/PUBLISHING_RUNBOOK.md": {"docs/internal/PUBLISHING.md", []string{"ADR-022-A3", "D150", "D158", "publish_protected", "CHECK-25"}},
 		"docs/deploy/OAUTH.md":              {"docs/internal/OAUTH.md", []string{"ADR-039", "ADR-019", "ADR-039-S6-live-check.md", "DQ-A1-1", "S6"}},
+		"docs/deploy/LOGIN_KEYCLOAK.md":     {"docs/internal/LOGIN_KEYCLOAK.md", []string{"#2303", "keycloak_ci_test.go", "52295287848", "ADR-031 A4", "D144", "loginwrite.go", "oidc.go", "KC-DQ-1", "Not changed, for the maintainer to decide", "A restart of the console is needed"}},
 	}
 	for f, g := range guides {
 		doc := read(t, f)
