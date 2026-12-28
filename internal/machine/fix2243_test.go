@@ -6,6 +6,9 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -58,6 +61,26 @@ func TestASmallOrderKeyIsNotAMachineKey(t *testing.T) {
 		if ValidPublicKey(ed25519.PublicKey(kb)) {
 			t.Errorf("ValidPublicKey accepted %s", k)
 		}
+	}
+	// a non-canonical alias (y + p) of a point that is a real key is refused too
+	aliases := 0
+	for y := 2; y < 19; y++ {
+		k := make([]byte, 32)
+		k[0] = byte(y)
+		if ValidPublicKey(ed25519.PublicKey(k)) {
+			alias := new(big.Int).Add(big.NewInt(int64(y)), edP).Bytes() // big endian, 32 bytes
+			le := make([]byte, 32)
+			for i := range alias {
+				le[len(alias)-1-i] = alias[i]
+			}
+			if ValidPublicKey(ed25519.PublicKey(le)) {
+				t.Errorf("the non-canonical alias of y=%d was accepted", y)
+			}
+			aliases++
+		}
+	}
+	if aliases == 0 {
+		t.Fatal("no small y is on the curve: the alias check proves nothing")
 	}
 	for i := 0; i < 20; i++ {
 		pub, _, _ := ed25519.GenerateKey(rand.Reader)
@@ -238,8 +261,24 @@ func TestTheChallengeEndpointWantsJSONAndNoOrigin(t *testing.T) {
 	if resp := do(t, r, "POST", "/v1/challenge", "", map[string]string{"Content-Type": "application/json"}, body); resp.StatusCode != http.StatusOK || !resp.Close {
 		t.Errorf("the agent's own request: %d, connection closed after it: %v", resp.StatusCode, resp.Close)
 	}
-	if resp := do(t, r, "GET", "/v1/control", "", map[string]string{"Connection": "Upgrade", "Upgrade": Version, "X-Cirak-Machine": "m-1", "Origin": "https://evil.example"}, nil); resp.StatusCode == http.StatusSwitchingProtocols {
+	// a fully valid signed request with an Origin is still refused, on the control route
+	ag := agentFor(r, "m-1")
+	mn := randHex(16)
+	ch, _ := ag.challenge(context.Background(), r.addr, mn)
+	if resp := rawUpgrade(t, r, "m-1", map[string]string{"Origin": "https://evil.example", "X-Cirak-Challenge": ch, "X-Cirak-Sig": sign(r.keys["m-1"], connectTranscript("m-1", mn, ch, r.addr))}, ""); resp.StatusCode == http.StatusSwitchingProtocols {
 		t.Error("an Origin on the control route")
+	}
+	// the answer says the connection ends after it (a keep-alive connection must not carry many requests): read it raw, as a client that did not ask to close
+	conn, err := net.Dial("tcp", r.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_, _ = conn.Write([]byte("POST /v1/challenge HTTP/1.1\r\nHost: " + r.addr + "\r\nContent-Type: application/json\r\nContent-Length: " + itoa(uint64(len(body))) + "\r\n\r\n" + string(body)))
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	raw, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil || raw.StatusCode != http.StatusOK || !raw.Close {
+		t.Errorf("a challenge on a keep-alive connection: %v close=%v", err, raw != nil && raw.Close)
 	}
 }
 
@@ -484,7 +523,7 @@ func TestAStreamThatArrivesAfterTheCallerGaveUpIsClosed(t *testing.T) {
 	}
 	w2.abandon()
 	_ = d.SetReadDeadline(time.Now().Add(time.Second))
-	if _, err := d.Read(make([]byte, 1)); err == nil || err.Error() == "i/o timeout" {
+	if _, err := d.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
 		t.Fatalf("the delivered connection was not closed: %v", err)
 	}
 }
