@@ -170,17 +170,20 @@ The merge is a call of the Bridge to GitHub with the Bridge's own credential and
 3. **Put the path of the token file in one variable** (the file the publishing form wrote: `publish.credential_file`, mode 0600; **run as the user that owns it**): `TOKEN_FILE=<that path>`. Then, for each call, feed the header to `curl` **through standard input**, so that the token is read inside the shell and never becomes an argument:
 
    ```sh
-   call() {  # call <url>: prints the HTTP status and the JSON; the token never leaves standard input
+   call() {  # call <url> <jq filter>: prints the HTTP code, then the filtered answer; the token never leaves standard input
+     body=$(mktemp) || return
      printf 'header = "Authorization: Bearer %s"\n' "$(cat "$TOKEN_FILE")" |
-       curl -sS -K - -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' -w '\nHTTP %{http_code}\n' "$1"
+       curl -sS -K - -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' -o "$body" -w 'HTTP %{http_code}\n' "$1"
+     jq "$2" "$body"
+     rm -f "$body"
    }
-   call https://api.github.com/repos/OWNER/REPO/commits/HEAD_SHA/check-runs | jq '{total_count, runs: [.check_runs[]? | {name, status, conclusion}]}'
-   call https://api.github.com/repos/OWNER/REPO/commits/HEAD_SHA/status | jq '{state, statuses: [.statuses[]? | {context, state}]}'
-   call https://api.github.com/repos/OWNER/REPO/pulls/NUMBER | jq '{mergeable, mergeable_state, draft}'
-   call https://api.github.com/repos/OWNER/REPO/rules/branches/BASE | jq '[.[] | {type, contexts: [.parameters.required_status_checks[]?.context]}]'
+   call https://api.github.com/repos/OWNER/REPO/commits/HEAD_SHA/check-runs '{total_count, runs: [.check_runs[]? | {name, status, conclusion}]}'
+   call https://api.github.com/repos/OWNER/REPO/commits/HEAD_SHA/status '{state, statuses: [.statuses[]? | {context, state}]}'
+   call https://api.github.com/repos/OWNER/REPO/pulls/NUMBER '{mergeable, mergeable_state, draft}'
+   call https://api.github.com/repos/OWNER/REPO/rules/branches/BASE '[.[] | {type, contexts: [.parameters.required_status_checks[]?.context]}]'
    ```
 
-   (`printf` is a shell builtin, so the token is not in any process's argument list; `curl -K -` reads its configuration, here one header line, from standard input.) Each `jq` filter keeps names and states only; **what these answers hold is not secret** (check names, states, the HTTP code), so **the table below may be pasted into the issue; the token, the file and the raw output of a `-v` run never are.** If the token ever appears in a terminal, a log or a chat, revoke it at GitHub at once and make another.
+   (`printf` is a shell builtin, so the token is not in any process's argument list; `curl -K -` reads its configuration, here one header line, from standard input.) The function prints the **HTTP code first** (the answer that tells 403 from 404 from 200) and then the answer cut by its `jq` filter to names and states only (the body goes to a throw-away file that holds no secret and is removed); **the function was run against a local test server with a fake token before it was written here, and the token was seen only in the request header** (an earlier form piped the code into `jq` and failed to parse it). Each filter keeps names and states only; **what these answers hold is not secret** (check names, states, the HTTP code), so **the table below may be pasted into the issue; the token, the file and the raw output of a `-v` run never are.** If the token ever appears in a terminal, a log or a chat, revoke it at GitHub at once and make another.
 4. **Fill this table, for both pull requests, and give it to the desk:**
 
    | Question | Green pull request | Red-check pull request |

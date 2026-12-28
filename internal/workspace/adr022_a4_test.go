@@ -19,7 +19,7 @@ func TestADR022A4SaysWhenChatMayMergeAndBuildsNothing(t *testing.T) {
 		"set only from the console", "never by a tool", "`merge_requests.json`", "**30 minutes**", "A new `POST` template on the projects socket", "`can_merge`",
 		// review #2360 (task #2367): the check-runs reading is first, with safe steps and a design for each answer
 		"**MRG-0 first: the maintainer reads the check runs", "### 11.1 MRG-0", "**Why first.**", "**never** on a command line", "**never** in a chat or an issue", "`-v`, `-i`, `--trace` or `--trace-ascii`", "TOKEN_FILE=", "`printf` is a shell builtin",
-		"`curl -K -`", "the token never leaves standard input", "revoke it at GitHub at once", "**Merging from Chat is not built for this repository.**", "**The Bridge claims no re-check of its own for check runs.**",
+		"`curl -K -`", "the token never leaves standard input", "prints the HTTP code, then the filtered answer", "the **HTTP code first**", "an earlier form piped the code into `jq` and failed to parse it", "-o \"$body\"", "revoke it at GitHub at once", "**Merging from Chat is not built for this repository.**", "**The Bridge claims no re-check of its own for check runs.**",
 		"**UNVERIFIED**", "Whether `mergeable_state` takes a red or missing REQUIRED CHECK RUN into account", "UNVERIFIED that GitHub counts a required check run", "this record names no number", "`GET /repos/{o}/{r}`",
 		"**fixed text `Cirak: pull request #<n>`**", "no text of the agent's is in the merge commit", "`changed_files`", "**a declined head is blocked for an hour**", "**or set again**", "`cirak-` part is how the Bridge knows its own", "DQ-MRG-8", "DQ-MRG-9", "is not offered for such a repository.**",
 		// the rules (section 4): each with its word, and fail closed
