@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const wantCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+const wantCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 func serve(h http.Handler, method, target, host string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, target, nil)

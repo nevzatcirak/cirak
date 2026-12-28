@@ -147,7 +147,7 @@ func TestV2S1CSPAndNoInlineOnEveryPage(t *testing.T) {
 			t.Errorf("%s: CSP = %q", target, got)
 		}
 	}
-	const section3 = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+	const section3 = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 	if contentSecurityPolicy != section3 {
 		t.Errorf("the CSP constant is not the string of ADR-023 section 3: %q", contentSecurityPolicy)
 	}
@@ -159,7 +159,7 @@ func TestV2S1AccessibilityStructureOnEveryPage(t *testing.T) {
 		for _, want := range []string{
 			`<html lang="en"`, `<meta name="viewport" content="width=device-width, initial-scale=1">`, `<meta name="description" content="`,
 			`<a class="skip" href="#content">Skip to content</a>`, `<header class="topbar">`, `<nav aria-label="Main">`,
-			`<main id="content" tabindex="-1" class="wrap"`, `<span class="brand">Cirak</span>`, `<link rel="stylesheet" href="/dashboard.css">`,
+			`<main id="content" tabindex="-1" class="wrap"`, `<span class="brand">cirak</span>`, `<link rel="stylesheet" href="/dashboard.css">`,
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: lacks %q", name, want)
@@ -168,10 +168,14 @@ func TestV2S1AccessibilityStructureOnEveryPage(t *testing.T) {
 		if n := strings.Count(body, "<h1"); n != 1 {
 			t.Errorf("%s: %d h1 elements, want 1", name, n)
 		}
-		// ADR-023 A2 S3: the Executions and Catalog pages left the nav (they keep their routes), so they mark no destination; every other page marks one
-		offNav := strings.HasPrefix(name, "executions") || strings.HasPrefix(name, "catalog")
-		if n := strings.Count(body, `aria-current="page"`); n > 1 || (n == 0 && !offNav) {
-			t.Errorf("%s: %d aria-current links (exactly 1, or 0 on a page that is not in the nav)", name, n)
+		// CONSOLE-S1: every page is in one of the four places, so the main menu marks exactly one; the section row marks the page itself when the place has a row
+		main := body[strings.Index(body, `<nav aria-label="Main">`):]
+		main = main[:strings.Index(main, "</nav>")]
+		if n := strings.Count(main, `aria-current="page"`); n != 1 {
+			t.Errorf("%s: %d current places in the main menu, want 1", name, n)
+		}
+		if n := strings.Count(body, `aria-current="page"`); n > 2 {
+			t.Errorf("%s: %d aria-current links (the place and, in the section row, the page)", name, n)
 		}
 		if strings.Index(body, `class="skip"`) > strings.Index(body, `<header`) {
 			t.Errorf("%s: the skip link is not the first thing in the body", name)
@@ -250,12 +254,12 @@ func TestV2S1ShellHasOnlyExistingDestinations(t *testing.T) {
 		if !strings.Contains(body, `<details class="menu" id="menu" open data-narrow="60rem">`) {
 			t.Errorf("%s: the menu is not open without script", name)
 		}
-		// ADR-023 A2 S3: four destinations (Overview, Sessions, Audit, Health), in this order, and nothing else is in the menu
+		// CONSOLE-S1: four places (Home, Projects, History, Settings), in this order, and nothing else is in the menu; with no source behind them they land on the first page that exists
 		var got []string
 		for _, l := range links {
 			got = append(got, l[1])
 		}
-		if strings.Join(got, " ") != "/ /sessions /audit /health" {
+		if strings.Join(got, " ") != "/ /catalog /sessions /health" {
 			t.Errorf("%s: the menu is %v", name, got)
 		}
 	}

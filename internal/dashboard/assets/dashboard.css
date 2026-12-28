@@ -4,36 +4,55 @@
 /* Hallmark · pre-emit critique: P3 H4 E3 S4 R4 V3 · weakest: E, the mock has not been rendered in a browser; checked by sloplint and by the contrast script only · A2 S1: the S4 timeline CSS is on the --space-* tokens (gates 24a, 24b), no card inside a card (gate 4), no middle dot (gate 63), no accent word in a heading (gate 38iii), nowrap on long buttons (gate 49) */
 /* Hallmark · waive 7b · stamp surface: absolute, genre modern-minimal allows #fff paper, no tinted base is derived · the maintainer's light paper token is pure white and the dashboard keeps it as its card surface and as text on the primary colour */
 /* Embedded copy of the reference stylesheet under docs/design (ADR-023 A1, D31 Q10): dark default, the light theme by media query and by the toggle (slice S3b). */
+/* CONSOLE-S1 (D178): Schibsted Grotesk (SIL OFL 1.1, /fonts/OFL.txt), served by the console itself; the CSP's font-src is 'self'. Two subsets: the Latin one is always fetched, the extended one (Turkish and the other Latin-extended letters) only when a page uses a letter of it. */
+@font-face {
+  font-family: "Schibsted Grotesk";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/schibsted-grotesk-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F;
+}
+@font-face {
+  font-family: "Schibsted Grotesk";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/schibsted-grotesk-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root {
   color-scheme: dark light;
-  --bg: #121212;
-  --surface-low: #1a1a1a;
-  --surface: #1e1e1e;
-  --surface-high: #242424;
-  --text: #e0e0e0;
-  --text-muted: #a6a6a6;
-  --hairline: #333333;
-  --primary: #82b1ff;
-  --on-primary: #0d1b3e;
-  --primary-active: #6a9cf5;
-  --secondary: #b388ff;
-  --ok: #81c784;
-  --warn: #ffb74d;
-  --error: #e57373;
-  --info: #64b5f6;
-  --input-border: #8a8a8a;
-  --chip-ok: #81c784;
-  --chip-info: #64b5f6;
-  --chip-secondary: #b388ff;
-  --chip-error: #ef9a9a;
-  --chip-warn: #ffb74d;
-  --chip-neutral: #e0e0e0;
-  --tint-ok: rgb(129 199 132 / 0.14);
-  --tint-info: rgb(100 181 246 / 0.14);
-  --tint-secondary: rgb(179 136 255 / 0.14);
-  --tint-error: rgb(239 154 154 / 0.14);
-  --tint-warn: rgb(255 183 77 / 0.14);
-  --tint-neutral: rgb(224 224 224 / 0.14);
+  --bg: #122024;
+  --surface-low: #162A2F;
+  --surface: #122024;
+  --surface-high: #1F3D40;
+  --text: #E8F0F0;
+  --text-muted: #A3B6B9;
+  --hairline: #2C4247;
+  --primary: #7CCFCB;
+  --on-primary: #122024;
+  --primary-active: #9ADBD7;
+  --secondary: #C9B8F0;
+  --ok: #8BD6A0;
+  --warn: #F2B824;
+  --error: #F08A8A;
+  --info: #7CCFCB;
+  --attention: #F2B824;
+  --input-border: #7F9498;
+  --chip-ok: #8BD6A0;
+  --chip-info: #7CCFCB;
+  --chip-secondary: #C9B8F0;
+  --chip-error: #F5A3A3;
+  --chip-warn: #F2B824;
+  --chip-neutral: #E8F0F0;
+  --tint-ok: rgb(139 214 160 / 0.14);
+  --tint-info: rgb(124 207 203 / 0.14);
+  --tint-secondary: rgb(201 184 240 / 0.14);
+  --tint-error: rgb(245 163 163 / 0.14);
+  --tint-warn: rgb(242 184 36 / 0.14);
+  --tint-neutral: rgb(232 240 240 / 0.14);
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -48,7 +67,7 @@
   --hit: 44px;
   --topbar-h: 48px;
   --page-max: 96rem;
-  --font: system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --fs-0: 0.75rem;
   --fs-1: 0.875rem;
@@ -62,68 +81,70 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
     color-scheme: light;
-    --bg: #fafafa;
-    --surface-low: #f2f2f2;
-    --surface: #ffffff;
-    --surface-high: #ffffff;
-    --text: #212121;
-    --text-muted: #595959;
-    --hairline: #e0e0e0;
-    --primary: #2962ff;
-    --on-primary: #ffffff;
-    --primary-active: #1a4fd6;
-    --secondary: #6200ea;
-    --ok: #1b5e20;
-    --warn: #9a4700;
-    --error: #c62828;
-    --info: #01579b;
-    --input-border: #767676;
-    --chip-ok: #1b5e20;
-    --chip-info: #01579b;
-    --chip-secondary: #6200ea;
-    --chip-error: #b71c1c;
-    --chip-warn: #9a4700;
-    --chip-neutral: #212121;
+    --bg: #FFFFFF;
+    --surface-low: #F2F7F7;
+    --surface: #FFFFFF;
+    --surface-high: #FFFFFF;
+    --text: #17262B;
+    --text-muted: #4A5E63;
+    --hairline: #D5DFDF;
+    --primary: #0B5A5E;
+    --on-primary: #FFFFFF;
+    --primary-active: #07454A;
+    --secondary: #5B3FA0;
+    --ok: #1B5E20;
+    --warn: #8A5A00;
+    --error: #B3261E;
+    --info: #0B5A5E;
+    --attention: #F2B824;
+  --input-border: #6B8084;
+    --chip-ok: #1B5E20;
+    --chip-info: #0B5A5E;
+    --chip-secondary: #5B3FA0;
+    --chip-error: #9F1C16;
+    --chip-warn: #8A5A00;
+    --chip-neutral: #17262B;
     --tint-ok: rgb(27 94 32 / 0.14);
-    --tint-info: rgb(1 87 155 / 0.14);
-    --tint-secondary: rgb(98 0 234 / 0.14);
-    --tint-error: rgb(183 28 28 / 0.14);
-    --tint-warn: rgb(154 71 0 / 0.14);
-    --tint-neutral: rgb(33 33 33 / 0.14);
+    --tint-info: rgb(11 90 94 / 0.14);
+    --tint-secondary: rgb(91 63 160 / 0.14);
+    --tint-error: rgb(159 28 22 / 0.14);
+    --tint-warn: rgb(138 90 0 / 0.14);
+    --tint-neutral: rgb(23 38 43 / 0.14);
   }
 }
 
 :root[data-theme="dark"] { color-scheme: dark; }
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #fafafa;
-  --surface-low: #f2f2f2;
-  --surface: #ffffff;
-  --surface-high: #ffffff;
-  --text: #212121;
-  --text-muted: #595959;
-  --hairline: #e0e0e0;
-  --primary: #2962ff;
-  --on-primary: #ffffff;
-  --primary-active: #1a4fd6;
-  --secondary: #6200ea;
-  --ok: #1b5e20;
-  --warn: #9a4700;
-  --error: #c62828;
-  --info: #01579b;
-  --input-border: #767676;
-  --chip-ok: #1b5e20;
-  --chip-info: #01579b;
-  --chip-secondary: #6200ea;
-  --chip-error: #b71c1c;
-  --chip-warn: #9a4700;
-  --chip-neutral: #212121;
+  --bg: #FFFFFF;
+  --surface-low: #F2F7F7;
+  --surface: #FFFFFF;
+  --surface-high: #FFFFFF;
+  --text: #17262B;
+  --text-muted: #4A5E63;
+  --hairline: #D5DFDF;
+  --primary: #0B5A5E;
+  --on-primary: #FFFFFF;
+  --primary-active: #07454A;
+  --secondary: #5B3FA0;
+  --ok: #1B5E20;
+  --warn: #8A5A00;
+  --error: #B3261E;
+  --info: #0B5A5E;
+  --attention: #F2B824;
+  --input-border: #6B8084;
+  --chip-ok: #1B5E20;
+  --chip-info: #0B5A5E;
+  --chip-secondary: #5B3FA0;
+  --chip-error: #9F1C16;
+  --chip-warn: #8A5A00;
+  --chip-neutral: #17262B;
   --tint-ok: rgb(27 94 32 / 0.14);
-  --tint-info: rgb(1 87 155 / 0.14);
-  --tint-secondary: rgb(98 0 234 / 0.14);
-  --tint-error: rgb(183 28 28 / 0.14);
-  --tint-warn: rgb(154 71 0 / 0.14);
-  --tint-neutral: rgb(33 33 33 / 0.14);
+  --tint-info: rgb(11 90 94 / 0.14);
+  --tint-secondary: rgb(91 63 160 / 0.14);
+  --tint-error: rgb(159 28 22 / 0.14);
+  --tint-warn: rgb(138 90 0 / 0.14);
+  --tint-neutral: rgb(23 38 43 / 0.14);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -547,3 +568,29 @@ a.chip-link:hover, a.ob-link:hover, a.hero-link:hover { text-decoration: underli
 .ws-card ul { margin: 0; padding-left: var(--space-4); }
 .ws-card code, .ws-meta { overflow-wrap: anywhere; }
 .ws-meta { margin: 0 0 var(--space-2); }
+
+/* CONSOLE-S1 (D172, D174, D175, D178): the new shell. Lines and space divide, not cards; the wordmark is `cirak`; the four places are text links, the current one in the action colour; the section row holds the old pages of a place. Yellow (--attention) is only for what waits for a person. */
+body { font-size: 1rem; line-height: 1.4; }
+.topbar { background: var(--bg); }
+.brand { font-size: 1.375rem; margin-inline-end: var(--space-5); line-height: var(--hit); }
+.bar > nav ul { list-style: none; margin: 0; padding: 0; display: flex; gap: var(--space-4); }
+.bar > nav a { display: inline-flex; align-items: center; min-height: var(--hit); padding: 0 var(--space-2); color: var(--text-muted); font-weight: 400; text-decoration: none; }
+.bar > nav a:hover { color: var(--text); }
+.bar > nav a[aria-current="page"] { color: var(--primary); font-weight: 700; }
+.subnav { padding-block: 0 var(--space-2); }
+.subnav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+.subnav a { display: inline-flex; align-items: center; min-height: var(--ctl-h); color: var(--text-muted); text-decoration: none; }
+.subnav a:hover { color: var(--text); }
+.subnav a[aria-current="page"] { color: var(--primary); font-weight: 600; text-decoration: underline; text-underline-offset: 0.3em; }
+.card { background: none; border: 0; border-top: 1px solid var(--hairline); border-radius: 0; padding: var(--space-4) 0; }
+.cards { gap: 0; }
+h1 { font-weight: 600; }
+/* The phone (under 60rem): the four places are the bar at the bottom of the screen, as in the approved screens; the rest of the header is the name and "More". */
+@media (max-width: 59.99rem) {
+  .subnav { padding-block: 0 var(--space-1); }
+  .menu[open] .menu-body { background: var(--bg); }
+  .bar > nav { position: fixed; inset: auto 0 0 0; z-index: 5; background: var(--bg); border-top: 1px solid var(--hairline); padding: var(--space-1) var(--space-4) calc(var(--space-1) + env(safe-area-inset-bottom)); }
+  .bar > nav ul { justify-content: space-between; }
+  .bar > nav a { justify-content: center; flex: 1 1 0; }
+  body { padding-bottom: calc(var(--hit) + var(--space-5)); }
+}

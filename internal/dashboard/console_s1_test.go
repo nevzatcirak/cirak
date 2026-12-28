@@ -1,0 +1,196 @@
+package dashboard
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// CONSOLE-S1 (task #2359, D172, D174, D178): the new shell. Four places, a section row for the old pages, a typeface served by the console itself with
+// font-src 'self' as the only change of the CSP, the green palette in both themes.
+
+var navRe = regexp.MustCompile(`<nav aria-label="Main"><ul>\n((?:<li><a href="[^"]*"(?: aria-current="page")?>[^<]*</a></li>\n)+)</ul></nav>`)
+
+func placesOf(t *testing.T, body string) []string {
+	t.Helper()
+	m := navRe.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("no main menu in:\n%.600s", body)
+	}
+	var out []string
+	for _, l := range regexp.MustCompile(`<li><a href="([^"]*)"( aria-current="page")?>([^<]*)</a></li>`).FindAllStringSubmatch(m[1], -1) {
+		cur := ""
+		if l[2] != "" {
+			cur = "*"
+		}
+		out = append(out, l[3]+"="+l[1]+cur)
+	}
+	return out
+}
+
+func TestS1TheMenuIsFourPlacesAndTheCurrentOneIsMarked(t *testing.T) {
+	h := v2Handler(&fakeSource{rows: v2Rows()})
+	for _, c := range []struct {
+		target string
+		want   string
+	}{
+		{"/", "Home=/*,Projects=/catalog,History=/sessions,Settings=/health"},
+		{"/sessions", "Home=/,Projects=/catalog,History=/sessions*,Settings=/health"},
+		{"/audit", "Home=/,Projects=/catalog,History=/sessions*,Settings=/health"},
+		{"/executions", "Home=/,Projects=/catalog,History=/sessions*,Settings=/health"},
+		{"/catalog", "Home=/,Projects=/catalog*,History=/sessions,Settings=/health"},
+		{"/health", "Home=/,Projects=/catalog,History=/sessions,Settings=/health*"},
+	} {
+		code, body, _ := v2Get(t, h, c.target)
+		if code != 200 {
+			t.Fatalf("%s: %d", c.target, code)
+		}
+		if got := strings.Join(placesOf(t, body), ","); got != c.want {
+			t.Errorf("%s: menu = %s, want %s", c.target, got, c.want)
+		}
+		if strings.Contains(body, `<a href="/">Overview</a>`) || strings.Contains(body, `<a href="/audit">Audit</a></li>\n<li><a href="/health"`) {
+			t.Errorf("%s: the old menu is still there", c.target)
+		}
+		if !strings.Contains(body, `<span class="brand">cirak</span>`) {
+			t.Errorf("%s: the wordmark is not `cirak`", c.target)
+		}
+	}
+}
+
+func TestS1TheSectionRowKeepsEveryOldPageReachable(t *testing.T) {
+	h := v2Handler(&fakeSource{rows: v2Rows()})
+	for _, c := range []struct {
+		target string
+		want   []string
+		absent []string
+	}{
+		{"/sessions", []string{`<a href="/sessions" aria-current="page">Sessions</a>`, `<a href="/executions">Executions</a>`, `<a href="/audit">Audit</a>`}, nil},
+		{"/audit", []string{`<a href="/sessions">Sessions</a>`, `<a href="/audit" aria-current="page">Audit</a>`}, nil},
+		{"/catalog", nil, []string{`aria-label="This place"`}}, // one page only on this console: no row
+		{"/", nil, []string{`aria-label="This place"`}},
+		{"/health", nil, []string{`aria-label="This place"`}},
+	} {
+		_, body, _ := v2Get(t, h, c.target)
+		for _, w := range c.want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s: lacks %s", c.target, w)
+			}
+		}
+		for _, w := range c.absent {
+			if strings.Contains(body, w) {
+				t.Errorf("%s: has %s", c.target, w)
+			}
+		}
+	}
+}
+
+func TestS1EveryOldRouteStillAnswers(t *testing.T) {
+	h := v2Handler(&fakeSource{rows: v2Rows()})
+	for _, target := range []string{"/", "/sessions", "/executions", "/catalog", "/audit", "/health", "/api/state", "/dashboard.css", "/theme.js"} {
+		if code, _, _ := v2Get(t, h, target); code != 200 {
+			t.Errorf("%s: %d", target, code)
+		}
+	}
+}
+
+func TestS1TheTypefaceIsServedByTheConsoleAndTheCSPGainsOnlyFontSrc(t *testing.T) {
+	const want = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+	if contentSecurityPolicy != want {
+		t.Fatalf("CSP = %q", contentSecurityPolicy)
+	}
+	// the old policy with font-src 'self' taken out is the old policy, directive for directive
+	old := strings.Replace(contentSecurityPolicy, " font-src 'self';", "", 1)
+	if old != "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" {
+		t.Errorf("something else changed: %q", old)
+	}
+	h := v2Handler(&fakeSource{rows: v2Rows()})
+	for _, f := range []string{"/fonts/schibsted-grotesk-latin.woff2", "/fonts/schibsted-grotesk-latin-ext.woff2"} {
+		code, body, hdr := v2Get(t, h, f)
+		if code != 200 || hdr.Get("Content-Type") != "font/woff2" || !strings.HasPrefix(body, "wOF2") {
+			t.Errorf("%s: %d %q %.4q", f, code, hdr.Get("Content-Type"), body)
+		}
+		if hdr.Get("Content-Security-Policy") != contentSecurityPolicy || hdr.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s: security headers", f)
+		}
+		if len(body) > 64<<10 {
+			t.Errorf("%s: %d bytes", f, len(body))
+		}
+	}
+	code, lic, hdr := v2Get(t, h, "/fonts/OFL.txt")
+	if code != 200 || !strings.HasPrefix(hdr.Get("Content-Type"), "text/plain") || !strings.Contains(lic, "SIL OPEN FONT LICENSE Version 1.1") || !strings.Contains(lic, "Schibsted-Grotesk Project Authors") {
+		t.Errorf("licence: %d %q", code, hdr.Get("Content-Type"))
+	}
+	// a font is never POSTed
+	if code, _, _ := v2Post(t, h, "/fonts/OFL.txt"); code != 405 {
+		t.Errorf("POST font: %d", code)
+	}
+}
+
+func TestS1TheStylesheetNamesOnlyFontsOfThisOriginAndNoBlue(t *testing.T) {
+	h := v2Handler(&fakeSource{rows: v2Rows()})
+	_, css, _ := v2Get(t, h, "/dashboard.css")
+	for _, w := range []string{"@font-face", `font-family: "Schibsted Grotesk"`, "/fonts/schibsted-grotesk-latin.woff2", "/fonts/schibsted-grotesk-latin-ext.woff2", "unicode-range", "font-display: swap",
+		"--primary: #0B5A5E", "--primary: #7CCFCB", "--attention: #F2B824"} {
+		if !strings.Contains(css, w) {
+			t.Errorf("css lacks %q", w)
+		}
+	}
+	for _, u := range regexp.MustCompile(`url\(([^)]*)\)`).FindAllStringSubmatch(css, -1) {
+		if v := strings.Trim(u[1], `"'`); !strings.HasPrefix(v, "/fonts/") && !strings.HasPrefix(v, "#") { // a font of this origin, or a fragment of the page's own SVG
+			t.Errorf("css url(%s) is not a font of this origin", u[1])
+		}
+	}
+	for _, blue := range []string{"#82b1ff", "#2962ff", "#64b5f6", "#01579b", "#6a9cf5", "#1a4fd6"} {
+		if strings.Contains(strings.ToLower(css), blue) {
+			t.Errorf("css still has the blue %s", blue)
+		}
+	}
+	if strings.Contains(css, "googleapis") || strings.Contains(css, "gstatic") || strings.Contains(css, "http://") || strings.Contains(css, "https://") {
+		t.Error("css names another origin")
+	}
+}
+
+func v2Post(t *testing.T, h http.Handler, target string) (int, string, http.Header) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, target, nil))
+	return rec.Code, rec.Body.String(), rec.Header()
+}
+
+// With every source there (the console of a real Bridge) the places land on the first page that exists, and the section row lists the old pages of the place.
+func TestS1PlacesAndSectionsWithEverySource(t *testing.T) {
+	str := func(items []navItem) string {
+		var out []string
+		for _, i := range items {
+			c := ""
+			if i.Current {
+				c = "*"
+			}
+			out = append(out, i.Label+"="+i.Href+c)
+		}
+		return strings.Join(out, ",")
+	}
+	for _, c := range []struct{ active, places, section string }{
+		{"overview", "Home=/*,Projects=/projects,History=/sessions,Settings=/profiles", ""},
+		{"projects", "Home=/,Projects=/projects*,History=/sessions,Settings=/profiles", "Projects=/projects*,Workspaces=/workspaces,Catalog=/catalog"},
+		{"workspaces", "Home=/,Projects=/projects*,History=/sessions,Settings=/profiles", "Projects=/projects,Workspaces=/workspaces*,Catalog=/catalog"},
+		{"sessions", "Home=/,Projects=/projects,History=/sessions*,Settings=/profiles", "Sessions=/sessions*,Executions=/executions,Audit=/audit"},
+		{"profiles", "Home=/,Projects=/projects,History=/sessions,Settings=/profiles*", "Profiles=/profiles*,Sign-in=/signin,Health=/health"},
+		{"signin", "Home=/,Projects=/projects,History=/sessions,Settings=/profiles*", "Profiles=/profiles,Sign-in=/signin*,Health=/health"},
+		{"health", "Home=/,Projects=/projects,History=/sessions,Settings=/profiles*", "Profiles=/profiles,Sign-in=/signin,Health=/health*"},
+		{"", "Home=/,Projects=/projects,History=/sessions,Settings=/profiles", ""}, // the extension and worker pages: no current place
+	} {
+		if got := str(navPlaces(c.active, true, true, true, true)); got != c.places {
+			t.Errorf("%q: places = %s, want %s", c.active, got, c.places)
+		}
+		if got := str(navSection(c.active, true, true, true, true)); got != c.section {
+			t.Errorf("%q: section = %s, want %s", c.active, got, c.section)
+		}
+	}
+	// no workspaces, no projects: Projects lands on the catalog; no profile store and no login: Settings lands on Health
+	if got := str(navPlaces("overview", false, false, false, false)); got != "Home=/*,Projects=/catalog,History=/sessions,Settings=/health" {
+		t.Errorf("bare console: %s", got)
+	}
+}

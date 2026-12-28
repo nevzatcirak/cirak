@@ -119,7 +119,7 @@ func TestV3S3NavHasFourDestinationsInOrder(t *testing.T) {
 		for _, m := range nav.FindAllStringSubmatch(navOf(body), -1) {
 			got = append(got, m[1]+"="+m[3])
 		}
-		if strings.Join(got, "|") != "/=Overview|/sessions=Sessions|/audit=Audit|/health=Health" {
+		if strings.Join(got, "|") != "/=Home|/catalog=Projects|/sessions=History|/health=Settings" {
 			t.Errorf("page %s: nav is %v", name, got)
 		}
 	}
@@ -132,19 +132,19 @@ func TestV3S3NavHasFourDestinationsInOrder(t *testing.T) {
 		}
 		return strings.Join(cur, ",")
 	}
-	if c := current(pages["sessions"]); c != "Sessions" {
+	if c := current(pages["sessions"]); c != "History" {
 		t.Errorf("on /sessions the current destination is %q", c)
 	}
-	if c := current(pages["list"]); c != "Sessions" {
+	if c := current(pages["list"]); c != "History" {
 		t.Errorf("on the list (now /sessions) the current destination is %q", c)
 	}
-	if c := current(pages["overview"]); c != "Overview" {
+	if c := current(pages["overview"]); c != "Home" {
 		t.Errorf("on the Overview (/ after S4) the current destination is %q", c)
 	}
-	if c := current(pages["detail"]); c != "Sessions" {
+	if c := current(pages["detail"]); c != "History" {
 		t.Errorf("on a session page the current destination is %q", c)
 	}
-	if c := current(pages["audit"]); c != "Audit" {
+	if c := current(pages["audit"]); c != "History" {
 		t.Errorf("on /audit the current destination is %q", c)
 	}
 }

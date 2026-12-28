@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/theme.js
+//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt
 var assets embed.FS
 
 // The script files (ADR-023 A1.6, D34): a shared core that every page loads and one script per page kind, loaded
@@ -61,7 +61,7 @@ var scriptFiles = []string{scriptCore, scriptList, scriptDetail, scriptAudit}
 var allScripts = append(append([]string{}, scriptFiles...), scriptTheme, scriptExtensions, scriptTranscript, scriptProfiles, scriptConnections, scriptWorkspaces, scriptProjects, scriptWsActions, scriptPublish, scriptSignin, scriptAgents)
 
 // contentSecurityPolicy is the ADR-023 section 3 policy, verbatim.
-const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 // DefaultHosts is the Host allowlist for the TCP transport (ADR-023 T3, T9).
 var DefaultHosts = []string{"localhost", "127.0.0.1", "[::1]"}
@@ -195,6 +195,11 @@ func routes(src Source, opts Options) []Route {
 		{Path: "/api/audit", Methods: getHead, Handler: d.auditJSONHandler()},
 		{Path: "/dashboard.css", Methods: getHead, Handler: assetHandler("assets/dashboard.css", "text/css; charset=utf-8")},
 	}
+	// CONSOLE-S1 (D178): the typeface, served by the console itself with its licence; font-src 'self' is the CSP's only new word.
+	table = append(table,
+		Route{Path: "/fonts/schibsted-grotesk-latin.woff2", Methods: getHead, Handler: assetHandler("assets/fonts/schibsted-grotesk-latin.woff2", "font/woff2")},
+		Route{Path: "/fonts/schibsted-grotesk-latin-ext.woff2", Methods: getHead, Handler: assetHandler("assets/fonts/schibsted-grotesk-latin-ext.woff2", "font/woff2")},
+		Route{Path: "/fonts/OFL.txt", Methods: getHead, Handler: assetHandler("assets/fonts/OFL.txt", "text/plain; charset=utf-8")})
 	for _, name := range allScripts {
 		table = append(table, Route{Path: "/" + name, Methods: getHead, Handler: assetHandler("assets/"+name, "text/javascript; charset=utf-8")})
 	}

@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const menuOpen = `<details class="menu" id="menu" open data-narrow="60rem"><summary>Menu</summary><div class="menu-body"><nav aria-label="Main">`
+const menuOpen = `<details class="menu" id="menu" open data-narrow="60rem"><summary>More</summary><div class="menu-body"><div class="menu-extra">`
 
 // topbar returns the header of a page and its three parts: what sits in the row (outside the menu), and the menu's extra block.
 func topbarParts(t *testing.T, name, body string) (row, extra string) {
@@ -51,7 +51,7 @@ func TestPhoneTheHeaderRowHoldsTheNameTheMenuAndNothingElse(t *testing.T) {
 		if !strings.Contains(extra, `id="theme"`) || !strings.Contains(extra, "Read-only") {
 			t.Errorf("%s: the menu lacks the theme button or Read-only:\n%s", name, extra)
 		}
-		if !strings.Contains(row, `<span class="brand">Cirak</span>`) {
+		if !strings.Contains(row, `<span class="brand">cirak</span>`) {
 			t.Errorf("%s: the name is not in the row", name)
 		}
 		if strings.Count(body, `id="theme"`) != 1 {
