@@ -68,3 +68,28 @@ func TestTheUserGuidesKeepTheirDeveloperNotesUnderInternal(t *testing.T) {
 		}
 	}
 }
+
+// README-USER item 3 (task #2354): the console's guide is a page of steps for the person who sets it up; the operator's runbook it was (keys of every socket, the proxy's
+// exact flags, the acceptance checklist, the rc findings) is kept whole in docs/internal/CONSOLE.md.
+func TestTheConsoleGuideIsStepsAndTheRunbookIsKept(t *testing.T) {
+	g := read(t, "docs/deploy/CONSOLE.md")
+	for _, re := range []string{`ADR-\d`, `\bD\d{2,3}\b`, `#\d{3,}`, `[a-z_]+\.go\b`, `UNVERIFIED`, `\b[A-Z]{2,}-[A-Z0-9]+-?\d`} {
+		if m := regexp.MustCompile(re).FindString(g); m != "" {
+			t.Errorf("the console guide holds an inner reference %q", m)
+		}
+	}
+	for _, w := range []string{"## 1. ", "## 2. ", "## 3. ", "`cirak console serve`", "`console.gate_secret_file`", "`console.allowed_identities`", "`dashboard.socket`", "LOGIN_KEYCLOAK.md", "../internal/CONSOLE.md", "MFA"} {
+		if !strings.Contains(g, w) {
+			t.Errorf("the console guide does not say %q", w)
+		}
+	}
+	if n := strings.Count(g, "\n"); n > 160 {
+		t.Errorf("the console guide has %d lines", n)
+	}
+	rb := read(t, "docs/internal/CONSOLE.md")
+	for _, w := range []string{"## Acceptance checklist", "## Prepared change", "| `console.extensions_socket` |", "Same-uid rule"} {
+		if !strings.Contains(rb, w) {
+			t.Errorf("the runbook in docs/internal/CONSOLE.md lacks %q", w)
+		}
+	}
+}
