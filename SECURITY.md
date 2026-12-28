@@ -18,8 +18,8 @@ Only the latest minor of the latest release gets fixes. Older lines may get none
 
 | Version | Supported |
 |---|---|
-| 0.1.x (latest minor) | Yes |
-| < 0.1.0 | No |
+| the newest release candidate of 0.1.0 | Yes |
+| older release candidates | No |
 
 Cirak is supported on Linux (x86-64 and ARM64). macOS builds are experimental; Windows is not supported (use WSL2).
 

@@ -18,7 +18,7 @@
 - **Work with the agents you already use.** Claude Code and OpenCode, with your own accounts.
 - **Get a pull request, not a pile of files.** When you ask, Cirak publishes an agent's work to a branch it names itself, `cirak/<workspace>/<agent>`, and opens a draft pull request. It never pushes to `main`.
 - **Keep it yours.** Cirak is a single program on your own server, with no database. Your code, your logins and your sessions stay there.
-- **See everything in the browser.** Sessions, changes, workspaces and settings in one console, on the phone too, with VS Code one click away.
+- **See everything in the browser.** Sessions, changes, workspaces and settings in one console, on the phone too, and a workspace opens in VS Code in the browser.
 
 ## Install
 
@@ -65,7 +65,7 @@ The [quickstart](docs/QUICKSTART.md) takes you through each step.
 - Cirak listens only on your own machine until you decide otherwise. Claude reaches it only with a token, and the console only through your sign-in (your reverse proxy's, or a provider such as Keycloak).
 - With the container runtime, an agent writes files and runs commands in a container, not on your server.
 - A token you paste into the console is never shown again, not on a page and not in the chat.
-- Publishing is off until you switch it on, for each project. An agent in a container never sees your GitHub token; the publishing guide says how to protect `main` from an agent that runs as your own user.
+- Publishing is off until you switch it on, for each project. The token Cirak publishes with never enters a container. A GitHub login that you connect for an agent's own use does; the publishing guide says how to protect `main`.
 
 Found a security problem? Please report it privately, as [SECURITY.md](SECURITY.md) says.
 

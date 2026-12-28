@@ -10,11 +10,12 @@ import (
 func TestTheReadmeSaysOnlyWhatIsTrue(t *testing.T) {
 	readme := read(t, "README.md")
 	for _, wrong := range []string{
-		"nothing gets in without a login",            // the console's sign-in is the reverse proxy's in the default proxy mode: Cirak cannot enforce it
-		"An agent never sees your GitHub token",      // an agent that runs as the Bridge's own user can read the token file
-		"do so inside a container",                   // the workspace runtime is the host by default
-		"Tokens are entered once and are never",      // `cirak connect --show-token` prints the connector's token on a terminal
-		"Keep every project in its own container.**", // only with the container runtime
+		"nothing gets in without a login",                      // the console's sign-in is the reverse proxy's in the default proxy mode: Cirak cannot enforce it
+		"An agent in a container never sees your GitHub token", // a connected GitHub login is given to the workspace
+		"An agent never sees your GitHub token",                // an agent that runs as the Bridge's own user can read the token file
+		"do so inside a container",                             // the workspace runtime is the host by default
+		"Tokens are entered once and are never",                // `cirak connect --show-token` prints the connector's token on a terminal
+		"Keep every project in its own container.**",           // only with the container runtime
 	} {
 		if strings.Contains(readme, wrong) {
 			t.Errorf("the README still says %q", wrong)
@@ -28,7 +29,7 @@ func TestTheReadmeSaysOnlyWhatIsTrue(t *testing.T) {
 		"releases/download/v0.1.0-rc.",                    // a release candidate is installed by its tag: GitHub's latest skips pre-releases
 		"--version v0.1.0-rc.",                            // install.sh's default is the latest release, which a pre-release is not
 		"(https://github.com/nevzatcirak/cirak/releases)", // where the newest tag is: the link itself, not the download URL
-		"container runtime",                               // the container is a choice
+		"once you choose the container runtime",           // the container is a choice
 		"docs/deploy/CONSOLE.md",                          // the console guide
 	} {
 		if !strings.Contains(readme, want) {
