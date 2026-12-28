@@ -122,7 +122,7 @@ func CheckWayIn(c Config, serviceUID uint32) error {
 	}
 	if c.LoginStateFile != "" {
 		if err := (&loginstate.Store{Path: c.LoginStateFile}).CheckPlace(serviceUID); err != nil {
-			return errors.New("console.login_state_file: " + err.Error() + ": it must lie in a directory chain that only root and the service user can change; run `cirak console login reset` after fixing it")
+			return errors.New("console.login_state_file: " + err.Error() + ": it must lie in a directory chain that only root and the service user can change; after fixing it do not trust the state until `cirak console login reset` has replaced it")
 		}
 	}
 	if c.Login != "oidc" {

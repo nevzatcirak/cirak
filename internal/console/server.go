@@ -42,7 +42,7 @@ func Open(cfg Config, serviceUID uint32) (*Server, error) {
 		if err != nil {
 			return nil, err
 		}
-		opts.OIDC = &OIDCOptions{Issuer: p.Issuer, ClientID: p.ClientID, ClientSecret: cs, Identities: p.Identities, LoginHost: cfg.Hosts[0], State: &LoginState{Store: &loginstate.Store{Path: cfg.LoginStateFile}, Provider: p, Mode: cfg.Login, Host: cfg.Hosts[0]}}
+		opts.OIDC = &OIDCOptions{Issuer: p.Issuer, ClientID: p.ClientID, ClientSecret: cs, Identities: p.Identities, LoginHost: cfg.Hosts[0], State: &LoginState{Store: &loginstate.Store{Path: cfg.LoginStateFile, Place: &serviceUID}, Provider: p, Mode: cfg.Login, Host: cfg.Hosts[0]}}
 	}
 	gate, err := NewGate(opts)
 	if err != nil {

@@ -12,6 +12,8 @@ type stamp struct {
 	ino  uint64
 	size int64
 	mod  time.Time
+	ctim int64 // the change time: a user cannot set it back, so an edit in place with the old modification time put back is seen
+	uid  uint32
 	mode os.FileMode // a chmod changes neither the inode nor the time, and a file others can read is refused by Read
 }
 
@@ -34,12 +36,24 @@ func (s *Store) ReadCached() (Record, error) {
 	}
 	st := stamp{size: fi.Size(), mod: fi.ModTime(), mode: fi.Mode()}
 	if sys, ok := fi.Sys().(*syscall.Stat_t); ok {
-		st.ino = uint64(sys.Ino)
+		st.ino, st.ctim, st.uid = uint64(sys.Ino), ctimeOf(sys), sys.Uid
+	}
+	if !fi.Mode().IsRegular() { // a FIFO, a device or a link is no state: never opened, never cached
+		s.cmu.Lock()
+		s.cached = nil
+		s.cmu.Unlock()
+		return Record{}, ErrBadState
 	}
 	s.cmu.Lock()
 	defer s.cmu.Unlock()
-	if s.cached != nil && s.cached.st == st && fi.Mode().IsRegular() {
+	if s.cached != nil && s.cached.st == st {
 		return s.cached.rec, nil
+	}
+	if s.Place != nil { // the file changed: the chain above it may have too (FIX-2226)
+		if perr := s.CheckPlace(*s.Place); perr != nil {
+			s.cached = nil
+			return Record{}, ErrBadState
+		}
 	}
 	r, err := s.Read()
 	if err != nil {
