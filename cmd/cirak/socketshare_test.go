@@ -2,6 +2,8 @@ package main
 
 import (
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -115,5 +117,29 @@ func TestConfigCheckRefusesTwoSocketKeysWithOnePath(t *testing.T) {
 	checkSocketsDistinct(&rep, machinesEnv(map[string]string{"CIRAK_DASHBOARD_SOCKET": "/d", "CIRAK_CONSOLE_SOCKET": "/d", "CIRAK_ADMIN_SOCKET": "/a"}))
 	if rep.refused != 0 {
 		t.Errorf("the designed dashboard/console.socket pair was refused: %d", rep.refused)
+	}
+}
+
+// As the real process: `cirak config check` says two socket keys on one path.
+func TestBinaryConfigCheckRefusesTwoSocketKeysOnOnePath(t *testing.T) {
+	bin := builtBinary(t)
+	base := privDir(t)
+	ws := filepath.Join(base, "ws")
+	if err := os.Mkdir(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg, tok := filepath.Join(base, "cfg", "config.json"), filepath.Join(base, "cfg", "token")
+	env := []string{"XDG_STATE_HOME=" + filepath.Join(base, "state"), "XDG_CONFIG_HOME=" + filepath.Join(base, "xdg")}
+	if out, code := run(t, bin, env, "init", "--yes", "--root", ws, "--session", "ses_bin", "--token-file", tok, "--config", cfg, "--listen", "127.0.0.1:1", "--opencode-url", "http://127.0.0.1:1"); code != 0 {
+		t.Fatalf("init: exit %d\n%s", code, out)
+	}
+	same := filepath.Join(base, "run", "same.sock")
+	out, code := run(t, bin, append(env, "CIRAK_MACHINES_PAIR_SOCKET="+same, "CIRAK_CONSOLE_PROFILES_SOCKET="+same), "config", "check", "--config", cfg)
+	if !strings.Contains(out, "names the same path as") {
+		t.Fatalf("two socket keys on one path were not said (exit %d):\n%s", code, out)
+	}
+	out, _ = run(t, bin, append(env, "CIRAK_MACHINES_PAIR_SOCKET="+same, "CIRAK_CONSOLE_PROFILES_SOCKET="+same+"2"), "config", "check", "--config", cfg)
+	if strings.Contains(out, "names the same path as") {
+		t.Fatalf("two different paths were said to be one:\n%s", out)
 	}
 }
