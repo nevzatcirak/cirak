@@ -154,11 +154,16 @@ func TestTheRc26PartTellsWhatTheRefusedReturnShowsAndKeepsTheMarkOfTheSecondServ
 	if n := strings.Count(part, "[FILL AT MERGE: FIX-SECOND-SERVE, #2319]"); n != 1 {
 		t.Errorf("the mark of FIX-SECOND-SERVE appears %d times", n)
 	}
-	// the notes say the guide's table still calls the page "forbidden"; that stays true only while the guide does: when the guide is mended the sentence must go
+	// KC-GUIDE-2 (#2326): the guide's table says what the page says now (the sentence and `Reason: <word>`): the notes no longer say it is behind, and the guide really has the words
 	guide := read(t, "docs/deploy/LOGIN_KEYCLOAK.md")
-	says := strings.Contains(part, "still describes the page as \"forbidden\"")
-	if has := strings.Contains(guide, "| \"forbidden\""); says != has {
-		t.Errorf("the notes say the guide still has the old words: %v, the guide has them: %v", says, has)
+	if strings.Contains(part, "still describes the page as \"forbidden\"") || strings.Contains(part, "read the `Reason:` line of the page as the word of its first column") {
+		t.Error("the notes still say the guide is behind the page")
+	}
+	if strings.Contains(guide, "| \"forbidden\"") || !strings.Contains(guide, "`Reason: identity`") {
+		t.Error("the guide does not say what the page says after #2307")
+	}
+	if !strings.Contains(part, "`Reason: <word>`") && !strings.Contains(part, "`Reason: id_token`") {
+		t.Error("the notes do not say what the page says")
 	}
 	// the guide's first box is not described with the words it had before the rehearsal
 	if strings.Contains(part, "its first box still says no Keycloak container was run") {
