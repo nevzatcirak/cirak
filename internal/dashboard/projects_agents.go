@@ -86,7 +86,7 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool) []projWSV
 			state = "unknown"
 		}
 		v := projWSView{Name: w.Name, State: state}
-		if archiveOn && pageWorkspaceID.MatchString(w.ID) && false { // RED stub
+		if archiveOn && pageWorkspaceID.MatchString(w.ID) {
 			v.ID, v.Arch = w.ID, true
 		}
 		for j, a := range w.Agents {

@@ -118,7 +118,7 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 		return dashboard.ProjectPagesModel{}, errors.New("projects unreadable")
 	}
 	var tpl workspace.Template
-	m := dashboard.ProjectPagesModel{HostMemoryMiB: p.hostMiB, FormOn: p.formOn, Publish: p.publishPage()}
+	m := dashboard.ProjectPagesModel{HostMemoryMiB: p.hostMiB, FormOn: p.formOn, ArchiveOn: p.archiveOn, Publish: p.publishPage()}
 	if t, ok := p.tpls.Lookup(p.template); ok && p.template != "" {
 		tpl, m.Template = t, p.template
 	}
