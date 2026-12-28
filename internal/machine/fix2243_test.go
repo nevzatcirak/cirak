@@ -235,8 +235,8 @@ func TestTheChallengeEndpointWantsJSONAndNoOrigin(t *testing.T) {
 			t.Errorf("%s: answered", name)
 		}
 	}
-	if resp := do(t, r, "POST", "/v1/challenge", "", map[string]string{"Content-Type": "application/json"}, body); resp.StatusCode != http.StatusOK {
-		t.Errorf("the agent's own request: %d", resp.StatusCode)
+	if resp := do(t, r, "POST", "/v1/challenge", "", map[string]string{"Content-Type": "application/json"}, body); resp.StatusCode != http.StatusOK || !resp.Close {
+		t.Errorf("the agent's own request: %d, connection closed after it: %v", resp.StatusCode, resp.Close)
 	}
 	if resp := do(t, r, "GET", "/v1/control", "", map[string]string{"Connection": "Upgrade", "Upgrade": Version, "X-Cirak-Machine": "m-1", "Origin": "https://evil.example"}, nil); resp.StatusCode == http.StatusSwitchingProtocols {
 		t.Error("an Origin on the control route")
