@@ -44,6 +44,9 @@ func (r *stepRig) walk(t *testing.T, req string, sess *http.Cookie, callbackSess
 }
 
 func (r *stepRig) ok(sess *http.Cookie, req string) bool {
+	if sess == nil {
+		return r.g.StepUpOK(bare("GET", "/"), req)
+	}
 	return r.g.StepUpOK(bare("GET", "/", sess), req)
 }
 
@@ -210,5 +213,38 @@ func TestWithTheProxyLoginTheStepUpRouteDoesNotExist(t *testing.T) {
 	b := serve(g, bare("GET", loginPrefix+"nothing"))
 	if a.Code != b.Code || a.Body.String() != b.Body.String() || g.StepUpOK(bare("GET", "/"), stepReq) {
 		t.Fatalf("%d %q vs %d %q", a.Code, a.Body.String(), b.Code, b.Body.String())
+	}
+}
+
+func TestALogoutEndsWhatTheSessionHeld(t *testing.T) {
+	r, sess := newStepRig(t, oidctest.Knobs{})
+	if _, cb := r.walk(t, stepReq, sess); cb == nil || cb.Code != 200 {
+		t.Fatalf("%+v", cb)
+	}
+	r.g.oidc.mu.Lock()
+	held := len(r.g.oidc.steps)
+	r.g.oidc.mu.Unlock()
+	if held != 1 {
+		t.Fatalf("%d held", held)
+	}
+	if w := serve(r.g, bare("GET", loginLogout, sess)); w.Code != http.StatusFound {
+		t.Fatalf("logout %d", w.Code)
+	}
+	r.g.oidc.mu.Lock()
+	held = len(r.g.oidc.steps)
+	r.g.oidc.mu.Unlock()
+	if held != 0 || r.ok(sess, stepReq) {
+		t.Fatalf("a logout left %d approvals", held)
+	}
+}
+
+// a sign-in is not changed: its login asks for no fresh login and an old auth_time does not refuse it
+func TestASignInStillAsksForNoFreshLoginAndAnOldAuthTimeDoesNotRefuseIt(t *testing.T) {
+	r := newL2Rig(t, "both", oidctest.Knobs{StaleAuthTime: true})
+	r.turnOn(t)
+	_ = r.login(t)
+	asks := r.p.Authorizations()
+	if q := asks[len(asks)-1]; q.Get("prompt") != "" || q.Get("max_age") != "" {
+		t.Fatalf("a sign-in asked for a fresh login: %v", q)
 	}
 }
