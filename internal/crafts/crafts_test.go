@@ -156,3 +156,14 @@ func TestNamesIsTheListInOneLine(t *testing.T) {
 		t.Errorf("Names() is %d bytes: %q", len(n), n)
 	}
 }
+
+func TestBareIsTheNamesAloneInTheOrderOfTheList(t *testing.T) {
+	b := Bare()
+	var want []string
+	for _, c := range List {
+		want = append(want, c.Name)
+	}
+	if b != strings.Join(want, ", ") || strings.ContainsAny(b, "()\n") || len(b) > 180 {
+		t.Errorf("Bare() is %d bytes: %q", len(b), b)
+	}
+}

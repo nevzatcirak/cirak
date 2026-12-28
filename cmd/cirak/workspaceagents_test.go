@@ -403,3 +403,52 @@ func TestANamesListThatCannotBeReadEndsInStorageAndCopiesNothing(t *testing.T) {
 		t.Errorf("an unlistable work/: %v (copies %d)", err, len(r.added))
 	}
 }
+
+// FIX-2343 (P3-1 of review #2369): several creates with no name at one moment, in one workspace, each get their own agent. The ensure of one root runs under the root's lock,
+// so the second one sees the first one's directory; a copy that takes a while makes the window wide.
+func TestSeveralCreatesWithNoNameAtOnceGetDifferentAgents(t *testing.T) {
+	r := newAgentRig(t)
+	ctx := context.Background()
+	if _, _, _, err := r.e.workDirAgent(ctx, seedProject, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	slow := r.e.seeder.addAgent
+	r.e.seeder.addAgent = func(c context.Context, q seed.AgentRequest) error {
+		time.Sleep(5 * time.Millisecond) // between the choice of a name and the copy that makes it taken
+		return slow(c, q)
+	}
+	const n = 6
+	names := make(chan string, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _, got, err := r.e.workDirAgent(ctx, seedProject, "", "")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			names <- got.agent
+		}()
+	}
+	wg.Wait()
+	close(names)
+	seen := map[string]bool{}
+	for nm := range names {
+		if seen[nm] {
+			t.Errorf("two creates got the agent %q", nm)
+		}
+		seen[nm] = true
+	}
+	if len(seen) != n {
+		t.Errorf("%d different agents for %d creates: %v", len(seen), n, seen)
+	}
+	copied := map[string]bool{}
+	for _, q := range r.added {
+		if copied[q.Agent] {
+			t.Errorf("%q was copied in twice", q.Agent)
+		}
+		copied[q.Agent] = true
+	}
+}

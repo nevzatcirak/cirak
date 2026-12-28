@@ -131,3 +131,13 @@ func Names() string {
 	}
 	return strings.Join(parts, ", ")
 }
+
+// Bare is the list's names alone, in one line, for the tool's description: `nightingale, cezeri, kindi, ...`. What each one does (Names) is in the `agent` field, so the
+// description stays under its size pin (FIX-2343).
+func Bare() string {
+	parts := make([]string, len(List))
+	for i, c := range List {
+		parts[i] = c.Name
+	}
+	return strings.Join(parts, ", ")
+}

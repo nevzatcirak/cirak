@@ -118,13 +118,13 @@ func TestChatIsToldToNameTheWorkspaceAfterTheTaskAndTheAgentAfterACraft(t *testi
 			continue
 		}
 		found = true
-		for _, w := range []string{crafts.Names(), "after the task", "login-keycloak", "after a scientist by the kind of work", "your own good name", "never a letter or a number", "plain words of title"} {
+		for _, w := range []string{crafts.Bare(), "after the task", "login-keycloak", "after a scientist by the kind of work", "your own good name", "never a letter or a number", "plain words of title"} {
 			if !strings.Contains(tl.Description, w) {
 				t.Errorf("the description of create_session lacks %q", w)
 			}
 		}
 		agent, ws, title := tl.InputSchema.Properties["agent"].Description, tl.InputSchema.Properties["workspace"].Description, tl.InputSchema.Properties["title"].Description
-		for _, w := range []string{"a scientist's name by the kind of work", "nightingale", "your own good name", "never a letter or a number"} {
+		for _, w := range []string{"a scientist's name by the kind of work", crafts.Names(), "your own good name", "never a letter or a number"} { // the glossed list lives here (FIX-2343, P2-1 of review #2369)
 			if !strings.Contains(agent, w) {
 				t.Errorf("the field agent lacks %q (%q)", w, agent)
 			}
@@ -137,8 +137,11 @@ func TestChatIsToldToNameTheWorkspaceAfterTheTaskAndTheAgentAfterACraft(t *testi
 		if !strings.Contains(title, "choose the new agent's scientist name") {
 			t.Errorf("the title field: %q", title)
 		}
-		if len(tl.Description) > 3800 {
-			t.Errorf("the description of create_session is %d bytes", len(tl.Description))
+		if strings.Contains(tl.Description, crafts.Names()) {
+			t.Errorf("the glossed list is in the description again: the description is for the short list")
+		}
+		if len(tl.Description) > 3400 {
+			t.Errorf("the description of create_session is %d bytes, the pin is 3400 (main had 2973)", len(tl.Description))
 		}
 	}
 	if !found {
