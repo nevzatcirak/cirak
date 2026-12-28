@@ -628,12 +628,12 @@ func (u *upgrader) resolveRC() (string, error) {
 	list := u.d.releases
 	if list == nil {
 		list = func(ctx context.Context) ([]releaseInfo, error) {
-			return fetchReleases(ctx, upgradeClient(), releasesAPIURL)
+			return fetchReleasePages(ctx, upgradeClient(), releasesAPIURL)
 		}
 	}
 	rels, err := list(ctx)
 	if err != nil {
-		return "", fmt.Errorf("cannot read the release list: %w", err)
+		return "", fmt.Errorf("cannot read the release list: %w%s", err, releaseListWayOut)
 	}
 	tag, ok := newestRC(rels)
 	if !ok {
