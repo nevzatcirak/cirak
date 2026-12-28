@@ -117,3 +117,6 @@ func recheckAfterBind(dir, path string, uid int, before *syscall.Stat_t) error {
 	}
 	return nil
 }
+
+// ErrSocketInUse: RED stub (FIX-SECOND-SERVE).
+var ErrSocketInUse = errors.New("socket in use")

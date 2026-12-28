@@ -76,3 +76,6 @@ func peerUID(conn net.Conn) (int, error) {
 	}
 	return int(cred.Uid), nil
 }
+
+// ErrSocketInUse: RED stub (FIX-SECOND-SERVE).
+var ErrSocketInUse = errors.New("socket in use")

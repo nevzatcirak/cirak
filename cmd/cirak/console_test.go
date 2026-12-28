@@ -17,11 +17,15 @@ type fakeConsole struct {
 	addr    string
 	served  chan struct{}
 	listens int
+	busy    net.Listener // FIX-SECOND-SERVE: Listen binds this one's address again (a gate already running)
 }
 
 func (f *fakeConsole) Addr() string { return f.addr }
 func (f *fakeConsole) Listen() (net.Listener, error) {
 	f.listens++
+	if f.busy != nil {
+		return net.Listen("tcp", f.busy.Addr().String())
+	}
 	return net.Listen("tcp", "127.0.0.1:0")
 }
 func (f *fakeConsole) Serve(ctx context.Context, ln net.Listener) error {

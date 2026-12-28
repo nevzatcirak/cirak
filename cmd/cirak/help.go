@@ -75,3 +75,6 @@ func topLevelHelp(args []string, w io.Writer) bool {
 	}
 	return false
 }
+
+// bareOnTerminal: RED stub (FIX-SECOND-SERVE).
+func bareOnTerminal(args []string, stdinTTY, stdoutTTY bool, w io.Writer) bool { return false }

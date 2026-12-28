@@ -22,3 +22,6 @@ func bindBridge(addr string, tls bool, record func(admin.Listener), now func() t
 	}
 	return ln, fmt.Sprintf("Bridge listening on %s (bound %s, tls=%t)", addr, bound, tls), nil
 }
+
+// secondStartRefusal: RED stub (FIX-SECOND-SERVE).
+func secondStartRefusal(what, addr string, err error) error { return err }
