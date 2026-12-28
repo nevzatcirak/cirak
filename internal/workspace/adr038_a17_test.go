@@ -8,13 +8,13 @@ import (
 
 // INSTALL-DOCKER (task #2371, D180): the record names the decision, what runs, what the socket still gives for each kind of daemon, the paths, the images, the address, the move of the host
 // install, what is lost, the slices and the questions, and claims nothing it does not build.
-func TestADR038A16SaysHowCirakInAContainerIsInstalledAndBuildsNothing(t *testing.T) {
-	b, err := os.ReadFile("../../docs/adr/ADR-038-A16-cirak-in-a-container-as-the-first-way-to-install.md")
+func TestADR038A17SaysHowCirakInAContainerIsInstalledAndBuildsNothing(t *testing.T) {
+	b, err := os.ReadFile("../../docs/adr/ADR-038-A17-cirak-in-a-container-as-the-first-way-to-install.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := string(b)
-	for _, w := range []string{"# ADR-038 Amendment A16: Cirak itself in a container, the first way to install", "**PROPOSED**", "**no product code**", "**D180**", "**one compose file, one command, a page to open.**",
+	for _, w := range []string{"# ADR-038 Amendment A17: Cirak itself in a container, the first way to install", "**PROPOSED**", "**no product code**", "**D180**", "**one compose file, one command, a page to open.**",
 		"**VERIFIED (docs)**", "**UNVERIFIED**", "**NOT STATED**",
 		// what runs, and the filter
 		"`docker-filter`", "**Cirak never holds the daemon's own socket**", "`cirak docker-filter`", "same signed binary", "`allowed`", "**the same code**, so the two cannot drift",
@@ -46,7 +46,7 @@ func TestADR038A16SaysHowCirakInAContainerIsInstalledAndBuildsNothing(t *testing
 			t.Errorf("the record lacks the section %q", w)
 		}
 	}
-	for _, w := range []string{"**BUILT**", "has been built", "Status: **ACCEPTED**", "an image was pushed", "20 hostile calls"} {
+	for _, w := range []string{"**BUILT**", "has been built", "Status: **ACCEPTED**", "an image was pushed", "20 hostile calls", "Amendment A16", "ADR-038 A16"} {
 		if strings.Contains(s, w) {
 			t.Errorf("the record claims %q", w)
 		}
@@ -54,7 +54,7 @@ func TestADR038A16SaysHowCirakInAContainerIsInstalledAndBuildsNothing(t *testing
 }
 
 // The proof is where the record says it is, and it counts what the record says it counts.
-func TestADR038A16TheProofIsInTheTreeAndCountsWhatTheRecordSays(t *testing.T) {
+func TestADR038A17TheProofIsInTheTreeAndCountsWhatTheRecordSays(t *testing.T) {
 	b, err := os.ReadFile("../workspace/docker/filterproof_test.go")
 	if err != nil {
 		t.Fatal(err)

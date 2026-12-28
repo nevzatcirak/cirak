@@ -17,7 +17,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
-// INSTALL-DOCKER (task #2371, ADR-038 A16): a PROOF, in a sandbox, that a filter in front of the daemon's socket can admit everything the provider asks for and nothing else, so that
+// INSTALL-DOCKER (task #2371, ADR-038 A17): a PROOF, in a sandbox, that a filter in front of the daemon's socket can admit everything the provider asks for and nothing else, so that
 // Cirak in a container never has to hold the daemon's own socket. It is a test, not the filter: the filter is slice DF-1 of the record. What it shows with the real provider and the
 // fake daemon of the other tests: (1) the provider's whole flow (create, start, status, stop) passes the filter with nothing refused and every admitted call reaching the daemon;
 // (2) every bind source of the create body is a path under `state_dir`, a string the DAEMON resolves on the host (so a container for Cirak needs the state at the same path);
