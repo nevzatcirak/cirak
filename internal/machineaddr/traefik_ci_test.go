@@ -1,0 +1,499 @@
+//go:build unix
+
+package machineaddr
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"text/template"
+	"time"
+)
+
+// ADR-042 section 14 (D160), task #2283: the CI case with a REAL Traefik. It starts the image below (pinned by digest), with one entry point that serves an HTTP router and, beside it, the
+// machines' TCP router (TLS passthrough, `inFlightConn`, the PROXY protocol version 2 to a listener that is this test), and checks with the parser of this package that
+//   - the address that arrives in the PROXY header is the real address of the client (and its port), not the address of Traefik;
+//   - the TLS the client sees is the backend's own (passthrough: Traefik does not open it), and an HTTP router on the same entry point is still terminated by Traefik;
+//   - a header from a peer that is not trusted is refused, whether a client sends it to the backend directly or Traefik's peer is not on the trusted list;
+//   - a PROXY header a client sends THROUGH Traefik never reaches the backend;
+//   - `inFlightConn` counts by the client's address with a passthrough router.
+//
+// It runs where Docker is: always in GitHub Actions (`GITHUB_ACTIONS=true`, where a missing Docker is a failure, not a skip), and on a machine only with CIRAK_TRAEFIK_TEST=1. Anywhere else it is
+// skipped and says so: this repository's workers do not touch a Docker daemon of the host. It needs two addresses of the machine that are not loopback (the proxy's and the client's, which must differ).
+
+// traefikImage is docker.io/library/traefik:v3.8.3, by the digest of its multi-architecture index (read from the registry on 2026-12-28). A tag can move; this cannot.
+const traefikImage = "traefik@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09"
+
+type traefikSeen struct {
+	peer net.Addr
+	src  netip.AddrPort
+	err  error
+}
+
+type traefikEnv struct {
+	t        *testing.T
+	proxyIP  netip.Addr // the address Traefik reaches the backend from: the machine's own address
+	clientIP netip.Addr // another address of the machine, the client's "real" address
+	trust    atomic.Pointer[Trust]
+	seen     chan traefikSeen
+	tPort    int
+	backend  string
+	cert     tls.Certificate
+	name     string
+}
+
+func TestARealTraefikPassesTheClientsAddressByProxyProtocolAndRefusesTheRest(t *testing.T) {
+	inActions := os.Getenv("GITHUB_ACTIONS") == "true"
+	if !inActions && os.Getenv("CIRAK_TRAEFIK_TEST") != "1" {
+		t.Skip("a real Traefik container runs in GitHub Actions, or here with CIRAK_TRAEFIK_TEST=1 (this repository's workers do not touch a Docker daemon)")
+	}
+	docker, err := exec.LookPath("docker")
+	if err != nil {
+		if inActions {
+			t.Fatal("docker is not installed on this CI runner: the Traefik case would go unrun")
+		}
+		t.Skip("docker is not installed")
+	}
+	if out, err := exec.Command(docker, "version", "--format", "{{.Server.Version}}").CombinedOutput(); err != nil {
+		if inActions {
+			t.Fatalf("the docker daemon does not answer on this CI runner: %v %s", err, out)
+		}
+		t.Skipf("the docker daemon does not answer: %v", err)
+	}
+	proxyIP, clientIP := twoHostAddresses(t, inActions)
+	if !proxyIP.IsValid() {
+		return
+	}
+	e := &traefikEnv{t: t, proxyIP: proxyIP, clientIP: clientIP, seen: make(chan traefikSeen, 256), name: "machines.test"}
+	tr, err := NewTrust([]string{proxyIP.String()}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.trust.Store(tr)
+	e.cert = selfSignedFor(t, e.name)
+
+	backend := e.startBackend()
+	web := e.startWeb()
+	e.tPort = freePort(t, proxyIP)
+	dir := t.TempDir()
+	e.writeConfig(dir, backend, web, 2)
+	e.startTraefik(docker, dir)
+	e.waitReady()
+
+	t.Run("the real address arrives and the TLS is the backend's", e.realAddress)
+	t.Run("an HTTP router on the same entry point is still Traefik's", e.httpRouter)
+	t.Run("a header from a peer that is not trusted is refused", e.untrusted)
+	t.Run("a header a client sends through Traefik never reaches the backend", e.forgedThroughTraefik)
+	t.Run("inFlightConn counts by the client's address with a passthrough router", e.inFlight)
+}
+
+// ---- the parts ----
+
+func (e *traefikEnv) realAddress(t *testing.T) {
+	conn, cs := e.dialTLS(e.clientIP, e.name, e.tPort)
+	defer conn.Close()
+	if got := cs.PeerCertificates[0].Subject.CommonName; got != e.name {
+		t.Fatalf("the certificate the client sees is %q, want the backend's %q: Traefik opened the TLS", got, e.name)
+	}
+	s := e.wantSeen(2 * time.Second)
+	if s.err != nil {
+		t.Fatalf("the backend could not read the header: %v", s.err)
+	}
+	local := conn.LocalAddr().(*net.TCPAddr)
+	if s.src.Addr() != e.clientIP || int(s.src.Port()) != local.Port {
+		t.Fatalf("the header says %v, the client is %v:%d: the real address did not arrive", s.src, e.clientIP, local.Port)
+	}
+	peer := s.peer.(*net.TCPAddr).AddrPort().Addr()
+	if peer != e.proxyIP || s.src.Addr() == peer {
+		t.Fatalf("the backend's peer is %v (want Traefik's %v) and the header's address %v must not be the proxy's", peer, e.proxyIP, s.src.Addr())
+	}
+	key, err := Normalize(s.src.Addr())
+	if err != nil || string(key) != e.clientIP.String() {
+		t.Fatalf("the key of the address is %q %v", key, err)
+	}
+}
+
+func (e *traefikEnv) httpRouter(t *testing.T) {
+	conn, cs := e.dialTLS(e.clientIP, "web.test", e.tPort)
+	defer conn.Close()
+	if cn := cs.PeerCertificates[0].Subject.CommonName; !strings.Contains(strings.ToUpper(cn), "TRAEFIK") {
+		t.Fatalf("the HTTP router's certificate is %q: Traefik should answer it with its own", cn)
+	}
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: web.test\r\nConnection: close\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(conn)
+	if !bytes.Contains(b, []byte("web-ok")) {
+		t.Fatalf("the HTTP router did not reach its service: %q", b)
+	}
+	e.wantNoSeen(500 * time.Millisecond)
+	// another name that no router knows: it is not the machines' router
+	c2, err := e.tlsDial(e.clientIP, "other.test", e.tPort, 5*time.Second)
+	if err == nil {
+		c2.Close()
+	}
+	e.wantNoSeen(500 * time.Millisecond)
+}
+
+func (e *traefikEnv) untrusted(t *testing.T) {
+	// 1. a client that talks to the backend directly and sends a header of its own: its peer is not Traefik's address
+	c, err := (&net.Dialer{LocalAddr: &net.TCPAddr{IP: e.clientIP.AsSlice()}, Timeout: 3 * time.Second}).Dial("tcp4", e.backendAddr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.WriteString(c, "PROXY TCP4 198.51.100.7 203.0.113.9 4000 443\r\n")
+	s := e.wantSeen(3 * time.Second)
+	c.Close()
+	if !errors.Is(s.err, ErrUntrustedHeader) {
+		t.Fatalf("a header sent straight to the backend by a peer that is not trusted: %v (src %v)", s.err, s.src)
+	}
+	// 2. the same Traefik, but the list of trusted proxies does not hold its address
+	other, err := NewTrust([]string{e.clientIP.String()}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.trust.Store(other)
+	defer func() {
+		tr, _ := NewTrust([]string{e.proxyIP.String()}, false)
+		e.trust.Store(tr)
+	}()
+	conn, err := e.tlsDial(e.clientIP, e.name, e.tPort, 4*time.Second)
+	if conn != nil {
+		conn.Close()
+	}
+	s = e.wantSeen(3 * time.Second)
+	if !errors.Is(s.err, ErrUntrustedHeader) {
+		t.Fatalf("Traefik's header while its address is not on the list: %v (dial %v)", s.err, err)
+	}
+	if err == nil {
+		t.Fatal("the TLS handshake went on after the header was refused")
+	}
+}
+
+func (e *traefikEnv) forgedThroughTraefik(t *testing.T) {
+	c, err := (&net.Dialer{LocalAddr: &net.TCPAddr{IP: e.clientIP.AsSlice()}, Timeout: 3 * time.Second}).Dial("tcp4", net.JoinHostPort(e.proxyIP.String(), strconv.Itoa(e.tPort)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	io.WriteString(c, "PROXY TCP4 198.51.100.7 203.0.113.9 4000 443\r\n") // what a client could put before its hello
+	_ = c.SetDeadline(time.Now().Add(6 * time.Second))
+	h := tls.Client(c, &tls.Config{ServerName: e.name, InsecureSkipVerify: true})
+	if err := h.Handshake(); err == nil {
+		t.Fatal("a TLS handshake after a forged PROXY line went through Traefik")
+	}
+	e.wantNoSeen(1 * time.Second)
+}
+
+func (e *traefikEnv) inFlight(t *testing.T) {
+	time.Sleep(time.Second) // what the cases before closed has been released
+	var held []net.Conn
+	defer func() {
+		for _, c := range held {
+			c.Close()
+		}
+	}()
+	for i := 0; i < 2; i++ {
+		var ok bool
+		for try := 0; try < 10 && !ok; try++ {
+			c, err := e.tlsDial(e.clientIP, e.name, e.tPort, 4*time.Second)
+			if err == nil {
+				held = append(held, c)
+				ok = true
+			} else {
+				time.Sleep(300 * time.Millisecond)
+			}
+		}
+		if !ok {
+			t.Fatalf("held connection %d could not be made", i+1)
+		}
+	}
+	for len(e.seen) > 0 {
+		<-e.seen
+	}
+	// a third from the same address is closed by Traefik before the backend is asked
+	if c, err := e.tlsDial(e.clientIP, e.name, e.tPort, 4*time.Second); err == nil {
+		c.Close()
+		t.Fatal("a third connection from one address went through `inFlightConn` with amount 2")
+	}
+	e.wantNoSeen(500 * time.Millisecond)
+	// another address is another count: it reaches the backend (which refuses the header, whose address is the proxy's own)
+	if c, err := e.tlsDial(e.proxyIP, e.name, e.tPort, 3*time.Second); err == nil {
+		c.Close()
+	}
+	s := e.wantSeen(3 * time.Second)
+	if s.peer == nil {
+		t.Fatal("a connection from another address did not reach the backend")
+	}
+	// the held ones end, the count goes down, the address may connect again
+	for _, c := range held {
+		c.Close()
+	}
+	held = nil
+	time.Sleep(time.Second)
+	var again net.Conn
+	for try := 0; try < 10 && again == nil; try++ {
+		if c, err := e.tlsDial(e.clientIP, e.name, e.tPort, 4*time.Second); err == nil {
+			again = c
+		} else {
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
+	if again == nil {
+		t.Fatal("the count of an address did not go down when its connections ended")
+	}
+	again.Close()
+}
+
+// ---- the backend, the web service, Traefik ----
+
+func (e *traefikEnv) backendAddr() string { return e.backend }
+
+func (e *traefikEnv) startBackend() string {
+	t := e.t
+	ln, err := net.Listen("tcp4", e.proxyIP.String()+":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	addr := ln.Addr().String()
+	e.backend = addr
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go e.serve(c)
+		}
+	}()
+	return addr
+}
+
+func (e *traefikEnv) serve(c net.Conn) {
+	defer c.Close()
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	br := bufio.NewReaderSize(c, 512)
+	src, err := ReadProxy(br, c.RemoteAddr(), e.trust.Load())
+	e.seen <- traefikSeen{peer: c.RemoteAddr(), src: src, err: err}
+	if err != nil {
+		return
+	}
+	tc := tls.Server(&replayConn{Conn: c, r: br}, &tls.Config{Certificates: []tls.Certificate{e.cert}, MinVersion: tls.VersionTLS12})
+	if tc.Handshake() != nil {
+		return
+	}
+	_ = c.SetReadDeadline(time.Time{})
+	io.Copy(io.Discard, tc) // held until the client ends it
+}
+
+type replayConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (c *replayConn) Read(p []byte) (int, error) { return c.r.Read(p) }
+
+func (e *traefikEnv) startWeb() string {
+	ln, err := net.Listen("tcp4", e.proxyIP.String()+":0")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "web-ok") })}
+	go srv.Serve(ln)
+	e.t.Cleanup(func() { srv.Close() })
+	return ln.Addr().String()
+}
+
+func (e *traefikEnv) writeConfig(dir, backend, web string, amount int) {
+	vars := map[string]any{"TraefikPort": e.tPort, "MachinesHost": e.name, "Amount": amount, "BackendAddr": backend, "WebHost": "web.test", "WebAddr": web}
+	for _, name := range []string{"traefik.yml", "dynamic.yml"} {
+		tpl, err := template.ParseFiles(filepath.Join("testdata", "traefik", name+".tmpl"))
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		var b bytes.Buffer
+		if err := tpl.Execute(&b, vars); err != nil {
+			e.t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b.Bytes(), 0o644); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+}
+
+func (e *traefikEnv) startTraefik(docker, dir string) {
+	t := e.t
+	name := fmt.Sprintf("cirak-traefik-ci-%d", os.Getpid())
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute) // the first pull of the image
+	defer cancel()
+	out, err := exec.CommandContext(ctx, docker, "run", "-d", "--name", name, "--network", "host", "-v", dir+":/cfg:ro", traefikImage, "--configFile=/cfg/traefik.yml").CombinedOutput()
+	if err != nil {
+		t.Fatalf("docker run: %v\n%s", err, out)
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			logs, _ := exec.Command(docker, "logs", "--tail", "80", name).CombinedOutput()
+			t.Logf("the Traefik log (last lines):\n%s", logs)
+		}
+		_ = exec.Command(docker, "rm", "-f", name).Run()
+	})
+	if v, err := exec.Command(docker, "exec", name, "traefik", "version").CombinedOutput(); err == nil {
+		t.Logf("traefik version:\n%s", v)
+		if !bytes.Contains(v, []byte("3.8.3")) {
+			t.Errorf("the pinned image is not Traefik 3.8.3: %s", v)
+		}
+	}
+}
+
+func (e *traefikEnv) waitReady() {
+	deadline := time.Now().Add(90 * time.Second)
+	for time.Now().Before(deadline) {
+		c, err := e.tlsDial(e.clientIP, e.name, e.tPort, 2*time.Second)
+		if err == nil {
+			c.Close()
+			time.Sleep(300 * time.Millisecond)
+			for len(e.seen) > 0 {
+				<-e.seen
+			}
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	e.t.Fatal("Traefik did not route the machines' name in 90 seconds")
+}
+
+// ---- helpers ----
+
+func (e *traefikEnv) wantSeen(d time.Duration) traefikSeen {
+	e.t.Helper()
+	select {
+	case s := <-e.seen:
+		return s
+	case <-time.After(d):
+		e.t.Fatalf("the backend saw no connection in %v", d)
+	}
+	return traefikSeen{}
+}
+
+func (e *traefikEnv) wantNoSeen(d time.Duration) {
+	e.t.Helper()
+	select {
+	case s := <-e.seen:
+		e.t.Fatalf("the backend saw a connection it should not have: peer %v src %v err %v", s.peer, s.src, s.err)
+	case <-time.After(d):
+	}
+}
+
+func (e *traefikEnv) dialTLS(from netip.Addr, sni string, port int) (*tls.Conn, tls.ConnectionState) {
+	e.t.Helper()
+	c, err := e.tlsDial(from, sni, port, 8*time.Second)
+	if err != nil {
+		e.t.Fatalf("tls dial %s from %v: %v", sni, from, err)
+	}
+	return c, c.ConnectionState()
+}
+
+// tlsDial connects from the given address of this machine to Traefik's listener (on the machine's own address, so the connection stays on the machine) and does the handshake.
+func (e *traefikEnv) tlsDial(from netip.Addr, sni string, port int, d time.Duration) (*tls.Conn, error) {
+	dialer := &net.Dialer{LocalAddr: &net.TCPAddr{IP: from.AsSlice()}, Timeout: d}
+	raw, err := dialer.Dial("tcp4", net.JoinHostPort(e.proxyIP.String(), strconv.Itoa(port)))
+	if err != nil {
+		return nil, err
+	}
+	_ = raw.SetDeadline(time.Now().Add(d))
+	c := tls.Client(raw, &tls.Config{ServerName: sni, InsecureSkipVerify: true, MinVersion: tls.VersionTLS12})
+	if err := c.Handshake(); err != nil {
+		raw.Close()
+		return nil, err
+	}
+	_ = raw.SetDeadline(time.Time{})
+	return c, nil
+}
+
+func twoHostAddresses(t *testing.T, inActions bool) (proxy, client netip.Addr) {
+	t.Helper()
+	ifs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all []netip.Addr
+	for _, a := range ifs {
+		if ipn, ok := a.(*net.IPNet); ok {
+			if ip, ok := netip.AddrFromSlice(ipn.IP.To4()); ok && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() {
+				all = append(all, ip)
+			}
+		}
+	}
+	// the proxy's address is the one the machine reaches the world from; the client's is another one (a Docker bridge has one on every runner that has Docker)
+	if c, err := net.Dial("udp4", "192.0.2.1:9"); err == nil {
+		if ap, err := netip.ParseAddrPort(c.LocalAddr().String()); err == nil {
+			proxy = ap.Addr()
+		}
+		c.Close()
+	}
+	if !proxy.IsValid() && len(all) > 0 {
+		proxy = all[0]
+	}
+	for _, a := range all {
+		if a != proxy {
+			client = a
+			break
+		}
+	}
+	if !proxy.IsValid() || !client.IsValid() {
+		msg := fmt.Sprintf("the case needs two addresses of this machine that are not loopback (the proxy's and the client's), and found %v", all)
+		if inActions {
+			t.Fatal(msg)
+		}
+		t.Skip(msg)
+		return netip.Addr{}, netip.Addr{}
+	}
+	return proxy, client
+}
+
+func freePort(t *testing.T, ip netip.Addr) int {
+	t.Helper()
+	ln, err := net.Listen("tcp4", ip.String()+":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+func selfSignedFor(t *testing.T, name string) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: name}, DNSNames: []string{name}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}

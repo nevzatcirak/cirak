@@ -1,0 +1,40 @@
+# The dynamic configuration of the CI case (ADR-042 section 14, task #2283): the machines' TCP router with TLS passthrough, a limit of connections by address and the PROXY protocol
+# version 2 to the Bridge, and, on the same entry point, an HTTP router that Traefik terminates as it always does.
+tcp:
+  routers:
+    machines:
+      entryPoints:
+        - websecure
+      rule: "HostSNI(`{{.MachinesHost}}`)"
+      tls:
+        passthrough: true
+      middlewares:
+        - machines-limit
+      service: machines
+  middlewares:
+    machines-limit:
+      inFlightConn:
+        amount: {{.Amount}}
+  services:
+    machines:
+      loadBalancer:
+        servers:
+          - address: "{{.BackendAddr}}"
+        serversTransport: machines-pp
+  serversTransports:
+    machines-pp:
+      proxyProtocol:
+        version: 2
+http:
+  routers:
+    web:
+      entryPoints:
+        - websecure
+      rule: "Host(`{{.WebHost}}`)"
+      tls: {}
+      service: web
+  services:
+    web:
+      loadBalancer:
+        servers:
+          - url: "http://{{.WebAddr}}"

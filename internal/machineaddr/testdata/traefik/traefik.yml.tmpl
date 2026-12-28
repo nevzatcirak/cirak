@@ -1,0 +1,11 @@
+# The static configuration of the Traefik of the CI case (ADR-042 section 14, task #2283): ONE entry point, as in the maintainer's setup, that serves HTTP routers (below) and the machines' TCP router.
+# The PROXY protocol is NOT enabled on the entry point: that option is for a PROXY header RECEIVED from a load balancer (a header from a client would then replace its address).
+entryPoints:
+  websecure:
+    address: ":{{.TraefikPort}}"
+providers:
+  file:
+    filename: /cfg/dynamic.yml
+    watch: true
+log:
+  level: INFO
