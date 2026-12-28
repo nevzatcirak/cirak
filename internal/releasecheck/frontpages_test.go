@@ -118,3 +118,29 @@ func TestTheQuickstartIsFirstStepsAndTheReferenceIsKept(t *testing.T) {
 		}
 	}
 }
+
+// QUICKSTART-USER (task #2375): the page follows a person's first hour in order (install, the questions, start, Claude, the first conversation, a first workspace in a
+// container, updates, trouble), keeps a place for the Docker way, and says the questions as `cirak init` asks them (tried in a sandbox).
+func TestTheQuickstartFollowsAPersonsFirstHour(t *testing.T) {
+	q := read(t, "docs/QUICKSTART.md")
+	last := -1
+	for _, h := range []string{"## 1. Install", "## 2. Answer the questions", "## 3. Start it", "## 4. Connect Claude", "## 5. The first conversation", "## 6. A first workspace in a container",
+		"## 7. Keep it up to date", "## 8. When something is wrong"} {
+		i := strings.Index(q, h)
+		if i < 0 || i < last {
+			t.Errorf("the quickstart does not have %q in its place", h)
+		}
+		last = i
+	}
+	for _, w := range []string{"**The Docker way comes first soon.**", "Workspace root [", "Press Enter to accept", "Show the token now so you can paste it into Claude? [y/N]", "valid for 7 days",
+		"journalctl --user -u cirak.service", "cirak doctor", "runbooks/bridge-down.md", "a public HTTPS address", "cirak upgrade", "--valid-for", "rootless"} {
+		if !strings.Contains(q, w) {
+			t.Errorf("the quickstart does not say %q", w)
+		}
+	}
+	for _, bad := range []string{"--valid-for 168h", "§"} {
+		if strings.Contains(q, bad) {
+			t.Errorf("the quickstart says %q", bad)
+		}
+	}
+}
