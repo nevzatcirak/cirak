@@ -325,6 +325,7 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 			log.Printf("workspace: reap baseline unavailable, this run cannot be proven ended: %v", berr) // the error text is the engine's constant text, never the daemon's
 		}
 	}
+	oom := s.p.watchOOM(ctx, s.id) // OOM-SENTENCE: the run's window starts here; only an oom event inside it speaks (FIX-2267)
 	id, err := s.eng.CreateExec(ctx, ContainerName(s.id), body)
 	if err != nil {
 		return nil, fail(err)
@@ -360,6 +361,8 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 	if i, err := s.eng.InspectExec(ctx, id); err == nil {
 		c.pid = i.Pid
 	}
+	p, ws := s.p, s.id
+	c.oom = func(ctx context.Context) (int, bool) { return p.outOfMemory(ctx, ws, oom) }
 	return c, nil
 }
 
@@ -467,6 +470,8 @@ type execChild struct {
 	work    bool
 	holders func(context.Context) error
 	count   func(context.Context) (int, error)
+	// oom says, at the end of a run that ended by SIGKILL, whether the workspace had an out-of-memory kill in the run's window, and its memory limit (OOM-SENTENCE).
+	oom func(context.Context) (int, bool)
 
 	wmu       sync.Mutex // the frames to the wrapper
 	stdinDone bool
@@ -633,6 +638,9 @@ func (c *execChild) Wait() runner.Exit {
 	x := runner.Exit{Code: res.Code, Left: left}
 	if res.Signal != 0 {
 		x.Signal = syscall.Signal(res.Signal).String()
+	}
+	if res.Signal == int(syscall.SIGKILL) && c.oom != nil {
+		x.MemoryMiB, x.OutOfMemory = c.oom(ctx)
 	}
 	c.mu.Lock()
 	c.exit, c.reaped = x, true

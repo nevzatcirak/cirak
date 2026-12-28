@@ -75,3 +75,18 @@ func TestALabelIsTheProjectsOrTheID(t *testing.T) {
 		}
 	}
 }
+
+// OOM-SENTENCE: the out-of-memory end names the workspace and its limit, and what to do.
+func TestTheOutOfMemorySentence(t *testing.T) {
+	s := Sentence("workspace_out_of_memory", &Detail{Own: 3072})
+	for _, want := range []string{"workspace_out_of_memory: the workspace ran out of memory", "(its limit is 3072 MiB)", "raise the project's memory", "stop another workspace"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("%q lacks %q", s, want)
+		}
+	}
+	for _, d := range []*Detail{nil, {}} {
+		if s := Sentence("workspace_out_of_memory", d); strings.Contains(s, "MiB") || !strings.HasPrefix(s, "workspace_out_of_memory: ") {
+			t.Errorf("%+v: %q", d, s)
+		}
+	}
+}
