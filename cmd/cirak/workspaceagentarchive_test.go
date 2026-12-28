@@ -105,3 +105,26 @@ func TestTheWorkspacesSocketArchivesOneAgentAfterItsNameIsTyped(t *testing.T) {
 		t.Errorf("no operator: %d", w.Code)
 	}
 }
+
+// FIX-2270 (P3-1 of #2273): a removal that failed takes the label off the agent's sessions again, and off no other.
+func TestTheSessionsOfOneAgentAreUnarchivedAndOnlyThose(t *testing.T) {
+	id := workspace.ID("ws_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+	w := wsSessState + "/" + string(id) + "/work"
+	ss, st := sessionsRig([]claudecode.Session{{ID: sA, Root: w + "/a1"}, {ID: sB, Root: w + "/a1/sub"}, {ID: sC, Root: w + "/a10"}}, nil)
+	for _, s := range []string{sA, sB, sC} {
+		st.archived[s] = true
+	}
+	if err := ss.UnarchiveAgent(context.Background(), id, "a1"); err != nil {
+		t.Fatal(err)
+	}
+	if st.archived[sA] || st.archived[sB] || !st.archived[sC] {
+		t.Fatalf("archived %v", st.archived)
+	}
+	if err := ss.UnarchiveAgent(context.Background(), id, "A1"); err == nil {
+		t.Error("a name of another shape")
+	}
+	bad, _ := sessionsRig(nil, errors.New("listing"))
+	if err := bad.UnarchiveAgent(context.Background(), id, "a1"); err == nil {
+		t.Error("an unreadable listing")
+	}
+}

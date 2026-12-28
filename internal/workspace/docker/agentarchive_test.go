@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func agentReason(err error) string {
 
 // The mark: refused while a run of the agent holds a slot, never by a neighbour's run; while it is held no run starts in the agent's directory, a neighbour's still does.
 func TestTheAgentsMarkIsRefusedUnderItsRunAndKeepsItsRunsOutUntilTheEnd(t *testing.T) {
-	r := newWorkRig(t, "work")
+	r := stoppedExportRig(t)
 	ctx := context.Background()
 	if ok, _ := r.p.runAcquire(wsA, 4, "/work/a1/sub"); !ok {
 		t.Fatal("no slot")
@@ -49,6 +50,9 @@ func TestTheAgentsMarkIsRefusedUnderItsRunAndKeepsItsRunsOutUntilTheEnd(t *testi
 	}
 	if _, err := r.p.BeginAgentArchive(ctx, wsA, "a1"); agentReason(err) != workspace.ReasonBusy {
 		t.Errorf("a second archive of the agent: %v", err)
+	}
+	if _, err := r.p.BeginAgentArchive(ctx, wsA, "a3"); agentReason(err) != workspace.ReasonBusy {
+		t.Errorf("a second archive in the workspace: %v", err)
 	}
 	for _, wd := range []string{"/work/a1", "/work/a1/sub"} {
 		if ok, archiving := r.p.runAcquire(wsA, 4, wd); ok || !archiving {
@@ -77,12 +81,9 @@ func TestTheAgentsMarkIsRefusedUnderItsRunAndKeepsItsRunsOutUntilTheEnd(t *testi
 }
 
 // The export of one agent runs while the workspace runs: the closed helper, the work tree read-only, the command naming the one agent; only the mark's holder may ask it.
-func TestTheExportOfOneAgentRunsWhileTheWorkspaceRunsAndNeedsTheMark(t *testing.T) {
-	r := newWorkRig(t, "work")
+func TestTheExportOfOneAgentRunsInTheStoppedWorkspaceAndNeedsTheMark(t *testing.T) {
+	r := stoppedExportRig(t)
 	ctx := context.Background()
-	if st, _ := r.p.Status(ctx, wsA); st != workspace.StatusRunning {
-		t.Fatalf("the rig's workspace is %s", st)
-	}
 	var args []string
 	var mounts map[string]string
 	r.d.ExportAgent = func(a []string, ms []map[string]any) int {
@@ -121,7 +122,7 @@ func TestTheExportOfOneAgentRunsWhileTheWorkspaceRunsAndNeedsTheMark(t *testing.
 	if hc := b.HostConfig; hc.NetworkMode != "none" || !hc.ReadonlyRootfs || len(b.Env) != 0 || b.Labels["cirak.role"] != "export" {
 		t.Errorf("the helper is not the closed export container: %+v", b)
 	}
-	for code, want := range map[int]string{wsrun.ExitBundleNoRepo: workspace.ReasonAgentUnknown, wsrun.ExitBundleLayoutOne: workspace.ReasonAgentLayout, wsrun.ExitExportGitIgnoresOverrides: workspace.ReasonExportUnverified, 125: workspace.ReasonWrapperOld, 1: workspace.ReasonStorage} {
+	for code, want := range map[int]string{wsrun.ExitAgentNested: workspace.ReasonAgentNested, wsrun.ExitBundleNoRepo: workspace.ReasonAgentUnknown, wsrun.ExitBundleLayoutOne: workspace.ReasonAgentLayout, wsrun.ExitExportGitIgnoresOverrides: workspace.ReasonExportUnverified, 125: workspace.ReasonWrapperOld, 1: workspace.ReasonStorage} {
 		c := code
 		r.d.ExportAgent = func([]string, []map[string]any) int { return c }
 		if _, err := src.Export(ctx, wsA, emit); agentReason(err) != want {
@@ -139,10 +140,11 @@ func TestTheExportOfOneAgentRunsWhileTheWorkspaceRunsAndNeedsTheMark(t *testing.
 
 type agentRemoveRig struct {
 	*execRig
-	art  string
-	root string
-	exp  wslife.ExportResult
-	end  func()
+	art   string
+	root  string
+	exp   wslife.ExportResult
+	end   func()
+	again string
 }
 
 // newAgentRemoveRig: a running layout-2 workspace with the agents a1 and a2 (the Bridge's own directories), the mark of a1 held, and a real export of a1 with stashes stashes.
@@ -153,35 +155,56 @@ func newAgentRemoveRig(t *testing.T, stashes int, items map[string]string) *agen
 		c.Templates = workTemplates(t, "work")
 		c.Egress = &EgressConfig{ProxyImage: proxyImage}
 		c.Delete = &DeleteConfig{ArtifactDir: art}
+		c.Now = func() time.Time { return agentExportAt.Add(5 * time.Minute) }
 	})
+	if err := r.p.Stop(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
 	root := filepath.Join(r.p.cfg.StateDir, string(wsA))
 	own := FileInfo{Mode: os.ModeDir | 0o700, UID: r.p.cfg.BridgeUID}
 	for _, d := range []string{root, root + "/work", root + "/work/a1", root + "/work/a1/src", root + "/work/a2"} {
 		r.fs.files[d] = own
 	}
 	if items == nil {
-		items = map[string]string{"a1.working-tree.diff": "D", "a1.work.bundle": "B", "transcripts.tar": "T"}
+		items = map[string]string{"a1.working-tree.diff": "D", "a1.work.bundle": "B", "a1.untracked.tar": "U", "a1.refs": "R", "transcripts.tar": "T"}
 	}
 	var order []string
-	for _, n := range []string{"a1.work.bundle", "a1.working-tree.diff", "a2.working-tree.diff", "transcripts.tar"} {
+	for _, n := range []string{"a1.work.bundle", "a1.working-tree.diff", "a1.untracked.tar", "a1.refs", "a2.working-tree.diff", "transcripts.tar"} {
 		if _, ok := items[n]; ok {
 			order = append(order, n)
 		}
 	}
-	exp, err := wslife.Export(context.Background(), art, wsA, &exportSource{items: items, order: order, stashes: stashes}, 1<<20, time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC))
+	exp, err := wslife.Export(context.Background(), art, wsA, &exportSource{items: items, order: order, stashes: stashes}, 1<<20, agentExportAt)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// what the helper writes again just before the removal: the same as the export unless a test changes it
+	again := t.TempDir()
+	for n, v := range map[string]string{"a1.working-tree.diff": "D", "a1.untracked.tar": "U", "a1.refs": "R", "a1.work.bundle": "B2", wsrun.ExportStashes: strconv.Itoa(stashes) + "\n", wsrun.ExportRepos: "a1\n"} {
+		if err := os.WriteFile(filepath.Join(again, n), []byte(v), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.p.recheckDir = again
 	end, err := r.p.BeginAgentArchive(context.Background(), wsA, "a1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(end)
-	return &agentRemoveRig{execRig: r, art: art, root: root, exp: exp, end: end}
+	return &agentRemoveRig{execRig: r, art: art, root: root, exp: exp, end: end, again: again}
 }
 
+var agentExportAt = time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+
 func (g *agentRemoveRig) remove() error {
-	return g.p.RemoveAgent(context.Background(), wsA, "a1", g.exp.Stamp, g.exp.Manifest)
+	return g.p.RemoveAgent(context.Background(), wsA, "a1", g.exp.Stamp, g.exp.Manifest, 1<<20)
+}
+
+// changeAgain makes what the helper writes again differ from the export: the work changed after it.
+func (g *agentRemoveRig) changeAgain(name, v string) {
+	if err := os.WriteFile(filepath.Join(g.again, name), []byte(v), 0o600); err != nil {
+		panic(err)
+	}
 }
 
 // The removal takes work/<agent> alone, against its verified export; the workspace, work/ and the neighbour stay, and so does the container.
@@ -190,20 +213,20 @@ func TestTheRemovalOfAnAgentTakesItsDirectoryAloneAfterItsExport(t *testing.T) {
 	if err := g.remove(); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(g.fs.removed, []string{g.root + "/work/a1"}) {
-		t.Errorf("removed %v", g.fs.removed)
+	if !reflect.DeepEqual(g.removedNow(), []string{g.root + "/work/a1"}) {
+		t.Errorf("removed %v", g.removedNow())
 	}
 	if _, ok := g.fs.files[g.root+"/work/a2"]; !ok {
 		t.Error("the neighbour went too")
 	}
-	if st, _ := g.p.Status(context.Background(), wsA); st != workspace.StatusRunning {
+	if st, _ := g.p.Status(context.Background(), wsA); st != workspace.StatusStopped {
 		t.Errorf("the workspace is %s", st)
 	}
 	if _, err := wslife.Verify(g.exp.Dir, g.exp.Manifest); err != nil {
 		t.Errorf("the export was touched: %v", err)
 	}
-	if err := g.remove(); err != nil || len(g.fs.removed) != 1 {
-		t.Errorf("an agent already gone: %v, removed %v", err, g.fs.removed)
+	if err := g.remove(); err != nil || len(g.removedNow()) != 1 {
+		t.Errorf("an agent already gone: %v, removed %v", err, g.removedNow())
 	}
 }
 
@@ -215,7 +238,24 @@ func TestTheRemovalOfAnAgentRefusesAndRemovesNothing(t *testing.T) {
 		mod     func(g *agentRemoveRig)
 		want    string
 	}{
-		"a stash": {stashes: 1, want: workspace.ReasonStashes},
+		"a stash":                     {stashes: 1, want: workspace.ReasonStashes},
+		"a commit after the export":   {mod: func(g *agentRemoveRig) { g.changeAgain("a1.refs", "R2") }, want: workspace.ReasonAgentChanged},
+		"a change after the export":   {mod: func(g *agentRemoveRig) { g.changeAgain("a1.working-tree.diff", "D2") }, want: workspace.ReasonAgentChanged},
+		"a new file after the export": {mod: func(g *agentRemoveRig) { g.changeAgain("a1.untracked.tar", "U2") }, want: workspace.ReasonAgentChanged},
+		"a stash after the export":    {mod: func(g *agentRemoveRig) { g.changeAgain(wsrun.ExportStashes, "1\n") }, want: workspace.ReasonAgentChanged},
+		"the refs are gone":           {mod: func(g *agentRemoveRig) { _ = os.Remove(filepath.Join(g.again, "a1.refs")) }, want: workspace.ReasonAgentChanged},
+		"the tree grew past the bound": {mod: func(g *agentRemoveRig) {
+			g.d.ExportAgent = func([]string, []map[string]any) int { return wsrun.ExitExportOverBound }
+		}, want: workspace.ReasonAgentChanged},
+		"an export without refs":    {items: map[string]string{"a1.working-tree.diff": "D", "a1.untracked.tar": "U"}, want: workspace.ReasonAgentChanged},
+		"an old export":             {mod: func(g *agentRemoveRig) { g.p.cfg.Now = func() time.Time { return agentExportAt.Add(31 * time.Minute) } }, want: workspace.ReasonReceipt},
+		"an export from the future": {mod: func(g *agentRemoveRig) { g.p.cfg.Now = func() time.Time { return agentExportAt.Add(-2 * time.Minute) } }, want: workspace.ReasonReceipt},
+		"the workspace runs": {mod: func(g *agentRemoveRig) {
+			g.d.Mu.Lock()
+			g.d.Containers[ContainerName(wsA)].State = "running"
+			g.d.Mu.Unlock()
+		}, want: workspace.ReasonNotStopped},
+		"no door": {mod: func(g *agentRemoveRig) { g.p.rm.mu.Lock(); delete(g.p.rm.archives, wsA); g.p.rm.mu.Unlock() }, want: workspace.ReasonBusy},
 		"the export changed": {mod: func(g *agentRemoveRig) {
 			_ = os.WriteFile(filepath.Join(g.exp.Dir, "a1.working-tree.diff"), []byte("X"), 0o600)
 		}, want: workspace.ReasonExportUnverified},
@@ -254,12 +294,12 @@ func TestTheRemovalOfAnAgentRefusesAndRemovesNothing(t *testing.T) {
 		if err := g.remove(); agentReason(err) != c.want {
 			t.Errorf("%s: %v, want %s", name, err, c.want)
 		}
-		if len(g.fs.removed) != 0 {
-			t.Errorf("%s: removed %v", name, g.fs.removed)
+		if len(g.removedNow()) != 0 {
+			t.Errorf("%s: removed %v", name, g.removedNow())
 		}
 	}
 	g := newAgentRemoveRig(t, 0, nil)
-	if err := g.p.RemoveAgent(context.Background(), wsA, "a1", "x", g.exp.Manifest); agentReason(err) != workspace.ReasonReceipt || len(g.fs.removed) != 0 {
+	if err := g.p.RemoveAgent(context.Background(), wsA, "a1", "x", g.exp.Manifest, 1<<20); agentReason(err) != workspace.ReasonReceipt || len(g.removedNow()) != 0 {
 		t.Errorf("a receipt of another shape: %v", err)
 	}
 }
@@ -267,7 +307,7 @@ func TestTheRemovalOfAnAgentRefusesAndRemovesNothing(t *testing.T) {
 // What the Bridge's uid cannot remove is emptied by a cleaner that mounts the agent's directory alone (never work/, which holds the neighbours), then removed.
 func TestAnAgentsDirectoryTheBridgeCannotRemoveIsEmptiedByACleanerOfItsOwn(t *testing.T) {
 	g := newAgentRemoveRig(t, 0, nil)
-	g.fs.removeErr, g.fs.removeOnce = errors.New("permission denied"), true
+	g.fs.removeErr, g.fs.removeOnce, g.fs.removeErrAt = errors.New("permission denied"), true, g.root+"/work/a1"
 	var mounts []string
 	g.d.Clean = func(word string, ms []map[string]any) int {
 		for _, m := range ms {
@@ -285,14 +325,14 @@ func TestAnAgentsDirectoryTheBridgeCannotRemoveIsEmptiedByACleanerOfItsOwn(t *te
 	if !reflect.DeepEqual(mounts, want) {
 		t.Errorf("the cleaner mounted %v, want %v", mounts, want)
 	}
-	if !reflect.DeepEqual(g.fs.removed, []string{g.root + "/work/a1", g.root + "/work/a1"}) {
-		t.Errorf("removed %v", g.fs.removed)
+	if !reflect.DeepEqual(g.removedNow(), []string{g.root + "/work/a1", g.root + "/work/a1"}) {
+		t.Errorf("removed %v", g.removedNow())
 	}
 	g2 := newAgentRemoveRig(t, 0, nil)
-	g2.fs.removeErr, g2.fs.removeOnce = errors.New("permission denied"), true // a second removal would succeed: only the cleaner's answer stops it
+	g2.fs.removeErr, g2.fs.removeOnce, g2.fs.removeErrAt = errors.New("permission denied"), true, g2.root+"/work/a1" // a second removal would succeed: only the cleaner's answer stops it
 	g2.d.Clean = func(string, []map[string]any) int { return 1 }
-	if err := g2.remove(); agentReason(err) != workspace.ReasonStorage || strings.Contains(err.Error(), g2.root) || len(g2.fs.removed) != 1 {
-		t.Errorf("a cleaner that left something: %v, removed %v", err, g2.fs.removed)
+	if err := g2.remove(); agentReason(err) != workspace.ReasonStorage || strings.Contains(err.Error(), g2.root) || len(g2.removedNow()) != 1 {
+		t.Errorf("a cleaner that left something: %v, removed %v", err, g2.removedNow())
 	}
 }
 
@@ -300,14 +340,21 @@ func TestAnAgentsDirectoryTheBridgeCannotRemoveIsEmptiedByACleanerOfItsOwn(t *te
 func TestARunOfAnAgentBeingArchivedIsRefusedBeforeAnyExec(t *testing.T) {
 	r := newRunsRig(t, 4)
 	sp := r.spawner(t)
-	end, err := r.p.BeginAgentArchive(context.Background(), wsA, "sub")
-	if err != nil {
-		t.Fatal(err)
+	if _, err := r.p.BeginAgentArchive(context.Background(), wsA, "sub"); agentReason(err) != workspace.ReasonNotStopped {
+		t.Fatalf("an archive in a running workspace: %v", err)
 	}
+	if ok, _ := r.p.runAcquire(wsA, 4, "/work/sub"); !ok {
+		t.Fatal("a refused archive left its mark")
+	}
+	r.p.runRelease(wsA, "/work/sub")
+	r.p.runMu.Lock() // the agent's run mark alone (an archive holds it only in a stopped workspace; this pins the spawner's own refusal)
+	r.p.archiving = map[workspace.ID]map[string]bool{wsA: {"/work/sub": true}}
+	r.p.runMu.Unlock()
+	end := func() { r.p.runMu.Lock(); r.p.archiving = nil; r.p.runMu.Unlock() }
 	before := len(r.execBodies())
 	s := r.spec()
 	s.Dir = filepath.Join(r.dir, string(wsA), "work", "sub")
-	_, err = sp.Start(s)
+	_, err := sp.Start(s)
 	var sr runner.StartRefusal
 	if err == nil || !asRefusal(err, &sr) || sr.StartRefusedWord() != workspace.ReasonAgentArchiving {
 		t.Fatalf("a run of the agent being archived: %v", err)
@@ -320,4 +367,52 @@ func TestARunOfAnAgentBeingArchivedIsRefusedBeforeAnyExec(t *testing.T) {
 	end()
 	c = startHeld(t, r, sp, "sub")
 	finish(t, c)
+}
+
+// FIX-2270 (P1-1 of #2273): from the mark to its end the workspace does not start (a start would let every agent of it write in the archived agent's tree), and a mark is not taken
+// while a start is inside the door; the reviewer's probe (a run in /work itself while the mark is held) cannot happen: there is no running container to run in.
+func TestTheWorkspaceDoesNotStartWhileOneOfItsAgentsIsArchived(t *testing.T) {
+	r := stoppedExportRig(t)
+	ctx := context.Background()
+	end, err := r.p.BeginAgentArchive(ctx, wsA, "a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Start(ctx, wsA); agentReason(err) != workspace.ReasonAgentArchiving {
+		t.Fatalf("a start during the archive: %v", err)
+	}
+	if st, _ := r.p.Status(ctx, wsA); st != workspace.StatusStopped {
+		t.Fatalf("the workspace is %s", st)
+	}
+	end()
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatalf("a start after the archive: %v", err)
+	}
+	if _, err := r.p.BeginAgentArchive(ctx, wsA, "a1"); agentReason(err) != workspace.ReasonNotStopped {
+		t.Fatalf("an archive in a running workspace: %v", err)
+	}
+	if err := r.p.Stop(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.p.BeginAgentArchive(ctx, wsA, "a1"); err != nil {
+		t.Fatalf("the refused archive kept its door: %v", err)
+	}
+	r2 := stoppedExportRig(t)
+	r2.p.rm.mu.Lock()
+	r2.p.rm.starts = map[workspace.ID]int{wsA: 1}
+	r2.p.rm.mu.Unlock()
+	if _, err := r2.p.BeginAgentArchive(ctx, wsA, "a1"); agentReason(err) != workspace.ReasonBusy {
+		t.Fatalf("a mark while a start is inside: %v", err)
+	}
+}
+
+// removedNow is what was removed besides the helper's scratch directory (the recheck makes and removes one).
+func (g *agentRemoveRig) removedNow() []string {
+	var out []string
+	for _, p := range g.fs.removed {
+		if p != ExportScratch(g.p.cfg.StateDir, wsA) {
+			out = append(out, p)
+		}
+	}
+	return out
 }

@@ -35,7 +35,10 @@ func (f *fakeArchiver) AgentSource(agent string, _ int64) Source {
 	return f.src
 }
 
-func (f *fakeArchiver) RemoveAgent(_ context.Context, _ workspace.ID, agent, stamp, sha string) error {
+func (f *fakeArchiver) RemoveAgent(_ context.Context, _ workspace.ID, agent, stamp, sha string, max int64) error {
+	if max <= 0 {
+		f.w.t.Errorf("the removal was given no bound: %d", max)
+	}
 	f.w.note("remove " + agent)
 	if f.removeErr != nil {
 		return f.removeErr
@@ -46,12 +49,18 @@ func (f *fakeArchiver) RemoveAgent(_ context.Context, _ workspace.ID, agent, sta
 
 type agentSess struct {
 	sess
-	err error
+	err   error
+	unerr error
 }
 
 func (s agentSess) ArchiveAgent(_ context.Context, _ workspace.ID, agent string) (int, error) {
 	s.w.note("archive " + agent)
 	return 1, s.err
+}
+
+func (s agentSess) UnarchiveAgent(_ context.Context, _ workspace.ID, agent string) error {
+	s.w.note("unarchive " + agent)
+	return s.unerr
 }
 
 func archivable(t *testing.T, st workspace.Status) (*world, *fakeArchiver) {
@@ -66,7 +75,7 @@ func archivable(t *testing.T, st workspace.Status) (*world, *fakeArchiver) {
 }
 
 func TestArchivingAnAgentExportsItArchivesItsSessionsAndRemovesItInThatOrder(t *testing.T) {
-	for _, st := range []workspace.Status{workspace.StatusRunning, workspace.StatusStopped} {
+	for _, st := range []workspace.Status{workspace.StatusStopped} {
 		w, a := archivable(t, st)
 		before := w.recs[wsA]
 		if err := w.m.ArchiveAgent(context.Background(), wsA, "a1"); err != nil {
@@ -117,13 +126,14 @@ func TestAnArchiveOfAnAgentThatIsRefusedRemovesNothing(t *testing.T) {
 		"an export that failed":  {mod: func(_ *world, a *fakeArchiver) { a.src.err = errors.New("daemon text /srv/x") }, want: workspace.ReasonUnavailable},
 		"sessions not archived":  {mod: func(w *world, _ *fakeArchiver) { w.m.d.Sessions = agentSess{sess: sess{w}, err: errors.New("x")} }, want: workspace.ReasonUnavailable},
 		"a dormant workspace":    {st: workspace.StatusDormant, want: ReasonDormant},
+		"a running workspace":    {st: workspace.StatusRunning, want: workspace.ReasonNotStopped},
 		"a workspace being made": {st: workspace.StatusCreating, want: workspace.ReasonBusy},
 		"no intent line":         {mod: func(w *world, _ *fakeArchiver) { w.auditErr["attempt archive_agent"] = errors.New("x") }, want: workspace.ReasonUnavailable},
 	}
 	for name, c := range cases {
 		st := c.st
 		if st == "" {
-			st = workspace.StatusRunning
+			st = workspace.StatusStopped
 		}
 		w, a := archivable(t, st)
 		if c.mod != nil {
@@ -144,13 +154,19 @@ func TestAnArchiveOfAnAgentThatIsRefusedRemovesNothing(t *testing.T) {
 			t.Errorf("%s: a path was passed on: %v", name, err)
 		}
 	}
-	w, a := archivable(t, workspace.StatusRunning)
-	a.removeErr = &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonExportUnverified}
-	if err := w.m.ArchiveAgent(context.Background(), wsA, "a1"); err == nil || !strings.Contains(err.Error(), workspace.ReasonExportUnverified) {
+	w, a := archivable(t, workspace.StatusStopped)
+	a.removeErr = &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonAgentChanged}
+	if err := w.m.ArchiveAgent(context.Background(), wsA, "a1"); err == nil || !strings.Contains(err.Error(), workspace.ReasonAgentChanged) {
 		t.Errorf("the provider's refusal: %v", err)
 	}
-	if !strings.Contains(strings.Join(w.audit, "|"), "result archive_agent failed remove_failed") {
-		t.Errorf("audit %q", w.audit)
+	if !strings.Contains(strings.Join(w.audit, "|"), "result archive_agent failed remove_failed") || indexOf(w.log, "unarchive a1") < indexOf(w.log, "remove a1") || indexOf(w.log, "remove a1") < 0 {
+		t.Errorf("a failed removal leaves the sessions as they were: audit %q log %v", w.audit, w.log)
+	}
+	w, a = archivable(t, workspace.StatusStopped)
+	a.removeErr = &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonAgentChanged}
+	w.m.d.Sessions = agentSess{sess: sess{w}, unerr: errors.New("x")}
+	if err := w.m.ArchiveAgent(context.Background(), wsA, "a1"); err == nil || !strings.Contains(err.Error(), workspace.ReasonAgentChanged) || !strings.Contains(strings.Join(w.audit, "|"), "failed unarchive_failed") {
+		t.Errorf("a failed unarchive: %v %q", err, w.audit)
 	}
 }
 
@@ -163,7 +179,7 @@ func TestArchivingAnAgentIsOffUnlessTheWholeChainIsWired(t *testing.T) {
 		"no artifact directory":     func(w *world) { w.m.d.ArtifactDir = "" },
 		"a host workspace":          func(w *world) { w.m.d.Kind = "host" },
 	} {
-		w, _ := archivable(t, workspace.StatusRunning)
+		w, _ := archivable(t, workspace.StatusStopped)
 		mod(w)
 		if err := w.m.ArchiveAgent(context.Background(), wsA, "a1"); err == nil {
 			t.Errorf("%s: archived", name)
@@ -190,5 +206,24 @@ func TestExportPassesOnOnlyAClosedRefusalOfItsSource(t *testing.T) {
 		if got := errors.As(err, &we); got != c.pass {
 			t.Errorf("%v: passed on %v (%v)", c.err, got, err)
 		}
+	}
+}
+
+// FIX-2270 (P3-3 of #2273): the archive checks its export itself, whatever the provider would do: an export that does not verify removes nothing and archives no session.
+func TestAnExportThatDoesNotVerifyIsNeverRemovedAgainst(t *testing.T) {
+	w, a := archivable(t, workspace.StatusStopped)
+	verifyExport = func(string, string) (NotKept, error) { return NotKept{}, errors.New("changed") }
+	defer func() { verifyExport = Verify }()
+	err := w.m.ArchiveAgent(context.Background(), wsA, "a1")
+	var we *workspace.Error
+	if !errors.As(err, &we) || we.Reason != workspace.ReasonExportUnverified || w.has("archive a1") != 0 || w.has("remove") != 0 || len(a.removed) != 0 {
+		t.Fatalf("%v %v", err, w.log)
+	}
+}
+
+// FIX-2270 (P2-1 of #2273): what an agent's export does not keep is a closed list, told before the name is typed (the project page and the ADR say it).
+func TestWhatAnAgentsExportDoesNotKeepIsAClosedList(t *testing.T) {
+	if strings.Join(AgentArchiveNotKept, ",") != "ignored_files,caches_and_build_outputs,linked_worktrees,hooks,reflog,local_git_config" {
+		t.Fatalf("%v", AgentArchiveNotKept)
 	}
 }

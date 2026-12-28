@@ -4,8 +4,10 @@ package wsrun
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -100,4 +102,106 @@ func TestTheExportOfOneAgentRefusesWhatIsNotAnAgentsRepository(t *testing.T) {
 			t.Errorf("%q: exit %d, want 125", argv, code)
 		}
 	}
+}
+
+// FIX-2270 (P1-1 of #2273): the recheck before an agent's removal is the same export run again. Over a tree that did not change it writes the same refs, diff, untracked files and
+// stash count, byte for byte; any work written after the first export (a new file, a change, a commit, a stash) makes one of them differ. This is the reviewer's probe, with real git.
+func TestTheExportOfOneAgentIsTheSameUntilItsWorkChanges(t *testing.T) {
+	g := needGit(t)
+	w := agentTree(t, "a1", 1)
+	dir := filepath.Join(w, "a1")
+	write(t, filepath.Join(dir, "a.txt"), "changed\n")
+	write(t, filepath.Join(dir, "new.txt"), "untracked\n")
+	files := []string{"a1." + ExportRefs, "a1." + ExportDiff, "a1." + ExportUntracked, ExportStashes}
+	snap := func() map[string]string {
+		t.Helper()
+		s := t.TempDir()
+		var se bytes.Buffer
+		if code := exportAgentUnder(w, s, "a1", 1<<20, g, Options{Stderr: &se}); code != 0 {
+			t.Fatalf("exit %d: %s", code, se.String())
+		}
+		out := map[string]string{}
+		for _, n := range files {
+			b, err := os.ReadFile(filepath.Join(s, n))
+			if err != nil {
+				t.Fatalf("%s: %v", n, err)
+			}
+			out[n] = string(b)
+		}
+		return out
+	}
+	first := snap()
+	if !strings.Contains(first["a1."+ExportRefs], " HEAD\n") || !strings.Contains(first["a1."+ExportRefs], " refs/heads/cirak/a1\n") {
+		t.Fatalf("refs = %q", first["a1."+ExportRefs])
+	}
+	if again := snap(); !reflect.DeepEqual(first, again) {
+		t.Fatal("two exports of a tree that did not change differ")
+	}
+	for name, change := range map[string]func(){
+		"a new untracked file":          func() { write(t, filepath.Join(dir, "later.txt"), "x\n") },
+		"a change of a tracked file":    func() { write(t, filepath.Join(dir, "a.txt"), "changed again\n") },
+		"a change of an untracked file": func() { write(t, filepath.Join(dir, "new.txt"), "untracked, later\n") },
+		"a commit": func() {
+			gitIn(t, dir, "add", "-A")
+			gitIn(t, dir, "commit", "-q", "-m", "later")
+		},
+		"a commit on a detached HEAD": func() {
+			gitIn(t, dir, "checkout", "-q", "--detach")
+			write(t, filepath.Join(dir, "d.txt"), "d\n")
+			gitIn(t, dir, "add", "-A")
+			gitIn(t, dir, "commit", "-q", "-m", "detached")
+		},
+		"a stash": func() {
+			write(t, filepath.Join(dir, "a.txt"), "to stash\n")
+			gitIn(t, dir, "stash", "-q")
+		},
+	} {
+		before := snap()
+		change()
+		if after := snap(); reflect.DeepEqual(before, after) {
+			t.Errorf("%s: the export did not change", name)
+		}
+	}
+}
+
+// FIX-2270 (P2-1 of #2273): a repository of its own anywhere below the agent's top (a nested clone, a linked worktree's .git file) refuses the export, whose git never looks inside one.
+func TestTheExportOfOneAgentRefusesANestedRepository(t *testing.T) {
+	g := needGit(t)
+	for name, make := range map[string]func(dir string){
+		"a nested clone": func(dir string) { gitIn(t, mkdir(t, filepath.Join(dir, "vendor", "lib")), "init", "-q") },
+		"a .git file":    func(dir string) { write(t, filepath.Join(mkdir(t, filepath.Join(dir, "wt")), ".git"), "gitdir: /x\n") },
+		"an ignored nested one": func(dir string) {
+			write(t, filepath.Join(dir, ".gitignore"), "deps/\n")
+			gitIn(t, mkdir(t, filepath.Join(dir, "deps", "x")), "init", "-q")
+		},
+	} {
+		w := agentTree(t, "a1", 1)
+		make(filepath.Join(w, "a1"))
+		s := t.TempDir()
+		if code := exportAgentUnder(w, s, "a1", 1<<20, g, Options{}); code != ExitAgentNested {
+			t.Errorf("%s: exit %d, want %d", name, code, ExitAgentNested)
+		}
+		if ents, _ := os.ReadDir(s); len(ents) != 0 {
+			t.Errorf("%s: wrote %v", name, ents)
+		}
+	}
+	root, err := os.OpenRoot(agentTree(t, "a1", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if _, err := nestedRepo(root, "a1", 3); !errors.Is(err, errExportOver) {
+		t.Errorf("a tree past the bound: %v", err)
+	}
+	if found, err := nestedRepo(root, "a1", maxNestedWalk); err != nil || found {
+		t.Errorf("the agent's own .git counted as nested: %v %v", found, err)
+	}
+}
+
+func mkdir(t *testing.T, p string) string {
+	t.Helper()
+	if err := os.MkdirAll(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }

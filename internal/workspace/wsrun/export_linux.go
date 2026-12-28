@@ -78,7 +78,45 @@ func exportAgentUnder(work, scratch, agent string, max int64, git string, o Opti
 	if gi, err := root.Lstat(agent + "/.git"); err != nil || !gi.IsDir() {
 		return bundleExit(o, ExitBundleNoRepo, "no repository for the agent")
 	}
-	return exportRepoList(scratch, []exportRepo{{dir: filepath.Join(work, agent), prefix: agent + "."}}, max, git, o)
+	switch nested, err := nestedRepo(root, agent, maxNestedWalk); {
+	case errors.Is(err, errExportOver):
+		return bundleExit(o, ExitExportOverBound, "too many entries in the agent's tree to look for a nested repository")
+	case err != nil:
+		return exportFailed(o, "the work tree cannot be read")
+	case nested:
+		return bundleExit(o, ExitAgentNested, "the agent's tree holds a repository of its own (its work would not be kept)")
+	}
+	return exportRepoList(scratch, []exportRepo{{dir: filepath.Join(work, agent), prefix: agent + ".", refs: true}}, max, git, o)
+}
+
+// maxNestedWalk bounds the entries nestedRepo looks at; one more refuses the export (never a tree left half looked at).
+const maxNestedWalk = 2_000_000
+
+// nestedRepo says whether the tree of top (a directory of root) holds an entry named .git anywhere below its own top level: a nested repository or a linked worktree, whose commits and
+// files the agent's export (which never looks inside one, --ignore-submodules=all) would not keep. Its own .git directory is not walked. No link is followed.
+func nestedRepo(root *os.Root, top string, bound int) (bool, error) {
+	if true { // RED stub
+		return false, nil
+	}
+	n := 0
+	found := false
+	err := fs.WalkDir(root.FS(), top, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if n++; n > bound {
+			return errExportOver
+		}
+		if p == top+"/.git" {
+			return fs.SkipDir
+		}
+		if d.Name() == ".git" && p != top {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found, err
 }
 
 func exportFailed(o Options, why string) int {
@@ -114,6 +152,9 @@ func exportRepoList(scratch string, repos []exportRepo, max int64, git string, o
 	for _, r := range repos {
 		g := &exportGit{git: git, work: r.dir, prefix: r.prefix, budget: &budget}
 		n, err := g.run(scratch, max)
+		if err == nil && r.refs && false { // RED stub
+			err = g.refsFile(scratch, max)
+		}
 		if err != nil {
 			if errors.Is(err, errGitIgnoresOverrides) {
 				if o.Stderr != nil {
@@ -157,7 +198,10 @@ func exportRepoList(scratch string, repos []exportRepo, max int64, git string, o
 }
 
 // exportRepo is one repository of the work tree: its directory and the prefix of its files in the scratch directory.
-type exportRepo struct{ dir, prefix string }
+type exportRepo struct {
+	dir, prefix string
+	refs        bool // FIX-2270: also write <prefix>refs (the export of one agent)
+}
 
 // maxExportRepos bounds the repositories of /work/<agent> that one export reads; one more REFUSES the export (ExitExportOverBound), none is left out in silence (FIX-2082).
 const maxExportRepos = 32
@@ -349,6 +393,14 @@ func (g *exportGit) toFile(ctx context.Context, scratch, name string, max int64,
 		return errExportOver
 	}
 	return err
+}
+
+// refsFile writes <prefix>refs: HEAD's commit and every ref of the repository with the object it names (FIX-2270: what the recheck before an agent's removal compares,
+// with the diff and the untracked files, to find work written after the export).
+func (g *exportGit) refsFile(scratch string, max int64) error {
+	ctx, cancel := context.WithTimeout(context.Background(), exportGitTimeout)
+	defer cancel()
+	return g.toFile(ctx, scratch, g.prefix+ExportRefs, max, "show-ref", "--head") // HEAD first (a commit made on a detached HEAD is in no branch), then every ref; a repository with no ref fails, closed
 }
 
 // untracked writes the files git lists as untracked and not ignored into a tar. Every name is looked up through a root of the work tree (no link followed, nothing outside it), a regular

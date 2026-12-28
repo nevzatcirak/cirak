@@ -33,26 +33,27 @@ const (
 // ---- a fake file system ---------------------------------------------------------------------------------------------------------------------------------------
 
 type fakeFS struct {
-	written    map[string][]byte // D133: what WriteFile was given, by path
-	files      map[string]FileInfo
-	free       uint64
-	fstype     string
-	options    []string
-	chmods     []string
-	setACLs    []string // every SetACL call, def lists marked with a trailing "/default"
-	mkdirs     []string
-	removed    []string // RemoveAll calls (W6)
-	removeErr  error
-	lstatErr   map[string]error // a path whose Lstat fails with this error (W6: an error that is not "does not exist")
-	setACLErr  map[string]error // a path whose SetACL fails with this error (the Claude seed's file shape)
-	aclErr     error            // ACLSupported's answer
-	tree       map[string]int64 // TreeBytes' answers by path (HOME-CACHE); a path not here is empty
-	cleared    []string         // ClearDir calls
-	clearErr   error
-	clearOnce  bool  // WS-CLEAN: clearErr answers the first ClearDir only (the Bridge's own removal fails, the one after the cleaner works)
-	removeOnce bool  // WS-CLEAN: removeErr answers the first RemoveAll only
-	noTree     bool  // the file system has no TreeBytes answer (an error): the cache check is then not made
-	treeErr    error // TreeBytes' error WITH the sum so far (a directory it could not read)
+	written     map[string][]byte // D133: what WriteFile was given, by path
+	files       map[string]FileInfo
+	free        uint64
+	fstype      string
+	options     []string
+	chmods      []string
+	setACLs     []string // every SetACL call, def lists marked with a trailing "/default"
+	mkdirs      []string
+	removed     []string // RemoveAll calls (W6)
+	removeErr   error
+	removeErrAt string           // when set, removeErr is the answer for this path only (FIX-2270: the recheck's scratch directory is removed before the agent's)
+	lstatErr    map[string]error // a path whose Lstat fails with this error (W6: an error that is not "does not exist")
+	setACLErr   map[string]error // a path whose SetACL fails with this error (the Claude seed's file shape)
+	aclErr      error            // ACLSupported's answer
+	tree        map[string]int64 // TreeBytes' answers by path (HOME-CACHE); a path not here is empty
+	cleared     []string         // ClearDir calls
+	clearErr    error
+	clearOnce   bool  // WS-CLEAN: clearErr answers the first ClearDir only (the Bridge's own removal fails, the one after the cleaner works)
+	removeOnce  bool  // WS-CLEAN: removeErr answers the first RemoveAll only
+	noTree      bool  // the file system has no TreeBytes answer (an error): the cache check is then not made
+	treeErr     error // TreeBytes' error WITH the sum so far (a directory it could not read)
 }
 
 // idDirInfo is `<state>/<id>` as PinDirs leaves it: the Bridge's, 0710, exactly the daemon's search entry.
@@ -160,7 +161,7 @@ func (f *fakeFS) ClearDir(p string) error {
 }
 func (f *fakeFS) RemoveAll(p string) error {
 	f.removed = append(f.removed, p)
-	if f.removeErr != nil { // a removal that failed left the tree (WS-CLEAN: the cleaner then finds the directories it is to empty)
+	if f.removeErr != nil && (f.removeErrAt == "" || f.removeErrAt == p) { // a removal that failed left the tree (WS-CLEAN: the cleaner then finds the directories it is to empty)
 		err := f.removeErr
 		if f.removeOnce {
 			f.removeErr = nil

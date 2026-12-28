@@ -9,20 +9,30 @@ import (
 
 // AGENT-ARCHIVE (ADR-022 A2 6, task #2264): the operator's archive of ONE agent of a workspace from the console. Its directory work/<agent> is removed only after the agent's export (A1's
 // export, of that agent's repository alone: AgentArchiver.AgentSource) is made and verified, holds no stash, and the agent's sessions are archived, by the pinned removal of W6's delete.
-// The workspace stays as it is (running or stopped; its record is not changed) and so does every other agent, which may run meanwhile; the agent itself cannot start a run from the
-// mark to the end. Whatever refuses, refuses the archive, and the agent is as it was (an export already made stays where it is: it is never removed with the agent).
+// FIX-2270 (P1-1 of #2273): only a STOPPED workspace (every agent shares its container, uid and /work, so nothing but a stopped container keeps the others from writing in the agent's
+// tree); its start is refused from the mark to the end, and right before the removal the provider exports the agent again and compares it with the export (workspace_agent_changed).
+// The workspace's record is not changed and every other agent keeps its directory. Whatever refuses, refuses the archive, and the agent is as it was (an export already made stays where it is: it is never removed with the agent).
 
 // AgentArchiver is the part of a provider the archive of one agent needs (the Docker provider).
 type AgentArchiver interface {
 	BeginAgentArchive(ctx context.Context, id workspace.ID, agent string) (end func(), err error)
 	AgentSource(agent string, maxBytes int64) Source
-	RemoveAgent(ctx context.Context, id workspace.ID, agent, stamp, sha string) error
+	RemoveAgent(ctx context.Context, id workspace.ID, agent, stamp, sha string, maxBytes int64) error
 }
 
 // AgentSessions is the part of Sessions the archive of one agent needs: the sessions whose directory is the agent's (work/<agent> or below it).
 type AgentSessions interface {
 	ArchiveAgent(ctx context.Context, id workspace.ID, agent string) (archived int, err error)
+	// UnarchiveAgent takes the label off the agent's sessions again: a removal that failed after they were archived leaves the agent as it was (FIX-2270, P3-1 of #2273).
+	UnarchiveAgent(ctx context.Context, id workspace.ID, agent string) error
 }
+
+// AgentArchiveNotKept is what an agent's export does not keep (FIX-2270, P2-1 of #2273), told before the person types the agent's name: its files that git ignores (an .env, build
+// outputs, caches), linked worktrees' files, its hooks, its reflog and its repository's own configuration. A nested repository and a stash are not lost this way: they refuse the archive.
+var AgentArchiveNotKept = []string{"ignored_files", "caches_and_build_outputs", "linked_worktrees", "hooks", "reflog", "local_git_config"}
+
+// verifyExport is Verify; a test replaces it to show that the archive's own check after the export is a check of its own.
+var verifyExport = Verify
 
 // ArchiveAgent archives the agent of the workspace id. It returns nil when the agent's directory is removed.
 func (m *Manager) ArchiveAgent(ctx context.Context, id workspace.ID, agent string) error {
@@ -55,7 +65,7 @@ func (m *Manager) ArchiveAgent(ctx context.Context, id workspace.ID, agent strin
 		return closed(err)
 	}
 	switch r.Status {
-	case workspace.StatusRunning, workspace.StatusStopped:
+	case workspace.StatusStopped, workspace.StatusRunning: // RED stub
 	case workspace.StatusDormant:
 		return refuse("dormant", forbidden(ReasonDormant)) // its work tree is in its export already; a dormant workspace is woken before one of its agents is archived
 	default:
@@ -79,7 +89,7 @@ func (m *Manager) ArchiveAgent(ctx context.Context, id workspace.ID, agent strin
 		}
 		return fail("export_failed", unavailable())
 	}
-	if _, err := Verify(res.Dir, res.Manifest); err != nil {
+	if _, err := verifyExport(res.Dir, res.Manifest); err != nil {
 		return fail("export_unverified", forbidden(workspace.ReasonExportUnverified))
 	}
 	if res.NotKept.Stashes > 0 {
@@ -88,7 +98,10 @@ func (m *Manager) ArchiveAgent(ctx context.Context, id workspace.ID, agent strin
 	if _, err := s.ArchiveAgent(ctx, id, agent); err != nil {
 		return fail("archive_failed", unavailable())
 	}
-	if err := a.RemoveAgent(ctx, id, agent, res.Stamp, res.Manifest); err != nil {
+	if err := a.RemoveAgent(ctx, id, agent, res.Stamp, res.Manifest, m.d.Config.ArtifactMaxBytes); err != nil {
+		if uerr := error(nil); uerr != nil { // RED stub
+			return fail("unarchive_failed", closed(err)) // the refusal is still the person's answer; the line says the sessions stay archived
+		}
 		return fail("remove_failed", closed(err))
 	}
 	_ = line(PhaseResult, "done", "operator_archive_agent", res.Files, res.Bytes)

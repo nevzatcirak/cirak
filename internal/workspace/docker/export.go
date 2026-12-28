@@ -181,11 +181,11 @@ func readExport(scratch, claudeDir string, max int64, emit func(wslife.Item) err
 		return wslife.NotKept{}, err
 	}
 	for _, pre := range prefixes {
-		for _, base := range []string{wsrun.ExportBundle, wsrun.ExportDiff, wsrun.ExportUntracked} {
+		for _, base := range []string{wsrun.ExportBundle, wsrun.ExportDiff, wsrun.ExportUntracked, wsrun.ExportRefs} {
 			n := pre + base
 			f, err := openRegular(root, n, max)
-			if errors.Is(err, fs.ErrNotExist) && base == wsrun.ExportBundle {
-				continue // a repository with no ref has no bundle
+			if errors.Is(err, fs.ErrNotExist) && (base == wsrun.ExportBundle || base == wsrun.ExportRefs) {
+				continue // a repository with no ref has no bundle; only the export of one agent has its refs (FIX-2270)
 			}
 			if err != nil {
 				return wslife.NotKept{}, err
