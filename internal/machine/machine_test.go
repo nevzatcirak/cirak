@@ -501,6 +501,10 @@ func TestAnUnknownKeyABadSignatureAReplayAnExpiredChallengeAndAnotherHostAreRefu
 	ch, _ := a.challenge(context.Background(), r.addr, mn)
 	resp = do(t, r, "GET", "/v1/control", "evil.example:9443", map[string]string{"Connection": "Upgrade", "Upgrade": Version, "X-Cirak-Machine": "m-1", "X-Cirak-Challenge": ch, "X-Cirak-Sig": sign(r.keys["m-1"], connectTranscript("m-1", mn, ch, "evil.example:9443"))}, nil)
 	refused("another host name", resp)
+	// a challenge issued to one machine id is not used by another, even with that other's own valid signature
+	mn = randHex(16)
+	ch, _ = a.challenge(context.Background(), r.addr, mn) // issued to m-1
+	refused("a challenge issued to another machine id", do(t, r, "GET", "/v1/control", "", map[string]string{"Connection": "Upgrade", "Upgrade": Version, "X-Cirak-Machine": "m-2", "X-Cirak-Challenge": ch, "X-Cirak-Sig": sign(r.keys["m-2"], connectTranscript("m-2", mn, ch, r.addr))}, nil))
 	// a challenge is single use: the same signed request twice
 	mn = randHex(16)
 	ch, _ = a.challenge(context.Background(), r.addr, mn)
