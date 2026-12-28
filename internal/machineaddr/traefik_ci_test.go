@@ -53,7 +53,8 @@ type traefikSeen struct {
 type traefikEnv struct {
 	t        *testing.T
 	proxyIP  netip.Addr // the address Traefik reaches the backend from: the machine's own address
-	clientIP netip.Addr // another address of the machine, the client's "real" address
+	clientIP netip.Addr // the client's "real" address: an alias added to the loopback interface (a Docker bridge address is rewritten by Docker's own masquerade rule)
+	otherIP  netip.Addr // a second client address, for the count by address
 	trust    atomic.Pointer[Trust]
 	seen     chan traefikSeen
 	tPort    int
@@ -80,11 +81,15 @@ func TestARealTraefikPassesTheClientsAddressByProxyProtocolAndRefusesTheRest(t *
 		}
 		t.Skipf("the docker daemon does not answer: %v", err)
 	}
-	proxyIP, clientIP := twoHostAddresses(t, inActions)
+	proxyIP := defaultAddress(t, inActions)
 	if !proxyIP.IsValid() {
 		return
 	}
-	e := &traefikEnv{t: t, proxyIP: proxyIP, clientIP: clientIP, seen: make(chan traefikSeen, 256), name: "machines.test"}
+	clientIP, otherIP := netip.MustParseAddr("198.18.77.1"), netip.MustParseAddr("198.18.77.2") // the benchmark range of RFC 2544: never a real host
+	if !addLoopbackAliases(t, inActions, clientIP, otherIP) {
+		return
+	}
+	e := &traefikEnv{t: t, proxyIP: proxyIP, clientIP: clientIP, otherIP: otherIP, seen: make(chan traefikSeen, 256), name: "machines.test"}
 	tr, err := NewTrust([]string{proxyIP.String()}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -238,13 +243,14 @@ func (e *traefikEnv) inFlight(t *testing.T) {
 		t.Fatal("a third connection from one address went through `inFlightConn` with amount 2")
 	}
 	e.wantNoSeen(500 * time.Millisecond)
-	// another address is another count: it reaches the backend (which refuses the header, whose address is the proxy's own)
-	if c, err := e.tlsDial(e.proxyIP, e.name, e.tPort, 3*time.Second); err == nil {
-		c.Close()
+	// another address is another count: it reaches the backend, which reads its own address from the header
+	oc, err := e.tlsDial(e.otherIP, e.name, e.tPort, 4*time.Second)
+	if err != nil {
+		t.Fatalf("a connection from another address was closed with two held from the first: %v", err)
 	}
-	s := e.wantSeen(3 * time.Second)
-	if s.peer == nil {
-		t.Fatal("a connection from another address did not reach the backend")
+	oc.Close()
+	if s := e.wantSeen(3 * time.Second); s.err != nil || s.src.Addr() != e.otherIP {
+		t.Fatalf("the other address arrived as %v %v", s.src, s.err)
 	}
 	// the held ones end, the count goes down, the address may connect again
 	for _, c := range held {
@@ -372,7 +378,7 @@ func (e *traefikEnv) waitReady() {
 	errs := map[string]int{}
 	var records []string
 	for time.Now().Before(deadline) {
-		for _, from := range []netip.Addr{e.clientIP, e.proxyIP} {
+		for _, from := range []netip.Addr{e.clientIP} {
 			c, err := e.tlsDial(from, e.name, e.tPort, 2*time.Second)
 			for drained := false; !drained; {
 				select {
@@ -452,45 +458,43 @@ func (e *traefikEnv) tlsDial(from netip.Addr, sni string, port int, d time.Durat
 	return c, nil
 }
 
-func twoHostAddresses(t *testing.T, inActions bool) (proxy, client netip.Addr) {
+// defaultAddress is the address the machine reaches the world from: Traefik's peer at the backend, and the one trusted proxy of the case.
+func defaultAddress(t *testing.T, inActions bool) netip.Addr {
 	t.Helper()
-	ifs, err := net.InterfaceAddrs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var all []netip.Addr
-	for _, a := range ifs {
-		if ipn, ok := a.(*net.IPNet); ok {
-			if ip, ok := netip.AddrFromSlice(ipn.IP.To4()); ok && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() {
-				all = append(all, ip)
-			}
+	if c, err := net.Dial("udp4", "192.0.2.1:9"); err == nil { // no packet is sent: the route is chosen
+		defer c.Close()
+		if ap, err := netip.ParseAddrPort(c.LocalAddr().String()); err == nil && !ap.Addr().IsLoopback() && !ap.Addr().IsUnspecified() {
+			return ap.Addr()
 		}
 	}
-	// the proxy's address is the one the machine reaches the world from; the client's is another one (a Docker bridge has one on every runner that has Docker)
-	if c, err := net.Dial("udp4", "192.0.2.1:9"); err == nil {
-		if ap, err := netip.ParseAddrPort(c.LocalAddr().String()); err == nil {
-			proxy = ap.Addr()
-		}
-		c.Close()
+	msg := "this machine has no address that is not loopback to reach the world from"
+	if inActions {
+		t.Fatal(msg)
 	}
-	if !proxy.IsValid() && len(all) > 0 {
-		proxy = all[0]
-	}
-	for _, a := range all {
-		if a != proxy {
-			client = a
-			break
-		}
-	}
-	if !proxy.IsValid() || !client.IsValid() {
-		msg := fmt.Sprintf("the case needs two addresses of this machine that are not loopback (the proxy's and the client's), and found %v", all)
+	t.Skip(msg)
+	return netip.Addr{}
+}
+
+// addLoopbackAliases gives the machine two more addresses on its loopback interface, for the clients (a client must have an address of its own that is not the proxy's, not loopback,
+// and not one Docker rewrites: the addresses of its bridges are masqueraded when they leave for another interface, and then Traefik sees the host's address). It needs `sudo -n ip`; where that
+// is missing the case is skipped, and in GitHub Actions (where the runner user has sudo) it is a failure.
+func addLoopbackAliases(t *testing.T, inActions bool, addrs ...netip.Addr) bool {
+	t.Helper()
+	if out, err := exec.Command("sudo", "-n", "true").CombinedOutput(); err != nil {
 		if inActions {
-			t.Fatal(msg)
+			t.Fatalf("sudo without a password is not available to add the client addresses: %v %s", err, out)
 		}
-		t.Skip(msg)
-		return netip.Addr{}, netip.Addr{}
+		t.Skip("sudo without a password is not available to add the client addresses")
+		return false
 	}
-	return proxy, client
+	for _, a := range addrs {
+		a := a
+		if out, err := exec.Command("sudo", "-n", "ip", "addr", "add", a.String()+"/32", "dev", "lo").CombinedOutput(); err != nil {
+			t.Fatalf("ip addr add %v: %v %s", a, err, out)
+		}
+		t.Cleanup(func() { _ = exec.Command("sudo", "-n", "ip", "addr", "del", a.String()+"/32", "dev", "lo").Run() })
+	}
+	return true
 }
 
 func freePort(t *testing.T, ip netip.Addr) int {
