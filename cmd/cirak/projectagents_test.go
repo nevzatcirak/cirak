@@ -91,7 +91,7 @@ func TestTheProjectsWorkspaceIsListedWithItsAgentsBranchesRunningAndLastRun(t *t
 	}
 	running := func(w workspace.ID, dir string) bool { return w == id && dir == "/work/main" }
 	rows := r.e.projectWorkspaces(ctx, "api", running)
-	if len(rows) != 1 || rows[0].Name != "main" || len(rows[0].Agents) != 2 {
+	if len(rows) != 1 || rows[0].Name != "main" || len(rows[0].Agents) != 2 || rows[0].ID != string(id) { // AGENT-ARCHIVE-BTN: the archive button's path carries the ID
 		t.Fatalf("rows %+v", rows)
 	}
 	a2, main := rows[0].Agents[0], rows[0].Agents[1]
@@ -152,6 +152,14 @@ func TestTheProjectPagesCarryEachProjectsWorkspaces(t *testing.T) {
 	pp.workspaces = nil
 	if m, _ = pp.ProjectPagesOf(context.Background(), "api"); len(m.Rows[0].Workspaces) != 0 {
 		t.Error("workspaces without a source")
+	}
+	// AGENT-ARCHIVE-BTN: the switch of the archive button travels with the model, on the page of one project and on the list
+	if m.ArchiveOn {
+		t.Error("the archive offered while it is off")
+	}
+	pp.archiveOn = true
+	if m, _ = pp.ProjectPagesOf(context.Background(), "api"); !m.ArchiveOn {
+		t.Error("the archive switch is not in the model")
 	}
 }
 
