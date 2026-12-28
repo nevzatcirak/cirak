@@ -31,6 +31,11 @@ type Exit struct {
 	// Left is how many processes of a WORK run stayed in its workspace after the run ended (D122: a dev server, `nohup`, `setsid`). Only a work run in a workspace's container ever sets it;
 	// it is a number, never a name or a command line, and it is not a leftover of the run's own group: the run itself is proven ended.
 	Left int
+	// OutOfMemory says the workspace's container had an out-of-memory kill inside this run's window and the run ended by SIGKILL that the Bridge did not send (ADR-022 A2 5.5,
+	// OOM-SENTENCE): the daemon's flag changed from false at the run's start to true at its end, and no stop of the Bridge's own fell between. MemoryMiB is the workspace's memory limit then
+	// (0: not known). Only a run in a workspace's container ever sets them.
+	OutOfMemory bool
+	MemoryMiB   int
 }
 
 // Signal is a signal the runner sends to the child's process group: SigInt (the §3

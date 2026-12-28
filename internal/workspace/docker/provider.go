@@ -117,6 +117,7 @@ type Provider struct {
 	limMu      sync.Mutex                 // LIMITS-2: one apply of limits at a time (the daemon's update and the record are one step)
 	runMu      sync.Mutex                 // SHARE-1 (ADR-022 A2 2.5): the runs of each workspace that are starting or running, counted where the starts are made, against max_runs
 	runN       map[workspace.ID][]string  // the container working directory of each run that holds a slot, per workspace
+	stops      map[workspace.ID]uint64    // OOM-SENTENCE: how many times the Bridge itself stopped each workspace's container (under runMu); a run that saw it change ended by the Bridge's own kill
 	projRunsMu sync.Mutex                 // the source of a project's max_runs (SetProjectRuns)
 	projRuns   func(project string) int
 	memMu      sync.Mutex // FIX-2022: the check of the host memory bound and the reservation that follows it are one step under this lock
@@ -157,6 +158,60 @@ func (p *Provider) runRelease(id workspace.ID, wd string) {
 	} else {
 		p.runN[id] = l
 	}
+}
+
+// stopsOf is how many times the Bridge itself stopped the workspace's container in this process; stopped counts one more, before the stop is asked for.
+func (p *Provider) stopsOf(id workspace.ID) uint64 {
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+	return p.stops[id]
+}
+
+func (p *Provider) stopped(id workspace.ID) {
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+	if p.stops == nil {
+		p.stops = map[workspace.ID]uint64{}
+	}
+	p.stops[id]++
+}
+
+// oomWatch is read at a run's start: the container's out-of-memory flag and start time then, and the Bridge's own stops of it so far. ok is false when the daemon cannot say, and a run
+// that started without it never says it ran out of memory (OOM-SENTENCE).
+type oomWatch struct {
+	ok        bool
+	flag      bool
+	startedAt string
+	stops     uint64
+}
+
+func (p *Provider) watchOOM(ctx context.Context, id workspace.ID) oomWatch {
+	stops := p.stopsOf(id)
+	ci, err := p.eng.InspectContainer(ctx, ContainerName(id))
+	if err != nil {
+		return oomWatch{}
+	}
+	return oomWatch{ok: true, flag: ci.State.OOMKilled, startedAt: ci.State.StartedAt, stops: stops}
+}
+
+// outOfMemory says whether a run that started with w and ended by SIGKILL had an out-of-memory kill of the workspace in its window, and the workspace's memory limit: the flag changed from
+// false to true, the container was not started again meanwhile (a new start clears the flag), and no stop of the Bridge's own fell between (its stop ends a container by SIGKILL after
+// the daemon's grace). Anything the daemon cannot say is "no": the sentence is never said on a guess.
+func (p *Provider) outOfMemory(ctx context.Context, id workspace.ID, w oomWatch) (int, bool) {
+	if true { // RED stub
+		return 0, false
+	}
+	ci, err := p.eng.InspectContainer(ctx, ContainerName(id))
+	if err != nil || !ci.State.OOMKilled || ci.State.StartedAt != w.startedAt || p.stopsOf(id) != w.stops {
+		return 0, false
+	}
+	mib := 0
+	if r, err := p.known(ctx, id); err == nil {
+		if l, ok := p.limitsOf(r); ok {
+			mib = l.MemoryMiB
+		}
+	}
+	return mib, true
 }
 
 // RunsOf is the number of runs of a workspace that hold a slot now (starting or running).
@@ -908,6 +963,7 @@ func (p *Provider) Stop(ctx context.Context, id workspace.ID) error {
 		p.closeForwarder(id) // the way in closes before the harness stops
 	}
 	p.closeCodeForwarder(id) // CS1: so does code-server's
+	p.stopped(id)            // OOM-SENTENCE: a run that ends by this stop's SIGKILL is the Bridge's own kill, never an out-of-memory
 	if err := p.eng.StopContainer(ctx, ContainerName(id)); err != nil && status(err) != http.StatusNotModified {
 		return fail(err)
 	}

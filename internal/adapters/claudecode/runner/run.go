@@ -20,12 +20,14 @@ type run struct {
 	e                    *Executor
 	id, session, uuid    string
 	root                 string
-	model                string                // the effective per-run model (ADR-030 S3), "" when none is configured
-	transcript           string                // single-user mode: the admitted transcript path (the --resume value)
-	adm                  *claudecode.Admitted  // single-user root admission: the resolved directory, transcript and chain
-	startLimit           int                   // the limit of a workspace_runs_full refusal (StartRefusalLimit), 0 otherwise
-	startRefusal         string                // the closed word of a Spawner refusal before any exec (StartRefusal); read only after done
-	startDetail          *reasontext.Detail    // the numbers of that refusal (StartRefusalDetail, LIVE-1), nil when it has none
+	model                string               // the effective per-run model (ADR-030 S3), "" when none is configured
+	transcript           string               // single-user mode: the admitted transcript path (the --resume value)
+	adm                  *claudecode.Admitted // single-user root admission: the resolved directory, transcript and chain
+	startLimit           int                  // the limit of a workspace_runs_full refusal (StartRefusalLimit), 0 otherwise
+	startRefusal         string               // the closed word of a Spawner refusal before any exec (StartRefusal); read only after done
+	startDetail          *reasontext.Detail   // the numbers of that refusal (StartRefusalDetail, LIVE-1), nil when it has none
+	oomMiB               int                  // OOM-SENTENCE: the child's Exit said the workspace ran out of memory in the run's window; its memory limit (0: not known); under mu
+	oom                  bool
 	create               bool                  // the ADR-035 S1 create bootstrap: the create argv, no transcript to resume
 	workerRoot           string                // ADR-035 S2: the worker root of a worker run or of a create under a worker root, "" otherwise
 	worker               *claudecode.WorkerRun // ADR-035 S2: the worker run computed by the preflight; nil for every read-only run
@@ -246,6 +248,7 @@ func (r *run) sync() {
 			x.Error = r.initRefusalError(reason, v)
 		}
 	}
+	r.sayOOM()
 	// the names an extension refusal observed are recorded for `cirak claude extensions approve`, whether the verdict is the definite failure or the unknown form
 	if r.worker != nil && r.e.cfg.SingleUser != nil && r.e.cfg.SingleUser.Worker != nil {
 		recordObservedExtensions(r.e.cfg.SingleUser.Worker, r.worker.Name, v)
@@ -262,6 +265,26 @@ func (r *run) sync() {
 			r.e.release(r.session, r.id)
 		}
 	}
+}
+
+// sayOOM gives a failed or unknown end the out-of-memory sentence when the child's Exit said the workspace ran out of memory in the run's window (ADR-022 A2 5.5, OOM-SENTENCE): the
+// error becomes "<code or reason>: workspace_out_of_memory: <sentence>". It runs when the verdict is decided and again when the exit is known, whichever comes last. Caller holds mu.
+func (r *run) sayOOM() {
+	if true { // RED stub
+		return
+	}
+	x := &r.view
+	code := r.verdict.Code
+	switch x.State {
+	case "failed":
+	case "unknown":
+		if x.Unresolved != nil {
+			code = x.Unresolved.Reason
+		}
+	default:
+		return // a run that completed or was interrupted is not told it failed
+	}
+	x.Error = code + ": " + reasontext.Sentence("workspace_out_of_memory", &reasontext.Detail{Own: int64(r.oomMiB)})
 }
 
 // line records one stdout event: history first (only of this session, only while
@@ -590,6 +613,12 @@ func (e *Executor) work(r *run, prompt string) {
 	}
 	r.feed(claudecode.Step{Kind: claudecode.StepEOF})
 	x := child.Wait()
+	if !x.Unknown && x.OutOfMemory {
+		r.mu.Lock()
+		r.oom, r.oomMiB = true, x.MemoryMiB
+		r.sayOOM() // a verdict decided before the exit was known is told too
+		r.mu.Unlock()
+	}
 	groupEmpty := true
 	if !x.Unknown {
 		groupEmpty = r.waitGroupEmpty(child)

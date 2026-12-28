@@ -1,0 +1,70 @@
+package runner
+
+import (
+	"strings"
+	"testing"
+)
+
+// OOM-SENTENCE (ADR-022 A2 5.5): a run whose child's Exit says the workspace ran out of memory in its window ends with the closed word and the plain sentence, with the limit; the guard
+// rules of the end are those of any other end (the sentence changes the words, not the verdict).
+func TestARunThatEndedForTheWorkspacesMemorySaysSoWithTheLimit(t *testing.T) {
+	h := newHarness(t, nil)
+	x := h.mustSend(1, "p", "key-oom-0000001")
+	c := h.next(1)
+	c.emit(h.initLine(1))
+	c.emit(h.assistantLine(1, "partial"))
+	c.finish(Exit{Code: 137, Signal: "killed", OutOfMemory: true, MemoryMiB: 2048})
+	x = h.wait(x.ID)
+	want := "PROCESS_ENDED_WITHOUT_RESULT: workspace_out_of_memory: the workspace ran out of memory while this run was going (its limit is 2048 MiB)"
+	if x.State != "unknown" || !strings.HasPrefix(x.Error, want) || !strings.Contains(x.Error, "raise the project's memory") || !strings.Contains(x.Error, "stop another workspace") {
+		t.Fatalf("view = %+v", x)
+	}
+	if strings.Contains(x.Error, "your run") {
+		t.Fatalf("the sentence speaks of the workspace, never of the run as the culprit: %q", x.Error)
+	}
+	if v := h.verdict(x.ID); v.Row != "6" || v.GuardReleased {
+		t.Fatalf("the verdict changed: %+v", v)
+	}
+}
+
+// The same end without the daemon's change of the flag is a plain SIGKILL: nothing about memory is said.
+func TestASIGKILLWithoutTheFlagsChangeSaysNothingAboutMemory(t *testing.T) {
+	h := newHarness(t, nil)
+	x := h.mustSend(1, "p", "key-oom-0000002")
+	c := h.next(1)
+	c.emit(h.initLine(1))
+	c.emit(h.assistantLine(1, "partial"))
+	c.finish(Exit{Code: 137, Signal: "killed"})
+	x = h.wait(x.ID)
+	if strings.Contains(x.Error, "memory") {
+		t.Fatalf("view = %+v", x)
+	}
+}
+
+// A run that completed is never told it failed, whatever an Exit says (the provider sets the flag only for a SIGKILL end, which never completes; this guards the words, not the verdict).
+// A result followed by a SIGKILL end is unknown, and that one is told (the first test's case).
+func TestACompletedRunIsNotToldItRanOutOfMemory(t *testing.T) {
+	h := newHarness(t, nil)
+	x := h.mustSend(1, "p", "key-oom-0000003")
+	c := h.next(1)
+	c.emit(h.initLine(1))
+	c.emit(h.resultLine(1, nil))
+	c.finish(Exit{Code: 0, OutOfMemory: true, MemoryMiB: 2048})
+	x = h.wait(x.ID)
+	if x.State != "completed" || strings.Contains(x.Error, "memory") {
+		t.Fatalf("view = %+v", x)
+	}
+}
+
+// A limit that is not known is left out of the sentence, never guessed.
+func TestTheSentenceWithoutAKnownLimit(t *testing.T) {
+	h := newHarness(t, nil)
+	x := h.mustSend(1, "p", "key-oom-0000004")
+	c := h.next(1)
+	c.emit(h.initLine(1))
+	c.finish(Exit{Code: 137, Signal: "killed", OutOfMemory: true})
+	x = h.wait(x.ID)
+	if !strings.Contains(x.Error, "workspace_out_of_memory: the workspace ran out of memory while this run was going, and a process") || strings.Contains(x.Error, "MiB") {
+		t.Fatalf("view = %+v", x)
+	}
+}

@@ -47,6 +47,8 @@ type Container struct {
 	ExitCode int
 	// StartedAt is the RFC 3339 time of the last start ("" for a container that never ran): State.StartedAt of its inspect. A test sets it to say when a start happened.
 	StartedAt string
+	// OOMKilled is State.OOMKilled of its inspect: the daemon's flag that the kernel ended a process of the container for memory since its last start (OOM-SENTENCE).
+	OOMKilled bool
 }
 
 type Daemon struct {

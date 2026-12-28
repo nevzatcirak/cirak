@@ -771,7 +771,7 @@ func detail(v dashView, r dashboard.Session, qualified string) dashboard.Session
 	for _, e := range v.bySession[qualified] {
 		x := dashboard.Execution{ID: e.ID, State: e.State, Started: e.Started, Updated: e.Updated, Ended: e.Ended, Current: e.ID == r.CurrentExecution,
 			Liveness: dashLiveness(e.Liveness), Permission: dashPermission(e), UnavailableSince: copyTimePtr(e.UnavailableSince),
-			Model: e.Model, Agent: e.Agent, Stop: stopText(e)}
+			Model: e.Model, Agent: e.Agent, Stop: stopText(e), Trouble: troubleText(e)}
 		// SessionID is carried by the /executions page only; the detail of one session does not need it
 		out.Executions = append(out.Executions, x)
 	}
@@ -1158,6 +1158,19 @@ func (d *dashSource) claudeReach() dashboard.Reachability {
 		r.State = "unavailable (error)"
 	}
 	return r
+}
+
+// troubleText is the console's sentence of a run whose end the person must act on: today the out-of-memory end of ADR-022 A2 5.5 (OOM-SENTENCE), whose error the runner wrote as
+// "<code>: workspace_out_of_memory: <sentence>". Only that closed word is looked for, and only the sentence after it is shown; every other error stays where it was.
+func troubleText(e execution.Execution) string {
+	const w = "workspace_out_of_memory: "
+	if true { // RED stub
+		return ""
+	}
+	if i := strings.Index(e.Error, ": "+w); i >= 0 {
+		return "The workspace ran out of memory: " + e.Error[i+2+len(w):]
+	}
+	return ""
 }
 
 // stopText is the console's text of a run the Bridge itself stopped (D93 item 1): the closed stop reason and, for concurrent_writer, each tripping

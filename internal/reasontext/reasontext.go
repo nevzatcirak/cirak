@@ -90,6 +90,16 @@ func Sentence(word string, d *Detail) string {
 // Has says whether a word has a sentence here.
 func Has(word string) bool { return Sentence(word, nil) != "" }
 
+// outOfMemory is the end of a run during which the workspace's container ran out of memory (ADR-022 A2 5.5, OOM-SENTENCE). With several agents in one container the kernel picks the
+// process it ends, which may be a sibling's: the sentence speaks of the workspace, never of "your run". d.Own is the workspace's memory limit in MiB (0: not known).
+func outOfMemory(d *Detail) string {
+	s := "the workspace ran out of memory while this run was going"
+	if d != nil && d.Own > 0 {
+		s += fmt.Sprintf(" (its limit is %d MiB)", d.Own)
+	}
+	return s + ", and a process of it was ended, so this run did not finish. To go on: raise the project's memory in its settings (the Cirak console, on the project's page), or stop another workspace that is not needed, then send the prompt again"
+}
+
 func hostFull(d *Detail) string {
 	s := "the host has no room for this workspace's memory"
 	if d != nil && d.Bound > 0 && d.Own > 0 {
@@ -134,7 +144,7 @@ func quota(d *Detail) string {
 
 // Words are the closed words that have a sentence here, sorted: those of the sentences map and the three that carry numbers.
 func Words() []string {
-	out := []string{"workspace_disk_full", "workspace_host_full", "workspace_quota"}
+	out := []string{"workspace_disk_full", "workspace_host_full", "workspace_out_of_memory", "workspace_quota"}
 	for w := range sentences {
 		out = append(out, w)
 	}
