@@ -242,37 +242,37 @@ func TestCheckWayInRefusesOidcWithoutAProviderThatIsOnAndTested(t *testing.T) {
 	st := &loginstate.Store{Path: filepath.Join(t.TempDir(), "s.json")}
 	p := config.ConsoleLoginProvider{Issuer: "https://id.example.com", ClientID: "c", ClientSecretFile: "/s", Identities: []config.ConsoleLoginIdentity{{Sub: "a"}}}
 	c := Config{Login: "oidc", Providers: []config.ConsoleLoginProvider{p}, LoginStateFile: st.Path, Hosts: []string{"console.example.test"}}
-	if err := CheckWayIn(c); err == nil {
+	if err := CheckWayIn(c, uint32(os.Geteuid())); err == nil {
 		t.Fatal("oidc with a provider that was never tested")
 	}
 	set := LoginSettings(p, "console.example.test")
 	_ = st.Test(set, "a")
-	if err := CheckWayIn(c); err == nil {
+	if err := CheckWayIn(c, uint32(os.Geteuid())); err == nil {
 		t.Fatal("oidc with a provider that is tested and not on")
 	}
 	_ = st.On(set)
-	if err := CheckWayIn(c); err != nil {
+	if err := CheckWayIn(c, uint32(os.Geteuid())); err != nil {
 		t.Fatalf("oidc with the provider on and tested: %v", err)
 	}
 	_ = st.Reset()
-	if err := CheckWayIn(c); err != nil {
+	if err := CheckWayIn(c, uint32(os.Geteuid())); err != nil {
 		t.Fatalf("oidc after the reset (read as proxy): %v", err)
 	}
 	if err := writeFile(st.Path, "{"); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckWayIn(c); err == nil {
+	if err := CheckWayIn(c, uint32(os.Geteuid())); err == nil {
 		t.Fatal("oidc with a state file that cannot be read")
 	}
 	for _, mode := range []string{"", "proxy", "both"} {
 		c.Login = mode
-		if err := CheckWayIn(c); err != nil {
+		if err := CheckWayIn(c, uint32(os.Geteuid())); err != nil {
 			t.Errorf("%q: %v", mode, err)
 		}
 	}
 	c.Login = "oidc"
 	c.LoginStateFile = ""
-	if err := CheckWayIn(c); err == nil {
+	if err := CheckWayIn(c, uint32(os.Geteuid())); err == nil {
 		t.Fatal("oidc with no state file")
 	}
 }
@@ -322,5 +322,46 @@ func TestAProviderOnForOneLoginHostIsDraftForAnother(t *testing.T) {
 	}
 	if a, b := LoginSettings(l.state.Provider, "a.example.test"), LoginSettings(l.state.Provider, "b.example.test"); a.Digest == b.Digest {
 		t.Fatal("two hosts share a digest")
+	}
+}
+
+// LOGIN-L2b: the place of the state file is a start refusal and a `config check` refusal for both and oidc, and the hot path uses the cached read.
+func TestTheStartAndConfigCheckRefuseAStateFileInADirectoryOthersCanWrite(t *testing.T) {
+	dir := t.TempDir()
+	p := config.ConsoleLoginProvider{Issuer: "https://id.example.com", ClientID: "c", ClientSecretFile: "/s", Identities: []config.ConsoleLoginIdentity{{Sub: "a"}}}
+	for _, mode := range []string{"both", "oidc"} {
+		c := Config{Login: mode, Providers: []config.ConsoleLoginProvider{p}, LoginStateFile: filepath.Join(dir, "s.json"), Hosts: []string{"console.example.test"}}
+		if mode == "oidc" {
+			st := &loginstate.Store{Path: c.LoginStateFile}
+			set := LoginSettings(p, "console.example.test")
+			_ = st.Test(set, "a")
+			_ = st.On(set)
+		}
+		if err := CheckWayIn(c, uint32(os.Geteuid())); err != nil {
+			t.Fatalf("%s in a private directory: %v", mode, err)
+		}
+		if err := os.Chmod(dir, 0o777); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckWayIn(c, uint32(os.Geteuid())); err == nil || !strings.Contains(err.Error(), "login_state_place") {
+			t.Fatalf("%s in a directory others can write: %v", mode, err)
+		}
+		os.Chmod(dir, 0o700)
+	}
+	c := Config{Login: "proxy", LoginStateFile: filepath.Join(dir, "s.json")}
+	os.Chmod(dir, 0o777)
+	defer os.Chmod(dir, 0o700)
+	if err := CheckWayIn(c, uint32(os.Geteuid())); err != nil {
+		t.Fatalf("proxy never looks at the state file: %v", err)
+	}
+}
+
+func TestTheGateReadsTheStateThroughTheCache(t *testing.T) {
+	b, err := os.ReadFile("loginstate_gate.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(b), "s.Store.ReadCached()") != 2 || strings.Contains(string(b), "s.Store.Read()") {
+		t.Fatal("SignIn and ProxyClosed must both read through ReadCached, and nothing on the request path through Read")
 	}
 }

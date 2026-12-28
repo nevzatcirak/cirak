@@ -43,7 +43,7 @@ func (s *LoginState) settings() loginstate.Settings { return LoginSettings(s.Pro
 
 // SignIn implements LoginStateGate.
 func (s *LoginState) SignIn() bool {
-	r, err := s.Store.Read()
+	r, err := s.Store.ReadCached() // one Lstat per request; the file is read again only when it changed (LOGIN-L2b)
 	return err == nil && loginstate.SignIn(r, s.settings())
 }
 
@@ -52,7 +52,7 @@ func (s *LoginState) ProxyClosed() bool {
 	if s.Mode != "oidc" {
 		return false
 	}
-	r, err := s.Store.Read()
+	r, err := s.Store.ReadCached() // one Lstat per request; the file is read again only when it changed (LOGIN-L2b)
 	return err == nil && loginstate.SignIn(r, s.settings())
 }
 
@@ -64,7 +64,18 @@ func (s *LoginState) Tested(sub string) error { return s.Store.Test(s.settings()
 
 // CheckWayIn is the start refusal and the check of `cirak config check` for the last way in: with `console.login=oidc` the forward-auth path is closed, so the provider must be on for the
 // configured settings with a tested identity, unless the reset's mark stands (it reads the mode as proxy). It reads the state file; an unreadable one is refused for `oidc` and never read as on.
-func CheckWayIn(c Config) error {
+//
+// With `console.login` both or oidc it also checks the PLACE of the state file (LOGIN-L2b): the directory chain like the gate secret's, and the file's owner (`loginstate.CheckPlace`). A person
+// who can write into the directory could otherwise put a file of their own there, and an `oidc` gate would take it for the operator's.
+func CheckWayIn(c Config, serviceUID uint32) error {
+	if c.Login != "both" && c.Login != "oidc" {
+		return nil
+	}
+	if c.LoginStateFile != "" {
+		if err := (&loginstate.Store{Path: c.LoginStateFile}).CheckPlace(serviceUID); err != nil {
+			return errors.New("console.login_state_file: " + err.Error() + ": it must lie in a directory chain that only root and the service user can change; after fixing it do not trust the state until `cirak console login reset` has replaced it")
+		}
+	}
 	if c.Login != "oidc" {
 		return nil
 	}

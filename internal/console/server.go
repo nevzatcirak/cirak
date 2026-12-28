@@ -33,7 +33,7 @@ func Open(cfg Config, serviceUID uint32) (*Server, error) {
 		return nil, errors.New("console.tls_cert / console.tls_key: cannot load the certificate and key pair")
 	}
 	opts := Options{Hosts: cfg.Hosts, Secret: secret, Identity: cfg.Identities[0], SocketPath: cfg.Socket, ProjectsSocketPath: cfg.ProjectsSocket, ExtensionsSocketPath: cfg.ExtensionsSocket, WorkersSocketPath: cfg.WorkersSocket, ProfilesSocketPath: cfg.ProfilesSocket, WorkspacesSocketPath: cfg.WorkspacesSocket}
-	if err := CheckWayIn(cfg); err != nil { // LOGIN-L2: the forward-auth path is never closed without a way in
+	if err := CheckWayIn(cfg, serviceUID); err != nil { // LOGIN-L2: the forward-auth path is never closed without a way in
 		return nil, err
 	}
 	if cfg.Login == "both" || cfg.Login == "oidc" { // LOGIN-L1: the gate's own login through one provider, beside the forward-auth path (alone with login=oidc, LOGIN-L2)
@@ -42,7 +42,7 @@ func Open(cfg Config, serviceUID uint32) (*Server, error) {
 		if err != nil {
 			return nil, err
 		}
-		opts.OIDC = &OIDCOptions{Issuer: p.Issuer, ClientID: p.ClientID, ClientSecret: cs, Identities: p.Identities, LoginHost: cfg.Hosts[0], State: &LoginState{Store: &loginstate.Store{Path: cfg.LoginStateFile}, Provider: p, Mode: cfg.Login, Host: cfg.Hosts[0]}}
+		opts.OIDC = &OIDCOptions{Issuer: p.Issuer, ClientID: p.ClientID, ClientSecret: cs, Identities: p.Identities, LoginHost: cfg.Hosts[0], State: &LoginState{Store: &loginstate.Store{Path: cfg.LoginStateFile, Place: &serviceUID}, Provider: p, Mode: cfg.Login, Host: cfg.Hosts[0]}}
 	}
 	gate, err := NewGate(opts)
 	if err != nil {
