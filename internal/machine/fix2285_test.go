@@ -513,7 +513,7 @@ func TestAJoinEndsWhenTheNetworkStaysDownWhileItWaits(t *testing.T) {
 	if _, err := Join(ctx, o); !errors.Is(err, ErrJoinRefused) {
 		t.Fatalf("a network that stays down: %v", err)
 	}
-	if n := after.Load(); n < 2 || n > maxWaitErrors+2 {
+	if n := after.Load(); n < 2 || int(n) > maxWaitErrors+2 {
 		t.Fatalf("%d asks while the network was down, want a few", n)
 	}
 }
