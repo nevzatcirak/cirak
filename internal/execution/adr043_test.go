@@ -26,23 +26,25 @@ func TestADR043SaysWhatTheHarnessesDoAndWhatABridgeMayDoAboutIt(t *testing.T) {
 		"**lost with the child**", "`unknown`", "not sent automatically", "**Recommendation: build (b) alone first**", "**DQ-MSG-1: which way first?",
 		// the waiting message
 		"**One per session**", "`waiting_messages.json`", "**8 KiB**", "deleted from the file the moment it is sent", "**never the text**", "`message_waiting_exists`",
-		// the console
-		"**A prompt is a command.**", "**A switch per project, off by default**", "rights `work` in a container", "`message_host_session`", "one-time code", "`console_message`", "6 messages per session per hour",
-		"**That is the residual**",
+		// D174: the console writes no prompt; the page shows a waiting message and nothing more
+		"**D174", "the console writes no prompt and has no message box", "writing to a working agent is for Chat only", "**the agent's page only shows a waiting message**", "no new `POST` template",
+		"The page has **no button and no field**", "**A person cannot take it back from the console**", "`workspace_message`", "6 messages per session per hour", "MSG-2: the agent's page",
 		// the slices
-		"MSG-1: (b) for Chat", "MSG-5: (a) for Claude Code", "`send_message{session_id, prompt, idempotency_key, when: \"after\"}`", "DQ-MSG-8", "do not build on them",
+		"MSG-1: (b) for Chat", "MSG-5: (a) for Claude Code", "`send_message{session_id, prompt, idempotency_key, when: \"after\"}`", "DQ-MSG-7", "do not build on them",
 		"**Nothing is**"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("the record does not say %q", w)
 		}
 	}
 	for _, w := range []string{"## 0. Summary", "## 1. The spike", "### 1.1 Claude Code 2.1.354", "### 1.2 OpenCode 1.19.6", "## 2. What is true today", "## 3. The three ways", "## 4. A waiting message",
-		"## 5. The console writes prompts for the first time", "## 6. Errors, in sentences", "## 7. Slices", "## 8. DESIGN-QUESTIONs", "## 9. What this record does not claim"} {
+		"## 5. The console does not write", "## 6. Errors, in sentences", "## 7. Slices", "## 8. DESIGN-QUESTIONs", "## 9. What this record does not claim"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("the record lacks the section %q", w)
 		}
 	}
-	for _, w := range []string{"**BUILT**", "has been built", "Status: **ACCEPTED**"} {
+	// D174: nothing of the console as a sender is left in the record
+	for _, w := range []string{"**BUILT**", "has been built", "Status: **ACCEPTED**", "A switch per project", "`console_message`", "`message_console_off`", "`message_code_needed`", "`message_host_session`", "the one-time code from a shell for the first message",
+		"Let me write to agents from the console", "MSG-2: the console"} {
 		if strings.Contains(s, w) {
 			t.Errorf("the record claims %q", w)
 		}
