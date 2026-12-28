@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/console/loginstate"
 	"net"
 	"net/http"
@@ -36,13 +37,14 @@ func Open(cfg Config, serviceUID uint32) (*Server, error) {
 	if err := CheckWayIn(cfg, serviceUID); err != nil { // LOGIN-L2: the forward-auth path is never closed without a way in
 		return nil, err
 	}
-	if cfg.Login == "both" || cfg.Login == "oidc" { // LOGIN-L1: the gate's own login through one provider, beside the forward-auth path (alone with login=oidc, LOGIN-L2)
+	if (cfg.Login == "both" || cfg.Login == "oidc") && len(cfg.Providers) == 1 { // LOGIN-L1: the gate's own login through one provider, beside the forward-auth path (alone with login=oidc, LOGIN-L2)
 		p := cfg.Providers[0]
 		cs, err := ReadClientSecret(p.ClientSecretFile, serviceUID)
 		if err != nil {
 			return nil, err
 		}
-		opts.OIDC = &OIDCOptions{Issuer: p.Issuer, ClientID: p.ClientID, ClientSecret: cs, Identities: p.Identities, LoginHost: cfg.Hosts[0], State: &LoginState{Store: &loginstate.Store{Path: cfg.LoginStateFile, Place: &serviceUID}, Provider: p, Mode: cfg.Login, Host: cfg.Hosts[0]}}
+		opts.OIDC = oidcOptionsOf(cfg, p, cs)
+		opts.OIDC.State = &LoginState{Store: &loginstate.Store{Path: cfg.LoginStateFile, Place: &serviceUID}, Provider: p, Mode: cfg.Login, Host: cfg.Hosts[0]}
 	}
 	gate, err := NewGate(opts)
 	if err != nil {
@@ -87,4 +89,9 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		return nil
 	}
 	return err
+}
+
+// oidcOptionsOf is the gate's login options for the one provider; the private-address rule is the key's and counts only for a provider of the operator's own key (FIX-2269).
+func oidcOptionsOf(cfg Config, p config.ConsoleLoginProvider, secret []byte) *OIDCOptions {
+	return &OIDCOptions{Issuer: p.Issuer, ClientID: p.ClientID, ClientSecret: secret, Identities: p.Identities, LoginHost: cfg.Hosts[0], AllowPrivate: cfg.AllowPrivate()}
 }

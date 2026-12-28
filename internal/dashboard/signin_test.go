@@ -390,6 +390,11 @@ func signinGoldenPages(t *testing.T) map[string]string {
 			m.TestAgeSeconds = 125
 			m.Linked = []string{"0123456789ab"}
 		})),
+		"signin-setup": page(base(func(m *LoginPageModel) { m.Setup, m.State, m.SettingsOn, m.Issuer = true, "", true, "" })),
+		"signin-settings": page(base(func(m *LoginPageModel) {
+			m.SettingsOn, m.HasSettings, m.ClientID = true, true, "cirak-console"
+		})),
+		"signin-two-sources":  page(base(func(m *LoginPageModel) { m.TwoSources, m.Problem, m.State, m.Issuer = true, true, "", "" })),
 		"signin-on-no-socket": page(base(func(m *LoginPageModel) { m.State = "on"; m.SignIn = true; m.SocketOn = false })),
 	}
 }
@@ -422,6 +427,71 @@ func TestSigninGolden(t *testing.T) {
 	}
 }
 
+// LOGIN-L2b-3 (task #2262, D161 item 1): the settings card of the Sign-in page.
+
+func TestSigninSettingsFormAppearsOnlyWhereTheConsoleWritesTheSettingsAndHasNoSecretValue(t *testing.T) {
+	_, b := signinGet(t, base(func(m *LoginPageModel) { m.SettingsOn = true; m.HasSettings = true; m.ClientID = "cirak-console" }))
+	for _, w := range []string{`id="si-settings"`, `id="si-settings-form"`, `id="si-issuer"`, `id="si-client"`, `id="si-secret"`, `type="password"`, `autocomplete="new-password"`, `id="si-sub"`, `id="si-set-code"`, "cirak console login code", "restart the console", "no redirect", "(leave empty to keep the one that is kept; a changed issuer needs a new one)", "<code>cirak-console</code>", "dashboard-signin.js"} {
+		if !strings.Contains(b, w) {
+			t.Errorf("lacks %q", w)
+		}
+	}
+	if strings.Contains(b, `id="si-secret" type="password" autocomplete="new-password" spellcheck="false" maxlength="256" class="input" value`) || strings.Contains(b, ` value=`) {
+		t.Error("an input has a value: the secret is write-only")
+	}
+	for name, mod := range map[string]func(*LoginPageModel){
+		"a key source":    func(m *LoginPageModel) { m.SettingsOn = false },
+		"no socket":       func(m *LoginPageModel) { m.SettingsOn = true; m.SocketOn = false },
+		"a state problem": func(m *LoginPageModel) { m.SettingsOn = true; m.Problem = true },
+	} {
+		_, b := signinGet(t, base(mod))
+		if strings.Contains(b, `id="si-settings"`) || strings.Contains(b, "si-secret") {
+			t.Errorf("%s: the form is there", name)
+		}
+	}
+	_, b = signinGet(t, base(func(m *LoginPageModel) { m.SettingsOn = true }))
+	if strings.Contains(b, "leave empty") {
+		t.Error("the first setup offers to keep a secret that does not exist")
+	}
+}
+
+func TestSigninSetupAndTwoSourcesSayWhatToDo(t *testing.T) {
+	_, b := signinGet(t, base(func(m *LoginPageModel) { m.Setup, m.State, m.SettingsOn, m.Issuer = true, "", true, "" }))
+	if !strings.Contains(b, "No provider is set up yet") || strings.Contains(b, "saved but not tested") || !strings.Contains(b, `id="si-settings-form"`) || strings.Contains(b, `id="si-form"`) {
+		t.Errorf("setup:\n%s", b)
+	}
+	_, b = signinGet(t, base(func(m *LoginPageModel) { m.TwoSources, m.Problem, m.State = true, true, "" }))
+	if !strings.Contains(b, "Two places name the sign-in provider") || !strings.Contains(b, "console.login_providers") || !strings.Contains(b, "console.login_settings_file") || strings.Contains(b, "<form") {
+		t.Errorf("two sources:\n%s", b)
+	}
+}
+
+func TestSigninScriptClearsTheSecretAndTheCodeBeforeItSendsAndKeepsThemOutOfTheDocument(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("assets", "dashboard-signin.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(b)
+	i := strings.Index(js, "si-settings-form")
+	if i < 0 {
+		t.Fatal("no settings handler")
+	}
+	h := js[i:]
+	clr := strings.Index(h, "clear('si-secret')")
+	snd := strings.Index(h, "post('/login/settings'")
+	if clr < 0 || snd < 0 || clr > snd || !strings.Contains(h[:snd], "clear('si-set-code')") {
+		t.Errorf("the secret and the code are cleared after the send, or not at all (%d, %d)", clr, snd)
+	}
+	for _, bad := range []string{"innerHTML", "document.write", "localStorage", "sessionStorage", "console.log(", "eval(", "location.href", "client_secret'] ="} {
+		if strings.Contains(js, bad) {
+			t.Errorf("the script has %q", bad)
+		}
+	}
+	if len(b) > maxSigninBytes {
+		t.Errorf("%d bytes", len(b))
+	}
+}
+
 // NITS-26 (review #2260 P3-1): after a reset (`Forced`) the page offers no link form even if the source says there is room: a link needs a provider that is not reset.
 func TestSigninOffersNoLinkFormAfterAReset(t *testing.T) {
 	_, b := signinGet(t, base(func(m *LoginPageModel) { m.Linked = []string{"0123456789ab"}; m.LinkRoom = true; m.Forced = true }))
@@ -446,5 +516,19 @@ func TestSigninSaysWhatUnlinkingAndLinkingFromAnotherHostCost(t *testing.T) {
 	_, b = signinGet(t, base(func(m *LoginPageModel) { m.SocketOn = false; m.Linked = []string{"0123456789ab"} }))
 	if strings.Contains(b, "every sign-in made through it ends") {
 		t.Error("the unlink sentence is on a page with no unlink button")
+	}
+}
+
+// FIX-2269 (review #2271 P2-1, #2272 P3-2): the page says provider_address, and says what to change.
+func TestSigninNamesTheProviderAddressReasonOnlyWhenThereIsOne(t *testing.T) {
+	_, b := signinGet(t, base(func(m *LoginPageModel) { m.Reason = "provider_address" }))
+	for _, w := range []string{`id="si-reason"`, "provider_address", "console.login_allow_private_issuer", "public address"} {
+		if !strings.Contains(b, w) {
+			t.Errorf("lacks %q", w)
+		}
+	}
+	_, b = signinGet(t, base(nil))
+	if strings.Contains(b, "si-reason") || strings.Contains(b, "provider_address") {
+		t.Error("a reason without one")
 	}
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/admin"
 	"github.com/nevzatcirak/cirak/internal/console"
+	"github.com/nevzatcirak/cirak/internal/console/loginsettings"
 	"github.com/nevzatcirak/cirak/internal/console/loginstate"
 )
 
@@ -28,7 +29,7 @@ type loginService struct {
 	userGate func() (word, detail string)
 }
 
-var loginPath = regexp.MustCompile(`^/login/(test|on|off|link|unlink)(?:/([0-9a-f]{12}))?$`)
+var loginPath = regexp.MustCompile(`^/login/(test|on|off|link|unlink|settings)(?:/([0-9a-f]{12}))?$`)
 
 const loginBodyMax = 4 << 10
 
@@ -36,7 +37,8 @@ const loginBodyMax = 4 << 10
 func loginServiceFromEnv(env func(string) string) *loginService {
 	svc := &loginService{uid: os.Geteuid(), userGate: prodExtensionsGate(env, os.Geteuid(), prodProcNet)}
 	cfg, err := console.ConfigFromEnv(env)
-	if err != nil || len(cfg.Providers) != 1 || len(cfg.Hosts) == 0 || cfg.LoginStateFile == "" || (cfg.Login != "both" && cfg.Login != "oidc") {
+	// the first setup (LOGIN-L2b-3) has no provider yet: the settings file is named and nothing is in it, so the socket serves the one write that makes it (`settings`) and refuses the rest
+	if err != nil || (len(cfg.Providers) != 1 && cfg.LoginSettingsFile == "") || len(cfg.Hosts) == 0 || cfg.LoginStateFile == "" || (cfg.Login != "both" && cfg.Login != "oidc") {
 		return svc
 	}
 	svc.cfg = &cfg
@@ -97,7 +99,7 @@ func (s *loginService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusForbidden, "FORBIDDEN", word)
 		return
 	}
-	if s.cfg == nil {
+	if s.cfg == nil || (action != "settings" && len(s.cfg.Providers) != 1) {
 		refuse(http.StatusConflict, "CONFLICT", "no_provider")
 		return
 	}
@@ -110,8 +112,16 @@ func (s *loginService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusBadRequest, "INVALID_INPUT", "body")
 		return
 	}
-	code, ok := console.DecodeLoginBody(raw)
-	needs := action == "on" || action == "link"
+	var code string
+	var ok bool
+	var sb console.LoginSettingsBody
+	if action == "settings" {
+		sb, ok = console.DecodeLoginSettings(raw)
+		code = sb.Code
+	} else {
+		code, ok = console.DecodeLoginBody(raw)
+	}
+	needs := action == "on" || action == "link" || action == "settings"
 	if !ok || needs != (code != "") { // the code is for on and link and for nothing else
 		refuse(http.StatusBadRequest, "INVALID_INPUT", "json")
 		return
@@ -122,8 +132,10 @@ func (s *loginService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(auditAction(action), err)
 		return
 	}
-	p := console.EffectiveProvider(s.cfg.Providers[0], rec.Linked)
-	set := console.LoginSettings(p, s.cfg.Hosts[0])
+	var set loginstate.Settings
+	if len(s.cfg.Providers) == 1 {
+		set = console.LoginSettings(console.EffectiveProvider(s.cfg.Providers[0], rec.Linked), s.cfg.Hosts[0])
+	}
 	var ticket, unlinked string
 	switch action {
 	case "test":
@@ -136,6 +148,8 @@ func (s *loginService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		err = st.Off(s.cfg.Login, set)
 	case "unlink":
 		err = unlinkByHash(st, s.cfg, rec.Linked, m[2], &unlinked)
+	case "settings":
+		err = changeSettings(st, s.cfg, sb)
 	}
 	if err != nil {
 		fail(auditAction(action), err)
@@ -150,7 +164,7 @@ func (s *loginService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if ticket != "" {
 		out["ticket"] = ticket
 	}
-	if back, err := st.Read(); err == nil && len(back.Linked) > 0 { // for the page: the hashes of the linked subjects, never a subject (FIX-2234)
+	if back, err := st.Read(); err == nil && len(back.Linked) > 0 && len(s.cfg.Providers) == 1 { // for the page: the hashes of the linked subjects, never a subject (FIX-2234)
 		var hs []string
 		for _, l := range back.Linked {
 			hs = append(hs, loginstate.SubHash(s.cfg.Providers[0].Issuer, l))
@@ -171,6 +185,48 @@ func unlinkByHash(st *loginstate.Store, cfg *console.Config, linked []string, id
 	return loginstate.ErrNoIdentity
 }
 
+var (
+	errTwoSources    = errors.New("login_two_sources")
+	errNoSettingsKey = errors.New("no_settings_file")
+)
+
+// changeSettings is the write of the provider's settings (LOGIN-L2b-3): every value is checked before the shell code is spent; the code is spent in the same write that makes the state draft for the
+// NEW settings; and only then are the secret and the settings written. A failure after the state was written leaves the provider draft, which is the safe side. Linked identities of another
+// issuer are dropped (a subject belongs to its issuer), and the one entered here is not also kept as a linked one.
+func changeSettings(st *loginstate.Store, cfg *console.Config, in console.LoginSettingsBody) error {
+	if cfg.ProvidersFromKey {
+		return errTwoSources
+	}
+	path := cfg.LoginSettingsFile
+	if path == "" {
+		return errNoSettingsKey
+	}
+	old, present, err := loginsettings.Read(path)
+	if err != nil {
+		return err
+	}
+	plan, err := loginsettings.Prepare(loginsettings.Input{Issuer: in.Issuer, ClientID: in.ClientID, ClientSecret: in.ClientSecret, Sub: in.Sub, Name: in.Name}, old, present)
+	if err != nil {
+		return err
+	}
+	next, err := plan.Provider(path)
+	if err != nil {
+		return loginsettings.ErrInput
+	}
+	if err := st.Changed(cfg.Login, in.Code, func(linked []string) (loginstate.Settings, []string) {
+		var keep []string
+		for _, l := range linked {
+			if present && old.Issuer == next.Issuer && l != in.Sub {
+				keep = append(keep, l)
+			}
+		}
+		return console.LoginSettings(console.EffectiveProvider(next, keep), cfg.Hosts[0]), keep
+	}); err != nil {
+		return err
+	}
+	return loginsettings.Commit(path, plan)
+}
+
 // auditAction is the audit word of a socket action: the test is the ticket of the shell command, the rest are their own.
 func auditAction(a string) string {
 	switch a {
@@ -182,6 +238,8 @@ func auditAction(a string) string {
 		return loginstate.ActionLink
 	case "unlink":
 		return loginstate.ActionUnlinked
+	case "settings":
+		return loginstate.ActionSettings
 	}
 	return loginstate.ActionTicket
 }
@@ -203,6 +261,18 @@ func loginErrorAnswer(err error) (int, string, string) {
 		return http.StatusConflict, "CONFLICT", "login_no_identity"
 	case errors.Is(err, loginstate.ErrLinkKnown):
 		return http.StatusConflict, "CONFLICT", "login_link_known"
+	case errors.Is(err, errTwoSources):
+		return http.StatusConflict, "CONFLICT", "login_two_sources"
+	case errors.Is(err, errNoSettingsKey):
+		return http.StatusConflict, "CONFLICT", "no_settings_file"
+	case errors.Is(err, loginsettings.ErrIssuer):
+		return http.StatusBadRequest, "INVALID_INPUT", "login_settings_issuer"
+	case errors.Is(err, loginsettings.ErrNoSecret):
+		return http.StatusBadRequest, "INVALID_INPUT", "login_settings_no_secret"
+	case errors.Is(err, loginsettings.ErrInput):
+		return http.StatusBadRequest, "INVALID_INPUT", "login_settings_input"
+	case errors.Is(err, loginsettings.ErrFile):
+		return http.StatusServiceUnavailable, "UPSTREAM_FAILURE", "login_settings_file"
 	case errors.Is(err, loginstate.ErrBusy):
 		return http.StatusServiceUnavailable, "UPSTREAM_FAILURE", "login_state_busy"
 	}
@@ -238,6 +308,12 @@ func openLoginSocket(env func(string) string, svc *loginService, readOnly bool) 
 	if err := svc.store().CheckPlace(uint32(svc.uid)); err != nil {
 		log.Printf("console.login_socket not opened: console.login_state_file: %v", err)
 		return nil, nil
+	}
+	if f := svc.cfg.LoginSettingsFile; f != "" {
+		if err := (&loginstate.Store{Path: f}).CheckPlace(uint32(svc.uid)); err != nil {
+			log.Printf("console.login_socket not opened: console.login_settings_file: %v", err)
+			return nil, nil
+		}
 	}
 	ln, err := admin.Listen(path, os.Geteuid())
 	if err != nil {
