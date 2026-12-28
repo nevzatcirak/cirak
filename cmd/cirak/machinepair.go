@@ -29,11 +29,14 @@ const (
 	pairOpRevoke  = "revoke"
 	pairOpCancel  = "cancel"
 
-	pairRequestMax = 1 << 10
-	pairMaxConns   = 8
-	pairReadLife   = 5 * time.Second
-	pairConnLife   = 15 * time.Second
+	pairRequestMax  = 1 << 10
+	pairMaxConns    = 8
+	pairReadDefault = 5 * time.Second
+	pairConnLife    = 15 * time.Second
 )
+
+// pairReadLife is how long a connection may take to send its one request; a variable only so a test can shorten it (its default is pinned).
+var pairReadLife = pairReadDefault
 
 // pairReq is the one request: an operation and, for approve, deny and revoke, the machine's name, and for approve the full fingerprint of the entry that was shown.
 type pairReq struct {
@@ -202,8 +205,17 @@ func serveOnePair(c net.Conn, s *pairService) {
 	if !resp.OK {
 		out = resp.Error
 	}
-	log.Printf("machines pair socket: op=%s outcome=%s %s=%s", req.Op, out, owner.Key, owner.Fixed) // never the code, the name's key or the fingerprint
+	log.Printf("machines pair socket: op=%s outcome=%s %s=%s", pairLogOp(req.Op), out, owner.Key, owner.Fixed) // never the code, the name's key or the fingerprint
 	reply(c, resp)
+}
+
+// pairLogOp is the operation as it is logged: a known one by its name, any other as the word "unknown" (FIX-2308, #2321 P3-1: a newline or a long text in "op" never reaches the log).
+func pairLogOp(op string) string {
+	switch op {
+	case pairOpCode, pairOpPending, pairOpApprove, pairOpDeny, pairOpRevoke, pairOpCancel:
+		return op
+	}
+	return "unknown"
 }
 
 func reply(c net.Conn, r pairResp) {

@@ -561,3 +561,165 @@ func TestOwnerCommandsFindTheSocketInTheConfiguration(t *testing.T) {
 		t.Fatalf("%d %q %q", rc, out.String(), errb.String())
 	}
 }
+
+// FIX-2308 (#2321 P3-1): an operation the socket does not know is never logged as written (a newline would forge a log line); a known one is.
+func TestThePairLogNeverPrintsAnUnknownOperationAsWritten(t *testing.T) {
+	for _, op := range []string{pairOpCode, pairOpPending, pairOpApprove, pairOpDeny, pairOpRevoke, pairOpCancel} {
+		if got := pairLogOp(op); got != op {
+			t.Errorf("%s logged as %q", op, got)
+		}
+	}
+	for _, op := range []string{"", "x\nmachine audit: event=machine_approved machine=evil", "CODE", strings.Repeat("a", 5000)} {
+		if got := pairLogOp(op); got != "unknown" {
+			t.Errorf("%q logged as %q", op, got)
+		}
+	}
+}
+
+// the same, through the socket: the request with a newline in "op" leaves no second line in the log.
+func TestAForgedOpLeavesOneLogLineThroughTheSocket(t *testing.T) {
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(old)
+	c1, c2 := net.Pipe()
+	go func() {
+		_, _ = c2.Write([]byte(`{"op":"x\nmachine audit: event=machine_approved machine=evil"}`))
+		_ = c2.Close()
+	}()
+	serveOnePair(c1, &pairService{})
+	if n := strings.Count(strings.TrimSpace(buf.String()), "\n"); n != 0 || strings.Contains(buf.String(), "evil") {
+		t.Fatalf("the log has a forged line:\n%s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "op=unknown") {
+		t.Fatalf("the refusal is not logged as unknown:\n%s", buf.String())
+	}
+}
+
+// FIX-2308 (#2321 P3-2, mutant B7): a connection has five seconds to send its request (the default is pinned), and one that sends nothing is closed.
+func TestAPairConnectionThatSendsNothingIsClosedAfterTheReadLife(t *testing.T) {
+	if pairReadDefault != 5*time.Second || pairReadLife != pairReadDefault {
+		t.Fatalf("the read life is %v (default %v), the contract is 5 s", pairReadLife, pairReadDefault)
+	}
+	pairReadLife = 300 * time.Millisecond
+	defer func() { pairReadLife = pairReadDefault }()
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+	go func() { _, _ = io.Copy(io.Discard, c2) }() // the refusal it writes is read and dropped
+	done := make(chan struct{})
+	go func() { serveOnePair(c1, &pairService{}); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("a connection that sends nothing is still held")
+	}
+}
+
+// FIX-2308 (#2321 P3-2, mutant B6): with eight requests in progress the ninth connection is closed at once, not queued.
+func TestTheNinthPairConnectionIsDroppedNotQueued(t *testing.T) {
+	d, err := os.MkdirTemp("", "pn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(d)
+	_ = os.Chmod(d, 0o700)
+	sock := filepath.Join(d, "p.sock")
+	ps, err := openPairSocket(sock, &pairService{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ps.Close()
+	var held []net.Conn
+	defer func() {
+		for _, c := range held {
+			c.Close()
+		}
+	}()
+	for i := 0; i < pairMaxConns; i++ {
+		c, err := net.Dial("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, c) // sends nothing: its slot stays taken
+	}
+	time.Sleep(300 * time.Millisecond) // the server has accepted and holds them
+	ninth, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ninth.Close()
+	_ = ninth.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if n, err := ninth.Read(make([]byte, 8)); err == nil || n != 0 || strings.Contains(err.Error(), "timeout") {
+		t.Fatalf("the ninth connection was not dropped: n=%d err=%v", n, err)
+	}
+	// and the first eight are still held (the drop did not end one of them)
+	_ = held[0].SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	if _, err := held[0].Read(make([]byte, 8)); err == nil || !strings.Contains(err.Error(), "timeout") {
+		t.Fatalf("a held connection was ended: %v", err)
+	}
+}
+
+// FIX-2308 (#2321 P3-2, mutant B1): the word the socket gives when the key differs is said in its own sentence, and every closed word the socket can give has one.
+func TestEveryClosedWordOfThePairSocketIsSaidInItsOwnSentence(t *testing.T) {
+	for _, e := range []error{machine.ErrTooManyCodes, machine.ErrNoPending, machine.ErrNoMachine, machine.ErrApproveKey, machine.ErrPairRegistry, machine.ErrRegistryFull, machine.ErrMachineKnown} {
+		if machinePairWords[e.Error()] == "" {
+			t.Errorf("%s has no sentence", e)
+		}
+	}
+	for _, w := range []string{"pair_bad_request", "pair_failed"} {
+		if machinePairWords[w] == "" {
+			t.Errorf("%s has no sentence", w)
+		}
+	}
+	// the approve whose entry is found, and the socket refuses the key at the last step
+	fp := "sha256:" + strings.Repeat("ab", 32)
+	call := func(_ context.Context, r pairReq) (pairResp, error) {
+		if r.Op == pairOpPending {
+			return pairResp{OK: true, Waiting: []pairWaiting{{Name: "laptop", Fingerprint: fp, Short: machine.ShortFingerprint(fp)}}}, nil
+		}
+		return pairResp{Error: "machines_approve_key_differs"}, nil
+	}
+	var out, errb bytes.Buffer
+	if rc := runMachineOwner(context.Background(), "approve", []string{"laptop", machine.ShortFingerprint(fp)}, call, &out, &errb); rc != 1 || out.Len() != 0 {
+		t.Fatalf("rc=%d out=%q", rc, out.String())
+	}
+	if s := errb.String(); !strings.Contains(s, "NOT the one you gave") || !strings.Contains(s, "nothing was approved") || strings.Contains(s, "refused (") {
+		t.Fatalf("the sentence of a key that differs: %q", s)
+	}
+}
+
+// FIX-2308 (#2321 P3-3): a flag before the words gives the usage; a configuration that cannot be read is said, not taken for "no socket".
+func TestTheOwnerCLIGivesUsageForAFlagBeforeTheWordsAndSaysAnUnreadableConfiguration(t *testing.T) {
+	var out, errb bytes.Buffer
+	env := machinesEnv(nil)
+	if rc := runMachineOwnerCLI(context.Background(), "approve", []string{"--socket", "/nonexistent/p.sock", "laptop", "000000000000"}, env, &out, &errb); rc != 2 || !strings.Contains(errb.String(), "usage: cirak machine") {
+		t.Fatalf("a flag before the words: rc=%d %q", rc, errb.String())
+	}
+	errb.Reset()
+	bad := filepath.Join(t.TempDir(), "absent.json")
+	rc := runMachineOwnerCLI(context.Background(), "pending", []string{"--config", bad}, env, &out, &errb)
+	if rc != 1 || !strings.Contains(errb.String(), "configuration cannot be read") || strings.Contains(errb.String(), "no pair socket") {
+		t.Fatalf("an unreadable configuration: rc=%d %q", rc, errb.String())
+	}
+}
+
+// FIX-2308 (#2321 P3-4): a refusal after the pairing was given to the hub ends it: nothing of the hub is left running, and the registry file is free again.
+func TestARefusedPairSocketLeavesNoHubListeningAndTheNextStartWorks(t *testing.T) {
+	env, d := pairEnv(t)
+	env[envMachinesListen] = "127.0.0.1:0"
+	// a foreign file at the socket path: openPairSocket refuses
+	if err := os.WriteFile(env[envMachinesPairSocket], []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := openMachineHub(machinesEnv(env), false); err == nil || h != nil || !strings.Contains(err.Error(), "machines.pair_socket") {
+		t.Fatalf("%v %v", h, err)
+	}
+	if err := os.Remove(env[envMachinesPairSocket]); err != nil {
+		t.Fatal(err)
+	}
+	h, err := openMachineHub(machinesEnv(env), false)
+	if err != nil || h == nil {
+		t.Fatalf("the start after a refusal: %v (%s)", err, d)
+	}
+	h.Close()
+}

@@ -226,10 +226,8 @@ func openExtensionsSocket(env func(string) string, svc *extensionsService, readO
 	if path == "" {
 		return nil, nil
 	}
-	for _, other := range []string{"CIRAK_ADMIN_SOCKET", "CIRAK_DASHBOARD_SOCKET", console.EnvProjectsSocket} {
-		if env(other) == path {
-			return nil, errors.New("console.extensions_socket must not be the admin, dashboard or projects socket: every write surface has its own socket")
-		}
+	if other := sharedSocket(env, console.EnvExtensionsSocket); other != "" { // FIX-2308: the one list of the schema
+		return nil, errors.New("console.extensions_socket must not be another socket of the Bridge (" + other + "): every write surface has its own socket")
 	}
 	if svc == nil {
 		return nil, errors.New("console.extensions_socket is set but the worker extension configuration is unusable (harness.claude.worker_account_extensions, harness.claude.worker_mcp_deny)")

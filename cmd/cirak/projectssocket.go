@@ -44,8 +44,8 @@ func openProjectsSocketPublish(env func(string) string, pw *projectsWiring, read
 	if pw == nil {
 		return nil, errors.New("console.projects_socket is set but the projects keys are not: the socket would serve nothing (ADR-033)")
 	}
-	if path == env("CIRAK_ADMIN_SOCKET") || path == env("CIRAK_DASHBOARD_SOCKET") {
-		return nil, errors.New("console.projects_socket must not be the admin socket or the dashboard socket: the write surface never shares another socket")
+	if other := sharedSocket(env, console.EnvProjectsSocket); other != "" { // FIX-2308: the one list of the schema
+		return nil, errors.New("console.projects_socket must not be another socket of the Bridge (" + other + "): the write surface never shares another socket")
 	}
 	if readOnly || !pw.reg.Writable() {
 		log.Printf("console.projects_socket ignored: this process cannot write the project registry, so it opens no projects socket")

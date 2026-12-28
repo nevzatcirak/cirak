@@ -93,10 +93,8 @@ func pairingPlan(env func(string) string, listen, file string, create bool) (mac
 	if sock == keyFile || sock == file || keyFile == file {
 		return machinesPlan{}, "machines.pair_socket", "the server key, the registry and the pair socket are three different paths"
 	}
-	for _, other := range []string{"CIRAK_ADMIN_SOCKET", "CIRAK_DASHBOARD_SOCKET", "CIRAK_CONSOLE_PROJECTS_SOCKET", "CIRAK_CONSOLE_WORKSPACES_SOCKET", "CIRAK_CONSOLE_LOGIN_SOCKET"} {
-		if v := env(other); v != "" && v == sock {
-			return machinesPlan{}, "machines.pair_socket", "must not be another socket of the Bridge: the pairing surface never shares one"
-		}
+	if other := sharedSocket(env, envMachinesPairSocket); other != "" { // FIX-2308: every socket key of the schema, not a list written by hand
+		return machinesPlan{}, "machines.pair_socket", "must not be another socket of the Bridge (" + other + "): the pairing surface never shares one"
 	}
 	plan := machinesPlan{host: host, socket: sock, pair: true}
 	if _, err := os.Lstat(keyFile); err == nil || create {
@@ -178,15 +176,18 @@ func openMachineHub(env func(string) string, readOnly bool) (*machineHub, error)
 	if plan.pair {
 		p, err := h.EnablePairing(plan.key, plan.file, plan.host)
 		if err != nil {
+			h.Close() // FIX-2308 (#2321 P3-4): the pairing the hub was given is ended on every refusal after it
 			return nil, errors.New("machines.registry_file: " + err.Error())
 		}
 		if sock, err = openPairSocket(plan.socket, &pairService{p: p, host: plan.host, serverKey: plan.key.Fingerprint()}); err != nil {
+			h.Close()
 			return nil, errors.New("machines.pair_socket: " + err.Error())
 		}
 	}
 	addr, err := h.Serve(env(envMachinesListen))
 	if err != nil {
 		sock.Close()
+		h.Close()
 		return nil, errors.New("machines.listen: " + err.Error())
 	}
 	log.Printf("machines listener (ADR-042 M1.1, loopback only, no TLS) on %s", addr)

@@ -146,7 +146,11 @@ func runMachineOwnerCLI(ctx context.Context, sub string, args []string, env func
 	for len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		pos, args = append(pos, args[0]), args[1:]
 	}
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 { // a flag before the words (FIX-2308, #2321 P3-3): the usage, never a silent exit
+		fmt.Fprint(stderr, machineOwnerUsage)
 		return 2
 	}
 	path := *sock
@@ -155,9 +159,11 @@ func runMachineOwnerCLI(ctx context.Context, sub string, args []string, env func
 	}
 	if path == "" {
 		l, err := loadEffective(serveFlags{config: *cfgPath}, env, uint32(os.Geteuid()), processHome)
-		if err == nil {
-			path = l.res.Get(envMachinesPairSocket)
+		if err != nil { // FIX-2308 (#2321 P3-3): a configuration that cannot be read is said, not taken for "no socket"
+			fmt.Fprintf(stderr, "machine %s: the configuration cannot be read: %v\n", sub, err)
+			return 1
 		}
+		path = l.res.Get(envMachinesPairSocket)
 	}
 	if path == "" {
 		fmt.Fprintln(stderr, "machine "+sub+": no pair socket: set machines.pair_socket, or give --socket")
