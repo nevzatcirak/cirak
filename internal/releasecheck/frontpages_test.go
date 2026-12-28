@@ -93,3 +93,28 @@ func TestTheConsoleGuideIsStepsAndTheRunbookIsKept(t *testing.T) {
 		}
 	}
 }
+
+// README-USER item 3 (task #2354): the quickstart is the first steps of a person, one at a time; the reference it was (every flag, the sources, the live findings, the
+// way back between releases) is kept whole in docs/internal/QUICKSTART_REFERENCE.md.
+func TestTheQuickstartIsFirstStepsAndTheReferenceIsKept(t *testing.T) {
+	q := read(t, "docs/QUICKSTART.md")
+	for _, re := range []string{`ADR-\d`, `\bD\d{2,3}\b`, `#\d{3,}`, `[a-z_]+\.go\b`, `UNVERIFIED`, `\.md:\d+`, `\b[A-Z]{2,}-[A-Z0-9]+-?\d`, `no OAuth server`} {
+		if m := regexp.MustCompile(re).FindString(q); m != "" {
+			t.Errorf("the quickstart holds %q", m)
+		}
+	}
+	for _, w := range []string{"## Windows (WSL2)", "cirak init", "cirak start", "cirak connect", "cirak token rotate", "internal/QUICKSTART_REFERENCE.md", "deploy/OAUTH.md", "--version v0.1.0-rc.", "a third party"} {
+		if !strings.Contains(q, w) {
+			t.Errorf("the quickstart does not say %q", w)
+		}
+	}
+	if n := strings.Count(q, "\n"); n > 220 {
+		t.Errorf("the quickstart has %d lines", n)
+	}
+	ref := read(t, "docs/internal/QUICKSTART_REFERENCE.md")
+	for _, w := range []string{"Going back from rc.23 to an older release", "MinLongLivedTokenLength", "## 9. Troubleshooting: the live findings"} {
+		if !strings.Contains(ref, w) {
+			t.Errorf("the reference lacks %q", w)
+		}
+	}
+}
