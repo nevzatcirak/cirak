@@ -771,9 +771,9 @@ func (e *workspaceEnsurer) seedBeforeStart(parent context.Context, id workspace.
 	sctx, cancelSeed := context.WithTimeout(parent, e.seedTimeout)
 	defer cancelSeed()
 	first := ""
-	if sd.layout2 { // a workspace made now has the layout 2: its first agent is the one asked for, or a craft of the list (D169)
-		if first = agent; first == "" { // D169: the first agent of a workspace made now is named like any other new one: a craft chosen by the title's plain words; nothing is taken yet
-			first = crafts.Pick(mcp.AgentWords(parent), func(string) bool { return false })
+	if sd.layout2 { // a workspace made now has the layout 2: its first agent is the one asked for, or `main`
+		if first = agent; first == "" {
+			first = "main" // D169 item 4: kept `main`; what depends on it is in ADR-022 A2 (the tests of the fakes, the real-Docker walks of rc.23 to rc.25, the branch cirak/<workspace>/main, Chat's texts)
 		}
 	}
 	if err := sd.seed(sctx, seed.Request{Dir: dir, Source: src, Remote: rem, ContainerUID: c, NeverStarted: never, Recheck: recheck, Agent: first}); err != nil {

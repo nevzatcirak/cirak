@@ -162,7 +162,7 @@ func TestTheDecisionsOfD166AndD169AreWrittenDown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, w := range []string{"D166", "D169", "stays 16", "rc.26", "skips a directory", "cirak/<workspace>/<agent>", "name_note", "internal/crafts", "no title stored", "first agent of a workspace made now"} {
+	for _, w := range []string{"D166", "D169", "stays 16", "rc.26", "skips a directory", "cirak/<workspace>/<agent>", "name_note", "internal/crafts", "no title stored", "stays `main`"} {
 		if !strings.Contains(string(adr), w) {
 			t.Errorf("the ADR lacks %q", w)
 		}

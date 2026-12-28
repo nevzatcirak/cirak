@@ -299,8 +299,8 @@ func TestRealDockerWalk24TheWholeWayOfRc24(t *testing.T) {
 	t.Logf("WALK-24 step 6 (catalog source): workspaces %v, agents %v", wsNames, agentNames)
 	sort.Strings(wsNames)
 	sort.Strings(agentNames)
-	if strings.Join(wsNames, ",") != "b,main" || strings.Join(agentNames, ",") != "b/a2,b/main,main/main" {
-		t.Errorf("step 6: the catalog names workspaces %v and agents %v, want main and b with main/main, b/main and b/a2", wsNames, agentNames)
+	if strings.Join(wsNames, ",") != "b,main" || strings.Join(agentNames, ",") != "b/main,b/nakkas,main/main" {
+		t.Errorf("step 6: the catalog names workspaces %v and agents %v, want main and b with main/main, b/main and b/nakkas", wsNames, agentNames)
 	}
 
 	// 7. a work run with the new mode
@@ -371,7 +371,7 @@ func TestRealDockerWalk24TheWholeWayOfRc24(t *testing.T) {
 		}
 	}
 	// workspace b is untouched by the removal of main
-	if _, err := os.Stat(filepath.Join(dirB, "work", "a2")); err != nil {
-		t.Errorf("step 8: workspace b lost its agent a2: %v", err)
+	if _, err := os.Stat(filepath.Join(dirB, "work", "nakkas")); err != nil {
+		t.Errorf("step 8: workspace b lost its agent nakkas: %v", err)
 	}
 }

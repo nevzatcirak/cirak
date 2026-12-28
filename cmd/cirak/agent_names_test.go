@@ -9,7 +9,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/mcp"
 )
 
-// D169 (task #2338): a new agent with no name is a craft of the list chosen by the title's plain words; the first agent of a workspace made now too. Never a taken name; every craft taken: a numbered one.
+// D169 (task #2338): a new agent with no name is a craft of the list chosen by the title's plain words; the first agent of a workspace made now stays main. Never a taken name; every craft taken: a numbered one.
 func TestANewAgentWithNoNameIsACraftOfTheList(t *testing.T) {
 	r := newAgentRig(t)
 	ctx := context.Background()
@@ -22,11 +22,14 @@ func TestANewAgentWithNoNameIsACraftOfTheList(t *testing.T) {
 		}
 		return got.agent
 	}
-	// the first agent of a workspace made now: the craft of the title (main only for a workspace made before agents)
-	if got := agentOf(titled("Fix the login"), ""); got != "tamirci" {
+	// the first agent of a workspace made now stays main, whatever the title says (D169 item 4: what depends on main is in ADR-022 A2)
+	if got := agentOf(titled("Fix the login"), ""); got != "main" {
 		t.Fatalf("the first agent is %q", got)
 	}
-	// its craft is taken now: the next craft of the title's words, else the next free one of the list
+	// a new agent: the craft of the title's first plain word that has one; its craft taken: the next craft of the title's words, else the next free one of the list
+	if got := agentOf(titled("Fix the login"), ""); got != "tamirci" {
+		t.Errorf("the craft of the word: %q", got)
+	}
 	if got := agentOf(titled("fix login"), ""); got != "cilingir" {
 		t.Errorf("a later word of the title: %q", got)
 	}
@@ -60,7 +63,10 @@ func TestEveryCraftTakenGivesNumberedOnes(t *testing.T) {
 		}
 		return got.agent
 	}
-	for i := 0; i < len(crafts.List); i++ { // the twelve crafts, the first agent among them
+	if got := agentOf(ctx); got != "main" {
+		t.Fatalf("the first agent is %q", got)
+	}
+	for i := 0; i < len(crafts.List); i++ { // the twelve crafts
 		if got := agentOf(ctx); crafts.Gloss(got) == "" || strings.Contains(got, "-") {
 			t.Fatalf("craft %d is %q", i, got)
 		}

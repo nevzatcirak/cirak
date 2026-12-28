@@ -73,7 +73,7 @@ func TestTheLastRunOfAnAgentIsItsNewestTranscriptAndTheLongestNameWins(t *testin
 func TestTheProjectsWorkspaceIsListedWithItsAgentsBranchesRunningAndLastRun(t *testing.T) {
 	r := newAgentRig(t)
 	ctx := context.Background()
-	for i := 0; i < 2; i++ { // nakkas, demirci
+	for i := 0; i < 2; i++ { // main, nakkas
 		if _, _, _, err := r.e.workDirAgent(ctx, seedProject, "", ""); err != nil {
 			t.Fatal(err)
 		}
@@ -87,22 +87,22 @@ func TestTheProjectsWorkspaceIsListedWithItsAgentsBranchesRunningAndLastRun(t *t
 		if layout != 2 || len(agents) != 2 {
 			t.Errorf("last runs asked with layout %d and agents %v", layout, agents)
 		}
-		return map[string]time.Time{"demirci": when}
+		return map[string]time.Time{"nakkas": when}
 	}
-	running := func(w workspace.ID, dir string) bool { return w == id && dir == "/work/nakkas" }
+	running := func(w workspace.ID, dir string) bool { return w == id && dir == "/work/main" }
 	rows := r.e.projectWorkspaces(ctx, "api", running)
 	if len(rows) != 1 || rows[0].Name != "main" || len(rows[0].Agents) != 2 || rows[0].ID != string(id) { // AGENT-ARCHIVE-BTN: the archive button's path carries the ID
 		t.Fatalf("rows %+v", rows)
 	}
-	a2, main := rows[0].Agents[0], rows[0].Agents[1] // the agents are listed by name: demirci, nakkas
-	if a2.Name != "demirci" || a2.Directory != "/work/demirci" || a2.Branch != "cirak/demirci" || a2.Running || !a2.LastRun.Equal(when) ||
-		main.Name != "nakkas" || main.Directory != "/work/nakkas" || main.Branch != "cirak/nakkas" || !main.Running || !main.LastRun.IsZero() {
+	main, a2 := rows[0].Agents[0], rows[0].Agents[1] // listed by name: main, nakkas
+	if a2.Name != "nakkas" || a2.Directory != "/work/nakkas" || a2.Branch != "cirak/nakkas" || a2.Running || !a2.LastRun.Equal(when) ||
+		main.Name != "main" || main.Directory != "/work/main" || main.Branch != "cirak/main" || !main.Running || !main.LastRun.IsZero() {
 		t.Errorf("agents %+v %+v", a2, main)
 	}
 	if want := ensureState + "/" + string(id) + "/claude"; len(runsDirs) != 1 || runsDirs[0] != want {
 		t.Errorf("the transcripts were read in %v, want %s", runsDirs, want)
 	}
-	if len(branches) != 2 || branches[0] != ensureState+"/"+string(id)+"/work|demirci" {
+	if len(branches) != 2 || branches[0] != ensureState+"/"+string(id)+"/work|main" {
 		t.Errorf("the branches were read in %v", branches)
 	}
 	// a project that has no workspace, an unknown name and a binder that cannot say: none
