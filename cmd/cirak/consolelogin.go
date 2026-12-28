@@ -98,16 +98,22 @@ func runConsoleLogin(args []string, d consoleDeps) int {
 	}
 	switch sub {
 	case "status":
+		// the place first (FIX-2226): a link, a FIFO or a foreign file says why, instead of only `login_state_file`; only for the modes that use the file
+		placeLine := ""
+		if cfg.Login == "both" || cfg.Login == "oidc" {
+			if perr := st.CheckPlace(d.uid); perr != nil {
+				placeLine = fmt.Sprintf("place: REFUSED (%v)\n", perr)
+			} else {
+				placeLine = "place: ok\n"
+			}
+		}
 		r, err := st.Read()
 		if err != nil {
+			fmt.Fprint(d.stdout, placeLine)
 			return fail(err)
 		}
 		fmt.Fprintf(d.stdout, "configured mode: %s\nread as: %s\nprovider state: %s\nsign-in: %t\n", orProxy(cfg.Login), loginstate.ReadAs(cfg.Login, r), loginstate.Effective(r, set), loginstate.SignIn(r, set))
-		if perr := st.CheckPlace(d.uid); perr != nil { // the directory chain and the owner, like the gate secret's (LOGIN-L2b)
-			fmt.Fprintf(d.stdout, "place: REFUSED (%v)\n", perr)
-		} else {
-			fmt.Fprintln(d.stdout, "place: ok")
-		}
+		fmt.Fprint(d.stdout, placeLine)
 		if !r.TestedAt.IsZero() && loginstate.Effective(r, set) != loginstate.Draft {
 			fmt.Fprintf(d.stdout, "last test: %s (%s ago)\n", r.TestedAt.Format(time.RFC3339), time.Since(r.TestedAt).Round(time.Second))
 		}

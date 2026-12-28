@@ -24,12 +24,15 @@ func (s *Store) CheckPlace(uid uint32) error {
 	if !filepath.IsAbs(s.Path) {
 		return fmt.Errorf("%w: the path is not absolute", ErrPlace)
 	}
-	dir, err := filepath.EvalSymlinks(filepath.Dir(s.Path))
-	if err != nil {
-		return fmt.Errorf("%w: its directory is inaccessible", ErrPlace)
+	if filepath.Clean(s.Path) != s.Path {
+		return fmt.Errorf("%w: the path is not clean", ErrPlace)
 	}
-	issues, exists, err := security.CheckPrivateChain(dir, int(uid), security.ChainOptions{})
-	if err != nil || !exists {
+	// the directory is passed as written, never resolved: a link anywhere in the chain (and the directory that holds it) must be looked at, as the gate secret's check does
+	issues, exists, err := security.CheckPrivateChain(filepath.Dir(s.Path), int(uid), security.ChainOptions{})
+	if err == nil && !exists {
+		return fmt.Errorf("%w: its directory does not exist (create it, private, owned by the service user)", ErrPlace)
+	}
+	if err != nil {
 		return fmt.Errorf("%w: its directory cannot be inspected", ErrPlace)
 	}
 	if len(issues) > 0 {

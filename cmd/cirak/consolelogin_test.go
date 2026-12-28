@@ -251,3 +251,20 @@ func TestStatusSaysWhetherThePlaceOfTheStateFileIsRefused(t *testing.T) {
 		t.Fatalf("%d %q", code, r.out.String())
 	}
 }
+
+func TestStatusSaysThePlaceFirstEvenWhenTheFileCannotBeReadAndNothingInProxy(t *testing.T) {
+	r, st, _ := loginRig(t, "both")
+	if err := os.Symlink("/nonexistent", st.Path); err != nil {
+		t.Fatal(err)
+	}
+	r.out.Reset()
+	if code := runConsoleLogin([]string{"status"}, r.deps); code == 0 || !strings.Contains(r.out.String(), "place: REFUSED") || !strings.Contains(r.out.String(), "not a regular file") {
+		t.Fatalf("%d %q", code, r.out.String())
+	}
+	p, _, _ := loginRig(t, "proxy")
+	p.out.Reset()
+	runConsoleLogin([]string{"status"}, p.deps)
+	if strings.Contains(p.out.String(), "place:") {
+		t.Fatalf("proxy mode prints a place line: %q", p.out.String())
+	}
+}
