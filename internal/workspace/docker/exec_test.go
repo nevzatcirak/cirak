@@ -112,6 +112,11 @@ func dockerHelper(mode string) int {
 	case "sleep":
 		time.Sleep(60 * time.Second)
 		return 0
+	case "oom": // OOM-SENTENCE: the process the kernel picks is ended by SIGKILL, as an out-of-memory kill ends it
+		_, _ = io.ReadAll(os.Stdin)
+		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		time.Sleep(10 * time.Second)
+		return 0
 	case "ignore-int":
 		signal.Ignore(syscall.SIGINT)
 		time.Sleep(60 * time.Second)

@@ -22,7 +22,9 @@ type Guard struct {
 type Execution struct {
 	ID string
 	// Stop is the Source's text of a run the Bridge itself stopped (D93 item 1: the stop reason and the processes that tripped it); "" otherwise.
-	Stop    string
+	Stop string
+	// Trouble is the Source's plain sentence of how the run ended when the person must act (OOM-SENTENCE: the workspace ran out of memory during it); "" otherwise.
+	Trouble string
 	State   string
 	Started time.Time
 	Updated time.Time

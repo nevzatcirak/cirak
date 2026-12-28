@@ -233,6 +233,8 @@ type execRow struct {
 	updatedAt            time.Time
 	// StopText is why the Bridge stopped the run (D93 item 1), after the redactor and its cap; "" when it did not.
 	StopText string `json:"-"`
+	// TroubleText is the run's plain sentence when the person must act (OOM-SENTENCE), after the redactor and its cap; "" otherwise.
+	TroubleText string `json:"-"`
 }
 
 // stateBlock is an empty, error or not-connected state of a data region (A1.4 item 7): a heading, a sentence

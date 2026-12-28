@@ -47,6 +47,16 @@ type Container struct {
 	ExitCode int
 	// StartedAt is the RFC 3339 time of the last start ("" for a container that never ran): State.StartedAt of its inspect. A test sets it to say when a start happened.
 	StartedAt string
+	// OOMKilled is State.OOMKilled of its inspect: the daemon's flag that the kernel ended a process of the container for memory since its last start (OOM-SENTENCE).
+	OOMKilled bool
+	// OOMEvents are the times of the daemon's `oom` events of the container (FIX-2267): one per out-of-memory kill, kept across kills, answered by GET /events.
+	OOMEvents []time.Time
+}
+
+// OOMEvent is an `oom` event of a container the test names (one that is not in Containers, or another's).
+type OOMEvent struct {
+	Container string
+	At        time.Time
 }
 
 type Daemon struct {
@@ -60,9 +70,13 @@ type Daemon struct {
 	Networks   map[string]map[string]any
 	Connected  map[string][]string // network name -> the containers connected to it after creation
 	Rootless   bool
-	ImageUser  string
-	NoImage    bool
-	FailAll    bool
+	// OtherOOM are `oom` events of other containers: the daemon answers them only to a query that filters for them.
+	OtherOOM []OOMEvent
+	// EventsStatus, when not 0, is the status GET /events answers with.
+	EventsStatus int
+	ImageUser    string
+	NoImage      bool
+	FailAll      bool
 	// ImageStays makes the image's own command a long-lived one (an operator's `sleep infinity` image); the default is a Debian image, whose `bash` ends at once without a terminal.
 	ImageStays bool
 	// OldWrapper makes the volume's wrapper one that has no `idle` command: a container whose main process is `cirak-ws-run idle` ends at once with the wrapper's refusal, 125.
@@ -157,6 +171,11 @@ func New(t *testing.T, p Paths) *Daemon {
 			}
 			if strings.HasSuffix(r.Path, "/stats") && r.Query != "one-shot=true&stream=false" || strings.HasSuffix(r.Path, "/update") && (r.Query != "" || !updateBodyShape(r.Body)) { // LIMITS-2, written out here
 				ok = false
+			}
+			if key == "GET /events" { // FIX-2267, written out here: one harness container's oom events in a window that has ended
+				v, err := url.ParseQuery(r.Query)
+				ok = err == nil && len(v) == 3 && reEventsWindow.MatchString(v.Get("since")) && reEventsWindow.MatchString(v.Get("until")) &&
+					reEventsFilters.MatchString(v.Get("filters"))
 			}
 			if !ok || strings.Contains(r.Path, "prune") || r.Query != "" && r.Method == "DELETE" {
 				t.Errorf("the daemon was sent a call that is not on the allowlist: %s", key)
@@ -291,6 +310,8 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 	d.Mu.Lock()
 	defer d.Mu.Unlock()
 	switch {
+	case r.Method == http.MethodGet && p == "/events":
+		d.events(w, r)
 	case r.Method == http.MethodGet && p == "/info":
 		sec := []string{"name=seccomp,profile=builtin"}
 		if d.Rootless {
@@ -667,3 +688,49 @@ func updateBodyShape(b []byte) bool {
 	}
 	return true
 }
+
+// events answers GET /events the way the daemon does for a window that has ended: every event of the filters with since <= time <= until, one JSON object a line, then the end.
+// It answers only the one query the provider sends (type=container, event=oom, one container); any other is a test failure, so a query the engine should have refused shows.
+func (d *Daemon) events(w http.ResponseWriter, r *http.Request) {
+	if d.EventsStatus != 0 {
+		writeJSON(w, d.EventsStatus, map[string]string{"message": "SECRETREF events failed"})
+		return
+	}
+	q := r.URL.Query()
+	since, err1 := strconv.ParseInt(q.Get("since"), 10, 64)
+	until, err2 := strconv.ParseInt(q.Get("until"), 10, 64)
+	var f map[string][]string
+	err3 := json.Unmarshal([]byte(q.Get("filters")), &f)
+	if err1 != nil || err2 != nil || err3 != nil || len(f["container"]) != 1 || strings.Join(f["event"], ",") != "oom" || strings.Join(f["type"], ",") != "container" {
+		d.t.Errorf("dockerfake: an events query the provider never sends: %s", r.URL.RawQuery)
+		writeJSON(w, 400, map[string]string{"message": "bad filters"})
+		return
+	}
+	name := f["container"][0]
+	var all []OOMEvent
+	if c := d.Containers[name]; c != nil {
+		for _, at := range c.OOMEvents {
+			all = append(all, OOMEvent{Container: name, At: at})
+		}
+	}
+	for _, e := range d.OtherOOM {
+		if e.Container == name {
+			all = append(all, e)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	enc := json.NewEncoder(w)
+	for _, e := range all {
+		if s := e.At.Unix(); s < since || s > until {
+			continue
+		}
+		_ = enc.Encode(map[string]any{"Type": "container", "Action": "oom", "status": "oom", "id": "0123abcd", "from": "img",
+			"Actor": map[string]any{"ID": "0123abcd", "Attributes": map[string]string{"name": e.Container, "image": "img"}}, "scope": "local", "time": e.At.Unix(), "timeNano": e.At.UnixNano()})
+	}
+}
+
+var (
+	reEventsWindow  = regexp.MustCompile(`^[0-9]{1,12}$`)
+	reEventsFilters = regexp.MustCompile(`^\{"container":\["cirak-ws-ws_[a-z2-7]{26}"\],"event":\["oom"\],"type":\["container"\]\}$`)
+)
