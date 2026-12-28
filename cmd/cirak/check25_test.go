@@ -93,6 +93,10 @@ func TestConfigCheckWarnsOfATokenFileTheBridgeWillNotUseAndOfNoTokenButNeverRefu
 	if r != 0 || w == 0 || !strings.Contains(out, "will not use it") {
 		t.Fatalf("mode 0644: %d %d %q", r, w, out)
 	}
+	// NITS-26 (WALK-UP25 P3-5): a token file others could read: the warning says to treat its token as leaked
+	if !strings.Contains(out, "treat its token as leaked") {
+		t.Errorf("a token file others could read: the warning does not say the token is leaked: %q", out)
+	}
 	if strings.Contains(out, "PUBLISH-CANARY") {
 		t.Fatalf("the token is printed: %q", out)
 	}
@@ -145,6 +149,12 @@ func TestConfigCheckRefusesPublishingWithoutAWorkspaceRuntimeLikeTheStart(t *tes
 	startErr := checkPublish(env, uid, pw, nil) // what the start does when startWorkspaces returned no runtime
 	if startErr == nil || startErr.Error() != publishNoRuntimeSentence {
 		t.Fatalf("the start says %v", startErr)
+	}
+	// NITS-26 (WALK-UP25 P3-4): the sentence says what to set
+	for _, w := range []string{"workspace.provider", "docker", "not read-only"} {
+		if !strings.Contains(publishNoRuntimeSentence, w) {
+			t.Errorf("the no-runtime sentence does not say %q: %q", w, publishNoRuntimeSentence)
+		}
 	}
 	for name, c := range map[string]struct {
 		provider string
