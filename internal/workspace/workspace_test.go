@@ -405,10 +405,23 @@ func TestOnlyTheStartupValidationImportsTheWorkspacePackage(t *testing.T) {
 		return nil
 	})
 	// WIRE-1a (task #1508): the Bridge builds the Docker provider, so the runtime and the router import the package too; the startup validation itself still builds nothing
-	want := map[string]bool{"../../cmd/cirak/hostmem.go": true, "../../cmd/cirak/projectagents.go": true, "../../cmd/cirak/projectlimits.go": true, "../../cmd/cirak/projectpages.go": true, "../../cmd/cirak/publishwire.go": true, "../../internal/publish/publish.go": true, "../../internal/publish/record.go": true, "../../cmd/cirak/projectapply.go": true, "../../cmd/cirak/workspace.go": true, "../../cmd/cirak/workspacedelete.go": true, "../../cmd/cirak/workspaceruntime.go": true, "../../cmd/cirak/workspacerouter.go": true, "../../cmd/cirak/workspacepages.go": true, "../../cmd/cirak/workspacessocket.go": true, "../../cmd/cirak/workspacecacheclear.go": true, "../../cmd/cirak/workspaceensure.go": true, "../../cmd/cirak/workspacebind.go": true, "../../internal/wsbind/wsbind.go": true, "../../cmd/cirak/workspacelife.go": true, "../../cmd/cirak/workspaceprofiles.go": true, "../../cmd/cirak/workspacesessions.go": true, "../../cmd/cirak/workspaceensure_test.go": true, "../../cmd/cirak/workspace_wire_test.go": true}
+	want := map[string]bool{"../../internal/machine/agent.go": true /* ADR-042 M1.1: the machine side maps the closed calls onto a Provider; nothing here constructs one */, "../../cmd/cirak/hostmem.go": true, "../../cmd/cirak/projectagents.go": true, "../../cmd/cirak/projectlimits.go": true, "../../cmd/cirak/projectpages.go": true, "../../cmd/cirak/publishwire.go": true, "../../internal/publish/publish.go": true, "../../internal/publish/record.go": true, "../../cmd/cirak/projectapply.go": true, "../../cmd/cirak/workspace.go": true, "../../cmd/cirak/workspacedelete.go": true, "../../cmd/cirak/workspaceruntime.go": true, "../../cmd/cirak/workspacerouter.go": true, "../../cmd/cirak/workspacepages.go": true, "../../cmd/cirak/workspacessocket.go": true, "../../cmd/cirak/workspacecacheclear.go": true, "../../cmd/cirak/workspaceensure.go": true, "../../cmd/cirak/workspacebind.go": true, "../../internal/wsbind/wsbind.go": true, "../../cmd/cirak/workspacelife.go": true, "../../cmd/cirak/workspaceprofiles.go": true, "../../cmd/cirak/workspacesessions.go": true, "../../cmd/cirak/workspaceensure_test.go": true, "../../cmd/cirak/workspace_wire_test.go": true}
 	for _, h := range hits {
 		if !want[filepath.ToSlash(h)] && !strings.HasSuffix(h, "_test.go") {
 			t.Fatalf("imported by %v", hits)
+		}
+	}
+	// ADR-042 M1.1 (review #2249): the machine's agent maps calls onto a Provider it is GIVEN; it never builds one
+	if ents, err := os.ReadDir("../machine"); err == nil {
+		for _, e := range ents {
+			if strings.HasSuffix(e.Name(), ".go") && !strings.HasSuffix(e.Name(), "_test.go") {
+				mb, _ := os.ReadFile(filepath.Join("..", "machine", e.Name()))
+				for _, w := range []string{"workspace.New(", "NewRegistry(", "docker.New(", "host.New("} {
+					if strings.Contains(string(mb), w) {
+						t.Errorf("internal/machine/%s builds a provider with %s: the machine's provider is injected", e.Name(), w)
+					}
+				}
+			}
 		}
 	}
 	b, _ := os.ReadFile("../../cmd/cirak/workspace.go")
