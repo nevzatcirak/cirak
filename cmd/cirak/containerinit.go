@@ -28,7 +28,7 @@ import (
 // token in a 0600 file that it NEVER prints, and a self-signed certificate for the private address. It never overwrites a file and does nothing the second time. It starts nothing.
 
 const containerInitUsage = `usage: cirak container-init --config FILE --token-file FILE --tls-cert FILE --tls-key FILE --lock-dir DIR --listen IP:PORT --public-origin https://HOST --principal NAME
-                            [--valid-for 168h] [--with-workspaces --templates FILE --state-dir DIR --artifact-dir DIR --docker-host unix:///SOCKET]
+                            [--valid-for 168h] [--with-workspaces --templates FILE --state-dir DIR --artifact-dir DIR --docker-host unix:///SOCKET --daemon-uid UID]
 
 EXPERIMENTAL (ADR-038 A17). The first start of Cirak in a container: writes the configuration, a connector token (0600, never printed) and a certificate for the private address, once.
 `
@@ -51,6 +51,7 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	stateDir := fs.String("state-dir", "", "workspace.state_dir (with --with-workspaces)")
 	artifactDir := fs.String("artifact-dir", "", "workspace.artifact_dir (with --with-workspaces)")
 	dockerHost := fs.String("docker-host", "", "workspace.docker.host, the filter's socket (with --with-workspaces)")
+	daemonUID := fs.Uint("daemon-uid", 0, "workspace.docker.daemon_uid, the uid of the Docker daemon behind the filter (with --with-workspaces; D189: yours to say, never the filter's)")
 	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
 		fmt.Fprint(stdout, containerInitUsage)
 		return 0
@@ -92,12 +93,16 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 		return fail("--valid-for must be within 168h")
 	}
 	expires := now.Add(*validFor).UTC()
+	rootsDir := filepath.Join(filepath.Dir(*lockDir), "roots")
 	if _, err := security.NewRemoteWithMaxLifetime(*origin, *principal, expires, 168*time.Hour); err != nil {
 		return fail("--public-origin, --principal: %v", err)
 	}
 	if *withWS {
 		if fi, err := os.Stat(*templates); err != nil || !fi.Mode().IsRegular() {
 			return fail("--templates: %s is not a file: make the workspaces.json of your templates first (it names the images, which only you choose)", *templates)
+		}
+		if *daemonUID == 0 || *daemonUID > 1<<31-1 {
+			return fail("--daemon-uid must be the uid of the Docker daemon behind the filter (above 0): the operator says it, the filter's own word is never taken")
 		}
 		if *dockerHost == "" || len(*dockerHost) < 8 || (*dockerHost)[:7] != "unix://" {
 			return fail("--docker-host must be a unix:// socket path")
@@ -122,11 +127,12 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 		"server": map[string]any{"listen": *listen, "public_origin": *origin, "principal": *principal, "tls": map[string]any{"cert_file": *certFile, "key_file": *keyFile}},
 		"token":  map[string]any{"file": *tokenFile, "expires": expires.Format(time.RFC3339)},
 		"writer": map[string]any{"lock_dir": *lockDir},
+		"acl":    map[string]any{"roots": []string{rootsDir}}, // the start refuses a configuration with no allowed roots (FIX-2491 P1-2): one empty directory of its own, no session is under it
 		"limits": map[string]any{"token_max_lifetime": tokenMaxLife},
 	}
 	if *withWS {
 		m["workspace"] = map[string]any{"provider": "docker", "templates_file": *templates, "state_dir": *stateDir, "artifact_dir": *artifactDir,
-			"docker": map[string]any{"host": *dockerHost, "mode": "filtered"}}
+			"docker": map[string]any{"host": *dockerHost, "mode": "filtered", "daemon_uid": fmt.Sprint(*daemonUID)}}
 	}
 	cfg, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
@@ -135,20 +141,23 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	if _, err := config.Parse(cfg); err != nil {
 		return fail("the configuration it would write is not accepted by the program's own parser: %v", err)
 	}
-	if err := os.MkdirAll(*lockDir, 0o700); err != nil {
-		return fail("%v", err)
+	for _, d := range []string{*lockDir, rootsDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return fail("%v", err)
+		}
 	}
 	for _, f := range []struct {
 		path string
 		data []byte
 		mode os.FileMode
-	}{{*keyFile, keyPEM, 0o600}, {*certFile, certPEM, 0o640}, {*tokenFile, []byte(token + "\n"), 0o600}, {*cfgPath, append(cfg, '\n'), 0o640}} {
+	}{{*keyFile, keyPEM, 0o600}, {*certFile, certPEM, 0o640}, {*tokenFile, []byte(token + "\n"), 0o600}, {*cfgPath, append(cfg, '\n'), 0o600}} {
 		if err := createExclusive(f.path, f.data, f.mode); err != nil {
 			return fail("%v", err)
 		}
 	}
 	fmt.Fprintf(stdout, "container-init: first start done. Wrote %s, %s, %s and %s; the connector token is in %s and is not printed here.\n", *cfgPath, *certFile, *keyFile, *lockDir, *tokenFile)
 	fmt.Fprintf(stdout, "container-init: the token ends %s. The connector's values: docker compose exec cirak cirak connect. The page to open is the proxy's, on the host's loopback port.\n", expires.Format(time.RFC3339))
+	fmt.Fprintf(stdout, "container-init: to renew the token before that day: docker compose run --rm --no-deps cirak-init token rotate --config %s && docker compose restart cirak\n", *cfgPath)
 	return 0
 }
 

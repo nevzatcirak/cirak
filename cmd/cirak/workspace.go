@@ -222,13 +222,13 @@ func dockerModeLine(rep *report, s workspace.Settings) {
 	}
 }
 
-// daemonOf is the daemon's uid by the mode: the owner of the rootless daemon's own socket (its access list is checked), or, in filtered mode (DOCKER-1 DF-2), the uid the filter on that
-// socket tells after its owner and its identity were checked. The check is the same here, in `config check` and in the runtime.
+// daemonOf is the daemon's uid by the mode: the owner of the rootless daemon's own socket (its access list is checked), or, in filtered mode (DOCKER-1 DF-2), the operator's workspace.docker.daemon_uid (D189) once the filter on that
+// socket, its owner and its identity (which must report the same uid) were checked. The check is the same here, in `config check` and in the runtime.
 func daemonOf(d workspaceDeps, s workspace.Settings, bridgeUID uint32) (uint32, error) {
 	sock := strings.TrimPrefix(s.DockerHost, "unix://")
 	if s.DockerMode == workspace.DockerModeFiltered {
 		volume := s.DockerStateVolume != ""
-		daemon, _, err := docker.ResolveFilteredDaemonMode(context.Background(), d.fs, sock, bridgeUID, d.peer, volume)
+		daemon, _, err := docker.ResolveFilteredDaemonMode(context.Background(), d.fs, sock, bridgeUID, s.DockerDaemonUID, d.peer, volume)
 		if err == nil && volume {
 			daemon = docker.VolumeDaemonUID // DOCKER-1b: the daemon is root's; the plane's lists name a uid that is nobody's
 		}

@@ -103,7 +103,7 @@ func (f filterFS) Lstat(p string) (docker.FileInfo, error) {
 	return docker.FileInfo{Mode: os.ModeDir | 0o755}, nil // every ancestor is root's
 }
 
-func TestTheStartupCheckTakesTheDaemonsUIDFromTheFilterInFilteredMode(t *testing.T) {
+func TestTheStartupCheckTakesTheDaemonsUIDFromTheConfigurationAndTheFilterOnlyConfirmsIt(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "f.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
@@ -115,9 +115,17 @@ func TestTheStartupCheckTakesTheDaemonsUIDFromTheFilterInFilteredMode(t *testing
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
 	d := workspaceDeps{fs: filterFS{FS: docker.OSFS(), sock: sock}, peer: func(net.Conn) (uint32, error) { return 1007, nil }}
-	s := workspace.Settings{Provider: "docker", DockerHost: "unix://" + sock, DockerMode: workspace.DockerModeFiltered}
+	s := workspace.Settings{Provider: "docker", DockerHost: "unix://" + sock, DockerMode: workspace.DockerModeFiltered, DockerDaemonUID: 1005}
 	if got, err := daemonOf(d, s, 1000); err != nil || got != 1005 {
 		t.Fatalf("filtered: %d %v", got, err)
+	}
+	// D189: the filter says 1005; another configured uid is refused, and none at all too
+	for _, u := range []uint32{1006, 0} {
+		s2 := s
+		s2.DockerDaemonUID = u
+		if got, err := daemonOf(d, s2, 1000); err == nil {
+			t.Errorf("configured uid %d accepted (%d)", u, got)
+		}
 	}
 	s.DockerMode = workspace.DockerModeRootless
 	if _, err := daemonOf(d, s, 1000); err == nil {

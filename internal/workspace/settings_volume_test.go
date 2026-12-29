@@ -23,8 +23,8 @@ func TestVolumeModeSettings(t *testing.T) {
 		}
 		return SettingsFromEnv(func(k string) string { return m[k] })
 	}
-	if s, err := with(nil); err != nil || s.DockerStateVolume != "" {
-		t.Errorf("none: %q %v", s.DockerStateVolume, err)
+	if s, err := with(map[string]string{EnvDockerDaemonUID: "1005"}); err != nil || s.DockerStateVolume != "" {
+		t.Errorf("none (the bind mode, with its daemon uid): %q %v", s.DockerStateVolume, err)
 	}
 	if s, err := with(map[string]string{EnvDockerStateVolume: "cirak-state"}); err != nil || s.DockerStateVolume != "cirak-state" {
 		t.Errorf("state volume: %+v %v", s, err)
@@ -43,6 +43,7 @@ func TestVolumeModeSettings(t *testing.T) {
 		"a name starting with a dash":   {map[string]string{EnvDockerStateVolume: "-x"}, nil, "workspace.docker.state_volume"},
 		"a name of 65 characters":       {map[string]string{EnvDockerStateVolume: strings.Repeat("a", 65)}, nil, "workspace.docker.state_volume"},
 		"a path as a name":              {map[string]string{EnvDockerStateVolume: "/var/lib"}, nil, "workspace.docker.state_volume"},
+		"a daemon uid with a volume":    {map[string]string{EnvDockerStateVolume: "cirak-state", EnvDockerDaemonUID: "1005"}, nil, "workspace.docker.daemon_uid is only"},
 		"the rootless mode":             {map[string]string{EnvDockerStateVolume: "cirak-state", EnvDockerMode: DockerModeRootless}, nil, "only with workspace.docker.mode filtered"},
 		"no mode":                       {map[string]string{EnvDockerStateVolume: "cirak-state"}, []string{EnvDockerMode}, "only with workspace.docker.mode filtered"},
 		"the host provider":             {map[string]string{EnvDockerStateVolume: "cirak-state", EnvProvider: "host"}, []string{EnvDockerHost, EnvDockerMode, EnvTemplatesFile, EnvStateDir, EnvArtifactDir}, "only for workspace.provider docker"},

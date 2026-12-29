@@ -35,7 +35,7 @@ type Config struct {
 	Filtered bool
 	// Volume is volume mode (DOCKER-1b): for a daemon that runs as root, with no path of the host named. Only with Filtered; every bind of the state tree is sent as a mount of a volume.
 	Volume *VolumeMode
-	// DaemonUID, with Filtered, is the daemon's uid the caller already learned from the filter's identity answer: the provider then does not ask again (FIX-2454-2, review #2487 P3-3).
+	// DaemonUID, with Filtered, is the daemon's uid the operator configured (workspace.docker.daemon_uid, D189) and the caller already checked against the filter's identity answer: the provider does not ask again, and refuses a filtered config without it (FIX-2454-2, review #2487 P3-3).
 	DaemonUID     uint32
 	Templates     *workspace.Templates
 	Registry      *workspace.Registry
@@ -398,7 +398,11 @@ func New(cfg Config) (*Provider, error) {
 			err = refuseSocket()
 		}
 	} else if cfg.Filtered {
-		daemon, owner, err = ResolveFilteredDaemonMode(context.Background(), cfg.FS, cfg.Socket, cfg.BridgeUID, cfg.Peer, cfg.Volume != nil)
+		if cfg.Volume != nil {
+			_, owner, err = ResolveFilteredDaemonMode(context.Background(), cfg.FS, cfg.Socket, cfg.BridgeUID, 0, cfg.Peer, true) // volume mode: no uid is configured (a root daemon has none to name); the identity must be a volume-mode one
+		} else {
+			err = refuseSocket() // the daemon's uid is the operator's (D189): a filtered provider is given it, it never learns it from the filter
+		}
 	} else {
 		owner, err = checkSocketOwner(cfg.FS, cfg.Socket, cfg.BridgeUID)
 		daemon = owner

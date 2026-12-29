@@ -60,8 +60,8 @@ func TestTheFirstStartWritesTheMinimalConfigurationTheTokenAndTheCertificateAndP
 			t.Fatalf("%s: %v", f, err)
 		}
 		want := os.FileMode(0o600)
-		if f == "tls.crt" || f == "config.json" {
-			want = 0o640
+		if f == "tls.crt" {
+			want = 0o640 // the certificate is public; the configuration is 0600, the only mode the loader accepts (FIX-2491 P1-1)
 		}
 		if fi.Mode().Perm() != want {
 			t.Errorf("%s is %v, want %v", f, fi.Mode().Perm(), want)
@@ -97,6 +97,9 @@ func TestTheFirstStartWritesTheMinimalConfigurationTheTokenAndTheCertificateAndP
 	}
 	if blk, _ := pem.Decode(pk); blk == nil || !strings.Contains(blk.Type, "PRIVATE KEY") {
 		t.Error("the key is not a PEM private key")
+	}
+	if !strings.Contains(out, "token rotate --config "+filepath.Join(c.dir, "config.json")) || !strings.Contains(out, "docker compose restart cirak") {
+		t.Errorf("the log does not say how the token is renewed:\n%s", out)
 	}
 	if !strings.Contains(out, "docker compose exec cirak cirak connect") || !strings.Contains(out, filepath.Join(c.dir, "token")) {
 		t.Errorf("the log does not say what to do next:\n%s", out)
@@ -179,7 +182,7 @@ func TestTheFirstStartRefusesWhatTheDaemonWouldRefuse(t *testing.T) {
 func TestTheWorkspacePartIsWrittenOnlyWithTheTemplatesTheOperatorGave(t *testing.T) {
 	c := newCI(t)
 	tpl := filepath.Join(c.dir, "workspaces.json")
-	extra := []string{"--with-workspaces", "--templates", tpl, "--state-dir", "/var/lib/cirak/ws", "--artifact-dir", "/var/lib/cirak/art", "--docker-host", "unix:///run/cirak-filter/docker.sock"}
+	extra := []string{"--with-workspaces", "--templates", tpl, "--state-dir", "/var/lib/cirak/ws", "--artifact-dir", "/var/lib/cirak/art", "--docker-host", "unix:///run/cirak-filter/docker.sock", "--daemon-uid", "1005"}
 	if code, _, errb := c.run(c.args(extra...)); code == 0 || !strings.Contains(errb, "workspaces.json") {
 		t.Errorf("with no templates file: %d %q", code, errb)
 	}
@@ -198,7 +201,7 @@ func TestTheWorkspacePartIsWrittenOnlyWithTheTemplatesTheOperatorGave(t *testing
 		t.Fatal(err)
 	}
 	for k, want := range map[string]string{"workspace.provider": "docker", "workspace.docker.mode": "filtered", "workspace.docker.host": "unix:///run/cirak-filter/docker.sock",
-		"workspace.state_dir": "/var/lib/cirak/ws", "workspace.templates_file": tpl} {
+		"workspace.state_dir": "/var/lib/cirak/ws", "workspace.templates_file": tpl, "workspace.docker.daemon_uid": "1005"} {
 		if f.Values[k].Str != want {
 			t.Errorf("%s = %q, want %q", k, f.Values[k].Str, want)
 		}

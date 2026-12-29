@@ -94,7 +94,7 @@ func TestTheIdentityAnswerSaysVolumeModeAndARootDaemonIsTakenOnlyThere(t *testin
 		"a root daemon, the Bridge's uid":         {`{"filter":true,"v":1,"rootless":false,"daemon_uid":1000,"volume_mode":true}`, true, false},
 	} {
 		sock := fixedAnswer(t, c.answer)
-		daemon, _, err := ResolveFilteredDaemonMode(ctx, dfFS(sock, dfFilterUID), sock, dfBridgeUID, peerIs(dfFilterUID), c.volume)
+		daemon, _, err := ResolveFilteredDaemonMode(ctx, dfFS(sock, dfFilterUID), sock, dfBridgeUID, 1005, peerIs(dfFilterUID), c.volume)
 		if (err == nil) != c.want {
 			t.Errorf("%s: accepted=%v, want %v (%v)", name, err == nil, c.want, err)
 		}

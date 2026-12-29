@@ -23,6 +23,8 @@ const (
 	// The state tree is the named volume the Bridge's container mounts at workspace.state_dir, and the parts directory the other one; no path of the host is ever named. Filtered mode only.
 	EnvDockerStateVolume = "CIRAK_WORKSPACE_DOCKER_STATE_VOLUME"
 	EnvDockerAppsVolume  = "CIRAK_WORKSPACE_DOCKER_APPS_VOLUME"
+	// EnvDockerDaemonUID (D189, DQ-R2482-1) is workspace.docker.daemon_uid: the uid of the Docker daemon behind the filter, the operator's word and never the filter's own; required with the filtered mode.
+	EnvDockerDaemonUID = "CIRAK_WORKSPACE_DOCKER_DAEMON_UID"
 	// EnvAppsDir (WIRE-1a, task #1508) is the sixth key: the operator's directory of Cirak's parts (ADR-038 A1 VP1), optional with the docker provider.
 	EnvAppsDir = "CIRAK_WORKSPACE_APPS_DIR"
 	// EnvProfileSecrets (SECRETS-KEY, task #1592, D98) is the seventh key, workspace.profile_secrets: "1" opens the secrets gate of ADR-038 A2 section 5, "0" or unset keeps it
@@ -55,6 +57,8 @@ type Settings struct {
 	DockerMode    string // workspace.docker.mode: rootless (the default) or filtered
 	// DockerStateVolume and DockerAppsVolume are volume mode (DOCKER-1b); empty: the bind mode.
 	DockerStateVolume, DockerAppsVolume string
+	// DockerDaemonUID is workspace.docker.daemon_uid (D189): the daemon's uid in the filtered mode, 0 when not set.
+	DockerDaemonUID uint32
 	// AppsDir is the host directory of Cirak's parts volume (VP1): bin/cirak-ws-run, bin/claude and the other apps, pinned by digest in the template. Empty: no workspace
 	// gets apps, and a Claude run in a workspace is refused with the closed reason apps_volume.
 	AppsDir string
@@ -250,6 +254,13 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 	if s.AppsDir != "" && s.Provider != "docker" {
 		return Settings{}, errors.New("workspace.apps_dir is only for workspace.provider docker")
 	}
+	if v := env(EnvDockerDaemonUID); v != "" {
+		n, err := strconv.ParseUint(v, 10, 31) // a uid of a Linux user: a plain decimal number below 2^31
+		if err != nil || n == 0 || strconv.FormatUint(n, 10) != v {
+			return Settings{}, errors.New("workspace.docker.daemon_uid must be a plain decimal uid above 0 (the user the Docker daemon runs as)")
+		}
+		s.DockerDaemonUID = uint32(n)
+	}
 	switch s.DockerMode {
 	case "":
 		s.DockerMode = DockerModeRootless
@@ -281,6 +292,13 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 		case s.DockerAppsVolume == s.DockerStateVolume:
 			return Settings{}, errors.New("workspace.docker.state_volume and workspace.docker.apps_volume must be two different volumes")
 		}
+	}
+	volume := s.DockerStateVolume != ""
+	switch {
+	case s.DockerDaemonUID != 0 && (s.DockerMode != DockerModeFiltered || volume):
+		return Settings{}, errors.New("workspace.docker.daemon_uid is only with workspace.docker.mode filtered in the bind mode (the rootless mode reads the owner of the daemon's own socket; volume mode has a daemon that runs as root, and none to name)")
+	case s.DockerMode == DockerModeFiltered && !volume && s.DockerDaemonUID == 0:
+		return Settings{}, errors.New("workspace.docker.mode filtered needs workspace.docker.daemon_uid: the uid of the Docker daemon behind the filter (the filter's own word is never taken)")
 	}
 	if s.DockerHost != "" {
 		if s.Provider != "docker" {
