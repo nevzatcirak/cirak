@@ -311,8 +311,17 @@ func (a *publishAdapter) Ready(ctx context.Context, project string) bool {
 	return a.pub.Ready(ctx, publish.Request{Project: project, Remote: rem}) == nil
 }
 
+// publishRequestOf is the publisher's request for the tool's: the names and the type Chat gave, the remote and the workspace's id from the Bridge's own records.
+func publishRequestOf(q mcp.PublishRequest, rem projects.Remote, id workspace.ID) publish.Request {
+	req := publish.Request{Principal: q.Principal, Project: q.Project, Remote: rem, Workspace: q.Workspace, WorkspaceID: id, Agent: q.Agent, Type: q.Type, Key: q.Key}
+	if q.PR != nil {
+		req.PR = &publish.PullRequest{Title: q.PR.Title, Body: q.PR.Body, Draft: q.PR.Draft}
+	}
+	return req
+}
+
 func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp.PublishResult, error) {
-	principal, project, ws, agent := q.Principal, q.Project, q.Workspace, q.Agent
+	project, ws := q.Project, q.Workspace
 	fail := func(w string) error {
 		return &mcp.PublishFailure{Word: w, Sentence: (&publish.Error{Word: w}).Sentence()}
 	}
@@ -347,11 +356,7 @@ func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp
 		}
 		return mcp.PublishResult{}, fail(publish.WordNotFound)
 	}
-	req := publish.Request{Principal: principal, Project: project, Remote: rem, Workspace: ws, WorkspaceID: id, Agent: agent, Key: q.Key}
-	if q.PR != nil {
-		req.PR = &publish.PullRequest{Title: q.PR.Title, Body: q.PR.Body, Draft: q.PR.Draft}
-	}
-	res, perr := a.pub.Publish(ctx, req)
+	res, perr := a.pub.Publish(ctx, publishRequestOf(q, rem, id))
 	if perr != nil {
 		return mcp.PublishResult{}, fail(perr.Word)
 	}

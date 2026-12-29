@@ -19,41 +19,42 @@
   color-scheme: dark light;
 
   /* surfaces (extracted) */
-  --bg: #121212;
-  --surface-low: #1a1a1a;   /* toolbars and the second neutral */
-  --surface: #1e1e1e;       /* cards, top bar, tables */
-  --surface-high: #242424;  /* menus */
+  --bg: #122024;
+  --surface-low: #162A2F;   /* toolbars and the second neutral */
+  --surface: #122024;       /* cards, top bar, tables */
+  --surface-high: #1F3D40;  /* menus */
 
   /* text (A1) */
-  --text: #e0e0e0;
-  --text-muted: #a6a6a6;
-  --hairline: #333333;      /* decorative separators only (A1) */
+  --text: #E8F0F0;
+  --text-muted: #A3B6B9;
+  --hairline: #2C4247;      /* decorative separators only (A1) */
 
   /* brand and semantic colours (extracted) */
-  --primary: #82b1ff;       /* the primary action, the current selection, the focus ring: nothing else */
-  --on-primary: #0d1b3e;
-  --primary-active: #6a9cf5; /* the pressed primary fill: text on it 6.18:1 (A1.2) */
-  --secondary: #b388ff;     /* RESERVED: only "pending / awaiting a human" (waiting_for_permission) */
-  --ok: #81c784;
-  --warn: #ffb74d;
-  --error: #e57373;
-  --info: #64b5f6;
-  --input-border: #8a8a8a;
+  --primary: #7CCFCB;       /* the primary action, the current selection, the focus ring: nothing else */
+  --on-primary: #122024;
+  --primary-active: #9ADBD7; /* the pressed primary fill: text on it 6.18:1 (A1.2) */
+  --secondary: #C9B8F0;     /* RESERVED: only "pending / awaiting a human" (waiting_for_permission) */
+  --ok: #8BD6A0;
+  --warn: #F2B824;
+  --error: #F08A8A;
+  --info: #7CCFCB;
+  --attention: #F2B824;
+  --input-border: #7F9498;
 
   /* chip text colours: the extracted tones, except error (A1 deviation, A1.2) */
-  --chip-ok: #81c784;
-  --chip-info: #64b5f6;
-  --chip-secondary: #b388ff;
-  --chip-error: #ef9a9a;
-  --chip-warn: #ffb74d;
-  --chip-neutral: #e0e0e0;
+  --chip-ok: #8BD6A0;
+  --chip-info: #7CCFCB;
+  --chip-secondary: #C9B8F0;
+  --chip-error: #F5A3A3;
+  --chip-warn: #F2B824;
+  --chip-neutral: #E8F0F0;
   /* tint = chip text colour at alpha 0.14 */
-  --tint-ok: rgb(129 199 132 / 0.14);
-  --tint-info: rgb(100 181 246 / 0.14);
-  --tint-secondary: rgb(179 136 255 / 0.14);
-  --tint-error: rgb(239 154 154 / 0.14);
-  --tint-warn: rgb(255 183 77 / 0.14);
-  --tint-neutral: rgb(224 224 224 / 0.14);
+  --tint-ok: rgb(139 214 160 / 0.14);
+  --tint-info: rgb(124 207 203 / 0.14);
+  --tint-secondary: rgb(201 184 240 / 0.14);
+  --tint-error: rgb(245 163 163 / 0.14);
+  --tint-warn: rgb(242 184 36 / 0.14);
+  --tint-neutral: rgb(232 240 240 / 0.14);
 
   /* spacing on a 4px scale */
   --space-1: 4px;
@@ -74,7 +75,7 @@
   --page-max: 96rem;
 
   /* type: system stack, one scale at a ratio of about 1.17 (12, 14, 16.4, 19.2 px) */
-  --font: system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --font: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --fs-0: 0.75rem;
   --fs-1: 0.875rem;
@@ -90,34 +91,35 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
     color-scheme: light;
-    --bg: #fafafa;            /* A1 */
-    --surface-low: #f2f2f2;   /* A1 */
-    --surface: #ffffff;       /* paper (extracted) */
-    --surface-high: #ffffff;
-    --text: #212121;          /* neutral (extracted) */
-    --text-muted: #595959;    /* A1 */
-    --hairline: #e0e0e0;
-    --primary: #2962ff;       /* extracted */
-    --on-primary: #ffffff;
-    --primary-active: #1a4fd6; /* text on it 6.70:1 (A1.2) */
-    --secondary: #6200ea;
-    --ok: #1b5e20;
-    --warn: #9a4700;
-    --error: #c62828;
-    --info: #01579b;
-    --input-border: #767676;
-    --chip-ok: #1b5e20;
-    --chip-info: #01579b;
-    --chip-secondary: #6200ea;
-    --chip-error: #b71c1c;    /* A1 deviation, A1.2 */
-    --chip-warn: #9a4700;
-    --chip-neutral: #212121;
+    --bg: #FFFFFF;            /* A1 */
+    --surface-low: #F2F7F7;   /* A1 */
+    --surface: #FFFFFF;       /* paper (extracted) */
+    --surface-high: #FFFFFF;
+    --text: #17262B;          /* neutral (extracted) */
+    --text-muted: #4A5E63;    /* A1 */
+    --hairline: #D5DFDF;
+    --primary: #0B5A5E;       /* extracted */
+    --on-primary: #FFFFFF;
+    --primary-active: #07454A; /* text on it 6.70:1 (A1.2) */
+    --secondary: #5B3FA0;
+    --ok: #1B5E20;
+    --warn: #8A5A00;
+    --error: #B3261E;
+    --info: #0B5A5E;
+    --attention: #F2B824;
+  --input-border: #6B8084;
+    --chip-ok: #1B5E20;
+    --chip-info: #0B5A5E;
+    --chip-secondary: #5B3FA0;
+    --chip-error: #9F1C16;    /* A1 deviation, A1.2 */
+    --chip-warn: #8A5A00;
+    --chip-neutral: #17262B;
     --tint-ok: rgb(27 94 32 / 0.14);
-    --tint-info: rgb(1 87 155 / 0.14);
-    --tint-secondary: rgb(98 0 234 / 0.14);
-    --tint-error: rgb(183 28 28 / 0.14);
-    --tint-warn: rgb(154 71 0 / 0.14);
-    --tint-neutral: rgb(33 33 33 / 0.14);
+    --tint-info: rgb(11 90 94 / 0.14);
+    --tint-secondary: rgb(91 63 160 / 0.14);
+    --tint-error: rgb(159 28 22 / 0.14);
+    --tint-warn: rgb(138 90 0 / 0.14);
+    --tint-neutral: rgb(23 38 43 / 0.14);
   }
 }
 
@@ -125,34 +127,35 @@
 :root[data-theme="dark"] { color-scheme: dark; }
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #fafafa;
-  --surface-low: #f2f2f2;
-  --surface: #ffffff;
-  --surface-high: #ffffff;
-  --text: #212121;
-  --text-muted: #595959;
-  --hairline: #e0e0e0;
-  --primary: #2962ff;
-  --on-primary: #ffffff;
-  --primary-active: #1a4fd6;
-  --secondary: #6200ea;
-  --ok: #1b5e20;
-  --warn: #9a4700;
-  --error: #c62828;
-  --info: #01579b;
-  --input-border: #767676;
-  --chip-ok: #1b5e20;
-  --chip-info: #01579b;
-  --chip-secondary: #6200ea;
-  --chip-error: #b71c1c;
-  --chip-warn: #9a4700;
-  --chip-neutral: #212121;
+  --bg: #FFFFFF;
+  --surface-low: #F2F7F7;
+  --surface: #FFFFFF;
+  --surface-high: #FFFFFF;
+  --text: #17262B;
+  --text-muted: #4A5E63;
+  --hairline: #D5DFDF;
+  --primary: #0B5A5E;
+  --on-primary: #FFFFFF;
+  --primary-active: #07454A;
+  --secondary: #5B3FA0;
+  --ok: #1B5E20;
+  --warn: #8A5A00;
+  --error: #B3261E;
+  --info: #0B5A5E;
+  --attention: #F2B824;
+  --input-border: #6B8084;
+  --chip-ok: #1B5E20;
+  --chip-info: #0B5A5E;
+  --chip-secondary: #5B3FA0;
+  --chip-error: #9F1C16;
+  --chip-warn: #8A5A00;
+  --chip-neutral: #17262B;
   --tint-ok: rgb(27 94 32 / 0.14);
-  --tint-info: rgb(1 87 155 / 0.14);
-  --tint-secondary: rgb(98 0 234 / 0.14);
-  --tint-error: rgb(183 28 28 / 0.14);
-  --tint-warn: rgb(154 71 0 / 0.14);
-  --tint-neutral: rgb(33 33 33 / 0.14);
+  --tint-info: rgb(11 90 94 / 0.14);
+  --tint-secondary: rgb(91 63 160 / 0.14);
+  --tint-error: rgb(159 28 22 / 0.14);
+  --tint-warn: rgb(138 90 0 / 0.14);
+  --tint-neutral: rgb(23 38 43 / 0.14);
 }
 
 /* ---- base ----------------------------------------------------------------------------------- */

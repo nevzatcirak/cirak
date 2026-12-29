@@ -296,6 +296,15 @@ browser without SSH, that is a separate decision (b).
   img-src 'self'; connect-src 'self'; frame-ancestors 'none';
   base-uri 'none'; form-action 'none'`, plus `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`.
+- **CSP, amended by CONSOLE-S1 (D178, 28 December 2026).** One word is added and nothing else:
+  `font-src 'self'` (after `connect-src 'self'`). The typeface (Schibsted Grotesk, SIL OFL 1.1) is two
+  woff2 files and its licence under `/fonts/`, embedded and served by the dashboard itself; no
+  third-party origin, no `data:` URL. `default-src 'none'` still refuses every other kind of load.
+  A browser fetches a font in CORS mode and sends an `Origin` header: behind the console gate the gate
+  checks it (`https://<host>`) and does not forward it, on the dashboard's own TCP transport it is on
+  the host allowlist, and on the unix socket a browser never speaks directly. The routes are GET and
+  HEAD only and are part of the route table, so the gate's allowlist carries them. A test pins the
+  policy string and that removing `font-src 'self'` gives back the previous policy, directive for directive.
 - **No inline script.** One embedded `dashboard.js` and one `dashboard.css` from
   `embed.FS`; no CDN, no third-party code, no `eval`/`new Function`, no inline
   event handlers. The page works read-only if JS is disabled.
@@ -801,7 +810,7 @@ how existing data looks.
 | Read-only: only GET/HEAD, no form, no write route (T5, T11) | No form, no button that submits. The only controls are links, a client-side filter, a copy button, a theme toggle and a menu disclosure, none of which sends anything to a Bridge write path. New routes are GET/HEAD. |
 | Server-rendered Go `html/template` | Unchanged. No `template.HTML`/`template.JS`/`template.URL` for native data (T1). |
 | No JavaScript framework, no build step, no external fetch | The one embedded `dashboard.js` stays vanilla; no bundler, no CDN, no webfont download, no remote image. |
-| CSP stays strict | The header string is **byte-identical** to §3 (`default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`). A1 adds no inline style, no inline script and no handler (A1.6). |
+| CSP stays strict | The header string is **byte-identical** to §3 (`default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`). (CONSOLE-S1 later added `font-src 'self'` and nothing else: see §3.) A1 adds no inline style, no inline script and no handler (A1.6). |
 | Loopback / unix socket only; Host and Origin checks | Unchanged. |
 | Redaction, size caps, no logging of content | Unchanged. The redaction count stays visible (A1.4). |
 | Session scope: every ACL-authorized session (D17 Q6); archived sessions hidden by default with a filter (D17 Q7, ADR-025) | **The Sessions list, the session detail, `/executions`, `/catalog` and their JSON twins obey the same scope.** `/executions` shows only executions of sessions in the scope set of the Sessions list, and an archived session's executions only with `?archived=1` (A1.4 item 3, A1.8). No page widens the scope. **The audit page is the one exception, and A1 leaves it as D17 Q4 recorded it:** the 1000-entry ring is the process audit and is **not** ACL-filtered (`internal/dashboard/audit.go:78-79`: `AuditSource.Entries()` is all the dashboard gets), so it can show an entry that names a session outside the list, such as an admin `guard_release`; the sweep tests do not apply to it (A1.10 item 11). |

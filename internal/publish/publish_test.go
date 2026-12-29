@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -171,10 +172,10 @@ func TestAnAgentsCommitsArePublishedUnderTheBridgesNameAndNothingElseMoves(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Branch != "cirak/main/a1" || res.Tip != tip || res.Commits != 2 || res.Base != r.mainHead || res.Bytes <= 0 {
+	if res.Branch != "feat/cirak-main" || res.Tip != tip || res.Commits != 2 || res.Base != r.mainHead || res.Bytes <= 0 {
 		t.Errorf("%+v", res)
 	}
-	if got := r.remoteRef("refs/heads/cirak/main/a1"); got != tip {
+	if got := r.remoteRef("refs/heads/feat/cirak-main"); got != tip {
 		t.Errorf("the remote branch is %q, want %q", got, tip)
 	}
 	if got := r.remoteRef("refs/heads/main"); got != r.mainHead {
@@ -211,7 +212,7 @@ func TestAnAgentsCommitsArePublishedUnderTheBridgesNameAndNothingElseMoves(t *te
 	if last := r.b.asks[len(r.b.asks)-1]; last[2] != tip {
 		t.Errorf("the second bundle was asked since %q, want the recorded commit", last[2])
 	}
-	if got := r.remoteRef("refs/heads/cirak/main/a1"); got != tip2 {
+	if got := r.remoteRef("refs/heads/feat/cirak-main"); got != tip2 {
 		t.Errorf("remote %q", got)
 	}
 }
@@ -252,17 +253,17 @@ func TestNoGitOfAPublicationCanForceDeleteMirrorOrReachMain(t *testing.T) {
 				a == "--mirror", a == "--all", a == "--tags", a == "--prune", a == "--no-verify" && false:
 				t.Errorf("a forbidden word %q in %v", a, s.Argv)
 			}
-			if strings.HasPrefix(a, "+") && !strings.HasPrefix(a, "+refs/heads/cirak/") { // the one forced update is the Bridge's OWN incoming ref in its own clone
+			if strings.HasPrefix(a, "+") && !regexp.MustCompile(`^\+refs/heads/(cirak/|(feat|fix|docs|refactor|test|perf|chore)/cirak-)`).MatchString(a) { // the one forced update is the Bridge's OWN incoming ref in its own clone
 				t.Errorf("a forced refspec %q in %v", a, s.Argv)
 			}
-			if strings.Contains(a, ":refs/heads/") && !strings.HasSuffix(a, ":refs/heads/cirak/main/a1") && strings.Contains(strings.Join(s.Argv, " "), " push ") {
+			if strings.Contains(a, ":refs/heads/") && !strings.HasSuffix(a, ":refs/heads/feat/cirak-main") && strings.Contains(strings.Join(s.Argv, " "), " push ") {
 				t.Errorf("a push to %q", a)
 			}
 		}
 		for i, a := range s.Argv {
 			if a == "push" && i > 0 {
 				pushes++
-				want := PushArgs(projects.Remote{Org: "org", Repo: "repo"}, "refs/cirak/incoming/main/a1", "cirak/main/a1")
+				want := PushArgs(projects.Remote{Org: "org", Repo: "repo"}, "refs/cirak/incoming/main/a1", "feat/cirak-main")
 				got := s.Argv[i:]
 				if strings.Join(got, "|") != strings.Join(want, "|") || strings.Contains(strings.Join(got, " "), "main:") {
 					t.Errorf("the push is %v, want %v", got, want)
@@ -273,8 +274,8 @@ func TestNoGitOfAPublicationCanForceDeleteMirrorOrReachMain(t *testing.T) {
 	if pushes != 1 {
 		t.Errorf("%d pushes", pushes)
 	}
-	want := []string{"push", "--atomic", "--no-follow-tags", "--", "https://github.com/org/repo.git", "refs/cirak/incoming/main/a1:refs/heads/cirak/main/a1"}
-	if got := PushArgs(projects.Remote{Org: "org", Repo: "repo"}, "refs/cirak/incoming/main/a1", "cirak/main/a1"); strings.Join(got, "|") != strings.Join(want, "|") {
+	want := []string{"push", "--atomic", "--no-follow-tags", "--", "https://github.com/org/repo.git", "refs/cirak/incoming/main/a1:refs/heads/feat/cirak-main"}
+	if got := PushArgs(projects.Remote{Org: "org", Repo: "repo"}, "refs/cirak/incoming/main/a1", "feat/cirak-main"); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("PushArgs %v", got)
 	}
 	for _, a := range PushArgs(projects.Remote{Org: "org", Repo: "repo"}, "refs/cirak/incoming/x/y", "cirak/x/y") {
@@ -367,7 +368,7 @@ func TestTheTableOfHostileBundles(t *testing.T) {
 			git(r.t, r.agent, "commit", "-q", "-m", "many")
 		}, cfg: func(c *Config) { c.MaxPaths = 5 }, make: std},
 		{name: "a name the Bridge did not make", want: WordNameTaken, setup: func(r *rig) {
-			git(r.t, r.remote, "branch", "cirak/main/a1", r.mainHead)
+			git(r.t, r.remote, "branch", "feat/cirak-main", r.mainHead)
 		}, make: std},
 		{name: "nothing new (the helper says so)", want: WordNoCommits, out: docker.BundleNothingNew},
 		{name: "no branch (the helper says so)", want: WordNotFound, out: docker.BundleNoBranch},
@@ -395,12 +396,12 @@ func TestTheTableOfHostileBundles(t *testing.T) {
 				c.make(t, r, p)
 				return p, docker.BundleMade
 			}
-			before := r.remoteRef("refs/heads/cirak/main/a1")
+			before := r.remoteRef("refs/heads/feat/cirak-main")
 			_, err := r.pub.Publish(context.Background(), r.req())
 			if word(err) != c.want {
 				t.Fatalf("refused with %q, want %q", word(err), c.want)
 			}
-			if after := r.remoteRef("refs/heads/cirak/main/a1"); after != before {
+			if after := r.remoteRef("refs/heads/feat/cirak-main"); after != before {
 				t.Errorf("the remote branch moved from %q to %q", before, after)
 			}
 			if got := r.remoteRef("refs/heads/main"); got != r.mainHead {
@@ -429,7 +430,7 @@ func TestABranchThatDoesNotDescendFromTheLastPublicationIsRefused(t *testing.T) 
 	if _, err := r.pub.Publish(context.Background(), r.req()); err != nil {
 		t.Fatal(err)
 	}
-	published := r.remoteRef("refs/heads/cirak/main/a1")
+	published := r.remoteRef("refs/heads/feat/cirak-main")
 	// the agent rewrote history: its branch no longer holds the published commit, and the bundle (since the original base) does not list it as a prerequisite
 	git(t, r.agent, "reset", "-q", "--hard", "HEAD~1")
 	commit(t, r.agent, "g1.txt", "rewritten\n")
@@ -437,7 +438,7 @@ func TestABranchThatDoesNotDescendFromTheLastPublicationIsRefused(t *testing.T) 
 	if word(err) != WordNotDescendant {
 		t.Fatalf("%q", word(err))
 	}
-	if got := r.remoteRef("refs/heads/cirak/main/a1"); got != published {
+	if got := r.remoteRef("refs/heads/feat/cirak-main"); got != published {
 		t.Errorf("the remote branch was rewritten: %q", got)
 	}
 }
@@ -451,10 +452,10 @@ func TestAnOwnedNameThatMovedOnTheRemoteIsNotTouched(t *testing.T) {
 	// someone pushed to the Bridge's branch meanwhile
 	other := filepath.Join(t.TempDir(), "other")
 	git(t, filepath.Dir(other), "clone", "-q", r.remote, other)
-	git(t, other, "switch", "-q", "cirak/main/a1")
+	git(t, other, "switch", "-q", "feat/cirak-main")
 	commit(t, other, "theirs.txt", "x\n")
 	git(t, other, "push", "-q", "origin", "HEAD")
-	theirs := r.remoteRef("refs/heads/cirak/main/a1")
+	theirs := r.remoteRef("refs/heads/feat/cirak-main")
 	tip := git(t, r.agent, "rev-parse", "HEAD")
 	commit(t, r.agent, "f2.txt", "2\n")
 	r.b.fn = func(t *testing.T, dir string) (string, docker.BundleOutcome) {
@@ -466,7 +467,7 @@ func TestAnOwnedNameThatMovedOnTheRemoteIsNotTouched(t *testing.T) {
 	if word(err) != WordNameTaken {
 		t.Fatalf("%q", word(err))
 	}
-	if got := r.remoteRef("refs/heads/cirak/main/a1"); got != theirs {
+	if got := r.remoteRef("refs/heads/feat/cirak-main"); got != theirs {
 		t.Error("the remote branch was touched")
 	}
 }

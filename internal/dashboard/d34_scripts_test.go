@@ -66,7 +66,13 @@ func TestD34AssetsAreTheStylesheetAndTheScriptTable(t *testing.T) {
 	for _, e := range entries {
 		have = append(have, e.Name())
 	}
-	want := append([]string{"dashboard.css"}, allScripts...)
+	want := append([]string{"dashboard.css", "faces", "fonts"}, allScripts...) // fonts: the typeface and its licence (CONSOLE-S1), pinned below
+	if fonts, err := os.ReadDir("assets/fonts"); err != nil || len(fonts) != 3 || fonts[0].Name() != "OFL.txt" || fonts[1].Name() != "schibsted-grotesk-latin-ext.woff2" || fonts[2].Name() != "schibsted-grotesk-latin.woff2" {
+		t.Errorf("assets/fonts = %v (%v)", fonts, err)
+	}
+	if faces, err := os.ReadDir("assets/faces"); err != nil || len(faces) != 11 { // CONSOLE-S3: the desk's eleven faces, pinned by name in faces_test.go
+		t.Errorf("assets/faces = %v (%v)", faces, err)
+	}
 	sort.Strings(have)
 	sort.Strings(want)
 	if strings.Join(have, " ") != strings.Join(want, " ") {
