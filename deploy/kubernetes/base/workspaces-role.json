@@ -1,0 +1,41 @@
+{
+  "apiVersion": "rbac.authorization.k8s.io/v1",
+  "kind": "Role",
+  "metadata": {
+    "name": "cirak-workspaces",
+    "namespace": "cirak-workspaces",
+    "labels": {
+      "app.kubernetes.io/part-of": "cirak"
+    }
+  },
+  "rules": [
+    {
+      "apiGroups": [
+        ""
+      ],
+      "resources": [
+        "pods",
+        "persistentvolumeclaims",
+        "secrets"
+      ],
+      "verbs": [
+        "create",
+        "get",
+        "list",
+        "watch",
+        "delete"
+      ]
+    },
+    {
+      "apiGroups": [
+        ""
+      ],
+      "resources": [
+        "pods/exec"
+      ],
+      "verbs": [
+        "create"
+      ]
+    }
+  ]
+}

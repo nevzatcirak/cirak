@@ -80,6 +80,7 @@ func (d *dash) health(ctx context.Context) (Health, error) {
 func (d *dash) decorate(ctx context.Context, p *page) {
 	tb := d.topBarFor(ctx, p.Active)
 	p.TopLabel, p.Operator, p.TopBadge, p.Profiles, p.Workspaces, p.Projects, p.Signin = tb.TopLabel, tb.Operator, tb.TopBadge, tb.Profiles, tb.Workspaces, tb.Projects, tb.Signin
+	p.DiskBadge = tb.DiskBadge
 }
 
 // topBar is what the header of every page needs (task #1646): the one header template (siteHeader) reads these names, so the pages that are not the shell's
@@ -89,7 +90,9 @@ type topBar struct {
 	TopLabel string
 	Operator string
 	TopBadge *topBadge
-	Profiles bool // the profile store is configured: the menu has a Profiles item
+	// DiskBadge is the chip that says the disk holding the workspaces is too full for agents (START-SPACE, task #2505); nil when it is not, or when nothing says so.
+	DiskBadge *topBadge
+	Profiles  bool // the profile store is configured: the menu has a Profiles item
 	// Workspaces: the docker provider is there (ADR-038 A6 TF1b): the menu has a Workspaces item
 	Workspaces bool
 	// Projects: the project pages exist (LIMITS-FORM): the menu has a Projects item
@@ -98,8 +101,26 @@ type topBar struct {
 	Signin bool
 }
 
+// diskBadge is the chip of the disk that holds the workspaces: "Disk too full for agents" when the host check says refuse, "Disk nearly full" when it says warn; nothing otherwise. Shown
+// on every page, on a phone too, so that a person learns it before pressing Start.
+func (d *dash) diskBadge() *topBadge {
+	for _, n := range d.notices() {
+		if n.Label != diskNoticeLabel {
+			continue
+		}
+		switch n.Level {
+		case "refuse":
+			return &topBadge{Text: "Disk too full for agents", Title: "The disk that holds the workspaces has too little free space to start one: see Server health", Class: chipClass("error"), Soon: true}
+		case "warn":
+			return &topBadge{Text: "Disk nearly full", Title: "The disk that holds the workspaces has too little free space to make a new workspace: see Server health", Class: chipClass("warn"), Soon: true}
+		}
+	}
+	return nil
+}
+
 func (d *dash) topBarFor(ctx context.Context, active string) topBar {
 	tb := topBar{Active: active, TopLabel: d.label, Operator: operatorFrom(ctx), Profiles: d.profiles != nil, Workspaces: d.workspaces != nil, Projects: d.projects != nil, Signin: d.signin != nil && d.signin.InMenu()}
+	tb.DiskBadge = d.diskBadge()
 	if h, err := d.health(ctx); err == nil && h.TokenExpires != nil {
 		b := expiryBadge(d.now().UTC(), *h.TokenExpires)
 		tb.TopBadge = &b

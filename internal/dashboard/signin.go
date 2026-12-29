@@ -76,6 +76,7 @@ type signinView struct {
 	// Missing is the "not set up" card: the keys, exactly.
 	Missing []string
 	// the state, in words
+	Guard            string
 	Headline, Detail string
 	Issuer           string
 	// the one next step
@@ -107,7 +108,7 @@ type signinView struct {
 type signinLinked struct{ Hash string }
 
 func signinViewOf(m LoginPageModel, tb topBar) *signinView {
-	v := &signinView{topBar: tb, Title: "Sign-in - Cirak", Cmd: signinCmd, Why: signinWhyCode, Mode: m.Mode, Issuer: capText(m.Issuer, 80)}
+	v := &signinView{topBar: tb, Guard: signinGuardText(m), Title: "Sign-in - Cirak", Cmd: signinCmd, Why: signinWhyCode, Mode: m.Mode, Issuer: capText(m.Issuer, 80)}
 	if len(m.Missing) > 0 {
 		for _, k := range m.Missing {
 			if len(v.Missing) < 8 && keyNameOK(k) {
@@ -179,6 +180,20 @@ func signinViewOf(m LoginPageModel, tb topBar) *signinView {
 	v.ConfirmTxt = "After the provider sent you back and said \"Nothing is linked yet\", press this in the same browser, within ten minutes. If you did not just sign in at the provider to link, it only says there is nothing to confirm."
 	v.Script = v.FormOn
 	return v
+}
+
+// signinGuardText says who guards the console now (CONSOLE-LIVE-27, item 2), before the page speaks of the provider's keys: without a login of its own the proxy in front of the console is the
+// guard, and that is the usual way in, never "open to everyone".
+func signinGuardText(m LoginPageModel) string {
+	switch {
+	case m.Problem:
+		return "Who guards the console could not be read just now."
+	case m.SignIn && m.ReadAs == "oidc":
+		return "The console is guarded by the sign-in with your provider. The way in through your proxy is closed."
+	case m.SignIn:
+		return "The console is guarded by your proxy, and by the sign-in with your provider: either lets you in."
+	}
+	return "The console is guarded by your proxy. It has no sign-in of its own yet; the rest of this page is about adding one."
 }
 
 func hexHash12(s string) bool {
@@ -258,6 +273,10 @@ var signinTemplate = template.Must(template.New("signin").Parse(`<!doctype html>
 ` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Sign-in</h1>
+<div class="card" id="si-guard">
+<h2>Who guards the console now</h2>
+<p>{{.Guard}}</p>
+</div>
 <div class="card" id="si-state">
 <h2>{{.Headline}}</h2>
 <p>{{.Detail}}</p>

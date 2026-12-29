@@ -34,11 +34,13 @@ type Config struct {
 	// lists name, is the filter's to tell.
 	Filtered bool
 	// DaemonUID, with Filtered, is the daemon's uid the operator configured (workspace.docker.daemon_uid, D189) and the caller already checked against the filter's identity answer: the provider does not ask again, and refuses a filtered config without it (FIX-2454-2, review #2487 P3-3).
-	DaemonUID     uint32
-	Templates     *workspace.Templates
-	Registry      *workspace.Registry
-	CheckRoot     func(ctx context.Context, root string) error // exists and is admitted (ADR-022); nil refuses every create
-	MaxWorkspaces int                                          // lifecycle `max_workspaces`
+	DaemonUID uint32
+	// StartMinFreeGiB is workspace.start_min_free_gib (START-SPACE, task #2505): the free space a Start of an existing workspace needs; zero is DefaultStartMinFreeGiB. A Create keeps its own, larger bound.
+	StartMinFreeGiB int
+	Templates       *workspace.Templates
+	Registry        *workspace.Registry
+	CheckRoot       func(ctx context.Context, root string) error // exists and is admitted (ADR-022); nil refuses every create
+	MaxWorkspaces   int                                          // lifecycle `max_workspaces`
 	// HostMemoryMiB is workspace.host_memory_mib (LIMITS-1, ADR-022 A2 section 5.4): the most the memory limits of the running workspaces may add up to. A start that would pass it
 	// is refused workspace_host_full. Zero: not checked.
 	HostMemoryMiB int
@@ -918,7 +920,7 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	if !r.Limits.IsZero() {
 		disk = r.Limits.DiskGiB
 	}
-	if err := CheckSpace(p.cfg.FS, p.cfg.StateDir, disk); err != nil {
+	if err := CheckSpaceStart(p.cfg.FS, p.cfg.StateDir, disk, p.cfg.StartMinFreeGiB); err != nil { // START-SPACE: starting what exists needs less than making a workspace
 		return err
 	}
 	release, err := p.reserveHostMemory(ctx, r)

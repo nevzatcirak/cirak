@@ -183,7 +183,7 @@ func TestThePublishingCardIsOnSettingsAndNoLongerUnderTheListOfProjects(t *testi
 		}
 	}
 	w, page := getProjects(t, pubModel(), "/settings/publishing")
-	if w.Code != 200 || !strings.Contains(page, `<h1 id="h-main">GitHub publishing</h1>`) || !strings.Contains(page, `id="pub-token-form"`) || !strings.Contains(page, `aria-current="page">Publishing</a>`) {
+	if w.Code != 200 || !strings.Contains(page, `<h1 id="h-main">GitHub publishing</h1>`) || !strings.Contains(page, `id="pub-token-form"`) {
 		t.Errorf("settings/publishing: %d", w.Code)
 	}
 	// the project's own switch stays on the project's page

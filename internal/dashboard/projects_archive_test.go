@@ -31,13 +31,15 @@ func TestTheArchiveButtonIsOfferedOnlyInAStoppedWorkspaceForAnAgentOfItsOwnDirec
 		`<input id="ar-` + archWS + `-a1" class="input" type="text" data-arch-in`,
 		`data-arch-out role="status"`,
 		"<strong>Not kept:</strong> the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog, the repository's own configuration",
-		`<div class="aarch">Stop the workspace first.</div>`,
-		`<div class="aarch">Made before agents: its one agent is not archived.</div>`,
+		`<div class="aarch"><p class="label">Stop the workspace first.</p></div>`,
 		`<script src="/dashboard-agents.js"></script>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
+	}
+	if strings.Contains(body, "Made before agents") {
+		t.Error("the sentence nobody understands is back")
 	}
 	if strings.Count(body, "data-arch ") != 1 || strings.Contains(body, `data-agent="a2"`) || strings.Contains(body, `data-agent="main"`) {
 		t.Error("a button where none belongs")

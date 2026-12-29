@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/nevzatcirak/cirak/internal/reasontext"
 	"io"
 	"log"
 	"log/slog"
@@ -571,5 +572,29 @@ func TestTheWorkspacesSocketRemovesAWorkspaceAndAuditsIt(t *testing.T) {
 	rig = newWspRig(t, "")
 	if w := rig.post("/workspaces/"+wspA+"/remove", wspConfirm, func(r *http.Request) { r.Header.Del("X-Cirak-Operator") }); w.Code != 403 || rig.actor.count() != 0 {
 		t.Errorf("no operator: %d", w.Code)
+	}
+}
+
+// START-SPACE (task #2505): a start refused for room says WHICH bound and its numbers, as closed numbers and words: the console then tells them. Nothing else of the error is passed on.
+func TestTheWorkspacesSocketTellsTheNumbersOfAQuotaRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		detail *reasontext.Detail
+		want   string // the whole answer
+	}{
+		{"free space for a start", &reasontext.Detail{Quota: reasontext.QuotaFree, FreeGiB: 9, NeedGiB: 10, ForStart: true}, `{"detail":{"for_start":true,"free_gib":9,"need_gib":10,"quota":"free"},"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota"}`},
+		{"free space for a create", &reasontext.Detail{Quota: reasontext.QuotaFree, FreeGiB: 3, NeedGiB: 10}, `{"detail":{"free_gib":3,"need_gib":10,"quota":"free"},"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota"}`},
+		{"the starts of the hour", &reasontext.Detail{Quota: reasontext.QuotaStarts, Max: 10}, `{"detail":{"max":10,"quota":"starts"},"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota"}`},
+		{"the number of workspaces", &reasontext.Detail{Quota: reasontext.QuotaCount, Count: 8, Max: 8}, `{"detail":{"count":8,"max":8,"quota":"count"},"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota"}`},
+		{"names are never passed on", &reasontext.Detail{Quota: reasontext.QuotaStarts, Max: 4, Names: []string{wspCanary}}, `{"detail":{"max":4,"quota":"starts"},"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota"}`},
+		{"no detail", nil, `{"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota"}`},
+		{"a detail that says nothing", &reasontext.Detail{Used: 5}, `{"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota"}`},
+	} {
+		rig := newWspRig(t, "")
+		rig.actor.err = &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota, Detail: tc.detail}
+		w := rig.post("/workspaces/"+wspA+"/start", `{}`)
+		if w.Code != 503 || w.Body.String() != tc.want {
+			t.Errorf("%s: %d %s, want %s", tc.name, w.Code, w.Body.String(), tc.want)
+		}
 	}
 }
