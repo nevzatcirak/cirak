@@ -124,7 +124,7 @@ func TestTwoWorkspacesOfOneProjectWithTwoAgentsEach(t *testing.T) {
 		}
 	}
 	m, b := ensureState+"/"+string(workspaceIDFor("b1", seedProject)), ensureState+"/"+string(namedWorkspaceIDForGen("b1", seedProject, "b", 1))
-	for _, want := range []string{m + "/work/main", m + "/work/a2", b + "/work/main", b + "/work/a2"} {
+	for _, want := range []string{m + "/work/main", m + "/work/nightingale", b + "/work/main", b + "/work/nightingale"} {
 		if !dirs[want] {
 			t.Errorf("no session in %s (have %v)", want, dirs)
 		}
@@ -244,7 +244,7 @@ func TestTheCatalogListsEveryWorkspaceOfAProjectByName(t *testing.T) {
 	if ws[0].Name != "main" || ws[1].Name != "b" || ws[2].Name != "zeta" {
 		t.Fatalf("names %+v", ws)
 	}
-	if len(ws[0].Agents) != 1 || len(ws[1].Agents) != 2 || ws[1].Agents[0].Name != "a2" || ws[1].Agents[1].Name != "main" || len(ws[2].Agents) != 1 {
+	if len(ws[0].Agents) != 1 || len(ws[1].Agents) != 2 || ws[1].Agents[0].Name != "main" || ws[1].Agents[1].Name != "nightingale" || len(ws[2].Agents) != 1 {
 		t.Errorf("agents %+v", ws)
 	}
 }

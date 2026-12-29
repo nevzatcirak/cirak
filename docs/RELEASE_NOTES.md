@@ -74,6 +74,10 @@ The rc.25 notes (below) are left as they were cut; read item 3 of "Before you up
 - **The provider you left in `draft` or `off` is on again in rc.24.** rc.24's `console.login = both` has no states: the provider is simply on. If you left it `draft` or turned it `off` in rc.25 or rc.26 (a test not done, or a provider you did not trust yet), going back **makes it live**. Set `console.login = proxy` before you go back if you do not want that.
 - **The sign-in state file of rc.26 (`epoch`, and `linked`) is refused by rc.25's reader.** rc.26 writes a key `epoch` when the provider is turned on (a session belongs to one turn-on). rc.25 reads the state file strictly and refuses an unknown key: the provider is then not on and the proxy path stays open (no lock-out), but nobody can sign in through the provider. The way back is in "Going back to rc.25" above (rc.25's own `reset`, or move the file aside, then `cirak console login status`): rc.26's `reset` keeps `linked`, which rc.25 still refuses.
 
+### Going up to rc.27 from rc.26 or older: use `--version` (UPGRADE-LIST, task #2363)
+
+- **`cirak upgrade --channel rc` (and the automatic update on the rc channel) of rc.26 and older cannot read the release list:** it says `cannot read the release list: the release list is larger than the bound`, because the list of 30 releases passed 1 MiB (the notes and 20 assets of a release weigh about 50 KB). **Go to rc.27 with `cirak upgrade --version v0.1.0-rc.27`** (the same signature check); from rc.27 on the list is read in small pages and `--channel rc` works again. The error of rc.27 names this way out.
+
 ## v0.1.0-rc.25 (what main holds at the cut-off; see the last part for what is not in it)
 
 This part is written for the person who runs Cirak and its workspaces.

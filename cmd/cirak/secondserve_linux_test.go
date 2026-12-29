@@ -446,7 +446,10 @@ func TestEverySocketOfTheBridgeIsProbedAtTheStart(t *testing.T) {
 			continue
 		}
 		found := regexp.MustCompile(`path := env\(([^)]+)\)`).FindAllStringSubmatch(src, -1)
-		if len(found) == 0 { // an opener that is given its path (the pair socket of #2308 is): its key must be named here and probed
+		if len(found) == 0 { // an opener that is given its path (the pair socket of #2308 is) names its key in `var pairSocketKey = KEY`
+			found = regexp.MustCompile(`\bpairSocketKey = (\w+)`).FindAllStringSubmatch(src, -1)
+		}
+		if len(found) == 0 {
 			t.Errorf("%s opens a socket through admin.Listen and its key is not read as `path := env(KEY)`: add the key to liveSocketKeys and make it visible here", f)
 		}
 		for _, m := range found {
@@ -456,8 +459,8 @@ func TestEverySocketOfTheBridgeIsProbedAtTheStart(t *testing.T) {
 			}
 		}
 	}
-	if n < 7 {
-		t.Fatalf("found %d socket openers, expected at least 7", n)
+	if n < 8 {
+		t.Fatalf("found %d socket openers, expected at least 8", n)
 	}
 	if !strings.Contains(list, `"CIRAK_DASHBOARD_SOCKET",`) {
 		t.Error("the dashboard socket is not probed")
