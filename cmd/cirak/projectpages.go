@@ -142,8 +142,9 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 			row.Workspaces = p.workspaces(ctx, e.Name)
 		}
 		if withWS && e.Name == only {
-			row.Publish = p.projectPublish(e.Name)
+			row.Publish = p.projectPublish(e.Name, e.Remote)
 		}
+		m.Merges = append(m.Merges, p.pendingMerges(e.Name, e.Remote)...)
 		m.Rows = append(m.Rows, row)
 	}
 	return m, nil
@@ -172,7 +173,7 @@ func (p *projectPages) publishPage() *dashboard.PublishPage {
 }
 
 // projectPublish is one project's switch and its last publishes; nil where publishing is not on.
-func (p *projectPages) projectPublish(name string) *dashboard.ProjectPublish {
+func (p *projectPages) projectPublish(name, remote string) *dashboard.ProjectPublish {
 	if p == nil || p.sw == nil {
 		return nil
 	}
@@ -184,6 +185,12 @@ func (p *projectPages) projectPublish(name string) *dashboard.ProjectPublish {
 	}
 	out.On = v.ProjectOn
 	out.PublicOK = v.PublicOK
+	if st, err := p.sw.Status(); err == nil { // MRG-2: the setting as the card shows it, and the last requests of the project
+		out.Merge, out.MergeMethod = st.ProjectMerge[name], st.ProjectMergeMethod[name]
+	}
+	if asks, err := publish.Asks(p.registryDir, name, time.Now()); err == nil {
+		out.Asks = mergeAsksOf(name, asks)
+	}
 	rows, err := publish.ListPublished(p.registryDir, name, publish.MaxPublishedListed)
 	if err != nil {
 		out.Problem = true
@@ -191,6 +198,36 @@ func (p *projectPages) projectPublish(name string) *dashboard.ProjectPublish {
 	}
 	for _, r := range rows {
 		out.Published = append(out.Published, dashboard.PublishedRow{Workspace: r.Workspace, Agent: r.Agent, Commit: r.Commit, At: r.At, Branch: r.Branch, Pending: r.Pending})
+	}
+	return out
+}
+
+// pendingMerges are the requests of one project that wait for a person: only while merging is still set to ask for this repository and this token (the setting is read as a merge would read it).
+func (p *projectPages) pendingMerges(name, remote string) []dashboard.ProjectMergeAsk {
+	if p == nil || p.sw == nil || !p.formOn {
+		return nil
+	}
+	if level, _, err := p.sw.MergeSetting(name, remote); err != nil || level != "ask" {
+		return nil
+	}
+	asks, err := publish.Asks(p.registryDir, name, time.Now())
+	if err != nil {
+		return nil
+	}
+	var out []dashboard.ProjectMergeAsk
+	for _, a := range mergeAsksOf(name, asks) {
+		if a.State == "pending" {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func mergeAsksOf(project string, asks []publish.AskRecord) []dashboard.ProjectMergeAsk {
+	out := make([]dashboard.ProjectMergeAsk, 0, len(asks))
+	for _, a := range asks {
+		out = append(out, dashboard.ProjectMergeAsk{Project: project, Request: a.ID, Workspace: a.Name, Agent: a.Agent, Title: a.Title, Head: a.Head, Org: a.Org, Repo: a.Repo, State: a.State,
+			Word: a.Word, By: a.By, At: a.At, Expires: a.Expires, PR: a.PR, Files: a.Files})
 	}
 	return out
 }

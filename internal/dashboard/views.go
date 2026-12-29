@@ -472,6 +472,9 @@ func (p page) Scripts() []string {
 	case p.Transcript != nil && p.Transcript.Follow: // ADR-041 T5: the unfiltered transcript page only
 		out = append(out, "/"+scriptTranscript)
 	}
+	if p.OverviewPage && p.Home.HasMerge() { // MRG-2: the buttons of a request to merge
+		out = append(out, "/"+scriptMerge)
+	}
 	if p.OverviewPage && len(p.Home.Finished) > 0 { // CONSOLE-S4: the times of "Finished today" in the reader's own zone
 		out = append(out, "/"+scriptTime)
 	}
