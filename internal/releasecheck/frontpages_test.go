@@ -119,6 +119,34 @@ func TestTheQuickstartIsFirstStepsAndTheReferenceIsKept(t *testing.T) {
 	}
 }
 
+// QUICKSTART-USER (task #2375): the page follows a person's first hour in order (install, the questions, start, Claude, the first conversation, a first workspace in a
+// container, updates, trouble), keeps a place for the Docker way, and says the questions as `cirak init` asks them (tried in a sandbox).
+func TestTheQuickstartFollowsAPersonsFirstHour(t *testing.T) {
+	q := read(t, "docs/QUICKSTART.md")
+	last := -1
+	for _, h := range []string{"## 1. Install", "## 2. Answer the questions", "## 3. Start it", "## 4. Connect Claude", "## 5. The first conversation", "## 6. A first workspace in a container",
+		"## 7. Keep it up to date", "## 8. When something is wrong"} {
+		i := strings.Index(q, h)
+		if i < 0 || i < last {
+			t.Errorf("the quickstart does not have %q in its place", h)
+		}
+		last = i
+	}
+	for _, w := range []string{"**The Docker way comes first soon.**", "Workspace root [", "Press Enter to accept", "Show the token now so you can paste it into Claude? [y/N]", "valid for 7 days",
+		"journalctl --user -u cirak.service", "cirak doctor", "[docs/runbooks/bridge-down.md](https://github.com/nevzatcirak/cirak/blob/main/docs/runbooks/bridge-down.md)", "a public HTTPS address", "--valid-for", "rootless",
+		// FIX-2394-2 (task #2408, P2-2 and P3 of #2404): rc.26 cannot read the release list, so the page says --version until rc.27; a rotated token needs a restart
+		"cirak upgrade --version v0.1.0-rc.", "`--channel rc` works from rc.27 on", "the old token stays valid until `cirak restart`"} {
+		if !strings.Contains(q, w) {
+			t.Errorf("the quickstart does not say %q", w)
+		}
+	}
+	for _, bad := range []string{"--valid-for 168h", "§", "(`--channel rc` for the newest release candidate)", "small pages of"} {
+		if strings.Contains(q, bad) {
+			t.Errorf("the quickstart says %q", bad)
+		}
+	}
+}
+
 // FIX-2365 (task #2397, P3-1 of review #2386): the OAuth guide says what a person waits for without the inner words (the ADR, the author, the maintainer), the fact stays in the
 // developer notes, and the quickstart's runbook is a web link, since a person who installed with install.sh has no repository files.
 func TestTheOAuthGuideHasNoInnerWordsAndTheQuickstartLinksTheRunbook(t *testing.T) {
