@@ -134,6 +134,8 @@ func TestRealDockerTheComposeStateTreeIsMountedAtItsOwnPathForTheBridgeAndReadOn
 		t.Fatal(err)
 	}
 	dockerCLI(t, "", "pull", "-q", "alpine:3.20")
+	// what the Bridge's user made in the tree is its own: emptied by root in a container, so that the test's temporary directory can be removed (it runs before that removal)
+	t.Cleanup(func() { dockerQuiet("run", "--rm", "-v", data+":/d", "alpine:3.20", "sh", "-c", "rm -rf /d/* /d/.[!.]*") })
 	dockerCLI(t, "", "run", "--rm", "-v", data+":/d", "alpine:3.20", "chown", "65532:65532", "/d")
 	tpl := filepath.Join(t.TempDir(), "workspaces.json")
 	if err := os.WriteFile(tpl, []byte(`{"formatVersion":2,"templates":{}}`), 0o644); err != nil {
