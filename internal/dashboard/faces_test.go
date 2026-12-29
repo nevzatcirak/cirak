@@ -77,15 +77,15 @@ func TestS3TheProjectPageShowsAFaceANameAndAStatePerAgentAndTheCounts(t *testing
 		"2 workspaces, 3 agents, 1 running",
 		`<img class="face" src="/faces/kindi.svg" alt="" width="40" height="40">`, `<img class="face" src="/faces/sinan.svg" alt="" width="40" height="40">`,
 		`<span class="face face--letter" aria-hidden="true">T</span>`,
-		`<span class="sname">kindi</span><span class="label">security</span></span><span class="sval">Running</span>`,
-		`<span class="sname">sinan</span><span class="label">architecture</span></span><span class="sval">Idle</span>`,
-		`<h3>login-keycloak <span class="chip">running</span></h3>`, `<h3>stuck-worker <span class="chip">stopped</span></h3>`,
+		`<span class="sname">Kindi</span><span class="label">security</span></span><span class="sval sval--on">Running</span>`,
+		`<span class="sname">Sinan</span><span class="label">architecture</span></span><span class="sval">Idle</span>`,
+		`<h2>login-keycloak</h2>`, `<h2>stuck-worker</h2>`, `<span class="chip">stopped</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	if strings.Contains(body, "<table") && strings.Contains(body[strings.Index(body, "<h2>Workspaces</h2>"):], "<table") {
+	if strings.Contains(body, "<table") {
 		t.Error("the workspaces and the limits are still a table")
 	}
 	if strings.Contains(body, `src="/faces/turing.svg"`) {
@@ -161,7 +161,7 @@ func TestS3TheProjectListIsRowsNotATable(t *testing.T) {
 
 func TestS3TheLimitsOfOneProjectAreRowsWithTheirWordsNotLooseCells(t *testing.T) {
 	_, body := getProjects(t, projectModel(), "/projects/api")
-	if !regexp.MustCompile(`<li><div class="srow"><span class="sname">Memory</span><span class="sval">[^<]+ · [^<]+ · ceiling [^<]*</span></div></li>`).MatchString(body) {
+	if !regexp.MustCompile(`<li><div class="srow"><span class="sname">Memory</span><span class="sval">4 GB of 8 GB<span class="label"> · from the template</span></span></div></li>`).MatchString(body) {
 		t.Error("the Memory limit is not one row of words")
 	}
 	if strings.Contains(body, "<table") {

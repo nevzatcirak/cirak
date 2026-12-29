@@ -141,6 +141,9 @@ type Options struct {
 	// Source lists and the root of THIS session, and returns ok=false for anything it will not link. Nil means the feature is not
 	// configured: the session page then shows neither the link nor the terminal commands.
 	CodeLink func(admittedRoots []string, root string) (string, bool)
+	// WorkspaceCodeLink (CONSOLE-S3b) builds the link to the browser editor of ONE workspace (code-server behind the gate, /w/<id>/); nil when the editor is not switched on. The page draws it only for
+	// a workspace that runs.
+	WorkspaceCodeLink func(id string) (string, bool)
 	// SessionLink is CodeLink for one OpenCode session (ADR-037 S1): it also receives the harness and the harness-qualified ID of the listed
 	// session and returns the deep link that carries them for the "Cirak attach" extension. Nil, or ok=false (a Claude session, an unusual ID),
 	// leaves the folder-only CodeLink. It needs CodeLink to be set.
@@ -178,7 +181,7 @@ func routes(src Source, opts Options) []Route {
 		{Path: statePrefix, Methods: getHead, Handler: d.stateDetailHandler(), Prefix: true, Data: true},
 		{Path: apiSessionPrefix, Methods: getHead, Handler: d.timelineJSONHandler(), Prefix: true, Data: true},
 		{Path: "/executions", Methods: getHead, Handler: d.executionsHandler(), Data: true},
-		{Path: "/catalog", Methods: getHead, Handler: d.catalogHandler(), Data: true},
+		{Path: "/catalog", Methods: getHead, Handler: d.catalogRoute(), Data: true},
 		{Path: "/health", Methods: getHead, Handler: d.healthHandler(), Data: true},
 		{Path: "/api/state/executions", Methods: getHead, Handler: d.executionsJSONHandler(), Data: true},
 		{Path: "/api/state/catalog", Methods: getHead, Handler: d.catalogJSONHandler(), Data: true},
