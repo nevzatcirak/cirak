@@ -172,6 +172,7 @@ type Pairing struct {
 
 	gap time.Duration // the most one count of the away clock may add (maxTickGap; a test lengthens it to move the clock by days)
 
+	afterDue func()     // a test: runs between the decision to remove and the removal
 	tmu      sync.Mutex // the away clocks
 	lastTick time.Time
 	clocks   map[string]time.Duration

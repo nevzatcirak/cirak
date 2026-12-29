@@ -37,7 +37,12 @@ type Link struct {
 	OnState func(LinkState)
 
 	serve func(ctx context.Context, addr string) error // a test replaces the dial
+
+	linkedAt time.Time
 }
+
+// up is called when the link is up.
+func (l *Link) up() {}
 
 func (l *Link) state(s LinkState) {
 	if l.OnState != nil {

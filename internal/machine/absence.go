@@ -29,6 +29,9 @@ const (
 	maxAwayS = 10 * 365 * 24 * 3600
 )
 
+// ErrPairingOn is the closed refusal of a second EnablePairing.
+var ErrPairingOn = errors.New("machines_pairing_on")
+
 // ErrAbsenceChoice is the closed refusal of a time that is not one of the choices.
 var ErrAbsenceChoice = errors.New("machines_absence_choice")
 
