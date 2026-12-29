@@ -121,7 +121,7 @@ func TestMSG1ChangesADR030InWordsAndTheContractNamesTheTools(t *testing.T) {
 		}
 	}
 	adr43 := read("../../docs/adr/ADR-043-writing-to-a-working-agent.md")
-	for _, want := range []string{"## 10. As built: MSG-1", "get_execution_status", "bucket `other`", "Not built: MSG-2", "the cause recorded on an interrupt"} {
+	for _, want := range []string{"## 10. As built: MSG-1", "get_execution_status", "bucket `other`", "Not built: MSG-2", "the cause recorded on an interrupt", "may already have been sent"} {
 		if !strings.Contains(adr43, want) {
 			t.Errorf("ADR-043 does not say %q", want)
 		}

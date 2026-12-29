@@ -142,7 +142,8 @@ func validText(t string) *Error {
 		return fail(CodeText, "a message is printable text")
 	}
 	for _, r := range t {
-		if r != '\n' && r != '\r' && r != '\t' && (unicode.IsControl(r) || !unicode.IsPrint(r) && !unicode.IsSpace(r)) {
+		// printable, the plain space, and the three line and tab characters: no other space (a line or paragraph separator, a no-break space) and no control
+		if r != '\n' && r != '\r' && r != '\t' && r != ' ' && (unicode.IsControl(r) || !unicode.IsPrint(r)) {
 			return fail(CodeText, "a message is printable text")
 		}
 	}
@@ -234,25 +235,52 @@ func (e *Engine) Submit(ctx context.Context, r Request) (Result, error) {
 		// nothing is running: it is an ordinary prompt now (there is nothing to wait for), under the caller's own key so that a retry is the same prompt
 		e.mu.Unlock()
 		exec, code, serr := e.cfg.Host.Send(ctx, r.Session, r.Text, r.Key, r.From)
+		next := ""
+		if serr != nil && code == "SESSION_BUSY" {
+			next, _ = e.cfg.Host.Active(ctx, r.Session) // another prompt won the race for the session between the look and the send
+		}
 		e.mu.Lock()
-		rec2, lerr := e.st.load(r.Project)
-		if lerr != nil {
-			rec2 = record{V: fileVersion}
+		if serr != nil && code == "SESSION_BUSY" {
+			// a retryable refusal is never recorded under the key (review #2473 P2-1): the message waits behind the execution that won, as `apply` does; with nothing running any more the
+			// refusal is the caller's to retry
+			if next == "" {
+				return Result{}, serr
+			}
+			var lerr error
+			if rec, lerr = e.st.load(r.Project); lerr != nil {
+				return Result{}, fail(CodeUnavailable, "the messages cannot be read just now")
+			}
+			replaced = nil
+			for i, o := range rec.Waiting {
+				if o.Session != r.Session {
+					continue
+				}
+				if o.From != r.From || o.State != StateWaiting || e.busy[o.ID] {
+					return Result{}, fail(CodeWaitingExists, "a message from %s already waits for this agent (since %s): let it go first, or take it back", o.From, o.Created.UTC().Format(time.RFC3339))
+				}
+				replaced = &rec.Waiting[i]
+			}
+			m.Behind = next
+		} else {
+			rec2, lerr := e.st.load(r.Project)
+			if lerr != nil {
+				rec2 = record{V: fileVersion}
+			}
+			outcome := "sent"
+			if serr != nil {
+				outcome = "refused:" + strings.ToLower(code)
+			}
+			if replaced != nil {
+				e.endLocked(&rec2, r.Project, replaced.ID, "replaced", "")
+			}
+			rec2.Done = append(rec2.Done, Done{ID: id, Session: m.Session, From: m.From, Bytes: m.Bytes, SHA8: m.SHA8, Key8: m.Key8, Created: now, Ended: e.cfg.Now(), Outcome: outcome, ExecutionID: exec})
+			_ = e.st.save(r.Project, rec2)
+			e.audit(Event{Name: "sent", Project: r.Project, Session: m.Session, MessageID: id, From: m.From, Bytes: m.Bytes, SHA8: m.SHA8, Way: "after", Outcome: outcome, ExecutionID: exec})
+			if serr != nil {
+				return Result{}, serr
+			}
+			return Result{MessageID: id, State: "sent", ExecutionID: exec, From: m.From, Since: now, Bytes: m.Bytes}, nil
 		}
-		outcome := "sent"
-		if serr != nil {
-			outcome = "refused:" + strings.ToLower(code)
-		}
-		if replaced != nil {
-			e.endLocked(&rec2, r.Project, replaced.ID, "replaced", "")
-		}
-		rec2.Done = append(rec2.Done, Done{ID: id, Session: m.Session, From: m.From, Bytes: m.Bytes, SHA8: m.SHA8, Key8: m.Key8, Created: now, Ended: e.cfg.Now(), Outcome: outcome, ExecutionID: exec})
-		_ = e.st.save(r.Project, rec2)
-		e.audit(Event{Name: "sent", Project: r.Project, Session: m.Session, MessageID: id, From: m.From, Bytes: m.Bytes, SHA8: m.SHA8, Way: "after", Outcome: outcome, ExecutionID: exec})
-		if serr != nil {
-			return Result{}, serr
-		}
-		return Result{MessageID: id, State: "sent", ExecutionID: exec, From: m.From, Since: now, Bytes: m.Bytes}, nil
 	}
 	if replaced != nil {
 		e.endLocked(&rec, r.Project, replaced.ID, "replaced", "")

@@ -110,7 +110,8 @@ func (s store) load(project string) (record, error) {
 	return r, nil
 }
 
-// save writes the record atomically, 0600 in a 0700 directory; an empty record removes the file.
+// save writes the record atomically (a temporary file in the same directory, flushed to disk, then renamed over the old one), 0600 in a 0700 directory. An empty record is written as an
+// empty record: the file stays.
 func (s store) save(project string, r record) error {
 	r.V = fileVersion
 	if len(r.Done) > maxDone {
@@ -135,6 +136,11 @@ func (s store) save(project string, r record) error {
 		return err
 	}
 	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		os.Remove(name)
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		os.Remove(name)
 		return err

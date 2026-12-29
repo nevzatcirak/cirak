@@ -17,14 +17,19 @@ import (
 type sent struct{ session, text, key, from string }
 
 type fakeHost struct {
-	mu      sync.Mutex
-	active  map[string]string // session -> running execution
-	states  map[string]string // execution -> state
-	unres   map[string]bool
-	unknown map[string]bool // execution the Bridge does not know
-	sends   []sent
-	code    string // when set, Send refuses with this code
-	next    int
+	mu       sync.Mutex
+	active   map[string]string // session -> running execution
+	states   map[string]string // execution -> state
+	unres    map[string]bool
+	unknown  map[string]bool // execution the Bridge does not know
+	sends    []sent
+	code     string        // when set, Send refuses with this code
+	raced    string        // when set, the next Send finds this execution already running on the session: it refuses SESSION_BUSY once
+	sendIn   chan struct{} // when set, Send says it is inside, then waits for sendOut
+	sendOut  chan struct{}
+	stateIn  chan struct{} // the same for State
+	stateOut chan struct{}
+	next     int
 }
 
 func newHost() *fakeHost {
@@ -39,6 +44,14 @@ func (h *fakeHost) Active(_ context.Context, s string) (string, error) {
 
 func (h *fakeHost) State(_ context.Context, x string) (string, bool, bool) {
 	h.mu.Lock()
+	in, out := h.stateIn, h.stateOut
+	h.stateIn, h.stateOut = nil, nil // a gate holds one call
+	h.mu.Unlock()
+	if in != nil {
+		in <- struct{}{}
+		<-out
+	}
+	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.unknown[x] {
 		return "", false, false
@@ -48,7 +61,21 @@ func (h *fakeHost) State(_ context.Context, x string) (string, bool, bool) {
 
 func (h *fakeHost) Send(_ context.Context, s, text, key, from string) (string, string, error) {
 	h.mu.Lock()
+	in, out := h.sendIn, h.sendOut
+	h.mu.Unlock()
+	if in != nil {
+		in <- struct{}{}
+		<-out
+	}
+	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.raced != "" {
+		x := h.raced
+		h.raced = ""
+		h.active[s] = x
+		h.states[x] = "running"
+		return "", "SESSION_BUSY", errors.New("SESSION_BUSY")
+	}
 	if h.code != "" {
 		return "", h.code, errors.New(h.code)
 	}
@@ -499,5 +526,237 @@ func TestConcurrentSubmitsAndTicksAreSafe(t *testing.T) {
 	}
 	if n := r.host.count(); n > 8 {
 		t.Errorf("sends %d for 8 messages", n)
+	}
+}
+
+// FIX-2461 (task #2479, review #2473 P2-1): a message that loses the race on an idle session waits behind the execution that won it; it never records a retryable refusal under its key.
+func TestAMessageThatLosesTheRaceOnAnIdleSessionWaitsBehindTheNewExecution(t *testing.T) {
+	r := newRig(t)
+	r.host.raced = "x-raced"
+	res, err := r.submit("s1", "chat", secretText, "key-00000001")
+	if err != nil || res.State != StateWaiting || res.Behind != "x-raced" {
+		t.Fatalf("the lost race: %+v %v", res, err)
+	}
+	if f := r.file("proj"); strings.Contains(f, "refused") || strings.Contains(f, `"done":[{`) {
+		t.Errorf("a refusal was recorded under the key: %s", f)
+	}
+	again, err := r.submit("s1", "chat", secretText, "key-00000001")
+	if err != nil || again.MessageID != res.MessageID || !again.Replay || again.State != StateWaiting {
+		t.Errorf("the retry: %+v %v", again, err)
+	}
+	r.host.end("s1", "x-raced", "completed")
+	r.e.Tick(context.Background())
+	if r.host.count() != 1 || r.host.sends[0].text != secretText {
+		t.Errorf("after the winner ended: sends %v", r.host.sends)
+	}
+}
+
+func TestABusyRefusalWithNothingRunningDoesNotBurnTheKey(t *testing.T) {
+	r := newRig(t)
+	r.host.code = "SESSION_BUSY" // busy for a moment that is already over: nothing is running when we look again
+	if _, err := r.submit("s1", "chat", secretText, "key-00000001"); err == nil || !strings.Contains(err.Error(), "SESSION_BUSY") {
+		t.Fatalf("the refusal: %v", err)
+	}
+	if f := r.file("proj"); strings.Contains(f, "refused") {
+		t.Errorf("the retryable refusal is in the file: %s", f)
+	}
+	r.host.code = ""
+	res, err := r.submit("s1", "chat", secretText, "key-00000001")
+	if err != nil || res.State != "sent" || r.host.count() != 1 || res.Replay {
+		t.Errorf("the retry: %+v %v sends %d", res, err, r.host.count())
+	}
+	// and the refusal did not count against the hourly limits
+	for i := 0; i < PerSessionHour-1; i++ {
+		r.host.run("s1", "y")
+		res, err := r.submit("s1", "chat", "text", fmt.Sprintf("key-2000000%d", i))
+		if err != nil {
+			t.Fatalf("message %d: %v", i, err)
+		}
+		r.e.Resolve(context.Background(), "proj", "s1", res.MessageID, "take_back", "chat")
+	}
+}
+
+// FIX-2461 (review #2473 P3-3): the race guards behind "never twice" each have a test with a host that holds a call open.
+
+func (r *rig) gateSend() (in, out chan struct{}) {
+	in, out = make(chan struct{}), make(chan struct{})
+	r.host.mu.Lock()
+	r.host.sendIn, r.host.sendOut = in, out
+	r.host.mu.Unlock()
+	return
+}
+
+// a message ready to go: waiting behind x1 which is completed
+func (r *rig) ready(session string) Result {
+	r.host.run(session, "x-"+session)
+	res, err := r.submit(session, "chat", secretText, "key-"+session+"-0001")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.host.end(session, "x-"+session, "completed")
+	return res
+}
+
+func TestWhileASendIsOpenNothingElseSendsResolvesOrExpiresTheMessage(t *testing.T) {
+	r := newRig(t)
+	res := r.ready("s1")
+	in, out := r.gateSend()
+	done := make(chan struct{})
+	go func() { r.e.Tick(context.Background()); close(done) }()
+	<-in // the first tick is inside Send
+	// a second tick decides to send the same message: it must not enter Send
+	go r.e.Tick(context.Background())
+	select {
+	case <-in:
+		t.Fatal("a second send of the same message started while the first was open")
+	case <-time.After(150 * time.Millisecond):
+	}
+	// Chat cannot take it back or send it now while it is being sent
+	if _, err := r.e.Resolve(context.Background(), "proj", "s1", res.MessageID, "take_back", "other"); code(err) != CodeUnavailable {
+		t.Errorf("take_back during the send: %v", err)
+	}
+	// and the clock running out does not end it as expired: the send is the verdict
+	r.advance(DefaultTTL + time.Minute)
+	r.e.Tick(context.Background())
+	out <- struct{}{}
+	<-done
+	if f := r.file("proj"); !strings.Contains(f, `"outcome":"sent"`) || strings.Contains(f, `"outcome":"expired"`) {
+		t.Errorf("the message ended wrongly: %s", f)
+	}
+	if r.host.count() != 1 {
+		t.Errorf("sends %d", r.host.count())
+	}
+}
+
+func TestAMessageTakenBackWhileTheVerdictIsBeingReadIsNotSent(t *testing.T) {
+	r := newRig(t)
+	res := r.ready("s1")
+	in, out := make(chan struct{}), make(chan struct{})
+	r.host.mu.Lock()
+	r.host.stateIn, r.host.stateOut = in, out
+	r.host.mu.Unlock()
+	done := make(chan struct{})
+	go func() { r.e.Tick(context.Background()); close(done) }()
+	<-in // the tick is reading the state of the execution
+	if _, err := r.e.Resolve(context.Background(), "proj", "s1", res.MessageID, "take_back", "other"); err != nil {
+		t.Fatal(err)
+	}
+	out <- struct{}{}
+	<-done
+	if r.host.count() != 0 {
+		t.Errorf("a message that was taken back was sent: %v", r.host.sends)
+	}
+}
+
+func TestAResolveNeedsTheSessionOfTheMessageAndAnExpiredMessageDoesNotShow(t *testing.T) {
+	r := newRig(t)
+	r.host.run("s1", "x1")
+	res, _ := r.submit("s1", "chat", secretText, "key-00000001")
+	if _, err := r.e.Resolve(context.Background(), "proj", "s2", res.MessageID, "take_back", "other"); code(err) != CodeNotFound {
+		t.Errorf("take_back through another session: %v", err)
+	}
+	if _, ok := r.e.Waiting("proj", "s1"); !ok {
+		t.Fatal("the message does not show")
+	}
+	r.advance(DefaultTTL + time.Second) // no tick has run: the view itself must not show a message past its life
+	if _, ok := r.e.Waiting("proj", "s1"); ok {
+		t.Error("an expired message shows")
+	}
+}
+
+func TestSendNowThatMeetsABusySessionLeavesTheMessageHeld(t *testing.T) {
+	r := newRig(t)
+	r.host.run("s1", "x1")
+	res, _ := r.submit("s1", "chat", secretText, "key-00000001")
+	r.host.end("s1", "x1", "interrupted")
+	r.e.Tick(context.Background())
+	r.host.code = "SESSION_BUSY"
+	if _, err := r.e.Resolve(context.Background(), "proj", "s1", res.MessageID, "send_now", "other"); err == nil {
+		t.Fatal("send_now over a busy session did not fail")
+	}
+	if v, ok := r.e.Waiting("proj", "s1"); !ok || v.State != StateHeld {
+		t.Errorf("the message after the busy refusal: %+v %v", v, ok)
+	}
+	r.host.code = ""
+	if got, err := r.e.Resolve(context.Background(), "proj", "s1", res.MessageID, "send_now", "other"); err != nil || got.State != "sent" {
+		t.Errorf("send_now afterwards: %+v %v", got, err)
+	}
+}
+
+func TestTheStoreRefusesWhatIsNotAPlainFileAndKeepsTheDoneListBounded(t *testing.T) {
+	r := newRig(t)
+	st := store{dir: r.dir}
+	var rec record
+	for i := 0; i < maxDone+50; i++ {
+		rec.Done = append(rec.Done, Done{ID: fmt.Sprintf("msg_%016x", i), Session: "s1"})
+	}
+	if err := st.save("proj", rec); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.load("proj")
+	if err != nil || len(got.Done) != maxDone || got.Done[len(got.Done)-1].ID != fmt.Sprintf("msg_%016x", maxDone+49) {
+		t.Fatalf("the done list: %d %v", len(got.Done), err)
+	}
+	p := filepath.Join(r.dir, "proj", fileName)
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(p, 0o700); err != nil { // a directory where the file belongs
+		t.Fatal(err)
+	}
+	if _, err := st.load("proj"); err == nil {
+		t.Error("a directory was read as the file")
+	}
+	os.Remove(p)
+	valid := filepath.Join(r.dir, "valid.json") // a link to a perfectly good record is still a link
+	if err := st.save("other", record{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(r.dir, "other", fileName), valid); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(valid, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.load("proj"); err == nil {
+		t.Error("a link was read as the file")
+	}
+}
+
+func TestTheTextHasNoLineSeparatorOrNoBreakSpace(t *testing.T) {
+	r := newRig(t)
+	r.host.run("s1", "x1")
+	for name, text := range map[string]string{"line separator": "a b", "paragraph separator": "a b", "no-break space": "a b"} {
+		if _, err := r.submit("s1", "chat", text, "key-"+name[:4]+"-0001"); code(err) != CodeText {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := r.submit("s1", "chat", "tab\tand\nline\r\nbreaks and spaces", "key-fine-00001"); err != nil {
+		t.Errorf("ordinary text: %v", err)
+	}
+}
+
+// A message that another tick has just held is not sent by a tick that read a stale "completed": the state is looked at again before the send.
+func TestAMessageHeldWhileAnotherTickReadsACompletedVerdictIsNotSent(t *testing.T) {
+	r := newRig(t)
+	r.host.run("s1", "x1")
+	r.submit("s1", "chat", secretText, "key-00000001")
+	in, out := make(chan struct{}), make(chan struct{})
+	r.host.mu.Lock()
+	r.host.stateIn, r.host.stateOut = in, out
+	r.host.mu.Unlock()
+	done := make(chan struct{})
+	go func() { r.e.Tick(context.Background()); close(done) }()
+	<-in // tick 1 is about to read the execution's state
+	r.host.end("s1", "x1", "interrupted")
+	r.e.Tick(context.Background()) // tick 2 sees the interrupt and holds the message
+	if v, _ := r.e.Waiting("proj", "s1"); v.State != StateHeld {
+		t.Fatalf("tick 2 did not hold it: %+v", v)
+	}
+	r.host.end("s1", "x1", "completed") // tick 1 now reads a verdict that is stale
+	out <- struct{}{}
+	<-done
+	if r.host.count() != 0 {
+		t.Errorf("a held message was sent by a stale verdict: %v", r.host.sends)
 	}
 }

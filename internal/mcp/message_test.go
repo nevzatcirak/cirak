@@ -108,6 +108,12 @@ func TestAnInterruptedExecutionHoldsTheMessageUntilItIsSentOrTakenBack(t *testin
 	if txt := toolText(invoke(t, client, "send_message", map[string]any{"session_id": claudeGlobal, "prompt": "other", "idempotency_key": "msg-test-msg-2"}, true)); !strings.Contains(txt, "message_waiting_exists") || !strings.Contains(txt, "local") {
 		t.Errorf("a second message while one is held: %q", txt)
 	}
+	if note := gs["waiting_message"]; note == nil {
+		t.Fatal("no waiting_message")
+	}
+	if held := structured(t, invoke(t, client, "send_message", map[string]any{"session_id": claudeGlobal, "prompt": messageCanary, "idempotency_key": "msg-test-msg-1"}, false)); !strings.Contains(held["note"].(string), "may already have been sent") || held["state"] != "held" {
+		t.Errorf("the held note: %v", held)
+	}
 	sent := structured(t, invoke(t, client, "resolve_message", map[string]any{"session_id": claudeGlobal, "message_id": id, "action": "send_now"}, false))
 	if sent["state"] != "sent" || len(f.sends) != 2 {
 		t.Fatalf("send_now = %v sends %v", sent, f.sends)

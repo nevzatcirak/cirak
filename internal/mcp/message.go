@@ -64,8 +64,6 @@ type MessageOutput struct {
 
 var messageIDPattern = regexp.MustCompile(`^msg_[0-9a-f]{16}$`)
 
-type messageActorKey struct{}
-
 // msgHost is the waitmsg engine's view of the Bridge: the same admission, routing and idempotency as send_prompt, because it IS send_prompt (s.call) with the author's name.
 type msgHost struct{ s *Server }
 
@@ -103,8 +101,7 @@ func (h msgHost) State(ctx context.Context, exec string) (string, bool, bool) {
 	return x.State, x.Unresolved != nil, true
 }
 
-func (h msgHost) Send(ctx context.Context, session, text, key, from string) (string, string, error) {
-	ctx = context.WithValue(ctx, messageActorKey{}, from)
+func (h msgHost) Send(ctx context.Context, session, text, key, _ string) (string, string, error) {
 	out, err := h.s.call(ctx, "send_prompt", args{SessionID: session, Prompt: text, IdempotencyKey: key})
 	if err != nil {
 		return "", envelope(err).Code, err
@@ -193,7 +190,7 @@ func messageOutput(r waitmsg.Result) MessageOutput {
 	case waitmsg.StateWaiting:
 		o.Note = "The agent has not been told yet: it is still working on " + r.Behind + "; it will be told when that execution finishes or fails."
 	case waitmsg.StateHeld:
-		o.Note = "The agent has not been told: the execution it waited behind did not finish or fail. Send it now with resolve_message (send_now), or take it back."
+		o.Note = "The agent has not been told as far as the Bridge knows: the execution it waited behind did not finish or fail. If the Bridge restarted meanwhile it may already have been sent: read the session's history first. Then send it now with resolve_message (send_now), or take it back."
 	case "sent":
 		o.Note = "Sent as execution " + r.ExecutionID + "; whether the agent acted on it is in that execution's result."
 	case "taken_back":
