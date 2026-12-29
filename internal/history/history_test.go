@@ -456,7 +456,7 @@ func TestTheRecordSaysWhatTheCodeDoes(t *testing.T) {
 	doc := string(b)
 	for _, w := range []string{
 		fmt.Sprintf("less than %d days old", RetentionDays), "at most **2 MiB**", "at most **64 MiB**", "at most 80 characters", "1 KiB", "`0700`", "`0600`",
-		"`<workspace.state_dir>/history/`", "never kept", "DQ-HIST-1", "claudeDenyList", "torn last line",
+		"`<workspace.state_dir>/history/`", "never kept", "DQ-HIST-1", "claudeDenyList", "torn last line", "without following a symbolic link", "hard link", "more than two days ahead",
 	} {
 		if !strings.Contains(strings.ToLower(doc), strings.ToLower(w)) {
 			t.Errorf("the record does not say %q", w)
@@ -469,5 +469,158 @@ func TestTheRecordSaysWhatTheCodeDoes(t *testing.T) {
 		if !strings.Contains(doc, "`"+s+"`") {
 			t.Errorf("the record lacks the state %s", s)
 		}
+	}
+}
+
+// FIX-2392 (review #2402 P2-1): a day file is the store's own file or nothing. A link, a file of another user, a hard link and a file of wider rights are not written through.
+func TestADayFileThatIsALinkIsNeverWrittenThrough(t *testing.T) {
+	s, dir := open(t)
+	journal := filepath.Join(t.TempDir(), "audit.journal")
+	if err := os.WriteFile(journal, []byte("JOURNAL\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	day := filepath.Join(dir, "2026-12-28.jsonl")
+	if err := os.Symlink(journal, day); err != nil {
+		t.Skip("no symlinks here")
+	}
+	if err := s.Append(entry(t0, "exe_1", "running")); !errors.Is(err, ErrNotPrivate) {
+		t.Fatalf("a day file that is a link: %v, want ErrNotPrivate", err)
+	}
+	if b, _ := os.ReadFile(journal); string(b) != "JOURNAL\n" {
+		t.Fatalf("the link's target was written: %q", b)
+	}
+	// a link to a file that is not there is not made into a file either
+	missing := filepath.Join(t.TempDir(), "elsewhere")
+	day2 := filepath.Join(dir, "2026-12-29.jsonl")
+	if err := os.Symlink(missing, day2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Append(entry(t0.Add(24*time.Hour), "exe_2", "running")); err == nil {
+		t.Fatal("a dangling link was written through")
+	}
+	if _, err := os.Lstat(missing); err == nil {
+		t.Fatal("the link's target was created")
+	}
+	// the refusal is a gap on record once the store can write again
+	_ = os.Remove(day)
+	if err := s.Append(entry(t0.Add(time.Second), "exe_3", "completed")); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := s.Read(t0.Add(-time.Hour), t0.Add(time.Hour), "")
+	if len(r.Gaps) != 1 || r.Gaps[0].Why != "error" {
+		t.Fatalf("gaps %+v", r.Gaps)
+	}
+}
+
+func TestADayFileThatIsAHardLinkToAnotherFileIsNotWritten(t *testing.T) {
+	s, dir := open(t)
+	other := filepath.Join(t.TempDir(), "audit.journal")
+	if err := os.WriteFile(other, []byte("JOURNAL\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(other, filepath.Join(dir, "2026-12-28.jsonl")); err != nil {
+		t.Skip("no hard links here")
+	}
+	if err := s.Append(entry(t0, "exe_1", "running")); !errors.Is(err, ErrNotPrivate) {
+		t.Fatalf("a hard link: %v", err)
+	}
+	if b, _ := os.ReadFile(other); string(b) != "JOURNAL\n" {
+		t.Fatalf("the other name's file was written: %q", b)
+	}
+}
+
+func TestADayFileOfWiderRightsIsNarrowedAndADirectoryOfThatNameIsRefused(t *testing.T) {
+	s, dir := open(t)
+	day := filepath.Join(dir, "2026-12-28.jsonl")
+	if err := os.WriteFile(day, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(day, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Append(entry(t0, "exe_1", "running")); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(day); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("an existing day file keeps mode %v", fi.Mode().Perm())
+	}
+	if err := os.Mkdir(filepath.Join(dir, "2026-12-30.jsonl"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Append(entry(t0.Add(48*time.Hour), "exe_2", "running")); err == nil {
+		t.Fatal("a directory with the name of a day file was written")
+	}
+}
+
+func TestALinkedDayFileIsNeitherReadNorCounted(t *testing.T) {
+	s, dir := open(t)
+	other := filepath.Join(t.TempDir(), "elsewhere.jsonl")
+	body := `{"t":"2026-12-28T09:00:00Z","exec":"exe_x","session":"opencode:ses_x","state":"running"}` + "\n"
+	if err := os.WriteFile(other, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, filepath.Join(dir, "2026-12-28.jsonl")); err != nil {
+		t.Skip("no symlinks here")
+	}
+	r, err := s.Read(t0.Add(-24*time.Hour), t0.Add(time.Hour), "")
+	if err != nil || len(r.Entries) != 0 {
+		t.Fatalf("a linked file was read: %v %+v", err, r.Entries)
+	}
+	n, err := s.total()
+	if err != nil || n != 0 {
+		t.Fatalf("a linked file counts for %d bytes (%v)", n, err)
+	}
+	// a link of an old day is removed as a link; its target stays
+	old := filepath.Join(dir, t0.AddDate(0, 0, -100).Format("2006-01-02")+".jsonl")
+	if err := os.Symlink(other, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Prune(); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(other); err != nil || string(b) != body {
+		t.Fatalf("the target of an old link was touched: %v %q", err, b)
+	}
+	if _, err := os.Lstat(old); err == nil {
+		t.Fatal("the old link was kept")
+	}
+}
+
+// FIX-2392 (review #2402 P3-3): letters that draw nothing and the line separators.
+func TestATitleWithInvisibleLettersAndLineSeparatorsIsCleaned(t *testing.T) {
+	cases := map[string]string{
+		"aㅤb":               "ab", // hangul filler
+		"aᅟᅠb":              "ab",
+		"aﾠb":               "ab",
+		"a⠀b":               "ab", // braille blank
+		"a឴឵b":              "ab",
+		"first second":      "first", // a line separator ends the line like a newline
+		"first second":      "first",
+		"first\u0085second": "first",
+		"ㅤㅤ":                "",
+		" only later":       "only later",
+		"plain ㅤ spaced":    "plain spaced",
+	}
+	for in, want := range cases {
+		if got := CleanTitle(in); got != want {
+			t.Errorf("CleanTitle(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// FIX-2392 (review #2402 P3-4): a day file named far in the future (a clock that was wrong once) is not kept for ever, and the dead stop channel is gone.
+func TestADayFileFarInTheFutureIsPrunedAndTomorrowsIsKept(t *testing.T) {
+	s, dir := open(t)
+	for _, d := range []time.Time{t0.AddDate(0, 0, 1), t0.AddDate(0, 0, 40)} {
+		if err := os.WriteFile(filepath.Join(dir, d.Format("2006-01-02")+".jsonl"), []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := s.Prune()
+	if err != nil || n != 1 {
+		t.Fatalf("pruned %d %v", n, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, t0.AddDate(0, 0, 1).Format("2006-01-02")+".jsonl")); err != nil {
+		t.Errorf("tomorrow's file went: %v", err)
 	}
 }

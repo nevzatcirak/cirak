@@ -27,6 +27,8 @@ import (
 const (
 	// RetentionDays is D182: a day is kept while it is less than 90 days old, by the day in its name and never by the file's modification time.
 	RetentionDays = 90
+	// futureDays is how far ahead a day file may be named before the removal counts it as a mistake of the clock (a day or two is a time zone or a skew).
+	futureDays = 2
 	// MaxLine bounds one line: a line over it is never written.
 	MaxLine = 1024
 	// MaxTitleRunes bounds the title.
@@ -168,7 +170,7 @@ func CleanTitle(in string) string {
 scan:
 	for _, r := range in {
 		switch {
-		case r == '\n' || r == '\r':
+		case r == '\n' || r == '\r' || r == 0x85 || r == 0x2028 || r == 0x2029: // every kind of line end
 			if started {
 				break scan
 			}
@@ -176,7 +178,7 @@ scan:
 			if started {
 				space = true
 			}
-		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r):
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || invisibleLetter(r):
 		default:
 			if space {
 				out = append(out, ' ')
@@ -190,6 +192,16 @@ scan:
 		out = append(out[:MaxTitleRunes-1], '…')
 	}
 	return string(out)
+}
+
+// invisibleLetter is a character that draws nothing and is not a space or a control (the filler letters of Hangul, the Khmer inherent vowels, the blank braille cell):
+// it would make a title look empty or make two titles look the same.
+func invisibleLetter(r rune) bool {
+	switch r {
+	case 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0:
+		return true
+	}
+	return false
 }
 
 func valid(e Entry) bool {
@@ -239,13 +251,42 @@ func (s *Store) Append(e Entry) error {
 	return nil
 }
 
+// openDay opens a day file for appending and makes sure it is the store's own: never through a symbolic link (also a dangling one: nothing is created at its
+// target), a plain file of this user with no other name, and `0600` (an existing file of wider rights is narrowed). Anything else is ErrNotPrivate and the target of a
+// link is not touched (review #2402 P2-1).
+func (s *Store) openDay(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND|os.O_CREATE|noFollow, 0o600)
+	if err != nil {
+		if li, lerr := os.Lstat(path); lerr == nil && li.Mode()&os.ModeSymlink != 0 {
+			return nil, ErrNotPrivate
+		}
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if !ownFile(fi) {
+		_ = f.Close()
+		return nil, ErrNotPrivate
+	}
+	if fi.Mode().Perm() != 0o600 {
+		if err := f.Chmod(0o600); err != nil {
+			_ = f.Close()
+			return nil, ErrNotPrivate
+		}
+	}
+	return f, nil
+}
+
 // write appends to the day file of t. The caller holds s.mu.
 func (s *Store) write(t time.Time, b []byte, now time.Time) error {
 	total, err := s.total()
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(s.dayPath(t), os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
+	f, err := s.openDay(s.dayPath(t))
 	if err != nil {
 		return err
 	}
@@ -302,7 +343,7 @@ func (s *Store) total() (int64, error) {
 	}
 	var n int64
 	for _, e := range es {
-		if dayRe.MatchString(e.Name()) {
+		if dayRe.MatchString(e.Name()) && e.Type().IsRegular() { // a link or a directory with the name of a day is not a day file
 			if fi, err := e.Info(); err == nil {
 				n += fi.Size()
 			}
@@ -350,7 +391,7 @@ func (s *Store) Prune() (int, error) {
 		if err != nil {
 			continue
 		}
-		if !d.After(cutoff) {
+		if !d.After(cutoff) || d.After(today.AddDate(0, 0, futureDays)) { // too old, or named for a day that cannot come (a clock that was wrong once)
 			if err := os.Remove(filepath.Join(s.Dir, e.Name())); err != nil {
 				if first == nil {
 					first = err
@@ -396,7 +437,7 @@ func (s *Store) Read(from, to time.Time, who string) (Result, error) {
 	var names []string
 	for _, e := range es {
 		m := dayRe.FindStringSubmatch(e.Name())
-		if m == nil || e.IsDir() {
+		if m == nil || !e.Type().IsRegular() {
 			continue
 		}
 		d, err := time.Parse("2006-01-02", m[1])
@@ -407,9 +448,15 @@ func (s *Store) Read(from, to time.Time, who string) (Result, error) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		f, err := os.Open(filepath.Join(s.Dir, name))
+		f, err := os.OpenFile(filepath.Join(s.Dir, name), os.O_RDONLY|noFollow, 0)
 		if err != nil {
-			return res, err
+			res.Skipped++ // a file that was a link by now, or is gone: not read
+			continue
+		}
+		if fi, err := f.Stat(); err != nil || !ownFile(fi) {
+			_ = f.Close()
+			res.Skipped++
+			continue
 		}
 		data, err := io.ReadAll(io.LimitReader(f, 2*s.dayBound()))
 		_ = f.Close()

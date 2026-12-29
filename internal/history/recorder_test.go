@@ -57,7 +57,7 @@ func TestABrokenStoreNeverBlocksTheCaller(t *testing.T) {
 
 func TestWhatTheQueueDroppedIsAGapTheReadingNames(t *testing.T) {
 	s, _ := open(t)
-	r := &Recorder{st: s, ch: make(chan Entry, 1), done: make(chan struct{}), stop: make(chan struct{})}
+	r := &Recorder{st: s, ch: make(chan Entry, 1), done: make(chan struct{})}
 	// no writer yet: the queue holds one entry and the rest are dropped
 	for i := 0; i < 5; i++ {
 		r.Record(entry(t0, fmt.Sprintf("exe_%d", i), "running"))
@@ -123,10 +123,9 @@ func TestManyWritersAndAClose(t *testing.T) {
 
 func TestDropsThatCameAfterTheLastWriteAreStillANotedGapAtClose(t *testing.T) {
 	s, _ := open(t)
-	r := &Recorder{st: s, ch: make(chan Entry), done: make(chan struct{}), stop: make(chan struct{}), pruneEvery: time.Hour}
+	r := &Recorder{st: s, ch: make(chan Entry), done: make(chan struct{}), pruneEvery: time.Hour}
 	close(r.ch)
-	r.drops.Store(3)
-	r.first.Store(t0.UnixNano())
+	r.drops, r.first = 3, t0
 	r.loop()
 	if err := s.Append(entry(t0.Add(time.Second), "exe_1", "completed")); err != nil {
 		t.Fatal(err)
@@ -134,5 +133,80 @@ func TestDropsThatCameAfterTheLastWriteAreStillANotedGapAtClose(t *testing.T) {
 	res, _ := s.Read(t0.Add(-time.Hour), t0.Add(time.Hour), "")
 	if len(res.Gaps) != 1 || res.Gaps[0].Why != "busy" {
 		t.Fatalf("gaps %+v", res.Gaps)
+	}
+}
+
+// FIX-2392 (review #2402 P3-1, P3-2): a drop that comes while the gap is being noted is in the next gap, never lost; a second busy period after a flush is its own gap.
+func TestASecondBusyPeriodAfterAFlushIsItsOwnGapAndNoDropIsLost(t *testing.T) {
+	s, _ := open(t)
+	now := t0
+	s.Now = func() time.Time { return now }
+	r := &Recorder{st: s, ch: make(chan Entry, 1), done: make(chan struct{})}
+	r.Record(entry(t0, "exe_0", "running"))
+	r.Record(entry(t0, "exe_1", "running")) // dropped: the first busy period starts at t0
+	now = t0.Add(time.Minute)
+	r.Record(entry(now, "exe_2", "running")) // dropped later: the gap still starts at the first
+	now = t0
+	if r.Dropped() != 2 {
+		t.Fatalf("dropped %d", r.Dropped())
+	}
+	r.flushDrops()
+	if r.Dropped() != 0 {
+		t.Fatalf("the count was not taken: %d", r.Dropped())
+	}
+	// the writer takes the queued entry; a second period starts later and is its own gap
+	<-r.ch
+	now = t0.Add(time.Hour)
+	r.Record(entry(now, "exe_3", "running"))
+	r.Record(entry(now, "exe_4", "running")) // dropped at t0+1h
+	if r.Dropped() != 1 {
+		t.Fatalf("second period dropped %d", r.Dropped())
+	}
+	r.flushDrops()
+	if err := s.Append(entry(now, "exe_5", "running")); err != nil {
+		t.Fatal(err)
+	}
+	res, _ := s.Read(t0.Add(-time.Hour), t0.Add(2*time.Hour), "")
+	if len(res.Gaps) != 1 || !res.Gaps[0].From.Equal(t0) {
+		t.Fatalf("the gap is one span from the first drop: %+v", res.Gaps)
+	}
+}
+
+func TestDropsThatRaceTheFlushAreAllCountedExactlyOnce(t *testing.T) {
+	s, _ := open(t)
+	r := &Recorder{st: s, ch: make(chan Entry), done: make(chan struct{})} // no room at all: every Record is a drop
+	const writers, each = 8, 500
+	var wg sync.WaitGroup
+	var taken int64
+	stop := make(chan struct{})
+	flushed := make(chan struct{})
+	go func() {
+		defer close(flushed)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				n, _ := r.takeDrops()
+				taken += n
+			}
+		}
+	}()
+	for w := 0; w < writers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < each; i++ {
+				r.Record(entry(t0, "exe_1", "running"))
+			}
+		}()
+	}
+	wg.Wait()
+	close(stop)
+	<-flushed
+	n, _ := r.takeDrops()
+	taken += n
+	if taken != writers*each {
+		t.Fatalf("counted %d of %d drops", taken, writers*each)
 	}
 }

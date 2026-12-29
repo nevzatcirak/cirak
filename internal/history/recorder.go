@@ -3,7 +3,6 @@ package history
 import (
 	"log/slog"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -11,14 +10,16 @@ import (
 // drops the entry and the store is told (a "busy" gap). The writer also prunes the store once a day. Nothing here can stop a job: it neither blocks nor panics into
 // the caller, and a store that fails is logged once per kind of failure and then kept quiet until it works again.
 type Recorder struct {
-	st    *Store
-	ch    chan Entry
-	mu    sync.RWMutex
-	shut  bool
-	done  chan struct{}
-	stop  chan struct{}
-	drops atomic.Int64
-	first atomic.Int64 // unix nanoseconds of the first entry dropped since the last gap was noted
+	st   *Store
+	ch   chan Entry
+	mu   sync.RWMutex
+	shut bool
+	done chan struct{}
+	// dropMu holds the count of the entries dropped since the gap was last noted and the time of the first one, together: a drop is counted in the gap that
+	// is being noted or in the next, never in neither (review #2402 P3-1).
+	dropMu sync.Mutex
+	drops  int64
+	first  time.Time
 	// PruneEvery is the interval of the removal of old days (a day by default).
 	pruneEvery time.Duration
 	lastErr    string
@@ -31,7 +32,7 @@ const QueueSize = 256
 func StartRecorder(st *Store) *Recorder { return startRecorder(st, 24*time.Hour) }
 
 func startRecorder(st *Store, pruneEvery time.Duration) *Recorder {
-	r := &Recorder{st: st, ch: make(chan Entry, QueueSize), done: make(chan struct{}), stop: make(chan struct{}), pruneEvery: pruneEvery}
+	r := &Recorder{st: st, ch: make(chan Entry, QueueSize), done: make(chan struct{}), pruneEvery: pruneEvery}
 	go r.loop()
 	return r
 }
@@ -46,14 +47,30 @@ func (r *Recorder) Record(e Entry) {
 	select {
 	case r.ch <- e:
 	default:
-		if r.drops.Add(1) == 1 {
-			r.first.Store(r.st.now().UnixNano())
+		r.dropMu.Lock()
+		if r.drops == 0 {
+			r.first = r.st.now()
 		}
+		r.drops++
+		r.dropMu.Unlock()
 	}
 }
 
 // Dropped is how many entries were dropped because the queue was full.
-func (r *Recorder) Dropped() int64 { return r.drops.Load() }
+func (r *Recorder) Dropped() int64 {
+	r.dropMu.Lock()
+	defer r.dropMu.Unlock()
+	return r.drops
+}
+
+// takeDrops returns the count of the drops and the time of the first, and starts a new count.
+func (r *Recorder) takeDrops() (int64, time.Time) {
+	r.dropMu.Lock()
+	defer r.dropMu.Unlock()
+	n, first := r.drops, r.first
+	r.drops, r.first = 0, time.Time{}
+	return n, first
+}
 
 // Close stops taking entries, writes what is queued and ends the writer.
 func (r *Recorder) Close() {
@@ -65,7 +82,6 @@ func (r *Recorder) Close() {
 	r.shut = true
 	close(r.ch)
 	r.mu.Unlock()
-	close(r.stop)
 	<-r.done
 }
 
@@ -91,13 +107,9 @@ func (r *Recorder) loop() {
 }
 
 func (r *Recorder) flushDrops() {
-	if r.drops.Load() == 0 {
-		return
+	if n, first := r.takeDrops(); n > 0 {
+		r.st.NoteGap(first, "busy")
 	}
-	if first := r.first.Swap(0); first != 0 {
-		r.st.NoteGap(time.Unix(0, first), "busy")
-	}
-	r.drops.Store(0)
 }
 
 func (r *Recorder) write(e Entry) {
