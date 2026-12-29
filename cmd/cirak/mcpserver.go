@@ -16,7 +16,7 @@ import (
 // instead of being refused as "not enabled" (review #276 P3-1; pinned by a test).
 func newMCPServer(client *opencode.Client, runs *execution.Manager, token string, policy *security.Policy, remote *security.Remote, readOnly bool, claude *claudewire.Harness) *mcp.Server {
 	s := &mcp.Server{Client: client, Runs: runs, Token: token, Policy: policy, Remote: remote, ReadOnly: readOnly,
-		Selection: mcp.NewSelectionCache(10 * time.Second)}
+		Selection: mcp.NewSelectionCache(10 * time.Second), Owners: mcp.RecordOwners(runs)}
 	if claude != nil {
 		s.Claude = claude
 	}

@@ -158,7 +158,7 @@ func (s *Server) messageCall(ctx context.Context, name string, a args) (any, err
 	var res waitmsg.Result
 	switch name {
 	case "send_message":
-		res, err = s.Messages.Submit(ctx, waitmsg.Request{Project: project, Session: a.SessionID, From: from, Text: a.Prompt, Key: a.IdempotencyKey})
+		res, err = s.Messages.Submit(ctx, waitmsg.Request{Project: project, Session: a.SessionID, From: from, Text: a.Prompt, Key: a.IdempotencyKey, Owner: personOf(s.principalFor(ctx))})
 	default:
 		res, err = s.Messages.Resolve(ctx, project, a.SessionID, a.MessageID, a.Action, from)
 	}

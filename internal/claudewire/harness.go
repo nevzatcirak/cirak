@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -241,7 +242,7 @@ func (h *Harness) Version() string { return h.ex.Version() }
 
 // Send admits one execution (ADR-010 semantics over the Executor).
 func (h *Harness) Send(ctx context.Context, session, prompt, key, principal, model string) (execution.Execution, bool, error) {
-	return h.ex.Send(ctx, runner.Request{Session: session, Prompt: prompt, Key: key, Principal: principal, Model: model})
+	return h.ex.Send(ctx, runner.Request{Session: session, Prompt: prompt, Key: key, Principal: principal, Owner: owner.Stored(owner.OwnerOf(principal)), Model: model})
 }
 
 // Model is the configured single model; the MCP layer uses it as the effective value when no
