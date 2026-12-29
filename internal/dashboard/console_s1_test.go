@@ -59,29 +59,13 @@ func TestS1TheMenuIsFourPlacesAndTheCurrentOneIsMarked(t *testing.T) {
 	}
 }
 
-func TestS1TheSectionRowKeepsEveryOldPageReachable(t *testing.T) {
+// CONSOLE-FIT-1 item 3: the second row under the header is in no approved screen and is gone; the pages it led to are reached from the pages themselves (live_fit_test.go walks them).
+func TestS1ThereIsNoSecondRowUnderTheHeader(t *testing.T) {
 	h := v2Handler(&fakeSource{rows: v2Rows()})
-	for _, c := range []struct {
-		target string
-		want   []string
-		absent []string
-	}{
-		{"/sessions", []string{`<a href="/sessions" aria-current="page">Sessions</a>`, `<a href="/executions">Executions</a>`, `<a href="/audit">Audit</a>`}, nil},
-		{"/audit", []string{`<a href="/sessions">Sessions</a>`, `<a href="/audit" aria-current="page">Audit</a>`}, nil},
-		{"/catalog", nil, []string{`aria-label="This place"`}}, // one page only on this console: no row
-		{"/", nil, []string{`aria-label="This place"`}},
-		{"/health", []string{`<a href="/settings">Settings</a>`, `<a href="/health" aria-current="page">Health</a>`}, nil}, // CONSOLE-S2: Settings is its own page, so Health has a row
-	} {
-		_, body, _ := v2Get(t, h, c.target)
-		for _, w := range c.want {
-			if !strings.Contains(body, w) {
-				t.Errorf("%s: lacks %s", c.target, w)
-			}
-		}
-		for _, w := range c.absent {
-			if strings.Contains(body, w) {
-				t.Errorf("%s: has %s", c.target, w)
-			}
+	for _, target := range []string{"/sessions", "/audit", "/executions", "/catalog", "/", "/health"} {
+		_, body, _ := v2Get(t, h, target)
+		if strings.Contains(body, `aria-label="This place"`) || strings.Contains(body, `class="wrap subnav"`) {
+			t.Errorf("%s: the second row is back", target)
 		}
 	}
 }
@@ -172,7 +156,7 @@ func TestS1PlacesAndSectionsWithEverySource(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	for _, c := range []struct{ active, places, section string }{
+	for _, c := range []struct{ active, places, section string }{ // section: the row under the header is gone (CONSOLE-FIT-1); the field stays empty
 		{"overview", "Home=/*,Projects=/projects,History=/history,Settings=/settings", ""},
 		{"projects", "Home=/,Projects=/projects*,History=/history,Settings=/settings", "Projects=/projects*,Workspaces=/workspaces"},
 		{"workspaces", "Home=/,Projects=/projects*,History=/history,Settings=/settings", "Projects=/projects,Workspaces=/workspaces*"},
@@ -184,9 +168,6 @@ func TestS1PlacesAndSectionsWithEverySource(t *testing.T) {
 	} {
 		if got := str(navPlaces(c.active, true, true, true, true)); got != c.places {
 			t.Errorf("%q: places = %s, want %s", c.active, got, c.places)
-		}
-		if got := str(navSection(c.active, true, true, true, true)); got != c.section {
-			t.Errorf("%q: section = %s, want %s", c.active, got, c.section)
 		}
 	}
 	// no workspaces, no projects: Projects lands on the catalog; Settings is always its own page
@@ -216,7 +197,7 @@ func TestS1OnAPhoneThePlacesAreTheBottomBarAndTheDesktopHasThemInTheHeader(t *te
 	if b := body(".bar > nav"); strings.Contains(b, "fixed") {
 		t.Errorf("the desktop's nav is fixed: %q", b)
 	}
-	for _, sel := range []string{".bar > nav a[aria-current=\"page\"]", ".subnav a[aria-current=\"page\"]"} {
+	for _, sel := range []string{".bar > nav a[aria-current=\"page\"]"} {
 		if b := body(sel); !strings.Contains(b, "color: var(--primary)") {
 			t.Errorf("%s is not in the action colour: %q", sel, b)
 		}

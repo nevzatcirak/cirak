@@ -78,8 +78,8 @@
   /* type: system stack, one scale at a ratio of about 1.17 (12, 14, 16.4, 19.2 px) */
   --font: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  --fs-0: 0.75rem;
-  --fs-1: 0.875rem;
+  --fs-0: 0.9375rem;
+  --fs-1: 1rem;
   --fs-2: 1.025rem;
   --fs-3: 1.2rem;
 

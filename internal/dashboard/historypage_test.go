@@ -181,7 +181,7 @@ func TestS5RouteIsGetHeadOnlyAndTheOldListStaysWithItsFilters(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/sessions?archived=1", nil))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `aria-current="page">Sessions</a>`) {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `<h1 id="h-main">Sessions</h1>`) {
 		t.Errorf("the sessions list is gone: %d", w.Code)
 	}
 }

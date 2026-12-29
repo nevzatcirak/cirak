@@ -53,10 +53,10 @@ var currentItem = regexp.MustCompile(` aria-current="page"`)
 // The header is ONE piece of markup: the profile pages' header is the shell's, whatever the page, apart from which item is current.
 func TestProfilePagesUseTheSharedHeader(t *testing.T) {
 	pages := layoutPages(t, true)
-	// the section row is the one part that depends on the place (CONSOLE-S1): the rest of the header is the same everywhere
-	section := regexp.MustCompile(`(?s)<nav class="wrap subnav".*?</nav>`)
+	// the quiet link of the phone's header depends on the place (it is not drawn on Projects): the rest of the header is the same everywhere
+	quiet := regexp.MustCompile(`<a class="quiet" href="/projects">All projects</a>\n`)
 	hdr := func(body string) string {
-		return section.ReplaceAllString(currentItem.ReplaceAllString(between(t, body, `<header class="topbar">`, `</header>`), ""), "")
+		return quiet.ReplaceAllString(currentItem.ReplaceAllString(between(t, body, `<header class="topbar">`, `</header>`), ""), "")
 	}
 	want := hdr(pages["sessions"])
 	for _, name := range []string{"overview", "health", "audit", "profiles", "profile", "extensions", "worker-add"} {
@@ -64,9 +64,9 @@ func TestProfilePagesUseTheSharedHeader(t *testing.T) {
 		if got != want {
 			t.Errorf("%s: the header is not the shell's:\n--- got\n%s\n--- want\n%s", name, got, want)
 		}
-		for _, w := range []string{`id="operator"`, `id="instance"`, `Connector token expiry`, `tok-row`} {
-			if !strings.Contains(got, w) {
-				t.Errorf("%s: the header lacks %q", name, w)
+		for _, w := range []string{`id="operator"`, `id="instance"`, `<details`} { // CONSOLE-FIT-1: the more menu is gone, who and where are rows of Settings
+			if strings.Contains(got, w) {
+				t.Errorf("%s: the header still has %q", name, w)
 			}
 		}
 	}
@@ -75,11 +75,10 @@ func TestProfilePagesUseTheSharedHeader(t *testing.T) {
 // The current item is marked on the profile pages (and only there: the two other pages have no item of their own).
 func TestProfilePagesMarkTheirItemAsCurrent(t *testing.T) {
 	pages := layoutPages(t, true)
-	place := `<li><a href="/settings" aria-current="page">Settings</a></li>`           // the place (CONSOLE-S1) ...
-	page := `<li><a href="/profiles" aria-current="page">Accounts for agents</a></li>` // ... and its page in the section row
+	place := `<li><a href="/settings" aria-current="page">Settings</a></li>` // the place (CONSOLE-S1) ...
 	for _, name := range []string{"profiles", "profile"} {
-		if !strings.Contains(pages[name], place) || !strings.Contains(pages[name], page) || strings.Count(pages[name], ` aria-current="page"`) != 2 {
-			t.Errorf("%s: Settings and Accounts for agents are not the two current items", name)
+		if !strings.Contains(pages[name], place) || strings.Count(pages[name], ` aria-current="page"`) != 1 { // the section row is gone: Settings is the one current item
+			t.Errorf("%s: Settings is not the one current item", name)
 		}
 	}
 	for _, name := range []string{"extensions", "worker-add"} {
@@ -97,7 +96,7 @@ func TestTheMainMenuLinksToProfilesWhenTheStoreIsConfigured(t *testing.T) {
 			t.Errorf("%s: the menu does not link to /settings", name)
 		}
 		// the link is in the main navigation, which the phone shows as its bottom bar (CONSOLE-S1)
-		if !strings.Contains(body[strings.Index(body, `<nav aria-label="Main">`):strings.Index(body, `<details class="menu"`)], link) {
+		if !strings.Contains(body[strings.Index(body, `<nav aria-label="Main">`):strings.Index(body, `</header>`)], link) {
 			t.Errorf("%s: the Settings link is not in the main navigation", name)
 		}
 	}
