@@ -153,12 +153,13 @@ jobs:
           connect cirak-probe control "$server:8080" Succeeded
           # The denials are asked from pods that are Ready, never from a pod made for the check: kind's enforcer (kube-network-policies) accepts a packet
           # whose source IP it does not yet know as a pod, and a new pod's first connection can be that packet (run 52515366031: egress-denied reached the
-          # server). A deny counts only as TIMEOUT, the policy's drop; an exec that failed, REFUSED or OTHER is not a deny.
+          # server). A deny counts only as TIMEOUT, the policy's drop; an exec that failed, REFUSED or OTHER is not a deny. kubectl exec adds its own line to what it prints,
+          # "command terminated with exit code 1" (run 52525201012: the deny held, and the check read the two lines as one answer).
           # denied ns pod name target
           denied() {
             local out rc=0
             out=$(kubectl -n "$1" exec "pod/$2" -- /agnhost connect "$4" --timeout=5s 2>&1) || rc=$?
-            if [ "$rc" = 1 ] && [ "$out" = TIMEOUT ]; then echo "$3: $1/$2 to $4 dropped"; return 0; fi
+            if [ "$rc" = 1 ] && [ "$out" = "TIMEOUT"$'\n'"command terminated with exit code 1" ]; then echo "$3: $1/$2 to $4 dropped"; return 0; fi
             echo "::error::$3: $1/$2 to $4: exit $rc, $out (want exit 1, TIMEOUT)"; exit 1
           }
           # default deny: a pod of cirak-workspaces reaches nothing but DNS; DNS first, so a broken network does not pass for the policy
@@ -175,4 +176,5 @@ jobs:
         run: |
           kubectl get all,pvc,networkpolicy,resourcequota -A -o wide || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -80 || true
-          kubectl -n cirak describe deployment/cirak pods || true
+          kubectl -n cirak describe deployment/cirak || true
+          kubectl -n cirak describe pods || true
