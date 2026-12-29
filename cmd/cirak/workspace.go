@@ -213,6 +213,10 @@ func warnWorkRights(rep *report, ts *workspace.Templates) {
 // dockerModeLine says which row of ADR-038 A17 2.2 the filtered mode puts the person in (the identity request already refused anything but a rootless daemon behind the filter); the plain
 // mode says nothing new.
 func dockerModeLine(rep *report, s workspace.Settings) {
+	if s.DockerMode == workspace.DockerModeFiltered && s.DockerStateVolume != "" { // DOCKER-1b: ADR-038 A17 2.2a
+		rep.ok("workspace.docker.mode filtered, volume mode (the state volume %s): the daemon may run as root (ordinary Docker, Docker Desktop); no path of the host is bound, so a broken Cirak reaches only the volumes named here and what a workspace's container is given of them. It still holds every workspace's files in the state volume. A rootless daemon with binds is the safer way where you have one", s.DockerStateVolume)
+		return
+	}
 	if s.DockerMode == workspace.DockerModeFiltered {
 		rep.ok("workspace.docker.mode filtered: the socket answered as a filter in front of a ROOTLESS daemon (row 1 of ADR-038 A17 2.2: the wall is the operating system's, the filter a second); the daemon's own socket is not held by this process")
 	}
@@ -223,7 +227,11 @@ func dockerModeLine(rep *report, s workspace.Settings) {
 func daemonOf(d workspaceDeps, s workspace.Settings, bridgeUID uint32) (uint32, error) {
 	sock := strings.TrimPrefix(s.DockerHost, "unix://")
 	if s.DockerMode == workspace.DockerModeFiltered {
-		daemon, _, err := docker.ResolveFilteredDaemon(context.Background(), d.fs, sock, bridgeUID, d.peer)
+		volume := s.DockerStateVolume != ""
+		daemon, _, err := docker.ResolveFilteredDaemonMode(context.Background(), d.fs, sock, bridgeUID, d.peer, volume)
+		if err == nil && volume {
+			daemon = docker.VolumeDaemonUID // DOCKER-1b: the daemon is root's; the plane's lists name a uid that is nobody's
+		}
 		return daemon, err
 	}
 	return docker.CheckSocketOwner(d.fs, sock, bridgeUID)
@@ -232,8 +240,25 @@ func daemonOf(d workspaceDeps, s workspace.Settings, bridgeUID uint32) (uint32, 
 // filteredDaemonUID is the daemon's uid to hand to the provider in filtered mode: the one the startup check already learned from the filter's identity answer, so that the provider does
 // not ask again (FIX-2454-2); zero in the plain mode, where the daemon's uid is the socket's owner.
 func filteredDaemonUID(s workspace.Settings, daemon uint32) uint32 {
-	if s.DockerMode == workspace.DockerModeFiltered {
+	if s.DockerMode == workspace.DockerModeFiltered && s.DockerStateVolume == "" { // volume mode asks again (its daemon's uid is the name VolumeDaemonUID, not an answer)
 		return daemon
 	}
 	return 0
+}
+
+// volumeModeOf is the volume mode of the settings for the provider (DOCKER-1b): the state tree's path in the Bridge's container with its volume, the parts directory with its volume; nil
+// in the bind mode.
+func volumeModeOf(s workspace.Settings) *docker.VolumeMode {
+	if s.DockerStateVolume == "" {
+		return nil
+	}
+	return &docker.VolumeMode{StateDir: s.StateDir, StateVolume: s.DockerStateVolume, AppsDir: s.AppsDir, AppsVolume: s.DockerAppsVolume}
+}
+
+// uidMapFor is the uid map the provider reads: the daemon's own in the bind mode, the identity map (VolumeUIDMap) in volume mode, where the daemon runs as root and remaps nobody.
+func uidMapFor(d workspaceDeps, s workspace.Settings, bridgeUID uint32) docker.UIDMapSource {
+	if s.DockerStateVolume != "" {
+		return docker.VolumeUIDMap(bridgeUID)
+	}
+	return uidMapOf(d)
 }

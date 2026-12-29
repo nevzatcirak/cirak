@@ -136,3 +136,93 @@ func TestTheRuntimeHandsTheProviderTheDaemonsUIDOnlyInFilteredMode(t *testing.T)
 		}
 	}
 }
+
+// DOCKER-1b (task #2501): `cirak docker-filter --state-volume V [--apps-volume V]` is the filter of volume mode: no state directory, no bind; and its identity says so.
+func TestDockerFilterCommandVolumeModeFlags(t *testing.T) {
+	d := t.TempDir()
+	ok := []string{"--listen", filepath.Join(d, "f.sock"), "--upstream", filepath.Join(d, "u.sock")}
+	for name, c := range map[string]struct {
+		extra []string
+		want  int // exit code of the argument check: 2 is usage, anything else got past it
+	}{
+		"state volume alone":         {[]string{"--state-volume", "cirak-state"}, -1},
+		"both volumes":               {[]string{"--state-volume", "cirak-state", "--apps-volume", "cirak-apps"}, -1},
+		"no state dir and no volume": {nil, 2},
+		"a volume and a state dir":   {[]string{"--state-volume", "cirak-state", "--state-dir", "/var/lib/x"}, 2},
+		"a volume and an apps dir":   {[]string{"--state-volume", "cirak-state", "--apps-dir", "/opt/apps"}, 2},
+		"a volume and no link check": {[]string{"--state-volume", "cirak-state", "--no-link-check"}, 2},
+		"the apps volume alone":      {[]string{"--apps-volume", "cirak-apps"}, 2},
+		"a name with a slash":        {[]string{"--state-volume", "a/b"}, 2},
+		"the same volume twice":      {[]string{"--state-volume", "v", "--apps-volume", "v"}, 2},
+		"a name with a space":        {[]string{"--state-volume", "a b"}, 2},
+	} {
+		var out, errb bytes.Buffer
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel() // an argument that passes is served at once and stopped: it must not block
+		code := runDockerFilterCtx(ctx, append(append([]string{}, ok...), c.extra...), &out, &errb)
+		if (c.want == 2) != (code == 2) {
+			t.Errorf("%s: exit %d (%s), want usage=%v", name, code, errb.String(), c.want == 2)
+		}
+	}
+}
+
+// DOCKER-1b (task #2501): the settings become the provider's volume mode, its uid map, the named daemon uid and the config check's words.
+func TestVolumeModeOfTheSettings(t *testing.T) {
+	plain := workspace.Settings{Provider: "docker", DockerMode: workspace.DockerModeFiltered, StateDir: "/var/lib/cirak/ws"}
+	if volumeModeOf(plain) != nil {
+		t.Error("the bind mode has a volume mode")
+	}
+	vol := plain
+	vol.DockerStateVolume, vol.DockerAppsVolume, vol.AppsDir = "cirak-state", "cirak-apps", "/opt/apps"
+	vm := volumeModeOf(vol)
+	if vm == nil || vm.StateDir != "/var/lib/cirak/ws" || vm.StateVolume != "cirak-state" || vm.AppsDir != "/opt/apps" || vm.AppsVolume != "cirak-apps" {
+		t.Fatalf("the volume mode: %+v", vm)
+	}
+	// the uid map is the identity one in volume mode (no remap on a root daemon), the daemon's own otherwise
+	m, err := uidMapFor(workspaceDeps{}, vol, 1000)("/x", 0)
+	if err != nil || len(m) != 2 || m[0].Inside != 1 || m[1].Inside != 1001 {
+		t.Errorf("the volume uid map: %+v %v", m, err)
+	}
+	called := false
+	d := workspaceDeps{uidMap: func(string, uint32) ([]docker.IDRange, error) { called = true; return nil, nil }}
+	_, _ = uidMapFor(d, plain, 1000)("/x", 1005)
+	if !called {
+		t.Error("the bind mode did not use the daemon's own map")
+	}
+	// the daemon's uid learned once is handed to the provider only in the bind mode
+	if got := filteredDaemonUID(vol, 1005); got != 0 {
+		t.Errorf("volume mode hands on %d", got)
+	}
+}
+
+func TestTheStartupCheckTakesARootDaemonOnlyInVolumeModeAndNamesItsUID(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "f.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"filter":true,"v":1,"rootless":false,"daemon_uid":0,"volume_mode":true}`))
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+	d := workspaceDeps{fs: filterFS{FS: docker.OSFS(), sock: sock}, peer: func(net.Conn) (uint32, error) { return 1007, nil }}
+	s := workspace.Settings{Provider: "docker", DockerHost: "unix://" + sock, DockerMode: workspace.DockerModeFiltered, DockerStateVolume: "cirak-state"}
+	if got, err := daemonOf(d, s, 1000); err != nil || got != docker.VolumeDaemonUID {
+		t.Errorf("volume mode, a root daemon: %d %v", got, err)
+	}
+	s.DockerStateVolume = ""
+	if _, err := daemonOf(d, s, 1000); err == nil {
+		t.Error("the bind mode took a root daemon (and a filter in volume mode)")
+	}
+}
+
+func TestConfigCheckSaysWhatVolumeModeIs(t *testing.T) {
+	var out bytes.Buffer
+	dockerModeLine(&report{out: &out}, workspace.Settings{Provider: "docker", DockerMode: workspace.DockerModeFiltered, DockerStateVolume: "cirak-state"})
+	for _, want := range []string{"volume mode", "cirak-state", "no path of the host is bound", "reaches only"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the line lacks %q: %q", want, out.String())
+		}
+	}
+}

@@ -27,6 +27,8 @@ type FilterIdentity struct {
 	V         int    `json:"v"`
 	Rootless  bool   `json:"rootless"`
 	DaemonUID uint32 `json:"daemon_uid"`
+	// VolumeMode says the filter is in volume mode (DOCKER-1b): it admits volume mounts and no bind, which is the only way a daemon that runs as root is taken.
+	VolumeMode bool `json:"volume_mode"`
 }
 
 // CheckFilterSocket is CheckSocket for the filter's socket: the same refusals (a rootful name, a link, not a socket, root's, the Bridge's own, open to others, a directory above that others
@@ -78,10 +80,16 @@ func (e *Engine) FilterIdentity(ctx context.Context) (FilterIdentity, error) {
 	return id, nil
 }
 
-// ResolveFilteredDaemon is the whole check of a filtered daemon: the socket's file (CheckFilterSocket), the peer of the connection (the socket's owner, never root or the Bridge), the
-// identity request, and what it says: a rootless daemon (a rootful one waits for volume mode, DF-1b) whose user is neither root nor the Bridge. It returns the daemon's uid, the user the
-// state directory's access lists name, and the filter's uid.
+// ResolveFilteredDaemon is ResolveFilteredDaemonMode for the bind mode (a rootless daemon).
 func ResolveFilteredDaemon(ctx context.Context, fs FS, socket string, bridgeUID uint32, peer func(net.Conn) (uint32, error)) (daemon, filter uint32, err error) {
+	return ResolveFilteredDaemonMode(ctx, fs, socket, bridgeUID, peer, false)
+}
+
+// ResolveFilteredDaemonMode is the whole check of a filtered daemon: the socket's file (CheckFilterSocket), the peer of the connection (the socket's owner, never root or the Bridge), the
+// identity request, and what it says. The mode must be the same on both sides (the filter's volume_mode is the Bridge's volume). In the bind mode the daemon is rootless and its user is
+// neither root, the Bridge nor the filter; in volume mode a daemon that runs as root is taken too, and then its uid is 0, which is what the state directory's lists never name (no path
+// of the host is bound). It returns the daemon's uid and the filter's.
+func ResolveFilteredDaemonMode(ctx context.Context, fs FS, socket string, bridgeUID uint32, peer func(net.Conn) (uint32, error), volume bool) (daemon, filter uint32, err error) {
 	filter, err = CheckFilterSocket(fs, socket, bridgeUID)
 	if err != nil {
 		return 0, 0, err
@@ -92,8 +100,17 @@ func ResolveFilteredDaemon(ctx context.Context, fs FS, socket string, bridgeUID 
 	if err != nil {
 		return 0, 0, err
 	}
+	if id.VolumeMode != volume {
+		return 0, 0, refuseSocket() // the two ends are not in the same mode: nothing would work, and a bind filter must not be taken for a volume one
+	}
 	if !id.Rootless {
-		return 0, 0, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonDaemonNotRootless}
+		if !volume {
+			return 0, 0, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonDaemonNotRootless}
+		}
+		if id.DaemonUID != 0 { // a daemon that is not rootless and says it belongs to a user: not understood
+			return 0, 0, refuseSocket()
+		}
+		return 0, filter, nil
 	}
 	if id.DaemonUID == 0 || id.DaemonUID == bridgeUID || id.DaemonUID == filter { // the filter's uid is the socket's owner and is not the daemon's (ADR-038 A17 2.4: two uids)
 		return 0, 0, refuseSocket()

@@ -33,11 +33,21 @@ type Filter struct {
 	appsDir  string // the one bind source outside stateDir (VP1), read-only at AppsMount
 	rootDir  string // when set, a bind source is looked at on the file system: every component below rootDir must exist and not be a symlink
 	off      map[string]bool
+	vol      *volumeFilter // DOCKER-1b: volume mode, or nil
 
 	mu       sync.Mutex
 	admitted []string
 	refused  []string
 	rules    []string // the rule that refused each call, in order
+}
+
+// volumeFilter is the filter's volume mode (DF-1b): the names of the two volumes it admits mounts of.
+type volumeFilter struct{ state, apps string }
+
+// NewVolumeFilter is the filter of volume mode, for a daemon that runs as root: no bind at all; a mount is of the state volume with a Subpath inside the workspace's own part of it, or of the
+// parts volume, read-only and whole. The tree is not read (there is none to look at: the daemon owns the volumes), so there is no link check; the Subpath is resolved by the daemon.
+func NewVolumeFilter(stateVolume, appsVolume string) *Filter {
+	return &Filter{vol: &volumeFilter{state: stateVolume, apps: appsVolume}}
 }
 
 // NewFilter makes the filter for one state directory. appsDir is the parts directory mounted read-only at AppsMount ("" for none); rootDir is the root under which the link check looks at
@@ -400,6 +410,9 @@ func (f *Filter) createBody(raw []byte, name string) string {
 // mount admits one mount: a bind with the four keys, a known target, a source in the state directory (or the read-only parts directory) that is not reached through a symlink.
 func (f *Filter) mount(m any, id string) string {
 	mm, _ := m.(map[string]any)
+	if f.vol != nil {
+		return f.volumeMount(mm, id)
+	}
 	if f.rule("mount-type") && mm["Type"] != "bind" {
 		return "mount-type"
 	}
@@ -427,6 +440,66 @@ func (f *Filter) mount(m any, id string) string {
 		return "mount-link"
 	}
 	return ""
+}
+
+// volumeMount admits one mount in volume mode (DF-1b): of type volume, with the closed keys, of the parts volume (read-only, whole, at the parts' own target) or of the state volume with a
+// Subpath that begins with the workspace's own id and a slash, has more after it, and no empty, dot or dot-dot segment, no NUL and no leading slash. Nothing else of VolumeOptions.
+func (f *Filter) volumeMount(mm map[string]any, id string) string {
+	if f.rule("mount-type") && mm["Type"] != "volume" {
+		return "mount-type"
+	}
+	for k := range mm {
+		switch k {
+		case "Type", "Source", "Target", "ReadOnly", "VolumeOptions":
+		default:
+			if f.rule("mount-key") {
+				return "mount-key"
+			}
+		}
+	}
+	src, _ := mm["Source"].(string)
+	tgt, _ := mm["Target"].(string)
+	vo, hasVO := mm["VolumeOptions"]
+	switch {
+	case f.vol.apps != "" && src == f.vol.apps:
+		if f.rule("mount-source") && mm["ReadOnly"] != true {
+			return "mount-source"
+		}
+		if hasVO && f.rule("mount-key") {
+			return "mount-key"
+		}
+		if f.rule("mount-target") && tgt != AppsMount {
+			return "mount-target"
+		}
+	case f.vol.state != "" && src == f.vol.state:
+		opts, _ := vo.(map[string]any)
+		for k := range opts {
+			if k != "Subpath" && f.rule("mount-key") {
+				return "mount-key"
+			}
+		}
+		sub, _ := opts["Subpath"].(string)
+		if f.rule("mount-source") && !ownSubpath(sub, id) {
+			return "mount-source"
+		}
+		if f.rule("mount-target") && !filterTargetOK(tgt) {
+			return "mount-target"
+		}
+	default:
+		if f.rule("mount-source") {
+			return "mount-source"
+		}
+	}
+	return ""
+}
+
+// ownSubpath says sub is a path inside the workspace's own part of the state volume: `<id>/` and more, every segment a plain name.
+func ownSubpath(sub, id string) bool {
+	if id == "" || !strings.HasPrefix(sub, id+"/") || strings.ContainsRune(sub, 0) {
+		return false
+	}
+	rest := strings.TrimPrefix(sub, id+"/")
+	return rest != "" && !hasDotSegment(rest)
 }
 
 // noSymlinkBelow looks at the file system: every component of src below root exists and is not a symlink. (A check at one moment: the daemon resolves a bind source at the container's
@@ -610,7 +683,7 @@ func (f *Filter) Handler(upstream string) http.Handler {
 
 // answerIdentity tells the Bridge that this is a filter and what is behind it: the daemon's SecurityOptions (rootless or not) from GET /info, and the owner of the daemon's socket.
 func (f *Filter) answerIdentity(w http.ResponseWriter, r *http.Request, tr http.RoundTripper, upstream string) {
-	id := FilterIdentity{Filter: true, V: 1}
+	id := FilterIdentity{Filter: true, V: 1, VolumeMode: f.vol != nil}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "http://daemon/info", nil)
 	if err == nil {
 		if resp, rerr := tr.RoundTrip(req); rerr == nil {

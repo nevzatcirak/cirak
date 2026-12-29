@@ -33,6 +33,8 @@ type Config struct {
 	// Filtered is workspace.docker.mode filtered (DOCKER-1 DF-2): Socket is the filter's, accepted by its owner and its identity answer; the daemon's uid, which the state directory's access
 	// lists name, is the filter's to tell.
 	Filtered bool
+	// Volume is volume mode (DOCKER-1b): for a daemon that runs as root, with no path of the host named. Only with Filtered; every bind of the state tree is sent as a mount of a volume.
+	Volume *VolumeMode
 	// DaemonUID, with Filtered, is the daemon's uid the caller already learned from the filter's identity answer: the provider then does not ask again (FIX-2454-2, review #2487 P3-3).
 	DaemonUID     uint32
 	Templates     *workspace.Templates
@@ -383,9 +385,12 @@ func New(cfg Config) (*Provider, error) {
 	if err := checkAppsDir(cfg.FS, cfg.AppsDir, cfg.StateDir, cfg.BridgeUID); err != nil {
 		return nil, err
 	}
+	if cfg.Volume != nil && !cfg.Filtered {
+		return nil, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonInvalidSpec} // volume mode is the filter's: a root daemon is never reached without it
+	}
 	var owner, daemon uint32 // the socket's owner (the peer of every connection) and the daemon's user (the state directory's one named entry)
 	var err error
-	if cfg.Filtered && cfg.DaemonUID != 0 {
+	if cfg.Filtered && cfg.DaemonUID != 0 && cfg.Volume == nil {
 		// the identity was asked once by the caller (the startup check) and is passed on: the socket is checked again by its file, never asked again
 		owner, err = CheckFilterSocket(cfg.FS, cfg.Socket, cfg.BridgeUID)
 		daemon = cfg.DaemonUID
@@ -393,7 +398,7 @@ func New(cfg Config) (*Provider, error) {
 			err = refuseSocket()
 		}
 	} else if cfg.Filtered {
-		daemon, owner, err = ResolveFilteredDaemon(context.Background(), cfg.FS, cfg.Socket, cfg.BridgeUID, cfg.Peer)
+		daemon, owner, err = ResolveFilteredDaemonMode(context.Background(), cfg.FS, cfg.Socket, cfg.BridgeUID, cfg.Peer, cfg.Volume != nil)
 	} else {
 		owner, err = checkSocketOwner(cfg.FS, cfg.Socket, cfg.BridgeUID)
 		daemon = owner
@@ -401,10 +406,13 @@ func New(cfg Config) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.Volume != nil {
+		daemon = VolumeDaemonUID // DOCKER-1b: the daemon is root's; the lists of the plane name a uid that is nobody's (VolumeDaemonUID)
+	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	p := &Provider{cfg: cfg, daemonUID: daemon, eng: NewEngine(cfg.Socket, peerCheck(cfg.Peer, cfg.BridgeUID, owner)), fwds: map[workspace.ID]Forwarder{}, cfwds: map[workspace.ID]Forwarder{}}
+	p := &Provider{cfg: cfg, daemonUID: daemon, eng: newEngineFor(cfg, peerCheck(cfg.Peer, cfg.BridgeUID, owner)), fwds: map[workspace.ID]Forwarder{}, cfwds: map[workspace.ID]Forwarder{}}
 	if cfg.OpenCode != nil && cfg.OpenCode.ExecRelay { // A3 UP2: the copies above are this provider's own
 		cfg.OpenCode.Upstream = p.relayUpstream(OpenCodePort)
 	}
@@ -480,6 +488,12 @@ func (p *Provider) verify(ctx context.Context) error {
 			}
 		}
 		return fail(err)
+	}
+	if p.cfg.Volume != nil { // DOCKER-1b: a daemon that runs as root is taken in volume mode: the filter admits no bind, so there is no path of the host to reach
+		p.mu.Lock()
+		p.ok, p.swap = true, i.SwapLimit
+		p.mu.Unlock()
+		return nil
 	}
 	for _, o := range i.SecurityOptions {
 		if o == "name=rootless" {
@@ -1332,4 +1346,12 @@ func (p *Provider) containerUIDFor(ctx context.Context, id workspace.ID) (uint32
 // ContainerUID is the exported form for the Bridge's own helpers (the session directory check of the ensurer).
 func (p *Provider) ContainerUID(ctx context.Context, id workspace.ID) (uint32, error) {
 	return p.containerUIDFor(ctx, id)
+}
+
+// newEngineFor is the engine of a provider: the volume mode's when it has one.
+func newEngineFor(cfg Config, check func(net.Conn) error) *Engine {
+	if cfg.Volume != nil {
+		return NewEngineVolume(cfg.Socket, check, *cfg.Volume)
+	}
+	return NewEngine(cfg.Socket, check)
 }

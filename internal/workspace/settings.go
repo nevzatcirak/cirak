@@ -19,6 +19,10 @@ const (
 	// EnvDockerMode (DOCKER-1 DF-2, ADR-038 A17 2.4) is workspace.docker.mode: "rootless" (the default: the socket is the rootless daemon's own, accepted by its access list) or "filtered" (the
 	// socket is the filter's, accepted by its owner and its identity answer). Docker provider only.
 	EnvDockerMode = "CIRAK_WORKSPACE_DOCKER_MODE"
+	// EnvDockerStateVolume and EnvDockerAppsVolume (DOCKER-1b, ADR-038 A17 2.2a) are workspace.docker.state_volume and workspace.docker.apps_volume: volume mode, for a daemon that runs as root.
+	// The state tree is the named volume the Bridge's container mounts at workspace.state_dir, and the parts directory the other one; no path of the host is ever named. Filtered mode only.
+	EnvDockerStateVolume = "CIRAK_WORKSPACE_DOCKER_STATE_VOLUME"
+	EnvDockerAppsVolume  = "CIRAK_WORKSPACE_DOCKER_APPS_VOLUME"
 	// EnvAppsDir (WIRE-1a, task #1508) is the sixth key: the operator's directory of Cirak's parts (ADR-038 A1 VP1), optional with the docker provider.
 	EnvAppsDir = "CIRAK_WORKSPACE_APPS_DIR"
 	// EnvProfileSecrets (SECRETS-KEY, task #1592, D98) is the seventh key, workspace.profile_secrets: "1" opens the secrets gate of ADR-038 A2 section 5, "0" or unset keeps it
@@ -49,6 +53,8 @@ type Settings struct {
 	ArtifactDir   string
 	DockerHost    string
 	DockerMode    string // workspace.docker.mode: rootless (the default) or filtered
+	// DockerStateVolume and DockerAppsVolume are volume mode (DOCKER-1b); empty: the bind mode.
+	DockerStateVolume, DockerAppsVolume string
 	// AppsDir is the host directory of Cirak's parts volume (VP1): bin/cirak-ws-run, bin/claude and the other apps, pinned by digest in the template. Empty: no workspace
 	// gets apps, and a Claude run in a workspace is refused with the closed reason apps_volume.
 	AppsDir string
@@ -150,13 +156,15 @@ const (
 	DockerModeFiltered = "filtered"
 )
 
+var volumeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
+
 var dockerSocketPath = regexp.MustCompile(`^/[A-Za-z0-9._/@+-]+$`)
 
 // SettingsFromEnv validates the keys. A key that is set is checked whatever the provider; docker needs the four others; kubernetes is refused until K1
 // exists; workspace.docker.host is the unix:// socket of the rootless daemon (never the rootful /var/run/docker.sock), and only with the docker provider.
 // The socket's owner is W2's check.
 func SettingsFromEnv(env func(string) string) (Settings, error) {
-	s := Settings{Provider: env(EnvProvider), TemplatesFile: env(EnvTemplatesFile), StateDir: env(EnvStateDir), ArtifactDir: env(EnvArtifactDir), DockerHost: env(EnvDockerHost), DockerMode: env(EnvDockerMode), AppsDir: env(EnvAppsDir)}
+	s := Settings{Provider: env(EnvProvider), TemplatesFile: env(EnvTemplatesFile), StateDir: env(EnvStateDir), ArtifactDir: env(EnvArtifactDir), DockerHost: env(EnvDockerHost), DockerMode: env(EnvDockerMode), DockerStateVolume: env(EnvDockerStateVolume), DockerAppsVolume: env(EnvDockerAppsVolume), AppsDir: env(EnvAppsDir)}
 	switch s.Provider {
 	case "":
 		s.Provider = DefaultKind
@@ -251,6 +259,28 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 		}
 	default:
 		return Settings{}, errors.New("workspace.docker.mode must be rootless or filtered")
+	}
+	if s.DockerStateVolume != "" || s.DockerAppsVolume != "" {
+		if s.Provider != "docker" {
+			return Settings{}, errors.New("workspace.docker.state_volume and workspace.docker.apps_volume are only for workspace.provider docker")
+		}
+		for _, p := range []struct{ key, v string }{{"workspace.docker.state_volume", s.DockerStateVolume}, {"workspace.docker.apps_volume", s.DockerAppsVolume}} {
+			if p.v != "" && !volumeName.MatchString(p.v) {
+				return Settings{}, errors.New(p.key + " must be a Docker volume name: letters, digits, underscore, dot and dash, at most 64, starting with a letter or digit")
+			}
+		}
+		switch {
+		case s.DockerMode != DockerModeFiltered:
+			return Settings{}, errors.New("workspace.docker.state_volume and workspace.docker.apps_volume are only with workspace.docker.mode filtered (volume mode is the filter's)")
+		case s.DockerStateVolume == "":
+			return Settings{}, errors.New("workspace.docker.apps_volume needs workspace.docker.state_volume")
+		case s.DockerAppsVolume != "" && s.AppsDir == "":
+			return Settings{}, errors.New("workspace.docker.apps_volume needs workspace.apps_dir (the path the parts volume is mounted at in the Bridge's container)")
+		case s.DockerAppsVolume == "" && s.AppsDir != "":
+			return Settings{}, errors.New("workspace.apps_dir needs workspace.docker.apps_volume in volume mode (no path of the host is bound)")
+		case s.DockerAppsVolume == s.DockerStateVolume:
+			return Settings{}, errors.New("workspace.docker.state_volume and workspace.docker.apps_volume must be two different volumes")
+		}
 	}
 	if s.DockerHost != "" {
 		if s.Provider != "docker" {

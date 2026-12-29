@@ -265,3 +265,27 @@ func TestTheDocsSayHowTheFirstStartGoesAndWhatOrdinaryDockerMustKnow(t *testing.
 		}
 	}
 }
+
+// DOCKER-1b (task #2501): the records say what volume mode is, what a broken Cirak can reach on a daemon that runs as root, and what the person is told; the CONTRACTS name the keys.
+func TestTheRecordsSayWhatVolumeModeIsAndWhatABrokenCirakReaches(t *testing.T) {
+	norm := func(p string) string { return strings.Join(strings.Fields(read(t, p)), " ") }
+	a17 := norm("docs/adr/ADR-038-A17-cirak-in-a-container-as-the-first-way-to-install.md")
+	for _, want := range []string{"**DOCKER-1b (volume mode) is partly built**", "What a broken Cirak can reach on a daemon that runs as root", "the filter admits no bind", "Docker Engine 26.0", "API v1.45",
+		"every workspace's files", "VolumeDaemonUID", "a template's user is a uid from 65536"} {
+		if !strings.Contains(a17, want) {
+			t.Errorf("ADR-038 A17 does not say %q", want)
+		}
+	}
+	c := norm("docs/CONTRACTS.md")
+	for _, want := range []string{"`workspace.docker.state_volume` (`CIRAK_WORKSPACE_DOCKER_STATE_VOLUME`)", "`workspace.docker.apps_volume` (`CIRAK_WORKSPACE_DOCKER_APPS_VOLUME`)", "--state-volume", "`volume_mode`"} {
+		if !strings.Contains(c, want) {
+			t.Errorf("CONTRACTS.md does not say %q", want)
+		}
+	}
+	doc := norm("docs/deploy/CIRAK_CONTAINER.md")
+	for _, want := range []string{"## Ordinary Docker and Docker Desktop: volume mode", "Docker Engine 26", "No path of the host", "rootless daemon is the safer way"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("CIRAK_CONTAINER.md does not say %q", want)
+		}
+	}
+}
