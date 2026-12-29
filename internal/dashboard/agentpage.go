@@ -27,6 +27,10 @@ type agentPageView struct {
 	Work *agentWork
 	Tab  string
 	Href string
+	// CONSOLE-FIT-3: the request to merge that waits for this agent (MRG-2, the same card as Home's), and the Changes tab's label and sentence title.
+	Merge        *mergeAskView
+	ChangesLabel string // "Changes, 3 files"; "" when the tab is not offered
+	ChangesTitle string // "Hopper changed 3 files"
 }
 
 // projectWriteWords are the second segments of the project's write templates; the gate never reads such a path as an agent's page (internal/console/gate.go keeps the same three).
@@ -72,7 +76,13 @@ func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws
 				if v.Job == "" && v.Work != nil {
 					v.Job = cleanJobTitle(v.Work.Title)
 				}
-				if tab == agentTabChanges && v.Work != nil && v.Work.ChangesLabel != "" {
+				v.Merge = agentAsk(m, project, ws, a.Name, d.now())
+				if n := agentChangedFiles(v.Work, v.Merge); n > 0 {
+					v.ChangesLabel, v.ChangesTitle = "Changes, "+agentCount(n, "file", "files"), v.Name+" changed "+agentCount(n, "file", "files")
+				} else if v.Merge != nil {
+					v.ChangesLabel, v.ChangesTitle = "Changes", "What "+v.Name+" changed"
+				}
+				if tab == agentTabChanges && v.ChangesLabel != "" {
 					v.Tab = agentTabChanges
 				}
 				switch {
@@ -101,4 +111,17 @@ func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws
 		}
 	}
 	return nil, false
+}
+
+// agentChangedFiles is the count of the Changes tab: the files the session's model counted, else the files of the pull request a waiting request would merge, else 0.
+func agentChangedFiles(w *agentWork, ask *mergeAskView) int {
+	if w != nil {
+		if n := len(w.Changes) + w.ChangesMore; n > 0 {
+			return n
+		}
+	}
+	if ask != nil {
+		return ask.Files
+	}
+	return 0
 }

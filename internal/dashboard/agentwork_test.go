@@ -87,16 +87,17 @@ func TestFit2WhatItDidIsTheAnswerAndTheStepsOfTheNewestRun(t *testing.T) {
 func TestFit2TheChangesTabListsTheFilesWithTheirCountsAndNoDiff(t *testing.T) {
 	body := fit2Get(t, fit2Source(fit2Model()), s4Agents(), Options{}, "/projects/login-keycloak/main/kindi?tab=changes")
 	for _, want := range []string{
-		`<span class="hrow-text mono">internal/refusal.go</span><span class="hrow-when">&#43;24 −6</span>`,
-		`<span class="hrow-text mono">internal/refusal_test.go</span><span class="hrow-when">written, &#43;88</span>`,
-		`<span class="hrow-text mono">x.go</span></li>`, // an edit that could not be counted has no counts, never "+0 −0"
-		`aria-current="page">Changes, 3 files</a>`,
+		`<span class="hrow-text">internal/refusal.go</span><span class="hrow-when">&#43;24 −6</span>`,
+		`<span class="hrow-text">internal/refusal_test.go</span><span class="hrow-when">written, &#43;88</span>`,
+		`<span class="hrow-text">x.go</span></li>`, // an edit that could not be counted has no counts, never "+0 −0"
+		`<h1 id="h-main" class="agent-big">Kindi changed 3 files</h1>`, `<p class="back"><a href="/projects/login-keycloak/main/kindi">Kindi</a></p>`,
+		`<p class="agent-sum">Sign-in works. A second person is refused, as it should be.</p>`, // CONSOLE-FIT-3: C-Changes has the agent's own summary under the title
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the changes tab lacks %q", want)
 		}
 	}
-	for _, bad := range []string{"Read 6 files", "Its job, from Chat", "Sign-in works", "+0", "&#43;0"} {
+	for _, bad := range []string{"Read 6 files", "Its job, from Chat", "+0", "&#43;0", "Working for", "data-act=", "dashboard-wsactions.js", "dashboard-merge.js"} {
 		if strings.Contains(body, bad) {
 			t.Errorf("the changes tab shows %q", bad)
 		}

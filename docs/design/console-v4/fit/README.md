@@ -30,3 +30,20 @@
   - header: `--tint-info`;
   - job box: `--surface-low`;
   - the "what it does now" square: `--primary`.
+
+## CONSOLE-FIT-3 (D190): Merge on the Changes tab
+
+`Agent-390*.png` and `Changes-390*.png` were made again by the same server, which now also holds a request of MRG-2 that waits for Hopper. They show three things.
+
+- **The Changes tab is `C-Changes`:**
+  - back to the agent, then the title as a sentence ("Hopper changed 3 files");
+  - the agent's own summary;
+  - the files in the text font at 16 px, with their counts.
+- **A waiting request adds Home's card to the foot**, under the same rules (`askWaits`):
+  - the sentence of what Cirak checked;
+  - Merge, Decline and "See 3 files", and the commit;
+  - then Open in VS Code.
+  - There is no Stop on this tab. Merging is never a second way: the buttons post to the same route through the same script.
+- **The times and "Its job, from Chat" are 15 px.**
+
+How the changed lines themselves could be shown is a proposal, not code: `changed-lines-proposal.md`.

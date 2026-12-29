@@ -30,15 +30,14 @@ type agentChange struct{ Path, Value string }
 
 // agentWork is what the agent's page shows of its work. Nil: no session of the agent is listed, or its model cannot be read.
 type agentWork struct {
-	Answer       string
-	Steps        []agentStep
-	Now          string // what a run that has not ended does now, in a closed phrase; "" when not known
-	Changes      []agentChange
-	ChangesMore  int
-	ChangesLabel string // "Changes, 5 files"; "" when the session changed no file the model counted
-	Started      time.Time
-	Open         bool   // the newest run has not ended
-	Title        string // the session's title, the one Chat gave (raw: the page cleans it as a job title)
+	Answer      string
+	Steps       []agentStep
+	Now         string // what a run that has not ended does now, in a closed phrase; "" when not known
+	Changes     []agentChange
+	ChangesMore int
+	Started     time.Time
+	Open        bool   // the newest run has not ended
+	Title       string // the session's title, the one Chat gave (raw: the page cleans it as a job title)
 }
 
 // agentSessionOf finds, in the Source's listing, the newest Claude session whose directory is the agent's work directory in the workspace wsID. ok is false when there is none.
@@ -113,9 +112,6 @@ func (d *dash) agentWorkFrom(m TranscriptModel, dir string) *agentWork {
 		w.Changes = append(w.Changes, agentChange{Path: p, Value: changeValue(c)})
 	}
 	w.ChangesMore += clampInt(m.ChangesMore, 0, 1<<20)
-	if n := len(w.Changes) + w.ChangesMore; n > 0 {
-		w.ChangesLabel = "Changes, " + agentCount(n, "file", "files")
-	}
 	return w
 }
 

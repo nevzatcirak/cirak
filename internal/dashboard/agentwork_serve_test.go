@@ -48,7 +48,10 @@ func TestFit2Serve(t *testing.T) {
 		{ID: fit2WS, Name: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true},
 		{ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Name: "login-keycloak-stuck-worker", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true}}}}
 	link := func(id string) (string, bool) { return "https://code.example/w/" + id + "/", true }
-	h := NewHandlerOptions(src, nil, Options{Projects: fakeProjectPages{m: ProjectPagesModel{Rows: []ProjectPageRow{row}}}, Workspaces: ws, WorkspaceCodeLink: link})
+	// CONSOLE-FIT-3: a request of MRG-2 waits for Hopper, so its Changes tab has the card
+	asks := []ProjectMergeAsk{{Project: "login-keycloak", Request: "0123456789abcdef0123456789abcdef", Workspace: "stuck-worker", Agent: "hopper", Title: "Stop a second Cirak before it touches the running one",
+		Head: "0123456789abcdef", Org: "acme", Repo: "cirak", State: "pending", At: now.Add(-time.Minute).UTC().Format(time.RFC3339), Expires: now.Add(29 * time.Minute).UTC().Format(time.RFC3339), PR: 42, Files: 3}}
+	h := NewHandlerOptions(src, nil, Options{Projects: fakeProjectPages{m: ProjectPagesModel{Rows: []ProjectPageRow{row}, Merges: asks}}, Workspaces: ws, WorkspaceCodeLink: link})
 	t.Logf("serving on %s", addr)
 	if err := http.ListenAndServe(addr, h); err != nil {
 		t.Fatal(err)
