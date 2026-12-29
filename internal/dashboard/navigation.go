@@ -17,6 +17,7 @@ var navGroups = map[string]string{
 	"projects":   "projects",
 	"workspaces": "projects",
 	"catalog":    "projects",
+	"history":    "history",
 	"sessions":   "history",
 	"executions": "history",
 	"audit":      "history",
@@ -46,7 +47,7 @@ func navPlaces(active string, profiles, workspaces, projects, signin bool) []nav
 	return []navItem{
 		{"Home", "/", g == "home"},
 		{"Projects", projectsHref, g == "projects"},
-		{"History", "/sessions", g == "history"},
+		{"History", historyRoute, g == "history"},
 		{"Settings", settingsHref, g == "settings"},
 	}
 }
@@ -72,6 +73,7 @@ func navSection(active string, profiles, workspaces, projects, signin bool) []na
 			add("Workspaces", workspacesRoute, "workspaces")
 		}
 	case "history":
+		add("Day by day", historyRoute, "history")
 		add("Sessions", "/sessions", "sessions")
 		add("Executions", "/executions", "executions")
 		add("Audit", "/audit", "audit")
