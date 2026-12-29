@@ -40,6 +40,7 @@ var commandHelp = []commandInfo{
 	{"docker-filter", "--listen SOCKET --upstream SOCKET --state-dir DIR [--apps-dir DIR]", "EXPERIMENTAL (ADR-038 A17): the one process that holds the Docker daemon's socket when Cirak runs in a container; it forwards only the calls the Docker provider makes, with closed bodies and every bind source under the state directory"},
 	{"container-init", "--config FILE --token-file FILE --tls-cert FILE --tls-key FILE --lock-dir DIR --listen IP:PORT --public-origin URL --principal NAME", "EXPERIMENTAL (ADR-038 A17): the first start of Cirak in a container: writes the configuration, a connector token (0600, never printed) and a certificate for the private address, once; starts nothing"},
 	{"container-health", "--addr IP:PORT --cert FILE", "EXPERIMENTAL (ADR-038 A17): the container's health check: a TLS handshake with the certificate container-init made, pinned; sends no request"},
+	{"node", "code | password reset", "for a computer that runs Cirak as a node (server.role: node): print the setup code of its page, or delete its password, end its sessions and make a new code (files only, the same user)"},
 	{"version", "", "print the version"},
 	{"serve", "", "run Cirak in the foreground (the default when no command is given, except on a terminal: there a bare cirak prints this help); a second start of the same configuration refuses and changes nothing"},
 	{"help", "", "print this list"},

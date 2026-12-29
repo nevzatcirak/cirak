@@ -976,6 +976,13 @@ func (e *Executor) Wait(ctx context.Context, id string) (execution.Execution, er
 	}
 }
 
+// ActiveExecution is the id of the execution that holds the session's guard now, or "" (MSG-1, ADR-043: the execution a waiting message waits behind).
+func (e *Executor) ActiveExecution(session string) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.busy[session]
+}
+
 // SessionGuard reports whether the in-process guard of a session is held and the
 // execution state behind it, like execution.Manager.SessionGuard.
 func (e *Executor) SessionGuard(session string) (held bool, state string) {

@@ -112,18 +112,18 @@ func TestAFilteredProviderNeedsTheFilterAndTakesTheDaemonsUIDFromIt(t *testing.T
 	fs := dfFS(sock, dfFilterUID)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	got, filterUID, err := ResolveFilteredDaemon(ctx, fs, sock, dfBridgeUID, peerIs(dfFilterUID))
+	got, filterUID, err := ResolveFilteredDaemon(ctx, fs, sock, dfBridgeUID, daemonUID, peerIs(dfFilterUID))
 	if err != nil || got != daemonUID || filterUID != dfFilterUID {
 		t.Fatalf("resolve: daemon %d filter %d %v", got, filterUID, err)
 	}
 	// a peer that is not the socket's owner is refused before any byte
-	if _, _, err := ResolveFilteredDaemon(ctx, fs, sock, dfBridgeUID, peerIs(4999)); err == nil {
+	if _, _, err := ResolveFilteredDaemon(ctx, fs, sock, dfBridgeUID, daemonUID, peerIs(4999)); err == nil {
 		t.Error("a connection whose peer is not the filter's uid was accepted")
 	}
 	// the daemon's own socket in filtered mode is refused: nothing answers the identity request
 	plain, _ := countingUpstream(t)
 	dfs := dfFS(plain, dfFilterUID)
-	if _, _, err := ResolveFilteredDaemon(ctx, dfs, plain, dfBridgeUID, peerIs(dfFilterUID)); err == nil {
+	if _, _, err := ResolveFilteredDaemon(ctx, dfs, plain, dfBridgeUID, daemonUID, peerIs(dfFilterUID)); err == nil {
 		t.Error("the daemon's own socket was accepted as a filter")
 	}
 	_ = workspace.CodeForbidden
@@ -145,7 +145,9 @@ func filteredConfig(t *testing.T, sock string, fs FS, filtered bool, peer uint32
 func TestTheProviderInFilteredModeTakesTheDaemonsUIDFromTheFilter(t *testing.T) {
 	sock, daemonUID := filterOverFakeDaemon(t)
 	fs := dfFS(sock, dfFilterUID)
-	p, err := New(filteredConfig(t, sock, fs, true, dfFilterUID))
+	cfg := filteredConfig(t, sock, fs, true, dfFilterUID)
+	cfg.DaemonUID = daemonUID
+	p, err := New(cfg)
 	if err != nil {
 		t.Fatalf("filtered: %v", err)
 	}
@@ -217,7 +219,7 @@ func TestEachPartOfTheIdentityAnswerHasItsOwnRefusal(t *testing.T) {
 	defer cancel()
 	good := `{"filter":true,"v":1,"rootless":true,"daemon_uid":1005}`
 	sock := fixedAnswer(t, good)
-	if daemon, filter, err := ResolveFilteredDaemon(ctx, dfFS(sock, dfFilterUID), sock, dfBridgeUID, peerIs(dfFilterUID)); err != nil || daemon != 1005 || filter != dfFilterUID {
+	if daemon, filter, err := ResolveFilteredDaemon(ctx, dfFS(sock, dfFilterUID), sock, dfBridgeUID, 1005, peerIs(dfFilterUID)); err != nil || daemon != 1005 || filter != dfFilterUID {
 		t.Fatalf("the good answer: %d %d %v", daemon, filter, err)
 	}
 	for name, body := range map[string]string{
@@ -231,7 +233,7 @@ func TestEachPartOfTheIdentityAnswerHasItsOwnRefusal(t *testing.T) {
 		"nothing":          ``,
 	} {
 		s := fixedAnswer(t, body)
-		if _, _, err := ResolveFilteredDaemon(ctx, dfFS(s, dfFilterUID), s, dfBridgeUID, peerIs(dfFilterUID)); err == nil {
+		if _, _, err := ResolveFilteredDaemon(ctx, dfFS(s, dfFilterUID), s, dfBridgeUID, 1005, peerIs(dfFilterUID)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -242,11 +244,11 @@ func TestTheDaemonsUIDIsNeverTheFiltersOwn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	same := fixedAnswer(t, `{"filter":true,"v":1,"rootless":true,"daemon_uid":1007}`)
-	if _, _, err := ResolveFilteredDaemon(ctx, dfFS(same, dfFilterUID), same, dfBridgeUID, peerIs(dfFilterUID)); err == nil {
+	if _, _, err := ResolveFilteredDaemon(ctx, dfFS(same, dfFilterUID), same, dfBridgeUID, 1007, peerIs(dfFilterUID)); err == nil {
 		t.Error("a daemon whose uid is the filter's own was accepted")
 	}
 	other := fixedAnswer(t, `{"filter":true,"v":1,"rootless":true,"daemon_uid":1005}`)
-	if d, _, err := ResolveFilteredDaemon(ctx, dfFS(other, dfFilterUID), other, dfBridgeUID, peerIs(dfFilterUID)); err != nil || d != 1005 {
+	if d, _, err := ResolveFilteredDaemon(ctx, dfFS(other, dfFilterUID), other, dfBridgeUID, 1005, peerIs(dfFilterUID)); err != nil || d != 1005 {
 		t.Errorf("another uid: %d %v", d, err)
 	}
 }
@@ -273,5 +275,31 @@ func TestAProviderGivenTheDaemonsUIDDoesNotAskTheFilterAgain(t *testing.T) {
 		if _, err := New(cfg); err == nil {
 			t.Errorf("a daemon uid of %s was accepted", name)
 		}
+	}
+}
+
+// D189 (DQ-R2482-1): the daemon's uid is the operator's configuration, never the filter's own word. The resolver returns the configured uid; a filter that reports another uid is refused (it is a
+// cross-check); a configured uid of root, the Bridge or the filter is refused before the filter is asked; a filtered provider with no uid given is refused (it does not learn one).
+func TestTheDaemonsUIDIsTheOperatorsAndTheFiltersWordIsOnlyACrossCheck(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	sock := fixedAnswer(t, `{"filter":true,"v":1,"rootless":true,"daemon_uid":1005}`)
+	fs := dfFS(sock, dfFilterUID)
+	if d, f, err := ResolveFilteredDaemon(ctx, fs, sock, dfBridgeUID, 1005, peerIs(dfFilterUID)); err != nil || d != 1005 || f != dfFilterUID {
+		t.Fatalf("the configured uid the filter confirms: %d %d %v", d, f, err)
+	}
+	for name, configured := range map[string]uint32{"another uid than the filter says": 1006, "none": 0, "root": 0, "the Bridge": dfBridgeUID, "the filter": dfFilterUID} {
+		if _, _, err := ResolveFilteredDaemon(ctx, fs, sock, dfBridgeUID, configured, peerIs(dfFilterUID)); err == nil {
+			t.Errorf("%s (%d): accepted", name, configured)
+		}
+	}
+	// a filter that says root, with root configured: still refused (root is never the daemon's user here)
+	rootSock := fixedAnswer(t, `{"filter":true,"v":1,"rootless":true,"daemon_uid":0}`)
+	if _, _, err := ResolveFilteredDaemon(ctx, dfFS(rootSock, dfFilterUID), rootSock, dfBridgeUID, 0, peerIs(dfFilterUID)); err == nil {
+		t.Error("root's daemon was accepted")
+	}
+	cfg := filteredConfig(t, sock, fs, true, dfFilterUID) // no DaemonUID given
+	if _, err := New(cfg); err == nil {
+		t.Error("a filtered provider with no configured daemon uid was accepted")
 	}
 }

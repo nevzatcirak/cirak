@@ -113,6 +113,7 @@ var Keys = []Key{
 	{Path: "workspace.state_dir", Env: "CIRAK_WORKSPACE_STATE_DIR", Guarded: true, AbsPath: true},
 	{Path: "workspace.artifact_dir", Env: "CIRAK_WORKSPACE_ARTIFACT_DIR", Guarded: true, AbsPath: true},
 	{Path: "workspace.docker.host", Env: "CIRAK_WORKSPACE_DOCKER_HOST", Guarded: true},
+	{Path: "workspace.docker.daemon_uid", Env: "CIRAK_WORKSPACE_DOCKER_DAEMON_UID", Guarded: true},          // D189: the daemon's uid is the operator's word (filtered mode)
 	{Path: "workspace.docker.mode", Env: "CIRAK_WORKSPACE_DOCKER_MODE", Guarded: true, Default: "rootless"}, // DOCKER-1 DF-2 (ADR-038 A17 2.4): rootless, or filtered (the socket is a filter's)
 	{Path: "workspace.apps_dir", Env: "CIRAK_WORKSPACE_APPS_DIR", Guarded: true, AbsPath: true},
 	{Path: "workspace.egress_proxy_image", Env: "CIRAK_WORKSPACE_EGRESS_PROXY_IMAGE", Guarded: true}, // D106: the egress proxy's image, name@sha256:<64 hex> (public: not a secret)
@@ -166,6 +167,10 @@ var Keys = []Key{
 	{Path: "machines.server_key_file", Env: "CIRAK_MACHINES_SERVER_KEY_FILE", Guarded: true, Secret: true, AbsPath: true},
 	{Path: "machines.host", Env: "CIRAK_MACHINES_HOST", Guarded: true},
 	{Path: "machines.pair_socket", Env: "CIRAK_MACHINES_PAIR_SOCKET", Guarded: true, AbsPath: true},
+	// ADR-042 A2 N0/N1/N2 (task #2496): the node form. server.role is main (today's Cirak, byte for byte) or node: the node refuses every key of the main form and opens one page on this computer only.
+	{Path: "server.role", Env: "CIRAK_ROLE", Guarded: true, Default: "main"},
+	{Path: "node.listen", Env: "CIRAK_NODE_LISTEN", Guarded: true, Default: "127.0.0.1:8080"},
+	{Path: "node.state_dir", Env: "CIRAK_NODE_STATE_DIR", Guarded: true, AbsPath: true},
 	{Path: "doctor.acknowledge", Env: "CIRAK_DOCTOR_ACKNOWLEDGE", Kind: List, List: Comma, Guarded: true},
 	// ADR-033 S1 (D55): the project registry. remote_allow is a list of GitHub ORGANISATION names (never a URL); clone_root and registry_dir are absolute
 	// directories; credential_file is a REFERENCE to the read-only token file (a secret reference, never read in S1); the two caps are integers.
