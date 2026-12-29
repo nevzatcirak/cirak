@@ -55,8 +55,23 @@ func (d *dash) healthWord(ctx context.Context) string {
 	if h.Version != "" {
 		word += ", version " + capText(h.Version, 40)
 	}
+	// START-SPACE (task #2505): the disk that holds the workspaces, said before a person presses Start; only the host check of that name counts, and only its two bad levels.
+	for _, n := range d.notices() {
+		if n.Label != diskNoticeLabel {
+			continue
+		}
+		switch n.Level {
+		case "refuse":
+			word += "; the disk is too full for agents"
+		case "warn":
+			word += "; the disk is nearly too full for agents"
+		}
+	}
 	return word
 }
+
+// diskNoticeLabel is the label of the host check that reads the free space of the disk holding the workspaces (cmd/cirak diskhealth.go).
+const diskNoticeLabel = "Disk for workspaces"
 
 const (
 	settingsRoute   = "/settings"

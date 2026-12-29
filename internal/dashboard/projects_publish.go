@@ -29,6 +29,9 @@ type ProjectPublish struct {
 	PublicOK  bool
 	Published []PublishedRow
 	Problem   bool // the project's record could not be read
+	// Merge (MRG-2) is "ask" when the project's merging from Chat is set to ask me each time ("" is off), MergeMethod its method, and Asks its last requests (the pending ones first).
+	Merge, MergeMethod string
+	Asks               []ProjectMergeAsk
 }
 
 // PublishedRow is one line of the last publishes.
@@ -65,6 +68,7 @@ type pubOneView struct {
 	Problem                       bool
 	FormOn                        bool
 	OperatorOn                    bool
+	Merge                         *pubMergeView // MRG-2: merging from Chat; nil where publishing is off for the project
 }
 
 type pubRowView struct {
@@ -105,12 +109,16 @@ func pubListViewOf(p *PublishPage, formOn bool) *pubListView {
 	return v
 }
 
-func pubOneViewOf(p *ProjectPublish, op *PublishPage, formOn bool) *pubOneView {
+func pubOneViewOf(project string, p *ProjectPublish, op *PublishPage, formOn bool) *pubOneView {
 	if p == nil || op == nil {
 		return nil
 	}
 	v := &pubOneView{Intro: pubSaidText, ForgetText: pubForgetText, PublicText: pubPublicText, On: p.On, PublicOK: p.PublicOK, OperatorOn: op.OperatorOn, Problem: p.Problem,
 		FormOn: formOn && !p.Problem && !op.Problem}
+	v.Merge = pubMergeViewOf(project, p, v.FormOn, time.Now())
+	if v.Merge != nil {
+		v.Merge.PublicOK, v.Merge.ProjectName = p.PublicOK, project
+	}
 	switch {
 	case p.On && !op.OperatorOn:
 		v.StateText = "Publishing is switched on for this project, but it is off for the whole Bridge: nothing is published."
@@ -192,6 +200,29 @@ var pubTemplates = strings.Join([]string{
 {{end}}</div>
 {{else}}<div class="card"><h2>Publishing</h2><p class="label">Publishing is not switched on for this Bridge (publish.enabled).</p></div>
 {{end}}{{end}}`,
+	`{{define "pubMergeCard"}}{{with .Merge}}<h3 id="pub-merge-h">Merging pull requests from Chat</h3>
+<p class="label">{{.Setting}}</p>
+{{if .Pending}}<ul class="needs" aria-label="Requests that wait for your yes">
+{{range .Pending}}<li class="need">{{if .Face}}<img class="face" src="{{.Face}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div class="need-body"><h4 class="need-title">{{.Title}}</h4><p class="need-sub">{{.Sub}}</p><p class="need-acts"><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Project}}" data-request="{{.Request}}" hidden>Merge</button> <button class="btn" type="button" data-merge="decline" data-project="{{.Project}}" data-request="{{.Request}}" hidden>Decline</button> <a class="btn" href="{{.SeeHref}}" rel="noopener noreferrer">See {{.FilesText}}</a> <span class="label">Commit <code>{{.Commit}}</code></span></p><p class="label" role="status" aria-live="polite" data-merge-result></p></div></li>
+{{end}}</ul>
+{{end}}{{if .FormOn}}<form id="pub-merge-form" class="pform" data-project="{{.ProjectName}}" data-public="{{if .PublicOK}}1{{else}}0{{end}}" action="/projects/{{.ProjectName}}/publish" method="post">
+<fieldset>
+<legend>Merging from Chat is {{if .Ask}}set to ask you each time{{else}}off{{end}}</legend>
+<div class="field"><label><input type="radio" name="pub-merge" value="off"{{if not .Ask}} checked{{end}}> Off</label></div>
+<div class="field"><label><input type="radio" name="pub-merge" value="ask"{{if .Ask}} checked{{end}}> Ask me each time</label></div>
+<div class="field"><label for="pub-merge-method">Way of merging</label> <select id="pub-merge-method" class="input"><option value="squash"{{if eq .Method "squash"}} selected{{end}}>Squash (one commit)</option><option value="merge"{{if eq .Method "merge"}} selected{{end}}>Merge commit</option><option value="rebase"{{if eq .Method "rebase"}} selected{{end}}>Rebase</option></select></div>
+<p class="label">{{.Before}}</p>
+<p class="label">{{.Stolen}}</p>
+<p class="label">{{.Cannot}}</p>
+<p><button class="btn btn--primary" type="submit" id="pub-merge-go" hidden>Save</button></p>
+</fieldset>
+<p class="label" id="pub-merge-result" role="status" aria-live="polite"></p>
+</form>
+{{end}}{{if .Done}}<h4>Last requests</h4>
+<ul class="srows" aria-label="Last requests to merge">
+{{range .Done}}<li><span class="srow"><span class="sname">{{.Title}}</span><span class="sval">{{.State}}{{if .When}} · <time datetime="{{.WhenISO}}">{{.When}}</time>{{end}}</span></span></li>
+{{end}}</ul>
+{{end}}{{end}}{{end}}`,
 	`{{define "pubOneCard"}}{{with .OnePub}}<div class="card" id="pub-card">
 <h2>Publishing</h2>
 <p id="pub-state">{{.StateText}}</p>
@@ -204,7 +235,7 @@ var pubTemplates = strings.Join([]string{
 </fieldset>
 </form>
 {{else}}<p class="label">{{if .Problem}}Nothing can be changed until the state is readable.{{else}}Changing publishing from the console is not switched on (console.projects_socket).{{end}}</p>
-{{end}}<h3>Last publishes</h3>
+{{end}}{{template "pubMergeCard" .}}<h3>Last publishes</h3>
 {{if .Problem}}<p class="label">The record of this project's publications could not be read just now.</p>
 {{else if .Rows}}<ul class="prows" aria-label="Last publishes">
 {{range $i, $r := .Rows}}<li class="prow"><span class="prow-top"><span class="sname">{{$r.Agent}} in {{$r.Workspace}}</span><span class="sval">{{if $r.WhenISO}}<time datetime="{{$r.WhenISO}}" data-loc="dt">{{$r.When}}</time>{{else}}{{$r.When}}{{end}}</span></span>

@@ -12,6 +12,17 @@
     workspace_in_use: 'A run Cirak started is in the workspace. Wait for it or interrupt it. Nothing was stopped.',
     workspace_unknown: 'The Bridge no longer knows this workspace.'
   };
+  // START-SPACE (task #2505): a refusal for room says which bound and its numbers (the Bridge knows them); only whole numbers are shown, set as text, never as markup.
+  function num(x) { return typeof x === 'number' && isFinite(x) && x >= 0 && Math.floor(x) === x; }
+  function quotaText(d) {
+    if (!d || typeof d !== 'object') { return ''; }
+    if (d.quota === 'free' && num(d.free_gib) && num(d.need_gib)) {
+      return 'The server has ' + d.free_gib + ' GB free; ' + (d.for_start ? 'starting this' : 'this') + ' needs ' + d.need_gib + ' GB. Free some space, or delete a workspace you no longer need.';
+    }
+    if (d.quota === 'starts' && num(d.max)) { return d.max + ' starts in the last hour are used up. Try again later.'; }
+    if (d.quota === 'count' && num(d.count) && num(d.max)) { return 'The server already has ' + d.count + ' workspaces, the most it may have (' + d.max + '). Delete a workspace you no longer need.'; }
+    return '';
+  }
   Array.prototype.forEach.call(bs, function (b) {
     var act = b.getAttribute('data-act') || '';
     var id = b.getAttribute('data-ws') || '';
@@ -37,7 +48,8 @@
       }).then(function (res) {
         if (res.ok) { out.textContent = 'Done. Reloading...'; window.location.reload(); return; }
         var w = '';
-        try { w = String(JSON.parse(res.text).reason || ''); } catch (e) { w = ''; }
+        var detail = null;
+        try { var parsed = JSON.parse(res.text); w = String(parsed.reason || ''); detail = parsed.detail || null; } catch (e) { w = ''; }
         b.disabled = false;
         if (w === 'workspace_busy') {
           var n = parseInt(b.getAttribute('data-running') || '0', 10);
@@ -46,7 +58,7 @@
           return;
         }
         if (!W[w] && (res.status === 502 || res.status === 503)) { out.textContent = 'The console cannot reach the Bridge for this. Nothing was changed.'; return; }
-        out.textContent = W[w] || ('Not done (' + res.status + (/^[a-z][a-z0-9_]{0,40}$/.test(w) ? ', ' + w : '') + ').');
+        out.textContent = (w === 'workspace_quota' && quotaText(detail)) || W[w] || ('Not done (' + res.status + (/^[a-z][a-z0-9_]{0,40}$/.test(w) ? ', ' + w : '') + ').');
       }).catch(function () {
         out.textContent = 'The console did not answer. Check the state of the workspace before trying again.';
         b.disabled = false;

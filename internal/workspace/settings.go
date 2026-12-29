@@ -36,6 +36,9 @@ const (
 	// EnvHostDiskGiB (SPLIT-1, ADR-022 A2 section 5.4) is workspace.host_disk_gib: the most the disk_gib of the workspaces that are not deleted may add up to, in GiB. Unset: the size of
 	// the state directory's file system less 10 GiB, read at start-up. Not counted under an xfs project quota (the quota is the bound). Docker provider only.
 	EnvHostDiskGiB = "CIRAK_WORKSPACE_HOST_DISK_GIB"
+	// EnvStartMinFreeGiB (START-SPACE, task #2505, ADR-038 7.6) is workspace.start_min_free_gib: the free space a Start of an existing workspace needs, in GiB, 1 to 64; unset it is 2. A Create
+	// keeps the larger of 10 GiB and twice the workspace's disk. Docker provider only.
+	EnvStartMinFreeGiB = "CIRAK_WORKSPACE_START_MIN_FREE_GIB"
 )
 
 // Settings are the validated workspace keys. Absent means the host provider and nothing else.
@@ -62,6 +65,8 @@ type Settings struct {
 	HostMemoryMiB int
 	// HostDiskGiB is workspace.host_disk_gib (SPLIT-1): zero means "not set": the Bridge then takes the state directory's file system size less 10 GiB (HostDiskDefault).
 	HostDiskGiB int
+	// StartMinFreeGiB is workspace.start_min_free_gib (START-SPACE): zero means "not set": a Start then needs 2 GiB free (docker.DefaultStartMinFreeGiB).
+	StartMinFreeGiB int
 	// ADR-038 A1 RG1: the global registry allowlist (nil: no restriction) and the operator's own registries.
 	RegistryAllow []string
 	OwnRegistries []OwnRegistry
@@ -71,6 +76,12 @@ type Settings struct {
 const (
 	MinHostMemoryMiB = 256
 	MaxHostMemoryMiB = 16 << 20
+)
+
+// The bounds of workspace.start_min_free_gib (START-SPACE): 1 GiB to 64 GiB.
+const (
+	MinStartMinFreeGiB = 1
+	MaxStartMinFreeGiB = 64
 )
 
 // The bounds of workspace.host_disk_gib: 1 GiB to 1 PiB.
@@ -218,6 +229,16 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 			return Settings{}, errors.New("workspace.host_disk_gib must be a whole number of GiB from " + strconv.Itoa(MinHostDiskGiB) + " to " + strconv.Itoa(MaxHostDiskGiB))
 		}
 		s.HostDiskGiB = n
+	}
+	if v := env(EnvStartMinFreeGiB); v != "" {
+		if s.Provider != "docker" {
+			return Settings{}, errors.New("workspace.start_min_free_gib is only for workspace.provider docker")
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < MinStartMinFreeGiB || n > MaxStartMinFreeGiB {
+			return Settings{}, errors.New("workspace.start_min_free_gib must be a whole number of GiB from " + strconv.Itoa(MinStartMinFreeGiB) + " to " + strconv.Itoa(MaxStartMinFreeGiB))
+		}
+		s.StartMinFreeGiB = n
 	}
 	var err error
 	if s.RegistryAllow, err = parseRegistryAllow(env(EnvRegistryAllow)); err != nil {

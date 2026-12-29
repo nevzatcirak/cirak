@@ -138,17 +138,32 @@ func TestWithoutAHostKeyNoSumIsCheckedAndOneWorkspaceOverTheKeyIsRefusedToo(t *t
 	}
 }
 
-func TestADisksValueAtStartIsTheRecordedOne(t *testing.T) {
+// START-SPACE (task #2505): a Start is no longer held to twice the workspace's disk: it needs the start bound (2 GiB by default) whatever the workspace's disk limit is; a Create still wants
+// the larger of 10 GiB and twice the disk.
+func TestAStartNeedsTheStartBoundWhateverTheWorkspacesDiskIsAndACreateKeepsItsOwn(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, nil)
 	s := spec
-	s.Limits = workspace.Limits{DiskGiB: 100} // 100 GiB of disk wants 200 GiB free
+	s.Limits = workspace.Limits{DiskGiB: 100} // 100 GiB of disk wants 200 GiB free to be CREATED
 	r.fs.fstype, r.fs.options, r.fs.free = "ext4", []string{"rw"}, 300<<30
 	if _, err := r.p.Create(ctx, s); err != nil {
 		t.Fatal(err)
 	}
-	r.fs.free = 150 << 30
+	r.fs.free = 150 << 30 // under what a create of it wants, far over what a start wants
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatalf("a start with 150 GiB free: %v", err)
+	}
+	if err := r.p.Stop(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	r.fs.free = 1 << 30 // under the start bound
 	wantErr(t, r.p.Start(ctx, wsA), workspace.CodeUpstream, workspace.ReasonQuota)
+	s2 := spec
+	s2.ID, s2.Limits = wsB, workspace.Limits{DiskGiB: 100}
+	r.fs.free = 150 << 30
+	if _, err := r.p.Create(ctx, s2); err == nil {
+		t.Error("a create of a 100 GiB workspace with 150 GiB free was accepted: it wants 200 GiB")
+	}
 }
 
 func TestASumThatEqualsTheHostBoundIsAllowedAndOneMebibyteOverIsNot(t *testing.T) {

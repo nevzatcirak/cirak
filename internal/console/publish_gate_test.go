@@ -17,6 +17,7 @@ const (
 	pubSwitch = `{"on":true,"one_repository":true,"main_ruleset":true}`
 	pubProjB  = `{"on":true,"public_ok":true}`
 	pubForget = `{"workspace":"main","agent":"a1"}`
+	pubMerge  = `{"request":"0123456789abcdef0123456789abcdef","action":"merge"}`
 )
 
 func TestThePublishingTemplatesRefuseWithoutTheSocketBeingCalled(t *testing.T) {
@@ -27,7 +28,7 @@ func TestThePublishingTemplatesRefuseWithoutTheSocketBeingCalled(t *testing.T) {
 		reason string
 	}
 	var cases []tc
-	for _, p := range []struct{ path, body string }{{"/publish/token", pubTokenB}, {"/publish/switch", pubSwitch}, {"/projects/shyntr/publish", pubProjB}, {"/projects/shyntr/publish/forget", pubForget}} {
+	for _, p := range []struct{ path, body string }{{"/publish/token", pubTokenB}, {"/publish/switch", pubSwitch}, {"/projects/shyntr/publish", pubProjB}, {"/projects/shyntr/publish/forget", pubForget}, {"/projects/shyntr/publish/merge", pubMerge}} {
 		cases = append(cases,
 			tc{p.path + ": no custom header", wreq(p.path, p.body, without("X-Cirak-Console-Action")), 403, "csrf"},
 			tc{p.path + ": another origin", wreq(p.path, p.body, with("Origin", "https://evil.test")), 403, "origin"},
@@ -60,6 +61,12 @@ func TestThePublishingTemplatesRefuseWithoutTheSocketBeingCalled(t *testing.T) {
 		tc{"forget: a path as a name", wreq("/projects/shyntr/publish/forget", `{"workspace":"../x","agent":"a1"}`), 400, "json"},
 		tc{"forget: a bad project name", wreq("/projects/SHYNTR/publish/forget", pubForget), 404, "path"},
 		tc{"forget: an extra segment", wreq("/projects/shyntr/publish/forget/x/y", pubForget), 404, "path"},
+		tc{"merge: an extra segment", wreq("/projects/shyntr/publish/merge/x/y", pubMerge), 404, "path"},
+		tc{"merge: a bad project name", wreq("/projects/SHYNTR/publish/merge", pubMerge), 404, "path"},
+		tc{"merge: an id of another shape", wreq("/projects/shyntr/publish/merge", `{"request":"abc","action":"merge"}`), 400, "json"},
+		tc{"merge: an action of nobody's", wreq("/projects/shyntr/publish/merge", `{"request":"0123456789abcdef0123456789abcdef","action":"force"}`), 400, "json"},
+		tc{"merge: no action", wreq("/projects/shyntr/publish/merge", `{"request":"0123456789abcdef0123456789abcdef"}`), 400, "json"},
+		tc{"project: allow is decoded, a method alone is not", wreq("/projects/shyntr/publish", `{"on":true,"method":"squash"}`), 400, "json"},
 	)
 	for _, c := range cases {
 		rig := newWriteGate(t, true)
@@ -78,13 +85,13 @@ func TestThePublishingTemplatesRefuseWithoutTheSocketBeingCalled(t *testing.T) {
 }
 
 func TestThePublishingPathsAreNotReadsAndWithoutASocketTheyDoNotExist(t *testing.T) {
-	for _, p := range []string{"/publish/token", "/publish/switch", "/projects/shyntr/publish", "/projects/shyntr/publish/forget"} {
+	for _, p := range []string{"/publish/token", "/publish/switch", "/projects/shyntr/publish", "/projects/shyntr/publish/forget", "/projects/shyntr/publish/merge"} {
 		rig := newWriteGate(t, true)
 		if w := serve(rig.g, req("GET", p)); w.Code == 200 || rig.proj.count() != 0 {
 			t.Errorf("GET %s: %d", p, w.Code)
 		}
 		off := newWriteGate(t, false)
-		if w := serve(off.g, wreq(p, map[string]string{"/publish/token": pubTokenB, "/publish/switch": pubSwitch, "/projects/shyntr/publish": pubProjB, "/projects/shyntr/publish/forget": pubForget}[p])); w.Code != 405 && w.Code != 404 || off.proj.count() != 0 {
+		if w := serve(off.g, wreq(p, map[string]string{"/publish/token": pubTokenB, "/publish/switch": pubSwitch, "/projects/shyntr/publish": pubProjB, "/projects/shyntr/publish/forget": pubForget, "/projects/shyntr/publish/merge": pubMerge}[p])); w.Code != 405 && w.Code != 404 || off.proj.count() != 0 {
 			t.Errorf("no socket %s: %d", p, w.Code)
 		}
 	}
@@ -101,6 +108,8 @@ func TestAnAdmittedPublishingRequestReachesTheProjectsSocketOnlyAndTheValueIsInN
 		{"/projects/shyntr/publish", pubProjB, "/projects/shyntr/publish", "on"},
 		{"/projects/shyntr/publish", `{"on":false}`, "/projects/shyntr/publish", "off"},
 		{"/projects/shyntr/publish/forget", pubForget, "/projects/shyntr/publish/forget", "forget"},
+		{"/projects/shyntr/publish/merge", pubMerge, "/projects/shyntr/publish/merge", "merge"},
+		{"/projects/shyntr/publish", `{"on":true,"merge":"ask","method":"squash"}`, "/projects/shyntr/publish", "on"},
 	} {
 		rig := newWriteGate(t, true)
 		// a hostile or careless socket that echoes the value, and a field of its own, back
