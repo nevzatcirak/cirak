@@ -121,15 +121,15 @@ func TestV3S4OverviewAnswersAtRootAndHasAJSONTwin(t *testing.T) {
 func TestV3S4NavMarksOverviewAndSessionsCurrent(t *testing.T) {
 	// an old / bookmark lands on the Overview, which marks Overview; /sessions marks Sessions (the S3 desk check).
 	overview := ov4Page(t, "/")
-	if !strings.Contains(overview, `<a href="/" aria-current="page">Overview</a>`) {
-		t.Error("on / the nav does not mark Overview current")
+	if !strings.Contains(overview, `<a href="/" aria-current="page">Home</a>`) {
+		t.Error("on / the nav does not mark Home current")
 	}
 	sessions := ov4Page(t, "/sessions")
-	if !strings.Contains(sessions, `<a href="/sessions" aria-current="page">Sessions</a>`) {
-		t.Error("on /sessions the nav does not mark Sessions current")
+	if !strings.Contains(sessions, `<a href="/sessions" aria-current="page">History</a>`) {
+		t.Error("on /sessions the nav does not mark History current")
 	}
-	if strings.Contains(sessions, `<a href="/" aria-current="page">Overview</a>`) {
-		t.Error("on /sessions the nav still marks Overview current")
+	if strings.Contains(sessions, `<a href="/" aria-current="page">Home</a>`) {
+		t.Error("on /sessions the nav still marks Home current")
 	}
 }
 
