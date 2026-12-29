@@ -98,9 +98,11 @@ developer notes ([For developers](README.md#for-developers)). The Docker way abo
 
 ## 7. Keep it up to date
 
-- **Upgrade** with `cirak upgrade` (`--channel rc` for the newest release candidate). It checks the signed release before it replaces anything. Then remove the connector in Claude and add it again, so Claude sees the new tools.
+- **Upgrade** to a release candidate by naming it: `cirak upgrade --version v0.1.0-rc.N`, with the newest tag from the releases page; `--channel rc` works from rc.27 on. It checks the
+  signed release before it replaces anything. Then remove the connector in Claude and add it again, so Claude sees the new tools.
 - **The token expires.** `cirak status` shows when, and warns from 5 days before. `cirak token rotate` makes a new one valid for a week (`--valid-for` sets another lifetime, at most
-  30 days). Claude cannot edit a connector's header, so remove the connector and add it again with the new token.
+  30 days); the old token stays valid until `cirak restart`, so restart when you are done (`cirak token rotate --restart` does both). Claude cannot edit a connector's header, so
+  remove the connector and add it again with the new token.
 - **Claude Code workers** next to OpenCode: `cirak worker add <name> --repo <owner/repo>` sets one up in one command; the reference says what it does.
 - **The console** in your browser: [Console](deploy/CONSOLE.md).
 
@@ -114,7 +116,7 @@ journalctl --user -u cirak.service --no-pager | tail -50   # what Cirak itself w
 
 - **Claude does not see the connector's tools:** check that `cirak status` says it is running, that the address ends in `/mcp`, and that the token is the current one.
 - **A session is missing:** its directory is not under the workspace root you chose. Run `cirak init --force` to choose again (it keeps a backup).
-- **Cirak was stopped and stays down:** [docs/runbooks/bridge-down.md](runbooks/bridge-down.md) explains each "last stop" line.
+- **Cirak was stopped and stays down:** [docs/runbooks/bridge-down.md](https://github.com/nevzatcirak/cirak/blob/main/docs/runbooks/bridge-down.md) explains each "last stop" line.
 
 ## Windows (WSL2)
 
