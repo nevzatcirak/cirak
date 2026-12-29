@@ -24,17 +24,30 @@ func (d *dash) healthWord(ctx context.Context) string {
 	if err != nil {
 		return "Could not be read just now"
 	}
-	word, read := "All good", 0
+	// P2-A of #2428: "All good" only when every listed harness is reachable. Every other state is a word, the worst first: unreachable, then unavailable (the "unavailable (error)" and
+	// "unavailable (budget)" of internal/mcp/dashsource.go), then anything not read yet (or a state nobody named).
+	word, reachable, unreachable, unavailable := "", 0, false, false
 	for _, r := range h.Reach {
-		switch r.State {
-		case "unreachable":
-			word = "A harness is unreachable"
-		case "reachable":
-			read++
+		switch {
+		case r.State == "reachable":
+			reachable++
+		case r.State == "unreachable":
+			unreachable = true
+		case strings.HasPrefix(r.State, "unavailable"):
+			unavailable = true
 		}
 	}
-	if word == "All good" && read == 0 {
+	switch {
+	case unreachable:
+		word = "A harness is unreachable"
+	case unavailable:
+		word = "A harness is unavailable"
+	case reachable == 0:
 		word = "Not read yet"
+	case reachable < len(h.Reach):
+		word = "A harness is not read yet"
+	default:
+		word = "All good"
 	}
 	if h.Version != "" {
 		word += ", version " + capText(h.Version, 40)

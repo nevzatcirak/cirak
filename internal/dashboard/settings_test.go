@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -109,7 +110,8 @@ func TestS2SettingsValuesAreTextAndCapped(t *testing.T) {
 	}
 }
 
-// D174 (1): the word is gone from every page of the console, not only from the new one.
+// D174 (1): the word is gone from every page of the console, not only from the new one. "Read-only" here is the HEADER word (the badge that said the console cannot change anything);
+// the lower-case "the Bridge is read-only" of a refusal sentence in connections.go is a condition of the Bridge, a different thing, and this test (it looks for the capitalised word) leaves it.
 func TestS2NoPageSaysReadOnly(t *testing.T) {
 	for _, target := range []string{"/", "/sessions", "/executions", "/catalog", "/audit", "/health", "/settings", "/settings/publishing", "/profiles", "/signin", "/projects", "/workers/add"} {
 		code, body := settingsGet(t, settingsHandler(), target)
@@ -212,10 +214,33 @@ func TestS2TheServerHealthRowIsAReadingOfTheBridge(t *testing.T) {
 		{"nothing read yet", &fakeSource{health: reach("not read", "not read")}, "Not read yet, version 1.2.3", "All good"},
 		{"all reachable", &fakeSource{health: reach("reachable", "reachable")}, "All good, version 1.2.3", "unreachable"},
 		{"no version", &fakeSource{health: Health{Reach: []Reachability{{Harness: "opencode", State: "reachable"}}}}, "All good", "version"},
+		// P2-A of #2428: the three other states of internal/mcp/dashsource.go (claudeReach) beside a reachable OpenCode. "All good" only when every listed harness is reachable.
+		{"claude unavailable (error)", &fakeSource{health: reach("reachable", "unavailable (error)")}, "A harness is unavailable, version 1.2.3", "All good"},
+		{"claude unavailable (budget)", &fakeSource{health: reach("reachable", "unavailable (budget)")}, "A harness is unavailable, version 1.2.3", "All good"},
+		{"claude not read", &fakeSource{health: reach("reachable", "not read")}, "A harness is not read yet, version 1.2.3", "All good"},
+		{"opencode not read, claude reachable", &fakeSource{health: reach("not read", "reachable")}, "A harness is not read yet, version 1.2.3", "All good"},
+		{"unreachable outranks unavailable", &fakeSource{health: reach("unreachable", "unavailable (error)")}, "A harness is unreachable, version 1.2.3", "unavailable"},
+		{"unavailable outranks not read", &fakeSource{health: reach("not read", "unavailable (budget)")}, "A harness is unavailable, version 1.2.3", "not read"},
+		{"a state nobody named", &fakeSource{health: reach("reachable", "wat")}, "A harness is not read yet, version 1.2.3", "All good"},
+		// P3-A of #2428: the version is capped at 40 characters, not shown whole.
+		{"version capped at 40", &fakeSource{health: Health{Version: strings.Repeat("v", 40) + "TAIL", Reach: []Reachability{{Harness: "opencode", State: "reachable"}}}}, "All good, version " + strings.Repeat("v", 40), "TAIL"},
 	} {
 		got := row(c.src)
 		if !strings.Contains(got, `<span class="sval">`+c.want+"<") || strings.Contains(got, c.not) {
 			t.Errorf("%s: %s", c.name, got)
+		}
+	}
+}
+
+// The strings the table above uses for Claude are the ones the source really makes (claudeReach), so a rename there fails here.
+func TestS2TheHealthStatesAreTheRealSourcesOwn(t *testing.T) {
+	b, err := os.ReadFile("../mcp/dashsource.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{`"unavailable (budget)"`, `"unavailable (error)"`, `"not read"`, `"reachable"`} {
+		if !strings.Contains(string(b), w) {
+			t.Errorf("internal/mcp/dashsource.go no longer says %s", w)
 		}
 	}
 }
