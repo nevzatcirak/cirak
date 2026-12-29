@@ -328,8 +328,12 @@ func TestTheWorkspacePartOfTheComposeDeploymentMountsEveryPathItNamesForTheBridg
 		}
 		return ""
 	}
-	if flag("--with-workspaces") == "" && !slices.Contains(cmd, "--with-workspaces") {
+	if !slices.Contains(cmd, "--with-workspaces") {
 		t.Error("the override does not give the init the workspace part")
+	}
+	// the uid of the daemon is the operator's word and the init refuses to write the workspace part without it (D189): the override carries the flag with a value (review #2563 P3-1)
+	if v := flag("--daemon-uid"); v == "" || !strings.Contains(v, "CIRAK_DAEMON_UID") {
+		t.Errorf("the override gives the init no --daemon-uid from CIRAK_DAEMON_UID: %q", v)
 	}
 	mounts := merged("services.cirak.volumes[")
 	under := func(path string, writable bool) bool {

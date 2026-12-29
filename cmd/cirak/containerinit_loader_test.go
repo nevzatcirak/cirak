@@ -210,3 +210,53 @@ func TestRenewCertMakesANewPairAndKeepsTheTokenAndTheConfiguration(t *testing.T)
 		t.Error("a certificate was made with no configuration")
 	}
 }
+
+// FIX-2491-3 (review #2563 P2-1): a failed --renew-cert never leaves a MISMATCHED pair. Both new files are written beside the old ones first and checked to be a pair; only then are both renamed.
+// An obstacle in the way of either temporary file leaves the old key and the old certificate exactly as they were, whichever of the two is blocked.
+func TestAFailedRenewalLeavesTheOldPairAsItWasWhicheverTemporaryFileIsBlocked(t *testing.T) {
+	for _, blocked := range []string{"tls.crt.new", "tls.key.new"} {
+		c := newCI(t)
+		if code, _, e := c.run(c.args()); code != 0 {
+			t.Fatalf("first start: %s", e)
+		}
+		read := func(f string) string { b, _ := os.ReadFile(filepath.Join(c.dir, f)); return string(b) }
+		oldCert, oldKey := read("tls.crt"), read("tls.key")
+		// the obstacle: a directory with something in it where the temporary file would be made (the first removal of a stale file cannot remove it)
+		if err := os.MkdirAll(filepath.Join(c.dir, blocked, "x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var out, errb bytes.Buffer
+		if code := runContainerInit([]string{"--config", filepath.Join(c.dir, "config.json"), "--renew-cert"}, &out, &errb, ciNow.Add(time.Hour)); code == 0 {
+			t.Fatalf("%s: the renewal succeeded with an obstacle in the way", blocked)
+		}
+		if read("tls.crt") != oldCert || read("tls.key") != oldKey {
+			t.Errorf("%s blocked: the pair on disk changed (key changed %v, certificate changed %v)", blocked, read("tls.key") != oldKey, read("tls.crt") != oldCert)
+		}
+		if _, err := tls.X509KeyPair([]byte(read("tls.crt")), []byte(read("tls.key"))); err != nil {
+			t.Errorf("%s blocked: what is on disk is not a pair: %v", blocked, err)
+		}
+		other := map[string]string{"tls.crt.new": "tls.key.new", "tls.key.new": "tls.crt.new"}[blocked]
+		if _, err := os.Stat(filepath.Join(c.dir, other)); err == nil {
+			t.Errorf("%s blocked: the other temporary file %s was left", blocked, other)
+		}
+	}
+	// a stale temporary file of an earlier failed run is replaced, and extra arguments are refused
+	c := newCI(t)
+	if code, _, e := c.run(c.args()); code != 0 {
+		t.Fatalf("first start: %s", e)
+	}
+	if err := os.WriteFile(filepath.Join(c.dir, "tls.key.new"), []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := runContainerInit([]string{"--config", filepath.Join(c.dir, "config.json"), "--renew-cert"}, &out, &errb, ciNow.Add(time.Hour)); code != 0 {
+		t.Fatalf("a stale temporary file stopped the renewal: %s", errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(c.dir, "tls.key.new")); err == nil {
+		t.Error("a temporary file was left after a successful renewal")
+	}
+	errb.Reset()
+	if code := runContainerInit([]string{"--config", filepath.Join(c.dir, "config.json"), "--renew-cert", "extra"}, &out, &errb, ciNow); code == 0 {
+		t.Error("an extra argument was accepted with --renew-cert")
+	}
+}
