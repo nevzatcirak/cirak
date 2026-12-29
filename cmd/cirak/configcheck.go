@@ -207,6 +207,15 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 		rep.warn("%s", w)
 	}
 	env := ld.res.Get
+	if checkNode(rep, env, home) { // ADR-042 A2 N0: the node role has its own check and none of the main form's
+		if printEffective {
+			fmt.Fprintln(rep.out, "effective settings (key, source, value; a secret reference is set or unset):")
+			for _, e := range ld.res.Describe() {
+				fmt.Fprintf(rep.out, "  %-40s %-12s %s\n", e.Key, e.Source, e.Value)
+			}
+		}
+		return env, ld
+	}
 	now := nowFunc()
 
 	// The token. A source this process cannot see (a credential outside systemd, or a value in the unit's
