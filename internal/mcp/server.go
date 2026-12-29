@@ -21,6 +21,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/version"
+	"github.com/nevzatcirak/cirak/internal/waitmsg"
 )
 
 // Server configuration and its policy must remain immutable while serving.
@@ -53,6 +54,8 @@ type Server struct {
 	// Claude is the ADR-021 Claude Code adapter. Nil (the default) leaves every claudecode:
 	// session ID refused as "not enabled" and every OpenCode response untouched.
 	Claude ClaudeHarness
+	// Messages enables send_message and resolve_message (ADR-043 MSG-1, D173): a message that waits until the agent finishes. Nil leaves both tools unregistered.
+	Messages *waitmsg.Engine
 	// D70: the cache of native transcript tails (claude_native.go) and the clock of the age of a question (nil: time.Now).
 	nativeMu    sync.Mutex
 	nativeCache map[nativeKey]nativeEntry
@@ -88,6 +91,9 @@ type Server struct {
 type args struct {
 	SessionID       string `json:"session_id"`
 	ExecutionID     string `json:"execution_id"`
+	MessageID       string `json:"message_id"`
+	Action          string `json:"action"`
+	When            string `json:"when"`
 	Prompt          string `json:"prompt"`
 	IdempotencyKey  string `json:"idempotency_key"`
 	Model           string `json:"model"`
@@ -322,6 +328,11 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 	case "list_sessions":
 		list, un, e := s.discoverParts(ctx)
 		return Sessions{Sessions: nonnil(list), Unavailable: un}, e
+	case "send_message", "resolve_message":
+		if s.Messages == nil {
+			return nil, execution.Fail("INVALID_INPUT", "unknown tool")
+		}
+		return s.messageCall(ctx, name, a)
 	case "get_session", "read_session_history", "send_prompt":
 		if cid, ok := s.claudeID(a.SessionID); ok {
 			return s.claudeSessionCall(ctx, name, cid, a, record)
@@ -338,6 +349,7 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 			out := s.describe(ctx, v, c)
 			out.DeletePreview = s.deletePreview(ctx, v)
 			out.Instructions = s.instructionsAt(v.Directory, projects.HarnessOpenCode)
+			out.WaitingMessage = s.waitingMessageOf(ctx, a.SessionID)
 			return out, nil
 		}
 		if name == "read_session_history" {
@@ -559,6 +571,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		register[PromptInput, execution.Execution](server, s, "send_prompt", "Submit once to the explicitly selected existing session ID; discovery does not grant write access. model is an exact entry from the configured OpenCode or Claude allowlist (a provider/model value for claudecode: is rejected server-side); agent is OpenCode-only (a claudecode: session refuses it); omitted values use the configured defaults.", func(a PromptInput) args {
 			return args{SessionID: a.SessionID, Prompt: a.Prompt, IdempotencyKey: a.IdempotencyKey, Model: a.Model, Agent: a.Agent}
 		})
+		if s.Messages != nil {
+			register[MessageInput, MessageOutput](server, s, "send_message", sendMessageDescription, func(a MessageInput) args {
+				return args{SessionID: a.SessionID, Prompt: a.Prompt, IdempotencyKey: a.IdempotencyKey, When: a.When}
+			})
+			register[ResolveInput, MessageOutput](server, s, "resolve_message", resolveMessageDescription, func(a ResolveInput) args {
+				return args{SessionID: a.SessionID, MessageID: a.MessageID, Action: a.Action}
+			})
+		}
 		for _, name := range []string{"get_execution_status", "interrupt_execution"} {
 			register[ExecutionInput, execution.Execution](server, s, name, name, func(a ExecutionInput) args { return args{ExecutionID: a.ExecutionID} })
 		}
@@ -632,6 +652,18 @@ func validateArgs(name string, a args) error {
 		allowed["session"] = true
 		allowed["prompt"] = true
 		allowed["key"] = true
+	case "send_message":
+		allowed["session"] = true
+		allowed["prompt"] = true
+		allowed["key"] = true
+		if a.When != "" && a.When != "after" {
+			return execution.Fail("INVALID_INPUT", "when is after")
+		}
+	case "resolve_message":
+		allowed["session"] = true
+		if !messageIDPattern.MatchString(a.MessageID) || a.Action != "send_now" && a.Action != "take_back" {
+			return execution.Fail("INVALID_INPUT", "message_id and action (send_now or take_back) are required")
+		}
 	case "get_execution_status", "interrupt_execution":
 		allowed["execution"] = true
 	case "wait_execution":
@@ -657,6 +689,9 @@ func validateArgs(name string, a args) error {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "reply_permission" && (a.PermissionID != "" || a.Decision != "" || a.Supersedes != "") {
+		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
+	}
+	if name != "resolve_message" && (a.MessageID != "" || a.Action != "") || name != "send_message" && a.When != "" {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "read_session_history" && a.Parts != "" {

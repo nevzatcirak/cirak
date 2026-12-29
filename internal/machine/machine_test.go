@@ -111,18 +111,74 @@ func (f *fakeProvider) ClaudeSpawner(workspace.ID) (runner.Spawner, error) {
 // ---- the rig
 
 type auditLog struct {
-	mu    sync.Mutex
-	lines []string
+	mu      sync.Mutex
+	lines   []string
+	changed chan struct{} // closed when a line is added
+	late    chan struct{} // set by a test: a line is written only once the test waits for it (waitFor) or ends, the latest the hub may write it
 }
 
 func (a *auditLog) add(event, machine, detail string) {
 	a.mu.Lock()
-	a.lines = append(a.lines, event+"|"+machine+"|"+detail)
+	late := a.late
 	a.mu.Unlock()
+	if late != nil {
+		<-late
+	}
+	a.mu.Lock()
+	a.lines = append(a.lines, event+"|"+machine+"|"+detail)
+	if a.changed != nil {
+		close(a.changed)
+		a.changed = nil
+	}
+	a.mu.Unlock()
+}
+
+// writeLate makes every line wait until the test waits for it or ends (FLAKE-MACHINE-BOUNDS, task #2497): the hub closes a ninth connection before it writes its line
+// (hub.go connState: go c.Close(), then auditLocked), so a client can see the close first; under -race it did (CI jobs 162476274494, 162471002141).
+func (a *auditLog) writeLate(t *testing.T) {
+	a.mu.Lock()
+	a.late = make(chan struct{})
+	a.mu.Unlock()
+	t.Cleanup(a.release) // before the hub's Close, which was registered first: a held line holds the hub's lock
+}
+func (a *auditLog) release() {
+	a.mu.Lock()
+	if a.late != nil {
+		close(a.late)
+		a.late = nil
+	}
+	a.mu.Unlock()
+}
+
+// waitFor says whether a line of event is written within d. It lets a held line go (writeLate) and waits for each line as it is added: no sleep, no polling.
+func (a *auditLog) waitFor(event string, d time.Duration) bool {
+	a.release()
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	for {
+		a.mu.Lock()
+		if a.hasLocked(event) {
+			a.mu.Unlock()
+			return true
+		}
+		if a.changed == nil {
+			a.changed = make(chan struct{})
+		}
+		ch := a.changed
+		a.mu.Unlock()
+		select {
+		case <-ch:
+		case <-timer.C:
+			return false
+		}
+	}
 }
 func (a *auditLog) has(event string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.hasLocked(event)
+}
+func (a *auditLog) hasLocked(event string) bool {
 	for _, l := range a.lines {
 		if strings.HasPrefix(l, event+"|") {
 			return true
@@ -573,6 +629,7 @@ func TestTheBoundsBeforeTheKeyIsKnown(t *testing.T) {
 	preAuthForTest = 300 * time.Millisecond
 	defer func() { preAuthForTest = PreAuthTimeout }()
 	r := newRig(t, "m-1")
+	r.audit.writeLate(t) // the line of the ninth may come after its close: the test must not depend on which is first
 	// at most 8 connections for one address: the ninth is closed without a byte read
 	var held []net.Conn
 	for i := 0; i < MaxConnsPerAddress; i++ {
@@ -590,7 +647,7 @@ func TestTheBoundsBeforeTheKeyIsKnown(t *testing.T) {
 	if !closes(ninth, 2*time.Second) {
 		t.Error("the ninth connection of one address was kept")
 	}
-	if !r.audit.has("too_many_connections") {
+	if !r.audit.waitFor("too_many_connections", 2*time.Second) {
 		t.Errorf("no audit line for the ninth: %q", r.audit.text())
 	}
 	// a connection that says nothing is closed by the timeout, which frees its place

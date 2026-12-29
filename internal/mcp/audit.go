@@ -48,7 +48,7 @@ var auditExecutionPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 // and the AUDIT-01 middleware. reply_permission (ADR-024 S3) is in it: a tool missing here would
 // be neither blocked in read-only mode nor audited.
 func mutating(name string) bool {
-	return name == "send_prompt" || name == "interrupt_execution" || name == "reply_permission"
+	return name == "send_prompt" || name == "interrupt_execution" || name == "reply_permission" || name == "send_message" || name == "resolve_message"
 }
 
 // auditPrincipal is the configured remote operator; loopback-token mode has none.
