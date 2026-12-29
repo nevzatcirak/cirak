@@ -4,6 +4,8 @@ import (
 	"context"
 	"embed"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/access"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"net"
 	"net/http"
 	"net/url"
@@ -78,6 +80,9 @@ const operatorMaxBytes = 64
 // operatorHeader is the gate's display-only identity header (ADR-031 section 3). The
 // dashboard only reads it; the gate is the only writer.
 const operatorHeader = "X-Cirak-Operator"
+
+// personOf is the person an operator is (ADR-044): today the one owner, whoever the login; the people store (P2) replaces it.
+var personOf = owner.OwnerOf
 
 type operatorKey struct{}
 
@@ -319,6 +324,7 @@ func NewHandlerOptions(src Source, allowedHosts []string, opts Options) http.Han
 		ctx, cancel := context.WithTimeout(r.Context(), requestBound)
 		defer cancel()
 		ctx = withOperator(ctx, r.Header.Get(operatorHeader))
+		ctx = access.WithPerson(ctx, personOf(operatorFrom(ctx))) // ADR-044 P1: the person is decided once, here; the Source below filters by it
 		// D17 Q7: archived sessions are hidden by default, with a filter. The filter is exactly
 		// "archived=1", read here once for every data route; it only asks a Source to include
 		// sessions its own authorization already lists.

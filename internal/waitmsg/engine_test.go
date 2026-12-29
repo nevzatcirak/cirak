@@ -760,3 +760,40 @@ func TestAMessageHeldWhileAnotherTickReadsACompletedVerdictIsNotSent(t *testing.
 		t.Errorf("a held message was sent by a stale verdict: %v", r.host.sends)
 	}
 }
+
+// ADR-044 P1: a message carries its owner. The fixed owner's is not written (a file of today is byte-identical to one of before); a person's is written and read back; a file that names a
+// second owner is refused whole (nothing is switched on), and the Done line keeps the owner too.
+func TestAMessageCarriesItsOwnerAndTheFixedOwnerIsNeverWritten(t *testing.T) {
+	r := newRig(t)
+	r.host.run("s1", "x1")
+	if _, err := r.submit("s1", "chat", secretText, "key-00000001"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(r.file("proj"), `"owner"`) {
+		t.Errorf("the fixed owner was written: %s", r.file("proj"))
+	}
+	if v, ok := r.e.Waiting("proj", "s1"); !ok || v.Owner != "default" {
+		t.Errorf("the view says owner %q (%v), want the fixed owner", v.Owner, ok)
+	}
+	// a person's message: the file says whose, the view says whose
+	if _, err := r.e.Submit(context.Background(), Request{Project: "proj", Session: "s2", From: "chat", Text: "hello there", Key: "key-00000002", Owner: "elif"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.file("proj"), `"owner":"elif"`) {
+		t.Errorf("the owner of a person's message is not in the file: %s", r.file("proj"))
+	}
+	// this Bridge refuses to load a file that names a second owner
+	r2 := &rig{t: t, dir: r.dir, host: r.host, now: r.now}
+	r2.e = r2.engine()
+	if _, ok := r2.e.Waiting("proj", "s2"); ok {
+		t.Error("a file with a second owner was read")
+	}
+	// the Done line names an owner too, and a second one is refused as well
+	st := store{dir: t.TempDir()}
+	if err := st.save("p3", record{V: fileVersion, Done: []Done{{ID: "msg_0000000000000001", Session: "s1", Outcome: "taken_back", Owner: "elif"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.load("p3"); err == nil {
+		t.Error("a Done line with a second owner was read")
+	}
+}
