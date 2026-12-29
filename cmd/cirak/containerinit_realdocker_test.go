@@ -209,7 +209,7 @@ func TestRealDockerTheImageIsBuiltFromAReleaseVerifiedAndNothingIsPublished(t *t
 	if err := os.Mkdir(fetchDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(fetchDir, "Dockerfile"), []byte("FROM alpine:3.20\nRUN apk add --no-cache curl tar grep coreutils cosign\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(fetchDir, "Dockerfile"), []byte("FROM alpine:3.20\nRUN apk add --no-cache curl tar grep coreutils\n" + cosignInstall), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	push := func(ref string) string {
@@ -359,3 +359,8 @@ func TestRealDockerTheReadmesDockerStepsStartCirakAsWritten(t *testing.T) {
 		t.Errorf("the first start's log does not say what the README says it does:\n%s", il)
 	}
 }
+
+// cosignInstall adds cosign 3 to the fetch image, by version and by sha256 (Alpine's own cosign is older and cannot read the release's bundle: "bundle does not contain cert for verification").
+// The fetch image of a real publication must have a cosign of 3 or later too: the workflow text and the Containerfile say so.
+const cosignInstall = "RUN set -eu; case \"$(uname -m)\" in x86_64) f=cosign-linux-amd64; h=51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe;; aarch64) f=cosign-linux-arm64; h=c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977;; *) exit 1;; esac; " +
+	"curl --proto '=https' --tlsv1.2 -fsSL -o /usr/local/bin/cosign https://github.com/sigstore/cosign/releases/download/v3.1.7/$f; echo \"$h  /usr/local/bin/cosign\" | sha256sum -c -; chmod 0755 /usr/local/bin/cosign\n"

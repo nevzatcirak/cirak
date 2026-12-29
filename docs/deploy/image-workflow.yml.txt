@@ -13,7 +13,7 @@ on:
         required: true
         type: string
       fetch_image:
-        description: "the image that downloads and verifies the release, name@sha256:<64 hex> (with curl, tar, grep, sha256sum and cosign)"
+        description: "the image that downloads and verifies the release, name@sha256:<64 hex> (with curl, tar, grep, sha256sum and cosign 3 or later: the release bundle is the new format, which an older cosign cannot read)"
         required: true
         type: string
       runtime_image:
