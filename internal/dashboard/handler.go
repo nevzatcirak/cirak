@@ -166,6 +166,8 @@ type Options struct {
 	Workspaces WorkspacesSource
 	// Projects is the read-only reader of the project pages (LIMITS-FORM). Nil: both routes answer 404 and the menu has no entry. It carries no write method.
 	Projects ProjectPagesSource
+	// History is the read-only reader of the History store (CONSOLE-S5, ADR-045). Nil: /history says the History is not kept. It carries no write method.
+	History HistorySource
 	// Signin is the read-only reader of the Sign-in page (LOGIN-L2b-page). Nil: the route answers 404 and the menu has no entry. It carries no write method.
 	Signin LoginPageSource
 	// WorkerAdd is the read-only reader of the add-worker page (D91, task #1448). Nil: the page says it is not enabled. It carries no write method.
@@ -177,6 +179,7 @@ func routes(src Source, opts Options) []Route {
 	table := []Route{
 		{Path: "/", Methods: getHead, Handler: d.overviewHandler(), Data: true},
 		{Path: "/sessions", Methods: getHead, Handler: d.sessionsHandler(), Data: true},
+		{Path: historyRoute, Methods: getHead, Handler: d.historyHandler(), Data: true},
 		{Path: "/api/state/overview", Methods: getHead, Handler: d.overviewJSONHandler(), Data: true},
 		{Path: sessionPrefix, Methods: getHead, Handler: d.detailHandler(), Prefix: true, Data: true},
 		{Path: "/api/state", Methods: getHead, Handler: d.stateListHandler(), Data: true},

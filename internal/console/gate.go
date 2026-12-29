@@ -857,7 +857,7 @@ func matchTarget(r *http.Request) (target, bool) {
 		return target{}, false
 	}
 	if exactSet[p] {
-		return target{path: p, query: cleanQuery(q, queryPolicy{page: pageRoutes[p], sessions: p == "/sessions"}), template: p}, true
+		return target{path: p, query: cleanQuery(q, queryPolicy{page: pageRoutes[p], sessions: p == "/sessions", history: p == "/history"}), template: p}, true
 	}
 	for _, pr := range prefixList {
 		if rest, ok := strings.CutPrefix(p, pr.prefix); ok {
@@ -873,7 +873,7 @@ func matchTarget(r *http.Request) (target, bool) {
 // queryPolicy says which of the optional query values a route reads: page (the audit routes), the timeline's before and
 // limit (the timeline page and its JSON twin; the expand route reads neither) and the transcript page's view, run and q
 // (ADR-041 G0; the transcript's per-item route reads none), and the transcript tail's after (ADR-041 T5).
-type queryPolicy struct{ page, timeline, sessions, transcript, tail bool }
+type queryPolicy struct{ page, timeline, sessions, transcript, tail, history bool }
 
 // transcriptViews is the closed word set of the transcript filter (ADR-041 section 2.4).
 var transcriptViews = map[string]bool{"all": true, "conversation": true, "tools": true, "problems": true}
@@ -943,6 +943,8 @@ func cleanQuery(q string, pol queryPolicy) string {
 			out = append(out, "limit="+v)
 		case k == "repo" && pol.sessions && dashboard.ValidRepoKey(v):
 			out = append(out, "repo="+v)
+		case k == "day" && pol.history && validHistoryDay(v): // CONSOLE-S5: the History page's day, a UTC date
+			out = append(out, "day="+v)
 		case k == "state" && pol.sessions && validStateFilter(v):
 			out = append(out, "state="+v)
 		case k == "harness" && pol.sessions && (v == "opencode" || v == "claudecode"):
@@ -962,6 +964,11 @@ func cleanQuery(q string, pol queryPolicy) string {
 	sort.Strings(out)
 	return strings.Join(out, "&")
 }
+
+var historyDayPattern = regexp.MustCompile(`^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$`)
+
+// validHistoryDay is a calendar date in the shape YYYY-MM-DD (the page itself refuses a day outside the kept 90).
+func validHistoryDay(v string) bool { return historyDayPattern.MatchString(v) }
 
 // validStateFilter is a state word of the Sessions page filter (the dashboard's own closed set, so the two never drift).
 func validStateFilter(v string) bool {
