@@ -33,8 +33,9 @@ func TestTheOAuthDocumentTellsToRunOnlyCommandsThatExistAndExpectsOnlyLinesTheCo
 	if !strings.Contains(code, "OAuth grants are not affected") || !strings.Contains(doc, "stops only the static token") {
 		t.Error("the both-mode rotation sentence is not in both the code and the document")
 	}
-	if !strings.Contains(doc, "https://claude.ai/api/mcp/auth_callback") || !strings.Contains(doc, "docs/runbooks/ADR-039-S6-live-check.md") {
-		t.Error("the document lacks the redirect URI or the pointer to the live check")
+	// README-USER (task #2354): the guide is for its reader; the pointer to the maintainer's live check is kept in its developer notes, which the guide names
+	if !strings.Contains(doc, "https://claude.ai/api/mcp/auth_callback") || !strings.Contains(doc, "../internal/OAUTH.md") || !strings.Contains(readRepoFile(t, "docs/internal/OAUTH.md"), "docs/runbooks/ADR-039-S6-live-check.md") {
+		t.Error("the document lacks the redirect URI, or the pointer to the live check is not kept in docs/internal/OAUTH.md")
 	}
 	for _, step := range []string{"## 1. From `bearer` to `both`", "## 2. From `both` to `oauth`", "## 3. Back: `oauth` to `both` to `bearer`"} {
 		if !strings.Contains(doc, step) {

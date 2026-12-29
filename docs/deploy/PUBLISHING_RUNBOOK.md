@@ -1,10 +1,9 @@
-# Publishing an agent's branch: the maintainer's steps (ADR-022 A3, rc.25)
+# Publishing an agent's branch
 
 For the person who turns publishing on. What it does: an agent's commits in a **stopped** workspace go to the project's own GitHub repository as a branch the Bridge names itself
-(`cirak/<workspace>/<agent>`), and Chat may ask for a **draft pull request** for it. Never `main`, never by force, and **Cirak never merges** (D150). The design is
-`docs/adr/ADR-022-A3-publishing-an-agents-branch.md` (PROPOSED); the keys are in `docs/CONTRACTS.md`. The Bridge cannot check what this page asks you to do at GitHub; each step says so.
+(`cirak/<workspace>/<agent>`), and Chat may ask for a **draft pull request** for it. Never `main`, never by force, and **Cirak never merges**. The Bridge cannot check what this page asks you to do at GitHub; each step says so.
 
-## 0. What the token can do, said plainly (D158)
+## 0. What the token can do, said plainly
 
 The token is **your own account's** (a fine-grained token of ONE repository). GitHub cannot tell the token from you, so **whatever you may do in that repository, whoever holds the token may do**
 within the permissions you give it. **Contents: write**, which the Bridge needs to push a branch, also lets the holder **create or move tags, create releases, push any other branch, and merge a
@@ -61,7 +60,7 @@ In the console, **Projects**:
 4. **Switch publishing on.** Where a harness shares the Bridge's user the page asks two things in words; tick **both** only if true: the token is a fine-grained token of **one** repository; `main` is protected by a ruleset.
 5. **A project's page: Switch publishing on for this project.** Both switches are off until you do. A **private** repository needs nothing more (the Bridge asks GitHub, with the token, whether it is private); a **public** one, or one the Bridge could not read, needs the project's **public yes**.
 
-**Check before you restart (CHECK-25).** `cirak config check` runs the same rules the start does, so a configuration the Bridge would refuse is refused there first (a host script that swaps a configuration in only when `config check` passes then never swaps it in; check what yours does with a warning, exit 1): a lifecycle root without the mode `publish`, a missing credential file or helper, `publish.accept_same_user` missing where a harness shares the Bridge's user (the D155 sentence), a helper that others may write, the projects' own token file named as the publishing one, a bad `max_open_pull_requests`, and a `workspace.provider` that is not `docker` or a read-only process (no workspace runtime). It prints `ok`, a warning or `REFUSED` with the start's own sentence. The token file is the console's to write and never stops the Bridge, so a missing token is the normal state of a first setup and is an **ok** line (exit 0); a token file the Bridge will not use (a mode others can read, a link), an expired token and an unreadable switches file are **warnings**. A token that sat in a file others could read must be treated as leaked: revoke it at GitHub and save a new one. Nothing of the token is read or printed.
+**Check before you restart.** `cirak config check` runs the same rules the start does, so a configuration the Bridge would refuse is refused there first (a host script that swaps a configuration in only when `config check` passes then never swaps it in; check what yours does with a warning, exit 1): a lifecycle root without the mode `publish`, a missing credential file or helper, `publish.accept_same_user` missing where a harness shares the Bridge's user, a helper that others may write, the projects' own token file named as the publishing one, a bad `max_open_pull_requests`, and a `workspace.provider` that is not `docker` or a read-only process (no workspace runtime). It prints `ok`, a warning or `REFUSED` with the start's own sentence. The token file is the console's to write and never stops the Bridge, so a missing token is the normal state of a first setup and is an **ok** line (exit 0); a token file the Bridge will not use (a mode others can read, a link), an expired token and an unreadable switches file are **warnings**. A token that sat in a file others could read must be treated as leaked: revoke it at GitHub and save a new one. Nothing of the token is read or printed.
 
 ## 3. Try it once
 
@@ -87,4 +86,4 @@ In the console, **Projects**:
 | `publish_busy`: "this project is being published or removed; try again" | another publication or a removal is in progress: try again in a minute |
 | `publish_remote_changed` | GitHub refused the push (a ruleset, **a token without Contents: Read and write**) or the branch moved; nothing was forced |
 
-The words are in `docs/CONTRACTS.md`. `publish_protected` is declared and never produced; you will not see it.
+For developers: the design and the exact words of every answer are listed in [docs/internal/PUBLISHING.md](../internal/PUBLISHING.md).
