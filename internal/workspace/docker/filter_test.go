@@ -253,7 +253,7 @@ func TestTheFilterSocketIsPrivateAndTheTwoSocketsDiffer(t *testing.T) {
 	listen := filepath.Join(dir, "f.sock")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- ServeFilter(ctx, listen, up, NewFilter(state, "", "")) }()
+	go func() { done <- ServeFilter(ctx, listen, up, NewFilter(state, "", ""), -1) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if _, err := os.Stat(listen); err == nil {
@@ -278,10 +278,10 @@ func TestTheFilterSocketIsPrivateAndTheTwoSocketsDiffer(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Errorf("serve ended with %v", err)
 	}
-	if err := ServeFilter(context.Background(), up, up, NewFilter(state, "", "")); err == nil {
+	if err := ServeFilter(context.Background(), up, up, NewFilter(state, "", ""), -1); err == nil {
 		t.Error("the same socket twice was accepted")
 	}
-	if err := ServeFilter(context.Background(), "", up, NewFilter(state, "", "")); err == nil {
+	if err := ServeFilter(context.Background(), "", up, NewFilter(state, "", ""), -1); err == nil {
 		t.Error("no socket was accepted")
 	}
 }

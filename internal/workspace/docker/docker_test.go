@@ -846,9 +846,9 @@ func TestTheDockerPackageHasNoDeletePullExecOrSDK(t *testing.T) {
 		b, _ := os.ReadFile(f)
 		s := string(b)
 		// W4 (ADR-038 U4): exec exists in engine.go alone, as exactly its three calls (create, start, inspect); nothing resizes or kills one
-		if f == "filter.go" { // DOCKER-1: the filter names the calls it ADMITS (exec, a DELETE); it sends none of its own but one inspect to look at a container's mounts at start
-			if strings.Count(s, "http.NewRequest") != 1 || !strings.Contains(s, `"http://daemon/containers/"+name+"/json", nil`) {
-				t.Errorf("filter.go sends calls of its own beyond the one inspect at start")
+		if f == "filter.go" { // DOCKER-1: the filter names the calls it ADMITS (exec, a DELETE); it sends none of its own but two reads: the inspect of a container's mounts at start and GET /info for its identity answer (DF-2)
+			if strings.Count(s, "http.NewRequest") != 2 || !strings.Contains(s, `"http://daemon/containers/"+name+"/json", nil`) || !strings.Contains(s, `"http://daemon/info", nil`) {
+				t.Errorf("filter.go sends calls of its own beyond the inspect at start and the identity answer's GET /info")
 			}
 		}
 		if f != "engine.go" && f != "filter.go" && strings.Contains(s, "/exec") {
