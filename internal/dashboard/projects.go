@@ -234,12 +234,13 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 				v.HostText = "The memory limits of the running workspaces may add up to " + strconv.Itoa(clampInt(m.HostMemoryMiB, 0, 1<<30)) + " MiB (workspace.host_memory_mib)."
 			}
 			if one && agentName != "" {
-				ap, ok := d.agentPageOf(r.Context(), m, name, agentWS, agentName)
+				ap, ok := d.agentPageOf(r.Context(), m, name, agentWS, agentName, r.URL.Query().Get("tab"))
 				if !ok {
 					http.NotFound(w, r)
 					return
 				}
-				v.Agent, v.WsScript, v.TimeScript = ap, ap.Acts != nil, ap.LastISO != ""
+				v.Agent, v.WsScript, v.TimeScript = ap, ap.Acts != nil && ap.Tab == "", ap.LastISO != "" && ap.Tab == ""
+				v.MergeScript = ap.Tab != "" && ap.Merge != nil // CONSOLE-FIT-3: the request's buttons stand on the Changes tab
 				v.Title = ap.Name + " - Cirak"
 			} else if one {
 				found := false
@@ -332,7 +333,7 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 	})
 }
 
-var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "wsacts"}}{{with .}}<p class="ws-acts">{{if .Stop}}<button class="btn" type="button" data-act="stop" data-ws="{{.ID}}" data-name="{{.Name}}" data-running="{{.Running}}">Stop</button> <button class="btn" type="button" data-act="stop-anyway" data-ws="{{.ID}}" data-name="{{.Name}}" hidden>Stop anyway</button>{{end}}{{if .Start}}<button class="btn" type="button" data-act="start" data-ws="{{.ID}}" data-name="{{.Name}}">Start</button>{{end}} <span class="label" data-out role="status"></span></p>
+var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "wsacts"}}{{with .}}<p class="ws-acts">{{if .Stop}}<button class="btn" type="button" data-act="stop" data-ws="{{.ID}}" data-name="{{.Name}}" data-running="{{.Running}}">{{if .Label}}{{.Label}}{{else}}Stop{{end}}</button> <button class="btn" type="button" data-act="stop-anyway" data-ws="{{.ID}}" data-name="{{.Name}}" hidden>Stop anyway</button>{{end}}{{if .Start}}<button class="btn" type="button" data-act="start" data-ws="{{.ID}}" data-name="{{.Name}}">Start</button>{{end}} <span class="label" data-out role="status"></span></p>
 {{end}}{{end}}<!doctype html>
 <html lang="en">
 <head>
@@ -351,10 +352,15 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{else}}{{template "pubListCard" .}}{{end}}
 {{else if .Note}}<h1 id="h-main">Projects</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
-{{else if .Agent}}{{with .Agent}}<p class="back"><a href="/">Back to home</a></p>
-<header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="96" height="96">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{if .Craft}}<p class="agent-line">{{.Craft}}, in <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{else}}<p class="agent-line">In <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{end}}<p class="agent-state">{{.State}}{{if .LastISO}}. Last ran <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div></header>
+{{else if .Agent}}{{with .Agent}}{{if .Tab}}<p class="back"><a href="{{.Href}}">{{.Name}}</a></p>
+<h1 id="h-main" class="agent-big">{{.ChangesTitle}}</h1>
+{{with .Work}}{{if .Answer}}<p class="agent-sum">{{.Answer}}</p>{{end}}{{if .Changes}}<ul class="hrows agent-rows" aria-label="Changed files">{{range .Changes}}<li class="hrow"><span class="hrow-text">{{.Path}}</span>{{if .Value}}<span class="hrow-when">{{.Value}}</span>{{end}}</li>{{end}}</ul>{{end}}{{if .ChangesMore}}<p class="label">{{.ChangesMore}} more files are not listed.</p>{{end}}{{end}}
+{{else}}<p class="back"><a href="/">Back to home</a></p>
+<header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="88" height="88">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{if .Craft}}<p class="agent-line">{{.Craft}}, in <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{else}}<p class="agent-line">In <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{end}}<p class="agent-state">{{.State}}{{if .LastISO}}. Last ran <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div></header>
+{{if .ChangesLabel}}<nav class="agent-tabs" aria-label="{{.Name}}"><a href="{{.Href}}" aria-current="page">What it did</a><a href="{{.Href}}?tab=changes">{{.ChangesLabel}}</a></nav>{{end}}
 {{if .Job}}<div class="agent-job"><p class="label">Its job, from Chat</p><p>{{.Job}}</p></div>{{end}}
-<p class="agent-acts">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{template "wsacts" .Acts}}</p>{{end}}
+{{with .Work}}{{if .Answer}}<p>{{.Answer}}</p>{{end}}{{if .Steps}}<ul class="hrows agent-rows" aria-label="What it did">{{range .Steps}}<li class="hrow"><span class="hrow-text">{{.Text}}</span>{{if .Value}}<span class="hrow-when">{{.Value}}</span>{{end}}</li>{{end}}</ul>{{end}}{{if .Now}}<p class="agent-now">{{.Now}}</p>{{end}}{{end}}
+{{end}}{{$merge := and .Tab .Merge}}{{if or .EditorHref .Acts $merge}}<footer class="agent-acts">{{if $merge}}{{with .Merge}}<div class="need-body"><p class="need-sub">{{.Sub}}</p><p class="need-acts"><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Project}}" data-request="{{.Request}}" hidden>Merge</button> <button class="btn" type="button" data-merge="decline" data-project="{{.Project}}" data-request="{{.Request}}" hidden>Decline</button> <span class="label">Commit <code>{{.Commit}}</code></span></p><p class="label" role="status" aria-live="polite" data-merge-result></p></div>{{end}}{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{if not .Tab}}{{template "wsacts" .Acts}}{{end}}</footer>{{end}}{{end}}
 {{else if .One}}<p class="back"><a href="/projects">All projects</a></p>
 <h1 id="h-main">{{.One.Name}}</h1>
 <p class="label">{{.One.Counts}}{{if and .One.Counts .One.Remote}} · {{end}}{{.One.Remote}}{{if .One.State}} · {{.One.State}}{{end}}</p>
