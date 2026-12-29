@@ -308,6 +308,14 @@ func (p *Provider) CheckSpaceOf(ctx context.Context, id workspace.ID) error {
 // memReservation is the memory a start in flight holds against the host bound from its check until its record is `running` (or it failed): n starts of one workspace hold one share.
 type memReservation struct{ mib, n int }
 
+// pinSrc is the path a pinned file of claude/ is written to, checked and mounted from: the file itself in the bind mode, the pinned file of the workspace's own directory in volume mode.
+func (p *Provider) pinSrc(path string) string {
+	if p.cfg.Volume != nil {
+		return p.cfg.Volume.pinnedPath(path)
+	}
+	return path
+}
+
 // DaemonUID is the owner of the daemon's socket, the one named user of the workspace plane besides the Bridge (W7-ACL, D103).
 func (p *Provider) DaemonUID() uint32 { return p.daemonUID }
 
@@ -780,7 +788,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if err != nil {
 		return workspace.Workspace{}, err
 	}
-	if err := PinDirs(p.cfg.FS, p.cfg.StateDir, spec.ID, p.daemonUID, p.cfg.BridgeUID, cuid); err != nil {
+	if _, err := pinDirsVol(p.cfg.FS, p.cfg.StateDir, spec.ID, p.daemonUID, p.cfg.BridgeUID, cuid, p.cfg.Volume != nil); err != nil {
 		return workspace.Workspace{}, err
 	}
 	if err := p.writeGitConfig(spec.ID); err != nil { // D133

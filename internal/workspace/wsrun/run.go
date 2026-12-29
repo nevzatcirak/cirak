@@ -247,6 +247,7 @@ const (
 	CleanCommand    = "clean"
 	CleanCache      = "cache"
 	CleanAll        = "all"
+	CleanAgent      = "agent" // `clean agent <name>`: one agent's directory under CleanMount/work (FIX-2530)
 	CleanMount      = "/clean"
 	maxCleanEntries = 4_000_000
 	maxCleanDepth   = 256

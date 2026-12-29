@@ -33,6 +33,32 @@ type volumeOptions struct {
 // wants a named daemon user (the state directory's mode and list, the workspace directories' lists) holds unchanged.
 const VolumeDaemonUID = 65534
 
+// The two files of claude/ that the container gets read-only (the pinned settings.json and the git configuration) are, in volume mode, files of the workspace's own directory: a path inside
+// claude/, which an agent writes, would be followed through a link the agent plants (FIX-2530, review #2534 P2-1). The placeholders stay in claude/ (the mount point must be there); the
+// content is written to, and mounted from, the pinned names.
+const (
+	pinnedSettingsName = "pinned-settings.json"
+	pinnedGitName      = "pinned-gitconfig"
+)
+
+// pinnedPath maps the host path of one of those two files to the file the volume mode mounts instead; every other path is returned as it is.
+func (v VolumeMode) pinnedPath(p string) string {
+	rest := strings.TrimPrefix(p, v.StateDir+"/")
+	if rest == p {
+		return p
+	}
+	segs := strings.Split(rest, "/")
+	if len(segs) == 3 && segs[1] == "claude" {
+		switch segs[2] {
+		case "settings.json":
+			return v.StateDir + "/" + segs[0] + "/" + pinnedSettingsName
+		case gitConfigFile:
+			return v.StateDir + "/" + segs[0] + "/" + pinnedGitName
+		}
+	}
+	return p
+}
+
 var errVolumeSource = errors.New("a bind source that is not in a volume of the volume mode")
 
 // rewrite is the body with every bind of the provider turned into a mount of a volume: a source inside the state tree is the state volume with the rest of the path as Subpath; the parts
@@ -52,8 +78,9 @@ func (v VolumeMode) rewrite(b ContainerBody) (ContainerBody, error) {
 			}
 			out.HostConfig.Mounts = append(out.HostConfig.Mounts, mount{Type: "volume", Source: v.AppsVolume, Target: m.Target, ReadOnly: true})
 		case v.StateVolume != "" && strings.HasPrefix(m.Source, v.StateDir+"/"):
-			sub := strings.TrimPrefix(m.Source, v.StateDir+"/")
-			if sub == "" || strings.HasPrefix(sub, "/") || hasDotSegment(sub) {
+			sub := strings.TrimPrefix(v.pinnedPath(m.Source), v.StateDir+"/")
+			id, _, _ := strings.Cut(sub, "/")
+			if sub == "" || strings.HasPrefix(sub, "/") || hasDotSegment(sub) || !ownSubpath(sub, id) { // the same shape the filter admits: never a path inside a directory an agent can write
 				return ContainerBody{}, errVolumeSource
 			}
 			out.HostConfig.Mounts = append(out.HostConfig.Mounts, mount{Type: "volume", Source: v.StateVolume, Target: m.Target, ReadOnly: m.ReadOnly, VolumeOptions: &volumeOptions{Subpath: sub}})

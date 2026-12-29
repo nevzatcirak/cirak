@@ -18,9 +18,11 @@ import (
 )
 
 // DOCKER-1b (task #2501, ADR-038 A17 2.2a): volume mode against a REAL daemon that runs as root (the runner's). A workspace container is made THROUGH the volume-mode filter with a mount of
-// the state volume at a Subpath of its own part, and it sees exactly that directory (and a single file of it). What the live run is for, the two UNVERIFIED points of the record: a Subpath that is
-// a single FILE works; and a symlink inside the volume that points OUT of it (to the host's /etc) is not followed. A symlink to another workspace's directory INSIDE the volume is recorded, not
-// asserted: Cirak holds the whole state volume, so it can read that part anyway (the record says so). Like every REAL-DOCKER test it runs only on a GitHub-hosted runner.
+// the state volume at a Subpath of its own part, and it sees exactly that directory (and a single file of it). What the live run is for: a Subpath that is a single FILE works; a symlink inside the
+// volume that points OUT of it (to the host's /etc) is not followed; and (FIX-2530, review #2534 P2-1) **a link an agent plants inside a directory it writes can never lead a mount into another
+// workspace's part**: the daemon DOES follow a link inside the volume (the run logs it, at a level only the Bridge writes), so the filter admits no Subpath inside work/, claude/, opencode/,
+// code/ or cache/ (a link planted there is refused before the daemon is asked: ASSERTED below), and the whole directory, mounted, shows the container a link that cannot leave its mount.
+// Like every REAL-DOCKER test it runs only on a GitHub-hosted runner.
 func TestRealDockerVolumeModeAWorkspaceSeesOnlyItsSubpathAndASymlinkOutOfTheVolumeIsNotFollowed(t *testing.T) {
 	upstream := realDockerSocket(t)
 	const vol, id = "cirak-rd-vm-state", "ws_" + "abcdefghijklmnopqrstuvwxyz"
@@ -36,7 +38,9 @@ func TestRealDockerVolumeModeAWorkspaceSeesOnlyItsSubpathAndASymlinkOutOfTheVolu
 	// the volume as the Bridge would leave it: this workspace's part, another's, and links in the first that point out and across
 	dockerCLI(t, "", "run", "--rm", "-v", vol+":/v", "alpine:3.20", "sh", "-c",
 		"mkdir -p /v/"+id+"/work /v/ws_other/work /v/"+id+"/claude && echo mine > /v/"+id+"/work/f && echo yours > /v/ws_other/work/f && echo cfg > /v/"+id+"/claude/settings.json && "+
-			"chmod -R a+rX /v && ln -s /etc /v/"+id+"/out && ln -s ../ws_other/work /v/"+id+"/across")
+			"echo pinned > /v/"+id+"/pinned-settings.json && ln -s /etc /v/"+id+"/out && ln -s ../ws_other/work /v/"+id+"/across && "+
+			// what an agent can plant inside the directories it writes: links to another workspace's part
+			"ln -s ../../ws_other/work /v/"+id+"/work/plant && ln -s ../../ws_other/claude/settings.json /v/"+id+"/claude/plant.json && mkdir -p /v/ws_other/claude /v/"+id+"/cache && echo other-cfg > /v/ws_other/claude/settings.json && ln -s ../../ws_other/work /v/"+id+"/cache/export-scratch && chmod -R a+rX /v")
 
 	// the filter of volume mode, in this process, in front of the runner's daemon
 	dir := t.TempDir()
@@ -85,8 +89,8 @@ func TestRealDockerVolumeModeAWorkspaceSeesOnlyItsSubpathAndASymlinkOutOfTheVolu
 	if ok, out := run(id+"/work", "/work", "cat /work/f; ls /work; ls / | grep -c ws_other || true"); !ok || !strings.Contains(out, "mine") || strings.Contains(out, "yours") {
 		t.Errorf("its own subpath: created=%v output %q", ok, out)
 	}
-	// 2. a single file of it (the provider mounts settings.json and the git configuration this way)
-	if ok, out := run(id+"/claude/settings.json", "/home/ws/.claude/settings.json", "cat /home/ws/.claude/settings.json"); !ok || !strings.Contains(out, "cfg") {
+	// 2. a single file of the workspace's own directory (the volume mode mounts the pinned settings.json and the git configuration this way)
+	if ok, out := run(id+"/pinned-settings.json", "/home/ws/.claude/settings.json", "cat /home/ws/.claude/settings.json"); !ok || !strings.Contains(out, "pinned") {
 		t.Errorf("a file as a subpath: created=%v output %q", ok, out)
 	}
 	// 3. a symlink that points out of the volume to the host's /etc: not followed (the daemon refuses, or the mount is empty), never the host's files
@@ -95,9 +99,19 @@ func TestRealDockerVolumeModeAWorkspaceSeesOnlyItsSubpathAndASymlinkOutOfTheVolu
 		t.Errorf("a symlink out of the volume was followed: %q", out)
 	}
 	t.Logf("symlink to /etc, as the daemon answered: %q", out)
-	// 4. a symlink to another workspace's directory INSIDE the volume: recorded, not asserted (Cirak holds the whole volume)
+	// 4. a symlink to another workspace's directory INSIDE the volume, at a level only the Bridge writes: the daemon follows it (logged: this is why the rule below exists)
 	_, across := run(id+"/across", "/work", "cat /work/f 2>&1")
-	t.Logf("symlink to another workspace's directory, as the daemon answered: %q", across)
+	t.Logf("symlink to another workspace's directory at the Bridge's level, as the daemon answered: %q", across)
+	// 4b. FIX-2530: a link an AGENT can plant (inside work/, claude/, cache/) is never the Subpath of a mount: the filter refuses before the daemon is asked
+	for what, sub := range map[string]string{"a link in work/": id + "/work/plant", "a link file in claude/": id + "/claude/plant.json", "the scratch link in cache/": id + "/cache/export-scratch", "the settings file inside claude/": id + "/claude/settings.json"} {
+		if st, b := create(sub, "/work", "cat /work/f"); st != 403 {
+			t.Errorf("%s (%s): the filter answered %d %s, want 403", what, sub, st, b)
+		}
+	}
+	// 4c. the directory itself is mounted whole: the link is in it, and from inside the container it leads nowhere (its target is outside the mount); the other workspace's file is NOT readable
+	if ok, out := run(id+"/work", "/work", "ls -l /work; cat /work/plant/f 2>&1; cat /work/f"); !ok || strings.Contains(out, "yours") || !strings.Contains(out, "mine") {
+		t.Errorf("the directory mounted whole, with a planted link in it: created=%v output %q", ok, out)
+	}
 	// 5. what the filter refuses never reaches the daemon: another workspace's subpath, the whole volume, a bind
 	for what, c := range map[string][2]string{"another workspace's part": {"ws_other/work", "/work"}, "a dot dot": {id + "/../ws_other/work", "/work"}, "the whole volume": {"", "/work"}} {
 		if st, b := create(c[0], c[1], "true"); st != 403 {

@@ -214,7 +214,7 @@ func warnWorkRights(rep *report, ts *workspace.Templates) {
 // mode says nothing new.
 func dockerModeLine(rep *report, s workspace.Settings) {
 	if s.DockerMode == workspace.DockerModeFiltered && s.DockerStateVolume != "" { // DOCKER-1b: ADR-038 A17 2.2a
-		rep.ok("workspace.docker.mode filtered, volume mode (the state volume %s): the daemon may run as root (ordinary Docker, Docker Desktop); no path of the host is bound, so a broken Cirak reaches only the volumes named here and what a workspace's container is given of them. It still holds every workspace's files in the state volume. A rootless daemon with binds is the safer way where you have one", s.DockerStateVolume)
+		rep.ok("workspace.docker.mode filtered, volume mode (the state volume %s): EXPERIMENTAL; the daemon may run as root (ordinary Docker, Docker Desktop), and then the filter is its one wall and is root-equivalent if it has a bug. No path of the host is bound, so a broken Cirak reaches only the volumes named here; it still holds every workspace's files in the state volume, and one workspace's agent cannot reach another's through a link (the filter admits no mount path inside a directory an agent writes). With a rootless daemon the bind mode (no volume keys) is the safer way", s.DockerStateVolume)
 		return
 	}
 	if s.DockerMode == workspace.DockerModeFiltered {

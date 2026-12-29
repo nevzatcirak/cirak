@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -39,7 +40,7 @@ func TestVolumeModeTurnsEveryBindOfTheStateTreeIntoASubpathOfTheStateVolume(t *t
 				t.Errorf("the parts mount: %+v", m)
 			}
 		default:
-			want := strings.TrimPrefix(was.Source, state+"/")
+			want := strings.TrimPrefix(volumeMode().pinnedPath(was.Source), state+"/") // the two pinned files of claude/ are mounted from the workspace directory's own files (FIX-2530)
 			if m.Source != "cirak-state" || m.VolumeOptions == nil || m.VolumeOptions.Subpath != want {
 				t.Errorf("mount %d: %+v, want the state volume at %q", i, m, want)
 			}
@@ -242,5 +243,128 @@ func TestAProviderInVolumeModeIsRefusedWithoutTheFilterEvenWhenTheSocketWouldPas
 	cfg.Volume = &vm
 	if _, err := New(cfg); err == nil {
 		t.Error("volume mode without the filter was accepted")
+	}
+}
+
+// FIX-2530 (review #2534 P2-1): in volume mode the provider NEVER mounts a path inside a directory an agent can write. Every builder of a body the provider sends is turned into volume mounts
+// here, and each Subpath must be one the filter admits (one segment of the workspace's part, or below profile/). A bind the provider adds later that lies inside work/, claude/, opencode/,
+// code/ or cache/ fails this test, and is refused by the rewrite and by the filter at run time.
+func TestEveryBodyTheProviderBuildsMountsNothingInsideADirectoryAnAgentWritesInVolumeMode(t *testing.T) {
+	vm := volumeMode()
+	id := string(wsA)
+	tpl := goTemplate(t)
+	tpl.Apps.CodeServer = true
+	bodies := map[string]ContainerBody{
+		"the work container":    BuildBody(tpl, wsA, bridg, state, "10001", state+"/"+id+"/opencode.password", "/opt/apps"),
+		"the export":            BuildExportBody(wsA, bridg, state, "x/y@sha256:"+strings.Repeat("a", 64), "10001", "/opt/apps", 1<<20),
+		"the bundle":            BuildBundleBody(wsA, bridg, state, "x/y@sha256:"+strings.Repeat("a", 64), "10001", "/opt/apps", "agent1", strings.Repeat("a", 40), 1<<20),
+		"the clean of all":      BuildCleanBody(wsA, bridg, state, "x/y@sha256:"+strings.Repeat("a", 64), "10001", "/opt/apps", "all", workDirs),
+		"the clean of an agent": BuildAgentCleanBody(wsA, bridg, state, "x/y@sha256:"+strings.Repeat("a", 64), "10001", "/opt/apps", "agent1"),
+	}
+	profile := BuildBody(tpl, wsA, bridg, state, "10001", "", "/opt/apps")
+	profile.HostConfig.Mounts = append(profile.HostConfig.Mounts, profileMounts(state, wsA, []string{gitconfigName, profOpenCodeName, "a_secret", claudeCredsName})...)
+	bodies["the profile's files"] = profile
+	for name, b := range bodies {
+		out, err := vm.rewrite(b)
+		if err != nil {
+			t.Errorf("%s: the volume mode cannot send it: %v", name, err)
+			continue
+		}
+		for _, m := range out.HostConfig.Mounts {
+			if m.Type == "volume" && m.Source == vm.StateVolume && (m.VolumeOptions == nil || !ownSubpath(m.VolumeOptions.Subpath, id)) {
+				t.Errorf("%s: a mount of %q that the filter would not admit", name, m.VolumeOptions)
+			}
+		}
+	}
+}
+
+// FIX-2530: the two pinned files are mounted from files of the workspace's own directory, and nothing else changes name.
+func TestTheTwoPinnedFilesOfClaudeAreMountedFromTheWorkspaceDirectoryInVolumeMode(t *testing.T) {
+	vm := volumeMode()
+	id := string(wsA)
+	for from, want := range map[string]string{
+		state + "/" + id + "/claude/settings.json":      state + "/" + id + "/" + pinnedSettingsName,
+		state + "/" + id + "/claude/gitconfig":          state + "/" + id + "/" + pinnedGitName,
+		state + "/" + id + "/claude":                    state + "/" + id + "/claude",
+		state + "/" + id + "/claude/other":              state + "/" + id + "/claude/other",
+		state + "/" + id + "/work/claude/settings.json": state + "/" + id + "/work/claude/settings.json",
+		"/elsewhere/claude/settings.json":               "/elsewhere/claude/settings.json",
+	} {
+		if got := vm.pinnedPath(from); got != want {
+			t.Errorf("%s -> %s, want %s", from, got, want)
+		}
+	}
+}
+
+// FIX-2530: in volume mode the Bridge writes, checks and mounts the two pinned files at the workspace directory's own names; in the bind mode nothing moves.
+func TestTheProviderWritesAndChecksThePinnedFilesWhereTheVolumeModeMountsThem(t *testing.T) {
+	id := string(wsA)
+	claude := state + "/" + id + "/claude/"
+	own := state + "/" + id + "/"
+	vol := &Provider{cfg: Config{StateDir: state, Volume: &VolumeMode{StateDir: state, StateVolume: "cirak-state"}}}
+	bind := &Provider{cfg: Config{StateDir: state}}
+	for from, want := range map[string]string{claude + "settings.json": own + pinnedSettingsName, claude + gitConfigFile: own + pinnedGitName, claude + "other": claude + "other"} {
+		if got := vol.pinSrc(from); got != want {
+			t.Errorf("volume mode: %s -> %s, want %s", from, got, want)
+		}
+		if got := bind.pinSrc(from); got != from {
+			t.Errorf("bind mode moved %s to %s", from, got)
+		}
+	}
+	// the git configuration is WRITTEN there
+	fs := newFakeFS()
+	var wrote []string
+	vol.cfg.FS = recordingWriter{FS: fs, wrote: &wrote}
+	if err := vol.writeGitConfig(wsA); err != nil || len(wrote) != 1 || wrote[0] != own+pinnedGitName {
+		t.Errorf("volume mode wrote %v (%v), want %s", wrote, err, own+pinnedGitName)
+	}
+	wrote = nil
+	bind.cfg.FS = recordingWriter{FS: fs, wrote: &wrote}
+	if err := bind.writeGitConfig(wsA); err != nil || len(wrote) != 1 || wrote[0] != claude+gitConfigFile {
+		t.Errorf("bind mode wrote %v (%v), want %s", wrote, err, claude+gitConfigFile)
+	}
+}
+
+type recordingWriter struct {
+	FS
+	wrote *[]string
+}
+
+func (r recordingWriter) WriteFile(p string, _ []byte, _ os.FileMode) error {
+	*r.wrote = append(*r.wrote, p)
+	return nil
+}
+
+// FIX-2530: in volume mode the plane's directories also get the two pinned files (the Bridge's, 0640, the container user's read entry), in the workspace's own directory; in the bind mode they are not made.
+func TestVolumeModePinsTheTwoFilesOfTheWorkspaceDirectoryAndTheBindModeDoesNot(t *testing.T) {
+	root := workID()
+	f := newFakeFS()
+	if _, err := pinDirsVol(f, state, wsA, tDaemon, tBridge, tCont, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{pinnedSettingsName, pinnedGitName} {
+		fi, ok := f.files[root+"/"+n]
+		if !ok || fi.Mode.Perm() != 0o640 || fi.UID != tBridge || !fi.Access.Equal(FileACL(tCont, false)) {
+			t.Errorf("%s: %+v (made %v)", n, fi, ok)
+		}
+	}
+	if _, ok := f.files[root+"/claude/settings.json"]; !ok {
+		t.Error("the placeholder in claude/ was not made (the mount point must be there)")
+	}
+	plain := newFakeFS()
+	if err := PinDirs(plain, state, wsA, tDaemon, tBridge, tCont); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{pinnedSettingsName, pinnedGitName} {
+		if _, ok := plain.files[root+"/"+n]; ok {
+			t.Errorf("the bind mode made %s", n)
+		}
+	}
+	// a pinned file of another shape is refused
+	bad := f.files[root+"/"+pinnedSettingsName]
+	bad.Mode = 0o666
+	f.files[root+"/"+pinnedSettingsName] = bad
+	if _, err := pinDirsVol(f, state, wsA, tDaemon, tBridge, tCont, true); err == nil {
+		t.Error("a pinned file with another mode was accepted")
 	}
 }

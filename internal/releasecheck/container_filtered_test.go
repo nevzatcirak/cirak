@@ -114,7 +114,7 @@ func TestTheFilteredComposeFileHasTheFilterAsTheOnlyHolderOfTheDaemonsSocket(t *
 // the file says what a person must know (DOCKER-3): the daemon must be rootless, ordinary Docker and Docker Desktop wait for volume mode, nothing is published, and where the settings are.
 func TestTheFilteredComposeFileSaysWhatAPersonMustKnow(t *testing.T) {
 	_, src := filteredScalars(t)
-	for _, want := range []string{"ROOTLESS daemon only", "ordinary Docker", "Docker Desktop", "volume mode", "DF-1b", "No port is published", ".env.example", "no secret belongs in it"} {
+	for _, want := range []string{"ROOTLESS daemon only", "VOLUME MODE", "ordinary Docker", "Docker Desktop", "volume mode", "DF-1b", "No port is published", ".env.example", "no secret belongs in it"} {
 		if !strings.Contains(src+read(t, containerDir+".env.example"), want) {
 			t.Errorf("neither the compose file nor its settings example says %q", want)
 		}
@@ -306,5 +306,34 @@ func TestTheFirstStartSaysHowTheTokenIsRenewed(t *testing.T) {
 	}
 	if got := m["services.cirak-init.network_mode"]; got != "none" {
 		t.Errorf("cirak-init network_mode is %q: it needs no network at all", got)
+	}
+}
+
+// FIX-2530 (review #2534 P2-1, P2-2): the three texts a person reads before choosing say the same, and the record says how a planted link is kept from another workspace.
+func TestTheTextsBeforeChoosingVolumeModeAgreeAndSayWhatALinkCannotDo(t *testing.T) {
+	norm := func(p string) string {
+		return strings.Join(strings.Fields(strings.ReplaceAll(read(t, p), "\n# ", " ")), " ")
+	}
+	doc, compose := norm("docs/deploy/CIRAK_CONTAINER.md"), norm("deploy/cirak-container/compose.filtered.yaml")
+	for _, want := range []string{"the filter in front of it is the one wall and is root-equivalent if it has a bug", "never a path inside a directory an agent writes", "A rootless daemon is the safer way", "roken Cirak still holds every workspace's files"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("CIRAK_CONTAINER.md does not say %q", want)
+		}
+	}
+	for _, want := range []string{"the filter is its one wall and is root-equivalent if it has a bug", "roken Cirak still holds every workspace's files", "the safer way"} {
+		if !strings.Contains(compose, want) {
+			t.Errorf("compose.filtered.yaml does not say %q", want)
+		}
+	}
+	for _, stale := range []string{"until volume mode exists", "wait for volume mode", "wait for **volume mode**"} {
+		if strings.Contains(doc, stale) || strings.Contains(compose, stale) {
+			t.Errorf("a stale sentence is left: %q", stale)
+		}
+	}
+	a17 := norm("docs/adr/ADR-038-A17-cirak-in-a-container-as-the-first-way-to-install.md")
+	for _, want := range []string{"volume mode never mounts a path inside a directory an agent can write", "`cirak-ws-run clean agent <name>`", "`<id>/export-scratch`", "pinned-settings.json", "What it costs"} {
+		if !strings.Contains(a17, want) {
+			t.Errorf("ADR-038 A17 does not say %q", want)
+		}
 	}
 }

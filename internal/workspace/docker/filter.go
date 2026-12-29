@@ -493,14 +493,26 @@ func (f *Filter) volumeMount(mm map[string]any, id string) string {
 	return ""
 }
 
-// ownSubpath says sub is a path inside the workspace's own part of the state volume: `<id>/` and more, every segment a plain name.
+// ownSubpath says sub is a path inside the workspace's own part of the state volume: `<id>/` and more, every segment a plain name, and (FIX-2530, review #2534 P2-1) **never a path inside a
+// directory an agent can write**. The daemon resolves a Subpath inside the volume and follows a link it finds there, so a link an agent plants in work/, claude/, opencode/, code/ or cache/
+// would lead a mount of one of those paths into another workspace's part of the same volume. The directories of the part are the Bridge's (an agent cannot make or replace one of them), so
+// the paths the provider mounts are the part's own directories and files (one segment), and the files of the Bridge's own directory of the profile (profile/ and below); nothing deeper in a
+// directory an agent writes.
 func ownSubpath(sub, id string) bool {
 	if id == "" || !strings.HasPrefix(sub, id+"/") || strings.ContainsRune(sub, 0) {
 		return false
 	}
 	rest := strings.TrimPrefix(sub, id+"/")
-	return rest != "" && !hasDotSegment(rest)
+	if rest == "" || hasDotSegment(rest) {
+		return false
+	}
+	segs := strings.Split(rest, "/")
+	return len(segs) == 1 || bridgeOnlyDirs[segs[0]]
 }
+
+// bridgeOnlyDirs are the directories of a workspace's part that only the Bridge can write (no named entry of an agent's user on them): a path below one of them is a path the agent cannot
+// make a link in.
+var bridgeOnlyDirs = map[string]bool{profileDirName: true}
 
 // noSymlinkBelow looks at the file system: every component of src below root exists and is not a symlink. (A check at one moment: the daemon resolves a bind source at the container's
 // START, so the filter looks again at start; what remains is the window between that look and the daemon's own resolution, which the record names.)
