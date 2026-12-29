@@ -4,6 +4,8 @@ name: Image
 # the archive against checksums.txt, and the cosign bundle of checksums.txt against the identity of the release workflow for THIS tag): there is no build of the binary here and nothing to
 # build it with. The image is one index for linux/amd64 and linux/arm64, pushed to ghcr.io and signed by its digest, keyless, with this workflow's identity.
 # It is started by a person, by hand (workflow_dispatch), with a release tag; the release and channel workflows never start it. Nothing runs on a push or a pull request.
+# The Containerfile that is built is the one of the TAG that is checked out, so **the first image must be of a tag cut AFTER DOCKER-4 has merged**: an older tag's Containerfile has no
+# CIRAK_IN_CONTAINER and no labels, and `cirak upgrade` inside such an image would try to replace its own binary (DQ-C2576-1).
 # This file is TEXT for the desk to add as .github/workflows/image.yml (D187): workers do not add workflow files. Every action is pinned by commit.
 on:
   workflow_dispatch:
@@ -42,8 +44,9 @@ jobs:
           set -eu
           case "$VERSION" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "version must be a release tag such as v0.3.0" >&2; exit 1;; esac
           case "$VERSION" in *[!A-Za-z0-9._-]*) echo "version has an unexpected character" >&2; exit 1;; esac
-          case "$FETCH_IMAGE" in *@sha256:*) ;; *) echo "fetch_image must be pinned by digest" >&2; exit 1;; esac
-          case "$RUNTIME_IMAGE" in *@sha256:*) ;; *) echo "runtime_image must be pinned by digest" >&2; exit 1;; esac
+          ok() { [ "$(printf '%s\n' "$1" | wc -l)" = 1 ] && printf '%s\n' "$1" | grep -Eqx '[^@[:space:]]+@sha256:[0-9a-f]{64}'; }
+          ok "$FETCH_IMAGE" || { echo "fetch_image must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1; }
+          ok "$RUNTIME_IMAGE" || { echo "runtime_image must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ inputs.version }}

@@ -68,6 +68,7 @@ What a person downloads is **one compose file** (`compose.filtered.yaml`) and **
 ## Upgrading a Cirak in Docker, and the way back
 
 The image is the binary of one release and nothing else, so an upgrade is a new image and nothing is installed over the old one. **`cirak upgrade` inside the container does not replace the binary** (the image is read-only, and a replacement would be thrown away at the next start): it changes nothing, exits 1 and says what follows. The image sets `CIRAK_IN_CONTAINER=1` for that, and nothing else decides it.
+0. **The first image is of a tag cut after the change that made it (DOCKER-4) has merged**: an image of an older tag has no `CIRAK_IN_CONTAINER` and no labels, so `cirak upgrade` inside it would try to replace its own binary instead of saying what to do. Check the image's label `org.opencontainers.image.version` before you rely on it.
 1. Set `CIRAK_IMAGE` in your `.env` to the new image, **pinned by digest** (the release notes name it; the image is signed by its digest with the identity of the image workflow: `cosign verify` it before you use it).
 2. `docker compose pull && docker compose up -d`.
 
