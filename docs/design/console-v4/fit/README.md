@@ -81,3 +81,8 @@ The pictures (now in `stack/`) come from a server that also holds a request of M
 - **The times and "Its job, from Chat" are 15 px.**
 
 How the changed lines themselves could be shown is a proposal, not code: `changed-lines-proposal.md`.
+
+## Machines (task #2575, CONSOLE-MACHINES)
+Pictures in `machines/` (invented data of `machinesFixture`; approved left, real right): `Machines-light-1280` / `E-Machines`, `Machine-light-390` / `E-Machine`; real only: dark, phone and the Settings row.
+Done: `/machines` (the table of E-Machines: state with its square, memory bar, the faces of the agents working now, new work, the sentence below) and `/machines/{id}` (E-Machine: when it is removed, the four choices, memory, processor, work that stays there), in the frame, reached from **Settings > Machines** (no item in the main menu; E-Where says "Settings, Machines"). They read `Options.Machines` (`MachinesSource`, two read methods) that NODE-N2 fills; with none, both routes answer 404 and Settings has no row. The gate forwards both and the access table reads them as `see: machines`.
+Still different: no **Add a machine**, **Settings**, **Keep it**, **Remove**, **Save**, **Remove now** (and D187's "Remove and forget"): they are writes and the dashboard has no write method; they need a gate template and a socket, which is N2's. The choices of "Remove it when it stays away for" are shown, not buttons. "Memory for agents" on the one page reads the memory the source gives, not an editable field. Approved faces are drawn with a name beside them. The D-Machines rows (shared machines) are not built: they need the people of ADR-044.

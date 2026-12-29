@@ -56,7 +56,7 @@ func fitHandler(hosts ...string) http.Handler {
 	now := time.Date(2026, 12, 29, 21, 0, 0, 0, time.UTC)
 	o := Options{
 		Now: func() time.Time { return now }, History: &fakeHistory{read: fitHistory(now)}, Projects: fakeProjectPages{m: fitProjects(now)},
-		Profiles: &fakeProfiles{model: pfModel()}, Signin: fakeSignin{m: LoginPageModel{Mode: "both", ReadAs: "both", State: "on", SignIn: true, Issuer: "keycloak"}},
+		Machines: machinesFixture(), Profiles: &fakeProfiles{model: pfModel()}, Signin: fakeSignin{m: LoginPageModel{Mode: "both", ReadAs: "both", State: "on", SignIn: true, Issuer: "keycloak"}},
 		Workspaces:      &fakeWorkspaces{model: WorkspacesModel{Now: now}},
 		AgentWorkspaces: []AgentWorkspace{{Path: "/work/hopper", Label: "hopper", Project: "cirak"}, {Path: "/work/kindi", Label: "kindi", Project: "cirak"}, {Path: "/work/sinan", Label: "sinan", Project: "cirak"}, {Path: "/work/popper", Label: "popper", Project: "cirak"}},
 	}
