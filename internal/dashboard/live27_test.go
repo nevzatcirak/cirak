@@ -210,3 +210,33 @@ func TestLive27NoRowIsWithoutAName(t *testing.T) {
 		}
 	}
 }
+
+// Item 8, the part that waited for History: no lane and no event of the History, and no row of Home, is without a name (a job with no title, a session this Bridge no longer lists, a title of nothing but control bytes).
+func TestLive27HistoryAndHomeHaveNoRowWithoutAName(t *testing.T) {
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 29, h, m, 0, 0, time.UTC) }
+	read := HistoryRead{Since: time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC), Entries: []HistoryEntry{
+		{T: at(8, 0), Session: "opencode:ses_gone", State: "running"},
+		{T: at(8, 5), Session: "opencode:ses_blank", Title: "\x00\x1b ", State: "running"},
+		{T: at(8, 9), Session: "opencode:ses_blank", Title: "\x00\x1b ", State: "completed"},
+		{T: at(9, 0), Session: "", State: "running"},
+		{T: at(9, 5), Session: "opencode:ses_a", Title: "Testing sign-in", State: "running"},
+	}}
+	empty := regexp.MustCompile(`<(span class="(?:sname|hlane-name|hev-what)"|h2[^>]*|code|strong|a [^>]*)></`)
+	code, body := histGet(t, &fakeHistory{read: read}, histRows, "/history")
+	if code != 200 {
+		t.Fatalf("%d", code)
+	}
+	if empty.MatchString(body) {
+		t.Errorf("History: a row has no name: %q", empty.FindString(body))
+	}
+	for _, li := range regexp.MustCompile(`(?s)<li class="hlane">.*?</li>`).FindAllString(body, -1) {
+		if strings.TrimSpace(regexp.MustCompile(`<[^>]*>`).ReplaceAllString(li, "")) == "" {
+			t.Errorf("a lane with no text: %s", li)
+		}
+	}
+	src := &fakeSource{rows: histRows}
+	h := NewHandlerOptions(src, nil, Options{Projects: fakeProjectPages{m: s3bModel()}, History: &fakeHistory{read: read}, Now: func() time.Time { return histNow }})
+	if home := httptestGet(h, "/"); empty.MatchString(home) {
+		t.Errorf("Home: a row has no name: %q", empty.FindString(home))
+	}
+}
