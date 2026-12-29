@@ -25,8 +25,8 @@ func TestTheProfileStoreAndItsSocketDirectoryAreInTheClaudeDenyList(t *testing.T
 	if !has(both, filepath.Dir(sock)) || !has(both, filepath.Join(state, "profiles")) {
 		t.Fatalf("the socket directory or the store is not denied: %v", both)
 	}
-	if len(both) != len(without)+2 {
-		t.Errorf("the two keys added %d entries, want 2", len(both)-len(without))
+	if len(both) != len(without)+3 { // the socket's directory, the profile store and the History store (CONSOLE-S5a)
+		t.Errorf("the two keys added %d entries, want 3", len(both)-len(without))
 	}
 	// each key alone adds its own entry; the store is denied whether or not the socket is configured
 	onlyState := claudeDenyList(denyEnv(map[string]string{"CIRAK_WORKSPACE_STATE_DIR": state}), sys, home, "")
