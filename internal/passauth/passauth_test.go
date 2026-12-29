@@ -288,3 +288,37 @@ func TestARightPasswordStartsTheLockSteps15MinutesAgain(t *testing.T) {
 		t.Errorf("after a right password the next lock is %v, want 15 minutes", lk)
 	}
 }
+
+// R2511-B P2-1: a wrong code waits a second, as a wrong password does; a right code does not wait.
+func TestAWrongCodeWaitsASecondAndARightOneDoesNot(t *testing.T) {
+	var slept []time.Duration
+	d := t.TempDir()
+	if err := os.Chmod(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(Options{Dir: d, Iterations: 1000, Sleep: func(x time.Duration) { slept = append(slept, x) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.StartCode()
+	if err := s.SetPassword("AAAA AAAA AAAA AAAA AAAA", "a long enough password", "a long enough password"); !errors.Is(err, ErrBadCode) || len(slept) != 1 || slept[0] != time.Second {
+		t.Fatalf("a wrong code: %v %v", err, slept)
+	}
+	code, _ := s.Code()
+	if err := s.SetPassword(code, "a long enough password", "a long enough password"); err != nil || len(slept) != 1 {
+		t.Errorf("the right code: %v %v", err, slept)
+	}
+}
+
+// R2511-B P3-4: a directory the group can read is refused (the mutant that tested only the world bits lived).
+func TestADirectoryTheGroupCanReadIsRefused(t *testing.T) {
+	for _, m := range []os.FileMode{0o750, 0o710, 0o705, 0o755} {
+		d := t.TempDir()
+		if err := os.Chmod(d, m); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(Options{Dir: d}); err == nil {
+			t.Errorf("mode %04o was accepted", m)
+		}
+	}
+}

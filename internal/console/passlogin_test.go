@@ -23,6 +23,7 @@ type pwRig struct {
 	clock *time.Time
 	svc   *passauth.Service
 	logs  []string
+	dir   string
 }
 
 func newPwRig(t *testing.T) *pwRig {
@@ -37,7 +38,7 @@ func newPwRig(t *testing.T) *pwRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.svc = svc
+	r.svc, r.dir = svc, dir
 	r.g, r.up, r.clock = newGate(t, func(o *Options) { o.Password = svc })
 	clk = r.clock
 	svc.StartCode()
@@ -285,5 +286,54 @@ func TestConfigRefusesAPasswordDirBesideAProvider(t *testing.T) {
 	}
 	if err := validatePasswordDir(Config{PasswordDir: "/var/lib/cirak/pw"}); err != nil {
 		t.Error(err)
+	}
+}
+
+// R2511-B P2-1: a person outside cannot turn the setup code over without a wait or a limit, and cannot lock the owner out of the local way.
+func TestAWrongCodeCountsInThePeersBudgetAndABlockedPeerIsNotAskedAndTheOwnerKeepsTheCode(t *testing.T) {
+	r := newPwRig(t)
+	csrf, _ := r.page(t)
+	code, _ := r.svc.Code()
+	form := url.Values{"csrf": {csrf}, "code": {"AAAA AAAA AAAA AAAA AAAA"}, "password": {"a long enough password"}, "password2": {"a long enough password"}}
+	reissues, blocked := 0, 0
+	for i := 0; i < 200; i++ {
+		switch w := r.post(t, "/login/password", form); w.Code {
+		case 401:
+		case 429:
+			blocked++
+		default:
+			t.Fatalf("a wrong code: %d", w.Code)
+		}
+	}
+	reissues = len(r.logs) - 1
+	if blocked == 0 || reissues > failBudget/5+1 {
+		t.Errorf("the code was turned over without a limit: %d blocked, %d new codes printed", blocked, reissues)
+	}
+	// the owner, from another peer, still sets the password with the code on disk now
+	have, _ := r.svc.Code()
+	if have == "" || have == code && reissues > 0 {
+		t.Logf("code %q", have)
+	}
+	w := r.post(t, "/login/password", url.Values{"csrf": {csrf}, "code": {have}, "password": {"a long enough password"}, "password2": {"a long enough password"}}, func(q *http.Request) { q.RemoteAddr = "192.0.2.77:4000" })
+	if w.Code != 303 {
+		t.Errorf("the owner, from another peer, with the code on disk: %d %q", w.Code, w.Body.String())
+	}
+}
+
+// R2511-B P3-6: a store that cannot be written is said so, not "that code or password is not right".
+func TestAStoreThatCannotBeWrittenIsNotAWrongCode(t *testing.T) {
+	r := newPwRig(t)
+	csrf, _ := r.page(t)
+	code, _ := r.svc.Code()
+	if err := os.Chmod(r.dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(r.dir, 0o700)
+	if os.Geteuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	w := r.post(t, "/login/password", url.Values{"csrf": {csrf}, "code": {code}, "password": {"a long enough password"}, "password2": {"a long enough password"}})
+	if w.Code != 503 || strings.Contains(w.Body.String(), "That code or password is not right") {
+		t.Errorf("an unwritable store: %d %q", w.Code, w.Body.String())
 	}
 }

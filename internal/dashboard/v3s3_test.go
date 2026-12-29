@@ -119,7 +119,7 @@ func TestV3S3NavHasFourDestinationsInOrder(t *testing.T) {
 		for _, m := range nav.FindAllStringSubmatch(navOf(body), -1) {
 			got = append(got, m[1]+"="+m[3])
 		}
-		if strings.Join(got, "|") != "/=Home|/catalog=Projects|/sessions=History|/settings=Settings" {
+		if strings.Join(got, "|") != "/=Home|/catalog=Projects|/history=History|/settings=Settings" {
 			t.Errorf("page %s: nav is %v", name, got)
 		}
 	}

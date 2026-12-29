@@ -166,6 +166,10 @@ var Keys = []Key{
 	{Path: "machines.server_key_file", Env: "CIRAK_MACHINES_SERVER_KEY_FILE", Guarded: true, Secret: true, AbsPath: true},
 	{Path: "machines.host", Env: "CIRAK_MACHINES_HOST", Guarded: true},
 	{Path: "machines.pair_socket", Env: "CIRAK_MACHINES_PAIR_SOCKET", Guarded: true, AbsPath: true},
+	// ADR-042 A2 N0/N1/N2 (task #2496): the node form. server.role is main (today's Cirak, byte for byte) or node: the node refuses every key of the main form and opens one page on this computer only.
+	{Path: "server.role", Env: "CIRAK_ROLE", Guarded: true, Default: "main"},
+	{Path: "node.listen", Env: "CIRAK_NODE_LISTEN", Guarded: true, Default: "127.0.0.1:8080"},
+	{Path: "node.state_dir", Env: "CIRAK_NODE_STATE_DIR", Guarded: true, AbsPath: true},
 	{Path: "doctor.acknowledge", Env: "CIRAK_DOCTOR_ACKNOWLEDGE", Kind: List, List: Comma, Guarded: true},
 	// ADR-033 S1 (D55): the project registry. remote_allow is a list of GitHub ORGANISATION names (never a URL); clone_root and registry_dir are absolute
 	// directories; credential_file is a REFERENCE to the read-only token file (a secret reference, never read in S1); the two caps are integers.

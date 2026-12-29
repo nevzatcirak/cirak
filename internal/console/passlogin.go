@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -252,6 +253,13 @@ func (g *Gate) pwPost(w http.ResponseWriter, r *http.Request, peer, host string,
 			return
 		}
 	} else {
+		// R2511-B P2-1: the first password is set from the code; a wrong code counts into this peer's failure budget and a blocked peer is not asked at all, so a person outside who turns the
+		// code over is slowed and stopped without a lock that the owner (another peer, or the local command) would share.
+		if wait, blocked := g.budget.blocked(peer); blocked {
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait/time.Second)+1))
+			g.refuse(w, peer, http.StatusTooManyRequests, "rate", false, t)
+			return
+		}
 		switch err = g.pw.svc.SetPassword(form.Get("code"), form.Get("password"), form.Get("password2")); {
 		case err == nil:
 			ok = true
@@ -260,6 +268,12 @@ func (g *Gate) pwPost(w http.ResponseWriter, r *http.Request, peer, host string,
 			return
 		case errors.Is(err, passauth.ErrMismatch):
 			g.pwRender(w, http.StatusUnprocessableEntity, "The two passwords are not the same.")
+			return
+		case errors.Is(err, passauth.ErrBadCode):
+			g.budget.fail(peer)
+		case err != nil && !errors.Is(err, passauth.ErrAlreadySet): // R2511-B P3-6: a disk or random error is not "that code or password is not right"
+			g.journal(Access{Route: pwPath, Outcome: "refused", Reason: "store", Via: "password"})
+			g.pwRender(w, http.StatusServiceUnavailable, "The password could not be saved. See the console's log, then try again.")
 			return
 		}
 	}

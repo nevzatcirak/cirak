@@ -256,6 +256,14 @@ func hash(pw string, salt []byte, iter int) ([]byte, error) {
 
 // SetPassword sets the first password from the setup code. A wrong code counts a try; the fifth burns it and prints a new one. A right code with a bad password costs nothing.
 func (s *Service) SetPassword(code, pw, pw2 string) error {
+	err := s.setPassword(code, pw, pw2)
+	if errors.Is(err, ErrBadCode) {
+		s.o.Sleep(time.Second) // R2511-B P2-1: a wrong code waits as a wrong password does (not under the lock), so the code cannot be turned over without a wait
+	}
+	return err
+}
+
+func (s *Service) setPassword(code, pw, pw2 string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if st, err := s.load(); err != nil {
