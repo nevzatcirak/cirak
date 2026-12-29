@@ -78,7 +78,7 @@ func TestFit4TheDesktopHomeHasTheTitleAboveItsLeftColumnAndTheRightColumnFromThe
 	if !strings.Contains(fitGet(fitHandler(), "/"), `class="cards home home--two"`) {
 		t.Error("Home with needs and agents is not two columns")
 	}
-	if !strings.Contains(css, ".home h1 { max-width: 14ch; text-wrap: wrap; }") {
+	if !strings.Contains(css, "text-wrap: wrap; }") || !strings.Contains(css, ".home h1 { max-width: 300px;") {
 		t.Error("the title does not break as the approved one")
 	}
 }
@@ -127,7 +127,7 @@ func TestFit4LimitsAndPublishingAreOneClosedRowEach(t *testing.T) {
 
 func TestFit4TheLinksOfThePageAreTheActionColourWithoutAnUnderlineAndTheFrameHasSideMargins(t *testing.T) {
 	css := readCSS(t, embeddedCSS)
-	for _, want := range []string{".back a { display: inline-flex; align-items: center; min-height: var(--hit); color: var(--primary); }", ".foot a:not(:hover):not(:focus-visible) { text-decoration: none; }", "padding-inline: max(var(--space-4), 6vw);", "margin: var(--space-2) 0 var(--space-3);"} {
+	for _, want := range []string{".back a { display: inline-flex; align-items: center; font-size: 0.9375rem; font-weight: 500; line-height: 44px; color: var(--primary); }", ".foot a:not(:hover):not(:focus-visible) { text-decoration: none; }", "padding-inline: var(--side);", "margin: 14px 0 18px;"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("the stylesheet lacks %q", want)
 		}

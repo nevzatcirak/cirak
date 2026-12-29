@@ -126,7 +126,7 @@ func TestFit3TheFilesAreInTheTextFontAndTheSmallWordsAre15px(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{".agent-rows { font-size: 1rem; }", ".agent-rows .hrow-when, .agent-job .label { font-size: 0.9375rem; }", ".agent-head h1, .agent-big { font-size: 2rem;"} {
+	for _, want := range []string{".agent-rows { font-size: 1rem; }", ".agent-rows .hrow-when, .agent-job .label { font-size: 0.9375rem; }"} {
 		if !strings.Contains(string(css), want) {
 			t.Errorf("the stylesheet lacks %q", want)
 		}

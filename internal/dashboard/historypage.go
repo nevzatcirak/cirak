@@ -172,7 +172,9 @@ func (d *dash) historyHandler() http.Handler {
 				for i := range ov.Agents {
 					ov.Agents[i].LastRel = relTimeISO(now, ov.Agents[i].LastISO)
 				}
-				v.Overview = &ov
+				if !ov.Hero.Empty || len(ov.Repos) > 0 || len(ov.Agents) > 0 { // CONSOLE-FIT-8: the foot only when it has something to say
+					v.Overview = &ov
+				}
 			}
 		}
 		var buf bytes.Buffer

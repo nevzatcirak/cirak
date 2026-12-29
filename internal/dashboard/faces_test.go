@@ -175,7 +175,7 @@ func TestS3TheFaceAndRowCSSKeepTheHitSizeAndTheCircle(t *testing.T) {
 		t.Fatal(err)
 	}
 	css := string(b)
-	for _, want := range []string{".arow { display: flex; align-items: center;", "min-height: var(--hit)", ".face { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 50%;", ".drow > summary {", "overflow-wrap: anywhere"} {
+	for _, want := range []string{".arow { display: flex; align-items: center;", "min-height: 70px", ".face { flex: 0 0 auto; width: 44px; height: 44px; border-radius: 50%;", ".drow > summary {", "overflow-wrap: anywhere"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("the stylesheet lacks %q", want)
 		}

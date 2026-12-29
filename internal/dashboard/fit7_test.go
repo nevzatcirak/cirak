@@ -164,7 +164,7 @@ func TestFitFinalTheWordsOfABarStartHiddenAndTheScriptShowsOnlyWholeOnes(t *test
 func TestFitFinalTheAgentsTintedBlockHasNoWhiteStripAroundIt(t *testing.T) {
 	css := mustAsset(t, "assets/dashboard.css")
 	for _, want := range []string{
-		".agent-top { margin-inline: calc(-1 * max(var(--space-4), 6vw)); padding: 0 max(var(--space-4), 6vw) var(--space-4); background: var(--tint-info); }",
+		".agent-top { margin-inline: calc(-1 * var(--side)); padding: 0 var(--side) 18px; background: var(--tint-info); }",
 		"main:has(.agent-top) { padding-top: 0; }",
 	} {
 		if !strings.Contains(css, want) {

@@ -220,8 +220,9 @@ func TestV3S4HeroFigureAndQualifier(t *testing.T) {
 
 func TestV3S4EmptyStateSaysNoExecutionsSinceTheBridgeStarted(t *testing.T) {
 	body := ov4PageWith(t, &fakeSource{rows: []Session{}, execs: []Execution{}}, "/history")
-	if !strings.Contains(body, "No executions since the Bridge started.") {
-		t.Error("the empty hero does not say so")
+	// CONSOLE-FIT-8 (D194): with nothing to say the fold at the foot of History is not there at all (it was a heading with an empty page under it); the sentence stays in the piece for a page that shows it.
+	if strings.Contains(body, "Everything since the Bridge started") {
+		t.Error("an empty Bridge has the fold")
 	}
 	if strings.Contains(body, "hero-num") || strings.Contains(body, "ob-bar") {
 		t.Error("an empty overview still draws the figure or the bar")
