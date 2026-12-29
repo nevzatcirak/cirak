@@ -233,7 +233,7 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 				v.HostText = "The memory limits of the running workspaces may add up to " + strconv.Itoa(clampInt(m.HostMemoryMiB, 0, 1<<30)) + " MiB (workspace.host_memory_mib)."
 			}
 			if one && agentName != "" {
-				ap, ok := d.agentPageOf(r.Context(), m, name, agentWS, agentName)
+				ap, ok := d.agentPageOf(r.Context(), m, name, agentWS, agentName, r.URL.Query().Get("tab"))
 				if !ok {
 					http.NotFound(w, r)
 					return
@@ -329,7 +329,7 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 	})
 }
 
-var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "wsacts"}}{{with .}}<p class="ws-acts">{{if .Stop}}<button class="btn" type="button" data-act="stop" data-ws="{{.ID}}" data-name="{{.Name}}" data-running="{{.Running}}">Stop</button> <button class="btn" type="button" data-act="stop-anyway" data-ws="{{.ID}}" data-name="{{.Name}}" hidden>Stop anyway</button>{{end}}{{if .Start}}<button class="btn" type="button" data-act="start" data-ws="{{.ID}}" data-name="{{.Name}}">Start</button>{{end}} <span class="label" data-out role="status"></span></p>
+var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "wsacts"}}{{with .}}<p class="ws-acts">{{if .Stop}}<button class="btn" type="button" data-act="stop" data-ws="{{.ID}}" data-name="{{.Name}}" data-running="{{.Running}}">{{if .Label}}{{.Label}}{{else}}Stop{{end}}</button> <button class="btn" type="button" data-act="stop-anyway" data-ws="{{.ID}}" data-name="{{.Name}}" hidden>Stop anyway</button>{{end}}{{if .Start}}<button class="btn" type="button" data-act="start" data-ws="{{.ID}}" data-name="{{.Name}}">Start</button>{{end}} <span class="label" data-out role="status"></span></p>
 {{end}}{{end}}<!doctype html>
 <html lang="en">
 <head>
@@ -349,9 +349,12 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{else if .Note}}<h1 id="h-main">Projects</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
 {{else if .Agent}}{{with .Agent}}<p class="back"><a href="/">Back to home</a></p>
-<header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="96" height="96">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{if .Craft}}<p class="agent-line">{{.Craft}}, in <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{else}}<p class="agent-line">In <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{end}}<p class="agent-state">{{.State}}{{if .LastISO}}. Last ran <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div></header>
-{{if .Job}}<div class="agent-job"><p class="label">Its job, from Chat</p><p>{{.Job}}</p></div>{{end}}
-<p class="agent-acts">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{template "wsacts" .Acts}}</p>{{end}}
+<header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="88" height="88">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{if .Craft}}<p class="agent-line">{{.Craft}}, in <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{else}}<p class="agent-line">In <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{end}}<p class="agent-state">{{.State}}{{if .LastISO}}. Last ran <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div></header>
+{{if and .Work .Work.ChangesLabel}}<nav class="subnav" aria-label="{{.Name}}"><ul><li><a href="{{.Href}}"{{if not .Tab}} aria-current="page"{{end}}>What it did</a></li><li><a href="{{.Href}}?tab=changes"{{if .Tab}} aria-current="page"{{end}}>{{.Work.ChangesLabel}}</a></li></ul></nav>{{end}}
+{{if .Tab}}<ul class="hrows" aria-label="{{.Work.ChangesLabel}}">{{range .Work.Changes}}<li class="hrow"><span class="hrow-text mono">{{.Path}}</span>{{if .Value}}<span class="hrow-when">{{.Value}}</span>{{end}}</li>{{end}}</ul>{{if .Work.ChangesMore}}<p class="label">{{.Work.ChangesMore}} more files are not listed.</p>{{end}}
+{{else}}{{if .Job}}<div class="agent-job"><p class="label">Its job, from Chat</p><p>{{.Job}}</p></div>{{end}}
+{{with .Work}}{{if .Answer}}<p>{{.Answer}}</p>{{end}}{{if .Steps}}<ul class="hrows" aria-label="What it did">{{range .Steps}}<li class="hrow"><span class="hrow-text">{{.Text}}</span>{{if .Value}}<span class="hrow-when">{{.Value}}</span>{{end}}</li>{{end}}</ul>{{end}}{{if .Now}}<p class="agent-now">{{.Now}}</p>{{end}}{{end}}
+{{end}}{{if or .EditorHref .Acts}}<footer class="agent-acts">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{template "wsacts" .Acts}}</footer>{{end}}{{end}}
 {{else if .One}}<p class="back"><a href="/projects">All projects</a></p>
 <h1 id="h-main">{{.One.Name}}</h1>
 <p class="label">{{if .One.Counts}}{{.One.Counts}} · {{end}}{{.One.Remote}} · {{.One.State}}</p>

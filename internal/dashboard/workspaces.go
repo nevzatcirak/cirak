@@ -212,6 +212,7 @@ type wsCard struct {
 // (failed, being made, dormant, not known to the daemon).
 type wsActs struct {
 	ID, Name    string
+	Label       string // the Stop button's words when not "Stop" (CONSOLE-FIT-2: "Stop Kindi" on the page of the one agent of a workspace)
 	Start, Stop bool
 	Running     int
 }
