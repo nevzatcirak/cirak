@@ -75,11 +75,11 @@ func TestProfilePagesUseTheSharedHeader(t *testing.T) {
 // The current item is marked on the profile pages (and only there: the two other pages have no item of their own).
 func TestProfilePagesMarkTheirItemAsCurrent(t *testing.T) {
 	pages := layoutPages(t, true)
-	place := `<li><a href="/settings" aria-current="page">Settings</a></li>` // the place (CONSOLE-S1) ...
-	page := `<li><a href="/profiles" aria-current="page">Profiles</a></li>`  // ... and its page in the section row
+	place := `<li><a href="/settings" aria-current="page">Settings</a></li>`           // the place (CONSOLE-S1) ...
+	page := `<li><a href="/profiles" aria-current="page">Accounts for agents</a></li>` // ... and its page in the section row
 	for _, name := range []string{"profiles", "profile"} {
 		if !strings.Contains(pages[name], place) || !strings.Contains(pages[name], page) || strings.Count(pages[name], ` aria-current="page"`) != 2 {
-			t.Errorf("%s: Settings and Profiles are not the two current items", name)
+			t.Errorf("%s: Settings and Accounts for agents are not the two current items", name)
 		}
 	}
 	for _, name := range []string{"extensions", "worker-add"} {

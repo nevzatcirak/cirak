@@ -24,14 +24,14 @@ func TestTheProfilePageListsItsWorkspacesWithTheVersionInUseAndTheStaleMark(t *t
 	}
 	for _, want := range []string{
 		`<h2>Workspaces</h2>`,
-		`<tr data-workspace="ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"><td><code>ws_aaaaaaaaaaaaaaaaaaaaaaaaaa</code></td><td>4</td><td>4</td><td>current</td></tr>`,
-		`<tr data-workspace="ws_bbbbbbbbbbbbbbbbbbbbbbbbbb"><td><code>ws_bbbbbbbbbbbbbbbbbbbbbbbbbb</code></td><td>2</td><td>4</td><td><span class="chip chip--warn">stale: restart to apply</span></td></tr>`,
+		`<li class="prow" data-workspace="ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"><span class="prow-top"><code class="sname">ws_aaaaaaaaaaaaaaaaaaaaaaaaaa</code><span class="sval">current</span></span>`, "version in use 4, profile is at 4",
+		`<li class="prow" data-workspace="ws_bbbbbbbbbbbbbbbbbbbbbbbbbb"><span class="prow-top"><code class="sname">ws_bbbbbbbbbbbbbbbbbbbbbbbbbb</code><span class="sval"><span class="chip chip--warn">stale: restart to apply</span></span></span>`, "version in use 2, profile is at 4",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, `data-workspace="ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"><td><code>ws_aaaaaaaaaaaaaaaaaaaaaaaaaa</code></td><td>4</td><td>4</td><td>current</td><td>`) {
+	if strings.Contains(body, `data-workspace="ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"><span class="prow-top"><code class="sname">ws_aaaaaaaaaaaaaaaaaaaaaaaaaa</code><span class="sval">current</span></span><span class="prow-sub label">version in use 4, profile is at 4</span><span class="prow-act"`) {
 		t.Error("the workspace rows carry a control")
 	}
 }

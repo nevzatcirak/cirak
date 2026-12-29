@@ -39,8 +39,8 @@ func TestS2SettingsIsOnePageOfSevenRowsInTheApprovedOrder(t *testing.T) {
 	for _, m := range regexp.MustCompile(`<li id="(set-[a-z]+)">`).FindAllStringSubmatch(body, -1) {
 		ids = append(ids, m[1])
 	}
-	// signing in, publishing, accounts, (workers), machines, chats, health, appearance
-	if got := strings.Join(ids, " "); got != "set-signin set-publishing set-accounts set-workers set-machines set-chats set-health set-appearance" {
+	// signing in, publishing, accounts, (workers), chats, health, appearance (Machines is left out until it works on this Bridge: CONSOLE-LIVE-27)
+	if got := strings.Join(ids, " "); got != "set-signin set-publishing set-accounts set-workers set-chats set-health set-appearance" {
 		t.Errorf("rows: %s", got)
 	}
 	for _, want := range []string{
@@ -48,14 +48,14 @@ func TestS2SettingsIsOnePageOfSevenRowsInTheApprovedOrder(t *testing.T) {
 		`<a class="srow" href="/settings/publishing"><span class="sname">GitHub publishing</span><span class="sval">On</span></a>`,
 		`<a class="srow" href="/profiles"><span class="sname">Accounts for agents</span><span class="sval">claude, opencode</span></a>`,
 		`<a class="srow" href="/health"><span class="sname">Server health</span>`,
-		`<code>cirak machine join</code>`, `<code>cirak connect</code>`, `id="theme-row"`, "Light or dark, on this device",
+		`<code>cirak connect</code>`, `id="theme-row"`, "Light or dark, on this device",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %s", want)
 		}
 	}
 	// the two rows that have no page yet are not links
-	for _, id := range []string{"set-machines", "set-chats"} {
+	for _, id := range []string{"set-chats"} {
 		li := between(t, body, `<li id="`+id+`">`, `</li>`)
 		if strings.Contains(li, "<a ") {
 			t.Errorf("%s is a link although it has no page: %s", id, li)
@@ -82,7 +82,7 @@ func TestS2SettingsOnlyHasTheRowsThatExistAndSaysSoWhenAHelperFails(t *testing.T
 			t.Errorf("a bare console has the row %s", gone)
 		}
 	}
-	for _, kept := range []string{"set-machines", "set-chats", "set-health", "set-appearance"} {
+	for _, kept := range []string{"set-chats", "set-health", "set-appearance"} {
 		if !strings.Contains(body, kept) {
 			t.Errorf("a bare console lacks the row %s", kept)
 		}
@@ -165,9 +165,9 @@ func TestS2TheAppearanceRowsButtonIsWiredByTheThemeScript(t *testing.T) {
 }
 
 // FIX-2377-2 (review #2411 P2-1): a row says only what was read. Machines and connected chats have no reader yet: they say so and name the command, never a state.
-func TestS2MachinesAndChatsSayNoStateNobodyRead(t *testing.T) {
+func TestS2ChatsSayNoStateNobodyRead(t *testing.T) {
 	_, body := settingsGet(t, settingsHandler(), "/settings")
-	for _, id := range []string{"set-machines", "set-chats"} {
+	for _, id := range []string{"set-chats"} {
 		li := between(t, body, `<li id="`+id+`">`, `</li>`)
 		if !strings.Contains(li, `<span class="sval">Not shown yet</span>`) || !strings.Contains(li, "<code>cirak ") {
 			t.Errorf("%s: %s", id, li)
