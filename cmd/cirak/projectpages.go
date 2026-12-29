@@ -31,6 +31,9 @@ type projectPages struct {
 	// sw is the console's store of the publishing switches and of the token form (PUB-3); nil where publishing is not on. registryDir is where the project's record of publications is read from.
 	sw          *publish.Switches
 	registryDir string
+	// lines reads one file's changed lines of a waiting request to merge from GitHub (CHANGED-LINES-1); nil where publishing is not on. allow is the remote allow-list of the registry.
+	lines *publish.LinesReader
+	allow []string
 }
 
 // projectPagesSource is nil without a projects registry or a workspace runtime (no docker provider: there is no container to limit, so the pages do not exist).
@@ -41,6 +44,10 @@ func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspa
 	p := &projectPages{reg: pw.reg, tpls: rt.templates, template: rt.defaultTemplate, hostMiB: rt.hostMemoryMiB,
 		formOn: limitsFormOn(env(console.EnvProjectsSocket), pw.reg.Writable(), projectLimitsCheck(rt) != nil)}
 	p.sw, p.registryDir = newPublishSwitches(env, pw.cfg), pw.cfg.RegistryDir
+	if p.sw != nil { // the same token reader and GitHub client as the merge card's click, for the read of the person's click only
+		cfg := publishConfig(env, pw.cfg)
+		p.lines, p.allow = publish.NewLinesReader(pw.cfg.RegistryDir, publish.MergeTokenReader(func() publish.Config { return cfg }), publish.NewGitHub()), pw.cfg.RemoteAllow
+	}
 	p.archiveOn = agentArchiveOn(env, rt)
 	if rt.Provider() != nil && rt.Registry() != nil {
 		p.use = func(ctx context.Context, project string) (dashboard.ProjectUse, error) {
@@ -230,4 +237,25 @@ func mergeAsksOf(project string, asks []publish.AskRecord) []dashboard.ProjectMe
 			Word: a.Word, By: a.By, At: a.At, Expires: a.Expires, PR: a.PR, Files: a.Files})
 	}
 	return out
+}
+
+// ChangedLines is the dashboard's ChangedLinesSource (CHANGED-LINES-1): the project's remote as the registry has it now, and the reader's answer in the dashboard's shape. Nothing is logged.
+func (p *projectPages) ChangedLines(ctx context.Context, q dashboard.ChangedLinesQuery) dashboard.ChangedLinesAnswer {
+	if p == nil || p.lines == nil || p.reg == nil {
+		return dashboard.ChangedLinesAnswer{Word: publish.LinesNoRequest}
+	}
+	var rem projects.Remote
+	found := false
+	for _, e := range p.reg.List() {
+		if e.Name == q.Project {
+			r, err := projects.ParseRemote(e.Remote, p.allow)
+			rem, found = r, err == nil
+			break
+		}
+	}
+	if !found {
+		return dashboard.ChangedLinesAnswer{Word: publish.LinesNoRequest}
+	}
+	r := p.lines.Lines(ctx, publish.LinesQuery{Project: q.Project, WorkspaceID: q.WorkspaceID, Agent: q.Agent, Request: q.Request, Path: q.Path, Remote: rem})
+	return dashboard.ChangedLinesAnswer{Word: r.Word, Head: r.Head, Status: r.Status, Additions: r.Additions, Deletions: r.Deletions, Patch: r.Patch, Cut: r.Cut, Size: r.Size}
 }
