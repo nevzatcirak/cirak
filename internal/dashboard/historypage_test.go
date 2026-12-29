@@ -199,3 +199,16 @@ func TestS5ParseDayAndPhrases(t *testing.T) {
 		t.Error("went on")
 	}
 }
+
+func TestS5ALongTitleIsCappedInTheListAndTheOldestDayOffersNoEarlierOne(t *testing.T) {
+	long := strings.Repeat("w", 300)
+	r := HistoryRead{Entries: []HistoryEntry{{T: histNow.Add(-time.Hour), Session: "opencode:ses_a", Title: long, State: "completed"}}}
+	_, body := histGet(t, &fakeHistory{read: r}, histRows, "/history")
+	if strings.Contains(body, strings.Repeat("w", 90)) {
+		t.Error("a title longer than 80 characters is listed whole")
+	}
+	_, oldest := histGet(t, &fakeHistory{}, nil, "/history?day=2026-10-01")
+	if strings.Contains(oldest, "day=2026-09-30") || !strings.Contains(oldest, "day=2026-10-02") {
+		t.Error("the oldest kept day offers the day before it, or not the day after")
+	}
+}
