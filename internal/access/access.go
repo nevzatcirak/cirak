@@ -137,7 +137,11 @@ func rank(v Verdict) int {
 func Check(person, thingOwner string, row Row) (Verdict, error) {
 	best := No
 	for _, rel := range Relations(person, thingOwner) {
-		if v := Allow(rel, row); rank(v) > rank(best) {
+		v := Allow(rel, row)
+		if v == Logged { // R2509-A P2-1: "logged" promises a line in the owner's history and nothing writes it yet, so it is refused until the line is written (the slice that writes it lifts this)
+			continue
+		}
+		if rank(v) > rank(best) {
 			best = v
 		}
 	}
@@ -168,7 +172,7 @@ func Filter[T any](person string, row Row, items []T, ownerOf func(T) string) []
 // Archive, unarchive, close and delete have no row of their own in the record: they take the strictest acting row (only the owner), DQ-P0-1.
 var ToolRows = map[string]Row{
 	"list_repositories": RowSeeState, "get_repository": RowSeeState, "find_sessions": RowSeeState, "list_sessions": RowSeeState, "get_session": RowSeeState,
-	"list_projects": RowSeeState, "get_execution_status": RowSeeState, "wait_execution": RowSeeState,
+	"list_projects": RowSeeState, "get_execution_status": RowSeeState, "wait_execution": RowSeeState, "list_catalog": RowSeeState, "get_harness_capabilities": RowSeeState,
 	"read_session_history": RowSeeConversation, "get_execution_result": RowSeeConversation,
 	"send_prompt": RowActSend, "send_message": RowActSend, "resolve_message": RowActSend, "reply_permission": RowActSend,
 	"interrupt_execution": RowActStop,
@@ -177,8 +181,9 @@ var ToolRows = map[string]Row{
 	"publish_branch": RowActMerge,
 }
 
-// OpenTools hold nothing of a person's: the server's own catalog and capabilities.
-var OpenTools = map[string]bool{"list_catalog": true, "get_harness_capabilities": true}
+// OpenTools hold nothing of a person's. There are none: list_catalog lists the sessions the ACL authorizes and get_harness_capabilities inspects a session (R2509-A P1-1), so both are
+// rows. A tool is open only by being named here, and a test refuses a second person every tool of ToolRows and OpenTools that is not named open on purpose.
+var OpenTools = map[string]bool{}
 
 // ToolRow is the row of a tool.
 func ToolRow(name string) (Row, bool) { r, ok := ToolRows[name]; return r, ok }

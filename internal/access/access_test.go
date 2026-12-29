@@ -183,3 +183,66 @@ func TestEveryToolAndRouteNamesARowOrIsOpenAndNothingElseIsAllowed(t *testing.T)
 		t.Error("RouteAllowed")
 	}
 }
+
+// R2509-A P2-3: the closed defaults the doc comments promise.
+func TestTheClosedDefaultsAreRefused(t *testing.T) {
+	if Allow(Owner, "no such row") != No || Allow(Relation(0), RowSeeState) != No || Allow(Relation(99), RowSeeState) != No || Allow(Relation(-1), RowSeeState) != No {
+		t.Error("Allow is open for an unknown row or relation")
+	}
+	if RouteAllowed("", "", "/") || WriteAllowed("", "", "/projects") || ToolAllowed("", "", "list_projects") || ToolAllowed("", "", "list_catalog") {
+		t.Error("an empty person is allowed")
+	}
+}
+
+// R2509-A P2-1: "logged" promises a line that nothing writes, so it is refused until the line is written.
+func TestLoggedIsRefusedUntilALineIsWritten(t *testing.T) {
+	if Allow(Administrator, RowSeeConversation) != Logged {
+		t.Fatal("the table changed")
+	}
+	if Visible("default", "elif", RowSeeConversation) || Visible("default", "elif", RowSeeChanges) || Visible("default", "elif", RowActStop) {
+		t.Error("the administrator reads another's conversation or stops their agent with no line written")
+	}
+	if !Visible("default", "", RowSeeConversation) || !Visible("default", "default", RowActStop) {
+		t.Error("the owner is refused their own")
+	}
+	if RouteAllowed("default", "elif", "/session/{harness}/{id}") {
+		t.Error("a route of another's conversation is allowed")
+	}
+}
+
+// R2509-A P1-1: nothing that shows sessions is open: every tool and every route of the tables is refused to a person who owns nothing, but the ones named open on purpose.
+func TestEveryToolAndRouteIsRefusedToAPersonWhoOwnsNothingExceptTheOpenOnes(t *testing.T) {
+	for name := range ToolRows {
+		if ToolAllowed("elif", "", name) {
+			t.Errorf("tool %q is open to a person who owns nothing", name)
+		}
+	}
+	for _, name := range []string{"list_catalog", "get_harness_capabilities"} {
+		if OpenTools[name] || !ToolAllowed("default", "", name) || ToolAllowed("elif", "", name) {
+			t.Errorf("%s must be a row (see: state), not open", name)
+		}
+	}
+	for tm := range RouteRows {
+		if RouteAllowed("elif", "", tm) {
+			t.Errorf("route %q is open to a person who owns nothing", tm)
+		}
+	}
+	for tm := range WriteRows {
+		if WriteAllowed("elif", "", tm) {
+			t.Errorf("write %q is open to a person who owns nothing", tm)
+		}
+	}
+	for _, tm := range []string{"/catalog", "/api/state/catalog", "/history"} {
+		if OpenRoutes[tm] || !RouteAllowed("default", "", tm) || RouteAllowed("elif", "", tm) {
+			t.Errorf("%s", tm)
+		}
+	}
+	if row := RouteRows["/history"]; row != RowSeeJob {
+		t.Errorf("/history is %q, D189 says see: job", row)
+	}
+	for tm := range OpenRoutes {
+		if RouteAllowed("", "", tm) {
+			t.Errorf("an empty person is allowed %q", tm)
+		}
+	}
+}

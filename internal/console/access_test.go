@@ -76,7 +76,7 @@ func TestTheGateRefusesASecondPersonOnEveryKindOfRoute(t *testing.T) {
 	}
 	g, up, _ := newGate(t)
 	personOf = func(string) string { return "elif" }
-	for _, path := range []string{"/", "/projects", "/projects/api", "/session/claude/abc", "/workspaces", "/audit"} {
+	for _, path := range []string{"/", "/projects", "/projects/api", "/session/claude/abc", "/workspaces", "/audit", "/catalog", "/api/state/catalog", "/history"} {
 		wantStatus(t, "a second person on "+path, serve(g, req("GET", path)), up, 404)
 	}
 	if w := serve(g, req("GET", "/health")); w.Code != 200 {

@@ -8,7 +8,9 @@ var RouteRows = map[string]Row{
 	"/": RowSeeState, "/api/state": RowSeeState, "/api/state/overview": RowSeeState, "/api/state/executions": RowSeeState, "/executions": RowSeeState, "/sessions": RowSeeState,
 	"/workspaces": RowSeeState, "/workspaces/{id}": RowSeeState, "/projects": RowSeeState, "/projects/{name}": RowSeeState, "/projects/{name}/{workspace}/{agent}": RowSeeState,
 	"/profiles": RowSeeState, "/workers/add": RowSeeState, "/profiles/{name}": RowSeeState, "/workers/{name}/extensions": RowSeeState, "/workers/add/{name}": RowSeeState,
-	"/audit": RowSeeState, "/api/audit": RowSeeState, "/settings": RowSeeLimits, "/settings/publishing": RowSeeLimits,
+	"/audit": RowSeeState, "/api/audit": RowSeeState, "/catalog": RowSeeState, "/api/state/catalog": RowSeeState,
+	"/history":  RowSeeJob, // CONSOLE-S5a: who, when, which job and its state, no conversation (D189: see: job)
+	"/settings": RowSeeLimits, "/settings/publishing": RowSeeLimits,
 	// what an agent said and did
 	"/session/{harness}/{id}": RowSeeConversation, "/session/{harness}/{id}/turn/{message}": RowSeeConversation, "/session/{harness}/{id}/timeline": RowSeeConversation,
 	"/session/{harness}/{id}/timeline/item/{item}": RowSeeConversation, "/api/session/{harness}/{id}/timeline": RowSeeConversation, "/session/{harness}/{id}/transcript": RowSeeConversation,
@@ -31,7 +33,7 @@ var WriteRows = map[string]Row{
 
 // OpenRoutes hold nothing of a person's: the page's own scripts, styles, fonts and faces, the health line, the catalog and the sign-in (the gate's own login routes).
 var OpenRoutes = map[string]bool{
-	"/health": true, "/api/state/health": true, "/catalog": true, "/api/state/catalog": true, "/signin": true, "/theme.js": true, "/dashboard.css": true, "/dashboard.js": true,
+	"/health": true, "/api/state/health": true, "/signin": true, "/theme.js": true, "/dashboard.css": true, "/dashboard.js": true,
 	"/fonts/OFL.txt": true, "/fonts/schibsted-grotesk-latin-ext.woff2": true, "/fonts/schibsted-grotesk-latin.woff2": true,
 	"/login/test": true, "/login/on": true, "/login/off": true, "/login/link": true, "/login/link/confirm": true, "/login/unlink/{id}": true, "/login/settings": true,
 }
@@ -61,7 +63,7 @@ func routeAllowed(person, thingOwner, template string, rows map[string]Row, read
 		return false
 	}
 	v, err := Check(person, thingOwner, row)
-	return err == nil && (v == Yes || v == Logged || v == Write)
+	return err == nil && (v == Yes || v == Write)
 }
 
 // openAsset: the page scripts and the faces are static files with no data of anybody's.

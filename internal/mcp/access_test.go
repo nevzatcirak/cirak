@@ -84,7 +84,10 @@ func TestASecondPersonCallsNoToolOfAThingAndSeesNoProject(t *testing.T) {
 	if got.Count != 1 || got.Projects[0].Name != "mine" {
 		t.Errorf("a person sees %+v, want only their own project (a list is filtered, not refused)", got.Projects)
 	}
-	for _, name := range []string{"send_prompt", "create_session", "interrupt_execution", "publish_branch", "list_sessions", "read_session_history"} {
+	for name := range access.ToolRows { // R2509-A P1-1: every tool of the table, list_catalog and get_harness_capabilities included
+		if name == "list_projects" {
+			continue // filtered, not refused, for a person who owns something
+		}
 		if _, err := s.call(t.Context(), name, args{}); err == nil || !strings.Contains(err.Error(), "no such tool") {
 			t.Errorf("%s: a person who owns nothing was not refused: %v", name, err)
 		}

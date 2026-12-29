@@ -305,8 +305,8 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		record.readOnly = true
 		return nil, execution.Fail("FORBIDDEN", "mutations disabled on this bridge")
 	}
-	// ADR-044 slice P0: the one place that decides who may call what. A tool the table does not name does not exist; the thing's own owner is checked where the record is read
-	// (list tools filter through access.Visible).
+	// ADR-044 slice P0: the one place that decides who may call what. A tool the table does not name does not exist. This asks about a thing of the fixed owner (a second person is
+	// refused every tool); the record's own owner is checked per thing only where a list is filtered (list_projects today; the other lists take it with the people store, P2).
 	if !access.ToolAllowed(personOf(s.auditPrincipal()), "", name) {
 		return nil, execution.Fail("NOT_FOUND", "no such tool")
 	}
