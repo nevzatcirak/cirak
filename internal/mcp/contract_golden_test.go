@@ -13,6 +13,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/mcpclient"
 	"github.com/nevzatcirak/cirak/internal/security"
+	"github.com/nevzatcirak/cirak/internal/waitmsg"
 )
 
 // ADR-026 section 8 (S1): the rename must not touch the tool contract. The golden file holds the
@@ -31,6 +32,7 @@ func fullToolSurface(t *testing.T) []byte {
 		Delete:          &DeleteConfig{}, // ADR-036 S1 delete_session
 		PermissionRelay: &PermissionRelayConfig{Mode: relayModeRejectOnly},
 		Projects:        &ProjectsConfig{Registry: fakeLister{}, Max: 50, Onboarder: &fakeOnboarder{}}, // ADR-033 S1 list_projects, S2 onboard_repository
+		Messages:        waitmsg.New(waitmsg.Config{Dir: t.TempDir()}),                                 // ADR-043 MSG-1 send_message, resolve_message
 	}
 	ts := httptest.NewServer(s)
 	t.Cleanup(ts.Close)
@@ -74,7 +76,7 @@ func TestToolContractGolden(t *testing.T) {
 		t.Fatalf("the tool contract changed (%d bytes, golden %d bytes): a rename must keep every tool name, description, annotation and schema byte-identical", len(got), len(want))
 	}
 	var tools []struct{ Name string }
-	if err := json.Unmarshal(got, &tools); err != nil || len(tools) != 21 {
-		t.Fatalf("the full surface lists %d tools (want 21: the 12 default (11 + wait_execution), list_projects, onboard_repository, list_catalog, create_session, three archive tools, reply_permission, delete_session): %v", len(tools), err)
+	if err := json.Unmarshal(got, &tools); err != nil || len(tools) != 23 {
+		t.Fatalf("the full surface lists %d tools (want 23: the 12 default (11 + wait_execution), send_message and resolve_message (ADR-043 MSG-1), list_projects, onboard_repository, list_catalog, create_session, three archive tools, reply_permission, delete_session): %v", len(tools), err)
 	}
 }

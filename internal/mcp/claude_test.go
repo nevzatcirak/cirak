@@ -34,6 +34,7 @@ type fakeClaude struct {
 	interrupted     []string
 	history         claudecode.ReadResult
 	spawned         int
+	sendCalls       int // every call of Send, refused or not (MSG-1)
 	models          []string
 	allowedModels   []string
 	configuredModel string
@@ -61,6 +62,7 @@ func (f *fakeClaude) Model() string       { return "claude-sonnet-5-5" }
 func (f *fakeClaude) Send(ctx context.Context, session, prompt, key, principal, model string) (execution.Execution, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.sendCalls++
 	f.sendCtxAdmitted = claudecode.AdmittedFrom(ctx)
 	if _, ok := f.Session(session); !ok && !(f.sendOK != nil && f.sendOK(session)) {
 		return execution.Execution{}, false, execution.Fail("NOT_FOUND", "session is not in the Claude allowlist")
@@ -91,6 +93,29 @@ func (f *fakeClaude) Send(ctx context.Context, session, prompt, key, principal, 
 	f.models = append(f.models, model)
 	return x, false, nil
 }
+
+// ActiveExecution is the execution that holds the session's guard: the running one (MSG-1).
+func (f *fakeClaude) ActiveExecution(session string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for id, x := range f.execs {
+		if x.SessionID == session && x.State == "running" {
+			return id
+		}
+	}
+	return ""
+}
+
+// endExec ends an execution with a state and frees the session (MSG-1).
+func (f *fakeClaude) endExec(id, state string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	x := f.execs[id]
+	x.State = state
+	f.execs[id] = x
+	f.state = "idle"
+}
+
 func (f *fakeClaude) Owns(id string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()

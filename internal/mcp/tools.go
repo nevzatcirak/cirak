@@ -119,6 +119,9 @@ type Session struct {
 	// waiting_for_permission (ADR-024 S1). A count, never request details.
 	PendingPermissionCount *int `json:"pending_permission_count,omitempty"`
 
+	// WaitingMessage is the session's waiting or held message (ADR-043, MSG-1): who left it, when, its size and where it is, never its text. get_session only.
+	WaitingMessage *WaitingMessage `json:"waiting_message,omitempty"`
+
 	// DeletePreview is set only by get_session, only for a session under a delete-mode root (ADR-036 S1 guard 6): a hint, never a
 	// grant. Children the caller could not authorize are only counted.
 	DeletePreview *DeletePreview `json:"delete_preview,omitempty"`
