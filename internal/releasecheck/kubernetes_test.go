@@ -262,6 +262,20 @@ func TestTheKindJobIsPinnedAndChecksTheRights(t *testing.T) {
 	if !strings.Contains(w, `--subresource="${r#*/}"`) || strings.Contains(w, `kubectl auth can-i --as="$sa" "$@"`) {
 		t.Error("the kind job asks a subresource as TYPE/NAME, not with --subresource")
 	}
+	// FIX-2455-3 (task #2490): kind's enforcer (kube-network-policies) accepts a packet whose source IP it does not yet know as a pod, so a pod made for the check
+	// reached the server through default-deny (run 52515366031: egress-denied Completed). The denials are asked from pods that are Ready, a deny counts only as a
+	// TIMEOUT (never an exec that failed), and DNS from the same pod must work first, so a broken network does not pass for the policy.
+	for _, want := range []string{"kubectl -n cirak-workspaces exec pod/workspace -- /agnhost connect", "kubectl -n cirak-probe exec pod/server -- /agnhost connect",
+		"k8s-app=kube-dns", `"$dns:53"`, "TIMEOUT"} {
+		if !strings.Contains(w, want) {
+			t.Errorf("the kind job's denials lack %q", want)
+		}
+	}
+	for _, bad := range []string{`connect cirak-workspaces egress-denied`, `connect cirak-probe ingress-denied`} {
+		if strings.Contains(w, bad) {
+			t.Errorf("the kind job still asks a denial from a pod just made: %q", bad)
+		}
+	}
 	for _, bad := range []string{"release.yml", "channels.yml", "tags:", "secrets.", "docker build", "kind load"} {
 		if strings.Contains(w, bad) {
 			t.Errorf("the kind job mentions %q", bad)
