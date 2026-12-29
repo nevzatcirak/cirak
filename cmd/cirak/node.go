@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/node"
+	"github.com/nevzatcirak/cirak/internal/passauth"
 )
 
 const (
@@ -119,12 +121,12 @@ func serveNode(ctx context.Context, p nodePlan, stderr io.Writer, ready func(add
 		return 1
 	}
 	defer ln.Close()
-	st, err := node.OpenStore(p.stateDir)
+	au, err := node.OpenAuth(p.stateDir, passauth.Options{Command: "cirak node code", Log: func(s string) { log.Print("cirak node: " + s) }})
 	if err != nil {
 		fmt.Fprintf(stderr, "cirak node: %v\n", err)
 		return 1
 	}
-	srv, err := node.New(node.Config{Store: st, Audit: func(s string) { log.Print(s) }})
+	srv, err := node.New(node.Config{Auth: au, Audit: func(s string) { log.Print(s) }})
 	if err != nil {
 		fmt.Fprintf(stderr, "cirak node: %v\n", err)
 		return 1
@@ -135,9 +137,7 @@ func serveNode(ctx context.Context, p nodePlan, stderr io.Writer, ready func(add
 		return 1
 	}
 	log.Printf("cirak node: the page is on http://%s", ln.Addr())
-	if code != "" {
-		log.Printf("Setup code: %s (it works once; `cirak node code` prints it again)", code)
-	} else {
+	if code == "" { // with no password the password service has already printed the setup code, once
 		log.Print("cirak node: a password is set; `cirak node password reset` deletes it")
 	}
 	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
@@ -177,16 +177,20 @@ func runNode(args []string, envOnly func(string) string, stdout, stderr io.Write
 		fmt.Fprintln(stderr, "cirak node: this is not a node (server.role is not node)")
 		return 1
 	}
-	st, err := node.OpenStore(p.stateDir)
+	au, err := node.OpenAuth(p.stateDir, passauth.Options{Log: func(string) {}}) // the local commands print the code themselves
 	if err != nil {
 		fmt.Fprintf(stderr, "cirak node: %v\n", err)
 		return 1
 	}
 	switch strings.Join(args, " ") {
 	case "code":
-		c, err := st.Code()
-		if errors.Is(err, node.ErrNoCode) {
+		c, err := au.Code()
+		if errors.Is(err, passauth.ErrAlreadySet) {
 			fmt.Fprintln(stderr, "cirak node: no setup code is waiting: a password is set (cirak node password reset deletes it and makes a new code)")
+			return 1
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			fmt.Fprintln(stderr, "cirak node: no setup code is waiting: start the node (it makes one), or `cirak node password reset`")
 			return 1
 		}
 		if err != nil {
@@ -196,7 +200,7 @@ func runNode(args []string, envOnly func(string) string, stdout, stderr io.Write
 		fmt.Fprintln(stdout, "Setup code: "+c)
 		return 0
 	case "password reset":
-		c, err := st.ResetPassword()
+		c, err := au.Reset()
 		if err != nil {
 			fmt.Fprintf(stderr, "cirak node: %v\n", err)
 			return 1
