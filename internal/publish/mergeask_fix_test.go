@@ -122,6 +122,31 @@ func TestARefusalAboutTheRequestAtTheClickEndsIt(t *testing.T) {
 	}
 }
 
+// P3-A of review #2515 (task #2519): an answer that was lost (merge_unknown) and a refusal GitHub gives for a reason Cirak does not read (merge_refused) end the request too. The card
+// must never offer the click again after a lost answer: a second click would send the merge again.
+func TestALostAnswerOrAnUnreadRefusalAtTheClickEndsTheRequest(t *testing.T) {
+	for _, c := range []struct {
+		word string
+		put  mresp
+	}{
+		{WordMergeUnknown, mresp{status: 502, raw: "bad gateway"}},
+		{WordMergeRefused, mresp{status: 422, body: map[string]any{"message": "something new"}}},
+	} {
+		r := newMRig(t)
+		a := r.ask()
+		r.f.over["PUT /repos/org/repo/pulls/7/merge"] = c.put
+		if d := r.decide(a.ID, "merge"); d.Merged || d.Word != c.word {
+			t.Fatalf("%s: %+v", c.word, d)
+		}
+		if got := r.asks(t); got[0].State != "failed" || got[0].Word != c.word {
+			t.Errorf("%s: the request still waits: %+v", c.word, got[0])
+		}
+		if d := r.decide(a.ID, "merge"); d.Word != WordMergeRequestDone || r.f.count("PUT ") != 1 {
+			t.Errorf("%s: a second click: %+v, %d merge calls", c.word, d, r.f.count("PUT "))
+		}
+	}
+}
+
 // P3-1: a click carried out when the process stopped leaves "deciding": after decidingLimit it is "unknown" (look at the pull request on GitHub), and it never blocks the file.
 func TestADecidingLeftByAStopBecomesUnknownAndNeverBlocksTheFile(t *testing.T) {
 	r := newMRig(t)
