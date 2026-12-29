@@ -105,7 +105,7 @@ func TestFit6SettingsSaysTheProviderAndHasNoFootLink(t *testing.T) {
 
 func TestFit6TheWaitSaysWhatItWaitsFor(t *testing.T) {
 	_, body := settingsGet(t, fitHandler(), "/history")
-	if !strings.Contains(body, `<text class="hseg-words" x="6" y="50%">Pull request, waits for you</text>`) {
+	if !strings.Contains(body, `<text class="hseg-words" visibility="hidden" x="6" y="50%">Pull request, waits for you</text>`) {
 		t.Error("Hopper's wait does not say it waits for a pull request")
 	}
 	// without the request the wait that goes on is a permission's
@@ -115,7 +115,7 @@ func TestFit6TheWaitSaysWhatItWaitsFor(t *testing.T) {
 	h := NewHandlerOptions(&fakeSource{rows: fitSessions()}, nil, Options{Now: func() time.Time { return now }, History: &fakeHistory{read: fitHistory(now)}, Projects: fakeProjectPages{m: pm},
 		AgentWorkspaces: []AgentWorkspace{{Path: "/work/hopper", Label: "hopper", Project: "cirak"}}})
 	_, body = settingsGet(t, h, "/history")
-	if !strings.Contains(body, `<text class="hseg-words" x="6" y="50%">Asks for a permission</text>`) || strings.Contains(body, "Pull request") {
+	if !strings.Contains(body, `<text class="hseg-words" visibility="hidden" x="6" y="50%">Asks for a permission</text>`) || strings.Contains(body, "Pull request") {
 		t.Error("a wait without a request names a pull request")
 	}
 	// a request that was declined does not wait

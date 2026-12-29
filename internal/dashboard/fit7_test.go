@@ -132,3 +132,43 @@ func TestFitFinalTheMergeCardPiecesAreTheSameOnHomeAndOnChanges(t *testing.T) {
 		t.Error("Decline is not the unframed text button")
 	}
 }
+
+// FIT-FINAL: a bar too short for its words shows none. The server cannot know the width of the lane, so every word of a bar starts hidden (no script: no words, never cut ones, the
+// list below has them) and the script shows exactly those whose whole text fits the segment, again on a resize and when the font has loaded.
+func TestFitFinalTheWordsOfABarStartHiddenAndTheScriptShowsOnlyWholeOnes(t *testing.T) {
+	body := fitGet(fitHandler(), "/history")
+	n := strings.Count(body, `<text class="hseg-words"`)
+	if n == 0 || n != strings.Count(body, `<text class="hseg-words" visibility="hidden" `) {
+		t.Errorf("%d bar words, %d of them hidden at the start", n, strings.Count(body, `visibility="hidden" x="6"`))
+	}
+	js := mustAsset(t, "assets/dashboard-time.js")
+	for _, want := range []string{"getComputedTextLength()+12>", "getBoundingClientRect().width", "'hidden':'visible'", "addEventListener('resize',b)", "fonts.ready.then(b)"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("the script lacks %q", want)
+		}
+	}
+	// the day line and "Another day" are one row; the open picker takes its own row
+	if !strings.Contains(body, `<div class="hist-meta"><p class="label hist-date"`) || !strings.Contains(body, `</form></details></div>`) {
+		t.Error("the day and Another day are not one row")
+	}
+	css := mustAsset(t, "assets/dashboard.css")
+	for _, want := range []string{".hist-meta { display: flex; flex-wrap: wrap; align-items: baseline;", ".hist-pick[open] { flex-basis: 100%; }", "font: inherit; padding: 0; cursor: pointer; }"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("the stylesheet lacks %q", want)
+		}
+	}
+}
+
+// FIT-FINAL: an agent's page has no white strip: the tinted block starts right under the header (the main's top padding goes) and runs to the page's side margins, which are 6 % of the
+// width (at least 1 rem) like the frame's.
+func TestFitFinalTheAgentsTintedBlockHasNoWhiteStripAroundIt(t *testing.T) {
+	css := mustAsset(t, "assets/dashboard.css")
+	for _, want := range []string{
+		".agent-top { margin-inline: calc(-1 * max(var(--space-4), 6vw)); padding: 0 max(var(--space-4), 6vw) var(--space-4); background: var(--tint-info); }",
+		"main:has(.agent-top) { padding-top: 0; }",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("the stylesheet lacks %q", want)
+		}
+	}
+}

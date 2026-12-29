@@ -633,7 +633,8 @@ a.hrow:hover .hrow-name { color: var(--primary); }
 .chip--secondary { color: var(--on-attention); background: var(--attention); }
 .perm-row .chip { color: var(--chip-warn); }
 .timeline .perm-row td { background: var(--tint-warn); }
-.agent-top { margin-inline: calc(-1 * var(--space-4)); padding: 0 var(--space-4) var(--space-4); background: var(--tint-info); }
+.agent-top { margin-inline: calc(-1 * max(var(--space-4), 6vw)); padding: 0 max(var(--space-4), 6vw) var(--space-4); background: var(--tint-info); }
+main:has(.agent-top) { padding-top: 0; }
 .agent-head { display: flex; align-items: center; gap: var(--space-4); }
 .face--big { width: 88px; height: 88px; font-size: 2.5rem; flex: none; }
 .agent-head h1, .agent-big { font-size: 2rem; line-height: 1.08; }
@@ -651,14 +652,16 @@ a.hrow:hover .hrow-name { color: var(--primary); }
 .agent-acts p { margin: 0; }
 .agent-acts > p:not(.ws-acts) { flex-basis: 100%; }
 [data-merge-result]:empty { display: none; }
-.btn-quiet { min-height: var(--hit); border: 0; background: none; color: var(--text-muted); font: inherit; cursor: pointer; }
+.btn-quiet { min-height: var(--hit); border: 0; background: none; color: var(--text-muted); font: inherit; padding: 0; cursor: pointer; }
 .prows { list-style: none; margin: 0 0 var(--space-3); padding: 0; }
 .prow { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3) 0; border-bottom: 1px solid var(--hairline); }
 .prow-top { display: flex; justify-content: space-between; gap: var(--space-3); }
 .prow-sub { overflow-wrap: anywhere; }
 .prow-act { margin-top: var(--space-1); }
 .hist-days { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-3); }
-.hist-pick { margin: 0 0 var(--space-4); }
+.hist-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-4); margin: 0 0 var(--space-4); }
+.hist-meta p, .hist-pick { margin: 0; }
+.hist-pick[open] { flex-basis: 100%; }
 .hist-pick summary { color: var(--text-muted); cursor: pointer; }
 .hist-pick form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
 .hist-note { margin: 0 0 var(--space-2); color: var(--text-muted); }

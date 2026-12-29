@@ -21,9 +21,9 @@ func TestFit5HistoryNamesTheWorkspaceAndWritesTheJobsOnTheBars(t *testing.T) {
 		`<span class="sname">Hopper</span><span class="label">stuck-worker</span>`,
 		`<span class="sname">Popper</span><span class="label">stuck-worker</span>`,
 		`Kindi started in login-keycloak: Read the sign-in code`,
-		`<text class="hseg-words" x="6" y="50%">Read the sign-in code</text>`,
-		`<text class="hseg-words" x="6" y="50%">Testing with Keycloak</text>`,
-		`<text class="hseg-words" x="6" y="50%">Found the cause and fixed it</text>`,
+		`<text class="hseg-words" visibility="hidden" x="6" y="50%">Read the sign-in code</text>`,
+		`<text class="hseg-words" visibility="hidden" x="6" y="50%">Testing with Keycloak</text>`,
+		`<text class="hseg-words" visibility="hidden" x="6" y="50%">Found the cause and fixed it</text>`,
 		`<details class="hist-pick"><summary>Another day</summary><form method="get" action="/history">`,
 		`<p class="label hist-date" data-utc-day="2026-12-29T00:00:00Z" data-date="2026-12-29">2026-12-29, by the UTC day</p>`,
 	} {
@@ -68,7 +68,7 @@ func TestFit5HistoryWritesNoWordsForAWaitOrASessionNoAgentOwns(t *testing.T) {
 		t.Errorf("a session no agent owns has words on its bar: %s", other)
 	}
 	kindi := lanes[:strings.LastIndex(lanes, `<li class="hlane">`)]
-	if !strings.Contains(kindi, `<rect class="ob-waiting" width="100%" height="100%" rx="4"/><text class="hseg-words" x="6" y="50%">Asked for a permission</text>`) {
+	if !strings.Contains(kindi, `<rect class="ob-waiting" width="100%" height="100%" rx="4"/><text class="hseg-words" visibility="hidden" x="6" y="50%">Asked for a permission</text>`) {
 		t.Errorf("the wait does not say it waits: %s", kindi)
 	}
 }
