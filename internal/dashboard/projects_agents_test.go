@@ -28,8 +28,8 @@ func TestTheProjectPageListsItsWorkspacesWithTheirAgentsBranchesAndLastRun(t *te
 		t.Fatalf("%d", w.Code)
 	}
 	for _, want := range []string{"Workspaces", `<h2>main</h2>`, `<h2>b</h2>`, `<span class="chip">stopped</span>`,
-		`<span class="sname">A2</span></span><span class="sval sval--on">Running</span>`, `/work/a2 · branch cirak/a2 · last run 2026-12-26 21:05 UTC`,
-		`<span class="sname">Main</span></span><span class="sval">Idle</span>`, `/work/main · branch cirak/main · last run no run yet`, "No agent yet."} {
+		`<a class="sname" href="/projects/api/main/a2">A2</a></span><span class="sval sval--on">Running</span>`, `/work/a2 · branch cirak/a2 · last run 2026-12-26 21:05 UTC`,
+		`<a class="sname" href="/projects/api/main/main">Main</a></span><span class="sval">Idle</span>`, `/work/main · branch cirak/main · last run no run yet`, "No agent yet."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -73,7 +73,7 @@ func TestWhatASourceGivesAboutAgentsIsCheckedAndEscaped(t *testing.T) {
 	if n := strings.Count(body, "· branch unknown ·"); n != 3 { // evil, dd, lock
 		t.Errorf("%d branches told as unknown, want 3", n)
 	}
-	if !strings.Contains(body, `<span class="sname">Ok</span>`) {
+	if !strings.Contains(body, `>Ok</a>`) {
 		t.Error("the good agent is not listed")
 	}
 }
@@ -145,9 +145,9 @@ func TestTheProjectPageSaysTheNamesAndGivesTheCraftsGlossOnce(t *testing.T) {
 		{Name: "nightingale", Directory: "/work/nightingale", Branch: "cirak/nightingale"}, {Name: "cezeri-2", Directory: "/work/cezeri-2", Branch: "cirak/cezeri-2"},
 		{Name: "login-keycloak", Directory: "/work/login-keycloak", Branch: "cirak/login-keycloak"}, {Name: "main", Directory: "/work/main", Branch: "cirak/main"}}}), "/projects/api")
 	for _, want := range []string{
-		`<span class="sname">Nightingale</span><span class="label">pages and charts</span>`,
-		`<span class="sname">Cezeri-2</span><span class="label">infrastructure</span>`,
-		`<span class="sname">Login-keycloak</span></span>`, `<span class="sname">Main</span></span>`} {
+		`<a class="sname" href="/projects/api/main/nightingale">Nightingale</a><span class="label">pages and charts</span>`,
+		`<a class="sname" href="/projects/api/main/cezeri-2">Cezeri-2</a><span class="label">infrastructure</span>`,
+		`<a class="sname" href="/projects/api/main/login-keycloak">Login-keycloak</a></span>`, `<a class="sname" href="/projects/api/main/main">Main</a></span>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}

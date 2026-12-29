@@ -541,6 +541,8 @@ type overviewView struct {
 	// column exists only when the console's deep link is configured (Options.CodeLink is non-nil), the same rule as the
 	// session page (ADR-031 S5). An empty column is never drawn (A1.10 item 1).
 	Editor bool
+	// rows are the session rows the page was built from (CONSOLE-S4: Home's first block reads them); never in the JSON.
+	rows []sessionRow
 }
 
 // overviewHandler serves the Overview at / (ADR-023 A2 S4, D50). /sessions keeps the grouped list.
@@ -563,6 +565,7 @@ func (d *dash) overviewHandler() http.Handler {
 			return
 		}
 		p.Overview = ov
+		p.Home = d.buildHome(ctx, ov.rows, now)
 		for i := range p.Overview.Repos {
 			p.Overview.Repos[i].LastRel = relTimeISO(now, p.Overview.Repos[i].LastISO)
 		}
@@ -603,6 +606,7 @@ func (d *dash) buildOverview(ctx context.Context) (overviewView, error) {
 		ov.StateBarTotal = ov.StateBar.Total
 	}
 	rows, _ := d.listRows(sessions)
+	ov.rows = rows
 	ov.Fleet = buildFleet(execs, rows, now)
 	repoRows, agentRows := splitAgentRows(rows)
 	ov.Repos = buildRepos(repoRows, d.codeLink, archived)

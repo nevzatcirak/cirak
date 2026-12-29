@@ -5,13 +5,52 @@ operator must do.
 
 ## v0.1.0-rc.27 (not cut yet: what main will hold)
 
-### Published branches have conventional names (D168, ADR-022 A3 section 18)
+This part is written for the person who runs Cirak.
+
+### Before you upgrade
+
+1. **Going up to rc.27 from rc.26 or older: use `--version`.** Run `cirak upgrade --version v0.1.0-rc.27`. `cirak upgrade --channel rc` (and the automatic update on the rc channel) of rc.26 and older cannot read the list of releases any more: it says `cannot read the release list: the release list is larger than the bound`. From rc.27 on, `--channel rc` works again.
+2. **If a rule or a CI trigger at GitHub names `cirak/**`:** new published branches have other names (below); add the new patterns before you publish from rc.27.
+3. **Nothing else.** No file needs to be copied and nothing is switched on by the upgrade. Your workspaces, agents and published branches keep their names.
+
+### What you will see
+
+**Agents and workspaces have names you can read.** When Chat makes a new workspace, it is named after its task (`login-keycloak`), and a new agent after a person of science who fits the kind of work: `kindi` for security, `popper` for tests, `nightingale` for pages and charts, eighteen names in all, each shown once with a few words beside it. The first agent of a new workspace is still `main`. Workspaces and agents you already have go on under their old names. A name is at most 16 characters, as before.
+
+**Published branches have conventional names.**
 
 - **`publish_branch` makes `feat/cirak-<workspace>`** (a workspace's only agent) **or `feat/cirak-<workspace>-<agent>`** instead of `cirak/<workspace>/<agent>`. A new optional `type` takes `feat` (the default), `fix`, `docs`, `refactor`, `test`, `perf` or `chore`; a published branch keeps its type (`publish_type_changed`), and two names that join into one branch are `publish_name_clash`. **Branches already published keep their old name** and go on under it. The Bridge still touches only branches its own record lists, never one by its prefix.
 - **At GitHub:** a ruleset or CI trigger that names `cirak/**` does not match new branches: add `feat/cirak-*`, `fix/cirak-*`, `docs/cirak-*`, `refactor/cirak-*`, `test/cirak-*`, `perf/cirak-*` and `chore/cirak-*` (`docs/deploy/PUBLISHING_RUNBOOK.md`), and keep `cirak/**` while branches published before it live.
-- **Going back to rc.26:** the publication record gets a `branch` key per entry, which rc.26's strict reader refuses (`publish_record_damaged`) until you restore the record from before the first new-style publish.
 
-## v0.1.0-rc.26 (not cut yet: what main will hold)
+**The console has a new look.** Four places at the top: **Home, Projects, History and Settings**; on a phone they are a bar at the bottom of the screen. The colours are green, in a light and a dark form, and the console brings its own typeface: it asks no outside server for it. **Projects** shows your projects as rows, and the page of a project shows its workspaces with a face (or a letter) for each agent. **Some things moved, so look for them in their new place:** where your projects run in containers, the Catalog tab is gone and the repositories that are not a project yet are listed under Projects (the old address leads there), and without containers Projects opens the list of repositories as before; **Stop, Start and Open in VS Code** are on the page of a project; **publishing to GitHub and its token** are under **Settings**, no longer in the list of projects. On a phone, More is closed until you open it.
+
+**Cirak keeps a record of your jobs for 90 days.** Each time a job starts, waits, ends or fails, one line is written: when, which job, its new state, and its title cut to one plain line. Never a conversation, a prompt or an answer. The files are in `history/` inside the directory `workspace.state_dir` names, one file a day, readable only by Cirak's user; a day older than 90 days is removed. Nothing is recorded when `workspace.state_dir` is not set. The page that shows this job record comes in a later release; it is not the History place at the top, which shows sessions and runs as before.
+
+**The upgrade reads the list of releases in small pages.** The list had grown past what `cirak upgrade` would read in one piece. rc.27 reads it a few releases at a time, each piece bounded, and stops at the newest release candidate. If it still cannot read it, the error tells you to name the version instead (`cirak upgrade --version ...`).
+
+**Shorter first pages.** The README and the quickstart are short and written for a person; the long reference is kept for developers. A security page says how to report a weakness, and the issue forms ask for what helps.
+
+**Commands that change the sign-in say what happens.** `cirak console login on`, `off` and `reset` now also say that a running console applies the change at its next request, without a restart, and, for `off` and `reset`, that everyone signed in through the provider is signed out then.
+
+**Signing out of the provider's sign-in says that the provider's session stays open.** After signing out of the console, the page says so in one sentence: signing in again may ask for no password, so on a shared computer sign out at the provider too.
+
+### What is off in this release
+
+- **Pairing another computer to Cirak** is in this release but off. It needs three settings together, `machines.server_key_file`, `machines.host` and `machines.pair_socket`, and the machine listener of rc.26 (`machines.listen` and `machines.registry_file`) set as well; with none of them the Bridge is exactly as before, and `cirak config check` refuses one or two of them alone, or all three without `machines.listen` and `machines.registry_file`.
+
+### Going back to rc.26
+
+- **Going back to rc.26:** the publication record gets a `branch` key per entry, which rc.26's strict reader refuses (`publish_record_damaged`) until you restore the record from before the first new-style publish.
+- **The three pairing settings** above are unknown to rc.26: remove them from your configuration before you start rc.26 (they are unset unless you set them).
+- **The `history/` directory** is not read by rc.26 and can stay.
+- **Names:** workspaces and agents made by rc.27 keep their names under rc.26 (none is longer than 16 characters).
+
+### Known limits
+
+- The page of the job record is not there yet; the files are.
+- Pairing another computer has not been tried between two real computers.
+
+## v0.1.0-rc.26 (released 28 December)
 
 ### OAuth for the connector: the commands and the checks (ADR-039 S5)
 
@@ -81,10 +120,6 @@ The rc.25 notes (below) are left as they were cut; read item 3 of "Before you up
 - **Where rc.24 refuses a new name and where it only warns.** The list of item 3 (a `publish` part, the lifecycle mode `publish`, `console.login_state_file`, `console.login = oidc`) is the list for **`config.json`**, where rc.24 refuses an unknown key. In **an environment file or a unit drop-in** rc.24 refuses none of the new names: it warns `unknown environment name CIRAK_... is not read by the daemon` and starts with the setting ignored (publishing simply stays off), except that the lifecycle mode `publish` and `console.login = oidc` are refused in both places.
 - **The provider you left in `draft` or `off` is on again in rc.24.** rc.24's `console.login = both` has no states: the provider is simply on. If you left it `draft` or turned it `off` in rc.25 or rc.26 (a test not done, or a provider you did not trust yet), going back **makes it live**. Set `console.login = proxy` before you go back if you do not want that.
 - **The sign-in state file of rc.26 (`epoch`, and `linked`) is refused by rc.25's reader.** rc.26 writes a key `epoch` when the provider is turned on (a session belongs to one turn-on). rc.25 reads the state file strictly and refuses an unknown key: the provider is then not on and the proxy path stays open (no lock-out), but nobody can sign in through the provider. The way back is in "Going back to rc.25" above (rc.25's own `reset`, or move the file aside, then `cirak console login status`): rc.26's `reset` keeps `linked`, which rc.25 still refuses.
-
-### Going up to rc.27 from rc.26 or older: use `--version` (UPGRADE-LIST, task #2363)
-
-- **`cirak upgrade --channel rc` (and the automatic update on the rc channel) of rc.26 and older cannot read the release list:** it says `cannot read the release list: the release list is larger than the bound`, because the list of 30 releases passed 1 MiB (the notes and 20 assets of a release weigh about 50 KB). **Go to rc.27 with `cirak upgrade --version v0.1.0-rc.27`** (the same signature check); from rc.27 on the list is read in small pages and `--channel rc` works again. The error of rc.27 names this way out.
 
 ## v0.1.0-rc.25 (what main holds at the cut-off; see the last part for what is not in it)
 

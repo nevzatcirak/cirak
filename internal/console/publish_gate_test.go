@@ -55,11 +55,11 @@ func TestThePublishingTemplatesRefuseWithoutTheSocketBeingCalled(t *testing.T) {
 		tc{"project: no on", wreq("/projects/shyntr/publish", `{"public_ok":true}`), 400, "json"},
 		tc{"project: public yes with off", wreq("/projects/shyntr/publish", `{"on":false,"public_ok":true}`), 400, "json"},
 		tc{"project: a bad name", wreq("/projects/SHYNTR/publish", pubProjB), 404, "path"},
-		tc{"project: an extra segment", wreq("/projects/shyntr/publish/x", pubProjB), 404, "path"},
+		tc{"project: an extra segment", wreq("/projects/shyntr/publish/x/y", pubProjB), 404, "path"},
 		tc{"forget: no agent", wreq("/projects/shyntr/publish/forget", `{"workspace":"main"}`), 400, "json"},
 		tc{"forget: a path as a name", wreq("/projects/shyntr/publish/forget", `{"workspace":"../x","agent":"a1"}`), 400, "json"},
 		tc{"forget: a bad project name", wreq("/projects/SHYNTR/publish/forget", pubForget), 404, "path"},
-		tc{"forget: an extra segment", wreq("/projects/shyntr/publish/forget/x", pubForget), 404, "path"},
+		tc{"forget: an extra segment", wreq("/projects/shyntr/publish/forget/x/y", pubForget), 404, "path"},
 	)
 	for _, c := range cases {
 		rig := newWriteGate(t, true)
