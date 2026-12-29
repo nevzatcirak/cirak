@@ -25,7 +25,7 @@ var WriteRows = map[string]Row{
 	"/projects/{name}/onboard": RowActStart, "/workspaces/{id}/start": RowActStart, "/workspaces/{id}/clear-cache": RowActStart, "/workspaces/{id}/remove": RowActStart,
 	"/workspaces/{id}/agents/{agent}/archive": RowActStart, "/workspaces/{id}/stop": RowActStop, "/workspaces/{id}/stop-anyway": RowActStop,
 	"/projects/{name}/limits": RowActSetShare,
-	"/publish/token":          RowActMerge, "/publish/switch": RowActMerge, "/projects/{name}/publish": RowActMerge, "/projects/{name}/publish/forget": RowActMerge,
+	"/publish/token":          RowActMerge, "/publish/switch": RowActMerge, "/projects/{name}/publish": RowActMerge, "/projects/{name}/publish/forget": RowActMerge, "/projects/{name}/publish/merge": RowActMerge, // MRG-2: the merge card's button (R2509-D P2-1)
 	"/profiles/{name}": RowActStart, "/profiles/{name}/opencode": RowActStart, "/profiles/{name}/connect/{account}": RowActStart, "/profiles/{name}/connect/{account}/cancel": RowActStart,
 	"/profiles/{name}/secrets/{secret}": RowSeeSecrets,
 	"/projects":                         RowActStart,

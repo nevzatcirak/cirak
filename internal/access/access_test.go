@@ -246,3 +246,34 @@ func TestEveryToolAndRouteIsRefusedToAPersonWhoOwnsNothingExceptTheOpenOnes(t *t
 		}
 	}
 }
+
+// R2509-D P2-1 and P3-1: which row a tool and a write has is pinned, not only that a second person is refused (a manager would differ).
+func TestTheRowOfEveryToolAndWriteIsPinned(t *testing.T) {
+	want := map[string]Row{
+		"list_repositories": RowSeeState, "get_repository": RowSeeState, "find_sessions": RowSeeState, "list_sessions": RowSeeState, "get_session": RowSeeState,
+		"list_projects": RowSeeState, "get_execution_status": RowSeeState, "wait_execution": RowSeeState, "list_catalog": RowSeeState, "get_harness_capabilities": RowSeeState,
+		"read_session_history": RowSeeConversation, "get_execution_result": RowSeeConversation,
+		"send_prompt": RowActSend, "send_message": RowActSend, "resolve_message": RowActSend, "reply_permission": RowActSend,
+		"interrupt_execution": RowActStop, "create_session": RowActStart, "onboard_repository": RowActStart,
+		"archive_session": RowActStart, "unarchive_session": RowActStart, "close_session": RowActStart, "delete_session": RowActStart,
+		"publish_branch": RowActMerge,
+	}
+	for name, row := range want {
+		if got, ok := ToolRow(name); !ok || got != row {
+			t.Errorf("tool %s: row %q, want %q", name, got, row)
+		}
+	}
+	for name := range ToolRows {
+		if _, ok := want[name]; !ok {
+			t.Errorf("tool %s has a row and no pin here: say which row it is", name)
+		}
+	}
+	for _, tm := range []string{"/publish/token", "/publish/switch", "/projects/{name}/publish", "/projects/{name}/publish/forget", "/projects/{name}/publish/merge"} {
+		if WriteRows[tm] != RowActMerge {
+			t.Errorf("write %s: row %q, want act: merge", tm, WriteRows[tm])
+		}
+	}
+	if !WriteAllowed("default", "", "/projects/{name}/publish/merge") || WriteAllowed("elif", "", "/projects/{name}/publish/merge") {
+		t.Error("the merge button: the one person is refused it, or a second is not")
+	}
+}
