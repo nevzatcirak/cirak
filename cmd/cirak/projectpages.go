@@ -34,6 +34,9 @@ type projectPages struct {
 	// lines reads one file's changed lines of a waiting request to merge from GitHub (CHANGED-LINES-1); nil where publishing is not on. allow is the remote allow-list of the registry.
 	lines *publish.LinesReader
 	allow []string
+	// own reads one file's lines of an agent's own copy inside its running container (CHANGED-LINES-2, way A); nil without the docker provider. owner says the workspace is the project's.
+	own   func(ctx context.Context, id workspace.ID, dir, path string) docker.LinesOut
+	owner func(ctx context.Context, id workspace.ID) (string, bool)
 }
 
 // projectPagesSource is nil without a projects registry or a workspace runtime (no docker provider: there is no container to limit, so the pages do not exist).
@@ -52,6 +55,13 @@ func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspa
 	if rt.Provider() != nil && rt.Registry() != nil {
 		p.use = func(ctx context.Context, project string) (dashboard.ProjectUse, error) {
 			return projectUse(ctx, project, rt.templates, rt.Registry().List, rt.Provider().Usage)
+		}
+	}
+	if prov, reg := rt.Provider(), rt.Registry(); prov != nil && reg != nil { // CHANGED-LINES-2: the agent's own copy, read in its container, never started for it
+		p.own = prov.AgentLines
+		p.owner = func(ctx context.Context, id workspace.ID) (string, bool) {
+			rec, err := reg.Get(ctx, id)
+			return rec.Binding.Project, err == nil && rec.Binding.Project != ""
 		}
 	}
 	if ens, prov := rt.Ensurer(), rt.Provider(); ens != nil && prov != nil { // SHARE-2: the agents of each project's workspaces
@@ -258,4 +268,17 @@ func (p *projectPages) ChangedLines(ctx context.Context, q dashboard.ChangedLine
 	}
 	r := p.lines.Lines(ctx, publish.LinesQuery{Project: q.Project, WorkspaceID: q.WorkspaceID, Agent: q.Agent, Request: q.Request, Path: q.Path, Remote: rem})
 	return dashboard.ChangedLinesAnswer{Word: r.Word, Head: r.Head, Status: r.Status, Additions: r.Additions, Deletions: r.Deletions, Patch: r.Patch, Cut: r.Cut, Size: r.Size}
+}
+
+// AgentLines is the dashboard's AgentLinesSource (CHANGED-LINES-2): the workspace must be one of this project's, then the provider reads the copy in its container. Nothing is logged.
+func (p *projectPages) AgentLines(ctx context.Context, q dashboard.AgentLinesQuery) dashboard.ChangedLinesAnswer {
+	if p == nil || p.own == nil || p.owner == nil || !workspace.ValidID(q.WorkspaceID) {
+		return dashboard.ChangedLinesAnswer{Word: docker.LinesFailed}
+	}
+	id := workspace.ID(q.WorkspaceID)
+	if project, ok := p.owner(ctx, id); !ok || project != q.Project {
+		return dashboard.ChangedLinesAnswer{Word: docker.LinesFailed}
+	}
+	r := p.own(ctx, id, q.Directory, q.Path)
+	return dashboard.ChangedLinesAnswer{Word: r.Word, Head: r.Base, Patch: string(r.Patch), Cut: r.Cut}
 }

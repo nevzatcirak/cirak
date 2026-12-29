@@ -19,6 +19,17 @@ type ChangedLinesSource interface {
 	ChangedLines(ctx context.Context, q ChangedLinesQuery) ChangedLinesAnswer
 }
 
+// AgentLinesSource is optional on the project pages' source (CHANGED-LINES-2, way A): the Bridge's reader of one file's lines in the agent's own copy, inside its running container, for work
+// that no waiting request to merge covers. Its answer's Head is the commit the lines are against (where the agent's work began). A source without it offers no such file to open.
+type AgentLinesSource interface {
+	AgentLines(ctx context.Context, q AgentLinesQuery) ChangedLinesAnswer
+}
+
+// AgentLinesQuery names the file of an agent's copy: the project, the workspace's id, the agent, its directory in the container (/work or /work/<agent>) and the path in its repository.
+type AgentLinesQuery struct {
+	Project, WorkspaceID, Agent, Directory, Path string
+}
+
 // ChangedLinesQuery names the file: the project, the workspace's id, the agent, the waiting request's id and the file's path in the repository (the page's own list's, never the request's).
 type ChangedLinesQuery struct {
 	Project, WorkspaceID, Agent, Request, Path string
@@ -43,6 +54,12 @@ var changedLinesSentences = map[string]string{
 	"lines_too_many_files": "The pull request changes more files than Cirak reads in one page; open it on GitHub.",
 	"lines_credential":     "GitHub did not accept the publishing token, so the lines cannot be read.",
 	"lines_unavailable":    "GitHub could not be read just now. Nothing is shown.",
+	// CHANGED-LINES-2: the agent's own copy
+	"lines_stopped":    "The workspace is stopped. Start it to see the lines; opening a file never starts it.",
+	"lines_no_base":    "Cirak cannot find the commit this agent's work began from, so it shows no lines. Open the file in VS Code.",
+	"lines_no_change":  "This file has no change against the commit the agent's work began from.",
+	"lines_no_git":     "The workspace's image has no git, so the lines cannot be read there.",
+	"copy_unavailable": "The agent's copy could not be read just now. Nothing is shown.",
 }
 
 // The bounds of the view (ADR-023 section 3).
@@ -57,6 +74,7 @@ type changedFileView struct {
 	Path     string
 	Sentence string
 	Commit   string
+	Own      bool // the lines are of the agent's own copy as it is now (way A), not of a pull request
 	Lines    []diffLine
 	Notes    []string
 }
@@ -74,11 +92,14 @@ func changedLinesIndex(s string) (int, bool) {
 }
 
 // openChangedFile builds the view of the file at place i of the tab's list.
-func (d *dash) openChangedFile(ctx context.Context, v *agentPageView, wsID, agent string, i int) *changedFileView {
+func (d *dash) openChangedFile(ctx context.Context, v *agentPageView, wsID, agent, dir string, i int) *changedFileView {
 	c := v.Work.Changes[i]
 	f := &changedFileView{Index: i, Path: c.Path}
 	src, ok := d.projects.(ChangedLinesSource)
 	if !ok || v.Merge == nil { // agentAsk gives only a request that waits
+		if own, ok := d.projects.(AgentLinesSource); ok && pageDir.MatchString(dir) { // CHANGED-LINES-2: no request covers the work, so the agent's own copy
+			return d.openOwnFile(ctx, f, own, AgentLinesQuery{Project: v.Project, WorkspaceID: wsID, Agent: agent, Directory: dir, Path: c.rel})
+		}
 		f.Sentence = changedLinesSentences["lines_no_request"]
 		return f
 	}
@@ -96,6 +117,33 @@ func (d *dash) openChangedFile(ctx context.Context, v *agentPageView, wsID, agen
 		f.Sentence = changedLinesSentences[a.Word]
 		if f.Sentence == "" {
 			f.Sentence = changedLinesSentences["lines_unavailable"]
+		}
+		return f
+	}
+	d.fillChangedLines(f, a)
+	return f
+}
+
+// ownWords are the reader's words the page says as they are of a copy; any other is "could not be read just now".
+var ownWords = map[string]bool{"lines_stopped": true, "lines_no_base": true, "lines_no_change": true, "lines_no_git": true, "lines_binary": true}
+
+// openOwnFile reads the file of the agent's own copy (way A). A file outside the agent's repository has no lines there.
+func (d *dash) openOwnFile(ctx context.Context, f *changedFileView, src AgentLinesSource, q AgentLinesQuery) *changedFileView {
+	f.Own = true
+	if q.Path == "" || strings.HasPrefix(q.Path, "/") {
+		f.Sentence = changedLinesSentences["lines_no_change"]
+		return f
+	}
+	ctx, cancel := context.WithTimeout(ctx, requestBound)
+	defer cancel()
+	a := src.AgentLines(ctx, q)
+	if h := capHex(a.Head); len(h) >= 7 {
+		f.Commit = h[:7]
+	}
+	if a.Word != "" {
+		f.Sentence = changedLinesSentences[a.Word]
+		if f.Sentence == "" || !ownWords[a.Word] { // a word of the GitHub reader, or one the page does not know, is not said of a copy
+			f.Sentence = changedLinesSentences["copy_unavailable"]
 		}
 		return f
 	}
@@ -125,8 +173,11 @@ func (d *dash) fillChangedLines(f *changedFileView, a ChangedLinesAnswer) {
 	if long > 0 {
 		f.Notes = append(f.Notes, agentCount(long, "line is", "lines are")+" longer than 1,000 characters and cut.")
 	}
-	if a.Cut {
+	switch {
+	case a.Cut && a.Size > len(a.Patch):
 		f.Notes = append(f.Notes, "The rest of this file's changes, "+kibText(a.Size-len(a.Patch))+", is not shown.")
+	case a.Cut:
+		f.Notes = append(f.Notes, "The rest of this file's changes is not shown.")
 	}
 }
 
