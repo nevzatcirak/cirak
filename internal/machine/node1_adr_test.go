@@ -345,20 +345,27 @@ func TestTheRecordsSayD186NoCredentialIsEverSentToAMachine(t *testing.T) {
 	hdr := s[:strings.Index(s, "## 1. The node form")]
 	dd := nodeSection(t, s, "## 9. Docker Desktop as a node")
 	for name, c := range map[string]struct{ in, w string }{
-		"header: D186":                      {hdr, "**D186 (the maintainer, 29 December; it widens D185):** no credential is ever sent to a machine"},
-		"header: asked by the container":    {hdr, "the first container asks the person to sign in on that machine"},
-		"header: own machine only":          {hdr, "A machine is its owner's own at v0.1.0"},
-		"header: after v0.1.0":              {hdr, "using another person's machine, D176 and the sharing screen come after v0.1.0"},
-		"9.6: the table row":                {dd, "a machine somebody else shares: **build, test and running the app only; no agent; no login at all**, after v0.1.0"},
-		"9.6: DQ-SU-13 answered":            {dd, "**DQ-SU-13 of ADR-044 is answered: no**"},
-		"9.6: API keys":                     {dd, "typed in the console, passed on to that machine, **not stored or logged by Cirak**"},
-		"9.6: the volume of a person":       {dd, "a lasting volume of that person on that machine"},
-		"9.6: Claude by Anthropic":          {dd, "the unmodified `claude` in the container finishes it"},
-		"9.6: no default of the maintainer": {dd, "The maintainer's keys are never another person's default"},
-		"9.6: A18":                          {dd, "ADR-038 A18"},
-		"9.5: the first container":          {dd, "This machine needs your sign-in: your main Cirak sends no login to it."},
-		"9.6: the volume is written there":  {dd, "It is written into a lasting volume of that person on that machine"},
-		"N8: the first container":           {nodeSection(t, s, "## 7. Slices"), "the first container on a machine with no login of the person's shows \"This machine needs your sign-in\""},
+		"header: D186":                       {hdr, "**D186 (the maintainer, 29 December; it widens D185):** no **sign-in** token is ever sent to a machine"},
+		"header: the key exception":          {hdr, "an API key typed in the console is passed on **in memory only** to that person's own machine, never stored or logged by Cirak, and never to a machine somebody else shares"},
+		"header: asked by the container":     {hdr, "the first container asks the person to sign in on that machine"},
+		"header: own machine only":           {hdr, "A machine is its owner's own at v0.1.0"},
+		"header: after v0.1.0":               {hdr, "using another person's machine, D176 and the sharing screen come after v0.1.0"},
+		"9.6: the table row":                 {dd, "a machine somebody else shares: **build, test and running the app only; no agent; no login at all**, after v0.1.0"},
+		"9.6: DQ-SU-13 answered":             {dd, "**DQ-SU-13 of ADR-044 is answered: no**"},
+		"9.6: API keys":                      {dd, "typed in the console, passed on to that machine, **not stored or logged by Cirak**"},
+		"9.6: the volume of a person":        {dd, "a lasting volume of that person on that machine"},
+		"9.6: Claude by Anthropic":           {dd, "the unmodified `claude` in the container finishes it"},
+		"9.6: no default of the maintainer":  {dd, "The maintainer's keys are never another person's default"},
+		"9.6: A18":                           {dd, "ADR-038 A18"},
+		"9.5: the first container":           {dd, "This machine needs your sign-in: your main Cirak sends no sign-in token to it."},
+		"9.5: the order":                     {dd, "built after N8 and A18's slice"},
+		"9.6: no sign-in token":              {dd, "**Cirak sends a node no sign-in token at all**"},
+		"9.6: the one key exception":         {dd, "**not stored or logged by Cirak**, in memory only, and only to that person's own machine, never to a machine somebody else shares"},
+		"N8: the key frame is the exception": {nodeSection(t, s, "## 7. Slices"), "no frame to a node carries a sign-in token (a frame with a sign-in token field is refused); the one named exception is the API-key frame"},
+		"DQ-N1: D187":                        {nodeSection(t, s, "## 8. DESIGN-QUESTIONs"), "Decided by D187 (29 December)"},
+		"N5: D187":                           {nodeSection(t, s, "## 7. Slices"), "(decided by D187, 29 December)"},
+		"9.6: the volume is written there":   {dd, "It is written into a lasting volume of that person on that machine"},
+		"N8: the first container":            {nodeSection(t, s, "## 7. Slices"), "the first container on a machine with no login of the person's shows \"This machine needs your sign-in\""},
 	} {
 		if !strings.Contains(c.in, c.w) {
 			t.Errorf("%s: %q is missing", name, c.w)
@@ -372,13 +379,24 @@ func TestTheRecordsSayD186NoCredentialIsEverSentToAMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := string(b)
+	for _, old := range []string{"no credential is ever sent to a machine", "no secrets frame beyond the one token by frame", "carries a credential", "sends a node no credential"} {
+		if strings.Contains(a, old) || strings.Contains(s, old) {
+			t.Errorf("the old phrase %q is still in a record", old)
+		}
+	}
 	for name, w := range map[string]string{
-		"the grant is superseded":    "**Superseded by D186 (29 December): no credential is ever sent to a machine.**",
-		"no token by frame":          "the token-by-frame way below is **not built and not to be built** for a login",
-		"asked from the person":      "the login is asked **from the person on that machine**",
-		"section 9 is corrected":     "**Corrected by D186 (29 December):** Cirak holds no person's Claude token at all",
-		"DQ-3 is answered":           "**Answered by D185 and D186:** Cirak stores no person's token, so the reading by a lawyer is not a condition of storing one",
-		"a shared machine, no agent": "a machine somebody else shares runs **build, test and the app only, no agent and no login**, after v0.1.0",
+		"the grant is superseded":        "**Superseded by D186 (29 December): no sign-in token is ever sent to a machine.**",
+		"the key travels in memory only": "passed on in memory only, to that person's own machine, never stored or logged by Cirak and never to a machine somebody else shares",
+		"Grants is superseded":           "- **Superseded by D186:** **Grants.**",
+		"Revoking is superseded":         "- **Superseded by D186:** **Revoking.**",
+		"M1 has no token frame":          "no secrets frame at all (D186: no sign-in token goes to a machine",
+		"each person is superseded":      "- **Superseded by D186 for the storing of a token:** **Each person brings their own Claude login",
+		"DQ-3 recommendation":            "*Recommendation, superseded by D186 (nobody's token is stored, so there is nothing to wait for):*",
+		"no token by frame":              "the token-by-frame way below is **not built and not to be built** for a login",
+		"asked from the person":          "the login is asked **from the person on that machine**",
+		"section 9 is corrected":         "**Corrected by D186 (29 December):** Cirak holds no person's Claude token at all",
+		"DQ-3 is answered":               "**Answered by D185 and D186:** Cirak stores no person's token, so the reading by a lawyer is not a condition of storing one",
+		"a shared machine, no agent":     "a machine somebody else shares runs **build, test and the app only, no agent and no login**, after v0.1.0",
 	} {
 		if !strings.Contains(a, w) {
 			t.Errorf("ADR-042: %s: %q is missing", name, w)
