@@ -26,6 +26,9 @@ type View struct {
 	Sessions        int
 	SessionsRunning int
 
+	// Project is the registry name of the project the workspace is bound to (CONSOLE-S3: a workspace of none is shown under "No project"); empty when it is bound to none.
+	Project string
+
 	Profile        string
 	ProfileVersion int
 	ProfileStale   bool

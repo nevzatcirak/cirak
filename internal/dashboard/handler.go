@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt
+//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg
 var assets embed.FS
 
 // The script files (ADR-023 A1.6, D34): a shared core that every page loads and one script per page kind, loaded
@@ -141,6 +141,9 @@ type Options struct {
 	// Source lists and the root of THIS session, and returns ok=false for anything it will not link. Nil means the feature is not
 	// configured: the session page then shows neither the link nor the terminal commands.
 	CodeLink func(admittedRoots []string, root string) (string, bool)
+	// WorkspaceCodeLink (CONSOLE-S3b) builds the link to the browser editor of ONE workspace (code-server behind the gate, /w/<id>/); nil when the editor is not switched on. The page draws it only for
+	// a workspace that runs.
+	WorkspaceCodeLink func(id string) (string, bool)
 	// SessionLink is CodeLink for one OpenCode session (ADR-037 S1): it also receives the harness and the harness-qualified ID of the listed
 	// session and returns the deep link that carries them for the "Cirak attach" extension. Nil, or ok=false (a Claude session, an unusual ID),
 	// leaves the folder-only CodeLink. It needs CodeLink to be set.
@@ -178,7 +181,7 @@ func routes(src Source, opts Options) []Route {
 		{Path: statePrefix, Methods: getHead, Handler: d.stateDetailHandler(), Prefix: true, Data: true},
 		{Path: apiSessionPrefix, Methods: getHead, Handler: d.timelineJSONHandler(), Prefix: true, Data: true},
 		{Path: "/executions", Methods: getHead, Handler: d.executionsHandler(), Data: true},
-		{Path: "/catalog", Methods: getHead, Handler: d.catalogHandler(), Data: true},
+		{Path: "/catalog", Methods: getHead, Handler: d.catalogRoute(), Data: true},
 		{Path: "/health", Methods: getHead, Handler: d.healthHandler(), Data: true},
 		{Path: "/api/state/executions", Methods: getHead, Handler: d.executionsJSONHandler(), Data: true},
 		{Path: "/api/state/catalog", Methods: getHead, Handler: d.catalogJSONHandler(), Data: true},
@@ -202,6 +205,10 @@ func routes(src Source, opts Options) []Route {
 		Route{Path: "/fonts/schibsted-grotesk-latin.woff2", Methods: getHead, Handler: assetHandler("assets/fonts/schibsted-grotesk-latin.woff2", "font/woff2")},
 		Route{Path: "/fonts/schibsted-grotesk-latin-ext.woff2", Methods: getHead, Handler: assetHandler("assets/fonts/schibsted-grotesk-latin-ext.woff2", "font/woff2")},
 		Route{Path: "/fonts/OFL.txt", Methods: getHead, Handler: assetHandler("assets/fonts/OFL.txt", "text/plain; charset=utf-8")})
+	// CONSOLE-S3: the agents' faces (docs/design/console-v4/faces), one file each, served by the console itself (img-src 'self').
+	for _, f := range faceFiles() {
+		table = append(table, Route{Path: "/faces/" + f, Methods: getHead, Handler: assetHandler("assets/faces/"+f, "image/svg+xml")})
+	}
 	for _, name := range allScripts {
 		table = append(table, Route{Path: "/" + name, Methods: getHead, Handler: assetHandler("assets/"+name, "text/javascript; charset=utf-8")})
 	}

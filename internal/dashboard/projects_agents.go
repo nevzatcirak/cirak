@@ -2,9 +2,12 @@ package dashboard
 
 import (
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nevzatcirak/cirak/internal/crafts"
 )
@@ -19,6 +22,8 @@ type ProjectAgentRow struct {
 	Name, Directory, Branch string
 	Running                 bool
 	LastRun                 time.Time
+	// Title (CONSOLE-S3b) is the title of the agent's last job, the one Chat gave (`title` of create_session): a few plain words, never a prompt's text. "" when the source has none.
+	Title string
 }
 
 // ProjectWorkspaceRow is one workspace of a project: its name in the project (`main` or a further name), its state word and its agents.
@@ -54,14 +59,21 @@ type projAgentView struct {
 	Name, Directory, Branch, Running, LastRun string
 	// Gloss (D169) is what a craft name does in a few English words, so that a person who reads no Turkish knows it; "" for any other name. It is shown once, beside the name in this table.
 	Gloss string
+	// CONSOLE-S3: the face file of the agent's craft, or its plain first letter; State is "Running" or "Idle" in words.
+	FaceSrc, Letter, State string
+	// Display is the name with its first letter capital (Kindi); Quiet is the one line under it: the title of its last job, else what its craft does.
+	Display, Quiet string
 	// Archive (AGENT-ARCHIVE-BTN) is what the Archive column says: "button" (a stopped workspace, an agent of its own directory), or a sentence; "" when the column is not shown.
 	Archive string
 }
 
 type projWSView struct {
 	Name, State string
-	ID          string // the workspace's ID, only when the archive column is shown
-	Arch        bool   // the archive column is shown: the workspaces socket is on and the ID is of its shape
+	WID         string  // the workspace ID when of its shape
+	Acts        *wsActs // CONSOLE-S3b: Stop or Start, the buttons and routes of the Workspaces page
+	EditorHref  string  // CONSOLE-S3b: the browser editor of a running workspace, when it is switched on
+	ID          string  // the workspace's ID, only when the archive column is shown
+	Arch        bool    // the archive column is shown: the workspaces socket is on and the ID is of its shape
 	Agents      []projAgentView
 	More        string
 }
@@ -90,6 +102,9 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool) []projWSV
 			state = "unknown"
 		}
 		v := projWSView{Name: w.Name, State: state}
+		if pageWorkspaceID.MatchString(w.ID) {
+			v.WID = w.ID // CONSOLE-S3b: the workspace's own page, its buttons and its editor
+		}
 		if archiveOn && pageWorkspaceID.MatchString(w.ID) {
 			v.ID, v.Arch = w.ID, true
 		}
@@ -105,8 +120,15 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool) []projWSV
 			if av.Branch == "" {
 				av.Branch = "unknown"
 			}
+			av.FaceSrc, av.Letter = agentFace(a.Name)
+			av.Display = displayName(a.Name)
+			av.Quiet = cleanJobTitle(a.Title)
+			if av.Quiet == "" {
+				av.Quiet = av.Gloss
+			}
+			av.State = "Idle"
 			if a.Running {
-				av.Running = "running"
+				av.Running, av.State = "running", "Running"
 			}
 			if !a.LastRun.IsZero() {
 				av.LastRun = a.LastRun.UTC().Format("2006-01-02 15:04 UTC")
@@ -122,7 +144,41 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool) []projWSV
 			}
 			v.Agents = append(v.Agents, av)
 		}
+		runningFirst(v.Agents)
 		out = append(out, v)
 	}
 	return out
+}
+
+// displayName is an agent's name as the page says it: the first letter capital (Kindi, Cezeri-2).
+func displayName(n string) string {
+	for i, r := range n {
+		return string(unicode.ToUpper(r)) + n[i+utf8.RuneLen(r):]
+	}
+	return n
+}
+
+const maxJobTitle = 80
+
+// cleanJobTitle is a job title as the page may show it: valid text, control characters and runs of white space made one space, at most 80 characters (runes), and "" for none. It is a title Chat gave,
+// never a prompt: a source that passes a longer text gets it cut, not shown whole.
+func cleanJobTitle(t string) string {
+	if !utf8.ValidString(t) {
+		return ""
+	}
+	out := strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, t)), " ")
+	if r := []rune(out); len(r) > maxJobTitle {
+		out = strings.TrimSpace(string(r[:maxJobTitle]))
+	}
+	return out
+}
+
+// runningFirst puts the agents that work before the quiet ones, each group in the order given (CONSOLE-S3b).
+func runningFirst(as []projAgentView) {
+	sort.SliceStable(as, func(i, j int) bool { return as[i].State == "Running" && as[j].State != "Running" })
 }
