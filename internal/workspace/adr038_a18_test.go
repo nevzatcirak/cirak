@@ -48,7 +48,11 @@ func TestADR038A18AsksEveryLoginFromThePersonOncePerMachine(t *testing.T) {
 		"never `claude auth login --console`", "**L1 first checks that `claude auth login` runs in a container this way and what it\n  prints**", "| P12 |", "| P13 |",
 		"\"From v2.1.318, its `loginExpiresAt` field gives\"", "**`authMethod` is `claude.ai`**", "ends it `interrupted` with the reason",
 		"all go on after it, each holding the guard of its own session", "L2 adds it to all four.", "L1 records the names the sign-in reaches", "departs from D186 (5)",
-		"L1 checks that a cancelled\n  sign-in leaves no file", "`scripts/ops/claude-login-live.sh` does these steps"} {
+		"L1 checks that a cancelled\n  sign-in leaves no file", "`scripts/ops/claude-login-live.sh` does these steps",
+		// FIX-2426-2 (task #2486, P3-1, P3-2, P3-3, P3-6 of #2480)
+		"PR #2393's head (`48f4052e`)", "\"no **sign-in** token is ever sent to a machine\"", "no longer between this record and a ban",
+		"https://code.claude.com/docs/en/cli-reference (`--console`)", "**Its containers are not the shape of a workspace's**", "**The run uses the maintainer's subscription:**",
+		"only `sign_in` failures speak for the lock of DQ-L-5"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("the record does not say %q", w)
 		}
@@ -56,7 +60,7 @@ func TestADR038A18AsksEveryLoginFromThePersonOncePerMachine(t *testing.T) {
 	for _, bad := range []string{"Cirak reads the token", "the Bridge copies the credentials", "deleted before the new sign-in", "one subscription for several people",
 		"API keys stay in the profiles", "the key is stored", "a guest signs in",
 		"cannot read them", "a repository's `.claude/settings.json` included", "The Bridge's buffer is cleared", "is not offered a sign-in", "nothing is written, because",
-		"goes to the program's standard input"} {
+		"goes to the program's standard input", "no frame to a node carries a credential"} {
 		if strings.Contains(s, bad) {
 			t.Errorf("the record says %q", bad)
 		}
