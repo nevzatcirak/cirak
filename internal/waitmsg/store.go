@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"io"
 	"os"
 	"path/filepath"
@@ -43,6 +44,8 @@ type Message struct {
 	Why     string    `json:"why,omitempty"` // for a held message: interrupted, unresolved
 	Created time.Time `json:"created"`
 	Expires time.Time `json:"expires"`
+	// Owner is the owner of the message (ADR-044 P1): absent for the fixed owner, so a file of today is byte-identical to one of before. A file that names a second owner is refused whole.
+	Owner string `json:"owner,omitempty"`
 }
 
 // Done is what is kept of a message that ended: never its text.
@@ -56,6 +59,7 @@ type Done struct {
 	Created     time.Time `json:"created"`
 	Ended       time.Time `json:"ended"`
 	Outcome     string    `json:"outcome"` // sent, taken_back, expired, replaced, refused:<word>
+	Owner       string    `json:"owner,omitempty"`
 	ExecutionID string    `json:"execution_id,omitempty"`
 }
 
@@ -106,6 +110,16 @@ func (s store) load(project string) (record, error) {
 	var r record
 	if err := dec.Decode(&r); err != nil || dec.More() || r.V != fileVersion {
 		return record{}, errors.New("the messages file is not understood")
+	}
+	for _, m := range r.Waiting {
+		if owner.Check(m.Owner) != nil {
+			return record{}, errors.New("the messages file names a second owner, which this Bridge does not support yet")
+		}
+	}
+	for _, d := range r.Done {
+		if owner.Check(d.Owner) != nil {
+			return record{}, errors.New("the messages file names a second owner, which this Bridge does not support yet")
+		}
 	}
 	return r, nil
 }

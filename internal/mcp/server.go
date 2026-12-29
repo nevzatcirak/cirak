@@ -13,11 +13,13 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/nevzatcirak/cirak/internal/access"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/crafts"
 	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/oauthstore"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/version"
@@ -45,6 +47,9 @@ type Server struct {
 	// in explicit-list mode, where ownership was taken for the whole list at start. A root-admission writer with
 	// no Locks never mutates.
 	Locks SessionLocker
+	// Owners is the owner of every record by kind and id (ADR-044 P1). Nil is the Bridge of one person with nothing switched on: every list and every by-id read is as before. With
+	// it, every list holds only what the request's person may see and a thing that is not theirs is answered exactly as one that does not exist.
+	Owners access.Owners
 	// Catalog enables the read-only list_catalog tool (ADR-022 S3). Nil leaves the tool
 	// unregistered, so a deployment without lifecycle configuration is unchanged.
 	Catalog *CatalogConfig
@@ -302,6 +307,20 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 	if s.ReadOnly && mutating(name) {
 		record.readOnly = true
 		return nil, execution.Fail("FORBIDDEN", "mutations disabled on this bridge")
+	}
+	// ADR-044 slice P0: the one place that decides who may call what. A tool the table does not name does not exist. This asks about a thing of the fixed owner (a second person is
+	// refused every tool); the record's own owner is checked per thing only where a list is filtered (list_projects today; the other lists take it with the people store, P2).
+	thing := "" // the fixed owner's: a second person is refused every tool while no Owners are set
+	if s.Owners != nil {
+		thing = personOf(s.auditPrincipal()) // with Owners the question "may this person use the tool" is asked of their own things; ownedCall asks it of the thing a call names
+	}
+	if !access.ToolAllowed(personOf(s.auditPrincipal()), thing, name) {
+		return nil, execution.Fail("NOT_FOUND", "no such tool")
+	}
+	ctx = s.withPerson(ctx)
+	ctx = execution.WithOwner(ctx, personOf(s.principalFor(ctx))) // a new execution carries its owner
+	if e := s.ownedCall(ctx, name, a); e != nil {
+		return nil, e
 	}
 	switch name {
 	case "list_repositories", "get_repository", "find_sessions", "get_harness_capabilities":
@@ -819,3 +838,6 @@ func (s *Server) authenticateOAuth(w http.ResponseWriter, r *http.Request, mode 
 	s.challenge(w, mode, false)
 	return false
 }
+
+// personOf is the person a principal is (ADR-044): today the one owner. A variable so a test can be the second person.
+var personOf = owner.OwnerOf

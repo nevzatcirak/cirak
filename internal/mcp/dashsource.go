@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nevzatcirak/cirak/internal/access"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
@@ -48,7 +49,7 @@ func (s *Server) DashboardSource(archive ArchiveOverlay) dashboard.Source {
 			d.archive = s.Catalog.overlay()
 		}
 	}
-	d.srv = &Server{Client: s.Client, Runs: s.Runs, ReadOnly: true, nativeBudget: s.nativeBudget}
+	d.srv = &Server{Client: s.Client, Runs: s.Runs, ReadOnly: true, nativeBudget: s.nativeBudget, Owners: s.Owners}
 	if s.Claude != nil {
 		// DASH-CLAUDE-LIST: the Claude sessions admitted by root are re-listed through the SAME admission the MCP tools use (the live
 		// Policy, not the derived OpenCode copy), so the set is not frozen at construction. Read-only: ListByRoot is a names-only
@@ -225,6 +226,9 @@ func (d *dashSource) Sessions(ctx context.Context) ([]dashboard.Session, error) 
 		out = append(out, row)
 	}
 	for _, sess := range d.claudeSessions(ctx) { // a failed discovery keeps the explicit rows and drops the root ones (Health says why)
+		if !d.mine(ctx, sess.ID, access.RowSeeState) {
+			continue
+		}
 		// ADR-025 A1 (D77): an archived Claude session follows the OpenCode rule (hidden by default, flagged with the filter, fail closed).
 		archived, err := d.archivedState(ctx, sess.ID)
 		if err != nil {
@@ -292,6 +296,9 @@ type holderEntry struct {
 // directory), or "unknown" for whatever it cannot check (another harness, an unlisted or malformed id, an adapter without the scan, an answer that is not
 // one of the three words). Pids come only with "found". It never answers "none" without a completed scan, starts nothing and takes no guard.
 func (d *dashSource) ClaudeHolder(ctx context.Context, harness, id string) (string, []int) {
+	if !d.mine(ctx, harness+":"+id, access.RowSeeState) { // before the cache: another person's holder is the same "unknown" as a session that is not there
+		return "unknown", nil
+	}
 	if harness != "claudecode" || d.cl == nil || d.cl.Claude == nil {
 		return "unknown", nil
 	}
@@ -336,7 +343,7 @@ func (d *dashSource) ClaudeHolder(ctx context.Context, harness, id string) (stri
 // dashboard lists.
 func (d *dashSource) claudeSessionByID(ctx context.Context, id string) (claudecode.Session, bool) {
 	for _, sess := range d.claudeSessions(ctx) {
-		if sess.UUID() == id {
+		if sess.UUID() == id && d.mine(ctx, "claudecode:"+id, access.RowSeeConversation) { // ADR-044 P1: a session that is not the person's is not listed: the same miss
 			return sess, true
 		}
 	}
@@ -719,7 +726,7 @@ func notListed(err error) error {
 // authorizedOpenCode resolves an OpenCode session only if the ACL lists it; an unlisted
 // or invalid ID makes no native call.
 func (d *dashSource) authorizedOpenCode(ctx context.Context, harness, id string) (opencode.Session, *opencode.Client, error) {
-	if harness != "opencode" || !opencode.ValidID(id, "ses") || !d.srv.Policy.Admits(id) {
+	if harness != "opencode" || !opencode.ValidID(id, "ses") || !d.srv.Policy.Admits(id) || !d.mine(ctx, "opencode:"+id, access.RowSeeConversation) { // ADR-044 P1: not the person's is the miss, before any native read
 		return opencode.Session{}, nil, dashboard.ErrNotFound
 	}
 	v, c, err := d.srv.authorized(ctx, id)
@@ -1127,7 +1134,7 @@ func (d *dashSource) runClaudeDiscovery(f *claudeFlight) {
 // one. Detail, timeline and expand go through it, so a page is served for exactly the sessions the list shows.
 func (d *dashSource) claudeListed(ctx context.Context, id string) bool {
 	for _, sess := range d.claudeSessions(ctx) {
-		if sess.UUID() == id {
+		if sess.UUID() == id && d.mine(ctx, "claudecode:"+id, access.RowSeeConversation) {
 			return true
 		}
 	}
@@ -1191,4 +1198,14 @@ func stopText(e execution.Execution) string {
 		return e.StopReason
 	}
 	return e.StopReason + ": " + strings.Join(parts, "; ")
+}
+
+// mine says the request's person may see the session (its qualified id "harness:id") on row. With no Owners (the Bridge of one person, nothing switched on) every session is the
+// person's; with Owners, a context without a person sees nothing (closed by default): the console's handler sets the person once per request (ADR-044 P1).
+func (d *dashSource) mine(ctx context.Context, qualified string, row access.Row) bool {
+	if d.srv.Owners == nil {
+		return true
+	}
+	person, ok := access.PersonFrom(ctx)
+	return ok && d.srv.Owners.Sees(person, access.KindSession, qualified, row)
 }

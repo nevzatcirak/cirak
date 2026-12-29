@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/access"
 )
 
 // ADR-031 amendment for ADR-038 A1 slice CS1 (task #1391): code-server of ONE workspace at a time, through the gate, on its own host(s) (console.code_hosts, never a console host).
@@ -248,6 +250,10 @@ func (g *Gate) serveCode(w http.ResponseWriter, r *http.Request, peer string) {
 	ct.host, ct.upgrade = host, kind == "websocket"
 	if len(ov) == 1 {
 		ct.origin = ov[0]
+	}
+	if !access.RouteAllowed(personOf(g.ident.User), "", codeRouteTemplate) { // ADR-044 slice P0
+		g.refuse(w, peer, http.StatusNotFound, "path", false, tt)
+		return
 	}
 	g.journal(Access{Operator: g.ident.User, Route: codeRouteTemplate, Outcome: "allowed", SessionID: id})
 	proxy := &httputil.ReverseProxy{

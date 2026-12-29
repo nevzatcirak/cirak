@@ -264,7 +264,7 @@ func (s *Server) mergeClaude(ctx context.Context, list []Session) []Session {
 // mergeClaudePart is mergeClaude and the Unavailable entry of a Claude part that could not be read.
 func (s *Server) mergeClaudePart(ctx context.Context, list []Session) ([]Session, *Unavailable) {
 	views, u := s.claudeViewsPart(ctx)
-	list = append(list, views...)
+	list = append(list, s.keepMineViews(ctx, views)...) // ADR-044 P1
 	sort.SliceStable(list, func(i, j int) bool { return list[i].SessionID < list[j].SessionID })
 	return list, u
 }
