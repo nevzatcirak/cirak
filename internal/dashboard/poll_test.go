@@ -278,7 +278,7 @@ func TestNewRoutesAreGetAndHeadOnly(t *testing.T) {
 		"/settings": false, "/settings/publishing": false, "/dashboard-list.js": false, "/dashboard-detail.js": false, "/dashboard-audit.js": false, "/theme.js": false, "/workers/": false, "/workspaces": false, "/workspaces/": false, "/projects": false, "/projects/": false, "/dashboard-projects.js": false, "/signin": false, "/dashboard-signin.js": false, "/dashboard-agents.js": false, "/dashboard-extensions.js": false, "/dashboard-connections.js": false, "/dashboard-workspaces.js": false, "/dashboard-wsactions.js": false, "/dashboard-publish.js": false, "/profiles": false, "/profiles/": false, "/dashboard-transcript.js": false, "/dashboard-profiles.js": false,
 		"/sessions": false, "/executions": false, "/catalog": false, "/health": false, "/api/state/executions": false, "/api/state/catalog": false, "/api/state/health": false, "/api/state/overview": false}
 	for _, r := range Routes(NullSource{}) {
-		if _, ok := want[r.Path]; !ok {
+		if _, ok := want[r.Path]; !ok && !strings.HasPrefix(r.Path, "/faces/") { // CONSOLE-S3: the faces, pinned one by one in faces_test.go
 			t.Errorf("unexpected route %s", r.Path)
 		}
 		want[r.Path] = true

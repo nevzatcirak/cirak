@@ -88,8 +88,9 @@ func TestTheMenuHasTheWorkspacesEntryWhenTheSourceIsThere(t *testing.T) {
 		t.Errorf("no menu entry (Projects lands on the workspaces when they are the first page of it):\n%s", rec.Body.String())
 	}
 	body := wsGet(t, &fakeWorkspaces{model: wsModel()}, "/workspaces").Body.String()
-	if !strings.Contains(body, `<a href="/workspaces" aria-current="page">Projects</a>`) || !strings.Contains(body, `<a href="/workspaces" aria-current="page">Workspaces</a>`) {
-		t.Error("the list page does not mark its place and its page current")
+	// the Catalog tab went (CONSOLE-S3b), so a place with the workspaces only has one page and no row under the header: the place itself is marked
+	if !strings.Contains(body, `<a href="/workspaces" aria-current="page">Projects</a>`) {
+		t.Error("the list page does not mark its place current")
 	}
 }
 

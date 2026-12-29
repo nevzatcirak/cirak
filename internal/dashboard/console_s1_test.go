@@ -174,8 +174,8 @@ func TestS1PlacesAndSectionsWithEverySource(t *testing.T) {
 	}
 	for _, c := range []struct{ active, places, section string }{
 		{"overview", "Home=/*,Projects=/projects,History=/sessions,Settings=/settings", ""},
-		{"projects", "Home=/,Projects=/projects*,History=/sessions,Settings=/settings", "Projects=/projects*,Workspaces=/workspaces,Catalog=/catalog"},
-		{"workspaces", "Home=/,Projects=/projects*,History=/sessions,Settings=/settings", "Projects=/projects,Workspaces=/workspaces*,Catalog=/catalog"},
+		{"projects", "Home=/,Projects=/projects*,History=/sessions,Settings=/settings", "Projects=/projects*,Workspaces=/workspaces"},
+		{"workspaces", "Home=/,Projects=/projects*,History=/sessions,Settings=/settings", "Projects=/projects,Workspaces=/workspaces*"},
 		{"sessions", "Home=/,Projects=/projects,History=/sessions*,Settings=/settings", "Sessions=/sessions*,Executions=/executions,Audit=/audit"},
 		{"profiles", "Home=/,Projects=/projects,History=/sessions,Settings=/settings*", "Settings=/settings,Profiles=/profiles*,Sign-in=/signin,Publishing=/settings/publishing,Health=/health"},
 		{"signin", "Home=/,Projects=/projects,History=/sessions,Settings=/settings*", "Settings=/settings,Profiles=/profiles,Sign-in=/signin*,Publishing=/settings/publishing,Health=/health"},
