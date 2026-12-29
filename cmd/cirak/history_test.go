@@ -135,3 +135,33 @@ func TestARunOfTheBridgeLeavesItsStatesInTheHistory(t *testing.T) {
 		t.Fatalf("the prompt was stored: %s", b)
 	}
 }
+
+// CONSOLE-S5: the console reads the store through a reader of its own that carries entries, gaps and the start, and nothing else; it is nil while the History is off or cannot be opened.
+func TestTheConsoleReadsTheStoreThroughAReaderThatCarriesNothingMore(t *testing.T) {
+	if openHistoryReader(func(string) string { return "" }) != nil || openHistoryReader(func(string) string { return "relative/dir" }) != nil {
+		t.Fatal("a reader without a state directory")
+	}
+	state := t.TempDir()
+	env := func(k string) string {
+		if k == "CIRAK_WORKSPACE_STATE_DIR" {
+			return state
+		}
+		return ""
+	}
+	st, err := history.Open(filepath.Join(state, "history"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := st.Append(history.Entry{T: now, Exec: "ex1", Session: "opencode:ses_a", Title: "Sign-in", State: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	r := openHistoryReader(env)
+	if r == nil {
+		t.Fatal("no reader")
+	}
+	got, err := r.ReadHistory(context.Background(), now.Add(-time.Hour), now.Add(time.Hour))
+	if err != nil || len(got.Entries) != 1 || got.Entries[0].Session != "opencode:ses_a" || got.Entries[0].Title != "Sign-in" || got.Entries[0].State != "running" || got.Since.IsZero() {
+		t.Fatalf("%v %+v", err, got)
+	}
+}

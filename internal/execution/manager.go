@@ -792,6 +792,15 @@ func (m *Manager) SessionGuard(session string) (held bool, state string) {
 	}
 	return true, "unknown"
 }
+
+// ActiveExecution is the id of the execution that holds the session's guard now, or "" (MSG-1, ADR-043: the execution a waiting message waits behind). A lifecycle reservation has no
+// execution and is not reported here.
+func (m *Manager) ActiveExecution(session string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.busy[session]
+}
+
 func (m *Manager) Get(ctx context.Context, id string) (Execution, error) {
 	if err := ctx.Err(); err != nil {
 		return Execution{}, err

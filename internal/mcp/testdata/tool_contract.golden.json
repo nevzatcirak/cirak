@@ -726,6 +726,47 @@
                       "object"
                     ]
                   },
+                  "waiting_message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bytes": {
+                        "type": "integer"
+                      },
+                      "expires_at": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "held_why": {
+                        "type": "string"
+                      },
+                      "message_id": {
+                        "type": "string"
+                      },
+                      "since": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "waiting_behind": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "message_id",
+                      "from",
+                      "since",
+                      "state",
+                      "bytes",
+                      "expires_at"
+                    ],
+                    "type": [
+                      "null",
+                      "object"
+                    ]
+                  },
                   "workspace": {
                     "additionalProperties": false,
                     "properties": {
@@ -2656,6 +2697,47 @@
                 "object"
               ]
             },
+            "waiting_message": {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "type": "integer"
+                },
+                "expires_at": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "held_why": {
+                  "type": "string"
+                },
+                "message_id": {
+                  "type": "string"
+                },
+                "since": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "waiting_behind": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "message_id",
+                "from",
+                "since",
+                "state",
+                "bytes",
+                "expires_at"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
             "workspace": {
               "additionalProperties": false,
               "properties": {
@@ -3902,6 +3984,47 @@
                       "object"
                     ]
                   },
+                  "waiting_message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "bytes": {
+                        "type": "integer"
+                      },
+                      "expires_at": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "held_why": {
+                        "type": "string"
+                      },
+                      "message_id": {
+                        "type": "string"
+                      },
+                      "since": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "waiting_behind": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "message_id",
+                      "from",
+                      "since",
+                      "state",
+                      "bytes",
+                      "expires_at"
+                    ],
+                    "type": [
+                      "null",
+                      "object"
+                    ]
+                  },
                   "workspace": {
                     "additionalProperties": false,
                     "properties": {
@@ -4424,6 +4547,237 @@
             "attempt",
             "decided_by",
             "human_verified"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "attempt": {
+              "type": "integer"
+            },
+            "attempt_id": {
+              "type": "string"
+            },
+            "code": {
+              "type": "string"
+            },
+            "execution_id": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "retryable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "retryable"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "description": "Act on a message left with send_message: action send_now sends a HELD message as an ordinary prompt now; take_back drops a waiting or held message (the agent is never told). Any principal that may send prompts to the session may do either.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "send_now (only for a held message) or take_back (a waiting or held message)",
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "pattern": "^opencode:ses[A-Za-z0-9_-]+$"
+            },
+            {
+              "pattern": "^claudecode:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          ],
+          "maxLength": 265,
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "message_id",
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "resolve_message",
+    "outputSchema": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bytes": {
+              "type": "integer"
+            },
+            "execution_id": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "from": {
+              "type": "string"
+            },
+            "message_id": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            },
+            "replay": {
+              "type": "boolean"
+            },
+            "since": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string"
+            },
+            "waiting_behind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message_id",
+            "state",
+            "note"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "attempt": {
+              "type": "integer"
+            },
+            "attempt_id": {
+              "type": "string"
+            },
+            "code": {
+              "type": "string"
+            },
+            "execution_id": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "retryable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "code",
+            "message",
+            "retryable"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "description": "Leave a message for an agent that is working (ADR-043, D173): it waits, one per session, and goes out as an ordinary prompt when the running execution finishes or fails (after an interrupt, or while an execution is unresolved, it is held until you send it or take it back). If the session is idle it is sent at once. The answer says where the message is and what that means for the agent; an agent is told only when state is sent.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "idempotency_key": {
+          "maxLength": 128,
+          "minLength": 8,
+          "type": "string"
+        },
+        "prompt": {
+          "maxLength": 32768,
+          "minLength": 1,
+          "type": "string"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "pattern": "^opencode:ses[A-Za-z0-9_-]+$"
+            },
+            {
+              "pattern": "^claudecode:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          ],
+          "maxLength": 265,
+          "type": "string"
+        },
+        "when": {
+          "description": "after (the default and the only way): the message waits and goes out as an ordinary prompt when the running execution finishes or fails",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "prompt",
+        "idempotency_key"
+      ],
+      "type": "object"
+    },
+    "name": "send_message",
+    "outputSchema": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bytes": {
+              "type": "integer"
+            },
+            "execution_id": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "from": {
+              "type": "string"
+            },
+            "message_id": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            },
+            "replay": {
+              "type": "boolean"
+            },
+            "since": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string"
+            },
+            "waiting_behind": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message_id",
+            "state",
+            "note"
           ],
           "type": "object"
         },
