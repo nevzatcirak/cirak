@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/access"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"io"
 	"log"
 	"log/slog"
@@ -68,6 +70,8 @@ type AuditEntry struct {
 	Message string      `json:"message"`
 	Event   string      `json:"event"`
 	Attrs   []AuditAttr `json:"attrs"`
+	// owner is the line's owner (the `owner` attribute of the journal line), kept apart from Attrs so that nothing is shown that was not shown before (ADR-044 P1). "" is the fixed owner.
+	owner string
 }
 
 // Attr returns the value of a key, or "".
@@ -215,6 +219,9 @@ func (t *auditTee) record(r slog.Record) {
 	index := map[string]int{}
 	for _, a := range attrs {
 		a.Value = a.Value.Resolve()
+		if a.Key == owner.Key && a.Value.Kind() == slog.KindString {
+			e.owner = t.clean(a.Value.String())
+		}
 		if !auditAttrs[a.Key] {
 			continue // includes group-kind attributes: their key is not an allowlisted name
 		}
@@ -399,4 +406,21 @@ func InstallAuditTeeRedacted(ring *AuditRing, red *Redactor) (restore func()) {
 		log.SetFlags(flags)
 		log.SetPrefix(prefix)
 	}
+}
+
+// auditFor is the ring's entries that belong to the request's person, newest first (ADR-044 P1: the owner is on every line, and a person reads no other owner's lines). A request with
+// no person reads none. The ring itself is one process's feed; the filter is here, at the one place the pages read it.
+func (d *dash) auditFor(ctx context.Context) []AuditEntry {
+	all := d.audit.Entries()
+	person, ok := access.PersonFrom(ctx)
+	out := make([]AuditEntry, 0, len(all))
+	if !ok {
+		return out
+	}
+	for _, e := range all {
+		if access.Own(person, e.owner) {
+			out = append(out, e)
+		}
+	}
+	return out
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"log/slog"
 	"strings"
 	"sync"
@@ -116,6 +117,8 @@ func New(cfg Config) *Engine {
 // Request is one message to leave for a session.
 type Request struct {
 	Project, Session, From, Text, Key string
+	// Owner is the person the message belongs to (ADR-044 P1), as the record stores it: "" is the fixed owner.
+	Owner string
 }
 
 // Result says where a message is. State is waiting, held or sent; ExecutionID is set once it is sent.
@@ -230,7 +233,7 @@ func (e *Engine) Submit(ctx context.Context, r Request) (Result, error) {
 		}
 	}
 	id := e.cfg.NewID()
-	m := Message{ID: id, Session: r.Session, From: r.From, Text: r.Text, Bytes: len(r.Text), SHA8: text8, Key8: key8, Behind: active, State: StateWaiting, Created: now, Expires: now.Add(e.cfg.TTL)}
+	m := Message{ID: id, Session: r.Session, From: r.From, Text: r.Text, Bytes: len(r.Text), SHA8: text8, Key8: key8, Behind: active, State: StateWaiting, Created: now, Expires: now.Add(e.cfg.TTL), Owner: owner.Stored(owner.Read(r.Owner))}
 	if active == "" {
 		// nothing is running: it is an ordinary prompt now (there is nothing to wait for), under the caller's own key so that a retry is the same prompt
 		e.mu.Unlock()
@@ -273,7 +276,7 @@ func (e *Engine) Submit(ctx context.Context, r Request) (Result, error) {
 			if replaced != nil {
 				e.endLocked(&rec2, r.Project, replaced.ID, "replaced", "")
 			}
-			rec2.Done = append(rec2.Done, Done{ID: id, Session: m.Session, From: m.From, Bytes: m.Bytes, SHA8: m.SHA8, Key8: m.Key8, Created: now, Ended: e.cfg.Now(), Outcome: outcome, ExecutionID: exec})
+			rec2.Done = append(rec2.Done, Done{ID: id, Session: m.Session, From: m.From, Bytes: m.Bytes, SHA8: m.SHA8, Key8: m.Key8, Created: now, Ended: e.cfg.Now(), Outcome: outcome, ExecutionID: exec, Owner: m.Owner})
 			_ = e.st.save(r.Project, rec2)
 			e.audit(Event{Name: "sent", Project: r.Project, Session: m.Session, MessageID: id, From: m.From, Bytes: m.Bytes, SHA8: m.SHA8, Way: "after", Outcome: outcome, ExecutionID: exec})
 			if serr != nil {
@@ -308,7 +311,7 @@ func (e *Engine) endLocked(rec *record, project, id, outcome, execution string) 
 			continue
 		}
 		now := e.cfg.Now()
-		rec.Done = append(rec.Done, Done{ID: m.ID, Session: m.Session, From: m.From, Bytes: m.Bytes, SHA8: m.SHA8, Key8: m.Key8, Created: m.Created, Ended: now, Outcome: outcome, ExecutionID: execution})
+		rec.Done = append(rec.Done, Done{ID: m.ID, Session: m.Session, From: m.From, Bytes: m.Bytes, SHA8: m.SHA8, Key8: m.Key8, Created: m.Created, Ended: now, Outcome: outcome, ExecutionID: execution, Owner: m.Owner})
 		rec.Waiting = append(rec.Waiting[:i:i], rec.Waiting[i+1:]...)
 		name := outcome
 		if strings.HasPrefix(outcome, "refused:") {
@@ -338,6 +341,7 @@ func (e *Engine) expireLocked(rec *record, project string, now time.Time) {
 
 // View is a waiting or held message as Chat and the agent's page see it: never the text.
 type View struct {
+	Owner     string // the owner of the message ("" is the fixed owner)
 	MessageID string
 	From      string
 	Since     time.Time
@@ -359,7 +363,7 @@ func (e *Engine) Waiting(project, session string) (View, bool) {
 	now := e.cfg.Now()
 	for _, m := range rec.Waiting {
 		if m.Session == session && m.Expires.After(now) {
-			return View{MessageID: m.ID, From: m.From, Since: m.Created, State: m.State, Why: m.Why, Behind: m.Behind, Bytes: m.Bytes, Expires: m.Expires}, true
+			return View{Owner: owner.Read(m.Owner), MessageID: m.ID, From: m.From, Since: m.Created, State: m.State, Why: m.Why, Behind: m.Behind, Bytes: m.Bytes, Expires: m.Expires}, true
 		}
 	}
 	return View{}, false
