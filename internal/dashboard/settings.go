@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"bytes"
+	"context"
 	"html/template"
 	"net/http"
 	"strings"
@@ -10,6 +11,36 @@ import (
 // CONSOLE-S2 (D174, D175, D178): Settings is one page of rows, as in the approved screen: signing in, GitHub publishing, accounts for agents, machines, connected chats,
 // server health and appearance. A row that has a page of its own is a link to the page that exists (moved, not rebuilt: every old address still answers); the two that
 // have none yet (machines, connected chats) say the command until their slices. Every value is text through html/template and capped; nothing here reads a secret.
+
+const notShownYet = "Not shown yet"
+
+// healthWord is the value of the Server health row (review #2411 P2-2): a word for what the Bridge's own reading says, never "good" for a reading that was not made.
+// No source: said so. A harness that could not be reached: said so. Every harness read and reachable: "All good". Nothing read yet: "Not read yet". The version follows.
+func (d *dash) healthWord(ctx context.Context) string {
+	if _, none := d.src.(NullSource); none {
+		return "No data from the Bridge"
+	}
+	h, err := d.health(ctx)
+	if err != nil {
+		return "Could not be read just now"
+	}
+	word, read := "All good", 0
+	for _, r := range h.Reach {
+		switch r.State {
+		case "unreachable":
+			word = "A harness is unreachable"
+		case "reachable":
+			read++
+		}
+	}
+	if word == "All good" && read == 0 {
+		word = "Not read yet"
+	}
+	if h.Version != "" {
+		word += ", version " + capText(h.Version, 40)
+	}
+	return word
+}
 
 const (
 	settingsRoute   = "/settings"
@@ -82,20 +113,16 @@ func (d *dash) settingsHandler() http.Handler {
 			}
 			v.Rows = append(v.Rows, settingsRow{ID: "set-accounts", Name: "Accounts for agents", Value: val, Href: profilesRoute})
 		}
-		v.Rows = append(v.Rows,
-			settingsRow{ID: "set-workers", Name: "Workers", Value: "Add one", Href: workerAddPath},
-			settingsRow{ID: "set-machines", Name: "Machines", Value: "This server", Help: "To add a computer, run this on it:", Command: "cirak machine join"},
-			settingsRow{ID: "set-chats", Name: "Connected chats", Value: "Claude", Help: "To connect a chat, run this on the server:", Command: "cirak connect"})
-		health := "Could not be read just now"
-		if h, err := d.health(ctx); err == nil {
-			health = "Version " + capText(h.Version, 40)
-			if h.Version == "" {
-				health = "All good"
-			}
+		if d.workerAdd != nil {
+			v.Rows = append(v.Rows, settingsRow{ID: "set-workers", Name: "Workers", Value: "Add one", Href: workerAddPath})
 		}
+		// Machines and connected chats have no page and no reader yet: the row says so and names the command, never a state nobody read (review #2411 P2-1).
 		v.Rows = append(v.Rows,
-			settingsRow{ID: "set-health", Name: "Server health", Value: health, Href: "/health"},
-			settingsRow{ID: "set-appearance", Name: "Appearance", Value: "Follows your device", Theme: true})
+			settingsRow{ID: "set-machines", Name: "Machines", Value: notShownYet, Help: "To add a computer, run this on it:", Command: "cirak machine join"},
+			settingsRow{ID: "set-chats", Name: "Connected chats", Value: notShownYet, Help: "To connect a chat, run this on the server:", Command: "cirak connect"})
+		v.Rows = append(v.Rows,
+			settingsRow{ID: "set-health", Name: "Server health", Value: d.healthWord(ctx), Href: "/health"},
+			settingsRow{ID: "set-appearance", Name: "Appearance", Value: "Light or dark, on this device", Theme: true})
 		var buf bytes.Buffer
 		if settingsTemplate.Execute(&buf, v) != nil {
 			http.Error(w, "page unavailable", http.StatusInternalServerError)

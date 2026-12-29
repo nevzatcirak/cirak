@@ -15,9 +15,10 @@ func settingsHandler() http.Handler {
 	m := pubModel()
 	m.Publish.OperatorOn = true
 	return NewHandlerOptions(NullSource{}, nil, Options{
-		Projects: fakeProjectPages{m: m},
-		Profiles: &fakeProfiles{model: ProfilesModel{Profiles: []ProfileRow{{Name: "claude"}, {Name: "opencode"}}}},
-		Signin:   fakeSignin{inMenu: true, m: LoginPageModel{SignIn: true, Issuer: "login.example.org", State: "on", Mode: "both"}},
+		Projects:  fakeProjectPages{m: m},
+		Profiles:  &fakeProfiles{model: ProfilesModel{Profiles: []ProfileRow{{Name: "claude"}, {Name: "opencode"}}}},
+		Signin:    fakeSignin{inMenu: true, m: LoginPageModel{SignIn: true, Issuer: "login.example.org", State: "on", Mode: "both"}},
+		WorkerAdd: &fakeAdd{},
 	})
 }
 
@@ -46,7 +47,7 @@ func TestS2SettingsIsOnePageOfSevenRowsInTheApprovedOrder(t *testing.T) {
 		`<a class="srow" href="/settings/publishing"><span class="sname">GitHub publishing</span><span class="sval">On</span></a>`,
 		`<a class="srow" href="/profiles"><span class="sname">Accounts for agents</span><span class="sval">claude, opencode</span></a>`,
 		`<a class="srow" href="/health"><span class="sname">Server health</span>`,
-		`<code>cirak machine join</code>`, `<code>cirak connect</code>`, `id="theme-row"`, "Follows your device",
+		`<code>cirak machine join</code>`, `<code>cirak connect</code>`, `id="theme-row"`, "Light or dark, on this device",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %s", want)
@@ -158,5 +159,83 @@ func TestS2TheAppearanceRowsButtonIsWiredByTheThemeScript(t *testing.T) {
 	id := regexp.MustCompile(`<button[^>]* id="([^"]+)"`).FindStringSubmatch(row)
 	if id == nil || id[1] == "theme" || !strings.Contains(string(js), "'"+id[1]+"'") || !strings.Contains(string(js), "'theme'") {
 		t.Errorf("row %q, id %v: not wired by theme.js", row, id)
+	}
+}
+
+// FIX-2377-2 (review #2411 P2-1): a row says only what was read. Machines and connected chats have no reader yet: they say so and name the command, never a state.
+func TestS2MachinesAndChatsSayNoStateNobodyRead(t *testing.T) {
+	_, body := settingsGet(t, settingsHandler(), "/settings")
+	for _, id := range []string{"set-machines", "set-chats"} {
+		li := between(t, body, `<li id="`+id+`">`, `</li>`)
+		if !strings.Contains(li, `<span class="sval">Not shown yet</span>`) || !strings.Contains(li, "<code>cirak ") {
+			t.Errorf("%s: %s", id, li)
+		}
+		for _, claim := range []string{"Claude", "This server"} {
+			if strings.Contains(li, claim) {
+				t.Errorf("%s states %q, which nobody read", id, claim)
+			}
+		}
+	}
+}
+
+// P3-4 of #2411: the Workers row is drawn only where the add-a-worker page has its source.
+func TestS2TheWorkersRowIsDrawnOnlyWhereThePageExists(t *testing.T) {
+	_, with := settingsGet(t, settingsHandler(), "/settings")
+	_, without := settingsGet(t, NewHandlerOptions(NullSource{}, nil, Options{}), "/settings")
+	if !strings.Contains(with, `href="/workers/add"`) || strings.Contains(without, "set-workers") {
+		t.Error("the Workers row is not tied to its source")
+	}
+}
+
+// P2-2 of #2411: the Server health row is a reading, not a version string.
+func TestS2TheServerHealthRowIsAReadingOfTheBridge(t *testing.T) {
+	row := func(src Source) string {
+		_, body := settingsGet(t, NewHandlerOptions(src, nil, Options{}), "/settings")
+		return between(t, body, `<li id="set-health">`, `</li>`)
+	}
+	reach := func(states ...string) Health {
+		h := Health{Version: "1.2.3"}
+		for i, st := range states {
+			h.Reach = append(h.Reach, Reachability{Harness: []string{"opencode", "claudecode"}[i%2], State: st})
+		}
+		return h
+	}
+	for _, c := range []struct {
+		name string
+		src  Source
+		want string
+		not  string
+	}{
+		{"no source", NullSource{}, "No data from the Bridge", "All good"},
+		{"read failed", &fakeSource{healthErr: errors.New("down")}, "Could not be read just now", "All good"},
+		{"one unreachable", &fakeSource{health: reach("reachable", "unreachable")}, "A harness is unreachable, version 1.2.3", "All good"},
+		{"nothing read yet", &fakeSource{health: reach("not read", "not read")}, "Not read yet, version 1.2.3", "All good"},
+		{"all reachable", &fakeSource{health: reach("reachable", "reachable")}, "All good, version 1.2.3", "unreachable"},
+		{"no version", &fakeSource{health: Health{Reach: []Reachability{{Harness: "opencode", State: "reachable"}}}}, "All good", "version"},
+	} {
+		got := row(c.src)
+		if !strings.Contains(got, `<span class="sval">`+c.want+"<") || strings.Contains(got, c.not) {
+			t.Errorf("%s: %s", c.name, got)
+		}
+	}
+}
+
+// P3-5 and P3-1 of #2411: no profile yet is said; Appearance does not claim a state it does not know.
+func TestS2NoProfilesIsSaidAndAppearanceClaimsNoState(t *testing.T) {
+	h := NewHandlerOptions(NullSource{}, nil, Options{Profiles: &fakeProfiles{}})
+	_, body := settingsGet(t, h, "/settings")
+	if !strings.Contains(between(t, body, `<li id="set-accounts">`, `</li>`), `<span class="sval">None yet</span>`) {
+		t.Error("no profile is not said")
+	}
+	if strings.Contains(body, "Follows your device") {
+		t.Error("Appearance says Follows your device, which stays true or false by the person's choice")
+	}
+}
+
+// P3-2 of #2411: without publishing the page says so under its title, not nothing.
+func TestS2ThePublishingPageSaysWhenPublishingIsNotSetUp(t *testing.T) {
+	w, body := getProjects(t, projectModel(), "/settings/publishing") // projectModel has no Publish
+	if w.Code != 200 || !strings.Contains(body, `<h1 id="h-main">GitHub publishing</h1>`) || !strings.Contains(body, "publish.enabled") {
+		t.Errorf("%d: %s", w.Code, between(t, body, `<main`, `</main>`))
 	}
 }
