@@ -168,9 +168,10 @@ func TestEveryLinkOfTheRenderedPagesIsServedThroughTheGate(t *testing.T) {
 
 // The Overview is navigable (D68): the repository name, each state chip, the hero figure and the state-bar legend are links, and
 // every one of them is a plain GET link that the gate serves.
+// CONSOLE-FIT-4: the Overview body is on History now (it was Home).
 func TestTheOverviewLinksEveryNumberAndName(t *testing.T) {
 	g := realGate(t)
-	code, body := get(t, g, "/")
+	code, body := get(t, g, "/history")
 	if code != 200 {
 		t.Fatalf("/: %d", code)
 	}
