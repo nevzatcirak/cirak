@@ -1,0 +1,525 @@
+package kubernetes
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/workspace"
+)
+
+// K8S-3 (task #2574, ADR-038 A16 section 7, D183): the kubernetes provider against a fake API server.
+
+func reason(err error) string {
+	var we *workspace.Error
+	if errors.As(err, &we) {
+		return we.Reason
+	}
+	return ""
+}
+
+func dig(v any, path ...any) any {
+	for _, p := range path {
+		switch k := p.(type) {
+		case string:
+			m, _ := v.(map[string]any)
+			v = m[k]
+		case int:
+			l, _ := v.([]any)
+			if k >= len(l) {
+				return nil
+			}
+			v = l[k]
+		}
+	}
+	return v
+}
+
+func TestCreateMakesOnlyTheClaimLabelledForThisBridgeAndIsIdempotent(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := context.Background()
+	s := spec(wsA, "go-worker")
+	s.Limits = workspace.Limits{CPUs: 3, MemoryMiB: 2048, DiskGiB: 30}
+	w, err := r.p.Create(ctx, s)
+	if err != nil || w.Status != workspace.StatusStopped || w.Kind != "kubernetes" || w.ID != wsA {
+		t.Fatalf("%+v %v", w, err)
+	}
+	c := r.f.object("persistentvolumeclaims", "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa-work")
+	if c == nil || len(r.f.objs["pods"]) != 0 {
+		t.Fatalf("claim %v, pods %d", c, len(r.f.objs["pods"]))
+	}
+	for k, v := range map[string]string{LabelBridge: testBridge, LabelWorkspace: string(wsA), LabelComponent: ComponentStorage, LabelManagedBy: "cirak", LabelPartOf: "cirak"} {
+		if dig(c, "metadata", "labels", k) != v {
+			t.Errorf("label %s = %v", k, dig(c, "metadata", "labels", k))
+		}
+	}
+	if dig(c, "metadata", "annotations", AnnotationTemplate) != "go-worker" || dig(c, "metadata", "annotations", AnnotationRoot) != "/srv/projects/api" ||
+		dig(c, "spec", "resources", "requests", "storage") != "30Gi" || dig(c, "spec", "accessModes", 0) != "ReadWriteOnce" || dig(c, "spec", "storageClassName") != nil {
+		t.Errorf("claim %v", c)
+	}
+	if _, err := r.p.Create(ctx, s); err != nil {
+		t.Errorf("a second create: %v", err)
+	}
+	other := s
+	other.Template = "offline"
+	if _, err := r.p.Create(ctx, other); reason(err) != workspace.ReasonSpecConflict {
+		t.Errorf("another template under the same id: %v", err)
+	}
+	other = s
+	other.Root = "/srv/projects/web"
+	if _, err := r.p.Create(ctx, other); reason(err) != workspace.ReasonSpecConflict {
+		t.Errorf("another root under the same id: %v", err)
+	}
+	for _, bad := range []workspace.Spec{spec("ws_short", "go-worker"), spec("../x", "go-worker"), spec(wsB, "nope"), spec(wsB, "")} {
+		if _, err := r.p.Create(ctx, bad); reason(err) != workspace.ReasonInvalidSpec {
+			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+	if r.f.count(http.MethodPost, "/persistentvolumeclaims") != 4 { // the first create, the second, the two conflicts; never a refused spec
+		t.Errorf("%d creates", r.f.count(http.MethodPost, "/persistentvolumeclaims"))
+	}
+}
+
+func TestStartMakesTheProxyFirstThenTheWorkspacePodRestrictedAndSentToItsProxy(t *testing.T) {
+	r := newRig(t, nil)
+	r.f.pendingGets = 2
+	ctx := context.Background()
+	s := spec(wsA, "go-worker")
+	s.Limits = workspace.Limits{CPUs: 3, MemoryMiB: 2048}
+	if _, err := r.p.Create(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	var made []string
+	for _, q := range r.f.requests() {
+		if q.Method == http.MethodPost && strings.HasSuffix(q.Path, "/pods") {
+			made = append(made, dig(q.Body, "metadata", "name").(string))
+		}
+	}
+	if strings.Join(made, ",") != "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa-proxy,ws-aaaaaaaaaaaaaaaaaaaaaaaaaa" {
+		t.Fatalf("pods made %v", made)
+	}
+	px := r.f.object("pods", "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa-proxy")
+	ws := r.f.object("pods", "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa")
+	proxyIP := dig(px, "status", "podIP").(string)
+	for name, pod := range map[string]map[string]any{"proxy": px, "workspace": ws} {
+		sp := dig(pod, "spec").(map[string]any)
+		if sp["automountServiceAccountToken"] != false || sp["enableServiceLinks"] != false || sp["hostNetwork"] != false || sp["hostPID"] != false || sp["hostIPC"] != false ||
+			dig(sp, "securityContext", "runAsNonRoot") != true || dig(sp, "securityContext", "seccompProfile", "type") != "RuntimeDefault" || sp["serviceAccountName"] != nil ||
+			sp["runtimeClassName"] != nil {
+			t.Errorf("%s pod spec %v", name, sp)
+		}
+		cs := dig(sp, "containers").([]any)
+		if len(cs) != 1 || dig(cs[0], "securityContext", "allowPrivilegeEscalation") != false || dig(cs[0], "securityContext", "capabilities", "drop", 0) != "ALL" ||
+			dig(cs[0], "securityContext", "privileged") != false || dig(cs[0], "ports", 0, "hostPort") != nil || dig(cs[0], "resources", "limits", "memory") == nil {
+			t.Errorf("%s container %v", name, cs)
+		}
+		for _, v := range dig(sp, "volumes").([]any) {
+			if dig(v, "hostPath") != nil {
+				t.Errorf("%s mounts a host path", name)
+			}
+		}
+		if dig(pod, "metadata", "labels", LabelComponent) == nil || dig(pod, "metadata", "labels", LabelBridge) != testBridge {
+			t.Errorf("%s labels %v", name, dig(pod, "metadata", "labels"))
+		}
+	}
+	// the proxy: its image, the template's hosts, a read-only root, its own uid, port 3128 and no other
+	if dig(px, "spec", "containers", 0, "image") != testProxy || dig(px, "spec", "containers", 0, "env", 0, "value") != "proxy.golang.org,github.com" ||
+		dig(px, "spec", "containers", 0, "securityContext", "readOnlyRootFilesystem") != true || dig(px, "spec", "securityContext", "runAsUser") != float64(ProxyUID) ||
+		dig(px, "spec", "containers", 0, "ports", 0, "containerPort") != float64(3128) || dig(px, "metadata", "labels", LabelComponent) != ComponentProxy {
+		t.Errorf("proxy %v", px)
+	}
+	// the workspace: the template's image, /work on its claim, the project's limits, HTTPS to the proxy's address
+	c := dig(ws, "spec", "containers", 0)
+	env := map[string]string{}
+	for _, e := range dig(c, "env").([]any) {
+		env[dig(e, "name").(string)] = dig(e, "value").(string)
+	}
+	if dig(c, "image") != testImage || dig(c, "workingDir") != "/work" || dig(c, "volumeMounts", 0, "mountPath") != "/work" ||
+		dig(ws, "spec", "volumes", 0, "persistentVolumeClaim", "claimName") != "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa-work" || dig(c, "resources", "limits", "cpu") != "3000m" ||
+		dig(c, "resources", "limits", "memory") != "2048Mi" || env["HTTPS_PROXY"] != "http://"+proxyIP+":3128" || env["https_proxy"] != env["HTTPS_PROXY"] ||
+		dig(ws, "metadata", "annotations", AnnotationProxy) != proxyIP || dig(ws, "metadata", "labels", LabelComponent) != ComponentWorkspace || dig(c, "command") != nil {
+		t.Errorf("workspace %v env %v", ws, env)
+	}
+	if st, err := r.p.Status(ctx, wsA); st != workspace.StatusRunning || err != nil {
+		t.Errorf("status %s %v", st, err)
+	}
+	// every request: this namespace only, a bearer token read for each one
+	seen := map[string]bool{}
+	for _, q := range r.f.requests() {
+		if !strings.HasPrefix(q.Path, nsPrefix) || !strings.HasPrefix(q.Auth, "Bearer token-") || seen[q.Auth] {
+			t.Errorf("request %s %s auth %q", q.Method, q.Path, q.Auth)
+		}
+		seen[q.Auth] = true
+	}
+}
+
+func TestStopKeepsTheClaimAndStartMakesThePodsAgainForTheNewProxyAddress(t *testing.T) {
+	r := newRig(t, nil)
+	r.f.goneAfter = 2
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, spec(wsA, "go-worker")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	firstIP := dig(r.f.object("pods", "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa-proxy"), "status", "podIP")
+	if err := r.p.Stop(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.f.objs["pods"]) != 0 || r.f.object("persistentvolumeclaims", "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa-work") == nil {
+		t.Fatalf("after stop: %d pods, claim %v", len(r.f.objs["pods"]), r.f.object("persistentvolumeclaims", "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa-work"))
+	}
+	if st, _ := r.p.Status(ctx, wsA); st != workspace.StatusStopped {
+		t.Errorf("status after stop %s", st)
+	}
+	if r.f.count(http.MethodDelete, "/persistentvolumeclaims") != 0 {
+		t.Error("stop deleted the claim")
+	}
+	if err := r.p.Stop(ctx, wsA); err != nil {
+		t.Errorf("a second stop: %v", err)
+	}
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	ip := dig(r.f.object("pods", "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa-proxy"), "status", "podIP")
+	if ip == firstIP || dig(r.f.object("pods", "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa"), "metadata", "annotations", AnnotationProxy) != ip {
+		t.Errorf("the workspace pod was not made for the new proxy %v (first %v)", ip, firstIP)
+	}
+	// a proxy pod made again while the workspace pod stays: the workspace pod is made again for the new address
+	r.f.goneAfter = 0
+	if err := r.p.c.do(ctx, http.MethodDelete, objectPath("pods", "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa-proxy"), nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	ip2 := dig(r.f.object("pods", "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa-proxy"), "status", "podIP")
+	if ip2 == ip || dig(r.f.object("pods", "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa"), "metadata", "annotations", AnnotationProxy) != ip2 {
+		t.Errorf("a stale proxy address stayed: %v, proxy now %v", dig(r.f.object("pods", "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa"), "metadata", "annotations"), ip2)
+	}
+	// a started workspace started again: nothing is made
+	posts := r.f.count(http.MethodPost, "/pods")
+	if err := r.p.Start(ctx, wsA); err != nil || r.f.count(http.MethodPost, "/pods") != posts {
+		t.Errorf("a second start made pods: %v", err)
+	}
+}
+
+func TestATemplateWithoutEgressHasNoProxyAndOneWithEgressNeedsTheProxyImage(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, spec(wsB, "offline")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Start(ctx, wsB); err != nil {
+		t.Fatal(err)
+	}
+	if r.f.object("pods", "ws-bbbbbbbbbbbbbbbbbbbbbbbbbb-proxy") != nil {
+		t.Error("a proxy for a template with no egress host")
+	}
+	for _, e := range dig(r.f.object("pods", "ws-bbbbbbbbbbbbbbbbbbbbbbbbbb"), "spec", "containers", 0, "env").([]any) {
+		if strings.Contains(strings.ToLower(dig(e, "name").(string)), "proxy") {
+			t.Errorf("a proxy variable without a proxy: %v", e)
+		}
+	}
+	np := newRig(t, func(c *Config) { c.ProxyImage = "" })
+	if _, err := np.p.Create(ctx, spec(wsA, "go-worker")); reason(err) != workspace.ReasonProxy {
+		t.Errorf("egress hosts without a proxy image: %v", err)
+	}
+	if len(np.f.requests()) != 0 {
+		t.Error("a refused create reached the API server")
+	}
+}
+
+func TestListIsOnlyThisBridgesWorkspaces(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := context.Background()
+	for _, id := range []workspace.ID{wsA, wsB} {
+		if _, err := r.p.Create(ctx, spec(id, "offline")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	// another Bridge's claim and one with a forged name are never this Bridge's
+	alien := claimBody(spec("ws_cccccccccccccccccccccccccc", "offline"), workspace.Template{}, "fedcba9876543210fedcba9876543210", "")
+	r.f.put("persistentvolumeclaims", "ws-cccccccccccccccccccccccccc-work", deepCopy(alien))
+	forged := deepCopy(claimBody(spec("ws_dddddddddddddddddddddddddd", "offline"), workspace.Template{}, testBridge, ""))
+	forged["metadata"].(map[string]any)["name"] = "other-name"
+	r.f.put("persistentvolumeclaims", "other-name", forged)
+	ws, err := r.p.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[workspace.ID]workspace.Status{}
+	for _, w := range ws {
+		got[w.ID] = w.Status
+		if w.Template != "offline" || w.Root != "/srv/projects/api" || w.Kind != Kind {
+			t.Errorf("%+v", w)
+		}
+	}
+	if len(got) != 2 || got[wsA] != workspace.StatusRunning || got[wsB] != workspace.StatusStopped {
+		t.Errorf("list %v", got)
+	}
+	if n := len(r.f.requests()); r.f.count(http.MethodGet, "/persistentvolumeclaims") < 1 {
+		t.Errorf("%d", n)
+	}
+	// another Bridge's workspace is unknown to every call, and is never touched
+	if err := r.p.Stop(ctx, "ws_cccccccccccccccccccccccccc"); reason(err) != workspace.ReasonUnknown {
+		t.Errorf("stop of another Bridge's workspace: %v", err)
+	}
+	if err := r.p.Start(ctx, "ws_cccccccccccccccccccccccccc"); reason(err) != workspace.ReasonUnknown {
+		t.Errorf("start of another Bridge's workspace: %v", err)
+	}
+	// a pod of the workspace's name that is not this Bridge's is never used nor deleted
+	r.f.put("pods", "ws-bbbbbbbbbbbbbbbbbbbbbbbbbb", map[string]any{"metadata": map[string]any{"name": "ws-bbbbbbbbbbbbbbbbbbbbbbbbbb", "labels": map[string]any{}},
+		"status": map[string]any{"phase": "Running"}})
+	if err := r.p.Stop(ctx, wsB); err == nil || r.f.count(http.MethodDelete, "ws-bbbbbbbbbbbbbbbbbbbbbbbbbb") != 0 {
+		t.Errorf("a stranger's pod: %v", err)
+	}
+}
+
+func TestAnAnswerOfTheAPIServerNeverReachesAnError(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := context.Background()
+	r.f.fail["POST "+nsPrefix+"persistentvolumeclaims"] = http.StatusInternalServerError
+	_, err := r.p.Create(ctx, spec(wsA, "offline"))
+	if reason(err) != workspace.ReasonUnavailable || strings.Contains(err.Error(), "SECRET") {
+		t.Errorf("%v", err)
+	}
+	delete(r.f.fail, "POST "+nsPrefix+"persistentvolumeclaims")
+	if _, err := r.p.Create(ctx, spec(wsA, "offline")); err != nil {
+		t.Fatal(err)
+	}
+	r.f.fail["POST "+nsPrefix+"pods"] = http.StatusForbidden
+	if err := r.p.Start(ctx, wsA); reason(err) != workspace.ReasonUnavailable || strings.Contains(err.Error(), "SECRET") {
+		t.Errorf("%v", err)
+	}
+	r.f.fail["GET "+nsPrefix+"persistentvolumeclaims"] = http.StatusBadGateway
+	if _, err := r.p.List(ctx); reason(err) != workspace.ReasonUnavailable || strings.Contains(err.Error(), "SECRET") {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestAPodThatNeverRunsIsAFailureWithinTheWait(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.Wait = 50 * 1e6 })
+	r.f.pendingGets = 1 << 30
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, spec(wsA, "offline")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Start(ctx, wsA); reason(err) != workspace.ReasonUnavailable {
+		t.Errorf("%v", err)
+	}
+	if st, _ := r.p.Status(ctx, wsA); st != workspace.StatusCreating {
+		t.Errorf("status %s", st)
+	}
+}
+
+func TestExecRunsTheCommandInTheWorkspacePodAndReturnsItsExitCode(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, spec(wsA, "offline")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.p.Exec(ctx, wsA, []string{"true"}, nil, nil); reason(err) != workspace.ReasonUnavailable {
+		t.Errorf("exec in a stopped workspace: %v", err)
+	}
+	if r.f.count(http.MethodGet, "/exec") != 0 {
+		t.Error("an exec reached a stopped workspace")
+	}
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	var gotPod string
+	var gotArgv []string
+	r.f.exec = func(pod string, argv []string) (string, string, string) {
+		gotPod, gotArgv = pod, argv
+		return strings.Repeat("o", 70000), "warn\n", `{"status":"Failure","reason":"NonZeroExitCode","details":{"causes":[{"reason":"ExitCode","message":"3"}]}}`
+	}
+	var so, se bytes.Buffer
+	argv := []string{"sh", "-c", "echo 'a b' && exit 3", "--", "x&y=z"}
+	code, err := r.p.Exec(ctx, wsA, argv, &so, &se)
+	if err != nil || code != 3 || so.Len() != 70000 || se.String() != "warn\n" || gotPod != "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa" || strings.Join(gotArgv, "|") != strings.Join(argv, "|") {
+		t.Errorf("code %d err %v stdout %d stderr %q pod %s argv %q", code, err, so.Len(), se.String(), gotPod, gotArgv)
+	}
+	r.f.exec = func(string, []string) (string, string, string) {
+		return "ok\n", "", `{"metadata":{},"status":"Success"}`
+	}
+	r.f.pingFirst, r.f.fragmentOut = true, true
+	so.Reset()
+	if code, err := r.p.Exec(ctx, wsA, []string{"cat", "f"}, &so, nil); code != 0 || err != nil || so.String() != "ok\n" {
+		t.Errorf("success: %d %v %q", code, err, so.String())
+	}
+	r.f.pingFirst, r.f.fragmentOut, r.f.execProto = false, false, protoV4
+	if code, err := r.p.Exec(ctx, wsA, []string{"true"}, nil, nil); code != 0 || err != nil {
+		t.Errorf("v4: %d %v", code, err)
+	}
+	if _, err := r.p.Exec(ctx, wsA, nil, nil, nil); reason(err) != workspace.ReasonInvalidSpec {
+		t.Errorf("no argv: %v", err)
+	}
+}
+
+func TestExecRefusesAStreamThatBreaksTheProtocolOrEndsWithoutAStatus(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, spec(wsA, "offline")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	for name, mod := range map[string]func(){
+		"a wrong accept":          func() { r.f.badAccept = true },
+		"masked server frames":    func() { r.f.maskFrames = true },
+		"closed before a status":  func() { r.f.closeEarly = true },
+		"a subprotocol not asked": func() { r.f.execProto = "channel.k8s.io" },
+		"a failure without a code": func() {
+			r.f.exec = func(string, []string) (string, string, string) {
+				return "", "", `{"status":"Failure","reason":"InternalError"}`
+			}
+		},
+		"an exit code out of range": func() {
+			r.f.exec = func(string, []string) (string, string, string) {
+				return "", "", `{"status":"Failure","reason":"NonZeroExitCode","details":{"causes":[{"reason":"ExitCode","message":"0"}]}}`
+			}
+		},
+	} {
+		r.f.badAccept, r.f.maskFrames, r.f.closeEarly, r.f.execProto = false, false, false, protoV5
+		r.f.exec = func(string, []string) (string, string, string) { return "out", "", `{"status":"Success"}` }
+		mod()
+		if code, err := r.p.Exec(ctx, wsA, []string{"true"}, nil, nil); err == nil || code != -1 || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("%s: %d %v", name, code, err)
+		}
+	}
+}
+
+func TestTheHarnessArchiveAndDeleteAreNotBuilt(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := context.Background()
+	if _, err := r.p.OpenCode(ctx, wsA); reason(err) != workspace.ReasonNotBuilt {
+		t.Error(err)
+	}
+	if _, err := r.p.ClaudeSpawner(wsA); reason(err) != workspace.ReasonNotBuilt {
+		t.Error(err)
+	}
+	if _, err := r.p.Archive(ctx, wsA, nil); reason(err) != workspace.ReasonNotBuilt {
+		t.Error(err)
+	}
+	if err := r.p.Delete(ctx, wsA, workspace.Receipt{}); reason(err) != workspace.ReasonNotBuilt {
+		t.Error(err)
+	}
+	if len(r.f.requests()) != 0 {
+		t.Error("a call that is not built reached the API server")
+	}
+}
+
+func TestNewRefusesAConfigurationThatIsNotPinnedOrNotOneBridge(t *testing.T) {
+	ts := templates(t)
+	c := newClient("https://x", nil, nil)
+	for name, cfg := range map[string]Config{
+		"no bridge":            {Templates: ts},
+		"a bridge not hex":     {BridgeID: strings.Repeat("Z", 32), Templates: ts},
+		"no templates":         {BridgeID: testBridge},
+		"a proxy by tag":       {BridgeID: testBridge, Templates: ts, ProxyImage: "proxy:latest"},
+		"a storage class path": {BridgeID: testBridge, Templates: ts, StorageClass: "../x"},
+		"a runtime class case": {BridgeID: testBridge, Templates: ts, RuntimeClass: "gVisor"},
+	} {
+		if _, err := New(c, cfg); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if _, err := New(nil, Config{BridgeID: testBridge, Templates: ts}); err == nil {
+		t.Error("no client: accepted")
+	}
+}
+
+func TestNewClientWantsAnHTTPSServerACAAndOneWordOfToken(t *testing.T) {
+	dir := t.TempDir()
+	ca, tok := filepath.Join(dir, "ca.crt"), filepath.Join(dir, "token")
+	r := newRig(t, nil)
+	pemCert := "-----BEGIN CERTIFICATE-----\n" + b64Lines(r.f.srv.Certificate().Raw) + "-----END CERTIFICATE-----\n"
+	if err := os.WriteFile(ca, []byte(pemCert), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tok, []byte("tok-1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"http://x", "https://x/api", "https://u:p@x", "https://x?a=b", "x"} {
+		if _, err := NewClient(bad, ca, tok); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+	if _, err := NewClient("https://x", tok, tok); err == nil {
+		t.Error("a CA with no certificate accepted")
+	}
+	c, err := NewClient(r.f.srv.URL, ca, tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.do(context.Background(), http.MethodGet, objectPath("pods", ""), nil, nil, nil); err != nil {
+		t.Fatalf("the cluster's CA: %v", err)
+	}
+	if err := os.WriteFile(tok, []byte("tok-2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.do(context.Background(), http.MethodGet, objectPath("pods", ""), nil, nil, nil)
+	q := r.f.requests()
+	if q[len(q)-2].Auth != "Bearer tok-1" || q[len(q)-1].Auth != "Bearer tok-2" {
+		t.Errorf("the token is not read again: %q %q", q[len(q)-2].Auth, q[len(q)-1].Auth)
+	}
+	if err := os.WriteFile(tok, []byte("two words"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n := len(r.f.requests())
+	if err := c.do(context.Background(), http.MethodGet, objectPath("pods", ""), nil, nil, nil); err == nil || len(r.f.requests()) != n {
+		t.Error("a token of two words was sent")
+	}
+	if _, err := InCluster(func(string) string { return "" }); err == nil {
+		t.Error("InCluster outside a pod")
+	}
+}
+
+func TestExecIsRefusedForAPodThatDoesNotRunYet(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.Wait = 20 * 1e6 })
+	r.f.pendingGets = 1 << 30
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, spec(wsA, "offline")); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.p.Start(ctx, wsA) // the pod stays Pending
+	if _, err := r.p.Exec(ctx, wsA, []string{"true"}, nil, nil); reason(err) != workspace.ReasonUnavailable || r.f.count(http.MethodGet, "/exec") != 0 {
+		t.Errorf("exec in a pending pod: %v, %d execs", err, r.f.count(http.MethodGet, "/exec"))
+	}
+}
+
+func TestStartWaitsForAPodThatIsGoingAndMakesANewOne(t *testing.T) {
+	r := newRig(t, nil)
+	r.f.goneAfter = 3
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, spec(wsA, "offline")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.c.do(ctx, http.MethodDelete, objectPath("pods", "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa"), nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	o := r.f.object("pods", "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa")
+	if o == nil || dig(o, "metadata", "deletionTimestamp") != nil || r.f.count(http.MethodPost, "/pods") != 2 {
+		t.Errorf("start returned a pod that is going: %v, %d pods made", dig(o, "metadata"), r.f.count(http.MethodPost, "/pods"))
+	}
+}
