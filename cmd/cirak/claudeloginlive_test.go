@@ -112,7 +112,7 @@ func TestClaudeLoginLiveRefusesWithoutRootOrAPinnedImage(t *testing.T) {
 	}
 	// FIX-2426-2 (task #2486, P3-4 of #2480): the guards the header promises cannot be talked round by the environment
 	for _, tc := range []struct{ env, want string }{
-		{"SOCK=/var/run/docker.sock", "SOCK /run/cirak-ws-sock/ altında olmalı"}, {"SOCK=/run/cirak-ws-sock/../docker.sock", "SOCK /run/cirak-ws-sock/ altında olmalı"},
+		{"SOCK=/var/run/docker.sock", "SOCK /run/cirak-ws-sock/ altında olmalı"}, {"SOCK=/run/cirak-ws-sock/../docker.sock", "SOCK /run/cirak-ws-sock/ altında olmalı"}, {"SOCK=/run/cirak-ws-sock/..", "SOCK /run/cirak-ws-sock/ altında olmalı"},
 		{"DAEMON_USER=zero", "DAEMON_USER root olamaz"}, {"VOLUME=cirak-login-default", "VOLUME cirak-login-l1test ile başlamalı"},
 	} {
 		if out, err := h.run("", []string{tc.env}, "check"); err == nil || !strings.Contains(out, tc.want) {
@@ -185,14 +185,15 @@ func TestClaudeLoginLiveStatusGivesTheVerdict(t *testing.T) {
 		env        []string
 		want, not  []string
 	}{
-		{"empty logs", "", nil, []string{"SONUÇ: EKSİK"}, []string{"GEÇTİ"}},
-		{"one call in 24 hours", lines(1, "", true), []string{"STUB_HOURS=24"}, []string{"çağrı 1 (beklenen en az 1296)", "SONUÇ: EKSİK"}, []string{"GEÇTİ"}},
-		{"a loop that died early", lines(10, "", false), nil, []string{"bitti: hayır", "SONUÇ: EKSİK"}, []string{"GEÇTİ"}},
+		{"empty logs", "", nil, []string{"SONUÇ: EKSİK"}, []string{"SONUÇ: GEÇTİ"}},
+		{"one call in 24 hours", lines(1, "", true), []string{"STUB_HOURS=24"}, []string{"çağrı 1 (beklenen en az 1296)", "SONUÇ: EKSİK"}, []string{"SONUÇ: GEÇTİ"}},
+		{"a loop that died early", lines(10, "", false), nil, []string{"bitti: hayır", "SONUÇ: EKSİK"}, []string{"SONUÇ: GEÇTİ"}},
+		{"every call made, but no bitti", lines(60, "", false), nil, []string{"çağrı 60 (beklenen en az 54)", "bitti: hayır", "SONUÇ: EKSİK"}, []string{"SONUÇ: GEÇTİ"}},
 		{"a full run", lines(60, "", true), nil, []string{"çağrı 60 (beklenen en az 54)", "bitti: evet", "son claude auth status (taze bir container'da, volume üzerinde): 0", "SONUÇ: GEÇTİ"}, nil},
-		{"a full run, the final status not 0", lines(60, "", true), []string{"STUB_FINAL_RC=1"}, []string{"son claude auth status (taze bir container'da, volume üzerinde): 1", "SONUÇ: KALDI"}, []string{"GEÇTİ"}},
-		{"running", lines(10, "", false), []string{"STUB_RUNNING=true"}, []string{"çalışıyor: evet", "SONUÇ: SÜRÜYOR"}, []string{"GEÇTİ", "son claude auth status"}},
-		{"failures of the sign-in", lines(60, "sign_in", true), nil, []string{"başarısız 2", "sınıflar: sign_in 2", "ilk başarısız dakika ve çevresi:", "    2026-12-30T10:00:58 exit=1 class=sign_in", "SONUÇ: KALDI", "DQ-L-5"}, []string{"GEÇTİ"}},
-		{"failures of the rate", lines(60, "rate", true), nil, []string{"sınıflar: rate 2", "SONUÇ: KALDI", "girişle ilgili değil"}, []string{"GEÇTİ", "DQ-L-5"}},
+		{"a full run, the final status not 0", lines(60, "", true), []string{"STUB_FINAL_RC=1"}, []string{"son claude auth status (taze bir container'da, volume üzerinde): 1", "SONUÇ: KALDI"}, []string{"SONUÇ: GEÇTİ"}},
+		{"running", lines(10, "", false), []string{"STUB_RUNNING=true"}, []string{"çalışıyor: evet", "SONUÇ: SÜRÜYOR"}, []string{"SONUÇ: GEÇTİ", "son claude auth status"}},
+		{"failures of the sign-in", lines(60, "sign_in", true), nil, []string{"başarısız 2", "sınıflar: sign_in 2", "ilk başarısız dakika ve çevresi:", "    2026-12-30T10:00:58 exit=1 class=sign_in", "SONUÇ: KALDI", "DQ-L-5"}, []string{"SONUÇ: GEÇTİ"}},
+		{"failures of the rate", lines(60, "rate", true), nil, []string{"sınıflar: rate 2", "SONUÇ: KALDI", "girişle ilgili değil"}, []string{"SONUÇ: GEÇTİ", "DQ-L-5"}},
 	} {
 		if err := os.WriteFile(h.logs, []byte(tc.logs), 0o600); err != nil {
 			t.Fatal(err)

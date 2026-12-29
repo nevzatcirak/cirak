@@ -32,7 +32,7 @@ earlier decision (D90, D99, ADR-038 A4, A9 in PR #1867, ADR-042, ADR-044's one-r
 | P7 | "Once the stored login expires and can't be refreshed, run `/login`"; "Using Claude Code doesn't extend the login" | same page |
 | P8 | Nothing on several processes sharing one configuration directory, locks or refresh races | the pages above: **UNVERIFIED** |
 | P10 | "From v2.1.318, its `loginExpiresAt` field gives" the latest expected end of the sign-in (a date or `null`); `claude auth status` also names `authMethod` (`none`, `claude.ai`, `oauth_token`, `api_key`, `api_key_helper`, `third_party`). The workspace image must pin Claude Code v2.1.318 or later | https://code.claude.com/docs/en/cli-reference |
-| P11 | A Claude Console sign-in without an API key "is stored outside the configuration directory"; `claude auth login --console` exists | https://code.claude.com/docs/en/authentication |
+| P11 | A Claude Console sign-in without an API key "is stored outside the configuration directory"; `claude auth login --console` exists | https://code.claude.com/docs/en/authentication (the stored place), https://code.claude.com/docs/en/cli-reference (`--console`) |
 | P12 | The pages describe a **terminal prompt** for the one-time code ("paste it into the terminal at the `Paste code here if prompted` prompt", "press `c` to copy the login URL"); that `claude auth login` reads the code from a plain standard input, without a terminal, is **NOT STATED** | https://code.claude.com/docs/en/authentication, https://code.claude.com/docs/en/devcontainer: **UNVERIFIED** |
 | P13 | That `claude` writes the sign-in only when it has finished (so a cancelled sign-in leaves no file) is **NOT STATED**; which settings files may set `apiKeyHelper` is on `settings-reference`, not read | the pages above: **UNVERIFIED** |
 | P9 | Nothing states a rule on several people sharing a subscription; OAuth is "intended exclusively for purchasers" and assumes "ordinary, individual usage" | legal-and-compliance (an inference, not a stated rule) |
@@ -147,7 +147,11 @@ processes renewing it at once (P8, O3). Two renewals may race and one container 
 8. **Before the loops (P12, P13):** `claude auth login` without a terminal and with a pseudo-terminal, noting only whether it prints a link and a prompt (never the link itself); a sign-in
    cancelled at its prompt, then whether `claude/.credentials.json` exists; `claude auth status`'s `authMethod` and whether `loginExpiresAt` is there; the version of `claude` in the image.
 
-`scripts/ops/claude-login-live.sh` does these steps on the maintainer's host, as root, with the daemon's user running every container, and prints plain lines without a secret.
+`scripts/ops/claude-login-live.sh` does these steps on the maintainer's host, as root, with the daemon's user running every container, and prints plain lines without a secret
+(the sign-in link of step 2 appears on the maintainer's own terminal only). **Its containers are not the shape of a workspace's** (default capabilities, a writable root, the
+daemon's default network): a read-only root or dropped capabilities could change where `claude` writes, so a pass here is for the shared volume, and L2 repeats the check in a
+workspace's own shape. **The run uses the maintainer's subscription:** two calls a minute, about 2,900 in 24 hours; a failed call is logged by a closed class (`rate`, `network`,
+`sign_in`, `other`), never its text, and only `sign_in` failures speak for the lock of DQ-L-5.
 
 **On a fail, a lock:** the wrapper takes an exclusive lock on `/home/ws/.cirak-login/claude.lock` for the length of a Claude run, so **one Claude run at a time** for a person on a machine; the
 others wait in the queue with the reason shown (DQ-L-5). API keys need no lock: they are only read.
@@ -207,8 +211,10 @@ The order is **the live test, the volume and the asking, the removal of the stor
   is answered by D186: no agent runs on another person's machine.
 - **DQ-L-8 (a key to a machine that is not the server; DQ-R2426-1 of review #2458).** May the typed key travel over the machine link, in memory, as the standard input of one exec on that
   node (the node and its filter see it for that moment, and a broken node could keep it), or is a key typed only for the server's own machine, with a node getting a Claude sign-in only, in
-  v0.1.0? It meets ADR-042 A2 (PR #2393: "no frame to a node carries a credential"). Recommended by the review: allow the pass-through and say plainly that the node sees it, A2 then
-  corrected to "no credential is kept by a node and none is sent except the key of that moment". Until the maintainer decides, this record keeps the narrower rule of section 5.
+  v0.1.0? It meets ADR-042 A2 as PR #2393's head (`48f4052e`) now words D186: "no **sign-in** token is ever sent to a machine" and "an API key typed in the console is passed on
+  **in memory only** to that person's own machine". So the question is between this record's narrower rule (a key only for the server's own machine) and A2's broader one (to the
+  person's own node too, which then sees it for that moment), no longer between this record and a ban. Recommended by review #2458: the broader one, saying plainly that the node sees
+  the key. Until the maintainer decides, this record keeps the narrower rule of section 5.
 
 ## 12. Limitations of this record
 
