@@ -33,7 +33,7 @@ type Config struct {
 	// Filtered is workspace.docker.mode filtered (DOCKER-1 DF-2): Socket is the filter's, accepted by its owner and its identity answer; the daemon's uid, which the state directory's access
 	// lists name, is the filter's to tell.
 	Filtered bool
-	// DaemonUID, with Filtered, is the daemon's uid the caller already learned from the filter's identity answer: the provider then does not ask again (FIX-2454-2, review #2487 P3-3).
+	// DaemonUID, with Filtered, is the daemon's uid the operator configured (workspace.docker.daemon_uid, D189) and the caller already checked against the filter's identity answer: the provider does not ask again, and refuses a filtered config without it (FIX-2454-2, review #2487 P3-3).
 	DaemonUID     uint32
 	Templates     *workspace.Templates
 	Registry      *workspace.Registry
@@ -393,7 +393,7 @@ func New(cfg Config) (*Provider, error) {
 			err = refuseSocket()
 		}
 	} else if cfg.Filtered {
-		daemon, owner, err = ResolveFilteredDaemon(context.Background(), cfg.FS, cfg.Socket, cfg.BridgeUID, cfg.Peer)
+		err = refuseSocket() // the daemon's uid is the operator's (D189): a filtered provider is given it, it never learns it from the filter
 	} else {
 		owner, err = checkSocketOwner(cfg.FS, cfg.Socket, cfg.BridgeUID)
 		daemon = owner
