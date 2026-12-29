@@ -39,8 +39,8 @@ func TestS2SettingsIsOnePageOfSevenRowsInTheApprovedOrder(t *testing.T) {
 	for _, m := range regexp.MustCompile(`<li id="(set-[a-z]+)">`).FindAllStringSubmatch(body, -1) {
 		ids = append(ids, m[1])
 	}
-	// signing in, publishing, accounts, (workers), machines, chats, health, appearance
-	if got := strings.Join(ids, " "); got != "set-signin set-publishing set-accounts set-workers set-machines set-chats set-health set-appearance" {
+	// signing in, publishing, accounts, (workers), chats, health, appearance (Machines is left out until it works on this Bridge: CONSOLE-LIVE-27)
+	if got := strings.Join(ids, " "); got != "set-signin set-publishing set-accounts set-workers set-chats set-health set-appearance" {
 		t.Errorf("rows: %s", got)
 	}
 	for _, want := range []string{
@@ -48,14 +48,14 @@ func TestS2SettingsIsOnePageOfSevenRowsInTheApprovedOrder(t *testing.T) {
 		`<a class="srow" href="/settings/publishing"><span class="sname">GitHub publishing</span><span class="sval">On</span></a>`,
 		`<a class="srow" href="/profiles"><span class="sname">Accounts for agents</span><span class="sval">claude, opencode</span></a>`,
 		`<a class="srow" href="/health"><span class="sname">Server health</span>`,
-		`<code>cirak machine join</code>`, `<code>cirak connect</code>`, `id="theme-row"`, "Light or dark, on this device",
+		`<code>cirak connect</code>`, `id="theme-row"`, "Light or dark, on this device",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %s", want)
 		}
 	}
 	// the two rows that have no page yet are not links
-	for _, id := range []string{"set-machines", "set-chats"} {
+	for _, id := range []string{"set-chats"} {
 		li := between(t, body, `<li id="`+id+`">`, `</li>`)
 		if strings.Contains(li, "<a ") {
 			t.Errorf("%s is a link although it has no page: %s", id, li)
@@ -64,11 +64,11 @@ func TestS2SettingsIsOnePageOfSevenRowsInTheApprovedOrder(t *testing.T) {
 	if strings.Contains(body, "Read-only") {
 		t.Error("the word Read-only is on the page")
 	}
-	if !strings.Contains(body, `<a href="/settings" aria-current="page">Settings</a>`) || strings.Count(body, ` aria-current="page"`) != 2 {
-		t.Error("the place and the page of its section row are not the two current items")
+	if !strings.Contains(body, `<a href="/settings" aria-current="page">Settings</a>`) || strings.Count(body, ` aria-current="page"`) != 1 {
+		t.Error("Settings is not the one current item")
 	}
-	if strings.Count(body, `id="theme"`) != 1 {
-		t.Error("the page has two elements with the id theme")
+	if strings.Count(body, `id="theme"`) != 0 || strings.Count(body, `id="theme-row"`) != 1 {
+		t.Error("the theme toggle is not the one Appearance row")
 	}
 }
 
@@ -82,7 +82,7 @@ func TestS2SettingsOnlyHasTheRowsThatExistAndSaysSoWhenAHelperFails(t *testing.T
 			t.Errorf("a bare console has the row %s", gone)
 		}
 	}
-	for _, kept := range []string{"set-machines", "set-chats", "set-health", "set-appearance"} {
+	for _, kept := range []string{"set-chats", "set-health", "set-appearance"} {
 		if !strings.Contains(body, kept) {
 			t.Errorf("a bare console lacks the row %s", kept)
 		}
@@ -165,9 +165,9 @@ func TestS2TheAppearanceRowsButtonIsWiredByTheThemeScript(t *testing.T) {
 }
 
 // FIX-2377-2 (review #2411 P2-1): a row says only what was read. Machines and connected chats have no reader yet: they say so and name the command, never a state.
-func TestS2MachinesAndChatsSayNoStateNobodyRead(t *testing.T) {
+func TestS2ChatsSayNoStateNobodyRead(t *testing.T) {
 	_, body := settingsGet(t, settingsHandler(), "/settings")
-	for _, id := range []string{"set-machines", "set-chats"} {
+	for _, id := range []string{"set-chats"} {
 		li := between(t, body, `<li id="`+id+`">`, `</li>`)
 		if !strings.Contains(li, `<span class="sval">Not shown yet</span>`) || !strings.Contains(li, "<code>cirak ") {
 			t.Errorf("%s: %s", id, li)
@@ -262,5 +262,57 @@ func TestS2ThePublishingPageSaysWhenPublishingIsNotSetUp(t *testing.T) {
 	w, body := getProjects(t, projectModel(), "/settings/publishing") // projectModel has no Publish
 	if w.Code != 200 || !strings.Contains(body, `<h1 id="h-main">GitHub publishing</h1>`) || !strings.Contains(body, "publish.enabled") {
 		t.Errorf("%d: %s", w.Code, between(t, body, `<main`, `</main>`))
+	}
+}
+
+// START-SPACE (task #2505): the Server health row says so when the disk that holds the workspaces is too full for agents, whatever else it reads; "ok" and unverified notices change nothing.
+func TestTheServerHealthRowSaysWhenTheDiskIsTooFullForAgents(t *testing.T) {
+	src := &fakeSource{health: Health{Version: "1.2.3", Reach: []Reachability{{Harness: "opencode", State: "reachable"}}}}
+	row := func(n []DataNotice) string {
+		h := NewHandlerOptions(src, nil, Options{DataNotice: func() []DataNotice { return n }})
+		_, body := settingsGet(t, h, "/settings")
+		return between(t, body, `<li id="set-health">`, `</li>`)
+	}
+	disk := func(level string) []DataNotice {
+		return []DataNotice{{Label: "OpenCode data", Level: "ok", Text: "fine"}, {Label: "Disk for workspaces", Level: level, Text: "x"}}
+	}
+	for level, want := range map[string]string{"refuse": "All good, version 1.2.3; the disk is too full for agents", "warn": "All good, version 1.2.3; the disk is nearly too full for agents"} {
+		if got := row(disk(level)); !strings.Contains(got, `<span class="sval">`+want+"<") {
+			t.Errorf("%s: %s", level, got)
+		}
+	}
+	for _, level := range []string{"ok", "unverified"} {
+		if got := row(disk(level)); strings.Contains(got, "the disk") {
+			t.Errorf("%s: %s", level, got)
+		}
+	}
+	if got := row([]DataNotice{{Label: "OpenCode data", Level: "refuse", Text: "bad"}}); strings.Contains(got, "the disk") {
+		t.Errorf("another notice's refusal: %s", got)
+	}
+	if got := row(nil); !strings.Contains(got, `<span class="sval">All good, version 1.2.3<`) {
+		t.Errorf("no notices: %s", got)
+	}
+}
+
+// START-SPACE (task #2505): every page, Home included, shows a chip in its top bar when the disk that holds the workspaces is too full for agents, so the person learns it before pressing Start.
+func TestEveryPageShowsAChipWhenTheDiskIsTooFullForAgents(t *testing.T) {
+	src := &fakeSource{health: Health{Version: "1.2.3", Reach: []Reachability{{Harness: "opencode", State: "reachable"}}}}
+	page := func(level, target string) string {
+		n := []DataNotice{{Label: "Disk for workspaces", Level: level, Text: "x"}}
+		_, body := settingsGet(t, NewHandlerOptions(src, nil, Options{DataNotice: func() []DataNotice { return n }}), target)
+		return body
+	}
+	for _, target := range []string{"/", "/settings", "/health", "/executions"} {
+		if got := page("refuse", target); !strings.Contains(got, `<span class="chip chip--error tok-row" title="`) || !strings.Contains(got, ">Disk too full for agents<") {
+			t.Errorf("%s with the disk full: no chip", target)
+		}
+		if got := page("warn", target); !strings.Contains(got, ">Disk nearly full<") || strings.Contains(got, "Disk too full") || !strings.Contains(got, `chip chip--warn tok-row`) {
+			t.Errorf("%s with the disk nearly full: wrong chip", target)
+		}
+		for _, level := range []string{"ok", "unverified"} {
+			if got := page(level, target); strings.Contains(got, "Disk too full") || strings.Contains(got, "Disk nearly full") {
+				t.Errorf("%s with level %s: a chip", target, level)
+			}
+		}
 	}
 }

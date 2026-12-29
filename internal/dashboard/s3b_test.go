@@ -23,7 +23,13 @@ const maxConnectionsBytes = 4 << 10
 // maxWorkspacesBytes is the cap of dashboard-workspaces.js (ADR-038 A6 section 7, D112; WS-CLEAN-2): the page of one workspace has a script of its own, 4 KiB, outside the D94 sum.
 const maxWorkspacesBytes = 4 << 10
 
+// maxWsActionsBytes is the cap of dashboard-wsactions.js: 4 KiB at STOP-BTN, 6 KiB since START-SPACE (task #2505), which gave a refusal for room its numbers in words (the free space, the
+// starts of the hour, the count) where there was one sentence for all three.
+const maxWsActionsBytes = 6 << 10
+
 const maxTimeBytes = 1 << 10 // CONSOLE-S4: dashboard-time.js, outside the D94 sum
+
+const maxMergeBytes = 4 << 10 // MRG-2: dashboard-merge.js, outside the D94 sum
 
 // maxPublishBytes is the cap of dashboard-publish.js (PUB-3, ADR-022 A3 section 14): the Publishing card of the project pages has a script of its own, 8 KiB, outside the D94 sum. It is a new
 // cap; the cap of no existing script was changed.
@@ -58,8 +64,14 @@ func scriptCapFailures(sizes map[string]int) []string {
 			continue
 		}
 		if name == scriptWsActions { // STOP-BTN: a cap of its own, outside the D94 sum, like the workspace page's
-			if n > maxWorkspacesBytes {
-				out = append(out, name+" is over its 4 KiB cap (STOP-BTN)")
+			if n > maxWsActionsBytes {
+				out = append(out, name+" is over its 6 KiB cap (STOP-BTN, START-SPACE)")
+			}
+			continue
+		}
+		if name == scriptMerge { // MRG-2: a cap of its own, outside the D94 sum
+			if n > maxMergeBytes {
+				out = append(out, name+" is over its 4 KiB cap (MRG-2)")
 			}
 			continue
 		}
@@ -143,7 +155,7 @@ func TestS3bTheScriptTableAndTheRealSizes(t *testing.T) {
 	if got := scriptCapFailures(sizes); len(got) != 0 {
 		t.Errorf("the real scripts break their caps: %v (sizes %v)", got, sizes)
 	}
-	if len(allScripts) != len(scriptFiles)+12 || allScripts[len(allScripts)-12] != scriptTheme || allScripts[len(allScripts)-11] != scriptExtensions || allScripts[len(allScripts)-10] != scriptTranscript || allScripts[len(allScripts)-9] != scriptProfiles || allScripts[len(allScripts)-8] != scriptConnections || allScripts[len(allScripts)-7] != scriptWorkspaces || allScripts[len(allScripts)-6] != scriptProjects || allScripts[len(allScripts)-5] != scriptWsActions || allScripts[len(allScripts)-4] != scriptPublish || allScripts[len(allScripts)-3] != scriptSignin || allScripts[len(allScripts)-2] != scriptAgents || allScripts[len(allScripts)-1] != scriptTime {
+	if len(allScripts) != len(scriptFiles)+13 || allScripts[len(allScripts)-13] != scriptTheme || allScripts[len(allScripts)-12] != scriptExtensions || allScripts[len(allScripts)-11] != scriptTranscript || allScripts[len(allScripts)-10] != scriptProfiles || allScripts[len(allScripts)-9] != scriptConnections || allScripts[len(allScripts)-8] != scriptWorkspaces || allScripts[len(allScripts)-7] != scriptProjects || allScripts[len(allScripts)-6] != scriptWsActions || allScripts[len(allScripts)-5] != scriptPublish || allScripts[len(allScripts)-4] != scriptSignin || allScripts[len(allScripts)-3] != scriptAgents || allScripts[len(allScripts)-2] != scriptTime || allScripts[len(allScripts)-1] != scriptMerge {
 		t.Errorf("allScripts = %v: the four dashboard scripts, then theme.js, the extension page's script, the transcript's (ADR-041 T5), the profile forms' (task #1529), the Connections part's (CN6, D107) and the workspace page's (D112, WS-CLEAN-2)", allScripts)
 	}
 	for _, n := range scriptFiles {
@@ -225,15 +237,9 @@ func TestS3bEveryPageCarriesTheThemeScriptInTheHeadAndTheHiddenToggle(t *testing
 		if strings.Index(h, tag) < strings.Index(h, `<link rel="stylesheet" href="/dashboard.css">`) {
 			t.Errorf("%s: the theme script is before the stylesheet", name)
 		}
-		if got := len(button.FindAllString(body, -1)); got != 1 || strings.Count(body, `id="theme"`) != 1 {
-			t.Errorf("%s: %d hidden theme toggles in the top bar, want exactly 1", name, got)
-		}
-		bar := regexp.MustCompile(`(?s)<header class="topbar">.*?</header>`).FindString(body)
-		if !button.MatchString(bar) {
-			t.Errorf("%s: the toggle is not in the top bar", name)
-		}
-		if strings.Contains(body, tag) != button.MatchString(body) {
-			t.Errorf("%s: the theme script and the toggle markup do not go together", name)
+		// CONSOLE-FIT-1: the header holds no toggle; the one toggle is the Appearance row of Settings (id theme-row, hidden until the script runs)
+		if button.MatchString(body) || strings.Contains(body, `id="theme"`) {
+			t.Errorf("%s: a theme toggle is in the header again", name)
 		}
 	}
 	if n < 20 {
@@ -493,14 +499,11 @@ func TestS3bUnavailablePagesKeepTheTopBar(t *testing.T) {
 			t.Fatalf("%s = %d, want 503 with Retry-After", c.target, code)
 		}
 		bar := between(t, body, `<header class="topbar">`, `</header>`)
-		if !strings.Contains(bar, `<span class="label" id="instance">bridge-a</span>`) {
-			t.Errorf("%s: the 503 page lost the instance label", c.target)
+		if got := strings.Contains(bar, "Token expires in"); got && !c.badge { // the badge is in the header only when it is due within a week (CONSOLE-FIT-1: the rest is a row of Settings)
+			t.Errorf("%s: token badge shown although its source failed", c.target)
 		}
-		if got := strings.Contains(bar, "Token expires in"); got != c.badge {
-			t.Errorf("%s: token badge shown = %v, want %v", c.target, got, c.badge)
-		}
-		if !strings.Contains(bar, `id="theme"`) {
-			t.Errorf("%s: the 503 page lost the theme toggle", c.target)
+		if !strings.Contains(bar, `<nav aria-label="Main">`) {
+			t.Errorf("%s: the 503 page lost the header", c.target)
 		}
 		if strings.Contains(body, "SECRET-BACKEND-DOWN-7f3a") {
 			t.Errorf("%s: the 503 page carries the Source's error text (#591 P3-4)", c.target)

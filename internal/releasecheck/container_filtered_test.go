@@ -4,6 +4,7 @@ import (
 	"net"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -300,6 +301,12 @@ func TestTheFirstStartSaysHowTheTokenIsRenewed(t *testing.T) {
 			t.Errorf("%s does not give the command that renews the token: %s", p, cmd)
 		}
 	}
+	const renew = "docker compose run --rm --no-deps cirak-init container-init --config /etc/cirak/config.json --renew-cert && docker compose restart cirak"
+	for _, p := range []string{"deploy/cirak-container/compose.filtered.yaml", "docs/deploy/CIRAK_CONTAINER.md"} {
+		if !strings.Contains(strings.Join(strings.Fields(strings.ReplaceAll(read(t, p), "\n# ", " ")), " "), renew) {
+			t.Errorf("%s does not give the command that renews the certificate without the token: %s", p, renew)
+		}
+	}
 	m, _ := filteredScalars(t)
 	if got := m["services.cirak.restart"]; got != "unless-stopped" {
 		t.Errorf("cirak restarts with %q: after a host restart the Bridge stays down", got)
@@ -335,5 +342,93 @@ func TestTheTextsBeforeChoosingVolumeModeAgreeAndSayWhatALinkCannotDo(t *testing
 		if !strings.Contains(a17, want) {
 			t.Errorf("ADR-038 A17 does not say %q", want)
 		}
+	}
+}
+
+// FIX-2491 (review #2548 P2-1): the workspace part of the compose deployment can work. The base file plus `compose.workspaces.yaml` are read as compose merges them (a list of volumes is
+// appended, a command is replaced); every path the first start writes into the configuration for the workspaces lies under a volume the `cirak` service really mounts: the state tree
+// at the SAME absolute path as the filter holds it (the daemon resolves a bind source on the host), writable for the Bridge and read-only for the filter, the artifact directory and the
+// templates file likewise.
+func TestTheWorkspacePartOfTheComposeDeploymentMountsEveryPathItNamesForTheBridge(t *testing.T) {
+	const wsFile = containerDir + "compose.workspaces.yaml"
+	base, _ := filteredScalars(t)
+	over, err := parseComposeSubset(read(t, wsFile))
+	if err != nil {
+		t.Fatalf("%s: %v", wsFile, err)
+	}
+	// a required variable `${V:?message}` is the variable `${V}` for this comparison (the message may hold a colon)
+	required := regexp.MustCompile(`\$\{([A-Z_]+):\?[^}]*\}`)
+	norm := func(in []string) []string {
+		out := make([]string, len(in))
+		for i, v := range in {
+			out[i] = required.ReplaceAllString(v, "${$1}")
+		}
+		return out
+	}
+	merged := func(prefix string) []string {
+		return norm(append(pathsUnder(base, prefix), pathsUnder(over, prefix)...))
+	}
+	cmd := norm(pathsUnder(over, "services.cirak-init.command["))
+	if len(cmd) == 0 {
+		t.Fatalf("%s names no command for cirak-init", wsFile)
+	}
+	flag := func(name string) string {
+		args := norm(orderedCommand(over, "services.cirak-init.command"))
+		for i, a := range args {
+			if a == name && i+1 < len(args) {
+				return args[i+1]
+			}
+		}
+		return ""
+	}
+	if flag("--with-workspaces") == "" && !slices.Contains(cmd, "--with-workspaces") {
+		t.Error("the override does not give the init the workspace part")
+	}
+	mounts := merged("services.cirak.volumes[")
+	under := func(path string, writable bool) bool {
+		for _, v := range mounts {
+			parts := strings.Split(v, ":")
+			if len(parts) < 2 {
+				continue
+			}
+			target, ro := parts[1], len(parts) > 2 && parts[len(parts)-1] == "ro"
+			if (path == target || strings.HasPrefix(path, target+"/")) && !(writable && ro) {
+				return true
+			}
+		}
+		return false
+	}
+	for name, writable := range map[string]bool{"--state-dir": true, "--artifact-dir": true, "--templates": false} {
+		v := flag(name)
+		if v == "" {
+			t.Errorf("the override gives the init no %s", name)
+			continue
+		}
+		if !under(v, writable) {
+			t.Errorf("%s %s is under no volume the cirak service mounts (writable=%v): the Bridge could not %s it", name, v, writable, map[bool]string{true: "write", false: "read"}[writable])
+		}
+	}
+	// the state tree: the SAME absolute path in the cirak service (read-write) and in the filter (read-only)
+	state := flag("--state-dir")
+	if !slices.Contains(mounts, state+":"+state) {
+		t.Errorf("cirak does not mount the state tree at its own path read-write (%s:%s): the daemon resolves a bind source on the host", state, state)
+	}
+	if !slices.Contains(norm(pathsUnder(base, "services.docker-filter.volumes[")), state+":"+state+":ro") {
+		t.Errorf("the filter does not mount %s read-only at the same path", state)
+	}
+	if got := norm(orderedCommand(base, "services.docker-filter.command")); !slices.Contains(got, "--state-dir") || !slices.Contains(got, state) {
+		t.Errorf("the filter's --state-dir is not %s: %v", state, got)
+	}
+}
+
+// orderedCommand is the items of a command list in their order.
+func orderedCommand(m map[string]string, prefix string) []string {
+	var out []string
+	for i := 0; ; i++ {
+		v, ok := m[prefix+"["+strconv.Itoa(i)+"]"]
+		if !ok {
+			return out
+		}
+		out = append(out, v)
 	}
 }

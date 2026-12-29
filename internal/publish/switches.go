@@ -67,6 +67,12 @@ type projSwitch struct {
 	PublicOK bool   `json:"public_ok,omitempty"`
 	By       string `json:"by,omitempty"`
 	At       string `json:"at,omitempty"`
+	// MRG-2 (ADR-022 A4 section 2): merging from Chat. "" is off; "ask" is "ask me each time". The setting is bound to the repository and to the token it was made with: another remote, or a token
+	// set again (a different token can be a different account, G8), and it reads as off.
+	Merge        string `json:"merge,omitempty"`
+	MergeMethod  string `json:"merge_method,omitempty"`
+	MergeRemote  string `json:"merge_remote,omitempty"`
+	MergeTokenAt string `json:"merge_token_at,omitempty"`
 }
 
 type tokenState struct {
@@ -183,6 +189,10 @@ const (
 	ReasonClassic    = "classic_token"
 	ReasonBadExpiry  = "bad_expiry"
 	ReasonNoStore    = "no_store"
+	ReasonProjectOff = "project_off"       // merging cannot be set where publishing is off
+	ReasonBadMerge   = "bad_merge"         // a level or a method the Bridge does not know
+	ReasonAllowLater = "merge_allow_later" // "Chat may merge" is MRG-3 and a second yes of the maintainer's after one live merge (D182)
+	ReasonNoRemote   = "no_remote"
 )
 
 // Refusal is a refusal with a closed reason.
@@ -223,11 +233,83 @@ func (s *Switches) SetProject(name string, on, publicOK bool, operator string) e
 	if err != nil {
 		return &Refusal{ReasonStore}
 	}
-	state.Projects[name] = projSwitch{On: on, PublicOK: on && publicOK, By: operator, At: s.now().UTC().Format(time.RFC3339)}
+	prev := state.Projects[name]
+	next := projSwitch{On: on, PublicOK: on && publicOK, By: operator, At: s.now().UTC().Format(time.RFC3339)}
+	if on { // publishing stays on: the merge setting stays; switching publishing off drops it
+		next.Merge, next.MergeMethod, next.MergeRemote, next.MergeTokenAt = prev.Merge, prev.MergeMethod, prev.MergeRemote, prev.MergeTokenAt
+	}
+	state.Projects[name] = next
 	if err := s.save(state); err != nil {
 		return &Refusal{ReasonStore}
 	}
 	return nil
+}
+
+// MergeMethods are the ways the setting may name; Chat never chooses one.
+var MergeMethods = []string{"squash", "merge", "rebase"}
+
+// SetMerge sets one project's merging from Chat: "off", or "ask" with the method and the repository it is for (the remote the project has now). Only where publishing is on for the project;
+// "allow" is not offered yet (a second yes of the maintainer's, after one live merge: D182).
+func (s *Switches) SetMerge(name, level, method, remote, operator string) error {
+	if projects.ValidName(name) != nil {
+		return &Refusal{ReasonUnknownPrj}
+	}
+	if level == "allow" {
+		return &Refusal{ReasonAllowLater}
+	}
+	if level != "off" && level != "ask" {
+		return &Refusal{ReasonBadMerge}
+	}
+	if method == "" {
+		method = "squash"
+	}
+	okMethod := false
+	for _, m := range MergeMethods {
+		okMethod = okMethod || m == method
+	}
+	if level == "ask" && (!okMethod || remote == "") {
+		if remote == "" && okMethod {
+			return &Refusal{ReasonNoRemote}
+		}
+		return &Refusal{ReasonBadMerge}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state, err := s.load()
+	if err != nil {
+		return &Refusal{ReasonStore}
+	}
+	p := state.Projects[name]
+	if level == "off" {
+		p.Merge, p.MergeMethod, p.MergeRemote, p.MergeTokenAt = "", "", "", ""
+	} else {
+		if !p.On {
+			return &Refusal{ReasonProjectOff}
+		}
+		p.Merge, p.MergeMethod, p.MergeRemote, p.MergeTokenAt = "ask", method, remote, state.Token.At
+	}
+	p.By, p.At = operator, s.now().UTC().Format(time.RFC3339)
+	state.Projects[name] = p
+	if err := s.save(state); err != nil {
+		return &Refusal{ReasonStore}
+	}
+	return nil
+}
+
+// MergeSetting is what a call to merge reads: the level that holds NOW ("" is off) and the method. It holds only while the operator's key and the project's are on, the repository is the one the
+// setting was made for, and the token is the one it was made with. A file that cannot be read is off.
+func (s *Switches) MergeSetting(project, remote string) (level, method string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.load()
+	if err != nil {
+		return "", "", err
+	}
+	p := st.Projects[project]
+	if !st.Operator.On || !p.On || p.Merge != "ask" || p.MergeRemote != remote || p.MergeTokenAt != st.Token.At || !st.Token.Set {
+		return "", "", nil
+	}
+	return p.Merge, p.MergeMethod, nil
 }
 
 // fineGrained is the shape of a fine-grained personal access token. A classic token (`ghp_`) reaches every repository of its owner and cannot be scoped to one (D156 condition 1): refused.
@@ -322,6 +404,9 @@ type Status struct {
 	TokenNotRegular bool // what is there is a link, a directory or another kind of file: the form never writes through it, it is removed on the host
 	ProjectOn       map[string]bool
 	ProjectPublicOK map[string]bool
+	// ProjectMerge is the level each project has stored ("ask"), and ProjectMergeMethod its method; a setting the token has outlived or another remote reads as off through MergeSetting.
+	ProjectMerge       map[string]string
+	ProjectMergeMethod map[string]string
 }
 
 // Status reads the whole state for the card.
@@ -332,7 +417,7 @@ func (s *Switches) Status() (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	out := Status{OperatorOn: st.Operator.On, SameUserStated: st.Operator.SameUserStated, ProjectOn: map[string]bool{}, ProjectPublicOK: map[string]bool{}}
+	out := Status{OperatorOn: st.Operator.On, SameUserStated: st.Operator.SameUserStated, ProjectOn: map[string]bool{}, ProjectPublicOK: map[string]bool{}, ProjectMerge: map[string]string{}, ProjectMergeMethod: map[string]string{}}
 	// the file is the truth: a token the operator put there by hand is "set" too, with no expiry said
 	if fi, statErr := os.Lstat(s.cred); statErr == nil && s.cred != "" {
 		out.TokenSet = fi.Mode().IsRegular() && fi.Size() > 0 // an empty file (the operator's placeholder) is no token
@@ -345,6 +430,9 @@ func (s *Switches) Status() (Status, error) {
 	}
 	for n, p := range st.Projects {
 		out.ProjectOn[n], out.ProjectPublicOK[n] = p.On, p.PublicOK
+		if p.Merge != "" && p.MergeTokenAt == st.Token.At {
+			out.ProjectMerge[n], out.ProjectMergeMethod[n] = p.Merge, p.MergeMethod
+		}
 	}
 	return out, nil
 }

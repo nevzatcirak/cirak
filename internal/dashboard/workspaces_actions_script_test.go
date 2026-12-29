@@ -161,6 +161,12 @@ func TestARefusedActionShowsItsSentenceAndReloadsNothing(t *testing.T) {
 	}{
 		{"host full", 2, map[string]any{"status": 503, "body": `{"reason":"workspace_host_full"}`}, "Stop another workspace first"},
 		{"start cap", 2, map[string]any{"status": 503, "body": `{"reason":"workspace_quota"}`}, "Too many starts"},
+		{"start cap with its number", 2, map[string]any{"status": 503, "body": `{"reason":"workspace_quota","detail":{"quota":"starts","max":10}}`}, "10 starts in the last hour are used up"},
+		{"no room for a start, in GB", 2, map[string]any{"status": 503, "body": `{"reason":"workspace_quota","detail":{"quota":"free","free_gib":1,"need_gib":2,"for_start":true}}`}, "The server has 1 GB free; starting this needs 2 GB."},
+		{"no room, the count", 2, map[string]any{"status": 503, "body": `{"reason":"workspace_quota","detail":{"quota":"count","count":8,"max":8}}`}, "The server already has 8 workspaces, the most it may have (8)"},
+		{"a detail of a bad shape falls back", 2, map[string]any{"status": 503, "body": `{"reason":"workspace_quota","detail":{"quota":"free","free_gib":"x","need_gib":2}}`}, "Too many starts"},
+		{"a number sent as text falls back", 2, map[string]any{"status": 503, "body": `{"reason":"workspace_quota","detail":{"quota":"free","free_gib":"5","need_gib":2}}`}, "Too many starts"},
+		{"a detail with markup is not shown as markup", 2, map[string]any{"status": 503, "body": `{"reason":"workspace_quota","detail":{"quota":"<img src=x>","max":3}}`}, "Too many starts"},
 		{"dormant", 2, map[string]any{"status": 409, "body": `{"reason":"workspace_dormant"}`}, "dormant"},
 		{"unavailable", 2, map[string]any{"status": 503, "body": `{"reason":"workspace_unavailable"}`}, "Nothing was changed"},
 		{"in use", 1, map[string]any{"status": 409, "body": `{"reason":"workspace_in_use"}`}, "A run Cirak started"},

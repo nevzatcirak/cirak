@@ -27,7 +27,8 @@ import (
 // the minimal configuration (remote TLS mode on a private address, a named principal, the token's end, the writer's lock directory, and, only when asked, the workspace part), a connector
 // token in a 0600 file that it NEVER prints, and a self-signed certificate for the private address. It never overwrites a file and does nothing the second time. It starts nothing.
 
-const containerInitUsage = `usage: cirak container-init --config FILE --token-file FILE --tls-cert FILE --tls-key FILE --lock-dir DIR --listen IP:PORT --public-origin https://HOST --principal NAME
+const containerInitUsage = `usage: cirak container-init --config FILE --renew-cert
+       cirak container-init --config FILE --token-file FILE --tls-cert FILE --tls-key FILE --lock-dir DIR --listen IP:PORT --public-origin https://HOST --principal NAME
                             [--valid-for 168h] [--with-workspaces --templates FILE --state-dir DIR --artifact-dir DIR --docker-host unix:///SOCKET --daemon-uid UID]
 
 EXPERIMENTAL (ADR-038 A17). The first start of Cirak in a container: writes the configuration, a connector token (0600, never printed) and a certificate for the private address, once.
@@ -46,6 +47,7 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	origin := fs.String("public-origin", "", "the HTTPS origin the person reaches")
 	principal := fs.String("principal", "", "the named principal of the token")
 	validFor := fs.Duration("valid-for", 168*time.Hour, "how long the token lives (at most 168h)")
+	renew := fs.Bool("renew-cert", false, "make a new certificate and key for the address the configuration names, in the files it names, and change nothing else (the token stays)")
 	withWS := fs.Bool("with-workspaces", false, "also write the workspace part (needs the templates file the operator made)")
 	templates := fs.String("templates", "", "the workspaces templates file (with --with-workspaces)")
 	stateDir := fs.String("state-dir", "", "workspace.state_dir (with --with-workspaces)")
@@ -62,6 +64,12 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "container-init: "+format+"\n", a...)
 		return 1
+	}
+	if *renew {
+		if *cfgPath == "" || !filepath.IsAbs(*cfgPath) || filepath.Clean(*cfgPath) != *cfgPath || fs.NArg() != 0 {
+			return fail("--renew-cert needs --config, an absolute clean path, and nothing else")
+		}
+		return renewCert(*cfgPath, stdout, fail, now)
 	}
 	paths := map[string]string{"--config": *cfgPath, "--token-file": *tokenFile, "--tls-cert": *certFile, "--tls-key": *keyFile, "--lock-dir": *lockDir}
 	if *withWS {
@@ -141,7 +149,11 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	if _, err := config.Parse(cfg); err != nil {
 		return fail("the configuration it would write is not accepted by the program's own parser: %v", err)
 	}
-	for _, d := range []string{*lockDir, rootsDir} {
+	dirs := []string{*lockDir, rootsDir}
+	if *withWS {
+		dirs = append(dirs, *artifactDir) // the Bridge writes artifacts there (the state volume the Bridge owns): made here, with the user that will use it
+	}
+	for _, d := range dirs {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return fail("%v", err)
 		}
@@ -225,5 +237,46 @@ func runContainerHealth(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	_ = c.Close()
+	return 0
+}
+
+// renewCert makes a new self-signed certificate and key for the address the configuration names (server.listen), into the files it names (server.tls.cert_file and key_file), and changes
+// nothing else: the token and the configuration stay (FIX-2491 second round, review #2548 P3-2: a person renewed the certificate by removing the config volume, which also removed the token).
+// Each file is written next to its place and renamed over it, so a failure leaves the old pair; the key is 0600 and the certificate 0640 as the first start made them.
+func renewCert(cfgPath string, stdout io.Writer, fail func(string, ...any) int, now time.Time) int {
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return fail("--renew-cert: %s is not there: the first start was not done (run it without --renew-cert)", cfgPath)
+	}
+	f, err := config.Parse(raw)
+	if err != nil {
+		return fail("--renew-cert: the configuration is not accepted: %v", err)
+	}
+	host, _, _ := net.SplitHostPort(f.Values["server.listen"].Str)
+	ip := net.ParseIP(host)
+	certPath, keyPath := f.Values["server.tls.cert_file"].Str, f.Values["server.tls.key_file"].Str
+	if ip == nil || certPath == "" || keyPath == "" || !filepath.IsAbs(certPath) || !filepath.IsAbs(keyPath) {
+		return fail("--renew-cert: the configuration names no listen address or no certificate and key files")
+	}
+	certPEM, keyPEM, err := selfSigned(ip, now)
+	if err != nil {
+		return fail("certificate: %v", err)
+	}
+	for _, w := range []struct {
+		path string
+		data []byte
+		mode os.FileMode
+	}{{keyPath, keyPEM, 0o600}, {certPath, certPEM, 0o640}} {
+		tmp := w.path + ".new"
+		_ = os.Remove(tmp)
+		if err := createExclusive(tmp, w.data, w.mode); err != nil {
+			return fail("%v", err)
+		}
+		if err := os.Rename(tmp, w.path); err != nil {
+			_ = os.Remove(tmp)
+			return fail("%v", err)
+		}
+	}
+	fmt.Fprintf(stdout, "container-init: a new certificate for %s was written to %s and its key to %s; the token and the configuration are unchanged. Restart the Bridge to use it: docker compose restart cirak\n", ip, certPath, keyPath)
 	return 0
 }

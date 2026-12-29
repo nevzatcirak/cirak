@@ -182,7 +182,7 @@ func TestTheFirstStartRefusesWhatTheDaemonWouldRefuse(t *testing.T) {
 func TestTheWorkspacePartIsWrittenOnlyWithTheTemplatesTheOperatorGave(t *testing.T) {
 	c := newCI(t)
 	tpl := filepath.Join(c.dir, "workspaces.json")
-	extra := []string{"--with-workspaces", "--templates", tpl, "--state-dir", "/var/lib/cirak/ws", "--artifact-dir", "/var/lib/cirak/art", "--docker-host", "unix:///run/cirak-filter/docker.sock", "--daemon-uid", "1005"}
+	extra := []string{"--with-workspaces", "--templates", tpl, "--state-dir", "/var/lib/cirak/ws", "--artifact-dir", filepath.Join(c.dir, "art"), "--docker-host", "unix:///run/cirak-filter/docker.sock", "--daemon-uid", "1005"}
 	if code, _, errb := c.run(c.args(extra...)); code == 0 || !strings.Contains(errb, "workspaces.json") {
 		t.Errorf("with no templates file: %d %q", code, errb)
 	}
@@ -275,5 +275,28 @@ func TestTheContainerHealthIsAHandshakeWithThePinnedCertificate(t *testing.T) {
 	}
 	if code := runContainerHealth([]string{"--addr", "127.0.0.1:1"}, &out, &errb); code != 2 {
 		t.Errorf("no certificate: %d", code)
+	}
+}
+
+// FIX-2491 second round: with the workspace part the init also makes the artifact directory the Bridge writes (the user that will use it makes it), 0700.
+func TestTheArtifactDirectoryIsMadeWithTheWorkspacePartAndNotWithout(t *testing.T) {
+	c := newCI(t)
+	tpl := filepath.Join(c.dir, "workspaces.json")
+	if err := os.WriteFile(tpl, []byte(`{"formatVersion":2,"templates":{}}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	art := filepath.Join(c.dir, "art")
+	if code, _, e := c.run(c.args("--with-workspaces", "--templates", tpl, "--state-dir", filepath.Join(c.dir, "ws"), "--artifact-dir", art, "--docker-host", "unix:///run/cirak-filter/docker.sock", "--daemon-uid", "1005")); code != 0 {
+		t.Fatalf("%s", e)
+	}
+	if fi, err := os.Stat(art); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		t.Errorf("the artifact directory: %v %v", fi, err)
+	}
+	c2 := newCI(t)
+	if code, _, _ := c2.run(c2.args()); code != 0 {
+		t.Fatal("plain")
+	}
+	if _, err := os.Stat(filepath.Join(c2.dir, "art")); err == nil {
+		t.Error("an artifact directory was made without the workspace part")
 	}
 }
