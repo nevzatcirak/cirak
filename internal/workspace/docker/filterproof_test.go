@@ -1,303 +1,42 @@
 package docker
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
-	"github.com/nevzatcirak/cirak/internal/workspace/wsrun"
 )
 
 // INSTALL-DOCKER (task #2371, ADR-038 A17; FIX-2395-2, task #2407): a PROOF, in a sandbox, that a filter in front of the daemon's socket can admit everything the provider asks for and nothing
-// else, so that Cirak in a container never has to hold the daemon's own socket. It is a test, not the filter: the filter is slice DF-1 of the record. What it shows with the real provider and
+// else, so that Cirak in a container never has to hold the daemon's own socket. The filter itself is `filter.go` (slice DF-1, task #2418) and these tests now run against it; the tests of what only the production code does are in filter_test.go. What it shows with the real provider and
 // the fake daemon of the other tests: (1) the provider's whole flow (create, start, status, stop) passes the filter with nothing refused and every admitted call reaching the daemon;
 // (2) every bind source of the create body is a path under `state_dir`, a string the DAEMON resolves on the host (so a container for Cirak needs the state at the same path); (3) calls that a
 // hostile or broken Cirak could send are refused by the filter and never reach the daemon, and EACH refusal is made by a named rule (the test asserts which one), so removing a rule is seen;
 // (4) the shapes the first version of this proof left open (a create with no network mode, a root user, any image, extra mount keys, any mount target, the exec and network bodies, the name of a
 // container) are closed here and tested; (5) a symlink in the tree Cirak itself writes is refused by a check that looks at the files. What it does NOT show is in section 12 of the record.
 
-// proofFilter is the filter of the proof: the provider's own allowlist (`allowed` and the query checks of Engine.call, so the two cannot drift) plus the closed shapes of the bodies.
-type proofFilter struct {
-	mu       sync.Mutex
-	admitted []string
-	refused  []string
-	rules    []string // the rule that refused each call, in order
-	stateDir string
-	appsDir  string // the one bind source outside stateDir (VP1), read-only at AppsMount
-	rootDir  string // when set, a bind source is looked at on the file system: every component below rootDir must exist and not be a symlink
-	off      map[string]bool
-}
-
-// rule says whether a rule is on (the mutants of the proof switch one off).
-func (f *proofFilter) rule(name string) bool { return !f.off[name] }
-
-var proofVersion = regexp.MustCompile(`^/v[0-9]+\.[0-9]+(/.*)$`)
-
-var (
-	proofImage    = regexp.MustCompile(`^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$`)
-	proofUser     = regexp.MustCompile(`^[1-9][0-9]*(:[0-9]+)?$`)
-	proofCreateNm = regexp.MustCompile(`^(cirak-(ws|px|clean|export)-ws_[a-z2-7]{26}(-new|-old)?|cirak-cn-[a-z2-7]{26})$`)
-	proofNetNm    = regexp.MustCompile(`^cirak-(ws|eg)-ws_[a-z2-7]{26}$`)
-)
-
-// proofTargets are the container paths the provider mounts (BuildBody) and nothing else.
-var proofTargets = map[string]bool{
-	"/work": true, "/home/ws/.claude": true, "/home/ws/.claude/settings.json": true, GitConfigPath: true, ContainerCache: true, "/run/secrets/opencode": true,
-	wsrun.CodeDataDir: true, AppsMount: true,
-}
-
-// admit says which rule refuses a call, or "" when it passes.
-func (f *proofFilter) admit(method, rawPath, rawQuery string, body []byte) string {
-	path := rawPath
-	if m := proofVersion.FindStringSubmatch(rawPath); m != nil {
-		path = m[1]
-	}
-	q, err := url.ParseQuery(rawQuery)
-	if err != nil {
-		return "query"
-	}
-	if f.rule("allowlist") && (!allowed(method, path) || method == "DELETE" && len(q) > 0 || reRename.MatchString(path) && !renameQueryOK(path, q) || reTop.MatchString(path) && !topQueryOK(q) ||
-		reStats.MatchString(path) && !statsQueryOK(q) || reUpdate.MatchString(path) && len(q) > 0 || path == "/events" && !eventsQueryOK(q)) {
-		return "allowlist"
-	}
-	if f.rule("update-body") && reUpdate.MatchString(path) && !updateBodyOK(body) {
-		return "update-body"
-	}
-	switch {
-	case method == "POST" && path == "/containers/create":
-		if f.rule("name-query") && (len(q) != 1 || !proofCreateNm.MatchString(q.Get("name"))) {
-			return "name-query"
-		}
-		return f.createBody(body)
-	case method == "POST" && path == "/networks/create":
-		return f.networkBody(body)
-	case method == "POST" && reExecNew.MatchString(path):
-		return f.execBody(body)
-	}
-	return ""
-}
-
-func decodeOne(raw []byte, strict bool) (map[string]any, bool) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	var b map[string]any
-	if dec.Decode(&b) != nil || strict && dec.More() {
-		return nil, false
-	}
-	return b, true
-}
-
-// networkBody admits the body of a workspace's network: the four keys CreateNetwork sends, a bridge, an own name.
-func (f *proofFilter) networkBody(raw []byte) string {
-	b, ok := decodeOne(raw, f.rule("body-json"))
-	if !ok {
-		return "network-body"
-	}
-	if !f.rule("network-body") {
-		return ""
-	}
-	for k := range b {
-		switch k {
-		case "Name", "Driver", "Internal", "Labels":
-		default:
-			return "network-body"
-		}
-	}
-	if n, _ := b["Name"].(string); !proofNetNm.MatchString(n) || b["Driver"] != "bridge" {
-		return "network-body"
-	}
-	return ""
-}
-
-// execBody admits the body of an exec: the seven keys of ExecBody and nothing else (no Privileged, no User, no Detach).
-func (f *proofFilter) execBody(raw []byte) string {
-	b, ok := decodeOne(raw, f.rule("body-json"))
-	if !ok {
-		return "exec-body"
-	}
-	if !f.rule("exec-body") {
-		return ""
-	}
-	for k := range b {
-		switch k {
-		case "AttachStdin", "AttachStdout", "AttachStderr", "Tty", "Env", "WorkingDir", "Cmd":
-		default:
-			return "exec-body"
-		}
-	}
-	return ""
-}
-
-// createBody admits the body of a workspace's container: the keys of section 7.3, required and closed, the flags that make it small, and bind sources inside the state directory.
-func (f *proofFilter) createBody(raw []byte) string {
-	b, ok := decodeOne(raw, f.rule("body-json"))
-	if !ok {
-		return "body-json"
-	}
-	for k := range b {
-		switch k {
-		case "Image", "User", "Labels", "Env", "HostConfig":
-		default:
-			if f.rule("body-key") {
-				return "body-key"
-			}
-		}
-	}
-	if f.rule("image") {
-		if img, _ := b["Image"].(string); !proofImage.MatchString(img) {
-			return "image"
-		}
-	}
-	if f.rule("user") {
-		if u, _ := b["User"].(string); !proofUser.MatchString(u) {
-			return "user"
-		}
-	}
-	hc, _ := b["HostConfig"].(map[string]any)
-	if hc == nil {
-		return "required"
-	}
-	if f.rule("required") {
-		for _, k := range []string{"NetworkMode", "CapDrop", "ReadonlyRootfs", "Mounts"} {
-			if _, ok := hc[k]; !ok {
-				return "required"
-			}
-		}
-	}
-	for k, v := range hc {
-		switch k {
-		case "NetworkMode":
-			if s, _ := v.(string); f.rule("network-mode") && !strings.HasPrefix(s, "cirak-ws-") && !strings.HasPrefix(s, "cirak-eg-") {
-				return "network-mode"
-			}
-		case "CapDrop":
-			if f.rule("capdrop") && mustJSON(v) != `["ALL"]` {
-				return "capdrop"
-			}
-		case "ReadonlyRootfs":
-			if f.rule("readonly") && v != true {
-				return "readonly"
-			}
-		case "Tmpfs", "PidsLimit", "Memory", "MemorySwap", "NanoCpus", "RestartPolicy":
-		case "Mounts":
-			ms, _ := v.([]any)
-			for _, m := range ms {
-				if why := f.mount(m); why != "" {
-					return why
-				}
-			}
-		default: // Privileged, PidMode, IpcMode, UsernsMode, CapAdd, Devices, Binds, SecurityOpt, Sysctls, PortBindings, VolumesFrom, ...: nothing else
-			if f.rule("hostconfig-key") {
-				return "hostconfig-key"
-			}
-		}
-	}
-	return ""
-}
-
-// mount admits one mount: a bind with the four keys, a known target, a source in the state directory (or the read-only parts directory) that is not reached through a symlink.
-func (f *proofFilter) mount(m any) string {
-	mm, _ := m.(map[string]any)
-	if f.rule("mount-type") && mm["Type"] != "bind" {
-		return "mount-type"
-	}
-	for k := range mm {
-		switch k {
-		case "Type", "Source", "Target", "ReadOnly":
-		default:
-			if f.rule("mount-key") {
-				return "mount-key"
-			}
-		}
-	}
-	src, _ := mm["Source"].(string)
-	tgt, _ := mm["Target"].(string)
-	inState := strings.HasPrefix(src, f.stateDir+"/")
-	isApps := f.appsDir != "" && src == f.appsDir && tgt == AppsMount && mm["ReadOnly"] == true
-	if f.rule("mount-source") && (!(inState || isApps) || strings.Contains(src, "..") || !filepath.IsAbs(src) || filepath.Clean(src) != src) {
-		return "mount-source"
-	}
-	if f.rule("mount-target") && !proofTargets[tgt] {
-		return "mount-target"
-	}
-	if f.rule("mount-link") && f.rootDir != "" && !noSymlinkBelow(f.rootDir, src) {
-		return "mount-link"
-	}
-	return ""
-}
-
-// noSymlinkBelow looks at the file system: every component of src below root exists and is not a symlink. (A check at one moment: between it and the daemon's own resolution at the container's
-// START there is a window a compromised Cirak could use if it can swap a path: the record names it and DF-1 gates the start too. This test cannot show the window.)
-func noSymlinkBelow(root, src string) bool {
-	rel, err := filepath.Rel(root, src)
-	if err != nil || strings.HasPrefix(rel, "..") {
-		return false
-	}
-	cur := root
-	for _, part := range strings.Split(rel, string(filepath.Separator)) {
-		cur = filepath.Join(cur, part)
-		fi, err := os.Lstat(cur)
-		if err != nil || fi.Mode()&os.ModeSymlink != 0 {
-			return false
-		}
-	}
-	return true
-}
-
-// serveProofFilter listens on sock and forwards what passes to upstream (the fake daemon's socket).
-func serveProofFilter(t *testing.T, sock, upstream string, f *proofFilter) {
+// serveProofFilter listens on sock and forwards what passes to upstream (the fake daemon's socket), through the production handler.
+func serveProofFilter(t *testing.T, sock, upstream string, f *Filter) {
 	t.Helper()
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fwd := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", upstream)
-	}}}
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-		key := r.Method + " " + r.URL.Path
-		if why := f.admit(r.Method, r.URL.Path, r.URL.RawQuery, body); why != "" {
-			f.mu.Lock()
-			f.refused = append(f.refused, key+" ("+why+")")
-			f.rules = append(f.rules, why)
-			f.mu.Unlock()
-			http.Error(w, `{"message":"refused by the filter"}`, http.StatusForbidden)
-			return
-		}
-		f.mu.Lock()
-		f.admitted = append(f.admitted, key)
-		f.mu.Unlock()
-		req, _ := http.NewRequestWithContext(r.Context(), r.Method, "http://daemon"+r.URL.RequestURI(), bytes.NewReader(body))
-		req.Header = r.Header.Clone()
-		resp, err := fwd.Do(req)
-		if err != nil {
-			http.Error(w, "upstream", http.StatusBadGateway)
-			return
-		}
-		defer resp.Body.Close()
-		for k, v := range resp.Header {
-			w.Header()[k] = v
-		}
-		w.WriteHeader(resp.StatusCode)
-		_, _ = io.Copy(w, resp.Body)
-	})}
+	srv := &http.Server{Handler: f.Handler(upstream)}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 }
 
 // filteredRig is newRig with the provider's socket being the filter's: the provider never sees the daemon's own socket.
-func filteredRig(t *testing.T, mod func(*proofFilter), cfgMod func(*Config)) (*rig, *proofFilter, string) {
+func filteredRig(t *testing.T, mod func(*Filter), cfgMod func(*Config)) (*rig, *Filter, string) {
 	t.Helper()
 	d := newFakeDaemon(t)
 	d.ImageStays = true
@@ -305,7 +44,7 @@ func filteredRig(t *testing.T, mod func(*proofFilter), cfgMod func(*Config)) (*r
 	sockDir := t.TempDir()
 	filterSock := filepath.Join(sockDir, "filter.sock")
 	f.socket(filterSock, 1005)
-	pf := &proofFilter{stateDir: state, off: map[string]bool{}}
+	pf := &Filter{stateDir: state, off: map[string]bool{}}
 	if mod != nil {
 		mod(pf)
 	}
@@ -400,7 +139,7 @@ func TestTheProvidersWholeFlowPassesAClosedFilter(t *testing.T) {
 // proof would have refused every workspace with parts: found while closing the shapes.)
 func TestTheFilterAdmitsTheReadOnlyPartsMountAndNoOtherSourceOutsideTheStateDirectory(t *testing.T) {
 	const apps = "/var/lib/cirak/apps/pin"
-	_, pf, sock := filteredRig(t, func(f *proofFilter) { f.appsDir = apps }, nil)
+	_, pf, sock := filteredRig(t, func(f *Filter) { f.appsDir = apps }, nil)
 	body := func(src string, ro bool) string {
 		b := bodyJSON(t, "")
 		b["HostConfig"].(map[string]any)["Mounts"] = []any{map[string]any{"Type": "bind", "Source": src, "Target": AppsMount, "ReadOnly": ro}}
@@ -523,13 +262,13 @@ func TestEachRuleOfTheFilterIsTheOnlyThingThatRefusesItsCall(t *testing.T) {
 		seen[h.rule] = true
 		up, n := countingUpstream(t)
 		sock := filepath.Join(t.TempDir(), "f.sock")
-		serveProofFilter(t, sock, up, &proofFilter{stateDir: state, off: map[string]bool{h.rule: true}})
+		serveProofFilter(t, sock, up, &Filter{stateDir: state, off: map[string]bool{h.rule: true}})
 		if got := proofCall(t, sock, h.method, h.path, h.body); got == http.StatusForbidden || *n != 1 {
 			t.Errorf("rule %q off: %q was still refused (%d) or did not reach the daemon (%d): another rule refuses it too, so this rule is not tested by it", h.rule, h.name, got, *n)
 		}
 		up2, n2 := countingUpstream(t)
 		sock2 := filepath.Join(t.TempDir(), "f2.sock")
-		serveProofFilter(t, sock2, up2, &proofFilter{stateDir: state, off: map[string]bool{}})
+		serveProofFilter(t, sock2, up2, &Filter{stateDir: state, off: map[string]bool{}})
 		if got := proofCall(t, sock2, h.method, h.path, h.body); got != http.StatusForbidden || *n2 != 0 {
 			t.Errorf("rule %q: the whole filter let %q through (%d, %d reached)", h.rule, h.name, got, *n2)
 		}
@@ -541,12 +280,12 @@ func TestEachRuleOfTheFilterIsTheOnlyThingThatRefusesItsCall(t *testing.T) {
 
 // The exec body the provider really sends passes the closed shape, and the exec calls it makes are the only ones.
 func TestTheProvidersOwnExecBodyPassesTheClosedShape(t *testing.T) {
-	f := &proofFilter{stateDir: state, off: map[string]bool{}}
+	f := &Filter{stateDir: state, off: map[string]bool{}}
 	raw, err := json.Marshal(ExecBody{AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: false, Env: []string{"A=b"}, WorkingDir: "/work", Cmd: []string{"claude"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if why := f.admit("POST", "/v1.52/containers/cirak-ws-ws_aaaaaaaaaaaaaaaaaaaaaaaaaa/exec", "", raw); why != "" {
+	if why := f.Admit("POST", "/v1.52/containers/cirak-ws-ws_aaaaaaaaaaaaaaaaaaaaaaaaaa/exec", "", raw); why != "" {
 		t.Errorf("the provider's own exec body was refused by %q", why)
 	}
 }
@@ -567,7 +306,7 @@ func TestASymlinkInTheTreeCirakWritesIsRefusedByAFilterThatLooksAtTheFiles(t *te
 	if err := os.Symlink("/", filepath.Join(root, "ws_real", "claude")); err != nil { // a directory inside a workspace that is a link to /
 		t.Fatal(err)
 	}
-	f := &proofFilter{stateDir: root, rootDir: root, off: map[string]bool{}}
+	f := &Filter{stateDir: root, rootDir: root, off: map[string]bool{}}
 	for _, c := range []struct {
 		name, src string
 		want      bool
