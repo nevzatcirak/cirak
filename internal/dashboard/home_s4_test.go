@@ -267,3 +267,20 @@ func TestS4AgentPathsAreOfTheClosedShapesOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestS4TextsFromTheOutsideAreCleanedAndCapped(t *testing.T) {
+	m := s4Agents()
+	m.Rows[0].Workspaces[0].Agents[0].Title = "  line one\n\tline   two " + strings.Repeat("x", 200)
+	_, page := getProjects(t, m, "/projects/login-keycloak/main/kindi")
+	home := s4Home(t, &fakeSource{}, &m, Options{})
+	for name, body := range map[string]string{"agent page": page, "Home": home} {
+		if !strings.Contains(body, "line one line two ") || strings.Contains(body, strings.Repeat("x", 81)) {
+			t.Errorf("%s: the job title is not cleaned and cut at 80 characters", name)
+		}
+	}
+	q := strings.Repeat("q", 300)
+	body := s4Home(t, &fakeSource{rows: []Session{{Harness: "opencode", ID: "ses_q", Title: "T", Root: "/srv/a/q", State: "waiting_for_input", WaitingQuestion: q, LastActivity: v2Now}}}, nil, Options{})
+	if strings.Contains(body, strings.Repeat("q", 141)) || !strings.Contains(body, strings.Repeat("q", 100)) {
+		t.Error("the question is not cut at 140 characters")
+	}
+}
