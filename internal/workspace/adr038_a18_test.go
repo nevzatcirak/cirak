@@ -21,7 +21,7 @@ func TestADR038A18KeepsTheClaudeSignInInThePersonsOwnVolume(t *testing.T) {
 		"## 7. API keys", "stay in the profiles", "DQ-CL-1", "DQ-CL-2", "DQ-CL-3", "DQ-CL-4", "DQ-CL-5", "No product code is written by this record.", "`claude_oauth_token`", "`claude_credentials`",
 		// FIX-2426 (task #2429, P2-1..3 of #2427 and the audit handed over)
 		"`ANTHROPIC_AUTH_TOKEN`", "`ANTHROPIC_API_KEY`", "`apiKeyHelper`", "`CLAUDE_CODE_USE_BEDROCK`", "an empty working directory", "exit code 0 means some credential",
-		"`<state>/<id>/claude/.credentials.json`", "`<state>/<id>/profile/`", "the session history stays where it is", "one machine is one person's",
+		"`<state>/<id>/claude/.credentials.json`", "`<state>/<id>/profile/`", "**The session history stays where it is**", "one machine is one person's",
 		"`internal/profiles/connect.go`", "`internal/workspace/docker/profile.go`", "`internal/workspace/wsrun/run.go`", "`internal/workspace/docker/body.go`", "`internal/dashboard/connections.go`",
 		"ADR-038 A4's Claude Connect is not built as planned", "ADR-042's plan to send a token to a machine is dropped"} {
 		if !strings.Contains(s, w) {

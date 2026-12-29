@@ -40,10 +40,25 @@ D185 says a read-only check of today's D90 code runs elsewhere; this record does
 - The console's Connect (ADR-038 A4) has two Claude accounts, `claude` and `claude_login`, run in throwaway `cirak-cn-` containers, whose result goes into the profile store.
 - The Docker client's allowlist has **no `/volumes` route**: Cirak cannot list or inspect a volume today.
 
-Each of these puts the token in a place Cirak writes or holds. D185 (P1) ends them for a Claude subscription.
+The audit of the project's other chat, handed over by the desk (#2429), each line checked here against `main`:
+
+| Where | What the code does |
+|---|---|
+| `internal/profiles/connect.go` (`AccountSecret`) | the profile store holds the Claude accounts as `claude_oauth_token` and `claude_credentials` |
+| `internal/workspace/docker/profile.go` (option B) | the stored login is written as `<state>/<id>/claude/.credentials.json` of each new workspace (0600), a copy per workspace |
+| `internal/workspace/docker/profile.go` (option A) | the stored token is rendered into the workspace's private `<state>/<id>/profile/` and bound read-only at `/run/secrets/claude_oauth_token`, a copy per workspace |
+| `internal/workspace/wsrun/run.go` (`ClaudeTokenFile`, `ClaudeTokenEnv`) | the wrapper reads that file and puts `CLAUDE_CODE_OAUTH_TOKEN` into the child's environment |
+| `internal/workspace/docker/body.go` (`BuildBody`) | the claude directory is a bind of a **per-workspace host directory**, not a volume |
+| `internal/dashboard/connections.go` (`connAccounts`) | the console's card offers the two Claude rows that lead to storing a token |
+
+Each of these puts the token in a place Cirak writes or holds. D185 (P1) ends them for a Claude subscription. Two plans go with them (the desk, #2429):
+**ADR-038 A4's Claude Connect is not built as planned**, and **ADR-042's plan to send a token to a machine is dropped**.
 
 ## 3. The volume
 
+- **One person per machine, until owners exist:** ADR-044's owners are not built; today every workspace has the owner `default`, so there is **one volume for the machine** and
+  **one machine is one person's** for a Claude subscription. A second person on the same machine must not sign in there (D185 (3): a shared machine never shares a Claude account); the
+  card says so next to the sign-in. Per-person volumes come with owners.
 - **Name:** `cirak-claude-<owner>`, with `<owner>` the ADR-044 owner (today only `default`). It is a named volume of the rootless workspace daemon, so its files belong to that daemon's
   user, not to the Bridge's: the Bridge's user **cannot read them** by the operating system's rules, which is stronger than a promise.
 - **Who may mount it:** only containers of that owner's workspaces, at `/home/ws/.claude`, with `CLAUDE_CONFIG_DIR` set to it. Never a proxy, cleaner or export container, never another
@@ -85,15 +100,26 @@ On a fail, the fallback is one volume per workspace, signed in once each (more s
 - **What Cirak learns:** before it starts a Claude job, and on the console's card, Cirak runs `claude auth status` in the person's container with stdout and stderr thrown away, and
   reads the **exit code only**: 0 is "signed in", 1 "not signed in", "ended" is 1 after an earlier 0. It does not read the JSON (DQ-CL-2: the date `loginExpiresAt` would allow a warning
   before the end).
+- **What exit code 0 means:** some credential, not necessarily the person's sign-in. In the authentication order (https://code.claude.com/docs/en/authentication, "Authentication
+  precedence") these rank **above** a `/login` sign-in: the cloud switches `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` and `CLAUDE_CODE_USE_FOUNDRY`; `ANTHROPIC_AUTH_TOKEN`;
+  `ANTHROPIC_API_KEY`; the output of an `apiKeyHelper` (a setting allowed in **any** settings file, a repository's `.claude/settings.json` included); `CLAUDE_CODE_OAUTH_TOKEN`; Anthropic profile
+  and federation credentials; and an API key that `/login` saved. So exit code 0 means some credential: before a job that is enough (an API key profile may run it); for the move
+  of section 6 it is not, and that check runs as section 6 says.
 - **A job when not signed in** is refused before it starts, with the sentence "Claude is not signed in for you: sign in once (how)". Nothing is retried with another credential.
 
 ## 6. The move away from the stored token
 
 1. **The new path first** (slices CL1 to CL3): the volume, the status and the sign-in exist, and the card shows "Claude: signed in / not signed in".
-2. **The trap:** `CLAUDE_CODE_OAUTH_TOKEN` **ranks above** a `/login` sign-in (P6). While option A still sets it, a job uses the stored token, not the volume. So the check that the new
-   sign-in works runs `claude auth status` **without** that variable and without the seeded file.
+2. **The trap:** `CLAUDE_CODE_OAUTH_TOKEN` **ranks above** a `/login` sign-in (P6), and so do the other sources of section 5. While option A still sets it, a job uses the stored
+   token, not the volume. So the check that the new sign-in works runs `claude auth status` in a throwaway container of the person with: an environment that sets **none** of the
+   variables of section 5; `CLAUDE_CONFIG_DIR` the volume and nothing bound over it (no rendered `settings.json`, so no `apiKeyHelper` of ours); an empty working directory (not `/work`,
+   so no repository's settings); no `/run/secrets`. Only then is its exit code 0 the sign-in in the volume (or a key the person chose to save there with `/login`, which is theirs).
 3. **Then, and only then:** when that check says 0, Cirak stops binding the stored token and the seed, writes an audit line, and the stored secret is **deleted only after** that, through
    the profile store's own delete. A failed or missing sign-in keeps the stored token in use.
+   **The copies go too**, in the same step and after the same check: each workspace's `<state>/<id>/claude/.credentials.json` (option B's seed, which the CLI may have refreshed in
+   place) and the rendered token file in each workspace's `<state>/<id>/profile/` (option A). Each removal is an audit line naming the workspace, never the content.
+   **The session history stays where it is**: `<state>/<id>/claude/projects/` is the very directory section 3 binds over the volume, so nothing moves; that directory's `history.jsonl` and other files stay in the
+   host directory and are not copied into the volume, because Cirak puts no file in the volume.
 4. **The console:** the profile page offers no Claude subscription token field for a new entry and no Claude Connect button; an existing stored one shows "in use until you sign in once"
    and its end date.
 5. **The maintainer's host** has a stored token today that **ends on 26 January**. Until the maintainer signs in once, those jobs keep using it; the card says "sign in once before 26 January". If
@@ -114,14 +140,15 @@ use the untrusted template. `claude auth logout` ends the sign-in everywhere." A
 ## 9. Design questions
 
 - **DQ-CL-1 (where to sign in).** Recommended: both; the printed command first (no relay through Cirak), the workspace terminal as the convenience.
-- **DQ-CL-2 (more than yes or no).** May Cirak read the date `loginExpiresAt` from `claude auth status` to warn before a login ends? Recommended: yes, that one field, later; the first slice reads
-  the exit code only.
+- **DQ-CL-2 (more than yes or no).** May Cirak read the date `loginExpiresAt`, and the field `authMethod` (`claude.ai` for a sign-in), from `claude auth status`? The date would warn
+  before a login ends; `authMethod` would tell a sign-in from a key without the clean environment of section 6. Recommended: yes, those two fields only, later; the first slice reads the
+  exit code only, in the clean environment.
 - **DQ-CL-3 (the untrusted template).** Recommended: no volume in `untrusted` (it cannot run a Claude subscription job); an API key profile works there.
 - **DQ-CL-4 (sharing across containers).** If the live steps of section 4 fail: one volume per workspace (recommended fallback) or a lock of our own around Claude in the container
   (not recommended: it is a change of the program's behaviour by wrapping).
 - **DQ-CL-5 (earlier decisions).** D99 (logins obtained in the console, no terminal step) and ADR-038 A4's Claude Connect meet D185 (2). Recommended: D99 stays for GitHub and OpenCode and
-  is narrowed for Claude to this record's one sign-in; A4's `claude` and `claude_login` accounts and the `cirak-cn-` helper for them leave; PR #1867 (A9) keeps its layers and drops its
-  gateway option.
+  is narrowed for Claude to this record's one sign-in; A4's `claude` and `claude_login` accounts and the `cirak-cn-` helper for them leave (the desk has settled that A4's Claude Connect is not built as planned, and that ADR-042's
+  token to a machine is dropped); PR #1867 (A9) keeps its layers and drops its gateway option.
 
 ## 10. Slices
 
