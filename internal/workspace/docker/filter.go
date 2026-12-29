@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -129,6 +130,8 @@ var (
 	reFilterStop = regexp.MustCompile(`^/containers/cirak-(ws|px|clean|export)-ws_[a-z2-7]{26}/stop$`)
 	reFilterNm   = regexp.MustCompile(`^cirak-(ws|px|clean|export)-(ws_[a-z2-7]{26})(-new|-old)?$`)
 	reFilterEg   = regexp.MustCompile(`^cirak-eg-ws_[a-z2-7]{26}$`)
+	reTmpfsSize  = regexp.MustCompile(`^size=([0-9]{1,10})([kmg])$`)
+	reFilterLbl  = regexp.MustCompile(`^cirak\.[a-z]+=[A-Za-z0-9._:-]{1,128}$`)
 	reTmpfsOpts  = regexp.MustCompile(`^[a-z0-9=,]{1,128}$`)
 )
 
@@ -170,7 +173,7 @@ func listQueryOK(q url.Values) bool {
 		return false
 	}
 	for _, l := range fl["label"] {
-		if !regexp.MustCompile(`^cirak\.[a-z]+=[A-Za-z0-9._:-]{1,128}$`).MatchString(l) {
+		if !reFilterLbl.MatchString(l) {
 			return false
 		}
 	}
@@ -219,7 +222,13 @@ func (f *Filter) networkBody(raw []byte) string {
 			return "network-body"
 		}
 	}
-	if n, _ := b["Name"].(string); !filterNetNm.MatchString(n) || b["Driver"] != "bridge" {
+	n, _ := b["Name"].(string)
+	if !filterNetNm.MatchString(n) || b["Driver"] != "bridge" {
+		return "network-body"
+	}
+	// a workspace's own network is internal (its only way out is its proxy) and the egress network is the one that is not: the key is required and must be that boolean (review #2487 P2-1)
+	internal, ok := b["Internal"].(bool)
+	if !ok || strings.HasPrefix(n, "cirak-ws-") != internal {
 		return "network-body"
 	}
 	return ""
@@ -301,9 +310,9 @@ func (f *Filter) createBody(raw []byte, name string) string {
 	if hc == nil {
 		return "required"
 	}
-	id := "" // the workspace the container belongs to, from its name: its network and every bind source must be its own (review #2464 P3-3)
+	id, kind := "", "" // the workspace the container belongs to, from its name: its network and every bind source must be its own (review #2464 P3-3)
 	if m := reFilterNm.FindStringSubmatch(name); m != nil {
-		id = m[2]
+		kind, id = m[1], m[2]
 	}
 	cn := strings.HasPrefix(name, "cirak-cn-")
 	if f.rule("required") {
@@ -324,7 +333,19 @@ func (f *Filter) createBody(raw []byte, name string) string {
 		switch k {
 		case "NetworkMode":
 			s, _ := v.(string)
-			own := s == "none" || id != "" && (s == "cirak-ws-"+id || s == "cirak-eg-"+id) || cn && reFilterEg.MatchString(s) || id == "" && !cn && (strings.HasPrefix(s, "cirak-ws-") || strings.HasPrefix(s, "cirak-eg-")) // an unnamed create is the name rule's to refuse
+			var own bool
+			switch {
+			case cn:
+				own = reFilterEg.MatchString(s) // the login helper joins the egress network of the workspace it logs in for (it has no id of its own in its name)
+			case id == "":
+				own = strings.HasPrefix(s, "cirak-ws-") || strings.HasPrefix(s, "cirak-eg-") // an unnamed create is the name rule's to refuse
+			case kind == "ws":
+				own = s == "none" || s == "cirak-ws-"+id // a harness container never sits on the egress network: its only way out is its proxy
+			case kind == "px":
+				own = s == "cirak-ws-"+id // the proxy is made on the workspace network; the Bridge joins it to the egress network by its own connect call
+			default: // the cleaner and the exporter have no network
+				own = s == "none"
+			}
 			if f.rule("network-mode") && !own {
 				return "network-mode"
 			}
@@ -473,7 +494,17 @@ func tmpfsOK(v any, cn bool) bool {
 			if t == "suid" {
 				return false
 			}
-			size = size || strings.HasPrefix(t, "size=")
+			if strings.HasPrefix(t, "size=") {
+				m := reTmpfsSize.FindStringSubmatch(t)
+				if m == nil {
+					return false
+				}
+				n, _ := strconv.ParseInt(m[1], 10, 64)
+				if unit := map[string]int64{"k": 1 << 10, "m": 1 << 20, "g": 1 << 30}[m[2]]; n < 1 || n*unit > 4<<30 {
+					return false // a size, in a unit, of at most 4 GiB
+				}
+				size = true
+			}
 		}
 		if !size {
 			return false
