@@ -21,6 +21,7 @@ type WorkspaceRow struct {
 	ID       string
 	Name     string
 	Template string
+	Project  string // CONSOLE-S3: the registry name of the project the workspace is bound to; empty: none ("No project")
 
 	Record      string // the Bridge's record: creating, running, stopped, dormant, deleted, failed, unknown
 	Daemon      string // the provider's word, same set

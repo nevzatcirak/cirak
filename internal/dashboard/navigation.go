@@ -71,7 +71,6 @@ func navSection(active string, profiles, workspaces, projects, signin bool) []na
 		if workspaces {
 			add("Workspaces", workspacesRoute, "workspaces")
 		}
-		add("Catalog", "/catalog", "catalog")
 	case "history":
 		add("Sessions", "/sessions", "sessions")
 		add("Executions", "/executions", "executions")
