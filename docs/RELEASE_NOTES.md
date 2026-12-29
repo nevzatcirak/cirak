@@ -3,7 +3,52 @@
 Operator-facing changes that need an action on upgrade. The GitHub release page carries the generated changelog; this file carries what an
 operator must do.
 
-## v0.1.0-rc.27 (not cut yet: what main will hold)
+## v0.1.0-rc.28 (not cut yet: what main will hold)
+
+This part is written for the person who runs Cirak.
+
+### Before you upgrade
+
+1. **From rc.27, `cirak upgrade --channel rc` works.** Nothing has to be named. (From rc.26 or older, name the version, as the notes of rc.27 say.)
+2. **Nothing else.** No file needs to be copied and nothing is switched on by the upgrade. The settings, your workspaces, agents and published branches, the sign-in of the console and the files of the job record stay as they are. rc.28 reads the configuration of rc.27 without a change.
+
+### What you will see
+
+**The console looks as it was drawn.** The same four places (Home, Projects, History, Settings), now with one size of title, one shape of button and the small text where the drawings put it. Home says in one line what needs your yes, and shows what is working now and what finished today; a page of a project shows each agent with its face, its work and a word at the right (Working, Done, Idle, or Merge when a request waits for you). On a computer the title of Home is large; on a phone the bar is at the bottom.
+
+**History is a page now.** Open History to see one day at a time (today and the last 90 days): a lane for each agent with its runs, waits and failures along the day, and the day's events below, newest first; an event opens its job. It is made from the job record of rc.27, so the days before the upgrade that rc.27 had already written are there. The earlier overview of sessions and executions is folded into the foot of this page.
+
+**The page of one agent and its Changes tab.** An agent has a page of its own: what it is doing, what it did, and a tab with the files it changed, written as a sentence ("Hopper changed 3 files").
+
+**Merging from the console, when you have said it may be asked.** In a project's publishing settings you can set merging to **ask**. A request that waits for you shows on Home as one sentence ("All checks passed. The pull request changes 3 files in cirak."), with **Merge**, **See 3 files** and **Decline**; what Cirak checked is folded under "What Cirak checks". Pressing Merge makes Cirak check everything again, and it merges only if every check still holds. A request is good for 30 minutes and at most ten wait at once. **There is no "allow" level** (it is refused), and **Chat cannot make a merge request yet**: the console is ready for it, the Chat tool is not there.
+
+**A message can wait for an agent.** Chat can leave a message for an agent that is busy: it is sent when the agent has finished, or, if the run was interrupted or the Bridge restarted, it is held until Chat decides (send it now, or take it back). One message waits for each session, and a message lives 30 minutes. The text is kept only while it waits and is never written to the audit trail or shown in a session's status.
+
+**A stopped workspace says why it will not start.** When a start is refused because the server is short of room, the console writes the numbers ("The server has 9 GB free; starting this needs 2 GB.", or how many starts of the hour are used, or how many workspaces the server may have). A start needs `workspace.start_min_free_gib` GiB free (the default is 2; it is for Docker workspaces only). Before you press anything, Health has a row **Disk for workspaces**, Settings shows the **Server health** word, and every page shows a chip in the top bar when the room is short.
+
+**Settings reads more plainly.** Signing in says "By your proxy" when a proxy guards the console and shows no login of its own; Machines is left out of Settings; a project's state is a plain word or nothing.
+
+**Checked before more than one person comes.** Every Chat tool and every console page now asks the same question before it acts, closed unless the answer is yes, and a publication keeps the name of its owner. With one person nothing changes; a second person is still refused.
+
+### What is off in this release
+
+- **The node form** (`server.role`: `node`, `node.listen`, `node.state_dir`) is in this release and is off: the default is `main`, which is Cirak as before. A node opens one page on its own computer (a setup code and a password) and nothing of the Bridge; connecting a node to a main Cirak is not there yet. `cirak config check` refuses every setting of the main form on a node.
+- **The Docker filter** (`cirak docker-filter`) and the **Kubernetes manifests** (`deploy/kubernetes/`) are first parts, experimental, and are used by nothing unless you start them yourself.
+- **Pairing another computer** is still off, with the settings of rc.27.
+
+### Going back to rc.27
+
+- **A merge setting** you made in a project is written in the publishing file, and rc.27 refuses that file ("the switches file is not the shape the Bridge writes"), so publishing stays closed until you set merging back to off before you go back, or remove the file and switch publishing on again.
+- **New settings** are unknown to rc.27, and it refuses to start with them: remove `workspace.start_min_free_gib`, `server.role` and the `node.*` keys before you start rc.27 (they are unset unless you set them).
+- **The job record** and the names of workspaces, agents and branches are the same in both.
+
+### Known limits
+
+- Chat cannot ask for a merge yet, so a request does not appear on Home until it can.
+- Home shows no minutes for what is working now, and a project's agent says only "Working": the console does not know when a run began, so it writes no number it cannot stand behind; the agent's own page has the time.
+- Docker workspaces have not been stopped and started again by this walk-up (it runs without a Docker daemon).
+
+## v0.1.0-rc.27 (released 29 December)
 
 This part is written for the person who runs Cirak.
 
