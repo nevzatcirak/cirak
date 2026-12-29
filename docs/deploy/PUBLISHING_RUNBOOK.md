@@ -1,7 +1,7 @@
 # Publishing an agent's branch
 
 For the person who turns publishing on. What it does: an agent's commits in a **stopped** workspace go to the project's own GitHub repository as a branch the Bridge names itself
-(`cirak/<workspace>/<agent>`), and Chat may ask for a **draft pull request** for it. Never `main`, never by force, and **Cirak never merges**. The Bridge cannot check what this page asks you to do at GitHub; each step says so.
+(`feat/cirak-<workspace>` for a workspace's only agent, `feat/cirak-<workspace>-<agent>` for one of several; the type can be `fix`, `docs`, `refactor`, `test`, `perf` or `chore` too; branches published before keep `cirak/<workspace>/<agent>`), and Chat may ask for a **draft pull request** for it. Never `main`, never by force, and **Cirak never merges**. The Bridge cannot check what this page asks you to do at GitHub; each step says so.
 
 ## 0. What the token can do, said plainly
 
@@ -34,7 +34,7 @@ Copy the token once (`github_pat_...`). A classic token (`ghp_...`) reaches ever
 
 **c. Ruleset on tags.** New tag ruleset, name `protect-tags`, Active, bypass empty, Target: all tags (`~ALL`) or `v*`; tick **Restrict creations**, **Restrict updates**, **Restrict deletions**.
 
-**d. Ruleset on release branches.** New branch ruleset, `protect-release`, Active, bypass empty, Target: include by pattern each branch that publishes or deploys (`release/**`, `gh-pages`); tick **Restrict creations**, **Restrict updates**, **Restrict deletions**. If you instead target **all branches**, add the exclusion **`cirak/**`**: the Bridge makes its branches there.
+**d. Ruleset on release branches.** New branch ruleset, `protect-release`, Active, bypass empty, Target: include by pattern each branch that publishes or deploys (`release/**`, `gh-pages`); tick **Restrict creations**, **Restrict updates**, **Restrict deletions**. If you instead target **all branches**, add the exclusions `feat/cirak-*`, `fix/cirak-*`, `docs/cirak-*`, `refactor/cirak-*`, `test/cirak-*`, `perf/cirak-*` and `chore/cirak-*` (the Bridge's branches now), and **`cirak/**`** while branches published before it live. Do not use `*/` as a shortcut: it would also exclude `release/cirak-x` from this ruleset.
 
 **e. CI.** A pushed branch runs your CI **before a person has read it**. If workflows use secrets, put them in an **Environment** with **Required reviewers**. The Bridge never publishes a change of `.github/` or a CODEOWNERS file.
 
@@ -66,7 +66,7 @@ In the console, **Projects**:
 
 1. In a **new** workspace of the project (not `main` made before agents could share one: that one is "layout 1", see below), let an agent commit a harmless file and **stop the workspace**.
 2. In Chat: `publish_branch` with a `pull_request` title and body (`create_session{project}` tells `can_publish` first).
-3. At GitHub: the branch `cirak/<workspace>/<agent>` and a **draft** pull request. Commit again and publish again: the **same** branch moves on, the **same** pull request is found.
+3. At GitHub: the branch `feat/cirak-<workspace>` (or `<type>/cirak-<workspace>-<agent>`) and a **draft** pull request. Commit again and publish again: the **same** branch moves on, the **same** pull request is found.
 4. The project's page lists the publishes. **Forget this branch** makes the Bridge stop calling it its own; the branch at GitHub stays. Delete the test branch and close the pull request yourself.
 
 ## 4. What you see when something is wrong
@@ -84,6 +84,12 @@ In the console, **Projects**:
 | `publish_workspace_gone`: "this workspace was removed ..." | nothing of it to publish; the branch it published stays at GitHub |
 | `publish_workflow_change` / `publish_codeowners_change` | the branch changes `.github/` or a CODEOWNERS file: push that by hand |
 | `publish_busy`: "this project is being published or removed; try again" | another publication or a removal is in progress: try again in a minute |
-| `publish_remote_changed` | GitHub refused the push (a ruleset, **a token without Contents: Read and write**) or the branch moved; nothing was forced |
+| `publish_remote_changed` | GitHub refused the push (a ruleset, **a token without Contents: Read and write**, a branch of yours called exactly `feat`) or the branch moved; nothing was forced |
+| `publish_type_changed` | the branch is published under another type: leave `type` out, or give the one it has |
+| `publish_name_clash` | the name that follows from this workspace and agent is another one's (`x-y` with `z`, and `x` with `y-z`): rename one |
 
 For developers: the design and the exact words of every answer are listed in [docs/internal/PUBLISHING.md](../internal/PUBLISHING.md).
+
+## Branch names and your rulesets
+
+The Bridge's branches are `<type>/cirak-<workspace>[-<agent>]` now; those published before keep `cirak/<workspace>/<agent>`. **What to check at GitHub:** a ruleset, a branch protection pattern or a CI trigger that names `cirak/**` does not match the new ones. Add the seven exact patterns beside it, `feat/cirak-*`, `fix/cirak-*`, `docs/cirak-*`, `refactor/cirak-*`, `test/cirak-*`, `perf/cirak-*` and `chore/cirak-*`, and keep `cirak/**` while old branches live. A pattern that starts with a star and a slash would also cover branches of yours such as `release/cirak-x`, so the runbook does not use one. **The Bridge never touches a branch it did not make:** it knows its own by its record, not by the name, so a branch of yours called `feat/cirak-something` is not the Bridge's unless the record lists it. A branch of yours with the same name as the one it would make is refused (`publish_name_taken`) and nothing moves. After `cirak publish forget` the branch stays at GitHub, and a freed short name is then refused (`publish_name_taken`) to the other agent until a person deletes that branch. A branch called exactly `feat` (or `fix`, ...) on the remote blocks every `feat/...`: GitHub refuses the push (`publish_remote_changed`); rename it. **A type does not change** for a branch that is published (`publish_type_changed`): leave `type` out, or give the one it has. Two workspaces and agents whose names join into the same words (`x-y` and `z`, `x` and `y-z`) are `publish_name_clash`: rename one.

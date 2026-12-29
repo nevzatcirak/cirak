@@ -1,4 +1,4 @@
-// Cirak theme (ADR-023 A1.6 JS-2, D34): blocking, in the head; sets data-theme from storage before first paint.
+// Cirak theme (ADR-023 A1.6 JS-2, D34): blocking; sets data-theme before first paint.
 (function () {
   'use strict';
   var K = 'cirak-theme', d = document, r = d.documentElement, v = null;
@@ -8,13 +8,15 @@
   } catch (e) { v = null; }
   if (v) { r.setAttribute('data-theme', v); }
   d.addEventListener('DOMContentLoaded', function () {
-    var b = d.getElementById('theme');
-    if (!b) { return; }
-    b.hidden = false; b.removeAttribute('hidden');
-    b.addEventListener('click', function () {
-      var c = r.getAttribute('data-theme') || (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'), n = c === 'light' ? 'dark' : 'light';
-      r.setAttribute('data-theme', n);
-      try { window.localStorage.setItem(K, n); } catch (e) { /* not kept */ }
+    ['theme', 'theme-row'].forEach(function (i) {
+      var b = d.getElementById(i);
+      if (!b) { return; }
+      b.hidden = false; b.removeAttribute('hidden');
+      b.addEventListener('click', function () {
+        var c = r.getAttribute('data-theme') || (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'), n = c === 'light' ? 'dark' : 'light';
+        r.setAttribute('data-theme', n);
+        try { window.localStorage.setItem(K, n); } catch (e) { }
+      });
     });
   });
 })();

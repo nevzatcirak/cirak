@@ -4,27 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Executions - Cirak</title>
-<meta name="description" content="Read-only view of the sessions, executions and audit trail of this Cirak instance.">
+<meta name="description" content="The sessions, executions and audit trail of this Cirak instance.">
 <link rel="stylesheet" href="/dashboard.css">
 <script src="/theme.js"></script>
 </head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
 <header class="topbar"><div class="wrap bar">
-<span class="brand">Cirak</span>
-<details class="menu" id="menu" open data-narrow="60rem"><summary>Menu</summary><div class="menu-body"><nav aria-label="Main"><ul>
-<li><a href="/">Overview</a></li>
-<li><a href="/sessions">Sessions</a></li>
-<li><a href="/audit">Audit</a></li>
-<li><a href="/health">Health</a></li>
+<span class="brand">cirak</span>
+<nav aria-label="Main"><ul>
+<li><a href="/">Home</a></li>
+<li><a href="/catalog">Projects</a></li>
+<li><a href="/sessions" aria-current="page">History</a></li>
+<li><a href="/settings">Settings</a></li>
 </ul></nav>
-<div class="menu-extra">
+<details class="menu" id="menu" open data-narrow="60rem"><summary>More</summary><div class="menu-body"><div class="menu-extra">
 <span class="chip chip--warn" title="Connector token expiry 2026-11-21 18:40:05Z">Token expires in 52 min</span>
 <button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
-<span class="label">Read-only</span>
 </div></div></details>
 <span class="chip chip--warn tok-row" title="Connector token expiry 2026-11-21 18:40:05Z">Token expires in 52 min</span>
-</div></header>
+</div><nav class="wrap subnav" aria-label="This place"><ul>
+<li><a href="/sessions">Sessions</a></li>
+<li><a href="/executions" aria-current="page">Executions</a></li>
+<li><a href="/audit">Audit</a></li>
+</ul></nav></header>
 <main id="content" tabindex="-1" class="wrap">
 <p class="banner" id="stale" role="status" hidden></p>
 

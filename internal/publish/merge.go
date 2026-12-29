@@ -406,7 +406,9 @@ func (m *Merger) run(ctx context.Context, req MergeRequest) (MergeResult, bool) 
 		return m.fail(WordMergeCredentialReject)
 	}
 	defer wipe(tok)
-	f, w := m.gather(ctx, tok, req, e, method)
+	// the branch Cirak opened is the one the record lists for this entry (D168: its own `branch`, or the old name for an entry of before), never a name made from the workspace
+	branch := rec.branchOf(key(req.WorkspaceID, req.Agent), e)
+	f, w := m.gather(ctx, tok, req, e, branch, method)
 	if w != "" {
 		return m.fail(w)
 	}
@@ -645,11 +647,11 @@ func (m *Merger) readPull(ctx context.Context, tok []byte, req MergeRequest, ret
 func hasNext(h http.Header) bool { return strings.Contains(h.Get("Link"), `rel="next"`) }
 
 // gather reads what the rules need: the pull request, the repository, the rules of its base, the checks of its head and the files. A source that cannot be read is a flag, not a guess.
-func (m *Merger) gather(ctx context.Context, tok []byte, req MergeRequest, e entry, method string) (MergeFacts, string) {
+func (m *Merger) gather(ctx context.Context, tok []byte, req MergeRequest, e entry, branch, method string) (MergeFacts, string) {
 	rem := req.Remote
 	base := "/repos/" + rem.Org + "/" + rem.Repo
 	f := MergeFacts{Remote: rem, ExpectedHead: req.ExpectedHead, Method: method,
-		Recorded: RecordedPR{PR: e.PR, Branch: BranchName(e.Name, req.Agent), Commit: e.Commit, Pending: e.Pending}}
+		Recorded: RecordedPR{PR: e.PR, Branch: branch, Commit: e.Commit, Pending: e.Pending}}
 	p, mc, w := m.readPull(ctx, tok, req, true)
 	if w != "" {
 		return f, w

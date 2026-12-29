@@ -731,3 +731,33 @@ func TestEitherSignOfAFurtherPageOfChecksIsEnough(t *testing.T) {
 		r.noPut(t)
 	}
 }
+
+// FIX-2442 (D168): the branch Cirak opened is read from the record's `branch`, never rebuilt from the workspace's name; an entry of before D168 has none and is cirak/<workspace>/<agent>.
+func TestTheBranchCirakOpenedIsTheRecordsOwnAndNotAName(t *testing.T) {
+	for name, c := range map[string]struct {
+		recorded, head, want string
+		merged               bool
+	}{
+		"a D168 branch, recorded and the head of the pull request":   {"feat/cirak-main", "feat/cirak-main", "", true},
+		"a D168 branch with a type":                                  {"fix/cirak-main", "fix/cirak-main", "", true},
+		"a D168 branch recorded, the pull request of the old name":   {"feat/cirak-main", "cirak/main/a1", WordMergeNotOurs, false},
+		"a record from before D168 (no branch), the old name":        {"", "cirak/main/a1", "", true},
+		"a record from before D168, a D168 name on the pull request": {"", "feat/cirak-main", WordMergeNotOurs, false},
+		"a branch that merely looks like ours":                       {"feat/cirak-main", "feat/cirak-main-x", WordMergeNotOurs, false},
+	} {
+		r := newMRig(t)
+		if err := saveRecord(r.dir, mProject, mWS, "main", "a1", func(e *entry) { e.Commit, e.PR, e.Branch = mHead, 7, c.recorded }, r.now); err != nil {
+			t.Fatal(err)
+		}
+		pull := r.f.pullJSON(mHead, nil)
+		pull["head"].(map[string]any)["ref"] = c.head
+		r.f.over["GET /repos/org/repo/pulls/7"] = mresp{body: pull}
+		res := r.merge()
+		if res.Word != c.want || res.Merged != c.merged {
+			t.Errorf("%s: %+v, want word %q merged %v", name, res, c.want, c.merged)
+		}
+		if c.want != "" {
+			r.noPut(t)
+		}
+	}
+}
