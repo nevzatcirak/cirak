@@ -65,6 +65,8 @@ type projAgentView struct {
 	Display, Quiet string
 	// Archive (AGENT-ARCHIVE-BTN) is what the Archive column says: "button" (a stopped workspace, an agent of its own directory), or a sentence; "" when the column is not shown.
 	Archive string
+	// Href (CONSOLE-S4) is the address of the agent's own page.
+	Href string
 }
 
 type projWSView struct {
@@ -150,8 +152,18 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool) []projWSV
 	return out
 }
 
-// displayName is an agent's name as the page says it: the first letter capital (Kindi, Cezeri-2).
+// displayNames are the names of the desk's list that are two words: the id stays `katipcelebi`, the page says "Katip Çelebi" (CONSOLE-S4, the desk's look at Home).
+var displayNames = map[string]string{"katipcelebi": "Katip Çelebi"}
+
+// displayName is an agent's name as the page says it: the first letter capital (Kindi, Cezeri-2), and the two-word names written out.
 func displayName(n string) string {
+	base, suffix := n, ""
+	if i := strings.LastIndexByte(n, '-'); i > 0 && n[i+1:] != "" && strings.Trim(n[i+1:], "0123456789") == "" {
+		base, suffix = n[:i], n[i:]
+	}
+	if w, ok := displayNames[base]; ok {
+		return w + suffix
+	}
 	for i, r := range n {
 		return string(unicode.ToUpper(r)) + n[i+utf8.RuneLen(r):]
 	}

@@ -159,7 +159,7 @@ func TestWriteSurfaceRefusalsNeverTouchEitherSocket(t *testing.T) {
 		{"POST to an unlisted path", wreq("/admin", regJSON), 404, "path", false},
 		{"POST to /projects/x (a page the dashboard serves for GET since LIMITS-FORM: the method is the refusal)", wreq("/projects/shyntr", regJSON), 405, "method", false},
 		{"POST to /projects/", wreq("/projects/", regJSON), 404, "path", false},
-		{"POST to an extra segment", wreq("/projects/shyntr/onboard/x", onbJSON), 404, "path", false},
+		{"POST to an extra segment", wreq("/projects/shyntr/onboard/x/y", onbJSON), 404, "path", false},
 		{"POST with an upper-case path", wreq("/Projects", regJSON), 404, "path", false},
 		{"POST with an encoded slash", wreq("/projects%2Fshyntr%2Fonboard", onbJSON), 404, "path", false},
 		{"POST with a bad project name", wreq("/projects/SHYNTR/onboard", onbJSON), 404, "path", false},

@@ -694,8 +694,24 @@ const projectsPrefix = "/projects/"
 
 const tmplProject = "/projects/{name}"
 
-// matchProjectPath accepts exactly "<name>" with the project name in its closed shape. The upstream path is built from it.
+// tmplProjectAgent is the page of one agent (CONSOLE-S4): GET /projects/{name}/{workspace}/{agent}.
+const tmplProjectAgent = "/projects/{name}/{workspace}/{agent}"
+
+var projectAgentSegment = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
+
+// projectWriteWords are the second segments of the project's write templates (/projects/{name}/onboard, /limits, /publish, /publish/forget): such a path is never read as the page of an agent, so a
+// path that is only a write is not a read as well. A workspace with one of these names has no agent page (it has its page of workspaces).
+var projectWriteWords = map[string]bool{"onboard": true, "limits": true, "publish": true}
+
+// matchProjectPath accepts "<name>" with the project name in its closed shape, or "<name>/<workspace>/<agent>" (CONSOLE-S4: the page of one agent) with each part in its closed shape. The upstream
+// path is built from it.
 func matchProjectPath(rest string) (string, string, string, bool) {
+	if parts := strings.Split(rest, "/"); len(parts) == 3 {
+		if projects.ValidName(parts[0]) != nil || projectWriteWords[parts[1]] || !projectAgentSegment.MatchString(parts[1]) || !projectAgentSegment.MatchString(parts[2]) {
+			return "", "", "", false
+		}
+		return projectsPrefix + rest, tmplProjectAgent, "", true
+	}
 	if projects.ValidName(rest) != nil {
 		return "", "", "", false
 	}

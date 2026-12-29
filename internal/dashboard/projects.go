@@ -132,6 +132,8 @@ type projPage struct {
 	OnePub     *pubOneView    // PUB-3: the card of one project's page
 	NoProject  []noProjectRow // CONSOLE-S3: the workspaces bound to no project
 	NotYet     []notYetRow    // CONSOLE-S3b: the repositories of the catalog that are not a project yet
+	Agent      *agentPageView // CONSOLE-S4: the page of one agent
+	TimeScript bool           // CONSOLE-S4: a <time data-loc> is on the page, so it loads dashboard-time.js
 	PubPage    bool           // CONSOLE-S2: the page is Settings > GitHub publishing (the token and the operator's switch left the list of projects)
 }
 
@@ -188,10 +190,16 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		name := ""
+		name, agentWS, agentName := "", "", ""
 		if one {
 			name = strings.TrimPrefix(r.URL.Path, projectsPrefix)
-			if !projectName(name) {
+			if strings.Contains(name, "/") { // CONSOLE-S4: /projects/<project>/<workspace>/<agent> is the page of one agent
+				var ok bool
+				if name, agentWS, agentName, ok = splitAgentPath(name); !ok {
+					http.NotFound(w, r)
+					return
+				}
+			} else if !projectName(name) {
 				http.NotFound(w, r)
 				return
 			}
@@ -221,7 +229,15 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 			if m.HostMemoryMiB > 0 {
 				v.HostText = "The memory limits of the running workspaces may add up to " + strconv.Itoa(clampInt(m.HostMemoryMiB, 0, 1<<30)) + " MiB (workspace.host_memory_mib)."
 			}
-			if one {
+			if one && agentName != "" {
+				ap, ok := d.agentPageOf(r.Context(), m, name, agentWS, agentName)
+				if !ok {
+					http.NotFound(w, r)
+					return
+				}
+				v.Agent, v.WsScript, v.TimeScript = ap, ap.Acts != nil, ap.LastISO != ""
+				v.Title = ap.Name + " - Cirak"
+			} else if one {
 				found := false
 				for _, row := range rows {
 					if row.Name != name {
@@ -242,6 +258,11 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 						o.Limits = append(o.Limits, lv)
 					}
 					o.Workspaces = projectWorkspaceViews(row.Workspaces, m.ArchiveOn)
+					for wi := range o.Workspaces {
+						for ai := range o.Workspaces[wi].Agents {
+							o.Workspaces[wi].Agents[ai].Href = agentHref(row.Name, o.Workspaces[wi].Name, o.Workspaces[wi].Agents[ai].Name)
+						}
+					}
 					o.Counts = projectCounts(o.Workspaces)
 					v.WsScript = d.attachWorkspaceControls(r.Context(), o.Workspaces)
 					for _, w := range o.Workspaces {
@@ -278,7 +299,7 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 						continue
 					}
 					v.Cards = append(v.Cards, projCard{Name: row.Name, Href: projectsPrefix + row.Name, Remote: capText(row.Remote, maxProjectField), State: capText(row.State, 20),
-						Summary: limitPair(limMemory, ProjectLimit{Value: row.Limits[limMemory].Value}) + " memory, " + strconv.Itoa(clampInt(row.Limits[limCPUs].Value, 0, 1<<20)) + " CPUs"})
+						Summary: limitPair(limMemory, ProjectLimit{Value: row.Limits[limMemory].Value}) + ", " + coresText(row.Limits[limCPUs].Value)})
 				}
 				v.Empty = len(v.Cards) == 0
 				if !publishing {
@@ -323,6 +344,10 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{else}}{{template "pubListCard" .}}{{end}}
 {{else if .Note}}<h1 id="h-main">Projects</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
+{{else if .Agent}}{{with .Agent}}<p class="back"><a href="/">Back to home</a></p>
+<header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="96" height="96">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{if .Craft}}<p class="agent-line">{{.Craft}}, in <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{else}}<p class="agent-line">In <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{end}}<p class="agent-state">{{.State}}{{if .LastISO}}. Last ran <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div></header>
+{{if .Job}}<div class="agent-job"><p class="label">Its job, from Chat</p><p>{{.Job}}</p></div>{{end}}
+<p class="agent-acts">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{template "wsacts" .Acts}}</p>{{end}}
 {{else if .One}}<p class="back"><a href="/projects">All projects</a></p>
 <h1 id="h-main">{{.One.Name}}</h1>
 <p class="label">{{if .One.Counts}}{{.One.Counts}} · {{end}}{{.One.Remote}} · {{.One.State}}</p>
@@ -330,7 +355,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 <div class="ws-head"><h2>{{.Name}}</h2>{{if ne .State "running"}}<span class="chip">{{.State}}</span>{{end}}<span class="ws-tools">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{template "wsacts" .Acts}}</span></div>
 {{if eq .State "stopped"}}<p class="label">Nothing is lost; it starts again when an agent is asked to work in it.</p>{{end}}
 <ul class="arows" aria-label="Agents of {{.Name}}">
-{{$ws := .}}{{range .Agents}}<li class="arow{{if eq .State "Running"}} arow--on{{end}}"><div class="arow-main">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><span class="sname">{{.Display}}</span>{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span><span class="sval{{if eq .State "Running"}} sval--on{{end}}">{{.State}}</span></div>
+{{$ws := .}}{{range .Agents}}<li class="arow{{if eq .State "Running"}} arow--on{{end}}"><div class="arow-main">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><a class="sname" href="{{.Href}}">{{.Display}}</a>{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span><span class="sval{{if eq .State "Running"}} sval--on{{end}}">{{.State}}</span></div>
 <details class="ameta"><summary>Details</summary><p class="label">{{.Directory}} · branch {{.Branch}} · last run {{.LastRun}}</p></details>
 {{if $ws.Arch}}<div class="aarch">{{if eq .Archive "button"}}<details><summary>Archive {{.Name}}</summary>
 <p class="label">Its work is exported first: every commit of its branches and HEAD, its changes and its untracked files. <strong>Not kept:</strong> the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog, the repository's own configuration. Then its directory is removed.</p>
@@ -397,6 +422,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{end}}{{end}}</section>
 </main>
 {{if .Script}}<script src="/{{.ScriptName}}"></script>
+{{end}}{{if .TimeScript}}<script src="/` + scriptTime + `"></script>
 {{end}}{{if .WsScript}}<script src="/` + scriptWsActions + `"></script>
 {{end}}{{if .ArchScript}}<script src="/` + scriptAgents + `"></script>
 {{end}}{{if .PubScript}}<script src="/` + scriptPublish + `"></script>
@@ -554,4 +580,13 @@ func (d *dash) catalogRoute() http.Handler {
 		return d.catalogHandler()
 	}
 	return d.projectsHandler(false)
+}
+
+// coresText is the CPU limit as a person says it: "2 cores" (CONSOLE-S4, from the desk's look at S3b: "4 GB, 2 cores", not "4096 MiB memory, 2 CPUs").
+func coresText(n int) string {
+	n = clampInt(n, 0, 1<<20)
+	if n == 1 {
+		return "1 core"
+	}
+	return strconv.Itoa(n) + " cores"
 }
