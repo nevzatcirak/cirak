@@ -42,7 +42,7 @@ func TestTheRc27PartIsForAPersonAndSaysTheWayUp(t *testing.T) {
 		"`publish_record_damaged`", "is not read by rc.26", // the way back
 		"cirak console login on", "the provider's session stays open",
 		// NOTES-27b (task #2462, P2-1 and P3-5 of #2458): whole sentences, so a word written twice cannot hide a changed one
-		"**Some things moved, so look for them in their new place:** the Catalog tab is gone", "**Stop, Start and Open in VS Code** are on the page of a project",
+		"**Some things moved, so look for them in their new place:** where your projects run in containers, the Catalog tab is gone", "without containers Projects opens the list of repositories as before", "**Stop, Start and Open in VS Code** are on the page of a project",
 		"**publishing to GitHub and its token** are under **Settings**", "a face (or a letter) for each agent", "eighteen names in all",
 		"**Cirak keeps a record of your jobs for 90 days.**", "on a phone they are a bar at the bottom of the screen",
 		"It needs three settings together, `machines.server_key_file`, `machines.host` and `machines.pair_socket`, and the machine listener of rc.26 (`machines.listen` and `machines.registry_file`) set as well",
