@@ -114,6 +114,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "machine" {
 		os.Exit(runMachine(os.Args[2:], envOnly, os.Stdout, os.Stderr))
 	}
+	// ADR-042 A2 N2: `cirak node code` and `cirak node password reset`; files only, as the same user.
+	if len(os.Args) > 1 && os.Args[1] == "node" {
+		os.Exit(runNode(os.Args[2:], envOnly, os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "console" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		code := runConsole(os.Args[2:], productionConsoleDeps(ctx, envOnly, os.Stdout, os.Stderr))
@@ -144,6 +148,12 @@ func main() {
 		log.Fatalf("config key %s names a systemd credential but CREDENTIALS_DIRECTORY is not set: start under systemd with LoadCredential=", u[0])
 	}
 	env := cfgLoaded.res.Get
+	// ADR-042 A2 N0: in the node role nothing of the Bridge starts: no token, no listener, no lock, no socket. The main role goes on below, byte for byte.
+	if np, isNode, key, msg := nodePlanOf(env, inContainerFn(), processHome); msg != "" {
+		log.Fatalf("config key %s: %s", key, msg)
+	} else if isNode {
+		os.Exit(runNodeServe(np, os.Stderr))
+	}
 	token, cfg, err := loadStartup(env)
 	if err != nil {
 		log.Fatal(err)

@@ -65,7 +65,7 @@ type fakeGH struct {
 	pool   *x509.CertPool
 	open   []ghPR
 	next   int
-	create string // how POST answers: "" created; "401", "403", "404", "422", "422exists", "ratelimit", "429", "redirect", "big", "slow", "500", "badjson", "wronghead"
+	create string // how POST answers: "" created; "401", "403", "404", "422", "422exists", "ratelimit", "429", "redirect", "big", "slow", "slowbody", "500", "badjson", "wronghead"
 	list   string // how the list answers: "" as it is; "500", "next", "full"
 	vis    string // how GET /repos/org/repo answers (FIX-W25): "" or "private"; "public", "404", "500", "badjson", "missing"
 	calls  []string
@@ -185,10 +185,22 @@ func (f *fakeGH) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// valid JSON with what a careless reader would accept, then more than the bound of padding: only the bound refuses it
 			_, _ = w.Write([]byte(`{"number": 8, "head": {"ref": "feat/cirak-main"}}` + strings.Repeat(" ", 2<<20)))
 		case "slow":
+			// never an answer: when the client gives up (its close_notify ends the request), the connection is aborted, so no "200 OK" of an ended handler can race the
+			// client's own close and be read as GitHub's answer (FLAKE-PUBLISH-SLOW, task #2483)
 			select {
 			case <-r.Context().Done():
 			case <-time.After(5 * time.Second):
 			}
+			panic(http.ErrAbortHandler)
+		case "slowbody": // the answer begins, and its body stops half way until the client gives up (FLAKE-PUBLISH-SLOW, task #2483)
+			w.WriteHeader(201)
+			_, _ = w.Write([]byte(`{"number": 8, "head": `))
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+			}
+			panic(http.ErrAbortHandler)
 		case "badjson":
 			w.WriteHeader(201)
 			_, _ = w.Write([]byte(`{"number": "eight"}`))
@@ -396,6 +408,7 @@ func TestWhenOnlyThePullRequestFailsTheBranchIsPushedAndTheAnswerSaysBoth(t *tes
 		{"badjson", WordPRBadAnswer},
 		{"wronghead", WordPRBadAnswer},
 		{"slow", WordTimeout},
+		{"slowbody", WordTimeout}, // cut off while its body is read: the time, never "a bad answer"
 		{"500", WordUnreachable},
 	} {
 		t.Run(c.mode, func(t *testing.T) {
