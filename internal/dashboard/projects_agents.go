@@ -54,6 +54,8 @@ type projAgentView struct {
 	Name, Directory, Branch, Running, LastRun string
 	// Gloss (D169) is what a craft name does in a few English words, so that a person who reads no Turkish knows it; "" for any other name. It is shown once, beside the name in this table.
 	Gloss string
+	// CONSOLE-S3: the face file of the agent's craft, or its plain first letter; State is "Running" or "Idle" in words.
+	FaceSrc, Letter, State string
 	// Archive (AGENT-ARCHIVE-BTN) is what the Archive column says: "button" (a stopped workspace, an agent of its own directory), or a sentence; "" when the column is not shown.
 	Archive string
 }
@@ -105,8 +107,10 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool) []projWSV
 			if av.Branch == "" {
 				av.Branch = "unknown"
 			}
+			av.FaceSrc, av.Letter = agentFace(a.Name)
+			av.State = "Idle"
 			if a.Running {
-				av.Running = "running"
+				av.Running, av.State = "running", "Running"
 			}
 			if !a.LastRun.IsZero() {
 				av.LastRun = a.LastRun.UTC().Format("2006-01-02 15:04 UTC")

@@ -89,6 +89,9 @@ type projLimitView struct {
 	Own                    string // the project's own value for the form: empty when the template's applies
 }
 
+// noProjectRow is one workspace bound to no project, as a row of the Projects page.
+type noProjectRow struct{ Name, Href, State string }
+
 type projCard struct {
 	Name, Href, Remote, State string
 	Summary                   string
@@ -98,6 +101,7 @@ type projOne struct {
 	Name, Remote, State string
 	Limits              []projLimitView
 	Workspaces          []projWSView // SHARE-2: the project's workspaces with their agents
+	Counts              string       // CONSOLE-S3: "2 workspaces, 4 agents, 1 running"
 }
 
 type projPage struct {
@@ -116,11 +120,12 @@ type projPage struct {
 	More       string
 	Script     bool
 	ScriptName string
-	ArchScript bool         // AGENT-ARCHIVE-BTN: an archive button is on the page, so it loads dashboard-agents.js
-	PubScript  bool         // PUB-3: the page has a form or a button of the Publishing card, so it loads dashboard-publish.js
-	Pub        *pubListView // PUB-3: the card of the list page; nil when the Bridge has no publishing
-	OnePub     *pubOneView  // PUB-3: the card of one project's page
-	PubPage    bool         // CONSOLE-S2: the page is Settings > GitHub publishing (the token and the operator's switch left the list of projects)
+	ArchScript bool           // AGENT-ARCHIVE-BTN: an archive button is on the page, so it loads dashboard-agents.js
+	PubScript  bool           // PUB-3: the page has a form or a button of the Publishing card, so it loads dashboard-publish.js
+	Pub        *pubListView   // PUB-3: the card of the list page; nil when the Bridge has no publishing
+	OnePub     *pubOneView    // PUB-3: the card of one project's page
+	NoProject  []noProjectRow // CONSOLE-S3: the workspaces bound to no project
+	PubPage    bool           // CONSOLE-S2: the page is Settings > GitHub publishing (the token and the operator's switch left the list of projects)
 }
 
 const projectReachText = "A raised limit reaches a running workspace at once, and fewer CPUs or processes too. A lower memory waits: it is applied when the workspace is stopped and started again, never under a run that is going. The number of agents at once counts at the next run, in the same container."
@@ -230,6 +235,7 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 						o.Limits = append(o.Limits, lv)
 					}
 					o.Workspaces = projectWorkspaceViews(row.Workspaces, m.ArchiveOn)
+					o.Counts = projectCounts(o.Workspaces)
 					for _, w := range o.Workspaces {
 						for _, a := range w.Agents {
 							v.ArchScript = v.ArchScript || a.Archive == archiveButton
@@ -267,6 +273,9 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 						Summary: limitInForce(limMemory, row.Limits[limMemory]) + " memory, " + strconv.Itoa(clampInt(row.Limits[limCPUs].Value, 0, 1<<20)) + " CPUs"})
 				}
 				v.Empty = len(v.Cards) == 0
+				if !publishing {
+					v.NoProject = d.noProjectRows(r.Context())
+				}
 				if publishing {
 					v.PubPage = true
 					v.Pub = pubListViewOf(m.Publish, m.FormOn)
@@ -305,43 +314,39 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype h
 {{else if .Note}}<h1 id="h-main">Projects</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
 {{else if .One}}<h1 id="h-main">{{.One.Name}}</h1>
-<p class="label"><a href="/projects">All projects</a> · {{.One.Remote}} · {{.One.State}}</p>
-<div class="card">
-<h2>Limits</h2>
-<p class="label">The limits of every workspace of this project{{if .Template}}, checked against the ceilings of the template <code>{{.Template}}</code>{{end}}.</p>
-<div class="table-wrap" tabindex="0" role="region" aria-labelledby="pl-cap">
-<table class="sessions">
-<caption class="visually-hidden" id="pl-cap">Limits of {{.One.Name}}</caption>
-<thead><tr><th scope="col">Limit</th><th scope="col">In force</th><th scope="col">From</th><th scope="col">Ceiling</th></tr></thead>
-<tbody>
-{{range .One.Limits}}<tr><th scope="row">{{.Label}}</th><td>{{.InForce}}</td><td>{{.Source}}</td><td>{{.Ceiling}}</td></tr>
-{{end}}</tbody></table></div>
-{{if .HostText}}<p class="label">{{.HostText}}</p>
-{{end}}{{if .UseText}}<p class="label" id="pl-use">{{.UseText}}</p>
-{{end}}<p class="chip chip--wrap">{{.ReachText}}</p>
-</div>
+<p class="label"><a href="/projects">All projects</a> · {{.One.Remote}} · {{.One.State}}{{if .One.Counts}} · {{.One.Counts}}{{end}}</p>
 {{if .One.Workspaces}}<div class="card">
-<h2>Workspaces and agents</h2>
+<h2>Workspaces</h2>
 <p class="label">Chat names a workspace after its task (login-keycloak, docs-traefik) and an agent after a scientist by the kind of work, never a letter or a number; a scientist's name has the work beside it, in English.</p>
 <p class="label">Each agent works in its own copy of the repository, on its own branch, in its workspace's container; a workspace made before agents has one agent, main, on the repository's own branch.</p>
 <p class="label" id="pl-archive-terms">Archiving an agent (only in a stopped workspace) first exports its repository: every commit of its branches and HEAD, its changes and its untracked files. The export does not keep the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog or the repository's own configuration. A stash or a repository inside the agent's refuses the archive, and so does any change after the export; then nothing is removed.</p>
 {{range .One.Workspaces}}<h3>{{.Name}} <span class="chip">{{.State}}</span></h3>
-<div class="table-wrap" tabindex="0" role="region" aria-label="Agents of {{.Name}}">
-<table class="sessions">
-<thead><tr><th scope="col">Agent</th><th scope="col">Directory</th><th scope="col">Branch</th><th scope="col">Now</th><th scope="col">Last run</th>{{if .Arch}}<th scope="col">Archive</th>{{end}}</tr></thead>
-<tbody>
-{{$ws := .}}{{range .Agents}}<tr><th scope="row">{{.Name}}{{if .Gloss}} <span class="label">({{.Gloss}})</span>{{end}}</th><td>{{.Directory}}</td><td>{{.Branch}}</td><td>{{.Running}}</td><td>{{.LastRun}}</td>{{if $ws.Arch}}<td>{{if eq .Archive "button"}}<details><summary>Archive {{.Name}}</summary>
+<ul class="arows" aria-label="Agents of {{.Name}}">
+{{$ws := .}}{{range .Agents}}<li class="arow"><div class="arow-main">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><span class="sname">{{.Name}}</span>{{if .Gloss}}<span class="label">{{.Gloss}}</span>{{end}}</span><span class="sval">{{.State}}</span></div>
+<p class="label ameta">{{.Directory}} · branch {{.Branch}} · last run {{.LastRun}}</p>
+{{if $ws.Arch}}<div class="aarch">{{if eq .Archive "button"}}<details><summary>Archive {{.Name}}</summary>
 <p class="label">Its work is exported first: every commit of its branches and HEAD, its changes and its untracked files. <strong>Not kept:</strong> the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog, the repository's own configuration. Then its directory is removed.</p>
 <label for="ar-{{$ws.ID}}-{{.Name}}">Type {{.Name}} to archive it</label>
 <input id="ar-{{$ws.ID}}-{{.Name}}" class="input" type="text" data-arch-in autocomplete="off" autocapitalize="none" spellcheck="false">
 <button class="btn" type="button" data-arch data-ws="{{$ws.ID}}" data-agent="{{.Name}}" disabled>Archive {{.Name}}</button>
 <p class="label" data-arch-out role="status" aria-live="polite"></p>
-<noscript><p class="label">The button needs the page script.</p></noscript></details>{{else}}{{.Archive}}{{end}}</td>{{end}}</tr>
-{{else}}<tr><td colspan="{{if .Arch}}6{{else}}5{{end}}">No agent yet.</td></tr>
-{{end}}</tbody></table></div>
+<noscript><p class="label">The button needs the page script.</p></noscript></details>{{else}}{{.Archive}}{{end}}</div>
+{{end}}</li>
+{{else}}<li class="arow"><span class="label">No agent yet.</span></li>
+{{end}}</ul>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
 {{end}}</div>
-{{end}}{{template "pubOneCard" .}}{{if .FormOn}}<div class="card">
+{{end}}<div class="card">
+<h2>Limits</h2>
+<p class="label">The limits of every workspace of this project{{if .Template}}, checked against the ceilings of the template <code>{{.Template}}</code>{{end}}.</p>
+<ul class="srows" id="pl-limits" aria-label="Limits of {{.One.Name}}">
+{{range .One.Limits}}<li><div class="srow"><span class="sname">{{.Label}}</span><span class="sval">{{.InForce}} · {{.Source}} · ceiling {{.Ceiling}}</span></div></li>
+{{end}}</ul>
+{{if .HostText}}<p class="label">{{.HostText}}</p>
+{{end}}{{if .UseText}}<p class="label" id="pl-use">{{.UseText}}</p>
+{{end}}<p class="chip chip--wrap">{{.ReachText}}</p>
+</div>
+{{template "pubOneCard" .}}{{if .FormOn}}<div class="card">
 <form id="pl-form" data-project="{{.One.Name}}" action="/projects/{{.One.Name}}/limits" method="post" class="pform">
 <fieldset>
 <legend>Change the limits</legend>
@@ -356,18 +361,22 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype h
 {{else}}<div class="card"><p class="label" id="pl-note">{{.FormNote}}</p></div>
 {{end}}{{else if .Empty}}<h1 id="h-main">Projects</h1>
 <div class="card"><div class="state"><h2>No project yet.</h2><p>Register a project to set its limits here.</p></div></div>
+{{if .NoProject}}<h2 id="h-noproject">No project</h2>
+<ul class="srows" id="pj-noproject">
+{{range .NoProject}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.State}}</span></a></li>
+{{end}}</ul>
+{{end}}
 {{else}}<h1 id="h-main">Projects</h1>
-<div class="card">
-<div class="table-wrap" tabindex="0" role="region" aria-labelledby="pj-cap">
-<table class="sessions">
-<caption class="visually-hidden" id="pj-cap">Projects</caption>
-<thead><tr><th scope="col">Project</th><th scope="col">Repository</th><th scope="col">State</th><th scope="col">Limits in force</th></tr></thead>
-<tbody>
-{{range .Cards}}<tr><td><a href="{{.Href}}">{{.Name}}</a></td><td>{{.Remote}}</td><td>{{.State}}</td><td>{{.Summary}}</td></tr>
-{{end}}</tbody></table></div>
+<ul class="srows" id="pj-list">
+{{range .Cards}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.Remote}} · {{.State}} · {{.Summary}}</span></a></li>
+{{end}}</ul>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
-</div>
-{{end}}</section>
+{{if .NoProject}}<h2 id="h-noproject">No project</h2>
+<p class="label">Workspaces that belong to no project.</p>
+<ul class="srows" id="pj-noproject">
+{{range .NoProject}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.State}}</span></a></li>
+{{end}}</ul>
+{{end}}{{end}}</section>
 </main>
 {{if .Script}}<script src="/{{.ScriptName}}"></script>
 {{end}}{{if .ArchScript}}<script src="/` + scriptAgents + `"></script>
@@ -375,3 +384,59 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`<!doctype h
 {{end}}</body>
 </html>
 `))
+
+// projectCounts is the line under the project's name (CONSOLE-S3): what the page below holds, counted from what it shows.
+func projectCounts(ws []projWSView) string {
+	agents, running := 0, 0
+	for _, w := range ws {
+		for _, a := range w.Agents {
+			agents++
+			if a.State == "Running" {
+				running++
+			}
+		}
+	}
+	plural := func(n int, one, many string) string {
+		if n == 1 {
+			return "1 " + one
+		}
+		return strconv.Itoa(n) + " " + many
+	}
+	out := plural(len(ws), "workspace", "workspaces") + ", " + plural(agents, "agent", "agents")
+	if running > 0 {
+		out += ", " + strconv.Itoa(running) + " running"
+	}
+	return out
+}
+
+// noProjectRows are the workspaces that belong to no project (CONSOLE-S3), read where the console has the workspace pages; an unreadable list is no rows, never an error on the Projects page.
+func (d *dash) noProjectRows(ctx context.Context) []noProjectRow {
+	if d.workspaces == nil {
+		return nil
+	}
+	m, err := d.workspaces.Workspaces(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []noProjectRow
+	for _, w := range m.Rows {
+		if w.Project != "" || !pageWorkspaceID.MatchString(w.ID) || w.Record == "deleted" {
+			continue
+		}
+		if len(out) == maxNoProjectRows {
+			break
+		}
+		state := w.Record
+		if !workspaceStates[state] {
+			state = "unknown"
+		}
+		name := capText(w.Name, maxProjectField)
+		if name == "" {
+			name = w.ID
+		}
+		out = append(out, noProjectRow{Name: name, Href: workspacesPrefix + w.ID, State: state})
+	}
+	return out
+}
+
+const maxNoProjectRows = 50

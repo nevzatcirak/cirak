@@ -257,11 +257,11 @@ func TestAgentsAtOnceIsShownWithItsValueAndSourceAndCountsAtTheNextRun(t *testin
 			t.Errorf("%s: the page does not say when agents at once counts", name)
 		}
 	}
-	row := regexp.MustCompile(`<th scope="row">Agents at once</th><td>([^<]*)</td><td>([^<]*)</td><td>([^<]*)</td>`)
-	if m := row.FindStringSubmatch(a); m == nil || m[1] != "4" || m[2] != "from the template" || m[3] != "16" {
+	row := regexp.MustCompile(`<span class="sname">Agents at once</span><span class="sval">([^·<]*) · ([^·<]*) · ceiling ([^<]*)</span>`)
+	if m := row.FindStringSubmatch(a); m == nil || strings.TrimSpace(m[1]) != "4" || strings.TrimSpace(m[2]) != "from the template" || m[3] != "16" {
 		t.Errorf("api row: %v", m)
 	}
-	if m := row.FindStringSubmatch(b); m == nil || m[1] != "2" || m[2] != "set for this project" || m[3] != "16" {
+	if m := row.FindStringSubmatch(b); m == nil || strings.TrimSpace(m[1]) != "2" || strings.TrimSpace(m[2]) != "set for this project" || m[3] != "16" {
 		t.Errorf("db row: %v", m)
 	}
 }
