@@ -28,10 +28,18 @@ The approved dark exists for Home only (`C-Dark-390`); the other screens have no
 
 ## CONSOLE-FIT-2 (D190): an agent's page and its changes
 
-| Approved | Real, light | Real, dark |
+The pictures are in `stack/` (FIT-STACK, task #2547: made again on the frame of CONSOLE-FIT-1). Each one has the approved screen on the left and the real page on the right.
+
+| Picture | Approved | Real |
 | --- | --- | --- |
-| `A-Agent-approved-390.png` (from `../A-Agent.html`) | `Agent-390.png` | `Agent-390-dark.png` |
-| `C-Changes-approved-390.png` (from `../C-Changes.html`) | `Changes-390.png` | `Changes-390-dark.png` |
+| `stack/Agent-light-390-vs-A-Agent-390.png` | `s1/approved/A-Agent-390.png` | the agent's page, light |
+| `stack/Agent-dark-390-vs-A-Agent-390.png` | the same (there is no approved dark) | the agent's page, dark |
+| `stack/Changes-light-390-vs-C-Changes-390.png` | `C-Changes-approved-390.png` (from `../C-Changes.html`, without its font) | the Changes tab with a waiting request, light |
+| `stack/Changes-dark-390-vs-C-Changes-390.png` | the same | the Changes tab, dark |
+
+The pairs come from `TestFit2Serve` over CONSOLE-FIT-1's projects (`fitProjects`: the project `cirak` with `login-keycloak` and `stuck-worker`). Two differences remain:
+- **The agent's line names the project** ("Security, in cirak"); the approved screen names the workspace ("in login-keycloak").
+- **The Changes tab's back link is the agent**; the approved link is the workspace (`stuck-worker`).
 
 **Invented data only.** The real pages were served by `TestFit2Serve` (`internal/dashboard/agentwork_serve_test.go`, off unless `CIRAK_FIT2_SERVE=host:port` is set) over the content of the approved screens. No host data and no real session were used. Headless Chromium (Playwright's `chromium-headless-shell` 1260, Linux arm64), 390 x 844, the first screen only. Light and dark come from `prefers-color-scheme`. The approved files were drawn by the same browser without their font, so their letters differ a little.
 
@@ -59,7 +67,7 @@ The approved dark exists for Home only (`C-Dark-390`); the other screens have no
 
 ## CONSOLE-FIT-3 (D190): Merge on the Changes tab
 
-`Agent-390*.png` and `Changes-390*.png` were made again by the same server, which now also holds a request of MRG-2 that waits for Hopper. They show three things.
+The pictures (now in `stack/`) come from a server that also holds a request of MRG-2 waiting for Hopper. They show three things.
 
 - **The Changes tab is `C-Changes`:**
   - back to the agent, then the title as a sentence ("Hopper changed 3 files");
@@ -67,7 +75,7 @@ The approved dark exists for Home only (`C-Dark-390`); the other screens have no
   - the files in the text font at 16 px, with their counts.
 - **A waiting request adds Home's card to the foot**, under the same rules (`askWaits`):
   - the sentence of what Cirak checked;
-  - Merge, Decline and "See 3 files", and the commit;
+  - Merge, Decline and the commit. FIT-STACK took "See 3 files" away here, because the files are on the page; Home keeps it;
   - then Open in VS Code.
   - There is no Stop on this tab. Merging is never a second way: the buttons post to the same route through the same script.
 - **The times and "Its job, from Chat" are 15 px.**
