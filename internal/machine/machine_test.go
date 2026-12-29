@@ -149,6 +149,30 @@ func (a *auditLog) release() {
 	}
 	a.mu.Unlock()
 }
+
+// waitFor says whether a line of event is written within d. It lets a held line go (writeLate) and waits for each line as it is added: no sleep, no polling.
+func (a *auditLog) waitFor(event string, d time.Duration) bool {
+	a.release()
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	for {
+		a.mu.Lock()
+		if a.hasLocked(event) {
+			a.mu.Unlock()
+			return true
+		}
+		if a.changed == nil {
+			a.changed = make(chan struct{})
+		}
+		ch := a.changed
+		a.mu.Unlock()
+		select {
+		case <-ch:
+		case <-timer.C:
+			return false
+		}
+	}
+}
 func (a *auditLog) has(event string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -623,7 +647,7 @@ func TestTheBoundsBeforeTheKeyIsKnown(t *testing.T) {
 	if !closes(ninth, 2*time.Second) {
 		t.Error("the ninth connection of one address was kept")
 	}
-	if !r.audit.has("too_many_connections") {
+	if !r.audit.waitFor("too_many_connections", 2*time.Second) {
 		t.Errorf("no audit line for the ninth: %q", r.audit.text())
 	}
 	// a connection that says nothing is closed by the timeout, which frees its place
