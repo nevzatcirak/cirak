@@ -157,6 +157,5 @@ const (
 	minIterations = 1000
 	codeFile      = "setup-code"
 	stateFile     = "password.json"
-	CodeTries     = 5
 	LoginFailures = 5
 )

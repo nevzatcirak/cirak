@@ -142,34 +142,47 @@ func TestARequestThatFailsOriginOrCSRFIsRefusedAndNeverCounts(t *testing.T) {
 	r.setUp() // the right code, after 100 refused requests, still works
 }
 
-func TestTheFirstVisitorWithoutTheCodeGetsNothingAndFiveWrongTriesBurnIt(t *testing.T) {
+// D193: wrong tries wait a second and change nothing: the 100-bit code is not burnt, no new one is printed, and the right code works after any number of them.
+func TestTheFirstVisitorWithoutTheCodeGetsNothingAndWrongTriesNeitherBurnTheCodeNorRefuseTheRightOne(t *testing.T) {
 	r := newRig(t)
 	code, _ := r.svc.Code()
 	if w := r.do(req{method: "GET", path: "/"}); !strings.Contains(w.Body.String(), "Choose a password") {
 		t.Fatalf("the setup page: %s", w.Body.String())
 	}
-	for i := 0; i < CodeTries; i++ {
+	logs := len(r.audit)
+	for i := 0; i < 300; i++ {
 		w := r.post("/setup", "", "code", "AAAA BBBB CCCC DDDD EEEE", "password", goodPW, "password2", goodPW)
 		if w.Code != 401 || sessionCookie(w) != nil {
 			t.Fatalf("try %d: %d", i, w.Code)
 		}
 	}
-	if len(r.sleeps) != CodeTries || r.sleeps[0] < time.Second {
-		t.Errorf("a wrong try did not wait a second: %v", r.sleeps)
+	if len(r.sleeps) != 300 || r.sleeps[0] < time.Second {
+		t.Errorf("a wrong try did not wait a second: %d", len(r.sleeps))
 	}
-	next, err := r.svc.Code()
-	if err != nil || next == code {
-		t.Fatalf("the code was not replaced after five wrong tries: %q %v", next, err)
-	}
-	if len(r.audit) == 0 || !strings.Contains(r.audit[len(r.audit)-1], next) {
-		t.Errorf("the new code is not in the log: %v", r.audit)
-	}
-	if w := r.post("/setup", "", "code", code, "password", goodPW, "password2", goodPW); w.Code != 401 {
-		t.Errorf("the burnt code worked: %d", w.Code)
+	if next, err := r.svc.Code(); err != nil || next != code || len(r.audit) != logs {
+		t.Fatalf("wrong tries replaced or reprinted the code: %q %v %v", next, err, r.audit[logs:])
 	}
 	if set, _ := r.svc.Status(); set {
 		t.Fatal("a password was set without the code")
 	}
+	r.setUp() // the right code, after 300 wrong tries, still works
+}
+
+func TestTheNodesCodeEndsByTimeAndANewOneComesOnlyFromTheServer(t *testing.T) {
+	r := newRig(t)
+	code, _ := r.svc.Code()
+	logs := len(r.audit)
+	r.advance(passauth.CodeTTL + time.Minute)
+	if w := r.post("/setup", "", "code", code, "password", goodPW, "password2", goodPW); w.Code != 401 || sessionCookie(w) != nil {
+		t.Fatalf("an ended code: %d", w.Code)
+	}
+	if len(r.audit) != logs {
+		t.Errorf("a request made a new code: %v", r.audit[logs:])
+	}
+	if fresh, err := r.svc.Code(); err != nil || fresh == code || fresh == "" {
+		t.Fatalf("the person at the server asks: %q %v", fresh, err)
+	}
+	r.setUp()
 }
 
 func TestTheCodeIsUsedOnceAndNothingIsServedToSetAPasswordAfterIt(t *testing.T) {

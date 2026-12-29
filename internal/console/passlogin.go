@@ -29,6 +29,7 @@ import (
 type PasswordLogin interface {
 	HasPassword() bool
 	SetPassword(code, pw, pw2 string) error
+	CheckCode(code string) bool // D193: the right code, asked of a peer the budget has closed, still gets in
 	Login(pw string) (bool, error)
 	Epoch() string
 }
@@ -260,9 +261,9 @@ func (g *Gate) pwPost(w http.ResponseWriter, r *http.Request, peer, host string,
 			return
 		}
 	} else {
-		// R2511-B P2-1: the first password is set from the code; a wrong code counts into this peer's failure budget and a blocked peer is not asked at all, so a person outside who turns the
-		// code over is slowed and stopped without a lock that the owner (another peer, or the local command) would share.
-		if wait, blocked := g.budget.blocked(peer); blocked {
+		// R2511-B P2-1, D193: a wrong code counts into this peer's failure budget (and waits a second); a peer the budget has closed is not asked to wait or count again, but a closed
+		// peer, or a full table of peers, NEVER refuses the right code: the code is 100 bits, wrong tries do not burn it, and only the person who has it is let in.
+		if wait, blocked := g.budget.blocked(peer); blocked && !g.pw.svc.CheckCode(form.Get("code")) {
 			w.Header().Set("Retry-After", strconv.Itoa(int(wait/time.Second)+1))
 			g.refuse(w, peer, http.StatusTooManyRequests, "rate", false, t)
 			return
@@ -308,7 +309,7 @@ func (g *Gate) pwWants(r *http.Request) bool {
 func (p *pwGate) warnProxy(peer string) {
 	p.warned.Do(func() {
 		slog.Warn("console password sign-in: a request from " + clipStr(peer, 64) + " carried a forwarded address (X-Forwarded-For, Forwarded or X-Real-IP), and that address is not in console.trusted_proxies. " +
-			"If it is your reverse proxy, name it there (an IP or a CIDR range): until you do, every visitor behind it is counted as ONE address, so a person outside can burn the setup code again and again " +
-			"and the owner is refused with them. If it is not a proxy of yours, leave the key as it is.")
+			"If it is your reverse proxy, name it there (an IP or a CIDR range): until you do, every visitor behind it is counted as ONE address, so a person outside slows the owner's wrong tries with their own (the right setup code is never refused). " +
+			"If it is not a proxy of yours, leave the key as it is.")
 	})
 }

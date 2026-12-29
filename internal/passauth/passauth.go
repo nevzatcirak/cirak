@@ -1,6 +1,6 @@
 // Package passauth is the password sign-in for a Cirak that has no identity provider, from a one-time setup code (D188, D181 item 2; ADR-031 A5, ADR-042 A2 section 5). It is ONE
 // piece of code for the main console and for the node's page: this package knows nothing of HTTP, cookies or the console. It holds the setup code (100 bits, printed once in the log,
-// used once, burnt by five wrong tries), the password (at least 12 characters, a salted slow hash in a 0600 file in a 0700 directory), the lockout (per installation: five wrong
+// used once, ended by time, never burnt by wrong tries: D193), the password (at least 12 characters, a salted slow hash in a 0600 file in a 0700 directory), the lockout (per installation: five wrong
 // passwords in ten minutes close the login for 15 minutes, then 30, then 60, and each wrong try waits a second) and the local reset (which deletes the password and makes a new code).
 // The state is read from the files on every call, so `cirak console password reset` run by another process takes effect in the running one at once.
 package passauth
@@ -32,9 +32,11 @@ const (
 	MinPassword = 12
 	// DefaultIterations is the PBKDF2-HMAC-SHA256 count (OWASP's 2023 figure for this construction); it is not memory-hard (ADR-042 A2 DQ-N6).
 	DefaultIterations = 600_000
-	maxTries          = 5 // wrong codes before the code is burnt; wrong passwords before a lock
-	window            = 10 * time.Minute
-	maxPassword       = 1024
+	maxTries          = 5 // wrong passwords before a lock
+	// CodeTTL is how long a setup code is good (D193: it ends by time or by being used, never by wrong tries; a new one is made only when the person asks on the server).
+	CodeTTL     = 24 * time.Hour
+	window      = 10 * time.Minute
+	maxPassword = 1024
 )
 
 var (
@@ -72,7 +74,6 @@ type Service struct {
 	o       Options
 	floor   int // the fewest rounds a stored password may have
 	mu      sync.Mutex
-	tries   int // wrong code tries of the code on disk
 	wrong   []time.Time
 	level   int
 	until   time.Time
@@ -225,15 +226,15 @@ func (s *Service) issue() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := s.write(codeFile, []byte(c+"\n")); err != nil {
+	if err := s.write(codeFile, []byte(c+"\n"+s.o.Now().Add(CodeTTL).UTC().Format(time.RFC3339)+"\n")); err != nil {
 		return "", err
 	}
-	s.tries, s.started = 0, c
+	s.started = c
 	cmd := s.o.Command
 	if cmd == "" {
 		cmd = "cirak console password code"
 	}
-	s.o.Log("setup code: " + c + "  (good once, until the first password is set; `" + cmd + "` prints it again)")
+	s.o.Log("setup code: " + c + "  (good once, for 24 hours or until the first password is set; `" + cmd + "` prints it again)")
 	return c, nil
 }
 
@@ -245,7 +246,7 @@ func (s *Service) StartCode() string {
 		return ""
 	}
 	if s.started != "" {
-		if c, err := s.readCode(); err == nil && c == s.started {
+		if c := s.live(); c == s.started {
 			return c
 		}
 	}
@@ -256,15 +257,44 @@ func (s *Service) StartCode() string {
 	return c
 }
 
-func (s *Service) readCode() (string, error) {
+// readCode is the code on disk and the time it ends. A file with no readable ending time is an ended code (the file of an earlier version).
+func (s *Service) readCode() (string, time.Time, error) {
 	b, err := s.readSecret(codeFile)
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
-	return strings.TrimSpace(string(b)), nil
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	code := strings.TrimSpace(lines[0])
+	var end time.Time
+	if len(lines) == 2 {
+		end, _ = time.Parse(time.RFC3339, strings.TrimSpace(lines[1]))
+	}
+	return code, end, nil
 }
 
-// Code is what the local command prints: the code in force, or an error when a password is set or no code was made.
+// live is the code in force: "" when there is none or its time has ended.
+func (s *Service) live() string {
+	c, end, err := s.readCode()
+	if err != nil || c == "" || end.IsZero() || !s.o.Now().Before(end) {
+		return ""
+	}
+	return c
+}
+
+// CheckCode says whether code is the code in force. It changes nothing, prints nothing and never waits: it is how a caller whose rate limit has closed a peer still lets the right code
+// in (D193: the slowing of wrong tries never refuses the right code). A password set is not asked about here.
+func (s *Service) CheckCode(code string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st, err := s.load(); err != nil || st != nil {
+		return false
+	}
+	have := s.live()
+	return have != "" && subtle.ConstantTimeCompare([]byte(normalize(code)), []byte(normalize(have))) == 1
+}
+
+// Code is what the local command prints: the code in force, a new one (made and printed) when the last one has ended, an error when none was ever made, or an error when a password is set. Only the
+// person at the server asks this: no request over the network makes a new code (D193).
 func (s *Service) Code() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -273,14 +303,20 @@ func (s *Service) Code() (string, error) {
 	} else if st != nil {
 		return "", ErrAlreadySet
 	}
-	return s.readCode()
+	if c := s.live(); c != "" {
+		return c, nil
+	}
+	if _, err := s.readSecret(codeFile); errors.Is(err, fs.ErrNotExist) {
+		return "", err // no code was ever made here: the server's start makes the first one
+	}
+	return s.issue() // an ended code: the person at the server asked, so a new one is made
 }
 
 func hash(pw string, salt []byte, iter int) ([]byte, error) {
 	return pbkdf2.Key(sha256.New, pw, salt, iter, 32)
 }
 
-// SetPassword sets the first password from the setup code. A wrong code counts a try; the fifth burns it and prints a new one. A right code with a bad password costs nothing.
+// SetPassword sets the first password from the setup code. A wrong code waits a second and changes nothing (D193: no burning, no new code). A right code with a bad password costs nothing.
 func (s *Service) SetPassword(code, pw, pw2 string) error {
 	err := s.setPassword(code, pw, pw2)
 	if errors.Is(err, ErrBadCode) {
@@ -297,16 +333,9 @@ func (s *Service) setPassword(code, pw, pw2 string) error {
 	} else if st != nil {
 		return ErrAlreadySet
 	}
-	have, err := s.readCode()
-	if err != nil || len(have) == 0 {
-		return ErrBadCode
-	}
-	if subtle.ConstantTimeCompare([]byte(normalize(code)), []byte(normalize(have))) != 1 {
-		s.tries++
-		if s.tries >= maxTries {
-			_, _ = s.issue()
-		}
-		return ErrBadCode
+	have := s.live()
+	if have == "" || subtle.ConstantTimeCompare([]byte(normalize(code)), []byte(normalize(have))) != 1 {
+		return ErrBadCode // D193: a wrong try costs a second (SetPassword) and nothing else: the code is not burnt, no new one is made
 	}
 	switch {
 	case pw != pw2:
@@ -327,7 +356,7 @@ func (s *Service) setPassword(code, pw, pw2 string) error {
 		return err
 	}
 	_ = os.Remove(s.path(codeFile)) // the code is used: compare-and-delete under the lock
-	s.tries, s.started = 0, ""
+	s.started = ""
 	return nil
 }
 

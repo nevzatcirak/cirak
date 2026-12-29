@@ -300,13 +300,13 @@ func TestConfigRefusesAPasswordDirBesideAProvider(t *testing.T) {
 	}
 }
 
-// R2511-B P2-1: a person outside cannot turn the setup code over without a wait or a limit, and cannot lock the owner out of the local way.
-func TestAWrongCodeCountsInThePeersBudgetAndABlockedPeerIsNotAskedAndTheOwnerKeepsTheCode(t *testing.T) {
+// R2511-B P2-1, D193: a person outside is slowed and stopped, cannot turn the setup code over (wrong tries never burn it) and never refuses the right code, from any peer.
+func TestAWrongCodeCountsInThePeersBudgetNeverBurnsTheCodeAndTheRightCodeIsNeverRefused(t *testing.T) {
 	r := newPwRig(t)
 	csrf, _ := r.page(t)
 	code, _ := r.svc.Code()
 	form := url.Values{"csrf": {csrf}, "code": {"AAAA AAAA AAAA AAAA AAAA"}, "password": {"a long enough password"}, "password2": {"a long enough password"}}
-	reissues, blocked := 0, 0
+	blocked := 0
 	for i := 0; i < 200; i++ {
 		switch w := r.post(t, "/login/password", form); w.Code {
 		case 401:
@@ -316,18 +316,47 @@ func TestAWrongCodeCountsInThePeersBudgetAndABlockedPeerIsNotAskedAndTheOwnerKee
 			t.Fatalf("a wrong code: %d", w.Code)
 		}
 	}
-	reissues = len(r.logs) - 1
-	if blocked == 0 || reissues > failBudget/5+1 {
-		t.Errorf("the code was turned over without a limit: %d blocked, %d new codes printed", blocked, reissues)
+	if blocked == 0 {
+		t.Error("the outsider was never slowed to a stop")
 	}
-	// the owner, from another peer, still sets the password with the code on disk now
-	have, _ := r.svc.Code()
-	if have == "" || have == code && reissues > 0 {
-		t.Logf("code %q", have)
+	if len(r.logs) != 1 {
+		t.Errorf("wrong tries printed a new code: %v", r.logs)
 	}
-	w := r.post(t, "/login/password", url.Values{"csrf": {csrf}, "code": {have}, "password": {"a long enough password"}, "password2": {"a long enough password"}}, func(q *http.Request) { q.RemoteAddr = "192.0.2.77:4000" })
-	if w.Code != 303 {
-		t.Errorf("the owner, from another peer, with the code on disk: %d %q", w.Code, w.Body.String())
+	if have, _ := r.svc.Code(); have != code {
+		t.Errorf("wrong tries replaced the code: %q", have)
+	}
+	// the very peer the budget has closed, with the right code: in (D193)
+	right := url.Values{"csrf": {csrf}, "code": {code}, "password": {"a long enough password"}, "password2": {"a long enough password"}}
+	if w := r.post(t, "/login/password", right); w.Code != 303 {
+		t.Errorf("a closed peer with the right code: %d %q", w.Code, w.Body.String())
+	}
+}
+
+// D193 (the probe of #2550): 6000 addresses, each with one wrong code, fill the table of peers; no new code is printed and the owner, from a new address, gets in.
+func TestSixThousandAddressesDoNotTurnTheCodeOverNorRefuseTheOwner(t *testing.T) {
+	r := newPwRig(t)
+	csrf, _ := r.page(t)
+	code, _ := r.svc.Code()
+	wrong := url.Values{"csrf": {csrf}, "code": {"AAAA AAAA AAAA AAAA AAAA"}, "password": {"a long enough password"}, "password2": {"a long enough password"}}
+	for i := 0; i < 6000; i++ {
+		addr := fmt.Sprintf("10.%d.%d.%d:4000", i/65025%250, i/255%255, i%255+1)
+		if w := r.post(t, "/login/password", wrong, func(q *http.Request) { q.RemoteAddr = addr }); w.Code != 401 && w.Code != 429 {
+			t.Fatalf("address %d: %d", i, w.Code)
+		}
+	}
+	if len(r.logs) != 1 {
+		t.Fatalf("a new setup code was printed (%d times)", len(r.logs)-1)
+	}
+	// every peer the budget keeps is full: more than the table holds were tried; the owner comes from an address the table has never seen, twice over (a retry too)
+	right := url.Values{"csrf": {csrf}, "code": {code}, "password": {"short"}, "password2": {"short"}}
+	for i := 0; i < 2; i++ {
+		if w := r.post(t, "/login/password", right, func(q *http.Request) { q.RemoteAddr = "198.51.100.200:5000" }); w.Code != 422 {
+			t.Fatalf("the owner with the right code (a short password asks again, it is not a refusal of the code): %d", w.Code)
+		}
+	}
+	ok := url.Values{"csrf": {csrf}, "code": {code}, "password": {"a long enough password"}, "password2": {"a long enough password"}}
+	if w := r.post(t, "/login/password", ok, func(q *http.Request) { q.RemoteAddr = "198.51.100.200:5000" }); w.Code != 303 {
+		t.Errorf("the owner, from a new address, after 6000 addresses: %d %q", w.Code, w.Body.String())
 	}
 }
 

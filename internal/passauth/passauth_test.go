@@ -93,23 +93,84 @@ func TestACodeWithLowercaseAndSpacesIsTheSameCodeAndAWrongOneIsBadCode(t *testin
 	}
 }
 
-func TestFiveWrongTriesBurnTheCodeAndPrintANewOne(t *testing.T) {
+// D193: the code is 100 bits and wrong tries do not burn it: an outsider cannot turn it over, and the right code always works.
+func TestWrongTriesNeverBurnTheCodeAndNoNewOneIsPrinted(t *testing.T) {
 	r := newRig(t)
-	old := r.s.StartCode()
-	for i := 0; i < 5; i++ {
+	code := r.s.StartCode()
+	for i := 0; i < 200; i++ {
 		if err := r.s.SetPassword("AAAAAAAAAAAAAAAAAAAA", "long enough password", "long enough password"); !errors.Is(err, ErrBadCode) {
 			t.Fatalf("try %d: %v", i, err)
 		}
 	}
-	if len(r.logs) != 2 || strings.Contains(r.logs[1], old) {
-		t.Errorf("a new code must be printed after five wrong tries: %v", r.logs)
+	if len(r.logs) != 1 {
+		t.Errorf("a wrong try printed a new code: %v", r.logs)
 	}
-	if err := r.s.SetPassword(plain(old), "long enough password", "long enough password"); !errors.Is(err, ErrBadCode) {
-		t.Errorf("the burnt code still works: %v", err)
+	if got, err := r.s.Code(); err != nil || got != code {
+		t.Errorf("the code was replaced by wrong tries: %q %v", got, err)
 	}
-	fresh, _ := r.s.Code()
-	if fresh == old || fresh == "" {
-		t.Error("no new code on disk")
+	if len(r.slept) != 200 || r.slept[0] < time.Second {
+		t.Errorf("a wrong try must still wait a second: %d", len(r.slept))
+	}
+	if err := r.s.SetPassword(plain(code), "long enough password", "long enough password"); err != nil {
+		t.Errorf("the right code after 200 wrong tries: %v", err)
+	}
+}
+
+func TestTheCodeEndsByTimeAndANewOneComesOnlyWhenThePersonAsksOnTheServer(t *testing.T) {
+	r := newRig(t)
+	code := r.s.StartCode()
+	r.now = r.now.Add(CodeTTL - time.Minute)
+	if !r.s.CheckCode(code) {
+		t.Fatal("the code must work until its time ends")
+	}
+	r.now = r.now.Add(2 * time.Minute)
+	if r.s.CheckCode(code) {
+		t.Error("the code worked after its time")
+	}
+	if err := r.s.SetPassword(plain(code), "long enough password", "long enough password"); !errors.Is(err, ErrBadCode) {
+		t.Errorf("an ended code set a password: %v", err)
+	}
+	if len(r.logs) != 1 {
+		t.Errorf("an ended code, or a try with it, printed a new one: %v", r.logs)
+	}
+	if set, _ := r.s.Status(); set {
+		t.Fatal("a password was set with an ended code")
+	}
+	fresh, err := r.s.Code() // the local command is the person asking on the server
+	if err != nil || fresh == code || fresh == "" || len(r.logs) != 2 || !strings.Contains(r.logs[1], fresh) {
+		t.Fatalf("asking on the server must make and print a new code: %q %v %v", fresh, err, r.logs)
+	}
+	if again, _ := r.s.Code(); again != fresh || len(r.logs) != 2 {
+		t.Error("asking again while the code is good must not make another")
+	}
+	if err := r.s.SetPassword(plain(fresh), "long enough password", "long enough password"); err != nil {
+		t.Errorf("the new code: %v", err)
+	}
+}
+
+func TestACodeFileWithNoEndingTimeIsAnEndedCode(t *testing.T) {
+	r := newRig(t)
+	if err := os.WriteFile(filepath.Join(r.dir, codeFile), []byte("AAAA BBBB CCCC DDDD EEEE\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r.s.CheckCode("AAAABBBBCCCCDDDDEEEE") {
+		t.Error("a code with no time worked")
+	}
+}
+
+func TestCheckCodeChangesNothingAndWaitsForNothing(t *testing.T) {
+	r := newRig(t)
+	code := r.s.StartCode()
+	for i := 0; i < 20; i++ {
+		if r.s.CheckCode("AAAA AAAA AAAA AAAA AAAA") {
+			t.Fatal("a wrong code was right")
+		}
+	}
+	if len(r.slept) != 0 || len(r.logs) != 1 {
+		t.Errorf("CheckCode slept or printed: %v %v", r.slept, r.logs)
+	}
+	if !r.s.CheckCode(strings.ToLower(code)) {
+		t.Error("the right code, in lower case with its spaces, was refused")
 	}
 }
 
