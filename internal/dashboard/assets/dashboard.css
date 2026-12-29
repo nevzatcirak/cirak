@@ -357,7 +357,7 @@ section.file { border-top: 1px solid var(--hairline); padding-top: var(--space-2
 .hatch-line { stroke: var(--error); stroke-width: 2; }
 .tl-notch { fill: var(--text); }
 .mk-perm { fill: var(--warn); stroke: var(--text); }
-.mk-stall { fill: var(--warn); stroke: var(--text); }
+.mk-stall { fill: var(--text-muted); stroke: var(--text); }
 .statbar { width: 6rem; height: 6px; vertical-align: middle; }
 .bar-add { fill: var(--ok); }
 .bar-del { fill: var(--error); }
@@ -384,7 +384,7 @@ section.file { border-top: 1px solid var(--hairline); padding-top: var(--space-2
 .ob-word { color: var(--text-muted); }
 .ob-running { fill: var(--info); background: var(--info); }
 .ob-waiting { fill: var(--warn); background: var(--warn); }
-.ob-stalled { fill: var(--warn); background: var(--warn); }
+.ob-stalled { fill: var(--text-muted); background: var(--text-muted); }
 .ob-completed { fill: var(--ok); background: var(--ok); }
 .ob-failed { fill: var(--error); background: var(--error); }
 .fleet { margin: 0 0 var(--space-2); }

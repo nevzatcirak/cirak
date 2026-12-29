@@ -65,7 +65,7 @@ func TestS4HomeNeedsAreTheSessionsThatWaitAndNothingElse(t *testing.T) {
 	if n := strings.Count(body, `class="need"`); n != 2 {
 		t.Errorf("%d things need a yes, want 2", n)
 	}
-	for _, want := range []string{"A session asks for a permission", "Config loader: It does not go on until you answer.", "A session has a question", "Docs: It waits for your answer.", "See what it asks", "Answer it"} {
+	for _, want := range []string{"A session asks for a permission", "About “Config loader”. It does not go on until you answer.", "A session has a question", "About “Docs”. It waits for your answer.", "See what it asks", "Answer it"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Home lacks %q", want)
 		}
@@ -335,5 +335,27 @@ func TestS4AgentsLinkToTheirOwnPageUnlessTheWorkspaceNameIsAWriteWord(t *testing
 	_, body := getProjects(t, m, "/projects/login-keycloak")
 	if !strings.Contains(body, `<a class="sname" href="/projects/login-keycloak/main/kindi">Kindi</a>`) {
 		t.Error("the project page does not link an agent to its own page")
+	}
+}
+
+// R2459-C P2-2: a stalled run is not waiting for a yes. Waiting is yellow (--warn); stalled keeps a colour of its own in the state bar, the legend and the timeline, in the stylesheet and in its reference copy.
+func TestS4StalledKeepsItsOwnColourApartFromWaiting(t *testing.T) {
+	fillOf := func(src, sel string) string {
+		for _, r := range flatRules(src) {
+			if r.Sel == sel {
+				if m := regexp.MustCompile(`fill\s*:\s*(var\(--[a-z0-9-]+\))`).FindStringSubmatch(r.Body); m != nil {
+					return m[1]
+				}
+			}
+		}
+		return ""
+	}
+	for name, src := range map[string]string{"stylesheet": readCSS(t, embeddedCSS)} {
+		for _, p := range [][2]string{{".ob-waiting", ".ob-stalled"}, {".mk-perm", ".mk-stall"}} {
+			a, b := fillOf(src, p[0]), fillOf(src, p[1])
+			if a == "" || b == "" || a == b {
+				t.Errorf("%s: %s is %q and %s is %q: they must both be set and differ", name, p[0], a, p[1], b)
+			}
+		}
 	}
 }
