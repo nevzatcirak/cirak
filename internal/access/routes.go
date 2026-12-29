@@ -1,0 +1,78 @@
+package access
+
+// RouteRows names the row of every console route template a GET reads (the gate's exact paths and the templates its prefix matchers build). A route in neither RouteRows nor
+// OpenRoutes is refused (closed by default). The console's test lists every route of the gate and fails for one that is in neither. Several rows are choices the record does not make:
+// limits and the publishing and profile writes (DQ-P0-2).
+var RouteRows = map[string]Row{
+	// pages and lists of a person's things
+	"/": RowSeeState, "/api/state": RowSeeState, "/api/state/overview": RowSeeState, "/api/state/executions": RowSeeState, "/executions": RowSeeState, "/sessions": RowSeeState,
+	"/workspaces": RowSeeState, "/workspaces/{id}": RowSeeState, "/projects": RowSeeState, "/projects/{name}": RowSeeState, "/projects/{name}/{workspace}/{agent}": RowSeeState,
+	"/profiles": RowSeeState, "/workers/add": RowSeeState, "/profiles/{name}": RowSeeState, "/workers/{name}/extensions": RowSeeState, "/workers/add/{name}": RowSeeState,
+	"/audit": RowSeeState, "/api/audit": RowSeeState, "/catalog": RowSeeState, "/api/state/catalog": RowSeeState,
+	"/history":  RowSeeJob, // CONSOLE-S5a: who, when, which job and its state, no conversation (D189: see: job)
+	"/settings": RowSeeLimits, "/settings/publishing": RowSeeLimits,
+	// what an agent said and did
+	"/session/{harness}/{id}": RowSeeConversation, "/session/{harness}/{id}/turn/{message}": RowSeeConversation, "/session/{harness}/{id}/timeline": RowSeeConversation,
+	"/session/{harness}/{id}/timeline/item/{item}": RowSeeConversation, "/api/session/{harness}/{id}/timeline": RowSeeConversation, "/session/{harness}/{id}/transcript": RowSeeConversation,
+	"/session/{harness}/{id}/details": RowSeeConversation, "/session/{harness}/{id}/transcript/output/{item}/{part}": RowSeeConversation,
+	"/api/state/session/{harness}/{id}/transcript/tail": RowSeeConversation, "/api/state/session/{harness}/{id}": RowSeeConversation,
+	"/w/{workspace}/{path}": RowSeeChanges,
+}
+
+// WriteRows names the row of every console write template (a POST). The same path may be a page to read and a template to write, so the two are separate tables.
+var WriteRows = map[string]Row{
+	"/workers/add": RowActStart, "/workers/{name}/extensions/approve": RowActStart,
+	"/projects/{name}/onboard": RowActStart, "/workspaces/{id}/start": RowActStart, "/workspaces/{id}/clear-cache": RowActStart, "/workspaces/{id}/remove": RowActStart,
+	"/workspaces/{id}/agents/{agent}/archive": RowActStart, "/workspaces/{id}/stop": RowActStop, "/workspaces/{id}/stop-anyway": RowActStop,
+	"/projects/{name}/limits": RowActSetShare,
+	"/publish/token":          RowActMerge, "/publish/switch": RowActMerge, "/projects/{name}/publish": RowActMerge, "/projects/{name}/publish/forget": RowActMerge, "/projects/{name}/publish/merge": RowActMerge, // MRG-2: the merge card's button (R2509-D P2-1)
+	"/profiles/{name}": RowActStart, "/profiles/{name}/opencode": RowActStart, "/profiles/{name}/connect/{account}": RowActStart, "/profiles/{name}/connect/{account}/cancel": RowActStart,
+	"/profiles/{name}/secrets/{secret}": RowSeeSecrets,
+	"/projects":                         RowActStart,
+}
+
+// OpenRoutes hold nothing of a person's: the page's own scripts, styles, fonts and faces, the health line, the catalog and the sign-in (the gate's own login routes).
+var OpenRoutes = map[string]bool{
+	"/health": true, "/api/state/health": true, "/signin": true, "/theme.js": true, "/dashboard.css": true, "/dashboard.js": true,
+	"/fonts/OFL.txt": true, "/fonts/schibsted-grotesk-latin-ext.woff2": true, "/fonts/schibsted-grotesk-latin.woff2": true,
+	"/login/test": true, "/login/on": true, "/login/off": true, "/login/link": true, "/login/link/confirm": true, "/login/unlink/{id}": true, "/login/settings": true,
+}
+
+// RouteAllowed says person may use the route template on a thing of thingOwner. A static asset (/dashboard-*.js, /faces/*.svg) is open by its shape; every other template must be named.
+func RouteAllowed(person, thingOwner, template string) bool {
+	return routeAllowed(person, thingOwner, template, RouteRows, true)
+}
+
+// WriteAllowed is RouteAllowed for a write template (a POST): only WriteRows name them, and an asset is never written.
+func WriteAllowed(person, thingOwner, template string) bool {
+	if OpenRoutes[template] {
+		return person != ""
+	}
+	return routeAllowed(person, thingOwner, template, WriteRows, false)
+}
+
+func routeAllowed(person, thingOwner, template string, rows map[string]Row, read bool) bool {
+	if person == "" {
+		return false
+	}
+	if read && (OpenRoutes[template] || openAsset(template)) {
+		return true
+	}
+	row, ok := rows[template]
+	if !ok {
+		return false
+	}
+	v, err := Check(person, thingOwner, row)
+	return err == nil && (v == Yes || v == Write)
+}
+
+// openAsset: the page scripts and the faces are static files with no data of anybody's.
+func openAsset(t string) bool {
+	switch {
+	case len(t) > len("/dashboard-") && t[:len("/dashboard-")] == "/dashboard-" && len(t) > 3 && t[len(t)-3:] == ".js":
+		return true
+	case len(t) > len("/faces/") && t[:len("/faces/")] == "/faces/" && len(t) > 4 && t[len(t)-4:] == ".svg":
+		return true
+	}
+	return false
+}

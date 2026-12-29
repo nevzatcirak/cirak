@@ -3,8 +3,8 @@
  * axes: system face, dark default with a light theme, restrained accent · contrast: pass · v2.1.0 (ADR-023 A2 S1) */
 /* Hallmark · pre-emit critique: P3 H4 E3 S4 R4 V3 · weakest: E, the mock has not been rendered in a browser; checked by sloplint and by the contrast script only · A2 S1: the S4 timeline CSS is on the --space-* tokens (gates 24a, 24b), no card inside a card (gate 4), no middle dot (gate 63), no accent word in a heading (gate 38iii), nowrap on long buttons (gate 49) */
 /* Hallmark · waive 7b · stamp surface: absolute, genre modern-minimal allows #fff paper, no tinted base is derived · the maintainer's light paper token is pure white and the dashboard keeps it as its card surface and as text on the primary colour */
-/* Embedded copy of the reference stylesheet under docs/design (ADR-023 A1, D31 Q10): dark default, the light theme by media query and by the toggle (slice S3b). */
-/* CONSOLE-S1 (D178): Schibsted Grotesk (SIL OFL 1.1, /fonts/OFL.txt), served by the console itself; the CSP's font-src is 'self'. Two subsets: the Latin one is always fetched, the extended one (Turkish and the other Latin-extended letters) only when a page uses a letter of it. */
+/* Embedded copy of the reference stylesheet under docs/design (ADR-023 A1, D31 Q10) */
+/* CONSOLE-S1 (D178) */
 @font-face {
   font-family: "Schibsted Grotesk";
   font-style: normal;
@@ -184,7 +184,7 @@ h2 { font-size: var(--fs-2); line-height: 1.3; margin: 0 0 var(--space-2); text-
 }
 
 .skip:focus { top: var(--space-2); }
-.wrap { max-width: var(--page-max); margin-inline: auto; padding-inline: var(--space-4); }
+.wrap { max-width: var(--page-max); margin-inline: auto; padding-inline: max(var(--space-4), 6vw); }
 .topbar { background: var(--surface); border-bottom: 1px solid var(--hairline); }
 .bar { display: flex; align-items: center; gap: var(--space-3); min-height: var(--topbar-h); flex-wrap: wrap; }
 .brand { font-weight: 700; font-size: var(--fs-2); }
@@ -298,7 +298,7 @@ section.file { border-top: 1px solid var(--hairline); padding-top: var(--space-2
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
 
-/* ADR-031 slice S4: the session timeline page (no script; the collapses are <details> elements). */
+/* ADR-031 slice S4 */
 .tl-items { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
 .tl-item { padding: 0; }
 .tl-item + .tl-item { border-top: 1px solid var(--hairline); padding-top: var(--space-3); }
@@ -309,7 +309,7 @@ section.file { border-top: 1px solid var(--hairline); padding-top: var(--space-2
 .collapse > summary { cursor: pointer; }
 .legend { margin: var(--space-2) 0; padding-left: var(--space-4); }
 
-/* ADR-023 A2 slice S1: foundations. The hint is a native <details> (no script): a "?" summary opens the explanation inline. */
+/* ADR-023 A2 slice S1 */
 .hint { margin: var(--space-2) 0; }
 .hint > summary { cursor: pointer; display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--chip-h); font-size: var(--fs-0); color: var(--text-muted); }
 .hint > summary::before { content: "?"; display: inline-block; min-width: var(--space-4); text-align: center; border: 1px solid var(--hairline); border-radius: var(--radius-pill); font-weight: 600; }
@@ -391,7 +391,7 @@ section.file { border-top: 1px solid var(--hairline); padding-top: var(--space-2
 .repos td:last-child { text-align: right; white-space: nowrap; }
 .repos th:last-child { text-align: right; }
 
-/* rc.6 hotfix (D68): the Overview's numbers and names are links. They keep their look; focus is the browser's own ring. */
+/* rc.6 hotfix (D68) */
 a.hero-link { color: inherit; }
 a.ob-link { color: inherit; display: inline-flex; gap: 0.25em; align-items: baseline; }
 .filter-note { margin: 0.5rem 0; }
@@ -453,7 +453,7 @@ a.ob-link { color: inherit; display: inline-flex; gap: 0.25em; align-items: base
   .links a, .jump a { display: inline-flex; align-items: center; min-height: var(--hit); }
   a.chip-link, a.ob-link, .fleet-label a { position: relative; }
   a.chip-link::after, a.ob-link::after { content: ""; position: absolute; inset: -12px -4px; }
-  /* the session lists: a block per session (state and age, title, then the id and the rest behind "Details"); the repository is the group heading above */
+  /* the session lists */
   .sessions, .sessions tbody, .sessions tr, .sessions td, .sessions th { display: block; width: auto; }
   .sessions { table-layout: auto; }
   .sessions thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -467,7 +467,7 @@ a.ob-link { color: inherit; display: inline-flex; gap: 0.25em; align-items: base
   .sessions tr[data-state] td:nth-child(2) { grid-area: main; overflow-wrap: anywhere; }
   .sessions tr[data-state] td:nth-child(3) { grid-area: age; color: var(--text-muted); }
   .group-row th { padding-inline: var(--space-3); }
-  /* the repository and agent tables of the Overview: a card per row, the editor link included */
+  /* the repository and agent tables of the Overview */
   .repos, .repos tbody, .repos tr, .repos td { display: block; }
   .repos thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .repos tr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--hairline); }
@@ -482,7 +482,7 @@ a.ob-link { color: inherit; display: inline-flex; gap: 0.25em; align-items: base
   .rs-table th, .rs-table td { padding-inline: var(--space-1); overflow-wrap: anywhere; }
 }
 
-/* Task #1646: the profile forms. The label above the field, a hint under it, no frame round the group; a field takes the width of its card up to a width a person can type in. */
+/* Task #1646 */
 .pform fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .pform legend { padding: 0; margin: 0 0 var(--space-3); font-weight: 600; }
 .pform .field { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; max-width: 40rem; margin: 0 0 var(--space-4); }
@@ -523,7 +523,7 @@ a.ob-link { color: inherit; display: inline-flex; gap: 0.25em; align-items: base
   .tr-rail { position: sticky; top: calc(var(--topbar-h) + var(--space-3)); }
 }
 .tr-hint { display: inline-block; }
-/* Task #1664 (review #1639 DQ-1): the Markdown blocks of the transcript page; the text round them keeps its own spacing. */
+/* Task #1664 (review #1639 DQ-1) */
 .tr-md p, .tr-md ul, .tr-md ol, .tr-md pre { margin: 0 0 var(--space-2); }
 .tr-md > :last-child { margin-bottom: 0; }
 .tr-md ul, .tr-md ol { padding-inline-start: var(--space-4); }
@@ -531,7 +531,7 @@ a.ob-link { color: inherit; display: inline-flex; gap: 0.25em; align-items: base
 .tr-md code { overflow-wrap: anywhere; }
 .tr-md pre code { overflow-wrap: normal; }
 
-/* ADR-038 A6 TF1b: the workspace pages. Cards and chips of the session pages; nothing here fixes a width. */
+/* ADR-038 A6 TF1b */
 .ws-card h2 { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
 .ws-card ul { margin: 0; padding-left: var(--space-4); }
 .ws-card code, .ws-meta { overflow-wrap: anywhere; }
@@ -551,7 +551,7 @@ body { font-size: 1rem; line-height: 1.4; }
 .foot a + a { margin-inline-start: var(--space-4); }
 .card { background: none; border: 0; border-top: 1px solid var(--hairline); border-radius: 0; padding: var(--space-4) 0; }
 .cards { gap: 0; }
-h1 { font-size: 2.125rem; line-height: 1.1; font-weight: 600; letter-spacing: -0.03em; margin: var(--space-4) 0 var(--space-3); text-wrap: balance; }
+h1 { font-size: 2.125rem; line-height: 1.1; font-weight: 600; letter-spacing: -0.03em; margin: var(--space-2) 0 var(--space-3); text-wrap: balance; }
 /* The phone (under 60rem): the four places are the bar at the bottom. */
 @media (max-width: 59.99rem) {
   .quiet { display: inline-flex; align-items: center; min-height: var(--hit); }
@@ -573,32 +573,32 @@ a.sname { color: var(--text); }
 
 /* CONSOLE-S3: projects as rows; a face is /faces/<craft>.svg or the first letter. */
 .arows { list-style: none; margin: 0 0 var(--space-4); padding: 0; }
-.arow { border-bottom: 1px solid var(--hairline); padding: var(--space-3) 0; }
-.arow-main { display: flex; align-items: center; gap: var(--space-4); min-height: var(--hit); }
+.arow { display: flex; align-items: center; gap: var(--space-4); min-height: var(--hit); border-bottom: 1px solid var(--hairline); padding: var(--space-3) 0; color: var(--text); text-decoration: none; }
 .arow .atext { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .face { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 50%; background: var(--tint-info); background: color-mix(in srgb, var(--primary) 20%, var(--bg)); object-fit: cover; }
 .face--letter { display: inline-flex; align-items: center; justify-content: center; font-weight: 700; color: var(--text); }
-.ameta { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
-.aarch { margin-top: var(--space-2); }
+.aarch details { margin: var(--space-2) 0; }
 .srows + h2 { margin-top: var(--space-5); }
 
 .back { margin: 0; }
 .back a { display: inline-flex; align-items: center; min-height: var(--hit); color: var(--primary); }
+.foot a { color: var(--primary); }
+.foot a:not(:hover):not(:focus-visible) { text-decoration: none; }
 .ws { margin-top: var(--space-5); }
 .ws-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .ws-head h2 { margin: 0; font-size: 1.25rem; font-weight: 600; overflow-wrap: anywhere; }
 .ws-tools { margin-inline-start: auto; display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .ws-tools .ws-acts { margin: 0; }
 .arow--on .sname { color: var(--text); }
-.sval--on { color: var(--ok); font-weight: 600; }
-.arow:not(.arow--on) .sval { color: var(--text-muted); }
-.ameta summary, .aterms summary, .limits summary { cursor: pointer; color: var(--primary); min-height: var(--hit); display: flex; align-items: center; }
-.ameta { margin-inline-start: calc(40px + var(--space-4)); }
-.ameta summary { font-size: var(--fs-1); min-height: var(--ctl-h); }
-.limits, .aterms { margin-top: var(--space-5); border-top: 1px solid var(--hairline); }
-.limits summary, .aterms summary { font-weight: 600; color: var(--text); }
+.aterms summary, .drow > summary { cursor: pointer; min-height: var(--hit); display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+.drow { border-bottom: 1px solid var(--hairline); }
+.drow > summary { font-weight: 600; list-style: none; }
+.drow > summary::-webkit-details-marker { display: none; }
+.drow > summary::after { content: "\203A"; color: var(--text-muted); }
+.drow > summary .sval { margin-inline-start: auto; font-weight: 400; }
+.aterms { margin-top: var(--space-5); }
 
-/* CONSOLE-S4 (D174): Home. Needs a yes (yellow), then working now, finished today; two columns from 60rem. */
+/* CONSOLE-S4 (D174) */
 .home-grid { display: grid; gap: var(--space-5); }
 .home-h { margin: var(--space-4) 0 var(--space-2); font-size: var(--fs-1); font-weight: 600; color: var(--text-muted); }
 .needs { list-style: none; margin: 0; padding: 0; }
@@ -618,8 +618,17 @@ a.sname { color: var(--text); }
 a.hrow:hover .hrow-name { color: var(--primary); }
 .rest { margin-top: var(--space-5); border-top: 1px solid var(--hairline); }
 .rest > summary { cursor: pointer; font-weight: 600; min-height: var(--hit); display: flex; align-items: center; }
+.home h1 { max-width: 14ch; text-wrap: wrap; }
+.arow--ask .face { background: var(--attention); }
+.btn--quiet { border-color: transparent; background: transparent; color: var(--text-muted); }
+.pj-sub { margin-top: calc(-1 * var(--space-2)); }
+.need-checks { margin: 0; border-top: 0; }
 @media (min-width: 60rem) {
-  .home-grid--two { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-6); }
+  .home h1 { font-size: 2.5rem; }
+  .home--two { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); column-gap: var(--space-6); }
+  .home--two .home-grid { display: contents; }
+  .home--two .home-main { grid-column: 1; }
+  .home--two .home-side { grid-column: 2; grid-row: 1 / span 2; }
 }
 /* The chip of a waiting session is yellow, with the screens' ink on it. */
 .chip--secondary { color: var(--on-attention); background: var(--attention); }

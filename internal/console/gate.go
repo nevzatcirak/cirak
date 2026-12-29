@@ -14,6 +14,8 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/access"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"github.com/nevzatcirak/cirak/internal/profiles"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"net"
@@ -412,6 +414,10 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.operator = op
+	if !access.RouteAllowed(personOf(op), "", t.template) { // ADR-044 slice P0: the one place that decides; a route the table does not name is not there
+		g.refuse(w, peer, http.StatusNotFound, "path", false, t)
+		return
+	}
 	g.journal(Access{Operator: t.operator, Route: t.template, Outcome: "allowed", SessionID: t.session, Via: via})
 	g.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), targetKey{}, t)))
 }
@@ -1103,3 +1109,7 @@ func (b *budget) fail(peer string) {
 		s.start, s.fails = now, 0
 	}
 }
+
+// personOf is the person a signed-in operator is (ADR-044): today the one owner, whoever the login. The later slices make it the person record of (iss, sub); the gate asks
+// internal/access with it, so a second person is refused whatever a route is until the table lets them in. A variable so a test can be the second person.
+var personOf = owner.OwnerOf

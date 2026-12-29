@@ -97,6 +97,9 @@ func relTime(now, t time.Time) string {
 	}
 }
 
+// shortRel is relTime without its "ago" ("14 min"): the word at the right of a row (CONSOLE-FIT-4). The script does not rewrite it (data-abs on its <time>).
+func shortRel(now, t time.Time) string { return strings.TrimSuffix(relTime(now, t), " ago") }
+
 // shortPathRunes is the length from which a path is shortened (A1.4 item 1).
 const shortPathRunes = 40
 

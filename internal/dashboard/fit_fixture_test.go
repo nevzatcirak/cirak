@@ -42,9 +42,10 @@ func fitProjects(now time.Time) ProjectPagesModel {
 	m.Merges = []ProjectMergeAsk{{Project: "cirak", Request: "0123456789abcdef0123456789abcdef", Workspace: "stuck-worker", Agent: "hopper", Title: "Stop a second Cirak before it touches the running one",
 		Head: "0123456789abcdef", Org: "nevzatcirak", Repo: "cirak", State: "pending", At: now.Add(-19 * time.Minute).Format(time.RFC3339), Expires: now.Add(11 * time.Minute).Format(time.RFC3339), PR: 7, Files: 3}}
 	m.Publish = &PublishPage{OperatorOn: true, SameUser: true, TokenSet: true, TokenExpires: "2027-01-31"}
+	m.Rows[0].Publish = &ProjectPublish{On: true, PublicOK: true}
 	m.Rows[0].Workspaces = []ProjectWorkspaceRow{
 		{Name: "login-keycloak", State: "running", ID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", Agents: []ProjectAgentRow{
-			{Name: "kindi", Directory: "/work/kindi", Branch: "cirak/kindi", Running: true, Title: "Testing sign-in with Keycloak"},
+			{Name: "kindi", Directory: "/work/kindi", Branch: "cirak/kindi", Running: true, Title: "Testing sign-in with Keycloak", LastRun: now.Add(-14 * time.Minute)},
 			{Name: "sinan", Directory: "/work/sinan", Branch: "cirak/sinan", Title: "Designed the sign-out", LastRun: now.Add(-3 * time.Hour)},
 		}},
 		{Name: "stuck-worker", State: "stopped", ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Agents: []ProjectAgentRow{
@@ -52,6 +53,8 @@ func fitProjects(now time.Time) ProjectPagesModel {
 			{Name: "popper", Directory: "/work/popper", Branch: "cirak/popper", Title: "Tried the upgrade", LastRun: now.Add(-4 * time.Hour)},
 		}},
 	}
+	m.Merges = []ProjectMergeAsk{{Project: "cirak", Request: "0123456789abcdef0123456789abcdef", Workspace: "stuck-worker", Agent: "hopper", Title: "Hopper fixed the stuck worker", Head: "0123456789abcdef", Org: "acme", Repo: "cirak", State: "pending",
+		At: now.Add(-time.Minute).Format(time.RFC3339), Expires: now.Add(29 * time.Minute).Format(time.RFC3339), PR: 7, Files: 3}}
 	return m
 }
 
@@ -73,7 +76,9 @@ func fitHandler(hosts ...string) http.Handler {
 	o := Options{
 		Now: func() time.Time { return now }, History: &fakeHistory{read: fitHistory(now)}, Projects: fakeProjectPages{m: fitProjects(now)},
 		Profiles: &fakeProfiles{model: fitProfiles(now)}, Signin: fakeSignin{m: LoginPageModel{Mode: "both", ReadAs: "both", State: "on", SignIn: true, Issuer: "keycloak"}},
-		Workspaces:      &fakeWorkspaces{model: WorkspacesModel{Now: now}},
+		Workspaces: &fakeWorkspaces{model: WorkspacesModel{Now: now, ActionsOn: true, Rows: []WorkspaceRow{
+			{ID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "login-keycloak", Project: "cirak", WorkspaceName: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true},
+			{ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Name: "stuck-worker", Project: "cirak", WorkspaceName: "stuck-worker", Record: "stopped", Daemon: "stopped", DaemonKnown: true}}}},
 		AgentWorkspaces: []AgentWorkspace{{Path: "/work/hopper", Label: "hopper", Project: "cirak"}, {Path: "/work/kindi", Label: "kindi", Project: "cirak"}, {Path: "/work/sinan", Label: "sinan", Project: "cirak"}, {Path: "/work/popper", Label: "popper", Project: "cirak"}},
 	}
 	health := Health{Reach: []Reachability{{Harness: "opencode", State: "reachable"}, {Harness: "claudecode", State: "reachable"}}} // CONSOLE-FIT-6: "Server health: All good"
