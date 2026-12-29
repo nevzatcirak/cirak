@@ -237,3 +237,33 @@ func TestS4HomeListsAtMostTwelveAgentsPerBlock(t *testing.T) {
 		t.Errorf("%d agents listed, want 12", n)
 	}
 }
+
+func TestS4AgentPageHasTheStopAndTheEditorOfItsWorkspaceAndTheirScript(t *testing.T) {
+	m := s4Agents()
+	ws := &fakeWorkspaces{model: WorkspacesModel{ActionsOn: true, Rows: []WorkspaceRow{{ID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true}}}}
+	link := func(id string) (string, bool) { return "https://code.example/w/" + id + "/?folder=/work", true }
+	body := getProjectsWith(t, m, Options{Workspaces: ws, WorkspaceCodeLink: link}, "/projects/login-keycloak/main/kindi")
+	for _, want := range []string{`data-act="stop" data-ws="ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"`, `<script src="/dashboard-wsactions.js"></script>`, `Open in VS Code`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the agent's page lacks %q", want)
+		}
+	}
+	// without the workspaces socket there is no button and no script
+	plain := getProjectsWith(t, m, Options{}, "/projects/login-keycloak/main/kindi")
+	if strings.Contains(plain, "data-act=") || strings.Contains(plain, "dashboard-wsactions.js") || strings.Contains(plain, "Open in VS Code") {
+		t.Error("a button or a script without a socket")
+	}
+}
+
+func TestS4AgentPathsAreOfTheClosedShapesOnly(t *testing.T) {
+	for _, ok := range []string{"p/main/kindi", "login-keycloak/dev-2/cezeri-2"} {
+		if _, _, _, got := splitAgentPath(ok); !got {
+			t.Errorf("%q refused", ok)
+		}
+	}
+	for _, bad := range []string{"p/Main/kindi", "p/main/Kindi", "p/ma in/kindi", "P/main/kindi", "p/main", "p/main/kindi/x", "p//kindi", "/main/kindi", "p/../kindi"} {
+		if _, _, _, got := splitAgentPath(bad); got {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
