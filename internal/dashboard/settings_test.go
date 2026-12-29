@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // CONSOLE-S2 (D174, D175, D178): Settings is one page of rows over what exists.
@@ -15,9 +16,10 @@ import (
 func settingsHandler() http.Handler {
 	m := pubModel()
 	m.Publish.OperatorOn = true
+	m.Rows[0].PublishOn = true // CONSOLE-FIT-5: "On for api"
 	return NewHandlerOptions(NullSource{}, nil, Options{
 		Projects:  fakeProjectPages{m: m},
-		Profiles:  &fakeProfiles{model: ProfilesModel{Profiles: []ProfileRow{{Name: "claude"}, {Name: "opencode"}}}},
+		Profiles:  &fakeProfiles{model: ProfilesModel{Profiles: []ProfileRow{{Name: "claude", Secrets: []ProfileSecretRow{{Name: "claude_oauth_token"}}}, {Name: "opencode", OpenCode: "{}"}}}},
 		Signin:    fakeSignin{inMenu: true, m: LoginPageModel{SignIn: true, Issuer: "login.example.org", State: "on", Mode: "both"}},
 		WorkerAdd: &fakeAdd{},
 	})
@@ -39,26 +41,25 @@ func TestS2SettingsIsOnePageOfSevenRowsInTheApprovedOrder(t *testing.T) {
 	for _, m := range regexp.MustCompile(`<li id="(set-[a-z]+)">`).FindAllStringSubmatch(body, -1) {
 		ids = append(ids, m[1])
 	}
-	// signing in, publishing, accounts, (workers), chats, health, appearance (Machines is left out until it works on this Bridge: CONSOLE-LIVE-27)
-	if got := strings.Join(ids, " "); got != "set-signin set-publishing set-accounts set-workers set-chats set-health set-appearance" {
+	// signing in, publishing, accounts, (workers), appearance (Machines is left out until it works on this Bridge: CONSOLE-LIVE-27; CONSOLE-FIT-5: connected chats have no reader, so
+	// no row, and Server health is away while its reading was not made, which a NullSource never makes)
+	if got := strings.Join(ids, " "); got != "set-signin set-publishing set-accounts set-workers set-appearance" {
 		t.Errorf("rows: %s", got)
 	}
 	for _, want := range []string{
 		`<a class="srow" href="/signin"><span class="sname">Signing in</span><span class="sval">On, login.example.org</span></a>`,
-		`<a class="srow" href="/settings/publishing"><span class="sname">GitHub publishing</span><span class="sval">On</span></a>`,
-		`<a class="srow" href="/profiles"><span class="sname">Accounts for agents</span><span class="sval">claude, opencode</span></a>`,
-		`<a class="srow" href="/health"><span class="sname">Server health</span>`,
-		`<code>cirak connect</code>`, `id="theme-row"`, "Light or dark, on this device",
+		`<a class="srow" href="/settings/publishing"><span class="sname">GitHub publishing</span><span class="sval">On for api</span></a>`,
+		`<a class="srow" href="/profiles"><span class="sname">Accounts for agents</span><span class="sval">Claude, OpenCode</span></a>`,
+		`<p class="label"><a href="/health">The server's own checks</a></p>`,
+		`<span class="sval" id="theme-now">Follows your device</span>`, `<p class="snote theme-pick" id="theme-pick" hidden>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %s", want)
 		}
 	}
-	// the two rows that have no page yet are not links
-	for _, id := range []string{"set-chats"} {
-		li := between(t, body, `<li id="`+id+`">`, `</li>`)
-		if strings.Contains(li, "<a ") {
-			t.Errorf("%s is a link although it has no page: %s", id, li)
+	for _, gone := range []string{"set-chats", "set-machines", "Not shown yet", "cirak connect", ">Theme</button>"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("the page still has %q", gone)
 		}
 	}
 	if strings.Contains(body, "Read-only") {
@@ -67,8 +68,8 @@ func TestS2SettingsIsOnePageOfSevenRowsInTheApprovedOrder(t *testing.T) {
 	if !strings.Contains(body, `<a href="/settings" aria-current="page">Settings</a>`) || strings.Count(body, ` aria-current="page"`) != 1 {
 		t.Error("Settings is not the one current item")
 	}
-	if strings.Count(body, `id="theme"`) != 0 || strings.Count(body, `id="theme-row"`) != 1 {
-		t.Error("the theme toggle is not the one Appearance row")
+	if strings.Count(body, `id="theme"`) != 0 || strings.Count(body, `id="theme-pick"`) != 1 {
+		t.Error("the theme choice is not the one Appearance row")
 	}
 }
 
@@ -82,10 +83,13 @@ func TestS2SettingsOnlyHasTheRowsThatExistAndSaysSoWhenAHelperFails(t *testing.T
 			t.Errorf("a bare console has the row %s", gone)
 		}
 	}
-	for _, kept := range []string{"set-chats", "set-health", "set-appearance"} {
+	for _, kept := range []string{"set-appearance", `href="/health"`} {
 		if !strings.Contains(body, kept) {
-			t.Errorf("a bare console lacks the row %s", kept)
+			t.Errorf("a bare console lacks %s", kept)
 		}
+	}
+	if strings.Contains(body, "set-health") || strings.Contains(body, "set-chats") {
+		t.Error("a bare console has a row of no reading")
 	}
 	// a source that fails is said in words, never as an empty value
 	h := NewHandlerOptions(NullSource{}, nil, Options{Projects: fakeProjectPages{err: errors.New("down")}, Signin: fakeSignin{inMenu: true, err: errors.New("down")}})
@@ -98,15 +102,15 @@ func TestS2SettingsOnlyHasTheRowsThatExistAndSaysSoWhenAHelperFails(t *testing.T
 func TestS2SettingsValuesAreTextAndCapped(t *testing.T) {
 	long := strings.Repeat("x", 500)
 	h := NewHandlerOptions(NullSource{}, nil, Options{
-		Profiles: &fakeProfiles{model: ProfilesModel{Profiles: []ProfileRow{{Name: `<script>alert(1)</script>`}, {Name: long}, {Name: "c"}, {Name: "d"}, {Name: "e"}}}},
+		Profiles: &fakeProfiles{model: ProfilesModel{Profiles: []ProfileRow{{Name: `<script>alert(1)</script>`, Secrets: []ProfileSecretRow{{Name: "claude_oauth_token", Expires: time.Now().Add(48 * time.Hour)}}}, {Name: long}}}},
 		Signin:   fakeSignin{inMenu: true, m: LoginPageModel{SignIn: true, Issuer: `"><img src=x onerror=1>` + long}},
 	})
 	_, body := settingsGet(t, h, "/settings")
 	if strings.Contains(body, "<script>alert") || strings.Contains(body, "<img src=x") || strings.Contains(body, long) {
 		t.Error("a value is not escaped or not capped")
 	}
-	if !strings.Contains(body, "…") {
-		t.Error("more than three accounts are not said as more")
+	if !strings.Contains(body, "The Claude login of &lt;script&gt;") {
+		t.Error("the login block's profile name is not escaped")
 	}
 }
 
@@ -158,25 +162,22 @@ func TestS2TheAppearanceRowsButtonIsWiredByTheThemeScript(t *testing.T) {
 	}
 	_, body := settingsGet(t, settingsHandler(), "/settings")
 	row := between(t, body, `<li id="set-appearance">`, `</li>`)
-	id := regexp.MustCompile(`<button[^>]* id="([^"]+)"`).FindStringSubmatch(row)
-	if id == nil || id[1] == "theme" || !strings.Contains(string(js), "'"+id[1]+"'") || !strings.Contains(string(js), "'theme'") {
-		t.Errorf("row %q, id %v: not wired by theme.js", row, id)
+	ids := regexp.MustCompile(`<button[^>]* id="([^"]+)"`).FindAllStringSubmatch(row, -1)
+	if len(ids) != 3 {
+		t.Fatalf("row %q: %d buttons", row, len(ids))
+	}
+	for _, id := range append(ids, []string{"", "theme-pick"}, []string{"", "theme-now"}) {
+		if !strings.Contains(string(js), "'"+id[1]+"'") || !strings.Contains(row, `id="`+id[1]+`"`) {
+			t.Errorf("%s: not wired by theme.js", id[1])
+		}
 	}
 }
 
-// FIX-2377-2 (review #2411 P2-1): a row says only what was read. Machines and connected chats have no reader yet: they say so and name the command, never a state.
+// FIX-2377-2 (review #2411 P2-1), CONSOLE-FIT-5: a row says only what was read. Connected chats have no reader yet, so the row is not there at all.
 func TestS2ChatsSayNoStateNobodyRead(t *testing.T) {
 	_, body := settingsGet(t, settingsHandler(), "/settings")
-	for _, id := range []string{"set-chats"} {
-		li := between(t, body, `<li id="`+id+`">`, `</li>`)
-		if !strings.Contains(li, `<span class="sval">Not shown yet</span>`) || !strings.Contains(li, "<code>cirak ") {
-			t.Errorf("%s: %s", id, li)
-		}
-		for _, claim := range []string{"Claude", "This server"} {
-			if strings.Contains(li, claim) {
-				t.Errorf("%s states %q, which nobody read", id, claim)
-			}
-		}
+	if strings.Contains(body, "Connected chats") || strings.Contains(body, "set-chats") {
+		t.Error("a row of connected chats, which nobody read")
 	}
 }
 
@@ -193,6 +194,12 @@ func TestS2TheWorkersRowIsDrawnOnlyWhereThePageExists(t *testing.T) {
 func TestS2TheServerHealthRowIsAReadingOfTheBridge(t *testing.T) {
 	row := func(src Source) string {
 		_, body := settingsGet(t, NewHandlerOptions(src, nil, Options{}), "/settings")
+		if !strings.Contains(body, `<li id="set-health">`) { // CONSOLE-FIT-5: a reading that was not made leaves the row away, and the foot links the page
+			if !strings.Contains(body, `href="/health"`) {
+				t.Error("no row and no link to the server's checks")
+			}
+			return "(away)"
+		}
 		return between(t, body, `<li id="set-health">`, `</li>`)
 	}
 	reach := func(states ...string) Health {
@@ -208,10 +215,10 @@ func TestS2TheServerHealthRowIsAReadingOfTheBridge(t *testing.T) {
 		want string
 		not  string
 	}{
-		{"no source", NullSource{}, "No data from the Bridge", "All good"},
-		{"read failed", &fakeSource{healthErr: errors.New("down")}, "Could not be read just now", "All good"},
+		{"no source", NullSource{}, "(away)", "All good"},
+		{"read failed", &fakeSource{healthErr: errors.New("down")}, "(away)", "All good"},
 		{"one unreachable", &fakeSource{health: reach("reachable", "unreachable")}, "A harness is unreachable, version 1.2.3", "All good"},
-		{"nothing read yet", &fakeSource{health: reach("not read", "not read")}, "Not read yet, version 1.2.3", "All good"},
+		{"nothing read yet", &fakeSource{health: reach("not read", "not read")}, "(away)", "All good"},
 		{"all reachable", &fakeSource{health: reach("reachable", "reachable")}, "All good, version 1.2.3", "unreachable"},
 		{"no version", &fakeSource{health: Health{Reach: []Reachability{{Harness: "opencode", State: "reachable"}}}}, "All good", "version"},
 		// P2-A of #2428: the three other states of internal/mcp/dashsource.go (claudeReach) beside a reachable OpenCode. "All good" only when every listed harness is reachable.
@@ -226,6 +233,12 @@ func TestS2TheServerHealthRowIsAReadingOfTheBridge(t *testing.T) {
 		{"version capped at 40", &fakeSource{health: Health{Version: strings.Repeat("v", 40) + "TAIL", Reach: []Reachability{{Harness: "opencode", State: "reachable"}}}}, "All good, version " + strings.Repeat("v", 40), "TAIL"},
 	} {
 		got := row(c.src)
+		if c.want == "(away)" {
+			if got != c.want {
+				t.Errorf("%s: a row of no reading: %s", c.name, got)
+			}
+			continue
+		}
 		if !strings.Contains(got, `<span class="sval">`+c.want+"<") || strings.Contains(got, c.not) {
 			t.Errorf("%s: %s", c.name, got)
 		}
@@ -245,15 +258,16 @@ func TestS2TheHealthStatesAreTheRealSourcesOwn(t *testing.T) {
 	}
 }
 
-// P3-5 and P3-1 of #2411: no profile yet is said; Appearance does not claim a state it does not know.
-func TestS2NoProfilesIsSaidAndAppearanceClaimsNoState(t *testing.T) {
+// P3-5 of #2411: no profile yet is said. CONSOLE-FIT-5 (C-Settings) replaced P3-1: the row says "Follows your device", and theme.js writes the stored choice into the same span when
+// the page loads; without the script no stored choice applies either, so the words are true in both cases.
+func TestS2NoProfilesIsSaidAndAppearanceSaysWhatApplies(t *testing.T) {
 	h := NewHandlerOptions(NullSource{}, nil, Options{Profiles: &fakeProfiles{}})
 	_, body := settingsGet(t, h, "/settings")
 	if !strings.Contains(between(t, body, `<li id="set-accounts">`, `</li>`), `<span class="sval">None yet</span>`) {
 		t.Error("no profile is not said")
 	}
-	if strings.Contains(body, "Follows your device") {
-		t.Error("Appearance says Follows your device, which stays true or false by the person's choice")
+	if !strings.Contains(body, `<span class="sval" id="theme-now">Follows your device</span>`) {
+		t.Error("Appearance does not say Follows your device in the span the script corrects")
 	}
 }
 

@@ -41,6 +41,8 @@ type ProjectPageRow struct {
 	Workspaces []ProjectWorkspaceRow
 	// Publish (PUB-3) is the project's publishing state; nil on a Bridge without publishing.
 	Publish *ProjectPublish
+	// PublishOn (CONSOLE-FIT-5) is whether publishing is switched on for this project, read for every project of the list (Settings says "On for cirak"); Publish is the one project's whole card.
+	PublishOn bool
 }
 
 // ProjectPagesModel is what a source returns. Template is workspace.default_template (the template the limits are checked against; empty: none, so no form); HostMemoryMiB is the bound on the

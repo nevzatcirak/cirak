@@ -223,6 +223,10 @@ main { padding-block: var(--space-4) var(--space-6); min-width: 0; }
 .btn--primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); font-weight: 600; }
 .btn--primary:hover { background: var(--primary); }
 .btn--primary:active { background: var(--primary-active); border-color: var(--primary-active); }
+.theme-pick [aria-pressed="true"] { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.soon { margin: 0 0 var(--space-4); padding: var(--space-4); border-radius: 4px; background: var(--attention); color: var(--on-attention); }
+.soon h2 { margin: 0 0 var(--space-1); font-size: 1.125rem; }
+.soon p { margin: 0 0 var(--space-3); }
 .btn:disabled, .input:disabled, .select:disabled, .btn[aria-disabled="true"] {
   color: var(--text-muted); border-color: var(--hairline); cursor: not-allowed; background: transparent;
 }
