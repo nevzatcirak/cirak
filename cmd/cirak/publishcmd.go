@@ -14,7 +14,7 @@ import (
 // and shows no token. It is another process than the Bridge and cannot share the Bridge's lock on the project: run it when nothing is being published.
 const publishUsage = `usage: cirak publish forget <project> <workspace> <agent>
 
-Forget one published branch: the Bridge stops calling cirak/<workspace>/<agent> its own, so a later publication may use that name again. The branch on GitHub is NOT touched; delete it at GitHub yourself
+Forget one published branch (the one of this workspace and agent): the Bridge stops calling it its own, so a later publication may use that name again. The branch on GitHub is NOT touched; delete it at GitHub yourself
 if you mean to publish under that name again, or the Bridge refuses the name. Run this when nothing is being published.
 `
 
@@ -41,9 +41,9 @@ func runPublish(args []string, env func(string) string, stdout, stderr io.Writer
 		fmt.Fprintln(stderr, "publish forget: refused: the project, workspace or agent name is not one the publisher uses, or the record could not be changed")
 		return 1
 	case n == 0:
-		fmt.Fprintf(stderr, "publish forget: the Bridge has no record of cirak/%s/%s in %s; nothing was changed\n", args[2], args[3], args[1])
+		fmt.Fprintf(stderr, "publish forget: the Bridge has no record of workspace %s, agent %s in %s; nothing was changed\n", args[2], args[3], args[1])
 		return 1
 	}
-	fmt.Fprintf(stdout, "forgot cirak/%s/%s in %s (%d record%s). The branch on GitHub is not touched: delete it there yourself if you mean to publish under that name again.\n", args[2], args[3], args[1], n, map[bool]string{true: "", false: "s"}[n == 1])
+	fmt.Fprintf(stdout, "forgot workspace %s, agent %s in %s (%d record%s). The branch on GitHub is not touched: delete it there yourself if you mean to publish under that name again.\n", args[2], args[3], args[1], n, map[bool]string{true: "", false: "s"}[n == 1])
 	return 0
 }

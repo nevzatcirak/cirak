@@ -277,9 +277,9 @@ func contrastReport(t *testing.T, theme string, tok map[string]string) (minText,
 // A1.10 item 2, dark theme.
 func TestV2S1ContrastOverTheDarkTokens(t *testing.T) {
 	minText, _, _ := contrastReport(t, "dark", rootTokens(readCSS(t, embeddedCSS)))
-	// A1.2 documents this minimum; a token change that moves it must change the ADR with it.
-	if math.Abs(minText-4.62) > 0.005 {
-		t.Errorf("minimum text pair = %.3f, A1.2 documents 4.62", minText)
+	// CONSOLE-S1 re-measured the figures of A1.2 for the green palette (every pair is still above the 4.5 and 3 floors); a token change that moves it must change the ADR with it.
+	if math.Abs(minText-4.59) > 0.005 {
+		t.Errorf("minimum text pair = %.3f, A1.2 documents 4.59", minText)
 	}
 }
 
@@ -295,11 +295,11 @@ func TestS3bContrastOverTheLightTokens(t *testing.T) {
 			t.Fatalf("the light block %q has %d tokens: it is missing", block, len(blockTokens(src, block)))
 		}
 		minText, minNon, _ := contrastReport(t, "light "+block, tok)
-		if math.Abs(minText-4.65) > 0.005 {
-			t.Errorf("%s: minimum text pair = %.3f, A1.2 documents 4.65 (the error chip on the low surface)", block, minText)
+		if math.Abs(minText-4.52) > 0.005 {
+			t.Errorf("%s: minimum text pair = %.3f, A1.2 documents 4.52 (the error chip on the low surface)", block, minText)
 		}
-		if math.Abs(minNon-4.06) > 0.005 {
-			t.Errorf("%s: minimum non-text pair = %.3f, A1.2 documents 4.06 (the input border on the low surface)", block, minNon)
+		if math.Abs(minNon-3.85) > 0.005 {
+			t.Errorf("%s: minimum non-text pair = %.3f, A1.2 documents 3.85 (the input border on the low surface)", block, minNon)
 		}
 	}
 }
@@ -317,16 +317,16 @@ func TestV2S1ContrastReproducesTheDocumentedFigures(t *testing.T) {
 		got  float64
 		want float64
 	}{
-		{"text on bg", ratio(col("text"), surf["bg"]), 14.19}, {"text on high", ratio(col("text"), surf["high"]), 11.76},
-		{"muted on bg", ratio(col("text-muted"), surf["bg"]), 7.70}, {"muted on high", ratio(col("text-muted"), surf["high"]), 6.38},
-		{"chip ok on bg", chip("ok", "bg"), 7.25}, {"chip info on mid", chip("info", "mid"), 5.81},
-		{"chip secondary on high", chip("secondary", "high"), 4.62}, {"chip error on high", chip("error", "high"), 5.51},
-		{"chip warn on low", chip("warn", "low"), 7.47}, {"chip neutral on mid", chip("neutral", "mid"), 8.73},
-		{"input border on low", ratio(col("input-border"), surf["low"]), 5.04}, {"focus ring on bg", ratio(col("primary"), surf["bg"]), 8.64},
-		{"text on primary", ratio(col("on-primary"), col("primary")), 7.79}, {"text on pressed primary", ratio(col("on-primary"), col("primary-active")), 6.18},
-		{"pressed fill on low", ratio(col("primary-active"), surf["low"]), 6.37}, {"pressed fill on card", ratio(col("primary-active"), surf["mid"]), 6.10},
-		{"text on the pressed hairline fill", ratio(col("text"), col("hairline")), 9.57},
-		{"semantic ok on card", ratio(col("ok"), surf["mid"]), 8.28},
+		{"text on bg", ratio(col("text"), surf["bg"]), 14.433}, {"text on high", ratio(col("text"), surf["high"]), 10.086},
+		{"muted on bg", ratio(col("text-muted"), surf["bg"]), 7.910}, {"muted on high", ratio(col("text-muted"), surf["high"]), 5.528},
+		{"chip ok on bg", chip("ok", "bg"), 7.115}, {"chip info on mid", chip("info", "mid"), 6.836},
+		{"chip secondary on high", chip("secondary", "high"), 4.832}, {"chip error on high", chip("error", "high"), 4.587},
+		{"chip warn on low", chip("warn", "low"), 6.216}, {"chip neutral on mid", chip("neutral", "mid"), 9.703},
+		{"input border on low", ratio(col("input-border"), surf["low"]), 4.687}, {"focus ring on bg", ratio(col("primary"), surf["bg"]), 9.258},
+		{"text on primary", ratio(col("on-primary"), col("primary")), 9.258}, {"text on pressed primary", ratio(col("on-primary"), col("primary-active")), 10.723},
+		{"pressed fill on low", ratio(col("primary-active"), surf["low"]), 9.591}, {"pressed fill on card", ratio(col("primary-active"), surf["mid"]), 10.723},
+		{"text on the pressed hairline fill", ratio(col("text"), col("hairline")), 9.181},
+		{"semantic ok on card", ratio(col("ok"), surf["mid"]), 9.719},
 	} {
 		if math.Abs(c.got-c.want) > 0.006 {
 			t.Errorf("%s = %.3f, A1.2 documents %.2f", c.name, c.got, c.want)
@@ -353,16 +353,16 @@ func TestS3bContrastReproducesTheDocumentedLightFigures(t *testing.T) {
 		got  float64
 		want float64
 	}{
-		{"text on bg", ratio(col("text"), surf["bg"]), 15.43}, {"text on high", ratio(col("text"), surf["high"]), 16.10},
-		{"muted on bg", ratio(col("text-muted"), surf["bg"]), 6.71}, {"muted on high", ratio(col("text-muted"), surf["high"]), 7.00},
-		{"chip ok on bg", chip("ok", "bg"), 6.05}, {"chip info on mid", chip("info", "mid"), 5.91},
-		{"chip secondary on high", chip("secondary", "high"), 5.92}, {"chip error on high", chip("error", "high"), 5.17},
-		{"chip error on low", chip("error", "low"), 4.65}, {"chip warn on low", chip("warn", "low"), 4.67},
-		{"chip neutral on mid", chip("neutral", "mid"), 12.19},
-		{"input border on low", ratio(col("input-border"), surf["low"]), 4.06}, {"focus ring on bg", ratio(col("primary"), surf["bg"]), 4.69},
-		{"text on primary", ratio(col("on-primary"), col("primary")), 4.90}, {"text on pressed primary", ratio(col("on-primary"), col("primary-active")), 6.70},
-		{"pressed fill on low", ratio(col("primary-active"), surf["low"]), 5.99}, {"pressed fill on card", ratio(col("primary-active"), surf["mid"]), 6.70},
-		{"text on the pressed hairline fill", ratio(col("text"), col("hairline")), 12.20},
+		{"text on bg", ratio(col("text"), surf["bg"]), 15.572}, {"text on high", ratio(col("text"), surf["high"]), 15.572},
+		{"muted on bg", ratio(col("text-muted"), surf["bg"]), 6.835}, {"muted on high", ratio(col("text-muted"), surf["high"]), 6.835},
+		{"chip ok on bg", chip("ok", "bg"), 6.299}, {"chip info on mid", chip("info", "mid"), 6.357},
+		{"chip secondary on high", chip("secondary", "high"), 6.316}, {"chip error on high", chip("error", "high"), 6.183},
+		{"chip error on low", chip("error", "low"), 5.740}, {"chip warn on low", chip("warn", "low"), 4.518},
+		{"chip neutral on mid", chip("neutral", "mid"), 11.822},
+		{"input border on low", ratio(col("input-border"), surf["low"]), 3.849}, {"focus ring on bg", ratio(col("primary"), surf["bg"]), 7.960},
+		{"text on primary", ratio(col("on-primary"), col("primary")), 7.960}, {"text on pressed primary", ratio(col("on-primary"), col("primary-active")), 10.719},
+		{"pressed fill on low", ratio(col("primary-active"), surf["low"]), 9.914}, {"pressed fill on card", ratio(col("primary-active"), surf["mid"]), 10.719},
+		{"text on the pressed hairline fill", ratio(col("text"), col("hairline")), 11.457},
 		{"semantic ok on card", ratio(col("ok"), surf["mid"]), 7.87},
 	} {
 		if math.Abs(c.got-c.want) > 0.006 {
@@ -466,18 +466,18 @@ func TestS3bStylesheetCarriesBothThemes(t *testing.T) {
 	}
 }
 
-// A1.10 item 4: no external URL, no import, no font face, no url() in the code of the stylesheet.
+// A1.10 item 4: no external URL, no import, no url() in the code of the stylesheet but a fragment of its own SVG and, since CONSOLE-S1 (D178), the console's own typeface.
 func TestV2S1StylesheetHasNoExternalReference(t *testing.T) {
 	css := cssComment.ReplaceAllString(readCSS(t, embeddedCSS), "")
-	for _, bad := range []string{"@import", "@font-face", "http:", "https:", "//"} {
+	for _, bad := range []string{"@import", "http:", "https:", "//"} {
 		if strings.Contains(css, bad) {
 			t.Errorf("the stylesheet contains %q", bad)
 		}
 	}
 	// ADR-023 A2 S2: the one allowed url() is a same-document fragment (the hatch pattern of the chart); never a path or a scheme
 	for _, m := range regexp.MustCompile(`url\(([^)]*)\)`).FindAllStringSubmatch(css, -1) {
-		if !regexp.MustCompile(`^#[A-Za-z][A-Za-z0-9_-]*$`).MatchString(m[1]) {
-			t.Errorf("the stylesheet has url(%s): only a same-document #fragment is allowed", m[1])
+		if !regexp.MustCompile(`^#[A-Za-z][A-Za-z0-9_-]*$|^"/fonts/[a-z0-9-]+\.woff2"$`).MatchString(m[1]) {
+			t.Errorf("the stylesheet has url(%s): only a same-document #fragment or a /fonts/ file of the console itself is allowed", m[1])
 		}
 	}
 }
@@ -487,7 +487,6 @@ func TestV2S1StylesheetTypographyAndFloors(t *testing.T) {
 	src := cssComment.ReplaceAllString(readCSS(t, embeddedCSS), "")
 	for _, re := range []struct{ re, what string }{
 		{`text-transform\s*:\s*(uppercase|capitalize)`, "text-transform uppercase/capitalize"},
-		{`letter-spacing`, "letter-spacing"},
 		{`font-variant(-caps)?\s*:\s*[^;]*small-caps`, "small-caps"},
 		{`transition\s*:\s*all`, "transition: all"},
 		{`100vw`, "100vw"},
@@ -496,6 +495,24 @@ func TestV2S1StylesheetTypographyAndFloors(t *testing.T) {
 		if regexp.MustCompile(re.re).MatchString(src) {
 			t.Errorf("the stylesheet uses %s", re.what)
 		}
+	}
+	// CONSOLE-S2 (D178): the one letter-spacing there is is the approved one, on the wordmark and the h1 and nowhere else (the approved screens set -0.03em on both; every
+	// other text keeps the normal spacing, A1.10 floor 2).
+	seenLS := map[string]bool{}
+	for _, r := range flatRules(src) {
+		if !strings.Contains(r.Body, "letter-spacing") {
+			continue
+		}
+		sel := strings.TrimPrefix(r.Sel, "@media (max-width: 59.99rem) >> ")
+		decl := regexp.MustCompile(`letter-spacing\s*:\s*([^;]+)`).FindStringSubmatch(r.Body)
+		if (sel != "h1" && sel != ".brand") || decl == nil || strings.TrimSpace(decl[1]) != "-0.03em" {
+			t.Errorf("letter-spacing in %q: %q (only -0.03em on .brand and h1 is allowed)", r.Sel, r.Body)
+			continue
+		}
+		seenLS[sel] = true
+	}
+	if !seenLS["h1"] || !seenLS[".brand"] {
+		t.Errorf("the wordmark and the h1 lack the approved letter-spacing: %v", seenLS)
 	}
 	// Transitions are state only: colour and background colour, nothing that moves or resizes.
 	for _, m := range regexp.MustCompile(`transition\s*:\s*([^;]+);`).FindAllStringSubmatch(src, -1) {
@@ -519,7 +536,7 @@ func TestV2S1StylesheetTypographyAndFloors(t *testing.T) {
 			t.Errorf("a literal colour outside the token block, in %q: %s", r.Sel, lit.FindString(r.Body))
 		}
 		for _, m := range regexp.MustCompile(`font-family\s*:\s*([^;]+);`).FindAllStringSubmatch(r.Body, -1) {
-			if !strings.HasPrefix(strings.TrimSpace(m[1]), "var(") {
+			if !strings.HasPrefix(strings.TrimSpace(m[1]), "var(") && r.Sel != "@font-face" {
 				t.Errorf("a literal font-family outside the token block, in %q: %s", r.Sel, m[1])
 			}
 		}

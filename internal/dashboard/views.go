@@ -420,6 +420,8 @@ type dash struct {
 	hc            healthCache
 	// codeLink builds the deep link of a session's root (Options.CodeLink); nil when the feature is not configured.
 	codeLink func(admittedRoots []string, root string) (string, bool)
+	// wsCodeLink is Options.WorkspaceCodeLink (CONSOLE-S3b).
+	wsCodeLink func(id string) (string, bool)
 	// dataNotice is Options.DataNotice (task #1090).
 	dataNotice func() []DataNotice
 	// sessionLink is Options.SessionLink (ADR-037 S1).
@@ -449,7 +451,7 @@ func newDash(src Source, opts Options) *dash {
 		now = time.Now
 	}
 	return &dash{src: src, audit: opts.Audit, red: red, cache: newDiffCache(opts.Now), now: now, mod: map[string]modStamp{}, label: opts.Label, codeToStarter: opts.CodeToStarter,
-		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink, sessionLink: opts.SessionLink, dataNotice: opts.DataNotice, agents: agentIndex(opts.AgentWorkspaces), extensions: opts.Extensions, workerAdd: opts.WorkerAdd, workspaces: opts.Workspaces, projects: opts.Projects, signin: opts.Signin, profiles: opts.Profiles}
+		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink, wsCodeLink: opts.WorkspaceCodeLink, sessionLink: opts.SessionLink, dataNotice: opts.DataNotice, agents: agentIndex(opts.AgentWorkspaces), extensions: opts.Extensions, workerAdd: opts.WorkerAdd, workspaces: opts.Workspaces, projects: opts.Projects, signin: opts.Signin, profiles: opts.Profiles}
 }
 
 // Scripts returns the script files of this page, in load order (ADR-023 A1.6, D34): the core on every page, then

@@ -27,9 +27,9 @@ func TestTheProjectPageListsItsWorkspacesWithTheirAgentsBranchesAndLastRun(t *te
 	if w.Code != 200 {
 		t.Fatalf("%d", w.Code)
 	}
-	for _, want := range []string{"Workspaces and agents", `<h3>main <span class="chip">running</span></h3>`, `<h3>b <span class="chip">stopped</span></h3>`,
-		`<th scope="row">a2</th><td>/work/a2</td><td>cirak/a2</td><td>running</td><td>2026-12-26 21:05 UTC</td>`,
-		`<th scope="row">main</th><td>/work/main</td><td>cirak/main</td><td>no</td><td>no run yet</td>`, "No agent yet."} {
+	for _, want := range []string{"Workspaces", `<h2>main</h2>`, `<h2>b</h2>`, `<span class="chip">stopped</span>`,
+		`<span class="sname">A2</span></span><span class="sval sval--on">Running</span>`, `/work/a2 · branch cirak/a2 · last run 2026-12-26 21:05 UTC`,
+		`<span class="sname">Main</span></span><span class="sval">Idle</span>`, `/work/main · branch cirak/main · last run no run yet`, "No agent yet."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -70,10 +70,10 @@ func TestWhatASourceGivesAboutAgentsIsCheckedAndEscaped(t *testing.T) {
 	if !strings.Contains(body, `<span class="chip">unknown</span>`) {
 		t.Error("a state that is not a word is not told as unknown")
 	}
-	if n := strings.Count(body, "<td>unknown</td>"); n != 3 { // evil, dd, lock
+	if n := strings.Count(body, "· branch unknown ·"); n != 3 { // evil, dd, lock
 		t.Errorf("%d branches told as unknown, want 3", n)
 	}
-	if !strings.Contains(body, `<th scope="row">ok</th><td>/work/ok</td><td>cirak/ok</td>`) {
+	if !strings.Contains(body, `<span class="sname">Ok</span>`) {
 		t.Error("the good agent is not listed")
 	}
 }
@@ -93,7 +93,7 @@ func TestTheAgentsAndTheWorkspacesOfAPageAreCapped(t *testing.T) {
 	if !strings.Contains(body, "8 more agents are not listed.") {
 		t.Error("the agents are not capped at 32 with a count")
 	}
-	if n := len(regexp.MustCompile(`<h3>w\d+ `).FindAllString(body, -1)); n != 16 {
+	if n := len(regexp.MustCompile(`<h2>w\d+</h2>`).FindAllString(body, -1)); n != 16 {
 		t.Errorf("%d workspaces listed, want 16", n)
 	}
 }
@@ -131,7 +131,7 @@ func TestTheListOfProjectsNeverAsksForAProjectsWorkspacesAndAPageAsksForItsOwn(t
 
 // FIX-2270 (P2-1 of #2273): the agents card says what archiving an agent keeps and what it does not, where the person reads it before typing the agent's name.
 func TestTheAgentsCardSaysWhatArchivingAnAgentDoesNotKeep(t *testing.T) {
-	_, body := getProjects(t, agentsModel(ProjectWorkspaceRow{Name: "main", State: "stopped", Agents: []ProjectAgentRow{{Name: "a1", Directory: "/work/a1"}}}), "/projects/api")
+	_, body := getProjects(t, archModel(true, ProjectWorkspaceRow{Name: "main", State: "stopped", ID: archWS, Agents: []ProjectAgentRow{{Name: "a1", Directory: "/work/a1"}}}), "/projects/api")
 	for _, want := range []string{`id="pl-archive-terms"`, "only in a stopped workspace", "files git ignores", "linked worktrees", "hooks", "the reflog", "own configuration", "A stash or a repository inside the agent's refuses the archive", "any change after the export"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the card lacks %q", want)
@@ -144,15 +144,15 @@ func TestTheProjectPageSaysTheNamesAndGivesTheCraftsGlossOnce(t *testing.T) {
 	_, body := getProjects(t, agentsModel(ProjectWorkspaceRow{Name: "main", State: "running", Agents: []ProjectAgentRow{
 		{Name: "nightingale", Directory: "/work/nightingale", Branch: "cirak/nightingale"}, {Name: "cezeri-2", Directory: "/work/cezeri-2", Branch: "cirak/cezeri-2"},
 		{Name: "login-keycloak", Directory: "/work/login-keycloak", Branch: "cirak/login-keycloak"}, {Name: "main", Directory: "/work/main", Branch: "cirak/main"}}}), "/projects/api")
-	for _, want := range []string{"Chat names a workspace after its task", "an agent after a scientist by the kind of work", "never a letter or a number",
-		`<th scope="row">nightingale <span class="label">(pages and charts)</span></th><td>/work/nightingale</td>`,
-		`<th scope="row">cezeri-2 <span class="label">(infrastructure)</span></th>`,
-		`<th scope="row">login-keycloak</th><td>/work/login-keycloak</td>`, `<th scope="row">main</th><td>/work/main</td>`} {
+	for _, want := range []string{
+		`<span class="sname">Nightingale</span><span class="label">pages and charts</span>`,
+		`<span class="sname">Cezeri-2</span><span class="label">infrastructure</span>`,
+		`<span class="sname">Login-keycloak</span></span>`, `<span class="sname">Main</span></span>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	if strings.Count(body, "(pages and charts)") != 1 {
-		t.Errorf("the gloss is not said once: %d", strings.Count(body, "(pages and charts)"))
+	if strings.Count(body, ">pages and charts<") != 1 {
+		t.Errorf("the gloss is not said once: %d", strings.Count(body, ">pages and charts<"))
 	}
 }

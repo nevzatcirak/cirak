@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const wantCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+const wantCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 func serve(h http.Handler, method, target, host string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, target, nil)
@@ -58,8 +58,8 @@ func TestIndexIsHTMLWithCSP(t *testing.T) {
 	if !strings.Contains(body, `src="/dashboard.js"`) || !strings.Contains(body, `href="/dashboard.css"`) {
 		t.Errorf("index must reference the two embedded assets: %s", body)
 	}
-	if !strings.Contains(strings.ToLower(body), "read-only") {
-		t.Errorf("index must say read-only")
+	if strings.Contains(strings.ToLower(body), "read-only") { // CONSOLE-S2 (D174): the word is gone from every page; the handler still refuses every method but GET and HEAD
+		t.Errorf("index says read-only")
 	}
 }
 

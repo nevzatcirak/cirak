@@ -33,11 +33,12 @@ type ProjectPublish struct {
 // PublishedRow is one line of the last publishes.
 type PublishedRow struct {
 	Workspace, Agent, Commit, At string
+	Branch                       string // D168: the branch on GitHub
 	Pending                      bool
 }
 
 const (
-	pubSaidText = "Publishing lets Chat publish an agent's branch to the project's own GitHub repository, as a branch the Bridge names itself (cirak/<workspace>/<agent>), and open a draft pull request for it when Chat asks; never main, never by force, and the merge stays yours. " +
+	pubSaidText = "Publishing lets Chat publish an agent's branch to the project's own GitHub repository, as a branch the Bridge names itself (<type>/cirak-<workspace>, as <type>/cirak-<workspace>-<agent> when the workspace has several agents), and open a draft pull request for it when Chat asks; never main, never by force, and the merge stays yours. " +
 		"A pushed branch runs the repository's CI before a person has read it: a repository whose CI holds secrets needs an environment with required reviewers at GitHub first. A public repository needs its own explicit yes, project by project."
 	pubTokenText = "The publishing token is its own entry and never a profile's login. Paste a fine-grained token scoped to ONE repository, with Contents and Pull requests read and write and nothing else, and say when it expires. The value is never shown again, logged or sent back; the Bridge keeps it in its own file."
 	pubGuardText = "A program that runs agents may run as the same user as this Bridge, and then it can read the token file. Switching on is allowed only when BOTH of these are true. The Bridge cannot check either of them. " +
@@ -67,6 +68,7 @@ type pubOneView struct {
 
 type pubRowView struct {
 	Workspace, Agent, Commit, When string
+	Branch                         string
 	Pending                        bool
 }
 
@@ -121,7 +123,7 @@ func pubOneViewOf(p *ProjectPublish, op *PublishPage, formOn bool) *pubOneView {
 			continue
 		}
 		n++
-		v.Rows = append(v.Rows, pubRowView{Workspace: r.Workspace, Agent: r.Agent, Commit: capHex(r.Commit), When: capText(r.At, 25), Pending: r.Pending})
+		v.Rows = append(v.Rows, pubRowView{Workspace: r.Workspace, Agent: r.Agent, Commit: capHex(r.Commit), When: capText(r.At, 25), Branch: capText(r.Branch, 80), Pending: r.Pending})
 	}
 	return v
 }
@@ -206,7 +208,7 @@ var pubTemplates = strings.Join([]string{
 <table class="sessions">
 <thead><tr><th scope="col">Workspace</th><th scope="col">Agent</th><th scope="col">Commit</th><th scope="col">When</th><th scope="col">Branch</th></tr></thead>
 <tbody>
-{{range $i, $r := .Rows}}<tr><th scope="row">{{$r.Workspace}}</th><td>{{$r.Agent}}</td><td>{{$r.Commit}}{{if $r.Pending}} (push not confirmed){{end}}</td><td>{{$r.When}}</td><td><code>cirak/{{$r.Workspace}}/{{$r.Agent}}</code>{{if $.OnePub.FormOn}} <button class="btn" type="button" id="pub-forget-{{$i}}" data-ws="{{$r.Workspace}}" data-agent="{{$r.Agent}}" hidden>Forget this branch</button>{{end}}</td></tr>
+{{range $i, $r := .Rows}}<tr><th scope="row">{{$r.Workspace}}</th><td>{{$r.Agent}}</td><td>{{$r.Commit}}{{if $r.Pending}} (push not confirmed){{end}}</td><td>{{$r.When}}</td><td><code>{{$r.Branch}}</code>{{if $.OnePub.FormOn}} <button class="btn" type="button" id="pub-forget-{{$i}}" data-ws="{{$r.Workspace}}" data-agent="{{$r.Agent}}" hidden>Forget this branch</button>{{end}}</td></tr>
 {{end}}</tbody></table></div>
 <p class="label">{{.ForgetText}}</p>
 {{else}}<p class="label">Nothing was published for this project yet.</p>

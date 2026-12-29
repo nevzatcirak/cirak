@@ -234,6 +234,11 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 		case "idempotency_key":
 			p.MinLength = intp(8)
 			p.MaxLength = intp(128)
+		case "type":
+			// D168: the branch type of publish_branch, a closed list (the service checks it again)
+			for _, t := range PublishTypes {
+				p.Enum = append(p.Enum, t)
+			}
 		case "pull_request":
 			// PUB-2 (ADR-022 A3 section 5): the bounds of the title and body, re-checked by the service (which also refuses a line break, a control character and an @ mention)
 			if t := p.Properties["title"]; t != nil {

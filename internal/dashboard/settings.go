@@ -1,0 +1,176 @@
+package dashboard
+
+import (
+	"bytes"
+	"context"
+	"html/template"
+	"net/http"
+	"strings"
+)
+
+// CONSOLE-S2 (D174, D175, D178): Settings is one page of rows, as in the approved screen: signing in, GitHub publishing, accounts for agents, machines, connected chats,
+// server health and appearance. A row that has a page of its own is a link to the page that exists (moved, not rebuilt: every old address still answers); the two that
+// have none yet (machines, connected chats) say the command until their slices. Every value is text through html/template and capped; nothing here reads a secret.
+
+const notShownYet = "Not shown yet"
+
+// healthWord is the value of the Server health row (review #2411 P2-2): a word for what the Bridge's own reading says, never "good" for a reading that was not made.
+// No source: said so. A harness that could not be reached: said so. Every harness read and reachable: "All good". Nothing read yet: "Not read yet". The version follows.
+func (d *dash) healthWord(ctx context.Context) string {
+	if _, none := d.src.(NullSource); none {
+		return "No data from the Bridge"
+	}
+	h, err := d.health(ctx)
+	if err != nil {
+		return "Could not be read just now"
+	}
+	// P2-A of #2428: "All good" only when every listed harness is reachable. Every other state is a word, the worst first: unreachable, then unavailable (the "unavailable (error)" and
+	// "unavailable (budget)" of internal/mcp/dashsource.go), then anything not read yet (or a state nobody named).
+	word, reachable, unreachable, unavailable := "", 0, false, false
+	for _, r := range h.Reach {
+		switch {
+		case r.State == "reachable":
+			reachable++
+		case r.State == "unreachable":
+			unreachable = true
+		case strings.HasPrefix(r.State, "unavailable"):
+			unavailable = true
+		}
+	}
+	switch {
+	case unreachable:
+		word = "A harness is unreachable"
+	case unavailable:
+		word = "A harness is unavailable"
+	case reachable == 0:
+		word = "Not read yet"
+	case reachable < len(h.Reach):
+		word = "A harness is not read yet"
+	default:
+		word = "All good"
+	}
+	if h.Version != "" {
+		word += ", version " + capText(h.Version, 40)
+	}
+	return word
+}
+
+const (
+	settingsRoute   = "/settings"
+	publishingRoute = "/settings/publishing"
+	workerAddPath   = "/workers/add"
+)
+
+// settingsRow is one row of the page: a link when Href is set, otherwise a name with its state and a line of help.
+type settingsRow struct {
+	ID, Name, Value, Href, Help string
+	Command                     string
+	Theme                       bool
+}
+
+type settingsPage struct {
+	Title string
+	topBar
+	Rows []settingsRow
+}
+
+func (d *dash) settingsHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		v := settingsPage{Title: "Settings - Cirak", topBar: d.topBarFor(ctx, "settings")}
+		if d.signin != nil {
+			val := "Could not be read just now"
+			if m, err := d.signin.LoginPage(ctx); err == nil {
+				switch {
+				case m.SignIn && m.Issuer != "":
+					val = "On, " + capText(m.Issuer, 60)
+				case m.SignIn:
+					val = "On"
+				default:
+					val = "Off"
+				}
+			}
+			v.Rows = append(v.Rows, settingsRow{ID: "set-signin", Name: "Signing in", Value: val, Href: signinRoute})
+		}
+		if d.projects != nil {
+			val := "Could not be read just now"
+			if m, err := d.projects.ProjectPages(ctx); err == nil {
+				switch {
+				case m.Publish == nil:
+					val = "Not set up"
+				case m.Publish.Problem:
+					val = "Could not be read just now"
+				case m.Publish.OperatorOn:
+					val = "On"
+				default:
+					val = "Off"
+				}
+			}
+			v.Rows = append(v.Rows, settingsRow{ID: "set-publishing", Name: "GitHub publishing", Value: val, Href: publishingRoute})
+		}
+		if d.profiles != nil {
+			val := "Could not be read just now"
+			if m, err := d.profiles.Profiles(ctx); err == nil {
+				names := make([]string, 0, 3)
+				for _, p := range m.Profiles {
+					if len(names) == 3 {
+						names = append(names, "…")
+						break
+					}
+					names = append(names, capText(p.Name, 32))
+				}
+				val = strings.Join(names, ", ")
+				if val == "" {
+					val = "None yet"
+				}
+			}
+			v.Rows = append(v.Rows, settingsRow{ID: "set-accounts", Name: "Accounts for agents", Value: val, Href: profilesRoute})
+		}
+		if d.workerAdd != nil {
+			v.Rows = append(v.Rows, settingsRow{ID: "set-workers", Name: "Workers", Value: "Add one", Href: workerAddPath})
+		}
+		// Machines and connected chats have no page and no reader yet: the row says so and names the command, never a state nobody read (review #2411 P2-1).
+		v.Rows = append(v.Rows,
+			settingsRow{ID: "set-machines", Name: "Machines", Value: notShownYet, Help: "To add a computer, run this on it:", Command: "cirak machine join"},
+			settingsRow{ID: "set-chats", Name: "Connected chats", Value: notShownYet, Help: "To connect a chat, run this on the server:", Command: "cirak connect"})
+		v.Rows = append(v.Rows,
+			settingsRow{ID: "set-health", Name: "Server health", Value: d.healthWord(ctx), Href: "/health"},
+			settingsRow{ID: "set-appearance", Name: "Appearance", Value: "Light or dark, on this device", Theme: true})
+		var buf bytes.Buffer
+		if settingsTemplate.Execute(&buf, v) != nil {
+			http.Error(w, "page unavailable", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(buf.Bytes())
+	})
+}
+
+var settingsTemplate = template.Must(template.New("settings").Parse(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+<section aria-labelledby="h-main" class="cards">
+<h1 id="h-main">Settings</h1>
+<ul class="srows">
+{{range .Rows}}<li id="{{.ID}}">{{if .Href}}<a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></a>
+{{else}}<div class="srow"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></div>
+{{if .Command}}<p class="label snote">{{.Help}} <code>{{.Command}}</code></p>
+{{end}}{{if .Theme}}<p class="snote"><button class="btn" type="button" id="theme-row" title="Switch between the dark and the light theme" hidden>Theme</button></p>
+{{end}}{{end}}</li>
+{{end}}</ul>
+</section>
+</main>
+</body>
+</html>
+`))
