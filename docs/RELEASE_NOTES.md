@@ -36,7 +36,7 @@ This part is written for the person who runs Cirak.
 
 ### What is off in this release
 
-- **Pairing another computer to Cirak** is in this release but off. It needs three settings together, `machines.server_key_file`, `machines.host` and `machines.pair_socket`; with none of them the Bridge is exactly as before, and `cirak config check` refuses one or two of them alone.
+- **Pairing another computer to Cirak** is in this release but off. It needs three settings together, `machines.server_key_file`, `machines.host` and `machines.pair_socket`, and the machine listener of rc.26 (`machines.listen`) set as well; with none of them the Bridge is exactly as before, and `cirak config check` refuses one or two of them alone, or all three without `machines.listen`.
 
 ### Going back to rc.26
 

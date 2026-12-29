@@ -38,7 +38,7 @@ func TestTheRc27PartIsForAPersonAndSaysTheWayUp(t *testing.T) {
 		"go on under their old names", "The first agent of a new workspace is still `main`", "at most 16 characters", // the names
 		"Home, Projects, History and Settings", "asks no outside server", // the console
 		"90 days", "Never a conversation, a prompt or an answer", "`workspace.state_dir`", "readable only by Cirak's user", // the history
-		"`machines.server_key_file`", "`machines.host`", "`machines.pair_socket`", // off
+		"`machines.server_key_file`", "`machines.host`", "`machines.pair_socket`", "`machines.listen`", // off: the walk-up showed the listener is needed too
 		"`publish_record_damaged`", "is not read by rc.26", // the way back
 		"cirak console login on", "the provider's session stays open",
 	} {
