@@ -30,6 +30,11 @@ type Config struct {
 	BridgeID  string // the value of the `cirak.bridge` label: List matches only containers with it
 	StateDir  string // workspace.state_dir
 	BridgeUID uint32
+	// Filtered is workspace.docker.mode filtered (DOCKER-1 DF-2): Socket is the filter's, accepted by its owner and its identity answer; the daemon's uid, which the state directory's access
+	// lists name, is the filter's to tell.
+	Filtered bool
+	// DaemonUID, with Filtered, is the daemon's uid the operator configured (workspace.docker.daemon_uid, D189) and the caller already checked against the filter's identity answer: the provider does not ask again, and refuses a filtered config without it (FIX-2454-2, review #2487 P3-3).
+	DaemonUID uint32
 	// StartMinFreeGiB is workspace.start_min_free_gib (START-SPACE, task #2505): the free space a Start of an existing workspace needs; zero is DefaultStartMinFreeGiB. A Create keeps its own, larger bound.
 	StartMinFreeGiB int
 	Templates       *workspace.Templates
@@ -380,14 +385,28 @@ func New(cfg Config) (*Provider, error) {
 	if err := checkAppsDir(cfg.FS, cfg.AppsDir, cfg.StateDir, cfg.BridgeUID); err != nil {
 		return nil, err
 	}
-	owner, err := checkSocketOwner(cfg.FS, cfg.Socket, cfg.BridgeUID)
+	var owner, daemon uint32 // the socket's owner (the peer of every connection) and the daemon's user (the state directory's one named entry)
+	var err error
+	if cfg.Filtered && cfg.DaemonUID != 0 {
+		// the identity was asked once by the caller (the startup check) and is passed on: the socket is checked again by its file, never asked again
+		owner, err = CheckFilterSocket(cfg.FS, cfg.Socket, cfg.BridgeUID)
+		daemon = cfg.DaemonUID
+		if err == nil && (daemon == cfg.BridgeUID || daemon == owner) {
+			err = refuseSocket()
+		}
+	} else if cfg.Filtered {
+		err = refuseSocket() // the daemon's uid is the operator's (D189): a filtered provider is given it, it never learns it from the filter
+	} else {
+		owner, err = checkSocketOwner(cfg.FS, cfg.Socket, cfg.BridgeUID)
+		daemon = owner
+	}
 	if err != nil {
 		return nil, err
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	p := &Provider{cfg: cfg, daemonUID: owner, eng: NewEngine(cfg.Socket, peerCheck(cfg.Peer, cfg.BridgeUID, owner)), fwds: map[workspace.ID]Forwarder{}, cfwds: map[workspace.ID]Forwarder{}}
+	p := &Provider{cfg: cfg, daemonUID: daemon, eng: NewEngine(cfg.Socket, peerCheck(cfg.Peer, cfg.BridgeUID, owner)), fwds: map[workspace.ID]Forwarder{}, cfwds: map[workspace.ID]Forwarder{}}
 	if cfg.OpenCode != nil && cfg.OpenCode.ExecRelay { // A3 UP2: the copies above are this provider's own
 		cfg.OpenCode.Upstream = p.relayUpstream(OpenCodePort)
 	}

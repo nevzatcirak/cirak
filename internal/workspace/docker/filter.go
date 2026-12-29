@@ -571,6 +571,10 @@ func (f *Filter) Handler(upstream string) http.Handler {
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == FilterIdentityPath && r.URL.RawQuery == "" { // DF-2: the filter's own answer, never forwarded
+			f.answerIdentity(w, r, tr, upstream)
+			return
+		}
 		body, err := io.ReadAll(io.LimitReader(r.Body, filterBodyMax+1))
 		key := r.Method + " " + r.URL.Path
 		if err != nil || len(body) > filterBodyMax {
@@ -602,6 +606,30 @@ func (f *Filter) Handler(upstream string) http.Handler {
 		out.RequestURI = ""
 		rp.ServeHTTP(w, out)
 	})
+}
+
+// answerIdentity tells the Bridge that this is a filter and what is behind it: the daemon's SecurityOptions (rootless or not) from GET /info, and the owner of the daemon's socket.
+func (f *Filter) answerIdentity(w http.ResponseWriter, r *http.Request, tr http.RoundTripper, upstream string) {
+	id := FilterIdentity{Filter: true, V: 1}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "http://daemon/info", nil)
+	if err == nil {
+		if resp, rerr := tr.RoundTrip(req); rerr == nil {
+			var info struct {
+				SecurityOptions []string `json:"SecurityOptions"`
+			}
+			if resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, filterBodyMax)).Decode(&info) == nil {
+				for _, o := range info.SecurityOptions {
+					id.Rootless = id.Rootless || o == "name=rootless"
+				}
+			}
+			resp.Body.Close()
+		}
+	}
+	if i, lerr := OSFS().Lstat(upstream); lerr == nil {
+		id.DaemonUID = i.UID
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(id)
 }
 
 // startLinksOK reads the container's own mounts from the daemon and runs the link check on each bind source: the daemon resolves a bind at start, not at create. A container the daemon
@@ -639,8 +667,8 @@ func (f *Filter) startLinksOK(ctx context.Context, tr http.RoundTripper, name st
 	return true
 }
 
-// ServeFilter listens on listen (a unix socket made with mode 0600 for the filter's own user) and serves until ctx ends.
-func ServeFilter(ctx context.Context, listen, upstream string, f *Filter) error {
+// ServeFilter listens on listen (a unix socket made with mode 0600 for the filter's own user, or 0660 with the group socketGID when that is not negative) and serves until ctx ends.
+func ServeFilter(ctx context.Context, listen, upstream string, f *Filter, socketGID int) error {
 	if listen == "" || upstream == "" || listen == upstream {
 		return errors.New("the filter needs two different sockets: its own and the daemon's")
 	}
@@ -649,7 +677,15 @@ func ServeFilter(ctx context.Context, listen, upstream string, f *Filter) error 
 	if err != nil {
 		return err
 	}
-	if err := os.Chmod(listen, 0o600); err != nil { // only the filter's own user; the Bridge's access is the socket check's business (DF-2)
+	mode := os.FileMode(0o600) // only the filter's own user, unless a group is named: then that group too (the Bridge's container is in it; DF-2 accepts the socket by its owner, not by a list)
+	if socketGID >= 0 {
+		if err := os.Chown(listen, -1, socketGID); err != nil { // the filter must be a member of that group: no capability is needed to give a file to one's own group
+			_ = ln.Close()
+			return err
+		}
+		mode = 0o660
+	}
+	if err := os.Chmod(listen, mode); err != nil {
 		_ = ln.Close()
 		return err
 	}

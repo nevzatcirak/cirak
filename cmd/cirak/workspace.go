@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -90,7 +91,7 @@ func workspaceStartupFull(env func(string) string, uid int, d workspaceDeps) (wo
 	if m, merr := claudeModeOf(env); merr == nil && m == claudeModeTwoUser && env("CIRAK_CLAUDE_COMMAND") != "" {
 		return workspace.Settings{}, nil, errors.New("workspace.provider docker needs harness.claude.mode single_user when Claude Code is on: the two-user mode would run on the host, not in the workspace (D95 item 4)")
 	}
-	daemon, err := docker.CheckSocketOwner(d.fs, strings.TrimPrefix(s.DockerHost, "unix://"), uint32(uid))
+	daemon, err := daemonOf(d, s, uint32(uid))
 	if err != nil {
 		return workspace.Settings{}, nil, fmt.Errorf("workspace.docker.host: %w", err)
 	}
@@ -181,6 +182,7 @@ func checkWorkspaceWith(rep *report, env func(string) string, uid int, d workspa
 		defaultTemplateLines(rep, s)
 		profileSecretsGateLines(rep, s.ProfileGate)
 		checkWorkspaceProfiles(rep, env, ts, s.ProfileGate)
+		dockerModeLine(rep, s)
 		rep.ok("workspace provider docker (every check passed; the Bridge builds the provider for Claude Code, OpenCode per workspace is refused until WIRE-2)")
 		return
 	}
@@ -206,4 +208,32 @@ func warnWorkRights(rep *report, ts *workspace.Templates) {
 				"and the workspace's stop ends them (an idle workspace with one is stopped after the configured idle time or 240 minutes, whichever is longer); a workspace made before this key keeps the rights it was made with", n)
 		}
 	}
+}
+
+// dockerModeLine says which row of ADR-038 A17 2.2 the filtered mode puts the person in (the identity request already refused anything but a rootless daemon behind the filter); the plain
+// mode says nothing new.
+func dockerModeLine(rep *report, s workspace.Settings) {
+	if s.DockerMode == workspace.DockerModeFiltered {
+		rep.ok("workspace.docker.mode filtered: the socket answered as a filter in front of a ROOTLESS daemon (row 1 of ADR-038 A17 2.2: the wall is the operating system's, the filter a second); the daemon's own socket is not held by this process")
+	}
+}
+
+// daemonOf is the daemon's uid by the mode: the owner of the rootless daemon's own socket (its access list is checked), or, in filtered mode (DOCKER-1 DF-2), the operator's workspace.docker.daemon_uid (D189) once the filter on that
+// socket, its owner and its identity (which must report the same uid) were checked. The check is the same here, in `config check` and in the runtime.
+func daemonOf(d workspaceDeps, s workspace.Settings, bridgeUID uint32) (uint32, error) {
+	sock := strings.TrimPrefix(s.DockerHost, "unix://")
+	if s.DockerMode == workspace.DockerModeFiltered {
+		daemon, _, err := docker.ResolveFilteredDaemon(context.Background(), d.fs, sock, bridgeUID, s.DockerDaemonUID, d.peer)
+		return daemon, err
+	}
+	return docker.CheckSocketOwner(d.fs, sock, bridgeUID)
+}
+
+// filteredDaemonUID is the daemon's uid to hand to the provider in filtered mode: the one the startup check already learned from the filter's identity answer, so that the provider does
+// not ask again (FIX-2454-2); zero in the plain mode, where the daemon's uid is the socket's owner.
+func filteredDaemonUID(s workspace.Settings, daemon uint32) uint32 {
+	if s.DockerMode == workspace.DockerModeFiltered {
+		return daemon
+	}
+	return 0
 }
