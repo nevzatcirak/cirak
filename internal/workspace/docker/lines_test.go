@@ -115,7 +115,7 @@ func (r *linesRig) hostile(t *testing.T) {
 	for k, v := range map[string]string{
 		"core.fsmonitor": prog("fsmonitor"), "core.hooksPath": hooks, "diff.external": prog("extdiff"), "diff.evil.textconv": prog("textconv"), "diff.evil.command": prog("drivercmd"),
 		"diff.attrfile.textconv": prog("attrfile"), "core.attributesFile": attrFile, "core.pager": prog("pager"), "pager.diff": prog("pager"), "diff.tool": "evil",
-		"difftool.evil.cmd": prog("difftool"), "filter.evil.clean": prog("filter"), "filter.evil.smudge": prog("filter"), "filter.attrfilter.clean": prog("attrfilter"), "color.ui": "always", "diff.noprefix": "true", "diff.relative": "true", "core.quotePath": "false",
+		"difftool.evil.cmd": prog("difftool"), "filter.evil.clean": prog("filter"), "filter.evil.smudge": prog("filter"), "filter.attrfilter.clean": prog("attrfilter"), "color.ui": "always", "diff.noprefix": "true", "diff.relative": "true", "core.quotePath": "false", "core.bigFileThreshold": "1",
 	} {
 		r.git(t, "config", "--local", k, v)
 	}
@@ -199,7 +199,7 @@ func TestAgentLinesSayWhyThereAreNone(t *testing.T) {
 	if got := r.p.AgentLines(ctx, wsA, "/work", "doc/page.html"); got.Word != LinesNoChange {
 		t.Errorf("unchanged: %+v", got)
 	}
-	if got := r.p.AgentLines(ctx, wsA, "/work", "missing.txt"); got.Word != LinesNoChange {
+	if got := r.p.AgentLines(ctx, wsA, "/work", "missing.txt"); got.Word != LinesFailed { // FIX-2584: a path git lists neither as tracked nor as untracked is refused
 		t.Errorf("missing: %+v", got)
 	}
 	for _, bad := range []string{"../etc/passwd", "a/../../x", "/etc/passwd", "a.txt\nb", "a\x00", "", "./a.txt", "doc//page.html", strings.Repeat("a", linesPathMax+1)} {
@@ -212,8 +212,8 @@ func TestAgentLinesSayWhyThereAreNone(t *testing.T) {
 			t.Errorf("dir %q: %+v", bad, got)
 		}
 	}
-	// a glob in a name is the name: ":(literal)" takes no magic
-	if got := r.p.AgentLines(ctx, wsA, "/work", "*.txt"); got.Word != LinesNoChange {
+	// a glob in a name is the name: ":(literal)" takes no magic, so "*.txt" is a missing file (refused), never the lines of a.txt
+	if got := r.p.AgentLines(ctx, wsA, "/work", "*.txt"); got.Word != LinesFailed || len(got.Patch) != 0 {
 		t.Errorf("a glob: %+v", got)
 	}
 	r.git(t, "update-ref", "-d", "refs/remotes/origin/main")
@@ -296,5 +296,69 @@ func TestAgentLinesWriteNothingInTheRepository(t *testing.T) {
 	}
 	if string(before) != string(after) {
 		t.Error("a read rewrote the agent's index")
+	}
+}
+
+// FIX-2584 P2-1 (task #2596, R2584-A): `git diff --no-index` follows a link in a DIRECTORY part of the path, so a file git does not track is shown only when git itself lists
+// it as untracked (git never goes into a link). A path through a link to a directory of the copy's parent, through a link to an absolute path, or through a tracked link, and
+// a `..` that leads out, are refused with the copy's "could not be read" words; nothing beyond the link is ever read.
+func TestAgentLinesNeverFollowALinkInADirectoryOfThePath(t *testing.T) {
+	r := newLinesRig(t)
+	outside := filepath.Join(r.dir, string(wsA), "secretdir") // beside /work, never inside it
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "passwd"), []byte("outside secret line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"linkdir": "../secretdir", "absdir": outside, "tracked-dirlink": "../secretdir"} {
+		if err := os.Symlink(target, filepath.Join(r.work, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.git(t, "add", "tracked-dirlink")
+	r.git(t, "commit", "-q", "-m", "a tracked link to a directory")
+	r.write(t, "sub/real.txt", "a real new file\n")
+	ctx := context.Background()
+	for _, p := range []string{"linkdir/passwd", "absdir/passwd", "tracked-dirlink/passwd", "sub/../../secretdir/passwd"} {
+		got := r.p.AgentLines(ctx, wsA, "/work", p)
+		if got.Word != LinesFailed || len(got.Patch) != 0 || got.New {
+			t.Errorf("%s: %+v %q", p, got, got.Patch)
+		}
+	}
+	// the control: a new file in a real directory is still shown, and the same file through no link at all
+	if got := r.p.AgentLines(ctx, wsA, "/work", "sub/real.txt"); got.Word != "" || !got.New || !strings.Contains(string(got.Patch), "+a real new file\n") {
+		t.Errorf("a new file in a real directory: %+v", got)
+	}
+	for _, b := range r.execBodies() {
+		if c := strs(b["Cmd"]); len(c) > 0 && c[0] == "git" && strings.Contains(strings.Join(c, " "), "--no-index") && strings.Contains(c[len(c)-1], "passwd") {
+			t.Errorf("a --no-index call was made for a path through a link: %q", c)
+		}
+	}
+}
+
+// FIX-2584 P3-1 (task #2596): the documented residual. A clean filter named by the agent's OWN .git/info/attributes (not the tree's .gitattributes, not core.attributesFile)
+// with filter.<x>.clean in its .git/config still runs: git reads info/attributes whatever GIT_ATTR_SOURCE says. It runs in the agent's own container, as its own user, with the
+// rights it already has; the 5 s deadline and the output cap end the Bridge's wait, not the program. This test pins that it runs, so the code and ADR-022 A5 say what is true.
+func TestAgentLinesResidualAFilterOfTheAgentsOwnInfoAttributesRuns(t *testing.T) {
+	r := newLinesRig(t)
+	marker := filepath.Join(r.marks, "ran-infofilter")
+	prog := filepath.Join(r.marks, "infofilter.sh")
+	if err := os.WriteFile(prog, []byte("#!/bin/sh\ntouch "+marker+"\ncat\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.git(t, "config", "--local", "filter.own.clean", prog)
+	if err := os.WriteFile(filepath.Join(r.work, ".git", "info", "attributes"), []byte("a.txt filter=own\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := r.p.AgentLines(context.Background(), wsA, "/work", "a.txt")
+	if _, err := os.Stat(marker); err != nil {
+		t.Errorf("the filter of .git/info/attributes did not run: the residual the code and the ADR describe is not what git does (%+v)", got)
+	}
+	if got.Word != "" || !strings.Contains(string(got.Patch), "+TWO\n") {
+		t.Errorf("the lines: %+v", got)
+	}
+	if ran := r.ran(t); len(ran) != 0 { // the closed ones stay closed beside it
+		t.Errorf("programs of the repository ran: %v", ran)
 	}
 }

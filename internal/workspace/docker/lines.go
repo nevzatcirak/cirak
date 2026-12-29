@@ -17,7 +17,8 @@ import (
 // container, never on the host. The agent's repository is the agent's: its .git/config and attributes can name programs (core.fsmonitor, hooks, an external diff, a textconv, a filter).
 // Run on the host, git would run them with the Bridge's rights; here every call is a fixed argv, by exec, in the workspace's own container as its user, with the rights the agent already has.
 // What can be switched off is switched off on the command line (an external diff, textconv, fsmonitor, hooks, the pager, colour, the attributes file, the tree's attributes through an empty
-// attribute source); what an agent could still make its git do (a filter of its own .git/info/attributes) runs with its own rights and is bounded in time and output. The lines are what the
+// attribute source); what an agent could still make its git do (a filter of its own .git/info/attributes; TestAgentLinesResidualAFilterOfTheAgentsOwnInfoAttributesRuns) runs with its own rights;
+// the Bridge stops waiting for it after the deadline and the output cap, which do not end it in the container (linesRun). The lines are what the
 // agent's copy says, not what a merge would bring (part 1 shows those). A workspace that is not running is never started for a read.
 
 // The closed words of a read that shows no lines (the console has one sentence for each).
@@ -32,7 +33,7 @@ const (
 
 // The bounds of one read.
 const (
-	LinesExecTimeout = 5 * time.Second // each of the (at most four) calls
+	LinesExecTimeout = 5 * time.Second // each of the (at most four) calls: the Bridge's wait, not the process's life in the container (linesRun)
 	LinesPatchMax    = 256 << 10       // ADR-023: 256 KiB of patch per file
 	linesSmallMax    = 4 << 10         // the answer of merge-base and ls-files
 	linesPathMax     = 4096
@@ -43,7 +44,7 @@ const (
 const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 // linesGitConfig are the settings every call overrides, whatever the repository's own configuration says.
-var linesGitConfig = []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "diff.external=", "-c", "core.pager=cat", "-c", "color.ui=false",
+var linesGitConfig = []string{"-c", "core.bigFileThreshold=512m", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "diff.external=", "-c", "core.pager=cat", "-c", "color.ui=false",
 	"-c", "core.attributesFile=/dev/null", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "diff.relative=false", "-c", "core.quotePath=true",
 	"-c", "diff.orderFile=/dev/null", "-c", "core.untrackedCache=false", "-c", "safe.directory=*"}
 
@@ -124,13 +125,20 @@ func (p *Provider) AgentLines(ctx context.Context, id workspace.ID, dir, path st
 		return LinesOut{Word: LinesFailed, Base: base}
 	}
 	if len(out) == 0 {
-		// no change against base, or a file git does not track: ls-files says which
-		_, code, _, err = p.linesRun(ctx, id, dir, linesArgv("ls-files", "--error-unmatch", "--", ":(literal)"+path), linesSmallMax)
-		if err != nil {
+		// no change against base, or a file git does not track: ls-files says which. FIX-2584 P2-1: `diff --no-index` follows a link in a directory part of the path, so it
+		// runs only for a path git itself lists as untracked; git never goes into a link, so a path through one (to the copy's parent, to an absolute path, a tracked link) is not
+		// listed. Neither is a missing path: both are refused with the copy's "could not be read" words, and nothing beyond a link is read.
+		var listed []byte
+		listed, code, over, err = p.linesRun(ctx, id, dir, linesArgv("ls-files", "-z", "-t", "--cached", "--others", "--", ":(literal)"+path), linesSmallMax)
+		if err != nil || code != 0 || over {
 			return LinesOut{Word: LinesFailed, Base: base}
 		}
-		if code == 0 {
+		switch string(listed) {
+		case "? " + path + "\x00": // untracked: the one case --no-index reads
+		case "H " + path + "\x00", "S " + path + "\x00":
 			return LinesOut{Word: LinesNoChange, Base: base}
+		default:
+			return LinesOut{Word: LinesFailed, Base: base}
 		}
 		out, code, over, err = p.linesRun(ctx, id, dir, linesNewArgv(path), LinesPatchMax)
 		if err != nil || (code != 0 && code != 1 && !over) || len(out) == 0 {
@@ -165,7 +173,9 @@ func binaryNote(out []byte) bool {
 }
 
 // linesRun runs one fixed git call in the container, in dir, with the closed environment, and keeps at most max bytes of its standard output (standard error is never read). over says the
-// output was longer; the call is then ended by closing the connection, and its exit code is not waited for.
+// output was longer; the Bridge then closes the connection and does not wait for the exit code. FIX-2584 P3-2: the deadline (LinesExecTimeout) and the cap end the BRIDGE's wait, not
+// the process in the container: whether Docker ends an exec's process when its connection closes is not verified here, so a slow or endless call (a filter of the agent's own
+// .git/info/attributes, a diff of a very large file) may go on in the agent's own container, under that container's own limits, as the agent's own user.
 func (p *Provider) linesRun(ctx context.Context, id workspace.ID, dir string, argv []string, max int) (out []byte, code int, over bool, err error) {
 	ectx, cancel := context.WithTimeout(ctx, LinesExecTimeout)
 	defer cancel()
