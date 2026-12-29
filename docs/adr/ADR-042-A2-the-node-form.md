@@ -268,4 +268,3 @@ The words are pinned by a test (N8). The page also prints what the doctor saw (9
 
 ### 9.7 What is still open
 UNVERIFIED and to be settled by N7's and N8's hands-on checks on a Mac and a Windows computer: the run dialog's address field (DQ-N10); the values `docker info` shows on Docker Desktop and whether the person can change them; ECI's plan and whether it is on by default; what happens to a running agent when the computer sleeps (the pages say nothing: the node treats it as away after 45 seconds, ADR-042 section 5, and the run's outcome is UNKNOWN until the node reconnects); the file-sharing default on WSL 2; the exception for the filter under ECI (DQ-N11). DQ-N4's old recommendation is replaced; **DQ-N10 and DQ-N11 are the only new decisions asked.**
-
