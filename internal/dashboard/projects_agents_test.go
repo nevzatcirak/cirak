@@ -138,3 +138,21 @@ func TestTheAgentsCardSaysWhatArchivingAnAgentDoesNotKeep(t *testing.T) {
 		}
 	}
 }
+
+// D166 and D169 (tasks #2337, #2338): the project's page says that Chat names a workspace after its task and an agent after a craft, and shows a craft name with its gloss once, beside the name.
+func TestTheProjectPageSaysTheNamesAndGivesTheCraftsGlossOnce(t *testing.T) {
+	_, body := getProjects(t, agentsModel(ProjectWorkspaceRow{Name: "main", State: "running", Agents: []ProjectAgentRow{
+		{Name: "nightingale", Directory: "/work/nightingale", Branch: "cirak/nightingale"}, {Name: "cezeri-2", Directory: "/work/cezeri-2", Branch: "cirak/cezeri-2"},
+		{Name: "login-keycloak", Directory: "/work/login-keycloak", Branch: "cirak/login-keycloak"}, {Name: "main", Directory: "/work/main", Branch: "cirak/main"}}}), "/projects/api")
+	for _, want := range []string{"Chat names a workspace after its task", "an agent after a scientist by the kind of work", "never a letter or a number",
+		`<th scope="row">nightingale <span class="label">(pages and charts)</span></th><td>/work/nightingale</td>`,
+		`<th scope="row">cezeri-2 <span class="label">(infrastructure)</span></th>`,
+		`<th scope="row">login-keycloak</th><td>/work/login-keycloak</td>`, `<th scope="row">main</th><td>/work/main</td>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	if strings.Count(body, "(pages and charts)") != 1 {
+		t.Errorf("the gloss is not said once: %d", strings.Count(body, "(pages and charts)"))
+	}
+}
