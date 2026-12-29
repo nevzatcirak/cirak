@@ -151,7 +151,7 @@ func TestExtensionsPageEscapesEverythingAndDropsUnknownStates(t *testing.T) {
 			t.Errorf("unescaped or kept: %q", bad)
 		}
 	}
-	if !strings.Contains(body, "&lt;script&gt;alert(1)&lt;/script&gt;") || !strings.Contains(body, "&lt;b&gt;op&lt;/b&gt;") {
+	if !strings.Contains(body, "&lt;script&gt;alert(1)&lt;/script&gt;") { // the operator is no longer in the header: it is a row of Settings (live_fit_test.go pins it escaped)
 		t.Errorf("hostile names are not shown as inert text: %s", body)
 	}
 	if foreign := foreignScripts(body); len(foreign) != 0 {

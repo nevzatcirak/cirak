@@ -425,7 +425,8 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{range .NoProject}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.State}}</span></a></li>
 {{end}}</ul>
 {{end}}{{end}}</section>
-</main>
+{{if and .Workspaces (not .Note)}}<p class="foot label" id="projects-foot"><a href="/workspaces">Workspaces</a></p>
+{{end}}</main>
 {{if .Script}}<script src="/{{.ScriptName}}"></script>
 {{end}}{{if .TimeScript}}<script src="/` + scriptTime + `"></script>
 {{end}}{{if .WsScript}}<script src="/` + scriptWsActions + `"></script>

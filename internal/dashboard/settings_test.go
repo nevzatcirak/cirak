@@ -64,11 +64,11 @@ func TestS2SettingsIsOnePageOfSevenRowsInTheApprovedOrder(t *testing.T) {
 	if strings.Contains(body, "Read-only") {
 		t.Error("the word Read-only is on the page")
 	}
-	if !strings.Contains(body, `<a href="/settings" aria-current="page">Settings</a>`) || strings.Count(body, ` aria-current="page"`) != 2 {
-		t.Error("the place and the page of its section row are not the two current items")
+	if !strings.Contains(body, `<a href="/settings" aria-current="page">Settings</a>`) || strings.Count(body, ` aria-current="page"`) != 1 {
+		t.Error("Settings is not the one current item")
 	}
-	if strings.Count(body, `id="theme"`) != 1 {
-		t.Error("the page has two elements with the id theme")
+	if strings.Count(body, `id="theme"`) != 0 || strings.Count(body, `id="theme-row"`) != 1 {
+		t.Error("the theme toggle is not the one Appearance row")
 	}
 }
 
@@ -303,10 +303,10 @@ func TestEveryPageShowsAChipWhenTheDiskIsTooFullForAgents(t *testing.T) {
 		return body
 	}
 	for _, target := range []string{"/", "/settings", "/health", "/executions"} {
-		if got := page("refuse", target); !strings.Contains(got, `<span class="chip chip--error" title="`) || !strings.Contains(got, ">Disk too full for agents<") {
+		if got := page("refuse", target); !strings.Contains(got, `<span class="chip chip--error tok-row" title="`) || !strings.Contains(got, ">Disk too full for agents<") {
 			t.Errorf("%s with the disk full: no chip", target)
 		}
-		if got := page("warn", target); !strings.Contains(got, ">Disk nearly full<") || strings.Contains(got, "Disk too full") || !strings.Contains(got, `chip chip--warn`) {
+		if got := page("warn", target); !strings.Contains(got, ">Disk nearly full<") || strings.Contains(got, "Disk too full") || !strings.Contains(got, `chip chip--warn tok-row`) {
 			t.Errorf("%s with the disk nearly full: wrong chip", target)
 		}
 		for _, level := range []string{"ok", "unverified"} {
