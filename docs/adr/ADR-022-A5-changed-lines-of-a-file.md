@@ -115,11 +115,11 @@ For work that is not published. **The same route, page, caps and cleaning as sec
 - Every call is a fixed argv run by exec in the workspace's own container, as its user, in the agent's directory (`/work` or `/work/<agent>`). Standard error is never read and there is no standard input.
 - **A workspace that is not running is never started for a read.** The page says "The workspace is stopped. Start it to see the lines; opening a file never starts it." The provider inspects the container and stops there; no start call and no exec is made.
 
-**The calls**, each bounded to 5 s, the output to 256 KiB (cut at a line) and the small answers to 4 KiB:
+**The calls.** The Bridge waits at most 5 s for each, reads at most 256 KiB of output (cut at a line) and 4 KiB of the small answers. These bound the Bridge's wait, **not the process in the container**: whether Docker ends an exec's process when the Bridge closes the connection is not verified (FIX-2584 P3-2).
 1. `git merge-base HEAD refs/remotes/origin/HEAD`: where the work began. The seed's clone keeps `origin/HEAD` at the commit the agent's branch was made at.
 2. `git diff --no-ext-diff --no-textconv --no-color --no-renames --submodule=short <base> -- :(literal)<path>`: the working tree against that commit, so committed and uncommitted work both show.
-3. Only when the diff is empty, `git ls-files --error-unmatch -- :(literal)<path>`: says whether git tracks the file.
-4. Only for a file git does not track, `git diff --no-index --no-ext-diff --no-textconv --no-color -- /dev/null <path>`: the new file, all of it added.
+3. Only when the diff is empty, `git ls-files -z -t --cached --others -- :(literal)<path>`. It says whether git tracks the file (no change) or lists it as untracked. A path it lists as neither is refused with the copy's "could not be read" words: a path through a link in a directory part (git never goes into a link), and a missing path (FIX-2584 P2-1).
+4. Only for a file `ls-files` lists as untracked, exactly that path, `git diff --no-index --no-ext-diff --no-textconv --no-color -- /dev/null <path>`: the new file, all of it added.
 
 **What a hostile repository cannot make git do.**
 - Every call overrides on the command line:
@@ -142,7 +142,9 @@ For work that is not published. **The same route, page, caps and cleaning as sec
 - A link is shown as a link (its target as text), never what it points to.
 
 **What remains.**
-- `.git/info/attributes` is still read. A filter named there, or a git of the image older than 2.42, can run the agent's own programs **with the agent's own rights, in its own container**. Those are rights it already has. The time and output bounds hold.
+- `.git/info/attributes` is still read. A filter named there (with `filter.<x>.clean` in the agent's `.git/config`), or a git of the image older than 2.42, can run the agent's own programs **with the agent's own rights, in its own container**. Those are rights it already has. The test `TestAgentLinesResidualAFilterOfTheAgentsOwnInfoAttributesRuns` pins that it runs. The Bridge stops waiting after 5 s and 256 KiB, but such a program may go on running in the container, under the container's own limits (P3-2).
+- `core.bigFileThreshold` is fixed at git's default, 512m, on the command line. The agent's config can neither make every file look binary nor make git read a very large file whole (FIX-2584 P3-4).
+- The untracked check and the `--no-index` read are two calls. An agent that swaps a directory for a link between them could still have its own file read. That is a file it can already read, shown on its own person's screen.
 - The lines are what the agent's copy says, not proof of what a merge would bring: that is way B.
 - A file the session model did not count still has no row.
 - An image without git gives "The workspace's image has no git". `origin/HEAD` missing gives "Cirak cannot find the commit this agent's work began from".
