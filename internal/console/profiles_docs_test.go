@@ -26,7 +26,7 @@ func TestADR031AmendmentNamesTheProfileTemplatesAndTheirOwnSocket(t *testing.T) 
 }
 
 func TestDocsRecordTheProfileSocketAndTheSumCapException(t *testing.T) {
-	cons := readDoc(t, "docs/deploy/CONSOLE.md")
+	cons := readDoc(t, "docs/internal/CONSOLE.md")
 	for _, want := range []string{"| `console.profiles_socket` | `CIRAK_CONSOLE_PROFILES_SOCKET` |", "write-only", "must not log request bodies", "none of the other four sockets", "No request-body logging anywhere in front of the gate", "`$request_body`", "decline the browser"} {
 		if !strings.Contains(cons, want) {
 			t.Errorf("CONSOLE.md lacks %q", want)

@@ -175,7 +175,7 @@ func TestDoctorWarnsFromFiveDaysBeforeTheTokenDeadline(t *testing.T) {
 // the documents say what the command does (QUICKSTART section 8, the help line, ADR-029)
 func TestTheDocumentsNameValidForAndTheFiveDayWarning(t *testing.T) {
 	for file, wants := range map[string][]string{
-		"../../docs/QUICKSTART.md":                      {"cirak token rotate --valid-for", "**`--valid-for <duration>`**", "at most `limits.token_max_lifetime`", "720h", "names the key to raise", "warns from **5 days**", "MinLongLivedTokenLength", "`7d` is not one"},
+		"../../docs/internal/QUICKSTART_REFERENCE.md":   {"cirak token rotate --valid-for", "**`--valid-for <duration>`**", "at most `limits.token_max_lifetime`", "720h", "names the key to raise", "warns from **5 days**", "MinLongLivedTokenLength", "`7d` is not one"},
 		"../../docs/adr/ADR-029-zero-friction-setup.md": {"`--valid-for <Go duration>`", "task #1203", "warns from 5 days"},
 		"help.go": {"--valid-for 168h", "limits.token_max_lifetime, at most 720h"},
 	} {

@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// ADR-031 slice S5: docs/deploy/CONSOLE.md is the operator runbook. These tests keep it honest: the acceptance checklist is
+// ADR-031 slice S5: docs/internal/CONSOLE.md is the operator runbook (moved from docs/deploy by task 2354; the user guide is there now). These tests keep it honest: the acceptance checklist is
 // complete, nothing claims the OpenCode attach form is verified, the unverified code-server flags stay marked, the proxy and
 // forward-auth settings are a prepared change only, and no secret value is written in it.
 
@@ -33,7 +33,7 @@ func sentences(doc string) []string {
 }
 
 func TestConsoleRunbookHasTheAcceptanceChecklistAndTheKeys(t *testing.T) {
-	doc := readDoc(t, "docs/deploy/CONSOLE.md")
+	doc := readDoc(t, "docs/internal/CONSOLE.md")
 	for _, h := range []string{"## Configuration keys", "## Prepared change", "## Deep link", "## Terminal commands", "## Acceptance checklist"} {
 		if !strings.Contains(doc, h) {
 			t.Errorf("the runbook lacks the section %q", h)
@@ -64,7 +64,7 @@ func itoa(i int) string { return strconv.Itoa(i) }
 // no sentence claims the OpenCode attach form is verified: every sentence that names `attach` says UNVERIFIED (or that it was
 // not checked), and the runbook says UNVERIFIED at least once.
 func TestConsoleRunbookNeverClaimsTheOpenCodeAttachFormIsVerified(t *testing.T) {
-	doc := readDoc(t, "docs/deploy/CONSOLE.md")
+	doc := readDoc(t, "docs/internal/CONSOLE.md")
 	n := 0
 	// a paragraph (or list item) that names the attach form must say it is unverified; no sentence may claim it is verified
 	for _, para := range regexp.MustCompile(`\n\s*\n|\n- `).Split(doc, -1) {
@@ -90,7 +90,7 @@ func TestConsoleRunbookNeverClaimsTheOpenCodeAttachFormIsVerified(t *testing.T) 
 }
 
 func TestConsoleRunbookDocumentsTheResumeWarningAndTheUnverifiedFlags(t *testing.T) {
-	doc := readDoc(t, "docs/deploy/CONSOLE.md")
+	doc := readDoc(t, "docs/internal/CONSOLE.md")
 	i := strings.Index(doc, "claude --resume")
 	if i < 0 {
 		t.Fatal("the runbook does not show claude --resume")
@@ -125,7 +125,7 @@ func TestConsoleRunbookDocumentsTheResumeWarningAndTheUnverifiedFlags(t *testing
 }
 
 func TestConsoleRunbookIsAPreparedChangeAndHoldsNoSecret(t *testing.T) {
-	doc := readDoc(t, "docs/deploy/CONSOLE.md")
+	doc := readDoc(t, "docs/internal/CONSOLE.md")
 	if !strings.Contains(doc, "prepared change") || !strings.Contains(strings.ToLower(doc), "no host, proxy or dns change") {
 		t.Error("the runbook does not say that the proxy, forward-auth and DNS settings are a prepared change only")
 	}

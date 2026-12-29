@@ -134,7 +134,7 @@ func TestTheAmendmentOfTheOpenCodeTemplateIsInTheADR(t *testing.T) {
 			t.Errorf("ADR-031 lacks %q", want)
 		}
 	}
-	if !strings.Contains(readDoc(t, "docs/deploy/CONSOLE.md"), "/profiles/{name}/opencode") {
+	if !strings.Contains(readDoc(t, "docs/internal/CONSOLE.md"), "/profiles/{name}/opencode") {
 		t.Error("CONSOLE.md lacks the route")
 	}
 }
