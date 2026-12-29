@@ -241,49 +241,49 @@ func TestTheRecordDecidesDockerDesktopAsAnExceptionAndSaysWhatWasRead(t *testing
 	s := readNodeADR(t)
 	dd := nodeSection(t, s, "## 9. Docker Desktop as a node")
 	for name, w := range map[string]string{
-		"the decision":                    "**Decided (D184 item 3, the maintainer, 29 December):**",
-		"the named exception":             "**the named exception** to the rootless-daemon-only rule of ADR-042 (DQ-2, DQ-A3)",
-		"Mac and Windows only":            "**Docker Desktop on Mac and Windows only: a Linux machine keeps the rootless rule.**",
-		"full rights, said":               "Cirak then holds full rights over that computer's Docker",
-		"the date of the reading":         "read on 2026-12-29",
-		"the ECI page":                    "https://docs.docker.com/enterprise/security/hardened-desktop/enhanced-container-isolation/",
-		"the settings page":               "https://docs.docker.com/desktop/settings-and-maintenance/settings/",
-		"the Mac permissions page":        "https://docs.docker.com/desktop/setup/install/mac-permission-requirements/",
-		"the Windows permissions page":    "https://docs.docker.com/desktop/setup/install/windows-permission-requirements/",
-		"the images page":                 "https://docs.docker.com/desktop/use-desktop/images/",
-		"ECI uses user namespaces":        "all containers leverage Linux user namespaces for stronger isolation",
-		"ECI blocks the socket":           "By default, ECI blocks bind mounting the Docker Engine socket",
-		"ECI is Business only":            "Business customers only",
-		"ECI plan is not on its page":     "the ECI page itself names no plan",
-		"Mac shared folders":              "`/Users`, `/Volumes`, `/private`, `/tmp` and `/var/folders`",
-		"Windows WSL 2 sharing":           "NOT STATED for WSL 2",
-		"memory default":                  "Defaults to 50% of your host's memory",
-		"WSL 2 limits":                    "WSL 2 utility VM",
-		"sleep is not stated":             "the pages say nothing about the computer sleeping",
-		"resource saver":                  "Resource saver",
-		"original permissions":            "retain their original permissions",
-		"only the filter holds it":        "**Only the filter holds the Docker socket; the node never does.**",
-		"no bind of the person's folders": "no bind mount of the computer's own folders",
-		"no privileged":                   "- no `Privileged`, no `CapAdd`, no host network,",
-		"no host namespaces":              "`PidMode`, `IpcMode`, `UsernsMode` and `UTSMode`",
-		"no devices":                      "no device",
-		"the socket into a workspace":     "the socket itself (`/var/run/docker.sock`, the Mac's `~/.docker/run/docker.sock`) into a workspace",
-		"volumes only":                    "named volumes only",
-		"a broken filter, said":           "**A broken filter could**",
-		"a broken node, said":             "**A broken node (without the filter) could**",
-		"the setting that names it":       "`node.docker: desktop`",
-		"linuxkit":                        "`-linuxkit`",
-		"the name is not stated":          "the pages do not show the value `Docker Desktop` for `OperatingSystem` or `Name`",
-		"what a person could fake":        "What a person could fake",
-		"first start words":               "**Docker Desktop on this computer**",
-		"first start: your folders":       "It cannot reach your own folders",
-		"first start: shared folders":     "Docker Desktop shares some of your folders with its virtual machine",
-		"first start: sleep":              "When this computer sleeps, agents stop and your main Cirak shows it as away.",
-		"sharing needs its own yes":       "**Sharing this computer needs its own yes from its owner**",
-		"the sharing sentence":            "Other people's agents will run in Docker on this computer. They use its processor, memory and disk, never your folders and never your Claude account. You can see what they store in Docker, including their Claude login on this computer.",
-		"never a Claude account":          "never a Claude account",
-		"the guest's volume":              "reached by its owner",
-		"ECI on blocks the filter":        "with ECI on, the filter's own mount of the socket is blocked",
+		"the decision":                       "**Decided (D184 item 3, the maintainer, 29 December):**",
+		"the named exception":                "**the named exception** to the rootless-daemon-only rule of ADR-042 (DQ-2, DQ-A3)",
+		"Mac and Windows only":               "**Docker Desktop on Mac and Windows only: a Linux machine keeps the rootless rule.**",
+		"full rights, said":                  "Cirak then holds full rights over that computer's Docker",
+		"the date of the reading":            "read on 2026-12-29",
+		"the ECI page":                       "https://docs.docker.com/enterprise/security/hardened-desktop/enhanced-container-isolation/",
+		"the settings page":                  "https://docs.docker.com/desktop/settings-and-maintenance/settings/",
+		"the Mac permissions page":           "https://docs.docker.com/desktop/setup/install/mac-permission-requirements/",
+		"the Windows permissions page":       "https://docs.docker.com/desktop/setup/install/windows-permission-requirements/",
+		"the images page":                    "https://docs.docker.com/desktop/use-desktop/images/",
+		"ECI uses user namespaces":           "all containers leverage Linux user namespaces for stronger isolation",
+		"ECI blocks the socket":              "By default, ECI blocks bind mounting the Docker Engine socket",
+		"ECI is Business only":               "Business customers only",
+		"ECI plan is not on its page":        "the ECI page itself names no plan",
+		"Mac shared folders":                 "`/Users`, `/Volumes`, `/private`, `/tmp` and `/var/folders`",
+		"Windows WSL 2 sharing":              "NOT STATED for WSL 2",
+		"memory default":                     "Defaults to 50% of your host's memory",
+		"WSL 2 limits":                       "WSL 2 utility VM",
+		"sleep is not stated":                "the pages say nothing about the computer sleeping",
+		"resource saver":                     "Resource saver",
+		"original permissions":               "retain their original permissions",
+		"only the filter holds it":           "**Only the filter holds the Docker socket; the node never does.**",
+		"no bind of the person's folders":    "no bind mount of the computer's own folders",
+		"no privileged":                      "- no `Privileged`, no `CapAdd`, no host network,",
+		"no host namespaces":                 "`PidMode`, `IpcMode`, `UsernsMode` and `UTSMode`",
+		"no devices":                         "no device",
+		"the socket into a workspace":        "the socket itself (`/var/run/docker.sock`, the Mac's `~/.docker/run/docker.sock`) into a workspace",
+		"volumes only":                       "named volumes only",
+		"a broken filter, said":              "**A broken filter could**",
+		"a broken node, said":                "**A broken node (without the filter) could**",
+		"the setting that names it":          "`node.docker: desktop`",
+		"linuxkit":                           "`-linuxkit`",
+		"the name is not stated":             "the pages do not show the value `Docker Desktop` for `OperatingSystem` or `Name`",
+		"what a person could fake":           "What a person could fake",
+		"first start words":                  "**Docker Desktop on this computer**",
+		"first start: your folders":          "It cannot reach your own folders",
+		"first start: shared folders":        "Docker Desktop shares some of your folders with its virtual machine",
+		"first start: sleep":                 "When this computer sleeps, agents stop and your main Cirak shows it as away.",
+		"sharing needs its own yes":          "**Sharing this computer needs its own yes from its owner**",
+		"the sharing sentence":               "Other people's builds and tests will run in Docker on this computer. They use its processor, memory and disk, never your folders. No agent and no login of anybody runs there. You can see what they store in Docker.",
+		"never a Claude account":             "never a Claude account",
+		"no guest login on a shared machine": "**build, test and running the app only; no agent; no login at all**",
+		"ECI on blocks the filter":           "with ECI on, the filter's own mount of the socket is blocked",
 	} {
 		if !strings.Contains(dd, w) {
 			t.Errorf("%s: %q is missing from section 9", name, w)
@@ -334,5 +334,54 @@ func TestTheRecordTakesInP2AAndTheP3sOfReview2415(t *testing.T) {
 	}
 	if strings.Contains(page, "N2 tests `__Host-` with `Secure` on the browsers the desk names") {
 		t.Error("the old claim that `__Host-` answers the leak to other programs on localhost is still there")
+	}
+}
+
+// NODE-3 part 1 (task #2447, D186): no credential is ever sent to a machine; the person signs in there once, asked by the first container (ADR-038 A18); a machine is its owner's own
+// at v0.1.0; using another person's machine (D176, D-Share) comes after, and runs build, test and the app only, no agent and no login. ADR-042 section 6 and 9 and DQ-3 are corrected.
+
+func TestTheRecordsSayD186NoCredentialIsEverSentToAMachine(t *testing.T) {
+	s := readNodeADR(t)
+	hdr := s[:strings.Index(s, "## 1. The node form")]
+	dd := nodeSection(t, s, "## 9. Docker Desktop as a node")
+	for name, c := range map[string]struct{ in, w string }{
+		"header: D186":                      {hdr, "**D186 (the maintainer, 29 December; it widens D185):** no credential is ever sent to a machine"},
+		"header: asked by the container":    {hdr, "the first container asks the person to sign in on that machine"},
+		"header: own machine only":          {hdr, "A machine is its owner's own at v0.1.0"},
+		"header: after v0.1.0":              {hdr, "using another person's machine, D176 and the sharing screen come after v0.1.0"},
+		"9.6: the table row":                {dd, "a machine somebody else shares: **build, test and running the app only; no agent; no login at all**, after v0.1.0"},
+		"9.6: DQ-SU-13 answered":            {dd, "**DQ-SU-13 of ADR-044 is answered: no**"},
+		"9.6: API keys":                     {dd, "typed in the console, passed on to that machine, **not stored or logged by Cirak**"},
+		"9.6: the volume of a person":       {dd, "a lasting volume of that person on that machine"},
+		"9.6: Claude by Anthropic":          {dd, "the unmodified `claude` in the container finishes it"},
+		"9.6: no default of the maintainer": {dd, "The maintainer's keys are never another person's default"},
+		"9.6: A18":                          {dd, "ADR-038 A18"},
+		"9.5: the first container":          {dd, "This machine needs your sign-in: your main Cirak sends no login to it."},
+		"9.6: the volume is written there":  {dd, "It is written into a lasting volume of that person on that machine"},
+		"N8: the first container":           {nodeSection(t, s, "## 7. Slices"), "the first container on a machine with no login of the person's shows \"This machine needs your sign-in\""},
+	} {
+		if !strings.Contains(c.in, c.w) {
+			t.Errorf("%s: %q is missing", name, c.w)
+		}
+	}
+	if strings.Contains(dd, "the guest's login volume") || strings.Contains(dd, "Other people's agents will run") {
+		t.Error("section 9.6 still has a guest's agent and a guest's login on the owner's machine")
+	}
+	b, err := os.ReadFile("../../docs/adr/ADR-042-workspaces-on-several-machines.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := string(b)
+	for name, w := range map[string]string{
+		"the grant is superseded":    "**Superseded by D186 (29 December): no credential is ever sent to a machine.**",
+		"no token by frame":          "the token-by-frame way below is **not built and not to be built** for a login",
+		"asked from the person":      "the login is asked **from the person on that machine**",
+		"section 9 is corrected":     "**Corrected by D186 (29 December):** Cirak holds no person's Claude token at all",
+		"DQ-3 is answered":           "**Answered by D185 and D186:** Cirak stores no person's token, so the reading by a lawyer is not a condition of storing one",
+		"a shared machine, no agent": "a machine somebody else shares runs **build, test and the app only, no agent and no login**, after v0.1.0",
+	} {
+		if !strings.Contains(a, w) {
+			t.Errorf("ADR-042: %s: %q is missing", name, w)
+		}
 	}
 }
