@@ -113,10 +113,13 @@ type Options struct {
 	Code *CodeOptions
 	// OIDC turns the gate's own login through one OIDC provider on, beside the forward-auth path (LOGIN-L1, ADR-031 A4). nil leaves the gate byte for byte as it was.
 	OIDC *OIDCOptions
+	// Password is the password sign-in from a setup code (FIRST-LOGIN, D188); never with OIDC.
+	Password PasswordLogin
 }
 
 // Gate is the http.Handler of the console gate.
 type Gate struct {
+	pw         *pwGate
 	hosts      map[string]bool
 	secretHash [sha256.Size]byte
 	ident      Identity
@@ -194,6 +197,12 @@ func NewGate(o Options) (*Gate, error) {
 		return nil, err
 	}
 	g.code = code
+	if o.Password != nil {
+		if o.OIDC != nil {
+			return nil, errors.New("the password sign-in never exists beside an identity provider")
+		}
+		g.pw = newPwGate(o.Password, now)
+	}
 	if o.OIDC != nil {
 		if g.oidc, err = newOIDCLogin(*o.OIDC); err != nil {
 			return nil, err
@@ -353,6 +362,9 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	setSecurityHeaders(w.Header())
 	peer := peerOf(r)
 	onCode := g.code != nil && g.code.hosts[strings.ToLower(r.Host)]
+	if !onCode && g.pw != nil && g.servePassword(w, r, peer) { // FIRST-LOGIN: its own routes, before every other
+		return
+	}
 	if !onCode && g.oidc != nil && strings.HasPrefix(r.URL.Path, loginPrefix) { // LOGIN-L1: the gate's own login; with no provider this branch does not exist
 		// D147: no count is looked at before a login route, and none of its failures counts into the budget of the forward-auth path (behind one proxy every browser is one peer)
 		g.serveLogin(w, r, peer)
@@ -407,6 +419,11 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Gates 2 and 3: the shared secret, before the identity headers are looked at, then the identity pair (or, with the gate's own login on, a session of it).
 	op, via, reason := g.authenticate(r)
+	if reason != "" && g.pwWants(r) && (reason == "secret" || reason == "identity") {
+		g.journal(Access{Route: t.template, Outcome: "refused", Reason: reason})
+		http.Redirect(w, r, pwPath, http.StatusSeeOther)
+		return
+	}
 	if reason != "" {
 		g.refuse(w, peer, http.StatusForbidden, reason, true, t)
 		return
@@ -506,6 +523,9 @@ func originOK(r *http.Request, host string) bool {
 // With it on, a valid session of the gate wins; a request without one falls to the proxy path, whose refusals are the same words. It returns the operator, how it was proven ("" for the
 // proxy, "oidc" for a session: only the second is told in the journal) and the closed reason of a refusal.
 func (g *Gate) authenticate(r *http.Request) (operator, via, reason string) {
+	if g.pw != nil && g.pw.session(r) { // FIRST-LOGIN: a live session of the password login is the one configured operator
+		return g.ident.User, "password", ""
+	}
 	if g.oidc != nil {
 		if op, ok := g.oidc.session(r); ok {
 			return op, "oidc", ""
@@ -529,6 +549,9 @@ const provenPeer = "\x00proven"
 // proven says that the request carries the right proxy secret (checked first, in constant time) or, off the code host, a valid session of the gate's own login.
 func (g *Gate) proven(r *http.Request, onCode bool) bool {
 	if g.secretOK(r) && (onCode || !g.proxyClosed()) { // the code hosts stay on the forward-auth path
+		return true
+	}
+	if g.pw != nil && !onCode && g.pw.session(r) {
 		return true
 	}
 	if g.oidc != nil && !onCode {

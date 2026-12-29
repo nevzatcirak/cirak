@@ -33,6 +33,8 @@ const (
 	EnvLoginProviders = "CIRAK_CONSOLE_LOGIN_PROVIDERS"
 	// EnvLoginStateFile is console.login_state_file (LOGIN-L2): the file with the provider's state.
 	EnvLoginStateFile = "CIRAK_CONSOLE_LOGIN_STATE_FILE"
+	// EnvPasswordDir is console.password_dir (FIRST-LOGIN, D188): the 0700 directory that holds the password sign-in's files; set, it turns the password sign-in on.
+	EnvPasswordDir = "CIRAK_CONSOLE_PASSWORD_DIR"
 	// EnvLoginSettingsFile is console.login_settings_file (LOGIN-L2b-3, D161 item 1): the provider's settings as the console writes them; the other source than console.login_providers.
 	EnvLoginSettingsFile = "CIRAK_CONSOLE_LOGIN_SETTINGS_FILE"
 	// EnvLoginSocket is console.login_socket (LOGIN-L2b-2, D161): the dedicated socket of the console login's POST templates.
@@ -59,6 +61,8 @@ type Config struct {
 	Login string
 	// Providers is console.login_providers: the one OIDC provider and who may enter through it; used only when Login is "both".
 	Providers []config.ConsoleLoginProvider
+	// PasswordDir is console.password_dir: set, the gate has the password sign-in from a setup code (FIRST-LOGIN, D188). Never beside a provider.
+	PasswordDir string
 	// LoginStateFile is console.login_state_file: where the provider's state (draft, tested, on) and the reset's mark are kept (LOGIN-L2). Required with login=both or oidc.
 	LoginStateFile string
 	// LoginSocket is console.login_socket (LOGIN-L2b-2, D161): the Bridge's guarded socket for the login's writes (test, on, off, link); empty means the console cannot write the login state.
@@ -82,6 +86,7 @@ func ConfigFromEnv(env func(string) string) (Config, error) {
 	}
 	c.Login = env(EnvLogin)
 	c.LoginStateFile = env(EnvLoginStateFile)
+	c.PasswordDir = env(EnvPasswordDir)
 	c.LoginSocket = env(EnvLoginSocket)
 	switch v := env(EnvLoginAllowPrivateIssuer); v {
 	case "", "0", "false":
@@ -182,6 +187,9 @@ func (c Config) Validate() error {
 			}
 		}
 	}
+	if err := validatePasswordDir(c); err != nil {
+		return err
+	}
 	if c.LoginSocket != "" {
 		if !filepath.IsAbs(c.LoginSocket) || filepath.Clean(c.LoginSocket) != c.LoginSocket {
 			return errors.New("console.login_socket must be an absolute, clean path")
@@ -225,3 +233,17 @@ func (c Config) Validate() error {
 // AllowPrivate says the provider may be at a private address: the key is set AND the provider is the operator's own (console.login_providers). A provider typed in the console is always
 // public-only, whatever the key says.
 func (c Config) AllowPrivate() bool { return c.LoginAllowPrivate && c.ProvidersFromKey }
+
+// validatePasswordDir is the rule of console.password_dir (FIRST-LOGIN, D188): an absolute clean path, and never beside an identity provider.
+func validatePasswordDir(c Config) error {
+	if c.PasswordDir == "" {
+		return nil
+	}
+	if !filepath.IsAbs(c.PasswordDir) || filepath.Clean(c.PasswordDir) != c.PasswordDir {
+		return errors.New("console.password_dir must be an absolute, clean path")
+	}
+	if c.Login == "both" || c.Login == "oidc" || len(c.Providers) > 0 || c.LoginSettingsFile != "" {
+		return errors.New("console.password_dir is the sign-in for a console that has no identity provider: it cannot be set beside console.login_providers or console.login=both or oidc")
+	}
+	return nil
+}

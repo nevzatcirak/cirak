@@ -1,0 +1,289 @@
+package console
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/passauth"
+)
+
+// FIRST-LOGIN (D188, ADR-031 A5): the gate's password sign-in from a setup code.
+
+type pwRig struct {
+	g     *Gate
+	up    *fakeUpstream
+	clock *time.Time
+	svc   *passauth.Service
+	logs  []string
+}
+
+func newPwRig(t *testing.T) *pwRig {
+	t.Helper()
+	r := &pwRig{}
+	dir := filepath.Join(t.TempDir(), "pw")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var clk *time.Time
+	svc, err := passauth.Open(passauth.Options{Dir: dir, Iterations: 1000, Log: func(m string) { r.logs = append(r.logs, m) }, Sleep: func(time.Duration) {}, Now: func() time.Time { return *clk }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.svc = svc
+	r.g, r.up, r.clock = newGate(t, func(o *Options) { o.Password = svc })
+	clk = r.clock
+	svc.StartCode()
+	return r
+}
+
+func (r *pwRig) page(t *testing.T) (csrf string, body string) {
+	t.Helper()
+	w := serve(r.g, httptest.NewRequest("GET", "/login/password", nil).WithContext(t.Context()))
+	_ = w
+	req := httptest.NewRequest("GET", "/login/password", nil)
+	req.Host = testHost
+	req.RemoteAddr = "10.9.9.9:1"
+	w = httptest.NewRecorder()
+	r.g.ServeHTTP(w, req)
+	body = w.Body.String()
+	m := regexp.MustCompile(`name="csrf" value="([0-9a-f]{64})"`).FindStringSubmatch(body)
+	if w.Code != 200 || m == nil {
+		t.Fatalf("the sign-in page: %d %q", w.Code, body)
+	}
+	return m[1], body
+}
+
+func (r *pwRig) post(t *testing.T, path string, form url.Values, mods ...func(*http.Request)) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("POST", path, strings.NewReader(form.Encode()))
+	req.Host = testHost
+	req.RemoteAddr = "10.9.9.9:1"
+	req.Header.Set("Origin", "https://"+testHost)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for _, m := range mods {
+		m(req)
+	}
+	w := httptest.NewRecorder()
+	r.g.ServeHTTP(w, req)
+	return w
+}
+
+func pwCookieOf(w *httptest.ResponseRecorder) *http.Cookie {
+	for _, c := range w.Result().Cookies() {
+		if c.Name == "cirak_session" {
+			return c
+		}
+	}
+	return nil
+}
+
+func (r *pwRig) get(path string, c *http.Cookie) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("GET", path, nil)
+	req.Host = testHost
+	req.RemoteAddr = "10.9.9.8:1"
+	if c != nil {
+		req.AddCookie(c)
+	}
+	w := httptest.NewRecorder()
+	r.g.ServeHTTP(w, req)
+	return w
+}
+
+func (r *pwRig) setup(t *testing.T, pw string) *http.Cookie {
+	t.Helper()
+	csrf, _ := r.page(t)
+	code, _ := r.svc.Code()
+	w := r.post(t, "/login/password", url.Values{"csrf": {csrf}, "code": {code}, "password": {pw}, "password2": {pw}})
+	c := pwCookieOf(w)
+	if w.Code != 303 || c == nil {
+		t.Fatalf("setting the password: %d %q", w.Code, w.Body.String())
+	}
+	return c
+}
+
+func TestTheSetupPageNeedsNothingAndEveryOtherPageSendsABrowserThere(t *testing.T) {
+	r := newPwRig(t)
+	_, body := r.page(t)
+	for _, want := range []string{"Set your password", `name="code"`, `name="password2"`, "at least 12 characters", "cirak console password reset"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	if len(r.logs) != 1 {
+		t.Errorf("the code was printed %d times", len(r.logs))
+	}
+	if w := r.get("/", nil); w.Code != 303 || w.Header().Get("Location") != "/login/password" {
+		t.Errorf("GET / with no session: %d %q", w.Code, w.Header().Get("Location"))
+	}
+	if w := r.get("/api/state", nil); w.Code != 403 {
+		t.Errorf("an API request with no session must be refused, not redirected: %d", w.Code)
+	}
+	if r.up.count() != 0 {
+		t.Error("a request without a session reached the dashboard")
+	}
+	w := r.get("/login/password", nil)
+	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "default-src 'none'") || w.Header().Get("X-Frame-Options") != "DENY" {
+		t.Error("the page's security headers")
+	}
+}
+
+func TestTheFirstPasswordGivesASessionTheGateAdmitsAsTheOperator(t *testing.T) {
+	r := newPwRig(t)
+	c := r.setup(t, "a long enough password")
+	if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.Path != "/" || len(c.Value) != 64 {
+		t.Errorf("the cookie: %+v", c)
+	}
+	if w := r.get("/", c); w.Code != 200 || r.up.count() != 1 {
+		t.Errorf("GET / with the session: %d, %d upstream calls", w.Code, r.up.count())
+	}
+	if _, err := r.svc.Code(); err == nil {
+		t.Error("the code outlives the first password")
+	}
+	_, body := r.page(t)
+	if !strings.Contains(body, "Sign in") || strings.Contains(body, `name="code"`) {
+		t.Error("with a password set the page is the sign-in, with no code field")
+	}
+}
+
+func TestASessionEndsIdleAfter30MinutesAtMost12HoursAndWithAResetOrALogout(t *testing.T) {
+	r := newPwRig(t)
+	c := r.setup(t, "a long enough password")
+	*r.clock = r.clock.Add(29 * time.Minute)
+	if r.get("/", c).Code != 200 {
+		t.Fatal("a session 29 minutes idle ended")
+	}
+	*r.clock = r.clock.Add(31 * time.Minute)
+	if r.get("/", c).Code == 200 {
+		t.Error("a session 31 minutes idle did not end")
+	}
+	c = r.login(t, "a long enough password")
+	for i := 0; i < 24; i++ { // keep it busy for 11.6 hours, then pass 12
+		*r.clock = r.clock.Add(29 * time.Minute)
+		r.get("/", c)
+	}
+	*r.clock = r.clock.Add(29 * time.Minute)
+	if r.get("/", c).Code == 200 {
+		t.Error("a session older than 12 hours did not end")
+	}
+	c = r.login(t, "a long enough password")
+	if _, err := r.svc.Reset(); err != nil {
+		t.Fatal(err)
+	}
+	if r.get("/", c).Code == 200 {
+		t.Error("a reset did not end the session")
+	}
+	c = r.setup(t, "another long password")
+	csrf, _ := r.page(t)
+	r.post(t, "/login/password/logout", url.Values{"csrf": {csrf}}, func(q *http.Request) { q.AddCookie(c) })
+	if r.get("/", c).Code == 200 {
+		t.Error("a logout did not end the session")
+	}
+}
+
+func (r *pwRig) login(t *testing.T, pw string) *http.Cookie {
+	t.Helper()
+	csrf, _ := r.page(t)
+	w := r.post(t, "/login/password", url.Values{"csrf": {csrf}, "password": {pw}})
+	c := pwCookieOf(w)
+	if w.Code != 303 || c == nil {
+		t.Fatalf("the sign-in: %d %q", w.Code, w.Body.String())
+	}
+	return c
+}
+
+func TestARequestTheChecksRefuseNeverCountsTowardTheCodeOrTheLockout(t *testing.T) {
+	r := newPwRig(t)
+	csrf, _ := r.page(t)
+	code, _ := r.svc.Code()
+	form := url.Values{"csrf": {csrf}, "code": {"AAAA AAAA AAAA AAAA AAAA"}, "password": {"a long enough password"}, "password2": {"a long enough password"}}
+	for i := 0; i < 20; i++ {
+		for name, mod := range map[string]func(*http.Request){
+			"foreign origin": func(q *http.Request) { q.Header.Set("Origin", "https://evil.example") },
+			"no origin":      func(q *http.Request) { q.Header.Del("Origin") },
+			"cross site":     func(q *http.Request) { q.Header.Set("Sec-Fetch-Site", "cross-site") },
+			"foreign host":   func(q *http.Request) { q.Host = "evil.example" },
+			"json":           func(q *http.Request) { q.Header.Set("Content-Type", "application/json") },
+		} {
+			if w := r.post(t, "/login/password", form, mod); w.Code < 400 || w.Code == 401 {
+				t.Fatalf("%s: %d", name, w.Code)
+			}
+		}
+	}
+	bad := url.Values{"csrf": {"0000"}, "code": {"AAAA"}}
+	for i := 0; i < 10; i++ {
+		if w := r.post(t, "/login/password", bad); w.Code != 403 {
+			t.Fatalf("a wrong csrf token: %d", w.Code)
+		}
+	}
+	if c, err := r.svc.Code(); err != nil || c != code {
+		t.Errorf("forged requests burnt or changed the code: %q %v", c, err)
+	}
+	if len(r.logs) != 1 {
+		t.Errorf("a new code was printed: %v", r.logs)
+	}
+}
+
+func TestAWrongCodeAndAWrongPasswordGetTheSameSentenceAndFiveWrongLockTheLogin(t *testing.T) {
+	r := newPwRig(t)
+	csrf, _ := r.page(t)
+	w := r.post(t, "/login/password", url.Values{"csrf": {csrf}, "code": {"AAAA AAAA AAAA AAAA AAAA"}, "password": {"a long enough password"}, "password2": {"a long enough password"}})
+	if w.Code != 401 || !strings.Contains(w.Body.String(), "That code or password is not right.") {
+		t.Fatalf("a wrong code: %d %q", w.Code, w.Body.String())
+	}
+	code, _ := r.svc.Code()
+	if w := r.post(t, "/login/password", url.Values{"csrf": {csrf}, "code": {code}, "password": {"short"}, "password2": {"short"}}); w.Code != 422 || !strings.Contains(w.Body.String(), "at least 12") {
+		t.Errorf("a short password: %d", w.Code)
+	}
+	r.setup(t, "a long enough password")
+	bad := func() *httptest.ResponseRecorder {
+		return r.post(t, "/login/password", url.Values{"csrf": {csrf}, "password": {"not the password!!"}})
+	}
+	if w := bad(); w.Code != 401 || !strings.Contains(w.Body.String(), "That code or password is not right.") {
+		t.Errorf("a wrong password: %d %q", w.Code, w.Body.String())
+	}
+	for i := 0; i < 4; i++ {
+		bad()
+	}
+	w = r.post(t, "/login/password", url.Values{"csrf": {csrf}, "password": {"a long enough password"}})
+	if w.Code != 429 || !strings.Contains(w.Body.String(), "locked until") || pwCookieOf(w) != nil {
+		t.Errorf("a locked login: %d %q", w.Code, w.Body.String())
+	}
+}
+
+func TestThePasswordSignInNeverExistsBesideAProviderAndTheProxyPathIsUnchanged(t *testing.T) {
+	svc, _ := passauth.Open(passauth.Options{Dir: func() string { d := filepath.Join(t.TempDir(), "p"); _ = os.Mkdir(d, 0o700); return d }()})
+	if _, err := NewGate(Options{Hosts: []string{testHost}, Secret: []byte(testSecret), Identity: Identity{User: testUser, Email: testEmail}, Transport: &fakeUpstream{}, Password: svc, OIDC: &OIDCOptions{}}); err == nil {
+		t.Error("a gate with both a provider and a password was built")
+	}
+	r := newPwRig(t)
+	w := serve(r.g, req("GET", "/health"))
+	if w.Code != 200 {
+		t.Errorf("the forward-auth path with the password login on: %d", w.Code)
+	}
+	_ = io.Discard
+}
+
+func TestConfigRefusesAPasswordDirBesideAProvider(t *testing.T) {
+	c := Config{PasswordDir: "/var/lib/cirak/pw", Login: "both"}
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "no identity provider") && !strings.Contains(err.Error(), "console.listen") {
+		t.Logf("validate: %v", err)
+	}
+	c = Config{PasswordDir: "relative/dir"}
+	if err := validatePasswordDir(c); err == nil {
+		t.Error("a relative directory was accepted")
+	}
+	if err := validatePasswordDir(Config{PasswordDir: "/var/lib/cirak/pw", Login: "oidc"}); err == nil {
+		t.Error("oidc beside a password directory was accepted")
+	}
+	if err := validatePasswordDir(Config{PasswordDir: "/var/lib/cirak/pw"}); err != nil {
+		t.Error(err)
+	}
+}

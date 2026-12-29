@@ -1,0 +1,34 @@
+# ADR-031 Amendment A5: a password sign-in for the main console, from a one-time setup code (FIRST-LOGIN, D188)
+
+Date: 2026-12-29. Status: **PROPOSED, built in its PR (draft)** (task #2504). It answers **DQ-DOCKER-6** and **DQ-DOCKER-7** of ADR-038 A17 section 4.2 with **D188** (the maintainer, 29 December: the first sign-in to the console of a Cirak installed with Docker is a **one-time setup code from the container's log, then the person sets their own password**, as on a remote machine, D180 item 2 and D181 item 2; Keycloak or another provider can be connected afterwards). It changes **no D-item**. Nothing was run against a real host, daemon or provider.
+
+## 1. One piece of code for the console and the node
+
+ADR-042 A2 section 5 records the node's page the same way: a setup code (100 bits, printed in the log, used once, five wrong tries burn it), a password of at least 12 characters (salted, slow hash, a 0600 file in a 0700 directory), a lockout (15, 30, 60 minutes; one second per wrong try), a local reset. **The node's page has no code on `main` yet, so nothing was built twice:** `internal/passauth` is the one package for the rules and **knows nothing of HTTP**; the console's gate is its first user and the node's page (NODE-N2) calls the same functions. Anyone who builds the node's page imports it and changes only what A2 differs on (below).
+
+## 2. What it is
+
+- **Off unless `console.password_dir` is set** (`CIRAK_CONSOLE_PASSWORD_DIR`, an absolute clean path to a 0700 directory the service user owns). **Never on a console that already has a provider:** `console.password_dir` beside `console.login_providers`, `console.login_settings_file` or `console.login=both|oidc` is refused by the gate's start and by `cirak config check`. **Connecting a provider later replaces it:** the person unsets `console.password_dir` when they set the provider up (the guide of `/signin` says so); the password file stays on disk until they delete it and is never read again. The gate never has both.
+- **The code.** With no password, the console's start makes a code (20 base32 characters, 100 bits, shown in five groups of four), writes it to `setup-code` (0600) and **prints it once in the log**. `cirak console password code` prints it again (only while no password is set). It is **used once**, ends at the first password, and **five wrong tries burn it and print a new one**. A new start without a password makes a new code.
+- **The password.** At least 12 characters, asked twice, never shown back. PBKDF2-HMAC-SHA256, 600,000 iterations, a 16-byte salt, from the standard library (`crypto/pbkdf2`; the module has no `x/crypto`). **Not memory-hard** (ADR-042 A2 DQ-N6 says the same); argon2 would be a later dependency decision. Kept in `password.json` (0600). A looser file or directory is refused at open.
+- **The lockout.** Five wrong passwords in ten minutes close the login for 15 minutes, then 30, then 60 (the cap); each wrong try waits one second; a right password resets the count **and the steps**. It is **per installation**, in memory (a restart clears it; `cirak console password reset` is the way out and never waits for a lock). The page says "locked until <time>".
+- **The reset.** `cirak console password reset` (as the service user, not as root; in a container `docker compose exec`) deletes the password, ends every session (the session is tied to the password's epoch) and prints a new code. It reads and writes the files, so a running console applies it at its next request.
+- **The session.** The gate keeps its own: a 256-bit token in a cookie `cirak_session` (`HttpOnly; Secure; SameSite=Strict; Path=/`), in memory only (a restart signs everybody out), **idle 30 minutes, 12 hours at most**, at most 16 at once. The gate admits it as the **one configured operator** (`console.allowed_identities`): **the password belongs to the one administrator**, there is no user name. Several people come with ADR-044 and a provider.
+- **The routes** `/login/password` (GET the page, POST the form), `/login/password/logout` and `/login/password.css` are the gate's own, answered before every other route, and the only ones served without a session. A browser without a session that asks for any other page is sent there; an API request is refused as before. The forward-auth path keeps working beside it.
+- **Defence.** Host allowlist on every request; a POST needs `Origin` equal to the page's own origin, `Sec-Fetch-Site` same-origin when sent, `application/x-www-form-urlencoded`, a body of at most 4 KiB and a CSRF token (HMAC of the hour with a per-process key, in the form). **A request those checks refuse never counts toward the code's tries or the lockout.** One sentence for a wrong code and a wrong password ("That code or password is not right."). CSP `default-src 'none'; style-src 'self'; form-action 'self'`, `X-Frame-Options: DENY`, no script on the page.
+
+## 3. What this record says it does not do
+
+- **Residual:** a console is reachable from wherever its listener is; the code and the password stand alone behind it. On a published port, anybody who reads the log can read the code; that is why the code is good once and the person is told to set the password first. A person who cannot reach the log cannot sign in (they use the command).
+- **Lockout against the owner:** whoever can pass the Host, Origin and CSRF checks can lock the login; the local reset is the owner's way out (as ADR-042 A2 says for the node).
+- The cookie is not separated by port (as A2): a program on another port of the same host receives it.
+
+## 4. DESIGN-QUESTIONs
+
+- **DQ-FL-1: does a right password reset the lock steps to 15 minutes, or only the count?** A2 says "a right password resets the count". Built: both (the next lock is 15 minutes again). One line to change.
+- **DQ-FL-2: the lockout and the code's tries are in memory** (A2 does not say). A restart clears them. Persisting them is a small change; it also lets an attacker who can crash the process nothing more than the file would.
+- **DQ-FL-3: a provider and the password at once** is refused. Moving from one to the other is an edit of `console.password_dir`; a button for it belongs to the Sign-in page's slice.
+
+## 5. Slices
+
+**FL-1 (this PR):** `internal/passauth`, the gate's routes and session, `console.password_dir`, `cirak console password code|reset`, this record. **Not built:** a "Sign out" item on every dashboard page (the route exists), the node's page (NODE-N2 imports `internal/passauth`), the Docker entrypoint printing the page's address (DOCKER-3, PR #2491, writes the minimal configuration and should set `console.password_dir` there), the page in the dashboard's own shell: the page is the gate's own stylesheet in the new look's colours and type, because the dashboard is behind the gate.
