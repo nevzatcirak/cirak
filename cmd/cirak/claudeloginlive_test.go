@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,9 +29,10 @@ case "$a" in
   *"timeout 20 claude auth login"*) printf 'Open this link: https://claude.ai/oauth/authorize?code_challenge=SECRETXYZ123&state=SECRETSTATE\nPaste code here if prompted > '; exit 124 ;;
   *" test -e "*) [ "${STUB_CRED_LEFT:-no}" = yes ] ;;
   *"-it "*"claude auth login"*) ;;
-  *"claude auth status"*) [ "${1:-}" = exec ] && exit 0; echo '{"loggedIn":true,"authMethod":"claude.ai","email":"SECRETMAIL@example.test","orgName":"SECRETORG","loginExpiresAt":"2027-01-20T10:00:00Z"}' ;;
+  *"claude auth status"*) echo '{"loggedIn":true,"authMethod":"claude.ai","email":"SECRETMAIL@example.test","orgName":"SECRETORG","loginExpiresAt":"2027-01-20T10:00:00Z"}'; exit "${STUB_FINAL_RC:-0}" ;;
   "run -d"*) echo 0123abcd ;;
   logs*) cat "$STUB_LOGS" ;;
+  "inspect -f {{index"*) echo "${STUB_HOURS:-1}" ;;
   inspect*) echo "${STUB_RUNNING:-false}" ;;
   "rm -f"*) ;;
   *"opencode debug paths"*) echo "data /tmp/empty/.local/share/opencode" ;;
@@ -67,7 +69,7 @@ func newLiveHarness(t *testing.T) *liveHarness {
 		"docker":  liveDockerStub,
 		"runuser": liveRunuserStub,
 		"id":      "#!/bin/bash\necho \"${STUB_UID:-0}\"\n",
-		"getent":  "#!/bin/bash\n[ \"$2\" = cirak-ws ] && echo 'cirak-ws:x:990:990::/var/lib/cirak-ws:/usr/sbin/nologin'\n",
+		"getent":  "#!/bin/bash\n[ \"$2\" = cirak-ws ] && echo 'cirak-ws:x:990:990::/var/lib/cirak-ws:/usr/sbin/nologin'\n[ \"$2\" = zero ] && echo 'zero:x:0:0::/root:/bin/sh'\nexit 0\n",
 	}
 	for n, s := range stubs {
 		if err := os.WriteFile(filepath.Join(bin, n), []byte(s), 0o755); err != nil {
@@ -76,7 +78,7 @@ func newLiveHarness(t *testing.T) *liveHarness {
 	}
 	h := &liveHarness{t: t, dir: dir, logs: filepath.Join(dir, "logs")}
 	h.env = []string{"LL_PATH=" + bin + ":/usr/bin:/bin", "STUB_DIR=" + dir, "STUB_LOGS=" + h.logs, "IMAGE=" + liveImage, "STUB_CLAUDE_VERSION=2.1.320",
-		"SOCK=/run/test-ws-sock/docker.sock"}
+		"SOCK=/run/cirak-ws-sock/docker.sock"}
 	return h
 }
 
@@ -108,6 +110,18 @@ func TestClaudeLoginLiveRefusesWithoutRootOrAPinnedImage(t *testing.T) {
 	if out, err := h.run("", nil, "check"); err != nil || !strings.Contains(out, "tamam  imajdaki claude 2.1.320 (en az 2.1.318)") {
 		t.Errorf("a good check: err=%v\n%s", err, out)
 	}
+	// FIX-2426-2 (task #2486, P3-4 of #2480): the guards the header promises cannot be talked round by the environment
+	for _, tc := range []struct{ env, want string }{
+		{"SOCK=/var/run/docker.sock", "SOCK /run/cirak-ws-sock/ altında olmalı"}, {"SOCK=/run/cirak-ws-sock/../docker.sock", "SOCK /run/cirak-ws-sock/ altında olmalı"},
+		{"DAEMON_USER=zero", "DAEMON_USER root olamaz"}, {"VOLUME=cirak-login-default", "VOLUME cirak-login-l1test ile başlamalı"},
+	} {
+		if out, err := h.run("", []string{tc.env}, "check"); err == nil || !strings.Contains(out, tc.want) {
+			t.Errorf("%s: err=%v\n%s", tc.env, err, out)
+		}
+	}
+	if out, err := h.run("", []string{"VOLUME=cirak-login-l1test-2"}, "check"); err != nil {
+		t.Errorf("a second test volume was refused: %v\n%s", err, out)
+	}
 	if out, err := h.run("", nil, "nope"); err == nil || !strings.Contains(out, "bilinmeyen komut") {
 		t.Errorf("an unknown command: err=%v\n%s", err, out)
 	}
@@ -135,7 +149,7 @@ func TestClaudeLoginLiveSignInSaysWhatItSawAndNoSecret(t *testing.T) {
 		t.Errorf("the sign-in with a terminal is not the plain claude auth login on the volume:\n%s", d)
 	}
 	for _, l := range strings.Split(strings.TrimSpace(h.calls("runuser")), "\n") {
-		if !strings.HasPrefix(l, "-u cirak-ws -- env -i HOME=/var/lib/cirak-ws PATH=/usr/bin:/bin DOCKER_HOST=unix:///run/test-ws-sock/docker.sock docker ") {
+		if !strings.HasPrefix(l, "-u cirak-ws -- env -i HOME=/var/lib/cirak-ws PATH=/usr/bin:/bin DOCKER_HOST=unix:///run/cirak-ws-sock/docker.sock docker ") {
 			t.Errorf("a docker call not made by the daemon's user on its socket: %q", l)
 		}
 	}
@@ -150,28 +164,56 @@ func TestClaudeLoginLiveSignInSaysWhatItSawAndNoSecret(t *testing.T) {
 
 func TestClaudeLoginLiveStatusGivesTheVerdict(t *testing.T) {
 	h := newLiveHarness(t)
-	good := "2026-12-30T10:00:00 exit=0 inode=11 mtime=1\n2026-12-30T10:01:00 exit=0 inode=11 mtime=1\n2026-12-30T10:02:00 exit=0 inode=12 mtime=2\nbitti\n"
-	bad := "2026-12-30T10:00:00 exit=0 inode=11 mtime=1\n2026-12-30T10:01:00 exit=0 inode=12 mtime=2\n2026-12-30T10:02:00 exit=1 inode=12 mtime=2\n2026-12-30T10:03:00 exit=1 inode=12 mtime=2\n"
+	lines := func(n int, fail string, done bool) string {
+		var b strings.Builder
+		for i := 0; i < n; i++ {
+			e := "exit=0 class=ok"
+			if fail != "" && i >= n-2 {
+				e = "exit=1 class=" + fail
+			}
+			fmt.Fprintf(&b, "2026-12-30T10:%02d:%02d %s inode=11 mtime=1\n", i/60, i%60, e)
+		}
+		if done {
+			b.WriteString("bitti\n")
+		}
+		return b.String()
+	}
+	// FIX-2426-2 (task #2486, P2-1 of #2480): GEÇTİ only for a run that ran: each loop said bitti and made at least 90 % of HOURS x 60 calls, and the final claude auth status,
+	// in a fresh container on the volume, is 0
 	for _, tc := range []struct {
-		logs, running string
-		want          []string
+		name, logs string
+		env        []string
+		want, not  []string
 	}{
-		{good, "false", []string{"cirak-l1-a: çağrı 3, başarısız 0, çalışıyor: hayır", "SONUÇ: GEÇTİ"}},
-		{good, "true", []string{"çalışıyor: evet", "SONUÇ: SÜRÜYOR"}},
-		{bad, "false", []string{"başarısız 2", "ilk başarısız dakika ve çevresi:", "    2026-12-30T10:02:00 exit=1 inode=12 mtime=2", "    2026-12-30T10:01:00 exit=0 inode=12 mtime=2", "SONUÇ: KALDI", "DQ-L-5"}},
+		{"empty logs", "", nil, []string{"SONUÇ: EKSİK"}, []string{"GEÇTİ"}},
+		{"one call in 24 hours", lines(1, "", true), []string{"STUB_HOURS=24"}, []string{"çağrı 1 (beklenen en az 1296)", "SONUÇ: EKSİK"}, []string{"GEÇTİ"}},
+		{"a loop that died early", lines(10, "", false), nil, []string{"bitti: hayır", "SONUÇ: EKSİK"}, []string{"GEÇTİ"}},
+		{"a full run", lines(60, "", true), nil, []string{"çağrı 60 (beklenen en az 54)", "bitti: evet", "son claude auth status (taze bir container'da, volume üzerinde): 0", "SONUÇ: GEÇTİ"}, nil},
+		{"a full run, the final status not 0", lines(60, "", true), []string{"STUB_FINAL_RC=1"}, []string{"son claude auth status (taze bir container'da, volume üzerinde): 1", "SONUÇ: KALDI"}, []string{"GEÇTİ"}},
+		{"running", lines(10, "", false), []string{"STUB_RUNNING=true"}, []string{"çalışıyor: evet", "SONUÇ: SÜRÜYOR"}, []string{"GEÇTİ", "son claude auth status"}},
+		{"failures of the sign-in", lines(60, "sign_in", true), nil, []string{"başarısız 2", "sınıflar: sign_in 2", "ilk başarısız dakika ve çevresi:", "    2026-12-30T10:00:58 exit=1 class=sign_in", "SONUÇ: KALDI", "DQ-L-5"}, []string{"GEÇTİ"}},
+		{"failures of the rate", lines(60, "rate", true), nil, []string{"sınıflar: rate 2", "SONUÇ: KALDI", "girişle ilgili değil"}, []string{"GEÇTİ", "DQ-L-5"}},
 	} {
 		if err := os.WriteFile(h.logs, []byte(tc.logs), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		out, err := h.run("", []string{"STUB_RUNNING=" + tc.running}, "status")
+		out, err := h.run("", tc.env, "status")
 		if err != nil {
-			t.Fatalf("status: %v\n%s", err, out)
+			t.Fatalf("%s: %v\n%s", tc.name, err, out)
 		}
 		for _, w := range tc.want {
 			if !strings.Contains(out, w) {
-				t.Errorf("status (running=%s) does not say %q\n%s", tc.running, w, out)
+				t.Errorf("%s: status does not say %q\n%s", tc.name, w, out)
 			}
 		}
+		for _, w := range tc.not {
+			if strings.Contains(out, w) {
+				t.Errorf("%s: status says %q\n%s", tc.name, w, out)
+			}
+		}
+	}
+	if strings.Contains(h.calls("docker"), "exec ") {
+		t.Error("status still asks a container that has ended (docker exec)")
 	}
 }
 
@@ -185,8 +227,19 @@ func TestClaudeLoginLiveRunAndCleanKeepTheVolumeUnlessItsNameIsTyped(t *testing.
 		t.Fatalf("run: %v\n%s", err, out)
 	}
 	d := h.calls("docker")
-	if !strings.Contains(d, "stat -c 'inode=%i mtime=%Y' /home/ws/.cirak-login/claude/.credentials.json") || strings.Contains(d, "cat ") {
+	if !strings.Contains(d, `stat -c "inode=%i mtime=%Y" "$CRED"`) || strings.Contains(d, "cat ") {
 		t.Errorf("the loop does not note the inode and time only:\n%s", d)
+	}
+	// FIX-2426-2 (task #2486, P3-7 of #2480): both loops mount the ONE volume (without it the two containers share nothing and the test proves nothing), once a minute, for HOURS
+	for _, n := range []string{"cirak-l1-a", "cirak-l1-b"} {
+		if !strings.Contains(d, "run -d --name "+n+" --label cirak.test=l1 --label cirak.test.hours=2 -v cirak-login-l1test:/home/ws/.cirak-login -e CLAUDE_CONFIG_DIR=/home/ws/.cirak-login/claude -e HOURS=2 -e CRED=/home/ws/.cirak-login/claude/.credentials.json "+liveImage+" sh -c ") {
+			t.Errorf("loop %s is not on the shared volume with its hours:\n%s", n, d)
+		}
+	}
+	for _, w := range []string{"sleep 60", "HOURS*3600", "class=$c", "c=sign_in", "c=rate", "c=network", "c=other"} {
+		if !strings.Contains(d, w) {
+			t.Errorf("the loop lacks %q", w)
+		}
 	}
 	out, _ = h.run("\n", nil, "clean")
 	if !strings.Contains(out, "cirak-login-l1test korundu") || strings.Contains(h.calls("docker"), "volume rm") {
@@ -211,6 +264,11 @@ func TestClaudeLoginLiveScriptNeverPrintsWhatItReads(t *testing.T) {
 	for _, bad := range []string{"--console", `say "$out`, `say "$js`, `echo "$out`, `echo "$js`, "cat $CRED", "/var/run/docker.sock", "set -x"} {
 		if strings.Contains(s, bad) {
 			t.Errorf("the script holds %q", bad)
+		}
+	}
+	for _, w := range []string{"appears on your terminal only", "do not record that session", "uses your subscription", "not the shape of a workspace's", "starts one throwaway container"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("the script's header does not say %q", w)
 		}
 	}
 	if out, err := exec.Command("bash", "-n", liveScript).CombinedOutput(); err != nil {
