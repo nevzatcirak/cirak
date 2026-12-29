@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/console/loginstate"
+	"github.com/nevzatcirak/cirak/internal/passauth"
+	"log/slog"
 	"net"
 	"net/http"
 	"time"
@@ -45,6 +47,18 @@ func Open(cfg Config, serviceUID uint32) (*Server, error) {
 		}
 		opts.OIDC = oidcOptionsOf(cfg, p, cs)
 		opts.OIDC.State = &LoginState{Store: &loginstate.Store{Path: cfg.LoginStateFile, Place: &serviceUID}, Provider: p, Mode: cfg.Login, Host: cfg.Hosts[0]}
+	}
+	if cfg.PasswordDir != "" { // FIRST-LOGIN (D188): the password sign-in; with no password the setup code is made now and printed once in the log
+		pw, err := passauth.Open(passauth.Options{Dir: cfg.PasswordDir, Log: func(m string) { slog.Info("console password sign-in: " + m) }})
+		if err != nil {
+			return nil, err
+		}
+		if c := pw.StartCode(); c != "" && len(cfg.TrustedProxies) == 0 { // D191: the first start says what to do behind a proxy
+			slog.Info("console password sign-in: if a reverse proxy sits in front of this console, set console.trusted_proxies (CIRAK_CONSOLE_TRUSTED_PROXIES) to its address before you open the page: " +
+				"without it every visitor behind the proxy is counted as one address, so a person outside slows the owner's wrong tries with their own (the right setup code is never refused). With no proxy, ignore this line.")
+		}
+		opts.Password = pw
+		opts.TrustedProxies = cfg.TrustedProxies
 	}
 	gate, err := NewGate(opts)
 	if err != nil {
