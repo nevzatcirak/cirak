@@ -14,7 +14,7 @@ func TestADR022A4SaysWhenChatMayMergeAndBuildsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(b)
-	for _, w := range []string{"# ADR-022 Amendment A4: Chat may merge a pull request the Bridge opened", "**PROPOSED**", "**no code, nothing built**", "**D167**", "off by default", "D150's \"the merge stays his in every case\"",
+	for _, w := range []string{"# ADR-022 Amendment A4: Chat may merge a pull request the Bridge opened", "**PROPOSED**", "**MRG-1 is built (task #2424, section 14): the guard engine, and nothing calls it**", "**D167**", "off by default", "D150's \"the merge stays his in every case\"",
 		"`merge_pull_request{project, workspace, agent?, expected_head}`", "`expected_head` (40 hex digits) is **required**", "registered **only where publishing is available**", "**off** (the default", "**ask**", "**allow**",
 		"set only from the console", "never by a tool", "`merge_requests.json`", "**30 minutes**", "A new `POST` template on the projects socket", "`can_merge`",
 		// review #2360 (task #2367): the check-runs reading is first, with safe steps and a design for each answer
