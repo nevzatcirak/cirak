@@ -244,6 +244,8 @@ func TestAllowedPathsAreBuiltFromTheRoute(t *testing.T) {
 		{"/api/state/session/opencode/ses_abc", "/api/state/session/opencode/ses_abc", ""},
 		{"/dashboard.css", "/dashboard.css", ""},
 		{"/theme.js", "/theme.js", ""},
+		{"/fonts/schibsted-grotesk-latin.woff2", "/fonts/schibsted-grotesk-latin.woff2", ""}, // CONSOLE-S1: the typeface passes the gate like the stylesheet
+		{"/fonts/OFL.txt?x=1", "/fonts/OFL.txt", ""},
 	}
 	for _, c := range cases {
 		before := up.count()

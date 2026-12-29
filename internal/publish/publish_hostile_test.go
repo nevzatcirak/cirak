@@ -80,7 +80,7 @@ func TestAPublishedTipReachesTheCloneOnlyAsTheBranchFetchedBackFromGitHub(t *tes
 	var fetched bool
 	for _, s := range r.g.specs {
 		j := strings.Join(s.Argv, " ")
-		if strings.Contains(j, "--git-dir="+filepath.Join(r.clone, ".git")) && strings.Contains(j, " fetch ") && strings.Contains(j, "https://github.com/org/repo.git") && strings.Contains(j, "refs/heads/cirak/main/a1:refs/cirak/published/main/a1") {
+		if strings.Contains(j, "--git-dir="+filepath.Join(r.clone, ".git")) && strings.Contains(j, " fetch ") && strings.Contains(j, "https://github.com/org/repo.git") && strings.Contains(j, "refs/heads/feat/cirak-main:refs/cirak/published/main/a1") {
 			fetched = true
 		}
 		if strings.Contains(j, "--git-dir="+filepath.Join(r.clone, ".git")) && (strings.Contains(j, " fetch ") && !strings.Contains(j, "https://github.com/org/repo.git")) {
@@ -121,7 +121,7 @@ func TestATreeThatHoldsADotGitADotDotOrABadGitmodulesIsRefused(t *testing.T) {
 			if word(err) != WordBadBundle {
 				t.Fatalf("refused with %q, want %q", word(err), WordBadBundle)
 			}
-			if got := r.remoteRef("refs/heads/cirak/main/a1"); got != "" {
+			if got := r.remoteRef("refs/heads/feat/cirak-main"); got != "" {
 				t.Errorf("pushed: %q", got)
 			}
 		})
@@ -287,7 +287,7 @@ func TestATinyBundleThatInflatesToAHugeObjectIsRefusedUnderTheLimits(t *testing.
 	if took := time.Since(start); took > 60*time.Second {
 		t.Errorf("took %s", took)
 	}
-	if got := r.remoteRef("refs/heads/cirak/main/a1"); got != "" {
+	if got := r.remoteRef("refs/heads/feat/cirak-main"); got != "" {
 		t.Errorf("pushed: %q", got)
 	}
 }
@@ -372,8 +372,8 @@ func TestACrashBetweenThePushAndTheRecordIsHealedByThePendingIntent(t *testing.T
 	commit(t, r.agent, "f1.txt", "1\n")
 	tip := git(t, r.agent, "rev-parse", "HEAD")
 	// as if the push landed and the record was never written: the remote holds the tip, the record holds only the intent
-	git(t, r.agent, "push", "-q", r.remote, tip+":refs/heads/cirak/main/a1")
-	if err := saveRecord(r.reg, "proj", r.req().WorkspaceID, "main", "a1", func(e *entry) { e.Pending = tip }, time.Now()); err != nil {
+	git(t, r.agent, "push", "-q", r.remote, tip+":refs/heads/feat/cirak-main")
+	if err := saveRecord(r.reg, "proj", r.req().WorkspaceID, "main", "a1", func(e *entry) { e.Pending, e.Branch = tip, "feat/cirak-main" }, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	before := len(r.g.specs)
@@ -449,7 +449,7 @@ func TestAClonePublishingWouldUseIsRefusedWhenItIsNotAsTheBridgeMadeIt(t *testin
 			if _, err := r.pub.Publish(context.Background(), r.req()); word(err) != WordCloneUnsafe {
 				t.Fatalf("%q", word(err))
 			}
-			if got := r.remoteRef("refs/heads/cirak/main/a1"); got != "" {
+			if got := r.remoteRef("refs/heads/feat/cirak-main"); got != "" {
 				t.Errorf("pushed: %q", got)
 			}
 		})
@@ -498,8 +498,8 @@ func TestACrashFollowedByNewCommitsPushesOnTopOfTheIntent(t *testing.T) {
 	r := newRig(t)
 	commit(t, r.agent, "f1.txt", "1\n")
 	t1 := git(t, r.agent, "rev-parse", "HEAD")
-	git(t, r.agent, "push", "-q", r.remote, t1+":refs/heads/cirak/main/a1")
-	if err := saveRecord(r.reg, "proj", r.req().WorkspaceID, "main", "a1", func(e *entry) { e.Pending = t1 }, time.Now()); err != nil {
+	git(t, r.agent, "push", "-q", r.remote, t1+":refs/heads/feat/cirak-main")
+	if err := saveRecord(r.reg, "proj", r.req().WorkspaceID, "main", "a1", func(e *entry) { e.Pending, e.Branch = t1, "feat/cirak-main" }, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	commit(t, r.agent, "f2.txt", "2\n")
@@ -507,7 +507,7 @@ func TestACrashFollowedByNewCommitsPushesOnTopOfTheIntent(t *testing.T) {
 	if _, err := r.pub.Publish(context.Background(), r.req()); err != nil {
 		t.Fatalf("%v", err)
 	}
-	if got := r.remoteRef("refs/heads/cirak/main/a1"); got != t2 {
+	if got := r.remoteRef("refs/heads/feat/cirak-main"); got != t2 {
 		t.Errorf("remote %s, want %s", got, t2)
 	}
 }

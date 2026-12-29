@@ -40,8 +40,8 @@ func TestV3TopBarShowsTheInstanceLabelAndTheTokenBadgeOnEveryScreen(t *testing.T
 		if !strings.Contains(bar, `<span class="chip chip--warn" title="Connector token expiry 2026-11-21 18:40:05Z">Token expires in 52 min</span>`) {
 			t.Errorf("%s: no token badge in the top bar:\n%s", target, bar)
 		}
-		// the word "Read-only" stays last
-		if !(strings.Index(bar, "bridge-a") < strings.Index(bar, "Token expires") && strings.Index(bar, "Token expires") < strings.Index(bar, "Read-only")) {
+		// the name, then the token, then the theme button (the word "Read-only" is gone, D174)
+		if !(strings.Index(bar, "bridge-a") < strings.Index(bar, "Token expires") && strings.Index(bar, "Token expires") < strings.Index(bar, `id="theme"`)) || strings.Contains(bar, "Read-only") {
 			t.Errorf("%s: the top bar order is wrong", target)
 		}
 	}

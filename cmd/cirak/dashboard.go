@@ -54,7 +54,7 @@ func openDashboardWith(env func(string) string, source func() dashboard.Source, 
 	// line unchanged, and the admin server, which logs through slog.Default() at call
 	// time, is covered by the same tee.
 	ring := dashboard.NewAuditRing()
-	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, AgentWorkspaces: dashboardAgentWorkspaces(agents), CodeLink: codeLinkFunc(code), SessionLink: sessionLinkFunc(code), DataNotice: withPreviousStop(dataNoticeFunc(env, processHome, os.Geteuid(), ocdata.OS{}, time.Now), startNotices), Extensions: extensionsSource(env), WorkerAdd: workerAddSource(env, env("CIRAK_READ_ONLY") == "1"), Profiles: profilesSource(env), Workspaces: workspaces, Projects: projectPages, Signin: loginPageSource(env, env("CIRAK_READ_ONLY") == "1")})
+	srv, err := dashboard.OpenWithOptions(cfg, src, os.Geteuid(), dashboard.Options{Audit: ring, Redactor: red, AgentWorkspaces: dashboardAgentWorkspaces(agents), CodeLink: codeLinkFunc(code), WorkspaceCodeLink: workspaceCodeLinkFunc(code), SessionLink: sessionLinkFunc(code), DataNotice: withPreviousStop(dataNoticeFunc(env, processHome, os.Geteuid(), ocdata.OS{}, time.Now), startNotices), Extensions: extensionsSource(env), WorkerAdd: workerAddSource(env, env("CIRAK_READ_ONLY") == "1"), Profiles: profilesSource(env), Workspaces: workspaces, Projects: projectPages, Signin: loginPageSource(env, env("CIRAK_READ_ONLY") == "1")})
 	if err != nil {
 		return nil, err
 	}
@@ -71,6 +71,15 @@ func codeLinkFunc(c console.CodeLink) func([]string, string) (string, bool) {
 		return nil
 	}
 	return c.Build
+}
+
+// workspaceCodeLinkFunc is the link to the browser editor of one workspace (CONSOLE-S3b, ADR-038 A1 CS1: code-server behind the gate at /w/<id>/): nil when no code host is configured. The page draws
+// it only for a workspace that runs; the gate admits the route only for a workspace whose template has the editor and whose code socket exists.
+func workspaceCodeLinkFunc(c console.CodeLink) func(string) (string, bool) {
+	if !c.Enabled() {
+		return nil
+	}
+	return func(id string) (string, bool) { return c.BuildWorkspace([]string{id}, id) }
 }
 
 // sessionLinkFunc is the dashboard's OpenCode attach-link builder (ADR-037 S1): nil when no link is configured.

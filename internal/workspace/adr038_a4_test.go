@@ -251,7 +251,7 @@ func TestCN5DocsSayWhatIsNotBuiltAndWhoSeesTheCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	con, err := os.ReadFile("../../docs/deploy/CONSOLE.md")
+	con, err := os.ReadFile("../../docs/internal/CONSOLE.md")
 	if err != nil {
 		t.Fatal(err)
 	}

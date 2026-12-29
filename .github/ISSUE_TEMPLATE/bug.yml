@@ -1,0 +1,49 @@
+name: Bug
+description: Cirak does something it should not, or does not do what it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. Never paste a token, a password or the contents of a private session: leave the value out and say where it was.
+        A security problem goes privately, through the Security tab, not here.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `cirak version` prints.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: For example Ubuntu 24.04 on x86-64, macOS 15, WSL2. Say the agent too (Claude Code or OpenCode) and how Cirak runs (a service, `cirak serve`, a container).
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: The steps, in order, with the fewest you can.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: The words Cirak or Claude said, as they were.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: What `cirak doctor` says
+      description: Optional. Check it for a host name or a path you do not want to show, and take it out.
+      render: text

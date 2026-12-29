@@ -43,7 +43,7 @@ func TestADR040RecordsTheAddWorkerAsBuiltAndItsLimits(t *testing.T) {
 	if !strings.Contains(adr, "`TestOnlySevenPostTemplatesExist`") {
 		t.Error("ADR-040 does not name the exact-set test of four templates")
 	}
-	doc := readDoc(t, "docs/deploy/CONSOLE.md")
+	doc := readDoc(t, "docs/internal/CONSOLE.md")
 	for _, want := range []string{"`console.workers_socket`", "`CIRAK_CONSOLE_WORKERS_SOCKET`", "Add a worker from the console", "you select the repository yourself", "container mode", "rolled_back", "ONE token", "one writer"} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("CONSOLE.md lacks %q", want)
