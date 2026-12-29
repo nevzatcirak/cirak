@@ -13,7 +13,10 @@ import (
 
 const adr044 = "docs/adr/ADR-044-several-users.md"
 
-var adr044Cols = []string{"its owner", "their manager", "the administrator", "owner of the machine", "a guest of the share", "anyone else"}
+// D186 (task #2446): v0.1.0 has four relations; sharing a machine comes after v0.1.0 and has its own table (section 11) with its own three.
+var adr044Cols = []string{"its owner", "their manager", "the administrator", "anyone else"}
+
+var adr044ShareCols = []string{"the machine's owner", "a guest of the share", "anyone else"}
 
 var adr044Words = map[string]bool{"yes": true, "logged": true, "told": true, "write": true, "no": true}
 
@@ -22,12 +25,18 @@ type adr044Row struct {
 	cells map[string]string
 }
 
-func adr044Table(t *testing.T) []adr044Row {
+func adr044Table(t *testing.T) []adr044Row { return adr044TableOf(t, "who-table", adr044Cols) }
+
+func adr044ShareTable(t *testing.T) []adr044Row {
+	return adr044TableOf(t, "share-table", adr044ShareCols)
+}
+
+func adr044TableOf(t *testing.T, marker string, adr044Cols []string) []adr044Row {
 	t.Helper()
 	src := read(t, adr044)
-	i, j := strings.Index(src, "<!-- who-table:begin -->"), strings.Index(src, "<!-- who-table:end -->")
+	i, j := strings.Index(src, "<!-- "+marker+":begin -->"), strings.Index(src, "<!-- "+marker+":end -->")
 	if i < 0 || j < i {
-		t.Fatal("the who-sees table must sit between <!-- who-table:begin --> and <!-- who-table:end -->")
+		t.Fatalf("the table must sit between <!-- %s:begin --> and <!-- %s:end -->", marker, marker)
 	}
 	var rows []adr044Row
 	header := false
@@ -77,9 +86,7 @@ func TestTheWhoSeesTableHasEveryRowAndOnlyClosedWords(t *testing.T) {
 	for _, want := range []string{
 		"see: state", "see: job", "see: conversation", "see: changes", "see: results", "see: secrets", "see: limits", "see: machines",
 		"act: stop an agent", "act: send a message to an agent", "act: merge", "act: start an agent",
-		"act: set a person's share of the server", "act: share one's own machine", "act: end a share",
-		"see: a share and its terms", "act: accept or refuse a share offered to oneself", "act: leave a share",
-		"act: change who manages whom",
+		"act: set a person's share of the server", "act: change who manages whom",
 	} {
 		if !have[want] {
 			t.Errorf("the table has no row %q", want)
@@ -89,9 +96,6 @@ func TestTheWhoSeesTableHasEveryRowAndOnlyClosedWords(t *testing.T) {
 
 func TestTheWhoSeesTableIsClosedByDefault(t *testing.T) {
 	for _, r := range adr044Table(t) {
-		if v := r.cells["a guest of the share"]; v != "no" && !strings.Contains(r.name, "share") {
-			t.Errorf("row %q: a guest of a share is anyone else outside the rows about a share, got %q", r.name, v)
-		}
 		if v := r.cells["anyone else"]; v != "no" {
 			t.Errorf("row %q: anyone else must be no, got %q", r.name, v)
 		}
@@ -99,13 +103,66 @@ func TestTheWhoSeesTableIsClosedByDefault(t *testing.T) {
 			if v := r.cells["their manager"]; v != "no" {
 				t.Errorf("row %q: a manager only looks, got %q", r.name, v)
 			}
-			if v := r.cells["owner of the machine"]; v != "no" {
-				t.Errorf("row %q: the owner of a machine acts only on the share, got %q", r.name, v)
-			}
-			if v := r.cells["a guest of the share"]; v != "no" && !strings.Contains(r.name, "share") {
-				t.Errorf("row %q: a guest acts only on a share, got %q", r.name, v)
+		}
+		// D186: the rows about a share are not in the table of v0.1.0 (they are in the table of section 11)
+		if strings.Contains(r.name, "a share") && !strings.Contains(r.name, "share of the server") || strings.Contains(r.name, "share one's") {
+			t.Errorf("row %q is about a share: it belongs to the table of section 11 (after v0.1.0)", r.name)
+		}
+	}
+}
+
+// D186: sharing a machine is after v0.1.0, with its own table: a closed one, no agent runs there, only the machine's owner can be told by root.
+func TestTheShareTableOfSection11IsClosedAndRunsNoAgent(t *testing.T) {
+	src := read(t, adr044)
+	if i, j := strings.Index(src, "<!-- share-table:begin -->"), strings.Index(src, "## 11. After v0.1.0"); j < 0 || i < j {
+		t.Fatal("the table of a share must sit inside section 11, after v0.1.0")
+	}
+	rows := adr044ShareTable(t)
+	if len(rows) != 8 {
+		t.Fatalf("%d rows in the share table", len(rows))
+	}
+	for _, r := range rows {
+		for _, c := range adr044ShareCols {
+			if !adr044Words[r.cells[c]] {
+				t.Errorf("row %q, column %q: %q is not a closed word", r.name, c, r.cells[c])
 			}
 		}
+		if r.cells["anyone else"] != "no" {
+			t.Errorf("row %q: anyone else must be no", r.name)
+		}
+		if r.name == "act: start an agent on a shared machine" {
+			for _, c := range adr044ShareCols {
+				if r.cells[c] != "no" {
+					t.Errorf("D186: no agent runs on a shared machine, %q is %q", c, r.cells[c])
+				}
+			}
+		}
+		if r.cells["a guest of the share"] == "told" || (r.cells["the machine's owner"] == "yes" && strings.Contains(r.name, "files and output")) {
+			t.Errorf("row %q: the owner is told (root), the guest is not", r.name)
+		}
+	}
+	want := map[string][3]string{
+		"see: state and job of a build or test there":      {"yes", "yes", "no"},
+		"see: the guest's files and output on the machine": {"told", "yes", "no"},
+		"see: a share and its terms":                       {"yes", "yes", "no"},
+		"act: share one's own machine":                     {"yes", "no", "no"},
+		"act: accept or refuse a share offered to oneself": {"no", "yes", "no"},
+		"act: leave a share":                               {"no", "yes", "no"},
+		"act: end a share":                                 {"yes", "no", "no"},
+	}
+	seen := 0
+	for _, r := range rows {
+		if w, ok := want[r.name]; ok {
+			seen++
+			for i, c := range adr044ShareCols {
+				if r.cells[c] != w[i] {
+					t.Errorf("row %q, column %q: %q, want %q", r.name, c, r.cells[c], w[i])
+				}
+			}
+		}
+	}
+	if seen != len(want) {
+		t.Errorf("found %d of the %d pinned share rows", seen, len(want))
 	}
 }
 
@@ -152,9 +209,6 @@ func TestOpeningAnothersWorkIsWrittenWhereThatPersonSees(t *testing.T) {
 		if r.cells["their manager"] != "logged" || r.cells["the administrator"] != "logged" {
 			t.Errorf("row %q: a manager and an administrator who open it are logged", r.name)
 		}
-		if r.cells["owner of the machine"] != "told" {
-			t.Errorf("row %q: the owner of the machine can read it with root; the guest is told, got %q", r.name, r.cells["owner of the machine"])
-		}
 	}
 }
 
@@ -192,19 +246,14 @@ func TestTheRecordStatesItsRulesAndAnswersEveryQuestionWithARecommendation(t *te
 
 // FIX-2376 (review #2385 P2-1, P2-2): the rows that no test pinned. A manager and an administrator see state, job, limits and results and nothing of the conversation unlogged;
 // the machine's owner sees state, job, limits and machines; a guest has the rows about a share and nothing else; the share rows are the owner's and the guest's.
-func TestTheRowsOfStateJobResultsLimitsMachinesAndShareArePinned(t *testing.T) {
-	want := map[string][6]string{ // owner, manager, administrator, owner of the machine, guest, anyone else
-		"see: state":                   {"yes", "yes", "yes", "yes", "no", "no"},
-		"see: job":                     {"yes", "yes", "yes", "yes", "no", "no"},
-		"see: results":                 {"yes", "yes", "yes", "no", "no", "no"},
-		"see: limits":                  {"yes", "yes", "yes", "yes", "no", "no"},
-		"see: machines":                {"yes", "no", "yes", "yes", "no", "no"},
-		"see: a share and its terms":   {"yes", "no", "yes", "yes", "yes", "no"},
-		"act: share one's own machine": {"yes", "no", "no", "no", "no", "no"},
-		"act: accept or refuse a share offered to oneself": {"no", "no", "no", "no", "yes", "no"},
-		"act: leave a share":                      {"no", "no", "no", "no", "yes", "no"},
-		"act: end a share":                        {"yes", "no", "no", "no", "no", "no"},
-		"act: set a person's share of the server": {"no", "no", "yes", "no", "no", "no"},
+func TestTheRowsOfStateJobResultsLimitsAndMachinesArePinned(t *testing.T) {
+	want := map[string][4]string{ // owner, manager, administrator, anyone else
+		"see: state":    {"yes", "yes", "yes", "no"},
+		"see: job":      {"yes", "yes", "yes", "no"},
+		"see: results":  {"yes", "yes", "yes", "no"},
+		"see: limits":   {"yes", "yes", "yes", "no"},
+		"see: machines": {"yes", "no", "yes", "no"},
+		"act: set a person's share of the server": {"no", "no", "yes", "no"},
 	}
 	seen := 0
 	for _, r := range adr044Table(t) {
@@ -221,6 +270,38 @@ func TestTheRowsOfStateJobResultsLimitsMachinesAndShareArePinned(t *testing.T) {
 	}
 	if seen != len(want) {
 		t.Errorf("found %d of the %d pinned rows", seen, len(want))
+	}
+}
+
+// D186 (task #2446) and the P3 of #2435: the split of v0.1.0 and after is said, the login is asked from the person, and the numbers and conditions the record states are pinned by their phrase.
+func TestTheRecordSplitsV010AndAfterAndPinsItsNumbers(t *testing.T) {
+	src := read(t, adr044)
+	for _, w := range []string{
+		"### 0.1 What v0.1.0 holds, and what comes after (D186)", "nobody's token or API key goes to a machine somebody else shares; nobody uses another person's login",
+		"**no agent runs and nobody signs in**", "build, test and running the app", "each with their own container and their own sign-in", "joining one's own machines stays in",
+		"**file sync**", "**remote commands**", "- **File sync:**", "- **Remote commands:**", "D186: on a machine somebody else shares **no agent runs and nobody signs in**; only **build, test and running the app**", "the first container there shows **\"This machine needs your sign-in\"**", "## 11. After v0.1.0: sharing a machine", "**v0.1.0 needs P0, P1, P2, P3, P6, P4 and P7, in this order**", "**before P4 starts**",
+		"This machine needs your sign-in", "no token box in the console", "not stored or logged** by Cirak", "**another person there is asked for their own**", "never another person's default",
+		"DQ-SU-13: a guest's Claude login on another person's machine (**answered by D186: no**)", "DQ-SU-7: the order, server share or own machines first (**answered by D186**)",
+		"**Cirak itself holds none** of a guest's credential", "proposed in PR #2393", "the claims-only fallback",
+		// the numbers and conditions of the record (P3-5 of #2435): a change of any of them must change this test too
+		"caches the answer for at most 60 seconds", "**a manager nine levels above a person does not see them**", "`directory.max_depth`, default 8,", "running work gets 30 minutes", "**re-asked every hour**",
+		"**No view of another person's work is served from an answer older than 60 seconds**",
+	} {
+		if !strings.Contains(src, w) {
+			t.Errorf("the record does not say %q", w)
+		}
+	}
+	for _, bad := range []string{"after one sentence that the machine's owner could reach that login", "the guest signs in there", "would make a share useless", "may be allowed", "Date: 2026-12-28. Status", "`f2911209` (2026-12-28):"} {
+		if strings.Contains(src, bad) {
+			t.Errorf("the record still says %q", bad)
+		}
+	}
+	// the share lives in section 11 and nowhere before it
+	i := strings.Index(src, "## 11. After v0.1.0")
+	for _, w := range []string{"1. **Offer**", "**The guest's yes.**", "11.2 The steps"} {
+		if k := strings.Index(src, w); k < 0 || k < i {
+			t.Errorf("%q must be in section 11", w)
+		}
 	}
 }
 

@@ -1,8 +1,8 @@
 # ADR-044: Several people: who sees what, managers, the administrator, a shared machine, the directory and the guest's token
 
-Date: 2026-12-28. Status: **PROPOSED** (tasks #2355 SEVERAL-USERS and #2362 SEVERAL-USERS-2; a design record, **no product code**; the screens `D-*` of PR #2353 are **approved by D182**; **D185** (29 December) replaced section 6 and 7.2: Cirak never holds, forwards or logs a Claude credential; first fixed by task #2415 after review #2385). Principle: **D176** (the maintainer, 28 December: every user sees their own agents; a user's manager sees those of their people; the system administrator sees the whole system; a person may share a chosen part of their own machine with another user, also for a limited time; the machine shared is **a person's own computer added from their own account**, shared with their team or chosen people), **D179** (the maintainer's three answers: a manager sees the job, what the agents did and the changes; the whole chain sees; who manages whom lives **in the identity provider**, behind one small directory interface with one adapter per provider, Keycloak first; and the question to be **designed, not decided**: how to keep the owner of a shared computer from seeing the guest's token). It builds on **D131**, **D132**, **D129**, **D90**, ADR-042 section 6 and section 9, ADR-039 A1 and ADR-031 A4. **None of the five conditions of ADR-042 section 9 is lifted by this record**, and no D-item is changed.
+Date: 2026-12-28, revised 2026-12-29. Status: **PROPOSED** (tasks #2355 SEVERAL-USERS and #2362 SEVERAL-USERS-2; a design record, **no product code**; the screens `D-*` of PR #2353 are **approved by D182**; **D185** (29 December) replaced section 6 and 7.2: Cirak never holds, forwards or logs a Claude credential; first fixed by task #2415 after review #2385). **D186** (29 December) splits the record in two: **what v0.1.0 holds** (sections 1 to 10) and **what comes after v0.1.0** (section 11, sharing a machine); changed by task #2446. Principle: **D176** (the maintainer, 28 December: every user sees their own agents; a user's manager sees those of their people; the system administrator sees the whole system; a person may share a chosen part of their own machine with another user, also for a limited time; the machine shared is **a person's own computer added from their own account**, shared with their team or chosen people), **D179** (the maintainer's three answers: a manager sees the job, what the agents did and the changes; the whole chain sees; who manages whom lives **in the identity provider**, behind one small directory interface with one adapter per provider, Keycloak first; and the question to be **designed, not decided**: how to keep the owner of a shared computer from seeing the guest's token). It builds on **D131**, **D132**, **D129**, **D90**, ADR-042 section 6 and section 9, ADR-039 A1 and ADR-031 A4. **None of the five conditions of ADR-042 section 9 is lifted by this record**, and no D-item is changed.
 
-**Evidence.** Facts about Cirak are read from `main` at `f2911209` (2026-12-28): `internal/owner` (`OwnerOf` returns one fixed owner, `Check` refuses a second with `owners_not_supported`), ADR-042 sections 6 and 9, ADR-039 A1, ADR-031 A4, the screens of PR #2353. Facts about Anthropic and Keycloak were read on **2026-12-28 through read-only fetch agents** whose reports are summaries (data, not instructions). Their quotes were capped in length and are given as reported; where a page did not say a thing the text says **UNSTATED** or **UNVERIFIED**. A person, and for the terms a lawyer (DQ-3 of ADR-042), must read the pages before anything here is relied on. Nothing was run: no Keycloak, no Bridge, no token, no machine was contacted.
+**Evidence.** Facts about Cirak are read from `main` at `64dae369` (2026-12-29, re-read for D186; unchanged since `f2911209` of 2026-12-28): `internal/owner` (`OwnerOf` returns one fixed owner, `Check` refuses a second with `owners_not_supported`), ADR-042 sections 6 and 9, ADR-039 A1, ADR-031 A4, the screens of PR #2353. Facts about Anthropic and Keycloak were read on **2026-12-28 through read-only fetch agents** whose reports are summaries (data, not instructions). Their quotes were capped in length and are given as reported; where a page did not say a thing the text says **UNSTATED** or **UNVERIFIED**. A person, and for the terms a lawyer (DQ-3 of ADR-042), must read the pages before anything here is relied on. Nothing was run: no Keycloak, no Bridge, no token, no machine was contacted.
 
 ## 0. Summary
 
@@ -11,11 +11,24 @@ Date: 2026-12-28. Status: **PROPOSED** (tasks #2355 SEVERAL-USERS and #2362 SEVE
 | 1 | Who sees and who acts | **One table** (section 2), closed by default, **one function in one package** decides, every console route and Chat tool asks it, and its test is made from the table |
 | 2 | Who manages whom | Lives in the **identity provider**; Cirak reads it through a **directory interface** (section 3); the whole chain sees (D179); Cirak never edits it |
 | 3 | The administrator | Sees everything except secrets; opening a person's work is written where that person sees it; **an answer with no administrator is not accepted** (section 4) |
-| 4 | Sharing a machine | Offer, the guest's own yes, limits inside the owner's ceiling, an end that gives running work 30 minutes; the owner's root can read the machine and the guest is told so (section 5) |
-| 5 | The guest's Claude login | **Cirak holds no Claude credential and forwards none (D185):** each person signs in themselves, once, in Anthropic's own flow, into their own volume that only their containers mount; a shared machine shares processor, memory and disk, **never a Claude account** (section 6). The case that is left is DQ-SU-13 |
+| 4 | Sharing a machine | **After v0.1.0 (D186):** on a machine somebody else shares **no agent runs and nobody signs in**; only build, test and running the app. Offer, the guest's own yes, limits inside the owner's ceiling, an end that gives running work 30 minutes; the owner's root can read the machine and the guest is told so (section 11) |
+| 5 | A person's Claude login | **Cirak holds no Claude credential and forwards none (D185):** each person signs in themselves, once, in Anthropic's own flow, into their own volume that only their containers mount; a shared machine shares processor, memory and disk, **never a Claude account** (section 6). **D186 closes the case DQ-SU-13 left:** nobody signs in on a machine somebody else shares; the login is asked from the person, on their own machine or in their own container on the server (section 6.3) |
 | 6 | Subscription or API key | Two kinds with different terms (section 7). **The console has no field for a subscription token; an API key field only for the key owner's own authorised users (D185)** |
-| 7 | The five conditions | How far built, and the order of slices P0 to P7 (section 8); the first slice needs **no second daemon user** |
+| 7 | The five conditions | How far built, and the order of the slices **v0.1.0 needs** (section 8.3): P0, P1, P2, P3, P6, P4, P7; sharing (P5) comes after v0.1.0 |
 | 8 | What DQ-3 does not need | Cirak stores no subscription token at all (D185), so the design does not wait for a lawyer's reading of storing one (section 7.3) |
+
+### 0.1 What v0.1.0 holds, and what comes after (D186)
+
+**Principle (D186): nobody's token or API key goes to a machine somebody else shares; nobody uses another person's login.** Other people than the maintainer will use v0.1.0, so the several-people part comes **before** the release; the sharing part comes **after** it.
+
+| Where | What runs | Whose login | When |
+|---|---|---|---|
+| a person's own machine | agent, build, test | their own, once per machine | **v0.1.0** |
+| their own container on the server | agent, build, test | their own, once | **v0.1.0** |
+| a machine somebody else shares | **build, test and running the app only; no agent** | **no login at all** | **after v0.1.0** |
+
+- **For v0.1.0:** several people on the server, **each with their own container and their own sign-in**; managers (section 3); the administrator (section 4); each person's own machines (ADR-042: joining one's own machines stays in). The table of section 2, sections 3, 4, 6 and 7, and the slices of 8.3 are this part.
+- **After v0.1.0:** sharing a machine (section 11: its offer, its rows, its table, its slice P5, DQ-SU-6 and DQ-SU-11 of section 9). D176 and the approved screen `D-Share` come after v0.1.0, and D180's "all before v0.1.0" no longer covers **using another person's machine**. The work that is open **before sharing can be built** is named in 11.5: **file sync** (the guest's files to the shared machine and back) and **remote commands** (a build or a test started on it, its output and its end).
 
 ## 1. Where this stands today
 
@@ -27,45 +40,38 @@ Date: 2026-12-28. Status: **PROPOSED** (tasks #2355 SEVERAL-USERS and #2362 SEVE
 
 ## 2. Who sees and who acts (task item 1)
 
-Six relations to a thing, **decided per request** from the person's identity and the directory (section 3), never from anything the request says about itself:
+Four relations to a thing for v0.1.0 (the machine's owner and a guest of a share are the relations of section 11), **decided per request** from the person's identity and the directory (section 3), never from anything the request says about itself:
 
 - **its owner**: the person whose agent, job or machine it is;
 - **their manager**: any person above the owner in the chain (D179 answer 2), at any level;
 - **the administrator**;
-- **owner of the machine**: the person whose computer an agent of somebody else runs on (a shared machine); on the server this column does not exist;
-- **a guest of the share**: the person a machine's owner offered a share to; this relation exists **only for the rows about a share**, and for every other row a guest is **anyone else** (review #2385 P2-2);
 - **anyone else**.
 
-Words in a cell: `yes` the person may; `logged` may, and **a line is written in the owner's history** ("Elif Demir looked at Hopper's steps, 28 Dec 14:03", shown in the History of the owner and counted on the Team page); `told` Cirak shows the person nothing, **but with root on that machine they can read it, and the guest is told that before saying yes** (section 5.4); `write` may set and replace, never read (D90); `no`.
+Words in a cell: `yes` the person may; `logged` may, and **a line is written in the owner's history** ("Elif Demir looked at Hopper's steps, 28 Dec 14:03", shown in the History of the owner and counted on the Team page); `told` Cirak shows the person nothing, **but with root on that machine they can read it, and the guest is told that before saying yes** (section 11.4; used only by the table of section 11); `write` may set and replace, never read (D90); `no`.
 
 <!-- who-table:begin -->
-| row | its owner | their manager | the administrator | owner of the machine | a guest of the share | anyone else |
-|---|---|---|---|---|---|---|
-| see: state | yes | yes | yes | yes | no | no |
-| see: job | yes | yes | yes | yes | no | no |
-| see: conversation | yes | logged | logged | told | no | no |
-| see: changes | yes | logged | logged | told | no | no |
-| see: results | yes | yes | yes | no | no | no |
-| see: secrets | write | no | no | no | no | no |
-| see: limits | yes | yes | yes | yes | no | no |
-| see: machines | yes | no | yes | yes | no | no |
-| see: a share and its terms | yes | no | yes | yes | yes | no |
-| act: stop an agent | yes | no | logged | no | no | no |
-| act: send a message to an agent | yes | no | no | no | no | no |
-| act: merge | yes | no | no | no | no | no |
-| act: start an agent | yes | no | no | no | no | no |
-| act: set a person's share of the server | no | no | yes | no | no | no |
-| act: share one's own machine | yes | no | no | no | no | no |
-| act: accept or refuse a share offered to oneself | no | no | no | no | yes | no |
-| act: leave a share | no | no | no | no | yes | no |
-| act: end a share | yes | no | no | no | no | no |
-| act: change who manages whom | no | no | no | no | no | no |
+| row | its owner | their manager | the administrator | anyone else |
+|---|---|---|---|---|
+| see: state | yes | yes | yes | no |
+| see: job | yes | yes | yes | no |
+| see: conversation | yes | logged | logged | no |
+| see: changes | yes | logged | logged | no |
+| see: results | yes | yes | yes | no |
+| see: secrets | write | no | no | no |
+| see: limits | yes | yes | yes | no |
+| see: machines | yes | no | yes | no |
+| act: stop an agent | yes | no | logged | no |
+| act: send a message to an agent | yes | no | no | no |
+| act: merge | yes | no | no | no |
+| act: start an agent | yes | no | no | no |
+| act: set a person's share of the server | no | no | yes | no |
+| act: change who manages whom | no | no | no | no |
 <!-- who-table:end -->
 
 How to read it:
 
-- **state** is that an agent exists, its name, project, working or idle, its memory. **job** is **the title only** (a few plain words, at most 80 signs, ADR-045): the title is what the History and the lists show. **conversation** is **everything the person typed, the task text included**, what the agent did (the steps of the transcript, ADR-041) and **the agent's final answer**: so a manager or an administrator who reads the task text or the final answer is `logged` (review #2385 P2-1). **changes** are the diff and the branch. **results** are the pull request as it stands on GitHub (a link and its state), nothing the agent said. For the **owner of the machine**, state and job are what the machine's page shows (the screen `D-Machines` says "can see what runs there"); conversation and changes are `told`, the results are `no`.
-- **The rows about a share** (review #2385 P2-2): the share is a record **owned by the machine's owner** (`its owner` there is the machine's owner). The **guest** says yes or no, and may **leave at any time** (section 5.2); only the machine's owner **ends** it for the others, and the end by the guest is the row `leave`. A guest sees the share's terms (whose computer, how much, until when, the sentence of 5.4) and nothing of the owner's own agents.
+- **state** is that an agent exists, its name, project, working or idle, its memory. **job** is **the title only** (a few plain words, at most 80 signs, ADR-045): the title is what the History and the lists show. **conversation** is **everything the person typed, the task text included**, what the agent did (the steps of the transcript, ADR-041) and **the agent's final answer**: so a manager or an administrator who reads the task text or the final answer is `logged` (review #2385 P2-1). **changes** are the diff and the branch. **results** are the pull request as it stands on GitHub (a link and its state), nothing the agent said.
+- **The rows about a share** (review #2385 P2-2) are **not in this table**: sharing comes after v0.1.0 (D186) and its rows, with the machine's owner and the guest as columns, are the table of section 11.3.
 - A **manager looks, the person decides** (screen `D-Watch`: "You are looking. Ayşe decides."). A manager never stops, writes to, merges or starts an agent of somebody else. An **administrator may stop** (a runaway on a shared server) and it is `logged`. **Merging** is done with the owner's own GitHub login, so nobody else can.
 - **Secrets** are shown to nobody, the owner included: they set and replace them (D90), and the administrator does not see them either (screen `D-People`: "Logins and tokens are shown to nobody, you included").
 - **The share of the server** (D129, D131) is the administrator's to set; the person sets the limits **of their projects inside their share** and inside the template's ceiling (D129).
@@ -91,7 +97,7 @@ errors: ErrUnavailable (cannot be reached), ErrUnknown (no such person)
 
 The adapter returns **the provider's own ids** (`sub`), never Cirak's: **Cirak's own stable person id** is kept by the core with the `(iss, sub)` list of ADR-031 A4, and **the core maps** a `sub` to it (a person who never signed in, or a new report, has a `sub` and no Cirak id yet, and the core makes one when they first appear). So the adapter never calls back into the core, a provider change keeps the person's agents, and the rule "nothing outside the adapter" holds in both directions. The adapter maps the provider's words to these four calls and **nothing else**. There is **no `Revision` call** (review #2385 P3-4): Keycloak has no change number over users and groups, and a reading of everything to make one costs what the read costs; the whole cache is the 60 seconds of section 3.3.
 
-**A directory is needed for managers.** `Chain`, `Reports` and `Administrators` are about **other** people, and a token carries only the signed-in person's own claims. So **several people with managers need a provider that exposes its directory** (an admin API, SCIM or LDAP). A provider that gives only claims (plain OIDC, Shyntr until a real instance shows an API) supports **one person per sign-in and the administrator named in the configuration**: **no manager sees anyone**, and the People page says so in these words ("This provider gives no list of people, so no one sees another's work; the administrator is the one named in the configuration"). An honest fallback is a **configured static directory** (a file the administrator keeps, read like a provider: `Person`, `Chain`, `Reports`, `Administrators`), proposed in DQ-SU-14; it is not a way to pretend a claims-only provider has a chain.
+**A directory is needed for managers.** `Chain`, `Reports` and `Administrators` are about **other** people, and a token carries only the signed-in person's own claims. So **several people with managers need a provider that exposes its directory** (an admin API, SCIM or LDAP). A provider that gives only claims (plain OIDC, Shyntr until a real instance shows an API) supports **one person per sign-in and the administrator named in the configuration** (the claims-only fallback of the rule in section 4, with the same "never empty" rule; the static directory of DQ-SU-14 is its alternative): **no manager sees anyone**, and the People page says so in these words ("This provider gives no list of people, so no one sees another's work; the administrator is the one named in the configuration"). An honest fallback is a **configured static directory** (a file the administrator keeps, read like a provider: `Person`, `Chain`, `Reports`, `Administrators`), proposed in DQ-SU-14; it is not a way to pretend a claims-only provider has a chain.
 
 **Who holds the provider holds Cirak (review #2385 P3-1).** The identity provider's administrator can add themselves to `cirak-admin` or set any `manager`, so **the provider's administrators are Cirak's administrators**: the same trust as today's one server whose operator holds every secret (section 6.2). The Keycloak adapter therefore **refuses to start** unless the attribute `manager` and the administrator group are **not editable by the user** (user-profile permissions: read-only for the user, writable by the administrator only): otherwise a person names their own manager.
 
@@ -125,34 +131,15 @@ A manager sees, for each person below, their state, job, results, and with a `lo
 ## 4. The administrator (task item 3)
 
 - Sees every agent, job, result and every number of the system, **no secret** (section 2). **Opening a person's work is written where that person sees it** (`logged`). The count of such openings is on the People page.
-- **Administrators come from the directory** (`Administrators`), not from Cirak's own list. **The first administrator is the person that exists today** (owner `default`), **and only that person**: the record of today is bound by the guarded path of ADR-031 A4 to the `(iss, sub)` that is **already in `console.allowed_identities` (D43)**, and **no other first sign-in binds, whoever signs in first**, even through a provider that anyone can register at (GitHub today): a sign-in whose identity is not on that list is a stranger and gets nothing (review #2385 P2-6). That person is administrator **until the directory names others**.
+- **Administrators come from the directory** (`Administrators`), not from Cirak's own list. **A provider with no directory (a claims-only one) has no such call: the administrator is then the one named in the configuration (section 3.1), under the same "never empty" rule below, or the static directory of DQ-SU-14.** **The first administrator is the person that exists today** (owner `default`), **and only that person**: the record of today is bound by the guarded path of ADR-031 A4 to the `(iss, sub)` that is **already in `console.allowed_identities` (D43)**, and **no other first sign-in binds, whoever signs in first**, even through a provider that anyone can register at (GitHub today): a sign-in whose identity is not on that list is a stranger and gets nothing (review #2385 P2-6). That person is administrator **until the directory names others**.
 - **Nobody can remove the last administrator.** Cirak cannot remove anyone (the provider does); so the rule is: **an answer of the directory that names no administrator is not accepted.** Cirak keeps the previous set (the last administrator stays), **writes a warning** on the People page and an audit line, and refuses to leave several-user mode with nobody who can administer. A start with no administrator in the first read is refused with a closed reason.
 - The administrator **sets the share of the server per person** (D129, D131; screen `D-People`), invites and removes people **through the provider** (a link), and sees whether a person has a machine.
 
-## 5. Sharing a machine (task item 4)
+## 5. Sharing a machine: moved
 
-### 5.1 Whose machine, and with whom
+Sharing a machine comes **after v0.1.0** (D186) and is section 11. The number is kept so that the references of the reviews (#2385, #2435) still find their place.
 
-The machine is **a person's own computer added from their own account** (ADR-042 pairing, M1.2), never the server (D176, second statement). The **owner of the machine** offers a part of it to **chosen people or to their team**. The server's share per person stays the administrator's (D129).
-
-### 5.2 The steps
-
-1. **Offer** (screen `D-Share`): who, **how much memory and how many CPUs the owner keeps** ("You keep 24 GB", "You keep 6"), **until when** (today, a date, "no end"). Written as a record owned by the machine's owner, `state=offered`.
-2. **The guest's yes.** A guest sees: whose computer, how much, until when, and the plain sentence (section 5.4). **Nothing starts before their yes** (`D-Share`: "Her agents and their logins run on your computer. She is told so, and nothing starts before her yes."). They may refuse, and they may **leave at any time** (a share ends the moment they say so).
-3. **Active.** The machine is a place of the guest's workspaces inside the limits of the share; the scheduler's rule of ADR-042 section 8 is the same everywhere: **a start over the share is refused with the numbers**. The owner's own use is **not preempted**: the owner keeps what they said they keep.
-4. **The end** (by the time, by the owner pressing "End now", by the guest leaving, by a person leaving the provider, **or by the machine going away for good or being removed**: D181 makes that a normal event, ADR-042 A2 section 3; the share is `ended` when the machine is removed, and the guest's files are on that computer until its owner deletes them, DQ-SU-11): **no new work starts; running work gets 30 minutes, then stops; the workspace's files go back to the guest** (`D-Share`). How the files go back is open (DQ-SU-11): the machine's link can carry the guest's workspace out as a bundle to the server's store before the machine drops it; **UNVERIFIED**, nothing of it is built.
-
-### 5.3 Team, late joiners, the owner's ceiling
-
-- **Team** is read from the directory (section 3). **Recommendation (DQ-SU-6):** the people who report to the same manager as the owner and the owner's own reports, **at the time of the offer**; a person who joins the team **later is offered**, never added silently, and says their own yes; a person who leaves the team (or the provider) loses the share **at the next directory read** (within the minute of section 3.3).
-- **Limits per guest** are the owner's: a guest's share is never above what the owner offered; the sum of guests is never above what is offered. The server cannot raise it. The **owner's ceiling** (what they keep) is a hard bound for the scheduler, in the machine's own accounting (ADR-042 section 8), **and the machine agent enforces it with the container's memory and CPU limit** (D129), not only the scheduler.
-- **Share records have an owner and an audit line** (`owner=`, ADR-042 section 9): who offered, who said yes, when it ended and why.
-
-### 5.4 What the owner of the machine can see, said plainly
-
-Cirak shows the owner of a machine the **state and job** of agents that run there and **nothing else** (section 2). **But the owner is the administrator of that computer**: with root they can read the guest's code, the workspace's files, the conversation (the transcript the agent wrote there), a process's memory and **the guest's Claude login in the volume of section 6, if the guest signs in there (DQ-SU-13)**. Cirak **cannot prevent this**; it can only **say it**. The guest's yes screen says it in these words, with no softening: "This is somebody else's computer. The owner can read your code and what your agent says while it runs here." A guest who does not want that **says no**, and an agent of theirs runs only on the server share or on their own computers.
-
-## 6. The guest's Claude login on a shared machine (#2362 item 2; D179 question; **replaced by D185, 29 December**)
+## 6. A person's Claude login (#2362 item 2; D179 question; **replaced by D185 and widened by D186, 29 December**)
 
 **What this section said before D185 and why it is gone.** An earlier text of this record put a one-run **pass** in the guest's container and had the Bridge swap it for the guest's real credential on each request. **D185 drops that for Claude:** the page behind it says developers "may not collect, store, or intermediate Claude.ai credentials or session tokens", and a gateway that adds a person's credential to a request is intermediation (the page forbids it for subscriptions and does not clear it for keys). So **there is no pass, no gateway listener, no per-pass budget and no `ANTHROPIC_BASE_URL` pointing at the Bridge for Claude** (review #2385 P2-4, P3-6 are closed by removal; DQ-SU-8 is withdrawn).
 
@@ -163,20 +150,32 @@ Cirak shows the owner of a machine the **state and job** of agents that run ther
 3. **Sharing a machine shares processor, memory and disk, never a Claude account.**
 4. The image installs the `claude` program **unmodified** and closes none of its ways to sign in. "Runs Claude Code" as plain text is allowed; no logo.
 
-**What follows for this record:** the Bridge **never holds, forwards, swaps or logs a Claude credential**, so the Bridge's host is **not** a place where a guest's token can be reached by the main server's administrator (the item 2 of the old section 6.2 goes with the pass); a guest's agent that needs Claude uses the guest's own volume, on the machine where it runs.
+**What follows for this record:** the Bridge **never holds, forwards, swaps or logs a Claude credential**, so **Cirak itself holds none** of a guest's credential: the Bridge's host is not a place where Cirak keeps one (the item 2 of the old section 6.2 goes with the pass). What the operator's root could still reach on the server's own disk is said in 6.2; a guest's agent that needs Claude uses the guest's own volume, on the machine where it runs.
 
-### 6.2 What is left, said plainly: the guest on somebody else's machine
+### 6.2 What D185 left, and how D186 closes it
 
-The plain case left: **a guest's agent runs on another person's computer** (a share, section 5). The guest's volume then lives **on that computer**. The guest signs in **there**, themselves, in Anthropic's flow, into **their own volume** (mounted into the guest's containers only, never into the owner's, never copied to the server or to another machine). But **the machine's owner is the administrator of that computer: with root they can reach that volume**, and so the login. Cirak cannot prevent this; it can **say it first**. Two honest ways, one of which is DQ-SU-13: **(A)** the guest signs in there after **one sentence** ("This is somebody else's computer. The owner could reach this login. Sign in here only if you accept that."), or **(B)** the guest **does not use that machine for Claude**: their agents that need Claude run on their own computers, and a shared machine is for what needs no login of theirs.
+D185 left one case: **a guest's agent runs on another person's computer** (a share), the guest's volume lives on that computer, and its owner, with root, could reach the login. **D186 closes it by removing the case:** on a machine somebody else shares **no agent runs and nobody signs in** (section 11), so there is no guest login on a borrowed computer and **DQ-SU-13 is answered: no**. The sentence-gate of the earlier recommendation (A) and the "do not use that machine for Claude" fallback (B) are both gone; what is left of the machine's owner reading the guest's files is section 11.4.
 
-- **The machine's owner still sees the code and the conversation** (section 5.4); that is not changed by D185.
-- **The server's share** (a second person's agents on the server, slice P4): the person's own volume on the server, signed in by them; the operator of the server holds the host and could reach it, **which is the same trust as today** (one server whose operator holds every secret, D90) and said here so nobody thinks otherwise. D185 forbids Cirak reading or logging it, not the operator's root existing.
+- **The server's own containers** (a second person's agents on the server, slice P4): the person's own volume on the server, signed in by them; the operator of the server holds the host and could reach it with root, **which is the same trust as today** (one server whose operator holds every secret, D90) and said here so nobody thinks otherwise. D185 forbids Cirak reading or logging it, not the operator's root existing.
 
 ### 6.3 What was considered and is left out
 
 - **Confidential computing with attestation** (a machine that proves its memory is closed to its owner): the only way to keep a login from a machine's owner. **Not for the first machines**: a Mac and a Windows PC (D131) offer no such mode, and the proof's own chain is UNVERIFIED here. Written down so it is not forgotten.
 - **The machine owner's own account paying for the guest's work:** "make your Account available to anyone else" (section 7). **Not recommended, and D185 item 3 forbids sharing an account.**
-- **The pass through the Bridge** (the earlier design): dropped by D185 for Claude, above. It may come back **only for another provider's key** that a later D-item allows; nothing here builds it.
+- **The pass through the Bridge** (the earlier design): dropped by D185 for Claude, above; and D186's principle (no token or key goes to a machine somebody else shares) leaves no place for it. Nothing here builds it.
+
+### 6.4 How the login is asked, in v0.1.0 (D186 items 1 to 6)
+
+The login is asked **from the person**, never from a store of Cirak. Proposed as D186 states it:
+
+1. **No login of theirs on a machine:** the first container there shows **"This machine needs your sign-in"**; for a job started from Chat, Chat gives the link and **the job waits**.
+2. **Claude subscription:** Anthropic's own link, **no token box in the console**; the unmodified `claude` in the container finishes it. A code that passes a terminal is **not stored or logged** by Cirak.
+3. **API keys** (DeepSeek, OpenRouter and so on): typed in the console, **passed on to that machine, not stored or logged by Cirak**. D186 **replaces D90's store of keys and tokens for harness logins**: the "write-only" of section 2 is then the console's field that forgets what it sent.
+4. It is written into a **lasting volume of that person on that machine**; their later containers there use it without asking; **another person there is asked for their own**.
+5. **The same for Claude Code and OpenCode.**
+6. **The maintainer's keys are never another person's default.**
+
+Where a machine is the server, the volume is the person's own volume of 6.1; where it is a person's own computer, it is on that computer. Nothing here sends a credential to a machine of another person (D186 principle).
 
 ## 7. Two kinds of credential and what the terms say (#2362 item 3)
 
@@ -209,19 +208,19 @@ Words in the cells are the pages' own limits: **"not prohibited by the pages rea
 | | API key (the key owner's own authorised users, D185 item 2) | claude.ai subscription (own login, own volume, D185 item 1) |
 |---|---|---|
 | **A person's own** credential used for **that person's** runs, on a machine of theirs | **Not prohibited by the pages read**: a key in "a development environment, secrets manager, or machine image" is the named use | **Not prevented**: "Nor does it prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription"; Cirak reads none of it (D185 1). That sentence is about **signing in**; whether a Cirak that **starts** the unmodified binary in a person's volume is "operating" it is **NOT FOUND** on the pages read, and stays DQ-3 of ADR-042 |
-| Credential on a **shared machine of another person** | A key is **not sent to another person's machine** (ADR-042 section 6: a grant names a profile of the same owner). So on a shared machine a guest uses their own login (DQ-SU-13) or nothing | **Unanswered by the pages** for a login typed on a borrowed computer, and "make your Account available to anyone else" is the sentence a lawyer reads first (DQ-SU-13); Cirak itself handles none of it (D185 1) |
-| **One operator's** credential used by **many persons** | **Unanswered**; the sentence "Customers may not pay for, resell, or intermediate Claude usage on their end users' behalf" speaks to it; "the customer's own authorized users" may be allowed. **A lawyer's reading** | **Prohibited** by D185 item 3 (never a shared Claude account) and by the pages ("share your Account login information") |
-| Cirak **stores** several persons' credentials on one server | **Cirak stores none for others** after D185 (the console has no subscription field; the key field is for the key owner's own users): a key in the Bridge's store (D90) is the key owner's own | **Cirak stores no subscription token at all (D185)**, so "collect, store, or intermediate Claude.ai credentials or session tokens" is not met by Cirak |
+| Credential on a **shared machine of another person** | **None (D186): no key and no login goes to a machine somebody else shares**, and no agent runs there (ADR-042 section 6 already says a grant names a profile of the same owner) | **None (D186):** nobody signs in on a borrowed computer, so the question "a login typed on a borrowed computer" does not arise; "make your Account available to anyone else" is what D186's principle keeps Cirak from doing (D185 3) |
+| **One operator's** credential used by **many persons** | **Unanswered**; the sentence "Customers may not pay for, resell, or intermediate Claude usage on their end users' behalf" speaks to it; "the customer's own authorized users" is **unanswered by the pages**. **A lawyer's reading** | **Prohibited** by D185 item 3 (never a shared Claude account) and by the pages ("share your Account login information") |
+| Cirak **stores** several persons' credentials on one server | **Cirak stores none for others** after D185 and D186 (the console has no subscription field; a key is typed, passed to the machine and **not stored or logged by Cirak**, section 6.4) | **Cirak stores no subscription token at all (D185)**, so "collect, store, or intermediate Claude.ai credentials or session tokens" is not met by Cirak |
 
-**Rule, stated plainly: Cirak places no Claude credential on any machine and keeps none (D185).** A person signs in themselves, in Anthropic's flow, into their own volume. What stays open is only the case of a login typed **on another person's computer** (DQ-SU-13) and the first row's "operating" question (DQ-3 of ADR-042).
+**Rule, stated plainly: Cirak places no Claude credential on any machine and keeps none (D185).** A person signs in themselves, in Anthropic's flow, into their own volume. What stays open is only the first row's "operating" question (DQ-3 of ADR-042); the case of a login typed on another person's computer is closed by D186 (section 6.2).
 
 ### 7.3 What the several-people slices wait for, and what they do not (after D185)
 
-DQ-3 (ADR-042) is a lawyer's reading before a second person's token is stored. After D185 **Cirak stores no Claude subscription token at all**, so the several-people slices do not wait for that reading **for storing**. This record **avoids storing another person's subscription token; it does not remove the lawyer's reading of Cirak *driving* the unmodified binary on a person's behalf, of a login typed on a borrowed computer, or of one operator's API key for many persons** (review #2385 P2-5). The maintainer can answer those later and the slices P0 to P5 still work, because none of them needs another person's Claude login anywhere but on that person's own machine.
+DQ-3 (ADR-042) is a lawyer's reading before a second person's token is stored. After D185 **Cirak stores no Claude subscription token at all**, so the several-people slices do not wait for that reading **for storing**. This record **avoids storing another person's subscription token; it does not remove the lawyer's reading of Cirak *driving* the unmodified binary on a person's behalf, or of one operator's API key for many persons** (review #2385 P2-5); the borrowed computer is gone with D186. The maintainer can answer those later and the slices P0 to P4, P6 and P7 still work, because none of them needs another person's Claude login anywhere but on that person's own machine or in their own container.
 
 ## 8. The five conditions, the order of slices, and isolation (task item 5)
 
-### 8.1 How far each is built, on `main` at `f2911209`
+### 8.1 How far each is built, on `main` at `64dae369`
 
 | # | Condition (ADR-042 section 9) | State today | Needs |
 |---|---|---|---|
@@ -235,22 +234,24 @@ DQ-3 (ADR-042) is a lawyer's reading before a second person's token is stored. A
 
 A second owner who works **on the server** needs their own rootless daemon user (or VM) with its own state directory, socket and egress network. **The memory cost per extra daemon is UNMEASURED** (daemon, container runtime, rootless helper and the egress proxy each hold memory; the server has 8 GB); this record **does not guess a number**. A measuring task must report the resident memory of one idle owner on this server before P4 starts, and P4's quota rule must count it as the **fixed cost of an owner**. The screen `D-People` already shows "the server has 1.2 GB of memory left".
 
-**Recommendation (DQ-SU-7): do the first several-people release on the machines of the people**, not on a second daemon of the server: a person's own computer is **its own isolation** (their machine, their docker, ADR-042), so condition 1 holds by construction for work that runs there, and the server needs **no second daemon user** for it. A **server share for a second person** waits for P4.
+**Recommendation (DQ-SU-7, answered by D186): v0.1.0 holds both:** the people's own machines (a person's own computer is **its own isolation**, their docker, ADR-042, so condition 1 holds by construction for work that runs there) **and** several people on the server, each in their own container (slice P4: it needs the isolation above, so it cannot wait). D186 says other people than the maintainer will use v0.1.0; so P4 comes before P7 and **the memory measurement below comes first**.
 
 ### 8.3 Slices, smallest first (each: RED first, mutants named, two independent security reviews as D144; none before ADR-042 M1 is live)
 
-| Slice | What | Lifts nothing yet |
-|---|---|---|
-| **P0** | `internal/directory`: the interface, a fake, the Keycloak adapter against the temporary Keycloak of L0, the "no provider name outside an adapter" test | no user-visible change |
-| **P1** | `internal/access`: `Allow` and its table-driven test from section 2; every console route and Chat tool asks it; lists filtered, ids hidden | closed by default; one person only |
-| **P2** | People store: a person record per `(iss, sub)`, `OwnerOf` takes the person, a session carries the person, grants take the person as owner (ADR-039 A1). **Still refuses a second owner** | |
-| **P3** | Read-only views: Team (manager), People (administrator), `logged` lines in the History of the person | needs P0 to P2; a second person may exist **on their own machine only** |
-| **P4** | Isolation and quota: one daemon user per owner on the server, the share per person, the watermark; the measured memory | condition 1 and 2 |
-| **P5** | Sharing a machine: offer, yes, limits, end (section 5) | |
-| **P6** | The person's own Claude volume per container (D185 item 1: per person, mounted only into that person's containers, never read, copied or logged by Cirak) and the sentence of DQ-SU-13; **no gateway, no pass** | condition 5 for shared machines |
-| **P7** | **The maintainer's D-item** removes `owners_not_supported`, after a test shows each of the five | |
+**v0.1.0 needs P0, P1, P2, P3, P6, P4 and P7, in this order** (D186: other people than the maintainer will use it). The measurement of the resident memory of one idle owner (8.2) is a task of its own that **runs in parallel from the start** and must report **before P4 starts**. Sharing a machine (P5) comes **after v0.1.0**.
 
-`cirak config check` refuses several people until P7 (as ADR-042 section 9 says), **so P0 to P6 can be built and tested behind the refusal**.
+| Order | Slice | What | Needs | Lifts nothing yet |
+|---|---|---|---|---|
+| 1 | **P0** | `internal/directory`: the interface, a fake, the Keycloak adapter against the temporary Keycloak of L0, the "no provider name outside an adapter" test | nothing | no user-visible change |
+| 2 | **P1** | `internal/access`: `Allow` and its table-driven test from section 2; every console route and Chat tool asks it; lists filtered, ids hidden | nothing | closed by default; one person only |
+| 3 | **P2** | People store: a person record per `(iss, sub)`, `OwnerOf` takes the person, a session carries the person, grants take the person as owner (ADR-039 A1). **Still refuses a second owner** | P0, P1 | |
+| 4 | **P3** | Read-only views: Team (manager), People (administrator), `logged` lines in the History of the person | P0 to P2 | a second person may exist **on their own machine only** |
+| 5 | **P6** | The login asked from the person (6.4): "This machine needs your sign-in", Anthropic's link and no token box, a key typed and passed on and not stored, the person's own lasting volume per machine (D185 item 1, D186 items 1 to 6); **no gateway, no pass** | P2 | condition 5 |
+| 6 | **P4** | Isolation and quota: one daemon user per owner on the server, **each person's own container**, the share per person, the watermark; **the measured memory first** | P2, the measurement | conditions 1 and 2 |
+| 7 | **P7** | **The maintainer's D-item** removes `owners_not_supported`, after a test shows each of the five | P0 to P4, P6 | all five |
+| after v0.1.0 | **P5** | Sharing a machine: offer, yes, limits, end; build, test and running the app only (section 11) | P7, file sync, remote commands | |
+
+`cirak config check` refuses several people until P7 (as ADR-042 section 9 says), **so P0 to P4 and P6 can be built and tested behind the refusal**.
 
 ## 9. DESIGN-QUESTIONs, in plain words
 
@@ -269,29 +270,29 @@ Recommendation: **no.** "You are looking. Ayşe decides." The administrator may 
 ### DQ-SU-5: is an administrator's opening of anyone's steps written to that person?
 Recommendation: **yes**, as the screen `D-People` already says; the same word `logged`.
 
-### DQ-SU-6: what "team" means for a share
+### DQ-SU-6: what "team" means for a share (**after v0.1.0**, section 11)
 Recommendation: the people with the **same manager as the owner, and the owner's own reports**, **at the time of the offer**; **later joiners are offered, not added**, and a leaver loses the share within the minute of the next read. The other choices (the whole chain below the owner; a named list only) are one setting each.
 
-### DQ-SU-7: the order, server share or own machines first
-Recommendation: **own machines first** (P0 to P3, P5, P6), the **server share for a second person later** (P4), because a person's own computer is its own isolation and the cost of a second daemon is unmeasured.
+### DQ-SU-7: the order, server share or own machines first (**answered by D186**)
+Recommendation: **both in v0.1.0, in the order of 8.3.** (The earlier text said: own machines first, the server for a second person later, because a person's own computer is its own isolation and the cost of a second daemon is unmeasured.) **D186 changes it:** other people than the maintainer will use v0.1.0, so **both are in v0.1.0**; the order is the one of 8.3 (P0, P1, P2, P3, P6, P4, P7) and the memory measurement comes before P4. Only sharing a machine (P5) comes after.
 
 ### DQ-SU-8: the pass of the gateway: how long, how big (**withdrawn by D185**)
 Recommendation: **none: the question is gone.** D185 drops the pass and the gateway for Claude (section 6), so there is no pass to size. It would come back only for another provider's key under a later D-item.
 
 ### DQ-SU-9: whose API key pays on a shared machine or on the server's share
-Recommendation: **a key is only ever the key owner's, for the key owner's own authorised users (D185 item 2)**, from their own Console account, write-only in the console (D90), and **never sent to another person's machine** (ADR-042 section 6). On a shared machine the guest uses their own login (DQ-SU-13), not a key the machine's owner or the operator pays for. The case "one operator's key for many persons" is **unanswered by the pages** and goes to the lawyer with DQ-3.
+Recommendation: **a key is only ever the key owner's, for the key owner's own authorised users (D185 item 2)**, typed in the console and **passed on to the machine, not stored or logged by Cirak (D186 item 3)**, and **never sent to another person's machine** (ADR-042 section 6, D186 principle). On a shared machine **no agent runs and no key or login is used** (D186), so there is no key the machine's owner or the operator pays for. The case "one operator's key for many persons" is **unanswered by the pages** and goes to the lawyer with DQ-3.
 
 ### DQ-SU-10: the subscription for several people
 Recommendation: **D185 answers it: every person signs in themselves into their own volume; Cirak stores none** (section 6). **Keep DQ-3 with the maintainer** for the one question D185 does not close: whether Cirak starting the unmodified binary for a person is "operating" it (section 7.2, first row). The sentence "Customers may not pay for, resell, or intermediate Claude usage on their end users' behalf" and the AUP's "route requests through consumer subscriptions" are what the lawyer reads first. **I did not fetch the help-centre article on Claude Code with a Pro or Max plan**; a person should.
 
-### DQ-SU-11: how the guest's files go back when a share ends
+### DQ-SU-11: how the guest's files go back when a share ends (**after v0.1.0**, section 11)
 Recommendation: **carry the workspace out as a bundle through the machine's link into the server's store before the machine drops it**, and show the guest where it is; if the machine cannot be reached, the files stay on it and the guest is told so (the owner can delete them, ADR-042 section 6). **UNVERIFIED**: needs a slice of its own.
 
 ### DQ-SU-12: the administrator when the directory is down, and a person who left with agents running
 Recommendation: **the operator's shell and admin socket stay as they are** (no new break-glass in the console), the directory's `ErrUnavailable` shows administrators only their own work (fail closed), and an agent of a person who is `Active=false` is **stopped by Cirak after its running turn**, not killed, with a line the administrator sees. A person who left keeps their files for the period the administrator sets.
 
-### DQ-SU-13: a guest's Claude login on another person's machine (D185 left this case)
-The case: a guest's agent runs on a share of another person's computer; the guest's volume (D185 item 1) is then on that computer, and its owner, with root, could reach the login. Two ways: **(A)** the guest signs in there, themselves, in Anthropic's flow, into their own volume, **after one sentence that the machine's owner could reach that login**; **(B)** the guest **does not use that machine for Claude** (their Claude agents run on their own computers; a shared machine is for work that needs no login of theirs). Recommendation: **(A), with three conditions:** the sentence is a **gate** on the guest's yes screen (no sign-in prompt before it, no "do not show again"); the volume is **the guest's alone**, per machine, mounted into the guest's containers only, **never copied** to the server or another machine; and it is **deleted when the share ends** (and the guest is told). **Why A:** the login is the guest's own, typed by them in Anthropic's flow; Cirak reads, copies and logs nothing (D185 1); a guest who does not accept the sentence says no, and B is then the choice they already have; B as the rule would make a share useless for Claude Code. **The risk, said plainly:** the pages do not say whether a login typed on a borrowed computer is "make your Account available to anyone else" (NOT FOUND), so **if the lawyer's reading says it is, the answer becomes (B) and the records of a share carry no Claude volume**. It is the maintainer's.
+### DQ-SU-13: a guest's Claude login on another person's machine (**answered by D186: no**)
+The case D185 left: a guest's agent runs on a share of another person's computer, the guest's volume is then on that computer, and its owner, with root, could reach the login. **D186 answers it:** on a machine somebody else shares **no agent runs and nobody signs in**; only build, test and running the app. The two ways of the earlier text, (A) a sign-in after a sentence and (B) no Claude on shared machines, are both dropped; what is left of B is a fact, not a choice: a person's agents that need Claude run on their own machines or in their own container on the server. Recommendation: **none to make; the maintainer's D186 stands.** What the owner of a shared machine can still read (the guest's code and build output, with root) is section 11.4, and its sentence stays on the guest's yes screen.
 
 ### DQ-SU-14: a configured static directory for a provider without an API
 Recommendation: **yes, as the one honest fallback** (section 3.1): a file the administrator keeps, read through the same four calls, shown on the People page as "kept by hand" with its age, and refused when it names no administrator. The alternative, **no managers without a provider API**, is simpler and loses a small company with plain OIDC. It is the maintainer's.
@@ -300,5 +301,61 @@ Recommendation: **yes, as the one honest fallback** (section 3.1): a file the ad
 
 - It wrote **no code**: only a test of the document (`internal/releasecheck/adr044_several_users_test.go`) that parses the table of section 2 and holds its rules.
 - It **ran nothing**: no Keycloak, no gateway, no Bridge, no real token. The Keycloak facts and the terms are from fetch-agent summaries of 2026-12-28; the REST reference of Keycloak was a 404, the long administration guide was truncated before the chapters on protocol mappers and events, and the Claude help-centre article was not fetched.
+- It **writes D186 in** (task #2446): the split of v0.1.0 and after, the login asked from the person (6.4), DQ-SU-7 and DQ-SU-13 answered, the order of the slices; it did not decide D186 and changed no other D-item.
 - It **decided no D-item** and lifted **none** of the five conditions. The screens `D-*` are **approved (D182)**; if they change, section 2's wording (not its rules) changes. **The pass, the gateway and the per-pass budget are not in this record any more (D185).**
 - It **measured no memory** (section 8.2).
+
+## 11. After v0.1.0: sharing a machine (task item 4; **D186**)
+
+**Everything in this section comes after v0.1.0.** D186: on a machine somebody else shares **no agent runs and nobody signs in**; only **build, test and running the app**. D176 and the approved screen `D-Share` come after v0.1.0, and D180's "all before v0.1.0" no longer covers using another person's machine (joining one's own machines stays in v0.1.0). Nothing here is built, and nothing in sections 1 to 10 waits for it.
+
+### 11.1 Whose machine, and with whom
+
+The machine is **a person's own computer added from their own account** (ADR-042 pairing, M1.2), never the server (D176, second statement). The **owner of the machine** offers a part of it to **chosen people or to their team**. The server's share per person stays the administrator's (D129).
+
+### 11.2 The steps
+
+1. **Offer** (screen `D-Share`): who, **how much memory and how many CPUs the owner keeps** ("You keep 24 GB", "You keep 6"), **until when** (today, a date, "no end"). Written as a record owned by the machine's owner, `state=offered`.
+2. **The guest's yes.** A guest sees: whose computer, how much, until when, and the plain sentence (11.4). **Nothing starts before their yes**. They may refuse, and they may **leave at any time** (a share ends the moment they say so). The screen's earlier words ("Her agents and their logins run on your computer") are **changed by D186**: no agent and no login run there.
+3. **Active.** The machine is a place where the guest's **builds, tests and running of the app** run inside the limits of the share; the scheduler's rule of ADR-042 section 8 is the same everywhere: **a start over the share is refused with the numbers**. The owner's own use is **not preempted**: the owner keeps what they said they keep.
+4. **The end** (by the time, by the owner pressing "End now", by the guest leaving, by a person leaving the provider, **or by the machine going away for good or being removed**: D181 makes that a normal event, ADR-042 A2 section 3, **proposed in PR #2393 and not yet on `main`**; the share is `ended` when the machine is removed, and the guest's files are on that computer until its owner deletes them, DQ-SU-11): **no new work starts; running work gets 30 minutes, then stops; the workspace's files go back to the guest** (`D-Share`). How the files go back is open (DQ-SU-11): the machine's link can carry the guest's workspace out as a bundle to the server's store before the machine drops it; **UNVERIFIED**, nothing of it is built.
+
+### 11.3 Who sees and who acts on a share
+
+The rows about a share, moved out of the table of section 2 by D186 (review #2385 P2-2): the share is a record **owned by the machine's owner**. The **guest** (the person whose build runs there) says yes or no and may **leave at any time**; only the machine's owner **ends** it for the others, and the end by the guest is the row `leave`. A guest sees the share's terms (whose computer, how much, until when, the sentence of 11.4) and nothing of the owner's own work. **No agent runs on a shared machine**, so the row for starting one is `no` for everybody. The words are those of section 2; `told` means Cirak shows nothing, **but with root they can read it** (11.4). A thing or a person this table does not name is `no`.
+
+<!-- share-table:begin -->
+| row | the machine's owner | a guest of the share | anyone else |
+|---|---|---|---|
+| see: state and job of a build or test there | yes | yes | no |
+| see: the guest's files and output on the machine | told | yes | no |
+| see: a share and its terms | yes | yes | no |
+| act: share one's own machine | yes | no | no |
+| act: accept or refuse a share offered to oneself | no | yes | no |
+| act: leave a share | no | yes | no |
+| act: end a share | yes | no | no |
+| act: start an agent on a shared machine | no | no | no |
+<!-- share-table:end -->
+
+### 11.4 What the owner of the machine can see, said plainly
+
+Cirak shows the owner of a machine the **state and job** of what runs there and **nothing else** (11.3). **But the owner is the administrator of that computer**: with root they can read the guest's code, the workspace's files and the output of a build, and a process's memory. No Claude login and no key of the guest is there (D186), so they cannot reach one. Cirak **cannot prevent the rest**; it can only **say it**. The guest's yes screen says it in these words, with no softening: "This is somebody else's computer. The owner can read your code and what your build prints while it runs here." A guest who does not want that **says no**, and their work runs only on the server or on their own computers.
+
+### 11.5 What is open before sharing can be built
+
+D186 names two pieces that do not exist and that sharing needs:
+
+- **File sync:** the guest's workspace files to the shared machine and back (the bundle of DQ-SU-11 is one way; the machine's link of ADR-042 carries commands, not files).
+- **Remote commands:** a build or a test started on the shared machine by the Bridge, with its output and its end, **without an agent and without a login**.
+
+Both are **open** and are the maintainer's to schedule; this record decides neither.
+
+### 11.6 Team, late joiners, the owner's ceiling
+
+- **Team** is read from the directory (section 3). **Recommendation (DQ-SU-6):** the people who report to the same manager as the owner and the owner's own reports, **at the time of the offer**; a person who joins the team **later is offered**, never added silently, and says their own yes; a person who leaves the team (or the provider) loses the share **at the next directory read** (within the minute of section 3.3).
+- **Limits per guest** are the owner's: a guest's share is never above what the owner offered; the sum of guests is never above what is offered. The server cannot raise it. The **owner's ceiling** (what they keep) is a hard bound for the scheduler, in the machine's own accounting (ADR-042 section 8), **and the machine agent enforces it with the container's memory and CPU limit** (D129), not only the scheduler.
+- **Share records have an owner and an audit line** (`owner=`, ADR-042 section 9): who offered, who said yes, when it ended and why.
+
+### 11.7 The slice
+
+**P5** (after v0.1.0, section 8.3): offer, yes, limits, end; build, test and running the app only. It needs P7 (several people exist), file sync and remote commands (11.5). DQ-SU-6, DQ-SU-11 and DQ-SU-13 (answered) are about it.
