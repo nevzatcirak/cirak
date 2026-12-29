@@ -1,6 +1,6 @@
 # ADR-042 A2: A second computer joins from a page, not from a terminal (the node form; D180 and D181)
 
-Date: 2026-12-28. Status: **PROPOSED** (task #2372, NODE-1; a record and its slices: **no product code**, nothing of it is built). It amends ADR-042 (workspaces on several machines) and takes in D180 and D181 of the maintainer
+Date: 2026-12-28. **Built since (task #2496, NODE-N1): slices N0, N1 and N2 (the role, the page's shell, the setup code, the password, the lockout, the sessions and the local reset); N3 to N8 are not.** Status: **PROPOSED** (task #2372, NODE-1; a record and its slices: **no product code**, nothing of it is built). It amends ADR-042 (workspaces on several machines) and takes in D180 and D181 of the maintainer
 (28 December, on #117). It changes **no D-item**; the questions that are his are in section 8, each with a recommendation. Facts are marked **VERIFIED** (read in the code of `main` `d72842b4`, or run as a test) or **UNVERIFIED** (from
 memory, from a summary, or not tried). Nothing was run on a second computer: no node, no page, no Docker.
 
