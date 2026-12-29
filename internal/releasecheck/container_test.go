@@ -635,3 +635,128 @@ func TestTheContainerDocNamesTheNewUnverifiedPoints(t *testing.T) {
 		}
 	}
 }
+
+// DOCKER-4 (task #2569, D180, D187): the TEXT of the image workflow the desk adds. Nothing here runs it; the test reads the text and refuses what the task forbids: an action not pinned by
+// commit, a trigger other than a person's `workflow_dispatch`, a write right beyond the package (and the OIDC token that signs it), a build of the binary (the Containerfile downloads and
+// verifies a release), one architecture only, a secret other than the token, an unchecked input, an image not signed by its digest.
+func TestTheImageWorkflowTextIsPinnedByCommitStartedByAPersonAndWritesOnlyThePackage(t *testing.T) {
+	const p = "docs/deploy/image-workflow.yml.txt"
+	src := read(t, p)
+	lines := strings.Split(src, "\n")
+	pin := regexp.MustCompile(`^\s*(- )?uses: [A-Za-z0-9._/-]+@[0-9a-f]{40}( #.*)?$`)
+	uses := 0
+	for _, l := range lines {
+		if strings.Contains(l, "uses:") && !strings.HasPrefix(strings.TrimSpace(l), "#") {
+			uses++
+			if !pin.MatchString(l) {
+				t.Errorf("an action is not pinned by a 40-hex commit: %q", l)
+			}
+		}
+	}
+	if uses < 6 {
+		t.Errorf("only %d actions found: the text is not the one described", uses)
+	}
+	// the trigger: workflow_dispatch and nothing else
+	on := src[strings.Index(src, "\non:\n"):strings.Index(src, "\npermissions:\n")]
+	for _, bad := range []string{"push:", "pull_request", "release:", "schedule:", "workflow_run", "workflow_call", "repository_dispatch"} {
+		if strings.Contains(on, bad) {
+			t.Errorf("the workflow also runs on %s", bad)
+		}
+	}
+	if !strings.Contains(on, "workflow_dispatch:") {
+		t.Error("the workflow is not started by hand")
+	}
+	// permissions: read at the top; the one job writes the package and signs, nothing else
+	if !strings.Contains(src, "\npermissions:\n  contents: read\n\njobs:") {
+		t.Error("the top-level permissions are not exactly contents: read")
+	}
+	job := src[strings.Index(src, "    permissions:\n"):strings.Index(src, "    steps:\n")]
+	got := map[string]string{}
+	for _, l := range strings.Split(job, "\n")[1:] {
+		if kv := strings.SplitN(strings.TrimSpace(l), ": ", 2); len(kv) == 2 && !strings.HasPrefix(kv[0], "#") {
+			got[kv[0]] = kv[1]
+		}
+	}
+	want := map[string]string{"contents": "read", "packages": "write", "id-token": "write"}
+	if len(got) != len(want) {
+		t.Errorf("the job's permissions are %v, want exactly %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("permission %s is %q, want %q", k, got[k], v)
+		}
+	}
+	// no build of the binary, no other secret, both architectures, signed by digest, inputs checked, the tag is what is checked out
+	for _, bad := range []string{"go build", "goreleaser", "setup-go", "make ", "go test", "secrets.RELEASE", "secrets.PAT", "release.yml", "channels.yml"} {
+		if strings.Contains(src, bad) {
+			t.Errorf("the workflow text has %q", bad)
+		}
+	}
+	for _, m := range regexp.MustCompile(`secrets\.([A-Z_]+)`).FindAllStringSubmatch(src, -1) {
+		if m[1] != "GITHUB_TOKEN" {
+			t.Errorf("a secret other than the token: %s", m[1])
+		}
+	}
+	for _, want := range []string{"platforms: linux/amd64,linux/arm64", "cosign sign --yes \"ghcr.io/nevzatcirak/cirak@${DIGEST}\"", "ref: refs/tags/${{ inputs.version }}", "persist-credentials: false",
+		"file: deploy/cirak-container/Containerfile", "FETCH_IMAGE=${{ inputs.fetch_image }}", "case \"$FETCH_IMAGE\" in *@sha256:*)", "case \"$RUNTIME_IMAGE\" in *@sha256:*)", "v[0-9]*.[0-9]*.[0-9]*"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the workflow text lacks %q", want)
+		}
+	}
+	// the inputs reach the shell only through env: (never interpolated into a script)
+	for _, l := range lines {
+		if strings.Contains(l, "${{ inputs.") && strings.Contains(l, "run:") {
+			t.Errorf("an input is interpolated into a script: %q", l)
+		}
+	}
+	if strings.Contains(src, "pull_request_target") {
+		t.Error("pull_request_target")
+	}
+}
+
+// DOCKER-4 (task #2569): the image says it is a container, so that `cirak upgrade` inside it says what to do instead; it carries its version and source as labels; and it names the text of
+// the workflow that publishes it.
+func TestTheContainerfileSaysItIsAContainerAndLabelsTheImageAndNamesTheWorkflowText(t *testing.T) {
+	cf := read(t, containerFile)
+	runtime := cf[strings.LastIndex(cf, "FROM ${RUNTIME_IMAGE}"):]
+	for _, want := range []string{"ARG CIRAK_VERSION", "ENV CIRAK_IN_CONTAINER=1", "org.opencontainers.image.version=\"${CIRAK_VERSION}\"", "org.opencontainers.image.source=\"https://github.com/nevzatcirak/cirak\"", "USER 65532:65532"} {
+		if !strings.Contains(runtime, want) {
+			t.Errorf("the runtime stage lacks %q", want)
+		}
+	}
+	if !strings.Contains(strings.Join(strings.Split(cf, "\n")[:6], "\n"), "docs/deploy/image-workflow.yml.txt") {
+		t.Error("the Containerfile's head does not name the workflow text")
+	}
+}
+
+// DOCKER-4 (task #2569): the words a person reads before the first image exists: the README's section says it is experimental and that nothing is published, gives three steps with the
+// compose file and the settings example, and sends the person to the page that says what it is and how to upgrade; the page says that `cirak upgrade` in a container changes nothing, what
+// stays in the volumes, the way back, and to keep a copy.
+func TestTheReadmeAndTheContainerPageSayWhatTheDockerWayIsAndHowToUpgradeIt(t *testing.T) {
+	readme := read(t, "README.md")
+	i := strings.Index(readme, "## Install with Docker (experimental)")
+	if i < 0 {
+		t.Fatal("the README has no Docker section")
+	}
+	sec := readme[i : i+strings.Index(readme[i+3:], "\n## ")+3]
+	for _, want := range []string{"experimental", "no image is published yet", "compose.filtered.yaml", ".env.example", "docker compose -f compose.filtered.yaml up -d", "docs/deploy/CIRAK_CONTAINER.md", "upgrade", "sign-in page"} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("the README's Docker section lacks %q", want)
+		}
+	}
+	if n := strings.Count(sec[strings.Index(sec, "```sh"):strings.LastIndex(sec, "```")], "\n") - 1; n != 3 {
+		t.Errorf("the README's block has %d command lines, want 3 (the steps are three)", n)
+	}
+	doc := strings.Join(strings.Fields(read(t, containerDoc)), " ")
+	for _, want := range []string{"## Upgrading a Cirak in Docker, and the way back", "`cirak upgrade` inside the container does not replace the binary", "CIRAK_IN_CONTAINER=1", "What stays:", "The way back:", "keep a copy of both volumes", "pinned by digest", "docker compose pull && docker compose up -d"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("CIRAK_CONTAINER.md lacks %q", want)
+		}
+	}
+	a17 := strings.Join(strings.Fields(read(t, "docs/adr/ADR-038-A17-cirak-in-a-container-as-the-first-way-to-install.md")), " ")
+	for _, want := range []string{"**DOCKER-4 (task #2569)", "DQ-DOCKER-4-1", "DQ-DOCKER-4-2", "DQ-DOCKER-4-3", "docs/deploy/image-workflow.yml.txt"} {
+		if !strings.Contains(a17, want) {
+			t.Errorf("ADR-038 A17 lacks %q", want)
+		}
+	}
+}
