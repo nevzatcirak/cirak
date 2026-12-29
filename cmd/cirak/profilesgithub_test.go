@@ -20,18 +20,40 @@ import (
 
 const ghCanary = "gho_CANARYcn5TOKEN0123456789"
 
-type instantClock struct {
-	mu sync.Mutex
-	t  time.Time
+// pacedClock answers the flow's waits at once and adds them to its fake time, but only for the first ghFreePolls of them; after that each wait is held until the token is
+// released (gate) or the test ends (stop). Without the hold the flow polled in a tight loop while a test kept the token back, and its fake fifteen minutes ran out (FLAKE-CONNECT).
+const ghFreePolls = 20
+
+type pacedClock struct {
+	mu   sync.Mutex
+	t    time.Time
+	n    int
+	gate func() <-chan struct{}
+	stop <-chan struct{}
 }
 
-func (c *instantClock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
-func (c *instantClock) After(d time.Duration) <-chan time.Time {
+func (c *pacedClock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *pacedClock) After(d time.Duration) <-chan time.Time {
 	c.mu.Lock()
-	c.t = c.t.Add(d)
+	c.n++
+	held := c.n > ghFreePolls
+	if !held {
+		c.t = c.t.Add(d)
+	}
 	c.mu.Unlock()
 	ch := make(chan time.Time, 1)
-	ch <- time.Time{}
+	if !held {
+		ch <- time.Time{}
+		return ch
+	}
+	go func() {
+		select {
+		case <-c.gate():
+		case <-c.stop:
+			return
+		}
+		ch <- time.Time{}
+	}()
 	return ch
 }
 
@@ -57,16 +79,18 @@ func newGHRig(t *testing.T, gate string, clientID string) *ghRig {
 			return
 		}
 		select {
-		case <-r.release:
+		case <-r.heldUntil():
 			_, _ = w.Write([]byte(`{"access_token":"` + ghCanary + `","token_type":"bearer","scope":"repo"}`))
 		default:
 			_, _ = w.Write([]byte(`{"error":"authorization_pending"}`))
 		}
 	}))
 	t.Cleanup(r.srv.Close)
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
 	r.svc.audit = func(a profilesAudit) { r.mu.Lock(); r.audit = append(r.audit, a); r.mu.Unlock() }
 	r.svc.socketOn = true
-	r.svc.github = githubflow.New(githubflow.Config{ClientID: clientID, DeviceURL: r.srv.URL + "/device", TokenURL: r.srv.URL + "/token", Clock: &instantClock{t: time.Unix(1_800_000_000, 0)},
+	r.svc.github = githubflow.New(githubflow.Config{ClientID: clientID, DeviceURL: r.srv.URL + "/device", TokenURL: r.srv.URL + "/token", Clock: &pacedClock{t: time.Unix(1_800_000_000, 0), gate: r.heldUntil, stop: stop},
 		Store: githubTokenStore{store: r.svc.store, gate: r.svc.ownerGate},
 		Audit: func(e githubflow.Event) {
 			r.svc.audit(profilesAudit{Operator: e.Operator, Profile: e.Profile, Secret: "github_token", Action: "connect_github", Outcome: e.Outcome, Fingerprint: e.Fingerprint})
@@ -76,6 +100,8 @@ func newGHRig(t *testing.T, gate string, clientID string) *ghRig {
 	}
 	return r
 }
+
+func (r *ghRig) heldUntil() <-chan struct{} { r.mu.Lock(); defer r.mu.Unlock(); return r.release }
 
 func (r *ghRig) contacted() int { r.mu.Lock(); defer r.mu.Unlock(); return r.calls }
 
@@ -183,8 +209,10 @@ func TestAGitHubConnectRunsEndToEndAndTheTokenIsStoredOnceAndNeverShown(t *testi
 	}
 	// a second connect replaces the secret (version rises by one), it does not fail as "exists"
 	before := p.Version
+	r.mu.Lock()
 	r.release = make(chan struct{})
 	close(r.release)
+	r.mu.Unlock()
 	if w := r.post("/profiles/default/connect/github", `{}`); w.Code != 200 {
 		t.Fatalf("second connect: %d %s", w.Code, w.Body.String())
 	}
