@@ -47,7 +47,7 @@ func TestS3bAnAgentSaysItsLastJobTitleCleanedAndCappedNeverMore(t *testing.T) {
 		}
 	}
 	body := getProjectsWith(t, s3bModel(), Options{}, "/projects/api")
-	for _, want := range []string{`<span class="sname">Kindi</span><span class="label">Testing sign-in with Keycloak</span>`, `<span class="sname">Sinan</span><span class="label">architecture</span>`} {
+	for _, want := range []string{`<a class="sname" href="/projects/api/login-keycloak/kindi">Kindi</a><span class="label">Testing sign-in with Keycloak</span>`, `<a class="sname" href="/projects/api/login-keycloak/sinan">Sinan</a><span class="label">architecture</span>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -66,7 +66,7 @@ func TestS3bNamesHaveACapitalAndTheOneThatWorksStandsFirstInGreen(t *testing.T) 
 		}
 	}
 	body := getProjectsWith(t, s3bModel(), Options{}, "/projects/api")
-	k, s := strings.Index(body, `<span class="sname">Kindi</span>`), strings.Index(body, `<span class="sname">Sinan</span>`)
+	k, s := strings.Index(body, `>Kindi</a>`), strings.Index(body, `>Sinan</a>`)
 	if k < 0 || s < 0 || k > s {
 		t.Errorf("the agent that works (Kindi, %d) does not stand before the idle one (Sinan, %d)", k, s)
 	}

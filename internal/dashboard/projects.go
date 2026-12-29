@@ -258,6 +258,11 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 						o.Limits = append(o.Limits, lv)
 					}
 					o.Workspaces = projectWorkspaceViews(row.Workspaces, m.ArchiveOn)
+					for wi := range o.Workspaces {
+						for ai := range o.Workspaces[wi].Agents {
+							o.Workspaces[wi].Agents[ai].Href = agentHref(row.Name, o.Workspaces[wi].Name, o.Workspaces[wi].Agents[ai].Name)
+						}
+					}
 					o.Counts = projectCounts(o.Workspaces)
 					v.WsScript = d.attachWorkspaceControls(r.Context(), o.Workspaces)
 					for _, w := range o.Workspaces {
@@ -350,7 +355,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 <div class="ws-head"><h2>{{.Name}}</h2>{{if ne .State "running"}}<span class="chip">{{.State}}</span>{{end}}<span class="ws-tools">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{template "wsacts" .Acts}}</span></div>
 {{if eq .State "stopped"}}<p class="label">Nothing is lost; it starts again when an agent is asked to work in it.</p>{{end}}
 <ul class="arows" aria-label="Agents of {{.Name}}">
-{{$ws := .}}{{range .Agents}}<li class="arow{{if eq .State "Running"}} arow--on{{end}}"><div class="arow-main">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><span class="sname">{{.Display}}</span>{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span><span class="sval{{if eq .State "Running"}} sval--on{{end}}">{{.State}}</span></div>
+{{$ws := .}}{{range .Agents}}<li class="arow{{if eq .State "Running"}} arow--on{{end}}"><div class="arow-main">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><a class="sname" href="{{.Href}}">{{.Display}}</a>{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span><span class="sval{{if eq .State "Running"}} sval--on{{end}}">{{.State}}</span></div>
 <details class="ameta"><summary>Details</summary><p class="label">{{.Directory}} · branch {{.Branch}} · last run {{.LastRun}}</p></details>
 {{if $ws.Arch}}<div class="aarch">{{if eq .Archive "button"}}<details><summary>Archive {{.Name}}</summary>
 <p class="label">Its work is exported first: every commit of its branches and HEAD, its changes and its untracked files. <strong>Not kept:</strong> the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog, the repository's own configuration. Then its directory is removed.</p>

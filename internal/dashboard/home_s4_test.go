@@ -99,7 +99,7 @@ func TestS4HomeShowsWhoWorksNowAndWhatFinishedToday(t *testing.T) {
 		t.Fatalf("the order is not needs, working now, finished today: %d %d %d", i, j, k)
 	}
 	working := body[j:k]
-	for _, want := range []string{"Kindi", "Try the sign-in with a real Keycloak", `src="/faces/kindi.svg"`, "Nightingale", `href="/projects/login-keycloak"`} {
+	for _, want := range []string{"Kindi", "Try the sign-in with a real Keycloak", `src="/faces/kindi.svg"`, "Nightingale", `href="/projects/login-keycloak/main/kindi"`} {
 		if !strings.Contains(working, want) {
 			t.Errorf("Working now lacks %q", want)
 		}
@@ -319,5 +319,21 @@ func TestS4TwoWordNamesAreWrittenOut(t *testing.T) {
 		if got := displayName(in); got != want {
 			t.Errorf("displayName(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestS4AgentsLinkToTheirOwnPageUnlessTheWorkspaceNameIsAWriteWord(t *testing.T) {
+	if got := agentHref("api", "main", "kindi"); got != "/projects/api/main/kindi" {
+		t.Error(got)
+	}
+	for _, w := range []string{"onboard", "limits", "publish"} {
+		if got := agentHref("api", w, "kindi"); got != "/projects/api" {
+			t.Errorf("workspace %s: %q", w, got)
+		}
+	}
+	m := s4Agents()
+	_, body := getProjects(t, m, "/projects/login-keycloak")
+	if !strings.Contains(body, `<a class="sname" href="/projects/login-keycloak/main/kindi">Kindi</a>`) {
+		t.Error("the project page does not link an agent to its own page")
 	}
 }

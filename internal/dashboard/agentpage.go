@@ -25,6 +25,17 @@ type agentPageView struct {
 	ProjectHref        string
 }
 
+// projectWriteWords are the second segments of the project's write templates; the gate never reads such a path as an agent's page (internal/console/gate.go keeps the same three).
+var projectWriteWords = map[string]bool{"onboard": true, "limits": true, "publish": true}
+
+// agentHref is the address of an agent's page, or the project's page for a workspace whose name the gate keeps for a write.
+func agentHref(project, ws, agent string) string {
+	if projectWriteWords[ws] {
+		return projectsPrefix + project
+	}
+	return projectsPrefix + project + "/" + ws + "/" + agent
+}
+
 // splitAgentPath reads <project>/<workspace>/<agent>; ok is false for anything else.
 func splitAgentPath(rest string) (project, ws, agent string, ok bool) {
 	p := strings.Split(rest, "/")

@@ -126,7 +126,7 @@ func (d *dash) homeAgents(ctx context.Context, now time.Time) (working, finished
 		}
 		for _, ws := range projectWorkspaceViewsRaw(p.Workspaces) {
 			for _, a := range ws.Agents {
-				v := homeAgent{Name: displayName(a.Name), Href: projectsPrefix + p.Name}
+				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name)}
 				v.FaceSrc, v.Letter = agentFace(a.Name)
 				v.Quiet = cleanJobTitle(a.Title)
 				if v.Quiet == "" {

@@ -77,8 +77,8 @@ func TestS3TheProjectPageShowsAFaceANameAndAStatePerAgentAndTheCounts(t *testing
 		"2 workspaces, 3 agents, 1 running",
 		`<img class="face" src="/faces/kindi.svg" alt="" width="40" height="40">`, `<img class="face" src="/faces/sinan.svg" alt="" width="40" height="40">`,
 		`<span class="face face--letter" aria-hidden="true">T</span>`,
-		`<span class="sname">Kindi</span><span class="label">security</span></span><span class="sval sval--on">Running</span>`,
-		`<span class="sname">Sinan</span><span class="label">architecture</span></span><span class="sval">Idle</span>`,
+		`<a class="sname" href="/projects/api/login-keycloak/kindi">Kindi</a><span class="label">security</span></span><span class="sval sval--on">Running</span>`,
+		`<a class="sname" href="/projects/api/login-keycloak/sinan">Sinan</a><span class="label">architecture</span></span><span class="sval">Idle</span>`,
 		`<h2>login-keycloak</h2>`, `<h2>stuck-worker</h2>`, `<span class="chip">stopped</span>`,
 	} {
 		if !strings.Contains(body, want) {

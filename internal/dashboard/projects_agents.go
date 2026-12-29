@@ -65,6 +65,8 @@ type projAgentView struct {
 	Display, Quiet string
 	// Archive (AGENT-ARCHIVE-BTN) is what the Archive column says: "button" (a stopped workspace, an agent of its own directory), or a sentence; "" when the column is not shown.
 	Archive string
+	// Href (CONSOLE-S4) is the address of the agent's own page.
+	Href string
 }
 
 type projWSView struct {

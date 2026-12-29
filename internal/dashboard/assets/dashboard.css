@@ -325,16 +325,12 @@ section.file { border-top: 1px solid var(--hairline); padding-top: var(--space-2
 .nowrap { white-space: nowrap; }
 .links { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: 0 0 var(--space-2); }
 
-/* ADR-023 A2 slice S2: the session page. Chips in the header, the identity block behind <details>, the visual timeline (inline SVG drawn
- * from typed numbers; every fill and stroke is a token through a class, no colour literal and no style attribute), Timeline and Changes
- * side by side from 72 rem, and the diff stat bars. Colour is never the only signal: each state has its word in the row, failed is hatched,
- * interrupted and unknown are dashed outlines, a permission wait carries a square and a stall a triangle. */
+/* ADR-023 A2 S2: the session page. */
 .head-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin: 0 0 var(--space-2); }
 .details > summary { cursor: pointer; padding: var(--space-1) 0; }
 .jump { display: flex; gap: var(--space-3); margin: 0 0 var(--space-2); }
 .session-grid { display: grid; gap: var(--space-3); }
-/* #1110: the session page keeps the rhythm of the Overview and Sessions cards: the identity section, the jump links and the Timeline/Changes
- * grid are separated by the cards' gap, and the terminal commands are a card of their own with a spaced list. Tokens only. */
+/* #1110: the session page keeps the rhythm of the Overview. */
 .session + .jump, .session-grid { margin-block-start: var(--space-3); }
 .term { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
 .term li { min-width: 0; overflow-wrap: anywhere; }
@@ -366,18 +362,14 @@ section.file { border-top: 1px solid var(--hairline); padding-top: var(--space-2
 .bar-add { fill: var(--ok); }
 .bar-del { fill: var(--error); }
 
-/* ADR-023 A2 slice S3: the sessions list grouped by repository (the session's root), status-first rows. One table with
- * a group header row per repository, so the State / Session / Last activity columns align across every group (the desk
- * check: the per-group tables used their own column widths). */
+/* ADR-023 A2 S3: the sessions list grouped by repository. */
 .sessions { table-layout: fixed; }
 .sessions th:first-child, .sessions td:first-child { width: 12rem; }
 .sessions th:last-child, .sessions td:last-child { width: 9.5rem; }
 .group-row th { text-align: left; font-weight: 600; overflow-wrap: anywhere; padding-top: var(--space-3); }
 .group-row th .label { font-weight: 400; margin-left: var(--space-2); }
 
-/* ADR-023 A2 slice S4: the Overview at /. The hero figure, the stacked state bar (no donut), the fleet timeline and the
- * repositories table. No new colour: every segment and swatch fills from an existing tone token through a class, and the
- * legend carries the counts as text (colour is never the only signal). */
+/* ADR-023 A2 S4: the Overview. */
 .overview { display: grid; gap: var(--space-4); }
 .hero { margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; }
 .hero-num { font-size: 3.5rem; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -414,10 +406,7 @@ a.ob-link { color: inherit; display: inline-flex; gap: 0.25em; align-items: base
 a.chip-link:hover, a.ob-link:hover, a.hero-link:hover { text-decoration: underline; }
 .filter-note { margin: 0.5rem 0; }
 
-/* ADR-041 slice T2: the run strip. Every fill and stroke is a token through a class (no colour literal, no style attribute). Colour is never the
- * only signal: each kind has its label and its pattern (done solid, denied striped, bootstrap outlined, unresolved dotted). The pairs, each >= 3:1
- * against the page surfaces in both themes (tested): done --ok, denied --error, bootstrap --info, unresolved --warn. The track is drawn at its
- * real pixel width, so the 6 px minimum bar is 6 px; a narrow screen scrolls the strip sideways. */
+/* ADR-041 T2: the run strip; every fill and stroke is a token. */
 .run-strip { margin: 0 0 var(--space-3); }
 .rs-defs { position: absolute; }
 .rs-scroll { overflow-x: auto; }
@@ -436,9 +425,7 @@ a.chip-link:hover, a.ob-link:hover, a.hero-link:hover { text-decoration: underli
 .rs-dot-mark { fill: var(--warn); }
 .rs-table { margin-top: var(--space-3); }
 
-/* ADR-041 section 2.7 (D86): the console on a phone. Only the run strip may scroll sideways inside its own box; every other block wraps or is
- * laid out as a stack. At 60 rem the header is one 48 px row (name, a token that expires within 7 days, a 44 px Menu button) and the user, instance,
- * the other token states, the theme and "Read-only" wait in the menu. At 48 rem the lists are blocks, not tables, and every control is 44 px. */
+/* ADR-041 2.7 (D86): the console on a phone. */
 .run-strip, .tr-head, .breadcrumb { min-width: 0; }
 .rs-scroll { max-width: 100%; }
 .tl-ticks span, .fleet .tl-ticks span { white-space: nowrap; }
@@ -602,7 +589,8 @@ h1 { font-weight: 600; letter-spacing: -0.03em; }
 .srows { list-style: none; margin: 0; padding: 0; }
 .srows li { border-bottom: 1px solid var(--hairline); }
 .srow { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: calc(var(--hit) + var(--space-4)); color: var(--text); text-decoration: none; }
-a.srow:hover .sname { color: var(--primary); }
+a.srow:hover .sname, a.sname:hover { color: var(--primary); }
+a.sname { color: var(--text); text-decoration: none; }
 .sname { font-weight: 600; }
 .sval { color: var(--text-muted); font-size: var(--fs-1); text-align: end; overflow-wrap: anywhere; }
 .snote { margin: 0 0 var(--space-3); }
