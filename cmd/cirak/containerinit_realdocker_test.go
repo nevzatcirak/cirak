@@ -23,6 +23,7 @@ func TestRealDockerTheFirstStartInAContainerWritesWhatItShouldWithTheOwnersItSho
 	const img, vcfg, vst = "cirak-rd-first-start:t", "cirak-rd-fs-config", "cirak-rd-fs-state"
 	dockerQuiet("volume", "rm", "-f", vcfg, vst)
 	t.Cleanup(func() { dockerQuiet("volume", "rm", "-f", vcfg, vst); dockerQuiet("rmi", "-f", img) })
+	dockerCLI(t, "", "pull", "-q", "alpine:3.20") // before any run that reads its output: a pull prints progress lines of its own
 	dockerCLI(t, "", "build", "-q", "-t", img, tmp)
 	dockerCLI(t, "", "volume", "create", vcfg)
 	dockerCLI(t, "", "volume", "create", vst)
@@ -38,11 +39,19 @@ func TestRealDockerTheFirstStartInAContainerWritesWhatItShouldWithTheOwnersItSho
 	// who owns what, as the daemon made it: a long listing in a throwaway container that sees the volume
 	ls := dockerCLI(t, "", "run", "--rm", "-v", vcfg+":/etc/cirak:ro", "-v", vst+":/var/lib/cirak:ro", "alpine:3.20", "sh", "-c", "stat -c '%a %u %n' /etc/cirak/config.json /etc/cirak/token /etc/cirak/tls.crt /etc/cirak/tls.key /var/lib/cirak/lock")
 	want := map[string]string{"/etc/cirak/config.json": "640 65532", "/etc/cirak/token": "600 65532", "/etc/cirak/tls.crt": "640 65532", "/etc/cirak/tls.key": "600 65532", "/var/lib/cirak/lock": "700 65532"}
+	seen := 0
 	for _, l := range strings.Split(strings.TrimSpace(ls), "\n") {
 		f := strings.Fields(l)
-		if len(f) != 3 || want[f[2]] != f[0]+" "+f[1] {
-			t.Errorf("a file of the first start: %q, want %q", l, want[f[len(f)-1]])
+		if len(f) != 3 || want[f[2]] == "" {
+			continue // not a line of stat
 		}
+		seen++
+		if want[f[2]] != f[0]+" "+f[1] {
+			t.Errorf("a file of the first start: %q, want %q", l, want[f[2]])
+		}
+	}
+	if seen != len(want) {
+		t.Errorf("stat answered for %d of %d files:\n%s", seen, len(want), ls)
 	}
 	token := strings.TrimSpace(dockerCLI(t, "", "run", "--rm", "-v", vcfg+":/etc/cirak:ro", "alpine:3.20", "cat", "/etc/cirak/token"))
 	if len(token) < 40 || strings.Contains(first, token) {
