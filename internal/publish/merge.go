@@ -3,6 +3,7 @@ package publish
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -321,8 +322,6 @@ type Merger struct {
 	Now        func() time.Time
 	Sleep      func(time.Duration)
 	MaxPerHour int
-
-	mergeCommit string // merge_commit_sha of the pull request as last gathered (under the project's lock)
 }
 
 // NewMerger builds a Merger over a registry directory, the publish token's reader and the publisher's own GitHub client.
@@ -408,12 +407,12 @@ func (m *Merger) run(ctx context.Context, req MergeRequest) (MergeResult, bool) 
 	defer wipe(tok)
 	// the branch Cirak opened is the one the record lists for this entry (D168: its own `branch`, or the old name for an entry of before), never a name made from the workspace
 	branch := rec.branchOf(key(req.WorkspaceID, req.Agent), e)
-	f, w := m.gather(ctx, tok, req, e, branch, method)
+	f, mergeCommit, w := m.gather(ctx, tok, req, e, branch, method)
 	if w != "" {
 		return m.fail(w)
 	}
 	if f.Pull.Merged && e.Merge != nil && e.Merge.State != markMerged && e.Merge.Head == f.Pull.HeadSHA {
-		_ = m.mark(req, e, &mergeMark{State: markMerged, Head: e.Merge.Head, Commit: m.mergeCommit, At: now.UTC().Format(time.RFC3339)})
+		_ = m.mark(req, e, &mergeMark{State: markMerged, Head: e.Merge.Head, Commit: mergeCommit, At: now.UTC().Format(time.RFC3339)})
 	}
 	if w := GuardMerge(f); w != "" {
 		return m.fail(w)
@@ -516,10 +515,13 @@ func (m *Merger) unknown(ctx context.Context, tok []byte, req MergeRequest, e en
 	return MergeResult{Word: WordMergeUnknown}
 }
 
+// errAuditOff: the logger is not enabled at Info, so nothing would be written.
+var errAuditOff = errors.New("the audit logger is not enabled at Info")
+
 func (m *Merger) audit(ctx context.Context, attrs ...slog.Attr) error {
 	h := m.log.Handler()
 	if !h.Enabled(ctx, slog.LevelInfo) {
-		return nil
+		return errAuditOff // rule 10: a merge that cannot be written to the audit is not made
 	}
 	r := slog.NewRecord(m.Now(), slog.LevelInfo, "workspace_merge", 0)
 	r.AddAttrs(attrs...)
@@ -647,19 +649,19 @@ func (m *Merger) readPull(ctx context.Context, tok []byte, req MergeRequest, ret
 func hasNext(h http.Header) bool { return strings.Contains(h.Get("Link"), `rel="next"`) }
 
 // gather reads what the rules need: the pull request, the repository, the rules of its base, the checks of its head and the files. A source that cannot be read is a flag, not a guess.
-func (m *Merger) gather(ctx context.Context, tok []byte, req MergeRequest, e entry, branch, method string) (MergeFacts, string) {
+func (m *Merger) gather(ctx context.Context, tok []byte, req MergeRequest, e entry, branch, method string) (MergeFacts, string, string) {
 	rem := req.Remote
 	base := "/repos/" + rem.Org + "/" + rem.Repo
 	f := MergeFacts{Remote: rem, ExpectedHead: req.ExpectedHead, Method: method,
 		Recorded: RecordedPR{PR: e.PR, Branch: branch, Commit: e.Commit, Pending: e.Pending}}
 	p, mc, w := m.readPull(ctx, tok, req, true)
 	if w != "" {
-		return f, w
+		return f, "", w
 	}
 	f.Pull = p
-	m.mergeCommit = ""
+	mergeCommit := "" // returned, never kept on the Merger: two projects merge at once
 	if oidShape.MatchString(mc) {
-		m.mergeCommit = mc
+		mergeCommit = mc
 	}
 	cred := false
 	// the repository: the methods and the default branch
@@ -762,7 +764,7 @@ func (m *Merger) gather(ctx context.Context, tok []byte, req MergeRequest, e ent
 		cred = true
 	}
 	if cred {
-		return f, WordMergeCredentialReject
+		return f, mergeCommit, WordMergeCredentialReject
 	}
-	return f, ""
+	return f, mergeCommit, ""
 }

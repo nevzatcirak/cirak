@@ -761,3 +761,64 @@ func TestTheBranchCirakOpenedIsTheRecordsOwnAndNotAName(t *testing.T) {
 		}
 	}
 }
+
+// FIX-2442-2 (#2469, the P2 and the P3-2 of #2448): nothing is shared between two projects, a merge is never made without its audit line, and a pull request merged with another head is not our merge.
+
+func TestTwoProjectsMergingAtOnceShareNothing(t *testing.T) {
+	r := newMRig(t)
+	r.m.MaxPerHour = 1000
+	const n = 12
+	var wg sync.WaitGroup
+	res := make([]MergeResult, n)
+	for i := 0; i < n; i++ {
+		p := "proj-" + string(rune('a'+i))
+		if err := saveRecord(r.dir, p, mWS, "main", "a1", func(e *entry) { e.Commit, e.PR = mHead, 7 }, r.now); err != nil {
+			t.Fatal(err)
+		}
+		wg.Add(1)
+		go func(i int, p string) {
+			defer wg.Done()
+			q := r.req
+			q.Project = p
+			res[i] = r.m.Merge(context.Background(), q)
+		}(i, p)
+	}
+	wg.Wait() // `go test -race` is what sees a field of the Merger that two projects write
+	for i, x := range res {
+		if x.Word != "" || !x.Merged || x.MergeCommit != mOther {
+			t.Errorf("project %d: %+v", i, x)
+		}
+	}
+}
+
+func TestAMergeIsNotMadeWhenTheAuditLoggerWritesNothingAtInfo(t *testing.T) {
+	for name, lvl := range map[string]slog.Level{"warn": slog.LevelWarn, "error": slog.LevelError} {
+		r := newMRig(t)
+		r.m.log = slog.New(slog.NewTextHandler(r.logs, &slog.HandlerOptions{Level: lvl}))
+		res := r.merge()
+		if res.Merged || res.Word != WordMergeAuditFailed {
+			t.Errorf("%s: %+v", name, res)
+		}
+		r.noPut(t)
+		if r.logs.Len() != 0 {
+			t.Errorf("%s: something was written: %q", name, r.logs.String())
+		}
+	}
+}
+
+func TestAPullRequestMergedWithAnotherHeadAfterALostAnswerIsNotOurMerge(t *testing.T) {
+	r := newMRig(t)
+	r.f.over["PUT /repos/org/repo/pulls/7/merge"] = mresp{status: 500, raw: "oops"}
+	r.f.onGet = func(string) {
+		r.f.mu.Lock()
+		r.f.over["GET /repos/org/repo/pulls/7"] = mresp{body: r.f.pullJSON(mOther, map[string]any{"merged": true, "state": "closed", "merge_commit_sha": mOther})}
+		r.f.mu.Unlock()
+	}
+	res := r.merge()
+	if res.Merged || res.Word != WordMergeUnknown || r.f.count("PUT ") != 1 {
+		t.Errorf("%+v, %d merges", res, r.f.count("PUT "))
+	}
+	if e := r.entry(t); e.Merge == nil || e.Merge.State != "unknown" {
+		t.Errorf("the mark is %+v", e.Merge)
+	}
+}
