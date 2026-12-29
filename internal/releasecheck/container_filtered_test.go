@@ -58,11 +58,12 @@ func TestTheFilteredComposeFileHasTheFilterAsTheOnlyHolderOfTheDaemonsSocket(t *
 	if !found {
 		t.Error("cirak does not mount the filter's volume read-only")
 	}
-	if got := m["services.cirak.environment[0]"]; got != "CIRAK_WORKSPACE_DOCKER_HOST=unix:///run/cirak-filter/docker.sock" {
-		t.Errorf("cirak's daemon host is %q", got)
-	}
-	if got := m["services.cirak.environment[1]"]; got != "CIRAK_WORKSPACE_DOCKER_MODE=filtered" {
-		t.Errorf("cirak's daemon mode is %q: the filter's socket is accepted only in the filtered mode", got)
+	// FIX-2491 P1-3: the service sets no workspace variable of its own: the configuration the init writes is the one place of the workspace part, so the two cannot disagree (a mode with no provider
+	// stops the Bridge at its start)
+	for _, v := range pathsUnder(m, "services.cirak.environment[") {
+		if strings.HasPrefix(v, "CIRAK_WORKSPACE_") {
+			t.Errorf("the cirak service sets %q: the workspace part is the init's, in config.json", v)
+		}
 	}
 	// the filter has its own uid (the Bridge's check refuses a socket of the Bridge's own user) and never the Bridge's
 	if u := m["services.docker-filter.user"]; !strings.HasPrefix(u, "${CIRAK_FILTER_UID:?") || strings.Contains(u, "65532") {
@@ -263,5 +264,23 @@ func TestTheDocsSayHowTheFirstStartGoesAndWhatOrdinaryDockerMustKnow(t *testing.
 		if !strings.Contains(contracts, want) {
 			t.Errorf("CONTRACTS.md does not say %q", want)
 		}
+	}
+}
+
+// FIX-2491 (review #2502 P2-1, P3-1..4): the first start does not stop after seven days with no word: the compose file and the document say how the token is renewed, in the same command.
+func TestTheFirstStartSaysHowTheTokenIsRenewed(t *testing.T) {
+	const cmd = "docker compose run --rm --no-deps cirak-init token rotate --config /etc/cirak/config.json && docker compose restart cirak"
+	for _, p := range []string{"deploy/cirak-container/compose.filtered.yaml", "docs/deploy/CIRAK_CONTAINER.md"} {
+		raw := read(t, p)
+		if !strings.Contains(strings.Join(strings.Fields(strings.ReplaceAll(raw, "\n# ", " ")), " "), cmd) {
+			t.Errorf("%s does not give the command that renews the token: %s", p, cmd)
+		}
+	}
+	m, _ := filteredScalars(t)
+	if got := m["services.cirak.restart"]; got != "unless-stopped" {
+		t.Errorf("cirak restarts with %q: after a host restart the Bridge stays down", got)
+	}
+	if got := m["services.cirak-init.network_mode"]; got != "none" {
+		t.Errorf("cirak-init network_mode is %q: it needs no network at all", got)
 	}
 }
