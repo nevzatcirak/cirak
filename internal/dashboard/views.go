@@ -309,6 +309,8 @@ type page struct {
 	// loopback request, escaped by the template.
 	Operator string
 	TopBadge *topBadge
+	// DiskBadge: see topBar.DiskBadge (START-SPACE).
+	DiskBadge *topBadge
 	// Profiles: the profile store is configured, so the menu has the Profiles item (task #1646).
 	Profiles bool
 	// Workspaces: the workspace pages exist, so the menu has the Workspaces item (ADR-038 A6 TF1b).
@@ -471,6 +473,9 @@ func (p page) Scripts() []string {
 		out = append(out, "/"+scriptAudit)
 	case p.Transcript != nil && p.Transcript.Follow: // ADR-041 T5: the unfiltered transcript page only
 		out = append(out, "/"+scriptTranscript)
+	}
+	if p.OverviewPage && p.Home.HasMerge() { // MRG-2: the buttons of a request to merge
+		out = append(out, "/"+scriptMerge)
 	}
 	if p.OverviewPage && len(p.Home.Finished) > 0 { // CONSOLE-S4: the times of "Finished today" in the reader's own zone
 		out = append(out, "/"+scriptTime)

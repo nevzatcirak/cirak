@@ -14,48 +14,30 @@ import (
 	"time"
 )
 
-const menuOpen = `<details class="menu" id="menu" open data-narrow="60rem"><summary>More</summary><div class="menu-body"><div class="menu-extra">`
-
-// topbar returns the header of a page and its three parts: what sits in the row (outside the menu), and the menu's extra block.
-func topbarParts(t *testing.T, name, body string) (row, extra string) {
+// CONSOLE-FIT-1 (item 4): the more menu is gone. The header is the name, the four places and, on a phone only (CSS), one quiet link; nothing else, but a token that expires within a week.
+func topbarRow(t *testing.T, name, body string) string {
 	t.Helper()
-	bar := between(t, body, `<header class="topbar">`, `</header>`)
-	i := strings.Index(bar, `<details class="menu"`)
-	j := strings.Index(bar, `</details>`)
-	if i < 0 || j < i {
-		t.Fatalf("%s: no menu in the header:\n%s", name, bar)
-	}
-	k := strings.Index(bar[i:j], `<div class="menu-extra">`)
-	if k < 0 {
-		t.Fatalf("%s: no menu-extra block in the menu:\n%s", name, bar)
-	}
-	return bar[:i] + bar[j:], bar[i+k : j]
+	return between(t, body, `<header class="topbar">`, `</header>`)
 }
 
-func TestPhoneTheHeaderRowHoldsTheNameTheMenuAndNothingElse(t *testing.T) {
+func TestPhoneTheHeaderRowHoldsTheNameThePlacesAndOneQuietLinkAndNothingElse(t *testing.T) {
 	n := 0
 	for name, body := range s3Pages(t) {
 		if !strings.Contains(body, `<header class="topbar">`) {
 			continue
 		}
 		n++
-		if strings.Count(body, `<details class="menu"`) != 1 || !strings.Contains(body, menuOpen) {
-			t.Errorf("%s: want exactly one menu, open without script and narrowing at 60rem", name)
-		}
-		row, extra := topbarParts(t, name, body)
-		for _, moved := range []string{`id="theme"`, `id="instance"`, `id="operator"`} {
-			if strings.Contains(row, moved) {
-				t.Errorf("%s: %s is in the 48 px row, it belongs in the menu", name, moved)
+		row := topbarRow(t, name, body)
+		for _, gone := range []string{`<details`, `>More<`, `id="theme"`, `id="instance"`, `id="operator"`, `Read-only`, `class="wrap subnav"`} {
+			if strings.Contains(row, gone) {
+				t.Errorf("%s: the header still holds %s", name, gone)
 			}
-		}
-		if !strings.Contains(extra, `id="theme"`) || strings.Contains(extra, "Read-only") { // CONSOLE-S2 (D174): the word is gone from every page
-			t.Errorf("%s: the menu lacks the theme button, or still says Read-only:\n%s", name, extra)
 		}
 		if !strings.Contains(row, `<span class="brand">cirak</span>`) {
 			t.Errorf("%s: the name is not in the row", name)
 		}
-		if strings.Count(body, `id="theme"`) != 1 {
-			t.Errorf("%s: %d theme buttons", name, strings.Count(body, `id="theme"`))
+		if strings.Count(row, `class="quiet"`) > 1 {
+			t.Errorf("%s: more than one quiet link", name)
 		}
 	}
 	if n < 20 {
@@ -63,7 +45,7 @@ func TestPhoneTheHeaderRowHoldsTheNameTheMenuAndNothingElse(t *testing.T) {
 	}
 }
 
-// A token that expires within 7 days (or has) stays in the row as well; a later one is only in the menu.
+// A token that expires within 7 days (or has) stays in the header row; a later one is a row at the foot of Settings (the Soon flag is the same as before).
 func TestPhoneATokenThatExpiresWithinAWeekStaysInTheRow(t *testing.T) {
 	for _, c := range []struct {
 		left time.Duration
@@ -76,12 +58,12 @@ func TestPhoneATokenThatExpiresWithinAWeekStaysInTheRow(t *testing.T) {
 		exp := v2Now.Add(c.left)
 		src.health = s3Health(&exp)
 		_, body, _ := getBody(t, s3Handler(src, "bridge-a"), "/health")
-		row, extra := topbarParts(t, "health", body)
+		row := topbarRow(t, "health", body)
 		if got := strings.Contains(row, `tok-row`); got != c.soon {
 			t.Errorf("left %v: token in the row = %v, want %v:\n%s", c.left, got, c.soon, row)
 		}
-		if strings.Count(row, "Token ex") > 1 || !strings.Contains(extra, "Token ex") {
-			t.Errorf("left %v: the menu must always carry the token, the row at most once:\n%s\n%s", c.left, row, extra)
+		if strings.Count(row, "Token ex") > 1 {
+			t.Errorf("left %v: the token is in the row more than once:\n%s", c.left, row)
 		}
 	}
 	// local mode has no token at all
@@ -96,16 +78,9 @@ func TestPhoneTheOtherPagesHaveTheSameHeader(t *testing.T) {
 	ext := extPage(t, &fakeExt{model: approvableModel()}, "/workers/a/extensions", "nevzat").Body.String()
 	add := addPage(t, &fakeAdd{}, "/workers/add").Body.String()
 	for name, body := range map[string]string{"profiles": pf, "extensions": ext, "worker-add": add} {
-		if !strings.Contains(body, menuOpen) {
-			t.Errorf("%s: the header is not the menu of the other pages", name)
-		}
-		row, extra := topbarParts(t, name, body)
-		if strings.Contains(row, `id="theme"`) || !strings.Contains(extra, `id="theme"`) {
-			t.Errorf("%s: the theme button is not in the menu", name)
-		}
-		// the core script closes the menu on a phone: the page must load it
-		if !strings.Contains(body, `<script src="/dashboard.js"></script>`) {
-			t.Errorf("%s: the core script (it closes the menu on a phone) is not loaded", name)
+		row := topbarRow(t, name, body)
+		if strings.Contains(row, "<details") || !strings.Contains(row, `<nav aria-label="Main">`) {
+			t.Errorf("%s: the header is not the header of the other pages", name)
 		}
 	}
 }
@@ -208,8 +183,7 @@ func TestPhoneTheNarrowRulesExist(t *testing.T) {
 	css := v3CSS(t)
 	tab := mediaBlock(t, css, "(max-width: 60rem)")
 	for _, want := range []string{
-		".bar { flex-wrap: nowrap;", ".menu > summary {", "min-height: var(--hit); min-width: var(--hit);", ".chip.tok-row { display: inline-block;", ".menu[open] ~ .tok-row { visibility: hidden; }",
-		".menu[open] .menu-body {", "position: absolute;",
+		".bar { flex-wrap: nowrap;", ".quiet { margin-inline-start: auto; }", ".chip.tok-row { display: inline-block;",
 	} {
 		if !strings.Contains(tab, want) {
 			t.Errorf("the 60rem block lacks %q", want)

@@ -80,7 +80,7 @@ func TestS3bNamesHaveACapitalAndTheOneThatWorksStandsFirstInGreen(t *testing.T) 
 
 func TestS3bOneQuietLineAndTheFactsBehindDetails(t *testing.T) {
 	body := getProjectsWith(t, s3bModel(), Options{}, "/projects/api")
-	for _, want := range []string{`<details class="ameta"><summary>Details</summary><p class="label">/work/kindi · branch cirak/kindi · last run no run yet</p></details>`} {
+	for _, want := range []string{`<details class="ameta"><summary>Details</summary><p class="label">/work/kindi · branch cirak/kindi · last run no run yet</p>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}

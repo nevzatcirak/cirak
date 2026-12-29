@@ -17,17 +17,14 @@
 <li><a href="/history">History</a></li>
 <li><a href="/settings" aria-current="page">Settings</a></li>
 </ul></nav>
-<details class="menu" id="menu" open data-narrow="60rem"><summary>More</summary><div class="menu-body"><div class="menu-extra">
-<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
-</div></div></details>
-</div><nav class="wrap subnav" aria-label="This place"><ul>
-<li><a href="/settings">Settings</a></li>
-<li><a href="/signin" aria-current="page">Sign-in</a></li>
-<li><a href="/health">Health</a></li>
-</ul></nav></header>
+</div></header>
 <main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Sign-in</h1>
+<div class="card" id="si-guard">
+<h2>Who guards the console now</h2>
+<p>Who guards the console could not be read just now.</p>
+</div>
 <div class="card" id="si-state">
 <h2>Two places name the sign-in provider, and only one may.</h2>
 <p>Both console.login_providers and console.login_settings_file are set, so the console does not start. Remove console.login_providers from the config and restart: then enter the issuer, the client ID and the client secret here (the secret is entered again; the old client secret file is not read any more).</p>

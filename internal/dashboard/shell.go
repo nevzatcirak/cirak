@@ -10,16 +10,10 @@ const siteHeader = `<header class="topbar"><div class="wrap bar">
 <nav aria-label="Main"><ul>
 {{range .Places}}<li><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a></li>
 {{end}}</ul></nav>
-<details class="menu" id="menu" open data-narrow="60rem"><summary>More</summary><div class="menu-body"><div class="menu-extra">
-{{if .Operator}}<span class="label" id="operator">{{.Operator}}</span>
-{{end}}{{if .TopLabel}}<span class="label" id="instance">{{.TopLabel}}</span>
-{{end}}{{with .TopBadge}}<span class="{{.Class}}" title="{{.Title}}">{{.Text}}</span>
-{{end}}<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
-</div></div></details>
-{{with .TopBadge}}{{if .Soon}}<span class="{{.Class}} tok-row" title="{{.Title}}">{{.Text}}</span>
-{{end}}{{end}}</div>{{with .Section}}<nav class="wrap subnav" aria-label="This place"><ul>
-{{range .}}<li><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a></li>
-{{end}}</ul></nav>{{end}}</header>
+{{if .AllProjects}}<a class="quiet" href="/projects">All projects</a>
+{{end}}{{with .DiskBadge}}<span class="{{.Class}} tok-row" title="{{.Title}}">{{.Text}}</span>
+{{end}}{{with .TopBadge}}{{if .Soon}}<span class="{{.Class}} tok-row" title="{{.Title}}">{{.Text}}</span>
+{{end}}{{end}}</div></header>
 `
 
 // The page shell of ADR-023 Amendment A1 (A1.3, A1.5): a skip link, a top bar with the destinations that
@@ -94,7 +88,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <h1 id="h-main">{{with .Home.Heading}}{{.}}{{else}}Overview{{end}}</h1>
 {{if .Home.Any}}<div class="home-grid{{if and .Home.Needs (or .Home.Working .Home.Finished)}} home-grid--two{{end}}">
 {{if .Home.Needs}}<div class="home-main"><ul class="needs" aria-label="What needs your yes">
-{{range .Home.Needs}}<li class="need">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div class="need-body"><h2 class="need-title">{{.Title}}</h2><p class="need-sub">{{.Sub}}</p>{{if .Link}}<p class="need-acts"><a class="btn btn--primary" href="{{.Href}}">{{.Link}}</a></p>{{end}}</div></li>
+{{range .Home.Needs}}<li class="need">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div class="need-body"><h2 class="need-title">{{.Title}}</h2><p class="need-sub">{{.Sub}}</p>{{if .Merge}}<p class="need-acts"><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Merge.Project}}" data-request="{{.Merge.Request}}" hidden>Merge</button> <button class="btn" type="button" data-merge="decline" data-project="{{.Merge.Project}}" data-request="{{.Merge.Request}}" hidden>Decline</button> <a class="btn" href="{{.Merge.SeeHref}}" rel="noopener noreferrer">See {{.Merge.FilesText}}</a> <span class="label">Commit <code>{{.Merge.Commit}}</code></span></p><p class="label" role="status" aria-live="polite" data-merge-result></p>{{else if .Link}}<p class="need-acts"><a class="btn btn--primary" href="{{.Href}}">{{.Link}}</a></p>{{end}}</div></li>
 {{end}}</ul>{{with $.Home.More}}<p class="label">{{.}}</p>{{end}}</div>{{end}}
 {{if or .Home.Working .Home.Finished}}<div class="home-side">{{if .Home.Working}}<section aria-labelledby="h-working"><h2 id="h-working" class="home-h">Working now</h2><ul class="hrows">
 {{range .Home.Working}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span><span class="hrow-quiet">{{.Quiet}}</span></span></a></li>
@@ -448,7 +442,8 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{end}}{{end}}
 </div>
 </section>{{end}}
-</main>
+{{if .SessionsFoot}}<p class="foot label" id="sessions-foot"><a href="/sessions">All sessions</a> <a href="/executions">Executions</a> <a href="/audit">Audit</a></p>
+{{end}}</main>
 {{range .Scripts}}<script src="{{.}}"></script>
 {{end}}</body>
 </html>

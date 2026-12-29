@@ -1,0 +1,176 @@
+package dashboard
+
+import (
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// MRG-2 (task #2476, ADR-022 A4 sections 2, 3 and 5): the console's side of merging from Chat at level "ask". The Home page lists a request that waits as a thing that needs a person's yes, with
+// Merge and Decline; the page of a project has the setting (off, or ask me each time) and the last requests. Everything here is text through html/template, the link to the files is built from
+// the repository's own name, and a request that is not of the closed shapes is left out.
+
+// ProjectMergeAsk is one request to merge as the Bridge tells it.
+type ProjectMergeAsk struct {
+	Project, Request, Workspace, Agent string
+	Title, Head, Org, Repo             string
+	State, Word, By                    string // State: pending, deciding, merged, declined, expired, failed or unknown; Word: the closed word of a failed one
+	At, Expires                        string // RFC 3339
+	PR, Files                          int
+}
+
+var (
+	askRequestShape = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	askOrgShape     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,38}$`)
+	askRepoShape    = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+	askWordShape    = regexp.MustCompile(`^merge_[a-z_]{1,32}$`)
+)
+
+const (
+	maxMergeAsks    = 10 // the requests a project's card lists
+	maxMergeSeen    = 8  // the requests Home asks about
+	mergeSettingTxt = "Merging pull requests from Chat. Off: Chat cannot merge. Ask me each time: when Chat wants to merge, Cirak shows you the request here and you press Merge or Decline."
+	mergeBeforeTxt  = "Before every merge Cirak checks that the pull request is one it opened for this project; that the commit is the one it pushed and the one Chat named; that every check GitHub requires that Cirak can read has passed, and nothing it can read is failing or still running; that it is not a draft; that it changes nothing under .github/ and no CODEOWNERS file; that it goes into the default branch only; and that GitHub itself says it can be merged. If Cirak cannot find out any of this, it does not merge. Your press authorises the merge and skips none of these: they run again."
+	mergeStolenTxt  = "What a tricked Chat could do with this on: ask. Nothing is merged without your press. What your press does: puts the agent's code on your default branch, where it runs in your repository's workflows with the repository's secrets, and it is what your next release builds. Read it first."
+	mergeCannotTxt  = "What Cirak cannot see: whether your own account may skip the repository's rules. The token is yours: if your account can bypass the ruleset, a merge that the rules would stop for another person might go through. Take your account out of the ruleset's exceptions for the default branch, or leave this off."
+)
+
+func okAsk(a ProjectMergeAsk) bool {
+	if !projectName(a.Project) || !askRequestShape.MatchString(a.Request) || !agentNameOK(a.Agent) || !agentNameOK(a.Workspace) || a.PR <= 0 || a.PR > 1<<31 || a.Files < 0 {
+		return false
+	}
+	if !askOrgShape.MatchString(a.Org) || !askRepoShape.MatchString(a.Repo) || a.Repo == "." || a.Repo == ".." || len(a.Head) < 7 || len(a.Head) > 64 || len(capHex(a.Head)) < 7 {
+		return false
+	}
+	if _, err := time.Parse(time.RFC3339, a.Expires); err != nil {
+		return false
+	}
+	return true
+}
+
+// seeHref is the link to the files of the pull request, built from the repository's name and its number, never taken from GitHub.
+func seeHref(a ProjectMergeAsk) string {
+	return "https://github.com/" + a.Org + "/" + a.Repo + "/pull/" + strconv.Itoa(a.PR) + "/files"
+}
+
+func filesText(n int) string {
+	switch n {
+	case 0:
+		return "No files"
+	case 1:
+		return "1 file"
+	}
+	return strconv.Itoa(clampInt(n, 0, 1<<20)) + " files"
+}
+
+// askTitle is the pull request's title for a card: text, one line, cut.
+func askTitle(a ProjectMergeAsk) string {
+	t := cleanJobTitle(a.Title)
+	if t == "" {
+		t = "Pull request #" + strconv.Itoa(a.PR)
+	}
+	return capText(t, 120)
+}
+
+type mergeAskView struct {
+	Project, Request, Title, Sub, FilesText, SeeHref string
+	Commit                                           string // the first 7 characters of the commit the click merges (FIX-2498, review #2499 P3-3)
+	Face, Letter                                     string
+	State, When, WhenISO                             string
+	Pending                                          bool
+}
+
+func askView(a ProjectMergeAsk, now time.Time) mergeAskView {
+	v := mergeAskView{Project: a.Project, Request: a.Request, Title: askTitle(a), FilesText: filesText(a.Files), SeeHref: seeHref(a), Pending: a.State == "pending"}
+	if c := capHex(a.Head); len(c) >= 7 {
+		v.Commit = c[:7]
+	}
+	v.Face, v.Letter = agentFace(a.Agent)
+	if t, err := time.Parse(time.RFC3339, a.At); err == nil {
+		v.WhenISO, v.When = t.UTC().Format(time.RFC3339), t.UTC().Format("2006-01-02 15:04")+" UTC"
+	}
+	switch a.State {
+	case "pending":
+		v.State = "Waiting for you"
+		v.Sub = "All the checks Cirak can read passed. The pull request changes " + strings.ToLower(filesText(a.Files)) + " in " + capText(a.Repo, 64) + ". Cirak checks it all again when you press Merge."
+	case "deciding":
+		v.State = "Being merged now"
+	case "merged":
+		v.State = "Merged"
+	case "declined":
+		v.State = "Declined"
+	case "expired":
+		v.State = "Nobody answered in 30 minutes: closed"
+	case "unknown":
+		v.State = "Not known whether it was merged: look at the pull request on GitHub"
+	case "failed":
+		v.State = "Not merged"
+		if askWordShape.MatchString(a.Word) {
+			v.State += ": " + strings.ReplaceAll(strings.TrimPrefix(a.Word, "merge_"), "_", " ")
+		}
+	default:
+		v.State = ""
+	}
+	return v
+}
+
+type pubMergeView struct {
+	Setting, Before, Stolen, Cannot string
+	Level, Method                   string // "off" or "ask"; the method of ask
+	Ask                             bool
+	Pending, Done                   []mergeAskView
+	FormOn, PublicOK                bool
+	ProjectName                     string
+}
+
+func pubMergeViewOf(project string, p *ProjectPublish, formOn bool, now time.Time) *pubMergeView {
+	if p == nil || !p.On {
+		return nil
+	}
+	v := &pubMergeView{Setting: mergeSettingTxt, Before: mergeBeforeTxt, Stolen: mergeStolenTxt, Cannot: mergeCannotTxt, Level: "off", Method: "squash", FormOn: formOn}
+	if p.Merge == "ask" {
+		v.Level, v.Ask = "ask", true
+		if p.MergeMethod == "merge" || p.MergeMethod == "rebase" {
+			v.Method = p.MergeMethod
+		}
+	}
+	n := 0
+	for _, a := range p.Asks {
+		a.Project = project // the page's own project: a request of another is never listed here
+		if n == maxMergeAsks || !okAsk(a) {
+			continue
+		}
+		n++
+		if a.State == "pending" {
+			v.Pending = append(v.Pending, askView(a, now))
+		} else if askView(a, now).State != "" {
+			v.Done = append(v.Done, askView(a, now))
+		}
+	}
+	return v
+}
+
+// homeMerges are the requests that wait for a yes, as the things Home asks about: the agent's face, the pull request's title, what Cirak checked, and Merge, Decline and the link to the files.
+func homeMerges(m ProjectPagesModel, now time.Time) (out []homeNeed, total int) {
+	for _, a := range m.Merges {
+		if a.State != "pending" || !okAsk(a) {
+			continue
+		}
+		if exp, err := time.Parse(time.RFC3339, a.Expires); err != nil || !now.Before(exp) {
+			continue
+		}
+		total++
+		if len(out) >= maxHomeNeeds {
+			continue
+		}
+		v := askView(a, now)
+		n := homeNeed{Title: v.Title, Sub: v.Sub, Merge: &homeMerge{Project: a.Project, Request: a.Request, SeeHref: v.SeeHref, FilesText: v.FilesText, Commit: v.Commit}}
+		n.FaceSrc, n.Letter = v.Face, v.Letter
+		if n.FaceSrc == "" && n.Letter == "" {
+			n.Letter = "!"
+		}
+		out = append(out, n)
+	}
+	return out, total
+}

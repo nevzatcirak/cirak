@@ -8,9 +8,11 @@ import (
 // View is the read model behind the workspace pages (ADR-038 A6 TF1a): what the console shows of one workspace. It holds names, states, counts and times and nothing else: no path, no
 // receipt, no container name, no mount, no daemon text. Name is the closed-set basename of the root, or the ID when the root's name is not in that set.
 type View struct {
-	ID       ID
-	Name     string
-	Template string
+	ID   ID
+	Name string
+	// Workspace is the workspace's own name in its project ("main", "b"); Name is the folder it works in, which two workspaces of one project share.
+	Workspace string
+	Template  string
 
 	Record      Status // the Bridge's record
 	Daemon      Status // the provider's word; StatusUnknown when it could not be read
