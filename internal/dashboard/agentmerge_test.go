@@ -30,7 +30,7 @@ func TestFit3TheChangesTabHasTheWaitingRequestsCard(t *testing.T) {
 	for _, want := range []string{
 		`data-merge="merge" data-project="login-keycloak" data-request="` + askID + `" hidden>Merge</button>`,
 		`data-merge="decline" data-project="login-keycloak" data-request="` + askID + `" hidden>Decline</button>`,
-		"Commit <code>0123456</code>",
+		"Merge brings the commit <code>0123456</code>.",
 		"All the checks Cirak can read passed.", `data-merge-result`, `<script src="/dashboard-merge.js"></script>`, "Open in VS Code",
 	} {
 		if !strings.Contains(body, want) {

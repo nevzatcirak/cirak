@@ -47,10 +47,9 @@ func TestS2SettingsIsOnePageOfSevenRowsInTheApprovedOrder(t *testing.T) {
 		t.Errorf("rows: %s", got)
 	}
 	for _, want := range []string{
-		`<a class="srow" href="/signin"><span class="sname">Signing in</span><span class="sval">On, login.example.org</span></a>`,
+		`<a class="srow" href="/signin"><span class="sname">Signing in</span><span class="sval">login.example.org</span></a>`,
 		`<a class="srow" href="/settings/publishing"><span class="sname">GitHub publishing</span><span class="sval">On for api</span></a>`,
 		`<a class="srow" href="/profiles"><span class="sname">Accounts for agents</span><span class="sval">Claude, OpenCode</span></a>`,
-		`<p class="label"><a href="/health">The server's own checks</a></p>`,
 		`<details class="theme-row"><summary class="srow"><span class="sname">Appearance</span><span class="sval" id="theme-now">Follows your device</span></summary>`, `<p class="snote theme-pick" id="theme-pick" hidden>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -83,7 +82,7 @@ func TestS2SettingsOnlyHasTheRowsThatExistAndSaysSoWhenAHelperFails(t *testing.T
 			t.Errorf("a bare console has the row %s", gone)
 		}
 	}
-	for _, kept := range []string{"set-appearance", `href="/health"`} {
+	for _, kept := range []string{"set-appearance"} {
 		if !strings.Contains(body, kept) {
 			t.Errorf("a bare console lacks %s", kept)
 		}
@@ -194,9 +193,9 @@ func TestS2TheWorkersRowIsDrawnOnlyWhereThePageExists(t *testing.T) {
 func TestS2TheServerHealthRowIsAReadingOfTheBridge(t *testing.T) {
 	row := func(src Source) string {
 		_, body := settingsGet(t, NewHandlerOptions(src, nil, Options{}), "/settings")
-		if !strings.Contains(body, `<li id="set-health">`) { // CONSOLE-FIT-5: a reading that was not made leaves the row away, and the foot links the page
-			if !strings.Contains(body, `href="/health"`) {
-				t.Error("no row and no link to the server's checks")
+		if !strings.Contains(body, `<li id="set-health">`) { // CONSOLE-FIT-5/6: a reading that was not made leaves the row away (and no foot link: CONSOLE-FIT-6)
+			if strings.Contains(body, "own checks") {
+				t.Error("the foot link of the server's checks is back")
 			}
 			return "(away)"
 		}

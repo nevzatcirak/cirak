@@ -25,7 +25,7 @@ func TestFit5HistoryNamesTheWorkspaceAndWritesTheJobsOnTheBars(t *testing.T) {
 		`<text class="hseg-words" x="6" y="50%">Testing with Keycloak</text>`,
 		`<text class="hseg-words" x="6" y="50%">Found the cause and fixed it</text>`,
 		`<details class="hist-pick"><summary>Another day</summary><form method="get" action="/history">`,
-		`<p class="label hist-date" data-utc-day>2026-12-29, by the UTC day</p>`,
+		`<p class="label hist-date" data-utc-day="2026-12-29T00:00:00Z" data-date="2026-12-29">2026-12-29, by the UTC day</p>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %s", want)
@@ -49,8 +49,8 @@ func TestFit5HistoryNamesTheWorkspaceAndWritesTheJobsOnTheBars(t *testing.T) {
 		}
 	}
 	// the window is 18:00 to now (21:00): 18:10 is 5.56% of it, the hours are marked, the right end says Now; Kindi runs now, Hopper waits now
-	for _, want := range []string{`<svg x="5.56%"`, `<text x="0.00%" y="70%">18:00</text><text x="33.33%" y="70%">19:00</text><text x="66.67%" y="70%">20:00</text><text x="100%" y="70%" text-anchor="end">Now</text>`,
-		`<line class="tl-base" x1="33.33%" y1="0" x2="33.33%" y2="100%"/>`, `<span class="label">UTC</span>`} {
+	for _, want := range []string{`<svg x="5.56%"`, `<text x="0.00%" y="70%" data-at="2026-12-29T18:00:00Z">18:00</text><text x="33.33%" y="70%" data-at="2026-12-29T19:00:00Z">19:00</text><text x="66.67%" y="70%" data-at="2026-12-29T20:00:00Z">20:00</text><text x="100%" y="70%" text-anchor="end">Now</text>`,
+		`<line class="tl-base" x1="33.33%" y1="0" x2="33.33%" y2="100%"/>`, `<span><span class="label" data-utc>UTC</span></span><svg class="hlane-ticks">`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %s", want)
 		}
@@ -68,7 +68,7 @@ func TestFit5HistoryWritesNoWordsForAWaitOrASessionNoAgentOwns(t *testing.T) {
 		t.Errorf("a session no agent owns has words on its bar: %s", other)
 	}
 	kindi := lanes[:strings.LastIndex(lanes, `<li class="hlane">`)]
-	if !strings.Contains(kindi, `<rect class="ob-waiting" width="100%" height="100%" rx="4"/><text class="hseg-words" x="6" y="50%">Waits for you</text>`) {
+	if !strings.Contains(kindi, `<rect class="ob-waiting" width="100%" height="100%" rx="4"/><text class="hseg-words" x="6" y="50%">Asked for a permission</text>`) {
 		t.Errorf("the wait does not say it waits: %s", kindi)
 	}
 }
@@ -103,20 +103,46 @@ func TestFit5TheWorkspaceOfARootIsNeverGuessed(t *testing.T) {
 
 func TestFit5HistorySentencesAreNotUnderlinedAndTheWordsAreForADesktop(t *testing.T) {
 	css := mustAsset(t, "assets/dashboard.css")
-	for _, want := range []string{".hevents a { color: inherit; text-decoration: none; }", ".hseg-words { display: none; }"} {
+	for _, want := range []string{".hevents a { color: inherit; }", "a { color: var(--text); text-decoration: none;", "a:hover, a:focus-visible, .label a, .soon a { text-decoration: underline; }", ".hseg-words { display: none; }"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("dashboard.css lacks %s", want)
 		}
 	}
 }
 
-func TestFit5TheUTCDayIsSaidOnlyToAReaderOutsideUTC(t *testing.T) {
-	dom := withID(node("main", nil, withID(node("p", map[string]string{"data-utc-day": ""}), "utc")), "content")
-	for tz, hidden := range map[string]bool{"UTC": true, "Etc/UTC": true, "Europe/Istanbul": false, "America/New_York": false} {
-		res := runJS(t, map[string]any{"dom": dom, "scripts": []string{scriptTime}, "tz": tz, "steps": []any{map[string]any{"read": []string{"utc"}}}})
-		if res.el(t, 0, "utc").Hidden != hidden {
-			t.Errorf("%s: hidden %v, want %v", tz, !hidden, hidden)
+// CONSOLE-FIT-6: with the script the reader's zone is known: every time is written in it, 24 hours, "UTC" goes, and the day line says when the UTC day starts in the reader's time
+// (nothing more for a reader in UTC).
+func TestFit6TheScriptWritesTheReadersTimeAndDropsUTC(t *testing.T) {
+	dom := withID(node("main", nil,
+		withID(node("p", map[string]string{"data-utc-day": "2026-12-29T00:00:00Z", "data-date": "2026-12-29"}), "day"),
+		withID(withText(node("span", map[string]string{"data-utc": ""}), "UTC"), "utc"),
+		withID(withText(node("text", map[string]string{"data-at": "2026-12-29T18:00:00Z"}), "18:00"), "tick"),
+		withID(withText(node("time", map[string]string{"datetime": "2026-12-29T20:41:00Z", "data-loc": "t"}), "20:41 UTC"), "t"),
+		withID(withText(node("time", map[string]string{"datetime": "2026-12-29T20:41:00Z", "data-loc": "dt"}), "x"), "dt"),
+	), "content")
+	read := []string{"day", "utc", "tick", "t", "dt"}
+	for _, c := range []struct{ tz, day, tick, tm, dt string }{
+		{"UTC", "2026-12-29", "18:00", "20:41", "12/29/2026, 20:41"},
+		{"Europe/Istanbul", "2026-12-29, from 03:00 to 03:00 your time", "21:00", "23:41", "12/29/2026, 23:41"},
+		{"America/New_York", "2026-12-29, from 19:00 to 19:00 your time", "13:00", "15:41", "12/29/2026, 15:41"},
+	} {
+		res := runJS(t, map[string]any{"dom": dom, "scripts": []string{scriptTime}, "tz": c.tz, "steps": []any{map[string]any{"read": read}}})
+		if got := res.el(t, 0, "day").Text; got != c.day {
+			t.Errorf("%s: the day line says %q, want %q", c.tz, got, c.day)
 		}
+		if !res.el(t, 0, "utc").Hidden {
+			t.Errorf("%s: UTC is still said", c.tz)
+		}
+		for id, want := range map[string]string{"tick": c.tick, "t": c.tm, "dt": c.dt} {
+			if got := res.el(t, 0, id).Text; got != want {
+				t.Errorf("%s: %s says %q, want %q (24 hours, the reader's zone)", c.tz, id, got, want)
+			}
+		}
+	}
+	// a time the script cannot read keeps the server's words
+	bad := withID(node("main", nil, withID(withText(node("time", map[string]string{"datetime": "soon", "data-loc": "t"}), "20:41 UTC"), "t")), "content")
+	if res := runJS(t, map[string]any{"dom": bad, "scripts": []string{scriptTime}, "steps": []any{map[string]any{"read": []string{"t"}}}}); res.el(t, 0, "t").Text != "20:41 UTC" {
+		t.Error("an unreadable time was rewritten")
 	}
 }
 
@@ -135,6 +161,10 @@ func TestFit5AMarkAtTheEndOfTheDayStaysInIt(t *testing.T) {
 	}
 	if n != 2 {
 		t.Errorf("%d bars", n)
+	}
+	// CONSOLE-FIT-6: the right end of another day is an hour, which the script writes in the reader's zone
+	if !strings.Contains(body, `<text x="100%" y="70%" text-anchor="end" data-at="2026-12-29T00:00:00Z">24:00</text>`) {
+		t.Error("the end of the day carries no time for the script")
 	}
 }
 

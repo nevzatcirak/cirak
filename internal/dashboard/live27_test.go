@@ -96,7 +96,7 @@ func TestLive27SigningInIsByYourProxyWithoutALoginOfItsOwn(t *testing.T) {
 	}{
 		"off":    {LoginPageModel{Mode: "proxy"}, "By your proxy"},
 		"setup":  {LoginPageModel{Mode: "proxy", Setup: true}, "By your proxy"},
-		"on":     {LoginPageModel{Mode: "both", State: "on", SignIn: true, Issuer: "id.example.org"}, "On, id.example.org"},
+		"on":     {LoginPageModel{Mode: "both", State: "on", SignIn: true, Issuer: "id.example.org"}, "id.example.org"}, // CONSOLE-FIT-6: the provider, not "On, …"
 		"onOnly": {LoginPageModel{Mode: "oidc", ReadAs: "oidc", State: "on", SignIn: true}, "On"},
 	} {
 		h := NewHandlerOptions(NullSource{}, nil, Options{Signin: fakeSignin{m: c.m}})

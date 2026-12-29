@@ -355,12 +355,14 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{else if .Agent}}{{with .Agent}}{{if .Tab}}<p class="back"><a href="{{.Href}}">{{.Name}}</a></p>
 <h1 id="h-main" class="agent-big">{{.ChangesTitle}}</h1>
 {{with .Work}}{{if .Answer}}<p class="agent-sum">{{.Answer}}</p>{{end}}{{if .Changes}}<ul class="hrows agent-rows" aria-label="Changed files">{{range .Changes}}<li class="hrow"><span class="hrow-text">{{.Path}}</span>{{if .Value}}<span class="hrow-when">{{.Value}}</span>{{end}}</li>{{end}}</ul>{{end}}{{if .ChangesMore}}<p class="label">{{.ChangesMore}} more files are not listed.</p>{{end}}{{end}}
-{{else}}<p class="back"><a href="/">Back to home</a></p>
-<header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="88" height="88">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{if .Craft}}<p class="agent-line">{{.Craft}}, in <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{else}}<p class="agent-line">In <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{end}}<p class="agent-state">{{.State}}{{if .LastISO}}. Last ran <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div></header>
+{{else}}<div class="agent-top"><p class="back"><a href="/">Back to home</a></p>
+<header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="88" height="88">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{if .Craft}}<p class="agent-line">{{.Craft}}, in <a href="{{.ProjectHref}}">{{.Workspace}}</a></p>{{else}}<p class="agent-line">In <a href="{{.ProjectHref}}">{{.Workspace}}</a></p>{{end}}<p class="agent-state">{{.State}}{{if .LastISO}}. Last ran <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div></header></div>
 {{if .ChangesLabel}}<nav class="agent-tabs" aria-label="{{.Name}}"><a href="{{.Href}}" aria-current="page">What it did</a><a href="{{.Href}}?tab=changes">{{.ChangesLabel}}</a></nav>{{end}}
 {{if .Job}}<div class="agent-job"><p class="label">Its job, from Chat</p><p>{{.Job}}</p></div>{{end}}
 {{with .Work}}{{if .Answer}}<p>{{.Answer}}</p>{{end}}{{if .Steps}}<ul class="hrows agent-rows" aria-label="What it did">{{range .Steps}}<li class="hrow"><span class="hrow-text">{{.Text}}</span>{{if .Value}}<span class="hrow-when">{{.Value}}</span>{{end}}</li>{{end}}</ul>{{end}}{{if .Now}}<p class="agent-now">{{.Now}}</p>{{end}}{{end}}
-{{end}}{{$merge := and .Tab .Merge}}{{if or .EditorHref .Acts $merge}}<footer class="agent-acts">{{if $merge}}{{with .Merge}}<div class="need-body"><p class="need-sub">{{.Sub}}</p><p class="need-acts"><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Project}}" data-request="{{.Request}}" hidden>Merge</button> <button class="btn" type="button" data-merge="decline" data-project="{{.Project}}" data-request="{{.Request}}" hidden>Decline</button> <span class="label">Commit <code>{{.Commit}}</code></span></p><p class="label" role="status" aria-live="polite" data-merge-result></p></div>{{end}}{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{if not .Tab}}{{template "wsacts" .Acts}}{{end}}</footer>{{end}}{{end}}
+{{end}}{{$merge := and .Tab .Merge}}{{if $merge}}{{with .Merge}}<details class="merge-why"><summary>What Cirak checks</summary>{{if .Sub}}<p class="label">{{.Sub}}</p>{{end}}<p class="label">Merge brings the commit <code>{{.Commit}}</code>.</p></details>
+<p><button class="btn-quiet" type="button" data-merge="decline" data-project="{{.Project}}" data-request="{{.Request}}" hidden>Decline</button></p>
+{{end}}{{end}}{{if or .EditorHref .Acts $merge}}<footer class="agent-acts">{{if $merge}}{{with .Merge}}<p class="agent-acts-line">All checks passed</p><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Project}}" data-request="{{.Request}}" hidden>Merge</button>{{end}}{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{if not .Tab}}{{template "wsacts" .Acts}}{{end}}{{if $merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{end}}</footer>{{end}}{{end}}
 {{else if .One}}<p class="back"><a href="/projects">All projects</a></p>
 <h1 id="h-main">{{.One.Name}}</h1>
 <p class="label">{{if .One.Counts}}{{.One.Counts}} · {{end}}{{.One.Remote}}{{if .One.State}} · {{.One.State}}{{end}}</p>
@@ -433,7 +435,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{range .NoProject}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.State}}</span></a></li>
 {{end}}</ul>
 {{end}}{{end}}</section>
-{{if and .Workspaces (not .Note)}}<p class="foot label" id="projects-foot"><a href="/workspaces">Workspaces</a></p>
+{{if and .Workspaces (not .Note) (not .Agent)}}<p class="foot label" id="projects-foot"><a href="/workspaces">Workspaces</a></p>
 {{end}}</main>
 {{if .Script}}<script src="/{{.ScriptName}}"></script>
 {{end}}{{if .TimeScript}}<script src="/` + scriptTime + `"></script>

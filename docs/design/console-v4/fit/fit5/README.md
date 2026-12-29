@@ -3,11 +3,7 @@
 Approved on the left, the real page on the right, rendered from the fixture of `internal/dashboard/fit_fixture_test.go` (`FITPORT=… go test -run '^TestFitServe$'`), invented data only.
 The approved phone screens are `s1/approved/C-Settings-390.png` and `C-History-390.png`; the approved desktop History is `C-History.html` rendered at 1280.
 
-| Picture | Shows |
-| --- | --- |
-| `Settings-light-390-vs-C-Settings-390.png`, `Settings-dark-…` | the yellow block of a Claude login that ends in 9 days, "On for cirak", "Claude, OpenCode", Appearance "Follows your device" |
-| `History-light-390-vs-C-History-390.png`, `History-dark-…` | the phone: the workspace under each name, the window of the busy hours, "Another day" folded |
-| `History-light-1280-vs-C-History-1280.png`, `History-dark-…` | the desktop: the jobs' words on the bars, the job running now strong, a wait yellow with "Waits for you" |
+The pictures of FIT-5 are replaced by those of CONSOLE-FIT-6 in [`../fit6/`](../fit6/README.md); the notes below stay, and FIT-6 lists what it changed.
 
 ## Settings
 

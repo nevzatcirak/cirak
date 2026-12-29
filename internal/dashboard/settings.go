@@ -93,8 +93,6 @@ type settingsPage struct {
 	topBar
 	Rows  []settingsRow
 	Login *loginAlert // CONSOLE-FIT-5: the yellow block of a Claude login that ends within 14 days
-	// HealthFoot: the Server health row is away (its reading was not made), so a quiet line at the foot links the page of the server's checks.
-	HealthFoot bool
 }
 
 // loginAlert is the block above the rows when an agent's Claude login ends soon: what happens, by when, and the one thing to do.
@@ -185,6 +183,16 @@ func publishingOnFor(rows []ProjectPageRow) string {
 	return "On for " + strings.Join(on, ", ")
 }
 
+// providerName is the sign-in provider as a person names it: an issuer host of one word with its first letter capital ("keycloak" is "Keycloak"), any other host as it is.
+func providerName(host string) string {
+	host = capText(host, 60)
+	if strings.Contains(host, ".") || host == "" {
+		return host
+	}
+	r := []rune(host)
+	return strings.ToUpper(string(r[:1])) + string(r[1:])
+}
+
 // healthRead says the Server health word is a reading that was made: anything else leaves the row away (CONSOLE-FIT-5).
 func healthRead(w string) bool {
 	for _, not := range []string{"No data from the Bridge", "Could not be read just now", "Not read yet"} {
@@ -204,7 +212,7 @@ func (d *dash) settingsHandler() http.Handler {
 			if m, err := d.signin.LoginPage(ctx); err == nil {
 				switch {
 				case m.SignIn && m.Issuer != "":
-					val = "On, " + capText(m.Issuer, 60)
+					val = providerName(m.Issuer) // CONSOLE-FIT-6 (C-Settings): the way people sign in, "Keycloak", not "On, keycloak"
 				case m.SignIn:
 					val = "On"
 				default:
@@ -244,8 +252,6 @@ func (d *dash) settingsHandler() http.Handler {
 		// yet, so their row is away; Server health is shown only when the Bridge's own reading was made.
 		if hw := d.healthWord(ctx); healthRead(hw) {
 			v.Rows = append(v.Rows, settingsRow{ID: "set-health", Name: "Server health", Value: hw, Href: "/health"})
-		} else {
-			v.HealthFoot = true // the page of the server's checks stays one quiet line away (CONSOLE-FIT-1: no address is lost)
 		}
 		v.Rows = append(v.Rows, settingsRow{ID: "set-appearance", Name: "Appearance", Value: "Follows your device", Theme: true})
 		// what the more menu of the header held: who is signed in, which Bridge this is, the token's date (CONSOLE-FIT-1)
@@ -293,8 +299,7 @@ var settingsTemplate = template.Must(template.New("settings").Parse(`<!doctype h
 {{if .Command}}<p class="label snote">{{.Help}} <code>{{.Command}}</code></p>
 {{end}}{{end}}</li>
 {{end}}</ul>
-{{if .HealthFoot}}<p class="label"><a href="/health">The server's own checks</a></p>
-{{end}}</section>
+</section>
 </main>
 </body>
 </html>

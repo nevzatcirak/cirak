@@ -66,7 +66,7 @@ type histLane struct {
 
 type histEvent struct{ When, WhenISO, Text, Href string }
 
-type histTick struct{ X, Label string }
+type histTick struct{ X, Label, At string } // At: the tick's time, RFC 3339, which the time script writes in the reader's zone
 
 type histPage struct {
 	Title string
@@ -79,6 +79,8 @@ type histPage struct {
 	Lanes            []histLane
 	Ticks            []histTick // the hours of the window, in percent of it
 	End              string     // the window's right end: "Now" on today, else its hour
+	EndAt            string     // the right end's time when it is an hour, for the time script; "" for Now
+	DayAt            string     // 00:00 UTC of the day, RFC 3339: the time script says when the day starts in the reader's zone
 	Events           []histEvent
 	More             string
 	Empty            bool
@@ -130,7 +132,7 @@ func (d *dash) historyHandler() http.Handler {
 		now := d.now().UTC()
 		day, valid := parseHistoryDay(r.URL.Query().Get("day"), now)
 		v := histPage{Title: "History - Cirak", topBar: d.topBarFor(ctx, "history")}
-		v.DayName, v.DayDate = day.Weekday().String(), day.Format("2006-01-02")
+		v.DayName, v.DayDate, v.DayAt = day.Weekday().String(), day.Format("2006-01-02"), day.Format(time.RFC3339)
 		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 		v.Max, v.Min, v.Value = today.Format("2006-01-02"), today.AddDate(0, 0, -(historyDays-1)).Format("2006-01-02"), v.DayDate
 		if day.AddDate(0, 0, -1).After(today.AddDate(0, 0, -historyDays)) {
@@ -178,9 +180,11 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 	// who: a session of the list that is an agent's gives the agent's name and project; the link to a job only for a session this Bridge still lists
 	who := map[string]histWho{}
 	href := map[string]string{}
+	var asks map[string]bool
 	if sessions, err := d.src.Sessions(ctx); err == nil {
 		rows, _ := d.listRows(sessions)
-		places := d.agentPlaces(ctx)
+		var places agentPlaceList
+		places, asks = d.agentPlaces(ctx)
 		for i, r := range rows {
 			k := r.Harness + ":" + r.ID
 			if r.Href != "" {
@@ -338,6 +342,9 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 		}
 	}
 	lo, hi, v.End = histWindow(lo, hi, day, end, now)
+	if v.End != "Now" {
+		v.EndAt = hi.UTC().Format(time.RFC3339)
+	}
 	x := func(t time.Time) float64 {
 		if t.Before(lo) {
 			t = lo
@@ -370,8 +377,12 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 			case strings.HasPrefix(l.who.key, "session:"):
 			case s.class == "ob-running":
 				words = capText(s.words, 80)
+			case s.class == "ob-waiting" && s.now && l.who.workspace != "" && asks[l.who.workspace+"/"+l.who.face]:
+				words = "Pull request, waits for you" // C-History: the wait says what it waits for, not the job again
+			case s.class == "ob-waiting" && s.now:
+				words = "Asks for a permission"
 			case s.class == "ob-waiting":
-				words = "Waits for you" // C-History: the wait says what it waits for, not the job again
+				words = "Asked for a permission"
 			}
 			hl.Segs = append(hl.Segs, histSeg{X: fmt.Sprintf("%.2f", x0), W: fmt.Sprintf("%.2f", wd), Class: s.class, Words: words, Now: s.now})
 		}
@@ -385,7 +396,7 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 		}
 	}
 	for _, t := range histTicks(lo, hi) {
-		v.Ticks = append(v.Ticks, histTick{X: fmt.Sprintf("%.2f", x(t)), Label: t.UTC().Format("15:04")})
+		v.Ticks = append(v.Ticks, histTick{X: fmt.Sprintf("%.2f", x(t)), Label: t.UTC().Format("15:04"), At: t.UTC().Format(time.RFC3339)})
 	}
 	// the list: the newest first, as the approved screen has it
 	for i, j := 0, len(events)-1; i < j; i, j = i+1, j-1 {
@@ -474,13 +485,20 @@ type agentPlace struct{ id, dir, name string }
 type agentPlaceList []agentPlace
 
 // agentPlaces lists the workspaces of the projects with their agents' directories, to name the workspace a session ran in; a source that cannot be read gives none.
-func (d *dash) agentPlaces(ctx context.Context) agentPlaceList {
+// The second answer are the agents for whom a request to merge waits now, by "<workspace>/<agent>" (CONSOLE-FIT-6: the bar that waits says for what).
+func (d *dash) agentPlaces(ctx context.Context) (agentPlaceList, map[string]bool) {
 	if d.projects == nil {
-		return nil
+		return nil, nil
 	}
 	m, err := d.projects.ProjectPages(ctx)
 	if err != nil {
-		return nil
+		return nil, nil
+	}
+	asks := map[string]bool{}
+	for _, a := range m.Merges {
+		if askWaits(a, d.now()) {
+			asks[a.Workspace+"/"+a.Agent] = true
+		}
 	}
 	var out agentPlaceList
 	for _, r := range m.Rows {
@@ -492,7 +510,7 @@ func (d *dash) agentPlaces(ctx context.Context) agentPlaceList {
 			}
 		}
 	}
-	return out
+	return out, asks
 }
 
 // of names the workspace of a session's root: the one whose ID and agent directory end the root (".../<ws id>/work/kindi"), else the one agent directory that ends it when
@@ -533,15 +551,15 @@ var histTemplate = template.Must(template.New("history").Parse(`<!doctype html>
 <a class="skip" href="#content">Skip to content</a>
 ` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards hist">
-<h1 id="h-main">{{.DayName}}</h1>
-<p class="label hist-date" data-utc-day>{{.DayDate}}, by the UTC day</p>
-<p class="hist-days">{{with .Prev}}<a class="btn" href="{{.Href}}">{{.Label}}</a>{{end}}{{with .Next}}<a class="btn" href="{{.Href}}">{{.Label}}</a>{{end}}<a class="btn" href="/sessions">Everything an agent did</a></p>
+<div class="hist-top"><h1 id="h-main">{{.DayName}}</h1>
+<p class="hist-days">{{with .Prev}}<a class="btn" href="{{.Href}}">{{.Label}}</a>{{end}}{{with .Next}}<a class="btn" href="{{.Href}}">{{.Label}}</a>{{end}}<a class="btn" href="/sessions">Everything an agent did</a></p></div>
+<p class="label hist-date" data-utc-day="{{.DayAt}}" data-date="{{.DayDate}}">{{.DayDate}}, by the UTC day</p>
 <details class="hist-pick"><summary>Another day</summary><form method="get" action="/history"><label for="hday">Day</label> <input id="hday" class="input" type="date" name="day" value="{{.Value}}" min="{{.Min}}" max="{{.Max}}"> <button class="btn" type="submit">Show</button></form></details>
 {{range .Notes}}<p class="label hist-note">{{.}}</p>
 {{end}}{{if .Off}}<div class="state"><h2>No History to show</h2><p>{{.Off}}</p></div>
 {{else if .Empty}}<p>Nothing ran on this day.</p>
 {{else}}<ul class="hlanes" aria-label="The day, one line for each agent">
-<li class="hlane hlane-axis" aria-hidden="true"><span></span><span class="label">UTC</span><svg class="hlane-ticks">{{range .Ticks}}<text x="{{.X}}%" y="70%">{{.Label}}</text>{{end}}<text x="100%" y="70%" text-anchor="end">{{.End}}</text></svg></li>
+<li class="hlane hlane-axis" aria-hidden="true"><span></span><span><span class="label" data-utc>UTC</span></span><svg class="hlane-ticks">{{range .Ticks}}<text x="{{.X}}%" y="70%" data-at="{{.At}}">{{.Label}}</text>{{end}}<text x="100%" y="70%" text-anchor="end"{{with .EndAt}} data-at="{{.}}"{{end}}>{{.End}}</text></svg></li>
 {{range .Lanes}}<li class="hlane">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hlane-who"><span class="sname">{{.Name}}</span>{{if .Where}}<span class="label">{{.Where}}</span>{{end}}</span><svg class="hlane-bar" role="img" aria-label="{{.Name}} over the day"><line class="tl-base" x1="0" y1="50%" x2="100%" y2="50%"/>{{range $.Ticks}}<line class="tl-base" x1="{{.X}}%" y1="0" x2="{{.X}}%" y2="100%"/>{{end}}{{range .Segs}}<svg x="{{.X}}%" width="{{.W}}%" height="100%"{{if .Now}} class="hseg-now"{{end}}><rect class="hseg-bg" width="100%" height="100%" rx="4"/><rect class="{{.Class}}" width="100%" height="100%" rx="4"/>{{with .Words}}<text class="hseg-words" x="6" y="50%">{{.}}</text>{{end}}</svg>{{end}}</svg></li>
 {{end}}</ul>
 <ol class="hevents" aria-label="What happened">

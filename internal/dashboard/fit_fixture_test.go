@@ -38,6 +38,9 @@ func fitProjects(now time.Time) ProjectPagesModel {
 	m := projectModel()
 	m.Rows = []ProjectPageRow{projectRow("cirak")}
 	m.Rows[0].PublishOn = true
+	// CONSOLE-FIT-6: Hopper's pull request waits for the person's yes, as on C-History and C-Changes
+	m.Merges = []ProjectMergeAsk{{Project: "cirak", Request: "0123456789abcdef0123456789abcdef", Workspace: "stuck-worker", Agent: "hopper", Title: "Stop a second Cirak before it touches the running one",
+		Head: "0123456789abcdef", Org: "nevzatcirak", Repo: "cirak", State: "pending", At: now.Add(-19 * time.Minute).Format(time.RFC3339), Expires: now.Add(11 * time.Minute).Format(time.RFC3339), PR: 7, Files: 3}}
 	m.Publish = &PublishPage{OperatorOn: true, SameUser: true, TokenSet: true, TokenExpires: "2027-01-31"}
 	m.Rows[0].Workspaces = []ProjectWorkspaceRow{
 		{Name: "login-keycloak", State: "running", ID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", Agents: []ProjectAgentRow{
@@ -73,7 +76,8 @@ func fitHandler(hosts ...string) http.Handler {
 		Workspaces:      &fakeWorkspaces{model: WorkspacesModel{Now: now}},
 		AgentWorkspaces: []AgentWorkspace{{Path: "/work/hopper", Label: "hopper", Project: "cirak"}, {Path: "/work/kindi", Label: "kindi", Project: "cirak"}, {Path: "/work/sinan", Label: "sinan", Project: "cirak"}, {Path: "/work/popper", Label: "popper", Project: "cirak"}},
 	}
-	return NewHandlerOptions(&fakeSource{rows: fitSessions()}, hosts, o) // no hosts: any (the tests); DefaultHosts for a browser
+	health := Health{Reach: []Reachability{{Harness: "opencode", State: "reachable"}, {Harness: "claudecode", State: "reachable"}}} // CONSOLE-FIT-6: "Server health: All good"
+	return NewHandlerOptions(&fakeSource{rows: fitSessions(), health: health}, hosts, o)                                            // no hosts: any (the tests); DefaultHosts for a browser
 }
 
 // TestFitServe serves the fixture for the picture script; it is skipped unless FITPORT is set.
