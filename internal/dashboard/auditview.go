@@ -108,7 +108,7 @@ func (d *dash) auditPageHandler() http.Handler {
 			return
 		}
 		p.AuditOn = true
-		entries := d.audit.Entries()
+		entries := d.auditFor(r.Context())
 		pages := (len(entries) + auditPageSize - 1) / auditPageSize
 		if pages < 1 {
 			pages = 1
