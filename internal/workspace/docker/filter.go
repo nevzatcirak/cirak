@@ -300,7 +300,7 @@ func (f *Filter) mount(m any) string {
 	if f.rule("mount-target") && !filterTargetOK(tgt) {
 		return "mount-target"
 	}
-	if f.rule("mount-link") && f.rootDir != "" && !noSymlinkBelow(f.rootDir, src) {
+	if f.rule("mount-link") && f.rootDir != "" && !isApps && !noSymlinkBelow(f.rootDir, src) { // the parts directory is outside the state tree and read-only: not the tree Cirak writes
 		return "mount-link"
 	}
 	return ""

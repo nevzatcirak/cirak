@@ -383,3 +383,33 @@ func TestEveryCreateBodyTheProviderBuildsPassesTheFilter(t *testing.T) {
 		}
 	}
 }
+
+// With the link check on (the production setting), the read-only parts directory outside the state tree is not looked at as part of it, and a plain tree under the state passes: found by the
+// real-Docker run, where every create was refused by "mount-link" because the apps source is not below the root.
+func TestTheLinkCheckLooksAtTheStateTreeAndNotAtThePartsDirectory(t *testing.T) {
+	base := t.TempDir()
+	st := filepath.Join(base, "state")
+	apps := filepath.Join(base, "apps")
+	for _, d := range []string{filepath.Join(st, string(wsA), "work"), apps} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := NewFilter(st, apps, st)
+	body := func(src, tgt string, ro bool) []byte {
+		return []byte(filterJSON(map[string]any{"Image": "x/y@sha256:" + strings.Repeat("e", 64), "User": "70000",
+			"HostConfig": map[string]any{"NetworkMode": "none", "CapDrop": []any{"ALL"}, "ReadonlyRootfs": true,
+				"Mounts": []any{map[string]any{"Type": "bind", "Source": src, "Target": tgt, "ReadOnly": ro}}}}))
+	}
+	q := "name=cirak-ws-" + string(wsA)
+	if why := f.Admit("POST", "/v1.52/containers/create", q, body(apps, AppsMount, true)); why != "" {
+		t.Errorf("the parts directory: refused by %q", why)
+	}
+	if why := f.Admit("POST", "/v1.52/containers/create", q, body(filepath.Join(st, string(wsA), "work"), "/work", false)); why != "" {
+		t.Errorf("a plain tree: refused by %q", why)
+	}
+	// and the parts directory is admitted only read-only at its own target, never as another mount
+	if why := f.Admit("POST", "/v1.52/containers/create", q, body(apps, "/work", false)); why != "mount-source" {
+		t.Errorf("the parts directory read-write at /work: %q, want mount-source", why)
+	}
+}
