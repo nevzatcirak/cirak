@@ -20,6 +20,7 @@ type Published struct {
 	Commit    string // the first 12 hex digits of the last commit the Bridge pushed (or of the tip a crash left pending)
 	At        string // RFC 3339
 	Pending   bool   // the push was started and its end was not recorded
+	Branch    string // the branch on GitHub (D168): the entry's own name, or cirak/<workspace>/<agent> for one of before
 }
 
 // MaxPublishedListed bounds what a card reads.
@@ -51,7 +52,7 @@ func ListPublished(registryDir, project string, max int) ([]Published, error) {
 		if len(c) > 12 {
 			c = c[:12]
 		}
-		out = append(out, Published{Workspace: e.Name, Agent: k[i+1:], Commit: c, At: e.At, Pending: e.Commit == "" && e.Pending != ""})
+		out = append(out, Published{Workspace: e.Name, Agent: k[i+1:], Commit: c, At: e.At, Pending: e.Commit == "" && e.Pending != "", Branch: rec.branchOf(k, e)})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].At != out[j].At {

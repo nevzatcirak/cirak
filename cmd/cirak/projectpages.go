@@ -190,7 +190,7 @@ func (p *projectPages) projectPublish(name string) *dashboard.ProjectPublish {
 		return out
 	}
 	for _, r := range rows {
-		out.Published = append(out.Published, dashboard.PublishedRow{Workspace: r.Workspace, Agent: r.Agent, Commit: r.Commit, At: r.At, Pending: r.Pending})
+		out.Published = append(out.Published, dashboard.PublishedRow{Workspace: r.Workspace, Agent: r.Agent, Commit: r.Commit, At: r.At, Branch: r.Branch, Pending: r.Pending})
 	}
 	return out
 }

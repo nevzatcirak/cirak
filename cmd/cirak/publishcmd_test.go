@@ -44,7 +44,7 @@ func TestPublishForgetRemovesOnlyThatBranchAndSaysTheBranchOnGitHubStays(t *test
 	if code := runPublish([]string{"forget", "api", "main", "a1"}, env, &out, &errb); code != 0 {
 		t.Fatalf("%d %s", code, errb.String())
 	}
-	if !strings.Contains(out.String(), "forgot cirak/main/a1 in api (1 record)") || !strings.Contains(out.String(), "not touched") || errb.Len() != 0 {
+	if !strings.Contains(out.String(), "forgot workspace main, agent a1 in api (1 record)") || !strings.Contains(out.String(), "not touched") || errb.Len() != 0 {
 		t.Errorf("%q %q", out.String(), errb.String())
 	}
 	b, _ := os.ReadFile(p)
@@ -54,7 +54,7 @@ func TestPublishForgetRemovesOnlyThatBranchAndSaysTheBranchOnGitHubStays(t *test
 	// again: nothing to forget, a non-zero code and no change
 	out.Reset()
 	errb.Reset()
-	if code := runPublish([]string{"forget", "api", "main", "a1"}, env, &out, &errb); code != 1 || !strings.Contains(errb.String(), "no record of cirak/main/a1") || out.Len() != 0 {
+	if code := runPublish([]string{"forget", "api", "main", "a1"}, env, &out, &errb); code != 1 || !strings.Contains(errb.String(), "no record of workspace main, agent a1") || out.Len() != 0 {
 		t.Errorf("%d %q %q", code, out.String(), errb.String())
 	}
 }

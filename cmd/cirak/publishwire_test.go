@@ -392,3 +392,27 @@ func TestTheDoctorSaysWhenTheTokenFilesDirectoryIsNotUsable(t *testing.T) {
 		t.Errorf("%q", out)
 	}
 }
+
+// D168 (task #2339): the tool's list of branch types and the publisher's are one list, in one order, and the Bridge's publishers' words are all in the tool's description.
+func TestTheToolsBranchTypesAndThePublishersAreOneList(t *testing.T) {
+	if strings.Join(mcp.PublishTypes, ",") != strings.Join(publish.BranchTypes, ",") {
+		t.Errorf("the tool %v, the publisher %v", mcp.PublishTypes, publish.BranchTypes)
+	}
+	for _, ty := range publish.BranchTypes {
+		if !publish.ValidType(ty) || publish.NewBranchName(ty, "main", "a1", true) != ty+"/cirak-main" {
+			t.Errorf("%s", ty)
+		}
+	}
+}
+
+func TestThePublishersRequestCarriesEverythingChatGaveAndTheBridgesOwnIds(t *testing.T) {
+	q := mcp.PublishRequest{Principal: "chat", Project: "p", Workspace: "main", Agent: "a2", Type: "docs", Key: "key-01234567", PR: &mcp.PublishPR{Title: "T", Body: "B", Draft: true}}
+	got := publishRequestOf(q, projects.Remote{Org: "org", Repo: "repo"}, "ws_x")
+	if got.Principal != "chat" || got.Project != "p" || got.Workspace != "main" || got.WorkspaceID != "ws_x" || got.Agent != "a2" || got.Type != "docs" || got.Key != "key-01234567" ||
+		got.Remote != (projects.Remote{Org: "org", Repo: "repo"}) || got.PR == nil || got.PR.Title != "T" || got.PR.Body != "B" || !got.PR.Draft {
+		t.Errorf("%+v", got)
+	}
+	if publishRequestOf(mcp.PublishRequest{}, projects.Remote{}, "").PR != nil {
+		t.Error("a pull request out of nothing")
+	}
+}

@@ -109,14 +109,14 @@ func TestWithoutTheWriteSurfaceTheCardHasNoFormAndNoScript(t *testing.T) {
 }
 
 func TestTheProjectPageShowsTheSwitchThePublicYesAndTheLastPublishes(t *testing.T) {
-	rows := []PublishedRow{{Workspace: "main", Agent: "a1", Commit: "0123456789abcdef", At: "2026-12-27T10:00:00Z"}, {Workspace: "other", Agent: "a2", Commit: "fedcba987654", At: "2026-12-27T09:00:00Z", Pending: true}}
+	rows := []PublishedRow{{Workspace: "main", Agent: "a1", Commit: "0123456789abcdef", At: "2026-12-27T10:00:00Z", Branch: "feat/cirak-main-a1"}, {Workspace: "other", Agent: "a2", Commit: "fedcba987654", At: "2026-12-27T09:00:00Z", Branch: "cirak/other/a2", Pending: true}}
 	m := withRow(pubModel(), "api", &ProjectPublish{On: false, Published: rows})
 	w, body := getProjects(t, m, "/projects/api")
 	if w.Code != 200 {
 		t.Fatalf("%d", w.Code)
 	}
 	for _, want := range []string{`id="pub-proj-form"`, `data-project="api"`, `data-on="0"`, `id="pub-public"`, "publish to it anyway", "Switch publishing on for this project", "Publishing is switched off for this project.",
-		"<code>cirak/main/a1</code>", "0123456789ab", "(push not confirmed)", `id="pub-forget-0"`, `id="pub-forget-1"`, `data-ws="other"`, `data-agent="a2"`, "Forget this branch", "The branch on GitHub is not touched",
+		"<code>feat/cirak-main-a1</code>", "<code>cirak/other/a2</code>", "0123456789ab", "(push not confirmed)", `id="pub-forget-0"`, `id="pub-forget-1"`, `data-ws="other"`, `data-agent="a2"`, "Forget this branch", "The branch on GitHub is not touched",
 		`<script src="/dashboard-publish.js">`, `<script src="/dashboard-projects.js">`, `id="pub-proj-result"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the project page lacks %q", want)
