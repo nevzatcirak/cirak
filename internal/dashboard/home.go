@@ -94,7 +94,7 @@ func homeNeeds(rows []sessionRow) (out []homeNeed, total int) {
 			n.Link = "Answer it"
 		}
 		if about != "" {
-			n.Sub = about + ": " + n.Sub
+			n.Sub = "About \u201c" + about + "\u201d. " + n.Sub
 		}
 		if n.Href == "" {
 			n.Link = ""
@@ -103,6 +103,8 @@ func homeNeeds(rows []sessionRow) (out []homeNeed, total int) {
 	}
 	return out, total
 }
+
+// Working now carries no minutes ("14 min" of the approved picture) on purpose: the model has no start time of a run, and an invented figure would be worse than none (R2459-C P3-1).
 
 // homeAgents reads the agents of every project through the same read-only source as the Projects pages: those that run now, and those whose last run was today (the page's own clock, UTC), newest first.
 // A source that cannot be read gives neither block.
