@@ -130,6 +130,61 @@ Whether kind's default CNI enforces NetworkPolicy is **UNVERIFIED** (F16): K8S-2
 - The summary facts F3, F9, F11 to F14 were read again on 2026-12-29 and still hold as written (F3: `SandboxClaimSpec` has `warmPoolRef` and no template reference). The verb of
   `pods/exec` is not on the RBAC or authorization page; the Role grants `create`, as A1 1.3 says.
 
+### As built: K8S-3 (task #2574)
+
+D183 answered DQ-K8S-1 to DQ-K8S-3: plain Pods with a claim, `pods/exec`, and one egress proxy pod for each workspace.
+
+**The provider.** `internal/workspace/kubernetes` implements ADR-038's `Provider`. It uses the standard library only (the repository has no client-go): JSON over HTTPS to the API server, with the cluster's CA. The bearer token is read again for every request, because a projected token rotates.
+
+- **Errors.** The API server's own words are never carried. A failure is `workspace_unavailable`, a spec that is not valid is `invalid_spec`, and another Bridge's object is `workspace_unknown`.
+- **Objects.** Everything lives in `cirak-workspaces` and nowhere else:
+  - names `ws-<26>` (the workspace pod), `ws-<26>-proxy` and `ws-<26>-work` (the claim);
+  - labels `app.kubernetes.io/component` (`workspace`, `egress-proxy`, `workspace-storage`), `cirak.dev/workspace` and `cirak.dev/bridge`.
+  - Every lookup checks the Bridge's label. An object of the name that is not this Bridge's is never used and never deleted.
+- **Create** makes the claim only (`ReadWriteOnce`, the template's disk or the project's). The template, root, worker and the project's CPU and memory limits are kept as annotations. Create is idempotent by id, and another template or root under the same id is `spec_conflict`. No pod runs until Start.
+- **Start** works in this order:
+  1. The proxy pod, when the template has egress hosts (`docker.ProxyHosts`, the Docker provider's list). It runs the proxy image pinned by digest, with a read-only root, uid 65532 and port 3128.
+  2. It waits until the proxy pod runs with an address.
+  3. Then the workspace pod: the template's image, `/work` on the claim, uid 1000 with `fsGroup` 1000, and `HTTPS_PROXY` set to the proxy's address.
+  - A workspace pod made for another proxy address (the proxy pod was made again) is made again.
+  - A pod that ended is made again.
+  - A pod that is going is waited for.
+  - A template with egress hosts and no proxy image is refused (`workspace_proxy`).
+- **Both pods** run under the namespace's `restricted` level: no ServiceAccount token, no Service variables, no host namespace or host path, `drop: [ALL]`, seccomp `RuntimeDefault`, requests equal to limits. A RuntimeClass is named only when the person sets one.
+- **Stop** deletes both pods and waits until they are gone. The claim stays.
+- **Status** comes from the workspace pod: absent or going is stopped, Running and Ready is running, Pending is creating, ended is failed.
+- **List** is two calls (claims and pods, selected by the Bridge's label), whatever the number of workspaces.
+- **Exec** runs a command in a running workspace pod through `pods/exec`, over a WebSocket. The client is the standard library: subprotocol `v5.channel.k8s.io`, then `v4`; no stdin and no TTY. It returns the exit code from the status on channel 3. A stream that breaks the protocol, or ends without a status, is an error: the result is unknown, never 0.
+- **Not built here:** OpenCode, the Claude spawner (K8S-4), Archive and Delete (K8S-6), the Secret of a workspace (it comes with the OpenCode password).
+
+**The network** (`deploy/kubernetes/base`, three static policies):
+- `allow-workspace-to-proxy`: a workspace pod reaches the proxy pods' port 3128;
+- `allow-proxy-from-workspaces`: a proxy pod is reached only from workspace pods;
+- `allow-proxy-to-public-https`: a proxy pod reaches only public addresses on 443 (the private, loopback, link-local, CGNAT and multicast ranges are excepted). The proxy also refuses every name not in its list and every private address it resolves.
+
+The Role cannot write a NetworkPolicy, and giving it that verb would let Cirak undo `default-deny`. So the policy is not one per workspace: **a workspace can reach another workspace's proxy pod**, and through it that proxy's allow list (DQ-K8S-5).
+
+**The setting.** `workspace.provider kubernetes` stays refused, so the provider is off by default. The Bridge's runtime is typed to the Docker provider, and Cirak does not run in a cluster yet (DQ-K8S-4). Nothing in the Bridge constructs this provider; the kind job is its only user (DQ-K8S-6).
+
+**Tests.**
+- `internal/workspace/kubernetes/provider_test.go` runs against a fake API server over TLS: pods and claims, listing by label, deletion with a grace period, and pods/exec over a WebSocket. The fake covers pings, fragments, masked frames, a wrong accept, an early close, the v4 protocol and exit codes.
+- `internal/releasecheck` pins the three new policies.
+
+**The kind job** (`kind_test.go`, build tag `kind`; the workflow text went to the desk, D187, because a worker pushes no workflow file).
+- It runs the provider on the runner with a token made for `system:serviceaccount:cirak:cirak`, so it has exactly the Role's rights.
+- Steps:
+  1. create, start, run a command and write `/work/proof`, check an exit code of 7;
+  2. DNS and the proxy are reached;
+  3. the Cirak Service's address, a public address and the proxy's port 8080 are dropped: TIMEOUT, the rule of the K8S-2 job;
+  4. stop, check that exec is refused, start again and read the file back;
+  5. List.
+- Both images are the job's `agnhost` stand-in: `pause` as the workspace and `netexec` on port 3128 as the proxy. The job proves the pods, the claim, the exec, the rights and the policies. It does not prove the egress proxy's allow list, whose tests are `internal/workspace/egressproxy`'s.
+
+### DQ-K8S-5, DQ-K8S-6 (K8S-3)
+
+- **DQ-K8S-5 (one proxy for one workspace, by the network).** One NetworkPolicy per workspace would pin a workspace to its own proxy, but it needs `create` and `delete` on `networkpolicies` in the Role. That verb could also remove `default-deny`. Recommended: keep the static policies and give each proxy a credential of its own, sent by its workspace (a `Proxy-Authorization` the proxy checks). This needs a change to `internal/workspace/egressproxy` that the Docker provider does not need today.
+- **DQ-K8S-6 (the setting that turns it on).** The Bridge builds only the Docker provider (`cmd/cirak/workspaceruntime.go` holds a `*docker.Provider`). Recommended: `workspace.provider kubernetes` turns it on in the slice that runs Cirak in the cluster (K8S-4, with DQ-K8S-4 answered), after the runtime is made to hold the `Provider` interface. Until then the key stays refused.
+
 ## 8. Design questions
 
 - **DQ-K8S-1 (base).** D83 item 3 makes workspaces Agent Sandbox objects. Recommended: plain Pods with a PVC for the first version, Agent Sandbox as a later provider when a warm pool,
