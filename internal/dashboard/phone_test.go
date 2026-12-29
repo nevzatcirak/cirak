@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const menuOpen = `<details class="menu" id="menu" open data-narrow="60rem"><summary>Menu</summary><div class="menu-body"><nav aria-label="Main">`
+const menuOpen = `<details class="menu" id="menu" open data-narrow="60rem"><summary>More</summary><div class="menu-body"><div class="menu-extra">`
 
 // topbar returns the header of a page and its three parts: what sits in the row (outside the menu), and the menu's extra block.
 func topbarParts(t *testing.T, name, body string) (row, extra string) {
@@ -43,15 +43,15 @@ func TestPhoneTheHeaderRowHoldsTheNameTheMenuAndNothingElse(t *testing.T) {
 			t.Errorf("%s: want exactly one menu, open without script and narrowing at 60rem", name)
 		}
 		row, extra := topbarParts(t, name, body)
-		for _, moved := range []string{`id="theme"`, "Read-only", `id="instance"`, `id="operator"`} {
+		for _, moved := range []string{`id="theme"`, `id="instance"`, `id="operator"`} {
 			if strings.Contains(row, moved) {
 				t.Errorf("%s: %s is in the 48 px row, it belongs in the menu", name, moved)
 			}
 		}
-		if !strings.Contains(extra, `id="theme"`) || !strings.Contains(extra, "Read-only") {
-			t.Errorf("%s: the menu lacks the theme button or Read-only:\n%s", name, extra)
+		if !strings.Contains(extra, `id="theme"`) || strings.Contains(extra, "Read-only") { // CONSOLE-S2 (D174): the word is gone from every page
+			t.Errorf("%s: the menu lacks the theme button, or still says Read-only:\n%s", name, extra)
 		}
-		if !strings.Contains(row, `<span class="brand">Cirak</span>`) {
+		if !strings.Contains(row, `<span class="brand">cirak</span>`) {
 			t.Errorf("%s: the name is not in the row", name)
 		}
 		if strings.Count(body, `id="theme"`) != 1 {

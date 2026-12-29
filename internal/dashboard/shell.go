@@ -3,29 +3,23 @@ package dashboard
 import "html/template"
 
 // siteHeader is the top bar of EVERY page (task #1646): the shell, the profile pages, the extension page and the add-a-worker page all include this one text, so the
-// menu, the current item, the token chip, the theme button and the Read-only word cannot differ between them. It reads .Active, .Operator, .TopLabel, .TopBadge and
+// menu, the current item, the token chip, the theme button cannot differ between them. It reads .Active, .Operator, .TopLabel, .TopBadge and
 // .Profiles (the shell's page, and topBar embedded in the other views). Nothing in it is inline.
 const siteHeader = `<header class="topbar"><div class="wrap bar">
-<span class="brand">Cirak</span>
-<details class="menu" id="menu" open data-narrow="60rem"><summary>Menu</summary><div class="menu-body"><nav aria-label="Main"><ul>
-<li><a href="/"{{if eq .Active "overview"}} aria-current="page"{{end}}>Overview</a></li>
-<li><a href="/sessions"{{if eq .Active "sessions"}} aria-current="page"{{end}}>Sessions</a></li>
-<li><a href="/audit"{{if eq .Active "audit"}} aria-current="page"{{end}}>Audit</a></li>
-<li><a href="/health"{{if eq .Active "health"}} aria-current="page"{{end}}>Health</a></li>
-{{if .Profiles}}<li><a href="/profiles"{{if eq .Active "profiles"}} aria-current="page"{{end}}>Profiles</a></li>
-{{end}}{{if .Workspaces}}<li><a href="/workspaces"{{if eq .Active "workspaces"}} aria-current="page"{{end}}>Workspaces</a></li>
-{{end}}{{if .Projects}}<li><a href="/projects"{{if eq .Active "projects"}} aria-current="page"{{end}}>Projects</a></li>
-{{end}}{{if .Signin}}<li><a href="/signin"{{if eq .Active "signin"}} aria-current="page"{{end}}>Sign-in</a></li>
+<span class="brand">cirak</span>
+<nav aria-label="Main"><ul>
+{{range .Places}}<li><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a></li>
 {{end}}</ul></nav>
-<div class="menu-extra">
+<details class="menu" id="menu" open data-narrow="60rem"><summary>More</summary><div class="menu-body"><div class="menu-extra">
 {{if .Operator}}<span class="label" id="operator">{{.Operator}}</span>
 {{end}}{{if .TopLabel}}<span class="label" id="instance">{{.TopLabel}}</span>
 {{end}}{{with .TopBadge}}<span class="{{.Class}}" title="{{.Title}}">{{.Text}}</span>
 {{end}}<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
-<span class="label">Read-only</span>
 </div></div></details>
 {{with .TopBadge}}{{if .Soon}}<span class="{{.Class}} tok-row" title="{{.Title}}">{{.Text}}</span>
-{{end}}{{end}}</div></header>
+{{end}}{{end}}</div>{{with .Section}}<nav class="wrap subnav" aria-label="This place"><ul>
+{{range .}}<li><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a></li>
+{{end}}</ul></nav>{{end}}</header>
 `
 
 // The page shell of ADR-023 Amendment A1 (A1.3, A1.5): a skip link, a top bar with the destinations that
@@ -42,7 +36,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
-<meta name="description" content="Read-only view of the sessions, executions and audit trail of this Cirak instance.">
+<meta name="description" content="The sessions, executions and audit trail of this Cirak instance.">
 <link rel="stylesheet" href="/dashboard.css">
 <script src="/theme.js"></script>
 </head>

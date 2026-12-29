@@ -135,7 +135,7 @@ func TestV3S1NavLabels(t *testing.T) {
 		for _, m := range label.FindAllStringSubmatch(navOf(body), -1) {
 			got = append(got, m[1])
 		}
-		if strings.Join(got, "|") != "Overview|Sessions|Audit|Health" { // ADR-023 A2 S3: four destinations
+		if strings.Join(got, "|") != "Home|Projects|History|Settings" { // CONSOLE-S1: four places
 			t.Errorf("page %s: the nav labels are %v", name, got)
 		}
 	}

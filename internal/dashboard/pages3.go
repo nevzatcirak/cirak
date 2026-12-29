@@ -83,7 +83,7 @@ func (d *dash) decorate(ctx context.Context, p *page) {
 }
 
 // topBar is what the header of every page needs (task #1646): the one header template (siteHeader) reads these names, so the pages that are not the shell's
-// (the profile, extension and worker pages) embed it and have the same header, with the same current item, token chip and Read-only word.
+// (the profile, extension and worker pages) embed it and have the same header, with the same current item and token chip.
 type topBar struct {
 	Active   string // the current item of the main menu; empty: none
 	TopLabel string

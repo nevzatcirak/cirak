@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -25,7 +26,7 @@ func withRow(m ProjectPagesModel, name string, p *ProjectPublish) ProjectPagesMo
 }
 
 func TestTheListCarriesTheTokenFormTheSwitchAndTheWordsWhereTheSwitchIs(t *testing.T) {
-	w, body := getProjects(t, pubModel(), "/projects")
+	w, body := getProjects(t, pubModel(), "/settings/publishing")
 	if w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, body)
 	}
@@ -50,13 +51,13 @@ func TestTheListCarriesTheTokenFormTheSwitchAndTheWordsWhereTheSwitchIs(t *testi
 func TestTheGuardsStatementsAreAskedOnlyWhereTheyApplyAndNeverWhenSwitchingOff(t *testing.T) {
 	m := pubModel()
 	m.Publish.SameUser = false
-	_, body := getProjects(t, m, "/projects")
+	_, body := getProjects(t, m, "/settings/publishing")
 	if strings.Contains(body, `id="pub-one-repo"`) || strings.Contains(body, "A program that runs agents may run as the same user") {
 		t.Error("the statements are asked where no harness shares the user")
 	}
 	m = pubModel()
 	m.Publish.OperatorOn = true
-	_, body = getProjects(t, m, "/projects")
+	_, body = getProjects(t, m, "/settings/publishing")
 	if strings.Contains(body, `id="pub-one-repo"`) || !strings.Contains(body, `data-on="1"`) || !strings.Contains(body, "Switch publishing off") {
 		t.Errorf("a switch that is on asks the statements again or cannot be turned off")
 	}
@@ -78,7 +79,7 @@ func TestTheTokenIsNeverInTheListAndTheStateIsToldInWords(t *testing.T) {
 		m := projectModel()
 		p := c.p
 		m.Publish = &p
-		_, body := getProjects(t, m, "/projects")
+		_, body := getProjects(t, m, "/settings/publishing")
 		if !strings.Contains(body, c.want) {
 			t.Errorf("%+v: lacks %q", c.p, c.want)
 		}
@@ -91,18 +92,18 @@ func TestTheTokenIsNeverInTheListAndTheStateIsToldInWords(t *testing.T) {
 func TestWithoutTheWriteSurfaceTheCardHasNoFormAndNoScript(t *testing.T) {
 	m := pubModel()
 	m.FormOn = false
-	_, body := getProjects(t, m, "/projects")
+	_, body := getProjects(t, m, "/settings/publishing")
 	if strings.Contains(body, "<form") || strings.Contains(body, "dashboard-publish.js") || !strings.Contains(body, "not switched on (console.projects_socket)") {
 		t.Error("a card with no write surface offers a form")
 	}
 	m = pubModel()
 	m.Publish.Problem = true
-	_, body = getProjects(t, m, "/projects")
+	_, body = getProjects(t, m, "/settings/publishing")
 	if strings.Contains(body, "<form") || strings.Contains(body, "dashboard-publish.js") || !strings.Contains(body, "could not be read just now") {
 		t.Error("a state that cannot be read offers a switch")
 	}
 	m = projectModel() // a Bridge without publishing
-	_, body = getProjects(t, m, "/projects")
+	_, body = getProjects(t, m, "/settings/publishing")
 	if !strings.Contains(body, "Publishing is not switched on for this Bridge (publish.enabled)") || strings.Contains(body, "dashboard-publish.js") || strings.Contains(body, `id="pub-token-form"`) {
 		t.Error("a Bridge without publishing shows a form")
 	}
@@ -170,5 +171,31 @@ func TestTheProjectCardOffersNothingWhenItsRecordCannotBeRead(t *testing.T) {
 	_, body := getProjects(t, m, "/projects/api")
 	if strings.Contains(body, `id="pub-proj-form"`) || strings.Contains(body, `id="pub-forget-`) || !strings.Contains(body, "could not be read just now") {
 		t.Error("a record that cannot be read offers a switch or a forget")
+	}
+}
+
+// CONSOLE-S2 (D174): the token and the operator's switch left the list of projects; they are on Settings > GitHub publishing and nowhere else.
+func TestThePublishingCardIsOnSettingsAndNoLongerUnderTheListOfProjects(t *testing.T) {
+	_, list := getProjects(t, pubModel(), "/projects")
+	for _, gone := range []string{`id="pub-card"`, `id="pub-token-form"`, `id="pub-op-form"`, "dashboard-publish.js", "The publishing token"} {
+		if strings.Contains(list, gone) {
+			t.Errorf("the list of projects still has %q", gone)
+		}
+	}
+	w, page := getProjects(t, pubModel(), "/settings/publishing")
+	if w.Code != 200 || !strings.Contains(page, `<h1 id="h-main">GitHub publishing</h1>`) || !strings.Contains(page, `id="pub-token-form"`) || !strings.Contains(page, `aria-current="page">Publishing</a>`) {
+		t.Errorf("settings/publishing: %d", w.Code)
+	}
+	// the project's own switch stays on the project's page
+	_, one := getProjects(t, withRow(pubModel(), "api", &ProjectPublish{}), "/projects/api")
+	if !strings.Contains(one, `id="pub-card"`) || strings.Contains(one, `id="pub-token-form"`) {
+		t.Error("the project page lost its own publishing card, or has the token form")
+	}
+	// without a source the page does not exist
+	h := NewHandlerOptions(NullSource{}, nil, Options{})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/settings/publishing", nil))
+	if rec.Code != 404 {
+		t.Errorf("without projects: %d", rec.Code)
 	}
 }

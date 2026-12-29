@@ -74,7 +74,7 @@ func TestGateExactRoutesArePinned(t *testing.T) {
 	wantExact := []string{
 		"/", "/api/audit", "/api/state", "/api/state/catalog", "/api/state/executions",
 		"/api/state/health", "/api/state/overview", "/audit", "/catalog", "/dashboard-agents.js", "/dashboard-audit.js", "/dashboard-connections.js", "/dashboard-detail.js",
-		"/dashboard-extensions.js", "/dashboard-list.js", "/dashboard-profiles.js", "/dashboard-projects.js", "/dashboard-publish.js", "/dashboard-signin.js", "/dashboard-transcript.js", "/dashboard-workspaces.js", "/dashboard-wsactions.js", "/dashboard.css", "/dashboard.js", "/executions", "/health", "/profiles", "/projects", "/sessions", "/signin", "/theme.js", "/workspaces",
+		"/dashboard-extensions.js", "/dashboard-list.js", "/dashboard-profiles.js", "/dashboard-projects.js", "/dashboard-publish.js", "/dashboard-signin.js", "/dashboard-transcript.js", "/dashboard-workspaces.js", "/dashboard-wsactions.js", "/dashboard.css", "/dashboard.js", "/executions", "/fonts/OFL.txt", "/fonts/schibsted-grotesk-latin-ext.woff2", "/fonts/schibsted-grotesk-latin.woff2", "/health", "/profiles", "/projects", "/sessions", "/settings", "/settings/publishing", "/signin", "/theme.js", "/workspaces",
 	}
 	wantPrefixes := []string{"/api/session/", "/api/state/session/", "/profiles/", "/projects/", "/session/", "/workers/", "/workspaces/"}
 	if !equal(exact, wantExact) {
