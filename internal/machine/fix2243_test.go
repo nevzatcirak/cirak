@@ -193,6 +193,30 @@ func sameRefusal(a, b *http.Response) bool {
 	return a.StatusCode == b.StatusCode && reflect.DeepEqual(ha, hb)
 }
 
+func TestSameRefusalLeavesOutDateAndNothingElse(t *testing.T) {
+	mk := func(code int, kv ...string) *http.Response {
+		h := http.Header{}
+		for i := 0; i+1 < len(kv); i += 2 {
+			h.Set(kv[i], kv[i+1])
+		}
+		return &http.Response{StatusCode: code, Header: h}
+	}
+	for name, c := range map[string]struct {
+		a, b *http.Response
+		want bool
+	}{
+		"only Date differs":      {mk(403, "Content-Length", "0", "Date", "a"), mk(403, "Content-Length", "0", "Date", "b"), true},
+		"Date on one side only":  {mk(403, "Content-Length", "0", "Date", "a"), mk(403, "Content-Length", "0"), true},
+		"another header differs": {mk(403, "Content-Length", "0", "Date", "a"), mk(403, "Content-Length", "0", "Date", "a", "X-Other", "1"), false},
+		"a header value differs": {mk(403, "Content-Length", "0"), mk(403, "Content-Length", "1"), false},
+		"the status differs":     {mk(403, "Date", "a"), mk(409, "Date", "a"), false},
+	} {
+		if got := sameRefusal(c.a, c.b); got != c.want {
+			t.Errorf("%s: sameRefusal = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 // FLAKE-MACHINE-2: Go's HTTP server stamps every response with a Date header of one second's resolution, so two refusals that fall either side of a second differ in that header alone.
 // This test makes them do so on purpose (it waits for the clock to pass a second between the two), so the comparison cannot depend on the speed of the machine.
 func TestTwoRefusalsAcrossASecondAreTheSameRefusal(t *testing.T) {
