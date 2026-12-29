@@ -237,7 +237,7 @@ func TestNoWorkflowStepNameHasAColonInsideAPlainScalar(t *testing.T) {
 }
 
 func TestTheAttachReleaseIsDocumentedAndTheLiveClaimIsMarkedUnverified(t *testing.T) {
-	doc := read(t, "docs/deploy/CONSOLE.md")
+	doc := read(t, "docs/internal/CONSOLE.md")
 	for _, want := range []string{"--from-release", "verifies the signature over `checksums.txt` first", "There is no flag that\nskips the signature", "(UNVERIFIED)", "cirak-attach-0.1.0.vsix"} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("CONSOLE.md lacks %q", want)

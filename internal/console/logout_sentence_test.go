@@ -48,7 +48,23 @@ func TestTheLogoutPageSaysTheProvidersSessionStaysOpenAndCallsNothing(t *testing
 }
 
 func TestTheDocumentsNameD165InsteadOfTheOpenQuestionOfTheLogout(t *testing.T) {
-	for _, f := range []string{"../../docs/deploy/LOGIN_KEYCLOAK.md", "../../docs/adr/ADR-031-A4-login-through-a-generic-oidc-provider.md", "../../docs/deploy/CONSOLE.md"} {
+	// README-USER (task #2354): the user guides say the decision in words, without its number; the number is in the developers' notes and the runbook under docs/internal
+	for _, f := range []string{"../../docs/deploy/LOGIN_KEYCLOAK.md"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := string(b)
+		if !strings.Contains(d, "This is decided: the console does not call Keycloak's end-session address") {
+			t.Errorf("%s does not say the decision", f)
+		}
+		for _, old := range []string{"KC-DQ-1", "is the maintainer's question", "Whether the console should call Keycloak's end-session address"} {
+			if strings.Contains(d, old) {
+				t.Errorf("%s still has the open question: %q", f, old)
+			}
+		}
+	}
+	for _, f := range []string{"../../docs/internal/LOGIN_KEYCLOAK.md", "../../docs/adr/ADR-031-A4-login-through-a-generic-oidc-provider.md", "../../docs/internal/CONSOLE.md"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)

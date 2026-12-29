@@ -51,13 +51,13 @@ func TestOtherDocsRecordTheApprovalAsBuiltAndItsLimits(t *testing.T) {
 			t.Errorf("ADR-040 section 11 lacks %q", want)
 		}
 	}
-	if !strings.Contains(readDoc(t, "docs/deploy/CONSOLE.md"), "Same-uid rule (ADR-040 3.1, fail closed)") || !strings.Contains(readDoc(t, "docs/deploy/CONSOLE.md"), "added to every Claude worker run's deny paths") {
+	if !strings.Contains(readDoc(t, "docs/internal/CONSOLE.md"), "Same-uid rule (ADR-040 3.1, fail closed)") || !strings.Contains(readDoc(t, "docs/internal/CONSOLE.md"), "added to every Claude worker run's deny paths") {
 		t.Error("CONSOLE.md does not state the same-uid rule")
 	}
 	if !strings.Contains(readDoc(t, "docs/adr/ADR-023-dashboard.md"), "One write, one script (D85 item 4, task #1311)") {
 		t.Error("ADR-023 A1.6 does not record the one POST script")
 	}
-	if !strings.Contains(readDoc(t, "docs/deploy/CONSOLE.md"), "| `console.extensions_socket` | `CIRAK_CONSOLE_EXTENSIONS_SOCKET` |") {
+	if !strings.Contains(readDoc(t, "docs/internal/CONSOLE.md"), "| `console.extensions_socket` | `CIRAK_CONSOLE_EXTENSIONS_SOCKET` |") {
 		t.Error("CONSOLE.md does not document console.extensions_socket")
 	}
 }
