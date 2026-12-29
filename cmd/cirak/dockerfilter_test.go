@@ -228,7 +228,7 @@ func TestTheStartupCheckTakesARootDaemonOnlyInVolumeModeAndNamesItsUID(t *testin
 func TestConfigCheckSaysWhatVolumeModeIs(t *testing.T) {
 	var out bytes.Buffer
 	dockerModeLine(&report{out: &out}, workspace.Settings{Provider: "docker", DockerMode: workspace.DockerModeFiltered, DockerStateVolume: "cirak-state"})
-	for _, want := range []string{"volume mode", "cirak-state", "no path of the host is bound", "reaches only"} {
+	for _, want := range []string{"volume mode", "cirak-state", "EXPERIMENTAL", "No path of the host is bound", "reaches only", "one wall", "cannot reach another's through a link", "safer way"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the line lacks %q: %q", want, out.String())
 		}
