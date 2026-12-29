@@ -18,7 +18,7 @@ func TestWorkspaceCodeLinkFuncIsNilWithoutACodeHostAndBuildsTheWorkspaceRoute(t 
 	}
 	f := workspaceCodeLinkFunc(c)
 	id := "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"
-	if u, ok := f(id); !ok || u != "https://code.example.test/w/"+id+"/?folder=%2Fwork" {
+	if u, ok := f(id); !ok || u != "https://code.example.test/w/"+id+"/?folder=/work" {
 		t.Errorf("builder: %q %v", u, ok)
 	}
 	for _, bad := range []string{"", "../x", "ws_short", "ws_AAAAAAAAAAAAAAAAAAAAAAAAAA"} {
