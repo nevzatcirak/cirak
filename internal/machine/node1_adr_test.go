@@ -62,8 +62,8 @@ func TestTheNodeRecordAnswersTheFourItemsAndD181(t *testing.T) {
 func TestEveryQuestionOfTheNodeRecordHasARecommendationAndEverySliceItsTests(t *testing.T) {
 	s := readNodeADR(t)
 	qs := regexp.MustCompile(`(?m)^- \*\*DQ-N(\d+):`).FindAllStringSubmatch(s, -1)
-	if len(qs) != 9 {
-		t.Fatalf("%d questions, want exactly DQ-N1 to DQ-N9", len(qs))
+	if len(qs) != 11 {
+		t.Fatalf("%d questions, want exactly DQ-N1 to DQ-N11", len(qs))
 	}
 	for _, q := range qs {
 		i := strings.Index(s, "**DQ-N"+q[1]+":")
@@ -78,8 +78,8 @@ func TestEveryQuestionOfTheNodeRecordHasARecommendationAndEverySliceItsTests(t *
 		}
 	}
 	sl := regexp.MustCompile(`(?m)^- \*\*N(\d):`).FindAllStringSubmatch(s, -1)
-	if len(sl) != 8 {
-		t.Fatalf("%d slices, want exactly N0 to N7", len(sl))
+	if len(sl) != 9 {
+		t.Fatalf("%d slices, want exactly N0 to N8", len(sl))
 	}
 	for _, m := range sl {
 		i := strings.Index(s, "**N"+m[1]+":")
@@ -231,5 +231,108 @@ func TestTheRecordSaysWhatReview2403Found(t *testing.T) {
 	}
 	if strings.Contains(page, "(with the port)") {
 		t.Error("the Host allowlist still says it checks the port")
+	}
+}
+
+// NODE-2 (task #2422, D184 item 3 and D185): Docker Desktop on a Mac or a Windows computer is a node's daemon, as the named exception to the rootless rule; the record says how safe it can be made,
+// what was read and when, how the node knows, what sharing such a computer means, and what the page says at the first start. P2-A and the P3s of review #2415 part 2 are taken in.
+
+func TestTheRecordDecidesDockerDesktopAsAnExceptionAndSaysWhatWasRead(t *testing.T) {
+	s := readNodeADR(t)
+	dd := nodeSection(t, s, "## 9. Docker Desktop as a node")
+	for name, w := range map[string]string{
+		"the decision":                    "**Decided (D184 item 3, the maintainer, 29 December):**",
+		"the named exception":             "**the named exception** to the rootless-daemon-only rule of ADR-042 (DQ-2, DQ-A3)",
+		"Mac and Windows only":            "**Docker Desktop on Mac and Windows only: a Linux machine keeps the rootless rule.**",
+		"full rights, said":               "Cirak then holds full rights over that computer's Docker",
+		"the date of the reading":         "read on 2026-12-29",
+		"the ECI page":                    "https://docs.docker.com/enterprise/security/hardened-desktop/enhanced-container-isolation/",
+		"the settings page":               "https://docs.docker.com/desktop/settings-and-maintenance/settings/",
+		"the Mac permissions page":        "https://docs.docker.com/desktop/setup/install/mac-permission-requirements/",
+		"the Windows permissions page":    "https://docs.docker.com/desktop/setup/install/windows-permission-requirements/",
+		"the images page":                 "https://docs.docker.com/desktop/use-desktop/images/",
+		"ECI uses user namespaces":        "all containers leverage Linux user namespaces for stronger isolation",
+		"ECI blocks the socket":           "By default, ECI blocks bind mounting the Docker Engine socket",
+		"ECI is Business only":            "Business customers only",
+		"ECI plan is not on its page":     "the ECI page itself names no plan",
+		"Mac shared folders":              "`/Users`, `/Volumes`, `/private`, `/tmp` and `/var/folders`",
+		"Windows WSL 2 sharing":           "NOT STATED for WSL 2",
+		"memory default":                  "Defaults to 50% of your host's memory",
+		"WSL 2 limits":                    "WSL 2 utility VM",
+		"sleep is not stated":             "the pages say nothing about the computer sleeping",
+		"resource saver":                  "Resource saver",
+		"original permissions":            "retain their original permissions",
+		"only the filter holds it":        "**Only the filter holds the Docker socket; the node never does.**",
+		"no bind of the person's folders": "no bind mount of the computer's own folders",
+		"no privileged":                   "- no `Privileged`, no `CapAdd`, no host network,",
+		"no host namespaces":              "`PidMode`, `IpcMode`, `UsernsMode` and `UTSMode`",
+		"no devices":                      "no device",
+		"the socket into a workspace":     "the socket itself (`/var/run/docker.sock`, the Mac's `~/.docker/run/docker.sock`) into a workspace",
+		"volumes only":                    "named volumes only",
+		"a broken filter, said":           "**A broken filter could**",
+		"a broken node, said":             "**A broken node (without the filter) could**",
+		"the setting that names it":       "`node.docker: desktop`",
+		"linuxkit":                        "`-linuxkit`",
+		"the name is not stated":          "the pages do not show the value `Docker Desktop` for `OperatingSystem` or `Name`",
+		"what a person could fake":        "What a person could fake",
+		"first start words":               "**Docker Desktop on this computer**",
+		"first start: your folders":       "It cannot reach your own folders",
+		"first start: shared folders":     "Docker Desktop shares some of your folders with its virtual machine",
+		"first start: sleep":              "When this computer sleeps, agents stop and your main Cirak shows it as away.",
+		"sharing needs its own yes":       "**Sharing this computer needs its own yes from its owner**",
+		"the sharing sentence":            "Other people's agents will run in Docker on this computer. They use its processor, memory and disk, never your folders and never your Claude account. You can see what they store in Docker, including their Claude login on this computer.",
+		"never a Claude account":          "never a Claude account",
+		"the guest's volume":              "reached by its owner",
+		"ECI on blocks the filter":        "with ECI on, the filter's own mount of the socket is blocked",
+	} {
+		if !strings.Contains(dd, w) {
+			t.Errorf("%s: %q is missing from section 9", name, w)
+		}
+	}
+	dq := nodeSection(t, s, "## 8. DESIGN-QUESTIONs")
+	i := strings.Index(dq, "**DQ-N4:")
+	j := strings.Index(dq, "\n- **DQ-N5:")
+	if i < 0 || j < i || !strings.Contains(dq[i:j], "DECIDED (D184 item 3)") {
+		t.Error("DQ-N4 is not marked as decided by D184 item 3")
+	}
+	if strings.Contains(dq[i:j], "do not relax") {
+		t.Error("DQ-N4 still recommends not to relax the daemon rule")
+	}
+	n8 := regexp.MustCompile(`(?m)^- \*\*N8:[^\n]*(\n  [^\n]*)*`).FindString(nodeSection(t, s, "## 7. Slices"))
+	if !strings.Contains(n8, "Tests:") || !strings.Contains(n8, "Docker Desktop") {
+		t.Errorf("slice N8 is missing or has no tests: %q", n8)
+	}
+	b, err := os.ReadFile("../../docs/adr/ADR-042-workspaces-on-several-machines.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "Docker Desktop on Mac and Windows is the named exception") {
+		t.Error("ADR-042 does not point to the Docker Desktop exception")
+	}
+}
+
+func TestTheRecordTakesInP2AAndTheP3sOfReview2415(t *testing.T) {
+	s := readNodeADR(t)
+	page := nodeSection(t, s, "## 1. The node form")
+	dq := nodeSection(t, s, "## 8. DESIGN-QUESTIONs")
+	for name, c := range map[string]struct{ in, w string }{
+		"the port field is unverified":           {page, "**UNVERIFIED:** the pages read name a container name, a port, volumes and environment variables for Docker Desktop's run dialog and **no host-address field**"},
+		"the hands-on check":                     {nodeSection(t, s, "## 7. Slices"), "starts with a hands-on check of Docker Desktop's run dialog"},
+		"what the page does without a field":     {page, "refuses to serve the first password to a request whose `Host` is not loopback"},
+		"DQ-N10":                                 {dq, "**DQ-N10: the no-terminal run path if Docker Desktop's dialog has no address field (C's DQ-R2393-2).**"},
+		"cookie: __Host- does not isolate":       {page, "`__Host-` does **not** isolate by port"},
+		"cookie: the two real choices":           {page, "a host name that only the node answers to"},
+		"CSRF is not a wall against a neighbour": {page, "a neighbour on the same network fails none of the Host, Origin and CSRF checks that a browser page fails"},
+		// the sentences a phrase test could not hold before (review #2415 P3-B): the whole sentence
+		"refused requests never count":   {page, "a request those checks refuse (a forged Host, another page's POST) never counts toward the lockout"},
+		"a stolen computer wants forget": {nodeSection(t, s, "## 3. Away, removal and the way back"), "**A stolen or lost computer wants *Remove and forget*:**"},
+		"Docker 28 is not a wall":        {page, "**Docker Engine older than 28.0.0 does not keep even the `127.0.0.1:` wall:**"},
+	} {
+		if !strings.Contains(c.in, c.w) {
+			t.Errorf("%s: %q is missing", name, c.w)
+		}
+	}
+	if strings.Contains(page, "N2 tests `__Host-` with `Secure` on the browsers the desk names") {
+		t.Error("the old claim that `__Host-` answers the leak to other programs on localhost is still there")
 	}
 }
