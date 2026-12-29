@@ -155,7 +155,15 @@ func TestTheNodeServesItsPageAndPrintsTheSetupCodeAndNothingElse(t *testing.T) {
 		t.Errorf("the code is in the log %d times, want once", n)
 	}
 	want, _ := os.ReadFile(filepath.Join(dir, "setup-code"))
-	if m[1] != strings.TrimSpace(string(want)) {
+	// D193: the file is the code on its first line and the time it ends (RFC 3339) on its second
+	lines := strings.Split(strings.TrimSpace(string(want)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("the code file is not a code and an ending time: %q", want)
+	}
+	if end, err := time.Parse(time.RFC3339, lines[1]); err != nil || !end.After(time.Now()) {
+		t.Errorf("the ending time: %v %v", end, err)
+	}
+	if m[1] != lines[0] {
 		t.Errorf("the log's code is not the file's")
 	}
 	// a second start on the same address refuses and changes nothing
