@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/crafts"
 )
@@ -16,7 +17,8 @@ type agentPageView struct {
 	Name               string // the name with its first letter capital
 	FaceSrc, Letter    string
 	Craft              string // what the craft does, in English ("" for a name that is not a craft)
-	State              string // "Working now" or "Idle", with the time of the last run when it is known
+	State              string // "Working now", "Idle" or "Idle. No run yet"
+	LastRan, LastISO   string // the time of the last run, UTC (the page's script writes it in the reader's own zone); "" when none
 	Job                string // the title Chat gave the last job; "" when none
 	EditorHref         string
 	Acts               *wsActs // the Stop or Start of the agent's workspace (an agent has no button of its own: the workspace is what stops)
@@ -52,7 +54,7 @@ func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws
 				case a.Running:
 					v.State = "Working now"
 				case !a.LastRun.IsZero():
-					v.State = "Idle. Last ran " + a.LastRun.UTC().Format("2006-01-02 15:04 UTC")
+					v.State, v.LastRan, v.LastISO = "Idle", a.LastRun.UTC().Format("2006-01-02 15:04 UTC"), a.LastRun.UTC().Format(time.RFC3339)
 				default:
 					v.State = "Idle. No run yet"
 				}

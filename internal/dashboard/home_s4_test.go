@@ -109,10 +109,10 @@ func TestS4HomeShowsWhoWorksNowAndWhatFinishedToday(t *testing.T) {
 	}
 	end := strings.Index(body[k:], "</section>")
 	finished := body[k : k+end]
-	if !strings.Contains(finished, "Popper") || !strings.Contains(finished, "Katipcelebi") || !strings.Contains(finished, "Wrote the Traefik guide") {
+	if !strings.Contains(finished, "Popper") || !strings.Contains(finished, "Katip Çelebi") || !strings.Contains(finished, "Wrote the Traefik guide") {
 		t.Errorf("Finished today lacks an agent that ran today: %s", finished)
 	}
-	if strings.Index(finished, "Popper") > strings.Index(finished, "Katipcelebi") {
+	if strings.Index(finished, "Popper") > strings.Index(finished, "Katip Çelebi") {
 		t.Error("the newest finished agent is not first")
 	}
 	for _, bad := range []string{"Hopper", "Shannon", "Kindi"} {
@@ -120,7 +120,7 @@ func TestS4HomeShowsWhoWorksNowAndWhatFinishedToday(t *testing.T) {
 			t.Errorf("%s is in Finished today (ran yesterday, never ran, or still works)", bad)
 		}
 	}
-	if !strings.Contains(finished, `datetime="2026-11-21T16:18:05Z"`) || !strings.Contains(finished, "16:18 UTC") {
+	if !strings.Contains(finished, `datetime="2026-11-21T16:18:05Z" data-loc="t"`) || !strings.Contains(finished, "16:18 UTC") {
 		t.Errorf("the time of the last run is not shown: %s", finished)
 	}
 	if !strings.Contains(body, `<details class="rest"><summary>Everything since the Bridge started</summary>`) {
@@ -282,5 +282,42 @@ func TestS4TextsFromTheOutsideAreCleanedAndCapped(t *testing.T) {
 	body := s4Home(t, &fakeSource{rows: []Session{{Harness: "opencode", ID: "ses_q", Title: "T", Root: "/srv/a/q", State: "waiting_for_input", WaitingQuestion: q, LastActivity: v2Now}}}, nil, Options{})
 	if strings.Contains(body, strings.Repeat("q", 141)) || !strings.Contains(body, strings.Repeat("q", 100)) {
 		t.Error("the question is not cut at 140 characters")
+	}
+}
+
+func TestS4TimesStandInTheReadersZoneThroughOneSmallScriptAndSayUTCWithout(t *testing.T) {
+	m := s4Agents()
+	home := s4Home(t, &fakeSource{}, &m, Options{})
+	if !strings.Contains(home, `<script src="/dashboard-time.js"></script>`) || !strings.Contains(home, "16:18 UTC") {
+		t.Error("Home: no script for the times, or the text without it does not say UTC")
+	}
+	none := ProjectPagesModel{Rows: []ProjectPageRow{projectRow("api")}}
+	if b := s4Home(t, &fakeSource{}, &none, Options{}); strings.Contains(b, "dashboard-time.js") {
+		t.Error("Home loads the time script with no time on it")
+	}
+	_, idle := getProjects(t, m, "/projects/login-keycloak/main/popper")
+	if !strings.Contains(idle, `<time datetime="2026-11-21T16:18:05Z" data-loc="dt">2026-11-21 16:18 UTC</time>`) || !strings.Contains(idle, `<script src="/dashboard-time.js"></script>`) {
+		t.Error("the agent's page does not carry its last run as a time with the script")
+	}
+	_, never := getProjects(t, m, "/projects/login-keycloak/main/shannon")
+	if strings.Contains(never, "dashboard-time.js") || strings.Contains(never, "<time") {
+		t.Error("an agent with no run has a time or the script")
+	}
+	b, err := os.ReadFile("assets/dashboard-time.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"innerHTML", "eval(", "fetch(", "XMLHttpRequest", "document.write"} {
+		if strings.Contains(string(b), bad) {
+			t.Errorf("the time script uses %s", bad)
+		}
+	}
+}
+
+func TestS4TwoWordNamesAreWrittenOut(t *testing.T) {
+	for in, want := range map[string]string{"katipcelebi": "Katip Çelebi", "katipcelebi-2": "Katip Çelebi-2", "kindi": "Kindi", "cezeri-2": "Cezeri-2", "": ""} {
+		if got := displayName(in); got != want {
+			t.Errorf("displayName(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

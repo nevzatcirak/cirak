@@ -133,6 +133,7 @@ type projPage struct {
 	NoProject  []noProjectRow // CONSOLE-S3: the workspaces bound to no project
 	NotYet     []notYetRow    // CONSOLE-S3b: the repositories of the catalog that are not a project yet
 	Agent      *agentPageView // CONSOLE-S4: the page of one agent
+	TimeScript bool           // CONSOLE-S4: a <time data-loc> is on the page, so it loads dashboard-time.js
 	PubPage    bool           // CONSOLE-S2: the page is Settings > GitHub publishing (the token and the operator's switch left the list of projects)
 }
 
@@ -234,7 +235,7 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 					http.NotFound(w, r)
 					return
 				}
-				v.Agent, v.WsScript = ap, ap.Acts != nil
+				v.Agent, v.WsScript, v.TimeScript = ap, ap.Acts != nil, ap.LastISO != ""
 				v.Title = ap.Name + " - Cirak"
 			} else if one {
 				found := false
@@ -339,7 +340,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{else if .Note}}<h1 id="h-main">Projects</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
 {{else if .Agent}}{{with .Agent}}<p class="back"><a href="/">Back to home</a></p>
-<header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="96" height="96">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{if .Craft}}<p class="agent-line">{{.Craft}}, in <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{else}}<p class="agent-line">In <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{end}}<p class="agent-state">{{.State}}</p></div></header>
+<header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="96" height="96">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{if .Craft}}<p class="agent-line">{{.Craft}}, in <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{else}}<p class="agent-line">In <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{end}}<p class="agent-state">{{.State}}{{if .LastISO}}. Last ran <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div></header>
 {{if .Job}}<div class="agent-job"><p class="label">Its job, from Chat</p><p>{{.Job}}</p></div>{{end}}
 <p class="agent-acts">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{template "wsacts" .Acts}}</p>{{end}}
 {{else if .One}}<p class="back"><a href="/projects">All projects</a></p>
@@ -416,6 +417,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{end}}{{end}}</section>
 </main>
 {{if .Script}}<script src="/{{.ScriptName}}"></script>
+{{end}}{{if .TimeScript}}<script src="/` + scriptTime + `"></script>
 {{end}}{{if .WsScript}}<script src="/` + scriptWsActions + `"></script>
 {{end}}{{if .ArchScript}}<script src="/` + scriptAgents + `"></script>
 {{end}}{{if .PubScript}}<script src="/` + scriptPublish + `"></script>

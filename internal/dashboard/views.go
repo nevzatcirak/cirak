@@ -471,6 +471,9 @@ func (p page) Scripts() []string {
 	case p.Transcript != nil && p.Transcript.Follow: // ADR-041 T5: the unfiltered transcript page only
 		out = append(out, "/"+scriptTranscript)
 	}
+	if p.OverviewPage && len(p.Home.Finished) > 0 { // CONSOLE-S4: the times of "Finished today" in the reader's own zone
+		out = append(out, "/"+scriptTime)
+	}
 	return out
 }
 
