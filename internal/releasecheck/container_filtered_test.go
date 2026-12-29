@@ -132,7 +132,7 @@ func TestTheDocsNameTheDockerModeAndWhatOfA17IsBuilt(t *testing.T) {
 		}
 	}
 	a17 := norm("docs/adr/ADR-038-A17-cirak-in-a-container-as-the-first-way-to-install.md")
-	for _, want := range []string{"## 13. As built: DOCKER-1", "DF-1 is built", "DF-2 is built", "Not built: DF-1b", "the filter does not bound `Labels` or `Env`", "image registry"} {
+	for _, want := range []string{"## 13. As built: DOCKER-1", "DF-1 is built", "DF-2 is built", "Not built: DF-1b", "the filter does not bound `Labels` or `Env`", "image registry", "every `.call` of the engine", "a helper may carry no limit", "the login helper may join the egress network of any workspace", "DQ-R2482-1", "whether the uid the filter sees is the host uid the access lists need is UNVERIFIED"} {
 		if !strings.Contains(a17, want) {
 			t.Errorf("ADR-038 A17 does not say %q", want)
 		}

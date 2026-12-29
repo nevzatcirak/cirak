@@ -95,7 +95,7 @@ func ResolveFilteredDaemon(ctx context.Context, fs FS, socket string, bridgeUID 
 	if !id.Rootless {
 		return 0, 0, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonDaemonNotRootless}
 	}
-	if id.DaemonUID == 0 || id.DaemonUID == bridgeUID {
+	if id.DaemonUID == 0 || id.DaemonUID == bridgeUID || id.DaemonUID == filter { // the filter's uid is the socket's owner and is not the daemon's (ADR-038 A17 2.4: two uids)
 		return 0, 0, refuseSocket()
 	}
 	return id.DaemonUID, filter, nil

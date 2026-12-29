@@ -228,3 +228,12 @@ func daemonOf(d workspaceDeps, s workspace.Settings, bridgeUID uint32) (uint32, 
 	}
 	return docker.CheckSocketOwner(d.fs, sock, bridgeUID)
 }
+
+// filteredDaemonUID is the daemon's uid to hand to the provider in filtered mode: the one the startup check already learned from the filter's identity answer, so that the provider does
+// not ask again (FIX-2454-2); zero in the plain mode, where the daemon's uid is the socket's owner.
+func filteredDaemonUID(s workspace.Settings, daemon uint32) uint32 {
+	if s.DockerMode == workspace.DockerModeFiltered {
+		return daemon
+	}
+	return 0
+}
