@@ -265,11 +265,18 @@ func TestTheKindJobIsPinnedAndChecksTheRights(t *testing.T) {
 	// FIX-2455-3 (task #2490): kind's enforcer (kube-network-policies) accepts a packet whose source IP it does not yet know as a pod, so a pod made for the check
 	// reached the server through default-deny (run 52515366031: egress-denied Completed). The denials are asked from pods that are Ready, a deny counts only as a
 	// TIMEOUT (never an exec that failed), and DNS from the same pod must work first, so a broken network does not pass for the policy.
-	for _, want := range []string{`kubectl -n "$1" exec "pod/$2" -- /agnhost connect "$4"`, `[ "$rc" = 1 ] && [ "$out" = TIMEOUT ]`,
+	for _, want := range []string{`kubectl -n "$1" exec "pod/$2" -- /agnhost connect "$4"`, `[ "$rc" = 1 ] && [ "$out" = "TIMEOUT"$'\n'"command terminated with exit code 1" ]`,
 		`denied cirak-workspaces workspace egress-denied "$server:8080"`, `denied cirak-probe server ingress-denied "$workspace:4096"`,
 		"k8s-app=kube-dns", `kubectl -n cirak-workspaces exec pod/workspace -- /agnhost connect "$dns:53"`} {
 		if !strings.Contains(w, want) {
 			t.Errorf("the kind job's denials lack %q", want)
+		}
+	}
+	// FIX-2455-4 (task #2508): kubectl exec adds "command terminated with exit code 1" to what it prints, so the deny of run 52525201012 (TIMEOUT) was read as no deny; and
+	// "describe deployment/cirak pods" names a type beside a TYPE/NAME, which kubectl refuses
+	for _, bad := range []string{`[ "$out" = TIMEOUT ]`, "describe deployment/cirak pods"} {
+		if strings.Contains(w, bad) {
+			t.Errorf("the kind job still has %q", bad)
 		}
 	}
 	for _, bad := range []string{`connect cirak-workspaces egress-denied`, `connect cirak-probe ingress-denied`} {
