@@ -309,6 +309,8 @@ type page struct {
 	// loopback request, escaped by the template.
 	Operator string
 	TopBadge *topBadge
+	// DiskBadge: see topBar.DiskBadge (START-SPACE).
+	DiskBadge *topBadge
 	// Profiles: the profile store is configured, so the menu has the Profiles item (task #1646).
 	Profiles bool
 	// Workspaces: the workspace pages exist, so the menu has the Workspaces item (ADR-038 A6 TF1b).

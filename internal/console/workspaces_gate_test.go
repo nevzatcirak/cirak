@@ -461,3 +461,27 @@ func TestTheRemoveTemplateTakesOnlyTheWorkspacesOwnIDAsItsConfirmation(t *testin
 		}
 	}
 }
+
+// START-SPACE (task #2505): the gate keeps, of a refusal's detail, only closed numbers and the closed kinds: nothing else of what the socket answered.
+func TestTheGateKeepsOnlyTheClosedNumbersOfAQuotaDetail(t *testing.T) {
+	for name, tc := range map[string]struct{ in, want string }{
+		"free for a start":         {`{"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota","detail":{"quota":"free","free_gib":9,"need_gib":10,"for_start":true}}`, `{"detail":{"for_start":true,"free_gib":9,"need_gib":10,"quota":"free"},"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota"}`},
+		"starts":                   {`{"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota","detail":{"quota":"starts","max":10}}`, `{"detail":{"max":10,"quota":"starts"},"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota"}`},
+		"count":                    {`{"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota","detail":{"quota":"count","count":8,"max":8}}`, `{"detail":{"count":8,"max":8,"quota":"count"},"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota"}`},
+		"an unknown key":           {`{"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota","detail":{"quota":"starts","max":10,"path":"/etc"}}`, `{"detail":{"max":10,"quota":"starts"},"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota"}`},
+		"another kind":             {`{"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota","detail":{"quota":"<img src=x>","max":10}}`, `{"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota"}`},
+		"a number too big":         {`{"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota","detail":{"quota":"free","free_gib":99999999999,"need_gib":10}}`, `{"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota"}`},
+		"a negative":               {`{"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota","detail":{"quota":"starts","max":-1}}`, `{"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota"}`},
+		"a text number":            {`{"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota","detail":{"quota":"starts","max":"10"}}`, `{"error_code":"UPSTREAM_FAILURE","reason":"workspace_quota"}`},
+		"detail on another reason": {`{"error_code":"CONFLICT","reason":"workspace_busy","detail":{"quota":"starts","max":10}}`, `{"error_code":"CONFLICT","reason":"workspace_busy"}`},
+		"a success":                {`{"detail":{"quota":"starts","max":10}}`, `{}`},
+	} {
+		status := 503
+		if name == "a success" {
+			status = 200
+		}
+		if got := string(cleanWorkspaceAnswer(status, []byte(tc.in))); got != tc.want {
+			t.Errorf("%s: %s, want %s", name, got, tc.want)
+		}
+	}
+}

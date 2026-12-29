@@ -119,8 +119,9 @@ var Keys = []Key{
 	{Path: "workspace.default_template", Env: "CIRAK_WORKSPACE_DEFAULT_TEMPLATE", Guarded: true},
 	// ADR-038 A1 CS2: lets the editor of a workspace be reached (code-server started on the first connection, reached through the wrapper's relay exec). Off by default.
 	{Path: "workspace.code_server_exec_relay", Env: "CIRAK_WORKSPACE_CODE_SERVER_EXEC_RELAY", Kind: Bool, Guarded: true, Default: "0"},
-	{Path: "workspace.host_disk_gib", Env: "CIRAK_WORKSPACE_HOST_DISK_GIB", Kind: Int, Guarded: true},     // SPLIT-1 (ADR-022 A2 5.4): the most the disk_gib of the workspaces that are not deleted may add up to; unset = the state directory's file system size less 10 GiB
-	{Path: "workspace.host_memory_mib", Env: "CIRAK_WORKSPACE_HOST_MEMORY_MIB", Kind: Int, Guarded: true}, // LIMITS-1 (ADR-022 A2 5.4): the most the memory limits of the running workspaces may add up to; unset = three quarters of the host's memory, read at start-up
+	{Path: "workspace.start_min_free_gib", Env: "CIRAK_WORKSPACE_START_MIN_FREE_GIB", Kind: Int, Guarded: true}, // START-SPACE (ADR-038 7.6, task #2505): the free space a Start of an existing workspace needs, 1 to 64 GiB; unset: 2
+	{Path: "workspace.host_disk_gib", Env: "CIRAK_WORKSPACE_HOST_DISK_GIB", Kind: Int, Guarded: true},           // SPLIT-1 (ADR-022 A2 5.4): the most the disk_gib of the workspaces that are not deleted may add up to; unset = the state directory's file system size less 10 GiB
+	{Path: "workspace.host_memory_mib", Env: "CIRAK_WORKSPACE_HOST_MEMORY_MIB", Kind: Int, Guarded: true},       // LIMITS-1 (ADR-022 A2 5.4): the most the memory limits of the running workspaces may add up to; unset = three quarters of the host's memory, read at start-up
 	// SECRETS-KEY (D98): opens the secrets gate of ADR-038 A2 section 5 for the docker provider. Off by default; turn it on only after the two probes of the W7 runbook.
 	{Path: "workspace.profile_secrets", Env: "CIRAK_WORKSPACE_PROFILE_SECRETS", Kind: Bool, Guarded: true, Default: "0"},
 	// ADR-038 A1 RG1: the global registry allowlist (hosts) and the operator's own registries (a JSON array of {host, credential_file}; a credential is only a file reference).
