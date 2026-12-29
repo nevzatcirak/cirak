@@ -760,3 +760,48 @@ func TestTheKeyMustBeHeldAndThePendingListIsBounded(t *testing.T) {
 		t.Fatalf("the code was spent by the cap: %d %s", st, body)
 	}
 }
+
+// FIX-2308 (#2322 P3-1, mutant M2): a machine with a LIVE session is revoked: its session ends, it is no longer connected, and it cannot come back (the key is gone).
+func TestRevokeEndsTheLiveSessionOfTheMachine(t *testing.T) {
+	r := newPairRig(t)
+	code, _, _ := r.p.NewCode("default")
+	h := r.hand(t, code)
+	post(t, r.addr, joinName, "/v1/pair/join", h.request("laptop", false))
+	if err := r.approve("laptop"); err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{id: "laptop", key: h.priv, dial: func(ctx context.Context, addr string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", addr)
+	}}
+	mn := randHex(16)
+	ch, err := a.challenge(context.Background(), r.addr, mn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, br, _, err := a.upgrade(context.Background(), r.addr, "/v1/control", map[string]string{"X-Cirak-Machine": "laptop", "X-Cirak-Challenge": ch, "X-Cirak-Sig": sign(a.key, connectTranscript("laptop", mn, ch, r.addr))})
+	if err != nil {
+		t.Fatalf("an approved machine could not connect: %v", err)
+	}
+	defer conn.Close()
+	_ = br
+	writeLine(t, conn, `{"t":"hello","version":"`+Version+`","machine":"laptop"}`)
+	for i := 0; i < 200 && !r.h.Connected("laptop"); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !r.h.Connected("laptop") {
+		t.Fatal("the machine never became connected")
+	}
+	if err := r.p.Revoke("default", "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	if !closes(conn, 3*time.Second) {
+		t.Fatal("the session of a revoked machine is still open")
+	}
+	for i := 0; i < 200 && r.h.Connected("laptop"); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if r.h.Connected("laptop") {
+		t.Fatal("a revoked machine is still connected")
+	}
+}

@@ -46,12 +46,15 @@ var joinWords = map[error]string{
 }
 
 func runMachine(args []string, env func(string) string, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] != "join" {
-		fmt.Fprintln(stderr, "usage: cirak machine join <host> --code <code> --server-key <fingerprint> [--name <name>] [--dial <loopback address>] [--state-dir <dir>]")
+	if len(args) == 0 {
+		fmt.Fprint(stderr, machineOwnerUsage)
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if args[0] != "join" {
+		return runMachineOwnerCLI(ctx, args[0], args[1:], env, stdout, stderr)
+	}
 	return runMachineJoin(ctx, args[1:], env, os.Stdin, stdout, stderr, nil)
 }
 
