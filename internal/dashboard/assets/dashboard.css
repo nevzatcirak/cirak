@@ -662,3 +662,15 @@ a.hrow:hover .hrow-name { color: var(--primary); }
 .prow-top { display: flex; justify-content: space-between; gap: var(--space-3); }
 .prow-sub { overflow-wrap: anywhere; }
 .prow-act { margin-top: var(--space-1); }
+.hist-days { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-3); }
+.hist-pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-4); }
+.hist-note { margin: 0 0 var(--space-2); color: var(--text-muted); }
+.hlanes { list-style: none; margin: 0; padding: 0; }
+.hlane { display: grid; grid-template-columns: 40px minmax(7rem, 11rem) 1fr; align-items: center; gap: var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--hairline); }
+.hlane-who { display: flex; flex-direction: column; min-width: 0; }
+.hlane-bar { width: 100%; height: 14px; }
+.hist-axis { display: flex; justify-content: space-between; margin: var(--space-1) 0 var(--space-4); }
+.hevents { list-style: none; margin: 0; padding: 0; }
+.hevents li { display: flex; gap: var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--hairline); }
+.hev-when { flex: 0 0 auto; min-width: 6rem; color: var(--text-muted); }
+@media (max-width: 40rem) { .hlane { grid-template-columns: 40px 1fr; } .hlane-bar { grid-column: 1 / -1; } .hev-when { min-width: 4.5rem; } }
