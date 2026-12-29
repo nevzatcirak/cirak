@@ -56,6 +56,8 @@ containers sharing the state volumes.
 
 ### 1.3 Kubernetes: Cirak in the cluster (designed, not built)
 
+> **Refreshed by [ADR-038 A16](ADR-038-A16-kubernetes-first-version.md) (K8S-1, D180, D181, 2026-12-28):** the threshold of ADR-038 9.2 is met by D180; the pages below are read again, plain Pods with a PVC are recommended for the first version (DQ-K8S-1), and this section stands until the maintainer answers.
+
 This replaces ADR-038 section 8's sentence "The Bridge stays on the host". Nothing here is built before **ADR-038 9.2 is met** (one demand trigger, all preconditions, a D-item): it exists so that
 the interface does not paint the design into a corner.
 

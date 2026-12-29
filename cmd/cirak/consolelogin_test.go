@@ -268,3 +268,38 @@ func TestStatusSaysThePlaceFirstEvenWhenTheFileCannotBeReadAndNothingInProxy(t *
 		t.Fatalf("proxy mode prints a place line: %q", p.out.String())
 	}
 }
+
+// GUARDS (task #2327, table of #2323): `console login on|off|reset` act on a console that is running, without a restart and without asking; each says so, and `off` and `reset` say that the people
+// signed in through the provider are signed out at the console's next request. Nothing is asked: `reset` is the way back in and must work whatever else is wrong.
+func TestLoginOnOffAndResetSayThatARunningConsoleAppliesThemAtOnce(t *testing.T) {
+	r, st, set := loginRig(t, "both")
+	if err := st.Test(set, "abc-123"); err != nil {
+		t.Fatal(err)
+	}
+	say := func(sub string) string {
+		r.out.Reset()
+		r.errb.Reset()
+		if code := runConsoleLogin([]string{sub}, r.deps); code != 0 {
+			t.Fatalf("%s: %d %q", sub, code, r.errb.String())
+		}
+		return r.out.String()
+	}
+	on := say("on")
+	if !strings.Contains(on, "the provider is on") || !strings.Contains(on, "A running console applies this at its next request") || strings.Contains(on, "signed out") {
+		t.Errorf("on: %q", on)
+	}
+	off := say("off")
+	if !strings.Contains(off, "the provider is off") || !strings.Contains(off, "A running console applies this at its next request") || !strings.Contains(off, "signed in through the provider is signed out") {
+		t.Errorf("off: %q", off)
+	}
+	reset := say("reset")
+	if !strings.Contains(reset, "Restart is not needed") || !strings.Contains(reset, "A running console applies this at its next request") || !strings.Contains(reset, "signed in through the provider is signed out") {
+		t.Errorf("reset: %q", reset)
+	}
+	// a refused command says none of it
+	r2, _, _ := loginRig(t, "oidc")
+	if code := runConsoleLogin([]string{"off"}, r2.deps); code == 0 || strings.Contains(r2.out.String()+r2.errb.String(), "applies this") {
+		t.Errorf("a refused off says it applied: %q %q", r2.out.String(), r2.errb.String())
+	}
+	// and nothing asks: no input is read (the rig has no stdin)
+}

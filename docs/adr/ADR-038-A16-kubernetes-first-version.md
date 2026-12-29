@@ -1,0 +1,127 @@
+# ADR-038 Amendment A16: Kubernetes, the second way to install (K8S-1, D180, D181)
+
+Status: proposed (task #2373). It refreshes [ADR-038 A1](ADR-038-A1-deployment-and-toolchain.md) section 1.3 against the official pages read on 2026-12-28, and proposes the smallest
+first version for v0.1.0. No product code is written by this record. **D83 item 3 stands** (workspaces are Agent Sandbox objects) until the maintainer answers DQ-K8S-1 below.
+
+## 0. Summary
+
+- **The threshold is met.** D180 (28 December) puts Kubernetes second among the ways to install (Docker first, the computer directly last) and states that ADR-038 9.2's proven-need threshold
+  is met by that decision. D181 (3) makes the first version small: **one Cirak, one cluster**.
+- **The base: plain Pods with a PVC for the first version, Agent Sandbox later behind the same provider (recommended, DQ-K8S-1).** For one person's small cluster, Agent Sandbox adds a
+  controller and its CRDs to install first, on a `v1beta1` API, and buys no narrower rights for Cirak: whether a `SandboxClaim` can name a template without a warm pool is still not shown
+  on the pages, so Cirak would need `create` on `sandboxes`, which is as wide as `create` on `pods`. What Agent Sandbox does well (suspend that keeps the volumes, a managed NetworkPolicy,
+  warm pools) is either a few lines of Cirak's own provider or not needed for one Cirak.
+- **Claude in a workspace through `pods/exec` in the first version (DQ-K8S-2)**, as the Docker provider uses the Engine API's exec today; the workspace agent of ADR-038 section 8 comes later.
+- **No proof ran on this machine.** kind runs its nodes as Docker containers, and this worker's rules forbid Docker here; no `kind` or `kubectl` is installed. The proof is the kind job of
+  slice K8S-2 in CI (section 7).
+
+## 1. What D180 and D181 decide, and what they leave
+
+- D180 (1): Docker first (Cirak and its agents in containers), **Kubernetes second**, the direct install last; ADR-038 9.2's threshold is met by this decision. (5): nothing of it waits for
+  after v0.1.0.
+- D181 (3): the first Kubernetes version is small: one Cirak, one cluster. The other answers of D181 (removal time of a machine chosen for each machine, the node's one-time setup code, the
+  E-* screens) concern the second computer of D180 (2), not this record.
+- **Left as it is:** D83 item 3 (Cirak in the cluster as a Deployment of 1 replica with its state on a PVC, a ServiceAccount with a namespaced Role on `cirak-workspaces`; workspaces are
+  Agent Sandbox objects with a gVisor RuntimeClass; the workspace agent dials back to the Cirak Service). This record **recommends** a different base for the first version and asks
+  (DQ-K8S-1); it does not change D83.
+- ADR-038 9.2 stays word for word; only its demand is now recorded (D180).
+
+## 2. Facts read today (2026-12-28)
+
+Read through a fetch tool. "Summary" marks a sentence that came back as the tool's summary of a long page and is to be re-read against the page before a slice relies on it.
+
+| # | Fact | Source | How read |
+|---|---|---|---|
+| F1 | The newest Agent Sandbox release is `v1.0.15` ("released this 17 Dec"), API groups `agents.x-k8s.io/v1beta1` (`Sandbox`) and `extensions.agents.x-k8s.io/v1beta1` (`SandboxClaim`, `SandboxTemplate`, `SandboxWarmPool`); no stability statement on the pages | https://github.com/kubernetes-sigs/agent-sandbox/releases, https://agent-sandbox.sigs.k8s.io/docs/api/ | verbatim, the year is not on the page |
+| F2 | "Agent Sandbox requires Kubernetes 1.25 or later" (CEL validation), "Kubernetes 1.29 or later is recommended"; installed as `sandbox.yaml`, opt-in `extensions.yaml` (or Helm, OLM) | https://github.com/kubernetes-sigs/agent-sandbox | verbatim |
+| F3 | A `SandboxClaim` adopts sandboxes from a warm pool (`warmPoolRef`); no template reference on the claim was found | https://agent-sandbox.sigs.k8s.io/docs/api/ | summary: **UNVERIFIED**, as in A1 1.3 |
+| F4 | `operatingMode: Suspended`: "the controller terminates the backing Pod but retains the Sandbox object and its volumes"; "Resuming creates a new Pod from the current podTemplate that reattaches the retained volumes" | https://agent-sandbox.sigs.k8s.io/docs/api/ | verbatim |
+| F5 | `persistentVolumeClaimRetentionPolicy.whenDeleted`: `Delete` (default) or `Retain` | https://agent-sandbox.sigs.k8s.io/docs/api/ | verbatim |
+| F6 | `SandboxTemplate.spec.networkPolicy` with `networkPolicyManagement` `Managed` (default: "the controller will ensure a shared NetworkPolicy exists") or `Unmanaged` | https://agent-sandbox.sigs.k8s.io/docs/api/ | verbatim |
+| F7 | A Sandbox made from a template defaults `AutomountServiceAccountToken` to false; `spec.service` creates a headless Service only when set | https://agent-sandbox.sigs.k8s.io/docs/api/ | verbatim |
+| F8 | Isolation is delegated to "Sandbox Runtimes" (gVisor, Kata) through RuntimeClass; nothing says one is required | https://github.com/kubernetes-sigs/agent-sandbox | verbatim |
+| F9 | "If the named RuntimeClass does not exist, or the CRI cannot run the corresponding handler, the pod will enter the `Failed` terminal phase." | https://kubernetes.io/docs/concepts/containers/runtime-class/ | summary |
+| F10 | gVisor's RuntimeClass: `name: gvisor`, `handler: runsc`; `runsc` and `containerd-shim-runsc-v1` are installed and containerd configured on the node | https://gvisor.dev/docs/user_guide/containerd/quick_start/ | verbatim |
+| F11 | A NetworkPolicy "without a controller that implements it will have no effect"; a default deny is `podSelector: {}` with `policyTypes: [Ingress, Egress]`, and a deny of egress also stops DNS | https://kubernetes.io/docs/concepts/services-networking/network-policies/ | summary |
+| F12 | Pod Security: a namespace label `pod-security.kubernetes.io/enforce: restricted`; restricted wants `runAsNonRoot: true`, seccomp `RuntimeDefault` or `Localhost`, `drop: [ALL]` (only `NET_BIND_SERVICE` may come back) and `allowPrivilegeEscalation: false` | https://kubernetes.io/docs/concepts/security/pod-security-admission/, https://kubernetes.io/docs/concepts/security/pod-security-standards/ | summary |
+| F13 | "You cannot restrict **deletecollection** or top-level **create** requests by resource name." | https://kubernetes.io/docs/reference/access-authn-authz/rbac/ | summary |
+| F14 | `ReadWriteOnce`: read-write by a single node (several pods of that node may share it); `ReadWriteOncePod`: by a single Pod, CSI volumes only | https://kubernetes.io/docs/concepts/storage/persistent-volumes/ | summary |
+| F15 | k3s packages a "Kube-router Network Policy controller" and a "Local-path-provisioner Persistent Volume controller"; a replaced CNI is told to set `--disable-network-policy` | https://docs.k3s.io/, https://docs.k3s.io/networking/basic-network-options | verbatim; that the controller is on by default is implied, not stated |
+| F16 | kind "ships with a simple networking implementation ("kindnetd")"; whether it enforces NetworkPolicy, since which release, and kind's default StorageClass are not on the two pages read | https://kind.sigs.k8s.io/docs/user/configuration/, https://kind.sigs.k8s.io/docs/user/quick-start/ | verbatim; the rest **UNVERIFIED** |
+
+## 3. The two bases, compared
+
+| | Agent Sandbox (D83 item 3) | Plain Pods with a PVC (recommended for the first version) |
+|---|---|---|
+| what must be installed first | the controller and CRDs (`sandbox.yaml`) and the extensions (`extensions.yaml`) for templates and claims, pinned (F2); a CNI that enforces NetworkPolicy; a StorageClass | a CNI that enforces NetworkPolicy; a StorageClass. Nothing else: Cirak's own manifests |
+| isolation | the same pod-level tools: Pod Security restricted (F12), NetworkPolicy (F11, the controller can manage a shared one, F6), RuntimeClass (F8) | the same: the namespace is labelled restricted (F12), Cirak's manifests carry the default deny and the allows (F11); a template **may** name a RuntimeClass (gVisor, F10); a pod naming one that is absent fails (F9) and Cirak says so by name |
+| storage | `volumeClaimTemplates`; the PVC is kept while suspended and on `Retain` (F4, F5) | one PVC per workspace that Cirak creates and labels; `ReadWriteOnce` is enough for one pod, `ReadWriteOncePod` where the driver is CSI (F14) |
+| stop and start, files kept | `operatingMode: Suspended` and back (F4): the pod goes, the volumes stay and are mounted again | Stop deletes the pod, the PVC stays; Start creates the pod again from the template with the same PVC. The same as ADR-038's "compute stops; storage stays" in `Provider.Stop` |
+| rights Cirak needs | `create` on `sandboxes` while F3 is unverified (a claim seems to need a warm pool), so **namespace-admin-equivalent**, as A1 1.3 itself says; plus Secrets (F13) | `create`, `get`, `list`, `watch`, `delete` on `pods`, `persistentvolumeclaims`, `secrets` in `cirak-workspaces` and `create` on `pods/exec` (DQ-K8S-2): **namespace-admin-equivalent** too, and said so (ADR-038 section 8, K3); never a ClusterRole |
+| what k3s lacks | nothing of its own; the controller is one more thing to install and upgrade with each release | nothing: kube-router enforces NetworkPolicy (F15, implied), `local-path` gives node-local volumes, which is fine for one node and means a pod is tied to that node |
+| what a managed cluster lacks | the controller must be allowed to install CRDs; gVisor is a node-pool choice of the provider, not something a person adds | NetworkPolicy enforcement is an option of some providers (it is to be switched on); gVisor likewise |
+| maturity | `v1beta1`, no stability statement, releases often (F1) | the core `v1` API |
+
+**Why plain Pods for the first version.** It is one less component a person must install, trust (A1 1.3: the controller's RBAC is wider than Cirak's) and upgrade; the core API does not
+move; the Role is not narrower either way; and the provider stays an implementation of ADR-038's `Provider` interface, so an Agent Sandbox provider can replace it later without a change
+of the interface. What would make Agent Sandbox worth it: a warm pool for fast starts, a claim that names a template (F3 shown), or snapshots. None of those is in the first version.
+
+## 4. The smallest honest first version (v0.1.0): one Cirak, one cluster
+
+- **Cirak:** namespace `cirak`; a Deployment of **1 replica**, strategy `Recreate` (ADR-010's writer locks and a `ReadWriteOnce` volume do not allow two); its state on a PVC; a
+  ServiceAccount; a ClusterIP Service with **no** external exposure. The console is reached as the person chooses (`kubectl port-forward`, or an Ingress of their own in front of the console
+  gate); Cirak creates no Ingress. Its pod runs restricted (F12) as a non-root user with a read-only root file system, as the container of `deploy/cirak-container/`.
+- **Workspaces:** namespace `cirak-workspaces`, labelled `pod-security.kubernetes.io/enforce: restricted`, with a ResourceQuota. Each workspace is **one Pod, one PVC and one Secret**,
+  named and labelled from the workspace id; the pod spec comes from the template, with no service account token (`automountServiceAccountToken: false`).
+- **Network:** a default deny for ingress and egress in `cirak-workspaces`; allowed: DNS, ingress to a workspace's OpenCode port **from the Cirak pod only**, and egress to the workspace's
+  own egress proxy pod. The proxy is a separate pod (a container in the workspace pod would share its network and could be bypassed). Without an enforcing CNI the policies do nothing
+  (F11): `cirak doctor` checks it with two short probe pods and says so; Cirak does not start workspaces where the check fails (the same refusal ADR-038 section 8 names).
+- **Harness:** OpenCode served in the pod and reached by the pod's address from Cirak; Claude through `pods/exec` (DQ-K8S-2).
+- **Rights:** a Role in `cirak-workspaces` with the verbs of section 3, bound to Cirak's ServiceAccount by a RoleBinding there. Namespace-admin-equivalent, stated in the guide.
+- **Packaging:** kustomize, plain manifests in `deploy/kubernetes/` (a base and one overlay for kind); `kubectl apply -k`. No Helm chart (ADR-038 section 8: not before a second
+  consumer). A RuntimeClass is named by a template only when the person sets it; it is never assumed.
+
+## 5. The rights, said plainly
+
+`create` on `pods` in a namespace reaches every Secret of that namespace (ADR-038 section 8, K3), and `create` on Secrets cannot be narrowed by name (F13). So the namespace holds
+**only** workspace objects; Cirak writes an audit line for each pod, PVC and Secret it creates or deletes; and nothing of Cirak's own (its token, its state) lives in `cirak-workspaces`.
+
+## 6. What the first version does not do
+
+- more than one Cirak, more than one cluster, or a Cirak outside the cluster driving it;
+- a warm pool, snapshots, suspend through a controller, or Agent Sandbox at all (DQ-K8S-1);
+- a build of `devcontainer.json` inside the cluster (there is no rootless daemon to build on): a template names a built image, and a build is refused by name;
+- the stack of services of ADR-038 A13;
+- the workspace agent (DQ-K8S-2), code-server and the transcript stream of D83 item 5: those wait for the agent;
+- the second computer, the "node" form of D180 (2): it is the Docker way's;
+- gVisor as a requirement (it is a template's choice; F8, F10);
+- a Helm chart, an operator, or CRDs of Cirak's own.
+
+## 7. Slices, and how CI tests them
+
+| Slice | What | Test |
+|---|---|---|
+| K8S-2 | `deploy/kubernetes/`: the two namespaces and their labels, quota, default deny and allows, the Role, Cirak's Deployment, PVC and Service | a **kind** job in a new workflow file (never `release.yml` or `channels.yml`): a pinned kind and node image, `kubectl apply -k`, the rollout waited for, `kubectl auth can-i` for each verb of section 3 and for those it must not have; plus a Go test that reads the manifests (restricted fields, no ClusterRole, no external Service) |
+| K8S-3 | the `kubernetes` provider: Create, Start, Stop, Status, List (pods, PVCs, Secrets, labels) | unit tests against a fake API server (`httptest`), like the Docker provider's fake daemon; the kind job creates, stops and starts one workspace and finds its file again |
+| K8S-4 | the harness: OpenCode by the pod address, Claude by `pods/exec` | the fake server's exec stream; in kind one turn against a stub harness image |
+| K8S-5 | the egress proxy pod and `cirak doctor`'s NetworkPolicy probe | in kind: a denied connection is denied, the proxy path passes; the probe's refusal is tested against the fake server |
+| K8S-6 | Archive and Delete with the receipt (ADR-038 W6); the user guide | the fake server; the guide is pinned like the other user pages |
+
+Whether kind's default CNI enforces NetworkPolicy is **UNVERIFIED** (F16): K8S-2 settles it in its first run, and the job installs an enforcing CNI if it does not.
+
+## 8. Design questions
+
+- **DQ-K8S-1 (base).** D83 item 3 makes workspaces Agent Sandbox objects. Recommended: plain Pods with a PVC for the first version, Agent Sandbox as a later provider when a warm pool,
+  snapshots or a template-naming claim is wanted. Until the maintainer answers, D83 item 3 stands and no slice is built on either base.
+- **DQ-K8S-2 (Claude in a pod).** ADR-038 section 8 wants a workspace agent instead of `pods/exec`. Recommended: `pods/exec` in the first version (the Role is
+  namespace-admin-equivalent already, and the Docker provider uses the Engine API's exec), the agent later for both providers. The part of the agent that exists today
+  (`internal/workspace/wsagent`, slice AG1: the holder scan before Claude starts) is itself reached through an exec in the Docker provider (`internal/workspace/docker/agent.go`), so
+  `pods/exec` carries it in Kubernetes unchanged.
+- **DQ-K8S-3 (egress).** One proxy pod per workspace, as the Docker provider has one proxy container per workspace (recommended), or one proxy for the namespace (fewer pods, but every
+  workspace shares one allow list).
+
+## 9. Limitations of this record
+
+- **No proof ran on this machine.** kind needs Docker, which this worker may not use; no `kind` or `kubectl` is installed. Nothing above was run against a cluster.
+- F3, F9, F11 to F14 rest on a tool's summary of long pages; F16 is unanswered by the pages read; Agent Sandbox's lifecycle and snapshot pages were not read.
+- The managed-cluster row is general, not read from a provider's pages.
