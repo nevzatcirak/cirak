@@ -304,3 +304,40 @@ func TestTheSourceAndTheSocketShareOneFlowPerStoreAndClientID(t *testing.T) {
 		t.Error("another store shares the manager")
 	}
 }
+
+// FLAKE-CONNECT (task #2430): the fake clock used to answer every wait at once and add it to its time, so while a test held the token back the flow polled in a tight loop, a fake
+// five seconds per poll, until its fifteen-minute life ended in the fake clock ("timed_out", about 180 polls). How fast the test thread got from the start to close(release)
+// decided it; on a loaded runner the flow won. The clock now lets the first polls through, then holds each wait until the token is released: the flow cannot outrun the test.
+func TestTheFlowDoesNotRunOutItsFakeLifeWhileTheTokenIsHeldBack(t *testing.T) {
+	r := newGHRig(t, "", "Iv1.0123456789abcdef")
+	if w := r.post("/profiles/default/connect/github", `{}`); w.Code != 200 {
+		t.Fatalf("start: %d %s", w.Code, w.Body.String())
+	}
+	// wait until the flow has stopped polling (the clock holds it) or has ended; samples are of the state, not of time
+	last, still := -1, 0
+	for i := 0; i < 20000 && still < 25; i++ {
+		m, err := r.svc.Profiles(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.GitHub.State == "idle" {
+			t.Fatalf("the flow ended while the token was held back: %+v", m.GitHub)
+		}
+		if n := r.contacted(); n == last {
+			still++
+		} else {
+			last, still = n, 0
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if still < 25 {
+		t.Fatal("the flow never stopped polling while the token was held back")
+	}
+	if last > 100 {
+		t.Errorf("the flow polled %d times with no answer: the fake clock would have run it out (900 s at 5 s per poll is 180)", last)
+	}
+	close(r.release)
+	if end := r.waitIdle(t); end.End != "connected" {
+		t.Fatalf("ended %+v", end)
+	}
+}
