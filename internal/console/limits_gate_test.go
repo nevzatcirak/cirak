@@ -27,7 +27,7 @@ func TestTheLimitsTemplateRefusesWithoutTheSocketBeingCalled(t *testing.T) {
 		{"a fraction", wreq("/projects/shyntr/limits", strings.Replace(limitsJSON, "3072", "3072.5", 1)), 400, "json"},
 		{"over the bound", wreq("/projects/shyntr/limits", strings.Replace(limitsJSON, `"cpus":2`, `"cpus":99`, 1)), 400, "json"},
 		{"a bad name", wreq("/projects/SHYNTR/limits", limitsJSON), 404, "path"},
-		{"an extra segment", wreq("/projects/shyntr/limits/x", limitsJSON), 404, "path"},
+		{"an extra segment", wreq("/projects/shyntr/limits/x/y", limitsJSON), 404, "path"},
 		{"PATCH", wreq("/projects/shyntr/limits", limitsJSON, func(r *http.Request) { r.Method = "PATCH" }), 405, "method"},
 	} {
 		rig := newWriteGate(t, true)
