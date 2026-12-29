@@ -127,3 +127,24 @@ func TestAMachineNameIsTextAndAFailedReadChangesNothing(t *testing.T) {
 		t.Error("Settings says a state nobody read")
 	}
 }
+
+func TestOnlyAMachineThatStaysAwayHasARemovalDateAndOnlyChangedFilesStay(t *testing.T) {
+	f := machinesFixture()
+	f.rows[0].RemoveInDays = 9 // a machine that is on: the date means nothing
+	f.rows[1].MemUsedGB = 12   // above what agents may use: the bar stops at the end
+	_, body := getMachines(t, f, "/machines")
+	if strings.Contains(body, "Removed in 9") {
+		t.Error("a machine that is on has a removal date")
+	}
+	if !strings.Contains(body, `value="100"`) || strings.Contains(body, `value="150"`) {
+		t.Error("the memory bar does not stop at 100")
+	}
+	d := f.one["server"]
+	d.Held = []MachineHeld{{Agent: "popper", Files: 0}}
+	d.RemoveInDays = 9
+	f.one["server"] = d
+	_, one := getMachines(t, f, "/machines/server")
+	if strings.Contains(one, "has work there") || strings.Contains(one, "changed 0 files") || strings.Contains(one, "In 9 days") {
+		t.Error("the page of a machine that is on speaks of removal, or of work that is not there")
+	}
+}
