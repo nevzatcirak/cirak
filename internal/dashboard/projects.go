@@ -244,7 +244,7 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 						continue
 					}
 					found = true
-					o := &projOne{Name: row.Name, Remote: capText(row.Remote, maxProjectField), State: capText(row.State, 20)}
+					o := &projOne{Name: row.Name, Remote: capText(row.Remote, maxProjectField), State: projectStateText(row.State)}
 					for i, l := range row.Limits {
 						lv := projLimitView{Label: projectLimitLabels[i].Label, Field: projectLimitLabels[i].Field, Id: projectLimitLabels[i].Id, Unit: projectLimitLabels[i].Unit,
 							InForce: limitInForce(i, l), Source: "from the template", Ceiling: limitCeiling(i, l), Pair: limitPair(i, l)}
@@ -271,6 +271,7 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 						}
 					}
 					v.OnePub = pubOneViewOf(row.Publish, m.Publish, m.FormOn)
+					v.TimeScript = v.TimeScript || (v.OnePub != nil && v.OnePub.hasTimes())
 					v.One, v.Title = o, capText(o.Name, maxProjectField)+" - Cirak"
 					if us, ok := d.projects.(ProjectUseSource); ok {
 						if u, err := us.ProjectUse(r.Context(), row.Name); err != nil {
@@ -298,7 +299,7 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 					if !projectName(row.Name) {
 						continue
 					}
-					v.Cards = append(v.Cards, projCard{Name: row.Name, Href: projectsPrefix + row.Name, Remote: capText(row.Remote, maxProjectField), State: capText(row.State, 20),
+					v.Cards = append(v.Cards, projCard{Name: row.Name, Href: projectsPrefix + row.Name, Remote: capText(row.Remote, maxProjectField), State: projectStateText(row.State),
 						Summary: limitPair(limMemory, ProjectLimit{Value: row.Limits[limMemory].Value}) + ", " + coresText(row.Limits[limCPUs].Value)})
 				}
 				v.Empty = len(v.Cards) == 0
@@ -350,21 +351,21 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 <p class="agent-acts">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{template "wsacts" .Acts}}</p>{{end}}
 {{else if .One}}<p class="back"><a href="/projects">All projects</a></p>
 <h1 id="h-main">{{.One.Name}}</h1>
-<p class="label">{{if .One.Counts}}{{.One.Counts}} · {{end}}{{.One.Remote}} · {{.One.State}}</p>
+<p class="label">{{if .One.Counts}}{{.One.Counts}} · {{end}}{{.One.Remote}}{{if .One.State}} · {{.One.State}}{{end}}</p>
 {{range .One.Workspaces}}<section class="ws" aria-label="{{.Name}}">
 <div class="ws-head"><h2>{{.Name}}</h2>{{if ne .State "running"}}<span class="chip">{{.State}}</span>{{end}}<span class="ws-tools">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{template "wsacts" .Acts}}</span></div>
 {{if eq .State "stopped"}}<p class="label">Nothing is lost; it starts again when an agent is asked to work in it.</p>{{end}}
 <ul class="arows" aria-label="Agents of {{.Name}}">
 {{$ws := .}}{{range .Agents}}<li class="arow{{if eq .State "Running"}} arow--on{{end}}"><div class="arow-main">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><a class="sname" href="{{.Href}}">{{.Display}}</a>{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span><span class="sval{{if eq .State "Running"}} sval--on{{end}}">{{.State}}</span></div>
-<details class="ameta"><summary>Details</summary><p class="label">{{.Directory}} · branch {{.Branch}} · last run {{.LastRun}}</p></details>
+<details class="ameta"><summary>Details</summary><p class="label">{{.Directory}} · branch {{.Branch}} · last run {{.LastRun}}</p>
 {{if $ws.Arch}}<div class="aarch">{{if eq .Archive "button"}}<details><summary>Archive {{.Name}}</summary>
 <p class="label">Its work is exported first: every commit of its branches and HEAD, its changes and its untracked files. <strong>Not kept:</strong> the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog, the repository's own configuration. Then its directory is removed.</p>
 <label for="ar-{{$ws.ID}}-{{.Name}}">Type {{.Name}} to archive it</label>
 <input id="ar-{{$ws.ID}}-{{.Name}}" class="input" type="text" data-arch-in autocomplete="off" autocapitalize="none" spellcheck="false">
 <button class="btn" type="button" data-arch data-ws="{{$ws.ID}}" data-agent="{{.Name}}" disabled>Archive {{.Name}}</button>
 <p class="label" data-arch-out role="status" aria-live="polite"></p>
-<noscript><p class="label">The button needs the page script.</p></noscript></details>{{else}}{{.Archive}}{{end}}</div>
-{{end}}</li>
+<noscript><p class="label">The button needs the page script.</p></noscript></details>{{else if .Archive}}<p class="label">{{.Archive}}</p>{{end}}</div>
+{{end}}</details></li>
 {{else}}<li class="arow"><span class="label">No agent yet.</span></li>
 {{end}}</ul>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
@@ -406,7 +407,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{end}}
 {{else}}<h1 id="h-main">Projects</h1>
 <ul class="srows" id="pj-list">
-{{range .Cards}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.Remote}} · {{.State}} · {{.Summary}}</span></a></li>
+{{range .Cards}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.Remote}}{{if .State}} · {{.State}}{{end}} · {{.Summary}}</span></a></li>
 {{end}}</ul>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
 {{if .NotYet}}<h2 id="h-notyet">Not a project yet</h2>
@@ -541,6 +542,17 @@ func (d *dash) attachWorkspaceControls(ctx context.Context, ws []projWSView) boo
 
 const maxNotYetRows = 50
 
+// holdsAnotherRoot says some other group's root lies below root: root is then a folder of repositories, not a repository.
+func holdsAnotherRoot(root string, groups []catalogGroup) bool {
+	prefix := strings.TrimSuffix(root, "/") + "/"
+	for _, o := range groups {
+		if o.Root != root && strings.HasPrefix(o.Root, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // notAProjectYet lists the repositories of the old Catalog (the lifecycle roots the Bridge has sessions in) whose name is not a registered project's: a project's clone is <clone_root>/<name>, so
 // the last element of the root is compared with the names of the projects (CONSOLE-S3b). Archived sessions are not read here (they are History's); a source that cannot be read gives no rows.
 func (d *dash) notAProjectYet(ctx context.Context, projects []ProjectPageRow) []notYetRow {
@@ -556,13 +568,23 @@ func (d *dash) notAProjectYet(ctx context.Context, projects []ProjectPageRow) []
 		known[p.Name] = true
 	}
 	groups, _ := groupCatalog(rows, d.red)
+	// CONSOLE-LIVE-27, item 8: a root that holds other roots is a folder of repositories (the workspace root itself), and the folder of a workspace is a place an agent works in: neither is a
+	// repository, so neither is offered as one.
+	folders := map[string]bool{}
+	if d.workspaces != nil {
+		if m, err := d.workspaces.Workspaces(ctx); err == nil {
+			for _, w := range m.Rows {
+				folders[w.Name] = true
+			}
+		}
+	}
 	var out []notYetRow
 	for _, g := range groups {
 		if g.Root == "" {
 			continue
 		}
 		name := capText(path.Base(g.Root), maxProjectField)
-		if name == "" || name == "." || name == "/" || known[name] {
+		if name == "" || name == "." || name == "/" || known[name] || folders[name] || holdsAnotherRoot(g.Root, groups) {
 			continue
 		}
 		if len(out) == maxNotYetRows {
@@ -589,4 +611,20 @@ func coresText(n int) string {
 		return "1 core"
 	}
 	return strconv.Itoa(n) + " cores"
+}
+
+// projectStateText is a project's state as a person reads it (CONSOLE-LIVE-27, item 1): the words of the registry (session_ready, clone_failed) are the Bridge's, not a person's. A project that is
+// ready (cloned, or with its sessions ready) says nothing; the others say what is going on. A word nobody named says nothing.
+func projectStateText(s string) string {
+	switch s {
+	case "registered":
+		return "Not cloned yet"
+	case "cloning":
+		return "Being cloned"
+	case "clone_failed":
+		return "The clone failed"
+	case "paused":
+		return "Paused"
+	}
+	return "" // cloned and session_ready are the usual state: a plain word or nothing
 }

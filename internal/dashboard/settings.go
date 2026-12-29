@@ -14,6 +14,9 @@ import (
 
 const notShownYet = "Not shown yet"
 
+// signinOwnOffText is the value of the Signing in row when the console has no login of its own (CONSOLE-LIVE-27, item 2): "Off" read as "open to everyone", and the console stands behind the proxy's sign-in.
+const signinOwnOffText = "By your proxy"
+
 // healthWord is the value of the Server health row (review #2411 P2-2): a word for what the Bridge's own reading says, never "good" for a reading that was not made.
 // No source: said so. A harness that could not be reached: said so. Every harness read and reachable: "All good". Nothing read yet: "Not read yet". The version follows.
 func (d *dash) healthWord(ctx context.Context) string {
@@ -87,7 +90,7 @@ func (d *dash) settingsHandler() http.Handler {
 				case m.SignIn:
 					val = "On"
 				default:
-					val = "Off"
+					val = signinOwnOffText // no login of its own: the proxy in front of the console is what guards it, never "open to everyone"
 				}
 			}
 			v.Rows = append(v.Rows, settingsRow{ID: "set-signin", Name: "Signing in", Value: val, Href: signinRoute})
@@ -129,9 +132,9 @@ func (d *dash) settingsHandler() http.Handler {
 		if d.workerAdd != nil {
 			v.Rows = append(v.Rows, settingsRow{ID: "set-workers", Name: "Workers", Value: "Add one", Href: workerAddPath})
 		}
-		// Machines and connected chats have no page and no reader yet: the row says so and names the command, never a state nobody read (review #2411 P2-1).
+		// Machines are left out until the command works on this Bridge (CONSOLE-LIVE-27, item 3: a person was told to run what cannot work here). Connected chats have no page and no reader yet:
+		// the row says so and names the command, never a state nobody read (review #2411 P2-1).
 		v.Rows = append(v.Rows,
-			settingsRow{ID: "set-machines", Name: "Machines", Value: notShownYet, Help: "To add a computer, run this on it:", Command: "cirak machine join"},
 			settingsRow{ID: "set-chats", Name: "Connected chats", Value: notShownYet, Help: "To connect a chat, run this on the server:", Command: "cirak connect"})
 		v.Rows = append(v.Rows,
 			settingsRow{ID: "set-health", Name: "Server health", Value: d.healthWord(ctx), Href: "/health"},

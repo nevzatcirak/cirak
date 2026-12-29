@@ -138,7 +138,7 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool) []projWSV
 			switch {
 			case !v.Arch:
 			case a.Directory == "/work":
-				av.Archive = "Made before agents: its one agent is not archived."
+				av.Archive = "" // the agent of a workspace made before agents is not archived: nothing is said (CONSOLE-LIVE-27)
 			case state != "stopped":
 				av.Archive = "Stop the workspace first."
 			default:
