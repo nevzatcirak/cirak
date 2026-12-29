@@ -36,7 +36,7 @@ func TestADR037AsBuiltS2AndTheContractName_TheSingleWriterWordAndTheLimits(t *te
 			t.Errorf("the CONTRACTS row lacks %q", want)
 		}
 	}
-	doc := readDoc(t, "docs/deploy/CONSOLE.md")
+	doc := readDoc(t, "docs/internal/CONSOLE.md")
 	if !strings.Contains(doc, "cirakAttach.claudeBinary") || !strings.Contains(doc, "Whether it works in a live code-server is UNVERIFIED") {
 		t.Error("CONSOLE.md does not document the Claude attach settings and mark the live behaviour UNVERIFIED")
 	}
@@ -59,7 +59,7 @@ func TestD74SingleUserScanIsDocumented(t *testing.T) {
 			t.Errorf("the S3a section lacks %q", want)
 		}
 	}
-	doc := readDoc(t, "docs/deploy/CONSOLE.md")
+	doc := readDoc(t, "docs/internal/CONSOLE.md")
 	for _, want := range []string{"D74", "single writer: no other claude holds it", "unknown (scan did not finish)", "`/resume` picker"} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("CONSOLE.md lacks %q", want)

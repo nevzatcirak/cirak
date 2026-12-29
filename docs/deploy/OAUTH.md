@@ -1,14 +1,14 @@
-# OAuth for the claude.ai connector: the change-over, one command per step (ADR-039 S5)
+# OAuth for the claude.ai connector: the change-over, one command per step
 
-`auth.mode` has three values. **`bearer` is the default and stays exactly what it was**: one static token in the connector's header (ADR-019). **`both`** accepts that token **or** an OAuth access token, so the two connectors can run side by side. **`oauth`** accepts access tokens only; the static token is refused.
+`auth.mode` has three values. **`bearer` is the default and stays exactly what it was**: one static token in the connector's header. **`both`** accepts that token **or** an OAuth access token, so the two connectors can run side by side. **`oauth`** accepts access tokens only; the static token is refused.
 
-Everything here is a command you run as the **service user** on the Bridge's host. A block names the one command of the step, and what you should see after it. Nothing here has been run against claude.ai by its author: the live behaviour is the maintainer's check, `docs/runbooks/ADR-039-S6-live-check.md`.
+Everything here is a command you run as the **service user** on the Bridge's host. A block names the one command of the step, and what you should see after it. The whole path has not been tried against claude.ai from start to end yet ([notes for developers](../internal/OAUTH.md)).
 
 Fixed values used below (change them to yours):
 
 - the store: `/var/lib/cirak/oauth.json` (`auth.oauth_store`), in a directory only the service user can write (`0700`);
 - the owner: the Bridge's `server.principal`, here `me`;
-- the redirect: `https://claude.ai/api/mcp/auth_callback` (the only one the hosted claude.ai apps use; ADR-039 section 2);
+- the redirect: `https://claude.ai/api/mcp/auth_callback` (the only one the hosted claude.ai apps use);
 - the Bridge must be in **remote mode** with **your own host and certificate** (`server.public_origin`, TLS). A Cloudflare quick tunnel is refused by `cirak connect --tunnel` in `oauth` mode: its address changes at every start, and an OAuth grant is bound to the address it was made for (`resource` is the origin and `/mcp`).
 
 ## 0. Where you are
@@ -17,7 +17,7 @@ Fixed values used below (change them to yours):
 cirak config check
 ```
 
-Expect `result: clean` (or the warnings below). In `bearer` the output is the same as before S5: no line names OAuth.
+Expect `result: clean` (or the warnings below). In `bearer` the output is the same as before OAuth came: no line names OAuth.
 
 ## 1. From `bearer` to `both`
 
@@ -85,7 +85,7 @@ Expect `result: clean` (or the warnings below). In `bearer` the output is the sa
 
     Expect `oauth store: 1 client(s), 1 live grant(s)`. In `both` the doctor's token lines say that a rotation stops only the static token.
 
-Stay in `both` while you watch: the audit shows `oauth_token` lines with `refreshed` (about once an hour while claude.ai is in use). The ADR asks for a week of refreshes seen before the next step.
+Stay in `both` while you watch: the audit shows `oauth_token` lines with `refreshed` (about once an hour while claude.ai is in use). Wait until you have seen a week of refreshes before the next step.
 
 ## 2. From `both` to `oauth`
 
@@ -154,5 +154,5 @@ Run `cirak config check` as the service user: another user can see that the stor
 ## 5. What is not here
 
 - No DCR and no CIMD: the client is the one `cirak oauth client` made.
-- No page in the console for the grants, and no approval in the console: ADR-039-A1 places the Connections page with the console approval (DQ-A1-1, the maintainer's), which is not decided and not built; `cirak oauth pair` is the way.
-- The behaviour of claude.ai when a refresh fails, and the token lifetimes it applies, are **UNVERIFIED** until the S6 live check.
+- No page in the console for the grants, and no approval in the console yet: `cirak oauth pair` is the way.
+- What claude.ai does when a refresh fails, and the token lifetimes it applies, have not been seen yet.

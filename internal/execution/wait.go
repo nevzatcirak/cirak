@@ -44,6 +44,7 @@ type WaitInfo struct {
 // a run nobody waits on pays nothing (the channel is created only by a waiter).
 func (x *run) setViewLocked(f func(v *Execution)) {
 	f(&x.view)
+	x.emitLocked()
 	if x.wake != nil {
 		close(x.wake)
 		x.wake = nil

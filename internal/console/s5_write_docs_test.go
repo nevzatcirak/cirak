@@ -55,7 +55,7 @@ func TestContractsDescribesTheWriteSurfaceAsBuilt(t *testing.T) {
 			t.Errorf("the section claims a control for the same-UID residual: %q", bad)
 		}
 	}
-	doc := readDoc(t, "docs/deploy/CONSOLE.md")
+	doc := readDoc(t, "docs/internal/CONSOLE.md")
 	if !strings.Contains(doc, "| `console.projects_socket` | `CIRAK_CONSOLE_PROJECTS_SOCKET` |") || !strings.Contains(doc, "Never the same path as `console.socket`") {
 		t.Error("CONSOLE.md does not document console.projects_socket")
 	}

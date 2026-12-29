@@ -679,6 +679,8 @@ func claudeDenyList(env, sys func(string) string, home, cfgPath string) []string
 	// the profile store itself: the secret files are 0600 under the Bridge's uid, which a single_user Claude CLI shares (the "write-only" secrets
 	// would be readable by it), so <workspace.state_dir>/profiles is denied whether or not the socket is configured
 	add(profilesStoreDir(env))
+	// CONSOLE-S5a: the History store holds job titles, which can carry a person's words; it is the Bridge's, not the Claude CLI's to read
+	add(historyStoreDir(env))
 	add(env("CIRAK_WRITER_LOCK_DIR"))
 	add(env("CIRAK_OVERLAY_DIR"))
 	// ADR-033 S2 (section 4): the token file of the projects service, named EXPLICITLY (the unit-secret scan below reads unit files and does not know this key).

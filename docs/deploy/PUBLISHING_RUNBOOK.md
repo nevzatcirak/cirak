@@ -1,10 +1,9 @@
-# Publishing an agent's branch: the maintainer's steps (ADR-022 A3, rc.25)
+# Publishing an agent's branch
 
 For the person who turns publishing on. What it does: an agent's commits in a **stopped** workspace go to the project's own GitHub repository as a branch the Bridge names itself
-(`feat/cirak-<workspace>` for a workspace's only agent, `feat/cirak-<workspace>-<agent>` for one of several; the type can be `fix`, `docs`, `refactor`, `test`, `perf` or `chore` too, D168; branches published before keep `cirak/<workspace>/<agent>`), and Chat may ask for a **draft pull request** for it. Never `main`, never by force, and **Cirak never merges** (D150). The design is
-`docs/adr/ADR-022-A3-publishing-an-agents-branch.md` (PROPOSED); the keys are in `docs/CONTRACTS.md`. The Bridge cannot check what this page asks you to do at GitHub; each step says so.
+(`feat/cirak-<workspace>` for a workspace's only agent, `feat/cirak-<workspace>-<agent>` for one of several; the type can be `fix`, `docs`, `refactor`, `test`, `perf` or `chore` too; branches published before keep `cirak/<workspace>/<agent>`), and Chat may ask for a **draft pull request** for it. Never `main`, never by force, and **Cirak never merges**. The Bridge cannot check what this page asks you to do at GitHub; each step says so.
 
-## 0. What the token can do, said plainly (D158)
+## 0. What the token can do, said plainly
 
 The token is **your own account's** (a fine-grained token of ONE repository). GitHub cannot tell the token from you, so **whatever you may do in that repository, whoever holds the token may do**
 within the permissions you give it. **Contents: write**, which the Bridge needs to push a branch, also lets the holder **create or move tags, create releases, push any other branch, and merge a
@@ -35,7 +34,7 @@ Copy the token once (`github_pat_...`). A classic token (`ghp_...`) reaches ever
 
 **c. Ruleset on tags.** New tag ruleset, name `protect-tags`, Active, bypass empty, Target: all tags (`~ALL`) or `v*`; tick **Restrict creations**, **Restrict updates**, **Restrict deletions**.
 
-**d. Ruleset on release branches.** New branch ruleset, `protect-release`, Active, bypass empty, Target: include by pattern each branch that publishes or deploys (`release/**`, `gh-pages`); tick **Restrict creations**, **Restrict updates**, **Restrict deletions**. If you instead target **all branches**, add the exclusions `feat/cirak-*`, `fix/cirak-*`, `docs/cirak-*`, `refactor/cirak-*`, `test/cirak-*`, `perf/cirak-*` and `chore/cirak-*` (the Bridge's branches since D168), and **`cirak/**`** while branches published before it live. Do not use `*/` as a shortcut: it would also exclude `release/cirak-x` from this ruleset.
+**d. Ruleset on release branches.** New branch ruleset, `protect-release`, Active, bypass empty, Target: include by pattern each branch that publishes or deploys (`release/**`, `gh-pages`); tick **Restrict creations**, **Restrict updates**, **Restrict deletions**. If you instead target **all branches**, add the exclusions `feat/cirak-*`, `fix/cirak-*`, `docs/cirak-*`, `refactor/cirak-*`, `test/cirak-*`, `perf/cirak-*` and `chore/cirak-*` (the Bridge's branches now), and **`cirak/**`** while branches published before it live. Do not use `*/` as a shortcut: it would also exclude `release/cirak-x` from this ruleset.
 
 **e. CI.** A pushed branch runs your CI **before a person has read it**. If workflows use secrets, put them in an **Environment** with **Required reviewers**. The Bridge never publishes a change of `.github/` or a CODEOWNERS file.
 
@@ -61,7 +60,7 @@ In the console, **Projects**:
 4. **Switch publishing on.** Where a harness shares the Bridge's user the page asks two things in words; tick **both** only if true: the token is a fine-grained token of **one** repository; `main` is protected by a ruleset.
 5. **A project's page: Switch publishing on for this project.** Both switches are off until you do. A **private** repository needs nothing more (the Bridge asks GitHub, with the token, whether it is private); a **public** one, or one the Bridge could not read, needs the project's **public yes**.
 
-**Check before you restart (CHECK-25).** `cirak config check` runs the same rules the start does, so a configuration the Bridge would refuse is refused there first (a host script that swaps a configuration in only when `config check` passes then never swaps it in; check what yours does with a warning, exit 1): a lifecycle root without the mode `publish`, a missing credential file or helper, `publish.accept_same_user` missing where a harness shares the Bridge's user (the D155 sentence), a helper that others may write, the projects' own token file named as the publishing one, a bad `max_open_pull_requests`, and a `workspace.provider` that is not `docker` or a read-only process (no workspace runtime). It prints `ok`, a warning or `REFUSED` with the start's own sentence. The token file is the console's to write and never stops the Bridge, so a missing token is the normal state of a first setup and is an **ok** line (exit 0); a token file the Bridge will not use (a mode others can read, a link), an expired token and an unreadable switches file are **warnings**. A token that sat in a file others could read must be treated as leaked: revoke it at GitHub and save a new one. Nothing of the token is read or printed.
+**Check before you restart.** `cirak config check` runs the same rules the start does, so a configuration the Bridge would refuse is refused there first (a host script that swaps a configuration in only when `config check` passes then never swaps it in; check what yours does with a warning, exit 1): a lifecycle root without the mode `publish`, a missing credential file or helper, `publish.accept_same_user` missing where a harness shares the Bridge's user, a helper that others may write, the projects' own token file named as the publishing one, a bad `max_open_pull_requests`, and a `workspace.provider` that is not `docker` or a read-only process (no workspace runtime). It prints `ok`, a warning or `REFUSED` with the start's own sentence. The token file is the console's to write and never stops the Bridge, so a missing token is the normal state of a first setup and is an **ok** line (exit 0); a token file the Bridge will not use (a mode others can read, a link), an expired token and an unreadable switches file are **warnings**. A token that sat in a file others could read must be treated as leaked: revoke it at GitHub and save a new one. Nothing of the token is read or printed.
 
 ## 3. Try it once
 
@@ -86,11 +85,11 @@ In the console, **Projects**:
 | `publish_workflow_change` / `publish_codeowners_change` | the branch changes `.github/` or a CODEOWNERS file: push that by hand |
 | `publish_busy`: "this project is being published or removed; try again" | another publication or a removal is in progress: try again in a minute |
 | `publish_remote_changed` | GitHub refused the push (a ruleset, **a token without Contents: Read and write**, a branch of yours called exactly `feat`) or the branch moved; nothing was forced |
-| `publish_type_changed` | the branch is published under another type: leave `type` out, or give the one it has (D168) |
-| `publish_name_clash` | the name that follows from this workspace and agent is another one's (`x-y` with `z`, and `x` with `y-z`): rename one (D168) |
+| `publish_type_changed` | the branch is published under another type: leave `type` out, or give the one it has |
+| `publish_name_clash` | the name that follows from this workspace and agent is another one's (`x-y` with `z`, and `x` with `y-z`): rename one |
 
-The words are in `docs/CONTRACTS.md`. `publish_protected` is declared and never produced; you will not see it.
+For developers: the design and the exact words of every answer are listed in [docs/internal/PUBLISHING.md](../internal/PUBLISHING.md).
 
-## Branch names and your rulesets (D168)
+## Branch names and your rulesets
 
 The Bridge's branches are `<type>/cirak-<workspace>[-<agent>]` now; those published before keep `cirak/<workspace>/<agent>`. **What to check at GitHub:** a ruleset, a branch protection pattern or a CI trigger that names `cirak/**` does not match the new ones. Add the seven exact patterns beside it, `feat/cirak-*`, `fix/cirak-*`, `docs/cirak-*`, `refactor/cirak-*`, `test/cirak-*`, `perf/cirak-*` and `chore/cirak-*`, and keep `cirak/**` while old branches live. A pattern that starts with a star and a slash would also cover branches of yours such as `release/cirak-x`, so the runbook does not use one. **The Bridge never touches a branch it did not make:** it knows its own by its record, not by the name, so a branch of yours called `feat/cirak-something` is not the Bridge's unless the record lists it. A branch of yours with the same name as the one it would make is refused (`publish_name_taken`) and nothing moves. After `cirak publish forget` the branch stays at GitHub, and a freed short name is then refused (`publish_name_taken`) to the other agent until a person deletes that branch. A branch called exactly `feat` (or `fix`, ...) on the remote blocks every `feat/...`: GitHub refuses the push (`publish_remote_changed`); rename it. **A type does not change** for a branch that is published (`publish_type_changed`): leave `type` out, or give the one it has. Two workspaces and agents whose names join into the same words (`x-y` and `z`, `x` and `y-z`) are `publish_name_clash`: rename one.

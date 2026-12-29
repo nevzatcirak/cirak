@@ -83,7 +83,7 @@ func TestADR022A2SaysTheRollbackTheSwapOfAHostWithoutSwapAccountingAndTheFloors(
 			t.Errorf("the record does not say %q", w)
 		}
 	}
-	q, err := os.ReadFile("../../docs/QUICKSTART.md")
+	q, err := os.ReadFile("../../docs/internal/QUICKSTART_REFERENCE.md")
 	if err != nil {
 		t.Fatal(err)
 	}
