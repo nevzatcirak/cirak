@@ -684,7 +684,7 @@ func TestTwoMergesOfOneProjectNeverRunTogether(t *testing.T) {
 }
 
 func TestNothingOutsideThePackageCallsTheEngine(t *testing.T) {
-	// MRG-1 builds no tool, no console, no template: the engine's names appear in no other package.
+	// MRG-1 builds no tool, no console, no template: the engine's names appear in no other package (MRG-2: but the console's adapter in cmd/cirak, which builds the Merger).
 	err := filepath.WalkDir("../..", func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.Contains(filepath.ToSlash(p), "internal/publish/") {
 			return err
@@ -694,6 +694,10 @@ func TestNothingOutsideThePackageCallsTheEngine(t *testing.T) {
 			return rerr
 		}
 		for _, w := range []string{"NewMerger(", "publish.GuardMerge", "publish.MergeRequest", "workspace_merge"} {
+			// MRG-2: the console's adapter is the one caller (the setting and the click); no tool calls it before MRG-3.
+			if w == "NewMerger(" && strings.HasSuffix(filepath.ToSlash(p), "cmd/cirak/publishwire.go") {
+				continue
+			}
 			if bytes.Contains(b, []byte(w)) && !strings.HasSuffix(p, "adr022_a4_test.go") {
 				t.Errorf("%s uses %s: MRG-1 has no caller", p, w)
 			}

@@ -24,6 +24,12 @@ type homeNeed struct {
 	FaceSrc, Letter string
 	Title, Sub      string
 	Href, Link      string
+	Merge           *homeMerge // MRG-2: a request from Chat to merge a pull request: Merge, Decline and the files
+}
+
+// homeMerge is what a request to merge adds to a need: the buttons and the link are its own.
+type homeMerge struct {
+	Project, Request, SeeHref, FilesText string
 }
 
 // homeAgent is one agent of the blocks "Working now" and "Finished today".
@@ -40,6 +46,16 @@ type homeView struct {
 	Needs    []homeNeed
 	Working  []homeAgent
 	Finished []homeAgent
+}
+
+// HasMerge says a request from Chat to merge is among the needs: the page then loads the script of its buttons.
+func (h homeView) HasMerge() bool {
+	for _, n := range h.Needs {
+		if n.Merge != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // Any says the page has something above the old Overview.
@@ -108,14 +124,7 @@ func homeNeeds(rows []sessionRow) (out []homeNeed, total int) {
 
 // homeAgents reads the agents of every project through the same read-only source as the Projects pages: those that run now, and those whose last run was today (the page's own clock, UTC), newest first.
 // A source that cannot be read gives neither block.
-func (d *dash) homeAgents(ctx context.Context, now time.Time) (working, finished []homeAgent) {
-	if d.projects == nil {
-		return nil, nil
-	}
-	m, err := d.projects.ProjectPages(ctx)
-	if err != nil {
-		return nil, nil
-	}
+func (d *dash) homeAgents(m ProjectPagesModel, now time.Time) (working, finished []homeAgent) {
 	type dated struct {
 		a homeAgent
 		t time.Time
@@ -182,7 +191,17 @@ func projectWorkspaceViewsRaw(rows []ProjectWorkspaceRow) []ProjectWorkspaceRow 
 func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) homeView {
 	needs, total := homeNeeds(rows)
 	h := homeView{Needs: needs}
-	h.Working, h.Finished = d.homeAgents(ctx, now)
+	if d.projects != nil {
+		if m, err := d.projects.ProjectPages(ctx); err == nil { // a source that cannot be read gives neither the agents nor the requests to merge
+			h.Working, h.Finished = d.homeAgents(m, now)
+			if merges, n := homeMerges(m, now); n > 0 { // a request from Chat waits first: it asks for the heaviest yes
+				if room := maxHomeNeeds - len(merges); room < len(needs) {
+					needs = needs[:max(room, 0)]
+				}
+				h.Needs, total = append(merges, needs...), total+n
+			}
+		}
+	}
 	h.Heading = homeHeading(total) // the count is of everything that waits, not of what is listed
 	if total > len(needs) {
 		h.More = strconv.Itoa(total-len(needs)) + " more are not listed."
