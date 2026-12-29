@@ -27,7 +27,7 @@ func TestADR031AmendmentNamesTheWorkspaceTemplatesAndTheirOwnSocket(t *testing.T
 }
 
 func TestConsoleDocsRecordTheWorkspacesSocket(t *testing.T) {
-	cons := readDoc(t, "docs/deploy/CONSOLE.md")
+	cons := readDoc(t, "docs/internal/CONSOLE.md")
 	for _, want := range []string{"| `console.workspaces_socket` | `CIRAK_CONSOLE_WORKSPACES_SOCKET` |", "`POST` templates `/workspaces/{id}/start` and `/workspaces/{id}/stop`", "needs `workspace.provider docker`",
 		"**Refused when the OpenCode server runs as the same user as the Bridge", "never the same path as another socket", "no create, no delete"} {
 		if !strings.Contains(cons, want) {

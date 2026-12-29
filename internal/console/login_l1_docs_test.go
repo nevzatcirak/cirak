@@ -15,7 +15,7 @@ func TestTheRecordAndTheConsolePageSayWhatSliceL1Does(t *testing.T) {
 			t.Errorf("the record does not say %q", w)
 		}
 	}
-	b, err := os.ReadFile("../../docs/deploy/CONSOLE.md")
+	b, err := os.ReadFile("../../docs/internal/CONSOLE.md")
 	if err != nil {
 		t.Fatal(err)
 	}

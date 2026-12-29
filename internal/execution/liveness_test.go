@@ -429,9 +429,7 @@ func TestLivenessHostileNativeJSON(t *testing.T) {
 	assistant(f, x.MessageID, ms(future), 0, "", "", parts...)
 	clock.Advance(time.Millisecond)
 	observedAfter := clock.Now()
-	got := waitLiveness(t, m, x.ID, func(x Execution) bool {
-		return x.Liveness != nil && !x.Liveness.ObservedAt.Before(observedAfter)
-	})
+	got := waitLiveness(t, m, x.ID, progressObservedAfter(observedAfter)) // FLAKE-LIVENESS (task #2381): a stamp alone can belong to a probe that read before the parts
 	l := got.Liveness
 	if l.LastNativeProgressAt == nil || l.LastNativeProgressAt.After(l.ObservedAt) {
 		t.Fatalf("progress %v after observation %v", l.LastNativeProgressAt, l.ObservedAt)

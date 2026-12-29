@@ -225,13 +225,13 @@ func TestTheNotesAndTheQuickstartSayTheWayToRC27AndTheFixedPaging(t *testing.T) 
 		}
 		return string(b)
 	}
-	notes, quick := read("../../docs/RELEASE_NOTES.md"), read("../../docs/QUICKSTART.md")
+	notes, quick := read("../../docs/RELEASE_NOTES.md"), read("../../docs/internal/QUICKSTART_REFERENCE.md") // the paging is a detail of the reference since the short quickstart (task #2397)
 	for _, w := range []string{"Going up to rc.27 from rc.26 or older: use `--version`", "cirak upgrade --version v0.1.0-rc.27", "larger than the bound"} {
 		if !strings.Contains(notes, w) {
 			t.Errorf("the notes do not say %q", w)
 		}
 	}
 	if !strings.Contains(quick, "small pages of "+strconv.Itoa(releasesPerPage)+" releases") || !strings.Contains(quick, "at most "+strconv.Itoa(maxReleasePages)+" pages") {
-		t.Error("the quickstart does not say the paging of the code")
+		t.Error("the quickstart reference does not say the paging of the code")
 	}
 }

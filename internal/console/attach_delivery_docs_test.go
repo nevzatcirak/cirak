@@ -43,7 +43,7 @@ func TestADR037AsBuiltDeliveryNoteRecordsTheSpikeAndTheTwoDesignQuestions(t *tes
 			t.Errorf("the #1185 note lacks option %s", opt)
 		}
 	}
-	for _, doc := range []string{"docs/evidence/RC8_RUNBOOK.md", "docs/deploy/CONSOLE.md"} {
+	for _, doc := range []string{"docs/evidence/RC8_RUNBOOK.md", "docs/internal/CONSOLE.md"} {
 		s := readDoc(t, doc)
 		for _, want := range []string{"--print-settings", "task #1185"} {
 			if !strings.Contains(s, want) {
