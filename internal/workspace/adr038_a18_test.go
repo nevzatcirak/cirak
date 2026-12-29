@@ -38,13 +38,25 @@ func TestADR038A18AsksEveryLoginFromThePersonOncePerMachine(t *testing.T) {
 		"DQ-L-1", "DQ-L-2", "DQ-L-3", "DQ-L-4", "DQ-L-5", "DQ-L-6", "DQ-L-7",
 		// kept from CLAUDE-LOGIN-1 and its review
 		"deleted only after", "`<state>/<id>/claude/.credentials.json`", "**The session history stays where it is**", "`internal/profiles/connect.go`",
-		"ADR-038 A4's Claude Connect is not built as planned", "ADR-042's plan to send a token to a machine is dropped"} {
+		"ADR-038 A4's Claude Connect is not built as planned", "ADR-042's plan to send a token to a machine is dropped",
+		// CLAUDE-LOGIN-3 (task #2468, review #2458 part 2): whole sentences, each written once, so a turned-round one is caught
+		"**That is not a wall against the Bridge:**", "no create body of any other shape names `cirak-login-`", "**The allowlist keeps no `/volumes` route and no volume inspect.**",
+		"by default not the `untrusted` template (DQ-L-6)", "Recommended: no volume in `untrusted`; it cannot run a job with a sign-in or a key.",
+		"so **one Claude run at a time** for a person on a machine", "the guard of the session is held", "a second\n  person on that machine is asked for their own sign-in**",
+		"**The console and the Bridge do see the value, for the length of that one request**", "not guaranteed zeroed", "`^[a-z0-9][a-z0-9_-]{0,31}$`",
+		"**a frame carries the key**", "**DQ-L-8 (a key to a machine that is not the server; DQ-R2426-1 of review #2458).**", "a key is typed only for the server's own machine",
+		"never `claude auth login --console`", "**L1 first checks that `claude auth login` runs in a container this way and what it\n  prints**", "| P12 |", "| P13 |",
+		"\"From v2.1.318, its `loginExpiresAt` field gives\"", "**`authMethod` is `claude.ai`**", "ends it `interrupted` with the reason",
+		"all go on after it, each holding the guard of its own session", "L2 adds it to all four.", "L1 records the names the sign-in reaches", "departs from D186 (5)",
+		"L1 checks that a cancelled\n  sign-in leaves no file", "`scripts/ops/claude-login-live.sh` does these steps"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("the record does not say %q", w)
 		}
 	}
 	for _, bad := range []string{"Cirak reads the token", "the Bridge copies the credentials", "deleted before the new sign-in", "one subscription for several people",
-		"API keys stay in the profiles", "the key is stored", "a guest signs in"} {
+		"API keys stay in the profiles", "the key is stored", "a guest signs in",
+		"cannot read them", "a repository's `.claude/settings.json` included", "The Bridge's buffer is cleared", "is not offered a sign-in", "nothing is written, because",
+		"goes to the program's standard input"} {
 		if strings.Contains(s, bad) {
 			t.Errorf("the record says %q", bad)
 		}
