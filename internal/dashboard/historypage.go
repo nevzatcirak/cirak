@@ -389,7 +389,7 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 			case strings.HasPrefix(l.who.key, "session:"):
 			case s.class == "ob-running":
 				words = capText(s.words, 80)
-			case s.class == "ob-waiting" && s.now && l.who.workspace != "" && asks[l.who.workspace+"/"+l.who.face]:
+			case s.class == "ob-waiting" && s.now && l.who.workspace != "" && asks[l.who.project+"/"+l.who.workspace+"/"+l.who.face]:
 				words = "Pull request, waits for you" // C-History: the wait says what it waits for, not the job again
 			case s.class == "ob-waiting" && s.now:
 				words = "Asks for a permission"
@@ -497,7 +497,7 @@ type agentPlace struct{ id, dir, name string }
 type agentPlaceList []agentPlace
 
 // agentPlaces lists the workspaces of the projects with their agents' directories, to name the workspace a session ran in; a source that cannot be read gives none.
-// The second answer are the agents for whom a request to merge waits now, by "<workspace>/<agent>" (CONSOLE-FIT-6: the bar that waits says for what).
+// The second answer are the agents for whom a request to merge waits now, by "<project>/<workspace>/<agent>" (a request of another project never lights a bar: R2559-C P2-1) (CONSOLE-FIT-6: the bar that waits says for what).
 func (d *dash) agentPlaces(ctx context.Context) (agentPlaceList, map[string]bool) {
 	if d.projects == nil {
 		return nil, nil
@@ -509,7 +509,7 @@ func (d *dash) agentPlaces(ctx context.Context) (agentPlaceList, map[string]bool
 	asks := map[string]bool{}
 	for _, a := range m.Merges {
 		if askWaits(a, d.now()) {
-			asks[a.Workspace+"/"+a.Agent] = true
+			asks[a.Project+"/"+a.Workspace+"/"+a.Agent] = true
 		}
 	}
 	var out agentPlaceList

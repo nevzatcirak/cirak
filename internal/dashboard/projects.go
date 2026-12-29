@@ -364,8 +364,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{if .ChangesLabel}}<nav class="agent-tabs" aria-label="{{.Name}}"><a href="{{.Href}}" aria-current="page">What it did</a><a href="{{.Href}}?tab=changes">{{.ChangesLabel}}</a></nav>{{end}}
 {{if .Job}}<div class="agent-job"><p class="label">Its job, from Chat</p><p>{{.Job}}</p></div>{{end}}
 {{with .Work}}{{if .Answer}}<p>{{.Answer}}</p>{{end}}{{if .Steps}}<ul class="hrows agent-rows" aria-label="What it did">{{range .Steps}}<li class="hrow"><span class="hrow-text">{{.Text}}</span>{{if .Value}}<span class="hrow-when">{{.Value}}</span>{{end}}</li>{{end}}</ul>{{end}}{{if .Now}}<p class="agent-now">{{.Now}}</p>{{end}}{{end}}
-{{end}}{{$merge := and .Tab .Merge}}{{if $merge}}{{with .Merge}}<details class="merge-why"><summary>What Cirak checks</summary>{{if .Sub}}<p class="label">{{.Sub}}</p>{{end}}<p class="label">Merge brings the commit <code>{{.Commit}}</code>.</p></details>
-<p><button class="btn-quiet" type="button" data-merge="decline" data-project="{{.Project}}" data-request="{{.Request}}" hidden>Decline</button></p>
+{{end}}{{$merge := and .Tab .Merge}}{{if $merge}}{{with .Merge}}{{template "mergeChecks" .}}{{template "mergeDecline" .}}
 {{end}}{{end}}{{if or .EditorHref .Acts $merge}}<footer class="agent-acts">{{if $merge}}{{with .Merge}}<p class="agent-acts-line">All checks passed</p><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Project}}" data-request="{{.Request}}" hidden>Merge</button>{{end}}{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{if not .Tab}}{{template "wsacts" .Acts}}{{end}}{{if $merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{end}}</footer>{{end}}{{end}}
 {{else if .One}}<p class="back"><a href="/projects">All projects</a></p>
 <h1 id="h-main">{{.One.Name}}</h1>

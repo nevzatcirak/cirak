@@ -49,6 +49,9 @@ func init() {
 }
 
 // mergeChecks (CONSOLE-FIT-7) is the one closed piece "What Cirak checks" of a request to merge: the long sentence and the commit the press merges. Home uses it; the Changes tab of an agent takes the same piece.
-const mergeChecksDef = `{{define "mergeChecks"}}<details class="rest need-checks"><summary>What Cirak checks</summary><p class="label">{{.Checks}} Commit <code>{{.Commit}}</code></p></details>{{end}}`
+const mergeChecksDef = `{{define "mergeChecks"}}<details class="rest need-checks"><summary>What Cirak checks</summary><p class="label">{{.Checks}} Commit <code>{{.Commit}}</code></p></details>{{end}}{{define "mergeDecline"}}<p class="decline"><button class="btn-quiet" type="button" data-merge="decline" data-project="{{.Project}}" data-request="{{.Request}}" hidden>Decline</button></p>{{end}}`
 
-func init() { template.Must(pageTemplate.Parse(mergeChecksDef)) }
+func init() {
+	template.Must(pageTemplate.Parse(mergeChecksDef))
+	template.Must(projectsTemplate.Parse(mergeChecksDef)) // the agent's Changes tab shows the same card pieces as Home (FIT-FINAL)
+}

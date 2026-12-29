@@ -21,7 +21,8 @@ func TestFit7TheMergeCardSaysOneSentenceAndFoldsTheRest(t *testing.T) {
 	card = card[:strings.Index(card, "</li>")]
 	for _, want := range []string{
 		`<p class="need-sub">All checks passed. The pull request changes 3 files in cirak.</p>`,
-		`>Merge</button> <a class="btn" href="https://github.com/acme/cirak/pull/7/files" rel="noopener noreferrer">See 3 files</a> <button class="btn btn--quiet" type="button" data-merge="decline"`,
+		`>Merge</button> <a class="btn" href="https://github.com/acme/cirak/pull/7/files" rel="noopener noreferrer">See 3 files</a></p>`,
+		`<p class="decline"><button class="btn-quiet" type="button" data-merge="decline"`,
 		`<details class="rest need-checks"><summary>What Cirak checks</summary><p class="label">All the checks Cirak can read passed. Cirak checks it all again when you press Merge. Commit <code>0123456</code></p></details>`,
 	} {
 		if !strings.Contains(card, want) {
@@ -87,5 +88,47 @@ func TestFit7WhereTheStartOfARunIsNotKnownNoMinutesAreWritten(t *testing.T) {
 	}
 	if h := fitGet(fitHandler(), "/"); regexp.MustCompile(`\d+ min`).MatchString(h) {
 		t.Error("Home says minutes")
+	}
+}
+
+// FIT-FINAL: the merge card's "What Cirak checks" and its Decline are ONE piece on Home and on an agent's Changes tab: the same markup, the same words, and Decline is the quiet text button
+// that starts at the left edge (no padding of a framed button) in both.
+func TestFitFinalTheMergeCardPiecesAreTheSameOnHomeAndOnChanges(t *testing.T) {
+	home := fitGet(fitHandler(), "/")
+	o := Options{}
+	changes := fit2Get(t, fit2Source(fit2Model()), fit3Model(fit3Ask("pending")), o, "/projects/login-keycloak/main/kindi?tab=changes")
+	piece := func(b, from, to string) string {
+		i := strings.Index(b, from)
+		if i < 0 {
+			return ""
+		}
+		j := strings.Index(b[i:], to)
+		if j < 0 {
+			return ""
+		}
+		return b[i : i+j+len(to)]
+	}
+	for name, p := range map[string][2]string{"What Cirak checks": {`<details class="rest need-checks">`, `</details>`}, "Decline": {`<p class="decline">`, `</p>`}} {
+		h, c := piece(home, p[0], p[1]), piece(changes, p[0], p[1])
+		if h == "" || c == "" {
+			t.Fatalf("%s: home %q changes %q", name, h, c)
+		}
+		// the pieces differ only in the request they name (the commit and the ids), never in shape
+		norm := func(s string) string {
+			for _, id := range []string{"0123456789abcdef0123456789abcdef", askID} {
+				s = strings.ReplaceAll(s, id, "ID")
+			}
+			return regexp.MustCompile(`data-project="[^"]*"`).ReplaceAllString(s, `data-project="P"`)
+		}
+		if norm(h) != norm(c) {
+			t.Errorf("%s is not one piece:\nhome    %s\nchanges %s", name, h, c)
+		}
+	}
+	css := readCSS(t, embeddedCSS)
+	if strings.Contains(css, ".btn--quiet") || strings.Contains(css, ".merge-why") {
+		t.Error("a second Decline or checks style is back in the stylesheet")
+	}
+	if !strings.Contains(css, ".btn-quiet { min-height: var(--hit); border: 0; background: none;") {
+		t.Error("Decline is not the unframed text button")
 	}
 }

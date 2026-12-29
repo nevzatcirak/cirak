@@ -69,7 +69,7 @@ func TestFit6TheChangesBarIsShortAndTheRestIsFolded(t *testing.T) {
 			t.Errorf("the bar has %q", bad)
 		}
 	}
-	why := between(t, body, `<details class="merge-why"><summary>What Cirak checks</summary>`, `</details>`)
+	why := between(t, body, `<details class="rest need-checks"><summary>What Cirak checks</summary>`, `</details>`)
 	if !strings.Contains(why, "All the checks Cirak can read passed.") || !strings.Contains(why, "<code>0123456</code>") {
 		t.Errorf("the folded part: %s", why)
 	}
@@ -149,5 +149,25 @@ func TestFit6TheHistoryTitleHasItsButtonsAndTheListItsWidth(t *testing.T) {
 		if !strings.Contains(css, want) {
 			t.Errorf("dashboard.css lacks %s", want)
 		}
+	}
+}
+
+// FIT-FINAL (R2559-C P2-1): the key of a waiting request on History is project, workspace and agent. A request that waits in ANOTHER project, for a workspace and an agent with the same
+// names, never makes this agent's bar say "Pull request, waits for you" (the probe of the review, as a test).
+func TestFitFinalARequestOfAnotherProjectNeverLightsABar(t *testing.T) {
+	now := time.Date(2026, 12, 29, 21, 0, 0, 0, time.UTC)
+	hist := func(project string) string {
+		pm := fitProjects(now)
+		pm.Merges[0].Project = project
+		h := NewHandlerOptions(&fakeSource{rows: fitSessions()}, nil, Options{Now: func() time.Time { return now }, History: &fakeHistory{read: fitHistory(now)}, Projects: fakeProjectPages{m: pm},
+			AgentWorkspaces: []AgentWorkspace{{Path: "/work/hopper", Label: "hopper", Project: "cirak"}}})
+		_, body := settingsGet(t, h, "/history")
+		return body
+	}
+	if !strings.Contains(hist("cirak"), "Pull request, waits for you") {
+		t.Fatal("the request of this very project does not light the bar")
+	}
+	if b := hist("some-other-project"); strings.Contains(b, "Pull request") {
+		t.Error("a request of another project, same workspace and agent names, lit a bar")
 	}
 }
