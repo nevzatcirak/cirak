@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/access"
 	"github.com/nevzatcirak/cirak/internal/profiles"
 	"github.com/nevzatcirak/cirak/internal/projects"
 )
@@ -405,6 +406,10 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 	}
 	if wt.pub {
 		a.Action = publishAction(wt, canonical)
+	}
+	if !access.WriteAllowed(personOf(a.Operator), "", wt.template) { // ADR-044 slice P0: the one place that decides who acts
+		g.refuseWrite(w, peer, http.StatusNotFound, "path", false, target{template: wt.template}, a)
+		return
 	}
 	if wt.template == tmplLoginConfirm { // the gate's own: no socket, the pending link of this operator and browser
 		g.journal(Access{Operator: a.Operator, Route: wt.template, Outcome: "allowed"})

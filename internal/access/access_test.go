@@ -1,0 +1,185 @@
+package access
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/owner"
+)
+
+// The test is made from the table of ADR-044 section 2: every cell of the record is a cell of Allow, and nothing else is allowed.
+
+var relCols = map[string]Relation{"its owner": Owner, "their manager": Manager, "the administrator": Administrator, "anyone else": Anyone}
+var verdicts = map[string]Verdict{"yes": Yes, "logged": Logged, "write": Write, "no": No}
+
+func adrRows(t *testing.T) map[string]map[Relation]Verdict {
+	t.Helper()
+	b, err := os.ReadFile("../../docs/adr/ADR-044-several-users.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	i, j := strings.Index(src, "<!-- who-table:begin -->"), strings.Index(src, "<!-- who-table:end -->")
+	if i < 0 || j < i {
+		t.Fatal("the who-table markers are missing")
+	}
+	var cols []string
+	out := map[string]map[Relation]Verdict{}
+	for _, ln := range strings.Split(src[i:j], "\n") {
+		if !strings.HasPrefix(ln, "|") || strings.HasPrefix(ln, "|---") {
+			continue
+		}
+		parts := strings.Split(strings.Trim(ln, "| "), "|")
+		for k := range parts {
+			parts[k] = strings.TrimSpace(strings.Trim(strings.TrimSpace(parts[k]), "`"))
+		}
+		if cols == nil {
+			cols = parts
+			continue
+		}
+		row := map[Relation]Verdict{}
+		for k := 1; k < len(parts); k++ {
+			rel, ok := relCols[cols[k]]
+			v, ok2 := verdicts[parts[k]]
+			if !ok || !ok2 {
+				t.Fatalf("row %q: column %q cell %q is not known", parts[0], cols[k], parts[k])
+			}
+			row[rel] = v
+		}
+		out[parts[0]] = row
+	}
+	return out
+}
+
+func TestAllowIsTheTableOfTheRecordCellForCell(t *testing.T) {
+	table := adrRows(t)
+	if len(table) != len(Rows) {
+		t.Fatalf("the record has %d rows, the code %d", len(table), len(Rows))
+	}
+	for _, row := range Rows {
+		want, ok := table[string(row)]
+		if !ok {
+			t.Errorf("row %q is not in the record", row)
+			continue
+		}
+		for rel, v := range want {
+			if got := Allow(rel, row); got != v {
+				t.Errorf("%q for %v: got %v, the record says %v", row, rel, got, v)
+			}
+		}
+	}
+}
+
+func TestClosedByDefault(t *testing.T) {
+	for _, rel := range []Relation{Owner, Manager, Administrator, Anyone, Relation(0), Relation(99), Relation(-1)} {
+		if Allow(rel, Row("see: something new")) != No || Allow(rel, "") != No {
+			t.Errorf("a row the table does not name is allowed for %v", rel)
+		}
+	}
+	for _, row := range Rows {
+		if Allow(Relation(99), row) != No || Allow(Relation(-1), row) != No {
+			t.Errorf("an unknown relation may %q", row)
+		}
+		if Allow(Anyone, row) != No {
+			t.Errorf("anyone else may %q", row)
+		}
+	}
+	if Allow(Relation(0), RowSeeState) != No {
+		t.Error("the zero relation is not closed")
+	}
+}
+
+func TestTheRulesOfTheRecordHold(t *testing.T) {
+	for _, rel := range []Relation{Manager, Administrator, Anyone} {
+		for _, row := range []Row{RowActSend, RowActMerge, RowActStart} {
+			if Allow(rel, row) != No {
+				t.Errorf("only the owner acts: %v may %q", rel, row)
+			}
+		}
+		if Allow(rel, RowSeeSecrets) != No {
+			t.Errorf("%v reads a secret", rel)
+		}
+	}
+	if Allow(Owner, RowSeeSecrets) != Write {
+		t.Error("the owner may set a secret and never read it")
+	}
+	for _, rel := range []Relation{Manager, Administrator} {
+		if Allow(rel, RowSeeConversation) != Logged || Allow(rel, RowSeeChanges) != Logged {
+			t.Errorf("an opening by %v is not logged", rel)
+		}
+	}
+	if Allow(Administrator, RowActStop) != Logged || Allow(Manager, RowActStop) != No {
+		t.Error("only the administrator may stop, and it is logged")
+	}
+	for _, rel := range []Relation{Owner, Manager, Administrator, Anyone} {
+		if Allow(rel, RowActWhoManages) != No {
+			t.Errorf("%v changes who manages whom", rel)
+		}
+	}
+}
+
+func TestRelateTodayIsOwnerOrAnyone(t *testing.T) {
+	if Relate("default", "default") != Owner || Relate("default", "elif") != Administrator || Relate("elif", "default") != Anyone || Relate("", "") != Anyone || Relate("elif", "elif") != Owner {
+		t.Error("Relate")
+	}
+	if Relate("default", "") != Owner {
+		t.Error("a record with no owner stored is the fixed owner's")
+	}
+}
+
+func TestCheckHidesWhatTheTableRefuses(t *testing.T) {
+	if _, err := Check("default", "default", RowSeeState); err != nil {
+		t.Errorf("the one person is refused their own: %v", err)
+	}
+	if _, err := Check("elif", "default", RowSeeState); err != ErrNotFound {
+		t.Errorf("another's record: %v, want ErrNotFound (as if it did not exist)", err)
+	}
+	if _, err := Check("default", "elif", RowActSend); err != ErrNotFound {
+		t.Errorf("the administrator sends to another's agent: %v", err)
+	}
+	if !Visible("default", "", RowSeeState) || !Visible("default", "elif", RowSeeState) || Visible("elif", "default", RowSeeState) || Visible("", "default", RowSeeState) {
+		t.Error("Visible: the administrator sees, a stranger and nobody do not")
+	}
+	got := Filter("elif", RowSeeState, []string{"a", "b", "c"}, func(s string) string {
+		if s == "b" {
+			return "elif"
+		}
+		return ""
+	})
+	if len(got) != 1 || got[0] != "b" {
+		t.Errorf("Filter = %v", got)
+	}
+}
+
+func TestTheFixedOwnerIsTheOwnerPackages(t *testing.T) {
+	if fixed != owner.Fixed {
+		t.Errorf("fixed = %q, owner.Fixed = %q", fixed, owner.Fixed)
+	}
+}
+
+func TestEveryToolAndRouteNamesARowOrIsOpenAndNothingElseIsAllowed(t *testing.T) {
+	for name, row := range ToolRows {
+		found := false
+		for _, r := range Rows {
+			found = found || r == row
+		}
+		if !found {
+			t.Errorf("tool %q names an unknown row %q", name, row)
+		}
+	}
+	for name := range OpenTools {
+		if _, both := ToolRows[name]; both {
+			t.Errorf("tool %q is both open and in a row", name)
+		}
+	}
+	if _, ok := ToolRow("no_such_tool"); ok || ToolAllowed("default", "default", "no_such_tool") {
+		t.Error("an unknown tool is allowed")
+	}
+	if !ToolAllowed("default", "default", "list_catalog") || ToolAllowed("elif", "default", "send_prompt") || ToolAllowed("default", "elif", "send_prompt") || ToolAllowed("", "default", "list_catalog") {
+		t.Error("ToolAllowed")
+	}
+	if RouteAllowed("default", "default", "/no/such/route") || !RouteAllowed("default", "default", "/") || WriteAllowed("default", "default", "/") || !WriteAllowed("default", "default", "/projects") || RouteAllowed("elif", "default", "/") || !RouteAllowed("elif", "default", "/health") || WriteAllowed("default", "default", "/dashboard-merge.js") {
+		t.Error("RouteAllowed")
+	}
+}

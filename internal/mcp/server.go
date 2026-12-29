@@ -13,11 +13,13 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/nevzatcirak/cirak/internal/access"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 	"github.com/nevzatcirak/cirak/internal/crafts"
 	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/oauthstore"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
 	"github.com/nevzatcirak/cirak/internal/version"
@@ -302,6 +304,11 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 	if s.ReadOnly && mutating(name) {
 		record.readOnly = true
 		return nil, execution.Fail("FORBIDDEN", "mutations disabled on this bridge")
+	}
+	// ADR-044 slice P0: the one place that decides who may call what. A tool the table does not name does not exist; the thing's own owner is checked where the record is read
+	// (list tools filter through access.Visible).
+	if !access.ToolAllowed(personOf(s.auditPrincipal()), "", name) {
+		return nil, execution.Fail("NOT_FOUND", "no such tool")
 	}
 	switch name {
 	case "list_repositories", "get_repository", "find_sessions", "get_harness_capabilities":
@@ -819,3 +826,6 @@ func (s *Server) authenticateOAuth(w http.ResponseWriter, r *http.Request, mode 
 	s.challenge(w, mode, false)
 	return false
 }
+
+// personOf is the person a principal is (ADR-044): today the one owner. A variable so a test can be the second person.
+var personOf = owner.OwnerOf
