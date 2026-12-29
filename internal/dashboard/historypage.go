@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,11 +52,16 @@ const (
 
 type histDayLink struct{ Label, Href string }
 
-type histSeg struct{ X, W, Class string }
+type histSeg struct {
+	X, W, Class, Words string
+	Now                bool // the job runs or waits now: drawn strong
+}
+
+// X and W in percent of the day; Words: the job's title, written on the bar on a desktop (CONSOLE-FIT-5)
 
 type histLane struct {
-	FaceSrc, Letter, Name, Project string
-	Segs                           []histSeg
+	FaceSrc, Letter, Name, Where string // Where: the agent's workspace (CONSOLE-FIT-5), its project when the workspace is not known
+	Segs                         []histSeg
 }
 
 type histEvent struct{ When, WhenISO, Text, Href string }
@@ -71,7 +77,8 @@ type histPage struct {
 	Off              string // why there is no History to show ("" when there is)
 	Notes            []string
 	Lanes            []histLane
-	Ticks            []histTick
+	Ticks            []histTick // the hours of the window, in percent of it
+	End              string     // the window's right end: "Now" on today, else its hour
 	Events           []histEvent
 	More             string
 	Empty            bool
@@ -115,7 +122,7 @@ func histPhrase(state string, afterWait bool) string {
 
 var histWhy = map[string]string{"full": "the History was full", "error": "the History could not be written", "busy": "the History was busy"}
 
-type histWho struct{ name, project, key, face string }
+type histWho struct{ name, project, workspace, key, face string }
 
 func (d *dash) historyHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -173,13 +180,14 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 	href := map[string]string{}
 	if sessions, err := d.src.Sessions(ctx); err == nil {
 		rows, _ := d.listRows(sessions)
-		for _, r := range rows {
+		places := d.agentPlaces(ctx)
+		for i, r := range rows {
 			k := r.Harness + ":" + r.ID
 			if r.Href != "" {
 				href[k] = r.Href
 			}
 			if r.IsAgent && r.AgentLabel != "" && r.AgentLabel != "-" {
-				who[k] = histWho{name: displayName(strings.ToLower(r.AgentLabel)), project: r.AgentProject, key: "agent:" + strings.ToLower(r.AgentLabel), face: strings.ToLower(r.AgentLabel)}
+				who[k] = histWho{name: displayName(strings.ToLower(r.AgentLabel)), project: r.AgentProject, workspace: places.of(sessions[i].Root), key: "agent:" + strings.ToLower(r.AgentLabel), face: strings.ToLower(r.AgentLabel)}
 			}
 		}
 	}
@@ -233,8 +241,9 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 	}
 	// the lanes: one for each agent (or for a session no agent owns); a span is a run or a wait, drawn between the entries that bound it
 	type span struct {
-		from, to time.Time
-		class    string
+		from, to     time.Time
+		class, words string
+		now          bool
 	}
 	type lane struct {
 		who   histWho
@@ -243,8 +252,8 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 	lanes := map[string]*lane{}
 	var order []string
 	type cur struct {
-		state string
-		since time.Time
+		state, title string
+		since        time.Time
 	}
 	open := map[string]cur{} // by session+job, the state that began and when
 	jobKey := func(e HistoryEntry) string { return e.Session }
@@ -279,20 +288,23 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 		jk := jobKey(e)
 		if c, ok := open[jk]; ok {
 			if cl := spanClass(c.state); cl != "" {
-				l.spans = append(l.spans, span{c.since, e.T, cl})
+				l.spans = append(l.spans, span{c.since, e.T, cl, c.title, false})
 			}
 			delete(open, jk)
 		}
 		switch e.State {
 		case "failed", "interrupted", "unknown":
-			l.spans = append(l.spans, span{e.T, e.T, "ob-failed"})
+			l.spans = append(l.spans, span{e.T, e.T, "ob-failed", "", false})
 		}
-		open[jk] = cur{e.State, e.T}
+		open[jk] = cur{e.State, titleOf[e.Session], e.T}
+		if t := cleanJobTitle(e.Title); t != "" {
+			open[jk] = cur{e.State, t, e.T}
+		}
 		if ph := histPhrase(e.State, prevState[jk] == "waiting_for_permission"); ph != "" {
 			ev := histEvent{WhenISO: e.T.UTC().Format(time.RFC3339), When: e.T.UTC().Format("15:04") + " UTC", Href: href[e.Session]}
 			ev.Text = w.name + " " + ph
-			if w.project != "" && ph == "started" {
-				ev.Text += " in " + w.project
+			if where := w.where(); where != "" && ph == "started" {
+				ev.Text += " in " + where
 			}
 			if t := cleanJobTitle(e.Title); t != "" && !strings.HasPrefix(w.key, "session:") {
 				ev.Text += ": " + capText(t, 80)
@@ -306,25 +318,38 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 			for _, e := range entries {
 				if jobKey(e) == jk {
 					if l := lanes[whoOf(e).key]; l != nil {
-						l.spans = append(l.spans, span{c.since, stopAt, cl})
+						l.spans = append(l.spans, span{c.since, stopAt, cl, c.title, now.Before(end)})
 					}
 					break
 				}
 			}
 		}
 	}
+	// the window (C-History): from the hour before the first thing drawn to now on today, or to the hour after the last thing on another day; at least an hour
+	lo, hi := end, day
+	for _, k := range order {
+		for _, s := range lanes[k].spans {
+			if s.from.Before(lo) {
+				lo = s.from
+			}
+			if s.to.After(hi) {
+				hi = s.to
+			}
+		}
+	}
+	lo, hi, v.End = histWindow(lo, hi, day, end, now)
 	x := func(t time.Time) float64 {
-		if t.Before(day) {
-			t = day
+		if t.Before(lo) {
+			t = lo
 		}
-		if t.After(end) {
-			t = end
+		if t.After(hi) {
+			t = hi
 		}
-		return t.Sub(day).Seconds() / end.Sub(day).Seconds() * 1000
+		return t.Sub(lo).Seconds() / hi.Sub(lo).Seconds() * 100
 	}
 	for _, k := range order {
 		l := lanes[k]
-		hl := histLane{Name: l.who.name, Project: l.who.project}
+		hl := histLane{Name: l.who.name, Where: l.who.where()}
 		if l.who.face == "" {
 			hl.Letter = strings.ToUpper(string([]rune(l.who.name)[:1]))
 		} else {
@@ -334,10 +359,21 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 		for _, s := range l.spans {
 			x0, x1 := x(s.from), x(s.to)
 			wd := x1 - x0
-			if wd < 4 {
-				wd = 4
+			if wd < 0.4 {
+				wd = 0.4
 			}
-			hl.Segs = append(hl.Segs, histSeg{X: fmt.Sprintf("%.2f", x0), W: fmt.Sprintf("%.2f", wd), Class: s.class})
+			if x0+wd > 100 {
+				x0 = 100 - wd
+			}
+			words := ""
+			switch {
+			case strings.HasPrefix(l.who.key, "session:"):
+			case s.class == "ob-running":
+				words = capText(s.words, 80)
+			case s.class == "ob-waiting":
+				words = "Waits for you" // C-History: the wait says what it waits for, not the job again
+			}
+			hl.Segs = append(hl.Segs, histSeg{X: fmt.Sprintf("%.2f", x0), W: fmt.Sprintf("%.2f", wd), Class: s.class, Words: words, Now: s.now})
 		}
 		v.Lanes = append(v.Lanes, hl)
 	}
@@ -348,8 +384,8 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 			v.Notes = append(v.Notes, strconv.Itoa(hidden)+" more jobs of this day are not drawn as a line; their entries are in the list below.")
 		}
 	}
-	for i, h := range []string{"00:00", "06:00", "12:00", "18:00"} {
-		v.Ticks = append(v.Ticks, histTick{X: strconv.Itoa(i * 250), Label: h})
+	for _, t := range histTicks(lo, hi) {
+		v.Ticks = append(v.Ticks, histTick{X: fmt.Sprintf("%.2f", x(t)), Label: t.UTC().Format("15:04")})
 	}
 	// the list: the newest first, as the approved screen has it
 	for i, j := 0, len(events)-1; i < j; i, j = i+1, j-1 {
@@ -361,6 +397,127 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 	}
 	v.Events = events
 	v.TimeScript = len(events) > 0
+}
+
+// histWindow is the part of the day the lanes show, from lo to hi (the first and the last thing drawn): from the hour before lo; to now on today, else to the hour after hi;
+// at least an hour, always inside the day. end is the label of its right end.
+func histWindow(lo, hi, day, end, now time.Time) (time.Time, time.Time, string) {
+	live := now.Before(end)
+	if lo.Before(day) {
+		lo = day
+	}
+	if live {
+		hi = now
+	} else if hi.After(end) || !hi.After(lo) {
+		hi = end
+	}
+	if !hi.After(lo) {
+		lo = day
+	}
+	lo = day.Add(lo.Sub(day).Truncate(time.Hour))
+	if !live {
+		if t := day.Add(hi.Sub(day).Truncate(time.Hour)); t.Before(hi) {
+			hi = t.Add(time.Hour)
+		}
+	}
+	if hi.Sub(lo) < time.Hour {
+		lo = hi.Add(-time.Hour)
+		if lo.Before(day) {
+			lo, hi = day, day.Add(time.Hour)
+		}
+	}
+	label := hi.UTC().Format("15:04")
+	switch {
+	case live:
+		label = "Now"
+	case !hi.Before(end):
+		label = "24:00"
+	}
+	return lo, hi, label
+}
+
+// histTicks are the whole hours of the window to mark, every 1, 2, 3 or 6 hours by its length, none so near the right end that its label would meet the end's.
+func histTicks(lo, hi time.Time) []time.Time {
+	span := hi.Sub(lo)
+	step := 6 * time.Hour
+	switch {
+	case span <= 6*time.Hour:
+		step = time.Hour
+	case span <= 12*time.Hour:
+		step = 2 * time.Hour
+	case span <= 18*time.Hour:
+		step = 3 * time.Hour
+	}
+	var out []time.Time
+	t := lo.Truncate(time.Hour)
+	if t.Before(lo) {
+		t = t.Add(time.Hour)
+	}
+	for ; hi.Sub(t) > span*12/100; t = t.Add(time.Hour) {
+		if t.UTC().Hour()%int(step/time.Hour) == 0 {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// where is what a lane and a sentence say under the agent's name: the workspace (C-History), the project when the workspace is not known.
+func (w histWho) where() string {
+	if w.workspace != "" {
+		return w.workspace
+	}
+	return w.project
+}
+
+type agentPlace struct{ id, dir, name string }
+
+type agentPlaceList []agentPlace
+
+// agentPlaces lists the workspaces of the projects with their agents' directories, to name the workspace a session ran in; a source that cannot be read gives none.
+func (d *dash) agentPlaces(ctx context.Context) agentPlaceList {
+	if d.projects == nil {
+		return nil
+	}
+	m, err := d.projects.ProjectPages(ctx)
+	if err != nil {
+		return nil
+	}
+	var out agentPlaceList
+	for _, r := range m.Rows {
+		for _, w := range r.Workspaces {
+			for _, a := range w.Agents {
+				if a.Directory != "" && w.Name != "" {
+					out = append(out, agentPlace{id: w.ID, dir: path.Clean(a.Directory), name: capText(w.Name, 40)})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// of names the workspace of a session's root: the one whose ID and agent directory end the root (".../<ws id>/work/kindi"), else the one agent directory that ends it when
+// exactly one does; "" when none does or several could (a name is never guessed).
+func (l agentPlaceList) of(root string) string {
+	if !strings.HasPrefix(root, "/") || path.Clean(root) != root {
+		return ""
+	}
+	names := map[string]bool{}
+	found := ""
+	for _, p := range l {
+		if !strings.HasPrefix(p.dir, "/") {
+			continue
+		}
+		if pageWorkspaceID.MatchString(p.id) && strings.HasSuffix(root, "/"+p.id+p.dir) {
+			return p.name
+		}
+		if strings.HasSuffix(root, p.dir) {
+			names[p.name], found = true, p.name
+		}
+	}
+	if len(names) != 1 {
+		return ""
+	}
+	return found
 }
 
 var histTemplate = template.Must(template.New("history").Parse(`<!doctype html>
@@ -377,16 +534,16 @@ var histTemplate = template.Must(template.New("history").Parse(`<!doctype html>
 ` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards hist">
 <h1 id="h-main">{{.DayName}}</h1>
-<p class="label hist-date">{{.DayDate}}, by the UTC day</p>
+<p class="label hist-date" data-utc-day>{{.DayDate}}, by the UTC day</p>
 <p class="hist-days">{{with .Prev}}<a class="btn" href="{{.Href}}">{{.Label}}</a>{{end}}{{with .Next}}<a class="btn" href="{{.Href}}">{{.Label}}</a>{{end}}<a class="btn" href="/sessions">Everything an agent did</a></p>
-<form class="hist-pick" method="get" action="/history"><label for="hday">Another day</label> <input id="hday" class="input" type="date" name="day" value="{{.Value}}" min="{{.Min}}" max="{{.Max}}"> <button class="btn" type="submit">Show</button></form>
+<details class="hist-pick"><summary>Another day</summary><form method="get" action="/history"><label for="hday">Day</label> <input id="hday" class="input" type="date" name="day" value="{{.Value}}" min="{{.Min}}" max="{{.Max}}"> <button class="btn" type="submit">Show</button></form></details>
 {{range .Notes}}<p class="label hist-note">{{.}}</p>
 {{end}}{{if .Off}}<div class="state"><h2>No History to show</h2><p>{{.Off}}</p></div>
 {{else if .Empty}}<p>Nothing ran on this day.</p>
 {{else}}<ul class="hlanes" aria-label="The day, one line for each agent">
-{{range .Lanes}}<li class="hlane">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hlane-who"><span class="sname">{{.Name}}</span>{{if .Project}}<span class="label">{{.Project}}</span>{{end}}</span><svg class="hlane-bar" viewBox="0 0 1000 14" preserveAspectRatio="none" role="img" aria-label="{{.Name}} over the day"><line class="tl-base" x1="0" y1="7" x2="1000" y2="7"/>{{range .Segs}}<rect class="{{.Class}}" x="{{.X}}" y="0" width="{{.W}}" height="14"/>{{end}}</svg></li>
+<li class="hlane hlane-axis" aria-hidden="true"><span></span><span class="label">UTC</span><svg class="hlane-ticks">{{range .Ticks}}<text x="{{.X}}%" y="70%">{{.Label}}</text>{{end}}<text x="100%" y="70%" text-anchor="end">{{.End}}</text></svg></li>
+{{range .Lanes}}<li class="hlane">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hlane-who"><span class="sname">{{.Name}}</span>{{if .Where}}<span class="label">{{.Where}}</span>{{end}}</span><svg class="hlane-bar" role="img" aria-label="{{.Name}} over the day"><line class="tl-base" x1="0" y1="50%" x2="100%" y2="50%"/>{{range $.Ticks}}<line class="tl-base" x1="{{.X}}%" y1="0" x2="{{.X}}%" y2="100%"/>{{end}}{{range .Segs}}<svg x="{{.X}}%" width="{{.W}}%" height="100%"{{if .Now}} class="hseg-now"{{end}}><rect class="hseg-bg" width="100%" height="100%" rx="4"/><rect class="{{.Class}}" width="100%" height="100%" rx="4"/>{{with .Words}}<text class="hseg-words" x="6" y="50%">{{.}}</text>{{end}}</svg>{{end}}</svg></li>
 {{end}}</ul>
-<p class="hist-axis label" aria-hidden="true">{{range .Ticks}}<span>{{.Label}}</span>{{end}}<span>24:00</span> <span>(UTC)</span></p>
 <ol class="hevents" aria-label="What happened">
 {{range .Events}}<li><time class="hev-when" datetime="{{.WhenISO}}" data-loc="t">{{.When}}</time> {{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}<span>{{.Text}}</span>{{end}}</li>
 {{end}}</ol>

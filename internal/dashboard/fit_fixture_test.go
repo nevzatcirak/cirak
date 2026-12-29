@@ -37,6 +37,7 @@ func fitHistory(now time.Time) HistoryRead {
 func fitProjects(now time.Time) ProjectPagesModel {
 	m := projectModel()
 	m.Rows = []ProjectPageRow{projectRow("cirak")}
+	m.Rows[0].PublishOn = true
 	m.Publish = &PublishPage{OperatorOn: true, SameUser: true, TokenSet: true, TokenExpires: "2027-01-31"}
 	m.Rows[0].Workspaces = []ProjectWorkspaceRow{
 		{Name: "login-keycloak", State: "running", ID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", Agents: []ProjectAgentRow{
@@ -51,12 +52,24 @@ func fitProjects(now time.Time) ProjectPagesModel {
 	return m
 }
 
+// fitProfiles: the profiles of the profiles tests, with the Claude login ending in 9 days as on C-Settings, and an OpenCode body (CONSOLE-FIT-5).
+func fitProfiles(now time.Time) ProfilesModel {
+	m := pfModel()
+	for i, sec := range m.Profiles[0].Secrets {
+		if sec.Name == "claude_oauth_token" {
+			m.Profiles[0].Secrets[i].Expires = now.Add(9*24*time.Hour + time.Hour)
+		}
+	}
+	m.Profiles[1].OpenCode = "{}"
+	return m
+}
+
 // fitHandler is the whole console on the fixture.
 func fitHandler(hosts ...string) http.Handler {
 	now := time.Date(2026, 12, 29, 21, 0, 0, 0, time.UTC)
 	o := Options{
 		Now: func() time.Time { return now }, History: &fakeHistory{read: fitHistory(now)}, Projects: fakeProjectPages{m: fitProjects(now)},
-		Profiles: &fakeProfiles{model: pfModel()}, Signin: fakeSignin{m: LoginPageModel{Mode: "both", ReadAs: "both", State: "on", SignIn: true, Issuer: "keycloak"}},
+		Profiles: &fakeProfiles{model: fitProfiles(now)}, Signin: fakeSignin{m: LoginPageModel{Mode: "both", ReadAs: "both", State: "on", SignIn: true, Issuer: "keycloak"}},
 		Workspaces:      &fakeWorkspaces{model: WorkspacesModel{Now: now}},
 		AgentWorkspaces: []AgentWorkspace{{Path: "/work/hopper", Label: "hopper", Project: "cirak"}, {Path: "/work/kindi", Label: "kindi", Project: "cirak"}, {Path: "/work/sinan", Label: "sinan", Project: "cirak"}, {Path: "/work/popper", Label: "popper", Project: "cirak"}},
 	}

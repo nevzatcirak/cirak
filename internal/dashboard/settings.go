@@ -125,8 +125,8 @@ func claudeLoginAlert(m ProfilesModel, now time.Time) *loginAlert {
 	if first.IsZero() || first.Sub(now) > claudeLoginDays*24*time.Hour {
 		return nil
 	}
-	of := ""
-	if len(m.Profiles) > 1 {
+	of := "" // the profile is named only when more than one holds a Claude login with an end
+	if n > 1 {
 		of = " of " + capText(name, 32)
 	}
 	a := &loginAlert{Href: profilesRoute}
@@ -284,12 +284,13 @@ var settingsTemplate = template.Must(template.New("settings").Parse(`<!doctype h
 ` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Settings</h1>
-{{with .Login}}<div class="soon" role="status"><h2>{{.Title}}</h2><p>{{.Text}}</p><p><a class="btn btn--primary" href="{{.Href}}">Renew the login</a></p></div>
+{{with .Login}}<div class="soon" role="status"><h2>{{.Title}}</h2><p>{{.Text}}</p><p><a href="{{.Href}}">Renew the login</a></p></div>
 {{end}}<ul class="srows">
 {{range .Rows}}<li id="{{.ID}}">{{if .Href}}<a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></a>
-{{else}}<div class="srow"><span class="sname">{{.Name}}</span><span class="sval"{{if .Theme}} id="theme-now"{{end}}>{{.Value}}</span></div>
+{{else if .Theme}}<details class="theme-row"><summary class="srow"><span class="sname">{{.Name}}</span><span class="sval" id="theme-now">{{.Value}}</span></summary>
+<p class="snote theme-pick" id="theme-pick" hidden><button class="btn" type="button" id="theme-sys">Follows your device</button> <button class="btn" type="button" id="theme-light">Light</button> <button class="btn" type="button" id="theme-dark">Dark</button></p></details>
+{{else}}<div class="srow"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></div>
 {{if .Command}}<p class="label snote">{{.Help}} <code>{{.Command}}</code></p>
-{{end}}{{if .Theme}}<p class="snote theme-pick" id="theme-pick" hidden><button class="btn" type="button" id="theme-sys">Follows your device</button> <button class="btn" type="button" id="theme-light">Light</button> <button class="btn" type="button" id="theme-dark">Dark</button></p>
 {{end}}{{end}}</li>
 {{end}}</ul>
 {{if .HealthFoot}}<p class="label"><a href="/health">The server's own checks</a></p>

@@ -26,6 +26,7 @@ func TestFit5TheClaudeLoginBlockSaysWhenAndWhatToDo(t *testing.T) {
 		{"ended", ProfilesModel{Profiles: []ProfileRow{fit5Login("default", now.Add(-time.Minute))}}, "The Claude login has ended", "Renew it, or no agent can start."},
 		{"the login file", ProfilesModel{Profiles: []ProfileRow{{Name: "default", Secrets: []ProfileSecretRow{{Name: "claude_credentials", Expires: now.Add(48 * time.Hour)}}}}}, "The Claude login ends in 2 days", ""},
 		{"two profiles: the first to end, named", ProfilesModel{Profiles: []ProfileRow{fit5Login("work", now.Add(10*24*time.Hour)), fit5Login("home", now.Add(5*24*time.Hour))}}, "The Claude login of home ends in 5 days", ""},
+		{"two profiles, one login: no name", ProfilesModel{Profiles: []ProfileRow{{Name: "work"}, fit5Login("home", now.Add(5*24*time.Hour))}}, "The Claude login ends in 5 days", ""},
 		{"two profiles, the other order", ProfilesModel{Profiles: []ProfileRow{fit5Login("home", now.Add(5*24*time.Hour)), fit5Login("work", now.Add(10*24*time.Hour))}}, "The Claude login of home ends in 5 days", ""},
 		{"a login with no end after one with an end", ProfilesModel{Profiles: []ProfileRow{{Name: "default", Secrets: []ProfileSecretRow{{Name: "claude_oauth_token", Expires: now.Add(48 * time.Hour)}, {Name: "claude_credentials"}}}}}, "The Claude login ends in 2 days", ""},
 	} {
@@ -47,7 +48,7 @@ func TestFit5TheClaudeLoginBlockSaysWhenAndWhatToDo(t *testing.T) {
 	// on the page: yellow, above the rows, the one thing to do
 	h := NewHandlerOptions(NullSource{}, nil, Options{Now: func() time.Time { return now }, Profiles: &fakeProfiles{model: ProfilesModel{Profiles: []ProfileRow{fit5Login("default", now.Add(9*24*time.Hour+time.Hour))}}}})
 	_, body := settingsGet(t, h, "/settings")
-	want := `<div class="soon" role="status"><h2>The Claude login ends in 9 days</h2><p>Renew it before 26 January, or no agent can start.</p><p><a class="btn btn--primary" href="/profiles">Renew the login</a></p></div>`
+	want := `<div class="soon" role="status"><h2>The Claude login ends in 9 days</h2><p>Renew it before 26 January, or no agent can start.</p><p><a href="/profiles">Renew the login</a></p></div>`
 	if !strings.Contains(body, want) || strings.Index(body, want) > strings.Index(body, `<ul class="srows">`) {
 		t.Errorf("the block is not above the rows: %s", between(t, body, `<h1 id="h-main">Settings</h1>`, `</ul>`))
 	}

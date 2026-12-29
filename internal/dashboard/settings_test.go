@@ -51,7 +51,7 @@ func TestS2SettingsIsOnePageOfSevenRowsInTheApprovedOrder(t *testing.T) {
 		`<a class="srow" href="/settings/publishing"><span class="sname">GitHub publishing</span><span class="sval">On for api</span></a>`,
 		`<a class="srow" href="/profiles"><span class="sname">Accounts for agents</span><span class="sval">Claude, OpenCode</span></a>`,
 		`<p class="label"><a href="/health">The server's own checks</a></p>`,
-		`<span class="sval" id="theme-now">Follows your device</span>`, `<p class="snote theme-pick" id="theme-pick" hidden>`,
+		`<details class="theme-row"><summary class="srow"><span class="sname">Appearance</span><span class="sval" id="theme-now">Follows your device</span></summary>`, `<p class="snote theme-pick" id="theme-pick" hidden>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %s", want)
@@ -102,7 +102,7 @@ func TestS2SettingsOnlyHasTheRowsThatExistAndSaysSoWhenAHelperFails(t *testing.T
 func TestS2SettingsValuesAreTextAndCapped(t *testing.T) {
 	long := strings.Repeat("x", 500)
 	h := NewHandlerOptions(NullSource{}, nil, Options{
-		Profiles: &fakeProfiles{model: ProfilesModel{Profiles: []ProfileRow{{Name: `<script>alert(1)</script>`, Secrets: []ProfileSecretRow{{Name: "claude_oauth_token", Expires: time.Now().Add(48 * time.Hour)}}}, {Name: long}}}},
+		Profiles: &fakeProfiles{model: ProfilesModel{Profiles: []ProfileRow{{Name: `<script>alert(1)</script>`, Secrets: []ProfileSecretRow{{Name: "claude_oauth_token", Expires: time.Now().Add(48 * time.Hour)}}}, {Name: long, Secrets: []ProfileSecretRow{{Name: "claude_credentials", Expires: time.Now().Add(96 * time.Hour)}}}}}},
 		Signin:   fakeSignin{inMenu: true, m: LoginPageModel{SignIn: true, Issuer: `"><img src=x onerror=1>` + long}},
 	})
 	_, body := settingsGet(t, h, "/settings")
