@@ -257,6 +257,11 @@ func TestTheKindJobIsPinnedAndChecksTheRights(t *testing.T) {
 			t.Errorf("the kind job lacks %q", want)
 		}
 	}
+	// FIX-2455-2 (task #2471): kubectl auth can-i reads TYPE/NAME as a resource and one object's NAME, so a subresource is asked with --subresource; "pods/portforward"
+	// passed as it is asked about a pod named portforward, which the Role's create on pods allows (the first kind runs, 52487195183 and 52493164406)
+	if !strings.Contains(w, `--subresource="${r#*/}"`) || strings.Contains(w, `kubectl auth can-i --as="$sa" "$@"`) {
+		t.Error("the kind job asks a subresource as TYPE/NAME, not with --subresource")
+	}
 	for _, bad := range []string{"release.yml", "channels.yml", "tags:", "secrets.", "docker build", "kind load"} {
 		if strings.Contains(w, bad) {
 			t.Errorf("the kind job mentions %q", bad)
