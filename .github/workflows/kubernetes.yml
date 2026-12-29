@@ -64,10 +64,21 @@ jobs:
 
       - name: The rights of Cirak's ServiceAccount, and the ones it must not have
         run: |
-          set -euo pipefail
+          set -uo pipefail
           sa=system:serviceaccount:cirak:cirak
-          yes() { test "$(kubectl auth can-i --as="$sa" "$@")" = yes || { echo "::error::Cirak cannot $*"; exit 1; }; }
-          no() { if kubectl auth can-i --as="$sa" "$@" >/dev/null; then echo "::error::Cirak can $*"; exit 1; fi; }
+          bad=0
+          # why: the API server's own reason for an answer (it names the binding that allows it), from a SubjectAccessReview of the same question
+          why() {
+            local verb=$1 res=${2%%/*} sub="" ns=""
+            [ "$2" != "$res" ] && sub=${2#*/}
+            [ "${3:-}" = -n ] && ns=$4
+            kubectl create -o jsonpath='{.status.allowed} {.status.reason}{"\n"}' -f - <<JSON || true
+          {"apiVersion":"authorization.k8s.io/v1","kind":"SubjectAccessReview","spec":{"user":"$sa","groups":["system:serviceaccounts","system:serviceaccounts:cirak","system:authenticated"],
+           "resourceAttributes":{"namespace":"$ns","verb":"$verb","resource":"$res","subresource":"$sub"}}}
+          JSON
+          }
+          yes() { if [ "$(kubectl auth can-i --as="$sa" "$@")" != yes ]; then echo "::error::Cirak cannot $*"; bad=1; fi; }
+          no() { if kubectl auth can-i --as="$sa" "$@" >/dev/null; then echo "::error::Cirak can $*: $(why "$@")"; bad=1; fi; }
           for r in pods persistentvolumeclaims secrets; do
             for v in create get list watch delete; do yes "$v" "$r" -n cirak-workspaces; done
             no update "$r" -n cirak-workspaces
@@ -90,7 +101,17 @@ jobs:
           no create services -n cirak-workspaces
           no create deployments.apps -n cirak-workspaces
           no create pods/portforward -n cirak-workspaces
+          no create pods/attach -n cirak-workspaces
           no create serviceaccounts/token -n cirak-workspaces
+          echo "the rules the API server holds for Cirak in cirak-workspaces:"
+          kubectl auth can-i --list --as="$sa" -n cirak-workspaces || true
+          echo "every binding that names Cirak's ServiceAccount:"
+          kubectl get rolebindings,clusterrolebindings -A -o json | python3 -c 'import json,sys
+          for b in json.load(sys.stdin)["items"]:
+              for s in b.get("subjects") or []:
+                  if s.get("name") in ("cirak","system:serviceaccounts","system:serviceaccounts:cirak","system:authenticated"):
+                      print(b["kind"], b["metadata"].get("namespace","-"), b["metadata"]["name"], "->", b["roleRef"]["kind"], b["roleRef"]["name"], "for", s.get("kind"), s.get("name"))'
+          exit $bad
 
       - name: The Service reaches the Cirak pod, and the network policies are enforced
         run: |
