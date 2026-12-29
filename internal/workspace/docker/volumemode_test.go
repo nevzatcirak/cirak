@@ -368,3 +368,29 @@ func TestVolumeModePinsTheTwoFilesOfTheWorkspaceDirectoryAndTheBindModeDoesNot(t
 		t.Error("a pinned file with another mode was accepted")
 	}
 }
+
+// FIX-2530-2 (review #2563 P2-1): the dot-segment rule of `ownSubpath`, pinned by a table of its own and on the Bridge's side of the rewrite. `<id>/..` is one segment below the id, so the depth rule
+// alone admits it, and it names the WHOLE state volume: only the dot-segment rule refuses it. The Bridge's rewrite refuses each of them for the same reason, and refuses a path inside an
+// agent-writable directory by `ownSubpath` itself (the depth rule), which no dot rule of its own catches.
+func TestOwnSubpathRefusesEveryDotSegmentAndTheRewriteDoesToo(t *testing.T) {
+	id := string(wsA)
+	for sub, want := range map[string]bool{
+		id + "/work": true, id + "/opencode.password": true, id + "/profile": true, id + "/profile/gitconfig": true, id + "/profile/secrets/x": true,
+		id + "/..": false, id + "/.": false, id + "//work": false, id + "/": false, id + "/work/": false, id + "/work/.": false, id + "/profile/..": false, id + "/profile/.": false,
+		id + "/profile//x": false, id + "/profile/secrets/../..": false, id + "/../" + id + "/work": false, id: false, "": false, id + "x/work": false, "/" + id + "/work": false,
+		id + "/work/agent": false, id + "/claude/settings.json": false, id + "/wo\x00rk": false,
+	} {
+		if got := ownSubpath(sub, id); got != want {
+			t.Errorf("ownSubpath(%q) = %v, want %v", sub, got, want)
+		}
+	}
+	vm := volumeMode()
+	for name, src := range map[string]string{
+		"the id and a dot dot": state + "/" + id + "/..", "the id and a dot": state + "/" + id + "/.", "an empty segment": state + "/" + id + "//work", "the profile and a dot dot": state + "/" + id + "/profile/..",
+		"inside work/ (the depth rule)": state + "/" + id + "/work/agent", "inside cache/ (the depth rule)": state + "/" + id + "/cache/export-scratch", "the id alone": state + "/" + id,
+	} {
+		if _, err := vm.rewrite(ContainerBody{HostConfig: hostConfig{Mounts: []mount{{Type: "bind", Source: src, Target: "/x"}}}}); err == nil {
+			t.Errorf("%s: %q was rewritten", name, src)
+		}
+	}
+}
