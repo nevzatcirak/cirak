@@ -56,6 +56,7 @@ func TestS4HomeNeedsAreTheSessionsThatWaitAndNothingElse(t *testing.T) {
 		{Harness: "opencode", ID: "ses_w2", Title: "Docs", Root: "/srv/a/two", State: "waiting_for_input", LastActivity: v2Now},
 		{Harness: "opencode", ID: "ses_w3", Title: "Running one", Root: "/srv/a/three", State: "running", LastActivity: v2Now},
 		{Harness: "opencode", ID: "ses_w4", Title: "Idle one", Root: "/srv/a/four", State: "idle", LastActivity: v2Now},
+		{Harness: "opencode", ID: "ses_w5", Title: "Old one", Root: "/srv/a/five", State: "waiting_for_permission", Archived: true, LastActivity: v2Now},
 	}
 	body := s4Home(t, &fakeSource{rows: waiting}, nil, Options{})
 	if !strings.Contains(body, `<h1 id="h-main">Two things need your yes</h1>`) {
@@ -158,7 +159,7 @@ func TestS4AgentPageHasTheAgentTheJobAndNoBoxToWriteIn(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, body)
 	}
-	for _, want := range []string{`<h1 id="h-main">Kindi</h1>`, "Working now", "Its job, from Chat", "Try the sign-in with a real Keycloak", `src="/faces/kindi.svg"`, `href="/">Back to home`, `href="/projects/login-keycloak"`} {
+	for _, want := range []string{`<h1 id="h-main">Kindi</h1>`, "Working now", "Its job, from Chat", "Security, in", "Try the sign-in with a real Keycloak", `src="/faces/kindi.svg"`, `href="/">Back to home`, `href="/projects/login-keycloak"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the agent's page lacks %q", want)
 		}
@@ -210,5 +211,29 @@ func TestS4TheListSaysCoresInTheWordsOfAPerson(t *testing.T) {
 		if got := coresText(n); got != want {
 			t.Errorf("coresText(%d) = %q, want %q", n, got, want)
 		}
+	}
+}
+
+func TestS4HomeCountsEverythingThatWaitsButListsEight(t *testing.T) {
+	var rows []Session
+	for i := 0; i < 12; i++ {
+		rows = append(rows, Session{Harness: "opencode", ID: "ses_n" + string(rune('a'+i)), Title: "T", Root: "/srv/a/n" + string(rune('a'+i)), State: "waiting_for_permission", LastActivity: v2Now})
+	}
+	body := s4Home(t, &fakeSource{rows: rows}, nil, Options{})
+	if !strings.Contains(body, "12 things need your yes") || strings.Count(body, `class="need"`) != 8 || !strings.Contains(body, "4 more are not listed.") {
+		t.Errorf("the count, the list or the note of the rest is wrong: %d listed", strings.Count(body, `class="need"`))
+	}
+}
+
+func TestS4HomeListsAtMostTwelveAgentsPerBlock(t *testing.T) {
+	m := s4Agents()
+	var as []ProjectAgentRow
+	for i := 0; i < 20; i++ {
+		as = append(as, ProjectAgentRow{Name: "kindi-" + string(rune('a'+i)), Directory: "/work/kindi", Running: true, LastRun: v2Now})
+	}
+	m.Rows[0].Workspaces[0].Agents = as
+	body := s4Home(t, &fakeSource{}, &m, Options{})
+	if n := strings.Count(body, `<a class="hrow"`); n != 12 {
+		t.Errorf("%d agents listed, want 12", n)
 	}
 }

@@ -36,6 +36,7 @@ type homeAgent struct {
 
 type homeView struct {
 	Heading  string
+	More     string // "4 more are not listed." when more than maxHomeNeeds wait
 	Needs    []homeNeed
 	Working  []homeAgent
 	Finished []homeAgent
@@ -58,10 +59,13 @@ func homeHeading(n int) string {
 }
 
 // homeNeeds are the sessions that wait for a person: a permission to give, or a question to answer (the two states the console already calls "awaiting a human"). An archived session is not asked about.
-func homeNeeds(rows []sessionRow) []homeNeed {
-	var out []homeNeed
+func homeNeeds(rows []sessionRow) (out []homeNeed, total int) {
 	for _, r := range rows {
 		if r.Archived || (r.State != "waiting_for_permission" && r.State != "waiting_for_input") {
+			continue
+		}
+		total++
+		if len(out) >= maxHomeNeeds {
 			continue
 		}
 		who := ""
@@ -96,11 +100,8 @@ func homeNeeds(rows []sessionRow) []homeNeed {
 			n.Link = ""
 		}
 		out = append(out, n)
-		if len(out) >= maxHomeNeeds {
-			break
-		}
 	}
-	return out
+	return out, total
 }
 
 // homeAgents reads the agents of every project through the same read-only source as the Projects pages: those that run now, and those whose last run was today (the page's own clock, UTC), newest first.
@@ -177,8 +178,12 @@ func projectWorkspaceViewsRaw(rows []ProjectWorkspaceRow) []ProjectWorkspaceRow 
 }
 
 func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) homeView {
-	h := homeView{Needs: homeNeeds(rows)}
+	needs, total := homeNeeds(rows)
+	h := homeView{Needs: needs}
 	h.Working, h.Finished = d.homeAgents(ctx, now)
-	h.Heading = homeHeading(len(h.Needs))
+	h.Heading = homeHeading(total) // the count is of everything that waits, not of what is listed
+	if total > len(needs) {
+		h.More = strconv.Itoa(total-len(needs)) + " more are not listed."
+	}
 	return h
 }
