@@ -40,7 +40,7 @@ func TestADR037AsBuiltS3AndTheContractNameTheWaitAndItsBounds(t *testing.T) {
 			t.Errorf("the CONTRACTS row lacks %q", want)
 		}
 	}
-	doc := readDoc(t, "docs/deploy/CONSOLE.md")
+	doc := readDoc(t, "docs/internal/CONSOLE.md")
 	if !strings.Contains(doc, "Tell me when it is idle") || !strings.Contains(doc, "How the banner and the wait behave in a live code-server is UNVERIFIED") || !strings.Contains(doc, "**Cancel**") || !strings.Contains(doc, "offers only the detail page") {
 		t.Error("CONSOLE.md does not describe the wait and mark it UNVERIFIED")
 	}

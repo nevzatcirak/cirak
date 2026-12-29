@@ -1,0 +1,22 @@
+name: Idea
+description: Something Cirak could do for you.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: want
+    attributes:
+      label: What do you want to do?
+      description: In your own words, as you would ask Claude for it. What you do today without it, too.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why does it matter to you?
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How you picture it
+      description: Optional. A sentence in the chat, a button in the console, a command.
