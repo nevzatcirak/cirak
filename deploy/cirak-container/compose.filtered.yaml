@@ -5,17 +5,19 @@
 # The state tree is mounted at the SAME absolute path in both (${CIRAK_DATA}), because the daemon resolves a bind source on the host: the filter reads it read-only to look at every
 # bind source again when a container starts; `cirak` writes it.
 #
-# NOT YET WORKING END TO END (the record says so): the Bridge's socket check (`CheckSocket`, W7-ACL) accepts only a socket that is neither root's nor the Bridge's own and that carries an
-# access list for the Bridge's user. A filter run as the same numeric user as the Bridge makes a socket of the Bridge's own user: the check refuses it until DF-2 (the daemon mode
-# and the check for the filter by peer credential). Until then this file is for reading and for the lint that pins its shape; nothing starts Cirak's provider through it.
+# NOT YET WORKING END TO END (the record says so). DF-2 is built: `workspace.docker.mode` filtered makes the Bridge accept the filter's socket by its owner and by the filter's identity
+# answer (not by an access list), and take the daemon's uid from the filter. What a start still needs is DF-4's: the filter runs as its OWN uid (CIRAK_FILTER_UID, never the Bridge's 65532:
+# the check refuses a socket of the Bridge's own user), its socket goes to a group the Bridge is in (CIRAK_FILTER_SOCKET_GID, `--socket-gid`), and the volume `cirak-filter-sock` must
+# belong to the filter's uid (a named volume starts as root's: the image has to make the directory), and the first-start entrypoint. Until then this file is for reading and for the lint
+# that pins its shape; nothing starts Cirak's provider through it.
 #
 # Required variables: CIRAK_IMAGE (pinned by digest), CIRAK_WS_SOCKET_DIR (the dedicated, socket-only directory of the rootless daemon), CIRAK_WS_SOCKET_GID (the group that owns
-# that socket), CIRAK_DATA (the absolute path of the state tree on the host and in both containers).
+# that socket), CIRAK_DATA (the absolute path of the state tree on the host and in both containers), CIRAK_FILTER_UID (the filter's own uid) and CIRAK_FILTER_SOCKET_GID (the group of its socket).
 name: cirak-experimental-filtered
 services:
   docker-filter:
     image: ${CIRAK_IMAGE:?set CIRAK_IMAGE to an image you pinned by digest}
-    user: "65532:65532"
+    user: "${CIRAK_FILTER_UID:?set CIRAK_FILTER_UID to the filter's own numeric uid, not the Bridge's}:${CIRAK_FILTER_SOCKET_GID:?set CIRAK_FILTER_SOCKET_GID to the group of the filter's socket}"
     read_only: true
     network_mode: none
     cap_drop:
@@ -30,6 +32,8 @@ services:
       - /run/cirak-filter/docker.sock
       - --upstream
       - /run/cirak-ws/docker.sock
+      - --socket-gid
+      - ${CIRAK_FILTER_SOCKET_GID:?set CIRAK_FILTER_SOCKET_GID to the group of the filter's socket}
       - --state-dir
       - ${CIRAK_DATA:?set CIRAK_DATA to the absolute path of the state tree}
     volumes:
@@ -45,10 +49,13 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    group_add:
+      - ${CIRAK_FILTER_SOCKET_GID:?set CIRAK_FILTER_SOCKET_GID to the group of the filter's socket}
     depends_on:
       - docker-filter
     environment:
       - CIRAK_WORKSPACE_DOCKER_HOST=unix:///run/cirak-filter/docker.sock
+      - CIRAK_WORKSPACE_DOCKER_MODE=filtered
       - CIRAK_CONFIG=/etc/cirak/config.json
       - HOME=/var/lib/cirak
       - XDG_STATE_HOME=/var/lib/cirak/state
