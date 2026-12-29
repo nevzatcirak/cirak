@@ -124,3 +124,15 @@ func TestTheStartupCheckTakesTheDaemonsUIDFromTheFilterInFilteredMode(t *testing
 		t.Error("the plain mode accepted the filter's socket, which has no access list")
 	}
 }
+
+// FIX-2454-2: the runtime hands the provider the daemon's uid it already learned in filtered mode (so the filter is asked once), and nothing in the plain mode.
+func TestTheRuntimeHandsTheProviderTheDaemonsUIDOnlyInFilteredMode(t *testing.T) {
+	if got := filteredDaemonUID(workspace.Settings{DockerMode: workspace.DockerModeFiltered}, 1005); got != 1005 {
+		t.Errorf("filtered: %d", got)
+	}
+	for _, mode := range []string{workspace.DockerModeRootless, ""} {
+		if got := filteredDaemonUID(workspace.Settings{DockerMode: mode}, 1005); got != 0 {
+			t.Errorf("mode %q: %d, want 0", mode, got)
+		}
+	}
+}

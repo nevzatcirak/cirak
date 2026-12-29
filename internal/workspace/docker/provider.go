@@ -32,7 +32,9 @@ type Config struct {
 	BridgeUID uint32
 	// Filtered is workspace.docker.mode filtered (DOCKER-1 DF-2): Socket is the filter's, accepted by its owner and its identity answer; the daemon's uid, which the state directory's access
 	// lists name, is the filter's to tell.
-	Filtered      bool
+	Filtered bool
+	// DaemonUID, with Filtered, is the daemon's uid the caller already learned from the filter's identity answer: the provider then does not ask again (FIX-2454-2, review #2487 P3-3).
+	DaemonUID     uint32
 	Templates     *workspace.Templates
 	Registry      *workspace.Registry
 	CheckRoot     func(ctx context.Context, root string) error // exists and is admitted (ADR-022); nil refuses every create
@@ -383,7 +385,14 @@ func New(cfg Config) (*Provider, error) {
 	}
 	var owner, daemon uint32 // the socket's owner (the peer of every connection) and the daemon's user (the state directory's one named entry)
 	var err error
-	if cfg.Filtered {
+	if cfg.Filtered && cfg.DaemonUID != 0 {
+		// the identity was asked once by the caller (the startup check) and is passed on: the socket is checked again by its file, never asked again
+		owner, err = CheckFilterSocket(cfg.FS, cfg.Socket, cfg.BridgeUID)
+		daemon = cfg.DaemonUID
+		if err == nil && (daemon == cfg.BridgeUID || daemon == owner) {
+			err = refuseSocket()
+		}
+	} else if cfg.Filtered {
 		daemon, owner, err = ResolveFilteredDaemon(context.Background(), cfg.FS, cfg.Socket, cfg.BridgeUID, cfg.Peer)
 	} else {
 		owner, err = checkSocketOwner(cfg.FS, cfg.Socket, cfg.BridgeUID)

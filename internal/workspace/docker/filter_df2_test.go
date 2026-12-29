@@ -236,3 +236,42 @@ func TestEachPartOfTheIdentityAnswerHasItsOwnRefusal(t *testing.T) {
 		}
 	}
 }
+
+// FIX-2454-2 (review #2487 P2-1, the part that follows the record): the daemon's user is never the filter's own uid (A17 2.4 and CONTRACTS: two uids).
+func TestTheDaemonsUIDIsNeverTheFiltersOwn(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	same := fixedAnswer(t, `{"filter":true,"v":1,"rootless":true,"daemon_uid":1007}`)
+	if _, _, err := ResolveFilteredDaemon(ctx, dfFS(same, dfFilterUID), same, dfBridgeUID, peerIs(dfFilterUID)); err == nil {
+		t.Error("a daemon whose uid is the filter's own was accepted")
+	}
+	other := fixedAnswer(t, `{"filter":true,"v":1,"rootless":true,"daemon_uid":1005}`)
+	if d, _, err := ResolveFilteredDaemon(ctx, dfFS(other, dfFilterUID), other, dfBridgeUID, peerIs(dfFilterUID)); err != nil || d != 1005 {
+		t.Errorf("another uid: %d %v", d, err)
+	}
+}
+
+// FIX-2454-2 (review #2487 P3-3): the identity is asked once and passed on: a provider given the daemon's uid does not ask the filter again, and refuses a uid that is root's, the Bridge's or the
+// filter's own.
+func TestAProviderGivenTheDaemonsUIDDoesNotAskTheFilterAgain(t *testing.T) {
+	plain, asked := countingUpstream(t) // answers every call with {}: a second identity request would be refused, and would be counted
+	fs := dfFS(plain, dfFilterUID)
+	cfg := filteredConfig(t, plain, fs, true, dfFilterUID)
+	cfg.DaemonUID = dfDaemonUID
+	p, err := New(cfg)
+	if err != nil {
+		t.Fatalf("with the daemon's uid given: %v", err)
+	}
+	if p.DaemonUID() != dfDaemonUID || *asked != 0 {
+		t.Errorf("daemon uid %d, the filter was asked %d times", p.DaemonUID(), *asked)
+	}
+	for name, uid := range map[string]uint32{"root's": 0, "the Bridge's": dfBridgeUID, "the filter's": dfFilterUID} {
+		cfg.DaemonUID = uid
+		if uid == 0 {
+			cfg.DaemonUID = 0 // zero means "not given": the provider asks, and the plain answer is refused
+		}
+		if _, err := New(cfg); err == nil {
+			t.Errorf("a daemon uid of %s was accepted", name)
+		}
+	}
+}
