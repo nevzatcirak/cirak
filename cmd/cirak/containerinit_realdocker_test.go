@@ -229,7 +229,7 @@ func TestRealDockerTheImageIsBuiltFromAReleaseVerifiedAndNothingIsPublished(t *t
 	const img = "cirak-rd-image:t"
 	t.Cleanup(func() { dockerQuiet("rmi", "-f", img) })
 	ctx := filepath.Join("..", "..", "deploy", "cirak-container")
-	dockerCLI(t, "", "build", "-q", "-f", filepath.Join(ctx, "Containerfile"), "--build-arg", "FETCH_IMAGE="+fetch, "--build-arg", "RUNTIME_IMAGE="+runtime, "--build-arg", "CIRAK_VERSION="+rel, "-t", img, ctx)
+	dockerCLI(t, "", "build", "--progress=plain", "-f", filepath.Join(ctx, "Containerfile"), "--build-arg", "FETCH_IMAGE="+fetch, "--build-arg", "RUNTIME_IMAGE="+runtime, "--build-arg", "CIRAK_VERSION="+rel, "-t", img, ctx)
 	insp := dockerCLI(t, "", "inspect", "--format", "{{.Config.User}}|{{json .Config.Entrypoint}}|{{json .Config.Cmd}}|{{index .Config.Labels \"org.opencontainers.image.version\"}}|{{index .Config.Labels \"org.opencontainers.image.source\"}}|{{json .Config.Env}}", img)
 	f := strings.SplitN(strings.TrimSpace(insp), "|", 6)
 	if len(f) != 6 || f[0] != "65532:65532" || f[1] != `["/usr/local/bin/cirak"]` || f[2] != `["serve"]` || f[3] != rel || f[4] != "https://github.com/nevzatcirak/cirak" || !strings.Contains(f[5], "CIRAK_IN_CONTAINER=1") {
