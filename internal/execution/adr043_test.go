@@ -95,3 +95,35 @@ func TestADR043SpikeHoldsNoCompiledPython(t *testing.T) {
 		}
 	}
 }
+
+// MSG-1 (task #2423, DQ-MSG-6): ADR-030's sentence "never queues a second prompt" changes in words, the contract names the two tools, and ADR-043 says what was built.
+func TestMSG1ChangesADR030InWordsAndTheContractNamesTheTools(t *testing.T) {
+	read := func(p string) string {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(strings.Fields(string(b)), " ")
+	}
+	adr30 := read("../../docs/adr/ADR-030-harness-and-model-routing.md")
+	if strings.Contains(adr30, "never queues a second prompt") {
+		t.Error("ADR-030 still says the Bridge never queues a second prompt")
+	}
+	for _, want := range []string{"never queues more than one message per session", "held as the person's text until the agent finishes", "ADR-043"} {
+		if !strings.Contains(adr30, want) {
+			t.Errorf("ADR-030 does not say %q", want)
+		}
+	}
+	contracts := read("../../docs/CONTRACTS.md")
+	for _, want := range []string{"### ADR-043 MSG-1: `send_message` and `resolve_message`", "`waiting_message`", "message_waiting_exists", "message_not_held", "`completed` and `failed` send by themselves", "workspace_message", "never the text"} {
+		if !strings.Contains(contracts, want) {
+			t.Errorf("CONTRACTS.md does not say %q", want)
+		}
+	}
+	adr43 := read("../../docs/adr/ADR-043-writing-to-a-working-agent.md")
+	for _, want := range []string{"## 10. As built: MSG-1", "get_execution_status", "bucket `other`", "Not built: MSG-2", "the cause recorded on an interrupt"} {
+		if !strings.Contains(adr43, want) {
+			t.Errorf("ADR-043 does not say %q", want)
+		}
+	}
+}

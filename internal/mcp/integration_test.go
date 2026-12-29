@@ -150,6 +150,10 @@ func (f *nativeFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unexpected endpoint", 404)
 	}
 }
+
+// integrationHook, when a test sets it, runs on the Bridge before its first request (a Server field that decides which tools are registered must be set by then).
+var integrationHook func(*Server)
+
 func integration(t *testing.T, finish bool) (*sdk.ClientSession, *nativeFixture, *Server, string) {
 	return integrationMode(t, finish, false)
 }
@@ -175,6 +179,9 @@ func integrationTiming(t *testing.T, finish, remote bool, timeout time.Duration)
 	runs := execution.NewWithTiming(c, timeout, time.Millisecond*5)
 	t.Cleanup(runs.Close)
 	bridge := &Server{Client: c, Runs: runs, Policy: p, Token: strings.Repeat("t", 32)}
+	if integrationHook != nil {
+		integrationHook(bridge)
+	}
 	httpServer := httptest.NewUnstartedServer(bridge)
 	if remote {
 		httpServer.StartTLS()

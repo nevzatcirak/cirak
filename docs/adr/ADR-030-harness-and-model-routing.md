@@ -415,7 +415,7 @@ the maintainer wants a pre-session global view later, it is an additive tool, no
   only usable ones (`claudecode:` IDs from the operator list/root admission once A1 lands). The ADR
   records this dependency explicitly. A future per-harness creation can add a `harness` field and a
   Claude path; it is not part of this proposal.
-- The Bridge never runs an orchestration loop, never queues a second prompt, and never chooses the
+- The Bridge never runs an orchestration loop, never queues more than one message per session (held as the person's text until the agent finishes: ADR-043, D173, MSG-1; it is sent as an ordinary prompt by the Bridge's one loop that waits for a verdict, never as a second prompt behind a running one), and never chooses the
   worker or the model on its own. The Chat is the supervisor; the existing-session continuation and the
   one-shot `send_prompt` remain the core; `create_session` is the optional fresh-worker entry it already
   is. The contracts and the quickstart carry this flow (`docs/CONTRACTS.md`, create and send sections;

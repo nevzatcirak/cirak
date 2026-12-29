@@ -295,6 +295,7 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Print(pw.summary())
+	msgEngine := wireMessages(mcpServer, pw, cfg.readOnly) // ADR-043 MSG-1: a message that waits until the agent finishes; its loop starts with the Bridge's context
 	if pw != nil {
 		for _, w := range pw.reg.Warnings() {
 			log.Printf("projects: %s", w)
@@ -383,6 +384,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	shutdownDone := make(chan struct{})
+	if msgEngine != nil {
+		go msgEngine.Run(ctx, 0)
+	}
 	go func() {
 		defer close(shutdownDone)
 		<-ctx.Done()
