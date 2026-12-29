@@ -36,12 +36,12 @@ func TestS1TheMenuIsFourPlacesAndTheCurrentOneIsMarked(t *testing.T) {
 		target string
 		want   string
 	}{
-		{"/", "Home=/*,Projects=/catalog,History=/sessions,Settings=/settings"},
-		{"/sessions", "Home=/,Projects=/catalog,History=/sessions*,Settings=/settings"},
-		{"/audit", "Home=/,Projects=/catalog,History=/sessions*,Settings=/settings"},
-		{"/executions", "Home=/,Projects=/catalog,History=/sessions*,Settings=/settings"},
-		{"/catalog", "Home=/,Projects=/catalog*,History=/sessions,Settings=/settings"},
-		{"/health", "Home=/,Projects=/catalog,History=/sessions,Settings=/settings*"},
+		{"/", "Home=/*,Projects=/catalog,History=/history,Settings=/settings"},
+		{"/sessions", "Home=/,Projects=/catalog,History=/history*,Settings=/settings"},
+		{"/audit", "Home=/,Projects=/catalog,History=/history*,Settings=/settings"},
+		{"/executions", "Home=/,Projects=/catalog,History=/history*,Settings=/settings"},
+		{"/catalog", "Home=/,Projects=/catalog*,History=/history,Settings=/settings"},
+		{"/health", "Home=/,Projects=/catalog,History=/history,Settings=/settings*"},
 	} {
 		code, body, _ := v2Get(t, h, c.target)
 		if code != 200 {
@@ -173,14 +173,14 @@ func TestS1PlacesAndSectionsWithEverySource(t *testing.T) {
 		return strings.Join(out, ",")
 	}
 	for _, c := range []struct{ active, places, section string }{
-		{"overview", "Home=/*,Projects=/projects,History=/sessions,Settings=/settings", ""},
-		{"projects", "Home=/,Projects=/projects*,History=/sessions,Settings=/settings", "Projects=/projects*,Workspaces=/workspaces"},
-		{"workspaces", "Home=/,Projects=/projects*,History=/sessions,Settings=/settings", "Projects=/projects,Workspaces=/workspaces*"},
-		{"sessions", "Home=/,Projects=/projects,History=/sessions*,Settings=/settings", "Sessions=/sessions*,Executions=/executions,Audit=/audit"},
-		{"profiles", "Home=/,Projects=/projects,History=/sessions,Settings=/settings*", "Settings=/settings,Profiles=/profiles*,Sign-in=/signin,Publishing=/settings/publishing,Health=/health"},
-		{"signin", "Home=/,Projects=/projects,History=/sessions,Settings=/settings*", "Settings=/settings,Profiles=/profiles,Sign-in=/signin*,Publishing=/settings/publishing,Health=/health"},
-		{"health", "Home=/,Projects=/projects,History=/sessions,Settings=/settings*", "Settings=/settings,Profiles=/profiles,Sign-in=/signin,Publishing=/settings/publishing,Health=/health*"},
-		{"", "Home=/,Projects=/projects,History=/sessions,Settings=/settings", ""}, // the extension and worker pages: no current place
+		{"overview", "Home=/*,Projects=/projects,History=/history,Settings=/settings", ""},
+		{"projects", "Home=/,Projects=/projects*,History=/history,Settings=/settings", "Projects=/projects*,Workspaces=/workspaces"},
+		{"workspaces", "Home=/,Projects=/projects*,History=/history,Settings=/settings", "Projects=/projects,Workspaces=/workspaces*"},
+		{"sessions", "Home=/,Projects=/projects,History=/history*,Settings=/settings", "Day by day=/history,Sessions=/sessions*,Executions=/executions,Audit=/audit"},
+		{"profiles", "Home=/,Projects=/projects,History=/history,Settings=/settings*", "Settings=/settings,Profiles=/profiles*,Sign-in=/signin,Publishing=/settings/publishing,Health=/health"},
+		{"signin", "Home=/,Projects=/projects,History=/history,Settings=/settings*", "Settings=/settings,Profiles=/profiles,Sign-in=/signin*,Publishing=/settings/publishing,Health=/health"},
+		{"health", "Home=/,Projects=/projects,History=/history,Settings=/settings*", "Settings=/settings,Profiles=/profiles,Sign-in=/signin,Publishing=/settings/publishing,Health=/health*"},
+		{"", "Home=/,Projects=/projects,History=/history,Settings=/settings", ""}, // the extension and worker pages: no current place
 	} {
 		if got := str(navPlaces(c.active, true, true, true, true)); got != c.places {
 			t.Errorf("%q: places = %s, want %s", c.active, got, c.places)
@@ -190,7 +190,7 @@ func TestS1PlacesAndSectionsWithEverySource(t *testing.T) {
 		}
 	}
 	// no workspaces, no projects: Projects lands on the catalog; Settings is always its own page
-	if got := str(navPlaces("overview", false, false, false, false)); got != "Home=/*,Projects=/catalog,History=/sessions,Settings=/settings" {
+	if got := str(navPlaces("overview", false, false, false, false)); got != "Home=/*,Projects=/catalog,History=/history,Settings=/settings" {
 		t.Errorf("bare console: %s", got)
 	}
 }
