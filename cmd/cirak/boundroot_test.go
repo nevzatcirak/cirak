@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/nevzatcirak/cirak/internal/access"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -177,7 +178,7 @@ func TestAProjectsSessionsNeverTellTheCloneRootInAnyToolOrTheDashboard(t *testin
 	cat := rcall(t, cs, "list_catalog", map[string]any{})
 	clean("list_catalog", cat)
 	// 4. the dashboard row
-	rows, err := src.Sessions(ctx)
+	rows, err := src.Sessions(access.WithPerson(ctx, "default")) // the handler of the console puts the person of the request here (ADR-044 P1); without one a list is empty
 	if err != nil {
 		t.Fatal(err)
 	}

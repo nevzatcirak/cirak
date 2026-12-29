@@ -95,6 +95,8 @@ type Request struct {
 	Prompt    string
 	Key       string // idempotency key, 8..128 bytes
 	Principal string
+	// Owner is the owner the run is recorded with, as a record stores it ("" is the fixed owner); the caller decides it (ADR-044 P1).
+	Owner string
 	// Model is the optional per-run Claude model/alias. Empty selects the first
 	// harness.claude.models entry, or the existing single Model.
 	Model string
@@ -1103,12 +1105,14 @@ func (e *Executor) newRun(uuid string, req Request, adm *claudecode.Admitted) *r
 	if adm != nil {
 		root = adm.Dir // the child runs in the ONE project directory the resolution found (ADR-021 A1 section 3.3 item 7)
 	}
-	return &run{
+	r := &run{
 		e: e, id: id, session: req.Session, uuid: uuid, root: root, adm: adm, model: req.Model, done: make(chan struct{}),
 		view:     execution.Execution{ID: id, SessionID: req.Session, MessageID: "msg_" + id[:16], Model: req.Model, State: "submitting", Started: now, Updated: now},
 		m:        claudecode.NewMachine(claudecode.Config{RequestedUUID: uuid, CanonicalRoot: root, AllowedVersions: e.cfg.AllowedVersions, Tools: e.cfg.Tools}),
 		liveness: execution.NewClaudeLiveness(e.cfg.NoProgressS, e.cfg.ToolLongS),
 	}
+	r.view.SetOwner(req.Owner) // ADR-044 P1: the run is recorded with its owner
+	return r
 }
 
 // InFlight is the number of executions that are not in a terminal state (submitting, running, unknown) and whose guard the operator
