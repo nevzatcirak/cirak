@@ -184,9 +184,13 @@ func TestTheHostDialedIsInTheSignatureNotOnlyInTheHostHeader(t *testing.T) {
 
 // ---- #2248 P3-3: an unknown id looks like a bad signature
 
-// sameRefusal says two refusals are the same to a caller: the same status and the same headers. (RED: this is the old comparison, every header, the Date one too.)
+// sameRefusal says two refusals are the same to a caller: the same status and the same headers, but for Date. Go's HTTP server stamps every response with a Date of one second's
+// resolution, so two refusals that fall either side of a second differ in that header and in nothing the hub chose (FLAKE-MACHINE-2).
 func sameRefusal(a, b *http.Response) bool {
-	return a.StatusCode == b.StatusCode && reflect.DeepEqual(a.Header, b.Header)
+	ha, hb := a.Header.Clone(), b.Header.Clone()
+	ha.Del("Date")
+	hb.Del("Date")
+	return a.StatusCode == b.StatusCode && reflect.DeepEqual(ha, hb)
 }
 
 // FLAKE-MACHINE-2: Go's HTTP server stamps every response with a Date header of one second's resolution, so two refusals that fall either side of a second differ in that header alone.
