@@ -31,14 +31,20 @@ body.add(new El('label', { 'data-merge-result': '' }));
 const main = root.add(new El('main')), declineC = main.add(new El('need-quiet')).add(new El('decline')).add(btn('decline'));
 const foot = main.add(new El('agent-acts')), mergeC = foot.add(btn('merge'));
 foot.add(new El('label', { 'data-merge-result': '' }));
+// a second card on the same page: its Decline must post ITS request and show ITS answer, and the first card's line stays untouched
+const A2 = { 'data-project': 'other', 'data-request': 'fedcba9876543210fedcba9876543210' };
+const li2 = root.add(new El('need')), body2 = li2.add(new El('need-body'));
+const declineH2 = body2.add(new El('need-quiet')).add(new El('decline')).add(Object.assign(new El('btn', Object.assign({ 'data-merge': 'decline' }, A2)), {}));
+const out2 = body2.add(new El('label', { 'data-merge-result': '' }));
 const posts = [];
 const document = { querySelectorAll: s => root.all(e => e.attrs['data-merge'] !== undefined), getElementById: () => null, querySelector: sel => root.all(e => e.attrs['data-merge-result'] !== undefined)[0] || null };
 const window = { location: { reload() {} } };
 global.fetch = (u, o) => { posts.push([u, o.body]); return new Promise(() => {}); };
 new Function('document', 'window', fs.readFileSync(process.argv[2], 'utf8'))(document, window);
 const shown = { mergeHome: !mergeH.hidden, declineHome: !declineH.hidden, mergeChanges: !mergeC.hidden, declineChanges: !declineC.hidden };
-if (!declineH.hidden) declineH.listeners.click();
-console.log(JSON.stringify({ shown, posts }));
+if (!declineH2.hidden) declineH2.listeners.click();
+const answers = { first: root.all(e => e.attrs['data-merge-result'] !== undefined)[0].textContent, second: out2.textContent };
+console.log(JSON.stringify({ shown, posts, answers }));
 `
 
 func TestFit9EveryButtonOfARequestIsShownAndDeclinePosts(t *testing.T) {
@@ -58,7 +64,7 @@ func TestFit9EveryButtonOfARequestIsShownAndDeclinePosts(t *testing.T) {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
 	s := strings.TrimSpace(string(out))
-	for _, want := range []string{`"mergeHome":true`, `"declineHome":true`, `"mergeChanges":true`, `"declineChanges":true`, `"action":\"decline\"`} {
+	for _, want := range []string{`"mergeHome":true`, `"declineHome":true`, `"mergeChanges":true`, `"declineChanges":true`, `"action":\"decline\"`, `"second":"Working..."`, `/projects/other/publish/merge`, `"first":""`} {
 		if !strings.Contains(strings.ReplaceAll(s, `\"`, `"`), strings.ReplaceAll(want, `\"`, `"`)) {
 			t.Errorf("the script's result lacks %s: %s", want, s)
 		}
