@@ -39,6 +39,8 @@ const (
 	tmplPublishProject = "/projects/{name}/publish"
 	// tmplPublishForget is the nineteenth (PUB-3 part 2): "Forget this branch", the Bridge stops calling a branch it made its own. The branch on GitHub is not touched.
 	tmplPublishForget = "/projects/{name}/publish/forget"
+	// tmplPublishMerge (MRG-2, ADR-022 A4): the person's Merge or Decline of one request from Chat, proxied to the projects socket.
+	tmplPublishMerge = "/projects/{name}/publish/merge"
 	// tmplApprove is the third template (D85 item 4, ADR-040 "As built"): approve the observed extension set of one worker, proxied ONLY to console.extensions_socket.
 	tmplApprove = "/workers/{name}/extensions/approve"
 	// tmplAddWorker is the fourth (D91, task #1448): add a worker, proxied ONLY to console.workers_socket.
@@ -92,7 +94,7 @@ const (
 func WriteTemplates() []string {
 	return []string{tmplRegister, tmplOnboard, tmplLimits, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop,
 		tmplWorkspaceClearCache, tmplWorkspaceRemove, tmplWorkspaceStopAnyway, tmplPublishToken, tmplPublishSwitch, tmplPublishProject, tmplPublishForget,
-		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink, tmplLoginSettings, tmplWorkspaceArchiveAgent}
+		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink, tmplLoginSettings, tmplWorkspaceArchiveAgent, tmplPublishMerge}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -228,6 +230,9 @@ func matchWrite(raw string) (writeTarget, bool) {
 		}
 		if name, ok := strings.CutSuffix(rest, "/publish/forget"); ok && projects.ValidName(name) == nil {
 			return writeTarget{path: "/projects/" + name + "/publish/forget", template: tmplPublishForget, event: "project_publish_forget", name: name, query: hasQuery, pub: true}, true
+		}
+		if name, ok := strings.CutSuffix(rest, "/publish/merge"); ok && projects.ValidName(name) == nil {
+			return writeTarget{path: "/projects/" + name + "/publish/merge", template: tmplPublishMerge, event: "project_publish_merge", name: name, query: hasQuery, pub: true}, true
 		}
 	}
 	return writeTarget{}, false
@@ -500,6 +505,9 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 	case tmplPublishForget:
 		req, reason := projects.DecodePublishForget(raw)
 		return projects.EncodePublishForget(req), "", reason == ""
+	case tmplPublishMerge:
+		req, reason := projects.DecodePublishMerge(raw)
+		return projects.EncodePublishMerge(req), "", reason == ""
 	}
 	if wt.template == tmplLimits {
 		l, reason := projects.DecodeLimits(raw)
@@ -705,8 +713,9 @@ func cleanWorkspaceAnswer(status int, answer []byte) []byte {
 		return []byte("{}")
 	}
 	var in struct {
-		Code   string `json:"error_code"`
-		Reason string `json:"reason"`
+		Code   string          `json:"error_code"`
+		Reason string          `json:"reason"`
+		Detail json.RawMessage `json:"detail"`
 	}
 	_ = json.Unmarshal(answer, &in)
 	out := map[string]any{}
@@ -715,9 +724,53 @@ func cleanWorkspaceAnswer(status int, answer []byte) []byte {
 	}
 	if closedReason.MatchString(in.Reason) {
 		out["reason"] = in.Reason
+		if in.Reason == "workspace_quota" {
+			if d := cleanQuotaDetail(in.Detail); d != nil {
+				out["detail"] = d
+			}
+		}
 	}
 	b, _ := json.Marshal(out)
 	return b
+}
+
+// cleanQuotaDetail keeps of a workspace_quota refusal's detail only its closed kind and the closed whole numbers of that kind, each from 0 to a billion: nothing else the socket said (START-SPACE).
+func cleanQuotaDetail(raw json.RawMessage) map[string]any {
+	var in map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &in) != nil {
+		return nil
+	}
+	var kind string
+	if json.Unmarshal(in["quota"], &kind) != nil {
+		return nil
+	}
+	fields := map[string][]string{"free": {"free_gib", "need_gib"}, "starts": {"max"}, "count": {"count", "max"}}[kind]
+	if fields == nil {
+		return nil
+	}
+	out := map[string]any{"quota": kind}
+	for _, f := range fields {
+		var n int64
+		dec := json.NewDecoder(bytes.NewReader(in[f]))
+		dec.UseNumber()
+		var num json.Number
+		if len(in[f]) == 0 || in[f][0] < '0' || in[f][0] > '9' || dec.Decode(&num) != nil { // a number token only: never a quoted one
+			return nil
+		}
+		v, err := num.Int64()
+		if err != nil || v < 0 || v > 1_000_000_000 {
+			return nil
+		}
+		n = v
+		out[f] = n
+	}
+	if kind == "free" {
+		var b bool
+		if json.Unmarshal(in["for_start"], &b) == nil && b {
+			out["for_start"] = true
+		}
+	}
+	return out
 }
 
 var fingerprintShape = regexp.MustCompile(`^[0-9a-f]{8}$`)
@@ -779,6 +832,12 @@ func decodeRemoveConfirm(raw []byte, id string) bool {
 func publishAction(wt writeTarget, canonical []byte) string {
 	if wt.template == tmplPublishForget {
 		return "forget"
+	}
+	if wt.template == tmplPublishMerge { // MRG-2: "merge" or "decline", the person's word (the request's id is never in the audit)
+		if req, reason := projects.DecodePublishMerge(canonical); reason == "" {
+			return req.Action
+		}
+		return ""
 	}
 	if wt.template == tmplPublishToken {
 		if req, reason := projects.DecodePublishToken(canonical); reason == "" {

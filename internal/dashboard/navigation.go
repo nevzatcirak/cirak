@@ -80,7 +80,7 @@ func navSection(active string, profiles, workspaces, projects, signin bool) []na
 	case "settings":
 		add("Settings", settingsRoute, "settings")
 		if profiles {
-			add("Profiles", profilesRoute, "profiles")
+			add("Accounts for agents", profilesRoute, "profiles")
 		}
 		if signin {
 			add("Sign-in", signinRoute, "signin")

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -45,6 +46,10 @@ const (
 	WordMergeCredentialScope  = "merge_credential_scope"
 	WordMergeUnknown          = "merge_unknown"
 	WordMergeRefused          = "merge_refused"
+	WordMergeProjectOff       = "merge_project_off"
+	WordMergeRequestUnknown   = "merge_request_unknown"
+	WordMergeRequestExpired   = "merge_request_expired"
+	WordMergeRequestDone      = "merge_request_done"
 )
 
 // WordMergeCredentialRejected is the word of a token GitHub did not accept (or none set).
@@ -52,7 +57,8 @@ const WordMergeCredentialRejected = WordMergeCredentialReject
 
 var mergeWords = []string{WordMergeNotOurs, WordMergeUnavailable, WordMergeHeadMismatch, WordMergeHeadNotPushed, WordMergeChanged, WordMergeChecksFailed, WordMergeChecksPending, WordMergeChecksNone,
 	WordMergeChecksUnreadable, WordMergeProtectedPath, WordMergeFilesUnreadable, WordMergeBlocked, WordMergeRuleUnknown, WordMergeQueueRequired, WordMergeDraft, WordMergeMethodNotAllowed,
-	WordMergeBaseNotDefault, WordMergeLimit, WordMergeAuditFailed, WordMergeAlreadyMerged, WordMergeClosed, WordMergeCredentialReject, WordMergeCredentialScope, WordMergeUnknown, WordMergeRefused}
+	WordMergeBaseNotDefault, WordMergeLimit, WordMergeAuditFailed, WordMergeAlreadyMerged, WordMergeClosed, WordMergeCredentialReject, WordMergeCredentialScope, WordMergeUnknown, WordMergeRefused,
+	WordMergeProjectOff, WordMergeRequestUnknown, WordMergeRequestExpired, WordMergeRequestDone}
 
 var mergeSentences = map[string]string{
 	WordMergeNotOurs:          "this pull request is not one Cirak opened for this project",
@@ -79,6 +85,10 @@ var mergeSentences = map[string]string{
 	WordMergeCredentialReject: "GitHub did not accept the publish token, or none is entered; enter a new one in the console",
 	WordMergeCredentialScope:  "the publish token may not merge in this repository; a person merges it, or the token is changed",
 	WordMergeUnknown:          "it is not known whether the pull request was merged: look at it on GitHub before anything else",
+	WordMergeProjectOff:       "merging from Chat is not set to ask for this project; the maintainer turns it on in the console",
+	WordMergeRequestUnknown:   "there is no such request to merge, or it is not for this project",
+	WordMergeRequestExpired:   "the request waited more than 30 minutes and is closed; Chat asks again",
+	WordMergeRequestDone:      "this request was already decided",
 	WordMergeRefused:          "GitHub refused the merge for a reason Cirak does not read; a person looks at the pull request",
 }
 
@@ -101,6 +111,7 @@ type (
 		Mergeable      *bool
 		MergeableState string
 		ChangedFiles   int
+		Title          string // as GitHub gave it, cleaned and cut: shown as text only
 		HeadRef        string
 		HeadSHA        string
 		HeadRepo       string // "" when GitHub names none (a deleted fork)
@@ -322,6 +333,27 @@ type Merger struct {
 	Now        func() time.Time
 	Sleep      func(time.Duration)
 	MaxPerHour int
+	// Setting is the project's merge setting as it holds now (Switches.MergeSetting): Ask reads it itself (FIX-2498, review #2499 P3-4), so a request is never made for a project that has
+	// merging off, for another repository or past the token it was set with. nil is off.
+	Setting func(project, remote string) (level, method string, err error)
+}
+
+// clickShare is the part of rule 9's hourly count that Chat's asking cannot use: the person's click always has it (FIX-2498, review #2499 P2-1: a Chat that asks again and again must not be
+// able to use up the count and so refuse the person's Merge).
+const clickShare = 2
+
+// MergeTokenReader is the token reader of a Merger in production: the operator's credential helper, asked for the one repository's token for this call only, exactly as the publisher asks it
+// (the closed environment of its gits, bounded in time and output); the caller wipes what it returns.
+func MergeTokenReader(cfg func() Config) func(context.Context, projects.Remote) ([]byte, *Error) {
+	return func(ctx context.Context, rem projects.Remote) ([]byte, *Error) {
+		c := cfg()
+		home, env, err := gitHome(c)
+		if err != nil {
+			return nil, fail(WordUnreachable)
+		}
+		defer os.RemoveAll(home)
+		return readToken(ctx, c, rem, env, home)
+	}
 }
 
 // NewMerger builds a Merger over a registry directory, the publish token's reader and the publisher's own GitHub client.
@@ -362,8 +394,38 @@ func (m *Merger) Merge(ctx context.Context, req MergeRequest) MergeResult {
 func (m *Merger) fail(w string) (MergeResult, bool) { return MergeResult{Word: w}, false }
 
 func (m *Merger) run(ctx context.Context, req MergeRequest) (MergeResult, bool) {
+	lk, w := m.look(ctx, req, 0)
+	if w != "" {
+		return m.fail(w)
+	}
+	defer wipe(lk.tok)
+	f, e, head, method, now := lk.f, lk.e, lk.head, lk.method, lk.now
+	// the attempt is written BEFORE the call: a line that cannot be written stops the merge
+	if m.audit(ctx, auditAttrs(req, f, "attempt", "")...) != nil {
+		return m.fail(WordMergeAuditFailed)
+	}
+	prev := e.Merge
+	if m.mark(req, e, &mergeMark{State: markPending, Head: head, At: now.UTC().Format(time.RFC3339)}) != nil {
+		return m.fail(WordMergeUnavailable)
+	}
+	return m.send(ctx, lk.tok, req, e, prev, method, f), true
+}
+
+// looked is what every path (a merge, a request to merge) has after the rules that need no click: the record's entry, GitHub's facts, the credential (the caller wipes it).
+type looked struct {
+	tok    []byte
+	e      entry
+	f      MergeFacts
+	head   string
+	method string
+	now    time.Time
+}
+
+// look is rule 9's count, the record, the credential and every rule of A4 section 4 up to the guard: "" is a yes and the credential is then the caller's to wipe; a word is a no and nothing is held.
+// room is the part of the hourly count this call must leave free (Chat's asking leaves clickShare; a merge leaves nothing).
+func (m *Merger) look(ctx context.Context, req MergeRequest, room int) (*looked, string) {
 	if req.Number <= 0 || (req.Level != "ask" && req.Level != "allow") || !deciderShape.MatchString(req.Decider) {
-		return m.fail(WordMergeRefused)
+		return nil, WordMergeRefused
 	}
 	method := req.Method
 	if method == "" {
@@ -373,7 +435,7 @@ func (m *Merger) run(ctx context.Context, req MergeRequest) (MergeResult, bool) 
 	// rule 9: the count, kept before anything is asked of GitHub
 	l, err := loadLedger(m.dir, req.Project)
 	if err != nil {
-		return m.fail(WordMergeLimit)
+		return nil, WordMergeLimit
 	}
 	head := ""
 	if oidShape.MatchString(req.ExpectedHead) {
@@ -383,49 +445,46 @@ func (m *Merger) run(ctx context.Context, req MergeRequest) (MergeResult, bool) 
 	if max <= 0 {
 		max = 5
 	}
-	if (head != "" && l.within(now, kindDeclined, head) > 0) || l.within(now, kindCall, "") >= max {
-		return m.fail(WordMergeLimit)
+	limit := max - room
+	if limit < 1 {
+		limit = 1
+	}
+	if (head != "" && l.within(now, kindDeclined, head) > 0) || l.within(now, kindCall, "") >= limit {
+		return nil, WordMergeLimit
 	}
 	if saveLedger(m.dir, req.Project, l.add(now, kindCall, head)) != nil {
-		return m.fail(WordMergeLimit)
+		return nil, WordMergeLimit
 	}
 	rec, err := loadRecord(m.dir, req.Project)
 	if err != nil {
-		return m.fail(WordMergeUnavailable)
+		return nil, WordMergeUnavailable
 	}
 	e, ok := rec.Entries[key(req.WorkspaceID, req.Agent)]
 	if !ok || e.PR <= 0 || e.PR != req.Number {
-		return m.fail(WordMergeNotOurs)
+		return nil, WordMergeNotOurs
 	}
 	if e.Merge != nil && e.Merge.State == markMerged && head != "" && e.Merge.Head == head {
-		return m.fail(WordMergeAlreadyMerged)
+		return nil, WordMergeAlreadyMerged
 	}
-	tok, terr := m.token(ctx, req.Remote)
-	if terr != nil || len(tok) == 0 {
-		return m.fail(WordMergeCredentialReject)
+	tk, terr := m.token(ctx, req.Remote)
+	if terr != nil || len(tk) == 0 {
+		return nil, WordMergeCredentialReject
 	}
-	defer wipe(tok)
 	// the branch Cirak opened is the one the record lists for this entry (D168: its own `branch`, or the old name for an entry of before), never a name made from the workspace
 	branch := rec.branchOf(key(req.WorkspaceID, req.Agent), e)
-	f, mergeCommit, w := m.gather(ctx, tok, req, e, branch, method)
+	f, mergeCommit, w := m.gather(ctx, tk, req, e, branch, method)
 	if w != "" {
-		return m.fail(w)
+		wipe(tk)
+		return nil, w
 	}
 	if f.Pull.Merged && e.Merge != nil && e.Merge.State != markMerged && e.Merge.Head == f.Pull.HeadSHA {
 		_ = m.mark(req, e, &mergeMark{State: markMerged, Head: e.Merge.Head, Commit: mergeCommit, At: now.UTC().Format(time.RFC3339)})
 	}
 	if w := GuardMerge(f); w != "" {
-		return m.fail(w)
+		wipe(tk)
+		return nil, w
 	}
-	// the attempt is written BEFORE the call: a line that cannot be written stops the merge
-	if m.audit(ctx, auditAttrs(req, f, "attempt", "")...) != nil {
-		return m.fail(WordMergeAuditFailed)
-	}
-	prev := e.Merge
-	if m.mark(req, e, &mergeMark{State: markPending, Head: head, At: now.UTC().Format(time.RFC3339)}) != nil {
-		return m.fail(WordMergeUnavailable)
-	}
-	return m.send(ctx, tok, req, e, prev, method, f), true
+	return &looked{tok: tk, e: e, f: f, head: head, method: method, now: now}, ""
 }
 
 func (m *Merger) mergeMarkAt() string { return m.Now().UTC().Format(time.RFC3339) }
@@ -587,6 +646,7 @@ type ghMergePull struct {
 	Mergeable      *bool  `json:"mergeable"`
 	MergeableState string `json:"mergeable_state"`
 	ChangedFiles   int    `json:"changed_files"`
+	Title          string `json:"title"`
 	MergeCommitSHA string `json:"merge_commit_sha"`
 	Head           struct {
 		Ref  string `json:"ref"`
@@ -629,7 +689,7 @@ func (m *Merger) readPull(ctx context.Context, tok []byte, req MergeRequest, ret
 		if json.Unmarshal(b, &g) != nil || g.Number <= 0 {
 			return PullFacts{}, "", WordMergeUnavailable
 		}
-		p := PullFacts{Number: g.Number, State: g.State, Merged: g.Merged, Draft: g.Draft, Mergeable: g.Mergeable, MergeableState: g.MergeableState, ChangedFiles: g.ChangedFiles,
+		p := PullFacts{Number: g.Number, State: g.State, Merged: g.Merged, Draft: g.Draft, Mergeable: g.Mergeable, MergeableState: g.MergeableState, ChangedFiles: g.ChangedFiles, Title: cleanTitle(g.Title),
 			HeadRef: g.Head.Ref, HeadSHA: g.Head.SHA, BaseRef: g.Base.Ref}
 		if g.Head.Repo != nil {
 			p.HeadRepo = g.Head.Repo.FullName
@@ -767,4 +827,33 @@ func (m *Merger) gather(ctx context.Context, tok []byte, req MergeRequest, e ent
 		return f, mergeCommit, WordMergeCredentialReject
 	}
 	return f, mergeCommit, ""
+}
+
+// maxAskTitle bounds the title of a pull request that is kept for the console's card.
+const maxAskTitle = 120
+
+// cleanTitle is a title as text for a card: control characters and line breaks become one space, runs of spaces one, cut at maxAskTitle characters. It is never markup.
+func cleanTitle(s string) string {
+	var b strings.Builder
+	space := true
+	n := 0
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == 0x2028 || r == 0x2029 {
+			r = ' '
+		}
+		if r == ' ' {
+			if space {
+				continue
+			}
+			space = true
+		} else {
+			space = false
+		}
+		if n >= maxAskTitle {
+			break
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return strings.TrimSpace(b.String())
 }

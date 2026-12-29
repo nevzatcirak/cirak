@@ -23,7 +23,13 @@ const maxConnectionsBytes = 4 << 10
 // maxWorkspacesBytes is the cap of dashboard-workspaces.js (ADR-038 A6 section 7, D112; WS-CLEAN-2): the page of one workspace has a script of its own, 4 KiB, outside the D94 sum.
 const maxWorkspacesBytes = 4 << 10
 
+// maxWsActionsBytes is the cap of dashboard-wsactions.js: 4 KiB at STOP-BTN, 6 KiB since START-SPACE (task #2505), which gave a refusal for room its numbers in words (the free space, the
+// starts of the hour, the count) where there was one sentence for all three.
+const maxWsActionsBytes = 6 << 10
+
 const maxTimeBytes = 1 << 10 // CONSOLE-S4: dashboard-time.js, outside the D94 sum
+
+const maxMergeBytes = 4 << 10 // MRG-2: dashboard-merge.js, outside the D94 sum
 
 // maxPublishBytes is the cap of dashboard-publish.js (PUB-3, ADR-022 A3 section 14): the Publishing card of the project pages has a script of its own, 8 KiB, outside the D94 sum. It is a new
 // cap; the cap of no existing script was changed.
@@ -58,8 +64,14 @@ func scriptCapFailures(sizes map[string]int) []string {
 			continue
 		}
 		if name == scriptWsActions { // STOP-BTN: a cap of its own, outside the D94 sum, like the workspace page's
-			if n > maxWorkspacesBytes {
-				out = append(out, name+" is over its 4 KiB cap (STOP-BTN)")
+			if n > maxWsActionsBytes {
+				out = append(out, name+" is over its 6 KiB cap (STOP-BTN, START-SPACE)")
+			}
+			continue
+		}
+		if name == scriptMerge { // MRG-2: a cap of its own, outside the D94 sum
+			if n > maxMergeBytes {
+				out = append(out, name+" is over its 4 KiB cap (MRG-2)")
 			}
 			continue
 		}
@@ -143,7 +155,7 @@ func TestS3bTheScriptTableAndTheRealSizes(t *testing.T) {
 	if got := scriptCapFailures(sizes); len(got) != 0 {
 		t.Errorf("the real scripts break their caps: %v (sizes %v)", got, sizes)
 	}
-	if len(allScripts) != len(scriptFiles)+12 || allScripts[len(allScripts)-12] != scriptTheme || allScripts[len(allScripts)-11] != scriptExtensions || allScripts[len(allScripts)-10] != scriptTranscript || allScripts[len(allScripts)-9] != scriptProfiles || allScripts[len(allScripts)-8] != scriptConnections || allScripts[len(allScripts)-7] != scriptWorkspaces || allScripts[len(allScripts)-6] != scriptProjects || allScripts[len(allScripts)-5] != scriptWsActions || allScripts[len(allScripts)-4] != scriptPublish || allScripts[len(allScripts)-3] != scriptSignin || allScripts[len(allScripts)-2] != scriptAgents || allScripts[len(allScripts)-1] != scriptTime {
+	if len(allScripts) != len(scriptFiles)+13 || allScripts[len(allScripts)-13] != scriptTheme || allScripts[len(allScripts)-12] != scriptExtensions || allScripts[len(allScripts)-11] != scriptTranscript || allScripts[len(allScripts)-10] != scriptProfiles || allScripts[len(allScripts)-9] != scriptConnections || allScripts[len(allScripts)-8] != scriptWorkspaces || allScripts[len(allScripts)-7] != scriptProjects || allScripts[len(allScripts)-6] != scriptWsActions || allScripts[len(allScripts)-5] != scriptPublish || allScripts[len(allScripts)-4] != scriptSignin || allScripts[len(allScripts)-3] != scriptAgents || allScripts[len(allScripts)-2] != scriptTime || allScripts[len(allScripts)-1] != scriptMerge {
 		t.Errorf("allScripts = %v: the four dashboard scripts, then theme.js, the extension page's script, the transcript's (ADR-041 T5), the profile forms' (task #1529), the Connections part's (CN6, D107) and the workspace page's (D112, WS-CLEAN-2)", allScripts)
 	}
 	for _, n := range scriptFiles {

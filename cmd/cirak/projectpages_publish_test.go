@@ -14,10 +14,10 @@ import (
 
 func TestTheProjectPagesTellPublishingFromTheStoreAndTheRecordAndNothingWithoutThem(t *testing.T) {
 	var none *projectPages
-	if none.publishPage() != nil || none.projectPublish("api") != nil {
+	if none.publishPage() != nil || none.projectPublish("api", "org/repo") != nil {
 		t.Fatal("a nil source told something")
 	}
-	if (&projectPages{}).publishPage() != nil || (&projectPages{}).projectPublish("api") != nil {
+	if (&projectPages{}).publishPage() != nil || (&projectPages{}).projectPublish("api", "org/repo") != nil {
 		t.Fatal("a Bridge without the store told something")
 	}
 	dir := t.TempDir()
@@ -48,7 +48,7 @@ func TestTheProjectPagesTellPublishingFromTheStoreAndTheRecordAndNothingWithoutT
 		t.Fatal(err)
 	}
 	seedPublished(t, reg, "api")
-	pp := p.projectPublish("api")
+	pp := p.projectPublish("api", "org/repo")
 	if pp == nil || !pp.On || !pp.PublicOK || pp.Problem || len(pp.Published) != 2 || pp.Published[0].Commit != c40[:12] || pp.Published[0].Agent != "a2" {
 		t.Fatalf("project: %+v", pp)
 	}
@@ -59,7 +59,7 @@ func TestTheProjectPagesTellPublishingFromTheStoreAndTheRecordAndNothingWithoutT
 	if pg := p.publishPage(); pg == nil || !pg.Problem || pg.OperatorOn {
 		t.Errorf("damaged page: %+v", pg)
 	}
-	if pp := p.projectPublish("api"); pp == nil || !pp.Problem || pp.On {
+	if pp := p.projectPublish("api", "org/repo"); pp == nil || !pp.Problem || pp.On {
 		t.Errorf("damaged project: %+v", pp)
 	}
 }

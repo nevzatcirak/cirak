@@ -36,6 +36,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "config" {
 		os.Exit(runConfig(os.Args[2:], os.Getenv, os.Environ(), os.Geteuid(), os.Stdout, os.Stderr))
 	}
+	// DOCKER-1 (ADR-038 A17): the filter in front of the daemon's socket; it reads no configuration and no environment.
+	if len(os.Args) > 1 && os.Args[1] == "docker-filter" {
+		os.Exit(runDockerFilter(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "doctor" {
 		os.Exit(productionDoctor(os.Args[2:], os.Getenv, os.Environ(), os.Stdout, os.Stderr))
 	}

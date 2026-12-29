@@ -70,10 +70,10 @@ func TestProfilesSourceMethodSetIsOneRead(t *testing.T) {
 func TestTheProfileListShowsNamesAndTheNextExpiryAndNoValue(t *testing.T) {
 	rec := pfGet(t, &fakeProfiles{model: pfModel()}, "/profiles")
 	body := rec.Body.String()
-	if rec.Code != 200 || !strings.Contains(body, `<h1 id="h-main">Harness profiles</h1>`) {
+	if rec.Code != 200 || !strings.Contains(body, `<h1 id="h-main">Accounts for agents</h1>`) {
 		t.Fatalf("%d %s", rec.Code, body)
 	}
-	for _, want := range []string{`<a href="/profiles/default">default</a>`, `<a href="/profiles/work">work</a>`, "the default", "<td>4</td><td>5</td>", "expired 2026-12-20"} {
+	for _, want := range []string{`<a class="sname" href="/profiles/default">default</a>`, `<a class="sname" href="/profiles/work">work</a>`, "the default", "version 4", "5 secrets", "expired 2026-12-20"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the list lacks %q", want)
 		}
@@ -97,8 +97,8 @@ func TestOneProfilePageShowsFingerprintsAndExpiryAndNeverAValue(t *testing.T) {
 	}
 	for _, want := range []string{
 		`<h1 id="h-main">Profile <code>default</code></h1>`, "version 4", `value="the default"`, `value="claude-opus-5-5"`, `value="Cirak Worker"`,
-		`<tr data-secret="github_token"><td><code>github_token</code></td><td><code>0a1b2c3d</code></td><td>2026-12-20 12:00 UTC</td><td><span class="chip chip--error">2026-12-26 (5 days)</span></td><td><button class="btn" type="button" data-delete="github_token" aria-label="Delete the secret github_token" hidden>Delete</button></td></tr>`,
-		`<span class="chip chip--warn">2027-01-15 (25 days)</span>`, `<span class="chip chip--error">expired 2026-12-20</span>`, "<td>none entered</td>", "<td>2027-07-09</td>",
+		`<li class="prow" data-secret="github_token"><span class="prow-top"><code class="sname">github_token</code><span class="sval"><span class="chip chip--error">2026-12-26 (5 days)</span></span></span>`, "fingerprint <code>0a1b2c3d</code> · set 2026-12-20 12:00 UTC", `<span class="prow-act"><button class="btn" type="button" data-delete="github_token" aria-label="Delete the secret github_token" hidden>Delete</button></span>`,
+		`<span class="chip chip--warn">2027-01-15 (25 days)</span>`, `<span class="chip chip--error">expired 2026-12-20</span>`, "none entered", "2027-07-09",
 		"write-only", "is never shown",
 	} {
 		if !strings.Contains(body, want) {
