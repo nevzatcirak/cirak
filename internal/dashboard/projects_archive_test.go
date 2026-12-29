@@ -26,14 +26,13 @@ func TestTheArchiveButtonIsOfferedOnlyInAStoppedWorkspaceForAnAgentOfItsOwnDirec
 		ProjectWorkspaceRow{Name: "c", State: "stopped", ID: "ws_cccccccccccccccccccccccccc", Agents: []ProjectAgentRow{{Name: "main", Directory: "/work"}}},
 	), "/projects/api")
 	for _, want := range []string{
-		`<th scope="col">Archive</th>`,
 		`<button class="btn" type="button" data-arch data-ws="` + archWS + `" data-agent="a1" disabled>Archive a1</button>`,
 		`<label for="ar-` + archWS + `-a1">Type a1 to archive it</label>`,
 		`<input id="ar-` + archWS + `-a1" class="input" type="text" data-arch-in`,
 		`data-arch-out role="status"`,
 		"<strong>Not kept:</strong> the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog, the repository's own configuration",
-		"<td>Stop the workspace first.</td>",
-		"<td>Made before agents: its one agent is not archived.</td>",
+		`<div class="aarch">Stop the workspace first.</div>`,
+		`<div class="aarch">Made before agents: its one agent is not archived.</div>`,
 		`<script src="/dashboard-agents.js"></script>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -65,8 +64,8 @@ func TestNoArchiveColumnWithoutTheSocketOrAnIDOfItsShapeAndNoScriptWithoutAButto
 		t.Error("a running workspace: the sentence and no script")
 	}
 	_, body = getProjects(t, archModel(true, ProjectWorkspaceRow{Name: "b", State: "stopped", ID: archWS}), "/projects/api")
-	if !strings.Contains(body, `<td colspan="6">No agent yet.</td>`) {
-		t.Error("an empty table with the archive column spans six")
+	if !strings.Contains(body, `<li class="arow"><span class="label">No agent yet.</span></li>`) {
+		t.Error("an empty workspace says it has no agent")
 	}
 	_, list := getProjects(t, archModel(true, ProjectWorkspaceRow{Name: "main", State: "stopped", ID: archWS, Agents: []ProjectAgentRow{{Name: "a1", Directory: "/work/a1"}}}), "/projects")
 	if strings.Contains(list, "data-arch") || strings.Contains(list, "dashboard-agents.js") {
