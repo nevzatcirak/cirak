@@ -41,9 +41,20 @@ func TestTheRc27PartIsForAPersonAndSaysTheWayUp(t *testing.T) {
 		"`machines.server_key_file`", "`machines.host`", "`machines.pair_socket`", "`machines.listen`", // off: the walk-up showed the listener is needed too
 		"`publish_record_damaged`", "is not read by rc.26", // the way back
 		"cirak console login on", "the provider's session stays open",
+		// NOTES-27b (task #2462, P2-1 and P3-5 of #2458): whole sentences, so a word written twice cannot hide a changed one
+		"**Some things moved, so look for them in their new place:** the Catalog tab is gone", "**Stop, Start and Open in VS Code** are on the page of a project",
+		"**publishing to GitHub and its token** are under **Settings**", "a face (or a letter) for each agent", "eighteen names in all",
+		"**Cirak keeps a record of your jobs for 90 days.**", "on a phone they are a bar at the bottom of the screen",
+		"It needs three settings together, `machines.server_key_file`, `machines.host` and `machines.pair_socket`, and the machine listener of rc.26 (`machines.listen` and `machines.registry_file`) set as well",
+		"and, for `off` and `reset`, that everyone signed in through the provider is signed out then", "it is not the History place at the top",
 	} {
 		if !strings.Contains(part, w) {
 			t.Errorf("the rc.27 part does not say %q", w)
+		}
+	}
+	for _, bad := range []string{"otherwise what it was", "who, when", "the faces of their agents"} {
+		if strings.Contains(part, bad) {
+			t.Errorf("the rc.27 part says %q", bad)
 		}
 	}
 	for _, re := range []string{`ADR-\d+`, `\bD\d{2,3}\b`, `(?i)task #\d+`, `#\d{3,5}`, `internal/`, `\.go:\d+`, `UNVERIFIED`, `\bHP\d\b`, `\bS\d[ab]?\b`} {

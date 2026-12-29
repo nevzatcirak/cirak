@@ -22,9 +22,9 @@ This part is written for the person who runs Cirak.
 - **`publish_branch` makes `feat/cirak-<workspace>`** (a workspace's only agent) **or `feat/cirak-<workspace>-<agent>`** instead of `cirak/<workspace>/<agent>`. A new optional `type` takes `feat` (the default), `fix`, `docs`, `refactor`, `test`, `perf` or `chore`; a published branch keeps its type (`publish_type_changed`), and two names that join into one branch are `publish_name_clash`. **Branches already published keep their old name** and go on under it. The Bridge still touches only branches its own record lists, never one by its prefix.
 - **At GitHub:** a ruleset or CI trigger that names `cirak/**` does not match new branches: add `feat/cirak-*`, `fix/cirak-*`, `docs/cirak-*`, `refactor/cirak-*`, `test/cirak-*`, `perf/cirak-*` and `chore/cirak-*` (`docs/deploy/PUBLISHING_RUNBOOK.md`), and keep `cirak/**` while branches published before it live.
 
-**The console has a new look.** Four places at the top: **Home, Projects, History and Settings**; on a phone they are a bar at the bottom of the screen. The colours are green, in a light and a dark form, and the console brings its own typeface: it asks no outside server for it. **Projects** shows your projects as rows, and the page of a project shows its workspaces with the faces of their agents. The content of the pages is otherwise what it was.
+**The console has a new look.** Four places at the top: **Home, Projects, History and Settings**; on a phone they are a bar at the bottom of the screen. The colours are green, in a light and a dark form, and the console brings its own typeface: it asks no outside server for it. **Projects** shows your projects as rows, and the page of a project shows its workspaces with a face (or a letter) for each agent. **Some things moved, so look for them in their new place:** the Catalog tab is gone, and the repositories that are not a project yet are listed under Projects (the old address leads there); **Stop, Start and Open in VS Code** are on the page of a project; **publishing to GitHub and its token** are under **Settings**, no longer in the list of projects. On a phone, More is closed until you open it.
 
-**Cirak keeps a history of your jobs for 90 days.** Each time a job starts, waits, ends or fails, one line is written: who, when, which job, its new state, and its title cut to one plain line. Never a conversation, a prompt or an answer. The files are in `history/` inside the directory `workspace.state_dir` names, one file a day, readable only by Cirak's user; a day older than 90 days is removed. Nothing is recorded when `workspace.state_dir` is not set. The page that shows it comes in a later release.
+**Cirak keeps a record of your jobs for 90 days.** Each time a job starts, waits, ends or fails, one line is written: when, which job, its new state, and its title cut to one plain line. Never a conversation, a prompt or an answer. The files are in `history/` inside the directory `workspace.state_dir` names, one file a day, readable only by Cirak's user; a day older than 90 days is removed. Nothing is recorded when `workspace.state_dir` is not set. The page that shows this job record comes in a later release; it is not the History place at the top, which shows sessions and runs as before.
 
 **The upgrade reads the list of releases in small pages.** The list had grown past what `cirak upgrade` would read in one piece. rc.27 reads it a few releases at a time, each piece bounded, and stops at the newest release candidate. If it still cannot read it, the error tells you to name the version instead (`cirak upgrade --version ...`).
 
@@ -36,7 +36,7 @@ This part is written for the person who runs Cirak.
 
 ### What is off in this release
 
-- **Pairing another computer to Cirak** is in this release but off. It needs three settings together, `machines.server_key_file`, `machines.host` and `machines.pair_socket`, and the machine listener of rc.26 (`machines.listen`) set as well; with none of them the Bridge is exactly as before, and `cirak config check` refuses one or two of them alone, or all three without `machines.listen`.
+- **Pairing another computer to Cirak** is in this release but off. It needs three settings together, `machines.server_key_file`, `machines.host` and `machines.pair_socket`, and the machine listener of rc.26 (`machines.listen` and `machines.registry_file`) set as well; with none of them the Bridge is exactly as before, and `cirak config check` refuses one or two of them alone, or all three without `machines.listen` and `machines.registry_file`.
 
 ### Going back to rc.26
 
@@ -47,7 +47,7 @@ This part is written for the person who runs Cirak.
 
 ### Known limits
 
-- The page of the history is not there yet; the files are.
+- The page of the job record is not there yet; the files are.
 - Pairing another computer has not been tried between two real computers.
 
 ## v0.1.0-rc.26 (released 28 December)
