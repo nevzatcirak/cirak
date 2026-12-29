@@ -73,7 +73,7 @@ func (h historyReader) ReadHistory(_ context.Context, from, to time.Time) (dashb
 	return out, nil
 }
 
-// openHistoryReader opens the store for the dashboard; an unset state_dir or a store that cannot be opened gives nil (the page then says the History is not kept).
+// openHistoryReader opens the store for the dashboard (history.Open, as the recorder does: it may create the directory, narrow its mode, write the start mark once and prune days past 90, the same in this process either way; the reader's own use is reading only); an unset state_dir or a store that cannot be opened gives nil (the page then says the History is not kept).
 func openHistoryReader(env func(string) string) dashboard.HistorySource {
 	dir := historyStoreDir(env)
 	if dir == "" {

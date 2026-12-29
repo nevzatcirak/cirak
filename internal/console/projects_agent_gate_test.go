@@ -1,6 +1,9 @@
 package console
 
-import "testing"
+import (
+	"net/http/httptest"
+	"testing"
+)
 
 // CONSOLE-S4: the console's gate lets the page of one agent through (GET /projects/<project>/<workspace>/<agent>), each part in its closed shape, and nothing else under /projects/.
 func TestGateLetsTheAgentPageThroughAndOnlyItsClosedShape(t *testing.T) {
@@ -30,5 +33,16 @@ func TestGateKeepsOnlyAWellFormedDayOnTheHistoryRoute(t *testing.T) {
 	}
 	if got := cleanQuery("day=2026-12-28", queryPolicy{sessions: true}); got != "" {
 		t.Errorf("another route keeps day: %q", got)
+	}
+}
+
+// R2477-B P3-1: at the level of a request target, /sessions drops day= and /history keeps it.
+func TestGateTargetKeepsDayOnlyOnTheHistoryRoute(t *testing.T) {
+	for raw, want := range map[string]string{"/history?day=2026-12-28": "day=2026-12-28", "/sessions?day=2026-12-28": "", "/sessions?archived=1&day=2026-12-28": "archived=1", "/executions?day=2026-12-28": ""} {
+		r := httptest.NewRequest("GET", raw, nil)
+		tg, ok := matchTarget(r)
+		if !ok || tg.query != want {
+			t.Errorf("%s: ok=%v query=%q, want %q", raw, ok, tg.query, want)
+		}
 	}
 }

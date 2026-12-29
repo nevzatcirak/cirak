@@ -183,11 +183,20 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 			}
 		}
 	}
+	// the entries are read in time order whatever the source does (the first entry of a job, "submitting", has no title: the name comes from the first entry that has one)
+	entries := append([]HistoryEntry(nil), read.Entries...)
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].T.Before(entries[j].T) })
+	titleOf := map[string]string{}
+	for _, e := range entries {
+		if t := cleanJobTitle(e.Title); t != "" && titleOf[e.Session] == "" {
+			titleOf[e.Session] = t
+		}
+	}
 	whoOf := func(e HistoryEntry) histWho {
 		if w, ok := who[e.Session]; ok {
 			return w
 		}
-		name := cleanJobTitle(e.Title)
+		name := titleOf[e.Session]
 		if name == "" {
 			name = "A session"
 		}
@@ -210,7 +219,9 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 		}
 		v.Notes = append(v.Notes, "Entries are missing between "+g.From.UTC().Format("15:04")+" and "+g.To.UTC().Format("15:04")+" UTC: "+why+".")
 	}
-	if read.Skipped > 0 {
+	if read.Skipped == 1 {
+		v.Notes = append(v.Notes, "1 line of the History could not be read.")
+	} else if read.Skipped > 1 {
 		v.Notes = append(v.Notes, strconv.Itoa(read.Skipped)+" lines of the History could not be read.")
 	}
 	if read.Truncated {
@@ -252,16 +263,18 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 	}
 	prevState := map[string]string{}
 	var events []histEvent
-	for _, e := range read.Entries {
+	hidden := 0 // lanes past the cap: their events stay in the list, only the lane is not drawn
+	for _, e := range entries {
 		w := whoOf(e)
 		l := lanes[w.key]
 		if l == nil {
-			if len(lanes) >= maxHistoryLane {
-				continue
-			}
 			l = &lane{who: w}
 			lanes[w.key] = l
-			order = append(order, w.key)
+			if len(order) < maxHistoryLane {
+				order = append(order, w.key)
+			} else {
+				hidden++
+			}
 		}
 		jk := jobKey(e)
 		if c, ok := open[jk]; ok {
@@ -290,7 +303,7 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 	}
 	for jk, c := range open { // a job still running or waiting at the end of the reading is drawn to the end of the day, or to now
 		if cl := spanClass(c.state); cl != "" {
-			for _, e := range read.Entries {
+			for _, e := range entries {
 				if jobKey(e) == jk {
 					if l := lanes[whoOf(e).key]; l != nil {
 						l.spans = append(l.spans, span{c.since, stopAt, cl})
@@ -327,6 +340,13 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 			hl.Segs = append(hl.Segs, histSeg{X: fmt.Sprintf("%.2f", x0), W: fmt.Sprintf("%.2f", wd), Class: s.class})
 		}
 		v.Lanes = append(v.Lanes, hl)
+	}
+	if hidden > 0 {
+		if hidden == 1 {
+			v.Notes = append(v.Notes, "1 more job of this day is not drawn as a line; its entries are in the list below.")
+		} else {
+			v.Notes = append(v.Notes, strconv.Itoa(hidden)+" more jobs of this day are not drawn as a line; their entries are in the list below.")
+		}
 	}
 	for i, h := range []string{"00:00", "06:00", "12:00", "18:00"} {
 		v.Ticks = append(v.Ticks, histTick{X: strconv.Itoa(i * 250), Label: h})

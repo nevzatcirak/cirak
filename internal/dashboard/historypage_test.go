@@ -212,3 +212,87 @@ func TestS5ALongTitleIsCappedInTheListAndTheOldestDayOffersNoEarlierOne(t *testi
 		t.Error("the oldest kept day offers the day before it, or not the day after")
 	}
 }
+
+// FIX-2477 (R2477-B P2-1): a day with more jobs than lanes keeps every job's events in the list and says how many lines are not drawn.
+func TestS5JobsPastTheLaneCapKeepTheirEventsAndTheDaySaysHowManyAreNotDrawn(t *testing.T) {
+	mk := func(n int) HistoryRead {
+		var es []HistoryEntry
+		for i := 0; i < n; i++ {
+			id := "opencode:s" + string(rune('a'+i%26)) + string(rune('a'+i/26))
+			es = append(es, HistoryEntry{T: histNow.Add(-time.Duration(n-i) * time.Minute), Session: id, Title: "Job " + string(rune('a'+i%26)) + string(rune('a'+i/26)), State: "running"})
+		}
+		return HistoryRead{Entries: es}
+	}
+	_, body := histGet(t, &fakeHistory{read: mk(maxHistoryLane + 1)}, nil, "/history")
+	if n := strings.Count(body, `class="hlane"`); n != maxHistoryLane {
+		t.Errorf("%d lanes", n)
+	}
+	if n := strings.Count(body, "<time "); n != maxHistoryLane+1 {
+		t.Errorf("%d events listed, want %d: a job past the cap lost its row", n, maxHistoryLane+1)
+	}
+	if !strings.Contains(body, "1 more job of this day is not drawn as a line; its entries are in the list below.") {
+		t.Error("no note for the one job that is not drawn")
+	}
+	_, body = histGet(t, &fakeHistory{read: mk(maxHistoryLane + 3)}, nil, "/history")
+	if !strings.Contains(body, "3 more jobs of this day are not drawn as a line") {
+		t.Error("no note for three")
+	}
+	_, body = histGet(t, &fakeHistory{read: mk(maxHistoryLane)}, nil, "/history")
+	if strings.Contains(body, "not drawn as a line") {
+		t.Error("a note without a hidden job")
+	}
+}
+
+// FIX-2477 (R2477-B P2-2): the first entry of a job is "submitting" and has no title; the lane and the rows are named by the first entry that has one.
+func TestS5ALaneOfASessionWithoutAnAgentIsNamedByItsFirstTitleNotASession(t *testing.T) {
+	at := func(m int) time.Time { return histNow.Add(-time.Duration(m) * time.Minute) }
+	r := HistoryRead{Entries: []HistoryEntry{
+		{T: at(30), Session: "opencode:ses_w", State: "submitting"},
+		{T: at(29), Session: "opencode:ses_w", Title: "walk", State: "running"},
+		{T: at(20), Session: "opencode:ses_w", Title: "walk", State: "completed"},
+	}}
+	_, body := histGet(t, &fakeHistory{read: r}, nil, "/history")
+	if strings.Contains(body, "A session") || !strings.Contains(body, `<span class="sname">walk</span>`) || !strings.Contains(body, "walk started") || !strings.Contains(body, "walk finished") {
+		t.Errorf("the lane or its rows are not named walk: %s", body)
+	}
+	_, body = histGet(t, &fakeHistory{read: HistoryRead{Entries: r.Entries[:1]}}, nil, "/history")
+	if !strings.Contains(body, `<span class="sname">A session</span>`) {
+		t.Error("a job that never had a title is not called a session")
+	}
+}
+
+// FIX-2477 (R2477-B P3-6): the page puts the entries in time order itself, whatever order the source gives.
+func TestS5TheListIsInTimeOrderWhateverTheSourceGives(t *testing.T) {
+	r := histEntries()
+	for i, j := 0, len(r.Entries)-1; i < j; i, j = i+1, j-1 {
+		r.Entries[i], r.Entries[j] = r.Entries[j], r.Entries[i]
+	}
+	r.Entries[0], r.Entries[3] = r.Entries[3], r.Entries[0]
+	_, body := histGet(t, &fakeHistory{read: r}, histRows, "/history")
+	last := -1
+	for _, w := range []string{"Other job failed", "Other job started", "Kindi finished", "Kindi went on", "Kindi asks for a permission", "Kindi started"} {
+		i := strings.Index(body, w)
+		if i < 0 || i < last {
+			t.Fatalf("%q at %d after %d: the list is not newest first", w, i, last)
+		}
+		last = i
+	}
+}
+
+// FIX-2477 (R2477-B P3-2, P3-3, P3-4).
+func TestS5ATitleIsCleanedInTheListTheGapNotesAreCappedAndOneLineIsSingular(t *testing.T) {
+	r := HistoryRead{Skipped: 1, Entries: []HistoryEntry{{T: histNow.Add(-time.Hour), Session: "opencode:ses_a", Title: "line one\x1b[31m\nline two", State: "completed"}}}
+	for i := 0; i < 8; i++ {
+		r.Gaps = append(r.Gaps, HistoryGap{From: time.Date(2026, 12, 29, i, 0, 0, 0, time.UTC), To: time.Date(2026, 12, 29, i, 30, 0, 0, time.UTC), Why: "busy"})
+	}
+	_, body := histGet(t, &fakeHistory{read: r}, histRows, "/history")
+	if strings.Contains(body, "\x1b") || !strings.Contains(body, ">Kindi finished: line one [31m line two</a>") {
+		t.Error("a title with a control character and a second line is not cleaned in the list")
+	}
+	if n := strings.Count(body, "Entries are missing between"); n != 5 || !strings.Contains(body, "3 more spans of this day are missing.") {
+		t.Errorf("%d gap notes", n)
+	}
+	if !strings.Contains(body, "1 line of the History could not be read.") || strings.Contains(body, "1 lines") {
+		t.Error("one unreadable line is not told in the singular")
+	}
+}
