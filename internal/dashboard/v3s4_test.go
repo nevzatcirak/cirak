@@ -125,7 +125,7 @@ func TestV3S4NavMarksOverviewAndSessionsCurrent(t *testing.T) {
 		t.Error("on / the nav does not mark Home current")
 	}
 	sessions := ov4Page(t, "/sessions")
-	if !strings.Contains(sessions, `<a href="/sessions" aria-current="page">History</a>`) {
+	if !strings.Contains(sessions, `<a href="/history" aria-current="page">History</a>`) {
 		t.Error("on /sessions the nav does not mark History current")
 	}
 	if strings.Contains(sessions, `<a href="/" aria-current="page">Home</a>`) {

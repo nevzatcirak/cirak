@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
+	"log"
 	"log/slog"
 	"path/filepath"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/dashboard"
 	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/history"
 )
@@ -50,4 +53,36 @@ func openHistory(env func(string) string, runs *execution.Manager) func() {
 		runs.SetObserver(nil)
 		rec.Close()
 	}
+}
+
+// historyReader is the dashboard's read-only view of the store (CONSOLE-S5): nil when the History is off or cannot be opened. It only reads entries; it keeps no conversation because the store holds none.
+type historyReader struct{ st *history.Store }
+
+func (h historyReader) ReadHistory(_ context.Context, from, to time.Time) (dashboard.HistoryRead, error) {
+	res, err := h.st.Read(from, to, "")
+	if err != nil {
+		return dashboard.HistoryRead{}, err
+	}
+	out := dashboard.HistoryRead{Since: res.Since, Skipped: res.Skipped, Truncated: res.Truncated}
+	for _, e := range res.Entries {
+		out.Entries = append(out.Entries, dashboard.HistoryEntry{T: e.T, Session: e.Session, Title: e.Title, State: e.State})
+	}
+	for _, g := range res.Gaps {
+		out.Gaps = append(out.Gaps, dashboard.HistoryGap{From: g.From, To: g.To, Why: g.Why})
+	}
+	return out, nil
+}
+
+// openHistoryReader opens the store for the dashboard; an unset state_dir or a store that cannot be opened gives nil (the page then says the History is not kept).
+func openHistoryReader(env func(string) string) dashboard.HistorySource {
+	dir := historyStoreDir(env)
+	if dir == "" {
+		return nil
+	}
+	st, err := history.Open(dir)
+	if err != nil {
+		log.Printf("history: the console cannot read the store: %v", err)
+		return nil
+	}
+	return historyReader{st}
 }
