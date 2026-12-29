@@ -30,14 +30,15 @@ func TestFit3TheChangesTabHasTheWaitingRequestsCard(t *testing.T) {
 	for _, want := range []string{
 		`data-merge="merge" data-project="login-keycloak" data-request="` + askID + `" hidden>Merge</button>`,
 		`data-merge="decline" data-project="login-keycloak" data-request="` + askID + `" hidden>Decline</button>`,
-		`href="https://github.com/acme/api/pull/7/files" rel="noopener noreferrer">See 3 files</a>`, "Commit <code>0123456</code>",
+		"Commit <code>0123456</code>",
 		"All the checks Cirak can read passed.", `data-merge-result`, `<script src="/dashboard-merge.js"></script>`, "Open in VS Code",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the changes tab lacks %q", want)
 		}
 	}
-	for _, bad := range []string{`data-act="stop"`, "dashboard-wsactions.js", "Stop Kindi"} {
+	// FIT-STACK (task #2547): "See 3 files" is not on this tab, the files are on the page itself
+	for _, bad := range []string{`data-act="stop"`, "dashboard-wsactions.js", "Stop Kindi", "See 3 files", "pull/7/files"} {
 		if strings.Contains(body, bad) {
 			t.Errorf("the changes tab has %q", bad)
 		}

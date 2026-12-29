@@ -149,7 +149,7 @@ func TestFit2OnlyTheAgentsOwnListedClaudeSessionIsRead(t *testing.T) {
 		t.Error("the workspace's root session is read as an agent's")
 	}
 	// a source without the model, or a workspace ID of another shape: the page as it was
-	if body := fit2Get(t, NullSource{}, s4Agents(), Options{}, "/projects/login-keycloak/main/kindi"); strings.Contains(body, "subnav\" aria-label=\"Kindi") || !strings.Contains(body, "Working now") {
+	if body := fit2Get(t, NullSource{}, s4Agents(), Options{}, "/projects/login-keycloak/main/kindi"); strings.Contains(body, "agent-tabs") || !strings.Contains(body, "Working now") {
 		t.Error("NullSource")
 	}
 	bad := s4Agents()

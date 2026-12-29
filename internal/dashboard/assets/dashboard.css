@@ -623,6 +623,9 @@ a.hrow:hover .hrow-name { color: var(--primary); }
 .face--big { width: 88px; height: 88px; font-size: 2.5rem; flex: none; }
 .agent-head h1, .agent-big { font-size: 2rem; line-height: 1.08; }
 .agent-head h1, .agent-head p, .agent-job p { margin: 0; }
+.agent-tabs { display: flex; gap: var(--space-5); margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-4); border-bottom: 1px solid var(--hairline); }
+.agent-tabs a { padding-block: var(--space-3); border-bottom: 3px solid transparent; color: var(--text-muted); text-decoration: none; }
+.agent-tabs [aria-current] { color: var(--text); font-weight: 600; border-color: var(--primary); }
 .agent-state, .agent-now, .agent-sum { color: var(--text-muted); }
 .agent-rows { font-size: 1rem; }
 .agent-rows .hrow-when, .agent-job .label { font-size: 0.9375rem; }
