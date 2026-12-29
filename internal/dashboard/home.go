@@ -70,11 +70,9 @@ func homeNeeds(rows []sessionRow) []homeNeed {
 			who = r.AgentLabel
 			n.FaceSrc, n.Letter = agentFace(strings.ToLower(who))
 		}
+		about := ""
 		if who == "" {
-			if who = cleanJobTitle(r.Title); who == "" { // the session's own title, already redacted and capped
-				who = "A session"
-			}
-			who = capText(who, 60)
+			who, about = "A session", capText(cleanJobTitle(r.Title), 60) // the session's own title, already redacted and capped
 		}
 		if n.FaceSrc == "" && n.Letter == "" {
 			n.Letter = "!"
@@ -90,6 +88,9 @@ func homeNeeds(rows []sessionRow) []homeNeed {
 				n.Sub = "It waits for your answer."
 			}
 			n.Link = "Answer it"
+		}
+		if about != "" {
+			n.Sub = about + ": " + n.Sub
 		}
 		if n.Href == "" {
 			n.Link = ""

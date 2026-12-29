@@ -64,7 +64,7 @@ func TestS4HomeNeedsAreTheSessionsThatWaitAndNothingElse(t *testing.T) {
 	if n := strings.Count(body, `class="need"`); n != 2 {
 		t.Errorf("%d things need a yes, want 2", n)
 	}
-	for _, want := range []string{"asks for a permission", "has a question", "See what it asks", "Answer it"} {
+	for _, want := range []string{"A session asks for a permission", "Config loader: It does not go on until you answer.", "A session has a question", "Docs: It waits for your answer.", "See what it asks", "Answer it"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Home lacks %q", want)
 		}
