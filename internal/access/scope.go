@@ -11,6 +11,7 @@ const (
 	KindExecution Kind = "execution"
 	KindWorkspace Kind = "workspace"
 	KindMessage   Kind = "message"
+	KindProject   Kind = "project" // a project (or its workspace, or a root): the thing a tool that starts, onboards or publishes names
 	KindAudit     Kind = "audit"
 )
 
