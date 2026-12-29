@@ -40,6 +40,7 @@
   --error: #F08A8A;
   --info: #7CCFCB;
   --attention: #F2B824;
+  --on-attention: #17262B;
   --input-border: #7F9498;
   --chip-ok: #8BD6A0;
   --chip-info: #7CCFCB;
@@ -97,6 +98,7 @@
     --error: #B3261E;
     --info: #0B5A5E;
     --attention: #F2B824;
+    --on-attention: #17262B;
   --input-border: #6B8084;
     --chip-ok: #1B5E20;
     --chip-info: #0B5A5E;
@@ -132,6 +134,7 @@
   --error: #B3261E;
   --info: #0B5A5E;
   --attention: #F2B824;
+  --on-attention: #17262B;
   --input-border: #6B8084;
   --chip-ok: #1B5E20;
   --chip-info: #0B5A5E;
@@ -351,13 +354,13 @@ section.file { border-top: 1px solid var(--hairline); padding-top: var(--space-2
 .tl-ticks { grid-column: 2; display: flex; justify-content: space-between; font-size: var(--fs-0); color: var(--text-muted); }
 .st-running, .st-submitting { fill: var(--info); stroke: var(--info); }
 .st-completed { fill: var(--ok); stroke: var(--ok); }
-.st-waiting { fill: var(--secondary); stroke: var(--secondary); }
+.st-waiting { fill: var(--warn); stroke: var(--warn); }
 .st-failed { fill: url(#tl-hatch); stroke: var(--error); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .st-interrupted { fill: none; stroke: var(--warn); stroke-width: 2; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
 .st-unknown { fill: none; stroke: var(--warn); stroke-width: 2; stroke-dasharray: 1 3; vector-effect: non-scaling-stroke; }
 .hatch-line { stroke: var(--error); stroke-width: 2; }
 .tl-notch { fill: var(--text); }
-.mk-perm { fill: var(--secondary); stroke: var(--text); }
+.mk-perm { fill: var(--warn); stroke: var(--text); }
 .mk-stall { fill: var(--warn); stroke: var(--text); }
 .statbar { width: 6rem; height: 6px; vertical-align: middle; }
 .bar-add { fill: var(--ok); }
@@ -388,7 +391,7 @@ section.file { border-top: 1px solid var(--hairline); padding-top: var(--space-2
 .ob-swatch { display: inline-block; width: var(--space-3); height: var(--space-3); border-radius: var(--space-1); }
 .ob-word { color: var(--text-muted); }
 .ob-running { fill: var(--info); background: var(--info); }
-.ob-waiting { fill: var(--secondary); background: var(--secondary); }
+.ob-waiting { fill: var(--warn); background: var(--warn); }
 .ob-stalled { fill: var(--warn); background: var(--warn); }
 .ob-completed { fill: var(--ok); background: var(--ok); }
 .ob-failed { fill: var(--error); background: var(--error); }
@@ -569,7 +572,7 @@ a.chip-link:hover, a.ob-link:hover, a.hero-link:hover { text-decoration: underli
 .ws-card code, .ws-meta { overflow-wrap: anywhere; }
 .ws-meta { margin: 0 0 var(--space-2); }
 
-/* CONSOLE-S1 (D172, D174, D175, D178): the new shell. Lines and space divide, not cards; the wordmark is `cirak`; the four places are text links, the current one in the action colour; the section row holds the old pages of a place. Yellow (--attention) is only for what waits for a person. */
+/* CONSOLE-S1: the new shell; yellow (--attention) only for what waits for a person. */
 body { font-size: 1rem; line-height: 1.4; }
 .topbar { background: var(--bg); }
 .brand { font-size: 1.375rem; margin-inline-end: var(--space-5); line-height: var(--hit); letter-spacing: -0.03em; } /* the approved letter-spacing: the wordmark and h1 only (D178) */
@@ -585,7 +588,7 @@ body { font-size: 1rem; line-height: 1.4; }
 .card { background: none; border: 0; border-top: 1px solid var(--hairline); border-radius: 0; padding: var(--space-4) 0; }
 .cards { gap: 0; }
 h1 { font-weight: 600; letter-spacing: -0.03em; }
-/* The phone (under 60rem): the four places are the bar at the bottom of the screen, as in the approved screens; the rest of the header is the name and "More". */
+/* The phone (under 60rem): the four places are the bar at the bottom. */
 @media (max-width: 59.99rem) {
   .subnav { padding-block: 0 var(--space-1); }
   .menu[open] .menu-body { background: var(--bg); }
@@ -596,7 +599,6 @@ h1 { font-weight: 600; letter-spacing: -0.03em; }
   html { scroll-padding-bottom: calc(var(--hit) + var(--space-5)); } /* a focused element is scrolled clear of the bar (WCAG 2.2 SC 2.4.11) */
 }
 
-/* CONSOLE-S2 (D174, D175): Settings, one page of rows. A row is a name on the left and its state on the right, a hairline under it; the rows that are not pages say the command. */
 .srows { list-style: none; margin: 0; padding: 0; }
 .srows li { border-bottom: 1px solid var(--hairline); }
 .srow { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: calc(var(--hit) + var(--space-4)); color: var(--text); text-decoration: none; }
@@ -605,8 +607,7 @@ a.srow:hover .sname { color: var(--primary); }
 .sval { color: var(--text-muted); font-size: var(--fs-1); text-align: end; overflow-wrap: anywhere; }
 .snote { margin: 0 0 var(--space-3); }
 
-/* CONSOLE-S3 (D172, D178): the page of one project and the list of projects, as rows. A workspace is a heading; an agent is a face, a name with what its craft does, and its state; nothing is a
-   table that falls apart on a phone. The face is a picture of the console's own (/faces/<craft>.svg) or the plain first letter of the name in a circle. */
+/* CONSOLE-S3: projects as rows; a face is /faces/<craft>.svg or the first letter. */
 .arows { list-style: none; margin: 0 0 var(--space-4); padding: 0; }
 .arow { border-bottom: 1px solid var(--hairline); padding: var(--space-3) 0; }
 .arow-main { display: flex; align-items: center; gap: var(--space-4); min-height: var(--hit); }
@@ -617,8 +618,6 @@ a.srow:hover .sname { color: var(--primary); }
 .aarch { margin-top: var(--space-2); }
 .srows + h2 { margin-top: var(--space-5); }
 
-/* CONSOLE-S3b (the desk's pictures, items 6 to 10): the page of one project as the approved screen. A workspace is a heading with its buttons on the right; an agent that works stands first and its word is
-   green; an idle one is quiet; the facts of an agent and the limits are closed until opened. */
 .back { margin: 0; }
 .back a { display: inline-flex; align-items: center; min-height: var(--hit); }
 .ws { margin-top: var(--space-5); }
@@ -634,3 +633,39 @@ a.srow:hover .sname { color: var(--primary); }
 .ameta summary { font-size: var(--fs-1); min-height: var(--ctl-h); }
 .limits, .aterms { margin-top: var(--space-5); border-top: 1px solid var(--hairline); }
 .limits summary, .aterms summary { font-weight: 600; color: var(--text); }
+
+/* CONSOLE-S4 (D174): Home. Needs a yes (yellow), then working now, finished today; two columns from 60rem. */
+.home h1 { margin-block: var(--space-5) var(--space-4); font-size: 2.25rem; line-height: 1.1; }
+.home-grid { display: grid; gap: var(--space-5); }
+.home-h { margin: var(--space-4) 0 var(--space-2); font-size: var(--fs-1); font-weight: 600; color: var(--text-muted); }
+.needs { list-style: none; margin: 0; padding: 0; }
+.need { display: flex; gap: var(--space-4); align-items: flex-start; padding: var(--space-4) 0; border-top: 1px solid var(--hairline); }
+.need .face { background: var(--attention); width: 56px; height: 56px; color: var(--on-attention); }
+.need-body { min-width: 0; }
+.need-title { margin: 0; font-size: 1.25rem; font-weight: 600; }
+.need-sub { margin: var(--space-1) 0 var(--space-3); color: var(--text-muted); }
+.need-body { overflow-wrap: anywhere; }
+.need-acts { margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.hrows { list-style: none; margin: 0 0 var(--space-4); padding: 0; }
+.hrow { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; border-bottom: 1px solid var(--hairline); color: var(--text); text-decoration: none; }
+.hrow-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.hrow-name { font-weight: 600; }
+.hrow-quiet, .hrow-when { color: var(--text-muted); overflow-wrap: anywhere; }
+.hrow-when { flex: 0 0 auto; }
+a.hrow:hover .hrow-name { color: var(--primary); }
+.rest { margin-top: var(--space-5); border-top: 1px solid var(--hairline); }
+.rest > summary { cursor: pointer; font-weight: 600; min-height: var(--hit); display: flex; align-items: center; }
+@media (min-width: 60rem) {
+  .home-grid--two { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-6); }
+  .home h1 { font-size: 3.25rem; }
+}
+/* The chip of a waiting session is yellow, with the screens' ink on it. */
+.chip--secondary { color: var(--on-attention); background: var(--attention); }
+.perm-row .chip { color: var(--chip-warn); }
+.timeline .perm-row td { background: var(--tint-warn); }
+.agent-head { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4); margin-inline: calc(-1 * var(--space-4)); background: var(--tint-info); }
+.face--big { width: 96px; height: 96px; font-size: 2.5rem; }
+.agent-head h1, .agent-head p, .agent-job p { margin: 0; }
+.agent-state { color: var(--text-muted); }
+.agent-job { margin-block: var(--space-4); padding: var(--space-3) var(--space-4); background: var(--tint-neutral); border-radius: var(--radius-card); }
+.agent-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); }

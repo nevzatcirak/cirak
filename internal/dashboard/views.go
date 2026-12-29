@@ -326,6 +326,7 @@ type page struct {
 	// The Overview (ADR-023 A2 S4): the hero, the stacked state bar, the fleet timeline and the repositories table.
 	OverviewPage bool
 	Overview     overviewView
+	Home         homeView // CONSOLE-S4: what waits for a yes, who works now, what finished today
 }
 
 // renderPage executes the template into a buffer and never serves a partial page. The

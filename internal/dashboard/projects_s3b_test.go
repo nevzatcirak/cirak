@@ -238,7 +238,7 @@ func TestS3bTheCircleBehindAFaceIsThePaleGreenOfTheApprovedScreens(t *testing.T)
 
 func TestS3bTheListSaysMemoryInGBNotMiB(t *testing.T) {
 	body := getProjectsWith(t, projectModel(), Options{}, "/projects")
-	if !strings.Contains(body, "4 GB memory, 2 CPUs") || strings.Contains(body, "MiB memory") {
+	if !strings.Contains(body, "4 GB, 2 cores") || strings.Contains(body, "MiB memory") || strings.Contains(body, "CPUs") {
 		t.Error("the project list still says MiB")
 	}
 }

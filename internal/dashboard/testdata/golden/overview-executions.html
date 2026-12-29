@@ -25,10 +25,16 @@
 <main id="content" tabindex="-1" class="wrap">
 <p class="banner" id="stale" role="status" hidden></p>
 
-<section aria-labelledby="h-main" class="cards">
-<h1 id="h-main">Overview</h1>
+<section aria-labelledby="h-main" class="cards home">
+<h1 id="h-main">One thing needs your yes</h1>
+<div class="home-grid">
+<div class="home-main"><ul class="needs" aria-label="What needs your yes">
+<li class="need"><span class="face face--letter" aria-hidden="true">!</span><div class="need-body"><h2 class="need-title">A session asks for a permission</h2><p class="need-sub">It does not go on until you answer.</p><p class="need-acts"><a class="btn btn--primary" href="/session/opencode/ses_g_wait">See what it asks</a></p></div></li>
+</ul></div>
+
+</div>
 <div class="toolbar"><a class="btn btn--primary" href="/">Refresh</a><span class="label" id="status">Updated <time datetime="2026-11-21T17:48:05Z" title="2026-11-21 17:48:05Z">0 s ago</time></span></div>
-<div class="card overview">
+<details class="rest"><summary>Everything since the Bridge started</summary><div class="card overview">
 <p class="hero"><a class="hero-link" href="/sessions?state=running" aria-label="1 running now: show the sessions"><span class="hero-num">1</span></a> <span class="hero-text">running now, <span class="hero-qual">1 waiting for a permission, 1 stalled</span></span></p>
 <div class="ob">
 <h2 class="ob-title">State of the last 24 h (executions)</h2>
@@ -68,7 +74,7 @@
 <tr><td><a href="/sessions?repo=3515873d2da0" title="/srv/demo/work/spikes/cache">spikes/cache</a></td><td><a class="chip chip-link" href="/sessions?repo=3515873d2da0&amp;state=idle" title="idle">1 Idle</a> </td><td><time datetime="2026-11-20T21:48:05Z" title="2026-11-20 21:48:05Z">20 h ago</time></td></tr>
 <tr><td><a href="/sessions?repo=37965243f05d" title="/srv/demo/work/prototypes/old">prototypes/old</a></td><td><a class="chip chip-link" href="/sessions?repo=37965243f05d&amp;state=idle" title="idle">1 Idle</a> </td><td><time datetime="2026-11-20T19:48:05Z" title="2026-11-20 19:48:05Z">22 h ago</time></td></tr>
 </tbody></table></div>
-</section>
+</section></details>
 </section>
 
 

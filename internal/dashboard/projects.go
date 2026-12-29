@@ -132,6 +132,7 @@ type projPage struct {
 	OnePub     *pubOneView    // PUB-3: the card of one project's page
 	NoProject  []noProjectRow // CONSOLE-S3: the workspaces bound to no project
 	NotYet     []notYetRow    // CONSOLE-S3b: the repositories of the catalog that are not a project yet
+	Agent      *agentPageView // CONSOLE-S4: the page of one agent
 	PubPage    bool           // CONSOLE-S2: the page is Settings > GitHub publishing (the token and the operator's switch left the list of projects)
 }
 
@@ -188,10 +189,16 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		name := ""
+		name, agentWS, agentName := "", "", ""
 		if one {
 			name = strings.TrimPrefix(r.URL.Path, projectsPrefix)
-			if !projectName(name) {
+			if strings.Contains(name, "/") { // CONSOLE-S4: /projects/<project>/<workspace>/<agent> is the page of one agent
+				var ok bool
+				if name, agentWS, agentName, ok = splitAgentPath(name); !ok {
+					http.NotFound(w, r)
+					return
+				}
+			} else if !projectName(name) {
 				http.NotFound(w, r)
 				return
 			}
@@ -221,7 +228,15 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 			if m.HostMemoryMiB > 0 {
 				v.HostText = "The memory limits of the running workspaces may add up to " + strconv.Itoa(clampInt(m.HostMemoryMiB, 0, 1<<30)) + " MiB (workspace.host_memory_mib)."
 			}
-			if one {
+			if one && agentName != "" {
+				ap, ok := d.agentPageOf(r.Context(), m, name, agentWS, agentName)
+				if !ok {
+					http.NotFound(w, r)
+					return
+				}
+				v.Agent, v.WsScript = ap, ap.Acts != nil
+				v.Title = ap.Name + " - Cirak"
+			} else if one {
 				found := false
 				for _, row := range rows {
 					if row.Name != name {
@@ -278,7 +293,7 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 						continue
 					}
 					v.Cards = append(v.Cards, projCard{Name: row.Name, Href: projectsPrefix + row.Name, Remote: capText(row.Remote, maxProjectField), State: capText(row.State, 20),
-						Summary: limitPair(limMemory, ProjectLimit{Value: row.Limits[limMemory].Value}) + " memory, " + strconv.Itoa(clampInt(row.Limits[limCPUs].Value, 0, 1<<20)) + " CPUs"})
+						Summary: limitPair(limMemory, ProjectLimit{Value: row.Limits[limMemory].Value}) + ", " + coresText(row.Limits[limCPUs].Value)})
 				}
 				v.Empty = len(v.Cards) == 0
 				if !publishing {
@@ -323,6 +338,10 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{else}}{{template "pubListCard" .}}{{end}}
 {{else if .Note}}<h1 id="h-main">Projects</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
+{{else if .Agent}}{{with .Agent}}<p class="back"><a href="/">Back to home</a></p>
+<header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="96" height="96">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{if .Craft}}<p class="agent-line">{{.Craft}}, in <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{else}}<p class="agent-line">In <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{end}}<p class="agent-state">{{.State}}</p></div></header>
+{{if .Job}}<div class="agent-job"><p class="label">Its job, from Chat</p><p>{{.Job}}</p></div>{{end}}
+<p class="agent-acts">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{template "wsacts" .Acts}}</p>{{end}}
 {{else if .One}}<p class="back"><a href="/projects">All projects</a></p>
 <h1 id="h-main">{{.One.Name}}</h1>
 <p class="label">{{if .One.Counts}}{{.One.Counts}} · {{end}}{{.One.Remote}} · {{.One.State}}</p>
@@ -554,4 +573,13 @@ func (d *dash) catalogRoute() http.Handler {
 		return d.catalogHandler()
 	}
 	return d.projectsHandler(false)
+}
+
+// coresText is the CPU limit as a person says it: "2 cores" (CONSOLE-S4, from the desk's look at S3b: "4 GB, 2 cores", not "4096 MiB memory, 2 CPUs").
+func coresText(n int) string {
+	n = clampInt(n, 0, 1<<20)
+	if n == 1 {
+		return "1 core"
+	}
+	return strconv.Itoa(n) + " cores"
 }

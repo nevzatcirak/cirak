@@ -90,11 +90,21 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 </div>
 </div>
 </section>{{end}}
-{{if .OverviewPage}}<section aria-labelledby="h-main" class="cards">
-<h1 id="h-main">Overview</h1>
+{{if .OverviewPage}}<section aria-labelledby="h-main" class="cards home">
+<h1 id="h-main">{{with .Home.Heading}}{{.}}{{else}}Overview{{end}}</h1>
+{{if .Home.Any}}<div class="home-grid{{if and .Home.Needs (or .Home.Working .Home.Finished)}} home-grid--two{{end}}">
+{{if .Home.Needs}}<div class="home-main"><ul class="needs" aria-label="What needs your yes">
+{{range .Home.Needs}}<li class="need">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div class="need-body"><h2 class="need-title">{{.Title}}</h2><p class="need-sub">{{.Sub}}</p>{{if .Link}}<p class="need-acts"><a class="btn btn--primary" href="{{.Href}}">{{.Link}}</a></p>{{end}}</div></li>
+{{end}}</ul></div>{{end}}
+{{if or .Home.Working .Home.Finished}}<div class="home-side">{{if .Home.Working}}<section aria-labelledby="h-working"><h2 id="h-working" class="home-h">Working now</h2><ul class="hrows">
+{{range .Home.Working}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span><span class="hrow-quiet">{{.Quiet}}</span></span></a></li>
+{{end}}</ul></section>{{end}}{{if .Home.Finished}}<section aria-labelledby="h-finished"><h2 id="h-finished" class="home-h">Finished today</h2><ul class="hrows">
+{{range .Home.Finished}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span><span class="hrow-quiet">{{.Quiet}}</span></span><time class="hrow-when" datetime="{{.WhenISO}}">{{.When}}</time></a></li>
+{{end}}</ul></section>{{end}}</div>{{end}}
+</div>{{end}}
 <div class="toolbar"><a class="btn btn--primary" href="/">Refresh</a><span class="label" id="status">{{if .StatusISO}}Updated <time datetime="{{.StatusISO}}" title="{{.StatusAbs}}">{{.StatusRel}}</time>{{end}}</span></div>
 {{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
-{{else}}{{with .Overview}}<div class="card overview">
+{{else}}{{if .Home.Any}}<details class="rest"><summary>Everything since the Bridge started</summary>{{end}}{{with .Overview}}<div class="card overview">
 {{if .Hero.Empty}}<p>No executions since the Bridge started.</p>
 {{else}}<p class="hero">{{if .Hero.Href}}<a class="hero-link" href="{{.Hero.Href}}" aria-label="{{.Hero.Running}} running now: show the sessions"><span class="hero-num">{{.Hero.Running}}</span></a>{{else}}<span class="hero-num">{{.Hero.Running}}</span>{{end}} <span class="hero-text">running now{{if .Hero.Qualifier}}, <span class="hero-qual">{{.Hero.Qualifier}}</span>{{end}}</span></p>
 {{end}}{{if .WindowEmpty}}<p class="label">No executions in the last 24 hours.</p>{{else if .StateBar}}<div class="ob">
@@ -131,7 +141,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <tbody>
 {{range .Repos}}<tr><td>{{if .Href}}<a href="{{.Href}}"{{if .Root}} title="{{.Root}}"{{end}}>{{.Name}}</a>{{else if .Root}}<span title="{{.Root}}">{{.Name}}</span>{{else}}{{.Name}}{{end}}</td><td>{{range .StateChips}}{{if .Href}}<a class="{{.Class}} chip-link" href="{{.Href}}" title="{{.Raw}}">{{.Count}} {{.Label}}</a>{{else}}<span class="{{.Class}}" title="{{.Raw}}">{{.Count}} {{.Label}}</span>{{end}} {{end}}</td><td>{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastAbs}}">{{.LastRel}}</time>{{else}}-{{end}}</td>{{if $.Overview.Editor}}<td>{{if .CodeHref}}<a class="nowrap" href="{{.CodeHref}}" rel="noopener noreferrer">Open in VS Code</a>{{end}}</td>{{end}}</tr>
 {{end}}</tbody></table></div>{{else}}<p>No repositories listed: this Bridge lists no session you may see.</p>{{end}}
-</section>{{end}}{{end}}
+</section>{{end}}{{if .Home.Any}}</details>{{end}}{{end}}
 </section>{{end}}
 {{if .ExecPage}}<section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Executions</h1>

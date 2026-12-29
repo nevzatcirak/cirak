@@ -39,6 +39,7 @@
   --error: #F08A8A;
   --info: #7CCFCB;
   --attention: #F2B824;
+  --on-attention: #17262B;
   --input-border: #7F9498;
 
   /* chip text colours: the extracted tones, except error (A1 deviation, A1.2) */
@@ -107,6 +108,7 @@
     --error: #B3261E;
     --info: #0B5A5E;
     --attention: #F2B824;
+    --on-attention: #17262B;
   --input-border: #6B8084;
     --chip-ok: #1B5E20;
     --chip-info: #0B5A5E;
@@ -143,6 +145,7 @@
   --error: #B3261E;
   --info: #0B5A5E;
   --attention: #F2B824;
+  --on-attention: #17262B;
   --input-border: #6B8084;
   --chip-ok: #1B5E20;
   --chip-info: #0B5A5E;

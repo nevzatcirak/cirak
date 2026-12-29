@@ -1,0 +1,214 @@
+package dashboard
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// CONSOLE-S4: Home (what needs a yes, who works now, what finished today) and the page of one agent.
+
+func s4Agents() ProjectPagesModel {
+	today := v2Now.Add(-90 * time.Minute)
+	yesterday := v2Now.Add(-30 * time.Hour)
+	earlier := v2Now.Add(-4 * time.Hour)
+	row := projectRow("login-keycloak")
+	row.Workspaces = []ProjectWorkspaceRow{{Name: "main", State: "running", ID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", Agents: []ProjectAgentRow{
+		{Name: "kindi", Directory: "/work/kindi", Branch: "cirak/kindi", Running: true, LastRun: v2Now, Title: "Try the sign-in with a real Keycloak"},
+		{Name: "nightingale", Directory: "/work/nightingale", Running: true, LastRun: v2Now},
+		{Name: "katipcelebi", Directory: "/work/katipcelebi", LastRun: earlier, Title: "Wrote the Traefik guide"},
+		{Name: "popper", Directory: "/work/popper", LastRun: today},
+		{Name: "hopper", Directory: "/work/hopper", LastRun: yesterday, Title: "Fixed the stuck worker"},
+		{Name: "shannon", Directory: "/work/shannon"},
+	}}}
+	return ProjectPagesModel{Rows: []ProjectPageRow{row}, Template: "go-worker"}
+}
+
+func s4Home(t *testing.T, src Source, m *ProjectPagesModel, opts Options) string {
+	t.Helper()
+	opts.Now = func() time.Time { return v2Now }
+	if m != nil {
+		opts.Projects = fakeProjectPages{m: *m}
+	}
+	w := httptest.NewRecorder()
+	NewHandlerOptions(src, nil, opts).ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET / = %d", w.Code)
+	}
+	return w.Body.String()
+}
+
+func TestS4HomeHeadingSaysHowManyThingsWaitForAYes(t *testing.T) {
+	for n, want := range map[int]string{0: "Nothing needs your yes", 1: "One thing needs your yes", 2: "Two things need your yes", 9: "Nine things need your yes", 10: "10 things need your yes", 14: "14 things need your yes"} {
+		if got := homeHeading(n); got != want {
+			t.Errorf("homeHeading(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+func TestS4HomeNeedsAreTheSessionsThatWaitAndNothingElse(t *testing.T) {
+	waiting := []Session{
+		{Harness: "opencode", ID: "ses_w1", Title: "Config loader", Root: "/srv/a/one", State: "waiting_for_permission", LastActivity: v2Now},
+		{Harness: "opencode", ID: "ses_w2", Title: "Docs", Root: "/srv/a/two", State: "waiting_for_input", LastActivity: v2Now},
+		{Harness: "opencode", ID: "ses_w3", Title: "Running one", Root: "/srv/a/three", State: "running", LastActivity: v2Now},
+		{Harness: "opencode", ID: "ses_w4", Title: "Idle one", Root: "/srv/a/four", State: "idle", LastActivity: v2Now},
+	}
+	body := s4Home(t, &fakeSource{rows: waiting}, nil, Options{})
+	if !strings.Contains(body, `<h1 id="h-main">Two things need your yes</h1>`) {
+		t.Errorf("the heading does not count the two waiting sessions: %s", regexp.MustCompile(`<h1[^>]*>[^<]*`).FindString(body))
+	}
+	if n := strings.Count(body, `class="need"`); n != 2 {
+		t.Errorf("%d things need a yes, want 2", n)
+	}
+	for _, want := range []string{"asks for a permission", "has a question", "See what it asks", "Answer it"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("Home lacks %q", want)
+		}
+	}
+	// no agent, no craft, so no block of agents is drawn at all
+	for _, bad := range []string{"Working now", "Finished today", "home-side"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("a block without data is drawn: %q", bad)
+		}
+	}
+}
+
+func TestS4HomeWithNothingWaitingSaysSoAndKeepsTheOldOverviewOpen(t *testing.T) {
+	body := s4Home(t, &fakeSource{rows: []Session{{Harness: "opencode", ID: "ses_i", Title: "Idle one", Root: "/srv/a/four", State: "idle", LastActivity: v2Now}}}, nil, Options{})
+	if !strings.Contains(body, `<h1 id="h-main">Nothing needs your yes</h1>`) {
+		t.Error("the heading does not say nothing waits")
+	}
+	if strings.Contains(body, `class="needs"`) || strings.Contains(body, `<details class="rest">`) {
+		t.Error("an empty block, or a closed fold over a page that has nothing above it")
+	}
+	if !strings.Contains(body, "Repositories") {
+		t.Error("the old Overview is gone")
+	}
+}
+
+func TestS4HomeShowsWhoWorksNowAndWhatFinishedToday(t *testing.T) {
+	m := s4Agents()
+	body := s4Home(t, &fakeSource{rows: []Session{{Harness: "opencode", ID: "ses_w1", Title: "x", Root: "/srv/a/one", State: "waiting_for_permission", LastActivity: v2Now}}}, &m, Options{})
+	i, j, k := strings.Index(body, `class="needs"`), strings.Index(body, `id="h-working"`), strings.Index(body, `id="h-finished"`)
+	if !(i > 0 && j > i && k > j) {
+		t.Fatalf("the order is not needs, working now, finished today: %d %d %d", i, j, k)
+	}
+	working := body[j:k]
+	for _, want := range []string{"Kindi", "Try the sign-in with a real Keycloak", `src="/faces/kindi.svg"`, "Nightingale", `href="/projects/login-keycloak"`} {
+		if !strings.Contains(working, want) {
+			t.Errorf("Working now lacks %q", want)
+		}
+	}
+	if strings.Contains(working, "Popper") || strings.Contains(working, "Hopper") {
+		t.Error("an agent that does not work is in Working now")
+	}
+	end := strings.Index(body[k:], "</section>")
+	finished := body[k : k+end]
+	if !strings.Contains(finished, "Popper") || !strings.Contains(finished, "Katipcelebi") || !strings.Contains(finished, "Wrote the Traefik guide") {
+		t.Errorf("Finished today lacks an agent that ran today: %s", finished)
+	}
+	if strings.Index(finished, "Popper") > strings.Index(finished, "Katipcelebi") {
+		t.Error("the newest finished agent is not first")
+	}
+	for _, bad := range []string{"Hopper", "Shannon", "Kindi"} {
+		if strings.Contains(finished, bad) {
+			t.Errorf("%s is in Finished today (ran yesterday, never ran, or still works)", bad)
+		}
+	}
+	if !strings.Contains(finished, `datetime="2026-11-21T16:18:05Z"`) || !strings.Contains(finished, "16:18 UTC") {
+		t.Errorf("the time of the last run is not shown: %s", finished)
+	}
+	if !strings.Contains(body, `<details class="rest"><summary>Everything since the Bridge started</summary>`) {
+		t.Error("the old Overview is not kept behind its fold")
+	}
+}
+
+func TestS4HomeLeavesOutBlocksWhoseDataDoesNotExist(t *testing.T) {
+	m := ProjectPagesModel{Rows: []ProjectPageRow{projectRow("api")}}
+	body := s4Home(t, &fakeSource{}, &m, Options{})
+	for _, bad := range []string{`id="h-working"`, `id="h-finished"`, `class="needs"`, "home-grid"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("a block without data is drawn: %q", bad)
+		}
+	}
+	// a source that cannot be read gives no block and no error page
+	body = s4Home(t, &fakeSource{}, nil, Options{Projects: fakeProjectPages{err: http.ErrAbortHandler}})
+	if strings.Contains(body, `id="h-working"`) {
+		t.Error("a block is drawn from a source that failed")
+	}
+}
+
+func TestS4AnAgentThatIsNotOfTheClosedShapeIsNeverShownOnHome(t *testing.T) {
+	m := s4Agents()
+	m.Rows[0].Workspaces[0].Agents = append(m.Rows[0].Workspaces[0].Agents,
+		ProjectAgentRow{Name: "Evil<script>", Directory: "/work/x", Running: true}, ProjectAgentRow{Name: "ok", Directory: "/etc/passwd", Running: true})
+	body := s4Home(t, &fakeSource{}, &m, Options{})
+	if strings.Contains(body, "Evil") || strings.Contains(body, "passwd") || strings.Contains(body, ">Ok<") {
+		t.Error("a name or directory outside the closed shapes reached Home")
+	}
+}
+
+func TestS4AgentPageHasTheAgentTheJobAndNoBoxToWriteIn(t *testing.T) {
+	m := s4Agents()
+	w, body := getProjects(t, m, "/projects/login-keycloak/main/kindi")
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, body)
+	}
+	for _, want := range []string{`<h1 id="h-main">Kindi</h1>`, "Working now", "Its job, from Chat", "Try the sign-in with a real Keycloak", `src="/faces/kindi.svg"`, `href="/">Back to home`, `href="/projects/login-keycloak"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the agent's page lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"<textarea", "<input", "<form", "contenteditable", "Send"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("the agent's page has a way to write to the agent: %q", bad)
+		}
+	}
+	_, idle := getProjects(t, m, "/projects/login-keycloak/main/shannon")
+	if !strings.Contains(idle, "Idle. No run yet") || strings.Contains(idle, "Its job, from Chat") {
+		t.Error("an agent with no run and no job shows one")
+	}
+}
+
+func TestS4AgentPageRefusesWhatIsNotAnAgentOfTheModel(t *testing.T) {
+	m := s4Agents()
+	for _, p := range []string{"/projects/login-keycloak/main/nobody", "/projects/login-keycloak/other/kindi", "/projects/nope/main/kindi", "/projects/login-keycloak/main", "/projects/login-keycloak/main/kindi/x",
+		"/projects/login-keycloak/../kindi", "/projects/login-keycloak/main/KINDI", "/projects/login-keycloak//kindi"} {
+		if w, _ := getProjects(t, m, p); w.Code != 404 {
+			t.Errorf("GET %s = %d, want 404", p, w.Code)
+		}
+	}
+}
+
+func TestS4TheWaitingChipIsYellowWithTheInkOfTheScreens(t *testing.T) {
+	b, err := os.ReadFile("assets/dashboard.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(b)
+	if !strings.Contains(css, ".chip--secondary { color: var(--on-attention); background: var(--attention); }") {
+		t.Error("the waiting chip is not yellow")
+	}
+	if n := strings.Count(css, "--on-attention: #17262B;"); n != 3 {
+		t.Errorf("--on-attention is defined in %d token blocks, want 3 (dark, light by media query, light by toggle)", n)
+	}
+	ref, err := os.ReadFile("../../docs/design/dashboard-v2.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(ref), "--on-attention: #17262B;") != 3 {
+		t.Error("the reference stylesheet does not carry the same token")
+	}
+}
+
+func TestS4TheListSaysCoresInTheWordsOfAPerson(t *testing.T) {
+	for n, want := range map[int]string{1: "1 core", 2: "2 cores", 0: "0 cores", -3: "0 cores"} {
+		if got := coresText(n); got != want {
+			t.Errorf("coresText(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
