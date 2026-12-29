@@ -184,6 +184,28 @@ func TestTheHostDialedIsInTheSignatureNotOnlyInTheHostHeader(t *testing.T) {
 
 // ---- #2248 P3-3: an unknown id looks like a bad signature
 
+// sameRefusal says two refusals are the same to a caller: the same status and the same headers. (RED: this is the old comparison, every header, the Date one too.)
+func sameRefusal(a, b *http.Response) bool {
+	return a.StatusCode == b.StatusCode && reflect.DeepEqual(a.Header, b.Header)
+}
+
+// FLAKE-MACHINE-2: Go's HTTP server stamps every response with a Date header of one second's resolution, so two refusals that fall either side of a second differ in that header alone.
+// This test makes them do so on purpose (it waits for the clock to pass a second between the two), so the comparison cannot depend on the speed of the machine.
+func TestTwoRefusalsAcrossASecondAreTheSameRefusal(t *testing.T) {
+	r := newRig(t, "m-1")
+	first := rawUpgrade(t, r, "m-1", map[string]string{"X-Cirak-Challenge": randHex(16), "X-Cirak-Sig": strings.Repeat("0", 128)}, "")
+	for start := time.Now().Unix(); time.Now().Unix() == start; {
+		time.Sleep(20 * time.Millisecond)
+	}
+	second := rawUpgrade(t, r, "m-1", map[string]string{"X-Cirak-Challenge": randHex(16), "X-Cirak-Sig": strings.Repeat("0", 128)}, "")
+	if first.Header.Get("Date") == second.Header.Get("Date") {
+		t.Skip("the two refusals carry the same Date: the clock did not pass a second between them")
+	}
+	if !sameRefusal(first, second) {
+		t.Fatalf("two refusals of one kind differ: (%d %v) and (%d %v)", first.StatusCode, first.Header, second.StatusCode, second.Header)
+	}
+}
+
 func TestAnUnknownMachineIdIsRefusedExactlyLikeABadSignature(t *testing.T) {
 	r := newRig(t, "m-1")
 	a := agentFor(r, "m-1")
@@ -197,7 +219,7 @@ func TestAnUnknownMachineIdIsRefusedExactlyLikeABadSignature(t *testing.T) {
 		t.Fatalf("a stranger gets a challenge: %v", err)
 	}
 	unk := rawUpgrade(t, r, "m-9", map[string]string{"X-Cirak-Challenge": ch2, "X-Cirak-Sig": sign(other, connectTranscript("m-9", mn, ch2, r.addr))}, "")
-	if bad.StatusCode != unk.StatusCode || !reflect.DeepEqual(bad.Header, unk.Header) {
+	if !sameRefusal(bad, unk) {
 		t.Fatalf("a bad signature (%d %v) and an unknown id (%d %v) differ", bad.StatusCode, bad.Header, unk.StatusCode, unk.Header)
 	}
 	if got := r.hub.verifyCalls.Load(); got != 2 {
