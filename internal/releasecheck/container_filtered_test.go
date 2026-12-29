@@ -1,6 +1,10 @@
 package releasecheck
 
 import (
+	"net"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -36,7 +40,7 @@ func TestTheFilteredComposeFileHasTheFilterAsTheOnlyHolderOfTheDaemonsSocket(t *
 	}
 	for k := range m {
 		if strings.HasPrefix(k, "services.") {
-			if name := strings.SplitN(strings.TrimPrefix(k, "services."), ".", 2)[0]; name != "docker-filter" && name != "cirak" {
+			if name := strings.SplitN(strings.TrimPrefix(k, "services."), ".", 2)[0]; name != "docker-filter" && name != "cirak" && name != "cirak-init" {
 				t.Errorf("a third service: %s", name)
 			}
 		}
@@ -106,12 +110,111 @@ func TestTheFilteredComposeFileHasTheFilterAsTheOnlyHolderOfTheDaemonsSocket(t *
 	}
 }
 
-// the file must say why it does not work yet (what DF-4 still has to do), now that the Bridge's side of it (DF-2) exists.
-func TestTheFilteredComposeFileSaysItDoesNotYetPassTheSocketCheck(t *testing.T) {
+// the file says what a person must know (DOCKER-3): the daemon must be rootless, ordinary Docker and Docker Desktop wait for volume mode, nothing is published, and where the settings are.
+func TestTheFilteredComposeFileSaysWhatAPersonMustKnow(t *testing.T) {
 	_, src := filteredScalars(t)
-	for _, want := range []string{"NOT YET WORKING END TO END", "DF-2 is built", "DF-4", "CIRAK_FILTER_UID", "never the Bridge's"} {
-		if !strings.Contains(src, want) {
-			t.Errorf("the file does not say %q", want)
+	for _, want := range []string{"ROOTLESS daemon only", "ordinary Docker", "Docker Desktop", "volume mode", "DF-1b", "No port is published", ".env.example", "no secret belongs in it"} {
+		if !strings.Contains(src+read(t, containerDir+".env.example"), want) {
+			t.Errorf("neither the compose file nor its settings example says %q", want)
+		}
+	}
+}
+
+// DOCKER-3: the first start is a one-shot service that alone may write the config volume; the Bridge reads it; the Bridge waits for the one-shot to finish; its health is the pinned handshake.
+func TestTheFirstStartIsOneShotWritesAloneAndTheBridgeWaitsForIt(t *testing.T) {
+	m, src := filteredScalars(t)
+	if got := m["services.cirak-init.command[0]"]; got != "container-init" {
+		t.Errorf("cirak-init runs %q", got)
+	}
+	if m["services.cirak-init.restart"] != "no" || m["services.cirak-init.user"] != "65532:65532" || m["services.cirak-init.read_only"] != "true" || m["services.cirak-init.cap_drop[0]"] != "ALL" {
+		t.Error("cirak-init is not a closed one-shot run by the Bridge's user")
+	}
+	rw := func(svc string) bool {
+		for _, v := range pathsUnder(m, "services."+svc+".volumes[") {
+			if strings.HasPrefix(v, "cirak-config:/etc/cirak") {
+				return !strings.HasSuffix(v, ":ro")
+			}
+		}
+		return false
+	}
+	if !rw("cirak-init") || rw("cirak") || rw("docker-filter") {
+		t.Errorf("the config volume is writable for: init %v, cirak %v, filter %v (only init)", rw("cirak-init"), rw("cirak"), rw("docker-filter"))
+	}
+	if m["services.cirak.depends_on.cirak-init.condition"] != "service_completed_successfully" || m["services.cirak.depends_on.docker-filter.condition"] != "service_started" {
+		t.Error("cirak does not wait for the first start and the filter")
+	}
+	hc := strings.Join(func() (o []string) {
+		for i := 0; ; i++ {
+			v, ok := m["services.cirak.healthcheck.test["+strconv.Itoa(i)+"]"]
+			if !ok {
+				return
+			}
+			o = append(o, v)
+		}
+	}(), " ")
+	if !strings.HasPrefix(hc, "CMD /usr/local/bin/cirak container-health --addr ") || !strings.Contains(hc, "--cert /etc/cirak/tls.crt") {
+		t.Errorf("the health check is %q", hc)
+	}
+	// no token, key or password is an argument of anything: the first start gets them nowhere in the file
+	for _, bad := range []string{"--token ", "--password", "TOKEN=", "SECRET"} {
+		if strings.Contains(src, bad) {
+			t.Errorf("the file has %q", bad)
+		}
+	}
+}
+
+// The settings example holds a line for every variable the compose file demands, no secret, one filter uid that is not the Bridge's, and an address plan that is consistent.
+func TestTheSettingsExampleCoversTheComposeFileAndHoldsNoSecret(t *testing.T) {
+	env := map[string]string{}
+	for _, l := range strings.Split(read(t, containerDir+".env.example"), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(l, "=")
+		if !ok || env[k] != "" {
+			t.Fatalf("a line that is not NAME=value, or a name twice: %q", l)
+		}
+		env[k] = v
+	}
+	_, src := filteredScalars(t)
+	for _, m := range regexp.MustCompile(`\$\{([A-Z_]+):\?`).FindAllStringSubmatch(src, -1) {
+		if env[m[1]] == "" {
+			t.Errorf("the compose file demands %s and the example has no line for it", m[1])
+		}
+	}
+	secretName := regexp.MustCompile(`(?i)(secret|token|password|credential|api[_-]?key|private[_-]?key)`)
+	for k, v := range env {
+		if secretName.MatchString(k) {
+			t.Errorf("%s: a secret has no place in the settings", k)
+		}
+		if regexp.MustCompile(`^[A-Za-z0-9+/_-]{32,}$`).MatchString(v) {
+			t.Errorf("%s holds a long opaque value", k)
+		}
+	}
+	if !regexp.MustCompile(`^[^@]+@sha256:0{64}$`).MatchString(env["CIRAK_IMAGE"]) {
+		t.Errorf("CIRAK_IMAGE %q is not a digest-pinned placeholder of zeros", env["CIRAK_IMAGE"])
+	}
+	if env["CIRAK_FILTER_UID"] == "" || env["CIRAK_FILTER_UID"] == "65532" || !regexp.MustCompile(`^[1-9][0-9]*$`).MatchString(env["CIRAK_FILTER_UID"]) {
+		t.Errorf("CIRAK_FILTER_UID %q: the filter's own non-root uid, never the Bridge's 65532", env["CIRAK_FILTER_UID"])
+	}
+	_, subnet, err := net.ParseCIDR(env["CIRAK_SUBNET"])
+	host, _, herr := net.SplitHostPort(env["CIRAK_LISTEN"])
+	ip := net.ParseIP(env["CIRAK_IP"])
+	if err != nil || herr != nil || ip == nil || !subnet.Contains(ip) || host != env["CIRAK_IP"] || !ip.IsPrivate() {
+		t.Errorf("the address plan is not consistent: subnet %q ip %q listen %q", env["CIRAK_SUBNET"], env["CIRAK_IP"], env["CIRAK_LISTEN"])
+	}
+	if !strings.HasPrefix(env["CIRAK_PUBLIC_ORIGIN"], "https://") || !filepath.IsAbs(env["CIRAK_DATA"]) {
+		t.Error("origin is not https or the data path is not absolute")
+	}
+}
+
+// The image has the two directories the first start and the filter need, with the owners the design says (the filter's own uid is not the Bridge's).
+func TestTheContainerfileMakesTheConfigAndTheFilterDirectoriesWithTheirOwners(t *testing.T) {
+	cf := read(t, containerFile)
+	for _, want := range []string{"mkdir /skel /skel/cirak /skel/filter /skel/config", "COPY --from=fetch --chown=65532:65532 /skel/config /etc/cirak", "COPY --from=fetch --chown=65533:65533 --chmod=0750 /skel/filter /run/cirak-filter"} {
+		if !strings.Contains(cf, want) {
+			t.Errorf("the Containerfile lacks %q", want)
 		}
 	}
 }
@@ -135,6 +238,30 @@ func TestTheDocsNameTheDockerModeAndWhatOfA17IsBuilt(t *testing.T) {
 	for _, want := range []string{"## 13. As built: DOCKER-1", "DF-1 is built", "DF-2 is built", "Not built: DF-1b", "the filter does not bound `Labels` or `Env`", "image registry"} {
 		if !strings.Contains(a17, want) {
 			t.Errorf("ADR-038 A17 does not say %q", want)
+		}
+	}
+}
+
+// DOCKER-3 (task #2488): the docs say what a person downloads, how the first start goes and what a person with ordinary Docker or Docker Desktop must know.
+func TestTheDocsSayHowTheFirstStartGoesAndWhatOrdinaryDockerMustKnow(t *testing.T) {
+	norm := func(p string) string { return strings.Join(strings.Fields(read(t, p)), " ") }
+	doc := norm("docs/deploy/CIRAK_CONTAINER.md")
+	for _, want := range []string{"## The first start (DOCKER-3)", "compose.filtered.yaml", ".env.example", "`cirak container-init`", "`cirak container-health`", "never printed", "ordinary Docker", "Docker Desktop",
+		"rootless", "volume mode", "docker compose exec cirak cirak connect", "No port is published", "the image's build and its publishing are not in this repository"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("CIRAK_CONTAINER.md does not say %q", want)
+		}
+	}
+	a17 := norm("docs/adr/ADR-038-A17-cirak-in-a-container-as-the-first-way-to-install.md")
+	for _, want := range []string{"**DOCKER-3 is partly built**", "**Not built:** the image's build and publishing", "the sign-in of the console", "a setup code"} {
+		if !strings.Contains(a17, want) {
+			t.Errorf("ADR-038 A17 does not say %q", want)
+		}
+	}
+	contracts := norm("docs/CONTRACTS.md")
+	for _, want := range []string{"`cirak container-init`", "`cirak container-health`", "token.expires", "never overwrites"} {
+		if !strings.Contains(contracts, want) {
+			t.Errorf("CONTRACTS.md does not say %q", want)
 		}
 	}
 }

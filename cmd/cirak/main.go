@@ -40,6 +40,13 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "docker-filter" {
 		os.Exit(runDockerFilter(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	// DOCKER-3 (ADR-038 A17 4.2): the first start of Cirak in a container; it writes a configuration, a token and a certificate and starts nothing.
+	if len(os.Args) > 1 && os.Args[1] == "container-init" {
+		os.Exit(runContainerInit(os.Args[2:], os.Stdout, os.Stderr, time.Now()))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "container-health" {
+		os.Exit(runContainerHealth(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "doctor" {
 		os.Exit(productionDoctor(os.Args[2:], os.Getenv, os.Environ(), os.Stdout, os.Stderr))
 	}

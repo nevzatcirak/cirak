@@ -40,12 +40,16 @@ RUN set -eu; \
     tar -xzf "${archive}" cirak; \
     test -f cirak; test ! -L cirak; \
     chmod 0555 cirak; \
-    mkdir /skel /skel/cirak
+    mkdir /skel /skel/cirak /skel/filter /skel/config
 
 FROM ${RUNTIME_IMAGE}
 COPY --from=fetch --chmod=0555 /dl/cirak /usr/local/bin/cirak
 # a named volume on a path that is absent from the image is created root-owned, so the numeric user could not write the state volume: the directory exists, owned by that user
 COPY --from=fetch --chown=65532:65532 /skel/cirak /var/lib/cirak
+# DOCKER-3 (first start): the config volume's mount point belongs to the Bridge's user (the one-shot `cirak-init` writes there), and the directory of the filter's socket belongs to the FILTER's own uid
+# (65533: another uid than the Bridge's, as ADR-038 A17 2.4 needs) and is not writable by anybody else, so that a volume made on first use starts with these owners
+COPY --from=fetch --chown=65532:65532 /skel/config /etc/cirak
+COPY --from=fetch --chown=65533:65533 --chmod=0750 /skel/filter /run/cirak-filter
 # a numeric non-root user and group: no passwd entry is needed, and root is never the user. Nothing else is installed; no secret, config or state is in the image.
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/cirak"]
