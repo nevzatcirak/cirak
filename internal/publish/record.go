@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
@@ -32,6 +33,7 @@ type entry struct {
 	Key     string     `json:"key,omitempty"`    // PUB-2: the hash of the idempotency_key that wrote the entry last (never the key)
 	Input   string     `json:"input,omitempty"`  // PUB-2: the hash of the request it was used for
 	Branch  string     `json:"branch,omitempty"` // D168: the branch on GitHub this entry made; empty for an entry of before D168, whose branch is cirak/<workspace>/<agent>
+	Owner   string     `json:"owner,omitempty"`  // ADR-044 slice P0: absent is the fixed owner (owner.Read); never written for it, so the file is the one of before
 	Merge   *mergeMark `json:"merge,omitempty"`  // MRG-1: what a merge of this branch's pull request did (ADR-022 A4 section 5)
 }
 
@@ -98,6 +100,11 @@ func loadRecord(registryDir, project string) (record, error) {
 		}
 	}
 	for _, e := range got.Entries {
+		if owner.Check(e.Owner) != nil { // a second owner is refused (owners_not_supported), as in every other record
+			return rec, errors.New("the publication record names an owner this Bridge does not support")
+		}
+	}
+	for _, e := range got.Entries {
 		if e.Merge != nil && !e.Merge.valid() {
 			return rec, errors.New("the publication record holds a merge mark the Bridge does not write")
 		}
@@ -140,6 +147,9 @@ func saveRecord(registryDir, project string, id workspace.ID, name, agent string
 	k := key(string(id), agent)
 	e := rec.Entries[k]
 	e.Name, e.At = name, at.UTC().Format(time.RFC3339)
+	if e.Owner == "" {
+		e.Owner = owner.Stored(owner.OwnerOf(string(id))) // a new entry has the owner of its workspace (the fixed one today, stored as nothing)
+	}
 	mutate(&e)
 	rec.Entries[k] = e
 	return writeRecord(registryDir, project, rec)

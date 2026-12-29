@@ -79,10 +79,11 @@ type mergeAskView struct {
 	Face, Letter                                     string
 	State, When, WhenISO                             string
 	Pending                                          bool
+	Files                                            int // the pull request's changed files (CONSOLE-FIT-3: the count of an agent's Changes tab when its session's model counted none)
 }
 
 func askView(a ProjectMergeAsk, now time.Time) mergeAskView {
-	v := mergeAskView{Project: a.Project, Request: a.Request, Title: askTitle(a), FilesText: filesText(a.Files), SeeHref: seeHref(a), Pending: a.State == "pending"}
+	v := mergeAskView{Project: a.Project, Request: a.Request, Title: askTitle(a), FilesText: filesText(a.Files), SeeHref: seeHref(a), Pending: a.State == "pending", Files: clampInt(a.Files, 0, 1<<20)}
 	if c := capHex(a.Head); len(c) >= 7 {
 		v.Commit = c[:7]
 	}
@@ -151,13 +152,39 @@ func pubMergeViewOf(project string, p *ProjectPublish, formOn bool, now time.Tim
 	return v
 }
 
+// askWaits says a request waits for a person's yes now: pending, of the closed shapes, and not expired. Home and an agent's Changes tab (CONSOLE-FIT-3) both ask it, so a request
+// is offered by the same rules wherever its buttons stand.
+func askWaits(a ProjectMergeAsk, now time.Time) bool {
+	if a.State != "pending" || !okAsk(a) {
+		return false
+	}
+	exp, err := time.Parse(time.RFC3339, a.Expires)
+	return err == nil && now.Before(exp)
+}
+
+// agentAsk is the newest request that waits for the agent's yes in this project and workspace, nil when none: what its Changes tab offers.
+func agentAsk(m ProjectPagesModel, project, ws, agent string, now time.Time) *mergeAskView {
+	var best *ProjectMergeAsk
+	for i := range m.Merges {
+		a := m.Merges[i]
+		if a.Project != project || a.Workspace != ws || a.Agent != agent || !askWaits(a, now) {
+			continue
+		}
+		if best == nil || a.At > best.At {
+			best = &m.Merges[i]
+		}
+	}
+	if best == nil {
+		return nil
+	}
+	v := askView(*best, now)
+	return &v
+}
+
 // homeMerges are the requests that wait for a yes, as the things Home asks about: the agent's face, the pull request's title, what Cirak checked, and Merge, Decline and the link to the files.
 func homeMerges(m ProjectPagesModel, now time.Time) (out []homeNeed, total int) {
 	for _, a := range m.Merges {
-		if a.State != "pending" || !okAsk(a) {
-			continue
-		}
-		if exp, err := time.Parse(time.RFC3339, a.Expires); err != nil || !now.Before(exp) {
+		if !askWaits(a, now) {
 			continue
 		}
 		total++

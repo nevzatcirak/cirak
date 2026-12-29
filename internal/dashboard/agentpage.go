@@ -9,20 +9,28 @@ import (
 )
 
 // CONSOLE-S4 (D174): the page of one agent, as `A-Agent` shows it, at /projects/<project>/<workspace>/<agent>: its face and name, what its craft does and in which project, whether it works now
-// or when it last ran, the job Chat gave it, and the buttons of its workspace. There is NO box to write to it: the console acts, it does not talk with agents. The blocks the approved screen has
-// whose data this Bridge does not keep (the steps of "What it did", "Changes, 5 files", the minutes it has worked) are left out, not drawn empty.
+// or when it last ran, the job Chat gave it, and the buttons of its workspace. There is NO box to write to it: the console acts, it does not talk with agents. CONSOLE-FIT-2 (D190) adds
+// what it did, what it changed and the minutes of an open run, from its session's transcript model (agentwork.go); a block whose data is not read is left out, not drawn empty.
 
 type agentPageView struct {
 	Project, Workspace string
 	Name               string // the name with its first letter capital
 	FaceSrc, Letter    string
 	Craft              string // what the craft does, in English ("" for a name that is not a craft)
-	State              string // "Working now", "Idle" or "Idle. No run yet"
+	State              string // "Working for 14 minutes" (an open run of a known start), "Working now", "Idle" or "Idle. No run yet"
 	LastRan, LastISO   string // the time of the last run, UTC (the page's script writes it in the reader's own zone); "" when none
 	Job                string // the title Chat gave the last job; "" when none
 	EditorHref         string
 	Acts               *wsActs // the Stop or Start of the agent's workspace (an agent has no button of its own: the workspace is what stops)
 	ProjectHref        string
+	// CONSOLE-FIT-2 (D190): the agent's work, nil when it cannot be read; Tab is "" (What it did) or "changes"; Href is the page's own address.
+	Work *agentWork
+	Tab  string
+	Href string
+	// CONSOLE-FIT-3: the request to merge that waits for this agent (MRG-2, the same card as Home's), and the Changes tab's label and sentence title.
+	Merge        *mergeAskView
+	ChangesLabel string // "Changes, 3 files"; "" when the tab is not offered
+	ChangesTitle string // "Hopper changed 3 files"
 }
 
 // projectWriteWords are the second segments of the project's write templates; the gate never reads such a path as an agent's page (internal/console/gate.go keeps the same three).
@@ -46,7 +54,7 @@ func splitAgentPath(rest string) (project, ws, agent string, ok bool) {
 }
 
 // agentPageOf finds the agent in the model and builds its page; ok is false when the project, the workspace or the agent is not there.
-func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws, agent string) (*agentPageView, bool) {
+func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws, agent, tab string) (*agentPageView, bool) {
 	for _, p := range m.Rows {
 		if p.Name != project {
 			continue
@@ -61,7 +69,25 @@ func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws
 				}
 				v := &agentPageView{Project: project, Workspace: ws, Name: displayName(a.Name), Craft: displayName(crafts.Gloss(a.Name)), Job: cleanJobTitle(a.Title), ProjectHref: projectsPrefix + project}
 				v.FaceSrc, v.Letter = agentFace(a.Name)
+				v.Href = agentHref(project, ws, a.Name)
+				if pageWorkspaceID.MatchString(w.ID) {
+					v.Work = d.agentWorkOf(ctx, w.ID, a)
+				}
+				if v.Job == "" && v.Work != nil {
+					v.Job = cleanJobTitle(v.Work.Title)
+				}
+				v.Merge = agentAsk(m, project, ws, a.Name, d.now())
+				if n := agentChangedFiles(v.Work, v.Merge); n > 0 {
+					v.ChangesLabel, v.ChangesTitle = "Changes, "+agentCount(n, "file", "files"), v.Name+" changed "+agentCount(n, "file", "files")
+				} else if v.Merge != nil {
+					v.ChangesLabel, v.ChangesTitle = "Changes", "What "+v.Name+" changed"
+				}
+				if tab == agentTabChanges && v.ChangesLabel != "" {
+					v.Tab = agentTabChanges
+				}
 				switch {
+				case a.Running && v.Work != nil && v.Work.Open:
+					v.State = workingFor(v.Work.Started, d.now())
 				case a.Running:
 					v.State = "Working now"
 				case !a.LastRun.IsZero():
@@ -75,9 +101,27 @@ func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws
 				}
 				d.attachWorkspaceControls(ctx, views)
 				v.Acts, v.EditorHref = views[0].Acts, views[0].EditorHref
+				if v.Acts != nil && v.Acts.Stop && len(w.Agents) == 1 { // the button stops the workspace: it says the agent's name only when the agent is all that stops
+					acts := *v.Acts
+					acts.Label = "Stop " + v.Name
+					v.Acts = &acts
+				}
 				return v, true
 			}
 		}
 	}
 	return nil, false
+}
+
+// agentChangedFiles is the count of the Changes tab: the files the session's model counted, else the files of the pull request a waiting request would merge, else 0.
+func agentChangedFiles(w *agentWork, ask *mergeAskView) int {
+	if w != nil {
+		if n := len(w.Changes) + w.ChangesMore; n > 0 {
+			return n
+		}
+	}
+	if ask != nil {
+		return ask.Files
+	}
+	return 0
 }

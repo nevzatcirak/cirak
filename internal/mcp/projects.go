@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"github.com/nevzatcirak/cirak/internal/access"
 	"github.com/nevzatcirak/cirak/internal/projects"
 )
 
@@ -58,7 +59,11 @@ func (s *Server) listProjects() ProjectsOutput {
 		return out
 	}
 	out.Limit = s.Projects.Max
+	person := personOf(s.auditPrincipal())
 	for _, e := range s.Projects.Registry.List() {
+		if !access.Visible(person, e.Owner, access.RowSeeState) { // ADR-044: a list holds what the table lets the person see
+			continue
+		}
 		out.Projects = append(out.Projects, ProjectView{Name: e.Name, Remote: e.Remote, Harnesses: append([]string{}, e.Harnesses...),
 			TrustInstructions: e.TrustInstructions, State: e.State, CreatedAt: e.CreatedAt, Steps: closedSteps(e.Steps)})
 	}
