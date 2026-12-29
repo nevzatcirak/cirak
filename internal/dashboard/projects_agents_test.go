@@ -28,7 +28,7 @@ func TestTheProjectPageListsItsWorkspacesWithTheirAgentsBranchesAndLastRun(t *te
 		t.Fatalf("%d", w.Code)
 	}
 	for _, want := range []string{"Workspaces", `<h2>main</h2>`, `<h2>b</h2>`, "Nothing is lost; it starts again",
-		`<span class="sname">A2</span></span><time class="sval" datetime="2026-12-26T21:05:00Z" data-abs="">`,
+		`<span class="sname">A2</span></span><span class="sval">Working</span>`,
 		`<span class="sname">Main</span></span><span class="sval">Idle</span>`, "No agent yet."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)

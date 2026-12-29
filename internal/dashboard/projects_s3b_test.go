@@ -237,9 +237,13 @@ func TestS3bTheCircleBehindAFaceIsThePaleGreenOfTheApprovedScreens(t *testing.T)
 	}
 }
 
-func TestS3bTheListSaysMemoryInGBNotMiB(t *testing.T) {
+// CONSOLE-FIT-7: the list says what a project holds ("2 workspaces, 4 agents"), not its limits (those are the Limits row of its page, in GB).
+func TestS3bTheListSaysWhatAProjectHoldsNotItsLimits(t *testing.T) {
 	body := getProjectsWith(t, projectModel(), Options{}, "/projects")
-	if !strings.Contains(body, "4 GB, 2 cores") || strings.Contains(body, "MiB memory") || strings.Contains(body, "CPUs") {
-		t.Error("the project list still says MiB")
+	if !strings.Contains(body, `<span class="sval">No workspace yet</span>`) || strings.Contains(body, "MiB") || strings.Contains(body, "4 GB, 2 cores") {
+		t.Error("the project list still says the limits")
+	}
+	if b := fitGet(fitHandler(), "/projects"); !strings.Contains(b, `<span class="sval">2 workspaces, 4 agents</span>`) {
+		t.Error("the list does not say what the project holds")
 	}
 }

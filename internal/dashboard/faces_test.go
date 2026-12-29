@@ -74,10 +74,10 @@ func s3Model() ProjectPagesModel {
 func TestS3TheProjectPageShowsAFaceANameAndAStatePerAgentAndTheCounts(t *testing.T) {
 	_, body := getProjects(t, s3Model(), "/projects/api")
 	for _, want := range []string{
-		"2 workspaces, 3 agents, 1 running",
+		"2 workspaces, 3 agents",
 		`<img class="face" src="/faces/kindi.svg" alt="" width="40" height="40">`, `<img class="face" src="/faces/sinan.svg" alt="" width="40" height="40">`,
 		`<span class="face face--letter" aria-hidden="true">T</span>`,
-		`<a class="arow arow--on" href="/projects/api/login-keycloak/kindi">`, `<span class="sname">Kindi</span><span class="label">security</span></span><time class="sval" datetime="2026-12-26T21:05:00Z" data-abs="">2 d</time></a>`,
+		`<a class="arow arow--on" href="/projects/api/login-keycloak/kindi">`, `<span class="sname">Kindi</span><span class="label">security</span></span><span class="sval">Working</span></a>`,
 		`<span class="sname">Sinan</span><span class="label">architecture</span></span><span class="sval">Idle</span></a>`,
 		`<h2>login-keycloak</h2>`, `<h2>stuck-worker</h2>`,
 	} {
@@ -100,7 +100,7 @@ func TestS3TheCountsAreOfWhatThePageShows(t *testing.T) {
 	}{
 		{nil, "0 workspaces, 0 agents"},
 		{[]projWSView{{Agents: []projAgentView{{State: "Idle"}}}}, "1 workspace, 1 agent"},
-		{[]projWSView{{Agents: []projAgentView{{State: "Running"}, {State: "Running"}}}, {}}, "2 workspaces, 2 agents, 2 running"},
+		{[]projWSView{{Agents: []projAgentView{{State: "Running"}, {State: "Running"}}}, {}}, "2 workspaces, 2 agents"}, // CONSOLE-FIT-7: the line does not say how many run
 	} {
 		if got := projectCounts(c.ws); got != c.want {
 			t.Errorf("projectCounts = %q, want %q", got, c.want)

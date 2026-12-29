@@ -67,8 +67,9 @@ type projAgentView struct {
 	Archive string
 	// Href (CONSOLE-S4) is the address of the agent's own page.
 	Href string
-	// Right (CONSOLE-FIT-4) is the one word or time at the right of the row: "3 min ago" for an agent that works (its last sign of life, never a run time), "Done" when it last ran today, else "Idle". RightISO is set for the time.
-	Right, RightISO string
+	// Right (CONSOLE-FIT-4, 7) is the one word at the right of the row: "Working" for an agent that works, "Merge" when a request of its waits for the person, "Done" when it last ran today, else "Idle". Ask: that request waits (the row is yellow and opens the Changes tab).
+	Right string
+	Ask   bool
 }
 
 type projWSView struct {
@@ -139,10 +140,8 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool, now time.
 				av.LastRun = a.LastRun.UTC().Format("2006-01-02 15:04 UTC")
 			}
 			switch {
-			case a.Running && !a.LastRun.IsZero():
-				av.Right, av.RightISO = shortRel(now, a.LastRun), a.LastRun.UTC().Format(time.RFC3339)
-			case a.Running:
-				av.Right = "Now"
+			case a.Running: // no minutes: the model has no start of a run, and reading a session for each row is a long read (CONSOLE-FIT-7; the agent's own page has the minutes)
+				av.Right = "Working"
 			case !a.LastRun.IsZero() && a.LastRun.UTC().Format("2006-01-02") == now.UTC().Format("2006-01-02"):
 				av.Right = "Done"
 			default:

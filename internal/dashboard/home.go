@@ -30,7 +30,7 @@ type homeNeed struct {
 // homeMerge is what a request to merge adds to a need: the buttons and the link are its own.
 type homeMerge struct {
 	Project, Request, SeeHref, FilesText string
-	Commit                               string
+	Commit, Checks                       string
 }
 
 // homeAgent is one agent of the blocks "Working now" and "Finished today".
@@ -146,9 +146,6 @@ func (d *dash) homeAgents(m ProjectPagesModel, now time.Time) (working, finished
 				}
 				switch {
 				case a.Running:
-					if !a.LastRun.IsZero() { // the time of its last sign of life, as "3 min ago": the model has no start time of a run, so this is not "running for"
-						v.When, v.WhenISO = shortRel(now, a.LastRun), a.LastRun.UTC().Format(time.RFC3339)
-					}
 					working = append(working, v)
 				case !a.LastRun.IsZero() && a.LastRun.UTC().Format("2006-01-02") == day:
 					v.When, v.WhenISO = a.LastRun.UTC().Format("15:04")+" UTC", a.LastRun.UTC().Format(time.RFC3339)

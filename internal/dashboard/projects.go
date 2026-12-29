@@ -8,6 +8,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/projects"
 )
@@ -249,7 +250,7 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 						continue
 					}
 					found = true
-					o := &projOne{Name: row.Name, Remote: capText(row.Remote, maxProjectField), State: projectStateText(row.State),
+					o := &projOne{Name: row.Name, Remote: remoteNotName(row.Name, capText(row.Remote, maxProjectField)), State: projectStateText(row.State),
 						Summary: limitPair(limMemory, ProjectLimit{Value: row.Limits[limMemory].Value}) + ", " + coresText(row.Limits[limCPUs].Value)}
 					for i, l := range row.Limits {
 						lv := projLimitView{Label: projectLimitLabels[i].Label, Field: projectLimitLabels[i].Field, Id: projectLimitLabels[i].Id, Unit: projectLimitLabels[i].Unit,
@@ -264,6 +265,7 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 						o.Limits = append(o.Limits, lv)
 					}
 					o.Workspaces = projectWorkspaceViews(row.Workspaces, m.ArchiveOn, d.now())
+					markWaitingAgents(o.Workspaces, row.Name, m.Merges, d.now())
 					for wi := range o.Workspaces {
 						for ai := range o.Workspaces[wi].Agents {
 							o.Workspaces[wi].Agents[ai].Href = agentHref(row.Name, o.Workspaces[wi].Name, o.Workspaces[wi].Agents[ai].Name)
@@ -307,7 +309,7 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 						continue
 					}
 					v.Cards = append(v.Cards, projCard{Name: row.Name, Href: projectsPrefix + row.Name, Remote: capText(row.Remote, maxProjectField), State: projectStateText(row.State),
-						Summary: limitPair(limMemory, ProjectLimit{Value: row.Limits[limMemory].Value}) + ", " + coresText(row.Limits[limCPUs].Value)})
+						Summary: listCounts(row, d.now())})
 				}
 				v.Empty = len(v.Cards) == 0
 				if !publishing {
@@ -363,12 +365,12 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{end}}{{$merge := and .Tab .Merge}}{{if or .EditorHref .Acts $merge}}<footer class="agent-acts">{{if $merge}}{{with .Merge}}<div class="need-body"><p class="need-sub">{{.Sub}}</p><p class="need-acts"><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Project}}" data-request="{{.Request}}" hidden>Merge</button> <button class="btn" type="button" data-merge="decline" data-project="{{.Project}}" data-request="{{.Request}}" hidden>Decline</button> <span class="label">Commit <code>{{.Commit}}</code></span></p><p class="label" role="status" aria-live="polite" data-merge-result></p></div>{{end}}{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{if not .Tab}}{{template "wsacts" .Acts}}{{end}}</footer>{{end}}{{end}}
 {{else if .One}}<p class="back"><a href="/projects">All projects</a></p>
 <h1 id="h-main">{{.One.Name}}</h1>
-<p class="label">{{.One.Counts}}{{if and .One.Counts .One.Remote}} · {{end}}{{.One.Remote}}{{if .One.State}} · {{.One.State}}{{end}}</p>
+<p class="label pj-sub">{{.One.Counts}}{{if and .One.Counts .One.Remote}} · {{end}}{{.One.Remote}}{{if .One.State}} · {{.One.State}}{{end}}</p>
 {{range .One.Workspaces}}<section class="ws" aria-label="{{.Name}}">
 <div class="ws-head"><h2>{{.Name}}</h2>{{if and (ne .State "running") (ne .State "stopped")}}<span class="chip">{{.State}}</span>{{end}}<span class="ws-tools">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{template "wsacts" .Acts}}</span></div>
 {{if eq .State "stopped"}}<p class="label">Nothing is lost; it starts again when an agent is asked to work in it.</p>{{end}}
 <ul class="arows" aria-label="Agents of {{.Name}}">
-{{range .Agents}}<li><a class="arow{{if eq .State "Running"}} arow--on{{end}}" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><span class="sname">{{.Display}}</span>{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span>{{if .RightISO}}<time class="sval" datetime="{{.RightISO}}" data-abs="">{{.Right}}</time>{{else}}<span class="sval">{{.Right}}</span>{{end}}</a></li>
+{{range .Agents}}<li><a class="arow{{if eq .State "Running"}} arow--on{{end}}{{if .Ask}} arow--ask{{end}}" href="{{.Href}}{{if .Ask}}?tab=changes{{end}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><span class="sname">{{.Display}}</span>{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span><span class="sval">{{.Right}}</span></a></li>
 {{else}}<li class="arow"><span class="label">No agent yet.</span></li>
 {{end}}</ul>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
@@ -420,7 +422,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{end}}
 {{else}}<h1 id="h-main">Projects</h1>
 <ul class="srows" id="pj-list">
-{{range .Cards}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.Remote}}{{if .State}} · {{.State}}{{end}} · {{.Summary}}</span></a></li>
+{{range .Cards}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{if .State}}{{.State}} · {{end}}{{.Summary}}</span></a></li>
 {{end}}</ul>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
 {{if or .NotYet .NoProject}}<details class="rest" id="pj-rest"><summary>Not in a project</summary>
@@ -436,7 +438,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{end}}</ul>
 {{end}}</details>
 {{end}}{{end}}</section>
-{{if and .Workspaces (not .Note)}}<p class="foot label" id="projects-foot"><a href="/workspaces">Workspaces</a></p>
+{{if and .Workspaces (not .Note) (not .One) (not .Agent) (not .PubPage)}}<p class="foot label" id="projects-foot"><a href="/workspaces">Workspaces</a></p>
 {{end}}</main>
 {{if .Script}}<script src="/{{.ScriptName}}"></script>
 {{end}}{{if .TimeScript}}<script src="/` + scriptTime + `"></script>
@@ -466,9 +468,7 @@ func projectCounts(ws []projWSView) string {
 		return strconv.Itoa(n) + " " + many
 	}
 	out := plural(len(ws), "workspace", "workspaces") + ", " + plural(agents, "agent", "agents")
-	if running > 0 {
-		out += ", " + strconv.Itoa(running) + " running"
-	}
+	_ = running // CONSOLE-FIT-7: the line under the name does not say how many run (the rows say it)
 	return out
 }
 
@@ -644,4 +644,37 @@ func projectStateText(s string) string {
 		return "Paused"
 	}
 	return "" // cloned and session_ready are the usual state: a plain word or nothing
+}
+
+// remoteNotName is the repository where it is not the project's own name ("acme/cirak" under the project cirak says nothing new).
+func remoteNotName(project, remote string) string {
+	if i := strings.LastIndexByte(remote, '/'); i >= 0 && remote[i+1:] == project || remote == project {
+		return ""
+	}
+	return remote
+}
+
+// markWaitingAgents marks the agent whose request to merge waits for the person: its row is yellow, says "Merge" at the right and opens the Changes tab (CONSOLE-FIT-7).
+func markWaitingAgents(ws []projWSView, project string, asks []ProjectMergeAsk, now time.Time) {
+	for _, a := range asks {
+		if a.Project != project || !askWaits(a, now) {
+			continue
+		}
+		for i := range ws {
+			for j := range ws[i].Agents {
+				if ws[i].Name == a.Workspace && ws[i].Agents[j].Name == a.Agent {
+					ws[i].Agents[j].Right, ws[i].Agents[j].Ask = "Merge", true
+				}
+			}
+		}
+	}
+}
+
+// listCounts is the right of a row of the Projects list: what the project holds ("2 workspaces, 4 agents"), not its limits (CONSOLE-FIT-7).
+func listCounts(row ProjectPageRow, now time.Time) string {
+	ws := projectWorkspaceViews(row.Workspaces, false, now)
+	if len(ws) == 0 {
+		return "No workspace yet"
+	}
+	return projectCounts(ws)
 }

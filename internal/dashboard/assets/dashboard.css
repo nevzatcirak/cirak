@@ -612,7 +612,12 @@ a.hrow:hover .hrow-name { color: var(--primary); }
 .rest { margin-top: var(--space-5); border-top: 1px solid var(--hairline); }
 .rest > summary { cursor: pointer; font-weight: 600; min-height: var(--hit); display: flex; align-items: center; }
 .home h1 { max-width: 14ch; text-wrap: wrap; }
+.arow--ask .face { background: var(--attention); }
+.btn--quiet { border-color: transparent; background: transparent; color: var(--text-muted); }
+.pj-sub { margin-top: calc(-1 * var(--space-2)); }
+.need-checks { margin: 0; border-top: 0; }
 @media (min-width: 60rem) {
+  .home h1 { font-size: 2.5rem; }
   .home--two { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); column-gap: var(--space-6); }
   .home--two .home-grid { display: contents; }
   .home--two .home-main { grid-column: 1; }

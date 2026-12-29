@@ -64,11 +64,17 @@ func TestFitTheQuietLinkIsOnlyWhereItLeadsSomewhere(t *testing.T) {
 	}
 }
 
-// Item 1: one size for the title of every page (about 34 px), tight; Home has no size of its own.
+// Item 1: one size for the title of every page (about 34 px), tight. CONSOLE-FIT-7: Home alone has a larger one (about 40 px) from 60rem, the desktop.
 func TestFitOneSizeForEveryTitle(t *testing.T) {
 	css := cssComment.ReplaceAllString(readCSS(t, embeddedCSS), "")
 	n := 0
 	for _, r := range flatRules(css) {
+		if r.Sel == "@media (min-width: 60rem) >> .home h1" {
+			if !strings.Contains(r.Body, "font-size: 2.5rem") {
+				t.Errorf("the desktop title of Home: %s", r.Body)
+			}
+			continue
+		}
 		if strings.HasSuffix(r.Sel, "h1") && strings.Contains(r.Body, "font-size") {
 			n++
 			if !strings.Contains(r.Body, "font-size: 2.125rem") || !strings.Contains(r.Body, "letter-spacing: -0.03em") || !strings.Contains(r.Body, "line-height: 1.1") {

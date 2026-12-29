@@ -47,3 +47,8 @@ func init() {
 	template.Must(pageTemplate.Parse(overviewBodyDef))
 	template.Must(histTemplate.Parse(overviewBodyDef))
 }
+
+// mergeChecks (CONSOLE-FIT-7) is the one closed piece "What Cirak checks" of a request to merge: the long sentence and the commit the press merges. Home uses it; the Changes tab of an agent takes the same piece.
+const mergeChecksDef = `{{define "mergeChecks"}}<details class="rest need-checks"><summary>What Cirak checks</summary><p class="label">{{.Checks}} Commit <code>{{.Commit}}</code></p></details>{{end}}`
+
+func init() { template.Must(pageTemplate.Parse(mergeChecksDef)) }

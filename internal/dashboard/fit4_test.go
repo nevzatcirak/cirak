@@ -55,15 +55,15 @@ func TestFit4TheNamesOfHomeHaveACapitalAndEveryNeedIsCounted(t *testing.T) {
 	}
 }
 
-func TestFit4WorkingNowHasItsTimeAtTheRight(t *testing.T) {
+func TestFit4WorkingNowSaysNoMinutesItDoesNotKnow(t *testing.T) {
 	b := fitGet(fitHandler(), "/")
 	i := strings.Index(b, `id="h-working"`)
 	j := strings.Index(b, `id="h-finished"`)
 	if i < 0 || j < i {
 		t.Fatal("no Working now")
 	}
-	if !regexp.MustCompile(`<span class="hrow-quiet">Testing sign-in with Keycloak</span></span><time class="hrow-when" datetime="2026-12-29T20:46:00Z" data-abs="">14 min</time>`).MatchString(b[i:j]) {
-		t.Errorf("Working now has no time at the right of the row: %s", b[i:j])
+	if strings.Contains(b[i:j], "min") || strings.Contains(b[i:j], "hrow-when") { // CONSOLE-FIT-7: no number of minutes where the start of the run is not known
+		t.Errorf("Working now says a time it does not know: %s", b[i:j])
 	}
 }
 
@@ -86,7 +86,7 @@ func TestFit4TheDesktopHomeHasTheTitleAboveItsLeftColumnAndTheRightColumnFromThe
 func TestFit4AProjectIsRowsThatOpenTheAgentWithTheirWordAtTheRight(t *testing.T) {
 	b := fitGet(fitHandler(), "/projects/cirak")
 	for _, want := range []string{
-		`<a class="arow arow--on" href="/projects/cirak/login-keycloak/kindi">`, `<time class="sval" datetime="2026-12-29T20:46:00Z" data-abs="">14 min</time></a>`,
+		`<a class="arow arow--on" href="/projects/cirak/login-keycloak/kindi">`, `<span class="sname">Kindi</span><span class="label">Testing sign-in with Keycloak</span></span><span class="sval">Working</span></a>`,
 		`<span class="sname">Sinan</span><span class="label">Designed the sign-out</span></span><span class="sval">Done</span></a>`,
 		`data-act="stop" data-ws="ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"`, `data-act="start" data-ws="ws_bbbbbbbbbbbbbbbbbbbbbbbbbb"`,
 	} {
