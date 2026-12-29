@@ -242,7 +242,10 @@ func runContainerHealth(args []string, stdout, stderr io.Writer) int {
 
 // renewCert makes a new self-signed certificate and key for the address the configuration names (server.listen), into the files it names (server.tls.cert_file and key_file), and changes
 // nothing else: the token and the configuration stay (FIX-2491 second round, review #2548 P3-2: a person renewed the certificate by removing the config volume, which also removed the token).
-// Each file is written next to its place and renamed over it, so a failure leaves the old pair; the key is 0600 and the certificate 0640 as the first start made them.
+// **Both new files are written beside the old ones first, and checked to be a pair; only then are both renamed over them.** So an obstacle in the way of either temporary file, a full disk or
+// a mismatched pair leaves the old key and the old certificate exactly as they were (FIX-2491-3, review #2563 P2-1). What remains is the window between the two renames: two system calls, in
+// which a crash would leave the new key beside the old certificate; the command then exits non-zero or not at all, the running Bridge is unaffected, and running the command again repairs
+// it. The key is 0600 and the certificate 0640 as the first start made them.
 func renewCert(cfgPath string, stdout io.Writer, fail func(string, ...any) int, now time.Time) int {
 	raw, err := os.ReadFile(cfgPath)
 	if err != nil {
@@ -262,18 +265,30 @@ func renewCert(cfgPath string, stdout io.Writer, fail func(string, ...any) int, 
 	if err != nil {
 		return fail("certificate: %v", err)
 	}
-	for _, w := range []struct {
-		path string
-		data []byte
-		mode os.FileMode
-	}{{keyPath, keyPEM, 0o600}, {certPath, certPEM, 0o640}} {
-		tmp := w.path + ".new"
-		_ = os.Remove(tmp)
-		if err := createExclusive(tmp, w.data, w.mode); err != nil {
+	if _, err := tls.X509KeyPair(certPEM, keyPEM); err != nil {
+		return fail("--renew-cert: the new certificate and key are not a pair: %v", err)
+	}
+	type pending struct {
+		tmp, final string
+		data       []byte
+		mode       os.FileMode
+	}
+	files := []pending{{keyPath + ".new", keyPath, keyPEM, 0o600}, {certPath + ".new", certPath, certPEM, 0o640}}
+	cleanup := func() {
+		for _, p := range files {
+			_ = os.Remove(p.tmp)
+		}
+	}
+	for _, p := range files { // 1. both temporary files, before anything is changed
+		_ = os.Remove(p.tmp) // a stale one of an earlier failed run
+		if err := createExclusive(p.tmp, p.data, p.mode); err != nil {
+			cleanup()
 			return fail("%v", err)
 		}
-		if err := os.Rename(tmp, w.path); err != nil {
-			_ = os.Remove(tmp)
+	}
+	for _, p := range files { // 2. then both renames
+		if err := os.Rename(p.tmp, p.final); err != nil {
+			cleanup()
 			return fail("%v", err)
 		}
 	}
