@@ -79,7 +79,7 @@ func parseEntries(b []byte, allowEmpty bool) ([]Entry, StaticRegistry, error) {
 		if !machineIDRE.MatchString(e.ID) || len(e.Name) > 64 {
 			return nil, nil, ErrRegistry
 		}
-		if owner.Check(e.Owner) != nil {
+		if owner.Check(e.Owner) != nil || !absenceFieldsOK(e) {
 			return nil, nil, ErrRegistry
 		}
 		k, err := hex.DecodeString(e.PublicKey)
@@ -179,7 +179,7 @@ func (r *FileRegistry) Len() int {
 // Add adds a machine and writes the file. The id must be new, the key a real one, the owner the fixed one, and there must be room.
 func (r *FileRegistry) Add(e Entry) error {
 	k, err := hex.DecodeString(e.PublicKey)
-	if err != nil || len(k) != ed25519.PublicKeySize || !ValidPublicKey(ed25519.PublicKey(k)) || !machineIDRE.MatchString(e.ID) || len(e.Name) > 64 || owner.Check(e.Owner) != nil {
+	if err != nil || len(k) != ed25519.PublicKeySize || !ValidPublicKey(ed25519.PublicKey(k)) || !machineIDRE.MatchString(e.ID) || len(e.Name) > 64 || owner.Check(e.Owner) != nil || !absenceFieldsOK(e) {
 		return ErrRegistry
 	}
 	r.mu.Lock()
@@ -245,5 +245,51 @@ func (r *FileRegistry) write(entries []Entry) error {
 		_ = d.Sync()
 		_ = d.Close()
 	}
+	return nil
+}
+
+// Entries is a copy of the machines in the registry.
+func (r *FileRegistry) Entries() []Entry {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return append([]Entry(nil), r.entries...)
+}
+
+// SetAbsence writes the time a machine may be away; false when there is no such machine.
+func (r *FileRegistry) SetAbsence(id string, days int) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	next := append([]Entry(nil), r.entries...)
+	for i := range next {
+		if next[i].ID == id {
+			next[i].RemoveAfterDays = days
+			if err := r.write(next); err != nil {
+				return false, err
+			}
+			r.entries = next
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// setAway writes the away clocks (seconds) of the machines named; an id that is no longer a machine is skipped.
+func (r *FileRegistry) setAway(away map[string]int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	next := append([]Entry(nil), r.entries...)
+	changed := false
+	for i := range next {
+		if s, ok := away[next[i].ID]; ok && s != next[i].AwayS {
+			next[i].AwayS, changed = s, true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	if err := r.write(next); err != nil {
+		return err
+	}
+	r.entries = next
 	return nil
 }

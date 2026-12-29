@@ -74,7 +74,7 @@ func near(got, want, slack int64) bool { return got >= want-slack && got <= want
 
 func TestAMachineAwayLongerThanItsTimeIsRemovedAndNotBefore(t *testing.T) {
 	r := newPairRig(t)
-	r.p.gap = 48 * time.Hour // so that a test can move the clock by days in one count
+	r.p.gap = 4000 * day // so that a test can move the clock by days in one count
 	r.addMachine(t, "laptop")
 	t0 := r.now()
 	if got := r.p.Tick(t0); len(got) != 0 {
@@ -158,7 +158,7 @@ func TestTheOwnerChoosesSevenThirtyNinetyOrNever(t *testing.T) {
 
 func TestALinkedMachineNeverCountsAndTheClockStartsAgainAtZeroWhenItLinks(t *testing.T) {
 	r := newPairRig(t)
-	r.p.gap = 48 * time.Hour
+	r.p.gap = 4000 * day
 	priv := r.addMachine(t, "laptop")
 	stop := r.link(t, "laptop", priv)
 	r.p.Tick(r.now())
@@ -195,7 +195,7 @@ func TestALinkedMachineNeverCountsAndTheClockStartsAgainAtZeroWhenItLinks(t *tes
 
 func TestTheBridgesOwnDowntimeIsNotCounted(t *testing.T) {
 	r := newPairRig(t)
-	r.p.gap = 48 * time.Hour
+	r.p.gap = 4000 * day
 	r.addMachine(t, "laptop")
 	r.p.Tick(r.now())
 	r.advance(10 * day)
@@ -214,7 +214,7 @@ func TestTheBridgesOwnDowntimeIsNotCounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(h2.Close)
-	p2.gap = 48 * time.Hour
+	p2.gap = 4000 * day
 	if got := p2.Tick(r.now()); len(got) != 0 {
 		t.Fatalf("the first count after a start removed %v", got)
 	}

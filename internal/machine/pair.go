@@ -171,6 +171,10 @@ type Pairing struct {
 	addrs   map[string]*addrFails
 
 	gap time.Duration // the most one count of the away clock may add (maxTickGap; a test lengthens it to move the clock by days)
+
+	tmu      sync.Mutex // the away clocks
+	lastTick time.Time
+	clocks   map[string]time.Duration
 }
 
 // EnablePairing switches pairing on: the server key (whose fingerprint the join command carries), the registry that a last approval writes, and the host names this server answers to besides its listen
@@ -179,11 +183,13 @@ func (h *Hub) EnablePairing(key *ServerKey, reg *FileRegistry, names ...string) 
 	if key == nil || reg == nil || h.reg != Registry(reg) { // review #2289 P3-3: a machine approved into a registry the hub does not read could never connect, a revoked one could
 		return nil, ErrPairRegistry
 	}
-	p := &Pairing{h: h, key: key, reg: reg, codes: map[string]*joinCode{}, pending: map[string]*pendingJoin{}, nonces: map[string]joinNonce{}, addrs: map[string]*addrFails{}, gap: maxTickGap}
+	p := &Pairing{h: h, key: key, reg: reg, codes: map[string]*joinCode{}, pending: map[string]*pendingJoin{}, nonces: map[string]joinNonce{}, addrs: map[string]*addrFails{}, gap: maxTickGap, clocks: map[string]time.Duration{}}
 	h.mu.Lock()
 	h.pair, h.srvKey = p, key
 	h.names = append(h.names[:0:0], names...)
 	h.mu.Unlock()
+	p.Tick(h.now()) // the first count after a start adds nothing: the Bridge's own downtime is not absence
+	go p.sweepLoop()
 	return p, nil
 }
 
@@ -367,15 +373,8 @@ func (p *Pairing) Revoke(own, id string) error {
 	if owner.Check(own) != nil {
 		return owner.ErrNotSupported
 	}
-	ok, err := p.reg.Remove(id)
-	if err != nil {
+	if err := p.removeMachine(id); err != nil {
 		return err
-	}
-	if !ok {
-		return ErrNoMachine
-	}
-	if s := p.h.session(id); s != nil {
-		s.close()
 	}
 	p.h.auditNow("machine_revoked", id, "")
 	return nil

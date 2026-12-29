@@ -13,7 +13,7 @@ import (
 
 func TestTwoCirakOnLoopbackJoinLinkGoAwayAreRemovedAndMayJoinAgain(t *testing.T) {
 	r := newPairRig(t) // the main Cirak
-	r.p.gap = 48 * time.Hour
+	r.p.gap = 4000 * day
 	nodeDir := filepath.Join(t.TempDir(), "node") // the node's own state directory
 
 	join := func(code string) Joined {
