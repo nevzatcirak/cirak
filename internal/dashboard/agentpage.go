@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,8 @@ type agentPageView struct {
 	Merge        *mergeAskView
 	ChangesLabel string // "Changes, 3 files"; "" when the tab is not offered
 	ChangesTitle string // "Hopper changed 3 files"
+	// CHANGED-LINES-1: the file whose lines are open (the route /changes/<n>), nil on the tab alone
+	Open *changedFileView
 }
 
 // projectWriteWords are the second segments of the project's write templates; the gate never reads such a path as an agent's page (internal/console/gate.go keeps the same three).
@@ -46,15 +49,29 @@ func agentHref(project, ws, agent string) string {
 
 // splitAgentPath reads <project>/<workspace>/<agent>; ok is false for anything else.
 func splitAgentPath(rest string) (project, ws, agent string, ok bool) {
+	project, ws, agent, open, ok := splitAgentLinesPath(rest)
+	return project, ws, agent, ok && open < 0
+}
+
+// splitAgentLinesPath reads <project>/<workspace>/<agent>, open -1, or <project>/<workspace>/<agent>/changes/<n> (CHANGED-LINES-1), open n; ok is false for anything else.
+func splitAgentLinesPath(rest string) (project, ws, agent string, open int, ok bool) {
 	p := strings.Split(rest, "/")
-	if len(p) != 3 || !projectName(p[0]) || !pageAgentName.MatchString(p[1]) || !pageAgentName.MatchString(p[2]) {
-		return "", "", "", false
+	open = -1
+	if len(p) == 5 && p[3] == agentTabChanges {
+		n, good := changedLinesIndex(p[4])
+		if !good {
+			return "", "", "", 0, false
+		}
+		open, p = n, p[:3]
 	}
-	return p[0], p[1], p[2], true
+	if len(p) != 3 || !projectName(p[0]) || !pageAgentName.MatchString(p[1]) || !pageAgentName.MatchString(p[2]) {
+		return "", "", "", 0, false
+	}
+	return p[0], p[1], p[2], open, true
 }
 
 // agentPageOf finds the agent in the model and builds its page; ok is false when the project, the workspace or the agent is not there.
-func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws, agent, tab string) (*agentPageView, bool) {
+func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws, agent, tab string, open int) (*agentPageView, bool) {
 	for _, p := range m.Rows {
 		if p.Name != project {
 			continue
@@ -84,6 +101,18 @@ func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws
 				}
 				if tab == agentTabChanges && v.ChangesLabel != "" {
 					v.Tab = agentTabChanges
+				}
+				_, lines := d.projects.(ChangedLinesSource)
+				if v.Work != nil && v.Merge != nil && lines { // CHANGED-LINES-1: a file opens only where a request waits (agentAsk gives only one that waits), at its commit
+					for i := range v.Work.Changes {
+						v.Work.Changes[i].Href = v.Href + "/" + agentTabChanges + "/" + strconv.Itoa(i)
+					}
+				}
+				if open >= 0 {
+					if v.Work == nil || open >= len(v.Work.Changes) {
+						return nil, false
+					}
+					v.Tab, v.Open = agentTabChanges, d.openChangedFile(ctx, v, w.ID, a.Name, open)
 				}
 				switch {
 				case a.Running && v.Work != nil && v.Work.Open:

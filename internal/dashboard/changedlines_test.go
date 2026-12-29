@@ -1,0 +1,212 @@
+package dashboard
+
+import (
+	"context"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+	"unicode/utf8"
+)
+
+// CHANGED-LINES-1 (task #2551): one file's changed lines on the Changes tab, on a click only, at the waiting request's commit, cleaned, redacted, capped and escaped.
+
+type linesPages struct {
+	fakeProjectPages
+	mu  sync.Mutex
+	qs  []ChangedLinesQuery
+	ans ChangedLinesAnswer
+}
+
+func (l *linesPages) ChangedLines(_ context.Context, q ChangedLinesQuery) ChangedLinesAnswer {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.qs = append(l.qs, q)
+	return l.ans
+}
+
+func (l *linesPages) calls() []ChangedLinesQuery {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]ChangedLinesQuery(nil), l.qs...)
+}
+
+const linesHead = "0123456789abcdef0123456789abcdef01234567"
+
+// the agent's own key, a key that runs across lines, an e-mail address, markup, terminal escapes, direction and zero-width characters, a line far longer than a screen
+var hostileDiff = "@@ -1,4 +1,12 @@\n context line\n-<script>alert(1)</script>\n+</pre><img src=x onerror=alert(1)>\n+token := \"ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123\"\n" +
+	"+\x1b[31mred\x1b[0m ‮gnp.exe‬ zero​width\n+-----BEGIN RSA PRIVATE KEY-----\n+MIIEowIBAAKCAQEAsecretsecretsecret\n+-----END RSA PRIVATE KEY-----\n+mail elif@example.com\n" +
+	"+" + strings.Repeat("w", 3000) + "\n+safe line\n"
+
+func linesGet(t *testing.T, lp *linesPages, target string) (int, string, string) {
+	t.Helper()
+	o := Options{Projects: lp, Now: func() time.Time { return v2Now }}
+	w := httptest.NewRecorder()
+	NewHandlerOptions(fit2Source(fit2Model()), nil, o).ServeHTTP(w, httptest.NewRequest("GET", target, nil))
+	return w.Code, w.Body.String(), w.Header().Get("Cache-Control")
+}
+
+func linesRig(asks ...ProjectMergeAsk) *linesPages {
+	return &linesPages{fakeProjectPages: fakeProjectPages{m: fit3Model(asks...)}, ans: ChangedLinesAnswer{Head: linesHead, Status: "modified", Additions: 9, Deletions: 1, Patch: hostileDiff}}
+}
+
+func TestLinesEachFileOpensOnlyWhereARequestWaitsAndTheTabReadsNoLine(t *testing.T) {
+	lp := linesRig(fit3Ask("pending"))
+	code, body, _ := linesGet(t, lp, "/projects/login-keycloak/main/kindi?tab=changes")
+	if code != 200 {
+		t.Fatalf("%d", code)
+	}
+	for i, p := range []string{"internal/refusal.go", "internal/refusal_test.go", "x.go"} {
+		if want := `<a class="hrow-text" href="/projects/login-keycloak/main/kindi/changes/` + string(rune('0'+i)) + `">` + p + `</a>`; !strings.Contains(body, want) {
+			t.Errorf("the tab lacks %q", want)
+		}
+	}
+	if n := len(lp.calls()); n != 0 || strings.Contains(body, `<pre class="diff"`) {
+		t.Errorf("the tab read lines (%d reads): the lines are read on a click only", n)
+	}
+	// no waiting request, a request decided, or a source without the reader: no file opens
+	for name, l := range map[string]*linesPages{"no request": linesRig(), "declined": linesRig(fit3Ask("declined"))} {
+		if _, b, _ := linesGet(t, l, "/projects/login-keycloak/main/kindi?tab=changes"); strings.Contains(b, "/changes/0") {
+			t.Errorf("%s: a file opens", name)
+		}
+	}
+	o := Options{Projects: fakeProjectPages{m: fit3Model(fit3Ask("pending"))}, Now: func() time.Time { return v2Now }}
+	w := httptest.NewRecorder()
+	NewHandlerOptions(fit2Source(fit2Model()), nil, o).ServeHTTP(w, httptest.NewRequest("GET", "/projects/login-keycloak/main/kindi?tab=changes", nil))
+	if strings.Contains(w.Body.String(), "/changes/0") {
+		t.Error("a source without the reader offers a file to open")
+	}
+}
+
+func TestLinesAHostileDiffIsCleanedRedactedCutAndEscaped(t *testing.T) {
+	lp := linesRig(fit3Ask("pending"))
+	code, body, cache := linesGet(t, lp, "/projects/login-keycloak/main/kindi/changes/0?path=/etc/passwd&request=ffff")
+	if code != 200 || cache != "no-store" {
+		t.Fatalf("%d %q", code, cache)
+	}
+	qs := lp.calls()
+	if len(qs) != 1 || qs[0] != (ChangedLinesQuery{Project: "login-keycloak", WorkspaceID: fit2WS, Agent: "kindi", Request: askID, Path: "internal/refusal.go"}) {
+		t.Fatalf("the read: %+v (the path is the list's, never the request's)", qs)
+	}
+	for _, want := range []string{
+		`<section class="lines" aria-labelledby="lines-h"><h2 id="lines-h">internal/refusal.go</h2>`,
+		"As pushed, commit <code>0123456</code>, the one Merge brings",
+		`<pre class="diff" tabindex="0" aria-label="Changed lines of internal/refusal.go">`,
+		`<span class="ln del">-&lt;script&gt;alert(1)&lt;/script&gt;</span>`,
+		`<span class="ln add">&#43;&lt;/pre&gt;&lt;img src=x onerror=alert(1)&gt;</span>`,
+		`<span class="ln add">&#43;token := &#34;[redacted]&#34;</span>`,
+		`<span class="ln add">&#43;[redacted]</span><span class="ln add">&#43;[redacted]</span><span class="ln add">&#43;[redacted]</span>`, // the key across three lines: each line says so
+		`<span class="ln add">&#43;mail [redacted]</span>`,
+		`<span class="ln add">&#43;safe line</span>`,
+		`<span class="ln hunk">@@ -1,4 &#43;1,12 @@</span>`,
+		"5 lines hold a value that looks like a secret; it is hidden and shows as [redacted]. Open the file in VS Code to see it.",
+		"1 line is longer than 1,000 characters and cut.",
+		`<li class="hrow" aria-current="true"><a class="hrow-text" href="/projects/login-keycloak/main/kindi/changes/0">internal/refusal.go</a>`,
+		`data-merge="merge"`, // the request's Merge stands beside the lines it brings
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the open file lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"<script>alert", "<img src", "ghp_ABCDEF", "secretsecret", "elif@example.com", "\x1b", "‮", "‬", "​", strings.Repeat("w", 1001)} {
+		if strings.Contains(body, bad) {
+			t.Errorf("the page shows %q", bad)
+		}
+	}
+	if !strings.Contains(body, strings.Repeat("w", 999)+"…") {
+		t.Error("the long line is not cut at 1,000 characters with a mark")
+	}
+	if !utf8.ValidString(body) {
+		t.Error("the page is not valid UTF-8")
+	}
+}
+
+func TestLinesAFileWithNoLinesSaysWhyInOneSentence(t *testing.T) {
+	for word, want := range map[string]string{
+		"lines_moved": "The branch moved after the request was made", "lines_not_in_pull": "The pull request does not change this file at the request&#39;s commit.",
+		"lines_no_patch": "GitHub gives no lines for this file: a binary file, or a change too large for GitHub to show. Open it on GitHub.",
+		"lines_binary":   "A binary file changed; no byte of it is shown.", "lines_too_many_files": "more files than Cirak reads in one page",
+		"lines_credential": "did not accept the publishing token", "lines_unavailable": "GitHub could not be read just now.", "lines_some_new_word": "GitHub could not be read just now.",
+		"lines_no_request": "No request to merge waits for this agent",
+	} {
+		lp := linesRig(fit3Ask("pending"))
+		lp.ans = ChangedLinesAnswer{Word: word, Patch: hostileDiff}
+		_, body, _ := linesGet(t, lp, "/projects/login-keycloak/main/kindi/changes/1")
+		if !strings.Contains(body, want) || strings.Contains(body, `<pre class="diff"`) || strings.Contains(body, "onerror") {
+			t.Errorf("%s: the sentence %q, or lines shown", word, want)
+		}
+	}
+	// a file opened where no request waits says so, and nothing is read
+	lp := linesRig()
+	if _, body, _ := linesGet(t, lp, "/projects/login-keycloak/main/kindi/changes/0"); !strings.Contains(body, "No request to merge waits for this agent") || len(lp.calls()) != 0 {
+		t.Error("no request: no sentence, or a read")
+	}
+	// a cut patch says how much is not shown
+	lp = linesRig(fit3Ask("pending"))
+	lp.ans = ChangedLinesAnswer{Head: linesHead, Patch: "@@ -1 +1 @@\n+a\n", Cut: true, Size: 14 + 41*1024}
+	if _, body, _ := linesGet(t, lp, "/projects/login-keycloak/main/kindi/changes/0"); !strings.Contains(body, "The rest of this file&#39;s changes, 41 KiB, is not shown.") {
+		t.Error("the cut is not said")
+	}
+}
+
+func TestLinesAFileOutsideTheRepositoryIsInNoPullRequest(t *testing.T) {
+	m := fit2Model()
+	m.Changes = []FileChange{{Path: "/home/agent/.bashrc", Edits: 1, Added: 1}}
+	lp := linesRig(fit3Ask("pending"))
+	o := Options{Projects: lp, Now: func() time.Time { return v2Now }}
+	w := httptest.NewRecorder()
+	NewHandlerOptions(fit2Source(m), nil, o).ServeHTTP(w, httptest.NewRequest("GET", "/projects/login-keycloak/main/kindi/changes/0", nil))
+	if !strings.Contains(w.Body.String(), "The pull request does not change this file") || len(lp.calls()) != 0 {
+		t.Errorf("a file outside the repository: %d reads", len(lp.calls()))
+	}
+}
+
+func TestLinesTheRouteTakesOnlyAPlaceInTheList(t *testing.T) {
+	lp := linesRig(fit3Ask("pending"))
+	for _, p := range []string{"3", "49", "50", "00", "01", "-1", "+1", "x", "1x", "", "0/1"} {
+		if code, _, _ := linesGet(t, lp, "/projects/login-keycloak/main/kindi/changes/"+p); code != 404 {
+			t.Errorf("/changes/%s = %d", p, code)
+		}
+	}
+	for _, p := range []string{"/projects/login-keycloak/main/kindi/lines/0", "/projects/login-keycloak/main/kindi/changes", "/projects/login-keycloak/main/nobody/changes/0"} {
+		if code, _, _ := linesGet(t, lp, p); code != 404 {
+			t.Errorf("%s = %d", p, code)
+		}
+	}
+	if n := len(lp.calls()); n != 0 {
+		t.Errorf("%d reads for routes that name no file", n)
+	}
+	for in, want := range map[string]int{"0": 0, "9": 9, "10": 10, "49": 49} {
+		if n, ok := changedLinesIndex(in); !ok || n != want {
+			t.Errorf("%s: %d %v", in, n, ok)
+		}
+	}
+}
+
+func TestLinesRedactionMarksEveryLineAValueCovers(t *testing.T) {
+	d := fit2Dash(t)
+	s, n := d.redactPatch("@@\n+a\n+-----BEGIN PRIVATE KEY-----\n+abc\n-def\n ghi\n+-----END PRIVATE KEY-----\n+z")
+	if want := "@@\n+a\n+[redacted]\n+[redacted]\n-[redacted]\n [redacted]\n+[redacted]\n+z"; s != want || n != 5 {
+		t.Errorf("%q %d", s, n)
+	}
+	if s, n := d.redactPatch("+nothing here\n"); n != 0 || s != "+nothing here\n" {
+		t.Errorf("%q %d", s, n)
+	}
+}
+
+func TestLinesTheFileIsReadByItsWholePathNotByWhatThePageShows(t *testing.T) {
+	long := "internal/" + strings.Repeat("deep/", 30) + "elif@example.com.go"
+	m := fit2Model()
+	m.Changes = []FileChange{{Path: "/work/kindi/" + long, Edits: 1, Added: 1}}
+	lp := linesRig(fit3Ask("pending"))
+	o := Options{Projects: lp, Now: func() time.Time { return v2Now }}
+	w := httptest.NewRecorder()
+	NewHandlerOptions(fit2Source(m), nil, o).ServeHTTP(w, httptest.NewRequest("GET", "/projects/login-keycloak/main/kindi/changes/0", nil))
+	if qs := lp.calls(); len(qs) != 1 || qs[0].Path != long {
+		t.Fatalf("the read's path: %+v", qs)
+	}
+	if strings.Contains(w.Body.String(), "elif@example.com") { // the page shows the path cleaned, redacted and cut, as the tab does
+		t.Error("the page shows the path's e-mail address")
+	}
+}

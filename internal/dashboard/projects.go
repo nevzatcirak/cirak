@@ -193,12 +193,12 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		name, agentWS, agentName := "", "", ""
+		name, agentWS, agentName, open := "", "", "", -1
 		if one {
 			name = strings.TrimPrefix(r.URL.Path, projectsPrefix)
-			if strings.Contains(name, "/") { // CONSOLE-S4: /projects/<project>/<workspace>/<agent> is the page of one agent
+			if strings.Contains(name, "/") { // CONSOLE-S4: /projects/<project>/<workspace>/<agent> is the page of one agent; CHANGED-LINES-1: .../changes/<n> opens one file's lines
 				var ok bool
-				if name, agentWS, agentName, ok = splitAgentPath(name); !ok {
+				if name, agentWS, agentName, open, ok = splitAgentLinesPath(name); !ok {
 					http.NotFound(w, r)
 					return
 				}
@@ -233,7 +233,7 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 				v.HostText = "The memory limits of the running workspaces may add up to " + strconv.Itoa(clampInt(m.HostMemoryMiB, 0, 1<<30)) + " MiB (workspace.host_memory_mib)."
 			}
 			if one && agentName != "" {
-				ap, ok := d.agentPageOf(r.Context(), m, name, agentWS, agentName, r.URL.Query().Get("tab"))
+				ap, ok := d.agentPageOf(r.Context(), m, name, agentWS, agentName, r.URL.Query().Get("tab"), open)
 				if !ok {
 					http.NotFound(w, r)
 					return
@@ -352,7 +352,8 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
 {{else if .Agent}}{{with .Agent}}{{if .Tab}}<p class="back"><a href="{{.Href}}">{{.Name}}</a></p>
 <h1 id="h-main" class="agent-big">{{.ChangesTitle}}</h1>
-{{with .Work}}{{if .Answer}}<p class="agent-sum">{{.Answer}}</p>{{end}}{{if .Changes}}<ul class="hrows agent-rows" aria-label="Changed files">{{range .Changes}}<li class="hrow"><span class="hrow-text">{{.Path}}</span>{{if .Value}}<span class="hrow-when">{{.Value}}</span>{{end}}</li>{{end}}</ul>{{end}}{{if .ChangesMore}}<p class="label">{{.ChangesMore}} more files are not listed.</p>{{end}}{{end}}
+{{with .Work}}{{if .Answer}}<p class="agent-sum">{{.Answer}}</p>{{end}}{{end}}{{with .Open}}<section class="lines" aria-labelledby="lines-h"><h2 id="lines-h">{{.Path}}</h2>{{if .Commit}}<p class="label">As pushed, commit <code>{{.Commit}}</code>, the one Merge brings</p>{{end}}{{if .Sentence}}<p>{{.Sentence}}</p>{{end}}{{if .Lines}}<pre class="diff" tabindex="0" aria-label="Changed lines of {{.Path}}">{{range .Lines}}<span class="{{.Class}}">{{.Text}}</span>{{end}}</pre>{{end}}{{range .Notes}}<p class="label">{{.}}</p>{{end}}</section>{{end}}{{$open := .Open}}
+{{with .Work}}{{if .Changes}}<ul class="hrows agent-rows" aria-label="Changed files">{{range $i, $c := .Changes}}<li class="hrow"{{if and $open (eq $open.Index $i)}} aria-current="true"{{end}}>{{if $c.Href}}<a class="hrow-text" href="{{$c.Href}}">{{$c.Path}}</a>{{else}}<span class="hrow-text">{{$c.Path}}</span>{{end}}{{if $c.Value}}<span class="hrow-when">{{$c.Value}}</span>{{end}}</li>{{end}}</ul>{{end}}{{if .ChangesMore}}<p class="label">{{.ChangesMore}} more files are not listed.</p>{{end}}{{end}}
 {{else}}<p class="back"><a href="/">Back to home</a></p>
 <header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="88" height="88">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{if .Craft}}<p class="agent-line">{{.Craft}}, in <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{else}}<p class="agent-line">In <a href="{{.ProjectHref}}">{{.Project}}</a></p>{{end}}<p class="agent-state">{{.State}}{{if .LastISO}}. Last ran <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div></header>
 {{if .ChangesLabel}}<nav class="agent-tabs" aria-label="{{.Name}}"><a href="{{.Href}}" aria-current="page">What it did</a><a href="{{.Href}}?tab=changes">{{.ChangesLabel}}</a></nav>{{end}}
