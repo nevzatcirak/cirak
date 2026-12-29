@@ -20,18 +20,17 @@ everything runs inside a WSL2 Linux distribution.
 
 ## 1. Install
 
-The first public tag is **v0.1.0**. The GitHub release assets and the four channels below exist from that tag; the
-repository rename to `nevzatcirak/cirak` is a maintainer step done last (ADR-026 §2.4). Until then use §1.5 (build
-from source).
+Until **v0.1.0** there are only release candidates. They install with `install.sh` (§1.1); put the newest tag from the
+[releases page](https://github.com/nevzatcirak/cirak/releases) in both places. The other channels below work from v0.1.0 on.
 
 ### 1.1 `install.sh` (GitHub Releases)
 
 Download and inspect the released script (the page also shows the `curl | sh` form):
 
 ```sh
-curl -fsSL https://github.com/nevzatcirak/cirak/releases/latest/download/install.sh -o install.sh
+curl -fsSL https://github.com/nevzatcirak/cirak/releases/download/v0.1.0-rc.26/install.sh -o install.sh
 less install.sh
-sh install.sh
+sh install.sh --version v0.1.0-rc.26
 ```
 
 The script installs `$HOME/.local/bin/cirak` by default, or `/usr/local/bin/cirak` with `--system` (sudo only for
@@ -49,7 +48,7 @@ cosign bundle of `checksums.txt` when `cosign` is on the PATH; a mismatch or a f
 sha256sum --ignore-missing -c checksums.txt
 cosign verify-blob \
   --bundle checksums.txt.sigstore.json \
-  --certificate-identity "https://github.com/nevzatcirak/cirak/.github/workflows/release.yml@refs/tags/v0.1.0" \
+  --certificate-identity "https://github.com/nevzatcirak/cirak/.github/workflows/release.yml@refs/tags/v0.1.0-rc.26" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   checksums.txt
 gh attestation verify cirak_linux_amd64.tar.gz -R nevzatcirak/cirak   # optional, needs gh
@@ -302,7 +301,7 @@ releases it (ADR-021 D14 Q3): the restart does not do that for you. `cirak statu
 in-flight executions` and the refusal of `stop`/`restart` names the class and prints the exact command, for example
 `cirak admin release-guard --session claudecode:<uuid> --execution <execution_id> --ticket TICKET --socket <admin socket>` (run it as the service user;
 `TICKET` is a label you choose; `--socket` defaults to `CIRAK_ADMIN_SOCKET`, then `writer.admin_socket` of the configuration, so it can be left out where the shell sees the configuration; when no source gives a socket the command says which ones it tried).
-`cirak upgrade --channel rc` takes the **newest published rc** (the release list from the GitHub API, no token; the release is then verified exactly like any other, and its signature must name that tag); `--channel stable` (the default) is the latest release. `--if-idle` installs only when nothing is in flight and no guard is held, otherwise it **skips** (exit 0, printed and audited) and never forces or asks. **`cirak autoupdate on [--channel stable|rc]`** (off by default) installs a daily systemd user timer (a launchd agent on macOS) that runs exactly `cirak upgrade --channel <c> --if-idle`; a start that fails its post-start check is rolled back to the previous binary, as for any upgrade. `cirak autoupdate status` and `off` read and remove it. `cirak upgrade` refuses to run as root, or as a user other than the owner of the configured service, unless root passes `--allow-root`: a root run would replace root's own binary and start root's own unit (`--check` and `--dry-run` stay available). The list is a snapshot as of the child's exit; the release re-checks live that the child exited and
+`cirak upgrade --channel rc` takes the **newest published rc** (the release list from the GitHub API, no token, read in small pages of 3 releases, the newest first, at most 10 pages, usually one; if it cannot be read, the error says `cirak upgrade --version vX.Y.Z-rc.N`; the release is then verified exactly like any other, and its signature must name that tag); `--channel stable` (the default) is the latest release. `--if-idle` installs only when nothing is in flight and no guard is held, otherwise it **skips** (exit 0, printed and audited) and never forces or asks. **`cirak autoupdate on [--channel stable|rc]`** (off by default) installs a daily systemd user timer (a launchd agent on macOS) that runs exactly `cirak upgrade --channel <c> --if-idle`; a start that fails its post-start check is rolled back to the previous binary, as for any upgrade. `cirak autoupdate status` and `off` read and remove it. `cirak upgrade` refuses to run as root, or as a user other than the owner of the configured service, unless root passes `--allow-root`: a root run would replace root's own binary and start root's own unit (`--check` and `--dry-run` stay available). The list is a snapshot as of the child's exit; the release re-checks live that the child exited and
 its process group is empty. **After a successful release the run no longer counts in flight and is no longer listed**, so the restart
 proceeds without `--force`. `--force` still overrides, and then drops the memory-only guard without that check. A child that may still be
 alive (a running one, one whose exit is unknown, or one whose process group is not empty) is never listed as exited and keeps the plain
@@ -617,9 +616,9 @@ Cirak at a Windows-side OpenCode binary.
 After the v0.1.0 release exists (the channels are release assets; before then build from source):
 
 ```sh
-curl -fsSL https://github.com/nevzatcirak/cirak/releases/latest/download/install.sh -o install.sh
+curl -fsSL https://github.com/nevzatcirak/cirak/releases/download/v0.1.0-rc.26/install.sh -o install.sh
 less install.sh
-sh install.sh                 # $HOME/.local/bin/cirak; "sh install.sh --system" uses /usr/local/bin and sudo
+sh install.sh --version v0.1.0-rc.26   # $HOME/.local/bin/cirak; "sh install.sh --system" uses /usr/local/bin and sudo
 export PATH="$HOME/.local/bin:$PATH"   # if the installer says the directory is not on PATH
 cirak version
 ```

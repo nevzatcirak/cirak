@@ -1,45 +1,36 @@
 # Security policy
 
-Cirak is a local-first MCP bridge for coding-agent sessions. Security reports are welcome and should be handled
-privately.
+Found a security problem in Cirak? Please tell us privately, not in a public issue.
 
 ## Report a vulnerability
 
-Use **GitHub private vulnerability reporting**:
-
 1. Open the repository's **Security** tab.
 2. Choose **Report a vulnerability**.
-3. Describe the issue with the affected version/commit, platform, a minimal reproduction, and the impact.
+3. Say which version or commit you used, on which system, how to reproduce it in the fewest steps, and what an attacker gains.
 
-Do **not** open a public issue for a suspected vulnerability, and do not include tokens, passwords, private keys,
-session contents, or provider credentials in the report. If a proof of concept needs a secret, describe how to
-reproduce it without the value.
+Do not put a token, a password, a private key, the contents of a session or a provider's login in the report. If the problem needs a secret to show, say how to reproduce it without the value.
 
-There is no security email address for this project. Private vulnerability reporting is the only supported channel.
+This is the only way to report a vulnerability: the project has no security mail address.
 
 ## Supported versions
 
-Only the **latest minor of the latest release** is supported (ADR-026 §5.3). Older lines may receive no fix, and no
-backport is promised.
+Until v0.1.0, only the newest release candidate gets fixes.
 
 | Version | Supported |
 |---|---|
-| 0.1.x (latest minor) | Yes |
-| < 0.1.0 | No |
+| the newest release candidate of 0.1.0 | Yes |
+| older release candidates | No |
 
-The supported platforms are linux/amd64 and linux/arm64 with the tested OpenCode version (1.19.4). darwin builds are
-experimental and core-features-only; Windows is not supported.
+Cirak is supported on Linux (x86-64 and ARM64). macOS builds are experimental; Windows is not supported (use WSL2).
 
-## Response expectations
+## What to expect
 
-Cirak is maintained by a single person on a **best-effort** basis. There is **no SLA**, no guaranteed acknowledgement
-time, and no guaranteed fix time. Reports are triaged as time allows; a confirmed issue is fixed in the next release
-when practical. Please allow a reasonable coordinated-disclosure window before publishing details. Credit is given on
-request.
+Cirak is maintained by one person, as time allows. There is no promised time for an answer or a fix. A confirmed problem is fixed in the next release when that is practical. Please give it a reasonable time before you publish the details; you are credited if you wish.
 
 ## Scope
 
-In scope: the `cirak` binary and its MCP surface, `install.sh`, the configuration file/`init`/`doctor`/`config check`
-paths, the read-only dashboard, the packaging unit/scripts, and this documentation. Out of scope: vulnerabilities in
-OpenCode, Claude/Claude Code, the operating system, a reverse proxy, or a provider API; report those upstream. The
-security model and its known limits are described in the README, `docs/CONTRACTS.md`, and ADR-006/ADR-009/ADR-010.
+In scope: the `cirak` program and what Claude can reach through it, `install.sh`, the configuration and the `init`, `doctor` and `config check` commands, the console, the packaged service files, and this documentation.
+
+Out of scope: problems in OpenCode, Claude or Claude Code, the operating system, a reverse proxy or a sign-in provider: please report those to their makers.
+
+How Cirak protects what it holds, and where that stops, is written down for developers in [docs/CONTRACTS.md](docs/CONTRACTS.md).

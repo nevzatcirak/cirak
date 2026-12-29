@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/crafts"
 )
 
 // SHARE-2 (task #2048, ADR-022 A2 section 6, slice 3 second PR): the project's page lists its workspaces with their agents: the name, the directory in the container's own terms, the
@@ -50,6 +52,8 @@ func safeBranch(b string) string {
 
 type projAgentView struct {
 	Name, Directory, Branch, Running, LastRun string
+	// Gloss (D169) is what a craft name does in a few English words, so that a person who reads no Turkish knows it; "" for any other name. It is shown once, beside the name in this table.
+	Gloss string
 	// Archive (AGENT-ARCHIVE-BTN) is what the Archive column says: "button" (a stopped workspace, an agent of its own directory), or a sentence; "" when the column is not shown.
 	Archive string
 }
@@ -97,7 +101,7 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool) []projWSV
 			if !pageAgentName.MatchString(a.Name) || !pageDir.MatchString(a.Directory) {
 				continue
 			}
-			av := projAgentView{Name: a.Name, Directory: a.Directory, Branch: safeBranch(a.Branch), Running: "no", LastRun: "no run yet"}
+			av := projAgentView{Name: a.Name, Gloss: crafts.Gloss(a.Name), Directory: a.Directory, Branch: safeBranch(a.Branch), Running: "no", LastRun: "no run yet"}
 			if av.Branch == "" {
 				av.Branch = "unknown"
 			}

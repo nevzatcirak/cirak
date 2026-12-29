@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/crafts"
 	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
 	"github.com/nevzatcirak/cirak/internal/reasontext"
@@ -103,6 +104,9 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 		var wdir string
 		var werr error
 		if a.Project != "" {
+			if a.Agent == "" { // D169: a new agent with no name is a craft of the list chosen by the title's plain words (the source knows which names are free)
+				ctx = WithAgentTitle(ctx, a.Title)
+			}
 			if pn, ok := c.ws.(ProjectNamedWorkspaces); ok {
 				wdir, wsID, view, werr = pn.ProjectNamedWorkDir(ctx, root.Path, a.Workspace, a.Agent, a.Subdirectory)
 			} else if pa, ok := c.ws.(ProjectAgentWorkspaces); ok && (a.Workspace == "" || a.Workspace == "main") {
@@ -203,6 +207,9 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	if a.Project != "" {
 		out.Root = ""
 		out.Workspace = workspaceInfoOf(wsID, view)
+		if a.Agent == "" && crafts.Gloss(out.Workspace.Agent) != "" {
+			out.Workspace.NameNote = nameNote(out.Workspace.Agent) // D169: never a failure, only what the Bridge chose and that Chat may choose
+		}
 	}
 	ev.created = true
 	c.reg.finish(keyHash, rec, out, nil)
