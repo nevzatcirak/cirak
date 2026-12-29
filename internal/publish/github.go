@@ -350,7 +350,7 @@ func (g *GitHub) find(ctx context.Context, tok []byte, rem projects.Remote, bran
 	return n, ""
 }
 
-// countOpen counts the open pull requests whose head is a branch below cirak/ of the project's own repository that the record lists (A3 section 5, FIX-2130 P3-3). complete is false when GitHub has
+// countOpen counts the open pull requests whose head is a branch the record lists (D168: by the record, not by a prefix) of the project's own repository that the record lists (A3 section 5, FIX-2130 P3-3). complete is false when GitHub has
 // more open pull requests than one page: they are not counted, and the caller fails closed.
 func (g *GitHub) countOpen(ctx context.Context, tok []byte, rem projects.Remote, listed map[string]bool) (n int, complete bool, word string) {
 	pulls, more, w := g.list(ctx, tok, rem, "")
@@ -361,7 +361,7 @@ func (g *GitHub) countOpen(ctx context.Context, tok []byte, rem projects.Remote,
 		return 0, false, ""
 	}
 	for _, p := range pulls {
-		if strings.HasPrefix(p.Head.Ref, "cirak/") && listed[p.Head.Ref] && ownHead(p, rem, p.Head.Ref) {
+		if ValidBranch(p.Head.Ref) && listed[p.Head.Ref] && ownHead(p, rem, p.Head.Ref) {
 			n++
 		}
 	}

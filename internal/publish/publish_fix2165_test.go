@@ -60,7 +60,7 @@ func TestAPublishedCommitThatNobodyHasAnyMoreIsABaseLost(t *testing.T) {
 	}
 	r.forgetPublishedObjects()
 	// GitHub lost the branch's objects too, but the ref still names the same commit: the record and the remote agree and the object is nowhere
-	git(t, r.remote, "update-ref", "-d", "refs/heads/cirak/main/a1")
+	git(t, r.remote, "update-ref", "-d", "refs/heads/feat/cirak-main")
 	git(t, r.remote, "reflog", "expire", "--expire=now", "--all")
 	git(t, r.remote, "prune", "--expire=now")
 	if err := saveRecord(r.reg, "proj", r.req().WorkspaceID, "main", "a1", func(e *entry) { e.Commit = t1 }, time.Now()); err != nil {
@@ -71,7 +71,7 @@ func TestAPublishedCommitThatNobodyHasAnyMoreIsABaseLost(t *testing.T) {
 	if _, err := r.pub.Publish(context.Background(), r.req()); err != nil {
 		t.Fatalf("a record whose branch was deleted on GitHub must not stick: %v", err)
 	}
-	if got := r.remoteRef("refs/heads/cirak/main/a1"); got == "" {
+	if got := r.remoteRef("refs/heads/feat/cirak-main"); got == "" {
 		t.Error("nothing was pushed")
 	}
 }
@@ -91,10 +91,10 @@ func TestARewrittenBranchHasAWayOutInWords(t *testing.T) {
 	if word(err) != WordNotDescendant {
 		t.Fatalf("%q", word(err))
 	}
-	if !strings.Contains(err.Sentence(), "delete the branch cirak/<workspace>/<agent> on GitHub") {
+	if !strings.Contains(err.Sentence(), "delete the branch the Bridge made for it on GitHub") {
 		t.Errorf("the sentence names no way out: %q", err.Sentence())
 	}
-	git(t, r.remote, "update-ref", "-d", "refs/heads/cirak/main/a1")
+	git(t, r.remote, "update-ref", "-d", "refs/heads/feat/cirak-main")
 	r.madeBy(func(t *testing.T, r *rig, p string) {
 		git(t, r.agent, "bundle", "create", p, "refs/heads/cirak/a1", "--not", "--remotes=origin")
 	})
@@ -152,7 +152,7 @@ func TestTheCloneCannotFillWithPublishedBranches(t *testing.T) {
 	if _, err := r.pub.Publish(context.Background(), r.req()); word(err) != WordCloneFull {
 		t.Fatalf("%q", word(err))
 	}
-	if got := r.remoteRef("refs/heads/cirak/main/a1"); got != "" {
+	if got := r.remoteRef("refs/heads/feat/cirak-main"); got != "" {
 		t.Errorf("pushed: %q", got)
 	}
 	c.CloneMaxBytes = 1 << 30
@@ -209,7 +209,7 @@ func TestACommitThatInflatesOverTheBoundIsRefused(t *testing.T) {
 	if word(err) != WordTooBig {
 		t.Fatalf("refused with %q", word(err))
 	}
-	if got := r.remoteRef("refs/heads/cirak/main/a1"); got != "" {
+	if got := r.remoteRef("refs/heads/feat/cirak-main"); got != "" {
 		t.Errorf("pushed: %q", got)
 	}
 }

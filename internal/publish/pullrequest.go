@@ -155,6 +155,9 @@ func (q Request) hashes() (k, in string) {
 		h.Write([]byte(f))
 		h.Write([]byte{0})
 	}
+	if q.Type != "" { // D168: a type asked for is part of the request; none asked leaves every hash as it was
+		h.Write([]byte("type\x00" + q.Type + "\x00"))
+	}
 	if q.PR != nil {
 		for _, f := range []string{"pr", q.PR.Title, q.PR.Body, strconv.FormatBool(q.PR.Draft)} {
 			h.Write([]byte(f))

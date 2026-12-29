@@ -183,8 +183,14 @@ type run struct {
 	waiting bool
 	// BUG-UNKNOWN-BUSY (#993): the history read failure classes already logged for this run (a probe repeats every interval). Guarded by mu.
 	historyFailuresLogged map[string]bool
+	// CONSOLE-S5a: the manager to tell when the state changes, the title the native session had when the run began, and the state last told. Guarded by mu.
+	mgr     *Manager
+	title   string
+	emitted string
 }
 type Manager struct {
+	// observer is told of every change of an execution's state (SetObserver).
+	observer atomic.Pointer[func(Event)]
 	// waits counts the wait_execution calls in flight (ADR-034 S1); at most MaxWaits.
 	waits atomic.Int32
 	// waitLoops counts the snapshot iterations of all waits (a busy poll would make it grow with time; tests only).
@@ -540,7 +546,7 @@ retry:
 	// The epoch armed BEFORE the prompt is submitted: if the instance is replaced before the native write
 	// lands, the run carries the old epoch and stays unverifiable (A1.3(c)).
 	submitEpoch := m.admissionEpoch(ctx)
-	x := &run{native: session, runner: r, model: spec.Model, agent: spec.Agent, op: make(chan struct{}, 1), directory: directory, canonicalDirectory: canonical, workspace: workspace, submitEpoch: submitEpoch, view: Execution{ID: id, SessionID: "opencode:" + session, MessageID: messageID(), Model: spec.Model, Agent: spec.Agent, State: "submitting", Started: now, Updated: now}}
+	x := &run{native: session, runner: r, model: spec.Model, agent: spec.Agent, op: make(chan struct{}, 1), directory: directory, canonicalDirectory: canonical, workspace: workspace, submitEpoch: submitEpoch, mgr: m, view: Execution{ID: id, SessionID: "opencode:" + session, MessageID: messageID(), Model: spec.Model, Agent: spec.Agent, State: "submitting", Started: now, Updated: now}}
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -555,6 +561,9 @@ retry:
 	m.wg.Add(1)
 	m.mu.Unlock()
 	initial := snapshot(x.view)
+	x.mu.Lock()
+	x.emitLocked() // the first state, submitting
+	x.mu.Unlock()
 	go m.work(x, prompt)
 	return initial, false, nil
 }
@@ -615,6 +624,9 @@ func (m *Manager) work(x *run, prompt string) {
 	// detects observed replacements, not an atomic lease on native path lookup.
 	meta, err := x.runner.Get(ctx, x.native)
 	if err == nil {
+		x.mu.Lock()
+		x.title = meta.Title // for the observer only (the History store cleans and bounds it)
+		x.mu.Unlock()
 		// V2: any failure, including a check that does not complete, finalizes the
 		// run as never submitted (Prompt is not invoked before this point).
 		err = validateSession(ctx, x, meta)
