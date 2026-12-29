@@ -119,8 +119,9 @@ var Keys = []Key{
 	{Path: "workspace.default_template", Env: "CIRAK_WORKSPACE_DEFAULT_TEMPLATE", Guarded: true},
 	// ADR-038 A1 CS2: lets the editor of a workspace be reached (code-server started on the first connection, reached through the wrapper's relay exec). Off by default.
 	{Path: "workspace.code_server_exec_relay", Env: "CIRAK_WORKSPACE_CODE_SERVER_EXEC_RELAY", Kind: Bool, Guarded: true, Default: "0"},
-	{Path: "workspace.host_disk_gib", Env: "CIRAK_WORKSPACE_HOST_DISK_GIB", Kind: Int, Guarded: true},     // SPLIT-1 (ADR-022 A2 5.4): the most the disk_gib of the workspaces that are not deleted may add up to; unset = the state directory's file system size less 10 GiB
-	{Path: "workspace.host_memory_mib", Env: "CIRAK_WORKSPACE_HOST_MEMORY_MIB", Kind: Int, Guarded: true}, // LIMITS-1 (ADR-022 A2 5.4): the most the memory limits of the running workspaces may add up to; unset = three quarters of the host's memory, read at start-up
+	{Path: "workspace.start_min_free_gib", Env: "CIRAK_WORKSPACE_START_MIN_FREE_GIB", Kind: Int, Guarded: true}, // START-SPACE (ADR-038 7.6, task #2505): the free space a Start of an existing workspace needs, 1 to 64 GiB; unset: 2
+	{Path: "workspace.host_disk_gib", Env: "CIRAK_WORKSPACE_HOST_DISK_GIB", Kind: Int, Guarded: true},           // SPLIT-1 (ADR-022 A2 5.4): the most the disk_gib of the workspaces that are not deleted may add up to; unset = the state directory's file system size less 10 GiB
+	{Path: "workspace.host_memory_mib", Env: "CIRAK_WORKSPACE_HOST_MEMORY_MIB", Kind: Int, Guarded: true},       // LIMITS-1 (ADR-022 A2 5.4): the most the memory limits of the running workspaces may add up to; unset = three quarters of the host's memory, read at start-up
 	// SECRETS-KEY (D98): opens the secrets gate of ADR-038 A2 section 5 for the docker provider. Off by default; turn it on only after the two probes of the W7 runbook.
 	{Path: "workspace.profile_secrets", Env: "CIRAK_WORKSPACE_PROFILE_SECRETS", Kind: Bool, Guarded: true, Default: "0"},
 	// ADR-038 A1 RG1: the global registry allowlist (hosts) and the operator's own registries (a JSON array of {host, credential_file}; a credential is only a file reference).
@@ -152,6 +153,7 @@ var Keys = []Key{
 	{Path: "console.login_providers", Env: "CIRAK_CONSOLE_LOGIN_PROVIDERS", Guarded: true},                                                 // LOGIN-L1: a JSON array of one provider (issuer, client_id, client_secret_file, identities); the secret is a file, never a value
 	{Path: "console.login_settings_file", Env: "CIRAK_CONSOLE_LOGIN_SETTINGS_FILE", Guarded: true, AbsPath: true},                          // LOGIN-L2b-3 (D161): the provider's settings written by the console (the secret is in `<it>.secret`); the other source than console.login_providers
 	{Path: "console.login_allow_private_issuer", Env: "CIRAK_CONSOLE_LOGIN_ALLOW_PRIVATE_ISSUER", Kind: Bool, Guarded: true, Default: "0"}, // LOGIN-L2b-3 FIX-2269: the operator's own config may name a provider on a private address (never a provider typed in the console)
+	{Path: "console.trusted_proxies", Env: "CIRAK_CONSOLE_TRUSTED_PROXIES", Kind: List, List: Comma, Guarded: true},                        // FIRST-LOGIN (D191): the reverse proxies whose forwarded address counts for the password sign-in
 	{Path: "console.password_dir", Env: "CIRAK_CONSOLE_PASSWORD_DIR", Guarded: true, AbsPath: true},                                        // FIRST-LOGIN (D188): the 0700 directory of the console's password sign-in from a setup code; never beside a provider
 	{Path: "console.login_state_file", Env: "CIRAK_CONSOLE_LOGIN_STATE_FILE", Guarded: true, AbsPath: true},                                // LOGIN-L2: the file that holds the provider's state (draft, tested, on) and the reset's mark
 	{Path: "console.agent_workspaces", Env: "CIRAK_CONSOLE_AGENT_WORKSPACES", Guarded: true},                                               // D78: a JSON array of objects, kept as one string

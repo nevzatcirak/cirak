@@ -177,9 +177,9 @@ func TestS1PlacesAndSectionsWithEverySource(t *testing.T) {
 		{"projects", "Home=/,Projects=/projects*,History=/history,Settings=/settings", "Projects=/projects*,Workspaces=/workspaces"},
 		{"workspaces", "Home=/,Projects=/projects*,History=/history,Settings=/settings", "Projects=/projects,Workspaces=/workspaces*"},
 		{"sessions", "Home=/,Projects=/projects,History=/history*,Settings=/settings", "Day by day=/history,Sessions=/sessions*,Executions=/executions,Audit=/audit"},
-		{"profiles", "Home=/,Projects=/projects,History=/history,Settings=/settings*", "Settings=/settings,Profiles=/profiles*,Sign-in=/signin,Publishing=/settings/publishing,Health=/health"},
-		{"signin", "Home=/,Projects=/projects,History=/history,Settings=/settings*", "Settings=/settings,Profiles=/profiles,Sign-in=/signin*,Publishing=/settings/publishing,Health=/health"},
-		{"health", "Home=/,Projects=/projects,History=/history,Settings=/settings*", "Settings=/settings,Profiles=/profiles,Sign-in=/signin,Publishing=/settings/publishing,Health=/health*"},
+		{"profiles", "Home=/,Projects=/projects,History=/history,Settings=/settings*", "Settings=/settings,Accounts for agents=/profiles*,Sign-in=/signin,Publishing=/settings/publishing,Health=/health"},
+		{"signin", "Home=/,Projects=/projects,History=/history,Settings=/settings*", "Settings=/settings,Accounts for agents=/profiles,Sign-in=/signin*,Publishing=/settings/publishing,Health=/health"},
+		{"health", "Home=/,Projects=/projects,History=/history,Settings=/settings*", "Settings=/settings,Accounts for agents=/profiles,Sign-in=/signin,Publishing=/settings/publishing,Health=/health*"},
 		{"", "Home=/,Projects=/projects,History=/history,Settings=/settings", ""}, // the extension and worker pages: no current place
 	} {
 		if got := str(navPlaces(c.active, true, true, true, true)); got != c.places {

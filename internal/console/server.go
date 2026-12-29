@@ -53,8 +53,12 @@ func Open(cfg Config, serviceUID uint32) (*Server, error) {
 		if err != nil {
 			return nil, err
 		}
-		pw.StartCode()
+		if c := pw.StartCode(); c != "" && len(cfg.TrustedProxies) == 0 { // D191: the first start says what to do behind a proxy
+			slog.Info("console password sign-in: if a reverse proxy sits in front of this console, set console.trusted_proxies (CIRAK_CONSOLE_TRUSTED_PROXIES) to its address before you open the page: " +
+				"without it every visitor behind the proxy is counted as one address, so a person outside can burn the setup code again and again and the owner is refused with them. With no proxy, ignore this line.")
+		}
 		opts.Password = pw
+		opts.TrustedProxies = cfg.TrustedProxies
 	}
 	gate, err := NewGate(opts)
 	if err != nil {

@@ -147,12 +147,15 @@ func TestTheNodeServesItsPageAndPrintsTheSetupCodeAndNothingElse(t *testing.T) {
 	if c, _ := get("example.com"); c != 421 {
 		t.Errorf("a Host of another name: %d", c)
 	}
-	m := regexp.MustCompile(`Setup code: ([A-Z2-7]{4}(?:-[A-Z2-7]{4}){4})`).FindStringSubmatch(logs.String())
+	m := regexp.MustCompile(`setup code: ([A-Z2-7]{4}(?: [A-Z2-7]{4}){4})`).FindStringSubmatch(logs.String())
 	if m == nil {
 		t.Fatalf("no setup code in the log:\n%s", logs.String())
 	}
+	if n := strings.Count(logs.String(), "setup code: "); n != 1 {
+		t.Errorf("the code is in the log %d times, want once", n)
+	}
 	want, _ := os.ReadFile(filepath.Join(dir, "setup-code"))
-	if strings.ReplaceAll(m[1], "-", "") != string(want) {
+	if m[1] != strings.TrimSpace(string(want)) {
 		t.Errorf("the log's code is not the file's")
 	}
 	// a second start on the same address refuses and changes nothing

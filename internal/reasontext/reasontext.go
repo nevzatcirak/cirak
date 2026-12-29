@@ -23,6 +23,8 @@ type Detail struct {
 	Quota            string // "count", "free" or "starts"; "" when not known
 	Count, Max       int
 	FreeGiB, NeedGiB int64
+	// ForStart says the free-space bound of a Quota "free" is the one of a Start of an existing workspace (START-SPACE), not the larger one of a Create.
+	ForStart bool
 }
 
 // Quota kinds.
@@ -138,6 +140,8 @@ func quota(d *Detail) string {
 			n = fmt.Sprintf("%d workspaces, which is", d.Max)
 		}
 		return "too many workspaces were started in the last hour: " + n + " the most the lifecycle file's workspace_start_per_hour allows. To go on: try again later (a start counts for one hour), or have the operator raise workspace_start_per_hour. Nothing was started"
+	case d != nil && d.Quota == QuotaFree && d.NeedGiB > 0 && d.ForStart:
+		return fmt.Sprintf("the disk that holds the workspaces has %d GiB free, and a stopped workspace is started only with at least %d GiB free (workspace.start_min_free_gib: 2 GiB unless the operator set another). To go on: free space on that disk, or delete a workspace you no longer need. Nothing was started", d.FreeGiB, d.NeedGiB)
 	case d != nil && d.Quota == QuotaFree && d.NeedGiB > 0:
 		return fmt.Sprintf("the disk that holds the workspaces has %d GiB free, and a workspace is made or started only with at least %d GiB free (10 GiB, or twice the workspace's disk limit when that is more). To go on: free space on that disk, delete a workspace you no longer need, or lower the project's disk limit (the Cirak console, on the project's page). Nothing was made or started", d.FreeGiB, d.NeedGiB)
 	}

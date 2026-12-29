@@ -2,6 +2,7 @@ package passauth
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -319,6 +320,48 @@ func TestADirectoryTheGroupCanReadIsRefused(t *testing.T) {
 		}
 		if _, err := Open(Options{Dir: d}); err == nil {
 			t.Errorf("mode %04o was accepted", m)
+		}
+	}
+}
+
+// D191: a stored iteration count below 600000 is refused (a file written by hand, or by an older or weaker writer, is not trusted at the number it names).
+func TestAStoredCountBelowTheDefaultIsRefusedWhenNoWeakerCountWasAskedFor(t *testing.T) {
+	d := t.TempDir()
+	if err := os.Chmod(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	weak, err := Open(Options{Dir: d, Iterations: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	weak.StartCode()
+	code, _ := weak.Code()
+	if err := weak.SetPassword(code, "a long enough password", "a long enough password"); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range []Options{{Dir: d}, {Dir: d, Iterations: DefaultIterations}, {Dir: d, Iterations: 599_999 + 1}} {
+		if _, err := Open(o); err == nil || !strings.Contains(err.Error(), "fewer than") {
+			t.Errorf("a stored 1000 was accepted with %+v: %v", o, err)
+		}
+	}
+	if _, err := Open(Options{Dir: d, Iterations: 1000}); err != nil {
+		t.Errorf("the test's own count: %v", err)
+	}
+}
+
+func TestTheFloorIsExactly600000(t *testing.T) {
+	for _, c := range []struct {
+		n  int
+		ok bool
+	}{{599_999, false}, {600_000, true}, {600_001, true}, {10_000_001, false}} {
+		d := t.TempDir()
+		_ = os.Chmod(d, 0o700)
+		b := []byte(fmt.Sprintf(`{"v":1,"alg":"pbkdf2-sha256","iterations":%d,"salt":"AAAAAAAAAAAAAAAAAAAAAA==","hash":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}`, c.n))
+		if err := os.WriteFile(filepath.Join(d, "password.json"), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(Options{Dir: d}); (err == nil) != c.ok {
+			t.Errorf("%d rounds: ok=%v err=%v", c.n, c.ok, err)
 		}
 	}
 }

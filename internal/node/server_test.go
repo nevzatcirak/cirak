@@ -1,6 +1,10 @@
 package node
 
 import (
+	"errors"
+	"net/http/httptest"
+
+	"github.com/nevzatcirak/cirak/internal/passauth"
 	"net/http"
 	"net/url"
 	"os"
@@ -106,7 +110,7 @@ func TestEveryAnswerHasTheHeadersAndNoCORS(t *testing.T) {
 // What a refused request is: a page of another origin, a missing Origin, a cross-site fetch, a missing or wrong token. None of them is a try, so a flood of them locks nobody out.
 func TestARequestThatFailsOriginOrCSRFIsRefusedAndNeverCounts(t *testing.T) {
 	r := newRig(t)
-	code, _ := r.store.Code()
+	code, _ := r.svc.Code()
 	good := func() url.Values {
 		return url.Values{"csrf": {r.token("")}, "code": {code}, "password": {goodPW}, "password2": {goodPW}}
 	}
@@ -129,10 +133,10 @@ func TestARequestThatFailsOriginOrCSRFIsRefusedAndNeverCounts(t *testing.T) {
 			}
 		}
 	}
-	if got, _ := r.store.Code(); got != code {
+	if got, _ := r.svc.Code(); got != code {
 		t.Errorf("a refused request burnt the code")
 	}
-	if st, _ := r.store.Load(); st.Password != "" {
+	if set, _ := r.svc.Status(); set {
 		t.Errorf("a refused request set the password")
 	}
 	r.setUp() // the right code, after 100 refused requests, still works
@@ -140,12 +144,12 @@ func TestARequestThatFailsOriginOrCSRFIsRefusedAndNeverCounts(t *testing.T) {
 
 func TestTheFirstVisitorWithoutTheCodeGetsNothingAndFiveWrongTriesBurnIt(t *testing.T) {
 	r := newRig(t)
-	code, _ := r.store.Code()
+	code, _ := r.svc.Code()
 	if w := r.do(req{method: "GET", path: "/"}); !strings.Contains(w.Body.String(), "Choose a password") {
 		t.Fatalf("the setup page: %s", w.Body.String())
 	}
 	for i := 0; i < CodeTries; i++ {
-		w := r.post("/setup", "", "code", "AAAA-BBBB-CCCC-DDDD-EEEE", "password", goodPW, "password2", goodPW)
+		w := r.post("/setup", "", "code", "AAAA BBBB CCCC DDDD EEEE", "password", goodPW, "password2", goodPW)
 		if w.Code != 401 || sessionCookie(w) != nil {
 			t.Fatalf("try %d: %d", i, w.Code)
 		}
@@ -153,7 +157,7 @@ func TestTheFirstVisitorWithoutTheCodeGetsNothingAndFiveWrongTriesBurnIt(t *test
 	if len(r.sleeps) != CodeTries || r.sleeps[0] < time.Second {
 		t.Errorf("a wrong try did not wait a second: %v", r.sleeps)
 	}
-	next, err := r.store.Code()
+	next, err := r.svc.Code()
 	if err != nil || next == code {
 		t.Fatalf("the code was not replaced after five wrong tries: %q %v", next, err)
 	}
@@ -163,16 +167,16 @@ func TestTheFirstVisitorWithoutTheCodeGetsNothingAndFiveWrongTriesBurnIt(t *test
 	if w := r.post("/setup", "", "code", code, "password", goodPW, "password2", goodPW); w.Code != 401 {
 		t.Errorf("the burnt code worked: %d", w.Code)
 	}
-	if st, _ := r.store.Load(); st.Password != "" {
+	if set, _ := r.svc.Status(); set {
 		t.Fatal("a password was set without the code")
 	}
 }
 
 func TestTheCodeIsUsedOnceAndNothingIsServedToSetAPasswordAfterIt(t *testing.T) {
 	r := newRig(t)
-	code, _ := r.store.Code()
+	code, _ := r.svc.Code()
 	r.setUp()
-	if _, err := r.store.Code(); err != ErrNoCode {
+	if _, err := r.svc.Code(); !errors.Is(err, passauth.ErrAlreadySet) {
 		t.Errorf("the code stays after use: %v", err)
 	}
 	if w := r.do(req{method: "POST", path: "/setup", form: url.Values{"csrf": {r.token("")}, "code": {code}, "password": {"another password!"}, "password2": {"another password!"}}, hdr: map[string]string{"Origin": "http://" + host}}); w.Code != 404 {
@@ -185,8 +189,8 @@ func TestTheCodeIsUsedOnceAndNothingIsServedToSetAPasswordAfterIt(t *testing.T) 
 
 func TestTheCodeShapeAndRestart(t *testing.T) {
 	r := newRig(t)
-	c1, _ := r.store.Code()
-	if !regexp.MustCompile(`^[A-Z2-7]{4}(-[A-Z2-7]{4}){4}$`).MatchString(c1) {
+	c1, _ := r.svc.Code()
+	if !regexp.MustCompile(`^[A-Z2-7]{4}( [A-Z2-7]{4}){4}$`).MatchString(c1) {
 		t.Errorf("code %q is not 20 base32 characters in groups of four", c1)
 	}
 	if fm := r.fileMode(codeFile); fm != 0o600 {
@@ -195,18 +199,18 @@ func TestTheCodeShapeAndRestart(t *testing.T) {
 	if c2 := r.start(); c2 == c1 || c2 == "" {
 		t.Errorf("a new start without a password must make a new code: %q %q", c1, c2)
 	}
-	// typed any way: lower case, spaces, no dashes
-	code, _ := r.store.Code()
-	typed := strings.ToLower(strings.ReplaceAll(code, "-", " "))
+	// typed any way: lower case, spaces, no spaces, dashes are not a separator
+	code, _ := r.svc.Code()
+	typed := strings.ToLower(strings.ReplaceAll(code, " ", ""))
 	w := r.post("/setup", "", "code", typed, "password", goodPW, "password2", goodPW)
 	if w.Code != 303 {
-		t.Errorf("a code typed in lower case with spaces: %d", w.Code)
+		t.Errorf("a code typed in lower case without spaces: %d", w.Code)
 	}
 }
 
 func TestThePasswordsShapeIsJudgedFirstAndSaysNothingAboutTheCode(t *testing.T) {
 	r := newRig(t)
-	code, _ := r.store.Code()
+	code, _ := r.svc.Code()
 	for name, kv := range map[string][]string{
 		"short":     {"password", "short", "password2", "short"},
 		"different": {"password", goodPW, "password2", goodPW + "x"},
@@ -219,7 +223,7 @@ func TestThePasswordsShapeIsJudgedFirstAndSaysNothingAboutTheCode(t *testing.T) 
 			t.Errorf("%s: the shape answer depends on the code: %d %d", name, right.Code, wrong.Code)
 		}
 	}
-	if got, _ := r.store.Code(); got != code {
+	if got, _ := r.svc.Code(); got != code {
 		t.Error("a bad shape used a try or the code")
 	}
 	if len(r.sleeps) != 0 {
@@ -231,19 +235,14 @@ func TestThePasswordsShapeIsJudgedFirstAndSaysNothingAboutTheCode(t *testing.T) 
 	}
 }
 
-func TestThePasswordIsHashedSaltedAndTheFilesAreMode0600In0700(t *testing.T) {
-	if DefaultIterations < 600000 {
-		t.Errorf("DefaultIterations %d", DefaultIterations)
-	}
-	a, _ := HashPassword("same password", minIterations)
-	b, _ := HashPassword("same password", minIterations)
-	if a == b || !VerifyPassword(a, "same password") || VerifyPassword(a, "same passworD") || VerifyPassword("junk", "x") {
-		t.Errorf("hash: %q %q", a, b)
+func TestThePasswordIsHashedAndTheFilesAreMode0600In0700(t *testing.T) {
+	if passauth.DefaultIterations < 600000 {
+		t.Errorf("DefaultIterations %d", passauth.DefaultIterations)
 	}
 	r := newRig(t)
 	r.setUp()
 	if r.fileMode(stateFile) != 0o600 {
-		t.Errorf("node.json mode %v", r.fileMode(stateFile))
+		t.Errorf("password.json mode %v", r.fileMode(stateFile))
 	}
 	if fi, _ := os.Stat(r.dir); fi.Mode().Perm() != 0o700 {
 		t.Errorf("directory mode %v", fi.Mode().Perm())
@@ -252,36 +251,53 @@ func TestThePasswordIsHashedSaltedAndTheFilesAreMode0600In0700(t *testing.T) {
 	if strings.Contains(string(b2), goodPW) {
 		t.Error("the password is in the file")
 	}
-	// a looser file, a looser directory, a link are refused, by the page and by the store
+	// a looser file and a looser directory are refused by the page (the "broken" page, never the setup page)
 	for name, damage := range map[string]func(){
 		"file":      func() { os.Chmod(filepath.Join(r.dir, stateFile), 0o644) },
 		"directory": func() { os.Chmod(r.dir, 0o755) },
 	} {
 		damage()
-		if w := r.do(req{method: "GET", path: "/"}); w.Code != 500 {
+		w := r.do(req{method: "GET", path: "/"})
+		if w.Code != 500 || strings.Contains(w.Body.String(), "Choose a password") {
 			t.Errorf("a loose %s: the page answered %d", name, w.Code)
 		}
 		os.Chmod(filepath.Join(r.dir, stateFile), 0o600)
 		os.Chmod(r.dir, 0o700)
 	}
-	if _, err := OpenStore(r.dir + "/../node"); err == nil {
+	if _, err := OpenAuth(r.dir+"/../node", passauth.Options{}); err == nil {
 		t.Error("an unclean path was accepted")
 	}
 	link := filepath.Join(t.TempDir(), "l")
 	os.Symlink(r.dir, link)
-	if _, err := OpenStore(link); err == nil {
+	if _, err := OpenAuth(link, passauth.Options{}); err == nil {
 		t.Error("a link was accepted as the state directory")
 	}
-	os.Remove(filepath.Join(r.dir, stateFile))
-	os.Symlink("/etc/passwd", filepath.Join(r.dir, stateFile))
-	if _, err := r.store.Load(); err == nil {
-		t.Error("a link was read as node.json")
+	if _, err := OpenAuth(filepath.Join(t.TempDir(), "x"), passauth.Options{}); err != nil {
+		t.Errorf("a new directory: %v", err)
+	}
+}
+
+// D191: a weak stored hash is refused by the page, and the setup page is not offered for a file that was refused.
+func TestAWeakStoredHashIsTheBrokenPageNotTheSetupPage(t *testing.T) {
+	r := newRig(t)
+	r.setUp() // minIterations (1000) in the test's own service
+	srv2, err := func() (*Server, error) {
+		au, err := OpenAuth(r.dir, passauth.Options{}) // the default floor: 600000
+		if err != nil {
+			return nil, err
+		}
+		return New(Config{Auth: au})
+	}()
+	if err == nil {
+		w := httptest.NewRecorder()
+		srv2.Handler().ServeHTTP(w, httptest.NewRequest("GET", "http://"+host+"/", nil))
+		t.Errorf("a weak hash was taken at the default floor: %d", w.Code)
 	}
 }
 
 func TestTheCookieAndTheSession(t *testing.T) {
 	r := newRig(t)
-	code, _ := r.store.Code()
+	code, _ := r.svc.Code()
 	w := r.post("/setup", "", "code", code, "password", goodPW, "password2", goodPW)
 	c := sessionCookie(w)
 	if c == nil || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/" || c.Secure || len(c.Value) != 64 {
@@ -438,7 +454,7 @@ func TestTheLocalResetDeletesThePasswordEndsSessionsAndOpensALockedNode(t *testi
 	if w := r.post("/login", "", "password", goodPW); w.Code != 429 {
 		t.Fatalf("not locked: %d", w.Code)
 	}
-	code, err := r.store.ResetPassword() // a lockout never blocks the local reset
+	code, err := r.svc.Reset() // a lockout never blocks the local reset
 	if err != nil || code == "" {
 		t.Fatalf("reset: %q %v", code, err)
 	}
@@ -488,13 +504,15 @@ func TestNoStateIsWrittenBeforeThePassword(t *testing.T) {
 	}
 }
 
-// A session belongs to an epoch of the node's file: a local reset raises it even when the password is set again afterwards by another way, and a session of the old epoch is dead.
+// A session belongs to an epoch of the password: a reset and a new password by another way (the local command) make a new one, and a session of the old epoch is dead.
 func TestASessionOfAnOlderEpochIsDeadEvenWithAPasswordSet(t *testing.T) {
 	r := newRig(t)
 	c := r.setUp()
-	st, _ := r.store.Load()
-	st.Epoch++
-	if err := r.store.Save(st); err != nil {
+	code, err := r.svc.Reset()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.SetPassword(code, goodPW, goodPW); err != nil { // the same password again: a new salt, a new epoch
 		t.Fatal(err)
 	}
 	if strings.Contains(r.do(req{method: "GET", path: "/", cookie: c}).Body.String(), "Sign out") {
@@ -507,11 +525,42 @@ func TestASessionOfAnOlderEpochIsDeadEvenWithAPasswordSet(t *testing.T) {
 
 func (r *rig) csrfOf(cookie string) string { return r.srv.csrf(cookie) }
 
-// The numbers are the record's own (A2 sections 1 and 6); the tests above use the names, so one test holds the values.
+// The numbers are the record's own (A2 sections 1 and 6); the page's are here, the code's and the lockout's are passauth's (its tests hold them).
 func TestTheNumbersAreTheRecordsOwn(t *testing.T) {
-	if CodeTries != 5 || LoginFailures != 5 || MinPassword != 12 || SessionIdle != 30*time.Minute || SessionMax != 12*time.Hour || LoginWindow != 10*time.Minute ||
-		WrongTryWait != time.Second || HostAuditEvery != time.Minute || codeLen != 20 || len(LockSteps) != 3 ||
-		LockSteps[0] != 15*time.Minute || LockSteps[1] != 30*time.Minute || LockSteps[2] != 60*time.Minute {
-		t.Errorf("a number changed: %d %d %d %v %v %v %v %v %d %v", CodeTries, LoginFailures, MinPassword, SessionIdle, SessionMax, LoginWindow, WrongTryWait, HostAuditEvery, codeLen, LockSteps)
+	if MinPassword != 12 || SessionIdle != 30*time.Minute || SessionMax != 12*time.Hour || HostAuditEvery != time.Minute || maxSessions != 16 {
+		t.Errorf("a number changed: %d %v %v %v %d", MinPassword, SessionIdle, SessionMax, HostAuditEvery, maxSessions)
+	}
+}
+
+// At most 16 sessions are open: a flood of right passwords does not grow the map.
+func TestAtMostSixteenSessionsAreOpen(t *testing.T) {
+	r := newRig(t)
+	r.setUp()
+	for i := 0; i < maxSessions+4; i++ {
+		r.post("/login", "", "password", goodPW)
+	}
+	if n := len(r.srv.sessions); n > maxSessions {
+		t.Errorf("%d sessions", n)
+	}
+	if w := r.post("/login", "", "password", goodPW); w.Code != http.StatusServiceUnavailable || sessionCookie(w) != nil {
+		t.Errorf("the 17th session: %d", w.Code)
+	}
+}
+
+// R2510-C P3-1 and P3-2, closed by the one package: a code file left beside a password is never printed, and the local reset needs no readable password file.
+func TestAStaleCodeBesideAPasswordIsNotPrintedAndTheResetNeedsNoReadableFile(t *testing.T) {
+	r := newRig(t)
+	r.setUp()
+	if err := os.WriteFile(filepath.Join(r.dir, codeFile), []byte("AAAA BBBB CCCC DDDD EEEE\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := r.svc.Code(); err == nil || c != "" {
+		t.Errorf("a code beside a password was printed: %q %v", c, err)
+	}
+	if err := os.Chmod(filepath.Join(r.dir, stateFile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := r.svc.Reset(); err != nil || c == "" {
+		t.Errorf("the reset with a loose password file: %q %v", c, err)
 	}
 }

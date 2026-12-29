@@ -9,6 +9,7 @@ import (
 	"errors"
 	"html/template"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -50,11 +51,12 @@ type pwSess struct {
 }
 
 type pwGate struct {
-	svc  PasswordLogin
-	key  [32]byte
-	now  func() time.Time
-	mu   sync.Mutex
-	sess map[[32]byte]pwSess
+	warned sync.Once
+	svc    PasswordLogin
+	key    [32]byte
+	now    func() time.Time
+	mu     sync.Mutex
+	sess   map[[32]byte]pwSess
 }
 
 func newPwGate(svc PasswordLogin, now func() time.Time) *pwGate {
@@ -193,6 +195,11 @@ func (g *Gate) servePassword(w http.ResponseWriter, r *http.Request, peer string
 	default:
 		return false
 	}
+	client, forwarded := clientOf(g.proxies, peer, r.Header)
+	if forwarded && !peerTrusted(g.proxies, peer) {
+		g.pw.warnProxy(peer) // D191: a request came with a forwarded address from a peer the operator did not name
+	}
+	peer = client
 	host, ok := g.checkHost(r)
 	if !ok {
 		g.refuse(w, peer, http.StatusForbidden, "host", true, target{template: r.URL.Path})
@@ -295,4 +302,13 @@ func (g *Gate) pwPost(w http.ResponseWriter, r *http.Request, peer, host string,
 // pwRedirect sends a browser that has no session to the sign-in page.
 func (g *Gate) pwWants(r *http.Request) bool {
 	return g.pw != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.HasPrefix(r.URL.Path, "/api/")
+}
+
+// warnProxy says once, in the log, what to do when a forwarded address arrives from a peer that is not named: the first start behind a proxy that was not told about (D191).
+func (p *pwGate) warnProxy(peer string) {
+	p.warned.Do(func() {
+		slog.Warn("console password sign-in: a request from " + clipStr(peer, 64) + " carried a forwarded address (X-Forwarded-For, Forwarded or X-Real-IP), and that address is not in console.trusted_proxies. " +
+			"If it is your reverse proxy, name it there (an IP or a CIDR range): until you do, every visitor behind it is counted as ONE address, so a person outside can burn the setup code again and again " +
+			"and the owner is refused with them. If it is not a proxy of yours, leave the key as it is.")
+	})
 }

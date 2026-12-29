@@ -11,12 +11,14 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/passauth"
 )
 
 type rig struct {
 	t      *testing.T
 	dir    string
-	store  *Store
+	svc    *passauth.Service
 	srv    *Server
 	h      http.Handler
 	now    time.Time
@@ -29,21 +31,22 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	r := &rig{t: t, now: time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)}
 	r.dir = filepath.Join(t.TempDir(), "node")
-	st, err := OpenStore(r.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.store = st
 	r.start()
+	r.audit = nil // the first code line is the start's, not what a test counts
 	return r
 }
 
 // start is a (re)start of the process on the same state directory: new server, no sessions, no lockout.
 func (r *rig) start() string {
-	srv, err := New(Config{Store: r.store, Iterations: minIterations,
-		Now:   func() time.Time { r.mu.Lock(); defer r.mu.Unlock(); return r.now },
-		Sleep: func(d time.Duration) { r.mu.Lock(); r.sleeps = append(r.sleeps, d); r.mu.Unlock() },
-		Audit: func(s string) { r.mu.Lock(); r.audit = append(r.audit, s); r.mu.Unlock() }})
+	now := func() time.Time { r.mu.Lock(); defer r.mu.Unlock(); return r.now }
+	audit := func(s string) { r.mu.Lock(); r.audit = append(r.audit, s); r.mu.Unlock() }
+	svc, err := OpenAuth(r.dir, passauth.Options{Iterations: minIterations, Now: now, Log: audit, Command: "cirak node code",
+		Sleep: func(d time.Duration) { r.mu.Lock(); r.sleeps = append(r.sleeps, d); r.mu.Unlock() }})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.svc = svc
+	srv, err := New(Config{Auth: svc, Now: now, Audit: audit})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -129,7 +132,7 @@ const goodPW = "correct horse battery"
 // setUp makes the password with the printed code and returns the session cookie.
 func (r *rig) setUp() string {
 	r.t.Helper()
-	code, err := r.store.Code()
+	code, err := r.svc.Code()
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -148,3 +151,12 @@ func (r *rig) fileMode(name string) os.FileMode {
 	}
 	return fi.Mode().Perm()
 }
+
+// the values of the test's own: the page's rules and passauth's numbers are the record's (A2 sections 1 and 6)
+const (
+	minIterations = 1000
+	codeFile      = "setup-code"
+	stateFile     = "password.json"
+	CodeTries     = 5
+	LoginFailures = 5
+)

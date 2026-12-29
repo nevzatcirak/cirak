@@ -64,11 +64,13 @@ type Options struct {
 	Sleep      func(time.Duration)
 	Log        func(string) // where a new code is printed (the process's log)
 	Iterations int          // 0: DefaultIterations (a test passes a small one)
+	Command    string       // the command that prints the code again, named in the log line ("" : cirak console password code)
 }
 
 // Service is the state of one installation's password sign-in.
 type Service struct {
 	o       Options
+	floor   int // the fewest rounds a stored password may have
 	mu      sync.Mutex
 	tries   int // wrong code tries of the code on disk
 	wrong   []time.Time
@@ -96,24 +98,38 @@ func Open(o Options) (*Service, error) {
 	if o.Log == nil {
 		o.Log = func(string) {}
 	}
+	floor := DefaultIterations // D191: a stored count below this is refused; only a test (which asks for fewer rounds itself) lowers it
 	if o.Iterations <= 0 {
 		o.Iterations = DefaultIterations
+	} else if o.Iterations < floor {
+		floor = o.Iterations
 	}
-	fi, err := os.Lstat(o.Dir)
-	if err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 || fi.Mode().Perm()&0o077 != 0 {
-		return nil, errors.New("the state directory for the password must be a real directory only its owner can use (mode 0700)")
+	s := &Service{o: o, floor: floor}
+	if err := s.checkDir(); err != nil {
+		return nil, err
 	}
-	s := &Service{o: o}
 	if _, err := s.load(); err != nil {
 		return nil, err
 	}
 	return s, nil
 }
 
+// checkDir is asked again at every read and write, not only at Open: a directory that was loosened or replaced by a link while the program runs is refused at once (R2510-C).
+func (s *Service) checkDir() error {
+	fi, err := os.Lstat(s.o.Dir)
+	if err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 || fi.Mode().Perm()&0o077 != 0 {
+		return errors.New("the state directory for the password must be a real directory only its owner can use (mode 0700)")
+	}
+	return nil
+}
+
 func (s *Service) path(n string) string { return filepath.Join(s.o.Dir, n) }
 
 // readSecret reads a file that must be a regular file only its owner can use.
 func (s *Service) readSecret(name string) ([]byte, error) {
+	if err := s.checkDir(); err != nil {
+		return nil, err
+	}
 	fi, err := os.Lstat(s.path(name))
 	if err != nil {
 		return nil, err
@@ -139,10 +155,16 @@ func (s *Service) load() (*stored, error) {
 	if err := json.Unmarshal(b, &st); err != nil || st.V != 1 || st.Alg != "pbkdf2-sha256" || st.Iterations < 1 || st.Iterations > 10_000_000 {
 		return nil, errors.New("the password file is not the shape this program writes")
 	}
+	if st.Iterations < s.floor {
+		return nil, fmt.Errorf("the stored password was hashed with %d rounds, fewer than the %d this program accepts: a weak hash is refused, not used. Delete it with `cirak console password reset` and set a new one", st.Iterations, s.floor)
+	}
 	return &st, nil
 }
 
 func (s *Service) write(name string, b []byte) error {
+	if err := s.checkDir(); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(s.o.Dir, ".tmp-*")
 	if err != nil {
 		return err
@@ -207,7 +229,11 @@ func (s *Service) issue() (string, error) {
 		return "", err
 	}
 	s.tries, s.started = 0, c
-	s.o.Log("setup code: " + c + "  (good once, until the first password is set; `cirak console password code` prints it again)")
+	cmd := s.o.Command
+	if cmd == "" {
+		cmd = "cirak console password code"
+	}
+	s.o.Log("setup code: " + c + "  (good once, until the first password is set; `" + cmd + "` prints it again)")
 	return c, nil
 }
 
@@ -362,4 +388,23 @@ func (s *Service) Reset() (string, error) {
 	}
 	s.wrong, s.level, s.until = nil, 0, time.Time{}
 	return s.issue()
+}
+
+// Status says whether a password is set, and an error when the file is there and refused (a weak hash, a loose mode, a shape this program does not write): a caller that shows a
+// first-password page must not show it for a file it refused.
+func (s *Service) Status() (set bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.load()
+	return st != nil, err
+}
+
+// LockedUntil is the time the login is closed until, or the zero time when it is open.
+func (s *Service) LockedUntil() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.o.Now().Before(s.until) {
+		return s.until
+	}
+	return time.Time{}
 }

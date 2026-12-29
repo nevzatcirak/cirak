@@ -3,6 +3,7 @@ package console
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"path/filepath"
 	"strings"
 
@@ -35,6 +36,8 @@ const (
 	EnvLoginStateFile = "CIRAK_CONSOLE_LOGIN_STATE_FILE"
 	// EnvPasswordDir is console.password_dir (FIRST-LOGIN, D188): the 0700 directory that holds the password sign-in's files; set, it turns the password sign-in on.
 	EnvPasswordDir = "CIRAK_CONSOLE_PASSWORD_DIR"
+	// EnvTrustedProxies is console.trusted_proxies (D191): the addresses (IP or CIDR, comma separated) of the reverse proxies in front of the console. Only for the password sign-in: a request that comes from one of them is counted under the address its X-Forwarded-For names (the rightmost entry that is not a proxy of the list), never under the proxy's.
+	EnvTrustedProxies = "CIRAK_CONSOLE_TRUSTED_PROXIES"
 	// EnvLoginSettingsFile is console.login_settings_file (LOGIN-L2b-3, D161 item 1): the provider's settings as the console writes them; the other source than console.login_providers.
 	EnvLoginSettingsFile = "CIRAK_CONSOLE_LOGIN_SETTINGS_FILE"
 	// EnvLoginSocket is console.login_socket (LOGIN-L2b-2, D161): the dedicated socket of the console login's POST templates.
@@ -63,6 +66,8 @@ type Config struct {
 	Providers []config.ConsoleLoginProvider
 	// PasswordDir is console.password_dir: set, the gate has the password sign-in from a setup code (FIRST-LOGIN, D188). Never beside a provider.
 	PasswordDir string
+	// TrustedProxies is console.trusted_proxies (D191), parsed; empty: every request is counted under its TCP peer.
+	TrustedProxies []netip.Prefix
 	// LoginStateFile is console.login_state_file: where the provider's state (draft, tested, on) and the reset's mark are kept (LOGIN-L2). Required with login=both or oidc.
 	LoginStateFile string
 	// LoginSocket is console.login_socket (LOGIN-L2b-2, D161): the Bridge's guarded socket for the login's writes (test, on, off, link); empty means the console cannot write the login state.
@@ -87,6 +92,15 @@ func ConfigFromEnv(env func(string) string) (Config, error) {
 	c.Login = env(EnvLogin)
 	c.LoginStateFile = env(EnvLoginStateFile)
 	c.PasswordDir = env(EnvPasswordDir)
+	if v := env(EnvTrustedProxies); v != "" {
+		for _, e := range strings.Split(v, ",") {
+			p, err := ParseProxy(strings.TrimSpace(e))
+			if err != nil {
+				return Config{}, fmt.Errorf("console.trusted_proxies: %w", err)
+			}
+			c.TrustedProxies = append(c.TrustedProxies, p)
+		}
+	}
 	c.LoginSocket = env(EnvLoginSocket)
 	switch v := env(EnvLoginAllowPrivateIssuer); v {
 	case "", "0", "false":
@@ -187,6 +201,9 @@ func (c Config) Validate() error {
 			}
 		}
 	}
+	if err := validateTrustedProxies(c); err != nil {
+		return err
+	}
 	if err := validatePasswordDir(c); err != nil {
 		return err
 	}
@@ -244,6 +261,14 @@ func validatePasswordDir(c Config) error {
 	}
 	if c.Login == "both" || c.Login == "oidc" || len(c.Providers) > 0 || c.LoginSettingsFile != "" {
 		return errors.New("console.password_dir is the sign-in for a console that has no identity provider: it cannot be set beside console.login_providers or console.login=both or oidc")
+	}
+	return nil
+}
+
+// validateTrustedProxies is the rule of console.trusted_proxies (D191): only with the password sign-in.
+func validateTrustedProxies(c Config) error {
+	if len(c.TrustedProxies) > 0 && c.PasswordDir == "" {
+		return errors.New("console.trusted_proxies is only for the password sign-in (console.password_dir): the forward-auth path keeps its own rule (ADR-031 section 3: the TCP peer)")
 	}
 	return nil
 }

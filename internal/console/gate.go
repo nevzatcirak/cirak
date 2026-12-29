@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"path"
 	"regexp"
@@ -115,11 +116,14 @@ type Options struct {
 	OIDC *OIDCOptions
 	// Password is the password sign-in from a setup code (FIRST-LOGIN, D188); never with OIDC.
 	Password PasswordLogin
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For counts for the password sign-in (console.trusted_proxies, D191).
+	TrustedProxies []netip.Prefix
 }
 
 // Gate is the http.Handler of the console gate.
 type Gate struct {
 	pw         *pwGate
+	proxies    []netip.Prefix // console.trusted_proxies (D191)
 	hosts      map[string]bool
 	secretHash [sha256.Size]byte
 	ident      Identity
@@ -202,6 +206,7 @@ func NewGate(o Options) (*Gate, error) {
 			return nil, errors.New("the password sign-in never exists beside an identity provider")
 		}
 		g.pw = newPwGate(o.Password, now)
+		g.proxies = o.TrustedProxies
 	}
 	if o.OIDC != nil {
 		if g.oidc, err = newOIDCLogin(*o.OIDC); err != nil {

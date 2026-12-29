@@ -1,9 +1,13 @@
 package console
 
 import (
+	"bytes"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,7 +30,9 @@ type pwRig struct {
 	dir   string
 }
 
-func newPwRig(t *testing.T) *pwRig {
+func newPwRig(t *testing.T) *pwRig { return newPwRigWith(t, nil) }
+
+func newPwRigWith(t *testing.T, mod func(*Options)) *pwRig {
 	t.Helper()
 	r := &pwRig{}
 	dir := filepath.Join(t.TempDir(), "pw")
@@ -39,7 +45,12 @@ func newPwRig(t *testing.T) *pwRig {
 		t.Fatal(err)
 	}
 	r.svc, r.dir = svc, dir
-	r.g, r.up, r.clock = newGate(t, func(o *Options) { o.Password = svc })
+	r.g, r.up, r.clock = newGate(t, func(o *Options) {
+		o.Password = svc
+		if mod != nil {
+			mod(o)
+		}
+	})
 	clk = r.clock
 	svc.StartCode()
 	return r
@@ -335,5 +346,116 @@ func TestAStoreThatCannotBeWrittenIsNotAWrongCode(t *testing.T) {
 	w := r.post(t, "/login/password", url.Values{"csrf": {csrf}, "code": {code}, "password": {"a long enough password"}, "password2": {"a long enough password"}})
 	if w.Code != 503 || strings.Contains(w.Body.String(), "That code or password is not right") {
 		t.Errorf("an unwritable store: %d %q", w.Code, w.Body.String())
+	}
+}
+
+// FIRST-LOGIN, D191: behind a reverse proxy the owner and a person outside are one TCP peer; the operator names the proxy and the forwarded address is what counts.
+func proxyOpts(t *testing.T) func(*Options) {
+	p, err := ParseProxy("10.9.9.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(o *Options) { o.TrustedProxies = []netip.Prefix{p} }
+}
+
+func viaProxy(xff string) func(*http.Request) {
+	return func(q *http.Request) { q.Header.Set("X-Forwarded-For", xff) }
+}
+
+func TestBehindANamedProxyAnOutsiderCannotTurnTheCodeOverNorRefuseTheOwner(t *testing.T) {
+	r := newPwRigWith(t, proxyOpts(t))
+	csrf, _ := r.page(t)
+	wrong := url.Values{"csrf": {csrf}, "code": {"AAAA AAAA AAAA AAAA AAAA"}, "password": {"a long enough password"}, "password2": {"a long enough password"}}
+	blocked := 0
+	for i := 0; i < 100; i++ {
+		// the left of the header is the client's own word: a new made-up address each time does not help
+		if w := r.post(t, "/login/password", wrong, viaProxy(fmt.Sprintf("1.1.1.%d, 203.0.113.5", i%250))); w.Code == 429 {
+			blocked++
+		}
+	}
+	if blocked == 0 {
+		t.Fatal("the outsider was never blocked")
+	}
+	code, _ := r.svc.Code()
+	right := url.Values{"csrf": {csrf}, "code": {code}, "password": {"a long enough password"}, "password2": {"a long enough password"}}
+	if w := r.post(t, "/login/password", right, viaProxy("198.51.100.7")); w.Code != 303 {
+		t.Errorf("the owner behind the same proxy: %d %q", w.Code, w.Body.String())
+	}
+}
+
+func TestWithNoNamedProxyTheForwardedAddressIsNeverTrustedAndTheLogSaysWhatToDo(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+	r := newPwRig(t)
+	csrf, _ := r.page(t)
+	wrong := url.Values{"csrf": {csrf}, "code": {"AAAA AAAA AAAA AAAA AAAA"}, "password": {"a long enough password"}, "password2": {"a long enough password"}}
+	blocked := 0
+	for i := 0; i < 30; i++ {
+		if w := r.post(t, "/login/password", wrong, viaProxy(fmt.Sprintf("203.0.113.%d", i))); w.Code == 429 {
+			blocked++
+		}
+	}
+	if blocked == 0 {
+		t.Error("a forwarded address from a peer nobody named gave a new budget each time")
+	}
+	if n := strings.Count(buf.String(), "console.trusted_proxies"); n != 1 || !strings.Contains(buf.String(), "ONE address") {
+		t.Errorf("the log should say once what to do: %d\n%s", n, buf.String())
+	}
+}
+
+func TestTheForwardedAddressRules(t *testing.T) {
+	list := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("fd00::/8")}
+	h := func(v ...string) http.Header {
+		x := http.Header{}
+		for _, e := range v {
+			x.Add("X-Forwarded-For", e)
+		}
+		return x
+	}
+	for _, c := range []struct {
+		peer string
+		h    http.Header
+		want string
+	}{
+		{"10.1.1.1", h("203.0.113.5"), "203.0.113.5"},
+		{"10.1.1.1", h("203.0.113.5, 10.2.2.2"), "203.0.113.5"},  // a second proxy in the chain
+		{"10.1.1.1", h("9.9.9.9", "203.0.113.5"), "203.0.113.5"}, // two header lines
+		{"10.1.1.1", h("fd00::7"), "10.1.1.1"},                   // only proxies named: the TCP peer
+		{"10.1.1.1", h("not an address"), "10.1.1.1"},
+		{"10.1.1.1", h(""), "10.1.1.1"},
+		{"10.1.1.1", h("::ffff:203.0.113.5"), "203.0.113.5"},
+		{"192.0.2.1", h("203.0.113.5"), "192.0.2.1"}, // not a proxy: the header is nobody's word
+		{"fd00::1", h("2001:db8::5"), "2001:db8::5"},
+	} {
+		if got, _ := clientOf(list, c.peer, c.h); got != c.want {
+			t.Errorf("%s %v: %s, want %s", c.peer, c.h["X-Forwarded-For"], got, c.want)
+		}
+	}
+	for _, bad := range []string{"", "0.0.0.0/0", "::/0", "10.0.0.0/33", "proxy.example", "10.0.0.1/x"} {
+		if _, err := ParseProxy(bad); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+	for _, ok := range []string{"10.0.0.1", "10.0.0.0/8", "::1", "fd00::/8", "127.0.0.1/32"} {
+		if _, err := ParseProxy(ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+}
+
+func TestTrustedProxiesNeedThePasswordSignIn(t *testing.T) {
+	env := map[string]string{EnvTrustedProxies: "10.0.0.1, 192.168.0.0/16"}
+	c, err := ConfigFromEnv(func(k string) string { return env[k] })
+	if err != nil || len(c.TrustedProxies) != 2 {
+		t.Fatalf("%v %v", c.TrustedProxies, err)
+	}
+	if err := validateTrustedProxies(c); err == nil || !strings.Contains(err.Error(), "console.trusted_proxies") {
+		t.Errorf("trusted proxies with no password sign-in: %v", err)
+	}
+	env[EnvTrustedProxies] = "0.0.0.0/0"
+	if _, err := ConfigFromEnv(func(k string) string { return env[k] }); err == nil {
+		t.Error("every address a proxy was accepted")
 	}
 }

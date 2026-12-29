@@ -45,7 +45,7 @@ func displayName(r workspace.Record) string {
 
 func (v *views) build(ctx context.Context, r workspace.Record) workspace.View {
 	out := workspace.View{ID: r.ID, Name: displayName(r), Template: r.Template, Record: r.Status, Daemon: workspace.StatusUnknown, CreatedAt: r.CreatedAt, LastUse: r.UpdatedAt,
-		Profile: r.Profile, ProfileVersion: r.ProfileVersion, Project: r.Binding.Project}
+		Profile: r.Profile, ProfileVersion: r.ProfileVersion, Project: r.Binding.Project, Workspace: r.Binding.Name()}
 	if v.d.Controls != nil {
 		if st, err := v.d.Controls.Status(ctx, r.ID); err == nil && st != "" && st != workspace.StatusUnknown {
 			out.Daemon, out.DaemonKnown = st, true
