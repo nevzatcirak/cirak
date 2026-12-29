@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -50,9 +51,9 @@ func (f *Filter) rule(name string) bool { return !f.off[name] }
 const filterBodyMax = 1 << 20
 
 var (
-	filterVersion  = regexp.MustCompile(`^/v[0-9]+\.[0-9]+(/.*)$`)
+	filterVersion  = regexp.MustCompile(`^/v1\.(2[4-9]|[3-9][0-9])(/.*)$`)
 	filterImage    = regexp.MustCompile(`^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$`)
-	filterUser     = regexp.MustCompile(`^[1-9][0-9]*(:[0-9]+)?$`)
+	filterUser     = regexp.MustCompile(`^[1-9][0-9]*(:[1-9][0-9]*)?$`)
 	filterCreateNm = regexp.MustCompile(`^(cirak-(ws|px|clean|export)-ws_[a-z2-7]{26}(-new|-old)?|cirak-cn-[a-z2-7]{26})$`)
 	filterNetNm    = regexp.MustCompile(`^cirak-(ws|eg)-ws_[a-z2-7]{26}$`)
 	filterStartNm  = regexp.MustCompile(`^/containers/(cirak-(ws|px|clean|export)-ws_[a-z2-7]{26}(-new|-old)?|cirak-cn-[a-z2-7]{26})/start$`)
@@ -85,7 +86,7 @@ func filterTargetOK(t string) bool {
 func (f *Filter) Admit(method, rawPath, rawQuery string, body []byte) string {
 	path := rawPath
 	if m := filterVersion.FindStringSubmatch(rawPath); m != nil {
-		path = m[1]
+		path = m[2]
 	}
 	q, err := url.ParseQuery(rawQuery)
 	if err != nil {
@@ -98,6 +99,9 @@ func (f *Filter) Admit(method, rawPath, rawQuery string, body []byte) string {
 	if f.rule("update-body") && reUpdate.MatchString(path) && !updateBodyOK(body) {
 		return "update-body"
 	}
+	if why := f.shape(method, path, q, body); why != "" {
+		return why
+	}
 	switch {
 	case method == "POST" && path == "/containers/create":
 		if f.rule("name-query") && (len(q) != 1 || !filterCreateNm.MatchString(q.Get("name"))) {
@@ -108,8 +112,84 @@ func (f *Filter) Admit(method, rawPath, rawQuery string, body []byte) string {
 		return f.networkBody(body)
 	case method == "POST" && reExecNew.MatchString(path):
 		return f.execBody(body)
+	case method == "POST" && reCnExecNew.MatchString(path):
+		return f.cnExecBody(body)
+	case method == "POST" && reConnect.MatchString(path):
+		if f.rule("connect-body") && !connectBodyOK(path, body) {
+			return "connect-body"
+		}
+		return ""
 	case method == "POST" && reExecStart.MatchString(path):
 		return f.execStartBody(body)
+	}
+	return ""
+}
+
+var (
+	reFilterStop = regexp.MustCompile(`^/containers/cirak-(ws|px|clean|export)-ws_[a-z2-7]{26}/stop$`)
+	reFilterNm   = regexp.MustCompile(`^cirak-(ws|px|clean|export)-(ws_[a-z2-7]{26})(-new|-old)?$`)
+	reFilterEg   = regexp.MustCompile(`^cirak-eg-ws_[a-z2-7]{26}$`)
+	reTmpfsOpts  = regexp.MustCompile(`^[a-z0-9=,]{1,128}$`)
+)
+
+// shape is the default of the filter: a call carries a body only where the provider sends one, and a query only where a rule reads it. Every admitted call with something nobody reads is
+// refused here (review #2464: the connect body, the helper's exec, the list's filters and the stop's signal were such calls).
+func (f *Filter) shape(method, path string, q url.Values, body []byte) string {
+	hasBody := method == "POST" && (path == "/containers/create" || path == "/networks/create" || reConnect.MatchString(path) || reExecNew.MatchString(path) || reCnExecNew.MatchString(path) ||
+		reUpdate.MatchString(path) || reExecStart.MatchString(path))
+	if f.rule("body") && !hasBody && len(bytes.TrimSpace(body)) > 0 {
+		return "body"
+	}
+	if len(q) == 0 || !f.rule("query") {
+		return ""
+	}
+	switch {
+	case path == "/events", reStats.MatchString(path), reTop.MatchString(path), reRename.MatchString(path), reUpdate.MatchString(path), path == "/containers/create":
+		return "" // read by the rules above and below
+	case path == "/containers/json":
+		if !listQueryOK(q) {
+			return "query"
+		}
+		return ""
+	case reFilterStop.MatchString(path):
+		if t := q.Get("t"); len(q) != 1 || !reWhole.MatchString(t) || len(t) > 2 {
+			return "query"
+		}
+		return ""
+	}
+	return "query"
+}
+
+// listQueryOK is the one list the provider asks for: every container (all=1) that has a label of the Bridge's own family, and nothing else.
+func listQueryOK(q url.Values) bool {
+	if len(q) != 2 || q.Get("all") != "1" {
+		return false
+	}
+	var fl map[string][]string
+	if json.Unmarshal([]byte(q.Get("filters")), &fl) != nil || len(fl) != 1 || len(fl["label"]) == 0 {
+		return false
+	}
+	for _, l := range fl["label"] {
+		if !regexp.MustCompile(`^cirak\.[a-z]+=[A-Za-z0-9._:-]{1,128}$`).MatchString(l) {
+			return false
+		}
+	}
+	return true
+}
+
+// cnExecBody admits the login helper's one exec: exactly the body the provider builds (its command, its environment, a terminal) and no other key (no Privileged, no User).
+func (f *Filter) cnExecBody(raw []byte) string {
+	if !f.rule("cn-exec-body") {
+		return ""
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var b ExecBody
+	if dec.Decode(&b) != nil || dec.More() {
+		return "cn-exec-body"
+	}
+	if !(b.AttachStdin && b.AttachStdout && b.AttachStderr && b.Tty) || b.WorkingDir != "" || !slices.Equal(b.Env, connectEnv) || !slices.Equal(b.Cmd, connectCmd) {
+		return "cn-exec-body"
 	}
 	return ""
 }
@@ -221,6 +301,11 @@ func (f *Filter) createBody(raw []byte, name string) string {
 	if hc == nil {
 		return "required"
 	}
+	id := "" // the workspace the container belongs to, from its name: its network and every bind source must be its own (review #2464 P3-3)
+	if m := reFilterNm.FindStringSubmatch(name); m != nil {
+		id = m[2]
+	}
+	cn := strings.HasPrefix(name, "cirak-cn-")
 	if f.rule("required") {
 		need := []string{"NetworkMode", "CapDrop", "ReadonlyRootfs", "Mounts"}
 		if strings.HasPrefix(name, "cirak-cn-") { // the login helper has no bind mount at all (tmpfs only)
@@ -232,10 +317,15 @@ func (f *Filter) createBody(raw []byte, name string) string {
 			}
 		}
 	}
+	if f.rule("limits") && !limitsOK(hc, strings.HasPrefix(name, "cirak-ws-")) { // the harness container always carries its limits; a helper may carry none, never an out-of-bound one
+		return "limits"
+	}
 	for k, v := range hc {
 		switch k {
 		case "NetworkMode":
-			if s, _ := v.(string); f.rule("network-mode") && s != "none" && !strings.HasPrefix(s, "cirak-ws-") && !strings.HasPrefix(s, "cirak-eg-") {
+			s, _ := v.(string)
+			own := s == "none" || id != "" && (s == "cirak-ws-"+id || s == "cirak-eg-"+id) || cn && reFilterEg.MatchString(s) || id == "" && !cn && (strings.HasPrefix(s, "cirak-ws-") || strings.HasPrefix(s, "cirak-eg-")) // an unnamed create is the name rule's to refuse
+			if f.rule("network-mode") && !own {
 				return "network-mode"
 			}
 		case "CapDrop":
@@ -246,7 +336,15 @@ func (f *Filter) createBody(raw []byte, name string) string {
 			if f.rule("readonly") && v != true {
 				return "readonly"
 			}
-		case "Tmpfs", "PidsLimit", "Memory", "MemorySwap", "NanoCpus", "RestartPolicy":
+		case "Tmpfs":
+			if f.rule("tmpfs") && v != nil && !tmpfsOK(v, cn) {
+				return "tmpfs"
+			}
+		case "RestartPolicy":
+			if f.rule("restart-policy") && filterJSON(v) != `{"Name":"no"}` {
+				return "restart-policy"
+			}
+		case "PidsLimit", "Memory", "MemorySwap", "NanoCpus":
 		case "SecurityOpt":
 			if f.rule("security-opt") && filterJSON(v) != `["no-new-privileges"]` {
 				return "security-opt"
@@ -260,9 +358,12 @@ func (f *Filter) createBody(raw []byte, name string) string {
 				return "log-config"
 			}
 		case "Mounts":
-			ms, _ := v.([]any)
+			ms, ok := v.([]any)
+			if !ok && v != nil && f.rule("mounts") { // null is no mounts at all
+				return "mounts"
+			}
 			for _, m := range ms {
-				if why := f.mount(m); why != "" {
+				if why := f.mount(m, id); why != "" {
 					return why
 				}
 			}
@@ -276,7 +377,7 @@ func (f *Filter) createBody(raw []byte, name string) string {
 }
 
 // mount admits one mount: a bind with the four keys, a known target, a source in the state directory (or the read-only parts directory) that is not reached through a symlink.
-func (f *Filter) mount(m any) string {
+func (f *Filter) mount(m any, id string) string {
 	mm, _ := m.(map[string]any)
 	if f.rule("mount-type") && mm["Type"] != "bind" {
 		return "mount-type"
@@ -294,6 +395,7 @@ func (f *Filter) mount(m any) string {
 	tgt, _ := mm["Target"].(string)
 	inState := strings.HasPrefix(src, f.stateDir+"/")
 	isApps := f.appsDir != "" && src == f.appsDir && tgt == AppsMount && mm["ReadOnly"] == true
+	inState = inState && (id == "" || strings.HasPrefix(src, f.stateDir+"/"+id+"/")) // the workspace's own directory, never another's or the state's own files (an unnamed create is the name rule's)
 	if f.rule("mount-source") && (!(inState || isApps) || strings.Contains(src, "..") || !filepath.IsAbs(src) || filepath.Clean(src) != src) {
 		return "mount-source"
 	}
@@ -326,6 +428,59 @@ func noSymlinkBelow(root, src string) bool {
 
 // filterCmdMax bounds the argv of a create: the longest the provider sends is a handful of words.
 const filterCmdMax = 32
+
+// limitsOK is the bound a create must carry (review #2464 P3-1): a memory, a swap equal to it or none, a count of processes and a share of the processors, each inside the bounds of the update
+// call. A container with none of them would be unlimited.
+func limitsOK(hc map[string]any, required bool) bool {
+	num := func(k string) (int64, bool) {
+		f, ok := hc[k].(float64)
+		return int64(f), ok && f == float64(int64(f))
+	}
+	mem, ok1 := num("Memory")
+	cpu, ok2 := num("NanoCpus")
+	pids, ok3 := num("PidsLimit")
+	for _, c := range []struct {
+		k      string
+		ok     bool
+		v      int64
+		lo, hi int64
+	}{{"Memory", ok1, mem, 1 << 20, 32 << 30}, {"NanoCpus", ok2, cpu, 1e8, 8e9}, {"PidsLimit", ok3, pids, 1, 4096}} {
+		if _, has := hc[c.k]; has && (!c.ok || c.v < c.lo || c.v > c.hi) || !has && required {
+			return false
+		}
+	}
+	if _, has := hc["MemorySwap"]; has {
+		if sw, ok := num("MemorySwap"); !ok || sw != mem && sw != -1 && !(sw == 0 && !required) { // a helper leaves it unset (the JSON carries 0); the harness container sets it equal to the memory
+			return false
+		}
+	}
+	return true
+}
+
+// tmpfsOK admits the tmpfs the provider asks for: /tmp of a workspace's containers, the login helper's two directories, each with a size and never a setuid option.
+func tmpfsOK(v any, cn bool) bool {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	for path, o := range m {
+		opts, _ := o.(string)
+		if cn && path != "/home/cn" && path != "/home/cn/cfg" || !cn && path != "/tmp" || !reTmpfsOpts.MatchString(opts) {
+			return false
+		}
+		size := false
+		for _, t := range strings.Split(opts, ",") {
+			if t == "suid" {
+				return false
+			}
+			size = size || strings.HasPrefix(t, "size=")
+		}
+		if !size {
+			return false
+		}
+	}
+	return true
+}
 
 func allStrings(a []any) bool {
 	for _, e := range a {
@@ -396,7 +551,7 @@ func (f *Filter) Handler(upstream string) http.Handler {
 		if why == "" && f.rootDir != "" && r.Method == "POST" {
 			p := r.URL.Path
 			if m := filterVersion.FindStringSubmatch(p); m != nil {
-				p = m[1]
+				p = m[2]
 			}
 			if filterStartNm.MatchString(p) && f.rule("start-link") && !f.startLinksOK(r.Context(), tr, strings.TrimSuffix(strings.TrimPrefix(p, "/containers/"), "/start")) {
 				why = "start-link"

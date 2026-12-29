@@ -312,7 +312,7 @@ func TestTheBodiesOfTheProxyAndTheLoginHelperPassTheFilter(t *testing.T) {
 func TestEachKeyOfTheHelperBodiesHasItsOwnRule(t *testing.T) {
 	base := func(mod func(b, hc map[string]any)) []byte {
 		b := map[string]any{"Image": "x/y@sha256:" + strings.Repeat("c", 64), "User": "70000",
-			"HostConfig": map[string]any{"NetworkMode": "cirak-ws-" + filterTestWs, "CapDrop": []any{"ALL"}, "ReadonlyRootfs": true, "Mounts": []any{}}}
+			"HostConfig": map[string]any{"NetworkMode": "cirak-ws-" + filterTestWs, "CapDrop": []any{"ALL"}, "ReadonlyRootfs": true, "Mounts": []any{}, "Memory": 1 << 30, "NanoCpus": 1e9, "PidsLimit": 256}}
 		mod(b, b["HostConfig"].(map[string]any))
 		return []byte(filterJSON(b))
 	}
@@ -398,7 +398,7 @@ func TestTheLinkCheckLooksAtTheStateTreeAndNotAtThePartsDirectory(t *testing.T) 
 	f := NewFilter(st, apps, st)
 	body := func(src, tgt string, ro bool) []byte {
 		return []byte(filterJSON(map[string]any{"Image": "x/y@sha256:" + strings.Repeat("e", 64), "User": "70000",
-			"HostConfig": map[string]any{"NetworkMode": "none", "CapDrop": []any{"ALL"}, "ReadonlyRootfs": true,
+			"HostConfig": map[string]any{"NetworkMode": "none", "CapDrop": []any{"ALL"}, "ReadonlyRootfs": true, "Memory": 1 << 30, "NanoCpus": 1e9, "PidsLimit": 256,
 				"Mounts": []any{map[string]any{"Type": "bind", "Source": src, "Target": tgt, "ReadOnly": ro}}}}))
 	}
 	q := "name=cirak-ws-" + string(wsA)

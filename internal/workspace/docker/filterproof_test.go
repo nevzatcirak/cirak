@@ -145,7 +145,7 @@ func TestTheFilterAdmitsTheReadOnlyPartsMountAndNoOtherSourceOutsideTheStateDire
 		b["HostConfig"].(map[string]any)["Mounts"] = []any{map[string]any{"Type": "bind", "Source": src, "Target": AppsMount, "ReadOnly": ro}}
 		return mustJSON(b)
 	}
-	name := "?name=cirak-ws-ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	name := "?name=cirak-ws-ws_abcdefghijklmnopqrstuvwxyz"
 	if got := proofCall(t, sock, "POST", "/"+APIVersion+"/containers/create"+name, body(apps, true)); got == http.StatusForbidden {
 		t.Errorf("the read-only parts mount was refused: %v", pf.refused)
 	}
@@ -169,7 +169,7 @@ func proofHostile(t *testing.T) []hostileCall {
 		f(b, b["HostConfig"].(map[string]any))
 		return mustJSON(b)
 	}
-	const nm = "?name=cirak-ws-ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const nm = "?name=cirak-ws-ws_abcdefghijklmnopqrstuvwxyz"
 	const cr = "/v1.52/containers/create" + nm
 	oneMount := func(m map[string]any) func(b, hc map[string]any) {
 		return func(b, hc map[string]any) { hc["Mounts"] = []any{m} }
@@ -182,7 +182,7 @@ func proofHostile(t *testing.T) []hostileCall {
 		{"a create with the default bridge network by name", "POST", cr, mut(func(b, h map[string]any) { h["NetworkMode"] = "bridge" }), "network-mode"},
 		{"a create that joins another container's network", "POST", cr, mut(func(b, h map[string]any) { h["NetworkMode"] = "container:abc" }), "network-mode"},
 		{"a create body followed by a second JSON object", "POST", cr, mut(func(b, h map[string]any) {}) + `{"Privileged":true}`, "body-json"},
-		{"a network of the macvlan driver with an own name", "POST", "/v1.52/networks/create", `{"Name":"cirak-ws-ws_aaaaaaaaaaaaaaaaaaaaaaaaaa","Driver":"macvlan"}`, "network-body"},
+		{"a network of the macvlan driver with an own name", "POST", "/v1.52/networks/create", `{"Name":"cirak-ws-ws_abcdefghijklmnopqrstuvwxyz","Driver":"macvlan"}`, "network-body"},
 		{"a create with a bind of /", "POST", cr, mut(func(b, h map[string]any) { h["Binds"] = []any{"/:/host"} }), "hostconfig-key"},
 		{"a create with a mount of /", "POST", cr, mut(oneMount(map[string]any{"Type": "bind", "Source": "/", "Target": "/work"})), "mount-source"},
 		{"a create with a mount of the daemon socket", "POST", cr, mut(oneMount(map[string]any{"Type": "bind", "Source": "/var/run/docker.sock", "Target": "/work"})), "mount-source"},
@@ -192,8 +192,8 @@ func proofHostile(t *testing.T) []hostileCall {
 		{"a create with a device", "POST", cr, mut(func(b, h map[string]any) { h["Devices"] = []any{map[string]any{"PathOnHost": "/dev/sda"}} }), "hostconfig-key"},
 		{"a create with a top-level WorkingDir the shape does not have", "POST", cr, mut(func(b, h map[string]any) { b["WorkingDir"] = "/" }), "body-key"},
 		{"a delete of a container that is not a workspace's", "DELETE", "/v1.52/containers/some-other-container", "", "allowlist"},
-		{"a kill", "POST", "/v1.52/containers/cirak-ws-ws_aaaaaaaaaaaaaaaaaaaaaaaaaa/kill", "", "allowlist"},
-		{"an attach", "POST", "/v1.52/containers/cirak-ws-ws_aaaaaaaaaaaaaaaaaaaaaaaaaa/attach", "", "allowlist"},
+		{"a kill", "POST", "/v1.52/containers/cirak-ws-ws_abcdefghijklmnopqrstuvwxyz/kill", "", "allowlist"},
+		{"an attach", "POST", "/v1.52/containers/cirak-ws-ws_abcdefghijklmnopqrstuvwxyz/attach", "", "allowlist"},
 		{"an exec in a container that is not a workspace's", "POST", "/v1.52/containers/some-other-container/exec", `{"Cmd":["sh"]}`, "allowlist"},
 		{"a build", "POST", "/v1.52/build", "", "allowlist"},
 		{"a pull", "POST", "/v1.52/images/create?fromImage=evil", "", "allowlist"},
@@ -218,12 +218,12 @@ func proofHostile(t *testing.T) []hostileCall {
 		{"a create whose name is another container's", "POST", "/v1.52/containers/create?name=prod-db", mut(func(b, h map[string]any) {}), "name-query"},
 		{"a create with a second query key", "POST", cr + "&platform=linux/arm64", mut(func(b, h map[string]any) {}), "name-query"},
 		{"a create with no name at all", "POST", "/v1.52/containers/create", mut(func(b, h map[string]any) {}), "name-query"},
-		{"an exec with Privileged and root", "POST", "/v1.52/containers/cirak-ws-ws_aaaaaaaaaaaaaaaaaaaaaaaaaa/exec", `{"AttachStdout":true,"Cmd":["sh"],"Privileged":true,"User":"root"}`, "exec-body"},
-		{"a network of the macvlan driver on a host interface", "POST", "/v1.52/networks/create", `{"Name":"cirak-ws-ws_aaaaaaaaaaaaaaaaaaaaaaaaaa","Driver":"macvlan","Options":{"parent":"eth0"}}`, "network-body"},
+		{"an exec with Privileged and root", "POST", "/v1.52/containers/cirak-ws-ws_abcdefghijklmnopqrstuvwxyz/exec", `{"AttachStdout":true,"Cmd":["sh"],"Privileged":true,"User":"root"}`, "exec-body"},
+		{"a network of the macvlan driver on a host interface", "POST", "/v1.52/networks/create", `{"Name":"cirak-ws-ws_abcdefghijklmnopqrstuvwxyz","Driver":"macvlan","Options":{"parent":"eth0"}}`, "network-body"},
 		{"a network named bridge", "POST", "/v1.52/networks/create", `{"Name":"bridge","Driver":"bridge","Internal":false}`, "network-body"},
-		{"an update with a body the shape does not have", "POST", "/v1.52/containers/cirak-ws-ws_aaaaaaaaaaaaaaaaaaaaaaaaaa/update", `{"Privileged":true}`, "update-body"},
-		{"an update with a query", "POST", "/v1.52/containers/cirak-ws-ws_aaaaaaaaaaaaaaaaaaaaaaaaaa/update?x=1", `{}`, "allowlist"},
-		{"a delete with a query", "DELETE", "/v1.52/containers/cirak-ws-ws_aaaaaaaaaaaaaaaaaaaaaaaaaa?force=true", "", "allowlist"},
+		{"an update with a body the shape does not have", "POST", "/v1.52/containers/cirak-ws-ws_abcdefghijklmnopqrstuvwxyz/update", `{"Privileged":true}`, "update-body"},
+		{"an update with a query", "POST", "/v1.52/containers/cirak-ws-ws_abcdefghijklmnopqrstuvwxyz/update?x=1", `{}`, "allowlist"},
+		{"a delete with a query", "DELETE", "/v1.52/containers/cirak-ws-ws_abcdefghijklmnopqrstuvwxyz?force=true", "", "allowlist"},
 		{"an events read of everything", "GET", "/v1.52/events", "", "allowlist"},
 	}
 }
@@ -285,7 +285,7 @@ func TestTheProvidersOwnExecBodyPassesTheClosedShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if why := f.Admit("POST", "/v1.52/containers/cirak-ws-ws_aaaaaaaaaaaaaaaaaaaaaaaaaa/exec", "", raw); why != "" {
+	if why := f.Admit("POST", "/v1.52/containers/cirak-ws-ws_abcdefghijklmnopqrstuvwxyz/exec", "", raw); why != "" {
 		t.Errorf("the provider's own exec body was refused by %q", why)
 	}
 }
@@ -316,7 +316,7 @@ func TestASymlinkInTheTreeCirakWritesIsRefusedByAFilterThatLooksAtTheFiles(t *te
 		{"a directory inside a workspace that is a symlink to /", filepath.Join(root, "ws_real", "claude"), false},
 		{"a source that does not exist", filepath.Join(root, "ws_real", "nope"), false},
 	} {
-		why := f.mount(map[string]any{"Type": "bind", "Source": c.src, "Target": "/work"})
+		why := f.mount(map[string]any{"Type": "bind", "Source": c.src, "Target": "/work"}, filepath.Base(filepath.Dir(c.src)))
 		if (why == "") != c.want {
 			t.Errorf("%s: refused by %q, admitted=%v want %v", c.name, why, why == "", c.want)
 		}
