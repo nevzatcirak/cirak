@@ -44,3 +44,11 @@ operator owns). Using these files before that is your own experiment.
 
 `go test ./internal/releasecheck -run 'Container|Compose'` parses both files and lints them: the compose file's plain YAML subset, the mounts (never `docker.sock`), the user, the secret scan, the
 Containerfile's verification order, its digest-pinned arguments, and that no workflow mentions them. CI does nothing more: it never builds an image.
+
+## The filter in front of the daemon's socket (DOCKER-1, ADR-038 A17; experimental)
+
+`cirak docker-filter --listen SOCKET --upstream SOCKET --state-dir DIR` is the one process that holds the daemon's socket when Cirak runs in a container: it forwards only the calls the Docker
+provider makes, with the closed shapes of their bodies, and looks at every bind source again when a container starts. `compose.filtered.yaml` is the shape of the two services (the filter
+with no network, `cirak` with only the filter's volume). **It does not yet pass the Bridge's socket check** (a filter run as the Bridge's own user makes a socket the check refuses; the
+check for the filter by peer credential is slice DF-2), so the file is for reading and for the lint, not for starting Cirak. `go test ./internal/workspace/docker` tests the filter without a
+daemon; on a GitHub-hosted runner `TestRealDockerTheWholePathOfAWorkspaceThroughTheFilter` runs a workspace's whole path through it against a real daemon.

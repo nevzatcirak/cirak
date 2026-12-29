@@ -73,6 +73,7 @@ type pubOneView struct {
 
 type pubRowView struct {
 	Workspace, Agent, Commit, When string
+	WhenISO                        string // RFC 3339 when the record's time is one: the reader's own zone is written by dashboard-time.js
 	Branch                         string
 	Pending                        bool
 }
@@ -132,7 +133,7 @@ func pubOneViewOf(project string, p *ProjectPublish, op *PublishPage, formOn boo
 			continue
 		}
 		n++
-		v.Rows = append(v.Rows, pubRowView{Workspace: r.Workspace, Agent: r.Agent, Commit: capHex(r.Commit), When: capText(r.At, 25), Branch: capText(r.Branch, 80), Pending: r.Pending})
+		v.Rows = append(v.Rows, pubRowView{Workspace: r.Workspace, Agent: r.Agent, Commit: capHex(r.Commit), When: publishTime(r.At), WhenISO: publishISO(r.At), Branch: capText(r.Branch, 80), Pending: r.Pending})
 	}
 	return v
 }
@@ -224,8 +225,8 @@ var pubTemplates = strings.Join([]string{
 {{end}}{{end}}{{end}}`,
 	`{{define "pubOneCard"}}{{with .OnePub}}<div class="card" id="pub-card">
 <h2>Publishing</h2>
-<p class="label">{{.Intro}}</p>
 <p id="pub-state">{{.StateText}}</p>
+<details class="rest"><summary>How publishing works</summary><p class="label">{{.Intro}}</p><p class="label">{{.ForgetText}}</p></details>
 {{if .FormOn}}<form id="pub-proj-form" class="pform" data-project="{{$.One.Name}}" data-on="{{if .On}}1{{else}}0{{end}}" action="/projects/{{$.One.Name}}/publish" method="post">
 <fieldset>
 <legend>{{if .On}}Publishing is on for this project{{else}}Publishing is off for this project{{end}}</legend>
@@ -236,16 +237,40 @@ var pubTemplates = strings.Join([]string{
 {{else}}<p class="label">{{if .Problem}}Nothing can be changed until the state is readable.{{else}}Changing publishing from the console is not switched on (console.projects_socket).{{end}}</p>
 {{end}}{{template "pubMergeCard" .}}<h3>Last publishes</h3>
 {{if .Problem}}<p class="label">The record of this project's publications could not be read just now.</p>
-{{else if .Rows}}<div class="table-wrap" tabindex="0" role="region" aria-label="Last publishes">
-<table class="sessions">
-<thead><tr><th scope="col">Workspace</th><th scope="col">Agent</th><th scope="col">Commit</th><th scope="col">When</th><th scope="col">Branch</th></tr></thead>
-<tbody>
-{{range $i, $r := .Rows}}<tr><th scope="row">{{$r.Workspace}}</th><td>{{$r.Agent}}</td><td>{{$r.Commit}}{{if $r.Pending}} (push not confirmed){{end}}</td><td>{{$r.When}}</td><td><code>{{$r.Branch}}</code>{{if $.OnePub.FormOn}} <button class="btn" type="button" id="pub-forget-{{$i}}" data-ws="{{$r.Workspace}}" data-agent="{{$r.Agent}}" hidden>Forget this branch</button>{{end}}</td></tr>
-{{end}}</tbody></table></div>
-<p class="label">{{.ForgetText}}</p>
+{{else if .Rows}}<ul class="prows" aria-label="Last publishes">
+{{range $i, $r := .Rows}}<li class="prow"><span class="prow-top"><span class="sname">{{$r.Agent}} in {{$r.Workspace}}</span><span class="sval">{{if $r.WhenISO}}<time datetime="{{$r.WhenISO}}" data-loc="dt">{{$r.When}}</time>{{else}}{{$r.When}}{{end}}</span></span>
+<span class="prow-sub label"><code>{{$r.Branch}}</code> · {{$r.Commit}}{{if $r.Pending}} (push not confirmed){{end}}</span>
+{{if $.OnePub.FormOn}}<span class="prow-act"><button class="btn" type="button" id="pub-forget-{{$i}}" data-ws="{{$r.Workspace}}" data-agent="{{$r.Agent}}" hidden>Forget this branch</button></span>{{end}}</li>
+{{end}}</ul>
 {{else}}<p class="label">Nothing was published for this project yet.</p>
 {{end}}<p class="label" id="pub-proj-result" role="status" aria-live="polite"></p>
 </div>
 {{else}}<div class="card"><h2>Publishing</h2><p class="label">Publishing is not switched on for this Bridge (publish.enabled).</p></div>
 {{end}}{{end}}`,
 }, "\n")
+
+// publishISO is the record's time when it is an RFC 3339 time, so the page can write it in the reader's zone; "" for anything else.
+func publishISO(at string) string {
+	if t, err := time.Parse(time.RFC3339, at); err == nil {
+		return t.UTC().Format(time.RFC3339)
+	}
+	return ""
+}
+
+// publishTime is the time as a person reads it without script: "2026-12-28 17:08 UTC" (CONSOLE-LIVE-27, item 5); text that is not a time is shown cut, as before.
+func publishTime(at string) string {
+	if t, err := time.Parse(time.RFC3339, at); err == nil {
+		return t.UTC().Format("2006-01-02 15:04") + " UTC"
+	}
+	return capText(at, 25)
+}
+
+// hasTimes says a row of the last publishes carries a time the page script writes in the reader's zone.
+func (v *pubOneView) hasTimes() bool {
+	for _, r := range v.Rows {
+		if r.WhenISO != "" {
+			return true
+		}
+	}
+	return false
+}

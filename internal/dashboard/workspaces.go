@@ -22,6 +22,8 @@ type WorkspaceRow struct {
 	Name     string
 	Template string
 	Project  string // CONSOLE-S3: the registry name of the project the workspace is bound to; empty: none ("No project")
+	// WorkspaceName is the workspace's own name in its project ("main", "b"; CONSOLE-LIVE-27): Name is its folder, which two workspaces of one project share. Empty: the source does not know it.
+	WorkspaceName string
 
 	Record      string // the Bridge's record: creating, running, stopped, dormant, deleted, failed, unknown
 	Daemon      string // the provider's word, same set
@@ -200,12 +202,14 @@ func recordSaid(rec string) string {
 
 type wsCard struct {
 	ID, Href, Name, Template string
-	State                    wsState
-	Reason                   string
-	DriftText                string
-	Used, SessionsText       string
-	Stale                    bool
-	Acts                     *wsActs
+	// InProject is "in <project>" (CONSOLE-LIVE-27): the card is called by the workspace's own name and says its project, not the folder two workspaces share.
+	InProject          string
+	State              wsState
+	Reason             string
+	DriftText          string
+	Used, SessionsText string
+	Stale              bool
+	Acts               *wsActs
 }
 
 // wsActs is the Start and Stop buttons of one workspace (STOP-BTN, task #2123): Start for a stopped one, Stop (and the hidden Stop anyway) for a running one; none for anything else
@@ -278,7 +282,7 @@ const workspaceStaleText = "The profile changed after this workspace started. Re
 func sessionsText(r WorkspaceRow) string {
 	switch {
 	case !r.SessionsKnown:
-		return "Sessions not known"
+		return "" // nothing is said of what was not read: a stopped workspace has no count to give
 	case r.Sessions <= 0:
 		return "No sessions"
 	case r.Sessions == 1:
@@ -306,6 +310,9 @@ func (d *dash) workspaceCard(now time.Time, r WorkspaceRow) wsCard {
 	}
 	if rec, dmn := workspaceWord(r.Record), workspaceWord(r.Daemon); r.Drift && r.DaemonKnown && rec != "" && dmn != "" && rec != dmn {
 		c.DriftText = "The record says " + rec + " but the daemon says " + dmn + "."
+	}
+	if n := capText(r.WorkspaceName, maxWorkspaceName); n != "" && r.Project != "" {
+		c.Name, c.InProject = n, "in "+capText(r.Project, maxWorkspaceName)
 	}
 	if c.Name == "" {
 		c.Name = "workspace"
@@ -505,11 +512,11 @@ var workspacesTemplate = template.Must(template.Must(template.New("ws").Parse(`{
 {{else}}<h1 id="h-main">Workspaces</h1>
 {{range .Cards}}<div class="card ws-card">
 <h2><a href="{{.Href}}">{{.Name}}</a></h2>
-<p class="label"><code>{{.ID}}</code></p>
+{{if .InProject}}<p class="label">{{.InProject}}</p>{{else}}<p class="label"><code>{{.ID}}</code></p>{{end}}
 <p><span class="{{.State.Class}}">{{.State.Label}}</span> {{.Used}}</p>
 {{if .Reason}}<p>{{.Reason}}</p>
 {{end}}{{if .DriftText}}<p class="label">{{.DriftText}}</p>
-{{end}}{{template "wsacts" .Acts}}<p class="label">{{.Template}} · {{.SessionsText}}</p>
+{{end}}{{template "wsacts" .Acts}}<p class="label">{{.Template}}{{if .SessionsText}} · {{.SessionsText}}{{end}}</p>
 {{if .Stale}}<p class="chip chip--warn chip--wrap">{{$.StaleText}}</p>
 {{end}}</div>
 {{end}}{{if .More}}<p class="label">{{.MoreText}}</p>{{end}}{{end}}</section>
