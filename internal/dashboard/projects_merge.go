@@ -15,7 +15,7 @@ import (
 type ProjectMergeAsk struct {
 	Project, Request, Workspace, Agent string
 	Title, Head, Org, Repo             string
-	State, Word, By                    string // State: pending, deciding, merged, declined, expired or failed; Word: the closed word of a failed one
+	State, Word, By                    string // State: pending, deciding, merged, declined, expired, failed or unknown; Word: the closed word of a failed one
 	At, Expires                        string // RFC 3339
 	PR, Files                          int
 }
@@ -75,6 +75,7 @@ func askTitle(a ProjectMergeAsk) string {
 
 type mergeAskView struct {
 	Project, Request, Title, Sub, FilesText, SeeHref string
+	Commit                                           string // the first 7 characters of the commit the click merges (FIX-2498, review #2499 P3-3)
 	Face, Letter                                     string
 	State, When, WhenISO                             string
 	Pending                                          bool
@@ -82,6 +83,9 @@ type mergeAskView struct {
 
 func askView(a ProjectMergeAsk, now time.Time) mergeAskView {
 	v := mergeAskView{Project: a.Project, Request: a.Request, Title: askTitle(a), FilesText: filesText(a.Files), SeeHref: seeHref(a), Pending: a.State == "pending"}
+	if c := capHex(a.Head); len(c) >= 7 {
+		v.Commit = c[:7]
+	}
 	v.Face, v.Letter = agentFace(a.Agent)
 	if t, err := time.Parse(time.RFC3339, a.At); err == nil {
 		v.WhenISO, v.When = t.UTC().Format(time.RFC3339), t.UTC().Format("2006-01-02 15:04")+" UTC"
@@ -98,6 +102,8 @@ func askView(a ProjectMergeAsk, now time.Time) mergeAskView {
 		v.State = "Declined"
 	case "expired":
 		v.State = "Nobody answered in 30 minutes: closed"
+	case "unknown":
+		v.State = "Not known whether it was merged: look at the pull request on GitHub"
 	case "failed":
 		v.State = "Not merged"
 		if askWordShape.MatchString(a.Word) {
@@ -159,7 +165,7 @@ func homeMerges(m ProjectPagesModel, now time.Time) (out []homeNeed, total int) 
 			continue
 		}
 		v := askView(a, now)
-		n := homeNeed{Title: v.Title, Sub: v.Sub, Merge: &homeMerge{Project: a.Project, Request: a.Request, SeeHref: v.SeeHref, FilesText: v.FilesText}}
+		n := homeNeed{Title: v.Title, Sub: v.Sub, Merge: &homeMerge{Project: a.Project, Request: a.Request, SeeHref: v.SeeHref, FilesText: v.FilesText, Commit: v.Commit}}
 		n.FaceSrc, n.Letter = v.Face, v.Letter
 		if n.FaceSrc == "" && n.Letter == "" {
 			n.Letter = "!"

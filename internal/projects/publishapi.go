@@ -296,12 +296,21 @@ func (h *consoleHandler) publishProject(w http.ResponseWriter, a ConsoleAudit, n
 		h.refuse(w, a, cerr("FORBIDDEN", "merge_disabled"))
 		return
 	}
+	// a setting the store would refuse is refused before anything is switched: the body changes nothing at all (FIX-2498, review #2499 P3-5a)
+	rem, _ := h.reg.Get(name)
+	switch {
+	case req.Merge == "allow":
+		h.refuse(w, a, cerr("INVALID_INPUT", "merge_allow_later"))
+		return
+	case req.Merge == "ask" && rem.Remote == "":
+		h.refuse(w, a, cerr("INVALID_INPUT", "no_remote"))
+		return
+	}
 	if err := h.pub.SetProject(name, req.On, req.PublicOK, a.Operator); err != nil {
 		h.refuse(w, a, publishReason(err))
 		return
 	}
 	if req.Merge != "" {
-		rem, _ := h.reg.Get(name)
 		if err := ma.SetMerge(name, req.Merge, req.Method, rem.Remote, a.Operator); err != nil {
 			h.refuse(w, a, publishReason(err))
 			return

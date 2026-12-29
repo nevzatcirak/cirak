@@ -333,7 +333,14 @@ type Merger struct {
 	Now        func() time.Time
 	Sleep      func(time.Duration)
 	MaxPerHour int
+	// Setting is the project's merge setting as it holds now (Switches.MergeSetting): Ask reads it itself (FIX-2498, review #2499 P3-4), so a request is never made for a project that has
+	// merging off, for another repository or past the token it was set with. nil is off.
+	Setting func(project, remote string) (level, method string, err error)
 }
+
+// clickShare is the part of rule 9's hourly count that Chat's asking cannot use: the person's click always has it (FIX-2498, review #2499 P2-1: a Chat that asks again and again must not be
+// able to use up the count and so refuse the person's Merge).
+const clickShare = 2
 
 // MergeTokenReader is the token reader of a Merger in production: the operator's credential helper, asked for the one repository's token for this call only, exactly as the publisher asks it
 // (the closed environment of its gits, bounded in time and output); the caller wipes what it returns.
@@ -387,7 +394,7 @@ func (m *Merger) Merge(ctx context.Context, req MergeRequest) MergeResult {
 func (m *Merger) fail(w string) (MergeResult, bool) { return MergeResult{Word: w}, false }
 
 func (m *Merger) run(ctx context.Context, req MergeRequest) (MergeResult, bool) {
-	lk, w := m.look(ctx, req)
+	lk, w := m.look(ctx, req, 0)
 	if w != "" {
 		return m.fail(w)
 	}
@@ -415,7 +422,8 @@ type looked struct {
 }
 
 // look is rule 9's count, the record, the credential and every rule of A4 section 4 up to the guard: "" is a yes and the credential is then the caller's to wipe; a word is a no and nothing is held.
-func (m *Merger) look(ctx context.Context, req MergeRequest) (*looked, string) {
+// room is the part of the hourly count this call must leave free (Chat's asking leaves clickShare; a merge leaves nothing).
+func (m *Merger) look(ctx context.Context, req MergeRequest, room int) (*looked, string) {
 	if req.Number <= 0 || (req.Level != "ask" && req.Level != "allow") || !deciderShape.MatchString(req.Decider) {
 		return nil, WordMergeRefused
 	}
@@ -437,7 +445,11 @@ func (m *Merger) look(ctx context.Context, req MergeRequest) (*looked, string) {
 	if max <= 0 {
 		max = 5
 	}
-	if (head != "" && l.within(now, kindDeclined, head) > 0) || l.within(now, kindCall, "") >= max {
+	limit := max - room
+	if limit < 1 {
+		limit = 1
+	}
+	if (head != "" && l.within(now, kindDeclined, head) > 0) || l.within(now, kindCall, "") >= limit {
 		return nil, WordMergeLimit
 	}
 	if saveLedger(m.dir, req.Project, l.add(now, kindCall, head)) != nil {

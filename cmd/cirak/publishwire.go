@@ -81,6 +81,7 @@ func publishAdmin(env func(string) string, pw *projectsWiring) projects.PublishA
 	cfg := publishConfig(env, pw.cfg)
 	// MRG-2: the merger of level "ask" (the person's click). It reads the project's token through the same credential helper as the publisher, only for the call of the click.
 	mg := publish.NewMerger(pw.cfg.RegistryDir, publish.MergeTokenReader(func() publish.Config { return cfg }), publish.NewGitHub(), slog.Default())
+	mg.Setting = sw.MergeSetting // Chat's request reads the setting itself (FIX-2498)
 	return publishAdminAdapter{sw: sw, registryDir: pw.cfg.RegistryDir, merger: mg, allow: pw.cfg.RemoteAllow}
 }
 

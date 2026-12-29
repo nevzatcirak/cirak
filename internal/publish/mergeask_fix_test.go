@@ -174,6 +174,14 @@ func TestADecidingWithoutItsTimeCountsFromTheRequest(t *testing.T) {
 	if got := r.asks(t); got[0].State != askUnknown {
 		t.Errorf("%+v", got[0])
 	}
+	recent := r.now.Add(-time.Minute) // a click on a request of a minute ago may still be running
+	file.Entries[0].At, file.Entries[0].Expires = recent.Format(time.RFC3339), recent.Add(askExpiry).Format(time.RFC3339)
+	if err := saveAsks(r.dir, mProject, file); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.asks(t); got[0].State != askDeciding {
+		t.Errorf("a recent deciding without its time: %+v", got[0])
+	}
 }
 
 // P3-4: Ask reads the setting itself; with it off nothing is asked, counted or kept.

@@ -30,6 +30,7 @@ type homeNeed struct {
 // homeMerge is what a request to merge adds to a need: the buttons and the link are its own.
 type homeMerge struct {
 	Project, Request, SeeHref, FilesText string
+	Commit                               string
 }
 
 // homeAgent is one agent of the blocks "Working now" and "Finished today".
