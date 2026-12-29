@@ -25,11 +25,14 @@ import (
 type Config struct {
 	// UIDMap is the daemon's own uid map (CONTAINER-UID, #1763): the host uid of the container's user is read from it. Nil: no workspace can be made (the user is then unknown, and an
 	// access list cannot name it).
-	UIDMap        UIDMapSource
-	Socket        string // the rootless daemon's socket, a path (the `unix://` prefix of workspace.docker.host is cut by the caller)
-	BridgeID      string // the value of the `cirak.bridge` label: List matches only containers with it
-	StateDir      string // workspace.state_dir
-	BridgeUID     uint32
+	UIDMap    UIDMapSource
+	Socket    string // the rootless daemon's socket, a path (the `unix://` prefix of workspace.docker.host is cut by the caller)
+	BridgeID  string // the value of the `cirak.bridge` label: List matches only containers with it
+	StateDir  string // workspace.state_dir
+	BridgeUID uint32
+	// Filtered is workspace.docker.mode filtered (DOCKER-1 DF-2): Socket is the filter's, accepted by its owner and its identity answer; the daemon's uid, which the state directory's access
+	// lists name, is the filter's to tell.
+	Filtered      bool
 	Templates     *workspace.Templates
 	Registry      *workspace.Registry
 	CheckRoot     func(ctx context.Context, root string) error // exists and is admitted (ADR-022); nil refuses every create
@@ -378,14 +381,21 @@ func New(cfg Config) (*Provider, error) {
 	if err := checkAppsDir(cfg.FS, cfg.AppsDir, cfg.StateDir, cfg.BridgeUID); err != nil {
 		return nil, err
 	}
-	owner, err := checkSocketOwner(cfg.FS, cfg.Socket, cfg.BridgeUID)
+	var owner, daemon uint32 // the socket's owner (the peer of every connection) and the daemon's user (the state directory's one named entry)
+	var err error
+	if cfg.Filtered {
+		daemon, owner, err = ResolveFilteredDaemon(context.Background(), cfg.FS, cfg.Socket, cfg.BridgeUID, cfg.Peer)
+	} else {
+		owner, err = checkSocketOwner(cfg.FS, cfg.Socket, cfg.BridgeUID)
+		daemon = owner
+	}
 	if err != nil {
 		return nil, err
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	p := &Provider{cfg: cfg, daemonUID: owner, eng: NewEngine(cfg.Socket, peerCheck(cfg.Peer, cfg.BridgeUID, owner)), fwds: map[workspace.ID]Forwarder{}, cfwds: map[workspace.ID]Forwarder{}}
+	p := &Provider{cfg: cfg, daemonUID: daemon, eng: NewEngine(cfg.Socket, peerCheck(cfg.Peer, cfg.BridgeUID, owner)), fwds: map[workspace.ID]Forwarder{}, cfwds: map[workspace.ID]Forwarder{}}
 	if cfg.OpenCode != nil && cfg.OpenCode.ExecRelay { // A3 UP2: the copies above are this provider's own
 		cfg.OpenCode.Upstream = p.relayUpstream(OpenCodePort)
 	}

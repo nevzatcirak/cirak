@@ -225,3 +225,10 @@ volumes: { filter-sock: {} }
 - That any Docker or Compose feature works as named: the pages read **did not say** the `ports` short syntax with a host IP, the `ipv4_address` of a service, the Engine version of `volume-subpath`, how Docker Desktop shares directories, or that the GitHub Actions identity is accepted by name for image signing; each is **UNVERIFIED** and is checked in DF-7.
 - That the move of the host install works: it is **a plan, not run** (section 7).
 - That any image was built, signed or pushed: **none was**.
+
+## 13. As built: DOCKER-1 (tasks #2418 and #2472)
+
+- **DF-1 is built** (`internal/workspace/docker/filter.go`, `cirak docker-filter`): the provider's allowlist itself, a closed shape for every body and query it admits (a body only where the provider sends one, a query only where a rule reads it, derived from the engine's own call sites by a test), the link check at create and at start, the exec upgrade, a bounded body, a private socket. A real Docker runs the provider's whole path through it in CI.
+- **DF-2 is built**: `workspace.docker.mode` `filtered` (the socket accepted by its owner and by the filter's identity answer `GET /_cirak/filter`, the daemon's uid taken from the filter, a rootless daemon only), `cirak docker-filter --socket-gid`, the `config check` line for the row of 2.2.
+- **Not built: DF-1b** (volume mode, so a rootful daemon is refused in the filtered mode), **DF-3** (the images with the release), **DF-4** (the first start: the filter's own uid in the compose file, the volume's owner, the entrypoint), **DF-5**, **DF-6**, **DF-7**. The compose file `compose.filtered.yaml` says it cannot start Cirak yet.
+- **Said, not closed (review #2464):** the filter does not bound `Labels` or `Env` of a create; it does not tie an image to a registry (any digest-pinned reference is admitted: the image registry the Bridge uses is not in its configuration); and the window between its look at start and the daemon's own resolution of a bind source is measured, not closed (10 of 107 in a stand-in), so a rootful daemon needs volume mode.

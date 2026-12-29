@@ -57,6 +57,13 @@ func TestTheFilteredComposeFileHasTheFilterAsTheOnlyHolderOfTheDaemonsSocket(t *
 	if got := m["services.cirak.environment[0]"]; got != "CIRAK_WORKSPACE_DOCKER_HOST=unix:///run/cirak-filter/docker.sock" {
 		t.Errorf("cirak's daemon host is %q", got)
 	}
+	if got := m["services.cirak.environment[1]"]; got != "CIRAK_WORKSPACE_DOCKER_MODE=filtered" {
+		t.Errorf("cirak's daemon mode is %q: the filter's socket is accepted only in the filtered mode", got)
+	}
+	// the filter has its own uid (the Bridge's check refuses a socket of the Bridge's own user) and never the Bridge's
+	if u := m["services.docker-filter.user"]; !strings.HasPrefix(u, "${CIRAK_FILTER_UID:?") || strings.Contains(u, "65532") {
+		t.Errorf("the filter's user is %q: its own uid, never the Bridge's", u)
+	}
 	// the filter: the dedicated socket directory read-only, no network, closed
 	ro := false
 	for _, v := range pathsUnder(m, "services.docker-filter.volumes[") {
@@ -72,7 +79,7 @@ func TestTheFilteredComposeFileHasTheFilterAsTheOnlyHolderOfTheDaemonsSocket(t *
 	}
 	for k, want := range map[string]string{
 		"services.docker-filter.network_mode": "none", "services.docker-filter.read_only": "true", "services.docker-filter.cap_drop[0]": "ALL",
-		"services.docker-filter.security_opt[0]": "no-new-privileges:true", "services.docker-filter.user": "65532:65532", "services.docker-filter.command[0]": "docker-filter",
+		"services.docker-filter.security_opt[0]": "no-new-privileges:true", "services.docker-filter.command[0]": "docker-filter",
 		"services.cirak.read_only": "true", "services.cirak.cap_drop[0]": "ALL", "services.cirak.user": "65532:65532",
 	} {
 		if m[k] != want {
@@ -99,12 +106,35 @@ func TestTheFilteredComposeFileHasTheFilterAsTheOnlyHolderOfTheDaemonsSocket(t *
 	}
 }
 
-// the file must say why it does not work yet: the socket check of the Bridge refuses a filter that runs as the Bridge's own user (DF-2).
+// the file must say why it does not work yet (what DF-4 still has to do), now that the Bridge's side of it (DF-2) exists.
 func TestTheFilteredComposeFileSaysItDoesNotYetPassTheSocketCheck(t *testing.T) {
 	_, src := filteredScalars(t)
-	for _, want := range []string{"NOT YET WORKING END TO END", "CheckSocket", "DF-2"} {
+	for _, want := range []string{"NOT YET WORKING END TO END", "DF-2 is built", "DF-4", "CIRAK_FILTER_UID", "never the Bridge's"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the file does not say %q", want)
+		}
+	}
+}
+
+// DOCKER-1 DF-2 (task #2472): the docs name the key, the two modes and the identity request, and the record says what is built of A17 and what is not.
+func TestTheDocsNameTheDockerModeAndWhatOfA17IsBuilt(t *testing.T) {
+	norm := func(p string) string { return strings.Join(strings.Fields(read(t, p)), " ") }
+	contracts := norm("docs/CONTRACTS.md")
+	for _, want := range []string{"`workspace.docker.mode`", "`rootless` (the default:", "`filtered`", "`GET /_cirak/filter`", "the daemon's uid"} {
+		if !strings.Contains(contracts, want) {
+			t.Errorf("CONTRACTS.md does not say %q", want)
+		}
+	}
+	doc := norm("docs/deploy/CIRAK_CONTAINER.md")
+	for _, want := range []string{"CIRAK_WORKSPACE_DOCKER_MODE", "filtered", "DF-2", "DF-4"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("CIRAK_CONTAINER.md does not say %q", want)
+		}
+	}
+	a17 := norm("docs/adr/ADR-038-A17-cirak-in-a-container-as-the-first-way-to-install.md")
+	for _, want := range []string{"## 13. As built: DOCKER-1", "DF-1 is built", "DF-2 is built", "Not built: DF-1b", "the filter does not bound `Labels` or `Env`", "image registry"} {
+		if !strings.Contains(a17, want) {
+			t.Errorf("ADR-038 A17 does not say %q", want)
 		}
 	}
 }

@@ -189,7 +189,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	}
 	// W7-ACL (D103, review #1672 P1-1): the state directory is the pinned one (0710, one `--x` entry for the daemon's user), which the overlay store's own 0700 rule would refuse;
 	// the store is given the exact shape to accept instead, so that a host set up as the runbook says starts
-	daemon, derr := docker.CheckSocketOwner(d.fs, strings.TrimPrefix(s.DockerHost, "unix://"), uint32(uid))
+	daemon, derr := daemonOf(d, s, uint32(uid))
 	if derr != nil {
 		return nil, fmt.Errorf("workspace.docker.host: %w", derr)
 	}
@@ -232,7 +232,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 		Delete:        deleteConfigOf(s),                 // WS-DELETE (ADR-038 A14): the provider's delete is available; only the operator's removal (wslife.Manager.Remove) calls it, the timers stay off (Manual)
 		UIDMap:        uidMapOf(d),                       // CONTAINER-UID (#1763): the container user's mapped uid comes from the daemon's own map
 		CodeServer:    codeServerConfig(s),
-		Socket:        strings.TrimPrefix(s.DockerHost, "unix://"), BridgeID: id, StateDir: s.StateDir, BridgeUID: uint32(uid),
+		Socket:        strings.TrimPrefix(s.DockerHost, "unix://"), Filtered: s.DockerMode == workspace.DockerModeFiltered, BridgeID: id, StateDir: s.StateDir, BridgeUID: uint32(uid),
 		Templates: ts, Registry: reg, Profiles: workspaceProfilesConfig(s.StateDir, s.ProfileGate), MaxWorkspaces: maxWS, AppsDir: s.AppsDir, AppsFS: d.appsFS, FS: d.fs, Peer: d.peer, ClaudeRunMax: runMax, ReapFromOutside: true,
 		// a root is admitted for a workspace only when it is a lifecycle root that names a template, and it exists as a directory
 		CheckRoot: func(_ context.Context, root string) error {
