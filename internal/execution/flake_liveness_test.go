@@ -17,7 +17,8 @@ import (
 // progressObservedAfter is the wait of TestLivenessHostileNativeJSON: an observation stamped at or after `after` that carries the progress the test wrote.
 func progressObservedAfter(after time.Time) func(Execution) bool {
 	return func(x Execution) bool {
-		return x.Liveness != nil && !x.Liveness.ObservedAt.Before(after)
+		// the progress is what tells that the probe read the parts: a stamp alone does not, since a probe stamps after it reads
+		return x.Liveness != nil && !x.Liveness.ObservedAt.Before(after) && x.Liveness.LastNativeProgressAt != nil
 	}
 }
 
