@@ -78,7 +78,7 @@ func TestS4HomeNeedsAreTheSessionsThatWaitAndNothingElse(t *testing.T) {
 	}
 }
 
-func TestS4HomeWithNothingWaitingSaysSoAndKeepsTheOldOverviewOpen(t *testing.T) {
+func TestS4HomeWithNothingWaitingSaysSoAndTheOldOverviewIsOnHistory(t *testing.T) {
 	body := s4Home(t, &fakeSource{rows: []Session{{Harness: "opencode", ID: "ses_i", Title: "Idle one", Root: "/srv/a/four", State: "idle", LastActivity: v2Now}}}, nil, Options{})
 	if !strings.Contains(body, `<h1 id="h-main">Nothing needs your yes</h1>`) {
 		t.Error("the heading does not say nothing waits")
@@ -86,8 +86,8 @@ func TestS4HomeWithNothingWaitingSaysSoAndKeepsTheOldOverviewOpen(t *testing.T) 
 	if strings.Contains(body, `class="needs"`) || strings.Contains(body, `<details class="rest">`) {
 		t.Error("an empty block, or a closed fold over a page that has nothing above it")
 	}
-	if !strings.Contains(body, "Repositories") {
-		t.Error("the old Overview is gone")
+	if strings.Contains(body, "Repositories") || strings.Contains(body, "Everything since the Bridge started") || strings.Contains(body, `>Refresh</a>`) {
+		t.Error("the old Overview, or the Refresh bar, is still on Home (CONSOLE-FIT-4: History has the one, the page renews itself)")
 	}
 }
 
@@ -123,8 +123,8 @@ func TestS4HomeShowsWhoWorksNowAndWhatFinishedToday(t *testing.T) {
 	if !strings.Contains(finished, `datetime="2026-11-21T16:18:05Z" data-loc="t"`) || !strings.Contains(finished, "16:18 UTC") {
 		t.Errorf("the time of the last run is not shown: %s", finished)
 	}
-	if !strings.Contains(body, `<details class="rest"><summary>Everything since the Bridge started</summary>`) {
-		t.Error("the old Overview is not kept behind its fold")
+	if strings.Contains(body, "Everything since the Bridge started") || !strings.Contains(body, `<meta http-equiv="refresh" content="60">`) {
+		t.Error("the old Overview is still on Home, or the page does not renew itself")
 	}
 }
 
@@ -333,7 +333,7 @@ func TestS4AgentsLinkToTheirOwnPageUnlessTheWorkspaceNameIsAWriteWord(t *testing
 	}
 	m := s4Agents()
 	_, body := getProjects(t, m, "/projects/login-keycloak")
-	if !strings.Contains(body, `<a class="sname" href="/projects/login-keycloak/main/kindi">Kindi</a>`) {
+	if !strings.Contains(body, `<a class="arow arow--on" href="/projects/login-keycloak/main/kindi">`) {
 		t.Error("the project page does not link an agent to its own page")
 	}
 }

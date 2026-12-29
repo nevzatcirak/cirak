@@ -68,7 +68,8 @@ type histPage struct {
 	DayName, DayDate string
 	Prev, Next       *histDayLink
 	Min, Max, Value  string
-	Off              string // why there is no History to show ("" when there is)
+	Overview         *overviewView // CONSOLE-FIT-4: "Everything since the Bridge started", under today only
+	Off              string        // why there is no History to show ("" when there is)
 	Notes            []string
 	Lanes            []histLane
 	Ticks            []histTick
@@ -153,6 +154,17 @@ func (d *dash) historyHandler() http.Handler {
 				break
 			}
 			d.fillHistory(ctx, &v, read, day, end, now)
+		}
+		if _, none := d.src.(NullSource); !none && day.Equal(today) { // CONSOLE-FIT-4: what Home had below its blocks, closed, under today
+			if ov, err := d.buildOverview(ctx); err == nil {
+				for i := range ov.Repos {
+					ov.Repos[i].LastRel = relTimeISO(now, ov.Repos[i].LastISO)
+				}
+				for i := range ov.Agents {
+					ov.Agents[i].LastRel = relTimeISO(now, ov.Agents[i].LastISO)
+				}
+				v.Overview = &ov
+			}
 		}
 		var buf bytes.Buffer
 		if histTemplate.Execute(&buf, v) != nil {
@@ -392,8 +404,10 @@ var histTemplate = template.Must(template.New("history").Parse(`<!doctype html>
 {{end}}</ol>
 {{with .More}}<p class="label">{{.}}</p>{{end}}{{end}}
 </section>
-</main>
-{{if .TimeScript}}<script src="/` + scriptTime + `"></script>
+{{with .Overview}}<details class="rest" id="since"><summary>Everything since the Bridge started</summary>{{template "overviewBody" .}}</details>
+{{end}}</main>
+{{if .Overview}}<script src="/dashboard.js"></script>
+{{end}}{{if .TimeScript}}<script src="/` + scriptTime + `"></script>
 {{end}}</body>
 </html>
 `))

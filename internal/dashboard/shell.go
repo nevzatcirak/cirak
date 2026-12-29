@@ -30,7 +30,8 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
-<meta name="description" content="The sessions, executions and audit trail of this Cirak instance.">
+{{if .OverviewPage}}<meta http-equiv="refresh" content="60">
+{{end}}<meta name="description" content="The sessions, executions and audit trail of this Cirak instance.">
 <link rel="stylesheet" href="/dashboard.css">
 <script src="/theme.js"></script>
 </head>
@@ -84,58 +85,20 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 </div>
 </div>
 </section>{{end}}
-{{if .OverviewPage}}<section aria-labelledby="h-main" class="cards home">
+{{if .OverviewPage}}<section aria-labelledby="h-main" class="cards home{{if and .Home.Needs (or .Home.Working .Home.Finished)}} home--two{{end}}">
 <h1 id="h-main">{{with .Home.Heading}}{{.}}{{else}}Overview{{end}}</h1>
 {{if .Home.Any}}<div class="home-grid{{if and .Home.Needs (or .Home.Working .Home.Finished)}} home-grid--two{{end}}">
 {{if .Home.Needs}}<div class="home-main"><ul class="needs" aria-label="What needs your yes">
 {{range .Home.Needs}}<li class="need">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div class="need-body"><h2 class="need-title">{{.Title}}</h2><p class="need-sub">{{.Sub}}</p>{{if .Merge}}<p class="need-acts"><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Merge.Project}}" data-request="{{.Merge.Request}}" hidden>Merge</button> <button class="btn" type="button" data-merge="decline" data-project="{{.Merge.Project}}" data-request="{{.Merge.Request}}" hidden>Decline</button> <a class="btn" href="{{.Merge.SeeHref}}" rel="noopener noreferrer">See {{.Merge.FilesText}}</a> <span class="label">Commit <code>{{.Merge.Commit}}</code></span></p><p class="label" role="status" aria-live="polite" data-merge-result></p>{{else if .Link}}<p class="need-acts"><a class="btn btn--primary" href="{{.Href}}">{{.Link}}</a></p>{{end}}</div></li>
 {{end}}</ul>{{with $.Home.More}}<p class="label">{{.}}</p>{{end}}</div>{{end}}
 {{if or .Home.Working .Home.Finished}}<div class="home-side">{{if .Home.Working}}<section aria-labelledby="h-working"><h2 id="h-working" class="home-h">Working now</h2><ul class="hrows">
-{{range .Home.Working}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span><span class="hrow-quiet">{{.Quiet}}</span></span></a></li>
+{{range .Home.Working}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span><span class="hrow-quiet">{{.Quiet}}</span></span>{{if .WhenISO}}<time class="hrow-when" datetime="{{.WhenISO}}" data-abs="">{{.When}}</time>{{end}}</a></li>
 {{end}}</ul></section>{{end}}{{if .Home.Finished}}<section aria-labelledby="h-finished"><h2 id="h-finished" class="home-h">Finished today</h2><ul class="hrows">
 {{range .Home.Finished}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span><span class="hrow-quiet">{{.Quiet}}</span></span><time class="hrow-when" datetime="{{.WhenISO}}" data-loc="t">{{.When}}</time></a></li>
 {{end}}</ul></section>{{end}}</div>{{end}}
 </div>{{end}}
-<div class="toolbar"><a class="btn btn--primary" href="/">Refresh</a><span class="label" id="status">{{if .StatusISO}}Updated <time datetime="{{.StatusISO}}" title="{{.StatusAbs}}">{{.StatusRel}}</time>{{end}}</span></div>
 {{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
-{{else}}{{if .Home.Any}}<details class="rest"><summary>Everything since the Bridge started</summary>{{end}}{{with .Overview}}<div class="card overview">
-{{if .Hero.Empty}}<p>No executions since the Bridge started.</p>
-{{else}}<p class="hero">{{if .Hero.Href}}<a class="hero-link" href="{{.Hero.Href}}" aria-label="{{.Hero.Running}} running now: show the sessions"><span class="hero-num">{{.Hero.Running}}</span></a>{{else}}<span class="hero-num">{{.Hero.Running}}</span>{{end}} <span class="hero-text">running now{{if .Hero.Qualifier}}, <span class="hero-qual">{{.Hero.Qualifier}}</span>{{end}}</span></p>
-{{end}}{{if .WindowEmpty}}<p class="label">No executions in the last 24 hours.</p>{{else if .StateBar}}<div class="ob">
-<h2 class="ob-title">State of the last 24 h (executions)</h2>
-<svg class="ob-bar" viewBox="0 0 1000 16" preserveAspectRatio="none" aria-hidden="true" focusable="false">{{range .StateBar.Segments}}<rect class="{{.Class}}" x="{{.X}}" y="0" width="{{.W}}" height="16"/>{{end}}</svg>
-<p class="ob-caption">Bars start at zero; the five counts sum to the whole.</p>
-<ul class="ob-legend" aria-label="State of the last 24 hours">{{range .Legend}}<li>{{if .Href}}<a class="ob-link" href="{{.Href}}"><span class="ob-swatch ob-{{.Key}}"></span> <span class="ob-word">{{.Label}}</span> <span class="num">{{.Count}}</span></a>{{else}}<span class="ob-swatch ob-{{.Key}}"></span> <span class="ob-word">{{.Label}}</span> <span class="num">{{.Count}}</span>{{end}}</li>
-{{end}}</ul>
-</div>{{end}}
-</div>{{if .FleetEmpty}}<section class="card" aria-labelledby="h-fleet"><h2 id="h-fleet">Last 24 h by session</h2><p class="label">No executions in the last 24 hours.</p></section>{{else if .Fleet}}<section class="card" aria-labelledby="h-fleet">
-<h2 id="h-fleet">Last 24 h by session</h2>
-<p class="label">{{.Caption}}</p>
-<svg class="tl-defs" width="0" height="0" aria-hidden="true" focusable="false"><defs><pattern id="tl-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="hatch-line" x1="0" y1="0" x2="0" y2="6"/></pattern></defs></svg>
-<figure class="fleet" role="group" aria-label="{{.Fleet.Summary}}">
-<ol class="fleet-rows">
-{{range .Fleet.Lanes}}<li class="fleet-lane"><span class="fleet-label">{{if .Repo}}<span class="fleet-repo" title="{{.Repo}}">{{.Repo}}</span> {{end}}{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}} <span class="{{.StateClass}}" title="{{.State}}">{{.StateLabel}}</span></span><svg class="fleet-track" viewBox="0 0 1000 20" preserveAspectRatio="none" focusable="false"><line class="tl-base" x1="0" y1="10" x2="1000" y2="10"/>{{range .Bars}}<rect class="{{.Class}}" x="{{.X}}" y="4" width="{{.W}}" height="12"><title>{{.Title}}</title></rect>{{if .Clipped}}<polygon class="tl-notch" points="0,4 8,10 0,16"/>{{end}}{{end}}</svg></li>
-{{end}}</ol>
-<div class="tl-axis"><span class="tl-ticks"><span>{{.Fleet.AxisStart}}</span><span>{{.Fleet.AxisMiddle}}</span><span>now</span></span></div>
-</figure>
-{{if .Fleet.MoreSessions}}<p class="label">{{.Fleet.MoreSessions}}</p>{{end}}
-</section>{{end}}{{if .Agents}}<section class="card" aria-labelledby="h-agents">
-<h2 id="h-agents">Agents</h2>
-<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-agents"><table class="repos agents">
-<caption class="visually-hidden">Agent workspaces: the homes of the agents that work on a project, with the state of each session</caption>
-<thead><tr><th scope="col">Agent</th><th scope="col">Project</th><th scope="col">Harness</th><th scope="col">Sessions</th><th scope="col">Last activity</th>{{if .Editor}}<th scope="col">Editor</th>{{end}}</tr></thead>
-<tbody>
-{{range .Agents}}<tr><td>{{if .Href}}<a href="{{.Href}}" title="{{.Root}}">{{.Label}}</a>{{else}}<span title="{{.Root}}">{{.Label}}</span>{{end}}</td><td>{{if .Project}}{{.Project}}{{else}}-{{end}}</td><td>{{if .Harness}}<span class="badge">{{.Harness}}</span>{{else}}-{{end}}</td><td>{{range .StateChips}}{{if .Href}}<a class="{{.Class}} chip-link" href="{{.Href}}" title="{{.Raw}}">{{.Count}} {{.Label}}</a>{{else}}<span class="{{.Class}}" title="{{.Raw}}">{{.Count}} {{.Label}}</span>{{end}} {{end}}</td><td>{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastAbs}}">{{.LastRel}}</time>{{else}}-{{end}}</td>{{if $.Overview.Editor}}<td>{{if .CodeHref}}<a class="nowrap" href="{{.CodeHref}}" rel="noopener noreferrer">Open in VS Code</a>{{end}}</td>{{end}}</tr>
-{{end}}</tbody></table></div>
-</section>{{end}}<section class="card" aria-labelledby="h-repos">
-<h2 id="h-repos">Repositories</h2>
-{{if .Repos}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-repos"><table class="repos">
-<caption class="visually-hidden">Repositories of the sessions this Bridge lists, with the state of each session</caption>
-<thead><tr><th scope="col">Repository</th><th scope="col">Sessions</th><th scope="col">Last activity</th>{{if .Editor}}<th scope="col">Editor</th>{{end}}</tr></thead>
-<tbody>
-{{range .Repos}}<tr><td>{{if .Href}}<a href="{{.Href}}"{{if .Root}} title="{{.Root}}"{{end}}>{{.Name}}</a>{{else if .Root}}<span title="{{.Root}}">{{.Name}}</span>{{else}}{{.Name}}{{end}}</td><td>{{range .StateChips}}{{if .Href}}<a class="{{.Class}} chip-link" href="{{.Href}}" title="{{.Raw}}">{{.Count}} {{.Label}}</a>{{else}}<span class="{{.Class}}" title="{{.Raw}}">{{.Count}} {{.Label}}</span>{{end}} {{end}}</td><td>{{if .LastISO}}<time datetime="{{.LastISO}}" title="{{.LastAbs}}">{{.LastRel}}</time>{{else}}-{{end}}</td>{{if $.Overview.Editor}}<td>{{if .CodeHref}}<a class="nowrap" href="{{.CodeHref}}" rel="noopener noreferrer">Open in VS Code</a>{{end}}</td>{{end}}</tr>
-{{end}}</tbody></table></div>{{else}}<p>No repositories listed: this Bridge lists no session you may see.</p>{{end}}
-</section>{{end}}{{if .Home.Any}}</details>{{end}}{{end}}
+{{end}}
 </section>{{end}}
 {{if .ExecPage}}<section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Executions</h1>

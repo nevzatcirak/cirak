@@ -108,6 +108,7 @@ type projOne struct {
 	Name, Remote, State string
 	Limits              []projLimitView
 	Workspaces          []projWSView // SHARE-2: the project's workspaces with their agents
+	Summary             string       // CONSOLE-FIT-4: the Limits row's value ("2 GB, 2 cores")
 	Counts              string       // CONSOLE-S3: "2 workspaces, 4 agents, 1 running"
 }
 
@@ -247,7 +248,8 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 						continue
 					}
 					found = true
-					o := &projOne{Name: row.Name, Remote: capText(row.Remote, maxProjectField), State: projectStateText(row.State)}
+					o := &projOne{Name: row.Name, Remote: capText(row.Remote, maxProjectField), State: projectStateText(row.State),
+						Summary: limitPair(limMemory, ProjectLimit{Value: row.Limits[limMemory].Value}) + ", " + coresText(row.Limits[limCPUs].Value)}
 					for i, l := range row.Limits {
 						lv := projLimitView{Label: projectLimitLabels[i].Label, Field: projectLimitLabels[i].Field, Id: projectLimitLabels[i].Id, Unit: projectLimitLabels[i].Unit,
 							InForce: limitInForce(i, l), Source: "from the template", Ceiling: limitCeiling(i, l), Pair: limitPair(i, l)}
@@ -260,7 +262,7 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 						}
 						o.Limits = append(o.Limits, lv)
 					}
-					o.Workspaces = projectWorkspaceViews(row.Workspaces, m.ArchiveOn)
+					o.Workspaces = projectWorkspaceViews(row.Workspaces, m.ArchiveOn, d.now())
 					for wi := range o.Workspaces {
 						for ai := range o.Workspaces[wi].Agents {
 							o.Workspaces[wi].Agents[ai].Href = agentHref(row.Name, o.Workspaces[wi].Name, o.Workspaces[wi].Agents[ai].Name)
@@ -355,27 +357,26 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 <p class="agent-acts">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{template "wsacts" .Acts}}</p>{{end}}
 {{else if .One}}<p class="back"><a href="/projects">All projects</a></p>
 <h1 id="h-main">{{.One.Name}}</h1>
-<p class="label">{{if .One.Counts}}{{.One.Counts}} · {{end}}{{.One.Remote}}{{if .One.State}} · {{.One.State}}{{end}}</p>
+<p class="label">{{.One.Counts}}{{if and .One.Counts .One.Remote}} · {{end}}{{.One.Remote}}{{if .One.State}} · {{.One.State}}{{end}}</p>
 {{range .One.Workspaces}}<section class="ws" aria-label="{{.Name}}">
-<div class="ws-head"><h2>{{.Name}}</h2>{{if ne .State "running"}}<span class="chip">{{.State}}</span>{{end}}<span class="ws-tools">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{template "wsacts" .Acts}}</span></div>
+<div class="ws-head"><h2>{{.Name}}</h2>{{if and (ne .State "running") (ne .State "stopped")}}<span class="chip">{{.State}}</span>{{end}}<span class="ws-tools">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{template "wsacts" .Acts}}</span></div>
 {{if eq .State "stopped"}}<p class="label">Nothing is lost; it starts again when an agent is asked to work in it.</p>{{end}}
 <ul class="arows" aria-label="Agents of {{.Name}}">
-{{$ws := .}}{{range .Agents}}<li class="arow{{if eq .State "Running"}} arow--on{{end}}"><div class="arow-main">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><a class="sname" href="{{.Href}}">{{.Display}}</a>{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span><span class="sval{{if eq .State "Running"}} sval--on{{end}}">{{.State}}</span></div>
-<details class="ameta"><summary>Details</summary><p class="label">{{.Directory}} · branch {{.Branch}} · last run {{.LastRun}}</p>
-{{if $ws.Arch}}<div class="aarch">{{if eq .Archive "button"}}<details><summary>Archive {{.Name}}</summary>
+{{range .Agents}}<li><a class="arow{{if eq .State "Running"}} arow--on{{end}}" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><span class="sname">{{.Display}}</span>{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span>{{if .RightISO}}<time class="sval" datetime="{{.RightISO}}" data-abs="">{{.Right}}</time>{{else}}<span class="sval">{{.Right}}</span>{{end}}</a></li>
+{{else}}<li class="arow"><span class="label">No agent yet.</span></li>
+{{end}}</ul>
+{{if .More}}<p class="label">{{.More}}</p>{{end}}
+{{if .HasArch}}{{$ws := .}}<details class="drow aarch"><summary><span class="sname">Archive an agent</span></summary>
+{{range .Agents}}{{if eq .Archive "button"}}<details><summary>Archive {{.Name}}</summary>
 <p class="label">Its work is exported first: every commit of its branches and HEAD, its changes and its untracked files. <strong>Not kept:</strong> the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog, the repository's own configuration. Then its directory is removed.</p>
 <label for="ar-{{$ws.ID}}-{{.Name}}">Type {{.Name}} to archive it</label>
 <input id="ar-{{$ws.ID}}-{{.Name}}" class="input" type="text" data-arch-in autocomplete="off" autocapitalize="none" spellcheck="false">
 <button class="btn" type="button" data-arch data-ws="{{$ws.ID}}" data-agent="{{.Name}}" disabled>Archive {{.Name}}</button>
 <p class="label" data-arch-out role="status" aria-live="polite"></p>
-<noscript><p class="label">The button needs the page script.</p></noscript></details>{{else if .Archive}}<p class="label">{{.Archive}}</p>{{end}}</div>
-{{end}}</details></li>
-{{else}}<li class="arow"><span class="label">No agent yet.</span></li>
-{{end}}</ul>
-{{if .More}}<p class="label">{{.More}}</p>{{end}}
+<noscript><p class="label">The button needs the page script.</p></noscript></details>{{else if .Archive}}<p class="label">{{.Display}}: {{.Archive}}</p>{{end}}{{end}}</details>{{end}}
 </section>
 {{end}}{{if .ArchScript}}<details class="aterms"><summary>What archiving keeps and what it drops</summary><p class="label" id="pl-archive-terms">Archiving an agent (only in a stopped workspace) first exports its repository: every commit of its branches and HEAD, its changes and its untracked files. The export does not keep the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog or the repository's own configuration. A stash or a repository inside the agent's refuses the archive, and so does any change after the export; then nothing is removed.</p></details>
-{{end}}<details class="limits"><summary>Limits</summary>
+{{end}}<details class="drow limits"><summary><span class="sname">Limits</span><span class="sval">{{.One.Summary}}</span></summary>
 <p class="label">The limits of every workspace of this project{{if .Template}}, checked against the ceilings of the template <code>{{.Template}}</code>{{end}}.</p>
 <ul class="srows" id="pl-limits" aria-label="Limits of {{.One.Name}}">
 {{range .One.Limits}}<li><div class="srow"><span class="sname">{{.Label}}</span><span class="sval">{{.Pair}}<span class="label"> · {{.Source}}</span></span></div></li>
@@ -383,8 +384,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{if .HostText}}<p class="label">{{.HostText}}</p>
 {{end}}{{if .UseText}}<p class="label" id="pl-use">{{.UseText}}</p>
 {{end}}<p class="chip chip--wrap">{{.ReachText}}</p>
-</details>
-{{template "pubOneCard" .}}{{if .FormOn}}<div class="card">
+{{if .FormOn}}<div class="card">
 <form id="pl-form" data-project="{{.One.Name}}" action="/projects/{{.One.Name}}/limits" method="post" class="pform">
 <fieldset>
 <legend>Change the limits</legend>
@@ -397,8 +397,10 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 <noscript><p class="label">The form needs the page script.</p></noscript>
 </div>
 {{else}}<div class="card"><p class="label" id="pl-note">{{.FormNote}}</p></div>
-{{end}}{{else if .Empty}}<h1 id="h-main">Projects</h1>
+{{end}}</details>
+{{if .OnePub}}<details class="drow pubrow"><summary><span class="sname">Publishing</span><span class="sval">{{if .OnePub.Problem}}Not readable{{else if .OnePub.On}}On{{else}}Off{{end}}</span></summary>{{template "pubOneCard" .}}</details>{{end}}{{else if .Empty}}<h1 id="h-main">Projects</h1>
 <div class="card"><div class="state"><h2>No project yet.</h2><p>Register a project to set its limits here.</p></div></div>
+{{if or .NotYet .NoProject}}<details class="rest" id="pj-rest"><summary>Not in a project</summary>
 {{if .NotYet}}<h2 id="h-notyet">Not a project yet</h2>
 <p class="label">Repositories the Bridge has sessions in that are not registered as a project.</p>
 <ul class="srows" id="pj-notyet">
@@ -408,12 +410,14 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 <ul class="srows" id="pj-noproject">
 {{range .NoProject}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.State}}</span></a></li>
 {{end}}</ul>
+{{end}}</details>
 {{end}}
 {{else}}<h1 id="h-main">Projects</h1>
 <ul class="srows" id="pj-list">
 {{range .Cards}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.Remote}}{{if .State}} · {{.State}}{{end}} · {{.Summary}}</span></a></li>
 {{end}}</ul>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
+{{if or .NotYet .NoProject}}<details class="rest" id="pj-rest"><summary>Not in a project</summary>
 {{if .NotYet}}<h2 id="h-notyet">Not a project yet</h2>
 <p class="label">Repositories the Bridge has sessions in that are not registered as a project.</p>
 <ul class="srows" id="pj-notyet">
@@ -424,6 +428,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 <ul class="srows" id="pj-noproject">
 {{range .NoProject}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.State}}</span></a></li>
 {{end}}</ul>
+{{end}}</details>
 {{end}}{{end}}</section>
 {{if and .Workspaces (not .Note)}}<p class="foot label" id="projects-foot"><a href="/workspaces">Workspaces</a></p>
 {{end}}</main>

@@ -91,7 +91,7 @@ func ov4Page(t *testing.T, path string) string {
 // ---- routes and nav --------------------------------------------------------------------------------------------
 
 func TestV3S4OverviewAnswersAtRootAndHasAJSONTwin(t *testing.T) {
-	body := ov4Page(t, "/")
+	body := ov4Page(t, "/history")
 	for _, want := range []string{`<h1 id="h-main">`, `running now`, `State of the last 24 h`, `Last 24 h by session`, `Repositories`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the Overview lacks %q", want)
@@ -208,7 +208,7 @@ func TestV3S4HeroFigureAndQualifier(t *testing.T) {
 	if h.Qualifier != "1 waiting for a permission, 1 stalled" {
 		t.Errorf("qualifier = %q", h.Qualifier)
 	}
-	body := ov4Page(t, "/")
+	body := ov4Page(t, "/history")
 	// the combined shape of #1060 (the comma inside hero-text) and the rc.6 hotfix (the figure is the link to the running sessions)
 	if !strings.Contains(body, `<a class="hero-link" href="/sessions?state=running" aria-label="1 running now: show the sessions"><span class="hero-num">1</span></a> <span class="hero-text">running now`) {
 		t.Errorf("the hero figure is wrong:\n%s", body)
@@ -219,7 +219,7 @@ func TestV3S4HeroFigureAndQualifier(t *testing.T) {
 }
 
 func TestV3S4EmptyStateSaysNoExecutionsSinceTheBridgeStarted(t *testing.T) {
-	body := ov4PageWith(t, &fakeSource{rows: []Session{}, execs: []Execution{}}, "/")
+	body := ov4PageWith(t, &fakeSource{rows: []Session{}, execs: []Execution{}}, "/history")
 	if !strings.Contains(body, "No executions since the Bridge started.") {
 		t.Error("the empty hero does not say so")
 	}
@@ -238,7 +238,7 @@ func TestV3S4EmptyWindowSaysNoExecutionsInTheLast24Hours(t *testing.T) {
 		execs: []Execution{{ID: "e-old-1", State: "completed", Started: ago(30 * time.Hour), Updated: ago(29 * time.Hour),
 			Ended: endAt(29 * time.Hour), SessionID: "opencode:ses_ov1"}},
 	}
-	body := ov4PageWith(t, src, "/")
+	body := ov4PageWith(t, src, "/history")
 	if !strings.Contains(body, `<span class="hero-num">0</span> <span class="hero-text">running now`) {
 		t.Errorf("the hero does not say 0 running now:\n%s", body)
 	}
@@ -352,7 +352,7 @@ func TestV3S4FleetIsBoundedAtTwelveLanesAndTwoHundredBars(t *testing.T) {
 // ---- the repositories table -----------------------------------------------------------------------------------
 
 func TestV3S4RepositoriesTableListsTheSessionsAsStateLabels(t *testing.T) {
-	body := ov4Page(t, "/")
+	body := ov4Page(t, "/history")
 	// three repository rows, each with a session state label and a last activity
 	if strings.Count(body, `<th scope="col">Repository</th>`) != 1 {
 		t.Error("the repositories table has no header")
@@ -367,7 +367,7 @@ func TestV3S4RepositoriesTableListsTheSessionsAsStateLabels(t *testing.T) {
 // ---- the caption and the byte budget --------------------------------------------------------------------------
 
 func TestV3S4CaptionSaysSinceTheBridgeStartedAndNewestTwoHundred(t *testing.T) {
-	body := ov4Page(t, "/")
+	body := ov4Page(t, "/history")
 	if !strings.Contains(body, "since the Bridge started") {
 		t.Error("the caption does not say since the Bridge started")
 	}
@@ -380,7 +380,7 @@ func TestV3S4CaptionSaysSinceTheBridgeStartedAndNewestTwoHundred(t *testing.T) {
 		execs = append(execs, Execution{ID: "cap" + strconv.Itoa(i), State: "completed", Started: v2Now.Add(-time.Duration(i+1) * time.Minute),
 			Updated: v2Now.Add(-time.Duration(i+1) * time.Minute), SessionID: "opencode:ses_ov1"})
 	}
-	capped := ov4PageWith(t, &fakeSource{rows: ov4Sessions(), execs: execs}, "/")
+	capped := ov4PageWith(t, &fakeSource{rows: ov4Sessions(), execs: execs}, "/history")
 	if !strings.Contains(capped, "newest 200") {
 		t.Error("the cap note is dropped from the caption")
 	}
@@ -392,7 +392,7 @@ func TestV3S4OverviewStaysUnderTheByteBudget(t *testing.T) {
 		execs = append(execs, Execution{ID: "bb" + strconv.Itoa(i), State: "completed", Started: v2Now.Add(-time.Duration(i+1) * time.Minute),
 			Updated: v2Now.Add(-time.Duration(i+1) * time.Minute), SessionID: "opencode:ses_ov1"})
 	}
-	body := ov4PageWith(t, &fakeSource{rows: ov4Sessions(), execs: execs}, "/")
+	body := ov4PageWith(t, &fakeSource{rows: ov4Sessions(), execs: execs}, "/history")
 	if len(body) > 64<<10 {
 		t.Errorf("the Overview is %d bytes, over the 64 KiB budget", len(body))
 	}
@@ -402,7 +402,7 @@ func TestV3S4OverviewStaysUnderTheByteBudget(t *testing.T) {
 
 // The bar is a stack of rectangles, never a donut path: no path element in the state bar, and no arc command.
 func TestV3S4StateBarIsNotADonut(t *testing.T) {
-	body := ov4Page(t, "/")
+	body := ov4Page(t, "/history")
 	bar := tailFrom(body, `class="ob-bar"`)
 	if strings.Contains(bar, "<path") || regexp.MustCompile(`\sd=["']M`).MatchString(bar) {
 		t.Error("the state bar is drawn as a donut path")
@@ -414,7 +414,7 @@ func TestV3S4StateBarIsNotADonut(t *testing.T) {
 
 // Every state appears in the legend as text (a state dropped from the legend is the mutant).
 func TestV3S4LegendListsEveryState(t *testing.T) {
-	body := ov4Page(t, "/")
+	body := ov4Page(t, "/history")
 	legend := tailFrom(body, `class="ob-legend"`)
 	for _, word := range []string{"running", "waiting", "stalled", "completed", "failed"} {
 		if !regexp.MustCompile(`ob-word">` + word + `<`).MatchString(legend) {
@@ -434,7 +434,7 @@ func TestV3S4NonTerminalExecutionOlderThanTheWindowIsDrawnInTheFleet(t *testing.
 		execs: []Execution{{ID: "e-unk-old", State: "unknown", Started: ago(30 * time.Hour), Updated: ago(30 * time.Hour),
 			SessionID: "opencode:ses_ov1"}},
 	}
-	body := ov4PageWith(t, src, "/")
+	body := ov4PageWith(t, src, "/history")
 	if !strings.Contains(body, "fleet-rows") {
 		t.Error("the stuck non-terminal execution is not drawn in the fleet")
 	}
@@ -480,7 +480,7 @@ func TestV3S4FleetClipsATerminalExecutionWithoutEndedUpdatedInsideTheWindow(t *t
 
 // The fleet figure keeps its group role (the mutant changes it to role="img"; the role must stay a group landmark).
 func TestV3S4FleetFigureHasGroupRole(t *testing.T) {
-	body := ov4Page(t, "/")
+	body := ov4Page(t, "/history")
 	if !strings.Contains(body, `<figure class="fleet" role="group"`) {
 		t.Error("the fleet figure lost its group role")
 	}
@@ -498,7 +498,7 @@ func TestV3S4OverviewDisambiguatesCollidingRoots(t *testing.T) {
 		{ID: "e-a", State: "completed", Started: ago(2 * time.Hour), Updated: ago(time.Hour), SessionID: "opencode:ses_a"},
 		{ID: "e-b", State: "completed", Started: ago(3 * time.Hour), Updated: ago(2 * time.Hour), SessionID: "opencode:ses_b"},
 	}
-	body := ov4PageWith(t, &fakeSource{rows: sessions, execs: execs}, "/")
+	body := ov4PageWith(t, &fakeSource{rows: sessions, execs: execs}, "/history")
 	a := "…/spikes/cache (" + pathSuffix("/srv/a/spikes/cache") + ")"
 	b := "…/spikes/cache (" + pathSuffix("/home/op/spikes/cache") + ")"
 	if !strings.Contains(body, a) || !strings.Contains(body, b) {
@@ -542,7 +542,7 @@ func TestV3S4RepositoriesTableCountsSessionsPerState(t *testing.T) {
 	execs := []Execution{
 		{ID: "e-mix1", State: "running", Started: ago(time.Hour), Updated: ago(3 * time.Minute), SessionID: "opencode:ses_mix3", Current: true},
 	}
-	body := ov4PageWith(t, &fakeSource{rows: rows, execs: execs}, "/")
+	body := ov4PageWith(t, &fakeSource{rows: rows, execs: execs}, "/history")
 	// one chip per state, with the count, in the canonical order (running before idle)
 	if !strings.Contains(body, `>1 Running</a> <a class="chip chip-link" href="/sessions?repo=`+RepoKey("/srv/mix")+`&amp;state=idle" title="idle">2 Idle</a>`) {
 		t.Errorf("the repositories table does not count the mixed states:\n%s", tailFrom(body, `class="repos"`))
@@ -556,7 +556,7 @@ func TestV3S4RepositoriesTableCountsSessionsPerState(t *testing.T) {
 // ---- desk item (2): the Editor column exists only when the deep link is configured ------------------------------
 
 func TestV3S4EditorColumnIsHiddenWithoutCodeLink(t *testing.T) {
-	body := ov4Page(t, "/")
+	body := ov4Page(t, "/history")
 	if strings.Contains(body, `<th scope="col">Editor</th>`) || strings.Contains(body, "Open in VS Code") {
 		t.Errorf("the Editor column is drawn without a configured deep link:\n%s", tailFrom(body, `class="repos"`))
 	}
@@ -585,7 +585,7 @@ func TestV3S4EditorColumnShowsOnlyForAnAdmittedRoot(t *testing.T) {
 		return "", false
 	}
 	h := NewHandlerOptions(ov4Source(), nil, Options{Now: func() time.Time { return v2Now }, CodeLink: link})
-	code, body, _ := v2Get(t, h, "/")
+	code, body, _ := v2Get(t, h, "/history")
 	if code != http.StatusOK {
 		t.Fatalf("GET / = %d", code)
 	}
@@ -611,7 +611,7 @@ func TestV3S4EditorLinkIsEscaped(t *testing.T) {
 		return "", false
 	}
 	h := NewHandlerOptions(&fakeSource{rows: rows, execs: []Execution{}}, nil, Options{Now: func() time.Time { return v2Now }, CodeLink: link})
-	code, body, _ := v2Get(t, h, "/")
+	code, body, _ := v2Get(t, h, "/history")
 	if code != http.StatusOK {
 		t.Fatalf("GET / = %d", code)
 	}
@@ -625,7 +625,7 @@ func TestV3S4EditorLinkIsEscaped(t *testing.T) {
 
 // ---- desk item (1): the executions golden pins the D50 view -----------------------------------------------------
 
-// The overview-executions golden renders the hero figure, the stacked state bar with its legend and the fleet timeline
+// The overview-executions golden renders the hero figure, the stacked state bar with its legend and the fleet timeline CONSOLE-FIT-4: the page is History now (it was Home).
 // with all five execution states; a state dropped from the bar changes the golden and fails both this test and
 // TestV2S1GoldenSnapshots.
 func TestV3S4OverviewExecutionsGoldenPinsTheD50View(t *testing.T) {
