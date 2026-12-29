@@ -142,7 +142,8 @@ func TestTheOtherRequestSitesOfThePackageAreTheKnownOnes(t *testing.T) {
 		list = append(list, k+" x"+string(rune('0'+n)))
 	}
 	sort.Strings(list)
-	want := []string{"engine.go Do x1", "engine.go NewRequestWithContext x1", "filter.go NewRequestWithContext x1", "filter.go RoundTrip x1"}
+	// engine.go: the one `call`; filter.go: the inspect at start and the info read of the identity answer; filter_df2.go: the Bridge's identity request (DF-2)
+	want := []string{"engine.go Do x1", "engine.go NewRequestWithContext x1", "filter.go NewRequestWithContext x2", "filter.go RoundTrip x2", "filter_df2.go Do x1", "filter_df2.go NewRequestWithContext x1"}
 	if strings.Join(list, "; ") != strings.Join(want, "; ") {
 		t.Errorf("the request sites are %v, want %v", list, want)
 	}
