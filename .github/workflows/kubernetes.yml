@@ -77,8 +77,14 @@ jobs:
            "resourceAttributes":{"namespace":"$ns","verb":"$verb","resource":"$res","subresource":"$sub"}}}
           JSON
           }
-          yes() { if [ "$(kubectl auth can-i --as="$sa" "$@")" != yes ]; then echo "::error::Cirak cannot $*"; bad=1; fi; }
-          no() { if kubectl auth can-i --as="$sa" "$@" >/dev/null; then echo "::error::Cirak can $*: $(why "$@")"; bad=1; fi; }
+          # ask: kubectl auth can-i reads TYPE/NAME as a resource and the NAME of one object (kubectl's cani.go splits at the slash), so "pods/portforward" would ask about a pod
+          # named portforward; a subresource is asked with --subresource (https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/)
+          ask() {
+            local verb=$1 r=$2; shift 2
+            if [ "${r#*/}" != "$r" ]; then kubectl auth can-i --as="$sa" "$verb" "${r%%/*}" --subresource="${r#*/}" "$@"; else kubectl auth can-i --as="$sa" "$verb" "$r" "$@"; fi
+          }
+          yes() { if [ "$(ask "$@")" != yes ]; then echo "::error::Cirak cannot $*"; bad=1; fi; }
+          no() { if ask "$@" >/dev/null; then echo "::error::Cirak can $*: $(why "$@")"; bad=1; fi; }
           for r in pods persistentvolumeclaims secrets; do
             for v in create get list watch delete; do yes "$v" "$r" -n cirak-workspaces; done
             no update "$r" -n cirak-workspaces
