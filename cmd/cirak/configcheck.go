@@ -546,6 +546,10 @@ func checkConsoleLogin(rep *report, env func(string) string, uid int) {
 		rep.refuse("console.login: %v", err)
 		return
 	}
+	if env(console.EnvPasswordDir) != "" && (c.Login == "both" || c.Login == "oidc" || env(console.EnvLoginProviders) != "" || c.LoginSettingsFile != "") { // FIRST-LOGIN (D188): never on a console that already has a provider
+		rep.refuse("console.password_dir is the sign-in for a console that has no identity provider: it cannot be set beside console.login_providers or console.login=both or oidc")
+		return
+	}
 	if raw := env(console.EnvLoginProviders); raw != "" {
 		ps, err := config.ParseConsoleLoginProviders(raw)
 		if err != nil {
