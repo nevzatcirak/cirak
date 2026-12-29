@@ -64,11 +64,11 @@ func TestS2SettingsIsOnePageOfSevenRowsInTheApprovedOrder(t *testing.T) {
 	if strings.Contains(body, "Read-only") {
 		t.Error("the word Read-only is on the page")
 	}
-	if !strings.Contains(body, `<a href="/settings" aria-current="page">Settings</a>`) || strings.Count(body, ` aria-current="page"`) != 2 {
-		t.Error("the place and the page of its section row are not the two current items")
+	if !strings.Contains(body, `<a href="/settings" aria-current="page">Settings</a>`) || strings.Count(body, ` aria-current="page"`) != 1 {
+		t.Error("Settings is not the one current item")
 	}
-	if strings.Count(body, `id="theme"`) != 1 {
-		t.Error("the page has two elements with the id theme")
+	if strings.Count(body, `id="theme"`) != 0 || strings.Count(body, `id="theme-row"`) != 1 {
+		t.Error("the theme toggle is not the one Appearance row")
 	}
 }
 

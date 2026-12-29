@@ -136,6 +136,16 @@ func (d *dash) settingsHandler() http.Handler {
 		v.Rows = append(v.Rows,
 			settingsRow{ID: "set-health", Name: "Server health", Value: d.healthWord(ctx), Href: "/health"},
 			settingsRow{ID: "set-appearance", Name: "Appearance", Value: "Light or dark, on this device", Theme: true})
+		// what the more menu of the header held: who is signed in, which Bridge this is, the token's date (CONSOLE-FIT-1)
+		if v.Operator != "" {
+			v.Rows = append(v.Rows, settingsRow{ID: "set-who", Name: "Signed in as", Value: v.Operator}) // already bounded (operatorMaxBytes) and escaped by the template
+		}
+		if v.TopLabel != "" {
+			v.Rows = append(v.Rows, settingsRow{ID: "set-bridge", Name: "This Bridge", Value: capText(v.TopLabel, 60)})
+		}
+		if v.TopBadge != nil && v.TopBadge.Text != "" {
+			v.Rows = append(v.Rows, settingsRow{ID: "set-token", Name: "Access token", Value: capText(v.TopBadge.Text, 60)})
+		}
 		var buf bytes.Buffer
 		if settingsTemplate.Execute(&buf, v) != nil {
 			http.Error(w, "page unavailable", http.StatusInternalServerError)

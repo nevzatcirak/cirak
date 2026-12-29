@@ -225,15 +225,9 @@ func TestS3bEveryPageCarriesTheThemeScriptInTheHeadAndTheHiddenToggle(t *testing
 		if strings.Index(h, tag) < strings.Index(h, `<link rel="stylesheet" href="/dashboard.css">`) {
 			t.Errorf("%s: the theme script is before the stylesheet", name)
 		}
-		if got := len(button.FindAllString(body, -1)); got != 1 || strings.Count(body, `id="theme"`) != 1 {
-			t.Errorf("%s: %d hidden theme toggles in the top bar, want exactly 1", name, got)
-		}
-		bar := regexp.MustCompile(`(?s)<header class="topbar">.*?</header>`).FindString(body)
-		if !button.MatchString(bar) {
-			t.Errorf("%s: the toggle is not in the top bar", name)
-		}
-		if strings.Contains(body, tag) != button.MatchString(body) {
-			t.Errorf("%s: the theme script and the toggle markup do not go together", name)
+		// CONSOLE-FIT-1: the header holds no toggle; the one toggle is the Appearance row of Settings (id theme-row, hidden until the script runs)
+		if button.MatchString(body) || strings.Contains(body, `id="theme"`) {
+			t.Errorf("%s: a theme toggle is in the header again", name)
 		}
 	}
 	if n < 20 {
@@ -493,14 +487,11 @@ func TestS3bUnavailablePagesKeepTheTopBar(t *testing.T) {
 			t.Fatalf("%s = %d, want 503 with Retry-After", c.target, code)
 		}
 		bar := between(t, body, `<header class="topbar">`, `</header>`)
-		if !strings.Contains(bar, `<span class="label" id="instance">bridge-a</span>`) {
-			t.Errorf("%s: the 503 page lost the instance label", c.target)
+		if got := strings.Contains(bar, "Token expires in"); got && !c.badge { // the badge is in the header only when it is due within a week (CONSOLE-FIT-1: the rest is a row of Settings)
+			t.Errorf("%s: token badge shown although its source failed", c.target)
 		}
-		if got := strings.Contains(bar, "Token expires in"); got != c.badge {
-			t.Errorf("%s: token badge shown = %v, want %v", c.target, got, c.badge)
-		}
-		if !strings.Contains(bar, `id="theme"`) {
-			t.Errorf("%s: the 503 page lost the theme toggle", c.target)
+		if !strings.Contains(bar, `<nav aria-label="Main">`) {
+			t.Errorf("%s: the 503 page lost the header", c.target)
 		}
 		if strings.Contains(body, "SECRET-BACKEND-DOWN-7f3a") {
 			t.Errorf("%s: the 503 page carries the Source's error text (#591 P3-4)", c.target)

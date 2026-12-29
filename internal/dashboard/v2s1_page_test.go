@@ -251,8 +251,8 @@ func TestV2S1ShellHasOnlyExistingDestinations(t *testing.T) {
 				t.Errorf("%s: menu link %s has no route", name, l[1])
 			}
 		}
-		if !strings.Contains(body, `<details class="menu" id="menu" open data-narrow="60rem">`) {
-			t.Errorf("%s: the menu is not open without script", name)
+		if strings.Contains(body, `<details class="menu"`) {
+			t.Errorf("%s: the more menu is back (CONSOLE-FIT-1)", name)
 		}
 		// CONSOLE-S1: four places (Home, Projects, History, Settings), in this order, and nothing else is in the menu; with no source behind them they land on the first page that exists
 		var got []string
@@ -263,11 +263,12 @@ func TestV2S1ShellHasOnlyExistingDestinations(t *testing.T) {
 			t.Errorf("%s: the menu is %v", name, got)
 		}
 	}
-	if body := v2Pages(t)["audit"]; !strings.Contains(body, `href="/audit" aria-current="page"`) {
-		t.Error("the audit page does not mark its own destination")
+	// the second row is gone: the audit page and the session detail mark the place History, and the audit page's foot links its sisters
+	if body := v2Pages(t)["audit"]; !strings.Contains(body, `href="/history" aria-current="page"`) || !strings.Contains(body, `id="sessions-foot"`) {
+		t.Error("the audit page does not mark History or lacks the foot links")
 	}
-	if body := v2Pages(t)["detail"]; !strings.Contains(body, `href="/sessions" aria-current="page"`) {
-		t.Error("the session detail does not mark Sessions as the current destination")
+	if body := v2Pages(t)["detail"]; !strings.Contains(body, `href="/history" aria-current="page"`) {
+		t.Error("the session detail does not mark History as the current place")
 	}
 }
 

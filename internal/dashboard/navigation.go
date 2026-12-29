@@ -1,9 +1,9 @@
 package dashboard
 
 // The console's four places (CONSOLE-S1, D172, D174, D178): Home, Projects, History, Settings. Every old route still answers; the old menu items
-// become the links of the place they belong to (the "section" row under the header), so no page is unreachable and no page has to move yet.
+// are reached from the page of the place they belong to (CONSOLE-FIT-1 took the "section" row under the header out: Settings rows, the foot of Projects and of Sessions), so no page is unreachable.
 
-// navItem is one link of the header: the main four, or the section row.
+// navItem is one link of the header: the main four.
 type navItem struct {
 	Label   string
 	Href    string
@@ -52,60 +52,21 @@ func navPlaces(active string, profiles, workspaces, projects, signin bool) []nav
 	}
 }
 
-// navSection is the row under the header: the old pages of the current place. It is empty (and not drawn) when the place has one page only.
-func navSection(active string, profiles, workspaces, projects, signin bool) []navItem {
-	var out []navItem
-	add := func(label, href string, keys ...string) {
-		cur := false
-		for _, k := range keys {
-			if k == active {
-				cur = true
-			}
-		}
-		out = append(out, navItem{label, href, cur})
-	}
-	switch navGroupOf(active) {
-	case "projects":
-		if projects {
-			add("Projects", projectsRoute, "projects")
-		}
-		if workspaces {
-			add("Workspaces", workspacesRoute, "workspaces")
-		}
-	case "history":
-		add("Day by day", historyRoute, "history")
-		add("Sessions", "/sessions", "sessions")
-		add("Executions", "/executions", "executions")
-		add("Audit", "/audit", "audit")
-	case "settings":
-		add("Settings", settingsRoute, "settings")
-		if profiles {
-			add("Profiles", profilesRoute, "profiles")
-		}
-		if signin {
-			add("Sign-in", signinRoute, "signin")
-		}
-		if projects {
-			add("Publishing", publishingRoute, "publishing")
-		}
-		add("Health", "/health", "health")
-	}
-	if len(out) < 2 {
-		return nil
-	}
-	return out
-}
-
-// The two views the header template runs on (the shell's page and the embedded topBar) answer the same two questions.
 func (t topBar) Places() []navItem {
 	return navPlaces(t.Active, t.Profiles, t.Workspaces, t.Projects, t.Signin)
 }
-func (t topBar) Section() []navItem {
-	return navSection(t.Active, t.Profiles, t.Workspaces, t.Projects, t.Signin)
-}
+
+// AllProjects is the one quiet link of the phone's header (CONSOLE-FIT-1; the approved Main screen): to the projects, drawn on Home only (the approved Settings and History have none; a project page has its own "All projects" above its name). The more menu is gone:
+// the operator, the instance and the token are rows at the foot of Settings, the theme is Settings > Appearance.
+func (t topBar) AllProjects() bool { return t.Projects && t.Active == "overview" }
+
 func (p page) Places() []navItem {
 	return navPlaces(p.Active, p.Profiles, p.Workspaces, p.Projects, p.Signin)
 }
-func (p page) Section() []navItem {
-	return navSection(p.Active, p.Profiles, p.Workspaces, p.Projects, p.Signin)
+
+func (p page) AllProjects() bool { return p.Projects && p.Active == "overview" }
+
+// SessionsFoot says the page is one of the old History pages that has no place in the header: its foot links the other two.
+func (p page) SessionsFoot() bool {
+	return p.Active == "sessions" || p.Active == "executions" || p.Active == "audit"
 }

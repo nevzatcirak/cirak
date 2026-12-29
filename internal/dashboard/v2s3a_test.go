@@ -25,7 +25,8 @@ func getBody(t *testing.T, h http.Handler, target string) (int, string, http.Hea
 
 // ---- the top bar (A1.3) -----------------------------------------------------------------------------------------
 
-func TestV3TopBarShowsTheInstanceLabelAndTheTokenBadgeOnEveryScreen(t *testing.T) {
+// CONSOLE-FIT-1: the header holds the token badge only when it is due within a week (the phone's row); who and where are rows of Settings (the more menu is gone).
+func TestV3TopBarShowsTheTokenBadgeWhenDueAndTheInstanceIsARowOfSettings(t *testing.T) {
 	src := newS3Src()
 	h := s3Handler(src, "bridge-a")
 	for _, target := range []string{"/", "/session/opencode/ses_demo0001", "/executions", "/catalog", "/audit", "/health"} {
@@ -34,16 +35,16 @@ func TestV3TopBarShowsTheInstanceLabelAndTheTokenBadgeOnEveryScreen(t *testing.T
 			t.Fatalf("%s = %d", target, code)
 		}
 		bar := between(t, body, `<header class="topbar">`, `</header>`)
-		if !strings.Contains(bar, `<span class="label" id="instance">bridge-a</span>`) {
-			t.Errorf("%s: no instance label in the top bar:\n%s", target, bar)
-		}
-		if !strings.Contains(bar, `<span class="chip chip--warn" title="Connector token expiry 2026-11-21 18:40:05Z">Token expires in 52 min</span>`) {
+		if !strings.Contains(bar, `<span class="chip chip--warn tok-row" title="Connector token expiry 2026-11-21 18:40:05Z">Token expires in 52 min</span>`) {
 			t.Errorf("%s: no token badge in the top bar:\n%s", target, bar)
 		}
-		// the name, then the token, then the theme button (the word "Read-only" is gone, D174)
-		if !(strings.Index(bar, "bridge-a") < strings.Index(bar, "Token expires") && strings.Index(bar, "Token expires") < strings.Index(bar, `id="theme"`)) || strings.Contains(bar, "Read-only") {
-			t.Errorf("%s: the top bar order is wrong", target)
+		if strings.Contains(bar, "bridge-a") || strings.Contains(bar, `id="theme"`) || strings.Contains(bar, "Read-only") {
+			t.Errorf("%s: the header carries what moved to Settings", target)
 		}
+	}
+	code, body, _ := getBody(t, h, "/settings")
+	if code != 200 || !strings.Contains(body, `<li id="set-bridge"><div class="srow"><span class="sname">This Bridge</span><span class="sval">bridge-a</span></div>`) || !strings.Contains(body, `id="set-token"`) || !strings.Contains(body, "Token expires in 52 min") {
+		t.Errorf("Settings lacks the Bridge and the token rows: %d", code)
 	}
 }
 
@@ -72,7 +73,8 @@ func TestV3TokenBadgeStatesAndLocalMode(t *testing.T) {
 		t.Error("local mode shows a token expiry (ADR-019: there is none)")
 	}
 	for name, want := range map[string]string{"detail-badge-ok": `<span class="chip" title=`, "detail-badge-warn": `chip chip--warn`, "detail-badge-expired": `chip chip--error`} {
-		if bar := between(t, pages[name], `<header class="topbar">`, `</header>`); !strings.Contains(bar, want) || !strings.Contains(bar, "Token ex") {
+		bar := between(t, pages[name], `<header class="topbar">`, `</header>`)
+		if soon := name != "detail-badge-ok"; soon != (strings.Contains(bar, want) && strings.Contains(bar, "Token ex")) { // only a token due within a week is in the header
 			t.Errorf("%s: %s", name, bar)
 		}
 	}
@@ -153,7 +155,7 @@ func TestV3OpenCarriesTheConfiguredLabel(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = srv.Shutdown(context.Background()) }()
-	resp, err := http.Get("http://" + srv.Addr().String() + "/health")
+	resp, err := http.Get("http://" + srv.Addr().String() + "/settings")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,8 +169,8 @@ func TestV3OpenCarriesTheConfiguredLabel(t *testing.T) {
 			break
 		}
 	}
-	if !strings.Contains(buf.String(), `id="instance">bridge-open</span>`) {
-		t.Error("the configured label is not in the top bar")
+	if !strings.Contains(buf.String(), `<span class="sname">This Bridge</span><span class="sval">bridge-open</span>`) {
+		t.Error("the configured label is not a row of Settings")
 	}
 }
 

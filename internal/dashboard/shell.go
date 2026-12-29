@@ -10,16 +10,9 @@ const siteHeader = `<header class="topbar"><div class="wrap bar">
 <nav aria-label="Main"><ul>
 {{range .Places}}<li><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a></li>
 {{end}}</ul></nav>
-<details class="menu" id="menu" open data-narrow="60rem"><summary>More</summary><div class="menu-body"><div class="menu-extra">
-{{if .Operator}}<span class="label" id="operator">{{.Operator}}</span>
-{{end}}{{if .TopLabel}}<span class="label" id="instance">{{.TopLabel}}</span>
-{{end}}{{with .TopBadge}}<span class="{{.Class}}" title="{{.Title}}">{{.Text}}</span>
-{{end}}<button class="btn" type="button" id="theme" title="Switch between the dark and the light theme" hidden>Theme</button>
-</div></div></details>
-{{with .TopBadge}}{{if .Soon}}<span class="{{.Class}} tok-row" title="{{.Title}}">{{.Text}}</span>
-{{end}}{{end}}</div>{{with .Section}}<nav class="wrap subnav" aria-label="This place"><ul>
-{{range .}}<li><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a></li>
-{{end}}</ul></nav>{{end}}</header>
+{{if .AllProjects}}<a class="quiet" href="/projects">All projects</a>
+{{end}}{{with .TopBadge}}{{if .Soon}}<span class="{{.Class}} tok-row" title="{{.Title}}">{{.Text}}</span>
+{{end}}{{end}}</div></header>
 `
 
 // The page shell of ADR-023 Amendment A1 (A1.3, A1.5): a skip link, a top bar with the destinations that
@@ -448,7 +441,8 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{end}}{{end}}
 </div>
 </section>{{end}}
-</main>
+{{if .SessionsFoot}}<p class="foot label" id="sessions-foot"><a href="/sessions">All sessions</a> <a href="/executions">Executions</a> <a href="/audit">Audit</a></p>
+{{end}}</main>
 {{range .Scripts}}<script src="{{.}}"></script>
 {{end}}</body>
 </html>
