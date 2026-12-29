@@ -1,3 +1,7 @@
+## CONSOLE-FIT-9 (task #2588)
+
+Pictures retaken (approved left with Schibsted Grotesk, real right, same cut). Decline is now seen and reached by keyboard (the merge script found its answer line from the wrong parent and left the button hidden), framed buttons are #0B5A5E, an agent's rows 43px and its files 52px, no white strip above the tinted block, the yellow block square with a 16px title, Home's faces 52/84px and its right column at 340px with a 72px gap, History's lanes (48px faces, 40px square bars, list 28px below), 22px between workspaces and "Stopped after an hour without work. Nothing is lost." when the source says it. Still differs: "Stop Kindi" shows only when the workspace holds one agent (the fixture has two); a bar too narrow for its words shows none.
+
 # FIT-8 (task #2579, D194): the header, the four places and every type size as in the approved files
 
 **Replaced pictures.** The approved screen is on the left, drawn with **Schibsted Grotesk loaded** (the console's own woff2), so both sides have one font; the real page is on the right. Both are the **same cut**: the screen (390x844 for a phone, 1280x720/700/844 for a desktop), not the whole page. Phone light and dark, desktop for Home, History, Project, Settings, Agent and Changes. The pictures of a desktop page without an approved desktop screen stand beside the phone screen.

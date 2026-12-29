@@ -358,7 +358,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
 {{else if .Agent}}{{with .Agent}}{{if .Tab}}<p class="back"><a href="{{.Href}}">{{.Name}}</a></p>
 <h1 id="h-main" class="agent-big">{{.ChangesTitle}}</h1>
-{{with .Work}}{{if .Answer}}<p class="agent-sum">{{.Answer}}</p>{{end}}{{if .Changes}}<ul class="hrows agent-rows" aria-label="Changed files">{{range .Changes}}<li class="hrow"><span class="hrow-text">{{.Path}}</span>{{if .Value}}<span class="hrow-when">{{.Value}}</span>{{end}}</li>{{end}}</ul>{{end}}{{if .ChangesMore}}<p class="label">{{.ChangesMore}} more files are not listed.</p>{{end}}{{end}}
+{{with .Work}}{{if .Answer}}<p class="agent-sum">{{.Answer}}</p>{{end}}{{if .Changes}}<ul class="hrows agent-rows agent-files" aria-label="Changed files">{{range .Changes}}<li class="hrow"><span class="hrow-text">{{.Path}}</span>{{if .Value}}<span class="hrow-when">{{.Value}}</span>{{end}}</li>{{end}}</ul>{{end}}{{if .ChangesMore}}<p class="label">{{.ChangesMore}} more files are not listed.</p>{{end}}{{end}}
 {{else}}<div class="agent-top"><p class="back"><a href="/">Back to home</a></p>
 <header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="88" height="88">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{if .Craft}}<p class="agent-line">{{.Craft}}, in <a href="{{.ProjectHref}}">{{.Workspace}}</a></p>{{else}}<p class="agent-line">In <a href="{{.ProjectHref}}">{{.Workspace}}</a></p>{{end}}<p class="agent-state">{{.State}}{{if .LastISO}}. Last ran <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div></header></div>
 {{if .ChangesLabel}}<nav class="agent-tabs" aria-label="{{.Name}}"><a href="{{.Href}}" aria-current="page">What it did</a><a href="{{.Href}}?tab=changes">{{.ChangesLabel}}</a></nav>{{end}}
@@ -371,7 +371,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 <p class="label pj-sub">{{.One.Counts}}{{if and .One.Counts .One.Remote}} · {{end}}{{.One.Remote}}{{if .One.State}} · {{.One.State}}{{end}}</p>
 {{range .One.Workspaces}}<section class="ws" aria-label="{{.Name}}">
 <div class="ws-head"><h2>{{.Name}}</h2>{{if and (ne .State "running") (ne .State "stopped")}}<span class="chip">{{.State}}</span>{{end}}<span class="ws-tools">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{template "wsacts" .Acts}}</span></div>
-{{if eq .State "stopped"}}<p class="label">Nothing is lost; it starts again when an agent is asked to work in it.</p>{{end}}
+{{if eq .State "stopped"}}<p class="label">{{if .StopNote}}{{.StopNote}}{{else}}Nothing is lost; it starts again when an agent is asked to work in it.{{end}}</p>{{end}}
 <ul class="arows" aria-label="Agents of {{.Name}}">
 {{range .Agents}}<li><a class="arow{{if eq .State "Running"}} arow--on{{end}}{{if .Ask}} arow--ask{{end}}" href="{{.Href}}{{if .Ask}}?tab=changes{{end}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><span class="sname">{{.Display}}</span>{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span><span class="sval">{{.Right}}</span></a></li>
 {{else}}<li class="arow"><span class="label">No agent yet.</span></li>

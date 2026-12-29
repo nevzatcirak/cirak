@@ -30,8 +30,10 @@ type ProjectAgentRow struct {
 type ProjectWorkspaceRow struct {
 	Name, State string
 	// ID is the workspace's ID (AGENT-ARCHIVE-BTN): the archive button's path carries it; one not of the ID's shape offers no button.
-	ID     string
-	Agents []ProjectAgentRow
+	ID string
+	// IdleStopMinutes (CONSOLE-FIT-9) is set when the idle rule stopped this workspace after that many minutes without work; 0: the reason is not known, and the page says only that nothing is lost.
+	IdleStopMinutes int
+	Agents          []ProjectAgentRow
 }
 
 const (
@@ -74,6 +76,7 @@ type projAgentView struct {
 
 type projWSView struct {
 	Name, State string
+	StopNote    string  // CONSOLE-FIT-9: "Stopped after an hour without work. Nothing is lost." when the source knows the reason
 	WID         string  // the workspace ID when of its shape
 	Acts        *wsActs // CONSOLE-S3b: Stop or Start, the buttons and routes of the Workspaces page
 	EditorHref  string  // CONSOLE-S3b: the browser editor of a running workspace, when it is switched on
@@ -108,6 +111,9 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool, now time.
 			state = "unknown"
 		}
 		v := projWSView{Name: w.Name, State: state}
+		if state == "stopped" && w.IdleStopMinutes >= 10 && w.IdleStopMinutes <= 1440 {
+			v.StopNote = "Stopped after " + idleWords(w.IdleStopMinutes) + " without work. Nothing is lost."
+		}
 		if pageWorkspaceID.MatchString(w.ID) {
 			v.WID = w.ID // CONSOLE-S3b: the workspace's own page, its buttons and its editor
 		}
@@ -208,4 +214,15 @@ func cleanJobTitle(t string) string {
 // runningFirst puts the agents that work before the quiet ones, each group in the order given (CONSOLE-S3b).
 func runningFirst(as []projAgentView) {
 	sort.SliceStable(as, func(i, j int) bool { return as[i].State == "Running" && as[j].State != "Running" })
+}
+
+// idleWords says a number of minutes the way a person does: "an hour", "2 hours", "90 minutes".
+func idleWords(min int) string {
+	switch {
+	case min == 60:
+		return "an hour"
+	case min%60 == 0:
+		return strconv.Itoa(min/60) + " hours"
+	}
+	return strconv.Itoa(min) + " minutes"
 }

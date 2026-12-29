@@ -48,7 +48,7 @@ func fitProjects(now time.Time) ProjectPagesModel {
 			{Name: "kindi", Directory: "/work/kindi", Branch: "cirak/kindi", Running: true, Title: "Testing sign-in with Keycloak", LastRun: now.Add(-14 * time.Minute)},
 			{Name: "sinan", Directory: "/work/sinan", Branch: "cirak/sinan", Title: "Designed the sign-out", LastRun: now.Add(-3 * time.Hour)},
 		}},
-		{Name: "stuck-worker", State: "stopped", ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Agents: []ProjectAgentRow{
+		{Name: "stuck-worker", State: "stopped", ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", IdleStopMinutes: 60, Agents: []ProjectAgentRow{
 			{Name: "hopper", Directory: "/work/hopper", Branch: "cirak/hopper", Title: "Pull request, all checks passed", LastRun: now.Add(-2 * time.Hour)},
 			{Name: "popper", Directory: "/work/popper", Branch: "cirak/popper", Title: "Tried the upgrade", LastRun: now.Add(-4 * time.Hour)},
 		}},

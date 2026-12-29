@@ -98,8 +98,8 @@ func TestFit6SettingsSaysTheProviderAndHasNoFootLink(t *testing.T) {
 	if strings.Contains(body, "own checks") || strings.Contains(body, "On, ") {
 		t.Error("the foot link or On, is back")
 	}
-	if !strings.Contains(mustAsset(t, "assets/dashboard.css"), ".soon { margin: 0 0 var(--space-4); padding: var(--space-4); border-radius: 4px;") {
-		t.Error("the yellow block's corners are not the buttons' 4 px")
+	if !strings.Contains(mustAsset(t, "assets/dashboard.css"), ".soon { margin: 0 0 var(--space-4); padding: 14px var(--space-4); border-radius: 0;") {
+		t.Error("the yellow block's corners are not square (C-Settings)")
 	}
 }
 
@@ -145,7 +145,7 @@ func TestFit6TheHistoryTitleHasItsButtonsAndTheListItsWidth(t *testing.T) {
 		t.Error("the buttons are not beside the title")
 	}
 	css := mustAsset(t, "assets/dashboard.css")
-	for _, want := range []string{".hevents { list-style: none; margin: 0; padding: 0; max-width: 48rem; }", ".hist-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;"} {
+	for _, want := range []string{".hevents { list-style: none; margin: 28px 0 0; padding: 0; max-width: 47.5rem; }", ".hist-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("dashboard.css lacks %s", want)
 		}
