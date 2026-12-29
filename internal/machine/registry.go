@@ -33,6 +33,10 @@ type Entry struct {
 	Name      string `json:"name,omitempty"`
 	PublicKey string `json:"public_key"`
 	Owner     string `json:"owner,omitempty"`
+	// RemoveAfterDays (NODE-N2, ADR-042 A2 section 3): how long the machine may be away before it is removed: 0 is the default (AbsenceDefaultDays), 7, 30, 90, or AbsenceNever (-1).
+	RemoveAfterDays int `json:"remove_after_days,omitempty"`
+	// AwayS is the seconds the machine has been away while this Bridge was running (the away clock): it stops and starts again at 0 when the machine links, and never counts the Bridge's own downtime.
+	AwayS int64 `json:"away_s,omitempty"`
 }
 
 type fileDoc struct {

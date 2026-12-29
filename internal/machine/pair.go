@@ -169,6 +169,8 @@ type Pairing struct {
 	pending map[string]*pendingJoin
 	nonces  map[string]joinNonce
 	addrs   map[string]*addrFails
+
+	gap time.Duration // the most one count of the away clock may add (maxTickGap; a test lengthens it to move the clock by days)
 }
 
 // EnablePairing switches pairing on: the server key (whose fingerprint the join command carries), the registry that a last approval writes, and the host names this server answers to besides its listen
@@ -177,7 +179,7 @@ func (h *Hub) EnablePairing(key *ServerKey, reg *FileRegistry, names ...string) 
 	if key == nil || reg == nil || h.reg != Registry(reg) { // review #2289 P3-3: a machine approved into a registry the hub does not read could never connect, a revoked one could
 		return nil, ErrPairRegistry
 	}
-	p := &Pairing{h: h, key: key, reg: reg, codes: map[string]*joinCode{}, pending: map[string]*pendingJoin{}, nonces: map[string]joinNonce{}, addrs: map[string]*addrFails{}}
+	p := &Pairing{h: h, key: key, reg: reg, codes: map[string]*joinCode{}, pending: map[string]*pendingJoin{}, nonces: map[string]joinNonce{}, addrs: map[string]*addrFails{}, gap: maxTickGap}
 	h.mu.Lock()
 	h.pair, h.srvKey = p, key
 	h.names = append(h.names[:0:0], names...)
