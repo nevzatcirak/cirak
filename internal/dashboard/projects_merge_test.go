@@ -19,7 +19,8 @@ func TestHomeShowsAPendingMergeRequestWithItsButtonsAndTheTitleAsText(t *testing
 	m.Merges = []ProjectMergeAsk{askAt("pending", `Fix <script>alert(1)</script> "x"`)}
 	b := s4Home(t, &fakeSource{}, &m, Options{})
 	for _, want := range []string{`data-merge="merge"`, `data-merge="decline"`, `data-project="api"`, `data-request="` + askID + `"`, "Fix &lt;script&gt;alert(1)&lt;/script&gt;",
-		`href="https://github.com/acme/api/pull/7/files"`, "See 3 files", `<script src="/dashboard-merge.js">`, "One thing needs your yes"} {
+		`href="https://github.com/acme/api/pull/7/files"`, "See 3 files", `<script src="/dashboard-merge.js">`, "One thing needs your yes",
+		"Commit <code>0123456</code>"} { // FIX-2498 (task #2507, P3-3): the commit the click will merge
 		if !strings.Contains(b, want) {
 			t.Errorf("Home lacks %q", want)
 		}
@@ -97,4 +98,27 @@ func readAsset(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// FIX-2498 (task #2507): the card shows the first 7 characters of the commit, and a request whose outcome is not known sends the person to GitHub.
+func TestTheProjectPageShowsTheCommitAndAnUnknownOutcome(t *testing.T) {
+	asks := []ProjectMergeAsk{askAt("pending", "Add x"), askAt("unknown", "Stopped one")}
+	asks[1].Request = strings.Repeat("a", 32)
+	asks[1].Word = "merge_unknown"
+	asks[0].Head = "fedcba9876543210fedcba9876543210fedcba98" // the request id of askAt holds 0123456789abcdef: another head shows what the card prints
+	m := withRow(pubModel(), "api", &ProjectPublish{On: true, Merge: "ask", MergeMethod: "squash", Asks: asks})
+	_, b := getProjects(t, m, "/projects/api")
+	for _, want := range []string{"Commit <code>fedcba9</code>", "Not known whether it was merged: look at the pull request on GitHub"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("the project page lacks %q", want)
+		}
+	}
+	if strings.Contains(b, "fedcba98") {
+		t.Error("more than 7 characters of the commit are shown")
+	}
+	bad := askAt("pending", "x")
+	bad.Head = "0123456<b>"
+	if okAsk(bad) {
+		t.Error("a head that is not hex is shown")
+	}
 }

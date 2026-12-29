@@ -133,3 +133,18 @@ func TestTheSettingReachesTheStoreAfterTheSwitchWithTheRemoteAndNotWithoutAMergi
 		t.Errorf("a store that does not merge changed the switch: %d %s %v", w.Code, w.Body.String(), plain.calls)
 	}
 }
+
+// FIX-2498 (task #2507, P3-5a of review #2499): a body the merge setting refuses changes nothing at all; publishing is not switched first.
+func TestARefusedMergeSettingDoesNotSwitchPublishing(t *testing.T) {
+	f := &fakeMergePub{}
+	ch := pubHarness(t, f)
+	if w, out := ch.do(creq{target: "/projects/shyntr/publish", body: `{"on":true,"merge":"allow"}`}); w.Code != 400 || out["reason"] != "merge_allow_later" {
+		t.Errorf("allow: %d %s", w.Code, w.Body.String())
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("a refused setting changed the store: %v", f.calls)
+	}
+	if len(ch.audit) != 1 || ch.audit[0].Outcome == "switched_on" {
+		t.Errorf("audit %+v", ch.audit)
+	}
+}
