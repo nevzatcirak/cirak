@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,5 +120,63 @@ func TestRealDockerTheBridgeStartsFromWhatTheFirstStartWroteAndAnswers(t *testin
 	}
 	if strings.Contains(logs, "REFUSED") || strings.Contains(logs, "refused") {
 		t.Errorf("the log of the Bridge has a refusal:\n%s", logs)
+	}
+}
+
+// FIX-2491 (review #2548 P2-1, task #2555): the mounts the compose files give the `cirak` service and the filter, applied to a REAL Docker. The state tree is mounted into `cirak` at its OWN
+// absolute path, read-write, and into the filter at the same path, read-only: the user 65532 writes a workspace directory and a file in it at that path, and the filter's user (65533) sees the
+// same file at the same path and cannot write. (The runner's daemon is not rootless, so a workspace itself is not started here; the shape of the access list of the tree is the person's to prepare
+// and is not the question: the tree is mode 0755 here.) Like every REAL-DOCKER test it runs only on a GitHub-hosted runner.
+func TestRealDockerTheComposeStateTreeIsMountedAtItsOwnPathForTheBridgeAndReadOnlyForTheFilter(t *testing.T) {
+	realDockerSocket(t)
+	data := t.TempDir() // an absolute host path: the same path on both sides
+	if err := os.Chmod(data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dockerCLI(t, "", "pull", "-q", "alpine:3.20")
+	dockerCLI(t, "", "run", "--rm", "-v", data+":/d", "alpine:3.20", "chown", "65532:65532", "/d")
+	tpl := filepath.Join(t.TempDir(), "workspaces.json")
+	if err := os.WriteFile(tpl, []byte(`{"formatVersion":2,"templates":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	subst := func(v string) string {
+		v = strings.ReplaceAll(v, "${CIRAK_DATA:?set CIRAK_DATA to the absolute path of the state tree}", data)
+		v = strings.ReplaceAll(v, "${CIRAK_DATA}", data)
+		v = strings.ReplaceAll(v, "${CIRAK_WORKSPACES_FILE:?set CIRAK_WORKSPACES_FILE to the path of your workspaces templates file on the host}", tpl)
+		return strings.ReplaceAll(v, "${CIRAK_DATA:?}", data)
+	}
+	binds := func(files []string, service string) []string { // only the host-path mounts (the named volumes are not the question here)
+		var out []string
+		for _, f := range files {
+			for _, v := range composeList(t, filepath.Join("..", "..", "deploy", "cirak-container", f), service, "volumes") {
+				if v = subst(v); strings.HasPrefix(v, "/") {
+					out = append(out, v)
+				}
+			}
+		}
+		return out
+	}
+	bridge := binds([]string{"compose.filtered.yaml", "compose.workspaces.yaml"}, "cirak")
+	filter := binds([]string{"compose.filtered.yaml"}, "docker-filter")
+	if !slices.Contains(bridge, data+":"+data) || !slices.Contains(filter, data+":"+data+":ro") {
+		t.Fatalf("the compose files do not mount the state tree at its own path (cirak %v, filter %v)", bridge, filter)
+	}
+	run := func(user string, mounts []string, script string) (string, error) {
+		args := []string{"run", "--rm", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--user", user}
+		for _, m := range mounts {
+			args = append(args, "-v", m)
+		}
+		out, err := exec.Command("docker", append(args, "alpine:3.20", "sh", "-c", script)...).CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run("65532:65532", bridge, "mkdir "+data+"/ws_x && echo hello > "+data+"/ws_x/f && test -r /etc/cirak-templates/workspaces.json"); err != nil {
+		t.Fatalf("the Bridge cannot write its state tree at %s or read the templates: %v\n%s", data, err, out)
+	}
+	if out, err := run("65533:65533", filter, "test -f "+data+"/ws_x/f && ! touch "+data+"/y 2>/dev/null"); err != nil {
+		t.Errorf("the filter does not see the Bridge's file at the same path, or can write it: %v\n%s", err, out)
+	}
+	// and without the override's mount the Bridge has no such path (the flaw of the review): the same write fails
+	if out, err := run("65532:65532", binds([]string{"compose.filtered.yaml"}, "cirak"), "mkdir "+data+"/ws_y"); err == nil {
+		t.Errorf("the base file alone lets the Bridge write the state tree path (it should not: it has no such mount)\n%s", out)
 	}
 }

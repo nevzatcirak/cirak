@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"crypto/tls"
+	"crypto/x509"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // FIX-2491 (review #2502 P2-2, P1-1..3): the first start is proved by the loader, not by the parser alone. `container-init` writes, then `cirak config check` (the very validators the start runs)
@@ -105,5 +108,105 @@ func TestTheWorkspacePartOfTheFirstStartNeedsTheDaemonsUIDAndTheLoaderAcceptsIt(
 	raw, _ := os.ReadFile(filepath.Join(c.dir, "config.json"))
 	if !strings.Contains(string(raw), `"daemon_uid": "1005"`) {
 		t.Errorf("the configuration lacks the daemon uid:\n%s", raw)
+	}
+}
+
+// composeList is one list key (`volumes:` or `environment:`) of one service of a compose file, as the raw items (the file is plain: two-space services, four-space keys, `- item`).
+func composeList(t *testing.T, file, service, key string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	in, listed := false, false
+	for _, l := range strings.Split(string(raw), "\n") {
+		switch {
+		case l == "  "+service+":":
+			in, listed = true, false
+		case in && strings.HasPrefix(l, "  ") && !strings.HasPrefix(l, "   ") && strings.TrimSpace(l) != "":
+			in, listed = false, false
+		case in && l == "    "+key+":":
+			listed = true
+		case in && listed && strings.HasPrefix(l, "      - "):
+			out = append(out, strings.TrimPrefix(l, "      - "))
+		case in && listed && !strings.HasPrefix(l, "      "):
+			listed = false
+		}
+	}
+	return out
+}
+
+// FIX-2491 second round (review #2548 P3-1): a key file in the way with no configuration is refused before a byte is written, as the token and the certificate are.
+func TestAKeyFileAloneInTheWayIsRefusedAndNothingIsWritten(t *testing.T) {
+	c := newCI(t)
+	if err := os.WriteFile(filepath.Join(c.dir, "tls.key"), []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errb := c.run(c.args())
+	if code == 0 || !strings.Contains(errb, "tls.key") {
+		t.Fatalf("a key in the way: exit %d %q", code, errb)
+	}
+	for _, f := range []string{"config.json", "token", "tls.crt", "lock", "roots"} { // not even the directories of a first start
+		if _, err := os.Stat(filepath.Join(c.dir, f)); err == nil {
+			t.Errorf("%s was made beside a refused first start", f)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(c.dir, "tls.key")); string(b) != "mine" {
+		t.Error("the key in the way was overwritten")
+	}
+}
+
+// FIX-2491 second round (review #2548 P3-2): --renew-cert makes a new certificate and key and changes nothing else: the token and the configuration stay byte for byte.
+func TestRenewCertMakesANewPairAndKeepsTheTokenAndTheConfiguration(t *testing.T) {
+	c := newCI(t)
+	if code, _, e := c.run(c.args()); code != 0 {
+		t.Fatalf("first start: %s", e)
+	}
+	read := func(f string) string { b, _ := os.ReadFile(filepath.Join(c.dir, f)); return string(b) }
+	oldCert, oldKey, tok, cfg := read("tls.crt"), read("tls.key"), read("token"), read("config.json")
+	var out, errb bytes.Buffer
+	if code := runContainerInit([]string{"--config", filepath.Join(c.dir, "config.json"), "--renew-cert"}, &out, &errb, ciNow.Add(time.Hour)); code != 0 {
+		t.Fatalf("renew: exit %d %s", code, errb.String())
+	}
+	if read("tls.crt") == oldCert || read("tls.key") == oldKey {
+		t.Error("the certificate or its key did not change")
+	}
+	if read("token") != tok || read("config.json") != cfg {
+		t.Error("the token or the configuration changed")
+	}
+	for f, want := range map[string]os.FileMode{"tls.crt": 0o640, "tls.key": 0o600} {
+		if fi, _ := os.Stat(filepath.Join(c.dir, f)); fi.Mode().Perm() != want {
+			t.Errorf("%s is %v, want %v", f, fi.Mode().Perm(), want)
+		}
+	}
+	pair, err := tls.X509KeyPair([]byte(read("tls.crt")), []byte(read("tls.key")))
+	if err != nil {
+		t.Fatalf("the new pair does not match: %v", err)
+	}
+	if cert, _ := x509.ParseCertificate(pair.Certificate[0]); len(cert.IPAddresses) != 1 || cert.IPAddresses[0].String() != "10.30.0.2" {
+		t.Errorf("the new certificate is for %v", cert.IPAddresses)
+	}
+	if !strings.Contains(out.String(), "docker compose restart cirak") {
+		t.Errorf("the log does not say to restart: %s", out.String())
+	}
+	if entries, _ := os.ReadDir(c.dir); func() bool {
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), ".new") {
+				return true
+			}
+		}
+		return false
+	}() {
+		t.Error("a temporary file was left")
+	}
+	// no configuration: nothing to renew, and no file made
+	c2 := newCI(t)
+	errb.Reset()
+	if code := runContainerInit([]string{"--config", filepath.Join(c2.dir, "config.json"), "--renew-cert"}, &out, &errb, ciNow); code == 0 || !strings.Contains(errb.String(), "the first start was not done") {
+		t.Errorf("renew with no configuration: %q", errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(c2.dir, "tls.crt")); err == nil {
+		t.Error("a certificate was made with no configuration")
 	}
 }

@@ -2,20 +2,20 @@
 #
 # Services: `docker-filter` is the ONLY holder of the daemon's socket (one dedicated directory, read-only; never the rootful /var/run/docker.sock); it has no network at all, a read-only
 # root, no capability, and its own uid. `cirak-init` runs once and writes the first configuration, a connector token (0600, never printed) and a certificate for the private address.
-# `cirak` mounts the filter's volume and nothing else of the daemon. The state tree is mounted at the SAME absolute path (${CIRAK_DATA}) wherever the daemon will look for it.
+# `cirak` mounts the filter's volume and nothing else of the daemon. This file starts Cirak WITHOUT workspaces; the workspace part is `compose.workspaces.yaml` (use both files together: it gives
+# `cirak` the state tree at the SAME absolute path the daemon looks for it, read-write, and writes the workspace part of the configuration).
 #
 # What a person must know: the filtered mode takes a ROOTLESS daemon only (docker info says `rootless` under Security Options). With ordinary Docker (a daemon that runs as root) or Docker Desktop
 # the Bridge refuses to start workspaces until volume mode exists (ADR-038 A17 2.2a, slice DF-1b): the files here still start Cirak, but without the workspace part. No port is published: put
 # your own proxy in front of ${CIRAK_LISTEN} (docs/deploy/Caddyfile.example) and publish it on 127.0.0.1 only.
 #
-# The first start writes a configuration WITHOUT the workspace part, so that Cirak starts and answers on its own. To turn workspaces on, give `cirak-init` the flags of the workspace part in its
-# `command` before the very first `up`: `--with-workspaces --templates /etc/cirak/workspaces.json --state-dir ${CIRAK_DATA} --artifact-dir /var/lib/cirak/art --docker-host unix:///run/cirak-filter/docker.sock
-# --daemon-uid <the uid of your rootless daemon>` (D189: the daemon's uid is yours to say; the filter's own word is never taken) and put your workspaces.json in the config volume. The init does nothing
-# when the configuration is already there; to redo it, remove the volume `cirak-config` (and with it the token) and run `docker compose up` again.
+# The first start of THIS file writes a configuration WITHOUT the workspace part, so that Cirak starts and answers on its own. To turn workspaces on, use `compose.workspaces.yaml` as well (its head
+# says what to prepare). The init does nothing when the configuration is already there; to redo it, remove the volume `cirak-config` (and with it the token) and run `docker compose up` again.
 #
 # THE TOKEN ENDS IN SEVEN DAYS (the connector token's lifetime is capped at 168h). The init prints the day it ends. To renew it, before that day:
 #   docker compose run --rm --no-deps cirak-init token rotate --config /etc/cirak/config.json && docker compose restart cirak
-# (`cirak-init` is the one service that holds the config volume writable; `cirak` holds it read-only and cannot rotate). The certificate lasts a year: renew it by removing the volume `cirak-config`.
+# (`cirak-init` is the one service that holds the config volume writable; `cirak` holds it read-only and cannot rotate). The certificate lasts a year (the health check pins it): renew it, token and configuration unchanged, with
+#   docker compose run --rm --no-deps cirak-init container-init --config /etc/cirak/config.json --renew-cert && docker compose restart cirak
 # `cirak` restarts with the host (`unless-stopped`). The filter's uid is the owner of its socket volume: do not change CIRAK_FILTER_UID from the 65533 the image gives the volume.
 #
 # Copy `.env.example` to `.env` and fill it in (no secret belongs in it). `docker compose up -d`; the log of `cirak-init` says what to do next.
