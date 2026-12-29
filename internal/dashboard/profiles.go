@@ -163,7 +163,7 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 <a class="skip" href="#content">Skip to content</a>
 ` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
-{{if .Note}}<h1 id="h-main">Harness profiles</h1>
+{{if .Note}}<h1 id="h-main">Accounts for agents</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
 {{else if .One}}<h1 id="h-main">Profile <code>{{.One.Name}}</code></h1>
 <p class="label"><a href="/profiles">All profiles</a> · version {{.One.Version}}</p>
@@ -249,13 +249,11 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 <div class="card">
 <h2>Secrets</h2>
 <p class="label">A secret is write-only: it is never shown. Only a fingerprint, the time it was set and its expiry are shown.</p>
-{{if .One.Secrets}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="pf-cap">
-<table class="sessions">
-<caption class="visually-hidden" id="pf-cap">Secrets of profile {{.One.Name}}</caption>
-<thead><tr><th scope="col">Name</th><th scope="col">Fingerprint</th><th scope="col">Set at</th><th scope="col">Expires</th>{{if .Script}}<th scope="col">Change</th>{{end}}</tr></thead>
-<tbody>
-{{range .One.Secrets}}<tr data-secret="{{.Name}}"><td><code>{{.Name}}</code></td><td><code>{{.Fingerprint}}</code></td><td>{{.SetAt}}</td><td>{{if .Class}}<span class="{{.Class}}">{{.Expires}}</span>{{else}}{{.Expires}}{{end}}</td>{{if $.Script}}<td><button class="btn" type="button" data-delete="{{.Name}}" aria-label="Delete the secret {{.Name}}" hidden>Delete</button></td>{{end}}</tr>
-{{end}}</tbody></table></div>
+{{if .One.Secrets}}<ul class="prows" aria-label="Secrets of profile {{.One.Name}}">
+{{range .One.Secrets}}<li class="prow" data-secret="{{.Name}}"><span class="prow-top"><code class="sname">{{.Name}}</code><span class="sval">{{if .Class}}<span class="{{.Class}}">{{.Expires}}</span>{{else}}{{.Expires}}{{end}}</span></span>
+<span class="prow-sub label">fingerprint <code>{{.Fingerprint}}</code> · set {{.SetAt}}</span>
+{{if $.Script}}<span class="prow-act"><button class="btn" type="button" data-delete="{{.Name}}" aria-label="Delete the secret {{.Name}}" hidden>Delete</button></span>{{end}}</li>
+{{end}}</ul>
 {{else}}<p>No secret is set.</p>{{end}}
 {{if .Forms}}<form id="pf-secret" data-profile="{{.One.Name}}" data-secrets="{{.One.SecretNames}}" action="/profiles/{{.One.Name}}" method="post" class="pform">
 <fieldset{{if .BlockedText}} disabled{{end}}>
@@ -269,25 +267,20 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 {{end}}</div>
 <div class="card">
 <h2>Workspaces</h2>
-{{if .One.Workspaces}}<div class="table-wrap" tabindex="0" role="region" aria-labelledby="pw-cap">
-<table class="sessions">
-<caption class="visually-hidden" id="pw-cap">Workspaces rendered from profile {{.One.Name}}</caption>
-<thead><tr><th scope="col">Workspace</th><th scope="col">Version in use</th><th scope="col">Current</th><th scope="col">State</th></tr></thead>
-<tbody>
-{{range .One.Workspaces}}<tr data-workspace="{{.ID}}"><td><code>{{.ID}}</code></td><td>{{.Used}}</td><td>{{.Current}}</td><td>{{if .Stale}}<span class="chip chip--warn">stale: restart to apply</span>{{else}}current{{end}}</td></tr>
-{{end}}</tbody></table></div>
+{{if .One.Workspaces}}<ul class="prows" aria-label="Workspaces rendered from profile {{.One.Name}}">
+{{range .One.Workspaces}}<li class="prow" data-workspace="{{.ID}}"><span class="prow-top"><code class="sname">{{.ID}}</code><span class="sval">{{if .Stale}}<span class="chip chip--warn">stale: restart to apply</span>{{else}}current{{end}}</span></span>
+<span class="prow-sub label">version in use {{.Used}}, profile is at {{.Current}}</span></li>
+{{end}}</ul>
 {{else}}<p>No workspace uses this profile.</p>{{end}}
 </div>
-{{else}}<h1 id="h-main">Harness profiles</h1>
+{{else}}<h1 id="h-main">Accounts for agents</h1>
 <div class="card">
 <p class="label">A profile is a named set of defaults for new workspaces: a Claude model, a git identity, an OpenCode configuration and secrets. Secrets are write-only: they can be replaced or deleted, never read back.</p>
-<div class="table-wrap" tabindex="0" role="region" aria-labelledby="pl-cap">
-<table class="sessions">
-<caption class="visually-hidden" id="pl-cap">Harness profiles</caption>
-<thead><tr><th scope="col">Name</th><th scope="col">Description</th><th scope="col">Version</th><th scope="col">Secrets</th><th scope="col">Next expiry</th></tr></thead>
-<tbody>
-{{range .List}}<tr><td><a href="{{.Href}}">{{.Name}}</a></td><td>{{.Description}}</td><td>{{.Version}}</td><td>{{.Secrets}}</td><td>{{.Soonest}}</td></tr>
-{{end}}</tbody></table></div>
+<ul class="prows" aria-label="Accounts for agents">
+{{range .List}}<li class="prow"><span class="prow-top"><a class="sname" href="{{.Href}}">{{.Name}}</a><span class="sval">version {{.Version}}</span></span>
+{{if .Description}}<span class="prow-sub label">{{.Description}}</span>
+{{end}}<span class="prow-sub label">{{.Secrets}} secret{{if ne .Secrets 1}}s{{end}} · expiry: {{.Soonest}}</span></li>
+{{end}}</ul>
 </div>
 {{if .BlockedText}}<div class="card" id="pf-blocked"><p class="label">Changes from the console are off in this deployment: {{.BlockedText}}.</p></div>
 {{end}}{{if .GateText}}<p class="label" id="pf-gate">{{.GateText}}</p>
@@ -336,13 +329,13 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 				return
 			}
 		}
-		v := profView{Title: "Harness profiles - Cirak", topBar: d.topBarFor(r.Context(), "profiles")}
+		v := profView{Title: "Accounts for agents - Cirak", topBar: d.topBarFor(r.Context(), "profiles")}
 		for _, x := range providerVendors {
 			v.Vendors = append(v.Vendors, vendorRow(x))
 		}
 		status := http.StatusOK
 		if d.profiles == nil {
-			v.Note = "Harness profiles are not enabled on this Bridge (workspace.state_dir is not set)."
+			v.Note = "Accounts for agents are not enabled on this Bridge (workspace.state_dir is not set)."
 		} else if m, err := d.profiles.Profiles(r.Context()); err != nil {
 			v.Note = "The profiles could not be read just now. Nothing was changed."
 			status = http.StatusServiceUnavailable

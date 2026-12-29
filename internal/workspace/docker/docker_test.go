@@ -846,14 +846,19 @@ func TestTheDockerPackageHasNoDeletePullExecOrSDK(t *testing.T) {
 		b, _ := os.ReadFile(f)
 		s := string(b)
 		// W4 (ADR-038 U4): exec exists in engine.go alone, as exactly its three calls (create, start, inspect); nothing resizes or kills one
-		if f != "engine.go" && strings.Contains(s, "/exec") {
+		if f == "filter.go" { // DOCKER-1: the filter names the calls it ADMITS (exec, a DELETE); it sends none of its own but one inspect to look at a container's mounts at start
+			if strings.Count(s, "http.NewRequest") != 1 || !strings.Contains(s, `"http://daemon/containers/"+name+"/json", nil`) {
+				t.Errorf("filter.go sends calls of its own beyond the one inspect at start")
+			}
+		}
+		if f != "engine.go" && f != "filter.go" && strings.Contains(s, "/exec") {
 			t.Errorf("%s names an exec call", f)
 		}
 		if f == "engine.go" && (strings.Count(s, `"/exec/"`) != 2 || strings.Count(s, `"/exec"`) != 1 || strings.Contains(s, "/resize")) {
 			t.Errorf("engine.go names exec calls other than its three")
 		}
 		// W6: removal exists in engine.go alone, as exactly its two calls (a workspace's container, a workspace's network), never forced and never with a volume
-		if f != "engine.go" && (strings.Contains(s, "MethodDelete") || strings.Contains(s, `"DELETE"`)) {
+		if f != "engine.go" && f != "filter.go" && (strings.Contains(s, "MethodDelete") || strings.Contains(s, `"DELETE"`)) {
 			t.Errorf("%s names a DELETE", f)
 		}
 		if f == "engine.go" && (strings.Count(s, "http.MethodDelete") != 2 || regexp.MustCompile(`force=|\bforce\b|v=1|"v"`).MatchString(strings.ReplaceAll(s, "enforces", ""))) {

@@ -330,6 +330,12 @@ func realUIDMap(string, uint32) ([]docker.IDRange, error) {
 }
 
 // realRig is the Bridge's side over the runner's daemon, assembled as boot() of the e2e rig does it but with the real file system and no fake daemon.
+// realThroughFilter makes the rig's provider talk to the production filter (DOCKER-1) and realFilter is that filter, for the test to ask what it refused.
+var (
+	realThroughFilter bool
+	realFilter        *docker.Filter
+)
+
 func newRealRig(t *testing.T) *e2eRig { return newRealRigApps(t, "apps") }
 
 // newRealRigApps is newRealRig with the parts directory named appsName (a sibling of the others in the rig's base, as an installation names them: apps-rc22). r.rebuild(dir) makes the
@@ -390,7 +396,20 @@ func newRealRigApps(t *testing.T, appsName string) *e2eRig {
 		}
 	})
 	sock := filepath.Join(base, "dsock", "docker.sock")
-	rootlessProxy(t, upstream, sock)
+	if realThroughFilter { // DOCKER-1: the provider's socket is the production filter's, in front of the (rootless-saying) proxy in front of the runner's daemon
+		inner := filepath.Join(base, "dsock", "inner.sock")
+		rootlessProxy(t, upstream, inner)
+		realFilter = docker.NewFilter(r.state, r.apps, r.state)
+		fl, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fsrv := &http.Server{Handler: realFilter.Handler(inner)}
+		go func() { _ = fsrv.Serve(fl) }()
+		t.Cleanup(func() { _ = fsrv.Close() })
+	} else {
+		rootlessProxy(t, upstream, sock)
+	}
 
 	tree := os.DirFS(r.apps)
 	pin, err := docker.VolumeDigest(tree)

@@ -23,6 +23,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/admin"
 	"github.com/nevzatcirak/cirak/internal/console"
 	"github.com/nevzatcirak/cirak/internal/profiles"
+	"github.com/nevzatcirak/cirak/internal/reasontext"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
@@ -117,10 +118,14 @@ var wsActions = map[string]string{"start": "start", "stop": "stop", "stop-anyway
 // ServeHTTP is the whole socket: every check before the manager is asked.
 func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a := workspacesAudit{}
-	refuse := func(status int, code, reason string) {
+	refuse := func(status int, code, reason string, detail ...map[string]any) {
 		a.Outcome, a.Reason = "refused", reason
 		s.audit(a)
-		writeExtJSON(w, status, map[string]any{"error_code": code, "reason": reason})
+		body := map[string]any{"error_code": code, "reason": reason}
+		if len(detail) > 0 && detail[0] != nil {
+			body["detail"] = detail[0]
+		}
+		writeExtJSON(w, status, body)
 	}
 	if op := r.Header.Get("X-Cirak-Operator"); profOperatorShape.MatchString(op) {
 		a.Operator = op
@@ -206,7 +211,7 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		status, code, reason := workspaceErrorAnswer(err)
-		refuse(status, code, reason)
+		refuse(status, code, reason, quotaDetailOf(err, reason))
 		return
 	}
 	a.Outcome = "accepted"
@@ -298,4 +303,27 @@ func (p *workspacesSocket) Close() {
 		return
 	}
 	_ = p.srv.Close()
+}
+
+// quotaDetailOf is the numbers of a workspace_quota refusal, as closed fields: which bound refused (free, starts or count) and its numbers, so that the console can say "the server has 9 GB
+// free; this needs 10 GB" or "10 starts in the last hour are used up" (START-SPACE, task #2505). Nothing else of the error is passed on: no label, no path, no text.
+func quotaDetailOf(err error, reason string) map[string]any {
+	var we *workspace.Error
+	if reason != workspace.ReasonQuota || !errors.As(err, &we) || we.Detail == nil {
+		return nil
+	}
+	d := we.Detail
+	switch {
+	case d.Quota == reasontext.QuotaFree && d.NeedGiB > 0:
+		m := map[string]any{"quota": d.Quota, "free_gib": d.FreeGiB, "need_gib": d.NeedGiB}
+		if d.ForStart {
+			m["for_start"] = true
+		}
+		return m
+	case d.Quota == reasontext.QuotaStarts && d.Max > 0:
+		return map[string]any{"quota": d.Quota, "max": d.Max}
+	case d.Quota == reasontext.QuotaCount && d.Max > 0:
+		return map[string]any{"quota": d.Quota, "count": d.Count, "max": d.Max}
+	}
+	return nil
 }

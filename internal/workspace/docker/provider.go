@@ -25,15 +25,17 @@ import (
 type Config struct {
 	// UIDMap is the daemon's own uid map (CONTAINER-UID, #1763): the host uid of the container's user is read from it. Nil: no workspace can be made (the user is then unknown, and an
 	// access list cannot name it).
-	UIDMap        UIDMapSource
-	Socket        string // the rootless daemon's socket, a path (the `unix://` prefix of workspace.docker.host is cut by the caller)
-	BridgeID      string // the value of the `cirak.bridge` label: List matches only containers with it
-	StateDir      string // workspace.state_dir
-	BridgeUID     uint32
-	Templates     *workspace.Templates
-	Registry      *workspace.Registry
-	CheckRoot     func(ctx context.Context, root string) error // exists and is admitted (ADR-022); nil refuses every create
-	MaxWorkspaces int                                          // lifecycle `max_workspaces`
+	UIDMap    UIDMapSource
+	Socket    string // the rootless daemon's socket, a path (the `unix://` prefix of workspace.docker.host is cut by the caller)
+	BridgeID  string // the value of the `cirak.bridge` label: List matches only containers with it
+	StateDir  string // workspace.state_dir
+	BridgeUID uint32
+	// StartMinFreeGiB is workspace.start_min_free_gib (START-SPACE, task #2505): the free space a Start of an existing workspace needs; zero is DefaultStartMinFreeGiB. A Create keeps its own, larger bound.
+	StartMinFreeGiB int
+	Templates       *workspace.Templates
+	Registry        *workspace.Registry
+	CheckRoot       func(ctx context.Context, root string) error // exists and is admitted (ADR-022); nil refuses every create
+	MaxWorkspaces   int                                          // lifecycle `max_workspaces`
 	// HostMemoryMiB is workspace.host_memory_mib (LIMITS-1, ADR-022 A2 section 5.4): the most the memory limits of the running workspaces may add up to. A start that would pass it
 	// is refused workspace_host_full. Zero: not checked.
 	HostMemoryMiB int
@@ -899,7 +901,7 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	if !r.Limits.IsZero() {
 		disk = r.Limits.DiskGiB
 	}
-	if err := CheckSpace(p.cfg.FS, p.cfg.StateDir, disk); err != nil {
+	if err := CheckSpaceStart(p.cfg.FS, p.cfg.StateDir, disk, p.cfg.StartMinFreeGiB); err != nil { // START-SPACE: starting what exists needs less than making a workspace
 		return err
 	}
 	release, err := p.reserveHostMemory(ctx, r)

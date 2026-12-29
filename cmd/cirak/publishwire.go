@@ -78,12 +78,37 @@ func publishAdmin(env func(string) string, pw *projectsWiring) projects.PublishA
 	if sw == nil {
 		return nil
 	}
-	return publishAdminAdapter{sw: sw, registryDir: pw.cfg.RegistryDir}
+	cfg := publishConfig(env, pw.cfg)
+	// MRG-2: the merger of level "ask" (the person's click). It reads the project's token through the same credential helper as the publisher, only for the call of the click.
+	mg := publish.NewMerger(pw.cfg.RegistryDir, publish.MergeTokenReader(func() publish.Config { return cfg }), publish.NewGitHub(), slog.Default())
+	mg.Setting = sw.MergeSetting // Chat's request reads the setting itself (FIX-2498)
+	return publishAdminAdapter{sw: sw, registryDir: pw.cfg.RegistryDir, merger: mg, allow: pw.cfg.RemoteAllow}
 }
 
 type publishAdminAdapter struct {
 	sw          *publish.Switches
 	registryDir string
+	merger      *publish.Merger
+	allow       []string
+}
+
+// SetMerge is the project's merging from Chat (MRG-2): "off" or "ask" with the method, for the remote the project has now.
+func (a publishAdminAdapter) SetMerge(name, level, method, remote, operator string) error {
+	return a.sw.SetMerge(name, level, method, remote, operator)
+}
+
+// Decide is the person's click on one request (MRG-2). The setting is read again here: a request waits only while merging is still set to ask for this repository and this token.
+func (a publishAdminAdapter) Decide(ctx context.Context, name, request, action, operator, remote string) projects.MergeDecision {
+	rem, err := projects.ParseRemote(remote, a.allow)
+	if err != nil || a.merger == nil {
+		return projects.MergeDecision{Word: publish.WordMergeProjectOff}
+	}
+	level, method, err := a.sw.MergeSetting(name, remote)
+	if err != nil || level != "ask" {
+		return projects.MergeDecision{Word: publish.WordMergeProjectOff}
+	}
+	d := a.merger.Decide(ctx, name, request, action, operator, rem, method)
+	return projects.MergeDecision{Word: d.Word, Merged: d.Merged, Declined: d.Declined}
 }
 
 func (a publishAdminAdapter) SetToken(token, expires, operator string) error {

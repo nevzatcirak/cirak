@@ -1,0 +1,23 @@
+# The kind overlay of the CI job (.github/workflows/kubernetes.yml), never a way to run Cirak: no Cirak image is built or published (ADR-038 A1, As built: CC1), so the
+# Deployment runs a STAND-IN, the Kubernetes e2e test image `agnhost` pinned by digest, serving HTTP on the console port. It proves the manifests (restricted admission, the
+# volume, the Service, the rights), not Cirak.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - name: cirak-image-unset
+    newName: registry.k8s.io/e2e-test-images/agnhost
+    digest: sha256:bca0907778bb7505ffc553c3cc7ff58d0d532ba5529797546e080e931b25d062
+patches:
+  - target:
+      kind: Deployment
+      name: cirak
+      namespace: cirak
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/args
+        value: ["netexec", "--http-port=8080"]
+      - op: add
+        path: /spec/template/spec/containers/0/readinessProbe
+        value: {"httpGet": {"path": "/hostname", "port": "console"}, "periodSeconds": 2}

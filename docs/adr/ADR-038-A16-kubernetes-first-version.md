@@ -109,6 +109,27 @@ of the interface. What would make Agent Sandbox worth it: a warm pool for fast s
 
 Whether kind's default CNI enforces NetworkPolicy is **UNVERIFIED** (F16): K8S-2 settles it in its first run, and the job installs an enforcing CNI if it does not.
 
+### As built: K8S-2 (task #2419)
+
+- `deploy/kubernetes/base/`: the objects of section 4 as plain JSON manifests (valid YAML, read by kustomize; the test `internal/releasecheck/kubernetes_test.go` parses
+  them with the standard library, the repository has no YAML parser): the two namespaces enforced `restricted` (label version `latest`), Cirak's ServiceAccount, its state PVC
+  (`ReadWriteOnce`, 1Gi), its Deployment (1 replica, `Recreate`, uid 65532 as in the compose file, read-only root, its config an optional Secret `cirak-config`), a ClusterIP
+  Service on 8080; in `cirak-workspaces` a ResourceQuota, `default-deny`, `allow-dns` (kube-dns, port 53 UDP and TCP) and `allow-opencode-from-cirak` (port 4096, the Docker
+  provider's `OpenCodePort`, from the Cirak pod only), the Role of section 3 and its RoleBinding.
+- The egress allow to a workspace's own proxy pod is **not** in the base: one NetworkPolicy cannot say "the proxy with the same workspace label", so the provider writes one
+  per workspace with the proxy (K8S-5). Until then a workspace pod reaches DNS only.
+- **The image.** No Cirak image is built or published (A1, As built: CC1), so the base names `cirak-image-unset` and the person sets theirs, pinned by digest. The kind overlay
+  runs a **stand-in**: the Kubernetes e2e image `agnhost`, pinned by digest, serving HTTP on 8080. The kind job therefore proves the manifests (admission, the volume, the
+  Service, the rights, the policies), **not** Cirak in a pod (DQ-K8S-4).
+- **Not set, and why.** Cirak listens on `127.0.0.1:8080` by default; whether `serve` accepts a pod address without more (a TLS or a login guard) was not checked here, so the
+  base sets no listen address and no readiness probe: they come with the slice that runs a real Cirak.
+- The kind job (`.github/workflows/kubernetes.yml`): kind `v0.33.0` and kubectl `v1.37.0` pinned by checksum, node image `kindest/node:v1.37.0` pinned by digest (from the
+  kind release notes, read 2026-12-29); `kubectl apply -k`, the rollout, the PVC bound; `kubectl auth can-i` for each verb of section 3 and for a list Cirak must not have;
+  the Service reached by name; then F16 settled by probe: a control connection without a policy passes, the same connection from `cirak-workspaces` is denied, OpenCode's port
+  of a workspace pod is reached from the Cirak pod and denied from elsewhere.
+- The summary facts F3, F9, F11 to F14 were read again on 2026-12-29 and still hold as written (F3: `SandboxClaimSpec` has `warmPoolRef` and no template reference). The verb of
+  `pods/exec` is not on the RBAC or authorization page; the Role grants `create`, as A1 1.3 says.
+
 ## 8. Design questions
 
 - **DQ-K8S-1 (base).** D83 item 3 makes workspaces Agent Sandbox objects. Recommended: plain Pods with a PVC for the first version, Agent Sandbox as a later provider when a warm pool,
@@ -117,6 +138,9 @@ Whether kind's default CNI enforces NetworkPolicy is **UNVERIFIED** (F16): K8S-2
   namespace-admin-equivalent already, and the Docker provider uses the Engine API's exec), the agent later for both providers. The part of the agent that exists today
   (`internal/workspace/wsagent`, slice AG1: the holder scan before Claude starts) is itself reached through an exec in the Docker provider (`internal/workspace/docker/agent.go`), so
   `pods/exec` carries it in Kubernetes unchanged.
+- **DQ-K8S-4 (the image Cirak runs in a cluster).** No Cirak image is built or published, and the container is experimental (A1, As built: CC1). Recommended: the person
+  builds and pins their own, as for the compose file, until a release publishes a signed image; the kind job keeps its stand-in until then, and the slice that runs a real
+  Cirak in kind (K8S-3) builds the binary into the stand-in's place only if the maintainer allows a workflow to build an image.
 - **DQ-K8S-3 (egress).** One proxy pod per workspace, as the Docker provider has one proxy container per workspace (recommended), or one proxy for the namespace (fewer pods, but every
   workspace shares one allow list).
 

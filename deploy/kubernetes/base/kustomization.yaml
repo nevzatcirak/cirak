@@ -1,0 +1,17 @@
+# Cirak on Kubernetes, the first slice (ADR-038 A16 section 4, D183). Experimental, not supported, not shipped.
+# The image is yours to set, pinned by digest: kustomize edit set image cirak-image-unset=<registry>/<name>@sha256:<digest>
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - cirak-deployment.json
+  - cirak-service.json
+  - cirak-serviceaccount.json
+  - cirak-state-pvc.json
+  - namespace-cirak.json
+  - namespace-workspaces.json
+  - workspaces-allow-dns.json
+  - workspaces-allow-opencode-from-cirak.json
+  - workspaces-default-deny.json
+  - workspaces-quota.json
+  - workspaces-role.json
+  - workspaces-rolebinding.json

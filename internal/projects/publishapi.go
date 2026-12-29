@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -16,16 +17,18 @@ const (
 	routePublishSwitch = "/publish/switch"
 	routePublishProj   = "/projects/{name}/publish"
 	routePublishForget = "/projects/{name}/publish/forget"
+	routePublishMerge  = "/projects/{name}/publish/merge"
 
 	eventPublishToken  = "publish_token"
 	eventPublishSwitch = "publish_switch"
 	eventPublishProj   = "project_publish"
 	eventPublishForget = "project_publish_forget"
+	eventPublishMerge  = "project_publish_merge"
 )
 
 // PublishTemplates lists the three routes, in a fixed order.
 func PublishTemplates() []string {
-	return []string{routePublishToken, routePublishSwitch, routePublishProj, routePublishForget}
+	return []string{routePublishToken, routePublishSwitch, routePublishProj, routePublishForget, routePublishMerge}
 }
 
 // PublishAdmin is what the Bridge supplies: the store of the token and of the two switches. A nil PublishAdmin means this process cannot set them: the three routes are FORBIDDEN `publish_disabled`.
@@ -37,6 +40,21 @@ type PublishAdmin interface {
 	SetProject(name string, on, publicOK bool, operator string) error
 	// Forget removes the Bridge's record of the branch it made for this workspace and agent (the branch on GitHub is not touched) and says how many entries it removed.
 	Forget(name, workspace, agent, operator string) (int, error)
+}
+
+// MergeAdmin is what the Bridge supplies for merging from Chat (MRG-2, ADR-022 A4): the setting of a project and the person's decision on one request. A PublishAdmin that does not also implement it
+// answers every merge route FORBIDDEN `merge_disabled`. remote is "<org>/<repo>", the project's remote now.
+type MergeAdmin interface {
+	SetMerge(name, level, method, remote, operator string) error
+	// Decide carries out the person's click on one request; Word is "" for a merge or a decline that was done, else a closed word of A4 section 9.
+	Decide(ctx context.Context, name, request, action, operator, remote string) MergeDecision
+}
+
+// MergeDecision is the answer to a click.
+type MergeDecision struct {
+	Word     string
+	Merged   bool
+	Declined bool
 }
 
 // ClosedReasoner is implemented by an error with a closed reason word.
@@ -143,11 +161,14 @@ func EncodePublishSwitch(r PublishSwitchRequest) []byte {
 type PublishProjectRequest struct {
 	On       bool `json:"on"`
 	PublicOK bool `json:"public_ok,omitempty"`
+	// Merge (MRG-2) is the project's merging from Chat: "off" or "ask" ("allow" is decoded and refused by the store: not offered yet); "" leaves it as it is. Method is "squash", "merge" or "rebase".
+	Merge  string `json:"merge,omitempty"`
+	Method string `json:"method,omitempty"`
 }
 
 // DecodePublishProject decodes one project's switch.
 func DecodePublishProject(raw []byte) (PublishProjectRequest, string) {
-	obj, err := strictObject(raw, "on", "public_ok")
+	obj, err := strictObject(raw, "on", "public_ok", "merge", "method")
 	if err != nil {
 		return PublishProjectRequest{}, "body"
 	}
@@ -156,10 +177,27 @@ func DecodePublishProject(raw []byte) (PublishProjectRequest, string) {
 		return PublishProjectRequest{}, "on"
 	}
 	pub, _, okp := boolVal(obj, "public_ok")
-	if !okp || (!on && (pub || len(obj) != 1)) {
+	if !okp {
 		return PublishProjectRequest{}, "body"
 	}
-	return PublishProjectRequest{On: on, PublicOK: pub}, ""
+	merge, hasMerge := str(obj, "merge")
+	method, hasMethod := str(obj, "method")
+	if _, in := obj["merge"]; in && !hasMerge || (func() bool { _, in := obj["method"]; return in && !hasMethod })() {
+		return PublishProjectRequest{}, "body"
+	}
+	if merge != "" && merge != "off" && merge != "ask" && merge != "allow" {
+		return PublishProjectRequest{}, "merge"
+	}
+	if method != "" && method != "squash" && method != "merge" && method != "rebase" {
+		return PublishProjectRequest{}, "method"
+	}
+	if method != "" && merge != "ask" { // a method belongs to "ask": Chat never chooses one, and "off" has none
+		return PublishProjectRequest{}, "method"
+	}
+	if !on && (pub || len(obj) != 1 && !(len(obj) == 2 && merge == "off")) { // publishing off carries nothing with it but the word that merging is off too
+		return PublishProjectRequest{}, "body"
+	}
+	return PublishProjectRequest{On: on, PublicOK: pub, Merge: merge, Method: method}, ""
 }
 
 // EncodePublishProject re-encodes a decoded request.
@@ -253,16 +291,112 @@ func (h *consoleHandler) publishProject(w http.ResponseWriter, a ConsoleAudit, n
 		h.refuse(w, a, cerr("NOT_FOUND", "project_unknown"))
 		return
 	}
+	ma, canMerge := h.pub.(MergeAdmin)
+	if req.Merge != "" && !canMerge {
+		h.refuse(w, a, cerr("FORBIDDEN", "merge_disabled"))
+		return
+	}
+	// a setting the store would refuse is refused before anything is switched: the body changes nothing at all (FIX-2498, review #2499 P3-5a)
+	rem, _ := h.reg.Get(name)
+	switch {
+	case req.Merge == "allow":
+		h.refuse(w, a, cerr("INVALID_INPUT", "merge_allow_later"))
+		return
+	case req.Merge == "ask" && rem.Remote == "":
+		h.refuse(w, a, cerr("INVALID_INPUT", "no_remote"))
+		return
+	}
 	if err := h.pub.SetProject(name, req.On, req.PublicOK, a.Operator); err != nil {
 		h.refuse(w, a, publishReason(err))
 		return
+	}
+	if req.Merge != "" {
+		if err := ma.SetMerge(name, req.Merge, req.Method, rem.Remote, a.Operator); err != nil {
+			h.refuse(w, a, publishReason(err))
+			return
+		}
 	}
 	a.Outcome = "switched_off"
 	if req.On {
 		a.Outcome = "switched_on"
 	}
 	h.audit(a)
-	h.write(w, http.StatusOK, map[string]any{"project": name, "on": req.On, "public_ok": req.On && req.PublicOK})
+	out := map[string]any{"project": name, "on": req.On, "public_ok": req.On && req.PublicOK}
+	if req.Merge != "" {
+		out["merge"] = req.Merge
+	}
+	h.write(w, http.StatusOK, out)
+}
+
+// PublishMergeRequest is the body of POST /projects/{name}/publish/merge: the request's id and the person's decision.
+type PublishMergeRequest struct {
+	Request string `json:"request"`
+	Action  string `json:"action"`
+}
+
+var mergeRequestID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// DecodePublishMerge decodes the click: a request id of its shape and exactly "merge" or "decline".
+func DecodePublishMerge(raw []byte) (PublishMergeRequest, string) {
+	obj, err := strictObject(raw, "request", "action")
+	if err != nil || len(obj) != 2 {
+		return PublishMergeRequest{}, "body"
+	}
+	id, ok1 := str(obj, "request")
+	act, ok2 := str(obj, "action")
+	if !ok1 || !mergeRequestID.MatchString(id) {
+		return PublishMergeRequest{}, "request"
+	}
+	if !ok2 || (act != "merge" && act != "decline") {
+		return PublishMergeRequest{}, "action"
+	}
+	return PublishMergeRequest{Request: id, Action: act}, ""
+}
+
+// EncodePublishMerge re-encodes a decoded request.
+func EncodePublishMerge(r PublishMergeRequest) []byte {
+	b, _ := json.Marshal(r)
+	return b
+}
+
+func (h *consoleHandler) publishMerge(ctx context.Context, w http.ResponseWriter, a ConsoleAudit, name string, raw []byte) {
+	req, reason := DecodePublishMerge(raw)
+	if reason != "" {
+		h.refuse(w, a, cerr("INVALID_INPUT", reason))
+		return
+	}
+	ma, ok := h.pub.(MergeAdmin)
+	if h.pub == nil || !ok {
+		h.refuse(w, a, cerr("FORBIDDEN", "merge_disabled"))
+		return
+	}
+	e, found := h.reg.Get(name)
+	if !found {
+		h.refuse(w, a, cerr("NOT_FOUND", "project_unknown"))
+		return
+	}
+	d := ma.Decide(context.WithoutCancel(ctx), name, req.Request, req.Action, a.Operator, e.Remote)
+	switch {
+	case d.Word == "merge_request_unknown":
+		h.refuse(w, a, cerr("NOT_FOUND", d.Word))
+		return
+	case d.Word != "":
+		if !reasonShape.MatchString(d.Word) {
+			h.refuse(w, a, cerr("INTERNAL", ""))
+			return
+		}
+		h.refuse(w, a, cerr("CONFLICT", d.Word))
+		return
+	case d.Merged:
+		a.Outcome = "merged"
+	case d.Declined:
+		a.Outcome = "declined"
+	default:
+		h.refuse(w, a, cerr("INTERNAL", ""))
+		return
+	}
+	h.audit(a)
+	h.write(w, http.StatusOK, map[string]any{"project": name, "merged": d.Merged, "declined": d.Declined})
 }
 
 // PublishForgetRequest is the body of POST /projects/{name}/publish/forget: the workspace and the agent whose branch the Bridge stops calling its own.
