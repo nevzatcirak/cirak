@@ -708,8 +708,9 @@ func cleanWorkspaceAnswer(status int, answer []byte) []byte {
 		return []byte("{}")
 	}
 	var in struct {
-		Code   string `json:"error_code"`
-		Reason string `json:"reason"`
+		Code   string          `json:"error_code"`
+		Reason string          `json:"reason"`
+		Detail json.RawMessage `json:"detail"`
 	}
 	_ = json.Unmarshal(answer, &in)
 	out := map[string]any{}
@@ -718,9 +719,53 @@ func cleanWorkspaceAnswer(status int, answer []byte) []byte {
 	}
 	if closedReason.MatchString(in.Reason) {
 		out["reason"] = in.Reason
+		if in.Reason == "workspace_quota" {
+			if d := cleanQuotaDetail(in.Detail); d != nil {
+				out["detail"] = d
+			}
+		}
 	}
 	b, _ := json.Marshal(out)
 	return b
+}
+
+// cleanQuotaDetail keeps of a workspace_quota refusal's detail only its closed kind and the closed whole numbers of that kind, each from 0 to a billion: nothing else the socket said (START-SPACE).
+func cleanQuotaDetail(raw json.RawMessage) map[string]any {
+	var in map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &in) != nil {
+		return nil
+	}
+	var kind string
+	if json.Unmarshal(in["quota"], &kind) != nil {
+		return nil
+	}
+	fields := map[string][]string{"free": {"free_gib", "need_gib"}, "starts": {"max"}, "count": {"count", "max"}}[kind]
+	if fields == nil {
+		return nil
+	}
+	out := map[string]any{"quota": kind}
+	for _, f := range fields {
+		var n int64
+		dec := json.NewDecoder(bytes.NewReader(in[f]))
+		dec.UseNumber()
+		var num json.Number
+		if len(in[f]) == 0 || in[f][0] < '0' || in[f][0] > '9' || dec.Decode(&num) != nil { // a number token only: never a quoted one
+			return nil
+		}
+		v, err := num.Int64()
+		if err != nil || v < 0 || v > 1_000_000_000 {
+			return nil
+		}
+		n = v
+		out[f] = n
+	}
+	if kind == "free" {
+		var b bool
+		if json.Unmarshal(in["for_start"], &b) == nil && b {
+			out["for_start"] = true
+		}
+	}
+	return out
 }
 
 var fingerprintShape = regexp.MustCompile(`^[0-9a-f]{8}$`)

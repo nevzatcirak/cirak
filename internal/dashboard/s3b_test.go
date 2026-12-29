@@ -23,6 +23,10 @@ const maxConnectionsBytes = 4 << 10
 // maxWorkspacesBytes is the cap of dashboard-workspaces.js (ADR-038 A6 section 7, D112; WS-CLEAN-2): the page of one workspace has a script of its own, 4 KiB, outside the D94 sum.
 const maxWorkspacesBytes = 4 << 10
 
+// maxWsActionsBytes is the cap of dashboard-wsactions.js: 4 KiB at STOP-BTN, 6 KiB since START-SPACE (task #2505), which gave a refusal for room its numbers in words (the free space, the
+// starts of the hour, the count) where there was one sentence for all three.
+const maxWsActionsBytes = 6 << 10
+
 const maxTimeBytes = 1 << 10 // CONSOLE-S4: dashboard-time.js, outside the D94 sum
 
 const maxMergeBytes = 4 << 10 // MRG-2: dashboard-merge.js, outside the D94 sum
@@ -60,8 +64,8 @@ func scriptCapFailures(sizes map[string]int) []string {
 			continue
 		}
 		if name == scriptWsActions { // STOP-BTN: a cap of its own, outside the D94 sum, like the workspace page's
-			if n > maxWorkspacesBytes {
-				out = append(out, name+" is over its 4 KiB cap (STOP-BTN)")
+			if n > maxWsActionsBytes {
+				out = append(out, name+" is over its 6 KiB cap (STOP-BTN, START-SPACE)")
 			}
 			continue
 		}

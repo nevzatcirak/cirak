@@ -264,3 +264,55 @@ func TestS2ThePublishingPageSaysWhenPublishingIsNotSetUp(t *testing.T) {
 		t.Errorf("%d: %s", w.Code, between(t, body, `<main`, `</main>`))
 	}
 }
+
+// START-SPACE (task #2505): the Server health row says so when the disk that holds the workspaces is too full for agents, whatever else it reads; "ok" and unverified notices change nothing.
+func TestTheServerHealthRowSaysWhenTheDiskIsTooFullForAgents(t *testing.T) {
+	src := &fakeSource{health: Health{Version: "1.2.3", Reach: []Reachability{{Harness: "opencode", State: "reachable"}}}}
+	row := func(n []DataNotice) string {
+		h := NewHandlerOptions(src, nil, Options{DataNotice: func() []DataNotice { return n }})
+		_, body := settingsGet(t, h, "/settings")
+		return between(t, body, `<li id="set-health">`, `</li>`)
+	}
+	disk := func(level string) []DataNotice {
+		return []DataNotice{{Label: "OpenCode data", Level: "ok", Text: "fine"}, {Label: "Disk for workspaces", Level: level, Text: "x"}}
+	}
+	for level, want := range map[string]string{"refuse": "All good, version 1.2.3; the disk is too full for agents", "warn": "All good, version 1.2.3; the disk is nearly too full for agents"} {
+		if got := row(disk(level)); !strings.Contains(got, `<span class="sval">`+want+"<") {
+			t.Errorf("%s: %s", level, got)
+		}
+	}
+	for _, level := range []string{"ok", "unverified"} {
+		if got := row(disk(level)); strings.Contains(got, "the disk") {
+			t.Errorf("%s: %s", level, got)
+		}
+	}
+	if got := row([]DataNotice{{Label: "OpenCode data", Level: "refuse", Text: "bad"}}); strings.Contains(got, "the disk") {
+		t.Errorf("another notice's refusal: %s", got)
+	}
+	if got := row(nil); !strings.Contains(got, `<span class="sval">All good, version 1.2.3<`) {
+		t.Errorf("no notices: %s", got)
+	}
+}
+
+// START-SPACE (task #2505): every page, Home included, shows a chip in its top bar when the disk that holds the workspaces is too full for agents, so the person learns it before pressing Start.
+func TestEveryPageShowsAChipWhenTheDiskIsTooFullForAgents(t *testing.T) {
+	src := &fakeSource{health: Health{Version: "1.2.3", Reach: []Reachability{{Harness: "opencode", State: "reachable"}}}}
+	page := func(level, target string) string {
+		n := []DataNotice{{Label: "Disk for workspaces", Level: level, Text: "x"}}
+		_, body := settingsGet(t, NewHandlerOptions(src, nil, Options{DataNotice: func() []DataNotice { return n }}), target)
+		return body
+	}
+	for _, target := range []string{"/", "/settings", "/health", "/executions"} {
+		if got := page("refuse", target); !strings.Contains(got, `<span class="chip chip--error" title="`) || !strings.Contains(got, ">Disk too full for agents<") {
+			t.Errorf("%s with the disk full: no chip", target)
+		}
+		if got := page("warn", target); !strings.Contains(got, ">Disk nearly full<") || strings.Contains(got, "Disk too full") || !strings.Contains(got, `chip chip--warn`) {
+			t.Errorf("%s with the disk nearly full: wrong chip", target)
+		}
+		for _, level := range []string{"ok", "unverified"} {
+			if got := page(level, target); strings.Contains(got, "Disk too full") || strings.Contains(got, "Disk nearly full") {
+				t.Errorf("%s with level %s: a chip", target, level)
+			}
+		}
+	}
+}
