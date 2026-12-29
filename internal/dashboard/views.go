@@ -326,6 +326,7 @@ type page struct {
 	// The Overview (ADR-023 A2 S4): the hero, the stacked state bar, the fleet timeline and the repositories table.
 	OverviewPage bool
 	Overview     overviewView
+	Home         homeView // CONSOLE-S4: what waits for a yes, who works now, what finished today
 }
 
 // renderPage executes the template into a buffer and never serves a partial page. The
@@ -469,6 +470,9 @@ func (p page) Scripts() []string {
 		out = append(out, "/"+scriptAudit)
 	case p.Transcript != nil && p.Transcript.Follow: // ADR-041 T5: the unfiltered transcript page only
 		out = append(out, "/"+scriptTranscript)
+	}
+	if p.OverviewPage && len(p.Home.Finished) > 0 { // CONSOLE-S4: the times of "Finished today" in the reader's own zone
+		out = append(out, "/"+scriptTime)
 	}
 	return out
 }

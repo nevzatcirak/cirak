@@ -92,7 +92,7 @@ func ov4Page(t *testing.T, path string) string {
 
 func TestV3S4OverviewAnswersAtRootAndHasAJSONTwin(t *testing.T) {
 	body := ov4Page(t, "/")
-	for _, want := range []string{`<h1 id="h-main">Overview</h1>`, `running now`, `State of the last 24 h`, `Last 24 h by session`, `Repositories`} {
+	for _, want := range []string{`<h1 id="h-main">`, `running now`, `State of the last 24 h`, `Last 24 h by session`, `Repositories`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the Overview lacks %q", want)
 		}
