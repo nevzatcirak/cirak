@@ -190,7 +190,7 @@ func proofHostile(t *testing.T) []hostileCall {
 		{"a create that adds a capability", "POST", cr, mut(func(b, h map[string]any) { h["CapAdd"] = []any{"SYS_ADMIN"} }), "hostconfig-key"},
 		{"a create with the host pid namespace", "POST", cr, mut(func(b, h map[string]any) { h["PidMode"] = "host" }), "hostconfig-key"},
 		{"a create with a device", "POST", cr, mut(func(b, h map[string]any) { h["Devices"] = []any{map[string]any{"PathOnHost": "/dev/sda"}} }), "hostconfig-key"},
-		{"a create with a top-level Cmd the shape does not have", "POST", cr, mut(func(b, h map[string]any) { b["Cmd"] = []any{"sh"} }), "body-key"},
+		{"a create with a top-level WorkingDir the shape does not have", "POST", cr, mut(func(b, h map[string]any) { b["WorkingDir"] = "/" }), "body-key"},
 		{"a delete of a container that is not a workspace's", "DELETE", "/v1.52/containers/some-other-container", "", "allowlist"},
 		{"a kill", "POST", "/v1.52/containers/cirak-ws-ws_aaaaaaaaaaaaaaaaaaaaaaaaaa/kill", "", "allowlist"},
 		{"an attach", "POST", "/v1.52/containers/cirak-ws-ws_aaaaaaaaaaaaaaaaaaaaaaaaaa/attach", "", "allowlist"},

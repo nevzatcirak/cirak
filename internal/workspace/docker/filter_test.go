@@ -285,3 +285,101 @@ func TestTheFilterSocketIsPrivateAndTheTwoSocketsDiffer(t *testing.T) {
 		t.Error("no socket was accepted")
 	}
 }
+
+// The bodies the provider really builds for the helpers (the egress proxy, the login helper) pass the filter with every rule on: found by the real-Docker test, where a harness container
+// with SecurityOpt, a proxy with a log config and an empty entrypoint and the helper with AutoRemove were refused.
+func TestTheBodiesOfTheProxyAndTheLoginHelperPassTheFilter(t *testing.T) {
+	f := NewFilter(state, "", "")
+	px := BuildProxyBody(wsA, bridg, "127.0.0.1:5000/px@sha256:"+strings.Repeat("a", 64), "65532:65532", []string{"example.com"})
+	cn, err := BuildConnectBody("127.0.0.1:5000/ws@sha256:"+strings.Repeat("b", 64), "70000:70000", bridg, "cirak-eg-"+string(wsA), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		query string
+		body  any
+	}{
+		"proxy":        {"name=cirak-px-" + string(wsA), px},
+		"login helper": {"name=cirak-cn-aaaaaaaaaaaaaaaaaaaaaaaaaa", cn},
+	} {
+		if why := f.Admit("POST", "/v1.52/containers/create", c.query, []byte(filterJSON(c.body))); why != "" {
+			t.Errorf("%s: refused by %q", name, why)
+		}
+	}
+}
+
+// Each key the real bodies carry is closed by a rule of its own: with that rule off the hostile value passes, with every rule on it does not.
+func TestEachKeyOfTheHelperBodiesHasItsOwnRule(t *testing.T) {
+	base := func(mod func(b, hc map[string]any)) []byte {
+		b := map[string]any{"Image": "x/y@sha256:" + strings.Repeat("c", 64), "User": "70000",
+			"HostConfig": map[string]any{"NetworkMode": "cirak-ws-" + filterTestWs, "CapDrop": []any{"ALL"}, "ReadonlyRootfs": true, "Mounts": []any{}}}
+		mod(b, b["HostConfig"].(map[string]any))
+		return []byte(filterJSON(b))
+	}
+	q := "name=cirak-ws-" + filterTestWs
+	for rule, body := range map[string][]byte{
+		"cmd":          base(func(b, _ map[string]any) { b["Cmd"] = map[string]any{"a": 1} }),
+		"entrypoint":   base(func(b, _ map[string]any) { b["Entrypoint"] = []any{"/bin/sh"} }),
+		"security-opt": base(func(_, hc map[string]any) { hc["SecurityOpt"] = []any{"seccomp=unconfined"} }),
+		"auto-remove":  base(func(_, hc map[string]any) { hc["AutoRemove"] = false }),
+		"log-config":   base(func(_, hc map[string]any) { hc["LogConfig"] = map[string]any{"Type": "syslog"} }),
+	} {
+		if why := NewFilter(state, "", "").Admit("POST", "/v1.52/containers/create", q, body); why != rule {
+			t.Errorf("%s: refused by %q", rule, why)
+		}
+		off := NewFilter(state, "", "")
+		off.off = map[string]bool{rule: true}
+		if why := off.Admit("POST", "/v1.52/containers/create", q, body); why != "" {
+			t.Errorf("%s: with the rule off it is still refused by %q (another rule is also in the way)", rule, why)
+		}
+	}
+	// a log config with a key that is not a size or a count, and a long argv, are refused too
+	for name, body := range map[string][]byte{
+		"a log option": base(func(_, hc map[string]any) {
+			hc["LogConfig"] = map[string]any{"Type": "json-file", "Config": map[string]any{"labels": "x"}}
+		}),
+		"a long argv":   base(func(b, _ map[string]any) { b["Cmd"] = make([]any, filterCmdMax+1) }),
+		"a number argv": base(func(b, _ map[string]any) { b["Cmd"] = []any{1} }),
+	} {
+		if why := NewFilter(state, "", "").Admit("POST", "/v1.52/containers/create", q, body); why == "" {
+			t.Errorf("%s was admitted", name)
+		}
+	}
+}
+
+// Every create body the provider builds (the harness container with a profile, the cleaner, the agent's cleaner, the exporters, the bundle) passes the filter, and a target that is not
+// the provider's is refused: found by reading every builder after the real-Docker test showed the first gaps.
+func TestEveryCreateBodyTheProviderBuildsPassesTheFilter(t *testing.T) {
+	img := "127.0.0.1:5000/ws@sha256:" + strings.Repeat("d", 64)
+	apps := "/opt/apps"
+	f := NewFilter(state, apps, "")
+	withProfile := BuildCleanBody(wsA, bridg, state, img, "70000", apps, "all", []string{"work"})
+	bodies := map[string]ContainerBody{
+		"clean":        BuildCleanBody(wsA, bridg, state, img, "70000", apps, "all", nil),
+		"clean dirs":   withProfile,
+		"agent clean":  BuildAgentCleanBody(wsA, bridg, state, img, "70000", apps, "a1"),
+		"export":       BuildExportBody(wsA, bridg, state, img, "70000", apps, 1<<20),
+		"agent export": BuildAgentExportBody(wsA, bridg, state, img, "70000", apps, "a1", 1<<20),
+		"bundle":       BuildBundleBody(wsA, bridg, state, img, "70000", apps, "a1", "main", 1<<20),
+	}
+	names := map[string]string{"clean": "cirak-clean-", "clean dirs": "cirak-clean-", "agent clean": "cirak-clean-", "export": "cirak-export-", "agent export": "cirak-export-", "bundle": "cirak-export-"}
+	for n, b := range bodies {
+		if why := f.Admit("POST", "/v1.52/containers/create", "name="+names[n]+string(wsA), []byte(filterJSON(b))); why != "" {
+			t.Errorf("%s: refused by %q", n, why)
+		}
+	}
+	// a profile's rendered files are mounted inside the workspace's own directory, at the targets the provider names
+	pm := profileMounts(state, wsA, []string{gitconfigName, profOpenCodeName, "github_token"})
+	hb := BuildBody(goTemplate(t), wsA, bridg, state, "70000", "", apps)
+	hb.Image = img
+	hb.HostConfig.Mounts = append(hb.HostConfig.Mounts, pm...)
+	if why := f.Admit("POST", "/v1.52/containers/create", "name=cirak-ws-"+string(wsA), []byte(filterJSON(hb))); why != "" {
+		t.Errorf("a harness container with a profile: refused by %q", why)
+	}
+	for _, bad := range []string{"/etc", "/run/secrets/../x", "/run/secrets/", "/clean/a/b", "/proc"} {
+		hb.HostConfig.Mounts = []mount{{Type: "bind", Source: state + "/" + string(wsA) + "/work", Target: bad}}
+		if why := f.Admit("POST", "/v1.52/containers/create", "name=cirak-ws-"+string(wsA), []byte(filterJSON(hb))); why != "mount-target" {
+			t.Errorf("target %q: %q, want mount-target", bad, why)
+		}
+	}
+}

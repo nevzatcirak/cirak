@@ -61,7 +61,24 @@ var (
 // filterTargets are the container paths the provider mounts (BuildBody) and nothing else.
 var filterTargets = map[string]bool{
 	"/work": true, "/home/ws/.claude": true, "/home/ws/.claude/settings.json": true, GitConfigPath: true, ContainerCache: true, "/run/secrets/opencode": true,
-	wsrun.CodeDataDir: true, AppsMount: true,
+	wsrun.CodeDataDir: true, AppsMount: true, gitconfigTarget: true, profOpenCodeTarget: true, wsrun.ExportScratch: true,
+}
+
+// filterTargetPrefixes are the targets that end in one file or directory name: a profile's secret (`/run/secrets/<name>`) and what a cleaner empties (`/clean/<dir>`).
+var filterTargetPrefixes = []string{secretsTarget, wsrun.CleanMount + "/"}
+
+var filterTargetName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+func filterTargetOK(t string) bool {
+	if filterTargets[t] {
+		return true
+	}
+	for _, p := range filterTargetPrefixes {
+		if strings.HasPrefix(t, p) && filterTargetName.MatchString(strings.TrimPrefix(t, p)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Admit says which rule refuses a call, or "" when it passes.
@@ -86,7 +103,7 @@ func (f *Filter) Admit(method, rawPath, rawQuery string, body []byte) string {
 		if f.rule("name-query") && (len(q) != 1 || !filterCreateNm.MatchString(q.Get("name"))) {
 			return "name-query"
 		}
-		return f.createBody(body)
+		return f.createBody(body, q.Get("name"))
 	case method == "POST" && path == "/networks/create":
 		return f.networkBody(body)
 	case method == "POST" && reExecNew.MatchString(path):
@@ -168,7 +185,7 @@ func (f *Filter) execStartBody(raw []byte) string {
 }
 
 // createBody admits the body of a workspace's container: the keys of section 7.3, required and closed, the flags that make it small, and bind sources inside the state directory.
-func (f *Filter) createBody(raw []byte) string {
+func (f *Filter) createBody(raw []byte, name string) string {
 	b, ok := decodeOne(raw, f.rule("body-json"))
 	if !ok {
 		return "body-json"
@@ -176,6 +193,14 @@ func (f *Filter) createBody(raw []byte) string {
 	for k := range b {
 		switch k {
 		case "Image", "User", "Labels", "Env", "HostConfig":
+		case "Cmd": // the idle process, the cleaner's and the exporter's fixed argv: a list of strings, no more
+			if a, ok := b[k].([]any); f.rule("cmd") && (!ok || len(a) > filterCmdMax || !allStrings(a)) {
+				return "cmd"
+			}
+		case "Entrypoint": // set only to the empty list: an image's own entrypoint must not wrap the process the provider names
+			if a, ok := b[k].([]any); f.rule("entrypoint") && (!ok || len(a) != 0) {
+				return "entrypoint"
+			}
 		default:
 			if f.rule("body-key") {
 				return "body-key"
@@ -197,7 +222,11 @@ func (f *Filter) createBody(raw []byte) string {
 		return "required"
 	}
 	if f.rule("required") {
-		for _, k := range []string{"NetworkMode", "CapDrop", "ReadonlyRootfs", "Mounts"} {
+		need := []string{"NetworkMode", "CapDrop", "ReadonlyRootfs", "Mounts"}
+		if strings.HasPrefix(name, "cirak-cn-") { // the login helper has no bind mount at all (tmpfs only)
+			need = need[:3]
+		}
+		for _, k := range need {
 			if _, ok := hc[k]; !ok {
 				return "required"
 			}
@@ -206,7 +235,7 @@ func (f *Filter) createBody(raw []byte) string {
 	for k, v := range hc {
 		switch k {
 		case "NetworkMode":
-			if s, _ := v.(string); f.rule("network-mode") && !strings.HasPrefix(s, "cirak-ws-") && !strings.HasPrefix(s, "cirak-eg-") {
+			if s, _ := v.(string); f.rule("network-mode") && s != "none" && !strings.HasPrefix(s, "cirak-ws-") && !strings.HasPrefix(s, "cirak-eg-") {
 				return "network-mode"
 			}
 		case "CapDrop":
@@ -218,6 +247,18 @@ func (f *Filter) createBody(raw []byte) string {
 				return "readonly"
 			}
 		case "Tmpfs", "PidsLimit", "Memory", "MemorySwap", "NanoCpus", "RestartPolicy":
+		case "SecurityOpt":
+			if f.rule("security-opt") && filterJSON(v) != `["no-new-privileges"]` {
+				return "security-opt"
+			}
+		case "AutoRemove":
+			if f.rule("auto-remove") && v != true {
+				return "auto-remove"
+			}
+		case "LogConfig":
+			if f.rule("log-config") && !logConfigOK(v) {
+				return "log-config"
+			}
 		case "Mounts":
 			ms, _ := v.([]any)
 			for _, m := range ms {
@@ -256,7 +297,7 @@ func (f *Filter) mount(m any) string {
 	if f.rule("mount-source") && (!(inState || isApps) || strings.Contains(src, "..") || !filepath.IsAbs(src) || filepath.Clean(src) != src) {
 		return "mount-source"
 	}
-	if f.rule("mount-target") && !filterTargets[tgt] {
+	if f.rule("mount-target") && !filterTargetOK(tgt) {
 		return "mount-target"
 	}
 	if f.rule("mount-link") && f.rootDir != "" && !noSymlinkBelow(f.rootDir, src) {
@@ -281,6 +322,41 @@ func noSymlinkBelow(root, src string) bool {
 		}
 	}
 	return true
+}
+
+// filterCmdMax bounds the argv of a create: the longest the provider sends is a handful of words.
+const filterCmdMax = 32
+
+func allStrings(a []any) bool {
+	for _, e := range a {
+		if _, ok := e.(string); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// logConfigOK admits the two shapes the provider sends: a bounded json-file log (only the size and the count) or none.
+func logConfigOK(v any) bool {
+	m, _ := v.(map[string]any)
+	switch m["Type"] {
+	case "none":
+		return len(m) == 1
+	case "json-file":
+		c, _ := m["Config"].(map[string]any)
+		for k, e := range c {
+			if _, ok := e.(string); !ok || k != "max-size" && k != "max-file" {
+				return false
+			}
+		}
+		for k := range m {
+			if k != "Type" && k != "Config" {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func (f *Filter) note(key, why string) {

@@ -12,6 +12,11 @@ import (
 func TestRealDockerTheWholePathOfAWorkspaceThroughTheFilter(t *testing.T) {
 	realThroughFilter, realFilter = true, nil
 	t.Cleanup(func() { realThroughFilter, realFilter = false, nil })
+	t.Cleanup(func() {
+		if t.Failed() && realFilter != nil {
+			t.Logf("the filter refused: %v", realFilter.Refused())
+		}
+	})
 	TestRealDockerTheWholePathOfAWorkspace(t)
 	if realFilter == nil {
 		t.Skip("the rig did not start (the gate skipped it)")
