@@ -137,3 +137,22 @@ func TestHomeStatusSaysWhenTheServerNeedsALook(t *testing.T) {
 		}
 	}
 }
+
+func TestADormantAgentIsStoppedToo(t *testing.T) {
+	if b := liveGet(t, stoppedAgentModel("dormant", nil), "/projects/cirak/main/kindi"); !strings.Contains(b, `<p class="agent-state">Stopped`) {
+		t.Error("an agent of a dormant workspace must say Stopped")
+	}
+}
+
+func TestFinishedLastIsTheNewestThreeOfTodayAndEarlier(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	q := quietFixture(now)
+	ws := q.one.Rows[0].Workspaces
+	ws[0].Agents = []ProjectAgentRow{{Name: "popper", Directory: "/work/popper", Branch: "x", LastRun: now.Add(-30 * time.Minute)}, {Name: "sinan", Directory: "/work/sinan", Branch: "x", LastRun: now.Add(-3 * 24 * time.Hour)},
+		{Name: "kindi", Directory: "/work/kindi", Branch: "x", LastRun: now.Add(-1 * 24 * time.Hour)}, {Name: "hopper", Directory: "/work/hopper", Branch: "x", LastRun: now.Add(-5 * 24 * time.Hour)}}
+	b := homeOf(t, &countingOne{quietPages: q})
+	e := b[strings.Index(b, `id="h-last"`):strings.Index(b, `id="h-say"`)]
+	if n := strings.Count(e, `class="hrow"`); n != 3 || strings.Contains(e, "Hopper") || !(strings.Index(e, "Popper") < strings.Index(e, "Kindi") && strings.Index(e, "Kindi") < strings.Index(e, "Sinan")) {
+		t.Errorf("Finished last is not today's first, then the newest earlier, three in all: %s", e)
+	}
+}

@@ -218,7 +218,6 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) 
 				h.Status = d.homeStatus(ctx, len(h.Working)+len(h.Idle)+len(h.Finished))
 				if len(h.Working)+len(h.Finished)+len(h.Earlier)+len(h.Idle) == 0 {
 					h.NoAgents = "No agent has worked yet. Start work from Chat: ask it to give a job to an agent in one of your projects, and the agent appears here."
-					h.Say = ""
 				}
 			}
 			if merges, n := homeMerges(m, now); n > 0 { // a request from Chat waits first: it asks for the heaviest yes
