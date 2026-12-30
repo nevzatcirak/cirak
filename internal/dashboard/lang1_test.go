@@ -76,7 +76,7 @@ func TestEveryPageOfTheFrameIsTurkishAndOnlyTheConvertedOnesClaimItsBody(t *test
 		bodyIsEN   bool
 		wantMenuTR string
 	}{
-		{"/", false, `>Ana sayfa</a>`}, {"/history", true, `>Geçmiş</a>`}, {"/projects", true, `>Projeler</a>`}, {"/settings", true, `>Ayarlar</a>`}, {"/account", true, `>Ana sayfa</a>`},
+		{"/", false, `>Ana sayfa</a>`}, {"/history", false, `>Geçmiş</a>`}, {"/projects", false, `>Projeler</a>`}, {"/settings", true, `>Ayarlar</a>`}, {"/account", true, `>Ana sayfa</a>`},
 		{"/sessions", true, `>Ana sayfa</a>`}, {"/executions", true, `>Ana sayfa</a>`},
 	} {
 		b, _ := langGet(t, c.path, "tr", operatorHeader, "ada")

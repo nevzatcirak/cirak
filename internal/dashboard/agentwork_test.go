@@ -206,7 +206,7 @@ func TestFit2StepsSayOnlyWhatTheModelCarries(t *testing.T) {
 	d := fit2Dash(t)
 	one := TranscriptItem{Kind: ItemTool, Tool: "Bash", Outcome: OutcomeError}
 	helper := TranscriptItem{Kind: ItemSubagent, Count: 5}
-	got := d.agentSteps([]TranscriptItem{one, tool("mcp__x__y", ""), tool("Grep", ""), helper, tool("Edit", ""), tool("Write", ""), tool("Read", "")})
+	got := d.agentSteps(i18n.EN, []TranscriptItem{one, tool("mcp__x__y", ""), tool("Grep", ""), helper, tool("Edit", ""), tool("Write", ""), tool("Read", "")})
 	want := []agentStep{{Text: "Ran a command, it failed"}, {Text: "Used 2 other tools"}, {Text: "A helper took 5 steps"}, {Text: "Changed 2 files"}, {Text: "Read 1 file"}}
 	if len(got) != len(want) {
 		t.Fatalf("%+v", got)
@@ -217,11 +217,11 @@ func TestFit2StepsSayOnlyWhatTheModelCarries(t *testing.T) {
 		}
 	}
 	// a time is shown only when every call of the row has one
-	part := d.agentSteps([]TranscriptItem{{Kind: ItemTool, Tool: "Bash", DurMS: 5000, HasDur: true}, {Kind: ItemTool, Tool: "Bash"}})
+	part := d.agentSteps(i18n.EN, []TranscriptItem{{Kind: ItemTool, Tool: "Bash", DurMS: 5000, HasDur: true}, {Kind: ItemTool, Tool: "Bash"}})
 	if len(part) != 1 || part[0].Value != "" || part[0].Text != "Ran 2 commands" {
 		t.Errorf("%+v", part)
 	}
-	two := d.agentSteps([]TranscriptItem{{Kind: ItemTool, Tool: "Bash", Outcome: OutcomeError}, {Kind: ItemTool, Tool: "Bash", Outcome: OutcomeError}, {Kind: ItemTool, Tool: "Bash", Outcome: OutcomeDenied}})
+	two := d.agentSteps(i18n.EN, []TranscriptItem{{Kind: ItemTool, Tool: "Bash", Outcome: OutcomeError}, {Kind: ItemTool, Tool: "Bash", Outcome: OutcomeError}, {Kind: ItemTool, Tool: "Bash", Outcome: OutcomeDenied}})
 	if two[0].Text != "Ran 3 commands, 2 failed" {
 		t.Errorf("%+v", two)
 	}
@@ -229,13 +229,13 @@ func TestFit2StepsSayOnlyWhatTheModelCarries(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		many = append(many, tool("Edit", "/work/kindi/f"+string(rune('a'+i))+".go"))
 	}
-	if n := len(d.agentSteps(many)); n != agentMaxSteps {
+	if n := len(d.agentSteps(i18n.EN, many)); n != agentMaxSteps {
 		t.Errorf("%d rows", n)
 	}
 	// the steps and the answer are the newest run's: a run that ended says no "now"
 	m := fit2Model()
 	m.Runs[1].Ended, m.Runs[1].State = v2Now, "completed"
-	if w := d.agentWorkFrom(m, "/work/kindi"); w.Open || w.Now != "" {
+	if w := d.agentWorkFrom(i18n.EN, m, "/work/kindi"); w.Open || w.Now != "" {
 		t.Errorf("%+v", w)
 	}
 }
@@ -248,11 +248,11 @@ func TestFit2WordsOfTimeAndCounts(t *testing.T) {
 	}
 	for d, want := range map[time.Duration]string{30 * time.Second: "Working for less than a minute", time.Minute: "Working for 1 minute", 14 * time.Minute: "Working for 14 minutes",
 		119 * time.Minute: "Working for 119 minutes", 3 * time.Hour: "Working for 3 hours", -time.Minute: "Working now"} {
-		if got := workingFor(v2Now.Add(-d), v2Now); got != want {
+		if got := workingFor(i18n.EN, v2Now.Add(-d), v2Now); got != want {
 			t.Errorf("workingFor(%v) = %q, want %q", d, got, want)
 		}
 	}
-	if workingFor(time.Time{}, v2Now) != "Working now" {
+	if workingFor(i18n.EN, time.Time{}, v2Now) != "Working now" {
 		t.Error("no start")
 	}
 	for _, c := range []struct {

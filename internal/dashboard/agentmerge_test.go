@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // CONSOLE-FIT-3 (D190): the Changes tab is C-Changes: a sentence title, the files in the text font, and, when a request of MRG-2 waits for this agent, the same card as Home's
@@ -73,15 +75,15 @@ func TestFit3OnlyARequestThatWaitsForThisAgentIsOffered(t *testing.T) {
 	}
 	// Home and the tab agree: what one offers, the other offers (one rule, askWaits)
 	for name, a := range cases {
-		home, _ := homeMerges(fit3Model(a), v2Now)
-		if (len(home) > 0) != (agentAsk(fit3Model(a), a.Project, a.Workspace, a.Agent, v2Now) != nil) {
+		home, _ := homeMerges(i18n.EN, fit3Model(a), v2Now)
+		if (len(home) > 0) != (agentAsk(i18n.EN, fit3Model(a), a.Project, a.Workspace, a.Agent, v2Now) != nil) {
 			t.Errorf("%s: Home and the tab disagree", name)
 		}
 	}
 	// of two waiting requests the newest is the one offered
 	old, newer := fit3Ask("pending"), fit3Ask("pending")
 	old.Request, old.At = strings.Repeat("a", 32), v2Now.Add(-10*time.Minute).Format(time.RFC3339)
-	if v := agentAsk(fit3Model(old, newer), "login-keycloak", "main", "kindi", v2Now); v == nil || v.Request != askID {
+	if v := agentAsk(i18n.EN, fit3Model(old, newer), "login-keycloak", "main", "kindi", v2Now); v == nil || v.Request != askID {
 		t.Errorf("%+v", v)
 	}
 }

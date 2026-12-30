@@ -212,7 +212,7 @@ func TestS4TheWaitingChipIsYellowWithTheInkOfTheScreens(t *testing.T) {
 
 func TestS4TheListSaysCoresInTheWordsOfAPerson(t *testing.T) {
 	for n, want := range map[int]string{1: "1 core", 2: "2 cores", 0: "0 cores", -3: "0 cores"} {
-		if got := coresText(n); got != want {
+		if got := coresText(i18n.EN, n); got != want {
 			t.Errorf("coresText(%d) = %q, want %q", n, got, want)
 		}
 	}

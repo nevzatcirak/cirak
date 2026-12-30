@@ -70,7 +70,7 @@ func agentSessionOf(rows []Session, wsID, agent, dir string) (Session, bool) {
 }
 
 // agentWorkOf reads the agent's work; a Source without the transcript model, a listing or a model that cannot be read gives nil, never an error.
-func (d *dash) agentWorkOf(ctx context.Context, wsID string, a ProjectAgentRow) *agentWork {
+func (d *dash) agentWorkOf(ctx context.Context, l i18n.Lang, wsID string, a ProjectAgentRow) *agentWork {
 	tms, ok := d.src.(TranscriptModelSource)
 	if !ok {
 		return nil
@@ -89,13 +89,13 @@ func (d *dash) agentWorkOf(ctx context.Context, wsID string, a ProjectAgentRow) 
 	if err != nil || m.State != TranscriptOK || len(m.Runs) == 0 {
 		return nil
 	}
-	w := d.agentWorkFrom(m, a.Directory)
+	w := d.agentWorkFrom(l, m, a.Directory)
 	w.Title = s.Title
 	return w
 }
 
 // agentWorkFrom builds the blocks from the model: the answer and the steps of the newest run, and the changes of the whole session.
-func (d *dash) agentWorkFrom(m TranscriptModel, dir string) *agentWork {
+func (d *dash) agentWorkFrom(l i18n.Lang, m TranscriptModel, dir string) *agentWork {
 	run := m.Runs[len(m.Runs)-1]
 	w := &agentWork{Started: run.Started, Open: run.Ended.IsZero() && run.State == ""}
 	for i := len(run.Items) - 1; i >= 0; i-- {
@@ -107,10 +107,10 @@ func (d *dash) agentWorkFrom(m TranscriptModel, dir string) *agentWork {
 	if !run.Bootstrap && strings.TrimSpace(run.Prompt) != "" { // the newest run's words only: an older run's were another job
 		w.Asked = d.agentAnswer(run.Prompt)
 	}
-	w.Steps = d.agentSteps(run.Items)
+	w.Steps = d.agentSteps(l, run.Items)
 	if w.Open && len(run.Items) > 0 {
 		if last := run.Items[len(run.Items)-1]; last.Kind == ItemTool {
-			w.Now = agentNowOf(last.Tool)
+			w.Now = agentNowOf(l, last.Tool)
 		}
 	}
 	for i, c := range m.Changes {
@@ -151,7 +151,7 @@ func (d *dash) agentAnswer(s string) string {
 
 // agentSteps sums the main thread's tool calls of a run into rows, in the order each kind first appears: the files read, each file changed, the commands run (and how many
 // failed), the helpers, the other tools. Value is the time the calls took when the model knows it for every one of them, else "".
-func (d *dash) agentSteps(items []TranscriptItem) []agentStep {
+func (d *dash) agentSteps(l i18n.Lang, items []TranscriptItem) []agentStep {
 	type acc struct {
 		text        func() string
 		n, fail     int
@@ -178,9 +178,9 @@ func (d *dash) agentSteps(items []TranscriptItem) []agentStep {
 		case it.Kind == ItemSubagent:
 			a = get("helper", func(a *acc) string {
 				if a.n == 1 {
-					return "A helper took " + agentCount(a.helperSteps, "step", "steps")
+					return l.T("agent.step.helper", l.N("count.step", a.helperSteps))
 				}
-				return strconv.Itoa(a.n) + " helpers took " + agentCount(a.helperSteps, "step", "steps")
+				return l.T("agent.step.helpers", a.n, l.N("count.step", a.helperSteps))
 			})
 			a.n++
 			a.helperSteps += clampInt(it.Count, 0, 1<<20)
@@ -191,31 +191,31 @@ func (d *dash) agentSteps(items []TranscriptItem) []agentStep {
 		case it.Tool == "Read":
 			a = get("read", func(a *acc) string {
 				if len(a.paths) == 0 {
-					return "Read " + agentCount(a.n, "file", "files")
+					return l.T("agent.step.read", l.N("count.file", a.n))
 				}
-				return "Read " + agentCount(len(a.paths), "file", "files")
+				return l.T("agent.step.read", l.N("count.file", len(a.paths)))
 			})
 			if it.Path != "" {
 				a.paths[it.Path] = true
 			}
 		case (it.Tool == "Edit" || it.Tool == "Write") && it.Path != "":
 			name, _ := d.transcriptText(path.Base(it.Path), agentPathRunes)
-			a = get("change:"+it.Path, func(*acc) string { return "Changed " + name })
+			a = get("change:"+it.Path, func(*acc) string { return l.T("agent.step.changed", name) })
 		case it.Tool == "Edit" || it.Tool == "Write":
-			a = get("change:", func(a *acc) string { return "Changed " + agentCount(a.n, "file", "files") })
+			a = get("change:", func(a *acc) string { return l.T("agent.step.changed", l.N("count.file", a.n)) })
 		case it.Tool == "Bash":
 			a = get("bash", func(a *acc) string {
-				s := "Ran " + agentCount(a.n, "command", "commands")
+				s := l.T("agent.step.ran", l.N("count.command", a.n))
 				if a.n == 1 {
-					s = "Ran a command"
+					s = l.T("agent.step.ran1")
 				}
 				switch {
 				case a.fail == 1 && a.n == 1:
-					s += ", it failed"
+					s += l.T("agent.step.failIt")
 				case a.fail == 1:
-					s += ", one failed"
+					s += l.T("agent.step.failOne")
 				case a.fail > 1:
-					s += ", " + strconv.Itoa(a.fail) + " failed"
+					s += l.T("agent.step.failN", a.fail)
 				}
 				return s
 			})
@@ -225,9 +225,9 @@ func (d *dash) agentSteps(items []TranscriptItem) []agentStep {
 		default:
 			a = get("other", func(a *acc) string {
 				if a.n == 1 {
-					return "Used one other tool"
+					return l.T("agent.step.other1")
 				}
-				return "Used " + strconv.Itoa(a.n) + " other tools"
+				return l.T("agent.step.other", a.n)
 			})
 		}
 		a.n++
@@ -245,7 +245,7 @@ func (d *dash) agentSteps(items []TranscriptItem) []agentStep {
 		a := accs[k]
 		st := agentStep{Text: a.text()}
 		if a.durKnown {
-			st.Value = durWords(i18n.EN, a.ms)
+			st.Value = durWords(l, a.ms)
 		}
 		out = append(out, st)
 	}
@@ -253,14 +253,14 @@ func (d *dash) agentSteps(items []TranscriptItem) []agentStep {
 }
 
 // agentNowOf says what an open run does now from the tool of its last call, in a closed phrase.
-func agentNowOf(tool string) string {
+func agentNowOf(l i18n.Lang, tool string) string {
 	switch tool {
 	case "Read":
-		return "Reading a file"
+		return l.T("agent.now.read")
 	case "Edit", "Write":
-		return "Changing a file"
+		return l.T("agent.now.change")
 	case "Bash":
-		return "Running a command"
+		return l.T("agent.now.bash")
 	}
 	return ""
 }
@@ -315,18 +315,18 @@ func runWords(l i18n.Lang, started, now time.Time) string {
 }
 
 // workingFor says how long an open run has worked: "Working for 14 minutes".
-func workingFor(started, now time.Time) string {
+func workingFor(l i18n.Lang, started, now time.Time) string {
 	if started.IsZero() || now.Before(started) {
-		return "Working now"
+		return l.T("agent.working")
 	}
 	m := int(now.Sub(started) / time.Minute)
 	switch {
 	case m < 1:
-		return "Working for less than a minute"
+		return l.T("agent.workingLess")
 	case m < 120:
-		return "Working for " + agentCount(m, "minute", "minutes")
+		return l.T("agent.workingFor", l.N("count.minute", m))
 	}
-	return "Working for " + agentCount(m/60, "hour", "hours")
+	return l.T("agent.workingFor", l.N("count.hour", m/60))
 }
 
 // agentCount is "1 file", "6 files".

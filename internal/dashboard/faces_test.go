@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // CONSOLE-S3 (#2413): the agents' faces, the Projects page and the page of one project as rows.
@@ -102,7 +104,7 @@ func TestS3TheCountsAreOfWhatThePageShows(t *testing.T) {
 		{[]projWSView{{Agents: []projAgentView{{State: "Idle"}}}}, "1 workspace, 1 agent"},
 		{[]projWSView{{Agents: []projAgentView{{State: "Running"}, {State: "Running"}}}, {}}, "2 workspaces, 2 agents"}, // CONSOLE-FIT-7: the line does not say how many run
 	} {
-		if got := projectCounts(c.ws); got != c.want {
+		if got := projectCounts(i18n.EN, c.ws); got != c.want {
 			t.Errorf("projectCounts = %q, want %q", got, c.want)
 		}
 	}

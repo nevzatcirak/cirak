@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // CONSOLE-S3b (#2439): the page of one project finished after the approved screen and the desk's pictures.
@@ -121,7 +123,7 @@ func TestS3bLimitsAreClosedAndSaidInWords(t *testing.T) {
 		{limMemory, ProjectLimit{Value: 512}, "0.5 GB"}, {3, ProjectLimit{Value: 20, Ceiling: 200}, "20 GB of 200 GB"}, {limCPUs, ProjectLimit{Value: 2, Ceiling: 4}, "2 of 4"},
 		{2, ProjectLimit{Value: 1024, Ceiling: 4096}, "1024 of 4096"}, {limMemory, ProjectLimit{Value: -5, Ceiling: 1 << 40}, "0 GB of 1048576 GB"},
 	} {
-		if got := limitPair(c.i, c.l); got != c.want {
+		if got := limitPair(i18n.EN, c.i, c.l); got != c.want {
 			t.Errorf("limitPair(%d, %+v) = %q, want %q", c.i, c.l, got, c.want)
 		}
 	}

@@ -32,7 +32,8 @@ type homeNeed struct {
 type homeMerge struct {
 	Project, Request, SeeHref, FilesText string
 	Commit, Checks                       string
-	Shown                                string // always empty on Home: the Changes tab's open file sets it (CONSOLE-FIT-10)
+	Shown                                string    // always empty on Home: the Changes tab's open file sets it (CONSOLE-FIT-10)
+	Lang                                 i18n.Lang // LANG-2b: the language of "What Cirak checks" and Decline
 }
 
 // homeAgent is one agent of the blocks "Working now" and "Finished today".
@@ -228,7 +229,7 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) 
 					h.NoAgents = l.T("home.noagents")
 				}
 			}
-			if merges, n := homeMerges(m, now); n > 0 { // a request from Chat waits first: it asks for the heaviest yes
+			if merges, n := homeMerges(l, m, now); n > 0 { // a request from Chat waits first: it asks for the heaviest yes
 				if room := maxHomeNeeds - len(merges); room < len(needs) {
 					needs = needs[:max(room, 0)]
 				}
@@ -273,7 +274,7 @@ func (d *dash) withHomeRows(ctx context.Context, m ProjectPagesModel) ProjectPag
 }
 
 func homeHasMerge(m ProjectPagesModel, now time.Time) bool {
-	_, n := homeMerges(m, now)
+	_, n := homeMerges(i18n.EN, m, now) // the count only
 	return n > 0
 }
 

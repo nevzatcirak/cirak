@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/crafts"
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // CONSOLE-S4 (D174): the page of one agent, as `A-Agent` shows it, at /projects/<project>/<workspace>/<agent>: its face and name, what its craft does and in which project, whether it works now
@@ -36,6 +37,8 @@ type agentPageView struct {
 	ChangesTitle string // "Hopper changed 3 files"
 	// CHANGED-LINES-1: the file whose lines are open (the route /changes/<n>), nil on the tab alone
 	Open *changedFileView
+	// LANG-2b: the page's language, for the pieces of the card the agent's page shares with Home
+	Lang i18n.Lang
 }
 
 // projectWriteWords are the second segments of the project's write templates; the gate never reads such a path as an agent's page (internal/console/gate.go keeps the same three).
@@ -73,7 +76,7 @@ func splitAgentLinesPath(rest string) (project, ws, agent string, open int, ok b
 }
 
 // agentPageOf finds the agent in the model and builds its page; ok is false when the project, the workspace or the agent is not there.
-func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws, agent, tab string, open int) (*agentPageView, bool) {
+func (d *dash) agentPageOf(ctx context.Context, l i18n.Lang, m ProjectPagesModel, project, ws, agent, tab string, open int) (*agentPageView, bool) {
 	for _, p := range m.Rows {
 		if p.Name != project {
 			continue
@@ -86,28 +89,28 @@ func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws
 				if a.Name != agent {
 					continue
 				}
-				v := &agentPageView{Project: project, Workspace: ws, Name: displayName(a.Name), Craft: displayName(crafts.Gloss(a.Name)), Job: cleanJobTitle(a.Title), ProjectHref: projectsPrefix + project}
+				v := &agentPageView{Project: project, Workspace: ws, Name: displayName(a.Name), Craft: displayName(crafts.Gloss(a.Name)), Job: cleanJobTitle(a.Title), ProjectHref: projectsPrefix + project, Lang: l}
 				v.FaceSrc, v.Letter = agentFace(a.Name)
 				v.Href = agentHref(project, ws, a.Name)
 				if pageWorkspaceID.MatchString(w.ID) {
-					v.Work = d.agentWorkOf(ctx, w.ID, a)
+					v.Work = d.agentWorkOf(ctx, l, w.ID, a)
 				}
 				if v.Work == nil && a.Last != nil { // a stopped workspace: what the agent did last, read from the host; the same cleaning as a session's words
 					v.Work = d.agentWorkFromLast(*a.Last)
 				}
 				if v.Work == nil && (w.State == "stopped" || w.State == "dormant") {
-					v.Quiet = "Nothing to read here yet. The workspace is stopped, so there is no work or changed file to show. Start brings it up and changes nothing else; what " + v.Name + " does then shows here."
+					v.Quiet = l.T("agent.quiet.stopped", v.Name)
 				}
 				if v.Work != nil && v.Work.Asked != "" { // CONSOLE-FIT-6: the job is the person's own sentence; the title only when the sentence is not read
 					v.Job = v.Work.Asked
 				} else if v.Job == "" && v.Work != nil {
 					v.Job = cleanJobTitle(v.Work.Title)
 				}
-				v.Merge = agentAsk(m, project, ws, a.Name, d.now())
+				v.Merge = agentAsk(l, m, project, ws, a.Name, d.now())
 				if n := agentChangedFiles(v.Work, v.Merge); n > 0 {
-					v.ChangesLabel, v.ChangesTitle = "Changes, "+agentCount(n, "file", "files"), v.Name+" changed "+agentCount(n, "file", "files")
+					v.ChangesLabel, v.ChangesTitle = l.T("agent.changesN", l.N("count.file", n)), l.T("agent.changedN", v.Name, l.N("count.file", n))
 				} else if v.Merge != nil {
-					v.ChangesLabel, v.ChangesTitle = "Changes", "What "+v.Name+" changed"
+					v.ChangesLabel, v.ChangesTitle = l.T("agent.changes"), l.T("agent.whatChanged", v.Name)
 				}
 				if tab == agentTabChanges && v.ChangesLabel != "" {
 					v.Tab = agentTabChanges
@@ -127,23 +130,23 @@ func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws
 				}
 				switch {
 				case a.Running && v.Work != nil && v.Work.Open:
-					v.State = workingFor(v.Work.Started, d.now())
+					v.State = workingFor(l, v.Work.Started, d.now())
 				case a.Running:
-					v.State = "Working now"
+					v.State = l.T("agent.working")
 				case !a.LastRun.IsZero():
-					v.State, v.LastRan, v.LastISO = idleWord(w.State), a.LastRun.UTC().Format("2006-01-02 15:04 UTC"), a.LastRun.UTC().Format(time.RFC3339)
+					v.State, v.LastRan, v.LastISO = idleWord(l, w.State), a.LastRun.UTC().Format("2006-01-02 15:04 UTC"), a.LastRun.UTC().Format(time.RFC3339)
 				default:
-					v.State = idleWord(w.State) + ". No run yet"
+					v.State = l.T("agent.noRun", idleWord(l, w.State))
 				}
 				views := []projWSView{{Name: w.Name, WID: ""}}
 				if pageWorkspaceID.MatchString(w.ID) {
 					views[0].WID = w.ID
 				}
-				d.attachWorkspaceControls(ctx, views)
+				d.attachWorkspaceControls(ctx, l, views)
 				v.Acts, v.EditorHref = views[0].Acts, views[0].EditorHref
 				if v.Acts != nil && v.Acts.Stop && len(w.Agents) == 1 { // the button stops the workspace: it says the agent's name only when the agent is all that stops
 					acts := *v.Acts
-					acts.Label = "Stop " + v.Name
+					acts.Label = l.T("ws.stopName", v.Name)
 					v.Acts = &acts
 				}
 				return v, true
@@ -167,9 +170,9 @@ func agentChangedFiles(w *agentWork, ask *mergeAskView) int {
 }
 
 // idleWord is how an agent that does not work is called on its page: "Stopped" when its workspace is stopped (it cannot work until it is started), else "Idle" (HOME-ACCOUNT item 4).
-func idleWord(workspaceState string) string {
+func idleWord(l i18n.Lang, workspaceState string) string {
 	if workspaceState == "stopped" || workspaceState == "dormant" {
-		return "Stopped"
+		return l.T("agent.stopped")
 	}
-	return "Idle"
+	return l.T("state.idle")
 }
