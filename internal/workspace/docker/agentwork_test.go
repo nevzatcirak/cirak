@@ -130,7 +130,8 @@ func TestAgentWorkNeverStartsAWorkspaceAndRefusesAFolderThatIsNotAnAgents(t *tes
 
 func TestAStopAsksOnceKeepsTheAnswerWithItsTimeAndNeverFailsBecauseOfIt(t *testing.T) {
 	r := newLinesRig(t)
-	at := r.p.cfg.Now().UTC().Truncate(time.Second)
+	at := time.Now().Add(time.Hour).UTC().Truncate(time.Second) // a fixed clock after the workspace was made
+	r.p.cfg.Now = func() time.Time { return at }
 	asked := 0
 	r.p.cfg.WorkDirs = func(context.Context, workspace.ID) []string { asked++; return []string{"/work", "/work/none"} }
 	head := strings.TrimSpace(r.git(t, "rev-parse", "HEAD"))
