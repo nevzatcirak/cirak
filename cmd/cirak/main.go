@@ -155,6 +155,9 @@ func main() {
 	for _, w := range cfgLoaded.warnings {
 		log.Print(w)
 	}
+	if vs := cfgLoaded.floorViolations(processHome); len(vs) > 0 { // SETTINGS-S1, D200 (8): a folder given to agents that holds Cirak's own keys, settings or state, or the system's, is a refused start
+		log.Fatalf("config floor (D200 (8)): %s; run `cirak config check` to see them all", vs[0])
+	}
 	if u := cfgLoaded.res.SortedUnresolved(); len(u) > 0 {
 		log.Fatalf("config key %s names a systemd credential but CREDENTIALS_DIRECTORY is not set: start under systemd with LoadCredential=", u[0])
 	}

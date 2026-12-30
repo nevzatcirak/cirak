@@ -207,15 +207,15 @@
   });
   if (!doc.hidden) { tickTimer = setTimeout(tick, 30000); }
 
-  // JS-1: copy button
   var copyBtn = byId('copy');
+  var copyLbl = copyBtn && copyBtn.textContent;
   if (copyBtn && window.navigator && window.navigator.clipboard && window.navigator.clipboard.writeText) {
     show(copyBtn);
     copyBtn.addEventListener('click', function () {
       window.navigator.clipboard.writeText(copyBtn.getAttribute('data-copy') || '').then(
         function () { copyBtn.textContent = 'Copied'; },
         function () { copyBtn.textContent = 'Copy failed'; });
-      setTimeout(function () { copyBtn.textContent = 'Copy ID'; }, 2000);
+      setTimeout(function () { copyBtn.textContent = copyLbl; }, 2000);
     });
   }
 

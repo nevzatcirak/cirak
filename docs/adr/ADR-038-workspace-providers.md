@@ -449,7 +449,7 @@ and ADR-036 section 7 carries the amendment that says which rule governs which.
 
 | Key | Where | Default | Range |
 |---|---|---|---|
-| `workspace.provider` | config | `host` | `host`, `docker`, `kubernetes` (`kubernetes` refused until K1 exists) |
+| `workspace.provider` | config | `host` | `host`, `docker`, `kubernetes` (`kubernetes` opened by K8S-6, ADR-038 A16 section 7) |
 | `workspace.templates_file` | config | none | absolute path; required unless `host` |
 | `workspace.state_dir` | config | none | absolute path; required unless `host` |
 | `workspace.artifact_dir` | config | none | absolute path; required unless `host` |

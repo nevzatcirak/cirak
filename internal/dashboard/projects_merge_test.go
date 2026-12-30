@@ -19,7 +19,7 @@ func TestHomeShowsAPendingMergeRequestWithItsButtonsAndTheTitleAsText(t *testing
 	m.Merges = []ProjectMergeAsk{askAt("pending", `Fix <script>alert(1)</script> "x"`)}
 	b := s4Home(t, &fakeSource{}, &m, Options{})
 	for _, want := range []string{`data-merge="merge"`, `data-merge="decline"`, `data-project="api"`, `data-request="` + askID + `"`, "Fix &lt;script&gt;alert(1)&lt;/script&gt;",
-		`href="https://github.com/acme/api/pull/7/files"`, "See 3 files", `<script src="/dashboard-merge.js">`, "One thing needs your yes",
+		`href="https://github.com/acme/api/pull/7/files"`, "See 3 files", `<script src="/dashboard-merge.js">`, "One thing waits for you",
 		"Commit <code>0123456</code>"} { // FIX-2498 (task #2507, P3-3): the commit the click will merge
 		if !strings.Contains(b, want) {
 			t.Errorf("Home lacks %q", want)

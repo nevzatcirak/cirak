@@ -119,6 +119,11 @@ var Keys = []Key{
 	{Path: "workspace.docker.mode", Env: "CIRAK_WORKSPACE_DOCKER_MODE", Guarded: true, Default: "rootless"}, // DOCKER-1 DF-2 (ADR-038 A17 2.4): rootless, or filtered (the socket is a filter's)
 	{Path: "workspace.apps_dir", Env: "CIRAK_WORKSPACE_APPS_DIR", Guarded: true, AbsPath: true},
 	{Path: "workspace.egress_proxy_image", Env: "CIRAK_WORKSPACE_EGRESS_PROXY_IMAGE", Guarded: true}, // D106: the egress proxy's image, name@sha256:<64 hex> (public: not a secret)
+	// K8S-6 (ADR-038 A16): the kubernetes provider. The parts image (name@sha256:<64 hex>, public) is required with it; the API server and its token are the pod's service account, never a key.
+	{Path: "workspace.kubernetes.parts_image", Env: "CIRAK_WORKSPACE_KUBERNETES_PARTS_IMAGE", Guarded: true},
+	{Path: "workspace.kubernetes.parts_copy", Env: "CIRAK_WORKSPACE_KUBERNETES_PARTS_COPY", Kind: Bool, Guarded: true, Default: "0"},
+	{Path: "workspace.kubernetes.storage_class", Env: "CIRAK_WORKSPACE_KUBERNETES_STORAGE_CLASS", Guarded: true},
+	{Path: "workspace.kubernetes.runtime_class", Env: "CIRAK_WORKSPACE_KUBERNETES_RUNTIME_CLASS", Guarded: true},
 	// ADR-022 A1 WP1 (D117): the template of a workspace that Chat binds to a cloned project. Unset in the product: Chat then opens only projects that are already bound.
 	{Path: "workspace.default_template", Env: "CIRAK_WORKSPACE_DEFAULT_TEMPLATE", Guarded: true},
 	// ADR-038 A1 CS2: lets the editor of a workspace be reached (code-server started on the first connection, reached through the wrapper's relay exec). Off by default.

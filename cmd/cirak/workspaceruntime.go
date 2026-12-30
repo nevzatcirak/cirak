@@ -82,6 +82,8 @@ func (r *workspaceRuntime) WorkspaceDirs(ctx context.Context) ([]claudewire.Work
 		}
 		id := string(rec.ID)
 		w := claudewire.WorkspaceDir{ID: id, Work: filepath.Join(r.state, id, "work"), Claude: filepath.Join(r.state, id, "claude"), Root: rec.Root, Project: rec.Binding.Project}
+		// K8S-7b: a Kubernetes workspace's directories are in its claim
+		w.Remote = historyRemoteOf(r.provider, rec.ID, w.Work, w.Claude)
 		if w.Project != "" { // SHOW-PROJ (D138): a bound workspace's name in its project and its layout, for what get_session tells; a layout that cannot be read is 0 (nothing is guessed)
 			w.Workspace = rec.Binding.Name()
 			if l, err := seed.Layout(filepath.Join(r.state, id)); err == nil {
@@ -166,13 +168,16 @@ func startWorkspaces(env func(string) string, uid int, d workspaceDeps, readOnly
 	if err != nil {
 		return nil, err
 	}
-	if s.Provider != "docker" || readOnly {
+	if s.Provider != "docker" && s.Provider != "kubernetes" || readOnly {
 		return nil, nil
 	}
 	return openWorkspaceRuntime(env, uid, s, ts, d)
 }
 
 func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings, ts *workspace.Templates, d workspaceDeps) (*workspaceRuntime, error) {
+	if s.Provider == "kubernetes" && ts != nil {
+		return openKubernetesRuntime(env, uid, s, ts, d)
+	}
 	if s.Provider != "docker" || ts == nil {
 		return nil, errors.New("workspace runtime: only for workspace.provider docker with a templates file")
 	}

@@ -335,3 +335,19 @@ func agentCount(n int, one, many string) string {
 	}
 	return strconv.Itoa(n) + " " + many
 }
+
+// agentWorkFromLast is the work of an agent of a stopped workspace, from the words read on the host: what it was asked (never the fixed bootstrap prompt) and what it said last, cleaned and cut as
+// a session's are. nil when neither is left after cleaning.
+func (d *dash) agentWorkFromLast(l AgentLast) *agentWork {
+	w := &agentWork{}
+	if strings.TrimSpace(l.Answer) != "" {
+		w.Answer = d.agentAnswer(l.Answer)
+	}
+	if a := strings.TrimSpace(l.Asked); a != "" && !strings.HasPrefix(a, strings.TrimSpace(bootstrapPromptText)) {
+		w.Asked = d.agentAnswer(a)
+	}
+	if w.Answer == "" && w.Asked == "" {
+		return nil
+	}
+	return w
+}
