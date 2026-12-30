@@ -278,6 +278,9 @@ pre.diff .ln { display: block; padding: 0 var(--space-3); white-space: pre; }
 pre.diff .add { background: var(--tint-ok); }
 pre.diff .del { background: var(--tint-error); }
 pre.diff .hunk { color: var(--text-muted); }
+.lines { min-width: 0; margin: 0 0 var(--space-3); }
+.lines h2 { margin: 0; padding: var(--space-2) var(--space-3); font-size: var(--fs-1); background: var(--surface-low); overflow-wrap: anywhere; }
+.lines pre.diff { max-width: 100%; padding: var(--space-2) 0; background: none; tab-size: 4; }
 .state { padding: var(--space-6) var(--space-4); text-align: center; }
 .state--error { border: 1px solid var(--error); text-align: left; padding: var(--space-4); }
 .state--warn { border: 1px solid var(--warn); text-align: left; padding: var(--space-4); }

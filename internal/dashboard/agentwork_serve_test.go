@@ -48,7 +48,9 @@ func TestFit2Serve(t *testing.T) {
 	// CONSOLE-FIT-3: a request of MRG-2 waits for Hopper, so its Changes tab has the card
 	asks := []ProjectMergeAsk{{Project: "cirak", Request: "0123456789abcdef0123456789abcdef", Workspace: "stuck-worker", Agent: "hopper", Title: "Stop a second Cirak before it touches the running one",
 		Head: "0123456789abcdef", Org: "acme", Repo: "cirak", State: "pending", At: now.Add(-time.Minute).UTC().Format(time.RFC3339), Expires: now.Add(29 * time.Minute).UTC().Format(time.RFC3339), PR: 42, Files: 3}}
-	h := NewHandlerOptions(src, nil, Options{Projects: fakeProjectPages{m: func() ProjectPagesModel { pm.Merges = asks; return pm }()}, Workspaces: ws, WorkspaceCodeLink: link})
+	// CHANGED-LINES-1: Hopper's files open, with the lines of the approved C-Changes (main.go), a long line and a hidden key (listener.go)
+	pages := &fitLinesPages{fakeProjectPages: fakeProjectPages{m: func() ProjectPagesModel { pm.Merges = asks; return pm }()}}
+	h := NewHandlerOptions(src, DefaultHosts, Options{Projects: pages, Workspaces: ws, WorkspaceCodeLink: link})
 	t.Logf("serving on %s", addr)
 	if err := http.ListenAndServe(addr, h); err != nil {
 		t.Fatal(err)
@@ -68,4 +70,31 @@ func (s *fit2Models) TranscriptModel(_ context.Context, _, id string) (Transcrip
 		return TranscriptModel{}, ErrNotFound
 	}
 	return m, nil
+}
+
+// fitLinesPages is the fixture's reader of one file's lines (CHANGED-LINES-1): invented lines, nothing read.
+type fitLinesPages struct{ fakeProjectPages }
+
+func (fitLinesPages) ChangedLines(_ context.Context, q ChangedLinesQuery) ChangedLinesAnswer {
+	const head = "0123456789abcdef0123456789abcdef01234567"
+	switch q.Path {
+	case "main.go":
+		return ChangedLinesAnswer{Head: head, Status: "modified", Additions: 6, Deletions: 2, Patch: "@@ -12,3 +12,7 @@ func main() {\n addr := cfg.Listen\n-sockets := openSockets(cfg)\n-l, err := net.Listen(\"tcp\", addr)\n" +
+			"+l, err := net.Listen(\"tcp\", addr)\n+if err != nil {\n+    return alreadyRunning(err)\n+}\n+sockets := openSockets(cfg)\n"}
+	case "listener.go":
+		return ChangedLinesAnswer{Head: head, Status: "modified", Additions: 31, Deletions: 4, Patch: "@@ -40,6 +40,9 @@ func listen(addr string) (net.Listener, error) {\n \tl, err := net.Listen(\"tcp\", addr)\n" +
+			"-\treturn l, err\n+\tif errors.Is(err, syscall.EADDRINUSE) {\n+\t\treturn nil, fmt.Errorf(\"another Cirak listens on %s already; this one stops before it touches the running one's sockets, its state or its workspaces\", addr)\n" +
+			"+\t}\n+\ttoken := \"ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123\"\n+\treturn l, err\n }\n"}
+	}
+	return ChangedLinesAnswer{Word: "lines_no_patch", Head: head}
+}
+
+// AgentLines is the fixture's reader of an agent's own copy (CHANGED-LINES-2): invented lines for Kindi's refusal page, a stopped workspace for the rest; nothing read.
+func (fitLinesPages) AgentLines(_ context.Context, q AgentLinesQuery) ChangedLinesAnswer {
+	if q.Path == "internal/console/refusal.html" {
+		return ChangedLinesAnswer{Head: "89abcdef0123456789abcdef0123456789abcdef", Patch: "@@ -8,7 +8,9 @@\n <main class=\"refusal\">\n-  <h1>Forbidden</h1>\n-  <p>{{.Reason}}</p>\n" +
+			"+  <h1>This sign-in is not one of the identities that may sign in here</h1>\n+  <p>Ask the person who runs this Cirak to add {{.Login}} to console.allowed_logins, or sign in as another person.</p>\n" +
+			"+  <p class=\"label\">Reason: {{.Reason}}</p>\n   <a href=\"/signin\">Back to the sign-in</a>\n </main>\n"}
+	}
+	return ChangedLinesAnswer{Word: "lines_stopped"}
 }

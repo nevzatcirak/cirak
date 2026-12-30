@@ -304,7 +304,8 @@ func TestTheRemovalOfAnAgentRefusesAndRemovesNothing(t *testing.T) {
 	}
 }
 
-// What the Bridge's uid cannot remove is emptied by a cleaner that mounts the agent's directory alone (never work/, which holds the neighbours), then removed.
+// What the Bridge's uid cannot remove is emptied by a cleaner that mounts the whole work directory and is told the agent's name (FIX-2530: never work/<agent> as a mount source, which a link an
+// agent planted could lead into another workspace's part of a volume; the cleaner empties only the named directory and keeps the neighbours), then removed.
 func TestAnAgentsDirectoryTheBridgeCannotRemoveIsEmptiedByACleanerOfItsOwn(t *testing.T) {
 	g := newAgentRemoveRig(t, 0, nil)
 	g.fs.removeErr, g.fs.removeOnce, g.fs.removeErrAt = errors.New("permission denied"), true, g.root+"/work/a1"
@@ -313,7 +314,7 @@ func TestAnAgentsDirectoryTheBridgeCannotRemoveIsEmptiedByACleanerOfItsOwn(t *te
 		for _, m := range ms {
 			mounts = append(mounts, m["Target"].(string)+"="+m["Source"].(string))
 		}
-		if word != wsrun.CleanAll {
+		if word != wsrun.CleanAgent {
 			t.Errorf("word %q", word)
 		}
 		return 0
@@ -321,7 +322,7 @@ func TestAnAgentsDirectoryTheBridgeCannotRemoveIsEmptiedByACleanerOfItsOwn(t *te
 	if err := g.remove(); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{AppsMount + "=" + g.p.cfg.AppsDir, wsrun.CleanMount + "/a1=" + g.root + "/work/a1"}
+	want := []string{AppsMount + "=" + g.p.cfg.AppsDir, wsrun.CleanMount + "/work=" + g.root + "/work"}
 	if !reflect.DeepEqual(mounts, want) {
 		t.Errorf("the cleaner mounted %v, want %v", mounts, want)
 	}
@@ -441,5 +442,21 @@ func TestTheReadingOfAnExportTakesAnAgentsRefsWhenThereAreSome(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("refs %v: items %v, want %v", withRefs, got, want)
 		}
+	}
+}
+
+// FIX-2530: the cleaner of one agent mounts the whole work directory, the parts, and nothing else, and its command names the agent; no mount source is a path inside work/.
+func TestTheAgentCleanersBodyMountsTheWholeWorkDirectoryAndNamesTheAgent(t *testing.T) {
+	b := BuildAgentCleanBody(wsA, bridg, state, "x/y@sha256:"+strings.Repeat("a", 64), "10001", "/opt/apps", "a1")
+	if !reflect.DeepEqual(b.Cmd, []string{WrapperPath, wsrun.CleanCommand, wsrun.CleanAgent, "a1"}) {
+		t.Errorf("command %v", b.Cmd)
+	}
+	var got []string
+	for _, m := range b.HostConfig.Mounts {
+		got = append(got, m.Target+"="+m.Source)
+	}
+	want := []string{AppsMount + "=/opt/apps", wsrun.CleanMount + "/work=" + state + "/" + string(wsA) + "/work"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("mounts %v, want %v", got, want)
 	}
 }

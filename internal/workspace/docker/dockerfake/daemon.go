@@ -96,7 +96,10 @@ type Daemon struct {
 	ForgetFinished bool   // UP2: a relay exec that has ended is gone for the exec inspect (404) while the container still lists its id, as a daemon that prunes finished instances does
 	// ServeCode (ADR-038 A1 CS2) answers the wrapper's `serve-code <seconds>` exec instead of the real wrapper: it writes to the exec's stdout and stderr and returns the exit code when
 	// the exec ends; nil runs the real wrapper (which attaches to whatever RelayDial answers for 127.0.0.1:8080).
-	ServeCode      func(args []string, stdout, stderr io.Writer, done <-chan struct{}) int
+	ServeCode func(args []string, stdout, stderr io.Writer, done <-chan struct{}) int
+	// GitExec (CHANGED-LINES-2) answers an exec whose program is "git": the argv as sent, the working directory mapped onto the host as the binds map it, the exec's own environment. A
+	// test runs the real git there on a fake repository; nil answers 127 (no git in the image).
+	GitExec        func(argv []string, dir string, env []string, stdout, stderr io.Writer) int
 	RelayDial      func(network, addr string) (net.Conn, error) // UP1: what the relay of an exec dials (the container's own loopback port, answered by a listener of the test)
 	TopDropRunning int                                          // the next n process lists leave out the rows of the execs that run (a run that starts at that moment: the list is read between its create and its process)
 	AfterTop       func()                                       // called after a process list was answered (a test changes the daemon's state between the two reads of a look)

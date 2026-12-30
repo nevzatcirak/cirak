@@ -3,6 +3,7 @@ package releasecheck
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -567,7 +568,7 @@ func TestComposeSocketTargetEqualsTheDockerHostDirectory(t *testing.T) {
 // P3-1: BOTH bases are refused unless pinned by digest; the compose image is "an image you pinned".
 func TestContainerfileRefusesATagOnlyRuntimeImageToo(t *testing.T) {
 	src := read(t, containerFile)
-	for _, want := range []string{`case "${FETCH_IMAGE}" in *@sha256:*)`, `case "${RUNTIME_IMAGE}" in *@sha256:*)`, "RUNTIME_IMAGE must be pinned by digest"} {
+	for _, want := range []string{`ok "${FETCH_IMAGE}" ||`, `ok "${RUNTIME_IMAGE}" ||`, "RUNTIME_IMAGE must be pinned by digest"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the Containerfile lacks %q", want)
 		}
@@ -632,6 +633,268 @@ func TestTheContainerDocNamesTheNewUnverifiedPoints(t *testing.T) {
 	for _, want := range []string{"dedicated", "XDG_RUNTIME_DIR", "read-only", "RUNTIME_IMAGE", "owned", "UNVERIFIED"} {
 		if !strings.Contains(adr[i:], want) {
 			t.Errorf("the ADR paragraph lacks %q", want)
+		}
+	}
+}
+
+// DOCKER-4 (task #2569, D180, D187): the TEXT of the image workflow the desk adds. Nothing here runs it; the test reads the text and refuses what the task forbids: an action not pinned by
+// commit, a trigger other than a person's `workflow_dispatch`, a write right beyond the package (and the OIDC token that signs it), a build of the binary (the Containerfile downloads and
+// verifies a release), one architecture only, a secret other than the token, an unchecked input, an image not signed by its digest.
+func TestTheImageWorkflowTextIsPinnedByCommitStartedByAPersonAndWritesOnlyThePackage(t *testing.T) {
+	const p = "docs/deploy/image-workflow.yml.txt"
+	src := read(t, p)
+	lines := strings.Split(src, "\n")
+	pin := regexp.MustCompile(`^\s*(- )?uses: [A-Za-z0-9._/-]+@[0-9a-f]{40}( #.*)?$`)
+	uses := 0
+	for _, l := range lines {
+		if strings.Contains(l, "uses:") && !strings.HasPrefix(strings.TrimSpace(l), "#") {
+			uses++
+			if !pin.MatchString(l) {
+				t.Errorf("an action is not pinned by a 40-hex commit: %q", l)
+			}
+		}
+	}
+	if uses < 6 {
+		t.Errorf("only %d actions found: the text is not the one described", uses)
+	}
+	// the trigger: workflow_dispatch and nothing else
+	on := src[strings.Index(src, "\non:\n"):strings.Index(src, "\npermissions:\n")]
+	for _, bad := range []string{"push:", "pull_request", "release:", "schedule:", "workflow_run", "workflow_call", "repository_dispatch"} {
+		if strings.Contains(on, bad) {
+			t.Errorf("the workflow also runs on %s", bad)
+		}
+	}
+	if !strings.Contains(on, "workflow_dispatch:") {
+		t.Error("the workflow is not started by hand")
+	}
+	// permissions: read at the top; the one job writes the package and signs, nothing else
+	if !strings.Contains(src, "\npermissions:\n  contents: read\n\njobs:") {
+		t.Error("the top-level permissions are not exactly contents: read")
+	}
+	job := src[strings.Index(src, "    permissions:\n"):strings.Index(src, "    steps:\n")]
+	got := map[string]string{}
+	for _, l := range strings.Split(job, "\n")[1:] {
+		if kv := strings.SplitN(strings.TrimSpace(l), ": ", 2); len(kv) == 2 && !strings.HasPrefix(kv[0], "#") {
+			got[kv[0]] = kv[1]
+		}
+	}
+	want := map[string]string{"contents": "read", "packages": "write", "id-token": "write"}
+	if len(got) != len(want) {
+		t.Errorf("the job's permissions are %v, want exactly %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("permission %s is %q, want %q", k, got[k], v)
+		}
+	}
+	// no build of the binary, no other secret, both architectures, signed by digest, inputs checked, the tag is what is checked out
+	for _, bad := range []string{"go build", "goreleaser", "setup-go", "make ", "go test", "secrets.RELEASE", "secrets.PAT", "release.yml", "channels.yml"} {
+		if strings.Contains(src, bad) {
+			t.Errorf("the workflow text has %q", bad)
+		}
+	}
+	for _, m := range regexp.MustCompile(`secrets\.([A-Z_]+)`).FindAllStringSubmatch(src, -1) {
+		if m[1] != "GITHUB_TOKEN" {
+			t.Errorf("a secret other than the token: %s", m[1])
+		}
+	}
+	for _, want := range []string{"platforms: linux/amd64,linux/arm64", "cosign sign --yes \"ghcr.io/nevzatcirak/cirak@${DIGEST}\"", "ref: refs/tags/${{ inputs.version }}", "persist-credentials: false",
+		"file: deploy/cirak-container/Containerfile", "FETCH_IMAGE=${{ inputs.fetch_image }}", "ok \"$FETCH_IMAGE\" ||", "ok \"$RUNTIME_IMAGE\" ||", "v[0-9]*.[0-9]*.[0-9]*"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the workflow text lacks %q", want)
+		}
+	}
+	// the inputs reach the shell only through env: (never interpolated into a script): every line of every run block is looked at (FIX-2576, R2576-C P2-1)
+	for _, l := range interpolatedInRunBlocks(src) {
+		t.Errorf("an input or an event value is interpolated into a script: %q", l)
+	}
+	if strings.Contains(src, "pull_request_target") {
+		t.Error("pull_request_target")
+	}
+}
+
+// DOCKER-4 (task #2569): the image says it is a container, so that `cirak upgrade` inside it says what to do instead; it carries its version and source as labels; and it names the text of
+// the workflow that publishes it.
+func TestTheContainerfileSaysItIsAContainerAndLabelsTheImageAndNamesTheWorkflowText(t *testing.T) {
+	cf := read(t, containerFile)
+	runtime := cf[strings.LastIndex(cf, "FROM ${RUNTIME_IMAGE}"):]
+	for _, want := range []string{"ARG CIRAK_VERSION", "ENV CIRAK_IN_CONTAINER=1", "org.opencontainers.image.version=\"${CIRAK_VERSION}\"", "org.opencontainers.image.source=\"https://github.com/nevzatcirak/cirak\"", "USER 65532:65532"} {
+		if !strings.Contains(runtime, want) {
+			t.Errorf("the runtime stage lacks %q", want)
+		}
+	}
+	if !strings.Contains(strings.Join(strings.Split(cf, "\n")[:6], "\n"), "docs/deploy/image-workflow.yml.txt") {
+		t.Error("the Containerfile's head does not name the workflow text")
+	}
+}
+
+// DOCKER-4 (task #2569): the words a person reads before the first image exists: the README's section says it is experimental and that nothing is published, gives three steps with the
+// compose file and the settings example, and sends the person to the page that says what it is and how to upgrade; the page says that `cirak upgrade` in a container changes nothing, what
+// stays in the volumes, the way back, and to keep a copy.
+func TestTheReadmeAndTheContainerPageSayWhatTheDockerWayIsAndHowToUpgradeIt(t *testing.T) {
+	readme := read(t, "README.md")
+	i := strings.Index(readme, "## Install with Docker (experimental)")
+	if i < 0 {
+		t.Fatal("the README has no Docker section")
+	}
+	sec := readme[i : i+strings.Index(readme[i+3:], "\n## ")+3]
+	for _, want := range []string{"experimental", "no image is published yet", "compose.filtered.yaml", ".env.example", "docker compose -f compose.filtered.yaml up -d", "docs/deploy/CIRAK_CONTAINER.md", "upgrade", "sign-in page"} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("the README's Docker section lacks %q", want)
+		}
+	}
+	if n := strings.Count(sec[strings.Index(sec, "```sh"):strings.LastIndex(sec, "```")], "\n") - 1; n != 3 {
+		t.Errorf("the README's block has %d command lines, want 3 (the steps are three)", n)
+	}
+	doc := strings.Join(strings.Fields(read(t, containerDoc)), " ")
+	for _, want := range []string{"## Upgrading a Cirak in Docker, and the way back", "`cirak upgrade` inside the container does not replace the binary", "CIRAK_IN_CONTAINER=1", "What stays:", "The way back:", "keep a copy of both volumes", "pinned by digest", "docker compose pull && docker compose up -d"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("CIRAK_CONTAINER.md lacks %q", want)
+		}
+	}
+	a17 := strings.Join(strings.Fields(read(t, "docs/adr/ADR-038-A17-cirak-in-a-container-as-the-first-way-to-install.md")), " ")
+	for _, want := range []string{"**DOCKER-4 (task #2569)", "DQ-DOCKER-4-1", "DQ-DOCKER-4-2", "DQ-DOCKER-4-3", "docs/deploy/image-workflow.yml.txt"} {
+		if !strings.Contains(a17, want) {
+			t.Errorf("ADR-038 A17 lacks %q", want)
+		}
+	}
+}
+
+// FIX-2576 (review R2576-C P2-1): the rule "an input reaches the shell only through env:" looks at EVERY line of every `run:` block, not at the `run:` line alone. C's survivor: an
+// `echo ${{ inputs.version }}` inside a `run: |` block passed the old rule. A block scalar (`|`, `>`, with or without `-` or `+`) is the lines after its key that are indented deeper than the key.
+func TestAnInputInterpolatedIntoAnyLineOfARunBlockIsRefused(t *testing.T) {
+	good := "    steps:\n      - name: a\n        env:\n          V: ${{ inputs.version }}\n        run: |\n          set -eu\n          echo \"$V\"\n      - uses: x/y@" + strings.Repeat("a", 40) + "\n"
+	if bad := interpolatedInRunBlocks(good); len(bad) != 0 {
+		t.Fatalf("a script that reads its inputs from env was refused: %v", bad)
+	}
+	for name, src := range map[string]string{
+		"C's survivor: a line of a literal block":     "    steps:\n      - run: |\n          set -eu\n          echo ${{ inputs.version }}\n          case x in *) ;; esac\n",
+		"the first line of a literal block":           "      - name: a\n        run: |\n          echo ${{ inputs.fetch_image }}\n",
+		"a folded block":                              "      - name: a\n        run: >\n          echo ${{ inputs.runtime_image }}\n",
+		"a block that keeps its newline (|+)":         "      - name: a\n        run: |+\n          echo ${{ github.event.inputs.version }}\n",
+		"a block that strips it (|-)":                 "      - name: a\n        run: |-\n          true\n          echo ${{ inputs.version }}\n",
+		"the run line itself":                         "      - name: a\n        run: echo ${{ inputs.version }}\n",
+		"a dash and run on one line":                  "      - run: echo ${{ inputs.version }}\n",
+		"github.event on a later line":                "      - name: a\n        run: |\n          set -eu\n          x=${{ github.event.head_commit.message }}\n",
+		"the input spelled without spaces":            "      - run: |\n          echo ${{inputs.version}}\n",
+		"the last line of the file, no final newline": "      - run: |\n          echo ${{ inputs.version }}",
+	} {
+		if bad := interpolatedInRunBlocks(src); len(bad) == 0 {
+			t.Errorf("%s: not refused", name)
+		}
+	}
+	// a line that follows the block at the key's own indentation is not part of it
+	after := "      - name: a\n        run: |\n          echo ok\n        with:\n          x: ${{ inputs.version }}\n"
+	if bad := interpolatedInRunBlocks(after); len(bad) != 0 {
+		t.Errorf("a `with:` value after the block was taken for the block: %v", bad)
+	}
+	// the workflow text of the repository passes, and every `run:` of it was looked at
+	src := read(t, "docs/deploy/image-workflow.yml.txt")
+	if bad := interpolatedInRunBlocks(src); len(bad) != 0 {
+		t.Errorf("the image workflow text interpolates an input into a script: %v", bad)
+	}
+	if n := strings.Count(src, "run: |"); n < 2 {
+		t.Errorf("the text has %d run blocks: the scan has nothing to look at", n)
+	}
+}
+
+// interpolatedInRunBlocks returns the lines of the `run:` scripts of a workflow text that interpolate an input or an event value (`${{ inputs.x }}`, `${{ github.event.x }}`, with or without
+// spaces inside the braces). A `run:` is a one-line script (the rest of its line) or a block scalar (`|` or `>`, with or without `-` or `+`): the lines after the key that are indented
+// deeper than the key, up to the first line that is not (a blank line stays inside). Such a value belongs in an `env:` of the step, where the shell reads it as a variable.
+func interpolatedInRunBlocks(src string) []string {
+	hit := regexp.MustCompile(`\$\{\{\s*(inputs|github\.event)\.`)
+	key := regexp.MustCompile(`^(\s*)(?:- )?run:\s*(.*)$`)
+	block := regexp.MustCompile(`^[|>][-+]?\s*(#.*)?$`)
+	var out []string
+	lines := strings.Split(src, "\n")
+	for i := 0; i < len(lines); i++ {
+		m := key.FindStringSubmatch(lines[i])
+		if m == nil {
+			continue
+		}
+		indent := len(m[1])
+		if strings.HasPrefix(strings.TrimLeft(lines[i], " "), "- ") {
+			indent += 2 // `- run:`: the key sits two columns right of the dash
+		}
+		if !block.MatchString(strings.TrimSpace(m[2])) { // a one-line script
+			if hit.MatchString(m[2]) {
+				out = append(out, lines[i])
+			}
+			continue
+		}
+		for j := i + 1; j < len(lines); j++ {
+			l := lines[j]
+			if strings.TrimSpace(l) != "" && len(l)-len(strings.TrimLeft(l, " ")) <= indent {
+				break // back at the key's own level or above: the block is over
+			}
+			if hit.MatchString(l) {
+				out = append(out, l)
+			}
+			i = j
+		}
+	}
+	return out
+}
+
+// FIX-2576 (review R2576-C P3-2): an image input is exactly `name@sha256:<64 lowercase hex>`: no newline (a second line would become a second build argument), no space, no short digest, no
+// 65th hex digit, no second `@`. The same function stands in the workflow text and in the Containerfile; this test takes it out of each file and RUNS it with /bin/sh on hostile values.
+func TestTheImageInputCheckIsExactInTheWorkflowTextAndInTheContainerfile(t *testing.T) {
+	hex64 := strings.Repeat("a", 64)
+	ok := map[string]bool{
+		"ghcr.io/x/y@sha256:" + hex64:                true,
+		"127.0.0.1:5001/cirak-fetch@sha256:" + hex64: true,
+		"x@sha256:" + hex64 + "\n":                   false, // a trailing newline (a second line of build arguments could follow it)
+		"x@sha256:" + hex64 + "\nFOO=bar":            false,
+		"x@sha256:" + hex64[:63]:                     false, // a short digest
+		"x@sha256:" + hex64 + "a":                    false, // a 65th digit
+		"x@sha256:" + strings.Repeat("A", 64):        false, // uppercase
+		"x@sha256:" + strings.Repeat("g", 64):        false,
+		"x y@sha256:" + hex64:                        false, // a space
+		"x@y@sha256:" + hex64:                        false, // a second @
+		"@sha256:" + hex64:                           false, // no name
+		"x:tag":                                      false,
+		"x@sha256:":                                  false,
+		"":                                           false,
+		"x\t@sha256:" + hex64:                        false,
+	}
+	for file, from := range map[string]string{"docs/deploy/image-workflow.yml.txt": "workflow text", containerFile: "Containerfile"} {
+		src := read(t, file)
+		m := regexp.MustCompile(`ok\(\) \{[^\n]*; \}`).FindString(src)
+		if m == "" {
+			t.Errorf("the %s has no ok() check of an image reference", from)
+			continue
+		}
+		for v, want := range ok {
+			c := exec.Command("/bin/sh", "-c", m+`; ok "$1"`, "sh", v)
+			err := c.Run()
+			if (err == nil) != want {
+				t.Errorf("the %s: %q accepted=%v, want %v", from, v, err == nil, want)
+			}
+		}
+		if !strings.Contains(src, `ok "${FETCH_IMAGE}"`) && !strings.Contains(src, `ok "$FETCH_IMAGE"`) || !strings.Contains(src, `ok "${RUNTIME_IMAGE}"`) && !strings.Contains(src, `ok "$RUNTIME_IMAGE"`) {
+			t.Errorf("the %s does not apply the check to both images", from)
+		}
+	}
+}
+
+// FIX-2576 (DQ-C2576-1, P3-3): the three texts say the first image must be of a tag cut after DOCKER-4 has merged, and the record names the question left to the maintainer.
+func TestTheTextsSayTheFirstImageIsOfATagCutAfterDocker4AndTheTagQuestionIsNamed(t *testing.T) {
+	norm := func(p string) string {
+		return strings.Join(strings.Fields(strings.ReplaceAll(read(t, p), "\n# ", " ")), " ")
+	}
+	for p, want := range map[string]string{
+		"docs/deploy/image-workflow.yml.txt": "the first image must be of a tag cut AFTER DOCKER-4 has merged",
+		containerDoc:                         "The first image is of a tag cut after the change that made it (DOCKER-4) has merged",
+		"docs/adr/ADR-038-A17-cirak-in-a-container-as-the-first-way-to-install.md": "the first image must be of a tag cut after DOCKER-4 has merged",
+	} {
+		if !strings.Contains(norm(p), want) {
+			t.Errorf("%s does not say %q", p, want)
+		}
+	}
+	a17 := norm("docs/adr/ADR-038-A17-cirak-in-a-container-as-the-first-way-to-install.md")
+	for _, want := range []string{"DQ-C2576-2", "overwrites the tag", "No file here decides it"} {
+		if !strings.Contains(a17, want) {
+			t.Errorf("ADR-038 A17 lacks %q", want)
 		}
 	}
 }

@@ -42,7 +42,7 @@ func (p *Provider) writeGitConfig(id workspace.ID) error {
 	}); ok {
 		write = w.WriteFile // the file system of the provider, when it has a writer (the real one does; the tests' fake records what it was given)
 	}
-	if write(filepath.Join(p.cfg.StateDir, string(id), "claude", gitConfigFile), []byte(GitConfigText), os.FileMode(0o640)) != nil {
+	if write(p.pinSrc(filepath.Join(p.cfg.StateDir, string(id), "claude", gitConfigFile)), []byte(GitConfigText), os.FileMode(0o640)) != nil {
 		return unavailable()
 	}
 	return nil

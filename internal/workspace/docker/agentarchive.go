@@ -381,11 +381,12 @@ func (p *Provider) RemoveAgent(ctx context.Context, id workspace.ID, agent, stam
 	return nil
 }
 
-// BuildAgentCleanBody is the cleaner's body for one agent's directory: `<state_dir>/<id>/work/<agent>` alone, at CleanMount/<agent> (directly under the mount point, as the cleaner
-// empties only what is there; never work/ itself, which holds the other agents).
+// BuildAgentCleanBody is the cleaner's body for one agent's directory: the whole `<state_dir>/<id>/work` at CleanMount/work and the agent's name as the command's argument (`clean agent <name>`),
+// never `work/<agent>` as a mount source (FIX-2530, review #2534 P2-1: a daemon resolving a Subpath inside a volume follows a link an agent planted in work/, into another workspace's part). In the
+// container a link cannot leave the mount. The cleaner empties only the named directory and keeps the other agents'.
 func BuildAgentCleanBody(id workspace.ID, bridgeID, stateDir, image, user, appsDir, agent string) ContainerBody {
-	b := BuildCleanBody(id, bridgeID, stateDir, image, user, appsDir, wsrun.CleanAll, nil)
-	b.HostConfig.Mounts = append(b.HostConfig.Mounts, mount{Type: "bind", Source: filepath.Join(stateDir, string(id), "work", agent), Target: wsrun.CleanMount + "/" + agent})
+	b := BuildCleanBody(id, bridgeID, stateDir, image, user, appsDir, wsrun.CleanAgent, []string{"work"})
+	b.Cmd = []string{WrapperPath, wsrun.CleanCommand, wsrun.CleanAgent, agent}
 	return b
 }
 

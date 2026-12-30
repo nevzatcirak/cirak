@@ -455,7 +455,7 @@ func (p *Provider) readSecret(ctx context.Context, profile, name string) ([]byte
 // the pinned value is never changed, and no other key is added or removed. A file that is not a JSON object is refused and left as it is.
 func (p *Provider) ensureModel(ctx context.Context, id workspace.ID, model string) (string, error) {
 	pc := p.cfg.Profiles
-	path := filepath.Join(p.cfg.StateDir, string(id), "claude", "settings.json")
+	path := p.pinSrc(filepath.Join(p.cfg.StateDir, string(id), "claude", "settings.json"))
 	raw, err := pc.ReadFile(path)
 	if err != nil {
 		return "", unavailable()
