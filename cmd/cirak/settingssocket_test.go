@@ -211,3 +211,42 @@ func mustResolve(t *testing.T) *config.Result {
 	}
 	return res
 }
+
+// FIX-2697 (B's P2-1 and P3-1 in #2707): the names are exact and each stands once, however the JSON is spelt; a nested "key" in a value is a value.
+func TestTheSettingsBodyHasExactNamesEachOnceAndNothingElse(t *testing.T) {
+	for name, body := range map[string]string{
+		"B's first":                 `{"Key":"server.read_only","key":"harness.claude.model","value":"x"}`,
+		"B's second":                `{"key":"harness.claude.model","KEY":"server.read_only","value":"x"}`,
+		"B's third":                 `{"key":"harness.claude.model","value":"x","Value":"y"}`,
+		"a capital name alone":      `{"Key":"harness.claude.model","value":"x"}`,
+		"an escaped twin":           `{"key":"a.b","key":"server.read_only","value":"x"}`,
+		"a mixed case twin of both": `{"kEy":"a.b","value":"x"}`,
+		"a capital value name":      `{"key":"a.b","Value":"x"}`,
+		"a name twice":              `{"key":"a.b","value":"x","value":"y"}`,
+		"no value":                  `{"key":"a.b"}`,
+		"no key":                    `{"value":"x"}`,
+		"an extra name":             `{"key":"a.b","value":"x","note":"y"}`,
+		"not an object":             `["key","a.b"]`,
+		"a key that is not text":    `{"key":1,"value":"x"}`,
+		"trailing data":             `{"key":"a.b","value":"x"} {}`,
+		"trailing garbage":          `{"key":"a.b","value":"x"}x`,
+		"a shape that is not a key": `{"key":"A B","value":"x"}`,
+		"empty":                     ``,
+	} {
+		if k, v, ok := decodeSettingsChange([]byte(body)); ok {
+			t.Errorf("%s: accepted as %q %s", name, k, v)
+		}
+	}
+	for name, c := range map[string]struct{ body, key, value string }{
+		"plain":                     {`{"key":"a.b","value":"x"}`, "a.b", `"x"`},
+		"value first":               {`{"value":1,"key":"a.b"}`, "a.b", `1`},
+		"a nested key in a value":   {`{"key":"harness.claude.model","value":{"key":1,"Key":2}}`, "harness.claude.model", `{"key":1,"Key":2}`},
+		"an escaped name is a name": {`{"key":"a.b","value":null}`, "a.b", `null`},
+		"spaces":                    {" {\n \"key\" : \"a.b\" ,\n \"value\" : [1, 2]\n}\n", "a.b", `[1, 2]`},
+	} {
+		k, v, ok := decodeSettingsChange([]byte(c.body))
+		if !ok || k != c.key || string(v) != c.value {
+			t.Errorf("%s: %q %s %v", name, k, v, ok)
+		}
+	}
+}

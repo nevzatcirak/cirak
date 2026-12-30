@@ -157,23 +157,44 @@ func (s *settingsService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	writeExtJSON(w, http.StatusOK, map[string]any{"restart_needed": res.RestartNeeded})
 }
 
-// decodeSettingsChange is exactly {"key":"<path>","value":<json>}: both once, nothing else, nothing after the object, a key of the closed shape.
+// decodeSettingsChange is exactly {"key":"<path>","value":<json>}: the names are read token by token and are exactly "key" and "value" (encoding/json would match them without regard to
+// case and keep the last), each once, in either order; nothing else, nothing after the object, a key of the closed shape. A name inside the value is a part of the value.
 func decodeSettingsChange(raw []byte) (string, json.RawMessage, bool) {
-	var v struct {
-		Key   *string          `json:"key"`
-		Value *json.RawMessage `json:"value"`
-	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&v) != nil || v.Key == nil || v.Value == nil || !settingsKeyShape.MatchString(*v.Key) ||
-		bytes.Count(raw, []byte(`"key"`)) != 1 || bytes.Count(raw, []byte(`"value"`)) > 1 {
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 		return "", nil, false
 	}
-	var rest json.RawMessage
-	if dec.Decode(&rest) != io.EOF {
+	var key string
+	var value json.RawMessage
+	var haveKey, haveValue bool
+	for dec.More() {
+		t, err := dec.Token()
+		name, ok := t.(string)
+		if err != nil || !ok {
+			return "", nil, false
+		}
+		switch {
+		case name == "key" && !haveKey:
+			if dec.Decode(&key) != nil {
+				return "", nil, false
+			}
+			haveKey = true
+		case name == "value" && !haveValue:
+			if dec.Decode(&value) != nil {
+				return "", nil, false
+			}
+			haveValue = true
+		default: // another name, a different case of one, or a name again
+			return "", nil, false
+		}
+	}
+	if t, err := dec.Token(); err != nil || t != json.Delim('}') || !haveKey || !haveValue || !settingsKeyShape.MatchString(key) {
 		return "", nil, false
 	}
-	return *v.Key, *v.Value, true
+	if _, err := dec.Token(); err != io.EOF {
+		return "", nil, false
+	}
+	return key, value, true
 }
 
 type settingsSocket struct{ srv *http.Server }
