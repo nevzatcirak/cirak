@@ -139,6 +139,18 @@ func (w *lifecycleWiring) setBindings(rt *workspaceRuntime, b *wsbind.Binder, ma
 // clone size bound of projects.clone_max_bytes, the Docker provider's proof that a container never ran. nil when a part is missing (no provider, no git): then nothing can be seeded and
 // seederWired is false. The source of a seed is never set here: it is the admitted binding.
 func projectSeeder(rt *workspaceRuntime, cfg *projects.Config, gitPath string, uid int) *workspaceSeeder {
+	if rt != nil && cfg != nil && gitPath != "" && uid >= 0 && rt.store != nil {
+		if kp, ok := rt.Provider().(*kubeProvider); ok { // K8S-6 (D197): the clone streams into the pod, the marker is the registry's
+			rf := projects.NewRefresher(cfg, &projects.ExecRunner{Path: gitPath})
+			return kubeSeeder(rt.store, kp, cfg.CloneMaxBytes, rt.state, func(ctx context.Context, name string, rem projects.Remote) (time.Duration, error) {
+				age, err := rf.Refresh(ctx, name, rem)
+				if err != nil {
+					return age, err
+				}
+				return 0, nil
+			})
+		}
+	}
 	if rt == nil || seedProbeOf(rt.Provider()) == nil || cfg == nil || gitPath == "" || uid < 0 {
 		return nil
 	}
