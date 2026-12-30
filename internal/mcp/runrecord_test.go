@@ -150,6 +150,11 @@ func TestAnIdNobodyHoldsReadsNoSessionHistoryHoweverOftenItIsAsked(t *testing.T)
 	if n := f.reads.Load(); n != 1 {
 		t.Errorf("a recorded run read %d histories, want 1", n)
 	}
+	// the first run of a session has no own cost (nothing before it): the answer is built from the records already read, not from a second read for the cost
+	invoke(t, client, "get_execution_status", map[string]any{"execution_id": recRun1}, false)
+	if n := f.reads.Load(); n != 2 {
+		t.Errorf("two recorded runs read %d histories, want 2", n)
+	}
 }
 
 // P3-1: a damaged history is not "not found" with the OpenCode words; the records before the damage are used, and a run that is not found says the record is damaged.
