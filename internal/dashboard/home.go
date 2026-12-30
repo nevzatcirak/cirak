@@ -39,7 +39,7 @@ type homeAgent struct {
 	FaceSrc, Letter string
 	Name, Quiet     string
 	Href            string
-	When, WhenISO   string // "Finished today": the time of its last run, UTC; "Working now": how long ago it last showed life, relative
+	When, WhenISO   string // "Finished today": the time of its last run, UTC; "Working now": how long its run has worked ("14 min"), "" when the start is not known
 }
 
 type homeView struct {
@@ -122,8 +122,6 @@ func homeNeeds(rows []sessionRow) (out []homeNeed, total int) {
 	return out, total
 }
 
-// Working now carries at its right the time of the last sign of life ("3 min ago"), never a run time: the model has no start time of a run, and an invented figure would be worse than none (R2459-C P3-1; D: DESIGN-QUESTION of CONSOLE-FIT-4).
-
 // homeAgents reads the agents of every project through the same read-only source as the Projects pages: those that run now, and those whose last run was today (the page's own clock, UTC), newest first.
 // A source that cannot be read gives neither block.
 func (d *dash) homeAgents(m ProjectPagesModel, now time.Time) (working, finished []homeAgent) {
@@ -147,6 +145,7 @@ func (d *dash) homeAgents(m ProjectPagesModel, now time.Time) (working, finished
 				}
 				switch {
 				case a.Running:
+					v.When = runWords(a.RunStarted, now) // "" when the start is not known: the row says nothing at the right
 					working = append(working, v)
 				case !a.LastRun.IsZero() && a.LastRun.UTC().Format("2006-01-02") == day:
 					v.When, v.WhenISO = a.LastRun.UTC().Format("15:04")+" UTC", a.LastRun.UTC().Format(time.RFC3339)
