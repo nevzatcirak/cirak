@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/i18n"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -250,6 +251,8 @@ type filterNote struct {
 }
 
 type page struct {
+	// Lang is the language of the page (LANG-1), copied from the top bar by decorate.
+	Lang i18n.Lang
 	// FilterNote is set on the Sessions page when the request carries a repository or state filter (rc.6 hotfix).
 	FilterNote *filterNote
 	Title      string

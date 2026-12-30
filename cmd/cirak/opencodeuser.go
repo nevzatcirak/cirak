@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/url"
 	"os"
@@ -122,6 +124,55 @@ func openCodeListeners(rawURL string, read func(string) ([]byte, error)) (uids [
 		return nil, shown, fmt.Sprintf("no listening socket on the port of %s was seen from this host, so who runs the OpenCode server was not checked", shown)
 	}
 	return uids, shown, ""
+}
+
+// openCodeSilent says the kernel's tables SHOW that nothing listens on the port of the OpenCode URL in this network namespace: the URL is a loopback one this check understands, the IPv4
+// table was read, and no row in the listening state has that port, on any local address (a row that cannot be read is "not silent"). It is the one fact DOCKER-7 adds to the answer
+// of the same-uid rule for a Bridge in a container; every other case is still extensionsOwnerGate's.
+func openCodeSilent(rawURL string, read func(string) ([]byte, error)) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || read == nil {
+		return false
+	}
+	port := 80
+	if u.Scheme == "https" {
+		port = 443
+	}
+	if p := u.Port(); p != "" {
+		n, perr := strconv.Atoi(p)
+		if perr != nil || n < 1 || n > 65535 {
+			return false
+		}
+		port = n
+	}
+	if host := strings.ToLower(u.Hostname()); host != "localhost" && (net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback()) {
+		return false // a server elsewhere is not "nothing listens here"
+	}
+	tcp, err := read("tcp")
+	if err != nil || len(tcp) > ocUserTableCap {
+		return false
+	}
+	tcp6, err := read("tcp6")
+	switch {
+	case err == nil && len(tcp6) > ocUserTableCap:
+		return false // a table over the bound is a table that could not be read: not silence
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return false // only "there is no such table" is "no IPv6 here" (FIX-2672, R2672-D P2-1); any other error is a table that could not be read
+	case err != nil:
+		tcp6 = nil
+	}
+	for _, table := range [][]byte{tcp, tcp6} {
+		for _, line := range strings.Split(string(table), "\n") {
+			f := strings.Fields(line)
+			if len(f) < 8 || !strings.HasSuffix(f[0], ":") || f[3] != tcpListen {
+				continue
+			}
+			if _, p, ok := splitHexAddr(f[1]); !ok || p == port {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // openCodeUserFinding answers for the OpenCode server at rawURL: level "warn" when a listening socket on its port is owned by bridgeUID, otherwise "ok" with the

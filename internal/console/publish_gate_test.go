@@ -28,7 +28,7 @@ func TestThePublishingTemplatesRefuseWithoutTheSocketBeingCalled(t *testing.T) {
 		reason string
 	}
 	var cases []tc
-	for _, p := range []struct{ path, body string }{{"/publish/token", pubTokenB}, {"/publish/switch", pubSwitch}, {"/projects/shyntr/publish", pubProjB}, {"/projects/shyntr/publish/forget", pubForget}, {"/projects/shyntr/publish/merge", pubMerge}} {
+	for _, p := range []struct{ path, body string }{{"/publish/token", pubTokenB}, {"/clone-key", pubTokenB}, {"/publish/switch", pubSwitch}, {"/projects/shyntr/publish", pubProjB}, {"/projects/shyntr/publish/forget", pubForget}, {"/projects/shyntr/publish/merge", pubMerge}} {
 		cases = append(cases,
 			tc{p.path + ": no custom header", wreq(p.path, p.body, without("X-Cirak-Console-Action")), 403, "csrf"},
 			tc{p.path + ": another origin", wreq(p.path, p.body, with("Origin", "https://evil.test")), 403, "origin"},
@@ -103,6 +103,8 @@ func TestAnAdmittedPublishingRequestReachesTheProjectsSocketOnlyAndTheValueIsInN
 	}{
 		{"/publish/token", pubTokenB, "/publish/token", "set"},
 		{"/publish/token", `{"action":"clear"}`, "/publish/token", "clear"},
+		{"/clone-key", pubTokenB, "/clone-key", "set"}, // CLONE-KEY: the key for reading private projects
+		{"/clone-key", `{"action":"clear"}`, "/clone-key", "clear"},
 		{"/publish/switch", pubSwitch, "/publish/switch", "on"},
 		{"/publish/switch", `{"on":false}`, "/publish/switch", "off"},
 		{"/projects/shyntr/publish", pubProjB, "/projects/shyntr/publish", "on"},
@@ -159,10 +161,12 @@ func TestOnlyTheTokenBodyCarriesTheValueUpstream(t *testing.T) {
 			t.Errorf("%s: %v", c.path, rig.proj.bodies)
 		}
 	}
-	rig := newWriteGate(t, true)
-	serve(rig.g, wreq("/publish/token", pubTokenB))
-	if rig.proj.count() != 1 || strings.Count(rig.proj.bodies[0], pubTok) != 1 {
-		t.Errorf("token body: %v", rig.proj.bodies)
+	for _, p := range []string{"/publish/token", "/clone-key"} {
+		rig := newWriteGate(t, true)
+		serve(rig.g, wreq(p, pubTokenB))
+		if rig.proj.count() != 1 || strings.Count(rig.proj.bodies[0], pubTok) != 1 {
+			t.Errorf("%s token body: %v", p, rig.proj.bodies)
+		}
 	}
 }
 

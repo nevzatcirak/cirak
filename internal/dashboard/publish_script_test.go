@@ -27,7 +27,7 @@ const document = { getElementById(id) { return els[id] || null; } };
 const window = { location: { reload() { reloads++; } } };
 function fetch(url, opts) {
   calls.push({ url, opts, valueAtCall: els['pub-token'] ? els['pub-token'].value : null });
-  const r = cfg.response || { status: 200, body: '{}' };
+  const r = (!opts || !opts.method) && cfg.pages && cfg.pages[url] !== undefined ? { status: 200, body: cfg.pages[url] } : (cfg.response || { status: 200, body: '{}' });
   if (r.network) { return Promise.reject(new Error('down')); }
   return Promise.resolve({ ok: r.status < 300, status: r.status, text() { return Promise.resolve(r.body); } });
 }
@@ -40,9 +40,9 @@ new Function('document', 'window', 'fetch', 'console', 'setTimeout', src)(docume
     if (e && e.handlers[a.event]) { e.handlers[a.event]({ preventDefault() { prevented++; } }); }
     await new Promise(r => setTimeout(r, 30));
   }
-  const text = {}, hidden = {}, value = {}, shown = {};
-  Object.keys(els).forEach(id => { text[id] = els[id].textContent; hidden[id] = els[id].hidden; value[id] = els[id].value; });
-  console.log(JSON.stringify({ calls, reloads, prevented, bound, text, hidden, value }));
+  const text = {}, hidden = {}, value = {}, checked = {};
+  Object.keys(els).forEach(id => { text[id] = els[id].textContent; hidden[id] = els[id].hidden; value[id] = els[id].value; checked[id] = els[id].checked; });
+  console.log(JSON.stringify({ calls, reloads, prevented, bound, text, hidden, value, checked }));
 })();
 `
 
@@ -61,6 +61,7 @@ type pubRun struct {
 	Text      map[string]string
 	Hidden    map[string]bool
 	Value     map[string]string
+	Checked   map[string]bool
 }
 
 func runPubScript(t *testing.T, cfg map[string]any) pubRun {
@@ -164,9 +165,9 @@ func TestRefusalsAreSaidInPlainWordsAndNeverWithTheBridgesText(t *testing.T) {
 		{400, `{"error_code":"INVALID_INPUT","reason":"classic_token"}`, "classic token"},
 		{400, `{"error_code":"INVALID_INPUT","reason":"bad_expiry"}`, "within a year"},
 		{400, `{"error_code":"INVALID_INPUT","reason":"same_user_unstated"}`, "Both statements"},
-		{403, `{"error_code":"FORBIDDEN","reason":"no_store"}`, "publish.credential_file"},
-		{403, `{"error_code":"FORBIDDEN","reason":"publish_disabled"}`, "publish.enabled"},
-		{500, `{"error_code":"INTERNAL","reason":"store"}`, "could not write its state"},
+		{403, `{"error_code":"FORBIDDEN","reason":"no_store"}`, "no place to keep the key"},
+		{403, `{"error_code":"FORBIDDEN","reason":"publish_disabled"}`, "Publishing is not switched on for this Bridge"},
+		{500, `{"error_code":"INTERNAL","reason":"store"}`, "remove it on the host first"},
 		{502, ``, "cannot reach the Bridge"},
 		{403, `{"reason":"csrf"}`, "Refused (403, csrf)"},
 		{400, `{"reason":"<b>x</b>"}`, "Refused (400)."},
@@ -309,5 +310,98 @@ func TestTheScriptWritesTextContentOnlyAndStaysUnderItsCap(t *testing.T) {
 		if !strings.Contains(js, route) {
 			t.Errorf("the script does not post to %s", route)
 		}
+	}
+}
+
+// PUBLISH-PAGE (#2713): a switch of the list posts the project's own template; a refusal puts it back; the yes to a public repository is one more field of the same post; a saved key shows
+// the way back instead of the script navigating.
+func TestAProjectSwitchOfTheGitHubPagePostsAndAFailurePutsItBack(t *testing.T) {
+	sw := func(checked bool, name string) m {
+		return m{"pub-result": m{}, "pub-sw-0": m{"checked": checked, "attrs": m{"data-pubsw": name}}}
+	}
+	r := runPubScript(t, m{"elements": sw(true, "cirak"), "actions": []m{{"id": "pub-sw-0", "event": "change"}}})
+	if len(r.Calls) != 1 || r.Calls[0].URL != "/projects/cirak/publish" || r.Calls[0].Opts.Method != "POST" || r.Calls[0].Opts.Body != `{"on":true}` || r.Reloads != 1 || r.Text["pub-result"] != "Agents may publish cirak." {
+		t.Errorf("switch on: %+v reloads=%d %q", r.Calls, r.Reloads, r.Text["pub-result"])
+	}
+	r = runPubScript(t, m{"elements": sw(false, "cirak"), "actions": []m{{"id": "pub-sw-0", "event": "change"}}})
+	if len(r.Calls) != 1 || r.Calls[0].Opts.Body != `{"on":false}` {
+		t.Errorf("switch off: %+v", r.Calls)
+	}
+	r = runPubScript(t, m{"elements": sw(true, "cirak"), "response": m{"status": 403, "body": `{"reason":"publish_disabled"}`}, "actions": []m{{"id": "pub-sw-0", "event": "change"}}})
+	if r.Checked["pub-sw-0"] || r.Reloads != 0 || !strings.Contains(r.Text["pub-result"], "Nothing was changed") {
+		t.Errorf("a refused switch stayed on or reloaded: checked=%v reloads=%d %q", r.Checked["pub-sw-0"], r.Reloads, r.Text["pub-result"])
+	}
+	r = runPubScript(t, m{"elements": sw(true, "../etc"), "actions": []m{{"id": "pub-sw-0", "event": "change"}}})
+	if len(r.Calls) != 0 || len(r.Bound["pub-sw-0"]) != 0 {
+		t.Error("a switch with a name outside the closed shape was bound")
+	}
+}
+
+func TestTheYesToAPublicRepositoryIsOneFieldOfThePost(t *testing.T) {
+	yes := func(checked bool) m {
+		return m{"pub-result": m{}, "pub-yes-0": m{"checked": checked, "attrs": m{"data-pubyes": "site"}}}
+	}
+	pages := m{"/settings/publishing/public": `<input id="pub-yes-0" type="checkbox" data-pubyes="site">`}
+	for _, c := range []struct {
+		checked bool
+		body    string
+	}{{true, `{"on":true,"public_ok":true}`}, {false, `{"on":true}`}} {
+		r := runPubScript(t, m{"elements": yes(c.checked), "pages": pages, "actions": []m{{"id": "pub-yes-0", "event": "change"}}})
+		if len(r.Calls) != 2 || r.Calls[0].URL != "/settings/publishing/public" || r.Calls[1].URL != "/projects/site/publish" || r.Calls[1].Opts.Body != c.body {
+			t.Errorf("checked=%v: %+v", c.checked, r.Calls)
+		}
+	}
+}
+
+// FIX-2743 (P3-3): a stale tab never switches a project on: the yes is posted only while the project is on now.
+func TestAStaleYesTabSendsNothingForAProjectThatIsOffNow(t *testing.T) {
+	for _, checked := range []bool{true, false} {
+		els := m{"pub-result": m{}, "pub-yes-0": m{"checked": checked, "attrs": m{"data-pubyes": "site"}}}
+		pages := m{"/settings/publishing/public": `<input id="pub-yes-0" type="checkbox" data-pubyes="other">`}
+		r := runPubScript(t, m{"elements": els, "pages": pages, "actions": []m{{"id": "pub-yes-0", "event": "change"}}})
+		for _, c := range r.Calls {
+			if c.Opts.Method == "POST" {
+				t.Errorf("checked=%v: a POST went out for a project that is off: %+v", checked, c)
+			}
+		}
+		if !strings.Contains(r.Text["pub-result"], "This project is off now") || r.Checked["pub-yes-0"] != !checked {
+			t.Errorf("checked=%v: text %q, box %v", checked, r.Text["pub-result"], r.Checked["pub-yes-0"])
+		}
+	}
+}
+
+func TestASavedKeyShowsTheWayBackAndDoesNotNavigate(t *testing.T) {
+	e := listEls(false, false, m{"token": goodTok, "expires": "2027-01-31"})
+	e["pub-token-form"] = m{"attrs": m{"data-next": "1"}}
+	e["pub-back"] = m{}
+	r := runPubScript(t, m{"elements": e, "actions": []m{{"id": "pub-token-form", "event": "submit"}}})
+	if r.Hidden["pub-back"] || r.Reloads != 0 || len(r.Calls) != 1 {
+		t.Errorf("after a saved key: back hidden=%v reloads=%d calls=%d", r.Hidden["pub-back"], r.Reloads, len(r.Calls))
+	}
+	r = runPubScript(t, m{"elements": listEls(false, false, m{"token": goodTok, "expires": "2027-01-31"}), "actions": []m{{"id": "pub-token-form", "event": "submit"}}})
+	if r.Reloads != 1 {
+		t.Error("a form without data-next no longer reloads")
+	}
+}
+
+// CLONE-KEY: the same script on the page of the key for reading private projects: the form's own action is where the POST goes, for saving and for removing.
+func TestTheReadingKeyFormPostsToItsOwnRouteAndNowhereElse(t *testing.T) {
+	for _, c := range []struct {
+		action, want string
+	}{{"/clone-key", "/clone-key"}, {"/publish/token", "/publish/token"}, {"/other", "/publish/token"}} {
+		e := listEls(false, false, m{"token": goodTok, "expires": "2027-01-31"})
+		e["pub-token-form"] = m{"attrs": m{"action": c.action, "data-next": "1"}}
+		e["pub-back"] = m{}
+		r := runPubScript(t, m{"elements": e, "actions": []m{{"id": "pub-token-form", "event": "submit"}, {"id": "pub-token-clear", "event": "click"}}})
+		if len(r.Calls) == 0 || r.Calls[0].URL != c.want {
+			t.Errorf("form action %q: %+v", c.action, r.Calls)
+		}
+	}
+	e := listEls(false, false, m{})
+	e["pub-token-form"] = m{"attrs": m{"action": "/clone-key", "data-next": "1"}}
+	e["pub-back"] = m{}
+	r := runPubScript(t, m{"elements": e, "actions": []m{{"id": "pub-token-clear", "event": "click"}}})
+	if len(r.Calls) != 1 || r.Calls[0].URL != "/clone-key" || r.Calls[0].Opts.Body != `{"action":"clear"}` {
+		t.Errorf("removing the reading key: %+v", r.Calls)
 	}
 }

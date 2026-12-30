@@ -22,6 +22,9 @@ type ProjectLimit struct {
 	Value       int
 	FromProject bool
 	Ceiling     int
+	// MemoryDefault is, for agents at once only, the default of the workspace's memory when the template says no max_runs (MEMORY-GATE, D224 (2)): one agent per GB, at most 4. 0: the
+	// template says its own value (or another limit).
+	MemoryDefault int
 }
 
 // The six values of the form, in the order of ProjectPageRow.Limits.
@@ -63,6 +66,8 @@ type ProjectPagesModel struct {
 	ArchiveOn bool
 	// Publish (PUB-3) is what the console tells of publishing on this Bridge; nil where publishing is not configured.
 	Publish *PublishPage
+	// ReadKey (CLONE-KEY) is the state of the key for reading private projects; nil where the Bridge has no store for it.
+	ReadKey *ReadKeyPage
 	// Merges (MRG-2) are the requests from Chat that wait for a person's yes, of every project whose merging is set to ask.
 	Merges []ProjectMergeAsk
 }
@@ -100,6 +105,7 @@ type projLimitView struct {
 	Ceiling                string
 	Own                    string // the project's own value for the form: empty when the template's applies
 	Pair                   string // CONSOLE-S3b: "4 GB of 8 GB", the words of a person; the form keeps the raw numbers
+	Hint                   string // MEMORY-GATE: what an empty field gives, beside the field (agents at once that follows the memory); empty: none
 }
 
 // notYetRow is one repository of the old Catalog that is not a registered project: its name and what the Bridge lists of it (CONSOLE-S3b).
@@ -140,14 +146,12 @@ type projPage struct {
 	WsScript    bool           // CONSOLE-S3b: a Stop or Start button is on the page, so it loads dashboard-wsactions.js
 	ArchScript  bool           // AGENT-ARCHIVE-BTN: an archive button is on the page, so it loads dashboard-agents.js
 	PubScript   bool           // PUB-3: the page has a form or a button of the Publishing card, so it loads dashboard-publish.js
-	Pub         *pubListView   // PUB-3: the card of the list page; nil when the Bridge has no publishing
 	OnePub      *pubOneView    // PUB-3: the card of one project's page
 	NoProject   []noProjectRow // CONSOLE-S3: the workspaces bound to no project
 	NotYet      []notYetRow    // CONSOLE-S3b: the repositories of the catalog that are not a project yet
 	Agent       *agentPageView // CONSOLE-S4: the page of one agent
 	TimeScript  bool           // CONSOLE-S4: a <time data-loc> is on the page, so it loads dashboard-time.js
 	MergeScript bool           // MRG-2: the page has the buttons of a request or the merging setting, so it loads dashboard-merge.js
-	PubPage     bool           // CONSOLE-S2: the page is Settings > GitHub publishing (the token and the operator's switch left the list of projects)
 }
 
 const projectReachText = "A raised limit reaches a running workspace at once, and fewer CPUs or processes too. A lower memory waits: it is applied when the workspace is stopped and started again, never under a run that is going. The number of agents at once counts at the next run, in the same container."
@@ -192,12 +196,9 @@ func limitCeiling(i int, l ProjectLimit) string {
 	return s
 }
 
-func (d *dash) projectsHandler(one bool) http.Handler { return d.projectPagesHandler(one, false) }
+func (d *dash) projectsHandler(one bool) http.Handler { return d.projectPagesHandler(one) }
 
-// publishingHandler is Settings > GitHub publishing (CONSOLE-S2): the card of the token and the operator's switch that used to sit under the list of projects.
-func (d *dash) publishingHandler() http.Handler { return d.projectPagesHandler(false, true) }
-
-func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
+func (d *dash) projectPagesHandler(one bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if d.projects == nil {
 			http.NotFound(w, r)
@@ -218,9 +219,6 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 			}
 		}
 		v := projPage{Title: "Projects - Cirak", topBar: d.topBarFor(r.Context(), "projects"), ReachText: projectReachText}
-		if publishing {
-			v.Title, v.topBar = "GitHub publishing - Cirak", d.topBarFor(r.Context(), "publishing")
-		}
 		status := http.StatusOK
 		var m ProjectPagesModel
 		var err error
@@ -265,6 +263,11 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 							InForce: limitInForce(i, l), Source: "from the template", Ceiling: limitCeiling(i, l), Pair: limitPair(i, l)}
 						if i == limWorkspaces {
 							lv.Source = "the default"
+						}
+						if i == limRuns && l.MemoryDefault > 0 {
+							mem := limitPair(limMemory, ProjectLimit{Value: row.Limits[limMemory].Value})
+							lv.Source = "the default for " + mem + " of memory"
+							lv.Hint = "Empty: one agent per GB of the workspace's memory, at most 4 (" + strconv.Itoa(clampInt(l.MemoryDefault, 0, 16)) + " for " + mem + ")."
 						}
 						if l.FromProject {
 							lv.Source = "set for this project"
@@ -320,15 +323,8 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 						Summary: listCounts(row, d.now())})
 				}
 				v.Empty = len(v.Cards) == 0
-				if !publishing {
-					v.NoProject = d.noProjectRows(r.Context())
-					v.NotYet = d.notAProjectYet(r.Context(), m.Rows)
-				}
-				if publishing {
-					v.PubPage = true
-					v.Pub = pubListViewOf(m.Publish, m.FormOn)
-					v.PubScript = v.Pub != nil && v.Pub.FormOn
-				}
+				v.NoProject = d.noProjectRows(r.Context())
+				v.NotYet = d.notAProjectYet(r.Context(), m.Rows)
 			}
 		}
 		var buf bytes.Buffer
@@ -343,9 +339,9 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 	})
 }
 
-var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "wsacts"}}{{with .}}<p class="ws-acts">{{if .Stop}}<button class="btn" type="button" data-act="stop" data-ws="{{.ID}}" data-name="{{.Name}}" data-running="{{.Running}}">{{if .Label}}{{.Label}}{{else}}Stop{{end}}</button> <button class="btn" type="button" data-act="stop-anyway" data-ws="{{.ID}}" data-name="{{.Name}}" hidden>Stop anyway</button>{{end}}{{if .Start}}<button class="btn" type="button" data-act="start" data-ws="{{.ID}}" data-name="{{.Name}}">Start</button>{{end}} <span class="label" data-out role="status"></span></p>
+var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).Parse(`{{define "wsacts"}}{{with .}}<p class="ws-acts">{{if .Stop}}<button class="btn" type="button" data-act="stop" data-ws="{{.ID}}" data-name="{{.Name}}" data-running="{{.Running}}">{{if .Label}}{{.Label}}{{else}}Stop{{end}}</button> <button class="btn" type="button" data-act="stop-anyway" data-ws="{{.ID}}" data-name="{{.Name}}" hidden>Stop anyway</button>{{end}}{{if .Start}}<button class="btn" type="button" data-act="start" data-ws="{{.ID}}" data-name="{{.Name}}">Start</button>{{end}} <span class="label" data-out role="status"></span></p>
 {{end}}{{end}}<!doctype html>
-<html lang="en">
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -354,13 +350,10 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 <script src="/theme.js"></script>
 </head>
 <body>
-<a class="skip" href="#content">Skip to content</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+<a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
-{{if .PubPage}}<h1 id="h-main">GitHub publishing</h1>
-{{if .Note}}<div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
-{{else}}{{template "pubListCard" .}}{{end}}
-{{else if .Note}}<h1 id="h-main">Projects</h1>
+{{if .Note}}<h1 id="h-main">Projects</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
 {{else if .Agent}}{{with .Agent}}{{if .Tab}}<p class="back"><a href="{{.Href}}">{{.Name}}</a></p>
 <h1 id="h-main" class="agent-big">{{.ChangesTitle}}</h1>
@@ -407,7 +400,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 <fieldset>
 <legend>Change the limits</legend>
 <p class="label">Leave a field empty, or 0, to use the template's own value.</p>
-{{range .One.Limits}}<div class="field"><label for="{{.Id}}">{{.Label}}{{if .Unit}} ({{.Unit}}){{end}}</label><input id="{{.Id}}" name="{{.Field}}" type="number" inputmode="numeric" min="0" step="1" value="{{.Own}}" autocomplete="off" class="input"></div>
+{{range .One.Limits}}<div class="field"><label for="{{.Id}}">{{.Label}}{{if .Unit}} ({{.Unit}}){{end}}</label><input id="{{.Id}}" name="{{.Field}}" type="number" inputmode="numeric" min="0" step="1" value="{{.Own}}" autocomplete="off" class="input"{{if .Hint}} aria-describedby="{{.Id}}-hint"{{end}}>{{if .Hint}}<p class="label" id="{{.Id}}-hint">{{.Hint}}</p>{{end}}</div>
 {{end}}<p><button class="btn btn--primary" type="submit" id="pl-go" hidden>Save the limits</button></p>
 </fieldset>
 </form>
@@ -448,7 +441,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{end}}</ul>
 {{end}}</details>
 {{end}}{{end}}</section>
-{{if and .Workspaces (not .Note) (not .One) (not .Agent) (not .PubPage)}}<p class="foot label" id="projects-foot"><a href="/workspaces">Workspaces</a></p>
+{{if and .Workspaces (not .Note) (not .One) (not .Agent)}}<p class="foot label" id="projects-foot"><a href="/workspaces">Workspaces</a></p>
 {{end}}</main>
 {{if .Script}}<script src="/{{.ScriptName}}"></script>
 {{end}}{{if .TimeScript}}<script src="/` + scriptTime + `"></script>
@@ -556,7 +549,7 @@ func (d *dash) attachWorkspaceControls(ctx context.Context, ws []projWSView) boo
 		if a := workspaceActs(r, m.ActionsOn, ws[i].Name); a != nil {
 			ws[i].Acts, script = a, true
 		}
-		if st, _ := workspaceStateOf(r); st.Label == "Running" && d.wsCodeLink != nil {
+		if st, _ := workspaceStateOf(r); st.Label == "Running" && r.Editor && d.wsCodeLink != nil {
 			if href, ok := d.wsCodeLink(ws[i].WID); ok {
 				ws[i].EditorHref = href
 			}

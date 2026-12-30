@@ -66,7 +66,7 @@ func (d *dash) accountHandler() http.Handler {
 			v.Rows = append(v.Rows, accountRow{Name: "Signed in as", Value: capText(who, 60)})
 			v.Rows = append(v.Rows, accountRow{Name: "Through", Value: through})
 		}
-		if h := capText(r.Host, 80); h != "" {
+		if h := capText(hostWords(r.Host), 80); h != "" {
 			v.Rows = append(v.Rows, accountRow{Name: "On", Value: h})
 		}
 		v.Rows = append(v.Rows, accountRow{Name: "You may", Value: "See and change everything"}) // ADR-044's role, today the one fixed owner
@@ -91,8 +91,8 @@ func (d *dash) accountHandler() http.Handler {
 	})
 }
 
-var accountTemplate = template.Must(template.New("account").Parse(`<!doctype html>
-<html lang="en">
+var accountTemplate = template.Must(template.New("account").Funcs(langFuncs).Parse(`<!doctype html>
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -101,18 +101,29 @@ var accountTemplate = template.Must(template.New("account").Parse(`<!doctype htm
 <script src="/theme.js"></script>
 </head>
 <body>
-<a class="skip" href="#content">Skip to content</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap account">
+<a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap account"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 <div class="agent-top"><p class="back"><a href="/">Back to home</a></p>
 <header class="agent-head"><span class="who-sq who-big" aria-hidden="true">{{.Initials}}</span><div><h1 id="h-main" class="agent-big">{{.Name}}</h1><p class="agent-line">{{.Role}}</p></div></header></div>
-<ul class="srows">{{range .Rows}}<li><div class="srow"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></div></li>
+<ul class="srows facts">{{range .Rows}}<li><div class="srow"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></div></li>
 {{end}}</ul>
-<ul class="srows">{{range .Links}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></a></li>
+<ul class="srows acts">{{range .Links}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></a></li>
 {{end}}</ul>
+<section class="account-lang" aria-labelledby="h-lang" lang="{{.Lang}}"><h2 id="h-lang" class="home-h">{{t .Lang "account.lang.h"}}</h2><p class="label">{{t .Lang "account.lang.pick"}}</p>
+<form method="post" action="/account/language"><p class="need-acts"><button class="btn{{if eq .Lang "en"}} btn--primary{{end}}" type="submit" name="lang" value="en" lang="en"{{if eq .Lang "en"}} aria-current="true"{{end}}>{{t .Lang "account.lang.en"}}</button> <button class="btn{{if eq .Lang "tr"}} btn--primary{{end}}" type="submit" name="lang" value="tr" lang="tr"{{if eq .Lang "tr"}} aria-current="true"{{end}}>{{t .Lang "account.lang.tr"}}</button> <button class="btn" type="submit" name="lang" value="auto">{{t .Lang "account.lang.auto"}}</button></p></form>
+<p class="label">{{t .Lang "account.lang.time"}}</p></section>
 {{if .SignOut}}<p><a class="btn" href="{{.SignOut}}">Sign out</a></p>{{else if .Note}}<p class="label">{{.Note}}</p>{{end}}
 </section>
 </main>
 </body>
 </html>
 `))
+
+// hostWords is the host as the account page says it: no port when it is the https port.
+func hostWords(h string) string {
+	if strings.HasSuffix(h, ":443") {
+		return strings.TrimSuffix(h, ":443")
+	}
+	return h
+}

@@ -424,10 +424,27 @@ func strictObject(data []byte, allowed []string, anyKey bool) (map[string]json.R
 	return out, nil
 }
 
-// RunsLimit is the number of runs of one workspace that may run at the same time: max_runs, or DefaultMaxRuns when the template does not say.
-func (t Template) RunsLimit() int {
+// RunsLimit is the number of runs of one workspace that may run at the same time: max_runs, or, when the template does not say, the default of its own memory (RunsFor).
+func (t Template) RunsLimit() int { return t.RunsLimitFor(t.MemoryMiB) }
+
+// RunsLimitFor is RunsLimit for a workspace that has memMiB of memory (a project's own memory under this template): max_runs when the template says it, else RunsFor(memMiB).
+func (t Template) RunsLimitFor(memMiB int) int {
 	if t.MaxRuns < 1 {
-		return DefaultMaxRuns
+		return RunsFor(memMiB)
 	}
 	return t.MaxRuns
+}
+
+// RunMemoryMiB is the memory one run of an agent is counted with (MEMORY-GATE, D224 (2), task #2774): the default of "agents at once" gives each agent this much of the workspace's
+// memory, and a run starts only while the host (and, beside other runs, the workspace) has this much free. A Claude Code run with a test or a build of a middle-sized project needs about
+// that; four agents in a 2 GB workspace (the old default of four whatever the memory) filled a 7.7 GB host's memory and swap on 30 December.
+const RunMemoryMiB = 1024
+
+// RunsFor is the default of "agents at once" for a workspace with memMiB of memory: one agent per RunMemoryMiB, at least one, at most DefaultMaxRuns (2 GB: two, 4 GB and more: four).
+// A memory that is not known (zero or less) keeps DefaultMaxRuns, the default before MEMORY-GATE.
+func RunsFor(memMiB int) int {
+	if memMiB <= 0 {
+		return DefaultMaxRuns
+	}
+	return min(max(memMiB/RunMemoryMiB, 1), DefaultMaxRuns)
 }
