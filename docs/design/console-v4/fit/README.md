@@ -135,3 +135,6 @@ Still different: Memory and Processor are read-only text, not fields; no buttons
 
 ### HOME-FIT-2 (task #2702)
 `account/Home-*` and `account/Account-*` retaken: 12px above and 16px below "Copy this sentence" in its box; the person's square light with dark letters (white on the account page's tinted head); the account page's facts (light, not bold labels, 40px rows, no link, "On" without :443), a gap, then the rows that open something in bold; a Home row of an agent that has said nothing shows its kind of work ("Tests").
+
+### The question of a button, in the page (task #2751, CONFIRM-IN-PAGE, D219 (7))
+`confirm/`: an agent's page with the Stop question (phone and desktop, light; phone and desktop dark) and the state after Escape ("login-keycloak was not stopped.", the button back and focused). The pictures were taken with `window.confirm` replaced by a function that throws, as in a browser that blocks the window: nothing breaks. The same question (one sentence, "Stop"/"Keep it running" and its sisters) stands for Stop anyway, Clear downloads, Delete a secret and Clear the OpenCode body; only Stop is pictured. Not compared pixel by pixel with an approved file (none exists for the question).

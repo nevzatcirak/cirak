@@ -452,7 +452,8 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 {{end}}</main>
 {{if .Script}}<script src="/{{.ScriptName}}"></script>
 {{end}}{{if .TimeScript}}<script src="/` + scriptTime + `"></script>
-{{end}}{{if .WsScript}}<script src="/` + scriptWsActions + `"></script>
+{{end}}{{if .WsScript}}<script src="/` + scriptAsk + `"></script>
+<script src="/` + scriptWsActions + `"></script>
 {{end}}{{if .ArchScript}}<script src="/` + scriptAgents + `"></script>
 {{end}}{{if .PubScript}}<script src="/` + scriptPublish + `"></script>
 {{end}}{{if .MergeScript}}<script src="/` + scriptMerge + `"></script>

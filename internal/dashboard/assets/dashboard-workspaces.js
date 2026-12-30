@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  // Clear downloads (A12) and Remove workspace (A14, FIX-2063; body {"confirm":ID}); the Bridge checks again.
+  // Clear downloads (A12), Remove workspace (A14).
   var ID = /^ws_[a-z2-7]{26}$/;
   function post(id, verb, out, btn, ok, words, none, cmd) {
     var body = verb === 'remove' ? '{"confirm":"' + id + '"}' : '{}';
@@ -41,9 +41,10 @@
         workspace_unknown: 'The Bridge no longer knows this workspace.'
       };
       b.addEventListener('click', function () {
-        if (!window.confirm('Clear the downloads of ' + name + ' (' + size + ')? Its tools download them again on their next run. Nothing else of the workspace is removed.')) { return; }
-        out.textContent = 'Clearing...';
-        post(id, 'clear-cache', out, b, 'Cleared. Reloading...', words, 'The console did not answer. Nothing was cleared.', 'cirak workspace cache clear');
+        window.cirakAsk(b, 'Clear the downloads of ' + name + ' (' + size + ')? Its tools download them again on their next run. Nothing else of the workspace is removed.', 'Clear', 'The downloads were not cleared.', out, function () {
+          out.textContent = 'Clearing...';
+          post(id, 'clear-cache', out, b, 'Cleared. Reloading...', words, 'The console did not answer. Nothing was cleared.', 'cirak workspace cache clear');
+        }, 'Keep them');
       });
     }
   }

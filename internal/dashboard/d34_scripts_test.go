@@ -257,7 +257,7 @@ func TestD34PageScriptsUseOnlyTheCoreExports(t *testing.T) {
 	for _, name := range allScripts {
 		raw, _ := os.ReadFile("assets/" + name)
 		for _, g := range regexp.MustCompile(`window\.(\w+)\s*=[^=]`).FindAllStringSubmatch(string(raw), -1) {
-			if g[1] != "cirakDash" {
+			if g[1] != "cirakDash" && !(g[1] == "cirakAsk" && name == scriptAsk) { // CONFIRM-IN-PAGE: the one question function, only from its own script
 				t.Errorf("%s assigns window.%s", name, g[1])
 			}
 		}

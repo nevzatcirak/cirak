@@ -523,8 +523,10 @@ var workspacesTemplate = template.Must(template.Must(template.New("ws").Parse(`{
 {{end}}</div>
 {{end}}{{if .More}}<p class="label">{{.MoreText}}</p>{{end}}{{end}}</section>
 </main>
-{{if .One}}{{if .One.Script}}<script src="/` + scriptWorkspaces + `"></script>
-{{end}}{{end}}{{if .Script}}<script src="/` + scriptWsActions + `"></script>
+{{if .One}}{{if .One.Script}}<script src="/` + scriptAsk + `"></script>
+<script src="/` + scriptWorkspaces + `"></script>
+{{end}}{{end}}{{if .Script}}<script src="/` + scriptAsk + `"></script>
+<script src="/` + scriptWsActions + `"></script>
 {{end}}</body>
 </html>
 `))

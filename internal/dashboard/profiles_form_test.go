@@ -97,7 +97,7 @@ const pfNodeHarness = `
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const cfg = JSON.parse(process.argv[3]);
-const calls = [], timers = []; let reloads = 0;
+const calls = [], timers = [], asked = []; let reloads = 0;
 function el(id, attrs, value) {
   return { id, attrs: attrs || {}, value: value === undefined ? '' : value, hidden: !!(attrs && attrs.hidden), disabled: false, textContent: '', handlers: {}, selectionStart: 0, selectionEnd: 0,
     setRangeText(t, s0, e0) { this.value = this.value.slice(0, s0) + t + this.value.slice(e0); },
@@ -109,7 +109,7 @@ for (const id of Object.keys(cfg.els)) { els[id] = el(id, cfg.els[id].attrs, cfg
 for (const id of Object.keys(cfg.caret || {})) { els[id].selectionStart = els[id].selectionEnd = cfg.caret[id]; }
 const dels = (cfg.deletes || []).map(n => el('del-' + n, { 'data-delete': n, hidden: true }));
 const document = { getElementById(id) { return els[id] || null; }, querySelectorAll(sel) { return sel === 'button[data-delete]' ? dels : []; } };
-const window = { location: { reload() { reloads++; } }, confirm() { return cfg.confirm !== false; }, setTimeout(f, ms) { timers.push(ms); if (cfg.fireTimers) { f(); } } };
+const window = { location: { reload() { reloads++; } }, cirakAsk(btn, q, yes, said, o, go) { asked.push(q + ' | ' + yes); if (cfg.confirm !== false) { go(); } else { o.textContent = said; } }, setTimeout(f, ms) { timers.push(ms); if (cfg.fireTimers) { f(); } } };
 function fetch(url, opts) {
   calls.push({ url, opts });
   if (cfg.network) { return Promise.reject(new Error('down')); }
@@ -127,7 +127,7 @@ new Function('document', 'window', 'fetch', 'console', src)(document, window, fe
   const snap = {};
   for (const id of Object.keys(els)) { snap[id] = { value: els[id].value, text: els[id].textContent, hidden: els[id].hidden, disabled: els[id].disabled }; }
   for (const d of dels) { snap[d.id] = { value: '', text: '', hidden: d.hidden, disabled: d.disabled }; }
-  console.log(JSON.stringify({ calls, timers, reloads, prevented: ev.prevented, handled: !!h, els: snap, logged }));
+  console.log(JSON.stringify({ calls, timers, asked, reloads, prevented: ev.prevented, handled: !!h, els: snap, logged }));
 })();
 `
 
@@ -140,6 +140,7 @@ type pfRun struct {
 		}
 	}
 	Reloads            int
+	Asked              []string
 	Timers             []int
 	Prevented, Handled bool
 	Els                map[string]struct {
@@ -272,8 +273,8 @@ func TestDeletingASecretAsksFirst(t *testing.T) {
 		t.Errorf("run %s", r.raw)
 	}
 	r = runProfileScript(t, map[string]any{"els": els, "deletes": []string{"github_token"}, "target": "del-github_token", "event": "click", "confirm": false, "status": 200, "body": `{}`})
-	if len(r.Calls) != 0 {
-		t.Errorf("a declined delete was sent: %s", r.raw)
+	if len(r.Calls) != 0 || len(r.Asked) != 1 || r.Asked[0] != "Delete the secret github_token of profile default? | Delete" || r.Els["pf-result"].Text != "The secret github_token was not deleted." {
+		t.Errorf("a declined delete was sent, or did not say so: %s", r.raw)
 	}
 }
 
@@ -386,8 +387,8 @@ func TestTheEditorSavesTheBodyWithTheVersionAsItsParse(t *testing.T) {
 	r = runProfileScript(t, map[string]any{"els": ocEls(ocGoodBody), "target": "pf-occlear", "event": "click", "status": 200, "body": `{}`})
 	pinnedPost(t, r, "/profiles/default/opencode", `{"version":4,"body":null}`)
 	r = runProfileScript(t, map[string]any{"els": ocEls(ocGoodBody), "target": "pf-occlear", "event": "click", "confirm": false, "status": 200, "body": `{}`})
-	if len(r.Calls) != 0 {
-		t.Errorf("a declined clear sent a request: %s", r.raw)
+	if len(r.Calls) != 0 || len(r.Asked) != 1 || r.Asked[0] != "Clear the OpenCode body of profile default? | Clear" || r.Els["pf-ocmsg"].Text != "The OpenCode body was not cleared." {
+		t.Errorf("a declined clear sent a request, or did not say so: %s", r.raw)
 	}
 	// a body that is not JSON sends nothing and says so next to the field
 	r = runProfileScript(t, map[string]any{"els": ocEls(`{"model": `), "target": "pf-oc", "status": 200, "body": `{}`})
