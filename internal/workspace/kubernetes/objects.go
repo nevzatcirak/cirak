@@ -33,6 +33,7 @@ const (
 	ComponentProxy     = "egress-proxy"
 	ComponentStorage   = "workspace-storage"
 	ComponentSecret    = "workspace-credential"
+	ComponentSettings  = "workspace-settings"
 )
 
 // WorkDir is where the claim is mounted in the workspace pod: the Docker provider's /work.
@@ -52,6 +53,26 @@ func podName(id workspace.ID) string    { return "ws-" + string(id)[3:] }
 func proxyName(id workspace.ID) string  { return podName(id) + "-proxy" }
 func claimName(id workspace.ID) string  { return podName(id) + "-work" }
 func secretName(id workspace.ID) string { return podName(id) + "-proxy" }
+
+// settingsName is the workspace's pinned files (K8S-5): settings.json and the git configuration, mounted read-only.
+func settingsName(id workspace.ID) string { return podName(id) + "-claude" }
+
+const (
+	// HomeDir is the workspace user's home, as in a Docker workspace; an emptyDir, so any image works.
+	HomeDir = "/home/ws"
+	// ClaudeDir is the CLI's configuration directory: the claim's claude/ (transcripts and the CLI's own state live on the claim, never in the Bridge: D185).
+	ClaudeDir = HomeDir + "/.claude"
+	claimRoot = "/claim" // where the prepare step sees the claim
+)
+
+// settingsData is what the settings Secret holds: settings.json as a Docker workspace starts with it (empty) and the git configuration of D133.
+func settingsData() map[string]string {
+	return map[string]string{"settings.json": "", "gitconfig": docker.GitConfigText}
+}
+
+func settingsBody(id workspace.ID, bridge string) map[string]any {
+	return map[string]any{"apiVersion": "v1", "kind": "Secret", "type": "Opaque", "metadata": meta(settingsName(id), labels(id, bridge, ComponentSettings), nil), "stringData": settingsData()}
+}
 
 // PasswordEnv is the variable both pods read the workspace's credential from, out of its Secret (D195 (3)): the proxy checks it, the workspace sends it. Its value is never in a
 // pod's spec, only the Secret's name.
@@ -177,7 +198,7 @@ func workspaceBody(id workspace.ID, bridge string, cfg Config, t workspace.Templ
 	if mem <= 0 {
 		mem = 1024
 	}
-	env := []map[string]any{envOf("HOME=" + WorkDir)}
+	env := []map[string]any{envOf("HOME=" + HomeDir), envOf("CLAUDE_CONFIG_DIR=" + ClaudeDir), envOf("GIT_CONFIG_GLOBAL=" + docker.GitConfigPath)}
 	var ann map[string]string
 	if proxyIP != "" {
 		// the credential comes from the Secret and is put in the URL by the kubelet's $(VAR) expansion: the pod's spec names the variable, never the value. Inside the running
@@ -186,14 +207,28 @@ func workspaceBody(id workspace.ID, bridge string, cfg Config, t workspace.Templ
 		env = append(env, secretEnv(id), envOf("HTTPS_PROXY="+p), envOf("https_proxy="+p))
 		ann = map[string]string{AnnotationProxy: proxyIP}
 	}
+	// K8S-5: the claim's work/ is /work and its claude/ is the CLI's directory; the pinned files lie read-only over it, from the workspace's own Secret
 	c := map[string]any{"name": "workspace", "image": t.Image, "workingDir": WorkDir, "env": env, "securityContext": restricted(false), "resources": resources(cpus*1000, mem),
-		"volumeMounts": []map[string]any{{"name": "work", "mountPath": WorkDir}}}
+		"volumeMounts": []map[string]any{
+			{"name": "work", "mountPath": WorkDir, "subPath": "work"},
+			{"name": "home", "mountPath": HomeDir},
+			{"name": "work", "mountPath": ClaudeDir, "subPath": "claude"},
+			{"name": "settings", "mountPath": ClaudeDir + "/settings.json", "subPath": "settings.json", "readOnly": true},
+			{"name": "settings", "mountPath": docker.GitConfigPath, "subPath": "gitconfig", "readOnly": true},
+		}}
 	if len(cfg.Command) > 0 {
 		c["command"] = cfg.Command
 	}
 	s := podSpecBase(WorkspaceUID, cfg.RuntimeClass)
 	s["containers"] = []map[string]any{c}
-	s["volumes"] = []map[string]any{{"name": "work", "persistentVolumeClaim": map[string]any{"claimName": claimName(id)}}}
+	// the prepare step makes the claim's two directories as the workspace's user: a subPath the kubelet made would be root's on a volume that does not apply fsGroup
+	s["initContainers"] = []map[string]any{{"name": "prepare", "image": t.Image, "command": []string{"mkdir", "-p", claimRoot + "/work", claimRoot + "/claude"},
+		"securityContext": restricted(false), "resources": proxyResources(), "volumeMounts": []map[string]any{{"name": "work", "mountPath": claimRoot}}}}
+	s["volumes"] = []map[string]any{
+		{"name": "work", "persistentVolumeClaim": map[string]any{"claimName": claimName(id)}},
+		{"name": "home", "emptyDir": map[string]any{"sizeLimit": "1Gi"}},
+		{"name": "settings", "secret": map[string]any{"secretName": settingsName(id), "defaultMode": 0o444}},
+	}
 	return map[string]any{"apiVersion": "v1", "kind": "Pod", "metadata": meta(podName(id), labels(id, bridge, ComponentWorkspace), ann), "spec": s}
 }
 

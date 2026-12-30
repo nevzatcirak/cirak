@@ -89,7 +89,7 @@ func TestFit2TheChangesTabListsTheFilesWithTheirCountsAndNoDiff(t *testing.T) {
 	body := fit2Get(t, fit2Source(fit2Model()), s4Agents(), Options{}, "/projects/login-keycloak/main/kindi?tab=changes")
 	for _, want := range []string{
 		`<span class="hrow-text">internal/refusal.go</span><span class="hrow-when">&#43;24 −6</span>`,
-		`<span class="hrow-text">internal/refusal_test.go</span><span class="hrow-when">&#43;88 −0</span>`,
+		`<span class="hrow-text">internal/refusal_test.go</span><span class="hrow-when">&#43;88</span>`,
 		`<span class="hrow-text">x.go</span></li>`, // an edit that could not be counted has no counts, never "+0 −0"
 		`<h1 id="h-main" class="agent-big">Kindi changed 3 files</h1>`, `<p class="back"><a href="/projects/login-keycloak/main/kindi">Kindi</a></p>`,
 		`<p class="agent-sum">Sign-in works. A second person is refused, as it should be.</p>`, // CONSOLE-FIT-3: C-Changes has the agent's own summary under the title
@@ -258,7 +258,7 @@ func TestFit2WordsOfTimeAndCounts(t *testing.T) {
 	for _, c := range []struct {
 		fc   FileChange
 		want string
-	}{{FileChange{Edits: 1, Added: 3, Removed: 1}, "+3 −1"}, {FileChange{Writes: 1, Added: 9}, "+9 −0"}, {FileChange{Edits: 1, Writes: 1, Added: 9, Removed: 2}, "+9 −2"},
+	}{{FileChange{Edits: 1, Added: 3, Removed: 1}, "+3 −1"}, {FileChange{Writes: 1, Added: 9}, "+9"}, {FileChange{Edits: 1, Writes: 1, Added: 9, Removed: 2}, "+9 −2"},
 		{FileChange{Edits: 2, Unreadable: 2}, ""}, {FileChange{Edits: 2, Unreadable: 1, Added: 1}, "+1 −0"}} {
 		if got := changeValue(c.fc); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.fc, got, c.want)
@@ -287,5 +287,32 @@ func TestFit2TheStopSaysTheAgentsNameOnlyWhenItIsAllThatStops(t *testing.T) {
 	// no button and no editor: no footer
 	if p := fit2Get(t, NullSource{}, m, Options{}, "/projects/login-keycloak/main/kindi"); strings.Contains(p, "agent-acts") {
 		t.Error("an empty footer")
+	}
+}
+
+// FIX-2665 (R2665-A P3-1): the words read on the host are cleaned, redacted and cut by the page; the raw text never reaches it, and the fixed bootstrap prompt is not "what it was asked".
+func TestTheLastWordsOfAStoppedAgentAreCleanedRedactedAndCut(t *testing.T) {
+	d := fit2Dash(t)
+	long := strings.Repeat("word ", 400)
+	w := d.agentWorkFromLast(AgentLast{Asked: "write to bob@example.com\x1b[31m now\x00", Answer: "line1\n\n  line2\nline3\nline4\nline5\nline6"})
+	if w == nil {
+		t.Fatal("no work")
+	}
+	for _, bad := range []string{"bob@example.com", "\x1b", "\x00", "\n"} {
+		if strings.Contains(w.Asked, bad) || strings.Contains(w.Answer, bad) {
+			t.Errorf("%q survived: asked %q answer %q", bad, w.Asked, w.Answer)
+		}
+	}
+	if !strings.HasSuffix(w.Answer, "…") || strings.Contains(w.Answer, "line5") {
+		t.Errorf("not cut at the lines: %q", w.Answer)
+	}
+	if lw := d.agentWorkFromLast(AgentLast{Answer: long}); lw == nil || len([]rune(lw.Answer)) > agentAnswerRunes+1 || !strings.HasSuffix(lw.Answer, "…") {
+		t.Errorf("not cut at the runes")
+	}
+	if bw := d.agentWorkFromLast(AgentLast{Asked: bootstrapPromptText + " and more", Answer: ""}); bw != nil {
+		t.Errorf("the bootstrap prompt was shown as a question: %+v", bw)
+	}
+	if nw := d.agentWorkFromLast(AgentLast{Asked: " \n ", Answer: "\n"}); nw != nil {
+		t.Errorf("blank words gave work: %+v", nw)
 	}
 }

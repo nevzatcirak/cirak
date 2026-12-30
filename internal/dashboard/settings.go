@@ -243,6 +243,16 @@ func (d *dash) settingsHandler() http.Handler {
 			}
 			v.Rows = append(v.Rows, settingsRow{ID: "set-accounts", Name: "Accounts for agents", Value: val, Href: profilesRoute})
 		}
+		if d.machines != nil {
+			val := "Could not be read just now"
+			if ms, err := d.machines.Machines(ctx); err == nil {
+				val = "None yet"
+				if len(ms) > 0 {
+					val = plural(len(ms), "machine", "machines")
+				}
+			}
+			v.Rows = append(v.Rows, settingsRow{ID: "set-machines", Name: "Machines", Value: val, Href: machinesRoute})
+		}
 		if d.workerAdd != nil {
 			v.Rows = append(v.Rows, settingsRow{ID: "set-workers", Name: "Workers", Value: "Add one", Href: workerAddPath})
 		}
