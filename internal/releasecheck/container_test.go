@@ -743,7 +743,9 @@ func TestTheReadmeAndTheContainerPageSayWhatTheDockerWayIsAndHowToUpgradeIt(t *t
 			t.Errorf("the README's Docker section lacks %q", want)
 		}
 	}
-	if n := strings.Count(sec[strings.Index(sec, "```sh"):strings.LastIndex(sec, "```")], "\n") - 1; n != 3 {
+	first := sec[strings.Index(sec, "```sh"):]
+	first = first[:strings.Index(first[5:], "```")+5] // the first block only: the way with workspaces has its own
+	if n := strings.Count(first, "\n") - 1; n != 3 {
 		t.Errorf("the README's block has %d command lines, want 3 (the steps are three)", n)
 	}
 	doc := strings.Join(strings.Fields(read(t, containerDoc)), " ")

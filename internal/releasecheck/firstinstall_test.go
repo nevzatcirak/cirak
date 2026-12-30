@@ -49,7 +49,7 @@ func newFI(t *testing.T) *fi {
 	say := `echo "` + `$(basename "$0") $*" >> "` + f.log + `"` + "\n"
 	// sudo writes down what it was asked and runs nothing, with two exceptions that only touch the test's own directories: `install` (without the owner and group options, which a test cannot give) and `test`
 	// (answered from a state file). The world's answers are files named state.* in the bin directory.
-	fake("sudo", `echo "sudo $*" >> "`+f.log+`"
+	fake("sudo", `[ "$1" = test ] || echo "sudo $*" >> "`+f.log+`"
 case "$1" in
 test) [ "$2" = -S ] && [ -f "`+f.bin+`/state.daemon" ] && exit 0; exit 1;;
 install)
@@ -57,13 +57,15 @@ install)
   while [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2;; *) out="$out $1"; shift;; esac; done
   last=""; for a in $out; do last="$a"; done
   case "$last" in `+f.dir+`/*|`+filepath.Dir(f.data)+`/*) exec /usr/bin/install $out;; esac;;
+*) [ -x "`+f.bin+`/$1" ] && exec "$@";; # the fakes of the world's commands (useradd, systemctl, ...) change the fake world as the real ones would
 esac
 exit 0
 `)
-	fake("apt-get", say+"exit 0\n")
+	fake("apt-get", say+`touch "`+f.bin+`/state.packages"; exit 0`+"\n")
+	fake("dpkg-query", `[ -f "`+f.bin+`/state.packages" ]`+"\n")
 	fake("useradd", say+`echo 1005 > "`+f.bin+`/state.id.cirakws"; echo "cirakws:x:1005:1005::/home/cirakws:/bin/bash" > "`+f.bin+`/state.passwd.cirakws"; exit 0`+"\n")
 	fake("userdel", say+"exit 0\n")
-	fake("loginctl", say+"exit 0\n")
+	fake("loginctl", `case "$1" in show-user) cat "`+f.bin+`/state.linger" 2>/dev/null;; *) echo "loginctl $*" >> "`+f.log+`"; [ "$1" = enable-linger ] && echo Linger=yes > "`+f.bin+`/state.linger";; esac; exit 0`+"\n")
 	fake("systemctl", say+"exit 0\n")
 	fake("setfacl", say+"exit 0\n")
 	fake("systemd-tmpfiles", say+"exit 0\n")
@@ -71,8 +73,8 @@ exit 0
 	fake("dockerd-rootless-setuptool.sh", say+"exit 0\n")
 	fake("getent", `f="`+f.bin+`/state.$1.$2"; [ -f "$f" ] && cat "$f" && exit 0; exit 2`+"\n")
 	fake("sysctl", `f="`+f.bin+`/state.sysctl"; [ -f "$f" ] && cat "$f" && exit 0; echo 0`+"\n")
-	fake("id", `case "$1" in -u) [ -z "$2" ] && echo 1000 && exit 0; f="`+f.bin+`/state.id.$2"; [ -f "$f" ] && cat "$f" && exit 0; exit 1;; -g) f="`+f.bin+`/state.id.$2"; [ -f "$f" ] && cat "$f" && exit 0; exit 1;; *) exec /usr/bin/id "$@";; esac`+"\n")
-	fake("docker", say+`case "$1" in version) echo 27.3.1;; compose) [ "$2" = version ] && echo "Docker Compose version v2.29.1";; esac; exit 0`+"\n")
+	fake("id", `case "$1" in -u) [ -z "$2" ] && { cat "`+f.bin+`/state.uid" 2>/dev/null || echo 1000; exit 0; }; f="`+f.bin+`/state.id.$2"; [ -f "$f" ] && cat "$f" && exit 0; exit 1;; -g) f="`+f.bin+`/state.id.$2"; [ -f "$f" ] && cat "$f" && exit 0; exit 1;; *) exec /usr/bin/id "$@";; esac`+"\n")
+	fake("docker", `case "$1" in version) echo 27.3.1;; compose) [ "$2" = version ] && echo "Docker Compose version v2.29.1"; case "$*" in *" up "*) echo "docker $*" >> "`+f.log+`";; esac;; esac; exit 0`+"\n")
 	f.env = []string{"PATH=" + f.bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "CIRAK_FIRST_INSTALL_OS=ubuntu:24.04", "CIRAK_FIRST_INSTALL_WAIT=0", "LC_ALL=C"}
 	return f
 }
@@ -127,6 +129,7 @@ func TestTheScriptExistsIsExecutableAndPassesTheShellsOwnSyntaxCheck(t *testing.
 
 func TestTheDryRunShowsThePlanAndChangesNothing(t *testing.T) {
 	f := newFI(t)
+	f.state("sysctl", "1\n") // Ubuntu 24.04 with the restriction on: the plan has the profile step
 	code, out := f.run("", append(args(), "--dry-run")...)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, out)
@@ -202,7 +205,11 @@ func TestRunAgainDoesNothingItDidAndNeverTouchesWhatItDidNotMake(t *testing.T) {
 	if !strings.Contains(first, "useradd") || !strings.Contains(first, "dockerd-rootless-setuptool.sh") {
 		t.Fatalf("the first run did not do the work: %s", first)
 	}
-	env1, err := os.ReadFile(filepath.Join(f.dir, ".env"))
+	envPath := filepath.Join(f.dir, ".env")
+	if err := os.WriteFile(envPath, append([]byte(read2(t, envPath)), []byte("# mine\n")...), 0o644); err != nil { // the person edited it
+		t.Fatal(err)
+	}
+	env1, err := os.ReadFile(envPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,12 +257,21 @@ func TestItWritesTheTemplatesFileAndTheEnvFileWithTheValuesAndNoSecret(t *testin
 		t.Errorf("the templates file: %s", tpl)
 	}
 	// the privileged writes went through sudo, and the templates file is the Bridge's user's (65532) and 0600
-	if c := f.calls(); !strings.Contains(c, "sudo install") || !strings.Contains(c, "-o 65532") || !strings.Contains(c, "-m 0600") {
-		t.Errorf("the templates file is not installed for 65532 with 0600:\n%s", c)
+	okTpl := false
+	for _, l := range strings.Split(f.calls(), "\n") {
+		okTpl = okTpl || strings.HasPrefix(l, "sudo install") && strings.Contains(l, "-o 65532 -g 65532") && strings.Contains(l, "-m 0600") && strings.HasSuffix(l, "workspaces.json")
 	}
-	for _, bad := range []string{"password", "token", "secret"} {
-		if strings.Contains(strings.ToLower(env), bad) {
-			t.Errorf(".env mentions %q", bad)
+	if !okTpl {
+		t.Errorf("the templates file is not installed for 65532 with 0600:\n%s", f.calls())
+	}
+	for _, l := range strings.Split(env, "\n") { // the settings, not the comments that say no secret belongs here
+		if strings.HasPrefix(strings.TrimSpace(l), "#") {
+			continue
+		}
+		for _, bad := range []string{"password", "token", "secret"} {
+			if strings.Contains(strings.ToLower(l), bad) {
+				t.Errorf(".env has a setting that mentions %q: %s", bad, l)
+			}
 		}
 	}
 }
@@ -323,7 +339,7 @@ func TestUndoRemovesOnlyWhatTheScriptRecordedItMade(t *testing.T) {
 		t.Fatalf("undo: %d\n%s", code, out)
 	}
 	c := f.calls()
-	if !strings.Contains(c, "userdel") || strings.Contains(c, "apt-get") {
+	if !strings.Contains(c, "userdel") || strings.Contains(c, "apt-get") || !strings.Contains(c, "sudo rmdir") || strings.Contains(c, "rm -rf") {
 		t.Errorf("undo: %s", c)
 	}
 	if !strings.Contains(out, "Packages are not removed") {
@@ -352,5 +368,16 @@ func TestTheReadmeDownloadsReadsAndRunsTheScriptAndNeverPipesItIntoAShell(t *tes
 		if strings.Contains(readme, bad) {
 			t.Errorf("the README pipes a download into a shell: %q", bad)
 		}
+	}
+}
+
+func TestItRefusesToRunAsRoot(t *testing.T) {
+	f := newFI(t)
+	f.state("uid", "0\n")
+	if code, out := f.run("y\n", args()...); code == 0 || !strings.Contains(out, "do not run this as root") {
+		t.Errorf("as root: exit %d\n%s", code, out)
+	}
+	if c := f.calls(); c != "" {
+		t.Errorf("as root: something ran: %s", c)
 	}
 }

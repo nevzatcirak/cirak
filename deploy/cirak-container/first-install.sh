@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# Status: experimental, not supported, not shipped (ADR-038 A17, DOCKER-6 part 3, task #2639).
+#
+# The way with workspaces as ONE script, for a Debian or Ubuntu host with Docker Engine 26 or later and `docker compose`. It prepares what the README's three commands leave to you when you want
+# workspaces: a rootless Docker daemon of its own user with its socket in a directory that holds nothing else, the state tree (owner, mode and the daemon user's access), the templates file, `.env`,
+# and then it starts the two compose files. It downloads NOTHING and runs no downloaded text: you have the compose files and this script from the repository already, and you can read it first.
+#
+#   sh is not enough, bash is: bash first-install.sh --image NAME@sha256:... --workspace-image NAME@sha256:... --orgs ORG[,ORG] --name NAME [--dry-run] [--yes]
+#   bash first-install.sh undo
+#
+# It SHOWS what it will do (--dry-run stops there), ASKS ONCE ("Do this? [y/N]", --yes answers it), and can be RUN AGAIN: a step whose result is already there is said so and skipped. It writes down
+# in `.first-install-made` (in the directory you run it in) only what IT made, and `undo` removes exactly those, after one question; it never removes a package, an existing user, an existing file
+# or a tree that has something in it. It changes no kernel setting: on Ubuntu 24.04 (which stops unprivileged user namespaces for programs without a profile) it says so in the plan and, only with
+# your yes, installs ONE narrow AppArmor profile for `rootlesskit`, the way Docker's own rootless guide does; `kernel.apparmor_restrict_unprivileged_userns` stays as it is.
+# Everything that needs root goes through `sudo`; the script itself refuses to run as root.
+set -eu
+
+DIR="$PWD"
+DATA=/var/lib/cirak-data
+DUSER=cirakws
+SOCKDIR=/run/cirak-ws-sock
+IMAGE="" WSIMAGE="" ORGS="" NAME="" DRY=0 YES=0 CMD=run
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+	undo) CMD=undo ;;
+	--dry-run) DRY=1 ;;
+	--yes) YES=1 ;;
+	--dir) DIR="$2"; shift ;;
+	--data) DATA="$2"; shift ;;
+	--image) IMAGE="$2"; shift ;;
+	--workspace-image) WSIMAGE="$2"; shift ;;
+	--orgs) ORGS="$2"; shift ;;
+	--name) NAME="$2"; shift ;;
+	--daemon-user) DUSER="$2"; shift ;;
+	-h | --help) sed -n '2,17p' "$0"; exit 0 ;;
+	*) echo "first-install: unknown argument: $1" >&2; exit 2 ;;
+	esac
+	shift
+done
+
+die() { echo "first-install: $*" >&2; exit 1; }
+say() { printf '%s\n' "$*"; }
+RECORD="$DIR/.first-install-made"
+digest_re='^[^@[:space:]]+@sha256:[0-9a-f]{64}$'
+
+[ "$(id -u)" != 0 ] || die "do not run this as root: it uses sudo for the steps that need it, and the files it writes for you stay yours"
+command -v sudo >/dev/null 2>&1 || die "sudo is needed for the steps that change the system"
+
+ask() { # ONE question for the whole plan
+	if [ "$YES" = 1 ]; then return 0; fi
+	printf 'Do this? [y/N] '
+	read -r answer || answer=""
+	[ "$answer" = y ] || [ "$answer" = Y ]
+}
+
+have_user() { getent passwd "$DUSER" >/dev/null 2>&1; }
+record() { printf '%s\n' "$*" >> "$RECORD"; }
+
+if [ "$CMD" = undo ]; then
+	[ -f "$RECORD" ] || die "nothing to undo: $RECORD does not exist (this script has made nothing here)"
+	say "This removes ONLY what this script wrote down that it made:"
+	sed 's/^/  /' "$RECORD"
+	say "Packages are not removed, nor anything that was there before. A tree is removed only if it is empty."
+	ask || { say "Nothing was changed."; exit 1; }
+	while read -r kind value; do
+		case "$kind" in
+		file) rm -f -- "$value" 2>/dev/null || sudo rm -f -- "$value" ;;
+		tmpfiles | apparmor) sudo rm -f -- "$value" ;;
+		tree) sudo rmdir -- "$value" 2>/dev/null || say "  left $value: it is not empty" ;;
+		user)
+			sudo loginctl disable-linger "$value" || true
+			sudo userdel -r "$value" || say "  left the user $value"
+			;;
+		esac
+	done < "$RECORD"
+	rm -f -- "$RECORD"
+	say "Done."
+	exit 0
+fi
+
+# ---- the values and the checks, before anything is changed
+[ -n "$IMAGE" ] && [ -n "$WSIMAGE" ] && [ -n "$ORGS" ] && [ -n "$NAME" ] || die "give --image, --workspace-image, --orgs and --name (see the top of this script)"
+printf '%s\n' "$IMAGE" | grep -Eq "$digest_re" || die "--image must be pinned by digest: NAME@sha256:<64 hex>"
+printf '%s\n' "$WSIMAGE" | grep -Eq "$digest_re" || die "--workspace-image must be pinned by digest: NAME@sha256:<64 hex>"
+printf '%s\n' "$ORGS" | grep -Eq '^[a-z0-9][a-z0-9-]*(,[a-z0-9][a-z0-9-]*)*$' || die "--orgs must be lower-case GitHub names, comma separated"
+printf '%s\n' "$NAME" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9-]{0,38}$' || die "--name must be letters, digits and hyphens (at most 39)"
+for f in compose.filtered.yaml compose.workspaces.yaml .env.example; do
+	[ -f "$DIR/$f" ] || die "$f is not in $DIR: download it from the repository's deploy/cirak-container first (the README says how)"
+done
+OSID="${CIRAK_FIRST_INSTALL_OS:-}"
+if [ -z "$OSID" ] && [ -r /etc/os-release ]; then OSID="$(. /etc/os-release; echo "${ID:-}:${VERSION_ID:-}")"; fi
+case "$OSID" in
+ubuntu:* | debian:*) ;;
+*) die "this script knows Debian and Ubuntu only ($OSID). The packages it installs are docker-ce-rootless-extras, uidmap, dbus-user-session, slirp4netns and acl: install them yourself, and read the head of deploy/cirak-container/compose.workspaces.yaml for the rest" ;;
+esac
+dv="$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
+[ -n "$dv" ] || die "docker is not running or you may not use it (is your user in the docker group?)"
+[ "${dv%%.*}" -ge 26 ] 2>/dev/null || die "Docker Engine 26 or later is needed (this is $dv)"
+docker compose version >/dev/null 2>&1 || die "docker compose is needed"
+
+# ---- what is already there
+NEED_PKG=0 NEED_USER=0 NEED_PROFILE=0 NEED_LINGER=0 NEED_TMPFILES=0 NEED_DAEMON=0 NEED_TREE=0 NEED_TPL=0 NEED_ENV=0
+dpkg-query -W -f='${Status}\n' docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl >/dev/null 2>&1 || NEED_PKG=1
+have_user || NEED_USER=1
+PROFILE=/etc/apparmor.d/usr.bin.rootlesskit
+case "$OSID" in
+ubuntu:24.* | ubuntu:25.* | ubuntu:26.*)
+	if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ] && [ ! -e "$PROFILE" ]; then NEED_PROFILE=1; fi
+	;;
+esac
+loginctl show-user "$DUSER" -p Linger 2>/dev/null | grep -q 'Linger=yes' || NEED_LINGER=1
+TMPFILES=/etc/tmpfiles.d/cirak-ws.conf
+[ -e "$TMPFILES" ] || NEED_TMPFILES=1
+sudo test -S "$SOCKDIR/docker.sock" 2>/dev/null || NEED_DAEMON=1
+[ -d "$DATA" ] || NEED_TREE=1
+[ -e "$DIR/workspaces.json" ] || NEED_TPL=1
+[ -e "$DIR/.env" ] || NEED_ENV=1
+
+# ---- the plan
+step() { # step <needed 0|1> <what> [already]
+	if [ "$1" = 1 ]; then say "  - $2"; else say "  = ${3:-$2}: already there"; fi
+}
+say "What this script will do (in $DIR):"
+step "$NEED_PKG" "install the packages docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl (apt-get)" "the packages"
+step "$NEED_USER" "make the user $DUSER (its own, for the rootless daemon; it owns nothing else)" "the user $DUSER"
+if [ "$NEED_PROFILE" = 1 ]; then
+	say "  - Ubuntu 24.04 stops unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_userns=1), which a rootless daemon needs. This script does NOT change that setting. With your yes it"
+	say "    installs ONE narrow AppArmor profile for /usr/bin/rootlesskit ($PROFILE), the way Docker's rootless guide does, and loads it"
+fi
+step "$NEED_LINGER" "keep $DUSER's services running without a login (lingering)" "lingering for $DUSER"
+step "$NEED_TMPFILES" "make the socket directory $SOCKDIR at every boot (a file in /etc/tmpfiles.d), owned by $DUSER, mode 0750" "the socket directory"
+step "$NEED_DAEMON" "install and start $DUSER's rootless daemon with its socket in $SOCKDIR (dockerd-rootless-setuptool.sh install)" "the rootless daemon"
+step "$NEED_TREE" "make the state tree $DATA: owned by 65532 (the Bridge), mode 0710, with an execute entry for $DUSER" "the state tree $DATA"
+step "$NEED_TPL" "write the templates file $DIR/workspaces.json (one template, your workspace image), owned by 65532, mode 0600" "the templates file"
+step "$NEED_ENV" "write $DIR/.env from .env.example with your values (no secret is in it)" ".env"
+say "  - run: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d"
+say "Nothing is downloaded, nothing is removed, and no kernel setting is changed."
+if [ "$DRY" = 1 ]; then say "Nothing was changed (dry run)."; exit 0; fi
+ask || { say "Nothing was changed."; exit 1; }
+
+# ---- do it
+as_user() { sudo -u "$DUSER" env "XDG_RUNTIME_DIR=/run/user/$DUID" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$DUID/bus" "$@"; }
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+if [ "$NEED_PKG" = 1 ]; then
+	sudo apt-get update -qq
+	sudo apt-get install -y -qq docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl
+fi
+if [ "$NEED_USER" = 1 ]; then
+	sudo useradd -m -s /bin/bash "$DUSER"
+	record "user $DUSER"
+fi
+DUID="$(id -u "$DUSER")"
+DGID="$(id -g "$DUSER")"
+DHOME="$(getent passwd "$DUSER" | cut -d: -f6)"
+if [ "$NEED_PROFILE" = 1 ]; then
+	cat > "$tmp/profile" <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+/usr/bin/rootlesskit flags=(unconfined) {
+  userns,
+  include if exists <local/usr.bin.rootlesskit>
+}
+EOF
+	sudo install -m 0644 "$tmp/profile" "$PROFILE"
+	sudo apparmor_parser -r "$PROFILE"
+	record "apparmor $PROFILE"
+fi
+if [ "$NEED_LINGER" = 1 ]; then
+	sudo loginctl enable-linger "$DUSER"
+fi
+sudo systemctl start "user@$DUID.service"
+if [ "$NEED_TMPFILES" = 1 ]; then
+	printf 'd %s 0750 %s %s -\n' "$SOCKDIR" "$DUSER" "$DUSER" > "$tmp/tmpfiles"
+	sudo install -m 0644 "$tmp/tmpfiles" "$TMPFILES"
+	record "tmpfiles $TMPFILES"
+fi
+sudo systemd-tmpfiles --create "$TMPFILES"
+if [ "$NEED_DAEMON" = 1 ]; then
+	as_user dockerd-rootless-setuptool.sh install
+	printf '{"hosts":["unix://%s/docker.sock"]}\n' "$SOCKDIR" > "$tmp/daemon.json"
+	sudo install -D -o "$DUID" -g "$DGID" -m 0644 "$tmp/daemon.json" "$DHOME/.config/docker/daemon.json"
+	as_user systemctl --user restart docker
+	n="${CIRAK_FIRST_INSTALL_WAIT:-30}"
+	while [ "$n" -gt 0 ] && ! sudo test -S "$SOCKDIR/docker.sock"; do sleep 1; n=$((n - 1)); done
+	if [ "${CIRAK_FIRST_INSTALL_WAIT:-30}" != 0 ]; then sudo test -S "$SOCKDIR/docker.sock" || die "the rootless daemon's socket did not appear in $SOCKDIR (look at: sudo -u $DUSER journalctl --user -u docker)"; fi
+fi
+if [ "$NEED_TREE" = 1 ]; then
+	sudo install -d -o 65532 -g 65532 -m 0710 "$DATA"
+	record "tree $DATA"
+fi
+sudo setfacl -m "u:$DUID:x" "$DATA"
+if [ "$NEED_TPL" = 1 ]; then
+	printf '{"formatVersion":1,"templates":{"default":{"image":"%s","harnesses":["opencode"],"cpus":1,"memory_mib":2048,"pids":512,"disk_gib":5,"egress":[]}}}\n' "$WSIMAGE" > "$tmp/workspaces.json"
+	sudo install -o 65532 -g 65532 -m 0600 "$tmp/workspaces.json" "$DIR/workspaces.json"
+	record "file $DIR/workspaces.json"
+fi
+if [ "$NEED_ENV" = 1 ]; then
+	sed -e "s#^CIRAK_IMAGE=.*#CIRAK_IMAGE=$IMAGE#" \
+		-e "s#^CIRAK_PRINCIPAL=.*#CIRAK_PRINCIPAL=$NAME#" \
+		-e "s#^CIRAK_REMOTE_ALLOW=.*#CIRAK_REMOTE_ALLOW=$ORGS#" \
+		-e "s#^CIRAK_DATA=.*#CIRAK_DATA=$DATA#" \
+		-e "s#^CIRAK_WS_SOCKET_DIR=.*#CIRAK_WS_SOCKET_DIR=$SOCKDIR#" \
+		-e "s#^CIRAK_WS_SOCKET_GID=.*#CIRAK_WS_SOCKET_GID=$DGID#" \
+		-e "s#^\# CIRAK_WORKSPACES_FILE=.*#CIRAK_WORKSPACES_FILE=$DIR/workspaces.json#" \
+		-e "s#^\# CIRAK_DAEMON_UID=.*#CIRAK_DAEMON_UID=$DUID#" "$DIR/.env.example" > "$DIR/.env"
+	record "file $DIR/.env"
+else
+	say ".env is already there and is left as it is: check that it names $DUSER's uid ($DUID) and group ($DGID), $SOCKDIR and $DATA"
+fi
+cd "$DIR"
+docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d
+say "Started. The console is on https://localhost:8444 (port CIRAK_CONSOLE_PORT in .env): its one-time setup code is in: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml logs cirak-console"
+say "To undo what this script made: bash first-install.sh undo"
