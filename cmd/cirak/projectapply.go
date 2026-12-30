@@ -23,14 +23,29 @@ func wantedLimits(reg projectGetter, ts *workspace.Templates) func(context.Conte
 			return workspace.Limits{}, false
 		}
 		e, ok := reg.Get(r.Binding.Project)
-		if !ok || e.Limits == nil || e.Limits.IsZero() {
+		if !ok {
+			return workspace.Limits{}, false
+		}
+		var own workspace.Limits
+		if e.Limits != nil {
+			own = workspace.Limits{MemoryMiB: e.Limits.MemoryMiB, CPUs: e.Limits.CPUs, PIDs: e.Limits.PIDs, DiskGiB: e.Limits.DiskGiB}
+		}
+		chosen := r.Chosen
+		chosen.Agents = 0 // the agents are no limit of the container (the runs read them at each run)
+		if own.IsZero() && chosen.IsZero() {
 			return workspace.Limits{}, false
 		}
 		tpl, ok := ts.Lookup(r.Template)
 		if !ok {
 			return workspace.Limits{}, false
 		}
-		eff, err := tpl.Effective(workspace.Limits{MemoryMiB: e.Limits.MemoryMiB, CPUs: e.Limits.CPUs, PIDs: e.Limits.PIDs, DiskGiB: e.Limits.DiskGiB})
+		if !chosen.IsZero() { // RESOURCES-BY-JOB (task #2781): the choice under the ceiling as it is now; a ceiling the console lowered brings the workspace down to it
+			ceil, _ := tpl.Ceiling(own, 0)
+			chosen.MemoryMiB, chosen.CPUs, chosen.DiskGiB = min(chosen.MemoryMiB, ceil.MemoryMiB), min(chosen.CPUs, ceil.CPUs), min(chosen.DiskGiB, ceil.DiskGiB)
+			out, _, err := chosen.Within(ceil, 0)
+			return out, err == nil
+		}
+		eff, err := tpl.Effective(own)
 		if err != nil {
 			return workspace.Limits{}, false
 		}

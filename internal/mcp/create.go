@@ -150,6 +150,11 @@ type WorkspaceView struct {
 	RepoAgeSeconds int64
 	// TOOLCHAIN-3 (ADR-038 A11 slice 2): one sentence per toolchain the repository asks for that could not be installed at this open; each is checked again here (toolSentenceOK).
 	ToolProblems string // the sentences joined by "\n" (a view stays comparable)
+	// RESOURCES-BY-JOB: what the workspace has (memory, CPUs, agents at once, disk), where it comes from (chosen, project, template), and whether a choice was given for a workspace that
+	// exists (it keeps its own). The zero value tells nothing.
+	Resources     Resources
+	ResourcesFrom string
+	ResourcesKept bool
 }
 
 // ProjectWorkspaces is the workspace source for a project: WorkDir and the view of the workspace. A WorkspaceSessions that does not implement it cannot open a project.
@@ -198,6 +203,9 @@ type WorkspaceInfo struct {
 	// ToolProblems: one sentence for each toolchain the repository asks for (a version file) that was not installed when the workspace opened; the workspace opened anyway and works with what the
 	// image has. Never more than 8, each built from closed words (the tool, the version, the reason) and checked again here.
 	ToolProblems []string `json:"tool_problems,omitempty"`
+	// Resources (RESOURCES-BY-JOB): what the workspace has; ResourcesNote one closed sentence when a choice was given for a workspace that exists.
+	Resources     *ResourcesInfo `json:"resources,omitempty"`
+	ResourcesNote string         `json:"resources_note,omitempty"`
 }
 
 // workspaceReasons are the only words `reason` can carry: not_seeded (the project's files are not in the workspace: nothing seeds it yet), no_github_login (the profile has no
@@ -247,6 +255,10 @@ func workspaceInfoOf(id string, v WorkspaceView) *WorkspaceInfo {
 		if len(w.ToolProblems) < 8 && toolSentenceOK(s) {
 			w.ToolProblems = append(w.ToolProblems, s)
 		}
+	}
+	w.Resources = resourcesInfoOf(v.Resources, v.ResourcesFrom)
+	if v.ResourcesKept {
+		w.ResourcesNote = resourcesKeptNote
 	}
 	if w.Seeded {
 		w.Branch, w.BranchUnknown = SafeBranch(v.Branch)
@@ -330,10 +342,12 @@ type CreateInput struct {
 	Agent string `json:"agent,omitempty" jsonschema:"with project: a scientist's name by the kind of work, chosen from this list: nightingale (pages and charts), cezeri (infrastructure), kindi (security), popper (tests), katipcelebi (documents), hopper (fixes), sinan (architecture), curie (research), harezmi (algorithms), amdahl (performance), shannon (data and networks), turing (new features), lovelace (interfaces), arf (mathematics), biruni (measurement), noether (refactoring), euler (graphs), gauss (statistics); or your own good name, never a letter or a number; an existing name goes on with that agent, a new name adds one, none adds one the Bridge picks"`
 	// Workspace (SPLIT-1, ADR-022 A2 3.2) names the project's workspace the session runs in: `main` (the default) or a further name, made when it does not exist, up to the number of
 	// workspaces the person set for the project in the console (D136). Only with project.
-	Workspace      string `json:"workspace,omitempty" jsonschema:"with project: the task's name, a few words such as login-keycloak or docs-traefik, never a letter or a number; default main"`
-	Subdirectory   string `json:"subdirectory,omitempty"`
-	Title          string `json:"title,omitempty" jsonschema:"a few words that say the task; with project and no agent its plain words (test, docs, fix, ui, security) choose the new agent's scientist name"`
-	IdempotencyKey string `json:"idempotency_key"`
+	Workspace    string `json:"workspace,omitempty" jsonschema:"with project: the task's name, a few words such as login-keycloak or docs-traefik, never a letter or a number; default main"`
+	Subdirectory string `json:"subdirectory,omitempty"`
+	// Resources (RESOURCES-BY-JOB, D227) is what a workspace made now gets, chosen by the job inside the project's ceiling. Only with project.
+	Resources      *Resources `json:"resources,omitempty" jsonschema:"with project, for a workspace made now: what it gets, each field optional (the project's value when left out), at most the project's ceiling"`
+	Title          string     `json:"title,omitempty" jsonschema:"a few words that say the task; with project and no agent its plain words (test, docs, fix, ui, security) choose the new agent's scientist name"`
+	IdempotencyKey string     `json:"idempotency_key"`
 }
 
 // CreateOutput is the create_session result.
@@ -585,6 +599,9 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	if a.Workspace != "" && (a.Project == "" || !agentName.MatchString(a.Workspace)) {
 		return nil, execution.Fail("INVALID_INPUT", "workspace is a name of 1 to 16 lower-case letters, digits and dashes, and goes with project")
 	}
+	if a.Resources != nil && (a.Project == "" || !validResources(*a.Resources)) {
+		return nil, execution.Fail("INVALID_INPUT", "resources goes with project and gives at least one of memory_mib (512 to 32768), cpus (1 to 8), agents (1 to 16), disk_gib (1 to 200)")
+	}
 	if a.Project != "" {
 		// ADR-022 A1 section 6: a project name instead of a root. The root is built from the name by the binding layer; nothing else is accepted.
 		if a.Root != "" {
@@ -656,7 +673,11 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	// ADR-035 2.3: the harness is part of the request, so the same key with another harness is
 	// IDEMPOTENCY_CONFLICT (the default and an explicit opencode are the same request). The form is part of it too (review #1845 P3-1): a project and the root it resolves to are
 	// different requests, so one answer never replays as the other (the root form carries a path, the project form never does).
-	fp := sha256.Sum256([]byte(strings.Join([]string{a.Root, a.Subdirectory, a.Title, harness, "project:" + a.Project, "agent:" + a.Agent, "workspace:" + a.Workspace}, "\x00")))
+	parts := []string{a.Root, a.Subdirectory, a.Title, harness, "project:" + a.Project, "agent:" + a.Agent, "workspace:" + a.Workspace}
+	if r := a.Resources; r != nil { // RESOURCES-BY-JOB: part of the request only when given, so every earlier key keeps its fingerprint
+		parts = append(parts, fmt.Sprintf("resources:%d/%d/%d/%d", r.MemoryMiB, r.CPUs, r.Agents, r.DiskGiB))
+	}
+	fp := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	rec, owner, err := c.reg.reserve(keyHash, fp)
 	if err != nil {
 		return nil, err
