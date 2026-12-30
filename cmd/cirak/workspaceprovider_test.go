@@ -68,3 +68,29 @@ func TestTheRuntimeTakesAnyProviderAndTheDockerOnlyPartsAreOffWithoutThem(t *tes
 		t.Error("the Docker provider lacks a part")
 	}
 }
+
+// task #2618 (main's CHANGED-LINES-2 merged into K8S-4): the project pages read an agent's own copy through the provider only when it has AgentLines; the Docker provider has it, a
+// plain provider leaves the reader off (the page then says the copy is unavailable), and the agents' slots go the same way.
+func TestTheProjectPagesReadTheAgentsCopyOnlyThroughAProviderThatHasIt(t *testing.T) {
+	ts, err := workspace.ParseTemplates([]byte(`{"formatVersion":1,"templates":{"t":{"image":"img@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","harnesses":["opencode"],"cpus":1,"memory_mib":128,"pids":64,"disk_gib":1,"egress":[]}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pw := &projectsWiring{cfg: &projects.Config{RegistryDir: t.TempDir()}, reg: &projects.Registry{}}
+	env := func(string) string { return "" }
+	pages := func(p workspace.Provider) *projectPages {
+		t.Helper()
+		rt := &workspaceRuntime{provider: p, registry: &workspace.Registry{}, templates: ts, ensurer: newWorkspaceEnsurer(newFakeWS(), "b1", "/var/lib/cirak/ws", nil)}
+		s, ok := projectPagesSource(env, pw, rt).(*projectPages)
+		if !ok {
+			t.Fatal("no project pages")
+		}
+		return s
+	}
+	if d := pages(&docker.Provider{}); d.own == nil || d.owner == nil || d.workspaces == nil || d.use == nil {
+		t.Errorf("the Docker provider's pages lack a part: own %v owner %v workspaces %v use %v", d.own != nil, d.owner != nil, d.workspaces != nil, d.use != nil)
+	}
+	if p := pages(&plainProvider{}); p.own != nil || p.owner != nil || p.workspaces != nil || p.use != nil {
+		t.Error("a plain provider's pages read through parts it does not have")
+	}
+}
