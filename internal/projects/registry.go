@@ -357,6 +357,43 @@ func (r *Registry) AddOwned(person, name, remote string, harnesses []string, tru
 	return e, nil
 }
 
+// Errors of Remove.
+var (
+	ErrProjectUnknown = errors.New("no such project")
+	ErrProjectCloning = errors.New("the project is being cloned")
+)
+
+// Remove takes a project off the list (PROJECT-REMOVE, D219 (8)): the entry and with it its limits and steps are gone from projects.json, written atomically; on any failure nothing changes in
+// memory or on disk. It touches no clone and no workspace: whether either may go is the Remover's to decide first. A project that is being cloned is refused.
+func (r *Registry) Remove(name string) error {
+	if r.ownerOK == nil {
+		return owner.ErrNotSupported
+	}
+	if !r.writer {
+		return errors.New("projects registry is read-only in this process")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.entries[name]
+	if !ok {
+		return ErrProjectUnknown
+	}
+	if e.State == StateCloning {
+		return ErrProjectCloning
+	}
+	next := make(map[string]Entry, len(r.entries))
+	for k, v := range r.entries {
+		if k != name {
+			next[k] = v
+		}
+	}
+	if err := r.write(next); err != nil {
+		return err
+	}
+	r.entries = next
+	return nil
+}
+
 func (r *Registry) write(entries map[string]Entry) error {
 	list := make([]Entry, 0, len(entries))
 	for _, e := range entries {
