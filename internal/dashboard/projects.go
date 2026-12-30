@@ -140,14 +140,12 @@ type projPage struct {
 	WsScript    bool           // CONSOLE-S3b: a Stop or Start button is on the page, so it loads dashboard-wsactions.js
 	ArchScript  bool           // AGENT-ARCHIVE-BTN: an archive button is on the page, so it loads dashboard-agents.js
 	PubScript   bool           // PUB-3: the page has a form or a button of the Publishing card, so it loads dashboard-publish.js
-	Pub         *pubListView   // PUB-3: the card of the list page; nil when the Bridge has no publishing
 	OnePub      *pubOneView    // PUB-3: the card of one project's page
 	NoProject   []noProjectRow // CONSOLE-S3: the workspaces bound to no project
 	NotYet      []notYetRow    // CONSOLE-S3b: the repositories of the catalog that are not a project yet
 	Agent       *agentPageView // CONSOLE-S4: the page of one agent
 	TimeScript  bool           // CONSOLE-S4: a <time data-loc> is on the page, so it loads dashboard-time.js
 	MergeScript bool           // MRG-2: the page has the buttons of a request or the merging setting, so it loads dashboard-merge.js
-	PubPage     bool           // CONSOLE-S2: the page is Settings > GitHub publishing (the token and the operator's switch left the list of projects)
 }
 
 const projectReachText = "A raised limit reaches a running workspace at once, and fewer CPUs or processes too. A lower memory waits: it is applied when the workspace is stopped and started again, never under a run that is going. The number of agents at once counts at the next run, in the same container."
@@ -192,12 +190,9 @@ func limitCeiling(i int, l ProjectLimit) string {
 	return s
 }
 
-func (d *dash) projectsHandler(one bool) http.Handler { return d.projectPagesHandler(one, false) }
+func (d *dash) projectsHandler(one bool) http.Handler { return d.projectPagesHandler(one) }
 
-// publishingHandler is Settings > GitHub publishing (CONSOLE-S2): the card of the token and the operator's switch that used to sit under the list of projects.
-func (d *dash) publishingHandler() http.Handler { return d.projectPagesHandler(false, true) }
-
-func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
+func (d *dash) projectPagesHandler(one bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if d.projects == nil {
 			http.NotFound(w, r)
@@ -218,9 +213,6 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 			}
 		}
 		v := projPage{Title: "Projects - Cirak", topBar: d.topBarFor(r.Context(), "projects"), ReachText: projectReachText}
-		if publishing {
-			v.Title, v.topBar = "GitHub publishing - Cirak", d.topBarFor(r.Context(), "publishing")
-		}
 		status := http.StatusOK
 		var m ProjectPagesModel
 		var err error
@@ -320,15 +312,8 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 						Summary: listCounts(row, d.now())})
 				}
 				v.Empty = len(v.Cards) == 0
-				if !publishing {
-					v.NoProject = d.noProjectRows(r.Context())
-					v.NotYet = d.notAProjectYet(r.Context(), m.Rows)
-				}
-				if publishing {
-					v.PubPage = true
-					v.Pub = pubListViewOf(m.Publish, m.FormOn)
-					v.PubScript = v.Pub != nil && v.Pub.FormOn
-				}
+				v.NoProject = d.noProjectRows(r.Context())
+				v.NotYet = d.notAProjectYet(r.Context(), m.Rows)
 			}
 		}
 		var buf bytes.Buffer
@@ -357,10 +342,7 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
 ` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
-{{if .PubPage}}<h1 id="h-main">GitHub publishing</h1>
-{{if .Note}}<div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
-{{else}}{{template "pubListCard" .}}{{end}}
-{{else if .Note}}<h1 id="h-main">Projects</h1>
+{{if .Note}}<h1 id="h-main">Projects</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
 {{else if .Agent}}{{with .Agent}}{{if .Tab}}<p class="back"><a href="{{.Href}}">{{.Name}}</a></p>
 <h1 id="h-main" class="agent-big">{{.ChangesTitle}}</h1>
@@ -448,7 +430,7 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 {{end}}</ul>
 {{end}}</details>
 {{end}}{{end}}</section>
-{{if and .Workspaces (not .Note) (not .One) (not .Agent) (not .PubPage)}}<p class="foot label" id="projects-foot"><a href="/workspaces">Workspaces</a></p>
+{{if and .Workspaces (not .Note) (not .One) (not .Agent)}}<p class="foot label" id="projects-foot"><a href="/workspaces">Workspaces</a></p>
 {{end}}</main>
 {{if .Script}}<script src="/{{.ScriptName}}"></script>
 {{end}}{{if .TimeScript}}<script src="/` + scriptTime + `"></script>
@@ -556,7 +538,7 @@ func (d *dash) attachWorkspaceControls(ctx context.Context, ws []projWSView) boo
 		if a := workspaceActs(r, m.ActionsOn, ws[i].Name); a != nil {
 			ws[i].Acts, script = a, true
 		}
-		if st, _ := workspaceStateOf(r); st.Label == "Running" && d.wsCodeLink != nil {
+		if st, _ := workspaceStateOf(r); st.Label == "Running" && r.Editor && d.wsCodeLink != nil {
 			if href, ok := d.wsCodeLink(ws[i].WID); ok {
 				ws[i].EditorHref = href
 			}

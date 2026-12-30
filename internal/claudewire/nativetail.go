@@ -18,20 +18,27 @@ func (h *Harness) NativeTail(ctx context.Context, adm claudecode.Admitted, now t
 	if err := ctx.Err(); err != nil {
 		return claudecode.Tail{}, err
 	}
-	tree := h.tree
+	ws, err := h.transcriptWorkspace(ctx, adm.Transcript)
+	if err != nil {
+		return claudecode.Tail{}, err
+	}
+	own := ws != nil
+	var tree claudecode.TreeFS = h.tree
+	var fsys claudecode.TailFS = h.tail
+	if own && ws.Remote != nil { // K8S-7b: a remote workspace's transcript is rechecked against its own snapshot and read through its own reader, never the host's
+		if tree, err = ws.Remote.Tree(ctx); err != nil {
+			return claudecode.Tail{}, err
+		}
+		fsys = ws.Remote.Tail(ctx)
+	}
 	if tree == nil {
 		tree = claudecode.OSTree{}
 	}
 	if err := adm.Recheck(tree); err != nil {
 		return claudecode.Tail{}, err
 	}
-	fsys := h.tail
 	if fsys == nil {
 		fsys = OSTail{}
-	}
-	own, err := h.inWorkspaceClaudeDir(ctx, adm.Transcript)
-	if err != nil {
-		return claudecode.Tail{}, err
 	}
 	dev, ino, ok := adm.TranscriptIdentity()
 	if !ok {

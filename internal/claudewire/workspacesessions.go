@@ -33,7 +33,21 @@ type WorkspaceDir struct {
 	// 2: work/<agent> is each agent's clone), 0 when it could not be read. Both only matter for a bound workspace: they are what ClientPlace tells (SHOW-PROJ, D138).
 	Workspace string
 	Layout    int
+	// Remote is set for a workspace whose directories are not on the Bridge's host (K8S-7b, Kubernetes: they are in its claim). Work and Claude keep their fixed shape and are the
+	// paths the Remote answers for; nothing of the host's tree is read for this workspace. nil: the host's directories, as before.
+	Remote RemoteDir
 }
+
+// RemoteDir is the way to a remote workspace's directories (K8S-7b). Tree is one snapshot of both, taken for one call (a discovery, or the recheck of one tail) and answering under
+// the WorkspaceDir's own Work and Claude paths; Tail opens one transcript through the same way. Both only read. ErrWorkspaceStopped (wrapped or not) says the workspace does not run,
+// so there is nothing to read now: nothing is started to read it (D207).
+type RemoteDir interface {
+	Tree(ctx context.Context) (claudecode.TreeFS, error)
+	Tail(ctx context.Context) claudecode.TailFS
+}
+
+// ErrWorkspaceStopped is a remote workspace that does not run: its history is read when it is started (D207).
+var ErrWorkspaceStopped = errors.New("claude: the workspace is stopped; its history is read when it is started")
 
 // WorkspaceSource lists the registered workspaces on every call (nothing is remembered between calls: a removed workspace admits nothing from the next call on).
 type WorkspaceSource func(ctx context.Context) ([]WorkspaceDir, error)
@@ -85,6 +99,7 @@ const (
 	wsReasonUnreadable = "unreadable" // its store is a link or not a directory, or it could not be read
 	wsReasonMalformed  = "malformed"  // its registry entry is not the fixed shape
 	wsReasonDuplicate  = "duplicate"  // it answers a session id that the host or another workspace answers
+	wsReasonStopped    = "stopped"    // a remote workspace that does not run (K8S-7b, D207): its history is read when it is started
 	wsLogWindow        = 5 * time.Minute
 )
 
@@ -202,8 +217,21 @@ func (h *Harness) workspaceDiscoveries(ctx context.Context, w *wsRound) ([]wsDis
 			continue
 		}
 		registry[d.ID] = true
+		fsys := h.tree
+		if d.Remote != nil { // K8S-7b: the workspace's own snapshot, never the host's tree at its paths; a workspace that does not run gives nothing and starts nothing (D207)
+			t, err := d.Remote.Tree(ctx)
+			if err != nil {
+				reason := wsReasonUnreadable
+				if errors.Is(err, ErrWorkspaceStopped) {
+					reason = wsReasonStopped
+				}
+				w.fail(d.ID, reason)
+				continue
+			}
+			fsys = t
+		}
 		// D101 item 3: the CLI in the container writes the names of its cwd under /work; they map back to this workspace's work directory, and only here
-		out = append(out, wsDisc{id: d.ID, d: &claudecode.Discovery{FS: h.tree, Home: h.home, Roots: []string{d.Work}, ConfigRoot: d.Claude, Mount: &claudecode.DiscoveryMount{Container: containerWork, Host: d.Work}}})
+		out = append(out, wsDisc{id: d.ID, d: &claudecode.Discovery{FS: fsys, Home: h.home, Roots: []string{d.Work}, ConfigRoot: d.Claude, Mount: &claudecode.DiscoveryMount{Container: containerWork, Host: d.Work}}})
 	}
 	return out, registry, nil
 }
@@ -489,13 +517,20 @@ func (h *Harness) ClientPlace(ctx context.Context, dir string) (project, workspa
 // inWorkspaceClaudeDir reports whether a transcript path lies under `projects/` of a registered workspace's claude directory. It asks the registry on every call: a workspace that
 // left it is no longer one. An unreadable registry is a closed failure, never "no"; a malformed entry cannot own a path and is skipped.
 func (h *Harness) inWorkspaceClaudeDir(ctx context.Context, transcript string) (bool, error) {
+	w, err := h.transcriptWorkspace(ctx, transcript)
+	return w != nil, err
+}
+
+// transcriptWorkspace is the registered workspace whose claude directory holds the transcript, nil for none (inWorkspaceClaudeDir's rule; K8S-7b: the tail reads a remote one
+// through its Remote).
+func (h *Harness) transcriptWorkspace(ctx context.Context, transcript string) (*WorkspaceDir, error) {
 	src := h.workspaceSource()
 	if src == nil {
-		return false, nil
+		return nil, nil
 	}
 	dirs, err := src(ctx)
 	if err != nil {
-		return false, errWorkspaces
+		return nil, errWorkspaces
 	}
 	for _, w := range dirs {
 		// D101 item 4: an entry that is not the fixed shape owns nothing (it is skipped and reported by the resolve/list/exists path); the host's sessions go on. Unlike
@@ -505,10 +540,10 @@ func (h *Harness) inWorkspaceClaudeDir(ctx context.Context, transcript string) (
 			continue
 		}
 		if strings.HasPrefix(transcript, w.Claude+"/projects/") {
-			return true, nil
+			return &w, nil
 		}
 	}
-	return false, nil
+	return nil, nil
 }
 
 // SetWorkspaceStateDirs installs the spellings of the workspaces' state directory (the configured one and the resolved one): a directory under any of them is a workspace

@@ -143,3 +143,31 @@ func TestWorkspacePagesSayWhetherTheStartAndStopButtonsAreOn(t *testing.T) {
 		}
 	}
 }
+
+// D212: the editor can open only when the Bridge's relay is on AND the workspace's template has apps.code_server; the row says so.
+func TestAWorkspaceRowSaysWhetherItsEditorCanOpen(t *testing.T) {
+	const body = `"version":3,"harnesses":["claudecode"],"limits":{"cpus":2,"memory_mib":4096,"pids":1024,"disk_gib":20},"provider":"docker","toolchain":{"source":"preset","preset":"go"}`
+	ts, err := workspace.ParseTemplates([]byte(`{"formatVersion":2,"templates":{"with":{` + body + `,"apps":{"code_server":true}},"without":{` + body + `}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		relay    bool
+		template string
+		want     bool
+	}{{true, "with", true}, {true, "without", false}, {true, "gone", false}, {false, "with", false}, {false, "without", false}} {
+		p := &workspacePages{editor: editorOfRuntime(&workspaceRuntime{codeRelay: c.relay, templates: ts})}
+		if got := p.editorOn(c.template); got != c.want {
+			t.Errorf("relay %v, template %q: %v, want %v", c.relay, c.template, got, c.want)
+		}
+	}
+	if (&workspacePages{}).editorOn("with") {
+		t.Error("a source with no editor rule says the editor can open")
+	}
+	now := time.Unix(1_800_000_000, 0)
+	p := &workspacePages{now: func() time.Time { return now }, editor: func(s string) bool { return s == "with" }, views: fakeViewer{vs: []workspace.View{{ID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", Template: "with", Record: workspace.StatusRunning}, {ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Template: "without", Record: workspace.StatusRunning}}}}
+	m, err := p.Workspaces(context.Background())
+	if err != nil || len(m.Rows) != 2 || !m.Rows[0].Editor || m.Rows[1].Editor {
+		t.Errorf("rows %+v err %v", m.Rows, err)
+	}
+}
