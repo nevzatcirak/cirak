@@ -74,7 +74,9 @@ type LocalFailure struct {
 }
 
 type Execution struct {
-	ID             string        `json:"execution_id"`
+	ID string `json:"execution_id"`
+	// owner is the owner of the record (ADR-044 P1): empty for the fixed owner; read by the Bridge only (OwnerOf).
+	owner          string        // unexported: in no schema and no JSON of a tool (SetOwner, OwnerStored)
 	SessionID      string        `json:"session_id"`
 	MessageID      string        `json:"message_id"`
 	Model          string        `json:"model,omitempty"`
@@ -547,6 +549,7 @@ retry:
 	// lands, the run carries the old epoch and stays unverifiable (A1.3(c)).
 	submitEpoch := m.admissionEpoch(ctx)
 	x := &run{native: session, runner: r, model: spec.Model, agent: spec.Agent, op: make(chan struct{}, 1), directory: directory, canonicalDirectory: canonical, workspace: workspace, submitEpoch: submitEpoch, mgr: m, view: Execution{ID: id, SessionID: "opencode:" + session, MessageID: messageID(), Model: spec.Model, Agent: spec.Agent, State: "submitting", Started: now, Updated: now}}
+	x.view.SetOwner(ownerFrom(ctx))
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
