@@ -26,6 +26,8 @@ type projectPages struct {
 	archiveOn bool
 	// workspaces lists a project's workspaces with their agents for its page (SHARE-2); nil lists none.
 	workspaces func(ctx context.Context, project string) []dashboard.ProjectWorkspaceRow
+	// held counts what a project holds for the Projects list (CONSOLE-LIVE-28): the workspaces and their agents, read without their rows; nil counts none.
+	held func(ctx context.Context, project string) *dashboard.ProjectHeld
 	// use reads the use of one project's running workspaces (LIMITS-2); nil: the page shows none
 	use func(ctx context.Context, project string) (dashboard.ProjectUse, error)
 	// sw is the console's store of the publishing switches and of the token form (PUB-3); nil where publishing is not on. registryDir is where the project's record of publications is read from.
@@ -63,6 +65,9 @@ func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspa
 			rec, err := reg.Get(ctx, id)
 			return rec.Binding.Project, err == nil && rec.Binding.Project != ""
 		}
+	}
+	if ens := rt.Ensurer(); ens != nil {
+		p.held = ens.projectHeld
 	}
 	if ens, prov := rt.Ensurer(), agentRunningOf(rt.Provider()); ens != nil && prov != nil { // SHARE-2: the agents of each project's workspaces
 		p.workspaces = func(ctx context.Context, project string) []dashboard.ProjectWorkspaceRow {
@@ -160,6 +165,9 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 		}
 		if withWS && e.Name == only {
 			row.Publish = p.projectPublish(e.Name, e.Remote)
+		}
+		if p.held != nil && !withWS {
+			row.Held = p.held(ctx, e.Name)
 		}
 		row.PublishOn = p.projectOn(e.Name)
 		m.Merges = append(m.Merges, p.pendingMerges(e.Name, e.Remote)...)
