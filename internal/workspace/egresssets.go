@@ -15,7 +15,10 @@ import (
 var egressSets = map[string][]string{
 	"go":              {"proxy.golang.org", "sum.golang.org"},
 	"go-versions":     {"go.dev", "dl.google.com"},
-	"node":            {"registry.npmjs.org"},
+	// node: registry.yarnpkg.com is Yarn's default registry (Yarn 1 and 2+) and the host of every address of a Yarn 1 lock file, which Yarn 1 never rewrites to the npm registry;
+	// measured through the proxy on 2026-12-30 (PACKAGE-MANAGER, task #2753, internal/workspace/docker/pkgmanagers_net_test.go). corepack's own downloads go to the npm registry
+	// (COREPACK_NPM_REGISTRY in the container's environment), so repo.yarnpkg.com is not needed.
+	"node":            {"registry.npmjs.org", "registry.yarnpkg.com"},
 	"node-versions":   {"nodejs.org"},
 	"maven":           {"repo.maven.apache.org", "repo1.maven.org"},
 	"gradle":          {"services.gradle.org", "plugins.gradle.org", "github.com", "release-assets.githubusercontent.com"},
