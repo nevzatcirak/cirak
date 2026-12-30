@@ -16,7 +16,7 @@ services:
       - --config
       - /etc/cirak/config.json
       - --token-file
-      - /etc/cirak/token
+      - /etc/cirak-token/token
       - --tls-cert
       - /etc/cirak/tls.crt
       - --tls-key
