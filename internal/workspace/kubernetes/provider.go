@@ -218,8 +218,17 @@ func (p *Provider) ensureSecret(ctx context.Context, id workspace.ID) error {
 	if _, err := rand.Read(b[:]); err != nil {
 		return unavailable()
 	}
-	if err := p.c.do(ctx, http.MethodPost, objectPath("secrets", ""), nil, secretBody(id, p.cfg.BridgeID, hex.EncodeToString(b[:])), nil); err != nil && statusOf(err) != http.StatusConflict {
+	err = p.c.do(ctx, http.MethodPost, objectPath("secrets", ""), nil, secretBody(id, p.cfg.BridgeID, hex.EncodeToString(b[:])), nil)
+	switch {
+	case err == nil:
+		return nil
+	case statusOf(err) != http.StatusConflict:
 		return failed(err)
+	}
+	// a 409: another call made it between the read and the create; the winner is used only when it passes the same test (R2592-C2 P3-3)
+	var won object
+	if err := p.c.do(ctx, http.MethodGet, objectPath("secrets", secretName(id)), nil, nil, &won); err != nil || !won.ours(id, p.cfg.BridgeID, ComponentSecret) {
+		return unavailable()
 	}
 	return nil
 }

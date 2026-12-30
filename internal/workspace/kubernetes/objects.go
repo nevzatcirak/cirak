@@ -122,6 +122,20 @@ func resources(cpuMilli, memMiB int) map[string]any {
 	return map[string]any{"requests": r, "limits": r}
 }
 
+// The proxy's resources (R2592-C2 P2-1, task #2623): it is scheduled on a small request, what a CONNECT relay needs, and held to the Docker egress proxy's own limits
+// (docker.BuildProxyBody: 1 CPU, 256 MiB). A request of a whole CPU beside its workspace left a second workspace's proxy unschedulable.
+const (
+	proxyRequestCPUMilli, proxyRequestMemMiB = 50, 32
+	proxyLimitCPUMilli, proxyLimitMemMiB     = 1000, 256
+)
+
+func proxyResources() map[string]any {
+	return map[string]any{
+		"requests": map[string]any{"cpu": strconv.Itoa(proxyRequestCPUMilli) + "m", "memory": strconv.Itoa(proxyRequestMemMiB) + "Mi"},
+		"limits":   map[string]any{"cpu": strconv.Itoa(proxyLimitCPUMilli) + "m", "memory": strconv.Itoa(proxyLimitMemMiB) + "Mi"},
+	}
+}
+
 // podSpecBase is what both pods share: no ServiceAccount token, no Service variables, no host namespace, never a host path.
 func podSpecBase(uid int, runtimeClass string) map[string]any {
 	s := map[string]any{"restartPolicy": "Always", "automountServiceAccountToken": false, "enableServiceLinks": false, "hostNetwork": false, "hostPID": false, "hostIPC": false,
@@ -137,7 +151,7 @@ func podSpecBase(uid int, runtimeClass string) map[string]any {
 func proxyBody(id workspace.ID, bridge string, cfg Config, hosts []string) map[string]any {
 	c := map[string]any{"name": "proxy", "image": cfg.ProxyImage, "env": []map[string]any{envOf(docker.ProxyAllow(hosts)), secretEnv(id)},
 		"ports":           []map[string]any{{"name": "proxy", "containerPort": docker.ProxyPort, "protocol": "TCP"}},
-		"securityContext": restricted(true), "resources": resources(1000, 256),
+		"securityContext": restricted(true), "resources": proxyResources(),
 		"volumeMounts": []map[string]any{{"name": "tmp", "mountPath": "/tmp"}}}
 	if len(cfg.ProxyCommand) > 0 {
 		c["command"] = cfg.ProxyCommand
@@ -166,7 +180,8 @@ func workspaceBody(id workspace.ID, bridge string, cfg Config, t workspace.Templ
 	env := []map[string]any{envOf("HOME=" + WorkDir)}
 	var ann map[string]string
 	if proxyIP != "" {
-		// the credential comes from the Secret and is put in the URL by the kubelet's $(VAR) expansion: the pod's spec names the variable, never the value
+		// the credential comes from the Secret and is put in the URL by the kubelet's $(VAR) expansion: the pod's spec names the variable, never the value. Inside the running
+		// pod HTTPS_PROXY therefore carries the credential (R2592-C2 P3-2): it is a secret of the pod, readable by whatever runs in it, and good at its own proxy only.
 		p := "http://" + egressproxy.ProxyUser + ":$(" + PasswordEnv + ")@" + proxyIP + ":" + strconv.Itoa(docker.ProxyPort)
 		env = append(env, secretEnv(id), envOf("HTTPS_PROXY="+p), envOf("https_proxy="+p))
 		ann = map[string]string{AnnotationProxy: proxyIP}

@@ -676,3 +676,53 @@ func TestStartAcceptsAPodMadeByAnotherCallAndStopDeletesTheWorkspaceBeforeItsPro
 		t.Errorf("stop deleted %v: the workspace must go before its proxy, so it is never left without one", order)
 	}
 }
+
+// R2592-C2 P2-1 (task #2623): a proxy asks what a proxy needs. It is scheduled on its request, a small one, and held to the Docker egress proxy's own limits (BuildProxyBody:
+// 1 CPU, 256 MiB), never a workspace's whole CPU beside its workspace: the kind job's second proxy was Pending, Insufficient cpu.
+func TestTheProxyPodRequestsLittleAndIsHeldToTheDockerProxysLimits(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, spec(wsA, "go-worker")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	res := dig(r.f.object("pods", proxyName(wsA)), "spec", "containers", 0, "resources")
+	got := map[string]any{"rc": dig(res, "requests", "cpu"), "rm": dig(res, "requests", "memory"), "lc": dig(res, "limits", "cpu"), "lm": dig(res, "limits", "memory")}
+	want := map[string]any{"rc": "50m", "rm": "32Mi", "lc": "1000m", "lm": "256Mi"}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("the proxy's resources %v, want %v", got, want)
+			break
+		}
+	}
+	// the workspace pod keeps its template's ceilings as request and limit (Guaranteed): only the proxy changed
+	ws := dig(r.f.object("pods", podName(wsA)), "spec", "containers", 0, "resources")
+	if dig(ws, "requests", "cpu") != dig(ws, "limits", "cpu") || dig(ws, "requests", "memory") != dig(ws, "limits", "memory") {
+		t.Errorf("the workspace's resources %v", ws)
+	}
+}
+
+// R2592-C2 P3-3 (task #2623): a 409 on the secret's create reads the winner back through the same test as a found one: this Bridge's is used, a stranger's never.
+func TestASecretMadeByAnotherCallIsUsedOnlyWhenItIsThisBridges(t *testing.T) {
+	ours := func(bridge string) map[string]any {
+		return map[string]any{"metadata": map[string]any{"name": secretName(wsA), "labels": map[string]any{LabelBridge: bridge, LabelWorkspace: string(wsA),
+			LabelComponent: ComponentSecret, "app.kubernetes.io/managed-by": "cirak", "app.kubernetes.io/part-of": "cirak"}}, "stringData": map[string]any{"password": strings.Repeat("ab", 32)}}
+	}
+	for _, c := range []struct {
+		bridge string
+		ok     bool
+	}{{testBridge, true}, {"fedcba9876543210fedcba9876543210", false}} {
+		r := newRig(t, nil)
+		ctx := context.Background()
+		if _, err := r.p.Create(ctx, spec(wsA, "go-worker")); err != nil {
+			t.Fatal(err)
+		}
+		r.f.secretRace = ours(c.bridge)
+		err := r.p.Start(ctx, wsA)
+		if c.ok && err != nil || !c.ok && (reason(err) != workspace.ReasonUnavailable || r.f.object("pods", proxyName(wsA)) != nil) {
+			t.Errorf("a 409 with the secret of bridge %s: %v", c.bridge, err)
+		}
+	}
+}

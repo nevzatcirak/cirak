@@ -49,6 +49,8 @@ type fakeAPI struct {
 	// hang keeps the exec stream open with no status; bigFrame announces a frame over the client's bound; conflictOnce makes the next pod create find the pod made already
 	// (a 409 after another call made it).
 	hang, bigFrame, conflictOnce bool
+	// secretRace makes the next secret create meet a 409, after another call left this object under the name
+	secretRace map[string]any
 }
 
 func newFakeAPI(t *testing.T) *fakeAPI {
@@ -150,6 +152,11 @@ func (f *fakeAPI) create(w http.ResponseWriter, res string, body map[string]any)
 		return
 	}
 	if _, ok := f.objs[res][name]; ok {
+		http.Error(w, `{"reason":"AlreadyExists"}`, http.StatusConflict)
+		return
+	}
+	if res == "secrets" && f.secretRace != nil {
+		f.objs[res][name], f.secretRace = f.secretRace, nil
 		http.Error(w, `{"reason":"AlreadyExists"}`, http.StatusConflict)
 		return
 	}

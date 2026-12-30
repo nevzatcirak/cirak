@@ -191,6 +191,9 @@ D195 answered DQ-C2592-1, R2592-C P2-1, DQ-K8S-5 and DQ-K8S-6.
    - The workspace pod reads the same Secret, and its `HTTPS_PROXY` is `http://cirak:$(CIRAK_PROXY_PASSWORD)@<proxy IP>:3128` (the kubelet's expansion). The value is in no pod spec.
    - The network still lets a workspace reach another workspace's proxy pod, but that proxy refuses it. The Docker proxy is given no password and asks for none.
    - The kind job runs the real proxy (built on the runner and streamed into each proxy pod's `/tmp`; no image is built or loaded). It shows: a workspace's own proxy answers 200 for the allowed name; that proxy without the credential, and the other workspace's proxy with or without it, answer 407.
+   - The proxy pod asks what a proxy needs (R2592-C2 P2-1, task #2623): a request of 50m CPU and 32 MiB, so a second workspace's proxy is always scheduled, and the Docker egress proxy's own limits (1 CPU, 256 MiB). The workspace pod keeps its template's ceilings as request and limit.
+   - A 409 on the Secret's create reads the winner back through the same test as a found one (P3-3). Inside the running workspace pod `HTTPS_PROXY` carries the credential: a secret of the pod, good at its own proxy only (P3-2).
+   - **The Delete slice (K8S-4 or later) must remove `ws-<id>-proxy`**, the workspace's Secret, with its claim (P3-4); Delete is `provider_not_built` until then.
 4. **The runtime takes the `Provider` interface first** (K8S-4, its own pull request). `workspace.provider kubernetes` stays refused until then.
 
 Also from R2592-C:
