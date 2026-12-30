@@ -312,6 +312,8 @@ func main() {
 	defer pw.Close()
 	wireProjectBindings(lc, wsrt, pw, claude, policy) // ADR-022 A1 WP1: the workspaces of cloned projects
 	pw.apply(mcpServer, projectSessionsEnabled(env, pw), claudeRootCheck(env, nil, claude != nil, policy, cfgLoaded.path))
+	// ADR-044 P2: the owner of a project and of a workspace is read from its record
+	wireOwners(mcpServer, pw, wsrt)
 	if err := wirePublish(env, os.Getuid(), mcpServer, pw, wsrt, cfg.readOnly); err != nil { // ADR-022 A3 PUB-1: publish_branch, off by default
 		log.Fatal(err)
 	}

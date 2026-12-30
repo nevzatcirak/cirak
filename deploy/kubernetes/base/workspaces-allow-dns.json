@@ -9,7 +9,11 @@
     }
   },
   "spec": {
-    "podSelector": {},
+    "podSelector": {
+      "matchLabels": {
+        "app.kubernetes.io/component": "egress-proxy"
+      }
+    },
     "policyTypes": [
       "Egress"
     ],

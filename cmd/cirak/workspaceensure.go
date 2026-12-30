@@ -16,8 +16,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/access"
 	"github.com/nevzatcirak/cirak/internal/crafts"
 	"github.com/nevzatcirak/cirak/internal/mcp"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
@@ -468,7 +470,7 @@ func (e *workspaceEnsurer) workDirNamed(ctx context.Context, root, name, agent, 
 				return "", "", got, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonStorage}
 			}
 		}
-		spec := workspace.Spec{ID: id, Root: root, Template: tpl, Binding: cand.Binding}
+		spec := workspace.Spec{ID: id, Root: root, Template: tpl, Binding: cand.Binding, Owner: personStored(ctx)}
 		if bound && e.projectLimits != nil {
 			spec.Limits = e.projectLimits(cand.Binding.Project)
 		}
@@ -1100,3 +1102,11 @@ func (c createWorkspaces) RootResolver(ctx context.Context) (func(string) (strin
 }
 
 var _ mcp.WorkspaceSessions = createWorkspaces{}
+
+// personStored is the owner a record of this request names (ADR-044 P2): the person of the context, and nothing for the fixed owner or for a context that names none.
+func personStored(ctx context.Context) string {
+	if p, ok := access.PersonFrom(ctx); ok {
+		return owner.Stored(p)
+	}
+	return ""
+}
