@@ -244,7 +244,7 @@ func TestReadyToGoOnIsAtMostThreeAndHasNoHeadingWhenNothingIsLeft(t *testing.T) 
 
 func TestTheTimeScriptHasTheDayOnlyMode(t *testing.T) {
 	js, err := os.ReadFile("assets/dashboard-time.js")
-	if err != nil || !strings.Contains(string(js), "'day'") || !strings.Contains(string(js), "toUpperCase") {
+	if err != nil || !strings.Contains(string(js), "'day'") || !strings.Contains(string(js), "x[0].toUpperCase()+x.slice(1)") {
 		t.Error("dashboard-time.js has no day-only mode that capitalises Today and Yesterday")
 	}
 }
