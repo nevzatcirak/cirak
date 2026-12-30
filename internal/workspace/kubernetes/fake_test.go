@@ -517,10 +517,6 @@ func (f *fakeAPI) serveStream(w http.ResponseWriter, r *http.Request, pod string
 	_, _ = io.Copy(io.Discard, pr)
 }
 
-type writerFunc func([]byte) (int, error)
-
-func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
-
 // readClientFrame reads one whole client frame and unmasks it.
 func readClientFrame(r io.Reader) (byte, []byte, bool, error) {
 	var h [2]byte

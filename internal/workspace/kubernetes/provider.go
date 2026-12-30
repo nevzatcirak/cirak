@@ -11,9 +11,9 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"sync"
 	"time"
 
-	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
@@ -38,6 +38,11 @@ type Config struct {
 	Wait, Poll time.Duration
 	// ExecTimeout bounds one Exec (R2592-C P3-1): a stream that says nothing ends there; 0 is 10 minutes. The output is the caller's writers', bounded by the caller.
 	ExecTimeout time.Duration
+	// ClaudeRunMax is a Claude run's deadline, which the wrapper enforces in the pod (K8S-5); 0 refuses every Claude run.
+	ClaudeRunMax time.Duration
+	// ReapWitness answers, from outside the workspace container, whether no process of a Claude run that ended is left in the pod. nil: no run is ever proven ended (its guard stays
+	// held); Kubernetes has no such list of its own (DQ-2640-1).
+	ReapWitness func(context.Context, workspace.ID) (bool, error)
 }
 
 var (
@@ -50,6 +55,9 @@ var (
 type Provider struct {
 	c   *Client
 	cfg Config
+
+	runMu sync.Mutex
+	runs  map[workspace.ID]int // the Claude runs each workspace has now
 }
 
 var _ workspace.Provider = (*Provider)(nil)
@@ -436,4 +444,3 @@ func (p *Provider) Delete(context.Context, workspace.ID, workspace.Receipt) erro
 func (p *Provider) OpenCode(context.Context, workspace.ID) (workspace.Endpoint, error) {
 	return workspace.Endpoint{}, notBuilt()
 }
-func (p *Provider) ClaudeSpawner(workspace.ID) (runner.Spawner, error) { return nil, notBuilt() }
