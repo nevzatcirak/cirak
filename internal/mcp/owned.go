@@ -92,13 +92,57 @@ func (s *Server) withPerson(ctx context.Context) context.Context {
 	return access.WithPerson(ctx, s.requestPerson(ctx))
 }
 
-// sees says the context's person may see the session (qualified id) on the row; true when no Owners are set.
-func (s *Server) seesSession(ctx context.Context, qualified string, row access.Row) bool {
+// seesSessionID says person may use the session (its qualified id) on row. A session has the owner it was recorded with (none today: the native harnesses keep no Bridge record), and with
+// DeriveSessionOwners the owner of the project it lives in (ADR-044 P2 part 2, DQ-P2-1); a session that is in no project is the fixed owner's. True when no Owners are set.
+func (s *Server) seesSessionID(ctx context.Context, person, qualified string, row access.Row) bool {
+	if s.Owners == nil {
+		return true
+	}
+	own := s.Owners(access.KindSession, qualified)
+	if own == "" && s.DeriveSessionOwners {
+		if project, ok := s.sessionProject(ctx, qualified); ok {
+			own = s.Owners(access.KindProject, project)
+		}
+	}
+	return access.Visible(person, own, row)
+}
+
+// sessionProject is the project a session lives in, by its qualified id: the test's seam, else what discovery says (a view that carries a project place).
+func (s *Server) sessionProject(ctx context.Context, qualified string) (string, bool) {
+	if s.projectOfSession != nil {
+		return s.projectOfSession(ctx, qualified)
+	}
+	views, _, err := s.discoverParts(ctx)
+	if err != nil {
+		return "", false
+	}
+	return projectIn(views, qualified)
+}
+
+// projectIn is the project place of the one session of that id among the views.
+func projectIn(views []Session, qualified string) (string, bool) {
+	for _, v := range views {
+		if v.SessionID == qualified && v.Project != nil && v.Project.Name != "" {
+			return v.Project.Name, true
+		}
+	}
+	return "", false
+}
+
+// seesView is seesSessionID for a session whose view is at hand: the project's place is read off the view, so a list asks nothing more than before.
+func (s *Server) seesView(ctx context.Context, v Session, row access.Row) bool {
 	if s.Owners == nil {
 		return true
 	}
 	person, ok := access.PersonFrom(ctx)
-	return ok && s.Owners.Sees(person, access.KindSession, qualified, row)
+	if !ok {
+		return false // closed by default
+	}
+	own := s.Owners(access.KindSession, v.SessionID)
+	if own == "" && s.DeriveSessionOwners && v.Project != nil && v.Project.Name != "" {
+		own = s.Owners(access.KindProject, v.Project.Name)
+	}
+	return access.Visible(person, own, row)
 }
 
 // keepMine drops the sessions the person may not see from a discovered list.
@@ -108,7 +152,7 @@ func (s *Server) keepMine(ctx context.Context, all []discovered) []discovered {
 	}
 	out := make([]discovered, 0, len(all))
 	for _, d := range all {
-		if s.seesSession(ctx, d.view.SessionID, access.RowSeeState) {
+		if s.seesView(ctx, d.view, access.RowSeeState) {
 			out = append(out, d)
 		}
 	}
@@ -122,7 +166,7 @@ func (s *Server) keepMineViews(ctx context.Context, list []Session) []Session {
 	}
 	out := make([]Session, 0, len(list))
 	for _, v := range list {
-		if s.seesSession(ctx, v.SessionID, access.RowSeeState) {
+		if s.seesView(ctx, v, access.RowSeeState) {
 			out = append(out, v)
 		}
 	}
@@ -146,10 +190,10 @@ func (s *Server) ownedCall(ctx context.Context, name string, a args) error {
 	if _, known := toolThings[name]; !known { // a tool with no known thing stays closed (FIX-2583): the table test says every tool has one
 		return execution.Fail("NOT_FOUND", "no such tool")
 	}
-	if a.SessionID != "" && !s.Owners.Sees(person, access.KindSession, a.SessionID, row) {
+	if a.SessionID != "" && !s.seesSessionID(ctx, person, a.SessionID, row) {
 		return execution.Fail("FORBIDDEN", "session not authorized")
 	}
-	if a.ConfirmSessionID != "" && !s.Owners.Sees(person, access.KindSession, a.ConfirmSessionID, row) {
+	if a.ConfirmSessionID != "" && !s.seesSessionID(ctx, person, a.ConfirmSessionID, row) {
 		return execution.Fail("FORBIDDEN", "session not authorized")
 	}
 	if a.ExecutionID != "" && !s.Owners.Sees(person, access.KindExecution, a.ExecutionID, row) {

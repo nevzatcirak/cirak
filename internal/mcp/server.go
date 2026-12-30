@@ -50,6 +50,10 @@ type Server struct {
 	// Owners is the owner of every record by kind and id (ADR-044 P1). Nil is the Bridge of one person with nothing switched on: every list and every by-id read is as before. With
 	// it, every list holds only what the request's person may see and a thing that is not theirs is answered exactly as one that does not exist.
 	Owners access.Owners
+	// DeriveSessionOwners makes a session its project's owner's (ADR-044 P2 part 2, DQ-P2-1): off, every session is the fixed owner's and no lookup is made. Nothing sets it today: it is
+	// for the day a second person can exist (the owner package says so).
+	DeriveSessionOwners bool
+	projectOfSession    func(ctx context.Context, qualified string) (string, bool) // a test's seam: the project a session lives in
 	// Catalog enables the read-only list_catalog tool (ADR-022 S3). Nil leaves the tool
 	// unregistered, so a deployment without lifecycle configuration is unchanged.
 	Catalog *CatalogConfig
