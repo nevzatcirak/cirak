@@ -32,6 +32,8 @@ const (
 	tmplOnboard  = "/projects/{name}/onboard"
 	// tmplLimits (LIMITS-1, ADR-022 A2 section 5.1) sets one project's limits, proxied ONLY to console.projects_socket. The body is the six numbers (the five limits and, since SPLIT-1, max_workspaces), strictly decoded and re-encoded.
 	tmplLimits = "/projects/{name}/limits"
+	// tmplRemove (PROJECT-REMOVE, D219 (8)) takes one project off the list, proxied ONLY to console.projects_socket. The body is exactly `{}`; the answer is rebuilt from closed fields.
+	tmplRemove = "/projects/{name}/remove"
 	// The sixteenth to eighteenth (PUB-3, ADR-022 A3 section 14): the publishing token form, the operator's switch and one project's switch, proxied ONLY to console.projects_socket with every
 	// check of the S5 write surface. The token's value passes through the gate once, in the validated body, and is in no record, no audit line and no answer.
 	tmplPublishToken   = "/publish/token"
@@ -94,7 +96,7 @@ const (
 func WriteTemplates() []string {
 	return []string{tmplRegister, tmplOnboard, tmplLimits, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop,
 		tmplWorkspaceClearCache, tmplWorkspaceRemove, tmplWorkspaceStopAnyway, tmplPublishToken, tmplPublishSwitch, tmplPublishProject, tmplPublishForget,
-		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink, tmplLoginSettings, tmplWorkspaceArchiveAgent, tmplPublishMerge}
+		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink, tmplLoginSettings, tmplWorkspaceArchiveAgent, tmplPublishMerge, tmplRemove}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -135,6 +137,7 @@ type writeTarget struct {
 	prof                        bool   // a profile template: the profiles socket
 	wsp                         bool   // a workspace template: the workspaces socket
 	agent                       string // AGENT-ARCHIVE: the agent of tmplWorkspaceArchiveAgent, of the closed name shape
+	rem                         bool   // PROJECT-REMOVE: the projects socket; the answer is rebuilt
 	login                       bool   // a login template: the login socket (LOGIN-L2b-2)
 	secret                      string
 }
@@ -221,6 +224,9 @@ func matchWrite(raw string) (writeTarget, bool) {
 	if rest, ok := strings.CutPrefix(p, "/projects/"); ok {
 		if name, ok := strings.CutSuffix(rest, "/onboard"); ok && projects.ValidName(name) == nil {
 			return writeTarget{path: "/projects/" + name + "/onboard", template: tmplOnboard, event: "project_onboard", name: name, query: hasQuery}, true
+		}
+		if name, ok := strings.CutSuffix(rest, "/remove"); ok && projects.ValidName(name) == nil {
+			return writeTarget{path: "/projects/" + name + "/remove", template: tmplRemove, event: "project_remove", name: name, query: hasQuery, rem: true}, true
 		}
 		if name, ok := strings.CutSuffix(rest, "/limits"); ok && projects.ValidName(name) == nil {
 			return writeTarget{path: "/projects/" + name + "/limits", template: tmplLimits, event: "project_limits", name: name, query: hasQuery}, true
@@ -412,6 +418,9 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 	if wt.pub {
 		a.Action = publishAction(wt, canonical)
 	}
+	if wt.rem {
+		a.Action = "remove"
+	}
 	if !access.WriteAllowed(personOf(a.Operator), "", wt.template) { // ADR-044 slice P0: the one place that decides who acts
 		g.refuseWrite(w, peer, http.StatusNotFound, "path", false, target{template: wt.template}, a)
 		return
@@ -442,6 +451,9 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 	if wt.template == tmplWorkspaceRemove {
 		// D145 (FIX-2063): the removal alone has a body, exactly {"confirm":"<the workspace's ID>"}: the page sends what the person typed, and the Bridge checks it again
 		return removeBody(wt.name), "", decodeRemoveConfirm(raw, wt.name)
+	}
+	if wt.rem {
+		return profiles.EncodeConnect(), "", profiles.DecodeConnect(raw) // exactly `{}`: the project is in the path
 	}
 	if wt.wsp {
 		// exactly `{}` (the strict decoder of the connect templates): the workspace is in the path, so nothing a client sends in the body is read
@@ -677,6 +689,9 @@ func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt write
 			http.SetCookie(w, &http.Cookie{Name: linkCookie, Value: bind, Path: "/", MaxAge: int(pendingLinkTTL / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 		}
 	}
+	if wt.rem {
+		answer = cleanRemoveAnswer(resp.StatusCode, answer)
+	}
 	if wt.wsp || wt.pub {
 		// a publishing answer is rebuilt the same way: `{}` for a success, only the closed code and reason for a refusal; nothing the socket said beyond that reaches the browser (a token form must never echo)
 		answer = cleanWorkspaceAnswer(resp.StatusCode, answer)
@@ -708,6 +723,47 @@ const workspaceRemoveTimeout = 55 * time.Minute
 
 // cleanWorkspaceAnswer keeps, of the answer of the workspaces socket, nothing for a success (the page reloads and reads the state itself) and only the closed error_code and
 // reason for a refusal.
+// cleanRemoveAnswer rebuilds the answer of a project's removal from closed fields: for a success only `removed` and the closed word of what became of the clone, for a refusal only the closed
+// code and reason and, for workspaces_exist, the names of the workspaces and agents, each of the closed name shape and at most twenty.
+func cleanRemoveAnswer(status int, answer []byte) []byte {
+	var in struct {
+		Code      string   `json:"error_code"`
+		Reason    string   `json:"reason"`
+		Removed   bool     `json:"removed"`
+		CloneKept string   `json:"clone_kept"`
+		Names     []string `json:"names"`
+	}
+	_ = json.Unmarshal(answer, &in)
+	out := map[string]any{}
+	if status >= 200 && status < 300 {
+		out["removed"] = true
+		if in.CloneKept == "clone_kept_unsaved" || in.CloneKept == "clone_kept_unread" || in.CloneKept == "clone_kept_failed" {
+			out["clone_kept"] = in.CloneKept
+		}
+		b, _ := json.Marshal(out)
+		return b
+	}
+	if closedCode.MatchString(in.Code) {
+		out["error_code"] = in.Code
+	}
+	if closedReason.MatchString(in.Reason) {
+		out["reason"] = in.Reason
+		if in.Reason == "workspaces_exist" {
+			names := []string{}
+			for _, n := range in.Names {
+				if len(names) < 20 && removeNameShape.MatchString(n) {
+					names = append(names, n)
+				}
+			}
+			out["names"] = names
+		}
+	}
+	b, _ := json.Marshal(out)
+	return b
+}
+
+var removeNameShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
 func cleanWorkspaceAnswer(status int, answer []byte) []byte {
 	if status >= 200 && status < 300 {
 		return []byte("{}")
