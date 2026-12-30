@@ -45,7 +45,7 @@ func TestFit4EverythingSinceTheBridgeStartedIsOnHistoryClosedAndOnlyUnderToday(t
 
 func TestFit4TheNamesOfHomeHaveACapitalAndEveryNeedIsCounted(t *testing.T) {
 	b := fitGet(fitHandler(), "/")
-	for _, want := range []string{"Two things need your yes", "Hopper asks for a permission", "Hopper fixed the stuck worker"} {
+	for _, want := range []string{"Two things wait for you", "Hopper asks for a permission", "Hopper fixed the stuck worker"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("Home lacks %q", want)
 		}

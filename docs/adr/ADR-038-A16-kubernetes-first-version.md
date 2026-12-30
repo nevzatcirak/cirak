@@ -295,6 +295,28 @@ Kubernetes workspace; its CLI's directory and work tree live in the claim.
 Not yet (later slices): the harness's discovery and transcript reads over these two calls (slice b); a stopped workspace's history, which has no pod (slice b or c); the console's
 workspace pages, publishing, Archive and Delete for this provider (slices c to e).
 
+### As built: K8S-7b (task #2694, D207)
+
+The Claude harness reads a Kubernetes workspace's sessions from its claim, over K8S-7a's reads.
+
+- `claudewire.WorkspaceDir.Remote`: a workspace whose directories are not on the Bridge's host. Its `Work` and `Claude` keep the fixed shape (`<state>/<id>/work`, `<state>/<id>/claude`)
+  and are the paths the Remote answers for; nothing of the host's tree is read for it, even when something is put at those paths.
+  - Discovery (list, admit, the runner's resolve and collision check) walks the Remote's snapshot, taken once per call.
+  - The native tail rechecks the admitted chain against a fresh snapshot and opens the transcript through the Remote's reader.
+  - A workspace that does not run contributes nothing, starts nothing and is reported as `stopped` (`WorkspaceProblems`): its history is read when it is started (D207). Any other
+    failure is `unreadable`, as before.
+  - The removal of a session works on the host's files only; a remote session has none there, so `CheckRemoval` refuses it before any unlink (the chain's devices and inodes are the
+    pod's).
+- `cmd/cirak` gives every workspace of the Kubernetes provider its Remote (`kubeRemote`):
+  - The snapshot (`Provider.HistoryTree`) is served under the workspace's two paths; every directory above them is a plain directory (no part of the claim); anything else is
+    absent. A snapshot cut at its bound is no answer.
+  - The tail opens only a path under the claim's `claude/`: `Provider.HistoryStat` gives the size, links and owner the tail checks, and the window is read in one
+    `Provider.HistoryRead` pinned to that entry's device and inode (the wrapper's `read` refuses any other file).
+- The wrapper's tree lines carry size, links and owner; `read` takes an optional device and inode.
+
+Not yet: the console's readers of `<state>/<id>/claude` (last runs, run starts, last work on the project and agent pages) and the layout of a bound workspace read from the host
+(slice c); publishing, Archive and Delete (slices d, e).
+
 ## 8. Design questions
 
 - **DQ-K8S-1 (base).** D83 item 3 makes workspaces Agent Sandbox objects. Recommended: plain Pods with a PVC for the first version, Agent Sandbox as a later provider when a warm pool,

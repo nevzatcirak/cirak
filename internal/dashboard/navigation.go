@@ -58,13 +58,13 @@ func (t topBar) Places() []navItem {
 
 // AllProjects is the one quiet link of the phone's header (CONSOLE-FIT-1; the approved Main screen): to the projects, drawn on Home only (the approved Settings and History have none; a project page has its own "All projects" above its name). The more menu is gone:
 // the operator, the instance and the token are rows at the foot of Settings, the theme is Settings > Appearance.
-func (t topBar) AllProjects() bool { return t.Projects && t.Active == "overview" }
+func (t topBar) AllProjects() bool { return t.Projects && t.Active == "overview" && t.Operator == "" }
 
 func (p page) Places() []navItem {
 	return navPlaces(p.Active, p.Profiles, p.Workspaces, p.Projects, p.Signin)
 }
 
-func (p page) AllProjects() bool { return p.Projects && p.Active == "overview" }
+func (p page) AllProjects() bool { return p.Projects && p.Active == "overview" && p.Operator == "" }
 
 // SessionsFoot says the page is one of the old History pages that has no place in the header: its foot links the other two.
 func (p page) SessionsFoot() bool {

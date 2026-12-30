@@ -1,6 +1,8 @@
 package releasecheck
 
 import (
+	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -61,15 +63,17 @@ func TestTheFirstInstallTrialTextIsStartedByAPersonReadsOnlyAndPublishesNothing(
 func TestTheFirstInstallTrialCountsTheHandStepsAndFailsOnABlockedStage(t *testing.T) {
 	src := read(t, trialText)
 	for _, want := range []string{
-		`grep -q 'BLOCKED' "$TRIAL/stages"`, `if [ "$n" -gt 3 ]`, `more than three commands by hand`, "if: always()", "docker rm -f trial-registry",
+		`grep -q 'BLOCKED' "$TRIAL/stages"`, `if [ "$n" -gt 3 ] || [ "$u" -gt 3 ]`, `more than three commands by hand`, "if: always()", "docker rm -f trial-registry",
 		`-p 127.0.0.1:5000:5000`, "sed -n '/^FROM \\${RUNTIME_IMAGE}/,$p' deploy/cirak-container/Containerfile", "ENV CIRAK_IN_CONTAINER=1",
-		"Stage 8, the upgrade of the image with everything kept", `[ "$before" = "$after" ]`, "the README says three",
+		"Stage 7, the upgrade of the image with everything kept", `[ "$before" = "$after" ]`, "the README says three",
+		// DOCKER-6 part 4: the whole way, by the README's commands
+		"bash first-install.sh --yes", "curl the four files", "setup code", "/login/password", "onboard_repository", "create_session", "undo", `= 8 ]`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the trial text lacks %q", want)
 		}
 	}
-	for _, stage := range []string{"1 image", "2 digest", "3 rootless daemon", "4 first start", "5 sign-in", "6 project", "7 workspace", "8 upgrade"} {
+	for _, stage := range []string{"1 image", "2 digest", "3 install", "4 sign-in", "5 project", "6 workspace", "7 upgrade", "8 undo"} {
 		if !strings.Contains(src, `"`+stage+":") {
 			t.Errorf("no line of the stage %q", stage)
 		}
@@ -83,14 +87,133 @@ func TestTheFirstInstallTrialCountsTheHandStepsAndFailsOnABlockedStage(t *testin
 // The container page names the trial's text and says it is unverified and what blocks it (DOCKER-5).
 func TestTheContainerPageNamesTheFirstInstallTrialAndWhatBlocksIt(t *testing.T) {
 	doc := read(t, "docs/deploy/CIRAK_CONTAINER.md")
-	i := strings.Index(doc, "## The trial of the first install way (DOCKER-5)")
+	i := strings.Index(doc, "## The trial of the first install way (DOCKER-5, DOCKER-6)")
 	if i < 0 {
 		t.Fatal("the container page has no section on the trial")
 	}
 	sec := doc[i:]
-	for _, want := range []string{"docs/deploy/first-install-trial.yml.txt", "UNVERIFIED", "fails above three commands", "No release has the first start's commands", "no digest", "no `projects` section", "no first sign-in"} {
+	for _, want := range []string{"docs/deploy/first-install-trial.yml.txt", "UNVERIFIED", "fails above three commands", "No release has the first start's commands", "no digest", "Closed by DOCKER-6", "the console's setup code", "first-install.sh", "Git in the image"} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("the trial's section lacks %q", want)
+		}
+	}
+}
+
+// DOCKER-6 part 4: the trial goes the way the README goes: it never writes the rootless daemon's steps itself (the script does them), and it counts the install and the upgrade apart.
+func TestTheTrialRunsTheScriptAndNotItsStepsAndCountsInstallAndUpgradeApart(t *testing.T) {
+	src := read(t, trialText)
+	for _, notThere := range []string{"dockerd-rootless-setuptool.sh install", "useradd", "setfacl", "apparmor_restrict", "loginctl enable-linger", "daemon.json"} {
+		if strings.Contains(src, notThere) {
+			t.Errorf("the trial does the script's step itself (%q): it must run the script, as the README says", notThere)
+		}
+	}
+	for _, want := range []string{`>> "$TRIAL/hand-install"`, `>> "$TRIAL/hand-upgrade"`, "bash first-install.sh --yes --dir", "undo", "! getent passwd cirakws"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the trial lacks %q", want)
+		}
+	}
+	// the README and the trial name the same commands: one download of the four files, then the script
+	readme := read(t, "README.md")
+	for _, f := range []string{"compose.filtered.yaml", "compose.workspaces.yaml", ".env.example", "first-install.sh"} {
+		if !strings.Contains(src, f) || !strings.Contains(readme, f) {
+			t.Errorf("%s is not in both the README and the trial", f)
+		}
+	}
+}
+
+// FIX-DOCKER6 (R-DOCKER6-D on #2649, P3-2 and P3-3): the inputs are checked as a whole value (a name that starts with a dash or holds a quote, or a second line, is refused), the checkout never keeps
+// the token, and the trial reads the connector token where the compose files now keep it.
+func inputsStepOf(t *testing.T) string {
+	t.Helper()
+	src := read(t, trialText)
+	i := strings.Index(src, "      - name: Check the inputs")
+	j := strings.Index(src, "      - uses: actions/checkout")
+	if i < 0 || j < i {
+		t.Fatal("no input check step")
+	}
+	step := src[i:j]
+	k := strings.Index(step, "        run: |\n")
+	body := step[k+len("        run: |\n"):]
+	var out []string
+	for _, l := range strings.Split(body, "\n") {
+		out = append(out, strings.TrimPrefix(l, "          "))
+	}
+	return strings.Join(out, "\n")
+}
+
+func TestTheInputsOfTheTrialAreCheckedAsAWholeValue(t *testing.T) {
+	script := inputsStepOf(t)
+	hex := strings.Repeat("a", 64)
+	good := map[string]string{"RUNTIME_IMAGE": "alpine@sha256:" + hex, "REGISTRY_IMAGE": "registry@sha256:" + hex, "WORKSPACE_IMAGE": "ghcr.io/x/ws@sha256:" + hex, "PROJECT_REMOTE": "octocat/hello-world"}
+	run := func(over map[string]string) error {
+		cmd := exec.Command("bash", "-c", script)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+		for k, v := range good {
+			if o, ok := over[k]; ok {
+				v = o
+			}
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		return cmd.Run()
+	}
+	if err := run(nil); err != nil {
+		t.Fatalf("the good inputs were refused: %v", err)
+	}
+	for name, over := range map[string]map[string]string{
+		"an image that starts with a dash":     {"RUNTIME_IMAGE": "--privileged@sha256:" + hex},
+		"an image with a quote":                {"WORKSPACE_IMAGE": `a"b@sha256:` + hex},
+		"an image of two lines":                {"REGISTRY_IMAGE": "x@sha256:" + hex + "\nalpine@sha256:" + hex},
+		"an image with a trailing second line": {"RUNTIME_IMAGE": "alpine@sha256:" + hex + "\n--privileged"},
+		"a remote with a quote on one line":    {"PROJECT_REMOTE": "acme/x\"\nacme/ok"},
+		"a remote of two good lines":           {"PROJECT_REMOTE": "acme/one\nacme/two"},
+		"a remote with an upper-case org":      {"PROJECT_REMOTE": "Acme/x"},
+		"a remote that starts with a dash":     {"PROJECT_REMOTE": "-acme/x"},
+	} {
+		if err := run(over); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestTheCheckoutNeverKeepsTheToken(t *testing.T) {
+	src := read(t, trialText)
+	if n := strings.Count(src, "persist-credentials: false"); n != 1 {
+		t.Errorf("persist-credentials: false appears %d times, want once (the checkout)", n)
+	}
+	i := strings.Index(src, "uses: actions/checkout@")
+	if i < 0 || !strings.Contains(src[i:i+300], "persist-credentials: false") {
+		t.Error("the checkout does not say persist-credentials: false")
+	}
+}
+
+func TestTheTrialReadsTheTokenWhereTheComposeFilesKeepIt(t *testing.T) {
+	src := read(t, trialText)
+	if strings.Contains(src, "/etc/cirak/token") || !strings.Contains(src, "/etc/cirak-token/token") {
+		t.Error("the trial reads the connector token from the configuration volume's path")
+	}
+	if !strings.Contains(src, `"$TRIAL/ctx/skel/token"`) {
+		t.Error("the trial's image skeleton lacks the token's directory the Containerfile copies")
+	}
+}
+
+// FIX-2672 (D204): the console and the Bridge have a certificate each. The trial pins the console (localhost:8444) with the console's and the connector's endpoint (10.30.0.2:8443) with the Bridge's, and
+// never reads the old shared path.
+func TestTheTrialPinsTheConsoleAndTheBridgeEachByItsOwnCertificate(t *testing.T) {
+	src := read(t, trialText)
+	if strings.Contains(src, "/etc/cirak/tls.crt") {
+		t.Error("the trial reads the old shared certificate path /etc/cirak/tls.crt")
+	}
+	for _, want := range []string{`"$(c ps -q cirak-console)":/etc/cirak/console-tls.crt`, `"$(c ps -q cirak)":/etc/cirak-token/tls.crt`, `--cacert "$TRIAL/console-tls.crt" --resolve localhost:8444:127.0.0.1`, `openssl x509 -in "$TRIAL/bridge-tls.crt" -pubkey`} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the trial lacks %q", want)
+		}
+	}
+	for _, l := range strings.Split(src, "\n") {
+		if strings.Contains(l, "localhost:8444") && strings.Contains(l, "--cacert") && !strings.Contains(l, "console-tls.crt") {
+			t.Errorf("the console is pinned with another certificate: %s", l)
+		}
+		if strings.Contains(l, "openssl x509") && !strings.Contains(l, "bridge-tls.crt") {
+			t.Errorf("the Bridge is pinned with another certificate: %s", l)
 		}
 	}
 }

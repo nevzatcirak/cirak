@@ -261,6 +261,8 @@ type upgradeDeps struct {
 	restartUnits func(ctx context.Context) ([]string, error)
 	// serviceOwner is the owner of the configured service (the uid and name of the user that owns the configuration file in use); ok is false when none is known (task #1276).
 	serviceOwner func() (uid int, name string, ok bool)
+	// newConfigCheck runs the NEW program's `config check` before the swap (SETTINGS-S1, D202 DQ-SETTINGS-4): refused means the upgrade stays on the old one. nil asks nothing (the tests).
+	newConfigCheck func(ctx context.Context, binary []byte) configAnswer
 	// releases lists the published releases for --channel rc (nil: the fixed GitHub releases API, no token; task #1308).
 	releases func(ctx context.Context) ([]releaseInfo, error)
 }
@@ -524,6 +526,11 @@ func (u *upgrader) run() error {
 		return err
 	}
 
+	// Step 5b (SETTINGS-S1, D202 DQ-SETTINGS-4): the new program is asked whether it accepts this configuration, before anything is stopped. A refusal keeps the old one running, with the reason.
+	if err := u.askNewConfig(binary, cur, targetVersion); err != nil {
+		return err
+	}
+
 	// Step 6: stop, replace, start, and verify the new version answers.
 	if err := u.d.stop(context.Background()); err != nil {
 		return fmt.Errorf("stop: %w", err)
@@ -560,6 +567,55 @@ func (u *upgrader) run() error {
 	}
 	return nil
 }
+
+// configAnswer is what the new program's `config check` said: refused (exit 2) with its REFUSED lines, or fine, or that it could not be asked (it did not run).
+type configAnswer struct {
+	Refused bool
+	Lines   []string
+	Err     error
+}
+
+// configAnswerOf reads the exit code of `config check` (0 clean, 1 warnings, 2 refused) and its output: only the REFUSED lines are kept, and they carry keys and closed reasons, never a value.
+func configAnswerOf(code int, out string) configAnswer {
+	switch code {
+	case 0, 1:
+		return configAnswer{}
+	case 2:
+		a := configAnswer{Refused: true}
+		for _, l := range strings.Split(out, "\n") {
+			if strings.HasPrefix(l, "REFUSED") {
+				a.Lines = append(a.Lines, l)
+			}
+		}
+		return a
+	}
+	return configAnswer{Err: fmt.Errorf("config check exited %d", code)}
+}
+
+// askNewConfig asks the new program; nil when it accepts or could not be asked (said, audited, and the rollback of the start still stands), an error that stops the upgrade when it refuses.
+func (u *upgrader) askNewConfig(binary []byte, cur, target string) error {
+	if u.d.newConfigCheck == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), configCheckTimeout)
+	defer cancel()
+	ans := u.d.newConfigCheck(ctx, binary)
+	switch {
+	case ans.Err != nil:
+		u.decide("config-check-unavailable", "the new version's config check could not be asked ("+ans.Err.Error()+"); going on, the start is still rolled back if it fails")
+		fmt.Fprintln(u.d.stderr, "the new version's config check could not be asked; going on")
+	case ans.Refused:
+		for _, l := range ans.Lines {
+			fmt.Fprintln(u.d.stderr, l)
+		}
+		u.decide("config-refused", fmt.Sprintf("%s refuses this configuration; staying on %s", valueOrVersion(target), cur))
+		return fmt.Errorf("%s refuses this configuration (see above); staying on %s, nothing was stopped or replaced", valueOrVersion(target), cur)
+	}
+	return nil
+}
+
+// configCheckTimeout bounds the new program's check.
+const configCheckTimeout = 60 * time.Second
 
 // restartAfterFailedReplace runs when the replacement failed after the stop (#1075 N1). replaceBinary renames over the
 // target last, so the binary on disk is still the previous version: start it again, and audit and say whether that worked.
@@ -1006,7 +1062,7 @@ func productionUpgradeDeps(getenv func(string) string) upgradeDeps {
 		home: os.UserHomeDir, executable: os.Executable, version: version.Version,
 		stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr,
 		isTTY: stdinIsTerminalPortable(), now: time.Now,
-		fetch: httpsFetch, probe: admin.Probe,
+		fetch: httpsFetch, probe: admin.Probe, newConfigCheck: execNewConfigCheck, // upgradeconfig.go
 		verify: func(bundle, checksums []byte) (*release.Verified, error) {
 			return release.Verify(bundle, checksums, release.VerifyOptions{})
 		},
