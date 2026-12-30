@@ -564,7 +564,7 @@ func (d *dash) healthHandler() http.Handler {
 				stampPart(&p.HealthRows[i].Parts[j], now)
 			}
 		}
-		p.StatusISO, p.StatusAbs, p.StatusRel = isoTime(now), fmtTime(now), relTime(now, now)
+		p.StatusISO, p.StatusAbs, p.StatusRel = isoTime(now), fmtTime(now), l.T("time.ago.s", 0)
 		d.render(ctx, w, http.StatusOK, p)
 	})
 }

@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -25,7 +26,7 @@ func TestSettingsAndHealthSpeakTurkishAndClaimNoEnglishBody(t *testing.T) {
 		}
 	}
 	h, _ := langGet(t, "/health", "tr", operatorHeader, "ada")
-	for _, want := range []string{`<h1 id="h-main">Sürüm ve sağlık</h1>`, `>Yenile</a>`, `<dt>Sürüm</dt>`, `<dt>Derleme</dt>`, `Erişilebilir`, `Claude Code erişilebilirliği`, `<dt>Denetim kaydı</dt>`, `<summary>Bu sayfa neyi gösterir</summary>`} {
+	for _, want := range []string{`<h1 id="h-main">Sürüm ve sağlık</h1>`, `>Yenile</a>`, `Güncellendi <time`, `0 sn önce`, `<dt>Sürüm</dt>`, `<dt>Derleme</dt>`, `Erişilebilir`, `Claude Code erişilebilirliği`, `<dt>Denetim kaydı</dt>`, `<summary>Bu sayfa neyi gösterir</summary>`} {
 		if !strings.Contains(h, want) {
 			t.Errorf("Turkish health lacks %q", want)
 		}
@@ -34,11 +35,33 @@ func TestSettingsAndHealthSpeakTurkishAndClaimNoEnglishBody(t *testing.T) {
 		t.Error("Turkish health still has English words or claims an English body")
 	}
 	// the JSON twin the page polls says the same words as the page
-	if j, _ := langGet(t, "/api/state/health", "tr", operatorHeader, "ada"); !strings.Contains(j, `"label":"Sürüm"`) {
-		t.Errorf("the health JSON is not in the page's language: %.200s", j)
+	// the JSON twin the page polls says the same words as the page, and a model kept for one language is never served to the other (one handler, both languages, Turkish first)
+	h2 := quietHandler()
+	for _, c := range []struct{ lang, want string }{{"tr", `"label":"Sürüm"`}, {"en", `"label":"Version"`}, {"tr", `"label":"Sürüm"`}} {
+		req := httptest.NewRequest("GET", "/api/state/health", nil)
+		req.Header.Set(langHeader, c.lang)
+		req.Header.Set(operatorHeader, "ada")
+		w := httptest.NewRecorder()
+		h2.ServeHTTP(w, req)
+		if !strings.Contains(w.Body.String(), c.want) {
+			t.Errorf("the health JSON in %s lacks %s: %.200s", c.lang, c.want, w.Body.String())
+		}
 	}
-	if e, _ := langGet(t, "/api/state/health", "en", operatorHeader, "ada"); !strings.Contains(e, `"label":"Version"`) {
-		t.Error("the English health JSON changed")
+}
+
+func TestTheThemeScriptReadsItsWordFromTheButtonNotFromEnglish(t *testing.T) {
+	b, err := os.ReadFile("assets/theme.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if !strings.Contains(s, "getElementById('theme-'+(v||'sys')).textContent") {
+		t.Error("the word of the Appearance row is not read from the pressed button")
+	}
+	for _, en := range []string{"'Follows your device'", "'Light'", "'Dark'"} {
+		if strings.Contains(s, en) {
+			t.Errorf("theme.js still carries the English word %s", en)
+		}
 	}
 }
 
