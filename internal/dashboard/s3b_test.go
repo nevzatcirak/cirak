@@ -27,7 +27,7 @@ const maxWorkspacesBytes = 4 << 10
 // starts of the hour, the count) where there was one sentence for all three.
 const maxWsActionsBytes = 6 << 10
 
-const maxTimeBytes = 1 << 10 // CONSOLE-S4: dashboard-time.js, outside the D94 sum
+const maxTimeBytes = 3 << 9 // CONSOLE-S4: dashboard-time.js, outside the D94 sum; 1 -> 1.5 KiB by task #2652 (the reader's short date: "28 Dec, 10:50", "yesterday, 08:18")
 
 const maxMergeBytes = 4 << 10 // MRG-2: dashboard-merge.js, outside the D94 sum
 

@@ -26,7 +26,12 @@ type ProjectAgentRow struct {
 	RunStarted time.Time
 	// Title (CONSOLE-S3b) is the title of the agent's last job, the one Chat gave (`title` of create_session): a few plain words, never a prompt's text. "" when the source has none.
 	Title string
+	// Last (CONSOLE-LIVE-28) is what the agent did last, read from its transcript on the host for an agent of a workspace that is not running, where the Bridge has no session to read; nil when not read.
+	Last *AgentLast
 }
+
+// AgentLast is the words of the newest prompt a person gave an agent and the last thing it said after it, raw: the page cleans, redacts and cuts them as it does a session's.
+type AgentLast struct{ Asked, Answer string }
 
 // ProjectWorkspaceRow is one workspace of a project: its name in the project (`main` or a further name), its state word and its agents.
 type ProjectWorkspaceRow struct {
