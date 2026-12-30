@@ -151,6 +151,9 @@ func TestFinishedLastIsTheNewestThreeOfTodayAndEarlier(t *testing.T) {
 	ws[0].Agents = []ProjectAgentRow{{Name: "popper", Directory: "/work/popper", Branch: "x", LastRun: now.Add(-30 * time.Minute)}, {Name: "sinan", Directory: "/work/sinan", Branch: "x", LastRun: now.Add(-3 * 24 * time.Hour)},
 		{Name: "kindi", Directory: "/work/kindi", Branch: "x", LastRun: now.Add(-1 * 24 * time.Hour)}, {Name: "hopper", Directory: "/work/hopper", Branch: "x", LastRun: now.Add(-5 * 24 * time.Hour)}}
 	b := homeOf(t, &countingOne{quietPages: q})
+	if strings.Contains(b, "Finished today") {
+		t.Error("a quiet Home has one list of what finished, not two")
+	}
 	e := b[strings.Index(b, `id="h-last"`):strings.Index(b, `id="h-say"`)]
 	if n := strings.Count(e, `class="hrow"`); n != 3 || strings.Contains(e, "Hopper") || !(strings.Index(e, "Popper") < strings.Index(e, "Kindi") && strings.Index(e, "Kindi") < strings.Index(e, "Sinan")) {
 		t.Errorf("Finished last is not today's first, then the newest earlier, three in all: %s", e)
