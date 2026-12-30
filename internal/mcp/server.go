@@ -435,10 +435,11 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 			// RUN-RECORD (D229 item 1): after a restart the memory has no such run; a Claude Code run that ended is read from the history store
 			var ee *execution.Error
 			if errors.As(e, &ee) && ee.Code == "NOT_FOUND" && name != "interrupt_execution" {
-				if rx, ok := s.recordedExecution(ctx, a.ExecutionID); ok {
-					return s.recordedCall(ctx, name, a, rx)
+				lk := s.recordedExecution(ctx, a.ExecutionID)
+				if lk.found {
+					return s.recordedCall(ctx, name, a, lk.x)
 				}
-				return nil, execution.Fail("NOT_FOUND", executionGoneMessage)
+				return nil, recordGone(lk)
 			}
 			return nil, e
 		}

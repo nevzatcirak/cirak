@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"regexp"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
@@ -31,25 +32,56 @@ const (
 	recordSourceLabel = "history_record"
 )
 
-// recordedExecution finds an execution of a Claude Code session in the history store when the Bridge's memory has none. It reads only the records the store keeps (bounded: a run older than
-// what it kept is gone and is NOT_FOUND as before). ok is false when the id is not found in any session.
-func (s *Server) recordedExecution(ctx context.Context, id string) (execution.Execution, bool) {
+// recordLookup is what the search of the history record for an execution id found: the execution, or why there is none.
+type recordLookup struct {
+	x       execution.Execution
+	found   bool
+	more    bool // sessions were left unread by the bound of one question: ask again
+	damaged bool // a session's history is damaged: the run may be in the part that cannot be read
+}
+
+// recordedExecution finds an execution of a Claude Code session in the history store when the Bridge's memory has none. The session is found by the store's index (a session is read once, never
+// once per question: FIX-2841, D's P2-1 of #2850); the records before a damage are used. A run older than what the store kept is gone and is NOT_FOUND as before.
+func (s *Server) recordedExecution(ctx context.Context, id string) recordLookup {
 	if s.Claude == nil || !executionIDShape.MatchString(id) {
-		return execution.Execution{}, false
+		return recordLookup{}
 	}
+	var sessions []string
 	for _, sess := range s.Claude.Sessions() {
-		if ctx.Err() != nil {
-			return execution.Execution{}, false
-		}
-		res, err := s.Claude.History(sess.ID)
-		if err != nil {
-			continue
-		}
-		if x, ok := executionFromRecords(sess.ID, id, res.Records); ok {
-			return x, true
-		}
+		sessions = append(sessions, sess.ID)
 	}
-	return execution.Execution{}, false
+	f := s.Claude.FindExecution(id, sessions)
+	lk := recordLookup{more: f.More, damaged: f.Damaged}
+	if !f.Found || ctx.Err() != nil {
+		return lk
+	}
+	res, err := s.Claude.History(f.Session)
+	if err != nil && !errors.Is(err, claudecode.ErrHistoryCorrupt) {
+		return lk
+	}
+	if x, ok := executionFromRecords(f.Session, id, res.Records); ok {
+		lk.x, lk.found = x, true
+	}
+	return lk
+}
+
+// The words a run that is not found says besides executionGoneMessage.
+const (
+	recordMessageMore    = " The history record is still being read after the restart: ask again in a moment."
+	recordMessageDamaged = " The history record of at least one session is damaged, so the run may be in the part that cannot be read."
+	recordMessageWait    = "this run is not live any more: read it with get_execution_status or get_execution_result (from the Bridge's history record); wait_execution waits for a run that is still working"
+)
+
+// recordGone is the NOT_FOUND of a run neither the memory nor the record has, with what the search could not settle.
+func recordGone(lk recordLookup) error {
+	m := executionGoneMessage
+	switch {
+	case lk.more:
+		m += recordMessageMore
+	case lk.damaged:
+		m += recordMessageDamaged
+	}
+	return execution.Fail("NOT_FOUND", m)
 }
 
 // executionFromRecords builds the execution of id from the records of one session; ok is false when the session's records do not hold it.

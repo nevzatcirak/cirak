@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/execution"
@@ -39,6 +40,18 @@ func (s *Server) waitExecution(ctx context.Context, a args) (any, error) {
 	}
 	x, e := s.Runs.Snapshot(ctx, a.ExecutionID)
 	if e != nil {
+		// RUN-RECORD (FIX-2841 P3-3): a run the memory does not hold is told as status and result tell it; one that is in the record is not live, so there is nothing to wait for
+		var ee *execution.Error
+		if errors.As(e, &ee) && ee.Code == "NOT_FOUND" && s.Claude != nil {
+			lk := s.recordedExecution(ctx, a.ExecutionID)
+			if lk.found {
+				if _, e := s.claudeSession(ctx, lk.x.SessionID); e != nil {
+					return nil, e
+				}
+				return nil, execution.Fail("NOT_FOUND", recordMessageWait)
+			}
+			return nil, recordGone(lk)
+		}
 		return nil, e
 	}
 	id, e := native(x.SessionID)

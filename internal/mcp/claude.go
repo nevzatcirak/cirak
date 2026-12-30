@@ -31,6 +31,8 @@ type ClaudeHarness interface {
 	Get(executionID string) (execution.Execution, error)
 	Interrupt(executionID string) (execution.Execution, error)
 	History(session string) (claudecode.ReadResult, error)
+	// FindExecution says which of the sessions (canonical ids) holds an execution the memory does not (RUN-RECORD, FIX-2841): from the store's index, never a read of every session per question.
+	FindExecution(exec string, sessions []string) claudecode.FoundExecution
 }
 
 // claudeID returns the canonical claudecode:<uuid> ID of raw when the adapter is enabled.
@@ -436,7 +438,7 @@ func (s *Server) claudeExecutionCall(ctx context.Context, name string, a args) (
 
 // claudeExecutionServe answers get_execution_status and get_execution_result of one execution (live or read from the record). The run's own cost (RUN-COST) is added from the session's records.
 func (s *Server) claudeExecutionServe(ctx context.Context, name string, a args, x execution.Execution) (any, error) {
-	if x.CostUSDRun == nil && x.CostUSDReported > 0 {
+	if x.CostUSDRun == nil && x.CostUSDReported > 0 && x.Record == nil { // a recorded run has its run cost from the records it was built from: no second read
 		if res, err := s.Claude.History(x.SessionID); err == nil {
 			x = withRunCost(x, res.Records)
 		}

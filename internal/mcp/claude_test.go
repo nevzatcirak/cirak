@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,6 +34,11 @@ type fakeClaude struct {
 	keys            map[string]string
 	interrupted     []string
 	history         claudecode.ReadResult
+	historyErr      error        // what History returns besides the records (a damaged history: claudecode.ErrHistoryCorrupt)
+	reads           atomic.Int32 // calls of History
+	finds           int          // calls of FindExecution
+	findMore        bool
+	findDamaged     bool
 	spawned         int
 	sendCalls       int // every call of Send, refused or not (MSG-1)
 	models          []string
@@ -137,7 +143,25 @@ func (f *fakeClaude) Interrupt(id string) (execution.Execution, error) {
 	f.interrupted = append(f.interrupted, id)
 	return f.execs[id], nil
 }
-func (f *fakeClaude) History(string) (claudecode.ReadResult, error) { return f.history, nil }
+func (f *fakeClaude) History(string) (claudecode.ReadResult, error) {
+	f.reads.Add(1)
+	return f.history, f.historyErr
+}
+
+// FindExecution is the fake's index: the first of the sessions whose history (the one fake history) holds the id; finds counts the questions.
+func (f *fakeClaude) FindExecution(exec string, sessions []string) claudecode.FoundExecution {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.finds++
+	out := claudecode.FoundExecution{More: f.findMore, Damaged: f.findDamaged}
+	for _, r := range f.history.Records {
+		if r.ExecutionID == exec && len(sessions) > 0 {
+			out.Session, out.Found = sessions[0], true
+			break
+		}
+	}
+	return out
+}
 
 func enableClaude(t *testing.T, bridge *Server) *fakeClaude {
 	t.Helper()

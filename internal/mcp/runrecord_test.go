@@ -125,3 +125,77 @@ func TestTheResultCostIsTheRunsOwnAndTheSessionsTotalIsSaidAsSuch(t *testing.T) 
 		t.Errorf("first run cost %v", cost)
 	}
 }
+
+// FIX-2841 (task #2854, D's P2-1 and P3-1..3 of #2850).
+
+// P2-1: a question for an id nobody holds is answered by the store's index: no session history is read for it, however often it is asked and however many sessions there are.
+func TestAnIdNobodyHoldsReadsNoSessionHistoryHoweverOftenItIsAsked(t *testing.T) {
+	client, _, bridge, _ := integration(t, true)
+	f := enableClaude(t, bridge)
+	f.history = recHistory()
+	for i := 0; i < 20; i++ {
+		txt := toolText(invoke(t, client, "get_execution_status", map[string]any{"execution_id": "00000000000000000000000000000bad"}, true))
+		if !strings.Contains(txt, "NOT_FOUND") {
+			t.Fatalf("call %d: %s", i, txt)
+		}
+	}
+	if n := f.reads.Load(); n != 0 {
+		t.Errorf("20 questions for an unknown id read %d session histories", n)
+	}
+	if f.finds != 20 {
+		t.Errorf("the index was asked %d times, want 20", f.finds)
+	}
+	// a hit reads the one session it names: once for the record (the run's cost comes from the same records)
+	invoke(t, client, "get_execution_status", map[string]any{"execution_id": recRun2}, false)
+	if n := f.reads.Load(); n != 1 {
+		t.Errorf("a recorded run read %d histories, want 1", n)
+	}
+}
+
+// P3-1: a damaged history is not "not found" with the OpenCode words; the records before the damage are used, and a run that is not found says the record is damaged.
+func TestADamagedHistoryIsSaidAndItsRecordsBeforeTheDamageAreUsed(t *testing.T) {
+	client, _, bridge, _ := integration(t, true)
+	f := enableClaude(t, bridge)
+	f.history = recHistory()
+	f.historyErr = claudecode.ErrHistoryCorrupt
+	s := structured(t, invoke(t, client, "get_execution_status", map[string]any{"execution_id": recRun1}, false))
+	if s["state"] != "completed" || s["record"] == nil {
+		t.Fatalf("a run before the damage: %v", s)
+	}
+	f.findDamaged = true
+	txt := toolText(invoke(t, client, "get_execution_status", map[string]any{"execution_id": "00000000000000000000000000000bad"}, true))
+	if !strings.Contains(txt, "NOT_FOUND") || !strings.Contains(txt, "damaged") {
+		t.Errorf("not found beside a damaged session: %s", txt)
+	}
+	f.findDamaged, f.findMore = false, true
+	if txt := toolText(invoke(t, client, "get_execution_status", map[string]any{"execution_id": "00000000000000000000000000000bad"}, true)); !strings.Contains(txt, "ask again") {
+		t.Errorf("sessions still to read: %s", txt)
+	}
+}
+
+// P3-2: a run with a start and neither an end nor a gap is unknown and says its own note.
+func TestARunWithOnlyAStartSaysItHasNoEnd(t *testing.T) {
+	client, _, bridge, _ := integration(t, true)
+	f := enableClaude(t, bridge)
+	f.history = claudecode.ReadResult{Records: []claudecode.Record{{Seq: 1, ExecutionID: recRun1, Kind: claudecode.KindTurnStart, Prompt: "x", At: time.Unix(1700000001, 0).UTC()}}}
+	s := structured(t, invoke(t, client, "get_execution_status", map[string]any{"execution_id": recRun1}, false))
+	rec, _ := s["record"].(map[string]any)
+	if s["state"] != "unknown" || rec == nil || rec["ended_by"] != nil || !strings.Contains(rec["note"].(string), "no end") {
+		t.Errorf("start only: %v", s)
+	}
+}
+
+// P3-3: wait_execution of a run in the record says it is not live (and where to read it); of a run nobody holds, what status says.
+func TestWaitExecutionOfARecordedRunSaysItIsNotLive(t *testing.T) {
+	client, _, bridge, _ := integration(t, true)
+	f := enableClaude(t, bridge)
+	f.history = recHistory()
+	txt := toolText(invoke(t, client, "wait_execution", map[string]any{"execution_id": recRun2, "timeout_s": 1}, true))
+	if !strings.Contains(txt, "NOT_FOUND") || !strings.Contains(txt, "not live any more") || !strings.Contains(txt, "get_execution_status") {
+		t.Errorf("recorded: %s", txt)
+	}
+	txt = toolText(invoke(t, client, "wait_execution", map[string]any{"execution_id": "00000000000000000000000000000bad", "timeout_s": 1}, true))
+	if !strings.Contains(txt, "NOT_FOUND") || !strings.Contains(txt, "read_session_history") {
+		t.Errorf("unknown: %s", txt)
+	}
+}
