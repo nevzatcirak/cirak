@@ -95,7 +95,7 @@ func (p *Provider) ClaudeSpawner(id workspace.ID) (runner.Spawner, error) {
 // settings.json, so the file must still be as PinDirs pinned it (the Bridge's, 0640 with exactly the daemon's read entry, a regular file, never a link) and the container must have it
 // mounted read-only at the config directory's own path, as the daemon reports the mount. Anything else refuses the run before an exec exists.
 func (p *Provider) checkSettings(ctx context.Context, id workspace.ID) error {
-	host := filepath.Join(p.cfg.StateDir, string(id), "claude", "settings.json")
+	host := p.pinSrc(filepath.Join(p.cfg.StateDir, string(id), "claude", "settings.json"))
 	cuid, err := p.containerUIDFor(ctx, id)
 	if err != nil {
 		return refuseOwnership()

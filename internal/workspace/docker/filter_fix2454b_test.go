@@ -133,7 +133,7 @@ func TestTheOtherRequestSitesOfThePackageAreTheKnownOnes(t *testing.T) {
 			}
 			return true
 		})
-		if f == "engine.go" && strings.Count(string(src), `"POST /" + APIVersion`) != 1 && strings.Count(string(src), `"POST /"+APIVersion`) != 1 {
+		if f == "engine.go" && strings.Count(string(src), `"POST /" + e.version()`) != 1 && strings.Count(string(src), `"POST /"+e.version()`) != 1 {
 			t.Error("engine.go: the hand-written exec start request is not exactly one")
 		}
 	}
