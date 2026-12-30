@@ -108,6 +108,29 @@ func (a *Agent) Serve(ctx context.Context, addr string) error {
 	if err := send(Frame{T: tHello, Version: Version, Machine: a.id}); err != nil {
 		return err
 	}
+	if a.load != nil { // NODE-N3: the machine's report, after the hello and then on its own beat
+		go func() {
+			every := a.loadEvery
+			if every <= 0 {
+				every = HeartbeatEvery
+			}
+			t := time.NewTicker(every)
+			defer t.Stop()
+			for {
+				if l := a.load(); l.valid() {
+					if send(Frame{T: tLoad, Load: &l}) != nil {
+						cancel()
+						return
+					}
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+				}
+			}
+		}()
+	}
 	go func() {
 		t := time.NewTicker(HeartbeatEvery)
 		defer t.Stop()

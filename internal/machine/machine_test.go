@@ -391,7 +391,7 @@ func TestTheMachineTakesNoPathNoArgvNoImageFromTheLinkAndNoUnknownField(t *testi
 }
 
 func TestNoSecretHasAFieldOnTheLink(t *testing.T) {
-	allowed := map[string]bool{"t": true, "id": true, "call": true, "args": true, "stream": true, "kind": true, "workspace": true, "deadline_s": true, "ok": true, "result": true, "code": true, "reason": true, "version": true, "machine": true}
+	allowed := map[string]bool{"t": true, "id": true, "call": true, "args": true, "stream": true, "kind": true, "workspace": true, "deadline_s": true, "ok": true, "result": true, "code": true, "reason": true, "version": true, "machine": true, "load": true /* NODE-N3: the report, whose own fields are pinned in place_test.go */}
 	ft := reflect.TypeOf(Frame{})
 	for i := 0; i < ft.NumField(); i++ {
 		tag := strings.Split(ft.Field(i).Tag.Get("json"), ",")[0]

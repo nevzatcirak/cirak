@@ -62,6 +62,7 @@ type Hub struct {
 	pair       *Pairing   // M1.2: nil unless EnablePairing
 	srvKey     *ServerKey // the server's key: it signs the answer to a challenge and the first step of a join
 	names      []string   // host names this server answers to besides its listen address (the name of the join command, from configuration)
+	placement  bool       // NODE-N3: placement is off until it is switched on
 }
 
 type challenge struct {
