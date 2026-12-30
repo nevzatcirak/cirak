@@ -90,7 +90,9 @@ func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws
 				if pageWorkspaceID.MatchString(w.ID) {
 					v.Work = d.agentWorkOf(ctx, w.ID, a)
 				}
-				if v.Job == "" && v.Work != nil {
+				if v.Work != nil && v.Work.Asked != "" { // CONSOLE-FIT-6: the job is the person's own sentence; the title only when the sentence is not read
+					v.Job = v.Work.Asked
+				} else if v.Job == "" && v.Work != nil {
 					v.Job = cleanJobTitle(v.Work.Title)
 				}
 				v.Merge = agentAsk(m, project, ws, a.Name, d.now())

@@ -40,11 +40,15 @@ func wantedLimits(reg projectGetter, ts *workspace.Templates) func(context.Conte
 
 // limitsApplier brings every workspace of a project to its stored limits, one after the other, and counts what happened; nil without a Docker runtime (nothing to change).
 func limitsApplier(rt *workspaceRuntime) projects.LimitsApplier {
-	if rt == nil || rt.Provider() == nil || rt.Registry() == nil {
+	if rt == nil || rt.Registry() == nil {
+		return nil
+	}
+	w := wantedOf(rt.Provider())
+	if w == nil {
 		return nil
 	}
 	return func(ctx context.Context, project string) projects.LimitsEffect {
-		return applyProjectLimits(ctx, project, rt.Registry().List, rt.Provider().ApplyWanted)
+		return applyProjectLimits(ctx, project, rt.Registry().List, w.ApplyWanted)
 	}
 }
 

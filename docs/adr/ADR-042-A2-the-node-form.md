@@ -277,3 +277,14 @@ The words are pinned by a test (N8); the sign-in sentence is built after N8 and 
 
 ### 9.7 What is still open
 UNVERIFIED and to be settled by N7's and N8's hands-on checks on a Mac and a Windows computer: the run dialog's address field (DQ-N10); the values `docker info` shows on Docker Desktop and whether the person can change them; ECI's plan and whether it is on by default; what happens to a running agent when the computer sleeps (the pages say nothing: the node treats it as away after 45 seconds, ADR-042 section 5, and the run's outcome is UNKNOWN until the node reconnects); the file-sharing default on WSL 2; the exception for the filter under ECI (DQ-N11). DQ-N4's old recommendation is replaced; **DQ-N10 and DQ-N11 are the only new decisions asked.**
+
+## 10. As built: NODE-N3, placement (task #2604, PR #2608, FIX-2608)
+
+**Built** (`internal/machine`: `load.go`, `place.go`): the closed `load` frame (machine to server only; numbers and four closed words; at most 1 KiB; no field for a login, a path or a host name, D185), the server's clamp, and `Hub.Place`: the limits in the order of section 4 with their closed words, then the project's copy, the most room inside the share, the name. It is off until `Hub.SetPlacement(true)`; nothing in production calls it or sets the agent's report source yet.
+
+**Said plainly (R2608-A, P3):**
+- **An empty person is nobody.** `PlaceRequest.Owner` empty makes every machine `not_allowed`, away or not; no spelling of the fixed owner but the fixed owner's own offers its machines (R2608-A P2-1).
+- **The hub keeps a clamped `load` report from any connected machine whether or not placement is on** (one per session, replaced by the next, gone with the session). Nothing is done with it while placement is off: `Place` answers `Off` before it reads one.
+- **The busy count counts reports, not seconds.** "Three samples, 45 seconds" assumes the 15-second beat; a machine that sends faster shortens its own hysteresis. It only changes the placement on that machine, whose owner it is (section 4); not bounded here.
+- **No rate limit on `load` frames** beyond the frame size and the session's own heartbeat limit (a machine's own cost). Not bounded here.
+- **Where it can still be wrong:** a machine can claim room and win the "most room" order; it is found by a failed start (section 4). Real readers of the computer's counters, wiring into workspace creation, the setting's key, the server as a machine in the ranking and the console column are not built.

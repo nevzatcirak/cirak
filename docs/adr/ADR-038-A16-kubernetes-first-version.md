@@ -207,6 +207,10 @@ Also from R2592-C:
 - **DQ-K8S-5 (one proxy for one workspace, by the network).** One NetworkPolicy per workspace would pin a workspace to its own proxy, but it needs `create` and `delete` on `networkpolicies` in the Role. That verb could also remove `default-deny`. Recommended: keep the static policies and give each proxy a credential of its own, sent by its workspace (a `Proxy-Authorization` the proxy checks). This needs a change to `internal/workspace/egressproxy` that the Docker provider does not need today.
 - **DQ-K8S-6 (the setting that turns it on).** The Bridge builds only the Docker provider (`cmd/cirak/workspaceruntime.go` holds a `*docker.Provider`). Recommended: `workspace.provider kubernetes` turns it on in the slice that runs Cirak in the cluster (K8S-4, with DQ-K8S-4 answered), after the runtime is made to hold the `Provider` interface. Until then the key stays refused.
 
+### As built: K8S-4 (task #2603, D195 (4))
+
+The Bridge's runtime holds a `workspace.Provider`, no longer a `*docker.Provider`. The parts only the Docker provider has are asked of the provider by interface, one each (`cmd/cirak/workspacecaps.go`): limits applied to a running workspace, the project's limits and runs, the seed's probe, the workspace pages' notes, the removal's export and give-back, the use sample, the agents' slots, the publish bundle. A provider without a part has that part off, as a runtime without a provider has. The Docker provider has every part, so a host with Docker sees no change, and the existing tests prove it. `workspace.provider kubernetes` is still refused by the settings; it opens in a later slice.
+
 ## 8. Design questions
 
 - **DQ-K8S-1 (base).** D83 item 3 makes workspaces Agent Sandbox objects. Recommended: plain Pods with a PVC for the first version, Agent Sandbox as a later provider when a warm pool,

@@ -31,7 +31,7 @@ func TestTheArchiveButtonIsOfferedOnlyInAStoppedWorkspaceForAnAgentOfItsOwnDirec
 		`<input id="ar-` + archWS + `-a1" class="input" type="text" data-arch-in`,
 		`data-arch-out role="status"`,
 		"<strong>Not kept:</strong> the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog, the repository's own configuration",
-		`<div class="aarch"><p class="label">Stop the workspace first.</p></div>`,
+		`: Stop the workspace first.</p>`,
 		`<script src="/dashboard-agents.js"></script>`,
 	} {
 		if !strings.Contains(body, want) {

@@ -52,19 +52,19 @@ func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspa
 		p.lines, p.allow = publish.NewLinesReader(pw.cfg.RegistryDir, publish.MergeTokenReader(func() publish.Config { return cfg }), publish.NewGitHub()), pw.cfg.RemoteAllow
 	}
 	p.archiveOn = agentArchiveOn(env, rt)
-	if rt.Provider() != nil && rt.Registry() != nil {
+	if u := useReaderOf(rt.Provider()); u != nil && rt.Registry() != nil {
 		p.use = func(ctx context.Context, project string) (dashboard.ProjectUse, error) {
-			return projectUse(ctx, project, rt.templates, rt.Registry().List, rt.Provider().Usage)
+			return projectUse(ctx, project, rt.templates, rt.Registry().List, u.Usage)
 		}
 	}
-	if prov, reg := rt.Provider(), rt.Registry(); prov != nil && reg != nil { // CHANGED-LINES-2: the agent's own copy, read in its container, never started for it
-		p.own = prov.AgentLines
+	if lines, reg := agentLinesOf(rt.Provider()), rt.Registry(); lines != nil && reg != nil { // CHANGED-LINES-2: the agent's own copy, read in its container, never started for it
+		p.own = lines.AgentLines
 		p.owner = func(ctx context.Context, id workspace.ID) (string, bool) {
 			rec, err := reg.Get(ctx, id)
 			return rec.Binding.Project, err == nil && rec.Binding.Project != ""
 		}
 	}
-	if ens, prov := rt.Ensurer(), rt.Provider(); ens != nil && prov != nil { // SHARE-2: the agents of each project's workspaces
+	if ens, prov := rt.Ensurer(), agentRunningOf(rt.Provider()); ens != nil && prov != nil { // SHARE-2: the agents of each project's workspaces
 		p.workspaces = func(ctx context.Context, project string) []dashboard.ProjectWorkspaceRow {
 			return ens.projectWorkspaces(ctx, project, prov.AgentRunning)
 		}
@@ -161,6 +161,7 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 		if withWS && e.Name == only {
 			row.Publish = p.projectPublish(e.Name, e.Remote)
 		}
+		row.PublishOn = p.projectOn(e.Name)
 		m.Merges = append(m.Merges, p.pendingMerges(e.Name, e.Remote)...)
 		m.Rows = append(m.Rows, row)
 	}
@@ -190,6 +191,15 @@ func (p *projectPages) publishPage() *dashboard.PublishPage {
 }
 
 // projectPublish is one project's switch and its last publishes; nil where publishing is not on.
+// projectOn says whether publishing is switched on for the project (CONSOLE-FIT-5: Settings' "On for cirak"); false where publishing is not on or the state cannot be read.
+func (p *projectPages) projectOn(name string) bool {
+	if p == nil || p.sw == nil {
+		return false
+	}
+	v, err := p.sw.View(name)
+	return err == nil && v.ProjectOn
+}
+
 func (p *projectPages) projectPublish(name, remote string) *dashboard.ProjectPublish {
 	if p == nil || p.sw == nil {
 		return nil

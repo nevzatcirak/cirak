@@ -53,7 +53,7 @@ func goldenPages(t *testing.T) map[string]string {
 		"/session/opencode/ses_demo0001")
 	// The Overview with executions (D50, desk item 1): the hero figure, the stacked state bar with its legend and the
 	// fleet timeline across all five execution states. Kept as its own golden next to the empty-state overview.html.
-	_, pages["overview-executions"], _ = v2Get(t, v2Handler(ov4GoldenSource()), "/")
+	_, pages["overview-executions"], _ = v2Get(t, v2Handler(ov4GoldenSource()), "/history")
 	// ADR-023 A2 S5: the session page and the list with declared tokens, cost and branch and HEAD (the undeclared form is every other golden: the dash).
 	declared := usageSource(func(s *Session, ex *[]Execution) {
 		s.Usage = &Usage{Input: i64(12300), Output: i64(450), Reasoning: i64(0), Cost: f64(0.5), CostUnit: "USD"}

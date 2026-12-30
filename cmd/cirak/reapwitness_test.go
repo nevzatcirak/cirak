@@ -69,7 +69,7 @@ func newRuntimeRig(t *testing.T) *e2eRig {
 	for r := range rt.Ensurer().roots {
 		root = r
 	}
-	r := &e2eRig{d: d, state: state, root: root, p: rt.Provider(), ens: rt.Ensurer(), host: &hostSpy{}, bridge: rt.BridgeID()}
+	r := &e2eRig{d: d, state: state, root: root, p: rt.Provider().(*docker.Provider), ens: rt.Ensurer(), host: &hostSpy{}, bridge: rt.BridgeID()}
 	r.ens.verify = func(*os.File, docker.ACL) error { return nil }
 	sp, ok := rt.Spawner(r.host).(e2eSpawner)
 	if !ok {

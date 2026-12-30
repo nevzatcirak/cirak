@@ -47,7 +47,7 @@ func TestS3bAnAgentSaysItsLastJobTitleCleanedAndCappedNeverMore(t *testing.T) {
 		}
 	}
 	body := getProjectsWith(t, s3bModel(), Options{}, "/projects/api")
-	for _, want := range []string{`<a class="sname" href="/projects/api/login-keycloak/kindi">Kindi</a><span class="label">Testing sign-in with Keycloak</span>`, `<a class="sname" href="/projects/api/login-keycloak/sinan">Sinan</a><span class="label">architecture</span>`} {
+	for _, want := range []string{`<span class="sname">Kindi</span><span class="label">Testing sign-in with Keycloak</span>`, `<span class="sname">Sinan</span><span class="label">architecture</span>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -66,11 +66,11 @@ func TestS3bNamesHaveACapitalAndTheOneThatWorksStandsFirstInGreen(t *testing.T) 
 		}
 	}
 	body := getProjectsWith(t, s3bModel(), Options{}, "/projects/api")
-	k, s := strings.Index(body, `>Kindi</a>`), strings.Index(body, `>Sinan</a>`)
+	k, s := strings.Index(body, `>Kindi</span>`), strings.Index(body, `>Sinan</span>`)
 	if k < 0 || s < 0 || k > s {
 		t.Errorf("the agent that works (Kindi, %d) does not stand before the idle one (Sinan, %d)", k, s)
 	}
-	if !strings.Contains(body, `<li class="arow arow--on">`) || !strings.Contains(body, `<span class="sval sval--on">Running</span>`) || !strings.Contains(body, `<span class="sval">Idle</span>`) {
+	if !strings.Contains(body, `<a class="arow arow--on" href="/projects/api/login-keycloak/kindi">`) || !strings.Contains(body, `<span class="sval">Idle</span>`) || strings.Contains(body, "Running</") {
 		t.Error("the working agent is not marked and the idle one is not quiet")
 	}
 	if strings.Count(body, `arow--on`) != 1 {
@@ -78,15 +78,16 @@ func TestS3bNamesHaveACapitalAndTheOneThatWorksStandsFirstInGreen(t *testing.T) 
 	}
 }
 
-func TestS3bOneQuietLineAndTheFactsBehindDetails(t *testing.T) {
+// CONSOLE-FIT-4: the row of an agent is the whole row (a link), with one quiet line and one word or time at the right; there is no "Details" and no directory, branch or last-run text on it.
+func TestS3bTheAgentRowIsOneLinkWithOneQuietLineAndNoDetails(t *testing.T) {
 	body := getProjectsWith(t, s3bModel(), Options{}, "/projects/api")
-	for _, want := range []string{`<details class="ameta"><summary>Details</summary><p class="label">/work/kindi · branch cirak/kindi · last run no run yet</p>`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the page lacks %q", want)
-		}
+	if !strings.Contains(body, `<a class="arow arow--on" href="/projects/api/login-keycloak/kindi">`) {
+		t.Error("the whole row does not open the agent")
 	}
-	if strings.Contains(body, `<p class="label ameta">`) || strings.Contains(body, `<details class="ameta" open`) {
-		t.Error("the facts of an agent are in the open")
+	for _, gone := range []string{"<summary>Details</summary>", `class="ameta"`, "· branch ", "last run ", `class="sval sval--on"`} {
+		if strings.Contains(body, gone) {
+			t.Errorf("the row still carries %q", gone)
+		}
 	}
 }
 
@@ -125,7 +126,7 @@ func TestS3bLimitsAreClosedAndSaidInWords(t *testing.T) {
 		}
 	}
 	body := getProjectsWith(t, s3bModel(), Options{}, "/projects/api")
-	if !strings.Contains(body, `<details class="limits"><summary>Limits</summary>`) || strings.Contains(body, `<details class="limits" open`) {
+	if !strings.Contains(body, `<details class="drow limits"><summary><span class="sname">Limits</span><span class="sval">`) || strings.Contains(body, `<details class="drow limits" open`) {
 		t.Error("the limits are not closed under their name")
 	}
 	rows := body[strings.Index(body, `id="pl-limits"`):]
@@ -226,7 +227,7 @@ func TestS3bTheCircleBehindAFaceIsThePaleGreenOfTheApprovedScreens(t *testing.T)
 		t.Fatal(err)
 	}
 	css := string(b)
-	for _, want := range []string{"background: color-mix(in srgb, var(--primary) 20%, var(--bg))", ".sval--on { color: var(--ok);", ".limits, .aterms {"} {
+	for _, want := range []string{"background: color-mix(in srgb, var(--primary) 20%, var(--bg))", ".drow { border-bottom:", ".aterms { margin-top:"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("the stylesheet lacks %q", want)
 		}
@@ -236,9 +237,13 @@ func TestS3bTheCircleBehindAFaceIsThePaleGreenOfTheApprovedScreens(t *testing.T)
 	}
 }
 
-func TestS3bTheListSaysMemoryInGBNotMiB(t *testing.T) {
+// CONSOLE-FIT-7: the list says what a project holds ("2 workspaces, 4 agents"), not its limits (those are the Limits row of its page, in GB).
+func TestS3bTheListSaysWhatAProjectHoldsNotItsLimits(t *testing.T) {
 	body := getProjectsWith(t, projectModel(), Options{}, "/projects")
-	if !strings.Contains(body, "4 GB, 2 cores") || strings.Contains(body, "MiB memory") || strings.Contains(body, "CPUs") {
-		t.Error("the project list still says MiB")
+	if !strings.Contains(body, `<span class="sval">No workspace yet</span>`) || strings.Contains(body, "MiB") || strings.Contains(body, "4 GB, 2 cores") {
+		t.Error("the project list still says the limits")
+	}
+	if b := fitGet(fitHandler(), "/projects"); !strings.Contains(b, `<span class="sval">2 workspaces, 4 agents</span>`) {
+		t.Error("the list does not say what the project holds")
 	}
 }

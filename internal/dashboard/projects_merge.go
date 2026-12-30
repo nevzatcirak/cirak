@@ -79,7 +79,9 @@ type mergeAskView struct {
 	Face, Letter                                     string
 	State, When, WhenISO                             string
 	Pending                                          bool
-	Files                                            int // the pull request's changed files (CONSOLE-FIT-3: the count of an agent's Changes tab when its session's model counted none)
+	// Short and Checks (CONSOLE-FIT-7): the card says Short ("All checks passed. The pull request changes 3 files in cirak.") and nothing more; Checks (the long sentence) and the commit stand in a closed "What Cirak checks".
+	Short, Checks string
+	Files         int // the pull request's changed files (CONSOLE-FIT-3: the count of an agent's Changes tab when its session's model counted none)
 }
 
 func askView(a ProjectMergeAsk, now time.Time) mergeAskView {
@@ -94,6 +96,8 @@ func askView(a ProjectMergeAsk, now time.Time) mergeAskView {
 	switch a.State {
 	case "pending":
 		v.State = "Waiting for you"
+		v.Short = "All checks passed. The pull request changes " + strings.ToLower(filesText(a.Files)) + " in " + capText(a.Repo, 64) + "."
+		v.Checks = "All the checks Cirak can read passed. Cirak checks it all again when you press Merge."
 		v.Sub = "All the checks Cirak can read passed. The pull request changes " + strings.ToLower(filesText(a.Files)) + " in " + capText(a.Repo, 64) + ". Cirak checks it all again when you press Merge."
 	case "deciding":
 		v.State = "Being merged now"
@@ -192,7 +196,8 @@ func homeMerges(m ProjectPagesModel, now time.Time) (out []homeNeed, total int) 
 			continue
 		}
 		v := askView(a, now)
-		n := homeNeed{Title: v.Title, Sub: v.Sub, Merge: &homeMerge{Project: a.Project, Request: a.Request, SeeHref: v.SeeHref, FilesText: v.FilesText, Commit: v.Commit}}
+		n := homeNeed{Title: v.Title, Sub: v.Sub, Merge: &homeMerge{Project: a.Project, Request: a.Request, SeeHref: v.SeeHref, FilesText: v.FilesText, Commit: v.Commit, Checks: v.Checks}}
+		n.Sub = v.Short
 		n.FaceSrc, n.Letter = v.Face, v.Letter
 		if n.FaceSrc == "" && n.Letter == "" {
 			n.Letter = "!"

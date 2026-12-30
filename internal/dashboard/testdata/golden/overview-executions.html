@@ -3,8 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Overview - Cirak</title>
-<meta name="description" content="The sessions, executions and audit trail of this Cirak instance.">
+<title>History - Cirak</title>
 <link rel="stylesheet" href="/dashboard.css">
 <script src="/theme.js"></script>
 </head>
@@ -13,25 +12,22 @@
 <header class="topbar"><div class="wrap bar">
 <span class="brand">cirak</span>
 <nav aria-label="Main"><ul>
-<li><a href="/" aria-current="page">Home</a></li>
+<li><a href="/">Home</a></li>
 <li><a href="/catalog">Projects</a></li>
-<li><a href="/history">History</a></li>
+<li><a href="/history" aria-current="page">History</a></li>
 <li><a href="/settings">Settings</a></li>
 </ul></nav>
 </div></header>
 <main id="content" tabindex="-1" class="wrap">
-<p class="banner" id="stale" role="status" hidden></p>
+<section aria-labelledby="h-main" class="cards hist">
+<div class="hist-top"><h1 id="h-main">Saturday</h1>
+<p class="hist-days"><a class="btn" href="/history?day=2026-11-20">Friday</a><a class="btn" href="/sessions">Everything an agent did</a></p></div>
+<div class="hist-meta"><p class="label hist-date" data-utc-day="2026-11-21T00:00:00Z" data-date="2026-11-21">2026-11-21, by the UTC day</p>
+<details class="hist-pick"><summary>Another day</summary><form method="get" action="/history"><label for="hday">Day</label> <input id="hday" class="input" type="date" name="day" value="2026-11-21" min="2026-08-24" max="2026-11-21"> <button class="btn" type="submit">Show</button></form></details></div>
+<div class="state"><h2>No History to show</h2><p>The History is not kept on this Bridge (it needs workspace.state_dir). The list of sessions has what the Bridge knows now.</p></div>
 
-<section aria-labelledby="h-main" class="cards home">
-<h1 id="h-main">One thing needs your yes</h1>
-<div class="home-grid">
-<div class="home-main"><ul class="needs" aria-label="What needs your yes">
-<li class="need"><span class="face face--letter" aria-hidden="true">!</span><div class="need-body"><h2 class="need-title">A session asks for a permission</h2><p class="need-sub">About “Config loader”. It does not go on until you answer.</p><p class="need-acts"><a class="btn btn--primary" href="/session/opencode/ses_g_wait">See what it asks</a></p></div></li>
-</ul></div>
-
-</div>
-<div class="toolbar"><a class="btn btn--primary" href="/">Refresh</a><span class="label" id="status">Updated <time datetime="2026-11-21T17:48:05Z" title="2026-11-21 17:48:05Z">0 s ago</time></span></div>
-<details class="rest"><summary>Everything since the Bridge started</summary><div class="card overview">
+</section>
+<details class="rest" id="since"><summary>Everything since the Bridge started</summary><div class="card overview">
 <p class="hero"><a class="hero-link" href="/sessions?state=running" aria-label="1 running now: show the sessions"><span class="hero-num">1</span></a> <span class="hero-text">running now, <span class="hero-qual">1 waiting for a permission, 1 stalled</span></span></p>
 <div class="ob">
 <h2 class="ob-title">State of the last 24 h (executions)</h2>
@@ -72,14 +68,6 @@
 <tr><td><a href="/sessions?repo=37965243f05d" title="/srv/demo/work/prototypes/old">prototypes/old</a></td><td><a class="chip chip-link" href="/sessions?repo=37965243f05d&amp;state=idle" title="idle">1 Idle</a> </td><td><time datetime="2026-11-20T19:48:05Z" title="2026-11-20 19:48:05Z">22 h ago</time></td></tr>
 </tbody></table></div>
 </section></details>
-</section>
-
-
-
-
-
-
-
 </main>
 <script src="/dashboard.js"></script>
 </body>

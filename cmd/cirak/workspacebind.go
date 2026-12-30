@@ -139,7 +139,7 @@ func (w *lifecycleWiring) setBindings(rt *workspaceRuntime, b *wsbind.Binder, ma
 // clone size bound of projects.clone_max_bytes, the Docker provider's proof that a container never ran. nil when a part is missing (no provider, no git): then nothing can be seeded and
 // seederWired is false. The source of a seed is never set here: it is the admitted binding.
 func projectSeeder(rt *workspaceRuntime, cfg *projects.Config, gitPath string, uid int) *workspaceSeeder {
-	if rt == nil || rt.Provider() == nil || cfg == nil || gitPath == "" || uid < 0 {
+	if rt == nil || seedProbeOf(rt.Provider()) == nil || cfg == nil || gitPath == "" || uid < 0 {
 		return nil
 	}
 	s := &seed.Seeder{Git: &seed.ExecGit{ExecRunner: projects.ExecRunner{Path: gitPath}}, HomeDir: cfg.RegistryDir, MaxBytes: cfg.CloneMaxBytes, BridgeUID: uint32(uid)}
@@ -153,7 +153,7 @@ func projectSeeder(rt *workspaceRuntime, cfg *projects.Config, gitPath string, u
 		return 0, nil
 	}
 	// SHARE-1 (ADR-022 A2 slice 3, D139): a workspace made now has the layout 2, and more agents are copied into it; one made before keeps the layout 1 (no layout file).
-	prov := rt.Provider()
+	prov := seedProbeOf(rt.Provider())
 	return &workspaceSeeder{seed: s.Seed, neverStarted: prov.NeverStarted, seeded: seed.Seeded, refresh: refresh,
 		layout2: true, layout: seed.Layout, agents: seed.Agents, workNames: seed.WorkNames, addAgent: s.AddAgent, space: prov.CheckSpaceOf}
 }
@@ -194,12 +194,18 @@ func wireProjectBindings(lc *lifecycleWiring, rt *workspaceRuntime, pw *projects
 	b := wsbind.New(pw.cfg.CloneRoot, pw.cfg.RemoteAllow, pw.reg, rt.Registry(), nil)
 	git, _ := exec.LookPath("git") // an absent git leaves no seeder: a project's workspace is then refused `seeder_not_wired`, never made empty
 	lc.setBindings(rt, b, pw.cfg.MaxProjects, projectSeeder(rt, pw.cfg, git, os.Getuid()))
-	rt.Ensurer().setProjectLimits(registryLimits(pw.reg))               // LIMITS-1: a project's console limits go into the Create of its workspace
-	rt.Provider().SetWantedLimits(wantedLimits(pw.reg, rt.templates))   // LIMITS-2: and into a start of one that exists (a lower memory), the console's change reaches a running one through limitsApplier
-	rt.Provider().SetProjectRuns(registryRuns(pw.reg))                  // its max_runs is read at each run (task #2044): a change counts at the next run, in the same container
+	rt.Ensurer().setProjectLimits(registryLimits(pw.reg)) // LIMITS-1: a project's console limits go into the Create of its workspace
+	if t := tunerOf(rt.Provider()); t != nil {
+		t.SetWantedLimits(wantedLimits(pw.reg, rt.templates)) // LIMITS-2: and into a start of one that exists (a lower memory), the console's change reaches a running one through limitsApplier
+		t.SetProjectRuns(registryRuns(pw.reg))                // its max_runs is read at each run (task #2044): a change counts at the next run, in the same container
+	}
 	rt.Ensurer().setProjectMaxWorkspaces(registryMaxWorkspaces(pw.reg)) // D136 (SPLIT-1): the number of workspaces is read at each create of a new name
 	if lc.catalog != nil {
-		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired, agentsOf: rt.Ensurer().catalogAgents(rt.Provider().AgentRunning)}
+		var running func(workspace.ID, string) bool // a provider without the agents' slots tells none running
+		if ar := agentRunningOf(rt.Provider()); ar != nil {
+			running = ar.AgentRunning
+		}
+		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired, agentsOf: rt.Ensurer().catalogAgents(running)}
 	}
 	if claude != nil && claude.RootAdmission() && policy != nil {
 		claude.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))
