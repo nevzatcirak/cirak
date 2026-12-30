@@ -313,3 +313,82 @@ func TestOwnCopyIsNotReadWhereARequestWaitsNorForAFileOutsideTheRepository(t *te
 		t.Errorf("a file outside the repository: %d reads", len(op.calls()))
 	}
 }
+
+// WRITTEN-88 (R-FIT10-D DQ): a file the session only wrote whole shows "+88" alone: whether it replaced lines is not known, so no "−0" is claimed. An edit knows what it took out.
+func TestAFileOnlyWrittenWholeShowsItsAddedLinesAndNoRemovedCount(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		in   FileChange
+		want string
+	}{
+		{"written whole", FileChange{Writes: 1, Added: 88}, "+88"},
+		{"written twice", FileChange{Writes: 2, Added: 90}, "+90"},
+		{"edited", FileChange{Edits: 1, Added: 24, Removed: 6}, "+24 −6"},
+		{"edited, nothing taken out", FileChange{Edits: 1, Added: 3}, "+3 −0"},
+		{"written, then edited", FileChange{Writes: 1, Edits: 1, Added: 10, Removed: 2}, "+10 −2"},
+		{"nothing counted", FileChange{Edits: 1, Unreadable: 1}, ""},
+		{"a write that could not be read", FileChange{Writes: 1, Unreadable: 1}, ""},
+	} {
+		if got := changeValue(c.in); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// R-FIT10-D P3-3: the sentence "the lines are as pushed, the commit Merge brings" is said only when lines are shown; an answer that has none (a binary file) says nothing of lines.
+func TestTheFoldDoesNotSayTheLinesAreMergesWhenTheAnswerHasNone(t *testing.T) {
+	lp := linesRig(fit3Ask("pending"))
+	lp.ans = ChangedLinesAnswer{Head: linesHead, Word: "lines_binary"}
+	_, body, _ := linesGet(t, lp, "/projects/login-keycloak/main/kindi/changes/0")
+	if strings.Contains(body, "as pushed, the commit Merge brings") {
+		t.Error("the fold says the lines are Merge's, and there are none")
+	}
+	if !strings.Contains(body, "A binary file changed; no byte of it is shown.") {
+		t.Error("the binary sentence is gone")
+	}
+	lp.ans = ChangedLinesAnswer{Head: linesHead, Patch: "@@ -1 +1 @@\n+a\n"}
+	if _, body, _ = linesGet(t, lp, "/projects/login-keycloak/main/kindi/changes/0"); !strings.Contains(body, "as pushed, the commit Merge brings") {
+		t.Error("with lines the fold does not say it")
+	}
+}
+
+// R-FIT10-D P3-2: a value hidden only in a hunk header stands in a gap nobody sees, so the note does not point at a marker on the page; one that hides a shown line still does.
+func TestTheSecretNoteNamesTheMarkerOnlyWhenTheMarkerIsOnThePage(t *testing.T) {
+	const secret = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123"
+	lp := linesRig(fit3Ask("pending"))
+	lp.ans = ChangedLinesAnswer{Head: linesHead, Patch: "@@ -1 +1 @@ func " + secret + "\n+safe\n"}
+	_, body, _ := linesGet(t, lp, "/projects/login-keycloak/main/kindi/changes/0")
+	if !strings.Contains(body, "1 line holds a value that looks like a secret; it is hidden. Open the file in VS Code to see it.") || strings.Contains(body, "shows as [redacted]") || strings.Contains(body, "ghp_") {
+		t.Errorf("a header-only secret: %q", body)
+	}
+	lp.ans = ChangedLinesAnswer{Head: linesHead, Patch: "@@ -1 +1 @@ func " + secret + "\n+token := \"" + secret + "\"\n"}
+	if _, body, _ = linesGet(t, lp, "/projects/login-keycloak/main/kindi/changes/0"); !strings.Contains(body, "2 lines hold a value that looks like a secret; it is hidden and shows as [redacted].") {
+		t.Errorf("a shown line: %q", body)
+	}
+}
+
+// R-FIT10-D P3-4: the file at place 1 of the list is the one that opens, in its own row, and it is read by its own path; the others stay links.
+func TestTheSecondFileOfTheListOpensInItsOwnRowAndIsReadByItsPath(t *testing.T) {
+	lp := linesRig(fit3Ask("pending"))
+	lp.ans = ChangedLinesAnswer{Head: linesHead, Patch: "@@ -0,0 +1 @@\n+second\n"}
+	code, body, _ := linesGet(t, lp, "/projects/login-keycloak/main/kindi/changes/1")
+	if code != 200 {
+		t.Fatalf("%d", code)
+	}
+	qs := lp.calls()
+	if len(qs) != 1 || qs[0].Path != "internal/refusal_test.go" {
+		t.Fatalf("the read: %+v", qs)
+	}
+	i := strings.Index(body, `<h2 id="lines-h">internal/refusal_test.go</h2>`)
+	j := strings.Index(body, `hrow-open`)
+	if i < 0 || j < 0 || j > i || strings.Count(body, `hrow-open`) != 1 {
+		t.Errorf("the open row: %d %d", i, j)
+	}
+	if strings.Contains(body, `<h2 id="lines-h">internal/refusal.go</h2>`) {
+		t.Error("file 0 is open too")
+	}
+	// the row of file 0 comes first and is a link, the open row is the second one: the section stands at the place of its file, not at the first row
+	if a, b := strings.Index(body, `">internal/refusal.go</a>`), strings.Index(body, `hrow-open`); a < 0 || b < 0 || a > b {
+		t.Errorf("the open row is not after the row of file 0: %d %d", a, b)
+	}
+}
