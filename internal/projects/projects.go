@@ -27,8 +27,10 @@ const (
 	EnvOnboardPerHour   = "CIRAK_PROJECTS_ONBOARD_PER_HOUR"
 	// ADR-033 S2: the credential helper path and the clone bounds (section 4 and section 5).
 	EnvCredentialHelper = "CIRAK_PROJECTS_CREDENTIAL_HELPER"
-	EnvCloneMaxBytes    = "CIRAK_PROJECTS_CLONE_MAX_BYTES"
-	EnvCloneTimeoutS    = "CIRAK_PROJECTS_CLONE_TIMEOUT_S"
+	// EnvPublishCredentialFile is the publishing key's file (publish.credential_file): the key for reading private projects must not hold the same value.
+	EnvPublishCredentialFile = "CIRAK_PUBLISH_CREDENTIAL_FILE"
+	EnvCloneMaxBytes         = "CIRAK_PROJECTS_CLONE_MAX_BYTES"
+	EnvCloneTimeoutS         = "CIRAK_PROJECTS_CLONE_TIMEOUT_S"
 	// ADR-033 S3: the projects whose OpenCode project configuration the operator trusts.
 	EnvTrustProjectConfig = "CIRAK_PROJECTS_TRUST_PROJECT_CONFIG"
 )
@@ -159,6 +161,9 @@ type Config struct {
 	// CredentialHelper is the absolute path of the credential helper git runs for the allowlisted organisation (ADR-033 section 4). Empty means an
 	// anonymous clone (public repositories). Confined to [A-Za-z0-9/._-] because git runs it through the shell.
 	CredentialHelper string
+	// KeyHelper is the helper of the key for reading private projects that the console set (CLONE-KEY): asked at every clone and fetch, "" while there is no usable key. The operator's
+	// CredentialHelper, when set, wins over it.
+	KeyHelper func() string
 	// CloneMaxBytes aborts a clone whose destination passes it; CloneTimeout is the wall-clock bound of one clone (ADR-033 section 5).
 	CloneMaxBytes int64
 	CloneTimeout  time.Duration
@@ -169,6 +174,17 @@ type Config struct {
 	OnboardPerHour int
 	// TrustProjectConfig names the projects whose OpenCode project configuration the operator trusts (ADR-033 section 6).
 	TrustProjectConfig []string
+}
+
+// EffectiveHelper is the credential helper of this clone or fetch: the operator's, else the one of the console's key for reading private projects, else none (an anonymous clone).
+func (c *Config) EffectiveHelper() string {
+	if c.CredentialHelper != "" {
+		return c.CredentialHelper
+	}
+	if c.KeyHelper != nil {
+		return c.KeyHelper()
+	}
+	return ""
 }
 
 // Trusts reports whether the operator marked the project trust_project_config in the configuration file.

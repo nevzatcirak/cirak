@@ -23,6 +23,15 @@ type PublishPage struct {
 	Problem         bool // the state could not be read: the card says so and offers no switch
 }
 
+// ReadKeyPage (CLONE-KEY, D210) is what the console tells of the key for reading private projects; nil where this Bridge cannot take one. It carries no value, only the state.
+type ReadKeyPage struct {
+	Set      bool
+	Expires  string // YYYY-MM-DD, "" when none is recorded
+	Expired  bool
+	Unusable bool // a file is there but the Bridge will not use it: setting it again writes it afresh
+	FormOn   bool // the form's POST can work: the projects socket is on and this process writes the registry
+}
+
 // ProjectPublish is one project's publishing state; nil on a Bridge without publishing.
 type ProjectPublish struct {
 	On        bool

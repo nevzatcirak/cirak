@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/projects"
 )
 
 // ADR-021 A1 slice S1 (D41, D44): the single-user Claude Code mode. This file holds the config rules, the
@@ -688,6 +689,11 @@ func claudeDenyList(env, sys func(string) string, home, cfgPath string) []string
 	add(env("CIRAK_PROJECTS_CREDENTIAL_FILE"))
 	// PUB-1 (ADR-022 A3): the publish token, a separate write token, named explicitly for the same reason; the file, not its directory.
 	add(env("CIRAK_PUBLISH_CREDENTIAL_FILE"))
+	// CLONE-KEY (D210): the key for reading private projects and its record, in the registry directory; the two files, not the directory
+	if rd := env(projects.EnvRegistryDir); rd != "" {
+		add(filepath.Join(rd, projects.CloneKeyFile))
+		add(filepath.Join(rd, projects.CloneKeyMeta))
+	}
 	// the OpenCode user service's own EnvironmentFile and credential sources (a provider key), read from the caller's unit files
 	// (R3-LIVE #809 R3-2): protected at every start, whatever deny_paths says
 	secrets := scanOpenCodeUnits(unitEnvFrom(home, os.Getuid(), sys)).Paths

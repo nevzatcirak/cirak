@@ -95,7 +95,7 @@ func (s helperExport) Export(ctx context.Context, id workspace.ID, emit func(wsl
 	if !ok {
 		return wslife.NotKept{}, storage
 	}
-	if dirs := p.cleanDirs(id, []string{"work", "claude", CacheDirName}); len(dirs) != 3 {
+	if !p.pinnedForRead(id, []string{"work", "claude"}, []string{CacheDirName}) {
 		return wslife.NotKept{}, refuseOwnership()
 	}
 	user, err := p.imageUserFor(ctx, id)

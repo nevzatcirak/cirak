@@ -231,6 +231,7 @@ func routes(src Source, opts Options) []Route {
 		{Path: accountRoute, Methods: getHead, Handler: d.accountHandler(), Data: true},
 		{Path: publishingRoute, Methods: getHead, Handler: d.publishingPageHandler("list"), Data: true},
 		{Path: publishingKeyRoute, Methods: getHead, Handler: d.publishingPageHandler("key"), Data: true},
+		{Path: publishingReadKeyRoute, Methods: getHead, Handler: d.publishingPageHandler("readkey"), Data: true},
 		{Path: publishingOnRoute, Methods: getHead, Handler: d.publishingPageHandler("on"), Data: true},
 		{Path: publishingPublicRoute, Methods: getHead, Handler: d.publishingPageHandler("public"), Data: true},
 		{Path: projectsRoute, Methods: getHead, Handler: d.projectsHandler(false), Data: true},
