@@ -90,19 +90,18 @@ func TestLinesAHostileDiffIsCleanedRedactedCutAndEscaped(t *testing.T) {
 		t.Fatalf("the read: %+v (the path is the list's, never the request's)", qs)
 	}
 	for _, want := range []string{
-		`<section class="lines" aria-labelledby="lines-h"><h2 id="lines-h">internal/refusal.go</h2>`,
-		"As pushed, commit <code>0123456</code>, the one Merge brings",
+		"as pushed, the commit Merge brings", // said in What Cirak checks; the page says nothing when the lines are what Merge brings
 		`<pre class="diff" tabindex="0" aria-label="Changed lines of internal/refusal.go">`,
-		`<span class="ln del">-&lt;script&gt;alert(1)&lt;/script&gt;</span>`,
-		`<span class="ln add">&#43;&lt;/pre&gt;&lt;img src=x onerror=alert(1)&gt;</span>`,
-		`<span class="ln add">&#43;token := &#34;[redacted]&#34;</span>`,
-		`<span class="ln add">&#43;[redacted]</span><span class="ln add">&#43;[redacted]</span><span class="ln add">&#43;[redacted]</span>`, // the key across three lines: each line says so
-		`<span class="ln add">&#43;mail [redacted]</span>`,
-		`<span class="ln add">&#43;safe line</span>`,
-		`<span class="ln hunk">@@ -1,4 &#43;1,12 @@</span>`,
+		`<span class="ln del"><span class="mk">−</span><span class="tx">&lt;script&gt;alert(1)&lt;/script&gt;</span></span>`,
+		`<span class="ln add"><span class="mk">&#43;</span><span class="tx">&lt;/pre&gt;&lt;img src=x onerror=alert(1)&gt;</span></span>`,
+		`<span class="ln add"><span class="mk">&#43;</span><span class="tx">token := &#34;[redacted]&#34;</span></span>`,
+		`<span class="ln add"><span class="mk">&#43;</span><span class="tx">[redacted]</span></span><span class="ln add"><span class="mk">&#43;</span><span class="tx">[redacted]</span></span><span class="ln add"><span class="mk">&#43;</span><span class="tx">[redacted]</span></span>`, // the key across three lines: each line says so
+		`<span class="ln add"><span class="mk">&#43;</span><span class="tx">mail [redacted]</span></span>`,
+		`<span class="ln add"><span class="mk">&#43;</span><span class="tx">safe line</span></span>`,
+		`<span class="ln gap"><span class="visually-hidden">Changes from line 1</span></span>`,
 		"5 lines hold a value that looks like a secret; it is hidden and shows as [redacted]. Open the file in VS Code to see it.",
 		"1 line is longer than 1,000 characters and cut.",
-		`<li class="hrow" aria-current="true"><a class="hrow-text" href="/projects/login-keycloak/main/kindi/changes/0">internal/refusal.go</a>`,
+		`<li class="hrow hrow-open" aria-current="true"><section class="lines" aria-labelledby="lines-h"><h2 id="lines-h">internal/refusal.go</h2>`,
 		`data-merge="merge"`, // the request's Merge stands beside the lines it brings
 	} {
 		if !strings.Contains(body, want) {
@@ -265,7 +264,7 @@ func TestOwnCopyFilesOpenWhereNoRequestWaitsAndShowTheCopysLines(t *testing.T) {
 	}
 	for _, want := range []string{
 		"In the agent's own copy as it is now, not published; against commit <code>0123456</code>, where its work began",
-		`<span class="ln del">-&lt;script&gt;alert(1)&lt;/script&gt;</span>`, `<span class="ln add">&#43;token := &#34;[redacted]&#34;</span>`,
+		`<span class="ln del"><span class="mk">−</span><span class="tx">&lt;script&gt;alert(1)&lt;/script&gt;</span></span>`, `<span class="ln add"><span class="mk">&#43;</span><span class="tx">token := &#34;[redacted]&#34;</span></span>`,
 		"5 lines hold a value that looks like a secret", "1 line is longer than 1,000 characters and cut.",
 	} {
 		if !strings.Contains(body, want) {
@@ -301,7 +300,7 @@ func TestOwnCopySaysWhyThereAreNoLines(t *testing.T) {
 func TestOwnCopyIsNotReadWhereARequestWaitsNorForAFileOutsideTheRepository(t *testing.T) {
 	lp := linesRig(fit3Ask("pending"))
 	both := bothPages{linesPages: lp, own: &ownPages{fakeProjectPages: lp.fakeProjectPages}}
-	if _, body := ownGet(t, both, "/projects/login-keycloak/main/kindi/changes/0"); len(lp.calls()) != 1 || len(both.own.calls()) != 0 || !strings.Contains(body, "As pushed") {
+	if _, body := ownGet(t, both, "/projects/login-keycloak/main/kindi/changes/0"); len(lp.calls()) != 1 || len(both.own.calls()) != 0 || !strings.Contains(body, "as pushed, the commit Merge brings") {
 		t.Errorf("a waiting request: GitHub %d, copy %d", len(lp.calls()), len(both.own.calls()))
 	}
 	m := fit2Model()

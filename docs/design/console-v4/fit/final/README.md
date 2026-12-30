@@ -1,3 +1,8 @@
+## CONSOLE-FIT-10 (task #2627)
+
+`ChangesOpen-*` made again (phone light and dark, desktop light and dark), beside the approved `C-Changes`. The open file is one row of the list (the tinted name row, its lines under it, the other files after it); its text stands on the page's left edge (20px on a phone; the content's edge on a desktop, the tint reaching 12px beyond it); the sign has a 16px column of its own and a line without one keeps it; an `@@` line is an 8px gap with the place in words for a screen reader only; the green and red are the approved `#DDF0E6` and `#F8E2DC` (tokens `--diff-add`, `--diff-del`, also in `docs/design/dashboard-v2.css`; dark `#1F3D2E` and `#472A28`, text on them 7:1 or better in both themes); "As pushed, commit ..., the one Merge brings" is in "What Cirak checks" and stands on the page only when the lines are of another commit; a file only written is "+88 −0".
+Still differs: the back link says the agent's name, not "stuck-worker"; the real page also has "What Cirak checks" and Decline above Merge (the approved file draws neither on this screen).
+
 ## CHANGED-MAIN (task #2613)
 
 All pictures made again on the head that has `main` merged in (the changed lines of #2577 and #2584 included). New: `ChangesOpen-*` (the Changes tab with `main.go` open: phone light and dark, desktop) beside the approved `C-Changes`. The changed lines are in the rows of the approved file: 13px monospace on a 20px line plus 1px above and below (22px rows), 8px above and below the block, the open file's name row tinted, 16px/600, 12px 20px, and on a phone both run edge to edge; the lines scroll sideways inside their block and the page does not.
