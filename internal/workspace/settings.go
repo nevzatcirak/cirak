@@ -48,6 +48,13 @@ const (
 	// EnvStartMinFreeGiB (START-SPACE, task #2505, ADR-038 7.6) is workspace.start_min_free_gib: the free space a Start of an existing workspace needs, in GiB, 1 to 64; unset it is 2. A Create
 	// keeps the larger of 10 GiB and twice the workspace's disk. Docker provider only.
 	EnvStartMinFreeGiB = "CIRAK_WORKSPACE_START_MIN_FREE_GIB"
+	// The keys of the kubernetes provider (K8S-6, task #2660, ADR-038 A16). workspace.kubernetes.parts_image is Cirak's parts as an OCI image pinned by digest (D201: the wrapper and
+	// the CLI, and the witness); parts_copy "1" copies them by an init container where the cluster has no image volumes; storage_class and runtime_class name the claim's class and the
+	// pods' runtime class. The API server, its CA and the token are the pod's service account, never a key (A16 section 4: Cirak runs in the cluster).
+	EnvKubernetesPartsImage   = "CIRAK_WORKSPACE_KUBERNETES_PARTS_IMAGE"
+	EnvKubernetesPartsCopy    = "CIRAK_WORKSPACE_KUBERNETES_PARTS_COPY"
+	EnvKubernetesStorageClass = "CIRAK_WORKSPACE_KUBERNETES_STORAGE_CLASS"
+	EnvKubernetesRuntimeClass = "CIRAK_WORKSPACE_KUBERNETES_RUNTIME_CLASS"
 )
 
 // Settings are the validated workspace keys. Absent means the host provider and nothing else.
@@ -73,6 +80,10 @@ type Settings struct {
 	// DefaultTemplate is workspace.default_template (ADR-022 A1, D117): a template name of the templates file, or empty (the product's default). A name other than `untrusted` is the
 	// operator's statement that he trusts the build files of every project under projects.remote_allow (config check says so).
 	DefaultTemplate string
+	// KubernetesPartsImage, KubernetesPartsCopy, KubernetesStorageClass and KubernetesRuntimeClass are the kubernetes provider's keys (K8S-6).
+	KubernetesPartsImage                           string
+	KubernetesPartsCopy                            bool
+	KubernetesStorageClass, KubernetesRuntimeClass string
 	// CodeServerExecRelay is workspace.code_server_exec_relay (CS2): the editor is reachable. Default false.
 	CodeServerExecRelay bool
 	// HostMemoryMiB is workspace.host_memory_mib (LIMITS-1): zero means "not set": the Bridge then takes three quarters of the host's memory (HostMemoryDefault).
@@ -183,11 +194,12 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 	switch s.Provider {
 	case "":
 		s.Provider = DefaultKind
-	case "host", "docker":
-	case "kubernetes":
-		return Settings{}, errors.New("workspace.provider kubernetes is not available until K1 exists (ADR-038 section 9)")
+	case "host", "docker", "kubernetes":
 	default:
-		return Settings{}, errors.New("workspace.provider must be host or docker")
+		return Settings{}, errors.New("workspace.provider must be host, docker or kubernetes")
+	}
+	if err := kubernetesSettings(&s, env); err != nil {
+		return Settings{}, err
 	}
 	for _, p := range []struct{ key, v string }{{"workspace.templates_file", s.TemplatesFile}, {"workspace.state_dir", s.StateDir}, {"workspace.artifact_dir", s.ArtifactDir}, {"workspace.apps_dir", s.AppsDir}} {
 		if p.v != "" && !cleanAbs(p.v) {
@@ -195,8 +207,8 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 		}
 	}
 	if v := env(EnvEgressProxyImage); v != "" {
-		if s.Provider != "docker" {
-			return Settings{}, errors.New("workspace.egress_proxy_image is only for workspace.provider docker")
+		if s.Provider != "docker" && s.Provider != "kubernetes" {
+			return Settings{}, errors.New("workspace.egress_proxy_image is only for workspace.provider docker or kubernetes")
 		}
 		if !egressImagePattern.MatchString(v) {
 			return Settings{}, errors.New("workspace.egress_proxy_image must be an image pinned by digest: name@sha256:<64 hex>")
@@ -204,8 +216,8 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 		s.EgressProxyImage = v
 	}
 	if v := env(EnvDefaultTemplate); v != "" {
-		if s.Provider != "docker" {
-			return Settings{}, errors.New("workspace.default_template is only for workspace.provider docker")
+		if s.Provider != "docker" && s.Provider != "kubernetes" {
+			return Settings{}, errors.New("workspace.default_template is only for workspace.provider docker or kubernetes")
 		}
 		if !defaultTemplatePattern.MatchString(v) {
 			return Settings{}, errors.New("workspace.default_template must be a template name: a lower-case letter, then at most 31 of a-z 0-9 _ -")
@@ -337,6 +349,46 @@ func SettingsFromEnv(env func(string) string) (Settings, error) {
 		}
 	}
 	return s, nil
+}
+
+var (
+	kubernetesImage = regexp.MustCompile(`^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$`)
+	kubernetesClass = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$`)
+)
+
+// kubernetesSettings reads the kubernetes provider's keys (K8S-6): with that provider the parts image and the three directories are required; with another provider none of its keys
+// may be set.
+func kubernetesSettings(s *Settings, env func(string) string) error {
+	s.KubernetesPartsImage, s.KubernetesStorageClass, s.KubernetesRuntimeClass = env(EnvKubernetesPartsImage), env(EnvKubernetesStorageClass), env(EnvKubernetesRuntimeClass)
+	copyMode := env(EnvKubernetesPartsCopy)
+	if s.Provider != "kubernetes" {
+		if s.KubernetesPartsImage != "" || copyMode != "" || s.KubernetesStorageClass != "" || s.KubernetesRuntimeClass != "" {
+			return errors.New("the workspace.kubernetes keys are only for workspace.provider kubernetes")
+		}
+		return nil
+	}
+	for _, p := range []struct{ key, v string }{{"workspace.templates_file", s.TemplatesFile}, {"workspace.state_dir", s.StateDir}, {"workspace.artifact_dir", s.ArtifactDir},
+		{"workspace.kubernetes.parts_image", s.KubernetesPartsImage}} {
+		if p.v == "" {
+			return errors.New(p.key + " is required with workspace.provider kubernetes")
+		}
+	}
+	if !kubernetesImage.MatchString(s.KubernetesPartsImage) {
+		return errors.New("workspace.kubernetes.parts_image must be an image pinned by digest: name@sha256:<64 hex>")
+	}
+	switch copyMode {
+	case "", "0":
+	case "1":
+		s.KubernetesPartsCopy = true
+	default:
+		return errors.New("workspace.kubernetes.parts_copy must be 0 or 1")
+	}
+	for _, p := range []struct{ key, v string }{{"workspace.kubernetes.storage_class", s.KubernetesStorageClass}, {"workspace.kubernetes.runtime_class", s.KubernetesRuntimeClass}} {
+		if p.v != "" && !kubernetesClass.MatchString(p.v) {
+			return errors.New(p.key + " must be a Kubernetes object name: lower-case letters, digits, '-' and '.'")
+		}
+	}
+	return nil
 }
 
 func cleanAbs(p string) bool {

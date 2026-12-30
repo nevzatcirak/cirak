@@ -43,6 +43,8 @@ type Options struct {
 	Dial func(network, addr string) (net.Conn, error)
 	// ProcNet is the socket tables `listening` reads (A5 PT5); nil means ProcNetTables, the container's own. Tests give fixtures.
 	ProcNet []string
+	// ProcRoot is the process table `processes` reads (K8S-6b); empty means /proc. Tests give a fake tree.
+	ProcRoot string
 	// The CodeXxx fields are the seams of `serve-code` (A1 CS2); all zero in production. CodeBin is the program (default CodeServerBin); CodeEstablished counts the connections to
 	// code-server's port (default: the kernel's table); CodeTick is the polling step (default 5 s), CodeStartBound how long code-server may take to answer (default 60 s) and
 	// CodeIdleScale shortens the idle time of the command line (a test's: 0.001 makes 300 s last 0.3 s).
@@ -140,6 +142,12 @@ func Run(argv []string, o Options) int {
 	}
 	if len(argv) > 0 && argv[0] == ExportCommand { // WS-DELETE-2 (ADR-038 A14): export <max-bytes>, git inside the container over the read-only work tree
 		return export(argv, o)
+	}
+	if len(argv) > 0 && argv[0] == CopyPartsCommand { // K8S-6b (D201): the parts into a pod without image volumes
+		return copyParts(argv, o)
+	}
+	if len(argv) > 0 && argv[0] == WitnessCommand { // K8S-6b (D201): the witness container's process list
+		return witness(argv, o)
 	}
 	if len(argv) > 0 && argv[0] == "listening" { // ADR-038 A5 PT5: the application ports something listens on, for the card's suggestions
 		return listening(argv, o)

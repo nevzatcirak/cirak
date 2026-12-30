@@ -42,7 +42,9 @@ type fakeAPI struct {
 	exec func(pod string, argv []string) (stdout, stderr, status string)
 	// stream, when set, serves an exec with stdin (K8S-5): it reads the client's channel 0 as it comes (closed by v5's close signal) and writes channels 1 and 2 as it goes;
 	// its return is the status of channel 3
-	stream      func(pod string, argv []string, stdin io.Reader, stdout, stderr io.Writer) (status string)
+	stream func(pod string, argv []string, stdin io.Reader, stdout, stderr io.Writer) (status string)
+	// witness answers an exec in a pod's witness container (K8S-6b): its stdout and status
+	witness     func(pod string, argv []string) (stdout, status string)
 	badAccept   bool
 	maskFrames  bool
 	closeEarly  bool
@@ -290,7 +292,8 @@ func (f *fakeAPI) serveExec(w http.ResponseWriter, r *http.Request, pod string) 
 		f.serveStream(w, r, pod)
 		return
 	}
-	if q.Get("container") != "workspace" || q.Get("stdout") != "true" || q.Get("stderr") != "true" || q.Has("stdin") || q.Has("tty") {
+	container := q.Get("container")
+	if container != "workspace" && container != "witness" || q.Get("stdout") != "true" || q.Get("stderr") != "true" || q.Has("stdin") || q.Has("tty") {
 		http.Error(w, "SECRET-API-WORDS bad exec", http.StatusBadRequest)
 		return
 	}
@@ -298,6 +301,15 @@ func (f *fakeAPI) serveExec(w http.ResponseWriter, r *http.Request, pod string) 
 	run, bad, mask, early, ping, proto, frag := f.exec, f.badAccept, f.maskFrames, f.closeEarly, f.pingFirst, f.execProto, f.fragmentOut
 	hang, big := f.hang, f.bigFrame
 	f.mu.Unlock()
+	if container == "witness" {
+		f.mu.Lock()
+		h := f.witness
+		f.mu.Unlock()
+		if h == nil {
+			h = func(string, []string) (string, string) { return "", `{"status":"Failure","reason":"InternalError"}` }
+		}
+		run = func(pod string, argv []string) (string, string, string) { out, st := h(pod, argv); return out, "", st }
+	}
 	stdout, stderr, status := run(pod, q["command"])
 	sum := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + wsGUID))
 	accept := base64.StdEncoding.EncodeToString(sum[:])
