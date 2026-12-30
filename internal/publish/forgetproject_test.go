@@ -106,3 +106,45 @@ func TestForgetProjectNeverTouchesTheKeyTheOperatorsSwitchOrAFileOfThatName(t *t
 		t.Errorf("a bad name: %v", err)
 	}
 }
+
+// D230 (4): the publishing records go with the project, the History keeps its lines. The History is another store (harness.claude.history_dir, ADR-045), never inside the project's own folder of the
+// registry; and even a file of that kind next to it, or in it, is not one of the three files this removes.
+func TestForgettingAProjectLeavesTheHistoryAndEveryOtherFileAlone(t *testing.T) {
+	s, dir, _ := newSwitches(t, false)
+	pd := filepath.Join(dir, "shyntr")
+	if err := os.Mkdir(pd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hist := t.TempDir() // the History store of the Bridge: another directory altogether
+	keep := map[string]string{
+		filepath.Join(hist, "shyntr.jsonl"):         `{"project":"shyntr","line":1}`,
+		filepath.Join(hist, "index"):                "idx",
+		filepath.Join(dir, "history.jsonl"):         "H",
+		filepath.Join(pd, "history.jsonl"):          "H2",
+		filepath.Join(pd, "audit.log"):              "A",
+		filepath.Join(dir, "shyntr.published.json"): "near-miss name",
+	}
+	for p, c := range keep {
+		if err := os.WriteFile(p, []byte(c), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{recordFile, ledgerFile, asksFile} {
+		if err := os.WriteFile(filepath.Join(pd, f), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ForgetProject("shyntr"); err != nil {
+		t.Fatal(err)
+	}
+	for p, c := range keep {
+		if b, err := os.ReadFile(p); err != nil || string(b) != c {
+			t.Errorf("%s: %q %v", p, b, err)
+		}
+	}
+	for _, f := range []string{recordFile, ledgerFile, asksFile} {
+		if _, err := os.Lstat(filepath.Join(pd, f)); !os.IsNotExist(err) {
+			t.Errorf("%s stays", f)
+		}
+	}
+}
