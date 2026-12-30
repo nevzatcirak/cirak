@@ -396,6 +396,9 @@ func (r *run) attach(c Child) {
 	runMax := r.runMax
 	if runMax <= 0 {
 		runMax = r.e.cfg.RunMax
+		if r.ctr != nil && r.ctr.Works() && !r.create {
+			runMax = r.e.cfg.WorkRunMax // RUN-LIMITS (D224 (1))
+		}
 	}
 	r.timers = append(r.timers, time.AfterFunc(runMax, r.capFired))
 	if r.pendingInt {
@@ -656,7 +659,8 @@ func (e *Executor) buildArgv(r *run) ([]string, claudecode.EnvConfig, error) {
 		return argv, envCfg, err
 	case r.ctr != nil && r.ctr.Works():
 		// WS-WRITE (D119): a run that may write and run commands, in a workspace whose container is the boundary
-		argv, err := claudecode.BuildContainerWorkArgv(claudecode.ContainerWorkArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
+		// RUN-LIMITS (D224 (1)): a run that works has the worker's limits, not the read-only question's
+		argv, err := claudecode.BuildContainerWorkArgv(claudecode.ContainerWorkArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.WorkMaxTurns, MaxBudgetUSD: e.cfg.WorkMaxBudgetUSD,
 			Root: r.ctr.Dir, Transcript: r.ctrTranscript})
 		envCfg.SingleUser = true // no CLAUDE_CODE_SUBPROCESS_ENV_SCRUB (D123): it would make every Bash command ask for bubblewrap, which the container cannot give
 		return argv, envCfg, err

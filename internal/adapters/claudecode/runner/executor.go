@@ -61,6 +61,11 @@ type Config struct {
 	SingleUser *claudecode.SingleUserRuntime
 
 	RunMax time.Duration // wall-clock cap per child (default 15 min)
+	// WorkMaxTurns, WorkRunMax and WorkMaxBudgetUSD are the limits of a run with rights "work" in a workspace's container (RUN-LIMITS, #2773, D224 (1)): the worker's, not the read-only
+	// question's MaxTurns and RunMax. Zero takes the worker's defaults (300 turns, 3 h); an empty budget keeps MaxBudgetUSD.
+	WorkMaxTurns     int
+	WorkRunMax       time.Duration
+	WorkMaxBudgetUSD string
 	// CreateRunMax is the wall-clock cap of a create bootstrap (ADR-035 2.2 item 5: create_run_max, 120 s); settable only so
 	// a test can shorten it.
 	CreateRunMax time.Duration
@@ -144,6 +149,15 @@ func New(cfg Config) (*Executor, error) {
 	}
 	if cfg.CreateRunMax <= 0 {
 		cfg.CreateRunMax = 120 * time.Second
+	}
+	if cfg.WorkMaxTurns <= 0 {
+		cfg.WorkMaxTurns = claudecode.WorkerMaxTurnsDefault
+	}
+	if cfg.WorkRunMax <= 0 {
+		cfg.WorkRunMax = claudecode.WorkerRunMaxDefault
+	}
+	if cfg.WorkMaxBudgetUSD == "" {
+		cfg.WorkMaxBudgetUSD = cfg.MaxBudgetUSD
 	}
 	if cfg.NewUUID == nil {
 		cfg.NewUUID = NewSessionUUID
