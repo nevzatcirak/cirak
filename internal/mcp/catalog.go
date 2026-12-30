@@ -67,6 +67,17 @@ type CatalogProject struct {
 	State string `json:"state"`
 	// Workspaces are the project's workspaces with their agents (SHARE-1, ADR-022 A2 section 6): only for a bound project. Until named workspaces (A2 slice 2) there is one, `main`.
 	Workspaces []CatalogWorkspace `json:"workspaces,omitempty"`
+	// Ceiling (RESOURCES-BY-JOB, D227) is the most a workspace of the project may be given in create_session's resources: the person's values, else what the template gives. Left out:
+	// not known.
+	Ceiling *CatalogCeiling `json:"ceiling,omitempty"`
+}
+
+// CatalogCeiling is a project's ceiling: memory in MiB, whole CPUs, agents at once and disk in GiB.
+type CatalogCeiling struct {
+	MemoryMiB int `json:"memory_mib"`
+	CPUs      int `json:"cpus"`
+	Agents    int `json:"agents"`
+	DiskGiB   int `json:"disk_gib"`
 }
 
 // CatalogWorkspace is one workspace of a project: its name and state word, and its agents.
@@ -78,6 +89,11 @@ type CatalogWorkspace struct {
 	// per GB. Zero (left out): not known. A run starts only while the host has one run's memory free, besides.
 	MemoryMiB    int `json:"memory_mib,omitempty"`
 	AgentsAtOnce int `json:"agents_at_once,omitempty"`
+	// CPUs and DiskGiB are the workspace's other limits, and ResourcesFrom where its values come from: chosen (by Chat when it was made), project or template (RESOURCES-BY-JOB).
+	// Left out: not known (a workspace made before limits were recorded).
+	CPUs          int    `json:"cpus,omitempty"`
+	DiskGiB       int    `json:"disk_gib,omitempty"`
+	ResourcesFrom string `json:"resources_from,omitempty"`
 }
 
 // The bounds of a catalog workspace's numbers: what a template may say (32 GiB memory, 16 runs); a value outside them is not told.
@@ -108,6 +124,15 @@ func CleanCatalogProject(p CatalogProject) CatalogProject {
 		if w.AgentsAtOnce > 0 && w.AgentsAtOnce <= catalogMaxRuns {
 			cw.AgentsAtOnce = w.AgentsAtOnce
 		}
+		if w.CPUs > 0 && w.CPUs <= maxResCPUs {
+			cw.CPUs = w.CPUs
+		}
+		if w.DiskGiB > 0 && w.DiskGiB <= maxResDiskGiB {
+			cw.DiskGiB = w.DiskGiB
+		}
+		if resourcesFrom[w.ResourcesFrom] {
+			cw.ResourcesFrom = w.ResourcesFrom
+		}
 		if !workspaceStates[cw.State] {
 			cw.State = "unknown"
 		}
@@ -119,6 +144,12 @@ func CleanCatalogProject(p CatalogProject) CatalogProject {
 		out = append(out, cw)
 	}
 	p.Workspaces = out
+	if c := p.Ceiling; c != nil && (c.MemoryMiB < 1 || c.MemoryMiB > maxResMemoryMiB || c.CPUs < 1 || c.CPUs > maxResCPUs || c.Agents < 1 || c.Agents > maxResAgents || c.DiskGiB < 1 || c.DiskGiB > maxResDiskGiB) {
+		p.Ceiling = nil
+	} else if c != nil {
+		cc := *c
+		p.Ceiling = &cc
+	}
 	return p
 }
 

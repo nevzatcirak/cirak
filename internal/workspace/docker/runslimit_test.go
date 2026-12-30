@@ -273,3 +273,35 @@ func TestCheckSpaceOfReadsTheDiskOfTheRecordAndATemplatesForARecordWithoutLimits
 		t.Errorf("a record whose disk is 10 GiB: %v", err)
 	}
 }
+
+// RESOURCES-BY-JOB (task #2781): the agents Chat chose for a workspace are its runs, never above the project's (or the template's) max_runs, which stays the ceiling and is read at each run.
+func TestTheAgentsChosenForAWorkspaceAreItsRunsUnderTheCeiling(t *testing.T) {
+	r := newRunsRig(t, 3)
+	rec := r.st.recs[wsA]
+	rec.Binding = workspace.Binding{Project: "api", Remote: "acme/api", Dev: 1, Ino: 2}
+	rec.Chosen = workspace.Choice{Agents: 2}
+	r.st.recs[wsA] = rec
+	n := 0
+	r.p.SetProjectRuns(func(string) int { return n })
+	sp := r.spawner(t)
+	c1, c2 := startHeld(t, r, sp, "sub"), startHeld(t, r, sp, "sub")
+	var lim runner.StartRefusalLimit
+	if _, err := sp.Start(r.spec()); err == nil || !asLimit(err, &lim) || lim.StartRefusedLimit() != 2 {
+		t.Fatalf("a third run with 2 chosen under the template's 3: %v", err)
+	}
+	n = 1 // the console lowered the ceiling under the choice: the ceiling counts
+	if _, err := sp.Start(r.spec()); err == nil || !asLimit(err, &lim) || lim.StartRefusedLimit() != 1 {
+		t.Errorf("a ceiling of 1 under a choice of 2: %v", err)
+	}
+	n = 8 // a higher ceiling does not raise the choice
+	if _, err := sp.Start(r.spec()); err == nil || !asLimit(err, &lim) || lim.StartRefusedLimit() != 2 {
+		t.Errorf("a ceiling of 8 over a choice of 2: %v", err)
+	}
+	rec.Chosen = workspace.Choice{Agents: 1} // one agent chosen is one
+	r.st.recs[wsA] = rec
+	if _, err := sp.Start(r.spec()); err == nil || !asLimit(err, &lim) || lim.StartRefusedLimit() != 1 {
+		t.Errorf("a choice of 1: %v", err)
+	}
+	finish(t, c1)
+	finish(t, c2)
+}

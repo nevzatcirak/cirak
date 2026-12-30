@@ -65,6 +65,9 @@ type WorkspaceRecord struct {
 	ProjectWorkspace string
 	// LIMITS-1 (ADR-022 A2 section 5.1): the limits the workspace's container was made with. All zero: none recorded, which is every earlier file.
 	Limits WorkspaceLimits
+	// RESOURCES-BY-JOB (task #2781, D227): what Chat chose for this workspace when it was made, each field optional (0 is "not chosen": the project's value). The zero value is no
+	// choice, which is every earlier file; Limits stays what the container carries.
+	Chosen WorkspaceChoice
 	// ADR-042 M0 (section 9 and 11): the workspace's owner and the machine it lives on. Read from a file they are always owner.Fixed and owner.Machine (absent is those, which is
 	// every earlier file); empty in a record a caller builds means the same. Neither is written for those values, so the file keeps its bytes; anything else is refused.
 	Owner   string
@@ -84,6 +87,15 @@ type WorkspaceLimits struct {
 	CPUs      int `json:"cpus"`
 	PIDs      int `json:"pids"`
 	DiskGiB   int `json:"disk_gib"`
+}
+
+// WorkspaceChoice is what Chat chose for a workspace (RESOURCES-BY-JOB): memory in MiB, whole CPUs, disk in GiB and the agents that may work at once; each 0 or inside the
+// templates' bounds (32 GiB, 8 CPUs, 200 GiB, 16 agents). Processes are never chosen.
+type WorkspaceChoice struct {
+	MemoryMiB int `json:"memory_mib,omitempty"`
+	CPUs      int `json:"cpus,omitempty"`
+	DiskGiB   int `json:"disk_gib,omitempty"`
+	Agents    int `json:"agents,omitempty"`
 }
 
 // EffectiveTemplateVersion is the recorded template version, 1 for a record that never stored one.
@@ -120,6 +132,8 @@ type workspaceEntry struct {
 	ProjectWorkspace string `json:"project_workspace,omitempty"`
 	// the limits are written only when the workspace has some, so a record without them is byte-identical to every earlier file
 	Limits *WorkspaceLimits `json:"limits,omitempty"`
+	// the choice is written only when there is one, and only its set fields (RESOURCES-BY-JOB)
+	Chosen *WorkspaceChoice `json:"chosen,omitempty"`
 	// ADR-042 M0: written only for a second owner or another machine, which are refused, so never: every file stays byte-identical to rc.24's
 	Owner   string `json:"owner,omitempty"`
 	Machine string `json:"machine,omitempty"`
@@ -182,6 +196,9 @@ func validWorkspaceRecord(r WorkspaceRecord) error {
 	if err := validLimits(r.Limits); err != nil {
 		return err
 	}
+	if err := validChoice(r.Chosen); err != nil {
+		return err
+	}
 	if err := validOptionSet(r.Options); err != nil {
 		return errors.New("options: " + err.Error())
 	}
@@ -217,6 +234,16 @@ func validLimits(l WorkspaceLimits) error {
 	}
 	if l.MemoryMiB < 1 || l.MemoryMiB > 32<<10 || l.CPUs < 1 || l.CPUs > 8 || l.PIDs < 1 || l.PIDs > 4096 || l.DiskGiB < 1 || l.DiskGiB > 200 {
 		return errors.New("bad limits")
+	}
+	return nil
+}
+
+// validChoice accepts each field of a choice at 0 (not chosen) or from 1 to the templates' bounds.
+func validChoice(c WorkspaceChoice) error {
+	for _, f := range [4][2]int{{c.MemoryMiB, 32 << 10}, {c.CPUs, 8}, {c.DiskGiB, 200}, {c.Agents, 16}} {
+		if f[0] < 0 || f[0] > f[1] {
+			return errors.New("bad choice")
+		}
 	}
 	return nil
 }
@@ -535,6 +562,12 @@ func decodeWorkspaces(data []byte, recs map[string]WorkspaceRecord) error {
 				return errors.New("bad entry")
 			}
 		}
+		if e.Chosen != nil {
+			r.Chosen = *e.Chosen
+			if r.Chosen == (WorkspaceChoice{}) { // an empty choice is not "none": the writer never makes one
+				return errors.New("bad entry")
+			}
+		}
 		if err1 != nil || err2 != nil || validWorkspaceRecord(r) != nil {
 			return errors.New("bad entry")
 		}
@@ -558,6 +591,10 @@ func (s *Store) writeWorkspacesLocked(recs map[string]WorkspaceRecord) error {
 		if r.Limits != (WorkspaceLimits{}) {
 			l := r.Limits
 			out.Workspaces[len(out.Workspaces)-1].Limits = &l
+		}
+		if r.Chosen != (WorkspaceChoice{}) {
+			c := r.Chosen
+			out.Workspaces[len(out.Workspaces)-1].Chosen = &c
 		}
 	}
 	var buf bytes.Buffer

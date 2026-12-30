@@ -260,6 +260,7 @@ var sentences = map[string]string{
 	"workspace_agent_changed":      "the agent's directory changed after its work was exported, so nothing was removed (the export is kept). Archive the agent again",
 	"workspace_agent_nested_repo":  "the agent's directory holds a repository of its own, whose work the archive would not keep, so nothing was removed. Move that work into the agent's own repository or out of the workspace, then archive the agent again",
 	"workspace_agent_answer":       "the workspace's agent did not answer its check properly in time, so nothing was started (Cirak fails closed). Try again; if it keeps happening, stop the workspace and start it again",
+	"workspace_sizes_unavailable":  "this Bridge cannot size a workspace by resources (no projects registry or templates are wired to it). Open the project without resources: the workspace gets the project's values",
 	"workspace_limits":             "the project's limits are over what its template allows, or not whole numbers. Lower the value on the project's page in the Cirak console, or ask the operator to raise the template's ceiling",
 	"workspace_storage":            "Cirak could not make or copy the workspace's files on the host: most often the disk has too little free space for another agent's copy of the project. Free space on the disk or delete a workspace you no longer need, then try again; the Bridge's log names the cause",
 	"workspace_busy":               "an agent is still working in this workspace. Wait for it, or stop that run first",

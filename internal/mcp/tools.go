@@ -266,6 +266,13 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 			}
 			p.Pattern = `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`
 			p.MaxLength = intp(64)
+		case "resources":
+			// RESOURCES-BY-JOB (D227): each field's bounds in the schema, checked again by the call and by the Bridge against the project's ceiling
+			for k, b := range map[string][2]int{"memory_mib": {minResMemoryMiB, maxResMemoryMiB}, "cpus": {1, maxResCPUs}, "agents": {1, maxResAgents}, "disk_gib": {1, maxResDiskGiB}} {
+				if f := p.Properties[k]; f != nil {
+					f.Minimum, f.Maximum = floatp(float64(b[0])), floatp(float64(b[1]))
+				}
+			}
 		case "workspace":
 			if name == "create_session" { // SPLIT-1: the name of a project's workspace, the same shape as an agent's
 				p.Pattern, p.MaxLength = agentName.String(), intp(16)

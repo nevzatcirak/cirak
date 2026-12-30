@@ -83,6 +83,39 @@ type chatProjects struct {
 	agentsOf func(rec workspace.Record) []mcp.CatalogAgent
 	// roomOf is a workspace's memory limit and agents at once (MEMORY-GATE, D224 (4)); nil, or false, tells neither.
 	roomOf func(ctx context.Context, id workspace.ID) (memMiB, runs int, ok bool)
+	// sizes reads a project's own values and max_runs, templates the templates (RESOURCES-BY-JOB): the project's ceiling and where each workspace's values come from; nil tells neither.
+	sizes interface {
+		ProjectLimits(string) (workspace.Limits, int)
+	}
+	templates *workspace.Templates
+}
+
+// ceilingOf is a project's ceiling under the template, for list_catalog (RESOURCES-BY-JOB); nil without sizes or a known template.
+func (c chatProjects) ceilingOf(project, template string) *mcp.CatalogCeiling {
+	if c.sizes == nil || c.templates == nil {
+		return nil
+	}
+	tpl, ok := c.templates.Lookup(template)
+	if !ok {
+		return nil
+	}
+	own, runs := c.sizes.ProjectLimits(project)
+	l, n := tpl.Ceiling(own, runs)
+	return &mcp.CatalogCeiling{MemoryMiB: l.MemoryMiB, CPUs: l.CPUs, Agents: n, DiskGiB: l.DiskGiB}
+}
+
+// sizeWords are a workspace's CPUs, disk and where its values come from (chosen, project, template), from its record; nothing for a record without limits.
+func (c chatProjects) sizeWords(cw *mcp.CatalogWorkspace, rec workspace.Record) {
+	if c.sizes == nil || rec.Limits.IsZero() {
+		return
+	}
+	cw.CPUs, cw.DiskGiB, cw.ResourcesFrom = rec.Limits.CPUs, rec.Limits.DiskGiB, "template"
+	if own, runs := c.sizes.ProjectLimits(rec.Binding.Project); !own.IsZero() || runs > 0 {
+		cw.ResourcesFrom = "project"
+	}
+	if !rec.Chosen.IsZero() {
+		cw.ResourcesFrom = "chosen"
+	}
 }
 
 func (c chatProjects) ChatProjects(ctx context.Context) []mcp.CatalogProject {
@@ -115,15 +148,19 @@ func (c chatProjects) ChatProjects(ctx context.Context) []mcp.CatalogProject {
 								cw.MemoryMiB, cw.AgentsAtOnce = m, n
 							}
 						}
+						c.sizeWords(&cw, rec)
 						p.Workspaces = append(p.Workspaces, cw)
 					}
+				}
+				if len(all) > 0 {
+					p.Ceiling = c.ceilingOf(e.Name, all[0].Template) // main's template: a further workspace is made of the same (A2 3.1)
 				}
 			}
 			out = append(out, mcp.CleanCatalogProject(p))
 		case errors.Is(err, wsbind.ErrNotBound):
 			// bindable means a create would make the workspace: a default template, and a seeder wired (review #1870 P3-1), else the list would offer what the build refuses
 			if _, err := c.b.Resolve(e.Name); err == nil && c.tpl != "" && c.wired != nil && c.wired() {
-				out = append(out, mcp.CatalogProject{Name: e.Name, State: "bindable"})
+				out = append(out, mcp.CleanCatalogProject(mcp.CatalogProject{Name: e.Name, State: "bindable", Ceiling: c.ceilingOf(e.Name, c.tpl)}))
 			}
 		}
 	}
@@ -214,7 +251,8 @@ func wireProjectBindings(lc *lifecycleWiring, rt *workspaceRuntime, pw *projects
 	b := wsbind.New(pw.cfg.CloneRoot, pw.cfg.RemoteAllow, pw.reg, rt.Registry(), nil)
 	git, _ := exec.LookPath("git") // an absent git leaves no seeder: a project's workspace is then refused `seeder_not_wired`, never made empty
 	lc.setBindings(rt, b, pw.cfg.MaxProjects, projectSeeder(rt, pw.cfg, git, os.Getuid()))
-	rt.Ensurer().setProjectLimits(registryLimits(pw.reg)) // LIMITS-1: a project's console limits go into the Create of its workspace
+	rt.Ensurer().setProjectLimits(registryLimits(pw.reg))                      // LIMITS-1: a project's console limits go into the Create of its workspace
+	rt.Ensurer().setSizes(workspaceSizes(registrySizes{pw.reg}, rt.templates)) // RESOURCES-BY-JOB: Chat's choice for a new workspace, under the project's ceiling
 	if t := tunerOf(rt.Provider()); t != nil {
 		t.SetWantedLimits(wantedLimits(pw.reg, rt.templates)) // LIMITS-2: and into a start of one that exists (a lower memory), the console's change reaches a running one through limitsApplier
 		t.SetProjectRuns(registryRuns(pw.reg))                // its max_runs is read at each run (task #2044): a change counts at the next run, in the same container
@@ -229,7 +267,8 @@ func wireProjectBindings(lc *lifecycleWiring, rt *workspaceRuntime, pw *projects
 		if ro, ok := rt.Provider().(roomer); ok {
 			room = ro.RoomOf
 		}
-		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired, agentsOf: rt.Ensurer().catalogAgents(running), roomOf: room}
+		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired, agentsOf: rt.Ensurer().catalogAgents(running), roomOf: room,
+			sizes: registrySizes{pw.reg}, templates: rt.templates}
 	}
 	if claude != nil && claude.RootAdmission() && policy != nil {
 		claude.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))

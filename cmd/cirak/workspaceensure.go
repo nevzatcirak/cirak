@@ -76,6 +76,9 @@ type workspaceEnsurer struct {
 	bindTemplate string // workspace.default_template; "" refuses a new binding (workspace_not_bound)
 	// projectLimits gives a project's limits (LIMITS-1, ADR-022 A2 section 5.1) to the Create of its workspace; nil or a zero answer: the template's own values.
 	projectLimits func(project string) workspace.Limits
+	// sizeOf is what a new workspace of the project and template gets for Chat's choice (RESOURCES-BY-JOB, task #2781): the limits, the agents at once and where they come from
+	// (chosen, project, template); a choice over the project's ceiling is a *workspace.OverCeiling. nil: no choice is served (one is refused).
+	sizeOf func(project, template string, c workspace.Choice) (workspace.Limits, int, string, error)
 	// branchOf and lastRuns are what the project page reads of an agent's repository and transcripts (task #2048); nil is the real reading (seededBranch, lastRunByAgent), a test replaces them.
 	branchOf    func(work, agent string) string // agent "": the repository is work/ itself (layout 1)
 	lastRuns    func(projectsDir string, agents []string, layout int) map[string]time.Time
@@ -131,6 +134,11 @@ func (e *workspaceEnsurer) useBindings(b projectBinder, template string, max int
 // setProjectLimits wires the source of a project's limits (the registry's, read at the moment of each create: a later change reaches only a workspace made after it).
 func (e *workspaceEnsurer) setProjectLimits(f func(project string) workspace.Limits) {
 	e.projectLimits = f
+}
+
+// setSizes wires sizeOf (RESOURCES-BY-JOB): the registry's ceiling under the templates, read at the moment of each create.
+func (e *workspaceEnsurer) setSizes(f func(project, template string, c workspace.Choice) (workspace.Limits, int, string, error)) {
+	e.sizeOf = f
 }
 
 // setProjectMaxWorkspaces wires the source of a project's number of workspaces (D136): the registry's, read at each create of a new name.
@@ -334,6 +342,11 @@ type ensured struct {
 	// SHARE-1: the agent the session runs in and the workspace's layout (0: not a project workspace, 1: work/ is the repository, 2: work/<agent>)
 	agent  string
 	layout int
+	// RESOURCES-BY-JOB: what a workspace made by this call got (limits, agents at once, where from); sizeKept: a choice was given for a workspace that exists, which keeps its own
+	size     workspace.Limits
+	sizeRuns int
+	sizeFrom string
+	sizeKept bool
 }
 
 func (e *workspaceEnsurer) workDir(ctx context.Context, root, subdir string) (string, workspace.ID, ensured, error) {
@@ -476,12 +489,27 @@ func (e *workspaceEnsurer) workDirNamed(ctx context.Context, root, name, agent, 
 		if bound && e.projectLimits != nil {
 			spec.Limits = e.projectLimits(cand.Binding.Project)
 		}
+		choice := choiceOf(ctx)
+		if bound && e.sizeOf != nil { // RESOURCES-BY-JOB: Chat's choice under the project's ceiling, checked before anything is made; without one, what the workspace gets is told as before
+			lim, runs, from, err := e.sizeOf(cand.Binding.Project, tpl, choice)
+			if err != nil {
+				return "", "", got, err
+			}
+			if !choice.IsZero() {
+				spec.Limits, spec.Chosen = lim, choice
+			}
+			got.size, got.sizeRuns, got.sizeFrom = lim, runs, from
+		} else if !choice.IsZero() {
+			return "", "", got, &workspace.Error{Code: workspace.CodeForbidden, Reason: ReasonNoSizes}
+		}
 		w, err := e.p.Create(ctx, spec)
 		if err != nil {
 			return "", "", got, withReasonWords(err)
 		}
 		have = &w
 		got.created = true
+	} else if !choiceOf(ctx).IsZero() {
+		got.sizeKept = true // a workspace that exists keeps its own: nothing changes under its agents
 	}
 	// the seed has a bound of its own (Seeder.Timeout, ten minutes by default): a copy may take longer than the ensure's two minutes, and what follows it gets a fresh bound
 	var seedCand *wsbind.Candidate
@@ -973,6 +1001,10 @@ func (c createWorkspaces) refusal(err error) error {
 	if errors.As(err, &rf) {
 		return &mcp.WorkspaceError{Reason: rf.Reason, Err: err}
 	}
+	var oc *workspace.OverCeiling
+	if errors.As(err, &oc) {
+		return &mcp.WorkspaceError{Reason: mcp.ReasonOverCeiling, Over: &mcp.Over{Field: oc.Field, Want: oc.Want, Ceiling: oc.Ceiling}, Err: err}
+	}
 	var we *workspace.Error
 	if errors.As(err, &we) {
 		return &mcp.WorkspaceError{Reason: we.Reason, Detail: we.Detail, Err: err}
@@ -1001,7 +1033,10 @@ func (c createWorkspaces) ProjectNamedWorkDir(ctx context.Context, root, name, a
 	// user owns that file, so it is read through os.Root, at most 256 bytes, only as `ref: refs/heads/<name>`, and mcp.SafeBranch still checks it before it is told. CanPush stays false:
 	// a push needs a login in the profile, which nothing here reads (DQ of #1835): a seeded workspace says `no_github_login`, an untrusted one `untrusted_template`.
 	v := mcp.WorkspaceView{State: string(got.status), Created: got.created, Reason: "not_seeded", RefreshFailed: got.refreshFailed, RepoAgeSeconds: int64(got.staleAge / time.Second),
-		Name: workspace.Binding{Workspace: name}.Name(), ToolProblems: strings.Join(got.toolProblems, "\n")}
+		Name: workspace.Binding{Workspace: name}.Name(), ToolProblems: strings.Join(got.toolProblems, "\n"), ResourcesKept: got.sizeKept}
+	if got.sizeFrom != "" {
+		v.Resources, v.ResourcesFrom = mcp.Resources{MemoryMiB: got.size.MemoryMiB, CPUs: got.size.CPUs, Agents: got.sizeRuns, DiskGiB: got.size.DiskGiB}, got.sizeFrom
+	}
 	if f := c.e.publishReady; f != nil {
 		v.CanPublish = f(ctx, filepath.Base(root)) // the project's name is the last element of the root the Bridge built (ProjectRoot)
 	}

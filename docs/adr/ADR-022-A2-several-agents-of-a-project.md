@@ -505,3 +505,24 @@ bound; that is the case the swap check above catches from outside. This task cha
 
 **list_catalog** gives each workspace of a bound project `memory_mib` and `agents_at_once` (the provider's `RoomOf`: no daemon call), so that Chat can choose before a start is
 refused. The room of ROOM (#2759) is that task's.
+
+## 14. RESOURCES-BY-JOB, part 1 as built (D227, task #2781)
+
+**Ceiling and one workspace's share.** A project's `limits` (the console's, the second yes) are now the **ceiling** of one workspace; where the project sets a field, that value, else
+what the template gives a workspace today (`Template.Ceiling`, the own values under the template; the runs: the project's `max_runs`, else the template's default for that memory). A
+value the template no longer allows is no ceiling: the template's own then. Nothing changes at the upgrade: a workspace made without a choice gets exactly what it got before.
+
+**create_session{project, resources:{memory_mib, cpus, agents, disk_gib}}.** Each field optional, in the code's bounds (512 to 32768 MiB, 1 to 8 CPUs, 1 to 16 agents, 1 to 200
+GiB: the schema and the call check them, the Bridge again). Only for a workspace made by this call: the ensurer checks each field against the ceiling **before** anything is made
+(`workspace_over_ceiling`, with the field, the value and the ceiling, and that the person raises a ceiling in the console); the Create then asks the host's memory and disk sums as
+before. The record keeps the choice (`workspaces.json` `chosen`, only its set fields; a record without one keeps every earlier byte), so a later start or a console change brings
+the workspace to its choice under the ceiling as it is then (a ceiling lowered under it brings it down), and `agents` are its runs at once, never above the ceiling read at each run.
+A workspace that exists keeps its own (`workspace.resources_note`). The answer's `workspace.resources` says what a workspace made now got and from where (`chosen`, `project`,
+`template`); the fingerprint of the key holds the choice only when one is given. Processes are never chosen.
+
+**Chat reads.** `list_catalog` gives each project its `ceiling` (four numbers; for a bindable project under the default template) and each workspace its `cpus`, `disk_gib` and
+`resources_from` beside `memory_mib` and `agents_at_once`.
+
+**Not yet:** changing a workspace that exists (part 2: the update call is already on the filter's list, LIMITS-2), the most used memory (`memory.peak`, part 3, with the console's
+view), and a request above the ceiling the person says yes to (part 4, after CLEAN-UP-REQUEST #2780). A Bridge downgraded under a record with a choice refuses `workspaces.json`
+(strict decoding), as for every field added to it.

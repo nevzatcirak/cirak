@@ -54,6 +54,9 @@ type Record struct {
 	// Limits are the limits the workspace's container was made with (LIMITS-1, ADR-022 A2 section 5.1): the values applied, not the project's wish. The zero value is a workspace made
 	// before them, whose container carries its template's.
 	Limits Limits
+	// Chosen is what Chat chose for the workspace when it was made (RESOURCES-BY-JOB, task #2781): each field at most the project's ceiling, 0 not chosen. The zero value is no choice:
+	// the project's values count, as before.
+	Chosen Choice
 	// Owner is the workspace's owner as the record states it (ADR-044 P2): empty is the fixed owner.
 	Owner string
 }
