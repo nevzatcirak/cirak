@@ -124,6 +124,50 @@ func openCodeListeners(rawURL string, read func(string) ([]byte, error)) (uids [
 	return uids, shown, ""
 }
 
+// openCodeSilent says the kernel's tables SHOW that nothing listens on the port of the OpenCode URL in this network namespace: the URL is a loopback one this check understands, the IPv4
+// table was read, and no row in the listening state has that port, on any local address (a row that cannot be read is "not silent"). It is the one fact DOCKER-7 adds to the answer
+// of the same-uid rule for a Bridge in a container; every other case is still extensionsOwnerGate's.
+func openCodeSilent(rawURL string, read func(string) ([]byte, error)) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || read == nil {
+		return false
+	}
+	port := 80
+	if u.Scheme == "https" {
+		port = 443
+	}
+	if p := u.Port(); p != "" {
+		n, perr := strconv.Atoi(p)
+		if perr != nil || n < 1 || n > 65535 {
+			return false
+		}
+		port = n
+	}
+	if host := strings.ToLower(u.Hostname()); host != "localhost" && (net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback()) {
+		return false // a server elsewhere is not "nothing listens here"
+	}
+	tcp, err := read("tcp")
+	if err != nil || len(tcp) > ocUserTableCap {
+		return false
+	}
+	tcp6, err := read("tcp6")
+	if err != nil || len(tcp6) > ocUserTableCap {
+		tcp6 = nil // no IPv6 here: the IPv4 table decides, as in openCodeListeners
+	}
+	for _, table := range [][]byte{tcp, tcp6} {
+		for _, line := range strings.Split(string(table), "\n") {
+			f := strings.Fields(line)
+			if len(f) < 8 || !strings.HasSuffix(f[0], ":") || f[3] != tcpListen {
+				continue
+			}
+			if _, p, ok := splitHexAddr(f[1]); !ok || p == port {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // openCodeUserFinding answers for the OpenCode server at rawURL: level "warn" when a listening socket on its port is owned by bridgeUID, otherwise "ok" with the
 // reason (another user, nothing listening here, not a loopback address, the tables unreadable). msg is a clause for a line that starts with "opencode user: ".
 func openCodeUserFinding(rawURL string, bridgeUID int, read func(string) ([]byte, error)) (level, msg string) {

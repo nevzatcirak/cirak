@@ -29,8 +29,8 @@ func TestInAContainerWhereNothingListensTheWorkspacesGateIsSure(t *testing.T) {
 	other := netFor(tcpLine(0, otherPort, "0A", bridgeUID), "")
 	own := netFor(tcpLine(0, lo4, "0A", bridgeUID), "")
 	foreign := netFor(tcpLine(0, lo4, "0A", 1002), "")
-	private := netFor(tcpLine(0, "0200 1E0A:1000", "0A", 1002), "") // a listener on a private address of the container on the same port
-	estab := netFor(tcpLine(0, lo4, "01", bridgeUID), "")           // an established connection is not a listener
+	private := netFor(tcpLine(0, "02001E0A:1000", "0A", 1002), "") // a listener on a private address of the container on the same port
+	estab := netFor(tcpLine(0, lo4, "01", bridgeUID), "")          // an established connection is not a listener
 	noTCP6 := func(name string) ([]byte, error) {
 		if name == "tcp6" {
 			return nil, errors.New("no ipv6")
@@ -38,6 +38,9 @@ func TestInAContainerWhereNothingListensTheWorkspacesGateIsSure(t *testing.T) {
 		return netFor("", "")(name)
 	}
 	unreadable := func(string) ([]byte, error) { return nil, errors.New("denied") }
+	six := netFor("", tcpLine(0, lo6, "0A", 1002))                                                                                      // a listener on [::1]:4096
+	badRow := netFor("   0: ZZZZ:1000 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1002        0 1 1 0 100 0 0 10 0\n", "") // a listening row that cannot be read
+	garbage := netFor("not a row\n   x: nonsense\n", "")
 	cases := []struct {
 		name string
 		env  map[string]string
@@ -56,6 +59,10 @@ func TestInAContainerWhereNothingListensTheWorkspacesGateIsSure(t *testing.T) {
 		{"the listener is another user", nil, 1, foreign, extensionsGateOK},
 		{"a listener on the port on another address of the container", nil, 1, private, gateOwnerUnknown},
 		{"the table cannot be read", nil, 1, unreadable, gateOwnerUnknown},
+		{"a listener on the IPv6 loopback is not nothing", nil, 1, six, gateOwnerUnknown},
+		{"a listening row that cannot be read", nil, 1, badRow, gateOwnerUnknown},
+		{"rows that are not rows are not listeners", nil, 1, garbage, extensionsGateOK},
+		{"an https address with its own port", map[string]string{"OPENCODE_URL": "https://127.0.0.1:8443"}, 1, own, extensionsGateOK},
 		{"a non-loopback OpenCode address", map[string]string{"OPENCODE_URL": "http://opencode:4096"}, 1, none, gateOwnerUnknown},
 		{"an OpenCode URL that is not a URL", map[string]string{"OPENCODE_URL": "::"}, 1, none, gateOwnerUnknown},
 	}

@@ -188,12 +188,30 @@ jobs:
             sleep 3
           done
           if [ -n "$ok" ]; then echo "6 workspace: ok" >> "$TRIAL/stages"; else echo "6 workspace: BLOCKED: no workspace container on the rootless daemon: $(head -c 300 "$TRIAL/create.out" | tr '\n' ' ')" >> "$TRIAL/stages"; fi
-      - name: Stage 7, the upgrade of the image with everything kept
+      - name: Stage 7, the console stops and starts the workspace (DOCKER-7)
+        run: |
+          set -eu
+          cd "$TRIAL/way"
+          if ! grep -q '^6 workspace: ok' "$TRIAL/stages"; then echo "7 console: BLOCKED: it needs a workspace (stage 6)" >> "$TRIAL/stages"; exit 0; fi
+          ws="sudo -u cirakws docker -H unix:///run/cirak-ws-sock/docker.sock"
+          name="$($ws ps --format '{{.Names}}' | sed -n 's/^\(cirak-ws-ws_[a-z2-7]\{26\}\)$/\1/p' | head -1)"
+          [ -n "$name" ] || { echo "7 console: BLOCKED: no workspace container to stop" >> "$TRIAL/stages"; exit 0; }
+          id="${name#cirak-ws-}"
+          base=https://localhost:8444
+          post() { curl -sS -o "$TRIAL/ws.$1.out" -w '%{http_code}' --cacert "$TRIAL/tls.crt" --resolve localhost:8444:127.0.0.1 -b "$TRIAL/jar" -H "Origin: $base" -H 'Sec-Fetch-Site: same-origin' -H 'X-Cirak-Console-Action: 1' -H 'Content-Type: application/json' -d '{}' "$base/workspaces/$id/$1" || true; }
+          up() { $ws ps --format '{{.Names}}' | grep -qx "$name"; }
+          stopped="$(post stop)"
+          for i in $(seq 1 30); do up || break; sleep 2; done
+          if up; then echo "7 console: BLOCKED: the console's Stop answered $stopped and the workspace is still running: $(head -c 200 "$TRIAL/ws.stop.out" | tr '\n' ' ')" >> "$TRIAL/stages"; exit 0; fi
+          started="$(post start)"
+          for i in $(seq 1 30); do up && break; sleep 2; done
+          if up; then echo "7 console: ok" >> "$TRIAL/stages"; else echo "7 console: BLOCKED: the console's Start answered $started and the workspace did not run again: $(head -c 200 "$TRIAL/ws.start.out" | tr '\n' ' ')" >> "$TRIAL/stages"; fi
+      - name: Stage 8, the upgrade of the image with everything kept
         env:
           RUNTIME_IMAGE: ${{ inputs.runtime_image }}
         run: |
           set -eu
-          grep -q '^3 install: ok' "$TRIAL/stages" || { echo "7 upgrade: BLOCKED: it needs the install (stage 3)" >> "$TRIAL/stages"; exit 0; }
+          grep -q '^3 install: ok' "$TRIAL/stages" || { echo "8 upgrade: BLOCKED: it needs the install (stage 3)" >> "$TRIAL/stages"; exit 0; }
           cd "$TRIAL/way"
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
           sum() { docker cp "$(c ps -q "$1")":"$2" - | tar -xO | sha256sum; }
@@ -219,17 +237,17 @@ jobs:
           csrf="$(cu "$base/login/password" | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' | head -1)"
           cu -o /dev/null -c "$TRIAL/jar2" -H "Origin: $base" -H 'Sec-Fetch-Site: same-origin' --data-urlencode "csrf=$csrf" --data-urlencode "password@$TRIAL/password" "$base/login/password" || true
           [ "$(cu -o /dev/null -w '%{http_code}' -b "$TRIAL/jar2" "$base/" || true)" = 200 ]
-          echo "7 upgrade: ok" >> "$TRIAL/stages"
-      - name: Stage 8, the script's undo removes what it made and only that
+          echo "8 upgrade: ok" >> "$TRIAL/stages"
+      - name: Stage 9, the script's undo removes what it made and only that
         run: |
           set -eu
-          grep -q '^3 install: ok' "$TRIAL/stages" || { echo "8 undo: BLOCKED: it needs the install (stage 3)" >> "$TRIAL/stages"; exit 0; }
+          grep -q '^3 install: ok' "$TRIAL/stages" || { echo "9 undo: BLOCKED: it needs the install (stage 3)" >> "$TRIAL/stages"; exit 0; }
           cd "$TRIAL/way"
           docker compose -f compose.filtered.yaml -f compose.workspaces.yaml down -v
           bash first-install.sh --yes --dir "$TRIAL/way" undo
           ! getent passwd cirakws >/dev/null
           [ ! -e "$TRIAL/way/.env" ] && [ ! -e "$TRIAL/way/workspaces.json" ]
-          echo "8 undo: ok" >> "$TRIAL/stages"
+          echo "9 undo: ok" >> "$TRIAL/stages"
       - name: The count and the verdict
         if: always()
         run: |
@@ -250,7 +268,7 @@ jobs:
             sed 's/^/- /' "$TRIAL/hand-upgrade"
           } >> "$GITHUB_STEP_SUMMARY"
           if grep -q 'BLOCKED' "$TRIAL/stages"; then echo "a stage is blocked" >&2; exit 1; fi
-          [ "$(grep -c ': ok' "$TRIAL/stages")" = 8 ] || { echo "not every stage ran" >&2; exit 1; }
+          [ "$(grep -c ': ok' "$TRIAL/stages")" = 9 ] || { echo "not every stage ran" >&2; exit 1; }
           if [ "$n" -gt 3 ] || [ "$u" -gt 3 ]; then echo "more than three commands by hand: $n to install, $u to upgrade" >&2; exit 1; fi
       - name: Take everything down
         if: always()
