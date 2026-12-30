@@ -8,6 +8,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/access"
+	"github.com/nevzatcirak/cirak/internal/owner"
 )
 
 // ADR-033 S2: the onboarding service. It validates the request (the one validation of S1), registers or reuses the project, records the state "cloning",
@@ -209,7 +212,7 @@ func (s *Service) Onboard(ctx context.Context, in OnboardInput) (OnboardResult, 
 			return refuse(&Error{Code: "SESSION_LIMIT", Reason: "onboard_per_hour", Message: "projects.onboard_per_hour reached; retry after the window", Retryable: true})
 		}
 		if !exists {
-			if _, aerr := s.reg.Add(in.Name, in.Remote, hs, false); aerr != nil {
+			if _, aerr := s.reg.AddOwned(personOf(ctx), in.Name, in.Remote, hs, false); aerr != nil {
 				return refuse(invalid(aerr.Error()))
 			}
 		}
@@ -388,4 +391,12 @@ func (s *Service) unreservePost(at time.Time) {
 	if i := slices.IndexFunc(s.posts, at.Equal); i >= 0 {
 		s.posts = slices.Delete(s.posts, i, i+1)
 	}
+}
+
+// personOf is the person of a request (ADR-044 P2: the owner of what the request makes); a context with none is the fixed owner's, as before.
+func personOf(ctx context.Context) string {
+	if p, ok := access.PersonFrom(ctx); ok {
+		return p
+	}
+	return owner.Fixed
 }

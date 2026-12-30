@@ -251,6 +251,15 @@ func (r *Registry) List() []Entry {
 	return out
 }
 
+// OwnerOf is the owner of the project by name as the record states it ("" is the fixed owner), and false when no such project is held. It is the one lookup the Bridge's Owners asks for a
+// project (ADR-044 P2); it does not filter by the fixed owner as Get does.
+func (r *Registry) OwnerOf(name string) (string, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	e, ok := r.entries[name]
+	return e.Owner, ok
+}
+
 // Get returns one project by name, as a copy.
 func (r *Registry) Get(name string) (Entry, bool) {
 	r.mu.RLock()
@@ -286,6 +295,18 @@ func (r *Registry) Len() int {
 // remote is the typed form (<org>/<repo> or github.com/<org>/<repo>); an empty harness list means the configured defaults. It never clones and never
 // touches the network (ADR-033 S1); the S2 clone runner is the only code that does.
 func (r *Registry) Add(name, remote string, harnesses []string, trustInstructions bool) (Entry, error) {
+	return r.AddOwned(owner.Fixed, name, remote, harnesses, trustInstructions)
+}
+
+// AddOwned is Add for a project that belongs to person (ADR-044 P2: the owner is set when the project is made). The fixed owner is stored as nothing, so its file is byte-identical to
+// one of before; a person that is not a plain word is refused before anything is written. A file that names another owner is still refused at load.
+func (r *Registry) AddOwned(person, name, remote string, harnesses []string, trustInstructions bool) (Entry, error) {
+	if person == "" {
+		person = owner.Fixed
+	}
+	if !owner.ValidPerson(person) {
+		return Entry{}, errors.New("the owner of a project is not a plain word")
+	}
 	if !r.writer {
 		return Entry{}, errors.New("projects registry is read-only in this process")
 	}
@@ -314,7 +335,7 @@ func (r *Registry) Add(name, remote string, harnesses []string, trustInstruction
 	if len(r.entries) >= r.cfg.MaxProjects {
 		return Entry{}, fmt.Errorf("projects.max_projects (%d) reached", r.cfg.MaxProjects)
 	}
-	e := Entry{Name: name, Remote: rem.String(), Harnesses: hs, TrustInstructions: trustInstructions, State: StateRegistered, CreatedAt: r.now().UTC().Format(timeForm)}
+	e := Entry{Name: name, Remote: rem.String(), Harnesses: hs, TrustInstructions: trustInstructions, State: StateRegistered, CreatedAt: r.now().UTC().Format(timeForm), Owner: owner.Stored(person)}
 	next := make(map[string]Entry, len(r.entries)+1)
 	for k, v := range r.entries {
 		next[k] = v
