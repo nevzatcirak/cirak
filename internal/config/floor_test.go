@@ -372,3 +372,116 @@ func TestAChainOfLinksIsFollowedUpToABoundAndNoFurther(t *testing.T) {
 		t.Errorf("forty-five links: %v", vs)
 	}
 }
+
+// FIX-2680 (A's P2-1 in #2691): a key whose value is a link inside a root that points outside it is held where it lives, not only where it goes.
+func TestAKeyThatIsALinkInsideARootIsHeldWhereItLives(t *testing.T) {
+	for _, kind := range []struct {
+		name string
+		keys []string
+		file bool
+	}{{"the state dirs", protectedDirs, false}, {"the file keys", protectedFiles, true}} {
+		for _, key := range kind.keys {
+			tr := newFakeTree(t)
+			root := tr.mk("R", 0o755)
+			outside := tr.mk("outside", 0o700)
+			target := outside
+			if kind.file {
+				target = filepath.Join(outside, "f")
+				if err := os.WriteFile(target, []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			link := filepath.Join(root, "key-link")
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			if key == "lifecycle.config_file" {
+				continue // its file is read as JSON for the roots: the link case is the file keys' own below
+			}
+			tr.set(key, link).set("acl.roots", root)
+			if vs := tr.check("", ""); !find(vs, "acl.roots", key, FloorRootHoldsProtected) {
+				t.Errorf("%s %s: a link inside the root is not held where it lives: %v", kind.name, key, vs)
+			}
+		}
+	}
+}
+
+func TestASocketWhoseDirectoryIsALinkInsideARootIsHeldWhereItLives(t *testing.T) {
+	for _, key := range protectedSockets {
+		tr := newFakeTree(t)
+		root := tr.mk("R", 0o755)
+		outside := tr.mk("outside", 0o700)
+		link := filepath.Join(root, "dir-link")
+		if err := os.Symlink(outside, link); err != nil {
+			t.Fatal(err)
+		}
+		tr.set(key, filepath.Join(link, "s.sock")).set("acl.roots", root)
+		if vs := tr.check("", ""); !find(vs, "acl.roots", key+" (its directory)", FloorRootHoldsProtected) {
+			t.Errorf("%s: %v", key, vs)
+		}
+	}
+}
+
+// the link itself is a file in the directory that holds it: a root that is that open directory is a violation (the link could be replaced), as for the file keys
+func TestAKeysLinkHoldsTheDirectoryItLivesInWhenThatIsNotClosed(t *testing.T) {
+	tr := newFakeTree(t)
+	root := tr.mk("R", 0o755)
+	outside := tr.mk("outside", 0o700)
+	link := filepath.Join(root, "state-link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	tr.set("workspace.state_dir", link).set("acl.roots", root)
+	if vs := tr.check("", ""); !find(vs, "acl.roots", "workspace.state_dir (its link's directory)", FloorRootIsProtected) {
+		t.Errorf("%v", vs)
+	}
+	// the root below the link's directory is not a violation by that place (the link is not in it)
+	tr.set("acl.roots", tr.mk("R/work", 0o755))
+	for _, v := range tr.check("", "") {
+		if strings.Contains(v.Place, "link's directory") {
+			t.Errorf("a root inside the link's directory: %v", v)
+		}
+	}
+}
+
+// FIX-2680 (A's P2-2): a part of the path that cannot be looked at refuses; only "does not exist" lets the rest stand as written.
+func TestAnUnreadablePartOfARootsPathRefusesAndAMissingOneDoesNot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	tr := newFakeTree(t)
+	h := tr.mk("H", 0o755)
+	if err := os.Symlink("/etc", filepath.Join(h, "etclink")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(h, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(h, 0o755)
+	tr.set("acl.roots", filepath.Join(h, "etclink"))
+	if vs := tr.check("", ""); !find(vs, "acl.roots", "", FloorRootUnresolvable) {
+		t.Errorf("an unreadable directory in the path: %v", vs)
+	}
+	os.Chmod(h, 0o755)
+	tr.set("acl.roots", filepath.Join(h, "not-yet", "deeper"))
+	if vs := tr.check("", ""); len(vs) != 0 {
+		t.Errorf("a path that does not exist yet: %v", vs)
+	}
+	// a file in the middle of the path is not a directory: not resolvable either
+	f := tr.file("H/afile")
+	tr.set("acl.roots", filepath.Join(f, "below"))
+	if vs := tr.check("", ""); !find(vs, "acl.roots", "", FloorRootUnresolvable) {
+		t.Errorf("a path through a file: %v", vs)
+	}
+}
+
+// FIX-2680 (A's P3-2): /run is a place of the system, pinned.
+func TestRunIsASystemPlace(t *testing.T) {
+	tr := newFakeTree(t)
+	for _, root := range []string{"/run", "/run/user/1000/x"} {
+		tr.set("acl.roots", root)
+		if vs := tr.check("", ""); len(vs) == 0 || !(find(vs, "acl.roots", "the system's /run", FloorRootIsProtected) || find(vs, "acl.roots", "the system's /run", FloorRootInsideProtected)) {
+			t.Errorf("%s: %v", root, vs)
+		}
+	}
+}
