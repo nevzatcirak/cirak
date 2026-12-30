@@ -35,7 +35,7 @@ const (
 
 // PlaceRequest is what a new workspace asks of a machine.
 type PlaceRequest struct {
-	Owner      string                    // the person the workspace is for: only that person's machines are offered
+	Owner      string                    // the person the workspace is for: only that person's machines are offered. Empty is nobody: every machine is not_allowed
 	MemoryNeed uint64                    // bytes the new workspace's limit asks for
 	DiskNeed   uint64                    // bytes
 	Arch       string                    // "amd64" or "arm64" when the project's image has one digest only; empty: either
@@ -156,6 +156,9 @@ var whySentence = map[string]string{
 
 // reasonFor is the first limit that fails for a machine, or "" when it fits.
 func (h *Hub) reasonFor(e Entry, req PlaceRequest) (string, uint64) {
+	if req.Owner == "" { // an absent person is nobody: the zero value is not the fixed owner (FIX-2608, R2608-A P2-1; as access.PersonFrom)
+		return WhyNotAllowed, 0
+	}
 	s := h.session(e.ID)
 	if s == nil {
 		return WhyAway, 0
