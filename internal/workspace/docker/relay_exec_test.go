@@ -103,13 +103,20 @@ func TestARelayExecCarriesAMebibyteBothWaysThroughTheFakeDaemon(t *testing.T) {
 			return
 		}
 		defer c.Close()
-		go func() { _, _ = c.Write(down) }()
+		// both directions are full at the same time: the answer goes out while the input comes in, and this side closes only when its whole answer is written. (The first version closed
+		// as soon as it had read the input: a close that landed while the 1 MiB answer was still on its way cut it, and the stream "did not carry 1 MiB out" on a loaded runner: PAIR-ANSWER-LOST #2742.
+		// The relay is not at fault: its two pumps are independent, neither waits for the other to copy; closing is another matter: the close of one end ends both.)
+		wrote := make(chan error, 1)
+		go func() { _, err := c.Write(down); wrote <- err }()
 		b := make([]byte, len(up))
 		if _, err := io.ReadFull(c, b); err != nil {
 			got <- nil
 			return
 		}
 		got <- b
+		if err := <-wrote; err != nil {
+			t.Errorf("the server could not write its answer: %v", err)
+		}
 	}()
 	conn, o, id := r.relayExec(t, WrapperPath, "relay", "4096")
 	go func() { _, _ = conn.Write(up) }()
