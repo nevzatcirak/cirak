@@ -45,6 +45,8 @@ type Options struct {
 	ProcNet []string
 	// ProcRoot is the process table `processes` reads (K8S-6b); empty means /proc. Tests give a fake tree.
 	ProcRoot string
+	// TreeMax bounds the entries `tree` lists (K8S-7a); zero means 20000. Tests give a small one.
+	TreeMax int
 	// The CodeXxx fields are the seams of `serve-code` (A1 CS2); all zero in production. CodeBin is the program (default CodeServerBin); CodeEstablished counts the connections to
 	// code-server's port (default: the kernel's table); CodeTick is the polling step (default 5 s), CodeStartBound how long code-server may take to answer (default 60 s) and
 	// CodeIdleScale shortens the idle time of the command line (a test's: 0.001 makes 300 s last 0.3 s).
@@ -142,6 +144,12 @@ func Run(argv []string, o Options) int {
 	}
 	if len(argv) > 0 && argv[0] == ExportCommand { // WS-DELETE-2 (ADR-038 A14): export <max-bytes>, git inside the container over the read-only work tree
 		return export(argv, o)
+	}
+	if len(argv) > 0 && argv[0] == ReadCommand { // K8S-7a: a bounded part of one file of a Kubernetes workspace's history
+		return read(argv, o)
+	}
+	if len(argv) > 0 && argv[0] == TreeCommand { // K8S-7a: the read-only snapshot of a Kubernetes workspace's trees
+		return tree(argv, o)
 	}
 	if len(argv) > 0 && argv[0] == CopyPartsCommand { // K8S-6b (D201): the parts into a pod without image volumes
 		return copyParts(argv, o)

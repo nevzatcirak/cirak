@@ -218,6 +218,7 @@ func workspaceBody(id workspace.ID, bridge string, cfg Config, t workspace.Templ
 			{"name": "work", "mountPath": WorkDir, "subPath": "work"},
 			{"name": "home", "mountPath": HomeDir},
 			{"name": "work", "mountPath": ClaudeDir, "subPath": "claude"},
+			{"name": "work", "mountPath": HistoryDir, "readOnly": true}, // K8S-7a: the claim again, read-only, for the Bridge's reads of the history (history.go)
 			{"name": "settings", "mountPath": ClaudeDir + "/settings.json", "subPath": "settings.json", "readOnly": true},
 			{"name": "settings", "mountPath": docker.GitConfigPath, "subPath": "gitconfig", "readOnly": true},
 		}}
