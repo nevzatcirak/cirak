@@ -21,6 +21,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
 	"github.com/nevzatcirak/cirak/internal/overlay"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 	"github.com/nevzatcirak/cirak/internal/workspace/seed"
@@ -404,7 +405,7 @@ func (w wsStateStore) Records(ctx context.Context) ([]workspace.Record, error) {
 		out = append(out, workspace.Record{ID: workspace.ID(r.ID), Template: r.Template, Root: r.Root, Worker: r.Worker, Status: workspace.Status(r.State), CreatedAt: r.CreatedAt,
 			UpdatedAt: r.UpdatedAt, Receipt: r.Receipt, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles,
 			Binding: workspace.Binding{Project: r.Project, Remote: r.ProjectRemote, Dev: r.RootDev, Ino: r.RootIno, Workspace: r.ProjectWorkspace},
-			Limits:  workspace.Limits{MemoryMiB: r.Limits.MemoryMiB, CPUs: r.Limits.CPUs, PIDs: r.Limits.PIDs, DiskGiB: r.Limits.DiskGiB}})
+			Limits:  workspace.Limits{MemoryMiB: r.Limits.MemoryMiB, CPUs: r.Limits.CPUs, PIDs: r.Limits.PIDs, DiskGiB: r.Limits.DiskGiB}, Owner: owner.Stored(r.Owner)})
 	}
 	return out, nil
 }
@@ -413,7 +414,7 @@ func (w wsStateStore) Put(ctx context.Context, r workspace.Record) error {
 	rec := overlay.WorkspaceRecord{ID: string(r.ID), Template: r.Template, Root: r.Root, Worker: r.Worker, State: string(r.Status), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		Receipt: r.Receipt, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles,
 		Project: r.Binding.Project, ProjectRemote: r.Binding.Remote, RootDev: r.Binding.Dev, RootIno: r.Binding.Ino, ProjectWorkspace: r.Binding.Workspace,
-		Limits: overlay.WorkspaceLimits{MemoryMiB: r.Limits.MemoryMiB, CPUs: r.Limits.CPUs, PIDs: r.Limits.PIDs, DiskGiB: r.Limits.DiskGiB}}
+		Limits: overlay.WorkspaceLimits{MemoryMiB: r.Limits.MemoryMiB, CPUs: r.Limits.CPUs, PIDs: r.Limits.PIDs, DiskGiB: r.Limits.DiskGiB}, Owner: r.Owner}
 	if old, err := w.s.WorkspaceRecords(); err == nil {
 		for _, o := range old {
 			if o.ID == rec.ID {
