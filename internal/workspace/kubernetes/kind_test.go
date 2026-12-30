@@ -17,6 +17,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
+	"github.com/nevzatcirak/cirak/internal/workspace/wsrun"
 )
 
 // The kind job of .github/workflows/kubernetes.yml (K8S-3, tasks #2574 and #2603): the provider against a real API server, as Cirak's own ServiceAccount (a token made for it,
@@ -343,8 +344,18 @@ func kindClaude(ctx context.Context, t *testing.T, p *Provider, id workspace.ID,
 	if err != nil || !tr.Complete || !found {
 		t.Fatalf("the snapshot: %v %v %d entries", err, tr.Complete, len(tr.Entries))
 	}
-	if b, err := p.HistoryRead(ctx, id, "claude/projects/-work/s.jsonl", 5, 8); err != nil || string(b) != "one\nline" {
+	if b, err := p.HistoryRead(ctx, id, "claude/projects/-work/s.jsonl", 5, 8, nil); err != nil || string(b) != "one\nline" {
 		t.Fatalf("the read: %q %v", b, err)
+	}
+	e, err := p.HistoryStat(ctx, id, "claude/projects/-work/s.jsonl") // K8S-7b: the size, links and owner the tail checks, and a read pinned to the file's identity
+	if err != nil || e.Size != 18 || e.Nlink != 1 || e.UID != WorkspaceUID {
+		t.Fatalf("the stat: %+v %v", e, err)
+	}
+	if b, err := p.HistoryRead(ctx, id, "claude/projects/-work/s.jsonl", 0, 4, &wsrun.FileID{Dev: e.Dev, Ino: e.Ino}); err != nil || string(b) != "line" {
+		t.Fatalf("the pinned read: %q %v", b, err)
+	}
+	if _, err := p.HistoryRead(ctx, id, "claude/projects/-work/s.jsonl", 0, 4, &wsrun.FileID{Dev: e.Dev, Ino: e.Ino + 1}); err == nil {
+		t.Fatal("a read pinned to another file")
 	}
 	o.Reset()
 	if code, err := p.Exec(ctx, id, []string{"touch", HistoryDir + "/claude/written"}, &o, &o); err != nil || code == 0 {
