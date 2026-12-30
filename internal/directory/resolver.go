@@ -198,8 +198,8 @@ func cutChain(sub string, raw []string, max int) Managers {
 			continue
 		}
 		looped = true
-		if first < 0 { // the person's own place again: the whole chain up to here is the loop, so none of it sees them
-			m.Loop = append([]string{}, raw[:i]...)
+		if first < 0 { // the person's own place again: the person and the whole chain up to here are the loop, so none of it sees them
+			m.Loop = append([]string{sub}, raw[:i]...)
 		} else {
 			m.Subs, m.Loop = append([]string{}, raw[:first]...), append([]string{}, raw[first:i]...)
 		}

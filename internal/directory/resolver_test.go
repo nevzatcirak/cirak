@@ -148,7 +148,7 @@ func TestCutChainIsAPureFunctionOfTheChain(t *testing.T) {
 	}{
 		{"plain", "d", []string{"c", "b", "a"}, 8, []string{"c", "b", "a"}, nil, false},
 		{"empty", "d", nil, 8, nil, nil, false},
-		{"own place", "a", []string{"b", "a", "b"}, 8, nil, []string{"b"}, false},
+		{"own place", "a", []string{"b", "a", "b"}, 8, nil, []string{"a", "b"}, false},
 		{"repeat", "x", []string{"m", "a", "b", "a"}, 8, []string{"m"}, []string{"a", "b"}, false},
 		{"repeat at the start", "x", []string{"a", "b", "a"}, 8, nil, []string{"a", "b"}, false},
 		{"cut", "d", []string{"c", "b", "a"}, 2, []string{"c", "b"}, nil, true},
