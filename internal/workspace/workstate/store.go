@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -59,8 +60,21 @@ func Save(dir string, at time.Time, work map[string]Work) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	return nil
+	return syncDir(dir) // the new name is on disk too (FIX-2809 P3-3)
 }
+
+// syncDir is the fsync of a directory; a variable only so that a test can see it called after the rename.
+var syncDir = func(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// folderKey says k is a folder a record may name: /work, or /work/<agent> with the agent's name of the provider's shape.
+var folderKey = regexp.MustCompile(`^/work(/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$`)
 
 // Forget removes the record (a stop begins by it: an answer of an older stop is never shown as this one's).
 func Forget(dir string) { _ = os.Remove(filepath.Join(dir, FileName)) }
@@ -87,7 +101,7 @@ func Load(dir string) (Record, error) {
 		return Record{}, ErrUnreadable
 	}
 	for k, w := range rec.Work {
-		if !strings.HasPrefix(k, "/work") || len(k) > 80 {
+		if !folderKey.MatchString(k) || strings.Contains(k, "..") {
 			return Record{}, ErrUnreadable
 		}
 		rec.Work[k] = w.Cleaned()

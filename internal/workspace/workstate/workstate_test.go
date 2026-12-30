@@ -38,8 +38,16 @@ func TestParseStatusCountsEveryFileAndKeepsFiveCleanNames(t *testing.T) {
 		t.Errorf("clean tree: %+v", g)
 	}
 	// a cut answer is "many", and its half entry is not counted
-	if g := ParseStatus([]byte(" M a\x00 M b\x00 M c"), true); g.Count != 2 || !g.Many {
+	if g := ParseStatus([]byte(" M a\x00 M b\x00 M c"), true); g.Count != 2 || !g.Cut || g.Many {
 		t.Errorf("cut answer: %+v", g)
+	}
+	// FIX-2809 P2-3: a count over the bound and an answer cut at the bound are two things
+	var big strings.Builder
+	for i := 0; i < MaxCount+3; i++ {
+		big.WriteString(" M f\x00")
+	}
+	if g := ParseStatus([]byte(big.String()), false); g.Count != MaxCount || !g.Many || g.Cut {
+		t.Errorf("a count over the bound: %+v", g)
 	}
 }
 
@@ -106,6 +114,18 @@ func TestTheSentencesSayWhatIsKnownAndWhatIsNot(t *testing.T) {
 	if got := w.FilesSentence(); !strings.HasPrefix(got, "more than 9999 files are not committed") {
 		t.Error(got)
 	}
+	// an answer cut at the bound does not know a number: it says "many", never "more than 9999"
+	w.Files = Files{Known: true, Count: 40, Cut: true, Names: []string{"a", "b"}}
+	if got := w.FilesSentence(); got != "many files are not committed: a, b and more." || strings.Contains(got, "9999") {
+		t.Error(got)
+	}
+	w.Files = Files{Known: true, Cut: true}
+	if got := w.FilesSentence(); got != "many files are not committed." {
+		t.Error(got)
+	}
+	if got := Chat("portfolio", "Nightingale", Work{Repo: RepoOK, Files: Files{Known: true, Cut: true}}); got != "In portfolio, ask Nightingale to commit its changes." {
+		t.Error(got)
+	}
 }
 
 func TestChatAsksForTheNextThing(t *testing.T) {
@@ -162,6 +182,24 @@ func TestTheRecordIsKeptPrivateAndReadBackOnlyInItsClosedShape(t *testing.T) {
 	if _, err := Load(dir); err == nil {
 		t.Error("a forgotten record is read")
 	}
+	// FIX-2809 P3-3: the directory is synced after the rename, so a crash does not lose the name
+	synced := ""
+	old := syncDir
+	syncDir = func(d string) error {
+		if _, err := os.Stat(filepath.Join(d, FileName)); err != nil {
+			t.Errorf("the directory was synced before the rename: %v", err)
+		}
+		synced = d
+		return nil
+	}
+	if err := Save(dir, at, map[string]Work{"/work/a1": w}); err != nil || synced != dir {
+		t.Errorf("synced %q: %v", synced, err)
+	}
+	syncDir = old
+	if _, err := Load(dir); err != nil {
+		t.Errorf("an agent folder: %v", err)
+	}
+	Forget(dir)
 	put := func(body string, mode os.FileMode) {
 		Forget(dir)
 		if err := os.WriteFile(filepath.Join(dir, FileName), []byte(body), mode); err != nil {
@@ -183,6 +221,11 @@ func TestTheRecordIsKeptPrivateAndReadBackOnlyInItsClosedShape(t *testing.T) {
 		"version":                    {strings.Replace(good, `"v":1`, `"v":2`, 1), 0o600},
 		"two documents":              {good + good, 0o600},
 		"a folder that is not /work": {strings.Replace(good, `"/work"`, `"/etc"`, 1), 0o600},
+		"a name that only begins":    {strings.Replace(good, `"/work"`, `"/workshop"`, 1), 0o600},
+		"a folder two deep":          {strings.Replace(good, `"/work"`, `"/work/a/b"`, 1), 0o600},
+		"a folder with a dot dot":    {strings.Replace(good, `"/work"`, `"/work/.."`, 1), 0o600},
+		"an empty agent":             {strings.Replace(good, `"/work"`, `"/work/"`, 1), 0o600},
+		"an agent with a space":      {strings.Replace(good, `"/work"`, `"/work/a b"`, 1), 0o600},
 		"oversize":                   {good + strings.Repeat(" ", MaxBytes), 0o600},
 		"not json":                   {"x", 0o600},
 	} {

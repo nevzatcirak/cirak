@@ -3,6 +3,8 @@ package docker
 import (
 	"context"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -31,9 +33,10 @@ func (p *Provider) workRun(ctx context.Context, id workspace.ID, dir string, max
 	return o, c, ov, err == nil
 }
 
-// AgentWork reads the work in dir (/work or /work/<agent>) of a running workspace. published is the commit the Bridge published for this agent ("" when it never did). A workspace that is not running
+// AgentWork reads the work in dir (/work or /work/<agent>) of a running workspace. published is the commit the Bridge published for this agent ("" when it never did); known is false when the record
+// could not be read (or nobody was asked): the answer is then PubUnknown, never "never published" (FIX-2809 P2-2). A workspace that is not running
 // is never started: its Work says RepoNone with ok false. Every way to fail is a word of the Work, never an error.
-func (p *Provider) AgentWork(ctx context.Context, id workspace.ID, dir, published string) (w workstate.Work, ok bool) {
+func (p *Provider) AgentWork(ctx context.Context, id workspace.ID, dir, published string, known bool) (w workstate.Work, ok bool) {
 	if !toolsDirOK(dir) {
 		return workstate.Work{}, false
 	}
@@ -72,14 +75,69 @@ func (p *Provider) AgentWork(ctx context.Context, id workspace.ID, dir, publishe
 	if _, c, _, r := p.workRun(ctx, id, dir, workSmallMax, "rev-parse", "-q", "--verify", "REBASE_HEAD"); r && c == 0 {
 		w.Rebase = true
 	}
-	if o, c, ov, r := p.workRun(ctx, id, dir, workStatusMax, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--no-renames", "--ignore-submodules=dirty"); r && (c == 0 || ov) {
-		w.Files = workstate.ParseStatus(o, ov)
+	if off, good := p.workFilterOff(ctx, id, dir); good {
+		args := append(off, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=dirty")
+		if o, c, ov, r := p.workRun(ctx, id, dir, workStatusMax, args...); r && (c == 0 || ov) {
+			w.Files = workstate.ParseStatus(o, ov)
+		}
 	}
 	if w.Head != "" && !w.Detached && !w.Rebase {
 		w.Commits = p.workCommits(ctx, id, dir, &w)
 	}
-	w.Pub = p.workPublished(ctx, id, dir, &w, published)
+	w.Pub = p.workPublished(ctx, id, dir, &w, published, known)
 	return w.Cleaned(), true
+}
+
+// workFilterShape is the name of a filter driver the read passes on to git: letters, digits, dot, underscore and hyphen, 1 to 64.
+var workFilterShape = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+const workFilterMax = 32 // drivers named in the repository's configuration; more is not a repository this read goes on with
+
+// workFilterOff is the arguments that turn off every filter driver the repository's configuration defines (FIX-2809 P2-1). `status` runs a driver named by .git/info/attributes (git reads it
+// whatever GIT_ATTR_SOURCE and core.attributesFile say) on a file whose stat data is stale and whose size is the same, to compare its content. The drivers are listed with the configuration the
+// repository and its includes give (the system and the global ones are closed by linesGitEnv) and each is overridden on the command line, which wins over every file: clean, smudge and process
+// empty, and required off, so that git neither runs the driver nor dies of it. good is false when the list could not be had or a name is not of a closed shape: the files are then not read.
+func (p *Provider) workFilterOff(ctx context.Context, id workspace.ID, dir string) (args []string, good bool) {
+	o, c, ov, r := p.workRun(ctx, id, dir, workSmallMax, "config", "--name-only", "--get-regexp", `^filter\.`)
+	if !r || ov {
+		return nil, false
+	}
+	if c == 1 { // no key matches: the repository defines no driver
+		return nil, true
+	}
+	if c != 0 {
+		return nil, false
+	}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimRight(string(o), "\n"), "\n") {
+		rest := strings.TrimPrefix(line, "filter.")
+		i := strings.LastIndex(rest, ".")
+		if rest == line || i <= 0 {
+			return nil, false
+		}
+		name := rest[:i]
+		if !workFilterShape.MatchString(name) {
+			return nil, false
+		}
+		if !seen[name] {
+			if len(seen) >= workFilterMax {
+				return nil, false
+			}
+			seen[name] = true
+		}
+	}
+	names := make([]string, 0, len(seen))
+	for n := range seen {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		for _, k := range []string{"clean", "smudge", "process"} {
+			args = append(args, "-c", "filter."+n+"."+k+"=")
+		}
+		args = append(args, "-c", "filter."+n+".required=false")
+	}
+	return args, true
 }
 
 // workCommits counts the commits since the work began: the merge-base of HEAD and the repository's own origin/HEAD, as AgentLines finds where the work began.
@@ -105,7 +163,10 @@ func (p *Provider) workCommits(ctx context.Context, id workspace.ID, dir string,
 }
 
 // workPublished compares the published commit (from the record) with HEAD: the same, some commits ahead, or not in the history any more.
-func (p *Provider) workPublished(ctx context.Context, id workspace.ID, dir string, w *workstate.Work, published string) string {
+func (p *Provider) workPublished(ctx context.Context, id workspace.ID, dir string, w *workstate.Work, published string, known bool) string {
+	if !known {
+		return workstate.PubUnknown
+	}
 	if published == "" {
 		return workstate.PubNever
 	}
@@ -126,8 +187,10 @@ func (p *Provider) workPublished(ctx context.Context, id workspace.ID, dir strin
 			return workstate.PubAhead
 		}
 		return workstate.PubUnknown
+	case c == 1: // only exit 1 says "not an ancestor"; 128 (an object this copy does not have, a failure) and any other exit say nothing (FIX-2809 P3-1)
+		return workstate.PubDiverge
 	}
-	return workstate.PubDiverge
+	return workstate.PubUnknown
 }
 
 // snapshotWork asks the read once for each folder before a stop and keeps the answer, with its time, in the workspace's state directory. It is bounded by WorkStopWait as a whole and never
@@ -145,11 +208,11 @@ func (p *Provider) snapshotWork(ctx context.Context, id workspace.ID) {
 		if wctx.Err() != nil {
 			break
 		}
-		pub := ""
+		pub, known := "", false
 		if p.cfg.PublishedCommit != nil {
-			pub = p.cfg.PublishedCommit(id, d)
+			pub, known = p.cfg.PublishedCommit(id, d)
 		}
-		if w, ok := p.AgentWork(wctx, id, d, pub); ok {
+		if w, ok := p.AgentWork(wctx, id, d, pub, known); ok {
 			got[d] = w
 		}
 	}
