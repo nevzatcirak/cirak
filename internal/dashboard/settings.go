@@ -54,9 +54,7 @@ func (d *dash) healthWord(ctx context.Context) string {
 	default:
 		word = "All good"
 	}
-	if h.Version != "" {
-		word += ", version " + capText(h.Version, 40)
-	}
+	// CONSOLE-LIVE-28 item 6: the version is on the health page only (Settings says how the Bridge is, not which build it is).
 	// START-SPACE (task #2505): the disk that holds the workspaces, said before a person presses Start; only the host check of that name counts, and only its two bad levels.
 	for _, n := range d.notices() {
 		if n.Label != diskNoticeLabel {
@@ -245,6 +243,16 @@ func (d *dash) settingsHandler() http.Handler {
 			}
 			v.Rows = append(v.Rows, settingsRow{ID: "set-accounts", Name: "Accounts for agents", Value: val, Href: profilesRoute})
 		}
+		if d.machines != nil {
+			val := "Could not be read just now"
+			if ms, err := d.machines.Machines(ctx); err == nil {
+				val = "None yet"
+				if len(ms) > 0 {
+					val = plural(len(ms), "machine", "machines")
+				}
+			}
+			v.Rows = append(v.Rows, settingsRow{ID: "set-machines", Name: "Machines", Value: val, Href: machinesRoute})
+		}
 		if d.workerAdd != nil {
 			v.Rows = append(v.Rows, settingsRow{ID: "set-workers", Name: "Workers", Value: "Add one", Href: workerAddPath})
 		}
@@ -261,8 +269,8 @@ func (d *dash) settingsHandler() http.Handler {
 		if v.TopLabel != "" {
 			v.Rows = append(v.Rows, settingsRow{ID: "set-bridge", Name: "This Bridge", Value: capText(v.TopLabel, 60)})
 		}
-		if v.TopBadge != nil && v.TopBadge.Text != "" {
-			v.Rows = append(v.Rows, settingsRow{ID: "set-token", Name: "Access token", Value: capText(v.TopBadge.Text, 60)})
+		if v.TopBadge != nil && v.TopBadge.Left != "" {
+			v.Rows = append(v.Rows, settingsRow{ID: "set-token", Name: "Access token", Value: capText(v.TopBadge.Left, 60)})
 		}
 		var buf bytes.Buffer
 		if settingsTemplate.Execute(&buf, v) != nil {

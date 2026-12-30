@@ -322,8 +322,8 @@ func TestEveryReasonAStartOrADeleteCanAnswerHasASentence(t *testing.T) {
 }
 
 func TestTheWorkspacePagesKeepTheCSSUnderItsCapAndFitAPhone(t *testing.T) {
-	if n := len(v3CSS(t)); n > 44*1024 { // CONSOLE-FIT-8 (D194, task #2579): 40 -> 44 KiB, the numbers of the approved files for the frame, the header and the rows
-		t.Errorf("dashboard.css is %d bytes, over the 44 KiB cap (D104)", n)
+	if n := len(v3CSS(t)); n > 46*1024 { // CONSOLE-FIT-8 (D194, task #2579): 40 -> 44 KiB; FIX-2578 (task #2587): 44 -> 46 KiB, the machine pages (about 1.5 KiB) on top of main, which had 0.7 KiB left
+		t.Errorf("dashboard.css is %d bytes, over the 46 KiB cap (D104)", n)
 	}
 	css := v3CSS(t)
 	i := strings.Index(css, ".ws-")

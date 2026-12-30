@@ -23,7 +23,9 @@ import (
 // error once expired (A1.3). The absolute time is in the title.
 type topBadge struct {
 	Text, Class, Title string
-	Soon               bool
+	// Left (CONSOLE-LIVE-28) is the time the token has left in words for Settings: "27 days left", "5 hours left", "52 minutes left", "Expired".
+	Left string
+	Soon bool
 }
 
 // expiryBadge turns the token's expiry into the badge text.
@@ -33,11 +35,17 @@ func expiryBadge(now, expires time.Time) topBadge {
 	b := topBadge{Title: "Connector token expiry " + fmtTime(expires), Soon: left < 7*24*time.Hour}
 	switch {
 	case left <= 0:
-		b.Text, b.Class = "Token expired", chipClass("error")
+		b.Text, b.Class, b.Left = "Token expired", chipClass("error"), "Expired"
 	case left < time.Hour:
-		b.Text, b.Class = "Token expires in "+strconv.Itoa(int((left+time.Minute-1)/time.Minute))+" min", chipClass("warn")
+		m := int((left + time.Minute - 1) / time.Minute)
+		b.Text, b.Class, b.Left = "Token expires in "+strconv.Itoa(m)+" min", chipClass("warn"), plural(m, "minute", "minutes")+" left"
 	default:
 		b.Text, b.Class = "Token expires in "+tokenLeft(left), chipClass("neutral")
+		if left >= 48*time.Hour {
+			b.Left = plural(int(left/(24*time.Hour)), "day", "days") + " left"
+		} else {
+			b.Left = plural(int(left/time.Hour), "hour", "hours") + " left"
+		}
 	}
 	return b
 }

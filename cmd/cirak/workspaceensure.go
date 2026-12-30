@@ -79,7 +79,9 @@ type workspaceEnsurer struct {
 	// branchOf and lastRuns are what the project page reads of an agent's repository and transcripts (task #2048); nil is the real reading (seededBranch, lastRunByAgent), a test replaces them.
 	branchOf    func(work, agent string) string // agent "": the repository is work/ itself (layout 1)
 	lastRuns    func(projectsDir string, agents []string, layout int) map[string]time.Time
-	maxProjects int // projects.max_projects: no more projects with a live bound workspace than this (a project's further names do not count again: SPLIT-1)
+	lastWork    func(claudeDir string, agents []string, layout int, want map[string]bool) map[string]lastWorkRow  // CONSOLE-LIVE-28; nil is lastWorkByAgent
+	runStarts   func(claudeDir string, agents []string, layout int, running map[string]bool) map[string]time.Time // HOME-MINUTES; nil is runStartByAgent
+	maxProjects int                                                                                               // projects.max_projects: no more projects with a live bound workspace than this (a project's further names do not count again: SPLIT-1)
 	// projectMaxWorkspaces gives the number of workspaces a project may have (D136, SPLIT-1: set in the console only, next to the project's limits); nil or an answer under 1 is 1, so
 	// that nothing changes until the person raises it.
 	projectMaxWorkspaces func(project string) int

@@ -272,14 +272,19 @@ func agentRelPath(p, dir string) string {
 	return p
 }
 
-// changeValue is the counts of one changed file: "+24 −6" and, for a file only written whole, "+88 −0" (CONSOLE-FIT-10), "" when no call could be counted.
+// changeValue is the counts of one changed file: "+24 −6" and, for a file only written whole, "+88" alone (WRITTEN-88): a whole-file write can replace a file that existed, whose old lines
+// are then gone, and the model cannot know it, so "−0" would claim what is not known. "" when no call could be counted.
 func changeValue(c FileChange) string {
 	counted := c.Edits + c.Writes - clampInt(c.Unreadable, 0, 1<<20)
 	switch {
 	case counted <= 0:
 		return ""
 	}
-	return "+" + strconv.Itoa(clampInt(c.Added, 0, 1<<30)) + " −" + strconv.Itoa(clampInt(c.Removed, 0, 1<<30))
+	added := "+" + strconv.Itoa(clampInt(c.Added, 0, 1<<30))
+	if c.Edits == 0 { // only written whole: what it took out is not known
+		return added
+	}
+	return added + " −" + strconv.Itoa(clampInt(c.Removed, 0, 1<<30))
 }
 
 // durWords says a time the way the approved page does: "8 s", "2 min", "1 h 5 min".
@@ -296,6 +301,16 @@ func durWords(ms int64) string {
 		return strconv.FormatInt(m, 10) + " min"
 	}
 	return strconv.FormatInt(m/60, 10) + " h " + strconv.FormatInt(m%60, 10) + " min"
+}
+
+// runWords is how long a run has worked, for the right of a row ("14 min", "1 h 5 min"): "" when the start is not known, is in the future, is under a minute ago (a page that says "0 min" says
+// nothing) or is more than a day ago (a start that old is a stale reading, not a run), and the row keeps its word "Working" (HOME-MINUTES).
+func runWords(started, now time.Time) string {
+	d := now.Sub(started)
+	if started.IsZero() || d < time.Minute || d > 24*time.Hour {
+		return ""
+	}
+	return durWords(d.Milliseconds())
 }
 
 // workingFor says how long an open run has worked: "Working for 14 minutes".
@@ -319,4 +334,20 @@ func agentCount(n int, one, many string) string {
 		return "1 " + one
 	}
 	return strconv.Itoa(n) + " " + many
+}
+
+// agentWorkFromLast is the work of an agent of a stopped workspace, from the words read on the host: what it was asked (never the fixed bootstrap prompt) and what it said last, cleaned and cut as
+// a session's are. nil when neither is left after cleaning.
+func (d *dash) agentWorkFromLast(l AgentLast) *agentWork {
+	w := &agentWork{}
+	if strings.TrimSpace(l.Answer) != "" {
+		w.Answer = d.agentAnswer(l.Answer)
+	}
+	if a := strings.TrimSpace(l.Asked); a != "" && !strings.HasPrefix(a, strings.TrimSpace(bootstrapPromptText)) {
+		w.Asked = d.agentAnswer(a)
+	}
+	if w.Answer == "" && w.Asked == "" {
+		return nil
+	}
+	return w
 }

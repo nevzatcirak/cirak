@@ -738,7 +738,7 @@ func TestTheReadmeAndTheContainerPageSayWhatTheDockerWayIsAndHowToUpgradeIt(t *t
 		t.Fatal("the README has no Docker section")
 	}
 	sec := readme[i : i+strings.Index(readme[i+3:], "\n## ")+3]
-	for _, want := range []string{"experimental", "no image is published yet", "compose.filtered.yaml", ".env.example", "docker compose -f compose.filtered.yaml up -d", "docs/deploy/CIRAK_CONTAINER.md", "upgrade", "sign-in page"} {
+	for _, want := range []string{"experimental", "no image is published yet", "compose.filtered.yaml", ".env.example", "docker compose -f compose.filtered.yaml up -d", "docs/deploy/CIRAK_CONTAINER.md", "upgrade", "one-time setup code", "https://localhost:8444"} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("the README's Docker section lacks %q", want)
 		}
