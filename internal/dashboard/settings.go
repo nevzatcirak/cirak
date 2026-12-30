@@ -274,8 +274,8 @@ func (d *dash) settingsHandler() http.Handler {
 	})
 }
 
-var settingsTemplate = template.Must(template.New("settings").Parse(`<!doctype html>
-<html lang="en">
+var settingsTemplate = template.Must(template.New("settings").Funcs(langFuncs).Parse(`<!doctype html>
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -284,8 +284,8 @@ var settingsTemplate = template.Must(template.New("settings").Parse(`<!doctype h
 <script src="/theme.js"></script>
 </head>
 <body>
-<a class="skip" href="#content">Skip to content</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+<a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Settings</h1>
 {{with .Login}}<div class="soon" role="status"><h2>{{.Title}}</h2><p>{{.Text}}</p><p><a href="{{.Href}}">Renew the login</a></p></div>

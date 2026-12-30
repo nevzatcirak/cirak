@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"github.com/nevzatcirak/cirak/internal/i18n"
 	"path"
 	"strconv"
 	"strings"
@@ -244,7 +245,7 @@ func (d *dash) agentSteps(items []TranscriptItem) []agentStep {
 		a := accs[k]
 		st := agentStep{Text: a.text()}
 		if a.durKnown {
-			st.Value = durWords(a.ms)
+			st.Value = durWords(i18n.EN, a.ms)
 		}
 		out = append(out, st)
 	}
@@ -283,29 +284,29 @@ func changeValue(c FileChange) string {
 }
 
 // durWords says a time the way the approved page does: "8 s", "2 min", "1 h 5 min".
-func durWords(ms int64) string {
+func durWords(l i18n.Lang, ms int64) string {
 	s := (ms + 500) / 1000
 	switch {
 	case s < 1:
-		return "under a second"
+		return l.T("dur.under")
 	case s < 60:
-		return strconv.FormatInt(s, 10) + " s"
+		return l.T("dur.s", s)
 	}
 	m := (s + 30) / 60
 	if m < 60 {
-		return strconv.FormatInt(m, 10) + " min"
+		return l.T("dur.min", m)
 	}
-	return strconv.FormatInt(m/60, 10) + " h " + strconv.FormatInt(m%60, 10) + " min"
+	return l.T("dur.hmin", m/60, m%60)
 }
 
 // runWords is how long a run has worked, for the right of a row ("14 min", "1 h 5 min"): "" when the start is not known, is in the future, is under a minute ago (a page that says "0 min" says
 // nothing) or is more than a day ago (a start that old is a stale reading, not a run), and the row keeps its word "Working" (HOME-MINUTES).
-func runWords(started, now time.Time) string {
+func runWords(l i18n.Lang, started, now time.Time) string {
 	d := now.Sub(started)
 	if started.IsZero() || d < time.Minute || d > 24*time.Hour {
 		return ""
 	}
-	return durWords(d.Milliseconds())
+	return durWords(l, d.Milliseconds())
 }
 
 // workingFor says how long an open run has worked: "Working for 14 minutes".

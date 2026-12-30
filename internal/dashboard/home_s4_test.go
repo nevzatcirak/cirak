@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"github.com/nevzatcirak/cirak/internal/i18n"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -44,7 +45,7 @@ func s4Home(t *testing.T, src Source, m *ProjectPagesModel, opts Options) string
 
 func TestS4HomeHeadingSaysHowManyThingsWaitForAYes(t *testing.T) {
 	for n, want := range map[int]string{0: "Nothing waits for you", 1: "One thing needs your yes", 2: "Two things need your yes", 9: "Nine things need your yes", 10: "10 things need your yes", 14: "14 things need your yes"} {
-		if got := homeHeading(n); got != want {
+		if got := homeHeading(i18n.EN, n); got != want {
 			t.Errorf("homeHeading(%d) = %q, want %q", n, got, want)
 		}
 	}

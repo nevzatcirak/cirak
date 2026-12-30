@@ -1,5 +1,11 @@
 package dashboard
 
+import (
+	"html/template"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
+)
+
 // The console's four places (CONSOLE-S1, D172, D174, D178): Home, Projects, History, Settings. Every old route still answers; the old menu items
 // are reached from the page of the place they belong to (CONSOLE-FIT-1 took the "section" row under the header out: Settings rows, the foot of Projects and of Sessions), so no page is unreachable.
 
@@ -34,7 +40,7 @@ func navGroupOf(active string) string {
 }
 
 // navPlaces is the main menu. Each place links to the first page of it that exists on this console.
-func navPlaces(active string, profiles, workspaces, projects, signin bool) []navItem {
+func navPlaces(l i18n.Lang, active string, profiles, workspaces, projects, signin bool) []navItem {
 	g := navGroupOf(active)
 	projectsHref := "/catalog"
 	switch {
@@ -45,15 +51,15 @@ func navPlaces(active string, profiles, workspaces, projects, signin bool) []nav
 	}
 	settingsHref := settingsRoute // CONSOLE-S2: one page of rows; every place of Settings is a row of it
 	return []navItem{
-		{"Home", "/", g == "home"},
-		{"Projects", projectsHref, g == "projects"},
-		{"History", historyRoute, g == "history"},
-		{"Settings", settingsHref, g == "settings"},
+		{l.T("menu.home"), "/", g == "home"},
+		{l.T("menu.projects"), projectsHref, g == "projects"},
+		{l.T("menu.history"), historyRoute, g == "history"},
+		{l.T("menu.settings"), settingsHref, g == "settings"},
 	}
 }
 
 func (t topBar) Places() []navItem {
-	return navPlaces(t.Active, t.Profiles, t.Workspaces, t.Projects, t.Signin)
+	return navPlaces(t.Lang, t.Active, t.Profiles, t.Workspaces, t.Projects, t.Signin)
 }
 
 // AllProjects is the one quiet link of the phone's header (CONSOLE-FIT-1; the approved Main screen): to the projects, drawn on Home only (the approved Settings and History have none; a project page has its own "All projects" above its name). The more menu is gone:
@@ -61,7 +67,7 @@ func (t topBar) Places() []navItem {
 func (t topBar) AllProjects() bool { return t.Projects && t.Active == "overview" }
 
 func (p page) Places() []navItem {
-	return navPlaces(p.Active, p.Profiles, p.Workspaces, p.Projects, p.Signin)
+	return navPlaces(p.Lang, p.Active, p.Profiles, p.Workspaces, p.Projects, p.Signin)
 }
 
 func (p page) AllProjects() bool { return p.Projects && p.Active == "overview" }
@@ -69,4 +75,48 @@ func (p page) AllProjects() bool { return p.Projects && p.Active == "overview" }
 // SessionsFoot says the page is one of the old History pages that has no place in the header: its foot links the other two.
 func (p page) SessionsFoot() bool {
 	return p.Active == "sessions" || p.Active == "executions" || p.Active == "audit"
+}
+
+// langFuncs are the catalogue's two functions for every page template (LANG-1): {{t .Lang "key" args}} and {{tn .Lang "key" n args}}. The result is plain text: html/template escapes it
+// where it is put, and no text of the catalogue is ever HTML.
+var langFuncs = template.FuncMap{
+	"t":  func(l i18n.Lang, key string, args ...any) string { return l.T(key, args...) },
+	"tn": func(l i18n.Lang, key string, n int, args ...any) string { return l.N(key, n, args...) },
+}
+
+// scriptWords are the catalogue's words that the page's scripts write (today, yesterday, "your time"; the relative "5 min ago" of the polling lists is English until those pages are converted): a page that is not English carries them as JSON for the scripts; for
+// English the scripts' own words are the same text (a test holds them equal), so the page has no block.
+var scriptWords = []string{"time.today", "time.yesterday", "time.yourtime"}
+
+func wordsOf(l i18n.Lang) map[string]string {
+	if l == i18n.EN {
+		return nil
+	}
+	out := make(map[string]string, len(scriptWords))
+	for _, k := range scriptWords {
+		if f, ok := i18n.Raw(l, k); ok {
+			out[k] = f[len(f)-1]
+		}
+	}
+	return out
+}
+
+// Words is the JSON of the scripts' words, nil in English.
+func (p page) Words() map[string]string { return wordsOf(p.Lang) }
+
+// ContentEN is "en" on a page whose own words are not in the catalogue yet (LANG-1 converts the menu, the frame and Home first): its <main> says so, so a Turkish frame never claims English
+// words are Turkish. "" for English, where nothing differs. A test counts the pages that still say it and the number may only fall.
+func (t topBar) ContentEN() string {
+	if t.Lang == i18n.EN || t.Lang == "" {
+		return ""
+	}
+	return "en"
+}
+
+// ContentEN is the page's: Home alone is converted.
+func (p page) ContentEN() string {
+	if p.OverviewPage {
+		return ""
+	}
+	return topBar{Lang: p.Lang}.ContentEN()
 }

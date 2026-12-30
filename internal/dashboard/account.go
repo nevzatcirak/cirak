@@ -91,8 +91,8 @@ func (d *dash) accountHandler() http.Handler {
 	})
 }
 
-var accountTemplate = template.Must(template.New("account").Parse(`<!doctype html>
-<html lang="en">
+var accountTemplate = template.Must(template.New("account").Funcs(langFuncs).Parse(`<!doctype html>
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -101,8 +101,8 @@ var accountTemplate = template.Must(template.New("account").Parse(`<!doctype htm
 <script src="/theme.js"></script>
 </head>
 <body>
-<a class="skip" href="#content">Skip to content</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap account">
+<a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap account"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 <div class="agent-top"><p class="back"><a href="/">Back to home</a></p>
 <header class="agent-head"><span class="who-sq who-big" aria-hidden="true">{{.Initials}}</span><div><h1 id="h-main" class="agent-big">{{.Name}}</h1><p class="agent-line">{{.Role}}</p></div></header></div>

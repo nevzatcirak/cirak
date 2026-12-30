@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"github.com/nevzatcirak/cirak/internal/i18n"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,7 +21,7 @@ func TestRunWords(t *testing.T) {
 		{time.Time{}, ""}, {now.Add(10 * time.Second), ""}, {now.Add(-20 * time.Second), ""}, {now.Add(-14 * time.Minute), "14 min"}, {now.Add(-60 * time.Minute), "1 h 0 min"},
 		{now.Add(-65 * time.Minute), "1 h 5 min"}, {now.Add(-23 * time.Hour), "23 h 0 min"}, {now.Add(-25 * time.Hour), ""},
 	} {
-		if got := runWords(c.start, now); got != c.want {
+		if got := runWords(i18n.EN, c.start, now); got != c.want {
 			t.Errorf("runWords(now%+v) = %q, want %q", c.start.Sub(now), got, c.want)
 		}
 	}
