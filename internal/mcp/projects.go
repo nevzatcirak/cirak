@@ -56,7 +56,7 @@ type ProjectsOutput struct {
 }
 
 const listProjectsDescription = "List the projects registered with this Bridge (name, <org>/<repo>, harnesses, trust_instructions, state, created_at), sorted by name. " +
-	"Each project says can_publish and publish_why (the words that stop publish_branch now, each with its sentence and the console page), told from what the Bridge already knows: can_publish is absent when it would need GitHub (the repository's visibility) and that is not known; create_session asks. "+
+	"Each project says can_publish and publish_why (the words that stop publish_branch now, each with its sentence and the console page), told from what the Bridge already knows: can_publish is absent when it would need GitHub (the repository's visibility) and that is not known; create_session asks. " +
 	"Read-only: it clones nothing, contacts no network and reads no credential, and it lists no session (a project's sessions are listed by list_sessions and the catalog). " +
 	"The organisation allowlist, the clone root and the credential file are operator configuration and are never shown."
 
