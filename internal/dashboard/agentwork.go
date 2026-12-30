@@ -128,9 +128,10 @@ func (d *dash) agentWorkOf(ctx context.Context, l i18n.Lang, wsID string, a Proj
 // agentOtherHarness is the harness of a listed session of the agent's directory that is not Claude Code's ("" when none): its work is not in the model the page reads.
 func agentOtherHarness(rows []Session, wsID, agent, dir string) string {
 	for _, s := range rows {
-		if s.Harness == "claudecode" || s.Archived || harnessNames[s.Harness] == "" {
+		if s.Harness == "claudecode" || harnessNames[s.Harness] == "" {
 			continue
 		}
+		// an archived one is left out by agentSessionOf, as for Claude Code's
 		c := s
 		c.Harness = "claudecode"
 		if _, ok := agentSessionOf([]Session{c}, wsID, agent, dir); ok {

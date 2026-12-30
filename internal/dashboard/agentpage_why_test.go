@@ -74,3 +74,38 @@ func TestALayoutZeroAgentFindsItsSessionAndOtherwiseSaysWhy(t *testing.T) {
 	b = fit2Get(t, fit2Source(fit2Model(), fit2Session("11111111-1111-4111-8111-111111111111", "/srv/state/"+fit2WS+"/work/kindi", v2Now)), m, Options{}, "/projects/login-keycloak/main/kindi")
 	wantAll(t, "a layout-0 agent whose session is elsewhere", b, "The Bridge lists no session of Kindi in this workspace")
 }
+
+// The surviving mutants of the first run (M12, M14, M16): the bootstrap prompt is never the job; work read from the host clears the why; an archived session of another harness
+// is not the reason.
+func TestTheBootstrapPromptIsNeverTheJob(t *testing.T) {
+	m := fit2Model()
+	for i := range m.Runs {
+		m.Runs[i].Prompt = ""
+	}
+	m.Runs = append([]TranscriptRun{{Bootstrap: true, Prompt: "You are a Cirak worker agent; bootstrap text", Started: v2Now.Add(-4 * time.Hour)}, {Prompt: "Look at the sign-in.", Started: v2Now.Add(-3 * time.Hour)}}, m.Runs...)
+	s := fit2Session("11111111-1111-4111-8111-111111111111", kindiRoot(), v2Now)
+	s.Title = ""
+	pm := fit3Model()
+	for i := range pm.Rows[0].Workspaces[0].Agents {
+		pm.Rows[0].Workspaces[0].Agents[i].Title = ""
+	}
+	b := fit2Get(t, fit2Source(m, s), pm, Options{}, "/projects/login-keycloak/main/kindi")
+	wantAll(t, "the job after a bootstrap", b, "<p>Look at the sign-in.</p>")
+	wantNone(t, "the job after a bootstrap", b, "bootstrap text")
+}
+
+func TestWorkReadFromTheHostClearsTheWhy(t *testing.T) {
+	pm := fit3Model()
+	pm.Rows[0].Workspaces[0].Agents[0].Last = &AgentLast{Asked: "Fix the sign-out", Answer: "I fixed the sign-out."}
+	b := fit2Get(t, &trSource{fakeSource: &fakeSource{}, model: fit2Model()}, pm, Options{}, "/projects/login-keycloak/main/kindi")
+	wantAll(t, "work from the host", b, "I fixed the sign-out.")
+	wantNone(t, "work from the host", b, "agent-quiet")
+}
+
+func TestAnArchivedSessionOfAnotherHarnessIsNotTheReason(t *testing.T) {
+	s := fit2Session("11111111-1111-4111-8111-111111111111", kindiRoot(), v2Now)
+	s.Harness, s.Archived = "opencode", true
+	b := whyPage(t, &trSource{fakeSource: &fakeSource{rows: []Session{s}}, model: fit2Model()})
+	wantAll(t, "an archived OpenCode session", b, "The Bridge lists no session of Kindi in this workspace")
+	wantNone(t, "an archived OpenCode session", b, "works with OpenCode")
+}
