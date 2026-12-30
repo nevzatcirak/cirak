@@ -278,3 +278,34 @@ func TestWithNoWayOnThereIsNoLoginPage(t *testing.T) {
 		t.Errorf("the style sheet with no login: %d", w.Code)
 	}
 }
+
+func TestTheProviderIsNamedByItsFixedHostOrByItsHostName(t *testing.T) {
+	for issuer, want := range map[string]string{"https://accounts.google.com": "Google", "https://login.microsoftonline.com/x": "Microsoft", "https://sts.windows.net": "Microsoft", "https://github.com": "GitHub",
+		"https://token.actions.githubusercontent.com": "GitHub", "https://auth.example.com": "auth.example.com", "https://AUTH.Example.COM:8443": "auth.example.com", "": "your identity provider", "::bad": "your identity provider"} {
+		if got := providerLabel(issuer); got != want {
+			t.Errorf("%q: %q, want %q", issuer, got, want)
+		}
+	}
+	if got := providerLabel("https://" + strings.Repeat("a", 100) + ".example.com"); len(got) > 70 {
+		t.Errorf("a long host is not cut: %d", len(got))
+	}
+}
+
+func TestATestOfTheProviderKeepsItsOwnSentenceAndGetsNoSignInPage(t *testing.T) {
+	// a test login (LOGIN-L2) of an account that is not an identity is not a person coming in: the old answer stays, the page of "cannot come in" is only for a plain sign-in
+	l := newL2Rig(t, "both", oidctest.Knobs{})
+	l.p.SetSub("a-stranger")
+	l.p.SetClaim("email", "ada@example.com")
+	w := l.test(t)
+	if w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "cannot come in") || strings.Contains(w.Body.String(), "ada@example.com") || !strings.Contains(w.Body.String(), "Reason: identity") {
+		t.Errorf("a test of a stranger: %d %q", w.Code, w.Body.String())
+	}
+}
+
+func TestThePasswordPageHasItsLostPasswordHelpOpenToAnyoneWithoutScript(t *testing.T) {
+	r := newPwRig(t)
+	body := r.get("/login/password", nil).Body.String()
+	if !strings.Contains(body, "<details><summary>Password lost?</summary>") {
+		t.Errorf("the help is hidden or gone: %s", body)
+	}
+}
