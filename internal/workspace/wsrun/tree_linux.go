@@ -43,7 +43,7 @@ func tree(argv []string, o Options) int {
 			return err
 		}
 		n++
-		if _, err := fmt.Fprintf(w, "%s %o %d %d %d\n", strconv.Quote(p), st.Mode, uint64(st.Dev), st.Ino, st.Mtim.Nano()); err != nil {
+		if _, err := fmt.Fprintf(w, "%s %o %d %d %d %d %d %d\n", strconv.Quote(p), st.Mode, uint64(st.Dev), st.Ino, st.Mtim.Nano(), st.Size, uint64(st.Nlink), st.Uid); err != nil {
 			return err
 		}
 		if st.Mode&syscall.S_IFMT != syscall.S_IFDIR {
