@@ -31,7 +31,7 @@ var mainForm = []string{
 	"harness.claude.worker_egress", "harness.claude.worker_account_extensions", "harness.claude.worker_mcp_deny",
 	"acl.roots", "acl.sessions", "writer.lock_dir", "writer.admin_socket", "lifecycle.config_file", "overlay.dir",
 	"workspace.templates_file", "workspace.artifact_dir", "workspace.apps_dir", "workspace.egress_proxy_image", "workspace.default_template", "workspace.code_server_exec_relay",
-	"workspace.host_disk_gib", "workspace.docker.mode", "workspace.docker.daemon_uid", "workspace.host_memory_mib", "workspace.start_min_free_gib", "workspace.profile_secrets", "workspace.registry_allow", "workspace.own_registries",
+	"workspace.host_disk_gib", "workspace.docker.mode", "workspace.docker.state_volume", "workspace.docker.apps_volume", "workspace.docker.daemon_uid", "workspace.host_memory_mib", "workspace.start_min_free_gib", "workspace.profile_secrets", "workspace.registry_allow", "workspace.own_registries",
 	"permission.relay", "permission.incarnation", "dashboard.socket", "dashboard.addr", "dashboard.redact_extra",
 	"console.listen", "console.password_dir", "console.trusted_proxies", "console.tls_cert", "console.tls_key", "console.socket", "console.projects_socket", "console.extensions_socket", "console.profiles_socket", "console.github_client_id",
 	"console.workers_socket", "console.login_socket", "console.workspaces_socket", "console.hosts", "console.gate_secret_file", "console.allowed_identities", "console.login",

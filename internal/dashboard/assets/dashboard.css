@@ -281,11 +281,14 @@ td.path span { overflow-wrap: anywhere; }
 .stat-del { color: var(--error); }
 details.file { border-top: 1px solid var(--hairline); }
 details.file > summary { cursor: pointer; padding: var(--space-2) var(--space-3); font-family: var(--mono); font-size: var(--fs-0); }
-pre.diff { margin: 0; overflow-x: auto; font: var(--fs-0) / 1.5 var(--mono); }
-pre.diff .ln { display: block; padding: 0 var(--space-3); white-space: pre; }
+pre.diff { margin: 0; overflow-x: auto; font: 13px / 20px var(--mono); }
+pre.diff .ln { display: block; padding: 1px var(--side); white-space: pre; }
 pre.diff .add { background: var(--tint-ok); }
 pre.diff .del { background: var(--tint-error); }
 pre.diff .hunk { color: var(--text-muted); }
+.lines { min-width: 0; margin: 0 0 var(--space-3); }
+.lines h2 { margin: 0; padding: 12px var(--side); font-size: 1rem; font-weight: 600; background: var(--surface-low); overflow-wrap: anywhere; }
+.lines pre.diff { max-width: 100%; padding: 8px 0; background: none; tab-size: 4; }
 .state { padding: var(--space-6) var(--space-4); text-align: center; }
 .state--error { border: 1px solid var(--error); text-align: left; padding: var(--space-4); }
 .state--warn { border: 1px solid var(--warn); text-align: left; padding: var(--space-4); }
@@ -741,3 +744,5 @@ main.wrap:has(.agent-top) { padding-top: 0; margin-top: 0; }
    default font size), so a larger text size reaches them: from 17em one row (69px), under it two (117px), under 9.5em one place a row (213px). A row is 48px, the bar 21px of padding and border. */
 @media (max-width: 16.99em) { body { --bar-h: 117px; padding-bottom: calc(var(--bar-h) + var(--space-3)); } html { scroll-padding-bottom: calc(var(--bar-h) + var(--space-3)); } .bar > nav li { flex: 1 1 50%; } }
 @media (max-width: 9.49em) { body { --bar-h: 213px; padding-bottom: calc(var(--bar-h) + var(--space-3)); } html { scroll-padding-bottom: calc(var(--bar-h) + var(--space-3)); } .bar > nav li { flex: 1 1 100%; } }
+/* CHANGED-MAIN (task #2613): on a phone the changed lines and the open file's name row run edge to edge, as in C-Changes. */
+@media (max-width: 59.99rem) { .lines h2, .lines pre.diff { margin-inline: calc(-1 * var(--side)); } .lines pre.diff { max-width: none; } }

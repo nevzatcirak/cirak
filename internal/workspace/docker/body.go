@@ -49,10 +49,11 @@ type restartPolicy struct {
 }
 
 type mount struct {
-	Type     string `json:"Type"`
-	Source   string `json:"Source"`
-	Target   string `json:"Target"`
-	ReadOnly bool   `json:"ReadOnly,omitempty"`
+	Type          string         `json:"Type"`
+	Source        string         `json:"Source"`
+	Target        string         `json:"Target"`
+	ReadOnly      bool           `json:"ReadOnly,omitempty"`
+	VolumeOptions *volumeOptions `json:"VolumeOptions,omitempty"` // volume mode only (DF-1b, volumemode.go)
 }
 
 // SecretInside reports whether a secret file's host path is a clean absolute path strictly inside the workspace's own directory `<state_dir>/<id>/` (review #1162 F3) and not
