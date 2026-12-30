@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,9 +36,9 @@ func TestHomeAndTheFrameSpeakTurkishWhenTheGateSaysTr(t *testing.T) {
 	b, h := langGet(t, "/", "tr", operatorHeader, "ada")
 	for _, want := range []string{
 		`<html lang="tr">`, `<title>Genel bakış - Cirak</title>`, `<a href="/" aria-current="page">Ana sayfa</a>`, `>Projeler</a>`, `>Geçmiş</a>`, `>Ayarlar</a>`,
-		`>İçeriğe geç</a>`, `<nav aria-label="Ana menü">`, `aria-label="Hesabınız, ada"`, `<h1 id="h-main">Sizi bekleyen bir şey yok</h1>`,
-		`class="home-status label">Sunucu iyi, 4 ajan hazır</p>`, `>Sohbetten bir iş başlatın</h2>`, `>Bu cümleyi kopyala</button>`, `>Devam etmeye hazır</h2>`, `>En son bitenler</h2>`,
-		`<script type="application/json" id="i18n-words">`, `"time.today":"bugün"`,
+		`>İçeriğe geç</a>`, `<nav aria-label="Ana menü">`, `aria-label="Hesabınız, ada"`, `<h1 id="h-main">Sizi bekleyen iş yok</h1>`,
+		`class="home-status label">Sunucu iyi, 4 ajan hazır</p>`, `>Chat&#39;ten bir iş başlatın</h2>`, `>Bu cümleyi kopyala</button>`, `>Devam etmeye hazır</h2>`, `>En son bitenler</h2>`,
+		`<script type="application/json" id="i18n-words">`, `"today":"bugün"`,
 	} {
 		if !strings.Contains(b, want) {
 			t.Errorf("the Turkish Home lacks %q", want)
@@ -113,12 +114,12 @@ func TestTheNeedsOfAPersonAreSaidInTurkish(t *testing.T) {
 			t.Errorf("need %d = %q / %q / %q, want %q", i, got[i].Title, got[i].Sub, got[i].Link, w)
 		}
 	}
-	for n, want := range map[int]string{0: "Sizi bekleyen bir şey yok", 1: "Bir şey onayınızı bekliyor", 3: "Üç şey onayınızı bekliyor", 9: "Dokuz şey onayınızı bekliyor", 10: "10 şey onayınızı bekliyor", 42: "42 şey onayınızı bekliyor"} {
+	for n, want := range map[int]string{0: "Sizi bekleyen iş yok", 1: "Bir iş sizi bekliyor", 2: "İki iş sizi bekliyor", 3: "Üç iş sizi bekliyor", 9: "Dokuz iş sizi bekliyor", 10: "10 iş sizi bekliyor", 42: "42 iş sizi bekliyor"} {
 		if got := homeHeading(i18n.TR, n); got != want {
 			t.Errorf("homeHeading(tr, %d) = %q, want %q", n, got, want)
 		}
 	}
-	for n, want := range map[int]string{0: "Nothing waits for you", 1: "One thing needs your yes", 9: "Nine things need your yes", 10: "10 things need your yes"} {
+	for n, want := range map[int]string{0: "Nothing waits for you", 1: "One thing waits for you", 9: "Nine things wait for you", 10: "10 things wait for you"} {
 		if got := homeHeading(i18n.EN, n); got != want {
 			t.Errorf("homeHeading(en, %d) = %q, want %q", n, got, want)
 		}
@@ -138,7 +139,7 @@ func TestDurationsAndStatesAreCatalogueWords(t *testing.T) {
 		}
 	}
 	b, _ := langGet(t, "/", "tr", operatorHeader, "ada")
-	if !strings.Contains(b, "Boşta, çalışma alanı durdurulmuş") || strings.Contains(b, "Idle") {
+	if !strings.Contains(b, ">Uyuyor<") || strings.Contains(b, ">Idle<") || strings.Contains(b, ">Asleep<") {
 		t.Error("the idle agents' states are not Turkish")
 	}
 }
@@ -193,21 +194,21 @@ func TestTheScriptsEnglishWordsAreTheCataloguesEnglish(t *testing.T) {
 		if !ok {
 			t.Fatalf("the script's key %q is not in the catalogue", k)
 		}
-		if !strings.Contains(string(js), "'"+k+"','"+f[0]+"'") {
+		if !strings.Contains(string(js), "W."+scriptKey(k)+"||'"+f[0]+"'") && !strings.Contains(string(js), "(W."+scriptKey(k)+"||'"+f[0]+"')") {
 			t.Errorf("dashboard-time.js has not the English words of %q (%q) as its default", k, f[0])
 		}
 	}
 	if w := wordsOf(i18n.EN); w != nil {
 		t.Errorf("English has a words block: %v", w)
 	}
-	if w := wordsOf(i18n.TR); len(w) != len(scriptWords) || w["time.yesterday"] != "dün" {
+	if w := wordsOf(i18n.TR); len(w) != len(scriptWords) || w["yesterday"] != "dün" {
 		t.Errorf("the Turkish words = %v", w)
 	}
 }
 
 // the time script writes the words of the page's language: "yesterday" and "from .. to .. your time" come from the JSON block of the page, and the locale of the dates is the page's.
 func TestTheTimeScriptSpeaksThePagesLanguage(t *testing.T) {
-	words := `{"time.today":"bugün","time.yesterday":"dün","time.yourtime":"sizin saatinizle {0} – {1}"}`
+	words := `{"today":"bugün","yesterday":"dün","yourtime":"sizin saatinizle {0} – {1}"}`
 	dom := withID(node("main", nil,
 		withID(withText(node("time", map[string]string{"datetime": "2026-12-29T08:18:00Z", "data-loc": "dt"}), "x"), "y"),
 		withID(withText(node("time", map[string]string{"datetime": "2026-12-30T08:18:00Z", "data-loc": "dt"}), "x"), "t"),
@@ -264,4 +265,10 @@ func TestTheMachinesPageHasTheTurkishFrameAndClaimsItsBodyIsEnglish(t *testing.T
 	if w.Code != 200 || !strings.Contains(b, `<html lang="tr">`) || !strings.Contains(b, `>Ana sayfa</a>`) || !strings.Contains(b, `class="wrap machines" lang="en"`) {
 		t.Errorf("Machines (%d): not the Turkish frame with an English body", w.Code)
 	}
+}
+
+// statusOf is the words of homeStatus (its second answer, the "plain fine" flag, is read by its own test).
+func statusOf(d *dash, agents int) string {
+	s, _ := d.homeStatus(context.Background(), agents)
+	return s
 }

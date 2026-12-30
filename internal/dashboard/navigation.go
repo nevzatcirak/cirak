@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"html/template"
+	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/i18n"
 )
@@ -64,13 +65,13 @@ func (t topBar) Places() []navItem {
 
 // AllProjects is the one quiet link of the phone's header (CONSOLE-FIT-1; the approved Main screen): to the projects, drawn on Home only (the approved Settings and History have none; a project page has its own "All projects" above its name). The more menu is gone:
 // the operator, the instance and the token are rows at the foot of Settings, the theme is Settings > Appearance.
-func (t topBar) AllProjects() bool { return t.Projects && t.Active == "overview" }
+func (t topBar) AllProjects() bool { return t.Projects && t.Active == "overview" && t.Operator == "" }
 
 func (p page) Places() []navItem {
 	return navPlaces(p.Lang, p.Active, p.Profiles, p.Workspaces, p.Projects, p.Signin)
 }
 
-func (p page) AllProjects() bool { return p.Projects && p.Active == "overview" }
+func (p page) AllProjects() bool { return p.Projects && p.Active == "overview" && p.Operator == "" }
 
 // SessionsFoot says the page is one of the old History pages that has no place in the header: its foot links the other two.
 func (p page) SessionsFoot() bool {
@@ -88,6 +89,9 @@ var langFuncs = template.FuncMap{
 // English the scripts' own words are the same text (a test holds them equal), so the page has no block.
 var scriptWords = []string{"time.today", "time.yesterday", "time.yourtime"}
 
+// scriptKey is the short name a script reads a word by: "time.today" is "today".
+func scriptKey(k string) string { return strings.TrimPrefix(k, "time.") }
+
 func wordsOf(l i18n.Lang) map[string]string {
 	if l == i18n.EN {
 		return nil
@@ -95,7 +99,7 @@ func wordsOf(l i18n.Lang) map[string]string {
 	out := make(map[string]string, len(scriptWords))
 	for _, k := range scriptWords {
 		if f, ok := i18n.Raw(l, k); ok {
-			out[k] = f[len(f)-1]
+			out[scriptKey(k)] = f[len(f)-1]
 		}
 	}
 	return out

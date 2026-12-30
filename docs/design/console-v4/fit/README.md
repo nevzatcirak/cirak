@@ -129,3 +129,6 @@ Still different: Memory and Processor are read-only text, not fields; no buttons
 ## Home and the account (task #2659, D199)
 
 `account/`: the quiet Home (F-Home, F-Desktop), the page of the person who is signed in (F-Account) and the page of an agent in a stopped workspace (says Stopped, has Start), phone light and dark and desktop light, from the quiet-console fixture with the operator "Ada". These are real renders, not approved screens.
+
+### Home beside F-Home and F-Desktop (task #2683)
+`account/Home-*` retaken: the title on one line, the server's line with its square, the name and initials in place of "All projects", "Finished last" (what was done, the day only, a line between rows), the Chat box, "Ready to go on" (three at most, not in the list above, project and workspace, Asleep; no heading when none is left), two columns on a desktop. Still different: the pictures use the real fixture's faces and names, not F-Home's; "what was done" is the first sentence of the agent's last answer cut at one line (an agent in a running workspace has no readable answer: its job from Chat is shown).
