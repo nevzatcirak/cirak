@@ -27,6 +27,22 @@ type workspacePages struct {
 	// stashes counts the stashes of a workspace (the provider's StashCount) and removal says what is running or was given back (the provider's RemovalNote); nil says nothing.
 	stashes func(workspace.ID) (int, bool)
 	removal func(workspace.ID) string
+	// editor says whether the browser editor can open for a workspace of the named template (D212): the Bridge's relay is on and the template has apps.code_server. nil: it cannot.
+	editor func(template string) bool
+}
+
+// editorOn is workspacePages.editor, nil-safe.
+func (p *workspacePages) editorOn(template string) bool { return p.editor != nil && p.editor(template) }
+
+// editorOfRuntime is the editor rule of D212: the relay is on (workspace.code_server_exec_relay) and the workspace's template has apps.code_server. A template that is gone cannot open one.
+func editorOfRuntime(rt *workspaceRuntime) func(string) bool {
+	return func(name string) bool {
+		if !rt.codeRelay {
+			return false
+		}
+		t, ok := rt.templates.Lookup(name)
+		return ok && t.Apps.CodeServer
+	}
 }
 
 // pageCacheWalk bounds the walk of one cache for a page (a cache of a million entries is not walked to its end while a person waits: the page then says "not measured").
@@ -102,7 +118,7 @@ func workspacePagesSource(env func(string) string, rt *workspaceRuntime) dashboa
 	if dir := profilesStoreDir(env); dir != "" {
 		d.Profiles = profileVersions{store: &profiles.Store{Dir: dir}}
 	}
-	return &workspacePages{views: wslife.NewViews(d), now: time.Now, cache: notes.CacheState, clearOn: workspaceClearOn(env, rt), stashes: notes.StashCount, removal: notes.RemovalNote}
+	return &workspacePages{views: wslife.NewViews(d), now: time.Now, cache: notes.CacheState, clearOn: workspaceClearOn(env, rt), stashes: notes.StashCount, removal: notes.RemovalNote, editor: editorOfRuntime(rt)}
 }
 
 // Workspaces implements dashboard.WorkspacesSource.
@@ -118,7 +134,7 @@ func (p *workspacePages) Workspaces(ctx context.Context) (dashboard.WorkspacesMo
 		}
 		m.Rows = append(m.Rows, dashboard.WorkspaceRow{
 			ID: string(v.ID), Name: v.Name, WorkspaceName: v.Workspace, Template: v.Template, Project: v.Project,
-			Preparing: v.Preparing, Record: string(v.Record), Daemon: string(v.Daemon), DaemonKnown: v.DaemonKnown, Drift: v.Drift,
+			Preparing: v.Preparing, Editor: p.editorOn(v.Template), Record: string(v.Record), Daemon: string(v.Daemon), DaemonKnown: v.DaemonKnown, Drift: v.Drift,
 			LastUse: v.LastUse, SessionsKnown: v.SessionsKnown, Sessions: v.Sessions, SessionsRunning: v.SessionsRunning,
 			Profile: v.Profile, ProfileVersion: v.ProfileVersion, ProfileStale: v.ProfileStale, ProfileFiles: v.ProfileFiles,
 		})

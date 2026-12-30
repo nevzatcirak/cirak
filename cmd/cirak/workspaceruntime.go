@@ -44,6 +44,7 @@ const (
 var bridgeIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 type workspaceRuntime struct {
+	codeRelay  bool               // workspace.code_server_exec_relay: the editor of a workspace can open (D212)
 	provider   workspace.Provider // K8S-4: the Docker provider today; its Docker-only parts are asked by interface (workspacecaps.go)
 	registry   *workspace.Registry
 	store      *overlay.Store
@@ -261,7 +262,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	ens.useACL(uint32(uid), p.ContainerUID) // W7-ACL (D103): a session directory it makes must inherit the work directory's list (the Bridge's and the container user's entries)
 	life := newWorkspaceLife(lifeDeps{cfg: lcfg, provider: p, records: reg, audit: workspaceAudit{audit.Default()}, startGuard: seedStartGuard(s.StateDir, ens.boundIDs), templateIdle: templateIdleMinutes(ts)})
 	ens.useStart(life.autostart) // START-23-2: the start a create_session makes is the manager's (counted, guarded, audited)
-	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, artifactDir: validArtifactDir(s), ensurer: ens, defaultTemplate: s.DefaultTemplate, templates: ts, hostMemoryMiB: hostMemoryBound(s, d.hostMeminfo), hostDiskGiB: hostDiskBound(s, d.hostDiskTotal), diskQuota: p.DiskQuota,
+	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, artifactDir: validArtifactDir(s), ensurer: ens, codeRelay: s.CodeServerExecRelay, defaultTemplate: s.DefaultTemplate, templates: ts, hostMemoryMiB: hostMemoryBound(s, d.hostMeminfo), hostDiskGiB: hostDiskBound(s, d.hostDiskTotal), diskQuota: p.DiskQuota,
 		life: life}, nil
 }
 
