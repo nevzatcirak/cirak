@@ -428,11 +428,21 @@ func (s *Server) claudeExecutionCall(ctx context.Context, name string, a args) (
 	if _, e = s.claudeSession(ctx, x.SessionID); e != nil {
 		return nil, e
 	}
-	switch name {
-	case "get_execution_status":
-		return x, nil
-	case "interrupt_execution":
+	if name == "interrupt_execution" {
 		return s.Claude.Interrupt(a.ExecutionID)
+	}
+	return s.claudeExecutionServe(ctx, name, a, x)
+}
+
+// claudeExecutionServe answers get_execution_status and get_execution_result of one execution (live or read from the record). The run's own cost (RUN-COST) is added from the session's records.
+func (s *Server) claudeExecutionServe(ctx context.Context, name string, a args, x execution.Execution) (any, error) {
+	if x.CostUSDRun == nil && x.CostUSDReported > 0 {
+		if res, err := s.Claude.History(x.SessionID); err == nil {
+			x = withRunCost(x, res.Records)
+		}
+	}
+	if name == "get_execution_status" {
+		return x, nil
 	}
 	h, e := s.claudeHistory(ctx, nil, x.SessionID, args{}, x.ID)
 	if e != nil {

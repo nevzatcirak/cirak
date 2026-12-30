@@ -117,8 +117,14 @@ type Execution struct {
 	// child's present facts, not this flag.
 	ChildUnconfirmed  bool               `json:"child_unconfirmed,omitempty"`
 	PermissionDenials []PermissionDenial `json:"permission_denials,omitempty"`
-	CostUSDReported   float64            `json:"cost_usd_reported,omitempty"`
-	Exit              *ExitInfo          `json:"exit,omitempty"`
+	// CostUSDReported is the figure the CLI reported at the end of the run (total_cost_usd). For a RESUMED session it is the session's whole spend so far, not the run's own (RUN-COST, D229:
+	// the Agent SDK's cost tracking says so); CostUSDRun is this run's own spend, the difference to the session's total before it, and is ABSENT when that is not known (a first record,
+	// a total that went down, a run with no figure before it). Never a guess.
+	CostUSDReported float64  `json:"cost_usd_reported,omitempty"`
+	CostUSDRun      *float64 `json:"cost_usd_run,omitempty"`
+	// Record is present only on an answer read from the history store because the Bridge's memory has no such execution (it restarted): where the answer comes from and what it lacks.
+	Record *RecordNote `json:"record,omitempty"`
+	Exit   *ExitInfo   `json:"exit,omitempty"`
 	// LeftProcesses is how many processes a WORK run left behind in its workspace (D122: a dev server, `nohup`, `setsid`) when the run ended as proven: a number, never a name or a command
 	// line. Claude Code harness, work runs in a workspace's container only; omitted when none stayed and for every other run.
 	LeftProcesses int `json:"left_processes,omitempty"`
@@ -128,6 +134,16 @@ type Execution struct {
 	// StopDetail names, for a concurrent_writer stop, the processes that tripped it (D93 item 1): pid, comm and the closed reason, at most eight. It
 	// carries no path, no command line and nothing of environ.
 	StopDetail []StopHolder `json:"stop_detail,omitempty"`
+}
+
+// RecordNote (RUN-RECORD, D229 item 1) says an execution's answer was read from the history store, not from a live run: Source is always "history_record"; EndedBy is "bridge_restart" for a run
+// the restart cut (its end is not known: the state is "unknown", never "completed") and empty otherwise; Missing names the fields a record cannot give (the live run's guard, key, rights,
+// liveness, denial detail and exit are not restored: nothing of the live run comes back to life from a record).
+type RecordNote struct {
+	Source  string   `json:"source"`
+	EndedBy string   `json:"ended_by,omitempty"`
+	Note    string   `json:"note"`
+	Missing []string `json:"missing"`
 }
 
 // StopHolder is one process that tripped a concurrent_writer stop: its pid, its comm (at most 15 printable ASCII bytes, empty when unreadable) and the
