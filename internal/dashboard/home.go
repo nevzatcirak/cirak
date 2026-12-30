@@ -158,7 +158,7 @@ func (d *dash) homeAgents(m ProjectPagesModel, now time.Time) (working, finished
 				v.FaceSrc, v.Letter = agentFace(a.Name)
 				v.Quiet = cleanJobTitle(a.Title)
 				if v.Quiet == "" {
-					v.Quiet = crafts.Gloss(a.Name)
+					v.Quiet = kindWord(a.Name)
 				}
 				switch {
 				case a.Running:
@@ -338,7 +338,10 @@ func agentDid(a ProjectAgentRow) string {
 			}
 		}
 	}
-	return cleanJobTitle(a.Title)
+	if t := cleanJobTitle(a.Title); t != "" {
+		return t
+	}
+	return kindWord(a.Name)
 }
 
 // dayWord is the day of an event as a row says it: "Today", "Yesterday", else "28 Dec" (with the year when it is not this one), by the page's clock in UTC. The reader's own zone replaces it by script.
@@ -390,4 +393,13 @@ func (d *dash) homeStatus(ctx context.Context, agents int) string {
 		return "Server fine, 1 agent ready"
 	}
 	return "Server fine, " + strconv.Itoa(agents) + " agents ready"
+}
+
+// kindWord is an agent's kind of work as a second line ("Tests"), for an agent that has said nothing yet, so the rows are alike; "" for a name that is no craft.
+func kindWord(name string) string {
+	g := crafts.Gloss(name)
+	if g == "" {
+		return ""
+	}
+	return strings.ToUpper(g[:1]) + g[1:]
 }
