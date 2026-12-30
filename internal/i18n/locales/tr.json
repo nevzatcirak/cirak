@@ -100,5 +100,16 @@
  "craft.why.biruni": "Birunî (973–1050'den sonra), Harezmli bir bilgindir; Dünya'nın boyutunu bir dağın yüksekliğinden ve ufkun açısından ölçtü. Ölçüm yapan ajanlar onun adını taşır.",
  "craft.why.noether": "Emmy Noether (1882–1935), cebiri daha genel ve daha sade bir biçimde yeniden kuran ve simetrileri fizikteki korunan niceliklere bağlayan bir teorem kanıtlayan Alman matematikçidir. Kodu yaptığı işi değiştirmeden düzenleyen ajanlar onun adını taşır.",
  "craft.why.euler": "Leonhard Euler (1707–1783), 1736'da Königsberg'in Yedi Köprüsü sorununu çözen ve böylece çizge kuramını başlatan İsviçreli matematikçidir. Çizgeler ve bağımlılıklarla uğraşan ajanlar onun adını taşır.",
- "craft.why.gauss": "Carl Friedrich Gauss (1777–1855), en küçük kareler yöntemini ve adını taşıyan çan biçimli normal dağılımı geliştiren Alman matematikçidir. İstatistikle uğraşan ajanlar onun adını taşır."
+ "craft.why.gauss": "Carl Friedrich Gauss (1777–1855), en küçük kareler yöntemini ve adını taşıyan çan biçimli normal dağılımı geliştiren Alman matematikçidir. İstatistikle uğraşan ajanlar onun adını taşır.",
+ "skeys.title": "Değiştirebileceğiniz ayarlar - Cirak",
+ "skeys.back": "Ayarlara dön",
+ "skeys.h": "Değiştirebileceğiniz ayarlar",
+ "skeys.none": "Burada değiştirilebilecek bir ayar yok.",
+ "skeys.from": "{0}. Kaynağı: {1}.",
+ "skeys.state.changeable": "Burada değiştirilebilir",
+ "skeys.state.set_where_started": "Cirak'ın başlatıldığı yerde ayarlanmış",
+ "skeys.state.locked_by_operator": "Operatör tarafından kilitli",
+ "skeys.state.restart_needed": "Değiştirildi, yeniden başlatmayı bekliyor",
+ "skeys.state.no_settings_dir": "Değişiklik için hazır değil",
+ "skeys.state.unknown": "Durum bilinmiyor"
 }

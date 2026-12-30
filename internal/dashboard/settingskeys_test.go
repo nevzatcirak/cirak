@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 type fakeSettingsList struct{ rows []SettingsRow }
@@ -53,9 +55,12 @@ func TestTheSettingsListIs404WithoutASourceAndSaysSoWhenEmptyAndOnlyReads(t *tes
 }
 
 func TestTheSettingsListTextsAreOneShortSentenceEach(t *testing.T) {
-	for state, text := range settingsKeyTexts {
-		if len(text) > 40 || strings.Contains(text, ".") {
-			t.Errorf("%s: %q is not one short sentence", state, text)
+	for state, key := range settingsKeyTexts {
+		for _, l := range i18n.Languages { // the sentence of each language, from the catalogue
+			text := l.T(key)
+			if text == key || len(text) > 60 || strings.Contains(text, ".") {
+				t.Errorf("%s (%s): %q is not one short sentence", state, l, text)
+			}
 		}
 	}
 	if len(settingsKeyTexts) != 5 {

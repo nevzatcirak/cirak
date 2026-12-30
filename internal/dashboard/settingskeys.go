@@ -9,7 +9,7 @@ import (
 )
 
 // SETTINGS-S4 (D200, D202): the read-only list of the settings the console may change without a second yes, in the look of F-Settings. It changes nothing: the change is the Bridge's settings
-// socket, which no page of this slice reaches. Its texts are short and sit in one table, so that LANG-1's catalogue can take them.
+// socket, which no page of this slice reaches. Its texts are the catalogue's (LANG-1); the table holds the key of each state's sentence.
 
 const settingsKeysRoute = "/settings/keys"
 
@@ -23,11 +23,11 @@ type SettingsListSource interface {
 
 // settingsKeyTexts say each closed state in one short sentence.
 var settingsKeyTexts = map[string]string{
-	"changeable":         "Can be changed here",
-	"set_where_started":  "Set where Cirak is started",
-	"locked_by_operator": "Locked by the operator",
-	"restart_needed":     "Changed, waits for a restart",
-	"no_settings_dir":    "Not set up for changes",
+	"changeable":         "skeys.state.changeable",
+	"set_where_started":  "skeys.state.set_where_started",
+	"locked_by_operator": "skeys.state.locked_by_operator",
+	"restart_needed":     "skeys.state.restart_needed",
+	"no_settings_dir":    "skeys.state.no_settings_dir",
 }
 
 // SettingsStateWords are the closed states the page has a sentence for, sorted; a test of the command ties them to the states of the core.
@@ -56,16 +56,18 @@ func (d *dash) settingsKeysHandler() http.Handler {
 			return
 		}
 		ctx := r.Context()
-		v := settingsKeysPage{Title: "Settings you can change - Cirak", topBar: d.topBarFor(ctx, "")}
+		v := settingsKeysPage{topBar: d.topBarFor(ctx, "")}
+		v.Title = v.Lang.T("skeys.title")
 		for _, row := range d.settingsList.SettingsRows(ctx) {
-			st, ok := settingsKeyTexts[row.State]
+			key, ok := settingsKeyTexts[row.State]
 			if !ok {
-				st = "State not known"
+				key = "skeys.state.unknown"
 			}
+			st := v.Lang.T(key)
 			v.Rows = append(v.Rows, settingsKeyRow{Name: capText(row.Key, 80), Value: capText(row.Value, 120), Source: capText(row.Source, 20), State: st})
 		}
 		if len(v.Rows) == 0 {
-			v.Note = "No setting can be changed here."
+			v.Note = v.Lang.T("skeys.none")
 		}
 		var buf bytes.Buffer
 		if settingsKeysTemplate.Execute(&buf, v) != nil {
@@ -78,8 +80,8 @@ func (d *dash) settingsKeysHandler() http.Handler {
 	})
 }
 
-var settingsKeysTemplate = template.Must(template.New("settingskeys").Parse(`<!doctype html>
-<html lang="en">
+var settingsKeysTemplate = template.Must(template.New("settingskeys").Funcs(langFuncs).Parse(`<!doctype html>
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -88,13 +90,13 @@ var settingsKeysTemplate = template.Must(template.New("settingskeys").Parse(`<!d
 <script src="/theme.js"></script>
 </head>
 <body>
-<a class="skip" href="#content">Skip to content</a>
+<a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
 ` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
-<p class="back"><a href="/settings">Back to settings</a></p>
-<h1 id="h-main">Settings you can change</h1>
+<p class="back"><a href="/settings">{{t .Lang "skeys.back"}}</a></p>
+<h1 id="h-main">{{t .Lang "skeys.h"}}</h1>
 {{if .Note}}<p class="label">{{.Note}}</p>{{end}}<ul class="srows">{{range .Rows}}<li><div class="srow"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></div>
-<p class="label snote">{{.State}}. Comes from: {{.Source}}.</p></li>
+<p class="label snote">{{t $.Lang "skeys.from" .State .Source}}</p></li>
 {{end}}</ul>
 </section>
 </main>
