@@ -31,6 +31,7 @@ type homeNeed struct {
 type homeMerge struct {
 	Project, Request, SeeHref, FilesText string
 	Commit, Checks                       string
+	Shown                                string // always empty on Home: the Changes tab's open file sets it (CONSOLE-FIT-10)
 }
 
 // homeAgent is one agent of the blocks "Working now" and "Finished today".

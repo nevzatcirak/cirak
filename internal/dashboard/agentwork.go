@@ -272,14 +272,12 @@ func agentRelPath(p, dir string) string {
 	return p
 }
 
-// changeValue is the counts of one changed file: "+24 −6", "written, +88 lines" for a file only written whole, "" when no call could be counted.
+// changeValue is the counts of one changed file: "+24 −6" and, for a file only written whole, "+88 −0" (CONSOLE-FIT-10), "" when no call could be counted.
 func changeValue(c FileChange) string {
 	counted := c.Edits + c.Writes - clampInt(c.Unreadable, 0, 1<<20)
 	switch {
 	case counted <= 0:
 		return ""
-	case c.Edits == 0:
-		return "written, +" + strconv.Itoa(clampInt(c.Added, 0, 1<<30))
 	}
 	return "+" + strconv.Itoa(clampInt(c.Added, 0, 1<<30)) + " −" + strconv.Itoa(clampInt(c.Removed, 0, 1<<30))
 }
