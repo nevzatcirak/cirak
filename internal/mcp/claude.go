@@ -55,7 +55,10 @@ func claudeCanonical(raw string) (string, bool) {
 // by root, on every call, by the names-only resolution. AdmitByRoot refuses with an error matching
 // claudecode.ErrNotAdmitted or fails closed with claudecode.ErrBudget; the returned session's Root is the one resolved
 // project directory.
-// ClaudeRightsSource is an adapter that says which rights the workspace of a session directory has (WS-WRITE, D119): "read", "work", or "" for a directory that is no workspace's.
+// RightsUnknown is the rights word of a workspace's session whose rights cannot be told (the workspace is stopped and its record or template cannot be read, FIX-2767): never "read" by default.
+const RightsUnknown = "unknown"
+
+// ClaudeRightsSource is an adapter that says which rights the workspace of a session directory has (WS-WRITE, D119): "read", "work", RightsUnknown, or "" for a directory that is no workspace's.
 type ClaudeRightsSource interface {
 	SessionRights(dir string) string
 }
@@ -63,7 +66,7 @@ type ClaudeRightsSource interface {
 // sessionRights is the adapter's word for a session's directory, "" when it has none.
 func (s *Server) sessionRights(dir string) string {
 	if rs, ok := s.Claude.(ClaudeRightsSource); ok {
-		if w := rs.SessionRights(dir); w == "read" || w == "work" {
+		if w := rs.SessionRights(dir); w == "read" || w == "work" || w == RightsUnknown {
 			return w
 		}
 	}
@@ -538,8 +541,9 @@ type ClaudeCapabilities struct {
 	// SessionCreationReason states the dependency when SessionCreation is false (ADR-030 S4;
 	// ADR-021 A1/D41).
 	SessionCreationReason string `json:"session_creation_reason,omitempty"`
-	// ReadOnlyTools is true when THIS session's tools are the read-only three (CHAT-TRUTH #2750): false for a session of a workspace with rights work, which writes
-	// files and runs commands. ByCondition says every case by its condition.
+	// ReadOnlyTools is true when THIS session's tools are known to be the read-only three (CHAT-TRUTH #2750): false for a session of a workspace with rights work, which writes
+	// files and runs commands, and false with rights "unknown" (FIX-2767: a stopped workspace whose rights cannot be told; capabilities is then only what every session has).
+	// ByCondition says every case by its condition.
 	ReadOnlyTools bool `json:"read_only_tools"`
 	// Rights is the rights word of this session's workspace ("read" or "work"), absent for a session that is not a workspace's.
 	Rights       string                      `json:"rights,omitempty"`
@@ -576,6 +580,7 @@ func claudeConditions() []ClaudeCapabilityCondition {
 	return []ClaudeCapabilityCondition{
 		{When: "in a workspace with rights read, or in a directory that is no workspace's", Capabilities: append([]string{}, claudeReadTools...)},
 		{When: "in a workspace with rights work (and under a worker root)", Capabilities: append([]string{}, claudeWorkTools...)},
+		{When: "in a stopped workspace whose rights cannot be told (rights unknown until it runs; read_only_tools is false)", Capabilities: append([]string{}, claudeReadTools...)},
 	}
 }
 
@@ -614,6 +619,7 @@ func (s *Server) claudeCapabilities(ctx context.Context, id string) (any, error)
 		ClaudeCode: &ClaudeCapabilities{Harness: "claudecode", Version: s.Claude.Version(), Capabilities: claudeToolsOf(rights), ResumeExactID: true, NativeLock: false,
 			HistorySource: "bridge_record", PermissionRelay: false, Interrupt: "sigint_then_sigterm", ActiveTerminalControl: false, SessionCreation: creation,
 			SessionCreationReason: creationReason,
-			ReadOnlyTools:         rights != "work", Rights: rights, ByCondition: claudeConditions(), Models: s.claudeModels(), DefaultModel: s.claudeDefaultModel(), ModelsReason: reason},
+			ReadOnlyTools:         rights == "read" || rights == "", // true only where read is known; "unknown" is not read-only (FIX-2767)
+			Rights:                rights, ByCondition: claudeConditions(), Models: s.claudeModels(), DefaultModel: s.claudeDefaultModel(), ModelsReason: reason},
 	}, nil
 }

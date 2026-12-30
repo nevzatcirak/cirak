@@ -222,12 +222,84 @@ func TestTheCapabilitiesOfASessionSayItsOwnAndEveryCaseByItsCondition(t *testing
 		if !reflect.DeepEqual(cc.Capabilities, c.tools) || cc.ReadOnlyTools != c.readOnly || cc.Rights != c.rights {
 			t.Errorf("rights %q: %+v", c.rights, cc)
 		}
-		if len(cc.ByCondition) != 2 || !reflect.DeepEqual(cc.ByCondition[0].Capabilities, read) || !reflect.DeepEqual(cc.ByCondition[1].Capabilities, work) ||
+		if len(cc.ByCondition) != 3 || !strings.Contains(cc.ByCondition[2].When, "rights cannot be told") || !reflect.DeepEqual(cc.ByCondition[2].Capabilities, read) || !reflect.DeepEqual(cc.ByCondition[0].Capabilities, read) || !reflect.DeepEqual(cc.ByCondition[1].Capabilities, work) ||
 			!strings.Contains(cc.ByCondition[1].When, "rights work") {
 			t.Errorf("rights %q: the conditions %+v", c.rights, cc.ByCondition)
 		}
 		if g := v.(Capabilities).Guidance; strings.Contains(g, "with a read-only tool profile") || !strings.Contains(g, "rights work") {
 			t.Errorf("the guidance still says one truth for every session: %q", g)
 		}
+	}
+}
+
+// FIX-2767 P3-3: a run that ends between the call's Get and its Wait is answered at once with the final snapshot (the Wait of a run that has ended returns, it does not wait out the budget).
+type endsAfterGet struct {
+	*waitClaude
+	once sync.Once
+}
+
+func (e *endsAfterGet) Get(id string) (execution.Execution, error) {
+	x, err := e.waitClaude.Get(id)
+	e.once.Do(func() { e.waitClaude.finish(id, "completed") }) // the run ends right after the call read it as running
+	return x, err
+}
+
+func TestAClaudeRunThatEndsBetweenTheGetAndTheWaitIsAnsweredAtOnceWithItsFinalState(t *testing.T) {
+	s, w, id := waitEnv(t)
+	s.Claude = &endsAfterGet{waitClaude: w}
+	started := time.Now()
+	o, e := s.call(context.Background(), "wait_execution", args{ExecutionID: id, TimeoutS: 20, Until: "terminal"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	got := o.(WaitOutput)
+	if got.Wait.Reason != execution.WaitTerminal || got.Execution.State != "completed" {
+		t.Fatalf("the final snapshot: %+v", got)
+	}
+	if time.Since(started) > 2*time.Second {
+		t.Fatalf("the wait took %v for a run that had ended", time.Since(started))
+	}
+	if len(s.claudeWaits) != 0 {
+		t.Fatalf("a slot is still held: %v", s.claudeWaits)
+	}
+}
+
+// FIX-2767 P3-1: the cap of 4 is per harness, and the description says so (the OpenCode count is the manager's, the Claude count the server's).
+func TestTheWaitDescriptionSaysThatTheCapIsPerHarness(t *testing.T) {
+	d := waitExecutionDescription
+	if !strings.Contains(d, "at most 4 waits run at once for each harness") || strings.Contains(d, "at most 4 waits run at once and") {
+		t.Fatalf("the description: %s", d)
+	}
+}
+
+// FIX-2767 P2: "unknown" is a word of its own: never read-only, only what every session has.
+func TestASessionWhoseRightsAreUnknownIsNotToldReadOnly(t *testing.T) {
+	e, f := newClaudeCreateEnv(t, nil)
+	pol, err := security.New([]string{t.TempDir()}, []string{"ses_none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol.Sessions[claudeGlobal] = true
+	e.s.Policy = pol
+	for rights, want := range map[string]bool{"read": true, "work": false, RightsUnknown: false, "": true} {
+		e.s.Claude = rightsClaude{f, map[string]string{"/srv/proj": rights}}
+		v, err := e.s.call(context.Background(), "get_harness_capabilities", args{SessionID: claudeGlobal})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cc := v.(Capabilities).ClaudeCode
+		if cc.ReadOnlyTools != want || cc.Rights != rights {
+			t.Errorf("rights %q: read_only_tools %v rights %q", rights, cc.ReadOnlyTools, cc.Rights)
+		}
+		if rights == RightsUnknown && !reflect.DeepEqual(cc.Capabilities, claudeToolsOf("")) {
+			t.Errorf("unknown tells %v", cc.Capabilities)
+		}
+	}
+	if rightsWord(RightsUnknown) != RightsUnknown {
+		t.Fatal("rightsWord drops unknown")
+	}
+	e.s.Claude = rightsClaude{f, map[string]string{"/srv/proj": RightsUnknown}}
+	if v, err := e.s.call(context.Background(), "get_session", args{SessionID: claudeGlobal}); err != nil || v.(Session).Rights != RightsUnknown {
+		t.Fatalf("get_session: %+v %v", v, err)
 	}
 }

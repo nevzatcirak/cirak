@@ -224,9 +224,9 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	return *out, nil
 }
 
-// rightsWord is the rights word of a create or a session as it is told to a client and written to the audit line: "read", "work", or "" (not a workspace's).
+// rightsWord is the rights word of a create or a session as it is told to a client and written to the audit line: "read", "work", "unknown" (a stopped workspace whose rights cannot be told) or "" (not a workspace's).
 func rightsWord(w string) string {
-	if w == "read" || w == "work" {
+	if w == "read" || w == "work" || w == RightsUnknown {
 		return w
 	}
 	return ""

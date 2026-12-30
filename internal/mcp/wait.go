@@ -11,7 +11,7 @@ import (
 const waitExecutionDescription = "Wait up to timeout_s (1 to 25, default 25) for an OpenCode execution to finish or to need attention, then return its status object and why it returned " +
 	"(wait.reason terminal, attention or timeout); never messages or output text. until=attention (default) also returns for a pending permission, a stall suspicion or an " +
 	"unresolved or unknown outcome; until=terminal waits for completed, failed or interrupted only, except that a run whose monitor has ended and that is not terminal returns at once with its attention reason, because nothing will change it. Attention is level-triggered: while the condition stands, the next call returns at once, " +
-	"so act on it (or switch to until=terminal) instead of looping. A timeout is not completion. Read-only: it starts nothing and changes nothing; at most 4 waits run at once and 1 per " +
+	"so act on it (or switch to until=terminal) instead of looping. A timeout is not completion. Read-only: it starts nothing and changes nothing; at most 4 waits run at once for each harness (OpenCode and Claude Code count apart) and 1 per " +
 	"execution (BUSY_WAIT, retryable). The same contract holds for claudecode: executions: the call returns the moment the run ends, with no polling; a stall or an unresolved outcome of such a run is seen when the call starts and when it times out."
 
 // writeDeadlineMargin is what the HTTP write deadline keeps beyond the longest wait; writeDeadlineAfterBody is the deadline ServeHTTP sets from the

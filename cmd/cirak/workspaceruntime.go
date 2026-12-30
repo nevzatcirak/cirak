@@ -20,6 +20,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/audit"
 	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
+	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/overlay"
 	"github.com/nevzatcirak/cirak/internal/owner"
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -102,17 +103,39 @@ func (r *workspaceRuntime) installInto(c *claudewire.Harness) {
 	c.SetWorkspaces(r.WorkspaceDirs)
 	c.SetWorkspaceStateDirs(r.state, filepath.Clean(r.configured))
 	// WS-WRITE (D119): get_session tells the rights of a workspace's session; the word is the router's view of the directory, which is the provider's spawner's own
-	c.SetWorkspaceRights(func(dir string) string {
-		v, ok := newWorkspaceRouter(r.state, nil, r.provider.ClaudeSpawner, r.configured).ContainerView(dir)
-		switch {
-		case !ok:
-			return ""
-		case v.Rights == workspace.RightsWork:
+	c.SetWorkspaceRights(r.sessionRightsOf)
+}
+
+// sessionRightsOf is the rights word of a session directory: the router's view of it when the workspace runs (the provider's spawner's own word, decided from the container), and, when
+// no spawner runs (a stopped workspace's provider refuses one), the rights of the workspace's template from its record, so a stopped work workspace is never told "read" (FIX-2767,
+// A's P2 in #2777). "unknown" for a workspace directory whose record or template cannot be read; "" for a directory that is no workspace's.
+func (r *workspaceRuntime) sessionRightsOf(dir string) string {
+	rt := newWorkspaceRouter(r.state, nil, r.provider.ClaudeSpawner, r.configured)
+	if v, ok := rt.ContainerView(dir); ok {
+		if v.Rights == workspace.RightsWork {
 			return workspace.RightsWork
 		}
 		return workspace.RightsRead
-	})
+	}
+	_, id, ok := rt.paths(dir)
+	if !ok {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), preflightStatusTimeout)
+	defer cancel()
+	rec, err := r.registry.Get(ctx, id)
+	if err != nil || r.templates == nil {
+		return mcpRightsUnknown
+	}
+	tpl, ok := r.templates.Lookup(rec.Template)
+	if !ok {
+		return mcpRightsUnknown
+	}
+	return tpl.EffectiveRights()
 }
+
+// mcpRightsUnknown is mcp.RightsUnknown.
+const mcpRightsUnknown = mcp.RightsUnknown
 
 // Ensurer makes the lazy workspace of a templated root and names its session directory (D95 item 1).
 func (r *workspaceRuntime) Ensurer() *workspaceEnsurer { return r.ensurer }
