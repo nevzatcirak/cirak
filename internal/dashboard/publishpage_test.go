@@ -313,6 +313,9 @@ func TestAHostileProjectIsLeftOutAndAHostileRemoteIsEscaped(t *testing.T) {
 		if strings.Contains(b, "<script>alert") || strings.Contains(b, "<img src=x") || strings.Contains(b, `x"><`) {
 			t.Errorf("%s: hostile text stands unescaped", path)
 		}
+		if path == "/settings/publishing" && strings.Count(b, "data-pubsw=") != 3 {
+			t.Errorf("a project with a name outside the closed shape got a switch: %d switches of 3 good ones", strings.Count(b, "data-pubsw="))
+		}
 	}
 }
 
