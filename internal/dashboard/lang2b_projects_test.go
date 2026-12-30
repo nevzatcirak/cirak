@@ -89,7 +89,8 @@ func TestAnAgentAndItsChangesTabInTurkish(t *testing.T) {
 		t.Error("the converted agent page still says its words are English")
 	}
 	wantAll(t, "the Turkish agent page", did, `<a href="/">Ana sayfaya dön</a>`, `aria-current="page">Ne yaptı</a>`, ">Değişiklikler, ", " dosya</a>", "6 dosya okudu", "refusal.go değiştirdi", "çalıştırdı")
-	wantNone(t, "the Turkish agent page", did, "Back to home", "What it did", "Read 6 files", "Changed ")
+	wantAll(t, "the Turkish agent page's buttons", did, `>Durdur</button>`, `hidden>Yine de durdur</button>`)
+	wantNone(t, "the Turkish agent page", did, "Back to home", "What it did", "Read 6 files", "Changed ", ">Stop<", "Stop anyway")
 	tab := turkishGet(t, h, "/projects/login-keycloak/main/kindi?tab=changes")
 	wantAll(t, "the Turkish Changes tab", tab, "Kindi, ", " değiştirdi</h1>", `aria-label="Değişen dosyalar"`, `<p class="agent-acts-line">Tüm denetimler geçti</p>`, `hidden>Birleştir</button>`, `hidden>Reddet</button>`,
 		"<summary>Cirak neleri denetler</summary>", "Cirak&#39;ın okuyabildiği tüm denetimler geçti.", "Commit <code>0123456</code>")
@@ -134,4 +135,20 @@ func TestTheMergeSentencesSayACountInsideASentence(t *testing.T) {
 	if v := askView(a, v2Now); v.Lang != "en" || v.Short != "All checks passed. The pull request changes 1 file in api." {
 		t.Errorf("the Publishing card's request is not English: %+v", v)
 	}
+}
+
+func TestNotInAProjectInTurkish(t *testing.T) {
+	src := &fakeSource{rows: []Session{{Harness: "claudecode", ID: "s1", Title: "t", Root: "/srv/clones/scratch", LifecycleRoot: "/srv/clones/scratch", State: "idle"}}}
+	ws := &fakeWorkspaces{model: WorkspacesModel{Rows: []WorkspaceRow{{ID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "notes", Record: "stopped"}}}}
+	b := turkishGet(t, NewHandlerOptions(src, nil, Options{Projects: fakeProjectPages{m: projectModel()}, Workspaces: ws}), "/projects")
+	wantAll(t, "the Turkish rest of the list", b, "<summary>Bir projede olmayanlar</summary>", `<h2 id="h-notyet">Henüz proje olmayanlar</h2>`, `<span class="sname">scratch</span><span class="sval">1 oturum</span>`,
+		`<h2 id="h-noproject">Projesi olmayanlar</h2>`, `<span class="sname">notes</span><span class="sval">durduruldu</span>`, `<a href="/workspaces">Çalışma alanları</a>`)
+	wantNone(t, "the Turkish rest of the list", b, "1 session", ">stopped<", "Not in a project")
+}
+
+func TestAStoppedAgentSaysWhyItShowsNothingInTurkish(t *testing.T) {
+	m := fit3Model()
+	m.Rows[0].Workspaces[0].State = "stopped"
+	b := turkishGet(t, NewHandlerOptions(&fakeSource{}, nil, Options{Projects: fakeProjectPages{m: m}, Now: func() time.Time { return v2Now }}), "/projects/login-keycloak/main/popper")
+	wantAll(t, "the Turkish stopped agent", b, "Burada henüz okunacak bir şey yok.", "Popper sonra ne yaparsa burada görünür.", `<p class="agent-state">Durduruldu. Son çalışma <time`)
 }

@@ -30,7 +30,7 @@ func TestHistoryInTurkish(t *testing.T) {
 	b := histGetLang(t, &fakeHistory{read: read}, histRows, "/history", "tr")
 	for _, w := range []string{"<title>Geçmiş - Cirak</title>", `<h1 id="h-main">Salı</h1>`, ">Pazartesi</a>", ">Ajanların yaptığı her şey</a>", "2026-12-29, UTC gününe göre",
 		"<summary>Başka bir gün</summary>", `<label for="hday">Gün</label>`, `type="submit">Göster</button>`, `aria-label="Gün, her ajan için bir satır"`, `aria-label="Neler oldu"`,
-		"Kindi, login-keycloak içinde başladı: Testing sign-in", "Kindi izin istiyor: Testing sign-in", "Kindi devam etti: Testing sign-in", "Kindi bitirdi: Testing sign-in", "Other job başarısız oldu",
+		"Kindi, login-keycloak içinde başladı: Testing sign-in", "Kindi izin istiyor: Testing sign-in", "Kindi devam etti: Testing sign-in", "Kindi bitirdi: Testing sign-in", "Other job başladı<", "Other job başarısız oldu",
 		"UTC 07:00 ile 07:30 arasında kayıtlar eksik: geçmiş doluydu.", "Geçmişin 2 satırı okunamadı.", `aria-label="Kindi, gün boyunca"`} {
 		if !strings.Contains(b, w) {
 			t.Errorf("the Turkish History has not %q", w)
@@ -70,5 +70,17 @@ func TestHistoryInTurkishSaysItsStatesAndItsNotes(t *testing.T) {
 	}
 	if b := histGetLang(t, &fakeHistory{read: HistoryRead{}}, histRows, "/history?day=2020-01-01", "tr"); !strings.Contains(b, "O gün saklanan son 90 günün dışında; bu yüzden bugün gösteriliyor.") {
 		t.Error("a day out of reach, in Turkish")
+	}
+}
+
+func TestALiveDayEndsWithNowInTurkish(t *testing.T) {
+	read := histEntries()
+	read.Entries = append(read.Entries, HistoryEntry{T: time.Date(2026, 12, 29, 9, 50, 0, 0, time.UTC), Session: "opencode:ses_a", Title: "Testing sign-in", State: "running"})
+	b := histGetLang(t, &fakeHistory{read: read}, histRows, "/history", "tr")
+	if !strings.Contains(b, `text-anchor="end">Şimdi</text>`) || strings.Contains(b, ">Now<") {
+		t.Error("the end of a live day is not Şimdi")
+	}
+	if en := histGetLang(t, &fakeHistory{read: read}, histRows, "/history", "en"); !strings.Contains(en, `text-anchor="end">Now</text>`) {
+		t.Error("the end of a live day is not Now in English")
 	}
 }
