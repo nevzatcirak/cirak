@@ -383,3 +383,24 @@ func TestAPeoplePageBuiltWhileTheDirectoryFailsIsTheNoticeAndNothingOfOthers(t *
 		t.Errorf("%+v %v", p, err)
 	}
 }
+
+// FIX-2670 / R2671-D P3-1: a directory that fails while the Team page is being built gives the notice and none of the others, as the People page does.
+func TestATeamPageBuiltWhileTheDirectoryFailsIsTheNoticeAndNothingOfOthers(t *testing.T) {
+	g := newRig(t)
+	g.f.OnAnswer(func(op string) {
+		if op == "person" { // the first person read after the reports are known (the names of the members)
+			g.f.OnAnswer(nil)
+			g.f.SetUnavailable(true)
+		}
+	})
+	v, err := g.s.Team(context.Background(), "ceo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Notice != NoticeUnreachable || len(v.Members) != 0 {
+		t.Errorf("%+v", v)
+	}
+	if len(v.Own) != 1 {
+		t.Errorf("the manager's own work is still there: %+v", v.Own)
+	}
+}

@@ -145,6 +145,9 @@ func (s *Service) Team(ctx context.Context, manager string) (TeamView, error) {
 		n, _ := s.openings(ctx, sub)
 		v.Members = append(v.Members, Member{Sub: sub, Name: name, Lines: cleanLines(ls), Openings: n})
 	}
+	if !s.dir.Status().Reachable { // a directory that failed while the page was built: the notice and nothing of the others (R2671-D P3-1)
+		v.Notice, v.Members = NoticeUnreachable, nil
+	}
 	return v, nil
 }
 
