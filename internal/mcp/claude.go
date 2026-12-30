@@ -537,13 +537,46 @@ type ClaudeCapabilities struct {
 	SessionCreation       bool     `json:"session_creation"`
 	// SessionCreationReason states the dependency when SessionCreation is false (ADR-030 S4;
 	// ADR-021 A1/D41).
-	SessionCreationReason string   `json:"session_creation_reason,omitempty"`
-	ReadOnlyTools         bool     `json:"read_only_tools"`
-	Models                []string `json:"models,omitempty"`
-	DefaultModel          string   `json:"default_model,omitempty"`
+	SessionCreationReason string `json:"session_creation_reason,omitempty"`
+	// ReadOnlyTools is true when THIS session's tools are the read-only three (CHAT-TRUTH #2750): false for a session of a workspace with rights work, which writes
+	// files and runs commands. ByCondition says every case by its condition.
+	ReadOnlyTools bool `json:"read_only_tools"`
+	// Rights is the rights word of this session's workspace ("read" or "work"), absent for a session that is not a workspace's.
+	Rights       string                      `json:"rights,omitempty"`
+	ByCondition  []ClaudeCapabilityCondition `json:"by_condition"`
+	Models       []string                    `json:"models,omitempty"`
+	DefaultModel string                      `json:"default_model,omitempty"`
 	// ModelsReason says why no model can be selected per prompt (single_user mode: no --model is passed to the CLI, ADR-021 A1 D44 Q3,
 	// so Chat cannot pick the Claude model; ADR-030 S3 per-prompt selection is the two-user mode's). Absent in the two-user mode.
 	ModelsReason string `json:"models_reason,omitempty"`
+}
+
+// ClaudeCapabilityCondition is what a Claude Code session may do when a condition holds (CHAT-TRUTH #2750).
+type ClaudeCapabilityCondition struct {
+	When         string   `json:"when"`
+	Capabilities []string `json:"capabilities"`
+}
+
+var (
+	claudeReadTools = []string{"Read", "Glob", "Grep"}
+	claudeWorkTools = []string{"Read", "Glob", "Grep", "Edit", "Write", "Bash"}
+)
+
+// claudeToolsOf is the tools of a session by its workspace rights: the read-only three, or, with rights work, the files it writes and the commands it runs (the
+// container is the only boundary, WS-WRITE D119).
+func claudeToolsOf(rights string) []string {
+	if rights == "work" {
+		return append([]string{}, claudeWorkTools...)
+	}
+	return append([]string{}, claudeReadTools...)
+}
+
+// claudeConditions says every case by its condition, whatever the session asked.
+func claudeConditions() []ClaudeCapabilityCondition {
+	return []ClaudeCapabilityCondition{
+		{When: "in a workspace with rights read, or in a directory that is no workspace's", Capabilities: append([]string{}, claudeReadTools...)},
+		{When: "in a workspace with rights work (and under a worker root)", Capabilities: append([]string{}, claudeWorkTools...)},
+	}
 }
 
 // claudeModelsReasonSingleUser is the ModelsReason of the single-user mode.
@@ -564,9 +597,11 @@ func (s *Server) claudeDefaultModel() string {
 }
 
 func (s *Server) claudeCapabilities(ctx context.Context, id string) (any, error) {
-	if _, e := s.claudeSession(ctx, id); e != nil {
+	sess, e := s.claudeSession(ctx, id)
+	if e != nil {
 		return nil, e
 	}
+	rights := s.sessionRights(sess.Root)
 	reason := ""
 	if ra, ok := s.Claude.(interface{ RootAdmission() bool }); ok && ra.RootAdmission() && len(s.claudeModels()) == 0 {
 		reason = claudeModelsReasonSingleUser
@@ -575,10 +610,10 @@ func (s *Server) claudeCapabilities(ctx context.Context, id string) (any, error)
 	return Capabilities{
 		HarnessInstanceID: "claudecode", PrimaryAgents: []string{}, Subagents: []string{}, NativeDelegation: "unknown",
 		Evidence: "Declared by the Bridge (ADR-021 section 9); nothing was probed from the Claude Code CLI",
-		Guidance: "Claude Code sessions are continued by exact ID with a read-only tool profile; the Bridge has no approval path, so a denied tool is reported in permission_denials. Do not resume the same session in a terminal at the same time.",
-		ClaudeCode: &ClaudeCapabilities{Harness: "claudecode", Version: s.Claude.Version(), Capabilities: []string{"Read", "Glob", "Grep"}, ResumeExactID: true, NativeLock: false,
+		Guidance: "A Claude Code session is continued by exact ID with the tools its place allows: Read, Glob and Grep, and in a workspace with rights work also Edit, Write and Bash (see by_condition; capabilities and read_only_tools are this session's own). The Bridge has no approval path, so a denied tool is reported in permission_denials. Do not resume the same session in a terminal at the same time.",
+		ClaudeCode: &ClaudeCapabilities{Harness: "claudecode", Version: s.Claude.Version(), Capabilities: claudeToolsOf(rights), ResumeExactID: true, NativeLock: false,
 			HistorySource: "bridge_record", PermissionRelay: false, Interrupt: "sigint_then_sigterm", ActiveTerminalControl: false, SessionCreation: creation,
 			SessionCreationReason: creationReason,
-			ReadOnlyTools:         true, Models: s.claudeModels(), DefaultModel: s.claudeDefaultModel(), ModelsReason: reason},
+			ReadOnlyTools:         rights != "work", Rights: rights, ByCondition: claudeConditions(), Models: s.claudeModels(), DefaultModel: s.claudeDefaultModel(), ModelsReason: reason},
 	}, nil
 }

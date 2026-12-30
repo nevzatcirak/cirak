@@ -1114,7 +1114,7 @@ no child"; weaker than OpenCode's `idle`).
   `permission_relay: false`, `interrupt: "sigint_then_sigterm"`, `active_terminal_control: false`,
   `session_creation: false` with `session_creation_reason` stating the ADR-021 A1/D41 dependency
   (no Claude creation is offered until the single-user mode lands; use an existing `claudecode:`
-  session), `read_only_tools: true`. `models_reason` (optional string, additive; present only in the
+  session), `read_only_tools` (CHAT-TRUTH #2750: THIS session's truth: `false` for a session of a workspace with rights `work`, which writes files and runs commands), `rights` (`read` or `work`, absent when the session is no workspace's), `capabilities` (this session's tools: `Read`, `Glob`, `Grep`, and with rights `work` also `Edit`, `Write`, `Bash`) and `by_condition` (every case by its condition: `[{when, capabilities}]`). `models_reason` (optional string, additive; present only in the
   single_user mode, absent in the two-user mode): why no model can be selected per prompt. With it the
   block carries no `models` list: single_user passes no `--model` to the CLI (ADR-021 A1, D44 Q3), so the
   model is the CLI's own default for the account and the ADR-030 per-prompt selection is the two-user
@@ -1511,7 +1511,7 @@ history carry the effective pair; the same session can be continued with a diffe
 `claude_off`/`claude_two_user` and nothing starts). The path, the idempotency registry, `create_per_hour` (shared by both
 harnesses: a Claude create counts against the OpenCode ones and the reverse) and the audit line are those above;
 `max_sessions`/`max_total_sessions` count the root-admitted Claude sessions (caps per harness). The one native write is a
-fixed no-tool one-turn bootstrap child with a fresh uuid; the answer adds `profile: "read_only"` and the title is not stored.
+fixed no-tool one-turn bootstrap child with a fresh uuid; the answer adds `profile` (`read_only`; `worker` under a worker root and, since CHAT-TRUTH #2750, in a workspace with rights `work`, which was `read_only` beside `rights: work` before) and `tools` (a comma-separated list of what this session may do: `Read,Glob,Grep`, plus `Edit,Write,Bash` for `worker`) and the title is not stored.
 A definite refusal by the adapter (nothing started: the path or lock check, child capacity, the history store, a uuid
 collision) frees the key and does not cost the hourly unit. Once the bootstrap may have started, any failure, a panic
 included, is `UNKNOWN_OUTCOME` and the key never starts a second bootstrap.
