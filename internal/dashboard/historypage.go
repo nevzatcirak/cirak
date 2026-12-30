@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // CONSOLE-S5 (D182, ADR-045; the approved screen `C-History`): the day's tracks, one lane for each agent, from the History store (90 days), and the list of what happened that day below. The store keeps who,
@@ -123,7 +125,22 @@ func histPhrase(state string, afterWait bool) string {
 	return "" // submitting: nothing a person needs to read
 }
 
-var histWhy = map[string]string{"full": "the History was full", "error": "the History could not be written", "busy": "the History was busy"}
+// histWhy are the closed reasons of a gap, as catalogue keys (LANG-2b).
+var histWhy = map[string]string{"full": "history.why.full", "error": "history.why.error", "busy": "history.why.busy"}
+
+// histEventKey is the catalogue's whole sentence of a phrase (LANG-2b): Turkish puts the verb last, so a sentence is never the name glued to an English phrase.
+var histEventKey = map[string]string{"started": "history.ev.started", "went on": "history.ev.wentOn", "asks for a permission": "history.ev.asks", "finished": "history.ev.finished",
+	"failed": "history.ev.failed", "was interrupted": "history.ev.interrupted", "could not be read": "history.ev.unread"}
+
+// weekday is a day's name in the page's language.
+func weekday(l i18n.Lang, t time.Time) string {
+	return l.T("weekday." + strconv.Itoa(int(t.Weekday())))
+}
+
+// dateLong is "2 January 2006" in the page's language.
+func dateLong(l i18n.Lang, t time.Time) string {
+	return l.T("date.long", t.Day(), l.T("monthLong."+strconv.Itoa(int(t.Month()))), t.Year())
+}
 
 type histWho struct{ name, project, workspace, key, face string }
 
@@ -132,35 +149,37 @@ func (d *dash) historyHandler() http.Handler {
 		ctx := r.Context()
 		now := d.now().UTC()
 		day, valid := parseHistoryDay(r.URL.Query().Get("day"), now)
-		v := histPage{Title: "History - Cirak", topBar: d.topBarFor(ctx, "history")}
-		v.DayName, v.DayDate, v.DayAt = day.Weekday().String(), day.Format("2006-01-02"), day.Format(time.RFC3339)
+		v := histPage{topBar: d.topBarFor(ctx, "history")}
+		l := v.Lang
+		v.Title = l.T("history.title")
+		v.DayName, v.DayDate, v.DayAt = weekday(l, day), day.Format("2006-01-02"), day.Format(time.RFC3339)
 		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 		v.Max, v.Min, v.Value = today.Format("2006-01-02"), today.AddDate(0, 0, -(historyDays-1)).Format("2006-01-02"), v.DayDate
 		if day.AddDate(0, 0, -1).After(today.AddDate(0, 0, -historyDays)) {
 			p := day.AddDate(0, 0, -1)
-			v.Prev = &histDayLink{p.Weekday().String(), historyRoute + "?day=" + p.Format("2006-01-02")}
+			v.Prev = &histDayLink{weekday(l, p), historyRoute + "?day=" + p.Format("2006-01-02")}
 		}
 		if day.Before(today) {
 			n := day.AddDate(0, 0, 1)
-			l := historyRoute
+			href := historyRoute
 			if n.Before(today) {
-				l += "?day=" + n.Format("2006-01-02")
+				href += "?day=" + n.Format("2006-01-02")
 			}
-			v.Next = &histDayLink{n.Weekday().String(), l}
+			v.Next = &histDayLink{weekday(l, n), href}
 		}
 		if !valid {
-			v.Notes = append(v.Notes, "That day is outside the last "+strconv.Itoa(historyDays)+" days that are kept, so today is shown.")
+			v.Notes = append(v.Notes, l.T("history.note.outside", historyDays))
 		}
 		v.TimeScript = true // CONSOLE-LIVE-28 item 4: the day line says "by the UTC day" until the script writes it in the reader's zone, also on a day with no events
 		status := http.StatusOK
 		switch {
 		case d.history == nil:
-			v.Off = "The History is not kept on this Bridge (it needs workspace.state_dir). The list of sessions has what the Bridge knows now."
+			v.Off = l.T("history.off.notKept")
 		default:
 			end := day.AddDate(0, 0, 1)
 			read, err := d.history.ReadHistory(ctx, day, end.Add(-time.Second))
 			if err != nil {
-				v.Off, status = "The History could not be read just now. Nothing was changed.", http.StatusServiceUnavailable
+				v.Off, status = l.T("history.off.unread"), http.StatusServiceUnavailable
 				break
 			}
 			d.fillHistory(ctx, &v, read, day, end, now)
@@ -192,6 +211,7 @@ func (d *dash) historyHandler() http.Handler {
 
 // fillHistory turns one reading into the lanes, the list and the notes of what the History does not know.
 func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, day, end, now time.Time) {
+	lang := v.Lang
 	// who: a session of the list that is an agent's gives the agent's name and project; the link to a job only for a session this Bridge still lists
 	who := map[string]histWho{}
 	href := map[string]string{}
@@ -225,34 +245,32 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 		}
 		name := titleOf[e.Session]
 		if name == "" {
-			name = "A session"
+			name = lang.T("history.session")
 		}
 		return histWho{name: capText(name, 40), key: "session:" + e.Session}
 	}
 	// notes: what the History does not know
 	if !read.Since.IsZero() && end.Before(read.Since) {
-		v.Notes = append(v.Notes, "The History was started on "+read.Since.UTC().Format("2 January 2006")+". Nothing was kept before that day.")
+		v.Notes = append(v.Notes, lang.T("history.note.startedDay", dateLong(lang, read.Since.UTC())))
 	} else if !read.Since.IsZero() && read.Since.After(day) {
-		v.Notes = append(v.Notes, "The History was started on this day, at "+read.Since.UTC().Format("15:04")+" UTC. Nothing was kept before that.")
+		v.Notes = append(v.Notes, lang.T("history.note.startedTime", read.Since.UTC().Format("15:04")))
 	}
 	for i, g := range read.Gaps {
 		if i >= 5 {
-			v.Notes = append(v.Notes, strconv.Itoa(len(read.Gaps)-5)+" more spans of this day are missing.")
+			v.Notes = append(v.Notes, lang.N("history.note.moreGaps", len(read.Gaps)-5))
 			break
 		}
 		why := histWhy[g.Why]
 		if why == "" {
-			why = "the History could not be written"
+			why = "history.why.error"
 		}
-		v.Notes = append(v.Notes, "Entries are missing between "+g.From.UTC().Format("15:04")+" and "+g.To.UTC().Format("15:04")+" UTC: "+why+".")
+		v.Notes = append(v.Notes, lang.T("history.note.gap", g.From.UTC().Format("15:04"), g.To.UTC().Format("15:04"), lang.T(why)))
 	}
-	if read.Skipped == 1 {
-		v.Notes = append(v.Notes, "1 line of the History could not be read.")
-	} else if read.Skipped > 1 {
-		v.Notes = append(v.Notes, strconv.Itoa(read.Skipped)+" lines of the History could not be read.")
+	if read.Skipped > 0 {
+		v.Notes = append(v.Notes, lang.N("history.note.skipped", read.Skipped))
 	}
 	if read.Truncated {
-		v.Notes = append(v.Notes, "This day has more entries than the page reads; the oldest are left out.")
+		v.Notes = append(v.Notes, lang.T("history.note.truncated"))
 	}
 	if len(read.Entries) == 0 {
 		v.Empty = true
@@ -321,9 +339,9 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 		}
 		if ph := histPhrase(e.State, prevState[jk] == "waiting_for_permission"); ph != "" {
 			ev := histEvent{WhenISO: e.T.UTC().Format(time.RFC3339), When: e.T.UTC().Format("15:04") + " UTC", Href: href[e.Session]}
-			ev.Text = w.name + " " + ph
+			ev.Text = lang.T(histEventKey[ph], w.name)
 			if where := w.where(); where != "" && ph == "started" {
-				ev.Text += " in " + where
+				ev.Text = lang.T("history.ev.startedIn", w.name, where)
 			}
 			if t := cleanJobTitle(e.Title); t != "" && !strings.HasPrefix(w.key, "session:") {
 				ev.Text += ": " + capText(t, 80)
@@ -359,6 +377,8 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 	lo, hi, v.End = histWindow(lo, hi, day, end, now)
 	if v.End != "Now" {
 		v.EndAt = hi.UTC().Format(time.RFC3339)
+	} else {
+		v.End = lang.T("history.now")
 	}
 	x := func(t time.Time) float64 {
 		if t.Before(lo) {
@@ -393,22 +413,18 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 			case s.class == "ob-running":
 				words = capText(s.words, 80)
 			case s.class == "ob-waiting" && s.now && l.who.workspace != "" && asks[l.who.project+"/"+l.who.workspace+"/"+l.who.face]:
-				words = "Pull request, waits for you" // C-History: the wait says what it waits for, not the job again
+				words = lang.T("history.seg.pr") // C-History: the wait says what it waits for, not the job again
 			case s.class == "ob-waiting" && s.now:
-				words = "Asks for a permission"
+				words = lang.T("history.seg.asks")
 			case s.class == "ob-waiting":
-				words = "Asked for a permission"
+				words = lang.T("history.seg.asked")
 			}
 			hl.Segs = append(hl.Segs, histSeg{X: fmt.Sprintf("%.2f", x0), W: fmt.Sprintf("%.2f", wd), Class: s.class, Words: words, Now: s.now})
 		}
 		v.Lanes = append(v.Lanes, hl)
 	}
 	if hidden > 0 {
-		if hidden == 1 {
-			v.Notes = append(v.Notes, "1 more job of this day is not drawn as a line; its entries are in the list below.")
-		} else {
-			v.Notes = append(v.Notes, strconv.Itoa(hidden)+" more jobs of this day are not drawn as a line; their entries are in the list below.")
-		}
+		v.Notes = append(v.Notes, lang.N("history.note.hidden", hidden))
 	}
 	for _, t := range histTicks(lo, hi) {
 		v.Ticks = append(v.Ticks, histTick{X: fmt.Sprintf("%.2f", x(t)), Label: t.UTC().Format("15:04"), At: t.UTC().Format(time.RFC3339)})
@@ -418,7 +434,7 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 		events[i], events[j] = events[j], events[i]
 	}
 	if len(events) > maxHistoryRows {
-		v.More = strconv.Itoa(len(events)-maxHistoryRows) + " older entries of this day are not listed."
+		v.More = lang.T("history.more", len(events)-maxHistoryRows)
 		events = events[:maxHistoryRows]
 	}
 	v.Events = events
@@ -564,26 +580,26 @@ var histTemplate = template.Must(template.New("history").Funcs(langFuncs).Parse(
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards hist">
 <div class="hist-top"><h1 id="h-main">{{.DayName}}</h1>
-<p class="hist-days">{{with .Prev}}<a class="btn" href="{{.Href}}">{{.Label}}</a>{{end}}{{with .Next}}<a class="btn" href="{{.Href}}">{{.Label}}</a>{{end}}<a class="btn" href="/sessions">Everything an agent did</a></p></div>
-<div class="hist-meta"><p class="label hist-date" data-utc-day="{{.DayAt}}" data-date="{{.DayDate}}">{{.DayDate}}, by the UTC day</p>
-<details class="hist-pick"><summary>Another day</summary><form method="get" action="/history"><label for="hday">Day</label> <input id="hday" class="input" type="date" name="day" value="{{.Value}}" min="{{.Min}}" max="{{.Max}}"> <button class="btn" type="submit">Show</button></form></details></div>
+<p class="hist-days">{{with .Prev}}<a class="btn" href="{{.Href}}">{{.Label}}</a>{{end}}{{with .Next}}<a class="btn" href="{{.Href}}">{{.Label}}</a>{{end}}<a class="btn" href="/sessions">{{t .Lang "history.everything"}}</a></p></div>
+<div class="hist-meta"><p class="label hist-date" data-utc-day="{{.DayAt}}" data-date="{{.DayDate}}">{{t .Lang "history.byUTC" .DayDate}}</p>
+<details class="hist-pick"><summary>{{t .Lang "history.another"}}</summary><form method="get" action="/history"><label for="hday">{{t .Lang "history.day"}}</label> <input id="hday" class="input" type="date" name="day" value="{{.Value}}" min="{{.Min}}" max="{{.Max}}"> <button class="btn" type="submit">{{t .Lang "history.show"}}</button></form></details></div>
 {{range .Notes}}<p class="label hist-note">{{.}}</p>
-{{end}}{{if .Off}}<div class="state"><h2>No History to show</h2><p>{{.Off}}</p></div>
-{{else if .Empty}}<p>Nothing ran on this day.</p>
-<p class="label hist-note">Only work that went through the Bridge is listed here. Sessions that did not (for example a Claude Code you started yourself) are not.</p>
-{{else}}<ul class="hlanes" aria-label="The day, one line for each agent">
+{{end}}{{if .Off}}<div class="state"><h2>{{t .Lang "history.off.h"}}</h2><p>{{.Off}}</p></div>
+{{else if .Empty}}<p>{{t .Lang "history.empty"}}</p>
+<p class="label hist-note">{{t .Lang "history.onlyBridge"}}</p>
+{{else}}<ul class="hlanes" aria-label="{{t .Lang "history.lanes.aria"}}">
 <li class="hlane hlane-axis" aria-hidden="true"><span></span><span><span class="label" data-utc>UTC</span></span><svg class="hlane-ticks">{{range .Ticks}}<text x="{{.X}}%" y="70%" data-at="{{.At}}">{{.Label}}</text>{{end}}<text x="100%" y="70%" text-anchor="end"{{with .EndAt}} data-at="{{.}}"{{end}}>{{.End}}</text></svg></li>
-{{range .Lanes}}<li class="hlane">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hlane-who"><span class="sname">{{.Name}}</span>{{if .Where}}<span class="label">{{.Where}}</span>{{end}}</span><svg class="hlane-bar" role="img" aria-label="{{.Name}} over the day"><line class="tl-base" x1="0" y1="50%" x2="100%" y2="50%"/>{{range $.Ticks}}<line class="tl-base" x1="{{.X}}%" y1="0" x2="{{.X}}%" y2="100%"/>{{end}}{{range .Segs}}<svg x="{{.X}}%" width="{{.W}}%" height="100%"{{if .Now}} class="hseg-now"{{end}}><rect class="hseg-bg" width="100%" height="100%"/><rect class="{{.Class}}" width="100%" height="100%" rx="4"/>{{with .Words}}<text class="hseg-words" visibility="hidden" x="6" y="50%">{{.}}</text>{{end}}</svg>{{end}}</svg></li>
+{{range .Lanes}}<li class="hlane">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hlane-who"><span class="sname">{{.Name}}</span>{{if .Where}}<span class="label">{{.Where}}</span>{{end}}</span><svg class="hlane-bar" role="img" aria-label="{{t $.Lang "history.lane.aria" .Name}}"><line class="tl-base" x1="0" y1="50%" x2="100%" y2="50%"/>{{range $.Ticks}}<line class="tl-base" x1="{{.X}}%" y1="0" x2="{{.X}}%" y2="100%"/>{{end}}{{range .Segs}}<svg x="{{.X}}%" width="{{.W}}%" height="100%"{{if .Now}} class="hseg-now"{{end}}><rect class="hseg-bg" width="100%" height="100%"/><rect class="{{.Class}}" width="100%" height="100%" rx="4"/>{{with .Words}}<text class="hseg-words" visibility="hidden" x="6" y="50%">{{.}}</text>{{end}}</svg>{{end}}</svg></li>
 {{end}}</ul>
-<ol class="hevents" aria-label="What happened">
+<ol class="hevents" aria-label="{{t .Lang "history.events.aria"}}">
 {{range .Events}}<li><time class="hev-when" datetime="{{.WhenISO}}" data-loc="t">{{.When}}</time> {{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}<span>{{.Text}}</span>{{end}}</li>
 {{end}}</ol>
 {{with .More}}<p class="label">{{.}}</p>{{end}}{{end}}
 </section>
-{{with .Overview}}<details class="rest" id="since"><summary>Everything since the Bridge started</summary>{{template "overviewBody" .}}</details>
+{{with .Overview}}<details class="rest" id="since"{{with $.ContentEN}} lang="{{.}}"{{end}}><summary>Everything since the Bridge started</summary>{{template "overviewBody" .}}</details>
 {{end}}</main>
 {{if .Overview}}<script src="/dashboard.js"></script>
 {{end}}{{if .TimeScript}}<script src="/` + scriptTime + `"></script>
