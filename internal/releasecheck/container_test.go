@@ -455,6 +455,9 @@ func TestNoWorkflowBuildsOrPublishesTheContainer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if f == trialWorkflow {
+			continue // the one workflow that builds the image: TestTheTrialWorkflowBuildsForItsOwnRunnerOnly holds it
+		}
 		for _, bad := range []string{"cirak-container", "Containerfile", "docker push", "docker/build-push-action", "docker buildx", "ghcr.io/nevzatcirak"} {
 			if strings.Contains(src, bad) {
 				t.Errorf("%s mentions %q: the experimental container is not built or published by any workflow", f, bad)
@@ -464,6 +467,65 @@ func TestNoWorkflowBuildsOrPublishesTheContainer(t *testing.T) {
 	if strings.Contains(read(t, ".goreleaser.yaml"), "dockers") || strings.Contains(read(t, ".goreleaser.yaml"), "docker_manifests") {
 		t.Error(".goreleaser.yaml builds or publishes an image")
 	}
+}
+
+// trialWorkflow is the one workflow that builds the container image: the first install trial (DOCKER-6, D187).
+const trialWorkflow = ".github/workflows/first-install-trial.yml"
+
+// The trial builds the image and gives it a digest from a registry that lives and dies on the runner. It is the reviewed text byte for byte, a person starts it, it may write nothing and
+// has no secret, and nothing leaves the runner: every push names 127.0.0.1:5000.
+func TestTheTrialWorkflowBuildsForItsOwnRunnerOnly(t *testing.T) {
+	src := read(t, trialWorkflow)
+	if src != read(t, trialText) {
+		t.Errorf("%s is not %s byte for byte", trialWorkflow, trialText)
+	}
+	for _, p := range trialProblems(src) {
+		t.Error(p)
+	}
+	for name, change := range map[string][2]string{
+		"a push elsewhere":        {"docker push -q 127.0.0.1:5000/cirak:one", "docker push -q ghcr.io/x/cirak:one"},
+		"a push without its host": {"docker push -q 127.0.0.1:5000/cirak:two", "docker push -q x/cirak:two"},
+		"a second trigger":        {"  workflow_dispatch:\n", "  push:\n  workflow_dispatch:\n"},
+		"a write right":           {"  contents: read\n", "  contents: read\n  packages: write\n"},
+		"a job's own rights":      {"    timeout-minutes: 75\n", "    timeout-minutes: 75\n    permissions: write-all\n"},
+		"a secret":                {"RUNTIME_IMAGE: ${{ inputs.runtime_image }}", "RUNTIME_IMAGE: ${{ secrets.X }}"},
+		"a sign-in":               {"docker rm -f trial-registry", "docker login -u x"},
+	} {
+		bad := strings.Replace(src, change[0], change[1], 1)
+		if bad == src {
+			t.Errorf("%s: the text to change is not there", name)
+		} else if len(trialProblems(bad)) == 0 {
+			t.Errorf("%s is not seen", name)
+		}
+	}
+}
+
+// trialProblems says what in the trial's text could let something leave the runner.
+func trialProblems(src string) []string {
+	var out []string
+	var triggers []string
+	for _, l := range topBlock(src, "on:") {
+		if strings.HasPrefix(l, "  ") && !strings.HasPrefix(l, "   ") {
+			triggers = append(triggers, strings.TrimSpace(l))
+		}
+	}
+	if len(triggers) != 1 || triggers[0] != "workflow_dispatch:" {
+		out = append(out, fmt.Sprintf("the trial's triggers are %q, not workflow_dispatch alone", triggers))
+	}
+	if got := compact(topBlock(src, "permissions:")); got != "contents: read\n" || strings.Count(src, "permissions:") != 1 {
+		out = append(out, fmt.Sprintf("the trial's rights are %q (one block, contents: read, is the rule)", got))
+	}
+	for _, bad := range []string{"secrets.", "github.token", "GITHUB_TOKEN", "docker login", "docker buildx", "build-push-action", "ghcr.io"} {
+		if strings.Contains(src, bad) {
+			out = append(out, fmt.Sprintf("the trial mentions %q", bad))
+		}
+	}
+	for _, l := range strings.Split(src, "\n") {
+		if strings.Contains(l, "docker push") && !strings.HasPrefix(strings.TrimSpace(l), "docker push -q 127.0.0.1:5000/cirak:") {
+			out = append(out, fmt.Sprintf("the trial pushes elsewhere: %q", strings.TrimSpace(l)))
+		}
+	}
+	return out
 }
 
 func TestTheADRRecordsCC1AsBuiltWithItsQuestions(t *testing.T) {
