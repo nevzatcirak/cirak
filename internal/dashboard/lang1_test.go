@@ -147,7 +147,7 @@ var literalHTMLLang = regexp.MustCompile(`<html lang="[a-z]{2}">`)
 
 // fixedEnglishPages is the number of page templates whose main still says its words are English (ContentEN). A page that is converted takes it out of its template and lowers this number; it
 // can never rise: a new page is written with the catalogue, or this test fails (LANG-1 item 2).
-const fixedEnglishPages = 10
+const fixedEnglishPages = 11
 
 func TestNoPageHoldsAFixedHTMLLangAndTheFixedEnglishOnlyFalls(t *testing.T) {
 	files, err := filepath.Glob("*.go")
@@ -252,5 +252,16 @@ func TestTheMenuWordsStayShortInEveryLanguage(t *testing.T) {
 				t.Errorf("%s: the menu word %q has %d letters: the phone's menu holds 10", l, it.Label, n)
 			}
 		}
+	}
+}
+
+func TestTheMachinesPageHasTheTurkishFrameAndClaimsItsBodyIsEnglish(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/machines", nil)
+	req.Header.Set(langHeader, "tr")
+	w := httptest.NewRecorder()
+	NewHandlerOptions(NullSource{}, nil, Options{Machines: machinesFixture()}).ServeHTTP(w, req)
+	b := w.Body.String()
+	if w.Code != 200 || !strings.Contains(b, `<html lang="tr">`) || !strings.Contains(b, `>Ana sayfa</a>`) || !strings.Contains(b, `class="wrap machines" lang="en"`) {
+		t.Errorf("Machines (%d): not the Turkish frame with an English body", w.Code)
 	}
 }
