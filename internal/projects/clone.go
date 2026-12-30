@@ -63,7 +63,15 @@ const maxGitStderr = 4 << 10
 
 // ClassifyGitStderr reads the (capped) stderr of a failed git as one closed word, "" for a text that fits none. LC_ALL=C is set in CloneEnv, so the words are git's English ones.
 func ClassifyGitStderr(b []byte) string {
-	t := strings.ToLower(string(b))
+	// Only git's own lines are read: `fatal:` and `remote:`. An `error:` or `warning:` line can carry a file name that the repository chose.
+	var own []string
+	for _, ln := range strings.Split(string(b), "\n") {
+		ln = strings.ToLower(strings.TrimSpace(ln))
+		if strings.HasPrefix(ln, "fatal:") || strings.HasPrefix(ln, "remote:") {
+			own = append(own, ln)
+		}
+	}
+	t := strings.Join(own, "\n")
 	has := func(w ...string) bool {
 		for _, x := range w {
 			if strings.Contains(t, x) {
@@ -315,6 +323,8 @@ func (c *Cloner) gitFailed(dest, kind string, absentAtStart bool) *Error {
 	}
 	keyed := c.cfg.CredentialHelper != ""
 	switch {
+	case fetched(dest): // the clone reached the repository: nothing of the network or the key can be the reason now
+		return fail("UPSTREAM_FAILURE", "fetched_not_written", "It was fetched, but its files could not be written here"+left)
 	case kind == GitKindNetwork:
 		e := fail("UPSTREAM_FAILURE", "github_unreachable", "GitHub could not be reached; try again later"+left)
 		e.Retryable = true
@@ -327,6 +337,26 @@ func (c *Cloner) gitFailed(dest, kind string, absentAtStart bool) *Error {
 		return fail("UPSTREAM_FAILURE", "not_found", "GitHub cannot find it with the key for reading private projects: the name is wrong, or the key cannot read it"+left)
 	}
 	return fail("UPSTREAM_FAILURE", "clone_failed", "git clone failed"+left)
+}
+
+// fetched tells whether the clone got as far as the repository's refs (a remote-tracking ref or packed refs under dest/.git): git writes them after the objects arrived, so a later
+// failure (the checkout of a path this disk cannot hold) is not a failure of the network or the key.
+func fetched(dest string) bool {
+	found := false
+	_ = filepath.WalkDir(filepath.Join(dest, ".git", "refs", "remotes"), func(_ string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	if found {
+		return true
+	}
+	if b, err := os.ReadFile(filepath.Join(dest, ".git", "packed-refs")); err == nil && strings.Contains(string(b), " refs/remotes/") {
+		return true
+	}
+	return false
 }
 
 const maxGitConfigBytes = 64 << 10

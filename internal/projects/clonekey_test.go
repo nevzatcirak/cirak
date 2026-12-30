@@ -15,8 +15,8 @@ func TestGitStderrIsReadAsAClosedKind(t *testing.T) {
 	for want, texts := range map[string][]string{
 		GitKindLogin: {"fatal: could not read Username for 'https://github.com': terminal prompts disabled", "remote: Invalid username or password.\nfatal: Authentication failed for 'x'",
 			"remote: Bad credentials", "fatal: unable to access 'x': The requested URL returned error: 401"},
-		GitKindNotFound: {"remote: Repository not found.\nfatal: repository 'x' not found", "fatal: unable to access 'x': The requested URL returned error: 404", "error: 403", "remote: Permission to a/b.git denied to c."},
-		GitKindNetwork:  {"fatal: unable to access 'x': Could not resolve host: github.com", "fatal: unable to access 'x': Failed to connect to github.com port 443", "Connection timed out", "SSL certificate problem"},
+		GitKindNotFound: {"remote: Repository not found.\nfatal: repository 'x' not found", "fatal: unable to access 'x': The requested URL returned error: 404", "fatal: unable to access 'x': The requested URL returned error: 403", "remote: Permission to a/b.git denied to c."},
+		GitKindNetwork:  {"fatal: unable to access 'x': Could not resolve host: github.com", "fatal: unable to access 'x': Failed to connect to github.com port 443", "fatal: unable to access 'x': Connection timed out", "fatal: unable to access 'x': SSL certificate problem: unable to get local issuer certificate"},
 		"":              {"", "fatal: something nobody has seen", "fatal: early EOF", "error: RPC failed; curl 92 HTTP/2 stream 0 was not closed cleanly"},
 	} {
 		for _, tx := range texts {
