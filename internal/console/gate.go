@@ -33,6 +33,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // Header names the gate reads or writes.
@@ -44,6 +45,13 @@ const (
 	HeaderEmail = "X-Auth-Request-Email"
 	// HeaderOperator is the one header the gate sends upstream, for display only.
 	HeaderOperator = "X-Cirak-Operator"
+	// HeaderLang (LANG-1, D205) is the language of the page, "en" or "tr": the gate alone sees the cookie and Accept-Language, which the allowlist does not forward, so it reads them,
+	// chooses from the closed list (internal/i18n) and sends the one word. A value the client sends under this name is dropped with every other header.
+	HeaderLang = "X-Cirak-Lang"
+	// LangCookie is the cookie that holds a person's language ("en" or "tr", nothing else).
+	LangCookie = "cirak_lang"
+	// LangPath is the one route that sets it (LANG-1b, D209): a plain form of the account page, no script.
+	LangPath = "/account/language"
 )
 
 const (
@@ -349,7 +357,29 @@ func rewriteRequest(pr *httputil.ProxyRequest) {
 		}
 	}
 	hdr.Set(HeaderOperator, t.operator)
+	hdr.Set(HeaderLang, string(chooseLang(pr.In)))
 	out.Header = hdr
+}
+
+// chooseLang is the language of a request: its one language cookie, else its one Accept-Language, else English (the person's own setting has no store yet: DQ-LANG-1). More than one
+// cookie of the name, or more than one Accept-Language header, is read as none: a request that is not one browser's gives English.
+func chooseLang(r *http.Request) i18n.Lang {
+	cookie := ""
+	n := 0
+	for _, c := range r.Cookies() {
+		if c.Name == LangCookie {
+			n++
+			cookie = c.Value
+		}
+	}
+	if n != 1 {
+		cookie = ""
+	}
+	al := ""
+	if v := headerValues(r.Header, "Accept-Language"); len(v) == 1 {
+		al = v[0]
+	}
+	return i18n.Choose("", cookie, al)
 }
 
 // headerValues returns every value of the header name, whatever the case of the map key: a server canonicalises keys,
@@ -390,6 +420,10 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if onCode { // the code host serves the code surface and nothing else
 		g.serveCode(w, r, peer)
+		return
+	}
+	if r.Method == http.MethodPost && r.URL.Path == LangPath { // LANG-1b: the gate's own, with or without the write surface: it holds a cookie of the browser and nothing upstream
+		g.serveLang(w, r, peer)
 		return
 	}
 	if g.writeOn() && r.Method == http.MethodPost {

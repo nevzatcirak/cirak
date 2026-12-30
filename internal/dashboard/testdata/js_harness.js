@@ -33,6 +33,8 @@ class El {
   querySelectorAll(sel) { const out = []; const self = this; this.walk(function (e) { if (e !== self && match(e, sel)) { out.push(e); } }); return out; }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   get parentNode() { return this.parent; }
+  get lang() { return this.attrs['lang'] || ''; }
+  closest(sel) { for (let e = this; e; e = e.parent) { if (match(e, sel)) { return e; } } return doc.documentElement; } // the page's <html> when no element of the path has the attribute
   focus() { log.focus = (log.focus || 0) + 1; doc.activeElement = this; } // ADR-041 T5: a script that moves focus is seen
 }
 class Txt { constructor(t) { this.tagName = '#text'; this._t = String(t); this.parent = null; } get textContent() { return this._t; } }

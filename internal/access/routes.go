@@ -38,7 +38,8 @@ var WriteRows = map[string]Row{
 var OpenRoutes = map[string]bool{
 	"/health": true, "/api/state/health": true, "/signin": true, "/theme.js": true, "/dashboard.css": true, "/dashboard.js": true,
 	"/fonts/OFL.txt": true, "/fonts/schibsted-grotesk-latin-ext.woff2": true, "/fonts/schibsted-grotesk-latin.woff2": true,
-	"/login/test": true, "/login/on": true, "/login/off": true, "/login/link": true, "/login/link/confirm": true, "/login/unlink/{id}": true, "/login/settings": true,
+	"/account/language": true, // LANG-1b: the cookie of the person's own language; it holds nothing of a person's
+	"/login/test":       true, "/login/on": true, "/login/off": true, "/login/link": true, "/login/link/confirm": true, "/login/unlink/{id}": true, "/login/settings": true,
 }
 
 // RouteAllowed says person may use the route template on a thing of thingOwner. A static asset (/dashboard-*.js, /faces/*.svg) is open by its shape; every other template must be named.

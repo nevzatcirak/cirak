@@ -258,8 +258,8 @@ func (v *machinesPage) fillMachine(m MachineDetail) {
 	}
 }
 
-var machinesTemplate = template.Must(template.New("machines").Parse(`<!doctype html>
-<html lang="en">
+var machinesTemplate = template.Must(template.New("machines").Funcs(langFuncs).Parse(`<!doctype html>
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -268,8 +268,8 @@ var machinesTemplate = template.Must(template.New("machines").Parse(`<!doctype h
 <script src="/theme.js"></script>
 </head>
 <body>
-<a class="skip" href="#content">Skip to content</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap machines">
+<a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap machines"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 {{if .One}}<p class="back"><a href="/machines">Machines</a></p>
 <h1 id="h-main">{{.Name}}</h1>
