@@ -43,7 +43,7 @@ func TestV3TopBarShowsTheTokenBadgeWhenDueAndTheInstanceIsARowOfSettings(t *test
 		}
 	}
 	code, body, _ := getBody(t, h, "/settings")
-	if code != 200 || !strings.Contains(body, `<li id="set-bridge"><div class="srow"><span class="sname">This Bridge</span><span class="sval">bridge-a</span></div>`) || !strings.Contains(body, `id="set-token"`) || !strings.Contains(body, "Token expires in 52 min") {
+	if code != 200 || !strings.Contains(body, `<li id="set-bridge"><div class="srow"><span class="sname">This Bridge</span><span class="sval">bridge-a</span></div>`) || !strings.Contains(body, `id="set-token"`) || !regexp.MustCompile(`id="set-token"[^\n]*<span class="sname">Access token</span><span class="sval">52 minutes left</span>`).MatchString(body) { // CONSOLE-LIVE-28 item 6: days or minutes left, in words
 		t.Errorf("Settings lacks the Bridge and the token rows: %d", code)
 	}
 }
