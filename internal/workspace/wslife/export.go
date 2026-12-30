@@ -66,6 +66,8 @@ type manifest struct {
 	CreatedAt     string         `json:"createdAt"`
 	Files         []fileEntry    `json:"files"`
 	NotKept       []notKeptEntry `json:"not_kept"`
+	// Layout is the one word of a work tree that held no repository ("no_repository"); absent otherwise (FIX-NO-REPO-REMOVE, #2812).
+	Layout string `json:"layout,omitempty"`
 }
 
 // owner reports whether the file's owner is uid (a file system that does not say is not trusted).
@@ -207,6 +209,9 @@ func Export(ctx context.Context, dir string, id workspace.ID, src Source, maxByt
 			return ExportResult{}, ctx.Err()
 		}
 		var we *workspace.Error
+		if errors.As(err, &we) && we.Code == workspace.CodeUpstream && ExportFailedReason(we.Reason) {
+			return ExportResult{}, &workspace.Error{Code: we.Code, Reason: we.Reason} // FIX-NO-REPO-REMOVE: the part that failed, a closed word
+		}
 		if errors.As(err, &we) && we.Code == workspace.CodeForbidden && we.Reason != "" {
 			return ExportResult{}, &workspace.Error{Code: we.Code, Reason: we.Reason} // AGENT-ARCHIVE: a closed refusal (a code and a word, nothing else) is passed on as itself
 		}
@@ -219,7 +224,10 @@ func Export(ctx context.Context, dir string, id workspace.ID, src Source, maxByt
 	if nk.Stashes < 0 {
 		nk.Stashes = 0
 	}
-	m := manifest{FormatVersion: 1, Workspace: string(id), CreatedAt: now.UTC().Format(time.RFC3339), Files: files}
+	if nk.Layout != "" && nk.Layout != LayoutNoRepository {
+		nk.Layout = ""
+	}
+	m := manifest{FormatVersion: 1, Workspace: string(id), CreatedAt: now.UTC().Format(time.RFC3339), Files: files, Layout: nk.Layout}
 	if m.Files == nil {
 		m.Files = []fileEntry{}
 	}
@@ -328,6 +336,10 @@ func verifyAs(dir string, receipt string, dirUID, manifestUID, uid uint32) (NotK
 		}
 	}
 	var nk NotKept
+	if m.Layout != "" && m.Layout != LayoutNoRepository {
+		return NotKept{}, bad
+	}
+	nk.Layout = m.Layout
 	seen := map[string]bool{}
 	for _, e := range m.NotKept {
 		seen[e.What] = true
