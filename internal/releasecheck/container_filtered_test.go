@@ -41,8 +41,8 @@ func TestTheFilteredComposeFileHasTheFilterAsTheOnlyHolderOfTheDaemonsSocket(t *
 	}
 	for k := range m {
 		if strings.HasPrefix(k, "services.") {
-			if name := strings.SplitN(strings.TrimPrefix(k, "services."), ".", 2)[0]; name != "docker-filter" && name != "cirak" && name != "cirak-init" {
-				t.Errorf("a third service: %s", name)
+			if name := strings.SplitN(strings.TrimPrefix(k, "services."), ".", 2)[0]; name != "docker-filter" && name != "cirak" && name != "cirak-init" && name != "cirak-console" {
+				t.Errorf("a service nobody named: %s", name)
 			}
 		}
 	}
@@ -100,10 +100,20 @@ func TestTheFilteredComposeFileHasTheFilterAsTheOnlyHolderOfTheDaemonsSocket(t *
 	if !stateFilter {
 		t.Error("the filter does not read the state tree at its own host path, read-only")
 	}
-	for _, bad := range []string{"0.0.0.0", "privileged", "ports:", "network_mode: host", "pid: host"} {
+	for _, bad := range []string{"0.0.0.0", "privileged", "network_mode: host", "pid: host"} {
 		if strings.Contains(strings.ToLower(src), strings.ToLower(bad)) {
 			t.Errorf("the file has %q", bad)
 		}
+	}
+	// ports: only the console's one, bound to the loopback (the console service's own test says so); no other service publishes anything
+	nPorts := 0
+	for _, l := range strings.Split(src, "\n") {
+		if strings.TrimSpace(l) == "ports:" {
+			nPorts++
+		}
+	}
+	if nPorts != 1 {
+		t.Errorf("the file has %d ports: blocks, want the console's one", nPorts)
 	}
 	for _, l := range strings.Split(src, "\n") {
 		if !strings.HasPrefix(strings.TrimSpace(l), "#") && strings.Contains(l, "docker.sock") && !strings.Contains(l, "/run/cirak-ws/docker.sock") && !strings.Contains(l, "/run/cirak-filter/docker.sock") {
@@ -249,7 +259,7 @@ func TestTheDocsSayHowTheFirstStartGoesAndWhatOrdinaryDockerMustKnow(t *testing.
 	norm := func(p string) string { return strings.Join(strings.Fields(read(t, p)), " ") }
 	doc := norm("docs/deploy/CIRAK_CONTAINER.md")
 	for _, want := range []string{"## The first start (DOCKER-3)", "compose.filtered.yaml", ".env.example", "`cirak container-init`", "`cirak container-health`", "never printed", "ordinary Docker", "Docker Desktop",
-		"rootless", "volume mode", "docker compose exec cirak cirak connect", "No port is published", "the image's build and its publishing are not in this repository"} {
+		"rootless", "volume mode", "docker compose exec cirak cirak connect", "The Bridge publishes no port", "cirak-console", "127.0.0.1:${CIRAK_CONSOLE_PORT:-8444}", "the image's build and its publishing are not in this repository"} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("CIRAK_CONTAINER.md does not say %q", want)
 		}
@@ -434,5 +444,52 @@ func orderedCommand(m map[string]string, prefix string) []string {
 			return out
 		}
 		out = append(out, v)
+	}
+}
+
+// DOCKER-6 part 1 (task #2639): the console is a service of its own, with no reach to the daemon, published on the host's loopback only, with nothing a person has not been told about.
+func TestTheConsoleServiceHasNoDaemonReachIsClosedAndIsPublishedOnTheLoopbackOnly(t *testing.T) {
+	m, _ := filteredScalars(t)
+	vols := pathsUnder(m, "services.cirak-console.volumes[")
+	if len(vols) != 3 {
+		t.Errorf("the console's volumes: %v", vols)
+	}
+	for _, v := range vols {
+		if strings.Contains(v, "cirak-filter-sock") || strings.Contains(v, "docker.sock") || strings.Contains(v, "CIRAK_WS_SOCKET_DIR") || strings.Contains(v, "CIRAK_DATA") || strings.Contains(v, "cirak-state") {
+			t.Errorf("the console mounts what is the Bridge's or the daemon's: %s", v)
+		}
+	}
+	ro := false
+	for _, v := range vols {
+		ro = ro || v == "cirak-config:/etc/cirak:ro"
+	}
+	if !ro {
+		t.Error("the console does not hold the configuration read-only")
+	}
+	ports := pathsUnder(m, "services.cirak-console.ports[")
+	if len(ports) != 1 || !strings.HasPrefix(ports[0], "127.0.0.1:") || !strings.HasSuffix(ports[0], ":8444") {
+		t.Errorf("the console's ports: %v (127.0.0.1 only)", ports)
+	}
+	for _, other := range []string{"cirak", "cirak-init", "docker-filter"} {
+		if len(pathsUnder(m, "services."+other+".ports[")) != 0 {
+			t.Errorf("%s publishes a port", other)
+		}
+	}
+	if m["services.cirak-console.user"] != "65532:65532" || m["services.cirak-console.read_only"] != "true" {
+		t.Errorf("the console's user or root: %q %q", m["services.cirak-console.user"], m["services.cirak-console.read_only"])
+	}
+	if caps := pathsUnder(m, "services.cirak-console.cap_drop["); len(caps) != 1 || caps[0] != "ALL" {
+		t.Errorf("the console's capabilities: %v", caps)
+	}
+	if nn := pathsUnder(m, "services.cirak-console.security_opt["); len(nn) != 1 || nn[0] != "no-new-privileges:true" {
+		t.Errorf("the console's security options: %v", nn)
+	}
+	// the Bridge and the console share the sockets' volume and nothing else of each other's
+	sockets := false
+	for _, v := range pathsUnder(m, "services.cirak.volumes[") {
+		sockets = sockets || v == "cirak-console-run:/run/cirak-console"
+	}
+	if !sockets {
+		t.Error("the Bridge does not mount the sockets' volume")
 	}
 }

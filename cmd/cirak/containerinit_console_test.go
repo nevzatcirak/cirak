@@ -60,8 +60,8 @@ func TestTheFirstStartWritesTheConsolePartTheSecretAndTheDirectoriesOnlyWhenAske
 	if con["socket"] != filepath.Join(c.dir, "run", "dashboard.sock") || con["projects_socket"] != filepath.Join(c.dir, "run", "projects.sock") {
 		t.Errorf("sockets: %v", con)
 	}
-	if _, ok := con["workspaces_socket"]; ok {
-		t.Error("a workspaces socket without the workspace part")
+	if lc, _ := m["lifecycle"].(map[string]any); lc == nil || lc["config_file"] != filepath.Join(c.dir, "projects", "lifecycle.json") {
+		t.Errorf("lifecycle part: %v", m["lifecycle"])
 	}
 	if d, _ := m["dashboard"].(map[string]any); d == nil || d["socket"] != filepath.Join(c.dir, "run", "dashboard.sock") {
 		t.Errorf("dashboard part: %v", m["dashboard"])
@@ -81,7 +81,7 @@ func TestTheFirstStartWritesTheConsolePartTheSecretAndTheDirectoriesOnlyWhenAske
 	if strings.Contains(out+e, strings.TrimSpace(string(sec))) {
 		t.Error("the gate's secret is in the output")
 	}
-	for p, want := range map[string]os.FileMode{"gate.secret": 0o600, "pw": 0o700, "projects/clones": 0o700, "projects/registry": 0o700} {
+	for p, want := range map[string]os.FileMode{"gate.secret": 0o600, "projects/lifecycle.json": 0o600, "pw": 0o700, "projects/clones": 0o700, "projects/registry": 0o700} {
 		fi, err := os.Stat(filepath.Join(c.dir, p))
 		if err != nil || fi.Mode().Perm() != want {
 			t.Errorf("%s: %v %v, want %v", p, fi, err, want)
@@ -114,16 +114,21 @@ func readAll(t *testing.T, p string) []byte {
 // What it wrote is accepted by the program's own validators: `config check`, the console's start refusals (with the files it made, in their modes) and the projects' loader.
 func TestWhatTheFirstStartWritesForTheConsoleAndProjectsIsAcceptedByTheLoaders(t *testing.T) {
 	c := newCI(t)
-	tpl := filepath.Join(c.dir, "workspaces.json")
-	if err := os.WriteFile(tpl, []byte(`{"formatVersion":2,"templates":{}}`), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	ws := []string{"--with-workspaces", "--templates", tpl, "--state-dir", filepath.Join(c.dir, "ws"), "--artifact-dir", filepath.Join(c.dir, "art"), "--docker-host", "unix://" + filepath.Join(c.dir, "f.sock"), "--daemon-uid", "1005"}
-	if code, _, e := c.run(consoleArgs(c, ws...)); code != 0 {
+	if code, _, e := c.run(consoleArgs(c)); code != 0 {
 		t.Fatal(e)
 	}
-	if con, _ := readCfg(t, c)["console"].(map[string]any); con["workspaces_socket"] != filepath.Join(c.dir, "run", "workspaces.sock") {
-		t.Errorf("with the workspace part the console gets its socket: %v", con)
+	// with the workspace part too: the console still gets no workspaces socket (DQ-DOCKER-6-2: its start refuses while no harness listener is seen, and in a container nothing listens there)
+	w := newCI(t)
+	tpl := filepath.Join(w.dir, "workspaces.json")
+	if err := os.WriteFile(tpl, []byte(`{"formatVersion":2,"templates":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ws := []string{"--with-workspaces", "--templates", tpl, "--state-dir", filepath.Join(w.dir, "ws"), "--artifact-dir", filepath.Join(w.dir, "art"), "--docker-host", "unix://" + filepath.Join(w.dir, "f.sock"), "--daemon-uid", "1005"}
+	if code, _, e := w.run(consoleArgs(w, ws...)); code != 0 {
+		t.Fatal(e)
+	}
+	if con, _ := readCfg(t, w)["console"].(map[string]any); con["workspaces_socket"] != nil {
+		t.Errorf("a console.workspaces_socket was written: %v", con)
 	}
 	cfg := filepath.Join(c.dir, "config.json")
 	home := t.TempDir()
@@ -157,6 +162,10 @@ func TestWhatTheFirstStartWritesForTheConsoleAndProjectsIsAcceptedByTheLoaders(t
 	}
 	if len(pc.RemoteAllow) != 2 || pc.CloneRoot != filepath.Join(c.dir, "projects", "clones") {
 		t.Errorf("projects config: %+v", pc)
+	}
+	// onboarding is ON, not only allowed: the config check says the tool is registered (the clone root is a lifecycle root with the mode onboard)
+	if _, out := configCheckWith(t, env); !strings.Contains(out, "onboard_repository registered") {
+		t.Errorf("onboarding is not on:\n%s", out)
 	}
 }
 
