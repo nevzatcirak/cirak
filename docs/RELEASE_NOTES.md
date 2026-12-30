@@ -22,6 +22,12 @@ This part is written for the person who runs Cirak.
 
 **Merging from the console, when you have said it may be asked.** In a project's publishing settings you can set merging to **ask**. A request that waits for you shows on Home as one sentence ("All checks passed. The pull request changes 3 files in cirak."), with **Merge**, **See 3 files** and **Decline**; what Cirak checked is folded under "What Cirak checks". Pressing Merge makes Cirak check everything again, and it merges only if every check still holds. A request is good for 30 minutes and at most ten wait at once. **There is no "allow" level** (it is refused), and **Chat cannot make a merge request yet**: the console is ready for it, the Chat tool is not there.
 
+**The changed lines of a file.** On an agent's Changes tab a file opens to show the lines it changed, in the same rows as the drawing: removed lines in red, added lines in green. They are read when you open the file, from GitHub for a request that waits for your merge, or from the agent's own copy in its running workspace; nothing is stored, and they are never sent through Chat. A stopped workspace is not started to show them.
+
+**A first start in Docker, and a sign-in with your own password.** A new install can start Cirak for the first time in a container, and sign in to the console with a password of your own. This is for new installs only; an existing host changes nothing.
+
+**Ordinary Docker and Docker Desktop for workspaces.** Workspaces can also run on an ordinary Docker or Docker Desktop (a daemon that runs as root), with named volumes and no path of your computer named. It is a choice in the settings; the upgrade changes nothing for the Docker you use now.
+
 **A message can wait for an agent.** Chat can leave a message for an agent that is busy: it is sent when the agent has finished, or, if the run was interrupted or the Bridge restarted, it is held until Chat decides (send it now, or take it back). One message waits for each session, and a message lives 30 minutes. The text is kept only while it waits and is never written to the audit trail or shown in a session's status.
 
 **A stopped workspace says why it will not start.** When a start is refused because the server is short of room, the console writes the numbers ("The server has 9 GB free; starting this needs 2 GB.", or how many starts of the hour are used, or how many workspaces the server may have). A start needs `workspace.start_min_free_gib` GiB free (the default is 2; it is for Docker workspaces only). Before you press anything, Health has a row **Disk for workspaces**, Settings shows the **Server health** word, and every page shows a chip in the top bar when the room is short.
@@ -35,6 +41,7 @@ This part is written for the person who runs Cirak.
 - **The node form** (`server.role`: `node`, `node.listen`, `node.state_dir`) is in this release and is off: the default is `main`, which is Cirak as before. A node opens one page on its own computer (a setup code and a password) and nothing of the Bridge; connecting a node to a main Cirak is not there yet. `cirak config check` refuses every setting of the main form on a node.
 - **The Docker filter** (`cirak docker-filter`) and the **Kubernetes manifests** (`deploy/kubernetes/`) are first parts, experimental, and are used by nothing unless you start them yourself.
 - **Pairing another computer** is still off, with the settings of rc.27.
+- **Several users and your own machines** are built in parts and not switched on: Cirak is still for one person, and the parts for more people and for machines of your own are not used by anything yet.
 
 ### Going back to rc.27
 

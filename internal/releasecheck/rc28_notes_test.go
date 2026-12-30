@@ -42,6 +42,10 @@ func TestTheRc28PartIsForAPersonAndSaysTheWayUpAndBack(t *testing.T) {
 		"`server.role`", "`node.listen`", "`node.state_dir`", "`cirak docker-filter`", "`deploy/kubernetes/`", // off
 		"the switches file is not the shape the Bridge writes", "set merging back to off before you go back", // the way back, as the walk-up found it
 		"it refuses to start with them", "Chat cannot ask for a merge yet",
+		// NOTES-28b (task #2613): what came since
+		"**The changed lines of a file.**", "never sent through Chat", "A stopped workspace is not started to show them",
+		"**A first start in Docker, and a sign-in with your own password.**", "for new installs only; an existing host changes nothing",
+		"**Ordinary Docker and Docker Desktop for workspaces.**", "**Several users and your own machines** are built in parts and not switched on",
 	} {
 		if !strings.Contains(part, w) {
 			t.Errorf("the rc.28 part does not say %q", w)
