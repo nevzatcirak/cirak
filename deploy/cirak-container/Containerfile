@@ -10,7 +10,7 @@
 # Build (the context is empty, see .dockerignore; every base is given by the operator and pinned by digest, none is defaulted here):
 #   docker build -f Containerfile \
 #     --build-arg FETCH_IMAGE=<image with curl, tar, grep, sha256sum and cosign 3 or later>@sha256:<64 hex> \
-#     --build-arg RUNTIME_IMAGE=<minimal image>@sha256:<64 hex> \
+#     --build-arg RUNTIME_IMAGE=<an Alpine image: git is installed in it>@sha256:<64 hex> \
 #     --build-arg CIRAK_VERSION=<release tag, for example v0.3.0> -t cirak-experimental .
 
 ARG FETCH_IMAGE
@@ -49,6 +49,15 @@ ARG CIRAK_VERSION
 LABEL org.opencontainers.image.title="cirak" org.opencontainers.image.source="https://github.com/nevzatcirak/cirak" org.opencontainers.image.version="${CIRAK_VERSION}"
 # the image says it is a container: `cirak upgrade` then says what to do instead of replacing a binary of a read-only image (DOCKER-4, ADR-038 A17 7)
 ENV CIRAK_IN_CONTAINER=1
+# DOCKER-6 (the clone): the Bridge runs `git clone` and the seed's git in its own container (a closed environment, an argv of its own, no shell word, no credential in it), so the image has git. The runtime base
+# is an ALPINE image (pinned by digest as always) and git is installed from its own repositories at build time, after `apk upgrade`: a build takes what Alpine ships that day, and the way to update is to
+# build the image again. The step stops with a plain word when the base is not Alpine. git-remote-https (the clone of a public repository) must be there, or the build stops.
+RUN set -eu; \
+    test -x /sbin/apk || { echo "RUNTIME_IMAGE must be an Alpine image (it is where git comes from): there is no apk in it" >&2; exit 1; }; \
+    apk upgrade --no-cache; \
+    apk add --no-cache git; \
+    git --version; \
+    test -x /usr/libexec/git-core/git-remote-https
 COPY --from=fetch --chmod=0555 /dl/cirak /usr/local/bin/cirak
 # a named volume on a path that is absent from the image is created root-owned, so the numeric user could not write the state volume: the directory exists, owned by that user
 COPY --from=fetch --chown=65532:65532 /skel/cirak /var/lib/cirak
