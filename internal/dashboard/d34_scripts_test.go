@@ -123,6 +123,9 @@ func TestD34EachPageLoadsOnlyTheScriptsItNeeds(t *testing.T) {
 		default:
 			seen["core only"]++
 		}
+		if strings.Contains(body, "data-utc-day") { // CONSOLE-LIVE-28: the History day line is written in the reader's zone, also on a day with no events
+			want = append(want, "/"+scriptTime)
+		}
 		got := scriptSrcs(body)
 		if strings.Join(got, " ") != strings.Join(want, " ") {
 			t.Errorf("%s loads %v, want %v", name, got, want)
