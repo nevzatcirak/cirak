@@ -127,7 +127,9 @@ func TestTheBridgesOwnSwitchIsOnAPageOfItsOwnWithTheTwoStatementsInShortWords(t 
 	if strings.Contains(free, `id="pub-one-repo"`) {
 		t.Error("the statements are asked where no program shares the user")
 	}
-	_, off := getProjects(t, pubKeyModel(), "/settings/publishing/on")
+	on := pubKeyModel()
+	on.Publish.SameUser = true // the statements are asked only to turn on, even where a program shares the user
+	_, off := getProjects(t, on, "/settings/publishing/on")
 	if !strings.Contains(off, `<h1 id="h-main">Turn off for the whole Cirak</h1>`) || !strings.Contains(off, `data-on="1"`) || strings.Contains(off, `id="pub-one-repo"`) {
 		t.Error("turning off asks the statements again, or the page cannot turn off")
 	}
