@@ -436,7 +436,7 @@ func TestTheReaderRefusesAListOfAgentsTheHelperCouldNotHaveWritten(t *testing.T)
 	}
 }
 
-// FIX-OLD-REMOVE (#2760): a workspace made before the download cache has no `cache` directory, and none of the three helpers reads it. An ABSENT cache does not refuse; one that exists and is
+// FIX-OLD-REMOVE (#2760): a workspace made before the download cache has no `cache` directory, and none of the three helpers (export, bundle, agent archive) reads it. An ABSENT cache does not refuse; one that exists and is
 // not as the Bridge pinned it (a link, another owner, a file) still does; work and claude stay required.
 func TestAWorkspaceMadeBeforeTheCacheIsExportedAndBundledAndArchivedAndABadCacheStillRefuses(t *testing.T) {
 	read := func(r *execRig) {
@@ -450,6 +450,16 @@ func TestAWorkspaceMadeBeforeTheCacheIsExportedAndBundledAndArchivedAndABadCache
 	cachePath := func(r *execRig) string { return filepath.Join(r.p.cfg.StateDir, string(wsA), CacheDirName) }
 	bundle := func(r *execRig) error {
 		_, err := r.p.Bundle(context.Background(), wsA, "a1", "-", 50, func(string) error { return nil })
+		return err
+	}
+	// The third helper (agentarchive.go, A's P2 in #2763): the export of one agent, under the mark of its archive.
+	agent := func(r *execRig) error {
+		end, err := r.p.BeginAgentArchive(context.Background(), wsA, "a1")
+		if err != nil {
+			t.Fatalf("the agent's mark: %v", err)
+		}
+		defer end()
+		_, err = r.p.AgentSource("a1", 4242).Export(context.Background(), wsA, func(wslife.Item) error { return nil })
 		return err
 	}
 	for name, mod := range map[string]func(r *execRig){
@@ -473,6 +483,12 @@ func TestAWorkspaceMadeBeforeTheCacheIsExportedAndBundledAndArchivedAndABadCache
 		if err := bundle(r); refused(err) != wantRefused {
 			t.Errorf("bundle, cache %s: %v", name, err)
 		}
+		r = stoppedExportRig(t)
+		read(r)
+		mod(r)
+		if err := agent(r); refused(err) != wantRefused || (!wantRefused && err != nil) {
+			t.Errorf("agent archive, cache %s: %v", name, err)
+		}
 	}
 	for _, d := range []string{"work", "claude"} { // these two stay required
 		r := stoppedExportRig(t)
@@ -480,6 +496,12 @@ func TestAWorkspaceMadeBeforeTheCacheIsExportedAndBundledAndArchivedAndABadCache
 		delete(r.fs.files, filepath.Join(r.p.cfg.StateDir, string(wsA), d))
 		if _, _, err := exportAll(r, 1000); !refused(err) {
 			t.Errorf("export without %s: %v", d, err)
+		}
+		r = stoppedExportRig(t)
+		read(r)
+		delete(r.fs.files, filepath.Join(r.p.cfg.StateDir, string(wsA), d))
+		if err := agent(r); !refused(err) {
+			t.Errorf("agent archive without %s: %v", d, err)
 		}
 	}
 }

@@ -278,3 +278,21 @@ func TestThePageSaysARemovalIsRunningOrWasGivenBack(t *testing.T) {
 		t.Error("a note with none to say")
 	}
 }
+
+// FIX-2761 (A's P3 in #2763): the three words of a failed removal's step are in the page script, whatever the host: the behaviour test above needs node and skips without it, so a
+// mutant that drops a word survived on a host without node. This one reads the embedded script and needs nothing. (The file is at its byte cap, D112: the test is in the test file.)
+func TestTheRemoveScriptHasTheSentenceOfEveryStepOfAFailedRemoval(t *testing.T) {
+	b, err := assets.ReadFile("assets/" + scriptWorkspaces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for word, sentence := range map[string]string{
+		"export_failed":  "No export could be made.",
+		"archive_failed": "Sessions did not archive.",
+		"record_failed":  "The record was not written.",
+	} {
+		if !strings.Contains(string(b), word+": '"+sentence+"'") {
+			t.Errorf("the script has no sentence for %s", word)
+		}
+	}
+}
