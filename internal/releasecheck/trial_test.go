@@ -195,3 +195,25 @@ func TestTheTrialReadsTheTokenWhereTheComposeFilesKeepIt(t *testing.T) {
 		t.Error("the trial's image skeleton lacks the token's directory the Containerfile copies")
 	}
 }
+
+// FIX-2672 (D204): the console and the Bridge have a certificate each. The trial pins the console (localhost:8444) with the console's and the connector's endpoint (10.30.0.2:8443) with the Bridge's, and
+// never reads the old shared path.
+func TestTheTrialPinsTheConsoleAndTheBridgeEachByItsOwnCertificate(t *testing.T) {
+	src := read(t, trialText)
+	if strings.Contains(src, "/etc/cirak/tls.crt") {
+		t.Error("the trial reads the old shared certificate path /etc/cirak/tls.crt")
+	}
+	for _, want := range []string{`"$(c ps -q cirak-console)":/etc/cirak/console-tls.crt`, `"$(c ps -q cirak)":/etc/cirak-token/tls.crt`, `--cacert "$TRIAL/console-tls.crt" --resolve localhost:8444:127.0.0.1`, `openssl x509 -in "$TRIAL/bridge-tls.crt" -pubkey`} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the trial lacks %q", want)
+		}
+	}
+	for _, l := range strings.Split(src, "\n") {
+		if strings.Contains(l, "localhost:8444") && strings.Contains(l, "--cacert") && !strings.Contains(l, "console-tls.crt") {
+			t.Errorf("the console is pinned with another certificate: %s", l)
+		}
+		if strings.Contains(l, "openssl x509") && !strings.Contains(l, "bridge-tls.crt") {
+			t.Errorf("the Bridge is pinned with another certificate: %s", l)
+		}
+	}
+}

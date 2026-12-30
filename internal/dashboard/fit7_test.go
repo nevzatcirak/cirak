@@ -81,13 +81,11 @@ func TestFit7WorkspacesIsAtTheFootOfTheListPageOnly(t *testing.T) {
 	}
 }
 
-func TestFit7WhereTheStartOfARunIsNotKnownNoMinutesAreWritten(t *testing.T) {
+func TestFit7AProjectRowSaysMinutesWhereTheStartIsKnown(t *testing.T) {
 	b := fitGet(fitHandler(), "/projects/cirak")
-	if regexp.MustCompile(`\d+ min`).MatchString(b[strings.Index(b, `<ul class="arows"`):]) || !strings.Contains(b, `<span class="sval">Working</span>`) {
-		t.Error("a project row says minutes, or not Working")
-	}
-	if h := fitGet(fitHandler(), "/"); regexp.MustCompile(`\d+ min`).MatchString(h) {
-		t.Error("Home says minutes")
+	rows := b[strings.Index(b, `<ul class="arows"`):]
+	if n := len(regexp.MustCompile(`<span class="sval">\d+ min</span>`).FindAllString(rows, -1)); n != 1 || !strings.Contains(rows, `<span class="sval">14 min</span>`) {
+		t.Errorf("%d rows say minutes, want 1 (Kindi's 14 min)", n)
 	}
 }
 

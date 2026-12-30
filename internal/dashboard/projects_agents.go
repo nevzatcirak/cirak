@@ -22,6 +22,8 @@ type ProjectAgentRow struct {
 	Name, Directory, Branch string
 	Running                 bool
 	LastRun                 time.Time
+	// RunStarted (HOME-MINUTES) is when the run that works now began, as far as the source can tell cheaply; zero when it is not known. It is read only for an agent that Running says works.
+	RunStarted time.Time
 	// Title (CONSOLE-S3b) is the title of the agent's last job, the one Chat gave (`title` of create_session): a few plain words, never a prompt's text. "" when the source has none.
 	Title string
 }
@@ -148,6 +150,9 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool, now time.
 			switch {
 			case a.Running: // no minutes: the model has no start of a run, and reading a session for each row is a long read (CONSOLE-FIT-7; the agent's own page has the minutes)
 				av.Right = "Working"
+				if w := runWords(a.RunStarted, now); w != "" {
+					av.Right = w
+				}
 			case !a.LastRun.IsZero() && a.LastRun.UTC().Format("2006-01-02") == now.UTC().Format("2006-01-02"):
 				av.Right = "Done"
 			default:

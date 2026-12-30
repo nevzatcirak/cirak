@@ -155,10 +155,10 @@ func (d *dash) openChangedFile(ctx context.Context, v *agentPageView, wsID, agen
 		f.Commit = h[:7]
 	}
 	if f.Commit != "" {
-		if f.Commit == v.Merge.Commit {
-			v.Merge.Shown = "The lines of an open file are as pushed, the commit Merge brings." // said in "What Cirak checks", not on the page
-		} else {
+		if f.Commit != v.Merge.Commit {
 			f.Differs = true
+		} else if a.Word == "" { // R-FIT10-D P3-3: only when lines are shown; an answer with none says nothing of lines
+			v.Merge.Shown = "The lines of an open file are as pushed, the commit Merge brings." // said in "What Cirak checks", not on the page
 		}
 	}
 	if a.Word != "" {
@@ -216,7 +216,11 @@ func (d *dash) fillChangedLines(f *changedFileView, a ChangedLinesAnswer) {
 	}
 	f.Lines = changedRows(lines)
 	if hidden > 0 {
-		f.Notes = append(f.Notes, agentCount(hidden, "line holds", "lines hold")+" a value that looks like a secret; it is hidden and shows as "+redactedText+". Open the file in VS Code to see it.")
+		shows := " and shows as " + redactedText
+		if !markerShown(f.Lines) { // R-FIT10-D P3-2: a value only in a hunk header stands in a gap nobody sees: the note does not point at a marker that is not on the page
+			shows = ""
+		}
+		f.Notes = append(f.Notes, agentCount(hidden, "line holds", "lines hold")+" a value that looks like a secret; it is hidden"+shows+". Open the file in VS Code to see it.")
 	}
 	if long > 0 {
 		f.Notes = append(f.Notes, agentCount(long, "line is", "lines are")+" longer than 1,000 characters and cut.")
@@ -227,6 +231,16 @@ func (d *dash) fillChangedLines(f *changedFileView, a ChangedLinesAnswer) {
 	case a.Cut:
 		f.Notes = append(f.Notes, "The rest of this file's changes is not shown.")
 	}
+}
+
+// markerShown says whether a row of the page carries the redaction marker as text (a gap's words are read aloud only).
+func markerShown(rows []changedLine) bool {
+	for _, r := range rows {
+		if !r.Gap && strings.Contains(r.Text, redactedText) {
+			return true
+		}
+	}
+	return false
 }
 
 // redactPatch replaces every match of the dashboard's rules and of the e-mail rule; a match that spans lines becomes one marker per line, each after the line's own diff sign, so that the

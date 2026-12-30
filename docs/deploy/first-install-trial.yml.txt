@@ -123,7 +123,7 @@ jobs:
           grep -q '^3 install: ok' "$TRIAL/stages" || { echo "4 sign-in: BLOCKED: it needs the install (stage 3)" >> "$TRIAL/stages"; exit 0; }
           cd "$TRIAL/way"
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
-          docker cp "$(c ps -q cirak)":/etc/cirak/tls.crt - | tar -xO > "$TRIAL/tls.crt"
+          docker cp "$(c ps -q cirak-console)":/etc/cirak/console-tls.crt - | tar -xO > "$TRIAL/console-tls.crt"
           # the one-time setup code is in the log of the console (five groups of four)
           code=""
           for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -135,7 +135,7 @@ jobs:
           umask 077
           openssl rand -hex 16 > "$TRIAL/password"
           base=https://localhost:8444
-          cu() { curl -sS --cacert "$TRIAL/tls.crt" --resolve localhost:8444:127.0.0.1 "$@"; }
+          cu() { curl -sS --cacert "$TRIAL/console-tls.crt" --resolve localhost:8444:127.0.0.1 "$@"; }
           cu "$base/login/password" > "$TRIAL/page.html"
           csrf="$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' "$TRIAL/page.html" | head -1)"
           [ -n "$csrf" ] || { echo "4 sign-in: BLOCKED: the sign-in page has no form (no csrf field)" >> "$TRIAL/stages"; exit 0; }
@@ -153,7 +153,8 @@ jobs:
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
           docker cp "$(c ps -q cirak)":/etc/cirak-token/token - | tar -xO > "$TRIAL/token"
           chmod 0600 "$TRIAL/token"
-          pin="$(openssl x509 -in "$TRIAL/tls.crt" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64)"
+          docker cp "$(c ps -q cirak)":/etc/cirak-token/tls.crt - | tar -xO > "$TRIAL/bridge-tls.crt"
+          pin="$(openssl x509 -in "$TRIAL/bridge-tls.crt" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64)"
           # the connector's own way in: the Bridge's address, pinned to the key of the certificate the first start made, with the token
           mcp() { # mcp <id> <json-rpc body> [session id]: the body of the answer on stdout
             curl -sS -k --pinnedpubkey "sha256//$pin" --resolve cirak.example.com:8443:10.30.0.2 -D "$TRIAL/hdr.$1" \
@@ -178,7 +179,7 @@ jobs:
           set -eu
           cd "$TRIAL/way"
           if ! grep -q '^5 project: ok' "$TRIAL/stages"; then echo "6 workspace: BLOCKED: it needs a project (stage 5)" >> "$TRIAL/stages"; exit 0; fi
-          pin="$(openssl x509 -in "$TRIAL/tls.crt" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64)"
+          pin="$(openssl x509 -in "$TRIAL/bridge-tls.crt" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64)"
           sid="$(cat "$TRIAL/sid")"
           curl -sS -k --pinnedpubkey "sha256//$pin" --resolve cirak.example.com:8443:10.30.0.2 -H "Authorization: Bearer $(cat "$TRIAL/token")" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
             -H "Mcp-Session-Id: $sid" -d '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"create_session","arguments":{"project":"hello","title":"trial","idempotency_key":"trial-create-0001"}}}' https://cirak.example.com:8443/mcp > "$TRIAL/create.out" || true
@@ -216,7 +217,7 @@ jobs:
           [ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$two")" = v0.0.2 ]
           # the person's own password still signs them in after the upgrade
           base=https://localhost:8444
-          cu() { curl -sS --cacert "$TRIAL/tls.crt" --resolve localhost:8444:127.0.0.1 "$@"; }
+          cu() { curl -sS --cacert "$TRIAL/console-tls.crt" --resolve localhost:8444:127.0.0.1 "$@"; }
           csrf="$(cu "$base/login/password" | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' | head -1)"
           cu -o /dev/null -c "$TRIAL/jar2" -H "Origin: $base" -H 'Sec-Fetch-Site: same-origin' --data-urlencode "csrf=$csrf" --data-urlencode "password@$TRIAL/password" "$base/login/password" || true
           [ "$(cu -o /dev/null -w '%{http_code}' -b "$TRIAL/jar2" "$base/" || true)" = 200 ]
