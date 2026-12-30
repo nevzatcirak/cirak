@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/profiles"
@@ -18,9 +19,13 @@ func checkWorkspacesSocket(rep *report, env func(string) string, uid int, read f
 		rep.refuse("console.workspaces_socket is set but workspace.provider is not docker: there is no workspace to start or stop")
 		return
 	}
-	word, detail := prodExtensionsGate(env, uid, read)()
+	word, detail := prodWorkspacesGate(env, uid, read, containerPID)()
 	switch word {
 	case extensionsGateOK:
+		if strings.HasPrefix(detail, "in a container") { // DOCKER-7: the sure answer of a container Bridge
+			rep.ok("console.workspaces_socket: %s", detail)
+			break
+		}
 		rep.ok("console.workspaces_socket: the harness listener runs under another user than the Bridge")
 	case gateSameUser:
 		rep.refuse("console.workspaces_socket: %s (same user, ADR-040 3.1)", detail)

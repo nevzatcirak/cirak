@@ -40,8 +40,10 @@ type WorkspaceRow struct {
 	Profile        string
 	ProfileVersion int
 	ProfileStale   bool
-	Preparing      bool     // the first-open toolchain installer is running (ADR-038 A11 slice 2 (b))
-	ProfileFiles   []string // names only
+	Preparing      bool // the first-open toolchain installer is running (ADR-038 A11 slice 2 (b))
+	// Editor (D212): the browser editor can open for THIS workspace: the Bridge's relay is on and the template has apps.code_server. Without it the page draws no editor button.
+	Editor       bool
+	ProfileFiles []string // names only
 }
 
 // WorkspacesModel is what a source of the pages returns, newest use first.

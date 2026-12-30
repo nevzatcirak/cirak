@@ -782,11 +782,17 @@ main.wrap:has(.agent-top) { padding-top: 0; margin-top: 0; }
 
 .who { display: none; align-items: center; gap: var(--space-3); min-height: 44px; margin-left: auto; color: var(--text); }
 .who-name { font-size: 0.9375rem; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.who-sq { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 4px; background: var(--primary); color: var(--on-primary); font-size: 0.8125rem; font-weight: 600; }
+.who-sq { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 4px; background: var(--tint-info); color: var(--text); font-size: 0.8125rem; font-weight: 600; }
+.account .who-sq { background: var(--surface); }
+.facts .srow { min-height: 40px; }
+.facts .sname { font-weight: 400; color: var(--text-muted); }
+.facts .sval { color: var(--text); font-size: 1rem; }
+.acts { margin-top: var(--space-5); }
 .who-big { width: 64px; height: 64px; font-size: 1.5rem; flex: none; }
 body:has(.home) .who { display: flex; }
 @media (min-width: 60rem) { .who { display: flex; } }
-.home-say { background: var(--surface-low); padding: var(--space-3) var(--space-4) var(--space-1); margin: var(--space-4) 0; }
+.home-say { background: var(--surface-low); padding: var(--space-3) var(--space-4) 0; margin: var(--space-4) 0; }
+.home-say .btn { margin: var(--space-3) 0 var(--space-4); }
 .home-say-h { margin: 0; font-size: 1rem; font-weight: 600; }
 .home-say-text { margin: var(--space-1) 0 0; color: var(--text-muted); }
 .home--quiet h1 { max-width: none; font-size: min(2.125rem, 8.6vw); margin-bottom: var(--space-2); }
@@ -806,3 +812,15 @@ body:has(.home) .who { display: flex; }
   .hq-right { flex: 1 1 400px; max-width: 35rem; gap: var(--space-6); }
   .home--quiet h1 { font-size: 50px; line-height: 1.05; margin-bottom: var(--space-3); }
 }
+
+/* PUBLISH-PAGE (#2713): the key rows and switches of Settings > GitHub */
+.sub { display: block; font-weight: 400; font-size: var(--fs-0); color: var(--text-muted); }
+.srow input[type="checkbox"] { flex: none; width: var(--space-5); height: var(--space-5); margin: 0; accent-color: var(--primary); }
+.callout { background: var(--surface); padding: var(--space-3) var(--space-4); margin: 0 0 var(--space-4); }
+.quiet { font: inherit; background: none; border: 0; padding: 0; min-height: var(--hit); color: var(--primary); text-decoration: underline; cursor: pointer; }
+.lnk, .rest--link > summary { color: var(--primary); font-weight: 500; text-decoration: none; }
+.rest--link { margin-top: var(--space-3); border-top: 0; }
+#pub-result:empty { margin: 0; }
+.srow .btn { flex: none; white-space: nowrap; }
+.pform .field > label.check { display: flex; align-items: flex-start; gap: var(--space-3); font-weight: 400; }
+.check input { flex: none; width: var(--space-5); height: var(--space-5); margin: 0; accent-color: var(--primary); }

@@ -9,7 +9,7 @@
  "frame.account": "Hesabınız, {0}",
  "time.today": "bugün",
  "time.yesterday": "dün",
- "time.yourtime": "sizin saatinizle {0} – {1}",
+ "time.yourtime": "saatinizle {0} – {1}",
  "dur.under": "bir saniyeden az",
  "dur.s": "{0} sn",
  "dur.min": "{0} dk",
@@ -43,16 +43,17 @@
  "home.finishedToday": "Bugün bitenler",
  "home.finishedLast": "En son bitenler",
  "home.ready": "Devam etmeye hazır",
+ "home.ready.more": "{0} tane daha hazır.",
  "home.say.h": "Chat'ten bir iş başlatın",
- "home.say.copy": "Bu cümleyi kopyala",
+ "home.say.copy": "Bu cümleyi kopyalayın",
  "home.say": "{0} projesinde {1} ajanından neyin yarım kaldığını anlatmasını iste.",
  "home.noagents": "Henüz hiçbir ajan çalışmadı. Chat'ten başlatın: projelerinizden birinde bir ajana iş vermesini isteyin, ajan burada görünür.",
  "home.status.look": "Sunucuya bakılması gerekiyor: Sunucu sağlığı",
  "home.status.unread": "Sunucu şu an okunamadı",
- "home.status.fine": "Sunucu iyi",
+ "home.status.fine": "Sunucu sorunsuz",
  "home.status.agents": {
-  "one": "Sunucu iyi, {n} ajan hazır",
-  "other": "Sunucu iyi, {n} ajan hazır"
+  "one": "Sunucu sorunsuz, {n} ajan hazır",
+  "other": "Sunucu sorunsuz, {n} ajan hazır"
  },
  "home.title": "Genel bakış - Cirak",
  "state.asleep": "Uyuyor",
@@ -73,7 +74,7 @@
  "month.11": "Kas",
  "month.12": "Ara",
  "account.lang.h": "Dil ve saat",
- "account.lang.pick": "Bu sayfanın dili. Seçiminiz bu tarayıcıda kalır.",
+ "account.lang.pick": "Konsolun dili. Seçiminiz bu tarayıcıda kalır.",
  "account.lang.en": "English",
  "account.lang.tr": "Türkçe",
  "account.lang.auto": "Tarayıcımın dilini kullan",
@@ -81,5 +82,5 @@
  "time.ago.s": "{0} sn önce",
  "time.ago.min": "{0} dk önce",
  "time.ago.h": "{0} sa önce",
- "time.ago.d": "{0} g önce"
+ "time.ago.d": "{0} gün önce"
 }

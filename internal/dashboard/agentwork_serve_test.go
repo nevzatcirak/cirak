@@ -42,8 +42,8 @@ func TestFit2Serve(t *testing.T) {
 	}
 	src := &fit2Models{fakeSource: &fakeSource{rows: rows}, models: models, ids: map[string]string{rows[0].ID: "kindi", rows[1].ID: "hopper"}}
 	ws := &fakeWorkspaces{model: WorkspacesModel{ActionsOn: true, Rows: []WorkspaceRow{
-		{ID: fit2WS, Name: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true},
-		{ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Name: "login-keycloak-stuck-worker", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true}}}}
+		{ID: fit2WS, Name: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true, Editor: true},
+		{ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Name: "login-keycloak-stuck-worker", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true, Editor: true}}}}
 	link := func(id string) (string, bool) { return "https://code.example/w/" + id + "/", true }
 	// CONSOLE-FIT-3: a request of MRG-2 waits for Hopper, so its Changes tab has the card
 	asks := []ProjectMergeAsk{{Project: "cirak", Request: "0123456789abcdef0123456789abcdef", Workspace: "stuck-worker", Agent: "hopper", Title: "Stop a second Cirak before it touches the running one",
