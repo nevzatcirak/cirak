@@ -3,6 +3,7 @@ package egressproxy
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net"
@@ -300,5 +301,49 @@ func TestTheAllowListReadsFromItsEnvironmentForm(t *testing.T) {
 		if _, err := ParseAllowEnv(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+}
+
+// D195 (3) (task #2603, DQ-K8S-5): a proxy given a password serves only the workspace that holds it. Every request without the exact credential is answered 407 and nothing
+// is resolved or dialled: a workspace that reaches another workspace's proxy on the network still cannot use its allow list.
+func TestAProxyWithAPasswordServesOnlyTheWorkspaceThatHoldsIt(t *testing.T) {
+	pw := strings.Repeat("ab", 32)
+	e := newEnv(t, public, func(c *Config) { c.Password = pw })
+	basic := func(user, pass string) string {
+		return "Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+pass)) + "\r\n"
+	}
+	req := func(extra string) string {
+		return "CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: api.anthropic.com:443\r\n" + extra + "\r\n"
+	}
+	for name, extra := range map[string]string{
+		"no credential":       "",
+		"another password":    basic("cirak", strings.Repeat("cd", 32)),
+		"a prefix of it":      basic("cirak", pw[:63]),
+		"another user":        basic("root", pw),
+		"not basic":           "Proxy-Authorization: Bearer " + pw + "\r\n",
+		"basic not in base64": "Proxy-Authorization: Basic cirak:" + pw + "\r\n",
+		"the password twice":  basic("cirak", pw+pw),
+		"a plain GET with it": "",
+	} {
+		r := req(extra)
+		if name == "a plain GET with it" {
+			r = "GET http://api.anthropic.com/ HTTP/1.1\r\nHost: api.anthropic.com\r\n" + basic("cirak", "x") + "\r\n"
+		}
+		if line, _, _ := e.raw(t, r); !strings.HasPrefix(line, "HTTP/1.1 407") {
+			t.Errorf("%s: %q", name, line)
+		}
+	}
+	if len(e.resolved) != 0 || e.dials() != 0 {
+		t.Fatalf("a request without the credential resolved %v or dialled %d", e.resolved, e.dials())
+	}
+	if line, _, _ := e.raw(t, req(basic("cirak", pw))); line != "HTTP/1.1 200 Connection Established" {
+		t.Errorf("the workspace's own credential: %q", line)
+	}
+	// the other refusals still hold behind the credential
+	if line, _, _ := e.raw(t, "CONNECT evil.example:443 HTTP/1.1\r\nHost: evil.example:443\r\n"+basic("cirak", pw)+"\r\n"); !strings.HasPrefix(line, "HTTP/1.1 403") {
+		t.Errorf("a name not in the list with the credential: %q", line)
+	}
+	if _, err := New(Config{Allow: []string{"github.com"}, Password: "short"}); err == nil {
+		t.Error("a short password accepted")
 	}
 }

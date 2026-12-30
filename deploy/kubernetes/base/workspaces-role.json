@@ -34,7 +34,8 @@
         "pods/exec"
       ],
       "verbs": [
-        "create"
+        "create",
+        "get"
       ]
     }
   ]

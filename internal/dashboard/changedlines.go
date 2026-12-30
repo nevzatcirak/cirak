@@ -75,8 +75,49 @@ type changedFileView struct {
 	Sentence string
 	Commit   string
 	Own      bool // the lines are of the agent's own copy as it is now (way A), not of a pull request
-	Lines    []diffLine
+	Lines    []changedLine
 	Notes    []string
+	Differs  bool // the lines are of a commit other than the one Merge brings: the page says so (CONSOLE-FIT-10)
+}
+
+// changedLine is one row of the open file: the sign in a column of its own (empty for a line without one, which keeps the column), the text, and for the line "@@ ..." between two pieces no
+// text at all: a gap, with the place in words for a screen reader only (CONSOLE-FIT-10).
+type changedLine struct {
+	Class, Mark, Text, Words string
+	Gap                      bool
+}
+
+var hunkRe = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$`)
+
+// hunkWords is the place of a piece in words: "Changes from line 12, in func main() {".
+func hunkWords(l string) string {
+	m := hunkRe.FindStringSubmatch(l)
+	if m == nil {
+		return "Another piece of the changes"
+	}
+	w := "Changes from line " + m[1]
+	if m[2] != "" {
+		w += ", in " + m[2]
+	}
+	return w
+}
+
+// changedRows turns the split patch into rows: the sign leaves the text, a context line loses its one leading space, an "@@" line becomes a gap.
+func changedRows(lines []diffLine) []changedLine {
+	out := make([]changedLine, 0, len(lines))
+	for _, l := range lines {
+		switch {
+		case l.Class == "ln hunk" && strings.HasPrefix(l.Text, "@@"):
+			out = append(out, changedLine{Class: "ln gap", Gap: true, Words: hunkWords(l.Text)})
+		case l.Class == "ln add":
+			out = append(out, changedLine{Class: l.Class, Mark: "+", Text: strings.TrimPrefix(l.Text, "+")})
+		case l.Class == "ln del":
+			out = append(out, changedLine{Class: l.Class, Mark: "−", Text: strings.TrimPrefix(l.Text, "-")})
+		default:
+			out = append(out, changedLine{Class: l.Class, Mark: " ", Text: strings.TrimPrefix(l.Text, " ")})
+		}
+	}
+	return out
 }
 
 // changedLinesIndex reads the <n> of the route: a decimal place in the tab's list, no sign, no leading zero, below agentMaxChanges.
@@ -112,6 +153,13 @@ func (d *dash) openChangedFile(ctx context.Context, v *agentPageView, wsID, agen
 	a := src.ChangedLines(ctx, ChangedLinesQuery{Project: v.Project, WorkspaceID: wsID, Agent: agent, Request: v.Merge.Request, Path: c.rel})
 	if h := capHex(a.Head); len(h) >= 7 {
 		f.Commit = h[:7]
+	}
+	if f.Commit != "" {
+		if f.Commit == v.Merge.Commit {
+			v.Merge.Shown = "The lines of an open file are as pushed, the commit Merge brings." // said in "What Cirak checks", not on the page
+		} else {
+			f.Differs = true
+		}
 	}
 	if a.Word != "" {
 		f.Sentence = changedLinesSentences[a.Word]
@@ -166,7 +214,7 @@ func (d *dash) fillChangedLines(f *changedFileView, a ChangedLinesAnswer) {
 			lines[i].Text, long = truncRunes(lines[i].Text, changedLineRunes), long+1
 		}
 	}
-	f.Lines = lines
+	f.Lines = changedRows(lines)
 	if hidden > 0 {
 		f.Notes = append(f.Notes, agentCount(hidden, "line holds", "lines hold")+" a value that looks like a secret; it is hidden and shows as "+redactedText+". Open the file in VS Code to see it.")
 	}

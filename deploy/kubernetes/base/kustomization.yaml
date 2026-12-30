@@ -11,6 +11,9 @@ resources:
   - namespace-workspaces.json
   - workspaces-allow-dns.json
   - workspaces-allow-opencode-from-cirak.json
+  - workspaces-allow-proxy-from-workspaces.json
+  - workspaces-allow-proxy-to-public-https.json
+  - workspaces-allow-workspace-to-proxy.json
   - workspaces-default-deny.json
   - workspaces-quota.json
   - workspaces-role.json
