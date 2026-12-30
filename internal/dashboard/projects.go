@@ -538,7 +538,7 @@ func (d *dash) attachWorkspaceControls(ctx context.Context, ws []projWSView) boo
 		if a := workspaceActs(r, m.ActionsOn, ws[i].Name); a != nil {
 			ws[i].Acts, script = a, true
 		}
-		if st, _ := workspaceStateOf(r); st.Label == "Running" && d.wsCodeLink != nil {
+		if st, _ := workspaceStateOf(r); st.Label == "Running" && r.Editor && d.wsCodeLink != nil {
 			if href, ok := d.wsCodeLink(ws[i].WID); ok {
 				ws[i].EditorHref = href
 			}
