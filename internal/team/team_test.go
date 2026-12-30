@@ -387,8 +387,12 @@ func TestAPeoplePageBuiltWhileTheDirectoryFailsIsTheNoticeAndNothingOfOthers(t *
 // FIX-2670 / R2671-D P3-1: a directory that fails while the Team page is being built gives the notice and none of the others, as the People page does.
 func TestATeamPageBuiltWhileTheDirectoryFailsIsTheNoticeAndNothingOfOthers(t *testing.T) {
 	g := newRig(t)
+	reported := false
 	g.f.OnAnswer(func(op string) {
-		if op == "person" { // the first person read after the reports are known (the names of the members)
+		switch {
+		case op == "reports":
+			reported = true
+		case op == "person" && reported: // the first person read after the reports are known (the names of the members)
 			g.f.OnAnswer(nil)
 			g.f.SetUnavailable(true)
 		}
