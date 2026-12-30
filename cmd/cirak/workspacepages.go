@@ -118,7 +118,7 @@ func workspacePagesSource(env func(string) string, rt *workspaceRuntime) dashboa
 	if dir := profilesStoreDir(env); dir != "" {
 		d.Profiles = profileVersions{store: &profiles.Store{Dir: dir}}
 	}
-	return &workspacePages{views: wslife.NewViews(d), now: time.Now, cache: notes.CacheState, clearOn: workspaceClearOn(env, rt), stashes: notes.StashCount, removal: notes.RemovalNote, editor: editorOfRuntime(rt)}
+	return &workspacePages{views: wslife.NewViews(d), now: time.Now, cache: notes.CacheState, clearOn: workspaceClearOn(env, rt), editor: editorOfRuntime(rt), stashes: notes.StashCount, removal: notes.RemovalNote}
 }
 
 // Workspaces implements dashboard.WorkspacesSource.
