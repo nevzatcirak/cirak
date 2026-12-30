@@ -170,3 +170,26 @@ func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string
 	}
 	return out
 }
+
+// projectHeld counts the workspaces of a project and their agents for the Projects list (CONSOLE-LIVE-28): the same records and the same catalog as projectWorkspaces, but no running state,
+// no branch and no transcript is read, so the list stays cheap. nil when the project's workspaces cannot be listed.
+func (e *workspaceEnsurer) projectHeld(ctx context.Context, project string) *dashboard.ProjectHeld {
+	b, ok := e.binder.(projectWorkspaceBinder)
+	if !ok {
+		return nil
+	}
+	root, err := b.RootOf(project)
+	if err != nil {
+		return nil
+	}
+	recs, err := b.LookupAll(ctx, root)
+	if err != nil {
+		return nil
+	}
+	h := &dashboard.ProjectHeld{}
+	for _, rec := range recs {
+		h.Workspaces++
+		h.Agents += len(e.catalogAgents(nil)(rec))
+	}
+	return h
+}

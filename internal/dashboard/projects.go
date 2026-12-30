@@ -44,7 +44,13 @@ type ProjectPageRow struct {
 	Publish *ProjectPublish
 	// PublishOn (CONSOLE-FIT-5) is whether publishing is switched on for this project, read for every project of the list (Settings says "On for cirak"); Publish is the one project's whole card.
 	PublishOn bool
+	// Held (CONSOLE-LIVE-28) is how many workspaces and agents the project holds, counted without reading any of them (no transcript, no daemon): what the Projects list says, because the list
+	// never reads a workspace's rows. nil: the source does not say, and a row with no Workspaces reads "No workspace yet".
+	Held *ProjectHeld
 }
+
+// ProjectHeld is what a project holds, as numbers.
+type ProjectHeld struct{ Workspaces, Agents int }
 
 // ProjectPagesModel is what a source returns. Template is workspace.default_template (the template the limits are checked against; empty: none, so no form); HostMemoryMiB is the bound on the
 // sum of the running workspaces' memory limits (0: none); FormOn says that the console's write surface for projects is on.
@@ -456,24 +462,22 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 
 // projectCounts is the line under the project's name (CONSOLE-S3): what the page below holds, counted from what it shows.
 func projectCounts(ws []projWSView) string {
-	agents, running := 0, 0
+	agents := 0
 	for _, w := range ws {
-		for _, a := range w.Agents {
-			agents++
-			if a.State == "Running" {
-				running++
-			}
-		}
+		agents += len(w.Agents)
 	}
+	return countsLine(len(ws), agents) // CONSOLE-FIT-7: the line under the name does not say how many run (the rows say it)
+}
+
+// countsLine is the one wording of what a project holds, for the project's page and for the Projects list (CONSOLE-LIVE-28: one count for both).
+func countsLine(workspaces, agents int) string {
 	plural := func(n int, one, many string) string {
 		if n == 1 {
 			return "1 " + one
 		}
 		return strconv.Itoa(n) + " " + many
 	}
-	out := plural(len(ws), "workspace", "workspaces") + ", " + plural(agents, "agent", "agents")
-	_ = running // CONSOLE-FIT-7: the line under the name does not say how many run (the rows say it)
-	return out
+	return plural(workspaces, "workspace", "workspaces") + ", " + plural(agents, "agent", "agents")
 }
 
 // noProjectRows are the workspaces that belong to no project (CONSOLE-S3), read where the console has the workspace pages; an unreadable list is no rows, never an error on the Projects page.
@@ -678,6 +682,9 @@ func markWaitingAgents(ws []projWSView, project string, asks []ProjectMergeAsk, 
 func listCounts(row ProjectPageRow, now time.Time) string {
 	ws := projectWorkspaceViews(row.Workspaces, false, now)
 	if len(ws) == 0 {
+		if h := row.Held; h != nil && h.Workspaces > 0 && h.Workspaces <= maxPageWorkspaces && h.Agents >= 0 { // the list reads no rows: the numbers the source counted, in the same words
+			return countsLine(h.Workspaces, min(h.Agents, h.Workspaces*maxPageAgents))
+		}
 		return "No workspace yet"
 	}
 	return projectCounts(ws)
