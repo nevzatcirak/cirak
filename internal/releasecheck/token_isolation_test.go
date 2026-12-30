@@ -168,3 +168,30 @@ func TestNoServiceOfTheFirstWayAddsACapabilityOrIsPrivileged(t *testing.T) {
 		}
 	}
 }
+
+// FIX-2672 (D204, R-DOCKER6-D P3-4 of #2648): the README downloads the compose files, the settings and the script from a RELEASE TAG (a placeholder the reader replaces), never from `main`: the
+// files must be the ones the image was made with.
+func TestTheReadmeDownloadsFromATagAndNeverFromMain(t *testing.T) {
+	readme := read(t, "README.md")
+	i := strings.Index(readme, "## Install with Docker (experimental)")
+	sec := readme[i : i+strings.Index(readme[i+3:], "\n## ")+3]
+	n := 0
+	for _, l := range strings.Split(sec, "\n") {
+		if !strings.Contains(l, "raw.githubusercontent.com") {
+			continue
+		}
+		n++
+		if strings.Contains(l, "/main/") || strings.Contains(l, "/master/") || strings.Contains(l, "/HEAD/") {
+			t.Errorf("a download from a branch: %s", l)
+		}
+		if !strings.Contains(l, "/cirak/TAG/deploy/cirak-container/") {
+			t.Errorf("a download that is not from the tag placeholder: %s", l)
+		}
+	}
+	if n == 0 {
+		t.Error("the README's Docker section downloads nothing")
+	}
+	if !strings.Contains(sec, "Replace `TAG` with the release tag") {
+		t.Error("the README does not say what TAG is")
+	}
+}
