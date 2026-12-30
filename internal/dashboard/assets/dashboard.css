@@ -557,7 +557,7 @@ body { font-size: 1rem; line-height: 1.4; }
   .bar > nav { position: fixed; inset: auto 0 0 0; z-index: 5; background: var(--bg); border-top: 1px solid var(--hairline); padding: 6px 12px calc(14px + env(safe-area-inset-bottom)); }
   .bar > nav ul { gap: 0; width: 100%; }
   .bar > nav a { justify-content: center; flex: 1 1 0; }
-  body { padding-bottom: 5rem; }
+  body { --bar-h: 69px; padding-bottom: 5rem; }
   html { scroll-padding-bottom: 5rem; } /* a focused element is scrolled clear of the bar (WCAG 2.2 SC 2.4.11) */
 }
 
@@ -692,7 +692,7 @@ main:has(.agent-top) { padding-top: 0; }
 .hevents li { display: flex; gap: 24px; padding: var(--space-3) 0; border-top: 1px solid var(--hairline); }
 .hev-when { flex: 0 0 auto; min-width: 52px; color: var(--text-muted); }
 @media (max-width: 40rem) { .hlane { grid-template-columns: 48px 1fr; } .hlane-bar, .hlane-ticks { grid-column: 1 / -1; } .hlane-bar { height: 14px; } .hseg-words { display: none; } .hlane-bar .ob-running { fill: var(--info); } .hev-when { min-width: 4.5rem; }
-  .agent-acts { position: fixed; inset: auto 0 calc(69px + env(safe-area-inset-bottom)) 0; z-index: 4; padding: 14px var(--side) 20px; background: var(--bg); }
+  .agent-acts { position: fixed; inset: auto 0 calc(var(--bar-h) + env(safe-area-inset-bottom)) 0; z-index: 4; padding: 14px var(--side) 20px; background: var(--bg); }
   body:has(.agent-acts) { padding-bottom: 10rem; } }
 /* CONSOLE-FIT-8 (D194): the numbers of the approved files; internal/dashboard/fit8_test.go holds them. The phone first, the desktop (60rem) after. */
 .topbar { border-bottom: 0; }
@@ -737,3 +737,7 @@ main.wrap:has(.agent-top) { padding-top: 0; margin-top: 0; }
   .bar > nav ul { flex-wrap: wrap; }
   .bar > nav li { flex: 1 1 25%; min-width: max-content; }
 }
+/* FIX-2594-2 (R-FIT9-D2 P2-1): the bar's height is --bar-h, set by the same rules that decide its rows; the Changes footer sits above it. The bands are in em of the browser's own text size (a media query's em is the
+   default font size), so a larger text size reaches them: from 17em one row (69px), under it two (117px), under 9.5em one place a row (213px). A row is 48px, the bar 21px of padding and border. */
+@media (max-width: 16.99em) { body { --bar-h: 117px; padding-bottom: calc(var(--bar-h) + var(--space-3)); } html { scroll-padding-bottom: calc(var(--bar-h) + var(--space-3)); } .bar > nav li { flex: 1 1 50%; } }
+@media (max-width: 9.49em) { body { --bar-h: 213px; padding-bottom: calc(var(--bar-h) + var(--space-3)); } html { scroll-padding-bottom: calc(var(--bar-h) + var(--space-3)); } .bar > nav li { flex: 1 1 100%; } }
