@@ -164,8 +164,8 @@ func TestS3bStopAndStartAreTheButtonsOfTheWorkspacesPageOnTheProjectPage(t *test
 
 func TestS3bTheEditorLinkIsDrawnOnlyWhereItIsOnAndTheWorkspaceRuns(t *testing.T) {
 	ws := &fakeWorkspaces{model: WorkspacesModel{Rows: []WorkspaceRow{
-		{ID: wsA, Name: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true},
-		{ID: wsB, Name: "stuck-worker", Record: "stopped", Daemon: "stopped", DaemonKnown: true},
+		{ID: wsA, Name: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true, Editor: true},
+		{ID: wsB, Name: "stuck-worker", Record: "stopped", Daemon: "stopped", DaemonKnown: true, Editor: true},
 	}}}
 	link := func(id string) (string, bool) { return "https://code.example/w/" + id + "/?folder=%2Fwork", true }
 	body := getProjectsWith(t, s3bModel(), Options{Workspaces: ws, WorkspaceCodeLink: link}, "/projects/api")
@@ -245,5 +245,17 @@ func TestS3bTheListSaysWhatAProjectHoldsNotItsLimits(t *testing.T) {
 	}
 	if b := fitGet(fitHandler(), "/projects"); !strings.Contains(b, `<span class="sval">2 workspaces, 4 agents</span>`) {
 		t.Error("the list does not say what the project holds")
+	}
+}
+
+// D212: a running workspace whose editor cannot open (the Bridge's relay is off, or its template has no apps.code_server) has no "Open in VS Code", on the project page and on the agent's.
+func TestTheEditorButtonIsDrawnOnlyForAWorkspaceWhoseEditorCanOpen(t *testing.T) {
+	link := func(id string) (string, bool) { return "https://code.example/w/" + id + "/?folder=%2Fwork", true }
+	for _, editor := range []bool{true, false} {
+		ws := &fakeWorkspaces{model: WorkspacesModel{Rows: []WorkspaceRow{{ID: wsA, Name: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true, Editor: editor}}}}
+		b := getProjectsWith(t, s3bModel(), Options{Workspaces: ws, WorkspaceCodeLink: link}, "/projects/api")
+		if got := strings.Contains(b, "Open in VS Code"); got != editor {
+			t.Errorf("editor %v: the button is drawn = %v", editor, got)
+		}
 	}
 }
