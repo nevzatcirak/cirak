@@ -5,7 +5,10 @@
 // maintainer records a D-item, a second owner is refused with Reason. The workspace's machine is the same kind of seam: always Machine.
 package owner
 
-import "errors"
+import (
+	"errors"
+	"regexp"
+)
 
 const (
 	// Fixed is the one owner of everything that exists.
@@ -49,6 +52,12 @@ func Stored(v string) string {
 	}
 	return v
 }
+
+var personShape = regexp.MustCompile(`^[A-Za-z0-9._:@+-]{1,128}$`)
+
+// ValidPerson says v is a shape a record may name as its owner (ADR-044 P2): 1 to 128 of letters, digits and ._:@+-. It says nothing about the person existing; a file still refuses
+// any owner but the fixed one (Check).
+func ValidPerson(v string) bool { return personShape.MatchString(v) }
 
 // CheckMachine accepts a workspace's stored machine: absent or the server.
 func CheckMachine(v string) error {

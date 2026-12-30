@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"strings"
 
 	"github.com/nevzatcirak/cirak/internal/access"
 	"github.com/nevzatcirak/cirak/internal/execution"
@@ -36,6 +37,51 @@ func RecordOwners(runs *execution.Manager, claude ExecutionReader) access.Owners
 // ExecutionReader is the one thing of the Claude Code executor the owner needs: a snapshot of a run by its id (it carries the owner the run was recorded with).
 type ExecutionReader interface {
 	Get(id string) (execution.Execution, error)
+}
+
+// ProjectOwners is the project registry as the owner lookup needs it: the owner a project's record states ("" is the fixed owner), and false for a name that is not held.
+type ProjectOwners interface {
+	OwnerOf(name string) (string, bool)
+}
+
+// WorkspaceOwners is the workspace store as the owner lookup needs it, by the workspace's ID.
+type WorkspaceOwners interface {
+	WorkspaceOwner(id string) (string, bool)
+}
+
+// OwnersWith adds the records of ADR-044 P2 to an Owners: a project (and a workspace "project/name", which is its project's) answers with the owner its record states, a workspace by ID
+// likewise; anything that is not held, a root, and every other kind fall to base. A nil source asks nobody.
+func OwnersWith(base access.Owners, projs ProjectOwners, wss WorkspaceOwners) access.Owners {
+	return func(kind access.Kind, id string) string {
+		switch {
+		case kind == access.KindProject && projs != nil:
+			name, _, _ := strings.Cut(id, "/")
+			if o, ok := projs.OwnerOf(name); ok {
+				return o
+			}
+		case kind == access.KindWorkspace && wss != nil:
+			if o, ok := wss.WorkspaceOwner(id); ok {
+				return o
+			}
+		}
+		if base == nil {
+			return ""
+		}
+		return base(kind, id)
+	}
+}
+
+// projectHeld says a project of that name is in the registry (whoever owns it). With no registry nothing is known to be new.
+func (s *Server) projectHeld(name string) bool {
+	if s.Projects == nil || s.Projects.Registry == nil {
+		return true
+	}
+	for _, e := range s.Projects.Registry.List() {
+		if e.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // requestPerson is the person of a call: decided once, from the principal (ADR-044 section 2).
@@ -109,7 +155,7 @@ func (s *Server) ownedCall(ctx context.Context, name string, a args) error {
 	if a.ExecutionID != "" && !s.Owners.Sees(person, access.KindExecution, a.ExecutionID, row) {
 		return execution.Fail("NOT_FOUND", "execution not found")
 	}
-	if thing, named := projectThing(name, a); named && !s.Owners.Sees(person, access.KindProject, thing, row) {
+	if thing, named := projectThing(name, a); named && !(name == "onboard_repository" && !s.projectHeld(a.Name)) && !s.Owners.Sees(person, access.KindProject, thing, row) { // a project that does not exist yet is made for the person (ADR-044 P2)
 		return execution.Fail("FORBIDDEN", "project not authorized")
 	}
 	return nil

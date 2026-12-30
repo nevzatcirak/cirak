@@ -8,6 +8,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/access"
+	"github.com/nevzatcirak/cirak/internal/owner"
 )
 
 // ADR-033 S2: the onboarding service. It validates the request (the one validation of S1), registers or reuses the project, records the state "cloning",
@@ -185,6 +188,9 @@ func (s *Service) Onboard(ctx context.Context, in OnboardInput) (OnboardResult, 
 	sessionsOnly := false
 	existing, exists := s.reg.Get(in.Name)
 	if exists {
+		if o, _ := s.reg.OwnerOf(in.Name); !sameOwner(o, personOf(ctx)) { // FIX-2620 (R2620-A P3-2): the service refuses what is not the person's, whoever asked before it
+			return refuse(&Error{Code: "FORBIDDEN", Reason: "project_not_yours", Message: "this project is not yours"})
+		}
 		if existing.Remote != rem.String() {
 			return refuse(fail("CONFLICT", "project_exists", "a project with this name exists for another remote"))
 		}
@@ -209,7 +215,7 @@ func (s *Service) Onboard(ctx context.Context, in OnboardInput) (OnboardResult, 
 			return refuse(&Error{Code: "SESSION_LIMIT", Reason: "onboard_per_hour", Message: "projects.onboard_per_hour reached; retry after the window", Retryable: true})
 		}
 		if !exists {
-			if _, aerr := s.reg.Add(in.Name, in.Remote, hs, false); aerr != nil {
+			if _, aerr := s.reg.AddOwned(personOf(ctx), in.Name, in.Remote, hs, false); aerr != nil {
 				return refuse(invalid(aerr.Error()))
 			}
 		}
@@ -389,3 +395,14 @@ func (s *Service) unreservePost(at time.Time) {
 		s.posts = slices.Delete(s.posts, i, i+1)
 	}
 }
+
+// personOf is the person of a request (ADR-044 P2: the owner of what the request makes); a context with none is the fixed owner's, as before.
+func personOf(ctx context.Context) string {
+	if p, ok := access.PersonFrom(ctx); ok {
+		return p
+	}
+	return owner.Fixed
+}
+
+// sameOwner says two owners as a record or a request names them are the same person ("" and the fixed owner are one).
+func sameOwner(a, b string) bool { return owner.Read(a) == owner.Read(b) }
