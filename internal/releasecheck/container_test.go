@@ -51,6 +51,12 @@ func parseComposeSubset(src string) (map[string]string, error) {
 		parent := stack[len(stack)-1].path
 		if strings.HasPrefix(text, "- ") || text == "-" {
 			item := strings.TrimSpace(strings.TrimPrefix(text, "-"))
+			if strings.HasPrefix(item, "subnet: ") { // the one list-of-maps of the filtered file: a network's ipam config (DOCKER-3); read as parent[i].subnet
+				i := counters[parent]
+				counters[parent]++
+				out[fmt.Sprintf("%s[%d].subnet", parent, i)] = unquote(strings.TrimSpace(strings.TrimPrefix(item, "subnet: ")))
+				continue
+			}
 			if item == "" || strings.ContainsAny(item[:1], "[{&*!|>") || (strings.Contains(item, ": ") && !strings.HasPrefix(item, `"`)) {
 				return nil, fmt.Errorf("line %d: a list item that is not a plain scalar: %q", n+1, text)
 			}

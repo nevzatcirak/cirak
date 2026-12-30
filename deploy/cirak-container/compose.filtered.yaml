@@ -1,18 +1,24 @@
-# Status: experimental, not supported, not shipped (ADR-038 A17, DOCKER-1 / DF-1, task #2418). The shape of "the filter in front of the daemon's socket", for a rootless daemon.
+# Status: experimental, not supported, not shipped (ADR-038 A17, DOCKER-1 DF-1/DF-2, DOCKER-3). One file for Cirak in a container with the Docker socket held by a filter, for a ROOTLESS daemon.
 #
-# Two services. `docker-filter` is the ONLY holder of the daemon's socket (mounted read-only, one dedicated directory, never the rootful /var/run/docker.sock): it has no network at
-# all, a read-only root, no capability, and it serves a socket of its own on a volume. `cirak` mounts that volume and nothing else of the daemon: it never holds the daemon's socket.
-# The state tree is mounted at the SAME absolute path in both (${CIRAK_DATA}), because the daemon resolves a bind source on the host: the filter reads it read-only to look at every
-# bind source again when a container starts; `cirak` writes it.
+# Services: `docker-filter` is the ONLY holder of the daemon's socket (one dedicated directory, read-only; never the rootful /var/run/docker.sock); it has no network at all, a read-only
+# root, no capability, and its own uid. `cirak-init` runs once and writes the first configuration, a connector token (0600, never printed) and a certificate for the private address.
+# `cirak` mounts the filter's volume and nothing else of the daemon. This file starts Cirak WITHOUT workspaces; the workspace part is `compose.workspaces.yaml` (use both files together: it gives
+# `cirak` the state tree at the SAME absolute path the daemon looks for it, read-write, and writes the workspace part of the configuration).
 #
-# NOT YET WORKING END TO END (the record says so). DF-2 is built: `workspace.docker.mode` filtered makes the Bridge accept the filter's socket by its owner and by the filter's identity
-# answer (not by an access list), and take the daemon's uid from the filter. What a start still needs is DF-4's: the filter runs as its OWN uid (CIRAK_FILTER_UID, never the Bridge's 65532:
-# the check refuses a socket of the Bridge's own user), its socket goes to a group the Bridge is in (CIRAK_FILTER_SOCKET_GID, `--socket-gid`), and the volume `cirak-filter-sock` must
-# belong to the filter's uid (a named volume starts as root's: the image has to make the directory), and the first-start entrypoint. Until then this file is for reading and for the lint
-# that pins its shape; nothing starts Cirak's provider through it.
+# What a person must know: the filtered mode takes a ROOTLESS daemon only (docker info says `rootless` under Security Options). With ordinary Docker (a daemon that runs as root) or Docker Desktop
+# the Bridge refuses to start workspaces until volume mode exists (ADR-038 A17 2.2a, slice DF-1b): the files here still start Cirak, but without the workspace part. No port is published: put
+# your own proxy in front of ${CIRAK_LISTEN} (docs/deploy/Caddyfile.example) and publish it on 127.0.0.1 only.
 #
-# Required variables: CIRAK_IMAGE (pinned by digest), CIRAK_WS_SOCKET_DIR (the dedicated, socket-only directory of the rootless daemon), CIRAK_WS_SOCKET_GID (the group that owns
-# that socket), CIRAK_DATA (the absolute path of the state tree on the host and in both containers), CIRAK_FILTER_UID (the filter's own uid) and CIRAK_FILTER_SOCKET_GID (the group of its socket).
+# The first start of THIS file writes a configuration WITHOUT the workspace part, so that Cirak starts and answers on its own. To turn workspaces on, use `compose.workspaces.yaml` as well (its head
+# says what to prepare). The init does nothing when the configuration is already there; to redo it, remove the volume `cirak-config` (and with it the token) and run `docker compose up` again.
+#
+# THE TOKEN ENDS IN SEVEN DAYS (the connector token's lifetime is capped at 168h). The init prints the day it ends. To renew it, before that day:
+#   docker compose run --rm --no-deps cirak-init token rotate --config /etc/cirak/config.json && docker compose restart cirak
+# (`cirak-init` is the one service that holds the config volume writable; `cirak` holds it read-only and cannot rotate). The certificate lasts a year (the health check pins it): renew it, token and configuration unchanged, with
+#   docker compose run --rm --no-deps cirak-init container-init --config /etc/cirak/config.json --renew-cert && docker compose restart cirak
+# `cirak` restarts with the host (`unless-stopped`). The filter's uid is the owner of its socket volume: do not change CIRAK_FILTER_UID from the 65533 the image gives the volume.
+#
+# Copy `.env.example` to `.env` and fill it in (no secret belongs in it). `docker compose up -d`; the log of `cirak-init` says what to do next.
 name: cirak-experimental-filtered
 services:
   docker-filter:
@@ -41,6 +47,37 @@ services:
       - ${CIRAK_DATA:?set CIRAK_DATA to the absolute path of the state tree}:${CIRAK_DATA}:ro
       - cirak-filter-sock:/run/cirak-filter
     restart: "no"
+  cirak-init:
+    image: ${CIRAK_IMAGE:?set CIRAK_IMAGE to an image you pinned by digest}
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - container-init
+      - --config
+      - /etc/cirak/config.json
+      - --token-file
+      - /etc/cirak/token
+      - --tls-cert
+      - /etc/cirak/tls.crt
+      - --tls-key
+      - /etc/cirak/tls.key
+      - --lock-dir
+      - /var/lib/cirak/lock
+      - --listen
+      - ${CIRAK_LISTEN:?set CIRAK_LISTEN to the private address of Cirak in the compose network, IP:PORT}
+      - --public-origin
+      - ${CIRAK_PUBLIC_ORIGIN:?set CIRAK_PUBLIC_ORIGIN to the https origin your proxy answers on}
+      - --principal
+      - ${CIRAK_PRINCIPAL:?set CIRAK_PRINCIPAL to the name of the person the connector token is for}
+    volumes:
+      - cirak-config:/etc/cirak
+      - cirak-state:/var/lib/cirak
+    network_mode: none
+    restart: "no"
   cirak:
     image: ${CIRAK_IMAGE:?set CIRAK_IMAGE to an image you pinned by digest}
     user: "65532:65532"
@@ -52,10 +89,12 @@ services:
     group_add:
       - ${CIRAK_FILTER_SOCKET_GID:?set CIRAK_FILTER_SOCKET_GID to the group of the filter's socket}
     depends_on:
-      - docker-filter
+      docker-filter:
+        condition: service_started
+      cirak-init:
+        condition: service_completed_successfully
     environment:
-      - CIRAK_WORKSPACE_DOCKER_HOST=unix:///run/cirak-filter/docker.sock
-      - CIRAK_WORKSPACE_DOCKER_MODE=filtered
+      # The workspace part is NOT set here: it is in config.json when `cirak-init` is given the workspace flags (see the header), and a variable here that the file does not agree with stops the Bridge.
       - CIRAK_CONFIG=/etc/cirak/config.json
       - HOME=/var/lib/cirak
       - XDG_STATE_HOME=/var/lib/cirak/state
@@ -63,9 +102,30 @@ services:
       - cirak-filter-sock:/run/cirak-filter:ro
       - cirak-config:/etc/cirak:ro
       - cirak-state:/var/lib/cirak
+    healthcheck:
+      test:
+        - CMD
+        - /usr/local/bin/cirak
+        - container-health
+        - --addr
+        - ${CIRAK_LISTEN:?set CIRAK_LISTEN to the private address of Cirak in the compose network, IP:PORT}
+        - --cert
+        - /etc/cirak/tls.crt
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     tmpfs:
       - /tmp
-    restart: "no"
+    networks:
+      cirak-net:
+        ipv4_address: ${CIRAK_IP:?set CIRAK_IP to the address inside CIRAK_SUBNET that CIRAK_LISTEN names}
+    restart: unless-stopped
+networks:
+  cirak-net:
+    ipam:
+      config:
+        - subnet: ${CIRAK_SUBNET:?set CIRAK_SUBNET to a private subnet no other network of this host uses, for example 10.30.0.0/24}
 volumes:
   cirak-filter-sock:
   cirak-config:
