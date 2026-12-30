@@ -206,6 +206,9 @@ func checkConfigurationHome(rep *report, f serveFlags, getenv func(string) strin
 	for _, w := range ld.warnings {
 		rep.warn("%s", w)
 	}
+	for _, v := range ld.floorViolations(home) { // SETTINGS-S1, D200 (8): the same function the start asks
+		rep.refuse("config floor (D200 (8)): %s", v)
+	}
 	env := ld.res.Get
 	if checkNode(rep, env, home) { // ADR-042 A2 N0: the node role has its own check and none of the main form's
 		if printEffective {
