@@ -85,9 +85,9 @@ var langFuncs = template.FuncMap{
 	"tn": func(l i18n.Lang, key string, n int, args ...any) string { return l.N(key, n, args...) },
 }
 
-// scriptWords are the catalogue's words that the page's scripts write (today, yesterday, "your time"; the relative "5 min ago" of the polling lists is English until those pages are converted): a page that is not English carries them as JSON for the scripts; for
+// scriptWords are the catalogue's words that the page's scripts write (today, yesterday, "your time", and the four ends of the relative "5 min ago" of the polling lists, LANG-1b): a page that is not English carries them as JSON for the scripts; for
 // English the scripts' own words are the same text (a test holds them equal), so the page has no block.
-var scriptWords = []string{"time.today", "time.yesterday", "time.yourtime"}
+var scriptWords = []string{"time.today", "time.yesterday", "time.yourtime", "time.ago.s", "time.ago.min", "time.ago.h", "time.ago.d"}
 
 // scriptKey is the short name a script reads a word by: "time.today" is "today".
 func scriptKey(k string) string { return strings.TrimPrefix(k, "time.") }

@@ -132,10 +132,23 @@ func TestHomeStatusSaysWhenTheServerNeedsALook(t *testing.T) {
 	if got := statusOf(d, 3); got != "Server needs a look: see Server health" {
 		t.Errorf("status = %q", got)
 	}
+	// LANG-1b: the yellow square is the flag's, in every language (it used to read the English words)
+	for _, l := range []i18n.Lang{i18n.EN, i18n.TR} {
+		ctx := withLang(context.Background(), string(l))
+		got, fine := d.homeStatus(ctx, 3)
+		if fine || !(homeView{Status: got, StatusFine: fine}).StatusWarn() {
+			t.Errorf("%s: %q is a warning but is not flagged one", l, got)
+		}
+	}
 	d = &dash{dataNotice: func() []DataNotice { return nil }, src: NullSource{}}
 	for n, want := range map[int]string{0: "Server fine", 1: "Server fine, 1 agent ready", 5: "Server fine, 5 agents ready"} {
 		if got := statusOf(d, n); got != want {
 			t.Errorf("%d agents: %q, want %q", n, got, want)
+		}
+		for _, l := range []i18n.Lang{i18n.EN, i18n.TR} {
+			if got, fine := d.homeStatus(withLang(context.Background(), string(l)), n); !fine || (homeView{Status: got, StatusFine: fine}).StatusWarn() {
+				t.Errorf("%s, %d agents: %q is the plain line but is flagged a warning", l, n, got)
+			}
 		}
 	}
 }

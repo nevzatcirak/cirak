@@ -71,5 +71,15 @@
  "month.9": "Eyl",
  "month.10": "Eki",
  "month.11": "Kas",
- "month.12": "Ara"
+ "month.12": "Ara",
+ "account.lang.h": "Dil ve saat",
+ "account.lang.pick": "Bu sayfanın dili. Seçiminiz bu tarayıcıda kalır.",
+ "account.lang.en": "English",
+ "account.lang.tr": "Türkçe",
+ "account.lang.auto": "Tarayıcımın dilini kullan",
+ "account.lang.time": "Saatler cihazınızın saat diliminde gösterilir. Betik çalışmazsa UTC görünür.",
+ "time.ago.s": "{0} sn önce",
+ "time.ago.min": "{0} dk önce",
+ "time.ago.h": "{0} sa önce",
+ "time.ago.d": "{0} g önce"
 }

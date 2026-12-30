@@ -110,6 +110,9 @@ var accountTemplate = template.Must(template.New("account").Funcs(langFuncs).Par
 {{end}}</ul>
 <ul class="srows">{{range .Links}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></a></li>
 {{end}}</ul>
+<section class="account-lang" aria-labelledby="h-lang" lang="{{.Lang}}"><h2 id="h-lang" class="home-h">{{t .Lang "account.lang.h"}}</h2><p class="label">{{t .Lang "account.lang.pick"}}</p>
+<form method="post" action="/account/language"><p class="need-acts"><button class="btn{{if eq .Lang "en"}} btn--primary{{end}}" type="submit" name="lang" value="en" lang="en"{{if eq .Lang "en"}} aria-current="true"{{end}}>{{t .Lang "account.lang.en"}}</button> <button class="btn{{if eq .Lang "tr"}} btn--primary{{end}}" type="submit" name="lang" value="tr" lang="tr"{{if eq .Lang "tr"}} aria-current="true"{{end}}>{{t .Lang "account.lang.tr"}}</button> <button class="btn" type="submit" name="lang" value="auto">{{t .Lang "account.lang.auto"}}</button></p></form>
+<p class="label">{{t .Lang "account.lang.time"}}</p></section>
 {{if .SignOut}}<p><a class="btn" href="{{.SignOut}}">Sign out</a></p>{{else if .Note}}<p class="label">{{.Note}}</p>{{end}}
 </section>
 </main>

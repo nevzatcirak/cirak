@@ -1,7 +1,9 @@
 package console
 
 import (
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -40,5 +42,78 @@ func TestTheGateSendsTheDashboardTheLanguageAsOneClosedWord(t *testing.T) {
 				t.Errorf("%s: %s reached the dashboard: %v", c.name, h, v)
 			}
 		}
+	}
+}
+
+// LANG-1b (D209): the language choice is a plain form POST that sets or clears the cookie. It has the write path's checks, calls no upstream, and sets nothing else.
+func langPost(body string, mods ...func(*http.Request)) *http.Request {
+	r := req("POST", LangPath, append([]func(*http.Request){
+		with("Origin", "https://"+testHost), with("Content-Type", "application/x-www-form-urlencoded"), with("Sec-Fetch-Site", "same-origin"),
+	}, mods...)...)
+	r.Body = io.NopCloser(strings.NewReader(body))
+	r.ContentLength = int64(len(body))
+	return r
+}
+
+func TestTheLanguageFormSetsAndClearsTheCookie(t *testing.T) {
+	for _, c := range []struct {
+		body   string
+		value  string
+		maxAge int
+	}{{"lang=tr", "tr", langCookieAge}, {"lang=en", "en", langCookieAge}, {"lang=auto", "", -1}} {
+		g, up, _ := newGate(t) // no write surface is configured: the route does not need one
+		w := serve(g, langPost(c.body))
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/account" {
+			t.Fatalf("%s: %d %q, want 303 to /account", c.body, w.Code, w.Header().Get("Location"))
+		}
+		cs := w.Result().Cookies()
+		if len(cs) != 1 || cs[0].Name != LangCookie || cs[0].Value != c.value || cs[0].MaxAge != c.maxAge || cs[0].Path != "/" || !cs[0].Secure || !cs[0].HttpOnly || cs[0].SameSite != http.SameSiteLaxMode {
+			t.Errorf("%s: cookies %+v", c.body, cs)
+		}
+		if up.count() != 0 {
+			t.Errorf("%s: %d upstream call(s): the choice is the gate's own", c.body, up.count())
+		}
+	}
+}
+
+func TestTheLanguageFormRefusesWhatTheWritePathRefuses(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		r    *http.Request
+		want int
+	}{
+		{"a value off the list", langPost("lang=de"), 400},
+		{"a region tag", langPost("lang=tr-TR"), 400},
+		{"an empty value", langPost("lang="), 400},
+		{"two values", langPost("lang=tr&lang=en"), 400},
+		{"an extra field", langPost("lang=tr&x=1"), 400},
+		{"no field", langPost(""), 400},
+		{"a body too long", langPost("lang=tr&" + strings.Repeat("a", 200)), 413},
+		{"no Origin", langPost("lang=tr", without("Origin")), 403},
+		{"another Origin", langPost("lang=tr", with("Origin", "https://evil.example")), 403},
+		{"a cross-site fetch", langPost("lang=tr", with("Sec-Fetch-Site", "cross-site")), 403},
+		{"no secret", langPost("lang=tr", without(HeaderGate)), 403},
+		{"no identity", langPost("lang=tr", without(HeaderUser)), 403},
+		{"a wrong host", langPost("lang=tr", func(r *http.Request) { r.Host = "evil.example" }), 403},
+		{"JSON", langPost(`{"lang":"tr"}`, with("Content-Type", "application/json")), 415},
+		{"a query", func() *http.Request {
+			r := langPost("lang=tr")
+			r.URL.RawQuery = "a=1"
+			r.RequestURI = LangPath + "?a=1"
+			return r
+		}(), 400},
+	} {
+		g, up, _ := newGate(t)
+		w := serve(g, c.r)
+		if w.Code != c.want {
+			t.Errorf("%s: status %d, want %d", c.name, w.Code, c.want)
+		}
+		if len(w.Result().Cookies()) != 0 || up.count() != 0 {
+			t.Errorf("%s: a refusal set a cookie or called upstream", c.name)
+		}
+	}
+	g, up, _ := newGate(t)
+	if w := serve(g, req("GET", LangPath)); w.Code == http.StatusOK || up.count() != 0 {
+		t.Errorf("a GET of the language route answered %d with %d upstream call(s)", w.Code, up.count())
 	}
 }

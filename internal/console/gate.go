@@ -50,6 +50,8 @@ const (
 	HeaderLang = "X-Cirak-Lang"
 	// LangCookie is the cookie that holds a person's language ("en" or "tr", nothing else).
 	LangCookie = "cirak_lang"
+	// LangPath is the one route that sets it (LANG-1b, D209): a plain form of the account page, no script.
+	LangPath = "/account/language"
 )
 
 const (
@@ -418,6 +420,10 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if onCode { // the code host serves the code surface and nothing else
 		g.serveCode(w, r, peer)
+		return
+	}
+	if r.Method == http.MethodPost && r.URL.Path == LangPath { // LANG-1b: the gate's own, with or without the write surface: it holds a cookie of the browser and nothing upstream
+		g.serveLang(w, r, peer)
 		return
 	}
 	if g.writeOn() && r.Method == http.MethodPost {

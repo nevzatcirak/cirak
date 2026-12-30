@@ -194,6 +194,13 @@ func TestTheScriptsEnglishWordsAreTheCataloguesEnglish(t *testing.T) {
 		if !ok {
 			t.Fatalf("the script's key %q is not in the catalogue", k)
 		}
+		if strings.HasPrefix(k, "time.ago.") { // the relative times are written by the core script from one rule: "{0} " + unit + " ago"
+			core, _ := os.ReadFile("assets/dashboard.js")
+			if f[0] != "{0} "+strings.TrimPrefix(k, "time.ago.")+" ago" || !strings.Contains(string(core), "(W['ago.' + u] || '{0} ' + u + ' ago')") {
+				t.Errorf("dashboard.js has not the English words of %q (%q) as its default", k, f[0])
+			}
+			continue
+		}
 		if !strings.Contains(string(js), "W."+scriptKey(k)+"||'"+f[0]+"'") && !strings.Contains(string(js), "(W."+scriptKey(k)+"||'"+f[0]+"')") {
 			t.Errorf("dashboard-time.js has not the English words of %q (%q) as its default", k, f[0])
 		}
@@ -271,4 +278,47 @@ func TestTheMachinesPageHasTheTurkishFrameAndClaimsItsBodyIsEnglish(t *testing.T
 func statusOf(d *dash, agents int) string {
 	s, _ := d.homeStatus(context.Background(), agents)
 	return s
+}
+
+// LANG-1b: the relative times of the polling lists ("1 min ago") are written in the page's language, from the page's JSON block; English keeps its words.
+func TestTheRelativeTimesOfThePollingListsSpeakThePagesLanguage(t *testing.T) {
+	words := `{"ago.s":"{0} sn önce","ago.min":"{0} dk önce","ago.h":"{0} sa önce","ago.d":"{0} g önce"}`
+	for _, c := range []struct {
+		name string
+		with bool
+		want string
+	}{{"turkish", true, "1 dk önce"}, {"english", false, "1 min ago"}} {
+		dom := listDOM()
+		kids := append(dom["children"].([]map[string]any), withText(node("time", map[string]string{"datetime": "2026-11-21T17:47:12Z"}), "stale text"))
+		if c.with {
+			kids = append(kids, withID(withText(node("script", map[string]string{"type": "application/json"}), words), "i18n-words"))
+		}
+		dom["children"] = kids
+		res := runJS(t, map[string]any{"dom": dom, "steps": []any{map[string]any{"advance": 30000}}})
+		var got []string
+		for _, tm := range res.Times {
+			got = append(got, tm.Text)
+		}
+		if !containsStr(got, c.want) {
+			t.Errorf("%s: times %v, want %q among them", c.name, got, c.want)
+		}
+	}
+}
+
+// LANG-1b: the account page has "Language and time": a plain form (no script) of three buttons that posts to the gate's own route; the page's language is the pressed one.
+func TestTheAccountPageOffersTheLanguageChoiceAsAPlainForm(t *testing.T) {
+	for _, c := range []struct{ lang, h, current, other string }{
+		{"tr", ">Dil ve saat</h2>", `name="lang" value="tr" lang="tr" aria-current="true"`, `name="lang" value="en" lang="en">`},
+		{"en", ">Language and time</h2>", `name="lang" value="en" lang="en" aria-current="true"`, `name="lang" value="tr" lang="tr">`},
+	} {
+		b, _ := langGet(t, "/account", c.lang, operatorHeader, "ada")
+		for _, want := range []string{c.h, c.current, c.other, `<form method="post" action="/account/language">`, `name="lang" value="auto"`, `<section class="account-lang" aria-labelledby="h-lang" lang="` + c.lang + `">`} {
+			if !strings.Contains(b, want) {
+				t.Errorf("%s: the account page lacks %q", c.lang, want)
+			}
+		}
+		if strings.Contains(b, "<script") && strings.Contains(b[strings.Index(b, "account-lang"):], "<script") {
+			t.Errorf("%s: the language form needs no script", c.lang)
+		}
+	}
 }
