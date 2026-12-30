@@ -339,8 +339,10 @@ type CreateInput struct {
 // CreateOutput is the create_session result.
 type CreateOutput struct {
 	// Rights is the rights of the workspace the session was made in ("read" or "work", WS-WRITE); empty for a session that is not a workspace's.
-	Rights    string `json:"rights,omitempty"`
-	SessionID string `json:"session_id"`
+	Rights string `json:"rights,omitempty"`
+	// Limits is what a run of the new session may use: turns and minutes (RUN-LIMITS, #2773); claudecode sessions only.
+	Limits    *execution.RunLimits `json:"limits,omitempty"`
+	SessionID string               `json:"session_id"`
 	// Root and Directory are omitted for a session opened by project: the clone root is operator configuration and is never shown (ADR-033 list_projects), and the
 	// session's directory is in its workspace.
 	Root      string `json:"root,omitempty"`

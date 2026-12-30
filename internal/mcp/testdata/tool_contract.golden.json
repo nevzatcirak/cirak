@@ -239,6 +239,25 @@
             "directory": {
               "type": "string"
             },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "max_minutes": {
+                  "type": "integer"
+                },
+                "max_turns": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "max_turns",
+                "max_minutes"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
             "profile": {
               "type": "string"
             },
@@ -613,6 +632,25 @@
                       "object"
                     ]
                   },
+                  "limits": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "max_minutes": {
+                        "type": "integer"
+                      },
+                      "max_turns": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "max_turns",
+                      "max_minutes"
+                    ],
+                    "type": [
+                      "null",
+                      "object"
+                    ]
+                  },
                   "native_id": {
                     "type": "string"
                   },
@@ -954,6 +992,25 @@
                 },
                 "left_processes": {
                   "type": "integer"
+                },
+                "limits": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max_minutes": {
+                      "type": "integer"
+                    },
+                    "max_turns": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "max_turns",
+                    "max_minutes"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
                 },
                 "liveness": {
                   "additionalProperties": false,
@@ -1719,6 +1776,25 @@
             "left_processes": {
               "type": "integer"
             },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "max_minutes": {
+                  "type": "integer"
+                },
+                "max_turns": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "max_turns",
+                "max_minutes"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
             "liveness": {
               "additionalProperties": false,
               "properties": {
@@ -2187,6 +2263,25 @@
                 "interrupt": {
                   "type": "string"
                 },
+                "limits": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max_minutes": {
+                      "type": "integer"
+                    },
+                    "max_turns": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "max_turns",
+                    "max_minutes"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
+                },
                 "models": {
                   "items": {
                     "type": "string"
@@ -2584,6 +2679,25 @@
                 "object"
               ]
             },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "max_minutes": {
+                  "type": "integer"
+                },
+                "max_turns": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "max_turns",
+                "max_minutes"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
             "native_id": {
               "type": "string"
             },
@@ -2889,6 +3003,25 @@
             },
             "left_processes": {
               "type": "integer"
+            },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "max_minutes": {
+                  "type": "integer"
+                },
+                "max_turns": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "max_turns",
+                "max_minutes"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
             },
             "liveness": {
               "additionalProperties": false,
@@ -3865,6 +3998,25 @@
                     "required": [
                       "agents_md",
                       "claude_md"
+                    ],
+                    "type": [
+                      "null",
+                      "object"
+                    ]
+                  },
+                  "limits": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "max_minutes": {
+                        "type": "integer"
+                      },
+                      "max_turns": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "max_turns",
+                      "max_minutes"
                     ],
                     "type": [
                       "null",
@@ -4922,6 +5074,25 @@
             "left_processes": {
               "type": "integer"
             },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "max_minutes": {
+                  "type": "integer"
+                },
+                "max_turns": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "max_turns",
+                "max_minutes"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
             "liveness": {
               "additionalProperties": false,
               "properties": {
@@ -5459,6 +5630,25 @@
                 },
                 "left_processes": {
                   "type": "integer"
+                },
+                "limits": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max_minutes": {
+                      "type": "integer"
+                    },
+                    "max_turns": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "max_turns",
+                    "max_minutes"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
                 },
                 "liveness": {
                   "additionalProperties": false,

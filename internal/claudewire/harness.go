@@ -245,6 +245,11 @@ func (h *Harness) Send(ctx context.Context, session, prompt, key, principal, mod
 	return h.ex.Send(ctx, runner.Request{Session: session, Prompt: prompt, Key: key, Principal: principal, Owner: owner.Stored(owner.OwnerOf(principal)), Model: model})
 }
 
+// RunLimits is mcp.ClaudeLimitsSource: the limits of a session with these rights ("work": a run that works in a workspace; anything else: a read-only question).
+func (h *Harness) RunLimits(rights string) (turns, minutes int) {
+	return h.ex.RunLimits(rights == "work")
+}
+
 // Model is the configured single model; the MCP layer uses it as the effective value when no
 // allowlist is configured.
 func (h *Harness) Model() string { return h.ex.Model() }

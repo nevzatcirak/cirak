@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -219,11 +220,15 @@ func (r *run) sync() {
 	x := &r.view
 	x.Liveness, x.UnavailableSince, x.RetryAttemptSince = nil, nil, nil
 	x.State, x.Updated = v.State, now
+	r.limitStop(x, v)
 	switch v.State {
 	case "completed", "interrupted":
 		x.Ended = &now
 	case "failed":
 		x.Error = v.Code + ": " + v.Detail
+		if x.StopReason != "" {
+			x.Error = v.Code + ": " + r.limitSentence(x.StopReason)
+		}
 		if v.Detail == "spawn_failed" && r.startRefusal != "" { // the Spawner refused before any exec with a closed word: the person is told which (HOTFIX-HOLDER FIX-1945)
 			if t := StartRefusalTextDetail(r.startRefusal, r.startLimit, r.startDetail); t != "" {
 				x.Error += ": " + t
@@ -243,6 +248,9 @@ func (r *run) sync() {
 			reason = "UNKNOWN_OUTCOME"
 		}
 		x.Unresolved = &execution.Unresolved{Reason: reason, Since: now}
+		if x.StopReason == "limit_time" {
+			x.Error = r.limitSentence(x.StopReason)
+		}
 		if v.InitDetail != "" {
 			// which init checks failed, as closed words and counts (R3-LIVE #809): the existing error field, so the tool contract is unchanged
 			x.Error = r.initRefusalError(reason, v)
@@ -827,4 +835,51 @@ func deniedIDs(ds []claudecode.Denial) []string {
 		}
 	}
 	return out
+}
+
+// limitStop sets the own word of a run that ended at a limit (RUN-LIMITS, #2773): stop_reason limit_turns, limit_budget or limit_time. The state stays what it was (failed, or unknown for
+// the wall-clock cap), so an older client that reads only the state is unchanged; a stop the Bridge itself made (concurrent_writer) keeps its word.
+func (r *run) limitStop(x *execution.Execution, v claudecode.Verdict) {
+	if x.StopReason != "" {
+		return
+	}
+	switch {
+	case v.State == "failed" && v.Code == "ERROR_MAX_TURNS":
+		x.StopReason = "limit_turns"
+	case v.State == "failed" && v.Code == "ERROR_MAX_BUDGET_USD":
+		x.StopReason = "limit_budget"
+	case v.State == "unknown" && v.Reason == "MONITOR_EXPIRED" && v.Detail == "wall_clock_cap":
+		x.StopReason = "limit_time"
+	}
+}
+
+// runLimits are the turns and the wall-clock cap this run was started with.
+func (r *run) runLimits() (turns int, runMax time.Duration) {
+	e := r.e
+	switch {
+	case r.worker != nil && e.cfg.SingleUser != nil && e.cfg.SingleUser.Worker != nil:
+		return e.cfg.SingleUser.Worker.MaxTurns, r.runMax
+	case r.ctr != nil && r.ctr.Works() && !r.create:
+		return e.cfg.WorkMaxTurns, e.cfg.WorkRunMax
+	}
+	runMax = r.runMax
+	if runMax <= 0 {
+		runMax = e.cfg.RunMax
+	}
+	return e.cfg.MaxTurns, runMax
+}
+
+// limitSentence says which limit ended the run, that its work is kept and how to go on (RUN-LIMITS item 3). It names no path and no output text.
+func (r *run) limitSentence(reason string) string {
+	turns, runMax := r.runLimits()
+	var what string
+	switch reason {
+	case "limit_turns":
+		what = "the run reached its limit of " + strconv.Itoa(turns) + " turns"
+	case "limit_budget":
+		what = "the run reached its budget limit"
+	default:
+		what = "the run reached its time limit of " + strconv.Itoa(int((runMax+time.Minute-1)/time.Minute)) + " min"
+	}
+	return what + "; its work is kept in the agent's copy; send another prompt to go on"
 }

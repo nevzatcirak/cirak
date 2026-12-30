@@ -91,6 +91,8 @@ type Execution struct {
 	ReconciledAt   *time.Time    `json:"reconciled_at,omitempty"`
 	LocalFailure   *LocalFailure `json:"local_failure,omitempty"`
 	Liveness       *Liveness     `json:"liveness,omitempty"`
+	// Limits is what THIS run may use (RUN-LIMITS, #2773): turns and minutes. Said by send_prompt for a Claude Code session; absent elsewhere.
+	Limits *RunLimits `json:"limits,omitempty"`
 	// RetryAttemptSince is the ADR-017 A2 first observation of the current retry
 	// attempt (Bridge clock). It is report-only memory for retry_overdue on the
 	// execution record, not part of the per-probe liveness block; it is cleared
@@ -123,7 +125,8 @@ type Execution struct {
 	// line. Claude Code harness, work runs in a workspace's container only; omitted when none stayed and for every other run.
 	LeftProcesses int `json:"left_processes,omitempty"`
 	// StopReason names why the Bridge itself ended the run, when it did (ADR-035 S3: concurrent_writer, an interactive claude appeared on the
-	// session during the run). Claude Code harness only; omitted otherwise.
+	// session during the run), or that the run reached a limit (RUN-LIMITS, #2773: limit_turns, limit_budget, limit_time; the state stays failed, or unknown for the clock).
+	// Claude Code harness only; omitted otherwise.
 	StopReason string `json:"stop_reason,omitempty"`
 	// StopDetail names, for a concurrent_writer stop, the processes that tripped it (D93 item 1): pid, comm and the closed reason, at most eight. It
 	// carries no path, no command line and nothing of environ.

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,5 +79,81 @@ func TestAWorkRunsWallClockCapIsTheWorkersAndAReadRunsIsTheQuestions(t *testing.
 		}
 		c.finish(Exit{Code: 0})
 		h.wait(x.ID)
+	}
+}
+
+// Item 3: a run that ends at a limit has its own word in stop_reason (the state stays what it was: failed, or unknown for the clock), and its error says the limit, that the work is
+// kept and how to go on.
+func TestARunThatEndsAtALimitHasItsOwnWord(t *testing.T) {
+	for _, tc := range []struct {
+		name, subtype, reason string
+		want                  []string
+	}{
+		{"turns", "error_max_turns", "limit_turns", []string{"ERROR_MAX_TURNS", "20 turns", "kept in the agent's copy", "send another prompt"}},
+		{"budget", "error_max_budget_usd", "limit_budget", []string{"ERROR_MAX_BUDGET_USD", "budget", "kept in the agent's copy", "send another prompt"}},
+	} {
+		h := newHarness(t, func(c *Config, _ *claudecode.StoreConfig) { c.MaxTurns = 20 })
+		x := h.mustSend(1, "p", "key-limit-"+tc.name+"-1")
+		c := h.next(1)
+		c.emit(h.initLine(1))
+		c.emit(h.resultLine(1, map[string]any{"subtype": tc.subtype, "is_error": true, "terminal_reason": "max_turns"}))
+		c.finish(Exit{Code: 1})
+		x = h.wait(x.ID)
+		if x.State != "failed" || x.StopReason != tc.reason {
+			t.Fatalf("%s: state %q stop_reason %q (%q)", tc.name, x.State, x.StopReason, x.Error)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(x.Error, w) {
+				t.Errorf("%s: error %q lacks %q", tc.name, x.Error, w)
+			}
+		}
+	}
+	// an ordinary failure has no limit word
+	h := newHarness(t, nil)
+	x := h.mustSend(1, "p", "key-limit-other-1")
+	c := h.next(1)
+	c.emit(h.initLine(1))
+	c.emit(h.resultLine(1, map[string]any{"subtype": "error_during_execution", "is_error": true}))
+	c.finish(Exit{Code: 1})
+	if x = h.wait(x.ID); x.StopReason != "" {
+		t.Errorf("an ordinary failure says %q", x.StopReason)
+	}
+}
+
+func TestTheWallClockCapIsALimitStopToo(t *testing.T) {
+	h := newHarness(t, func(c *Config, _ *claudecode.StoreConfig) { c.RunMax = 60 * time.Millisecond })
+	x := h.mustSend(1, "p", "key-limit-cap-0001")
+	c := h.next(1)
+	c.emit(h.initLine(1))
+	if !c.gotSignal(SigInt) {
+		t.Fatal("the cap did not interrupt")
+	}
+	x = h.wait(x.ID)
+	if x.State != "unknown" || x.StopReason != "limit_time" || !strings.Contains(x.Error, "time limit") || !strings.Contains(x.Error, "send another prompt") {
+		t.Fatalf("%q %q %q", x.State, x.StopReason, x.Error)
+	}
+}
+
+func TestTheLimitSentenceOfAWorkRunNamesTheWorkersTurnsAndExecutorSaysBoth(t *testing.T) {
+	h, _, w := wsHarness(t, nil)
+	h.ex.cfg.MaxTurns, h.ex.cfg.WorkMaxTurns = 20, 300
+	fakeRights(h, "work")
+	dir, _ := w.wsSession(t, "sub", rootUUID)
+	x, _, err := h.send(rootUUID, "go", "key-limits-sent-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := h.sp.child(t, dir)
+	c.emit(workInit(rootUUID, "/work/sub", "bypassPermissions"))
+	c.emit(`{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":300,"session_id":"` + rootUUID + `","terminal_reason":"max_turns","total_cost_usd":0.5,"permission_denials":[]}`)
+	c.finish(Exit{Code: 1})
+	if y := h.wait(x.ID); y.StopReason != "limit_turns" || !strings.Contains(y.Error, "300 turns") {
+		t.Errorf("%q %q", y.StopReason, y.Error)
+	}
+	if tn, mn := h.ex.RunLimits(true); tn != 300 || mn != 180 {
+		t.Errorf("work limits %d %d", tn, mn)
+	}
+	if tn, mn := h.ex.RunLimits(false); tn != 20 || mn != int((h.ex.cfg.RunMax+time.Minute-1)/time.Minute) {
+		t.Errorf("read limits %d %d", tn, mn)
 	}
 }

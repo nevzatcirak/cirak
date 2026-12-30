@@ -60,6 +60,24 @@ type ClaudeRightsSource interface {
 	SessionRights(dir string) string
 }
 
+// ClaudeLimitsSource is an adapter that says the limits of a run for the rights of a session (RUN-LIMITS, #2773).
+type ClaudeLimitsSource interface {
+	RunLimits(rights string) (turns, minutes int)
+}
+
+// sessionLimits is what a run of a session with these rights may use; nil when the adapter does not say.
+func (s *Server) sessionLimits(rights string) *execution.RunLimits {
+	ls, ok := s.Claude.(ClaudeLimitsSource)
+	if !ok {
+		return nil
+	}
+	t, m := ls.RunLimits(rights)
+	if t < 1 || m < 1 {
+		return nil
+	}
+	return &execution.RunLimits{MaxTurns: t, MaxMinutes: m}
+}
+
 // sessionRights is the adapter's word for a session's directory, "" when it has none.
 func (s *Server) sessionRights(dir string) string {
 	if rs, ok := s.Claude.(ClaudeRightsSource); ok {
@@ -279,6 +297,7 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	case "get_session":
 		out := s.claudeView(ctx, sess)
 		out.Rights = s.sessionRights(sess.Root)
+		out.Limits = s.sessionLimits(out.Rights)
 		out.Instructions = s.instructionsAt(sess.Root, projects.HarnessClaude)
 		out.DeletePreview = s.claudeDeletePreview(sess)
 		out.WaitingMessage = s.waitingMessageOf(ctx, id)
@@ -315,6 +334,9 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	release(e)
 	if record != nil {
 		record.replay = replay
+	}
+	if e == nil {
+		x.Limits = s.sessionLimits(s.sessionRights(sess.Root))
 	}
 	return x, e
 }
@@ -537,10 +559,12 @@ type ClaudeCapabilities struct {
 	SessionCreation       bool     `json:"session_creation"`
 	// SessionCreationReason states the dependency when SessionCreation is false (ADR-030 S4;
 	// ADR-021 A1/D41).
-	SessionCreationReason string   `json:"session_creation_reason,omitempty"`
-	ReadOnlyTools         bool     `json:"read_only_tools"`
-	Models                []string `json:"models,omitempty"`
-	DefaultModel          string   `json:"default_model,omitempty"`
+	SessionCreationReason string `json:"session_creation_reason,omitempty"`
+	ReadOnlyTools         bool   `json:"read_only_tools"`
+	// Limits is what a run of THIS session may use (RUN-LIMITS, #2773): turns and minutes, by the session's rights.
+	Limits       *execution.RunLimits `json:"limits,omitempty"`
+	Models       []string             `json:"models,omitempty"`
+	DefaultModel string               `json:"default_model,omitempty"`
 	// ModelsReason says why no model can be selected per prompt (single_user mode: no --model is passed to the CLI, ADR-021 A1 D44 Q3,
 	// so Chat cannot pick the Claude model; ADR-030 S3 per-prompt selection is the two-user mode's). Absent in the two-user mode.
 	ModelsReason string `json:"models_reason,omitempty"`
@@ -564,7 +588,8 @@ func (s *Server) claudeDefaultModel() string {
 }
 
 func (s *Server) claudeCapabilities(ctx context.Context, id string) (any, error) {
-	if _, e := s.claudeSession(ctx, id); e != nil {
+	sess, e := s.claudeSession(ctx, id)
+	if e != nil {
 		return nil, e
 	}
 	reason := ""
@@ -579,6 +604,6 @@ func (s *Server) claudeCapabilities(ctx context.Context, id string) (any, error)
 		ClaudeCode: &ClaudeCapabilities{Harness: "claudecode", Version: s.Claude.Version(), Capabilities: []string{"Read", "Glob", "Grep"}, ResumeExactID: true, NativeLock: false,
 			HistorySource: "bridge_record", PermissionRelay: false, Interrupt: "sigint_then_sigterm", ActiveTerminalControl: false, SessionCreation: creation,
 			SessionCreationReason: creationReason,
-			ReadOnlyTools:         true, Models: s.claudeModels(), DefaultModel: s.claudeDefaultModel(), ModelsReason: reason},
+			ReadOnlyTools:         true, Limits: s.sessionLimits(s.sessionRights(sess.Root)), Models: s.claudeModels(), DefaultModel: s.claudeDefaultModel(), ModelsReason: reason},
 	}, nil
 }

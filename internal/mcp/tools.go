@@ -96,6 +96,8 @@ type Session struct {
 	// Rights is what a Claude Code session of a Docker workspace may do (WS-WRITE, D119): "read" or "work" (it may write files and run commands, the container being the only
 	// boundary). get_session only; empty for a session that is not a workspace's.
 	Rights string `json:"rights,omitempty"`
+	// Limits is what a run of this session may use: turns and minutes (RUN-LIMITS, #2773). get_session of a Claude Code session only.
+	Limits *execution.RunLimits `json:"limits,omitempty"`
 
 	// Project is where a session of a project's workspace is (SHOW-PROJ, D138): the project, the workspace, the agent and the path below the project. Absent for every other session.
 	// `directory` is unchanged; the clone root and the state directory are never told.

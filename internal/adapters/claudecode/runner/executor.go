@@ -876,6 +876,15 @@ func (e *Executor) find(id string) (*run, error) {
 // the effective value when no per-run model and no allowlist are configured.
 func (e *Executor) Model() string { return e.cfg.Model }
 
+// RunLimits are the turns and whole minutes (rounded up) a run may use: those of a run that works (work true) or of a read-only question (RUN-LIMITS, #2773).
+func (e *Executor) RunLimits(work bool) (turns, minutes int) {
+	turns, d := e.cfg.MaxTurns, e.cfg.RunMax
+	if work {
+		turns, d = e.cfg.WorkMaxTurns, e.cfg.WorkRunMax
+	}
+	return turns, int((d + time.Minute - 1) / time.Minute)
+}
+
 func (e *Executor) effectiveModel(requested string) (string, error) {
 	if requested != "" {
 		if !claudecode.ValidModelName(requested) {

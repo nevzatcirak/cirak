@@ -109,6 +109,8 @@ from Go structs in `internal/mcp/tools.go` and existing execution/native DTOs.
 | interrupt_execution | execution_id | `Execution` |
 | wait_execution | execution_id, optional timeout_s (1 to 25, default 25), optional until (`terminal` or `attention`, default `attention`) | `{execution: Execution, wait: {reason, attention?, waited_ms}}` |
 
+**Limits of a Claude Code run (RUN-LIMITS, #2773, D224 (1)).** `create_session`, `get_session`, `get_harness_capabilities` (`claudecode.limits`) and `send_prompt` (`limits` of the execution) say what a run of THIS session may use: `{max_turns, max_minutes}`, by the session's rights (a run that works in a workspace has the worker's limits, `limits.claude_worker_*`; any other run the read-only question's). A run that ends at a limit keeps its state (`failed` for turns and budget, `unknown` for the wall-clock cap) and says `stop_reason`: `limit_turns`, `limit_budget` or `limit_time`; its `error` names the limit, says the work is kept in the agent's copy and to send another prompt to go on. All fields are optional and additive.
+
 **`wait_execution` (ADR-034 S1, D53).** A bounded, read-only long-poll over the in-memory execution record of an OpenCode execution. It returns
 the `Execution` status object (never messages, parts, prompt or output text) and `wait.reason`: `terminal` (completed, failed or interrupted),
 `attention` (with `wait.attention` one of `permission`, `stall`, `unresolved`, `unknown`; only for `until=attention`, the default) or `timeout`

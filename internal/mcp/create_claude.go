@@ -204,6 +204,7 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 		profile = profileWorker
 	}
 	out := &CreateOutput{SessionID: ev.sessionID, Root: root.Path, Directory: display, Title: "", Created: true, Profile: profile, Rights: rightsWord(res.Rights)}
+	out.Limits = s.sessionLimits(out.Rights)
 	if a.Project != "" {
 		out.Root = ""
 		out.Workspace = workspaceInfoOf(wsID, view)
