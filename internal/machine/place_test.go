@@ -434,3 +434,39 @@ func TestAConnectedMachineThatHasNotReportedYetWaitsAndAnInvalidReportIsNeverSen
 		t.Fatal("an invalid report was kept")
 	}
 }
+
+// FIX-2608 (R2608-A P2-1): an absent person is nobody. The zero value of the owner is not the fixed owner: it is refused, for every machine, whatever its state.
+func TestAnEmptyOwnerIsRefusedForEveryMachineAndNoOtherSpellingOfTheFixedOwnerIsOffered(t *testing.T) {
+	pr := newPlaceRig(t, "mac", "pc")
+	pr.hub.SetPlacement(true)
+	pr.up("mac") // pc is away
+	got := pr.hub.Place(PlaceRequest{})
+	if !got.Waiting || got.Machine != "" || len(got.Why) != 2 {
+		t.Fatalf("an empty owner: %+v", got)
+	}
+	for _, w := range got.Why {
+		if w.Reason != WhyNotAllowed {
+			t.Errorf("%s: %s, want not_allowed (also for the machine that is away)", w.Machine, w.Reason)
+		}
+	}
+	for _, o := range []string{"", " ", "DEFAULT", "elif"} {
+		if got := pr.hub.Place(PlaceRequest{Owner: o}); got.Machine != "" {
+			t.Errorf("owner %q was offered %q", o, got.Machine)
+		}
+	}
+	if got := pr.hub.Place(PlaceRequest{Owner: "default"}); got.Machine != "mac" {
+		t.Errorf("the fixed owner is not offered their own machine: %+v", got)
+	}
+}
+
+// P3-2: the hub keeps a clamped report whether or not placement is on (one per session, nothing is done with it); P3-3: the busy count counts reports, not seconds.
+func TestAReportIsKeptWhilePlacementIsOffAndNothingIsDoneWithIt(t *testing.T) {
+	pr := newPlaceRig(t, "mac")
+	pr.up("mac")
+	if _, ok := pr.hub.Load("mac"); !ok {
+		t.Fatal("the report is not kept while placement is off")
+	}
+	if got := pr.hub.Place(PlaceRequest{Owner: "default"}); !got.Off || got.Machine != "" || got.Waiting || len(got.Why) != 0 {
+		t.Fatalf("placement is off and still answered: %+v", got)
+	}
+}
