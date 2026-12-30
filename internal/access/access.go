@@ -179,6 +179,7 @@ var ToolRows = map[string]Row{
 	"create_session":      RowActStart, "onboard_repository": RowActStart,
 	"archive_session": RowActStart, "unarchive_session": RowActStart, "close_session": RowActStart, "delete_session": RowActStart,
 	"publish_branch": RowActMerge,
+	"get_agent_diff": RowSeeConversation, // AGENT-DIFF: the agent's own change is its work, as its conversation is: the strictest row that is only reading
 }
 
 // OpenTools hold nothing of a person's. There are none: list_catalog lists the sessions the ACL authorizes and get_harness_capabilities inspects a session (R2509-A P1-1), so both are

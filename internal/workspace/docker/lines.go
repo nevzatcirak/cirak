@@ -93,34 +93,50 @@ func linesNewArgv(path string) []string {
 	return linesArgv("diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "--", "/dev/null", path)
 }
 
-// AgentLines reads the lines of one file of the agent's copy in dir (/work or /work/<agent>). It never starts the workspace and never returns an error: every way to fail is a word.
-func (p *Provider) AgentLines(ctx context.Context, id workspace.ID, dir, path string) LinesOut {
-	if !toolsDirOK(dir) || !linesPathOK(path) {
-		return LinesOut{Word: LinesFailed}
-	}
+// linesBase is the start of every read of the agent's copy (the lines of one file, the list of its changes): the folder must be one of the agent's, the container must run (it is never
+// started) and git must find where the agent's work began. word is "" when base holds the commit; otherwise the closed word that says why nothing is read.
+func (p *Provider) linesBase(ctx context.Context, id workspace.ID, dir string) (base, word string) {
 	ictx, cancel := context.WithTimeout(ctx, callTimeout)
 	info, err := p.eng.InspectContainer(ictx, ContainerName(id))
 	cancel()
 	if err != nil {
 		if status(err) == http.StatusNotFound { // no container: not running
-			return LinesOut{Word: LinesStopped}
+			return "", LinesStopped
 		}
-		return LinesOut{Word: LinesFailed}
+		return "", LinesFailed
 	}
 	if info.State.Status != "running" {
-		return LinesOut{Word: LinesStopped}
+		return "", LinesStopped
 	}
 	out, code, over, err := p.linesRun(ctx, id, dir, linesArgv("merge-base", "HEAD", "refs/remotes/origin/HEAD"), linesSmallMax)
 	switch {
 	case err != nil:
-		return LinesOut{Word: LinesFailed}
+		return "", LinesFailed
 	case code == 127 || code == 126:
-		return LinesOut{Word: LinesNoGit}
+		return "", LinesNoGit
 	}
-	base := strings.TrimSpace(string(out))
+	base = strings.TrimSpace(string(out))
 	if code != 0 || over || !linesOID.MatchString(base) {
-		return LinesOut{Word: LinesNoBase}
+		return "", LinesNoBase
 	}
+	return base, ""
+}
+
+// AgentLines reads the lines of one file of the agent's copy in dir (/work or /work/<agent>). It never starts the workspace and never returns an error: every way to fail is a word.
+func (p *Provider) AgentLines(ctx context.Context, id workspace.ID, dir, path string) LinesOut {
+	if !toolsDirOK(dir) || !linesPathOK(path) {
+		return LinesOut{Word: LinesFailed}
+	}
+	base, word := p.linesBase(ctx, id, dir)
+	if word != "" {
+		return LinesOut{Word: word}
+	}
+	var (
+		out  []byte
+		code int
+		over bool
+		err  error
+	)
 	res := LinesOut{Base: base}
 	out, code, over, err = p.linesRun(ctx, id, dir, linesDiffArgv(base, path), LinesPatchMax)
 	if err != nil || (code != 0 && !over) {

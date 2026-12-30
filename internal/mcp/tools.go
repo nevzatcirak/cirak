@@ -317,6 +317,8 @@ var toolAnnotations = map[string]*sdk.ToolAnnotations{
 	"reply_permission": {ReadOnlyHint: false, DestructiveHint: boolp(true), IdempotentHint: false, OpenWorldHint: boolp(false)},
 	// ADR-036 guard 7: an irreversible native delete. Configure claude.ai per-call approval for it; the server cannot verify it.
 	"delete_session": {ReadOnlyHint: false, DestructiveHint: boolp(true), IdempotentHint: false, OpenWorldHint: boolp(false)},
+	// AGENT-DIFF: reads the agent's own copy in its container, writes nothing, reaches nothing outside.
+	"get_agent_diff": {ReadOnlyHint: true, DestructiveHint: boolp(false), IdempotentHint: true, OpenWorldHint: boolp(false)},
 }
 
 func boolp(b bool) *bool        { return &b }
