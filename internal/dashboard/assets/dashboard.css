@@ -806,3 +806,10 @@ body:has(.home) .who { display: flex; }
   .hq-right { flex: 1 1 400px; max-width: 35rem; gap: var(--space-6); }
   .home--quiet h1 { font-size: 50px; line-height: 1.05; margin-bottom: var(--space-3); }
 }
+.wsg { margin: 0 0 var(--space-5); }
+.wst td { vertical-align: top; }
+.wst-ag { display: flex; align-items: center; gap: var(--space-3); color: var(--text); }
+.wst-st::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-inline-end: 8px; background: var(--ok); }
+.wst-st--ready::before { background: var(--primary); }
+.wst-st--asleep::before { background: var(--text-muted); }
+@media (max-width: 40rem) { .wst thead { display: none; } .wst, .wst tbody, .wst tr, .wst td { display: block; } .wst td { border: 0; } .wst tbody { border-top: 1px solid var(--hairline); } }

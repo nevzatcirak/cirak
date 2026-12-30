@@ -1,0 +1,144 @@
+package dashboard
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/crafts"
+)
+
+// WORKSPACES-PAGE (task #2719 PR 2, D212, the approved G-Workspaces-Desktop): the list of workspaces is grouped by project (the project that was used last first), a table on a
+// desktop and the same rows below each other on a phone. Each agent has its face, its name, its kind of work and its job on its own line; the state says "Working", "Ready" or "Asleep" in
+// a quiet colour (a stopped workspace is nothing wrong); no workspace ID is shown (the page of one workspace needs it once, to confirm a removal); the workspaces of no project stand
+// behind one closed line.
+
+// wsAgentView is one agent of a workspace as the list says it.
+type wsAgentView struct {
+	Name, Gloss, FaceSrc, Letter, Job, Href string
+}
+
+// wsRow is one workspace of the list: its card (name, state, buttons) and its agents.
+type wsRow struct {
+	wsCard
+	Agents    []wsAgentView
+	Span      int    // the rows of the table the workspace's own cells cover
+	Word      string // the quiet state word: Working, Ready, Asleep; else the card's own label
+	Class     string
+	StaleText string // the sentence of a stale profile, for the row that is behind
+}
+
+// wsGroup is the workspaces of one project, or of none.
+type wsGroup struct {
+	Project string
+	Count   string
+	Rows    []wsRow
+	newest  time.Time
+}
+
+// wsWord is the one word of a workspace in the list and its class: a workspace whose agents work (or whose sessions run) is Working, a running one that waits is Ready, a stopped or dormant one is
+// Asleep; every other state keeps its own label and chip (a failure is not made quiet).
+func wsWord(st wsState, working bool) (word, class string) {
+	switch st.Label {
+	case "Running":
+		if working {
+			return "Working", "wst-st wst-st--work"
+		}
+		return "Ready", "wst-st wst-st--ready"
+	case "Stopped", "Dormant":
+		return "Asleep", "wst-st wst-st--asleep"
+	}
+	return st.Label, st.Class
+}
+
+func workspaceCountText(n int) string {
+	if n == 1 {
+		return "1 workspace"
+	}
+	return fmt.Sprintf("%d workspaces", n)
+}
+
+// workspaceAgents reads the agents of every workspace from the projects source, by workspace ID: a source that cannot be read gives none, never an error.
+func (d *dash) workspaceAgents(ctx context.Context) (agents map[string][]wsAgentView, working map[string]bool) {
+	agents, working = map[string][]wsAgentView{}, map[string]bool{}
+	if d.projects == nil {
+		return
+	}
+	m, err := d.projects.ProjectPages(ctx)
+	if err != nil {
+		return
+	}
+	for _, p := range m.Rows {
+		if !projectName(p.Name) {
+			continue
+		}
+		for _, ws := range projectWorkspaceViewsRaw(p.Workspaces) {
+			if !workspaceIDRe.MatchString(ws.ID) {
+				continue
+			}
+			for _, a := range ws.Agents {
+				v := wsAgentView{Name: displayName(a.Name), Gloss: crafts.Gloss(a.Name), Job: cleanJobTitle(a.Title), Href: agentHref(p.Name, ws.Name, a.Name)}
+				v.FaceSrc, v.Letter = agentFace(a.Name)
+				agents[ws.ID] = append(agents[ws.ID], v)
+				working[ws.ID] = working[ws.ID] || a.Running
+			}
+		}
+	}
+	return
+}
+
+// workspaceGroups makes the groups of the list from the cards (in the source's order, newest use first is made here) and the agents of each; the workspaces of no project are the second answer.
+func workspaceGroups(rows []WorkspaceRow, cards map[string]wsCard, agents map[string][]wsAgentView, working map[string]bool) (groups []wsGroup, none *wsGroup) {
+	by := map[string]*wsGroup{}
+	var noProject wsGroup
+	for _, r := range rows {
+		c, ok := cards[r.ID]
+		if !ok {
+			continue
+		}
+		row := wsRow{wsCard: c, Agents: agents[r.ID]}
+		row.Span, row.StaleText = max(1, len(row.Agents)), workspaceStaleText
+		row.Word, row.Class = wsWord(c.State, working[r.ID] || r.SessionsRunning > 0)
+		g := &noProject
+		if p := capText(r.Project, maxWorkspaceName); p != "" {
+			if by[p] == nil {
+				by[p] = &wsGroup{Project: p}
+			}
+			g = by[p]
+		}
+		g.Rows = append(g.Rows, row)
+		if r.LastUse.After(g.newest) {
+			g.newest = r.LastUse
+		}
+	}
+	for _, g := range by {
+		sortWsRows(g.Rows, rows)
+		g.Count = workspaceCountText(len(g.Rows))
+		groups = append(groups, *g)
+	}
+	sort.SliceStable(groups, func(i, j int) bool {
+		if !groups[i].newest.Equal(groups[j].newest) {
+			return groups[i].newest.After(groups[j].newest)
+		}
+		return groups[i].Project < groups[j].Project
+	})
+	if len(noProject.Rows) > 0 {
+		sortWsRows(noProject.Rows, rows)
+		noProject.Count = fmt.Sprintf("%d old workspaces without a project", len(noProject.Rows))
+		if len(noProject.Rows) == 1 {
+			noProject.Count = "1 old workspace without a project"
+		}
+		none = &noProject
+	}
+	return
+}
+
+// sortWsRows puts the newest used workspace first (stable: the source's order breaks a tie).
+func sortWsRows(rs []wsRow, src []WorkspaceRow) {
+	used := map[string]time.Time{}
+	for _, r := range src {
+		used[r.ID] = r.LastUse
+	}
+	sort.SliceStable(rs, func(i, j int) bool { return used[rs[i].ID].After(used[rs[j].ID]) })
+}
