@@ -63,9 +63,7 @@ type busyTrack struct {
 
 func (b *busyTrack) observe(cpuUsed, agentsCPU float64) bool {
 	person := cpuUsed - agentsCPU
-	if person < 0 {
-		person = 0 // the agents cannot use more than the whole
-	}
+	// (agents above the whole are a lie and make it negative: that is below both lines and counts as free)
 	if !b.busy {
 		if person >= busyHigh-eps {
 			if b.hi++; b.hi >= busyOn {

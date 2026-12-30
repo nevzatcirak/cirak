@@ -116,6 +116,7 @@ func TestEveryLimitHasItsWordAndTheFirstThatFailsIsTheReason(t *testing.T) {
 		{"docker before arch", func(l *Load) { l.Docker = "down" }, func(r *PlaceRequest) { r.Arch = "arm64" }, WhyDocker},
 		{"arch before memory", nil, func(r *PlaceRequest) { r.Arch = "arm64"; r.MemoryNeed = 99 * gib }, WhyArch},
 		{"memory before disk", nil, func(r *PlaceRequest) { r.MemoryNeed = 99 * gib; r.DiskNeed = 999 * gib }, WhyNoRoomMemory},
+		{"disk inside the share", func(l *Load) { l.Share = &Share{Disk: 10 * gib} }, func(r *PlaceRequest) { r.DiskNeed = 20 * gib }, WhyNoRoomDisk},
 		{"disk before share", func(l *Load) { l.Share = &Share{Workspaces: 1}; l.AgentsRunning = 1 }, func(r *PlaceRequest) { r.DiskNeed = 999 * gib }, WhyNoRoomDisk},
 		{"share before busy", func(l *Load) { l.Share = &Share{Workspaces: 1}; l.AgentsRunning = 1; l.CPUUsed = 0.95; l.AgentsCPU = 0 }, nil, WhyShareFull},
 		{"only the machines the project names", nil, func(r *PlaceRequest) { r.Only = []string{"other"} }, WhyNotAllowed},
@@ -174,8 +175,8 @@ func TestAMachineThatIsAwayOrNeverReportedGetsNothing(t *testing.T) {
 			t.Errorf("%s is %s, want away", w.Machine, w.Reason)
 		}
 	}
-	if got.RetryAfterS <= 0 || got.RetryAfterS > 300 {
-		t.Errorf("retry_after_s %d", got.RetryAfterS)
+	if got.RetryAfterS != 300 {
+		t.Errorf("retry_after_s %d for machines that are away", got.RetryAfterS)
 	}
 }
 
@@ -196,6 +197,9 @@ func TestAWaitHasPlainWordsForEachMachineAndHoldsNothing(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	sort.Slice(got.Why, func(i, j int) bool { return got.Why[i].Machine < got.Why[j].Machine })
+	if got.RetryAfterS != 60 {
+		t.Errorf("retry_after_s %d for a busy machine", got.RetryAfterS)
+	}
 	want := []MachineWhy{{"mac", WhyBusy, "mac is busy"}, {"pc", WhyNoRoomMemory, "pc has no room for memory"}}
 	if !reflect.DeepEqual(got.Why, want) {
 		t.Fatalf("%+v", got.Why)
@@ -249,6 +253,23 @@ func TestBusyIsTheComputersUseMinusTheAgentsOwnWithHysteresis(t *testing.T) {
 	}
 	if step(0.30, 0.05) {
 		t.Fatal("still busy after four samples at 0.60 or less")
+	}
+	// three low samples, one in the band, then low again: the count of four starts again
+	var e busyTrack
+	for i := 0; i < 3; i++ {
+		e.observe(0.9, 0)
+	}
+	for i := 0; i < 3; i++ {
+		e.observe(0.1, 0)
+	}
+	e.observe(0.7, 0)
+	for i := 0; i < 3; i++ {
+		if !e.observe(0.1, 0) {
+			t.Fatal("free after three samples that followed one in the band")
+		}
+	}
+	if e.observe(0.1, 0) {
+		t.Fatal("still busy after four in a row")
 	}
 	// a sample in between starts the count again
 	var c busyTrack
@@ -387,4 +408,29 @@ func TestAnAgentReportsAfterTheHelloAndTheServerSendsNoLoad(t *testing.T) {
 	}
 	_ = bytes.MinRead
 	_ = context.Background
+}
+
+func TestAConnectedMachineThatHasNotReportedYetWaitsAndAnInvalidReportIsNeverSent(t *testing.T) {
+	pr := newPlaceRig(t, "mac")
+	pr.hub.SetPlacement(true)
+	a := pr.agent("mac", newFake("docker"), nil) // no report source at all
+	pr.serve(a)
+	got := pr.place(PlaceRequest{})
+	if !got.Waiting || len(got.Why) != 1 || got.Why[0].Reason != WhyNoReport || got.Why[0].Sentence != "mac has not reported yet" || got.RetryAfterS != 60 {
+		t.Fatalf("%+v", got)
+	}
+	// a source that gives a word outside the set: the agent does not send it (it would close the link), and stays connected
+	pr2 := newPlaceRig(t, "pc")
+	pr2.set("pc", func(l *Load) { l.Docker = "maybe" })
+	b := pr2.agent("pc", newFake("docker"), nil)
+	b.load = func() Load { pr2.mu.Lock(); defer pr2.mu.Unlock(); return pr2.loads["pc"] }
+	b.loadEvery = 10 * time.Millisecond
+	pr2.serve(b)
+	time.Sleep(200 * time.Millisecond)
+	if !pr2.hub.Connected("pc") {
+		t.Fatal("the invalid report closed the link")
+	}
+	if _, ok := pr2.hub.Load("pc"); ok {
+		t.Fatal("an invalid report was kept")
+	}
 }
