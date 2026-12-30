@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  // Clear downloads (A12) and Remove workspace (A14, FIX-2063; body {"confirm":ID}); the Bridge checks again.
+  // Clear downloads (A12), Remove (A14)
   var ID = /^ws_[a-z2-7]{26}$/;
   function post(id, verb, out, btn, ok, words, none, cmd) {
     var body = verb === 'remove' ? '{"confirm":"' + id + '"}' : '{}';
@@ -53,12 +53,15 @@
   if (rb && ri && ro) {
     var rid = rb.getAttribute('data-ws') || '';
     if (ID.test(rid)) {
-      var rw = {
-        workspace_busy: 'In use or not stopped. Nothing was removed.',
-        workspace_has_stashes: 'It has stashes: apply or drop them. Nothing was removed.',
-        workspace_export_over_bound: 'The export would be over its bound. Nothing was removed.',
-        workspace_delete_off: 'Removal is not turned on. Nothing was removed.',
-        workspace_storage: 'Something could not be removed. Try again.'
+      var N = ' Nothing was removed.', rw = {
+        workspace_busy: 'In use or not stopped.' + N,
+        workspace_has_stashes: 'It has stashes: apply or drop them.' + N,
+        workspace_export_over_bound: 'The export would be over its bound.' + N,
+        workspace_delete_off: 'Removal is not turned on.' + N,
+        workspace_storage: 'Something could not be removed. Try again.',
+        export_failed: 'No export could be made.' + N,
+        archive_failed: 'Sessions did not archive.' + N,
+        record_failed: 'The record was not written.' + N
       };
       ri.addEventListener('input', function () { rb.disabled = ri.value !== rid; });
       rb.addEventListener('click', function () {

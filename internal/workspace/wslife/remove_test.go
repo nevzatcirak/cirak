@@ -105,7 +105,8 @@ func TestARemovalThatIsRefusedLeavesTheWorkspaceAsItWasWithOneRefusedLine(t *tes
 		code   string
 	}{
 		"stashes in the workspace":      {func(w *world) { w.src.stashes = 2 }, workspace.ReasonStashes, "stashes", workspace.StatusStopped, workspace.CodeForbidden},
-		"sessions that did not move":    {func(w *world) { w.archiveErr = errors.New("boom") }, workspace.ReasonUnavailable, "archive_failed", workspace.StatusStopped, workspace.CodeUpstream},
+		"sessions that did not move":    {func(w *world) { w.archiveErr = errors.New("boom") }, workspace.ReasonArchiveFailed, "archive_failed", workspace.StatusStopped, workspace.CodeUpstream},
+		"an export that cannot be made": {func(w *world) { w.src.err = errors.New("boom") }, workspace.ReasonExportFailed, "export_failed", workspace.StatusStopped, workspace.CodeUpstream},
 		"a held guard on a stopped one": {func(w *world) { w.act[wsA] = Activity{GuardHeld: true} }, workspace.ReasonBusy, "busy", workspace.StatusStopped, workspace.CodeForbidden},
 		"the daemon says it still runs": {func(w *world) { w.status[wsA] = workspace.StatusRunning }, workspace.ReasonBusy, "not_stopped", workspace.StatusStopped, workspace.CodeForbidden},
 		"a creating workspace":          {func(w *world) { r := w.recs[wsA]; r.Status = workspace.StatusCreating; w.recs[wsA] = r }, workspace.ReasonBusy, "not_ready", workspace.StatusCreating, workspace.CodeForbidden},
@@ -219,5 +220,12 @@ func TestAFailedWorkspaceWhoseComputeIsDownCanBeRemoved(t *testing.T) {
 	w.status[wsA] = workspace.StatusStopped // the daemon's word: nothing runs
 	if err := w.m.Remove(context.Background(), wsA); err != nil || w.status_(wsA) != workspace.StatusDeleted || len(d.calls) != 1 {
 		t.Fatalf("%v %s %v", err, w.status_(wsA), w.log)
+	}
+}
+
+// FIX-OLD-REMOVE (#2760): each step that can fail a removal is told as itself; only a word that is none of them stays workspace_unavailable.
+func TestEachStepThatFailsARemovalIsToldAsItselfAndAnythingElseIsUnavailable(t *testing.T) {
+	for why, want := range map[string]string{"export_failed": workspace.ReasonExportFailed, "archive_failed": workspace.ReasonArchiveFailed, "record_failed": workspace.ReasonRecordFailed, "something_else": workspace.ReasonUnavailable} {
+		wantReason(t, removeFailure(why), workspace.CodeUpstream, want)
 	}
 }
