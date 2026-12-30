@@ -11,7 +11,7 @@ import (
 
 func TestHomeWithNothingWaitingShowsTheLastFinishedAndTheAgentsThatAreThere(t *testing.T) {
 	b := fitGet(quietHandler(), "/")
-	for _, w := range []string{"Nothing needs your yes", `id="h-earlier" class="home-h">Last finished`, `<time class="hrow-when" datetime="2026-12-28T20:00:00Z" data-loc="dt">2026-12-28</time>`, `id="h-idle" class="home-h">Your agents`,
+	for _, w := range []string{"Nothing waits for you", `id="h-last" class="home-h">Finished last`, `<time class="hrow-when" datetime="2026-12-28T20:00:00Z" data-loc="dt">2026-12-28</time>`, `id="h-idle" class="home-h">Ready to go on`,
 		"Idle, its workspace is stopped, no run yet", `<script src="/dashboard-time.js">`} {
 		if !strings.Contains(b, w) {
 			t.Errorf("Home lacks %q", w)
@@ -21,7 +21,7 @@ func TestHomeWithNothingWaitingShowsTheLastFinishedAndTheAgentsThatAreThere(t *t
 		t.Error("Home says what is not so")
 	}
 	// the latest first, at most three
-	if i, j := strings.Index(b, "Kindi"), strings.Index(b, "Sinan"); i < 0 || j < 0 || strings.Count(b[strings.Index(b, `id="h-earlier"`):strings.Index(b, `id="h-idle"`)], `class="hrow"`) != 3 {
+	if i, j := strings.Index(b, "Kindi"), strings.Index(b, "Sinan"); i < 0 || j < 0 || strings.Count(b[strings.Index(b, `id="h-last"`):strings.Index(b, `id="h-idle"`)], `class="hrow"`) != 3 {
 		t.Errorf("the earlier list is not the newest three")
 	}
 }
@@ -72,7 +72,7 @@ func TestTheQuietHomeKeepsTheNewestThreeInOrderAndOnlyWhenNothingWaits(t *testin
 	ws[0].Agents = []ProjectAgentRow{{Name: "popper", Directory: "/work/popper", Branch: "x", LastRun: now.Add(-9 * 24 * time.Hour)}, {Name: "sinan", Directory: "/work/sinan", Branch: "x", LastRun: now.Add(-3 * 24 * time.Hour)},
 		{Name: "kindi", Directory: "/work/kindi", Branch: "x", LastRun: now.Add(-1 * 24 * time.Hour)}, {Name: "hopper", Directory: "/work/hopper", Branch: "x", LastRun: now.Add(-5 * 24 * time.Hour)}}
 	b := homeOf(t, &countingOne{quietPages: q})
-	e := b[strings.Index(b, `id="h-earlier"`):strings.Index(b, `id="h-idle"`)]
+	e := b[strings.Index(b, `id="h-last"`):strings.Index(b, `id="h-say"`)]
 	if n := strings.Count(e, `class="hrow"`); n != 3 || strings.Contains(e, "Popper") || !(strings.Index(e, "Kindi") < strings.Index(e, "Sinan") && strings.Index(e, "Sinan") < strings.Index(e, "Hopper")) {
 		t.Errorf("the earlier list: %d rows: %s", n, e)
 	}
@@ -108,5 +108,32 @@ func TestAStoppedAgentsPageSaysStoppedAndHasStart(t *testing.T) {
 	m.Rows[0].Workspaces = []ProjectWorkspaceRow{{Name: "main", State: "running", Agents: []ProjectAgentRow{{Name: "kindi", Directory: "/work/kindi", Branch: "x"}}}}
 	if b := liveGet(t, m, "/projects/cirak/main/kindi"); !strings.Contains(b, `<p class="agent-state">Idle`) {
 		t.Error("an agent of a running workspace that does not work must say Idle")
+	}
+}
+
+// HOME-ACCOUNT (task #2659) item 2: the quiet Home is the approved F-Home: one line on the server, the sentence for Chat made of a real project and agent (plain text, with a copy button), nothing waiting.
+func TestQuietHomeHasTheStatusLineAndTheSentenceForChat(t *testing.T) {
+	b := fitGet(quietHandler(), "/")
+	for _, w := range []string{`<p class="home-status label">Server fine, 4 agents ready</p>`, `<h2 id="h-say" class="home-say-h">Start something from Chat</h2>`,
+		`<p class="home-say-text">“In cirak, ask Kindi to tell you what is open in this project.”</p>`, `<button class="btn" type="button" id="copy" data-copy="In cirak, ask Kindi to tell you what is open in this project." hidden>Copy this sentence</button>`} {
+		if !strings.Contains(b, w) {
+			t.Errorf("Home lacks %q", w)
+		}
+	}
+	if strings.Contains(b, "Last finished") || strings.Contains(b, "Your agents") {
+		t.Error("the old block names are still there")
+	}
+}
+
+func TestHomeStatusSaysWhenTheServerNeedsALook(t *testing.T) {
+	d := &dash{dataNotice: func() []DataNotice { return []DataNotice{{Label: "Disk", Level: "warn", Text: "x"}} }, src: NullSource{}}
+	if got := d.homeStatus(context.Background(), 3); got != "Server needs a look: see Server health" {
+		t.Errorf("status = %q", got)
+	}
+	d = &dash{dataNotice: func() []DataNotice { return nil }, src: NullSource{}}
+	for n, want := range map[int]string{0: "Server fine", 1: "Server fine, 1 agent ready", 5: "Server fine, 5 agents ready"} {
+		if got := d.homeStatus(context.Background(), n); got != want {
+			t.Errorf("%d agents: %q, want %q", n, got, want)
+		}
 	}
 }

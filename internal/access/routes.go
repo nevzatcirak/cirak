@@ -9,8 +9,8 @@ var RouteRows = map[string]Row{
 	"/workspaces": RowSeeState, "/workspaces/{id}": RowSeeState, "/projects": RowSeeState, "/projects/{name}": RowSeeState, "/projects/{name}/{workspace}/{agent}": RowSeeState,
 	"/profiles": RowSeeState, "/workers/add": RowSeeState, "/profiles/{name}": RowSeeState, "/workers/{name}/extensions": RowSeeState, "/workers/add/{name}": RowSeeState,
 	"/audit": RowSeeState, "/api/audit": RowSeeState, "/catalog": RowSeeState, "/api/state/catalog": RowSeeState,
-	"/history":  RowSeeJob, // CONSOLE-S5a: who, when, which job and its state, no conversation (D189: see: job)
-	"/settings": RowSeeLimits, "/settings/publishing": RowSeeLimits,
+	"/history": RowSeeJob, // CONSOLE-S5a: who, when, which job and its state, no conversation (D189: see: job)
+	"/account": RowSeeState, "/settings": RowSeeLimits, "/settings/publishing": RowSeeLimits,
 	// what an agent said and did
 	"/session/{harness}/{id}": RowSeeConversation, "/session/{harness}/{id}/turn/{message}": RowSeeConversation, "/session/{harness}/{id}/timeline": RowSeeConversation,
 	"/session/{harness}/{id}/timeline/item/{item}": RowSeeConversation, "/api/session/{harness}/{id}/timeline": RowSeeConversation, "/session/{harness}/{id}/transcript": RowSeeConversation,

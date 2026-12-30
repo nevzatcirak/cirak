@@ -43,7 +43,7 @@ func s4Home(t *testing.T, src Source, m *ProjectPagesModel, opts Options) string
 }
 
 func TestS4HomeHeadingSaysHowManyThingsWaitForAYes(t *testing.T) {
-	for n, want := range map[int]string{0: "Nothing needs your yes", 1: "One thing needs your yes", 2: "Two things need your yes", 9: "Nine things need your yes", 10: "10 things need your yes", 14: "14 things need your yes"} {
+	for n, want := range map[int]string{0: "Nothing waits for you", 1: "One thing needs your yes", 2: "Two things need your yes", 9: "Nine things need your yes", 10: "10 things need your yes", 14: "14 things need your yes"} {
 		if got := homeHeading(n); got != want {
 			t.Errorf("homeHeading(%d) = %q, want %q", n, got, want)
 		}
@@ -80,7 +80,7 @@ func TestS4HomeNeedsAreTheSessionsThatWaitAndNothingElse(t *testing.T) {
 
 func TestS4HomeWithNothingWaitingSaysSoAndTheOldOverviewIsOnHistory(t *testing.T) {
 	body := s4Home(t, &fakeSource{rows: []Session{{Harness: "opencode", ID: "ses_i", Title: "Idle one", Root: "/srv/a/four", State: "idle", LastActivity: v2Now}}}, nil, Options{})
-	if !strings.Contains(body, `<h1 id="h-main">Nothing needs your yes</h1>`) {
+	if !strings.Contains(body, `<h1 id="h-main">Nothing waits for you</h1>`) {
 		t.Error("the heading does not say nothing waits")
 	}
 	if strings.Contains(body, `class="needs"`) || strings.Contains(body, `<details class="rest">`) {

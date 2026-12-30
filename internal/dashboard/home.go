@@ -52,6 +52,13 @@ type homeView struct {
 	// none at all one sentence on how to start work from Chat.
 	Earlier, Idle []homeAgent
 	NoAgents      string
+	// HOME-ACCOUNT (D199): with nothing waiting Home is the quiet page: Status is its one line on the server, Last the three that finished last (any day), Say the sentence for Chat, Ready the agents
+	// that are there and do not work. Quiet is false the moment something waits or a request to merge is open.
+	Quiet  bool
+	Status string
+	Last   []homeAgent
+	Say    string
+	Ready  []homeAgent
 }
 
 // HasMerge says a request from Chat to merge is among the needs: the page then loads the script of its buttons.
@@ -66,7 +73,7 @@ func (h homeView) HasMerge() bool {
 
 // Any says the page has something above the old Overview.
 func (h homeView) Any() bool {
-	return len(h.Needs)+len(h.Working)+len(h.Finished)+len(h.Earlier)+len(h.Idle) > 0 || h.NoAgents != ""
+	return len(h.Needs)+len(h.Working)+len(h.Finished)+len(h.Earlier)+len(h.Idle) > 0 || h.NoAgents != "" || h.Quiet
 }
 
 var numberWords = []string{"Nothing", "One thing needs", "Two things need", "Three things need", "Four things need", "Five things need", "Six things need", "Seven things need", "Eight things need", "Nine things need"}
@@ -75,7 +82,7 @@ var numberWords = []string{"Nothing", "One thing needs", "Two things need", "Thr
 func homeHeading(n int) string {
 	switch {
 	case n <= 0:
-		return "Nothing needs your yes"
+		return "Nothing waits for you"
 	case n < len(numberWords):
 		return numberWords[n] + " your yes"
 	}
@@ -204,8 +211,14 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) 
 			h.Working, h.Finished = d.homeAgents(m, now)
 			if len(needs) == 0 && !homeHasMerge(m, now) {
 				h.Earlier, h.Idle = d.homeQuiet(m, now)
+				h.Quiet = true
+				h.Last = homeLast(h.Finished, h.Earlier)
+				h.Ready = h.Idle
+				h.Say = homeSay(m)
+				h.Status = d.homeStatus(ctx, len(h.Working)+len(h.Idle)+len(h.Finished))
 				if len(h.Working)+len(h.Finished)+len(h.Earlier)+len(h.Idle) == 0 {
 					h.NoAgents = "No agent has worked yet. Start work from Chat: ask it to give a job to an agent in one of your projects, and the agent appears here."
+					h.Say = ""
 				}
 			}
 			if merges, n := homeMerges(m, now); n > 0 { // a request from Chat waits first: it asks for the heaviest yes
@@ -313,3 +326,47 @@ func (d *dash) homeQuiet(m ProjectPagesModel, now time.Time) (earlier, idle []ho
 }
 
 const maxHomeEarlier = 3
+
+// homeLast is "Finished last": the three agents whose last run is the newest, today's first (they carry the time of the day), then the earlier days (they carry the day).
+func homeLast(today, earlier []homeAgent) []homeAgent {
+	out := append([]homeAgent(nil), today...)
+	out = append(out, earlier...)
+	if len(out) > maxHomeEarlier {
+		out = out[:maxHomeEarlier]
+	}
+	return out
+}
+
+// homeSay is the sentence to say in Chat, made of a real project and a real agent (the first agent of the first project that has one); "" when there is none. It is plain text on the page.
+func homeSay(m ProjectPagesModel) string {
+	for _, p := range m.Rows {
+		if !projectName(p.Name) {
+			continue
+		}
+		for _, ws := range projectWorkspaceViewsRaw(p.Workspaces) {
+			for _, a := range ws.Agents {
+				return "In " + p.Name + ", ask " + displayName(a.Name) + " to tell you what is open in this project."
+			}
+		}
+	}
+	return ""
+}
+
+// homeStatus is the one line on the server's state under the heading: "Server fine, 5 agents ready", or what to look at when a host check says so.
+func (d *dash) homeStatus(ctx context.Context, agents int) string {
+	for _, n := range d.notices() {
+		if n.Level == "refuse" || n.Level == "warn" {
+			return "Server needs a look: see Server health"
+		}
+	}
+	if _, err := d.health(ctx); err != nil {
+		return "The server could not be read just now"
+	}
+	switch agents {
+	case 0:
+		return "Server fine"
+	case 1:
+		return "Server fine, 1 agent ready"
+	}
+	return "Server fine, " + strconv.Itoa(agents) + " agents ready"
+}

@@ -758,3 +758,10 @@ main.wrap:has(.agent-top) { padding-top: 0; margin-top: 0; }
 .lines pre.diff .ln.gap { display: block; height: 8px; padding: 0; }
 .lines pre.diff > .ln.gap:first-child { height: 0; }
 @media (max-width: 59.99rem) { .lines h2, .lines pre.diff { margin-inline: calc(-1 * var(--side)); } .lines h2 { padding: 12px var(--side); } .lines pre.diff .ln { padding: 1px var(--side); } }
+
+.who { display: none; align-items: center; gap: var(--space-3); min-height: 44px; margin-left: auto; color: var(--text); }
+.who-name { font-size: 0.9375rem; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who-sq { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 4px; background: var(--primary); color: var(--on-primary); font-size: 0.8125rem; font-weight: 600; }
+.who-big { width: 64px; height: 64px; font-size: 1.5rem; flex: none; }
+body:has(.home) .who { display: flex; }
+@media (min-width: 60rem) { .who { display: flex; } }
