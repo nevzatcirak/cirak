@@ -51,7 +51,7 @@ func newFI(t *testing.T) *fi {
 	// (answered from a state file). The world's answers are files named state.* in the bin directory.
 	fake("sudo", `[ "$1" = test ] || echo "sudo $*" >> "`+f.log+`"
 case "$1" in
-test) [ "$2" = -S ] && [ -f "`+f.bin+`/state.daemon" ] && exit 0; exit 1;;
+test) if [ "$2" = -e ]; then grep -qx "$3" "`+f.bin+`/state.exists" 2>/dev/null && exit 0; exit 1; fi; [ "$2" = -S ] && [ -f "`+f.bin+`/state.daemon" ] && exit 0; exit 1;;
 install)
   shift; out=""
   while [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2;; *) out="$out $1"; shift;; esac; done
@@ -549,5 +549,103 @@ func TestUndoNeverStopsTheManagerOfUID0WhenTheUserCannotBeFound(t *testing.T) {
 	}
 	if c := f.calls(); strings.Contains(c, "user@0") || strings.Contains(c, "user@.service") {
 		t.Errorf("undo stopped a manager it could not name: %s", c)
+	}
+}
+
+// FIX-2672 (D204, R-DOCKER6-D P3-2 of #2648): a system directory as --data, and root or a system account as --daemon-user, are refused BEFORE the plan: nothing is called (not apt-get, not useradd, not setfacl).
+func TestASystemDirectoryAndASystemUserAreRefusedBeforeAnythingRuns(t *testing.T) {
+	for name, over := range map[string][]string{
+		"data /etc":           {"--data", "/etc"},
+		"data /home":          {"--data", "/home"},
+		"data /":              {"--data", "/"},
+		"data /usr":           {"--data", "/usr"},
+		"data /var":           {"--data", "/var"},
+		"data /var/lib":       {"--data", "/var/lib"},
+		"data /root":          {"--data", "/root"},
+		"data /opt":           {"--data", "/opt"},
+		"data /usr/local":     {"--data", "/usr/local"},
+		"dir /etc":            {"--dir", "/etc"},
+		"dir /usr/local":      {"--dir", "/usr/local"},
+		"user root":           {"--daemon-user", "root"},
+		"user daemon (uid 1)": {"--daemon-user", "daemon"},
+	} {
+		f := newFI(t)
+		f.state("passwd.daemon", "daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n")
+		f.state("id.daemon", "1\n")
+		f.state("passwd.root", "root:x:0:0:root:/root:/bin/bash\n")
+		f.state("id.root", "0\n")
+		a := args()
+		a = append(a, over...)
+		code, out := f.run("y\n", a...)
+		if code == 0 {
+			t.Errorf("%s: accepted\n%s", name, out)
+		}
+		if strings.Contains(out, "What this script will do") {
+			t.Errorf("%s: the plan was shown before the refusal", name)
+		}
+		if (strings.HasPrefix(name, "dir ") || strings.HasPrefix(name, "data ")) && name != "data /" { // "/" is refused earlier still, by the path rule
+			if !strings.Contains(out, "not the system directory") {
+				t.Errorf("%s: refused for another reason than the system directory:\n%s", name, out)
+			}
+		}
+		if c := f.calls(); c != "" {
+			t.Errorf("%s: something ran: %s", name, c)
+		}
+	}
+	// a deeper directory of the operator's own, and a user the script would make, are fine
+	f := newFI(t)
+	if code, out := f.run("", append(args(), "--dry-run", "--data", "/srv/cirak/data", "--daemon-user", "wsdaemon")...); code != 0 {
+		t.Errorf("a directory of the operator's own was refused: %d\n%s", code, out)
+	}
+}
+
+// FIX-2672 (D204, P3-4 of #2648): what the script CHANGES that was already there is in the plan (so the one question covers it), and a copy of a replaced file is kept: an existing daemon.json of the
+// daemon user is replaced and the plan says so with the copy's name; an existing state tree gets an ACL entry and the plan says so.
+func TestAnExistingDaemonJSONAndAnExistingTreeAreInThePlanAndTheFileIsKeptAsACopy(t *testing.T) {
+	f := newFI(t)
+	f.state("passwd.cirakws", "cirakws:x:1005:1005::/home/cirakws:/bin/bash\n")
+	f.state("id.cirakws", "1005\n")
+	f.state("exists", "/home/cirakws/.config/docker/daemon.json\n")
+	if err := os.MkdirAll(f.data, 0o710); err != nil {
+		t.Fatal(err)
+	}
+	_, plan := f.run("", append(args(), "--dry-run")...)
+	for _, want := range []string{"REPLACES the existing /home/cirakws/.config/docker/daemon.json", "daemon.json.first-install.bak", "ACL entry for cirakws on the EXISTING directory " + f.data} {
+		if !strings.Contains(plan, want) {
+			t.Errorf("the plan lacks %q:\n%s", want, plan)
+		}
+	}
+	// a clean host: neither sentence
+	g := newFI(t)
+	_, clean := g.run("", append(args(), "--dry-run")...)
+	if strings.Contains(clean, "REPLACES") || strings.Contains(clean, "EXISTING directory") {
+		t.Errorf("a clean host's plan names a replacement:\n%s", clean)
+	}
+	// with the yes: the copy is made BEFORE the new file is written; with a no: nothing
+	if code, out := f.run("n\n", args()...); code == 0 {
+		t.Errorf("a no went on:\n%s", out)
+	}
+	if c := f.calls(); c != "" {
+		t.Errorf("something ran after a no: %s", c)
+	}
+	f.state("daemon", "up\n") // the daemon is there, so the install step is skipped; the file step is asked for by its own condition
+	f2 := newFI(t)
+	f2.state("passwd.cirakws", "cirakws:x:1005:1005::/home/cirakws:/bin/bash\n")
+	f2.state("id.cirakws", "1005\n")
+	f2.state("exists", "/home/cirakws/.config/docker/daemon.json\n")
+	if code, out := f2.run("y\n", args()...); code != 0 {
+		t.Fatalf("%d\n%s", code, out)
+	}
+	cp, inst := -1, -1
+	for n, l := range strings.Split(f2.calls(), "\n") {
+		if strings.HasPrefix(l, "sudo cp") && strings.Contains(l, "daemon.json.first-install.bak") && cp < 0 {
+			cp = n
+		}
+		if strings.HasPrefix(l, "sudo install -D") && strings.HasSuffix(l, "daemon.json") && inst < 0 {
+			inst = n
+		}
+	}
+	if cp < 0 || inst < 0 || cp > inst {
+		t.Errorf("the copy of the replaced file is not made before the new file is written (copy at %d, install at %d):\n%s", cp, inst, f2.calls())
 	}
 }

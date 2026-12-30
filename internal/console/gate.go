@@ -720,6 +720,7 @@ var prefixMatchers = map[string]func(string) (string, string, string, bool){
 	profilesPrefix:        matchProfilePath,
 	workspacesPrefix:      matchWorkspacePath,
 	projectsPrefix:        matchProjectPath,
+	machinesPrefix:        matchMachinePath,
 }
 
 // projectsPrefix is the dashboard's project route (LIMITS-FORM); its page is GET /projects/{name} (the list is the exact route /projects). The write is the separate POST template
@@ -777,6 +778,21 @@ func matchWorkspacePath(rest string) (string, string, string, bool) {
 		return "", "", "", false
 	}
 	return workspacesPrefix + rest, tmplWorkspace, "", true
+}
+
+// machinesPrefix is the dashboard's machine route (CONSOLE-MACHINES); its page is GET /machines/{id} (the list is the exact route /machines). Read-only: no POST template exists yet.
+const machinesPrefix = "/machines/"
+
+const tmplMachine = "/machines/{id}"
+
+var machineIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`) // the shape of a machine's id (internal/machine.ValidMachineID)
+
+// matchMachinePath accepts exactly "<id>" in the machine id's closed shape. The upstream path is built from it.
+func matchMachinePath(rest string) (string, string, string, bool) {
+	if !machineIDPattern.MatchString(rest) {
+		return "", "", "", false
+	}
+	return machinesPrefix + rest, tmplMachine, "", true
 }
 
 // profilesPrefix is the dashboard's profile route (ADR-038 A2 HP1); its page is GET /profiles/{name} (the list is the exact route /profiles).

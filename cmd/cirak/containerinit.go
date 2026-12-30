@@ -64,6 +64,8 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	consoleDir := fs.String("console-dir", "", "the directory the Bridge and the console share their sockets in (with --with-console)")
 	consolePwDir := fs.String("console-password-dir", "", "console.password_dir: the 0700 directory of the password sign-in (with --with-console)")
 	gateSecret := fs.String("gate-secret-file", "", "the console's gate secret file to write (0600; with --with-console)")
+	consoleCert := fs.String("console-tls-cert", "", "the console's own certificate file to write (with --with-console: it is not the Bridge's, and the Bridge's key is never the console's)")
+	consoleKey := fs.String("console-tls-key", "", "the console's own key file to write (0600; with --with-console)")
 	consoleEmail := fs.String("console-email", "", "the e-mail of the console's one identity (with --with-console; default <principal>@cirak.invalid)")
 	projectsDir := fs.String("projects-dir", "", "the directory of the projects' clones and registry (with --remote-allow)")
 	remoteAllow := fs.String("remote-allow", "", "projects.remote_allow: the GitHub organisations projects may be onboarded from, comma separated (with --projects-dir)")
@@ -97,7 +99,7 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 		fmt.Fprint(stderr, containerInitUsage)
 		return 2
 	}
-	cp, perr := consoleAndProjectsParts(*withConsole, *consoleListen, *consoleDir, *consolePwDir, *gateSecret, *consoleEmail, *projectsDir, *remoteAllow, *listen, *principal)
+	cp, perr := consoleAndProjectsParts(*withConsole, *consoleListen, *consoleDir, *consolePwDir, *gateSecret, *consoleEmail, *projectsDir, *remoteAllow, *listen, *principal, *consoleCert, *consoleKey, *certFile, *keyFile)
 	if perr != nil {
 		return fail("%v", perr)
 	}
@@ -135,7 +137,7 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	}
 	inTheWay := []string{*tokenFile, *certFile, *keyFile}
 	if cp.console {
-		inTheWay = append(inTheWay, cp.gateSecret)
+		inTheWay = append(inTheWay, cp.gateSecret, cp.tlsCert, cp.tlsKey)
 	}
 	if cp.projectsDir != "" {
 		inTheWay = append(inTheWay, cp.lifecycleFile())
@@ -151,13 +153,16 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 		return fail("no randomness: %v", err)
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw)
-	certIPs, certDNS := []net.IP{ip}, []string(nil)
-	if cp.console {
-		certIPs, certDNS = append(certIPs, cp.consoleIP, net.ParseIP("127.0.0.1")), []string{"localhost"} // the console is reached on the host's loopback by name or address
-	}
-	certPEM, keyPEM, err := selfSignedFor(certIPs, certDNS, now)
+	certPEM, keyPEM, err := selfSignedFor([]net.IP{ip}, nil, now) // the Bridge's: its own address and nothing else
 	if err != nil {
 		return fail("certificate: %v", err)
+	}
+	var conCertPEM, conKeyPEM []byte
+	if cp.console { // the console's own pair (FIX-2672, D204): its address, the host's loopback and localhost; the Bridge's key never reaches the console
+		conCertPEM, conKeyPEM, err = selfSignedFor([]net.IP{cp.consoleIP, net.ParseIP("127.0.0.1")}, []string{"localhost"}, now)
+		if err != nil {
+			return fail("certificate: %v", err)
+		}
 	}
 	m := map[string]any{
 		"server": map[string]any{"listen": *listen, "public_origin": *origin, "principal": *principal, "tls": map[string]any{"cert_file": *certFile, "key_file": *keyFile}},
@@ -170,7 +175,7 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 		m["workspace"] = map[string]any{"provider": "docker", "templates_file": *templates, "state_dir": *stateDir, "artifact_dir": *artifactDir,
 			"docker": map[string]any{"host": *dockerHost, "mode": "filtered", "daemon_uid": fmt.Sprint(*daemonUID)}}
 	}
-	cp.addTo(m, *certFile, *keyFile, *withWS)
+	cp.addTo(m, *withWS)
 	cfg, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return fail("%v", err)
@@ -184,7 +189,7 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	}
 	// FIX-DOCKER6 (R-DOCKER6-D P3-1): a file whose directory is not there and will not be made here is refused BEFORE the first byte is written, so a refusal never leaves the token, the
 	// certificate and the key behind (a second run would say "is there but the configuration is not")
-	for _, p := range []string{*tokenFile, *certFile, *keyFile, *cfgPath, cp.gateSecret, cp.lifecycleFile()} {
+	for _, p := range []string{*tokenFile, *certFile, *keyFile, *cfgPath, cp.gateSecret, cp.tlsCert, cp.tlsKey, cp.lifecycleFile()} {
 		if p == "" || p == "/lifecycle.json" {
 			continue
 		}
@@ -213,7 +218,7 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 		if _, err := rand.Read(sec); err != nil {
 			return fail("no randomness: %v", err)
 		}
-		files = append(files, outFile{cp.gateSecret, []byte(hex.EncodeToString(sec) + "\n"), 0o600})
+		files = append(files, outFile{cp.gateSecret, []byte(hex.EncodeToString(sec) + "\n"), 0o600}, outFile{cp.tlsKey, conKeyPEM, 0o600}, outFile{cp.tlsCert, conCertPEM, 0o640})
 	}
 	if cp.projectsDir != "" { // onboarding is on only when the clone root is a lifecycle root with the mode onboard: the file says so, a 0600 file of the Bridge's own user
 		lc, _ := json.Marshal(map[string]any{"roots": []map[string]any{{"path": filepath.Join(cp.projectsDir, "clones"), "modes": []string{"onboard"}}}})
@@ -327,25 +332,36 @@ func renewCert(cfgPath string, stdout io.Writer, fail func(string, ...any) int, 
 	if ip == nil || certPath == "" || keyPath == "" || !filepath.IsAbs(certPath) || !filepath.IsAbs(keyPath) {
 		return fail("--renew-cert: the configuration names no listen address or no certificate and key files")
 	}
-	ips, dns := []net.IP{ip}, []string(nil)
-	if ch, _, _ := net.SplitHostPort(f.Values["console.listen"].Str); ch != "" { // a console in the configuration: its address, the loopback and localhost stay in the certificate
-		if cip := net.ParseIP(ch); cip != nil {
-			ips, dns = append(ips, cip, net.ParseIP("127.0.0.1")), []string{"localhost"}
+	type pair struct {
+		cert, key string
+		ips       []net.IP
+		dns       []string
+	}
+	pairs := []pair{{certPath, keyPath, []net.IP{ip}, nil}}                      // the Bridge's: its own address
+	if ch, _, _ := net.SplitHostPort(f.Values["console.listen"].Str); ch != "" { // a console in the configuration has a pair of its own: its address, the loopback and localhost
+		cip := net.ParseIP(ch)
+		cc, ck := f.Values["console.tls_cert"].Str, f.Values["console.tls_key"].Str
+		if cip == nil || cc == "" || ck == "" || !filepath.IsAbs(cc) || !filepath.IsAbs(ck) || cc == certPath || ck == keyPath {
+			return fail("--renew-cert: the configuration's console has no certificate and key files of its own")
 		}
-	}
-	certPEM, keyPEM, err := selfSignedFor(ips, dns, now)
-	if err != nil {
-		return fail("certificate: %v", err)
-	}
-	if _, err := tls.X509KeyPair(certPEM, keyPEM); err != nil {
-		return fail("--renew-cert: the new certificate and key are not a pair: %v", err)
+		pairs = append(pairs, pair{cc, ck, []net.IP{cip, net.ParseIP("127.0.0.1")}, []string{"localhost"}})
 	}
 	type pending struct {
 		tmp, final string
 		data       []byte
 		mode       os.FileMode
 	}
-	files := []pending{{keyPath + ".new", keyPath, keyPEM, 0o600}, {certPath + ".new", certPath, certPEM, 0o640}}
+	var files []pending
+	for _, pr := range pairs {
+		certPEM, keyPEM, err := selfSignedFor(pr.ips, pr.dns, now)
+		if err != nil {
+			return fail("certificate: %v", err)
+		}
+		if _, err := tls.X509KeyPair(certPEM, keyPEM); err != nil {
+			return fail("--renew-cert: the new certificate and key are not a pair: %v", err)
+		}
+		files = append(files, pending{pr.key + ".new", pr.key, keyPEM, 0o600}, pending{pr.cert + ".new", pr.cert, certPEM, 0o640})
+	}
 	cleanup := func() {
 		for _, p := range files {
 			_ = os.Remove(p.tmp)
@@ -373,6 +389,7 @@ type consoleProjectsParts struct {
 	console                               bool
 	consoleIP                             net.IP
 	consoleListen, dir, pwDir, gateSecret string
+	tlsCert, tlsKey                       string
 	email, user                           string
 	projectsDir                           string
 	remoteAllow                           []string
@@ -390,7 +407,7 @@ func (p consoleProjectsParts) lifecycleFile() string {
 }
 
 // consoleAndProjectsParts checks the flags of the two optional parts before a byte is written. The console's part and the projects' are two switches; each is all of its flags or none.
-func consoleAndProjectsParts(withConsole bool, listen, dir, pwDir, gateSecret, email, projectsDir, remoteAllow, bridgeListen, principal string) (consoleProjectsParts, error) {
+func consoleAndProjectsParts(withConsole bool, listen, dir, pwDir, gateSecret, email, projectsDir, remoteAllow, bridgeListen, principal, conCert, conKey, bridgeCert, bridgeKey string) (consoleProjectsParts, error) {
 	var p consoleProjectsParts
 	abs := func(name, v string) error {
 		if v == "" || !filepath.IsAbs(v) || filepath.Clean(v) != v {
@@ -407,7 +424,7 @@ func consoleAndProjectsParts(withConsole bool, listen, dir, pwDir, gateSecret, e
 		}
 		host, _, _ := net.SplitHostPort(listen)
 		p.consoleIP = net.ParseIP(host)
-		for _, a := range []struct{ name, v string }{{"--console-dir", dir}, {"--console-password-dir", pwDir}, {"--gate-secret-file", gateSecret}} {
+		for _, a := range []struct{ name, v string }{{"--console-dir", dir}, {"--console-password-dir", pwDir}, {"--gate-secret-file", gateSecret}, {"--console-tls-cert", conCert}, {"--console-tls-key", conKey}} {
 			if err := abs(a.name, a.v); err != nil {
 				return p, err
 			}
@@ -418,9 +435,13 @@ func consoleAndProjectsParts(withConsole bool, listen, dir, pwDir, gateSecret, e
 		if err := config.ValidateConsoleIdentity(config.ConsoleIdentity{User: principal, Email: email}); err != nil {
 			return p, fmt.Errorf("--principal, --console-email: %v", err)
 		}
+		if conCert == conKey || conCert == bridgeCert || conCert == bridgeKey || conKey == bridgeCert || conKey == bridgeKey {
+			return p, fmt.Errorf("--console-tls-cert and --console-tls-key must be files of their own: the console never shares a file with the Bridge's certificate and key")
+		}
 		p.console, p.consoleListen, p.dir, p.pwDir, p.gateSecret, p.email, p.user = true, listen, dir, pwDir, gateSecret, email, principal
-	} else if strings.Join([]string{listen, dir, pwDir, gateSecret, email}, "") != "" {
-		return p, fmt.Errorf("--console-listen, --console-dir, --console-password-dir, --gate-secret-file and --console-email need --with-console")
+		p.tlsCert, p.tlsKey = conCert, conKey
+	} else if strings.Join([]string{listen, dir, pwDir, gateSecret, email, conCert, conKey}, "") != "" {
+		return p, fmt.Errorf("--console-listen, --console-dir, --console-password-dir, --gate-secret-file, --console-email, --console-tls-cert and --console-tls-key need --with-console")
 	}
 	if projectsDir != "" || remoteAllow != "" {
 		if err := abs("--projects-dir", projectsDir); err != nil {
@@ -440,11 +461,11 @@ func consoleAndProjectsParts(withConsole bool, listen, dir, pwDir, gateSecret, e
 }
 
 // addTo writes the dashboard, console and projects parts into the configuration.
-func (p consoleProjectsParts) addTo(m map[string]any, cert, key string, withWS bool) {
+func (p consoleProjectsParts) addTo(m map[string]any, withWS bool) {
 	if p.console {
 		ident, _ := json.Marshal([]map[string]string{{"user": p.user, "email": p.email}})
 		m["dashboard"] = map[string]any{"socket": filepath.Join(p.dir, dashboardSock)}
-		con := map[string]any{"listen": p.consoleListen, "tls_cert": cert, "tls_key": key, "socket": filepath.Join(p.dir, dashboardSock), "hosts": []string{"localhost"},
+		con := map[string]any{"listen": p.consoleListen, "tls_cert": p.tlsCert, "tls_key": p.tlsKey, "socket": filepath.Join(p.dir, dashboardSock), "hosts": []string{"localhost"},
 			"gate_secret_file": p.gateSecret, "allowed_identities": string(ident), "password_dir": p.pwDir} // the identities are a JSON text, as the environment gives them
 		if p.projectsDir != "" {
 			con["projects_socket"] = filepath.Join(p.dir, projectsSock)

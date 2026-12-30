@@ -54,7 +54,18 @@ clean_path() { # clean_path <name> <value>
 }
 clean_path --dir "$DIR"
 clean_path --data "$DATA"
+# a system directory is nobody's to give: the tree gets an ACL entry and a record, and --dir gets files (FIX-2672, R-DOCKER6-D P3-2)
+not_system_dir() { # not_system_dir <name> <value>
+	case "$2" in
+	/ | /bin | /boot | /dev | /etc | /home | /lib | /lib32 | /lib64 | /media | /mnt | /opt | /proc | /root | /run | /sbin | /srv | /sys | /tmp | /usr | /var | /var/lib | /var/log | /var/run | /var/tmp | /var/cache | /var/spool | /usr/bin | /usr/lib | /usr/local | /usr/sbin | /usr/share | /usr/include | /usr/src)
+		die "$1 must be a directory of its own, not the system directory $2" ;;
+	esac
+}
+not_system_dir --dir "$DIR"
+not_system_dir --data "$DATA"
 valid '^[a-z_][a-z0-9_-]{0,31}$' "$DUSER" || die "--daemon-user must be a plain user name (lower-case letters, digits, _ and -)"
+[ "$DUSER" != root ] || die "--daemon-user must not be root"
+if duid="$(id -u "$DUSER" 2>/dev/null)" && [ "$duid" -lt 1000 ]; then die "--daemon-user $DUSER is a system account (uid $duid): give a user of its own"; fi
 image_re='^[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}$'
 SOCKDIR=/run/cirak-ws-sock
 TMPFILES=/etc/tmpfiles.d/cirak-ws.conf
@@ -144,6 +155,12 @@ sudo test -S "$SOCKDIR/docker.sock" 2>/dev/null || NEED_DAEMON=1
 [ -d "$DATA" ] || NEED_TREE=1
 [ -e "$DIR/workspaces.json" ] || NEED_TPL=1
 [ -e "$DIR/.env" ] || NEED_ENV=1
+# what the script would CHANGE that is already there (FIX-2672): an existing daemon.json of the daemon user, and an existing state tree, are named in the plan
+HAVE_DJ=0 DAEMONJSON=""
+if [ "$NEED_USER" = 0 ] && [ "$NEED_DAEMON" = 1 ]; then
+	DAEMONJSON="$(getent passwd "$DUSER" | cut -d: -f6)/.config/docker/daemon.json"
+	if sudo test -e "$DAEMONJSON" 2>/dev/null; then HAVE_DJ=1; fi
+fi
 
 # ---- the plan
 step() { # step <needed 0|1> <what> [already]
@@ -160,7 +177,13 @@ fi
 step "$NEED_LINGER" "keep $DUSER's services running without a login (lingering)" "lingering for $DUSER"
 step "$NEED_TMPFILES" "make the socket directory $SOCKDIR at every boot (a file in /etc/tmpfiles.d), owned by $DUSER, mode 0750" "the socket directory"
 step "$NEED_DAEMON" "install and start $DUSER's rootless daemon with its socket in $SOCKDIR (dockerd-rootless-setuptool.sh install)" "the rootless daemon"
+if [ "$HAVE_DJ" = 1 ]; then
+	say "  - it REPLACES the existing $DAEMONJSON (the daemon's host line must name the socket directory); a copy is kept as $DAEMONJSON.first-install.bak"
+fi
 step "$NEED_TREE" "make the state tree $DATA: owned by 65532 (the Bridge), mode 0710, with an execute entry for $DUSER" "the state tree $DATA"
+if [ "$NEED_TREE" = 0 ]; then
+	say "  - put an ACL entry for $DUSER on the EXISTING directory $DATA (an execute entry; its owner and mode are not changed)"
+fi
 step "$NEED_TPL" "write the templates file $DIR/workspaces.json (one template, your workspace image), owned by 65532, mode 0600" "the templates file"
 step "$NEED_ENV" "write $DIR/.env from .env.example with your values (no secret is in it)" ".env"
 say "  - run: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d"
@@ -210,6 +233,7 @@ sudo systemd-tmpfiles --create "$TMPFILES"
 if [ "$NEED_DAEMON" = 1 ]; then
 	as_user dockerd-rootless-setuptool.sh install
 	printf '{"hosts":["unix://%s/docker.sock"]}\n' "$SOCKDIR" > "$tmp/daemon.json"
+	if [ "$HAVE_DJ" = 1 ]; then sudo cp -n -p "$DAEMONJSON" "$DAEMONJSON.first-install.bak"; fi # the file the plan said it replaces is kept, before it is replaced
 	sudo install -D -o "$DUID" -g "$DGID" -m 0644 "$tmp/daemon.json" "$DHOME/.config/docker/daemon.json"
 	as_user systemctl --user restart docker
 	n="${CIRAK_FIRST_INSTALL_WAIT:-30}"
