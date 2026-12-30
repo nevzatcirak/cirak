@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/access"
 	"net/http"
 	"sort"
 	"strconv"
@@ -543,11 +544,11 @@ type apiAudit struct {
 	Entries []AuditEntry `json:"entries"`
 }
 
-func (d *dash) buildAudit(context.Context) ([]byte, error) {
+func (d *dash) buildAudit(ctx context.Context) ([]byte, error) {
 	m := apiAudit{Limit: AuditRingSize, Entries: []AuditEntry{}}
 	if d.audit != nil {
 		m.Enabled = true
-		if e := d.audit.Entries(); len(e) > 0 {
+		if e := d.auditFor(ctx); len(e) > 0 {
 			m.Entries = e
 		}
 	}
@@ -558,6 +559,10 @@ func (d *dash) buildAudit(context.Context) ([]byte, error) {
 // concurrent callers. The build uses its own 5 s bound, detached from the caller, so a
 // client that disconnects cannot hand its cancellation to the callers sharing the read.
 func (d *dash) model(ctx context.Context, key string, build func(context.Context) ([]byte, error)) (modelResult, error) {
+	// ADR-044 P1: a model is one person's. The cache is keyed by the person as well, so that the build of one person's list is never the answer of another's; a request with no person
+	// has a key of its own (and builds nothing that is anybody's: the Source gives it an empty list).
+	person, _ := access.PersonFrom(ctx)
+	key = person + "\x01" + key
 	return d.models.get(ctx, key, func(c context.Context) (modelResult, error) {
 		bctx, cancel := context.WithTimeout(context.WithoutCancel(c), requestBound)
 		defer cancel()

@@ -413,6 +413,14 @@ func (s *Server) discoverNative(ctx context.Context) ([]discovered, error) {
 
 // discoverNativeCounting is discoverNative that also says, in *failed when it is not nil, how many projects or roots were tried and did not answer: the list is then short (FIX-2185).
 func (s *Server) discoverNativeCounting(ctx context.Context, failed *int) ([]discovered, error) {
+	all, err := s.discoverNativeAll(ctx, failed)
+	if err != nil {
+		return nil, err
+	}
+	return s.keepMine(ctx, all), nil // ADR-044 P1: every list that is made from this holds what the person may see
+}
+
+func (s *Server) discoverNativeAll(ctx context.Context, failed *int) ([]discovered, error) {
 	budget := s.nativeBudget
 	if budget <= 0 {
 		budget = 10 * time.Second
