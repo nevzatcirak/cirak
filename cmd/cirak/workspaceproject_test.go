@@ -217,7 +217,7 @@ func TestTheWiringGivesTheCatalogTheEnsurersSeederReadiness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired, agentsOf: rt.Ensurer().catalogAgents(rt.Provider().AgentRunning)}") {
+	if !strings.Contains(string(b), "lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired, agentsOf: rt.Ensurer().catalogAgents(running)}") {
 		t.Error("workspacebind.go does not give the catalog's project list the ensurer's seederWired")
 	}
 }

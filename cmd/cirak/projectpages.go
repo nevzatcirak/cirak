@@ -42,12 +42,12 @@ func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspa
 		formOn: limitsFormOn(env(console.EnvProjectsSocket), pw.reg.Writable(), projectLimitsCheck(rt) != nil)}
 	p.sw, p.registryDir = newPublishSwitches(env, pw.cfg), pw.cfg.RegistryDir
 	p.archiveOn = agentArchiveOn(env, rt)
-	if rt.Provider() != nil && rt.Registry() != nil {
+	if u := useReaderOf(rt.Provider()); u != nil && rt.Registry() != nil {
 		p.use = func(ctx context.Context, project string) (dashboard.ProjectUse, error) {
-			return projectUse(ctx, project, rt.templates, rt.Registry().List, rt.Provider().Usage)
+			return projectUse(ctx, project, rt.templates, rt.Registry().List, u.Usage)
 		}
 	}
-	if ens, prov := rt.Ensurer(), rt.Provider(); ens != nil && prov != nil { // SHARE-2: the agents of each project's workspaces
+	if ens, prov := rt.Ensurer(), agentRunningOf(rt.Provider()); ens != nil && prov != nil { // SHARE-2: the agents of each project's workspaces
 		p.workspaces = func(ctx context.Context, project string) []dashboard.ProjectWorkspaceRow {
 			return ens.projectWorkspaces(ctx, project, prov.AgentRunning)
 		}

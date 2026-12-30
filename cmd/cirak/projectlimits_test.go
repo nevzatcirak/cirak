@@ -335,7 +335,7 @@ func TestTheWiringGivesTheProviderTheProjectsMaxRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "rt.Provider().SetProjectRuns(registryRuns(pw.reg))") {
+	if !strings.Contains(string(b), "if t := tunerOf(rt.Provider()); t != nil {") || !strings.Contains(string(b), "t.SetProjectRuns(registryRuns(pw.reg))") {
 		t.Error("workspacebind.go does not give the provider the registry's max_runs")
 	}
 }
