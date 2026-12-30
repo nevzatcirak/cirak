@@ -189,7 +189,7 @@ func (p *Provider) agentHelper(ctx context.Context, id workspace.ID, agent strin
 	if !ok {
 		return storage
 	}
-	if dirs := p.cleanDirs(id, []string{"work", "claude", CacheDirName}); len(dirs) != 3 {
+	if !p.pinnedForRead(id, []string{"work", "claude"}, []string{CacheDirName}) {
 		return refuseOwnership()
 	}
 	user, err := p.imageUserFor(ctx, id)

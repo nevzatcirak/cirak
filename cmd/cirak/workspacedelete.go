@@ -56,6 +56,9 @@ var deleteSentences = map[string]string{
 	workspace.ReasonStorage:             "Something of the workspace could not be read or removed. The export, if it was made, is kept. Try again once.",
 	workspace.ReasonOwnership:           "The folders of this workspace are not owned the way Cirak expects, so nothing was removed (docs/runbooks/ADR-038-A1-docker-live-check.md).",
 	workspace.ReasonWrapperOld:          "The parts volume is older than this release and cannot export: rebuild it and pin it again (cirak workspace apps build).",
+	workspace.ReasonExportFailed:        "The export of the workspace could not be made, so nothing was archived and nothing was removed. Try again; if it stays, the Bridge's log has the step.",
+	workspace.ReasonArchiveFailed:       "The sessions of the workspace could not be archived. The export is kept and nothing was removed. Try again.",
+	workspace.ReasonRecordFailed:        "The record of the workspace could not be written. The export is kept and nothing was removed. Try again.",
 	"workspace_unavailable":             "The Bridge could not remove it now; nothing was said about why. Try again later.",
 }
 
