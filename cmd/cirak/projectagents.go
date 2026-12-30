@@ -136,7 +136,7 @@ func newestTranscriptFile(pr *os.Root, name string) (time.Time, string) {
 const maxRunTail = 256 << 10
 
 // runStartByAgent is, for the agents in `running`, the time of the newest prompt a person gave in the agent's newest transcript (the start of the run that works now), read from the last
-// maxRunTail bytes only and through the same root and bounds as lastRunByAgent. A prompt is a `user` line whose message is text, not a tool result. Anything not found, unreadable or
+// maxRunTail bytes only and through the same root and bounds as lastRunByAgent. A prompt is a `user` line whose message is text, not a tool result, and that is neither a sidechain (a subagent's) nor a meta line. Anything not found, unreadable or
 // not a time gives no entry: the page then says "Working" and no minutes (HOME-MINUTES).
 func runStartByAgent(claudeDir string, agents []string, layout int, running map[string]bool) map[string]time.Time {
 	out := map[string]time.Time{}
@@ -190,10 +190,12 @@ func promptTimeInTail(sub *os.Root, file string) time.Time {
 	for i := len(lines) - 1; i >= 0; i-- {
 		var l struct {
 			Type      string          `json:"type"`
+			Sidechain bool            `json:"isSidechain"` // a subagent's prompt is the agent's own work, not a person's (the same rule as internal/adapters/claudecode/nativetail.go)
+			Meta      bool            `json:"isMeta"`      // a line the harness wrote for itself
 			Timestamp string          `json:"timestamp"`
 			Message   json.RawMessage `json:"message"`
 		}
-		if json.Unmarshal(lines[i], &l) != nil || l.Type != "user" || !isPromptMessage(l.Message) {
+		if json.Unmarshal(lines[i], &l) != nil || l.Type != "user" || l.Sidechain || l.Meta || !isPromptMessage(l.Message) {
 			continue
 		}
 		if t, err := time.Parse(time.RFC3339Nano, l.Timestamp); err == nil {

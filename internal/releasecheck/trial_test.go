@@ -1,0 +1,96 @@
+package releasecheck
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+const trialText = "docs/deploy/first-install-trial.yml.txt"
+
+// DOCKER-5 (task #2635): the text of the CI job that tries the first install way from nothing. Workers do not add workflow files (D187); this text is what the desk adds, so what it may do is pinned here:
+// it is started by a person, reads the repository, writes no package, signs nothing, uses no secret, pins every action by commit, never interpolates an input into a run block, and its last step fails on a
+// blocked stage and on more than three commands by hand.
+func TestTheFirstInstallTrialTextIsStartedByAPersonReadsOnlyAndPublishesNothing(t *testing.T) {
+	src := read(t, trialText)
+	lines := strings.Split(src, "\n")
+	pin := regexp.MustCompile(`^\s*(- )?uses: [A-Za-z0-9._/-]+@[0-9a-f]{40}( #.*)?$`)
+	uses := 0
+	for _, l := range lines {
+		if strings.Contains(l, "uses:") && !strings.HasPrefix(strings.TrimSpace(l), "#") {
+			uses++
+			if !pin.MatchString(l) {
+				t.Errorf("an action is not pinned by a 40-hex commit: %q", l)
+			}
+		}
+	}
+	if uses != 2 {
+		t.Errorf("%d actions found, want the checkout and the Go setup", uses)
+	}
+	i, j := strings.Index(src, "\non:\n"), strings.Index(src, "\npermissions:\n")
+	if i < 0 || j < i {
+		t.Fatal("no on: and permissions: blocks")
+	}
+	for _, bad := range []string{"push:", "pull_request", "release:", "schedule:", "workflow_run", "workflow_call", "repository_dispatch"} {
+		if strings.Contains(src[i:j], bad) {
+			t.Errorf("the trial also runs on %s", bad)
+		}
+	}
+	if !strings.Contains(src[i:j], "workflow_dispatch:") {
+		t.Error("the trial is not started by a person")
+	}
+	perm := src[j : j+strings.Index(src[j+1:], "\njobs:")+1]
+	if strings.Count(perm, ": write") != 0 || !strings.Contains(perm, "contents: read") {
+		t.Errorf("the trial's permissions are not read-only: %q", perm)
+	}
+	if strings.Contains(src, "id-token") || strings.Contains(src, "packages:") {
+		t.Error("the trial may sign or publish a package")
+	}
+	for _, bad := range []string{"secrets.", "cosign sign", "ghcr.io", "docker login", "docker/login-action", "gh release", "git push", "actions/upload-artifact", "GITHUB_TOKEN"} {
+		if strings.Contains(src, bad) {
+			t.Errorf("the trial text holds %q", bad)
+		}
+	}
+	if bad := interpolatedInRunBlocks(src); len(bad) != 0 {
+		t.Errorf("an expression is interpolated into a run block (it reaches the shell only through env): %q", bad)
+	}
+}
+
+// What the trial counts and decides: every stage writes a line, a blocked stage and more than three commands by hand fail the last step, and the registry that gives the image its digest lives and dies
+// on the runner (127.0.0.1 only).
+func TestTheFirstInstallTrialCountsTheHandStepsAndFailsOnABlockedStage(t *testing.T) {
+	src := read(t, trialText)
+	for _, want := range []string{
+		`grep -q 'BLOCKED' "$TRIAL/stages"`, `if [ "$n" -gt 3 ]`, `more than three commands by hand`, "if: always()", "docker rm -f trial-registry",
+		`-p 127.0.0.1:5000:5000`, "sed -n '/^FROM \\${RUNTIME_IMAGE}/,$p' deploy/cirak-container/Containerfile", "ENV CIRAK_IN_CONTAINER=1",
+		"Stage 8, the upgrade of the image with everything kept", `[ "$before" = "$after" ]`, "the README says three",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the trial text lacks %q", want)
+		}
+	}
+	for _, stage := range []string{"1 image", "2 digest", "3 rootless daemon", "4 first start", "5 sign-in", "6 project", "7 workspace", "8 upgrade"} {
+		if !strings.Contains(src, `"`+stage+":") {
+			t.Errorf("no line of the stage %q", stage)
+		}
+	}
+	// the trial's Containerfile is the real runtime stage: nothing of it is copied into the text
+	if strings.Contains(src, "LABEL org.opencontainers") || strings.Contains(src, "USER 65532") {
+		t.Error("the trial restates the Containerfile's runtime stage instead of using it")
+	}
+}
+
+// The container page names the trial's text and says it is unverified and what blocks it (DOCKER-5).
+func TestTheContainerPageNamesTheFirstInstallTrialAndWhatBlocksIt(t *testing.T) {
+	doc := read(t, "docs/deploy/CIRAK_CONTAINER.md")
+	i := strings.Index(doc, "## The trial of the first install way (DOCKER-5)")
+	if i < 0 {
+		t.Fatal("the container page has no section on the trial")
+	}
+	sec := doc[i:]
+	for _, want := range []string{"docs/deploy/first-install-trial.yml.txt", "UNVERIFIED", "fails above three commands", "No release has the first start's commands", "no digest", "no `projects` section", "no first sign-in"} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("the trial's section lacks %q", want)
+		}
+	}
+}

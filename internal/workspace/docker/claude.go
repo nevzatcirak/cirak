@@ -208,7 +208,11 @@ var containerEnvRules = map[string]envRule{
 var containerLang = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,64}$`)
 
 // mapEnv maps the Spec's environment through containerEnvRules, in the Spec's order; HOME and CLAUDE_CONFIG_DIR are always the container's own.
-func (s *spawner) mapEnv(in []string) ([]string, error) {
+func (s *spawner) mapEnv(in []string) ([]string, error) { return MapClaudeEnv(in, s.claude) }
+
+// MapClaudeEnv is the closed allowlist of a Claude run in a container, for every provider that runs one (the Kubernetes provider's too, K8S-5): claude is the only value the Spec's
+// CLAUDE_CONFIG_DIR may have. Anything it cannot map is errUnmappable.
+func MapClaudeEnv(in []string, claude string) ([]string, error) {
 	env := make([]string, 0, len(in)+2)
 	seen := map[string]bool{}
 	for _, kv := range in {
@@ -223,7 +227,7 @@ func (s *spawner) mapEnv(in []string) ([]string, error) {
 		}
 		switch rule.kind {
 		case envSet:
-			if k == "CLAUDE_CONFIG_DIR" && v != s.claude {
+			if k == "CLAUDE_CONFIG_DIR" && v != claude {
 				return nil, errUnmappable
 			}
 			env = append(env, k+"="+rule.value)
@@ -266,7 +270,10 @@ func under(work, p string) (string, bool) {
 
 // singleUser reports whether the argv says the single-user profile's permission mode (`--permission-mode default`), exactly once and no other mode. Everything else (the
 // worker profile and its create run in dontAsk) is probed for the sandbox first.
-func singleUser(argv []string) bool {
+func singleUser(argv []string) bool { return SingleUser(argv) }
+
+// SingleUser is singleUser for the other providers.
+func SingleUser(argv []string) bool {
 	n := 0
 	for i, a := range argv {
 		if a == "--permission-mode" {

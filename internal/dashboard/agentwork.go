@@ -272,14 +272,19 @@ func agentRelPath(p, dir string) string {
 	return p
 }
 
-// changeValue is the counts of one changed file: "+24 −6" and, for a file only written whole, "+88 −0" (CONSOLE-FIT-10), "" when no call could be counted.
+// changeValue is the counts of one changed file: "+24 −6" and, for a file only written whole, "+88" alone (WRITTEN-88): a whole-file write can replace a file that existed, whose old lines
+// are then gone, and the model cannot know it, so "−0" would claim what is not known. "" when no call could be counted.
 func changeValue(c FileChange) string {
 	counted := c.Edits + c.Writes - clampInt(c.Unreadable, 0, 1<<20)
 	switch {
 	case counted <= 0:
 		return ""
 	}
-	return "+" + strconv.Itoa(clampInt(c.Added, 0, 1<<30)) + " −" + strconv.Itoa(clampInt(c.Removed, 0, 1<<30))
+	added := "+" + strconv.Itoa(clampInt(c.Added, 0, 1<<30))
+	if c.Edits == 0 { // only written whole: what it took out is not known
+		return added
+	}
+	return added + " −" + strconv.Itoa(clampInt(c.Removed, 0, 1<<30))
 }
 
 // durWords says a time the way the approved page does: "8 s", "2 min", "1 h 5 min".

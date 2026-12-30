@@ -3,16 +3,18 @@ package kubernetes
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"regexp"
+	"sync"
 	"time"
 
-	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
@@ -37,6 +39,14 @@ type Config struct {
 	Wait, Poll time.Duration
 	// ExecTimeout bounds one Exec (R2592-C P3-1): a stream that says nothing ends there; 0 is 10 minutes. The output is the caller's writers', bounded by the caller.
 	ExecTimeout time.Duration
+	// ClaudeRunMax is a Claude run's deadline, which the wrapper enforces in the pod (K8S-5); 0 refuses every Claude run.
+	ClaudeRunMax time.Duration
+	// ReapWitness answers, from outside the workspace container, whether no process of a Claude run that ended is left in the pod. nil: no run is ever proven ended (its guard stays
+	// held); Kubernetes has no such list of its own (DQ-2640-1).
+	ReapWitness func(context.Context, workspace.ID) (bool, error)
+	// WrapperPath and ClaudePath are where the pod has the wrapper and the CLI; empty is the paths of the volume of Cirak's parts (/opt/cirak/bin). The kind job sets them for
+	// the parts it streams into the pod (where a pod gets the parts from is DQ-2640-2).
+	WrapperPath, ClaudePath string
 }
 
 var (
@@ -49,12 +59,21 @@ var (
 type Provider struct {
 	c   *Client
 	cfg Config
+
+	runMu sync.Mutex
+	runs  map[workspace.ID]int // the Claude runs each workspace has now
 }
 
 var _ workspace.Provider = (*Provider)(nil)
 
 // New checks the configuration; it contacts nothing.
 func New(c *Client, cfg Config) (*Provider, error) {
+	if cfg.WrapperPath == "" {
+		cfg.WrapperPath = docker.WrapperPath
+	}
+	if cfg.ClaudePath == "" {
+		cfg.ClaudePath = docker.ClaudePath
+	}
 	switch {
 	case c == nil:
 		return nil, errors.New("kubernetes: no client")
@@ -62,6 +81,8 @@ func New(c *Client, cfg Config) (*Provider, error) {
 		return nil, errors.New("kubernetes: the Bridge id must be 32 lower-case hex")
 	case cfg.Templates == nil:
 		return nil, errors.New("kubernetes: no templates")
+	case !cleanAbs(cfg.WrapperPath) || !cleanAbs(cfg.ClaudePath):
+		return nil, errors.New("kubernetes: the wrapper's and the CLI's paths must be absolute and clean")
 	case cfg.ProxyImage != "" && !imagePattern.MatchString(cfg.ProxyImage):
 		return nil, errors.New("kubernetes: the proxy image must be pinned by digest")
 	case cfg.StorageClass != "" && !classPattern.MatchString(cfg.StorageClass), cfg.RuntimeClass != "" && !classPattern.MatchString(cfg.RuntimeClass):
@@ -187,6 +208,9 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, p.cfg.Wait)
 	defer cancel()
+	if err := p.ensureSettings(ctx, id); err != nil {
+		return err
+	}
 	proxyIP := ""
 	if len(hosts) > 0 {
 		if err := p.ensureSecret(ctx, id); err != nil {
@@ -202,6 +226,44 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 		return workspaceBody(id, p.cfg.BridgeID, p.cfg, t, limitsOf(cl.Metadata.Annotations), proxyIP)
 	}, proxyIP)
 	return err
+}
+
+// ensureSettings makes the workspace's pinned files when they are absent (K8S-5). One of the name that is not this Bridge's is never used; one whose content is not this version's is made
+// again (the Role has no update), so a Bridge that renders another git configuration gives it to the next start.
+func (p *Provider) ensureSettings(ctx context.Context, id workspace.ID) error {
+	var o struct {
+		object
+		Data map[string]string `json:"data"`
+	}
+	err := p.c.do(ctx, http.MethodGet, objectPath("secrets", settingsName(id)), nil, nil, &o)
+	switch {
+	case err == nil && !o.ours(id, p.cfg.BridgeID, ComponentSettings), err != nil && !isNotFound(err):
+		return unavailable()
+	case err == nil && sameData(o.Data, settingsData()):
+		return nil
+	case err == nil:
+		if err := p.c.do(ctx, http.MethodDelete, objectPath("secrets", settingsName(id)), nil, nil, nil); err != nil && !isNotFound(err) {
+			return unavailable()
+		}
+	}
+	if err := p.c.do(ctx, http.MethodPost, objectPath("secrets", ""), nil, settingsBody(id, p.cfg.BridgeID), nil); err != nil && statusOf(err) != http.StatusConflict {
+		return failed(err)
+	}
+	return nil
+}
+
+// sameData compares a Secret's data as the API server gives it back (base64) with the plain values.
+func sameData(got, want map[string]string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for k, v := range want {
+		b, err := base64.StdEncoding.DecodeString(got[k])
+		if err != nil || string(b) != v {
+			return false
+		}
+	}
+	return true
 }
 
 // ensureSecret makes the workspace's credential at its proxy when it is absent (D195 (3)); one of the name that is not this Bridge's is never used.
@@ -379,14 +441,14 @@ func (p *Provider) Exec(ctx context.Context, id workspace.ID, argv []string, std
 	}
 	ctx, cancel := context.WithTimeout(ctx, p.cfg.ExecTimeout)
 	defer cancel()
-	code, err := p.c.exec(ctx, podName(id), "workspace", argv, stdout, stderr)
+	code, err := p.c.exec(ctx, podName(id), "workspace", argv, nil, stdout, stderr)
 	if err != nil {
 		return -1, unavailable()
 	}
 	return code, nil
 }
 
-// Archive and Delete are K8S-6; the harness (OpenCode, Claude) is K8S-4.
+// Archive, Delete and OpenCode come after K8S-6 (ADR-038 A16 section 7); Claude is claude.go (K8S-5).
 func (p *Provider) Archive(context.Context, workspace.ID, workspace.ArtifactSink) (workspace.Receipt, error) {
 	return workspace.Receipt{}, notBuilt()
 }
@@ -394,4 +456,5 @@ func (p *Provider) Delete(context.Context, workspace.ID, workspace.Receipt) erro
 func (p *Provider) OpenCode(context.Context, workspace.ID) (workspace.Endpoint, error) {
 	return workspace.Endpoint{}, notBuilt()
 }
-func (p *Provider) ClaudeSpawner(workspace.ID) (runner.Spawner, error) { return nil, notBuilt() }
+
+func cleanAbs(p string) bool { return path.IsAbs(p) && path.Clean(p) == p }
