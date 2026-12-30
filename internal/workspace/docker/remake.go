@@ -223,7 +223,7 @@ func (p *Provider) replacementBody(ctx context.Context, id workspace.ID, r works
 			return ContainerBody{}, p.refuseAt(id, "dir_"+d+"_"+w)
 		}
 	}
-	if check, err := pinFilesAt(p.cfg.FS, root, p.cfg.BridgeUID, cuid); err != nil {
+	if check, err := pinFilesAtVol(p.cfg.FS, root, p.cfg.BridgeUID, cuid, p.cfg.Volume != nil); err != nil {
 		if check != "" {
 			return ContainerBody{}, p.refuseAt(id, check)
 		}

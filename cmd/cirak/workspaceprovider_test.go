@@ -58,12 +58,12 @@ func TestTheRuntimeTakesAnyProviderAndTheDockerOnlyPartsAreOffWithoutThem(t *tes
 	if err := checkPublish(func(k string) string { return map[string]string{"CIRAK_PUBLISH_ENABLED": "1"}[k] }, 1000, &projectsWiring{cfg: &projects.Config{}, reg: &projects.Registry{}}, rt); err == nil || err.Error() != publishNoRuntimeSentence {
 		t.Errorf("publish without a provider that bundles: %v", err)
 	}
-	if removalSourceOf(rt.provider) != nil || recovererOf(rt.provider) != nil || useReaderOf(rt.provider) != nil || agentRunningOf(rt.provider) != nil || tunerOf(rt.provider) != nil {
+	if removalSourceOf(rt.provider) != nil || recovererOf(rt.provider) != nil || useReaderOf(rt.provider) != nil || agentRunningOf(rt.provider) != nil || agentLinesOf(rt.provider) != nil || tunerOf(rt.provider) != nil {
 		t.Error("a Docker-only part from a provider that has none")
 	}
 	// the Docker provider has each part, so a host with Docker keeps every one
 	d := workspace.Provider(&docker.Provider{})
-	if removalSourceOf(d) == nil || recovererOf(d) == nil || useReaderOf(d) == nil || agentRunningOf(d) == nil || tunerOf(d) == nil || wantedOf(d) == nil || seedProbeOf(d) == nil ||
+	if removalSourceOf(d) == nil || recovererOf(d) == nil || useReaderOf(d) == nil || agentRunningOf(d) == nil || agentLinesOf(d) == nil || tunerOf(d) == nil || wantedOf(d) == nil || seedProbeOf(d) == nil ||
 		pageNotesOf(d) == nil || bundlerOf(d) == nil {
 		t.Error("the Docker provider lacks a part")
 	}

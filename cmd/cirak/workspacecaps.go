@@ -31,6 +31,10 @@ type (
 	agentRunner interface {
 		AgentRunning(id workspace.ID, dir string) bool
 	}
+	// agentLiner is the agent's own copy of a file, read in its container (CHANGED-LINES-2, merged from main in task #2618)
+	agentLiner interface {
+		AgentLines(ctx context.Context, id workspace.ID, dir, path string) docker.LinesOut
+	}
 	pageNotes interface {
 		wslife.Controls
 		CacheState(ctx context.Context, id workspace.ID) (docker.CacheState, error)
@@ -76,6 +80,13 @@ func useReaderOf(p workspace.Provider) usageReader {
 
 func agentRunningOf(p workspace.Provider) agentRunner {
 	if c, ok := p.(agentRunner); ok {
+		return c
+	}
+	return nil
+}
+
+func agentLinesOf(p workspace.Provider) agentLiner {
+	if c, ok := p.(agentLiner); ok {
 		return c
 	}
 	return nil
