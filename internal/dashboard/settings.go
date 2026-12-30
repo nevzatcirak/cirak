@@ -54,9 +54,7 @@ func (d *dash) healthWord(ctx context.Context) string {
 	default:
 		word = "All good"
 	}
-	if h.Version != "" {
-		word += ", version " + capText(h.Version, 40)
-	}
+	// CONSOLE-LIVE-28 item 6: the version is on the health page only (Settings says how the Bridge is, not which build it is).
 	// START-SPACE (task #2505): the disk that holds the workspaces, said before a person presses Start; only the host check of that name counts, and only its two bad levels.
 	for _, n := range d.notices() {
 		if n.Label != diskNoticeLabel {
@@ -261,8 +259,8 @@ func (d *dash) settingsHandler() http.Handler {
 		if v.TopLabel != "" {
 			v.Rows = append(v.Rows, settingsRow{ID: "set-bridge", Name: "This Bridge", Value: capText(v.TopLabel, 60)})
 		}
-		if v.TopBadge != nil && v.TopBadge.Text != "" {
-			v.Rows = append(v.Rows, settingsRow{ID: "set-token", Name: "Access token", Value: capText(v.TopBadge.Text, 60)})
+		if v.TopBadge != nil && v.TopBadge.Left != "" {
+			v.Rows = append(v.Rows, settingsRow{ID: "set-token", Name: "Access token", Value: capText(v.TopBadge.Left, 60)})
 		}
 		var buf bytes.Buffer
 		if settingsTemplate.Execute(&buf, v) != nil {

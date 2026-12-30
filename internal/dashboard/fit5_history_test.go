@@ -122,9 +122,9 @@ func TestFit6TheScriptWritesTheReadersTimeAndDropsUTC(t *testing.T) {
 	), "content")
 	read := []string{"day", "utc", "tick", "t", "dt"}
 	for _, c := range []struct{ tz, day, tick, tm, dt string }{
-		{"UTC", "2026-12-29", "18:00", "20:41", "12/29/2026, 20:41"},
-		{"Europe/Istanbul", "2026-12-29, from 03:00 to 03:00 your time", "21:00", "23:41", "12/29/2026, 23:41"},
-		{"America/New_York", "2026-12-29, from 19:00 to 19:00 your time", "13:00", "15:41", "12/29/2026, 15:41"},
+		{"UTC", "2026-12-29", "18:00", "20:41", "Dec 29, 20:41"},
+		{"Europe/Istanbul", "2026-12-29, from 03:00 to 03:00 your time", "21:00", "23:41", "Dec 29, 23:41"},
+		{"America/New_York", "2026-12-29, from 19:00 to 19:00 your time", "13:00", "15:41", "Dec 29, 15:41"},
 	} {
 		res := runJS(t, map[string]any{"dom": dom, "scripts": []string{scriptTime}, "tz": c.tz, "steps": []any{map[string]any{"read": read}}})
 		if got := res.el(t, 0, "day").Text; got != c.day {
