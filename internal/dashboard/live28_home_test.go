@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -11,8 +12,8 @@ import (
 
 func TestHomeWithNothingWaitingShowsTheLastFinishedAndTheAgentsThatAreThere(t *testing.T) {
 	b := fitGet(quietHandler(), "/")
-	for _, w := range []string{"Nothing waits for you", `id="h-last" class="home-h">Finished last`, `<time class="hrow-when" datetime="2026-12-28T20:00:00Z" data-loc="dt">2026-12-28</time>`, `id="h-idle" class="home-h">Ready to go on`,
-		"Idle, its workspace is stopped, no run yet", `<script src="/dashboard-time.js">`} {
+	for _, w := range []string{"Nothing waits for you", `id="h-last" class="home-h">Finished last`, `<time class="hrow-when" datetime="2026-12-28T20:00:00Z" data-loc="day">28 Dec</time>`, `id="h-ready" class="home-h">Ready to go on`,
+		`<span class="hrow-quiet">cirak, second</span></span><span class="hrow-when">Asleep</span>`, `<script src="/dashboard-time.js">`} {
 		if !strings.Contains(b, w) {
 			t.Errorf("Home lacks %q", w)
 		}
@@ -21,7 +22,7 @@ func TestHomeWithNothingWaitingShowsTheLastFinishedAndTheAgentsThatAreThere(t *t
 		t.Error("Home says what is not so")
 	}
 	// the latest first, at most three
-	if i, j := strings.Index(b, "Kindi"), strings.Index(b, "Sinan"); i < 0 || j < 0 || strings.Count(b[strings.Index(b, `id="h-last"`):strings.Index(b, `id="h-idle"`)], `class="hrow"`) != 3 {
+	if i, j := strings.Index(b, "Kindi"), strings.Index(b, "Sinan"); i < 0 || j < 0 || strings.Count(b[strings.Index(b, `id="h-last"`):strings.Index(b, `id="h-ready"`)], `class="hrow"`) != 3 {
 		t.Errorf("the earlier list is not the newest three")
 	}
 }
@@ -39,7 +40,7 @@ func TestHomeWithNoAgentAtAllSaysHowToStartFromChat(t *testing.T) {
 
 func TestHomeKeepsItsBusyShapeWhenSomethingWaits(t *testing.T) {
 	b := fitGet(fitHandler(), "/") // the approved fixture: a request waits and Kindi works
-	for _, gone := range []string{`id="h-earlier"`, `id="h-idle"`, "home-none"} {
+	for _, gone := range []string{`id="h-last"`, `id="h-ready"`, "home-none"} {
 		if strings.Contains(b, gone) {
 			t.Errorf("a busy Home has %s", gone)
 		}
@@ -72,13 +73,13 @@ func TestTheQuietHomeKeepsTheNewestThreeInOrderAndOnlyWhenNothingWaits(t *testin
 	ws[0].Agents = []ProjectAgentRow{{Name: "popper", Directory: "/work/popper", Branch: "x", LastRun: now.Add(-9 * 24 * time.Hour)}, {Name: "sinan", Directory: "/work/sinan", Branch: "x", LastRun: now.Add(-3 * 24 * time.Hour)},
 		{Name: "kindi", Directory: "/work/kindi", Branch: "x", LastRun: now.Add(-1 * 24 * time.Hour)}, {Name: "hopper", Directory: "/work/hopper", Branch: "x", LastRun: now.Add(-5 * 24 * time.Hour)}}
 	b := homeOf(t, &countingOne{quietPages: q})
-	e := b[strings.Index(b, `id="h-last"`):strings.Index(b, `id="h-say"`)]
+	e := b[strings.Index(b, `id="h-last"`):strings.Index(b, `id="h-ready"`)]
 	if n := strings.Count(e, `class="hrow"`); n != 3 || strings.Contains(e, "Popper") || !(strings.Index(e, "Kindi") < strings.Index(e, "Sinan") && strings.Index(e, "Sinan") < strings.Index(e, "Hopper")) {
 		t.Errorf("the earlier list: %d rows: %s", n, e)
 	}
 	q.list.Merges = []ProjectMergeAsk{{Project: "cirak", Request: "0123456789abcdef0123456789abcdef", Workspace: "main", Agent: "kindi", Title: "x", Head: "0123456789abcdef", Org: "o", Repo: "r", State: "pending",
 		At: now.Add(-time.Minute).Format(time.RFC3339), Expires: now.Add(time.Hour).Format(time.RFC3339), PR: 1, Files: 1}}
-	if b := homeOf(t, q); strings.Contains(b, `id="h-earlier"`) || strings.Contains(b, `id="h-idle"`) {
+	if b := homeOf(t, q); strings.Contains(b, `id="h-last"`) || strings.Contains(b, `id="h-ready"`) {
 		t.Error("a Home with a request to merge shows the quiet blocks")
 	}
 	many := quietFixture(now)
@@ -154,8 +155,96 @@ func TestFinishedLastIsTheNewestThreeOfTodayAndEarlier(t *testing.T) {
 	if strings.Contains(b, "Finished today") {
 		t.Error("a quiet Home has one list of what finished, not two")
 	}
-	e := b[strings.Index(b, `id="h-last"`):strings.Index(b, `id="h-say"`)]
+	e := b[strings.Index(b, `id="h-last"`):strings.Index(b, `id="h-ready"`)]
 	if n := strings.Count(e, `class="hrow"`); n != 3 || strings.Contains(e, "Hopper") || !(strings.Index(e, "Popper") < strings.Index(e, "Kindi") && strings.Index(e, "Kindi") < strings.Index(e, "Sinan")) {
 		t.Errorf("Finished last is not today's first, then the newest earlier, three in all: %s", e)
+	}
+}
+
+// HOME-ACCOUNT addition (task #2683): the quiet Home beside the approved F-Home and F-Desktop.
+
+func TestDayWordIsTodayYesterdayOrTheDate(t *testing.T) {
+	now := time.Date(2026, 12, 30, 0, 5, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		t    time.Time
+		want string
+	}{{now, "Today"}, {now.Add(-10 * time.Minute), "Yesterday"}, {now.Add(-24 * time.Hour), "Yesterday"}, {now.Add(-48 * time.Hour), "28 Dec"}, {time.Date(2026, 1, 3, 9, 0, 0, 0, time.UTC), "3 Jan"},
+		{time.Date(2025, 12, 28, 9, 0, 0, 0, time.UTC), "28 Dec 2025"}} {
+		if got := dayWord(tc.t, now); got != tc.want {
+			t.Errorf("dayWord(%v) = %q, want %q", tc.t, got, tc.want)
+		}
+	}
+}
+
+func TestWhatAnAgentDidIsItsLastFirstSentenceElseItsJob(t *testing.T) {
+	for _, tc := range []struct {
+		a    ProjectAgentRow
+		want string
+	}{
+		{ProjectAgentRow{Last: &AgentLast{Answer: "\n## Done. I fixed the worker.\nSecond line"}, Title: "job"}, "Done."},
+		{ProjectAgentRow{Last: &AgentLast{Answer: "Fixed the stuck worker, merged"}}, "Fixed the stuck worker, merged"},
+		{ProjectAgentRow{Last: &AgentLast{Answer: "  \n "}, Title: "Test the sign-in"}, "Test the sign-in"},
+		{ProjectAgentRow{Title: "Test the sign-in"}, "Test the sign-in"},
+		{ProjectAgentRow{}, ""},
+		{ProjectAgentRow{Last: &AgentLast{Answer: strings.Repeat("x", 200)}}, strings.Repeat("x", 80)},
+	} {
+		if got := agentDid(tc.a); got != tc.want {
+			t.Errorf("agentDid = %q, want %q", got, tc.want)
+		}
+	}
+}
+
+func TestTheQuietHomeIsTwoColumnsWithDaysAndTheReadyAgentsNotInTheListAbove(t *testing.T) {
+	b := getAs(t, quietHandler(), "/", "Ada")
+	l, r := strings.Index(b, `class="hq-left"`), strings.Index(b, `class="hq-right"`)
+	if l < 0 || r < l || strings.Index(b, `id="h-main"`) < l || strings.Index(b, `id="h-main"`) > r || strings.Index(b, `id="h-say"`) > r || strings.Index(b, `id="h-last"`) < r {
+		t.Error("the title and the Chat box are not the left column, the lists the right one")
+	}
+	if strings.Contains(b, "All projects") {
+		t.Error("with a name at the top right, All projects is not there")
+	}
+	if b := fitGet(quietHandler(), "/"); !strings.Contains(b, "All projects") {
+		t.Error("without a known name the old link stays")
+	}
+	last := b[strings.Index(b, `id="h-last"`):strings.Index(b, `id="h-ready"`)]
+	ready := b[strings.Index(b, `id="h-ready"`):]
+	if !strings.Contains(last, `datetime="2026-12-28T20:00:00Z" data-loc="day">28 Dec</time>`) || strings.Contains(last, ":00</time>") {
+		t.Error("Finished last carries the day only")
+	}
+	for _, name := range []string{"Kindi", "Sinan", "Popper"} {
+		if strings.Contains(ready, ">"+name+"<") {
+			t.Errorf("%s is on the page twice", name)
+		}
+	}
+	if !strings.Contains(ready, ">Hopper<") || !strings.Contains(ready, `<span class="hrow-quiet">cirak, second</span>`) || strings.Count(ready, `class="hrow"`) > 3 {
+		t.Error("Ready to go on: not the agent that is left with its project and workspace")
+	}
+}
+
+func TestReadyToGoOnIsAtMostThreeAndHasNoHeadingWhenNothingIsLeft(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	q := quietFixture(now)
+	ws := q.one.Rows[0].Workspaces
+	var as []ProjectAgentRow
+	for _, n := range []string{"alpha", "bravo", "charlie", "delta", "echo"} {
+		as = append(as, ProjectAgentRow{Name: n, Directory: "/work/" + n, Branch: "x"})
+	}
+	ws[0].Agents = as
+	b := homeOf(t, &countingOne{quietPages: q})
+	if n := strings.Count(b[strings.Index(b, `id="h-ready"`):], `class="hrow"`); n < 3 || n > 3 {
+		t.Errorf("%d rows in Ready to go on, want 3", n)
+	}
+	ws[0].Agents = []ProjectAgentRow{{Name: "alpha", Directory: "/work/alpha", Branch: "x", LastRun: now.Add(-48 * time.Hour)}}
+	ws[1].Agents = nil
+	b = homeOf(t, &countingOne{quietPages: q})
+	if strings.Contains(b, "h-ready") || !strings.Contains(b, "h-last") {
+		t.Error("with every agent in Finished last there must be no Ready heading")
+	}
+}
+
+func TestTheTimeScriptHasTheDayOnlyMode(t *testing.T) {
+	js, err := os.ReadFile("assets/dashboard-time.js")
+	if err != nil || !strings.Contains(string(js), "'day'") || !strings.Contains(string(js), "toUpperCase") {
+		t.Error("dashboard-time.js has no day-only mode that capitalises Today and Yesterday")
 	}
 }

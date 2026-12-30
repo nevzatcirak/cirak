@@ -291,8 +291,8 @@ func TestS4TextsFromTheOutsideAreCleanedAndCapped(t *testing.T) {
 func TestS4TimesStandInTheReadersZoneThroughOneSmallScriptAndSayUTCWithout(t *testing.T) {
 	m := s4Agents()
 	home := s4Home(t, &fakeSource{}, &m, Options{})
-	if !strings.Contains(home, `<script src="/dashboard-time.js"></script>`) || !strings.Contains(home, "16:18 UTC") {
-		t.Error("Home: no script for the times, or the text without it does not say UTC")
+	if !strings.Contains(home, `<script src="/dashboard-time.js"></script>`) || !strings.Contains(home, `data-loc="day">Today</time>`) {
+		t.Error("Home: no script for the days, or the text without it does not say the day")
 	}
 	none := ProjectPagesModel{Rows: []ProjectPageRow{projectRow("api")}}
 	if b := s4Home(t, &fakeSource{}, &none, Options{}); strings.Contains(b, "dashboard-time.js") {

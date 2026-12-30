@@ -50,15 +50,19 @@ type homeView struct {
 	Finished []homeAgent
 	// CONSOLE-LIVE-28 item 2: with nothing waiting, the last things that finished on earlier days (with the day), then the agents that are there with their state, and when there is
 	// none at all one sentence on how to start work from Chat.
-	Earlier, Idle []homeAgent
-	NoAgents      string
+	NoAgents string
 	// HOME-ACCOUNT (D199): with nothing waiting Home is the quiet page: Status is its one line on the server, Last the three that finished last (any day), Say the sentence for Chat, Ready the agents
 	// that are there and do not work. Quiet is false the moment something waits or a request to merge is open.
 	Quiet  bool
 	Status string
-	Last   []homeAgent
+	Last   []homeAgent // the three that finished last, any day: what each did, and its day
 	Say    string
-	Ready  []homeAgent
+	Ready  []homeAgent // at most three agents that are not in Last: project and workspace, and Asleep
+}
+
+// StatusWarn says the server's line is not the plain "Server fine": its square is yellow.
+func (h homeView) StatusWarn() bool {
+	return h.Status != "" && !strings.HasPrefix(h.Status, "Server fine")
 }
 
 // HasMerge says a request from Chat to merge is among the needs: the page then loads the script of its buttons.
@@ -73,7 +77,7 @@ func (h homeView) HasMerge() bool {
 
 // Any says the page has something above the old Overview.
 func (h homeView) Any() bool {
-	return len(h.Needs)+len(h.Working)+len(h.Finished)+len(h.Earlier)+len(h.Idle) > 0 || h.NoAgents != "" || h.Quiet
+	return len(h.Needs)+len(h.Working)+len(h.Finished)+len(h.Last)+len(h.Ready) > 0 || h.NoAgents != "" || h.Quiet
 }
 
 var numberWords = []string{"Nothing", "One thing needs", "Two things need", "Three things need", "Four things need", "Five things need", "Six things need", "Seven things need", "Eight things need", "Nine things need"}
@@ -210,13 +214,12 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) 
 			m = d.withHomeRows(ctx, m)
 			h.Working, h.Finished = d.homeAgents(m, now)
 			if len(needs) == 0 && !homeHasMerge(m, now) {
-				h.Earlier, h.Idle = d.homeQuiet(m, now)
+				var agents int
+				h.Last, h.Ready, agents = d.homeQuiet(m, now)
 				h.Quiet = true
-				h.Last = homeLast(h.Finished, h.Earlier)
-				h.Ready = h.Idle
 				h.Say = homeSay(m)
-				h.Status = d.homeStatus(ctx, len(h.Working)+len(h.Idle)+len(h.Finished))
-				if len(h.Working)+len(h.Finished)+len(h.Earlier)+len(h.Idle) == 0 {
+				h.Status = d.homeStatus(ctx, agents)
+				if len(h.Working)+len(h.Last)+len(h.Ready) == 0 && agents == 0 {
 					h.NoAgents = "No agent has worked yet. Start work from Chat: ask it to give a job to an agent in one of your projects, and the agent appears here."
 				}
 			}
@@ -269,15 +272,15 @@ func homeHasMerge(m ProjectPagesModel, now time.Time) bool {
 	return n > 0
 }
 
-// homeQuiet is what Home shows when nothing waits: the agents that last finished on an earlier day, newest first, each with its day; and the agents that are there and do not work, with the state
-// of their workspace in words.
-func (d *dash) homeQuiet(m ProjectPagesModel, now time.Time) (earlier, idle []homeAgent) {
+// homeQuiet is what Home shows when nothing waits (F-Home): the three agents that finished last on any day, each with what it did and its day; then at most three that are there, do not work and
+// are not among those, each with its project and workspace and "Asleep"; and how many agents are there that do not work. No agent comes twice.
+func (d *dash) homeQuiet(m ProjectPagesModel, now time.Time) (last, ready []homeAgent, agents int) {
 	type dated struct {
 		a homeAgent
 		t time.Time
 	}
-	var old []dated
-	day := now.UTC().Format("2006-01-02")
+	var done []dated
+	var rest []homeAgent
 	for _, p := range m.Rows {
 		if !projectName(p.Name) {
 			continue
@@ -287,54 +290,73 @@ func (d *dash) homeQuiet(m ProjectPagesModel, now time.Time) (earlier, idle []ho
 				if a.Running {
 					continue
 				}
-				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Quiet: cleanJobTitle(a.Title)}
+				agents++
+				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Quiet: agentDid(a)}
 				v.FaceSrc, v.Letter = agentFace(a.Name)
-				if v.Quiet == "" {
-					v.Quiet = crafts.Gloss(a.Name)
-				}
-				if !a.LastRun.IsZero() && a.LastRun.UTC().Format("2006-01-02") != day {
+				if !a.LastRun.IsZero() {
 					ev := v
-					ev.When, ev.WhenISO = a.LastRun.UTC().Format("2006-01-02"), a.LastRun.UTC().Format(time.RFC3339)
-					old = append(old, dated{ev, a.LastRun})
+					ev.When, ev.WhenISO = dayWord(a.LastRun, now), a.LastRun.UTC().Format(time.RFC3339)
+					done = append(done, dated{ev, a.LastRun})
 				}
-				if a.LastRun.IsZero() || a.LastRun.UTC().Format("2006-01-02") != day { // those that finished today are in "Finished today"
-					state := "Idle"
-					if ws.State == "stopped" || ws.State == "dormant" {
-						state = "Idle, its workspace is stopped"
-					}
-					if a.LastRun.IsZero() {
-						state += ", no run yet"
-					}
-					v.Quiet = state
-					idle = append(idle, v)
+				v.Quiet, v.When = p.Name+", "+ws.Name, "Idle"
+				if ws.State == "stopped" || ws.State == "dormant" {
+					v.When = "Asleep"
 				}
+				rest = append(rest, v)
 			}
 		}
 	}
-	sort.SliceStable(old, func(i, j int) bool { return old[i].t.After(old[j].t) })
-	for _, x := range old {
-		if len(earlier) == maxHomeEarlier {
+	sort.SliceStable(done, func(i, j int) bool { return done[i].t.After(done[j].t) })
+	shown := map[string]bool{}
+	for _, x := range done {
+		if len(last) == maxHomeEarlier {
 			break
 		}
-		earlier = append(earlier, x.a)
+		last = append(last, x.a)
+		shown[x.a.Href] = true
 	}
-	if len(idle) > maxHomeAgents {
-		idle = idle[:maxHomeAgents]
+	for _, v := range rest {
+		if len(ready) == maxHomeEarlier {
+			break
+		}
+		if !shown[v.Href] {
+			ready = append(ready, v)
+		}
 	}
-	return earlier, idle
+	return last, ready, agents
+}
+
+// agentDid is what an agent did, in a few words, for the second line of a row: the first line of its last answer (read from the host for a stopped workspace), else its job from Chat; "" when neither is known.
+func agentDid(a ProjectAgentRow) string {
+	if a.Last != nil {
+		for _, l := range strings.Split(a.Last.Answer, "\n") {
+			if l = strings.TrimLeft(strings.TrimSpace(l), "#*->` "); l != "" {
+				if i := strings.Index(l, ". "); i > 0 {
+					l = l[:i+1] // the first sentence
+				}
+				return capText(l, 80)
+			}
+		}
+	}
+	return cleanJobTitle(a.Title)
+}
+
+// dayWord is the day of an event as a row says it: "Today", "Yesterday", else "28 Dec" (with the year when it is not this one), by the page's clock in UTC. The reader's own zone replaces it by script.
+func dayWord(t, now time.Time) string {
+	t, now = t.UTC(), now.UTC()
+	k := int(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).Sub(time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)).Hours() / 24)
+	switch {
+	case k == 0:
+		return "Today"
+	case k == 1:
+		return "Yesterday"
+	case t.Year() != now.Year():
+		return t.Format("2 Jan 2006")
+	}
+	return t.Format("2 Jan")
 }
 
 const maxHomeEarlier = 3
-
-// homeLast is "Finished last": the three agents whose last run is the newest, today's first (they carry the time of the day), then the earlier days (they carry the day).
-func homeLast(today, earlier []homeAgent) []homeAgent {
-	out := append([]homeAgent(nil), today...)
-	out = append(out, earlier...)
-	if len(out) > maxHomeEarlier {
-		out = out[:maxHomeEarlier]
-	}
-	return out
-}
 
 // homeSay is the sentence to say in Chat, made of a real project and a real agent (the first agent of the first project that has one); "" when there is none. It is plain text on the page.
 func homeSay(m ProjectPagesModel) string {
