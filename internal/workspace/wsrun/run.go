@@ -143,6 +143,9 @@ func Run(argv []string, o Options) int {
 	if len(argv) > 0 && argv[0] == ExportCommand { // WS-DELETE-2 (ADR-038 A14): export <max-bytes>, git inside the container over the read-only work tree
 		return export(argv, o)
 	}
+	if len(argv) > 0 && argv[0] == CopyPartsCommand { // K8S-6b (D201): the parts into a pod without image volumes
+		return copyParts(argv, o)
+	}
 	if len(argv) > 0 && argv[0] == WitnessCommand { // K8S-6b (D201): the witness container's process list
 		return witness(argv, o)
 	}

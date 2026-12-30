@@ -6,6 +6,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 	"github.com/nevzatcirak/cirak/internal/workspace/egressproxy"
+	"github.com/nevzatcirak/cirak/internal/workspace/wsrun"
 )
 
 // The labels and annotations of every object the provider makes. List and every lookup match the Bridge's label: an object of another Bridge is never this one's.
@@ -63,6 +64,10 @@ const (
 	// ClaudeDir is the CLI's configuration directory: the claim's claude/ (transcripts and the CLI's own state live on the claim, never in the Bridge: D185).
 	ClaudeDir = HomeDir + "/.claude"
 	claimRoot = "/claim" // where the prepare step sees the claim
+	// WitnessUID is the witness container's uid and gid (K8S-6b): neither the workspace's nor the proxy's, so a run can neither signal it nor read what it holds.
+	WitnessUID = 65533
+	partsBin   = "/bin"   // where the parts image has its programs
+	partsCopy  = "/parts" // where the copying init container sees the emptyDir
 )
 
 // settingsData is what the settings Secret holds: settings.json as a Docker workspace starts with it (empty) and the git configuration of D133.
@@ -229,7 +234,33 @@ func workspaceBody(id workspace.ID, bridge string, cfg Config, t workspace.Templ
 		{"name": "home", "emptyDir": map[string]any{"sizeLimit": "1Gi"}},
 		{"name": "settings", "secret": map[string]any{"secretName": settingsName(id), "defaultMode": 0o444}},
 	}
+	if cfg.WitnessImage != "" {
+		addWitness(s, c, cfg)
+	}
 	return map[string]any{"apiVersion": "v1", "kind": "Pod", "metadata": meta(podName(id), labels(id, bridge, ComponentWorkspace), ann), "spec": s}
+}
+
+// addWitness gives the pod its witness (D201 DQ-2640-1 (a)) and, with a parts image, the parts (DQ-2640-2): the witness shares the pod's process namespace, runs under WitnessUID
+// with a read-only root and only its own memory /tmp (where the kind job streams its wrapper), and mounts nothing of the workspace.
+func addWitness(s, ws map[string]any, cfg Config) {
+	sc := restricted(true)
+	sc["runAsUser"], sc["runAsGroup"] = WitnessUID, WitnessUID
+	s["shareProcessNamespace"] = true
+	s["containers"] = append(s["containers"].([]map[string]any), map[string]any{"name": "witness", "image": cfg.WitnessImage, "command": cfg.WitnessCommand,
+		"securityContext": sc, "resources": proxyResources(), "volumeMounts": []map[string]any{{"name": "witness-tmp", "mountPath": "/tmp"}}})
+	vols := append(s["volumes"].([]map[string]any), map[string]any{"name": "witness-tmp", "emptyDir": map[string]any{"medium": "Memory", "sizeLimit": "16Mi"}})
+	if cfg.PartsImage != "" {
+		ws["volumeMounts"] = append(ws["volumeMounts"].([]map[string]any), map[string]any{"name": "parts", "mountPath": docker.AppsMount, "readOnly": true})
+		if cfg.PartsCopy {
+			vols = append(vols, map[string]any{"name": "parts", "emptyDir": map[string]any{"sizeLimit": "2Gi"}})
+			s["initContainers"] = append(s["initContainers"].([]map[string]any), map[string]any{"name": "parts", "image": cfg.PartsImage,
+				"command": []string{partsBin + "/cirak-ws-run", wsrun.CopyPartsCommand, partsBin, partsCopy + "/bin"}, "securityContext": restricted(true), "resources": proxyResources(),
+				"volumeMounts": []map[string]any{{"name": "parts", "mountPath": partsCopy}}})
+		} else {
+			vols = append(vols, map[string]any{"name": "parts", "image": map[string]any{"reference": cfg.PartsImage, "pullPolicy": "IfNotPresent"}})
+		}
+	}
+	s["volumes"] = vols
 }
 
 func envOf(kv string) map[string]any {
