@@ -2,8 +2,10 @@ package projects
 
 import (
 	"context"
+	"errors"
 
 	"github.com/nevzatcirak/cirak/internal/access"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,7 @@ import (
 func TestAProjectIsMadeWithItsOwnerAndTheFixedOwnersFileIsUnchanged(t *testing.T) {
 	cfg, dir := testConfig(t)
 	r := open(t, cfg, true)
+	r.ownerOK = func(string) error { return nil } // the seam of this test only: the day the loader accepts a second owner, this is what it will say
 	if _, err := r.Add("plain", "shyntr/plain", nil, false); err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +82,7 @@ func TestAProjectOwnerThatIsNotAPlainWordIsRefused(t *testing.T) {
 // ADR-044 P2: the project an onboarding makes belongs to the person of the request; with no person in the context it is the fixed owner's, as before.
 func TestOnboardingMakesTheProjectOfThePersonOfTheRequest(t *testing.T) {
 	h := newHarness(t)
+	h.reg.ownerOK = func(string) error { return nil } // the seam of this test only
 	ctx := access.WithPerson(context.Background(), "alice")
 	res, err := h.svc.Onboard(ctx, OnboardInput{Name: "hers", Remote: "shyntr/hers", IdempotencyKey: "key-onboard-p2-01"})
 	if err != nil || res.Replay {
@@ -93,5 +97,51 @@ func TestOnboardingMakesTheProjectOfThePersonOfTheRequest(t *testing.T) {
 	}
 	if o, ok := h.reg.OwnerOf("plain"); !ok || o != "" {
 		t.Errorf("OwnerOf(plain) = %q, %v: no person in the context is the fixed owner", o, ok)
+	}
+}
+
+// FIX-2620 (R2620-A P2-1): what the registry cannot read back it does not write. Until the loader accepts a second owner, AddOwned refuses one and writes nothing, so a restart cannot turn
+// a person's project into a free name that somebody else takes over.
+func TestAProjectOfASecondOwnerIsRefusedAtWriteAsAtRead(t *testing.T) {
+	cfg, dir := testConfig(t)
+	r := open(t, cfg, true)
+	if _, err := r.AddOwned("alice", "hers", "shyntr/hers", nil, false); !errors.Is(err, owner.ErrNotSupported) {
+		t.Fatalf("a second owner's project: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, FileName)); err == nil {
+		t.Error("the refused project wrote the file")
+	}
+	if _, ok := r.OwnerOf("hers"); ok {
+		t.Error("the refused project is held")
+	}
+	if _, err := r.AddOwned(owner.Fixed, "plain", "shyntr/plain", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	again := open(t, cfg, true) // a restart: the name is held by the fixed owner, nobody can take over a name that was never written
+	if o, ok := again.OwnerOf("plain"); !ok || o != "" {
+		t.Errorf("after a restart OwnerOf(plain) = %q, %v", o, ok)
+	}
+	if _, err := again.AddOwned("bob", "plain", "shyntr/other", nil, false); err == nil {
+		t.Error("a second person took the name over")
+	}
+}
+
+// FIX-2620 (R2620-A P3-2): the onboarding service itself refuses a project that exists and is not the person's; the Chat tool's check is not the only guard.
+func TestOnboardingAProjectThatIsAnotherPersonsIsRefusedByTheService(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.onboard("plain", "shyntr/plain", "key-onboard-p2-10"); err != nil {
+		t.Fatal(err)
+	}
+	runs := h.run.count()
+	ctx := access.WithPerson(context.Background(), "mallory")
+	_, err := h.svc.Onboard(ctx, OnboardInput{Name: "plain", Remote: "shyntr/plain", IdempotencyKey: "key-onboard-p2-11"})
+	if code(err) != "FORBIDDEN" {
+		t.Fatalf("mallory onboarding the fixed owner's project: %v", err)
+	}
+	if h.run.count() != runs {
+		t.Error("a refused onboarding ran git")
+	}
+	if got := stateOf(t, h, "plain"); got != StateCloned {
+		t.Errorf("state %q", got)
 	}
 }

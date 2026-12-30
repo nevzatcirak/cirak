@@ -69,6 +69,8 @@ type Registry struct {
 	enabled map[string]bool
 	writer  bool
 	now     func() time.Time
+	// ownerOK says an owner may be written (FIX-2620): what the loader would refuse is not written. A test replaces it; the day the loader accepts a second owner, both change together.
+	ownerOK func(string) error
 
 	mu       sync.RWMutex
 	root     *os.Root
@@ -107,7 +109,7 @@ func Open(cfg *Config, enabled map[string]bool, writer bool) (*Registry, error) 
 		root.Close()
 		return nil, errors.New("projects registry directory must be owned by the service user with mode 0700")
 	}
-	r := &Registry{cfg: cfg, enabled: enabled, writer: writer, now: time.Now, root: root, entries: map[string]Entry{}}
+	r := &Registry{cfg: cfg, enabled: enabled, writer: writer, now: time.Now, ownerOK: owner.Check, root: root, entries: map[string]Entry{}}
 	if err := r.load(); err != nil {
 		root.Close()
 		return nil, err
@@ -306,6 +308,9 @@ func (r *Registry) AddOwned(person, name, remote string, harnesses []string, tru
 	}
 	if !owner.ValidPerson(person) {
 		return Entry{}, errors.New("the owner of a project is not a plain word")
+	}
+	if err := r.ownerOK(person); err != nil {
+		return Entry{}, err // FIX-2620 (R2620-A P2-1): the loader refuses this owner, so it is not written (a restart would drop the entry and free the name)
 	}
 	if !r.writer {
 		return Entry{}, errors.New("projects registry is read-only in this process")

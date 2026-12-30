@@ -188,6 +188,9 @@ func (s *Service) Onboard(ctx context.Context, in OnboardInput) (OnboardResult, 
 	sessionsOnly := false
 	existing, exists := s.reg.Get(in.Name)
 	if exists {
+		if o, _ := s.reg.OwnerOf(in.Name); !sameOwner(o, personOf(ctx)) { // FIX-2620 (R2620-A P3-2): the service refuses what is not the person's, whoever asked before it
+			return refuse(&Error{Code: "FORBIDDEN", Reason: "project_not_yours", Message: "this project is not yours"})
+		}
 		if existing.Remote != rem.String() {
 			return refuse(fail("CONFLICT", "project_exists", "a project with this name exists for another remote"))
 		}
@@ -400,3 +403,6 @@ func personOf(ctx context.Context) string {
 	}
 	return owner.Fixed
 }
+
+// sameOwner says two owners as a record or a request names them are the same person ("" and the fixed owner are one).
+func sameOwner(a, b string) bool { return owner.Read(a) == owner.Read(b) }

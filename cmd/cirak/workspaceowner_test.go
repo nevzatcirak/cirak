@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/access"
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/overlay"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
@@ -105,3 +107,23 @@ func TestWireOwnersReadsTheRecordsAndASourceThatIsNilAsksNobody(t *testing.T) {
 		t.Errorf("a workspace not held falls to the resolver below: %q", got)
 	}
 }
+
+// FIX-2620 (R2620-A P3-4): a workspace store that cannot be read answers "nobody's", which no person (the fixed owner included) is; it never falls to the fixed owner's as "not held" does.
+func TestAWorkspaceStoreThatCannotBeReadIsNobodys(t *testing.T) {
+	reg := workspace.NewRegistry(brokenState{})
+	o, ok := (registryOwners{reg}).WorkspaceOwner("ws_aaaaaaaaaaaaaaaaaaaaaaaaaa")
+	if !ok || o == "" || owner.ValidPerson(o) {
+		t.Errorf("WorkspaceOwner = %q, %v", o, ok)
+	}
+	if access.Own("default", o) || access.Own("alice", o) {
+		t.Errorf("somebody owns the record of an unreadable store")
+	}
+}
+
+type brokenState struct{}
+
+func (brokenState) Records(context.Context) ([]workspace.Record, error) {
+	return nil, errors.New("unreadable")
+}
+func (brokenState) Put(context.Context, workspace.Record) error { return errors.New("unreadable") }
+func (brokenState) Remove(context.Context, workspace.ID) error  { return errors.New("unreadable") }

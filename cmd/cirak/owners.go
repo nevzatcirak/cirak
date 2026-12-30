@@ -22,13 +22,16 @@ func wireOwners(s *mcp.Server, pw *projectsWiring, wsrt *workspaceRuntime) {
 	s.Owners = mcp.OwnersWith(s.Owners, projs, wss)
 }
 
+// nobody is an owner no person can be (owner.ValidPerson refuses "!"): the record of a thing whose owner could not be read.
+const nobody = "!"
+
 // registryOwners reads a workspace's owner from the workspace registry.
 type registryOwners struct{ r *workspace.Registry }
 
 func (o registryOwners) WorkspaceOwner(id string) (string, bool) {
 	recs, err := o.r.List(context.Background())
 	if err != nil {
-		return "", false
+		return nobody, true // FIX-2620 (R2620-A P3-4): a store that cannot be read answers "nobody's", never "not held" (which falls to the fixed owner's)
 	}
 	for _, r := range recs {
 		if string(r.ID) == id {
