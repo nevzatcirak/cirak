@@ -25,6 +25,8 @@ type ProjectsConfig struct {
 	Onboarder OnboardRunner
 	// Publisher enables publish_branch (ADR-022 A3, PUB-1). Nil leaves the tool unregistered: the tool set of a deployment that does not turn publishing on is unchanged.
 	Publisher PublishRunner
+	// CatchUp enables catch_up_branch (BRANCH-CATCH-UP, D220). Nil leaves the tool unregistered; it is set with the Publisher.
+	CatchUp CatchUpRunner
 	// Instructions enables the ADR-033 S4 instructions words and the first-execution preamble. Nil leaves get_session, get_repository and send_prompt
 	// unchanged.
 	Instructions InstructionsRegistry

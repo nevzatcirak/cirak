@@ -141,6 +141,8 @@ func publishCode(word string) (code string, retry bool) {
 		return "FORBIDDEN", false
 	case "publish_unreachable", "publish_remote_changed", "publish_credential_rejected", "publish_token_scope", "publish_pr_rate_limited", "publish_pr_bad_answer", "publish_pr_refused":
 		return "UPSTREAM_FAILURE", word != "publish_credential_rejected" && word != "publish_token_scope" && word != "publish_pr_refused"
+	case "publish_catch_up_diverged", "publish_catch_up_gone", "publish_catch_up_pending", "publish_not_published":
+		return "FORBIDDEN", false
 	case "publish_off", "publish_not_granted", "publish_no_credential", "publish_protected":
 		return "FORBIDDEN", false
 	}

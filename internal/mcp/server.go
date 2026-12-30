@@ -351,6 +351,8 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		return s.onboardCall(ctx, a)
 	case "publish_branch":
 		return s.publishCall(ctx, a)
+	case "catch_up_branch":
+		return s.catchUpCall(ctx, a)
 	case "list_sessions":
 		list, un, e := s.discoverParts(ctx)
 		return Sessions{Sessions: nonnil(list), Unavailable: un}, e
@@ -568,6 +570,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return args{Project: a.Project, Workspace: a.Workspace, Agent: a.Agent, Type: a.Type, PullRequest: a.PullRequest, IdempotencyKey: a.IdempotencyKey}
 			})
 		}
+		if s.Projects != nil && s.Projects.Publisher != nil && s.Projects.CatchUp != nil {
+			register[CatchUpInput, CatchUpOutput](server, s, "catch_up_branch", catchUpBranchDescription, func(a CatchUpInput) args {
+				return args{Project: a.Project, Workspace: a.Workspace, Agent: a.Agent}
+			})
+		}
 		if s.Catalog != nil && s.Catalog.Roots != nil {
 			register[CatalogInput, Catalog](server, s, "list_catalog", "Read-only catalog of the sessions the ACL authorizes, with an instance-qualified session_ref, optional exact-match filters (root, state, updated_since, created_by_bridge, harness_name), sorted by session ID; limit 1-200, offset 0-1000. Aggregates describe the returned page only. Overlay-archived sessions are hidden unless include_archived is true. Claude Code sessions are not listed here. A part that could not be read, or is not listed, is named in unavailable (part, reason); an empty sessions list without such an entry was read.", func(a CatalogInput) args {
 				return args{Root: a.Root, State: a.State, UpdatedSince: a.UpdatedSince, CreatedByBridge: a.CreatedByBridge, HarnessName: a.HarnessName, IncludeArchived: a.IncludeArchived, Limit: a.Limit, Offset: a.Offset}
@@ -648,6 +655,10 @@ func validateArgs(name string, a args) error {
 		}
 	case "create_session":
 		allowed["key"] = true
+	case "catch_up_branch":
+		if a.Project == "" || a.Agent == "" {
+			return execution.Fail("INVALID_INPUT", "project and agent are required")
+		}
 	case "publish_branch":
 		allowed["key"] = true // PUB-2: required, as for every tool that changes something outside the Bridge
 		if a.Project == "" || a.Agent == "" {
@@ -723,7 +734,7 @@ func validateArgs(name string, a args) error {
 	if name != "read_session_history" && a.Parts != "" {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
-	if name != "create_session" && name != "publish_branch" && a.Project != "" {
+	if name != "create_session" && name != "publish_branch" && name != "catch_up_branch" && a.Project != "" {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "publish_branch" && (a.PullRequest != nil || a.Type != "") {

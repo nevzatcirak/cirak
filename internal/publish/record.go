@@ -28,13 +28,15 @@ type entry struct {
 	Commit  string     `json:"commit,omitempty"`
 	Pending string     `json:"pending,omitempty"`
 	At      string     `json:"at"`
-	PR      int        `json:"pr,omitempty"`     // PUB-2: the number of the branch's pull request
-	Draft   bool       `json:"draft,omitempty"`  // FIX-2172 (P3-4 of #2178): it was opened as a draft (a replay says so)
-	Key     string     `json:"key,omitempty"`    // PUB-2: the hash of the idempotency_key that wrote the entry last (never the key)
-	Input   string     `json:"input,omitempty"`  // PUB-2: the hash of the request it was used for
-	Branch  string     `json:"branch,omitempty"` // D168: the branch on GitHub this entry made; empty for an entry of before D168, whose branch is cirak/<workspace>/<agent>
-	Owner   string     `json:"owner,omitempty"`  // ADR-044 slice P0: absent is the fixed owner (owner.Read); never written for it, so the file is the one of before
-	Merge   *mergeMark `json:"merge,omitempty"`  // MRG-1: what a merge of this branch's pull request did (ADR-022 A4 section 5)
+	PR      int        `json:"pr,omitempty"`      // PUB-2: the number of the branch's pull request
+	Draft   bool       `json:"draft,omitempty"`   // FIX-2172 (P3-4 of #2178): it was opened as a draft (a replay says so)
+	Key     string     `json:"key,omitempty"`     // PUB-2: the hash of the idempotency_key that wrote the entry last (never the key)
+	Input   string     `json:"input,omitempty"`   // PUB-2: the hash of the request it was used for
+	Branch  string     `json:"branch,omitempty"`  // D168: the branch on GitHub this entry made; empty for an entry of before D168, whose branch is cirak/<workspace>/<agent>
+	Owner   string     `json:"owner,omitempty"`   // ADR-044 slice P0: absent is the fixed owner (owner.Read); never written for it, so the file is the one of before
+	Waiting int        `json:"waiting,omitempty"` // BRANCH-CATCH-UP: the commits from GitHub that are in the agent's copy as refs/remotes/github/<branch> but not in its branch (a publish clears it)
+	Authors int        `json:"authors,omitempty"` // BRANCH-CATCH-UP: how many distinct authors the last catch-up's commits had (a count, never a name or an address)
+	Merge   *mergeMark `json:"merge,omitempty"`   // MRG-1: what a merge of this branch's pull request did (ADR-022 A4 section 5)
 }
 
 // branches are the branch names the record lists (the entry's own, D168, or cirak/<workspace>/<agent> for an entry of before): what the open pull requests are counted against (A3 section 5).
@@ -95,7 +97,7 @@ func loadRecord(registryDir, project string) (record, error) {
 	for k, e := range got.Entries {
 		okOid := func(s string) bool { return s == "" || oidShape.MatchString(s) }
 		okHash := func(s string) bool { return s == "" || hashShape.MatchString(s) }
-		if k == "" || !okOid(e.Commit) || !okOid(e.Pending) || !nameShape.MatchString(e.Name) || (e.Commit == "" && e.Pending == "") || e.PR < 0 || (e.Branch != "" && !branchFits(e.Name, agentOf(k), e.Branch)) || !okHash(e.Key) || !okHash(e.Input) || (e.Key == "") != (e.Input == "") {
+		if k == "" || !okOid(e.Commit) || !okOid(e.Pending) || !nameShape.MatchString(e.Name) || (e.Commit == "" && e.Pending == "") || e.PR < 0 || e.Waiting < 0 || e.Waiting > 1<<20 || e.Authors < 0 || e.Authors > 1<<20 || (e.Branch != "" && !branchFits(e.Name, agentOf(k), e.Branch)) || !okHash(e.Key) || !okHash(e.Input) || (e.Key == "") != (e.Input == "") {
 			return rec, errors.New("the publication record holds a value the Bridge does not write")
 		}
 	}

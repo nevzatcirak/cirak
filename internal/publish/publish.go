@@ -38,6 +38,10 @@ const (
 	WordBusy              = "publish_busy"
 	WordLimit             = "publish_limit"
 	WordNoCommits         = "publish_no_commits"
+	WordNotPublished      = "publish_not_published"     // BRANCH-CATCH-UP: nothing was published for this agent
+	WordCatchUpDiverged   = "publish_catch_up_diverged" // the branch on GitHub does not follow the last commit the Bridge published
+	WordCatchUpGone       = "publish_catch_up_gone"     // the branch is no longer on GitHub
+	WordCatchUpPending    = "publish_catch_up_pending"  // an earlier publication of the branch did not finish
 	WordBadBundle         = "publish_bad_bundle"
 	WordNotDescendant     = "publish_not_descendant"
 	WordTooBig            = "publish_too_big"
@@ -92,12 +96,16 @@ var sentences = map[string]string{
 	WordNameTaken:         "a branch of that name exists that the Bridge did not make",
 	WordTypeChanged:       "this branch is published under another type (feat, fix, ...) and keeps it: leave `type` out, or give the type it has",
 	WordNameClash:         "the branch name that follows from this workspace and agent is already another one's (a workspace and agent whose names join into the same words): give the workspace or the agent another name",
-	WordRemoteChanged:     "the remote branch changed or refused the push; nothing was forced",
+	WordRemoteChanged:     "the remote branch changed or refused the push; nothing was forced; if a person committed to the branch at GitHub, catch_up_branch takes those commits in",
 	WordProtected:         "the target is protected",
 	WordUnreachable:       "GitHub could not be reached",
 	WordProjectOff:        "publishing is switched off for this project",
 	WordCredentialExposed: "the publishing credential file can be read by a program that runs agents; use another user's file, or the operator records that risk",
 	WordNotFound:          "this project, workspace or agent does not exist",
+	WordNotPublished:      "the Bridge has published nothing for this agent, so there is nothing on GitHub to take in",
+	WordCatchUpDiverged:   "the branch on GitHub does not follow the last commit the Bridge published (it was rewritten); nothing was taken in",
+	WordCatchUpGone:       "the branch is no longer on GitHub; nothing was taken in",
+	WordCatchUpPending:    "an earlier publication of this branch did not finish: publish again first",
 	WordTimeout:           "the publication took longer than the Bridge allows and was stopped",
 	WordPRLimit:           "this project has as many open pull requests from Cirak as the Bridge allows (or more open pull requests than one page of GitHub's list, which the Bridge does not count): merge or close some first",
 	WordCloneUnsafe:       "the Bridge's clone of the project is not as the Bridge made it",
@@ -310,7 +318,8 @@ type Publisher struct {
 	log *slog.Logger
 	// timeout overrides MaxPublishTime (a test)
 	timeout time.Duration
-	gh      *GitHub // PUB-2: nil, and a pull request is refused (publish_off)
+	gh      *GitHub    // PUB-2: nil, and a pull request is refused (publish_off)
+	cu      CatchUpper // BRANCH-CATCH-UP: nil, and a catch-up is refused (publish_off)
 	mu      sync.Mutex
 	hist    []time.Time
 	vmu     sync.Mutex
@@ -725,6 +734,12 @@ func (p *Publisher) accept(ctx context.Context, cfg Config, req Request, branch 
 			if last != "" && pr == last { // the last published commit is a commit of the agent's own history: its ref is the Bridge's
 				continue
 			}
+			// BRANCH-CATCH-UP: an agent that merged what a person committed on the branch has the history of the last published commit as a boundary too: a commit that is part of it is the Bridge's own
+			if last != "" {
+				if r, err := step(ctx, cloneGit, false, "merge-base", "--is-ancestor", pr, last); err == nil && r.ExitCode == 0 {
+					continue
+				}
+			}
 			return res, size, fail(WordNotDescendant)
 		}
 	}
@@ -835,7 +850,7 @@ func (p *Publisher) accept(ctx context.Context, cfg Config, req Request, branch 
 			return res, size, p.explain(ctx, cfg, req, WordRemoteChanged)
 		}
 	}
-	if err := saveRecord(cfg.RegistryDir, req.Project, req.WorkspaceID, req.Workspace, req.Agent, func(e *entry) { e.Commit, e.Pending, e.Branch = tip, "", branch; req.stamp(e) }, p.now()); err != nil {
+	if err := saveRecord(cfg.RegistryDir, req.Project, req.WorkspaceID, req.Workspace, req.Agent, func(e *entry) { e.Commit, e.Pending, e.Branch, e.Waiting = tip, "", branch, 0; req.stamp(e) }, p.now()); err != nil {
 		p.log.Warn("workspace_publish_record", "project", req.Project, "outcome", "failed:record") // the intent stays: the next publish reads the remote ref equal to it as already pushed
 	}
 	// the pushed branch comes back from GitHub (a real transport, objects checked on transfer) as the clone's own published ref: the next incremental bundle's base objects

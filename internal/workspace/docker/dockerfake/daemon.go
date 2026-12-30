@@ -90,7 +90,9 @@ type Daemon struct {
 	// ExportAgent answers the export of one agent (AGENT-ARCHIVE: the wrapper's `export <max-bytes> <agent>`): called with those two words and the mounts; nil answers 0.
 	ExportAgent func(args []string, mounts []map[string]any) int
 	// Bundle answers a bundle helper container (PUB-1: its command is the wrapper's `bundle <agent> <base> <max-bytes>`): called with those three words and the mounts; nil answers 0.
-	Bundle         func(args []string, mounts []map[string]any) int
+	Bundle func(args []string, mounts []map[string]any) int
+	// CatchUp answers a catch-up helper container (BRANCH-CATCH-UP: `catchup <agent> <branch> <last> <tip>`): called with those four words and the mounts; nil answers 0.
+	CatchUp        func(args []string, mounts []map[string]any) int
 	FailOn         string // "METHOD /path-suffix": answer 500 to that request
 	FailExecStart  bool   // the start of every exec answers 500
 	ForgetFinished bool   // UP2: a relay exec that has ended is gone for the exec inspect (404) while the container still lists its id, as a daemon that prunes finished instances does

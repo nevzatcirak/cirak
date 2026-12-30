@@ -142,6 +142,9 @@ func Run(argv []string, o Options) int {
 	if len(argv) > 0 && argv[0] == BundleCommand { // PUB-1 (ADR-022 A3): bundle <agent> <base|-> <max-bytes>, one branch as a git bundle
 		return bundle(argv, o)
 	}
+	if len(argv) > 0 && argv[0] == CatchUpCommand { // BRANCH-CATCH-UP (D220): catchup <agent> <branch> <last> <tip>, the commits a person made on GitHub into the agent's copy
+		return catchUp(argv, o)
+	}
 	if len(argv) > 0 && argv[0] == ExportCommand { // WS-DELETE-2 (ADR-038 A14): export <max-bytes>, git inside the container over the read-only work tree
 		return export(argv, o)
 	}
@@ -294,7 +297,15 @@ const (
 	ExitBundleNothingNew = 7  // the branch holds nothing since the base
 	ExitBundleBadBase    = 8  // the repository has no such commit as the base the Bridge named (a workspace made again; review #2161 P2-2 c)
 	ExitAgentNested      = 10 // FIX-2270 (P2-1 of #2273): the agent's tree holds a repository of its own below its top (a nested or linked one), whose work the export does not keep: nothing is written
-	ExitBundleLayoutOne  = 9  // FIX-W25: no repository at /work/main, but /work is one (a layout-1 work tree: its one agent main has its repository at /work itself, which the bundle does not read)
+	// BRANCH-CATCH-UP (D220): `cirak-ws-run catchup <agent> <branch> <last> <tip>` in a helper like the bundle's, but with the work tree writable and the bundle (BundleFile, made by the Bridge from
+	// its own clone: last..tip) in the scratch directory. The commits go into the repository as refs/remotes/github/<branch>; when the agent's branch is exactly <last> and the tree is clean the branch
+	// moves forward to <tip> (fast-forward only), else nothing but that ref is touched. Exit 0: the branch moved; 11: the agent has commits of its own since <last>; 12: the tree is not clean (or HEAD
+	// is not the branch); 13: the bundle is not the one named (not last..tip, or it does not verify); 5, 6: no repository, no branch; 3 and 4 as the bundle's.
+	CatchUpCommand       = "catchup"
+	ExitCatchUpOwn       = 11
+	ExitCatchUpDirty     = 12
+	ExitCatchUpBadBundle = 13
+	ExitBundleLayoutOne  = 9 // FIX-W25: no repository at /work/main, but /work is one (a layout-1 work tree: its one agent main has its repository at /work itself, which the bundle does not read)
 )
 
 // the names of the files the export writes under the scratch directory; the Bridge reads exactly these.
