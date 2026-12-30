@@ -54,6 +54,8 @@
   --tint-error: rgb(245 163 163 / 0.14);
   --tint-warn: rgb(242 184 36 / 0.14);
   --tint-neutral: rgb(232 240 240 / 0.14);
+  --diff-add: #1F3D2E;
+  --diff-del: #472A28;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -112,6 +114,8 @@
     --tint-error: rgb(159 28 22 / 0.14);
     --tint-warn: rgb(138 90 0 / 0.14);
     --tint-neutral: rgb(23 38 43 / 0.14);
+    --diff-add: #DDF0E6;
+    --diff-del: #F8E2DC;
   }
 }
 
@@ -148,6 +152,8 @@
   --tint-error: rgb(159 28 22 / 0.14);
   --tint-warn: rgb(138 90 0 / 0.14);
   --tint-neutral: rgb(23 38 43 / 0.14);
+  --diff-add: #DDF0E6;
+  --diff-del: #F8E2DC;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -282,13 +288,13 @@ td.path span { overflow-wrap: anywhere; }
 details.file { border-top: 1px solid var(--hairline); }
 details.file > summary { cursor: pointer; padding: var(--space-2) var(--space-3); font-family: var(--mono); font-size: var(--fs-0); }
 pre.diff { margin: 0; overflow-x: auto; font: 13px / 20px var(--mono); }
-pre.diff .ln { display: block; padding: 1px var(--side); white-space: pre; }
-pre.diff .add { background: var(--tint-ok); }
-pre.diff .del { background: var(--tint-error); }
+pre.diff .ln { display: block; padding: 1px var(--space-3); white-space: pre; }
+pre.diff .add { background: var(--diff-add); }
+pre.diff .del { background: var(--diff-del); }
 pre.diff .hunk { color: var(--text-muted); }
 .lines { min-width: 0; margin: 0 0 var(--space-3); }
-.lines h2 { margin: 0; padding: 12px var(--side); font-size: 1rem; font-weight: 600; background: var(--surface-low); overflow-wrap: anywhere; }
-.lines pre.diff { max-width: 100%; padding: 8px 0; background: none; tab-size: 4; }
+.lines h2 { margin: 0; margin-inline: calc(-1 * var(--space-3)); padding: 12px var(--space-3); font-size: 1rem; font-weight: 600; background: var(--surface-low); overflow-wrap: anywhere; }
+.lines pre.diff { display: grid; grid-template-columns: minmax(max-content, 1fr); max-width: none; margin-inline: calc(-1 * var(--space-3)); padding: 8px 0; background: none; tab-size: 4; }
 .state { padding: var(--space-6) var(--space-4); text-align: center; }
 .state--error { border: 1px solid var(--error); text-align: left; padding: var(--space-4); }
 .state--warn { border: 1px solid var(--warn); text-align: left; padding: var(--space-4); }
@@ -735,17 +741,22 @@ h1 + .pj-sub { margin: -18px 0 18px; }
 .hlane-ticks text:last-child { font-weight: 700; fill: var(--text); }
 @media (min-width: 60rem) { main.wrap:has(.hist-top) { max-width: none; } .hist-top { margin-bottom: 28px; } }
 main.wrap:has(.agent-top) { padding-top: 0; margin-top: 0; }
-/* FIX-2594 (R-FIT9-D P2-1): at 320px and 200% text the four places are wider than the bar: they wrap (2x2) and none is cut; at 100% each takes a quarter. */
+/* FIX-2594: at 320px and 200% text the places wrap and none is cut; at 100% each takes a quarter. */
 @media (max-width: 59.99rem) {
   .bar > nav ul { flex-wrap: wrap; }
   .bar > nav li { flex: 1 1 25%; min-width: max-content; }
 }
-/* FIX-2594-2 (R-FIT9-D2 P2-1): the bar's height is --bar-h, set by the same rules that decide its rows; the Changes footer sits above it. The bands are in em of the browser's own text size (a media query's em is the
-   default font size), so a larger text size reaches them: from 17em one row (69px), under it two (117px), under 9.5em one place a row (213px). A row is 48px, the bar 21px of padding and border. */
+/* FIX-2594-2: --bar-h is the bar's height, set with its rows; the Changes footer sits above it. Bands in em of the browser's text size (a media query's em is the default font size): 1 row from 17em (69px), 2 under it (117px), 4 under 9.5em (213px); a row is 48px, the bar 21px more. */
 @media (max-width: 16.99em) { body { --bar-h: 117px; padding-bottom: calc(var(--bar-h) + var(--space-3)); } html { scroll-padding-bottom: calc(var(--bar-h) + var(--space-3)); } .bar > nav li { flex: 1 1 50%; } }
 @media (max-width: 9.49em) { body { --bar-h: 213px; padding-bottom: calc(var(--bar-h) + var(--space-3)); } html { scroll-padding-bottom: calc(var(--bar-h) + var(--space-3)); } .bar > nav li { flex: 1 1 100%; } }
-/* CHANGED-MAIN (task #2613): on a phone the changed lines and the open file's name row run edge to edge, as in C-Changes. */
-@media (max-width: 59.99rem) { .lines h2, .lines pre.diff { margin-inline: calc(-1 * var(--side)); } .lines pre.diff { max-width: none; } }
+/* FIT-10: the open file is a row of the list; a desktop's text stands on the content edge (tint 12px beyond), a phone's tint runs edge to edge. */
+.agent-files .hrow-open { display: block; min-height: 0; padding: 0; }
+.lines pre.diff .ln { display: flex; }
+.lines .mk { flex: none; width: 16px; }
+.lines .tx { white-space: pre; }
+.lines pre.diff .ln.gap { display: block; height: 8px; padding: 0; }
+.lines pre.diff > .ln.gap:first-child { height: 0; }
+@media (max-width: 59.99rem) { .lines h2, .lines pre.diff { margin-inline: calc(-1 * var(--side)); } .lines h2 { padding: 12px var(--side); } .lines pre.diff .ln { padding: 1px var(--side); } }
 .mtable th, .mtable td { text-align: left; vertical-align: top; padding: var(--space-3) var(--space-4) var(--space-3) 0; }
 .mtable th { font-weight: 500; color: var(--text-muted); }
 .mstate::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: var(--space-2); background: var(--primary); }

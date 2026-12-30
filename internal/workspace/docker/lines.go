@@ -48,7 +48,7 @@ var linesGitConfig = []string{"-c", "core.bigFileThreshold=512m", "-c", "core.fs
 	"-c", "core.attributesFile=/dev/null", "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "diff.relative=false", "-c", "core.quotePath=true",
 	"-c", "diff.orderFile=/dev/null", "-c", "core.untrackedCache=false", "-c", "safe.directory=*"}
 
-// linesGitEnv is the closed environment of every call: no system or global configuration, no prompt, no optional lock (git diff then never rewrites the index), the empty attribute source.
+// linesGitEnv is the closed environment of every call: no system or global configuration, no prompt, no optional lock (for the commands that honour it; the diff is `diff-index`, which never writes the index), the empty attribute source.
 var linesGitEnv = []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_ATTR_SOURCE=" + emptyTree, "LC_ALL=C", "GIT_PAGER=cat", "PAGER=cat"}
 
 // LinesOut is the read's answer. Word is "" when Patch holds the lines.
@@ -82,8 +82,10 @@ func linesArgv(args ...string) []string {
 }
 
 // linesDiffArgv is the diff of the working tree of path against base. --no-ext-diff and --no-textconv are given whatever the configuration says.
+// It is `diff-index -p` and not `diff`: git's `diff` refreshes the index and writes it back when a file's stat data is stale (a new modification time, the same bytes), and
+// GIT_OPTIONAL_LOCKS=0 does not stop it (git 2.43: measured, FLAKE-AGENT-LINES); `diff-index` is plumbing, reads the index and never writes it. The patch is the same.
 func linesDiffArgv(base, path string) []string {
-	return linesArgv("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--submodule=short", base, "--", ":(literal)"+path)
+	return linesArgv("diff-index", "-p", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--submodule=short", base, "--", ":(literal)"+path)
 }
 
 // linesNewArgv is the diff of a file git does not track against nothing: all of it, added.

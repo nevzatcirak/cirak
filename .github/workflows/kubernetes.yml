@@ -1,4 +1,5 @@
-# Kubernetes, the first slice (ADR-038 A16 section 7, K8S-2; D183): the manifests of deploy/kubernetes/ applied to a pinned kind cluster.
+# Kubernetes (ADR-038 A16 section 7; D183): the manifests of deploy/kubernetes/ applied to a pinned kind cluster (K8S-2), then the kubernetes provider driving two workspaces
+# in it as Cirak's own ServiceAccount, each with the real egress proxy (K8S-3, D195).
 # It builds and publishes nothing: the Cirak Deployment runs the stand-in of the kind overlay. Never started by a tag or by the release workflows.
 name: Kubernetes
 
@@ -6,11 +7,17 @@ on:
   pull_request:
     paths:
       - "deploy/kubernetes/**"
+      - "internal/workspace/kubernetes/**"
+      - "internal/workspace/egressproxy/**"
+      - "cmd/cirak-egress-proxy/**"
       - ".github/workflows/kubernetes.yml"
   push:
     branches: [main]
     paths:
       - "deploy/kubernetes/**"
+      - "internal/workspace/kubernetes/**"
+      - "internal/workspace/egressproxy/**"
+      - "cmd/cirak-egress-proxy/**"
       - ".github/workflows/kubernetes.yml"
   workflow_dispatch:
 
@@ -32,11 +39,18 @@ env:
 jobs:
   kind:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.2'
+          check-latest: false
+          cache: false
 
       - name: Install kind and kubectl, pinned by checksum
         run: |
@@ -94,6 +108,9 @@ jobs:
             no get "$r" -n default
           done
           yes create pods/exec -n cirak-workspaces
+          # D195 (1): an exec over a WebSocket is a GET, so the Role has get beside create on pods/exec (DQ-C2592-1); the K8S-3 step's exec is the proof
+          yes get pods/exec -n cirak-workspaces
+          no get pods/exec -n cirak
           no create pods/exec -n cirak
           no create pods/exec -n kube-system
           no get secrets -n kube-system
@@ -143,10 +160,13 @@ jobs:
           kubectl label namespace cirak-probe pod-security.kubernetes.io/enforce=restricted
           pod server cirak-probe '{"cirak-probe":"server"}' '["netexec","--http-port=8080"]'
           pod workspace cirak-workspaces '{"app.kubernetes.io/component":"workspace"}' '["netexec","--http-port=4096"]'
+          pod proxy cirak-workspaces '{"app.kubernetes.io/component":"egress-proxy"}' '["netexec","--http-port=3128"]'
           kubectl -n cirak-probe wait pod/server --for=condition=Ready --timeout=120s
           kubectl -n cirak-workspaces wait pod/workspace --for=condition=Ready --timeout=120s
+          kubectl -n cirak-workspaces wait pod/proxy --for=condition=Ready --timeout=120s
           server=$(kubectl -n cirak-probe get pod server -o jsonpath='{.status.podIP}')
           workspace=$(kubectl -n cirak-workspaces get pod workspace -o jsonpath='{.status.podIP}')
+          proxy=$(kubectl -n cirak-workspaces get pod proxy -o jsonpath='{.status.podIP}')
           # the Service: a pod elsewhere reaches the Cirak pod by its name
           connect cirak-probe to-cirak-service cirak.cirak.svc.cluster.local:8080 Succeeded
           # the control: without a policy the server is reached, so a failure below is the policy's
@@ -162,14 +182,38 @@ jobs:
             if [ "$rc" = 1 ] && [ "$out" = "TIMEOUT"$'\n'"command terminated with exit code 1" ]; then echo "$3: $1/$2 to $4 dropped"; return 0; fi
             echo "::error::$3: $1/$2 to $4: exit $rc, $out (want exit 1, TIMEOUT)"; exit 1
           }
-          # default deny: a pod of cirak-workspaces reaches nothing but DNS; DNS first, so a broken network does not pass for the policy
+          # default deny: a workspace pod reaches nothing but the proxy pods (D195 (2): no DNS); the proxy first, so a broken network does not pass for the policy,
+          # and DNS from the proxy pod, the one kind of pod that may resolve
           dns=$(kubectl -n kube-system get pod -l k8s-app=kube-dns -o jsonpath='{.items[0].status.podIP}')
-          kubectl -n cirak-workspaces exec pod/workspace -- /agnhost connect "$dns:53" --timeout=5s || {
-            echo "::error::cirak-workspaces/workspace to DNS $dns:53 failed: the network is broken, a deny would prove nothing"; exit 1; }
+          kubectl -n cirak-workspaces exec pod/workspace -- /agnhost connect "$proxy:3128" --timeout=5s || {
+            echo "::error::cirak-workspaces/workspace to the proxy $proxy:3128 failed: the network is broken, a deny would prove nothing"; exit 1; }
+          kubectl -n cirak-workspaces exec pod/proxy -- /agnhost connect "$dns:53" --timeout=5s || {
+            echo "::error::cirak-workspaces/proxy to DNS $dns:53 failed"; exit 1; }
           denied cirak-workspaces workspace egress-denied "$server:8080"
+          denied cirak-workspaces workspace dns-denied "$dns:53"
+          denied cirak-workspaces proxy proxy-egress-denied "$server:8080"
           # OpenCode's port of a workspace: from the Cirak pod only; asked from the server pod of cirak-probe, which is Ready
           kubectl -n cirak exec deployment/cirak -- /agnhost connect "$workspace:4096" --timeout=5s
           denied cirak-probe server ingress-denied "$workspace:4096"
+
+      - name: Workspaces as Pods (K8S-3, D195), driven as Cirak's ServiceAccount
+        run: |
+          set -euo pipefail
+          # The provider runs on the runner with a token made for system:serviceaccount:cirak:cirak, so every call it makes has exactly the Role's rights. It creates two
+          # workspaces, starts them (each with its own proxy pod first), runs a command and writes a file in /work; the REAL egress proxy, built here and streamed into each
+          # proxy pod (no image is built or loaded), serves its own workspace and refuses the other's (407); a workspace has no DNS and reaches nothing but the proxies;
+          # then a stop and a start, and the file is read back.
+          d="$RUNNER_TEMP/k8s3"
+          mkdir -p "$d"
+          CGO_ENABLED=0 go build -trimpath -o "$d/cirak-egress-proxy" ./cmd/cirak-egress-proxy
+          kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > "$d/ca.crt"
+          kubectl -n cirak create token cirak --duration=1h > "$d/token"
+          server=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+          denied="$(kubectl -n cirak get service cirak -o jsonpath='{.spec.clusterIP}'):8080"
+          dns="$(kubectl -n kube-system get service kube-dns -o jsonpath='{.spec.clusterIP}'):53"
+          CIRAK_KIND_SERVER="$server" CIRAK_KIND_CA_FILE="$d/ca.crt" CIRAK_KIND_TOKEN_FILE="$d/token" CIRAK_KIND_IMAGE="$PROBE_IMAGE" \
+            CIRAK_KIND_PROXY_BINARY="$d/cirak-egress-proxy" CIRAK_KIND_DENIED="$denied" CIRAK_KIND_PUBLIC=1.1.1.1:80 CIRAK_KIND_DNS="$dns" \
+            go test -tags kind -count=1 -timeout 18m -v -run '^TestKindAWorkspaceRunsKeepsItsFilesAndReachesOnlyItsOwnProxy$' ./internal/workspace/kubernetes
 
       - name: What the cluster shows, on failure
         if: failure()
@@ -178,3 +222,5 @@ jobs:
           kubectl get events -A --sort-by=.lastTimestamp | tail -80 || true
           kubectl -n cirak describe deployment/cirak || true
           kubectl -n cirak describe pods || true
+          kubectl -n cirak-workspaces describe pods,pvc || true
+          for p in $(kubectl -n cirak-workspaces get pods -l app.kubernetes.io/component=egress-proxy -o name 2>/dev/null); do kubectl -n cirak-workspaces logs "$p" || true; done

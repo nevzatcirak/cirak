@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
@@ -283,6 +284,14 @@ func TestAgentLinesWriteNothingInTheRepository(t *testing.T) {
 	r := newLinesRig(t)
 	idx := filepath.Join(r.work, ".git", "index")
 	r.write(t, "doc/page.html", "<p>old</p>\n") // the same bytes, a new modification time: the index's stat data is stale
+	// FLAKE-AGENT-LINES: stale for certain. The rewrite above is within the file system's clock tick of the commit on a quiet machine (the stat data then matches and the test could not fail), and
+	// outside it on a loaded one (it failed in about one run in eight under -race with load). git 2.43's `git diff` refreshes the index and rewrites it even with GIT_OPTIONAL_LOCKS=0.
+	old := time.Now().Add(-48 * time.Hour)
+	for _, n := range []string{"doc/page.html", "a.txt"} {
+		if err := os.Chtimes(filepath.Join(r.work, n), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
 	before, err := os.ReadFile(idx)
 	if err != nil {
 		t.Fatal(err)
