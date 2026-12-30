@@ -770,6 +770,13 @@ const tmplProjectAgent = "/projects/{name}/{workspace}/{agent}"
 // list (0 to 49, no leading zero). It is the row "see: changes" of ADR-044.
 const tmplProjectAgentLines = "/projects/{name}/{workspace}/{agent}/changes/{n}"
 
+// The archive pages (ARCHIVE-PAGES, task #2722): G-Cleanup and G-Archived of a project, G-Archive of one agent. Pages to read: the archive is the workspaces socket's POST.
+const (
+	tmplProjectCleanup      = "/projects/{name}/cleanup"
+	tmplProjectArchived     = "/projects/{name}/archived"
+	tmplProjectAgentArchive = "/projects/{name}/{workspace}/{agent}/archive"
+)
+
 var projectLinesIndex = regexp.MustCompile(`^(0|[1-9][0-9]?)$`)
 
 var projectAgentSegment = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
@@ -786,6 +793,21 @@ func matchProjectPath(rest string) (string, string, string, bool) {
 			return "", "", "", false
 		}
 		return projectsPrefix + rest, tmplProjectAgentLines, "", true
+	}
+	if parts := strings.Split(rest, "/"); len(parts) == 4 && parts[3] == "archive" {
+		if projects.ValidName(parts[0]) != nil || projectWriteWords[parts[1]] || !projectAgentSegment.MatchString(parts[1]) || !projectAgentSegment.MatchString(parts[2]) {
+			return "", "", "", false
+		}
+		return projectsPrefix + rest, tmplProjectAgentArchive, "", true
+	}
+	if parts := strings.Split(rest, "/"); len(parts) == 2 && (parts[1] == "cleanup" || parts[1] == "archived") {
+		if projects.ValidName(parts[0]) != nil {
+			return "", "", "", false
+		}
+		if parts[1] == "cleanup" {
+			return projectsPrefix + rest, tmplProjectCleanup, "", true
+		}
+		return projectsPrefix + rest, tmplProjectArchived, "", true
 	}
 	if parts := strings.Split(rest, "/"); len(parts) == 3 {
 		if projects.ValidName(parts[0]) != nil || projectWriteWords[parts[1]] || !projectAgentSegment.MatchString(parts[1]) || !projectAgentSegment.MatchString(parts[2]) {

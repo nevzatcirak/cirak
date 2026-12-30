@@ -39,6 +39,8 @@ type projectPages struct {
 	// own reads one file's lines of an agent's own copy inside its running container (CHANGED-LINES-2, way A); nil without the docker provider. owner says the workspace is the project's.
 	own   func(ctx context.Context, id workspace.ID, dir, path string) docker.LinesOut
 	owner func(ctx context.Context, id workspace.ID) (string, bool)
+	// archived lists a project's archived agents from workspace.artifact_dir (ARCHIVE-PAGES); nil without an artifact directory.
+	archived func(ctx context.Context, project string) ([]dashboard.ArchivedAgent, error)
 }
 
 // projectPagesSource is nil without a projects registry or a workspace runtime (no docker provider: there is no container to limit, so the pages do not exist).
@@ -54,6 +56,11 @@ func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspa
 		p.lines, p.allow = publish.NewLinesReader(pw.cfg.RegistryDir, publish.MergeTokenReader(func() publish.Config { return cfg }), publish.NewGitHub()), pw.cfg.RemoteAllow
 	}
 	p.archiveOn = agentArchiveOn(env, rt)
+	if dir, reg := rt.artifactDir, rt.Registry(); dir != "" && reg != nil {
+		p.archived = func(ctx context.Context, project string) ([]dashboard.ArchivedAgent, error) {
+			return archivedAgents(ctx, dir, reg.List, project)
+		}
+	}
 	if u := useReaderOf(rt.Provider()); u != nil && rt.Registry() != nil {
 		p.use = func(ctx context.Context, project string) (dashboard.ProjectUse, error) {
 			return projectUse(ctx, project, rt.templates, rt.Registry().List, u.Usage)

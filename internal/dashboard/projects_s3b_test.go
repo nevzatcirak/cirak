@@ -104,12 +104,10 @@ func TestS3bTheLongOldParagraphsAreGoneAndTheArchiveTermsStandBesideTheButton(t 
 		t.Error("the archive terms are on a page with no archive button")
 	}
 	m := archModel(true, ProjectWorkspaceRow{Name: "main", State: "stopped", ID: archWS, Agents: []ProjectAgentRow{{Name: "a1", Directory: "/work/a1"}}})
-	b := getProjectsWith(t, m, Options{}, "/projects/api")
-	if strings.Count(b, `id="pl-archive-terms"`) != 1 || !strings.Contains(b, `<details class="aterms">`) || strings.Contains(b, `<details class="aterms" open`) {
-		t.Error("the archive terms are not once, closed, beside the archive buttons")
-	}
-	if strings.Index(b, `id="pl-archive-terms"`) < strings.Index(b, "data-arch ") {
-		t.Error("the terms stand before the button they are about")
+	// ARCHIVE-PAGES (#2722): the terms are on the archive's page, once, before its button
+	b := getProjectsWith(t, m, Options{}, "/projects/api/main/a1/archive")
+	if strings.Count(b, `id="arch-rules"`) != 1 || strings.Index(b, `id="arch-rules"`) > strings.Index(b, "data-arch-go") {
+		t.Error("the archive terms are not once, before the archive's button")
 	}
 }
 

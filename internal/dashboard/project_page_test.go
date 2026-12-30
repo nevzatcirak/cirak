@@ -52,7 +52,7 @@ func TestTheProjectPageSaysWhoWorksWhereAndOnWhat(t *testing.T) {
 		`<span class="sname">Nightingale</span><span class="akind" lang="en">Pages and charts</span><span class="label">Made the first page faster</span></span><span class="sval">Today</span>`,
 		`<span class="sname">Hopper</span><span class="akind" lang="en">Fixes</span><span class="label">Fixed the menu on small phones</span></span><span class="sval">28 Dec</span>`,
 		`<span class="face face--letter" aria-hidden="true">B</span><span class="atext"><span class="sname">Bir</span><span class="akind">Agent</span><span class="label">No job yet</span></span><span class="sval">20 Dec</span>`,
-		`<li><div class="srow pj-cleanup"><span class="sname">Clean up</span><span class="sval">2 agents not used for 7 days</span></div></li>`,
+		`<li><a class="srow pj-cleanup" href="/projects/api/cleanup"><span class="sname">Clean up</span><span class="sval">2 agents not used for 7 days</span></a></li>`,
 	)
 	// one button: the workspace's Start or Stop, not the editor beside it
 	if strings.Contains(b, `class="ws-tools"><a class="btn"`) {

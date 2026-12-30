@@ -97,7 +97,6 @@ type projWSView struct {
 	Acts        *wsActs // CONSOLE-S3b: Stop or Start, the buttons and routes of the Workspaces page
 	EditorHref  string  // CONSOLE-S3b: the browser editor of a running workspace, when it is switched on
 	ID          string  // the workspace's ID, only when the archive column is shown
-	HasArch     bool    // CONSOLE-FIT-4: some agent has an archive button or a sentence, so the workspace has its one closed row
 	Arch        bool    // the archive column is shown: the workspaces socket is on and the ID is of its shape
 	Agents      []projAgentView
 	More        string
@@ -187,9 +186,6 @@ func projectWorkspaceViews(l i18n.Lang, rows []ProjectWorkspaceRow, archiveOn bo
 				av.Archive = archiveButton
 			}
 			v.Agents = append(v.Agents, av)
-		}
-		for _, a := range v.Agents {
-			v.HasArch = v.HasArch || a.Archive != ""
 		}
 		runningFirst(v.Agents)
 		v.StateWords = workspaceWords(l, state, v.Agents, now)
