@@ -6,10 +6,9 @@ import (
 	"html/template"
 	"math"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/nevzatcirak/cirak/internal/machine"
 )
 
 // CONSOLE-MACHINES (the approved screens `E-Machines` and `E-Machine`, and the machine rows of `D-Machines`): the pages of a person's own machines on the main console, in the frame of CONSOLE-FIT.
@@ -121,6 +120,12 @@ func machineState(r MachineRow) (text, class string) {
 	return "Unknown", "away"
 }
 
+// machineIDRE is the shape of a machine's id, the same pattern as machine.ValidMachineID. It is a copy because this package cannot import internal/machine (that reaches internal/audit,
+// whose test imports the dashboard: an import cycle); TestTheMachineIDPatternIsTheRegistrys pins the two together.
+var machineIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+
+func validMachineID(s string) bool { return machineIDRE.MatchString(s) }
+
 // finite says a number is a number a person can read: not NaN, not infinite.
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
@@ -172,7 +177,7 @@ func (d *dash) machinesHandler(one bool) http.Handler {
 		status := http.StatusOK
 		if one {
 			id := strings.TrimPrefix(r.URL.Path, machinesPrefix)
-			if !machine.ValidMachineID(id) { // the page checks the id itself: a source is never asked with a path
+			if !validMachineID(id) { // the page checks the id itself: a source is never asked with a path
 				http.NotFound(w, r)
 				return
 			}

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/machine"
 )
 
 // FIX-2578 (task #2587): the review's P3s on the machine pages.
@@ -125,6 +127,15 @@ func TestTheMemoryBarIsPrimaryInBothEngines(t *testing.T) {
 	for _, w := range []string{".mbar::-webkit-progress-value { background: var(--primary); }", ".mbar::-moz-progress-bar { background: var(--primary); }"} {
 		if !strings.Contains(css, w) {
 			t.Errorf("stylesheet lacks %q", w)
+		}
+	}
+}
+
+// The dashboard's copy of the id pattern says what the registry says, on a corpus of good and bad ids.
+func TestTheMachineIDPatternIsTheRegistrys(t *testing.T) {
+	for _, id := range []string{"server", "office-pc", "a", "0", "m1", "a-b", "-x", "A", "A..B", "a/b", "a b", "", "%2e%2e", "a.b", "a_b", strings.Repeat("a", 32), strings.Repeat("a", 33), "é", "a\n"} {
+		if validMachineID(id) != machine.ValidMachineID(id) {
+			t.Errorf("%q: dashboard %v, registry %v", id, validMachineID(id), machine.ValidMachineID(id))
 		}
 	}
 }
