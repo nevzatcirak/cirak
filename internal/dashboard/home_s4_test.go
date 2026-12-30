@@ -243,7 +243,7 @@ func TestS4HomeListsAtMostTwelveAgentsPerBlock(t *testing.T) {
 
 func TestS4AgentPageHasTheStopAndTheEditorOfItsWorkspaceAndTheirScript(t *testing.T) {
 	m := s4Agents()
-	ws := &fakeWorkspaces{model: WorkspacesModel{ActionsOn: true, Rows: []WorkspaceRow{{ID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true}}}}
+	ws := &fakeWorkspaces{model: WorkspacesModel{ActionsOn: true, Rows: []WorkspaceRow{{ID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true, Editor: true}}}}
 	link := func(id string) (string, bool) { return "https://code.example/w/" + id + "/?folder=/work", true }
 	body := getProjectsWith(t, m, Options{Workspaces: ws, WorkspaceCodeLink: link}, "/projects/login-keycloak/main/kindi")
 	for _, want := range []string{`data-act="stop" data-ws="ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"`, `<script src="/dashboard-wsactions.js"></script>`, `Open in VS Code`} {
