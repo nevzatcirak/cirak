@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,9 +32,37 @@ func TestInAContainerWhereNothingListensTheWorkspacesGateIsSure(t *testing.T) {
 	foreign := netFor(tcpLine(0, lo4, "0A", 1002), "")
 	private := netFor(tcpLine(0, "02001E0A:1000", "0A", 1002), "") // a listener on a private address of the container on the same port
 	estab := netFor(tcpLine(0, lo4, "01", bridgeUID), "")          // an established connection is not a listener
+	// FIX-2672 (D204, R2672-D P2-1): only "there is no such table" is "no IPv6". The kernel without IPv6 has no /proc/net/tcp6 (an error that IS fs.ErrNotExist, as os.Open gives it); any other
+	// error, or a table over the cap, is a table that could not be read, and that is not silence.
 	noTCP6 := func(name string) ([]byte, error) {
 		if name == "tcp6" {
-			return nil, errors.New("no ipv6")
+			return nil, &fs.PathError{Op: "open", Path: "/proc/net/tcp6", Err: fs.ErrNotExist}
+		}
+		return netFor("", "")(name)
+	}
+	deniedTCP6 := func(name string) ([]byte, error) {
+		if name == "tcp6" {
+			return nil, &fs.PathError{Op: "open", Path: "/proc/net/tcp6", Err: fs.ErrPermission}
+		}
+		return netFor("", "")(name)
+	}
+	big := tcpHeader + strings.Repeat("#"+strings.Repeat("x", 1023)+"\n", 2100) // a table over the cap with NO listener in it: only the cap can make it "not silence"
+	bigWithOwn := big + tcpLine(0, lo6, "0A", bridgeUID)                        // the same, with a listener of the Bridge's own uid at the end
+	hugeTCP6 := func(name string) ([]byte, error) {
+		if name == "tcp6" {
+			return []byte(big), nil
+		}
+		return netFor("", "")(name)
+	}
+	hugeOwn6 := func(name string) ([]byte, error) {
+		if name == "tcp6" {
+			return []byte(bigWithOwn), nil
+		}
+		return netFor("", "")(name)
+	}
+	hugeTCP := func(name string) ([]byte, error) {
+		if name == "tcp" {
+			return []byte(big), nil
 		}
 		return netFor("", "")(name)
 	}
@@ -51,7 +80,11 @@ func TestInAContainerWhereNothingListensTheWorkspacesGateIsSure(t *testing.T) {
 		{"nothing listens, a container Bridge (pid 1)", nil, 1, none, extensionsGateOK},
 		{"nothing listens on that port, only another port", nil, 1, other, extensionsGateOK},
 		{"an established connection is no listener", nil, 1, estab, extensionsGateOK},
-		{"no IPv6 table", nil, 1, noTCP6, extensionsGateOK},
+		{"no IPv6 table at all (the file does not exist)", nil, 1, noTCP6, extensionsGateOK},
+		{"an IPv6 table that is denied is not silence", nil, 1, deniedTCP6, gateOwnerUnknown},
+		{"an IPv6 table over the cap is not silence", nil, 1, hugeTCP6, gateOwnerUnknown},
+		{"an IPv6 table over the cap, with the Bridge's own listener at its end, is not silence", nil, 1, hugeOwn6, gateOwnerUnknown},
+		{"an IPv4 table over the cap is not silence", nil, 1, hugeTCP, gateOwnerUnknown},
 		{"not a container (the image's word is missing)", map[string]string{"CIRAK_IN_CONTAINER": ""}, 1, none, gateOwnerUnknown},
 		{"the word is not 1", map[string]string{"CIRAK_IN_CONTAINER": "yes"}, 1, none, gateOwnerUnknown},
 		{"not pid 1 (a Bridge under an init, or a process of a host)", nil, 2, none, gateOwnerUnknown},
@@ -161,5 +194,15 @@ func TestTheFirstStartWritesTheWorkspacesSocketWithTheWorkspacePartAndTheLoaderA
 	env := map[string]string{"CIRAK_CONFIG": filepath.Join(c.dir, "config.json"), "HOME": home, "XDG_STATE_HOME": filepath.Join(home, "state"), "PATH": os.Getenv("PATH"), "CIRAK_IN_CONTAINER": "1"}
 	if _, out := configCheckWith(t, env); strings.Contains(out, "console.workspaces_socket: who runs the harness listener") {
 		t.Errorf("config check still refuses the workspaces socket for a container Bridge:\n%s", out)
+	}
+}
+
+// D11 of the review: a nil reader is not silence (it is guarded, and now pinned).
+func TestANilTableReaderIsNeverSilence(t *testing.T) {
+	if openCodeSilent("http://127.0.0.1:4096", nil) {
+		t.Error("no reader at all was taken for silence")
+	}
+	if w, _ := prodWorkspacesGate(contEnv(nil), bridgeUID, nil, func() int { return 1 })(); w == extensionsGateOK {
+		t.Error("the gate with no reader is OK")
 	}
 }

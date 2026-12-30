@@ -200,7 +200,7 @@ jobs:
           [ -n "$name" ] || { echo "7 console: BLOCKED: no workspace container to stop" >> "$TRIAL/stages"; exit 0; }
           id="${name#cirak-ws-}"
           base=https://localhost:8444
-          post() { curl -sS -o "$TRIAL/ws.$1.out" -w '%{http_code}' --cacert "$TRIAL/tls.crt" --resolve localhost:8444:127.0.0.1 -b "$TRIAL/jar" -H "Origin: $base" -H 'Sec-Fetch-Site: same-origin' -H 'X-Cirak-Console-Action: 1' -H 'Content-Type: application/json' -d '{}' "$base/workspaces/$id/$1" || true; }
+          post() { curl -sS -o "$TRIAL/ws.$1.out" -w '%{http_code}' --cacert "$TRIAL/console-tls.crt" --resolve localhost:8444:127.0.0.1 -b "$TRIAL/jar" -H "Origin: $base" -H 'Sec-Fetch-Site: same-origin' -H 'X-Cirak-Console-Action: 1' -H 'Content-Type: application/json' -d '{}' "$base/workspaces/$id/$1" || true; }
           up() { $ws ps --format '{{.Names}}' | grep -qx "$name"; }
           stopped="$(post stop)"
           for i in $(seq 1 30); do up || break; sleep 2; done

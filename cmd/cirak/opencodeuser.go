@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/url"
 	"os"
@@ -151,8 +153,13 @@ func openCodeSilent(rawURL string, read func(string) ([]byte, error)) bool {
 		return false
 	}
 	tcp6, err := read("tcp6")
-	if err != nil || len(tcp6) > ocUserTableCap {
-		tcp6 = nil // no IPv6 here: the IPv4 table decides, as in openCodeListeners
+	switch {
+	case err == nil && len(tcp6) > ocUserTableCap:
+		return false // a table over the bound is a table that could not be read: not silence
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return false // only "there is no such table" is "no IPv6 here" (FIX-2672, R2672-D P2-1); any other error is a table that could not be read
+	case err != nil:
+		tcp6 = nil
 	}
 	for _, table := range [][]byte{tcp, tcp6} {
 		for _, line := range strings.Split(string(table), "\n") {
