@@ -175,7 +175,7 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 		m["workspace"] = map[string]any{"provider": "docker", "templates_file": *templates, "state_dir": *stateDir, "artifact_dir": *artifactDir,
 			"docker": map[string]any{"host": *dockerHost, "mode": "filtered", "daemon_uid": fmt.Sprint(*daemonUID)}}
 	}
-	cp.addTo(m)
+	cp.addTo(m, *withWS)
 	cfg, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return fail("%v", err)
@@ -396,8 +396,9 @@ type consoleProjectsParts struct {
 }
 
 const (
-	dashboardSock = "dashboard.sock"
-	projectsSock  = "projects.sock"
+	dashboardSock  = "dashboard.sock"
+	projectsSock   = "projects.sock"
+	workspacesSock = "workspaces.sock"
 )
 
 // lifecycleFile is where the first start writes the lifecycle roots: the clone root, with the mode onboard.
@@ -460,7 +461,7 @@ func consoleAndProjectsParts(withConsole bool, listen, dir, pwDir, gateSecret, e
 }
 
 // addTo writes the dashboard, console and projects parts into the configuration.
-func (p consoleProjectsParts) addTo(m map[string]any) {
+func (p consoleProjectsParts) addTo(m map[string]any, withWS bool) {
 	if p.console {
 		ident, _ := json.Marshal([]map[string]string{{"user": p.user, "email": p.email}})
 		m["dashboard"] = map[string]any{"socket": filepath.Join(p.dir, dashboardSock)}
@@ -469,7 +470,9 @@ func (p consoleProjectsParts) addTo(m map[string]any) {
 		if p.projectsDir != "" {
 			con["projects_socket"] = filepath.Join(p.dir, projectsSock)
 		}
-		// no console.workspaces_socket: its start refuses while it cannot say who runs the harness listener (ADR-040 3.1, fail closed), and in a container nothing listens there (DQ-DOCKER-6-2)
+		if withWS { // DOCKER-7 (D201): the console's Start and Stop of a workspace; the gate is sure in a container (prodWorkspacesGate)
+			con["workspaces_socket"] = filepath.Join(p.dir, workspacesSock)
+		}
 		m["console"] = con
 	}
 	if p.projectsDir != "" {

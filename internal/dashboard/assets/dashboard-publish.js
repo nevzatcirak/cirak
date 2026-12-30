@@ -14,7 +14,7 @@
     project_unknown: 'The Bridge no longer knows this project.',
     not_recorded: 'The Bridge has no record of that branch.',
     busy: 'A publication of this project is running. Try again in a moment.',
-    store: 'The Bridge could not write its state.'
+    store: 'The Bridge could not write it. If a link or a folder is where the key\'s file belongs, remove it on the host first.'
   };
   function why(st, b) {
     var r = b && typeof b.reason === 'string' ? b.reason : '';
@@ -23,11 +23,15 @@
     return 'Refused (' + st + (/^[a-z][a-z0-9_]{0,40}$/.test(r) ? ', ' + r : '') + ').';
   }
   var busy = false;
+  // the one request site: a POST with a body, or (no body) a plain read of a page
+  function call(url, payload) {
+    return fetch(url, payload === null ? { credentials: 'same-origin', redirect: 'error' } : { method: 'POST', headers: H, body: payload, credentials: 'same-origin', redirect: 'error' });
+  }
   function post(url, payload, out, ok, nx, undo) {
     if (busy) { return; }
     busy = true;
     out.textContent = 'Working...';
-    fetch(url, { method: 'POST', headers: H, body: payload, credentials: 'same-origin', redirect: 'error' }).then(function (r) {
+    call(url, payload).then(function (r) {
       return r.text().then(function (t) { var b = null; try { b = JSON.parse(t); } catch (e) { b = null; } return { ok: r.ok, status: r.status, body: b }; });
     }).then(function (res) {
       if (res.ok) { out.textContent = ok; if (nx) { show('pub-back'); } else { setTimeout(function () { window.location.reload(); }, 1500); } return; }
@@ -97,8 +101,12 @@
       var n = c.getAttribute('data-pubyes') || '';
       if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(n)) { return; }
       c.addEventListener('change', function () {
-        var on = !!c.checked;
-        post('/projects/' + n + '/publish', on ? '{"on":true,"public_ok":true}' : '{"on":true}', res, on ? 'Agents may publish ' + n + ', public or not.' : 'The yes for ' + n + ' is taken back.', null, function () { c.checked = !on; });
+        var on = !!c.checked, undo = function () { c.checked = !on; };
+        // a yes is only ever sent for a project that is on NOW: a stale tab must not switch it on again
+        call('/settings/publishing/public', null).then(function (r) { return r.text(); }).then(function (t) {
+          if (t.indexOf('data-pubyes="' + n + '"') < 0) { res.textContent = 'This project is off now. Nothing was changed.'; undo(); return; }
+          post('/projects/' + n + '/publish', on ? '{"on":true,"public_ok":true}' : '{"on":true}', res, on ? 'Agents may publish ' + n + ', public or not.' : 'The yes for ' + n + ' is taken back.', null, undo);
+        }).catch(function () { res.textContent = 'The console did not answer. Nothing was changed.'; undo(); });
       });
     }(yc));
   }

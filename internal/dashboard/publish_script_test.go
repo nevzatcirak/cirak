@@ -27,7 +27,7 @@ const document = { getElementById(id) { return els[id] || null; } };
 const window = { location: { reload() { reloads++; } } };
 function fetch(url, opts) {
   calls.push({ url, opts, valueAtCall: els['pub-token'] ? els['pub-token'].value : null });
-  const r = cfg.response || { status: 200, body: '{}' };
+  const r = (!opts || !opts.method) && cfg.pages && cfg.pages[url] !== undefined ? { status: 200, body: cfg.pages[url] } : (cfg.response || { status: 200, body: '{}' });
   if (r.network) { return Promise.reject(new Error('down')); }
   return Promise.resolve({ ok: r.status < 300, status: r.status, text() { return Promise.resolve(r.body); } });
 }
@@ -167,7 +167,7 @@ func TestRefusalsAreSaidInPlainWordsAndNeverWithTheBridgesText(t *testing.T) {
 		{400, `{"error_code":"INVALID_INPUT","reason":"same_user_unstated"}`, "Both statements"},
 		{403, `{"error_code":"FORBIDDEN","reason":"no_store"}`, "no place to keep the key"},
 		{403, `{"error_code":"FORBIDDEN","reason":"publish_disabled"}`, "Publishing is not switched on for this Bridge"},
-		{500, `{"error_code":"INTERNAL","reason":"store"}`, "could not write its state"},
+		{500, `{"error_code":"INTERNAL","reason":"store"}`, "remove it on the host first"},
 		{502, ``, "cannot reach the Bridge"},
 		{403, `{"reason":"csrf"}`, "Refused (403, csrf)"},
 		{400, `{"reason":"<b>x</b>"}`, "Refused (400)."},
@@ -341,13 +341,31 @@ func TestTheYesToAPublicRepositoryIsOneFieldOfThePost(t *testing.T) {
 	yes := func(checked bool) m {
 		return m{"pub-result": m{}, "pub-yes-0": m{"checked": checked, "attrs": m{"data-pubyes": "site"}}}
 	}
+	pages := m{"/settings/publishing/public": `<input id="pub-yes-0" type="checkbox" data-pubyes="site">`}
 	for _, c := range []struct {
 		checked bool
 		body    string
 	}{{true, `{"on":true,"public_ok":true}`}, {false, `{"on":true}`}} {
-		r := runPubScript(t, m{"elements": yes(c.checked), "actions": []m{{"id": "pub-yes-0", "event": "change"}}})
-		if len(r.Calls) != 1 || r.Calls[0].URL != "/projects/site/publish" || r.Calls[0].Opts.Body != c.body {
+		r := runPubScript(t, m{"elements": yes(c.checked), "pages": pages, "actions": []m{{"id": "pub-yes-0", "event": "change"}}})
+		if len(r.Calls) != 2 || r.Calls[0].URL != "/settings/publishing/public" || r.Calls[1].URL != "/projects/site/publish" || r.Calls[1].Opts.Body != c.body {
 			t.Errorf("checked=%v: %+v", c.checked, r.Calls)
+		}
+	}
+}
+
+// FIX-2743 (P3-3): a stale tab never switches a project on: the yes is posted only while the project is on now.
+func TestAStaleYesTabSendsNothingForAProjectThatIsOffNow(t *testing.T) {
+	for _, checked := range []bool{true, false} {
+		els := m{"pub-result": m{}, "pub-yes-0": m{"checked": checked, "attrs": m{"data-pubyes": "site"}}}
+		pages := m{"/settings/publishing/public": `<input id="pub-yes-0" type="checkbox" data-pubyes="other">`}
+		r := runPubScript(t, m{"elements": els, "pages": pages, "actions": []m{{"id": "pub-yes-0", "event": "change"}}})
+		for _, c := range r.Calls {
+			if c.Opts.Method == "POST" {
+				t.Errorf("checked=%v: a POST went out for a project that is off: %+v", checked, c)
+			}
+		}
+		if !strings.Contains(r.Text["pub-result"], "This project is off now") || r.Checked["pub-yes-0"] != !checked {
+			t.Errorf("checked=%v: text %q, box %v", checked, r.Text["pub-result"], r.Checked["pub-yes-0"])
 		}
 	}
 }
