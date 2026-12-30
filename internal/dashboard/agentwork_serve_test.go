@@ -88,3 +88,13 @@ func (fitLinesPages) ChangedLines(_ context.Context, q ChangedLinesQuery) Change
 	}
 	return ChangedLinesAnswer{Word: "lines_no_patch", Head: head}
 }
+
+// AgentLines is the fixture's reader of an agent's own copy (CHANGED-LINES-2): invented lines for Kindi's refusal page, a stopped workspace for the rest; nothing read.
+func (fitLinesPages) AgentLines(_ context.Context, q AgentLinesQuery) ChangedLinesAnswer {
+	if q.Path == "internal/console/refusal.html" {
+		return ChangedLinesAnswer{Head: "89abcdef0123456789abcdef0123456789abcdef", Patch: "@@ -8,7 +8,9 @@\n <main class=\"refusal\">\n-  <h1>Forbidden</h1>\n-  <p>{{.Reason}}</p>\n" +
+			"+  <h1>This sign-in is not one of the identities that may sign in here</h1>\n+  <p>Ask the person who runs this Cirak to add {{.Login}} to console.allowed_logins, or sign in as another person.</p>\n" +
+			"+  <p class=\"label\">Reason: {{.Reason}}</p>\n   <a href=\"/signin\">Back to the sign-in</a>\n </main>\n"}
+	}
+	return ChangedLinesAnswer{Word: "lines_stopped"}
+}

@@ -1,6 +1,6 @@
 # ADR-022 Amendment A5: the changed lines of one file, read from GitHub when the person opens it (CHANGED-LINES-1)
 
-Date: 2026-12-29. Status: **ACCEPTED and built** (task #2551). It carries out the maintainer's decision on the proposal of task #2541 (`docs/design/console-v4/fit/changed-lines-proposal.md`, D190): **GitHub first** (way B), **the agent's own copy in its container later, as its own task** (way A), **never the edits of the history store** (way C). It answers DQ-FIT3-1 (yes, the console may show the lines, by the rules below), DQ-FIT3-2 (B now, A later, C never), DQ-FIT3-3 (a secret-shaped value is hidden and the line says so) and DQ-FIT3-4 (the caps of ADR-023). It builds on A3 (publishing), A4 (merging from Chat, MRG-2's requests), ADR-023 (the dashboard's caps and redaction) and ADR-044 section 2 (the row `see: changes`). It changes no D-item.
+Date: 2026-12-29. Status: **ACCEPTED and built**: way B by task #2551 (sections 1 to 4), way A by task #2573 (section 5). It carries out the maintainer's decision on the proposal of task #2541 (`docs/design/console-v4/fit/changed-lines-proposal.md`, D190): **GitHub first** (way B), **the agent's own copy in its container later, as its own task** (way A), **never the edits of the history store** (way C). It answers DQ-FIT3-1 (yes, the console may show the lines, by the rules below), DQ-FIT3-2 (B now, A later, C never), DQ-FIT3-3 (a secret-shaped value is hidden and the line says so) and DQ-FIT3-4 (the caps of ADR-023). It builds on A3 (publishing), A4 (merging from Chat, MRG-2's requests), ADR-023 (the dashboard's caps and redaction) and ADR-044 section 2 (the row `see: changes`). It changes no D-item.
 
 ## 1. What GitHub's documentation says, and what it does not
 
@@ -102,3 +102,66 @@ The lines scroll sideways inside their block (`white-space: pre`, `overflow-x: a
   - a file outside the repository;
   - the route takes only a place in the list.
 - `internal/console/projects_agent_gate_test.go`: the gate's closed shape, and no query.
+
+## 5. Way A: the agent's own copy, read inside its container (CHANGED-LINES-2, task #2573)
+
+For work that is not published. **The same route, page, caps and cleaning as sections 2 and 3.**
+
+**Which reader.**
+- Where a request to merge waits for the agent, the page reads GitHub (way B), because those are the lines Merge brings.
+- Elsewhere, when the Bridge has the docker provider, it reads the agent's own copy. The page then says "In the agent's own copy as it is now, not published; against commit `0123456`, where its work began". It never says "As pushed", and it offers no Merge.
+
+**Inside the container, never on the host** (`internal/workspace/docker/lines.go`).
+- Every call is a fixed argv run by exec in the workspace's own container, as its user, in the agent's directory (`/work` or `/work/<agent>`). Standard error is never read and there is no standard input.
+- **A workspace that is not running is never started for a read.** The page says "The workspace is stopped. Start it to see the lines; opening a file never starts it." The provider inspects the container and stops there; no start call and no exec is made.
+
+**The calls.** The Bridge waits at most 5 s for each, reads at most 256 KiB of output (cut at a line) and 4 KiB of the small answers. These bound the Bridge's wait, **not the process in the container**: whether Docker ends an exec's process when the Bridge closes the connection is not verified (FIX-2584 P3-2).
+1. `git merge-base HEAD refs/remotes/origin/HEAD`: where the work began. The seed's clone keeps `origin/HEAD` at the commit the agent's branch was made at.
+2. `git diff --no-ext-diff --no-textconv --no-color --no-renames --submodule=short <base> -- :(literal)<path>`: the working tree against that commit, so committed and uncommitted work both show.
+3. Only when the diff is empty, `git ls-files -z -t --cached --others -- :(literal)<path>`. It says whether git tracks the file (no change) or lists it as untracked. A path it lists as neither is refused with the copy's "could not be read" words: a path through a link in a directory part (git never goes into a link), and a missing path (FIX-2584 P2-1).
+4. Only for a file `ls-files` lists as untracked, exactly that path, `git diff --no-index --no-ext-diff --no-textconv --no-color -- /dev/null <path>`: the new file, all of it added.
+
+**What a hostile repository cannot make git do.**
+- Every call overrides on the command line:
+  - `core.fsmonitor=false`;
+  - `core.hooksPath=/dev/null`;
+  - `diff.external=`;
+  - `core.pager=cat` (with `--no-pager`);
+  - `color.ui=false`;
+  - `core.attributesFile=/dev/null`;
+  - `diff.noprefix=false`, `diff.mnemonicPrefix=false`, `diff.relative=false`;
+  - `core.quotePath=true`;
+  - `diff.orderFile=/dev/null`;
+  - `core.untrackedCache=false`.
+- The environment is closed:
+  - `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null`;
+  - `GIT_TERMINAL_PROMPT=0`;
+  - `GIT_OPTIONAL_LOCKS=0`: no index write;
+  - `GIT_ATTR_SOURCE=` the empty tree (git 2.42 and newer): the tree's `.gitattributes` names no textconv, no diff driver and no filter.
+- The path is a literal pathspec after `--`: no glob and no magic. A path with a `.` or `..` part, a leading `/`, a NUL or a line break is refused before any call.
+- A link is shown as a link (its target as text), never what it points to.
+
+**What remains.**
+- `.git/info/attributes` is still read. A filter named there (with `filter.<x>.clean` in the agent's `.git/config`), or a git of the image older than 2.42, can run the agent's own programs **with the agent's own rights, in its own container**. Those are rights it already has. The test `TestAgentLinesResidualAFilterOfTheAgentsOwnInfoAttributesRuns` pins that it runs. The Bridge stops waiting after 5 s and 256 KiB, but such a program may go on running in the container, under the container's own limits (P3-2).
+- `core.bigFileThreshold` is fixed at git's default, 512m, on the command line. The agent's config can neither make every file look binary nor make git read a very large file whole (FIX-2584 P3-4).
+- The untracked check and the `--no-index` read are two calls. An agent that swaps a directory for a link between them could still have its own file read. That is a file it can already read, shown on its own person's screen.
+- The lines are what the agent's copy says, not proof of what a merge would bring: that is way B.
+- A file the session model did not count still has no row.
+- An image without git gives "The workspace's image has no git". `origin/HEAD` missing gives "Cirak cannot find the commit this agent's work began from".
+
+**Who.** The same row, `see: changes`. The Bridge reads only a workspace whose record is bound to the asking project, with an id of its shape.
+
+**Tests.** `internal/workspace/docker/lines_test.go` runs the **real git**, with the exact argv and environment the provider sends, through the fake daemon, on a hostile repository:
+- what the repository names:
+  - fsmonitor, hooks, external diff, a textconv and a diff driver command;
+  - a pager, difftool, colour, noprefix and relative settings;
+  - filters in `.gitattributes` and in the attributes file;
+  - a link to `/etc/passwd`;
+  - markup, terminal escapes and direction characters in the content;
+- a **control**: a plain `git diff` on the same repository runs its fsmonitor, its diff driver command and its filter. The test therefore has teeth: dropping the fsmonitor override, the attribute source or the attributes file override each makes it fail;
+- a binary file, a file without a change, a missing file, a glob in a name;
+- no `origin/HEAD`, no git, the cut;
+- the index untouched;
+- a stopped workspace never started.
+
+`internal/dashboard/changedlines_test.go` and `cmd/cirak/changedlines_test.go` cover the page and the project check.

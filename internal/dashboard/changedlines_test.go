@@ -210,3 +210,107 @@ func TestLinesTheFileIsReadByItsWholePathNotByWhatThePageShows(t *testing.T) {
 		t.Error("the page shows the path's e-mail address")
 	}
 }
+
+// CHANGED-LINES-2 (task #2573): where no request to merge waits, a file opens in the agent's own copy (way A), with the same cleaning, caps and sentences.
+type ownPages struct {
+	fakeProjectPages
+	mu  sync.Mutex
+	qs  []AgentLinesQuery
+	ans ChangedLinesAnswer
+}
+
+func (o *ownPages) AgentLines(_ context.Context, q AgentLinesQuery) ChangedLinesAnswer {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.qs = append(o.qs, q)
+	return o.ans
+}
+
+func (o *ownPages) calls() []AgentLinesQuery {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]AgentLinesQuery(nil), o.qs...)
+}
+
+type bothPages struct {
+	*linesPages
+	own *ownPages
+}
+
+func (b bothPages) AgentLines(ctx context.Context, q AgentLinesQuery) ChangedLinesAnswer {
+	return b.own.AgentLines(ctx, q)
+}
+
+func ownGet(t *testing.T, src ProjectPagesSource, target string) (int, string) {
+	t.Helper()
+	o := Options{Projects: src, Now: func() time.Time { return v2Now }}
+	w := httptest.NewRecorder()
+	NewHandlerOptions(fit2Source(fit2Model()), nil, o).ServeHTTP(w, httptest.NewRequest("GET", target, nil))
+	return w.Code, w.Body.String()
+}
+
+func TestOwnCopyFilesOpenWhereNoRequestWaitsAndShowTheCopysLines(t *testing.T) {
+	op := &ownPages{fakeProjectPages: fakeProjectPages{m: fit3Model()}, ans: ChangedLinesAnswer{Head: linesHead, Patch: hostileDiff}}
+	_, tab := ownGet(t, op, "/projects/login-keycloak/main/kindi?tab=changes")
+	if !strings.Contains(tab, `href="/projects/login-keycloak/main/kindi/changes/0"`) || len(op.calls()) != 0 {
+		t.Fatalf("the tab: no link, or a read (%d)", len(op.calls()))
+	}
+	code, body := ownGet(t, op, "/projects/login-keycloak/main/kindi/changes/0?path=/etc/passwd")
+	if code != 200 {
+		t.Fatalf("%d", code)
+	}
+	qs := op.calls()
+	if len(qs) != 1 || qs[0] != (AgentLinesQuery{Project: "login-keycloak", WorkspaceID: fit2WS, Agent: "kindi", Directory: "/work/kindi", Path: "internal/refusal.go"}) {
+		t.Fatalf("the read: %+v", qs)
+	}
+	for _, want := range []string{
+		"In the agent's own copy as it is now, not published; against commit <code>0123456</code>, where its work began",
+		`<span class="ln del">-&lt;script&gt;alert(1)&lt;/script&gt;</span>`, `<span class="ln add">&#43;token := &#34;[redacted]&#34;</span>`,
+		"5 lines hold a value that looks like a secret", "1 line is longer than 1,000 characters and cut.",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the copy's lines lack %q", want)
+		}
+	}
+	for _, bad := range []string{"<script>alert", "ghp_ABCDEF", "secretsecret", "\x1b", "‮", "As pushed", "data-merge="} {
+		if strings.Contains(body, bad) {
+			t.Errorf("the page shows %q", bad)
+		}
+	}
+}
+
+func TestOwnCopySaysWhyThereAreNoLines(t *testing.T) {
+	for word, want := range map[string]string{
+		"lines_stopped": "The workspace is stopped. Start it to see the lines; opening a file never starts it.", "lines_no_base": "cannot find the commit this agent&#39;s work began from",
+		"lines_no_change": "This file has no change against the commit the agent&#39;s work began from.", "lines_no_git": "has no git",
+		"lines_binary": "A binary file changed; no byte of it is shown.", "lines_unavailable": "The agent&#39;s copy could not be read just now.",
+		"lines_credential": "The agent&#39;s copy could not be read just now.", "lines_new_word": "The agent&#39;s copy could not be read just now.",
+	} {
+		op := &ownPages{fakeProjectPages: fakeProjectPages{m: fit3Model()}, ans: ChangedLinesAnswer{Word: word, Patch: hostileDiff}}
+		_, body := ownGet(t, op, "/projects/login-keycloak/main/kindi/changes/1")
+		if !strings.Contains(body, want) || strings.Contains(body, `<pre class="diff"`) || strings.Contains(body, "GitHub") {
+			t.Errorf("%s: no %q, or lines, or a GitHub sentence", word, want)
+		}
+	}
+	op := &ownPages{fakeProjectPages: fakeProjectPages{m: fit3Model()}, ans: ChangedLinesAnswer{Head: linesHead, Patch: "@@ -1 +1 @@\n+a\n", Cut: true}}
+	if _, body := ownGet(t, op, "/projects/login-keycloak/main/kindi/changes/0"); !strings.Contains(body, "The rest of this file&#39;s changes is not shown.") {
+		t.Error("a cut of unknown size is not said")
+	}
+}
+
+func TestOwnCopyIsNotReadWhereARequestWaitsNorForAFileOutsideTheRepository(t *testing.T) {
+	lp := linesRig(fit3Ask("pending"))
+	both := bothPages{linesPages: lp, own: &ownPages{fakeProjectPages: lp.fakeProjectPages}}
+	if _, body := ownGet(t, both, "/projects/login-keycloak/main/kindi/changes/0"); len(lp.calls()) != 1 || len(both.own.calls()) != 0 || !strings.Contains(body, "As pushed") {
+		t.Errorf("a waiting request: GitHub %d, copy %d", len(lp.calls()), len(both.own.calls()))
+	}
+	m := fit2Model()
+	m.Changes = []FileChange{{Path: "/home/agent/.bashrc", Edits: 1, Added: 1}}
+	op := &ownPages{fakeProjectPages: fakeProjectPages{m: fit3Model()}}
+	o := Options{Projects: op, Now: func() time.Time { return v2Now }}
+	w := httptest.NewRecorder()
+	NewHandlerOptions(fit2Source(m), nil, o).ServeHTTP(w, httptest.NewRequest("GET", "/projects/login-keycloak/main/kindi/changes/0", nil))
+	if len(op.calls()) != 0 || !strings.Contains(w.Body.String(), "This file has no change") {
+		t.Errorf("a file outside the repository: %d reads", len(op.calls()))
+	}
+}

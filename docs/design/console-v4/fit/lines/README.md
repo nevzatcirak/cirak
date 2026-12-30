@@ -12,3 +12,10 @@ What differs from the approved picture, on purpose:
 - the hunk line (`@@ … @@`), muted;
 - the file that is open is listed too, as a link like the others;
 - the sign is the `-` of the patch, not a typographic minus: the lines are GitHub's text, shown as text.
+
+## Way A: the agent's own copy (CHANGED-LINES-2, task #2573)
+
+- `own-copy-light.png`: the approved C-Changes next to Kindi's file, which no waiting request covers. It is read in Kindi's own copy, and the label says so: "In the agent's own copy as it is now, not published; against commit 89abcde, where its work began". No "As pushed" and no Merge.
+- `own-copy-dark.png`: the same in dark. Next to it, a stopped workspace: one sentence, no lines, and nothing is started.
+
+All lines are invented by the fixture (`fitLinesPages.AgentLines`); nothing is read from a real copy.

@@ -103,7 +103,8 @@ func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws
 					v.Tab = agentTabChanges
 				}
 				_, lines := d.projects.(ChangedLinesSource)
-				if v.Work != nil && v.Merge != nil && lines { // CHANGED-LINES-1: a file opens only where a request waits (agentAsk gives only one that waits), at its commit
+				_, own := d.projects.(AgentLinesSource)
+				if v.Work != nil && ((v.Merge != nil && lines) || (own && pageDir.MatchString(a.Directory))) { // CHANGED-LINES-2: or the agent's own copy // CHANGED-LINES-1: a file opens only where a request waits (agentAsk gives only one that waits), at its commit
 					for i := range v.Work.Changes {
 						v.Work.Changes[i].Href = v.Href + "/" + agentTabChanges + "/" + strconv.Itoa(i)
 					}
@@ -112,7 +113,7 @@ func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws
 					if v.Work == nil || open >= len(v.Work.Changes) {
 						return nil, false
 					}
-					v.Tab, v.Open = agentTabChanges, d.openChangedFile(ctx, v, w.ID, a.Name, open)
+					v.Tab, v.Open = agentTabChanges, d.openChangedFile(ctx, v, w.ID, a.Name, a.Directory, open)
 				}
 				switch {
 				case a.Running && v.Work != nil && v.Work.Open:
