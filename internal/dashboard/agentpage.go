@@ -131,9 +131,9 @@ func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws
 				case a.Running:
 					v.State = "Working now"
 				case !a.LastRun.IsZero():
-					v.State, v.LastRan, v.LastISO = "Idle", a.LastRun.UTC().Format("2006-01-02 15:04 UTC"), a.LastRun.UTC().Format(time.RFC3339)
+					v.State, v.LastRan, v.LastISO = idleWord(w.State), a.LastRun.UTC().Format("2006-01-02 15:04 UTC"), a.LastRun.UTC().Format(time.RFC3339)
 				default:
-					v.State = "Idle. No run yet"
+					v.State = idleWord(w.State) + ". No run yet"
 				}
 				views := []projWSView{{Name: w.Name, WID: ""}}
 				if pageWorkspaceID.MatchString(w.ID) {
@@ -164,4 +164,12 @@ func agentChangedFiles(w *agentWork, ask *mergeAskView) int {
 		return ask.Files
 	}
 	return 0
+}
+
+// idleWord is how an agent that does not work is called on its page: "Stopped" when its workspace is stopped (it cannot work until it is started), else "Idle" (HOME-ACCOUNT item 4).
+func idleWord(workspaceState string) string {
+	if workspaceState == "stopped" || workspaceState == "dormant" {
+		return "Stopped"
+	}
+	return "Idle"
 }

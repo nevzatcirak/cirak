@@ -177,6 +177,20 @@ func loadEffective(f serveFlags, env func(string) string, uid uint32, home func(
 	return l, nil
 }
 
+// floorViolations is the floor of D200 (8) on the merged result (SETTINGS-S1): the one function that `config check` and the start both ask. Each line names keys and a closed reason, never a
+// value. home is the user's home (the keys of ~/.claude are held); an unreadable home holds none of them.
+func (l *loaded) floorViolations(home func() (string, error)) []string {
+	h := ""
+	if home != nil {
+		h, _ = home()
+	}
+	var out []string
+	for _, v := range config.CheckFloor(config.FloorInput{Get: l.res.Get, ConfigFile: l.path, Home: h}) {
+		out = append(out, v.String())
+	}
+	return out
+}
+
 func isSystemPath(p string) bool { return p == systemConfigPath }
 
 // describePath is the startup log line: the path in use, or the absence of a file. Never a value.

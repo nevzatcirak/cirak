@@ -44,7 +44,7 @@ func TestTreeListsTheRootsWithoutFollowingLinks(t *testing.T) {
 		t.Errorf("the last line %q", lines[len(lines)-1])
 	}
 	f := got[root+"/a/f.jsonl"]
-	if !f.Mode.IsRegular() || f.Ino != st.Ino || f.Dev != uint64(st.Dev) || f.MTime.UnixNano() != st.Mtim.Nano() {
+	if !f.Mode.IsRegular() || f.Ino != st.Ino || f.Dev != uint64(st.Dev) || f.MTime.UnixNano() != st.Mtim.Nano() || f.Size != 1 || f.Nlink != 1 || f.UID != st.Uid { // K8S-7b: size, links and owner for the tail
 		t.Errorf("the file %+v", f)
 	}
 	if e := got[root+"/l"]; e.Mode&os.ModeSymlink == 0 {
@@ -98,10 +98,14 @@ func TestTreeStopsAtItsBoundsAndSaysSo(t *testing.T) {
 }
 
 func TestTheBridgeReadsOnlyTreeLinesAsTheWrapperWritesThem(t *testing.T) {
-	for _, bad := range []string{"", "x", `"/a" 40755 1 2`, `"/a" 40755 1 2 3 4`, `/a 40755 1 2 3`, `"/a" 9z 1 2 3`, `"rel" 40755 1 2 3`, `"/a/../b" 40755 1 2 3`, `"/a" 40755 -1 2 3`} {
+	for _, bad := range []string{"", "x", `"/a" 40755 1 2 3`, `"/a" 40755 1 2 3 4 5 6 7`, `/a 40755 1 2 3 4 5 6`, `"/a" 9z 1 2 3 4 5 6`, `"rel" 40755 1 2 3 4 5 6`, `"/a/../b" 40755 1 2 3 4 5 6`,
+		`"/a" 40755 -1 2 3 4 5 6`, `"/a" 100600 1 2 3 -4 1 6`, `"/a" 100600 1 2 3 4 x 6`, `"/a" 100600 1 2 3 4 1 99999999999`} {
 		if _, ok := ParseTreeLine(bad); ok {
 			t.Errorf("%q read", bad)
 		}
+	}
+	if e, ok := ParseTreeLine(`"/a" 100600 7 8 9 10 2 1000`); !ok || e.Dev != 7 || e.Ino != 8 || e.MTime.UnixNano() != 9 || e.Size != 10 || e.Nlink != 2 || e.UID != 1000 || !e.Mode.IsRegular() {
+		t.Errorf("an entry: %+v %v", e, ok)
 	}
 	if e, ok := ParseTreeLine(`"/a b" missing`); !ok || !e.Missing || e.Path != "/a b" {
 		t.Errorf("missing: %+v %v", e, ok)

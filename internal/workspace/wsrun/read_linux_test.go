@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -47,6 +49,36 @@ func TestReadGivesABoundedPartOfARegularFileUnderTheRoot(t *testing.T) {
 		{root, "p/s.jsonl", "0", "x"}, {root, "p/s.jsonl", "0", strings.Repeat("9", 12)}, {root, "", "0", "1"}} {
 		if code := Run(append([]string{ReadCommand}, bad...), Options{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}); code != 125 {
 			t.Errorf("%q: exit %d", bad, code)
+		}
+	}
+}
+
+// K8S-7b: with a device and an inode after max the read is pinned to that file: what was opened must be it (fstat), or nothing is written. The Bridge passes the identity its
+// admission recorded, so a file swapped in the pod between the Bridge's stat and its read is never read.
+func TestReadPinnedToAnIdentityReadsOnlyThatFile(t *testing.T) {
+	root := t.TempDir()
+	p := filepath.Join(root, "s.jsonl")
+	if err := os.WriteFile(p, []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var st syscall.Stat_t
+	if err := syscall.Stat(p, &st); err != nil {
+		t.Fatal(err)
+	}
+	dev, ino := strconv.FormatUint(uint64(st.Dev), 10), strconv.FormatUint(st.Ino, 10)
+	var out bytes.Buffer
+	if code := Run([]string{ReadCommand, root, "s.jsonl", "0", "10", dev, ino}, Options{Stdout: &out, Stderr: &bytes.Buffer{}}); code != 0 || out.String() != "abc" {
+		t.Fatalf("the pinned file: %d %q", code, out.String())
+	}
+	for _, id := range [][2]string{{dev, strconv.FormatUint(st.Ino+1, 10)}, {strconv.FormatUint(uint64(st.Dev)+1, 10), ino}} {
+		out.Reset()
+		if code := Run([]string{ReadCommand, root, "s.jsonl", "0", "10", id[0], id[1]}, Options{Stdout: &out, Stderr: &bytes.Buffer{}}); code != 1 || out.Len() != 0 {
+			t.Errorf("another identity %v: %d %q", id, code, out.String())
+		}
+	}
+	for _, bad := range [][]string{{root, "s.jsonl", "0", "10", dev}, {root, "s.jsonl", "0", "10", dev, "x"}, {root, "s.jsonl", "0", "10", "-1", ino}} {
+		if code := Run(append([]string{ReadCommand}, bad...), Options{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}); code != 125 {
+			t.Errorf("%q: %d", bad, code)
 		}
 	}
 }
