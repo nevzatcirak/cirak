@@ -97,24 +97,41 @@ func TestTheHostVerdictAsksMemAvailableAndSwapOnlyWithPressure(t *testing.T) {
 func TestTheWorkspaceVerdictCountsOnlyBesideOtherRuns(t *testing.T) {
 	for name, c := range map[string]struct {
 		limit, used int64
-		inWS        int
+		inWS, runs  int
 		refuse      bool
+		need        int64
 	}{
-		"first run, the workspace full":  {2048, 2048, 0, false}, // its own limit holds the first run; the host verdict decides
-		"second run, room for one":       {2048, 1024, 1, false},
-		"second run, one MiB short":      {2048, 1025, 1, true},
-		"third run, used over the limit": {2048, 4000, 2, true},
-		"limit not known":                {0, 4000, 2, false},
+		"first run, the workspace full":  {2048, 2048, 0, 2, false, 0}, // its own limit holds the first run; the host verdict decides
+		"second run, room for one":       {2048, 1024, 1, 2, false, 0},
+		"second run, one MiB short":      {2048, 1025, 1, 2, true, 1024},
+		"third run, used over the limit": {2048, 4000, 2, 2, true, 1024},
+		"limit not known":                {0, 4000, 2, 2, false, 0},
+		// an own max_runs above the memory's default: each run's share of the limit, never more than one run's memory
+		"own max_runs 4 in 512 MiB, room":  {512, 300, 1, 4, false, 0},
+		"own max_runs 4 in 512 MiB, short": {512, 400, 1, 4, true, 128},
+		"own max_runs 8 in 16 GiB":         {16384, 15000, 1, 8, false, 0},
+		"own max_runs 8 in 16 GiB, short":  {16384, 15500, 1, 8, true, 1024},
+		"runs not known":                   {2048, 1025, 1, 0, true, 1024},
 	} {
-		d := workspaceVerdict(c.limit, c.used, c.inWS)
+		d := workspaceVerdict(c.limit, c.used, c.inWS, c.runs)
 		if (d != nil) != c.refuse {
 			t.Errorf("%s: %+v", name, d)
 			continue
 		}
-		if d != nil && (d.Memory != reasontext.MemoryWorkspace || d.Own != c.limit || d.Count != c.inWS || d.FreeMiB != max(c.limit-c.used, 0) || d.NeedMiB != workspace.RunMemoryMiB) {
-			t.Errorf("%s: %+v", name, d)
+		if d != nil && (d.Memory != reasontext.MemoryWorkspace || d.Own != c.limit || d.Count != c.inWS || d.FreeMiB != max(c.limit-c.used, 0) || d.NeedMiB != c.need) {
+			t.Errorf("%s: %+v (want need %d)", name, d, c.need)
 		}
 	}
+}
+
+func TestAnOwnMaxRunsAboveTheMemorysDefaultStillLetsItsRunsStart(t *testing.T) {
+	r := memRig(t, "512", 4, func() (HostMemory, error) { return HostMemory{AvailableMiB: 8192}, nil })
+	r.d.StatsMemBytes = 200 << 20
+	sp := r.spawner(t)
+	c1 := startHeld(t, r, sp, "sub")
+	c2 := startHeld(t, r, sp, "sub2") // 312 MiB free, a run's share of 512 MiB over 4 is 128
+	finish(t, c1)
+	finish(t, c2)
 }
 
 // memRig is a running workspace whose template has memMiB and maxRuns (0: not said), and whose host reads as host (nil reader: no gate).
@@ -195,7 +212,7 @@ func TestAHostWhoseMemoryCannotBeReadLetsTheRunStart(t *testing.T) {
 }
 
 func TestASecondRunIsRefusedWhenTheWorkspacesOwnMemoryHasNoRoomForIt(t *testing.T) {
-	r := memRig(t, "2048", 4, func() (HostMemory, error) { return HostMemory{AvailableMiB: 8192}, nil })
+	r := memRig(t, "2048", 0, func() (HostMemory, error) { return HostMemory{AvailableMiB: 8192}, nil })
 	r.d.StatsMemBytes = 1500 << 20
 	sp := r.spawner(t)
 	c1 := startHeld(t, r, sp, "sub") // the first run: the workspace's own limit holds it, its use is not asked
@@ -203,7 +220,7 @@ func TestASecondRunIsRefusedWhenTheWorkspacesOwnMemoryHasNoRoomForIt(t *testing.
 	s.Dir = filepath.Join(r.dir, string(wsA), "work", "sub2")
 	_, err := sp.Start(s)
 	d := refusedMemory(t, err)
-	if d.Memory != reasontext.MemoryWorkspace || d.Own != 2048 || d.FreeMiB != 548 || d.Count != 1 {
+	if d.Memory != reasontext.MemoryWorkspace || d.Own != 2048 || d.FreeMiB != 548 || d.NeedMiB != 1024 || d.Count != 1 {
 		t.Errorf("detail %+v", d)
 	}
 	if got := r.p.RunsOf(wsA); got != 1 {

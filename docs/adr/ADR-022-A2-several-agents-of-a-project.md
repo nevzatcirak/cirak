@@ -482,7 +482,8 @@ killed, while the sum of the workspaces' limits (LIMITS-1, three quarters of Mem
   good (the second live report: 2.5 GB available with 3.8 of 4 GB swap in use). A nearly full swap (less than a tenth free) refuses only while programs wait for memory (`some avg10`
   of 10 % or more): then the work is growing into the last of the swap. A kernel without the pressure file leaves this out; `MemAvailable` still decides.
 - **The workspace's own memory**, only beside other runs in the same workspace: its harness container's use (the one-shot stats of LIMITS-2, inactive file pages taken off) against its
-  limit must leave one run's memory free, or one more run would push its siblings into the container's OOM. The first run is held by the container's limit alone.
+  limit must leave one run's share free (one run's memory, or the limit over the workspace's agents at once when that is less, so that an own `max_runs` above the memory's default,
+  such as four agents in 512 MiB, stays what was set), or one more run would push its siblings into the container's OOM. The first run is held by the container's limit alone.
 
 A refusal is the closed word `workspace_memory_low` with its numbers (`reasontext.Detail.Memory` host, swap or workspace; `FreeMiB`, `NeedMiB`, `TotalMiB`, `Count`), for example
 "the server has 0.6 GB of memory free, and a run needs 1 GB; 3 agents are at work. To go on: try again when an agent has finished, or stop a workspace that is not needed". It is

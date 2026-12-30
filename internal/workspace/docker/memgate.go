@@ -23,8 +23,9 @@ import (
 //   - Free swap together with the pressure numbers (/proc/pressure/memory, "some avg10": the share of the last ten seconds in which a task waited for memory): swap in use alone is
 //     not a shortage (the kernel moves pages that nobody touches there, and MemAvailable stays good), so a nearly full swap (less than a tenth free) refuses only while programs wait
 //     for memory (some avg10 of 10 % or more): then the work is growing into the last of the swap. A kernel without the pressure file leaves this out; MemAvailable still decides.
-//   - The workspace's own memory (its harness container's use from the one-shot stats against its limit), only beside other runs in the same workspace: one more run needs one run's
-//     memory free in the container, or it would push its siblings into the container's OOM. The first run is held by the container's limit alone.
+//   - The workspace's own memory (its harness container's use from the one-shot stats against its limit), only beside other runs in the same workspace: one more run needs its
+//     share free in the container (one run's memory, or the limit over its agents at once when that is less), or it would push its siblings into the container's OOM. The first run
+//     is held by the container's limit alone.
 //
 // It fails open, and says so in the log, when the host's memory or the workspace's use cannot be read: the closed bounds stay (the sum of the limits under workspace.host_memory_mib,
 // a hard memory limit on every container, the OOM sentence when one is reached), so an unreadable number risks an OOM inside one workspace, never the host; refusing every run would
@@ -107,15 +108,20 @@ func hostVerdict(h HostMemory, others int) *reasontext.Detail {
 	return nil
 }
 
-// workspaceVerdict is the refusal of the workspace's own memory (limit and use in MiB) for one more run beside inWS runs already in it (nil: it may start). Without another run, or
-// without a limit, it never refuses.
-func workspaceVerdict(limit, used int64, inWS int) *reasontext.Detail {
+// workspaceVerdict is the refusal of the workspace's own memory (limit and use in MiB) for one more run beside inWS runs already in it (nil: it may start). A run needs its share of
+// the limit free: one run's memory, or the limit over the workspace's agents at once (runs) when that is less, so that an own max_runs above the memory's default (four agents in
+// 512 MiB) stays what the person set. Without another run, or without a limit, it never refuses.
+func workspaceVerdict(limit, used int64, inWS, runs int) *reasontext.Detail {
 	if inWS < 1 || limit <= 0 {
 		return nil
 	}
+	need := int64(workspace.RunMemoryMiB)
+	if runs > 0 {
+		need = min(need, limit/int64(runs))
+	}
 	free := max(limit-used, 0)
-	if free < workspace.RunMemoryMiB {
-		return &reasontext.Detail{Memory: reasontext.MemoryWorkspace, FreeMiB: free, Own: limit, NeedMiB: workspace.RunMemoryMiB, Count: inWS}
+	if free < need {
+		return &reasontext.Detail{Memory: reasontext.MemoryWorkspace, FreeMiB: free, Own: limit, NeedMiB: need, Count: inWS}
 	}
 	return nil
 }
@@ -158,7 +164,11 @@ func (p *Provider) memoryGate(ctx context.Context, id workspace.ID) error {
 		log.Printf("workspace: the memory in use of workspace %s cannot be read, the memory gate lets this run start (its memory limit still holds)", id)
 		return nil
 	}
-	if d := workspaceVerdict(int64(lim.MemoryMiB), int64(u.MemoryMiB), inWS-1); d != nil {
+	runs, err := p.runsLimit(ctx, id)
+	if err != nil {
+		runs = 0 // one run's memory is the need then
+	}
+	if d := workspaceVerdict(int64(lim.MemoryMiB), int64(u.MemoryMiB), inWS-1, runs); d != nil {
 		return memoryLow(d)
 	}
 	return nil

@@ -131,7 +131,7 @@ func memoryLow(d *Detail) string {
 	case d != nil && d.Memory == MemorySwap && d.TotalMiB > 0:
 		return fmt.Sprintf("the server is short of memory: its swap is nearly full (%s of %s free) and its programs are waiting for memory, so one more run would make that worse; %s at work.", gbText(d.FreeMiB), gbText(d.TotalMiB), agentsText(d.Count)) + later
 	case d != nil && d.Memory == MemoryWorkspace && d.Own > 0 && d.NeedMiB > 0:
-		return fmt.Sprintf("this workspace has %s of its %s of memory free, and one more run needs %s; %s at work in it. To go on: try again when one of them has finished, or raise the project's memory (the Cirak console, on the project's page), or split the project's agents over two workspaces. Nothing was started", gbText(d.FreeMiB), gbText(d.Own), gbText(d.NeedMiB), agentsText(d.Count))
+		return fmt.Sprintf("this workspace has %s of its %s of memory free, and one more run needs %s of it; %s at work in it. To go on: try again when one of them has finished, or raise the project's memory (the Cirak console, on the project's page), or split the project's agents over two workspaces. Nothing was started", gbText(d.FreeMiB), gbText(d.Own), gbText(d.NeedMiB), agentsText(d.Count))
 	}
 	return "the server has too little memory free for one more run (or the workspace, beside the runs already in it)." + later
 }
