@@ -81,7 +81,8 @@ type mergeAskView struct {
 	Pending                                          bool
 	// Short and Checks (CONSOLE-FIT-7): the card says Short ("All checks passed. The pull request changes 3 files in cirak.") and nothing more; Checks (the long sentence) and the commit stand in a closed "What Cirak checks".
 	Short, Checks string
-	Files         int // the pull request's changed files (CONSOLE-FIT-3: the count of an agent's Changes tab when its session's model counted none)
+	Shown         string // CONSOLE-FIT-10: set by the open file of the Changes tab when its lines are of the commit the click merges
+	Files         int    // the pull request's changed files (CONSOLE-FIT-3: the count of an agent's Changes tab when its session's model counted none)
 }
 
 func askView(a ProjectMergeAsk, now time.Time) mergeAskView {
