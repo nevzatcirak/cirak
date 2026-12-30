@@ -169,3 +169,69 @@ func TestTheNewerOfTwoDirectoriesOfOneAgentDecides(t *testing.T) {
 		}
 	}
 }
+
+// FIX-2650 (R2650-A P2-1): a subagent's prompt (isSidechain) and a meta line (isMeta) are no person's prompt: they do not restart the run's clock.
+func TestASidechainOrMetaLineDoesNotRestartTheClock(t *testing.T) {
+	side := `{"type":"user","isSidechain":true,"timestamp":"2026-12-30T12:30:00.000Z","message":{"role":"user","content":"subagent task"}}`
+	meta := `{"type":"user","isMeta":true,"timestamp":"2026-12-30T12:40:00.000Z","message":{"role":"user","content":"caveat text"}}`
+	both := `{"type":"user","isSidechain":true,"isMeta":true,"timestamp":"2026-12-30T12:50:00.000Z","message":{"role":"user","content":[{"type":"text","text":"x"}]}}`
+	want := time.Date(2026, 12, 30, 11, 46, 0, 0, time.UTC)
+	for name, extra := range map[string][]string{"sidechain": {side}, "meta": {meta}, "both": {both}, "all three after": {side, meta, both}} {
+		claude := t.TempDir()
+		writeTranscript(t, claude, "-work-kindi", "a.jsonl", append([]string{promptA, asst, promptB, asst}, extra...)...)
+		got := runStartByAgent(claude, []string{"kindi"}, 2, map[string]bool{"kindi": true})
+		if !got["kindi"].Equal(want) {
+			t.Errorf("%s: start = %v, want %v (the main prompt)", name, got["kindi"], want)
+		}
+	}
+	// a transcript that holds only such lines gives no start at all
+	claude := t.TempDir()
+	writeTranscript(t, claude, "-work-kindi", "a.jsonl", side, meta)
+	if got := runStartByAgent(claude, []string{"kindi"}, 2, map[string]bool{"kindi": true}); len(got) != 0 {
+		t.Errorf("only sidechain and meta lines: got %v, want nothing", got)
+	}
+	// "false" is a prompt as before
+	plain := `{"type":"user","isSidechain":false,"isMeta":false,"timestamp":"2026-12-30T12:55:00.000Z","message":{"role":"user","content":"real"}}`
+	claude = t.TempDir()
+	writeTranscript(t, claude, "-work-kindi", "a.jsonl", promptB, plain)
+	if got := runStartByAgent(claude, []string{"kindi"}, 2, map[string]bool{"kindi": true}); !got["kindi"].Equal(time.Date(2026, 12, 30, 12, 55, 0, 0, time.UTC)) {
+		t.Errorf("isSidechain/isMeta false: start = %v", got["kindi"])
+	}
+}
+
+// FIX-2650 (R2650-A P3-2): the newest prompt's own time decides. When it does not parse (or is missing) there is no clock; the minutes of an older prompt are never shown for it.
+func TestANewestPromptWithoutATimeGivesNoClockNotAnOlderOne(t *testing.T) {
+	for name, bad := range map[string]string{
+		"unparseable": `{"type":"user","timestamp":"yesterday","message":{"role":"user","content":"newest"}}`,
+		"missing":     `{"type":"user","message":{"role":"user","content":"newest"}}`,
+		"empty":       `{"type":"user","timestamp":"","message":{"role":"user","content":"newest"}}`,
+	} {
+		claude := t.TempDir()
+		writeTranscript(t, claude, "-work-kindi", "a.jsonl", promptA, asst, promptB, asst, bad, asst)
+		if got := runStartByAgent(claude, []string{"kindi"}, 2, map[string]bool{"kindi": true}); len(got) != 0 {
+			t.Errorf("%s: got %v: an older prompt's time was used", name, got)
+		}
+	}
+}
+
+// FIX-2650 (R2650-A P3-1): only an agent that works now is read: the transcript of one that does not is never opened, whatever it holds.
+func TestAnAgentThatDoesNotWorkIsNeverOpened(t *testing.T) {
+	claude := t.TempDir()
+	writeTranscript(t, claude, "-work-kindi", "a.jsonl", promptB)
+	writeTranscript(t, claude, "-work-sinan", "a.jsonl", promptB)
+	writeTranscript(t, claude, "-work-nightingale", "a.jsonl", promptA)
+	got := runStartByAgent(claude, []string{"kindi", "sinan", "nightingale"}, 2, map[string]bool{"kindi": true, "sinan": false})
+	if len(got) != 1 || got["kindi"].IsZero() {
+		t.Errorf("got %v: only Kindi works (Sinan is false, Nightingale is absent)", got)
+	}
+}
+
+// FIX-2650 (R2650-A P3-3, closed for the tool_result mutant): a list that holds a text item AND a tool result is the harness's answer to a tool, not a prompt.
+func TestAListWithATextAndAToolResultIsNoPrompt(t *testing.T) {
+	mixed := `{"type":"user","timestamp":"2026-12-30T12:20:00.000Z","message":{"role":"user","content":[{"type":"text","text":"note"},{"type":"tool_result","tool_use_id":"x","content":"done"}]}}`
+	claude := t.TempDir()
+	writeTranscript(t, claude, "-work-kindi", "a.jsonl", promptB, asst, mixed)
+	if got := runStartByAgent(claude, []string{"kindi"}, 2, map[string]bool{"kindi": true}); !got["kindi"].Equal(time.Date(2026, 12, 30, 11, 46, 0, 0, time.UTC)) {
+		t.Errorf("start = %v: the mixed line restarted the clock", got["kindi"])
+	}
+}
