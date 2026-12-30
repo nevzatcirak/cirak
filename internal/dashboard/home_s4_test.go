@@ -131,10 +131,13 @@ func TestS4HomeShowsWhoWorksNowAndWhatFinishedToday(t *testing.T) {
 func TestS4HomeLeavesOutBlocksWhoseDataDoesNotExist(t *testing.T) {
 	m := ProjectPagesModel{Rows: []ProjectPageRow{projectRow("api")}}
 	body := s4Home(t, &fakeSource{}, &m, Options{})
-	for _, bad := range []string{`id="h-working"`, `id="h-finished"`, `class="needs"`, "home-grid"} {
+	for _, bad := range []string{`id="h-working"`, `id="h-finished"`, `id="h-earlier"`, `id="h-idle"`, `class="needs"`} {
 		if strings.Contains(body, bad) {
 			t.Errorf("a block without data is drawn: %q", bad)
 		}
+	}
+	if !strings.Contains(body, "No agent has worked yet. Start work from Chat") { // CONSOLE-LIVE-28 item 2: a quiet Home says how to start
+		t.Error("a Home with no agent does not say how to start work")
 	}
 	// a source that cannot be read gives no block and no error page
 	body = s4Home(t, &fakeSource{}, nil, Options{Projects: fakeProjectPages{err: http.ErrAbortHandler}})
