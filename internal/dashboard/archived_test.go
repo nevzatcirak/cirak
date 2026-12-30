@@ -172,3 +172,25 @@ func TestTheListSaysSoWhenARecordCannotBeReadOrNothingIsArchived(t *testing.T) {
 		t.Errorf("an error: %d", rr.Code)
 	}
 }
+
+func TestTheArchivePageHasTheTypedIdDeleteAndItsScriptAndTheListHasNeither(t *testing.T) {
+	_, h := archivesRig()
+	b := serveReq(h, newGet("/archived/0123456789ab")).Body.String()
+	for _, want := range []string{`id="arc-delete-id"`, `id="arc-delete"`, `data-arc="0123456789ab"`, `disabled`, `<script src="/dashboard-archived.js"></script>`, "cannot be undone", "type its ID, <code>0123456789ab</code>"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	if l := serveReq(h, newGet("/archived")).Body.String(); strings.Contains(l, "arc-delete") || strings.Contains(l, "dashboard-archived.js") {
+		t.Error("the list carries the delete")
+	}
+}
+
+func TestTheArchivedScriptPostsOnlyTheIdTheCardNamesToTheDeleteRoute(t *testing.T) {
+	js := readAsset(t, scriptArchived)
+	for _, want := range []string{"'/archived/' + id + '/delete'", `'{"confirm":"' + id + '"}'`, "/^[0-9a-f]{12}$/", "X-Cirak-Console-Action", "redirect: 'error'", "di.value !== id"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("the script lacks %q", want)
+		}
+	}
+}
