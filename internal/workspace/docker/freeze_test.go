@@ -80,9 +80,16 @@ func TestARunningWorkspaceIsPausedWhileTheBundleIsMadeAndGoesOnAfterIt(t *testin
 	var during string
 	bundleHook(r, t.TempDir(), func() { during = r.d.Containers[ContainerName(wsA)].State })
 	note := &FreezeNote{}
-	out, err := bundleOnce(r, WithFreezeNote(context.Background(), note))
+	whileRead := ""
+	out, err := r.p.Bundle(WithFreezeNote(context.Background(), note), wsA, "a1", "-", 50, func(string) error {
+		whileRead = r.d.StateOf(ContainerName(wsA))
+		return nil
+	})
 	if err != nil || out != BundleMade {
 		t.Fatalf("outcome %v, err %v", out, err)
+	}
+	if whileRead != "running" {
+		t.Errorf("the workspace was %q while the bundle was handed over: it must go on as soon as the helper has ended", whileRead)
 	}
 	if during != "paused" {
 		t.Errorf("the workspace was %q while the helper ran, want paused", during)
@@ -216,6 +223,9 @@ func TestAFrozenWorkspaceCannotBeStoppedStartedOrFrozenAgain(t *testing.T) {
 	busy("Start", r.p.Start(context.Background(), wsA))
 	_, err2 := r.p.freeze(context.Background(), wsA)
 	busy("a second freeze", err2)
+	if n := r.d.Count("POST", pausePath(wsA, "pause")); n != 1 {
+		t.Errorf("%d pause calls, want one: a second freeze asks the daemon nothing", n)
+	}
 	if r.d.Count("POST", "/containers/cirak-ws-"+string(wsA)+"/stop") != 0 {
 		t.Error("a stop reached the daemon while the workspace was frozen")
 	}
@@ -230,7 +240,16 @@ func TestTheStartOfTheBridgeEndsTheFreezeAKilledBridgeLeft(t *testing.T) {
 	r.d.Containers[ContainerName(wsA)].State = "paused" // a Bridge that was killed between pause and unpause
 	// another Bridge's paused workspace and a container that is no workspace's are left alone
 	r.d.Containers["cirak-ws-"+string(wsB)] = &dockerfake.Container{Name: "cirak-ws-" + string(wsB), Labels: map[string]string{"cirak.workspace": string(wsB), "cirak.bridge": "another"}, State: "paused"}
+	// this Bridge's own paused proxy (not a harness container) and its running workspace are left alone and not counted
+	r.d.Containers["cirak-px-"+string(wsB)] = &dockerfake.Container{Name: "cirak-px-" + string(wsB), Labels: map[string]string{"cirak.workspace": string(wsB), "cirak.bridge": r.p.cfg.BridgeID}, State: "paused"}
+	r.d.Containers["cirak-ws-ws_cccccccccccccccccccccccccc"] = &dockerfake.Container{Name: "cirak-ws-ws_cccccccccccccccccccccccccc", Labels: map[string]string{"cirak.workspace": "ws_cccccccccccccccccccccccccc", "cirak.bridge": r.p.cfg.BridgeID}, State: "running"}
 	n, err := r.p.RecoverFrozen(context.Background())
+	if got := r.d.StateOf("cirak-px-" + string(wsB)); got != "paused" {
+		t.Errorf("a paused proxy was thawed: %q", got)
+	}
+	if c := r.d.Count("POST", "/unpause"); c != 1 {
+		t.Errorf("%d unpause calls, want exactly one (the workspace's own)", c)
+	}
 	if err != nil || n != 1 {
 		t.Fatalf("recovered %d, err %v, want 1", n, err)
 	}
@@ -239,5 +258,48 @@ func TestTheStartOfTheBridgeEndsTheFreezeAKilledBridgeLeft(t *testing.T) {
 	}
 	if got := r.d.StateOf("cirak-ws-" + string(wsB)); got != "paused" {
 		t.Errorf("another Bridge's workspace was touched: %q", got)
+	}
+}
+
+func TestAHelperThatNeverEndsEndsBeforeTheFreezeDoesAndTheWorkspaceGoesOn(t *testing.T) {
+	r := newWorkRig(t, "work")
+	r.p.cfg.ExportTimeout = 3 * time.Second
+	r.p.freezeMax = 400 * time.Millisecond
+	r.p.bundleDir = t.TempDir()
+	r.d.Bundle = func([]string, []map[string]any) int { return -1 } // the helper does not end
+	started := time.Now()
+	_, err := bundleOnce(r, context.Background())
+	if err == nil {
+		t.Fatal("a helper that never ended was taken for a bundle")
+	}
+	if took := time.Since(started); took > 1500*time.Millisecond {
+		t.Errorf("the helper was waited for %v: while frozen its bound is the freeze's, not the export's", took)
+	}
+	if got := r.d.StateOf(ContainerName(wsA)); got != "running" {
+		t.Errorf("workspace %q after a helper that never ended", got)
+	}
+}
+
+func TestAnUnpauseThatFailsKeepsTheHoldSoThatStopStaysRefused(t *testing.T) {
+	r := newWorkRig(t, "work")
+	r.p.unfreezeEvery = 200 * time.Millisecond
+	bundleHook(r, t.TempDir(), nil)
+	r.d.FailOn, r.d.FailOnFirst = "POST "+pausePath(wsA, "unpause"), 1
+	if _, err := bundleOnce(r, context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.d.StateOf(ContainerName(wsA)); got != "paused" || !r.p.isFrozen(wsA) {
+		t.Fatalf("right after an unpause that failed: %q, held %v: the workspace is still paused and the hold must stay", got, r.p.isFrozen(wsA))
+	}
+	var we *workspace.Error
+	if err := r.p.Stop(context.Background(), wsA); !errors.As(err, &we) || we.Reason != workspace.ReasonBusy {
+		t.Errorf("Stop of a workspace whose unpause failed: %v, want workspace_busy", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for r.p.isFrozen(wsA) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := r.d.StateOf(ContainerName(wsA)); got != "running" {
+		t.Errorf("the retry never made the workspace go on: %q", got)
 	}
 }
