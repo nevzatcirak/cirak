@@ -107,6 +107,10 @@ var Keys = []Key{
 	{Path: "writer.admin_socket", Env: "CIRAK_ADMIN_SOCKET", Guarded: true, AbsPath: true},
 	{Path: "lifecycle.config_file", Env: "CIRAK_LIFECYCLE_CONFIG", Guarded: true, AbsPath: true},
 	{Path: "overlay.dir", Env: "CIRAK_OVERLAY_DIR", Guarded: true, AbsPath: true},
+	// SETTINGS-S1 (3/3, D202): the folder of the console's own settings file (the overlay), 0700, in the Bridge's state; absent means no overlay and the console may not change settings.
+	{Path: "settings.dir", Env: "CIRAK_SETTINGS_DIR", Guarded: true, AbsPath: true},
+	// D202 DQ-SETTINGS-2: keys of the operator's own that the overlay may not carry; only the operator's file or environment sets it.
+	{Path: "console.locked_keys", Env: "CIRAK_CONSOLE_LOCKED_KEYS", Kind: List, List: Comma, Guarded: true},
 	// ADR-038 W1 (section 6.6): the workspace provider. Absent means the host provider; docker needs the four others.
 	{Path: "workspace.provider", Env: "CIRAK_WORKSPACE_PROVIDER", Guarded: true, Default: "host"},
 	{Path: "workspace.templates_file", Env: "CIRAK_WORKSPACE_TEMPLATES_FILE", Guarded: true, AbsPath: true},

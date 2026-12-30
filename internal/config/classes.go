@@ -129,6 +129,8 @@ var classes = map[string]KeyClass{
 	"console.login":                            {Class: ClassSignIn5, Why: "Who may sign in. Today changed in the console as a state (login_state_file), with a shell code."},
 	"console.login_providers":                  {Class: ClassSignIn5, Why: "Who may sign in."},
 	"console.login_settings_file":              {Class: ClassSignIn5, Why: "State path."},
+	"settings.dir":                             {Class: ClassSignIn5, Why: "Never settable from the console: where the console's own settings file lives. The owner's own config only.", Closed: true},
+	"console.locked_keys":                      {Class: ClassSignIn5, Why: "Never settable from the console: the operator's list of keys the console may not change.", Closed: true},
 	"console.login_allow_private_issuer":       {Class: ClassSignIn5, Why: "Never settable from the console (FIX-2269): the owner's own config only. A key by which the console could widen its own reach.", Closed: true},
 	"console.trusted_proxies":                  {Class: ClassSignIn5, Why: "A listed proxy chooses the client address the failure count uses."},
 	"console.password_dir":                     {Class: ClassSignIn5, Why: ""},

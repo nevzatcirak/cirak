@@ -29,7 +29,7 @@ var mainForm = []string{
 	"harness.opencode.agent_permissions", "harness.claude.models", "harness.claude.command", "harness.claude.sessions_file", "harness.claude.versions", "harness.claude.history_dir",
 	"harness.claude.home", "harness.claude.model", "harness.claude.lang", "harness.claude.mode", "harness.claude.path", "harness.claude.deny_paths", "harness.claude.worker_roots",
 	"harness.claude.worker_egress", "harness.claude.worker_account_extensions", "harness.claude.worker_mcp_deny",
-	"acl.roots", "acl.sessions", "writer.lock_dir", "writer.admin_socket", "lifecycle.config_file", "overlay.dir",
+	"acl.roots", "acl.sessions", "writer.lock_dir", "writer.admin_socket", "lifecycle.config_file", "overlay.dir", "settings.dir", "console.locked_keys",
 	"workspace.templates_file", "workspace.artifact_dir", "workspace.apps_dir", "workspace.egress_proxy_image", "workspace.default_template", "workspace.code_server_exec_relay",
 	"workspace.host_disk_gib", "workspace.docker.mode", "workspace.docker.state_volume", "workspace.docker.apps_volume", "workspace.docker.daemon_uid", "workspace.host_memory_mib", "workspace.start_min_free_gib", "workspace.profile_secrets", "workspace.registry_allow", "workspace.own_registries",
 	"permission.relay", "permission.incarnation", "dashboard.socket", "dashboard.addr", "dashboard.redact_extra",

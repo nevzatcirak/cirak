@@ -31,14 +31,14 @@ func TestEveryKeyOfTheSchemaHasAClassAndNoClassIsWithoutAKey(t *testing.T) {
 	}
 }
 
-// The classes of the table were accepted as they stand (D202): 15 free, 37 second yes, 75 sign-in+5. A count that moves is a decision, not a drive-by.
+// The classes of the table were accepted as they stand (D202): 15 free, 37 second yes, 75 sign-in+5, and the operator-only keys of SETTINGS-S1 3/3 (settings.dir, console.locked_keys; DQ-S1-1). A count that moves is a decision, not a drive-by.
 func TestTheCountsOfTheClassesAreThoseOfTheAcceptedTable(t *testing.T) {
 	n := map[Class]int{}
 	for _, c := range classes {
 		n[c.Class]++
 	}
-	if n[ClassFree] != 15 || n[ClassSecondYes] != 37 || n[ClassSignIn5] != 75 || len(classes) != 127 {
-		t.Errorf("free %d, second yes %d, sign-in+5 %d, all %d; want 15, 37, 75, 127", n[ClassFree], n[ClassSecondYes], n[ClassSignIn5], len(classes))
+	if n[ClassFree] != 15 || n[ClassSecondYes] != 37 || n[ClassSignIn5] != 77 || len(classes) != 129 {
+		t.Errorf("free %d, second yes %d, sign-in+5 %d, all %d; want 15, 37, 77, 129", n[ClassFree], n[ClassSecondYes], n[ClassSignIn5], len(classes))
 	}
 }
 
@@ -62,14 +62,15 @@ func TestSomeKeysAreOfTheClassTheTableGivesThem(t *testing.T) {
 }
 
 // The one key the console never changes (FIX-2269, DQ-SETTINGS-3): the overlay may not carry it, the operator's file only.
-func TestOnlyThePrivateIssuerKeyIsClosedToTheConsole(t *testing.T) {
+func TestOnlyTheOperatorsOwnKeysAreClosedToTheConsole(t *testing.T) {
 	var closed []string
 	for p, c := range classes {
 		if c.Closed {
 			closed = append(closed, p)
 		}
 	}
-	if len(closed) != 1 || closed[0] != "console.login_allow_private_issuer" {
+	sort.Strings(closed)
+	if strings.Join(closed, ",") != "console.locked_keys,console.login_allow_private_issuer,settings.dir" {
 		t.Errorf("closed: %v", closed)
 	}
 	if ConsoleMayChange("console.login_allow_private_issuer") || ConsoleMayChange("no.such.key") || !ConsoleMayChange("server.read_only") {
