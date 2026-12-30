@@ -66,11 +66,8 @@ func lastWorkInTail(sub *os.Root, file string) dashboard.AgentLast {
 	}
 	var l dashboard.AgentLast
 	for i := len(lines) - 1; i >= 0; i-- {
-		var e struct {
-			Type    string          `json:"type"`
-			Message json.RawMessage `json:"message"`
-		}
-		if json.Unmarshal(lines[i], &e) != nil {
+		var e tailLine
+		if json.Unmarshal(lines[i], &e) != nil || !e.ofTheAgent() {
 			continue
 		}
 		switch e.Type {

@@ -166,6 +166,20 @@ func runStartByAgent(claudeDir string, agents []string, layout int, running map[
 	return out
 }
 
+// tailLine is the one shape of a transcript line that the tail readers (the run's start, the last words of a stopped agent) look at. A subagent's lines (isSidechain) and the harness's own
+// (isMeta) are not the agent's thread: neither is what a person asked it nor what it said, so both readers skip them by the same rule (R2650-A P2-1, R2665-A P2-1; the rule of
+// internal/adapters/claudecode/nativetail.go).
+type tailLine struct {
+	Type      string          `json:"type"`
+	Sidechain bool            `json:"isSidechain"`
+	Meta      bool            `json:"isMeta"`
+	Timestamp string          `json:"timestamp"`
+	Message   json.RawMessage `json:"message"`
+}
+
+// ofTheAgent says the line belongs to the agent's own thread.
+func (l tailLine) ofTheAgent() bool { return !l.Sidechain && !l.Meta }
+
 // promptTimeInTail reads the last maxRunTail bytes of one transcript and returns the time of its last prompt, or zero.
 func promptTimeInTail(sub *os.Root, file string) time.Time {
 	f, err := sub.Open(file)
@@ -188,14 +202,8 @@ func promptTimeInTail(sub *os.Root, file string) time.Time {
 		lines = lines[1:] // the first line of a tail may be cut
 	}
 	for i := len(lines) - 1; i >= 0; i-- {
-		var l struct {
-			Type      string          `json:"type"`
-			Sidechain bool            `json:"isSidechain"` // a subagent's prompt is the agent's own work, not a person's (the same rule as internal/adapters/claudecode/nativetail.go)
-			Meta      bool            `json:"isMeta"`      // a line the harness wrote for itself
-			Timestamp string          `json:"timestamp"`
-			Message   json.RawMessage `json:"message"`
-		}
-		if json.Unmarshal(lines[i], &l) != nil || l.Type != "user" || l.Sidechain || l.Meta || !isPromptMessage(l.Message) {
+		var l tailLine
+		if json.Unmarshal(lines[i], &l) != nil || l.Type != "user" || !l.ofTheAgent() || !isPromptMessage(l.Message) {
 			continue
 		}
 		if t, err := time.Parse(time.RFC3339Nano, l.Timestamp); err == nil {
