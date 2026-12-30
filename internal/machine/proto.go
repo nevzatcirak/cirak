@@ -47,6 +47,7 @@ const (
 	tCall      = "call"
 	tAnswer    = "answer"
 	tAttach    = "attach"
+	tLoad      = "load"
 
 	CallCreate = "create"
 	CallStart  = "start"
@@ -111,6 +112,7 @@ type Frame struct {
 	Reason    string          `json:"reason,omitempty"`
 	Version   string          `json:"version,omitempty"`
 	Machine   string          `json:"machine,omitempty"`
+	Load      *Load           `json:"load,omitempty"`
 }
 
 // Direction says who sent a frame.
@@ -133,15 +135,17 @@ func (f Frame) Validate(d Direction) error {
 	}
 	switch {
 	case d == FromMachine && f.T == tHello:
-		return only(f.Version == Version && machineIDRE.MatchString(f.Machine) && f.ID == 0 && f.Call == "" && f.Args == nil && f.Stream == "" && f.Kind == "" && f.Workspace == "" && f.DeadlineS == 0 && !f.OK && f.Result == nil && f.Code == "" && f.Reason == "")
+		return only(f.Version == Version && machineIDRE.MatchString(f.Machine) && f.ID == 0 && f.Call == "" && f.Args == nil && f.Stream == "" && f.Kind == "" && f.Workspace == "" && f.DeadlineS == 0 && !f.OK && f.Result == nil && f.Code == "" && f.Reason == "" && f.Load == nil)
 	case f.T == tHeartbeat:
-		return only(f.ID == 0 && f.Call == "" && f.Args == nil && f.Stream == "" && f.Kind == "" && f.Workspace == "" && f.DeadlineS == 0 && !f.OK && f.Result == nil && f.Code == "" && f.Reason == "" && f.Version == "" && f.Machine == "")
+		return only(f.ID == 0 && f.Call == "" && f.Args == nil && f.Stream == "" && f.Kind == "" && f.Workspace == "" && f.DeadlineS == 0 && !f.OK && f.Result == nil && f.Code == "" && f.Reason == "" && f.Version == "" && f.Machine == "" && f.Load == nil)
 	case d == FromServer && f.T == tCall:
-		return only(f.ID != 0 && knownCall(f.Call) && f.Stream == "" && f.Kind == "" && f.Workspace == "" && f.DeadlineS == 0 && !f.OK && f.Result == nil && f.Code == "" && f.Reason == "" && f.Version == "" && f.Machine == "")
+		return only(f.ID != 0 && knownCall(f.Call) && f.Stream == "" && f.Kind == "" && f.Workspace == "" && f.DeadlineS == 0 && !f.OK && f.Result == nil && f.Code == "" && f.Reason == "" && f.Version == "" && f.Machine == "" && f.Load == nil)
 	case d == FromServer && f.T == tAttach:
-		return only(hexRE32.MatchString(f.Stream) && f.Kind == KindRun && f.Workspace != "" && f.DeadlineS > 0 && f.DeadlineS <= 24*3600 && f.ID == 0 && f.Call == "" && f.Args == nil && !f.OK && f.Result == nil && f.Code == "" && f.Reason == "" && f.Version == "" && f.Machine == "")
+		return only(hexRE32.MatchString(f.Stream) && f.Kind == KindRun && f.Workspace != "" && f.DeadlineS > 0 && f.DeadlineS <= 24*3600 && f.ID == 0 && f.Call == "" && f.Args == nil && !f.OK && f.Result == nil && f.Code == "" && f.Reason == "" && f.Version == "" && f.Machine == "" && f.Load == nil)
+	case d == FromMachine && f.T == tLoad:
+		return only(f.Load != nil && f.Load.valid() && f.ID == 0 && f.Call == "" && f.Args == nil && f.Stream == "" && f.Kind == "" && f.Workspace == "" && f.DeadlineS == 0 && !f.OK && f.Result == nil && f.Code == "" && f.Reason == "" && f.Version == "" && f.Machine == "")
 	case d == FromMachine && f.T == tAnswer:
-		if f.ID == 0 || f.Call != "" || f.Args != nil || f.Stream != "" || f.Kind != "" || f.Workspace != "" || f.DeadlineS != 0 || f.Version != "" || f.Machine != "" {
+		if f.Load != nil || f.ID == 0 || f.Call != "" || f.Args != nil || f.Stream != "" || f.Kind != "" || f.Workspace != "" || f.DeadlineS != 0 || f.Version != "" || f.Machine != "" {
 			return errFrame
 		}
 		if f.OK {
