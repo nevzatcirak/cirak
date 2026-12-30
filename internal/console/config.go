@@ -23,6 +23,8 @@ const (
 	EnvProfilesSocket   = "CIRAK_CONSOLE_PROFILES_SOCKET"
 	// EnvWorkspacesSocket is console.workspaces_socket (ADR-038 A6 TF1c): the Bridge's dedicated workspace start and stop socket.
 	EnvWorkspacesSocket = "CIRAK_CONSOLE_WORKSPACES_SOCKET"
+	// EnvSettingsSocket is console.settings_socket (SETTINGS-S4, D202): the Bridge's dedicated settings socket.
+	EnvSettingsSocket = "CIRAK_CONSOLE_SETTINGS_SOCKET"
 	// EnvGitHubClientID is console.github_client_id: the public client id of the maintainer's OAuth app for the GitHub device flow (ADR-038 A4 CN5). Not a secret; read by the Bridge.
 	EnvGitHubClientID    = "CIRAK_CONSOLE_GITHUB_CLIENT_ID"
 	EnvWorkersSocket     = "CIRAK_CONSOLE_WORKERS_SOCKET"

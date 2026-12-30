@@ -154,6 +154,7 @@ var Keys = []Key{
 	{Path: "console.workers_socket", Env: "CIRAK_CONSOLE_WORKERS_SOCKET", Guarded: true, AbsPath: true},
 	{Path: "console.login_socket", Env: "CIRAK_CONSOLE_LOGIN_SOCKET", Guarded: true, AbsPath: true},           // LOGIN-L2b-2 (D161): the console login's write socket (test, on, off, link)
 	{Path: "console.workspaces_socket", Env: "CIRAK_CONSOLE_WORKSPACES_SOCKET", Guarded: true, AbsPath: true}, // ADR-038 A6 TF1c: the workspace start and stop socket
+	{Path: "console.settings_socket", Env: "CIRAK_CONSOLE_SETTINGS_SOCKET", Guarded: true, AbsPath: true},     // SETTINGS-S4 (D202): the settings write socket of the Bridge (change one key of the free class)
 	{Path: "console.hosts", Env: "CIRAK_CONSOLE_HOSTS", Kind: List, List: Comma, Guarded: true},
 	{Path: "console.gate_secret_file", Env: "CIRAK_CONSOLE_GATE_SECRET_FILE", Guarded: true, Secret: true, AbsPath: true},
 	{Path: "console.allowed_identities", Env: "CIRAK_CONSOLE_ALLOWED_IDENTITIES", Guarded: true},

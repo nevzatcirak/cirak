@@ -178,6 +178,8 @@ type Options struct {
 	History HistorySource
 	// Signin is the read-only reader of the Sign-in page (LOGIN-L2b-page). Nil: the route answers 404 and the menu has no entry. It carries no write method.
 	Signin LoginPageSource
+	// SettingsList is the read-only list of the settings that can be changed without a second yes (SETTINGS-S4). Nil: the route answers 404. It carries no write method.
+	SettingsList SettingsListSource
 	// Machines is the read-only reader of the machine pages (CONSOLE-MACHINES; the second-machine slice fills it). Nil: both routes answer 404 and Settings has no Machines row. It carries no write method.
 	Machines MachinesSource
 	// WorkerAdd is the read-only reader of the add-worker page (D91, task #1448). Nil: the page says it is not enabled. It carries no write method.
@@ -205,6 +207,7 @@ func routes(src Source, opts Options) []Route {
 		{Path: profilesRoute, Methods: getHead, Handler: d.profilesHandler(false), Data: true},
 		{Path: profilesPrefix, Methods: getHead, Handler: d.profilesHandler(true), Prefix: true, Data: true},
 		{Path: settingsRoute, Methods: getHead, Handler: d.settingsHandler(), Data: true},
+		{Path: settingsKeysRoute, Methods: getHead, Handler: d.settingsKeysHandler(), Data: true},
 		{Path: publishingRoute, Methods: getHead, Handler: d.publishingHandler(), Data: true},
 		{Path: projectsRoute, Methods: getHead, Handler: d.projectsHandler(false), Data: true},
 		{Path: projectsPrefix, Methods: getHead, Handler: d.projectsHandler(true), Prefix: true, Data: true},

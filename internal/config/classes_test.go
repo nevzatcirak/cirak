@@ -37,8 +37,8 @@ func TestTheCountsOfTheClassesAreThoseOfTheAcceptedTable(t *testing.T) {
 	for _, c := range classes {
 		n[c.Class]++
 	}
-	if n[ClassFree] != 15 || n[ClassSecondYes] != 37 || n[ClassSignIn5] != 77 || len(classes) != 129 {
-		t.Errorf("free %d, second yes %d, sign-in+5 %d, all %d; want 15, 37, 77, 129", n[ClassFree], n[ClassSecondYes], n[ClassSignIn5], len(classes))
+	if n[ClassFree] != 15 || n[ClassSecondYes] != 37 || n[ClassSignIn5] != 78 || len(classes) != 130 {
+		t.Errorf("free %d, second yes %d, sign-in+5 %d, all %d; want 15, 37, 78, 130", n[ClassFree], n[ClassSecondYes], n[ClassSignIn5], len(classes))
 	}
 }
 
@@ -70,7 +70,7 @@ func TestOnlyTheOperatorsOwnKeysAreClosedToTheConsole(t *testing.T) {
 		}
 	}
 	sort.Strings(closed)
-	if strings.Join(closed, ",") != "console.locked_keys,console.login_allow_private_issuer,settings.dir" {
+	if strings.Join(closed, ",") != "console.locked_keys,console.login_allow_private_issuer,console.settings_socket,settings.dir" {
 		t.Errorf("closed: %v", closed)
 	}
 	if ConsoleMayChange("console.login_allow_private_issuer") || ConsoleMayChange("no.such.key") || !ConsoleMayChange("server.read_only") {
