@@ -38,15 +38,15 @@ npm install -g @nevzatcirak/cirak
 
 ## Install with Docker (experimental)
 
-Docker is the first way to run Cirak, and it is **experimental: no image is published yet** (the maintainer says when). With a Docker Engine 26 or later and `docker compose`, three steps take you from nothing to a running Cirak:
+Docker is the first way to run Cirak, and it is **experimental: no image is published yet** (the maintainer says when). With a Docker Engine 26 or later and `docker compose`, three steps take you from nothing to a running Cirak. **Replace `TAG` with the release tag whose notes name your image** (a tag, never `main`: the files must be the ones the image was made with):
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/nevzatcirak/cirak/main/deploy/cirak-container/compose.filtered.yaml -O https://raw.githubusercontent.com/nevzatcirak/cirak/main/deploy/cirak-container/.env.example
-cp .env.example .env && ${EDITOR:-vi} .env    # the image (pinned by digest), your address, your name
+curl -fsSLO https://raw.githubusercontent.com/nevzatcirak/cirak/TAG/deploy/cirak-container/compose.filtered.yaml -O https://raw.githubusercontent.com/nevzatcirak/cirak/TAG/deploy/cirak-container/.env.example
+cp .env.example .env && ${EDITOR:-vi} .env    # the image (pinned by digest), your address, your name, the GitHub organisations projects may come from
 docker compose -f compose.filtered.yaml up -d
 ```
 
-The first start writes the configuration, a connector token and a certificate once; `docker compose -f compose.filtered.yaml logs cirak-init` says what to do next. Workspaces need a rootless Docker daemon (a second compose file adds them). **What is not here yet:** the sign-in page of the console in this way. Read [Cirak in a container](docs/deploy/CIRAK_CONTAINER.md) first: what it is, what a broken Cirak can reach, how to **upgrade** (a new image; `cirak upgrade` inside a container says so) and the way back.
+The first start writes the configuration, a connector token and a certificate once; `docker compose -f compose.filtered.yaml logs cirak-init` says what to do next. **The console** is on your own machine, `https://localhost:8444` (the host's loopback only; your browser warns once about the certificate the first start made): `docker compose -f compose.filtered.yaml logs cirak-console` shows the one-time setup code, and you set your own password with it. Workspaces need a rootless Docker daemon (a second compose file adds them). Read [Cirak in a container](docs/deploy/CIRAK_CONTAINER.md) first: what it is, what a broken Cirak can reach, how to **upgrade** (a new image; `cirak upgrade` inside a container says so) and the way back.
 
 ## First steps
 

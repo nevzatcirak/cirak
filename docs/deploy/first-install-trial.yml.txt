@@ -65,7 +65,7 @@ jobs:
           # No release has the commands the first start needs (`container-init`, `container-health`, `docker-filter`), so the binary is built from this checkout. Everything after the verified download
           # in the Containerfile is the REAL one: the trial's Containerfile is a `fetch` stage made from the binary, then the real file from `FROM ${RUNTIME_IMAGE}` on.
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$TRIAL/ctx/dl/cirak" ./cmd/cirak
-          mkdir -p "$TRIAL/ctx/skel/cirak" "$TRIAL/ctx/skel/filter" "$TRIAL/ctx/skel/config"
+          mkdir -p "$TRIAL/ctx/skel/cirak" "$TRIAL/ctx/skel/filter" "$TRIAL/ctx/skel/config" "$TRIAL/ctx/skel/token" "$TRIAL/ctx/skel/console-run" "$TRIAL/ctx/skel/console-state"
           { printf 'ARG RUNTIME_IMAGE\nFROM scratch AS fetch\nCOPY dl /dl\nCOPY skel /skel\n'; sed -n '/^FROM \${RUNTIME_IMAGE}/,$p' deploy/cirak-container/Containerfile; } > "$TRIAL/Containerfile.trial"
           grep -q '^ENV CIRAK_IN_CONTAINER=1' "$TRIAL/Containerfile.trial"
           docker build -f "$TRIAL/Containerfile.trial" --build-arg "RUNTIME_IMAGE=$RUNTIME_IMAGE" --build-arg CIRAK_VERSION=v0.0.1 -t cirak-trial:one "$TRIAL/ctx"
@@ -143,7 +143,7 @@ jobs:
           c exec -T cirak cirak connect > "$TRIAL/connect.out" 2>&1 || true
           printf '%s\n' "cirak connect" >> "$TRIAL/hand"
           # the token is in a file of the config volume, never printed: `docker cp` reads it without a shell in the image
-          docker cp "$(c ps -q cirak)":/etc/cirak/token - | tar -xO > "$TRIAL/token"
+          docker cp "$(c ps -q cirak)":/etc/cirak-token/token - | tar -xO > "$TRIAL/token"
           chmod 0600 "$TRIAL/token"
           docker cp "$(c ps -q cirak)":/etc/cirak/tls.crt - | tar -xO > "$TRIAL/tls.crt"
           # an initialize call over the private address, pinned to the certificate the first start made: the connector's own way in
@@ -180,7 +180,7 @@ jobs:
           cd "$TRIAL/way"
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
           sum() { docker cp "$(c ps -q cirak)":"$1" - | tar -xO | sha256sum; }
-          before="$(sum /etc/cirak/token)$(sum /etc/cirak/config.json)"
+          before="$(sum /etc/cirak-token/token)$(sum /etc/cirak/config.json)"
           docker build -f "$TRIAL/Containerfile.trial" --build-arg "RUNTIME_IMAGE=$RUNTIME_IMAGE" --build-arg CIRAK_VERSION=v0.0.2 -t cirak-trial:two "$TRIAL/ctx"
           docker tag cirak-trial:two 127.0.0.1:5000/cirak:two
           docker push -q 127.0.0.1:5000/cirak:two
@@ -190,7 +190,7 @@ jobs:
           printf '%s\n' "edit CIRAK_IMAGE in .env" "docker compose pull && docker compose up -d" >> "$TRIAL/hand"
           c pull --ignore-buildable -q || true
           c up -d --wait --wait-timeout 120
-          after="$(sum /etc/cirak/token)$(sum /etc/cirak/config.json)"
+          after="$(sum /etc/cirak-token/token)$(sum /etc/cirak/config.json)"
           [ "$before" = "$after" ]
           # the container says what an upgrade is instead of replacing its binary
           if c exec -T cirak cirak upgrade > "$TRIAL/upgrade.out" 2>&1; then echo "cirak upgrade inside the container exited 0" >&2; exit 1; fi
