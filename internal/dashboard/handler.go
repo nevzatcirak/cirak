@@ -208,6 +208,7 @@ func routes(src Source, opts Options) []Route {
 		{Path: profilesPrefix, Methods: getHead, Handler: d.profilesHandler(true), Prefix: true, Data: true},
 		{Path: settingsRoute, Methods: getHead, Handler: d.settingsHandler(), Data: true},
 		{Path: settingsKeysRoute, Methods: getHead, Handler: d.settingsKeysHandler(), Data: true},
+		{Path: accountRoute, Methods: getHead, Handler: d.accountHandler(), Data: true},
 		{Path: publishingRoute, Methods: getHead, Handler: d.publishingHandler(), Data: true},
 		{Path: projectsRoute, Methods: getHead, Handler: d.projectsHandler(false), Data: true},
 		{Path: projectsPrefix, Methods: getHead, Handler: d.projectsHandler(true), Prefix: true, Data: true},

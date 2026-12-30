@@ -303,6 +303,16 @@ func durWords(ms int64) string {
 	return strconv.FormatInt(m/60, 10) + " h " + strconv.FormatInt(m%60, 10) + " min"
 }
 
+// runWords is how long a run has worked, for the right of a row ("14 min", "1 h 5 min"): "" when the start is not known, is in the future, is under a minute ago (a page that says "0 min" says
+// nothing) or is more than a day ago (a start that old is a stale reading, not a run), and the row keeps its word "Working" (HOME-MINUTES).
+func runWords(started, now time.Time) string {
+	d := now.Sub(started)
+	if started.IsZero() || d < time.Minute || d > 24*time.Hour {
+		return ""
+	}
+	return durWords(d.Milliseconds())
+}
+
 // workingFor says how long an open run has worked: "Working for 14 minutes".
 func workingFor(started, now time.Time) string {
 	if started.IsZero() || now.Before(started) {
@@ -324,4 +334,20 @@ func agentCount(n int, one, many string) string {
 		return "1 " + one
 	}
 	return strconv.Itoa(n) + " " + many
+}
+
+// agentWorkFromLast is the work of an agent of a stopped workspace, from the words read on the host: what it was asked (never the fixed bootstrap prompt) and what it said last, cleaned and cut as
+// a session's are. nil when neither is left after cleaning.
+func (d *dash) agentWorkFromLast(l AgentLast) *agentWork {
+	w := &agentWork{}
+	if strings.TrimSpace(l.Answer) != "" {
+		w.Answer = d.agentAnswer(l.Answer)
+	}
+	if a := strings.TrimSpace(l.Asked); a != "" && !strings.HasPrefix(a, strings.TrimSpace(bootstrapPromptText)) {
+		w.Asked = d.agentAnswer(a)
+	}
+	if w.Answer == "" && w.Asked == "" {
+		return nil
+	}
+	return w
 }

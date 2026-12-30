@@ -10,3 +10,14 @@ The maintainer approved these screens on 2026-12-28. Files: `Main` (home, phone)
 - **Words:** what a person knows ("Working for 14 minutes"), never `Guard: Held`, `Lifecycle root`, an em dash for a missing value. A value that is not known is not shown.
 - **The console acts, it does not talk with agents** (D174).
 - The pages are static examples with invented content; the real ones stay server-rendered under the present CSP.
+
+## Approved on 2026-12-30 (D199, D200)
+
+- `F-Home`, `F-Desktop`: Home when nothing waits. Never an empty page: the state of the server, what finished last (with its day), one sentence to start work from Chat, the agents that can go on. When something waits, `Main` and `A-Desktop` stay as they are.
+- `F-Account`: who is signed in. The name and the initials stand at the top right of Home on a phone and of every page on a desktop, and open this page. A person has a square with initials, never a face (faces are the agents').
+- `F-Settings`, `F-Settings-Desktop`, `F-Agents`, `F-Apply`: the console is the place where Cirak is set up. Each row opens a page that can be changed and saved.
+- `F-Publishing`, `F-Key`, `F-Key-None`, `F-Key-Project`, `F-Key-Clone`: the GitHub page says first what is set. The boxes for a key come only after Replace or Add. A private project that cannot be read says so and leads to the key that is missing. A project publishes with the common key unless it has a key of its own.
+- `F-Danger`, `F-Danger-Yes`: settings that open more ask for a fresh sign-in, and come back by themselves without your "it still works" within 5 minutes.
+- `G-Agent`, `G-Agent-New`: an agent's page says its project and workspace, the job it was given, what it said last and why it has its name. `G-Workspaces-Desktop`: workspaces by project as a table on a desktop; on a phone the same rows stand below each other.
+- `G-Work`: where an agent stands with its work: not committed, committed but not on GitHub, on GitHub. The shortest true one of the three stands on the agent's page, on the project page when something is not saved, and on the page that archives it.
+- `G-Project`: who works where and on what; nothing about archiving on it but one row. `G-Cleanup`, `G-Archive`, `G-Archived`, `G-Archived-One`: archiving is a page of its own that says what is kept and what is gone, for one agent or several; the page is the second yes, nothing is typed. The work of archived agents is found, downloaded and deleted there; it is never deleted by itself unless the owner says so.

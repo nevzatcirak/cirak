@@ -118,7 +118,7 @@ func TestConfigCheckReportsTheWorkspaceSettings(t *testing.T) {
 	out.Reset()
 	rep = &report{out: &out}
 	checkWorkspace(rep, wsEnv(t, wsTplFile, "-", map[string]string{"CIRAK_WORKSPACE_PROVIDER": "kubernetes"}), os.Geteuid())
-	if rep.refused != 1 || !strings.Contains(out.String(), "K1") {
+	if rep.refused != 1 || !strings.Contains(out.String(), "required with workspace.provider kubernetes") { // K8S-6 opened it; alone it misses its keys
 		t.Fatalf("kubernetes: refused %d: %q", rep.refused, out.String())
 	}
 }

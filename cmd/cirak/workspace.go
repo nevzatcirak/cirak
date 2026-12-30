@@ -29,6 +29,10 @@ type workspaceDeps struct {
 	hostMeminfo func() ([]byte, error)
 	// hostDiskTotal reads the size of the state directory's file system (SPLIT-1); nil is statfs. Only a test sets it.
 	hostDiskTotal func(dir string) (uint64, error)
+	// serviceAccount and clusterEnv are the kubernetes runtime's seams (K8S-6): the directory of the pod's service account (empty: the kubelet's) and the cluster's address variables
+	// (nil: the process's environment).
+	serviceAccount string
+	clusterEnv     map[string]string
 }
 
 func prodWorkspaceDeps() workspaceDeps { return workspaceDeps{fs: docker.OSFS(), procNet: prodProcNet} }
@@ -89,7 +93,18 @@ func workspaceStartupFull(env func(string) string, uid int, d workspaceDeps) (wo
 	// review #1518 P2-2: only the single-user Claude mode takes the workspace router; a two-user Claude run would start on the host while the Bridge believes it is in a
 	// container, so the combination is refused (fail closed) (D95 item 4: the first live run uses single_user inside the container; the worker profile in a container is a later step).
 	if m, merr := claudeModeOf(env); merr == nil && m == claudeModeTwoUser && env("CIRAK_CLAUDE_COMMAND") != "" {
-		return workspace.Settings{}, nil, errors.New("workspace.provider docker needs harness.claude.mode single_user when Claude Code is on: the two-user mode would run on the host, not in the workspace (D95 item 4)")
+		return workspace.Settings{}, nil, errors.New("workspace.provider " + s.Provider + " needs harness.claude.mode single_user when Claude Code is on: the two-user mode would run on the host, not in the workspace (D95 item 4)")
+	}
+	if s.Provider == "kubernetes" {
+		// K8S-6 (task #2660, ADR-038 A16): none of the Docker daemon's checks (its socket, the access lists, the pinned 0710 state directory, OpenCode's user on this host): Cirak runs in
+		// its own pod and the workspaces' files are on their claims. The overlaps and the default template are checked as for Docker.
+		if err := stateDirOverlaps(env, s.StateDir); err != nil {
+			return workspace.Settings{}, nil, err
+		}
+		if err := workspace.CheckDefaultTemplate(s, ts); err != nil {
+			return workspace.Settings{}, nil, err
+		}
+		return s, ts, nil
 	}
 	daemon, err := daemonOf(d, s, uint32(uid))
 	if err != nil {
@@ -103,15 +118,10 @@ func workspaceStartupFull(env func(string) string, uid int, d workspaceDeps) (wo
 	if err := docker.CheckStateDir(d.fs, s.StateDir, daemon, uint32(uid)); err != nil {
 		return workspace.Settings{}, nil, errors.New("workspace.state_dir: it exists but is not the Bridge's directory with mode 0710 and exactly one access-list entry, the daemon's user with --x (the setfacl line of the W7 runbook, step 2.2)")
 	}
-	if ov := env(envOverlayDir); ov != "" && nestedOrSame(s.StateDir, ov) {
-		return workspace.Settings{}, nil, errors.New("workspace.state_dir must be a directory of its own: it is the overlay directory (" + envOverlayDir + "), or one of them is inside the other, and both take overlay.lock")
-	}
 	// #1668 P3-1 (task #1694): the per-call check fences only what is under the state directory, so an approved root that is it, contains it or lies inside it would let host
-	// sessions see the workspace trees: refused here.
-	for _, r := range splitList(env("CIRAK_ALLOWED_ROOTS"), string(os.PathListSeparator)) {
-		if r != "" && nestedOrSame(s.StateDir, r) {
-			return workspace.Settings{}, nil, errors.New("workspace.state_dir must not overlap an approved root (CIRAK_ALLOWED_ROOTS): " + r + " is the state directory, contains it or lies inside it, and host sessions there would see the workspaces")
-		}
+	// sessions see the workspace trees: refused here (stateDirOverlaps).
+	if err := stateDirOverlaps(env, s.StateDir); err != nil {
+		return workspace.Settings{}, nil, err
 	}
 	base := env("OPENCODE_URL")
 	if base == "" {
@@ -131,6 +141,19 @@ func workspaceStartupFull(env func(string) string, uid int, d workspaceDeps) (wo
 
 // resolveExisting resolves the links of the longest existing prefix of p and keeps the rest as written (review #1162 F6): a directory that does not exist yet is compared by where it
 // would be, and two spellings of one directory are one directory.
+// stateDirOverlaps refuses a state directory that is the overlay directory or an approved root, or nested with one of them.
+func stateDirOverlaps(env func(string) string, state string) error {
+	if ov := env(envOverlayDir); ov != "" && nestedOrSame(state, ov) {
+		return errors.New("workspace.state_dir must be a directory of its own: it is the overlay directory (" + envOverlayDir + "), or one of them is inside the other, and both take overlay.lock")
+	}
+	for _, r := range splitList(env("CIRAK_ALLOWED_ROOTS"), string(os.PathListSeparator)) {
+		if r != "" && nestedOrSame(state, r) {
+			return errors.New("workspace.state_dir must not overlap an approved root (CIRAK_ALLOWED_ROOTS): " + r + " is the state directory, contains it or lies inside it, and host sessions there would see the workspaces")
+		}
+	}
+	return nil
+}
+
 func resolveExisting(p string) string {
 	p = filepath.Clean(p)
 	var rest []string
@@ -184,6 +207,11 @@ func checkWorkspaceWith(rep *report, env func(string) string, uid int, d workspa
 		checkWorkspaceProfiles(rep, env, ts, s.ProfileGate)
 		dockerModeLine(rep, s)
 		rep.ok("workspace provider docker (every check passed; the Bridge builds the provider for Claude Code, OpenCode per workspace is refused until WIRE-2)")
+		return
+	}
+	if s.Provider == "kubernetes" {
+		defaultTemplateLines(rep, s)
+		rep.ok("workspace provider kubernetes (every check passed; the Bridge builds the provider for Claude Code from the pod's service account; OpenCode, the console's workspace pages and publishing are Docker's only)")
 		return
 	}
 	if s.TemplatesFile != "" {
