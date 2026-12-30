@@ -101,6 +101,61 @@ func services(m map[string]string) map[string]bool {
 	return out
 }
 
+// FIX-2672 (D204, DQ-DOCKER6-KEY answered): the console has a certificate and key of its own and cannot read the Bridge's: the Bridge's key lives in the same volume as the token (mounted into the first
+// start and the Bridge only), the console's pair in the configuration volume the console reads, and the two files are different files.
+func TestTheConsoleHasItsOwnKeyAndCannotReadTheBridgesAndTheHealthCheckPinsTheBridgesCertificate(t *testing.T) {
+	m, _ := filteredScalars(t)
+	flag := func(file, name string) string {
+		fm, err := parseComposeSubset(read(t, file))
+		if err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		cmd := listValues(fm, "services.cirak-init.command")
+		for i := 0; i+1 < len(cmd); i++ {
+			if cmd[i] == name {
+				return cmd[i+1]
+			}
+		}
+		t.Fatalf("%s: no %s in the first start's command", file, name)
+		return ""
+	}
+	for _, file := range composeFilesOfTheFirstWay() {
+		bridgeKey, bridgeCert := flag(file, "--tls-key"), flag(file, "--tls-cert")
+		conKey, conCert := flag(file, "--console-tls-key"), flag(file, "--console-tls-cert")
+		if bridgeKey == conKey || bridgeCert == conCert {
+			t.Errorf("%s: the console and the Bridge share a file (%s, %s)", file, bridgeKey, conKey)
+		}
+		bv, _ := mountOf(m, "cirak-init", bridgeKey)
+		cv, _ := mountOf(m, "cirak-init", conKey)
+		if bv == "" || cv == "" || bv == cv {
+			t.Errorf("%s: the Bridge's key is in volume %q and the console's in %q: they must be in two volumes", file, bv, cv)
+		}
+		// no service but the Bridge and the first start mounts the Bridge's key's volume
+		for svc := range services(m) {
+			if svc == "cirak" || svc == "cirak-init" {
+				continue
+			}
+			if n, _ := mountOf(m, svc, bridgeKey); n != "" {
+				t.Errorf("%s: %s can see the Bridge's key (volume %q)", file, svc, n)
+			}
+		}
+		// the console reads its own pair, and the Bridge's health check pins the Bridge's certificate
+		if n, mode := mountOf(m, "cirak-console", conKey); n != cv || mode != "ro" {
+			t.Errorf("%s: the console's mount of its key: %q %q, want %q ro", file, n, mode, cv)
+		}
+		hc := listValues(m, "services.cirak.healthcheck.test")
+		got := ""
+		for i := 0; i+1 < len(hc); i++ {
+			if hc[i] == "--cert" {
+				got = hc[i+1]
+			}
+		}
+		if got != bridgeCert {
+			t.Errorf("%s: the health check pins %q, the Bridge's certificate is %q", file, got, bridgeCert)
+		}
+	}
+}
+
 func TestNoServiceOfTheFirstWayAddsACapabilityOrIsPrivileged(t *testing.T) {
 	for _, f := range composeFilesOfTheFirstWay() {
 		src := read(t, f)

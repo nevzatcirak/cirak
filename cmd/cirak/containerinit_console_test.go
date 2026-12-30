@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -19,7 +20,7 @@ import (
 
 func consoleArgs(c *ci, extra ...string) []string {
 	a := []string{"--with-console", "--console-listen", "10.30.0.3:8444", "--console-dir", filepath.Join(c.dir, "run"), "--console-password-dir", filepath.Join(c.dir, "pw"),
-		"--gate-secret-file", filepath.Join(c.dir, "gate.secret"), "--projects-dir", filepath.Join(c.dir, "projects"), "--remote-allow", "nevzatcirak,shyntr"}
+		"--gate-secret-file", filepath.Join(c.dir, "gate.secret"), "--console-tls-cert", filepath.Join(c.dir, "console-tls.crt"), "--console-tls-key", filepath.Join(c.dir, "console-tls.key"), "--projects-dir", filepath.Join(c.dir, "projects"), "--remote-allow", "nevzatcirak,shyntr"}
 	return c.args(append(a, extra...)...)
 }
 
@@ -87,19 +88,41 @@ func TestTheFirstStartWritesTheConsolePartTheSecretAndTheDirectoriesOnlyWhenAske
 			t.Errorf("%s: %v %v, want %v", p, fi, err, want)
 		}
 	}
-	// the certificate is for both addresses and for localhost, so a browser on the host can be sent to the console
-	blk, _ := pem.Decode(readAll(t, filepath.Join(c.dir, "tls.crt")))
+	// FIX-2672 (D204): two pairs. The Bridge's certificate names the Bridge's address only; the console's names the console's address, the host's loopback and localhost; the console's configuration
+	// points at its own pair, and the Bridge's key is not the console's.
+	bridge := certOf(t, readAll(t, filepath.Join(c.dir, "tls.crt")))
+	if len(bridge.IPAddresses) != 1 || bridge.IPAddresses[0].String() != "10.30.0.2" || len(bridge.DNSNames) != 0 {
+		t.Errorf("the Bridge's certificate names: ips %v dns %v", bridge.IPAddresses, bridge.DNSNames)
+	}
+	con2 := certOf(t, readAll(t, filepath.Join(c.dir, "console-tls.crt")))
+	have := map[string]bool{}
+	for _, ip := range con2.IPAddresses {
+		have[ip.String()] = true
+	}
+	if !have["10.30.0.3"] || !have["127.0.0.1"] || have["10.30.0.2"] || len(con2.DNSNames) != 1 || con2.DNSNames[0] != "localhost" {
+		t.Errorf("the console's certificate names: ips %v dns %v", con2.IPAddresses, con2.DNSNames)
+	}
+	if con["tls_cert"] != filepath.Join(c.dir, "console-tls.crt") || con["tls_key"] != filepath.Join(c.dir, "console-tls.key") {
+		t.Errorf("the console's configuration does not point at its own pair: %v %v", con["tls_cert"], con["tls_key"])
+	}
+	if string(readAll(t, filepath.Join(c.dir, "tls.key"))) == string(readAll(t, filepath.Join(c.dir, "console-tls.key"))) {
+		t.Error("the console and the Bridge have the same key")
+	}
+	for p, want := range map[string]os.FileMode{"console-tls.key": 0o600, "console-tls.crt": 0o640} {
+		if fi, err := os.Stat(filepath.Join(c.dir, p)); err != nil || fi.Mode().Perm() != want {
+			t.Errorf("%s: %v %v, want %v", p, fi, err, want)
+		}
+	}
+}
+
+func certOf(t *testing.T, pemBytes []byte) *x509.Certificate {
+	t.Helper()
+	blk, _ := pem.Decode(pemBytes)
 	cert, err := x509.ParseCertificate(blk.Bytes)
 	if err != nil {
 		t.Fatal(err)
 	}
-	have := map[string]bool{}
-	for _, ip := range cert.IPAddresses {
-		have[ip.String()] = true
-	}
-	if !have["10.30.0.2"] || !have["10.30.0.3"] || !have["127.0.0.1"] || len(cert.DNSNames) != 1 || cert.DNSNames[0] != "localhost" {
-		t.Errorf("certificate names: ips %v dns %v", cert.IPAddresses, cert.DNSNames)
-	}
+	return cert
 }
 
 func readAll(t *testing.T, p string) []byte {
@@ -183,10 +206,14 @@ func TestTheConsoleAndProjectsFlagsAreRefusedWhenIncompleteOrWrong(t *testing.T)
 		"an e-mail that is not local@domain":               func(c *ci) []string { return append(base(c), "--console-email", "nobody") },
 		"a principal that is not a login":                  func(c *ci) []string { return replaceArg(base(c), "--principal", "ow ner") },
 		// FIX-DOCKER6 P3-3: every path must be clean as it stands (the rule `Clean(v) != v` is pinned by each of these)
-		"an unclean projects dir (dot dot)":  func(c *ci) []string { return replaceArg(base(c), "--projects-dir", c.dir+"/a/../projects") },
-		"an unclean console dir (double /)":  func(c *ci) []string { return replaceArg(base(c), "--console-dir", c.dir+"//run") },
-		"a password dir with a trailing /":   func(c *ci) []string { return replaceArg(base(c), "--console-password-dir", c.dir+"/pw/") },
-		"a gate secret path with a dot part": func(c *ci) []string { return replaceArg(base(c), "--gate-secret-file", c.dir+"/./gate.secret") },
+		"an unclean projects dir (dot dot)":         func(c *ci) []string { return replaceArg(base(c), "--projects-dir", c.dir+"/a/../projects") },
+		"an unclean console dir (double /)":         func(c *ci) []string { return replaceArg(base(c), "--console-dir", c.dir+"//run") },
+		"a password dir with a trailing /":          func(c *ci) []string { return replaceArg(base(c), "--console-password-dir", c.dir+"/pw/") },
+		"no console certificate":                    func(c *ci) []string { return dropArg(base(c), "--console-tls-cert") },
+		"no console key":                            func(c *ci) []string { return dropArg(base(c), "--console-tls-key") },
+		"the console's key is the Bridge's":         func(c *ci) []string { return replaceArg(base(c), "--console-tls-key", c.dir+"/tls.key") },
+		"the console's certificate is the Bridge's": func(c *ci) []string { return replaceArg(base(c), "--console-tls-cert", c.dir+"/tls.crt") },
+		"a gate secret path with a dot part":        func(c *ci) []string { return replaceArg(base(c), "--gate-secret-file", c.dir+"/./gate.secret") },
 		// FIX-DOCKER6 P3-1: a file whose directory does not exist is refused BEFORE the token, the certificate or the key is written
 		"a gate secret in a directory that is not there": func(c *ci) []string { return replaceArg(base(c), "--gate-secret-file", c.dir+"/nodir/gate.secret") },
 	}
@@ -247,16 +274,40 @@ func TestTheSecondFirstStartChangesNothingAndTheRenewalKeepsBothAddresses(t *tes
 	if string(readAll(t, filepath.Join(c.dir, "gate.secret"))) != string(before) {
 		t.Error("the second first start made a new secret")
 	}
+	oldBridge, oldConsole := readAll(t, filepath.Join(c.dir, "tls.crt")), readAll(t, filepath.Join(c.dir, "console-tls.crt"))
 	if code, _, e := c.run([]string{"--config", filepath.Join(c.dir, "config.json"), "--renew-cert"}); code != 0 {
 		t.Fatal(e)
 	}
-	blk, _ := pem.Decode(readAll(t, filepath.Join(c.dir, "tls.crt")))
-	cert, _ := x509.ParseCertificate(blk.Bytes)
+	if string(readAll(t, filepath.Join(c.dir, "tls.crt"))) == string(oldBridge) || string(readAll(t, filepath.Join(c.dir, "console-tls.crt"))) == string(oldConsole) {
+		t.Error("the renewal did not renew both pairs")
+	}
+	for _, pair := range [][2]string{{"tls.crt", "tls.key"}, {"console-tls.crt", "console-tls.key"}} {
+		if _, err := tls.X509KeyPair(readAll(t, filepath.Join(c.dir, pair[0])), readAll(t, filepath.Join(c.dir, pair[1]))); err != nil {
+			t.Errorf("%s and %s are not a pair after the renewal: %v", pair[0], pair[1], err)
+		}
+	}
+	bridge := certOf(t, readAll(t, filepath.Join(c.dir, "tls.crt")))
+	con := certOf(t, readAll(t, filepath.Join(c.dir, "console-tls.crt")))
+	if len(bridge.IPAddresses) != 1 || bridge.IPAddresses[0].String() != "10.30.0.2" || len(bridge.DNSNames) != 0 {
+		t.Errorf("after the renewal the Bridge's certificate names: ips %v dns %v", bridge.IPAddresses, bridge.DNSNames)
+	}
 	have := map[string]bool{}
-	for _, ip := range cert.IPAddresses {
+	for _, ip := range con.IPAddresses {
 		have[ip.String()] = true
 	}
-	if !have["10.30.0.2"] || !have["10.30.0.3"] || len(cert.DNSNames) != 1 {
-		t.Errorf("after the renewal: ips %v dns %v", cert.IPAddresses, cert.DNSNames)
+	if !have["10.30.0.3"] || !have["127.0.0.1"] || have["10.30.0.2"] || len(con.DNSNames) != 1 {
+		t.Errorf("after the renewal the console's certificate names: ips %v dns %v", con.IPAddresses, con.DNSNames)
 	}
+}
+
+func dropArg(a []string, name string) []string {
+	var out []string
+	for i := 0; i < len(a); i++ {
+		if a[i] == name {
+			i++
+			continue
+		}
+		out = append(out, a[i])
+	}
+	return out
 }
