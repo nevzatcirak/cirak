@@ -125,6 +125,9 @@ func TestAKubernetesSeedThatIsRefusedKeepsItsWordAndStaysCopying(t *testing.T) {
 	if ok, _ := sd.seeded(dir); ok {
 		t.Error("seeded")
 	}
+	if never, err := sd.neverStarted(context.Background(), k8sWS); err != nil || never {
+		t.Errorf("a seed that began is begun again: %v %v", never, err)
+	}
 	f.seedFn = func(string, string) error { return errors.New("the stream broke") }
 	if err := sd.seed(context.Background(), seed.Request{Dir: dir, Source: "/clones/p"}); !errors.As(err, &se) || se.Reason != seed.ReasonFailed {
 		t.Errorf("another error: %v", err)
@@ -146,5 +149,18 @@ func TestTheProjectSeederOfAKubernetesRuntimeIsTheStream(t *testing.T) {
 	}
 	if ok, err := sd.seeded("/state/" + k8sWS); err != nil || ok {
 		t.Errorf("%v %v", ok, err)
+	}
+	// a seed without an agent is layout 1: the repository is /work itself
+	f := &fakePodSeed{}
+	st2 := k8sSeedStore(t)
+	sd2 := kubeSeeder(st2, f, 1<<20, "/state", nil)
+	if err := sd2.seed(context.Background(), seed.Request{Dir: "/state/" + k8sWS, Source: "/clones/p"}); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := sd2.layout("/state/" + k8sWS); err != nil || l != 1 {
+		t.Errorf("layout %d %v", l, err)
+	}
+	if a, _ := sd2.agents("/state/" + k8sWS); len(a) != 0 || strings.Join(f.calls, "|") != "start "+k8sWS+"|seed "+k8sWS+" /clones/p " {
+		t.Errorf("agents %q calls %q", a, f.calls)
 	}
 }
