@@ -52,19 +52,19 @@ func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspa
 		p.lines, p.allow = publish.NewLinesReader(pw.cfg.RegistryDir, publish.MergeTokenReader(func() publish.Config { return cfg }), publish.NewGitHub()), pw.cfg.RemoteAllow
 	}
 	p.archiveOn = agentArchiveOn(env, rt)
-	if rt.Provider() != nil && rt.Registry() != nil {
+	if u := useReaderOf(rt.Provider()); u != nil && rt.Registry() != nil {
 		p.use = func(ctx context.Context, project string) (dashboard.ProjectUse, error) {
-			return projectUse(ctx, project, rt.templates, rt.Registry().List, rt.Provider().Usage)
+			return projectUse(ctx, project, rt.templates, rt.Registry().List, u.Usage)
 		}
 	}
-	if prov, reg := rt.Provider(), rt.Registry(); prov != nil && reg != nil { // CHANGED-LINES-2: the agent's own copy, read in its container, never started for it
-		p.own = prov.AgentLines
+	if lines, reg := agentLinesOf(rt.Provider()), rt.Registry(); lines != nil && reg != nil { // CHANGED-LINES-2: the agent's own copy, read in its container, never started for it
+		p.own = lines.AgentLines
 		p.owner = func(ctx context.Context, id workspace.ID) (string, bool) {
 			rec, err := reg.Get(ctx, id)
 			return rec.Binding.Project, err == nil && rec.Binding.Project != ""
 		}
 	}
-	if ens, prov := rt.Ensurer(), rt.Provider(); ens != nil && prov != nil { // SHARE-2: the agents of each project's workspaces
+	if ens, prov := rt.Ensurer(), agentRunningOf(rt.Provider()); ens != nil && prov != nil { // SHARE-2: the agents of each project's workspaces
 		p.workspaces = func(ctx context.Context, project string) []dashboard.ProjectWorkspaceRow {
 			return ens.projectWorkspaces(ctx, project, prov.AgentRunning)
 		}

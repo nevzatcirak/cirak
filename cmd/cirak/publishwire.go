@@ -255,7 +255,7 @@ func checkPublish(env func(string) string, uid int, pw *projectsWiring, rt *work
 	switch {
 	case pw == nil || pw.cfg == nil || pw.reg == nil:
 		return errors.New("publish.enabled is set but the projects service is not configured")
-	case rt == nil || rt.Provider() == nil || rt.Registry() == nil:
+	case rt == nil || bundlerOf(rt.Provider()) == nil || rt.Registry() == nil:
 		return errors.New(publishNoRuntimeSentence)
 	}
 	return checkPublishRules(env, uid, pw.cfg)
@@ -420,7 +420,7 @@ func installPublish(env func(string) string, s *mcp.Server, pw *projectsWiring, 
 		return fmt.Errorf("publish: the registry directory: %w", err)
 	}
 	cfg := publishConfig(env, pw.cfg)
-	pub := publish.New(func() publish.Config { return cfg }, rt.Provider(), git, slog.Default())
+	pub := publish.New(func() publish.Config { return cfg }, bundlerOf(rt.Provider()), git, slog.Default())
 	pub.UseGitHub(gh) // PUB-2: the two pull request calls to api.github.com
 	ad := &publishAdapter{pub: pub, reg: pw.reg, allow: pw.cfg.RemoteAllow, recs: rt.Registry().List}
 	s.Projects.Publisher = ad
