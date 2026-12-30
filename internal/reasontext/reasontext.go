@@ -133,7 +133,7 @@ func diskFull(d *Detail) string {
 func quota(d *Detail) string {
 	switch {
 	case d != nil && d.Quota == QuotaCount && d.Max > 0:
-		return fmt.Sprintf("the host already has %d workspaces, the most it may have (the lifecycle file's max_workspaces is %d). To go on: delete a workspace you no longer need (export what you want first), or have the operator raise max_workspaces in the lifecycle file. Nothing was made", d.Count, d.Max)
+		return fmt.Sprintf("this server already has %d workspaces, running and stopped, the most it has room for (the lifecycle file's max_workspaces is %d). This is the server's limit, not the project's own number of workspaces (that one is on the project's page in the Cirak console). To go on: remove a workspace you no longer need on the Cirak console's Workspaces page (export what you want first), or have the operator raise max_workspaces in the lifecycle file. Nothing was made", d.Count, d.Max)
 	case d != nil && d.Quota == QuotaStarts:
 		n := "as many workspaces as"
 		if d.Max > 0 {

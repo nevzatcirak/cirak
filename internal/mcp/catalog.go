@@ -67,6 +67,8 @@ type CatalogProject struct {
 	State string `json:"state"`
 	// Workspaces are the project's workspaces with their agents (SHARE-1, ADR-022 A2 section 6): only for a bound project. Until named workspaces (A2 slice 2) there is one, `main`.
 	Workspaces []CatalogWorkspace `json:"workspaces,omitempty"`
+	// Room is the room of the project's next session (ROOM, D222); absent when not known.
+	Room *ProjectRoom `json:"room,omitempty"`
 }
 
 // CatalogWorkspace is one workspace of a project: its name and state word, and its agents.
@@ -206,6 +208,15 @@ type Catalog struct {
 	Unavailable []Unavailable     `json:"unavailable,omitempty"`
 	NextOffset  *int              `json:"next_offset,omitempty"`
 	Aggregates  CatalogAggregates `json:"aggregates"`
+	// Room is the server's room for workspaces and its workspaces (ROOM, D222), read only: absent when not known.
+	Room *CatalogRoom `json:"room,omitempty"`
+}
+
+// CatalogRoom is the server's workspaces against max_workspaces (this server's limit; a project's own number is its room's `project`), and every workspace this caller may see,
+// the ones that sleep longest first. Nothing here removes a workspace: that is the person's, on the console's Workspaces page.
+type CatalogRoom struct {
+	Workspaces RoomCount      `json:"workspaces"`
+	List       []WorkspaceRow `json:"list"`
 }
 
 var catalogStates = []string{"idle", "running", "waiting_for_permission", "unknown"}
@@ -384,7 +395,16 @@ func (s *Server) catalogCall(ctx context.Context, a args) (any, error) {
 				// LIVE-2 (task #2120): a bound project's workspaces and agents (SHARE-1, SPLIT-1), each word checked again here; the rebuild dropped them, so Chat never saw them
 				cp.Workspaces = CleanCatalogProject(CatalogProject{Workspaces: p.Workspaces}).Workspaces
 			}
+			cp.Room = s.projectRoom(ctx, p.Name)
 			out.Projects = append(out.Projects, cp)
+		}
+	}
+	if sr := s.serverRoom(ctx); sr != nil {
+		if rows, ok := s.visibleRows(ctx); ok {
+			if len(rows) > maxCatalogRows {
+				rows = rows[:maxCatalogRows]
+			}
+			out.Room = &CatalogRoom{Workspaces: *sr, List: rows}
 		}
 	}
 	if end < len(matched) {

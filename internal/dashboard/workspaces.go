@@ -52,6 +52,8 @@ type WorkspacesModel struct {
 	Now  time.Time
 	// ActionsOn says the console's workspaces socket is on, so that the pages may offer Start and Stop (STOP-BTN, task #2123).
 	ActionsOn bool
+	// Limit is the server's max_workspaces (ROOM, D222): the list says "8 of 24" at the top. 0: not known, no count.
+	Limit int
 }
 
 // WorkspacesSource is the read-only reader of the workspace pages. Its method set is one read, pinned by a test.
@@ -258,6 +260,7 @@ type wsPage struct {
 	ProfileHref string
 	Script      bool // a button of Start or Stop is on the page: it loads dashboard-wsactions.js (STOP-BTN)
 	ActionsOn   bool
+	RoomText    string // ROOM (D222): "8 of 24: ...", the server's workspaces against its limit; empty when the limit is not known
 }
 
 type wsOne struct {
@@ -348,6 +351,7 @@ func (d *dash) workspacesHandler(one bool) http.Handler {
 				now = time.Now()
 			}
 			rows := m.Rows
+			v.RoomText = workspaceRoomText(len(rows), m.Limit)
 			if len(rows) > maxWorkspaceRows {
 				v.More = len(rows) - maxWorkspaceRows
 				v.MoreText = fmt.Sprintf("%d more workspaces are not listed.", v.More)
@@ -510,9 +514,11 @@ var workspacesTemplate = template.Must(template.Must(template.New("ws").Parse(`{
 {{end}}</div>
 {{end}}
 {{else if .Empty}}<h1 id="h-main">Workspaces</h1>
-<div class="card"><div class="state"><h2>No workspace yet.</h2><p>A workspace is a container where an agent works on one repository. Creating one from the console is not available yet; ask Chat to open a repository.</p></div></div>
+{{if .RoomText}}<p class="label" id="ws-room">{{.RoomText}}</p>
+{{end}}<div class="card"><div class="state"><h2>No workspace yet.</h2><p>A workspace is a container where an agent works on one repository. Creating one from the console is not available yet; ask Chat to open a repository.</p></div></div>
 {{else}}<h1 id="h-main">Workspaces</h1>
-{{range .Cards}}<div class="card ws-card">
+{{if .RoomText}}<p class="label" id="ws-room">{{.RoomText}}</p>
+{{end}}{{range .Cards}}<div class="card ws-card">
 <h2><a href="{{.Href}}">{{.Name}}</a></h2>
 {{if .InProject}}<p class="label">{{.InProject}}</p>{{else}}<p class="label"><code>{{.ID}}</code></p>{{end}}
 <p><span class="{{.State.Class}}">{{.State.Label}}</span> {{.Used}}</p>
@@ -626,4 +632,15 @@ func byteText(n int64) string {
 		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
 	}
 	return fmt.Sprintf("%d bytes", n)
+}
+
+// workspaceRoomText is the server's workspaces against its limit (ROOM, D222), said as the server's limit, not a project's: "" when the limit is not known.
+func workspaceRoomText(n, limit int) string {
+	if limit < 1 || limit > 64 || n < 0 {
+		return ""
+	}
+	if n >= limit {
+		return fmt.Sprintf("%d of %d: this server is full, no new workspace can be made until one is removed (the operator sets the limit, max_workspaces in the lifecycle file). A project's own number of workspaces is on its page.", n, limit)
+	}
+	return fmt.Sprintf("%d of %d: this server has room for %d workspaces, running and stopped (the operator sets it, max_workspaces in the lifecycle file). A project's own number of workspaces is on its page.", n, limit, limit)
 }

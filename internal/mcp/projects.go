@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"github.com/nevzatcirak/cirak/internal/access"
 	"github.com/nevzatcirak/cirak/internal/projects"
 )
@@ -28,6 +29,8 @@ type ProjectsConfig struct {
 	// Instructions enables the ADR-033 S4 instructions words and the first-execution preamble. Nil leaves get_session, get_repository and send_prompt
 	// unchanged.
 	Instructions InstructionsRegistry
+	// Room is the server's and each project's room for a workspace (ROOM, D222). Nil: the answers carry no room.
+	Room RoomSource
 }
 
 // ProjectView is one listed project: the registry entry only. It carries no path, no URL and no credential reference.
@@ -40,20 +43,23 @@ type ProjectView struct {
 	CreatedAt         string   `json:"created_at"`
 	// Steps is the state of each harness after the clone (ADR-033 S3), closed words only; absent before the first step.
 	Steps map[string]string `json:"steps,omitempty"`
+	// Room is the room of the project's next session (ROOM, D222): its own workspaces against its own number, and whether a session would get a workspace. Absent when not known.
+	Room *ProjectRoom `json:"room,omitempty"`
 }
 
-// ProjectsOutput is the list_projects result.
+// ProjectsOutput is the list_projects result. Count and Limit are the projects (projects.max_projects); Workspaces is the server's workspaces against max_workspaces.
 type ProjectsOutput struct {
-	Projects []ProjectView `json:"projects"`
-	Count    int           `json:"count"`
-	Limit    int           `json:"limit"`
+	Projects   []ProjectView `json:"projects"`
+	Count      int           `json:"count"`
+	Limit      int           `json:"limit"`
+	Workspaces *RoomCount    `json:"workspaces,omitempty"`
 }
 
 const listProjectsDescription = "List the projects registered with this Bridge (name, <org>/<repo>, harnesses, trust_instructions, state, created_at), sorted by name. " +
 	"Read-only: it clones nothing, contacts no network and reads no credential, and it lists no session (a project's sessions are listed by list_sessions and the catalog). " +
-	"The organisation allowlist, the clone root and the credential file are operator configuration and are never shown."
+	"The organisation allowlist, the clone root and the credential file are operator configuration and are never shown. " + roomListWords
 
-func (s *Server) listProjects() ProjectsOutput {
+func (s *Server) listProjects(ctx context.Context) ProjectsOutput {
 	out := ProjectsOutput{Projects: []ProjectView{}}
 	if s.Projects == nil || s.Projects.Registry == nil {
 		return out
@@ -65,8 +71,9 @@ func (s *Server) listProjects() ProjectsOutput {
 			continue
 		}
 		out.Projects = append(out.Projects, ProjectView{Name: e.Name, Remote: e.Remote, Harnesses: append([]string{}, e.Harnesses...),
-			TrustInstructions: e.TrustInstructions, State: e.State, CreatedAt: e.CreatedAt, Steps: closedSteps(e.Steps)})
+			TrustInstructions: e.TrustInstructions, State: e.State, CreatedAt: e.CreatedAt, Steps: closedSteps(e.Steps), Room: s.projectRoom(ctx, e.Name)})
 	}
 	out.Count = len(out.Projects)
+	out.Workspaces = s.serverRoom(ctx)
 	return out
 }
