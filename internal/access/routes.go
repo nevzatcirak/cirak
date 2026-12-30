@@ -10,6 +10,7 @@ var RouteRows = map[string]Row{
 	"/profiles": RowSeeState, "/workers/add": RowSeeState, "/profiles/{name}": RowSeeState, "/workers/{name}/extensions": RowSeeState, "/workers/add/{name}": RowSeeState,
 	"/audit": RowSeeState, "/api/audit": RowSeeState, "/catalog": RowSeeState, "/api/state/catalog": RowSeeState,
 	"/machines": RowSeeMachines, "/machines/{id}": RowSeeMachines, // CONSOLE-MACHINES: the machines page lists state, memory and the agents that work there
+	"/archived": RowSeeState, "/archived/{id}": RowSeeState, "/archived/{id}/download": RowSeeSecrets, // ARCHIVE-DOWNLOAD (D213): the work of an archived agent may hold secrets: owner only
 	"/account":  RowSeeState,
 	"/history":  RowSeeJob, // CONSOLE-S5a: who, when, which job and its state, no conversation (D189: see: job)
 	"/settings": RowSeeLimits, "/settings/publishing": RowSeeLimits, "/settings/publishing/key": RowSeeLimits, "/settings/publishing/readkey": RowSeeLimits, "/settings/publishing/on": RowSeeLimits, "/settings/publishing/public": RowSeeLimits,

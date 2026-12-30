@@ -178,6 +178,8 @@ type Options struct {
 	History HistorySource
 	// Signin is the read-only reader of the Sign-in page (LOGIN-L2b-page). Nil: the route answers 404 and the menu has no entry. It carries no write method.
 	Signin LoginPageSource
+	// Archives is the read-only reader of the archived agents and their download (ARCHIVE-DOWNLOAD, D213). Nil: the routes answer 404. It carries no write method.
+	Archives ArchivesSource
 	// Machines is the read-only reader of the machine pages (CONSOLE-MACHINES; the second-machine slice fills it). Nil: both routes answer 404 and Settings has no Machines row. It carries no write method.
 	Machines MachinesSource
 	// WorkerAdd is the read-only reader of the add-worker page (D91, task #1448). Nil: the page says it is not enabled. It carries no write method.
@@ -215,6 +217,8 @@ func routes(src Source, opts Options) []Route {
 		{Path: projectsPrefix, Methods: getHead, Handler: d.projectsHandler(true), Prefix: true, Data: true},
 		{Path: workspacesRoute, Methods: getHead, Handler: d.workspacesHandler(false), Data: true},
 		{Path: signinRoute, Methods: getHead, Handler: d.signinHandler(), Data: true},
+		{Path: archivedRoute, Methods: getHead, Handler: d.archivedListHandler(), Data: true},
+		{Path: archivedPrefix, Methods: getHead, Handler: d.archivedHandler(), Prefix: true, Data: true},
 		{Path: machinesRoute, Methods: getHead, Handler: d.machinesHandler(false), Data: true},
 		{Path: machinesPrefix, Methods: getHead, Handler: d.machinesHandler(true), Prefix: true, Data: true},
 		{Path: workspacesPrefix, Methods: getHead, Handler: d.workspacesHandler(true), Prefix: true, Data: true},

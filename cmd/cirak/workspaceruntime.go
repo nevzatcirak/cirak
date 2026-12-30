@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/archives"
 	"io"
 	"os"
 	"path/filepath"
@@ -481,6 +482,9 @@ func (r *workspaceRuntime) installRemoval(list func(context.Context) ([]claudeco
 		return
 	}
 	rem := wslife.Removal{Sessions: workspaceSessions{state: r.state, list: list, store: store, principal: "operator"}, ArtifactDir: r.artifactDir}
+	if r.artifactDir != "" {
+		rem.Archives = archives.Recorder{Dir: r.artifactDir} // ARCHIVE-DOWNLOAD (D213)
+	}
 	if src := removalSourceOf(r.provider); src != nil { // never a typed nil in the interface; a provider without the export has no removal
 		rem.Deleter = src
 		rem.Source = src.ExportSource(r.life.artifactMax) // WS-DELETE-2: git runs in a helper container of the workspace's own image, never on the host
