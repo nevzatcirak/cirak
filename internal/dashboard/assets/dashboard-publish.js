@@ -52,10 +52,10 @@
       if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(e)) { res.textContent = WHY.bad_expiry + ' Nothing was changed.'; return; }
       var body = JSON.stringify({ action: 'set', value: v, expires: e });
       tok.value = '';
-      post('/publish/token', body, res, 'The key is saved. It is not shown again.', tf.getAttribute('data-next'));
+      post(tf.getAttribute('action') === '/clone-key' ? '/clone-key' : '/publish/token', body, res, 'The key is saved. It is not shown again.', tf.getAttribute('data-next'));
     });
     var cl = show('pub-token-clear');
-    if (cl) { cl.addEventListener('click', function () { post('/publish/token', '{"action":"clear"}', res, 'The key is removed.', tf.getAttribute('data-next')); }); }
+    if (cl) { cl.addEventListener('click', function () { post(tf.getAttribute('action') === '/clone-key' ? '/clone-key' : '/publish/token', '{"action":"clear"}', res, 'The key is removed.', tf.getAttribute('data-next')); }); }
   }
   if (res && of && d.getElementById('pub-op-go')) {
     show('pub-op-go');

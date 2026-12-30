@@ -12,7 +12,7 @@ var RouteRows = map[string]Row{
 	"/machines": RowSeeMachines, "/machines/{id}": RowSeeMachines, // CONSOLE-MACHINES: the machines page lists state, memory and the agents that work there
 	"/account":  RowSeeState,
 	"/history":  RowSeeJob, // CONSOLE-S5a: who, when, which job and its state, no conversation (D189: see: job)
-	"/settings": RowSeeLimits, "/settings/publishing": RowSeeLimits, "/settings/publishing/key": RowSeeLimits, "/settings/publishing/on": RowSeeLimits, "/settings/publishing/public": RowSeeLimits,
+	"/settings": RowSeeLimits, "/settings/publishing": RowSeeLimits, "/settings/publishing/key": RowSeeLimits, "/settings/publishing/readkey": RowSeeLimits, "/settings/publishing/on": RowSeeLimits, "/settings/publishing/public": RowSeeLimits,
 	// what an agent said and did
 	"/session/{harness}/{id}": RowSeeConversation, "/session/{harness}/{id}/turn/{message}": RowSeeConversation, "/session/{harness}/{id}/timeline": RowSeeConversation,
 	"/session/{harness}/{id}/timeline/item/{item}": RowSeeConversation, "/api/session/{harness}/{id}/timeline": RowSeeConversation, "/session/{harness}/{id}/transcript": RowSeeConversation,
@@ -27,7 +27,7 @@ var WriteRows = map[string]Row{
 	"/projects/{name}/onboard": RowActStart, "/workspaces/{id}/start": RowActStart, "/workspaces/{id}/clear-cache": RowActStart, "/workspaces/{id}/remove": RowActStart,
 	"/workspaces/{id}/agents/{agent}/archive": RowActStart, "/workspaces/{id}/stop": RowActStop, "/workspaces/{id}/stop-anyway": RowActStop,
 	"/projects/{name}/limits": RowActSetShare,
-	"/publish/token":          RowActMerge, "/publish/switch": RowActMerge, "/projects/{name}/publish": RowActMerge, "/projects/{name}/publish/forget": RowActMerge, "/projects/{name}/publish/merge": RowActMerge, // MRG-2: the merge card's button (R2509-D P2-1)
+	"/publish/token":          RowActMerge, "/clone-key": RowActMerge, "/publish/switch": RowActMerge, "/projects/{name}/publish": RowActMerge, "/projects/{name}/publish/forget": RowActMerge, "/projects/{name}/publish/merge": RowActMerge, // MRG-2: the merge card's button (R2509-D P2-1)
 	"/profiles/{name}": RowActStart, "/profiles/{name}/opencode": RowActStart, "/profiles/{name}/connect/{account}": RowActStart, "/profiles/{name}/connect/{account}/cancel": RowActStart,
 	"/profiles/{name}/secrets/{secret}": RowSeeSecrets,
 	"/projects":                         RowActStart,
