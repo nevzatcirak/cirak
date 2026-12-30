@@ -32,6 +32,7 @@ type projectPages struct {
 	use func(ctx context.Context, project string) (dashboard.ProjectUse, error)
 	// sw is the console's store of the publishing switches and of the token form (PUB-3); nil where publishing is not on. registryDir is where the project's record of publications is read from.
 	sw          *publish.Switches
+	readKey     func() *dashboard.ReadKeyPage // the state of the key for reading private projects (CLONE-KEY); nil: the page has no row
 	registryDir string
 	// lines reads one file's changed lines of a waiting request to merge from GitHub (CHANGED-LINES-1); nil where publishing is not on. allow is the remote allow-list of the registry.
 	lines *publish.LinesReader
@@ -49,6 +50,7 @@ func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspa
 	p := &projectPages{reg: pw.reg, tpls: rt.templates, template: rt.defaultTemplate, hostMiB: rt.hostMemoryMiB,
 		formOn: limitsFormOn(env(console.EnvProjectsSocket), pw.reg.Writable(), projectLimitsCheck(rt) != nil)}
 	p.sw, p.registryDir = newPublishSwitches(env, pw.cfg), pw.cfg.RegistryDir
+	p.readKey = readKeyPage(pw, env(console.EnvProjectsSocket) != "")
 	if p.sw != nil { // the same token reader and GitHub client as the merge card's click, for the read of the person's click only
 		cfg := publishConfig(env, pw.cfg)
 		p.lines, p.allow = publish.NewLinesReader(pw.cfg.RegistryDir, publish.MergeTokenReader(func() publish.Config { return cfg }), publish.NewGitHub()), pw.cfg.RemoteAllow
@@ -141,6 +143,9 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 	}
 	var tpl workspace.Template
 	m := dashboard.ProjectPagesModel{HostMemoryMiB: p.hostMiB, FormOn: p.formOn, ArchiveOn: p.archiveOn, Publish: p.publishPage()}
+	if p.readKey != nil {
+		m.ReadKey = p.readKey()
+	}
 	if t, ok := p.tpls.Lookup(p.template); ok && p.template != "" {
 		tpl, m.Template = t, p.template
 	}
@@ -307,4 +312,16 @@ func (p *projectPages) AgentLines(ctx context.Context, q dashboard.AgentLinesQue
 	}
 	r := p.own(ctx, id, q.Directory, q.Path)
 	return dashboard.ChangedLinesAnswer{Word: r.Word, Head: r.Base, Patch: string(r.Patch), Cut: r.Cut}
+}
+
+// readKeyPage is the state of the key for reading private projects for the page (CLONE-KEY); the value is never read. The form is offered only where its POST can work: the projects socket is
+// configured and this process writes the registry (it holds the store).
+func readKeyPage(pw *projectsWiring, socket bool) func() *dashboard.ReadKeyPage {
+	if pw == nil || pw.cloneKeyView == nil {
+		return nil
+	}
+	return func() *dashboard.ReadKeyPage {
+		st := pw.cloneKeyView.Status()
+		return &dashboard.ReadKeyPage{Set: st.Set, Expires: st.Expires, Expired: st.Expired, Unusable: st.Unusable, FormOn: socket && pw.cloneKey != nil}
+	}
 }
