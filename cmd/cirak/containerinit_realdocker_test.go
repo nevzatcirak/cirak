@@ -283,7 +283,7 @@ func TestRealDockerTheReadmesDockerStepsStartCirakAsWritten(t *testing.T) {
 	// the image of this tree, by digest
 	tmp := t.TempDir()
 	goStatic(t, filepath.Join(tmp, "cirak"), "github.com/nevzatcirak/cirak/cmd/cirak")
-	df := "FROM alpine:3.20\nCOPY cirak /usr/local/bin/cirak\nRUN chmod 0555 /usr/local/bin/cirak && mkdir -p /etc/cirak /var/lib/cirak /run/cirak-filter && chown 65532:65532 /etc/cirak /var/lib/cirak && chown 65533:65533 /run/cirak-filter && chmod 0750 /run/cirak-filter\nUSER 65532:65532\nENV CIRAK_IN_CONTAINER=1\nENTRYPOINT [\"/usr/local/bin/cirak\"]\nCMD [\"serve\"]\n"
+	df := "FROM alpine:3.20\nCOPY cirak /usr/local/bin/cirak\nRUN chmod 0555 /usr/local/bin/cirak && mkdir -p /etc/cirak /etc/cirak-token /var/lib/cirak /run/cirak-filter /run/cirak-console /var/lib/cirak-console && chown 65532:65532 /etc/cirak /etc/cirak-token /var/lib/cirak /run/cirak-console /var/lib/cirak-console && chmod 0700 /run/cirak-console /etc/cirak-token && chown 65533:65533 /run/cirak-filter && chmod 0750 /run/cirak-filter\nUSER 65532:65532\nENV CIRAK_IN_CONTAINER=1\nENTRYPOINT [\"/usr/local/bin/cirak\"]\nCMD [\"serve\"]\n"
 	if err := os.WriteFile(filepath.Join(tmp, "Dockerfile"), []byte(df), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func TestRealDockerTheReadmesDockerStepsStartCirakAsWritten(t *testing.T) {
 	}
 	editor := filepath.Join(work, "editor.sh")
 	script := "#!/bin/sh\nset -eu\nf=\"$1\"\nsed -i -e 's|^CIRAK_IMAGE=.*|CIRAK_IMAGE=" + image + "|' -e 's|^CIRAK_DATA=.*|CIRAK_DATA=" + data + "|' -e 's|^CIRAK_WS_SOCKET_DIR=.*|CIRAK_WS_SOCKET_DIR=" + sock +
-		"|' -e 's|^CIRAK_SUBNET=.*|CIRAK_SUBNET=10.31.0.0/24|' -e 's|^CIRAK_IP=.*|CIRAK_IP=10.31.0.2|' -e 's|^CIRAK_LISTEN=.*|CIRAK_LISTEN=10.31.0.2:8443|' \"$f\"\n"
+		"|' -e 's|^CIRAK_SUBNET=.*|CIRAK_SUBNET=10.31.0.0/24|' -e 's|^CIRAK_IP=.*|CIRAK_IP=10.31.0.2|' -e 's|^CIRAK_LISTEN=.*|CIRAK_LISTEN=10.31.0.2:8443|' -e 's|^CIRAK_CONSOLE_IP=.*|CIRAK_CONSOLE_IP=10.31.0.3|' -e 's|^CIRAK_CONSOLE_PORT=.*|CIRAK_CONSOLE_PORT=18444|' -e 's|^CIRAK_REMOTE_ALLOW=.*|CIRAK_REMOTE_ALLOW=nevzatcirak|' \"$f\"\n"
 	if err := os.WriteFile(editor, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestRealDockerTheReadmesDockerStepsStartCirakAsWritten(t *testing.T) {
 		_, _ = c.CombinedOutput()
 	})
 	for i, l := range lines {
-		l = strings.ReplaceAll(l, "https://raw.githubusercontent.com/nevzatcirak/cirak/main/", "file://"+root+"/")
+		l = strings.ReplaceAll(l, "https://raw.githubusercontent.com/nevzatcirak/cirak/TAG/", "file://"+root+"/")
 		c := exec.Command("sh", "-c", l)
 		c.Dir, c.Env = sandbox, env
 		if out, err := c.CombinedOutput(); err != nil {
@@ -357,6 +357,23 @@ func TestRealDockerTheReadmesDockerStepsStartCirakAsWritten(t *testing.T) {
 	}
 	if il := logs("cirak-init"); !strings.Contains(il, "first start done") || !strings.Contains(il, "docker compose exec cirak cirak connect") {
 		t.Errorf("the first start's log does not say what the README says it does:\n%s", il)
+	}
+	// DOCKER-6: the console is up beside the Bridge, on the loopback, and prints its one-time setup code in its own log
+	var cl string
+	for i := 0; i < 20; i++ {
+		if cl = logs("cirak-console"); strings.Contains(cl, "setup code: ") && strings.Contains(cl, "console gate listening") {
+			break
+		}
+		time.Sleep(3 * time.Second)
+	}
+	if !strings.Contains(cl, "setup code: ") || !strings.Contains(cl, "console gate listening") {
+		t.Errorf("the console did not start after the README's steps:\n%s", cl)
+	}
+	if pc := exec.Command("docker", "compose", "-f", "compose.filtered.yaml", "port", "cirak-console", "8444"); true {
+		pc.Dir, pc.Env = sandbox, env
+		if out, err := pc.CombinedOutput(); err != nil || !strings.HasPrefix(strings.TrimSpace(string(out)), "127.0.0.1:") {
+			t.Errorf("the console is not published on 127.0.0.1 only: %v %q", err, out)
+		}
 	}
 }
 
