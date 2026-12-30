@@ -35,6 +35,7 @@ type Engine struct {
 	c       *http.Client
 	dial    func(ctx context.Context) (net.Conn, error)
 	refused atomic.Int64
+	vm      *VolumeMode // DOCKER-1b: volume mode, or nil
 }
 
 // Refused counts the calls the allowlist refused before sending (a provider that never asks for a forbidden one leaves it at 0).
@@ -287,7 +288,7 @@ func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in
 		e.refused.Add(1)
 		return errNotAllowed
 	}
-	u := "http://docker/" + APIVersion + path
+	u := "http://docker/" + e.version() + path
 	if path == "/version" {
 		// the one call without the version prefix (task #1755): a daemon that refuses v1.44 still answers it with its own range, so the refusal can be named
 		u = "http://docker/version"
@@ -391,6 +392,14 @@ func (e *Engine) ConnectNetwork(ctx context.Context, network, container string) 
 }
 
 func (e *Engine) CreateContainer(ctx context.Context, name string, body ContainerBody) error {
+	if e.vm != nil { // DOCKER-1b: no path of the host is ever sent
+		b, err := e.vm.rewrite(body)
+		if err != nil {
+			e.refused.Add(1)
+			return errNotAllowed
+		}
+		body = b
+	}
 	return e.call(ctx, http.MethodPost, "/containers/create", url.Values{"name": {name}}, body, nil)
 }
 
@@ -586,7 +595,7 @@ func (e *Engine) startExec(ctx context.Context, id string, tty bool) (net.Conn, 
 	if tty {
 		body = `{"Detach":false,"Tty":true}`
 	}
-	req := "POST /" + APIVersion + path + " HTTP/1.1\r\nHost: docker\r\nContent-Type: application/json\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n" +
+	req := "POST /" + e.version() + path + " HTTP/1.1\r\nHost: docker\r\nContent-Type: application/json\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n" +
 		"Content-Length: " + strconv.Itoa(len(body)) + "\r\n\r\n" + body
 	_ = conn.SetDeadline(time.Now().Add(callTimeout))
 	if _, err := io.WriteString(conn, req); err != nil {

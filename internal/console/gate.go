@@ -731,6 +731,12 @@ const tmplProject = "/projects/{name}"
 // tmplProjectAgent is the page of one agent (CONSOLE-S4): GET /projects/{name}/{workspace}/{agent}.
 const tmplProjectAgent = "/projects/{name}/{workspace}/{agent}"
 
+// tmplProjectAgentLines is the changed lines of one file of an agent (CHANGED-LINES-1, ADR-022 A5): GET /projects/{name}/{workspace}/{agent}/changes/{n}, n the file's place in the Changes tab's
+// list (0 to 49, no leading zero). It is the row "see: changes" of ADR-044.
+const tmplProjectAgentLines = "/projects/{name}/{workspace}/{agent}/changes/{n}"
+
+var projectLinesIndex = regexp.MustCompile(`^(0|[1-9][0-9]?)$`)
+
 var projectAgentSegment = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
 
 // projectWriteWords are the second segments of the project's write templates (/projects/{name}/onboard, /limits, /publish, /publish/forget): such a path is never read as the page of an agent, so a
@@ -740,6 +746,12 @@ var projectWriteWords = map[string]bool{"onboard": true, "limits": true, "publis
 // matchProjectPath accepts "<name>" with the project name in its closed shape, or "<name>/<workspace>/<agent>" (CONSOLE-S4: the page of one agent) with each part in its closed shape. The upstream
 // path is built from it.
 func matchProjectPath(rest string) (string, string, string, bool) {
+	if parts := strings.Split(rest, "/"); len(parts) == 5 && parts[3] == "changes" && projectLinesIndex.MatchString(parts[4]) {
+		if projects.ValidName(parts[0]) != nil || projectWriteWords[parts[1]] || !projectAgentSegment.MatchString(parts[1]) || !projectAgentSegment.MatchString(parts[2]) {
+			return "", "", "", false
+		}
+		return projectsPrefix + rest, tmplProjectAgentLines, "", true
+	}
 	if parts := strings.Split(rest, "/"); len(parts) == 3 {
 		if projects.ValidName(parts[0]) != nil || projectWriteWords[parts[1]] || !projectAgentSegment.MatchString(parts[1]) || !projectAgentSegment.MatchString(parts[2]) {
 			return "", "", "", false

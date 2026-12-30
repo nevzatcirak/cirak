@@ -5,8 +5,10 @@
 # `cirak` mounts the filter's volume and nothing else of the daemon. This file starts Cirak WITHOUT workspaces; the workspace part is `compose.workspaces.yaml` (use both files together: it gives
 # `cirak` the state tree at the SAME absolute path the daemon looks for it, read-write, and writes the workspace part of the configuration).
 #
-# What a person must know: the filtered mode takes a ROOTLESS daemon only (docker info says `rootless` under Security Options). With ordinary Docker (a daemon that runs as root) or Docker Desktop
-# the Bridge refuses to start workspaces until volume mode exists (ADR-038 A17 2.2a, slice DF-1b): the files here still start Cirak, but without the workspace part. No port is published: put
+# What a person must know, before choosing: this file is for a ROOTLESS daemon only (docker info says `rootless` under Security Options), the safer way: the wall is the operating system's.
+# With ordinary Docker (a daemon that runs as root) or Docker Desktop the way is VOLUME MODE (ADR-038 A17 2.2a, DF-1b, EXPERIMENTAL; docs/deploy/CIRAK_CONTAINER.md says what it means): no path of the host
+# is bound, but the daemon runs as root, so the filter is its one wall and is root-equivalent if it has a bug, and a broken Cirak still holds every workspace's files. There is no compose file for
+# volume mode in this release. With this file and such a daemon the Bridge refuses workspaces (daemon_not_rootless), and Cirak still starts without the workspace part. No port is published: put
 # your own proxy in front of ${CIRAK_LISTEN} (docs/deploy/Caddyfile.example) and publish it on 127.0.0.1 only.
 #
 # The first start of THIS file writes a configuration WITHOUT the workspace part, so that Cirak starts and answers on its own. To turn workspaces on, use `compose.workspaces.yaml` as well (its head
