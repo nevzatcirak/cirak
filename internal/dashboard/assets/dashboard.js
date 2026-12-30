@@ -16,15 +16,10 @@
   function clear(e) { while (e.firstChild) { e.removeChild(e.firstChild); } }
   function show(e) { if (e) { e.hidden = false; if (e.removeAttribute) { e.removeAttribute('hidden'); } } }
 
+  var W = {}; try { W = JSON.parse(document.getElementById('i18n-words').textContent); } catch (x) {}
   function rel(iso) {
-    var t = Date.parse(iso);
-    if (isNaN(t)) { return '-'; }
-    var s = Math.floor((Date.now() - t) / 1000);
-    if (s < 0) { s = 0; }
-    if (s < 60) { return s + ' s ago'; }
-    if (s < 3600) { return Math.floor(s / 60) + ' min ago'; }
-    if (s < 86400) { return Math.floor(s / 3600) + ' h ago'; }
-    return Math.floor(s / 86400) + ' d ago';
+    var s = Math.max(0, (Date.now() - Date.parse(iso)) / 1e3), u = s < 60 ? 's' : s < 3600 ? 'min' : s < 864e2 ? 'h' : 'd';
+    return isNaN(s) ? '-' : (W['ago.' + u] || '{0} ' + u + ' ago').replace('{0}', s / {s: 1, min: 60, h: 36e2, d: 864e2}[u] | 0);
   }
   function chipClass(tone) { return /^(ok|info|secondary|error|warn|outline)$/.test(tone) ? 'chip chip--' + tone : 'chip'; }
 
