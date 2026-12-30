@@ -88,7 +88,7 @@ func TestFit2TheChangesTabListsTheFilesWithTheirCountsAndNoDiff(t *testing.T) {
 	body := fit2Get(t, fit2Source(fit2Model()), s4Agents(), Options{}, "/projects/login-keycloak/main/kindi?tab=changes")
 	for _, want := range []string{
 		`<span class="hrow-text">internal/refusal.go</span><span class="hrow-when">&#43;24 −6</span>`,
-		`<span class="hrow-text">internal/refusal_test.go</span><span class="hrow-when">&#43;88 −0</span>`,
+		`<span class="hrow-text">internal/refusal_test.go</span><span class="hrow-when">&#43;88</span>`,
 		`<span class="hrow-text">x.go</span></li>`, // an edit that could not be counted has no counts, never "+0 −0"
 		`<h1 id="h-main" class="agent-big">Kindi changed 3 files</h1>`, `<p class="back"><a href="/projects/login-keycloak/main/kindi">Kindi</a></p>`,
 		`<p class="agent-sum">Sign-in works. A second person is refused, as it should be.</p>`, // CONSOLE-FIT-3: C-Changes has the agent's own summary under the title
@@ -257,7 +257,7 @@ func TestFit2WordsOfTimeAndCounts(t *testing.T) {
 	for _, c := range []struct {
 		fc   FileChange
 		want string
-	}{{FileChange{Edits: 1, Added: 3, Removed: 1}, "+3 −1"}, {FileChange{Writes: 1, Added: 9}, "+9 −0"}, {FileChange{Edits: 1, Writes: 1, Added: 9, Removed: 2}, "+9 −2"},
+	}{{FileChange{Edits: 1, Added: 3, Removed: 1}, "+3 −1"}, {FileChange{Writes: 1, Added: 9}, "+9"}, {FileChange{Edits: 1, Writes: 1, Added: 9, Removed: 2}, "+9 −2"},
 		{FileChange{Edits: 2, Unreadable: 2}, ""}, {FileChange{Edits: 2, Unreadable: 1, Added: 1}, "+1 −0"}} {
 		if got := changeValue(c.fc); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.fc, got, c.want)
