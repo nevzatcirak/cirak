@@ -3,6 +3,7 @@
 package main
 
 import (
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -184,3 +185,182 @@ func TestRealDockerTheComposeStateTreeIsMountedAtItsOwnPathForTheBridgeAndReadOn
 		t.Errorf("the base file alone lets the Bridge write the state tree path (it should not: it has no such mount)\n%s", out)
 	}
 }
+
+// DOCKER-4 (task #2569, ADR-038 A17 4.1): the image of the first install way is BUILT here, from the Containerfile as it stands, against a release that exists, and nothing is published (no
+// push but to a throwaway registry on 127.0.0.1, which is where the two bases get the digests the Containerfile insists on). The release is downloaded and VERIFIED inside the build exactly as
+// it is for a published image: the sha256 of the archive against checksums.txt, and the cosign bundle against the identity of the release workflow for that tag. Then the image is looked at:
+// the numeric non-root user, the entrypoint and command, the labels, the variable that makes `cirak upgrade` say what to do instead, no secret in its environment, and the verified binary
+// answers. A base that is not pinned by digest must stop the build (the second half). Like every REAL-DOCKER test it runs only on a GitHub-hosted runner.
+func TestRealDockerTheImageIsBuiltFromAReleaseVerifiedAndNothingIsPublished(t *testing.T) {
+	realDockerSocket(t)
+	const reg, rel = "127.0.0.1:5001", "v0.1.0-rc.27" // a published, signed release (the test needs one that exists; it is not a claim about which is current)
+	dockerQuiet("rm", "-f", "cirak-rd-image-registry")
+	dockerCLI(t, "", "run", "-d", "--name", "cirak-rd-image-registry", "-p", reg+":5000", "registry:2")
+	t.Cleanup(func() { dockerQuiet("rm", "-f", "cirak-rd-image-registry") })
+	for i := 0; i < 60; i++ {
+		if r, err := http.Get("http://" + reg + "/v2/"); err == nil {
+			_ = r.Body.Close()
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	tmp := t.TempDir()
+	fetchDir := filepath.Join(tmp, "fetch")
+	if err := os.Mkdir(fetchDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fetchDir, "Dockerfile"), []byte("FROM alpine:3.20\nRUN apk add --no-cache curl tar grep coreutils\n"+cosignInstall), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	push := func(ref string) string {
+		out := dockerCLI(t, "", "push", ref)
+		m := digestLine.FindStringSubmatch(out)
+		if m == nil {
+			t.Fatalf("no digest in the push of %s:\n%s", ref, out)
+		}
+		t.Cleanup(func() { dockerQuiet("rmi", "-f", ref) })
+		return ref[:strings.LastIndex(ref, ":")] + "@" + m[1]
+	}
+	dockerCLI(t, "", "pull", "-q", "alpine:3.20")
+	dockerCLI(t, "", "build", "-q", "-t", reg+"/cirak-fetch:t", fetchDir)
+	fetch := push(reg + "/cirak-fetch:t")
+	dockerCLI(t, "", "tag", "alpine:3.20", reg+"/cirak-runtime:t")
+	runtime := push(reg + "/cirak-runtime:t")
+	const img = "cirak-rd-image:t"
+	t.Cleanup(func() { dockerQuiet("rmi", "-f", img) })
+	ctx := filepath.Join("..", "..", "deploy", "cirak-container")
+	dockerCLI(t, "", "build", "--progress=plain", "-f", filepath.Join(ctx, "Containerfile"), "--build-arg", "FETCH_IMAGE="+fetch, "--build-arg", "RUNTIME_IMAGE="+runtime, "--build-arg", "CIRAK_VERSION="+rel, "-t", img, ctx)
+	insp := dockerCLI(t, "", "inspect", "--format", "{{.Config.User}}|{{json .Config.Entrypoint}}|{{json .Config.Cmd}}|{{index .Config.Labels \"org.opencontainers.image.version\"}}|{{index .Config.Labels \"org.opencontainers.image.source\"}}|{{json .Config.Env}}", img)
+	f := strings.SplitN(strings.TrimSpace(insp), "|", 6)
+	if len(f) != 6 || f[0] != "65532:65532" || f[1] != `["/usr/local/bin/cirak"]` || f[2] != `["serve"]` || f[3] != rel || f[4] != "https://github.com/nevzatcirak/cirak" || !strings.Contains(f[5], "CIRAK_IN_CONTAINER=1") {
+		t.Errorf("the image's configuration: %q", insp)
+	}
+	for _, secret := range []string{"TOKEN", "PASSWORD", "SECRET", "KEY"} {
+		if len(f) == 6 && strings.Contains(strings.ToUpper(strings.ReplaceAll(f[5], "PATH=", "")), secret) {
+			t.Errorf("the environment of the image mentions %s: %s", secret, f[5])
+		}
+	}
+	if out := dockerCLI(t, "", "run", "--rm", "--read-only", "--cap-drop", "ALL", img, "version"); strings.TrimSpace(out) == "" || !strings.Contains(out, "0.1.0") {
+		t.Errorf("the verified binary did not answer its version: %q", out)
+	}
+	// a base that is not pinned by digest stops the build before anything is downloaded
+	cmd := exec.Command("docker", "build", "-q", "-f", filepath.Join(ctx, "Containerfile"), "--build-arg", "FETCH_IMAGE=alpine:3.20", "--build-arg", "RUNTIME_IMAGE="+runtime, "--build-arg", "CIRAK_VERSION="+rel, "-t", "cirak-rd-image-bad:t", ctx)
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "pinned by digest") {
+		dockerQuiet("rmi", "-f", "cirak-rd-image-bad:t")
+		t.Errorf("a base pinned by a tag was accepted (%v):\n%s", err, out)
+	}
+}
+
+// DOCKER-4 (task #2569, ADR-038 A17 4.1): the README's Docker section, TRIED as written. The three command lines are taken out of the README itself and run in an empty directory, with two
+// substitutions only: the address they download from (the repository's own files instead of GitHub) and, because the second line opens an editor, the person's EDITOR, which here fills in the
+// values only a person knows (the image, the address, the name). The image is the one this tree builds (the release image is not published), pushed to a throwaway registry on 127.0.0.1
+// for its digest. The test then waits for Cirak to be healthy (the pinned TLS handshake of `container-health`) and checks the first start's log. Like every REAL-DOCKER test it runs
+// only on a GitHub-hosted runner.
+func TestRealDockerTheReadmesDockerStepsStartCirakAsWritten(t *testing.T) {
+	realDockerSocket(t)
+	const reg, project = "127.0.0.1:5002", "cirak-rd-readme"
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec := string(raw)
+	sec = sec[strings.Index(sec, "## Install with Docker (experimental)"):]
+	sec = sec[strings.Index(sec, "```sh\n")+len("```sh\n"):]
+	sec = sec[:strings.Index(sec, "```")]
+	var lines []string
+	for _, l := range strings.Split(strings.TrimSpace(sec), "\n") {
+		if strings.TrimSpace(l) != "" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) != 3 {
+		t.Fatalf("the README's block has %d lines, want 3:\n%s", len(lines), sec)
+	}
+	// the image of this tree, by digest
+	tmp := t.TempDir()
+	goStatic(t, filepath.Join(tmp, "cirak"), "github.com/nevzatcirak/cirak/cmd/cirak")
+	df := "FROM alpine:3.20\nCOPY cirak /usr/local/bin/cirak\nRUN chmod 0555 /usr/local/bin/cirak && mkdir -p /etc/cirak /var/lib/cirak /run/cirak-filter && chown 65532:65532 /etc/cirak /var/lib/cirak && chown 65533:65533 /run/cirak-filter && chmod 0750 /run/cirak-filter\nUSER 65532:65532\nENV CIRAK_IN_CONTAINER=1\nENTRYPOINT [\"/usr/local/bin/cirak\"]\nCMD [\"serve\"]\n"
+	if err := os.WriteFile(filepath.Join(tmp, "Dockerfile"), []byte(df), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dockerQuiet("rm", "-f", "cirak-rd-readme-registry")
+	dockerCLI(t, "", "run", "-d", "--name", "cirak-rd-readme-registry", "-p", reg+":5000", "registry:2")
+	t.Cleanup(func() { dockerQuiet("rm", "-f", "cirak-rd-readme-registry") })
+	for i := 0; i < 60; i++ {
+		if r, err := http.Get("http://" + reg + "/v2/"); err == nil {
+			_ = r.Body.Close()
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	dockerCLI(t, "", "pull", "-q", "alpine:3.20")
+	ref := reg + "/cirak-readme:t"
+	dockerCLI(t, "", "build", "-q", "-t", ref, tmp)
+	m := digestLine.FindStringSubmatch(dockerCLI(t, "", "push", ref))
+	if m == nil {
+		t.Fatal("no digest in the push")
+	}
+	t.Cleanup(func() { dockerQuiet("rmi", "-f", ref) })
+	image := reg + "/cirak-readme@" + m[1]
+
+	// what a person types into the editor
+	work, data, sock := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, d := range []string{data, sock} {
+		_ = os.Chmod(d, 0o755)
+	}
+	editor := filepath.Join(work, "editor.sh")
+	script := "#!/bin/sh\nset -eu\nf=\"$1\"\nsed -i -e 's|^CIRAK_IMAGE=.*|CIRAK_IMAGE=" + image + "|' -e 's|^CIRAK_DATA=.*|CIRAK_DATA=" + data + "|' -e 's|^CIRAK_WS_SOCKET_DIR=.*|CIRAK_WS_SOCKET_DIR=" + sock +
+		"|' -e 's|^CIRAK_SUBNET=.*|CIRAK_SUBNET=10.31.0.0/24|' -e 's|^CIRAK_IP=.*|CIRAK_IP=10.31.0.2|' -e 's|^CIRAK_LISTEN=.*|CIRAK_LISTEN=10.31.0.2:8443|' \"$f\"\n"
+	if err := os.WriteFile(editor, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := append(os.Environ(), "EDITOR="+editor, "COMPOSE_PROJECT_NAME="+project)
+	sandbox := filepath.Join(work, "cirak")
+	if err := os.Mkdir(sandbox, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		c := exec.Command("docker", "compose", "-f", "compose.filtered.yaml", "down", "-v", "--remove-orphans")
+		c.Dir, c.Env = sandbox, env
+		_, _ = c.CombinedOutput()
+	})
+	for i, l := range lines {
+		l = strings.ReplaceAll(l, "https://raw.githubusercontent.com/nevzatcirak/cirak/main/", "file://"+root+"/")
+		c := exec.Command("sh", "-c", l)
+		c.Dir, c.Env = sandbox, env
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("line %d of the README's block failed: %q\n%v\n%s", i+1, l, err, out)
+		}
+	}
+	healthy := false
+	var last string
+	for i := 0; i < 40 && !healthy; i++ {
+		out, _ := exec.Command("docker", "inspect", "--format", "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}", project+"-cirak-1").CombinedOutput()
+		last = strings.TrimSpace(string(out))
+		healthy = last == "running healthy"
+		if !healthy {
+			time.Sleep(3 * time.Second)
+		}
+	}
+	logs := func(svc string) string {
+		c := exec.Command("docker", "compose", "-f", "compose.filtered.yaml", "logs", "--no-color", svc)
+		c.Dir, c.Env = sandbox, env
+		o, _ := c.CombinedOutput()
+		return string(o)
+	}
+	if !healthy {
+		t.Fatalf("Cirak is not healthy after the README's steps (%s)\ncirak:\n%s\ncirak-init:\n%s\ndocker-filter:\n%s", last, logs("cirak"), logs("cirak-init"), logs("docker-filter"))
+	}
+	if il := logs("cirak-init"); !strings.Contains(il, "first start done") || !strings.Contains(il, "docker compose exec cirak cirak connect") {
+		t.Errorf("the first start's log does not say what the README says it does:\n%s", il)
+	}
+}
+
+// cosignInstall adds cosign 3 to the fetch image, by version and by sha256 (Alpine's own cosign is older and cannot read the release's bundle: "bundle does not contain cert for verification").
+// The fetch image of a real publication must have a cosign of 3 or later too: the workflow text and the Containerfile say so.
+const cosignInstall = "RUN set -eu; case \"$(uname -m)\" in x86_64) f=cosign-linux-amd64; h=51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe;; aarch64) f=cosign-linux-arm64; h=c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977;; *) exit 1;; esac; " +
+	"curl --proto '=https' --tlsv1.2 -fsSL -o /usr/local/bin/cosign https://github.com/sigstore/cosign/releases/download/v3.1.7/$f; echo \"$h  /usr/local/bin/cosign\" | sha256sum -c -; chmod 0755 /usr/local/bin/cosign\n"

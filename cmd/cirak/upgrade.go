@@ -323,6 +323,10 @@ func positiveLine() string {
 
 // runUpgrade is the upgrade entry point. Exit codes: 0 success, 1 refusal or failure, 2 usage error.
 func runUpgrade(args []string, d upgradeDeps) int {
+	if d.getenv != nil && d.getenv("CIRAK_IN_CONTAINER") == "1" { // the image sets it (DOCKER-4, ADR-038 A17 7): the binary of a read-only image is not replaced from inside
+		fmt.Fprint(d.stderr, upgradeInContainerText)
+		return 1
+	}
 	f, err := parseUpgradeFlags(args, d.stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -1098,3 +1102,13 @@ func upgradeUserGuard(uid int, allowRoot bool, owner func() (int, string, bool))
 	}
 	return nil
 }
+
+// upgradeInContainerText is what `cirak upgrade` says inside a container (DOCKER-4, ADR-038 A17 7): it changes nothing and says what to do instead.
+const upgradeInContainerText = `upgrade: this Cirak runs in a container, and a container's binary is not replaced from inside it (the image is read-only, and a replacement would be thrown away at the next start).
+To upgrade, give the compose file the new image and start it again:
+  1. set CIRAK_IMAGE in your .env to the new image, pinned by digest (the release notes name it);
+  2. docker compose pull && docker compose up -d
+What stays: the volumes (cirak-config: the configuration, the token, the certificate; cirak-state: the state, the registry, the audit trail, the artifacts) and the state tree
+CIRAK_DATA. What changes: the binary only. The configuration is not written again (the first start does nothing when config.json is there).
+The way back: put the old CIRAK_IMAGE (its digest) back and run docker compose up -d again; a newer Cirak may have changed a file of the volumes, so keep a copy of them before an upgrade.
+`
