@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -94,7 +95,7 @@ func (in *FloorInput) readlink(p string) (string, error) {
 // maxLinks bounds the links followed for one path.
 const maxLinks = 40
 
-// realpath is where a path goes after every symbolic link and every "..": the parts that exist are resolved, the rest is kept as written below the resolved part. An error is a link loop.
+// realpath is where a path goes after every symbolic link and every "..": the parts that exist are resolved, the rest is kept as written below the resolved part when it does not exist. An error is a link loop or a part that cannot be looked at.
 func (in *FloorInput) realpath(p string) (string, error) {
 	links := 0
 	var walk func(prefix string, comps []string) (string, error)
@@ -109,8 +110,11 @@ func (in *FloorInput) realpath(p string) (string, error) {
 			}
 			next := filepath.Join(prefix, c)
 			fi, err := in.lstat(next)
-			if err != nil { // does not exist (or cannot be looked at): what is left stays as written, "..", lexical
-				rest := append([]string{c}, comps[i+1:]...)
+			if err != nil {
+				if !errors.Is(err, fs.ErrNotExist) { // FIX-2680 (R2680-A P2-2): a part that cannot be looked at (no permission, not a directory) says nothing of where the path goes: refuse
+					return "", err
+				}
+				rest := append([]string{c}, comps[i+1:]...) // does not exist: what is left stays as written, ".." lexical
 				return filepath.Join(prefix, filepath.Join(rest...)), nil
 			}
 			if fi.Mode()&os.ModeSymlink != 0 {
@@ -132,6 +136,12 @@ func (in *FloorInput) realpath(p string) (string, error) {
 		return prefix, nil
 	}
 	return walk("/", strings.Split(p, "/"))
+}
+
+// closedDir says the mode of the directory already keeps others out (and it is a directory, not a link).
+func closedDir(in *FloorInput, dir string) bool {
+	fi, err := in.lstat(dir)
+	return err == nil && fi.IsDir() && fi.Mode().Perm()&0o077 == 0
 }
 
 func contains(a, b string) bool { // a is b, or b lies below a
@@ -205,27 +215,39 @@ func CheckFloor(in FloorInput) []FloorViolation {
 		if p == "" {
 			return
 		}
-		if rp, err := in.realpath(p); err == nil {
-			p = rp
-		} else {
-			p = filepath.Clean(p)
+		lit := filepath.Clean(p)
+		rp, err := in.realpath(p)
+		if err != nil {
+			rp = lit
 		}
-		places = append(places, place{key: key, path: p, exact: exact})
+		places = append(places, place{key: key, path: rp, exact: exact})
+		// FIX-2680 (R2680-A P2-1): a value that is, or passes through, a link is held where it LIVES as well as where it goes: a link inside a root that points outside it is in the root
+		if lit != rp && filepath.IsAbs(lit) {
+			places = append(places, place{key: key, path: lit, exact: exact})
+		}
 	}
 	addDir = func(key, p string) {
 		n := len(places)
 		add(key, p, false)
-		if len(places) > n {
-			places[n].dir = true
+		for i := n; i < len(places); i++ {
+			places[i].dir = true
 		}
 	}
-	closed := func(dir string) bool { // the mode of the directory already keeps others out
-		fi, err := in.lstat(dir)
-		return err == nil && fi.IsDir() && fi.Mode().Perm()&0o077 == 0
+	// addKey holds a key's value, and, where the value itself is a link, the directory the link lives in as well (the link could be replaced there), unless that directory is closed
+	addKey := func(key, p string) {
+		add(key, p, false)
+		if lit := filepath.Clean(p); p != "" && filepath.IsAbs(lit) {
+			if fi, err := in.lstat(lit); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+				if d := filepath.Dir(lit); !closedDir(&in, d) {
+					addDir(key+" (its link's directory)", d)
+				}
+			}
+		}
 	}
+	closed := func(dir string) bool { return closedDir(&in, dir) }
 	for _, k := range protectedFiles {
 		if v := val(k); v != "" && filepath.IsAbs(v) {
-			add(k, v, false)
+			addKey(k, v)
 			if d := filepath.Dir(v); !closed(d) {
 				addDir(k+" (its directory)", d)
 			}
@@ -233,7 +255,7 @@ func CheckFloor(in FloorInput) []FloorViolation {
 	}
 	for _, k := range protectedDirs {
 		if v := val(k); v != "" && filepath.IsAbs(v) {
-			add(k, v, false)
+			addKey(k, v)
 		}
 	}
 	for _, k := range protectedSockets {
