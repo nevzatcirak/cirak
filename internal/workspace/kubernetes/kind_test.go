@@ -78,7 +78,7 @@ func TestKindAWorkspaceRunsKeepsItsFilesAndReachesOnlyItsOwnProxy(t *testing.T) 
 			if err == nil {
 				return code, out.String()
 			}
-			_, raw := c.exec(ctx, podName(id), "workspace", []string{"true"}, nil, nil)
+			_, raw := c.exec(ctx, podName(id), "workspace", []string{"true"}, nil, nil, nil)
 			st, _ := p.Status(ctx, id)
 			t.Logf("exec %q in %s, try %d: %v; the client: %v; status %s", argv, id, try, err, raw, st)
 			if try == 5 {

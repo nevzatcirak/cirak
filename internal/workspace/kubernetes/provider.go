@@ -379,7 +379,7 @@ func (p *Provider) Exec(ctx context.Context, id workspace.ID, argv []string, std
 	}
 	ctx, cancel := context.WithTimeout(ctx, p.cfg.ExecTimeout)
 	defer cancel()
-	code, err := p.c.exec(ctx, podName(id), "workspace", argv, stdout, stderr)
+	code, err := p.c.exec(ctx, podName(id), "workspace", argv, nil, stdout, stderr)
 	if err != nil {
 		return -1, unavailable()
 	}

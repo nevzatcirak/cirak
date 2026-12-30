@@ -39,7 +39,10 @@ type fakeAPI struct {
 	// fail answers this status (and a body with words that must never reach an error) to the requests whose "METHOD path" it matches.
 	fail map[string]int
 	// exec answers a command: stdout, stderr, and the status message of channel 3 (raw JSON); masked frames break the protocol on purpose.
-	exec        func(pod string, argv []string) (stdout, stderr, status string)
+	exec func(pod string, argv []string) (stdout, stderr, status string)
+	// stream, when set, serves an exec with stdin (K8S-5): it reads the client's channel 0 as it comes (closed by v5's close signal) and writes channels 1 and 2 as it goes;
+	// its return is the status of channel 3
+	stream      func(pod string, argv []string, stdin io.Reader, stdout, stderr io.Writer) (status string)
 	badAccept   bool
 	maskFrames  bool
 	closeEarly  bool
@@ -276,6 +279,10 @@ func (f *fakeAPI) serveExec(w http.ResponseWriter, r *http.Request, pod string) 
 		return
 	}
 	q := r.URL.Query()
+	if q.Get("stdin") == "true" {
+		f.serveStream(w, r, pod)
+		return
+	}
 	if q.Get("container") != "workspace" || q.Get("stdout") != "true" || q.Get("stderr") != "true" || q.Has("stdin") || q.Has("tty") {
 		http.Error(w, "SECRET-API-WORDS bad exec", http.StatusBadRequest)
 		return
@@ -435,4 +442,112 @@ func b64Lines(der []byte) string {
 	}
 	b.WriteString(s + "\n")
 	return b.String()
+}
+
+// serveStream is an exec with stdin: the client's frames must be masked; channel 0 is stdin, the message {255, 0} closes it (v5), anything else on the way is an error of
+// the test. The handler's writes go out as server frames under one lock.
+func (f *fakeAPI) serveStream(w http.ResponseWriter, r *http.Request, pod string) {
+	q := r.URL.Query()
+	f.mu.Lock()
+	h, proto := f.stream, f.execProto
+	f.mu.Unlock()
+	if h == nil || q.Get("container") != "workspace" || q.Has("tty") {
+		http.Error(w, "SECRET-API-WORDS bad exec", http.StatusBadRequest)
+		return
+	}
+	sum := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + wsGUID))
+	conn, rw, err := w.(http.Hijacker).Hijack()
+	if err != nil {
+		f.t.Error(err)
+		return
+	}
+	defer conn.Close()
+	fmt.Fprintf(rw, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\nSec-WebSocket-Protocol: %s\r\n\r\n",
+		base64.StdEncoding.EncodeToString(sum[:]), proto)
+	_ = rw.Flush()
+	var wmu sync.Mutex
+	out := func(ch byte) io.Writer {
+		return writerFunc(func(p []byte) (int, error) {
+			wmu.Lock()
+			defer wmu.Unlock()
+			serverFrame(rw.Writer, true, opBinary, append([]byte{ch}, p...), false)
+			return len(p), rw.Flush()
+		})
+	}
+	pr, pw := io.Pipe()
+	go func() {
+		for {
+			op, payload, masked, err := readClientFrame(rw.Reader)
+			if err != nil {
+				pw.CloseWithError(err)
+				return
+			}
+			if !masked {
+				f.t.Error("a client frame that is not masked")
+			}
+			switch {
+			case op == opClose:
+				pw.Close()
+				return
+			case op == opBinary && len(payload) > 0 && payload[0] == 0:
+				if _, err := pw.Write(payload[1:]); err != nil {
+					return
+				}
+			case op == opBinary && len(payload) == 2 && payload[0] == 255 && payload[1] == 0:
+				pw.Close()
+			case op == opPong:
+			default:
+				f.t.Errorf("an unexpected client frame: op %x %x", op, payload)
+			}
+		}
+	}()
+	status := h(pod, q["command"], pr, out(chanStdout), out(chanStderr))
+	wmu.Lock()
+	serverFrame(rw.Writer, true, opBinary, append([]byte{chanStatus}, status...), false)
+	_ = rw.Flush()
+	wmu.Unlock()
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, _ = io.Copy(io.Discard, pr)
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// readClientFrame reads one whole client frame and unmasks it.
+func readClientFrame(r io.Reader) (byte, []byte, bool, error) {
+	var h [2]byte
+	if _, err := io.ReadFull(r, h[:]); err != nil {
+		return 0, nil, false, err
+	}
+	op, masked := h[0]&0x0f, h[1]&0x80 != 0
+	n := uint64(h[1] & 0x7f)
+	switch n {
+	case 126:
+		var b [2]byte
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			return 0, nil, false, err
+		}
+		n = uint64(binary.BigEndian.Uint16(b[:]))
+	case 127:
+		var b [8]byte
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			return 0, nil, false, err
+		}
+		n = binary.BigEndian.Uint64(b[:])
+	}
+	var key [4]byte
+	if masked {
+		if _, err := io.ReadFull(r, key[:]); err != nil {
+			return 0, nil, false, err
+		}
+	}
+	p := make([]byte, n)
+	if _, err := io.ReadFull(r, p); err != nil {
+		return 0, nil, false, err
+	}
+	for i := range p {
+		p[i] ^= key[i%4]
+	}
+	return op, p, masked, nil
 }
