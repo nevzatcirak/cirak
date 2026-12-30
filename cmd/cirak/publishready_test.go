@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/publish"
 )
@@ -75,4 +76,66 @@ func TestTheInstalledReadinessFollowsTheSwitchesTheGuardAndTheCredential(t *test
 		t.Error("ready with a credential file the Bridge refuses")
 	}
 	_ = projects.Remote{}
+}
+
+// PUBLISH-WHY-EARLY (task #2775): the hook the Bridge installs says every word that stops publishing, with the publisher's own sentence and the console's page, and the workspace view carries them.
+func TestTheInstalledWhysSayEveryWordWithItsSentenceAndPage(t *testing.T) {
+	_, pw, _, env := publishFixture(t)
+	cfg := publishConfig(env, pw.cfg)
+	sw := cfg.Switches.(*publish.Switches)
+	pub := publish.New(func() publish.Config { return cfg }, nil, nil, nil)
+	a := &publishAdapter{pub: pub, reg: fakeEntries{}, allow: []string{"shyntr"}}
+	words := func(project string, cacheOnly bool) (map[string]mcp.PublishReason, []string, bool, bool) {
+		rs, unsure, ok := a.PublishWhys(context.Background(), project, cacheOnly)
+		m, order := map[string]mcp.PublishReason{}, []string{}
+		for _, r := range rs {
+			m[r.Word] = r
+			order = append(order, r.Word)
+		}
+		return m, order, unsure, ok
+	}
+	m, order, _, ok := words("p", false)
+	if !ok || len(order) < 2 || order[0] == "" {
+		t.Fatalf("both switches off: %v %v", order, ok)
+	}
+	for _, w := range []string{"publish_off", "publish_project_off"} {
+		r, has := m[w]
+		if !has || r.Sentence != (&publish.Error{Word: w}).Sentence() {
+			t.Errorf("%s: %+v (the sentence is the publisher's own)", w, r)
+		}
+	}
+	if m["publish_off"].Page != "/settings/publishing" || m["publish_project_off"].Page != "/projects/p" {
+		t.Errorf("pages: %q %q", m["publish_off"].Page, m["publish_project_off"].Page)
+	}
+	if err := sw.SetOperator(true, publish.Statement{}, "op"); err != nil {
+		t.Fatal(err)
+	}
+	_, order, _, _ = words("p", false)
+	for _, w := range order {
+		if w == "publish_off" {
+			t.Errorf("Cirak's switch is on, still said: %v", order)
+		}
+	}
+	if _, _, _, ok := words("nope", false); ok {
+		t.Error("a project the registry does not know has reasons")
+	}
+}
+
+func TestTheProjectWorkspaceViewCarriesTheReasonsAndNoLongerSaysNoGithubLogin(t *testing.T) {
+	x := newBindFx(t, "go-worker", 4)
+	w := createWorkspaces{x.e}
+	x.e.publishWhys = func(_ context.Context, project string) []mcp.PublishReason {
+		return []mcp.PublishReason{{Word: "publish_project_off", Sentence: "publishing is switched off for this project", Page: "/projects/" + project}}
+	}
+	_, _, v, err := w.ProjectWorkDir(context.Background(), bindClone+"/api", "")
+	if err != nil || v.PublishWhys != mcp.EncodePublishReasons([]mcp.PublishReason{{Word: "publish_project_off", Sentence: "publishing is switched off for this project", Page: "/projects/api"}}) {
+		t.Fatalf("%+v %v", v, err)
+	}
+	if v.Reason == "no_github_login" {
+		t.Error("the word that was never true is still said")
+	}
+	x.e.publishWhys = nil
+	if _, _, v, _ := w.ProjectWorkDir(context.Background(), bindClone+"/api", ""); v.PublishWhys != "" {
+		t.Errorf("no hook: %q", v.PublishWhys)
+	}
 }

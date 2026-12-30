@@ -42,7 +42,7 @@ func TestTheProjectWorkspaceViewSaysWhatTheSeedMarkerSays(t *testing.T) {
 	// a template that is not untrusted: seeded, and the only thing missing is the login
 	x2 := newBindFx(t, "go-worker", 4)
 	_, _, v, err = (createWorkspaces{x2.e}).ProjectWorkDir(context.Background(), bindClone+"/db", "")
-	if err != nil || v.Reason != "no_github_login" || !v.Seeded || v.CanPush {
+	if err != nil || v.Reason != "" || !v.Seeded || v.CanPush {
 		t.Errorf("%+v %v", v, err)
 	}
 	// the marker is what decides, never the call having returned: a marker that is not done (or unreadable) says not seeded

@@ -184,7 +184,7 @@ func TestOnboardOutputAndListProjectsCarryTheClosedSteps(t *testing.T) {
 	}
 	s := &Server{Projects: &ProjectsConfig{Registry: fakeLister{entries: []projects.Entry{{Name: "a", Remote: "shyntr/a", Harnesses: []string{"opencode"}, State: projects.StateCloned,
 		CreatedAt: "2026-12-04T10:00:00Z", Steps: map[string]string{"opencode": projects.StepSessionReady, "claudecode": "NOT closed!", "x": "y"}}}}, Max: 5}}
-	list := s.listProjects()
+	list := s.listProjects(context.Background())
 	if len(list.Projects) != 1 || len(list.Projects[0].Steps) != 1 || list.Projects[0].Steps["opencode"] != projects.StepSessionReady {
 		t.Fatalf("list_projects: %+v", list.Projects)
 	}

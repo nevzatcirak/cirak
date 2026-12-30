@@ -1057,26 +1057,107 @@ func (p *Publisher) visibleAsPrivate(ctx context.Context, cfg Config, req Reques
 // personsGate is the part of the checks that is the PERSON's: the key `publish.enabled`, the same-user guard (D155, D156), the console's two switches and the project's own yes to a public repository.
 // Publish runs it first; Ready (what `can_publish` tells) runs the same function, so the two cannot disagree about a switch.
 func (p *Publisher) personsGate(ctx context.Context, cfg Config, req Request, fresh bool) *Error {
-	if !cfg.Enabled {
-		return fail(WordOff)
+	out, _ := p.gate(ctx, cfg, req, fresh, false, false)
+	if len(out) == 0 {
+		return nil
 	}
-	if cfg.SameUserHarness && !cfg.AcceptSameUser { // D155: a harness with a shell runs as the Bridge's user, the credential file is within the agent's reach
-		return fail(WordCredentialExposed)
+	return out[0]
+}
+
+// gate is the one function of the person's checks (PUBLISH-WHY-EARLY, task #2775: nothing else decides). all false stops at the first word that refuses, in the order Publish refuses; all true goes on and
+// returns every word that holds now (the visibility of the repository is asked only when no other word holds, as before, and with cacheOnly only from what was learned in the last minute: unsure then
+// says it could not be told without asking GitHub).
+func (p *Publisher) gate(ctx context.Context, cfg Config, req Request, fresh, all, cacheOnly bool) (out []*Error, unsure bool) {
+	add := func(w string) (stop bool) {
+		for _, e := range out {
+			if e.Word == w {
+				return !all
+			}
+		}
+		out = append(out, fail(w))
+		return !all
 	}
-	if cfg.Switches != nil { // PUB-3: the console's switches, both off until a person turns them on (D151)
-		v, verr := cfg.Switches.View(req.Project)
-		switch {
-		case verr != nil || !v.OperatorOn:
-			return fail(WordOff)
-		case !v.ProjectOn:
-			return fail(WordProjectOff)
-		case !v.PublicOK && !credentialSet(cfg):
-			return fail(WordNoCredential) // the repository's visibility is read with the token: with none, "not set up" is the true sentence
-		case !v.PublicOK && !p.visibleAsPrivate(ctx, cfg, req, fresh):
-			return fail(WordPublicRepo)
+	if !cfg.Enabled && add(WordOff) {
+		return out, false
+	}
+	if cfg.SameUserHarness && !cfg.AcceptSameUser && add(WordCredentialExposed) { // D155: a harness with a shell runs as the Bridge's user, the credential file is within the agent's reach
+		return out, false
+	}
+	if cfg.Switches == nil { // PUB-3: the console's switches, both off until a person turns them on (D151)
+		return out, false
+	}
+	v, verr := cfg.Switches.View(req.Project)
+	if (verr != nil || !v.OperatorOn) && add(WordOff) {
+		return out, false
+	}
+	if verr != nil {
+		return out, false
+	}
+	if !v.ProjectOn && add(WordProjectOff) {
+		return out, false
+	}
+	if v.PublicOK {
+		return out, false
+	}
+	if !credentialSet(cfg) { // the repository's visibility is read with the token: with none, "not set up" is the true sentence
+		add(WordNoCredential)
+		return out, false
+	}
+	if len(out) > 0 {
+		return out, false // the visibility is not asked while another word already refuses
+	}
+	if cacheOnly {
+		vis, known := p.visibilityKnown(cfg, req)
+		if !known {
+			return out, true
+		}
+		if !vis.Private() {
+			add(WordPublicRepo)
+		}
+		return out, false
+	}
+	if !p.visibleAsPrivate(ctx, cfg, req, fresh) {
+		add(WordPublicRepo)
+	}
+	return out, false
+}
+
+// visibilityKnown is what the Bridge learned of a repository's visibility in the last visKeep, without asking GitHub (the test reader answers as it does).
+func (p *Publisher) visibilityKnown(cfg Config, req Request) (Visibility, bool) {
+	if cfg.Visibility != nil {
+		return cfg.Visibility(context.Background(), req.Remote), true
+	}
+	key := strings.ToLower(req.Remote.Org + "/" + req.Remote.Repo)
+	p.vmu.Lock()
+	defer p.vmu.Unlock()
+	if e, ok := p.vseen[key]; ok && p.now().Sub(e.at) < visKeep {
+		return e.v, true
+	}
+	return VisibilityUnknown, false
+}
+
+// settleOrder is the order a person can settle what stops publishing: the key, then Cirak's switch, then the project's, then the public yes, then the operator's risk.
+var settleOrder = []string{WordNoCredential, WordOff, WordProjectOff, WordPublicRepo, WordCredentialExposed}
+
+// Whys is every word that stops a publication of this project now for a reason of the person's or the credential's, in the order they can be settled (PUBLISH-WHY-EARLY, #2775). It is the gate
+// that refuses, run to its end (gate) and Ready's own credential check, so it cannot say another thing than publish_branch will. Empty: ready. cacheOnly never asks GitHub; unsure is true when the
+// answer would need the repository's visibility and it was not known.
+func (p *Publisher) Whys(ctx context.Context, req Request, cacheOnly bool) (words []string, unsure bool) {
+	cfg := p.cfg()
+	out, unsure := p.gate(ctx, cfg, req, false, true, cacheOnly)
+	have := map[string]bool{}
+	for _, e := range out {
+		have[e.Word] = true
+	}
+	if !credentialSet(cfg) {
+		have[WordNoCredential] = true
+	}
+	for _, w := range settleOrder {
+		if have[w] {
+			words = append(words, w)
 		}
 	}
-	return nil
+	return words, unsure && len(words) == 0
 }
 
 // Ready is nil when a publication of this project would not be refused for a reason that is the person's (the key, the guard, the two switches, the explicit yes for a public repository) or for the
