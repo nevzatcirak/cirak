@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>How agents work: a settings page that can be changed, phone</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0B5A5E}a:hover{color:#17262B}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #FFFFFF; color: #17262B; font-family: 'Schibsted Grotesk', sans-serif; font-size: 16px; line-height: 1.4; display: flex; flex-direction: column">
+<header style="padding: 8px 20px 0; display: flex; flex-direction: column"><a href="#" style="line-height: 44px; font-size: 15px; font-weight: 500; text-decoration: none">Settings</a><h1 style="margin: 0; font-size: 32px; line-height: 1.08; font-weight: 600; letter-spacing: -0.03em">How agents work</h1></header><main style="flex: 1; min-height: 0; padding: 18px 20px 0; display: flex; flex-direction: column; gap: 18px"><div style="display: flex; flex-direction: column; gap: 5px"><label for="f1" style="font-weight: 600">Model</label><select id="f1" style="font: inherit; color: #17262B; background: #FFFFFF; border: 1px solid #8FA5A7; border-radius: 4px; height: 46px; box-sizing: border-box; padding: 0 12px; width: 100%"><option>Sonnet</option><option>Opus</option><option>Haiku</option></select><span style="color: #4A5E63; font-size: 15px">New jobs use it. A project can choose its own.</span></div><div style="display: flex; flex-direction: column; gap: 5px"><label for="f2" style="font-weight: 600">A job may run for</label><select id="f2" style="font: inherit; color: #17262B; background: #FFFFFF; border: 1px solid #8FA5A7; border-radius: 4px; height: 46px; box-sizing: border-box; padding: 0 12px; width: 100%"><option>15 minutes</option><option>30 minutes</option><option>1 hour</option></select><span style="color: #4A5E63; font-size: 15px">Then it stops and says so. Its files stay.</span></div><div style="display: flex; flex-direction: column; gap: 5px"><label for="f3" style="font-weight: 600">Agents at work at once</label><select id="f3" style="font: inherit; color: #17262B; background: #FFFFFF; border: 1px solid #8FA5A7; border-radius: 4px; height: 46px; box-sizing: border-box; padding: 0 12px; width: 100%"><option>4 in a workspace</option><option>2 in a workspace</option><option>6 in a workspace</option></select></div><div style="display: flex; flex-direction: column; gap: 5px"><label for="f4" style="font-weight: 600">A workspace sleeps after</label><select id="f4" style="font: inherit; color: #17262B; background: #FFFFFF; border: 1px solid #8FA5A7; border-radius: 4px; height: 46px; box-sizing: border-box; padding: 0 12px; width: 100%"><option>30 minutes without work</option><option>1 hour without work</option><option>Never</option></select><span style="color: #4A5E63; font-size: 15px">It wakes by itself when an agent is asked.</span></div></main>
+<footer style="border-top: 1px solid #D5DFDF; padding: 14px 20px 14px; display: flex; flex-direction: column; gap: 10px"><span>1 change: a job may run for 15 minutes, was 10</span><div style="display: flex; gap: 10px"><button style="font: inherit; font-weight: 600; color: #FFFFFF; background: #0B5A5E; border: 0; border-radius: 4px; height: 44px; padding: 0 16px; flex: 1; height: 48px">Save</button><button style="font: inherit; font-weight: 500; color: #0B5A5E; background: #FFFFFF; border: 1px solid #9DB6B7; border-radius: 4px; height: 44px; padding: 0 16px; height: 48px">Undo</button></div></footer><nav aria-label="Main" style="display: flex; border-top: 1px solid #D5DFDF; padding: 6px 12px 14px"><a href="#"  style="flex: 1; text-align: center; line-height: 48px; color: #4A5E63; font-weight: 400; text-decoration: none">Home</a><a href="#"  style="flex: 1; text-align: center; line-height: 48px; color: #4A5E63; font-weight: 400; text-decoration: none">Projects</a><a href="#"  style="flex: 1; text-align: center; line-height: 48px; color: #4A5E63; font-weight: 400; text-decoration: none">History</a><a href="#"  style="flex: 1; text-align: center; line-height: 48px; color: #0B5A5E; font-weight: 700; text-decoration: none">Settings</a></nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
