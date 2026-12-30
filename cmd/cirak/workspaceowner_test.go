@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/access"
+	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/overlay"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
@@ -65,5 +66,42 @@ func TestTheWorkspaceTheEnsurerMakesIsMadeForThePersonOfTheRequest(t *testing.T)
 		if len(got) != 1 || got[0] != c.want {
 			t.Errorf("%s: the spec's owner = %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// ADR-044 P2: the Bridge's Owners reads a project's owner from the registry and a workspace's from the workspace registry, and a deployment with neither keeps the resolver it had.
+func TestWireOwnersReadsTheRecordsAndASourceThatIsNilAsksNobody(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st, err := overlay.Open(dir, overlay.Options{Writer: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	reg := workspace.NewRegistry(wsStateStore{st})
+	now := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+	rec := workspace.Record{ID: workspaceIDFor("o2", "/srv/clones/api"), Template: "untrusted", Root: "/srv/clones/api", Status: workspace.StatusStopped, CreatedAt: now, UpdatedAt: now}
+	if err := reg.Put(context.Background(), rec); err != nil {
+		t.Fatal(err)
+	}
+	if o, ok := (registryOwners{reg}).WorkspaceOwner(string(rec.ID)); !ok || o != "" {
+		t.Errorf("WorkspaceOwner = %q, %v", o, ok)
+	}
+	if _, ok := (registryOwners{reg}).WorkspaceOwner("ws_zzzzzzzzzzzzzzzzzzzzzzzzzz"); ok {
+		t.Error("a workspace that is not held answers")
+	}
+	s := &mcp.Server{Owners: func(k access.Kind, id string) string { return "below" }}
+	wireOwners(s, nil, nil)
+	if got := s.Owners(access.KindProject, "x"); got != "below" {
+		t.Errorf("with no source the resolver below answers: %q", got)
+	}
+	wireOwners(s, nil, &workspaceRuntime{registry: reg})
+	if got := s.Owners(access.KindWorkspace, string(rec.ID)); got != "" {
+		t.Errorf("the workspace's own record answers: %q", got)
+	}
+	if got := s.Owners(access.KindWorkspace, "ws_zzzzzzzzzzzzzzzzzzzzzzzzzz"); got != "below" {
+		t.Errorf("a workspace not held falls to the resolver below: %q", got)
 	}
 }
