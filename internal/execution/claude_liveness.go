@@ -295,7 +295,9 @@ func (c *ClaudeLiveness) Assess(now time.Time) *Liveness {
 	// running and nothing heard for no_progress_s keeps the mark, and so does a
 	// wedged retry (a retry event means the tool is long over).
 	tool, running := c.oldestTool()
-	if !healthyRetry && now.Sub(baseline) > c.noProgress && !(running && c.retry == nil) {
+	// D231: the tool is believed only while the run's silence is within three times tool_long_s; after that NO_PROGRESS is back, and a later event (it moves the baseline) clears it.
+	believed := running && c.retry == nil && toolBelieved(now.Sub(baseline), c.toolLong)
+	if !healthyRetry && now.Sub(baseline) > c.noProgress && !believed {
 		l.StallReason = "NO_PROGRESS"
 	}
 	// The tool object is display data of a busy execution or a wedged retry.
@@ -306,7 +308,7 @@ func (c *ClaudeLiveness) Assess(now time.Time) *Liveness {
 			if long {
 				l.Explanation = explanationToolRunningLong
 			}
-			l.Note = toolNote(tool.Name, tool.Since, now, long)
+			l.Note = toolNote(tool.Name, tool.Since, now, long, l.StallReason == "NO_PROGRESS" && c.retry == nil)
 		}
 	}
 	l.StallSuspected = l.StallReason != ""

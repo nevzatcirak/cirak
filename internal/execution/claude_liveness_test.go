@@ -144,9 +144,10 @@ func TestClaudeLivenessToolObjectAndExplanation(t *testing.T) {
 	if l.StallSuspected || l.StallReason != "" || l.Explanation != "TOOL_RUNNING_LONG" || l.Tool == nil {
 		t.Fatalf("explanation at 600 s %+v", l)
 	}
-	l = c.Assess(now.Add(3 * time.Hour))
+	// D231: believed up to three times tool_long_s of silence (1800 s here), not for ever: see TestAToolIsBelievedForThreeTimesToolLongAndNotForEver.
+	l = c.Assess(now.Add(1800 * time.Second))
 	if l.StallSuspected || l.Explanation != "TOOL_RUNNING_LONG" {
-		t.Fatalf("a long tool became a stall: %+v", l)
+		t.Fatalf("a long tool became a stall at three times tool_long_s: %+v", l)
 	}
 	c.ToolResult(now.Add(601*time.Second), []string{"call_1"})
 	l = c.Assess(now.Add(601 * time.Second))
@@ -392,5 +393,46 @@ func TestClaudeLivenessWedgedRetryWithAToolKeepsTheMarkAndASeenAgainCallKeepsIts
 	c.Assistant(now.Add(30*time.Second), []ClaudeTool{{CallID: "call_1", Name: "Bash", Since: now.Add(30 * time.Second)}})
 	if l := c.Assess(now.Add(31 * time.Second)); l.Tool == nil || !l.Tool.RunningSince.Equal(now) || l.Note != "working: Bash, under 1 min" {
 		t.Fatalf("a seen-again call moved its start: %+v", l)
+	}
+}
+
+// D231 (C's probe of #2795): Bash at t0, a message at t0+1 min, no tool_result, asked at t0+3 h. A live tool hides NO_PROGRESS for three times tool_long_s of silence, not for ever.
+func TestAToolIsBelievedForThreeTimesToolLongAndNotForEver(t *testing.T) {
+	now := s4Now()
+	c := NewClaudeLiveness(120, 600)
+	c.Init(now)
+	c.Assistant(now, []ClaudeTool{{CallID: "call_1", Name: "Bash", Since: now}})
+	c.Assistant(now.Add(time.Minute), nil) // a later message of the run: the baseline moves, the tool is never answered
+	l := c.Assess(now.Add(3 * time.Hour))
+	if !l.StallSuspected || l.StallReason != "NO_PROGRESS" || l.Explanation != "TOOL_RUNNING_LONG" || l.Note != "a command has been running for 180 min and nothing came since" || l.Tool == nil {
+		t.Fatalf("a lost result looks well for ever: %+v", l)
+	}
+	// the boundary: silence of exactly 3 x tool_long_s is still believed, one second more is not
+	at := now.Add(time.Minute)
+	if l := c.Assess(at.Add(1800 * time.Second)); l.StallSuspected || strings.Contains(l.Note, "nothing came since") {
+		t.Fatalf("1800 s of silence: %+v", l)
+	}
+	if l := c.Assess(at.Add(1801 * time.Second)); !l.StallSuspected || !strings.HasSuffix(l.Note, " and nothing came since") {
+		t.Fatalf("1801 s of silence: %+v", l)
+	}
+	// a later event of the run clears the mark, and the tool is believed again
+	c.Assistant(now.Add(2*time.Hour), nil)
+	if l := c.Assess(now.Add(2*time.Hour + time.Minute)); l.StallSuspected || strings.Contains(l.Note, "nothing came since") || l.Tool == nil {
+		t.Fatalf("an event did not clear it: %+v", l)
+	}
+	// the factor follows tool_long_s
+	c = NewClaudeLiveness(120, 60)
+	c.Init(now)
+	c.Assistant(now, []ClaudeTool{{CallID: "call_1", Name: "Bash", Since: now}})
+	if l := c.Assess(now.Add(180 * time.Second)); l.StallSuspected {
+		t.Fatalf("3 x 60 s: %+v", l)
+	}
+	if l := c.Assess(now.Add(181 * time.Second)); !l.StallSuspected {
+		t.Fatalf("3 x 60 s + 1: %+v", l)
+	}
+	// the tool's result ends it: no tool, no remark, the usual rule
+	c.ToolResult(now.Add(200*time.Second), []string{"call_1"})
+	if l := c.Assess(now.Add(200 * time.Second)); l.StallSuspected || l.Tool != nil {
+		t.Fatalf("%+v", l)
 	}
 }

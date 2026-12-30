@@ -8,6 +8,7 @@ import (
 	gotoken "go/token"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -658,5 +659,48 @@ func TestWaitToolRunningIsNotAttentionAndTheLongRemarkIsSaidOnce(t *testing.T) {
 		if r.err != nil || r.info.Reason != WaitTimeout {
 			t.Fatalf("the same long tool woke the wait again (%d): %+v", i, r)
 		}
+	}
+}
+
+// D231: past three times tool_long_s of silence the live tool is no longer believed: the waiter in flight wakes with a stall (the note says both facts), and a later event of the run
+// clears it, so the next wait times out.
+func TestWaitWakesForAToolThatCannotBeBelievedAnyMoreAndAnEventClearsIt(t *testing.T) {
+	f := &fake{status: "idle"}
+	start := time.Now()
+	clock := &fakeClock{t: start}
+	m := NewWithTiming(f, time.Minute, 2*time.Millisecond)
+	m.clock = clock.Now
+	m.stallThreshold = time.Minute
+	m.toolLongThreshold = 5 * time.Minute
+	t.Cleanup(m.Close)
+	x, err := m.Send(context.Background(), "ses_test", "fixture", "wait-tool-key-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	busyNow(f)
+	assistant(f, x.MessageID, ms(start), 0, "", "", a2RunningTool(start))
+	waitLiveness(t, m, x.ID, func(e Execution) bool { return e.Liveness != nil && e.Liveness.Tool != nil })
+	// the remark at tool_long_s (5 min) is said and spent
+	collect := startWait(m, context.Background(), x.ID, WaitAttention, 10*time.Second)
+	waitInFlight(t, m, 1)
+	clock.Advance(5*time.Minute + time.Second)
+	if r := collect(t, 3*time.Second); r.info.Attention != AttentionToolLong {
+		t.Fatalf("the remark: %+v", r)
+	}
+	// 10 more minutes with no event: 15 min and 1 s, more than 3 x 5 min
+	collect = startWait(m, context.Background(), x.ID, WaitAttention, 10*time.Second)
+	waitInFlight(t, m, 1)
+	clock.Advance(10 * time.Minute)
+	r := collect(t, 3*time.Second)
+	if r.err != nil || r.info.Reason != WaitAttention || r.info.Attention != AttentionStall || r.x.Liveness == nil || !r.x.Liveness.StallSuspected || !strings.HasSuffix(r.x.Liveness.Note, " and nothing came since") {
+		t.Fatalf("a tool that cannot be believed did not wake the wait: %+v", r)
+	}
+	// a later event of the run (a new assistant message) clears it
+	assistant(f, x.MessageID, ms(clock.Now()), 0, "", "", `{"type":"text","text":"x","time":{"start":`+strconv.FormatInt(ms(clock.Now()), 10)+`}}`)
+	waitLiveness(t, m, x.ID, func(e Execution) bool {
+		return e.Liveness != nil && !e.Liveness.StallSuspected && !e.Liveness.ObservedAt.Before(clock.Now())
+	})
+	if r := startWait(m, context.Background(), x.ID, WaitAttention, 100*time.Millisecond)(t, 3*time.Second); r.err != nil || r.info.Reason != WaitTimeout {
+		t.Fatalf("an event did not clear it: %+v", r)
 	}
 }

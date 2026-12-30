@@ -487,3 +487,37 @@ func TestA2S2NewestAssistantTieGoesToTheLaterEntry(t *testing.T) {
 		t.Fatalf("the tie is decided by the name, not the order: %+v", l.Tool)
 	}
 }
+
+// D231 for OpenCode: a busy session with a running part is believed for three times tool_long_s of silence (30 min by default), then NO_PROGRESS is back with both facts in its note; an event
+// (a part update) clears it.
+func TestA2S2ARunningPartIsBelievedForThreeTimesToolLongAndNotForEver(t *testing.T) {
+	now := time.UnixMilli(1_700_000_000_000).UTC()
+	for _, c := range []struct {
+		silent time.Duration
+		stall  bool
+	}{{25 * time.Minute, false}, {30 * time.Minute, false}, {30*time.Minute + time.Second, true}, {3 * time.Hour, true}} {
+		start := now.Add(-c.silent)
+		e := a2Evidence(now, opencode.Status{Type: "busy"}, true, a2Assistant(start.UnixMilli(), 0, "", a2ToolPart("call_1", "bash", "running", start.UnixMilli(), 0)))
+		e.started = start
+		l := assessLiveness(now, a2Threshold, e)
+		if l.StallSuspected != c.stall || (l.StallReason == "NO_PROGRESS") != c.stall || l.Tool == nil {
+			t.Fatalf("silent %v: stall %v/%q: %+v", c.silent, l.StallSuspected, l.StallReason, l)
+		}
+		if got := strings.HasSuffix(l.Note, " and nothing came since"); got != c.stall || !strings.HasPrefix(l.Note, "a command has been running for ") && c.stall {
+			t.Fatalf("silent %v: note %q", c.silent, l.Note)
+		}
+	}
+	// a part that was updated 1 minute ago is progress: the long-running tool is believed again
+	start := now.Add(-3 * time.Hour)
+	e := a2Evidence(now, opencode.Status{Type: "busy"}, true, a2Assistant(start.UnixMilli(), 0, "", a2ToolPart("call_1", "bash", "running", start.UnixMilli(), 0), a2ToolPart("call_2", "read", "completed", now.Add(-2*time.Minute).UnixMilli(), now.Add(-time.Minute).UnixMilli())))
+	e.started = start
+	if l := assessLiveness(now, a2Threshold, e); l.StallSuspected {
+		t.Fatalf("an event a minute ago did not clear it: %+v", l)
+	}
+	// the configured tool_long_s is the factor's base
+	e = a2Evidence(now, opencode.Status{Type: "busy"}, true, a2Assistant(now.Add(-4*time.Minute).UnixMilli(), 0, "", a2ToolPart("call_1", "bash", "running", now.Add(-4*time.Minute).UnixMilli(), 0)))
+	e.started, e.toolLong = now.Add(-4*time.Minute), time.Minute
+	if l := assessLiveness(now, a2Threshold, e); !l.StallSuspected {
+		t.Fatalf("3 x 1 min of silence: %+v", l)
+	}
+}
