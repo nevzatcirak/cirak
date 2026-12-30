@@ -46,10 +46,13 @@ type fakeAPI struct {
 	pingFirst   bool
 	execProto   string
 	fragmentOut bool
+	// hang keeps the exec stream open with no status; bigFrame announces a frame over the client's bound; conflictOnce makes the next pod create find the pod made already
+	// (a 409 after another call made it).
+	hang, bigFrame, conflictOnce bool
 }
 
 func newFakeAPI(t *testing.T) *fakeAPI {
-	f := &fakeAPI{t: t, objs: map[string]map[string]map[string]any{"pods": {}, "persistentvolumeclaims": {}}, reads: map[string]int{}, nextIP: 10, fail: map[string]int{},
+	f := &fakeAPI{t: t, objs: map[string]map[string]map[string]any{"pods": {}, "persistentvolumeclaims": {}, "secrets": {}}, reads: map[string]int{}, nextIP: 10, fail: map[string]int{},
 		execProto: protoV5}
 	f.exec = func(string, []string) (string, string, string) { return "", "", `{"metadata":{},"status":"Success"}` }
 	f.srv = httptest.NewTLSServer(http.HandlerFunc(f.serve))
@@ -147,6 +150,15 @@ func (f *fakeAPI) create(w http.ResponseWriter, res string, body map[string]any)
 		return
 	}
 	if _, ok := f.objs[res][name]; ok {
+		http.Error(w, `{"reason":"AlreadyExists"}`, http.StatusConflict)
+		return
+	}
+	if res == "pods" && f.conflictOnce {
+		f.conflictOnce = false
+		o := deepCopy(body)
+		f.nextIP++
+		o["status"] = map[string]any{"phase": "Running", "podIP": fmt.Sprintf("10.244.0.%d", f.nextIP), "conditions": []any{map[string]any{"type": "Ready", "status": "True"}}}
+		f.objs[res][name] = o
 		http.Error(w, `{"reason":"AlreadyExists"}`, http.StatusConflict)
 		return
 	}
@@ -257,6 +269,7 @@ func (f *fakeAPI) serveExec(w http.ResponseWriter, r *http.Request, pod string) 
 	}
 	f.mu.Lock()
 	run, bad, mask, early, ping, proto, frag := f.exec, f.badAccept, f.maskFrames, f.closeEarly, f.pingFirst, f.execProto, f.fragmentOut
+	hang, big := f.hang, f.bigFrame
 	f.mu.Unlock()
 	stdout, stderr, status := run(pod, q["command"])
 	sum := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + wsGUID))
@@ -285,6 +298,19 @@ func (f *fakeAPI) serveExec(w http.ResponseWriter, r *http.Request, pod string) 
 			return
 		}
 		serverFrame(rw.Writer, true, opBinary, msg, mask)
+	}
+	if big { // a binary frame of 2 MiB is announced; its bytes never come
+		_ = rw.WriteByte(0x82)
+		_ = rw.WriteByte(127)
+		_ = binary.Write(rw.Writer, binary.BigEndian, uint64(2<<20))
+		_ = rw.Flush()
+		time.Sleep(2 * time.Second)
+		return
+	}
+	if hang {
+		_ = rw.Flush()
+		time.Sleep(3 * time.Second)
+		return
 	}
 	send(chanStdout, stdout)
 	send(chanStderr, stderr)

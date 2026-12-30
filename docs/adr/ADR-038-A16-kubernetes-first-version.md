@@ -180,6 +180,25 @@ The Role cannot write a NetworkPolicy, and giving it that verb would let Cirak u
   5. List.
 - Both images are the job's `agnhost` stand-in: `pause` as the workspace and `netexec` on port 3128 as the proxy. The job proves the pods, the claim, the exec, the rights and the policies. It does not prove the egress proxy's allow list, whose tests are `internal/workspace/egressproxy`'s.
 
+### As built: D195 on K8S-3 (task #2603, R2592-C)
+
+D195 answered DQ-C2592-1, R2592-C P2-1, DQ-K8S-5 and DQ-K8S-6.
+
+1. **`get` beside `create` on `pods/exec`.** An exec over a WebSocket is a GET. The Role grants both verbs on `pods/exec` and nothing more. The kind job asks `yes get pods/exec`, and its exec step is the proof.
+2. **No resolver for a workspace.** `allow-dns` selects the proxy pods only. A workspace reaches its proxy by address (`HTTPS_PROXY` names the proxy pod's IP). A workspace without egress hosts has no proxy, so it has no network at all, as with Docker. The kind job's K8S-2 step uses the proxy as its control (a workspace reaches a proxy pod), and checks that DNS is denied from a workspace but answers from a proxy pod.
+3. **A credential for each workspace at its own proxy.** Start makes a Secret `ws-<26>-proxy` (32 random bytes as hex, the Bridge's labels; one of the name that is not this Bridge's is never used).
+   - The proxy pod reads it as `CIRAK_PROXY_PASSWORD`. `cirak-egress-proxy` then answers 407 to any request without `Proxy-Authorization: Basic cirak:<password>`, compared in constant time, before it resolves or dials anything.
+   - The workspace pod reads the same Secret, and its `HTTPS_PROXY` is `http://cirak:$(CIRAK_PROXY_PASSWORD)@<proxy IP>:3128` (the kubelet's expansion). The value is in no pod spec.
+   - The network still lets a workspace reach another workspace's proxy pod, but that proxy refuses it. The Docker proxy is given no password and asks for none.
+   - The kind job runs the real proxy (built on the runner and streamed into each proxy pod's `/tmp`; no image is built or loaded). It shows: a workspace's own proxy answers 200 for the allowed name; that proxy without the credential, and the other workspace's proxy with or without it, answer 407.
+4. **The runtime takes the `Provider` interface first** (K8S-4, its own pull request). `workspace.provider kubernetes` stays refused until then.
+
+Also from R2592-C:
+- `Exec` has its own deadline (`ExecTimeout`, 10 minutes by default; P3-1).
+- A redirect of the API server is never followed (P3-2).
+- The binding is kept on the claim and given back by List (P3-6).
+- Tests now cover a frame over the bound, a 409 on a pod create, and the Stop order (P3-7).
+
 ### DQ-K8S-5, DQ-K8S-6 (K8S-3)
 
 - **DQ-K8S-5 (one proxy for one workspace, by the network).** One NetworkPolicy per workspace would pin a workspace to its own proxy, but it needs `create` and `delete` on `networkpolicies` in the Role. That verb could also remove `default-deny`. Recommended: keep the static policies and give each proxy a credential of its own, sent by its workspace (a `Proxy-Authorization` the proxy checks). This needs a change to `internal/workspace/egressproxy` that the Docker provider does not need today.

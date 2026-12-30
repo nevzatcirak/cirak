@@ -3,12 +3,16 @@ package kubernetes
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
@@ -140,11 +144,15 @@ func TestStartMakesTheProxyFirstThenTheWorkspacePodRestrictedAndSentToItsProxy(t
 	c := dig(ws, "spec", "containers", 0)
 	env := map[string]string{}
 	for _, e := range dig(c, "env").([]any) {
-		env[dig(e, "name").(string)] = dig(e, "value").(string)
+		v, _ := dig(e, "value").(string)
+		if ref := dig(e, "valueFrom", "secretKeyRef", "name"); ref != nil {
+			v = "secret:" + ref.(string) + "/" + dig(e, "valueFrom", "secretKeyRef", "key").(string)
+		}
+		env[dig(e, "name").(string)] = v
 	}
 	if dig(c, "image") != testImage || dig(c, "workingDir") != "/work" || dig(c, "volumeMounts", 0, "mountPath") != "/work" ||
 		dig(ws, "spec", "volumes", 0, "persistentVolumeClaim", "claimName") != "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa-work" || dig(c, "resources", "limits", "cpu") != "3000m" ||
-		dig(c, "resources", "limits", "memory") != "2048Mi" || env["HTTPS_PROXY"] != "http://"+proxyIP+":3128" || env["https_proxy"] != env["HTTPS_PROXY"] ||
+		dig(c, "resources", "limits", "memory") != "2048Mi" || env["HTTPS_PROXY"] != "http://cirak:$(CIRAK_PROXY_PASSWORD)@"+proxyIP+":3128" || env["CIRAK_PROXY_PASSWORD"] != "secret:ws-aaaaaaaaaaaaaaaaaaaaaaaaaa-proxy/password" || env["https_proxy"] != env["HTTPS_PROXY"] ||
 		dig(ws, "metadata", "annotations", AnnotationProxy) != proxyIP || dig(ws, "metadata", "labels", LabelComponent) != ComponentWorkspace || dig(c, "command") != nil {
 		t.Errorf("workspace %v env %v", ws, env)
 	}
@@ -521,5 +529,150 @@ func TestStartWaitsForAPodThatIsGoingAndMakesANewOne(t *testing.T) {
 	o := r.f.object("pods", "ws-aaaaaaaaaaaaaaaaaaaaaaaaaa")
 	if o == nil || dig(o, "metadata", "deletionTimestamp") != nil || r.f.count(http.MethodPost, "/pods") != 2 {
 		t.Errorf("start returned a pod that is going: %v, %d pods made", dig(o, "metadata"), r.f.count(http.MethodPost, "/pods"))
+	}
+}
+
+// D195 (3) (task #2603, DQ-K8S-5): each workspace has a credential of its own at its own proxy, in a Secret the Bridge makes. Both pods read it from the Secret by name; its
+// value is in no pod's spec and in no request but the Secret's own.
+func TestEachWorkspaceHasItsOwnCredentialAtItsProxyAndItIsInNoPodSpec(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := context.Background()
+	for _, id := range []workspace.ID{wsA, wsB} {
+		if _, err := r.p.Create(ctx, spec(id, "go-worker")); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.p.Start(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pw := map[workspace.ID]string{}
+	for _, id := range []workspace.ID{wsA, wsB} {
+		sec := r.f.object("secrets", secretName(id))
+		v, _ := dig(sec, "stringData", "password").(string)
+		if len(v) != 64 || strings.Trim(v, "0123456789abcdef") != "" || dig(sec, "metadata", "labels", LabelBridge) != testBridge ||
+			dig(sec, "metadata", "labels", LabelComponent) != ComponentSecret || dig(sec, "metadata", "labels", LabelWorkspace) != string(id) {
+			t.Fatalf("secret of %s: %v", id, sec)
+		}
+		pw[id] = v
+		px := r.f.object("pods", proxyName(id))
+		if dig(px, "spec", "containers", 0, "env", 1, "name") != PasswordEnv || dig(px, "spec", "containers", 0, "env", 1, "valueFrom", "secretKeyRef", "name") != secretName(id) {
+			t.Errorf("the proxy of %s does not read its own secret: %v", id, dig(px, "spec", "containers", 0, "env"))
+		}
+	}
+	if pw[wsA] == pw[wsB] {
+		t.Error("two workspaces share a credential")
+	}
+	for _, q := range r.f.requests() {
+		if q.Body == nil || strings.HasSuffix(q.Path, "/secrets") {
+			continue
+		}
+		b, _ := json.Marshal(q.Body)
+		for id, v := range pw {
+			if strings.Contains(string(b), v) {
+				t.Errorf("%s %s carries the credential of %s", q.Method, q.Path, id)
+			}
+		}
+	}
+	// a second start reuses the secret; a secret of the name that is not this Bridge's is never used
+	posts := r.f.count(http.MethodPost, "/secrets")
+	if err := r.p.Start(ctx, wsA); err != nil || r.f.count(http.MethodPost, "/secrets") != posts {
+		t.Errorf("a second start made a secret: %v", err)
+	}
+	if err := r.p.Stop(ctx, wsB); err != nil {
+		t.Fatal(err)
+	}
+	r.f.put("secrets", secretName(wsB), map[string]any{"metadata": map[string]any{"name": secretName(wsB), "labels": map[string]any{LabelBridge: "fedcba9876543210fedcba9876543210"}}})
+	if err := r.p.Start(ctx, wsB); reason(err) != workspace.ReasonUnavailable || r.f.object("pods", proxyName(wsB)) != nil {
+		t.Errorf("a stranger's secret: %v", err)
+	}
+}
+
+func TestListGivesBackTheBindingOfAWorkspace(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := context.Background()
+	s := spec(wsA, "offline")
+	s.Binding = workspace.Binding{Project: "api", Remote: "org/api", Workspace: "second"}
+	if _, err := r.p.Create(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := r.p.List(ctx)
+	if err != nil || len(ws) != 1 || ws[0].Binding.Project != "api" || ws[0].Binding.Remote != "org/api" || ws[0].Binding.Workspace != "second" {
+		t.Errorf("%+v %v", ws, err)
+	}
+}
+
+func TestARedirectOfTheAPIServerIsNeverFollowed(t *testing.T) {
+	var sawToken []string
+	var mu sync.Mutex
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		sawToken = append(sawToken, r.URL.Path+" "+r.Header.Get("Authorization"))
+		mu.Unlock()
+		if r.URL.Path != "/elsewhere" {
+			http.Redirect(w, r, "/elsewhere", http.StatusFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	ca, tok := filepath.Join(dir, "ca"), filepath.Join(dir, "tok")
+	_ = os.WriteFile(ca, []byte("-----BEGIN CERTIFICATE-----\n"+b64Lines(srv.Certificate().Raw)+"-----END CERTIFICATE-----\n"), 0o600)
+	_ = os.WriteFile(tok, []byte("t0k"), 0o600)
+	c, err := NewClient(srv.URL, ca, tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.do(context.Background(), http.MethodGet, objectPath("pods", ""), nil, nil, nil); statusOf(err) != http.StatusFound {
+		t.Errorf("a redirect: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sawToken) != 1 {
+		t.Errorf("the redirect was followed: %q", sawToken)
+	}
+}
+
+func TestExecEndsAtItsDeadlineAndRefusesAFrameOverItsBound(t *testing.T) {
+	r := newRig(t, func(c *Config) { c.ExecTimeout = 200 * time.Millisecond })
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, spec(wsA, "offline")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	r.f.hang = true
+	start := time.Now()
+	if code, err := r.p.Exec(ctx, wsA, []string{"sleep", "1000"}, nil, nil); err == nil || code != -1 || time.Since(start) > 2*time.Second {
+		t.Errorf("a silent stream: %d %v after %s", code, err, time.Since(start))
+	}
+	r.f.hang, r.f.bigFrame = false, true
+	r.p.cfg.ExecTimeout = 10 * time.Second
+	start = time.Now()
+	if code, err := r.p.Exec(ctx, wsA, []string{"true"}, nil, nil); err == nil || code != -1 || time.Since(start) > time.Second {
+		t.Errorf("a frame of 2 MiB: %d %v after %s (refused before it is read)", code, err, time.Since(start))
+	}
+}
+
+func TestStartAcceptsAPodMadeByAnotherCallAndStopDeletesTheWorkspaceBeforeItsProxy(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, spec(wsA, "go-worker")); err != nil {
+		t.Fatal(err)
+	}
+	r.f.conflictOnce = true // the proxy pod is made by another call between the read and the create
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatalf("a 409 on create: %v", err)
+	}
+	if err := r.p.Stop(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for _, q := range r.f.requests() {
+		if q.Method == http.MethodDelete {
+			order = append(order, q.Path[strings.LastIndex(q.Path, "/")+1:])
+		}
+	}
+	if strings.Join(order, ",") != podName(wsA)+","+proxyName(wsA) {
+		t.Errorf("stop deleted %v: the workspace must go before its proxy, so it is never left without one", order)
 	}
 }

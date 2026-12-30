@@ -24,3 +24,5 @@ Cirak exposes nothing outside the cluster. Reach the console with `kubectl -n ci
 ## K8S-3: a workspace as Pods (task #2574)
 
 The base allows a workspace pod to reach the egress proxy pods on port 3128 and nothing else beyond DNS. A proxy pod is reached only from workspace pods, and reaches only public addresses on 443. The provider that makes these pods is `internal/workspace/kubernetes`. It is not driven by the Bridge yet: `workspace.provider kubernetes` stays refused. See ADR-038 A16, "As built: K8S-3".
+
+D195 (task #2603): the Role has `get` and `create` on `pods/exec`. DNS is for the proxy pods only, so a workspace has no resolver and one without egress has no network. Each workspace has a credential (a Secret) at its own proxy, and another workspace's proxy refuses it.

@@ -59,7 +59,9 @@ func NewClient(server, caFile, tokenFile string) (*Client, error) {
 	}
 	tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}, Proxy: nil, TLSHandshakeTimeout: 10 * time.Second,
 		ResponseHeaderTimeout: 30 * time.Second, MaxIdleConnsPerHost: 4}
-	return newClient(strings.TrimSuffix(server, "/"), &http.Client{Transport: tr}, func() (string, error) { return readToken(tokenFile) }), nil
+	// an API server does not redirect; a redirect is never followed, so the token never goes to another address (R2592-C P3-2)
+	hc := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return newClient(strings.TrimSuffix(server, "/"), hc, func() (string, error) { return readToken(tokenFile) }), nil
 }
 
 // InCluster is the client of the pod the Bridge runs in: the API server from KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT, the token and CA of its ServiceAccount.

@@ -2,6 +2,8 @@ package kubernetes
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
@@ -33,6 +35,8 @@ type Config struct {
 	Command, ProxyCommand []string
 	// Wait bounds how long Start and Stop wait for a pod to run or to be gone; 0 is 2 minutes. Poll is the interval of that wait; 0 is one second.
 	Wait, Poll time.Duration
+	// ExecTimeout bounds one Exec (R2592-C P3-1): a stream that says nothing ends there; 0 is 10 minutes. The output is the caller's writers', bounded by the caller.
+	ExecTimeout time.Duration
 }
 
 var (
@@ -68,6 +72,9 @@ func New(c *Client, cfg Config) (*Provider, error) {
 	}
 	if cfg.Poll <= 0 {
 		cfg.Poll = time.Second
+	}
+	if cfg.ExecTimeout <= 0 {
+		cfg.ExecTimeout = 10 * time.Minute
 	}
 	return &Provider{c: c, cfg: cfg}, nil
 }
@@ -182,6 +189,9 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	defer cancel()
 	proxyIP := ""
 	if len(hosts) > 0 {
+		if err := p.ensureSecret(ctx, id); err != nil {
+			return err
+		}
 		o, err := p.ensurePod(ctx, id, proxyName(id), ComponentProxy, func() map[string]any { return proxyBody(id, p.cfg.BridgeID, p.cfg, hosts) }, "")
 		if err != nil {
 			return err
@@ -192,6 +202,26 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 		return workspaceBody(id, p.cfg.BridgeID, p.cfg, t, limitsOf(cl.Metadata.Annotations), proxyIP)
 	}, proxyIP)
 	return err
+}
+
+// ensureSecret makes the workspace's credential at its proxy when it is absent (D195 (3)); one of the name that is not this Bridge's is never used.
+func (p *Provider) ensureSecret(ctx context.Context, id workspace.ID) error {
+	var o object
+	err := p.c.do(ctx, http.MethodGet, objectPath("secrets", secretName(id)), nil, nil, &o)
+	switch {
+	case err == nil && o.ours(id, p.cfg.BridgeID, ComponentSecret):
+		return nil
+	case err == nil, !isNotFound(err):
+		return unavailable()
+	}
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return unavailable()
+	}
+	if err := p.c.do(ctx, http.MethodPost, objectPath("secrets", ""), nil, secretBody(id, p.cfg.BridgeID, hex.EncodeToString(b[:])), nil); err != nil && statusOf(err) != http.StatusConflict {
+		return failed(err)
+	}
+	return nil
 }
 
 // ensurePod makes the pod if it is absent, makes it again if it ended or was made for another proxy address, and waits until it runs with an address.
@@ -317,7 +347,8 @@ func (p *Provider) List(ctx context.Context) ([]workspace.Workspace, error) {
 			found = false
 		}
 		a := c.Metadata.Annotations
-		out = append(out, workspace.Workspace{ID: id, Root: a[AnnotationRoot], Template: a[AnnotationTemplate], Worker: a[AnnotationWorker], Kind: Kind, Status: statusOfPod(o, found)})
+		out = append(out, workspace.Workspace{ID: id, Root: a[AnnotationRoot], Template: a[AnnotationTemplate], Worker: a[AnnotationWorker], Kind: Kind, Status: statusOfPod(o, found),
+			Binding: bindingOf(a)})
 	}
 	return out, nil
 }
@@ -337,6 +368,8 @@ func (p *Provider) Exec(ctx context.Context, id workspace.ID, argv []string, std
 	if !found || o.Metadata.DeletionTimestamp != nil || o.Status.Phase != "Running" {
 		return -1, &workspace.Error{Code: workspace.CodeInvalid, Reason: workspace.ReasonUnavailable}
 	}
+	ctx, cancel := context.WithTimeout(ctx, p.cfg.ExecTimeout)
+	defer cancel()
 	code, err := p.c.exec(ctx, podName(id), "workspace", argv, stdout, stderr)
 	if err != nil {
 		return -1, unavailable()

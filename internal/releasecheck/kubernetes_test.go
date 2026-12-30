@@ -198,7 +198,7 @@ func TestTheRoleHasTheVerbsOfA16AndIsBoundOnlyToCiraksServiceAccount(t *testing.
 	}
 	sort.Strings(got)
 	want := []string{"persistentvolumeclaims:create", "persistentvolumeclaims:delete", "persistentvolumeclaims:get", "persistentvolumeclaims:list", "persistentvolumeclaims:watch",
-		"pods/exec:create", "pods:create", "pods:delete", "pods:get", "pods:list", "pods:watch",
+		"pods/exec:create", "pods/exec:get", "pods:create", "pods:delete", "pods:get", "pods:list", "pods:watch",
 		"secrets:create", "secrets:delete", "secrets:get", "secrets:list", "secrets:watch"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("the Role grants\n%v\nwant\n%v", got, want)
@@ -221,6 +221,11 @@ func TestTheWorkspacesNamespaceDeniesAllButDNSAndOpenCodeFromCirak(t *testing.T)
 		t.Errorf("default-deny is not a deny of ingress and egress for every pod: %v", deny.raw["spec"])
 	}
 	dns := find(t, objs, "NetworkPolicy", "cirak-workspaces", "allow-dns")
+	// D195 (2): no resolver for a workspace; DNS is for the proxy pods only, a workspace reaches its proxy by address, and one without egress has no network at all
+	if sel, _ := dig(dns.raw, "spec", "podSelector", "matchLabels").(map[string]any); len(sel) != 1 || sel["app.kubernetes.io/component"] != "egress-proxy" ||
+		dig(dns.raw, "spec", "podSelector", "matchExpressions") != nil {
+		t.Errorf("allow-dns is for more than the proxy pods: %v", dig(dns.raw, "spec", "podSelector"))
+	}
 	eg := list(dig(dns.raw, "spec", "egress"))
 	if len(eg) != 1 || dig(list(dig(eg[0], "to"))[0], "podSelector", "matchLabels", "k8s-app") != "kube-dns" || len(list(dig(eg[0], "ports"))) != 2 ||
 		dig(dns.raw, "spec", "ingress") != nil {
@@ -267,7 +272,7 @@ func TestTheKindJobIsPinnedAndChecksTheRights(t *testing.T) {
 	// TIMEOUT (never an exec that failed), and DNS from the same pod must work first, so a broken network does not pass for the policy.
 	for _, want := range []string{`kubectl -n "$1" exec "pod/$2" -- /agnhost connect "$4"`, `[ "$rc" = 1 ] && [ "$out" = "TIMEOUT"$'\n'"command terminated with exit code 1" ]`,
 		`denied cirak-workspaces workspace egress-denied "$server:8080"`, `denied cirak-probe server ingress-denied "$workspace:4096"`,
-		"k8s-app=kube-dns", `kubectl -n cirak-workspaces exec pod/workspace -- /agnhost connect "$dns:53"`} {
+		"k8s-app=kube-dns", `kubectl -n cirak-workspaces exec pod/workspace -- /agnhost connect "$proxy:3128"`} {
 		if !strings.Contains(w, want) {
 			t.Errorf("the kind job's denials lack %q", want)
 		}
@@ -282,6 +287,16 @@ func TestTheKindJobIsPinnedAndChecksTheRights(t *testing.T) {
 	for _, bad := range []string{`connect cirak-workspaces egress-denied`, `connect cirak-probe ingress-denied`} {
 		if strings.Contains(w, bad) {
 			t.Errorf("the kind job still asks a denial from a pod just made: %q", bad)
+		}
+	}
+	// D195 (task #2603): get beside create on pods/exec; a workspace has no DNS (the control is the proxy, DNS is the proxy's); the K8S-3 step runs the real egress proxy,
+	// built on the runner and streamed into the proxy pods, and two workspaces, so a foreign proxy's refusal is the product's own
+	for _, want := range []string{"yes get pods/exec -n cirak-workspaces", "no get pods/exec -n cirak", `denied cirak-workspaces workspace dns-denied "$dns:53"`,
+		`kubectl -n cirak-workspaces exec pod/proxy -- /agnhost connect "$dns:53"`, `CGO_ENABLED=0 go build -trimpath -o "$d/cirak-egress-proxy" ./cmd/cirak-egress-proxy`,
+		`CIRAK_KIND_PROXY_BINARY="$d/cirak-egress-proxy"`, `CIRAK_KIND_DNS="$dns"`, "TestKindAWorkspaceRunsKeepsItsFilesAndReachesOnlyItsOwnProxy$",
+		`"internal/workspace/egressproxy/**"`} {
+		if !strings.Contains(w, want) {
+			t.Errorf("the kind job lacks %q", want)
 		}
 	}
 	for _, bad := range []string{"release.yml", "channels.yml", "tags:", "secrets.", "docker build", "kind load"} {
