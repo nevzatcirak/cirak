@@ -44,6 +44,9 @@ type RunSpec struct {
 	Dir  string
 	// Capture (PROJECT-REMOVE) is how many bytes of git's stdout the result keeps (the first ones; 0 keeps none, as every clone and fetch). It is for a question that git answers by printing.
 	Capture int
+	// Stdin and Stdout (PROJECT-REMOVE, D230) feed and drain a git that streams (a bundle made to stdout, a bundle verified from stdin). Stdout, when set, takes ALL of git's stdout and Capture is not used.
+	Stdin  io.Reader
+	Stdout io.Writer
 }
 
 // RunResult is the exit status of a git run and, for a failed one, the closed Kind its stderr was read as (CLONE-KEY, D210). The text of git's stderr is read through a cap only
@@ -163,13 +166,16 @@ func (r *ExecRunner) Run(ctx context.Context, spec RunSpec) (RunResult, error) {
 	cmd.Args[0] = spec.Argv[0]
 	cmd.Env = append(make([]string, 0, len(spec.Env)), spec.Env...) // non-nil: an empty list is an empty environment, never "inherit"
 	cmd.Dir = spec.Dir
-	cmd.Stdin = nil
+	cmd.Stdin = spec.Stdin
 	errTail := &tailWriter{max: maxGitStderr}
 	cmd.Stdout, cmd.Stderr = io.Discard, errTail
 	var head *headWriter
 	if spec.Capture > 0 {
 		head = &headWriter{max: spec.Capture}
 		cmd.Stdout = head
+	}
+	if spec.Stdout != nil {
+		cmd.Stdout = spec.Stdout
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {

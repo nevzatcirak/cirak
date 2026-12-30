@@ -6,9 +6,9 @@ import (
 	"net/http"
 )
 
-// PROJECT-REMOVE (D219 (8)): the page of its own, /projects/<project>/remove. It says what goes (the entry, its settings and its publishing records), what has to be decided first (the workspaces
-// and agents of the project, by name, with the way to archive or remove them), and what stays (the branch and pull requests at GitHub, the archives; the Bridge's own copy goes only if nothing in it is
-// missing from GitHub). The one button is the page script's POST to the gate's template; the Bridge checks everything again and the button stands only when the project has no workspace.
+// PROJECT-REMOVE (D219 (8), D230): the page of its own, /projects/<project>/remove. It says what goes (the entry, its settings, its publishing records and the Bridge's own copy of the project), what has
+// to be decided first (the workspaces and agents of the project, by name, with the way to archive or remove them), and what stays (the branch and pull requests at GitHub, the archives, and the new one:
+// the copy is archived before it is removed). The one button is the page script's POST to the gate's template; the Bridge checks everything again and the button stands only when the project has no workspace.
 
 type removeWS struct {
 	Name, Href string
@@ -96,9 +96,9 @@ var removeTemplate = template.Must(template.New("remove").Parse(`<!doctype html>
 {{if .Note}}<p class="label">{{.Note}}</p>
 {{else}}{{if .Remote}}<p class="label">{{.Remote}}</p>
 {{end}}<h2>What goes</h2>
-<p class="label" id="pr-goes">The project's place in this list, its limits and settings, and what Cirak keeps of its publishing.</p>
+<p class="label" id="pr-goes">The project's place in this list, its limits and settings, what Cirak keeps of its publishing, and Cirak's own copy of the project.</p>
 <h2>What stays</h2>
-<p class="label" id="pr-stays">The branch and the pull requests at GitHub. The archives. Cirak's own copy of the project goes only if nothing in it is missing from GitHub; otherwise it stays, and you are told.</p>
+<p class="label" id="pr-stays">The branch and the pull requests at GitHub, and the archives. Before the copy goes, Cirak archives it: every branch, the changes not yet committed and the new files (not what the project ignores). If that cannot be done, nothing is removed and you are told why.</p>
 {{if .Workspaces}}<h2>Decide first</h2>
 <p class="label" id="pr-first">These workspaces, and the agents in them, still belong to the project. Archive what you want to keep and remove them, then come back.</p>
 <ul class="srows" id="pr-workspaces">

@@ -10,7 +10,7 @@ import (
 
 func TestARemovalReachesTheProjectsSocketWithTheBodyOfNothingAndItsOwnAuditWord(t *testing.T) {
 	rig := newWriteGate(t, true)
-	rig.proj.body = `{"project":"shyntr","removed":true,"clone_kept":"clone_kept_unsaved","path":"/etc/shadow","token":"TOK-CANARY"}`
+	rig.proj.body = `{"project":"shyntr","removed":true,"archive":"20261230T120000Z","clone_kept":"clone_kept_failed","path":"/etc/shadow","token":"TOK-CANARY"}`
 	w := serve(rig.g, wreq("/projects/shyntr/remove", `{}`))
 	if w.Code != 200 || rig.proj.count() != 1 || rig.dash.count() != 0 {
 		t.Fatalf("%d (projects %d, dashboard %d)", w.Code, rig.proj.count(), rig.dash.count())
@@ -18,16 +18,21 @@ func TestARemovalReachesTheProjectsSocketWithTheBodyOfNothingAndItsOwnAuditWord(
 	if got := rig.proj.calls[0]; got.URL.Path != "/projects/shyntr/remove" || got.Method != "POST" || got.Header.Get("X-Cirak-Operator") != testUser || rig.proj.bodies[0] != "{}" {
 		t.Errorf("the upstream request: %s %s %q body %q", got.Method, got.URL.Path, got.Header.Get("X-Cirak-Operator"), rig.proj.bodies[0])
 	}
-	if got := w.Body.String(); got != `{"clone_kept":"clone_kept_unsaved","removed":true}` {
+	if got := w.Body.String(); got != `{"archive":"20261230T120000Z","clone_kept":"clone_kept_failed","removed":true}` {
 		t.Errorf("the answer: %q", got)
 	}
 	if len(rig.audit) != 1 || rig.audit[0].Action != "remove" || rig.audit[0].Outcome != "accepted" || rig.audit[0].Project != "shyntr" || rig.audit[0].Event != "project_remove" {
 		t.Errorf("audit %+v", rig.audit)
 	}
 	rig = newWriteGate(t, true)
-	rig.proj.body = `{"removed":true,"clone_kept":"/etc/shadow"}`
+	rig.proj.body = `{"removed":true,"clone_kept":"/etc/shadow","archive":"../../etc/shadow"}`
 	if w := serve(rig.g, wreq("/projects/shyntr/remove", `{}`)); w.Body.String() != `{"removed":true}` {
-		t.Errorf("an unknown word for the clone: %q", w.Body.String())
+		t.Errorf("an unknown word for the clone, a stamp outside its shape: %q", w.Body.String())
+	}
+	rig = newWriteGate(t, true)
+	rig.proj.body = `{"removed":true,"clone_kept":"clone_kept_unsaved"}`
+	if w := serve(rig.g, wreq("/projects/shyntr/remove", `{}`)); w.Body.String() != `{"removed":true}` {
+		t.Errorf("a word of the old plan: %q", w.Body.String())
 	}
 }
 

@@ -1,17 +1,23 @@
 package projects
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
-// PROJECT-REMOVE (D219 (8)): the entry goes; the clone goes only when nothing in it is missing from GitHub, read by a REAL git.
+// PROJECT-REMOVE (D219 (8), D230): the clone is archived first, read by a REAL git; then the entry goes and the clone is always removed.
 
 func TestRegistryRemoveDropsTheEntryAtomicallyAndOnlyThat(t *testing.T) {
 	cfg, dir := testConfig(t)
@@ -74,10 +80,11 @@ func TestRegistryRemoveIsRefusedInAReadOnlyProcessAndChangesNothing(t *testing.T
 // ---- the Remover, with a real git
 
 type removeRig struct {
-	h   *harness
-	rm  *Remover
-	git string
-	src string
+	h    *harness
+	rm   *Remover
+	git  string
+	src  string
+	arch *memArchive
 }
 
 func gitQuiet(t *testing.T, git, dir string, args ...string) string {
@@ -115,7 +122,9 @@ func newRemoveRig(t *testing.T) *removeRig {
 	}
 	gitQuiet(t, git, t.TempDir(), "clone", "-q", src, filepath.Join(h.cfg.CloneRoot, "shyntr"))
 	rm := NewRemover(h.cfg, h.reg, &ExecRunner{Path: git})
-	return &removeRig{h: h, rm: rm, git: git, src: src}
+	arch := &memArchive{dir: t.TempDir()}
+	rm.Archive = arch.write
+	return &removeRig{h: h, rm: rm, git: git, src: src, arch: arch}
 }
 
 func (r *removeRig) dest() string { return filepath.Join(r.h.cfg.CloneRoot, "shyntr") }
@@ -123,11 +132,84 @@ func (r *removeRig) in(t *testing.T, args ...string) string {
 	return gitQuiet(t, r.git, r.dest(), args...)
 }
 
-func TestACleanCloneGoesWithItsEntry(t *testing.T) {
+// memArchive is an archive writer that keeps the files in memory (the real one is wslife.ExportProject, tried with the real git in cmd/cirak).
+type memArchive struct {
+	files   map[string][]byte
+	stashes int
+	err     error
+	called  int
+	during  func() // runs while the archive is made: the entry must still be there
+	dir     string // where the bundle is put to be verified
+}
+
+func (a *memArchive) write(ctx context.Context, _ string, produce func(emit ArchiveEmit) (int, error), verify func(context.Context, string) error) (string, error) {
+	a.called++
+	if a.during != nil {
+		a.during()
+	}
+	if a.err != nil {
+		return "", a.err
+	}
+	a.files = map[string][]byte{}
+	n, err := produce(func(name string, r io.Reader) error {
+		b, err := io.ReadAll(r)
+		a.files[name] = b
+		return err
+	})
+	a.stashes = n
+	if err != nil {
+		return "", err
+	}
+	if b, ok := a.files["repo.bundle"]; ok {
+		f := filepath.Join(a.dir, "repo.bundle")
+		if err := os.WriteFile(f, b, 0o600); err != nil {
+			return "", err
+		}
+		if err := verify(ctx, f); err != nil {
+			return "", err
+		}
+	}
+	return "20261230T120000Z", nil
+}
+
+func bundleHeads(t *testing.T, git string, bundle []byte) string {
+	t.Helper()
+	f := filepath.Join(t.TempDir(), "b.bundle")
+	if err := os.WriteFile(f, bundle, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return gitQuiet(t, git, t.TempDir(), "bundle", "list-heads", f)
+}
+
+func untrackedNames(t *testing.T, b []byte) map[string]*tar.Header {
+	t.Helper()
+	out := map[string]*tar.Header{}
+	tr := tar.NewReader(bytes.NewReader(b))
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return out
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[h.Name] = h
+	}
+}
+
+func TestACloneIsArchivedBeforeTheEntryGoesAndThenAlwaysRemoved(t *testing.T) {
 	r := newRemoveRig(t)
+	r.arch.during = func() {
+		if _, ok := r.h.reg.Get("shyntr"); !ok {
+			t.Error("the entry was gone while the archive was made")
+		}
+		if _, serr := os.Lstat(filepath.Join(r.dest(), ".git")); serr != nil {
+			t.Error("the clone was gone while the archive was made")
+		}
+	}
 	res, err := r.rm.Remove(context.Background(), "shyntr")
-	if err != nil || res.CloneKept != "" || len(res.Names) != 0 {
-		t.Fatalf("%+v %v", res, err)
+	if err != nil || res.CloneKept != "" || res.Archive != "20261230T120000Z" || len(res.Names) != 0 || r.arch.called != 1 {
+		t.Fatalf("%+v %v called=%d", res, err, r.arch.called)
 	}
 	if _, serr := os.Lstat(r.dest()); !os.IsNotExist(serr) {
 		t.Error("the clone is still there")
@@ -135,137 +217,193 @@ func TestACleanCloneGoesWithItsEntry(t *testing.T) {
 	if _, ok := r.h.reg.Get("shyntr"); ok {
 		t.Error("the entry is still there")
 	}
-	// the clone root itself and a neighbour are untouched
 	if _, serr := os.Stat(r.h.cfg.CloneRoot); serr != nil {
-		t.Error("the clone root went")
+		t.Error("the clone root itself went")
+	}
+	// a clean clone: the bundle, an empty diff and no untracked file
+	if _, ok := r.arch.files["repo.bundle"]; !ok || len(r.arch.files["worktree.diff"]) != 0 {
+		t.Errorf("the files: %v", r.arch.files)
+	}
+	if _, ok := r.arch.files["untracked.tar"]; ok {
+		t.Error("a tar of nothing")
+	}
+	if r.arch.stashes != 0 {
+		t.Errorf("stashes %d", r.arch.stashes)
 	}
 }
 
-func TestACloneWithSomethingNotAtGitHubStaysAndTheEntryGoes(t *testing.T) {
-	for name, mk := range map[string]func(t *testing.T, r *removeRig){
-		"a changed tracked file": func(t *testing.T, r *removeRig) {
-			os.WriteFile(filepath.Join(r.dest(), "a.txt"), []byte("two\n"), 0o644)
-		},
-		"a new file": func(t *testing.T, r *removeRig) {
-			os.WriteFile(filepath.Join(r.dest(), "new.txt"), []byte("x\n"), 0o644)
-		},
-		"a new file in a new folder": func(t *testing.T, r *removeRig) {
-			os.MkdirAll(filepath.Join(r.dest(), "d", "e"), 0o755)
-			os.WriteFile(filepath.Join(r.dest(), "d", "e", "x.txt"), []byte("x\n"), 0o644)
-		},
-		"a commit no remote holds": func(t *testing.T, r *removeRig) {
-			os.WriteFile(filepath.Join(r.dest(), "a.txt"), []byte("two\n"), 0o644)
-			r.in(t, "commit", "-q", "-a", "-m", "two")
-		},
-		"a commit on another branch": func(t *testing.T, r *removeRig) {
-			r.in(t, "checkout", "-q", "-b", "side")
-			os.WriteFile(filepath.Join(r.dest(), "s.txt"), []byte("s\n"), 0o644)
-			r.in(t, "add", "s.txt")
-			r.in(t, "commit", "-q", "-m", "side")
-			r.in(t, "checkout", "-q", "main")
-		},
-		"a stash": func(t *testing.T, r *removeRig) {
-			os.WriteFile(filepath.Join(r.dest(), "a.txt"), []byte("two\n"), 0o644)
-			r.in(t, "stash", "-q")
-		},
-		"a tag of its own": func(t *testing.T, r *removeRig) {
-			os.WriteFile(filepath.Join(r.dest(), "a.txt"), []byte("two\n"), 0o644)
-			r.in(t, "commit", "-q", "-a", "-m", "two")
-			r.in(t, "tag", "v1")
-			r.in(t, "reset", "-q", "--hard", "origin/main")
-		},
-	} {
-		r := newRemoveRig(t)
-		mk(t, r)
-		res, err := r.rm.Remove(context.Background(), "shyntr")
-		if err != nil || res.CloneKept != CloneKeptUnsaved {
-			t.Errorf("%s: %+v %v", name, res, err)
-		}
-		if _, serr := os.Lstat(filepath.Join(r.dest(), ".git")); serr != nil {
-			t.Errorf("%s: the clone was touched", name)
-		}
-		if _, ok := r.h.reg.Get("shyntr"); ok {
-			t.Errorf("%s: the entry stays", name)
-		}
-	}
-}
-
-func TestWhatGitIgnoresAndWhatOriginHoldsDoesNotKeepTheClone(t *testing.T) {
+// What is not at GitHub (or not anywhere any more) is in the archive: the bundle holds every ref, the diff the tracked changes, the tar the new files, and what the project ignores is not in it.
+func TestTheArchiveHoldsWhatIsNotAtGitHubAndNotWhatTheProjectIgnores(t *testing.T) {
 	r := newRemoveRig(t)
-	os.WriteFile(filepath.Join(r.dest(), "build.log"), []byte("x\n"), 0o644) // ignored by the project's own .gitignore
-	r.in(t, "branch", "copy")                                                // a local branch at a commit that origin holds
+	r.in(t, "checkout", "-q", "-b", "side")
+	os.WriteFile(filepath.Join(r.dest(), "s.txt"), []byte("s\n"), 0o644)
+	r.in(t, "add", "s.txt")
+	r.in(t, "commit", "-q", "-m", "side")
+	r.in(t, "tag", "v1")
+	r.in(t, "checkout", "-q", "main")
+	os.WriteFile(filepath.Join(r.dest(), "a.txt"), []byte("kept in a stash\n"), 0o644)
+	r.in(t, "stash", "-q")
+	os.WriteFile(filepath.Join(r.dest(), "a.txt"), []byte("two\n"), 0o644) // a changed tracked file
+	os.WriteFile(filepath.Join(r.dest(), "new.txt"), []byte("brand new\n"), 0o644)
+	os.MkdirAll(filepath.Join(r.dest(), "d", "e"), 0o755)
+	os.WriteFile(filepath.Join(r.dest(), "d", "e", "x.txt"), []byte("deep\n"), 0o755)
+	os.WriteFile(filepath.Join(r.dest(), "build.log"), []byte("ignored\n"), 0o644)
+	other := t.TempDir()
+	os.WriteFile(filepath.Join(other, "secret"), []byte("OUTSIDE"), 0o644)
+	if err := os.Symlink(other, filepath.Join(r.dest(), "out")); err != nil {
+		t.Fatal(err)
+	}
 	res, err := r.rm.Remove(context.Background(), "shyntr")
 	if err != nil || res.CloneKept != "" {
 		t.Fatalf("%+v %v", res, err)
 	}
-	if _, serr := os.Lstat(r.dest()); !os.IsNotExist(serr) {
-		t.Error("the clone stayed")
+	heads := bundleHeads(t, r.git, r.arch.files["repo.bundle"])
+	for _, want := range []string{"refs/heads/main", "refs/heads/side", "refs/tags/v1", "refs/stash", "refs/remotes/origin/main"} {
+		if !strings.Contains(heads, want) {
+			t.Errorf("the bundle lacks %s:\n%s", want, heads)
+		}
+	}
+	d := string(r.arch.files["worktree.diff"])
+	if !strings.Contains(d, "+two") || !strings.Contains(d, "a.txt") || strings.Contains(d, "new.txt") {
+		t.Errorf("the diff: %q", d)
+	}
+	tarred := untrackedNames(t, r.arch.files["untracked.tar"])
+	if tarred["new.txt"] == nil || tarred["d/e/x.txt"] == nil || tarred["build.log"] != nil || tarred[".git/config"] != nil {
+		t.Errorf("the tar holds %v", tarred)
+	}
+	if h := tarred["out"]; h == nil || h.Typeflag != tar.TypeSymlink || h.Linkname != other {
+		t.Errorf("a link is stored as a link: %+v", h)
+	}
+	for n := range tarred {
+		if strings.Contains(n, "secret") {
+			t.Error("a link was followed")
+		}
+	}
+	if h := tarred["d/e/x.txt"]; h.Mode&0o111 == 0 {
+		t.Errorf("the mode of an executable file: %o", h.Mode)
+	}
+	if r.arch.stashes != 1 {
+		t.Errorf("stashes %d", r.arch.stashes)
 	}
 }
 
-func TestACloneThatCannotBeReadStaysUntouched(t *testing.T) {
-	// not a git directory
+// The bundle is real: a clone of it restores every ref with its commit.
+func TestTheBundleOfTheArchiveRestoresTheCommitsOfEveryBranch(t *testing.T) {
 	r := newRemoveRig(t)
-	os.RemoveAll(filepath.Join(r.dest(), ".git"))
-	if res, err := r.rm.Remove(context.Background(), "shyntr"); err != nil || res.CloneKept != CloneKeptUnread {
-		t.Errorf("no .git: %+v %v", res, err)
-	}
-	if _, serr := os.Lstat(filepath.Join(r.dest(), "a.txt")); serr != nil {
-		t.Error("a folder without .git was removed")
-	}
-	// a link where the clone should be: never followed, never removed
-	r = newRemoveRig(t)
-	other := t.TempDir()
-	os.WriteFile(filepath.Join(other, "keep"), []byte("k"), 0o644)
-	os.RemoveAll(r.dest())
-	if err := os.Symlink(other, r.dest()); err != nil {
+	r.in(t, "checkout", "-q", "-b", "side")
+	os.WriteFile(filepath.Join(r.dest(), "s.txt"), []byte("only here\n"), 0o644)
+	r.in(t, "add", "s.txt")
+	r.in(t, "commit", "-q", "-m", "side")
+	if _, err := r.rm.Remove(context.Background(), "shyntr"); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := r.rm.Remove(context.Background(), "shyntr"); err != nil || res.CloneKept != CloneKeptUnread {
-		t.Errorf("a link: %+v %v", res, err)
+	f := filepath.Join(t.TempDir(), "r.bundle")
+	os.WriteFile(f, r.arch.files["repo.bundle"], 0o600)
+	back := filepath.Join(t.TempDir(), "back")
+	gitQuiet(t, r.git, t.TempDir(), "clone", "-q", "-b", "side", f, back)
+	if b, err := os.ReadFile(filepath.Join(back, "s.txt")); err != nil || string(b) != "only here\n" {
+		t.Errorf("the restored clone: %q %v", b, err)
 	}
-	if _, serr := os.Stat(filepath.Join(other, "keep")); serr != nil {
-		t.Error("the link's target was touched")
+}
+
+func TestACloneWithNoCommitYetIsArchivedWithoutABundle(t *testing.T) {
+	r := newRemoveRig(t)
+	os.RemoveAll(r.dest())
+	gitQuiet(t, r.git, t.TempDir(), "init", "-q", "-b", "main", r.dest())
+	os.WriteFile(filepath.Join(r.dest(), "staged.txt"), []byte("s\n"), 0o644)
+	r.in(t, "add", "staged.txt")
+	os.WriteFile(filepath.Join(r.dest(), "loose.txt"), []byte("l\n"), 0o644)
+	if res, err := r.rm.Remove(context.Background(), "shyntr"); err != nil || res.Archive == "" {
+		t.Fatalf("%+v %v", res, err)
 	}
-	if _, serr := os.Lstat(r.dest()); serr != nil {
-		t.Error("the link was removed")
+	if _, ok := r.arch.files["repo.bundle"]; ok {
+		t.Error("a bundle of no refs")
 	}
-	// .git is a link
-	r = newRemoveRig(t)
-	g := filepath.Join(t.TempDir(), "elsewhere")
-	os.Rename(filepath.Join(r.dest(), ".git"), g)
-	os.Symlink(g, filepath.Join(r.dest(), ".git"))
-	if res, err := r.rm.Remove(context.Background(), "shyntr"); err != nil || res.CloneKept != CloneKeptUnread {
-		t.Errorf(".git a link: %+v %v", res, err)
+	if !strings.Contains(string(r.arch.files["worktree.diff"]), "staged.txt") || untrackedNames(t, r.arch.files["untracked.tar"])["loose.txt"] == nil {
+		t.Errorf("the files: %v", r.arch.files)
 	}
-	// git cannot be started, or fails
-	for name, run := range map[string]Runner{
-		"not started": &fakeRunner{fn: func(context.Context, RunSpec) (RunResult, error) { return RunResult{}, ErrNotStarted }},
-		"exit 128":    &fakeRunner{fn: func(context.Context, RunSpec) (RunResult, error) { return RunResult{ExitCode: 128}, nil }},
+}
+
+// Without the archive nothing is removed: not the entry, not the clone, not the publishing records.
+func TestWithoutTheArchiveNothingIsRemoved(t *testing.T) {
+	type tc struct {
+		name   string
+		setup  func(r *removeRig)
+		reason string
+		code   string
+	}
+	for _, c := range []tc{
+		{"no writer of archives", func(r *removeRig) { r.rm.Archive = nil }, ReasonArchiveUnavailable, "FORBIDDEN"},
+		{"the writer fails", func(r *removeRig) { r.arch.err = errors.New("disk") }, ReasonArchiveFailed, "INTERNAL"},
+		{"the archive is over its bound", func(r *removeRig) { r.arch.err = ErrArchiveOverBound }, ReasonArchiveTooBig, "CONFLICT"},
+		{"the folder has no .git", func(r *removeRig) { os.RemoveAll(filepath.Join(r.dest(), ".git")) }, ReasonArchiveFailed, "INTERNAL"},
+		{".git is a link", func(r *removeRig) {
+			g := filepath.Join(t.TempDir(), "elsewhere")
+			os.Rename(filepath.Join(r.dest(), ".git"), g)
+			os.Symlink(g, filepath.Join(r.dest(), ".git"))
+		}, ReasonArchiveFailed, "INTERNAL"},
+		{"the clone is a link", func(r *removeRig) {
+			os.RemoveAll(r.dest())
+			os.Symlink(t.TempDir(), r.dest())
+		}, ReasonArchiveFailed, "CONFLICT"},
+		{"the clone is a file", func(r *removeRig) {
+			os.RemoveAll(r.dest())
+			os.WriteFile(r.dest(), []byte("f"), 0o644)
+		}, ReasonArchiveFailed, "CONFLICT"},
+		{"git cannot be started", func(r *removeRig) {
+			r.rm.run = &fakeRunner{fn: func(context.Context, RunSpec) (RunResult, error) { return RunResult{}, ErrNotStarted }}
+		}, ReasonArchiveFailed, "INTERNAL"},
+		{"git fails", func(r *removeRig) {
+			r.rm.run = &fakeRunner{fn: func(context.Context, RunSpec) (RunResult, error) { return RunResult{ExitCode: 128}, nil }}
+		}, ReasonArchiveFailed, "INTERNAL"},
+		{"git cannot restore the bundle", func(r *removeRig) { r.rm.run = &failOn{real: r.rm.run, word: "unbundle"} }, ReasonArchiveFailed, "INTERNAL"},
+		{"git cannot make the scratch repository", func(r *removeRig) { r.rm.run = &failOn{real: r.rm.run, word: "--bare"} }, ReasonArchiveFailed, "INTERNAL"},
+		{"git cannot make the bundle", func(r *removeRig) { r.rm.run = &failOn{real: r.rm.run, word: "create"} }, ReasonArchiveFailed, "INTERNAL"},
+		{"git cannot make the diff", func(r *removeRig) { r.rm.run = &failOn{real: r.rm.run, word: "diff"} }, ReasonArchiveFailed, "INTERNAL"},
+		{"git cannot list the new files", func(r *removeRig) { r.rm.run = &failOn{real: r.rm.run, word: "ls-files"} }, ReasonArchiveFailed, "INTERNAL"},
 	} {
-		r = newRemoveRig(t)
-		r.rm.run = run
-		if res, err := r.rm.Remove(context.Background(), "shyntr"); err != nil || res.CloneKept != CloneKeptUnread {
-			t.Errorf("%s: %+v %v", name, res, err)
+		r := newRemoveRig(t)
+		c.setup(r)
+		forgot := false
+		r.rm.Forget = func(string) { forgot = true }
+		res, err := r.rm.Remove(context.Background(), "shyntr")
+		if err == nil || err.Reason != c.reason || err.Code != c.code || res.Archive != "" || res.CloneKept != "" || forgot {
+			t.Errorf("%s: %+v %v forgot=%v", c.name, res, err, forgot)
 		}
-		if _, serr := os.Lstat(filepath.Join(r.dest(), ".git")); serr != nil {
-			t.Errorf("%s: the clone was removed", name)
+		if _, ok := r.h.reg.Get("shyntr"); !ok {
+			t.Errorf("%s: the entry went", c.name)
+		}
+		if _, serr := os.Lstat(r.dest()); serr != nil {
+			t.Errorf("%s: the clone went", c.name)
 		}
 	}
-	// a plain file, and an absent clone
-	r = newRemoveRig(t)
-	os.RemoveAll(r.dest())
-	if res, err := r.rm.Remove(context.Background(), "shyntr"); err != nil || res.CloneKept != "" {
-		t.Errorf("absent: %+v %v", res, err)
+}
+
+// failOn runs the real git except for the one that has the word among its arguments.
+type failOn struct {
+	real Runner
+	word string
+}
+
+func (f *failOn) Run(ctx context.Context, spec RunSpec) (RunResult, error) {
+	for _, a := range spec.Argv {
+		if a == f.word {
+			return RunResult{ExitCode: 1}, nil
+		}
 	}
-	r = newRemoveRig(t)
+	return f.real.Run(ctx, spec)
+}
+
+func TestAProjectWithNoCloneIsRemovedWithoutAnArchive(t *testing.T) {
+	r := newRemoveRig(t)
 	os.RemoveAll(r.dest())
-	os.WriteFile(r.dest(), []byte("f"), 0o644)
-	if res, err := r.rm.Remove(context.Background(), "shyntr"); err != nil || res.CloneKept != CloneKeptUnread {
-		t.Errorf("a file: %+v %v", res, err)
+	r.rm.Archive = nil
+	res, err := r.rm.Remove(context.Background(), "shyntr")
+	if err != nil || res.CloneKept != "" || res.Archive != "" {
+		t.Errorf("%+v %v", res, err)
 	}
-	if _, serr := os.Lstat(r.dest()); serr != nil {
-		t.Error("a file was removed")
+	if _, ok := r.h.reg.Get("shyntr"); ok {
+		t.Error("the entry stays")
 	}
 }
 
@@ -421,5 +559,112 @@ func TestWhatTheProjectHoldsThatCannotBeReadRefusesTheRemovalAndChangesNothing(t
 	}
 	if _, serr := os.Lstat(filepath.Join(r.dest(), ".git")); serr != nil {
 		t.Error("the clone went on a guess")
+	}
+}
+
+func TestTheRunnerCanFeedAndDrainAGitThatStreams(t *testing.T) {
+	cat, err := exec.LookPath("cat")
+	if err != nil {
+		t.Skip("cat is not installed")
+	}
+	run := &ExecRunner{Path: cat}
+	var out bytes.Buffer
+	res, rerr := run.Run(context.Background(), RunSpec{Argv: []string{"cat"}, Env: []string{"PATH=/usr/bin:/bin"}, Dir: t.TempDir(), Stdin: strings.NewReader("through"), Stdout: &out, Capture: 2})
+	if rerr != nil || res.ExitCode != 0 || out.String() != "through" || len(res.Out) != 0 {
+		t.Errorf("%q %+v %v", out.String(), res, rerr)
+	}
+}
+
+// A bundle with a bad pack is not accepted: `git bundle verify` alone would pass it (it reads the header), restoring it does not.
+func TestABundleWhoseObjectsAreDamagedDoesNotVerify(t *testing.T) {
+	r := newRemoveRig(t)
+	for i := 0; i < 6; i++ {
+		b := make([]byte, 30000)
+		if _, err := rand.Read(b); err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(r.dest(), "f"+string(rune('a'+i))), []byte(base64.StdEncoding.EncodeToString(b)), 0o644)
+		r.in(t, "add", "-A")
+		r.in(t, "commit", "-q", "-m", "c")
+	}
+	good := filepath.Join(t.TempDir(), "ok.bundle")
+	r.in(t, "bundle", "create", good, "--all")
+	if err := r.rm.verifyBundle(context.Background(), good); err != nil {
+		t.Fatalf("a good bundle: %v", err)
+	}
+	raw, _ := os.ReadFile(good)
+	copy(raw[len(raw)/2:], "XXXXXXXX")
+	bad := filepath.Join(t.TempDir(), "bad.bundle")
+	os.WriteFile(bad, raw, 0o600)
+	if err := r.rm.verifyBundle(context.Background(), bad); err == nil {
+		t.Error("a bundle with a damaged pack was accepted")
+	}
+	if err := r.rm.verifyBundle(context.Background(), filepath.Join(t.TempDir(), "absent.bundle")); err == nil {
+		t.Error("an absent bundle was accepted")
+	}
+}
+
+// The clone's own configuration is not trusted: an external diff program or a textconv filter named in it never runs while the diff is made.
+func TestNoProgramOfTheClonesConfigurationRunsWhileTheArchiveIsMade(t *testing.T) {
+	r := newRemoveRig(t)
+	dir := t.TempDir()
+	script := filepath.Join(dir, "x.sh")
+	mark := filepath.Join(dir, "ran")
+	os.WriteFile(script, []byte("#!/bin/sh\ntouch "+mark+"\ncat \"$1\"\n"), 0o755)
+	r.in(t, "config", "diff.external", script)
+	r.in(t, "config", "diff.x.textconv", script)
+	os.WriteFile(filepath.Join(r.dest(), ".git", "info", "attributes"), []byte("a.txt diff=x\n"), 0o644)
+	os.WriteFile(filepath.Join(r.dest(), "a.txt"), []byte("two\n"), 0o644)
+	if _, err := r.rm.Remove(context.Background(), "shyntr"); err != nil {
+		t.Fatal(err)
+	}
+	if _, serr := os.Lstat(mark); serr == nil {
+		t.Error("a program of the clone's configuration ran")
+	}
+	if !strings.Contains(string(r.arch.files["worktree.diff"]), "+two") {
+		t.Errorf("the diff: %q", r.arch.files["worktree.diff"])
+	}
+}
+
+func TestAListOfNewFilesOverItsBoundIsAnArchiveTooBigAndNothingIsRemoved(t *testing.T) {
+	old := maxListBytes
+	maxListBytes = 16
+	defer func() { maxListBytes = old }()
+	r := newRemoveRig(t)
+	os.WriteFile(filepath.Join(r.dest(), "a-name-that-is-longer-than-the-bound.txt"), []byte("x"), 0o644)
+	r.rm.Archive = func(ctx context.Context, n string, p func(ArchiveEmit) (int, error), v func(context.Context, string) error) (string, error) {
+		_, err := p(func(_ string, r io.Reader) error { _, e := io.Copy(io.Discard, r); return e })
+		return "", err
+	}
+	if _, err := r.rm.Remove(context.Background(), "shyntr"); err == nil || err.Reason != ReasonArchiveTooBig {
+		t.Errorf("%v", err)
+	}
+	if _, ok := r.h.reg.Get("shyntr"); !ok {
+		t.Error("the entry went")
+	}
+}
+
+// A writer of the archive that stops reading cannot leave git blocked, and an archive that was not read to its end does not count.
+func TestAWriterThatStopsReadingFailsTheArchiveAndLeavesNothingRunning(t *testing.T) {
+	r := newRemoveRig(t)
+	r.rm.Archive = func(_ context.Context, _ string, p func(ArchiveEmit) (int, error), _ func(context.Context, string) error) (string, error) {
+		_, err := p(func(string, io.Reader) error { return nil }) // takes the item and reads none of it
+		return "20261230T120000Z", err
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, err := r.rm.Remove(context.Background(), "shyntr")
+		if err == nil || err.Reason != ReasonArchiveFailed {
+			t.Errorf("%v", err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(60 * time.Second):
+		t.Fatal("the removal hangs on a writer that does not read")
+	}
+	if _, ok := r.h.reg.Get("shyntr"); !ok {
+		t.Error("the entry went")
 	}
 }

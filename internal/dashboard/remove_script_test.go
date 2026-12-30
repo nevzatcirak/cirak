@@ -74,7 +74,7 @@ func runRmScript(t *testing.T, cfg map[string]any) rmRun {
 }
 
 func TestTheRemoveFormSendsOneEmptyObjectAndSaysWhatStays(t *testing.T) {
-	r := runRmScript(t, map[string]any{"response": map[string]any{"status": 200, "body": `{"project":"api","removed":true,"clone_kept":"clone_kept_unsaved"}`}})
+	r := runRmScript(t, map[string]any{"response": map[string]any{"status": 200, "body": `{"project":"api","removed":true,"archive":"20261230T120000Z","clone_kept":"clone_kept_failed"}`}})
 	if !r.Handled || len(r.Calls) != 1 || r.Shown || !r.Back {
 		t.Fatalf("%+v", r)
 	}
@@ -83,11 +83,11 @@ func TestTheRemoveFormSendsOneEmptyObjectAndSaysWhatStays(t *testing.T) {
 		len(c.Opts.Headers) != 2 || c.Opts.Headers["X-Cirak-Console-Action"] != "1" || c.Opts.Headers["Content-Type"] != "application/json" {
 		t.Errorf("the request: %+v", c)
 	}
-	if !strings.Contains(r.Out, "off the list") || !strings.Contains(r.Out, "not at GitHub") {
+	if !strings.Contains(r.Out, "off the list") || !strings.Contains(r.Out, "archived (20261230T120000Z)") || !strings.Contains(r.Out, "could not be removed and stays") {
 		t.Errorf("out: %q", r.Out)
 	}
-	if r = runRmScript(t, map[string]any{"response": map[string]any{"status": 200, "body": `{"removed":true,"clone_kept":"<b>x</b>"}`}}); strings.Contains(r.Out, "stays") || strings.Contains(r.Out, "<b>") {
-		t.Errorf("an unknown word is said: %q", r.Out)
+	if r = runRmScript(t, map[string]any{"response": map[string]any{"status": 200, "body": `{"removed":true,"archive":"<b>x</b>","clone_kept":"<b>x</b>"}`}}); strings.Contains(r.Out, "stays") || strings.Contains(r.Out, "<b>") || strings.Contains(r.Out, "archived") {
+		t.Errorf("an unknown word or stamp is said: %q", r.Out)
 	}
 	if r = runRmScript(t, map[string]any{"response": map[string]any{"status": 200, "body": `{"removed":true}`}}); strings.Contains(r.Out, "stays") || !strings.Contains(r.Out, "off the list") {
 		t.Errorf("no word: %q", r.Out)
@@ -100,7 +100,7 @@ func TestARefusalToRemoveSaysNothingWasRemovedAndNamesOnlyShapedNames(t *testing
 		t.Errorf("%+v", r)
 	}
 	for body, want := range map[string]string{`{"reason":"project_unknown"}`: "no longer knows", `{"reason":"project_busy"}`: "being cloned", `{"reason":"remove_disabled"}`: "not switched on",
-		`{"reason":"workspaces_unread"}`: "could not be read", `nonsense`: "Refused (500)"} {
+		`{"reason":"workspaces_unread"}`: "could not be read", `{"reason":"archive_unavailable"}`: "nowhere to archive", `{"reason":"archive_too_big"}`: "too big to archive", `{"reason":"archive_failed"}`: "could not be archived", `nonsense`: "Refused (500)"} {
 		st := 400
 		if body == "nonsense" {
 			st = 500
@@ -109,7 +109,7 @@ func TestARefusalToRemoveSaysNothingWasRemovedAndNamesOnlyShapedNames(t *testing
 			t.Errorf("%s: %q", body, r.Out)
 		}
 	}
-	if r = runRmScript(t, map[string]any{"response": map[string]any{"network": true}}); !strings.Contains(r.Out, "did not answer") || r.Disabled {
+	if r = runRmScript(t, map[string]any{"response": map[string]any{"network": true}}); !strings.Contains(r.Out, "did not answer") || !strings.Contains(r.Out, "reload") || strings.Contains(r.Out, "Nothing was removed") || r.Disabled {
 		t.Errorf("network: %+v", r)
 	}
 	if r = runRmScript(t, map[string]any{"project": "../x"}); r.Handled {

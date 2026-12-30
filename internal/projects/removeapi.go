@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"regexp"
+	"time"
 )
 
 // PROJECT-REMOVE: the route of the console. The body is the empty object (the gate's canonical body): the project is the one named in the path, and nothing else can be said. Only the owner,
@@ -28,6 +29,12 @@ func WithRemover(h http.Handler, rm ProjectRemover) http.Handler {
 }
 
 // refusedName is the shape of a workspace or an agent named in a refusal: a closed shape, so a name read from a record can carry nothing else.
+// RemoveTimeout bounds one removal at the Bridge: the archive of the clone, then the removal of the entry and of the clone. The gate waits a little longer.
+const RemoveTimeout = 10 * time.Minute
+
+// archiveStamp is the shape of the name of an archive (a UTC time), the one thing of it the answer carries.
+var archiveStamp = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z$`)
+
 var refusedName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 func (h *consoleHandler) removeProject(ctx context.Context, w http.ResponseWriter, a ConsoleAudit, name string, raw []byte) {
@@ -39,7 +46,11 @@ func (h *consoleHandler) removeProject(ctx context.Context, w http.ResponseWrite
 		h.refuse(w, a, cerr("FORBIDDEN", "remove_disabled"))
 		return
 	}
-	res, err := h.rm.Remove(ctx, name)
+	// the archive of a big clone takes longer than the socket's ordinary write bound: this one answer gets its own, and a browser that goes away does not stop a removal half way
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(RemoveTimeout + 30*time.Second))
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RemoveTimeout)
+	defer cancel()
+	res, err := h.rm.Remove(rctx, name)
 	if err != nil {
 		ce := fromServiceError(err)
 		if ce.reason == ReasonWorkspacesExist {
@@ -58,10 +69,14 @@ func (h *consoleHandler) removeProject(ctx context.Context, w http.ResponseWrite
 		return
 	}
 	kept := res.CloneKept
-	if kept != "" && kept != CloneKeptUnsaved && kept != CloneKeptUnread && kept != CloneKeptFailed {
-		kept = CloneKeptUnread
+	if kept != "" && kept != CloneKeptFailed {
+		kept = CloneKeptFailed // a word that is not one of ours is never passed on as it is
+	}
+	stamp := res.Archive
+	if !archiveStamp.MatchString(stamp) {
+		stamp = ""
 	}
 	a.Outcome, a.Reason = "removed", kept
 	h.audit(a)
-	h.write(w, http.StatusOK, map[string]any{"project": name, "removed": true, "clone_kept": kept})
+	h.write(w, http.StatusOK, map[string]any{"project": name, "removed": true, "archive": stamp, "clone_kept": kept})
 }

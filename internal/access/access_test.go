@@ -273,8 +273,8 @@ func TestTheRowOfEveryToolAndWriteIsPinned(t *testing.T) {
 			t.Errorf("write %s: row %q, want act: merge", tm, WriteRows[tm])
 		}
 	}
-	if WriteRows["/projects/{name}/remove"] != RowActStart {
-		t.Errorf("write /projects/{name}/remove: row %q, want act: start", WriteRows["/projects/{name}/remove"])
+	if WriteRows["/projects/{name}/remove"] != RowActRemoveProject {
+		t.Errorf("write /projects/{name}/remove: row %q, want act: remove a project (D230 (2))", WriteRows["/projects/{name}/remove"])
 	}
 	if !WriteAllowed("default", "", "/projects/{name}/publish/merge") || WriteAllowed("elif", "", "/projects/{name}/publish/merge") {
 		t.Error("the merge button: the one person is refused it, or a second is not")

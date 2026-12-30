@@ -24,11 +24,11 @@ func removeHarness(t *testing.T, rm ProjectRemover) *consoleHarness {
 }
 
 func TestTheRemoveRouteRemovesAndSaysWhatStayedAndAuditsWithoutAValue(t *testing.T) {
-	for kept, want := range map[string]string{"": "", CloneKeptUnsaved: CloneKeptUnsaved, CloneKeptUnread: CloneKeptUnread, CloneKeptFailed: CloneKeptFailed, "something else": CloneKeptUnread} {
-		rm := &fakeRemover{res: RemoveResult{CloneKept: kept}}
+	for kept, want := range map[string]string{"": "", CloneKeptFailed: CloneKeptFailed, "something else": CloneKeptFailed, "clone_kept_unsaved": CloneKeptFailed} {
+		rm := &fakeRemover{res: RemoveResult{CloneKept: kept, Archive: "20261230T120000Z"}}
 		ch := removeHarness(t, rm)
 		rec, body := ch.do(creq{target: "/projects/shyntr/remove", body: `{}`})
-		if rec.Code != 200 || body["removed"] != true || body["project"] != "shyntr" || body["clone_kept"] != want || len(rm.calls) != 1 || rm.calls[0] != "shyntr" {
+		if rec.Code != 200 || body["removed"] != true || body["project"] != "shyntr" || body["clone_kept"] != want || body["archive"] != "20261230T120000Z" || len(rm.calls) != 1 || rm.calls[0] != "shyntr" {
 			t.Fatalf("%q: %d %v %v", kept, rec.Code, body, rm.calls)
 		}
 		a := ch.audit[len(ch.audit)-1]
@@ -116,5 +116,14 @@ func TestTheHandlerCapsTheNamesItAnswersWithWhateverTheRemoverGave(t *testing.T)
 	_, body := ch.do(creq{target: "/projects/shyntr/remove", body: `{}`})
 	if names, _ := body["names"].([]any); len(names) != maxRemoveNames {
 		t.Errorf("%d names", len(names))
+	}
+}
+
+func TestAnArchiveStampOutsideItsShapeIsNotPassedOn(t *testing.T) {
+	for _, st := range []string{"../../etc", "2026-12-30", "20261230T120000Z\n", "<b>"} {
+		ch := removeHarness(t, &fakeRemover{res: RemoveResult{Archive: st}})
+		if _, body := ch.do(creq{target: "/projects/shyntr/remove", body: `{}`}); body["archive"] != "" {
+			t.Errorf("%q: %v", st, body["archive"])
+		}
 	}
 }

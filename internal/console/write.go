@@ -629,6 +629,9 @@ func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt write
 	if wt.template == tmplWorkspaceRemove || wt.template == tmplWorkspaceArchiveAgent {
 		timeout = workspaceRemoveTimeout // the export's bound
 	}
+	if wt.template == tmplRemove {
+		timeout = projectRemoveTimeout // the archive of the clone comes first
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	out, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+projectsHost+wt.path, bytes.NewReader(body))
@@ -724,15 +727,19 @@ const workspaceActionTimeout = 4 * time.Minute
 // page then tells the person to reload (the removal does not depend on the browser).
 const workspaceRemoveTimeout = 55 * time.Minute
 
+// projectRemoveTimeout bounds the removal of a project at the gate: a little longer than the Bridge's own bound (projects.RemoveTimeout, 10 minutes: the archive of the clone, then the removal).
+const projectRemoveTimeout = 12 * time.Minute
+
 // cleanWorkspaceAnswer keeps, of the answer of the workspaces socket, nothing for a success (the page reloads and reads the state itself) and only the closed error_code and
 // reason for a refusal.
-// cleanRemoveAnswer rebuilds the answer of a project's removal from closed fields: for a success only `removed` and the closed word of what became of the clone, for a refusal only the closed
+// cleanRemoveAnswer rebuilds the answer of a project's removal from closed fields: for a success only `removed`, the stamp of the archive (a UTC time) and the closed word of what became of the clone, for a refusal only the closed
 // code and reason and, for workspaces_exist, the names of the workspaces and agents, each of the closed name shape and at most twenty.
 func cleanRemoveAnswer(status int, answer []byte) []byte {
 	var in struct {
 		Code      string   `json:"error_code"`
 		Reason    string   `json:"reason"`
 		Removed   bool     `json:"removed"`
+		Archive   string   `json:"archive"`
 		CloneKept string   `json:"clone_kept"`
 		Names     []string `json:"names"`
 	}
@@ -740,8 +747,11 @@ func cleanRemoveAnswer(status int, answer []byte) []byte {
 	out := map[string]any{}
 	if status >= 200 && status < 300 {
 		out["removed"] = true
-		if in.CloneKept == "clone_kept_unsaved" || in.CloneKept == "clone_kept_unread" || in.CloneKept == "clone_kept_failed" {
+		if in.CloneKept == "clone_kept_failed" {
 			out["clone_kept"] = in.CloneKept
+		}
+		if removeStampShape.MatchString(in.Archive) {
+			out["archive"] = in.Archive
 		}
 		b, _ := json.Marshal(out)
 		return b
@@ -764,6 +774,8 @@ func cleanRemoveAnswer(status int, answer []byte) []byte {
 	b, _ := json.Marshal(out)
 	return b
 }
+
+var removeStampShape = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z$`)
 
 var removeNameShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 

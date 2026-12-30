@@ -20,7 +20,7 @@ func TestTheRemovePageSaysWhatGoesAndWhatStaysAndOffersTheButtonWhenNothingIsHel
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("%d %q", w.Code, w.Header().Get("Cache-Control"))
 	}
-	for _, want := range []string{`<h1 id="h-main">Remove cirak</h1>`, `<h2>What goes</h2>`, `<h2>What stays</h2>`, "The branch and the pull requests at GitHub. The archives.", "goes only if nothing in it is missing from GitHub",
+	for _, want := range []string{`<h1 id="h-main">Remove cirak</h1>`, `<h2>What goes</h2>`, `<h2>What stays</h2>`, "The branch and the pull requests at GitHub, and the archives.", "Before the copy goes, Cirak archives it",
 		`<form id="pr-form" data-project="cirak" action="/projects/cirak/remove" method="post" class="pform">`, `id="pr-go" hidden>Remove cirak</button>`, `href="/projects/cirak">Cancel</a>`,
 		`<a class="btn" id="pr-back" href="/projects" hidden>`, `<script src="/dashboard-remove.js">`, `example/lamp`} {
 		if !strings.Contains(b, want) {
