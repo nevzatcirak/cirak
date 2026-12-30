@@ -321,6 +321,10 @@ func TestS4ClaudeToolProgressIsNotProgress(t *testing.T) {
 		x := h.mustSend(1, "do the thing", "key-s4-heartbeat-01")
 		c := h.next(1)
 		c.emit(h.initLine(1))
+		// the init is read before the assistant line is sent, and the clock moves between the two: the baseline is the assistant's (a first version waited for "a progress time" that the init
+		// already gave, and the assistant line could be read after the later clock steps, a flake of CI and of -race runs)
+		initAt := s4Until(t, h, x.ID, "init", func(x execution.Execution) bool { return x.Liveness != nil && x.Liveness.LastNativeProgressAt != nil }).Liveness.LastNativeProgressAt
+		clk.Advance(time.Second)
 		if withTool {
 			c.emit(s4ToolUse(1, "toolu_hb", "Bash"))
 		} else {
@@ -329,7 +333,7 @@ func TestS4ClaudeToolProgressIsNotProgress(t *testing.T) {
 			}}}))
 		}
 		got := s4Until(t, h, x.ID, "first assistant", func(x execution.Execution) bool {
-			return x.Liveness != nil && (x.Liveness.Tool != nil) == withTool && x.Liveness.LastNativeProgressAt != nil
+			return x.Liveness != nil && (x.Liveness.Tool != nil) == withTool && x.Liveness.LastNativeProgressAt != nil && x.Liveness.LastNativeProgressAt.After(*initAt)
 		})
 		baseline := *got.Liveness.LastNativeProgressAt
 
