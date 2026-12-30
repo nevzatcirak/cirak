@@ -98,45 +98,49 @@ var (
 
 // Provider is the Docker provider of ADR-038 section 7: plain containers on a rootless daemon, one internal network per workspace.
 type Provider struct {
-	cfg        Config
-	readExport func(scratch, claudeDir string, max int64, emit func(wslife.Item) error) (wslife.NotKept, error) // a test replaces it (the fake daemon writes no files); nil is the real reader
-	recheckDir string                                                                                           // FIX-2270: a test points the recheck before an agent's removal at a real directory (the fake daemon writes none); empty is the scratch directory
-	bundleDir  string                                                                                           // a test points the reading of the bundle at a real directory (the fake daemon and file system write none); empty is the scratch directory
-	daemonUID  uint32                                                                                           // the owner of the daemon's socket (CheckSocket): the one named user of the workspace plane besides the Bridge (W7-ACL, D103)
-	eng        *Engine
-	rm         removalState // FIX-2063: the removals that are running (the mark that Start and Create refuse)
-	mu         sync.Mutex
-	ok         bool       // the daemon was seen to be rootless
-	swap       bool       // and its kernel accounts swap (GET /info SwapLimit): the value of a container's MemorySwap is then its memory, else -1 (swapFor), under mu
-	appsMu     sync.Mutex // A3 UP2: the answer of the apps volume's pin check for relay connections, kept for a minute
-	appsSeen   map[string]appsStamp
-	relayMu    sync.Mutex // A3 UP2: the relay connections per workspace and the ids of relay execs that ended
-	relayN     map[workspace.ID]int
-	relayQ     []string
-	codeN      map[workspace.ID]int // the connections an open editor holds, under relayMu (CS2)
-	csMu       sync.Mutex           // CS2: the code-server starts, one per workspace
-	cs         map[workspace.ID]*codeRun
-	relaySet   map[string]struct{}
-	ownMu      sync.Mutex
-	ownRun     map[string]execKind // which of own are Claude runs (the rest are service execs, attached.go)
-	own        map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
-	fmu        sync.Mutex
-	fwds       map[workspace.ID]Forwarder // the open forwarders (W3)
-	cuidMu     sync.Mutex
-	cuser      map[workspace.ID]string          // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
-	cfwds      map[workspace.ID]Forwarder       // the open code-server forwarders (CS1), under the same lock
-	limMu      sync.Mutex                       // LIMITS-2: one apply of limits at a time (the daemon's update and the record are one step)
-	runMu      sync.Mutex                       // SHARE-1 (ADR-022 A2 2.5): the runs of each workspace that are starting or running, counted where the starts are made, against max_runs
-	runN       map[workspace.ID][]string        // the container working directory of each run that holds a slot, per workspace
-	archiving  map[workspace.ID]map[string]bool // AGENT-ARCHIVE: the container directories (/work/<agent>) of the agents being archived, per workspace (under runMu)
-	stops      map[workspace.ID]uint64          // OOM-SENTENCE: how many times the Bridge itself stopped each workspace's container (under runMu); a run that saw it change ended by the Bridge's own kill
-	projRunsMu sync.Mutex                       // the source of a project's max_runs (SetProjectRuns)
-	projRuns   func(project string) int
-	memMu      sync.Mutex // FIX-2022: the check of the host memory bound and the reservation that follows it are one step under this lock
-	memResv    map[workspace.ID]memReservation
-	toolMu     sync.Mutex // TOOLCHAIN-3: the first-open installer, one at a time per workspace, and who is running it now
-	toolLocks  map[workspace.ID]chan struct{}
-	preparing  map[workspace.ID]int
+	cfg           Config
+	readExport    func(scratch, claudeDir string, max int64, emit func(wslife.Item) error) (wslife.NotKept, error) // a test replaces it (the fake daemon writes no files); nil is the real reader
+	recheckDir    string                                                                                           // FIX-2270: a test points the recheck before an agent's removal at a real directory (the fake daemon writes none); empty is the scratch directory
+	bundleDir     string                                                                                           // a test points the reading of the bundle at a real directory (the fake daemon and file system write none); empty is the scratch directory
+	daemonUID     uint32                                                                                           // the owner of the daemon's socket (CheckSocket): the one named user of the workspace plane besides the Bridge (W7-ACL, D103)
+	eng           *Engine
+	rm            removalState // FIX-2063: the removals that are running (the mark that Start and Create refuse)
+	mu            sync.Mutex
+	ok            bool       // the daemon was seen to be rootless
+	swap          bool       // and its kernel accounts swap (GET /info SwapLimit): the value of a container's MemorySwap is then its memory, else -1 (swapFor), under mu
+	appsMu        sync.Mutex // A3 UP2: the answer of the apps volume's pin check for relay connections, kept for a minute
+	appsSeen      map[string]appsStamp
+	relayMu       sync.Mutex // A3 UP2: the relay connections per workspace and the ids of relay execs that ended
+	relayN        map[workspace.ID]int
+	relayQ        []string
+	codeN         map[workspace.ID]int // the connections an open editor holds, under relayMu (CS2)
+	csMu          sync.Mutex           // CS2: the code-server starts, one per workspace
+	cs            map[workspace.ID]*codeRun
+	relaySet      map[string]struct{}
+	ownMu         sync.Mutex
+	ownRun        map[string]execKind // which of own are Claude runs (the rest are service execs, attached.go)
+	own           map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
+	fmu           sync.Mutex
+	fwds          map[workspace.ID]Forwarder // the open forwarders (W3)
+	cuidMu        sync.Mutex
+	cuser         map[workspace.ID]string          // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
+	cfwds         map[workspace.ID]Forwarder       // the open code-server forwarders (CS1), under the same lock
+	limMu         sync.Mutex                       // LIMITS-2: one apply of limits at a time (the daemon's update and the record are one step)
+	runMu         sync.Mutex                       // SHARE-1 (ADR-022 A2 2.5): the runs of each workspace that are starting or running, counted where the starts are made, against max_runs
+	runN          map[workspace.ID][]string        // the container working directory of each run that holds a slot, per workspace
+	archiving     map[workspace.ID]map[string]bool // AGENT-ARCHIVE: the container directories (/work/<agent>) of the agents being archived, per workspace (under runMu)
+	stops         map[workspace.ID]uint64          // OOM-SENTENCE: how many times the Bridge itself stopped each workspace's container (under runMu); a run that saw it change ended by the Bridge's own kill
+	projRunsMu    sync.Mutex                       // the source of a project's max_runs (SetProjectRuns)
+	projRuns      func(project string) int
+	memMu         sync.Mutex // FIX-2022: the check of the host memory bound and the reservation that follows it are one step under this lock
+	memResv       map[workspace.ID]memReservation
+	toolMu        sync.Mutex // TOOLCHAIN-3: the first-open installer, one at a time per workspace, and who is running it now
+	toolLocks     map[workspace.ID]chan struct{}
+	preparing     map[workspace.ID]int
+	frzMu         sync.Mutex // FREEZE (task #2749): the freezes that are held, one per workspace
+	frozen        map[workspace.ID]*freezeHold
+	freezeMax     time.Duration // the longest freeze; 0 is maxFreeze (a test shortens it)
+	unfreezeEvery time.Duration // how often a failed unpause is tried again; 0 is defaultUnfreezeEvery
 }
 
 // runAcquire takes one of the workspace's run slots when fewer than max runs hold one; false is a full workspace (the caller refuses the run: no queue, a queued run is a run whose start
@@ -926,6 +930,9 @@ func (p *Provider) known(ctx context.Context, id workspace.ID) (workspace.Record
 }
 
 func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
+	if p.isFrozen(id) { // FREEZE
+		return busyError()
+	}
 	r, err := p.known(ctx, id)
 	if err != nil {
 		return err
@@ -1011,6 +1018,9 @@ func (p *Provider) Stop(ctx context.Context, id workspace.ID) error {
 	r, err := p.known(ctx, id)
 	if err != nil {
 		return err
+	}
+	if p.isFrozen(id) { // FREEZE: a paused container is neither stopped nor started until the freeze ends (retryable)
+		return busyError()
 	}
 	if err := p.verify(ctx); err != nil {
 		return err
