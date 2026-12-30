@@ -47,11 +47,12 @@ jobs:
           PROJECT_REMOTE: ${{ inputs.project_remote }}
         run: |
           set -eu
-          ok() { [ "$(printf '%s\n' "$1" | wc -l)" = 1 ] && printf '%s\n' "$1" | grep -Eqx '[^@[:space:]]+@sha256:[0-9a-f]{64}'; }
+          # each input is checked as a WHOLE value with bash's own regular expression (no class holds a newline, a quote or a leading dash): R-DOCKER6-D P3-2
+          ok() { [[ $1 =~ ^[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}$ ]]; }
           ok "$RUNTIME_IMAGE" || { echo "runtime_image must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1; }
           ok "$REGISTRY_IMAGE" || { echo "registry_image must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1; }
           ok "$WORKSPACE_IMAGE" || { echo "workspace_image must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1; }
-          printf '%s\n' "$PROJECT_REMOTE" | grep -Eqx '[a-z0-9][a-z0-9-]*/[A-Za-z0-9._-]+' || { echo "project_remote must be <org>/<repo>, the organisation in lower case" >&2; exit 1; }
+          [[ $PROJECT_REMOTE =~ ^[a-z0-9][a-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "project_remote must be <org>/<repo>, the organisation in lower case" >&2; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -74,7 +75,7 @@ jobs:
           # No release has the first start's commands yet, so the binary is built from this checkout. Everything after the verified download in the Containerfile is the REAL one (the git step,
           # the owners, the labels): the trial's Containerfile is a `fetch` stage made from the binary, then the real file from `FROM ${RUNTIME_IMAGE}` on.
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$TRIAL/ctx/dl/cirak" ./cmd/cirak
-          mkdir -p "$TRIAL/ctx/skel/cirak" "$TRIAL/ctx/skel/filter" "$TRIAL/ctx/skel/config" "$TRIAL/ctx/skel/console-run" "$TRIAL/ctx/skel/console-state"
+          mkdir -p "$TRIAL/ctx/skel/cirak" "$TRIAL/ctx/skel/filter" "$TRIAL/ctx/skel/config" "$TRIAL/ctx/skel/token" "$TRIAL/ctx/skel/console-run" "$TRIAL/ctx/skel/console-state"
           { printf 'ARG RUNTIME_IMAGE\nFROM scratch AS fetch\nCOPY dl /dl\nCOPY skel /skel\n'; sed -n '/^FROM \${RUNTIME_IMAGE}/,$p' deploy/cirak-container/Containerfile; } > "$TRIAL/Containerfile.trial"
           grep -q '^ENV CIRAK_IN_CONTAINER=1' "$TRIAL/Containerfile.trial"
           docker build -f "$TRIAL/Containerfile.trial" --build-arg "RUNTIME_IMAGE=$RUNTIME_IMAGE" --build-arg CIRAK_VERSION=v0.0.1 -t cirak-trial:one "$TRIAL/ctx"
@@ -150,7 +151,7 @@ jobs:
           grep -q '^3 install: ok' "$TRIAL/stages" || { echo "5 project: BLOCKED: it needs the install (stage 3)" >> "$TRIAL/stages"; exit 0; }
           cd "$TRIAL/way"
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
-          docker cp "$(c ps -q cirak)":/etc/cirak/token - | tar -xO > "$TRIAL/token"
+          docker cp "$(c ps -q cirak)":/etc/cirak-token/token - | tar -xO > "$TRIAL/token"
           chmod 0600 "$TRIAL/token"
           pin="$(openssl x509 -in "$TRIAL/tls.crt" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64)"
           # the connector's own way in: the Bridge's address, pinned to the key of the certificate the first start made, with the token
@@ -197,7 +198,7 @@ jobs:
           cd "$TRIAL/way"
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
           sum() { docker cp "$(c ps -q "$1")":"$2" - | tar -xO | sha256sum; }
-          before="$(sum cirak /etc/cirak/token)$(sum cirak /etc/cirak/config.json)$(sum cirak-console /var/lib/cirak-console/password/password.json 2>/dev/null || true)"
+          before="$(sum cirak /etc/cirak-token/token)$(sum cirak /etc/cirak/config.json)$(sum cirak-console /var/lib/cirak-console/password/password.json 2>/dev/null || true)"
           docker build -f "$TRIAL/Containerfile.trial" --build-arg "RUNTIME_IMAGE=$RUNTIME_IMAGE" --build-arg CIRAK_VERSION=v0.0.2 -t cirak-trial:two "$TRIAL/ctx"
           docker tag cirak-trial:two 127.0.0.1:5000/cirak:two
           docker push -q 127.0.0.1:5000/cirak:two
@@ -207,7 +208,7 @@ jobs:
           printf '%s\n' "edit CIRAK_IMAGE in .env" "docker compose pull && docker compose up -d" >> "$TRIAL/hand-upgrade"
           c pull --ignore-buildable -q || true
           c up -d --wait --wait-timeout 180
-          after="$(sum cirak /etc/cirak/token)$(sum cirak /etc/cirak/config.json)$(sum cirak-console /var/lib/cirak-console/password/password.json 2>/dev/null || true)"
+          after="$(sum cirak /etc/cirak-token/token)$(sum cirak /etc/cirak/config.json)$(sum cirak-console /var/lib/cirak-console/password/password.json 2>/dev/null || true)"
           [ "$before" = "$after" ]
           # the container says what an upgrade is instead of replacing its binary
           if c exec -T cirak cirak upgrade > "$TRIAL/upgrade.out" 2>&1; then echo "cirak upgrade inside the container exited 0" >&2; exit 1; fi

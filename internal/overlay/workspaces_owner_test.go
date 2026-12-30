@@ -147,3 +147,40 @@ type rc24WorkspaceEntry struct {
 	// the limits are written only when the workspace has some, so a record without them is byte-identical to every earlier file
 	Limits *WorkspaceLimits `json:"limits,omitempty"`
 }
+
+// FIX-2620 (R2620-A P2-1): a workspace record that names a second owner is refused at the write, so nothing is written that the reader would drop: the file stays as it was and a reopened
+// store holds the fixed owner's record only.
+func TestAWorkspaceRecordOfASecondOwnerIsNeverWritten(t *testing.T) {
+	dir := newDir(t)
+	s, err := Open(dir, clockAt(time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := s.PutWorkspace(ctx, wsRec(wsA)); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(filepath.Join(dir, WorkspacesFileName))
+	r := wsRec(wsB)
+	r.Owner = "alice"
+	if err := s.PutWorkspace(ctx, r); err == nil {
+		t.Fatal("a second owner's record was written")
+	}
+	after, _ := os.ReadFile(filepath.Join(dir, WorkspacesFileName))
+	if string(before) != string(after) {
+		t.Errorf("the refused write changed the file:\n%s\n%s", before, after)
+	}
+	s.Close()
+	s2, err := Open(dir, clockAt(time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	got, err := s2.WorkspaceRecords()
+	if err != nil || len(got) != 1 || got[0].ID != wsA {
+		t.Errorf("reopened: %+v %v", got, err)
+	}
+	if _, ok := s2.WorkspaceOwner(wsB); ok {
+		t.Error("the refused workspace is held")
+	}
+}

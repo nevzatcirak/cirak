@@ -42,7 +42,7 @@ RUN set -eu; \
     tar -xzf "${archive}" cirak; \
     test -f cirak; test ! -L cirak; \
     chmod 0555 cirak; \
-    mkdir /skel /skel/cirak /skel/filter /skel/config /skel/console-run /skel/console-state
+    mkdir /skel /skel/cirak /skel/filter /skel/config /skel/token /skel/console-run /skel/console-state
 
 FROM ${RUNTIME_IMAGE}
 ARG CIRAK_VERSION
@@ -68,6 +68,8 @@ COPY --from=fetch --chown=65533:65533 --chmod=0750 /skel/filter /run/cirak-filte
 # DOCKER-6 (the console in the container): the directory the Bridge and the console share their sockets in is the Bridge's user's and 0700 (the Bridge refuses any other), and the console's own state
 # (the password sign-in's directory is made inside it by the first start) belongs to the same user; a named volume made on first use starts with these owners
 COPY --from=fetch --chown=65532:65532 --chmod=0700 /skel/console-run /run/cirak-console
+# FIX-DOCKER6 (R-DOCKER6-D P2-1): the connector token's file is in a volume of its own (/etc/cirak-token), mounted only into the first start and the Bridge, never into the console
+COPY --from=fetch --chown=65532:65532 --chmod=0700 /skel/token /etc/cirak-token
 COPY --from=fetch --chown=65532:65532 /skel/console-state /var/lib/cirak-console
 # a numeric non-root user and group: no passwd entry is needed, and root is never the user. Nothing else is installed; no secret, config or state is in the image.
 USER 65532:65532

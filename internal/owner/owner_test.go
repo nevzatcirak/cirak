@@ -2,6 +2,7 @@ package owner
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -32,5 +33,19 @@ func TestThereIsOneOwnerAndASecondIsRefused(t *testing.T) {
 	}
 	if Machine != "server" || CheckMachine("") != nil || CheckMachine("server") != nil || CheckMachine("mac") == nil || StoredMachine("server") != "" || ReadMachine("") != "server" {
 		t.Fatal("machine: absent or server")
+	}
+}
+
+// ADR-044 P2: the shape of a person a record may name as its owner.
+func TestValidPersonIsAPlainWordOfBoundedLength(t *testing.T) {
+	for _, ok := range []string{"alice", "a", "u-1.2_3", "https:sub@iss", strings.Repeat("a", 128)} {
+		if !ValidPerson(ok) {
+			t.Errorf("%q refused", ok)
+		}
+	}
+	for _, bad := range []string{"", "a b", "a/b", "../x", "a\nb", "a\x00b", "ä", `a"b`, strings.Repeat("a", 129)} {
+		if ValidPerson(bad) {
+			t.Errorf("%q accepted", bad)
+		}
 	}
 }
