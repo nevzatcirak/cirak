@@ -85,6 +85,12 @@ func TestFit10TheCommitNoteIsInTheChecksUnlessTheLinesAreOfAnother(t *testing.T)
 }
 
 // item 6
+func init() {
+	fit8Table = append(fit8Table,
+		fit8Row{fit8Base, ".lines .mk", "width", "16px", "C-Changes: the sign has 16px"},
+		fit8Row{fit8Base, ".lines pre.diff .ln.gap", "height", "8px", "a gap between two pieces"})
+}
+
 func TestFit10AFileOnlyWrittenIsPlusAndMinusZero(t *testing.T) {
 	if got := changeValue(FileChange{Writes: 1, Added: 88}); got != "+88 −0" {
 		t.Errorf("a written file: %q, want +88 −0", got)
