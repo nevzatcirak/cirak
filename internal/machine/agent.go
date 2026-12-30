@@ -30,14 +30,16 @@ type RunHandler func(ctx context.Context, ws workspace.ID, deadline time.Duratio
 
 // Agent is the machine half.
 type Agent struct {
-	id      string
-	key     ed25519.PrivateKey
-	p       workspace.Provider
-	run     RunHandler
-	calls   chan struct{} // at most maxAgentCalls calls run at once
-	attachs chan struct{} // and at most maxAgentAttach data streams are opened at once
-	dial    func(ctx context.Context, addr string) (net.Conn, error)
-	pinned  ed25519.PublicKey // the key of the server this machine paired with, or nil
+	id        string
+	key       ed25519.PrivateKey
+	p         workspace.Provider
+	run       RunHandler
+	calls     chan struct{} // at most maxAgentCalls calls run at once
+	attachs   chan struct{} // and at most maxAgentAttach data streams are opened at once
+	dial      func(ctx context.Context, addr string) (net.Conn, error)
+	pinned    ed25519.PublicKey // the key of the server this machine paired with, or nil
+	load      func() Load       // the machine's report: sent after the hello and with every heartbeat when set (NODE-N3)
+	loadEvery time.Duration     // how often (a test shortens it); HeartbeatEvery when zero
 }
 
 // NewAgent makes an agent. The provider must be the container one: any other (the host provider, none) is ErrNoContainerRuntime, and the agent never starts.
