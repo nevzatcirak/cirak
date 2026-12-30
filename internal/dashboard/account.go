@@ -66,7 +66,7 @@ func (d *dash) accountHandler() http.Handler {
 			v.Rows = append(v.Rows, accountRow{Name: "Signed in as", Value: capText(who, 60)})
 			v.Rows = append(v.Rows, accountRow{Name: "Through", Value: through})
 		}
-		if h := capText(r.Host, 80); h != "" {
+		if h := capText(hostWords(r.Host), 80); h != "" {
 			v.Rows = append(v.Rows, accountRow{Name: "On", Value: h})
 		}
 		v.Rows = append(v.Rows, accountRow{Name: "You may", Value: "See and change everything"}) // ADR-044's role, today the one fixed owner
@@ -106,9 +106,9 @@ var accountTemplate = template.Must(template.New("account").Parse(`<!doctype htm
 <section aria-labelledby="h-main" class="cards">
 <div class="agent-top"><p class="back"><a href="/">Back to home</a></p>
 <header class="agent-head"><span class="who-sq who-big" aria-hidden="true">{{.Initials}}</span><div><h1 id="h-main" class="agent-big">{{.Name}}</h1><p class="agent-line">{{.Role}}</p></div></header></div>
-<ul class="srows">{{range .Rows}}<li><div class="srow"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></div></li>
+<ul class="srows facts">{{range .Rows}}<li><div class="srow"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></div></li>
 {{end}}</ul>
-<ul class="srows">{{range .Links}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></a></li>
+<ul class="srows acts">{{range .Links}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></a></li>
 {{end}}</ul>
 {{if .SignOut}}<p><a class="btn" href="{{.SignOut}}">Sign out</a></p>{{else if .Note}}<p class="label">{{.Note}}</p>{{end}}
 </section>
@@ -116,3 +116,11 @@ var accountTemplate = template.Must(template.New("account").Parse(`<!doctype htm
 </body>
 </html>
 `))
+
+// hostWords is the host as the account page says it: no port when it is the https port.
+func hostWords(h string) string {
+	if strings.HasSuffix(h, ":443") {
+		return strings.TrimSuffix(h, ":443")
+	}
+	return h
+}

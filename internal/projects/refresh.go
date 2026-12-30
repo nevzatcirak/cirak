@@ -215,7 +215,7 @@ func (r *Refresher) fetch(ctx context.Context, dest string, rem Remote, branch s
 	if err := os.WriteFile(gitConfig, nil, 0o600); err != nil {
 		return fail("UPSTREAM_FAILURE", ReasonRefreshFailed, "the private git config could not be created")
 	}
-	spec := RunSpec{Argv: RefreshArgv(rem, r.cfg.CredentialHelper, filepath.Join(dest, ".git"), branch), Env: CloneEnv(home, gitConfig), Dir: home}
+	spec := RunSpec{Argv: RefreshArgv(rem, r.cfg.EffectiveHelper(), filepath.Join(dest, ".git"), branch), Env: CloneEnv(home, gitConfig), Dir: home}
 
 	bound := r.cfg.CloneTimeout
 	if bound <= 0 || bound > MaxRefreshTime {

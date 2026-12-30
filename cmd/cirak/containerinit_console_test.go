@@ -150,8 +150,9 @@ func TestWhatTheFirstStartWritesForTheConsoleAndProjectsIsAcceptedByTheLoaders(t
 	if code, _, e := w.run(consoleArgs(w, ws...)); code != 0 {
 		t.Fatal(e)
 	}
-	if con, _ := readCfg(t, w)["console"].(map[string]any); con["workspaces_socket"] != nil {
-		t.Errorf("a console.workspaces_socket was written: %v", con)
+	// DOCKER-7 (D201 on DQ-DOCKER-6-2): with the workspace part the console gets its workspaces socket, so that its Start and Stop work (the gate is sure in a container)
+	if con, _ := readCfg(t, w)["console"].(map[string]any); con["workspaces_socket"] != filepath.Join(w.dir, "run", "workspaces.sock") {
+		t.Errorf("no console.workspaces_socket with the workspace part: %v", con)
 	}
 	cfg := filepath.Join(c.dir, "config.json")
 	home := t.TempDir()

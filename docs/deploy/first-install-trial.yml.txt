@@ -1,19 +1,20 @@
 name: First install trial
 
-# DOCKER-5 (ADR-038 A17 4.3, task #2635): the trial of the FIRST INSTALL WAY, from nothing, on a clean runner, the way the README's Docker section goes. It builds the image here and publishes nothing,
-# starts the compose files, lets `container-init` make the first start, asks the Bridge for a project from a public repository and for a workspace that starts, then upgrades the image and
-# checks that the volumes, the token and the configuration are kept. Every stage writes one line to the step summary: `ok`, or `BLOCKED: <what stops it today>`. The last step FAILS while any stage is
-# blocked and while a person would have to type more than three commands: the README says three, and every command a person types beyond them is a finding (docs/deploy/CIRAK_CONTAINER.md).
-# It is started by a person (workflow_dispatch). Nothing runs on a push or a pull request; it writes nothing to the repository and publishes no package (a registry that lives and dies on the runner
-# gives the image the digest the compose files demand).
-# UNVERIFIED: nobody has run this text yet (workers have no Docker); the desk adds it as .github/workflows/first-install-trial.yml (D187) and the first run settles the rootless-daemon and the MCP
-# steps. The stages that depend on a known gap are written as they will be once the gap is closed and are reported BLOCKED until then (the list is in the task's report).
+# DOCKER-5 and DOCKER-6 (ADR-038 A17 4.3 and 4.4, tasks #2635 and #2639): the trial of the FIRST INSTALL WAY, from nothing, on a clean runner, the way the README's Docker section goes WITH workspaces:
+# the image is built here and published nowhere; the person's commands are the README's (the files, then `first-install.sh`, which makes the rootless daemon, the state tree, the templates file and `.env` and
+# starts both compose files); then the first sign-in (the one-time setup code from the log of the console, then a password), a project from a public repository, a workspace that starts, the upgrade of the
+# image with the token, the configuration and the password kept, and the script's `undo`. Every stage writes one line: `ok`, or `BLOCKED: <what stops it>`. The last step FAILS while a stage is blocked and
+# while a person would type more than three commands to install or more than three to upgrade (the README says three).
+# It is started by a person (workflow_dispatch). Nothing runs on a push or a pull request; it writes nothing to the repository and publishes no package (a registry that lives and dies on the runner gives the
+# image the digest the compose files demand).
+# UNVERIFIED: nobody has run this text yet (workers have no Docker); the desk adds it as .github/workflows/first-install-trial.yml (D187), and the first run settles the steps that call the console and the
+# Bridge (the sign-in form, the MCP calls). The runtime base must be an ALPINE image (the image gets its git from it).
 # Every action is pinned by commit; no input is interpolated into a run block (inputs reach the shell only through env).
 on:
   workflow_dispatch:
     inputs:
       runtime_image:
-        description: "the runtime base of the image, name@sha256:<64 hex>"
+        description: "the runtime base of the image, an ALPINE image (git is installed in it), name@sha256:<64 hex>"
         required: true
         type: string
       registry_image:
@@ -24,6 +25,11 @@ on:
         description: "the image of the workspace template, name@sha256:<64 hex> (public, with git and the opencode harness)"
         required: true
         type: string
+      project_remote:
+        description: "a small PUBLIC repository to onboard, <org>/<repo> in lower case"
+        required: false
+        default: "octocat/hello-world"
+        type: string
 
 permissions:
   contents: read
@@ -31,19 +37,22 @@ permissions:
 jobs:
   trial:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - name: Check the inputs
         env:
           RUNTIME_IMAGE: ${{ inputs.runtime_image }}
           REGISTRY_IMAGE: ${{ inputs.registry_image }}
           WORKSPACE_IMAGE: ${{ inputs.workspace_image }}
+          PROJECT_REMOTE: ${{ inputs.project_remote }}
         run: |
           set -eu
-          ok() { [ "$(printf '%s\n' "$1" | wc -l)" = 1 ] && printf '%s\n' "$1" | grep -Eqx '[^@[:space:]]+@sha256:[0-9a-f]{64}'; }
+          # each input is checked as a WHOLE value with bash's own regular expression (no class holds a newline, a quote or a leading dash): R-DOCKER6-D P3-2
+          ok() { [[ $1 =~ ^[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}$ ]]; }
           ok "$RUNTIME_IMAGE" || { echo "runtime_image must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1; }
           ok "$REGISTRY_IMAGE" || { echo "registry_image must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1; }
           ok "$WORKSPACE_IMAGE" || { echo "workspace_image must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1; }
+          [[ $PROJECT_REMOTE =~ ^[a-z0-9][a-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "project_remote must be <org>/<repo>, the organisation in lower case" >&2; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -55,21 +64,22 @@ jobs:
           set -eu
           mkdir -p "$RUNNER_TEMP/trial"
           : > "$RUNNER_TEMP/trial/stages"
-          : > "$RUNNER_TEMP/trial/hand"
+          : > "$RUNNER_TEMP/trial/hand-install"
+          : > "$RUNNER_TEMP/trial/hand-upgrade"
           echo "TRIAL=$RUNNER_TEMP/trial" >> "$GITHUB_ENV"
       - name: Stage 1, the image is built here and not published
         env:
           RUNTIME_IMAGE: ${{ inputs.runtime_image }}
         run: |
           set -eu
-          # No release has the commands the first start needs (`container-init`, `container-health`, `docker-filter`), so the binary is built from this checkout. Everything after the verified download
-          # in the Containerfile is the REAL one: the trial's Containerfile is a `fetch` stage made from the binary, then the real file from `FROM ${RUNTIME_IMAGE}` on.
+          # No release has the first start's commands yet, so the binary is built from this checkout. Everything after the verified download in the Containerfile is the REAL one (the git step,
+          # the owners, the labels): the trial's Containerfile is a `fetch` stage made from the binary, then the real file from `FROM ${RUNTIME_IMAGE}` on.
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$TRIAL/ctx/dl/cirak" ./cmd/cirak
           mkdir -p "$TRIAL/ctx/skel/cirak" "$TRIAL/ctx/skel/filter" "$TRIAL/ctx/skel/config" "$TRIAL/ctx/skel/token" "$TRIAL/ctx/skel/console-run" "$TRIAL/ctx/skel/console-state"
           { printf 'ARG RUNTIME_IMAGE\nFROM scratch AS fetch\nCOPY dl /dl\nCOPY skel /skel\n'; sed -n '/^FROM \${RUNTIME_IMAGE}/,$p' deploy/cirak-container/Containerfile; } > "$TRIAL/Containerfile.trial"
           grep -q '^ENV CIRAK_IN_CONTAINER=1' "$TRIAL/Containerfile.trial"
           docker build -f "$TRIAL/Containerfile.trial" --build-arg "RUNTIME_IMAGE=$RUNTIME_IMAGE" --build-arg CIRAK_VERSION=v0.0.1 -t cirak-trial:one "$TRIAL/ctx"
-          echo "image built from this checkout: ok" >> "$GITHUB_STEP_SUMMARY"
+          docker run --rm --entrypoint git cirak-trial:one --version
           echo "1 image: ok" >> "$TRIAL/stages"
       - name: Stage 2, the image gets a digest from a registry of the runner
         env:
@@ -85,124 +95,167 @@ jobs:
           printf '%s\n' "$ref" | grep -Eqx '[^@[:space:]]+@sha256:[0-9a-f]{64}'
           echo "CIRAK_IMAGE_ONE=$ref" >> "$GITHUB_ENV"
           echo "2 digest: ok" >> "$TRIAL/stages"
-      - name: Stage 3, a rootless daemon for the workspaces
-        run: |
-          set -eu
-          # what a person with ordinary Docker does first (docs/deploy: the rootless daemon of ADR-038 A1): a user of its own, its own daemon, its socket in a directory that holds nothing else
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq uidmap dbus-user-session slirp4netns docker-ce-rootless-extras acl
-          sudo useradd -m -u 1005 -s /bin/bash cirakws
-          sudo loginctl enable-linger cirakws
-          sudo systemctl start user@1005.service
-          sudo install -d -o cirakws -g cirakws -m 0750 /run/cirak-ws-sock
-          as_ws() { sudo -u cirakws env XDG_RUNTIME_DIR=/run/user/1005 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1005/bus "$@"; }
-          as_ws dockerd-rootless-setuptool.sh install
-          sudo -u cirakws mkdir -p /home/cirakws/.config/docker
-          printf '{"hosts":["unix:///run/cirak-ws-sock/docker.sock"]}\n' | sudo -u cirakws tee /home/cirakws/.config/docker/daemon.json >/dev/null
-          as_ws systemctl --user restart docker
-          for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do [ -S /run/cirak-ws-sock/docker.sock ] && break; sleep 1; done
-          test -S /run/cirak-ws-sock/docker.sock
-          sudo -u cirakws docker -H unix:///run/cirak-ws-sock/docker.sock info --format '{{.SecurityOptions}}' | grep -q rootless
-          sudo -u cirakws docker -H unix:///run/cirak-ws-sock/docker.sock pull -q "$WORKSPACE_IMAGE"
-          echo "3 rootless daemon: ok" >> "$TRIAL/stages"
-          printf '%s\n' "dockerd-rootless-setuptool.sh install" "write the daemon's host line (a socket in a directory of its own)" >> "$TRIAL/hand"
+      - name: Stage 3, the README's way with workspaces
         env:
           WORKSPACE_IMAGE: ${{ inputs.workspace_image }}
-      - name: Stage 4, the README's way
-        env:
-          WORKSPACE_IMAGE: ${{ inputs.workspace_image }}
+          PROJECT_REMOTE: ${{ inputs.project_remote }}
         run: |
           set -eu
-          mkdir -p "$TRIAL/way" && cd "$TRIAL/way"
-          # the README's first command downloads these two files; here they are the checkout's, which is what a pull request changes
-          cp "$GITHUB_WORKSPACE/deploy/cirak-container/compose.filtered.yaml" "$GITHUB_WORKSPACE/deploy/cirak-container/compose.workspaces.yaml" "$GITHUB_WORKSPACE/deploy/cirak-container/.env.example" .
-          printf '%s\n' "curl the compose file and .env.example" >> "$TRIAL/hand"
-          # the state tree the workspace part needs (compose.workspaces.yaml, before the first up): owned by the Bridge's uid, 0710, an execute entry for the daemon's user
-          sudo install -d -o 65532 -g 65532 -m 0710 /var/lib/cirak-data
-          sudo setfacl -m u:1005:x /var/lib/cirak-data
-          printf '%s\n' "mkdir the state tree owned by 65532 with mode 0710" "setfacl the daemon's user on it" >> "$TRIAL/hand"
-          # the templates file names the image, which only the person chooses
-          printf '{"formatVersion":1,"templates":{"trial":{"image":"%s","harnesses":["opencode"],"cpus":1,"memory_mib":1024,"pids":256,"disk_gib":2}}}\n' "$WORKSPACE_IMAGE" > "$TRIAL/way/workspaces.json"
-          printf '%s\n' "write the templates file" >> "$TRIAL/hand"
-          # .env: the settings a person changes (the image, the daemon's socket directory and group and uid, the templates file; the address is kept as the example has it)
-          sed -e "s#^CIRAK_IMAGE=.*#CIRAK_IMAGE=$CIRAK_IMAGE_ONE#" -e "s#^CIRAK_PUBLIC_ORIGIN=.*#CIRAK_PUBLIC_ORIGIN=https://cirak.trial.invalid#" \
-              -e "s#^\# CIRAK_WORKSPACES_FILE=.*#CIRAK_WORKSPACES_FILE=$TRIAL/way/workspaces.json#" -e "s#^\# CIRAK_DAEMON_UID=.*#CIRAK_DAEMON_UID=1005#" .env.example > .env
-          printf '%s\n' "cp .env.example .env and edit it" >> "$TRIAL/hand"
-          docker compose -f compose.filtered.yaml -f compose.workspaces.yaml config -q
-          docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d --wait --wait-timeout 120
-          printf '%s\n' "docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d" >> "$TRIAL/hand"
-          docker compose -f compose.filtered.yaml -f compose.workspaces.yaml logs cirak-init | tee "$TRIAL/init.log"
-          grep -q 'first start done' "$TRIAL/init.log"
-          echo "4 first start: ok" >> "$TRIAL/stages"
-      - name: Stage 5, a person's first sign-in (the connector's values and a call with the token)
+          mkdir -p "$TRIAL/way"
+          # the README's commands: one download of the four files, then the script. Here the four files are the checkout's, which is what a pull request changes.
+          cp deploy/cirak-container/compose.filtered.yaml deploy/cirak-container/compose.workspaces.yaml deploy/cirak-container/.env.example deploy/cirak-container/first-install.sh "$TRIAL/way/"
+          printf '%s\n' "curl the four files" "bash first-install.sh --image ... --workspace-image ... --orgs ... --name ..." >> "$TRIAL/hand-install"
+          org="${PROJECT_REMOTE%%/*}"
+          cd "$TRIAL/way"
+          bash first-install.sh --yes --dir "$TRIAL/way" --image "$CIRAK_IMAGE_ONE" --workspace-image "$WORKSPACE_IMAGE" --orgs "$org" --name owner 2>&1 | tee "$TRIAL/install.log"
+          c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
+          for i in $(seq 1 60); do
+            h="$(docker inspect --format '{{.State.Health.Status}}' "$(c ps -q cirak)" 2>/dev/null || true)"
+            [ "$h" = healthy ] && break
+            sleep 2
+          done
+          [ "$h" = healthy ] || { c ps; c logs --tail 80 cirak cirak-init cirak-console; echo "3 install: BLOCKED: the Bridge is not healthy after the script ($h)" >> "$TRIAL/stages"; exit 0; }
+          c logs cirak-init 2>&1 | grep -q 'first start done'
+          echo "3 install: ok" >> "$TRIAL/stages"
+      - name: Stage 4, the first sign-in
         run: |
           set -eu
+          grep -q '^3 install: ok' "$TRIAL/stages" || { echo "4 sign-in: BLOCKED: it needs the install (stage 3)" >> "$TRIAL/stages"; exit 0; }
           cd "$TRIAL/way"
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
-          c exec -T cirak cirak connect > "$TRIAL/connect.out" 2>&1 || true
-          printf '%s\n' "cirak connect" >> "$TRIAL/hand"
-          # the token is in a file of the config volume, never printed: `docker cp` reads it without a shell in the image
+          docker cp "$(c ps -q cirak-console)":/etc/cirak/console-tls.crt - | tar -xO > "$TRIAL/console-tls.crt"
+          # the one-time setup code is in the log of the console (five groups of four)
+          code=""
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            code="$(c logs cirak-console 2>&1 | sed -n 's/.*setup code: \([A-Z2-7]\{4\} [A-Z2-7]\{4\} [A-Z2-7]\{4\} [A-Z2-7]\{4\} [A-Z2-7]\{4\}\).*/\1/p' | head -1)"
+            [ -n "$code" ] && break
+            sleep 2
+          done
+          [ -n "$code" ] || { c logs cirak-console | tail -40; echo "4 sign-in: BLOCKED: no setup code in the log of the console" >> "$TRIAL/stages"; exit 0; }
+          umask 077
+          openssl rand -hex 16 > "$TRIAL/password"
+          base=https://localhost:8444
+          cu() { curl -sS --cacert "$TRIAL/console-tls.crt" --resolve localhost:8444:127.0.0.1 "$@"; }
+          cu "$base/login/password" > "$TRIAL/page.html"
+          csrf="$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' "$TRIAL/page.html" | head -1)"
+          [ -n "$csrf" ] || { echo "4 sign-in: BLOCKED: the sign-in page has no form (no csrf field)" >> "$TRIAL/stages"; exit 0; }
+          status="$(cu -o /dev/null -w '%{http_code}' -c "$TRIAL/jar" -H "Origin: $base" -H 'Sec-Fetch-Site: same-origin' \
+            --data-urlencode "csrf=$csrf" --data-urlencode "code=$code" --data-urlencode "password@$TRIAL/password" --data-urlencode "password2@$TRIAL/password" "$base/login/password" || true)"
+          page="$(cu -o /dev/null -w '%{http_code}' -b "$TRIAL/jar" "$base/" || true)"
+          if [ "$page" = 200 ]; then echo "4 sign-in: ok" >> "$TRIAL/stages"; else echo "4 sign-in: BLOCKED: the form answered $status and the page $page after it" >> "$TRIAL/stages"; fi
+      - name: Stage 5, a project from a public repository
+        env:
+          PROJECT_REMOTE: ${{ inputs.project_remote }}
+        run: |
+          set -eu
+          grep -q '^3 install: ok' "$TRIAL/stages" || { echo "5 project: BLOCKED: it needs the install (stage 3)" >> "$TRIAL/stages"; exit 0; }
+          cd "$TRIAL/way"
+          c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
           docker cp "$(c ps -q cirak)":/etc/cirak-token/token - | tar -xO > "$TRIAL/token"
           chmod 0600 "$TRIAL/token"
-          docker cp "$(c ps -q cirak)":/etc/cirak/tls.crt - | tar -xO > "$TRIAL/tls.crt"
-          # an initialize call over the private address, pinned to the certificate the first start made: the connector's own way in
-          code="$(curl -sS -o "$TRIAL/init.json" -w '%{http_code}' --cacert "$TRIAL/tls.crt" --resolve cirak.trial.invalid:8443:10.30.0.2 \
-            -H "Authorization: Bearer $(cat "$TRIAL/token")" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-            -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"trial","version":"0"}}}' \
-            https://cirak.trial.invalid:8443/mcp || true)"
-          if [ "$code" = 200 ]; then echo "5 sign-in: ok" >> "$TRIAL/stages"; else echo "5 sign-in: BLOCKED: the bridge answered $code to a call with the token (the console's sign-in page is not in this way, README)" >> "$TRIAL/stages"; fi
-      - name: Stage 6, a project from a public repository
+          docker cp "$(c ps -q cirak)":/etc/cirak-token/tls.crt - | tar -xO > "$TRIAL/bridge-tls.crt"
+          pin="$(openssl x509 -in "$TRIAL/bridge-tls.crt" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64)"
+          # the connector's own way in: the Bridge's address, pinned to the key of the certificate the first start made, with the token
+          mcp() { # mcp <id> <json-rpc body> [session id]: the body of the answer on stdout
+            curl -sS -k --pinnedpubkey "sha256//$pin" --resolve cirak.example.com:8443:10.30.0.2 -D "$TRIAL/hdr.$1" \
+              -H "Authorization: Bearer $(cat "$TRIAL/token")" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+              ${3:+-H "Mcp-Session-Id: $3"} -d "$2" https://cirak.example.com:8443/mcp | sed -n 's/^data: //p;/^{/p'
+          }
+          mcp 1 '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"trial","version":"0"}}}' > "$TRIAL/init.json" || true
+          sid="$(sed -n 's/^[Mm]cp-[Ss]ession-[Ii]d: *\([^\r]*\).*/\1/p' "$TRIAL/hdr.1" | head -1 | tr -d '\r')"
+          mcp 2 '{"jsonrpc":"2.0","method":"notifications/initialized"}' "$sid" >/dev/null || true
+          echo "$sid" > "$TRIAL/sid"
+          call() { mcp "$1" "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":$3}}" "$sid"; }
+          call 3 onboard_repository "{\"name\":\"hello\",\"remote\":\"$PROJECT_REMOTE\",\"idempotency_key\":\"trial-onboard-0001\"}" > "$TRIAL/onboard.json" || true
+          state=""
+          for i in $(seq 1 60); do
+            call 4 list_projects '{}' > "$TRIAL/projects.json" || true
+            if grep -Eq 'state[^a-z]{1,6}cloned' "$TRIAL/projects.json"; then state=cloned; break; fi
+            sleep 3
+          done
+          if [ "$state" = cloned ]; then echo "5 project: ok" >> "$TRIAL/stages"; else echo "5 project: BLOCKED: the project is not cloned: $(head -c 300 "$TRIAL/onboard.json" | tr '\n' ' ')" >> "$TRIAL/stages"; fi
+      - name: Stage 6, a workspace that starts
         run: |
           set -eu
           cd "$TRIAL/way"
-          # onboarding is a Chat tool: it needs `projects.remote_allow`, `projects.clone_root` and `projects.registry_dir` in the configuration, and a git inside the image that clones. `container-init` writes none of the three.
-          cfg="$(docker cp "$(docker compose -f compose.filtered.yaml -f compose.workspaces.yaml ps -q cirak)":/etc/cirak/config.json - | tar -xO)"
-          if printf '%s\n' "$cfg" | grep -q '"projects"'; then
-            echo "6 project: ok" >> "$TRIAL/stages"
-          else
-            echo "6 project: BLOCKED: container-init writes no projects section (remote_allow, clone_root, registry_dir) and the image has no git; onboard_repository is not enabled" >> "$TRIAL/stages"
-          fi
-      - name: Stage 7, a workspace that starts
+          if ! grep -q '^5 project: ok' "$TRIAL/stages"; then echo "6 workspace: BLOCKED: it needs a project (stage 5)" >> "$TRIAL/stages"; exit 0; fi
+          pin="$(openssl x509 -in "$TRIAL/bridge-tls.crt" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64)"
+          sid="$(cat "$TRIAL/sid")"
+          curl -sS -k --pinnedpubkey "sha256//$pin" --resolve cirak.example.com:8443:10.30.0.2 -H "Authorization: Bearer $(cat "$TRIAL/token")" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+            -H "Mcp-Session-Id: $sid" -d '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"create_session","arguments":{"project":"hello","title":"trial","idempotency_key":"trial-create-0001"}}}' https://cirak.example.com:8443/mcp > "$TRIAL/create.out" || true
+          ok=""
+          for i in $(seq 1 40); do
+            names="$(sudo -u cirakws docker -H unix:///run/cirak-ws-sock/docker.sock ps --format '{{.Names}}' 2>/dev/null || true)"
+            [ -n "$names" ] && { ok=1; break; }
+            sleep 3
+          done
+          if [ -n "$ok" ]; then echo "6 workspace: ok" >> "$TRIAL/stages"; else echo "6 workspace: BLOCKED: no workspace container on the rootless daemon: $(head -c 300 "$TRIAL/create.out" | tr '\n' ' ')" >> "$TRIAL/stages"; fi
+      - name: Stage 7, the console stops and starts the workspace (DOCKER-7)
         run: |
           set -eu
           cd "$TRIAL/way"
-          if [ "$(sed -n 's/^6 project: \(ok\|BLOCKED\).*/\1/p' "$TRIAL/stages")" = ok ]; then
-            echo "7 workspace: UNMEASURED: the call that makes a session and its workspace is added here once stage 6 is ok" >> "$TRIAL/stages"
-          else
-            echo "7 workspace: BLOCKED: it needs a project (stage 6)" >> "$TRIAL/stages"
-          fi
+          if ! grep -q '^6 workspace: ok' "$TRIAL/stages"; then echo "7 console: BLOCKED: it needs a workspace (stage 6)" >> "$TRIAL/stages"; exit 0; fi
+          ws="sudo -u cirakws docker -H unix:///run/cirak-ws-sock/docker.sock"
+          name="$($ws ps --format '{{.Names}}' | sed -n 's/^\(cirak-ws-ws_[a-z2-7]\{26\}\)$/\1/p' | head -1)"
+          [ -n "$name" ] || { echo "7 console: BLOCKED: no workspace container to stop" >> "$TRIAL/stages"; exit 0; }
+          id="${name#cirak-ws-}"
+          base=https://localhost:8444
+          post() { curl -sS -o "$TRIAL/ws.$1.out" -w '%{http_code}' --cacert "$TRIAL/console-tls.crt" --resolve localhost:8444:127.0.0.1 -b "$TRIAL/jar" -H "Origin: $base" -H 'Sec-Fetch-Site: same-origin' -H 'X-Cirak-Console-Action: 1' -H 'Content-Type: application/json' -d '{}' "$base/workspaces/$id/$1" || true; }
+          up() { $ws ps --format '{{.Names}}' | grep -qx "$name"; }
+          stopped="$(post stop)"
+          for i in $(seq 1 30); do up || break; sleep 2; done
+          if up; then echo "7 console: BLOCKED: the console's Stop answered $stopped and the workspace is still running: $(head -c 200 "$TRIAL/ws.stop.out" | tr '\n' ' ')" >> "$TRIAL/stages"; exit 0; fi
+          started="$(post start)"
+          for i in $(seq 1 30); do up && break; sleep 2; done
+          if up; then echo "7 console: ok" >> "$TRIAL/stages"; else echo "7 console: BLOCKED: the console's Start answered $started and the workspace did not run again: $(head -c 200 "$TRIAL/ws.start.out" | tr '\n' ' ')" >> "$TRIAL/stages"; fi
       - name: Stage 8, the upgrade of the image with everything kept
         env:
           RUNTIME_IMAGE: ${{ inputs.runtime_image }}
         run: |
           set -eu
+          grep -q '^3 install: ok' "$TRIAL/stages" || { echo "8 upgrade: BLOCKED: it needs the install (stage 3)" >> "$TRIAL/stages"; exit 0; }
           cd "$TRIAL/way"
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
-          sum() { docker cp "$(c ps -q cirak)":"$1" - | tar -xO | sha256sum; }
-          before="$(sum /etc/cirak-token/token)$(sum /etc/cirak/config.json)"
+          sum() { docker cp "$(c ps -q "$1")":"$2" - | tar -xO | sha256sum; }
+          before="$(sum cirak /etc/cirak-token/token)$(sum cirak /etc/cirak/config.json)$(sum cirak-console /var/lib/cirak-console/password/password.json 2>/dev/null || true)"
           docker build -f "$TRIAL/Containerfile.trial" --build-arg "RUNTIME_IMAGE=$RUNTIME_IMAGE" --build-arg CIRAK_VERSION=v0.0.2 -t cirak-trial:two "$TRIAL/ctx"
           docker tag cirak-trial:two 127.0.0.1:5000/cirak:two
           docker push -q 127.0.0.1:5000/cirak:two
           two="$(docker image inspect --format '{{index .RepoDigests 0}}' 127.0.0.1:5000/cirak:two)"
           printf '%s\n' "$two" | grep -Eqx '[^@[:space:]]+@sha256:[0-9a-f]{64}'
           sed -i "s#^CIRAK_IMAGE=.*#CIRAK_IMAGE=$two#" .env
-          printf '%s\n' "edit CIRAK_IMAGE in .env" "docker compose pull && docker compose up -d" >> "$TRIAL/hand"
+          printf '%s\n' "edit CIRAK_IMAGE in .env" "docker compose pull && docker compose up -d" >> "$TRIAL/hand-upgrade"
           c pull --ignore-buildable -q || true
-          c up -d --wait --wait-timeout 120
-          after="$(sum /etc/cirak-token/token)$(sum /etc/cirak/config.json)"
+          c up -d --wait --wait-timeout 180
+          after="$(sum cirak /etc/cirak-token/token)$(sum cirak /etc/cirak/config.json)$(sum cirak-console /var/lib/cirak-console/password/password.json 2>/dev/null || true)"
           [ "$before" = "$after" ]
           # the container says what an upgrade is instead of replacing its binary
           if c exec -T cirak cirak upgrade > "$TRIAL/upgrade.out" 2>&1; then echo "cirak upgrade inside the container exited 0" >&2; exit 1; fi
           grep -qi 'image' "$TRIAL/upgrade.out"
-          label="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$two")"
-          [ "$label" = v0.0.2 ]
+          [ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$two")" = v0.0.2 ]
+          # the person's own password still signs them in after the upgrade
+          base=https://localhost:8444
+          cu() { curl -sS --cacert "$TRIAL/console-tls.crt" --resolve localhost:8444:127.0.0.1 "$@"; }
+          csrf="$(cu "$base/login/password" | sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' | head -1)"
+          cu -o /dev/null -c "$TRIAL/jar2" -H "Origin: $base" -H 'Sec-Fetch-Site: same-origin' --data-urlencode "csrf=$csrf" --data-urlencode "password@$TRIAL/password" "$base/login/password" || true
+          [ "$(cu -o /dev/null -w '%{http_code}' -b "$TRIAL/jar2" "$base/" || true)" = 200 ]
           echo "8 upgrade: ok" >> "$TRIAL/stages"
+      - name: Stage 9, the script's undo removes what it made and only that
+        run: |
+          set -eu
+          grep -q '^3 install: ok' "$TRIAL/stages" || { echo "9 undo: BLOCKED: it needs the install (stage 3)" >> "$TRIAL/stages"; exit 0; }
+          cd "$TRIAL/way"
+          docker compose -f compose.filtered.yaml -f compose.workspaces.yaml down -v
+          bash first-install.sh --yes --dir "$TRIAL/way" undo
+          ! getent passwd cirakws >/dev/null
+          [ ! -e "$TRIAL/way/.env" ] && [ ! -e "$TRIAL/way/workspaces.json" ]
+          echo "9 undo: ok" >> "$TRIAL/stages"
       - name: The count and the verdict
         if: always()
         run: |
           set -eu
-          n="$(wc -l < "$TRIAL/hand" | tr -d ' ')"
+          n="$(wc -l < "$TRIAL/hand-install" | tr -d ' ')"
+          u="$(wc -l < "$TRIAL/hand-upgrade" | tr -d ' ')"
           {
             echo "### First install trial"
             echo
@@ -210,11 +263,15 @@ jobs:
             echo "| --- | --- |"
             sed 's/^\([0-9]\) \([a-z ]*\): \(.*\)$/| \1 \2 | \3 |/' "$TRIAL/stages"
             echo
-            echo "A person types **$n** commands (the README says three):"
-            sed 's/^/- /' "$TRIAL/hand"
+            echo "A person types **$n** commands to install (the README says three):"
+            sed 's/^/- /' "$TRIAL/hand-install"
+            echo
+            echo "and **$u** to upgrade:"
+            sed 's/^/- /' "$TRIAL/hand-upgrade"
           } >> "$GITHUB_STEP_SUMMARY"
           if grep -q 'BLOCKED' "$TRIAL/stages"; then echo "a stage is blocked" >&2; exit 1; fi
-          if [ "$n" -gt 3 ]; then echo "more than three commands by hand: $n" >&2; exit 1; fi
+          [ "$(grep -c ': ok' "$TRIAL/stages")" = 9 ] || { echo "not every stage ran" >&2; exit 1; }
+          if [ "$n" -gt 3 ] || [ "$u" -gt 3 ]; then echo "more than three commands by hand: $n to install, $u to upgrade" >&2; exit 1; fi
       - name: Take everything down
         if: always()
         run: |
