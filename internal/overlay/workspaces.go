@@ -69,6 +69,12 @@ type WorkspaceRecord struct {
 	// every earlier file); empty in a record a caller builds means the same. Neither is written for those values, so the file keeps its bytes; anything else is refused.
 	Owner   string
 	Machine string
+	// K8S-6 (D197 DQ-2633-2 (a)): the seed's marker (`copying`, `done`), the layout (2, or 0 for layout 1) and the agents of a workspace whose files are not on this host (a Kubernetes
+	// workspace's claim). Empty: none, which is every earlier file and every Docker workspace (whose marker and layout are files of its directory). Set by SetWorkspaceSeed only; a
+	// PutWorkspace keeps them.
+	Seed   string
+	Layout int
+	Agents []string
 }
 
 // WorkspaceLimits are the four container limits of a workspace record: memory in MiB, whole CPUs, processes and disk in GiB. The bounds are the templates' (8 CPUs, 32 GiB, 4096
@@ -117,6 +123,10 @@ type workspaceEntry struct {
 	// ADR-042 M0: written only for a second owner or another machine, which are refused, so never: every file stays byte-identical to rc.24's
 	Owner   string `json:"owner,omitempty"`
 	Machine string `json:"machine,omitempty"`
+	// K8S-6: written only when there is a seed state, so every earlier record is byte-identical to before
+	Seed   string   `json:"seed,omitempty"`
+	Layout int      `json:"layout,omitempty"`
+	Agents []string `json:"agents,omitempty"`
 }
 
 type workspacesFile struct {
@@ -164,6 +174,9 @@ func validWorkspaceRecord(r WorkspaceRecord) error {
 		return err
 	}
 	if err := validBindingState(r); err != nil {
+		return err
+	}
+	if err := validSeedState(r); err != nil {
 		return err
 	}
 	if err := validLimits(r.Limits); err != nil {
@@ -224,6 +237,53 @@ func validBindingState(r WorkspaceRecord) error {
 		return errors.New("bad binding state")
 	}
 	return nil
+}
+
+// maxSeedAgents bounds a record's agents (a project's agents are bounded far below it).
+const maxSeedAgents = 64
+
+// validSeedState accepts no seed state, or a bound record's marker with layout 0 (1) or 2, and for layout 2 a sorted, distinct list of agent names.
+func validSeedState(r WorkspaceRecord) error {
+	switch {
+	case r.Seed == "" && (r.Layout != 0 || len(r.Agents) != 0):
+		return errors.New("seed state without a seed")
+	case r.Seed == "":
+		return nil
+	case r.Project == "" || r.Seed != "copying" && r.Seed != "done" || r.Layout != 0 && r.Layout != 2 || r.Layout == 0 && len(r.Agents) != 0 || len(r.Agents) > maxSeedAgents:
+		return errors.New("bad seed state")
+	}
+	for i, a := range r.Agents {
+		if !wsNamePattern.MatchString(a) || i > 0 && r.Agents[i-1] >= a {
+			return errors.New("bad agent list")
+		}
+	}
+	return nil
+}
+
+// SetWorkspaceSeed sets the seed state of a bound record (K8S-6) and changes nothing else. The agents are sorted; a marker `done` never goes back to `copying`.
+func (s *Store) SetWorkspaceSeed(ctx context.Context, id, seed string, layout int, agents []string) error {
+	if !wsIDPattern.MatchString(id) {
+		return fail(KindInvalidID, "not a workspace ID", nil)
+	}
+	agents = slices.Sorted(slices.Values(agents))
+	return s.changeWorkspaces(ctx, func(recs map[string]WorkspaceRecord) (bool, error) {
+		r, ok := recs[id]
+		if !ok {
+			return false, fail(KindInvalidID, "no such workspace record", nil)
+		}
+		if r.Seed == "done" && seed != "done" {
+			return false, fail(KindInvalidID, "a finished seed does not go back", nil)
+		}
+		r.Seed, r.Layout, r.Agents = seed, layout, agents
+		if len(agents) == 0 {
+			r.Agents = nil
+		}
+		if err := validSeedState(r); err != nil {
+			return false, fail(KindInvalidID, "not a valid seed state: "+err.Error(), nil)
+		}
+		recs[id] = r
+		return true, nil
+	})
 }
 
 // validOptionSet accepts a sorted list of distinct canonical option names within the bounds.
@@ -302,8 +362,15 @@ func (s *Store) PutWorkspace(ctx context.Context, r WorkspaceRecord) error {
 	}
 	r.CreatedAt, r.UpdatedAt = r.CreatedAt.UTC().Truncate(time.Second), r.UpdatedAt.UTC().Truncate(time.Second)
 	return s.changeWorkspaces(ctx, func(recs map[string]WorkspaceRecord) (bool, error) {
-		if _, ok := recs[r.ID]; !ok && len(recs) >= MaxWorkspaceRecords {
+		old, ok := recs[r.ID]
+		if !ok && len(recs) >= MaxWorkspaceRecords {
 			return false, fail(KindLimit, "workspaces.json is at its record bound", nil)
+		}
+		if r.Seed == "" { // the seed state is SetWorkspaceSeed's: a Put keeps it
+			r.Seed, r.Layout, r.Agents = old.Seed, old.Layout, old.Agents
+			if validSeedState(r) != nil { // a seeded record cannot lose its project under its seed state
+				return false, fail(KindInvalidID, "not a valid workspace record: the seed state needs its binding", nil)
+			}
 		}
 		recs[r.ID] = r
 		return true, nil
@@ -460,7 +527,8 @@ func decodeWorkspaces(data []byte, recs map[string]WorkspaceRecord) error {
 		u, err2 := time.Parse(timeLayout, e.UpdatedAt)
 		r := WorkspaceRecord{ID: e.ID, Template: e.Template, Root: e.Root, Worker: e.Worker, State: e.State, CreatedAt: c, UpdatedAt: u, Receipt: e.Receipt,
 			TemplateVersion: e.TemplateVersion, Options: e.Options, AsksAgain: e.AsksAgain, Profile: e.Profile, ProfileVersion: e.ProfileVersion, ProfileFiles: e.ProfileFiles,
-			Project: e.Project, ProjectRemote: e.ProjectRemote, RootDev: e.RootDev, RootIno: e.RootIno, ProjectWorkspace: e.ProjectWorkspace, Owner: e.Owner, Machine: e.Machine}
+			Project: e.Project, ProjectRemote: e.ProjectRemote, RootDev: e.RootDev, RootIno: e.RootIno, ProjectWorkspace: e.ProjectWorkspace, Owner: e.Owner, Machine: e.Machine,
+			Seed: e.Seed, Layout: e.Layout, Agents: e.Agents}
 		if e.Limits != nil {
 			r.Limits = *e.Limits
 			if r.Limits == (WorkspaceLimits{}) { // an object of zeros is not "none": the writer never makes one
@@ -486,7 +554,7 @@ func (s *Store) writeWorkspacesLocked(recs map[string]WorkspaceRecord) error {
 			CreatedAt: r.CreatedAt.UTC().Format(timeLayout), UpdatedAt: r.UpdatedAt.UTC().Format(timeLayout), Receipt: r.Receipt,
 			TemplateVersion: r.TemplateVersion, Options: r.Options, AsksAgain: r.AsksAgain, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles,
 			Project: r.Project, ProjectRemote: r.ProjectRemote, RootDev: r.RootDev, RootIno: r.RootIno, ProjectWorkspace: r.ProjectWorkspace,
-			Owner: owner.Stored(r.Owner), Machine: owner.StoredMachine(r.Machine)})
+			Owner: owner.Stored(r.Owner), Machine: owner.StoredMachine(r.Machine), Seed: r.Seed, Layout: r.Layout, Agents: r.Agents})
 		if r.Limits != (WorkspaceLimits{}) {
 			l := r.Limits
 			out.Workspaces[len(out.Workspaces)-1].Limits = &l

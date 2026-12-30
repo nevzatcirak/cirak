@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // WS-DELETE-2 (ADR-038 A14 slice 2): the export command runs real git over a work tree and writes four files; what a repository can make git run is turned off.
@@ -710,5 +711,60 @@ func TestAnOldGitDoesNotExportEvenARepositoryThatNamesNoProgram(t *testing.T) {
 	var se bytes.Buffer
 	if code := exportUnder(withDrivers(t, 0), t.TempDir(), 1<<20, oldGit(t), Options{Stderr: &se}); code != ExitExportGitIgnoresOverrides {
 		t.Errorf("exit %d: %s", code, se.String())
+	}
+}
+
+// FIX-EXPORT-INDEX (R2629-D P3-1): the export's diff is `diff-index -p`: git's `diff` refreshes the agent's index and writes it back when a file's stat data is stale (same bytes, an old
+// modification time), with GIT_OPTIONAL_LOCKS=0 too, and for that moment holds index.lock, so an agent's own `git add` could fail. The export writes nothing in the repository it reads.
+func TestTheExportWritesNothingInTheAgentsRepositoryWhenAFilesStatDataIsStale(t *testing.T) {
+	w := workTree(t)
+	idx := filepath.Join(w, ".git", "index")
+	write(t, filepath.Join(w, "b.txt"), "same\n")
+	gitIn(t, w, "add", "b.txt")
+	gitIn(t, w, "commit", "-q", "-m", "b")
+	write(t, filepath.Join(w, "b.txt"), "same\n") // the same bytes again, and a modification time two days old: the stat data is stale for certain
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(filepath.Join(w, "b.txt"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, s, se := runExport(t, w, 1<<20)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, se)
+	}
+	after, err := os.ReadFile(idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Error("the export rewrote the agent's index")
+	}
+	if d, _ := os.ReadFile(filepath.Join(s, ExportDiff)); !strings.Contains(string(d), "+changed") || strings.Contains(string(d), "b.txt") {
+		t.Errorf("the diff changed: %s", d)
+	}
+}
+
+// The patch is what it was: a renamed file is still one rename (the plumbing does not look for renames unless asked), a binary file is still a binary patch.
+func TestTheExportsDiffStillNamesARenameAndABinaryFile(t *testing.T) {
+	w := workTree(t)
+	write(t, filepath.Join(w, "r.txt"), "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n")
+	gitIn(t, w, "add", "r.txt")
+	gitIn(t, w, "commit", "-q", "-m", "r")
+	gitIn(t, w, "mv", "r.txt", "renamed.txt")
+	write(t, filepath.Join(w, "bin.dat"), string([]byte{0, 1, 2, 3, 0, 255, 254, 0, 9, 9, 9, 0}))
+	gitIn(t, w, "add", "bin.dat")
+	code, s, se := runExport(t, w, 1<<20)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, se)
+	}
+	d, _ := os.ReadFile(filepath.Join(s, ExportDiff))
+	if !strings.Contains(string(d), "rename from r.txt") || !strings.Contains(string(d), "rename to renamed.txt") {
+		t.Errorf("the rename is not one:\n%s", d)
+	}
+	if !strings.Contains(string(d), "GIT binary patch") {
+		t.Errorf("no binary patch:\n%s", d)
 	}
 }

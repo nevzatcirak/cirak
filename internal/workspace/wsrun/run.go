@@ -103,7 +103,7 @@ func readToken(path string) (string, bool) {
 // MaxDeadline bounds the run cap the wrapper accepts (seconds).
 const MaxDeadline = 7 * 24 * 3600
 
-// Run is the wrapper. argv is `run --deadline-seconds N -- /abs/claude args...` or `probe-sandbox`. It returns the process's exit code: 0 when it reaped the child and
+// Run is the wrapper. argv is `run --deadline-seconds N [--dir /abs] [--claude-token-file F] -- /abs/claude args...` or `probe-sandbox`. It returns the process's exit code: 0 when it reaped the child and
 // wrote its marker (the child's own code, 128+n for a signal, is in the marker), 125 for a command line it refuses (nothing started) or a child whose status it could not
 // read, 127 for a child that did not start.
 // VersionLine is what `cirak-ws-run version` prints: the provider runs it in a started workspace to prove the wrapper runs from the volume in that image (ADR-038 A1 VP1). The start
@@ -148,6 +148,12 @@ func Run(argv []string, o Options) int {
 		return refuse(o)
 	}
 	rest := argv[3:]
+	if len(rest) >= 1 && rest[0] == "--dir" { // K8S-5: pods/exec has no working directory of its own; at most once, first, an absolute clean path
+		if len(rest) < 2 || !filepath.IsAbs(rest[1]) || filepath.Clean(rest[1]) != rest[1] {
+			return refuse(o)
+		}
+		o.Dir, rest = rest[1], rest[2:]
+	}
 	tokenPath, flagSeen := "", false
 	if len(rest) >= 2 && rest[0] == "--claude-token-file" { // HP3: at most once, before the dashes, and only the one allowed path
 		tokenPath, rest, flagSeen = rest[1], rest[2:], true

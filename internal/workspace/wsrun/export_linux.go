@@ -333,11 +333,14 @@ func (g *exportGit) run(scratch string, max int64) (int, error) {
 			return 0, err
 		}
 	}
-	diffArgs := []string{"diff", "--binary", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"} // never look inside a nested repository: its own configuration names commands (review #2065 P2-1)
+	// FIX-EXPORT-INDEX (R2629-D P3-1): `diff-index -p`, not `diff`: git's `diff` refreshes the index and writes it back when a file's stat data is stale (GIT_OPTIONAL_LOCKS=0 does not stop it, git 2.43),
+	// and for that moment holds index.lock against the agent's own `git add`. The plumbing reads the index and never writes it; -M is what `diff` does by default, so the patch is the same.
+	diffArgs := []string{"diff-index", "-p", "-M"}
+	tail := []string{"--binary", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"} // never look inside a nested repository: its own configuration names commands (review #2065 P2-1)
 	if _, err := g.out(ctx, 1<<10, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
-		diffArgs = append(diffArgs, "HEAD")
+		diffArgs = append(append(diffArgs, tail...), "HEAD")
 	} else {
-		diffArgs = append(diffArgs, "--cached") // a repository with no commit: what is staged, against the empty tree
+		diffArgs = append([]string{"diff", "--cached"}, tail...) // a repository with no commit: what is staged, against the empty tree (`diff --cached` reads the index and does not refresh it: measured, R2629-D)
 	}
 	if err := g.toFile(ctx, scratch, g.prefix+ExportDiff, max, diffArgs...); err != nil {
 		return 0, err
