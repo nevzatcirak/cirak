@@ -44,7 +44,7 @@ const (
 var bridgeIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 type workspaceRuntime struct {
-	provider   *docker.Provider
+	provider   workspace.Provider // K8S-4: the Docker provider today; its Docker-only parts are asked by interface (workspacecaps.go)
 	registry   *workspace.Registry
 	store      *overlay.Store
 	bridgeID   string
@@ -65,7 +65,7 @@ type workspaceRuntime struct {
 	once          sync.Once
 }
 
-func (r *workspaceRuntime) Provider() *docker.Provider    { return r.provider }
+func (r *workspaceRuntime) Provider() workspace.Provider  { return r.provider }
 func (r *workspaceRuntime) Registry() *workspace.Registry { return r.registry }
 
 // WorkspaceDirs is the registry's view for the Claude harness (WIRE-1d, D97 item 1): the work and claude directories of every workspace that is not deleted, under the state
@@ -475,16 +475,20 @@ func (r *workspaceRuntime) installRemoval(list func(context.Context) ([]claudeco
 		return
 	}
 	rem := wslife.Removal{Sessions: workspaceSessions{state: r.state, list: list, store: store, principal: "operator"}, ArtifactDir: r.artifactDir}
-	if r.provider != nil { // never a typed nil in the interface
-		rem.Deleter = r.provider
-		rem.Source = r.provider.ExportSource(r.life.artifactMax) // WS-DELETE-2: git runs in a helper container of the workspace's own image, never on the host
+	if src := removalSourceOf(r.provider); src != nil { // never a typed nil in the interface; a provider without the export has no removal
+		rem.Deleter = src
+		rem.Source = src.ExportSource(r.life.artifactMax) // WS-DELETE-2: git runs in a helper container of the workspace's own image, never on the host
 	}
 	r.life.mgr.SetRemoval(rem)
 }
 
 // giveBackRemovals runs once when the runtime is built: every workspace of the registry that has the provider's file `removing` had a removal that did not end; the provider gives it back
 // (the file is removed, nothing else is touched) and writes one line, and the workspace's page says so.
-func giveBackRemovals(p *docker.Provider, reg *workspace.Registry) {
+func giveBackRemovals(p workspace.Provider, reg *workspace.Registry) {
+	rec := recovererOf(p)
+	if rec == nil {
+		return
+	}
 	recs, err := reg.List(context.Background())
 	if err != nil {
 		return
@@ -493,5 +497,5 @@ func giveBackRemovals(p *docker.Provider, reg *workspace.Registry) {
 	for _, r := range recs {
 		ids = append(ids, r.ID)
 	}
-	p.RecoverRemovals(context.Background(), ids)
+	rec.RecoverRemovals(context.Background(), ids)
 }

@@ -119,14 +119,14 @@ func TestFit3TheTitleIsASentenceAndARequestAloneOffersTheTab(t *testing.T) {
 
 func TestFit3TheFilesAreInTheTextFontAndTheSmallWordsAre15px(t *testing.T) {
 	body := fit2Get(t, fit2Source(fit2Model()), s4Agents(), Options{}, "/projects/login-keycloak/main/kindi?tab=changes")
-	if strings.Contains(body, "hrow-text mono") || !strings.Contains(body, `<ul class="hrows agent-rows" aria-label="Changed files">`) {
+	if strings.Contains(body, "hrow-text mono") || !strings.Contains(body, `<ul class="hrows agent-rows agent-files" aria-label="Changed files">`) {
 		t.Error("the files are not in the text font's rows")
 	}
 	css, err := os.ReadFile("assets/dashboard.css")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{".agent-rows { font-size: 1rem; }", ".agent-rows .hrow-when, .agent-job .label { font-size: 0.9375rem; }", ".agent-head h1, .agent-big { font-size: 2rem;"} {
+	for _, want := range []string{".agent-rows { font-size: 1rem; }", ".agent-rows .hrow-when, .agent-job .label { font-size: 0.9375rem; }"} {
 		if !strings.Contains(string(css), want) {
 			t.Errorf("the stylesheet lacks %q", want)
 		}

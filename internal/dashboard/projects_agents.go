@@ -30,8 +30,10 @@ type ProjectAgentRow struct {
 type ProjectWorkspaceRow struct {
 	Name, State string
 	// ID is the workspace's ID (AGENT-ARCHIVE-BTN): the archive button's path carries it; one not of the ID's shape offers no button.
-	ID     string
-	Agents []ProjectAgentRow
+	ID string
+	// IdleStopMinutes (CONSOLE-FIT-9) is set when the idle rule stopped this workspace after that many minutes without work; 0: the reason is not known, and the page says only that nothing is lost.
+	IdleStopMinutes int
+	Agents          []ProjectAgentRow
 }
 
 const (
@@ -67,14 +69,19 @@ type projAgentView struct {
 	Archive string
 	// Href (CONSOLE-S4) is the address of the agent's own page.
 	Href string
+	// Right (CONSOLE-FIT-4, 7) is the one word at the right of the row: "Working" for an agent that works, "Merge" when a request of its waits for the person, "Done" when it last ran today, else "Idle". Ask: that request waits (the row is yellow and opens the Changes tab).
+	Right string
+	Ask   bool
 }
 
 type projWSView struct {
 	Name, State string
+	StopNote    string  // CONSOLE-FIT-9: "Stopped after an hour without work. Nothing is lost." when the source knows the reason
 	WID         string  // the workspace ID when of its shape
 	Acts        *wsActs // CONSOLE-S3b: Stop or Start, the buttons and routes of the Workspaces page
 	EditorHref  string  // CONSOLE-S3b: the browser editor of a running workspace, when it is switched on
 	ID          string  // the workspace's ID, only when the archive column is shown
+	HasArch     bool    // CONSOLE-FIT-4: some agent has an archive button or a sentence, so the workspace has its one closed row
 	Arch        bool    // the archive column is shown: the workspaces socket is on and the ID is of its shape
 	Agents      []projAgentView
 	More        string
@@ -90,7 +97,7 @@ var pageWorkspaceID = regexp.MustCompile(`^ws_[a-z2-7]{26}$`)
 //
 // archiveOn (AGENT-ARCHIVE-BTN) says the console's workspaces socket is on: each workspace whose ID is of its shape gets an Archive column. A button only in a stopped workspace and for an
 // agent of its own directory (/work/<agent>); a running workspace says to stop it first, and the one agent of a workspace made before agents says it cannot be archived.
-func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool) []projWSView {
+func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool, now time.Time) []projWSView {
 	var out []projWSView
 	for i, w := range rows {
 		if i >= maxPageWorkspaces {
@@ -104,6 +111,9 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool) []projWSV
 			state = "unknown"
 		}
 		v := projWSView{Name: w.Name, State: state}
+		if state == "stopped" && w.IdleStopMinutes >= 10 && w.IdleStopMinutes <= 1440 {
+			v.StopNote = "Stopped after " + idleWords(w.IdleStopMinutes) + " without work. Nothing is lost."
+		}
 		if pageWorkspaceID.MatchString(w.ID) {
 			v.WID = w.ID // CONSOLE-S3b: the workspace's own page, its buttons and its editor
 		}
@@ -136,6 +146,14 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool) []projWSV
 				av.LastRun = a.LastRun.UTC().Format("2006-01-02 15:04 UTC")
 			}
 			switch {
+			case a.Running: // no minutes: the model has no start of a run, and reading a session for each row is a long read (CONSOLE-FIT-7; the agent's own page has the minutes)
+				av.Right = "Working"
+			case !a.LastRun.IsZero() && a.LastRun.UTC().Format("2006-01-02") == now.UTC().Format("2006-01-02"):
+				av.Right = "Done"
+			default:
+				av.Right = "Idle"
+			}
+			switch {
 			case !v.Arch:
 			case a.Directory == "/work":
 				av.Archive = "" // the agent of a workspace made before agents is not archived: nothing is said (CONSOLE-LIVE-27)
@@ -145,6 +163,9 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool) []projWSV
 				av.Archive = archiveButton
 			}
 			v.Agents = append(v.Agents, av)
+		}
+		for _, a := range v.Agents {
+			v.HasArch = v.HasArch || a.Archive != ""
 		}
 		runningFirst(v.Agents)
 		out = append(out, v)
@@ -193,4 +214,15 @@ func cleanJobTitle(t string) string {
 // runningFirst puts the agents that work before the quiet ones, each group in the order given (CONSOLE-S3b).
 func runningFirst(as []projAgentView) {
 	sort.SliceStable(as, func(i, j int) bool { return as[i].State == "Running" && as[j].State != "Running" })
+}
+
+// idleWords says a number of minutes the way a person does: "an hour", "2 hours", "90 minutes".
+func idleWords(min int) string {
+	switch {
+	case min == 60:
+		return "an hour"
+	case min%60 == 0:
+		return strconv.Itoa(min/60) + " hours"
+	}
+	return strconv.Itoa(min) + " minutes"
 }

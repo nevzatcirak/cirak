@@ -505,13 +505,17 @@ func TestV2S1StylesheetTypographyAndFloors(t *testing.T) {
 		}
 		sel := strings.TrimPrefix(r.Sel, "@media (max-width: 59.99rem) >> ")
 		decl := regexp.MustCompile(`letter-spacing\s*:\s*([^;]+)`).FindStringSubmatch(r.Body)
+		if decl != nil && fit8Allows(r.Sel, "letter-spacing", decl[1]) { // CONSOLE-FIT-8 (D194): the approved letter-spacings are the table's (-0.02em, -0.035em, -0.01em)
+			seenLS[sel] = true
+			continue
+		}
 		if (sel != "h1" && sel != ".brand") || decl == nil || strings.TrimSpace(decl[1]) != "-0.03em" {
 			t.Errorf("letter-spacing in %q: %q (only -0.03em on .brand and h1 is allowed)", r.Sel, r.Body)
 			continue
 		}
 		seenLS[sel] = true
 	}
-	if !seenLS["h1"] || !seenLS[".brand"] {
+	if !seenLS["h1"] || !seenLS[".brand"] { // h1 keeps -0.03em (a table row), .brand has -0.02em (a table row)
 		t.Errorf("the wordmark and the h1 lack the approved letter-spacing: %v", seenLS)
 	}
 	// Transitions are state only: colour and background colour, nothing that moves or resizes.

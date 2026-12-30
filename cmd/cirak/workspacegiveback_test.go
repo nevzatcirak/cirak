@@ -18,7 +18,7 @@ func TestTheRuntimeGivesBackUnfinishedRemovalsBeforeAnythingCanStartAWorkspace(t
 	if i < 0 || j < 0 || i > j {
 		t.Fatalf("giveBackRemovals is not called before the ensurer is made (%d, %d)", i, j)
 	}
-	if !strings.Contains(s, "stashes: rt.provider.StashCount, removal: rt.provider.RemovalNote}") && !strings.Contains(mustRead(t, "workspacepages.go"), "stashes: rt.provider.StashCount, removal: rt.provider.RemovalNote}") {
+	if !strings.Contains(mustRead(t, "workspacepages.go"), "stashes: notes.StashCount, removal: notes.RemovalNote}") {
 		t.Error("the pages are not given the provider's stash count and removal note")
 	}
 }

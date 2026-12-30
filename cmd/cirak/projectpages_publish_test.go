@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,6 +52,15 @@ func TestTheProjectPagesTellPublishingFromTheStoreAndTheRecordAndNothingWithoutT
 	pp := p.projectPublish("api", "org/repo")
 	if pp == nil || !pp.On || !pp.PublicOK || pp.Problem || len(pp.Published) != 2 || pp.Published[0].Commit != c40[:12] || pp.Published[0].Agent != "a2" {
 		t.Fatalf("project: %+v", pp)
+	}
+	// CONSOLE-FIT-5: the list's rows say which project has publishing on, for Settings
+	p.reg = listRegStub{{Name: "api", Remote: "org/api", State: "cloned"}, {Name: "db", Remote: "org/db", State: "cloned"}}
+	p.tpls = policyOf(t, 6144, 12288).templates
+	if m, err := p.ProjectPages(context.Background()); err != nil || len(m.Rows) != 2 || !m.Rows[0].PublishOn || m.Rows[1].PublishOn {
+		t.Errorf("PublishOn: %+v %v", m.Rows, err)
+	}
+	if (&projectPages{}).projectOn("api") {
+		t.Error("a Bridge without the store says on")
 	}
 	// a damaged state file: Problem, never a guess
 	if err := os.WriteFile(filepath.Join(reg, "publish_switches.json"), []byte("{x"), 0o600); err != nil {

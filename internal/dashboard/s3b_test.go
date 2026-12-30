@@ -249,8 +249,11 @@ func TestS3bEveryPageCarriesTheThemeScriptInTheHeadAndTheHiddenToggle(t *testing
 
 // ---- behaviour, with node (A1.10 item 12: the stored theme value is ignored unless it is dark or light) ---------------
 
+// CONSOLE-FIT-5: the Appearance row of Settings, "Follows your device" and the three choices, hidden until the script runs.
 func themeDOM() map[string]any {
-	return withID(node("main", nil, hiddenEl(withID(withText(node("button", nil), "Theme"), "theme"))), "content")
+	btn := func(id, text string) map[string]any { return withID(withText(node("button", nil), text), id) }
+	return withID(node("main", nil, withID(withText(node("span", nil), "Follows your device"), "theme-now"),
+		hiddenEl(withID(node("p", nil, btn("theme-sys", "Follows your device"), btn("theme-light", "Light"), btn("theme-dark", "Dark")), "theme-pick"))), "content")
 }
 
 func themeRun(t *testing.T, extra map[string]any, steps ...any) jsResult {
@@ -307,29 +310,35 @@ func TestS3bThemeScriptAppliesOnlyADarkOrLightStoredValueBeforeFirstPaint(t *tes
 	}
 }
 
-func TestS3bThemeToggleIsHiddenUntilTheScriptRunsAndSwitchesAndRemembers(t *testing.T) {
-	read := map[string]any{"read": []string{"theme"}}
-	// light by the system preference: the first click chooses dark, the second light again
-	res := themeRun(t, map[string]any{"prefersLight": true}, read, map[string]any{"click": "theme", "read": []string{"theme"}}, map[string]any{"click": "theme"})
-	if e := res.el(t, 0, "theme"); e.Hidden {
-		t.Error("the toggle stays hidden although the script ran")
+func TestS3bThemeChoiceIsHiddenUntilTheScriptRunsAndChoosesAndRemembers(t *testing.T) {
+	read := []string{"theme-pick", "theme-now"}
+	// nothing stored: the row says it follows the device, the choices appear
+	res := themeRun(t, map[string]any{"prefersLight": true}, map[string]any{"read": read}, map[string]any{"click": "theme-dark", "read": read}, map[string]any{"click": "theme-light", "read": read},
+		map[string]any{"click": "theme-sys", "read": read})
+	if e := res.el(t, 0, "theme-pick"); e.Hidden {
+		t.Error("the choices stay hidden although the script ran")
 	}
-	if res.HTMLAttrs["data-theme"] != "light" {
-		t.Errorf("after two clicks from a light system the theme is %q", res.HTMLAttrs["data-theme"])
+	for i, want := range []string{"Follows your device", "Dark", "Light", "Follows your device"} {
+		if got := res.el(t, i, "theme-now").Text; got != want {
+			t.Errorf("step %d: the row says %q, want %q", i, got, want)
+		}
+	}
+	if _, ok := res.HTMLAttrs["data-theme"]; ok {
+		t.Errorf("after Follows your device the theme is still set: %q", res.HTMLAttrs["data-theme"])
 	}
 	ops := strings.Join(res.themeOps(), "|")
-	if !strings.Contains(ops, "set cirak-theme dark") || !strings.Contains(ops, "set cirak-theme light") {
-		t.Errorf("the choices were not stored: %v", res.themeOps())
+	if !strings.Contains(ops, "set cirak-theme dark") || !strings.Contains(ops, "set cirak-theme light") || !strings.HasSuffix(ops, "remove cirak-theme ") {
+		t.Errorf("the choices were not stored, or the device's was not a removal: %v", res.themeOps())
 	}
-	// dark by default (no preference): the first click chooses light
-	res = themeRun(t, nil, map[string]any{"click": "theme"})
+	// a choice is kept for the page and the store
+	res = themeRun(t, nil, map[string]any{"click": "theme-light"})
 	if res.HTMLAttrs["data-theme"] != "light" || res.Store["cirak-theme"] != "light" {
-		t.Errorf("first click from the default: theme %q, stored %q", res.HTMLAttrs["data-theme"], res.Store["cirak-theme"])
+		t.Errorf("Light: theme %q, stored %q", res.HTMLAttrs["data-theme"], res.Store["cirak-theme"])
 	}
-	// a stored choice wins over the system preference, and the click flips that choice
-	res = themeRun(t, map[string]any{"prefersLight": true, "stored": map[string]string{"cirak-theme": "dark"}}, map[string]any{"click": "theme"})
-	if res.HTMLAttrs["data-theme"] != "light" {
-		t.Errorf("stored dark, click: theme %q, want light", res.HTMLAttrs["data-theme"])
+	// a stored choice is what the row says when the page opens
+	res = themeRun(t, map[string]any{"stored": map[string]string{"cirak-theme": "dark"}}, map[string]any{"read": read})
+	if res.el(t, 0, "theme-now").Text != "Dark" || res.HTMLAttrs["data-theme"] != "dark" {
+		t.Errorf("stored dark: %q %q", res.el(t, 0, "theme-now").Text, res.HTMLAttrs["data-theme"])
 	}
 	// only the theme key is ever touched, and the script makes no request
 	for _, op := range res.themeOps() {
@@ -344,20 +353,20 @@ func TestS3bThemeToggleIsHiddenUntilTheScriptRunsAndSwitchesAndRemembers(t *test
 
 func TestS3bThemeScriptSurvivesBlockedFullAndAbsentStorage(t *testing.T) {
 	for _, mode := range []string{"blocked", "full", "absent"} {
-		res := themeRun(t, map[string]any{"storage": mode}, map[string]any{"click": "theme", "read": []string{"theme"}})
-		if e := res.el(t, 0, "theme"); e.Hidden {
-			t.Errorf("%s storage: the toggle stayed hidden", mode)
+		res := themeRun(t, map[string]any{"storage": mode}, map[string]any{"click": "theme-light", "read": []string{"theme-pick", "theme-now"}})
+		if e := res.el(t, 0, "theme-pick"); e.Hidden {
+			t.Errorf("%s storage: the choices stayed hidden", mode)
 		}
-		if res.HTMLAttrs["data-theme"] != "light" {
-			t.Errorf("%s storage: the click did not switch the theme for this page (%q)", mode, res.HTMLAttrs["data-theme"])
+		if res.HTMLAttrs["data-theme"] != "light" || res.el(t, 0, "theme-now").Text != "Light" {
+			t.Errorf("%s storage: the click did not choose the theme for this page (%q)", mode, res.HTMLAttrs["data-theme"])
 		}
 	}
 }
 
 // A script that is not there (no JS) leaves the toggle hidden: the page without the script is the no-JS render.
 func TestS3bToggleStaysHiddenWithoutTheScript(t *testing.T) {
-	res := runJS(t, map[string]any{"dom": themeDOM(), "scripts": []string{scriptCore}, "steps": []any{map[string]any{"read": []string{"theme"}}}})
-	if e := res.el(t, 0, "theme"); !e.Hidden {
+	res := runJS(t, map[string]any{"dom": themeDOM(), "scripts": []string{scriptCore}, "steps": []any{map[string]any{"read": []string{"theme-pick"}}}})
+	if e := res.el(t, 0, "theme-pick"); !e.Hidden {
 		t.Error("the core alone showed the theme toggle")
 	}
 }

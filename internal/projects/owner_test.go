@@ -8,6 +8,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/owner"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -143,5 +144,43 @@ func TestOnboardingAProjectThatIsAnotherPersonsIsRefusedByTheService(t *testing.
 	}
 	if got := stateOf(t, h, "plain"); got != StateCloned {
 		t.Errorf("state %q", got)
+	}
+}
+
+// MERGE-2620 (R2620-A2 N2): an old record with no owner is the fixed owner's, and the fixed owner onboarding it again is not refused (the compare is between owners, not between the
+// stored text and the person's name).
+func TestTheFixedOwnerOnboardsAgainTheirOldProjectThatNamesNoOwner(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.onboard("plain", "shyntr/plain", "key-onboard-p2-20"); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := h.reg.OwnerOf("plain"); o != "" {
+		t.Fatalf("the record names %q", o)
+	}
+	for i, ctx := range []context.Context{context.Background(), access.WithPerson(context.Background(), owner.Fixed)} {
+		_, err := h.svc.Onboard(ctx, OnboardInput{Name: "plain", Remote: "shyntr/plain", IdempotencyKey: "key-onboard-p2-2" + strconv.Itoa(i+1)})
+		if code(err) == "FORBIDDEN" {
+			t.Errorf("the fixed owner was refused their own project: %v", err)
+		}
+	}
+}
+
+// MERGE-2620 (N3): a Registry that Open did not make refuses an owner instead of panicking, and the empty person is the fixed owner's (stored as nothing).
+func TestAZeroRegistryRefusesAnOwnerAndTheEmptyPersonIsTheFixedOwner(t *testing.T) {
+	var z Registry
+	if _, err := z.AddOwned("alice", "p", "shyntr/p", nil, false); !errors.Is(err, owner.ErrNotSupported) {
+		t.Errorf("a zero registry: %v", err)
+	}
+	cfg, dir := testConfig(t)
+	r := open(t, cfg, true)
+	if _, err := r.AddOwned("", "plain", "shyntr/plain", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if o, ok := r.OwnerOf("plain"); !ok || o != "" {
+		t.Errorf("OwnerOf = %q, %v", o, ok)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, FileName))
+	if strings.Contains(string(raw), "owner") {
+		t.Errorf("the empty person wrote an owner: %s", raw)
 	}
 }

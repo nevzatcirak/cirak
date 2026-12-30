@@ -64,22 +64,7 @@ func TestFitTheQuietLinkIsOnlyWhereItLeadsSomewhere(t *testing.T) {
 	}
 }
 
-// Item 1: one size for the title of every page (about 34 px), tight; Home has no size of its own.
-func TestFitOneSizeForEveryTitle(t *testing.T) {
-	css := cssComment.ReplaceAllString(readCSS(t, embeddedCSS), "")
-	n := 0
-	for _, r := range flatRules(css) {
-		if strings.HasSuffix(r.Sel, "h1") && strings.Contains(r.Body, "font-size") {
-			n++
-			if !strings.Contains(r.Body, "font-size: 2.125rem") || !strings.Contains(r.Body, "letter-spacing: -0.03em") || !strings.Contains(r.Body, "line-height: 1.1") {
-				t.Errorf("%s{%s}: not the one title size", r.Sel, r.Body)
-			}
-		}
-	}
-	if n != 1 {
-		t.Errorf("%d rules set the size of an h1, want exactly one (the base rule is the same for every page)", n)
-	}
-}
+// Item 1 of #2531 ("one size for the title of every page") was the desk's mistake against the approved files; CONSOLE-FIT-8 (D194) replaced it by the table of fit8_test.go.
 
 // Item 2: one shape for every button: a rectangle with a 4 px corner; no pill.
 func TestFitEveryButtonIsARectangleWithAFourPixelCorner(t *testing.T) {

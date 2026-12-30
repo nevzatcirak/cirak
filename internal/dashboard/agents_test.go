@@ -41,7 +41,7 @@ func section(body, id string) string {
 }
 
 func TestAgentWorkspaceOverviewIsApartFromRepositories(t *testing.T) {
-	_, body, _ := v2Get(t, agentHandler(agentRowsFixture(), agentC), "/")
+	_, body, _ := v2Get(t, agentHandler(agentRowsFixture(), agentC), "/history")
 	agents, repos := section(body, "h-agents"), section(body, "h-repos")
 	if !strings.Contains(agents, "Worker C") || !strings.Contains(agents, "cirak") {
 		t.Fatalf("Agents section lacks the workspace:\n%s", agents)
@@ -70,13 +70,13 @@ func TestAgentWorkspaceOverviewIsApartFromRepositories(t *testing.T) {
 }
 
 func TestAgentWorkspacesAbsentChangesNothing(t *testing.T) {
-	_, with, _ := v2Get(t, agentHandler(agentRowsFixture()), "/")
+	_, with, _ := v2Get(t, agentHandler(agentRowsFixture()), "/history")
 	_, sess, _ := v2Get(t, agentHandler(agentRowsFixture()), "/sessions")
 	if strings.Contains(with, "h-agents") || strings.Contains(sess, `class="sessions agents"`) {
 		t.Errorf("an Agents section appeared without the key")
 	}
 	// a configured workspace with no session draws no section either
-	_, none, _ := v2Get(t, agentHandler(agentRowsFixture(), AgentWorkspace{Path: "/srv/w/none", Label: "None"}), "/")
+	_, none, _ := v2Get(t, agentHandler(agentRowsFixture(), AgentWorkspace{Path: "/srv/w/none", Label: "None"}), "/history")
 	if strings.Contains(none, "h-agents") {
 		t.Errorf("an empty workspace drew a section")
 	}
@@ -132,7 +132,7 @@ func TestAgentWorkspaceJSONTwins(t *testing.T) {
 func TestAgentWorkspaceTextIsRedactedAndCapped(t *testing.T) {
 	secret := "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"
 	ws := AgentWorkspace{Path: "/srv/w/c", Label: "tok " + secret, Project: strings.Repeat("p", 90)}
-	_, body, _ := v2Get(t, agentHandler(agentRowsFixture(), ws), "/")
+	_, body, _ := v2Get(t, agentHandler(agentRowsFixture(), ws), "/history")
 	_, list, _ := v2Get(t, agentHandler(agentRowsFixture(), ws), "/api/state")
 	for _, b := range []string{body, list} {
 		if strings.Contains(b, secret) {
@@ -222,7 +222,7 @@ func TestAgentWorkspaceRegionsHaveDistinctNames(t *testing.T) {
 // R1238-FIX-1 P3-3: the configured harness hint does not replace the real harness of a workspace's sessions in the Overview.
 func TestAgentWorkspaceHintDoesNotHideTheRealHarness(t *testing.T) {
 	ws := AgentWorkspace{Path: "/srv/w/c", Label: "Worker C", Harness: "opencode"} // the session in /srv/w/c is claudecode
-	_, body, _ := v2Get(t, agentHandler(agentRowsFixture(), ws), "/")
+	_, body, _ := v2Get(t, agentHandler(agentRowsFixture(), ws), "/history")
 	sec := section(body, "h-agents")
 	if sec == "" {
 		t.Fatalf("no Agents section:\n%s", body)

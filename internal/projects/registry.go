@@ -309,6 +309,9 @@ func (r *Registry) AddOwned(person, name, remote string, harnesses []string, tru
 	if !owner.ValidPerson(person) {
 		return Entry{}, errors.New("the owner of a project is not a plain word")
 	}
+	if r.ownerOK == nil { // a Registry that Open did not make: closed
+		return Entry{}, owner.ErrNotSupported
+	}
 	if err := r.ownerOK(person); err != nil {
 		return Entry{}, err // FIX-2620 (R2620-A P2-1): the loader refuses this owner, so it is not written (a restart would drop the entry and free the name)
 	}
