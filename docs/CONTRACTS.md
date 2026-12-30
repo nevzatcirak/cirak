@@ -2712,4 +2712,6 @@ One message waits per session: a second from another principal is `message_waiti
   at most 64, only workspaces of projects the caller may see; a workspace of no project is the fixed owner's) and each project's `room`. No tool removes a workspace.
 - **`create_session`**: a `workspace_quota` (count or free disk) or `workspace_disk_full` refusal appends up to eight sleeping workspaces, longest first (`<project>/<name>` or the
   id with "no project", since when, disk) and the console's Workspaces page. The count sentence says it is the server's limit, not the project's.
-- **The console's Workspaces page** says "N of M" at the top: the server's workspaces against `max_workspaces`.
+- **The console's Workspaces page** says "N of M" at the top: the server's workspaces against `max_workspaces`. A card of a workspace that can go (no project, recorded stopped
+  and not running by the daemon's word, no session running, last used 5 days ago or more; never used is not marked) says "Can go: ..." and that removing it exports its work first.
+  Nothing is removed by itself.

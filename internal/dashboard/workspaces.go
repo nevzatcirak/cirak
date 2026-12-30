@@ -214,6 +214,7 @@ type wsCard struct {
 	Used, SessionsText string
 	Stale              bool
 	Acts               *wsActs
+	CanGo              string // ROOM item 7 (D222): "Can go: ..." for a workspace of no project, nothing running, asleep 5 days or more; empty otherwise. Nothing goes by itself.
 }
 
 // wsActs is the Start and Stop buttons of one workspace (STOP-BTN, task #2123): Start for a stopped one, Stop (and the hidden Stop anyway) for a running one; none for anything else
@@ -322,7 +323,24 @@ func (d *dash) workspaceCard(now time.Time, r WorkspaceRow) wsCard {
 	if c.Name == "" {
 		c.Name = "workspace"
 	}
+	c.CanGo = workspaceCanGo(now, r)
 	return c
+}
+
+// canGoAfter is how long a workspace of no project sleeps before the page marks that it can go (D222).
+const canGoAfter = 5 * 24 * time.Hour
+
+// workspaceCanGo marks a workspace that can go: of no project, recorded stopped and not running by the daemon's word, no session running, and last used 5 days ago or more (a
+// workspace never used is not known to sleep, and is not marked). It removes nothing: the person does, on its page, where the work is exported first.
+func workspaceCanGo(now time.Time, r WorkspaceRow) string {
+	if r.Project != "" || r.Record != "stopped" || (r.DaemonKnown && r.Daemon != "stopped") || r.SessionsRunning > 0 || r.LastUse.IsZero() {
+		return ""
+	}
+	asleep := now.Sub(r.LastUse)
+	if asleep < canGoAfter {
+		return ""
+	}
+	return fmt.Sprintf("Can go: no project, nothing running, asleep for %d days. Removing it exports its work first (on its page); nothing is removed by itself.", int(asleep/(24*time.Hour)))
 }
 
 func (d *dash) workspacesHandler(one bool) http.Handler {
@@ -526,6 +544,7 @@ var workspacesTemplate = template.Must(template.Must(template.New("ws").Parse(`{
 {{end}}{{if .DriftText}}<p class="label">{{.DriftText}}</p>
 {{end}}{{template "wsacts" .Acts}}<p class="label">{{.Template}}{{if .SessionsText}} · {{.SessionsText}}{{end}}</p>
 {{if .Stale}}<p class="chip chip--warn chip--wrap">{{$.StaleText}}</p>
+{{end}}{{if .CanGo}}<p class="chip chip--warn chip--wrap ws-cango">{{.CanGo}}</p>
 {{end}}</div>
 {{end}}{{if .More}}<p class="label">{{.MoreText}}</p>{{end}}{{end}}</section>
 </main>

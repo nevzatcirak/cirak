@@ -486,7 +486,8 @@ and `reasontext.Sentence` as `create_session`'s. A records read that fails tells
 
 **Where it is said:** `list_projects` (`workspaces` and each project's `room`), `onboard_repository` (adding is not refused: the clone is useful, `room` says "no room for a
 workspace"), `list_catalog` (`room.workspaces`, `room.list` and each project's `room`), the refusal of `create_session` (up to eight sleeping workspaces, longest first, and the
-console's Workspaces page), and that page ("N of M" at the top).
+console's Workspaces page), and that page ("N of M" at the top, and item 7: a card marked "Can go" when the workspace is of no project, nothing runs in it by the
+record, the daemon or a session, and it was last used 5 days ago or more; the mark says the work is exported first, on the workspace's page, and nothing goes by itself).
 
 **Item 3: a part of `list_catalog`, not a tool `list_workspaces`.** One read gives Chat the projects, their workspaces with agents and the server's room together; it adds no tool
 (the tool counts, the access table's rows and the contract stay as they are) and it is filtered like the catalog: a row of a project the caller may not see is not listed, and a
