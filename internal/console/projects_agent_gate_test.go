@@ -46,3 +46,24 @@ func TestGateTargetKeepsDayOnlyOnTheHistoryRoute(t *testing.T) {
 		}
 	}
 }
+
+// CHANGED-LINES-1 (task #2551): one file's lines, GET /projects/<project>/<workspace>/<agent>/changes/<n>, n a place in the tab's list (0 to 99 by shape, no sign, no leading zero), and its
+// row is "see: changes"; no query reaches it (a path in a query is dropped before the dashboard).
+func TestGateLetsOneFilesLinesThroughByItsPlaceOnly(t *testing.T) {
+	for _, ok := range []string{"login-keycloak/main/kindi/changes/0", "api/dev-2/cezeri-2/changes/9", "a/b/c/changes/49"} {
+		up, tmpl, _, got := matchProjectPath(ok)
+		if !got || up != "/projects/"+ok || tmpl != tmplProjectAgentLines {
+			t.Errorf("%q: %q %q %v", ok, up, tmpl, got)
+		}
+	}
+	for _, bad := range []string{"api/main/kindi/changes/", "api/main/kindi/changes/00", "api/main/kindi/changes/-1", "api/main/kindi/changes/+1", "api/main/kindi/changes/100",
+		"api/main/kindi/changes/1x", "api/main/kindi/changes/0/x", "api/main/kindi/lines/0", "api/main/kindi/changes/README.md", "api/main/kindi/changes/..%2f..%2fetc",
+		"api/publish/kindi/changes/0", "API/main/kindi/changes/0", "api/main/Kindi/changes/0", "api/main/kindi/Changes/0", "api/main/kindi/changes/0\n"} {
+		if _, _, _, got := matchProjectPath(bad); got {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if q := cleanQuery("path=/etc/passwd&request=x", queryPolicy{}); q != "" {
+		t.Errorf("a query reaches the lines: %q", q)
+	}
+}

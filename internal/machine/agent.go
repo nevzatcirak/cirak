@@ -38,6 +38,7 @@ type Agent struct {
 	attachs chan struct{} // and at most maxAgentAttach data streams are opened at once
 	dial    func(ctx context.Context, addr string) (net.Conn, error)
 	pinned  ed25519.PublicKey // the key of the server this machine paired with, or nil
+	up      func()            // called once the link is up (the hello is sent): the node's Link says "linked"
 }
 
 // NewAgent makes an agent. The provider must be the container one: any other (the host provider, none) is ErrNoContainerRuntime, and the agent never starts.
@@ -105,6 +106,9 @@ func (a *Agent) Serve(ctx context.Context, addr string) error {
 	}
 	if err := send(Frame{T: tHello, Version: Version, Machine: a.id}); err != nil {
 		return err
+	}
+	if a.up != nil {
+		a.up()
 	}
 	go func() {
 		t := time.NewTicker(HeartbeatEvery)

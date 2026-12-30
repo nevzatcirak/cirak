@@ -242,3 +242,68 @@ func TestCleanRefusesADirectorySwappedBetweenTheLookAndTheOpen(t *testing.T) {
 		})
 	}
 }
+
+// FIX-2530 (review #2534 P2-1): `clean agent <name>` empties ONE agent's directory under a mounted `work`, and the mount is the whole work directory, never a path inside it: the daemon
+// resolves a Subpath inside a volume and follows a link an agent planted in work/, so the provider no longer mounts work/<agent>. In the container the link cannot leave the mount.
+func TestCleanAgentEmptiesOneAgentsDirectoryAndNothingElseAndNeverFollowsALink(t *testing.T) {
+	top, outside := cleanTree(t)
+	work := filepath.Join(top, "work")
+	for _, d := range []string{filepath.Join(work, "a1", "sub"), filepath.Join(work, "a2")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{filepath.Join(work, "a1", "x"), filepath.Join(work, "a1", "sub", "y"), filepath.Join(work, "a2", "z")} {
+		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(outside, "dir"), filepath.Join(work, "a1", "link")); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if code := cleanAgentUnder(work, "a1", 1000, 16, Options{Stderr: &out}); code != 0 {
+		t.Fatalf("exit %d: %s", code, out.String())
+	}
+	if ents, _ := os.ReadDir(filepath.Join(work, "a1")); len(ents) != 0 {
+		t.Errorf("a1 still holds %d entries", len(ents))
+	}
+	for _, keep := range []string{filepath.Join(work, "a2", "z"), filepath.Join(work, "repo", "main.go"), filepath.Join(outside, "keep"), filepath.Join(outside, "dir", "keep")} {
+		if _, err := os.Stat(keep); err != nil {
+			t.Errorf("%s was touched: %v", keep, err)
+		}
+	}
+	// the agent's entry itself is a link: it is removed as a link and what it points at is never walked
+	if err := os.RemoveAll(filepath.Join(work, "a1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(work, "a1")); err != nil {
+		t.Fatal(err)
+	}
+	if code := cleanAgentUnder(work, "a1", 1000, 16, Options{Stderr: &out}); code != 0 {
+		t.Fatalf("a link in the agent's place: exit %d", code)
+	}
+	if _, err := os.Lstat(filepath.Join(work, "a1")); err == nil {
+		t.Error("the link was left")
+	}
+	for _, keep := range []string{filepath.Join(outside, "keep"), filepath.Join(outside, "dir", "keep")} {
+		if _, err := os.Stat(keep); err != nil {
+			t.Errorf("%s was removed through the link: %v", keep, err)
+		}
+	}
+	// an agent that is not there is nothing to clean
+	if code := cleanAgentUnder(work, "nobody", 1000, 16, Options{Stderr: &out}); code != 0 {
+		t.Errorf("a missing agent: exit %d", code)
+	}
+}
+
+func TestCleanAgentRefusesAnyNameThatIsNotOnePlainEntry(t *testing.T) {
+	for _, argv := range [][]string{
+		{CleanCommand, CleanAgent}, {CleanCommand, CleanAgent, ""}, {CleanCommand, CleanAgent, "."}, {CleanCommand, CleanAgent, ".."}, {CleanCommand, CleanAgent, "a/b"},
+		{CleanCommand, CleanAgent, "../x"}, {CleanCommand, CleanAgent, "a\x00b"}, {CleanCommand, CleanAgent, "a", "b"}, {CleanCommand, CleanAll, "a"},
+	} {
+		if code := clean(argv, Options{}); code != 125 {
+			t.Errorf("%q: exit %d, want 125", argv, code)
+		}
+	}
+}
