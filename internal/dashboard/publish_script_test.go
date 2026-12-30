@@ -365,3 +365,25 @@ func TestASavedKeyShowsTheWayBackAndDoesNotNavigate(t *testing.T) {
 		t.Error("a form without data-next no longer reloads")
 	}
 }
+
+// CLONE-KEY: the same script on the page of the key for reading private projects: the form's own action is where the POST goes, for saving and for removing.
+func TestTheReadingKeyFormPostsToItsOwnRouteAndNowhereElse(t *testing.T) {
+	for _, c := range []struct {
+		action, want string
+	}{{"/clone-key", "/clone-key"}, {"/publish/token", "/publish/token"}, {"/other", "/publish/token"}} {
+		e := listEls(false, false, m{"token": goodTok, "expires": "2027-01-31"})
+		e["pub-token-form"] = m{"attrs": m{"action": c.action, "data-next": "1"}}
+		e["pub-back"] = m{}
+		r := runPubScript(t, m{"elements": e, "actions": []m{{"id": "pub-token-form", "event": "submit"}, {"id": "pub-token-clear", "event": "click"}}})
+		if len(r.Calls) == 0 || r.Calls[0].URL != c.want {
+			t.Errorf("form action %q: %+v", c.action, r.Calls)
+		}
+	}
+	e := listEls(false, false, m{})
+	e["pub-token-form"] = m{"attrs": m{"action": "/clone-key", "data-next": "1"}}
+	e["pub-back"] = m{}
+	r := runPubScript(t, m{"elements": e, "actions": []m{{"id": "pub-token-clear", "event": "click"}}})
+	if len(r.Calls) != 1 || r.Calls[0].URL != "/clone-key" || r.Calls[0].Opts.Body != `{"action":"clear"}` {
+		t.Errorf("removing the reading key: %+v", r.Calls)
+	}
+}

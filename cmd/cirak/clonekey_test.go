@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,5 +109,39 @@ func TestTheKeyForReadingPrivateProjectsIsInTheClaudeDenyList(t *testing.T) {
 	}
 	if len(with) != len(without)+2 {
 		t.Errorf("the registry key added %d entries, want the key and its record: %v", len(with)-len(without), with)
+	}
+}
+
+// CLONE-KEY: the page's view of the key carries the state only, and the form is offered only where the POST can work.
+func TestThePageViewOfTheReadingKeyIsTheStateAndTheFormNeedsTheSocketAndAWriter(t *testing.T) {
+	if readKeyPage(nil, true) != nil {
+		t.Error("a view without a wiring")
+	}
+	if readKeyPage(&projectsWiring{}, true) != nil {
+		t.Error("a view of a wiring with no store for the key")
+	}
+	f := newOnboardFixture(t, false)
+	w, err := openProjects(fn(f.env), false, false)
+	if err != nil || w == nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer w.Close()
+	if v := readKeyPage(w, true)(); v == nil || v.Set || !v.FormOn {
+		t.Errorf("before a key: %+v", v)
+	}
+	if v := readKeyPage(w, false)(); v.FormOn {
+		t.Error("the form is offered without the projects socket")
+	}
+	exp := time.Now().AddDate(0, 0, 30).Format("2006-01-02")
+	if err := w.cloneKey.SetToken(ckmTok, exp, "ada"); err != nil {
+		t.Fatal(err)
+	}
+	v := readKeyPage(w, true)()
+	if !v.Set || v.Expires != exp || v.Expired || v.Unusable || strings.Contains(fmt.Sprintf("%+v", v), "github_pat") {
+		t.Errorf("after a key: %+v", v)
+	}
+	w.cloneKey = nil // a process that may not write the registry
+	if v := readKeyPage(w, true)(); !v.Set || v.FormOn {
+		t.Errorf("a read-only process: %+v", v)
 	}
 }

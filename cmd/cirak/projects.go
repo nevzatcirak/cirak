@@ -29,6 +29,8 @@ type projectsWiring struct {
 	onboard *projects.Service
 	// cloneKey is the store of the key for reading private projects (CLONE-KEY): non-nil only in a process that may write the registry directory.
 	cloneKey *projects.CloneKey
+	// cloneKeyView reads the state of the key in every process (it writes nothing); the page of Settings, GitHub shows it.
+	cloneKeyView *projects.CloneKey
 }
 
 // onboardRoot reports whether the lifecycle configuration grants the mode onboard on exactly projects.clone_root (ADR-033 section 6: the clone root IS a
@@ -123,6 +125,7 @@ func openProjects(env func(string) string, claudeEnabled, readOnly bool) (*proje
 // credential helper for the allowed organisations; the operator's helper, when set, wins. Only a process that may write the registry directory also takes the key from the console.
 func (w *projectsWiring) wireCloneKey(env func(string) string) {
 	ck := projects.NewCloneKey(w.cfg.RegistryDir, env(projects.EnvPublishCredentialFile))
+	w.cloneKeyView = ck
 	if w.reg.Writable() {
 		w.cloneKey = ck
 	}

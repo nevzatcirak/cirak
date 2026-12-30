@@ -221,3 +221,83 @@ func TestTheGitHubPageLinksBoxesAndButtonsKeepTheirShape(t *testing.T) {
 		t.Error("the statements are not a box with its text beside it")
 	}
 }
+
+// CLONE-KEY (D210): the row "Reading private projects" on the GitHub page and the page of its key.
+
+func withReadKey(m ProjectPagesModel, k ReadKeyPage) ProjectPagesModel {
+	m.ReadKey = &k
+	return m
+}
+
+func TestTheReadingKeyRowSaysWhatIsSetAndHasNoBox(t *testing.T) {
+	for _, c := range []struct {
+		k            ReadKeyPage
+		word, button string
+	}{
+		{ReadKeyPage{FormOn: true}, "Not set", "Add"},
+		{ReadKeyPage{FormOn: true, Set: true, Expires: "2027-03-28"}, "Works until 28 March 2027", "Replace"},
+		{ReadKeyPage{FormOn: true, Set: true}, "Set, with no end date", "Replace"},
+		{ReadKeyPage{FormOn: true, Set: true, Expires: "2026-12-01", Expired: true}, "Ended on 1 December 2026", "Replace"},
+		{ReadKeyPage{FormOn: true, Unusable: true}, "Cannot be used: set it again", "Replace"},
+	} {
+		_, b := getProjects(t, withReadKey(pubKeyModel(), c.k), "/settings/publishing")
+		want := `<div class="srow" id="pub-readkey"><span class="sname">Reading private projects<span class="sub">` + c.word + `</span></span><a class="btn" href="/settings/publishing/readkey">` + c.button + `</a></div>`
+		if !strings.Contains(b, want) {
+			t.Errorf("%+v: the page lacks %q", c.k, want)
+		}
+		if strings.Contains(b, "<form") || strings.Contains(b, "pub-token") {
+			t.Errorf("%+v: a box stands on the list", c.k)
+		}
+	}
+	_, b := getProjects(t, withReadKey(pubKeyModel(), ReadKeyPage{Set: true}), "/settings/publishing")
+	if strings.Contains(b, `href="/settings/publishing/readkey"`) || !strings.Contains(b, "Set, with no end date") {
+		t.Error("a Bridge that cannot take the key from the console still offers the button")
+	}
+	_, b = getProjects(t, pubKeyModel(), "/settings/publishing")
+	if strings.Contains(b, "Reading private projects") {
+		t.Error("the row stands where the Bridge has no store for the key")
+	}
+}
+
+func TestAnythingTheReadingKeyHoldsIsNotOnThePage(t *testing.T) {
+	_, b := getProjects(t, withReadKey(pubKeyModel(), ReadKeyPage{FormOn: true, Set: true, Expires: "2027-03-28"}), "/settings/publishing/readkey")
+	for _, want := range []string{`<h1 id="h-main">Replace the key for reading private projects</h1>`, `<form id="pub-token-form" class="pform" data-next="1" action="/clone-key" method="post">`, `type="password"`, `name="expires" type="date"`,
+		"Contents: read only", `id="pub-token-clear" hidden>Remove this key</button>`, `<script src="/dashboard-publish.js">`, `href="/settings/publishing">Cancel</a>`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	if strings.Contains(b, "/publish/token") || strings.Contains(b, "Pull requests") {
+		t.Error("the reading key's page speaks of the publishing key")
+	}
+	_, b = getProjects(t, withReadKey(pubKeyModel(), ReadKeyPage{FormOn: true}), "/settings/publishing/readkey")
+	if !strings.Contains(b, "Add the key for reading private projects") || strings.Contains(b, "Remove this key") {
+		t.Error("the page of a first key talks of replacing or removing")
+	}
+	_, b = getProjects(t, withReadKey(pubKeyModel(), ReadKeyPage{Set: true}), "/settings/publishing/readkey")
+	if strings.Contains(b, "<form") || strings.Contains(b, "dashboard-publish.js") || !strings.Contains(b, "not switched on") || strings.Contains(b, "With a key, agents") {
+		t.Error("a page with no write surface offers a form")
+	}
+	_, b = getProjects(t, pubKeyModel(), "/settings/publishing/readkey")
+	if strings.Contains(b, "<form") || !strings.Contains(b, "Reading private projects is not switched on for this Bridge.") {
+		t.Error("a Bridge without the store has a page for it")
+	}
+}
+
+func TestABridgeThatDoesNotPublishStillHasTheReadingKey(t *testing.T) {
+	m := withReadKey(projectModel(), ReadKeyPage{FormOn: true})
+	m.Publish = nil
+	_, b := getProjects(t, m, "/settings/publishing")
+	if !strings.Contains(b, `id="pub-readkey"`) || strings.Contains(b, `id="pub-key"`) || strings.Contains(b, "Agents may publish") || strings.Contains(b, "What agents can do") || strings.Contains(b, "not switched on") || strings.Contains(b, "With a key, agents") {
+		t.Errorf("the page of a Bridge without publishing: %s", b)
+	}
+	_, b = getProjects(t, m, "/settings/publishing/readkey")
+	if !strings.Contains(b, `action="/clone-key"`) {
+		t.Error("the key's page is gone without publishing")
+	}
+	m.ReadKey = nil
+	_, b = getProjects(t, m, "/settings/publishing")
+	if !strings.Contains(b, "Publishing is not switched on for this Bridge.") {
+		t.Error("a Bridge with neither says nothing")
+	}
+}

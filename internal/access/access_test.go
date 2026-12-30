@@ -277,3 +277,12 @@ func TestTheRowOfEveryToolAndWriteIsPinned(t *testing.T) {
 		t.Error("the merge button: the one person is refused it, or a second is not")
 	}
 }
+
+// CLONE-KEY: the page of the key for reading private projects is a page of Settings like the publishing key's: the same row.
+func TestTheReadingKeyPageHasTheRowOfTheOtherKeyPages(t *testing.T) {
+	for _, p := range []string{"/settings/publishing/key", "/settings/publishing/readkey"} {
+		if RouteRows[p] != RowSeeLimits {
+			t.Errorf("%s: row %v", p, RouteRows[p])
+		}
+	}
+}

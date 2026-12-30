@@ -63,6 +63,8 @@ type ProjectPagesModel struct {
 	ArchiveOn bool
 	// Publish (PUB-3) is what the console tells of publishing on this Bridge; nil where publishing is not configured.
 	Publish *PublishPage
+	// ReadKey (CLONE-KEY) is the state of the key for reading private projects; nil where the Bridge has no store for it.
+	ReadKey *ReadKeyPage
 	// Merges (MRG-2) are the requests from Chat that wait for a person's yes, of every project whose merging is set to ask.
 	Merges []ProjectMergeAsk
 }
