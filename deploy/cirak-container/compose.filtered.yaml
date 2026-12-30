@@ -62,11 +62,15 @@ services:
       - --config
       - /etc/cirak/config.json
       - --token-file
-      - /etc/cirak/token
+      - /etc/cirak-token/token
       - --tls-cert
-      - /etc/cirak/tls.crt
+      - /etc/cirak-token/tls.crt
       - --tls-key
-      - /etc/cirak/tls.key
+      - /etc/cirak-token/tls.key
+      - --console-tls-cert
+      - /etc/cirak/console-tls.crt
+      - --console-tls-key
+      - /etc/cirak/console-tls.key
       - --lock-dir
       - /var/lib/cirak/lock
       - --listen
@@ -75,9 +79,24 @@ services:
       - ${CIRAK_PUBLIC_ORIGIN:?set CIRAK_PUBLIC_ORIGIN to the https origin your proxy answers on}
       - --principal
       - ${CIRAK_PRINCIPAL:?set CIRAK_PRINCIPAL to the name of the person the connector token is for}
+      - --with-console
+      - --console-listen
+      - ${CIRAK_CONSOLE_IP:?set CIRAK_CONSOLE_IP to the address inside CIRAK_SUBNET the console listens on, not CIRAK_IP}:8444
+      - --console-dir
+      - /run/cirak-console
+      - --console-password-dir
+      - /var/lib/cirak-console/password
+      - --gate-secret-file
+      - /etc/cirak/console-gate.secret
+      - --projects-dir
+      - /var/lib/cirak/projects
+      - --remote-allow
+      - ${CIRAK_REMOTE_ALLOW:?set CIRAK_REMOTE_ALLOW to the GitHub organisations (or users) projects may be onboarded from, comma separated}
     volumes:
       - cirak-config:/etc/cirak
+      - cirak-token:/etc/cirak-token
       - cirak-state:/var/lib/cirak
+      - cirak-console-state:/var/lib/cirak-console
     network_mode: none
     restart: "no"
   cirak:
@@ -103,7 +122,9 @@ services:
     volumes:
       - cirak-filter-sock:/run/cirak-filter:ro
       - cirak-config:/etc/cirak:ro
+      - cirak-token:/etc/cirak-token:ro
       - cirak-state:/var/lib/cirak
+      - cirak-console-run:/run/cirak-console
     healthcheck:
       test:
         - CMD
@@ -112,7 +133,7 @@ services:
         - --addr
         - ${CIRAK_LISTEN:?set CIRAK_LISTEN to the private address of Cirak in the compose network, IP:PORT}
         - --cert
-        - /etc/cirak/tls.crt
+        - /etc/cirak-token/tls.crt
       interval: 30s
       timeout: 5s
       retries: 3
@@ -123,6 +144,36 @@ services:
       cirak-net:
         ipv4_address: ${CIRAK_IP:?set CIRAK_IP to the address inside CIRAK_SUBNET that CIRAK_LISTEN names}
     restart: unless-stopped
+  cirak-console:
+    image: ${CIRAK_IMAGE:?set CIRAK_IMAGE to an image you pinned by digest}
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - console
+      - serve
+    depends_on:
+      cirak:
+        condition: service_started
+    environment:
+      - CIRAK_CONFIG=/etc/cirak/config.json
+      - HOME=/var/lib/cirak-console
+      - XDG_STATE_HOME=/var/lib/cirak-console/state
+    volumes:
+      - cirak-config:/etc/cirak:ro
+      - cirak-console-state:/var/lib/cirak-console
+      - cirak-console-run:/run/cirak-console
+    ports:
+      - "127.0.0.1:${CIRAK_CONSOLE_PORT:-8444}:8444"
+    tmpfs:
+      - /tmp
+    networks:
+      cirak-net:
+        ipv4_address: ${CIRAK_CONSOLE_IP:?set CIRAK_CONSOLE_IP to the address inside CIRAK_SUBNET the console listens on, not CIRAK_IP}
+    restart: unless-stopped
 networks:
   cirak-net:
     ipam:
@@ -131,4 +182,7 @@ networks:
 volumes:
   cirak-filter-sock:
   cirak-config:
+  cirak-token:
   cirak-state:
+  cirak-console-state:
+  cirak-console-run:
