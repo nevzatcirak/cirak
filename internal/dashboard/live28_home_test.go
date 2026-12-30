@@ -84,7 +84,7 @@ func TestTheQuietHomeKeepsTheNewestThreeInOrderAndOnlyWhenNothingWaits(t *testin
 		t.Error("a Home with a request to merge shows the quiet blocks")
 	}
 	many := quietFixture(now)
-	for i := 0; i < 11; i++ {
+	for i := 0; i < maxHomeProjects+4; i++ {
 		many.list.Rows = append(many.list.Rows, projectRow("p"+string(rune('a'+i))))
 	}
 	c := &countingOne{quietPages: many}
@@ -222,6 +222,9 @@ func TestTheQuietHomeIsTwoColumnsWithDaysAndTheReadyAgentsNotInTheListAbove(t *t
 	}
 	last := b[strings.Index(b, `id="h-last"`):strings.Index(b, `id="h-ready"`)]
 	ready := b[strings.Index(b, `id="h-ready"`):]
+	if k := strings.Index(ready, `class="home-table"`); k >= 0 { // the wide table (HOME-LIST) lists every agent on purpose; the boxes above it are what must not repeat
+		ready = ready[:k]
+	}
 	if !strings.Contains(last, `datetime="2026-12-28T20:00:00Z" data-loc="day">28 Dec</time>`) || strings.Contains(last, ":00</time>") {
 		t.Error("Finished last carries the day only")
 	}
