@@ -37,6 +37,11 @@ func openProjectsSocketWith(env func(string) string, pw *projectsWiring, readOnl
 
 // openProjectsSocketPublish is openProjectsSocketWith with the three routes of publishing (PUB-3); nil leaves them FORBIDDEN `publish_disabled`.
 func openProjectsSocketPublish(env func(string) string, pw *projectsWiring, readOnly bool, limits projects.LimitsChecker, apply projects.LimitsApplier, pub projects.PublishAdmin) (*projectsSocket, error) {
+	return openProjectsSocketRemove(env, pw, readOnly, limits, apply, pub, nil)
+}
+
+// openProjectsSocketRemove is openProjectsSocketPublish with the removal of a project (PROJECT-REMOVE); nil leaves that route FORBIDDEN `remove_disabled`.
+func openProjectsSocketRemove(env func(string) string, pw *projectsWiring, readOnly bool, limits projects.LimitsChecker, apply projects.LimitsApplier, pub projects.PublishAdmin, rm projects.ProjectRemover) (*projectsSocket, error) {
 	path := env(console.EnvProjectsSocket)
 	if path == "" {
 		return nil, nil
@@ -60,7 +65,7 @@ func openProjectsSocketPublish(env func(string) string, pw *projectsWiring, read
 		onb = pw.onboard
 	}
 	srv := &http.Server{
-		Handler: projects.NewConsoleHandlerWithPublish(pw.reg, onb, nil, limits, apply, pub), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		Handler: projects.WithRemover(projects.NewConsoleHandlerWithPublish(pw.reg, onb, nil, limits, apply, pub), rm), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10,
 	}
 	go func() {

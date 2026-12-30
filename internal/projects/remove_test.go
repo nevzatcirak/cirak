@@ -272,7 +272,7 @@ func TestACloneThatCannotBeReadStaysUntouched(t *testing.T) {
 func TestAProjectThatStillHasWorkspacesIsRefusedWithTheirNamesAndNothingChanges(t *testing.T) {
 	r := newRemoveRig(t)
 	var asked string
-	r.rm.InUse = func(_ context.Context, n string) []string { asked = n; return []string{"ws-b", "ws-a"} }
+	r.rm.InUse = func(_ context.Context, n string) ([]string, error) { asked = n; return []string{"ws-b", "ws-a"}, nil }
 	res, err := r.rm.Remove(context.Background(), "shyntr")
 	if err == nil || err.Reason != ReasonWorkspacesExist || err.Code != "CONFLICT" || !reflect.DeepEqual(res.Names, []string{"ws-b", "ws-a"}) || asked != "shyntr" {
 		t.Fatalf("%+v %v", res, err)
@@ -287,11 +287,11 @@ func TestAProjectThatStillHasWorkspacesIsRefusedWithTheirNamesAndNothingChanges(
 	for i := range many {
 		many[i] = "w"
 	}
-	r.rm.InUse = func(context.Context, string) []string { return many }
+	r.rm.InUse = func(context.Context, string) ([]string, error) { return many, nil }
 	if res, _ := r.rm.Remove(context.Background(), "shyntr"); len(res.Names) != maxRemoveNames {
 		t.Errorf("names are not capped: %d", len(res.Names))
 	}
-	r.rm.InUse = func(context.Context, string) []string { return nil }
+	r.rm.InUse = func(context.Context, string) ([]string, error) { return nil, nil }
 	if _, err := r.rm.Remove(context.Background(), "shyntr"); err != nil {
 		t.Errorf("nothing in use: %v", err)
 	}
@@ -325,7 +325,7 @@ func TestForgetIsCalledOnceAfterTheEntryIsGoneAndNotOtherwise(t *testing.T) {
 		}
 		got = append(got, n)
 	}
-	r.rm.InUse = func(context.Context, string) []string { return []string{"w"} }
+	r.rm.InUse = func(context.Context, string) ([]string, error) { return []string{"w"}, nil }
 	r.rm.Remove(context.Background(), "shyntr")
 	if len(got) != 0 {
 		t.Error("forget ran for a refused removal")
@@ -406,5 +406,20 @@ func TestAReadOnlyProcessRemovesNothingAndSaysSo(t *testing.T) {
 	}
 	if _, ok := r.h.reg.Get("shyntr"); !ok {
 		t.Error("the entry went")
+	}
+}
+
+func TestWhatTheProjectHoldsThatCannotBeReadRefusesTheRemovalAndChangesNothing(t *testing.T) {
+	r := newRemoveRig(t)
+	r.rm.InUse = func(context.Context, string) ([]string, error) { return nil, errors.New("boom") }
+	res, err := r.rm.Remove(context.Background(), "shyntr")
+	if err == nil || err.Reason != "workspaces_unread" || err.Code != "INTERNAL" || len(res.Names) != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, ok := r.h.reg.Get("shyntr"); !ok {
+		t.Error("the entry went on a guess")
+	}
+	if _, serr := os.Lstat(filepath.Join(r.dest(), ".git")); serr != nil {
+		t.Error("the clone went on a guess")
 	}
 }

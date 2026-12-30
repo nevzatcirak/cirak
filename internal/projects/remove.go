@@ -30,13 +30,13 @@ type RemoveResult struct {
 	Names     []string
 }
 
-// Remover removes projects. InUse names what the project still has (workspaces and agents); nil means nothing is known to be in use. Forget is called once the entry is gone (the project's other
+// Remover removes projects. InUse names (with an error when they cannot be read) what the project still has (workspaces and agents); nil means nothing is known to be in use. Forget is called once the entry is gone (the project's other
 // records); it may be nil.
 type Remover struct {
 	cfg    *Config
 	reg    *Registry
 	run    Runner
-	InUse  func(ctx context.Context, name string) []string
+	InUse  func(ctx context.Context, name string) ([]string, error)
 	Forget func(name string)
 	mu     sync.Mutex
 	busy   map[string]bool
@@ -127,7 +127,11 @@ func (m *Remover) Remove(ctx context.Context, name string) (RemoveResult, *Error
 		return RemoveResult{}, fail("CONFLICT", ReasonProjectBusy, "the project is being cloned")
 	}
 	if m.InUse != nil {
-		if names := m.InUse(ctx, name); len(names) > 0 {
+		names, uerr := m.InUse(ctx, name)
+		if uerr != nil { // what the project holds could not be read: nothing is removed on a guess
+			return RemoveResult{}, fail("INTERNAL", "workspaces_unread", "the workspaces of the project could not be read")
+		}
+		if len(names) > 0 {
 			if len(names) > maxRemoveNames {
 				names = names[:maxRemoveNames]
 			}
