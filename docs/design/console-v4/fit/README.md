@@ -132,3 +132,6 @@ Still different: Memory and Processor are read-only text, not fields; no buttons
 
 ### Home beside F-Home and F-Desktop (task #2683)
 `account/Home-*` retaken: the title on one line, the server's line with its square, the name and initials in place of "All projects", "Finished last" (what was done, the day only, a line between rows), the Chat box, "Ready to go on" (three at most, not in the list above, project and workspace, Asleep; no heading when none is left), two columns on a desktop. Still different: the pictures use the real fixture's faces and names, not F-Home's; "what was done" is the first sentence of the agent's last answer cut at one line (an agent in a running workspace has no readable answer: its job from Chat is shown).
+
+### HOME-FIT-2 (task #2702)
+`account/Home-*` and `account/Account-*` retaken: 12px above and 16px below "Copy this sentence" in its box; the person's square light with dark letters (white on the account page's tinted head); the account page's facts (light, not bold labels, 40px rows, no link, "On" without :443), a gap, then the rows that open something in bold; a Home row of an agent that has said nothing shows its kind of work ("Tests").
