@@ -404,12 +404,19 @@ func (r *pairRig) pendingID(t *testing.T) string {
 func TestTwoMachinesWithOneCodeOnlyOneWins(t *testing.T) {
 	r := newPairRig(t)
 	code, _, _ := r.p.NewCode("default")
-	var wg sync.WaitGroup
-	var ok atomic.Int32
 	hs := make([]*handJoin, 8)
 	for i := range hs {
 		hs[i] = r.hand(t, code)
 	}
+	// the eight hello connections are closed by the server a moment after their answers; the eight joins that follow are at the limit of one address (8) only when those are counted out
+	// (PAIR-ANSWER-LOST: the first version of this test did not wait, and a join of a connection the limit refused was served and its answer cut)
+	r.waitNoPreAuth(t)
+	type outcome struct {
+		status int
+		err    error
+	}
+	res := make([]outcome, len(hs))
+	var wg sync.WaitGroup
 	for i := range hs {
 		wg.Add(1)
 		go func(i int) {
@@ -419,17 +426,41 @@ func TestTwoMachinesWithOneCodeOnlyOneWins(t *testing.T) {
 			req.Host = joinName
 			req.Header.Set("Content-Type", "application/json")
 			resp, err := (&http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}).Do(req)
+			res[i].err = err
 			if err == nil {
-				if resp.StatusCode == 200 {
-					ok.Add(1)
-				}
+				res[i].status = resp.StatusCode
 				resp.Body.Close()
 			}
 		}(i)
 	}
 	wg.Wait()
-	if ok.Load() != 1 || len(r.p.Pending("default")) != 1 {
-		t.Fatalf("%d joins won, %d pending: a code is single use", ok.Load(), len(r.p.Pending("default")))
+	won := 0
+	for _, o := range res {
+		if o.err == nil && o.status == 200 {
+			won++
+		}
+	}
+	// what the hub took and what the machines were told must be the same number: a join taken whose answer was not seen is a machine that spent its code for nothing
+	if pending := len(r.p.Pending("default")); won != 1 || pending != 1 {
+		t.Fatalf("%d joins won, %d pending: a code is single use; the answers were %+v", won, pending, res)
+	}
+}
+
+// waitNoPreAuth waits until the hub has counted out every connection that has not proved a key (the state it settles to, not a time).
+func (r *pairRig) waitNoPreAuth(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		r.h.mu.Lock()
+		n := len(r.h.pre)
+		r.h.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d connections are still counted before a key", n)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

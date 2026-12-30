@@ -121,6 +121,8 @@ func runConfigDeps(args []string, d doctorDeps) int {
 			return runConfigCheck(args[1:], d)
 		case "import":
 			return runConfigImport(args[1:], d)
+		case "overlay-guard":
+			return runOverlayGuard(args[1:], d)
 		}
 	}
 	fmt.Fprint(d.stderr, configCheckUsage+configImportUsage)
