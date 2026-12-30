@@ -16,7 +16,7 @@ var RouteRows = map[string]Row{
 	"/session/{harness}/{id}/timeline/item/{item}": RowSeeConversation, "/api/session/{harness}/{id}/timeline": RowSeeConversation, "/session/{harness}/{id}/transcript": RowSeeConversation,
 	"/session/{harness}/{id}/details": RowSeeConversation, "/session/{harness}/{id}/transcript/output/{item}/{part}": RowSeeConversation,
 	"/api/state/session/{harness}/{id}/transcript/tail": RowSeeConversation, "/api/state/session/{harness}/{id}": RowSeeConversation,
-	"/w/{workspace}/{path}": RowSeeChanges,
+	"/w/{workspace}/{path}": RowSeeChanges, "/projects/{name}/{workspace}/{agent}/changes/{n}": RowSeeChanges, // CHANGED-LINES-1: one file's changed lines
 }
 
 // WriteRows names the row of every console write template (a POST). The same path may be a page to read and a template to write, so the two are separate tables.

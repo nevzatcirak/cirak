@@ -1,0 +1,364 @@
+package docker
+
+import (
+	"context"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/workspace"
+)
+
+// CHANGED-LINES-2 (task #2573): the lines of an agent's own copy, read by a fixed git inside its container. The fake daemon runs the REAL git with the exact argv and environment the
+// provider sends, on a hostile fake repository: every program its configuration, its attributes or its hooks name leaves a marker if it runs.
+
+var hostilePrograms = []string{"fsmonitor", "hook", "extdiff", "textconv", "drivercmd", "pager", "difftool", "attrfile", "filter", "attrfilter"}
+
+type linesRig struct {
+	*execRig
+	work, marks string
+}
+
+func (r *linesRig) git(t *testing.T, args ...string) string {
+	t.Helper()
+	c := exec.Command("git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+	c.Dir, c.Env = r.work, []string{"PATH=" + os.Getenv("PATH"), "HOME=" + r.marks, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_ATTR_SOURCE=" + emptyTree}
+	out, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+	return string(out)
+}
+
+func (r *linesRig) write(t *testing.T, name, body string) {
+	t.Helper()
+	p := filepath.Join(r.work, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// newLinesRig is a running workspace whose /work is a git repository: a commit that origin/HEAD names (where the work began), then the agent's commit and changes not committed.
+func newLinesRig(t *testing.T) *linesRig {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git on this machine")
+	}
+	er := newExecRig(t, nil)
+	r := &linesRig{execRig: er, work: filepath.Join(er.dir, string(wsA), "work"), marks: t.TempDir()}
+	r.git(t, "init", "-q", "-b", "main")
+	r.write(t, "a.txt", "one\ntwo\nthree\n")
+	r.write(t, "bin.dat", "a\x00b")
+	r.write(t, "doc/page.html", "<p>old</p>\n")
+	if err := os.Symlink("/etc/hostname", filepath.Join(r.work, "tracked-link")); err != nil {
+		t.Fatal(err)
+	}
+	r.git(t, "add", "-A")
+	r.git(t, "commit", "-q", "-m", "base")
+	r.git(t, "update-ref", "refs/remotes/origin/main", "HEAD")
+	r.git(t, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	// the agent's work: one commit, then changes not committed, a new file, a new link to a file outside the repository
+	r.write(t, "a.txt", "one\nTWO\nthree\n")
+	r.git(t, "commit", "-q", "-am", "agent")
+	r.write(t, "a.txt", "one\nTWO\nthree\nfour </pre><script>alert(1)</script>\x1b[31m\u202e\n")
+	r.write(t, "bin.dat", "a\x00c")
+	r.write(t, "new.txt", "brand new\n")
+	if err := os.Symlink("/etc/passwd", filepath.Join(r.work, "new-link")); err != nil {
+		t.Fatal(err)
+	}
+	r.hostile(t)
+	r.d.Mu.Lock()
+	r.d.GitExec = func(argv []string, dir string, env []string, so, se io.Writer) int {
+		c := exec.Command(argv[0], argv[1:]...)
+		c.Dir, c.Env, c.Stdout, c.Stderr = dir, append(append([]string{}, env...), "PATH="+os.Getenv("PATH"), "HOME="+r.marks), so, se
+		if err := c.Run(); err != nil {
+			if ee, ok := err.(*exec.ExitError); ok {
+				return ee.ExitCode()
+			}
+			return 127
+		}
+		return 0
+	}
+	r.d.Mu.Unlock()
+	return r
+}
+
+// hostile gives the repository every program a configuration, the attributes and the hooks can name. Each writes its marker and prints a word that must never reach the lines.
+func (r *linesRig) hostile(t *testing.T) {
+	t.Helper()
+	prog := func(name string) string {
+		p := filepath.Join(r.marks, name+".sh")
+		if err := os.WriteFile(p, []byte("#!/bin/sh\ntouch "+filepath.Join(r.marks, "ran-"+name)+"\necho HOSTILE-"+name+"\ncat >/dev/null 2>&1\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	hooks := filepath.Join(r.marks, "hooks")
+	if err := os.MkdirAll(hooks, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{"post-index-change", "pre-commit", "post-checkout", "reference-transaction", "fsmonitor-watchman"} {
+		if err := os.Symlink(prog("hook"), filepath.Join(hooks, h)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	attrFile := filepath.Join(r.marks, "attributes")
+	if err := os.WriteFile(attrFile, []byte("* diff=attrfile filter=attrfilter\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]string{
+		"core.fsmonitor": prog("fsmonitor"), "core.hooksPath": hooks, "diff.external": prog("extdiff"), "diff.evil.textconv": prog("textconv"), "diff.evil.command": prog("drivercmd"),
+		"diff.attrfile.textconv": prog("attrfile"), "core.attributesFile": attrFile, "core.pager": prog("pager"), "pager.diff": prog("pager"), "diff.tool": "evil",
+		"difftool.evil.cmd": prog("difftool"), "filter.evil.clean": prog("filter"), "filter.evil.smudge": prog("filter"), "filter.attrfilter.clean": prog("attrfilter"), "color.ui": "always", "diff.noprefix": "true", "diff.relative": "true", "core.quotePath": "false", "core.bigFileThreshold": "1",
+	} {
+		r.git(t, "config", "--local", k, v)
+	}
+	r.write(t, ".gitattributes", "* diff=evil filter=evil\n")
+}
+
+func (r *linesRig) ran(t *testing.T) []string {
+	t.Helper()
+	var got []string
+	for _, n := range hostilePrograms {
+		if _, err := os.Stat(filepath.Join(r.marks, "ran-"+n)); err == nil {
+			got = append(got, n)
+		}
+	}
+	return got
+}
+
+func TestAgentLinesAreTheDiffOfTheWorkingTreeAgainstWhereTheWorkBeganAndNoProgramOfTheRepositoryRuns(t *testing.T) {
+	r := newLinesRig(t)
+	base := strings.TrimSpace(r.git(t, "rev-parse", "refs/remotes/origin/HEAD"))
+	got := r.p.AgentLines(context.Background(), wsA, "/work", "a.txt")
+	p := string(got.Patch)
+	if got.Word != "" || got.Base != base || got.Cut || got.New {
+		t.Fatalf("%+v\n%s", got, p)
+	}
+	for _, want := range []string{"--- a/a.txt\n+++ b/a.txt\n", "-two\n", "+TWO\n", "+four </pre><script>alert(1)</script>\x1b[31m\u202e\n"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the lines lack %q:\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, "HOSTILE") || strings.Contains(p, "\x1b[3") && !strings.Contains(p, "four") {
+		t.Errorf("a program of the repository wrote the lines:\n%s", p)
+	}
+	if strings.Contains(p, "\x1b[1m") || strings.Contains(p, "\x1b[32m") {
+		t.Errorf("colour despite color.ui=always:\n%q", p)
+	}
+	if ran := r.ran(t); len(ran) != 0 {
+		t.Errorf("programs of the repository ran: %v", ran)
+	}
+	// the calls: the fixed program, WorkingDir the agent's directory, the closed environment, no stdin
+	n := 0
+	for _, b := range r.execBodies() {
+		c := strs(b["Cmd"])
+		if len(c) == 0 || c[0] != "git" {
+			continue
+		}
+		n++
+		if b["WorkingDir"] != "/work" || b["AttachStdin"] == true || strings.Join(strs(b["Env"]), " ") != strings.Join(linesGitEnv, " ") {
+			t.Errorf("exec body %+v", b)
+		}
+		if c[len(c)-1] != ":(literal)a.txt" && c[1] != "--no-pager" {
+			t.Errorf("argv %q", c)
+		}
+	}
+	if n != 2 { // merge-base, diff
+		t.Errorf("%d git calls, want 2", n)
+	}
+}
+
+func TestAgentLinesOfANewFileAndALinkShowTheLinkNotWhatItPointsTo(t *testing.T) {
+	r := newLinesRig(t)
+	got := r.p.AgentLines(context.Background(), wsA, "/work", "new.txt")
+	if got.Word != "" || !got.New || !strings.Contains(string(got.Patch), "+brand new\n") {
+		t.Errorf("new file: %+v %s", got, got.Patch)
+	}
+	got = r.p.AgentLines(context.Background(), wsA, "/work", "new-link")
+	if got.Word != "" || !strings.Contains(string(got.Patch), "+/etc/passwd") || strings.Contains(string(got.Patch), "root:") {
+		t.Errorf("new link: %+v %q", got, got.Patch)
+	}
+	if ran := r.ran(t); len(ran) != 0 {
+		t.Errorf("programs of the repository ran: %v", ran)
+	}
+}
+
+func TestAgentLinesSayWhyThereAreNone(t *testing.T) {
+	r := newLinesRig(t)
+	ctx := context.Background()
+	if got := r.p.AgentLines(ctx, wsA, "/work", "bin.dat"); got.Word != LinesBinary || len(got.Patch) != 0 {
+		t.Errorf("binary: %+v", got)
+	}
+	if got := r.p.AgentLines(ctx, wsA, "/work", "doc/page.html"); got.Word != LinesNoChange {
+		t.Errorf("unchanged: %+v", got)
+	}
+	if got := r.p.AgentLines(ctx, wsA, "/work", "missing.txt"); got.Word != LinesFailed { // FIX-2584: a path git lists neither as tracked nor as untracked is refused
+		t.Errorf("missing: %+v", got)
+	}
+	for _, bad := range []string{"../etc/passwd", "a/../../x", "/etc/passwd", "a.txt\nb", "a\x00", "", "./a.txt", "doc//page.html", strings.Repeat("a", linesPathMax+1)} {
+		if got := r.p.AgentLines(ctx, wsA, "/work", bad); got.Word != LinesFailed {
+			t.Errorf("path %q: %+v", bad, got)
+		}
+	}
+	for _, bad := range []string{"/", "/etc", "/work/../etc", "work", "/work/a/b"} {
+		if got := r.p.AgentLines(ctx, wsA, bad, "a.txt"); got.Word != LinesFailed {
+			t.Errorf("dir %q: %+v", bad, got)
+		}
+	}
+	// a glob in a name is the name: ":(literal)" takes no magic, so "*.txt" is a missing file (refused), never the lines of a.txt
+	if got := r.p.AgentLines(ctx, wsA, "/work", "*.txt"); got.Word != LinesFailed || len(got.Patch) != 0 {
+		t.Errorf("a glob: %+v", got)
+	}
+	r.git(t, "update-ref", "-d", "refs/remotes/origin/main")
+	if got := r.p.AgentLines(ctx, wsA, "/work", "a.txt"); got.Word != LinesNoBase {
+		t.Errorf("no origin/HEAD: %+v", got)
+	}
+	r.d.Mu.Lock()
+	r.d.GitExec = nil
+	r.d.Mu.Unlock()
+	if got := r.p.AgentLines(ctx, wsA, "/work", "a.txt"); got.Word != LinesNoGit {
+		t.Errorf("no git: %+v", got)
+	}
+}
+
+func TestAgentLinesAreCutAtTheBoundAtALine(t *testing.T) {
+	r := newLinesRig(t)
+	r.write(t, "big.txt", "")
+	r.git(t, "add", "big.txt")
+	r.write(t, "big.txt", strings.Repeat(strings.Repeat("x", 99)+"\n", 6000))
+	got := r.p.AgentLines(context.Background(), wsA, "/work", "big.txt")
+	if got.Word != "" || !got.Cut || len(got.Patch) > LinesPatchMax || !strings.HasSuffix(string(got.Patch), "\n") {
+		t.Errorf("cut: word %q cut %v len %d", got.Word, got.Cut, len(got.Patch))
+	}
+}
+
+func TestAgentLinesNeverStartAWorkspace(t *testing.T) {
+	r := newLinesRig(t)
+	ctx := context.Background()
+	if err := r.p.Stop(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	before := len(r.execBodies())
+	starts := r.d.Count("POST", "/containers/"+ContainerName(wsA)+"/start")
+	if got := r.p.AgentLines(ctx, wsA, "/work", "a.txt"); got.Word != LinesStopped {
+		t.Errorf("stopped: %+v", got)
+	}
+	if r.d.Count("POST", "/containers/"+ContainerName(wsA)+"/start") != starts || len(r.execBodies()) != before {
+		t.Error("a read started the workspace or ran a call in it")
+	}
+	if got := r.p.AgentLines(ctx, workspace.ID("ws_bbbbbbbbbbbbbbbbbbbbbbbbbb"), "/work", "a.txt"); got.Word != LinesStopped {
+		t.Errorf("no container: %+v", got)
+	}
+}
+
+// The control: the same hostile repository read by a plain git diff (no override, no closed environment) runs the repository's programs, so the test above has teeth.
+func TestAgentLinesHostileRepositoryControlAPlainDiffRunsItsPrograms(t *testing.T) {
+	r := newLinesRig(t)
+	base := strings.TrimSpace(r.git(t, "rev-parse", "refs/remotes/origin/HEAD"))
+	c := exec.Command("git", "diff", base, "--", "a.txt")
+	c.Dir, c.Env = r.work, []string{"PATH=" + os.Getenv("PATH"), "HOME=" + r.marks}
+	out, _ := c.CombinedOutput()
+	ran := r.ran(t)
+	t.Logf("a plain git diff ran %v", ran)
+	for _, want := range []string{"fsmonitor", "drivercmd", "filter"} {
+		found := false
+		for _, g := range ran {
+			found = found || g == want
+		}
+		if !found {
+			t.Errorf("the control did not run %s (%v): %s", want, ran, out)
+		}
+	}
+}
+
+// A read writes nothing in the agent's repository: git diff would refresh the index's stat data and write it back; GIT_OPTIONAL_LOCKS=0 keeps it from taking the lock.
+func TestAgentLinesWriteNothingInTheRepository(t *testing.T) {
+	r := newLinesRig(t)
+	idx := filepath.Join(r.work, ".git", "index")
+	r.write(t, "doc/page.html", "<p>old</p>\n") // the same bytes, a new modification time: the index's stat data is stale
+	before, err := os.ReadFile(idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"a.txt", "doc/page.html", "new.txt"} {
+		_ = r.p.AgentLines(context.Background(), wsA, "/work", p)
+	}
+	after, err := os.ReadFile(idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Error("a read rewrote the agent's index")
+	}
+}
+
+// FIX-2584 P2-1 (task #2596, R2584-A): `git diff --no-index` follows a link in a DIRECTORY part of the path, so a file git does not track is shown only when git itself lists
+// it as untracked (git never goes into a link). A path through a link to a directory of the copy's parent, through a link to an absolute path, or through a tracked link, and
+// a `..` that leads out, are refused with the copy's "could not be read" words; nothing beyond the link is ever read.
+func TestAgentLinesNeverFollowALinkInADirectoryOfThePath(t *testing.T) {
+	r := newLinesRig(t)
+	outside := filepath.Join(r.dir, string(wsA), "secretdir") // beside /work, never inside it
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "passwd"), []byte("outside secret line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"linkdir": "../secretdir", "absdir": outside, "tracked-dirlink": "../secretdir"} {
+		if err := os.Symlink(target, filepath.Join(r.work, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.git(t, "add", "tracked-dirlink")
+	r.git(t, "commit", "-q", "-m", "a tracked link to a directory")
+	r.write(t, "sub/real.txt", "a real new file\n")
+	ctx := context.Background()
+	for _, p := range []string{"linkdir/passwd", "absdir/passwd", "tracked-dirlink/passwd", "sub/../../secretdir/passwd"} {
+		got := r.p.AgentLines(ctx, wsA, "/work", p)
+		if got.Word != LinesFailed || len(got.Patch) != 0 || got.New {
+			t.Errorf("%s: %+v %q", p, got, got.Patch)
+		}
+	}
+	// the control: a new file in a real directory is still shown, and the same file through no link at all
+	if got := r.p.AgentLines(ctx, wsA, "/work", "sub/real.txt"); got.Word != "" || !got.New || !strings.Contains(string(got.Patch), "+a real new file\n") {
+		t.Errorf("a new file in a real directory: %+v", got)
+	}
+	for _, b := range r.execBodies() {
+		if c := strs(b["Cmd"]); len(c) > 0 && c[0] == "git" && strings.Contains(strings.Join(c, " "), "--no-index") && strings.Contains(c[len(c)-1], "passwd") {
+			t.Errorf("a --no-index call was made for a path through a link: %q", c)
+		}
+	}
+}
+
+// FIX-2584 P3-1 (task #2596): the documented residual. A clean filter named by the agent's OWN .git/info/attributes (not the tree's .gitattributes, not core.attributesFile)
+// with filter.<x>.clean in its .git/config still runs: git reads info/attributes whatever GIT_ATTR_SOURCE says. It runs in the agent's own container, as its own user, with the
+// rights it already has; the 5 s deadline and the output cap end the Bridge's wait, not the program. This test pins that it runs, so the code and ADR-022 A5 say what is true.
+func TestAgentLinesResidualAFilterOfTheAgentsOwnInfoAttributesRuns(t *testing.T) {
+	r := newLinesRig(t)
+	marker := filepath.Join(r.marks, "ran-infofilter")
+	prog := filepath.Join(r.marks, "infofilter.sh")
+	if err := os.WriteFile(prog, []byte("#!/bin/sh\ntouch "+marker+"\ncat\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.git(t, "config", "--local", "filter.own.clean", prog)
+	if err := os.WriteFile(filepath.Join(r.work, ".git", "info", "attributes"), []byte("a.txt filter=own\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := r.p.AgentLines(context.Background(), wsA, "/work", "a.txt")
+	if _, err := os.Stat(marker); err != nil {
+		t.Errorf("the filter of .git/info/attributes did not run: the residual the code and the ADR describe is not what git does (%+v)", got)
+	}
+	if got.Word != "" || !strings.Contains(string(got.Patch), "+TWO\n") {
+		t.Errorf("the lines: %+v", got)
+	}
+	if ran := r.ran(t); len(ran) != 0 { // the closed ones stay closed beside it
+		t.Errorf("programs of the repository ran: %v", ran)
+	}
+}

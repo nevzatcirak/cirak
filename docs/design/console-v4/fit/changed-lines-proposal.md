@@ -1,6 +1,6 @@
 # Proposal: the changed lines of an agent's files (CONSOLE-FIT-3 item 2, D190)
 
-Status: **PROPOSED, no code.** Task #2541. The maintainer decides; nothing here changes a D-item or an ADR.
+Status: **DECIDED** (task #2551: way B first, way A later as its own task, way C never; built as ADR-022 A5, `docs/adr/ADR-022-A5-changed-lines-of-a-file.md`). Before that: **PROPOSED, no code.** Task #2541. The maintainer decides; nothing here changes a D-item or an ADR.
 
 ## The question
 

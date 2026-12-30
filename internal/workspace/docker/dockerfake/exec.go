@@ -132,7 +132,7 @@ func (d *Daemon) ServeExec(w http.ResponseWriter, r *http.Request, p string, bod
 			return true
 		}
 		e.Started, e.Running = true, true
-		script, claudeMode, probeMode := d.ExecScript, d.ClaudeMode, d.ProbeMode
+		script, claudeMode, probeMode, gitExec := d.ExecScript, d.ClaudeMode, d.ProbeMode, d.GitExec
 		relayDial := d.RelayDial
 		d.Mu.Unlock()
 		conn, rw, err := w.(http.Hijacker).Hijack()
@@ -145,8 +145,14 @@ func (d *Daemon) ServeExec(w http.ResponseWriter, r *http.Request, p string, bod
 		var mu sync.Mutex
 		so, se := muxWriter{&mu, conn, 1}, muxWriter{&mu, conn, 2}
 		var code int
-		scripted := false // a test's ExecScript: it never reads the client's frames (wsrun.Run and the relay do, in their own goroutines, and own the reader until they end)
-		if cmd := Strs(e.Body["Cmd"]); len(cmd) >= 2 && cmd[0] == d.P.AgentPath && cmd[1] == "holders" {
+		scripted := false                                                // a test's ExecScript: it never reads the client's frames (wsrun.Run and the relay do, in their own goroutines, and own the reader until they end)
+		if cmd := Strs(e.Body["Cmd"]); len(cmd) > 0 && cmd[0] == "git" { // CHANGED-LINES-2: the fixed git read of an agent's lines
+			code = 127
+			if gitExec != nil {
+				wd, _ := e.Body["WorkingDir"].(string)
+				code = gitExec(cmd, mapPath(c, wd), Strs(e.Body["Env"]), so, se)
+			}
+		} else if cmd := Strs(e.Body["Cmd"]); len(cmd) >= 2 && cmd[0] == d.P.AgentPath && cmd[1] == "holders" {
 			code = d.ServeHolders(cmd[1:], so, se)
 		} else if script != nil {
 			code = script(so, se, conn)
