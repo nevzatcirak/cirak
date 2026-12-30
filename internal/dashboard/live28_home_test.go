@@ -91,3 +91,22 @@ func TestTheQuietHomeKeepsTheNewestThreeInOrderAndOnlyWhenNothingWaits(t *testin
 		t.Errorf("%d projects were asked, want %d", c.asked, maxHomeProjects)
 	}
 }
+
+// HOME-ACCOUNT (task #2659) item 4: the page of an agent in a stopped workspace says Stopped and has the workspace's Start, by the same rule as the workspace page.
+func TestAStoppedAgentsPageSaysStoppedAndHasStart(t *testing.T) {
+	h := quietHandler()
+	for _, p := range []string{"/projects/cirak/main/kindi", "/projects/cirak/second/hopper"} {
+		b := fitGet(h, p)
+		if !strings.Contains(b, `<p class="agent-state">Stopped`) || strings.Contains(b, `<p class="agent-state">Idle`) {
+			t.Errorf("%s: the line does not say Stopped", p)
+		}
+		if !strings.Contains(b, ">Start<") || !strings.Contains(b, `data-act="start"`) {
+			t.Errorf("%s: no Start button: %s", p, b[strings.Index(b, "agent-acts"):][:300])
+		}
+	}
+	m, _ := stoppedModel()
+	m.Rows[0].Workspaces = []ProjectWorkspaceRow{{Name: "main", State: "running", Agents: []ProjectAgentRow{{Name: "kindi", Directory: "/work/kindi", Branch: "x"}}}}
+	if b := liveGet(t, m, "/projects/cirak/main/kindi"); !strings.Contains(b, `<p class="agent-state">Idle`) {
+		t.Error("an agent of a running workspace that does not work must say Idle")
+	}
+}
