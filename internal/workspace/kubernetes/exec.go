@@ -29,6 +29,9 @@ const (
 	chanStdout   = 1
 	chanStderr   = 2
 	chanStatus   = 3
+	chanStdin    = 0
+	chanClose    = 255 // v5: {255, n} closes channel n
+	stdinChunk   = 32 << 10
 	opContinue   = 0x0
 	opText       = 0x1
 	opBinary     = 0x2
@@ -40,10 +43,14 @@ const (
 
 var errProtocol = errors.New("kubernetes: the exec stream broke the protocol")
 
-// exec runs argv in container of pod and returns its exit code. An error is a stream that did not end with a status: the command's result is then unknown.
-func (c *Client) exec(ctx context.Context, pod, container string, argv []string, stdout, stderr io.Writer) (int, error) {
+// exec runs argv in container of pod and returns its exit code. An error is a stream that did not end with a status: the command's result is then unknown. With stdin
+// (K8S-5) the input goes out on channel 0 while the output comes back, and its end is v5's close signal: v4 cannot close stdin, so stdin needs v5.
+func (c *Client) exec(ctx context.Context, pod, container string, argv []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	n := 0
 	q := url.Values{"container": {container}, "stdout": {"true"}, "stderr": {"true"}}
+	if stdin != nil {
+		q.Set("stdin", "true")
+	}
 	for _, a := range argv {
 		n += len(a)
 		q.Add("command", a)
@@ -86,12 +93,16 @@ func (c *Client) exec(ctx context.Context, pod, container string, argv []string,
 	if !strings.EqualFold(resp.Header.Get("Upgrade"), "websocket") || resp.Header.Get("Sec-WebSocket-Accept") != base64.StdEncoding.EncodeToString(sum[:]) {
 		return -1, errProtocol
 	}
-	if p := resp.Header.Get("Sec-WebSocket-Protocol"); p != protoV5 && p != protoV4 {
+	proto := resp.Header.Get("Sec-WebSocket-Protocol")
+	if proto != protoV5 && proto != protoV4 || stdin != nil && proto != protoV5 {
 		return -1, errProtocol
 	}
 	stop := context.AfterFunc(ctx, func() { rwc.Close() })
 	defer stop()
 	ws := &wsConn{r: bufio.NewReader(rwc), w: rwc}
+	if stdin != nil {
+		go ws.feed(stdin)
+	}
 	code, err := ws.run(stdout, stderr)
 	ws.close()
 	if ctx.Err() != nil {
@@ -216,17 +227,42 @@ func (ws *wsConn) frame() (bool, byte, []byte, error) {
 	return fin, op, p, nil
 }
 
-// send writes one masked frame (a client's frames are always masked).
+// feed copies the input onto channel 0 in pieces and then closes it (v5). A read error closes it too: the command then sees an end of input, and its status says the rest.
+// A write that fails means the stream is gone; run reports that.
+func (ws *wsConn) feed(in io.Reader) {
+	buf := make([]byte, 1+stdinChunk)
+	buf[0] = chanStdin
+	for {
+		n, err := in.Read(buf[1:])
+		if n > 0 {
+			if ws.send(opBinary, buf[:1+n]) != nil {
+				return
+			}
+		}
+		if err != nil {
+			_ = ws.send(opBinary, []byte{chanClose, chanStdin})
+			return
+		}
+	}
+}
+
+// send writes one masked frame (a client's frames are always masked); a control frame is at most 125 bytes.
 func (ws *wsConn) send(op byte, payload []byte) error {
-	if len(payload) > 125 {
+	if op >= opClose && len(payload) > 125 || len(payload) > 1+stdinChunk {
 		return errProtocol
 	}
 	var mask [4]byte
 	if _, err := rand.Read(mask[:]); err != nil {
 		return err
 	}
-	b := make([]byte, 0, 6+len(payload))
-	b = append(b, 0x80|op, 0x80|byte(len(payload)))
+	b := make([]byte, 0, 14+len(payload))
+	b = append(b, 0x80|op)
+	switch n := len(payload); {
+	case n < 126:
+		b = append(b, 0x80|byte(n))
+	default: // at most 1+stdinChunk, so two bytes of length always suffice
+		b = append(b, 0x80|126, byte(n>>8), byte(n))
+	}
 	b = append(b, mask[:]...)
 	for i, c := range payload {
 		b = append(b, c^mask[i%4])
