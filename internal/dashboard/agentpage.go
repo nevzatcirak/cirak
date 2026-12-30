@@ -15,15 +15,17 @@ import (
 
 type agentPageView struct {
 	Project, Workspace string
-	Name               string // the name with its first letter capital
-	FaceSrc, Letter    string
-	Craft              string // what the craft does, in English ("" for a name that is not a craft)
-	State              string // "Working for 14 minutes" (an open run of a known start), "Working now", "Idle" or "Idle. No run yet"
-	LastRan, LastISO   string // the time of the last run, UTC (the page's script writes it in the reader's own zone); "" when none
-	Job                string // the title Chat gave the last job; "" when none
-	EditorHref         string
-	Acts               *wsActs // the Stop or Start of the agent's workspace (an agent has no button of its own: the workspace is what stops)
-	ProjectHref        string
+	// Quiet (CONSOLE-LIVE-28) is the one sentence that says why a stopped workspace's agent shows no work and what Start does; "" otherwise.
+	Quiet            string
+	Name             string // the name with its first letter capital
+	FaceSrc, Letter  string
+	Craft            string // what the craft does, in English ("" for a name that is not a craft)
+	State            string // "Working for 14 minutes" (an open run of a known start), "Working now", "Idle" or "Idle. No run yet"
+	LastRan, LastISO string // the time of the last run, UTC (the page's script writes it in the reader's own zone); "" when none
+	Job              string // the title Chat gave the last job; "" when none
+	EditorHref       string
+	Acts             *wsActs // the Stop or Start of the agent's workspace (an agent has no button of its own: the workspace is what stops)
+	ProjectHref      string
 	// CONSOLE-FIT-2 (D190): the agent's work, nil when it cannot be read; Tab is "" (What it did) or "changes"; Href is the page's own address.
 	Work *agentWork
 	Tab  string
@@ -90,6 +92,12 @@ func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws
 				if pageWorkspaceID.MatchString(w.ID) {
 					v.Work = d.agentWorkOf(ctx, w.ID, a)
 				}
+				if v.Work == nil && a.Last != nil { // a stopped workspace: what the agent did last, read from the host; the same cleaning as a session's words
+					v.Work = d.agentWorkFromLast(*a.Last)
+				}
+				if v.Work == nil && (w.State == "stopped" || w.State == "dormant") {
+					v.Quiet = "Nothing to read here yet. The workspace is stopped, so there is no work or changed file to show. Start brings it up and changes nothing else; what " + v.Name + " does then shows here."
+				}
 				if v.Work != nil && v.Work.Asked != "" { // CONSOLE-FIT-6: the job is the person's own sentence; the title only when the sentence is not read
 					v.Job = v.Work.Asked
 				} else if v.Job == "" && v.Work != nil {
@@ -123,9 +131,9 @@ func (d *dash) agentPageOf(ctx context.Context, m ProjectPagesModel, project, ws
 				case a.Running:
 					v.State = "Working now"
 				case !a.LastRun.IsZero():
-					v.State, v.LastRan, v.LastISO = "Idle", a.LastRun.UTC().Format("2006-01-02 15:04 UTC"), a.LastRun.UTC().Format(time.RFC3339)
+					v.State, v.LastRan, v.LastISO = idleWord(w.State), a.LastRun.UTC().Format("2006-01-02 15:04 UTC"), a.LastRun.UTC().Format(time.RFC3339)
 				default:
-					v.State = "Idle. No run yet"
+					v.State = idleWord(w.State) + ". No run yet"
 				}
 				views := []projWSView{{Name: w.Name, WID: ""}}
 				if pageWorkspaceID.MatchString(w.ID) {
@@ -156,4 +164,12 @@ func agentChangedFiles(w *agentWork, ask *mergeAskView) int {
 		return ask.Files
 	}
 	return 0
+}
+
+// idleWord is how an agent that does not work is called on its page: "Stopped" when its workspace is stopped (it cannot work until it is started), else "Idle" (HOME-ACCOUNT item 4).
+func idleWord(workspaceState string) string {
+	if workspaceState == "stopped" || workspaceState == "dormant" {
+		return "Stopped"
+	}
+	return "Idle"
 }
