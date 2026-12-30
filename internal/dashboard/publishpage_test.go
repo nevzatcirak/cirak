@@ -57,7 +57,6 @@ func TestTheKeyWordsOfTheGitHubPage(t *testing.T) {
 		{PublishPage{TokenSet: true, TokenExpires: "2027-03-28"}, "Works until 28 March 2027", "Replace"},
 		{PublishPage{TokenSet: true, TokenExpires: "2026-12-01", TokenExpired: true}, "Ended on 1 December 2026", "Replace"},
 		{PublishPage{TokenSet: true, TokenUnusable: true}, "Cannot be used: set it again", "Replace"},
-		{PublishPage{TokenNotRegular: true}, "Cannot be used: set it again", "Add"},
 		{PublishPage{TokenSet: true}, "Set, with no end date", "Replace"},
 		{PublishPage{}, "Not set", "Add"},
 		{PublishPage{TokenSet: true, TokenExpires: "<b>x</b>"}, "Works until &lt;b&gt;x&lt;/b&gt;", "Replace"},
@@ -219,5 +218,112 @@ func TestTheGitHubPageLinksBoxesAndButtonsKeepTheirShape(t *testing.T) {
 	_, on := getProjects(t, m, "/settings/publishing/on")
 	if !strings.Contains(on, `<label class="check"><input id="pub-one-repo" type="checkbox"><span>`) || !strings.Contains(on, `<label class="check"><input id="pub-ruleset" type="checkbox"><span>`) {
 		t.Error("the statements are not a box with its text beside it")
+	}
+}
+
+// FIX-2743 (A's review #2745)
+
+func formTags(b string) []string { return regexp.MustCompile(`<form[^>]*>`).FindAllString(b, -1) }
+
+func TestAKeyThatIsALinkOrAFolderHasItsOwnWordAndNoButtonThatCannotWork(t *testing.T) {
+	m := pubKeyModel()
+	m.Publish = &PublishPage{OperatorOn: true, TokenNotRegular: true}
+	_, list := getProjects(t, m, "/settings/publishing")
+	word := "A link or a folder is where the key&#39;s file belongs. Remove it on the host, then add the key."
+	if !strings.Contains(list, `<span class="sub">`+word+`</span>`) {
+		t.Errorf("the list lacks the word for a link or a folder")
+	}
+	if strings.Contains(list, "Cannot be used") || strings.Contains(list, `/settings/publishing/key"`) {
+		t.Error("the list says the unusable word, or offers a button that cannot work")
+	}
+	_, key := getProjects(t, m, "/settings/publishing/key")
+	if !strings.Contains(key, word) || len(formTags(key)) != 0 || strings.Contains(key, "pub-token") {
+		t.Error("the key page offers a form for a key that cannot be saved")
+	}
+	// an unusable key (not a link or a folder) is still set again
+	m.Publish = &PublishPage{OperatorOn: true, TokenSet: true, TokenUnusable: true}
+	_, list = getProjects(t, m, "/settings/publishing")
+	if !strings.Contains(list, "Cannot be used: set it again") || !strings.Contains(list, `/settings/publishing/key">Replace</a>`) {
+		t.Error("an unusable key lost its button")
+	}
+}
+
+func TestTheClosedTextKeepsTheTwoSentencesAboutTheKey(t *testing.T) {
+	_, b := getProjects(t, pubKeyModel(), "/settings/publishing")
+	i := strings.Index(b, `<summary>What agents can do on GitHub</summary>`)
+	if i < 0 {
+		t.Fatal("no closed text")
+	}
+	for _, want := range []string{"An agent that reads the key can write the other branches of every project the key covers.", "This key is its own entry and never a profile&#39;s login."} {
+		if !strings.Contains(b[i:], want) {
+			t.Errorf("the closed text lacks %q", want)
+		}
+	}
+}
+
+func TestEveryFormOfTheFourPagesPostsAndItsActionHasNoQuery(t *testing.T) {
+	m := pubKeyModel()
+	m.Publish.OperatorOn, m.Publish.SameUser = false, true
+	seen := 0
+	for _, path := range []string{"/settings/publishing", "/settings/publishing/key", "/settings/publishing/on", "/settings/publishing/public"} {
+		_, b := getProjects(t, m, path)
+		for _, f := range formTags(b) {
+			seen++
+			if !strings.Contains(f, ` method="post"`) || !regexp.MustCompile(` action="/[^"?#]*"`).MatchString(f) {
+				t.Errorf("%s: %s", path, f)
+			}
+		}
+	}
+	if seen < 2 {
+		t.Fatalf("saw %d forms: the key page and the own-switch page have one each", seen)
+	}
+}
+
+func TestNoFormStandsOnAPageWhileWritesAreOff(t *testing.T) {
+	m := pubKeyModel()
+	m.FormOn = false
+	m.Publish.OperatorOn, m.Publish.SameUser = false, true
+	for _, path := range []string{"/settings/publishing", "/settings/publishing/key", "/settings/publishing/on", "/settings/publishing/public"} {
+		_, b := getProjects(t, m, path)
+		if len(formTags(b)) != 0 || strings.Contains(b, "dashboard-publish.js") {
+			t.Errorf("%s: a form or the script with writes off", path)
+		}
+	}
+}
+
+func TestTheFourPagesAreNeverStored(t *testing.T) {
+	for _, path := range []string{"/settings/publishing", "/settings/publishing/key", "/settings/publishing/on", "/settings/publishing/public"} {
+		w, _ := getProjects(t, pubKeyModel(), path)
+		if w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: Cache-Control %q", path, w.Header().Get("Cache-Control"))
+		}
+	}
+}
+
+func TestAHostileProjectIsLeftOutAndAHostileRemoteIsEscaped(t *testing.T) {
+	m := pubKeyModel()
+	bad := projectRow(`x"><script>alert(1)</script>`)
+	bad.PublishOn = true
+	m.Rows = append(m.Rows, bad)
+	evil := projectRow("evil")
+	evil.Remote = `<img src=x onerror=alert(1)>`
+	m.Rows = append(m.Rows, evil)
+	for _, path := range []string{"/settings/publishing", "/settings/publishing/public"} {
+		_, b := getProjects(t, m, path)
+		if strings.Contains(b, "<script>alert") || strings.Contains(b, "<img src=x") || strings.Contains(b, `x"><`) {
+			t.Errorf("%s: hostile text stands unescaped", path)
+		}
+	}
+}
+
+func TestTheListShowsAtMostTheRowCapOfProjects(t *testing.T) {
+	m := pubKeyModel()
+	m.Rows = nil
+	for i := 0; i < maxProjectPageRows+25; i++ {
+		m.Rows = append(m.Rows, projectRow("p"+strings.Repeat("a", 1)+string(rune('a'+i%26))+strings.Repeat("b", i/26)))
+	}
+	_, b := getProjects(t, m, "/settings/publishing")
+	if n := strings.Count(b, "data-pubsw="); n != maxProjectPageRows {
+		t.Errorf("%d switches, want the cap %d", n, maxProjectPageRows)
 	}
 }

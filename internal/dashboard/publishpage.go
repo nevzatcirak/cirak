@@ -34,6 +34,8 @@ type pubPage struct {
 	// list
 	KeyWord, KeyButton string
 	KeySet             bool
+	KeyBlocked         bool // a link or a folder is where the key's file belongs: no button can help
+	HowKey             string
 	OperatorOn         bool
 	FormOn             bool
 	Projects           []pubSwitchRow
@@ -55,10 +57,18 @@ func pubDate(s string) string {
 	return capText(s, 10)
 }
 
+// pubNotRegularWord is what the key's place says when a link or a folder is where its file belongs: saving again cannot help (the Bridge never writes through it).
+const pubNotRegularWord = "A link or a folder is where the key's file belongs. Remove it on the host, then add the key."
+
+// pubKeyText is the part of the closed text about the key itself (D223 on #117): what a program that reads it can do, and where it lives.
+const pubKeyText = "An agent that reads the key can write the other branches of every project the key covers. This key is its own entry and never a profile's login."
+
 // pubKeyWord says what the publishing key is, in the words of F-Publishing.
 func pubKeyWord(p *PublishPage) string {
 	switch {
-	case p.TokenNotRegular || p.TokenUnusable:
+	case p.TokenNotRegular:
+		return pubNotRegularWord
+	case p.TokenUnusable:
 		return "Cannot be used: set it again"
 	case p.TokenSet && p.TokenExpired:
 		return "Ended on " + pubDate(p.TokenExpires)
@@ -94,6 +104,7 @@ func (d *dash) publishingPageHandler(kind string) http.Handler {
 			if p.TokenSet {
 				v.KeyButton = "Replace"
 			}
+			v.KeyBlocked, v.HowKey = p.TokenNotRegular, pubKeyText
 			v.ShowGuard = p.SameUser && !p.OperatorOn
 			v.How = pubSaidText
 			switch kind {
@@ -161,7 +172,7 @@ var publishingTemplate = template.Must(template.New("publishing").Parse(`<!docty
 {{if .Note}}<p class="label">{{.Note}}</p>
 {{else}}{{if not .KeySet}}<p class="label">With a key, agents can put their work on GitHub as a draft. You decide what is merged.</p>
 {{end}}<h2>Keys</h2>
-<ul class="srows"><li><div class="srow" id="pub-key"><span class="sname">Publishing<span class="sub">{{.KeyWord}}</span></span>{{if .FormOn}}<a class="btn" href="` + publishingKeyRoute + `">{{.KeyButton}}</a>{{end}}</div></li></ul>
+<ul class="srows"><li><div class="srow" id="pub-key"><span class="sname">Publishing<span class="sub">{{.KeyWord}}</span></span>{{if and .FormOn (not .KeyBlocked)}}<a class="btn" href="` + publishingKeyRoute + `">{{.KeyButton}}</a>{{end}}</div></li></ul>
 {{if not .OperatorOn}}<h2>Off for the whole Cirak</h2>
 <ul class="srows"><li><div class="srow" id="pub-bridge"><span class="sname">Nothing is published<span class="sub">The projects below wait until it is on.</span></span>{{if .FormOn}}<a class="btn" href="` + publishingOnRoute + `">Turn on</a>{{end}}</div></li></ul>
 {{end}}<h2>Agents may publish</h2>
@@ -172,11 +183,12 @@ var publishingTemplate = template.Must(template.New("publishing").Parse(`<!docty
 {{end}}</ul>
 {{if .YesWord}}<ul class="srows"><li><a class="srow" id="pub-public-row" href="` + publishingPublicRoute + `"><span class="sname">Public projects</span><span class="sval">{{.YesWord}}</span></a></li></ul>
 {{end}}{{end}}<p class="label" id="pub-result" role="status" aria-live="polite"></p>
-<details class="rest rest--link"><summary>What agents can do on GitHub</summary><p class="label">{{.How}}</p>{{if and .OperatorOn .FormOn}}<p><a class="lnk" href="` + publishingOnRoute + `">Turn off for the whole Cirak</a></p>{{end}}</details>
+<details class="rest rest--link"><summary>What agents can do on GitHub</summary><p class="label">{{.How}}</p><p class="label">{{.HowKey}}</p>{{if and .OperatorOn .FormOn}}<p><a class="lnk" href="` + publishingOnRoute + `">Turn off for the whole Cirak</a></p>{{end}}</details>
 {{end}}
 {{else if eq .Kind "key"}}<p class="back"><a href="` + publishingRoute + `">GitHub</a></p>
 <h1 id="h-main">{{if .KeyReplace}}Replace{{else}}Add{{end}} the publishing key</h1>
 {{if .Note}}<p class="label">{{.Note}}</p>
+{{else if .KeyBlocked}}<p class="label">{{.KeyWord}}</p>
 {{else if not .FormOn}}<p class="label">Changing the key from the console is not switched on.</p>
 {{else}}{{if .KeyReplace}}<p class="label">The key you have keeps working until you save.</p>
 {{end}}<form id="pub-token-form" class="pform" data-next="1" action="/publish/token" method="post">
