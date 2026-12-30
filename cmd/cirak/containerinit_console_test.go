@@ -236,7 +236,7 @@ func TestTheConsoleAndProjectsFlagsAreRefusedWhenIncompleteOrWrong(t *testing.T)
 	}
 	// the console's part without the projects' and the other way round are both fine: each is its own switch
 	c := newCI(t)
-	only := []string{"--with-console", "--console-listen", "10.30.0.3:8444", "--console-dir", filepath.Join(c.dir, "run"), "--console-password-dir", filepath.Join(c.dir, "pw"), "--gate-secret-file", filepath.Join(c.dir, "gate.secret")}
+	only := []string{"--with-console", "--console-listen", "10.30.0.3:8444", "--console-dir", filepath.Join(c.dir, "run"), "--console-password-dir", filepath.Join(c.dir, "pw"), "--gate-secret-file", filepath.Join(c.dir, "gate.secret"), "--console-tls-cert", filepath.Join(c.dir, "console-tls.crt"), "--console-tls-key", filepath.Join(c.dir, "console-tls.key")}
 	if code, _, e := c.run(c.args(only...)); code != 0 {
 		t.Errorf("the console alone: %s", e)
 	}
