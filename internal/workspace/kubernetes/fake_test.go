@@ -52,7 +52,7 @@ type fakeAPI struct {
 	// hang keeps the exec stream open with no status; bigFrame announces a frame over the client's bound; conflictOnce makes the next pod create find the pod made already
 	// (a 409 after another call made it).
 	hang, bigFrame, conflictOnce bool
-	// secretRace makes the next secret create meet a 409, after another call left this object under the name
+	// secretRace makes the next create of the proxy secret meet a 409, after another call left this object under the name
 	secretRace map[string]any
 }
 
@@ -158,7 +158,7 @@ func (f *fakeAPI) create(w http.ResponseWriter, res string, body map[string]any)
 		http.Error(w, `{"reason":"AlreadyExists"}`, http.StatusConflict)
 		return
 	}
-	if res == "secrets" && f.secretRace != nil {
+	if res == "secrets" && f.secretRace != nil && strings.HasSuffix(name, "-proxy") {
 		f.objs[res][name], f.secretRace = f.secretRace, nil
 		http.Error(w, `{"reason":"AlreadyExists"}`, http.StatusConflict)
 		return
@@ -179,6 +179,13 @@ func (f *fakeAPI) create(w http.ResponseWriter, res string, body map[string]any)
 		o["_ip"] = fmt.Sprintf("10.244.0.%d", f.nextIP)
 	} else {
 		o["status"] = map[string]any{"phase": "Bound"}
+	}
+	if sd, ok := o["stringData"].(map[string]any); ok && res == "secrets" { // the API server keeps a Secret's values base64 under data
+		d := map[string]any{}
+		for k, v := range sd {
+			d[k] = base64.StdEncoding.EncodeToString([]byte(v.(string)))
+		}
+		o["data"] = d
 	}
 	f.objs[res][name] = o
 	f.reads[res+"/"+name] = 0

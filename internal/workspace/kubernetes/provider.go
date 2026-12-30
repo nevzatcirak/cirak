@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -187,6 +188,9 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, p.cfg.Wait)
 	defer cancel()
+	if err := p.ensureSettings(ctx, id); err != nil {
+		return err
+	}
 	proxyIP := ""
 	if len(hosts) > 0 {
 		if err := p.ensureSecret(ctx, id); err != nil {
@@ -202,6 +206,44 @@ func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
 		return workspaceBody(id, p.cfg.BridgeID, p.cfg, t, limitsOf(cl.Metadata.Annotations), proxyIP)
 	}, proxyIP)
 	return err
+}
+
+// ensureSettings makes the workspace's pinned files when they are absent (K8S-5). One of the name that is not this Bridge's is never used; one whose content is not this version's is made
+// again (the Role has no update), so a Bridge that renders another git configuration gives it to the next start.
+func (p *Provider) ensureSettings(ctx context.Context, id workspace.ID) error {
+	var o struct {
+		object
+		Data map[string]string `json:"data"`
+	}
+	err := p.c.do(ctx, http.MethodGet, objectPath("secrets", settingsName(id)), nil, nil, &o)
+	switch {
+	case err == nil && !o.ours(id, p.cfg.BridgeID, ComponentSettings), err != nil && !isNotFound(err):
+		return unavailable()
+	case err == nil && sameData(o.Data, settingsData()):
+		return nil
+	case err == nil:
+		if err := p.c.do(ctx, http.MethodDelete, objectPath("secrets", settingsName(id)), nil, nil, nil); err != nil && !isNotFound(err) {
+			return unavailable()
+		}
+	}
+	if err := p.c.do(ctx, http.MethodPost, objectPath("secrets", ""), nil, settingsBody(id, p.cfg.BridgeID), nil); err != nil && statusOf(err) != http.StatusConflict {
+		return failed(err)
+	}
+	return nil
+}
+
+// sameData compares a Secret's data as the API server gives it back (base64) with the plain values.
+func sameData(got, want map[string]string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for k, v := range want {
+		b, err := base64.StdEncoding.DecodeString(got[k])
+		if err != nil || string(b) != v {
+			return false
+		}
+	}
+	return true
 }
 
 // ensureSecret makes the workspace's credential at its proxy when it is absent (D195 (3)); one of the name that is not this Bridge's is never used.
