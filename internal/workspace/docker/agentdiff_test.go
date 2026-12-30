@@ -145,8 +145,8 @@ func TestTheParsersOfTheDiffListKeepOnlyWholeEntriesAndNamesThatCanBeGivenBack(t
 	if nums["a.txt"] != (diffStat{added: 3, removed: 1}) || !nums["bin.dat"].binary {
 		t.Errorf("stats %+v", nums)
 	}
-	sp, st := ParseDiffStatus([]byte(" M a.txt\x00?? new.txt\x00A  added.txt\x00"+"?? dir/deep.txt\x00"+"short"), false)
-	if !reflect.DeepEqual(sp, []string{"a.txt", "new.txt", "added.txt", "dir/deep.txt"}) || !st["new.txt"].untracked || !st["added.txt"].added || st["a.txt"].untracked {
+	sp, st := ParseDiffStatus([]byte(" M a.txt\x00?? new.txt\x00A  added.txt\x00"+" M only-status.txt\x00"+"?? dir/deep.txt\x00"+"short"), false)
+	if !reflect.DeepEqual(sp, []string{"a.txt", "new.txt", "added.txt", "only-status.txt", "dir/deep.txt"}) || !st["new.txt"].untracked || !st["added.txt"].added || st["a.txt"].untracked {
 		t.Fatalf("status %q %+v", sp, st)
 	}
 	files, left := MergeDiff(paths, nums, sp, st)
