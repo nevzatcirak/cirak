@@ -71,9 +71,37 @@ func workspacesServiceFromEnv(env func(string) string, rt *workspaceRuntime) *wo
 	if actor == nil {
 		return nil
 	}
-	svc := &workspacesService{actor: actor, audit: slogWorkspacesAudit, userGate: prodExtensionsGate(env, os.Geteuid(), prodProcNet)}
+	svc := &workspacesService{actor: actor, audit: slogWorkspacesAudit, userGate: prodWorkspacesGate(env, os.Geteuid(), prodProcNet, containerPID)}
 	svc.template = registryTemplate(rt.Registry().Get)
 	return svc
+}
+
+// containerPID is the process id the container rule asks (a test seam): a Bridge that is PID 1 of its container.
+var containerPID = os.Getpid
+
+// prodWorkspacesGate is prodExtensionsGate for the workspaces socket, with ONE added certainty (DOCKER-7, D201 on DQ-DOCKER-6-2). The same-uid rule of ADR-040 3.1 refuses when it cannot
+// say who runs the harness listener, and on a host "nothing was seen" does not prove there is none (it may be in another namespace). In a container Cirak made, it does: the image sets
+// CIRAK_IN_CONTAINER=1, the Bridge is PID 1 of its container (it is the container's entrypoint; under an init it is not), and the kernel's table of THIS network namespace, which every
+// process of the container shares and which names the owner of each listening socket, shows nothing listening on the OpenCode port, so no process of the container is a harness listener;
+// the workspaces' harnesses run in their own containers, which cannot reach the Bridge's socket directory (a volume only the Bridge and the console mount). The answer is asked again at
+// every request, so a listener that appears later is seen. A listener that IS seen is judged as before (the same uid refuses); a table that cannot be read, a URL that is not a loopback
+// one, an init in front of the Bridge, or a Bridge outside a container give the answer the rule always gave. The other write sockets keep prodExtensionsGate as it was.
+func prodWorkspacesGate(env func(string) string, uid int, read func(string) ([]byte, error), pid func() int) func() (string, string) {
+	base := prodExtensionsGate(env, uid, read)
+	return func() (string, string) {
+		word, detail := base()
+		if word != gateOwnerUnknown || env("CIRAK_IN_CONTAINER") != "1" || pid == nil || pid() != 1 {
+			return word, detail
+		}
+		u := env("OPENCODE_URL")
+		if u == "" {
+			u = defaultOpenCode
+		}
+		if openCodeSilent(u, read) {
+			return extensionsGateOK, "in a container: nothing listens at the OpenCode address in this network namespace, so there is no harness listener here"
+		}
+		return word, detail
+	}
 }
 
 // registryTemplate names a workspace's template for the audit line: the record's, when it can be read and has the template-name shape, else "" (a line without one).
