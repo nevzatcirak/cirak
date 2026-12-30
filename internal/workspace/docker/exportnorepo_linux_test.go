@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -47,6 +48,9 @@ func TestAWorkspaceNeverClonedIntoIsExportedAndVerifiedThroughTheWholeChain(t *t
 			t.Error(err)
 			return 1
 		}
+		old := syscall.Umask(0o22) // the helper sets the umask of its own process to 0; this process is the test's
+		syscall.Umask(old)
+		defer syscall.Umask(old)
 		return wsrun.ExportTree(filepath.Join(root, "work"), scratch, 1<<20, wsrun.Options{Stderr: &stderr})
 	}
 	got, nk, err := exportAll(r, 1<<20)
