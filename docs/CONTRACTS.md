@@ -1481,7 +1481,7 @@ the project's page (Workspaces, next to its limits)" and the names it has. **A f
 `FORBIDDEN workspace_main_first` ("a further workspace is made only after the project's workspace main; open the project without workspace (or with workspace main) first", with the names it has), so
 no create under another name can take the slot the default needs; an existing further name is always served. `main` has the workspace id of before; another name has the v2 id (ADR-022 A2 section 12). `agent` names the agent in that workspace (section 11).
 The answer's `workspace` gains `name` (the workspace's name), `agent` and `directory` (`/work/<agent>[/<subdirectory>]`, never a host path). A source that serves only `main` refuses another name
-(`FORBIDDEN workspace_not_bound`). `list_catalog`'s bound project gains `workspaces: [{name, state, agents: [{name, directory, running}]}]`, `main` first, then by name.
+(`FORBIDDEN workspace_not_bound`). `list_catalog`'s bound project gains `workspaces: [{name, state, agents: [{name, directory, running}]}]`, `main` first, then by name. MEMORY-GATE (task #2774) adds `memory_mib` and `agents_at_once` to each workspace (left out when not known), and a run's start may be refused `workspace_memory_low` when the host's free memory (or, beside other runs, the workspace's own) cannot take it: ADR-022-A2 section 13.
 
 **SHOW-PROJ (D138): where a project's session is.** `get_session`, `list_sessions` and `find_sessions` of a Claude Code session of a project's workspace gain `project {name, workspace,
 agent?, path}`: `name` is the project's registry name, `workspace` its workspace's name in the project (`main` for the first), `agent` the agent (`main` in a workspace made before ADR-022 A2,

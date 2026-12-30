@@ -234,6 +234,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	p, err := docker.New(docker.Config{
 		Egress:          egress,
 		HostMemoryMiB:   hostMemoryBound(s, d.hostMeminfo), // LIMITS-1 (ADR-022 A2 5.4): the sum of the running workspaces' memory limits stays under it
+		HostMemoryRead:  docker.ReadHostMemory,             // MEMORY-GATE (D224 (2)): and a run starts only when the host's free memory can take it
 		StartMinFreeGiB: s.StartMinFreeGiB,                 // START-SPACE: a Start needs less free space than a Create
 		HostDiskGiB:     hostDiskBound(s, d.hostDiskTotal), // SPLIT-1 (ADR-022 A2 5.4): the sum of the disk limits of the workspaces that exist stays under it
 		OnRemake:        remakeAudit(audit.Default()),      // WS-UPGRADE slice 2 (ADR-038 A15): a container re-made for a new release is told in the audit trail

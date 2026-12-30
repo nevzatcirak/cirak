@@ -193,6 +193,9 @@ const (
 	ReasonSessionHeld = "workspace_session_held" // the agent found an interactive claude that holds the session's directory or one around it
 	// SHARE-1 (ADR-022 A2, task #2012): several agents in one workspace
 	ReasonRunsFull = "workspace_runs_full" // the workspace already runs max_runs agents at once: refused, not queued (DQ-3)
+	// ReasonMemoryLow (MEMORY-GATE, D224 (2), task #2774): the memory free now cannot take one more run (the host's MemAvailable, its swap while programs wait for memory, or the
+	// workspace's own limit beside its other runs): refused with the numbers, not queued.
+	ReasonMemoryLow = "workspace_memory_low"
 	// ReasonOutOfMemory is the error of a run during which the workspace's container ran out of memory (ADR-022 A2 5.5, OOM-SENTENCE): never a refusal, always a run's end.
 	ReasonOutOfMemory = "workspace_out_of_memory"
 	ReasonAgentExists = "workspace_agent_exists" // the agent's name is taken in the workspace

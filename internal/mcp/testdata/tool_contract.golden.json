@@ -3436,6 +3436,12 @@
                             "array"
                           ]
                         },
+                        "agents_at_once": {
+                          "type": "integer"
+                        },
+                        "memory_mib": {
+                          "type": "integer"
+                        },
                         "name": {
                           "type": "string"
                         },
