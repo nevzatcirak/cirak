@@ -216,20 +216,20 @@ func TestS2TheServerHealthRowIsAReadingOfTheBridge(t *testing.T) {
 	}{
 		{"no source", NullSource{}, "(away)", "All good"},
 		{"read failed", &fakeSource{healthErr: errors.New("down")}, "(away)", "All good"},
-		{"one unreachable", &fakeSource{health: reach("reachable", "unreachable")}, "A harness is unreachable, version 1.2.3", "All good"},
+		{"one unreachable", &fakeSource{health: reach("reachable", "unreachable")}, "A harness is unreachable", "All good"},
 		{"nothing read yet", &fakeSource{health: reach("not read", "not read")}, "(away)", "All good"},
-		{"all reachable", &fakeSource{health: reach("reachable", "reachable")}, "All good, version 1.2.3", "unreachable"},
+		{"all reachable", &fakeSource{health: reach("reachable", "reachable")}, "All good", "unreachable"},
 		{"no version", &fakeSource{health: Health{Reach: []Reachability{{Harness: "opencode", State: "reachable"}}}}, "All good", "version"},
 		// P2-A of #2428: the three other states of internal/mcp/dashsource.go (claudeReach) beside a reachable OpenCode. "All good" only when every listed harness is reachable.
-		{"claude unavailable (error)", &fakeSource{health: reach("reachable", "unavailable (error)")}, "A harness is unavailable, version 1.2.3", "All good"},
-		{"claude unavailable (budget)", &fakeSource{health: reach("reachable", "unavailable (budget)")}, "A harness is unavailable, version 1.2.3", "All good"},
-		{"claude not read", &fakeSource{health: reach("reachable", "not read")}, "A harness is not read yet, version 1.2.3", "All good"},
-		{"opencode not read, claude reachable", &fakeSource{health: reach("not read", "reachable")}, "A harness is not read yet, version 1.2.3", "All good"},
-		{"unreachable outranks unavailable", &fakeSource{health: reach("unreachable", "unavailable (error)")}, "A harness is unreachable, version 1.2.3", "unavailable"},
-		{"unavailable outranks not read", &fakeSource{health: reach("not read", "unavailable (budget)")}, "A harness is unavailable, version 1.2.3", "not read"},
-		{"a state nobody named", &fakeSource{health: reach("reachable", "wat")}, "A harness is not read yet, version 1.2.3", "All good"},
-		// P3-A of #2428: the version is capped at 40 characters, not shown whole.
-		{"version capped at 40", &fakeSource{health: Health{Version: strings.Repeat("v", 40) + "TAIL", Reach: []Reachability{{Harness: "opencode", State: "reachable"}}}}, "All good, version " + strings.Repeat("v", 40), "TAIL"},
+		{"claude unavailable (error)", &fakeSource{health: reach("reachable", "unavailable (error)")}, "A harness is unavailable", "All good"},
+		{"claude unavailable (budget)", &fakeSource{health: reach("reachable", "unavailable (budget)")}, "A harness is unavailable", "All good"},
+		{"claude not read", &fakeSource{health: reach("reachable", "not read")}, "A harness is not read yet", "All good"},
+		{"opencode not read, claude reachable", &fakeSource{health: reach("not read", "reachable")}, "A harness is not read yet", "All good"},
+		{"unreachable outranks unavailable", &fakeSource{health: reach("unreachable", "unavailable (error)")}, "A harness is unreachable", "unavailable"},
+		{"unavailable outranks not read", &fakeSource{health: reach("not read", "unavailable (budget)")}, "A harness is unavailable", "not read"},
+		{"a state nobody named", &fakeSource{health: reach("reachable", "wat")}, "A harness is not read yet", "All good"},
+		// CONSOLE-LIVE-28 item 6: the version is on the health page only, never in Settings.
+		{"version is not on Settings", &fakeSource{health: Health{Version: "vvvvTAIL", Reach: []Reachability{{Harness: "opencode", State: "reachable"}}}}, "All good", "vvvv"},
 	} {
 		got := row(c.src)
 		if c.want == "(away)" {
@@ -289,7 +289,7 @@ func TestTheServerHealthRowSaysWhenTheDiskIsTooFullForAgents(t *testing.T) {
 	disk := func(level string) []DataNotice {
 		return []DataNotice{{Label: "OpenCode data", Level: "ok", Text: "fine"}, {Label: "Disk for workspaces", Level: level, Text: "x"}}
 	}
-	for level, want := range map[string]string{"refuse": "All good, version 1.2.3; the disk is too full for agents", "warn": "All good, version 1.2.3; the disk is nearly too full for agents"} {
+	for level, want := range map[string]string{"refuse": "All good; the disk is too full for agents", "warn": "All good; the disk is nearly too full for agents"} {
 		if got := row(disk(level)); !strings.Contains(got, `<span class="sval">`+want+"<") {
 			t.Errorf("%s: %s", level, got)
 		}
@@ -302,7 +302,7 @@ func TestTheServerHealthRowSaysWhenTheDiskIsTooFullForAgents(t *testing.T) {
 	if got := row([]DataNotice{{Label: "OpenCode data", Level: "refuse", Text: "bad"}}); strings.Contains(got, "the disk") {
 		t.Errorf("another notice's refusal: %s", got)
 	}
-	if got := row(nil); !strings.Contains(got, `<span class="sval">All good, version 1.2.3<`) {
+	if got := row(nil); !strings.Contains(got, `<span class="sval">All good<`) {
 		t.Errorf("no notices: %s", got)
 	}
 }

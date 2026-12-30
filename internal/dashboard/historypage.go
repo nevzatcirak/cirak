@@ -151,6 +151,7 @@ func (d *dash) historyHandler() http.Handler {
 		if !valid {
 			v.Notes = append(v.Notes, "That day is outside the last "+strconv.Itoa(historyDays)+" days that are kept, so today is shown.")
 		}
+		v.TimeScript = true // CONSOLE-LIVE-28 item 4: the day line says "by the UTC day" until the script writes it in the reader's zone, also on a day with no events
 		status := http.StatusOK
 		switch {
 		case d.history == nil:
@@ -172,7 +173,7 @@ func (d *dash) historyHandler() http.Handler {
 				for i := range ov.Agents {
 					ov.Agents[i].LastRel = relTimeISO(now, ov.Agents[i].LastISO)
 				}
-				if !ov.Hero.Empty || len(ov.Repos) > 0 || len(ov.Agents) > 0 { // CONSOLE-FIT-8: the foot only when it has something to say
+				if !ov.Hero.Empty && (ov.Hero.Running > 0 || ov.StateBar != nil && !ov.WindowEmpty || ov.Fleet != nil && !ov.FleetEmpty) || len(ov.Repos) > 0 || len(ov.Agents) > 0 { // CONSOLE-FIT-8: the foot only when it has something to say; CONSOLE-LIVE-28 item 5: not a heading over a bare "no executions"
 					v.Overview = &ov
 				}
 			}
@@ -572,6 +573,7 @@ var histTemplate = template.Must(template.New("history").Parse(`<!doctype html>
 {{range .Notes}}<p class="label hist-note">{{.}}</p>
 {{end}}{{if .Off}}<div class="state"><h2>No History to show</h2><p>{{.Off}}</p></div>
 {{else if .Empty}}<p>Nothing ran on this day.</p>
+<p class="label hist-note">Only work that went through the Bridge is listed here. Sessions that did not (for example a Claude Code you started yourself) are not.</p>
 {{else}}<ul class="hlanes" aria-label="The day, one line for each agent">
 <li class="hlane hlane-axis" aria-hidden="true"><span></span><span><span class="label" data-utc>UTC</span></span><svg class="hlane-ticks">{{range .Ticks}}<text x="{{.X}}%" y="70%" data-at="{{.At}}">{{.Label}}</text>{{end}}<text x="100%" y="70%" text-anchor="end"{{with .EndAt}} data-at="{{.}}"{{end}}>{{.End}}</text></svg></li>
 {{range .Lanes}}<li class="hlane">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hlane-who"><span class="sname">{{.Name}}</span>{{if .Where}}<span class="label">{{.Where}}</span>{{end}}</span><svg class="hlane-bar" role="img" aria-label="{{.Name}} over the day"><line class="tl-base" x1="0" y1="50%" x2="100%" y2="50%"/>{{range $.Ticks}}<line class="tl-base" x1="{{.X}}%" y1="0" x2="{{.X}}%" y2="100%"/>{{end}}{{range .Segs}}<svg x="{{.X}}%" width="{{.W}}%" height="100%"{{if .Now}} class="hseg-now"{{end}}><rect class="hseg-bg" width="100%" height="100%"/><rect class="{{.Class}}" width="100%" height="100%" rx="4"/>{{with .Words}}<text class="hseg-words" visibility="hidden" x="6" y="50%">{{.}}</text>{{end}}</svg>{{end}}</svg></li>
