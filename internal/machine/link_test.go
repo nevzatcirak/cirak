@@ -20,7 +20,7 @@ func TestLinkPausesDoubleToFiveMinutesAndAreSpreadByAFifth(t *testing.T) {
 	for n := 1; n <= 12; n++ {
 		mid := linkPause(n, 0.5)
 		lo, hi := linkPause(n, 0), linkPause(n, 0.999999)
-		if lo != mid*8/10 || hi < mid*119/100 || hi > mid*12/10 {
+		if lo != mid*8/10 || hi > 5*time.Minute || (mid < 250*time.Second && (hi < mid*119/100 || hi > mid*12/10)) {
 			t.Errorf("pause %d spread: %v .. %v around %v", n, lo, hi, mid)
 		}
 	}
@@ -50,13 +50,17 @@ func TestTheLinkDialsAgainAfterEveryEndGrowsItsPausesAndStartsAgainAfterAStableS
 	}
 	l.serve = func(context.Context, string) error {
 		mu.Lock()
-		defer mu.Unlock()
 		calls++
-		switch calls {
+		n := calls
+		mu.Unlock()
+		switch n {
 		case 1, 2, 3:
 			return errors.New("refused") // never linked
 		case 4:
+			l.up()
+			mu.Lock()
 			clock = clock.Add(2 * time.Minute) // a stable session, then it ends
+			mu.Unlock()
 			return nil
 		case 5:
 			return errors.New("refused")
@@ -69,7 +73,7 @@ func TestTheLinkDialsAgainAfterEveryEndGrowsItsPausesAndStartsAgainAfterAStableS
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, time.Second, 2 * time.Second}
+	want := []time.Duration{2500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second, time.Second, 2 * time.Second} // the first is the first dial's own
 	if len(pauses) < len(want) {
 		t.Fatalf("pauses %v", pauses)
 	}

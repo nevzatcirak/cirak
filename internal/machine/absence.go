@@ -119,7 +119,19 @@ func (p *Pairing) SetAbsence(own, id string, days int) error {
 	if !validChoice(days) {
 		return ErrAbsenceChoice
 	}
+	// the choice and the clock change together: a new choice counts from now, so a limit made shorter, or taken up after "never", never removes a machine for an absence that was allowed when it happened
+	p.tmu.Lock()
+	var before Entry
+	for _, e := range p.reg.Entries() {
+		if e.ID == id {
+			before = e
+		}
+	}
 	ok, err := p.reg.SetAbsence(id, days)
+	if err == nil && ok && effectiveDays(before) != effectiveDays(Entry{RemoveAfterDays: days}) {
+		p.clocks[id] = 0
+	}
+	p.tmu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -148,8 +160,8 @@ func (p *Pairing) Tick(now time.Time) []string {
 	var due []Entry
 	for _, e := range entries {
 		cur := p.clockOf(e)
-		if p.h.session(e.ID) != nil {
-			cur = 0
+		if p.h.session(e.ID) != nil || absenceLimit(e) == 0 {
+			cur = 0 // linked, or under "never": nothing is counted
 		} else {
 			cur += delta
 		}
@@ -169,14 +181,41 @@ func (p *Pairing) Tick(now time.Time) []string {
 			p.h.auditNow("machine_clock_not_saved", "", "")
 		}
 	}
+	if p.afterDue != nil {
+		p.afterDue()
+	}
 	var removed []string
 	for _, e := range due {
+		if !p.stillDue(e) {
+			continue
+		}
 		if p.removeMachine(e.ID) == nil {
 			p.h.auditNow("machine_removed_absent", e.ID, strconv.Itoa(effectiveDays(e)))
 			removed = append(removed, e.ID)
 		}
 	}
 	return removed
+}
+
+// stillDue asks again, at the moment of removal, whether the machine's time is over: it may have linked, or been given more time, since the decision was made.
+func (p *Pairing) stillDue(was Entry) bool {
+	if p.h.session(was.ID) != nil {
+		return false
+	}
+	var now Entry
+	found := false
+	for _, e := range p.reg.Entries() {
+		if e.ID == was.ID {
+			now, found = e, true
+		}
+	}
+	if !found || effectiveDays(now) != effectiveDays(was) {
+		return false
+	}
+	p.tmu.Lock()
+	defer p.tmu.Unlock()
+	lim := absenceLimit(now)
+	return lim > 0 && p.clockOf(now) >= lim
 }
 
 // removeMachine takes a machine out of the registry, ends its live session and forgets its clock.

@@ -257,11 +257,17 @@ func (r *FileRegistry) Entries() []Entry {
 
 // SetAbsence writes the time a machine may be away; false when there is no such machine.
 func (r *FileRegistry) SetAbsence(id string, days int) (bool, error) {
+	if !validChoice(days) {
+		return false, ErrAbsenceChoice
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	next := append([]Entry(nil), r.entries...)
 	for i := range next {
 		if next[i].ID == id {
+			if effectiveDays(next[i]) != effectiveDays(Entry{RemoveAfterDays: days}) {
+				next[i].AwayS = 0 // a new choice counts from now (FIX-2593 P2-1)
+			}
 			next[i].RemoveAfterDays = days
 			if err := r.write(next); err != nil {
 				return false, err

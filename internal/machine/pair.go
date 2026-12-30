@@ -184,6 +184,12 @@ func (h *Hub) EnablePairing(key *ServerKey, reg *FileRegistry, names ...string) 
 	if key == nil || reg == nil || h.reg != Registry(reg) { // review #2289 P3-3: a machine approved into a registry the hub does not read could never connect, a revoked one could
 		return nil, ErrPairRegistry
 	}
+	h.mu.Lock()
+	on := h.pair != nil
+	h.mu.Unlock()
+	if on {
+		return nil, ErrPairingOn // a second call would leave two counters of the away clock
+	}
 	p := &Pairing{h: h, key: key, reg: reg, codes: map[string]*joinCode{}, pending: map[string]*pendingJoin{}, nonces: map[string]joinNonce{}, addrs: map[string]*addrFails{}, gap: maxTickGap, clocks: map[string]time.Duration{}}
 	h.mu.Lock()
 	h.pair, h.srvKey = p, key

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math/rand/v2"
+	"sync"
 	"time"
 )
 
@@ -38,11 +39,24 @@ type Link struct {
 
 	serve func(ctx context.Context, addr string) error // a test replaces the dial
 
-	linkedAt time.Time
+	mu       sync.Mutex
+	linkedAt time.Time // when the current session came up (zero: it has not)
 }
 
 // up is called when the link is up.
-func (l *Link) up() {}
+func (l *Link) up() {
+	l.mu.Lock()
+	l.linkedAt = l.clock()
+	l.mu.Unlock()
+	l.state(LinkLinked)
+}
+
+func (l *Link) clock() time.Time {
+	if l.Now != nil {
+		return l.Now()
+	}
+	return time.Now()
+}
 
 func (l *Link) state(s LinkState) {
 	if l.OnState != nil {
@@ -57,7 +71,7 @@ func (l *Link) Run(ctx context.Context) error {
 		if l.Agent == nil {
 			return errors.New("machine: a link needs an agent")
 		}
-		l.Agent.up = func() { l.state(LinkLinked) }
+		l.Agent.up = l.up
 		serve = l.Agent.Serve
 	}
 	now, spread, sleep := l.Now, l.Spread, l.Sleep
@@ -80,15 +94,25 @@ func (l *Link) Run(ctx context.Context) error {
 		}
 	}
 	n := 0
+	// the first dial is spread too: many nodes that start together (a power cut) do not dial together
+	if sleep(ctx, time.Duration(spread()*float64(5*time.Second))) != nil {
+		l.state(LinkAway)
+		return nil
+	}
 	for ctx.Err() == nil {
 		l.state(LinkConnecting)
-		start := now()
+		l.mu.Lock()
+		l.linkedAt = time.Time{}
+		l.mu.Unlock()
 		_ = serve(ctx, l.Addr) // an error and a clean end are the same to the link: the pause follows
 		if ctx.Err() != nil {
 			break
 		}
 		l.state(LinkAway)
-		if now().Sub(start) >= linkStableAfter {
+		l.mu.Lock()
+		at := l.linkedAt
+		l.mu.Unlock()
+		if !at.IsZero() && now().Sub(at) >= linkStableAfter { // held for a minute from the moment it was up, not from the dial
 			n = 0
 		}
 		n++
@@ -117,5 +141,8 @@ func linkPause(n int, u float64) time.Duration {
 	} else if u >= 1 {
 		u = 0.999999
 	}
-	return d * time.Duration(800+int(400*u)) / 1000
+	if d = d * time.Duration(800+int(400*u)) / 1000; d > linkPauseCap {
+		d = linkPauseCap // the spread never takes a pause over the cap
+	}
+	return d
 }

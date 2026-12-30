@@ -144,21 +144,23 @@ func TestAStableLinkIsMeasuredFromWhenItWasUpAndNotFromTheDial(t *testing.T) {
 			mu.Unlock()
 			return nil
 		}}
+	adv := func(d time.Duration) { mu.Lock(); clock = clock.Add(d); mu.Unlock() }
 	l.serve = func(context.Context, string) error {
 		mu.Lock()
-		defer mu.Unlock()
 		calls++
-		switch calls {
+		n := calls
+		mu.Unlock()
+		switch n {
 		case 1, 2:
-			clock = clock.Add(2 * time.Minute) // a dial that hangs two minutes and fails: never linked
+			adv(2 * time.Minute) // a dial that hangs two minutes and fails: never linked
 			return errors.New("timeout")
 		case 3:
 			l.up()
-			clock = clock.Add(2 * time.Minute) // linked for two minutes
+			adv(2 * time.Minute) // linked for two minutes
 			return nil
 		case 4:
 			l.up()
-			clock = clock.Add(10 * time.Second) // linked for ten seconds only
+			adv(10 * time.Second) // linked for ten seconds only
 			return nil
 		}
 		cancel()
