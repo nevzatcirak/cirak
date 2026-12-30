@@ -102,7 +102,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{end}}</section>{{else}}<section aria-labelledby="h-main" class="cards home{{if and .Home.Needs (or .Home.Working .Home.Finished)}} home--two{{end}}">
 <h1 id="h-main">{{with .Home.Heading}}{{.}}{{else}}Overview{{end}}</h1>
 {{if .Home.Any}}<div class="home-grid{{if and .Home.Needs (or .Home.Working .Home.Finished)}} home-grid--two{{end}}">
-{{if .Home.Needs}}<div class="home-main"><ul class="needs" aria-label="What needs your yes">
+{{if .Home.Needs}}<div class="home-main"><ul class="needs" aria-label="What waits for you">
 {{range .Home.Needs}}<li class="need">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div class="need-body"><h2 class="need-title">{{.Title}}</h2><p class="need-sub">{{.Sub}}</p>{{if .Merge}}<p class="need-acts"><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Merge.Project}}" data-request="{{.Merge.Request}}" hidden>Merge</button> <a class="btn" href="{{.Merge.SeeHref}}" rel="noopener noreferrer">See {{.Merge.FilesText}}</a></p>{{template "mergeQuiet" .Merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{else if .Link}}<p class="need-acts"><a class="btn btn--primary" href="{{.Href}}">{{.Link}}</a></p>{{end}}</div></li>
 {{end}}</ul>{{with $.Home.More}}<p class="label">{{.}}</p>{{end}}</div>{{end}}
 {{if or .Home.Working .Home.Finished}}<div class="home-side">{{if .Home.Working}}<section aria-labelledby="h-working"><h2 id="h-working" class="home-h">Working now</h2><ul class="hrows">

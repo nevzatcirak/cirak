@@ -43,7 +43,7 @@ func s4Home(t *testing.T, src Source, m *ProjectPagesModel, opts Options) string
 }
 
 func TestS4HomeHeadingSaysHowManyThingsWaitForAYes(t *testing.T) {
-	for n, want := range map[int]string{0: "Nothing waits for you", 1: "One thing needs your yes", 2: "Two things need your yes", 9: "Nine things need your yes", 10: "10 things need your yes", 14: "14 things need your yes"} {
+	for n, want := range map[int]string{0: "Nothing waits for you", 1: "One thing waits for you", 2: "Two things wait for you", 9: "Nine things wait for you", 10: "10 things wait for you", 14: "14 things wait for you"} {
 		if got := homeHeading(n); got != want {
 			t.Errorf("homeHeading(%d) = %q, want %q", n, got, want)
 		}
@@ -59,7 +59,7 @@ func TestS4HomeNeedsAreTheSessionsThatWaitAndNothingElse(t *testing.T) {
 		{Harness: "opencode", ID: "ses_w5", Title: "Old one", Root: "/srv/a/five", State: "waiting_for_permission", Archived: true, LastActivity: v2Now},
 	}
 	body := s4Home(t, &fakeSource{rows: waiting}, nil, Options{})
-	if !strings.Contains(body, `<h1 id="h-main">Two things need your yes</h1>`) {
+	if !strings.Contains(body, `<h1 id="h-main">Two things wait for you</h1>`) {
 		t.Errorf("the heading does not count the two waiting sessions: %s", regexp.MustCompile(`<h1[^>]*>[^<]*`).FindString(body))
 	}
 	if n := strings.Count(body, `class="need"`); n != 2 {
@@ -223,7 +223,7 @@ func TestS4HomeCountsEverythingThatWaitsButListsEight(t *testing.T) {
 		rows = append(rows, Session{Harness: "opencode", ID: "ses_n" + string(rune('a'+i)), Title: "T", Root: "/srv/a/n" + string(rune('a'+i)), State: "waiting_for_permission", LastActivity: v2Now})
 	}
 	body := s4Home(t, &fakeSource{rows: rows}, nil, Options{})
-	if !strings.Contains(body, "12 things need your yes") || strings.Count(body, `class="need"`) != 8 || !strings.Contains(body, "4 more are not listed.") {
+	if !strings.Contains(body, "12 things wait for you") || strings.Count(body, `class="need"`) != 8 || !strings.Contains(body, "4 more are not listed.") {
 		t.Errorf("the count, the list or the note of the rest is wrong: %d listed", strings.Count(body, `class="need"`))
 	}
 }

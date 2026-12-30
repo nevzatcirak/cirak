@@ -248,3 +248,33 @@ func TestTheTimeScriptHasTheDayOnlyMode(t *testing.T) {
 		t.Error("dashboard-time.js has no day-only mode that capitalises Today and Yesterday")
 	}
 }
+
+// LANG-2 / WAITS-FOR-YOU (task #2688, D205): the heading is "One thing waits for you", "Two things wait for you", ... and the approved pages carry no old words.
+func TestTheHeadingSaysWaitsForYouForEveryCount(t *testing.T) {
+	want := []string{"Nothing waits for you", "One thing waits for you", "Two things wait for you", "Three things wait for you", "Four things wait for you", "Five things wait for you", "Six things wait for you",
+		"Seven things wait for you", "Eight things wait for you", "Nine things wait for you", "10 things wait for you", "25 things wait for you"}
+	for n, w := range map[int]string{0: want[0], 1: want[1], 2: want[2], 3: want[3], 4: want[4], 5: want[5], 6: want[6], 7: want[7], 8: want[8], 9: want[9], 10: want[10], 25: want[11]} {
+		if got := homeHeading(n); got != w {
+			t.Errorf("homeHeading(%d) = %q, want %q", n, got, w)
+		}
+	}
+}
+
+func TestNoApprovedPageNorLabelKeepsTheOldYesWords(t *testing.T) {
+	for _, f := range []string{"Main", "A-Desktop", "C-Dark"} {
+		b, err := os.ReadFile("../../docs/design/console-v4/" + f + ".html")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "your yes") || !strings.Contains(string(b), "Two things wait for you") {
+			t.Errorf("%s still has the old words, or lost its heading", f)
+		}
+	}
+	src, err := os.ReadFile("shell.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(src), "needs your yes") || !strings.Contains(string(src), `aria-label="What waits for you"`) {
+		t.Error("the list's label for screen readers keeps the old words")
+	}
+}

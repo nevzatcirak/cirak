@@ -80,17 +80,17 @@ func (h homeView) Any() bool {
 	return len(h.Needs)+len(h.Working)+len(h.Finished)+len(h.Last)+len(h.Ready) > 0 || h.NoAgents != "" || h.Quiet
 }
 
-var numberWords = []string{"Nothing", "One thing needs", "Two things need", "Three things need", "Four things need", "Five things need", "Six things need", "Seven things need", "Eight things need", "Nine things need"}
+var numberWords = []string{"Nothing", "One thing waits", "Two things wait", "Three things wait", "Four things wait", "Five things wait", "Six things wait", "Seven things wait", "Eight things wait", "Nine things wait"}
 
-// homeHeading is the page's one line: how many things wait for the person's yes.
+// homeHeading is the page's one line: how many things wait for the person.
 func homeHeading(n int) string {
 	switch {
 	case n <= 0:
 		return "Nothing waits for you"
 	case n < len(numberWords):
-		return numberWords[n] + " your yes"
+		return numberWords[n] + " for you"
 	}
-	return strconv.Itoa(n) + " things need your yes"
+	return strconv.Itoa(n) + " things wait for you"
 }
 
 // homeNeeds are the sessions that wait for a person: a permission to give, or a question to answer (the two states the console already calls "awaiting a human"). An archived session is not asked about.
