@@ -283,7 +283,7 @@ func TestRealDockerTheReadmesDockerStepsStartCirakAsWritten(t *testing.T) {
 	// the image of this tree, by digest
 	tmp := t.TempDir()
 	goStatic(t, filepath.Join(tmp, "cirak"), "github.com/nevzatcirak/cirak/cmd/cirak")
-	df := "FROM alpine:3.20\nCOPY cirak /usr/local/bin/cirak\nRUN chmod 0555 /usr/local/bin/cirak && mkdir -p /etc/cirak /var/lib/cirak /run/cirak-filter /run/cirak-console /var/lib/cirak-console && chown 65532:65532 /etc/cirak /var/lib/cirak /run/cirak-console /var/lib/cirak-console && chmod 0700 /run/cirak-console && chown 65533:65533 /run/cirak-filter && chmod 0750 /run/cirak-filter\nUSER 65532:65532\nENV CIRAK_IN_CONTAINER=1\nENTRYPOINT [\"/usr/local/bin/cirak\"]\nCMD [\"serve\"]\n"
+	df := "FROM alpine:3.20\nCOPY cirak /usr/local/bin/cirak\nRUN chmod 0555 /usr/local/bin/cirak && mkdir -p /etc/cirak /etc/cirak-token /var/lib/cirak /run/cirak-filter /run/cirak-console /var/lib/cirak-console && chown 65532:65532 /etc/cirak /etc/cirak-token /var/lib/cirak /run/cirak-console /var/lib/cirak-console && chmod 0700 /run/cirak-console /etc/cirak-token && chown 65533:65533 /run/cirak-filter && chmod 0750 /run/cirak-filter\nUSER 65532:65532\nENV CIRAK_IN_CONTAINER=1\nENTRYPOINT [\"/usr/local/bin/cirak\"]\nCMD [\"serve\"]\n"
 	if err := os.WriteFile(filepath.Join(tmp, "Dockerfile"), []byte(df), 0o644); err != nil {
 		t.Fatal(err)
 	}
