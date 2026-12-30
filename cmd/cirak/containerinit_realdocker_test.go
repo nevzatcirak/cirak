@@ -243,6 +243,11 @@ func TestRealDockerTheImageIsBuiltFromAReleaseVerifiedAndNothingIsPublished(t *t
 	if out := dockerCLI(t, "", "run", "--rm", "--read-only", "--cap-drop", "ALL", img, "version"); strings.TrimSpace(out) == "" || !strings.Contains(out, "0.1.0") {
 		t.Errorf("the verified binary did not answer its version: %q", out)
 	}
+	// DOCKER-6: the image has git (the Bridge clones in its own container), with the helper that clones over https, and it runs closed
+	if out := dockerCLI(t, "", "run", "--rm", "--read-only", "--cap-drop", "ALL", "--user", "65532:65532", "--entrypoint", "git", img, "--version"); !strings.HasPrefix(strings.TrimSpace(out), "git version ") {
+		t.Errorf("git in the image: %q", out)
+	}
+	dockerCLI(t, "", "run", "--rm", "--entrypoint", "/bin/sh", img, "-c", "test -x /usr/libexec/git-core/git-remote-https") // exit 0 or the test stops
 	// a base that is not pinned by digest stops the build before anything is downloaded
 	cmd := exec.Command("docker", "build", "-q", "-f", filepath.Join(ctx, "Containerfile"), "--build-arg", "FETCH_IMAGE=alpine:3.20", "--build-arg", "RUNTIME_IMAGE="+runtime, "--build-arg", "CIRAK_VERSION="+rel, "-t", "cirak-rd-image-bad:t", ctx)
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "pinned by digest") {
