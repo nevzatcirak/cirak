@@ -37,6 +37,8 @@ func TestTheRc29PartIsForAPersonAndSaysTheCheckBeforeTheSwapFirst(t *testing.T) 
 	}
 	up := part[strings.Index(part, "### Before you upgrade"):strings.Index(part, "### What you will see")]
 	for _, w := range []string{
+		// FIX-2771: the mode of the file, a line that begins REFUSED (the folder ones say config floor), the place in parentheses, a refusal that is not the floor.
+		"`config file ... must have mode 0600`", "a line that begins `REFUSED`; the ones about folders begin `REFUSED  config floor`", "in parentheses, what it meets", "a configuration without `writer.lock_dir`",
 		"From rc.28, `cirak upgrade --channel rc` works", "Check your folders first. This one matters.", "a start REFUSES, and so does `cirak config check`",
 		"The program that performs this upgrade is rc.28, and rc.28 does not ask the new program first", "ask the new program yourself before you upgrade",
 		"`./cirak config check --config <your configuration file>`", "`./cirak config check --from-unit cirak`", "Exit 0 is clean, 1 has warnings, 2 is a refusal", "`REFUSED  config floor`",
@@ -52,6 +54,9 @@ func TestTheRc29PartIsForAPersonAndSaysTheCheckBeforeTheSwapFirst(t *testing.T) 
 		"**Minutes of a working agent.**", "**The GitHub page.**", "**Why a clone failed.**", "**The VS Code button only where it can open.**", "The editor is not set up for this workspace",
 		"**Several users**", "**Kubernetes workspaces**", "**The first install in Docker**", "**Settings written from the console**", "**Your own machines**",
 		"`workspace.kubernetes.parts_copy`", "`workspace.kubernetes.storage_class`", "rc.28 does not have the check above",
+		// FIX-2771 (C's findings in #2783): the fourth failed clone, the key for reading private projects and its page, a workspace made before the download cache, the step of a failed removal.
+		"It was fetched, but its files could not be written here", "**A key for reading private projects.**", "\"Reading private projects\"", "\"Not set\"", "\"Cannot be used: set it again\"", "with no restart",
+		"**A workspace made before the download cache can be removed.**", "\"No export could be made\"", "\"Sessions did not archive\"", "\"The record was not written\"",
 	} {
 		if !strings.Contains(part, w) {
 			t.Errorf("the rc.29 part does not say %q", w)
