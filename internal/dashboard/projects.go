@@ -643,6 +643,8 @@ func projectStateText(s string) string {
 		return "The clone failed"
 	case "paused":
 		return "Paused"
+	case "removing":
+		return "Being removed"
 	}
 	return "" // cloned and session_ready are the usual state: a plain word or nothing
 }

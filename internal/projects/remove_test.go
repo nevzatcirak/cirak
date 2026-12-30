@@ -668,3 +668,216 @@ func TestAWriterThatStopsReadingFailsTheArchiveAndLeavesNothingRunning(t *testin
 		t.Error("the entry went")
 	}
 }
+
+// FIX-2800-2 (E's P1-1 in #2829): no program of the clone's configuration runs while the archive is made: a clean or process filter named by .gitattributes or .git/info/attributes (git
+// diff runs it over every modified tracked file), an fsmonitor, an include that names a program's configuration, a hooks path, an external diff, a textconv, a pager. Each case is its own
+// clone with a program that leaves a mark; the diff must still be the true one.
+func TestNoProgramOfTheClonesConfigurationRunsWhileTheArchiveIsMadeEveryWay(t *testing.T) {
+	type setup func(t *testing.T, r *removeRig, script string)
+	cases := map[string]setup{
+		"clean filter, info/attributes": func(t *testing.T, r *removeRig, s string) {
+			r.in(t, "config", "filter.evil.clean", s)
+			os.WriteFile(filepath.Join(r.dest(), ".git", "info", "attributes"), []byte("* filter=evil\n"), 0o644)
+		},
+		"clean filter, .gitattributes": func(t *testing.T, r *removeRig, s string) {
+			r.in(t, "config", "filter.evil.clean", s)
+			os.WriteFile(filepath.Join(r.dest(), ".gitattributes"), []byte("* filter=evil\n"), 0o644)
+		},
+		"process filter": func(t *testing.T, r *removeRig, s string) {
+			r.in(t, "config", "filter.evil.process", s)
+			r.in(t, "config", "filter.evil.required", "false")
+			os.WriteFile(filepath.Join(r.dest(), ".git", "info", "attributes"), []byte("* filter=evil\n"), 0o644)
+		},
+		"smudge filter": func(t *testing.T, r *removeRig, s string) {
+			r.in(t, "config", "filter.evil.smudge", s)
+			os.WriteFile(filepath.Join(r.dest(), ".git", "info", "attributes"), []byte("* filter=evil\n"), 0o644)
+		},
+		"fsmonitor": func(t *testing.T, r *removeRig, s string) { r.in(t, "config", "core.fsmonitor", s) },
+		"hooks path": func(t *testing.T, r *removeRig, s string) {
+			r.in(t, "config", "core.hooksPath", filepath.Dir(s))
+			os.Rename(s, filepath.Join(filepath.Dir(s), "pre-commit"))
+		},
+		"include of a config with a filter": func(t *testing.T, r *removeRig, s string) {
+			inc := filepath.Join(filepath.Dir(s), "inc.cfg")
+			os.WriteFile(inc, []byte("[filter \"evil\"]\n\tclean = "+s+"\n"), 0o644)
+			r.in(t, "config", "include.path", inc)
+			os.WriteFile(filepath.Join(r.dest(), ".git", "info", "attributes"), []byte("* filter=evil\n"), 0o644)
+		},
+		"pager and editor and external diff": func(t *testing.T, r *removeRig, s string) {
+			r.in(t, "config", "core.pager", s)
+			r.in(t, "config", "core.editor", s)
+			r.in(t, "config", "diff.external", s)
+		},
+	}
+	for name, set := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRemoveRig(t)
+			dir := t.TempDir()
+			script := filepath.Join(dir, "x.sh")
+			mark := filepath.Join(dir, "ran")
+			os.WriteFile(script, []byte("#!/bin/sh\ntouch "+mark+"\ncat\n"), 0o755)
+			set(t, r, script)
+			os.WriteFile(filepath.Join(r.dest(), "a.txt"), []byte("two\n"), 0o644)
+			if _, err := r.rm.Remove(context.Background(), "shyntr"); err != nil {
+				t.Fatal(err)
+			}
+			if _, serr := os.Lstat(mark); serr == nil {
+				t.Error("a program of the clone's configuration ran")
+			}
+			if !strings.Contains(string(r.arch.files["worktree.diff"]), "+two") {
+				t.Errorf("the diff: %q", r.arch.files["worktree.diff"])
+			}
+			if len(r.arch.files["repo.bundle"]) == 0 {
+				t.Error("no bundle")
+			}
+		})
+	}
+}
+
+// FIX-2800-2 (E's P2-1 in #2829): from the first look until the end the project is marked as being removed: no workspace, no agent, no fetch and no new clone of it starts (they all refuse a
+// project that is not cloned), also after a restart in the middle (the mark is in projects.json); a refusal gives the old state back.
+func TestFromTheFirstLookTheProjectIsMarkedAsRemovingAndAnyRefusalGivesTheStateBack(t *testing.T) {
+	r := newRemoveRig(t)
+	stateNow := func() string { e, _ := r.h.reg.Get("shyntr"); return e.State }
+	var inUseSaw, archiveSaw []string
+	r.rm.InUse = func(context.Context, string) ([]string, error) {
+		inUseSaw = append(inUseSaw, stateNow())
+		return nil, nil
+	}
+	r.arch.during = func() {
+		archiveSaw = append(archiveSaw, stateNow())
+		if raw, err := os.ReadFile(filepath.Join(r.h.cfg.RegistryDir, "projects.json")); err != nil || !strings.Contains(string(raw), `"removing"`) {
+			t.Errorf("the mark is not in the file the registry restarts from: %v %q", err, raw)
+		}
+	}
+	r.arch.err = errors.New("no")
+	if _, err := r.rm.Remove(context.Background(), "shyntr"); err == nil {
+		t.Fatal("a failed archive removed the project")
+	}
+	start := StateRegistered // the rig registers the project and clones it by hand
+	if s := stateNow(); s != start {
+		t.Errorf("after a refused removal the state is %q, want %q", s, start)
+	}
+	if len(inUseSaw) == 0 || inUseSaw[0] != StateRemoving || len(archiveSaw) != 1 || archiveSaw[0] != StateRemoving {
+		t.Errorf("the project was not marked at the first look: in use saw %v, the archive saw %v", inUseSaw, archiveSaw)
+	}
+	// a workspace that is there gives the state back too
+	r.arch.err = nil
+	r.rm.InUse = func(context.Context, string) ([]string, error) { return []string{"w1"}, nil }
+	if _, err := r.rm.Remove(context.Background(), "shyntr"); err == nil || err.Reason != ReasonWorkspacesExist || stateNow() != start {
+		t.Errorf("%v %q", err, stateNow())
+	}
+	// no workspace or agent can be made of a project that is being removed
+	r.rm.InUse = nil
+	r.arch.during = func() {
+		for _, to := range []string{StateSessionReady, StateCloning} {
+			if r.h.reg.SetState("shyntr", start, to) == nil {
+				t.Errorf("a project being removed moved to %s as if it were cloned", to)
+			}
+		}
+	}
+	if _, err := r.rm.Remove(context.Background(), "shyntr"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A workspace that is made after the first look and before the entry goes is seen by the last look, and nothing is removed.
+func TestAWorkspaceMadeWhileTheArchiveRunsStopsTheRemovalAtTheLastLook(t *testing.T) {
+	r := newRemoveRig(t)
+	calls := 0
+	r.rm.InUse = func(context.Context, string) ([]string, error) {
+		calls++
+		if calls >= 2 {
+			return []string{"late"}, nil
+		}
+		return nil, nil
+	}
+	if _, err := r.rm.Remove(context.Background(), "shyntr"); err == nil || err.Reason != ReasonWorkspacesExist {
+		t.Fatalf("%v", err)
+	}
+	if e, ok := r.h.reg.Get("shyntr"); !ok || e.State != StateRegistered {
+		t.Errorf("the entry: %v %+v", ok, e)
+	}
+	if _, serr := os.Lstat(r.dest()); serr != nil {
+		t.Error("the clone went")
+	}
+	if calls != 2 {
+		t.Errorf("InUse was asked %d times, want 2 (the first look and the last)", calls)
+	}
+}
+
+// After a restart in the middle the project is still marked, and the person can remove it (the mark is not a dead end).
+func TestAProjectLeftMarkedAsRemovingByARestartCanBeRemoved(t *testing.T) {
+	r := newRemoveRig(t)
+	if err := r.h.reg.SetState("shyntr", StateRegistered, StateRemoving); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.rm.Remove(context.Background(), "shyntr"); err != nil {
+		t.Fatalf("%v", err)
+	}
+	if _, ok := r.h.reg.Get("shyntr"); ok {
+		t.Error("the entry stayed")
+	}
+}
+
+// #2829 P2-2: a folder with nothing in it (a clone that never started) is no clone: it goes without an archive; a folder with something in it that is no clone is still archived or refused.
+func TestAnEmptyFolderOfTheProjectGoesWithoutAnArchive(t *testing.T) {
+	r := newRemoveRig(t)
+	if err := os.RemoveAll(r.dest()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(r.dest(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.rm.Remove(context.Background(), "shyntr"); err != nil {
+		t.Fatalf("%v", err)
+	}
+	if r.arch.called != 0 {
+		t.Errorf("an empty folder was archived (%d)", r.arch.called)
+	}
+	if _, serr := os.Lstat(r.dest()); serr == nil {
+		t.Error("the empty folder stayed")
+	}
+	r2 := newRemoveRig(t)
+	os.RemoveAll(r2.dest())
+	os.MkdirAll(r2.dest(), 0o755)
+	os.WriteFile(filepath.Join(r2.dest(), "x"), []byte("x"), 0o644)
+	r2.arch.err = errors.New("no")
+	if _, err := r2.rm.Remove(context.Background(), "shyntr"); err == nil || r2.arch.called != 1 {
+		t.Errorf("a folder with a file in it: %v, archive called %d", err, r2.arch.called)
+	}
+}
+
+// A link inside the clone's git directory is never followed or copied: the archive fails and nothing is removed.
+func TestALinkInTheClonesGitDirectoryFailsTheArchiveAndNothingIsRemoved(t *testing.T) {
+	r := newRemoveRig(t)
+	secret := filepath.Join(t.TempDir(), "secret")
+	os.WriteFile(secret, []byte("x"), 0o600)
+	if err := os.Symlink(secret, filepath.Join(r.dest(), ".git", "refs", "heads", "evil")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.rm.Remove(context.Background(), "shyntr"); err == nil || err.Reason != ReasonArchiveFailed {
+		t.Fatalf("%v", err)
+	}
+	if _, ok := r.h.reg.Get("shyntr"); !ok {
+		t.Error("the entry went")
+	}
+	if _, serr := os.Lstat(r.dest()); serr != nil {
+		t.Error("the clone went")
+	}
+}
+
+// An index split into a shared index is copied with it: the diff is the true one.
+func TestACloneWithASplitIndexIsArchivedWithItsTrueDiff(t *testing.T) {
+	r := newRemoveRig(t)
+	r.in(t, "update-index", "--split-index")
+	os.WriteFile(filepath.Join(r.dest(), "a.txt"), []byte("two\n"), 0o644)
+	r.in(t, "add", "a.txt")
+	os.WriteFile(filepath.Join(r.dest(), "a.txt"), []byte("three\n"), 0o644)
+	if _, err := r.rm.Remove(context.Background(), "shyntr"); err != nil {
+		t.Fatal(err)
+	}
+	if d := string(r.arch.files["worktree.diff"]); !strings.Contains(d, "+three") {
+		t.Errorf("the diff: %q", d)
+	}
+}

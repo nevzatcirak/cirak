@@ -40,7 +40,10 @@ type gitSession struct {
 	m    *Remover
 	dest string
 	home string
-	env  []string
+	// gitDir is Cirak's own git directory for the questions: its configuration and attributes are Cirak's (empty), and it reads the clone's objects, refs, index and stash log. Nothing the
+	// clone's .git/config or .git/info/attributes names (a clean, smudge or process filter, an fsmonitor, an include) is ever read, so no program of it can run (FIX-2800-2, #2829 P1-1).
+	gitDir string
+	env    []string
 }
 
 func (m *Remover) openSession(dest string) (*gitSession, error) {
@@ -53,7 +56,120 @@ func (m *Remover) openSession(dest string) (*gitSession, error) {
 		_ = os.RemoveAll(home) // Cirak's own temporary directory, created just above
 		return nil, err
 	}
-	return &gitSession{m: m, dest: dest, home: home, env: append(CloneEnv(home, gitConfig), "GIT_OPTIONAL_LOCKS=0")}, nil
+	s := &gitSession{m: m, dest: dest, home: home, env: append(CloneEnv(home, gitConfig), "GIT_OPTIONAL_LOCKS=0", "GIT_ATTR_SOURCE="+emptyTreeID)}
+	if s.gitDir, err = mirrorGitDir(dest, home); err != nil {
+		_ = os.RemoveAll(home)
+		return nil, err
+	}
+	return s, nil
+}
+
+// emptyTreeID is git's empty tree: as the attribute source it gives no attribute to any path (git 2.42 and newer; the clone's configuration, which could name a filter, is not read at all).
+const emptyTreeID = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+// The bounds of the copy of the clone's git directory: the index and the shared indexes are the largest, the refs the most numerous.
+const (
+	mirrorFileMax    = 512 << 20
+	mirrorEntriesMax = 200000
+	mirrorDepthMax   = 32
+)
+
+// mirrorGitDir makes Cirak's own git directory under home for the clone at dest: its own empty configuration and attributes, the clone's objects by an alternates line, and a copy of HEAD, the
+// index (and its shared indexes), packed-refs, shallow, refs/ and the log of the stash, each read through an os.Root and only as a regular file or directory (a link is not followed or copied).
+func mirrorGitDir(dest, home string) (string, error) {
+	gd := filepath.Join(home, "gitdir")
+	for _, d := range []string{"", "info", "objects", filepath.Join("objects", "info"), "refs", "logs"} {
+		if err := os.MkdirAll(filepath.Join(gd, d), 0o700); err != nil {
+			return "", err
+		}
+	}
+	for name, body := range map[string]string{
+		"config":                            "[core]\n\trepositoryformatversion = 0\n\tbare = false\n",
+		filepath.Join("info", "attributes"): "",
+		filepath.Join("objects", "info", "alternates"): filepath.Join(dest, ".git", "objects") + "\n",
+	} {
+		if err := os.WriteFile(filepath.Join(gd, name), []byte(body), 0o600); err != nil {
+			return "", err
+		}
+	}
+	root, err := os.OpenRoot(filepath.Join(dest, ".git"))
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	entries := 0
+	for _, f := range []string{"HEAD", "index", "packed-refs", "shallow", filepath.Join("logs", "refs", "stash")} {
+		if err := mirrorEntry(root, f, gd, &entries, 0); err != nil {
+			return "", err
+		}
+	}
+	if err := mirrorEntry(root, "refs", gd, &entries, 0); err != nil {
+		return "", err
+	}
+	if ds, err := fs.ReadDir(root.FS(), "."); err == nil {
+		for _, d := range ds {
+			if strings.HasPrefix(d.Name(), "sharedindex.") {
+				if err := mirrorEntry(root, d.Name(), gd, &entries, 0); err != nil {
+					return "", err
+				}
+			}
+		}
+	}
+	return gd, nil
+}
+
+// mirrorEntry copies rel (a regular file, or a directory with what is below it) from the clone's git directory to the same place under gd. A missing entry is nothing; a link, a device or
+// anything else is refused.
+func mirrorEntry(root *os.Root, rel, gd string, entries *int, depth int) error {
+	fi, err := root.Lstat(rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if *entries++; *entries > mirrorEntriesMax || depth > mirrorDepthMax {
+		return errArchive
+	}
+	dst := filepath.Join(gd, rel)
+	switch {
+	case fi.IsDir():
+		if err := os.MkdirAll(dst, 0o700); err != nil {
+			return err
+		}
+		ds, err := fs.ReadDir(root.FS(), rel)
+		if err != nil {
+			return err
+		}
+		for _, d := range ds {
+			if err := mirrorEntry(root, filepath.Join(rel, d.Name()), gd, entries, depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	case fi.Mode().IsRegular():
+		if fi.Size() > mirrorFileMax {
+			return errArchive
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return err
+		}
+		in, err := root.Open(rel)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		_, cerr := io.Copy(out, io.LimitReader(in, mirrorFileMax))
+		if err := out.Close(); cerr == nil {
+			cerr = err
+		}
+		return cerr
+	}
+	return errArchive
 }
 
 func (s *gitSession) close() { _ = os.RemoveAll(s.home) }
@@ -70,7 +186,7 @@ func (s *gitSession) bound(ctx context.Context) (context.Context, context.Cancel
 func (s *gitSession) ask(ctx context.Context, capture int, args ...string) ([]byte, bool) {
 	cctx, cancel := s.bound(ctx)
 	defer cancel()
-	res, err := s.m.run.Run(cctx, RunSpec{Argv: cloneGitArgv(s.dest, args...), Env: s.env, Dir: s.home, Capture: capture})
+	res, err := s.m.run.Run(cctx, RunSpec{Argv: cloneGitArgv(s.gitDir, s.dest, args...), Env: s.env, Dir: s.home, Capture: capture})
 	if err != nil || res.ExitCode != 0 {
 		return nil, false
 	}
@@ -81,7 +197,7 @@ func (s *gitSession) ask(ctx context.Context, capture int, args ...string) ([]by
 func (s *gitSession) stream(ctx context.Context, out io.Writer, in io.Reader, args ...string) bool {
 	cctx, cancel := s.bound(ctx)
 	defer cancel()
-	res, err := s.m.run.Run(cctx, RunSpec{Argv: cloneGitArgv(s.dest, args...), Env: s.env, Dir: s.home, Stdout: out, Stdin: in})
+	res, err := s.m.run.Run(cctx, RunSpec{Argv: cloneGitArgv(s.gitDir, s.dest, args...), Env: s.env, Dir: s.home, Stdout: out, Stdin: in})
 	return err == nil && res.ExitCode == 0
 }
 
@@ -178,7 +294,7 @@ func (m *Remover) verifyBundle(ctx context.Context, bundle string) error {
 
 // diff emits the tracked files' difference from HEAD (from the empty tree when there is no commit yet), in binary form, with no program of the clone's configuration run over it.
 func (s *gitSession) diff(ctx context.Context, emit ArchiveEmit) error {
-	args := []string{"diff", "--binary", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none"}
+	args := []string{"diff", "--binary", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"}
 	if _, ok := s.ask(ctx, 1, "rev-parse", "--verify", "--quiet", "HEAD"); ok {
 		args = append(args, "HEAD")
 	} else {

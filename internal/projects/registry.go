@@ -34,9 +34,11 @@ const (
 	StateCloneFailed  = "clone_failed"
 	StateSessionReady = "session_ready"
 	StatePaused       = "paused"
+	// StateRemoving is a project whose removal has begun (PROJECT-REMOVE, FIX-2800-2): no workspace, agent, fetch or clone of it starts, and the mark is in projects.json, so it holds after a restart.
+	StateRemoving = "removing"
 )
 
-var states = map[string]bool{StateRegistered: true, StateCloning: true, StateCloned: true, StateCloneFailed: true, StateSessionReady: true, StatePaused: true}
+var states = map[string]bool{StateRegistered: true, StateCloning: true, StateCloned: true, StateCloneFailed: true, StateSessionReady: true, StatePaused: true, StateRemoving: true}
 
 // Entry is one registered project: {name, remote: "<org>/<repo>", harnesses, trust_instructions, state, created_at}. It carries no path, no URL and no
 // credential: the clone directory is <clone_root>/<name> and the URL is built from the remote.

@@ -3,6 +3,7 @@ package projects
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -53,10 +54,40 @@ func NewRemover(cfg *Config, reg *Registry, run Runner) *Remover {
 	return &Remover{cfg: cfg, reg: reg, run: run, busy: map[string]bool{}}
 }
 
-// cloneGitArgv is a read of the clone's state, element by element: no hook, no fsmonitor, no optional lock, the git directory and the work tree named, nothing printed but what is asked.
-func cloneGitArgv(dest string, args ...string) []string {
-	return append([]string{"git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
-		"--git-dir=" + filepath.Join(dest, ".git"), "--work-tree=" + dest}, args...)
+// cloneGitArgv is a read of the clone's state through Cirak's own git directory (gitDir, see mirrorGitDir): no hook, no fsmonitor, no attributes file, no optional lock, the work tree named,
+// nothing printed but what is asked. The clone's own configuration is not read.
+func cloneGitArgv(gitDir, workTree string, args ...string) []string {
+	return append([]string{"git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.attributesFile=/dev/null", "-c", "core.untrackedCache=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+		"--git-dir=" + gitDir, "--work-tree=" + workTree}, args...)
+}
+
+// emptyFolder says dir is a folder with no entry in it.
+func emptyFolder(dir string) bool {
+	f, err := os.Open(dir)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	names, err := f.Readdirnames(1)
+	return err == io.EOF && len(names) == 0
+}
+
+// lookForWorkspaces refuses while the project has a workspace or an agent, and when that cannot be read (nothing is removed on a guess).
+func (m *Remover) lookForWorkspaces(ctx context.Context, name string) (RemoveResult, *Error) {
+	if m.InUse == nil {
+		return RemoveResult{}, nil
+	}
+	names, uerr := m.InUse(ctx, name)
+	if uerr != nil {
+		return RemoveResult{}, fail("INTERNAL", "workspaces_unread", "the workspaces of the project could not be read")
+	}
+	if len(names) > 0 {
+		if len(names) > maxRemoveNames {
+			names = names[:maxRemoveNames]
+		}
+		return RemoveResult{Names: names}, fail("CONFLICT", ReasonWorkspacesExist, "the project still has workspaces or agents: archive or remove them first")
+	}
+	return RemoveResult{}, nil
 }
 
 // Remove takes the project off the list. It never starts a clone and never removes a workspace.
@@ -80,17 +111,21 @@ func (m *Remover) Remove(ctx context.Context, name string) (RemoveResult, *Error
 	if e.State == StateCloning {
 		return RemoveResult{}, fail("CONFLICT", ReasonProjectBusy, "the project is being cloned")
 	}
-	if m.InUse != nil {
-		names, uerr := m.InUse(ctx, name)
-		if uerr != nil { // what the project holds could not be read: nothing is removed on a guess
-			return RemoveResult{}, fail("INTERNAL", "workspaces_unread", "the workspaces of the project could not be read")
+	// From the first look the project is marked as being removed (persisted, so a restart in the middle keeps it): no workspace, agent, fetch or clone of it starts meanwhile. Any refusal
+	// below gives the state back; a mark a restart left is resumed.
+	prev, removed := e.State, false
+	if prev != StateRemoving {
+		if err := m.reg.SetState(name, prev, StateRemoving); err != nil {
+			return RemoveResult{}, fail("INTERNAL", "store", "the Bridge could not write its state")
 		}
-		if len(names) > 0 {
-			if len(names) > maxRemoveNames {
-				names = names[:maxRemoveNames]
+		defer func() {
+			if !removed {
+				_ = m.reg.SetState(name, StateRemoving, prev)
 			}
-			return RemoveResult{Names: names}, fail("CONFLICT", ReasonWorkspacesExist, "the project still has workspaces or agents: archive or remove them first")
-		}
+		}()
+	}
+	if res, ferr := m.lookForWorkspaces(ctx, name); ferr != nil {
+		return res, ferr
 	}
 	if !m.reg.Writable() { // a reader changes nothing, so it archives nothing either
 		return RemoveResult{}, fail("INTERNAL", "store", "the Bridge could not write its state")
@@ -103,6 +138,8 @@ func (m *Remover) Remove(ctx context.Context, name string) (RemoveResult, *Error
 		switch {
 		case !fi.IsDir(): // a link or a file is not a clone: never followed, never removed
 			return RemoveResult{}, fail("CONFLICT", ReasonArchiveFailed, "the project's folder is not a clone: nothing was removed")
+		case emptyFolder(dest): // a folder with nothing in it (what a clone that never started leaves) holds nothing to keep: it goes without an archive (#2829 P2-2)
+			goto last
 		case m.Archive == nil:
 			return RemoveResult{}, fail("FORBIDDEN", ReasonArchiveUnavailable, "there is nowhere to archive the clone: nothing was removed")
 		}
@@ -114,6 +151,11 @@ func (m *Remover) Remove(ctx context.Context, name string) (RemoveResult, *Error
 			return RemoveResult{}, fail("INTERNAL", ReasonArchiveFailed, "the clone could not be archived: nothing was removed")
 		}
 	}
+last:
+	// the last look: a workspace made while the archive ran (or since the first look) is there now
+	if res, ferr := m.lookForWorkspaces(ctx, name); ferr != nil {
+		return res, ferr
+	}
 	if err := m.reg.Remove(name); err != nil {
 		switch {
 		case errors.Is(err, ErrProjectUnknown):
@@ -123,6 +165,7 @@ func (m *Remover) Remove(ctx context.Context, name string) (RemoveResult, *Error
 		}
 		return RemoveResult{}, fail("INTERNAL", "store", "the Bridge could not write its state")
 	}
+	removed = true
 	if m.Forget != nil {
 		m.Forget(name)
 	}
