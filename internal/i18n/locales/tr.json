@@ -311,7 +311,6 @@
  "proj.idle.hour": "Bir saat",
  "proj.moreAgents": "{0} ajan daha listelenmedi.",
  "proj.right.working": "Çalışıyor",
- "proj.right.done": "Bitti",
  "proj.archive.stopFirst": "Önce çalışma alanını durdurun.",
  "proj.ws.creating": "oluşturuluyor",
  "proj.ws.running": "çalışıyor",
@@ -391,5 +390,26 @@
  "agent.whyName": "Neden {0}?",
  "agent.say.h": "Chat'ten ona bir iş verin",
  "agent.say": "{0} projesinde {1} ajanından ilk işine başlamasını iste.",
- "ws.stopWorkspace": "Çalışma alanını durdur"
+ "ws.stopWorkspace": "Çalışma alanını durdur",
+ "proj.noJob": "Henüz iş yok",
+ "proj.kind.agent": "Ajan",
+ "proj.right.never": "Henüz çalışmadı",
+ "proj.ws.awake": "Açık, şu an hiçbir ajan çalışmıyor",
+ "proj.ws.works1": "{0} şimdi çalışıyor",
+ "proj.ws.works2": "{0} ve {1} şimdi çalışıyor",
+ "proj.ws.worksN": {
+  "one": "{n} ajan şimdi çalışıyor",
+  "other": "{n} ajan şimdi çalışıyor"
+ },
+ "proj.ws.asleepToday": "Bugünden beri uykuda",
+ "proj.ws.asleepDays": {
+  "one": "{n} gündür uykuda",
+  "other": "{n} gündür uykuda"
+ },
+ "proj.cleanup": "Temizlik",
+ "proj.cleanup.n": {
+  "one": "7 gündür çalışmayan {n} ajan",
+  "other": "7 gündür çalışmayan {n} ajan"
+ },
+ "proj.archived": "Arşivlenen ajanlar"
 }

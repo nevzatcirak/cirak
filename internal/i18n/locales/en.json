@@ -311,7 +311,6 @@
  "proj.idle.hour": "an hour",
  "proj.moreAgents": "{0} more agents are not listed.",
  "proj.right.working": "Working",
- "proj.right.done": "Done",
  "proj.archive.stopFirst": "Stop the workspace first.",
  "proj.ws.creating": "creating",
  "proj.ws.running": "running",
@@ -391,5 +390,26 @@
  "agent.whyName": "Why {0}?",
  "agent.say.h": "Give it a job from Chat",
  "agent.say": "In {0}, ask {1} to start on a first job.",
- "ws.stopWorkspace": "Stop the workspace"
+ "ws.stopWorkspace": "Stop the workspace",
+ "proj.noJob": "No job yet",
+ "proj.kind.agent": "Agent",
+ "proj.right.never": "No run yet",
+ "proj.ws.awake": "Awake, no agent works now",
+ "proj.ws.works1": "{0} works now",
+ "proj.ws.works2": "{0} and {1} work now",
+ "proj.ws.worksN": {
+  "one": "{n} agent works now",
+  "other": "{n} agents work now"
+ },
+ "proj.ws.asleepToday": "Asleep since today",
+ "proj.ws.asleepDays": {
+  "one": "Asleep for {n} day",
+  "other": "Asleep for {n} days"
+ },
+ "proj.cleanup": "Clean up",
+ "proj.cleanup.n": {
+  "one": "{n} agent not used for 7 days",
+  "other": "{n} agents not used for 7 days"
+ },
+ "proj.archived": "Archived agents"
 }

@@ -87,7 +87,7 @@ func TestFit4AProjectIsRowsThatOpenTheAgentWithTheirWordAtTheRight(t *testing.T)
 	b := fitGet(fitHandler(), "/projects/cirak")
 	for _, want := range []string{
 		`<a class="arow arow--on" href="/projects/cirak/login-keycloak/kindi">`, `<span class="sname">Kindi</span><span class="akind" lang="en">Security</span><span class="label">Testing sign-in with Keycloak</span></span><span class="sval">14 min</span></a>`,
-		`<span class="sname">Sinan</span><span class="akind" lang="en">Architecture</span><span class="label">Designed the sign-out</span></span><span class="sval">Done</span></a>`,
+		`<span class="sname">Sinan</span><span class="akind" lang="en">Architecture</span><span class="label">Designed the sign-out</span></span><span class="sval">Today</span></a>`,
 		`data-act="stop" data-ws="ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"`, `data-act="start" data-ws="ws_bbbbbbbbbbbbbbbbbbbbbbbbbb"`,
 	} {
 		if !strings.Contains(b, want) {
@@ -103,7 +103,7 @@ func TestFit4AProjectIsRowsThatOpenTheAgentWithTheirWordAtTheRight(t *testing.T)
 		t.Error("a chip stands beside a Start or Stop button")
 	}
 	// Start and Stop stand in the head of their workspace, at the right of its name
-	if !regexp.MustCompile(`(?s)<h2>stuck-worker</h2><span class="ws-tools">.*?data-act="start"`).MatchString(b) {
+	if !regexp.MustCompile(`(?s)<h2>stuck-worker</h2>(<span class="label ws-state">[^<]*</span>)?<span class="ws-tools">.*?data-act="start"`).MatchString(b) {
 		t.Error("Start is not at the right of the workspace's name")
 	}
 }

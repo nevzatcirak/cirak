@@ -28,8 +28,8 @@ func TestTheProjectPageListsItsWorkspacesWithTheirAgentsBranchesAndLastRun(t *te
 		t.Fatalf("%d", w.Code)
 	}
 	for _, want := range []string{"Workspaces", `<h2>main</h2>`, `<h2>b</h2>`, "Nothing is lost; it starts again",
-		`<span class="sname">A2</span></span><span class="sval">Working</span>`,
-		`<span class="sname">Main</span></span><span class="sval">Idle</span>`, "No agent yet."} {
+		`<span class="sname">A2</span><span class="akind">Agent</span><span class="label">No job yet</span></span><span class="sval">Working</span>`, // PROJECT-PAGE: an old name's kind, the job or "No job yet"
+		`<span class="sname">Main</span><span class="akind">Agent</span><span class="label">No job yet</span></span><span class="sval">No run yet</span>`, "No agent yet."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -147,7 +147,7 @@ func TestTheProjectPageSaysTheNamesAndGivesTheCraftsGlossOnce(t *testing.T) {
 	for _, want := range []string{
 		`<span class="sname">Nightingale</span><span class="akind" lang="en">Pages and charts</span>`,
 		`<span class="sname">Cezeri-2</span><span class="akind" lang="en">Infrastructure</span>`,
-		`<span class="sname">Login-keycloak</span></span>`, `<span class="sname">Main</span></span>`} {
+		`<span class="sname">Login-keycloak</span><span class="akind">Agent</span>`, `<span class="sname">Main</span><span class="akind">Agent</span>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}

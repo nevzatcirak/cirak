@@ -74,6 +74,12 @@ type projAgentView struct {
 	Display, Quiet string
 	// Kind (AGENT-PAGE item 4) is the craft's gloss beside the name, capital first ("Security"); "" for a name that is not a craft's. The line under the name is then the job only.
 	Kind string
+	// KindOwn (PROJECT-PAGE) says Kind is the page's own word ("Agent" for an old name such as bir), not a craft's English gloss: no lang="en" on it.
+	KindOwn bool
+	// lastRun and inProject (PROJECT-PAGE): when the agent last ran (zero: not known) and whether it has a directory of its own (it can be archived); read by the workspace's words and the clean-up count.
+	lastRun   time.Time
+	ownDir    bool
+	isRunning bool
 	// Archive (AGENT-ARCHIVE-BTN) is what the Archive column says: "button" (a stopped workspace, an agent of its own directory), or a sentence; "" when the column is not shown.
 	Archive string
 	// Href (CONSOLE-S4) is the address of the agent's own page.
@@ -85,6 +91,7 @@ type projAgentView struct {
 
 type projWSView struct {
 	Name, State string
+	StateWords  string  // PROJECT-PAGE: "Kindi works now", "Asleep for 2 days"; "" for a state that has none (the chip then says it)
 	StopNote    string  // CONSOLE-FIT-9: "Stopped after an hour without work. Nothing is lost." when the source knows the reason
 	WID         string  // the workspace ID when of its shape
 	Acts        *wsActs // CONSOLE-S3b: Stop or Start, the buttons and routes of the Workspaces page
@@ -144,7 +151,14 @@ func projectWorkspaceViews(l i18n.Lang, rows []ProjectWorkspaceRow, archiveOn bo
 			av.FaceSrc, av.Letter = agentFace(a.Name)
 			av.Display = displayName(a.Name)
 			av.Quiet = cleanJobTitle(a.Title)
+			if av.Quiet == "" {
+				av.Quiet = l.T("proj.noJob")
+			}
 			av.Kind = displayName(av.Gloss)
+			if av.Kind == "" { // an old name (bir, iki): its letter and "Agent"
+				av.Kind, av.KindOwn = l.T("proj.kind.agent"), true
+			}
+			av.lastRun, av.ownDir, av.isRunning = a.LastRun, a.Directory != "/work", a.Running
 			av.State = "Idle"
 			if a.Running {
 				av.Running, av.State = "running", "Running"
@@ -158,10 +172,10 @@ func projectWorkspaceViews(l i18n.Lang, rows []ProjectWorkspaceRow, archiveOn bo
 				if w := runWords(l, a.RunStarted, now); w != "" {
 					av.Right = w
 				}
-			case !a.LastRun.IsZero() && a.LastRun.UTC().Format("2006-01-02") == now.UTC().Format("2006-01-02"):
-				av.Right = l.T("proj.right.done")
+			case !a.LastRun.IsZero():
+				av.Right = dayWord(l, a.LastRun, now) // PROJECT-PAGE: when it last worked ("Today", "28 Dec")
 			default:
-				av.Right = l.T("state.idle")
+				av.Right = l.T("proj.right.never")
 			}
 			switch {
 			case !v.Arch:
@@ -178,9 +192,68 @@ func projectWorkspaceViews(l i18n.Lang, rows []ProjectWorkspaceRow, archiveOn bo
 			v.HasArch = v.HasArch || a.Archive != ""
 		}
 		runningFirst(v.Agents)
+		v.StateWords = workspaceWords(l, state, v.Agents, now)
 		out = append(out, v)
 	}
 	return out
+}
+
+// workspaceWords is a workspace's state in words (PROJECT-PAGE, G-Project): who works in a running one ("Kindi works now", "Kindi and Hopper work now", "3 agents work now", or "Awake, no
+// agent works now"), and since when a stopped or dormant one sleeps, by the newest run of its agents and the page's clock in UTC ("Asleep since today", "Asleep for 2 days", "Asleep" when
+// no run is known). "" for any other state: its chip says it.
+func workspaceWords(l i18n.Lang, state string, agents []projAgentView, now time.Time) string {
+	switch state {
+	case "running":
+		var names []string
+		for _, a := range agents {
+			if a.isRunning {
+				names = append(names, a.Display)
+			}
+		}
+		switch len(names) {
+		case 0:
+			return l.T("proj.ws.awake")
+		case 1:
+			return l.T("proj.ws.works1", names[0])
+		case 2:
+			return l.T("proj.ws.works2", names[0], names[1])
+		}
+		return l.N("proj.ws.worksN", len(names))
+	case "stopped", "dormant":
+		var newest time.Time
+		for _, a := range agents {
+			if a.lastRun.After(newest) {
+				newest = a.lastRun
+			}
+		}
+		if newest.IsZero() {
+			return l.T("state.asleep")
+		}
+		t, n := newest.UTC(), now.UTC()
+		days := int(time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, time.UTC).Sub(time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)).Hours() / 24)
+		if days < 1 {
+			return l.T("proj.ws.asleepToday")
+		}
+		return l.N("proj.ws.asleepDays", days)
+	}
+	return ""
+}
+
+// cleanupAfter is how long an agent has not worked before the project's "Clean up" row counts it (D213).
+const cleanupAfter = 7 * 24 * time.Hour
+
+// cleanupCount is the agents of the project that could be cleaned up: not working, with a directory of their own (the one agent of a workspace made before agents is not archived), and
+// last run 7 days ago or more (an agent with no run known is not counted: its age is not known).
+func cleanupCount(ws []projWSView, now time.Time) int {
+	n := 0
+	for _, w := range ws {
+		for _, a := range w.Agents {
+			if !a.isRunning && a.ownDir && !a.lastRun.IsZero() && now.Sub(a.lastRun) >= cleanupAfter {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // displayNames are the names of the desk's list that are two words: the id stays `katipcelebi`, the page says "Katip Çelebi" (CONSOLE-S4, the desk's look at Home).

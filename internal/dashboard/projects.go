@@ -48,6 +48,8 @@ type ProjectPageRow struct {
 	// Held (CONSOLE-LIVE-28) is how many workspaces and agents the project holds, counted without reading any of them (no transcript, no daemon): what the Projects list says, because the list
 	// never reads a workspace's rows. nil: the source does not say, and a row with no Workspaces reads "No workspace yet".
 	Held *ProjectHeld
+	// Archived (PROJECT-PAGE) is how many agents of the project are archived; nil: the source does not tell, and the page has no row for them.
+	Archived *int
 }
 
 // ProjectHeld is what a project holds, as numbers.
@@ -120,6 +122,8 @@ type projOne struct {
 	Workspaces          []projWSView // SHARE-2: the project's workspaces with their agents
 	Summary             string       // CONSOLE-FIT-4: the Limits row's value ("2 GB, 2 cores")
 	Counts              string       // CONSOLE-S3: "2 workspaces, 4 agents, 1 running"
+	Cleanup             string       // PROJECT-PAGE: "2 agents not used for 7 days"; "" when none (no row)
+	Archived            string       // PROJECT-PAGE: the number of archived agents; "" when the source does not tell
 }
 
 type projPage struct {
@@ -282,6 +286,12 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 						}
 					}
 					o.Counts = projectCounts(l, o.Workspaces)
+					if n := cleanupCount(o.Workspaces, d.now()); n > 0 {
+						o.Cleanup = l.N("proj.cleanup.n", n)
+					}
+					if row.Archived != nil && *row.Archived >= 0 {
+						o.Archived = strconv.Itoa(*row.Archived)
+					}
 					v.WsScript = d.attachWorkspaceControls(r.Context(), l, o.Workspaces)
 					for _, w := range o.Workspaces {
 						for _, a := range w.Agents {
@@ -382,10 +392,10 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 <h1 id="h-main">{{.One.Name}}</h1>
 <p class="label pj-sub">{{.One.Counts}}{{if and .One.Counts .One.Remote}} · {{end}}{{.One.Remote}}{{if .One.State}} · {{.One.State}}{{end}}</p>
 {{range .One.Workspaces}}<section class="ws" aria-label="{{.Name}}">
-<div class="ws-head"><h2>{{.Name}}</h2>{{if and (ne .State "running") (ne .State "stopped")}}<span class="chip">{{.State}}</span>{{end}}<span class="ws-tools">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">{{t $.Lang "ws.editor"}}</a>{{end}}{{template "wsacts" .Acts}}</span></div>
+<div class="ws-head"><h2>{{.Name}}</h2>{{if .StateWords}}<span class="label ws-state">{{.StateWords}}</span>{{else if and (ne .State "running") (ne .State "stopped")}}<span class="chip">{{.State}}</span>{{end}}<span class="ws-tools">{{template "wsacts" .Acts}}</span></div>
 {{if eq .State "stopped"}}<p class="label">{{if .StopNote}}{{.StopNote}}{{else}}{{t $.Lang "proj.stoppedNote"}}{{end}}</p>{{end}}
 <ul class="arows" aria-label="{{t $.Lang "proj.agentsOf" .Name}}">
-{{range .Agents}}<li><a class="arow{{if eq .State "Running"}} arow--on{{end}}{{if .Ask}} arow--ask{{end}}" href="{{.Href}}{{if .Ask}}?tab=changes{{end}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><span class="sname">{{.Display}}</span>{{with .Kind}}<span class="akind" lang="en">{{.}}</span>{{end}}{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span><span class="sval">{{.Right}}</span></a></li>
+{{range .Agents}}<li><a class="arow{{if eq .State "Running"}} arow--on{{end}}{{if .Ask}} arow--ask{{end}}" href="{{.Href}}{{if .Ask}}?tab=changes{{end}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><span class="sname">{{.Display}}</span>{{if .Kind}}<span class="akind"{{if not .KindOwn}} lang="en"{{end}}>{{.Kind}}</span>{{end}}{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span><span class="sval">{{.Right}}</span></a></li>
 {{else}}<li class="arow"><span class="label">{{t $.Lang "proj.noAgent"}}</span></li>
 {{end}}</ul>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
@@ -398,6 +408,10 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 <p class="label" data-arch-out role="status" aria-live="polite"></p>
 <noscript><p class="label">{{t $.Lang "proj.needsScript.button"}}</p></noscript></details>{{else if .Archive}}<p class="label">{{.Display}}: {{.Archive}}</p>{{end}}{{end}}</details>{{end}}
 </section>
+{{end}}{{if or .One.Cleanup .One.Archived}}<ul class="srows pj-more">
+{{with .One.Cleanup}}<li><div class="srow pj-cleanup"><span class="sname">{{t $.Lang "proj.cleanup"}}</span><span class="sval">{{.}}</span></div></li>
+{{end}}{{with .One.Archived}}<li><div class="srow pj-archived"><span class="sname">{{t $.Lang "proj.archived"}}</span><span class="sval">{{.}}</span></div></li>
+{{end}}</ul>
 {{end}}{{if .ArchScript}}<details class="aterms"><summary>{{t $.Lang "proj.arch.terms.h"}}</summary><p class="label" id="pl-archive-terms">{{t $.Lang "proj.arch.terms"}}</p></details>
 {{end}}<details class="drow limits"><summary><span class="sname">{{t $.Lang "proj.limits"}}</span><span class="sval">{{.One.Summary}}</span></summary>
 <p class="label">{{t $.Lang "proj.limits.all"}}{{if .Template}}{{t $.Lang "proj.limits.tpl"}} <code>{{.Template}}</code>{{end}}.</p>

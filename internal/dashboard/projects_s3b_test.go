@@ -72,7 +72,7 @@ func TestS3bNamesHaveACapitalAndTheOneThatWorksStandsFirstInGreen(t *testing.T) 
 	if k < 0 || s < 0 || k > s {
 		t.Errorf("the agent that works (Kindi, %d) does not stand before the idle one (Sinan, %d)", k, s)
 	}
-	if !strings.Contains(body, `<a class="arow arow--on" href="/projects/api/login-keycloak/kindi">`) || !strings.Contains(body, `<span class="sval">Idle</span>`) || strings.Contains(body, "Running</") {
+	if !strings.Contains(body, `<a class="arow arow--on" href="/projects/api/login-keycloak/kindi">`) || !strings.Contains(body, `<span class="sval">No run yet</span>`) || strings.Contains(body, "Running</") {
 		t.Error("the working agent is not marked and the idle one is not quiet")
 	}
 	if strings.Count(body, `arow--on`) != 1 {
@@ -171,11 +171,9 @@ func TestS3bTheEditorLinkIsDrawnOnlyWhereItIsOnAndTheWorkspaceRuns(t *testing.T)
 	}}}
 	link := func(id string) (string, bool) { return "https://code.example/w/" + id + "/?folder=%2Fwork", true }
 	body := getProjectsWith(t, s3bModel(), Options{Workspaces: ws, WorkspaceCodeLink: link}, "/projects/api")
-	if !strings.Contains(body, `<a class="btn" href="https://code.example/w/`+wsA+`/?folder=%2Fwork" rel="noopener">Open in VS Code</a>`) {
-		t.Error("a running workspace has no editor link")
-	}
-	if strings.Contains(body, "/w/"+wsB) || strings.Count(body, "Open in VS Code") != 1 {
-		t.Error("a stopped workspace has an editor link")
+	// PROJECT-PAGE (#2722, G-Project): a workspace's head has one button, its Start or Stop; the editor is on the agent's page
+	if strings.Contains(body, "Open in VS Code") || strings.Contains(body, "/w/"+wsA) {
+		t.Error("the project page draws the editor beside the workspace's button")
 	}
 	if b := getProjectsWith(t, s3bModel(), Options{Workspaces: ws}, "/projects/api"); strings.Contains(b, "Open in VS Code") {
 		t.Error("the link is drawn where the editor is not switched on")
