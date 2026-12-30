@@ -118,3 +118,13 @@ func init() {
 		fit8Row{fit8Desk, "main.machines", "max-width", "calc(1184px + 2 * var(--side))", "E-Machines: content at most 1184px with 48px edges"},
 	)
 }
+
+// The memory bar is drawn in the primary colour in both engines' pseudo-elements (a default would be green).
+func TestTheMemoryBarIsPrimaryInBothEngines(t *testing.T) {
+	css := v3CSS(t)
+	for _, w := range []string{".mbar::-webkit-progress-value { background: var(--primary); }", ".mbar::-moz-progress-bar { background: var(--primary); }"} {
+		if !strings.Contains(css, w) {
+			t.Errorf("stylesheet lacks %q", w)
+		}
+	}
+}
