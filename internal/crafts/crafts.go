@@ -40,6 +40,19 @@ var List = []Craft{
 	{"gauss", "statistics", []string{"statistics", "stats", "estimate", "probability"}},
 }
 
+// WhyKey is the catalogue key of the sentences that say who a craft was named after and why the work carries the name (NAMES-WHY, D212): "craft.why.<name>", also for a numbered
+// name (`demirci-2` reads `demirci`); "" for any other name. The texts are in the console's catalogue (internal/i18n), English and Turkish, and a test holds that every name has both.
+func WhyKey(name string) string {
+	if Gloss(name) == "" {
+		return ""
+	}
+	base := name
+	if i := strings.LastIndexByte(name, '-'); i > 0 {
+		base = name[:i]
+	}
+	return "craft.why." + base
+}
+
 // Gloss is the gloss of a craft name, also of a numbered one (`demirci-2`); "" for any other name.
 func Gloss(name string) string {
 	base := name
