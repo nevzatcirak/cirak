@@ -97,7 +97,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{range .Home.Last}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span><span class="hrow-quiet">{{.Quiet}}</span></span><time class="hrow-when" datetime="{{.WhenISO}}" data-loc="day">{{.When}}</time></a></li>
 {{end}}</ul></section>{{end}}{{if .Home.Ready}}<section aria-labelledby="h-ready"><h2 id="h-ready" class="home-h">Ready to go on</h2><ul class="hrows">
 {{range .Home.Ready}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span><span class="hrow-quiet">{{.Quiet}}</span></span><span class="hrow-when">{{.When}}</span></a></li>
-{{end}}</ul></section>{{end}}</div>{{end}}</div>
+{{end}}</ul>{{if .Home.ReadyMore}}<p class="label home-more">{{.Home.ReadyMore}} more are ready.</p>{{end}}</section>{{end}}</div>{{end}}</div>
 {{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
 {{end}}</section>{{else}}<section aria-labelledby="h-main" class="cards home{{if and .Home.Needs (or .Home.Working .Home.Finished)}} home--two{{end}}">
 <h1 id="h-main">{{with .Home.Heading}}{{.}}{{else}}Overview{{end}}</h1>
