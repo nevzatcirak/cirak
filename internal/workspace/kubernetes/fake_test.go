@@ -269,6 +269,12 @@ func (f *fakeAPI) serveExec(w http.ResponseWriter, r *http.Request, pod string) 
 		http.Error(w, "not a websocket", http.StatusBadRequest)
 		return
 	}
+	// the kubelet's exec route declares no media type, so go-restful (v3.14 matchesAccept) routes it only for an Accept of */* (or none) and answers 406 to anything
+	// else; the API server passes that answer back (task #2623: the kind job's exec was 406 with Accept: application/json)
+	if acc := r.Header.Get("Accept"); acc != "" && !strings.Contains(acc, "*/*") {
+		http.Error(w, "SECRET-API-WORDS not acceptable", http.StatusNotAcceptable)
+		return
+	}
 	q := r.URL.Query()
 	if q.Get("container") != "workspace" || q.Get("stdout") != "true" || q.Get("stderr") != "true" || q.Has("stdin") || q.Has("tty") {
 		http.Error(w, "SECRET-API-WORDS bad exec", http.StatusBadRequest)

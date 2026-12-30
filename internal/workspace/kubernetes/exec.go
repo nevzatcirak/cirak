@@ -60,6 +60,9 @@ func (c *Client) exec(ctx context.Context, pod, container string, argv []string,
 		return -1, err
 	}
 	key := base64.StdEncoding.EncodeToString(k[:])
+	// the kubelet's exec route declares no media type: go-restful routes it only for an Accept of */*, and answers 406 to application/json, which the API server
+	// passes back (task #2623, found by the kind job). The stream is not JSON; the status frame on channel 3 is read as JSON whatever the header says.
+	req.Header.Set("Accept", "*/*")
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "websocket")
 	req.Header.Set("Sec-WebSocket-Version", "13")
