@@ -326,9 +326,14 @@ func (f *fakeAPI) serveExec(w http.ResponseWriter, r *http.Request, pod string) 
 	if ping {
 		serverFrame(rw.Writer, true, opPing, []byte("hi"), false)
 	}
-	send := func(ch byte, s string) {
+	var send func(ch byte, s string)
+	send = func(ch byte, s string) {
 		if s == "" {
 			return
+		}
+		for len(s) > frameMax-1 { // the API server sends a long output in pieces, each a message of its channel
+			send(ch, s[:frameMax-1])
+			s = s[frameMax-1:]
 		}
 		msg := append([]byte{ch}, s...)
 		if frag && len(msg) > 2 {

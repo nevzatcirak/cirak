@@ -330,6 +330,26 @@ func kindClaude(ctx context.Context, t *testing.T, p *Provider, id workspace.ID,
 	if empty, _ := c.GroupEmpty(); empty {
 		t.Fatal("a run that left a process has an empty group")
 	}
+	step("history: the Bridge reads the claim's CLI directory through the read-only mount, and nothing can write there (K8S-7a; before the stop: the wrapper is in the pod's home, which a start makes anew)")
+	var o bytes.Buffer
+	if code, err := p.Exec(ctx, id, []string{"sh", "-c", "mkdir -p " + ClaudeDir + "/projects/-work && printf 'line one\\nline two\\n' > " + ClaudeDir + "/projects/-work/s.jsonl"}, &o, &o); err != nil || code != 0 {
+		t.Fatalf("the transcript: exit %d %v %q", code, err, o.String())
+	}
+	tr, err := p.HistoryTree(ctx, id)
+	found := false
+	for _, e := range tr.Entries {
+		found = found || e.Path == HistoryDir+"/claude/projects/-work/s.jsonl" && e.Mode.IsRegular()
+	}
+	if err != nil || !tr.Complete || !found {
+		t.Fatalf("the snapshot: %v %v %d entries", err, tr.Complete, len(tr.Entries))
+	}
+	if b, err := p.HistoryRead(ctx, id, "claude/projects/-work/s.jsonl", 5, 8); err != nil || string(b) != "one\nline" {
+		t.Fatalf("the read: %q %v", b, err)
+	}
+	o.Reset()
+	if code, err := p.Exec(ctx, id, []string{"touch", HistoryDir + "/claude/written"}, &o, &o); err != nil || code == 0 {
+		t.Fatalf("a write under the history mount: exit %d %v", code, err)
+	}
 	step("claude: the CLI's directory is the claim's: it stays over a stop and a start")
 	if err := p.Stop(ctx, id); err != nil {
 		t.Fatal(err)
@@ -337,7 +357,7 @@ func kindClaude(ctx context.Context, t *testing.T, p *Provider, id workspace.ID,
 	if err := p.Start(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	var o bytes.Buffer
+	o.Reset()
 	if code, err := p.Exec(ctx, id, []string{"ls", ClaudeDir + "/kept", "/work/proof", "/work/coder/README"}, &o, &o); err != nil || code != 0 {
 		t.Fatalf("after a stop and a start: exit %d %v %q", code, err, o.String())
 	}

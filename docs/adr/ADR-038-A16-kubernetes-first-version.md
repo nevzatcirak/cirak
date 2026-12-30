@@ -278,6 +278,23 @@ first full way in kind is K8S-6.
   `/work/coder`, a run there proven by the witness, a run that leaves a process outside its group **not** proven, and the seeded tree, the CLI's directory and `/work` kept over a
   stop and a start.
 
+### As built: K8S-7a (task #2684)
+
+The first slice of K8S-7: a bounded, read-only way to the history of a session on Kubernetes. The harness reads `<state>/<id>/claude` on the Bridge's host, which is empty for a
+Kubernetes workspace; its CLI's directory and work tree live in the claim.
+
+- The workspace container mounts the whole claim a second time, read-only, at `/cirak/history` (`HistoryDir`). The kernel refuses any write there, whatever runs.
+- Two read commands of the wrapper, run through `pods/exec` in the running workspace container, only under that mount:
+  - `cirak-ws-run tree <root>...`: at most four roots; one quoted line per entry (mode, dev, ino, mtime in ns); links listed, never followed; depth 8, 20000 entries; a last line
+    `end complete` or `end truncated`; a missing root is said, an entry that goes away while the tree is read is left out, any other error fails the whole snapshot.
+  - `cirak-ws-run read <root> <rel> <offset> <max>`: at most 4 MiB of one regular file, opened inside the root (`os.Root`, `O_NOFOLLOW`); a link, a directory, a pipe or a
+    device is refused before a byte is read.
+- `Provider.HistoryTree` and `Provider.HistoryRead` read them back, each bounded (8 MiB of snapshot; the asked bytes of a read). A path outside `claude/` and `work/` is refused
+  before an exec; an answer that is not a whole snapshot of the two trees is no answer.
+
+Not yet (later slices): the harness's discovery and transcript reads over these two calls (slice b); a stopped workspace's history, which has no pod (slice b or c); the console's
+workspace pages, publishing, Archive and Delete for this provider (slices c to e).
+
 ## 8. Design questions
 
 - **DQ-K8S-1 (base).** D83 item 3 makes workspaces Agent Sandbox objects. Recommended: plain Pods with a PVC for the first version, Agent Sandbox as a later provider when a warm pool,
