@@ -46,7 +46,15 @@ cp .env.example .env && ${EDITOR:-vi} .env    # the image (pinned by digest), yo
 docker compose -f compose.filtered.yaml up -d
 ```
 
-The first start writes the configuration, a connector token and a certificate once; `docker compose -f compose.filtered.yaml logs cirak-init` says what to do next. **The console** is on your own machine, `https://localhost:8444` (the host's loopback only; your browser warns once about the certificate the first start made): `docker compose -f compose.filtered.yaml logs cirak-console` shows the one-time setup code, and you set your own password with it. Workspaces need a rootless Docker daemon (a second compose file adds them). Read [Cirak in a container](docs/deploy/CIRAK_CONTAINER.md) first: what it is, what a broken Cirak can reach, how to **upgrade** (a new image; `cirak upgrade` inside a container says so) and the way back.
+The first start writes the configuration, a connector token and a certificate once; `docker compose -f compose.filtered.yaml logs cirak-init` says what to do next. **The console** is on your own machine, `https://localhost:8444` (the host's loopback only; your browser warns once about the certificate the first start made): `docker compose -f compose.filtered.yaml logs cirak-console` shows the one-time setup code, and you set your own password with it. **With workspaces** (they need a rootless Docker daemon of their own, a state tree and a templates file) one script does the preparing, shows its plan and asks once, and can be run again; you download it beside the compose files, **read it**, and run it (nothing is piped into a shell):
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/nevzatcirak/cirak/TAG/deploy/cirak-container/compose.workspaces.yaml -O https://raw.githubusercontent.com/nevzatcirak/cirak/TAG/deploy/cirak-container/first-install.sh
+less first-install.sh
+bash first-install.sh --image IMAGE@sha256:... --workspace-image WORKSPACE_IMAGE@sha256:... --orgs YOUR-GITHUB-NAME --name YOU
+```
+
+Read [Cirak in a container](docs/deploy/CIRAK_CONTAINER.md) first: what it is, what a broken Cirak can reach, how to **upgrade** (a new image; `cirak upgrade` inside a container says so) and the way back.
 
 ## First steps
 
