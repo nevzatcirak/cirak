@@ -62,7 +62,7 @@ services:
       - --config
       - /etc/cirak/config.json
       - --token-file
-      - /etc/cirak/token
+      - /etc/cirak-token/token
       - --tls-cert
       - /etc/cirak/tls.crt
       - --tls-key
@@ -90,6 +90,7 @@ services:
       - ${CIRAK_REMOTE_ALLOW:?set CIRAK_REMOTE_ALLOW to the GitHub organisations (or users) projects may be onboarded from, comma separated}
     volumes:
       - cirak-config:/etc/cirak
+      - cirak-token:/etc/cirak-token
       - cirak-state:/var/lib/cirak
       - cirak-console-state:/var/lib/cirak-console
     network_mode: none
@@ -117,6 +118,7 @@ services:
     volumes:
       - cirak-filter-sock:/run/cirak-filter:ro
       - cirak-config:/etc/cirak:ro
+      - cirak-token:/etc/cirak-token:ro
       - cirak-state:/var/lib/cirak
       - cirak-console-run:/run/cirak-console
     healthcheck:
@@ -176,6 +178,7 @@ networks:
 volumes:
   cirak-filter-sock:
   cirak-config:
+  cirak-token:
   cirak-state:
   cirak-console-state:
   cirak-console-run:

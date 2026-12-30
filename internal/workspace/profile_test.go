@@ -91,14 +91,14 @@ func TestATemplateHoldsNoSecretOverrideAndALookupCopyKeepsTheProfile(t *testing.
 	}
 }
 
-// The workspace's own spec carries no secret and no profile: the profile is the template's, and there is no per-workspace override (D92.2).  ADR-022 A1 WP1 adds Binding: a project name, its remote and the identity of its directory, never a value.
+// The workspace's own spec carries no secret and no profile: the profile is the template's, and there is no per-workspace override (D92.2).  ADR-044 P2 adds Owner (a person: a name, never a secret). ADR-022 A1 WP1 adds Binding: a project name, its remote and the identity of its directory, never a value.
 func TestASpecHasNoSecretOrProfileField(t *testing.T) {
 	var names []string
 	rt := reflect.TypeOf(Spec{})
 	for i := 0; i < rt.NumField(); i++ {
 		names = append(names, rt.Field(i).Name)
 	}
-	if !reflect.DeepEqual(names, []string{"ID", "Root", "Template", "Worker", "Binding", "Limits"}) {
+	if !reflect.DeepEqual(names, []string{"ID", "Root", "Template", "Worker", "Binding", "Limits", "Owner"}) {
 		t.Errorf("Spec fields: %v", names)
 	}
 }

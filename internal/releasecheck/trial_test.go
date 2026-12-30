@@ -1,6 +1,8 @@
 package releasecheck
 
 import (
+	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -116,5 +118,80 @@ func TestTheTrialRunsTheScriptAndNotItsStepsAndCountsInstallAndUpgradeApart(t *t
 		if !strings.Contains(src, f) || !strings.Contains(readme, f) {
 			t.Errorf("%s is not in both the README and the trial", f)
 		}
+	}
+}
+
+// FIX-DOCKER6 (R-DOCKER6-D on #2649, P3-2 and P3-3): the inputs are checked as a whole value (a name that starts with a dash or holds a quote, or a second line, is refused), the checkout never keeps
+// the token, and the trial reads the connector token where the compose files now keep it.
+func inputsStepOf(t *testing.T) string {
+	t.Helper()
+	src := read(t, trialText)
+	i := strings.Index(src, "      - name: Check the inputs")
+	j := strings.Index(src, "      - uses: actions/checkout")
+	if i < 0 || j < i {
+		t.Fatal("no input check step")
+	}
+	step := src[i:j]
+	k := strings.Index(step, "        run: |\n")
+	body := step[k+len("        run: |\n"):]
+	var out []string
+	for _, l := range strings.Split(body, "\n") {
+		out = append(out, strings.TrimPrefix(l, "          "))
+	}
+	return strings.Join(out, "\n")
+}
+
+func TestTheInputsOfTheTrialAreCheckedAsAWholeValue(t *testing.T) {
+	script := inputsStepOf(t)
+	hex := strings.Repeat("a", 64)
+	good := map[string]string{"RUNTIME_IMAGE": "alpine@sha256:" + hex, "REGISTRY_IMAGE": "registry@sha256:" + hex, "WORKSPACE_IMAGE": "ghcr.io/x/ws@sha256:" + hex, "PROJECT_REMOTE": "octocat/hello-world"}
+	run := func(over map[string]string) error {
+		cmd := exec.Command("bash", "-c", script)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+		for k, v := range good {
+			if o, ok := over[k]; ok {
+				v = o
+			}
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		return cmd.Run()
+	}
+	if err := run(nil); err != nil {
+		t.Fatalf("the good inputs were refused: %v", err)
+	}
+	for name, over := range map[string]map[string]string{
+		"an image that starts with a dash":     {"RUNTIME_IMAGE": "--privileged@sha256:" + hex},
+		"an image with a quote":                {"WORKSPACE_IMAGE": `a"b@sha256:` + hex},
+		"an image of two lines":                {"REGISTRY_IMAGE": "x@sha256:" + hex + "\nalpine@sha256:" + hex},
+		"an image with a trailing second line": {"RUNTIME_IMAGE": "alpine@sha256:" + hex + "\n--privileged"},
+		"a remote with a quote on one line":    {"PROJECT_REMOTE": "acme/x\"\nacme/ok"},
+		"a remote of two good lines":           {"PROJECT_REMOTE": "acme/one\nacme/two"},
+		"a remote with an upper-case org":      {"PROJECT_REMOTE": "Acme/x"},
+		"a remote that starts with a dash":     {"PROJECT_REMOTE": "-acme/x"},
+	} {
+		if err := run(over); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestTheCheckoutNeverKeepsTheToken(t *testing.T) {
+	src := read(t, trialText)
+	if n := strings.Count(src, "persist-credentials: false"); n != 1 {
+		t.Errorf("persist-credentials: false appears %d times, want once (the checkout)", n)
+	}
+	i := strings.Index(src, "uses: actions/checkout@")
+	if i < 0 || !strings.Contains(src[i:i+300], "persist-credentials: false") {
+		t.Error("the checkout does not say persist-credentials: false")
+	}
+}
+
+func TestTheTrialReadsTheTokenWhereTheComposeFilesKeepIt(t *testing.T) {
+	src := read(t, trialText)
+	if strings.Contains(src, "/etc/cirak/token") || !strings.Contains(src, "/etc/cirak-token/token") {
+		t.Error("the trial reads the connector token from the configuration volume's path")
+	}
+	if !strings.Contains(src, `"$TRIAL/ctx/skel/token"`) {
+		t.Error("the trial's image skeleton lacks the token's directory the Containerfile copies")
 	}
 }

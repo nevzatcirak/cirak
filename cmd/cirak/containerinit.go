@@ -182,6 +182,21 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	if *withWS {
 		dirs = append(dirs, *artifactDir) // the Bridge writes artifacts there (the state volume the Bridge owns): made here, with the user that will use it
 	}
+	// FIX-DOCKER6 (R-DOCKER6-D P3-1): a file whose directory is not there and will not be made here is refused BEFORE the first byte is written, so a refusal never leaves the token, the
+	// certificate and the key behind (a second run would say "is there but the configuration is not")
+	for _, p := range []string{*tokenFile, *certFile, *keyFile, *cfgPath, cp.gateSecret, cp.lifecycleFile()} {
+		if p == "" || p == "/lifecycle.json" {
+			continue
+		}
+		parent := filepath.Dir(p)
+		madeHere := false
+		for _, d := range dirs {
+			madeHere = madeHere || parent == d || strings.HasPrefix(parent, d+"/") || strings.HasPrefix(d, parent+"/") // the directory, below it, or above it (made on the way)
+		}
+		if fi, err := os.Stat(parent); !madeHere && (err != nil || !fi.IsDir()) {
+			return fail("the directory of %s is not there (%s): nothing is written", p, parent)
+		}
+	}
 	for _, d := range dirs {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return fail("%v", err)

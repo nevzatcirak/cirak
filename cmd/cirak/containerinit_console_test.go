@@ -183,6 +183,13 @@ func TestTheConsoleAndProjectsFlagsAreRefusedWhenIncompleteOrWrong(t *testing.T)
 		"a relative gate secret":                           func(c *ci) []string { return replaceArg(base(c), "--gate-secret-file", "gate.secret") },
 		"an e-mail that is not local@domain":               func(c *ci) []string { return append(base(c), "--console-email", "nobody") },
 		"a principal that is not a login":                  func(c *ci) []string { return replaceArg(base(c), "--principal", "ow ner") },
+		// FIX-DOCKER6 P3-3: every path must be clean as it stands (the rule `Clean(v) != v` is pinned by each of these)
+		"an unclean projects dir (dot dot)":  func(c *ci) []string { return replaceArg(base(c), "--projects-dir", c.dir+"/a/../projects") },
+		"an unclean console dir (double /)":  func(c *ci) []string { return replaceArg(base(c), "--console-dir", c.dir+"//run") },
+		"a password dir with a trailing /":   func(c *ci) []string { return replaceArg(base(c), "--console-password-dir", c.dir+"/pw/") },
+		"a gate secret path with a dot part": func(c *ci) []string { return replaceArg(base(c), "--gate-secret-file", c.dir+"/./gate.secret") },
+		// FIX-DOCKER6 P3-1: a file whose directory does not exist is refused BEFORE the token, the certificate or the key is written
+		"a gate secret in a directory that is not there": func(c *ci) []string { return replaceArg(base(c), "--gate-secret-file", c.dir+"/nodir/gate.secret") },
 	}
 	for name, mk := range cases {
 		c := newCI(t)
@@ -194,6 +201,11 @@ func TestTheConsoleAndProjectsFlagsAreRefusedWhenIncompleteOrWrong(t *testing.T)
 		}
 		if _, err := os.Lstat(filepath.Join(c.dir, "gate.secret")); err == nil {
 			t.Errorf("%s: a secret was written", name)
+		}
+		for _, f := range []string{"token", "tls.crt", "tls.key"} {
+			if _, err := os.Lstat(filepath.Join(c.dir, f)); err == nil {
+				t.Errorf("%s: %s was written before the refusal (a second run would then say a file is in the way)", name, f)
+			}
 		}
 	}
 	// the console's part without the projects' and the other way round are both fine: each is its own switch

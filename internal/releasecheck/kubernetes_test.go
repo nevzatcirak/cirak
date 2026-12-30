@@ -97,7 +97,7 @@ func TestTheKubernetesBaseHasOnlyNamespacedObjectsOfItsTwoNamespaces(t *testing.
 	}
 	// A16 section 5: nothing of Cirak's own lives where a workspace pod may reach every Secret
 	sort.Strings(workspaceKinds)
-	if got := strings.Join(workspaceKinds, ","); got != "NetworkPolicy,NetworkPolicy,NetworkPolicy,ResourceQuota,Role,RoleBinding" {
+	if got := strings.Join(workspaceKinds, ","); got != "NetworkPolicy,NetworkPolicy,NetworkPolicy,NetworkPolicy,NetworkPolicy,NetworkPolicy,ResourceQuota,Role,RoleBinding" {
 		t.Errorf("cirak-workspaces holds %s", got)
 	}
 	svc := find(t, objs, "Service", "cirak", "cirak")
@@ -198,7 +198,7 @@ func TestTheRoleHasTheVerbsOfA16AndIsBoundOnlyToCiraksServiceAccount(t *testing.
 	}
 	sort.Strings(got)
 	want := []string{"persistentvolumeclaims:create", "persistentvolumeclaims:delete", "persistentvolumeclaims:get", "persistentvolumeclaims:list", "persistentvolumeclaims:watch",
-		"pods/exec:create", "pods:create", "pods:delete", "pods:get", "pods:list", "pods:watch",
+		"pods/exec:create", "pods/exec:get", "pods:create", "pods:delete", "pods:get", "pods:list", "pods:watch",
 		"secrets:create", "secrets:delete", "secrets:get", "secrets:list", "secrets:watch"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("the Role grants\n%v\nwant\n%v", got, want)
@@ -221,6 +221,11 @@ func TestTheWorkspacesNamespaceDeniesAllButDNSAndOpenCodeFromCirak(t *testing.T)
 		t.Errorf("default-deny is not a deny of ingress and egress for every pod: %v", deny.raw["spec"])
 	}
 	dns := find(t, objs, "NetworkPolicy", "cirak-workspaces", "allow-dns")
+	// D195 (2): no resolver for a workspace; DNS is for the proxy pods only, a workspace reaches its proxy by address, and one without egress has no network at all
+	if sel, _ := dig(dns.raw, "spec", "podSelector", "matchLabels").(map[string]any); len(sel) != 1 || sel["app.kubernetes.io/component"] != "egress-proxy" ||
+		dig(dns.raw, "spec", "podSelector", "matchExpressions") != nil {
+		t.Errorf("allow-dns is for more than the proxy pods: %v", dig(dns.raw, "spec", "podSelector"))
+	}
 	eg := list(dig(dns.raw, "spec", "egress"))
 	if len(eg) != 1 || dig(list(dig(eg[0], "to"))[0], "podSelector", "matchLabels", "k8s-app") != "kube-dns" || len(list(dig(eg[0], "ports"))) != 2 ||
 		dig(dns.raw, "spec", "ingress") != nil {
@@ -267,7 +272,7 @@ func TestTheKindJobIsPinnedAndChecksTheRights(t *testing.T) {
 	// TIMEOUT (never an exec that failed), and DNS from the same pod must work first, so a broken network does not pass for the policy.
 	for _, want := range []string{`kubectl -n "$1" exec "pod/$2" -- /agnhost connect "$4"`, `[ "$rc" = 1 ] && [ "$out" = "TIMEOUT"$'\n'"command terminated with exit code 1" ]`,
 		`denied cirak-workspaces workspace egress-denied "$server:8080"`, `denied cirak-probe server ingress-denied "$workspace:4096"`,
-		"k8s-app=kube-dns", `kubectl -n cirak-workspaces exec pod/workspace -- /agnhost connect "$dns:53"`} {
+		"k8s-app=kube-dns", `kubectl -n cirak-workspaces exec pod/workspace -- /agnhost connect "$proxy:3128"`} {
 		if !strings.Contains(w, want) {
 			t.Errorf("the kind job's denials lack %q", want)
 		}
@@ -282,6 +287,16 @@ func TestTheKindJobIsPinnedAndChecksTheRights(t *testing.T) {
 	for _, bad := range []string{`connect cirak-workspaces egress-denied`, `connect cirak-probe ingress-denied`} {
 		if strings.Contains(w, bad) {
 			t.Errorf("the kind job still asks a denial from a pod just made: %q", bad)
+		}
+	}
+	// D195 (task #2603): get beside create on pods/exec; a workspace has no DNS (the control is the proxy, DNS is the proxy's); the K8S-3 step runs the real egress proxy,
+	// built on the runner and streamed into the proxy pods, and two workspaces, so a foreign proxy's refusal is the product's own
+	for _, want := range []string{"yes get pods/exec -n cirak-workspaces", "no get pods/exec -n cirak", `denied cirak-workspaces workspace dns-denied "$dns:53"`,
+		`kubectl -n cirak-workspaces exec pod/proxy -- /agnhost connect "$dns:53"`, `CGO_ENABLED=0 go build -trimpath -o "$d/cirak-egress-proxy" ./cmd/cirak-egress-proxy`,
+		`CIRAK_KIND_PROXY_BINARY="$d/cirak-egress-proxy"`, `CIRAK_KIND_DNS="$dns"`, "TestKindAWorkspaceRunsKeepsItsFilesAndReachesOnlyItsOwnProxy$",
+		`"internal/workspace/egressproxy/**"`} {
+		if !strings.Contains(w, want) {
+			t.Errorf("the kind job lacks %q", want)
 		}
 	}
 	for _, bad := range []string{"release.yml", "channels.yml", "tags:", "secrets.", "docker build", "kind load"} {
@@ -306,5 +321,60 @@ func TestTheKindJobIsPinnedAndChecksTheRights(t *testing.T) {
 	k := read(t, "deploy/kubernetes/overlays/kind/kustomization.yaml")
 	if !regexp.MustCompile(`digest: sha256:[0-9a-f]{64}\n`).MatchString(k) || !strings.Contains(k, "STAND-IN") {
 		t.Error("the kind overlay's stand-in is not pinned by digest or not called a stand-in")
+	}
+}
+
+// K8S-3 (task #2574, D183): each workspace has an egress proxy pod of its own. A workspace pod reaches the proxy pods' port 3128 and nothing else beyond DNS; a proxy pod is
+// reached only from workspace pods, and reaches only public addresses on 443 (the proxy itself refuses every name not in its list and every private address it resolves).
+// The Role cannot write a NetworkPolicy, so these are static: one workspace can reach another workspace's proxy (DQ-K8S-5).
+func TestTheWorkspacesReachTheProxiesOnlyAndTheProxiesOnlyPublicHTTPS(t *testing.T) {
+	objs := k8sBase(t)
+	sel := func(o k8sObject) string {
+		s, _ := dig(o.raw, "spec", "podSelector", "matchLabels", "app.kubernetes.io/component").(string)
+		return s
+	}
+	w := find(t, objs, "NetworkPolicy", "cirak-workspaces", "allow-workspace-to-proxy")
+	eg := list(dig(w.raw, "spec", "egress"))
+	if sel(w) != "workspace" || strings.Join(strs(dig(w.raw, "spec", "policyTypes")), ",") != "Egress" || len(eg) != 1 || len(list(dig(eg[0], "to"))) != 1 ||
+		dig(list(dig(eg[0], "to"))[0], "podSelector", "matchLabels", "app.kubernetes.io/component") != "egress-proxy" || dig(list(dig(eg[0], "to"))[0], "namespaceSelector") != nil ||
+		dig(list(dig(eg[0], "to"))[0], "ipBlock") != nil || len(list(dig(eg[0], "ports"))) != 1 || dig(list(dig(eg[0], "ports"))[0], "port") != float64(3128) {
+		t.Errorf("allow-workspace-to-proxy: %v", w.raw["spec"])
+	}
+	in := find(t, objs, "NetworkPolicy", "cirak-workspaces", "allow-proxy-from-workspaces")
+	il := list(dig(in.raw, "spec", "ingress"))
+	if sel(in) != "egress-proxy" || strings.Join(strs(dig(in.raw, "spec", "policyTypes")), ",") != "Ingress" || len(il) != 1 || len(list(dig(il[0], "from"))) != 1 ||
+		dig(list(dig(il[0], "from"))[0], "podSelector", "matchLabels", "app.kubernetes.io/component") != "workspace" || dig(list(dig(il[0], "from"))[0], "namespaceSelector") != nil ||
+		len(list(dig(il[0], "ports"))) != 1 || dig(list(dig(il[0], "ports"))[0], "port") != float64(3128) {
+		t.Errorf("allow-proxy-from-workspaces: %v", in.raw["spec"])
+	}
+	out := find(t, objs, "NetworkPolicy", "cirak-workspaces", "allow-proxy-to-public-https")
+	ol := list(dig(out.raw, "spec", "egress"))
+	if sel(out) != "egress-proxy" || strings.Join(strs(dig(out.raw, "spec", "policyTypes")), ",") != "Egress" || len(ol) != 1 || len(list(dig(ol[0], "ports"))) != 1 ||
+		dig(list(dig(ol[0], "ports"))[0], "port") != float64(443) {
+		t.Fatalf("allow-proxy-to-public-https: %v", out.raw["spec"])
+	}
+	except := map[string]bool{}
+	for _, to := range list(dig(ol[0], "to")) {
+		if dig(to, "podSelector") != nil || dig(to, "namespaceSelector") != nil {
+			t.Errorf("the proxy reaches pods: %v", to)
+		}
+		for _, e := range strs(dig(to, "ipBlock", "except")) {
+			except[e] = true
+		}
+	}
+	for _, private := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "127.0.0.0/8", "fc00::/7", "fe80::/10", "::1/128"} {
+		if !except[private] {
+			t.Errorf("the proxy may reach %s", private)
+		}
+	}
+	// the port and the labels are the provider's
+	src := read(t, "internal/workspace/kubernetes/objects.go")
+	for _, want := range []string{`ComponentWorkspace = "workspace"`, `ComponentProxy     = "egress-proxy"`, `LabelComponent = "app.kubernetes.io/component"`} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the provider's labels moved: %s", want)
+		}
+	}
+	if !strings.Contains(read(t, "internal/workspace/docker/opencode.go"), "const ProxyPort = 3128") {
+		t.Error("ProxyPort moved: the policies' port follows it")
 	}
 }

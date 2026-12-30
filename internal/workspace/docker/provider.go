@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"github.com/nevzatcirak/cirak/internal/reasontext"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/egressproxy"
@@ -743,7 +744,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	}
 	for _, r := range recs {
 		if r.ID == spec.ID && r.Status != workspace.StatusDeleted { // a deleted workspace is a tombstone (WS-DELETE, task #1973): a create for its ID makes a new workspace over it
-			if r.Root != spec.Root || r.Template != spec.Template || r.Worker != spec.Worker || r.Binding != spec.Binding {
+			if r.Root != spec.Root || r.Template != spec.Template || r.Worker != spec.Worker || r.Binding != spec.Binding || owner.Read(r.Owner) != owner.Read(spec.Owner) {
 				return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonSpecConflict}
 			}
 			return workspaceOf(r), nil
@@ -812,7 +813,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		pxHosts = h
 	}
 	now := p.cfg.Now()
-	rec := workspace.Record{ID: spec.ID, Template: spec.Template, Root: spec.Root, Worker: spec.Worker, Status: workspace.StatusCreating, CreatedAt: now, UpdatedAt: now, Binding: spec.Binding, Limits: lim}
+	rec := workspace.Record{ID: spec.ID, Template: spec.Template, Root: spec.Root, Worker: spec.Worker, Status: workspace.StatusCreating, CreatedAt: now, UpdatedAt: now, Binding: spec.Binding, Limits: lim, Owner: owner.Stored(owner.Read(spec.Owner))}
 	if plan != nil {
 		rec.Profile, rec.ProfileVersion, rec.ProfileFiles = plan.data.Name, plan.data.Version, plan.files
 	}
