@@ -164,7 +164,7 @@ func TestTheFirstStartIsOneShotWritesAloneAndTheBridgeWaitsForIt(t *testing.T) {
 			o = append(o, v)
 		}
 	}(), " ")
-	if !strings.HasPrefix(hc, "CMD /usr/local/bin/cirak container-health --addr ") || !strings.Contains(hc, "--cert /etc/cirak/tls.crt") {
+	if !strings.HasPrefix(hc, "CMD /usr/local/bin/cirak container-health --addr ") || !strings.Contains(hc, "--cert /etc/cirak-token/tls.crt") {
 		t.Errorf("the health check is %q", hc)
 	}
 	// no token, key or password is an argument of anything: the first start gets them nowhere in the file

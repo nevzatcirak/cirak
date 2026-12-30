@@ -18,9 +18,13 @@ services:
       - --token-file
       - /etc/cirak-token/token
       - --tls-cert
-      - /etc/cirak/tls.crt
+      - /etc/cirak-token/tls.crt
       - --tls-key
-      - /etc/cirak/tls.key
+      - /etc/cirak-token/tls.key
+      - --console-tls-cert
+      - /etc/cirak/console-tls.crt
+      - --console-tls-key
+      - /etc/cirak/console-tls.key
       - --lock-dir
       - /var/lib/cirak/lock
       - --listen

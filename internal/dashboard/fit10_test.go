@@ -91,9 +91,10 @@ func init() {
 		fit8Row{fit8Base, ".lines pre.diff .ln.gap", "height", "8px", "a gap between two pieces"})
 }
 
-func TestFit10AFileOnlyWrittenIsPlusAndMinusZero(t *testing.T) {
-	if got := changeValue(FileChange{Writes: 1, Added: 88}); got != "+88 −0" {
-		t.Errorf("a written file: %q, want +88 −0", got)
+// WRITTEN-88 changed the answer of the desk: a file only written whole is "+88" alone, never "−0" (see TestAFileOnlyWrittenWholeShowsItsAddedLinesAndNoRemovedCount).
+func TestFit10AFileOnlyWrittenIsPlusAlone(t *testing.T) {
+	if got := changeValue(FileChange{Writes: 1, Added: 88}); got != "+88" {
+		t.Errorf("a written file: %q, want +88", got)
 	}
 }
 

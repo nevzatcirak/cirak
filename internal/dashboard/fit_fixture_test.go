@@ -45,7 +45,7 @@ func fitProjects(now time.Time) ProjectPagesModel {
 	m.Rows[0].Publish = &ProjectPublish{On: true, PublicOK: true}
 	m.Rows[0].Workspaces = []ProjectWorkspaceRow{
 		{Name: "login-keycloak", State: "running", ID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", Agents: []ProjectAgentRow{
-			{Name: "kindi", Directory: "/work/kindi", Branch: "cirak/kindi", Running: true, Title: "Testing sign-in with Keycloak", LastRun: now.Add(-14 * time.Minute)},
+			{Name: "kindi", Directory: "/work/kindi", Branch: "cirak/kindi", Running: true, Title: "Testing sign-in with Keycloak", LastRun: now.Add(-1 * time.Minute), RunStarted: now.Add(-14 * time.Minute)},
 			{Name: "sinan", Directory: "/work/sinan", Branch: "cirak/sinan", Title: "Designed the sign-out", LastRun: now.Add(-3 * time.Hour)},
 		}},
 		{Name: "stuck-worker", State: "stopped", ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", IdleStopMinutes: 60, Agents: []ProjectAgentRow{
@@ -75,7 +75,7 @@ func fitHandler(hosts ...string) http.Handler {
 	now := time.Date(2026, 12, 29, 21, 0, 0, 0, time.UTC)
 	o := Options{
 		Now: func() time.Time { return now }, History: &fakeHistory{read: fitHistory(now)}, Projects: fakeProjectPages{m: fitProjects(now)},
-		Profiles: &fakeProfiles{model: fitProfiles(now)}, Signin: fakeSignin{m: LoginPageModel{Mode: "both", ReadAs: "both", State: "on", SignIn: true, Issuer: "keycloak"}},
+		Machines: machinesFixture(), Profiles: &fakeProfiles{model: fitProfiles(now)}, Signin: fakeSignin{m: LoginPageModel{Mode: "both", ReadAs: "both", State: "on", SignIn: true, Issuer: "keycloak"}},
 		Workspaces: &fakeWorkspaces{model: WorkspacesModel{Now: now, ActionsOn: true, Rows: []WorkspaceRow{
 			{ID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "login-keycloak", Project: "cirak", WorkspaceName: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true},
 			{ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Name: "stuck-worker", Project: "cirak", WorkspaceName: "stuck-worker", Record: "stopped", Daemon: "stopped", DaemonKnown: true}}}},

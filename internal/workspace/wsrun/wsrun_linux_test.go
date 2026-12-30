@@ -31,6 +31,10 @@ func helper(mode string) int {
 	switch mode {
 	case "code-standin": // ADR-038 A1 CS2: the stand-in for code-server (servecode_linux_test.go)
 		return codeStandIn()
+	case "pwd": // its working directory to stdout (K8S-5: the wrapper's --dir)
+		d, _ := os.Getwd()
+		_, _ = os.Stdout.WriteString(d)
+		return 0
 	case "echo": // the child's stdin to its stdout, then exit 0
 		b, _ := io.ReadAll(os.Stdin)
 		_, _ = os.Stdout.Write(b)
@@ -595,5 +599,27 @@ func TestAnOrphanOfAnotherSessionThatIsKilledWhileTheRunGoesOnIsReapedAtOnce(t *
 	r.wait(t, 15*time.Second)
 	if got := r.stdout.String(); !strings.Contains(got, "orphan=gone") {
 		t.Fatalf("the killed orphan was not reaped while the run went on: %q", got)
+	}
+}
+
+// K8S-5 (task #2640): pods/exec has no working directory of its own, so the wrapper takes the child's from `--dir`, an absolute clean path, at most once and before the dashes;
+// any other form refuses the command line before a child exists.
+func TestTheWrapperRunsTheChildInTheDirectoryItIsGiven(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) (int, string, string) {
+		var o, e out
+		pr, pw := io.Pipe() // the Bridge stays: an end of its frames would be a lost Bridge
+		defer pw.Close()
+		code := Run(append(append([]string{"run", "--deadline-seconds", "5"}, args...), "--", os.Args[0]), Options{Env: []string{"WSRUN_HELPER=pwd"}, Dir: "/", Stdin: pr,
+			Stdout: &o, Stderr: &e, Grace: 300 * time.Millisecond, GroupWait: 2 * time.Second})
+		return code, o.String(), e.String()
+	}
+	if code, o, e := run("--dir", dir); code != 0 || o != dir || !strings.Contains(e, "group=empty") {
+		t.Errorf("--dir %s: exit %d, stdout %q, stderr %q", dir, code, o, e)
+	}
+	for _, bad := range [][]string{{"--dir", "rel"}, {"--dir", dir + "/../x"}, {"--dir", ""}, {"--dir", dir, "--dir", dir}, {"--dir"}} {
+		if code, o, e := run(bad...); code != 125 || o != "" || !strings.Contains(e, "refused command line") {
+			t.Errorf("%q: exit %d, stdout %q, stderr %q", bad, code, o, e)
+		}
 	}
 }
