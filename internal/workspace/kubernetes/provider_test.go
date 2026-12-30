@@ -3,18 +3,21 @@ package kubernetes
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
 
 // K8S-3 (task #2574, ADR-038 A16 section 7, D183): the kubernetes provider against a fake API server.
@@ -724,5 +727,104 @@ func TestASecretMadeByAnotherCallIsUsedOnlyWhenItIsThisBridges(t *testing.T) {
 		if c.ok && err != nil || !c.ok && (reason(err) != workspace.ReasonUnavailable || r.f.object("pods", proxyName(wsA)) != nil) {
 			t.Errorf("a 409 with the secret of bridge %s: %v", c.bridge, err)
 		}
+	}
+}
+
+// K8S-5 (task #2640): the claim holds the workspace's /work and its claude/ directory (transcripts, the CLI's own state; on the claim, never in the Bridge: D185), each mounted by
+// subPath after a prepare step makes both as the workspace's user; HOME is /home/ws as in a Docker workspace; settings.json and the git configuration (D133) come read-only from
+// the workspace's own Secret, so the agent cannot rewrite its settings or what trusts /work.
+func TestTheWorkspacePodHoldsWorkAndClaudeOnTheClaimAndItsPinnedFilesReadOnly(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, spec(wsA, "offline")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	sec := r.f.object("secrets", podName(wsA)+"-claude")
+	if dig(sec, "stringData", "gitconfig") != docker.GitConfigText || dig(sec, "stringData", "settings.json") != "" || dig(sec, "metadata", "labels", LabelBridge) != testBridge ||
+		dig(sec, "metadata", "labels", LabelComponent) != ComponentSettings {
+		t.Fatalf("the settings secret: %v", sec)
+	}
+	pod := r.f.object("pods", podName(wsA))
+	init := dig(pod, "spec", "initContainers", 0)
+	if dig(init, "image") != testImage || dig(pod, "spec", "securityContext", "runAsUser") != float64(WorkspaceUID) || dig(init, "securityContext", "allowPrivilegeEscalation") != false ||
+		strings.Join(toStrings(dig(init, "command")), " ") != "mkdir -p /claim/work /claim/claude" || dig(init, "volumeMounts", 0, "mountPath") != "/claim" {
+		t.Errorf("the prepare step: %v", init)
+	}
+	mounts := map[string]string{}
+	for _, m := range dig(pod, "spec", "containers", 0, "volumeMounts").([]any) {
+		ro, _ := dig(m, "readOnly").(bool)
+		sub, _ := dig(m, "subPath").(string)
+		mounts[dig(m, "mountPath").(string)] = dig(m, "name").(string) + ":" + sub + ":" + strconv.FormatBool(ro)
+	}
+	want := map[string]string{"/work": "work:work:false", "/home/ws": "home::false", "/home/ws/.claude": "work:claude:false",
+		"/home/ws/.claude/settings.json": "settings:settings.json:true", docker.GitConfigPath: "settings:gitconfig:true"}
+	for k, v := range want {
+		if mounts[k] != v {
+			t.Errorf("mount %s is %q, want %q (all: %v)", k, mounts[k], v, mounts)
+		}
+	}
+	if len(mounts) != len(want) {
+		t.Errorf("mounts %v", mounts)
+	}
+	env := map[string]string{}
+	for _, e := range dig(pod, "spec", "containers", 0, "env").([]any) {
+		v, _ := dig(e, "value").(string)
+		env[dig(e, "name").(string)] = v
+	}
+	if env["HOME"] != "/home/ws" || env["CLAUDE_CONFIG_DIR"] != "/home/ws/.claude" || env["GIT_CONFIG_GLOBAL"] != docker.GitConfigPath {
+		t.Errorf("env %v", env)
+	}
+	vols := map[string]any{}
+	for _, v := range dig(pod, "spec", "volumes").([]any) {
+		vols[dig(v, "name").(string)] = v
+	}
+	if dig(vols["settings"], "secret", "secretName") != podName(wsA)+"-claude" || dig(vols["home"], "emptyDir") == nil || dig(vols["work"], "persistentVolumeClaim", "claimName") != claimName(wsA) {
+		t.Errorf("volumes %v", vols)
+	}
+}
+
+func toStrings(v any) []string {
+	var out []string
+	l, _ := v.([]any)
+	for _, x := range l {
+		s, _ := x.(string)
+		out = append(out, s)
+	}
+	return out
+}
+
+// K8S-5: a settings Secret of the name that is not this Bridge's is never used; one whose content is not this version's is made again at the next start.
+func TestTheSettingsSecretIsThisBridgesAndThisVersions(t *testing.T) {
+	r := newRig(t, nil)
+	ctx := context.Background()
+	if _, err := r.p.Create(ctx, spec(wsA, "offline")); err != nil {
+		t.Fatal(err)
+	}
+	stale := map[string]any{"metadata": map[string]any{"name": settingsName(wsA), "labels": map[string]any{LabelBridge: testBridge, LabelWorkspace: string(wsA),
+		LabelComponent: ComponentSettings, LabelManagedBy: "cirak"}}, "data": map[string]any{"settings.json": "", "gitconfig": base64.StdEncoding.EncodeToString([]byte("old"))}}
+	r.f.put("secrets", settingsName(wsA), stale)
+	if err := r.p.Start(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	if dig(r.f.object("secrets", settingsName(wsA)), "stringData", "gitconfig") != docker.GitConfigText || r.f.count(http.MethodDelete, "/secrets/"+settingsName(wsA)) != 1 {
+		t.Error("a stale settings secret was not made again")
+	}
+	posts := r.f.count(http.MethodPost, "/secrets")
+	if err := r.p.Stop(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.p.Start(ctx, wsA); err != nil || r.f.count(http.MethodPost, "/secrets") != posts {
+		t.Errorf("a current settings secret was made again: %v", err)
+	}
+	if err := r.p.Stop(ctx, wsA); err != nil {
+		t.Fatal(err)
+	}
+	stale["metadata"].(map[string]any)["labels"].(map[string]any)[LabelBridge] = "fedcba9876543210fedcba9876543210"
+	r.f.put("secrets", settingsName(wsA), stale)
+	if err := r.p.Start(ctx, wsA); reason(err) != workspace.ReasonUnavailable || r.f.object("pods", podName(wsA)) != nil {
+		t.Errorf("a stranger's settings secret: %v", err)
 	}
 }
