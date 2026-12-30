@@ -629,7 +629,9 @@ a.sname { color: var(--text); }
 .hrow-when { flex: 0 0 auto; }
 a.hrow:hover .hrow-name { color: var(--primary); }
 .rest { margin-top: var(--space-5); border-top: 1px solid var(--hairline); }
-.rest > summary { cursor: pointer; font-weight: 600; min-height: var(--hit); display: flex; align-items: center; }
+.rest > summary { cursor: pointer; font-weight: 600; min-height: var(--hit); display: flex; align-items: center; justify-content: space-between; }
+.rest > summary::after, .aterms > summary::after { content: "\25B8"; color: var(--text-muted); }
+.rest[open] > summary::after, .aterms[open] > summary::after { content: "\25BE"; }
 .home h1 { max-width: 300px; font-size: 2.125rem; line-height: 1.08; margin: 0 0 18px; text-wrap: wrap; }
 .arow--ask .face { background: var(--attention); }
 .pj-sub { margin-top: calc(-1 * var(--space-2)); }

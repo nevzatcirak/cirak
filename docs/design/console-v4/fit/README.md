@@ -132,3 +132,8 @@ Still different: Memory and Processor are read-only text, not fields; no buttons
 
 ### Home beside F-Home and F-Desktop (task #2683)
 `account/Home-*` retaken: the title on one line, the server's line with its square, the name and initials in place of "All projects", "Finished last" (what was done, the day only, a line between rows), the Chat box, "Ready to go on" (three at most, not in the list above, project and workspace, Asleep; no heading when none is left), two columns on a desktop. Still different: the pictures use the real fixture's faces and names, not F-Home's; "what was done" is the first sentence of the agent's last answer cut at one line (an agent in a running workspace has no readable answer: its job from Chat is shown).
+
+## Settings, Health, Publishing and Sign-in in both languages (task #2710, LANG-2a)
+
+`inner/`: the four pages, English and Turkish, phone light and desktop light, and Turkish phone dark (`<Page>-<en|tr>-<phone|desktop>-<light|dark>.png`), from the quiet fixture (`X-Cirak-Operator: Ada`, `X-Cirak-Lang: tr`). Done: every word of the four pages (rows, values, the Claude-login block, the health rows and chips, the publishing card and its token form, the sign-in states, settings and linked sign-ins) comes from the catalogue; the explaining texts stand in a closed `<details>` with an arrow; the config key names are gone from Publishing and the sign-in's no-socket card says them only inside its closed how-to.
+Still different: the fixture has no publishing and no profiles, so the token form of Publishing and the account rows are not in the pictures (the tests hold them); Health and Sign-in keep their older layout (a key/value list and cards), not F-Settings rows; the Accounts page is not converted (see the report).
