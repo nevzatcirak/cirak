@@ -121,3 +121,38 @@ func TestThePublishingPageSpeaksTurkishAndItsLongTextsAreClosed(t *testing.T) {
 		t.Error("English publishing changed")
 	}
 }
+
+func TestSigninSpeaksTurkishAndKeepsTheStatesWords(t *testing.T) {
+	get := func(lang string, f func(*LoginPageModel)) string {
+		m := LoginPageModel{Mode: "both", ReadAs: "both", State: "on", SignIn: true, Issuer: "login.example.org", SocketOn: true, SettingsOn: true, HasSettings: true, ClientID: "cirak", Linked: []string{"0123456789ab"}, LinkRoom: true}
+		if f != nil {
+			f(&m)
+		}
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/signin", nil)
+		req.Header.Set(langHeader, lang)
+		NewHandlerOptions(NullSource{}, nil, Options{Signin: fakeSignin{inMenu: true, m: m}}).ServeHTTP(w, req)
+		return w.Body.String()
+	}
+	b := get("tr", nil)
+	for _, want := range []string{`<h1 id="h-main">Giriş</h1>`, `<title>Giriş - Cirak</title>`, `<h2>Konsolu şu an kim koruyor</h2>`, `Konsolu proxy&#39;niz ve sağlayıcınızla giriş birlikte koruyor`,
+		`<h2>Sağlayıcıyla giriş açık, GitHub yolunun yanında.</h2>`, `Sağlayıcı: <code>login.example.org</code>`, `<legend>Girişi kapatın</legend>`, `>Bağı kaldır</button>`, `<legend>Bağlamayı onaylayın</legend>`, `<summary>Kaydetme nasıl işler</summary>`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("Turkish sign-in lacks %q", want)
+		}
+	}
+	for _, not := range []string{"Who guards", "Unlink", "Next step", `lang="en"`, "Sign-ins linked"} {
+		if strings.Contains(b, not) {
+			t.Errorf("Turkish sign-in still says %q", not)
+		}
+	}
+	if p := get("tr", func(m *LoginPageModel) { m.State, m.SignIn = "tested", false; m.TestGood, m.TestAgeSeconds = true, 150 }); !strings.Contains(p, "2 dakika önce") {
+		t.Error("the age of the test is not said in Turkish")
+	}
+	if n := get("tr", func(m *LoginPageModel) { m.SocketOn = false }); !strings.Contains(n, "Düğmeler nasıl açılır") || !strings.Contains(n, "console.login_socket") {
+		t.Error("Turkish no-socket card lacks its closed how-to")
+	}
+	if e := get("en", nil); strings.Contains(e, "Giriş") || regexp.MustCompile(`<main[^>]* lang=`).MatchString(e) {
+		t.Error("English sign-in changed")
+	}
+}

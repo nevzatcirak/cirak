@@ -30,17 +30,17 @@
 <p>Enter the provider&#39;s issuer, the client ID and the client secret below, and the one identity (the provider&#39;s own subject for you) that may sign in. Nothing can sign in until the provider has been tested and turned on.</p>
 </div>
 <div class="card" id="si-settings">
-<h2>The provider's settings</h2>
-<p class="label">The issuer, the client ID and the client secret of the provider, and the one identity (its subject) that may sign in. The client secret is written once and is never shown again, here or anywhere. Saving needs a code from a shell, like turning the sign-in on, and it makes the provider draft: it has to be tested again.</p>
+<h2>The provider&#39;s settings</h2>
+<details class="rest"><summary>How saving works</summary><p class="label">The issuer, the client ID and the client secret of the provider, and the one identity (its subject) that may sign in. The client secret is written once and is never shown again, here or anywhere. Saving needs a code from a shell, like turning the sign-in on, and it makes the provider draft: it has to be tested again.</p>
 <p class="label">The issuer must be an https address of the form https://host or https://host/path (no query, no fragment, no trailing slash) whose host is a public address: a private, loopback or link-local address, and a name that resolves to one, is refused. The console follows no redirect when it calls the provider.</p>
-<p class="label">The console reads the settings when it starts: after saving, restart the console. Until then it keeps the settings it started with, and the provider is draft.</p>
+<p class="label">The console reads the settings when it starts: after saving, restart the console. Until then it keeps the settings it started with, and the provider is draft.</p></details>
 <form id="si-settings-form" class="pform" action="/login/settings" method="post">
 <fieldset>
 <legend>Save the settings</legend>
 <div class="field"><label for="si-issuer">Issuer</label><input id="si-issuer" type="url" autocomplete="off" spellcheck="false" maxlength="256" class="input"></div>
 <div class="field"><label for="si-client">Client ID</label><input id="si-client" type="text" autocomplete="off" spellcheck="false" maxlength="128" class="input"></div>
 <div class="field"><label for="si-secret">Client secret</label><input id="si-secret" type="password" autocomplete="new-password" spellcheck="false" maxlength="256" class="input"></div>
-<div class="field"><label for="si-sub">Your subject at the provider (its <code>sub</code>: your user's ID there, not the e-mail; in Keycloak: Users, your user, ID)</label><input id="si-sub" type="text" autocomplete="off" spellcheck="false" maxlength="255" class="input"></div>
+<div class="field"><label for="si-sub">Your subject at the provider (its sub: your user&#39;s ID there, not the e-mail; in Keycloak: Users, your user, ID)</label><input id="si-sub" type="text" autocomplete="off" spellcheck="false" maxlength="255" class="input"></div>
 <div class="field"><label for="si-name">A name for it (optional)</label><input id="si-name" type="text" autocomplete="off" spellcheck="false" maxlength="39" class="input"></div>
 <p class="label">Turning the sign-in on, linking another one, or saving the provider&#39;s settings is the act of a person at the host. In a shell on the host, as the service user, run the command below: it prints a code that works once, for ten minutes. This is why: the page is reached through the GitHub sign-in or through the provider itself, and neither proves that a person with a shell is at the other end.</p>
 <p><code class="cmd">cirak console login code</code></p>
