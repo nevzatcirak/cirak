@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -105,6 +106,8 @@ type Request struct {
 	// Model is the optional per-run Claude model/alias. Empty selects the first
 	// harness.claude.models entry, or the existing single Model.
 	Model string
+	// MaxTurns and MaxMinutes lower the limits of this one run (RUN-LIMITS, #2773): never above the session's own. Zero: the session's.
+	MaxTurns, MaxMinutes int
 }
 
 // Executor admits executions and runs one child per execution, at most one per
@@ -394,7 +397,7 @@ func (e *Executor) Send(ctx context.Context, req Request) (execution.Execution, 
 	}
 	req.Model = m
 	k := req.Session + "\x00" + req.Key
-	fp := promptModelFingerprint(req.Prompt, req.Model)
+	fp := promptModelFingerprint(req.Prompt, req.Model+"\x00"+strconv.Itoa(req.MaxTurns)+"\x00"+strconv.Itoa(req.MaxMinutes))
 retry:
 	e.mu.Lock()
 	if e.closed {
@@ -1129,7 +1132,7 @@ func (e *Executor) newRun(uuid string, req Request, adm *claudecode.Admitted) *r
 		root = adm.Dir // the child runs in the ONE project directory the resolution found (ADR-021 A1 section 3.3 item 7)
 	}
 	r := &run{
-		e: e, id: id, session: req.Session, uuid: uuid, root: root, adm: adm, model: req.Model, done: make(chan struct{}),
+		e: e, id: id, session: req.Session, uuid: uuid, root: root, adm: adm, model: req.Model, jobTurns: req.MaxTurns, jobMinutes: req.MaxMinutes, done: make(chan struct{}),
 		view:     execution.Execution{ID: id, SessionID: req.Session, MessageID: "msg_" + id[:16], Model: req.Model, State: "submitting", Started: now, Updated: now},
 		m:        claudecode.NewMachine(claudecode.Config{RequestedUUID: uuid, CanonicalRoot: root, AllowedVersions: e.cfg.AllowedVersions, Tools: e.cfg.Tools}),
 		liveness: execution.NewClaudeLiveness(e.cfg.NoProgressS, e.cfg.ToolLongS),

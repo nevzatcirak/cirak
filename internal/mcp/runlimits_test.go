@@ -2,6 +2,9 @@ package mcp
 
 import (
 	"context"
+	"errors"
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"strings"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/execution"
@@ -84,4 +87,63 @@ func TestAnAdapterThatSaysAZeroLimitTellsNone(t *testing.T) {
 	if v, err := e.s.call(context.Background(), "get_session", args{SessionID: claudeGlobal}); err != nil || v.(Session).Limits != nil {
 		t.Errorf("%+v %v", v, err)
 	}
+}
+
+// A job may name lower limits for one prompt; above the session's own the refusal says where they are set; OpenCode takes neither.
+func TestAJobMayNameLowerLimitsAndNeverHigher(t *testing.T) {
+	e, f := newClaudeCreateEnv(t, func(c *lifecycle.Config) { c.CreatePerHour = 5 })
+	pol, _ := security.New([]string{t.TempDir()}, []string{"ses_none"})
+	pol.Sessions[claudeGlobal] = true
+	e.s.Policy = pol
+	e.s.Claude = limitsClaude{rightsClaude{f, map[string]string{"/srv/proj": "work"}}}
+	ctx := context.Background()
+	send := func(key string, a args) error {
+		f.mu.Lock()
+		f.state = "idle"
+		f.mu.Unlock()
+		a.SessionID, a.Prompt, a.IdempotencyKey = claudeGlobal, "p", key
+		_, err := e.s.call(ctx, "send_prompt", a)
+		return err
+	}
+	if err := send("key-job-limits-01", args{MaxTurns: 40, MaxMinutes: 30}); err != nil {
+		t.Fatalf("lower limits refused: %v", err)
+	}
+	f.mu.Lock()
+	got := f.lastJob
+	f.mu.Unlock()
+	if got != (claudecode.JobLimits{MaxTurns: 40, MaxMinutes: 30}) {
+		t.Errorf("the executor got %+v", got)
+	}
+	if err := send("key-job-limits-02", args{MaxTurns: 300, MaxMinutes: 180}); err != nil {
+		t.Errorf("the session's own limits are allowed: %v", err)
+	}
+	for name, a := range map[string]args{
+		"turns above":   {MaxTurns: 301},
+		"minutes above": {MaxMinutes: 181},
+		"negative":      {MaxTurns: -1},
+	} {
+		err := send("key-job-limits-"+name[:3]+"x1", a)
+		if errCodeOf(err) != "INVALID_INPUT" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := send("key-job-limits-03", args{MaxTurns: 301}); err == nil || !strings.Contains(err.Error(), "limits.claude_worker_max_turns") {
+		t.Errorf("the refusal does not say where the limit is set: %v", err)
+	}
+	e.s.Claude = limitsClaude{rightsClaude{f, map[string]string{}}}
+	if err := send("key-job-limits-04", args{MaxMinutes: 16}); err == nil || !strings.Contains(err.Error(), "limits.claude_run_max") {
+		t.Errorf("a read session: %v", err)
+	}
+	e.s.Claude = rightsClaude{f, map[string]string{}} // an adapter that says no limits takes none
+	if err := send("key-job-limits-05", args{MaxTurns: 3}); errCodeOf(err) != "INVALID_INPUT" {
+		t.Errorf("no limits to lower: %v", err)
+	}
+}
+
+func errCodeOf(err error) string {
+	var x *execution.Error
+	if errors.As(err, &x) {
+		return x.Code
+	}
+	return ""
 }

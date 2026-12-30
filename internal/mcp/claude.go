@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sort"
 	"strconv"
@@ -76,6 +77,32 @@ func (s *Server) sessionLimits(rights string) *execution.RunLimits {
 		return nil
 	}
 	return &execution.RunLimits{MaxTurns: t, MaxMinutes: m}
+}
+
+// jobLimits checks the limits a caller names for one prompt (RUN-LIMITS, #2773): whole numbers of at least 1, never above the session's own limits; above them the refusal says where they
+// are set. Nothing named is the zero value: the session's own limits.
+func (s *Server) jobLimits(a args, root string) (claudecode.JobLimits, error) {
+	if a.MaxTurns == 0 && a.MaxMinutes == 0 {
+		return claudecode.JobLimits{}, nil
+	}
+	rights := s.sessionRights(root)
+	own := s.sessionLimits(rights)
+	if own == nil {
+		return claudecode.JobLimits{}, execution.Fail("INVALID_INPUT", "this harness does not take max_turns or max_minutes")
+	}
+	keyT, keyM := "limits.claude_max_turns", "limits.claude_run_max"
+	if rights == "work" {
+		keyT, keyM = "limits.claude_worker_max_turns", "limits.claude_worker_run_max"
+	}
+	switch {
+	case a.MaxTurns < 0 || a.MaxMinutes < 0:
+		return claudecode.JobLimits{}, execution.Fail("INVALID_INPUT", "max_turns and max_minutes are whole numbers of at least 1")
+	case a.MaxTurns > own.MaxTurns:
+		return claudecode.JobLimits{}, execution.Fail("INVALID_INPUT", fmt.Sprintf("max_turns %d is above this session's limit of %d turns; the limit is the operator's (%s)", a.MaxTurns, own.MaxTurns, keyT))
+	case a.MaxMinutes > own.MaxMinutes:
+		return claudecode.JobLimits{}, execution.Fail("INVALID_INPUT", fmt.Sprintf("max_minutes %d is above this session's limit of %d minutes; the limit is the operator's (%s)", a.MaxMinutes, own.MaxMinutes, keyM))
+	}
+	return claudecode.JobLimits{MaxTurns: a.MaxTurns, MaxMinutes: a.MaxMinutes}, nil
 }
 
 // sessionRights is the adapter's word for a session's directory, "" when it has none.
@@ -317,6 +344,11 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 		}
 		return nil, execution.Fail("AGENT_NOT_ALLOWED", "the Claude harness has no per-prompt agent selection")
 	}
+	jl, e := s.jobLimits(a, sess.Root)
+	if e != nil {
+		return nil, e
+	}
+	ctx = claudecode.WithJobLimits(ctx, jl)
 	model, e := s.resolveClaudeModel(a.Model)
 	if record != nil {
 		record.model = model

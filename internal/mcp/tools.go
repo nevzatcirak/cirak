@@ -54,6 +54,9 @@ type PromptInput struct {
 	// jsonschema-go reads only that tag for the advertised description (a `description` tag is silently ignored; SCHEMA-DESC).
 	Model string `json:"model,omitempty" jsonschema:"exact provider/model from harness.opencode.models for opencode:, or an exact model from harness.claude.models for claudecode: (a provider/model value for claudecode: is rejected server-side); omitted uses the configured default"`
 	Agent string `json:"agent,omitempty" jsonschema:"exact visible primary agent from harness.opencode.agents (OpenCode only; a claudecode: session refuses agent); omitted uses the configured default"`
+	// RUN-LIMITS (#2773): a lower limit for this one job; never above the session's own (get_session says them).
+	MaxTurns   int `json:"max_turns,omitempty" jsonschema:"claudecode: only; at most this many turns for this one prompt, never above the session's own limit that get_session tells; omitted uses the session's limit"`
+	MaxMinutes int `json:"max_minutes,omitempty" jsonschema:"claudecode: only; at most this many minutes for this one prompt, never above the session's own limit that get_session tells; omitted uses the session's limit"`
 }
 
 // HistoryInput is the read_session_history input. ADR-034 S3 (D53): limit defaults to 5 (1..200) and parts to text_only (text and

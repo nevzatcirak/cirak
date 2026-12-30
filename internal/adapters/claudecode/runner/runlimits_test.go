@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"context"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -155,5 +157,69 @@ func TestTheLimitSentenceOfAWorkRunNamesTheWorkersTurnsAndExecutorSaysBoth(t *te
 	}
 	if tn, mn := h.ex.RunLimits(false); tn != 20 || mn != int((h.ex.cfg.RunMax+time.Minute-1)/time.Minute) {
 		t.Errorf("read limits %d %d", tn, mn)
+	}
+}
+
+// A job's own limits only ever lower a run's (RUN-LIMITS, #2773).
+func TestCapForTakesTheLowerOfTheSessionsAndTheJobs(t *testing.T) {
+	for _, tc := range []struct {
+		runMax time.Duration
+		job    int
+		want   time.Duration
+	}{{3 * time.Hour, 0, 3 * time.Hour}, {3 * time.Hour, 30, 30 * time.Minute}, {15 * time.Minute, 30, 15 * time.Minute}, {15 * time.Minute, 15, 15 * time.Minute}} {
+		if got := capFor(tc.runMax, tc.job); got != tc.want {
+			t.Errorf("capFor(%v, %d) = %v, want %v", tc.runMax, tc.job, got, tc.want)
+		}
+	}
+}
+
+func TestAJobsTurnsLowerTheArgvNeverRaiseIt(t *testing.T) {
+	for _, tc := range []struct {
+		job  int
+		want string
+	}{{0, "300"}, {40, "40"}, {900, "300"}} {
+		h, _, w := wsHarness(t, nil)
+		fakeRights(h, "work")
+		dir, _ := w.wsSession(t, "sub", rootUUID)
+		x, _, err := h.ex.Send(context.Background(), Request{Session: "claudecode:" + rootUUID, Prompt: "go", Key: "key-job-turns-" + tc.want + strconv.Itoa(tc.job), MaxTurns: tc.job})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := h.sp.child(t, dir)
+		c.emit(workInit(rootUUID, "/work/sub", "bypassPermissions"))
+		c.emit(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"session_id":"` + rootUUID + `","terminal_reason":"completed","total_cost_usd":0.01,"permission_denials":[],"result":"ok"}`)
+		c.finish(Exit{Code: 0})
+		h.wait(x.ID)
+		h.sp.mu.Lock()
+		spec := h.sp.specs[0]
+		h.sp.mu.Unlock()
+		if got := argAfter(spec.Argv, "--max-turns"); got != tc.want {
+			t.Errorf("job %d: --max-turns %q, want %s", tc.job, got, tc.want)
+		}
+	}
+}
+
+func TestTheSameKeyWithOtherJobLimitsIsAConflict(t *testing.T) {
+	h := newHarness(t, nil)
+	x, _, err := h.ex.Send(context.Background(), Request{Session: h.sessions[0].ID, Prompt: "p", Key: "key-job-conflict-1", MaxTurns: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, replay, err := h.ex.Send(context.Background(), Request{Session: h.sessions[0].ID, Prompt: "p", Key: "key-job-conflict-1", MaxTurns: 5}); err != nil || !replay {
+		t.Errorf("the same request: replay %v err %v", replay, err)
+	}
+	if _, _, err := h.ex.Send(context.Background(), Request{Session: h.sessions[0].ID, Prompt: "p", Key: "key-job-conflict-1", MaxTurns: 6}); err == nil {
+		t.Error("the same key with other limits was accepted")
+	}
+	_ = x
+}
+
+func TestTheWallClockTimerOfARunUsesTheJobsMinutes(t *testing.T) {
+	src, err := os.ReadFile("run.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(src), "capFor(runMax, r.jobMinutes)"); n != 2 {
+		t.Errorf("capFor(runMax, r.jobMinutes) is used %d times in run.go, want 2 (the timer and the limit sentence)", n)
 	}
 }

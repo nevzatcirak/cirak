@@ -4985,6 +4985,14 @@
           "minLength": 8,
           "type": "string"
         },
+        "max_minutes": {
+          "description": "claudecode: only; at most this many minutes for this one prompt, never above the session's own limit that get_session tells; omitted uses the session's limit",
+          "type": "integer"
+        },
+        "max_turns": {
+          "description": "claudecode: only; at most this many turns for this one prompt, never above the session's own limit that get_session tells; omitted uses the session's limit",
+          "type": "integer"
+        },
         "model": {
           "anyOf": [
             {

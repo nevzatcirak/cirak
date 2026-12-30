@@ -242,7 +242,8 @@ func (h *Harness) Version() string { return h.ex.Version() }
 
 // Send admits one execution (ADR-010 semantics over the Executor).
 func (h *Harness) Send(ctx context.Context, session, prompt, key, principal, model string) (execution.Execution, bool, error) {
-	return h.ex.Send(ctx, runner.Request{Session: session, Prompt: prompt, Key: key, Principal: principal, Owner: owner.Stored(owner.OwnerOf(principal)), Model: model})
+	jl := claudecode.JobLimitsFrom(ctx)
+	return h.ex.Send(ctx, runner.Request{Session: session, Prompt: prompt, Key: key, Principal: principal, Owner: owner.Stored(owner.OwnerOf(principal)), Model: model, MaxTurns: jl.MaxTurns, MaxMinutes: jl.MaxMinutes})
 }
 
 // RunLimits is mcp.ClaudeLimitsSource: the limits of a session with these rights ("work": a run that works in a workspace; anything else: a read-only question).
