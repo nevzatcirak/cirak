@@ -256,7 +256,8 @@ func (c *Cloner) Run(ctx context.Context, name string, rem Remote) *Error {
 	if err := os.WriteFile(gitConfig, nil, 0o600); err != nil {
 		return &Error{Code: "UPSTREAM_FAILURE", Reason: "private_home", Message: "the private git config could not be created", Retryable: true}
 	}
-	spec := RunSpec{Argv: CloneArgv(rem, c.cfg.CredentialHelper, dest), Env: CloneEnv(home, gitConfig), Dir: c.cfg.CloneRoot}
+	helper := c.cfg.EffectiveHelper()
+	spec := RunSpec{Argv: CloneArgv(rem, helper, dest), Env: CloneEnv(home, gitConfig), Dir: c.cfg.CloneRoot}
 	_, lerr := os.Lstat(dest)
 	absentAtStart := errors.Is(lerr, fs.ErrNotExist) // only a directory that was not there when this call began can be this call's own
 
@@ -296,14 +297,14 @@ func (c *Cloner) Run(ctx context.Context, name string, rem Remote) *Error {
 	case rerr != nil:
 		return fail("UNKNOWN_OUTCOME", "clone_lost", "the clone process was lost; it is NOT retried: look at "+dest+", remove it by hand if it is partial, and onboard again with a new idempotency key")
 	case res.ExitCode != 0:
-		return c.gitFailed(dest, res.Kind, absentAtStart)
+		return c.gitFailed(dest, res.Kind, absentAtStart, helper != "")
 	}
 	return verifyClone(dest, rem)
 }
 
 // gitFailed is the answer to a git that ran and failed (CLONE-KEY, D210): the closed reason the stderr was read as, said with what is missing and where it is set. The advice about a
 // partial directory is given only when there is one after the failure; an empty one that this call made is removed here.
-func (c *Cloner) gitFailed(dest, kind string, absentAtStart bool) *Error {
+func (c *Cloner) gitFailed(dest, kind string, absentAtStart, keyed bool) *Error {
 	left := ""
 	if fi, err := os.Lstat(dest); err == nil {
 		if absentAtStart && fi.IsDir() && os.Remove(dest) == nil { // Lstat: a link is not a directory; rmdir refuses a directory that holds anything
@@ -313,7 +314,6 @@ func (c *Cloner) gitFailed(dest, kind string, absentAtStart bool) *Error {
 			left = "; the directory " + dest + " may hold a partial clone, remove it by hand before onboarding again"
 		}
 	}
-	keyed := c.cfg.CredentialHelper != ""
 	switch {
 	case kind == GitKindNetwork:
 		e := fail("UPSTREAM_FAILURE", "github_unreachable", "GitHub could not be reached; try again later"+left)

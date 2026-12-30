@@ -36,6 +36,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "config" {
 		os.Exit(runConfig(os.Args[2:], os.Getenv, os.Environ(), os.Geteuid(), os.Stdout, os.Stderr))
 	}
+	// CLONE-KEY (D210): git's credential helper for the key for reading private projects; it reads no configuration and no environment, only its own arguments and what git writes to it.
+	if len(os.Args) > 1 && os.Args[1] == "clone-credential" {
+		os.Exit(runCloneCredential(os.Args[2:], os.Stdin, os.Stdout, time.Now()))
+	}
 	// DOCKER-1 (ADR-038 A17): the filter in front of the daemon's socket; it reads no configuration and no environment.
 	if len(os.Args) > 1 && os.Args[1] == "docker-filter" {
 		os.Exit(runDockerFilter(os.Args[2:], os.Stdout, os.Stderr))
