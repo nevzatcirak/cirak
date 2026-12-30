@@ -117,9 +117,9 @@ func (t topBar) ContentEN() string {
 	return "en"
 }
 
-// ContentEN is the page's: Home alone is converted.
+// ContentEN is the page's: Home and the health page are converted.
 func (p page) ContentEN() string {
-	if p.OverviewPage {
+	if p.OverviewPage || p.HealthPage {
 		return ""
 	}
 	return topBar{Lang: p.Lang}.ContentEN()

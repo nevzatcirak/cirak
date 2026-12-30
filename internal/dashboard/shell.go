@@ -171,17 +171,17 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 </div>
 </section>{{end}}
 {{if .HealthPage}}<section aria-labelledby="h-main" class="cards">
-<h1 id="h-main">About and health</h1>
+<h1 id="h-main">{{t .Lang "health.title"}}</h1>
 <div class="card">
 <div class="toolbar">
-<a class="btn btn--primary" href="{{.RefreshHref}}">Refresh</a>
-<span class="label" id="status">{{if .StatusISO}}Updated <time datetime="{{.StatusISO}}" title="{{.StatusAbs}}">{{.StatusRel}}</time>{{end}}</span>
+<a class="btn btn--primary" href="{{.RefreshHref}}">{{t .Lang "health.refresh"}}</a>
+<span class="label" id="status">{{if .StatusISO}}{{t .Lang "health.updated"}} <time datetime="{{.StatusISO}}" title="{{.StatusAbs}}">{{.StatusRel}}</time>{{end}}</span>
 </div>
 {{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
 {{else}}<dl class="kv">
 {{range .HealthRows}}<dt>{{.Label}}</dt><dd>{{template "parts" .Parts}}</dd>
 {{end}}</dl>
-<p class="label">Reachability is the outcome of the last session-list read: this page makes no native probe of its own.</p>{{end}}
+<details class="aterms"><summary>{{t .Lang "health.note.sum"}}</summary><p class="label">{{t .Lang "health.note"}}</p></details>{{end}}
 </div>
 </section>{{end}}
 {{with .Detail}}<section class="session cards" aria-labelledby="h-main">
