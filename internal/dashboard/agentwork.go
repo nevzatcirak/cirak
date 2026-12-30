@@ -43,6 +43,7 @@ type agentWork struct {
 	Started     time.Time
 	Open        bool   // the newest run has not ended
 	Title       string // the session's title, the one Chat gave (raw: the page cleans it as a job title)
+	Asked       string // CONSOLE-FIT-6: the person's own words that started the newest run (never the fixed bootstrap prompt), cleaned and cut like the answer; "" when not read
 }
 
 // agentSessionOf finds, in the Source's listing, the newest Claude session whose directory is the agent's work directory in the workspace wsID. ok is false when there is none.
@@ -101,6 +102,9 @@ func (d *dash) agentWorkFrom(m TranscriptModel, dir string) *agentWork {
 			w.Answer = d.agentAnswer(it.Text)
 			break
 		}
+	}
+	if !run.Bootstrap && strings.TrimSpace(run.Prompt) != "" { // the newest run's words only: an older run's were another job
+		w.Asked = d.agentAnswer(run.Prompt)
 	}
 	w.Steps = d.agentSteps(run.Items)
 	if w.Open && len(run.Items) > 0 {

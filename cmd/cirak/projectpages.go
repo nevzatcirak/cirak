@@ -161,6 +161,7 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 		if withWS && e.Name == only {
 			row.Publish = p.projectPublish(e.Name, e.Remote)
 		}
+		row.PublishOn = p.projectOn(e.Name)
 		m.Merges = append(m.Merges, p.pendingMerges(e.Name, e.Remote)...)
 		m.Rows = append(m.Rows, row)
 	}
@@ -190,6 +191,15 @@ func (p *projectPages) publishPage() *dashboard.PublishPage {
 }
 
 // projectPublish is one project's switch and its last publishes; nil where publishing is not on.
+// projectOn says whether publishing is switched on for the project (CONSOLE-FIT-5: Settings' "On for cirak"); false where publishing is not on or the state cannot be read.
+func (p *projectPages) projectOn(name string) bool {
+	if p == nil || p.sw == nil {
+		return false
+	}
+	v, err := p.sw.View(name)
+	return err == nil && v.ProjectOn
+}
+
 func (p *projectPages) projectPublish(name, remote string) *dashboard.ProjectPublish {
 	if p == nil || p.sw == nil {
 		return nil
