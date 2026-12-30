@@ -60,10 +60,6 @@
         workspace_delete_off: 'Removal is not turned on.' + N,
         workspace_storage: 'Something could not be removed. Try again.',
         export_failed: 'No export could be made.' + N,
-        export_failed_repository: 'No export could be made: its repository could not be read.' + N,
-        export_failed_files: 'No export could be made: its files could not be read.' + N,
-        export_failed_transcripts: 'No export could be made: its transcripts could not be read.' + N,
-        export_failed_writing: 'No export could be made: it could not be written.' + N,
         archive_failed: 'Sessions did not archive.' + N,
         record_failed: 'The record was not written.' + N
       };
