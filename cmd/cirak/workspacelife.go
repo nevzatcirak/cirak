@@ -367,7 +367,7 @@ func newWorkspaceLife(d lifeDeps) *workspaceLife {
 		// dormant_after_days and delete_after_days are read but stay unused: the manager is Manual (WS-DELETE, ADR-038 A14): only the operator's removal exports, archives and deletes (D67 Q2)
 	}
 	act := newWorkspaceActivity(d.now)
-	m := wslife.New(wslife.Deps{Config: c, Controls: d.provider, Records: d.records, Evidence: act, Humans: d.provider, Audit: d.audit, Kind: "docker",
+	m := wslife.New(wslife.Deps{Config: c, Controls: d.provider, Records: d.records, Evidence: act, Humans: d.provider, Audit: d.audit, Kind: kindOf(d.provider),
 		Manual: true, StartGuard: d.startGuard, TemplateIdleMinutes: d.templateIdle, Health: healthOf(d.provider), HealthWait: d.healthWait, HealthEvery: d.healthEvery, Now: d.now, Cache: cacheOf(d.provider)})
 	ctx, cancel := context.WithCancel(context.Background())
 	return &workspaceLife{mgr: m, act: act, cancel: cancel, done: make(chan struct{}), ctx: ctx, artifactMax: c.ArtifactMaxBytes}
@@ -449,4 +449,12 @@ func templateIdleMinutes(ts *workspace.Templates) func(string) int {
 		}
 		return 0
 	}
+}
+
+// kindOf is the provider's kind for the manager (K8S-6): a provider that does not say is the docker provider's stand-in of a test.
+func kindOf(p any) string {
+	if k, ok := p.(interface{ Kind() string }); ok {
+		return k.Kind()
+	}
+	return "docker"
 }

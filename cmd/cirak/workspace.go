@@ -29,6 +29,10 @@ type workspaceDeps struct {
 	hostMeminfo func() ([]byte, error)
 	// hostDiskTotal reads the size of the state directory's file system (SPLIT-1); nil is statfs. Only a test sets it.
 	hostDiskTotal func(dir string) (uint64, error)
+	// serviceAccount and clusterEnv are the kubernetes runtime's seams (K8S-6): the directory of the pod's service account (empty: the kubelet's) and the cluster's address variables
+	// (nil: the process's environment).
+	serviceAccount string
+	clusterEnv     map[string]string
 }
 
 func prodWorkspaceDeps() workspaceDeps { return workspaceDeps{fs: docker.OSFS(), procNet: prodProcNet} }
@@ -203,6 +207,11 @@ func checkWorkspaceWith(rep *report, env func(string) string, uid int, d workspa
 		checkWorkspaceProfiles(rep, env, ts, s.ProfileGate)
 		dockerModeLine(rep, s)
 		rep.ok("workspace provider docker (every check passed; the Bridge builds the provider for Claude Code, OpenCode per workspace is refused until WIRE-2)")
+		return
+	}
+	if s.Provider == "kubernetes" {
+		defaultTemplateLines(rep, s)
+		rep.ok("workspace provider kubernetes (every check passed; the Bridge builds the provider for Claude Code from the pod's service account; OpenCode, the console's workspace pages and publishing are Docker's only)")
 		return
 	}
 	if s.TemplatesFile != "" {

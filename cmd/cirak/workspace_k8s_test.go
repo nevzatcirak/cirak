@@ -55,3 +55,12 @@ func TestKubernetesStartupKeepsTheChecksThatAreNotDockers(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigCheckSaysTheKubernetesProviderPassed(t *testing.T) {
+	var out strings.Builder
+	rep := &report{out: &out}
+	checkWorkspace(rep, kubernetesStartupEnv(t, nil), os.Geteuid())
+	if rep.refused != 0 || !strings.Contains(out.String(), "workspace provider kubernetes (every check passed") {
+		t.Fatalf("refused %d: %q", rep.refused, out.String())
+	}
+}
