@@ -564,6 +564,8 @@ func TestASystemDirectoryAndASystemUserAreRefusedBeforeAnythingRuns(t *testing.T
 		"data /root":          {"--data", "/root"},
 		"data /opt":           {"--data", "/opt"},
 		"data /usr/local":     {"--data", "/usr/local"},
+		"dir /etc":            {"--dir", "/etc"},
+		"dir /usr/local":      {"--dir", "/usr/local"},
 		"user root":           {"--daemon-user", "root"},
 		"user daemon (uid 1)": {"--daemon-user", "daemon"},
 	} {
@@ -580,6 +582,11 @@ func TestASystemDirectoryAndASystemUserAreRefusedBeforeAnythingRuns(t *testing.T
 		}
 		if strings.Contains(out, "What this script will do") {
 			t.Errorf("%s: the plan was shown before the refusal", name)
+		}
+		if (strings.HasPrefix(name, "dir ") || strings.HasPrefix(name, "data ")) && name != "data /" { // "/" is refused earlier still, by the path rule
+			if !strings.Contains(out, "not the system directory") {
+				t.Errorf("%s: refused for another reason than the system directory:\n%s", name, out)
+			}
 		}
 		if c := f.calls(); c != "" {
 			t.Errorf("%s: something ran: %s", name, c)
