@@ -145,14 +145,14 @@ func TestTheProjectPageSaysTheNamesAndGivesTheCraftsGlossOnce(t *testing.T) {
 		{Name: "nightingale", Directory: "/work/nightingale", Branch: "cirak/nightingale"}, {Name: "cezeri-2", Directory: "/work/cezeri-2", Branch: "cirak/cezeri-2"},
 		{Name: "login-keycloak", Directory: "/work/login-keycloak", Branch: "cirak/login-keycloak"}, {Name: "main", Directory: "/work/main", Branch: "cirak/main"}}}), "/projects/api")
 	for _, want := range []string{
-		`<span class="sname">Nightingale</span><span class="label">pages and charts</span>`,
-		`<span class="sname">Cezeri-2</span><span class="label">infrastructure</span>`,
+		`<span class="sname">Nightingale</span><span class="akind" lang="en">Pages and charts</span>`,
+		`<span class="sname">Cezeri-2</span><span class="akind" lang="en">Infrastructure</span>`,
 		`<span class="sname">Login-keycloak</span></span>`, `<span class="sname">Main</span></span>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	if strings.Count(body, ">pages and charts<") != 1 {
-		t.Errorf("the gloss is not said once: %d", strings.Count(body, ">pages and charts<"))
+	if n := strings.Count(body, ">Pages and charts<") + strings.Count(body, ">pages and charts<"); n != 1 { // AGENT-PAGE item 4: beside the name, not again under it
+		t.Errorf("the gloss is not said once: %d", n)
 	}
 }

@@ -49,7 +49,7 @@ func TestS3bAnAgentSaysItsLastJobTitleCleanedAndCappedNeverMore(t *testing.T) {
 		}
 	}
 	body := getProjectsWith(t, s3bModel(), Options{}, "/projects/api")
-	for _, want := range []string{`<span class="sname">Kindi</span><span class="label">Testing sign-in with Keycloak</span>`, `<span class="sname">Sinan</span><span class="label">architecture</span>`} {
+	for _, want := range []string{`<span class="sname">Kindi</span><span class="akind" lang="en">Security</span><span class="label">Testing sign-in with Keycloak</span>`, `<span class="sname">Sinan</span><span class="akind" lang="en">Architecture</span>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}

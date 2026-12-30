@@ -72,7 +72,7 @@ func TestFit2WhatItDidIsTheAnswerAndTheStepsOfTheNewestRun(t *testing.T) {
 		`<span class="hrow-text">Changed refusal.go</span><span class="hrow-when">2 s</span>`,
 		`<span class="hrow-text">Ran 3 commands, one failed</span><span class="hrow-when">2 min</span>`,
 		`<p class="agent-now">Running a command</p>`,
-		`aria-current="page">What it did</a>`, `href="/projects/login-keycloak/main/kindi?tab=changes">Changes, 3 files</a>`,
+		`<summary><span class="sname">What it did, 11 steps</span></summary>`, `<a class="srow" href="/projects/login-keycloak/main/kindi?tab=changes"><span class="sname">Changes</span><span class="sval">3 files</span></a>`, // AGENT-PAGE: a row and a count, no tabs
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
@@ -206,7 +206,10 @@ func TestFit2StepsSayOnlyWhatTheModelCarries(t *testing.T) {
 	d := fit2Dash(t)
 	one := TranscriptItem{Kind: ItemTool, Tool: "Bash", Outcome: OutcomeError}
 	helper := TranscriptItem{Kind: ItemSubagent, Count: 5}
-	got := d.agentSteps(i18n.EN, []TranscriptItem{one, tool("mcp__x__y", ""), tool("Grep", ""), helper, tool("Edit", ""), tool("Write", ""), tool("Read", "")})
+	got, calls := d.agentSteps(i18n.EN, []TranscriptItem{one, tool("mcp__x__y", ""), tool("Grep", ""), helper, tool("Edit", ""), tool("Write", ""), tool("Read", "")})
+	if calls != 7 { // AGENT-PAGE: "What it did, 7 steps": every call and every helper once
+		t.Errorf("%d calls, want 7", calls)
+	}
 	want := []agentStep{{Text: "Ran a command, it failed"}, {Text: "Used 2 other tools"}, {Text: "A helper took 5 steps"}, {Text: "Changed 2 files"}, {Text: "Read 1 file"}}
 	if len(got) != len(want) {
 		t.Fatalf("%+v", got)
@@ -217,11 +220,11 @@ func TestFit2StepsSayOnlyWhatTheModelCarries(t *testing.T) {
 		}
 	}
 	// a time is shown only when every call of the row has one
-	part := d.agentSteps(i18n.EN, []TranscriptItem{{Kind: ItemTool, Tool: "Bash", DurMS: 5000, HasDur: true}, {Kind: ItemTool, Tool: "Bash"}})
+	part, _ := d.agentSteps(i18n.EN, []TranscriptItem{{Kind: ItemTool, Tool: "Bash", DurMS: 5000, HasDur: true}, {Kind: ItemTool, Tool: "Bash"}})
 	if len(part) != 1 || part[0].Value != "" || part[0].Text != "Ran 2 commands" {
 		t.Errorf("%+v", part)
 	}
-	two := d.agentSteps(i18n.EN, []TranscriptItem{{Kind: ItemTool, Tool: "Bash", Outcome: OutcomeError}, {Kind: ItemTool, Tool: "Bash", Outcome: OutcomeError}, {Kind: ItemTool, Tool: "Bash", Outcome: OutcomeDenied}})
+	two, _ := d.agentSteps(i18n.EN, []TranscriptItem{{Kind: ItemTool, Tool: "Bash", Outcome: OutcomeError}, {Kind: ItemTool, Tool: "Bash", Outcome: OutcomeError}, {Kind: ItemTool, Tool: "Bash", Outcome: OutcomeDenied}})
 	if two[0].Text != "Ran 3 commands, 2 failed" {
 		t.Errorf("%+v", two)
 	}
@@ -229,8 +232,9 @@ func TestFit2StepsSayOnlyWhatTheModelCarries(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		many = append(many, tool("Edit", "/work/kindi/f"+string(rune('a'+i))+".go"))
 	}
-	if n := len(d.agentSteps(i18n.EN, many)); n != agentMaxSteps {
-		t.Errorf("%d rows", n)
+	rows, calls := d.agentSteps(i18n.EN, many)
+	if n := len(rows); n != agentMaxSteps || calls != 20 { // the rows stop at the bound, the count does not
+		t.Errorf("%d rows, %d calls", n, calls)
 	}
 	// the steps and the answer are the newest run's: a run that ended says no "now"
 	m := fit2Model()
@@ -269,19 +273,20 @@ func TestFit2WordsOfTimeAndCounts(t *testing.T) {
 	}
 }
 
-func TestFit2TheStopSaysTheAgentsNameOnlyWhenItIsAllThatStops(t *testing.T) {
+// AGENT-PAGE item 2 (D212): the agent's page says "Stop the workspace", as many agents as it holds; it was "Stop Kindi" for the one agent of a workspace (FIT-2).
+func TestFit2TheStopSaysItStopsTheWorkspace(t *testing.T) {
 	ws := &fakeWorkspaces{model: WorkspacesModel{ActionsOn: true, Rows: []WorkspaceRow{{ID: fit2WS, Name: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true}}}}
 	m := s4Agents()
-	if body := fit2Get(t, NullSource{}, m, Options{Workspaces: ws}, "/projects/login-keycloak/main/kindi"); !strings.Contains(body, `data-running="0">Stop</button>`) {
+	if body := fit2Get(t, NullSource{}, m, Options{Workspaces: ws}, "/projects/login-keycloak/main/kindi"); !strings.Contains(body, `data-running="0">Stop the workspace</button>`) {
 		t.Error("a workspace of six agents: the Stop is not the workspace's")
 	}
 	m.Rows[0].Workspaces[0].Agents = m.Rows[0].Workspaces[0].Agents[:1]
 	body := fit2Get(t, NullSource{}, m, Options{Workspaces: ws}, "/projects/login-keycloak/main/kindi")
-	if !strings.Contains(body, `>Stop Kindi</button>`) || !strings.Contains(body, `<footer class="agent-acts">`) {
-		t.Error("the one agent of a workspace: no Stop Kindi")
+	if !strings.Contains(body, `>Stop the workspace</button>`) || strings.Contains(body, "Stop Kindi") || !strings.Contains(body, `<footer class="agent-acts">`) {
+		t.Error("the one agent of a workspace: not Stop the workspace")
 	}
 	// the project page's Stop of the same workspace stays "Stop"
-	if p := fit2Get(t, NullSource{}, m, Options{Workspaces: ws}, "/projects/login-keycloak"); strings.Contains(p, "Stop Kindi") {
+	if p := fit2Get(t, NullSource{}, m, Options{Workspaces: ws}, "/projects/login-keycloak"); strings.Contains(p, "Stop Kindi") || strings.Contains(p, "Stop the workspace") {
 		t.Error("the project page says Stop Kindi")
 	}
 	// no button and no editor: no footer

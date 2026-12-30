@@ -88,8 +88,8 @@ func TestAnAgentAndItsChangesTabInTurkish(t *testing.T) {
 	if mainLangEN.MatchString(did) {
 		t.Error("the converted agent page still says its words are English")
 	}
-	wantAll(t, "the Turkish agent page", did, `<a href="/">Ana sayfaya dön</a>`, `aria-current="page">Ne yaptı</a>`, ">Değişiklikler, ", " dosya</a>", "6 dosya okudu", "refusal.go değiştirdi", "çalıştırdı")
-	wantAll(t, "the Turkish agent page's buttons", did, `>Durdur</button>`, `hidden>Yine de durdur</button>`)
+	wantAll(t, "the Turkish agent page", did, `<p class="back"><a href="/projects/login-keycloak">login-keycloak</a></p>`, ">Ne yaptı, ", " adım<", `<span class="sname">Değişiklikler</span><span class="sval">`, " dosya</span></a>", "6 dosya okudu", "refusal.go değiştirdi", "çalıştırdı")
+	wantAll(t, "the Turkish agent page's buttons", did, `>Çalışma alanını durdur</button>`, `hidden>Yine de durdur</button>`)
 	wantNone(t, "the Turkish agent page", did, "Back to home", "What it did", "Read 6 files", "Changed ", ">Stop<", "Stop anyway")
 	tab := turkishGet(t, h, "/projects/login-keycloak/main/kindi?tab=changes")
 	wantAll(t, "the Turkish Changes tab", tab, "Kindi, ", " değiştirdi</h1>", `aria-label="Değişen dosyalar"`, `<p class="agent-acts-line">Tüm denetimler geçti</p>`, `hidden>Birleştir</button>`, `hidden>Reddet</button>`,

@@ -208,11 +208,7 @@
  "ws.stop": "Durdur",
  "ws.stopAnyway": "Yine de durdur",
  "ws.start": "Başlat",
- "ws.stopName": "Durdur: {0}",
  "ws.editor": "VS Code'da aç",
- "agent.back": "Ana sayfaya dön",
- "agent.craftIn": "{0}, çalışma alanı:",
- "agent.in": "Çalışma alanı:",
  "agent.lastRan": "Son çalışma",
  "agent.tab.did": "Ne yaptı",
  "agent.job": "Chat'ten gelen işi",
@@ -375,5 +371,25 @@
  "craft.why.biruni": "Birunî (973–1050'den sonra), Harezm'li bir bilgindir; Dünya'nın boyutunu bir dağın yüksekliğinden ve ufkun açısından ölçtü. Ölçüm yapan ajanlar onun adını taşır.",
  "craft.why.noether": "Emmy Noether (1882–1935), cebiri daha genel ve daha sade bir biçimde yeniden kuran ve simetrileri fizikteki korunan niceliklere bağlayan bir teorem kanıtlayan Alman matematikçidir. Kodu yaptığı işi değiştirmeden düzenleyen ajanlar onun adını taşır.",
  "craft.why.euler": "Leonhard Euler (1707–1783), 1736'da Königsberg'in Yedi Köprüsü sorununu çözen ve böylece çizge kuramını başlatan İsviçreli matematikçidir. Çizgeler ve bağımlılıklarla uğraşan ajanlar onun adını taşır.",
- "craft.why.gauss": "Carl Friedrich Gauss (1777–1855), en küçük kareler yöntemini ve adını taşıyan çan biçimli normal dağılımı geliştiren Alman matematikçidir. İstatistikle uğraşan ajanlar onun adını taşır."
+ "craft.why.gauss": "Carl Friedrich Gauss (1777–1855), en küçük kareler yöntemini ve adını taşıyan çan biçimli normal dağılımı geliştiren Alman matematikçidir. İstatistikle uğraşan ajanlar onun adını taşır.",
+ "agent.why.noreader": "Bu Bridge ajanların işini konsola vermiyor; burada hiçbiri gösterilemiyor.",
+ "agent.why.unlisted": "Oturum listesi şu an okunamadı; işi gösterilmiyor. Hiçbir şey değiştirilmedi.",
+ "agent.why.nosession": "Bridge bu çalışma alanında {0} için bir oturum listelemiyor; gösterilecek iş yok. Bridge son açılmadan önce çalışmış olabilir.",
+ "agent.why.harness": "{0} burada {1} ile çalışıyor; konsol yalnızca Claude Code oturumlarının işini gösterir.",
+ "agent.why.empty": "Oturumunda henüz bir çalışma yok.",
+ "agent.why.terminal": "Son oturumu Bridge üzerinden değil, bir terminalde çalıştı; sayfada işinin kaydı yok.",
+ "agent.why.unreadable": "Geçmişi şu an okunamadı. Hiçbir şey değiştirilmedi.",
+ "agent.why.partial": "Geçmişi bir çalışmanın ortasından başlıyor; sayfa ne yaptığını gösteremiyor.",
+ "agent.why.nothing": "Son çalışması gösterilecek bir şey bırakmadı: yanıt, adım ya da değişen dosya yok.",
+ "agent.row.project": "Proje",
+ "agent.row.workspace": "Çalışma alanı",
+ "agent.saidLast": "En son ne dedi",
+ "agent.didN": {
+  "one": "Ne yaptı, {n} adım",
+  "other": "Ne yaptı, {n} adım"
+ },
+ "agent.whyName": "Neden {0}?",
+ "agent.say.h": "Chat'ten ona bir iş verin",
+ "agent.say": "{0} projesinde {1} ajanından ilk işine başlamasını iste.",
+ "ws.stopWorkspace": "Çalışma alanını durdur"
 }

@@ -655,9 +655,13 @@ main:has(.agent-top) { padding-top: 0; }
 .agent-head { display: flex; align-items: center; gap: var(--space-4); }
 .face--big { width: 88px; height: 88px; font-size: 2.5rem; flex: none; }
 .agent-head h1, .agent-head p, .agent-job p { margin: 0; }
-.agent-tabs { display: flex; gap: 24px; margin-inline: calc(-1 * var(--side)); padding-inline: var(--side); border-bottom: 1px solid var(--hairline); }
-.agent-tabs a { display: inline-flex; align-items: center; height: 48px; border-bottom: 3px solid transparent; color: var(--text-muted); }
-.agent-tabs [aria-current] { color: var(--text); font-weight: 600; border-color: var(--primary); }
+/* G-Agent (D212) */
+.agent-h { margin: 0; font-size: 1rem; }
+.agent-said p, .agent-why p { margin: 4px 0 0; }
+.agent-why { padding-top: 14px; border-top: 1px solid var(--hairline); }
+.agent-why p, .akind { color: var(--text-muted); }
+.arow .atext, .hrow-text, .hlane-who { flex-flow: row wrap; align-items: baseline; column-gap: 8px; }
+.atext > .label, .hrow-quiet, .hlane-who > .label { flex-basis: 100%; }
 .agent-state, .agent-now, .agent-sum { color: var(--text-muted); }
 .agent-rows { font-size: 1rem; }
 .agent-rows .hrow { min-height: 43px; padding-block: var(--space-2); }

@@ -72,6 +72,8 @@ type projAgentView struct {
 	FaceSrc, Letter, State string
 	// Display is the name with its first letter capital (Kindi); Quiet is the one line under it: the title of its last job, else what its craft does.
 	Display, Quiet string
+	// Kind (AGENT-PAGE item 4) is the craft's gloss beside the name, capital first ("Security"); "" for a name that is not a craft's. The line under the name is then the job only.
+	Kind string
 	// Archive (AGENT-ARCHIVE-BTN) is what the Archive column says: "button" (a stopped workspace, an agent of its own directory), or a sentence; "" when the column is not shown.
 	Archive string
 	// Href (CONSOLE-S4) is the address of the agent's own page.
@@ -142,9 +144,7 @@ func projectWorkspaceViews(l i18n.Lang, rows []ProjectWorkspaceRow, archiveOn bo
 			av.FaceSrc, av.Letter = agentFace(a.Name)
 			av.Display = displayName(a.Name)
 			av.Quiet = cleanJobTitle(a.Title)
-			if av.Quiet == "" {
-				av.Quiet = av.Gloss
-			}
+			av.Kind = displayName(av.Gloss)
 			av.State = "Idle"
 			if a.Running {
 				av.Running, av.State = "running", "Running"

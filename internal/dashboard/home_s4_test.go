@@ -163,7 +163,7 @@ func TestS4AgentPageHasTheAgentTheJobAndNoBoxToWriteIn(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, body)
 	}
-	for _, want := range []string{`<h1 id="h-main">Kindi</h1>`, "Working now", "Its job, from Chat", "Security, in", "Try the sign-in with a real Keycloak", `src="/faces/kindi.svg"`, `href="/">Back to home`, `href="/projects/login-keycloak"`} {
+	for _, want := range []string{`<h1 id="h-main">Kindi</h1>`, "Working now", "Its job, from Chat", `<p class="agent-kind" lang="en">Security</p>`, "Try the sign-in with a real Keycloak", `src="/faces/kindi.svg"`, `<p class="back"><a href="/projects/login-keycloak">login-keycloak</a></p>`, `href="/projects/login-keycloak"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the agent's page lacks %q", want)
 		}

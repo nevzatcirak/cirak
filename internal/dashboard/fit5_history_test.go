@@ -17,9 +17,9 @@ func TestFit5HistoryNamesTheWorkspaceAndWritesTheJobsOnTheBars(t *testing.T) {
 		t.Fatal(code)
 	}
 	for _, want := range []string{
-		`<span class="sname">Kindi</span><span class="label">login-keycloak</span>`,
-		`<span class="sname">Hopper</span><span class="label">stuck-worker</span>`,
-		`<span class="sname">Popper</span><span class="label">stuck-worker</span>`,
+		`<span class="sname">Kindi</span><span class="akind" lang="en">Security</span><span class="label">login-keycloak</span>`,
+		`<span class="sname">Hopper</span><span class="akind" lang="en">Fixes</span><span class="label">stuck-worker</span>`,
+		`<span class="sname">Popper</span><span class="akind" lang="en">Tests</span><span class="label">stuck-worker</span>`,
 		`Kindi started in login-keycloak: Read the sign-in code`,
 		`<text class="hseg-words" visibility="hidden" x="6" y="50%">Read the sign-in code</text>`,
 		`<text class="hseg-words" visibility="hidden" x="6" y="50%">Testing with Keycloak</text>`,

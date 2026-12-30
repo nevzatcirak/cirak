@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/crafts"
 	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
@@ -62,6 +63,7 @@ type histSeg struct {
 // X and W in percent of the day; Words: the job's title, written on the bar on a desktop (CONSOLE-FIT-5)
 
 type histLane struct {
+	Kind                         string // AGENT-PAGE item 4: the craft's gloss, capital first ("Security"); "" for a name that is not a craft's
 	FaceSrc, Letter, Name, Where string // Where: the agent's workspace (CONSOLE-FIT-5), its project when the workspace is not known
 	Segs                         []histSeg
 }
@@ -391,7 +393,7 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 	}
 	for _, k := range order {
 		l := lanes[k]
-		hl := histLane{Name: l.who.name, Where: l.who.where()}
+		hl := histLane{Name: l.who.name, Where: l.who.where(), Kind: displayName(crafts.Gloss(l.who.face))}
 		if l.who.face == "" {
 			hl.Letter = strings.ToUpper(string([]rune(l.who.name)[:1]))
 		} else {
@@ -592,7 +594,7 @@ var histTemplate = template.Must(template.New("history").Funcs(langFuncs).Parse(
 <p class="label hist-note">{{t .Lang "history.onlyBridge"}}</p>
 {{else}}<ul class="hlanes" aria-label="{{t .Lang "history.lanes.aria"}}">
 <li class="hlane hlane-axis" aria-hidden="true"><span></span><span><span class="label" data-utc>UTC</span></span><svg class="hlane-ticks">{{range .Ticks}}<text x="{{.X}}%" y="70%" data-at="{{.At}}">{{.Label}}</text>{{end}}<text x="100%" y="70%" text-anchor="end"{{with .EndAt}} data-at="{{.}}"{{end}}>{{.End}}</text></svg></li>
-{{range .Lanes}}<li class="hlane">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hlane-who"><span class="sname">{{.Name}}</span>{{if .Where}}<span class="label">{{.Where}}</span>{{end}}</span><svg class="hlane-bar" role="img" aria-label="{{t $.Lang "history.lane.aria" .Name}}"><line class="tl-base" x1="0" y1="50%" x2="100%" y2="50%"/>{{range $.Ticks}}<line class="tl-base" x1="{{.X}}%" y1="0" x2="{{.X}}%" y2="100%"/>{{end}}{{range .Segs}}<svg x="{{.X}}%" width="{{.W}}%" height="100%"{{if .Now}} class="hseg-now"{{end}}><rect class="hseg-bg" width="100%" height="100%"/><rect class="{{.Class}}" width="100%" height="100%" rx="4"/>{{with .Words}}<text class="hseg-words" visibility="hidden" x="6" y="50%">{{.}}</text>{{end}}</svg>{{end}}</svg></li>
+{{range .Lanes}}<li class="hlane">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hlane-who"><span class="sname">{{.Name}}</span>{{with .Kind}}<span class="akind" lang="en">{{.}}</span>{{end}}{{if .Where}}<span class="label">{{.Where}}</span>{{end}}</span><svg class="hlane-bar" role="img" aria-label="{{t $.Lang "history.lane.aria" .Name}}"><line class="tl-base" x1="0" y1="50%" x2="100%" y2="50%"/>{{range $.Ticks}}<line class="tl-base" x1="{{.X}}%" y1="0" x2="{{.X}}%" y2="100%"/>{{end}}{{range .Segs}}<svg x="{{.X}}%" width="{{.W}}%" height="100%"{{if .Now}} class="hseg-now"{{end}}><rect class="hseg-bg" width="100%" height="100%"/><rect class="{{.Class}}" width="100%" height="100%" rx="4"/>{{with .Words}}<text class="hseg-words" visibility="hidden" x="6" y="50%">{{.}}</text>{{end}}</svg>{{end}}</svg></li>
 {{end}}</ul>
 <ol class="hevents" aria-label="{{t .Lang "history.events.aria"}}">
 {{range .Events}}<li><time class="hev-when" datetime="{{.WhenISO}}" data-loc="t">{{.When}}</time> {{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}<span>{{.Text}}</span>{{end}}</li>
