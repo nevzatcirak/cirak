@@ -75,7 +75,7 @@ func fitHandler(hosts ...string) http.Handler {
 	now := time.Date(2026, 12, 29, 21, 0, 0, 0, time.UTC)
 	o := Options{
 		Now: func() time.Time { return now }, History: &fakeHistory{read: fitHistory(now)}, Projects: fakeProjectPages{m: fitProjects(now)},
-		Profiles: &fakeProfiles{model: fitProfiles(now)}, Signin: fakeSignin{m: LoginPageModel{Mode: "both", ReadAs: "both", State: "on", SignIn: true, Issuer: "keycloak"}},
+		Machines: machinesFixture(), Profiles: &fakeProfiles{model: fitProfiles(now)}, Signin: fakeSignin{m: LoginPageModel{Mode: "both", ReadAs: "both", State: "on", SignIn: true, Issuer: "keycloak"}},
 		Workspaces: &fakeWorkspaces{model: WorkspacesModel{Now: now, ActionsOn: true, Rows: []WorkspaceRow{
 			{ID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "login-keycloak", Project: "cirak", WorkspaceName: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true},
 			{ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Name: "stuck-worker", Project: "cirak", WorkspaceName: "stuck-worker", Record: "stopped", Daemon: "stopped", DaemonKnown: true}}}},

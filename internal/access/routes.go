@@ -9,6 +9,7 @@ var RouteRows = map[string]Row{
 	"/workspaces": RowSeeState, "/workspaces/{id}": RowSeeState, "/projects": RowSeeState, "/projects/{name}": RowSeeState, "/projects/{name}/{workspace}/{agent}": RowSeeState,
 	"/profiles": RowSeeState, "/workers/add": RowSeeState, "/profiles/{name}": RowSeeState, "/workers/{name}/extensions": RowSeeState, "/workers/add/{name}": RowSeeState,
 	"/audit": RowSeeState, "/api/audit": RowSeeState, "/catalog": RowSeeState, "/api/state/catalog": RowSeeState,
+	"/machines": RowSeeMachines, "/machines/{id}": RowSeeMachines, // CONSOLE-MACHINES: the machines page lists state, memory and the agents that work there
 	"/history":  RowSeeJob, // CONSOLE-S5a: who, when, which job and its state, no conversation (D189: see: job)
 	"/settings": RowSeeLimits, "/settings/publishing": RowSeeLimits,
 	// what an agent said and did
