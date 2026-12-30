@@ -203,7 +203,15 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	if res.Profile == profileWorker { // ADR-035 3.1: the adapter selected the worker profile from the directory
 		profile = profileWorker
 	}
+	if rightsWord(res.Rights) == "work" {
+		profile = profileWorker // CHAT-TRUTH #2750: a session that writes and runs commands is no "read_only" one, whatever its rights word says beside it
+	}
 	out := &CreateOutput{SessionID: ev.sessionID, Root: root.Path, Directory: display, Title: "", Created: true, Profile: profile, Rights: rightsWord(res.Rights)}
+	if profile == profileWorker {
+		out.Tools = strings.Join(claudeToolsOf("work"), ",")
+	} else {
+		out.Tools = strings.Join(claudeToolsOf(""), ",")
+	}
 	out.Limits = s.sessionLimits(out.Rights)
 	if a.Project != "" {
 		out.Root = ""
@@ -217,9 +225,9 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	return *out, nil
 }
 
-// rightsWord is the rights word of a create or a session as it is told to a client and written to the audit line: "read", "work", or "" (not a workspace's).
+// rightsWord is the rights word of a create or a session as it is told to a client and written to the audit line: "read", "work", "unknown" (a stopped workspace whose rights cannot be told) or "" (not a workspace's).
 func rightsWord(w string) string {
-	if w == "read" || w == "work" {
+	if w == "read" || w == "work" || w == RightsUnknown {
 		return w
 	}
 	return ""

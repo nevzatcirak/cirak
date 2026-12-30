@@ -56,7 +56,7 @@ func TestTheAccessTablesNameNoRouteTheGateLacks(t *testing.T) {
 		}
 	}
 	for tm := range access.OpenRoutes {
-		if !have[tm] && !wr[tm] {
+		if !have[tm] && !wr[tm] && tm != LangPath { // LANG-1b: the gate's own form route, served before the write path (serveLang)
 			t.Errorf("OpenRoutes names %q and the gate has no such route", tm)
 		}
 	}

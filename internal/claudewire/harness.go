@@ -286,6 +286,11 @@ func (h *Harness) RemoveSession(a claudecode.Admitted, onUnlink func(string)) (c
 // Get is get_execution_status.
 func (h *Harness) Get(id string) (execution.Execution, error) { return h.ex.Get(id) }
 
+// Wait blocks until the run of an execution has ended (its child was reaped) or ctx is done, and returns the snapshot (CHAT-TRUTH #2750: the end of a Claude Code run wakes wait_execution, no polling).
+func (h *Harness) Wait(ctx context.Context, id string) (execution.Execution, error) {
+	return h.ex.Wait(ctx, id)
+}
+
 // Interrupt is interrupt_execution (reason user).
 func (h *Harness) Interrupt(id string) (execution.Execution, error) { return h.ex.Interrupt(id) }
 

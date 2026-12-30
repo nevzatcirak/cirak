@@ -58,3 +58,10 @@ func TestACreateRefusedForAFullWorkspaceMakesNoSessionAndSaysTheLimit(t *testing
 		t.Errorf("a refused create says it started: %+v", o.res)
 	}
 }
+
+// MEMORY-GATE: a 1 GB workspace has one agent at once by default now, so the sentence of a limit of one is said in the singular.
+func TestRunsFullSaysOneAgentInTheSingular(t *testing.T) {
+	if got := RunsFullSentence(1); !strings.Contains(got, "already runs 1 agent at once, its limit") {
+		t.Errorf("%q", got)
+	}
+}
