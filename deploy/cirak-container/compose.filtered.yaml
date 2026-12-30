@@ -64,9 +64,13 @@ services:
       - --token-file
       - /etc/cirak-token/token
       - --tls-cert
-      - /etc/cirak/tls.crt
+      - /etc/cirak-token/tls.crt
       - --tls-key
-      - /etc/cirak/tls.key
+      - /etc/cirak-token/tls.key
+      - --console-tls-cert
+      - /etc/cirak/console-tls.crt
+      - --console-tls-key
+      - /etc/cirak/console-tls.key
       - --lock-dir
       - /var/lib/cirak/lock
       - --listen
@@ -129,7 +133,7 @@ services:
         - --addr
         - ${CIRAK_LISTEN:?set CIRAK_LISTEN to the private address of Cirak in the compose network, IP:PORT}
         - --cert
-        - /etc/cirak/tls.crt
+        - /etc/cirak-token/tls.crt
       interval: 30s
       timeout: 5s
       retries: 3

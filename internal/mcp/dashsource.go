@@ -1207,5 +1207,5 @@ func (d *dashSource) mine(ctx context.Context, qualified string, row access.Row)
 		return true
 	}
 	person, ok := access.PersonFrom(ctx)
-	return ok && d.srv.Owners.Sees(person, access.KindSession, qualified, row)
+	return ok && d.srv.seesSessionID(ctx, person, qualified, row)
 }

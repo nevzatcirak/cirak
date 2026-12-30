@@ -334,7 +334,7 @@ func TestRealDockerTheReadmesDockerStepsStartCirakAsWritten(t *testing.T) {
 		_, _ = c.CombinedOutput()
 	})
 	for i, l := range lines {
-		l = strings.ReplaceAll(l, "https://raw.githubusercontent.com/nevzatcirak/cirak/main/", "file://"+root+"/")
+		l = strings.ReplaceAll(l, "https://raw.githubusercontent.com/nevzatcirak/cirak/TAG/", "file://"+root+"/")
 		c := exec.Command("sh", "-c", l)
 		c.Dir, c.Env = sandbox, env
 		if out, err := c.CombinedOutput(); err != nil {

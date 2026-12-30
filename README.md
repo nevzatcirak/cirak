@@ -38,10 +38,10 @@ npm install -g @nevzatcirak/cirak
 
 ## Install with Docker (experimental)
 
-Docker is the first way to run Cirak, and it is **experimental: no image is published yet** (the maintainer says when). With a Docker Engine 26 or later and `docker compose`, three steps take you from nothing to a running Cirak:
+Docker is the first way to run Cirak, and it is **experimental: no image is published yet** (the maintainer says when). With a Docker Engine 26 or later and `docker compose`, three steps take you from nothing to a running Cirak. **Replace `TAG` with the release tag whose notes name your image** (a tag, never `main`: the files must be the ones the image was made with):
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/nevzatcirak/cirak/main/deploy/cirak-container/compose.filtered.yaml -O https://raw.githubusercontent.com/nevzatcirak/cirak/main/deploy/cirak-container/.env.example
+curl -fsSLO https://raw.githubusercontent.com/nevzatcirak/cirak/TAG/deploy/cirak-container/compose.filtered.yaml -O https://raw.githubusercontent.com/nevzatcirak/cirak/TAG/deploy/cirak-container/.env.example
 cp .env.example .env && ${EDITOR:-vi} .env    # the image (pinned by digest), your address, your name, the GitHub organisations projects may come from
 docker compose -f compose.filtered.yaml up -d
 ```
