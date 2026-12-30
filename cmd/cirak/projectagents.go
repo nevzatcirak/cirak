@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sort"
@@ -37,22 +39,33 @@ const (
 // maxTranscriptFiles files each (task #2079, review #2076 P2-1 and P2-2). Anything unreadable gives no time, never an error: the page says "no run yet".
 func lastRunByAgent(claudeDir string, agents []string, layout int) map[string]time.Time {
 	out := map[string]time.Time{}
+	walkTranscripts(claudeDir, agents, layout, func(who string, pr *os.Root, dir string) {
+		if t, _ := newestTranscriptFile(pr, dir); t.After(out[who]) {
+			out[who] = t
+		}
+	})
+	return out
+}
+
+// walkTranscripts is the bounded walk of lastRunByAgent (same roots, same bounds, same naming rule): visit is called once for each transcript directory that is an agent's, with the agent's
+// name, the `projects` root and the directory's name.
+func walkTranscripts(claudeDir string, agents []string, layout int, visit func(who string, pr *os.Root, dir string)) {
 	root, err := os.OpenRoot(claudeDir)
 	if err != nil {
-		return out
+		return
 	}
 	defer root.Close()
 	if fi, err := root.Lstat("projects"); err != nil || !fi.IsDir() { // a link there is not a directory (Lstat): nothing is read through it
-		return out
+		return
 	}
 	pr, err := root.OpenRoot("projects")
 	if err != nil {
-		return out
+		return
 	}
 	defer pr.Close()
 	d, err := pr.Open(".")
 	if err != nil {
-		return out
+		return
 	}
 	defer d.Close()
 	seen := 0
@@ -79,40 +92,146 @@ func lastRunByAgent(claudeDir string, agents []string, layout int) map[string]ti
 			if who == "" {
 				continue
 			}
-			if t := newestTranscript(pr, n); t.After(out[who]) {
-				out[who] = t
-			}
+			visit(who, pr, n)
 		}
 		if err != nil { // io.EOF or a failure: either way, no more
 			break
 		}
 	}
-	return out
 }
 
 // newestTranscript is the newest regular `.jsonl` file of one directory of the transcripts, read through the root in one bounded batch.
 func newestTranscript(pr *os.Root, name string) time.Time {
+	t, _ := newestTranscriptFile(pr, name)
+	return t
+}
+
+// newestTranscriptFile is newestTranscript with the name of that file.
+func newestTranscriptFile(pr *os.Root, name string) (time.Time, string) {
 	sub, err := pr.OpenRoot(name)
 	if err != nil {
-		return time.Time{}
+		return time.Time{}, ""
 	}
 	defer sub.Close()
 	d, err := sub.Open(".")
 	if err != nil {
-		return time.Time{}
+		return time.Time{}, ""
 	}
 	defer d.Close()
 	files, _ := d.ReadDir(maxTranscriptFiles)
 	var newest time.Time
+	var file string
 	for _, f := range files {
 		if !f.Type().IsRegular() || !strings.HasSuffix(f.Name(), ".jsonl") {
 			continue
 		}
 		if fi, err := f.Info(); err == nil && fi.ModTime().After(newest) {
-			newest = fi.ModTime()
+			newest, file = fi.ModTime(), f.Name()
 		}
 	}
-	return newest
+	return newest, file
+}
+
+// maxRunTail is how much of the end of a transcript is read to find where the newest run began: one read of at most this many bytes, for an agent that works now, never for the others.
+const maxRunTail = 256 << 10
+
+// runStartByAgent is, for the agents in `running`, the time of the newest prompt a person gave in the agent's newest transcript (the start of the run that works now), read from the last
+// maxRunTail bytes only and through the same root and bounds as lastRunByAgent. A prompt is a `user` line whose message is text, not a tool result. Anything not found, unreadable or
+// not a time gives no entry: the page then says "Working" and no minutes (HOME-MINUTES).
+func runStartByAgent(claudeDir string, agents []string, layout int, running map[string]bool) map[string]time.Time {
+	out := map[string]time.Time{}
+	if len(running) == 0 {
+		return out
+	}
+	newest := map[string]time.Time{}
+	walkTranscripts(claudeDir, agents, layout, func(who string, pr *os.Root, dir string) {
+		if !running[who] {
+			return
+		}
+		mt, file := newestTranscriptFile(pr, dir)
+		if file == "" || !mt.After(newest[who]) {
+			return
+		}
+		newest[who] = mt
+		sub, err := pr.OpenRoot(dir)
+		if err != nil {
+			return
+		}
+		defer sub.Close()
+		delete(out, who)
+		if t := promptTimeInTail(sub, file); !t.IsZero() {
+			out[who] = t
+		}
+	})
+	return out
+}
+
+// promptTimeInTail reads the last maxRunTail bytes of one transcript and returns the time of its last prompt, or zero.
+func promptTimeInTail(sub *os.Root, file string) time.Time {
+	f, err := sub.Open(file)
+	if err != nil {
+		return time.Time{}
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return time.Time{}
+	}
+	off := int64(0)
+	if fi.Size() > maxRunTail {
+		off = fi.Size() - maxRunTail
+	}
+	buf := make([]byte, fi.Size()-off)
+	n, _ := f.ReadAt(buf, off)
+	lines := bytes.Split(buf[:n], []byte("\n"))
+	if off > 0 && len(lines) > 0 {
+		lines = lines[1:] // the first line of a tail may be cut
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		var l struct {
+			Type      string          `json:"type"`
+			Timestamp string          `json:"timestamp"`
+			Message   json.RawMessage `json:"message"`
+		}
+		if json.Unmarshal(lines[i], &l) != nil || l.Type != "user" || !isPromptMessage(l.Message) {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339Nano, l.Timestamp); err == nil {
+			return t
+		}
+		return time.Time{}
+	}
+	return time.Time{}
+}
+
+// isPromptMessage says a `user` message is a prompt: its content is a string, or a list that has a text item and no tool result.
+func isPromptMessage(raw json.RawMessage) bool {
+	var m struct {
+		Content json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(raw, &m) != nil || len(m.Content) == 0 {
+		return false
+	}
+	var s string
+	if json.Unmarshal(m.Content, &s) == nil {
+		return s != ""
+	}
+	var items []struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(m.Content, &items) != nil {
+		return false
+	}
+	text := false
+	for _, it := range items {
+		switch it.Type {
+		case "tool_result":
+			return false
+		case "text":
+			text = true
+		}
+	}
+	return text
 }
 
 // projectWorkspaces lists the workspaces of a project with their agents, for the project's page. running says whether a run holds a slot in a container
@@ -143,6 +262,10 @@ func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string
 	if lastRuns == nil {
 		lastRuns = lastRunByAgent
 	}
+	runStarts := e.runStarts
+	if runStarts == nil {
+		runStarts = runStartByAgent
+	}
 	var out []dashboard.ProjectWorkspaceRow
 	for _, rec := range recs {
 		agents := e.catalogAgents(running)(rec)
@@ -158,13 +281,20 @@ func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string
 			names = append(names, a.Name)
 		}
 		last := lastRuns(filepath.Join(e.state, string(rec.ID), "claude"), names, layout)
+		runningNow := map[string]bool{}
+		for _, a := range agents {
+			if a.Running {
+				runningNow[a.Name] = true
+			}
+		}
+		starts := runStarts(filepath.Join(e.state, string(rec.ID), "claude"), names, layout, runningNow)              // HOME-MINUTES: one bounded tail read per agent that works now
 		row := dashboard.ProjectWorkspaceRow{Name: rec.Binding.Name(), State: string(rec.Status), ID: string(rec.ID)} // AGENT-ARCHIVE-BTN: the archive button's path
 		for _, a := range agents {
 			agent := "" // layout 1: the repository is work/ itself
 			if layout == 2 {
 				agent = a.Name
 			}
-			row.Agents = append(row.Agents, dashboard.ProjectAgentRow{Name: a.Name, Directory: a.Directory, Branch: branchOf(filepath.Join(e.state, string(rec.ID), "work"), agent), Running: a.Running, LastRun: last[a.Name]})
+			row.Agents = append(row.Agents, dashboard.ProjectAgentRow{Name: a.Name, Directory: a.Directory, Branch: branchOf(filepath.Join(e.state, string(rec.ID), "work"), agent), Running: a.Running, LastRun: last[a.Name], RunStarted: starts[a.Name]})
 		}
 		out = append(out, row)
 	}

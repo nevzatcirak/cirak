@@ -1,0 +1,150 @@
+package main
+
+import (
+	"context"
+
+	"github.com/nevzatcirak/cirak/internal/workspace"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// HOME-MINUTES (task #2643): the start of the run that works now, read from the end of an agent's newest transcript. Fake trees and invented lines only.
+
+func writeTranscript(t *testing.T, claude, dir, name string, lines ...string) string {
+	t.Helper()
+	d := filepath.Join(claude, "projects", dir)
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(d, name)
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+const (
+	promptA = `{"type":"user","timestamp":"2026-12-30T10:00:00.000Z","message":{"role":"user","content":"first job"}}`
+	asst    = `{"type":"assistant","timestamp":"2026-12-30T10:01:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}`
+	promptB = `{"type":"user","timestamp":"2026-12-30T11:46:00.000Z","message":{"role":"user","content":[{"type":"text","text":"second job"}]}}`
+	toolRes = `{"type":"user","timestamp":"2026-12-30T11:50:00.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":"done"}]}}`
+)
+
+func TestTheRunStartIsTheNewestPromptNotAToolResult(t *testing.T) {
+	claude := t.TempDir()
+	writeTranscript(t, claude, "-work-kindi", "a.jsonl", promptA, asst, promptB, asst, toolRes, asst)
+	got := runStartByAgent(claude, []string{"kindi"}, 2, map[string]bool{"kindi": true})
+	want := time.Date(2026, 12, 30, 11, 46, 0, 0, time.UTC)
+	if !got["kindi"].Equal(want) {
+		t.Errorf("start = %v, want %v", got["kindi"], want)
+	}
+}
+
+func TestOnlyAnAgentThatWorksIsRead(t *testing.T) {
+	claude := t.TempDir()
+	writeTranscript(t, claude, "-work-kindi", "a.jsonl", promptB)
+	writeTranscript(t, claude, "-work-sinan", "a.jsonl", promptB)
+	got := runStartByAgent(claude, []string{"kindi", "sinan"}, 2, map[string]bool{"kindi": true})
+	if _, ok := got["sinan"]; ok || got["kindi"].IsZero() {
+		t.Errorf("got %v: want Kindi only", got)
+	}
+	if n := len(runStartByAgent(claude, []string{"kindi"}, 2, nil)); n != 0 {
+		t.Errorf("no agent works, %d starts", n)
+	}
+}
+
+func TestTheNewestTranscriptDecides(t *testing.T) {
+	claude := t.TempDir()
+	old := writeTranscript(t, claude, "-work-kindi", "old.jsonl", promptA)
+	writeTranscript(t, claude, "-work-kindi", "new.jsonl", promptB)
+	past := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+	got := runStartByAgent(claude, []string{"kindi"}, 2, map[string]bool{"kindi": true})
+	if !got["kindi"].Equal(time.Date(2026, 12, 30, 11, 46, 0, 0, time.UTC)) {
+		t.Errorf("start = %v: not the newest file's prompt", got["kindi"])
+	}
+}
+
+func TestAnUnknownStartIsLeftOut(t *testing.T) {
+	for name, lines := range map[string][]string{
+		"only tool results": {toolRes, asst}, "garbage": {"garbage", "{"}, "no time": {`{"type":"user","message":{"role":"user","content":"x"}}`},
+		"bad time": {`{"type":"user","timestamp":"yesterday","message":{"role":"user","content":"x"}}`}, "empty file": {""},
+	} {
+		claude := t.TempDir()
+		writeTranscript(t, claude, "-work-kindi", "a.jsonl", lines...)
+		if got := runStartByAgent(claude, []string{"kindi"}, 2, map[string]bool{"kindi": true}); len(got) != 0 {
+			t.Errorf("%s: got %v, want nothing", name, got)
+		}
+	}
+}
+
+func TestOnlyTheEndOfALongTranscriptIsRead(t *testing.T) {
+	claude := t.TempDir()
+	pad := `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"` + strings.Repeat("x", 1000) + `"}]}}`
+	long := []string{promptA} // a prompt far before the tail: it must not be found
+	for i := 0; i < 400; i++ {
+		long = append(long, pad)
+	}
+	writeTranscript(t, claude, "-work-kindi", "a.jsonl", long...)
+	if got := runStartByAgent(claude, []string{"kindi"}, 2, map[string]bool{"kindi": true}); len(got) != 0 {
+		t.Errorf("a prompt beyond %d bytes from the end was read: %v", maxRunTail, got)
+	}
+	long = append(long, promptB, pad)
+	writeTranscript(t, claude, "-work-kindi", "a.jsonl", long...)
+	if got := runStartByAgent(claude, []string{"kindi"}, 2, map[string]bool{"kindi": true}); got["kindi"].IsZero() {
+		t.Error("a prompt inside the tail was not found")
+	}
+}
+
+func TestALinkedTranscriptIsNotFollowed(t *testing.T) {
+	claude := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "o")
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "a.jsonl"), []byte(promptB+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := filepath.Join(claude, "projects", "-work-kindi")
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "a.jsonl"), filepath.Join(d, "a.jsonl")); err != nil {
+		t.Skip("no symlinks")
+	}
+	if got := runStartByAgent(claude, []string{"kindi"}, 2, map[string]bool{"kindi": true}); len(got) != 0 {
+		t.Errorf("a link was followed: %v", got)
+	}
+}
+
+// The row carries the start of an agent that works, asked once per workspace with the names of the agents that work.
+func TestTheProjectRowCarriesTheStartOfAWorkingAgent(t *testing.T) {
+	r := newAgentRig(t)
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if _, _, _, err := r.e.workDirAgent(ctx, seedProject, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := workspaceIDFor("b1", seedProject)
+	start := time.Unix(1_700_000_000, 0)
+	var asked []map[string]bool
+	r.e.branchOf = func(string, string) string { return "b" }
+	r.e.lastRuns = func(string, []string, int) map[string]time.Time { return nil }
+	r.e.runStarts = func(dir string, agents []string, layout int, running map[string]bool) map[string]time.Time {
+		asked = append(asked, running)
+		return map[string]time.Time{"main": start, "nightingale": start.Add(time.Hour)}
+	}
+	rows := r.e.projectWorkspaces(ctx, "api", func(w workspace.ID, dir string) bool { return w == id && dir == "/work/main" })
+	if len(asked) != 1 || len(asked[0]) != 1 || !asked[0]["main"] {
+		t.Fatalf("asked %v, want one call naming main only", asked)
+	}
+	if main := rows[0].Agents[0]; main.Name != "main" || !main.RunStarted.Equal(start) {
+		t.Errorf("main %+v", main)
+	}
+}
