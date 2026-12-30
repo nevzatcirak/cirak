@@ -13,7 +13,9 @@ import (
 
 const (
 	allowEnv = "CIRAK_PROXY_ALLOW"
-	listen   = ":3128"
+	// passwordEnv (D195 (3)) is the workspace's credential at its own proxy, set by the kubernetes provider from the workspace's Secret; unset (Docker) asks for none.
+	passwordEnv = "CIRAK_PROXY_PASSWORD"
+	listen      = ":3128"
 )
 
 func main() {
@@ -25,7 +27,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("cirak-egress-proxy: %v", err)
 	}
-	h, err := egressproxy.New(egressproxy.Config{Allow: allow, OnRefused: func(reason string) { log.Printf("refused: %s", reason) }})
+	h, err := egressproxy.New(egressproxy.Config{Allow: allow, Password: os.Getenv(passwordEnv), OnRefused: func(reason string) { log.Printf("refused: %s", reason) }})
 	if err != nil {
 		log.Fatalf("cirak-egress-proxy: %v", err)
 	}

@@ -12,6 +12,8 @@ package egressproxy
 import (
 	"bufio"
 	"context"
+	"crypto/subtle"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net"
@@ -115,7 +117,13 @@ type Config struct {
 	Idle      time.Duration // a tunnel with no byte either way for this long is closed; default 5 minutes
 	Connect   time.Duration // resolve and dial together; default 15 seconds
 	OnRefused func(reason string)
+	// Password (D195 (3), Kubernetes): when set, every request must carry `Proxy-Authorization: Basic` of "cirak:<Password>", compared in constant time; anything else is
+	// 407 before the request is read further. Without it (the Docker provider) the proxy is reached only from its own workspace's network and asks for nothing.
+	Password string
 }
+
+// ProxyUser is the user name of the credential.
+const ProxyUser = "cirak"
 
 // Handler serves the proxy. Use it with an http.Server that has ReadHeaderTimeout and a small MaxHeaderBytes.
 type Handler struct {
@@ -128,6 +136,9 @@ type Handler struct {
 func New(cfg Config) (*Handler, error) {
 	if len(cfg.Allow) == 0 {
 		return nil, errors.New("egressproxy: empty allow list")
+	}
+	if cfg.Password != "" && (len(cfg.Password) < 32 || len(cfg.Password) > 256 || strings.ContainsAny(cfg.Password, ":@/ \t\r\n")) {
+		return nil, errors.New("egressproxy: the password must be 32 to 256 characters with no separator")
 	}
 	if cfg.MaxConns <= 0 {
 		cfg.MaxConns = 64
@@ -166,6 +177,11 @@ func (h *Handler) refuse(w http.ResponseWriter, status int, reason string) {
 
 // ServeHTTP is the whole proxy.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.cfg.Password != "" && !h.authorized(r.Header.Get("Proxy-Authorization")) {
+		w.Header().Set("Proxy-Authenticate", `Basic realm="cirak"`)
+		h.refuse(w, http.StatusProxyAuthRequired, "credential")
+		return
+	}
 	if r.Method != http.MethodConnect {
 		h.refuse(w, http.StatusMethodNotAllowed, "method") // no plain HTTP: the one thing the proxy does is CONNECT
 		return
@@ -262,3 +278,9 @@ type touching struct {
 }
 
 func (t *touching) Write(p []byte) (int, error) { t.touch(); return t.w.Write(p) }
+
+// authorized compares the request's credential with the proxy's, in constant time over the whole value.
+func (h *Handler) authorized(v string) bool {
+	want := "Basic " + base64.StdEncoding.EncodeToString([]byte(ProxyUser+":"+h.cfg.Password))
+	return subtle.ConstantTimeCompare([]byte(v), []byte(want)) == 1
+}
