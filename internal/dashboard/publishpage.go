@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"html/template"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -41,7 +42,7 @@ type pubPage struct {
 	KeyReplace bool
 	// on
 	ShowGuard bool
-	AnyOn     bool // a project is on: the list links to the page of the yes to a public repository
+	YesWord   string // the row "Public projects": who needs the yes ("" when no project is on)
 
 	Script bool
 }
@@ -97,7 +98,7 @@ func (d *dash) publishingPageHandler(kind string) http.Handler {
 			v.How = pubSaidText
 			switch kind {
 			case "list", "public":
-				n := 0
+				n, anyOn, needs := 0, false, []string(nil)
 				for _, row := range m.Rows {
 					if !projectName(row.Name) || n == maxProjectPageRows {
 						continue
@@ -107,8 +108,22 @@ func (d *dash) publishingPageHandler(kind string) http.Handler {
 					if kind == "public" && !sw.On {
 						continue
 					}
-					v.AnyOn = v.AnyOn || sw.On
+					if sw.On && !sw.Yes {
+						needs = append(needs, sw.Name)
+					}
+					anyOn = anyOn || sw.On
 					v.Projects = append(v.Projects, sw)
+				}
+				switch {
+				case !anyOn:
+				case len(needs) == 0:
+					v.YesWord = "Your yes is given"
+				case len(needs) == 1:
+					v.YesWord = needs[0] + " needs your yes"
+				case len(needs) == 2:
+					v.YesWord = needs[0] + " and " + needs[1] + " need your yes"
+				default:
+					v.YesWord = strconv.Itoa(len(needs)) + " projects need your yes"
 				}
 			}
 			v.Script = m.FormOn && (kind == "key" || kind == "on" || (p.TokenSet && len(v.Projects) > 0))
@@ -155,9 +170,9 @@ var publishingTemplate = template.Must(template.New("publishing").Parse(`<!docty
 {{else}}<ul class="srows" id="pub-projects">
 {{range $i, $p := .Projects}}{{with $p}}<li><label class="srow" for="pub-sw-{{$i}}"><span class="sname">{{.Name}}{{if .Sub}}<span class="sub">{{.Sub}}</span>{{end}}</span><input id="pub-sw-{{$i}}" type="checkbox" data-pubsw="{{.Name}}"{{if .On}} checked{{end}}{{if not $.FormOn}} disabled{{end}}></label></li>{{end}}
 {{end}}</ul>
-{{if .AnyOn}}<p><a href="` + publishingPublicRoute + `">Public repository? Say yes</a></p>
+{{if .YesWord}}<ul class="srows"><li><a class="srow" id="pub-public-row" href="` + publishingPublicRoute + `"><span class="sname">Public projects</span><span class="sval">{{.YesWord}}</span></a></li></ul>
 {{end}}{{end}}<p class="label" id="pub-result" role="status" aria-live="polite"></p>
-<details class="rest"><summary>What agents can do on GitHub</summary><p class="label">{{.How}}</p>{{if and .OperatorOn .FormOn}}<p><a href="` + publishingOnRoute + `">Turn off for the whole Cirak</a></p>{{end}}</details>
+<details class="rest rest--link"><summary>What agents can do on GitHub</summary><p class="label">{{.How}}</p>{{if and .OperatorOn .FormOn}}<p><a class="lnk" href="` + publishingOnRoute + `">Turn off for the whole Cirak</a></p>{{end}}</details>
 {{end}}
 {{else if eq .Kind "key"}}<p class="back"><a href="` + publishingRoute + `">GitHub</a></p>
 <h1 id="h-main">{{if .KeyReplace}}Replace{{else}}Add{{end}} the publishing key</h1>
@@ -168,7 +183,7 @@ var publishingTemplate = template.Must(template.New("publishing").Parse(`<!docty
 <fieldset>
 <div class="field"><label for="pub-token">New key</label><input id="pub-token" name="value" type="password" autocomplete="off" spellcheck="false" class="input"><span class="field-hint">It is never shown again.</span></div>
 <div class="field"><label for="pub-expires">Works until</label><input id="pub-expires" name="expires" type="date" autocomplete="off" class="input"></div>
-<section class="callout"><strong>No key yet?</strong><p class="label">Make a fine-grained token on GitHub. Choose your projects, then Contents and Pull requests: read and write.</p><a href="` + githubTokenNewURL + `" rel="noopener noreferrer">Open GitHub</a></section>
+<section class="callout"><strong>No key yet?</strong><p class="label">Make a fine-grained token on GitHub. Choose your projects, then Contents and Pull requests: read and write.</p><a href="` + githubTokenNewURL + `" class="lnk" rel="noopener noreferrer">Open GitHub</a></section>
 <p><button class="btn btn--primary" type="submit" id="pub-token-go" hidden>Save</button> <a class="btn" href="` + publishingRoute + `">Cancel</a></p>
 </fieldset>
 </form>
@@ -184,8 +199,8 @@ var publishingTemplate = template.Must(template.New("publishing").Parse(`<!docty
 {{else}}<form id="pub-op-form" class="pform" data-next="1" action="/publish/switch" method="post" data-on="{{if .OperatorOn}}1{{else}}0{{end}}">
 <fieldset>
 {{if .ShowGuard}}<p class="label">A program on this server may be able to read the key. Turn on only when both are true. Cirak cannot check either.</p>
-<div class="field"><label><input id="pub-one-repo" type="checkbox"> The key is a fine-grained token for the projects I chose, and nothing more.</label></div>
-<div class="field"><label><input id="pub-ruleset" type="checkbox"> The main branch of those projects is protected by a ruleset.</label></div>
+<div class="field"><label class="check"><input id="pub-one-repo" type="checkbox"><span>The key is a fine-grained token for the projects I chose, and nothing more.</span></label></div>
+<div class="field"><label class="check"><input id="pub-ruleset" type="checkbox"><span>The main branch of those projects is protected by a ruleset.</span></label></div>
 {{end}}<p><button class="btn btn--primary" type="submit" id="pub-op-go" hidden>{{if .OperatorOn}}Turn off{{else}}Turn on{{end}}</button> <a class="btn" href="` + publishingRoute + `">Cancel</a></p>
 </fieldset>
 </form>

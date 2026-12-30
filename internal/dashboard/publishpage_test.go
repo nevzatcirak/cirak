@@ -26,7 +26,7 @@ func TestTheGitHubPageSaysThatTheKeyIsSetAndHasNoBoxOnIt(t *testing.T) {
 	for _, want := range []string{`<h1 id="h-main">GitHub</h1>`, `<h2>Keys</h2>`, `<span class="sname">Publishing<span class="sub">Works until 28 March 2027</span></span>`, `href="/settings/publishing/key">Replace</a>`,
 		`<h2>Agents may publish</h2>`, `<span class="sname">cirak<span class="sub">example/lamp</span></span><input id="pub-sw-0" type="checkbox" data-pubsw="cirak" checked>`,
 		`<span class="sname">site<span class="sub">example/the-site</span></span><input id="pub-sw-1" type="checkbox" data-pubsw="site">`, `<a href="/settings">Settings</a>`,
-		`<a href="/settings/publishing/public">Public repository? Say yes</a>`, `<script src="/dashboard-publish.js">`} {
+		`<a class="srow" id="pub-public-row" href="/settings/publishing/public"><span class="sname">Public projects</span><span class="sval">cirak needs your yes</span></a>`, `<script src="/dashboard-publish.js">`} {
 		if !strings.Contains(b, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -40,11 +40,11 @@ func TestTheGitHubPageSaysThatTheKeyIsSetAndHasNoBoxOnIt(t *testing.T) {
 		t.Error("an own switch that is on says it is off")
 	}
 	// everything long is closed behind one link
-	i := strings.Index(b, `<details class="rest"><summary>What agents can do on GitHub</summary>`)
+	i := strings.Index(b, `<details class="rest rest--link"><summary>What agents can do on GitHub</summary>`)
 	if i < 0 || strings.Contains(b[:i], "CI before a person has read it") || !strings.Contains(b[i:], "CI before a person has read it") || strings.Contains(b, "ONE repository") {
 		t.Error("the long text is not closed behind its one link, or still says ONE repository")
 	}
-	if !strings.Contains(b[i:], `<a href="/settings/publishing/on">Turn off for the whole Cirak</a>`) {
+	if !strings.Contains(b[i:], `<a class="lnk" href="/settings/publishing/on">Turn off for the whole Cirak</a>`) {
 		t.Error("the Bridge's switch cannot be turned off from the closed text")
 	}
 }
@@ -93,7 +93,7 @@ func TestTheKeysOwnPageHoldsTheBoxesAndOnlyIt(t *testing.T) {
 	_, b := getProjects(t, pubKeyModel(), "/settings/publishing/key")
 	for _, want := range []string{`<a href="/settings/publishing">GitHub</a>`, `<h1 id="h-main">Replace the publishing key</h1>`, "The key you have keeps working until you save.", `id="pub-token-form"`, `data-next="1"`, `id="pub-back" href="/settings/publishing" hidden>Back to GitHub`,
 		`<label for="pub-token">New key</label><input id="pub-token" name="value" type="password" autocomplete="off"`, "It is never shown again.", `<label for="pub-expires">Works until</label><input id="pub-expires" name="expires" type="date"`,
-		"No key yet?", "Contents and Pull requests: read and write.", `href="https://github.com/settings/personal-access-tokens/new" rel="noopener noreferrer">Open GitHub</a>`,
+		"No key yet?", "Contents and Pull requests: read and write.", `href="https://github.com/settings/personal-access-tokens/new" class="lnk" rel="noopener noreferrer">Open GitHub</a>`,
 		`id="pub-token-go" hidden>Save</button>`, `href="/settings/publishing">Cancel</a>`, `id="pub-token-clear" hidden>Remove this key</button>`, `<script src="/dashboard-publish.js">`} {
 		if !strings.Contains(b, want) {
 			t.Errorf("the key page lacks %q", want)
@@ -142,12 +142,12 @@ func TestThePublicRepositoryYesIsOnAPageOfItsOwnForTheProjectsThatAreOn(t *testi
 	if !strings.Contains(b, `<h1 id="h-main">Public repositories</h1>`) || !strings.Contains(b, `data-pubyes="cirak" checked>`) || strings.Contains(b, `data-pubyes="site"`) || !strings.Contains(b, "read by everyone the moment it is pushed") {
 		t.Errorf("the page of the yes: %s", between(t, b, `<main`, `</main>`))
 	}
-	if _, list := getProjects(t, m, "/settings/publishing"); !strings.Contains(list, "Public repository? Say yes") {
-		t.Error("the list does not lead to the yes")
+	if _, list := getProjects(t, m, "/settings/publishing"); !strings.Contains(list, `<span class="sname">Public projects</span><span class="sval">Your yes is given</span>`) {
+		t.Error("a project whose yes is given still needs it")
 	}
 	m.Rows[0].PublishOn = false
-	if _, none := getProjects(t, m, "/settings/publishing"); strings.Contains(none, "Say yes") {
-		t.Error("the list offers a yes with no project on")
+	if _, none := getProjects(t, m, "/settings/publishing"); strings.Contains(none, "Public projects") {
+		t.Error("the list has the row with no project on")
 	}
 }
 
@@ -171,5 +171,53 @@ func TestTheGitHubPageSaysWhenItCannotShowAnything(t *testing.T) {
 		if rec.Code != 404 {
 			t.Errorf("%s without projects: %d", p, rec.Code)
 		}
+	}
+}
+
+func TestThePublicProjectsRowNamesWhoNeedsTheYes(t *testing.T) {
+	row := func(on ...string) string {
+		m := pubKeyModel()
+		m.Rows = nil
+		for _, n := range []string{"alpha", "beta", "gamma"} {
+			r := projectRow(n)
+			for _, o := range on {
+				r.PublishOn = r.PublishOn || o == n
+			}
+			m.Rows = append(m.Rows, r)
+		}
+		_, b := getProjects(t, m, "/settings/publishing")
+		i := strings.Index(b, `id="pub-public-row"`)
+		if i < 0 {
+			return ""
+		}
+		return strings.TrimSuffix(strings.TrimPrefix(between(t, b[i:], `<span class="sval">`, `</span>`), `<span class="sval">`), `</span>`)
+	}
+	for _, c := range []struct {
+		on   []string
+		want string
+	}{{nil, ""}, {[]string{"alpha"}, "alpha needs your yes"}, {[]string{"alpha", "gamma"}, "alpha and gamma need your yes"}, {[]string{"alpha", "beta", "gamma"}, "3 projects need your yes"}} {
+		if got := row(c.on...); got != c.want {
+			t.Errorf("on %v: %q, want %q", c.on, got, c.want)
+		}
+	}
+}
+
+// the four small things of #2748 that only the stylesheet and the markup carry
+func TestTheGitHubPageLinksBoxesAndButtonsKeepTheirShape(t *testing.T) {
+	css := v3CSS(t)
+	for _, want := range []string{".lnk, .rest--link > summary { color: var(--primary); font-weight: 500;", ".srow .btn { flex: none; white-space: nowrap; }", ".pform .field > label.check { display: flex;", ".check input { flex: none; width: var(--space-5); height: var(--space-5);", "#pub-result:empty { margin: 0; }"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("the stylesheet lacks %q", want)
+		}
+	}
+	_, key := getProjects(t, pubKeyModel(), "/settings/publishing/key")
+	if !strings.Contains(key, `class="lnk" rel="noopener noreferrer">Open GitHub</a>`) {
+		t.Error("Open GitHub is not a link in the link colour")
+	}
+	m := pubKeyModel()
+	m.Publish.OperatorOn, m.Publish.SameUser = false, true
+	_, on := getProjects(t, m, "/settings/publishing/on")
+	if !strings.Contains(on, `<label class="check"><input id="pub-one-repo" type="checkbox"><span>`) || !strings.Contains(on, `<label class="check"><input id="pub-ruleset" type="checkbox"><span>`) {
+		t.Error("the statements are not a box with its text beside it")
 	}
 }

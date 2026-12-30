@@ -139,3 +139,6 @@ Done: F-Publishing (Keys with the key's state and one button, "Agents may publis
 Still different: "Public" / "Private" under a project is not known to the console, so the line under a name is its repository (or "Public, you said yes" is not shown: the yes has its own page); "Reading private projects" is left out until C's CLONE-KEY, as asked; not compared pixel by pixel with the approved files (no tool).
 ### HOME-FIT-2 (task #2702)
 `account/Home-*` and `account/Account-*` retaken: 12px above and 16px below "Copy this sentence" in its box; the person's square light with dark letters (white on the account page's tinted head); the account page's facts (light, not bold labels, 40px rows, no link, "On" without :443), a gap, then the rows that open something in bold; a Home row of an agent that has said nothing shows its kind of work ("Tests").
+
+### Settings > GitHub, round 2 (task #2748, PUBLISH-PAGE-2)
+`github/` retaken. Done: links ("Open GitHub", "What agents can do on GitHub", "Turn off ...") in the link colour at weight 500; the row "Public projects" with "cirak needs your yes" or "Your yes is given" (none when no project is on); "Turn on" and "Replace" never wrap (the text beside them does); the two statements of "Turn on for the whole Cirak" are 24px boxes with the text beside them; the gap above "What agents can do on GitHub" is gone.
