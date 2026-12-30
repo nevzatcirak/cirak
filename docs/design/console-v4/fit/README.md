@@ -117,3 +117,7 @@ Still different: the Changes tab of a stopped agent has no files (the file list 
 ### Quiet Home (task #2652, CONSOLE-LIVE-28 item 2)
 Pictures `quiet/Home-*`. With nothing waiting Home shows "Last finished" (up to three agents that last finished on earlier days, with the day in the reader's short form), then "Your agents" with the state of each, and with no agent at all one sentence on starting work from Chat. Home now asks the source for the workspaces of the first eight projects (the list model carries only counts), which also lets "Working now" be filled on a real console.
 Still different: no approved picture exists for this state; the two lists repeat an agent (the second gives its state).
+
+## Home and the account (task #2659, D199)
+
+`account/`: the quiet Home (F-Home, F-Desktop), the page of the person who is signed in (F-Account) and the page of an agent in a stopped workspace (says Stopped, has Start), phone light and dark and desktop light, from the quiet-console fixture with the operator "Ada". These are real renders, not approved screens.

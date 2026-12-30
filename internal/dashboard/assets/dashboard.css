@@ -765,3 +765,6 @@ main.wrap:has(.agent-top) { padding-top: 0; margin-top: 0; }
 .who-big { width: 64px; height: 64px; font-size: 1.5rem; flex: none; }
 body:has(.home) .who { display: flex; }
 @media (min-width: 60rem) { .who { display: flex; } }
+.home-say { background: var(--surface-low); padding: var(--space-3) var(--space-4) var(--space-1); margin: var(--space-4) 0; }
+.home-say-h { margin: 0; font-size: 1rem; font-weight: 600; }
+.home-say-text { margin: var(--space-1) 0 0; color: var(--text-muted); }
