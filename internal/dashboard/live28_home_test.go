@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -42,5 +43,51 @@ func TestHomeKeepsItsBusyShapeWhenSomethingWaits(t *testing.T) {
 		if strings.Contains(b, gone) {
 			t.Errorf("a busy Home has %s", gone)
 		}
+	}
+}
+
+type countingOne struct {
+	quietPages
+	asked int
+}
+
+func (c *countingOne) ProjectPagesOf(ctx context.Context, name string) (ProjectPagesModel, error) {
+	c.asked++
+	return c.quietPages.ProjectPagesOf(ctx, name)
+}
+
+func homeOf(t *testing.T, p interface {
+	ProjectPages(context.Context) (ProjectPagesModel, error)
+}) string {
+	t.Helper()
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	return fitGet(NewHandlerOptions(&fakeSource{}, nil, Options{Now: func() time.Time { return now }, Projects: p.(ProjectPagesSource)}), "/")
+}
+
+// The newest three of many, newest first, whatever order the source lists them in; a request that waits takes the quiet blocks away; no more than eight projects are asked.
+func TestTheQuietHomeKeepsTheNewestThreeInOrderAndOnlyWhenNothingWaits(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	q := quietFixture(now)
+	ws := q.one.Rows[0].Workspaces
+	ws[0].Agents = []ProjectAgentRow{{Name: "popper", Directory: "/work/popper", Branch: "x", LastRun: now.Add(-9 * 24 * time.Hour)}, {Name: "sinan", Directory: "/work/sinan", Branch: "x", LastRun: now.Add(-3 * 24 * time.Hour)},
+		{Name: "kindi", Directory: "/work/kindi", Branch: "x", LastRun: now.Add(-1 * 24 * time.Hour)}, {Name: "hopper", Directory: "/work/hopper", Branch: "x", LastRun: now.Add(-5 * 24 * time.Hour)}}
+	b := homeOf(t, &countingOne{quietPages: q})
+	e := b[strings.Index(b, `id="h-earlier"`):strings.Index(b, `id="h-idle"`)]
+	if n := strings.Count(e, `class="hrow"`); n != 3 || strings.Contains(e, "Popper") || !(strings.Index(e, "Kindi") < strings.Index(e, "Sinan") && strings.Index(e, "Sinan") < strings.Index(e, "Hopper")) {
+		t.Errorf("the earlier list: %d rows: %s", n, e)
+	}
+	q.list.Merges = []ProjectMergeAsk{{Project: "cirak", Request: "0123456789abcdef0123456789abcdef", Workspace: "main", Agent: "kindi", Title: "x", Head: "0123456789abcdef", Org: "o", Repo: "r", State: "pending",
+		At: now.Add(-time.Minute).Format(time.RFC3339), Expires: now.Add(time.Hour).Format(time.RFC3339), PR: 1, Files: 1}}
+	if b := homeOf(t, q); strings.Contains(b, `id="h-earlier"`) || strings.Contains(b, `id="h-idle"`) {
+		t.Error("a Home with a request to merge shows the quiet blocks")
+	}
+	many := quietFixture(now)
+	for i := 0; i < 11; i++ {
+		many.list.Rows = append(many.list.Rows, projectRow("p"+string(rune('a'+i))))
+	}
+	c := &countingOne{quietPages: many}
+	homeOf(t, c)
+	if c.asked != maxHomeProjects {
+		t.Errorf("%d projects were asked, want %d", c.asked, maxHomeProjects)
 	}
 }
