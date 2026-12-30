@@ -387,4 +387,8 @@ func TestTheSecondFileOfTheListOpensInItsOwnRowAndIsReadByItsPath(t *testing.T) 
 	if strings.Contains(body, `<h2 id="lines-h">internal/refusal.go</h2>`) {
 		t.Error("file 0 is open too")
 	}
+	// the row of file 0 comes first and is a link, the open row is the second one: the section stands at the place of its file, not at the first row
+	if a, b := strings.Index(body, `">internal/refusal.go</a>`), strings.Index(body, `hrow-open`); a < 0 || b < 0 || a > b {
+		t.Errorf("the open row is not after the row of file 0: %d %d", a, b)
+	}
 }
