@@ -63,3 +63,44 @@ func TestTheListSaysNoWorkspaceOnlyWhereNoneIsHeldOrKnown(t *testing.T) {
 		t.Error("the singular form is not used")
 	}
 }
+
+// CONSOLE-LIVE-28 item 3: the page of an agent whose workspace is stopped.
+
+func stoppedAgentModel(state string, last *AgentLast) ProjectPagesModel {
+	m := projectModel()
+	m.Rows = []ProjectPageRow{projectRow("cirak")}
+	m.Rows[0].Workspaces = []ProjectWorkspaceRow{{Name: "main", State: state, Agents: []ProjectAgentRow{{Name: "kindi", Directory: "/work/kindi", Branch: "x", Last: last}}}}
+	return m
+}
+
+func TestAStoppedAgentsPageSaysWhatItDidLastFromTheHost(t *testing.T) {
+	b := liveGet(t, stoppedAgentModel("stopped", &AgentLast{Asked: "Fix the sign-out", Answer: "I fixed the sign-out."}), "/projects/cirak/main/kindi")
+	for _, w := range []string{"Fix the sign-out", "I fixed the sign-out."} {
+		if !strings.Contains(b, w) {
+			t.Errorf("the page lacks %q", w)
+		}
+	}
+	if strings.Contains(b, "Nothing to read here yet") {
+		t.Error("the page says it is empty, and it is not")
+	}
+}
+
+func TestAStoppedAgentWithNothingToReadSaysWhyAndWhatStartDoes(t *testing.T) {
+	b := liveGet(t, stoppedAgentModel("stopped", nil), "/projects/cirak/main/kindi")
+	if !strings.Contains(b, `<p class="label agent-quiet">Nothing to read here yet. The workspace is stopped`) || !strings.Contains(b, "Start brings it up and changes nothing else") {
+		t.Errorf("no sentence: %s", b)
+	}
+	if b := liveGet(t, stoppedAgentModel("running", nil), "/projects/cirak/main/kindi"); strings.Contains(b, "agent-quiet") {
+		t.Error("a running workspace says it is stopped")
+	}
+}
+
+func TestTheBootstrapPromptIsNotShownAsWhatAStoppedAgentWasAsked(t *testing.T) {
+	b := liveGet(t, stoppedAgentModel("stopped", &AgentLast{Asked: bootstrapPromptText, Answer: "ready"}), "/projects/cirak/main/kindi")
+	if strings.Contains(b, strings.TrimSpace(bootstrapPromptText)[:30]) || !strings.Contains(b, "ready") {
+		t.Error("the bootstrap prompt is shown, or the answer is not")
+	}
+	if b := liveGet(t, stoppedAgentModel("stopped", &AgentLast{Asked: bootstrapPromptText}), "/projects/cirak/main/kindi"); !strings.Contains(b, "agent-quiet") {
+		t.Error("nothing left after cleaning must say why the page is empty")
+	}
+}

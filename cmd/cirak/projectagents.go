@@ -262,6 +262,10 @@ func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string
 	if lastRuns == nil {
 		lastRuns = lastRunByAgent
 	}
+	lastWorks := e.lastWork
+	if lastWorks == nil {
+		lastWorks = lastWorkByAgent
+	}
 	runStarts := e.runStarts
 	if runStarts == nil {
 		runStarts = runStartByAgent
@@ -287,14 +291,26 @@ func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string
 				runningNow[a.Name] = true
 			}
 		}
-		starts := runStarts(filepath.Join(e.state, string(rec.ID), "claude"), names, layout, runningNow)              // HOME-MINUTES: one bounded tail read per agent that works now
+		starts := runStarts(filepath.Join(e.state, string(rec.ID), "claude"), names, layout, runningNow) // HOME-MINUTES: one bounded tail read per agent that works now
+		var lastWork map[string]dashboard.AgentLast                                                      // CONSOLE-LIVE-28: a stopped workspace has no session for the Bridge to read: what its agents did last is read from the host
+		if readsFromHost(rec.Status) {
+			all := map[string]bool{}
+			for _, n := range names {
+				all[n] = true
+			}
+			lastWork = lastWorks(filepath.Join(e.state, string(rec.ID), "claude"), names, layout, all)
+		}
 		row := dashboard.ProjectWorkspaceRow{Name: rec.Binding.Name(), State: string(rec.Status), ID: string(rec.ID)} // AGENT-ARCHIVE-BTN: the archive button's path
 		for _, a := range agents {
 			agent := "" // layout 1: the repository is work/ itself
 			if layout == 2 {
 				agent = a.Name
 			}
-			row.Agents = append(row.Agents, dashboard.ProjectAgentRow{Name: a.Name, Directory: a.Directory, Branch: branchOf(filepath.Join(e.state, string(rec.ID), "work"), agent), Running: a.Running, LastRun: last[a.Name], RunStarted: starts[a.Name]})
+			var lw *dashboard.AgentLast
+			if l, ok := lastWork[a.Name]; ok {
+				lw = &l
+			}
+			row.Agents = append(row.Agents, dashboard.ProjectAgentRow{Last: lw, Name: a.Name, Directory: a.Directory, Branch: branchOf(filepath.Join(e.state, string(rec.ID), "work"), agent), Running: a.Running, LastRun: last[a.Name], RunStarted: starts[a.Name]})
 		}
 		out = append(out, row)
 	}
@@ -322,4 +338,9 @@ func (e *workspaceEnsurer) projectHeld(ctx context.Context, project string) *das
 		h.Agents += len(e.catalogAgents(nil)(rec))
 	}
 	return h
+}
+
+// readsFromHost says the agents of a workspace in this state have no session the Bridge can read, so what they did last is read from the host (CONSOLE-LIVE-28).
+func readsFromHost(s workspace.Status) bool {
+	return s == workspace.StatusStopped || s == workspace.StatusDormant
 }
