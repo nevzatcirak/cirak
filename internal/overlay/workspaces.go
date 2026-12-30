@@ -339,6 +339,21 @@ func (s *Store) WorkspaceRecords() ([]WorkspaceRecord, error) {
 	return sortedWorkspaces(recs), nil
 }
 
+// WorkspaceOwner is the owner of the workspace by ID as the file states it ("" is the fixed owner), and false for an ID that is not held or a file that cannot be read (ADR-044 P2: the
+// one lookup the Bridge's Owners asks for a workspace).
+func (s *Store) WorkspaceOwner(id string) (string, bool) {
+	recs, err := s.WorkspaceRecords()
+	if err != nil {
+		return "", false
+	}
+	for _, r := range recs {
+		if r.ID == id {
+			return owner.Stored(r.Owner), true
+		}
+	}
+	return "", false
+}
+
 // PutWorkspace inserts or replaces a record by ID. The process must hold the overlay write role; an invalid file or record is a refusal that changes nothing.
 func (s *Store) PutWorkspace(ctx context.Context, r WorkspaceRecord) error {
 	r.Options, r.AsksAgain = normalizeOptions(r.Options), normalizeOptions(r.AsksAgain)

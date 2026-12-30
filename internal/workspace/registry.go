@@ -54,6 +54,8 @@ type Record struct {
 	// Limits are the limits the workspace's container was made with (LIMITS-1, ADR-022 A2 section 5.1): the values applied, not the project's wish. The zero value is a workspace made
 	// before them, whose container carries its template's.
 	Limits Limits
+	// Owner is the workspace's owner as the record states it (ADR-044 P2): empty is the fixed owner.
+	Owner string
 }
 
 // StateStore is the persistent store of records; internal/overlay's Store is the production one (wired by the first provider that creates workspaces).
