@@ -104,3 +104,9 @@ func TestTheBootstrapPromptIsNotShownAsWhatAStoppedAgentWasAsked(t *testing.T) {
 		t.Error("nothing left after cleaning must say why the page is empty")
 	}
 }
+
+func TestADormantWorkspaceSaysItToo(t *testing.T) {
+	if b := liveGet(t, stoppedAgentModel("dormant", nil), "/projects/cirak/main/kindi"); !strings.Contains(b, "agent-quiet") {
+		t.Error("a dormant workspace gives no sentence")
+	}
+}

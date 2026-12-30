@@ -35,3 +35,17 @@ func TestTheListCountsWorkspacesAndAgentsWithoutReadingThem(t *testing.T) {
 		t.Errorf("db holds %+v, want none", h)
 	}
 }
+
+// The page of one project reads its rows; counting them again for the list's sake would be a second read.
+func TestThePageOfOneProjectDoesNotCountForTheList(t *testing.T) {
+	p := policyOf(t, 6144, 12288)
+	counted := 0
+	pp := &projectPages{reg: listRegStub{{Name: "api", Remote: "acme/api", State: "cloned"}}, tpls: p.templates, template: "go-worker",
+		held: func(context.Context, string) *dashboard.ProjectHeld { counted++; return &dashboard.ProjectHeld{} }}
+	if _, err := pp.ProjectPagesOf(context.Background(), "api"); err != nil || counted != 0 {
+		t.Errorf("counted %d times for a project page (%v)", counted, err)
+	}
+	if _, err := pp.ProjectPages(context.Background()); err != nil || counted != 1 {
+		t.Errorf("counted %d times for the list, want once per project (%v)", counted, err)
+	}
+}
