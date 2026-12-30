@@ -223,8 +223,8 @@ func (d *dash) archivedDownload(w http.ResponseWriter, r *http.Request, row Arch
 	line("sent")
 }
 
-var archivedListTemplate = template.Must(template.New("archived").Parse(`<!doctype html>
-<html lang="en">
+var archivedListTemplate = template.Must(template.New("archived").Funcs(langFuncs).Parse(`<!doctype html>
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -233,8 +233,8 @@ var archivedListTemplate = template.Must(template.New("archived").Parse(`<!docty
 <script src="/theme.js"></script>
 </head>
 <body>
-<a class="skip" href="#content">Skip to content</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+<a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Archived agents</h1>
 {{if .Note}}<p class="label">{{.Note}}</p>{{end}}{{if .Summary}}<p class="label">{{.Summary}}</p>{{end}}{{if .Unreadable}}<p class="label">{{.Unreadable}}</p>{{end}}
@@ -246,8 +246,8 @@ var archivedListTemplate = template.Must(template.New("archived").Parse(`<!docty
 </html>
 `))
 
-var archivedOneTemplate = template.Must(template.New("archivedone").Parse(`<!doctype html>
-<html lang="en">
+var archivedOneTemplate = template.Must(template.New("archivedone").Funcs(langFuncs).Parse(`<!doctype html>
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -256,8 +256,8 @@ var archivedOneTemplate = template.Must(template.New("archivedone").Parse(`<!doc
 <script src="/theme.js"></script>
 </head>
 <body>
-<a class="skip" href="#content">Skip to content</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+<a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 <p class="back"><a href="/archived">Archived agents</a></p>
 {{with .One}}<h1 id="h-main">{{.Name}}</h1>
