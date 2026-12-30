@@ -17,3 +17,4 @@ The maintainer approved these screens on 2026-12-28. Files: `Main` (home, phone)
 - `F-Account`: who is signed in. The name and the initials stand at the top right of Home on a phone and of every page on a desktop, and open this page. A person has a square with initials, never a face (faces are the agents').
 - `F-Settings`, `F-Settings-Desktop`, `F-Agents`, `F-Apply`, `F-Publishing`: the console is the place where Cirak is set up. Each row opens a page that can be changed and saved.
 - `F-Danger`, `F-Danger-Yes`: settings that open more ask for a fresh sign-in, and come back by themselves without your "it still works" within 5 minutes.
+- `G-Agent`, `G-Agent-New`: an agent's page says its project and workspace, the job it was given, what it said last and why it has its name. `G-Workspaces-Desktop`: workspaces by project as a table on a desktop; on a phone the same rows stand below each other.
