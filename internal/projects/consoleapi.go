@@ -45,7 +45,7 @@ const (
 
 // ConsoleTemplates lists the route templates the handler serves, in a fixed order.
 func ConsoleTemplates() []string {
-	return []string{routeRegister, routeOnboard, routeLimits, routePublishToken, routePublishSwitch, routePublishProj, routePublishForget, routePublishMerge, routeRemove}
+	return []string{routeRegister, routeOnboard, routeLimits, routePublishToken, routePublishSwitch, routePublishProj, routePublishForget, routePublishMerge, routeCloneKey, routeRemove}
 }
 
 // ConsoleAudit is one audit record of the projects socket (ADR-033 section 2): event project_register or project_onboard, the operator login the gate
@@ -66,8 +66,9 @@ type consoleHandler struct {
 	audit  func(ConsoleAudit)
 	limits LimitsChecker
 	apply  LimitsApplier
-	rm     ProjectRemover // PROJECT-REMOVE: nil means the route is FORBIDDEN
 	pub    PublishAdmin   // PUB-3: the token form and the two switches; nil means those three routes are FORBIDDEN
+	ck     CloneKeyAdmin  // CLONE-KEY: the key for reading private projects; nil means that route is FORBIDDEN
+	rm     ProjectRemover // PROJECT-REMOVE: nil means the route is FORBIDDEN
 
 	mu      sync.Mutex
 	records map[string]registerRecord
@@ -98,13 +99,18 @@ func NewConsoleHandlerWithLimitsApplied(reg *Registry, onb Onboarder, audit func
 
 // NewConsoleHandlerWithPublish is NewConsoleHandlerWithLimitsApplied with the three routes of publishing (PUB-3). A nil PublishAdmin (a typed nil included) leaves them FORBIDDEN `publish_disabled`.
 func NewConsoleHandlerWithPublish(reg *Registry, onb Onboarder, audit func(ConsoleAudit), limits LimitsChecker, apply LimitsApplier, pub PublishAdmin) http.Handler {
+	return NewConsoleHandlerWithKeys(reg, onb, audit, limits, apply, pub, nil)
+}
+
+// NewConsoleHandlerWithKeys is NewConsoleHandlerWithPublish with the route of the key for reading private projects (CLONE-KEY). A nil CloneKeyAdmin leaves it FORBIDDEN `clone_key_disabled`.
+func NewConsoleHandlerWithKeys(reg *Registry, onb Onboarder, audit func(ConsoleAudit), limits LimitsChecker, apply LimitsApplier, pub PublishAdmin, ck CloneKeyAdmin) http.Handler {
 	if audit == nil {
 		audit = slogConsoleAudit
 	}
 	if o, ok := onb.(*Service); ok && o == nil {
 		onb = nil // a typed nil pointer is not "enabled"
 	}
-	return &consoleHandler{reg: reg, onb: onb, audit: audit, limits: limits, apply: apply, pub: pub, records: map[string]registerRecord{}}
+	return &consoleHandler{reg: reg, onb: onb, audit: audit, limits: limits, apply: apply, pub: pub, ck: ck, records: map[string]registerRecord{}}
 }
 
 func slogConsoleAudit(a ConsoleAudit) {
@@ -163,6 +169,9 @@ type matched struct {
 func match(p string) (matched, bool) {
 	if p == "/projects" {
 		return matched{route: routeRegister, event: eventRegister}, true
+	}
+	if p == routeCloneKey {
+		return matched{route: routeCloneKey, event: eventCloneKey}, true
 	}
 	if p == routePublishToken {
 		return matched{route: routePublishToken, event: eventPublishToken}, true
@@ -242,6 +251,9 @@ func (h *consoleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch m.route {
+	case routeCloneKey:
+		h.cloneKey(w, a, raw)
+		return
 	case routePublishToken:
 		h.publishToken(w, a, raw)
 		return

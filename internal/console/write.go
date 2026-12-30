@@ -36,6 +36,7 @@ const (
 	tmplRemove = "/projects/{name}/remove"
 	// The sixteenth to eighteenth (PUB-3, ADR-022 A3 section 14): the publishing token form, the operator's switch and one project's switch, proxied ONLY to console.projects_socket with every
 	// check of the S5 write surface. The token's value passes through the gate once, in the validated body, and is in no record, no audit line and no answer.
+	tmplCloneKey       = "/clone-key"
 	tmplPublishToken   = "/publish/token"
 	tmplPublishSwitch  = "/publish/switch"
 	tmplPublishProject = "/projects/{name}/publish"
@@ -96,7 +97,7 @@ const (
 func WriteTemplates() []string {
 	return []string{tmplRegister, tmplOnboard, tmplLimits, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop,
 		tmplWorkspaceClearCache, tmplWorkspaceRemove, tmplWorkspaceStopAnyway, tmplPublishToken, tmplPublishSwitch, tmplPublishProject, tmplPublishForget,
-		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink, tmplLoginSettings, tmplWorkspaceArchiveAgent, tmplPublishMerge, tmplRemove}
+		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink, tmplLoginSettings, tmplWorkspaceArchiveAgent, tmplPublishMerge, tmplCloneKey, tmplRemove}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -158,6 +159,8 @@ func matchWrite(raw string) (writeTarget, bool) {
 	switch p {
 	case tmplPublishToken:
 		return writeTarget{path: p, template: tmplPublishToken, event: "publish_token", query: hasQuery, pub: true}, true
+	case tmplCloneKey: // CLONE-KEY: the key for reading private projects, written the way the publishing key is
+		return writeTarget{path: p, template: tmplCloneKey, event: "clone_key", query: hasQuery, pub: true}, true
 	case tmplPublishSwitch:
 		return writeTarget{path: p, template: tmplPublishSwitch, event: "publish_switch", query: hasQuery, pub: true}, true
 	}
@@ -505,7 +508,7 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 		return b, "", err == nil
 	}
 	switch wt.template {
-	case tmplPublishToken:
+	case tmplPublishToken, tmplCloneKey:
 		req, reason := projects.DecodePublishToken(raw)
 		return projects.EncodePublishToken(req), "", reason == ""
 	case tmplPublishSwitch:
@@ -895,7 +898,7 @@ func publishAction(wt writeTarget, canonical []byte) string {
 		}
 		return ""
 	}
-	if wt.template == tmplPublishToken {
+	if wt.template == tmplPublishToken || wt.template == tmplCloneKey {
 		if req, reason := projects.DecodePublishToken(canonical); reason == "" {
 			return req.Action
 		}

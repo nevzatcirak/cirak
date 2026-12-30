@@ -268,7 +268,7 @@ func TestTheRowOfEveryToolAndWriteIsPinned(t *testing.T) {
 			t.Errorf("tool %s has a row and no pin here: say which row it is", name)
 		}
 	}
-	for _, tm := range []string{"/publish/token", "/publish/switch", "/projects/{name}/publish", "/projects/{name}/publish/forget", "/projects/{name}/publish/merge"} {
+	for _, tm := range []string{"/publish/token", "/clone-key", "/publish/switch", "/projects/{name}/publish", "/projects/{name}/publish/forget", "/projects/{name}/publish/merge"} {
 		if WriteRows[tm] != RowActMerge {
 			t.Errorf("write %s: row %q, want act: merge", tm, WriteRows[tm])
 		}
@@ -278,5 +278,14 @@ func TestTheRowOfEveryToolAndWriteIsPinned(t *testing.T) {
 	}
 	if !WriteAllowed("default", "", "/projects/{name}/publish/merge") || WriteAllowed("elif", "", "/projects/{name}/publish/merge") {
 		t.Error("the merge button: the one person is refused it, or a second is not")
+	}
+}
+
+// CLONE-KEY: the page of the key for reading private projects is a page of Settings like the publishing key's: the same row.
+func TestTheReadingKeyPageHasTheRowOfTheOtherKeyPages(t *testing.T) {
+	for _, p := range []string{"/settings/publishing/key", "/settings/publishing/readkey"} {
+		if RouteRows[p] != RowSeeLimits {
+			t.Errorf("%s: row %v", p, RouteRows[p])
+		}
 	}
 }

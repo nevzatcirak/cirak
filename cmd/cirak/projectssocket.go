@@ -65,7 +65,7 @@ func openProjectsSocketRemove(env func(string) string, pw *projectsWiring, readO
 		onb = pw.onboard
 	}
 	srv := &http.Server{
-		Handler: projects.WithRemover(projects.NewConsoleHandlerWithPublish(pw.reg, onb, nil, limits, apply, pub), rm), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		Handler: projects.WithRemover(projects.NewConsoleHandlerWithKeys(pw.reg, onb, nil, limits, apply, pub, cloneKeyAdmin(pw)), rm), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10,
 	}
 	go func() {
@@ -83,4 +83,12 @@ func (p *projectsSocket) Close() {
 		return
 	}
 	_ = p.srv.Close()
+}
+
+// cloneKeyAdmin is the store of the key for reading private projects as the handler takes it: nil, never a typed nil, when this process has none (CLONE-KEY).
+func cloneKeyAdmin(pw *projectsWiring) projects.CloneKeyAdmin {
+	if pw == nil || pw.cloneKey == nil {
+		return nil
+	}
+	return pw.cloneKey
 }
