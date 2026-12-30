@@ -148,3 +148,24 @@ func TestTheProjectRowCarriesTheStartOfAWorkingAgent(t *testing.T) {
 		t.Errorf("main %+v", main)
 	}
 }
+
+// Two directories of one agent (`-work-kindi` and `-work-kindi-sub`): the newer transcript decides, whichever directory is listed first.
+func TestTheNewerOfTwoDirectoriesOfOneAgentDecides(t *testing.T) {
+	for _, newer := range []string{"-work-kindi", "-work-kindi-sub"} {
+		claude := t.TempDir()
+		older := "-work-kindi-sub"
+		if newer == older {
+			older = "-work-kindi"
+		}
+		o := writeTranscript(t, claude, older, "a.jsonl", promptA)
+		writeTranscript(t, claude, newer, "a.jsonl", promptB)
+		past := time.Now().Add(-48 * time.Hour)
+		if err := os.Chtimes(o, past, past); err != nil {
+			t.Fatal(err)
+		}
+		got := runStartByAgent(claude, []string{"kindi"}, 2, map[string]bool{"kindi": true})
+		if !got["kindi"].Equal(time.Date(2026, 12, 30, 11, 46, 0, 0, time.UTC)) {
+			t.Errorf("newer %s: start %v", newer, got["kindi"])
+		}
+	}
+}
