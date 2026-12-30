@@ -166,13 +166,16 @@ func startWorkspaces(env func(string) string, uid int, d workspaceDeps, readOnly
 	if err != nil {
 		return nil, err
 	}
-	if s.Provider != "docker" || readOnly {
+	if s.Provider != "docker" && s.Provider != "kubernetes" || readOnly {
 		return nil, nil
 	}
 	return openWorkspaceRuntime(env, uid, s, ts, d)
 }
 
 func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings, ts *workspace.Templates, d workspaceDeps) (*workspaceRuntime, error) {
+	if s.Provider == "kubernetes" && ts != nil {
+		return openKubernetesRuntime(env, uid, s, ts, d)
+	}
 	if s.Provider != "docker" || ts == nil {
 		return nil, errors.New("workspace runtime: only for workspace.provider docker with a templates file")
 	}

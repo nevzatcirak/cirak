@@ -22,9 +22,16 @@ type ProjectAgentRow struct {
 	Name, Directory, Branch string
 	Running                 bool
 	LastRun                 time.Time
+	// RunStarted (HOME-MINUTES) is when the run that works now began, as far as the source can tell cheaply; zero when it is not known. It is read only for an agent that Running says works.
+	RunStarted time.Time
 	// Title (CONSOLE-S3b) is the title of the agent's last job, the one Chat gave (`title` of create_session): a few plain words, never a prompt's text. "" when the source has none.
 	Title string
+	// Last (CONSOLE-LIVE-28) is what the agent did last, read from its transcript on the host for an agent of a workspace that is not running, where the Bridge has no session to read; nil when not read.
+	Last *AgentLast
 }
+
+// AgentLast is the words of the newest prompt a person gave an agent and the last thing it said after it, raw: the page cleans, redacts and cuts them as it does a session's.
+type AgentLast struct{ Asked, Answer string }
 
 // ProjectWorkspaceRow is one workspace of a project: its name in the project (`main` or a further name), its state word and its agents.
 type ProjectWorkspaceRow struct {
@@ -148,6 +155,9 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool, now time.
 			switch {
 			case a.Running: // no minutes: the model has no start of a run, and reading a session for each row is a long read (CONSOLE-FIT-7; the agent's own page has the minutes)
 				av.Right = "Working"
+				if w := runWords(a.RunStarted, now); w != "" {
+					av.Right = w
+				}
 			case !a.LastRun.IsZero() && a.LastRun.UTC().Format("2006-01-02") == now.UTC().Format("2006-01-02"):
 				av.Right = "Done"
 			default:
