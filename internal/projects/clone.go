@@ -44,9 +44,67 @@ type RunSpec struct {
 	Dir  string
 }
 
-// RunResult is the exit status of a git run. The output of git is never kept: it is read through a cap and discarded, so it can reach neither a log nor
-// a result.
-type RunResult struct{ ExitCode int }
+// RunResult is the exit status of a git run and, for a failed one, the closed Kind its stderr was read as (CLONE-KEY, D210). The text of git's stderr is read through a cap only
+// to choose that word and is dropped inside the runner: it can reach neither a log nor a result.
+type RunResult struct {
+	ExitCode int
+	Kind     string // "" or one of the GitKind words
+}
+
+// The closed reading of a failed git's stderr (CLONE-KEY, D210). A text that fits none is "".
+const (
+	GitKindLogin    = "needs_login" // git asked for a login, or the login was refused (GitHub answers a private repository to no key like that)
+	GitKindNotFound = "not_found"   // the server says it is not there, or that the key cannot read it
+	GitKindNetwork  = "network"     // the host could not be reached
+)
+
+// maxGitStderr bounds what is read of git's stderr: the last part, where git's `fatal:` line is.
+const maxGitStderr = 4 << 10
+
+// ClassifyGitStderr reads the (capped) stderr of a failed git as one closed word, "" for a text that fits none. LC_ALL=C is set in CloneEnv, so the words are git's English ones.
+func ClassifyGitStderr(b []byte) string {
+	t := strings.ToLower(string(b))
+	has := func(w ...string) bool {
+		for _, x := range w {
+			if strings.Contains(t, x) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("could not read username", "could not read password", "terminal prompts disabled", "authentication failed", "invalid username or password", "bad credentials", "error: 401"):
+		return GitKindLogin
+	case has("repository not found", "not found", "error: 404", "error: 403", "access denied", "permission to", "permission denied"):
+		return GitKindNotFound
+	case has("could not resolve host", "failed to connect", "connection refused", "connection timed out", "operation timed out", "network is unreachable", "couldn't connect", "ssl connection", "tls connection", "ssl certificate"):
+		return GitKindNetwork
+	}
+	return ""
+}
+
+// tailWriter keeps the last max bytes written to it and discards the rest, so git never blocks on a full pipe.
+type tailWriter struct {
+	mu  sync.Mutex
+	max int
+	b   []byte
+}
+
+func (w *tailWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.b = append(w.b, p...)
+	if len(w.b) > w.max {
+		w.b = append(w.b[:0], w.b[len(w.b)-w.max:]...)
+	}
+	return len(p), nil
+}
+
+func (w *tailWriter) bytes() []byte {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]byte(nil), w.b...)
+}
 
 // Runner starts git. The production runner is ExecRunner; the tests use a fake, so no test starts a process or touches a network.
 type Runner interface {
@@ -54,7 +112,7 @@ type Runner interface {
 }
 
 // ExecRunner runs the git binary at Path directly (os/exec, never a shell), with exactly spec.Env, its own process group (the whole group is killed when the
-// context ends) and its output discarded.
+// context ends) and its stdout discarded; its stderr is kept only as far as ClassifyGitStderr needs, and dropped.
 type ExecRunner struct{ Path string }
 
 // Available reports whether there is a git binary to start.
@@ -70,7 +128,8 @@ func (r *ExecRunner) Run(ctx context.Context, spec RunSpec) (RunResult, error) {
 	cmd.Env = append(make([]string, 0, len(spec.Env)), spec.Env...) // non-nil: an empty list is an empty environment, never "inherit"
 	cmd.Dir = spec.Dir
 	cmd.Stdin = nil
-	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	errTail := &tailWriter{max: maxGitStderr}
+	cmd.Stdout, cmd.Stderr = io.Discard, errTail
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		return RunResult{}, fmt.Errorf("%w: %v", ErrNotStarted, err)
@@ -84,7 +143,7 @@ func (r *ExecRunner) Run(ctx context.Context, spec RunSpec) (RunResult, error) {
 		case err == nil:
 			return RunResult{}, nil
 		case errors.As(err, &ee):
-			return RunResult{ExitCode: ee.ExitCode()}, nil
+			return RunResult{ExitCode: ee.ExitCode(), Kind: ClassifyGitStderr(errTail.bytes())}, nil
 		default:
 			return RunResult{}, err
 		}
@@ -184,7 +243,8 @@ func (c *Cloner) Preflight(name string) *Error {
 }
 
 // Run clones rem into <clone_root>/<name> (Preflight has passed) and verifies the result. The timeout and the disk bound abort git; a timeout or a lost
-// process is UNKNOWN_OUTCOME (never retried here), every other failure UPSTREAM_FAILURE. Nothing is deleted on a failure.
+// process is UNKNOWN_OUTCOME (never retried here), every other failure UPSTREAM_FAILURE. Nothing is deleted on a failure, except one thing (CLONE-KEY): when git itself failed and the
+// destination, which did not exist when this call began, is an EMPTY directory, this call removes that directory (os.Remove: never a file, a link or a tree).
 func (c *Cloner) Run(ctx context.Context, name string, rem Remote) *Error {
 	dest := c.Dest(name)
 	home, err := os.MkdirTemp(c.cfg.RegistryDir, gitHomePrefix)
@@ -197,6 +257,8 @@ func (c *Cloner) Run(ctx context.Context, name string, rem Remote) *Error {
 		return &Error{Code: "UPSTREAM_FAILURE", Reason: "private_home", Message: "the private git config could not be created", Retryable: true}
 	}
 	spec := RunSpec{Argv: CloneArgv(rem, c.cfg.CredentialHelper, dest), Env: CloneEnv(home, gitConfig), Dir: c.cfg.CloneRoot}
+	_, lerr := os.Lstat(dest)
+	absentAtStart := errors.Is(lerr, fs.ErrNotExist) // only a directory that was not there when this call began can be this call's own
 
 	rctx, cancel := context.WithTimeout(ctx, c.cfg.CloneTimeout)
 	defer cancel()
@@ -234,9 +296,37 @@ func (c *Cloner) Run(ctx context.Context, name string, rem Remote) *Error {
 	case rerr != nil:
 		return fail("UNKNOWN_OUTCOME", "clone_lost", "the clone process was lost; it is NOT retried: look at "+dest+", remove it by hand if it is partial, and onboard again with a new idempotency key")
 	case res.ExitCode != 0:
-		return fail("UPSTREAM_FAILURE", "clone_failed", "git clone failed; the directory "+dest+" may hold a partial clone, remove it by hand before onboarding again")
+		return c.gitFailed(dest, res.Kind, absentAtStart)
 	}
 	return verifyClone(dest, rem)
+}
+
+// gitFailed is the answer to a git that ran and failed (CLONE-KEY, D210): the closed reason the stderr was read as, said with what is missing and where it is set. The advice about a
+// partial directory is given only when there is one after the failure; an empty one that this call made is removed here.
+func (c *Cloner) gitFailed(dest, kind string, absentAtStart bool) *Error {
+	left := ""
+	if fi, err := os.Lstat(dest); err == nil {
+		if absentAtStart && fi.IsDir() && os.Remove(dest) == nil { // Lstat: a link is not a directory; rmdir refuses a directory that holds anything
+			fi = nil
+		}
+		if fi != nil {
+			left = "; the directory " + dest + " may hold a partial clone, remove it by hand before onboarding again"
+		}
+	}
+	keyed := c.cfg.CredentialHelper != ""
+	switch {
+	case kind == GitKindNetwork:
+		e := fail("UPSTREAM_FAILURE", "github_unreachable", "GitHub could not be reached; try again later"+left)
+		e.Retryable = true
+		return e
+	case (kind == GitKindLogin || kind == GitKindNotFound) && !keyed:
+		return fail("UPSTREAM_FAILURE", "no_read_key", "It is private, or the name is wrong; there is no key for reading private projects: add it under Settings, GitHub"+left)
+	case kind == GitKindLogin:
+		return fail("UPSTREAM_FAILURE", "key_refused", "GitHub did not accept the key for reading private projects: replace it under Settings, GitHub"+left)
+	case kind == GitKindNotFound:
+		return fail("UPSTREAM_FAILURE", "not_found", "GitHub cannot find it with the key for reading private projects: the name is wrong, or the key cannot read it"+left)
+	}
+	return fail("UPSTREAM_FAILURE", "clone_failed", "git clone failed"+left)
 }
 
 const maxGitConfigBytes = 64 << 10
