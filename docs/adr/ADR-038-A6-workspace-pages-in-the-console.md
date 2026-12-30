@@ -156,7 +156,7 @@ ADR-031 invariants and the amendments of S5, HP1, HP4 and CN1 apply unchanged. I
 
 ## 7. Script size
 
-D94 counts every script but `theme.js` and `dashboard-connections.js` (D107) against **40 960** bytes; **40 926** are used, **34** are free. A page script for create, start, stop and delete (JSON bodies, the custom header, the typed confirmation, the closed-word mapping, the result region) is **about 3 000 bytes** by the size of `dashboard-extensions.js` (2 628) and the profile script (8 116, which does more).
+D94 counts every script but `theme.js` and `dashboard-connections.js` (D107) against **40 960** bytes; **40 949** are used, **11** are free. A page script for create, start, stop and delete (JSON bodies, the custom header, the typed confirmation, the closed-word mapping, the result region) is **about 3 000 bytes** by the size of `dashboard-extensions.js` (2 628) and the profile script (8 116, which does more).
 
 - **The read pages need none** (section 2). That is where most of the value is.
 - **The write buttons cannot be plain HTML forms:** the gate requires a JSON body and `X-Cirak-Console-Action`, which a form cannot send. So **a script is needed for writes**.

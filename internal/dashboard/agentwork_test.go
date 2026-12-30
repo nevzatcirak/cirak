@@ -288,3 +288,30 @@ func TestFit2TheStopSaysTheAgentsNameOnlyWhenItIsAllThatStops(t *testing.T) {
 		t.Error("an empty footer")
 	}
 }
+
+// FIX-2665 (R2665-A P3-1): the words read on the host are cleaned, redacted and cut by the page; the raw text never reaches it, and the fixed bootstrap prompt is not "what it was asked".
+func TestTheLastWordsOfAStoppedAgentAreCleanedRedactedAndCut(t *testing.T) {
+	d := fit2Dash(t)
+	long := strings.Repeat("word ", 400)
+	w := d.agentWorkFromLast(AgentLast{Asked: "write to bob@example.com\x1b[31m now\x00", Answer: "line1\n\n  line2\nline3\nline4\nline5\nline6"})
+	if w == nil {
+		t.Fatal("no work")
+	}
+	for _, bad := range []string{"bob@example.com", "\x1b", "\x00", "\n"} {
+		if strings.Contains(w.Asked, bad) || strings.Contains(w.Answer, bad) {
+			t.Errorf("%q survived: asked %q answer %q", bad, w.Asked, w.Answer)
+		}
+	}
+	if !strings.HasSuffix(w.Answer, "…") || strings.Contains(w.Answer, "line5") {
+		t.Errorf("not cut at the lines: %q", w.Answer)
+	}
+	if lw := d.agentWorkFromLast(AgentLast{Answer: long}); lw == nil || len([]rune(lw.Answer)) > agentAnswerRunes+1 || !strings.HasSuffix(lw.Answer, "…") {
+		t.Errorf("not cut at the runes")
+	}
+	if bw := d.agentWorkFromLast(AgentLast{Asked: bootstrapPromptText + " and more", Answer: ""}); bw != nil {
+		t.Errorf("the bootstrap prompt was shown as a question: %+v", bw)
+	}
+	if nw := d.agentWorkFromLast(AgentLast{Asked: " \n ", Answer: "\n"}); nw != nil {
+		t.Errorf("blank words gave work: %+v", nw)
+	}
+}

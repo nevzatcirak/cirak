@@ -16,11 +16,15 @@ services:
       - --config
       - /etc/cirak/config.json
       - --token-file
-      - /etc/cirak/token
+      - /etc/cirak-token/token
       - --tls-cert
-      - /etc/cirak/tls.crt
+      - /etc/cirak-token/tls.crt
       - --tls-key
-      - /etc/cirak/tls.key
+      - /etc/cirak-token/tls.key
+      - --console-tls-cert
+      - /etc/cirak/console-tls.crt
+      - --console-tls-key
+      - /etc/cirak/console-tls.key
       - --lock-dir
       - /var/lib/cirak/lock
       - --listen
@@ -29,6 +33,19 @@ services:
       - ${CIRAK_PUBLIC_ORIGIN:?set CIRAK_PUBLIC_ORIGIN to the https origin your proxy answers on}
       - --principal
       - ${CIRAK_PRINCIPAL:?set CIRAK_PRINCIPAL to the name of the person the connector token is for}
+      - --with-console
+      - --console-listen
+      - ${CIRAK_CONSOLE_IP:?set CIRAK_CONSOLE_IP to the address inside CIRAK_SUBNET the console listens on, not CIRAK_IP}:8444
+      - --console-dir
+      - /run/cirak-console
+      - --console-password-dir
+      - /var/lib/cirak-console/password
+      - --gate-secret-file
+      - /etc/cirak/console-gate.secret
+      - --projects-dir
+      - /var/lib/cirak/projects
+      - --remote-allow
+      - ${CIRAK_REMOTE_ALLOW:?set CIRAK_REMOTE_ALLOW to the GitHub organisations (or users) projects may be onboarded from, comma separated}
       - --with-workspaces
       - --templates
       - /etc/cirak-templates/workspaces.json

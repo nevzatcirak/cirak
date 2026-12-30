@@ -31,14 +31,14 @@ func TestEveryKeyOfTheSchemaHasAClassAndNoClassIsWithoutAKey(t *testing.T) {
 	}
 }
 
-// The classes of the table were accepted as they stand (D202): 15 free, 37 second yes, 75 sign-in+5, and the operator-only keys of SETTINGS-S1 3/3 (settings.dir, console.locked_keys; DQ-S1-1). A count that moves is a decision, not a drive-by.
+// The classes of the table were accepted as they stand (D202): 15 free, 37 second yes, 75 sign-in+5; the four workspace.kubernetes keys (K8S-6) came after it, all sign-in+5, and so did the operator-only keys of SETTINGS-S1 3/3 (settings.dir, console.locked_keys; DQ-S1-1). A count that moves is a decision, not a drive-by.
 func TestTheCountsOfTheClassesAreThoseOfTheAcceptedTable(t *testing.T) {
 	n := map[Class]int{}
 	for _, c := range classes {
 		n[c.Class]++
 	}
-	if n[ClassFree] != 15 || n[ClassSecondYes] != 37 || n[ClassSignIn5] != 77 || len(classes) != 129 {
-		t.Errorf("free %d, second yes %d, sign-in+5 %d, all %d; want 15, 37, 77, 129", n[ClassFree], n[ClassSecondYes], n[ClassSignIn5], len(classes))
+	if n[ClassFree] != 15 || n[ClassSecondYes] != 37 || n[ClassSignIn5] != 81 || len(classes) != 133 {
+		t.Errorf("free %d, second yes %d, sign-in+5 %d, all %d; want 15, 37, 81, 133", n[ClassFree], n[ClassSecondYes], n[ClassSignIn5], len(classes))
 	}
 }
 
