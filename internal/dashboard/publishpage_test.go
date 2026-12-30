@@ -1,0 +1,173 @@
+package dashboard
+
+import (
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// PUBLISH-PAGE (#2713, D210): Settings > GitHub as F-Publishing, F-Key and F-Key-None.
+
+func pubKeyModel() ProjectPagesModel { // key set, two projects, one on: the state of the pictures
+	m := projectModel()
+	m.Rows[0].Name, m.Rows[1].Name = "cirak", "site"
+	m.Rows[0].Remote, m.Rows[1].Remote = "example/lamp", "example/the-site"
+	m.Rows[0].PublishOn = true
+	m.Publish = &PublishPage{OperatorOn: true, TokenSet: true, TokenExpires: "2027-03-28"}
+	return m
+}
+
+func TestTheGitHubPageSaysThatTheKeyIsSetAndHasNoBoxOnIt(t *testing.T) {
+	w, b := getProjects(t, pubKeyModel(), "/settings/publishing")
+	if w.Code != 200 {
+		t.Fatalf("%d", w.Code)
+	}
+	for _, want := range []string{`<h1 id="h-main">GitHub</h1>`, `<h2>Keys</h2>`, `<span class="sname">Publishing<span class="sub">Works until 28 March 2027</span></span>`, `href="/settings/publishing/key">Replace</a>`,
+		`<h2>Agents may publish</h2>`, `<span class="sname">cirak<span class="sub">example/lamp</span></span><input id="pub-sw-0" type="checkbox" data-pubsw="cirak" checked>`,
+		`<span class="sname">site<span class="sub">example/the-site</span></span><input id="pub-sw-1" type="checkbox" data-pubsw="site">`, `<a href="/settings">Settings</a>`,
+		`<a href="/settings/publishing/public">Public repository? Say yes</a>`, `<script src="/dashboard-publish.js">`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	// no box: nothing to type into stands on this page, and the key's value or form never does
+	if regexp.MustCompile(`<input[^>]*type="(password|text|date)"`).MatchString(b) || strings.Contains(b, "<form") || strings.Contains(b, "pub-token") {
+		t.Error("a box or a form stands open on the list")
+	}
+	// the Bridge's own switch is on: nothing is said of it but in the closed text
+	if strings.Contains(b, "Off for the whole Cirak") || strings.Contains(b, `href="/settings/publishing/on">Turn on`) {
+		t.Error("an own switch that is on says it is off")
+	}
+	// everything long is closed behind one link
+	i := strings.Index(b, `<details class="rest"><summary>What agents can do on GitHub</summary>`)
+	if i < 0 || strings.Contains(b[:i], "CI before a person has read it") || !strings.Contains(b[i:], "CI before a person has read it") || strings.Contains(b, "ONE repository") {
+		t.Error("the long text is not closed behind its one link, or still says ONE repository")
+	}
+	if !strings.Contains(b[i:], `<a href="/settings/publishing/on">Turn off for the whole Cirak</a>`) {
+		t.Error("the Bridge's switch cannot be turned off from the closed text")
+	}
+}
+
+func TestTheKeyWordsOfTheGitHubPage(t *testing.T) {
+	for _, c := range []struct {
+		p            PublishPage
+		word, button string
+	}{
+		{PublishPage{TokenSet: true, TokenExpires: "2027-03-28"}, "Works until 28 March 2027", "Replace"},
+		{PublishPage{TokenSet: true, TokenExpires: "2026-12-01", TokenExpired: true}, "Ended on 1 December 2026", "Replace"},
+		{PublishPage{TokenSet: true, TokenUnusable: true}, "Cannot be used: set it again", "Replace"},
+		{PublishPage{TokenNotRegular: true}, "Cannot be used: set it again", "Add"},
+		{PublishPage{TokenSet: true}, "Set, with no end date", "Replace"},
+		{PublishPage{}, "Not set", "Add"},
+		{PublishPage{TokenSet: true, TokenExpires: "<b>x</b>"}, "Works until &lt;b&gt;x&lt;/b&gt;", "Replace"},
+	} {
+		m := projectModel()
+		p := c.p
+		m.Publish = &p
+		_, b := getProjects(t, m, "/settings/publishing")
+		if !strings.Contains(b, `<span class="sub">`+c.word+`</span>`) || !strings.Contains(b, `">`+c.button+`</a>`) {
+			t.Errorf("%+v: lacks %q and %q", c.p, c.word, c.button)
+		}
+		if strings.Contains(b, "<b>x</b>") || strings.Contains(strings.ToLower(b), "github_pat") {
+			t.Errorf("%+v: unescaped text or a token shape", c.p)
+		}
+	}
+}
+
+func TestWithNoKeyThePageSaysSoAndOffersNoSwitch(t *testing.T) {
+	m := projectModel()
+	m.Publish = &PublishPage{}
+	_, b := getProjects(t, m, "/settings/publishing")
+	for _, want := range []string{"With a key, agents can put their work on GitHub as a draft. You decide what is merged.", `<span class="sub">Not set</span>`, ">Add</a>", "Add the publishing key first.", "Off for the whole Cirak", `href="/settings/publishing/on">Turn on</a>`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("lacks %q", want)
+		}
+	}
+	if strings.Contains(b, "data-pubsw") || strings.Contains(b, "dashboard-publish.js") {
+		t.Error("a switch or the script stands on a page without a key")
+	}
+}
+
+func TestTheKeysOwnPageHoldsTheBoxesAndOnlyIt(t *testing.T) {
+	_, b := getProjects(t, pubKeyModel(), "/settings/publishing/key")
+	for _, want := range []string{`<a href="/settings/publishing">GitHub</a>`, `<h1 id="h-main">Replace the publishing key</h1>`, "The key you have keeps working until you save.", `id="pub-token-form"`, `data-next="1"`, `id="pub-back" href="/settings/publishing" hidden>Back to GitHub`,
+		`<label for="pub-token">New key</label><input id="pub-token" name="value" type="password" autocomplete="off"`, "It is never shown again.", `<label for="pub-expires">Works until</label><input id="pub-expires" name="expires" type="date"`,
+		"No key yet?", "Contents and Pull requests: read and write.", `href="https://github.com/settings/personal-access-tokens/new" rel="noopener noreferrer">Open GitHub</a>`,
+		`id="pub-token-go" hidden>Save</button>`, `href="/settings/publishing">Cancel</a>`, `id="pub-token-clear" hidden>Remove this key</button>`, `<script src="/dashboard-publish.js">`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("the key page lacks %q", want)
+		}
+	}
+	m := projectModel()
+	m.Publish = &PublishPage{}
+	_, none := getProjects(t, m, "/settings/publishing/key")
+	if !strings.Contains(none, `<h1 id="h-main">Add the publishing key</h1>`) || strings.Contains(none, "keeps working") || strings.Contains(none, "Remove this key") {
+		t.Error("the page of a first key talks of replacing or removing")
+	}
+	m = pubKeyModel()
+	m.FormOn = false
+	_, off := getProjects(t, m, "/settings/publishing/key")
+	if strings.Contains(off, "<form") || strings.Contains(off, "dashboard-publish.js") || !strings.Contains(off, "not switched on") {
+		t.Error("a key page with no write surface offers a form")
+	}
+}
+
+func TestTheBridgesOwnSwitchIsOnAPageOfItsOwnWithTheTwoStatementsInShortWords(t *testing.T) {
+	m := pubKeyModel()
+	m.Publish.OperatorOn, m.Publish.SameUser = false, true
+	_, b := getProjects(t, m, "/settings/publishing/on")
+	for _, want := range []string{`<h1 id="h-main">Turn on for the whole Cirak</h1>`, `id="pub-op-form"`, `data-on="0"`, `id="pub-one-repo"`, `id="pub-ruleset"`, "Cirak cannot check either.", `id="pub-op-go" hidden>Turn on</button>`, `href="/settings/publishing">Cancel</a>`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	m.Publish.SameUser = false
+	_, free := getProjects(t, m, "/settings/publishing/on")
+	if strings.Contains(free, `id="pub-one-repo"`) {
+		t.Error("the statements are asked where no program shares the user")
+	}
+	_, off := getProjects(t, pubKeyModel(), "/settings/publishing/on")
+	if !strings.Contains(off, `<h1 id="h-main">Turn off for the whole Cirak</h1>`) || !strings.Contains(off, `data-on="1"`) || strings.Contains(off, `id="pub-one-repo"`) {
+		t.Error("turning off asks the statements again, or the page cannot turn off")
+	}
+}
+
+func TestThePublicRepositoryYesIsOnAPageOfItsOwnForTheProjectsThatAreOn(t *testing.T) {
+	m := pubKeyModel()
+	m.Rows[0].Publish = &ProjectPublish{On: true, PublicOK: true}
+	_, b := getProjects(t, m, "/settings/publishing/public")
+	if !strings.Contains(b, `<h1 id="h-main">Public repositories</h1>`) || !strings.Contains(b, `data-pubyes="cirak" checked>`) || strings.Contains(b, `data-pubyes="site"`) || !strings.Contains(b, "read by everyone the moment it is pushed") {
+		t.Errorf("the page of the yes: %s", between(t, b, `<main`, `</main>`))
+	}
+	if _, list := getProjects(t, m, "/settings/publishing"); !strings.Contains(list, "Public repository? Say yes") {
+		t.Error("the list does not lead to the yes")
+	}
+	m.Rows[0].PublishOn = false
+	if _, none := getProjects(t, m, "/settings/publishing"); strings.Contains(none, "Say yes") {
+		t.Error("the list offers a yes with no project on")
+	}
+}
+
+func TestTheGitHubPageSaysWhenItCannotShowAnything(t *testing.T) {
+	_, b := getProjects(t, projectModel(), "/settings/publishing") // no Publish: the Bridge has none
+	if !strings.Contains(b, `<h1 id="h-main">GitHub</h1>`) || !strings.Contains(b, "Publishing is not switched on for this Bridge.") || strings.Contains(b, "publish.enabled") || strings.Contains(b, "dashboard-publish.js") {
+		t.Error("a Bridge without publishing")
+	}
+	m := pubKeyModel()
+	m.Publish.Problem = true
+	for _, p := range []string{"/settings/publishing", "/settings/publishing/key", "/settings/publishing/on", "/settings/publishing/public"} {
+		_, b := getProjects(t, m, p)
+		if !strings.Contains(b, "could not be read just now") || strings.Contains(b, "<form") || strings.Contains(b, "dashboard-publish.js") {
+			t.Errorf("%s: a state that cannot be read offers a change", p)
+		}
+	}
+	h := NewHandlerOptions(NullSource{}, nil, Options{})
+	for _, p := range []string{"/settings/publishing", "/settings/publishing/key", "/settings/publishing/on", "/settings/publishing/public"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
+		if rec.Code != 404 {
+			t.Errorf("%s without projects: %d", p, rec.Code)
+		}
+	}
+}
