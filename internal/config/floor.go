@@ -62,7 +62,7 @@ var protectedFiles = []string{"token.file", "server.tls.key_file", "harness.open
 
 // protectedDirs are the keys whose value is a folder of Cirak's own state (3.1 items 1 and 3).
 var protectedDirs = []string{"console.password_dir", "workspace.state_dir", "workspace.artifact_dir", "workspace.apps_dir", "node.state_dir", "projects.registry_dir", "writer.lock_dir",
-	"overlay.dir", "harness.claude.history_dir"}
+	"overlay.dir", "settings.dir", "harness.claude.history_dir"}
 
 // protectedSockets are the keys whose value is a socket: the directory it lies in is held (3.1 item 3).
 var protectedSockets = []string{"writer.admin_socket", "dashboard.socket", "console.socket", "console.projects_socket", "console.extensions_socket", "console.profiles_socket",

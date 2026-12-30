@@ -66,6 +66,17 @@ func Resolve(in Input) (*Result, error) {
 	if err := CheckOverlay(in.Overlay); err != nil {
 		return nil, err
 	}
+	if in.Overlay != nil { // D202 DQ-SETTINGS-2: the operator's own list of keys the overlay may not carry, from the environment or his file
+		l := env("CIRAK_CONSOLE_LOCKED_KEYS")
+		if l == "" {
+			l = in.File.EnvForm("console.locked_keys")
+		}
+		if l != "" {
+			if err := CheckLocked(in.Overlay, strings.Split(l, ",")); err != nil {
+				return nil, err
+			}
+		}
+	}
 	values := make(map[string]string, len(Keys))
 	res := &Result{Source: make(map[string]Source, len(Keys))}
 	var conflicts []string
