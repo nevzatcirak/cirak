@@ -27,7 +27,8 @@ type removePage struct {
 }
 
 func (d *dash) projectRemovePage(w http.ResponseWriter, r *http.Request, name string) {
-	v := removePage{Title: "Remove " + name + " - Cirak", topBar: d.topBarFor(r.Context(), "projects"), Name: name}
+	v := removePage{topBar: d.topBarFor(r.Context(), "projects"), Name: name}
+	v.Title = v.Lang.T("remove.title", name)
 	status := http.StatusOK
 	var m ProjectPagesModel
 	var err error
@@ -44,7 +45,7 @@ func (d *dash) projectRemovePage(w http.ResponseWriter, r *http.Request, name st
 	}
 	switch {
 	case err != nil:
-		v.Note, status = "Could not be read just now. Nothing was changed.", http.StatusServiceUnavailable
+		v.Note, status = v.Lang.T("remove.note.unread"), http.StatusServiceUnavailable
 	case row == nil:
 		http.NotFound(w, r)
 		return
@@ -52,7 +53,7 @@ func (d *dash) projectRemovePage(w http.ResponseWriter, r *http.Request, name st
 		v.Remote = remoteNotName(name, capText(row.Remote, maxProjectField))
 		for i, ws := range row.Workspaces {
 			if i >= maxPageWorkspaces {
-				v.More = "More workspaces are not listed."
+				v.More = v.Lang.T("remove.more")
 				break
 			}
 			if !pageAgentName.MatchString(ws.Name) {
@@ -78,8 +79,8 @@ func (d *dash) projectRemovePage(w http.ResponseWriter, r *http.Request, name st
 	_, _ = w.Write(buf.Bytes())
 }
 
-var removeTemplate = template.Must(template.New("remove").Parse(`<!doctype html>
-<html lang="en">
+var removeTemplate = template.Must(template.New("remove").Funcs(langFuncs).Parse(`<!doctype html>
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -88,32 +89,32 @@ var removeTemplate = template.Must(template.New("remove").Parse(`<!doctype html>
 <script src="/theme.js"></script>
 </head>
 <body>
-<a class="skip" href="#content">Skip to content</a>
+<a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
 ` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
 <p class="back"><a href="/projects/{{.Name}}">{{.Name}}</a></p>
-<h1 id="h-main">Remove {{.Name}}</h1>
+<h1 id="h-main">{{t .Lang "remove.h" .Name}}</h1>
 {{if .Note}}<p class="label">{{.Note}}</p>
 {{else}}{{if .Remote}}<p class="label">{{.Remote}}</p>
-{{end}}<h2>What goes</h2>
-<p class="label" id="pr-goes">The project's place in this list, its limits and settings, what Cirak keeps of its publishing, and Cirak's own copy of the project.</p>
-<h2>What stays</h2>
-<p class="label" id="pr-stays">The branch and the pull requests at GitHub, and the archives. Before the copy goes, Cirak archives it: every branch, the changes not yet committed and the new files (not what the project ignores). If that cannot be done, nothing is removed and you are told why.</p>
-{{if .Workspaces}}<h2>Decide first</h2>
-<p class="label" id="pr-first">These workspaces, and the agents in them, still belong to the project. Archive what you want to keep and remove them, then come back.</p>
+{{end}}<h2>{{t .Lang "remove.goes.h"}}</h2>
+<p class="label" id="pr-goes">{{t .Lang "remove.goes"}}</p>
+<h2>{{t .Lang "remove.stays.h"}}</h2>
+<p class="label" id="pr-stays">{{t .Lang "remove.stays"}}</p>
+{{if .Workspaces}}<h2>{{t .Lang "remove.first.h"}}</h2>
+<p class="label" id="pr-first">{{t .Lang "remove.first"}}</p>
 <ul class="srows" id="pr-workspaces">
-{{range .Workspaces}}<li>{{if .Href}}<a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.Agents}} agents</span></a>{{else}}<div class="srow"><span class="sname">{{.Name}}</span><span class="sval">{{.Agents}} agents</span></div>{{end}}</li>
+{{range .Workspaces}}<li>{{if .Href}}<a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{tn $.Lang "remove.agents" .Agents}}</span></a>{{else}}<div class="srow"><span class="sname">{{.Name}}</span><span class="sval">{{tn $.Lang "remove.agents" .Agents}}</span></div>{{end}}</li>
 {{end}}</ul>
 {{if .More}}<p class="label">{{.More}}</p>
-{{end}}{{else if not .FormOn}}<p class="label" id="pr-off">Removing a project from the console is not switched on.</p>
+{{end}}{{else if not .FormOn}}<p class="label" id="pr-off">{{t .Lang "remove.off"}}</p>
 {{else}}<form id="pr-form" data-project="{{.Name}}" action="/projects/{{.Name}}/remove" method="post" class="pform">
 <fieldset>
-<p><button class="btn btn--primary" type="submit" id="pr-go" hidden>Remove {{.Name}}</button> <a class="btn" href="/projects/{{.Name}}">Cancel</a></p>
+<p><button class="btn btn--primary" type="submit" id="pr-go" hidden>{{t .Lang "remove.go" .Name}}</button> <a class="btn" href="/projects/{{.Name}}">{{t .Lang "remove.cancel"}}</a></p>
 </fieldset>
 </form>
-<noscript><p class="label">Removing needs the page script.</p></noscript>
-{{end}}<p class="label" id="pr-result" role="status" aria-live="polite"></p>
-<p><a class="btn" id="pr-back" href="/projects" hidden>Back to Projects</a></p>
+<noscript><p class="label">{{t .Lang "remove.noscript"}}</p></noscript>
+{{end}}<p class="label" id="pr-result" role="status" aria-live="polite" lang="en"></p>
+<p><a class="btn" id="pr-back" href="/projects" hidden>{{t .Lang "remove.back"}}</a></p>
 {{end}}</section>
 </main>
 {{if .Script}}<script src="/` + scriptRemove + `"></script>
