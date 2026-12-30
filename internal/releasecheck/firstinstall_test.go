@@ -381,3 +381,150 @@ func TestItRefusesToRunAsRoot(t *testing.T) {
 		t.Errorf("as root: something ran: %s", c)
 	}
 }
+
+// FIX-DOCKER6 (task #2669, R-DOCKER6-D #2648 P2-1): a flag value reached `sed` as program text, and GNU sed's `s///e` runs a line as a command. The payloads below are the reviewer's: each, given to the
+// script, must be REFUSED before anything runs, and the file it would have made in the test's own directory must not appear. (A real sed runs here, so a script that still pastes values into its text
+// makes the file; the payload names only the test's directory.)
+func TestNoFlagValueReachesSedOrAnyCommandAsCode(t *testing.T) {
+	hex := strings.Repeat("a", 64)
+	for name, mk := range map[string]func(dir string) []string{
+		"image: a payload that passes the per-line digest check": func(d string) []string {
+			return []string{"--image", "a;touch${IFS}" + d + "/PWNED#e;#@sha256:" + hex}
+		},
+		"image: starts with a dash": func(string) []string { return []string{"--image", "--privileged@sha256:" + hex} },
+		"image: a quote":            func(string) []string { return []string{"--image", `a"b@sha256:` + hex} },
+		"workspace image: a payload": func(d string) []string {
+			return []string{"--workspace-image", "a;touch${IFS}" + d + "/PWNED#e;#@sha256:" + hex}
+		},
+		"name: two lines, the first a payload, the second a good name": func(d string) []string {
+			return []string{"--name", "x;touch${IFS}" + d + "/PWNED2#e;#\np"}
+		},
+		"orgs: two lines": func(d string) []string { return []string{"--orgs", "x;touch${IFS}" + d + "/PWNED3#e;#\np"} },
+		"data: a payload": func(d string) []string { return []string{"--data", d + "/d#e;touch${IFS}" + d + "/PWNED4#"} },
+		"data: not clean": func(d string) []string { return []string{"--data", d + "/a/../b"} },
+		"data: a newline": func(d string) []string { return []string{"--data", d + "/a\nb"} },
+		"dir: a payload":  func(d string) []string { return []string{"--dir", d + "/x;touch${IFS}" + d + "/PWNED5#e;#"} },
+		"dir: a newline":  func(d string) []string { return []string{"--dir", d + "\n/x"} },
+		"daemon user: a payload": func(d string) []string {
+			return []string{"--daemon-user", "x;touch${IFS}" + d + "/PWNED6#e;#"}
+		},
+	} {
+		f := newFI(t)
+		a := args()
+		over := mk(f.dir)
+		replaced := false
+		for i := 0; i+1 < len(a); i++ {
+			if a[i] == over[0] {
+				a[i+1], replaced = over[1], true
+			}
+		}
+		if !replaced {
+			a = append(a, over...)
+		}
+		// --dir is given by run() before these; the later flag wins in the script, as in any parser of this kind
+		code, out := f.run("y\n", a...)
+		if code == 0 {
+			t.Errorf("%s: accepted\n%s", name, out)
+		}
+		if ents, _ := filepath.Glob(filepath.Join(f.dir, "PWNED*")); len(ents) > 0 {
+			t.Errorf("%s: a flag value ran as a command (%v)", name, ents)
+		}
+		if c := f.calls(); c != "" {
+			t.Errorf("%s: something ran: %s", name, c)
+		}
+		if _, err := os.Stat(filepath.Join(f.dir, ".env")); err == nil {
+			t.Errorf("%s: .env was written", name)
+		}
+	}
+}
+
+// The script's text pastes no value into a program text: no `sed` with a value of the person's, and `.env` is made by awk reading the values from the environment.
+func TestTheEnvFileIsNotMadeByPastingValuesIntoSed(t *testing.T) {
+	src := read(t, installScript)
+	for _, l := range strings.Split(src, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "#") {
+			continue
+		}
+		if strings.Contains(l, "sed ") && (strings.Contains(l, "$IMAGE") || strings.Contains(l, "$NAME") || strings.Contains(l, "$ORGS") || strings.Contains(l, "$DATA") || strings.Contains(l, "$DIR") || strings.Contains(l, "$DUID") || strings.Contains(l, "$DGID") || strings.Contains(l, "$WSIMAGE")) {
+			t.Errorf("a value is pasted into sed's program: %s", l)
+		}
+	}
+	if !strings.Contains(src, "ENVIRON[") {
+		t.Error(".env is not made with values read from the environment (ENVIRON)")
+	}
+}
+
+// FIX-DOCKER6 (#2648 P2-2): `undo` trusts nothing in the record it did not write itself. The reviewer's planted record, and each kind or path that is not exactly what the script writes, refuse the WHOLE
+// record before the question and before any removal.
+func TestUndoRefusesARecordThatNamesAnythingTheScriptDoesNotWrite(t *testing.T) {
+	plant := func(f *fi, lines ...string) {
+		if err := os.WriteFile(filepath.Join(f.dir, ".first-install-made"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, lines := range map[string][]string{
+		"the reviewer's record":              {"file /etc/shadow", "apparmor /etc/passwd", "tmpfiles /etc/sudoers", "user alice"},
+		"one good line and one bad":          {"user cirakws", "file /etc/shadow"},
+		"a file of the directory's parent":   {"file DIR/../x"},
+		"another file of the directory":      {"file DIR/other"},
+		"another tmpfiles file":              {"tmpfiles /etc/tmpfiles.d/other.conf"},
+		"another apparmor file":              {"apparmor /etc/apparmor.d/usr.bin.other"},
+		"the root as a tree":                 {"tree /"},
+		"the root user":                      {"user root"},
+		"a word the script never writes":     {"rmrf /etc"},
+		"extra fields":                       {"file DIR/.env extra"},
+		"a path with a newline-split second": {"file DIR/.env", "file"},
+	} {
+		f := newFI(t)
+		for i, l := range lines {
+			lines[i] = strings.ReplaceAll(l, "DIR", f.dir)
+		}
+		plant(f, lines...)
+		code, out := f.run("y\n", "undo")
+		if code == 0 {
+			t.Errorf("%s: undo went on\n%s", name, out)
+		}
+		if c := f.calls(); c != "" {
+			t.Errorf("%s: something ran: %s", name, c)
+		}
+		if _, err := os.Stat(filepath.Join(f.dir, ".first-install-made")); err != nil {
+			t.Errorf("%s: the record was removed though it was refused", name)
+		}
+	}
+	// what the script itself writes is accepted
+	f := newFI(t)
+	plant(f, "user cirakws", "tmpfiles /etc/tmpfiles.d/cirak-ws.conf", "apparmor /etc/apparmor.d/usr.bin.rootlesskit", "tree "+f.data, "file "+filepath.Join(f.dir, ".env"), "file "+filepath.Join(f.dir, "workspaces.json"))
+	if code, out := f.run("y\n", "undo"); code != 0 {
+		t.Errorf("the script's own record was refused: %d\n%s", code, out)
+	}
+}
+
+// What the person is told before they answer: the undo of a user removes its HOME (every workspace image and volume), and the profile of Ubuntu 24.04 grants user namespaces to whatever runs under
+// rootlesskit. The profile's path is pinned in the script's text: no wider path.
+func TestTheQuestionsSayWhatTheyCostAndTheProfileIsPinned(t *testing.T) {
+	f := newFI(t)
+	if code, out := f.run("y\n", args()...); code != 0 {
+		t.Fatalf("%d\n%s", code, out)
+	}
+	_, out := f.run("n\n", "undo")
+	if !strings.Contains(out, "removes the home of the user") || !strings.Contains(out, "every workspace image and volume") {
+		t.Errorf("the undo question does not say what userdel -r removes:\n%s", out)
+	}
+	g := newFI(t)
+	g.state("sysctl", "1\n")
+	_, plan := g.run("", append(args(), "--dry-run")...)
+	if !strings.Contains(plan, "whatever runs under rootlesskit") || !strings.Contains(plan, "user namespaces") {
+		t.Errorf("the plan does not say what the profile grants:\n%s", plan)
+	}
+	src := read(t, installScript)
+	if !strings.Contains(src, "\n/usr/bin/rootlesskit flags=(unconfined) {\n") || strings.Contains(src, "/usr/bin/**") || strings.Contains(src, "/usr/bin/* ") {
+		t.Error("the AppArmor profile's path is not exactly /usr/bin/rootlesskit")
+	}
+	if !strings.Contains(src, "PROFILE=/etc/apparmor.d/usr.bin.rootlesskit") {
+		t.Error("the profile's file is not pinned")
+	}
+	// set -eu and not pipefail, and why
+	if !strings.Contains(src, "\nset -eu\n") || !strings.Contains(src, "pipefail") {
+		t.Error("the script does not say which of `set -eu` and `pipefail` it uses and why")
+	}
+}
