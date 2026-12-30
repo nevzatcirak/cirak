@@ -54,8 +54,8 @@ func TestTheRc28PartIsForAPersonAndSaysTheWayUpAndBack(t *testing.T) {
 	if src := read(t, releaseNotes); !strings.Contains(src, "## v0.1.0-rc.27 (released 29 December)") || strings.Contains(src, "rc.27 (not cut yet") {
 		t.Error("rc.27 is released: its heading says so")
 	}
-	if strings.Count(read(t, releaseNotes), "(not cut yet") != 1 {
-		t.Error("exactly one part is not cut yet")
+	if !strings.Contains(read(t, releaseNotes), "## v0.1.0-rc.28 (released 30 December)") { // NOTES-29: rc.28 is cut; the part still not cut is rc.29's (rc29_notes_test.go)
+		t.Error("rc.28 is released: its heading says so")
 	}
 }
 
