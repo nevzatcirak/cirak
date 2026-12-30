@@ -20,6 +20,27 @@ const defaultStallThreshold = 2 * time.Minute
 // (D32 Q10/Q13) arrive with the S3 thresholds; S2 applies the global default.
 const defaultToolLongThreshold = 10 * time.Minute
 
+// toolNote is the Liveness.Note of a running tool (#2776): whole minutes, rounded down, never a clock or output text.
+func toolNote(name string, since, now time.Time, long bool) string {
+	d := now.Sub(since)
+	if d < 0 {
+		d = 0
+	}
+	mins := int(d / time.Minute)
+	age := "under 1 min"
+	if mins >= 1 {
+		age = strconv.Itoa(mins) + " min"
+	}
+	if !long {
+		return "working: " + name + ", " + age
+	}
+	what := "a tool (" + name + ")"
+	if strings.EqualFold(name, "bash") {
+		what = "a command"
+	}
+	return what + " has been running for " + age
+}
+
 // explanationToolRunningLong is the only A2 explanation. It is not a
 // stall_reason and never changes stall_suspected or state.
 const explanationToolRunningLong = "TOOL_RUNNING_LONG"
@@ -59,9 +80,14 @@ type Liveness struct {
 	// present only for a busy execution or a wedged retry with a live running
 	// part; Explanation is TOOL_RUNNING_LONG once that tool is at or after
 	// tool_long_s. Neither is a stall_reason, neither changes stall_suspected,
-	// and the explanation never suppresses NO_PROGRESS.
+	// and the explanation never suppresses NO_PROGRESS (the running tool itself does not mark it, #2776).
 	Tool        *Tool  `json:"tool,omitempty"`
 	Explanation string `json:"explanation,omitempty"`
+	// Note is the one plain sentence of a running tool (#2776): "working: Bash, 4 min"
+	// before tool_long_s, "a command has been running for 12 min" from it on. It is a
+	// remark, never a stall; it is built from the tool name (closed: sanitized) and a
+	// whole number of minutes only.
+	Note string `json:"note,omitempty"`
 	// ADR-017 A2 S3: the operator thresholds actually applied (A2.6). Present
 	// on every production block; omitted by a block built without them.
 	Thresholds *Thresholds `json:"thresholds,omitempty"`
@@ -639,13 +665,15 @@ func assessLiveness(now time.Time, threshold time.Duration, e livenessEvidence) 
 		if l.LastNativeProgressAt != nil && l.LastNativeProgressAt.After(baseline) {
 			baseline = *l.LastNativeProgressAt
 		}
-		if now.Sub(baseline) > threshold {
+		// #2776 (D224 (4)): a busy session with a live running tool part is working, not
+		// stalled: the part is updated only when the tool ends. A wedged retry keeps the mark.
+		if now.Sub(baseline) > threshold && !(l.NativeStatus == "busy" && runningTool(e.assistants, limit) != nil) {
 			l.StallReason = "NO_PROGRESS"
 		}
 	}
 	// ADR-017 A2 S2: a live running tool is display data of a busy execution or
-	// of a wedged retry (A2.4 item 6); it never suppresses NO_PROGRESS and never
-	// sets stall_suspected. The explanation appears once that tool is at or
+	// of a wedged retry (A2.4 item 6); a busy session with one is working, not
+	// NO_PROGRESS (#2776), and it never sets stall_suspected. The explanation appears once that tool is at or
 	// after tool_long_s. An absent status makes the part stale and neither is
 	// exported. A non-wedged retry (a future next) is not a running-tool case.
 	toolLong := e.toolLong
@@ -655,9 +683,11 @@ func assessLiveness(now time.Time, threshold time.Duration, e livenessEvidence) 
 	if l.NativeStatus == "busy" || (l.NativeStatus == "retry" && l.StallReason == "NO_PROGRESS") {
 		if t := runningTool(e.assistants, limit); t != nil {
 			l.Tool = t
-			if now.Sub(t.RunningSince) >= toolLong {
+			long := now.Sub(t.RunningSince) >= toolLong
+			if long {
 				l.Explanation = explanationToolRunningLong
 			}
+			l.Note = toolNote(t.ToolName, t.RunningSince, now, long)
 		}
 	}
 	l.StallSuspected = l.StallReason != ""

@@ -98,16 +98,20 @@ func (c *ClaudeLiveness) OtherEvent() {
 	c.endRetry()
 }
 
+// maxClaudeLiveTools bounds the live tool set: a stream that never pairs its tools cannot grow it. The newest tools are kept.
+const maxClaudeLiveTools = 64
+
 // Assistant records one correlated assistant message: it is progress, and its
-// tool_use blocks (with their ids) become the live tools of the newest
-// correlated assistant. A tool without an id cannot be paired with a result and
-// is ignored for the tool object.
+// tool_use blocks (with their ids) JOIN the live tools. A later assistant message
+// (a text block of the same turn, a parallel call, a nested agent's message) does
+// not end a tool that has not had its result yet; only its tool_result (or the
+// result line) does (#2776). A tool without an id cannot be paired with a result
+// and is ignored for the tool object.
 func (c *ClaudeLiveness) Assistant(now time.Time, tools []ClaudeTool) {
 	if c.cleared || !c.started {
 		return
 	}
 	c.Progress(now)
-	c.tools = map[string]ClaudeTool{}
 	for _, t := range tools {
 		if t.CallID == "" {
 			continue
@@ -116,7 +120,19 @@ func (c *ClaudeLiveness) Assistant(now time.Time, tools []ClaudeTool) {
 		if t.Since.IsZero() {
 			t.Since = now
 		}
+		if old, ok := c.tools[t.CallID]; ok && old.Since.Before(t.Since) {
+			t.Since = old.Since // the same call seen again keeps its first start
+		}
 		c.tools[t.CallID] = t
+	}
+	for len(c.tools) > maxClaudeLiveTools {
+		oldest, found := ClaudeTool{}, false
+		for _, t := range c.tools {
+			if !found || t.Since.Before(oldest.Since) || (t.Since.Equal(oldest.Since) && t.CallID < oldest.CallID) {
+				oldest, found = t, true
+			}
+		}
+		delete(c.tools, oldest.CallID)
 	}
 }
 
@@ -272,16 +288,25 @@ func (c *ClaudeLiveness) Assess(now time.Time) *Liveness {
 	if c.progress.After(baseline) {
 		baseline = c.progress
 	}
-	if !healthyRetry && now.Sub(baseline) > c.noProgress {
+	// #2776 (D224 (4)): a tool that runs is not a stall. Its result is the next
+	// event, and a long test or build says nothing meanwhile, so silence while a
+	// paired tool is live is no NO_PROGRESS: before tool_long_s it is "working",
+	// from tool_long_s on a remark (TOOL_RUNNING_LONG), never a stall. Nothing
+	// running and nothing heard for no_progress_s keeps the mark, and so does a
+	// wedged retry (a retry event means the tool is long over).
+	tool, running := c.oldestTool()
+	if !healthyRetry && now.Sub(baseline) > c.noProgress && !(running && c.retry == nil) {
 		l.StallReason = "NO_PROGRESS"
 	}
 	// The tool object is display data of a busy execution or a wedged retry.
 	if c.retry == nil || (c.retry.next.Before(now) && l.StallReason == "NO_PROGRESS") {
-		if tool, ok := c.oldestTool(); ok {
+		if running {
 			l.Tool = &Tool{ToolName: tool.Name, RunningSince: tool.Since}
-			if now.Sub(tool.Since) >= c.toolLong {
+			long := now.Sub(tool.Since) >= c.toolLong
+			if long {
 				l.Explanation = explanationToolRunningLong
 			}
+			l.Note = toolNote(tool.Name, tool.Since, now, long)
 		}
 	}
 	l.StallSuspected = l.StallReason != ""

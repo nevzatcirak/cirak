@@ -614,3 +614,49 @@ func TestWaitOnAClosedManagerWithAnEndedMonitorIsRetryable(t *testing.T) {
 		}
 	}
 }
+
+// #2776 (D224 (4) item 1): wait_execution{until: attention} does not wake for a tool that runs ("working"), says "tool_long" ONCE when that tool has run past
+// tool_long_s, and does not say it again for the same tool; a stall (nothing running) still wakes it.
+func TestWaitToolRunningIsNotAttentionAndTheLongRemarkIsSaidOnce(t *testing.T) {
+	f := &fake{status: "idle"}
+	start := time.Now()
+	clock := &fakeClock{t: start}
+	m := NewWithTiming(f, time.Minute, 2*time.Millisecond)
+	m.clock = clock.Now
+	m.stallThreshold = time.Minute
+	m.toolLongThreshold = 5 * time.Minute
+	t.Cleanup(m.Close)
+	x, err := m.Send(context.Background(), "ses_test", "fixture", "wait-tool-key-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	busyNow(f)
+	assistant(f, x.MessageID, ms(start), 0, "", "", a2RunningTool(start))
+	waitLiveness(t, m, x.ID, func(e Execution) bool { return e.Liveness != nil && e.Liveness.Tool != nil })
+
+	// 4 minutes of a running tool: more than the stall threshold, less than tool_long: the wait times out.
+	clock.Advance(4 * time.Minute)
+	waitLiveness(t, m, x.ID, func(e Execution) bool {
+		return e.Liveness != nil && !e.Liveness.ObservedAt.Before(clock.Now())
+	})
+	r := startWait(m, context.Background(), x.ID, WaitAttention, 150*time.Millisecond)(t, 3*time.Second)
+	if r.err != nil || r.info.Reason != WaitTimeout || r.x.Liveness == nil || r.x.Liveness.StallSuspected || r.x.Liveness.Note != "working: bash, 4 min" {
+		t.Fatalf("a running tool woke the wait or was marked: %+v", r)
+	}
+
+	// A waiter in flight wakes at tool_long_s with the remark.
+	collect := startWait(m, context.Background(), x.ID, WaitAttention, 10*time.Second)
+	waitInFlight(t, m, 1)
+	clock.Advance(61 * time.Second)
+	r = collect(t, 3*time.Second)
+	if r.err != nil || r.info.Reason != WaitAttention || r.info.Attention != AttentionToolLong || r.x.Liveness.StallSuspected || r.x.Liveness.Note != "a command has been running for 5 min" {
+		t.Fatalf("the long remark: %+v", r)
+	}
+	// Said once: the next waits time out.
+	for i := 0; i < 2; i++ {
+		r = startWait(m, context.Background(), x.ID, WaitAttention, 100*time.Millisecond)(t, 3*time.Second)
+		if r.err != nil || r.info.Reason != WaitTimeout {
+			t.Fatalf("the same long tool woke the wait again (%d): %+v", i, r)
+		}
+	}
+}

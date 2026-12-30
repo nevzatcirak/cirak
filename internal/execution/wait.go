@@ -28,6 +28,8 @@ const (
 	AttentionStall      = "stall"
 	AttentionUnresolved = "unresolved"
 	AttentionUnknown    = "unknown"
+	// AttentionToolLong is the remark of a tool that has run past tool_long_s (#2776): not a stall, said ONCE per tool (its start), never again for the same tool.
+	AttentionToolLong = "tool_long"
 	// ADR-034 names a "question" kind for the answerable questions of ADR-024 A2 (D47). That path is not implemented, so no run can report it yet;
 	// when it lands, attentionOf gains one branch and this closed set one value.
 )
@@ -64,6 +66,19 @@ func attentionOf(v Execution) string {
 		return AttentionUnknown
 	case v.Liveness != nil && v.Liveness.StallSuspected:
 		return AttentionStall
+	}
+	return ""
+}
+
+// attentionLocked is attentionOf plus the one-time tool remark. Caller holds x.mu. The remark is not level-triggered: it is spent when it is said, so a caller
+// that loops on wait_execution is not woken again by the same long tool.
+func (x *run) attentionLocked(v Execution) string {
+	if a := attentionOf(v); a != "" {
+		return a
+	}
+	if l := v.Liveness; l != nil && l.Explanation == explanationToolRunningLong && l.Tool != nil && !l.Tool.RunningSince.Equal(x.toolLongSaid) {
+		x.toolLongSaid = l.Tool.RunningSince
+		return AttentionToolLong
 	}
 	return ""
 }
@@ -128,7 +143,7 @@ func (m *Manager) WaitExecution(ctx context.Context, id, until string, timeout t
 		// A run whose monitor has ended and that is not terminal is never written again by the monitor (a refresh from another call may), so waiting for
 		// terminal on it would hold one of the slots for the whole timeout: it returns at once with its attention reason, whatever until says (B P3-1).
 		if until == WaitAttention || x.monitorDone {
-			if a := attentionOf(v); a != "" {
+			if a := x.attentionLocked(v); a != "" {
 				x.mu.Unlock()
 				return v, info(WaitAttention, a), nil
 			}
@@ -147,15 +162,17 @@ func (m *Manager) WaitExecution(ctx context.Context, id, until string, timeout t
 		case <-timer.C:
 			x.mu.Lock()
 			v = snapshot(x.view)
+			a := ""
+			if until == WaitAttention && !terminal(v.State) {
+				a = x.attentionLocked(v)
+			}
 			x.mu.Unlock()
 			// A view change that landed together with the deadline still counts.
 			if terminal(v.State) {
 				return v, info(WaitTerminal, ""), nil
 			}
-			if until == WaitAttention {
-				if a := attentionOf(v); a != "" {
-					return v, info(WaitAttention, a), nil
-				}
+			if a != "" {
+				return v, info(WaitAttention, a), nil
 			}
 			return v, info(WaitTimeout, ""), nil
 		case <-ctx.Done():
