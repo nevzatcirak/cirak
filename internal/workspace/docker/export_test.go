@@ -435,3 +435,51 @@ func TestTheReaderRefusesAListOfAgentsTheHelperCouldNotHaveWritten(t *testing.T)
 		}
 	}
 }
+
+// FIX-OLD-REMOVE (#2760): a workspace made before the download cache has no `cache` directory, and none of the three helpers reads it. An ABSENT cache does not refuse; one that exists and is
+// not as the Bridge pinned it (a link, another owner, a file) still does; work and claude stay required.
+func TestAWorkspaceMadeBeforeTheCacheIsExportedAndBundledAndArchivedAndABadCacheStillRefuses(t *testing.T) {
+	read := func(r *execRig) {
+		var asked []string
+		r.p.readExport = fakeRead(map[string]string{"working-tree.diff": "D"}, 0, &asked)
+	}
+	refused := func(err error) bool {
+		var we *workspace.Error
+		return errors.As(err, &we) && we.Reason == workspace.ReasonOwnership
+	}
+	cachePath := func(r *execRig) string { return filepath.Join(r.p.cfg.StateDir, string(wsA), CacheDirName) }
+	bundle := func(r *execRig) error {
+		_, err := r.p.Bundle(context.Background(), wsA, "a1", "-", 50, func(string) error { return nil })
+		return err
+	}
+	for name, mod := range map[string]func(r *execRig){
+		"absent": func(r *execRig) { delete(r.fs.files, cachePath(r)) },
+		"a link": func(r *execRig) {
+			r.fs.files[cachePath(r)] = FileInfo{Mode: os.ModeSymlink | 0o777, UID: r.p.cfg.BridgeUID}
+		},
+		"another owner": func(r *execRig) { r.fs.files[cachePath(r)] = FileInfo{Mode: os.ModeDir | 0o700, UID: 4242} },
+		"a file":        func(r *execRig) { r.fs.files[cachePath(r)] = FileInfo{Mode: 0o600, UID: r.p.cfg.BridgeUID} },
+	} {
+		wantRefused := name != "absent"
+		r := stoppedExportRig(t)
+		read(r)
+		mod(r)
+		_, _, err := exportAll(r, 1000)
+		if refused(err) != wantRefused || (!wantRefused && err != nil) {
+			t.Errorf("export, cache %s: %v", name, err)
+		}
+		r = stoppedExportRig(t)
+		mod(r)
+		if err := bundle(r); refused(err) != wantRefused {
+			t.Errorf("bundle, cache %s: %v", name, err)
+		}
+	}
+	for _, d := range []string{"work", "claude"} { // these two stay required
+		r := stoppedExportRig(t)
+		read(r)
+		delete(r.fs.files, filepath.Join(r.p.cfg.StateDir, string(wsA), d))
+		if _, _, err := exportAll(r, 1000); !refused(err) {
+			t.Errorf("export without %s: %v", d, err)
+		}
+	}
+}
