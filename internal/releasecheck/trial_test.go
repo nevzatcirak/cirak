@@ -79,3 +79,18 @@ func TestTheFirstInstallTrialCountsTheHandStepsAndFailsOnABlockedStage(t *testin
 		t.Error("the trial restates the Containerfile's runtime stage instead of using it")
 	}
 }
+
+// The container page names the trial's text and says it is unverified and what blocks it (DOCKER-5).
+func TestTheContainerPageNamesTheFirstInstallTrialAndWhatBlocksIt(t *testing.T) {
+	doc := read(t, "docs/deploy/CIRAK_CONTAINER.md")
+	i := strings.Index(doc, "## The trial of the first install way (DOCKER-5)")
+	if i < 0 {
+		t.Fatal("the container page has no section on the trial")
+	}
+	sec := doc[i:]
+	for _, want := range []string{"docs/deploy/first-install-trial.yml.txt", "UNVERIFIED", "fails above three commands", "No release has the first start's commands", "no digest", "no `projects` section", "no first sign-in"} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("the trial's section lacks %q", want)
+		}
+	}
+}
