@@ -52,3 +52,22 @@ func TestOnlyAProcessThatWritesTheRegistryCanRemoveAProject(t *testing.T) {
 		}
 	}
 }
+
+func TestTheRemovalLinkIsOfferedOnlyWhereItsPostCanWork(t *testing.T) {
+	f := newOnboardFixture(t, false)
+	w, err := openProjects(fn(f.env), false, false)
+	if err != nil || w == nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer w.Close()
+	if !removeOnFor(true, w) || removeOnFor(false, w) || removeOnFor(true, nil) {
+		t.Error("the writer with a socket, a writer without one, or no wiring")
+	}
+	ro, err := openProjects(fn(f.env), false, true)
+	if err == nil && ro != nil {
+		defer ro.Close()
+		if removeOnFor(true, ro) {
+			t.Error("a reader offers the link")
+		}
+	}
+}

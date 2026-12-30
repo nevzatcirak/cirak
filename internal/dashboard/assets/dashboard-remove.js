@@ -1,0 +1,57 @@
+// PROJECT-REMOVE (D219 (8)): the page that takes a project off the list. One POST of `{}` to the project's own route, with the console's action header; textContent only; the Bridge checks everything again.
+(function () {
+  'use strict';
+  var d = document, f = d.getElementById('pr-form'), out = d.getElementById('pr-result'), go = d.getElementById('pr-go');
+  if (!f || !out || !go) { return; }
+  var project = f.getAttribute('data-project') || '';
+  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(project)) { return; }
+  var busy = false;
+  var KEPT = {
+    clone_kept_unsaved: " Cirak's own copy stays: something in it is not at GitHub.",
+    clone_kept_unread: " Cirak's own copy stays: it could not be checked.",
+    clone_kept_failed: " Cirak's own copy could not be removed and stays."
+  };
+  function refusal(status, body) {
+    var r = body && typeof body.reason === 'string' ? body.reason : '';
+    if (r === 'workspaces_exist') {
+      var n = [];
+      if (body && Array.isArray(body.names)) {
+        for (var i = 0; i < body.names.length && n.length < 20; i++) { if (typeof body.names[i] === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(body.names[i])) { n.push(body.names[i]); } }
+      }
+      return 'The project still has workspaces' + (n.length ? ' (' + n.join(', ') + ')' : '') + '. Archive or remove them first.';
+    }
+    if (r === 'project_unknown') { return 'The Bridge no longer knows this project.'; }
+    if (r === 'project_busy') { return 'The project is being cloned or removed. Try again in a moment.'; }
+    if (r === 'remove_disabled') { return 'Removing a project is not switched on for this Bridge.'; }
+    if (r === 'workspaces_unread') { return 'The workspaces of the project could not be read just now.'; }
+    if (status === 502 || status === 503) { return 'The console cannot reach the Bridge.'; }
+    return 'Refused (' + status + (/^[a-z][a-z0-9_]{0,40}$/.test(r) ? ', ' + r : '') + ').';
+  }
+  go.hidden = false;
+  f.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    if (busy) { return; }
+    busy = go.disabled = true;
+    out.textContent = 'Removing...';
+    fetch('/projects/' + project + '/remove', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cirak-Console-Action': '1' },
+      body: '{}', credentials: 'same-origin', redirect: 'error' }).then(function (r) {
+      return r.text().then(function (t) { return { ok: r.ok, status: r.status, text: t }; });
+    }).then(function (res) {
+      var body = null;
+      try { body = JSON.parse(res.text); } catch (e) { body = null; }
+      if (res.ok) {
+        var k = body && typeof body.clone_kept === 'string' && KEPT[body.clone_kept] ? KEPT[body.clone_kept] : '';
+        out.textContent = 'The project is off the list.' + k;
+        go.hidden = true;
+        var back = d.getElementById('pr-back');
+        if (back) { back.hidden = false; }
+        return;
+      }
+      out.textContent = refusal(res.status, body) + ' Nothing was removed.';
+      busy = go.disabled = false;
+    }).catch(function () {
+      out.textContent = 'The console did not answer. Nothing was removed.';
+      busy = go.disabled = false;
+    });
+  });
+}());
