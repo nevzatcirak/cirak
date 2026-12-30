@@ -7,7 +7,7 @@ import (
 )
 
 func read(argv []string, o Options) int {
-	root, rel, off, n, ok := readArgs(argv)
+	root, rel, off, n, id, ok := readArgs(argv)
 	if !ok {
 		return refuse(o)
 	}
@@ -30,7 +30,11 @@ func read(argv []string, o Options) int {
 		return fail()
 	}
 	defer f.Close()
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() { // what was opened is still a regular file
+	var st syscall.Stat_t
+	if err := syscall.Fstat(int(f.Fd()), &st); err != nil || st.Mode&syscall.S_IFMT != syscall.S_IFREG { // what was opened is still a regular file
+		return fail()
+	}
+	if id != nil && (uint64(st.Dev) != id.Dev || st.Ino != id.Ino) { // K8S-7b: and, when pinned, the very file the Bridge admitted
 		return fail()
 	}
 	if _, err := f.Seek(off, io.SeekStart); err != nil {

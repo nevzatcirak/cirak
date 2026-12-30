@@ -87,6 +87,7 @@ func (d *dash) health(ctx context.Context) (Health, error) {
 // mode, the token-expiry badge. A Source that cannot answer just leaves the badge out: the page never fails for it.
 func (d *dash) decorate(ctx context.Context, p *page) {
 	tb := d.topBarFor(ctx, p.Active)
+	p.Initials = tb.Initials
 	p.TopLabel, p.Operator, p.TopBadge, p.Profiles, p.Workspaces, p.Projects, p.Signin = tb.TopLabel, tb.Operator, tb.TopBadge, tb.Profiles, tb.Workspaces, tb.Projects, tb.Signin
 	p.DiskBadge = tb.DiskBadge
 }
@@ -97,6 +98,7 @@ type topBar struct {
 	Active   string // the current item of the main menu; empty: none
 	TopLabel string
 	Operator string
+	Initials string
 	TopBadge *topBadge
 	// DiskBadge is the chip that says the disk holding the workspaces is too full for agents (START-SPACE, task #2505); nil when it is not, or when nothing says so.
 	DiskBadge *topBadge
@@ -127,7 +129,7 @@ func (d *dash) diskBadge() *topBadge {
 }
 
 func (d *dash) topBarFor(ctx context.Context, active string) topBar {
-	tb := topBar{Active: active, TopLabel: d.label, Operator: operatorFrom(ctx), Profiles: d.profiles != nil, Workspaces: d.workspaces != nil, Projects: d.projects != nil, Signin: d.signin != nil && d.signin.InMenu()}
+	tb := topBar{Active: active, TopLabel: d.label, Operator: operatorFrom(ctx), Initials: initialsOf(operatorFrom(ctx)), Profiles: d.profiles != nil, Workspaces: d.workspaces != nil, Projects: d.projects != nil, Signin: d.signin != nil && d.signin.InMenu()}
 	tb.DiskBadge = d.diskBadge()
 	if h, err := d.health(ctx); err == nil && h.TokenExpires != nil {
 		b := expiryBadge(d.now().UTC(), *h.TokenExpires)
