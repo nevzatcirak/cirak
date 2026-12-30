@@ -388,6 +388,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer wspsock.Close()
+	defer startArchiveSweep(env, cfg.readOnly, time.Now)() // ARCHIVE-POLICY (#2723): "Delete by itself"; inert without workspace.artifact_dir
 	// ADR-042 M1.1 (task #2240): the machines' loopback listener; inert unless machines.listen is set.
 	mhub, err := openMachineHub(env, cfg.readOnly)
 	if err != nil {
