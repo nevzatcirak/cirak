@@ -213,7 +213,7 @@ func (p *Provider) watchOOM(ctx context.Context, id workspace.ID) oomWatch {
 	return oomWatch{ok: true, startedAt: ci.State.StartedAt, stops: stops, since: since}
 }
 
-// outOfMemory says whether a run that started with w and ended by SIGKILL had an out-of-memory kill of the workspace in its window, and the workspace's memory limit: the daemon has an
+// outOfMemory says whether a run that started with w (and ended by SIGKILL, or by itself: OUT-OF-MEMORY, task #2753) had an out-of-memory kill of the workspace in its window, and the workspace's memory limit: the daemon has an
 // `oom` event of the container in the window (one per kill, FIX-2267: the container's OOMKilled flag stays true until its next start, so its change missed every kill after the first,
 // also the one after a person raised the memory as the sentence advises), the container was not started again meanwhile, and no stop of the Bridge's own fell between (its stop ends a
 // container by SIGKILL after the daemon's grace). Anything the daemon cannot say is "no": the sentence is never said on a guess.

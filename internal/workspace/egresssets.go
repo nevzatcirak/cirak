@@ -13,8 +13,8 @@ import (
 // (the first-open installer, ADR-038 A11 section 4). They are separate so a workspace that never changes the language's version does not open the version hosts. The hosts were read
 // off the redirect chains of the vendors' own download URLs on 2026-12-25 (curl -IL): see the record, section 3.
 var egressSets = map[string][]string{
-	"go":              {"proxy.golang.org", "sum.golang.org"},
-	"go-versions":     {"go.dev", "dl.google.com"},
+	"go":          {"proxy.golang.org", "sum.golang.org"},
+	"go-versions": {"go.dev", "dl.google.com"},
 	// node: registry.yarnpkg.com is Yarn's default registry (Yarn 1 and 2+) and the host of every address of a Yarn 1 lock file, which Yarn 1 never rewrites to the npm registry;
 	// measured through the proxy on 2026-12-30 (PACKAGE-MANAGER, task #2753, internal/workspace/docker/pkgmanagers_net_test.go). corepack's own downloads go to the npm registry
 	// (COREPACK_NPM_REGISTRY in the container's environment), so repo.yarnpkg.com is not needed.

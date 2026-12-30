@@ -122,12 +122,22 @@ type Execution struct {
 	// LeftProcesses is how many processes a WORK run left behind in its workspace (D122: a dev server, `nohup`, `setsid`) when the run ended as proven: a number, never a name or a command
 	// line. Claude Code harness, work runs in a workspace's container only; omitted when none stayed and for every other run.
 	LeftProcesses int `json:"left_processes,omitempty"`
+	// OutOfMemory (OUT-OF-MEMORY, task #2753, D219 (6)) says the daemon saw an out-of-memory kill of the workspace's container during the run: a process of the workspace was ended
+	// (a build or an install the agent ran, live: `npm install` exit 137), or the run itself (then Error carries workspace_out_of_memory too). Only from the daemon's own word, never
+	// from an exit of 137. Claude Code harness, runs in a workspace's container only; omitted otherwise.
+	OutOfMemory *OutOfMemory `json:"out_of_memory,omitempty"`
 	// StopReason names why the Bridge itself ended the run, when it did (ADR-035 S3: concurrent_writer, an interactive claude appeared on the
 	// session during the run). Claude Code harness only; omitted otherwise.
 	StopReason string `json:"stop_reason,omitempty"`
 	// StopDetail names, for a concurrent_writer stop, the processes that tripped it (D93 item 1): pid, comm and the closed reason, at most eight. It
 	// carries no path, no command line and nothing of environ.
 	StopDetail []StopHolder `json:"stop_detail,omitempty"`
+}
+
+// OutOfMemory is the note of an out-of-memory kill in a run's window: the workspace's memory limit then (0: not known) and the plain sentence with the way to the limit.
+type OutOfMemory struct {
+	LimitMiB int    `json:"limit_mib,omitempty"`
+	Sentence string `json:"sentence"`
 }
 
 // StopHolder is one process that tripped a concurrent_writer stop: its pid, its comm (at most 15 printable ASCII bytes, empty when unreadable) and the

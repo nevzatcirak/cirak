@@ -623,6 +623,11 @@ func (e *Executor) work(r *run, prompt string) {
 		r.oom, r.oomMiB = true, x.MemoryMiB // read by sync when the exit decides the verdict
 		r.mu.Unlock()
 	}
+	if !x.Unknown && groupEmpty && (x.OutOfMemory || x.MemoryKilled) { // OUT-OF-MEMORY (task #2753): the note of the result, from the daemon's word only; said before the terminal state is
+		r.mu.Lock()
+		r.view.OutOfMemory = &execution.OutOfMemory{LimitMiB: x.MemoryMiB, Sentence: reasontext.MemoryKilled(x.MemoryMiB)}
+		r.mu.Unlock()
+	}
 	r.markExited(x, groupEmpty)
 	if !x.Unknown && groupEmpty && x.Left > 0 && r.ctr != nil && r.ctr.Works() { // D122: only a work run in a workspace's container has a count; a host run or a read-only run never does, whatever its child says: said before the terminal state is, so the first status that says the run ended says how many processes stayed
 		r.mu.Lock()

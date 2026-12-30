@@ -25,3 +25,16 @@ func TestTheConsoleTakesTheOutOfMemorySentenceFromTheError(t *testing.T) {
 		}
 	}
 }
+
+// OUT-OF-MEMORY (task #2753): a completed run whose result carries the out_of_memory note shows that note; a failed one keeps the sentence of its error.
+func TestTheConsoleShowsTheMemoryNoteOfACompletedRun(t *testing.T) {
+	n := &execution.OutOfMemory{LimitMiB: 2048, Sentence: "It ran out of memory (2 GB): the kernel ended a process"}
+	for _, st := range []string{"completed", "interrupted"} {
+		if got := troubleText(execution.Execution{State: st, OutOfMemory: n}); got != n.Sentence {
+			t.Errorf("%s: %q", st, got)
+		}
+	}
+	if got := troubleText(execution.Execution{State: "running", OutOfMemory: n}); got != "" {
+		t.Errorf("a running run: %q", got)
+	}
+}

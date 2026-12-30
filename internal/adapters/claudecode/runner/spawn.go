@@ -36,6 +36,9 @@ type Exit struct {
 	// (0: not known). Only a run in a workspace's container ever sets them.
 	OutOfMemory bool
 	MemoryMiB   int
+	// MemoryKilled (OUT-OF-MEMORY, task #2753) says the daemon saw an out-of-memory kill of the workspace's container in the window of a run that did NOT end by SIGKILL: the run went
+	// on, a process of it (a tool's build or install) was ended. MemoryMiB is the limit then. Only a run in a workspace's container ever sets it.
+	MemoryKilled bool
 }
 
 // Signal is a signal the runner sends to the child's process group: SigInt (the §3

@@ -43,6 +43,7 @@ type agentWork struct {
 	Started     time.Time
 	Open        bool   // the newest run has not ended
 	Title       string // the session's title, the one Chat gave (raw: the page cleans it as a job title)
+	Memory      string // OUT-OF-MEMORY (task #2753): the Source's sentence of an out-of-memory kill in the session's newest run, cleaned and cut; "" when there was none
 	Asked       string // CONSOLE-FIT-6: the person's own words that started the newest run (never the fixed bootstrap prompt), cleaned and cut like the answer; "" when not read
 }
 
@@ -90,7 +91,25 @@ func (d *dash) agentWorkOf(ctx context.Context, wsID string, a ProjectAgentRow) 
 	}
 	w := d.agentWorkFrom(m, a.Directory)
 	w.Title = s.Title
+	w.Memory = d.agentMemory(ctx, s)
 	return w
+}
+
+// agentMemory is the out-of-memory sentence of the session's newest run (OUT-OF-MEMORY, task #2753, D219 (6)): the Source's Trouble, which comes from the daemon's own word only. An older
+// run's is not said: the agent has run since. "" when the detail cannot be read.
+func (d *dash) agentMemory(ctx context.Context, s Session) string {
+	det, err := d.src.SessionDetail(ctx, s.Harness, s.ID)
+	if err != nil || len(det.Executions) == 0 {
+		return ""
+	}
+	newest := det.Executions[0]
+	for _, e := range det.Executions[1:] {
+		if e.Started.After(newest.Started) {
+			newest = e
+		}
+	}
+	t, _ := d.transcriptText(newest.Trouble, maxStopRunes)
+	return t
 }
 
 // agentWorkFrom builds the blocks from the model: the answer and the steps of the newest run, and the changes of the whole session.

@@ -1171,6 +1171,9 @@ func (d *dashSource) claudeReach() dashboard.Reachability {
 // "<code>: workspace_out_of_memory: <sentence>". Only that closed word is looked for, and only the sentence after it is shown; every other error stays where it was.
 func troubleText(e execution.Execution) string {
 	const w = "workspace_out_of_memory: "
+	if e.OutOfMemory != nil && (e.State == "completed" || e.State == "interrupted") { // OUT-OF-MEMORY (task #2753): the run went on, a process of it was ended for memory
+		return e.OutOfMemory.Sentence
+	}
 	if e.State != "failed" && e.State != "unknown" {
 		return ""
 	}

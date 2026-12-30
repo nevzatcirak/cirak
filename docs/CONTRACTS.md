@@ -1094,7 +1094,10 @@ no child"; weaker than OpenCode's `idle`).
   and `exit` (`class` only: `zero`, `nonzero`, `signal`, `unknown`). `permission_denials` is a list of
   `{tool_name, input}` (a bounded, redacted summary). **`liveness` is defined but not served yet.** Additive optional `left_processes` (D122, ADR-038 A8 section 6a): an integer, how many
   processes a **work** run left behind in its workspace's container (a dev server, `nohup`, `setsid`) when the run ended as proven; omitted when none stayed and for every other run; never a
-  name or a command line.
+  name or a command line. Additive optional `out_of_memory` (task #2753, D219 (6)): `{limit_mib, sentence}`, set when the container runtime saw an out-of-memory kill of the
+  workspace's container during the run (a process the run started, or the run itself, whose `error` then also says `workspace_out_of_memory`); `limit_mib` is the workspace's memory
+  limit then (omitted when not known) and `sentence` the plain words with the way to the limit ("It ran out of memory (2 GB): ..."). Never set from an exit status of 137 alone;
+  omitted for every other run.
 - **Unresolved reasons.** Existing: `MONITOR_EXPIRED`, `SUBMISSION_UNCONFIRMED`,
   `ABORT_UNCONFIRMED`, `IDENTITY_MISMATCH`, `MANAGER_CLOSED`. Additive for this harness:
   `EXIT_UNCONFIRMED`, `PROCESS_ENDED_WITHOUT_RESULT`, `UNKNOWN_OUTCOME` (no named reason).
