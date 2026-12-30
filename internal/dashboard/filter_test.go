@@ -152,8 +152,8 @@ func TestTheOverviewLinksCarryTheArchivedFlagAndOnlyRealTargets(t *testing.T) {
 		},
 	}
 	h := NewHandler(src, nil)
-	_, plain, _ := fetch(h, "/")
-	_, arch, _ := fetch(h, "/?archived=1")
+	_, plain, _ := fetch(h, "/history")
+	_, arch, _ := fetch(h, "/history?archived=1")
 	k := RepoKey("/srv/a")
 	for _, want := range []string{`href="/sessions?state=running"`, `href="/sessions?repo=` + k + `"`, `href="/sessions?repo=` + k + `&amp;state=running"`, `href="/executions"`} {
 		if !strings.Contains(plain, want) {

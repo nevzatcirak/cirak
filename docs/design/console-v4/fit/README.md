@@ -24,6 +24,23 @@ The approved dark exists for Home only (`C-Dark-390`); the other screens have no
 **History:** the day is a title and the lanes are drawn (the approved wording: the day, the previous day, then "Everything an agent did"); the picker for another day is open and not behind a quiet link; the desktop's tracks with words on the bars are not drawn; the lanes name the project `cirak` where the approved names the workspace.
 **Projects list:** "Not a project yet" and "No project" are not yet one quiet line at the foot.
 
+## Slice 2 (task #2546, CONSOLE-FIT-4): Home, a project, the Projects list
+Pictures in `slice2/`, taken as above but the **whole page** (the window is as tall as the page, so the bottom bar stands at the foot). The fixture now has the waiting merge (Hopper) as well as Hopper's permission, and workspace buttons.
+Pairs: `Home-light-390`/`Main-390`, `Home-dark-390`/`C-Dark-390`, `Home-light-1280`/`A-Desktop-1280`, `Project-light-390`/`C-Project-390`, and (not changed in this slice) `Settings-light-390`/`C-Settings-390`, `History-light-390`/`C-History-390`. Real only (no approved screen exists): `real-only-Project-dark-390`, `real-only-Project-light-1280`, `real-only-Projects-light-390`, `real-only-Home-dark-1280`.
+
+**Every page:** title about 20 px higher (the title's top margin is 8 px, not 16); links "All projects" and "Workspaces" in the action colour without an underline; on a desktop the page and the header have side margins of 6 % of the width (at least 16 px).
+**Home:** no Refresh bar (the page reloads itself every 60 s, `<meta http-equiv=refresh>`); "Everything since the Bridge started" is on History, closed, under today only; "Working now" has the time at the right ("14 min", the time of the last sign of life); the name has a capital; the title breaks as approved; on a desktop the title stands over the left column and the right column starts at the title's height. Found on the way: with one request to merge and one session waiting, Home said "1 more are not listed" (it counted the sessions only); fixed, with a test.
+**A project:** the whole row opens the agent, no "Details" (directory, branch and last-run text are gone from the page; the agent's own page has its state and last run); at the right "14 min" for an agent that works, "Done" when it last ran today, else "Idle" (never a green "Running"); no "stopped" chip (the sentence says it); Start and Stop at the right of the workspace's name; no raw state; Limits, Publishing and "Archive an agent" are one closed row each.
+**Projects list:** "Not a project yet" and "No project" are one closed line at the foot, "Not in a project".
+
+### What still differs, and why
+- **Home, "Your MacBook is on a new network"** (Allow / Only this time / Refuse): no source for it yet. The merge request's text is longer than the approved "All checks passed. Ready to merge." and carries Decline and the commit (the buttons of MRG-2); Cirak's own sentence is kept.
+- **Home, "14 min" of Working now** is the time since the agent's last sign of life, not "running for": the model has no start time of a run (DESIGN-QUESTION on #2546). The fixture's "Nightingale" and "Katip Celebi" rows are not in the real fixture (it shows what the content of the page yields).
+- **Home, desktop:** the title is 34 px (one size on every page, D190 slice 1), the approved desktop title is larger.
+- **A project, "Merge" at the right of Hopper:** the row does not know that a merge request waits for that agent (the project page would need the request's agent per row). "New workspace": not drawn, it cannot work from the console yet. "2 of 3 workspaces": the page counts the workspaces it shows ("2 workspaces, 4 agents, 1 running · acme/cirak"). A stopped workspace says "Nothing is lost; it starts again when an agent is asked to work in it." (the approved "after an hour without work" needs the reason, which the model does not have).
+- **Settings, History:** unchanged in this slice (see slice 1 list).
+- The first screen of the real Home on a phone is longer than the approved one: the merge card carries its own text, Decline and the commit.
+
 # CONSOLE-FIT-2 and CONSOLE-FIT-3 (task #2532, #2541)
 
 ## CONSOLE-FIT-2 (D190): an agent's page and its changes
@@ -81,3 +98,8 @@ The pictures (now in `stack/`) come from a server that also holds a request of M
 - **The times and "Its job, from Chat" are 15 px.**
 
 How the changed lines themselves could be shown is a proposal, not code: `changed-lines-proposal.md`.
+
+## Slice 3 (task #2560, CONSOLE-FIT-7): the last differences on Home and a project
+Pictures in `slice3/` (same fixture and method as slice 2): `Home-light-390`/`Main-390`, `Home-dark-390`/`C-Dark-390`, `Home-light-1280`/`A-Desktop-1280`, `Project-light-390`/`C-Project-390`; real only: `real-only-Project-dark-390`, `real-only-Projects-light-390`.
+Done: the merge card says "All checks passed. The pull request changes 3 files in cirak." and nothing more, with Merge, "See 3 files" and a quiet Decline; the long sentence and the commit are in a closed "What Cirak checks" (one piece, `mergeChecks`, for the Changes tab to take too). A project: Hopper, whose request waits, has the yellow round and "Merge" at the right and opens the Changes tab; the line under the name is close to it ("2 workspaces, 4 agents"), says no "running", and the repository only where it is not the project's own name; "Workspaces" is at the foot of the list page only. The Projects list says "2 workspaces, 4 agents" at the right. The desktop title of Home is 40 px. No minutes where the start of a run is not known: a project row says "Working", Home's "Working now" says no time (reading a session for every row on every page is a long read; the agent's own page has the minutes).
+Still different: "Your MacBook is on a new network" (no source); "14 min" / "6 min" of Working now; "New workspace" (cannot work from the console yet); "2 of 3 workspaces" (the page counts what it shows); the stopped workspace's reason ("after an hour without work") is not in the model; the Settings and History differences of slice 1.

@@ -74,12 +74,12 @@ func s3Model() ProjectPagesModel {
 func TestS3TheProjectPageShowsAFaceANameAndAStatePerAgentAndTheCounts(t *testing.T) {
 	_, body := getProjects(t, s3Model(), "/projects/api")
 	for _, want := range []string{
-		"2 workspaces, 3 agents, 1 running",
+		"2 workspaces, 3 agents",
 		`<img class="face" src="/faces/kindi.svg" alt="" width="40" height="40">`, `<img class="face" src="/faces/sinan.svg" alt="" width="40" height="40">`,
 		`<span class="face face--letter" aria-hidden="true">T</span>`,
-		`<a class="sname" href="/projects/api/login-keycloak/kindi">Kindi</a><span class="label">security</span></span><span class="sval sval--on">Running</span>`,
-		`<a class="sname" href="/projects/api/login-keycloak/sinan">Sinan</a><span class="label">architecture</span></span><span class="sval">Idle</span>`,
-		`<h2>login-keycloak</h2>`, `<h2>stuck-worker</h2>`, `<span class="chip">stopped</span>`,
+		`<a class="arow arow--on" href="/projects/api/login-keycloak/kindi">`, `<span class="sname">Kindi</span><span class="label">security</span></span><span class="sval">Working</span></a>`,
+		`<span class="sname">Sinan</span><span class="label">architecture</span></span><span class="sval">Idle</span></a>`,
+		`<h2>login-keycloak</h2>`, `<h2>stuck-worker</h2>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
@@ -100,7 +100,7 @@ func TestS3TheCountsAreOfWhatThePageShows(t *testing.T) {
 	}{
 		{nil, "0 workspaces, 0 agents"},
 		{[]projWSView{{Agents: []projAgentView{{State: "Idle"}}}}, "1 workspace, 1 agent"},
-		{[]projWSView{{Agents: []projAgentView{{State: "Running"}, {State: "Running"}}}, {}}, "2 workspaces, 2 agents, 2 running"},
+		{[]projWSView{{Agents: []projAgentView{{State: "Running"}, {State: "Running"}}}, {}}, "2 workspaces, 2 agents"}, // CONSOLE-FIT-7: the line does not say how many run
 	} {
 		if got := projectCounts(c.ws); got != c.want {
 			t.Errorf("projectCounts = %q, want %q", got, c.want)
@@ -175,7 +175,7 @@ func TestS3TheFaceAndRowCSSKeepTheHitSizeAndTheCircle(t *testing.T) {
 		t.Fatal(err)
 	}
 	css := string(b)
-	for _, want := range []string{".arow-main { display: flex; align-items: center;", "min-height: var(--hit)", ".face { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 50%;", ".ameta { margin:", "overflow-wrap: anywhere"} {
+	for _, want := range []string{".arow { display: flex; align-items: center;", "min-height: 70px", ".face { flex: 0 0 auto; width: 44px; height: 44px; border-radius: 50%;", ".drow > summary {", "overflow-wrap: anywhere"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("the stylesheet lacks %q", want)
 		}

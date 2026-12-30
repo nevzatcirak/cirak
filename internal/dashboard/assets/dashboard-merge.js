@@ -41,7 +41,7 @@
   for (var i = 0; i < bs.length; i++) {
     (function (b) {
       var p = b.getAttribute('data-project') || '', q = b.getAttribute('data-request') || '', a = b.getAttribute('data-merge');
-      var box = b.parentNode && b.parentNode.parentNode, out = box && box.querySelector('[data-merge-result]');
+      var out = (b.closest('.need') || d).querySelector('[data-merge-result]'); // the card's own answer line; the Changes tab has one, in its foot
       if (!NAME.test(p) || !/^[0-9a-f]{32}$/.test(q) || (a !== 'merge' && a !== 'decline') || !out) { return; }
       b.hidden = false;
       b.addEventListener('click', function () {

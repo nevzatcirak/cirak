@@ -1,10 +1,14 @@
-(function () {
-  'use strict';
-  // CONSOLE-S4: a <time data-loc> shows its datetime in the reader's own zone ("t" the time, "dt" the date and the time). Without this script the server's UTC text stays, and says UTC.
-  var ts = document.querySelectorAll('time[data-loc]');
-  for (var i = 0; i < ts.length; i++) {
-    var d = new Date(ts[i].getAttribute('datetime'));
-    if (isNaN(d.getTime())) { continue; }
-    ts[i].textContent = d.toLocaleString(undefined, ts[i].getAttribute('data-loc') === 'dt' ? { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
-  }
+(function(){
+var d=document,e,v,H={hour:'2-digit',minute:'2-digit',hourCycle:'h23'},D={year:'numeric',month:'2-digit',day:'2-digit'};
+for(v in H){D[v]=H[v];}
+function f(s,o){var t=new Date(s);return isNaN(t)?'':t.toLocaleString(undefined,o||H);}
+function g(x,n){return x.getAttribute(n);}
+function a(s){return [].slice.call(d.querySelectorAll(s));}
+function b(){a('.hseg-words').forEach(function(t){t.setAttribute('visibility',t.getComputedTextLength()+12>t.parentNode.getBoundingClientRect().width?'hidden':'visible');});}
+a('time[data-loc]').concat(a('[data-at]')).forEach(function(x){v=f(g(x,'datetime')||g(x,'data-at'),g(x,'data-loc')==='dt'&&D);if(v){x.textContent=v;}});
+a('[data-utc]').forEach(function(x){x.hidden=true;});
+e=d.querySelector('[data-utc-day]');
+v=e&&f(g(e,'data-utc-day'));
+if(v){e.textContent=g(e,'data-date')+(new Date().getTimezoneOffset()?', from '+v+' to '+v+' your time':'');}
+b();window.addEventListener('resize',b);d.fonts&&d.fonts.ready.then(b);
 })();

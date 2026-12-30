@@ -30,7 +30,7 @@ type homeNeed struct {
 // homeMerge is what a request to merge adds to a need: the buttons and the link are its own.
 type homeMerge struct {
 	Project, Request, SeeHref, FilesText string
-	Commit                               string
+	Commit, Checks                       string
 }
 
 // homeAgent is one agent of the blocks "Working now" and "Finished today".
@@ -38,7 +38,7 @@ type homeAgent struct {
 	FaceSrc, Letter string
 	Name, Quiet     string
 	Href            string
-	When, WhenISO   string // "Finished today": the time of its last run, UTC; empty for an agent that works now
+	When, WhenISO   string // "Finished today": the time of its last run, UTC; "Working now": how long ago it last showed life, relative
 }
 
 type homeView struct {
@@ -88,8 +88,8 @@ func homeNeeds(rows []sessionRow) (out []homeNeed, total int) {
 		who := ""
 		n := homeNeed{Href: r.Href}
 		if r.IsAgent && r.AgentLabel != "" && r.AgentLabel != "-" {
-			who = r.AgentLabel
-			n.FaceSrc, n.Letter = agentFace(strings.ToLower(who))
+			who = displayName(r.AgentLabel) // Hopper, not hopper (CONSOLE-FIT-4)
+			n.FaceSrc, n.Letter = agentFace(strings.ToLower(r.AgentLabel))
 		}
 		about := ""
 		if who == "" {
@@ -121,7 +121,7 @@ func homeNeeds(rows []sessionRow) (out []homeNeed, total int) {
 	return out, total
 }
 
-// Working now carries no minutes ("14 min" of the approved picture) on purpose: the model has no start time of a run, and an invented figure would be worse than none (R2459-C P3-1).
+// Working now carries at its right the time of the last sign of life ("3 min ago"), never a run time: the model has no start time of a run, and an invented figure would be worse than none (R2459-C P3-1; D: DESIGN-QUESTION of CONSOLE-FIT-4).
 
 // homeAgents reads the agents of every project through the same read-only source as the Projects pages: those that run now, and those whose last run was today (the page's own clock, UTC), newest first.
 // A source that cannot be read gives neither block.
@@ -204,8 +204,8 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) 
 		}
 	}
 	h.Heading = homeHeading(total) // the count is of everything that waits, not of what is listed
-	if total > len(needs) {
-		h.More = strconv.Itoa(total-len(needs)) + " more are not listed."
+	if total > len(h.Needs) {      // what is listed is h.Needs, requests to merge included (CONSOLE-FIT-4: with one request and one session it said "1 more are not listed")
+		h.More = strconv.Itoa(total-len(h.Needs)) + " more are not listed."
 	}
 	return h
 }

@@ -27,7 +27,7 @@ func TestFit2Serve(t *testing.T) {
 	}
 	kindi = append(kindi, ms(tool("Edit", "/work/kindi/internal/console/refusal.html"), 3000), prose("Sign-in works. A second person is refused, as it should be."), failed, ms(tool("Bash", ""), 60000))
 	models := map[string]TranscriptModel{
-		"kindi": {State: TranscriptOK, Runs: []TranscriptRun{{ExecutionID: "e1", Started: now.Add(-14*time.Minute - 10*time.Second), Items: kindi}}, Changes: []FileChange{
+		"kindi": {State: TranscriptOK, Runs: []TranscriptRun{{ExecutionID: "e1", Started: now.Add(-14*time.Minute - 10*time.Second), Items: kindi, Prompt: "Try the sign-in with a real Keycloak and say what breaks."}}, Changes: []FileChange{
 			{Path: "/work/kindi/internal/console/refusal.html", Edits: 2, Added: 24, Removed: 6}, {Path: "/work/kindi/internal/console/gate.go", Edits: 1, Added: 3, Removed: 1},
 			{Path: "/work/kindi/internal/console/login.go", Edits: 1, Added: 9, Removed: 2}, {Path: "/work/kindi/internal/console/oidc.go", Edits: 1, Added: 4},
 			{Path: "/work/kindi/internal/console/keycloak_test.go", Writes: 1, Added: 61}}},
@@ -50,7 +50,8 @@ func TestFit2Serve(t *testing.T) {
 		Head: "0123456789abcdef", Org: "acme", Repo: "cirak", State: "pending", At: now.Add(-time.Minute).UTC().Format(time.RFC3339), Expires: now.Add(29 * time.Minute).UTC().Format(time.RFC3339), PR: 42, Files: 3}}
 	// CHANGED-LINES-1: Hopper's files open, with the lines of the approved C-Changes (main.go), a long line and a hidden key (listener.go)
 	pages := &fitLinesPages{fakeProjectPages: fakeProjectPages{m: func() ProjectPagesModel { pm.Merges = asks; return pm }()}}
-	h := NewHandlerOptions(src, DefaultHosts, Options{Projects: pages, Workspaces: ws, WorkspaceCodeLink: link})
+	h := NewHandlerOptions(src, DefaultHosts, Options{ // CONSOLE-FIT-6: the browser's font request carries an Origin; without the hosts it is refused and the pictures lose the type
+		Projects: pages, Workspaces: ws, WorkspaceCodeLink: link})
 	t.Logf("serving on %s", addr)
 	if err := http.ListenAndServe(addr, h); err != nil {
 		t.Fatal(err)
