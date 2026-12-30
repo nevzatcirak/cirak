@@ -38,7 +38,10 @@ func quietFixture(now time.Time) quietPages {
 func quietHandler(hosts ...string) http.Handler {
 	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
 	o := Options{Now: func() time.Time { return now }, History: &fakeHistory{}, Projects: quietFixture(now), Profiles: &fakeProfiles{model: fitProfiles(now)},
-		Signin: fakeSignin{m: LoginPageModel{Mode: "both", ReadAs: "both", State: "on", SignIn: true, Issuer: "keycloak"}}}
+		Signin: fakeSignin{m: LoginPageModel{Mode: "both", ReadAs: "both", State: "on", SignIn: true, Issuer: "keycloak"}},
+		Workspaces: &fakeWorkspaces{model: WorkspacesModel{Now: now, ActionsOn: true, Rows: []WorkspaceRow{
+			{ID: "ws_aaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "main", Project: "cirak", WorkspaceName: "main", Record: "stopped", Daemon: "stopped", DaemonKnown: true},
+			{ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Name: "second", Project: "cirak", WorkspaceName: "second", Record: "stopped", Daemon: "stopped", DaemonKnown: true}}}}}
 	return NewHandlerOptions(&fakeSource{health: Health{Reach: []Reachability{{Harness: "claudecode", State: "reachable"}}}}, hosts, o)
 }
 
