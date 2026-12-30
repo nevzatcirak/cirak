@@ -15,6 +15,7 @@ type Fake struct {
 	admins      []string
 	unavailable bool
 	calls       int
+	after       func(op string)
 }
 
 // NewFake is an empty directory.
@@ -76,6 +77,24 @@ func (f *Fake) Calls() int {
 	return f.calls
 }
 
+// OnAnswer sets a function called after each call has read its answer and let go of the fake, with the name of the call ("person", "chain", "reports", "administrators"). A test uses it to make
+// the directory change or fail between the answer being read and the core storing it. nil stops it.
+func (f *Fake) OnAnswer(fn func(op string)) *Fake {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.after = fn
+	return f
+}
+
+func (f *Fake) answered(op string) {
+	f.mu.Lock()
+	fn := f.after
+	f.mu.Unlock()
+	if fn != nil {
+		fn(op)
+	}
+}
+
 func (f *Fake) enter(ctx context.Context) error {
 	f.calls++
 	if err := ctx.Err(); err != nil {
@@ -89,6 +108,7 @@ func (f *Fake) enter(ctx context.Context) error {
 
 // Person answers for a known person; the issuer is not looked at (one issuer).
 func (f *Fake) Person(ctx context.Context, _, sub string) (Person, error) {
+	defer f.answered("person")
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.enter(ctx); err != nil {
@@ -106,6 +126,7 @@ const maxFakeChain = 64
 
 // Chain is the managers of sub as the pointers say, nearest first.
 func (f *Fake) Chain(ctx context.Context, sub string) ([]string, error) {
+	defer f.answered("chain")
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.enter(ctx); err != nil {
@@ -128,6 +149,7 @@ func (f *Fake) Chain(ctx context.Context, sub string) ([]string, error) {
 
 // Reports is everybody below sub, all levels, sorted, each once (a loop does not repeat anybody).
 func (f *Fake) Reports(ctx context.Context, sub string) ([]string, error) {
+	defer f.answered("reports")
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.enter(ctx); err != nil {
@@ -155,6 +177,7 @@ func (f *Fake) Reports(ctx context.Context, sub string) ([]string, error) {
 
 // Administrators is the list as it was set (it may be empty: the core refuses that).
 func (f *Fake) Administrators(ctx context.Context) ([]string, error) {
+	defer f.answered("administrators")
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.enter(ctx); err != nil {

@@ -385,3 +385,177 @@ func TestTheFakeIsADirectory(t *testing.T) {
 		t.Errorf("a cancelled context: %v", err)
 	}
 }
+
+// FIX-2670 (R2670-D P2-1): an answer that was read before a failure is not stored after it, and its age counts from before the request.
+func TestAnAnswerReadBeforeAFailureIsNotCachedAfterIt(t *testing.T) {
+	ctx := context.Background()
+	for _, op := range []string{"person", "chain"} {
+		f := org()
+		c := newClock()
+		r := mk(t, f, c)
+		var inFlight bool
+		// the read of "vp" finishes; before the core stores it, another call fails (the directory is down), and vp is deactivated at the provider
+		f.OnAnswer(func(o string) {
+			if o != op || inFlight {
+				return
+			}
+			inFlight = true
+			f.OnAnswer(nil)
+			f.SetUnavailable(true)
+			r.Person(ctx, "ceo") // a failed call: the core drops everything it said before
+			f.Deactivate("vp")
+		})
+		if op == "person" {
+			r.Person(ctx, "vp")
+		} else {
+			r.Managers(ctx, "vp")
+		}
+		before := f.Calls()
+		// the directory is still down: the old call's answer must not be served from the cache
+		if op == "person" {
+			if p, err := r.Person(ctx, "vp"); err == nil {
+				t.Errorf("%s: served %+v with the directory down", op, p)
+			}
+		} else if m, err := r.Managers(ctx, "vp"); err == nil {
+			t.Errorf("%s: served %+v with the directory down", op, m)
+		}
+		if f.Calls() == before {
+			t.Errorf("%s: no call reached the directory: the answer came from the cache", op)
+		}
+	}
+}
+
+func TestTheAgeOfAnAnswerCountsFromBeforeTheRequest(t *testing.T) {
+	ctx := context.Background()
+	f := org()
+	c := newClock()
+	r := mk(t, f, c)
+	f.OnAnswer(func(op string) {
+		if op == "person" {
+			f.OnAnswer(nil)
+			c.add(50 * time.Second) // a slow answer
+		}
+	})
+	r.Person(ctx, "vp")
+	n := f.Calls()
+	c.add(11 * time.Second) // 61 s after the request began, 11 after it ended
+	r.Person(ctx, "vp")
+	if f.Calls() == n {
+		t.Error("an answer begun 61 s ago was served from the cache")
+	}
+}
+
+// FIX-2670 (P3-2): a directory that fails in the middle of Reports is ErrUnavailable, not a shorter list with no error.
+func TestReportsSaysUnavailableWhenTheDirectoryFailsInTheMiddle(t *testing.T) {
+	ctx := context.Background()
+	f := org()
+	r := mk(t, f, newClock())
+	f.OnAnswer(func(op string) {
+		if op == "chain" {
+			f.OnAnswer(nil)
+			f.SetUnavailable(true)
+		}
+	})
+	got, err := r.Reports(ctx, "ceo")
+	if !errors.Is(err, ErrUnavailable) || len(got) != 0 {
+		t.Errorf("%v %v", got, err)
+	}
+	if r.Status().Reachable {
+		t.Error("the status still says reachable")
+	}
+}
+
+// FIX-2670 (D204, DQ-2670-1): the previous administrators are kept for at most an hour while the directory names none; after it, nobody administers until a non-empty answer.
+func TestThePreviousAdministratorsAreKeptForAnHourAtMost(t *testing.T) {
+	ctx := context.Background()
+	f := org()
+	c := newClock()
+	r := mk(t, f, c)
+	f.SetAdministrators()
+	for i := 0; i < 59; i++ { // every minute an empty answer: kept
+		c.add(61 * time.Second)
+		if got, err := r.Administrators(ctx); err != nil || !reflect.DeepEqual(got, []string{"admin"}) {
+			t.Fatalf("minute %d: %v %v", i, got, err)
+		}
+	}
+	c.add(2 * time.Minute) // past the hour since the last good answer
+	if got, err := r.Administrators(ctx); !errors.Is(err, ErrNoAdministrator) || len(got) != 0 {
+		t.Fatalf("after an hour: %v %v", got, err)
+	}
+	if r.IsAdministrator(ctx, "admin") {
+		t.Error("an administrator after the bound")
+	}
+	f.SetAdministrators("ceo") // a non-empty answer ends it
+	c.add(61 * time.Second)
+	if got, err := r.Administrators(ctx); err != nil || !reflect.DeepEqual(got, []string{"ceo"}) {
+		t.Errorf("recovery: %v %v", got, err)
+	}
+}
+
+func TestTheBoundOfTheAdministratorsIsExactlyAnHour(t *testing.T) {
+	ctx := context.Background()
+	for d, wantKept := range map[time.Duration]bool{time.Hour - time.Second: true, time.Hour: false} {
+		f := org()
+		c := newClock()
+		r := mk(t, f, c)
+		f.SetAdministrators()
+		c.add(d)
+		got, err := r.Administrators(ctx)
+		if wantKept != (err == nil && len(got) == 1) {
+			t.Errorf("%v: kept=%v, got %v %v", d, wantKept, got, err)
+		}
+	}
+}
+
+func TestAnAdministratorsAnswerReadBeforeAFailureIsNotStoredAfterIt(t *testing.T) {
+	ctx := context.Background()
+	for _, empty := range []bool{false, true} {
+		f := org()
+		c := newClock()
+		r := mk(t, f, c)
+		c.add(61 * time.Second)
+		if empty {
+			f.SetAdministrators()
+		} else {
+			f.SetAdministrators("ceo")
+		}
+		f.OnAnswer(func(op string) {
+			if op == "administrators" {
+				f.OnAnswer(nil)
+				f.SetUnavailable(true)
+				r.Person(ctx, "ceo") // the failure: everything said before is dropped
+			}
+		})
+		got, err := r.Administrators(ctx)
+		if empty && err == nil {
+			t.Errorf("empty answer across a failure kept the old set: %v", got)
+		}
+		n := f.Calls()
+		if got, err := r.Administrators(ctx); err == nil {
+			t.Errorf("empty=%v: served %v with the directory down", empty, got)
+		}
+		if f.Calls() == n {
+			t.Errorf("empty=%v: came from the cache", empty)
+		}
+	}
+}
+
+func TestTheAgeOfAChainCountsFromBeforeTheRequest(t *testing.T) {
+	ctx := context.Background()
+	f := org()
+	c := newClock()
+	r := mk(t, f, c)
+	f.OnAnswer(func(op string) {
+		if op == "chain" {
+			f.OnAnswer(nil)
+			c.add(50 * time.Second)
+		}
+	})
+	r.Managers(ctx, "vp")
+	n := f.Calls()
+	c.add(11 * time.Second)
+	r.Managers(ctx, "vp")
+	if f.Calls() == n {
+		t.Error("a chain begun 61 s ago was served from the cache")
+	}
+}

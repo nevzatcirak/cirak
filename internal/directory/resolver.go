@@ -67,7 +67,9 @@ type Resolver struct {
 	persons map[string]personEntry
 	admins  []string
 	adminAt time.Time
+	adminOK time.Time // when the directory last named an administrator: the bound of KeepAdministrators counts from it
 	hasAdm  bool
+	gen     uint64 // bumped by every failure: an answer read before it is not stored after it
 
 	reachable bool
 	warnings  map[string]bool
@@ -102,7 +104,7 @@ func New(ctx context.Context, d Directory, o Options) (*Resolver, error) {
 	if len(list) == 0 {
 		return nil, ErrNoAdministrator
 	}
-	r.admins, r.adminAt, r.hasAdm, r.reachable = append([]string(nil), list...), o.Now(), true, true
+	r.admins, r.adminAt, r.adminOK, r.hasAdm, r.reachable = append([]string(nil), list...), o.Now(), o.Now(), true, true
 	return r, nil
 }
 
@@ -121,18 +123,25 @@ func (r *Resolver) warn(code, sub, detail string) {
 	}
 }
 
+// KeepAdministrators is how long the previous administrators stay when the directory's answers name none (D204): an hour from the last answer that named one.
+const KeepAdministrators = time.Hour
+
 // failed is an unreachable directory: nothing it said before is served again (section 3.3), and the page says so.
 func (r *Resolver) failed() {
 	r.mu.Lock()
 	r.chains, r.persons = map[string]chainEntry{}, map[string]personEntry{}
 	r.admins, r.hasAdm = nil, false
 	r.reachable = false
+	r.gen++
 	r.mu.Unlock()
 }
 
-func (r *Resolver) ok() {
+// okAt says the directory answered, unless it failed since the request began (gen): the later failure stands.
+func (r *Resolver) okAt(gen uint64) {
 	r.mu.Lock()
-	r.reachable = true
+	if r.gen == gen {
+		r.reachable = true
+	}
 	r.mu.Unlock()
 }
 
@@ -156,19 +165,23 @@ func (r *Resolver) Person(ctx context.Context, sub string) (Person, error) {
 		r.mu.Unlock()
 		return e.p, nil
 	}
+	gen, began := r.gen, r.o.Now()
 	r.mu.Unlock()
 	p, err := r.d.Person(ctx, r.o.Issuer, sub)
+	if err == nil || errors.Is(err, ErrUnknown) {
+		r.okAt(gen)
+	}
 	if err != nil {
 		if errors.Is(err, ErrUnknown) {
-			r.ok()
 			return Person{}, ErrUnknown
 		}
 		r.failed()
 		return Person{}, ErrUnavailable
 	}
-	r.ok()
 	r.mu.Lock()
-	r.persons[sub] = personEntry{p: p, at: r.o.Now()}
+	if r.gen == gen { // no failure since the request began: a success read before a failure is not stored after it
+		r.persons[sub] = personEntry{p: p, at: began}
+	}
 	r.mu.Unlock()
 	return p, nil
 }
@@ -208,17 +221,18 @@ func (r *Resolver) Managers(ctx context.Context, sub string) (Managers, error) {
 		r.mu.Unlock()
 		return e.m, nil
 	}
+	gen, began := r.gen, r.o.Now()
 	r.mu.Unlock()
 	raw, err := r.d.Chain(ctx, sub)
 	if err != nil {
 		if errors.Is(err, ErrUnknown) {
-			r.ok()
+			r.okAt(gen)
 			return Managers{}, ErrUnknown
 		}
 		r.failed()
 		return Managers{}, ErrUnavailable
 	}
-	r.ok()
+	r.okAt(gen)
 	m := cutChain(sub, raw, r.o.MaxDepth)
 	if m.Cut {
 		r.warn(WarnChainCut, sub, "chain cut at the depth")
@@ -227,7 +241,9 @@ func (r *Resolver) Managers(ctx context.Context, sub string) (Managers, error) {
 		r.warn(WarnLoop, sub, "a loop in the chain")
 	}
 	r.mu.Lock()
-	r.chains[sub] = chainEntry{m: m, at: r.o.Now()}
+	if r.gen == gen {
+		r.chains[sub] = chainEntry{m: m, at: began}
+	}
 	r.mu.Unlock()
 	return m, nil
 }
@@ -240,26 +256,33 @@ func (r *Resolver) Administrators(ctx context.Context) ([]string, error) {
 		r.mu.Unlock()
 		return out, nil
 	}
-	prev, had := append([]string(nil), r.admins...), r.hasAdm
+	prev, had, gen, began := append([]string(nil), r.admins...), r.hasAdm, r.gen, r.o.Now()
 	r.mu.Unlock()
 	list, err := r.d.Administrators(ctx)
 	if err != nil {
 		r.failed()
 		return nil, ErrUnavailable
 	}
-	r.ok()
+	r.okAt(gen)
 	if len(list) == 0 {
 		r.warn(WarnNoAdministrator, "", "an answer that named no administrator was not accepted")
-		if !had { // the previous set was dropped by a failure: nothing to keep, nobody to serve
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.gen != gen {
+			return nil, ErrUnavailable
+		}
+		// D204: the previous set is kept for KeepAdministrators after the last answer that named one, and no longer; after it nobody administers until a non-empty answer
+		if !had || began.Sub(r.adminOK) >= KeepAdministrators || began.Before(r.adminOK) {
+			r.admins, r.hasAdm = nil, false
 			return nil, ErrNoAdministrator
 		}
-		r.mu.Lock()
-		r.adminAt = r.o.Now()
-		r.mu.Unlock()
+		r.adminAt = began
 		return prev, nil
 	}
 	r.mu.Lock()
-	r.admins, r.adminAt, r.hasAdm = append([]string(nil), list...), r.o.Now(), true
+	if r.gen == gen {
+		r.admins, r.adminAt, r.adminOK, r.hasAdm = append([]string(nil), list...), began, began, true
+	}
 	r.mu.Unlock()
 	return append([]string(nil), list...), nil
 }
@@ -316,6 +339,9 @@ func (r *Resolver) Reports(ctx context.Context, sub string) ([]string, error) {
 	if !p.Active {
 		return nil, nil
 	}
+	r.mu.Lock()
+	gen := r.gen
+	r.mu.Unlock()
 	all, err := r.d.Reports(ctx, sub)
 	if err != nil {
 		if errors.Is(err, ErrUnknown) {
@@ -324,14 +350,17 @@ func (r *Resolver) Reports(ctx context.Context, sub string) ([]string, error) {
 		r.failed()
 		return nil, ErrUnavailable
 	}
-	r.ok()
+	r.okAt(gen)
 	var out []string
 	for _, s := range all {
 		if r.IsManagerOf(ctx, sub, s) {
 			out = append(out, s)
 		}
 	}
-	if err := ctx.Err(); err != nil {
+	r.mu.Lock()
+	failedSince := r.gen != gen
+	r.mu.Unlock()
+	if err := ctx.Err(); err != nil || failedSince { // a directory that failed in the middle gives no list that looks whole (FIX-2670, P3-2)
 		return nil, ErrUnavailable
 	}
 	return out, nil
