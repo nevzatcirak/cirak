@@ -173,7 +173,7 @@ func (d *dash) historyHandler() http.Handler {
 				for i := range ov.Agents {
 					ov.Agents[i].LastRel = relTimeISO(now, ov.Agents[i].LastISO)
 				}
-				if !ov.Hero.Empty && (ov.Hero.Running > 0 || ov.StateBar != nil || ov.Fleet != nil) || len(ov.Repos) > 0 || len(ov.Agents) > 0 { // CONSOLE-FIT-8: the foot only when it has something to say; CONSOLE-LIVE-28 item 5: not a heading over a bare "no executions"
+				if !ov.Hero.Empty && (ov.Hero.Running > 0 || ov.StateBar != nil && !ov.WindowEmpty || ov.Fleet != nil && !ov.FleetEmpty) || len(ov.Repos) > 0 || len(ov.Agents) > 0 { // CONSOLE-FIT-8: the foot only when it has something to say; CONSOLE-LIVE-28 item 5: not a heading over a bare "no executions"
 					v.Overview = &ov
 				}
 			}

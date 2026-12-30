@@ -65,3 +65,15 @@ func TestOnADesktopTheFirstWorkspaceStandsFurtherFromTheCounts(t *testing.T) {
 		t.Error("the gap under the counts is not larger on a desktop")
 	}
 }
+
+// item 5: executions that all ended long ago, no repository and no agent: nothing runs and nothing lies in the last day, so the fold at the foot of History has nothing under its heading.
+func TestTheFootOfHistoryIsNotAHeadingOverOldExecutionsOnly(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	ended := now.Add(-5 * 24 * time.Hour)
+	src := &fakeSource{execs: []Execution{{ID: "e1", State: "completed", Started: ended.Add(-time.Minute), Updated: ended, Ended: &ended}}}
+	h := NewHandlerOptions(src, nil, Options{Now: func() time.Time { return now }, History: &fakeHistory{}})
+	b := fitGet(h, "/history")
+	if k := strings.Index(b, `<details class="rest"`); k >= 0 {
+		t.Errorf("a heading with only old executions under it: %.700s", b[k:])
+	}
+}
