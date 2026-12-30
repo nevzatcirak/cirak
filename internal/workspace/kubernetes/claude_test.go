@@ -306,3 +306,12 @@ func workArgv(t *testing.T) []string {
 	}
 	return argv
 }
+
+func TestTheProviderRefusesPartPathsThatAreNotAbsoluteAndClean(t *testing.T) {
+	for _, bad := range []Config{{WrapperPath: "bin/w"}, {ClaudePath: "/opt/../claude"}} {
+		bad.BridgeID, bad.Templates = testBridge, claudeTemplates(t)
+		if _, err := New(newFakeAPI(t).client(func() (string, error) { return "t", nil }), bad); err == nil {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+}

@@ -102,10 +102,11 @@ of the interface. What would make Agent Sandbox worth it: a warm pool for fast s
 | Slice | What | Test |
 |---|---|---|
 | K8S-2 | `deploy/kubernetes/`: the two namespaces and their labels, quota, default deny and allows, the Role, Cirak's Deployment, PVC and Service | a **kind** job in a new workflow file (never `release.yml` or `channels.yml`): a pinned kind and node image, `kubectl apply -k`, the rollout waited for, `kubectl auth can-i` for each verb of section 3 and for those it must not have; plus a Go test that reads the manifests (restricted fields, no ClusterRole, no external Service) |
-| K8S-3 | the `kubernetes` provider: Create, Start, Stop, Status, List (pods, PVCs, Secrets, labels) | unit tests against a fake API server (`httptest`), like the Docker provider's fake daemon; the kind job creates, stops and starts one workspace and finds its file again |
-| K8S-4 | the harness: OpenCode by the pod address, Claude by `pods/exec` | the fake server's exec stream; in kind one turn against a stub harness image |
-| K8S-5 | the egress proxy pod and `cirak doctor`'s NetworkPolicy probe | in kind: a denied connection is denied, the proxy path passes; the probe's refusal is tested against the fake server |
-| K8S-6 | Archive and Delete with the receipt (ADR-038 W6); the user guide | the fake server; the guide is pinned like the other user pages |
+| K8S-3 | the `kubernetes` provider: Create, Start, Stop, Status, List, Exec (pods, PVCs, Secrets, labels); the egress proxy pod with its credential (D195) | unit tests against a fake API server (`httptest`), like the Docker provider's fake daemon; the kind job creates, stops and starts two workspaces, finds a file again, and runs the real proxy in each proxy pod |
+| K8S-4 | the Bridge's runtime holds the `Provider` interface (D195 (4)); the Docker-only parts are asked by interface | `cmd/cirak` tests with a provider that has none of them |
+| K8S-5 | the harness (D197 DQ-2633-3): Claude by `pods/exec` through the wrapper, its transcripts and its CLI directory on the claim (D185) | the fake server's exec stream with stdin; in kind two runs of the real wrapper with a stub CLI, an interrupt, the CLI directory kept over a stop and a start |
+| K8S-6 | the seed by a tar stream over `pods/exec` from the Bridge's own clone (D197 DQ-2633-1); marker, layout and agents from the registry (DQ-2633-2); `workspace.provider kubernetes` opens | in kind: project, workspace, the agent's directory, stop, start |
+| later | OpenCode by the pod address; Archive and Delete with the receipt (ADR-038 W6; Delete removes the claim and both Secrets); the user guide | the fake server; the guide is pinned like the other user pages; the order is the desk's |
 
 Whether kind's default CNI enforces NetworkPolicy is **UNVERIFIED** (F16): K8S-2 settles it in its first run, and the job installs an enforcing CNI if it does not.
 
@@ -210,6 +211,46 @@ Also from R2592-C:
 ### As built: K8S-4 (task #2603, D195 (4))
 
 The Bridge's runtime holds a `workspace.Provider`, no longer a `*docker.Provider`. The parts only the Docker provider has are asked of the provider by interface, one each (`cmd/cirak/workspacecaps.go`): limits applied to a running workspace, the project's limits and runs, the seed's probe, the workspace pages' notes, the removal's export and give-back, the use sample, the agents' slots, the publish bundle. A provider without a part has that part off, as a runtime without a provider has. The Docker provider has every part, so a host with Docker sees no change, and the existing tests prove it. `workspace.provider kubernetes` is still refused by the settings; it opens in a later slice.
+
+### As built: K8S-5 (task #2640, D197)
+
+The numbers of the table above are the slices as they stand on 2026-12-30 (D197): the egress proxy came with K8S-3 (D195), the runtime with K8S-4, so the harness is K8S-5 and the
+first full way in kind is K8S-6.
+
+- **Exec with stdin.** The exec client sends channel 0 in masked frames (up to 32 KiB each, so the 16-bit length) while the output comes back, and ends it with v5's close
+  signal (`{255, 0}`). v4 cannot close stdin, so an exec with stdin needs v5 and is refused on v4.
+- **The pod's layout.** The claim holds `work/` (mounted at `/work`) and `claude/` (mounted at `/home/ws/.claude`, the CLI's `CLAUDE_CONFIG_DIR`: its transcripts and its own
+  state, on the claim and never in the Bridge, D185). A prepare step (the template's image, the workspace's uid, `mkdir -p`) makes both, since a subPath the kubelet makes is
+  root's on a volume without `fsGroup`. `/home/ws` is an emptyDir (1 GiB), so any image works. `settings.json` and the git configuration of D133 lie read-only over the claim's
+  directory, from the workspace's own Secret `ws-<26>-claude` (component `workspace-settings`): one of the name that is not this Bridge's is never used; one whose content is not
+  this version's is deleted and made again at the next start. The pod's environment names `HOME`, `CLAUDE_CONFIG_DIR` and `GIT_CONFIG_GLOBAL`.
+- **The spawner** (`claude.go`, `Provider.ClaudeSpawner`): `/usr/bin/env -i` with the closed allowlist of a Docker run (`docker.MapClaudeEnv`, now shared), then the wrapper
+  `cirak-ws-run run --deadline-seconds N --dir <dir> -- <claude> <argv>`; pods/exec has neither an environment nor a working directory, so the wrapper takes the child's directory
+  from its new `--dir` (absolute and clean, at most once, first; anything else refuses the command line). The input, its end, SIGINT and SIGTERM are the wrapper's frames on
+  stdin (never a kill). The Spec's directory is a path of the pod (`/work` or below). Refused before any exec: no `ClaudeRunMax`, a template without `apps.claude_cli`, a pod
+  that does not run, a directory, path or environment the map refuses, a work run (WS-WRITE is not built here), a second run (`workspace_runs_full`, limit 1: the provider has
+  no registry for `max_runs` yet), and a worker profile whose sandbox probe (`cirak-ws-run probe-sandbox`) does not answer exactly.
+- **The proof.** A run is proven ended only by its marker (exactly one, last, `group=empty`), the exec's status on channel 3 (exit 0 of the wrapper: the kubelet gives it,
+  the run cannot write it) and `Config.ReapWitness`, a witness from outside the workspace container. Kubernetes has no process list of a container that the Bridge can read
+  from outside it, so without a witness every run is `Unknown` and its guard stays held (DQ-2640-1). `Pid` is 0: pods/exec does not say it.
+- **The session list** is the registry's (`Executor.Sessions`), never the pod's, so it needs no running pod. A session's history is its transcript on the claim: reading it
+  without the host directory (`ContainerView.ClaudeHost`) is the runner's wiring, which comes with the setting in K8S-6.
+- **Not built here:** the Bridge does not construct this spawner (the setting stays refused until K8S-6); the work runs of WS-WRITE (D119, D122); the agent's holder check
+  (AG1); one login for each person (A18 L2: in this slice the login is the workspace's, on its claim); the parts in the pod (DQ-2640-2); Delete of `ws-<26>-claude`.
+- **Tests.** `stream_test.go` (200 KiB through stdin, the close signal, v4 refused), `claude_test.go` (the argv, the frames, the interrupt, nine ways a run is not proven, every
+  refusal before an exec), two pod-layout tests in `provider_test.go`, `--dir` in `wsrun`. The kind job (no workflow change: its step runs the same test) builds the real
+  wrapper on the runner and streams it and a stub CLI into the pod's home; two runs through the spawner (input and output, the pinned settings read-only, an interrupt), then a
+  stop and a start that keep the CLI's directory. Its witness is the test's stand-in, so kind proves the transport, not the proof from outside.
+
+### DQ-2640-1, DQ-2640-2 (K8S-5)
+
+- **DQ-2640-1 (the witness from outside the container).** ADR-038 A7 asks the daemon's process list, never the container. Kubernetes has no such list. Options: (a) a
+  witness container in the workspace pod with `shareProcessNamespace`, another uid, read-only, running Cirak's lister, asked by `pods/exec` into that container (outside the
+  workspace container, inside the pod); (b) the end of the pod as the only proof (one run per pod); (c) accept the marker and the kubelet's status alone on Kubernetes.
+  Recommended: (a), since the run cannot signal or write a process of another uid and the list is the same shape as Docker's `top`; until it is decided every run is `Unknown`.
+- **DQ-2640-2 (where a pod gets the wrapper and the CLI).** Docker mounts the digest-pinned volume of Cirak's parts. Options: (a) an `image` volume (Kubernetes 1.31 and
+  later, beta) with the parts as an OCI image pinned by digest, read-only at `/opt/cirak`; (b) an init container that copies them from such an image into an emptyDir;
+  (c) the workspace image carries them. Recommended: (a), with (b) where the cluster has no image volumes; never (c), which makes the image Cirak's.
 
 ## 8. Design questions
 

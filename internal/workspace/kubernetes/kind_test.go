@@ -3,15 +3,19 @@
 package kubernetes
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/docker"
 )
 
 // The kind job of .github/workflows/kubernetes.yml (K8S-3, tasks #2574 and #2603): the provider against a real API server, as Cirak's own ServiceAccount (a token made for it,
@@ -24,6 +28,9 @@ import (
 //   - a workspace's proxy serves it and refuses another workspace (D195 (3)): the REAL cirak-egress-proxy runs in each proxy pod, built on the runner and streamed into the
 //     pod's /tmp by the job's admin (no image is built or loaded, DQ-K8S-4), so its credential check is the product's own.
 //
+//   - K8S-5 (task #2640): a Claude run in the pod is the real wrapper over pods/exec (input frames, output, marker, the kubelet's status, an interrupt), with the pinned
+//     settings read-only and the CLI's directory on the claim, kept over a stop and a start.
+//
 // The workspace image is the job's agnhost stand-in (pinned by digest): `pause`, plus its sh, bash, base64, head and timeout for the checks.
 //
 // Environment: CIRAK_KIND_SERVER (https URL), CIRAK_KIND_CA_FILE, CIRAK_KIND_TOKEN_FILE, CIRAK_KIND_IMAGE, CIRAK_KIND_PROXY_BINARY (a static cirak-egress-proxy),
@@ -31,6 +38,17 @@ import (
 // cluster DNS address:port). kubectl on PATH with the job's admin configuration, used only to put the proxy binary into the proxy pods.
 
 const kindHost = "proxy.golang.org" // the one name the kind template allows; the proxy resolves it and dials it on 443
+
+const kindBin = HomeDir + "/bin" // where the Claude step puts the wrapper and the stub CLI
+
+// kindStub is the stand-in for the CLI: it prints where it runs and what it was given; with --sleep it waits to be interrupted.
+const kindStub = `#!/bin/sh
+case " $* " in *" --sleep "*) echo sleeping; sleep 60; exit 0;; esac
+read -r line
+echo "stub $(pwd) $HOME $CLAUDE_CONFIG_DIR $GIT_CONFIG_GLOBAL $line"
+echo "stub stderr" >&2
+test -r "$CLAUDE_CONFIG_DIR/settings.json" && ! test -w "$CLAUDE_CONFIG_DIR/settings.json" && touch "$CLAUDE_CONFIG_DIR/kept" && echo pinned
+`
 
 func kindEnv(t *testing.T, k string) string {
 	t.Helper()
@@ -55,13 +73,20 @@ func TestKindAWorkspaceRunsKeepsItsFilesAndReachesOnlyItsOwnProxy(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts, err := workspace.ParseTemplates([]byte(`{"formatVersion":1,"templates":{"kind":{"image":"` + image + `","harnesses":["opencode"],"cpus":1,"memory_mib":128,"pids":128,"disk_gib":1,"egress":["` + kindHost + `"]}}}`))
+	// format 2, for the Claude CLI of K8S-5; the parts' volume pin is never read by this provider (where a pod gets the parts from is DQ-2640-2): the job streams them in
+	ts, err := workspace.ParseTemplates([]byte(`{"formatVersion":2,"templates":{"kind":{"version":1,"image":"` + image + `","harnesses":["opencode","claudecode"],` +
+		`"limits":{"cpus":1,"memory_mib":128,"pids":128,"disk_gib":1},"toolchain":{"source":"image"},"egress":["` + kindHost + `"],` +
+		`"apps":{"claude_cli":true,"agent":true,"volume":"sha256:` + strings.Repeat("0", 64) + `"}}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	// the proxy pod waits for the binary the job puts into its /tmp, then becomes it
 	p, err := New(c, Config{BridgeID: "0123456789abcdef0123456789abcdef", Templates: ts, ProxyImage: image, Command: []string{"/agnhost", "pause"},
-		ProxyCommand: []string{"sh", "-c", "while [ ! -e /tmp/ready ]; do sleep 1; done; exec /tmp/cirak-egress-proxy"}, Wait: 3 * time.Minute, Poll: 2 * time.Second})
+		ProxyCommand: []string{"sh", "-c", "while [ ! -e /tmp/ready ]; do sleep 1; done; exec /tmp/cirak-egress-proxy"}, Wait: 3 * time.Minute, Poll: 2 * time.Second,
+		// K8S-5: the real wrapper and a stub CLI, streamed into the pod's home; the witness is the test's stand-in (Kubernetes has none of its own, DQ-2640-1), so this
+		// step proves the transport (frames in, output and marker out, the kubelet's status, the interrupt), not the proof from outside
+		ClaudeRunMax: 2 * time.Minute, WrapperPath: kindBin + "/cirak-ws-run", ClaudePath: kindBin + "/claude",
+		ReapWitness: func(context.Context, workspace.ID) (bool, error) { return true, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,5 +215,82 @@ func TestKindAWorkspaceRunsKeepsItsFilesAndReachesOnlyItsOwnProxy(t *testing.T) 
 	if err != nil || len(ws) != 2 {
 		t.Fatalf("list %+v %v", ws, err)
 	}
+	kindClaude(ctx, t, p, a, step)
 	step("done; the job's cluster is thrown away with the runner")
+}
+
+// kindClaude is K8S-5's step: two Claude runs in the workspace pod through the spawner, the real wrapper over a real pods/exec.
+func kindClaude(ctx context.Context, t *testing.T, p *Provider, id workspace.ID, step func(string)) {
+	t.Helper()
+	step("claude: the wrapper and the stub into the pod")
+	bin := t.TempDir() + "/cirak-ws-run"
+	b := exec.CommandContext(ctx, "go", "build", "-trimpath", "-o", bin, "github.com/nevzatcirak/cirak/cmd/cirak-ws-run")
+	b.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := b.CombinedOutput(); err != nil {
+		t.Fatalf("build the wrapper: %v %s", err, out)
+	}
+	put := func(name string, in io.Reader) {
+		k := exec.CommandContext(ctx, "kubectl", "-n", Namespace, "exec", "-i", podName(id), "-c", "workspace", "--", "sh", "-c",
+			"mkdir -p "+kindBin+" && cat > "+kindBin+"/"+name+" && chmod 0755 "+kindBin+"/"+name)
+		k.Stdin = in
+		if out, err := k.CombinedOutput(); err != nil {
+			t.Fatalf("%s into %s: %v %s", name, podName(id), err, out)
+		}
+	}
+	f, err := os.Open(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put("cirak-ws-run", f)
+	f.Close()
+	put("claude", strings.NewReader(kindStub))
+	sp, err := p.ClaudeSpawner(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv := []string{"--permission-mode", "default", "-p"}
+	step("claude: a run with input, its output and its proven end")
+	c, err := sp.Start(runner.Spec{Path: "/usr/bin/claude", Dir: WorkDir, Argv: argv})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.WriteStdin([]byte("hello-k8s5\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CloseStdin(); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(c.Stdout())
+	x := c.Wait()
+	want := "stub /work " + HomeDir + " " + ClaudeDir + " " + docker.GitConfigPath + " hello-k8s5\npinned\n"
+	if empty, _ := c.GroupEmpty(); x.Unknown || x.Code != 0 || !empty || string(out) != want {
+		t.Fatalf("the run: %+v, empty %v, stdout %q (want %q)", x, empty, out, want)
+	}
+	step("claude: an interrupt ends the run by the wrapper's SIGINT")
+	c, err = sp.Start(runner.Spec{Path: "/usr/bin/claude", Dir: WorkDir, Argv: append(argv, "--sleep")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := bufio.NewReader(c.Stdout())
+	if l, err := r.ReadString('\n'); err != nil || l != "sleeping\n" {
+		t.Fatalf("the sleeping stub: %q %v", l, err)
+	}
+	if err := c.Signal(runner.SigInt); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(r)
+	if x := c.Wait(); x.Unknown || x.Code != 130 || x.Signal != "interrupt" {
+		t.Fatalf("the interrupted run: %+v", x)
+	}
+	step("claude: the CLI's directory is the claim's: it stays over a stop and a start")
+	if err := p.Stop(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Start(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	var o bytes.Buffer
+	if code, err := p.Exec(ctx, id, []string{"ls", ClaudeDir + "/kept", "/work/proof"}, &o, &o); err != nil || code != 0 {
+		t.Fatalf("after a stop and a start: exit %d %v %q", code, err, o.String())
+	}
 }

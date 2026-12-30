@@ -88,7 +88,7 @@ func (s *spawner) mapSpec(sp runner.Spec) ([]string, error) {
 	}
 	// HOME and CLAUDE_CONFIG_DIR are the allowlist's own values, /home/ws and /home/ws/.claude: the pod's HomeDir and ClaudeDir (the argv test pins them)
 	argv := append([]string{"/usr/bin/env", "-i", "GIT_CONFIG_GLOBAL=" + docker.GitConfigPath}, env...)
-	argv = append(argv, docker.WrapperPath, "run", "--deadline-seconds", strconv.Itoa(s.deadline), "--dir", sp.Dir, "--", docker.ClaudePath)
+	argv = append(argv, s.p.cfg.WrapperPath, "run", "--deadline-seconds", strconv.Itoa(s.deadline), "--dir", sp.Dir, "--", s.p.cfg.ClaudePath)
 	return append(argv, sp.Argv...), nil
 }
 
@@ -127,7 +127,7 @@ func (s *spawner) probe() error {
 	defer cancel()
 	var out limitBuffer
 	out.max = 4096
-	code, err := s.p.c.exec(ctx, podName(s.id), "workspace", []string{docker.WrapperPath, "probe-sandbox"}, nil, &out, io.Discard)
+	code, err := s.p.c.exec(ctx, podName(s.id), "workspace", []string{s.p.cfg.WrapperPath, "probe-sandbox"}, nil, &out, io.Discard)
 	if err != nil || code != 0 || out.over || out.b.String() != wsrun.SandboxActive+"\n" {
 		return errSandbox
 	}

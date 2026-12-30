@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path"
 	"regexp"
 	"sync"
 	"time"
@@ -43,6 +44,9 @@ type Config struct {
 	// ReapWitness answers, from outside the workspace container, whether no process of a Claude run that ended is left in the pod. nil: no run is ever proven ended (its guard stays
 	// held); Kubernetes has no such list of its own (DQ-2640-1).
 	ReapWitness func(context.Context, workspace.ID) (bool, error)
+	// WrapperPath and ClaudePath are where the pod has the wrapper and the CLI; empty is the paths of the volume of Cirak's parts (/opt/cirak/bin). The kind job sets them for
+	// the parts it streams into the pod (where a pod gets the parts from is DQ-2640-2).
+	WrapperPath, ClaudePath string
 }
 
 var (
@@ -64,6 +68,12 @@ var _ workspace.Provider = (*Provider)(nil)
 
 // New checks the configuration; it contacts nothing.
 func New(c *Client, cfg Config) (*Provider, error) {
+	if cfg.WrapperPath == "" {
+		cfg.WrapperPath = docker.WrapperPath
+	}
+	if cfg.ClaudePath == "" {
+		cfg.ClaudePath = docker.ClaudePath
+	}
 	switch {
 	case c == nil:
 		return nil, errors.New("kubernetes: no client")
@@ -71,6 +81,8 @@ func New(c *Client, cfg Config) (*Provider, error) {
 		return nil, errors.New("kubernetes: the Bridge id must be 32 lower-case hex")
 	case cfg.Templates == nil:
 		return nil, errors.New("kubernetes: no templates")
+	case !cleanAbs(cfg.WrapperPath) || !cleanAbs(cfg.ClaudePath):
+		return nil, errors.New("kubernetes: the wrapper's and the CLI's paths must be absolute and clean")
 	case cfg.ProxyImage != "" && !imagePattern.MatchString(cfg.ProxyImage):
 		return nil, errors.New("kubernetes: the proxy image must be pinned by digest")
 	case cfg.StorageClass != "" && !classPattern.MatchString(cfg.StorageClass), cfg.RuntimeClass != "" && !classPattern.MatchString(cfg.RuntimeClass):
@@ -436,7 +448,7 @@ func (p *Provider) Exec(ctx context.Context, id workspace.ID, argv []string, std
 	return code, nil
 }
 
-// Archive and Delete are K8S-6; the harness (OpenCode, Claude) is K8S-4.
+// Archive, Delete and OpenCode come after K8S-6 (ADR-038 A16 section 7); Claude is claude.go (K8S-5).
 func (p *Provider) Archive(context.Context, workspace.ID, workspace.ArtifactSink) (workspace.Receipt, error) {
 	return workspace.Receipt{}, notBuilt()
 }
@@ -444,3 +456,5 @@ func (p *Provider) Delete(context.Context, workspace.ID, workspace.Receipt) erro
 func (p *Provider) OpenCode(context.Context, workspace.ID) (workspace.Endpoint, error) {
 	return workspace.Endpoint{}, notBuilt()
 }
+
+func cleanAbs(p string) bool { return path.IsAbs(p) && path.Clean(p) == p }
