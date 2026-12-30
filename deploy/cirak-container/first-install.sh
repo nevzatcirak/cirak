@@ -70,6 +70,7 @@ if [ "$CMD" = undo ]; then
 		tree) sudo rmdir -- "$value" 2>/dev/null || say "  left $value: it is not empty" ;;
 		user)
 			sudo loginctl disable-linger "$value" || true
+			sudo systemctl stop "user@$(id -u "$value" 2>/dev/null || echo 0).service" || true
 			sudo userdel -r "$value" || say "  left the user $value"
 			;;
 		esac

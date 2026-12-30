@@ -61,15 +61,17 @@ func TestTheFirstInstallTrialTextIsStartedByAPersonReadsOnlyAndPublishesNothing(
 func TestTheFirstInstallTrialCountsTheHandStepsAndFailsOnABlockedStage(t *testing.T) {
 	src := read(t, trialText)
 	for _, want := range []string{
-		`grep -q 'BLOCKED' "$TRIAL/stages"`, `if [ "$n" -gt 3 ]`, `more than three commands by hand`, "if: always()", "docker rm -f trial-registry",
+		`grep -q 'BLOCKED' "$TRIAL/stages"`, `if [ "$n" -gt 3 ] || [ "$u" -gt 3 ]`, `more than three commands by hand`, "if: always()", "docker rm -f trial-registry",
 		`-p 127.0.0.1:5000:5000`, "sed -n '/^FROM \\${RUNTIME_IMAGE}/,$p' deploy/cirak-container/Containerfile", "ENV CIRAK_IN_CONTAINER=1",
-		"Stage 8, the upgrade of the image with everything kept", `[ "$before" = "$after" ]`, "the README says three",
+		"Stage 7, the upgrade of the image with everything kept", `[ "$before" = "$after" ]`, "the README says three",
+		// DOCKER-6 part 4: the whole way, by the README's commands
+		"bash first-install.sh --yes", "curl the four files", "setup code", "/login/password", "onboard_repository", "create_session", "undo", `= 8 ]`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the trial text lacks %q", want)
 		}
 	}
-	for _, stage := range []string{"1 image", "2 digest", "3 rootless daemon", "4 first start", "5 sign-in", "6 project", "7 workspace", "8 upgrade"} {
+	for _, stage := range []string{"1 image", "2 digest", "3 install", "4 sign-in", "5 project", "6 workspace", "7 upgrade", "8 undo"} {
 		if !strings.Contains(src, `"`+stage+":") {
 			t.Errorf("no line of the stage %q", stage)
 		}
@@ -83,14 +85,36 @@ func TestTheFirstInstallTrialCountsTheHandStepsAndFailsOnABlockedStage(t *testin
 // The container page names the trial's text and says it is unverified and what blocks it (DOCKER-5).
 func TestTheContainerPageNamesTheFirstInstallTrialAndWhatBlocksIt(t *testing.T) {
 	doc := read(t, "docs/deploy/CIRAK_CONTAINER.md")
-	i := strings.Index(doc, "## The trial of the first install way (DOCKER-5)")
+	i := strings.Index(doc, "## The trial of the first install way (DOCKER-5, DOCKER-6)")
 	if i < 0 {
 		t.Fatal("the container page has no section on the trial")
 	}
 	sec := doc[i:]
-	for _, want := range []string{"docs/deploy/first-install-trial.yml.txt", "UNVERIFIED", "fails above three commands", "No release has the first start's commands", "no digest", "no `projects` section", "no first sign-in"} {
+	for _, want := range []string{"docs/deploy/first-install-trial.yml.txt", "UNVERIFIED", "fails above three commands", "No release has the first start's commands", "no digest", "Closed by DOCKER-6", "the console's setup code", "first-install.sh", "Git in the image"} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("the trial's section lacks %q", want)
+		}
+	}
+}
+
+// DOCKER-6 part 4: the trial goes the way the README goes: it never writes the rootless daemon's steps itself (the script does them), and it counts the install and the upgrade apart.
+func TestTheTrialRunsTheScriptAndNotItsStepsAndCountsInstallAndUpgradeApart(t *testing.T) {
+	src := read(t, trialText)
+	for _, notThere := range []string{"dockerd-rootless-setuptool.sh install", "useradd", "setfacl", "apparmor_restrict", "loginctl enable-linger", "daemon.json"} {
+		if strings.Contains(src, notThere) {
+			t.Errorf("the trial does the script's step itself (%q): it must run the script, as the README says", notThere)
+		}
+	}
+	for _, want := range []string{`>> "$TRIAL/hand-install"`, `>> "$TRIAL/hand-upgrade"`, "bash first-install.sh --yes --dir", "undo", "! getent passwd cirakws"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the trial lacks %q", want)
+		}
+	}
+	// the README and the trial name the same commands: one download of the four files, then the script
+	readme := read(t, "README.md")
+	for _, f := range []string{"compose.filtered.yaml", "compose.workspaces.yaml", ".env.example", "first-install.sh"} {
+		if !strings.Contains(src, f) || !strings.Contains(readme, f) {
+			t.Errorf("%s is not in both the README and the trial", f)
 		}
 	}
 }
