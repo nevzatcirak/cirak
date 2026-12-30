@@ -209,7 +209,7 @@ func (p *Pairing) stillDue(was Entry) bool {
 			now, found = e, true
 		}
 	}
-	if !found || effectiveDays(now) != effectiveDays(was) {
+	if !found {
 		return false
 	}
 	p.tmu.Lock()

@@ -57,19 +57,21 @@ func TestAShorterChoiceStartsTheClockFromNowAndTheSameChoiceChangesNothing(t *te
 	if m := r.info(t, "laptop"); !near(m.AwayS, int64(29*day/time.Second), 5) {
 		t.Fatalf("choosing what is already in force reset the clock: %+v", m)
 	}
+	if b, _ := os.ReadFile(r.dir + "/registry.json"); !strings.Contains(string(b), `"away_s":`) {
+		t.Fatalf("the test needs the 29 days in the file first: %s", b)
+	}
 	if err := r.p.SetAbsence("default", "laptop", 7); err != nil {
 		t.Fatal(err)
+	}
+	// the file holds the reset at once (before any count): a restart does not bring the 29 days back
+	if b, _ := os.ReadFile(r.dir + "/registry.json"); strings.Contains(string(b), `"away_s":`) {
+		t.Fatalf("the registry still holds the old clock: %s", b)
 	}
 	if got := r.p.Tick(r.now()); len(got) != 0 {
 		t.Fatalf("a machine away 29 days was removed the minute 7 was chosen: %v", got)
 	}
 	if m := r.info(t, "laptop"); m.AwayS != 0 || m.RemovesInS < int64(6*day/time.Second) {
 		t.Fatalf("%+v", m)
-	}
-	// and the file holds the reset too: a restart does not bring the 29 days back
-	b, _ := os.ReadFile(r.dir + "/registry.json")
-	if strings.Contains(string(b), `"away_s":`) {
-		t.Fatalf("the registry still holds the old clock: %s", b)
 	}
 }
 
@@ -89,7 +91,7 @@ func TestTheRegistryMethodRefusesAChoiceThatTheLoaderWouldRefuse(t *testing.T) {
 
 // P3-2: the decision to remove is made again at the moment of removal.
 func TestAMachineThatLinksOrIsGivenMoreTimeInTheWindowBeforeTheRemovalIsKept(t *testing.T) {
-	for _, c := range []string{"links", "never"} {
+	for _, c := range []string{"links", "never", "ninety"} {
 		r := newPairRig(t)
 		r.p.gap = 4000 * day
 		priv := r.addMachine(t, "laptop")
@@ -99,7 +101,7 @@ func TestAMachineThatLinksOrIsGivenMoreTimeInTheWindowBeforeTheRemovalIsKept(t *
 		r.p.afterDue = func() {
 			if c == "links" {
 				stop = r.link(t, "laptop", priv)
-			} else if err := r.p.SetAbsence("default", "laptop", AbsenceNever); err != nil {
+			} else if err := r.p.SetAbsence("default", "laptop", map[string]int{"never": AbsenceNever, "ninety": 90}[c]); err != nil {
 				t.Error(err)
 			}
 		}
