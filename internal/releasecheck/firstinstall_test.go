@@ -404,7 +404,16 @@ func TestNoFlagValueReachesSedOrAnyCommandAsCode(t *testing.T) {
 		"data: not clean": func(d string) []string { return []string{"--data", d + "/a/../b"} },
 		"data: a newline": func(d string) []string { return []string{"--data", d + "/a\nb"} },
 		"dir: a payload":  func(d string) []string { return []string{"--dir", d + "/x;touch${IFS}" + d + "/PWNED5#e;#"} },
-		"dir: a newline":  func(d string) []string { return []string{"--dir", d + "\n/x"} },
+		"dir: a payload in a directory that exists and holds the compose files": func(d string) []string {
+			dd := d + "/d;touch${IFS}PWNED7#e;#"
+			_ = os.MkdirAll(dd, 0o755)
+			for _, n := range []string{"compose.filtered.yaml", "compose.workspaces.yaml", ".env.example"} {
+				b, _ := os.ReadFile(filepath.Join(d, n))
+				_ = os.WriteFile(filepath.Join(dd, n), b, 0o644)
+			}
+			return []string{"--dir", dd}
+		},
+		"dir: a newline": func(d string) []string { return []string{"--dir", d + "\n/x"} },
 		"daemon user: a payload": func(d string) []string {
 			return []string{"--daemon-user", "x;touch${IFS}" + d + "/PWNED6#e;#"}
 		},
@@ -526,5 +535,19 @@ func TestTheQuestionsSayWhatTheyCostAndTheProfileIsPinned(t *testing.T) {
 	// set -eu and not pipefail, and why
 	if !strings.Contains(src, "\nset -eu\n") || !strings.Contains(src, "pipefail") {
 		t.Error("the script does not say which of `set -eu` and `pipefail` it uses and why")
+	}
+}
+
+// P3-3: when the user in the record cannot be found, undo does not stop the manager of uid 0 (`user@0.service`) in its place.
+func TestUndoNeverStopsTheManagerOfUID0WhenTheUserCannotBeFound(t *testing.T) {
+	f := newFI(t)
+	if err := os.WriteFile(filepath.Join(f.dir, ".first-install-made"), []byte("user cirakws\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := f.run("y\n", "undo"); code != 0 {
+		t.Fatalf("%d\n%s", code, out)
+	}
+	if c := f.calls(); strings.Contains(c, "user@0") || strings.Contains(c, "user@.service") {
+		t.Errorf("undo stopped a manager it could not name: %s", c)
 	}
 }

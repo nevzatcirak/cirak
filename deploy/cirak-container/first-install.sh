@@ -13,12 +13,14 @@
 # or a tree that has something in it. It changes no kernel setting: on Ubuntu 24.04 (which stops unprivileged user namespaces for programs without a profile) it says so in the plan and, only with
 # your yes, installs ONE narrow AppArmor profile for `rootlesskit`, the way Docker's own rootless guide does; `kernel.apparmor_restrict_unprivileged_userns` stays as it is.
 # Everything that needs root goes through `sudo`; the script itself refuses to run as root.
+# `set -eu` and not `-o pipefail`, on purpose: the checks below pipe nothing whose first command could fail in a way that matters (a value is tested with bash's own `[[ =~ ]]`, never with
+# `printf | grep`), and the one pipe that remains (`getent | cut`) is read for its text, with the user's existence tested on its own line before. A failing step stops the script (`-e`), and an
+# unset variable is a bug (`-u`).
 set -eu
 
 DIR="$PWD"
 DATA=/var/lib/cirak-data
 DUSER=cirakws
-SOCKDIR=/run/cirak-ws-sock
 IMAGE="" WSIMAGE="" ORGS="" NAME="" DRY=0 YES=0 CMD=run
 
 while [ $# -gt 0 ]; do
@@ -42,7 +44,21 @@ done
 die() { echo "first-install: $*" >&2; exit 1; }
 say() { printf '%s\n' "$*"; }
 RECORD="$DIR/.first-install-made"
-digest_re='^[^@[:space:]]+@sha256:[0-9a-f]{64}$'
+
+# FIX-DOCKER6 (R-DOCKER6-D P2-1): EVERY value is checked as a whole, with bash's own regular expression (`[[ =~ ]]`: `^` and `$` are the ends of the whole value, and no class holds a newline), before it is
+# used anywhere; no value is ever pasted into a program text (.env is made by awk from the environment). A path is absolute, clean and made of letters, digits and `._-/`.
+valid() { [[ $2 =~ $1 ]]; }
+clean_path() { # clean_path <name> <value>
+	valid '^/[A-Za-z0-9._/-]+$' "$2" || die "$1 must be an absolute path of letters, digits and . _ - / only"
+	case "$2" in */ | *//* | */./* | */../* | */. | */..) die "$1 must be a clean path (no //, no . or .. part, no trailing /)" ;; esac
+}
+clean_path --dir "$DIR"
+clean_path --data "$DATA"
+valid '^[a-z_][a-z0-9_-]{0,31}$' "$DUSER" || die "--daemon-user must be a plain user name (lower-case letters, digits, _ and -)"
+image_re='^[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}$'
+SOCKDIR=/run/cirak-ws-sock
+TMPFILES=/etc/tmpfiles.d/cirak-ws.conf
+PROFILE=/etc/apparmor.d/usr.bin.rootlesskit
 
 [ "$(id -u)" != 0 ] || die "do not run this as root: it uses sudo for the steps that need it, and the files it writes for you stay yours"
 command -v sudo >/dev/null 2>&1 || die "sudo is needed for the steps that change the system"
@@ -59,9 +75,22 @@ record() { printf '%s\n' "$*" >> "$RECORD"; }
 
 if [ "$CMD" = undo ]; then
 	[ -f "$RECORD" ] || die "nothing to undo: $RECORD does not exist (this script has made nothing here)"
+	# FIX-DOCKER6 (R-DOCKER6-D P2-2): the record is a file in a directory, so it is trusted for nothing. Every line must be EXACTLY a kind and a path this script writes (its own fixed paths, the
+	# directory and the tree it was told, the user it was told) with no other field; one line that is not refuses the whole record, before the question and before anything is removed.
+	while read -r kind value extra || [ -n "$kind" ]; do
+		[ -z "$extra" ] || die "refused: $RECORD has a line with more than a kind and a path; nothing was changed"
+		case "$kind $value" in
+		"file $DIR/.env" | "file $DIR/workspaces.json" | "tmpfiles $TMPFILES" | "apparmor $PROFILE" | "tree $DATA" | "user $DUSER") ;;
+		*) die "refused: $RECORD names something this script does not write ($kind $value); it is not trusted and nothing was changed" ;;
+		esac
+		kind="" value="" extra=""
+	done < "$RECORD"
 	say "This removes ONLY what this script wrote down that it made:"
 	sed 's/^/  /' "$RECORD"
 	say "Packages are not removed, nor anything that was there before. A tree is removed only if it is empty."
+	if grep -q '^user ' "$RECORD"; then
+		say "Removing the user runs userdel -r: it removes the home of the user $DUSER, with every workspace image and volume of its rootless daemon (they are not copied anywhere)."
+	fi
 	ask || { say "Nothing was changed."; exit 1; }
 	while read -r kind value; do
 		case "$kind" in
@@ -70,6 +99,7 @@ if [ "$CMD" = undo ]; then
 		tree) sudo rmdir -- "$value" 2>/dev/null || say "  left $value: it is not empty" ;;
 		user)
 			sudo loginctl disable-linger "$value" || true
+			if uid="$(id -u "$value" 2>/dev/null)"; then sudo systemctl stop "user@$uid.service" || true; fi
 			sudo userdel -r "$value" || say "  left the user $value"
 			;;
 		esac
@@ -81,10 +111,10 @@ fi
 
 # ---- the values and the checks, before anything is changed
 [ -n "$IMAGE" ] && [ -n "$WSIMAGE" ] && [ -n "$ORGS" ] && [ -n "$NAME" ] || die "give --image, --workspace-image, --orgs and --name (see the top of this script)"
-printf '%s\n' "$IMAGE" | grep -Eq "$digest_re" || die "--image must be pinned by digest: NAME@sha256:<64 hex>"
-printf '%s\n' "$WSIMAGE" | grep -Eq "$digest_re" || die "--workspace-image must be pinned by digest: NAME@sha256:<64 hex>"
-printf '%s\n' "$ORGS" | grep -Eq '^[a-z0-9][a-z0-9-]*(,[a-z0-9][a-z0-9-]*)*$' || die "--orgs must be lower-case GitHub names, comma separated"
-printf '%s\n' "$NAME" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9-]{0,38}$' || die "--name must be letters, digits and hyphens (at most 39)"
+valid "$image_re" "$IMAGE" || die "--image must be pinned by digest: NAME@sha256:<64 hex>, the name of lower-case letters, digits and . _ : / - (it starts with a letter or digit)"
+valid "$image_re" "$WSIMAGE" || die "--workspace-image must be pinned by digest: NAME@sha256:<64 hex>, the name of lower-case letters, digits and . _ : / - (it starts with a letter or digit)"
+valid '^[a-z0-9][a-z0-9-]*(,[a-z0-9][a-z0-9-]*)*$' "$ORGS" || die "--orgs must be lower-case GitHub names, comma separated"
+valid '^[A-Za-z0-9][A-Za-z0-9-]{0,38}$' "$NAME" || die "--name must be letters, digits and hyphens (at most 39)"
 for f in compose.filtered.yaml compose.workspaces.yaml .env.example; do
 	[ -f "$DIR/$f" ] || die "$f is not in $DIR: download it from the repository's deploy/cirak-container first (the README says how)"
 done
@@ -103,14 +133,12 @@ docker compose version >/dev/null 2>&1 || die "docker compose is needed"
 NEED_PKG=0 NEED_USER=0 NEED_PROFILE=0 NEED_LINGER=0 NEED_TMPFILES=0 NEED_DAEMON=0 NEED_TREE=0 NEED_TPL=0 NEED_ENV=0
 dpkg-query -W -f='${Status}\n' docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl >/dev/null 2>&1 || NEED_PKG=1
 have_user || NEED_USER=1
-PROFILE=/etc/apparmor.d/usr.bin.rootlesskit
 case "$OSID" in
 ubuntu:24.* | ubuntu:25.* | ubuntu:26.*)
 	if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ] && [ ! -e "$PROFILE" ]; then NEED_PROFILE=1; fi
 	;;
 esac
 loginctl show-user "$DUSER" -p Linger 2>/dev/null | grep -q 'Linger=yes' || NEED_LINGER=1
-TMPFILES=/etc/tmpfiles.d/cirak-ws.conf
 [ -e "$TMPFILES" ] || NEED_TMPFILES=1
 sudo test -S "$SOCKDIR/docker.sock" 2>/dev/null || NEED_DAEMON=1
 [ -d "$DATA" ] || NEED_TREE=1
@@ -126,7 +154,8 @@ step "$NEED_PKG" "install the packages docker-ce-rootless-extras uidmap dbus-use
 step "$NEED_USER" "make the user $DUSER (its own, for the rootless daemon; it owns nothing else)" "the user $DUSER"
 if [ "$NEED_PROFILE" = 1 ]; then
 	say "  - Ubuntu 24.04 stops unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_userns=1), which a rootless daemon needs. This script does NOT change that setting. With your yes it"
-	say "    installs ONE narrow AppArmor profile for /usr/bin/rootlesskit ($PROFILE), the way Docker's rootless guide does, and loads it"
+	say "    installs ONE narrow AppArmor profile for /usr/bin/rootlesskit ($PROFILE), the way Docker's rootless guide does, and loads it. Narrow by path, but in effect it lets whatever runs under rootlesskit"
+	say "    (rootlesskit runs any program it is given, for any local user who may execute it) create user namespaces, which is what the setting stops for everybody else"
 fi
 step "$NEED_LINGER" "keep $DUSER's services running without a login (lingering)" "lingering for $DUSER"
 step "$NEED_TMPFILES" "make the socket directory $SOCKDIR at every boot (a file in /etc/tmpfiles.d), owned by $DUSER, mode 0750" "the socket directory"
@@ -198,14 +227,19 @@ if [ "$NEED_TPL" = 1 ]; then
 	record "file $DIR/workspaces.json"
 fi
 if [ "$NEED_ENV" = 1 ]; then
-	sed -e "s#^CIRAK_IMAGE=.*#CIRAK_IMAGE=$IMAGE#" \
-		-e "s#^CIRAK_PRINCIPAL=.*#CIRAK_PRINCIPAL=$NAME#" \
-		-e "s#^CIRAK_REMOTE_ALLOW=.*#CIRAK_REMOTE_ALLOW=$ORGS#" \
-		-e "s#^CIRAK_DATA=.*#CIRAK_DATA=$DATA#" \
-		-e "s#^CIRAK_WS_SOCKET_DIR=.*#CIRAK_WS_SOCKET_DIR=$SOCKDIR#" \
-		-e "s#^CIRAK_WS_SOCKET_GID=.*#CIRAK_WS_SOCKET_GID=$DGID#" \
-		-e "s#^\# CIRAK_WORKSPACES_FILE=.*#CIRAK_WORKSPACES_FILE=$DIR/workspaces.json#" \
-		-e "s#^\# CIRAK_DAEMON_UID=.*#CIRAK_DAEMON_UID=$DUID#" "$DIR/.env.example" > "$DIR/.env"
+	# the values reach awk through the environment (ENVIRON), never through its program text, and awk does not interpret what it reads from there
+	FI_CIRAK_IMAGE="$IMAGE" FI_CIRAK_PRINCIPAL="$NAME" FI_CIRAK_REMOTE_ALLOW="$ORGS" FI_CIRAK_DATA="$DATA" FI_CIRAK_WS_SOCKET_DIR="$SOCKDIR" FI_CIRAK_WS_SOCKET_GID="$DGID" \
+		FI_CIRAK_WORKSPACES_FILE="$DIR/workspaces.json" FI_CIRAK_DAEMON_UID="$DUID" awk '
+		BEGIN {
+			n = split("CIRAK_IMAGE CIRAK_PRINCIPAL CIRAK_REMOTE_ALLOW CIRAK_DATA CIRAK_WS_SOCKET_DIR CIRAK_WS_SOCKET_GID", set, " ")
+			m = split("CIRAK_WORKSPACES_FILE CIRAK_DAEMON_UID", unc, " ")
+		}
+		{
+			out = $0
+			for (i = 1; i <= n; i++) if (index($0, set[i] "=") == 1) out = set[i] "=" ENVIRON["FI_" set[i]]
+			for (i = 1; i <= m; i++) if (index($0, "# " unc[i] "=") == 1) out = unc[i] "=" ENVIRON["FI_" unc[i]]
+			print out
+		}' "$DIR/.env.example" > "$DIR/.env"
 	record "file $DIR/.env"
 else
 	say ".env is already there and is left as it is: check that it names $DUSER's uid ($DUID) and group ($DGID), $SOCKDIR and $DATA"
