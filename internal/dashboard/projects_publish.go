@@ -44,21 +44,11 @@ type PublishedRow struct {
 const (
 	pubSaidText = "Publishing lets Chat publish an agent's branch to the project's own GitHub repository, as a branch the Bridge names itself (<type>/cirak-<workspace>, as <type>/cirak-<workspace>-<agent> when the workspace has several agents), and open a draft pull request for it when Chat asks; never main, never by force, and the merge stays yours. " +
 		"A pushed branch runs the repository's CI before a person has read it: a repository whose CI holds secrets needs an environment with required reviewers at GitHub first. A public repository needs its own explicit yes, project by project."
-	pubTokenText = "The publishing token is its own entry and never a profile's login. Paste a fine-grained token scoped to ONE repository, with Contents and Pull requests read and write and nothing else, and say when it expires. The value is never shown again, logged or sent back; the Bridge keeps it in its own file."
 	pubGuardText = "A program that runs agents may run as the same user as this Bridge, and then it can read the token file. Switching on is allowed only when BOTH of these are true. The Bridge cannot check either of them. " +
 		"An agent that reads the token can still write the other branches of that one repository."
 	pubForgetText = "Forget this branch: the Bridge stops calling the branch its own. The branch on GitHub is not touched; delete it at GitHub yourself if you mean to publish under that name again, or the Bridge refuses the name."
 	pubPublicText = "This repository is public, or I do not know: publish to it anyway. (A branch is read by everyone the moment it is pushed.)"
 )
-
-type pubListView struct {
-	Intro, TokenIntro, GuardText string
-	StateText, TokenText         string
-	On, SameUser, ShowGuard      bool
-	TokenSet                     bool
-	FormOn                       bool
-	Problem                      bool
-}
 
 type pubOneView struct {
 	Intro, ForgetText, PublicText string
@@ -76,37 +66,6 @@ type pubRowView struct {
 	WhenISO                        string // RFC 3339 when the record's time is one: the reader's own zone is written by dashboard-time.js
 	Branch                         string
 	Pending                        bool
-}
-
-func pubListViewOf(p *PublishPage, formOn bool) *pubListView {
-	if p == nil {
-		return nil
-	}
-	v := &pubListView{Intro: pubSaidText, TokenIntro: pubTokenText, GuardText: pubGuardText, On: p.OperatorOn, SameUser: p.SameUser, TokenSet: p.TokenSet, FormOn: formOn && !p.Problem, Problem: p.Problem}
-	v.ShowGuard = p.SameUser && !p.OperatorOn
-	switch {
-	case p.Problem:
-		v.StateText = "The state of publishing could not be read just now. Nothing was changed."
-	case p.OperatorOn:
-		v.StateText = "Publishing is switched on for this Bridge. Each project has its own switch, off until you turn it on."
-	default:
-		v.StateText = "Publishing is switched off for this Bridge."
-	}
-	switch {
-	case p.TokenNotRegular:
-		v.TokenText = "Something that is not a plain file (a link, a directory) is where the token file belongs. The Bridge never writes through it: remove it on the host, then save the token here."
-	case p.TokenUnusable:
-		v.TokenText = "A token file is there but the Bridge will not use it (its owner, its permissions or a link are not as they must be). Save the token again below: that writes the file afresh."
-	case p.TokenSet && p.TokenExpired:
-		v.TokenText = "A token is set and it expired on " + capText(p.TokenExpires, 10) + ": GitHub no longer accepts it. Replace it."
-	case p.TokenSet && p.TokenExpires != "":
-		v.TokenText = "A token is set; it expires on " + capText(p.TokenExpires, 10) + "."
-	case p.TokenSet:
-		v.TokenText = "A token is set; no expiry was said."
-	default:
-		v.TokenText = "Not set up yet: no token is set. Enter it below (it is written, never shown); nothing can be published until you do."
-	}
-	return v
 }
 
 func pubOneViewOf(project string, p *ProjectPublish, op *PublishPage, formOn bool) *pubOneView {
@@ -171,35 +130,6 @@ func init() {
 
 // pubTemplates is parsed into the page template: "pubListCard" and "pubOneCard".
 var pubTemplates = strings.Join([]string{
-	`{{define "pubListCard"}}{{with .Pub}}<div class="card" id="pub-card">
-<h2>Publishing</h2>
-<p class="label">{{.Intro}}</p>
-<p id="pub-state">{{.StateText}}</p>
-<p id="pub-token-state">{{.TokenText}}</p>
-{{if .FormOn}}<form id="pub-token-form" class="pform" action="/publish/token" method="post">
-<fieldset>
-<legend>The publishing token (write-only)</legend>
-<p class="label">{{.TokenIntro}}</p>
-<div class="field"><label for="pub-token">Fine-grained token</label><input id="pub-token" name="value" type="password" autocomplete="off" spellcheck="false" class="input"></div>
-<div class="field"><label for="pub-expires">Expires on (YYYY-MM-DD)</label><input id="pub-expires" name="expires" type="text" inputmode="numeric" placeholder="2027-01-31" autocomplete="off" class="input"></div>
-<p><button class="btn btn--primary" type="submit" id="pub-token-go" hidden>Save the token</button>{{if .TokenSet}} <button class="btn" type="button" id="pub-token-clear" hidden>Remove the token</button>{{end}}</p>
-</fieldset>
-</form>
-<form id="pub-op-form" class="pform" action="/publish/switch" method="post" data-on="{{if .On}}1{{else}}0{{end}}">
-<fieldset>
-<legend>{{if .On}}Publishing is on{{else}}Publishing is off{{end}}</legend>
-{{if .ShowGuard}}<p class="label">{{.GuardText}}</p>
-<div class="field"><label><input id="pub-one-repo" type="checkbox"> The token is a fine-grained token scoped to one repository.</label></div>
-<div class="field"><label><input id="pub-ruleset" type="checkbox"> <code>main</code> of that repository is protected by a ruleset.</label></div>
-{{end}}<p><button class="btn btn--primary" type="submit" id="pub-op-go" hidden>{{if .On}}Switch publishing off{{else}}Switch publishing on{{end}}</button></p>
-</fieldset>
-</form>
-<p class="label" id="pub-result" role="status" aria-live="polite"></p>
-<noscript><p class="label">The forms need the page script.</p></noscript>
-{{else}}<p class="label">{{if .Problem}}Nothing can be changed until the state is readable.{{else}}Changing publishing from the console is not switched on (console.projects_socket).{{end}}</p>
-{{end}}</div>
-{{else}}<div class="card"><h2>Publishing</h2><p class="label">Publishing is not switched on for this Bridge (publish.enabled).</p></div>
-{{end}}{{end}}`,
 	`{{define "pubMergeCard"}}{{with .Merge}}<h3 id="pub-merge-h">Merging pull requests from Chat</h3>
 <p class="label">{{.Setting}}</p>
 {{if .Pending}}<ul class="needs" aria-label="Requests that wait for your yes">
