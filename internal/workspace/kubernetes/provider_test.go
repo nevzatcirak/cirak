@@ -760,7 +760,8 @@ func TestTheWorkspacePodHoldsWorkAndClaudeOnTheClaimAndItsPinnedFilesReadOnly(t 
 		mounts[dig(m, "mountPath").(string)] = dig(m, "name").(string) + ":" + sub + ":" + strconv.FormatBool(ro)
 	}
 	want := map[string]string{"/work": "work:work:false", "/home/ws": "home::false", "/home/ws/.claude": "work:claude:false",
-		"/home/ws/.claude/settings.json": "settings:settings.json:true", docker.GitConfigPath: "settings:gitconfig:true"}
+		"/home/ws/.claude/settings.json": "settings:settings.json:true", docker.GitConfigPath: "settings:gitconfig:true",
+		HistoryDir: "work::true"} // K8S-7a: the whole claim again, read-only, for the Bridge's reads of the history
 	for k, v := range want {
 		if mounts[k] != v {
 			t.Errorf("mount %s is %q, want %q (all: %v)", k, mounts[k], v, mounts)

@@ -23,7 +23,9 @@ import (
 // error once expired (A1.3). The absolute time is in the title.
 type topBadge struct {
 	Text, Class, Title string
-	Soon               bool
+	// Left (CONSOLE-LIVE-28) is the time the token has left in words for Settings: "27 days left", "5 hours left", "52 minutes left", "Expired".
+	Left string
+	Soon bool
 }
 
 // expiryBadge turns the token's expiry into the badge text.
@@ -33,11 +35,17 @@ func expiryBadge(now, expires time.Time) topBadge {
 	b := topBadge{Title: "Connector token expiry " + fmtTime(expires), Soon: left < 7*24*time.Hour}
 	switch {
 	case left <= 0:
-		b.Text, b.Class = "Token expired", chipClass("error")
+		b.Text, b.Class, b.Left = "Token expired", chipClass("error"), "Expired"
 	case left < time.Hour:
-		b.Text, b.Class = "Token expires in "+strconv.Itoa(int((left+time.Minute-1)/time.Minute))+" min", chipClass("warn")
+		m := int((left + time.Minute - 1) / time.Minute)
+		b.Text, b.Class, b.Left = "Token expires in "+strconv.Itoa(m)+" min", chipClass("warn"), plural(m, "minute", "minutes")+" left"
 	default:
 		b.Text, b.Class = "Token expires in "+tokenLeft(left), chipClass("neutral")
+		if left >= 48*time.Hour {
+			b.Left = plural(int(left/(24*time.Hour)), "day", "days") + " left"
+		} else {
+			b.Left = plural(int(left/time.Hour), "hour", "hours") + " left"
+		}
 	}
 	return b
 }
@@ -79,6 +87,7 @@ func (d *dash) health(ctx context.Context) (Health, error) {
 // mode, the token-expiry badge. A Source that cannot answer just leaves the badge out: the page never fails for it.
 func (d *dash) decorate(ctx context.Context, p *page) {
 	tb := d.topBarFor(ctx, p.Active)
+	p.Initials = tb.Initials
 	p.TopLabel, p.Operator, p.TopBadge, p.Profiles, p.Workspaces, p.Projects, p.Signin = tb.TopLabel, tb.Operator, tb.TopBadge, tb.Profiles, tb.Workspaces, tb.Projects, tb.Signin
 	p.DiskBadge = tb.DiskBadge
 }
@@ -89,6 +98,7 @@ type topBar struct {
 	Active   string // the current item of the main menu; empty: none
 	TopLabel string
 	Operator string
+	Initials string
 	TopBadge *topBadge
 	// DiskBadge is the chip that says the disk holding the workspaces is too full for agents (START-SPACE, task #2505); nil when it is not, or when nothing says so.
 	DiskBadge *topBadge
@@ -119,7 +129,7 @@ func (d *dash) diskBadge() *topBadge {
 }
 
 func (d *dash) topBarFor(ctx context.Context, active string) topBar {
-	tb := topBar{Active: active, TopLabel: d.label, Operator: operatorFrom(ctx), Profiles: d.profiles != nil, Workspaces: d.workspaces != nil, Projects: d.projects != nil, Signin: d.signin != nil && d.signin.InMenu()}
+	tb := topBar{Active: active, TopLabel: d.label, Operator: operatorFrom(ctx), Initials: initialsOf(operatorFrom(ctx)), Profiles: d.profiles != nil, Workspaces: d.workspaces != nil, Projects: d.projects != nil, Signin: d.signin != nil && d.signin.InMenu()}
 	tb.DiskBadge = d.diskBadge()
 	if h, err := d.health(ctx); err == nil && h.TokenExpires != nil {
 		b := expiryBadge(d.now().UTC(), *h.TokenExpires)

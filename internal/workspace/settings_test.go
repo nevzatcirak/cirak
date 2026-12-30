@@ -59,9 +59,9 @@ func TestProviderWordsAreClosed(t *testing.T) {
 			t.Errorf("provider %q accepted", bad)
 		}
 	}
-	// kubernetes is refused until K1 exists, with its own words
+	// kubernetes opened with K8S-6 (task #2660): alone, without its required keys, it is still refused, with its own words (settings_k8s_test.go)
 	_, err := SettingsFromEnv(envOf(map[string]string{envProvider: "kubernetes"}))
-	if err == nil || !strings.Contains(err.Error(), "K1") {
+	if err == nil || !strings.Contains(err.Error(), "required with workspace.provider kubernetes") {
 		t.Errorf("kubernetes: %v", err)
 	}
 }

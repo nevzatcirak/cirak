@@ -1909,7 +1909,7 @@ The schema rejects every other property (no title, pattern, list, `force`, direc
 
 ### ADR-038 W1: workspace templates, `workspaces.json` and configuration keys (host provider only; nothing runs a workspace yet)
 
-- **Keys** (config file; absent means the host provider and changes nothing): `workspace.provider` (`host`, the default; `docker`; `kubernetes` is refused until K1 exists),
+- **Keys** (config file; absent means the host provider and changes nothing): `workspace.provider` (`host`, the default; `docker`; `kubernetes`, which needs `workspace.kubernetes.parts_image` and runs in the cluster with its pod's service account: K8S-6, ADR-038 A16),
   `workspace.templates_file`, `workspace.state_dir`, `workspace.artifact_dir` (absolute clean paths), `workspace.docker.host` (`unix://` and an absolute clean socket path, never
   `/var/run/docker.sock` or `/run/docker.sock`, and only with `docker`). `docker` needs the other four. A key that is set is checked whatever the provider. **The Docker provider
   did not exist at W1 (a complete `docker` configuration is refused at startup and by `cirak config check` as built at W1); since WIRE-1a (task #1508) one that passes every check is accepted** (see the WIRE-1a note below).
