@@ -92,41 +92,65 @@ func (s *Server) withPerson(ctx context.Context) context.Context {
 	return access.WithPerson(ctx, s.requestPerson(ctx))
 }
 
+// sessionPlace is what is known of where a session lives. "Not known" is not "in no project": a lookup that failed, a discovery that was short or a session it did not list says nothing
+// of the session, and a session of bob's project must not fall to the fixed owner because the lookup came back empty (R2638-D P2-1).
+type sessionPlace int
+
+const (
+	placeUnknown     sessionPlace = iota // the lookup failed, the discovery was short, or the session is not listed: refuse everybody but the owner of record
+	placeInNoProject                     // the session's own view says it is in no project: the fixed owner's
+	placeInProject                       // the view names the project
+)
+
 // seesSessionID says person may use the session (its qualified id) on row. A session has the owner it was recorded with (none today: the native harnesses keep no Bridge record), and with
-// DeriveSessionOwners the owner of the project it lives in (ADR-044 P2 part 2, DQ-P2-1); a session that is in no project is the fixed owner's. True when no Owners are set.
+// DeriveSessionOwners the owner of the project it lives in (ADR-044 P2 part 2, DQ-P2-1); a session whose view says it is in no project is the fixed owner's; **a session whose place is not
+// known is nobody's** (it fails closed, the fixed owner too). True when no Owners are set.
 func (s *Server) seesSessionID(ctx context.Context, person, qualified string, row access.Row) bool {
 	if s.Owners == nil {
 		return true
 	}
 	own := s.Owners(access.KindSession, qualified)
 	if own == "" && s.DeriveSessionOwners {
-		if project, ok := s.sessionProject(ctx, qualified); ok {
+		project, st := s.sessionPlaceOf(ctx, qualified)
+		switch st {
+		case placeInProject:
 			own = s.Owners(access.KindProject, project)
+		case placeInNoProject: // the fixed owner's: own stays ""
+		default:
+			return false
 		}
 	}
 	return access.Visible(person, own, row)
 }
 
-// sessionProject is the project a session lives in, by its qualified id: the test's seam, else what discovery says (a view that carries a project place).
-func (s *Server) sessionProject(ctx context.Context, qualified string) (string, bool) {
+// sessionPlaceOf is where a session lives, by its qualified id: the test's seam, else what discovery says.
+func (s *Server) sessionPlaceOf(ctx context.Context, qualified string) (string, sessionPlace) {
 	if s.projectOfSession != nil {
 		return s.projectOfSession(ctx, qualified)
 	}
-	views, _, err := s.discoverParts(ctx)
-	if err != nil {
-		return "", false
-	}
-	return projectIn(views, qualified)
+	views, unavailable, err := s.discoverParts(ctx)
+	return placeIn(views, unavailable, err, qualified)
 }
 
-// projectIn is the project place of the one session of that id among the views.
-func projectIn(views []Session, qualified string) (string, bool) {
-	for _, v := range views {
-		if v.SessionID == qualified && v.Project != nil && v.Project.Name != "" {
-			return v.Project.Name, true
-		}
+// placeIn reads the place of the one session of that id from a discovery. A session whose view names a project is in it, short discovery or not (the view says it). A session that is not
+// listed, or any answer of a discovery that failed or left a part out, is not known; only a listed session with no project, in a discovery that was whole, is in no project.
+func placeIn(views []Session, unavailable []Unavailable, err error, qualified string) (string, sessionPlace) {
+	if err != nil {
+		return "", placeUnknown
 	}
-	return "", false
+	for _, v := range views {
+		if v.SessionID != qualified {
+			continue
+		}
+		if v.Project != nil && v.Project.Name != "" {
+			return v.Project.Name, placeInProject
+		}
+		if len(unavailable) > 0 {
+			return "", placeUnknown
+		}
+		return "", placeInNoProject
+	}
+	return "", placeUnknown
 }
 
 // seesView is seesSessionID for a session whose view is at hand: the project's place is read off the view, so a list asks nothing more than before.

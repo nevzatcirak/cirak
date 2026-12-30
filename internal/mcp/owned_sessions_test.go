@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -15,16 +16,18 @@ func sessionsServer(t *testing.T) *Server {
 	s.Projects = &ProjectsConfig{Registry: held}
 	s.Owners = OwnersWith(s.Owners, held, nil)
 	s.DeriveSessionOwners = true
-	s.projectOfSession = func(_ context.Context, qualified string) (string, bool) {
+	s.projectOfSession = func(_ context.Context, qualified string) (string, sessionPlace) {
 		switch qualified {
 		case "claudecode:in-hers":
-			return "hers", true
+			return "hers", placeInProject
 		case "claudecode:in-his":
-			return "his", true
+			return "his", placeInProject
 		case "claudecode:in-plain":
-			return "plain", true
+			return "plain", placeInProject
+		case "claudecode:unknown":
+			return "", placeUnknown // discovery failed or was short: it is not known where this session lives
 		}
-		return "", false // a root: no project
+		return "", placeInNoProject // a root: the view says it is in no project
 	}
 	return s
 }
@@ -104,15 +107,15 @@ func TestAListOfSessionsHoldsThoseOfTheProjectsOfThePerson(t *testing.T) {
 	}
 }
 
-// Without the test's seam the project of a session is what discovery says: a native session of the rig lives in no project, so it is the fixed owner's, and the lookup answers "none".
-func TestTheProjectOfASessionComesFromDiscoveryWhenNoSeamIsSet(t *testing.T) {
+// Without the test's seam the place of a session is what discovery says: a session that discovery does not list is not known (R2638-D P2-1), so it is nobody's, the fixed owner's too.
+func TestAnUnlistedSessionIsNotKnownWhenNoSeamIsSet(t *testing.T) {
 	s, _ := ownedServer(t)
 	s.DeriveSessionOwners = true
-	if p, ok := s.sessionProject(context.Background(), "opencode:ses_c"); ok || p != "" {
-		t.Errorf("sessionProject = %q, %v", p, ok)
+	if p, st := s.sessionPlaceOf(context.Background(), "opencode:ses_c"); st != placeUnknown || p != "" {
+		t.Errorf("sessionPlaceOf = %q, %v", p, st)
 	}
-	if !s.seesSessionID(context.Background(), "default", "opencode:ses_c", access.RowActStart) {
-		t.Error("a session in no project is not the fixed owner's")
+	if s.seesSessionID(context.Background(), "default", "opencode:ses_c", access.RowActStart) {
+		t.Error("a session that is not known is the fixed owner's")
 	}
 }
 
@@ -144,16 +147,79 @@ func TestTheDashboardSourceAsksTheSameQuestionOfASessionById(t *testing.T) {
 	}
 }
 
-// The lookup matches the session's own id: a view of another session that has a project place is not the answer.
-func TestTheLookupMatchesTheSessionsOwnId(t *testing.T) {
+// The lookup matches the session's own id: a view of another session that has a project place is not the answer, a session whose view says no project is "in no project", and one that is
+// not listed (or any short or failed discovery) is "not known": never the same as "in no project".
+func TestTheLookupMatchesTheSessionsOwnIdAndTellsNoProjectFromNotKnown(t *testing.T) {
 	views := []Session{{SessionID: "claudecode:other", Project: &ProjectPlace{Name: "hers"}}, {SessionID: "claudecode:mine"}, {SessionID: "claudecode:placed", Project: &ProjectPlace{Name: "his"}}}
-	if p, ok := projectIn(views, "claudecode:mine"); ok {
-		t.Errorf("a session with no place was given the project %q", p)
+	if p, st := placeIn(views, nil, nil, "claudecode:mine"); st != placeInNoProject || p != "" {
+		t.Errorf("a session with no place: %q, %v", p, st)
 	}
-	if p, ok := projectIn(views, "claudecode:placed"); !ok || p != "his" {
-		t.Errorf("projectIn = %q, %v", p, ok)
+	if p, st := placeIn(views, nil, nil, "claudecode:placed"); st != placeInProject || p != "his" {
+		t.Errorf("placeIn = %q, %v", p, st)
 	}
-	if _, ok := projectIn(views, "claudecode:absent"); ok {
-		t.Error("an absent session was placed")
+	if _, st := placeIn(views, nil, nil, "claudecode:absent"); st != placeUnknown {
+		t.Errorf("an absent session: %v", st)
+	}
+	// a short discovery: even a session that is listed with no project is not known to be in none (the part that would place it may be the one that is missing)
+	for name, c := range map[string]struct {
+		un  []Unavailable
+		err error
+	}{"a part unavailable": {un: []Unavailable{{Part: PartOpenCodeSessions, Reason: WhyPartial}}}, "an error": {err: errors.New("more than 1000")}} {
+		if _, st := placeIn(views, c.un, c.err, "claudecode:mine"); st != placeUnknown {
+			t.Errorf("%s: a listed session with no project is %v, want not known", name, st)
+		}
+	}
+	// a session that is placed in a project is placed even when a part is missing: the view says it
+	if p, st := placeIn(views, []Unavailable{{Part: PartOpenCodeSessions, Reason: WhyPartial}}, nil, "claudecode:placed"); st != placeInProject || p != "his" {
+		t.Errorf("a placed session in a short discovery: %q, %v", p, st)
+	}
+}
+
+// R2638-D P2-1: a lookup that finds nothing because discovery failed or was short is NOT "the session is in no project". Bob's session is then refused to everybody but its owner of record;
+// the administrator (the fixed owner) gets none of the rows the table refuses it on bob's things (conversation, send), and not even the state row.
+func TestAFailedOrShortLookupNeverGivesASessionToTheFixedOwner(t *testing.T) {
+	s := sessionsServer(t)
+	ctx := context.Background()
+	for _, row := range []access.Row{access.RowSeeState, access.RowSeeConversation, access.RowActStart} {
+		for _, person := range []string{"default", "alice", "bob"} {
+			if s.seesSessionID(ctx, person, "claudecode:unknown", row) {
+				t.Errorf("%s on a session whose place is not known, %s: yes", person, row)
+			}
+		}
+	}
+	// a session in no project (the view says so) is the fixed owner's, still
+	if !s.seesSessionID(ctx, "default", "claudecode:elsewhere", access.RowActStart) || s.seesSessionID(ctx, "alice", "claudecode:elsewhere", access.RowSeeState) {
+		t.Error("a session in no project is no longer the fixed owner's alone")
+	}
+	// a recorded owner of the session is the owner of record whatever the lookup says
+	own := s.Owners
+	s.Owners = func(k access.Kind, id string) string {
+		if k == access.KindSession && id == "claudecode:unknown" {
+			return "alice"
+		}
+		return own(k, id)
+	}
+	if !s.seesSessionID(ctx, "alice", "claudecode:unknown", access.RowActStart) || s.seesSessionID(ctx, "bob", "claudecode:unknown", access.RowSeeState) {
+		t.Error("the owner of record is not the answer when the place is not known")
+	}
+}
+
+// R2638-D P3-1: the confirm id is asked of the same owner as the session id.
+func TestTheConfirmSessionIdIsAskedOfTheOwnerOfItsProjectToo(t *testing.T) {
+	s := sessionsServer(t)
+	ctx := access.WithPerson(context.Background(), "alice")
+	asPerson(t, "alice")
+	for _, tool := range []string{"close_session", "archive_session", "send_prompt"} {
+		if err := s.ownedCall(ctx, tool, args{SessionID: "claudecode:in-hers", ConfirmSessionID: "claudecode:in-hers"}); err != nil {
+			t.Errorf("%s: both her own: %v", tool, err)
+		}
+		err := s.ownedCall(ctx, tool, args{SessionID: "claudecode:in-hers", ConfirmSessionID: "claudecode:in-his"})
+		if err == nil || !strings.Contains(err.Error(), "session not authorized") {
+			t.Errorf("%s: her session, his confirm id: %v", tool, err)
+		}
+		// and the fixed owner's own ids, a confirm id of his project's session: refused to the administrator on a row it has not
+		if err := s.ownedCall(access.WithPerson(context.Background(), "default"), tool, args{SessionID: "claudecode:elsewhere", ConfirmSessionID: "claudecode:in-his"}); err == nil {
+			t.Errorf("%s: the fixed owner confirms a session of bob's project: no error", tool)
+		}
 	}
 }
