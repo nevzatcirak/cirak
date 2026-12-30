@@ -6,11 +6,11 @@
   var H = { 'Content-Type': 'application/json', 'X-Cirak-Console-Action': '1' };
   var WHY = {
     same_user_unstated: 'Both statements are needed here.',
-    classic_token: 'That is a classic token: it reaches every repository of its owner. Make a fine-grained token for one repository.',
+    classic_token: 'That is a classic token: it reaches every repository of its owner. Make a fine-grained token and choose your projects.',
     bad_token: 'That is not a fine-grained token (it starts with github_pat_).',
     bad_expiry: 'The expiry must be a date after today and within a year, as YYYY-MM-DD.',
-    no_store: 'This Bridge has no file to keep the token in (publish.credential_file).',
-    publish_disabled: 'Publishing is not switched on for this Bridge (publish.enabled).',
+    no_store: 'This Bridge has no place to keep the key.',
+    publish_disabled: 'Publishing is not switched on for this Bridge.',
     project_unknown: 'The Bridge no longer knows this project.',
     not_recorded: 'The Bridge has no record of that branch.',
     busy: 'A publication of this project is running. Try again in a moment.',
@@ -23,15 +23,16 @@
     return 'Refused (' + st + (/^[a-z][a-z0-9_]{0,40}$/.test(r) ? ', ' + r : '') + ').';
   }
   var busy = false;
-  function post(url, payload, out, ok) {
+  function post(url, payload, out, ok, nx, undo) {
     if (busy) { return; }
     busy = true;
     out.textContent = 'Working...';
     fetch(url, { method: 'POST', headers: H, body: payload, credentials: 'same-origin', redirect: 'error' }).then(function (r) {
       return r.text().then(function (t) { var b = null; try { b = JSON.parse(t); } catch (e) { b = null; } return { ok: r.ok, status: r.status, body: b }; });
     }).then(function (res) {
-      if (res.ok) { out.textContent = ok; setTimeout(function () { window.location.reload(); }, 1500); return; }
+      if (res.ok) { out.textContent = ok; if (nx) { show('pub-back'); } else { setTimeout(function () { window.location.reload(); }, 1500); } return; }
       out.textContent = why(res.status, res.body) + ' Nothing was changed.';
+      if (undo) { undo(); }
     }).catch(function () {
       out.textContent = 'The console did not answer. Nothing was changed.';
     }).then(function () { busy = false; });
@@ -47,23 +48,23 @@
       if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(e)) { res.textContent = WHY.bad_expiry + ' Nothing was changed.'; return; }
       var body = JSON.stringify({ action: 'set', value: v, expires: e });
       tok.value = '';
-      post('/publish/token', body, res, 'The token is saved. It is not shown again.');
+      post('/publish/token', body, res, 'The key is saved. It is not shown again.', tf.getAttribute('data-next'));
     });
     var cl = show('pub-token-clear');
-    if (cl) { cl.addEventListener('click', function () { post('/publish/token', '{"action":"clear"}', res, 'The token is removed.'); }); }
+    if (cl) { cl.addEventListener('click', function () { post('/publish/token', '{"action":"clear"}', res, 'The key is removed.', tf.getAttribute('data-next')); }); }
   }
   if (res && of && d.getElementById('pub-op-go')) {
     show('pub-op-go');
     of.addEventListener('submit', function (ev) {
       ev.preventDefault();
-      if (of.getAttribute('data-on') === '1') { post('/publish/switch', '{"on":false}', res, 'Publishing is off.'); return; }
+      if (of.getAttribute('data-on') === '1') { post('/publish/switch', '{"on":false}', res, 'Publishing is off.', of.getAttribute('data-next')); return; }
       var a = d.getElementById('pub-one-repo'), b = d.getElementById('pub-ruleset');
       if (a || b) {
         if (!a || !b || !a.checked || !b.checked) { res.textContent = 'Tick both statements first. Nothing was changed.'; return; }
-        post('/publish/switch', '{"on":true,"one_repository":true,"main_ruleset":true}', res, 'Publishing is on.');
+        post('/publish/switch', '{"on":true,"one_repository":true,"main_ruleset":true}', res, 'Publishing is on.', of.getAttribute('data-next'));
         return;
       }
-      post('/publish/switch', '{"on":true}', res, 'Publishing is on.');
+      post('/publish/switch', '{"on":true}', res, 'Publishing is on.', of.getAttribute('data-next'));
     });
   }
   var pr = d.getElementById('pub-proj-result'), pf = d.getElementById('pub-proj-form');
@@ -74,8 +75,32 @@
       ev.preventDefault();
       var url = '/projects/' + pn + '/publish', c = d.getElementById('pub-public');
       if (pf.getAttribute('data-on') === '1') { post(url, '{"on":false}', pr, 'Publishing is off for this project.'); return; }
-      post(url, c && c.checked ? '{"on":true,"public_ok":true}' : '{"on":true}', pr, 'Publishing is on for this project.');
+      post(url, c && c.checked ? '{"on":true,"public_ok":true}' : '{"on":true}', pr, 'Publishing is on for this project.', pf.getAttribute('data-next'));
     });
+  }
+  for (var k = 0; res && k < 200; k++) {
+    var sw = d.getElementById('pub-sw-' + k);
+    if (!sw) { break; }
+    (function (c) {
+      var n = c.getAttribute('data-pubsw') || '';
+      if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(n)) { return; }
+      c.addEventListener('change', function () {
+        var on = !!c.checked;
+        post('/projects/' + n + '/publish', on ? '{"on":true}' : '{"on":false}', res, on ? 'Agents may publish ' + n + '.' : 'Agents may not publish ' + n + '.', null, function () { c.checked = !on; });
+      });
+    }(sw));
+  }
+  for (var y = 0; res && y < 200; y++) {
+    var yc = d.getElementById('pub-yes-' + y);
+    if (!yc) { break; }
+    (function (c) {
+      var n = c.getAttribute('data-pubyes') || '';
+      if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(n)) { return; }
+      c.addEventListener('change', function () {
+        var on = !!c.checked;
+        post('/projects/' + n + '/publish', on ? '{"on":true,"public_ok":true}' : '{"on":true}', res, on ? 'Agents may publish ' + n + ', public or not.' : 'The yes for ' + n + ' is taken back.', null, function () { c.checked = !on; });
+      });
+    }(yc));
   }
   var armed = null;
   for (var i = 0; pr && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(pn) && i < 20; i++) {
