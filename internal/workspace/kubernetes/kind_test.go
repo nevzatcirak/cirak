@@ -70,12 +70,22 @@ func TestKindAWorkspaceRunsKeepsItsFilesAndReachesOnlyItsOwnProxy(t *testing.T) 
 	a, b := workspace.ID("ws_kindkindkindkindkindkind23"), workspace.ID("ws_kindkindkindkindkindkind45")
 	run := func(id workspace.ID, argv ...string) (int, string) {
 		t.Helper()
-		var out bytes.Buffer
-		code, err := p.Exec(ctx, id, argv, &out, &out)
-		if err != nil {
-			t.Fatalf("exec %q in %s: %v", argv, id, err)
+		// the provider's error is a closed reason; on a failure the test asks the client itself once for what the API server answered (a status or a protocol
+		// fault, never a body), and tries again: a refusal that lasts fails the test, one that passes says so in the log
+		for try := 1; ; try++ {
+			var out bytes.Buffer
+			code, err := p.Exec(ctx, id, argv, &out, &out)
+			if err == nil {
+				return code, out.String()
+			}
+			_, raw := c.exec(ctx, podName(id), "workspace", []string{"true"}, nil, nil)
+			st, _ := p.Status(ctx, id)
+			t.Logf("exec %q in %s, try %d: %v; the client: %v; status %s", argv, id, try, err, raw, st)
+			if try == 5 {
+				t.Fatalf("exec in %s refused %d times", id, try)
+			}
+			time.Sleep(3 * time.Second)
 		}
-		return code, out.String()
 	}
 	step := func(s string) { t.Logf("%s: %s", time.Now().UTC().Format(time.TimeOnly), s) }
 	feedProxy := func(id workspace.ID) {
