@@ -83,6 +83,12 @@ func (x *run) attentionLocked(v Execution) string {
 	return ""
 }
 
+// IsTerminal reports whether a state is a final one; AttentionOf is attentionOf for a caller outside the package (the claudecode: wait of the MCP layer, CHAT-TRUTH #2750).
+func IsTerminal(state string) bool { return terminal(state) }
+
+// AttentionOf is the closed attention kind a snapshot needs from the operator, or "".
+func AttentionOf(v Execution) string { return attentionOf(v) }
+
 // WaitExecution waits up to timeout (clamped to MaxWait; a value at or below zero returns the current snapshot at once) for the execution to
 // reach a terminal state (until == WaitTerminal) or to need attention as well (until == WaitAttention), and returns the snapshot and why it
 // returned. A terminal state returns at once with reason terminal; the timeout returns the current snapshot with reason timeout, never a

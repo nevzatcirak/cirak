@@ -5,6 +5,7 @@ import (
 	"embed"
 	"fmt"
 	"github.com/nevzatcirak/cirak/internal/access"
+	"github.com/nevzatcirak/cirak/internal/i18n"
 	"github.com/nevzatcirak/cirak/internal/owner"
 	"net"
 	"net/http"
@@ -100,6 +101,28 @@ func withOperator(ctx context.Context, operator string) context.Context {
 func operatorFrom(ctx context.Context) string {
 	v, _ := ctx.Value(operatorKey{}).(string)
 	return v
+}
+
+// langHeader is the gate's one word for the page's language (LANG-1): "en" or "tr". The gate alone reads the cookie and Accept-Language and writes it; here it is only read, and a value
+// that is not exactly on the closed list is English.
+const langHeader = "X-Cirak-Lang"
+
+type langKey struct{}
+
+func withLang(ctx context.Context, tag string) context.Context {
+	l := i18n.EN
+	if i18n.Known(tag) {
+		l = i18n.Lang(tag)
+	}
+	return context.WithValue(ctx, langKey{}, l)
+}
+
+// langFrom is the language of the request, English where none was set.
+func langFrom(ctx context.Context) i18n.Lang {
+	if l, ok := ctx.Value(langKey{}).(i18n.Lang); ok {
+		return l
+	}
+	return i18n.EN
 }
 
 // requestBound is the per-request context bound of ADR-023 section 4.
@@ -206,7 +229,11 @@ func routes(src Source, opts Options) []Route {
 		{Path: profilesPrefix, Methods: getHead, Handler: d.profilesHandler(true), Prefix: true, Data: true},
 		{Path: settingsRoute, Methods: getHead, Handler: d.settingsHandler(), Data: true},
 		{Path: accountRoute, Methods: getHead, Handler: d.accountHandler(), Data: true},
-		{Path: publishingRoute, Methods: getHead, Handler: d.publishingHandler(), Data: true},
+		{Path: publishingRoute, Methods: getHead, Handler: d.publishingPageHandler("list"), Data: true},
+		{Path: publishingKeyRoute, Methods: getHead, Handler: d.publishingPageHandler("key"), Data: true},
+		{Path: publishingReadKeyRoute, Methods: getHead, Handler: d.publishingPageHandler("readkey"), Data: true},
+		{Path: publishingOnRoute, Methods: getHead, Handler: d.publishingPageHandler("on"), Data: true},
+		{Path: publishingPublicRoute, Methods: getHead, Handler: d.publishingPageHandler("public"), Data: true},
 		{Path: projectsRoute, Methods: getHead, Handler: d.projectsHandler(false), Data: true},
 		{Path: projectsPrefix, Methods: getHead, Handler: d.projectsHandler(true), Prefix: true, Data: true},
 		{Path: workspacesRoute, Methods: getHead, Handler: d.workspacesHandler(false), Data: true},
@@ -329,6 +356,8 @@ func NewHandlerOptions(src Source, allowedHosts []string, opts Options) http.Han
 		ctx, cancel := context.WithTimeout(r.Context(), requestBound)
 		defer cancel()
 		ctx = withOperator(ctx, r.Header.Get(operatorHeader))
+		ctx = withLang(ctx, r.Header.Get(langHeader))
+		w.Header().Add("Vary", "Accept-Language, Cookie")         // a page depends on the language the gate chose from them; Cache-Control: no-store stays
 		ctx = access.WithPerson(ctx, personOf(operatorFrom(ctx))) // ADR-044 P1: the person is decided once, here; the Source below filters by it
 		// D17 Q7: archived sessions are hidden by default, with a filter. The filter is exactly
 		// "archived=1", read here once for every data route; it only asks a Source to include

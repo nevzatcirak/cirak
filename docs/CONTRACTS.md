@@ -124,7 +124,7 @@ would otherwise hold one of the four slots for the whole timeout. The wait adds 
 native session read and a workspace identity check for the authorization before the wait, exactly as `get_execution_status` does, and a client that loops on a standing attention
 pays that per call. The wait holds no session guard and no manager lock, and never blocks `send_prompt` or `interrupt_execution`. If the Bridge is shutting down while a wait is in flight it
 returns the retryable `UPSTREAM_FAILURE` (a read, never `UNKNOWN_OUTCOME`). At most
-4 waits run per server and 1 per execution; an extra wait returns the closed code `BUSY_WAIT` (retryable) and changes nothing. It is authorized
+4 waits run per server for each harness (OpenCode and `claudecode:` waits are counted apart, so up to 8 in all) and 1 per execution; an extra wait returns the closed code `BUSY_WAIT` (retryable) and changes nothing. It is authorized
 like `get_execution_status` before any wait, is not audited (it changes nothing) and is refused for `claudecode:` executions with `INVALID_INPUT`
 until a Claude wait is designed. A Bridge restart loses the execution (`NOT_FOUND`).
 
@@ -1117,7 +1117,7 @@ no child"; weaker than OpenCode's `idle`).
   `permission_relay: false`, `interrupt: "sigint_then_sigterm"`, `active_terminal_control: false`,
   `session_creation: false` with `session_creation_reason` stating the ADR-021 A1/D41 dependency
   (no Claude creation is offered until the single-user mode lands; use an existing `claudecode:`
-  session), `read_only_tools: true`. `models_reason` (optional string, additive; present only in the
+  session), `read_only_tools` (CHAT-TRUTH #2750: THIS session's truth: `false` for a session of a workspace with rights `work`, which writes files and runs commands; also `false` with rights `unknown`, and `capabilities` is then only what every session has), `rights` (`read`, `work`, or `unknown` for a STOPPED workspace whose record or template cannot be read: a stopped workspace is answered from its template's rights, FIX-2767, absent when the session is no workspace's), `capabilities` (this session's tools: `Read`, `Glob`, `Grep`, and with rights `work` also `Edit`, `Write`, `Bash`) and `by_condition` (every case by its condition: `[{when, capabilities}]`). `models_reason` (optional string, additive; present only in the
   single_user mode, absent in the two-user mode): why no model can be selected per prompt. With it the
   block carries no `models` list: single_user passes no `--model` to the CLI (ADR-021 A1, D44 Q3), so the
   model is the CLI's own default for the account and the ADR-030 per-prompt selection is the two-user
@@ -1514,7 +1514,7 @@ history carry the effective pair; the same session can be continued with a diffe
 `claude_off`/`claude_two_user` and nothing starts). The path, the idempotency registry, `create_per_hour` (shared by both
 harnesses: a Claude create counts against the OpenCode ones and the reverse) and the audit line are those above;
 `max_sessions`/`max_total_sessions` count the root-admitted Claude sessions (caps per harness). The one native write is a
-fixed no-tool one-turn bootstrap child with a fresh uuid; the answer adds `profile: "read_only"` and the title is not stored.
+fixed no-tool one-turn bootstrap child with a fresh uuid; the answer adds `profile` (`read_only`; `worker` under a worker root and, since CHAT-TRUTH #2750, in a workspace with rights `work`, which was `read_only` beside `rights: work` before) and `tools` (a comma-separated list of what this session may do: `Read,Glob,Grep`, plus `Edit,Write,Bash` for `worker`) and the title is not stored.
 A definite refusal by the adapter (nothing started: the path or lock check, child capacity, the history store, a uuid
 collision) frees the key and does not cost the hourly unit. Once the bootstrap may have started, any failure, a panic
 included, is `UNKNOWN_OUTCOME` and the key never starts a second bootstrap.

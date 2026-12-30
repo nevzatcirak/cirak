@@ -549,7 +549,7 @@ type overviewView struct {
 func (d *dash) overviewHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		p := page{Title: "Overview - Cirak", Active: "overview", OverviewPage: true}
+		p := page{Title: langFrom(ctx).T("home.title"), Active: "overview", OverviewPage: true}
 		p.RefreshHref = "/"
 		if _, none := d.src.(NullSource); none {
 			p.State = &stateBlock{Class: "state", Heading: "No data source", Text: "No data source is connected."}
