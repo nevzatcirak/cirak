@@ -30,14 +30,17 @@ type RunHandler func(ctx context.Context, ws workspace.ID, deadline time.Duratio
 
 // Agent is the machine half.
 type Agent struct {
-	id      string
-	key     ed25519.PrivateKey
-	p       workspace.Provider
-	run     RunHandler
-	calls   chan struct{} // at most maxAgentCalls calls run at once
-	attachs chan struct{} // and at most maxAgentAttach data streams are opened at once
-	dial    func(ctx context.Context, addr string) (net.Conn, error)
-	pinned  ed25519.PublicKey // the key of the server this machine paired with, or nil
+	id        string
+	key       ed25519.PrivateKey
+	p         workspace.Provider
+	run       RunHandler
+	calls     chan struct{} // at most maxAgentCalls calls run at once
+	attachs   chan struct{} // and at most maxAgentAttach data streams are opened at once
+	dial      func(ctx context.Context, addr string) (net.Conn, error)
+	pinned    ed25519.PublicKey // the key of the server this machine paired with, or nil
+	load      func() Load       // the machine's report: sent after the hello and then on its own beat when set (NODE-N3)
+	loadEvery time.Duration     // how often (a test shortens it); HeartbeatEvery when zero
+	up        func()            // called once the link is up (the hello is sent): the node's Link says "linked"
 }
 
 // NewAgent makes an agent. The provider must be the container one: any other (the host provider, none) is ErrNoContainerRuntime, and the agent never starts.
@@ -105,6 +108,32 @@ func (a *Agent) Serve(ctx context.Context, addr string) error {
 	}
 	if err := send(Frame{T: tHello, Version: Version, Machine: a.id}); err != nil {
 		return err
+	}
+	if a.up != nil {
+		a.up()
+	}
+	if a.load != nil { // NODE-N3: the machine's report, after the hello and then on its own beat
+		go func() {
+			every := a.loadEvery
+			if every <= 0 {
+				every = HeartbeatEvery
+			}
+			t := time.NewTicker(every)
+			defer t.Stop()
+			for {
+				if l := a.load(); l.valid() {
+					if send(Frame{T: tLoad, Load: &l}) != nil {
+						cancel()
+						return
+					}
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+				}
+			}
+		}()
 	}
 	go func() {
 		t := time.NewTicker(HeartbeatEvery)

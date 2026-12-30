@@ -34,6 +34,11 @@ func PinCheck(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, contai
 }
 
 func pinDirsAt(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, container uint32) (string, error) {
+	return pinDirsVol(fs, stateDir, id, daemon, bridgeUID, container, false)
+}
+
+// pinDirsVol is pinDirsAt that, in volume mode, also makes and pins the two files the container is given in place of the ones in claude/ (FIX-2530).
+func pinDirsVol(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, container uint32, volume bool) (string, error) {
 	if container == 0 || container == daemon || container == bridgeUID {
 		return "uids", refuseOwnership()
 	}
@@ -75,7 +80,7 @@ func pinDirsAt(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, conta
 			return "dir_" + d + "_" + w, refuseOwnership()
 		}
 	}
-	return pinFilesAt(fs, root, bridgeUID, container)
+	return pinFilesAtVol(fs, root, bridgeUID, container, volume)
 }
 
 // pinFiles makes and verifies the two files of claude/ that the container gets read-only: settings.json (W4) and the git configuration (D133). It is the file half of PinDirs; a re-made container
@@ -88,6 +93,25 @@ func pinFiles(fs FS, root string, bridgeUID, container uint32) error {
 
 // pinFilesAt is pinFiles that also says which of its checks refused (a closed word, never a path): settings_file or git_file, "" when none did.
 func pinFilesAt(fs FS, root string, bridgeUID, container uint32) (string, error) {
+	return pinFilesAtVol(fs, root, bridgeUID, container, false)
+}
+
+// pinFilesAtVol is pinFilesAt that, in volume mode, makes and pins the workspace directory's own pinned-settings.json and pinned-gitconfig as well: the same shape as the files of claude/
+// (the Bridge's, 0640, the container user's read entry), in the one directory only the Bridge can write.
+func pinFilesAtVol(fs FS, root string, bridgeUID, container uint32, volume bool) (string, error) {
+	if volume {
+		for _, f := range []struct{ name, word string }{{pinnedSettingsName, "settings_file"}, {pinnedGitName, "git_file"}} {
+			q := filepath.Join(root, f.name)
+			if _, err := fs.Lstat(q); err != nil {
+				if fs.CreateFile(q, 0o600) != nil || fs.SetACL(q, false, FileACL(container, false)) != nil {
+					return f.word, refuseOwnership()
+				}
+			}
+			if !pinnedFile(fs, q, bridgeUID, 0o640, FileACL(container, false)) {
+				return f.word, refuseOwnership()
+			}
+		}
+	}
 	// W4: the pinned settings.json that the container gets read-only (7.3): the Bridge's, readable by the daemon through its entry, 0640, a regular file
 	p := filepath.Join(root, "claude", "settings.json")
 	if _, err := fs.Lstat(p); err != nil {

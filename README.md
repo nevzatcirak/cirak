@@ -36,6 +36,18 @@ brew install nevzatcirak/tap/cirak
 npm install -g @nevzatcirak/cirak
 ```
 
+## Install with Docker (experimental)
+
+Docker is the first way to run Cirak, and it is **experimental: no image is published yet** (the maintainer says when). With a Docker Engine 26 or later and `docker compose`, three steps take you from nothing to a running Cirak:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/nevzatcirak/cirak/main/deploy/cirak-container/compose.filtered.yaml -O https://raw.githubusercontent.com/nevzatcirak/cirak/main/deploy/cirak-container/.env.example
+cp .env.example .env && ${EDITOR:-vi} .env    # the image (pinned by digest), your address, your name
+docker compose -f compose.filtered.yaml up -d
+```
+
+The first start writes the configuration, a connector token and a certificate once; `docker compose -f compose.filtered.yaml logs cirak-init` says what to do next. Workspaces need a rootless Docker daemon (a second compose file adds them). **What is not here yet:** the sign-in page of the console in this way. Read [Cirak in a container](docs/deploy/CIRAK_CONTAINER.md) first: what it is, what a broken Cirak can reach, how to **upgrade** (a new image; `cirak upgrade` inside a container says so) and the way back.
+
 ## First steps
 
 ```sh

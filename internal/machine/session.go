@@ -23,7 +23,9 @@ type session struct {
 	streams map[string]*streamWait
 	forgot  []forgotten // ids of calls that were given up (timeout or cancel): a late honest answer to one of them is ignored
 	done    chan struct{}
-	ready   bool // the machine's hello was read: only then is the session one that calls and streams may use
+	load    *Load     // NODE-N3: the last report, clamped
+	busy    busyTrack // and the busy count that goes with it
+	ready   bool      // the machine's hello was read: only then is the session one that calls and streams may use
 	once    sync.Once
 }
 
@@ -85,6 +87,8 @@ func (s *session) run(conn net.Conn, br *bufio.Reader) {
 			return
 		}
 		switch f.T {
+		case tLoad:
+			s.observeLoad(*f.Load)
 		case tHeartbeat, tHello:
 			if f.T == tHello {
 				s.h.auditNow("frame_refused", s.machine, "second_hello")

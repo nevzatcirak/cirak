@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"strings"
 	"syscall"
 )
 
@@ -19,6 +20,9 @@ import (
 // uid's and that it cannot remove is left and counted. The word says which provider call asked (the mounts decide what is emptied); any other command line is refused with 125 and
 // nothing is touched. Exit 0: nothing is left; 1: something is left or the bound was reached (nothing is said of what or where).
 func clean(argv []string, o Options) int {
+	if len(argv) == 3 && argv[0] == CleanCommand && argv[1] == CleanAgent && plainEntry(argv[2]) {
+		return cleanAgentUnder(CleanMount+"/work", argv[2], maxCleanEntries, maxCleanDepth, o)
+	}
 	if len(argv) != 2 || argv[0] != CleanCommand || (argv[1] != CleanCache && argv[1] != CleanAll) {
 		return refuse(o)
 	}
@@ -178,4 +182,46 @@ func cleanFailed(o Options) int {
 		_, _ = io.WriteString(o.Stderr, "cirak-ws-run: clean left something\n")
 	}
 	return 1
+}
+
+// plainEntry says name is one plain entry of a directory: not empty, not "." or "..", no slash and no NUL.
+func plainEntry(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\x00")
+}
+
+// cleanAgentUnder is `clean agent <name>` (FIX-2530): the provider mounts the whole work directory at top and names the agent, so that no mount source is a path inside a directory an agent
+// can write. The agent's directory is emptied and kept; an entry that is a link or a file is removed as itself (it is never followed); an agent that is not there has nothing to clean.
+func cleanAgentUnder(top, name string, bound, depth int, o Options) int {
+	if !plainEntry(name) {
+		return refuse(o)
+	}
+	r, err := os.OpenRoot(top)
+	if err != nil {
+		return cleanFailed(o)
+	}
+	defer r.Close()
+	li, err := r.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0
+	}
+	if err != nil {
+		return cleanFailed(o)
+	}
+	if !li.IsDir() {
+		if r.Remove(name) != nil {
+			return cleanFailed(o)
+		}
+		return 0
+	}
+	c := &cleaner{left: 0, bound: bound, depth: depth}
+	sub, err := c.openDir(r, name, li)
+	if err != nil {
+		return cleanFailed(o)
+	}
+	c.empty(sub, 1)
+	sub.Close()
+	if c.left != 0 || c.over {
+		return cleanFailed(o)
+	}
+	return 0
 }

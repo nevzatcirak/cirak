@@ -88,17 +88,21 @@ func (p profileVersions) Version(_ context.Context, name string) (int, error) {
 
 // workspacePagesSource is nil, never a typed nil, without the docker provider and without a runtime.
 func workspacePagesSource(env func(string) string, rt *workspaceRuntime) dashboard.WorkspacesSource {
-	if env("CIRAK_WORKSPACE_PROVIDER") != "docker" || rt == nil || rt.registry == nil || rt.provider == nil {
+	if env("CIRAK_WORKSPACE_PROVIDER") != "docker" || rt == nil || rt.registry == nil {
 		return nil
 	}
-	d := wslife.ViewDeps{Records: rt.registry, Controls: rt.provider}
+	notes := pageNotesOf(rt.provider)
+	if notes == nil {
+		return nil
+	}
+	d := wslife.ViewDeps{Records: rt.registry, Controls: notes}
 	if rt.life != nil && rt.life.act != nil {
 		d.Evidence = rt.life.act
 	}
 	if dir := profilesStoreDir(env); dir != "" {
 		d.Profiles = profileVersions{store: &profiles.Store{Dir: dir}}
 	}
-	return &workspacePages{views: wslife.NewViews(d), now: time.Now, cache: rt.provider.CacheState, clearOn: workspaceClearOn(env, rt), stashes: rt.provider.StashCount, removal: rt.provider.RemovalNote}
+	return &workspacePages{views: wslife.NewViews(d), now: time.Now, cache: notes.CacheState, clearOn: workspaceClearOn(env, rt), stashes: notes.StashCount, removal: notes.RemovalNote}
 }
 
 // Workspaces implements dashboard.WorkspacesSource.

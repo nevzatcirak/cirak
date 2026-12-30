@@ -35,29 +35,33 @@ func TestLive27AProjectsStateIsAPlainWordOrNothing(t *testing.T) {
 	}
 }
 
-// Item 4: the archive form stands inside the agent's Details, never under it, and the sentence of a workspace made before agents is gone.
-func TestLive27TheArchiveFormIsInsideTheAgentsDetails(t *testing.T) {
+// Item 4 (CONSOLE-FIT-4: one closed row for each workspace): the archive forms stand inside the workspace's row "Archive an agent", closed, and not on the agents' rows; the sentence of a workspace made before agents is gone.
+func TestLive27TheArchiveFormIsInsideTheWorkspacesOneClosedRow(t *testing.T) {
 	_, body := getProjects(t, archModel(true,
 		ProjectWorkspaceRow{Name: "main", State: "stopped", ID: archWS, Agents: []ProjectAgentRow{{Name: "a1", Directory: "/work/a1"}, {Name: "bir", Directory: "/work/bir"}}},
 		ProjectWorkspaceRow{Name: "b", State: "running", ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Agents: []ProjectAgentRow{{Name: "a2", Directory: "/work/a2"}}},
 		ProjectWorkspaceRow{Name: "c", State: "stopped", ID: "ws_cccccccccccccccccccccccccc", Agents: []ProjectAgentRow{{Name: "main", Directory: "/work"}}},
 	), "/projects/api")
-	n := 0
-	for _, li := range strings.Split(body, `<li class="arow`)[1:] {
+	if n := strings.Count(body, `<details class="drow aarch"><summary><span class="sname">Archive an agent</span></summary>`); n != 2 { // main and b; c has only the agent of a workspace made before agents
+		t.Fatalf("%d archive rows, want 2 (one for each workspace with something to say)", n)
+	}
+	for _, li := range strings.Split(body, `<li><a class="arow`)[1:] {
 		li = li[:strings.Index(li, "</li>")+5]
-		i := strings.Index(li, `<details class="ameta"`)
-		j := strings.Index(li, `class="aarch"`)
-		k := strings.LastIndex(li, "</details>")
-		if j < 0 {
-			continue
-		}
-		n++
-		if i < 0 || j < i || k < j || strings.Contains(li[k:], "aarch") {
-			t.Errorf("the archive part is outside the Details: %q", li)
+		if strings.Contains(li, "data-arch") || strings.Contains(li, "aarch") {
+			t.Errorf("an archive part is on an agent's row: %q", li)
 		}
 	}
-	if n == 0 {
-		t.Fatal("no archive part on the page")
+	for _, part := range strings.Split(body, `<details class="drow aarch">`)[1:] {
+		end := strings.Index(part, "\n</section>")
+		if end < 0 {
+			t.Fatal("the archive row is not the last of its workspace")
+		}
+		if strings.Contains(part[:end], `<details class="drow`) {
+			t.Error("a row is inside the archive row")
+		}
+	}
+	if strings.Contains(body, `<details class="drow aarch" open`) {
+		t.Error("the archive row is open")
 	}
 }
 
@@ -96,7 +100,7 @@ func TestLive27SigningInIsByYourProxyWithoutALoginOfItsOwn(t *testing.T) {
 	}{
 		"off":    {LoginPageModel{Mode: "proxy"}, "By your proxy"},
 		"setup":  {LoginPageModel{Mode: "proxy", Setup: true}, "By your proxy"},
-		"on":     {LoginPageModel{Mode: "both", State: "on", SignIn: true, Issuer: "id.example.org"}, "On, id.example.org"},
+		"on":     {LoginPageModel{Mode: "both", State: "on", SignIn: true, Issuer: "id.example.org"}, "id.example.org"}, // CONSOLE-FIT-6: the provider, not "On, …"
 		"onOnly": {LoginPageModel{Mode: "oidc", ReadAs: "oidc", State: "on", SignIn: true}, "On"},
 	} {
 		h := NewHandlerOptions(NullSource{}, nil, Options{Signin: fakeSignin{m: c.m}})

@@ -96,7 +96,7 @@ func TestOneMachineSaysWhenItIsRemovedAndWhatStaysOnIt(t *testing.T) {
 	}
 	for _, w := range []string{
 		"Old laptop", "Not seen for 6 days", "Remove it when it stays away for", "7 days", "30 days", "90 days", "Never",
-		`<li class="mopt--on" aria-current="true">30 days</li>`, "In 24 days. You are told a week before.",
+		`<li class="btn btn--primary" aria-current="true">30 days</li>`, `<li class="btn">7 days</li>`, `<section class="mheld"><strong>One agent has work there</strong>`, "In 24 days. You are told a week before.",
 		"Memory for agents", "Unknown", "Processor", "Linux, 2 cores",
 		"One agent has work there", "Popper changed 2 files that are not published. They stay on that computer, also after it is removed.",
 		`<a href="/machines">Machines</a>`,

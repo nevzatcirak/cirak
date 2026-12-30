@@ -216,8 +216,8 @@ func TestS1TheFocusedElementIsScrolledClearOfTheBottomBar(t *testing.T) {
 			bar = r.Body
 		}
 	}
-	// the same room as the page's own padding under its last row (the bar's height and a margin)
-	if !strings.Contains(phone, "scroll-padding-bottom: calc(var(--hit) + var(--space-5))") || !strings.Contains(bar, "padding-bottom: calc(var(--hit) + var(--space-5))") {
+	// the same room as the page's own padding under its last row (the bar of the places is 69px high, FIT-8; 5rem is that and a margin)
+	if !strings.Contains(phone, "scroll-padding-bottom: 5rem") || !strings.Contains(bar, "padding-bottom: 5rem") {
 		t.Errorf("html: %q, body: %q", phone, bar)
 	}
 	for _, r := range flatRules(css) {

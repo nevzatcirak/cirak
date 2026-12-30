@@ -130,6 +130,10 @@ Whether kind's default CNI enforces NetworkPolicy is **UNVERIFIED** (F16): K8S-2
 - The summary facts F3, F9, F11 to F14 were read again on 2026-12-29 and still hold as written (F3: `SandboxClaimSpec` has `warmPoolRef` and no template reference). The verb of
   `pods/exec` is not on the RBAC or authorization page; the Role grants `create`, as A1 1.3 says.
 
+### As built: K8S-4 (task #2603, D195 (4))
+
+The Bridge's runtime holds a `workspace.Provider`, no longer a `*docker.Provider`. The parts only the Docker provider has are asked of the provider by interface, one each (`cmd/cirak/workspacecaps.go`): limits applied to a running workspace, the project's limits and runs, the seed's probe, the workspace pages' notes, the removal's export and give-back, the use sample, the agents' slots, the publish bundle. A provider without a part has that part off, as a runtime without a provider has. The Docker provider has every part, so a host with Docker sees no change, and the existing tests prove it. `workspace.provider kubernetes` is still refused by the settings; it opens in a later slice.
+
 ## 8. Design questions
 
 - **DQ-K8S-1 (base).** D83 item 3 makes workspaces Agent Sandbox objects. Recommended: plain Pods with a PVC for the first version, Agent Sandbox as a later provider when a warm pool,

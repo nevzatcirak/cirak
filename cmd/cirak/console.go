@@ -64,6 +64,9 @@ func runConsole(args []string, d consoleDeps) int {
 	if len(args) > 0 && args[0] == "login" { // LOGIN-L2: the state of the OIDC provider, from a shell as the service user
 		return runConsoleLogin(args[1:], d)
 	}
+	if len(args) > 0 && args[0] == "password" { // FIRST-LOGIN (D188): the password sign-in's setup code and reset, from a shell as the service user
+		return runConsolePassword(args[1:], d)
+	}
 	if len(args) == 0 || args[0] != "serve" {
 		fmt.Fprint(d.stderr, consoleUsage)
 		return 2

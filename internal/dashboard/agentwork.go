@@ -26,7 +26,12 @@ const (
 
 type agentStep struct{ Text, Value string }
 
-type agentChange struct{ Path, Value string }
+// agentChange is one row of the Changes tab. rel is the file's path in the repository as the session's model names it, before the page's cleaning: the key the lines are read by (never shown,
+// never from a request); Href opens its lines when a request to merge waits (CHANGED-LINES-1).
+type agentChange struct {
+	Path, Value, Href string
+	rel               string
+}
 
 // agentWork is what the agent's page shows of its work. Nil: no session of the agent is listed, or its model cannot be read.
 type agentWork struct {
@@ -38,6 +43,7 @@ type agentWork struct {
 	Started     time.Time
 	Open        bool   // the newest run has not ended
 	Title       string // the session's title, the one Chat gave (raw: the page cleans it as a job title)
+	Asked       string // CONSOLE-FIT-6: the person's own words that started the newest run (never the fixed bootstrap prompt), cleaned and cut like the answer; "" when not read
 }
 
 // agentSessionOf finds, in the Source's listing, the newest Claude session whose directory is the agent's work directory in the workspace wsID. ok is false when there is none.
@@ -97,6 +103,9 @@ func (d *dash) agentWorkFrom(m TranscriptModel, dir string) *agentWork {
 			break
 		}
 	}
+	if !run.Bootstrap && strings.TrimSpace(run.Prompt) != "" { // the newest run's words only: an older run's were another job
+		w.Asked = d.agentAnswer(run.Prompt)
+	}
 	w.Steps = d.agentSteps(run.Items)
 	if w.Open && len(run.Items) > 0 {
 		if last := run.Items[len(run.Items)-1]; last.Kind == ItemTool {
@@ -108,8 +117,9 @@ func (d *dash) agentWorkFrom(m TranscriptModel, dir string) *agentWork {
 			w.ChangesMore += len(m.Changes) - i
 			break
 		}
-		p, _ := d.transcriptText(agentRelPath(c.Path, dir), agentPathRunes)
-		w.Changes = append(w.Changes, agentChange{Path: p, Value: changeValue(c)})
+		rel := agentRelPath(c.Path, dir)
+		p, _ := d.transcriptText(rel, agentPathRunes)
+		w.Changes = append(w.Changes, agentChange{Path: p, Value: changeValue(c), rel: rel})
 	}
 	w.ChangesMore += clampInt(m.ChangesMore, 0, 1<<20)
 	return w

@@ -113,6 +113,8 @@ var Keys = []Key{
 	{Path: "workspace.state_dir", Env: "CIRAK_WORKSPACE_STATE_DIR", Guarded: true, AbsPath: true},
 	{Path: "workspace.artifact_dir", Env: "CIRAK_WORKSPACE_ARTIFACT_DIR", Guarded: true, AbsPath: true},
 	{Path: "workspace.docker.host", Env: "CIRAK_WORKSPACE_DOCKER_HOST", Guarded: true},
+	{Path: "workspace.docker.state_volume", Env: "CIRAK_WORKSPACE_DOCKER_STATE_VOLUME", Guarded: true},      // DOCKER-1b (ADR-038 A17 2.2a): volume mode, the named volume that holds the state tree
+	{Path: "workspace.docker.apps_volume", Env: "CIRAK_WORKSPACE_DOCKER_APPS_VOLUME", Guarded: true},        // DOCKER-1b: the named volume that holds Cirak's parts
 	{Path: "workspace.docker.daemon_uid", Env: "CIRAK_WORKSPACE_DOCKER_DAEMON_UID", Guarded: true},          // D189: the daemon's uid is the operator's word (filtered mode)
 	{Path: "workspace.docker.mode", Env: "CIRAK_WORKSPACE_DOCKER_MODE", Guarded: true, Default: "rootless"}, // DOCKER-1 DF-2 (ADR-038 A17 2.4): rootless, or filtered (the socket is a filter's)
 	{Path: "workspace.apps_dir", Env: "CIRAK_WORKSPACE_APPS_DIR", Guarded: true, AbsPath: true},
@@ -155,6 +157,8 @@ var Keys = []Key{
 	{Path: "console.login_providers", Env: "CIRAK_CONSOLE_LOGIN_PROVIDERS", Guarded: true},                                                 // LOGIN-L1: a JSON array of one provider (issuer, client_id, client_secret_file, identities); the secret is a file, never a value
 	{Path: "console.login_settings_file", Env: "CIRAK_CONSOLE_LOGIN_SETTINGS_FILE", Guarded: true, AbsPath: true},                          // LOGIN-L2b-3 (D161): the provider's settings written by the console (the secret is in `<it>.secret`); the other source than console.login_providers
 	{Path: "console.login_allow_private_issuer", Env: "CIRAK_CONSOLE_LOGIN_ALLOW_PRIVATE_ISSUER", Kind: Bool, Guarded: true, Default: "0"}, // LOGIN-L2b-3 FIX-2269: the operator's own config may name a provider on a private address (never a provider typed in the console)
+	{Path: "console.trusted_proxies", Env: "CIRAK_CONSOLE_TRUSTED_PROXIES", Kind: List, List: Comma, Guarded: true},                        // FIRST-LOGIN (D191): the reverse proxies whose forwarded address counts for the password sign-in
+	{Path: "console.password_dir", Env: "CIRAK_CONSOLE_PASSWORD_DIR", Guarded: true, AbsPath: true},                                        // FIRST-LOGIN (D188): the 0700 directory of the console's password sign-in from a setup code; never beside a provider
 	{Path: "console.login_state_file", Env: "CIRAK_CONSOLE_LOGIN_STATE_FILE", Guarded: true, AbsPath: true},                                // LOGIN-L2: the file that holds the provider's state (draft, tested, on) and the reset's mark
 	{Path: "console.agent_workspaces", Env: "CIRAK_CONSOLE_AGENT_WORKSPACES", Guarded: true},                                               // D78: a JSON array of objects, kept as one string
 	// ADR-031 S5: the "Open in VS Code" deep link (https only; the host must be one of code_hosts).

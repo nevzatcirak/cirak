@@ -1,4 +1,5 @@
-# Status: experimental, not supported, not shipped (ADR-038 A1 slice CC1, task #1394). No workflow builds or publishes this image and nothing in Cirak refers to it.
+# Status: experimental, not supported, not shipped (ADR-038 A1 slice CC1, task #1394; the first install way, A17, DOCKER-4). No workflow of this repository builds or publishes this image yet: the TEXT of the
+# workflow the desk adds is docs/deploy/image-workflow.yml.txt (a person starts it with a release tag; the image is signed by its digest). A test in CI builds this file WITHOUT publishing.
 # UNVERIFIED: how a container user is allowed to use the rootless cirak-ws daemon's socket (ADR-038 A1 1.2 item 4), and whether this image runs the Bridge at all
 # on a read-only root filesystem. The Cirak container does not ship without a mount that gives it that socket and no other daemon access.
 #
@@ -8,7 +9,7 @@
 #
 # Build (the context is empty, see .dockerignore; every base is given by the operator and pinned by digest, none is defaulted here):
 #   docker build -f Containerfile \
-#     --build-arg FETCH_IMAGE=<image with curl, tar, grep, sha256sum and cosign>@sha256:<64 hex> \
+#     --build-arg FETCH_IMAGE=<image with curl, tar, grep, sha256sum and cosign 3 or later>@sha256:<64 hex> \
 #     --build-arg RUNTIME_IMAGE=<minimal image>@sha256:<64 hex> \
 #     --build-arg CIRAK_VERSION=<release tag, for example v0.3.0> -t cirak-experimental .
 
@@ -22,8 +23,9 @@ ARG CIRAK_VERSION
 ARG TARGETARCH
 # no shell word of the release is trusted until it is verified: a tag-only base, an unpinned argument or a missing tag stops the build here
 RUN set -eu; \
-    case "${FETCH_IMAGE}" in *@sha256:*) ;; *) echo "FETCH_IMAGE must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1;; esac; \
-    case "${RUNTIME_IMAGE}" in *@sha256:*) ;; *) echo "RUNTIME_IMAGE must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1;; esac; \
+    ok() { [ "$(printf '%s\n' "$1" | wc -l)" = 1 ] && printf '%s\n' "$1" | grep -Eqx '[^@[:space:]]+@sha256:[0-9a-f]{64}'; }; \
+    ok "${FETCH_IMAGE}" || { echo "FETCH_IMAGE must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1; }; \
+    ok "${RUNTIME_IMAGE}" || { echo "RUNTIME_IMAGE must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1; }; \
     case "${CIRAK_VERSION}" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "CIRAK_VERSION must be a release tag such as v0.3.0" >&2; exit 1;; esac; \
     case "${TARGETARCH}" in amd64|arm64) ;; *) echo "TARGETARCH must be amd64 or arm64" >&2; exit 1;; esac; \
     archive="cirak_linux_${TARGETARCH}.tar.gz"; \
@@ -40,12 +42,20 @@ RUN set -eu; \
     tar -xzf "${archive}" cirak; \
     test -f cirak; test ! -L cirak; \
     chmod 0555 cirak; \
-    mkdir /skel /skel/cirak
+    mkdir /skel /skel/cirak /skel/filter /skel/config
 
 FROM ${RUNTIME_IMAGE}
+ARG CIRAK_VERSION
+LABEL org.opencontainers.image.title="cirak" org.opencontainers.image.source="https://github.com/nevzatcirak/cirak" org.opencontainers.image.version="${CIRAK_VERSION}"
+# the image says it is a container: `cirak upgrade` then says what to do instead of replacing a binary of a read-only image (DOCKER-4, ADR-038 A17 7)
+ENV CIRAK_IN_CONTAINER=1
 COPY --from=fetch --chmod=0555 /dl/cirak /usr/local/bin/cirak
 # a named volume on a path that is absent from the image is created root-owned, so the numeric user could not write the state volume: the directory exists, owned by that user
 COPY --from=fetch --chown=65532:65532 /skel/cirak /var/lib/cirak
+# DOCKER-3 (first start): the config volume's mount point belongs to the Bridge's user (the one-shot `cirak-init` writes there), and the directory of the filter's socket belongs to the FILTER's own uid
+# (65533: another uid than the Bridge's, as ADR-038 A17 2.4 needs) and is not writable by anybody else, so that a volume made on first use starts with these owners
+COPY --from=fetch --chown=65532:65532 /skel/config /etc/cirak
+COPY --from=fetch --chown=65533:65533 --chmod=0750 /skel/filter /run/cirak-filter
 # a numeric non-root user and group: no passwd entry is needed, and root is never the user. Nothing else is installed; no secret, config or state is in the image.
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/cirak"]

@@ -27,6 +27,8 @@ type FilterIdentity struct {
 	V         int    `json:"v"`
 	Rootless  bool   `json:"rootless"`
 	DaemonUID uint32 `json:"daemon_uid"`
+	// VolumeMode says the filter is in volume mode (DOCKER-1b): it admits volume mounts and no bind, which is the only way a daemon that runs as root is taken.
+	VolumeMode bool `json:"volume_mode"`
 }
 
 // CheckFilterSocket is CheckSocket for the filter's socket: the same refusals (a rootful name, a link, not a socket, root's, the Bridge's own, open to others, a directory above that others
@@ -78,16 +80,23 @@ func (e *Engine) FilterIdentity(ctx context.Context) (FilterIdentity, error) {
 	return id, nil
 }
 
-// ResolveFilteredDaemon is the whole check of a filtered daemon: the socket's file (CheckFilterSocket), the peer of the connection (the socket's owner, never root or the Bridge), the
-// identity request, and what it says: a rootless daemon (a rootful one waits for volume mode, DF-1b). The daemon's uid is the operator's (D189, DQ-R2482-1: workspace.docker.daemon_uid,
-// `configured`), never the filter's own word: it must not be root's, the Bridge's or the filter's, and what the filter reports must be the same number, or the daemon behind the socket is not
-// the one the operator named. It returns the configured uid, the user the state directory's access lists name, and the filter's uid.
+// ResolveFilteredDaemon is ResolveFilteredDaemonMode for the bind mode (a rootless daemon whose uid is the operator's).
 func ResolveFilteredDaemon(ctx context.Context, fs FS, socket string, bridgeUID, configured uint32, peer func(net.Conn) (uint32, error)) (daemon, filter uint32, err error) {
+	return ResolveFilteredDaemonMode(ctx, fs, socket, bridgeUID, configured, peer, false)
+}
+
+// ResolveFilteredDaemonMode is the whole check of a filtered daemon: the socket's file (CheckFilterSocket), the peer of the connection (the socket's owner, never root or the Bridge), the
+// identity request, and what it says. The mode must be the same on both sides (the filter's volume_mode is the Bridge's volume). In the bind mode the daemon is rootless and its uid is the
+// operator's (D189, DQ-R2482-1: workspace.docker.daemon_uid, `configured`), never the filter's own word: it must not be root's, the Bridge's or the filter's, and what the filter reports must be
+// the same number, or the daemon behind the socket is not the one the operator named. In volume mode no uid is configured (a daemon that runs as root has none to name, and no path of the
+// host is bound): the daemon is taken rootless (a user that is neither the Bridge nor the filter) or root (uid 0), and the uid returned is 0, which the caller replaces by VolumeDaemonUID.
+// It returns the daemon's uid and the filter's.
+func ResolveFilteredDaemonMode(ctx context.Context, fs FS, socket string, bridgeUID, configured uint32, peer func(net.Conn) (uint32, error), volume bool) (daemon, filter uint32, err error) {
 	filter, err = CheckFilterSocket(fs, socket, bridgeUID)
 	if err != nil {
 		return 0, 0, err
 	}
-	if configured == 0 || configured == bridgeUID || configured == filter { // the filter's uid is the socket's owner and is not the daemon's (ADR-038 A17 2.4: two uids)
+	if !volume && (configured == 0 || configured == bridgeUID || configured == filter) { // the filter's uid is the socket's owner and is not the daemon's (ADR-038 A17 2.4: two uids)
 		return 0, 0, refuseSocket()
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -95,6 +104,15 @@ func ResolveFilteredDaemon(ctx context.Context, fs FS, socket string, bridgeUID,
 	id, err := NewEngine(socket, peerCheck(peer, bridgeUID, filter)).FilterIdentity(ctx)
 	if err != nil {
 		return 0, 0, err
+	}
+	if id.VolumeMode != volume {
+		return 0, 0, refuseSocket() // the two ends are not in the same mode: nothing would work, and a bind filter must not be taken for a volume one
+	}
+	if volume {
+		if id.Rootless && (id.DaemonUID == 0 || id.DaemonUID == bridgeUID || id.DaemonUID == filter) || !id.Rootless && id.DaemonUID != 0 { // a root daemon says 0; a rootless one a user of its own
+			return 0, 0, refuseSocket()
+		}
+		return 0, filter, nil
 	}
 	if !id.Rootless {
 		return 0, 0, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonDaemonNotRootless}

@@ -39,7 +39,7 @@ func TestV3S1SpacingUsesTheTokens(t *testing.T) {
 			if !ok || !spacing.MatchString(strings.TrimSpace(prop)) {
 				continue
 			}
-			if rawPx.MatchString(varCall.ReplaceAllString(val, "")) {
+			if rawPx.MatchString(varCall.ReplaceAllString(val, "")) && !fit8Allows(r.Sel, strings.TrimSpace(prop), val) { // CONSOLE-FIT-8: the approved numbers of fit8_test.go are the one place that has raw px
 				t.Errorf("%s { %s:%s }: a raw px spacing where a --space-* token exists", r.Sel, strings.TrimSpace(prop), val)
 			}
 		}
@@ -49,8 +49,8 @@ func TestV3S1SpacingUsesTheTokens(t *testing.T) {
 // A2 section 7 let the stylesheet grow to 24 KiB at most. Task #1616 (ADR-041 section 2.7, the console on a phone) took it to 40 KiB: the sheet was
 // 47 bytes under the old cap before the phone rules, and the transcript page's own rules (task UI-TRANSCRIPT) come on top.
 func TestV3S1StylesheetByteCap(t *testing.T) {
-	if n := len(v3CSS(t)); n > 40*1024 {
-		t.Errorf("dashboard.css is %d bytes, over the 40 KiB cap (ADR-023 A2 section 7, raised from 24 KiB by task #1616)", n)
+	if n := len(v3CSS(t)); n > 46*1024 { // CONSOLE-FIT-8 (D194, task #2579): 40 -> 44 KiB; FIX-2578 (task #2587): 44 -> 46 KiB, the machine pages (about 1.5 KiB) on top of main, which had 0.7 KiB left
+		t.Errorf("dashboard.css is %d bytes, over the 46 KiB cap (ADR-023 A2 section 7, raised from 24 KiB by task #1616, from 40 KiB by task #2579 and from 44 KiB by task #2587)", n)
 	}
 }
 

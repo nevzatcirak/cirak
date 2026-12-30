@@ -110,7 +110,7 @@ func (d *Daemon) endsAtOnce(c *Container) (int, bool) {
 		}
 		return 0, false
 	}
-	if len(cmd) == 3 && cmd[0] == d.P.WrapperPath && cmd[1] == "clean" { // WS-CLEAN: the cleaner runs its one command and ends
+	if (len(cmd) == 3 || len(cmd) == 4 && cmd[2] == "agent") && cmd[0] == d.P.WrapperPath && cmd[1] == "clean" { // WS-CLEAN: the cleaner runs its one command and ends; `clean agent <name>` (FIX-2530) has the agent as a fourth word
 		if d.OldWrapper {
 			return 125, true
 		}

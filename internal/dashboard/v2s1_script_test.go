@@ -204,6 +204,9 @@ func runJS(t *testing.T, scenario map[string]any) jsResult {
 	cmd := exec.Command(node, "testdata/js_harness.js", strings.Join(scriptPathsFor(scenario), ","), path)
 	var out, errb strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &errb
+	if tz, ok := scenario["tz"].(string); ok { // the reader's zone, for a script that reads it (CONSOLE-FIT-5)
+		cmd.Env = append(os.Environ(), "TZ="+tz)
+	}
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("node: %v\n%s", err, errb.String())
 	}

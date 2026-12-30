@@ -30,7 +30,8 @@ import (
 // ExporterName is the name of a workspace's export container.
 func ExporterName(id workspace.ID) string { return "cirak-export-" + string(id) }
 
-// exportScratchDir is the scratch directory's name under the workspace's cache directory; the Bridge makes it for each export and removes it after.
+// exportScratchDir is the scratch directory's name under the workspace's own directory (FIX-2530: not inside cache/, which an agent writes: a daemon resolving a mount source inside a volume
+// follows a link planted there); the Bridge makes it for each export and removes it after.
 const exportScratchDir = "export-scratch"
 
 // defaultExportTimeout bounds one export run (create, start, git, the wait); an export that has not ended by then is stopped and removed and the call is a storage failure.
@@ -38,7 +39,7 @@ const defaultExportTimeout = 30 * time.Minute
 
 // ExportScratch is the host path of the scratch directory of a workspace's export.
 func ExportScratch(stateDir string, id workspace.ID) string {
-	return filepath.Join(CacheDir(stateDir, id), exportScratchDir)
+	return filepath.Join(stateDir, string(id), exportScratchDir)
 }
 
 // BuildExportBody is the export container's create body: the parts volume read-only, `<state_dir>/<id>/work` read-only at /work, scratch writable at /scratch.

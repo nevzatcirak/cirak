@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"html/template"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/nevzatcirak/cirak/internal/machine"
 )
 
 // CONSOLE-MACHINES (the approved screens `E-Machines` and `E-Machine`, and the machine rows of `D-Machines`): the pages of a person's own machines on the main console, in the frame of CONSOLE-FIT.
@@ -45,6 +48,7 @@ type MachineDetail struct {
 }
 
 // MachinesSource is the read-only reader of the machine pages. Nil: the routes answer 404 and Settings has no Machines row. It carries no write method.
+// A source returns only the machines the operator of the request (operatorFrom(ctx)) may see: for an administrator, only their own; the page shows what it is given and filters nothing.
 type MachinesSource interface {
 	Machines(ctx context.Context) ([]MachineRow, error)
 	Machine(ctx context.Context, id string) (MachineDetail, bool, error)
@@ -117,13 +121,16 @@ func machineState(r MachineRow) (text, class string) {
 	return "Unknown", "away"
 }
 
+// finite says a number is a number a person can read: not NaN, not infinite.
+func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
+
 func gbText(f float64) string {
 	s := strconv.FormatFloat(f, 'f', 1, 64)
 	return strings.TrimSuffix(s, ".0")
 }
 
 func machineMem(r MachineRow) (text string, pct int, ok bool) {
-	if r.MemForAgentGB <= 0 {
+	if !finite(r.MemForAgentGB) || !finite(r.MemUsedGB) || r.MemForAgentGB <= 0 || r.MemUsedGB < 0 {
 		return "Unknown", 0, false
 	}
 	pct = int(r.MemUsedGB / r.MemForAgentGB * 100)
@@ -165,6 +172,10 @@ func (d *dash) machinesHandler(one bool) http.Handler {
 		status := http.StatusOK
 		if one {
 			id := strings.TrimPrefix(r.URL.Path, machinesPrefix)
+			if !machine.ValidMachineID(id) { // the page checks the id itself: a source is never asked with a path
+				http.NotFound(w, r)
+				return
+			}
 			m, ok, err := d.machines.Machine(r.Context(), id)
 			switch {
 			case err != nil:
@@ -257,14 +268,13 @@ var machinesTemplate = template.Must(template.New("machines").Parse(`<!doctype h
 <section aria-labelledby="h-main" class="cards">
 {{if .One}}<p class="back"><a href="/machines">Machines</a></p>
 <h1 id="h-main">{{.Name}}</h1>
-<p class="label pj-sub"><span class="mstate mstate--{{.StateClass}}">{{.StateText}}</span></p>
+<p class="label pj-sub">{{.StateText}}</p>
 {{if .Problem}}<p class="state state--error">This machine could not be read just now. Nothing was changed.</p>
 {{else}}<h2>Remove it when it stays away for</h2>
-<ul class="mopts" aria-label="Remove it when it stays away for">{{range .Options}}<li{{if .Current}} class="mopt--on" aria-current="true"{{end}}>{{.Label}}</li>{{end}}</ul>
+<ul class="mopts" aria-label="Remove it when it stays away for">{{range .Options}}<li class="btn{{if .Current}} btn--primary" aria-current="true{{end}}">{{.Label}}</li>{{end}}</ul>
 {{if .RemoveNote}}<p class="label">{{.RemoveNote}}</p>
-{{end}}<ul class="srows"><li><div class="srow"><span class="sname">Memory for agents</span><span class="sval">{{.Mem}}</span></div></li>
-<li><div class="srow"><span class="sname">Processor</span><span class="sval">{{.Cores}}</span></div></li></ul>
-{{range .Held}}<section class="card mheld">{{if .Title}}<h2>{{.Title}}</h2>{{end}}<p>{{.Text}}</p></section>
+{{end}}<div class="mfacts"><div><span class="sname">Memory for agents</span><span>{{.Mem}}</span></div><div><span class="sname">Processor</span><span>{{.Cores}}</span></div></div>
+{{range .Held}}<section class="mheld">{{if .Title}}<strong>{{.Title}}</strong>{{end}}<p>{{.Text}}</p></section>
 {{end}}{{end}}{{else}}<h1 id="h-main">Machines</h1>
 <p class="label pj-sub">New work goes to the machine that has room and already knows the project.</p>
 {{if .Problem}}<p class="state state--error">The machines could not be read just now. Nothing was changed.</p>
@@ -273,7 +283,7 @@ var machinesTemplate = template.Must(template.New("machines").Parse(`<!doctype h
 <tbody>{{range .Rows}}<tr><td><a class="sname" href="{{.Href}}">{{.Name}}</a><br><span class="label">{{.Sub}}</span></td>
 <td><span class="mstate mstate--{{.StateClass}}">{{.State}}</span></td>
 <td>{{if .HasMem}}<progress class="mbar" max="100" value="{{.MemPct}}"></progress><br>{{end}}<span class="label">{{.Mem}}</span></td>
-<td>{{if .Agents}}{{range .Agents}}<span class="magent">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}} {{.Name}}</span> {{end}}{{else}}<span class="label">None</span>{{end}}</td>
+<td>{{if .Agents}}<span class="mfaces">{{range .Agents}}<span class="magent">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="{{.Name}}" width="34" height="34">{{else}}<span class="face face--letter" role="img" aria-label="{{.Name}}">{{.Letter}}</span>{{end}}</span>{{end}}</span>{{else}}<span class="label">None</span>{{end}}</td>
 <td>{{.NewWork}}</td></tr>
 {{end}}</tbody></table></div>
 <p class="label">A removed machine can come back: it asks again, and works after your yes. Files that were not published stay on that computer until its owner deletes them.</p>

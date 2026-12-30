@@ -21,6 +21,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"path"
 	"regexp"
@@ -115,10 +116,16 @@ type Options struct {
 	Code *CodeOptions
 	// OIDC turns the gate's own login through one OIDC provider on, beside the forward-auth path (LOGIN-L1, ADR-031 A4). nil leaves the gate byte for byte as it was.
 	OIDC *OIDCOptions
+	// Password is the password sign-in from a setup code (FIRST-LOGIN, D188); never with OIDC.
+	Password PasswordLogin
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For counts for the password sign-in (console.trusted_proxies, D191).
+	TrustedProxies []netip.Prefix
 }
 
 // Gate is the http.Handler of the console gate.
 type Gate struct {
+	pw         *pwGate
+	proxies    []netip.Prefix // console.trusted_proxies (D191)
 	hosts      map[string]bool
 	secretHash [sha256.Size]byte
 	ident      Identity
@@ -196,6 +203,13 @@ func NewGate(o Options) (*Gate, error) {
 		return nil, err
 	}
 	g.code = code
+	if o.Password != nil {
+		if o.OIDC != nil {
+			return nil, errors.New("the password sign-in never exists beside an identity provider")
+		}
+		g.pw = newPwGate(o.Password, now)
+		g.proxies = o.TrustedProxies
+	}
 	if o.OIDC != nil {
 		if g.oidc, err = newOIDCLogin(*o.OIDC); err != nil {
 			return nil, err
@@ -355,6 +369,9 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	setSecurityHeaders(w.Header())
 	peer := peerOf(r)
 	onCode := g.code != nil && g.code.hosts[strings.ToLower(r.Host)]
+	if !onCode && g.pw != nil && g.servePassword(w, r, peer) { // FIRST-LOGIN: its own routes, before every other
+		return
+	}
 	if !onCode && g.oidc != nil && strings.HasPrefix(r.URL.Path, loginPrefix) { // LOGIN-L1: the gate's own login; with no provider this branch does not exist
 		// D147: no count is looked at before a login route, and none of its failures counts into the budget of the forward-auth path (behind one proxy every browser is one peer)
 		g.serveLogin(w, r, peer)
@@ -409,6 +426,11 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Gates 2 and 3: the shared secret, before the identity headers are looked at, then the identity pair (or, with the gate's own login on, a session of it).
 	op, via, reason := g.authenticate(r)
+	if reason != "" && g.pwWants(r) && (reason == "secret" || reason == "identity") {
+		g.journal(Access{Route: t.template, Outcome: "refused", Reason: reason})
+		http.Redirect(w, r, pwPath, http.StatusSeeOther)
+		return
+	}
 	if reason != "" {
 		g.refuse(w, peer, http.StatusForbidden, reason, true, t)
 		return
@@ -512,6 +534,9 @@ func originOK(r *http.Request, host string) bool {
 // With it on, a valid session of the gate wins; a request without one falls to the proxy path, whose refusals are the same words. It returns the operator, how it was proven ("" for the
 // proxy, "oidc" for a session: only the second is told in the journal) and the closed reason of a refusal.
 func (g *Gate) authenticate(r *http.Request) (operator, via, reason string) {
+	if g.pw != nil && g.pw.session(r) { // FIRST-LOGIN: a live session of the password login is the one configured operator
+		return g.ident.User, "password", ""
+	}
 	if g.oidc != nil {
 		if op, ok := g.oidc.session(r); ok {
 			return op, "oidc", ""
@@ -535,6 +560,9 @@ const provenPeer = "\x00proven"
 // proven says that the request carries the right proxy secret (checked first, in constant time) or, off the code host, a valid session of the gate's own login.
 func (g *Gate) proven(r *http.Request, onCode bool) bool {
 	if g.secretOK(r) && (onCode || !g.proxyClosed()) { // the code hosts stay on the forward-auth path
+		return true
+	}
+	if g.pw != nil && !onCode && g.pw.session(r) {
 		return true
 	}
 	if g.oidc != nil && !onCode {
@@ -704,6 +732,12 @@ const tmplProject = "/projects/{name}"
 // tmplProjectAgent is the page of one agent (CONSOLE-S4): GET /projects/{name}/{workspace}/{agent}.
 const tmplProjectAgent = "/projects/{name}/{workspace}/{agent}"
 
+// tmplProjectAgentLines is the changed lines of one file of an agent (CHANGED-LINES-1, ADR-022 A5): GET /projects/{name}/{workspace}/{agent}/changes/{n}, n the file's place in the Changes tab's
+// list (0 to 49, no leading zero). It is the row "see: changes" of ADR-044.
+const tmplProjectAgentLines = "/projects/{name}/{workspace}/{agent}/changes/{n}"
+
+var projectLinesIndex = regexp.MustCompile(`^(0|[1-9][0-9]?)$`)
+
 var projectAgentSegment = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
 
 // projectWriteWords are the second segments of the project's write templates (/projects/{name}/onboard, /limits, /publish, /publish/forget): such a path is never read as the page of an agent, so a
@@ -713,6 +747,12 @@ var projectWriteWords = map[string]bool{"onboard": true, "limits": true, "publis
 // matchProjectPath accepts "<name>" with the project name in its closed shape, or "<name>/<workspace>/<agent>" (CONSOLE-S4: the page of one agent) with each part in its closed shape. The upstream
 // path is built from it.
 func matchProjectPath(rest string) (string, string, string, bool) {
+	if parts := strings.Split(rest, "/"); len(parts) == 5 && parts[3] == "changes" && projectLinesIndex.MatchString(parts[4]) {
+		if projects.ValidName(parts[0]) != nil || projectWriteWords[parts[1]] || !projectAgentSegment.MatchString(parts[1]) || !projectAgentSegment.MatchString(parts[2]) {
+			return "", "", "", false
+		}
+		return projectsPrefix + rest, tmplProjectAgentLines, "", true
+	}
 	if parts := strings.Split(rest, "/"); len(parts) == 3 {
 		if projects.ValidName(parts[0]) != nil || projectWriteWords[parts[1]] || !projectAgentSegment.MatchString(parts[1]) || !projectAgentSegment.MatchString(parts[2]) {
 			return "", "", "", false

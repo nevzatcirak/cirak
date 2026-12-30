@@ -59,9 +59,11 @@ type Hub struct {
 	swallowed  map[string]int
 	srv        *http.Server
 	closed     bool
-	pair       *Pairing   // M1.2: nil unless EnablePairing
-	srvKey     *ServerKey // the server's key: it signs the answer to a challenge and the first step of a join
-	names      []string   // host names this server answers to besides its listen address (the name of the join command, from configuration)
+	pair       *Pairing      // M1.2: nil unless EnablePairing
+	srvKey     *ServerKey    // the server's key: it signs the answer to a challenge and the first step of a join
+	names      []string      // host names this server answers to besides its listen address (the name of the join command, from configuration)
+	done       chan struct{} // closed by Close: the away clock's loop ends with the hub
+	placement  bool          // NODE-N3: placement is off until it is switched on
 }
 
 type challenge struct {
@@ -74,7 +76,7 @@ func NewHub(reg Registry, audit Audit) *Hub {
 	if audit == nil {
 		audit = func(string, string, string) {}
 	}
-	return &Hub{reg: reg, audit: audit, nowFn: time.Now, preAuth: PreAuthTimeout, hbLimit: HeartbeatLimit, challenges: map[string]challenge{}, sessions: map[string]*session{}, pre: map[net.Conn]string{}, preCount: map[string]int{}, lastAudit: map[string]time.Time{}, swallowed: map[string]int{}}
+	return &Hub{done: make(chan struct{}), reg: reg, audit: audit, nowFn: time.Now, preAuth: PreAuthTimeout, hbLimit: HeartbeatLimit, challenges: map[string]challenge{}, sessions: map[string]*session{}, pre: map[net.Conn]string{}, preCount: map[string]int{}, lastAudit: map[string]time.Time{}, swallowed: map[string]int{}}
 }
 
 func (h *Hub) now() time.Time {
@@ -204,6 +206,9 @@ func (h *Hub) auditNow(event, machine, detail string) {
 // Close stops listening and ends every session.
 func (h *Hub) Close() {
 	h.mu.Lock()
+	if !h.closed {
+		close(h.done)
+	}
 	h.closed = true
 	srv := h.srv
 	var ss []*session

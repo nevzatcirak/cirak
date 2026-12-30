@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html/template"
 	"net"
@@ -14,50 +15,38 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/nevzatcirak/cirak/internal/passauth"
 )
 
-// The numbers are this record's own (A2 section 6: proposed, no source).
+// The password, the setup code and the lockout are internal/passauth's (D191); what is here is the page: the Host and Origin rules, the CSRF token, the session and the words.
 const (
-	MinPassword    = 12
+	MinPassword    = passauth.MinPassword
 	maxPassword    = 1024
-	CodeTries      = 5
-	LoginFailures  = 5
-	LoginWindow    = 10 * time.Minute
 	SessionIdle    = 30 * time.Minute
 	SessionMax     = 12 * time.Hour
-	WrongTryWait   = time.Second
+	maxSessions    = 16
 	HostAuditEvery = time.Minute
 	cookieName     = "cirak_node"
 	maxBody        = 4096
 )
 
-// LockSteps are the lockout's lengths: the first, the second, and every one after.
-var LockSteps = [...]time.Duration{15 * time.Minute, 30 * time.Minute, 60 * time.Minute}
-
 // Config is what the caller gives the page.
 type Config struct {
-	Store      *Store
-	Now        func() time.Time
-	Sleep      func(time.Duration) // the wait after a wrong try
-	Audit      func(string)        // a line for the log; never holds a secret
-	Iterations int                 // PBKDF2 rounds of a new password; DefaultIterations when 0
+	Auth  *passauth.Service // the password service of the node's state directory (OpenAuth)
+	Now   func() time.Time
+	Audit func(string) // a line for the log; never holds a secret
 }
 
 type session struct {
 	created, last time.Time
-	epoch         int64
+	epoch         string
 }
 
-// Server is the node's page. One lock orders the tries (the code's, the password's), a second guards the sessions.
+// Server is the node's page. One lock guards the sessions.
 type Server struct {
 	cfg Config
 	key []byte // makes the CSRF tokens; per process
-
-	tryMu    sync.Mutex // the setup code, the password and the lockout
-	tries    map[string]int
-	fails    []time.Time
-	level    int
-	lockedTo time.Time
 
 	sessMu   sync.Mutex
 	sessions map[string]*session
@@ -66,43 +55,41 @@ type Server struct {
 	hostCount  int
 	hostLast   time.Time
 	hostLogged bool
+	lockAudit  time.Time
 }
 
-// New makes the page's server. With no password in the state, a setup code is made when none waits, and its line is audited by the caller (Code()).
+// New makes the page's server.
 func New(cfg Config) (*Server, error) {
-	if cfg.Store == nil {
-		return nil, fmt.Errorf("the node needs its state directory")
+	if cfg.Auth == nil {
+		return nil, fmt.Errorf("the node needs its password service")
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	if cfg.Sleep == nil {
-		cfg.Sleep = time.Sleep
-	}
 	if cfg.Audit == nil {
 		cfg.Audit = func(string) {}
-	}
-	if cfg.Iterations == 0 {
-		cfg.Iterations = DefaultIterations
 	}
 	k := make([]byte, 32)
 	if _, err := rand.Read(k); err != nil {
 		return nil, err
 	}
-	return &Server{cfg: cfg, key: k, tries: map[string]int{}, sessions: map[string]*session{}}, nil
+	return &Server{cfg: cfg, key: k, sessions: map[string]*session{}}, nil
 }
 
-// EnsureCode is called at the start: with no password it makes a setup code if none waits and returns it for the log ("" when a password is set).
+// EnsureCode is called at the start: with no password it makes a setup code (a new start makes a new one, A2 section 1) and returns it for the log ("" when a password is set).
 func (s *Server) EnsureCode() (string, error) {
-	st, err := s.cfg.Store.Load()
+	set, err := s.cfg.Auth.Status()
 	if err != nil {
 		return "", err
 	}
-	if st.Password != "" {
+	if set {
 		return "", nil
 	}
-	// a new start without a password makes a new code (A2 section 1)
-	return s.cfg.Store.NewCode()
+	c := s.cfg.Auth.StartCode()
+	if c == "" {
+		return "", errors.New("the node cannot make a setup code")
+	}
+	return c, nil
 }
 
 // HostAllowed is the allowlist: localhost, 127.0.0.1 and [::1], with any port (a published port and an SSH tunnel give another one). Nothing else, and nothing empty.
@@ -248,7 +235,7 @@ func (s *Server) postChecks(r *http.Request, sessID string) bool {
 	return subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(s.csrf(sessID))) == 1
 }
 
-func (s *Server) sessionOf(r *http.Request, st State) (string, bool) {
+func (s *Server) sessionOf(r *http.Request, epoch string) (string, bool) {
 	c, err := r.Cookie(cookieName)
 	if err != nil || len(c.Value) != 64 {
 		return "", false
@@ -260,7 +247,7 @@ func (s *Server) sessionOf(r *http.Request, st State) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if x.epoch != st.Epoch || now.Sub(x.last) > SessionIdle || now.Sub(x.created) > SessionMax {
+	if x.epoch != epoch || now.Sub(x.last) > SessionIdle || now.Sub(x.created) > SessionMax {
 		delete(s.sessions, c.Value)
 		return "", false
 	}
@@ -268,65 +255,69 @@ func (s *Server) sessionOf(r *http.Request, st State) (string, bool) {
 	return c.Value, true
 }
 
-func (s *Server) newSession(w http.ResponseWriter, st State) {
+// newSession starts a session, or reports that too many are open (at most maxSessions live ones: a flood of right passwords does not grow the map).
+func (s *Server) newSession(w http.ResponseWriter, epoch string) bool {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b)
 	id := hex.EncodeToString(b)
 	now := s.cfg.Now()
 	s.sessMu.Lock()
 	for k, v := range s.sessions { // dead ones go as new ones come
-		if now.Sub(v.last) > SessionIdle || now.Sub(v.created) > SessionMax || v.epoch != st.Epoch {
+		if now.Sub(v.last) > SessionIdle || now.Sub(v.created) > SessionMax || v.epoch != epoch {
 			delete(s.sessions, k)
 		}
 	}
-	s.sessions[id] = &session{created: now, last: now, epoch: st.Epoch}
+	if len(s.sessions) >= maxSessions {
+		s.sessMu.Unlock()
+		return false
+	}
+	s.sessions[id] = &session{created: now, last: now, epoch: epoch}
 	s.sessMu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(SessionMax / time.Second)})
+	return true
 }
 
-func (s *Server) load(w http.ResponseWriter) (State, bool) {
-	st, err := s.cfg.Store.Load()
+// state is what every route asks first: whether a password is set, and under which epoch; a refused password file (a weak hash, a loose mode) is the "broken" page, never the setup.
+func (s *Server) state(w http.ResponseWriter) (set bool, epoch string, ok bool) {
+	set, err := s.cfg.Auth.Status()
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
-		_ = pageTmpl.Execute(w, view{Kind: "broken", Msg: "The node's own file was refused: " + err.Error() + "."})
-		return State{}, false
+		_ = pageTmpl.Execute(w, view{Kind: "broken", Msg: "The node's password file was refused: " + clip(printable(err.Error()), 300)})
+		return false, "", false
 	}
-	if st.Password == "" { // a reset (or a first start) leaves no lockout and no sessions behind
-		s.tryMu.Lock()
-		s.fails, s.level, s.lockedTo = nil, 0, time.Time{}
-		s.tryMu.Unlock()
-	}
-	return st, true
+	return set, s.cfg.Auth.Epoch(), true
+}
+
+func lockedMsg(until time.Time) string {
+	return "Locked until " + until.UTC().Format("15:04 UTC") + "."
 }
 
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
-	st, ok := s.load(w)
+	set, epoch, ok := s.state(w)
 	if !ok {
 		return
 	}
-	if st.Password == "" {
+	if !set {
 		_ = pageTmpl.Execute(w, view{Kind: "setup", CSRF: s.csrf(""), Min: MinPassword})
 		return
 	}
-	if id, ok := s.sessionOf(r, st); ok {
+	if id, ok := s.sessionOf(r, epoch); ok {
 		_ = pageTmpl.Execute(w, view{Kind: "running", CSRF: s.csrf(id)})
 		return
 	}
 	v := view{Kind: "login", CSRF: s.csrf("")}
-	s.tryMu.Lock()
-	if now := s.cfg.Now(); now.Before(s.lockedTo) {
-		v.Msg = "Locked until " + s.lockedTo.UTC().Format("15:04 UTC") + "."
+	if u := s.cfg.Auth.LockedUntil(); !u.IsZero() {
+		v.Msg = lockedMsg(u)
 	}
-	s.tryMu.Unlock()
 	_ = pageTmpl.Execute(w, v)
 }
 
 func (s *Server) post(w http.ResponseWriter, r *http.Request) {
-	st, ok := s.load(w)
+	set, epoch, ok := s.state(w)
 	if !ok {
 		return
 	}
-	sess, signedIn := s.sessionOf(r, st)
+	sess, signedIn := s.sessionOf(r, epoch)
 	if r.URL.Path == "/logout" {
 		if !signedIn || !s.postChecks(r, sess) {
 			refused(w)
@@ -344,18 +335,18 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/setup" {
-		if st.Password != "" {
+		if set {
 			http.Error(w, "not found", http.StatusNotFound) // nothing is served to set a password once there is one
 			return
 		}
 		s.setup(w, r)
 		return
 	}
-	if st.Password == "" {
+	if !set {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	s.login(w, r, st)
+	s.login(w, r)
 }
 
 func refused(w http.ResponseWriter) {
@@ -363,105 +354,80 @@ func refused(w http.ResponseWriter) {
 	_ = pageTmpl.Execute(w, view{Kind: "refused"})
 }
 
+const wrongWords = "That code or password did not work."
+
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 	pw, pw2 := r.PostForm.Get("password"), r.PostForm.Get("password2")
 	// the shape is judged first and alone, so a short password says nothing about the code
 	if utf8.RuneCountInString(pw) < MinPassword || len(pw) > maxPassword || pw != pw2 {
-		msg := "At least 12 characters, the same twice."
 		w.WriteHeader(http.StatusUnprocessableEntity)
-		_ = pageTmpl.Execute(w, view{Kind: "setup", CSRF: s.csrf(""), Min: MinPassword, Msg: msg})
+		_ = pageTmpl.Execute(w, view{Kind: "setup", CSRF: s.csrf(""), Min: MinPassword, Msg: "At least 12 characters, the same twice."})
 		return
 	}
-	s.tryMu.Lock()
-	defer s.tryMu.Unlock()
-	st, err := s.cfg.Store.Load()
-	if err != nil || st.Password != "" {
+	err := s.cfg.Auth.SetPassword(r.PostForm.Get("code"), pw, pw2)
+	switch {
+	case err == nil:
+	case errors.Is(err, passauth.ErrBadCode):
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = pageTmpl.Execute(w, view{Kind: "setup", CSRF: s.csrf(""), Min: MinPassword, Msg: wrongWords})
+		return
+	case errors.Is(err, passauth.ErrAlreadySet):
 		http.Error(w, "not found", http.StatusNotFound)
 		return
-	}
-	code, err := s.cfg.Store.Code()
-	if err != nil {
-		if code, err = s.cfg.Store.NewCode(); err != nil {
-			http.Error(w, "the node cannot make a setup code", http.StatusInternalServerError)
-			return
-		}
-		s.cfg.Audit("Setup code: " + code)
-	}
-	given := NormalizeCode(r.PostForm.Get("code"))
-	if subtle.ConstantTimeCompare([]byte(given), []byte(NormalizeCode(code))) != 1 {
-		s.cfg.Sleep(WrongTryWait)
-		s.tries[code]++
-		if s.tries[code] >= CodeTries {
-			delete(s.tries, code)
-			if nc, err := s.cfg.Store.NewCode(); err == nil {
-				s.cfg.Audit("Setup code (the last one was burnt by five wrong tries): " + nc)
-			}
-		}
-		w.WriteHeader(http.StatusUnauthorized)
-		_ = pageTmpl.Execute(w, view{Kind: "setup", CSRF: s.csrf(""), Min: MinPassword, Msg: "That code or password did not work."})
-		return
-	}
-	hash, err := HashPassword(pw, s.cfg.Iterations)
-	if err != nil {
-		http.Error(w, "the node cannot hash the password", http.StatusInternalServerError)
-		return
-	}
-	st.Password = hash
-	st.Epoch++
-	if err := s.cfg.Store.Save(st); err != nil {
+	default:
+		s.cfg.Audit("node: the password could not be saved: " + clip(printable(err.Error()), 200))
 		http.Error(w, "the node cannot save the password", http.StatusInternalServerError)
 		return
 	}
-	_ = s.cfg.Store.ClearCode() // used once
-	delete(s.tries, code)
-	s.newSession(w, st)
+	if !s.newSession(w, s.cfg.Auth.Epoch()) {
+		http.Error(w, "too many sessions are open", http.StatusServiceUnavailable)
+		return
+	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-func (s *Server) login(w http.ResponseWriter, r *http.Request, st State) {
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	pw := r.PostForm.Get("password")
 	if pw == "" || len(pw) > maxPassword { // not the shape of a login: no try
 		w.WriteHeader(http.StatusUnprocessableEntity)
-		_ = pageTmpl.Execute(w, view{Kind: "login", CSRF: s.csrf(""), Msg: "That code or password did not work."})
+		_ = pageTmpl.Execute(w, view{Kind: "login", CSRF: s.csrf(""), Msg: wrongWords})
 		return
 	}
-	s.tryMu.Lock()
-	defer s.tryMu.Unlock()
-	now := s.cfg.Now()
-	if now.Before(s.lockedTo) {
+	ok, err := s.cfg.Auth.Login(pw)
+	var lk *passauth.LockedError
+	switch {
+	case errors.As(err, &lk):
 		w.WriteHeader(http.StatusTooManyRequests)
-		_ = pageTmpl.Execute(w, view{Kind: "login", CSRF: s.csrf(""), Msg: "Locked until " + s.lockedTo.UTC().Format("15:04 UTC") + "."})
+		_ = pageTmpl.Execute(w, view{Kind: "login", CSRF: s.csrf(""), Msg: lockedMsg(lk.Until)})
+		return
+	case errors.Is(err, passauth.ErrNoPassword):
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	case err != nil:
+		http.Error(w, "the node cannot check the password", http.StatusInternalServerError)
+		return
+	case !ok:
+		msg := wrongWords
+		if u := s.cfg.Auth.LockedUntil(); !u.IsZero() { // this try was the one that closed the login
+			msg = lockedMsg(u)
+			s.auditMu.Lock()
+			first := !u.Equal(s.lockAudit)
+			s.lockAudit = u
+			s.auditMu.Unlock()
+			if first {
+				s.cfg.Audit(fmt.Sprintf("node: five wrong passwords; the login is closed until %s", u.UTC().Format(time.RFC3339)))
+			}
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = pageTmpl.Execute(w, view{Kind: "login", CSRF: s.csrf(""), Msg: msg})
 		return
 	}
-	if VerifyPassword(st.Password, pw) {
-		s.fails, s.level = nil, 0
-		s.newSession(w, st)
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+	if !s.newSession(w, s.cfg.Auth.Epoch()) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = pageTmpl.Execute(w, view{Kind: "login", CSRF: s.csrf(""), Msg: "Too many sessions are open. Try again later."})
 		return
 	}
-	s.cfg.Sleep(WrongTryWait)
-	now = s.cfg.Now()
-	kept := s.fails[:0]
-	for _, t := range s.fails {
-		if now.Sub(t) < LoginWindow {
-			kept = append(kept, t)
-		}
-	}
-	s.fails = append(kept, now)
-	msg := "That code or password did not work."
-	if len(s.fails) >= LoginFailures {
-		step := s.level
-		if step >= len(LockSteps) {
-			step = len(LockSteps) - 1
-		}
-		s.lockedTo = now.Add(LockSteps[step])
-		s.level++
-		s.fails = nil
-		s.cfg.Audit(fmt.Sprintf("node: five wrong passwords; the login is closed until %s", s.lockedTo.UTC().Format(time.RFC3339)))
-		msg = "Locked until " + s.lockedTo.UTC().Format("15:04 UTC") + "."
-	}
-	w.WriteHeader(http.StatusUnauthorized)
-	_ = pageTmpl.Execute(w, view{Kind: "login", CSRF: s.csrf(""), Msg: msg})
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 // Listen opens the page's listener on addr.
