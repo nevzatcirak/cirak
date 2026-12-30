@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/i18n"
 	"net/http"
 	"sort"
 	"strconv"
@@ -90,6 +91,7 @@ func (d *dash) decorate(ctx context.Context, p *page) {
 	p.Initials = tb.Initials
 	p.TopLabel, p.Operator, p.TopBadge, p.Profiles, p.Workspaces, p.Projects, p.Signin = tb.TopLabel, tb.Operator, tb.TopBadge, tb.Profiles, tb.Workspaces, tb.Projects, tb.Signin
 	p.DiskBadge = tb.DiskBadge
+	p.Lang = tb.Lang
 }
 
 // topBar is what the header of every page needs (task #1646): the one header template (siteHeader) reads these names, so the pages that are not the shell's
@@ -109,6 +111,8 @@ type topBar struct {
 	Projects bool
 	// Signin: the console's login is configured or its socket is set (LOGIN-L2b-page): the menu has a Sign-in item
 	Signin bool
+	// Lang is the language of the page (LANG-1): the gate's choice from the cookie and Accept-Language, English where it sent none. Every template's <html lang> and every word of the frame read it.
+	Lang i18n.Lang
 }
 
 // diskBadge is the chip of the disk that holds the workspaces: "Disk too full for agents" when the host check says refuse, "Disk nearly full" when it says warn; nothing otherwise. Shown
@@ -129,7 +133,7 @@ func (d *dash) diskBadge() *topBadge {
 }
 
 func (d *dash) topBarFor(ctx context.Context, active string) topBar {
-	tb := topBar{Active: active, TopLabel: d.label, Operator: operatorFrom(ctx), Initials: initialsOf(operatorFrom(ctx)), Profiles: d.profiles != nil, Workspaces: d.workspaces != nil, Projects: d.projects != nil, Signin: d.signin != nil && d.signin.InMenu()}
+	tb := topBar{Active: active, TopLabel: d.label, Operator: operatorFrom(ctx), Initials: initialsOf(operatorFrom(ctx)), Profiles: d.profiles != nil, Workspaces: d.workspaces != nil, Projects: d.projects != nil, Signin: d.signin != nil && d.signin.InMenu(), Lang: langFrom(ctx)}
 	tb.DiskBadge = d.diskBadge()
 	if h, err := d.health(ctx); err == nil && h.TokenExpires != nil {
 		b := expiryBadge(d.now().UTC(), *h.TokenExpires)

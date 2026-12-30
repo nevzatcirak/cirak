@@ -165,9 +165,17 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 				}
 			}
 		}
+		memDefault := 0 // MEMORY-GATE (D224 (2)): without a max_runs of the template, agents at once follows the memory in force (the project's, else the template's)
+		if tpl.MaxRuns < 1 {
+			memDefault = tpl.RunsLimitFor(vals[0])
+			if !set[4] {
+				vals[4] = memDefault
+			}
+		}
 		for i := range row.Limits {
 			row.Limits[i] = dashboard.ProjectLimit{Value: vals[i], FromProject: set[i], Ceiling: ceils[i]}
 		}
+		row.Limits[4].MemoryDefault = memDefault
 		if p.workspaces != nil && withWS && e.Name == only {
 			row.Workspaces = p.workspaces(ctx, e.Name)
 		}

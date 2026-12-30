@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"github.com/nevzatcirak/cirak/internal/i18n"
 	"os"
 	"strings"
 	"testing"
@@ -128,13 +129,26 @@ func TestQuietHomeHasTheStatusLineAndTheSentenceForChat(t *testing.T) {
 
 func TestHomeStatusSaysWhenTheServerNeedsALook(t *testing.T) {
 	d := &dash{dataNotice: func() []DataNotice { return []DataNotice{{Label: "Disk", Level: "warn", Text: "x"}} }, src: NullSource{}}
-	if got := d.homeStatus(context.Background(), 3); got != "Server needs a look: see Server health" {
+	if got := statusOf(d, 3); got != "Server needs a look: see Server health" {
 		t.Errorf("status = %q", got)
+	}
+	// LANG-1b: the yellow square is the flag's, in every language (it used to read the English words)
+	for _, l := range []i18n.Lang{i18n.EN, i18n.TR} {
+		ctx := withLang(context.Background(), string(l))
+		got, fine := d.homeStatus(ctx, 3)
+		if fine || !(homeView{Status: got, StatusFine: fine}).StatusWarn() {
+			t.Errorf("%s: %q is a warning but is not flagged one", l, got)
+		}
 	}
 	d = &dash{dataNotice: func() []DataNotice { return nil }, src: NullSource{}}
 	for n, want := range map[int]string{0: "Server fine", 1: "Server fine, 1 agent ready", 5: "Server fine, 5 agents ready"} {
-		if got := d.homeStatus(context.Background(), n); got != want {
+		if got := statusOf(d, n); got != want {
 			t.Errorf("%d agents: %q, want %q", n, got, want)
+		}
+		for _, l := range []i18n.Lang{i18n.EN, i18n.TR} {
+			if got, fine := d.homeStatus(withLang(context.Background(), string(l)), n); !fine || (homeView{Status: got, StatusFine: fine}).StatusWarn() {
+				t.Errorf("%s, %d agents: %q is the plain line but is flagged a warning", l, n, got)
+			}
 		}
 	}
 }
@@ -170,7 +184,7 @@ func TestDayWordIsTodayYesterdayOrTheDate(t *testing.T) {
 		want string
 	}{{now, "Today"}, {now.Add(-10 * time.Minute), "Yesterday"}, {now.Add(-24 * time.Hour), "Yesterday"}, {now.Add(-48 * time.Hour), "28 Dec"}, {time.Date(2026, 1, 3, 9, 0, 0, 0, time.UTC), "3 Jan"},
 		{time.Date(2025, 12, 28, 9, 0, 0, 0, time.UTC), "28 Dec 2025"}} {
-		if got := dayWord(tc.t, now); got != tc.want {
+		if got := dayWord(i18n.EN, tc.t, now); got != tc.want {
 			t.Errorf("dayWord(%v) = %q, want %q", tc.t, got, tc.want)
 		}
 	}
@@ -254,7 +268,7 @@ func TestTheHeadingSaysWaitsForYouForEveryCount(t *testing.T) {
 	want := []string{"Nothing waits for you", "One thing waits for you", "Two things wait for you", "Three things wait for you", "Four things wait for you", "Five things wait for you", "Six things wait for you",
 		"Seven things wait for you", "Eight things wait for you", "Nine things wait for you", "10 things wait for you", "25 things wait for you"}
 	for n, w := range map[int]string{0: want[0], 1: want[1], 2: want[2], 3: want[3], 4: want[4], 5: want[5], 6: want[6], 7: want[7], 8: want[8], 9: want[9], 10: want[10], 25: want[11]} {
-		if got := homeHeading(n); got != w {
+		if got := homeHeading(i18n.EN, n); got != w {
 			t.Errorf("homeHeading(%d) = %q, want %q", n, got, w)
 		}
 	}
@@ -274,7 +288,8 @@ func TestNoApprovedPageNorLabelKeepsTheOldYesWords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(src), "needs your yes") || !strings.Contains(string(src), `aria-label="What waits for you"`) {
+	// LANG-1b: the label is the catalogue's (home.needs.aria), whose English is the approved "What waits for you"
+	if forms, _ := i18n.Raw(i18n.EN, "home.needs.aria"); strings.Contains(string(src), "needs your yes") || !strings.Contains(string(src), `aria-label="{{t .Lang "home.needs.aria"}}"`) || len(forms) != 1 || forms[0] != "What waits for you" {
 		t.Error("the list's label for screen readers keeps the old words")
 	}
 }

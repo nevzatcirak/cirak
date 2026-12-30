@@ -176,12 +176,12 @@ func TestLive27WorkspacesAreCalledByTheirOwnNames(t *testing.T) {
 		{ID: "ws_cccccccccccccccccccccccccc", Name: "loose", Record: "stopped", Template: "go"},
 	}}}
 	body := httptestGet(NewHandlerOptions(NullSource{}, nil, Options{Workspaces: ws}), "/workspaces")
-	for _, want := range []string{`>main</a></h2>`, `>b</a></h2>`, `<p class="label">in cirak</p>`, `>loose</a></h2>`, `<code>ws_cccccccccccccccccccccccccc</code>`} {
+	for _, want := range []string{`<strong>main</strong></a>`, `<strong>b</strong></a>`, `class="home-h">cirak <span class="label">2 workspaces</span>`, `<strong>loose</strong></a>`, `<details class="wsg"><summary>1 old workspace without a project</summary>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	if strings.Contains(body, ">cirak</a></h2>") || strings.Contains(body, "Sessions not known") {
+	if strings.Contains(body, "<strong>cirak</strong>") || strings.Contains(visibleText(body), "ws_") || strings.Contains(body, "Sessions not known") {
 		t.Error("the folder name stands for the workspace, or the empty phrase is back")
 	}
 	if strings.Contains(body, "· </p>") || strings.Contains(body, "go ·") && strings.Contains(body, "· <") {

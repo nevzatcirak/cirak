@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"github.com/nevzatcirak/cirak/internal/i18n"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -166,12 +167,12 @@ func TestS1PlacesAndSectionsWithEverySource(t *testing.T) {
 		{"health", "Home=/,Projects=/projects,History=/history,Settings=/settings*", "Settings=/settings,Accounts for agents=/profiles,Sign-in=/signin,Publishing=/settings/publishing,Health=/health*"},
 		{"", "Home=/,Projects=/projects,History=/history,Settings=/settings", ""}, // the extension and worker pages: no current place
 	} {
-		if got := str(navPlaces(c.active, true, true, true, true)); got != c.places {
+		if got := str(navPlaces(i18n.EN, c.active, true, true, true, true)); got != c.places {
 			t.Errorf("%q: places = %s, want %s", c.active, got, c.places)
 		}
 	}
 	// no workspaces, no projects: Projects lands on the catalog; Settings is always its own page
-	if got := str(navPlaces("overview", false, false, false, false)); got != "Home=/*,Projects=/catalog,History=/history,Settings=/settings" {
+	if got := str(navPlaces(i18n.EN, "overview", false, false, false, false)); got != "Home=/*,Projects=/catalog,History=/history,Settings=/settings" {
 		t.Errorf("bare console: %s", got)
 	}
 }
