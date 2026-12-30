@@ -93,7 +93,7 @@ func TestWithoutTheWriteSurfaceTheCardHasNoFormAndNoScript(t *testing.T) {
 	m := pubModel()
 	m.FormOn = false
 	_, body := getProjects(t, m, "/settings/publishing")
-	if strings.Contains(body, "<form") || strings.Contains(body, "dashboard-publish.js") || !strings.Contains(body, "not switched on (console.projects_socket)") {
+	if strings.Contains(body, "<form") || strings.Contains(body, "dashboard-publish.js") || !strings.Contains(body, "not switched on.") {
 		t.Error("a card with no write surface offers a form")
 	}
 	m = pubModel()
@@ -104,7 +104,7 @@ func TestWithoutTheWriteSurfaceTheCardHasNoFormAndNoScript(t *testing.T) {
 	}
 	m = projectModel() // a Bridge without publishing
 	_, body = getProjects(t, m, "/settings/publishing")
-	if !strings.Contains(body, "Publishing is not switched on for this Bridge (publish.enabled)") || strings.Contains(body, "dashboard-publish.js") || strings.Contains(body, `id="pub-token-form"`) {
+	if !strings.Contains(body, "Publishing is not switched on for this Bridge.") || strings.Contains(body, "dashboard-publish.js") || strings.Contains(body, `id="pub-token-form"`) {
 		t.Error("a Bridge without publishing shows a form")
 	}
 }

@@ -1,6 +1,8 @@
 package dashboard
 
 import (
+	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -77,5 +79,45 @@ func TestTheWordsOfSettingsHelpersAreTurkishToo(t *testing.T) {
 		if got := expiryBadgeIn(i18n.TR, now, now.Add(c.left)).Left; got != c.want {
 			t.Errorf("token %v = %q, want %q", c.left, got, c.want)
 		}
+	}
+}
+
+func pubGetTR(t *testing.T, m ProjectPagesModel, lang string) string {
+	t.Helper()
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/settings/publishing", nil)
+	req.Header.Set(langHeader, lang)
+	NewHandlerOptions(NullSource{}, nil, Options{Projects: fakeProjectPages{m: m}}).ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("publishing (%s) = %d", lang, w.Code)
+	}
+	return w.Body.String()
+}
+
+func TestThePublishingPageSpeaksTurkishAndItsLongTextsAreClosed(t *testing.T) {
+	b := pubGetTR(t, pubModel(), "tr")
+	for _, want := range []string{`<h1 id="h-main">GitHub yayını</h1>`, `<title>GitHub yayını - Cirak</title>`, `<h2>Yayın</h2>`, `Bir jeton var; 2027-01-31 tarihinde sona erer.`, `<summary>Yayın nasıl çalışır</summary>`,
+		`<legend>Yayın jetonu (yalnızca yazılır)</legend>`, `>Jetonu kaydet</button>`, `>Jetonu kaldır</button>`, `<legend>Yayın kapalı</legend>`, `>Yayını aç</button>`, `Jeton, tek bir depoya sınırlı`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("Turkish publishing lacks %q", want)
+		}
+	}
+	for _, not := range []string{"Save the token", "Publishing is off", "Fine-grained", `lang="en"`, "publish.enabled", "projects_socket"} {
+		if strings.Contains(b, not) {
+			t.Errorf("Turkish publishing still has %q", not)
+		}
+	}
+	// the sentences that explain are inside a closed <details>, never in the open page
+	open := b[:strings.Index(b, "<details")]
+	if strings.Contains(open, "CI") || strings.Contains(open, "ince ayarlı") {
+		t.Error("a long text stands open above the first details")
+	}
+	m := projectModel() // a Bridge without publishing
+	if n := pubGetTR(t, m, "tr"); !strings.Contains(n, "Yayın bu Bridge için açık değil.") {
+		t.Error("Turkish publishing-not-set-up is not said")
+	}
+	e := pubGetTR(t, pubModel(), "en")
+	if !strings.Contains(e, "A token is set; it expires on 2027-01-31.") || regexp.MustCompile(`<main[^>]* lang=`).MatchString(e) {
+		t.Error("English publishing changed")
 	}
 }

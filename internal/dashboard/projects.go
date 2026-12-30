@@ -121,6 +121,14 @@ type projOne struct {
 	Counts              string       // CONSOLE-S3: "2 workspaces, 4 agents, 1 running"
 }
 
+// ContentEN: the publishing page is converted; every other page of this template is still English (LANG-2b converts the projects).
+func (v projPage) ContentEN() string {
+	if v.PubPage {
+		return ""
+	}
+	return v.topBar.ContentEN()
+}
+
 type projPage struct {
 	Title string
 	topBar
@@ -219,7 +227,9 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 		}
 		v := projPage{Title: "Projects - Cirak", topBar: d.topBarFor(r.Context(), "projects"), ReachText: projectReachText}
 		if publishing {
-			v.Title, v.topBar = "GitHub publishing - Cirak", d.topBarFor(r.Context(), "publishing")
+			v.topBar = d.topBarFor(r.Context(), "publishing")
+			v.Title = v.Lang.T("pub.pagetitle")
+			v.PubPage = true
 		}
 		status := http.StatusOK
 		var m ProjectPagesModel
@@ -231,6 +241,9 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 		}
 		if err != nil {
 			v.Note = "The projects could not be read just now. Nothing was changed."
+			if publishing {
+				v.Note = v.Lang.T("pub.unread")
+			}
 			status = http.StatusServiceUnavailable
 		} else {
 			rows := m.Rows
@@ -326,7 +339,7 @@ func (d *dash) projectPagesHandler(one, publishing bool) http.Handler {
 				}
 				if publishing {
 					v.PubPage = true
-					v.Pub = pubListViewOf(m.Publish, m.FormOn)
+					v.Pub = pubListViewOf(v.Lang, m.Publish, m.FormOn)
 					v.PubScript = v.Pub != nil && v.Pub.FormOn
 				}
 			}
@@ -357,8 +370,8 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
 ` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
-{{if .PubPage}}<h1 id="h-main">GitHub publishing</h1>
-{{if .Note}}<div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
+{{if .PubPage}}<h1 id="h-main">{{t .Lang "pub.title"}}</h1>
+{{if .Note}}<div class="card"><div class="state"><h2>{{t .Lang "pub.nothing"}}</h2><p>{{.Note}}</p></div></div>
 {{else}}{{template "pubListCard" .}}{{end}}
 {{else if .Note}}<h1 id="h-main">Projects</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
