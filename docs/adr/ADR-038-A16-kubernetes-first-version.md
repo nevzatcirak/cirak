@@ -252,6 +252,32 @@ first full way in kind is K8S-6.
   later, beta) with the parts as an OCI image pinned by digest, read-only at `/opt/cirak`; (b) an init container that copies them from such an image into an emptyDir;
   (c) the workspace image carries them. Recommended: (a), with (b) where the cluster has no image volumes; never (c), which makes the image Cirak's.
 
+### As built: K8S-6b and K8S-6 (task #2660, D201)
+
+- **The witness (DQ-2640-1 (a)).** With a witness image (by default the parts image), the workspace pod sets `shareProcessNamespace` and runs a `witness` container: uid and gid
+  65533, a read-only root, no privilege, only its own memory `/tmp`, nothing of the workspace mounted. `cirak-ws-run processes` prints every process it sees as
+  `pid ppid uid state threads start`, sorted; a list it cannot read whole fails. The provider's default `ReapWitness` asks it by `pods/exec`, never the workspace container. After a
+  run's wrapper has ended, what the run left behind belongs to the pod's init; a run is proven ended only when no process of the workspace's uid, zombie or not, has pid 1 as its
+  parent, and the list shows the shared namespace (an init, and a workspace process whose parent is outside it). The init's uid is not asked: the kubelet gives the sandbox the pod's
+  `runAsUser`, which is the workspace's.
+- **The parts (DQ-2640-2).** `workspace.kubernetes.parts_image` (pinned by digest) gives `cirak-ws-run` and `claude` from its `/bin`, read-only at `/opt/cirak`: (a) as an
+  `image` volume; (b) with `workspace.kubernetes.parts_copy`, an init container (`cirak-ws-run copy-parts /bin /parts/bin`) copies them into an emptyDir: regular files only,
+  never over an existing file, 0555 files in a 0755 directory whatever the umask.
+- **The setting.** `workspace.provider kubernetes` opens. It needs `templates_file`, `state_dir`, `artifact_dir` and `kubernetes.parts_image`; `kubernetes.storage_class`,
+  `kubernetes.runtime_class`, `egress_proxy_image` and `default_template` are optional. The API server is `KUBERNETES_SERVICE_HOST`/`_PORT`, the CA and the token the pod's
+  service account. `config check` keeps the checks that are not Docker's (the state directory is not `/`, overlaps neither the overlay directory nor an approved root; Claude
+  single-user; the default template).
+- **The runtime.** The state directory holds the registry and the Bridge's ID. A run's host directory `<state>/<id>/work[/...]` reaches the spawner as `/work[/...]`; the
+  view's `ClaudeHost` is `<state>/<id>/claude`, a path checked by its spelling for a resume. The seed (D197): the seeder starts the pod itself, streams the Bridge's own clone
+  into `/work/<agent>` (`SeedTree`) and keeps `copying`, `done`, the layout and the agents in the registry; the lifecycle's start guard reads them there. One more agent is a
+  stream into the running pod. `Attached` is "unsure" (Cirak cannot count a person who came in by `kubectl exec`), which holds the idle stop.
+- **Not built here:** a session's history read from the claim (the harness reads `<state>/<id>/claude`, which stays empty for this provider); OpenCode, the console's workspace
+  pages, publishing, Archive and Delete; the idle stop (held, above); the parts image itself (no release builds one; the kind job streams the wrapper in).
+- **Tests.** `witness_linux_test.go`, `witness_parse_test.go`, `copyparts_linux_test.go` (wsrun); `witness_test.go` (pod body, proof, bound); `settings_k8s_test.go`;
+  `workspace_k8s_test.go`, `workspacek8s_test.go`, `workspacek8sseed_test.go` (cmd/cirak). The kind job: the real witness with the real wrapper in its `/tmp`, a tree seeded into
+  `/work/coder`, a run there proven by the witness, a run that leaves a process outside its group **not** proven, and the seeded tree, the CLI's directory and `/work` kept over a
+  stop and a start.
+
 ## 8. Design questions
 
 - **DQ-K8S-1 (base).** D83 item 3 makes workspaces Agent Sandbox objects. Recommended: plain Pods with a PVC for the first version, Agent Sandbox as a later provider when a warm pool,

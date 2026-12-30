@@ -110,8 +110,8 @@ func TestTheWorkspacePodHasAWitnessAndThePartsFromTheirImage(t *testing.T) {
 	}
 }
 
-// The witness's answer is the proof (D201): the run is proven ended only when the witness lists a pod init (pid 1) that is not the workspace's, and no process of the workspace's uid
-// is left to it, which is where whatever a run leaves behind goes once its wrapper has ended. Anything else, or no answer, is "not proven".
+// The witness's answer is the proof (D201): the run is proven ended only when no process of the workspace's uid is left to the pod's init, which is where whatever a run leaves behind goes
+// once its wrapper has ended, and the list shows the shared namespace (the init, and a workspace process whose parent is outside it). Anything else, or no answer, is "not proven".
 func TestTheWitnessAnswerIsTheProofThatARunEnded(t *testing.T) {
 	ok := `{"metadata":{},"status":"Success"}`
 	ws, wit := strconv.Itoa(WorkspaceUID), strconv.Itoa(WitnessUID)
@@ -125,8 +125,11 @@ func TestTheWitnessAnswerIsTheProofThatARunEnded(t *testing.T) {
 		{"another run is live", "1 0 65535 S 1 10\n8 0 " + ws + " S 1 20\n40 0 " + ws + " S 1 50\n41 40 " + ws + " S 2 51\n", ok, true},
 		{"a process left to the init", "1 0 65535 S 1 10\n8 0 " + ws + " S 1 20\n40 1 " + ws + " S 1 50\n", ok, false},
 		{"a zombie left to the init", "1 0 65535 S 1 10\n40 1 " + ws + " Z 1 50\n", ok, false},
+		{"the init has the workspace's uid", "1 0 " + ws + " S 1 10\n8 0 " + ws + " S 1 20\n", ok, true},
 		{"no pod init", "8 0 " + ws + " S 1 20\n", ok, false},
-		{"the init is the workspace's", "1 0 " + ws + " S 1 10\n", ok, false},
+		{"an init that is not the namespace's", "1 5 65535 S 1 10\n8 0 " + ws + " S 1 20\n", ok, false},
+		{"the witness sees only itself", "1 0 " + wit + " S 1 10\n5 1 " + wit + " S 1 20\n", ok, false},
+		{"only the init has the workspace's uid", "1 0 " + ws + " S 1 10\n9 0 " + wit + " S 1 30\n", ok, false},
 		{"not a list", "1 0 65535 S 1\n", ok, false},
 		{"an answer too long", strings.Repeat("1 0 65535 S 1 10\n", maxWitnessAnswer/17+1), ok, false},
 		{"the lister failed", "1 0 65535 S 1 10\n", `{"metadata":{},"status":"Failure","reason":"NonZeroExitCode","details":{"causes":[{"reason":"ExitCode","message":"1"}]}}`, false},
