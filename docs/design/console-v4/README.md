@@ -16,4 +16,4 @@ The maintainer approved these screens on 2026-12-28. Files: `Main` (home, phone)
 - `F-Home`, `F-Desktop`: Home when nothing waits. Never an empty page: the state of the server, what finished last (with its day), one sentence to start work from Chat, the agents that can go on. When something waits, `Main` and `A-Desktop` stay as they are.
 - `F-Account`: who is signed in. The name and the initials stand at the top right of Home on a phone and of every page on a desktop, and open this page. A person has a square with initials, never a face (faces are the agents').
 - `F-Settings`, `F-Settings-Desktop`, `F-Agents`, `F-Apply`, `F-Publishing`: the console is the place where Cirak is set up. Each row opens a page that can be changed and saved.
-- `F-Danger`, `F-Danger-Yes`: settings that open more ask for a fresh sign-in, and come back by themselves without a second yes within 5 minutes.
+- `F-Danger`, `F-Danger-Yes`: settings that open more ask for a fresh sign-in, and come back by themselves without your "it still works" within 5 minutes.
