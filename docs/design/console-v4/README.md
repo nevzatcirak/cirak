@@ -22,3 +22,10 @@ The maintainer approved these screens on 2026-12-28. Files: `Main` (home, phone)
 - `G-Work`: where an agent stands with its work: not committed, committed but not on GitHub, on GitHub. The shortest true one of the three stands on the agent's page, on the project page when something is not saved, and on the page that archives it.
 - `G-Project`: who works where and on what; nothing about archiving on it but one row. `G-Cleanup`, `G-Archive`, `G-Archived`, `G-Archived-One`: archiving is a page of its own that says what is kept and what is gone, for one agent or several; the page is the second yes, nothing is typed. The work of archived agents is found, downloaded and deleted there; it is never deleted by itself unless the owner says so.
 - `H-Login`, `H-Login-Desktop`, `H-Login-Password`, `H-Login-No`: the page before the console. It shows only the ways that are on; with one way it goes there at once. An account that may not come in is told which account it is. `H-Ways`: the ways to sign in, in Settings; a new way is tried before it is on. The faces are Cirak's own; the small "logo" squares stand for the official marks of the providers.
+
+## Approved on 2026-12-31 (D234): wide screens
+
+- `I-Home-Desktop`: on a wide screen Home is one table of every agent (agent, project, its job, state, its work, when), with a filter by project, and no chosen boxes. What waits for a person stands above it, as in `A-Desktop`. It takes the place of `F-Desktop`.
+- `I-Agent-Desktop`: the list of agents by project on the left, the agent in the middle, the facts on the right. Its job is what the agent was asked first, not the last message. "What it did" is one row for each run. Then where its work stands (`G-Work`).
+- `I-Account-Desktop`: the settings have a menu at the side, and the account is a page in it. The menu shows only pages that exist.
+- Projects and History follow the same frame. A phone keeps one column (`F-Home`, `G-Agent`, `F-Account`).

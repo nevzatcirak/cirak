@@ -12,8 +12,11 @@ User=cirak
 Group=cirak
 ExecStart=/usr/bin/cirak
 Environment=CIRAK_CONFIG=/etc/cirak/config.json
+# SETTINGS-S1 (D202): before a start, put the previous console settings back when the new ones would be refused.
+ExecStartPre=-/usr/bin/cirak config overlay-guard
 # proven live:
 StateDirectory=cirak cirak/writer-locks cirak/overlay
+StateDirectory=cirak/settings
 StateDirectoryMode=0700
 RuntimeDirectory=cirak-admin cirak-dashboard
 RuntimeDirectoryMode=0700
