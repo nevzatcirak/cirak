@@ -565,7 +565,7 @@ func (d *dash) overviewHandler() http.Handler {
 			return
 		}
 		p.Overview = ov
-		p.Home = d.buildHome(ctx, ov.rows, now)
+		p.Home = d.buildHome(ctx, ov.rows, now, homeQuery{Project: r.URL.Query().Get("project"), All: r.URL.Query().Get("all") == "1"})
 		for i := range p.Overview.Repos {
 			p.Overview.Repos[i].LastRel = relTimeISO(now, p.Overview.Repos[i].LastISO)
 		}

@@ -21,6 +21,8 @@ type fakeArchives struct {
 	sendE error
 	calls []string
 	open  int
+	keep  int
+	kerr  error
 }
 
 func (f *fakeArchives) Archived() ([]ArchivedRow, int, error) { return f.rows, f.bad, f.err }
@@ -32,6 +34,7 @@ func (f *fakeArchives) ArchivedOne(id string) (ArchivedRow, bool) {
 	}
 	return ArchivedRow{}, false
 }
+func (f *fakeArchives) ArchivedPolicy() (int, error) { return f.keep, f.kerr }
 func (f *fakeArchives) ArchivedDownload(id string) (ArchivedSend, error) {
 	f.calls = append(f.calls, id)
 	if f.derr != nil {
@@ -173,7 +176,7 @@ func TestTheListSaysSoWhenARecordCannotBeReadOrNothingIsArchived(t *testing.T) {
 	}
 }
 
-func TestTheArchivePageHasTheTypedIdDeleteAndItsScriptAndTheListHasNeither(t *testing.T) {
+func TestTheArchivePageHasTheTypedIdDeleteAndItsScriptAndTheListHasNoDeleteCard(t *testing.T) {
 	_, h := archivesRig()
 	b := serveReq(h, newGet("/archived/0123456789ab")).Body.String()
 	for _, want := range []string{`id="arc-delete-id"`, `id="arc-delete"`, `data-arc="0123456789ab"`, `disabled`, `<script src="/dashboard-archived.js"></script>`, "cannot be undone", "type its ID, <code>0123456789ab</code>"} {
@@ -181,7 +184,7 @@ func TestTheArchivePageHasTheTypedIdDeleteAndItsScriptAndTheListHasNeither(t *te
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	if l := serveReq(h, newGet("/archived")).Body.String(); strings.Contains(l, "arc-delete") || strings.Contains(l, "dashboard-archived.js") {
+	if l := serveReq(h, newGet("/archived")).Body.String(); strings.Contains(l, "arc-delete") {
 		t.Error("the list carries the delete")
 	}
 }
@@ -189,6 +192,31 @@ func TestTheArchivePageHasTheTypedIdDeleteAndItsScriptAndTheListHasNeither(t *te
 func TestTheArchivedScriptPostsOnlyTheIdTheCardNamesToTheDeleteRoute(t *testing.T) {
 	js := readAsset(t, scriptArchived)
 	for _, want := range []string{"'/archived/' + id + '/delete'", `'{"confirm":"' + id + '"}'`, "/^[0-9a-f]{12}$/", "X-Cirak-Console-Action", "redirect: 'error'", "di.value !== id"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("the script lacks %q", want)
+		}
+	}
+}
+
+func TestTheListOffersTheDeleteByItselfChoiceWithTheCurrentValueSelected(t *testing.T) {
+	for keep, want := range map[int]string{0: `<option value="0" selected>`, 90: `<option value="90" selected>`, 365: `<option value="365" selected>`} {
+		f, h := archivesRig()
+		f.keep = keep
+		b := serveReq(h, newGet("/archived")).Body.String()
+		if !strings.Contains(b, want) || strings.Count(b, " selected>") != 1 || !strings.Contains(b, `id="arc-keep-save"`) || !strings.Contains(b, `<script src="/dashboard-archived.js">`) || !strings.Contains(b, "a week before") {
+			t.Errorf("keep %d: %s", keep, b)
+		}
+	}
+	f, h := archivesRig()
+	f.kerr = errors.New("x")
+	if b := serveReq(h, newGet("/archived")).Body.String(); strings.Contains(b, "arc-keep") {
+		t.Error("an unreadable choice is offered: saving over it would hide it")
+	}
+}
+
+func TestTheArchivedScriptPostsOnlyTheThreeChoices(t *testing.T) {
+	js := readAsset(t, scriptArchived)
+	for _, want := range []string{"'/archived/policy'", `'{"keep_days":' + n + '}'`, "n !== '0' && n !== '90' && n !== '365'"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the script lacks %q", want)
 		}

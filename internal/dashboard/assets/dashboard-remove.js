@@ -15,7 +15,7 @@
       if (body && Array.isArray(body.names)) {
         for (var i = 0; i < body.names.length && n.length < 20; i++) { if (typeof body.names[i] === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(body.names[i])) { n.push(body.names[i]); } }
       }
-      return 'The project still has workspaces' + (n.length ? ' (' + n.join(', ') + ')' : '') + '. Archive or remove them first.';
+      return 'The project still has workspaces' + (n.length ? ' (' + n.join(', ') + ')' : '') + '. Archive or remove them first. A failed workspace counts too: it may hold a folder.';
     }
     if (r === 'project_unknown') { return 'The Bridge no longer knows this project.'; }
     if (r === 'project_busy') { return 'The project is being cloned or removed. Try again in a moment.'; }
@@ -23,6 +23,13 @@
     if (r === 'workspaces_unread') { return 'The workspaces of the project could not be read just now.'; }
     if (r === 'archive_unavailable') { return 'There is nowhere to archive the copy of the project (workspace.artifact_dir is not set).'; }
     if (r === 'archive_too_big') { return 'The copy of the project is too big to archive.'; }
+    if (r === 'nested_repository') {
+      var q = [];
+      if (body && Array.isArray(body.paths)) {
+        for (var j = 0; j < body.paths.length && q.length < 20; j++) { if (typeof body.paths[j] === 'string' && /^[A-Za-z0-9._\/+@=, ~-]{1,200}$/.test(body.paths[j])) { q.push(body.paths[j]); } }
+      }
+      return 'The project has a repository inside it' + (q.length ? ' (' + q.join(', ') + ')' : '') + ', which the copy does not keep. Move or delete it, then try again.';
+    }
     if (r === 'archive_failed') { return 'The copy of the project could not be archived.'; }
     if (status === 502 || status === 503) { return 'The console cannot reach the Bridge.'; }
     return 'Refused (' + status + (/^[a-z][a-z0-9_]{0,40}$/.test(r) ? ', ' + r : '') + ').';

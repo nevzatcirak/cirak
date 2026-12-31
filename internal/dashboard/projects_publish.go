@@ -4,6 +4,8 @@ import (
 	"html/template"
 	"strings"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // PUB-3 part 2 (ADR-022 A3 section 14): the "Publishing" card of the console. On the list of projects: whether publishing is on, the write-only form of the token (with its expiry) and the
@@ -65,11 +67,26 @@ func ProjectKeyWord(own bool, k ProjectKeyState, remote string) (sentence, short
 	case k.Unusable:
 		return "This project's own key cannot be used (its file is not as the Bridge writes it): nothing is published for it. Saving the key again writes it afresh. The common key is not used instead.", "Own key, not usable"
 	case k.Expired:
-		return "This project's own key stopped working on " + pubDate(k.Expires) + ": nothing is published for it until you add a new one or choose the common key.", "Own key, expired"
+		return "This project's own key stopped working on " + pubDate(i18n.EN, k.Expires) + ": nothing is published for it until you add a new one or choose the common key.", "Own key, expired"
 	case k.Repo != "" && !strings.EqualFold(k.Repo, remote):
 		return "This project's own key was made for another repository: nothing is published for it. Add a key for " + capText(remote, 60) + ".", "Own key, for another repository"
 	}
-	return "This project publishes with its own key, which works until " + pubDate(k.Expires) + ".", "Own key, works until " + pubDate(k.Expires)
+	return "This project publishes with its own key, which works until " + pubDate(i18n.EN, k.Expires) + ".", "Own key, works until " + pubDate(i18n.EN, k.Expires)
+}
+
+// projectKeyShort is the publishing page's short word for a project with a key of its own, in the page's language (LANG-ONTO-MAIN, task #2936): the same six cases as ProjectKeyWord.
+func projectKeyShort(l i18n.Lang, k ProjectKeyState, remote string) string {
+	switch {
+	case !k.Set && !k.Unusable:
+		return l.T("ghp.ownkey.none")
+	case k.Unusable:
+		return l.T("ghp.ownkey.unusable")
+	case k.Expired:
+		return l.T("ghp.ownkey.expired")
+	case k.Repo != "" && !strings.EqualFold(k.Repo, remote):
+		return l.T("ghp.ownkey.other")
+	}
+	return l.T("ghp.ownkey.until", pubDate(l, k.Expires))
 }
 
 // PublishedRow is one line of the last publishes.

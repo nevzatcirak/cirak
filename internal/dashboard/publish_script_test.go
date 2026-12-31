@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // PUB-3: dashboard-publish.js run unmodified in node with a fake DOM. Each form or button sends ONE POST with the console's action header; a bad value sends nothing; the token's value is gone from the
@@ -76,6 +78,15 @@ func runPubScript(t *testing.T, cfg map[string]any) pubRun {
 	h := t.TempDir() + "/h.js"
 	if err := os.WriteFile(h, []byte(pubNodeHarness), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	// the page carries the script's words (LANG-2a-2): the English ones unless the test says another language
+	lang := i18n.EN
+	if l, ok := cfg["lang"].(i18n.Lang); ok {
+		lang = l
+	}
+	if els, ok := cfg["elements"].(m); ok {
+		wj, _ := json.Marshal(pubWordsOf(lang))
+		els["pub-words"] = m{"text": string(wj)}
 	}
 	cj, _ := json.Marshal(cfg)
 	out, err := exec.Command(node, h, "assets/"+scriptPublish, string(cj)).CombinedOutput()
