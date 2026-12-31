@@ -625,10 +625,14 @@ func addWorkerRoot(data []byte, root string) ([]byte, []string, error) {
 	return out, notes, err
 }
 
-// workerFileKeys are the file paths of the worker keys (used only together with worker_roots).
+// workerFileKeys are the file paths of the worker keys (used only together with worker_roots). The three limits of a run that works are not among them (RUN-LIMITS): they also
+// govern a workspace's container runs, so removing the last worker keeps them (deleting one would lower a limit the person set).
 func workerFileKeys() []string {
 	var out []string
 	for _, env := range claudeWorkerKeys {
+		if claudeWorkLimitKey(env) {
+			continue
+		}
 		for _, k := range config.Keys {
 			if k.Env == env {
 				out = append(out, k.Path)

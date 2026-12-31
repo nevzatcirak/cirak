@@ -79,7 +79,7 @@ In the console, **Projects**:
 | `publish_pr_refused`: "GitHub refused to open the pull request ..." | the token lacks **Pull requests: Read and write** (or the branch cannot be compared with the default branch): check the token's permissions |
 | `publish_unreachable`: "GitHub could not be reached" | the network (the token is fine, GitHub answered a call with it) |
 | `publish_public_repository` | the repository is public (or the Bridge could not read it): tick the project's public yes, or do not publish there |
-| `publish_workspace_running`: "this workspace is running; stop it ..." | stop it in the console (its work is kept) and publish again |
+| `publish_workspace_running`: "this workspace is running and could not be paused ..." | the Bridge pauses a running workspace for the seconds it reads the bundle and the answer says `workspace_paused_ms`; this word comes only when the daemon would not pause it (a rootless daemon without cgroup v2, or another publication holds the pause): stop it in the console (its work is kept) and publish again |
 | `publish_layout_old`: "... layout 1 ..." | a workspace made before agents could share one (your project's `main`, if old) cannot publish: make a new workspace and work there, or push by hand |
 | `publish_workspace_gone`: "this workspace was removed ..." | nothing of it to publish; the branch it published stays at GitHub |
 | `publish_workflow_change` / `publish_codeowners_change` | the branch changes `.github/` or a CODEOWNERS file: push that by hand |

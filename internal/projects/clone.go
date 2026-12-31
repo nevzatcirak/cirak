@@ -42,6 +42,11 @@ type RunSpec struct {
 	Argv []string
 	Env  []string
 	Dir  string
+	// Capture (PROJECT-REMOVE) is how many bytes of git's stdout the result keeps (the first ones; 0 keeps none, as every clone and fetch). It is for a question that git answers by printing.
+	Capture int
+	// Stdin and Stdout (PROJECT-REMOVE, D230) feed and drain a git that streams (a bundle made to stdout, a bundle verified from stdin). Stdout, when set, takes ALL of git's stdout and Capture is not used.
+	Stdin  io.Reader
+	Stdout io.Writer
 }
 
 // RunResult is the exit status of a git run and, for a failed one, the closed Kind its stderr was read as (CLONE-KEY, D210). The text of git's stderr is read through a cap only
@@ -49,6 +54,7 @@ type RunSpec struct {
 type RunResult struct {
 	ExitCode int
 	Kind     string // "" or one of the GitKind words
+	Out      []byte // the first spec.Capture bytes of stdout
 }
 
 // The closed reading of a failed git's stderr (CLONE-KEY, D210). A text that fits none is "".
@@ -89,6 +95,31 @@ func ClassifyGitStderr(b []byte) string {
 		return GitKindNetwork
 	}
 	return ""
+}
+
+// headWriter keeps the first max bytes written to it and discards the rest.
+type headWriter struct {
+	mu  sync.Mutex
+	max int
+	b   []byte
+}
+
+func (w *headWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if room := w.max - len(w.b); room > 0 {
+		w.b = append(w.b, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
+func (w *headWriter) bytes() []byte {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]byte(nil), w.b...)
 }
 
 // tailWriter keeps the last max bytes written to it and discards the rest, so git never blocks on a full pipe.
@@ -135,9 +166,17 @@ func (r *ExecRunner) Run(ctx context.Context, spec RunSpec) (RunResult, error) {
 	cmd.Args[0] = spec.Argv[0]
 	cmd.Env = append(make([]string, 0, len(spec.Env)), spec.Env...) // non-nil: an empty list is an empty environment, never "inherit"
 	cmd.Dir = spec.Dir
-	cmd.Stdin = nil
+	cmd.Stdin = spec.Stdin
 	errTail := &tailWriter{max: maxGitStderr}
 	cmd.Stdout, cmd.Stderr = io.Discard, errTail
+	var head *headWriter
+	if spec.Capture > 0 {
+		head = &headWriter{max: spec.Capture}
+		cmd.Stdout = head
+	}
+	if spec.Stdout != nil {
+		cmd.Stdout = spec.Stdout
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		return RunResult{}, fmt.Errorf("%w: %v", ErrNotStarted, err)
@@ -149,9 +188,9 @@ func (r *ExecRunner) Run(ctx context.Context, spec RunSpec) (RunResult, error) {
 		var ee *exec.ExitError
 		switch {
 		case err == nil:
-			return RunResult{}, nil
+			return RunResult{Out: head.bytes()}, nil
 		case errors.As(err, &ee):
-			return RunResult{ExitCode: ee.ExitCode(), Kind: ClassifyGitStderr(errTail.bytes())}, nil
+			return RunResult{ExitCode: ee.ExitCode(), Kind: ClassifyGitStderr(errTail.bytes()), Out: head.bytes()}, nil
 		default:
 			return RunResult{}, err
 		}

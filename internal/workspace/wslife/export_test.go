@@ -26,6 +26,7 @@ type fakeSource struct {
 	items   map[string]string
 	order   []string
 	stashes int
+	layout  string
 	err     error
 }
 
@@ -35,7 +36,7 @@ func (f *fakeSource) Export(_ context.Context, _ workspace.ID, emit func(Item) e
 			return NotKept{}, err
 		}
 	}
-	return NotKept{Stashes: f.stashes}, f.err
+	return NotKept{Stashes: f.stashes, Layout: f.layout}, f.err
 }
 
 func src(items ...string) *fakeSource {
