@@ -186,16 +186,12 @@ type ProjectUseSource interface {
 	ProjectUse(ctx context.Context, name string) (ProjectUse, error)
 }
 
-func useText(u ProjectUse) string {
+func useText(l i18n.Lang, u ProjectUse) string {
 	if u.Running <= 0 {
-		return "No workspace of this project is running, so there is no use to show."
+		return l.T("proj.use.none")
 	}
-	ws := "workspace"
-	if u.Running > 1 {
-		ws = "workspaces"
-	}
-	return "In use now: " + strconv.Itoa(clampInt(u.MemoryMiB, 0, 1<<30)) + " of " + strconv.Itoa(clampInt(u.MemoryLimit, 0, 1<<30)) + " MiB of memory and " + strconv.Itoa(clampInt(u.PIDs, 0, 1<<30)) + " of " +
-		strconv.Itoa(clampInt(u.PIDsLimit, 0, 1<<30)) + " processes, in " + strconv.Itoa(clampInt(u.Running, 0, 1<<20)) + " running " + ws + "."
+	return l.T("proj.use", clampInt(u.MemoryMiB, 0, 1<<30), clampInt(u.MemoryLimit, 0, 1<<30), clampInt(u.PIDs, 0, 1<<30), clampInt(u.PIDsLimit, 0, 1<<30),
+		l.N("proj.use.ws", clampInt(u.Running, 0, 1<<20)))
 }
 
 func limitInForce(i int, l ProjectLimit) string {
@@ -240,7 +236,9 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 				return
 			}
 		}
-		v := projPage{Title: "Projects - Cirak", topBar: d.topBarFor(r.Context(), "projects"), ReachText: projectReachText}
+		v := projPage{topBar: d.topBarFor(r.Context(), "projects")}
+		l := v.Lang
+		v.Title, v.ReachText = l.T("proj.title"), l.T("proj.reach")
 		status := http.StatusOK
 		var m ProjectPagesModel
 		var err error
@@ -250,20 +248,20 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 			m, err = d.projects.ProjectPages(r.Context())
 		}
 		if err != nil {
-			v.Note = "The projects could not be read just now. Nothing was changed."
+			v.Note = l.T("proj.unread")
 			status = http.StatusServiceUnavailable
 		} else {
 			rows := m.Rows
 			if len(rows) > maxProjectPageRows {
-				v.More = strconv.Itoa(len(rows)-maxProjectPageRows) + " more projects are not listed."
+				v.More = l.T("proj.more", len(rows)-maxProjectPageRows)
 				rows = rows[:maxProjectPageRows]
 			}
 			v.Template = capText(m.Template, maxProjectField)
 			if m.HostMemoryMiB > 0 {
-				v.HostText = "The memory limits of the running workspaces may add up to " + strconv.Itoa(clampInt(m.HostMemoryMiB, 0, 1<<30)) + " MiB (workspace.host_memory_mib)."
+				v.HostText = l.T("proj.host", clampInt(m.HostMemoryMiB, 0, 1<<30))
 			}
 			if one && agentName != "" {
-				ap, ok := d.agentPageOf(r.Context(), m, name, agentWS, agentName, r.URL.Query().Get("tab"), open)
+				ap, ok := d.agentPageOf(r.Context(), l, m, name, agentWS, agentName, r.URL.Query().Get("tab"), open)
 				if !ok {
 					http.NotFound(w, r)
 					return
@@ -271,6 +269,9 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 				v.Agent, v.WsScript, v.TimeScript = ap, ap.Acts != nil && ap.Tab == "", ap.LastISO != "" && ap.Tab == ""
 				v.MergeScript = ap.Tab != "" && ap.Merge != nil // CONSOLE-FIT-3: the request's buttons stand on the Changes tab
 				v.Title = ap.Name + " - Cirak"
+				if ap.Say != "" && !v.Script { // AGENT-PAGE item 3: the copy button of the sentence for Chat is the core script's
+					v.Script, v.ScriptName = true, scriptCore
+				}
 			} else if one {
 				found := false
 				for _, row := range rows {
@@ -278,22 +279,22 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 						continue
 					}
 					found = true
-					o := &projOne{Name: row.Name, Remote: remoteNotName(row.Name, capText(row.Remote, maxProjectField)), State: projectStateText(row.State),
-						Summary: limitPair(limMemory, ProjectLimit{Value: row.Limits[limMemory].Value}) + ", " + coresText(row.Limits[limCPUs].Value)}
-					for i, l := range row.Limits {
-						lv := projLimitView{Label: projectLimitLabels[i].Label, Field: projectLimitLabels[i].Field, Id: projectLimitLabels[i].Id, Unit: projectLimitLabels[i].Unit,
-							InForce: limitInForce(i, l), Source: "from the template", Ceiling: limitCeiling(i, l), Pair: limitPair(i, l)}
+					o := &projOne{Name: row.Name, Remote: remoteNotName(row.Name, capText(row.Remote, maxProjectField)), State: projectStateText(l, row.State),
+						Summary: l.T("count.list", limitPair(l, limMemory, ProjectLimit{Value: row.Limits[limMemory].Value}), coresText(l, row.Limits[limCPUs].Value))}
+					for i, lim := range row.Limits {
+						lv := projLimitView{Label: l.T("proj.limit." + projectLimitLabels[i].Field), Field: projectLimitLabels[i].Field, Id: projectLimitLabels[i].Id, Unit: projectLimitLabels[i].Unit,
+							InForce: limitInForce(i, lim), Source: l.T("proj.source.template"), Ceiling: limitCeiling(i, lim), Pair: limitPair(l, i, lim)}
 						if i == limWorkspaces {
-							lv.Source = "the default"
+							lv.Source = l.T("proj.source.default")
 						}
-						if i == limRuns && l.MemoryDefault > 0 {
-							mem := limitPair(limMemory, ProjectLimit{Value: row.Limits[limMemory].Value})
-							lv.Source = "the default for " + mem + " of memory"
-							lv.Hint = "Empty: one agent per GB of the workspace's memory, at most 4 (" + strconv.Itoa(clampInt(l.MemoryDefault, 0, 16)) + " for " + mem + ")."
+						if i == limRuns && lim.MemoryDefault > 0 {
+							mem := limitPair(l, limMemory, ProjectLimit{Value: row.Limits[limMemory].Value})
+							lv.Source = l.T("proj.source.memdefault", mem)
+							lv.Hint = l.T("proj.hint.memdefault", strconv.Itoa(clampInt(lim.MemoryDefault, 0, 16)), mem)
 						}
-						if l.FromProject {
-							lv.Source = "set for this project"
-							lv.Own = strconv.Itoa(clampInt(l.Value, 0, 1<<30))
+						if lim.FromProject {
+							lv.Source = l.T("proj.source.project")
+							lv.Own = strconv.Itoa(clampInt(lim.Value, 0, 1<<30))
 						}
 						o.Limits = append(o.Limits, lv)
 					}
@@ -313,15 +314,15 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 							o.Work[1].Own = strconv.Itoa(clampInt(row.Work.Hours, 0, workMaxHours))
 						}
 					}
-					o.Workspaces = projectWorkspaceViews(row.Workspaces, m.ArchiveOn, d.now())
-					markWaitingAgents(o.Workspaces, row.Name, m.Merges, d.now())
+					o.Workspaces = projectWorkspaceViews(l, row.Workspaces, m.ArchiveOn, d.now())
+					markWaitingAgents(l, o.Workspaces, row.Name, m.Merges, d.now())
 					for wi := range o.Workspaces {
 						for ai := range o.Workspaces[wi].Agents {
 							o.Workspaces[wi].Agents[ai].Href = agentHref(row.Name, o.Workspaces[wi].Name, o.Workspaces[wi].Agents[ai].Name)
 						}
 					}
-					o.Counts = projectCounts(o.Workspaces)
-					v.WsScript = d.attachWorkspaceControls(r.Context(), o.Workspaces)
+					o.Counts = projectCounts(l, o.Workspaces)
+					v.WsScript = d.attachWorkspaceControls(r.Context(), l, o.Workspaces)
 					for _, w := range o.Workspaces {
 						for _, a := range w.Agents {
 							v.ArchScript = v.ArchScript || a.Archive == archiveButton
@@ -333,9 +334,9 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 					v.One, v.Title = o, capText(o.Name, maxProjectField)+" - Cirak"
 					if us, ok := d.projects.(ProjectUseSource); ok {
 						if u, err := us.ProjectUse(r.Context(), row.Name); err != nil {
-							v.UseText = "The use could not be read just now."
+							v.UseText = l.T("proj.use.unread")
 						} else {
-							v.UseText = useText(u)
+							v.UseText = useText(l, u)
 						}
 					}
 				}
@@ -345,9 +346,9 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 				}
 				switch {
 				case m.Template == "":
-					v.FormNote = "No limits can be set: workspace.default_template is not set, so there is no template whose ceilings the values could be checked against."
+					v.FormNote = l.T("proj.form.noTemplate")
 				case !m.FormOn:
-					v.FormNote = "Changing limits from the console is not switched on (console.projects_socket)."
+					v.FormNote = l.T("proj.form.off")
 				default:
 					v.FormOn, v.Script, v.ScriptName = true, true, scriptProjects
 					v.WorkScript = v.One != nil && len(v.One.Work) > 0
@@ -360,12 +361,12 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 					if !projectName(row.Name) {
 						continue
 					}
-					v.Cards = append(v.Cards, projCard{Name: row.Name, Href: projectsPrefix + row.Name, Remote: capText(row.Remote, maxProjectField), State: projectStateText(row.State),
-						Summary: listCounts(row, d.now())})
+					v.Cards = append(v.Cards, projCard{Name: row.Name, Href: projectsPrefix + row.Name, Remote: capText(row.Remote, maxProjectField), State: projectStateText(l, row.State),
+						Summary: listCounts(l, row, d.now())})
 				}
 				v.Empty = len(v.Cards) == 0
-				v.NoProject = d.noProjectRows(r.Context())
-				v.NotYet = d.notAProjectYet(r.Context(), m.Rows)
+				v.NoProject = d.noProjectRows(r.Context(), l)
+				v.NotYet = d.notAProjectYet(r.Context(), l, m.Rows)
 			}
 		}
 		var buf bytes.Buffer
@@ -380,7 +381,7 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 	})
 }
 
-var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).Parse(`{{define "wsacts"}}{{with .}}<p class="ws-acts">{{if .Stop}}<button class="btn" type="button" data-act="stop" data-ws="{{.ID}}" data-name="{{.Name}}" data-running="{{.Running}}">{{if .Label}}{{.Label}}{{else}}Stop{{end}}</button> <button class="btn" type="button" data-act="stop-anyway" data-ws="{{.ID}}" data-name="{{.Name}}" hidden>Stop anyway</button>{{end}}{{if .Start}}<button class="btn" type="button" data-act="start" data-ws="{{.ID}}" data-name="{{.Name}}">Start</button>{{end}} <span class="label" data-out role="status"></span></p>
+var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).Parse(`{{define "wsacts"}}{{with .}}<p class="ws-acts">{{if .Stop}}<button class="btn" type="button" data-act="stop" data-ws="{{.ID}}" data-name="{{.Name}}" data-running="{{.Running}}">{{if .Label}}{{.Label}}{{else}}{{t .Lang "ws.stop"}}{{end}}</button> <button class="btn" type="button" data-act="stop-anyway" data-ws="{{.ID}}" data-name="{{.Name}}" hidden>{{t .Lang "ws.stopAnyway"}}</button>{{end}}{{if .Start}}<button class="btn" type="button" data-act="start" data-ws="{{.ID}}" data-name="{{.Name}}">{{t .Lang "ws.start"}}</button>{{end}} <span class="label" data-out role="status"></span></p>
 {{end}}{{end}}<!doctype html>
 <html lang="{{.Lang}}">
 <head>
@@ -388,49 +389,53 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{.Title}}</title>
 <link rel="stylesheet" href="/dashboard.css">
-<script src="/theme.js"></script>
+<script src="/theme.js"></script>{{with words .Lang}}
+<script type="application/json" id="i18n-words">{{.}}</script>{{end}}
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
-{{if .Note}}<h1 id="h-main">Projects</h1>
-<div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
+{{if .Note}}<h1 id="h-main">{{t $.Lang "menu.projects"}}</h1>
+<div class="card"><div class="state"><h2>{{t $.Lang "proj.nothing"}}</h2><p>{{.Note}}</p></div></div>
 {{else if .Agent}}{{with .Agent}}{{if .Tab}}<p class="back"><a href="{{.Href}}">{{.Name}}</a></p>
 <h1 id="h-main" class="agent-big">{{.ChangesTitle}}</h1>
 {{with .Work}}{{if .Answer}}<p class="agent-sum">{{.Answer}}</p>{{end}}{{end}}{{$open := .Open}}
-{{with .Work}}{{if .Changes}}<ul class="hrows agent-rows agent-files" aria-label="Changed files">{{range $i, $c := .Changes}}{{if and $open (eq $open.Index $i)}}<li class="hrow hrow-open" aria-current="true">{{with $open}}<section class="lines" aria-labelledby="lines-h"><h2 id="lines-h">{{.Path}}</h2>{{if .Own}}<p class="label">In the agent's own copy as it is now, not published{{if .Commit}}; against commit <code>{{.Commit}}</code>, where its work began{{end}}</p>{{else if .Differs}}<p class="label">As pushed, commit <code>{{.Commit}}</code>, not the commit Merge brings</p>{{end}}{{if .Sentence}}<p>{{.Sentence}}</p>{{end}}{{if .Lines}}<pre class="diff" tabindex="0" aria-label="Changed lines of {{.Path}}">{{range .Lines}}<span class="{{.Class}}">{{if .Gap}}<span class="visually-hidden">{{.Words}}</span>{{else}}<span class="mk">{{.Mark}}</span><span class="tx">{{.Text}}</span>{{end}}</span>{{end}}</pre>{{end}}{{range .Notes}}<p class="label">{{.}}</p>{{end}}</section>{{end}}</li>{{else}}<li class="hrow">{{if $c.Href}}<a class="hrow-text" href="{{$c.Href}}">{{$c.Path}}</a>{{else}}<span class="hrow-text">{{$c.Path}}</span>{{end}}{{if $c.Value}}<span class="hrow-when">{{$c.Value}}</span>{{end}}</li>{{end}}{{end}}</ul>{{end}}{{if .ChangesMore}}<p class="label">{{.ChangesMore}} more files are not listed.</p>{{end}}{{end}}
-{{else}}<div class="agent-top"><p class="back"><a href="/">Back to home</a></p>
-<header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="88" height="88">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{if .Craft}}<p class="agent-line">{{.Craft}}, in <a href="{{.ProjectHref}}">{{.Workspace}}</a></p>{{else}}<p class="agent-line">In <a href="{{.ProjectHref}}">{{.Workspace}}</a></p>{{end}}<p class="agent-state">{{.State}}{{if .LastISO}}. Last ran <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div></header></div>
-{{if .ChangesLabel}}<nav class="agent-tabs" aria-label="{{.Name}}"><a href="{{.Href}}" aria-current="page">What it did</a><a href="{{.Href}}?tab=changes">{{.ChangesLabel}}</a></nav>{{end}}
-{{if .Job}}<div class="agent-job"><p class="label">Its job, from Chat</p><p>{{.Job}}</p></div>{{end}}{{if .Quiet}}<p class="label agent-quiet">{{.Quiet}}</p>{{end}}
-{{with .Work}}{{if .Answer}}<p>{{.Answer}}</p>{{end}}{{if .Steps}}<ul class="hrows agent-rows" aria-label="What it did">{{range .Steps}}<li class="hrow"><span class="hrow-text">{{.Text}}</span>{{if .Value}}<span class="hrow-when">{{.Value}}</span>{{end}}</li>{{end}}</ul>{{end}}{{if .Now}}<p class="agent-now">{{.Now}}</p>{{end}}{{end}}
-{{end}}{{$merge := and .Tab .Merge}}{{if $merge}}{{with .Merge}}{{template "mergeQuiet" .}}
-{{end}}{{end}}{{if or .EditorHref .Acts $merge}}<footer class="agent-acts">{{if $merge}}{{with .Merge}}<p class="agent-acts-line">All checks passed</p><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Project}}" data-request="{{.Request}}" hidden>Merge</button>{{end}}{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{if not .Tab}}{{template "wsacts" .Acts}}{{end}}{{if $merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{end}}</footer>{{end}}{{end}}
-{{else if .One}}<p class="back"><a href="/projects">All projects</a></p>
+{{with .Work}}{{if .Changes}}<ul class="hrows agent-rows agent-files" aria-label="{{t $.Lang "agent.changedFiles"}}">{{range $i, $c := .Changes}}{{if and $open (eq $open.Index $i)}}<li class="hrow hrow-open" aria-current="true">{{with $open}}<section class="lines" aria-labelledby="lines-h"><h2 id="lines-h">{{.Path}}</h2>{{if .Own}}<p class="label">{{t $.Lang "agent.own"}}{{if .Commit}}{{t $.Lang "agent.own.commit"}} <code>{{.Commit}}</code>{{t $.Lang "agent.own.commit.after"}}{{end}}</p>{{else if .Differs}}<p class="label">{{t $.Lang "agent.pushed"}} <code>{{.Commit}}</code>{{t $.Lang "agent.pushed.after"}}</p>{{end}}{{if .Sentence}}<p>{{.Sentence}}</p>{{end}}{{if .Lines}}<pre class="diff" tabindex="0" aria-label="{{t $.Lang "agent.linesOf" .Path}}">{{range .Lines}}<span class="{{.Class}}">{{if .Gap}}<span class="visually-hidden">{{.Words}}</span>{{else}}<span class="mk">{{.Mark}}</span><span class="tx">{{.Text}}</span>{{end}}</span>{{end}}</pre>{{end}}{{range .Notes}}<p class="label">{{.}}</p>{{end}}</section>{{end}}</li>{{else}}<li class="hrow">{{if $c.Href}}<a class="hrow-text" href="{{$c.Href}}">{{$c.Path}}</a>{{else}}<span class="hrow-text">{{$c.Path}}</span>{{end}}{{if $c.Value}}<span class="hrow-when">{{$c.Value}}</span>{{end}}</li>{{end}}{{end}}</ul>{{end}}{{if .ChangesMore}}<p class="label">{{t $.Lang "agent.moreFiles" .ChangesMore}}</p>{{end}}{{end}}
+{{else}}<div class="agent-top"><p class="back"><a href="{{.ProjectHref}}">{{.Project}}</a></p>
+<header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="88" height="88">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{with .Craft}}<p class="agent-kind" lang="en">{{.}}</p>{{end}}<p class="agent-state">{{.State}}{{if .LastISO}}. {{t $.Lang "agent.lastRan"}} <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div></header></div>
+<ul class="srows agent-facts"><li><div class="srow"><span class="sname">{{t $.Lang "agent.row.project"}}</span><span class="sval"><a href="{{.ProjectHref}}">{{.Project}}</a></span></div></li><li><div class="srow"><span class="sname">{{t $.Lang "agent.row.workspace"}}</span><span class="sval">{{.Workspace}}</span></div></li>{{if .ChangesLabel}}<li><a class="srow" href="{{.Href}}?tab=changes"><span class="sname">{{t $.Lang "agent.changes"}}</span><span class="sval">{{.ChangesCount}}</span></a></li>{{end}}</ul>
+{{if .Job}}<div class="agent-job"><p class="label">{{t $.Lang "agent.job"}}</p><p>{{.Job}}</p></div>{{end}}{{if .Quiet}}<p class="label agent-quiet">{{.Quiet}}</p>{{end}}
+{{with .Say}}<section class="home-say" aria-labelledby="h-say"><h2 id="h-say" class="home-say-h">{{t $.Lang "agent.say.h"}}</h2><p class="home-say-text">“{{.}}”</p><p><button class="btn" type="button" id="copy" data-copy="{{.}}" hidden>{{t $.Lang "home.say.copy"}}</button></p></section>{{end}}
+{{with .Work}}{{if .Answer}}<section class="agent-said"><h2 class="agent-h">{{t $.Lang "agent.saidLast"}}</h2><p>{{.Answer}}</p></section>{{end}}{{if .Now}}<p class="agent-now">{{.Now}}</p>{{end}}{{if .Steps}}<details class="drow agent-did"><summary><span class="sname">{{tn $.Lang "agent.didN" .Calls}}</span></summary><ul class="hrows agent-rows" aria-label="{{t $.Lang "agent.tab.did"}}">{{range .Steps}}<li class="hrow"><span class="hrow-text">{{.Text}}</span>{{if .Value}}<span class="hrow-when">{{.Value}}</span>{{end}}</li>{{end}}</ul></details>{{end}}{{end}}
+{{with .Why}}<section class="agent-why"><h2 class="agent-h">{{t $.Lang "agent.whyName" $.Agent.Name}}</h2><p>{{.}}</p></section>{{end}}
+{{end}}
+{{$merge := and .Tab .Merge}}{{if $merge}}{{with .Merge}}{{template "mergeQuiet" .}}
+{{end}}{{end}}{{if or .EditorHref .Acts $merge}}<footer class="agent-acts">{{if $merge}}{{with .Merge}}<p class="agent-acts-line">{{t $.Lang "merge.allPassed"}}</p><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Project}}" data-request="{{.Request}}" hidden>{{t $.Lang "home.merge"}}</button>{{end}}{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">{{t $.Lang "ws.editor"}}</a>{{end}}{{if not .Tab}}{{template "wsacts" .Acts}}{{end}}{{if $merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{end}}</footer>{{end}}{{end}}
+{{else if .One}}<p class="back"><a href="/projects">{{t $.Lang "frame.allProjects"}}</a></p>
 <h1 id="h-main">{{.One.Name}}</h1>
 <p class="label pj-sub">{{.One.Counts}}{{if and .One.Counts .One.Remote}} · {{end}}{{.One.Remote}}{{if .One.State}} · {{.One.State}}{{end}}</p>
 {{range .One.Workspaces}}<section class="ws" aria-label="{{.Name}}">
-<div class="ws-head"><h2>{{.Name}}</h2>{{if and (ne .State "running") (ne .State "stopped")}}<span class="chip">{{.State}}</span>{{end}}<span class="ws-tools">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">Open in VS Code</a>{{end}}{{template "wsacts" .Acts}}</span></div>
-{{if eq .State "stopped"}}<p class="label">{{if .StopNote}}{{.StopNote}}{{else}}Nothing is lost; it starts again when an agent is asked to work in it.{{end}}</p>{{end}}
-<ul class="arows" aria-label="Agents of {{.Name}}">
-{{range .Agents}}<li><a class="arow{{if eq .State "Running"}} arow--on{{end}}{{if .Ask}} arow--ask{{end}}" href="{{.Href}}{{if .Ask}}?tab=changes{{end}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><span class="sname">{{.Display}}</span>{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span><span class="sval">{{.Right}}</span></a></li>
-{{else}}<li class="arow"><span class="label">No agent yet.</span></li>
+<div class="ws-head"><h2>{{.Name}}</h2>{{if and (ne .State "running") (ne .State "stopped")}}<span class="chip">{{.State}}</span>{{end}}<span class="ws-tools">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">{{t $.Lang "ws.editor"}}</a>{{end}}{{template "wsacts" .Acts}}</span></div>
+{{if eq .State "stopped"}}<p class="label">{{if .StopNote}}{{.StopNote}}{{else}}{{t $.Lang "proj.stoppedNote"}}{{end}}</p>{{end}}
+<ul class="arows" aria-label="{{t $.Lang "proj.agentsOf" .Name}}">
+{{range .Agents}}<li><a class="arow{{if eq .State "Running"}} arow--on{{end}}{{if .Ask}} arow--ask{{end}}" href="{{.Href}}{{if .Ask}}?tab=changes{{end}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><span class="sname">{{.Display}}</span>{{with .Kind}}<span class="akind" lang="en">{{.}}</span>{{end}}{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span><span class="sval">{{.Right}}</span></a></li>
+{{else}}<li class="arow"><span class="label">{{t $.Lang "proj.noAgent"}}</span></li>
 {{end}}</ul>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
-{{if .HasArch}}{{$ws := .}}<details class="drow aarch"><summary><span class="sname">Archive an agent</span></summary>
-{{range .Agents}}{{if eq .Archive "button"}}<details><summary>Archive {{.Name}}</summary>
-<p class="label">Its work is exported first: every commit of its branches and HEAD, its changes and its untracked files. <strong>Not kept:</strong> the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog, the repository's own configuration. Then its directory is removed.</p>
-<label for="ar-{{$ws.ID}}-{{.Name}}">Type {{.Name}} to archive it</label>
+{{if .HasArch}}{{$ws := .}}<details class="drow aarch"><summary><span class="sname">{{t $.Lang "proj.arch.h"}}</span></summary>
+{{range .Agents}}{{if eq .Archive "button"}}<details><summary>{{t $.Lang "proj.arch.one" .Name}}</summary>
+<p class="label">{{t $.Lang "proj.arch.export"}} <strong>{{t $.Lang "proj.arch.notKept"}}</strong> {{t $.Lang "proj.arch.dropped"}}</p>
+<label for="ar-{{$ws.ID}}-{{.Name}}">{{t $.Lang "proj.arch.type" .Name}}</label>
 <input id="ar-{{$ws.ID}}-{{.Name}}" class="input" type="text" data-arch-in autocomplete="off" autocapitalize="none" spellcheck="false">
-<button class="btn" type="button" data-arch data-ws="{{$ws.ID}}" data-agent="{{.Name}}" disabled>Archive {{.Name}}</button>
+<button class="btn" type="button" data-arch data-ws="{{$ws.ID}}" data-agent="{{.Name}}" disabled>{{t $.Lang "proj.arch.one" .Name}}</button>
 <p class="label" data-arch-out role="status" aria-live="polite"></p>
-<noscript><p class="label">The button needs the page script.</p></noscript></details>{{else if .Archive}}<p class="label">{{.Display}}: {{.Archive}}</p>{{end}}{{end}}</details>{{end}}
+<noscript><p class="label">{{t $.Lang "proj.needsScript.button"}}</p></noscript></details>{{else if .Archive}}<p class="label">{{.Display}}: {{.Archive}}</p>{{end}}{{end}}</details>{{end}}
 </section>
-{{end}}{{if .ArchScript}}<details class="aterms"><summary>What archiving keeps and what it drops</summary><p class="label" id="pl-archive-terms">Archiving an agent (only in a stopped workspace) first exports its repository: every commit of its branches and HEAD, its changes and its untracked files. The export does not keep the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog or the repository's own configuration. A stash or a repository inside the agent's refuses the archive, and so does any change after the export; then nothing is removed.</p></details>
-{{end}}<details class="drow limits"><summary><span class="sname">Limits</span><span class="sval">{{.One.Summary}}</span></summary>
-<p class="label">The limits of every workspace of this project{{if .Template}}, checked against the ceilings of the template <code>{{.Template}}</code>{{end}}.</p>
-<ul class="srows" id="pl-limits" aria-label="Limits of {{.One.Name}}">
+{{end}}{{if .ArchScript}}<details class="aterms"><summary>{{t $.Lang "proj.arch.terms.h"}}</summary><p class="label" id="pl-archive-terms">{{t $.Lang "proj.arch.terms"}}</p></details>
+{{end}}<details class="drow limits"><summary><span class="sname">{{t $.Lang "proj.limits"}}</span><span class="sval">{{.One.Summary}}</span></summary>
+<p class="label">{{t $.Lang "proj.limits.all"}}{{if .Template}}{{t $.Lang "proj.limits.tpl"}} <code>{{.Template}}</code>{{end}}.</p>
+<ul class="srows" id="pl-limits" aria-label="{{t $.Lang "proj.limits.of" .One.Name}}">
 {{range .One.Limits}}<li><div class="srow"><span class="sname">{{.Label}}</span><span class="sval">{{.Pair}}<span class="label"> · {{.Source}}</span></span></div></li>
 {{end}}</ul>
 {{if .One.Work}}<ul class="srows" id="pl-work" aria-label="How long agents work in {{.One.Name}}">
@@ -442,14 +447,14 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 {{if .FormOn}}<div class="card">
 <form id="pl-form" data-project="{{.One.Name}}" action="/projects/{{.One.Name}}/limits" method="post" class="pform">
 <fieldset>
-<legend>Change the limits</legend>
-<p class="label">Leave a field empty, or 0, to use the template's own value.</p>
+<legend>{{t $.Lang "proj.form.h"}}</legend>
+<p class="label">{{t $.Lang "proj.form.empty"}}</p>
 {{range .One.Limits}}<div class="field"><label for="{{.Id}}">{{.Label}}{{if .Unit}} ({{.Unit}}){{end}}</label><input id="{{.Id}}" name="{{.Field}}" type="number" inputmode="numeric" min="0" step="1" value="{{.Own}}" autocomplete="off" class="input"{{if .Hint}} aria-describedby="{{.Id}}-hint"{{end}}>{{if .Hint}}<p class="label" id="{{.Id}}-hint">{{.Hint}}</p>{{end}}</div>
-{{end}}<p><button class="btn btn--primary" type="submit" id="pl-go" hidden>Save the limits</button></p>
+{{end}}<p><button class="btn btn--primary" type="submit" id="pl-go" hidden>{{t $.Lang "proj.form.save"}}</button></p>
 </fieldset>
 </form>
 <p class="label" id="pl-result" role="status" aria-live="polite"></p>
-<noscript><p class="label">The form needs the page script.</p></noscript>
+<noscript><p class="label">{{t $.Lang "proj.needsScript.form"}}</p></noscript>
 </div>
 {{if .WorkScript}}<div class="card">
 <form id="wl-form" data-project="{{.One.Name}}" action="/projects/{{.One.Name}}/limits" method="post" class="pform" data-saving="Saving..." data-saved="Saved. It counts from the next run." data-bad="Whole numbers or empty only. Nothing was saved." data-refused="Refused: every value is a whole number up to its ceiling." data-down="The console cannot reach the Bridge." data-none="Nothing was saved.">
@@ -465,40 +470,40 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 </div>
 {{end}}{{else}}<div class="card"><p class="label" id="pl-note">{{.FormNote}}</p></div>
 {{end}}</details>
-{{if .RemoveOn}}<p class="label"><a class="lnk" id="pr-link" href="/projects/{{.One.Name}}/remove">Remove this project</a></p>
-{{end}}{{if .OnePub}}<details class="drow pubrow"><summary><span class="sname">Publishing</span><span class="sval">{{if .OnePub.Problem}}Not readable{{else if .OnePub.On}}On{{else}}Off{{end}}</span></summary>{{template "pubOneCard" .}}</details>{{end}}{{else if .Empty}}<h1 id="h-main">Projects</h1>
-<div class="card"><div class="state"><h2>No project yet.</h2><p>Register a project to set its limits here.</p></div></div>
-{{if or .NotYet .NoProject}}<details class="rest" id="pj-rest"><summary>Not in a project</summary>
-{{if .NotYet}}<h2 id="h-notyet">Not a project yet</h2>
-<p class="label">Repositories the Bridge has sessions in that are not registered as a project.</p>
+{{if .RemoveOn}}<p class="label"><a class="lnk" id="pr-link" href="/projects/{{.One.Name}}/remove">{{t $.Lang "proj.remove.link"}}</a></p>
+{{end}}{{if .OnePub}}<details class="drow pubrow"><summary><span class="sname">{{t $.Lang "proj.pub"}}</span><span class="sval">{{if .OnePub.Problem}}{{t $.Lang "proj.pub.unread"}}{{else if .OnePub.On}}{{t $.Lang "proj.pub.on"}}{{else}}{{t $.Lang "proj.pub.off"}}{{end}}</span></summary><div{{with $.ContentEN}} lang="{{.}}"{{end}}>{{template "pubOneCard" .}}</div></details>{{end}}{{else if .Empty}}<h1 id="h-main">{{t $.Lang "menu.projects"}}</h1>
+<div class="card"><div class="state"><h2>{{t $.Lang "proj.none.h"}}</h2><p>{{t $.Lang "proj.none"}}</p></div></div>
+{{if or .NotYet .NoProject}}<details class="rest" id="pj-rest"><summary>{{t $.Lang "proj.rest"}}</summary>
+{{if .NotYet}}<h2 id="h-notyet">{{t $.Lang "proj.notYet.h"}}</h2>
+<p class="label">{{t $.Lang "proj.notYet"}}</p>
 <ul class="srows" id="pj-notyet">
 {{range .NotYet}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.Count}}</span></a></li>
 {{end}}</ul>
-{{end}}{{if .NoProject}}<h2 id="h-noproject">No project</h2>
+{{end}}{{if .NoProject}}<h2 id="h-noproject">{{t $.Lang "proj.noProject.h"}}</h2>
 <ul class="srows" id="pj-noproject">
 {{range .NoProject}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.State}}</span></a></li>
 {{end}}</ul>
 {{end}}</details>
 {{end}}
-{{else}}<h1 id="h-main">Projects</h1>
+{{else}}<h1 id="h-main">{{t $.Lang "menu.projects"}}</h1>
 <ul class="srows" id="pj-list">
 {{range .Cards}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{if .State}}{{.State}} · {{end}}{{.Summary}}</span></a></li>
 {{end}}</ul>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
-{{if or .NotYet .NoProject}}<details class="rest" id="pj-rest"><summary>Not in a project</summary>
-{{if .NotYet}}<h2 id="h-notyet">Not a project yet</h2>
-<p class="label">Repositories the Bridge has sessions in that are not registered as a project.</p>
+{{if or .NotYet .NoProject}}<details class="rest" id="pj-rest"><summary>{{t $.Lang "proj.rest"}}</summary>
+{{if .NotYet}}<h2 id="h-notyet">{{t $.Lang "proj.notYet.h"}}</h2>
+<p class="label">{{t $.Lang "proj.notYet"}}</p>
 <ul class="srows" id="pj-notyet">
 {{range .NotYet}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.Count}}</span></a></li>
 {{end}}</ul>
-{{end}}{{if .NoProject}}<h2 id="h-noproject">No project</h2>
-<p class="label">Workspaces that belong to no project.</p>
+{{end}}{{if .NoProject}}<h2 id="h-noproject">{{t $.Lang "proj.noProject.h"}}</h2>
+<p class="label">{{t $.Lang "proj.noProject"}}</p>
 <ul class="srows" id="pj-noproject">
 {{range .NoProject}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.State}}</span></a></li>
 {{end}}</ul>
 {{end}}</details>
 {{end}}{{end}}</section>
-{{if and .Workspaces (not .Note) (not .One) (not .Agent)}}<p class="foot label" id="projects-foot"><a href="/workspaces">Workspaces</a></p>
+{{if and .Workspaces (not .Note) (not .One) (not .Agent)}}<p class="foot label" id="projects-foot"><a href="/workspaces">{{t $.Lang "proj.foot"}}</a></p>
 {{end}}</main>
 {{if .Script}}<script src="/{{.ScriptName}}"></script>
 {{end}}{{if .TimeScript}}<script src="/` + scriptTime + `"></script>
@@ -514,27 +519,21 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 `))
 
 // projectCounts is the line under the project's name (CONSOLE-S3): what the page below holds, counted from what it shows.
-func projectCounts(ws []projWSView) string {
+func projectCounts(l i18n.Lang, ws []projWSView) string {
 	agents := 0
 	for _, w := range ws {
 		agents += len(w.Agents)
 	}
-	return countsLine(len(ws), agents) // CONSOLE-FIT-7: the line under the name does not say how many run (the rows say it)
+	return countsLine(l, len(ws), agents) // CONSOLE-FIT-7: the line under the name does not say how many run (the rows say it)
 }
 
 // countsLine is the one wording of what a project holds, for the project's page and for the Projects list (CONSOLE-LIVE-28: one count for both).
-func countsLine(workspaces, agents int) string {
-	plural := func(n int, one, many string) string {
-		if n == 1 {
-			return "1 " + one
-		}
-		return strconv.Itoa(n) + " " + many
-	}
-	return plural(workspaces, "workspace", "workspaces") + ", " + plural(agents, "agent", "agents")
+func countsLine(l i18n.Lang, workspaces, agents int) string {
+	return l.T("count.list", l.N("count.workspace", workspaces), l.N("count.agent", agents))
 }
 
 // noProjectRows are the workspaces that belong to no project (CONSOLE-S3), read where the console has the workspace pages; an unreadable list is no rows, never an error on the Projects page.
-func (d *dash) noProjectRows(ctx context.Context) []noProjectRow {
+func (d *dash) noProjectRows(ctx context.Context, l i18n.Lang) []noProjectRow {
 	if d.workspaces == nil {
 		return nil
 	}
@@ -558,7 +557,7 @@ func (d *dash) noProjectRows(ctx context.Context) []noProjectRow {
 		if name == "" {
 			name = w.ID
 		}
-		out = append(out, noProjectRow{Name: name, Href: workspacesPrefix + w.ID, State: state})
+		out = append(out, noProjectRow{Name: name, Href: workspacesPrefix + w.ID, State: l.T("proj.ws." + state)})
 	}
 	return out
 }
@@ -566,7 +565,7 @@ func (d *dash) noProjectRows(ctx context.Context) []noProjectRow {
 const maxNoProjectRows = 50
 
 // limitPair says a limit as a person does: "4 GB of 8 GB" for memory and disk (MiB and GiB are the form's units), "2 of 4" for a count; with no ceiling, the value alone (CONSOLE-S3b).
-func limitPair(i int, l ProjectLimit) string {
+func limitPair(lang i18n.Lang, i int, l ProjectLimit) string {
 	say := func(n int) string {
 		n = clampInt(n, 0, 1<<30)
 		switch projectLimitLabels[i].Field {
@@ -583,12 +582,12 @@ func limitPair(i int, l ProjectLimit) string {
 	if l.Ceiling <= 0 {
 		return say(l.Value)
 	}
-	return say(l.Value) + " of " + say(l.Ceiling)
+	return lang.T("proj.limit.of", say(l.Value), say(l.Ceiling))
 }
 
 // attachWorkspaceControls gives each workspace of the project page the Stop or Start button of the Workspaces page (the same buttons, script and routes) and, for a running one, the link of its
 // browser editor when that is switched on (CONSOLE-S3b). A source that cannot be read gives no controls, never an error. It reports whether a button was drawn.
-func (d *dash) attachWorkspaceControls(ctx context.Context, ws []projWSView) bool {
+func (d *dash) attachWorkspaceControls(ctx context.Context, l i18n.Lang, ws []projWSView) bool {
 	if d.workspaces == nil {
 		return false
 	}
@@ -607,6 +606,7 @@ func (d *dash) attachWorkspaceControls(ctx context.Context, ws []projWSView) boo
 			continue
 		}
 		if a := workspaceActs(r, m.ActionsOn, ws[i].Name); a != nil {
+			a.Lang = l // LANG-2b: the buttons' words
 			ws[i].Acts, script = a, true
 		}
 		if st, _ := workspaceStateOf(r); st.Label == "Running" && r.Editor && d.wsCodeLink != nil {
@@ -633,7 +633,7 @@ func holdsAnotherRoot(root string, groups []catalogGroup) bool {
 
 // notAProjectYet lists the repositories of the old Catalog (the lifecycle roots the Bridge has sessions in) whose name is not a registered project's: a project's clone is <clone_root>/<name>, so
 // the last element of the root is compared with the names of the projects (CONSOLE-S3b). Archived sessions are not read here (they are History's); a source that cannot be read gives no rows.
-func (d *dash) notAProjectYet(ctx context.Context, projects []ProjectPageRow) []notYetRow {
+func (d *dash) notAProjectYet(ctx context.Context, l i18n.Lang, projects []ProjectPageRow) []notYetRow {
 	if _, none := d.src.(NullSource); none {
 		return nil
 	}
@@ -668,7 +668,7 @@ func (d *dash) notAProjectYet(ctx context.Context, projects []ProjectPageRow) []
 		if len(out) == maxNotYetRows {
 			break
 		}
-		out = append(out, notYetRow{Name: name, Href: "/sessions", Count: g.CountTxt})
+		out = append(out, notYetRow{Name: name, Href: "/sessions", Count: l.N("count.session", len(g.Rows))})
 	}
 	return out
 }
@@ -683,28 +683,16 @@ func (d *dash) catalogRoute() http.Handler {
 }
 
 // coresText is the CPU limit as a person says it: "2 cores" (CONSOLE-S4, from the desk's look at S3b: "4 GB, 2 cores", not "4096 MiB memory, 2 CPUs").
-func coresText(n int) string {
-	n = clampInt(n, 0, 1<<20)
-	if n == 1 {
-		return "1 core"
-	}
-	return strconv.Itoa(n) + " cores"
+func coresText(l i18n.Lang, n int) string {
+	return l.N("count.core", clampInt(n, 0, 1<<20))
 }
 
 // projectStateText is a project's state as a person reads it (CONSOLE-LIVE-27, item 1): the words of the registry (session_ready, clone_failed) are the Bridge's, not a person's. A project that is
 // ready (cloned, or with its sessions ready) says nothing; the others say what is going on. A word nobody named says nothing.
-func projectStateText(s string) string {
+func projectStateText(l i18n.Lang, s string) string {
 	switch s {
-	case "registered":
-		return "Not cloned yet"
-	case "cloning":
-		return "Being cloned"
-	case "clone_failed":
-		return "The clone failed"
-	case "paused":
-		return "Paused"
-	case "removing":
-		return "Being removed"
+	case "registered", "cloning", "clone_failed", "paused", "removing":
+		return l.T("proj.state." + s)
 	}
 	return "" // cloned and session_ready are the usual state: a plain word or nothing
 }
@@ -718,7 +706,7 @@ func remoteNotName(project, remote string) string {
 }
 
 // markWaitingAgents marks the agent whose request to merge waits for the person: its row is yellow, says "Merge" at the right and opens the Changes tab (CONSOLE-FIT-7).
-func markWaitingAgents(ws []projWSView, project string, asks []ProjectMergeAsk, now time.Time) {
+func markWaitingAgents(l i18n.Lang, ws []projWSView, project string, asks []ProjectMergeAsk, now time.Time) {
 	for _, a := range asks {
 		if a.Project != project || !askWaits(a, now) {
 			continue
@@ -726,7 +714,7 @@ func markWaitingAgents(ws []projWSView, project string, asks []ProjectMergeAsk, 
 		for i := range ws {
 			for j := range ws[i].Agents {
 				if ws[i].Name == a.Workspace && ws[i].Agents[j].Name == a.Agent {
-					ws[i].Agents[j].Right, ws[i].Agents[j].Ask = "Merge", true
+					ws[i].Agents[j].Right, ws[i].Agents[j].Ask = l.T("home.merge"), true
 				}
 			}
 		}
@@ -734,13 +722,13 @@ func markWaitingAgents(ws []projWSView, project string, asks []ProjectMergeAsk, 
 }
 
 // listCounts is the right of a row of the Projects list: what the project holds ("2 workspaces, 4 agents"), not its limits (CONSOLE-FIT-7).
-func listCounts(row ProjectPageRow, now time.Time) string {
-	ws := projectWorkspaceViews(row.Workspaces, false, now)
+func listCounts(l i18n.Lang, row ProjectPageRow, now time.Time) string {
+	ws := projectWorkspaceViews(l, row.Workspaces, false, now)
 	if len(ws) == 0 {
 		if h := row.Held; h != nil && h.Workspaces > 0 && h.Workspaces <= maxPageWorkspaces && h.Agents >= 0 { // the list reads no rows: the numbers the source counted, in the same words
-			return countsLine(h.Workspaces, min(h.Agents, h.Workspaces*maxPageAgents))
+			return countsLine(l, h.Workspaces, min(h.Agents, h.Workspaces*maxPageAgents))
 		}
-		return "No workspace yet"
+		return l.T("proj.noWorkspace")
 	}
-	return projectCounts(ws)
+	return projectCounts(l, ws)
 }
