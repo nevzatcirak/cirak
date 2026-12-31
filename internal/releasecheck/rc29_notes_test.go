@@ -66,9 +66,9 @@ func TestTheRc29PartIsForAPersonAndSaysTheCheckBeforeTheSwapFirst(t *testing.T) 
 	if !strings.Contains(src, "## v0.1.0-rc.28 (released 30 December)") || strings.Contains(src, "rc.28 (not cut yet") {
 		t.Error("rc.28 is released: its heading says so")
 	}
-	// NOTES-30: rc.29 is cut (tag v0.1.0-rc.29 at 4f1643cc); the part that is not cut yet is rc.30's
-	if strings.Count(src, "(not cut yet") != 1 || !strings.Contains(src, "## v0.1.0-rc.29 (released 30 December)") || !strings.Contains(src, "## v0.1.0-rc.30 (not cut yet") {
-		t.Error("exactly one part is not cut yet, and it is rc.30; rc.29 is released")
+	// NOTES-31: rc.29 and rc.30 are cut (tags v0.1.0-rc.29 at 4f1643cc, v0.1.0-rc.30 at 1181efba); the part that is not cut yet is rc.31's
+	if strings.Count(src, "(not cut yet") != 1 || !strings.Contains(src, "## v0.1.0-rc.29 (released 30 December)") || !strings.Contains(src, "## v0.1.0-rc.30 (released 31 December)") || !strings.Contains(src, "## v0.1.0-rc.31 (not cut yet") {
+		t.Error("exactly one part is not cut yet, and it is rc.31; rc.29 and rc.30 are released")
 	}
 }
 
