@@ -116,7 +116,7 @@ func (d *dash) archivedListHandler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		v := archivedView{Title: "Archived agents - Cirak", topBar: d.topBarFor(r.Context(), "")}
+		v := archivedView{Title: "Archived agents - Cirak", topBar: d.topBarIn(r.Context(), "", archivedRoute)}
 		status := http.StatusOK
 		rows, bad, err := d.archives.Archived()
 		switch {
@@ -241,7 +241,7 @@ var archivedListTemplate = template.Must(template.New("archived").Funcs(langFunc
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Archived agents</h1>
 {{if .Note}}<p class="label">{{.Note}}</p>{{end}}{{if .Summary}}<p class="label">{{.Summary}}</p>{{end}}{{if .Unreadable}}<p class="label">{{.Unreadable}}</p>{{end}}
@@ -252,7 +252,7 @@ var archivedListTemplate = template.Must(template.New("archived").Funcs(langFunc
 {{end}}<ul class="srows">{{range .Rows}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}<span class="sub">{{.Project}}{{if .Job}}. {{.Job}}{{end}}</span></span><span class="sval"><time datetime="{{.WhenISO}}">{{.When}}</time></span></a></li>
 {{end}}</ul>
 </section>
-</main>
+</main>` + sideClose + `
 {{if .Policy}}<script src="/` + scriptArchived + `"></script>
 {{end}}</body>
 </html>

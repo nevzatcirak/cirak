@@ -268,7 +268,7 @@ func TestTheRowOfEveryToolAndWriteIsPinned(t *testing.T) {
 			t.Errorf("tool %s has a row and no pin here: say which row it is", name)
 		}
 	}
-	for _, tm := range []string{"/publish/token", "/clone-key", "/publish/switch", "/projects/{name}/publish", "/projects/{name}/publish/forget", "/projects/{name}/publish/merge"} {
+	for _, tm := range []string{"/publish/token", "/clone-key", "/publish/switch", "/projects/{name}/publish", "/projects/{name}/publish/forget", "/projects/{name}/publish/merge", "/projects/{name}/publish/key"} {
 		if WriteRows[tm] != RowActMerge {
 			t.Errorf("write %s: row %q, want act: merge", tm, WriteRows[tm])
 		}
