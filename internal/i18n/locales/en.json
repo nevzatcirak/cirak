@@ -119,5 +119,16 @@
  "remove.go": "Remove {0}",
  "remove.cancel": "Cancel",
  "remove.noscript": "Removing needs the page script.",
- "remove.back": "Back to Projects"
+ "remove.back": "Back to Projects",
+ "skeys.title": "Settings you can change - Cirak",
+ "skeys.back": "Back to settings",
+ "skeys.h": "Settings you can change",
+ "skeys.none": "No setting can be changed here.",
+ "skeys.from": "{0}. Comes from: {1}.",
+ "skeys.state.changeable": "Can be changed here",
+ "skeys.state.set_where_started": "Set where Cirak is started",
+ "skeys.state.locked_by_operator": "Locked by the operator",
+ "skeys.state.restart_needed": "Changed, waits for a restart",
+ "skeys.state.no_settings_dir": "Not set up for changes",
+ "skeys.state.unknown": "State not known"
 }

@@ -66,7 +66,7 @@ var protectedDirs = []string{"console.password_dir", "workspace.state_dir", "wor
 
 // protectedSockets are the keys whose value is a socket: the directory it lies in is held (3.1 item 3).
 var protectedSockets = []string{"writer.admin_socket", "dashboard.socket", "console.socket", "console.projects_socket", "console.extensions_socket", "console.profiles_socket",
-	"console.workers_socket", "console.login_socket", "console.workspaces_socket", "machines.pair_socket"}
+	"console.workers_socket", "console.login_socket", "console.workspaces_socket", "console.settings_socket", "machines.pair_socket"}
 
 // systemPlaces are the system's own (3.1 item 4). "/" itself is held only as itself: every root lies inside it.
 var systemPlaces = []string{"/proc", "/sys", "/dev", "/boot", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/var/lib/systemd", "/run"}

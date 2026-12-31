@@ -119,5 +119,16 @@
  "remove.go": "{0} projesini kaldır",
  "remove.cancel": "Vazgeç",
  "remove.noscript": "Kaldırmak için sayfanın betiği gerekir.",
- "remove.back": "Projelere dön"
+ "remove.back": "Projelere dön",
+ "skeys.title": "Değiştirebileceğiniz ayarlar - Cirak",
+ "skeys.back": "Ayarlara dön",
+ "skeys.h": "Değiştirebileceğiniz ayarlar",
+ "skeys.none": "Burada değiştirilebilecek bir ayar yok.",
+ "skeys.from": "{0}. Kaynağı: {1}.",
+ "skeys.state.changeable": "Burada değiştirilebilir",
+ "skeys.state.set_where_started": "Cirak'ın başlatıldığı yerde ayarlanmış",
+ "skeys.state.locked_by_operator": "Operatör tarafından kilitli",
+ "skeys.state.restart_needed": "Değiştirildi, yeniden başlatmayı bekliyor",
+ "skeys.state.no_settings_dir": "Değişiklik için hazır değil",
+ "skeys.state.unknown": "Durum bilinmiyor"
 }
