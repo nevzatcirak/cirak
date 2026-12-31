@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"errors"
+	"github.com/nevzatcirak/cirak/internal/access"
 	"net/http/httptest"
 	"reflect"
 	"strings"
@@ -123,5 +125,17 @@ func TestCleanupRefusalsKeepTheirClosedWord(t *testing.T) {
 	}
 	if got := cleanupCaller("../ev il\n"); got != "chatev" && !strings.HasPrefix(got, "chat") {
 		t.Errorf("caller %q", got)
+	}
+}
+
+func TestCleanUpIsTheFixedOwnersUntilThePeopleSliceOpensIt(t *testing.T) {
+	fake := &fakeCleanup{}
+	s := &Server{Owners: access.Fixed, Projects: &ProjectsConfig{Cleanup: fake}}
+	for _, name := range []string{"request_cleanup", "get_cleanup_request"} {
+		_, err := s.cleanupCall(context.Background(), name, args{CleanupKind: "project", CleanupID: "shyntr", IdempotencyKey: "key-clean-0001", RequestID: strings.Repeat("a", 32)})
+		var e *execution.Error
+		if !errors.As(err, &e) || e.Code != "FORBIDDEN" || len(fake.asks) != 0 {
+			t.Errorf("%s with owners: %v %v", name, err, fake.asks)
+		}
 	}
 }
