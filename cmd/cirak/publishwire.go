@@ -69,7 +69,9 @@ func newPublishSwitches(env func(string) string, pcfg *projects.Config) *publish
 	if !publishOn(env) || pcfg == nil || pcfg.RegistryDir == "" || env("CIRAK_PUBLISH_CREDENTIAL_FILE") == "" {
 		return nil
 	}
-	return publish.NewSwitches(pcfg.RegistryDir, env("CIRAK_PUBLISH_CREDENTIAL_FILE"), sameUserHarness(env))
+	sw := publish.NewSwitches(pcfg.RegistryDir, env("CIRAK_PUBLISH_CREDENTIAL_FILE"), sameUserHarness(env))
+	sw.AcceptSameUser = env("CIRAK_PUBLISH_ACCEPT_SAME_USER") == "1" // PROJECT-KEY: without it a project's own key is not taken where the agent may read it
+	return sw
 }
 
 // publishAdmin is the console's PublishAdmin over the store; nil (a nil interface, never a typed nil) when there is no store.
@@ -432,6 +434,9 @@ func wirePublish(env func(string) string, uid int, s *mcp.Server, pw *projectsWi
 func installPublish(env func(string) string, s *mcp.Server, pw *projectsWiring, rt *workspaceRuntime, git publish.Git, gh *publish.GitHub) error {
 	if _, err := os.Stat(pw.cfg.RegistryDir); err != nil {
 		return fmt.Errorf("publish: the registry directory: %w", err)
+	}
+	if n := publish.SweepOwnKeyTemps(pw.cfg.RegistryDir); n > 0 { // PROJECT-KEY: a crash between a key's temp file and its rename left a token behind
+		slog.Warn("publish_own_key_temp_swept", "files", n)
 	}
 	cfg := publishConfig(env, pw.cfg)
 	pub := publish.New(func() publish.Config { return cfg }, bundlerOf(rt.Provider()), git, slog.Default())

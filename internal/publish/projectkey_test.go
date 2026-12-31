@@ -397,3 +397,65 @@ func TestTheOwnKeyFilesAreNamedForTheDenyListByTheNamesTheBridgeWrites(t *testin
 		t.Error("no dir")
 	}
 }
+
+// FIX-2877 P2-1 (#2881): the deny list names the own key files that exist at the start and a deny rule has no glob, so a key set later is readable by an agent that runs as the Bridge's user. Where a
+// harness with a shell may run as the Bridge's user and the operator has not accepted that exposure (D155/D156), a key of its own is not taken at all: the person is told why, nothing is written.
+func TestAProjectKeyIsRefusedWhereTheAgentCouldReadItAndTheOperatorHasNotAcceptedThat(t *testing.T) {
+	r, _ := ownRig(t)
+	exp := time.Now().AddDate(0, 1, 0).Format("2006-01-02")
+	sw := NewSwitches(r.reg, r.cfg.CredentialFile, true) // same user
+	if err := sw.SetProjectKey("proj", "org/repo", ownToken, exp, "op"); word2(err) != ReasonKeyExposed {
+		t.Fatalf("same user, not accepted: %v", err)
+	}
+	if fs := OwnKeyFiles(r.reg); len(fs) != 0 {
+		t.Errorf("files were written: %v", fs)
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.reg, switchesFile)); bytes.Contains(b, []byte(`"proj"`)) && bytes.Contains(b, []byte(`"key"`)) {
+		t.Errorf("a record of the key was made: %s", b)
+	}
+	sw.AcceptSameUser = true // the operator accepted (publish.accept_same_user)
+	if err := sw.SetProjectKey("proj", "org/repo", ownToken, exp, "op"); err != nil {
+		t.Fatalf("same user, accepted: %v", err)
+	}
+	if len(OwnKeyFiles(r.reg)) != 2 {
+		t.Errorf("files: %v", OwnKeyFiles(r.reg))
+	}
+	// the choice and the removal are never refused for it: nothing secret is written
+	sw2 := NewSwitches(r.reg, r.cfg.CredentialFile, true)
+	if err := sw2.SetKeyChoice("proj", true, "op"); err != nil {
+		t.Errorf("the choice: %v", err)
+	}
+	if err := sw2.ClearProjectKey("proj", "op"); err != nil {
+		t.Errorf("the removal: %v", err)
+	}
+}
+
+// FIX-2877 P3-2: a crash between CreateTemp and the rename leaves `<file>.tmp-NNN` holding the token. The deny list names such a leftover, and the start sweeps it.
+func TestALeftoverTempOfAKeyIsNamedByTheDenyListAndSweptAtTheStart(t *testing.T) {
+	r, _ := ownRig(t)
+	k := filepath.Base(OwnKeyFile(r.reg, "proj"))
+	m := filepath.Base(OwnKeyMeta(r.reg, "proj"))
+	for _, n := range []string{k + ".tmp-123456", m + ".tmp-9"} {
+		if err := os.WriteFile(filepath.Join(r.reg, n), []byte(ownToken), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := filepath.Join(r.reg, switchesFile+".tmp-1") // not a key's: left alone
+	_ = os.WriteFile(other, []byte("{}"), 0o600)
+	_ = os.Symlink("/etc/passwd", filepath.Join(r.reg, "project-key-link.key.tmp-5")) // a link is not removed through
+	if got := OwnKeyFiles(r.reg); len(got) != 3 {
+		t.Fatalf("the deny list names %v", got)
+	}
+	if n := SweepOwnKeyTemps(r.reg); n != 2 {
+		t.Fatalf("swept %d, want 2", n)
+	}
+	if got := OwnKeyFiles(r.reg); len(got) != 1 {
+		t.Errorf("after the sweep: %v", got)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("a file that is not a key's was removed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(r.reg, "project-key-link.key.tmp-5")); err != nil {
+		t.Errorf("the link was touched: %v", err)
+	}
+}

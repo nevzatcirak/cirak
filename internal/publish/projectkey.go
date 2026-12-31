@@ -274,15 +274,43 @@ func OwnKeyFiles(dir string) []string {
 	}
 	var out []string
 	for _, e := range es {
-		n := e.Name()
-		for _, suf := range []string{ownKeySuffix, ownMetaSufix} {
-			if rest, ok := strings.CutPrefix(n, ownKeyPrefix); ok {
-				if name, ok := strings.CutSuffix(rest, suf); ok && projects.ValidName(name) == nil {
-					out = append(out, filepath.Join(dir, n))
-					break
-				}
-			}
+		if ownKeyName(e.Name()) {
+			out = append(out, filepath.Join(dir, e.Name()))
 		}
 	}
 	return out
+}
+
+// ownKeyName: project-key-<valid name>.key or .meta, or a leftover temp file of either (`<file>.tmp-<digits>`, made by writeAtomic and left by a crash between its create and its rename).
+func ownKeyName(n string) bool {
+	rest, ok := strings.CutPrefix(n, ownKeyPrefix)
+	if !ok {
+		return false
+	}
+	for _, suf := range []string{ownKeySuffix, ownMetaSufix} {
+		if name, ok := strings.CutSuffix(rest, suf); ok && projects.ValidName(name) == nil {
+			return true
+		}
+		if i := strings.LastIndex(rest, suf+".tmp-"); i > 0 && projects.ValidName(rest[:i]) == nil && tmpDigits.MatchString(rest[i+len(suf):]) {
+			return true
+		}
+	}
+	return false
+}
+
+var tmpDigits = regexp.MustCompile(`^\.tmp-[0-9]+$`)
+
+// SweepOwnKeyTemps removes the leftover temp files of the own keys (a regular file only; a link is left) and says how many. Called once at the start, before anything writes them.
+func SweepOwnKeyTemps(dir string) int {
+	n := 0
+	for _, f := range OwnKeyFiles(dir) {
+		b := filepath.Base(f)
+		if !strings.Contains(b, ".tmp-") {
+			continue
+		}
+		if fi, err := os.Lstat(f); err == nil && fi.Mode().IsRegular() && os.Remove(f) == nil {
+			n++
+		}
+	}
+	return n
 }

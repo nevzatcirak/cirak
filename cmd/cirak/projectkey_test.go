@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,6 +104,44 @@ func TestTheDenyListNamesTheOwnKeyFilesThatExist(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("%s is not in the deny list", want)
+		}
+	}
+}
+
+// FIX-2877 P2-1: the store of the console carries the operator's acceptance, so a project's key is refused where the agent may read it and the operator did not accept that.
+func TestTheStoreOfTheConsoleRefusesAProjectKeyWhereTheAgentRunsAsTheBridgeUser(t *testing.T) {
+	exp := time.Now().AddDate(0, 0, 30).Format("2006-01-02")
+	for name, c := range map[string]struct {
+		same, accept string
+		want         string
+	}{
+		"same user, not accepted":    {"single_user", "", publish.ReasonKeyExposed},
+		"same user, accepted":        {"single_user", "1", ""},
+		"another user, not accepted": {"", "", ""},
+	} {
+		f, pw, _, env := publishFixture(t)
+		if c.same != "" {
+			f.env["CIRAK_CLAUDE_MODE"], f.env["CIRAK_CLAUDE_COMMAND"] = c.same, "/bin/true"
+		}
+		if c.accept != "" {
+			f.env["CIRAK_PUBLISH_ACCEPT_SAME_USER"] = c.accept
+		}
+		ka, ok := publishAdmin(env, pw).(projects.ProjectKeyAdmin)
+		if !ok {
+			t.Fatalf("%s: no key admin", name)
+		}
+		err := ka.SetProjectKey("shyntr", "shyntr/x", pkTok, exp, "ada")
+		got := ""
+		if err != nil {
+			var cr interface{ ClosedReason() string }
+			if errors.As(err, &cr) {
+				got = cr.ClosedReason()
+			} else {
+				got = err.Error()
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
 	}
 }

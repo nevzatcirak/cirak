@@ -14,6 +14,7 @@
     no_store: 'This Bridge has no place to keep the key.',
     project_unknown: 'The Bridge no longer knows this project.',
     publish_disabled: 'Publishing is not switched on for this Bridge.',
+    key_exposed: 'An agent here runs as the same user as the Bridge and could read the key. The operator has to accept that first (publish.accept_same_user).',
     project_key_disabled: 'A key of its own is not switched on for this Bridge.',
     store: 'The Bridge could not write it. If a link or a folder is where the key\'s file belongs, remove it on the host first.'
   };

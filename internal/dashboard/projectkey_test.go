@@ -106,6 +106,9 @@ func TestTheKeyScriptWritesTextContentOnlyPostsToOneRouteAndStaysUnderItsCap(t *
 	if !strings.Contains(js, "'/projects/' + pn + '/publish/key'") || strings.Contains(js, "/publish/token") || strings.Contains(js, "/clone-key") {
 		t.Error("the script posts to a route that is not the key's")
 	}
+	if !strings.Contains(js, "key_exposed:") {
+		t.Error("the script does not say why a key is refused where the agent may read it")
+	}
 	if !strings.Contains(js, "v.value = '';") || strings.Index(js, "v.value = '';") > strings.Index(js, "post(body, 'The key is saved") {
 		t.Error("the key's value is not cleared before the request is made")
 	}

@@ -99,6 +99,8 @@ type Switches struct {
 	cred string
 	// SameUser is true where a harness with a shell may run as the Bridge's own user (D155): switching the operator key on then needs the Statement.
 	SameUser bool
+	// AcceptSameUser is publish.accept_same_user: the operator accepted that an agent running as the Bridge's user may read the keys (D155, D156). Without it a key of a project's own is refused where SameUser.
+	AcceptSameUser bool
 	mu       sync.Mutex
 	now      func() time.Time
 }
@@ -187,6 +189,7 @@ func (s *Switches) View(project string) (SwitchView, error) {
 // Reasons of a refusal, closed words (they travel as the answer's `reason`).
 const (
 	ReasonStatement  = "same_user_unstated" // the same-user case and not both conditions stated
+	ReasonKeyExposed = "key_exposed" // a key of its own is not taken where the agent may read it (same user, exposure not accepted)
 	ReasonUnknownPrj = "project_unknown"
 	ReasonStore      = "store"
 	ReasonBadToken   = "bad_token"
@@ -500,6 +503,9 @@ func (s *Switches) SetKeyChoice(name string, own bool, operator string) error {
 // SetProjectKey stores a project's own key, the repository it is for ("<org>/<repo>", the project's remote now) and its expiry (the rules of the common one: fine-grained only, an expiry within a year). It does not choose it. The project's merge setting is dropped (a
 // different key can be a different account).
 func (s *Switches) SetProjectKey(name, remote, token, expires, operator string) error {
+	if s.SameUser && !s.AcceptSameUser { // the deny list cannot cover a file that appears after the start (no glob): where the agent may read it, it is not written
+		return &Refusal{ReasonKeyExposed}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state, err := s.load()
