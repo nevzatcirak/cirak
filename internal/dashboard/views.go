@@ -487,6 +487,9 @@ func (p page) Scripts() []string {
 	if p.OverviewPage && p.Home.HasMerge() { // MRG-2: the buttons of a request to merge
 		out = append(out, "/"+scriptMerge)
 	}
+	if p.OverviewPage && p.Home.HasCleanup() { // CLEAN-UP-REQUEST: the buttons of a request to clean up
+		out = append(out, "/"+scriptCleanup)
+	}
 	if p.OverviewPage && len(p.Home.Finished)+len(p.Home.Last) > 0 { // CONSOLE-S4: the times of "Finished today" in the reader's own zone
 		out = append(out, "/"+scriptTime)
 	}

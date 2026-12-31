@@ -72,6 +72,8 @@ type ProjectPagesModel struct {
 	ReadKey *ReadKeyPage
 	// Merges (MRG-2) are the requests from Chat that wait for a person's yes, of every project whose merging is set to ask.
 	Merges []ProjectMergeAsk
+	// Cleanups (CLEAN-UP-REQUEST) are the requests from Chat to clean something up that wait for a person's yes, each with its facts read when the page opened.
+	Cleanups []CleanupAsk
 }
 
 // ProjectPagesSource is the read-only reader of the project pages. Its method set is one read.

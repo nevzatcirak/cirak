@@ -25,7 +25,8 @@ type homeNeed struct {
 	FaceSrc, Letter string
 	Title, Sub      string
 	Href, Link      string
-	Merge           *homeMerge // MRG-2: a request from Chat to merge a pull request: Merge, Decline and the files
+	Merge           *homeMerge   // MRG-2: a request from Chat to merge a pull request: Merge, Decline and the files
+	Cleanup         *homeCleanup // CLEAN-UP-REQUEST: a request from Chat to remove an agent, a workspace or a project: Remove and No
 }
 
 // homeMerge is what a request to merge adds to a need: the buttons and the link are its own.
@@ -76,6 +77,16 @@ func (h homeView) StatusWarn() bool {
 func (h homeView) HasMerge() bool {
 	for _, n := range h.Needs {
 		if n.Merge != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// HasCleanup says a request from Chat to clean up is among the needs: the page then loads the script of its buttons.
+func (h homeView) HasCleanup() bool {
+	for _, n := range h.Needs {
+		if n.Cleanup != nil {
 			return true
 		}
 	}
@@ -222,7 +233,7 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) 
 		if m, err := d.projects.ProjectPages(ctx); err == nil { // a source that cannot be read gives neither the agents nor the requests to merge
 			m = d.withHomeRows(ctx, m)
 			h.Working, h.Finished = d.homeAgents(l, m, now)
-			if len(needs) == 0 && !homeHasMerge(m, now) {
+			if len(needs) == 0 && !homeHasMerge(m, now) && !homeHasCleanup(l, m, now) {
 				var agents int
 				h.Last, h.Ready, h.ReadyMore, agents = d.homeQuiet(l, m, now)
 				if h.ReadyMore > 0 {
@@ -234,6 +245,13 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) 
 				if len(h.Working)+len(h.Last)+len(h.Ready) == 0 && agents == 0 {
 					h.NoAgents = l.T("home.noagents")
 				}
+			}
+			if cleans, n := homeCleanups(l, m, now); n > 0 { // a request to clean up waits after the merge: it asks for a yes of its own
+				if room := maxHomeNeeds - len(cleans); room < len(needs) {
+					needs = needs[:max(room, 0)]
+				}
+				needs, total = append(cleans, needs...), total+n
+				h.Needs = needs
 			}
 			if merges, n := homeMerges(m, now); n > 0 { // a request from Chat waits first: it asks for the heaviest yes
 				if room := maxHomeNeeds - len(merges); room < len(needs) {
@@ -277,6 +295,11 @@ func (d *dash) withHomeRows(ctx context.Context, m ProjectPagesModel) ProjectPag
 	}
 	m.Rows = rows
 	return m
+}
+
+func homeHasCleanup(l i18n.Lang, m ProjectPagesModel, now time.Time) bool {
+	_, n := homeCleanups(l, m, now)
+	return n > 0
 }
 
 func homeHasMerge(m ProjectPagesModel, now time.Time) bool {
