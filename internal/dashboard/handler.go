@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/dashboard-remove.js assets/dashboard-publish-key.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg assets/scripts.tsv assets/dashboard-ask.js assets/dashboard-settings.js
+//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-worklimits.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/dashboard-remove.js assets/dashboard-publish-key.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg assets/scripts.tsv assets/dashboard-ask.js assets/dashboard-settings.js
 var assets embed.FS
 
 // The script files (ADR-023 A1.6, D34): a shared core that every page loads and one script per page kind, loaded
@@ -69,6 +69,9 @@ const (
 	// scriptRemove (PROJECT-REMOVE, D219 (8)) is the script of the page that takes a project off the list: one POST of `{}`, textContent only. A cap of its own (4 KiB, maxRemoveBytes in the tests)
 	// outside the D94 sum; the page loads it only when its button is there.
 	scriptRemove = "dashboard-remove.js"
+	// scriptWorkLimits (LIMITS-IN-CONSOLE, D228) is the script of the form of how long agents work: one POST of whole numbers (the common value on its Settings page, a project's own on its page),
+	// textContent only, the words the form's own. A cap of its own (2 KiB, maxWorkLimitsBytes in the tests) outside the D94 sum, as D107, D112 and D162's; the page loads it only when the form is there.
+	scriptWorkLimits = "dashboard-worklimits.js"
 	// scriptSettings (SETTINGS-S5, task #2941) is the script of the Change of a setting: one POST of {"key","value"}, textContent only, the words the page's own (its language). A cap of its own
 	// (4 KiB, its line in assets/scripts.tsv) outside the D94 sum; the page loads it only when a Change is on it.
 	scriptSettings = "dashboard-settings.js"
@@ -249,6 +252,7 @@ func routes(src Source, opts Options) []Route {
 		{Path: profilesPrefix, Methods: getHead, Handler: d.profilesHandler(true), Prefix: true, Data: true},
 		{Path: settingsRoute, Methods: getHead, Handler: d.settingsHandler(), Data: true},
 		{Path: settingsKeysRoute, Methods: getHead, Handler: d.settingsKeysHandler(), Data: true},
+		{Path: workRoute, Methods: getHead, Handler: d.workPageHandler(), Data: true},
 		{Path: accountRoute, Methods: getHead, Handler: d.accountHandler(), Data: true},
 		{Path: publishingRoute, Methods: getHead, Handler: d.publishingPageHandler("list"), Data: true},
 		{Path: publishingKeyRoute, Methods: getHead, Handler: d.publishingPageHandler("key"), Data: true},

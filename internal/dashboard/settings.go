@@ -228,7 +228,9 @@ func (d *dash) settingsHandler() http.Handler {
 		}
 		if d.projects != nil {
 			val := l.T("settings.val.unread")
+			var work *WorkPage
 			if m, err := d.projects.ProjectPages(ctx); err == nil {
+				work = m.Work
 				switch {
 				case m.Publish == nil:
 					val = l.T("settings.val.notsetup")
@@ -241,6 +243,10 @@ func (d *dash) settingsHandler() http.Handler {
 				}
 			}
 			v.Rows = append(v.Rows, settingsRow{ID: "set-publishing", Name: l.T("settings.row.publishing"), Value: val, Href: publishingRoute})
+			if work != nil { // LIMITS-IN-CONSOLE (D228): how long agents work, for the whole Cirak, in the page's language
+				steps, hours, _, _ := work.workInForce(ProjectWork{})
+				v.Rows = append(v.Rows, settingsRow{ID: "set-work", Name: l.T("wl.title"), Value: workWords(l, steps, hours), Href: workRoute})
+			}
 		}
 		if d.profiles != nil {
 			val := l.T("settings.val.unread")

@@ -819,5 +819,38 @@
  "skeys.name.liveness_tool_long_s": "Bir aracın uzun sayılmasından önceki saniye",
  "skeys.what.liveness_tool_long_s": "Bundan uzun çalışan bir araç uzun gösterilir: ayarlanmamışsa 600.",
  "skeys.name.liveness_monitor_max_s": "Meşgul bir çalışmanın en uzun izlendiği süre, saniye",
- "skeys.what.liveness_monitor_max_s": "Cirak'ın meşgul bir çalışmayı ne kadar izlediği: 300 ile 28800 arası, ayarlanmamışsa 7200."
+ "skeys.what.liveness_monitor_max_s": "Cirak'ın meşgul bir çalışmayı ne kadar izlediği: 300 ile 28800 arası, ayarlanmamışsa 7200.",
+ "wl.title": "Ajanlar ne kadar çalışır",
+ "wl.back": "Ayarlar",
+ "wl.lead": "Bir ajanın tek bir çalıştırmada çalışabileceği en çok adım ve en çok saat. Birine ulaşan çalıştırma durur ve işini korur; devam etmek için yeni bir istem gönderin.",
+ "wl.steps": "Adım",
+ "wl.hours": "Saat",
+ "wl.n.steps": {
+  "one": "{n} adım",
+  "other": "{n} adım"
+ },
+ "wl.n.hours": {
+  "one": "{n} saat",
+  "other": "{n} saat"
+ },
+ "wl.src.set": "burada ayarlandı",
+ "wl.src.built": "yerleşik",
+ "wl.src.common": "ortak değer",
+ "wl.src.own": "bu proje için ayarlandı",
+ "wl.now": "Kendi değeri olmayan her proje için geçerli",
+ "wl.change": "Tüm Cirak için değiştirin",
+ "wl.hint": "En çok {0}. Boş ya da 0: yerleşik değer, {1}.",
+ "wl.save": "Kaydet",
+ "wl.next": "Değişiklik, ajanın bir sonraki çalıştırmasından itibaren geçerli olur. Hiçbir şey yeniden başlatılmaz; süren çalıştırma başladığı değerle devam eder.",
+ "wl.off": "Konsoldan değiştirmek açık değil (console.projects_socket).",
+ "wl.unknown": "Bridge, ajanların ne kadar çalıştığını bildirmiyor.",
+ "wl.projects.h": "Kendi değeri olan projeler",
+ "wl.projects.none": "Hiçbir projenin kendi değeri yok. Bir proje, kendi sayfasında Limitler altında bir değer belirler.",
+ "wl.js.saving": "Kaydediliyor...",
+ "wl.js.saved": "Kaydedildi. Bir sonraki çalıştırmadan itibaren geçerli.",
+ "wl.js.bad": "Yalnızca tam sayı yazın ya da boş bırakın. Hiçbir şey kaydedilmedi.",
+ "wl.js.refused": "Reddedildi: her değer, üst sınırına kadar bir tam sayıdır.",
+ "wl.js.down": "Konsol Bridge'e ulaşamıyor.",
+ "wl.js.none": "Hiçbir şey kaydedilmedi.",
+ "wl.noscript": "Form, sayfa betiğini gerektirir."
 }

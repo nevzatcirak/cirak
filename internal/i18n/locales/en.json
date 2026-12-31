@@ -819,5 +819,38 @@
  "skeys.name.liveness_tool_long_s": "Seconds before a tool is called long",
  "skeys.what.liveness_tool_long_s": "A tool that runs longer than this is shown as long: 600 if not set.",
  "skeys.name.liveness_monitor_max_s": "Longest a busy run is followed, in seconds",
- "skeys.what.liveness_monitor_max_s": "How long Cirak keeps following a busy run: 300 to 28800, 7200 if not set."
+ "skeys.what.liveness_monitor_max_s": "How long Cirak keeps following a busy run: 300 to 28800, 7200 if not set.",
+ "wl.title": "How long agents work",
+ "wl.back": "Settings",
+ "wl.lead": "The most steps and the most hours an agent may work in one run. A run that reaches one stops and keeps its work; send another prompt to go on.",
+ "wl.steps": "Steps",
+ "wl.hours": "Hours",
+ "wl.n.steps": {
+  "one": "{n} step",
+  "other": "{n} steps"
+ },
+ "wl.n.hours": {
+  "one": "{n} hour",
+  "other": "{n} hours"
+ },
+ "wl.src.set": "set here",
+ "wl.src.built": "built in",
+ "wl.src.common": "the common value",
+ "wl.src.own": "set for this project",
+ "wl.now": "In force for every project that has no value of its own",
+ "wl.change": "Change it for the whole Cirak",
+ "wl.hint": "Up to {0}. Empty, or 0: the built-in value, {1}.",
+ "wl.save": "Save",
+ "wl.next": "A change counts from the next run of an agent. Nothing is restarted, and a run that is on keeps what it started with.",
+ "wl.off": "Changing it from the console is not switched on (console.projects_socket).",
+ "wl.unknown": "The Bridge does not say how long agents work.",
+ "wl.projects.h": "Projects with a value of their own",
+ "wl.projects.none": "No project has a value of its own. A project sets one on its page, under Limits.",
+ "wl.js.saving": "Saving...",
+ "wl.js.saved": "Saved. It counts from the next run.",
+ "wl.js.bad": "Whole numbers or empty only. Nothing was saved.",
+ "wl.js.refused": "Refused: every value is a whole number up to its ceiling.",
+ "wl.js.down": "The console cannot reach the Bridge.",
+ "wl.js.none": "Nothing was saved.",
+ "wl.noscript": "The form needs the page script."
 }

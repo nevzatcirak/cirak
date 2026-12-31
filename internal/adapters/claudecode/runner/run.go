@@ -36,6 +36,9 @@ type run struct {
 	ctr                  *ContainerView        // WIRE-1e-2 (D101 items 2, 3): the container view of a run the Spawner sends into a container; nil for a host run
 	ctrTranscript        string                // the admitted transcript as the container sees it (the --resume value of a container run)
 	runMax               time.Duration         // the wall-clock cap of this child (RunMax, or CreateRunMax for a bootstrap)
+	workOnce             sync.Once             // LIMITS-IN-CONSOLE: the steps and the time of a run that works are read once, at its start
+	workTurns            int
+	workMax              time.Duration
 	done                 chan struct{}
 	mu                   sync.Mutex
 	view                 execution.Execution
@@ -412,7 +415,7 @@ func (r *run) attach(c Child) {
 	if runMax <= 0 {
 		runMax = r.e.cfg.RunMax
 		if r.ctr != nil && r.ctr.Works() && !r.create {
-			runMax = r.e.cfg.WorkRunMax // RUN-LIMITS (D224 (1))
+			_, runMax = r.workLimits() // RUN-LIMITS (D224 (1)); the console's value, LIMITS-IN-CONSOLE
 		}
 	}
 	runMax = capFor(runMax, r.jobMinutes) // RUN-LIMITS: a job's own time, never more than the session's
@@ -685,7 +688,8 @@ func (e *Executor) buildArgv(r *run) ([]string, claudecode.EnvConfig, error) {
 	case r.ctr != nil && r.ctr.Works():
 		// WS-WRITE (D119): a run that may write and run commands, in a workspace whose container is the boundary
 		// RUN-LIMITS (D224 (1)): a run that works has the worker's limits, not the read-only question's
-		argv, err := claudecode.BuildContainerWorkArgv(claudecode.ContainerWorkArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: r.turns(e.cfg.WorkMaxTurns), MaxBudgetUSD: e.cfg.WorkMaxBudgetUSD,
+		workTurns, _ := r.workLimits()
+		argv, err := claudecode.BuildContainerWorkArgv(claudecode.ContainerWorkArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: r.turns(workTurns), MaxBudgetUSD: e.cfg.WorkMaxBudgetUSD,
 			Root: r.ctr.Dir, Transcript: r.ctrTranscript})
 		envCfg.SingleUser = true // no CLAUDE_CODE_SUBPROCESS_ENV_SCRUB (D123): it would make every Bash command ask for bubblewrap, which the container cannot give
 		return argv, envCfg, err
@@ -888,6 +892,12 @@ func (r *run) turns(def int) int {
 	return def
 }
 
+// workLimits are the steps and the time of this run that works: the console's value of its project or the configured one, read once and kept for the whole run (LIMITS-IN-CONSOLE).
+func (r *run) workLimits() (int, time.Duration) {
+	r.workOnce.Do(func() { r.workTurns, r.workMax = r.e.workLimits(r.root) })
+	return r.workTurns, r.workMax
+}
+
 // runLimits are the turns and the wall-clock cap this run was started with (a job's own lower limits included).
 func (r *run) runLimits() (turns int, runMax time.Duration) {
 	e := r.e
@@ -895,7 +905,7 @@ func (r *run) runLimits() (turns int, runMax time.Duration) {
 	case r.worker != nil && e.cfg.SingleUser != nil && e.cfg.SingleUser.Worker != nil:
 		turns, runMax = e.cfg.SingleUser.Worker.MaxTurns, r.runMax
 	case r.ctr != nil && r.ctr.Works() && !r.create:
-		turns, runMax = e.cfg.WorkMaxTurns, e.cfg.WorkRunMax
+		turns, runMax = r.workLimits()
 	default:
 		turns, runMax = e.cfg.MaxTurns, r.runMax
 		if runMax <= 0 {
