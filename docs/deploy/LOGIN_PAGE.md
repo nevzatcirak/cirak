@@ -27,3 +27,9 @@ and, for the proxy's own routes, `--skip-auth-route="GET=^/login"` (or the same 
 ## Not in this slice
 
 The marks of the providers (D218, with the table of the owners' terms), the name of this Cirak as a setting, the kind a self-hosted provider is, the faces in the band, Turkish (the catalogue of LANG-1 is not on `main`), and several ways at once (LOGIN-MANY, a proposal).
+
+## FIX-2820: what a review of the page found (D's #2828)
+
+- A signed-in browser at `/login` is sent on to the CLEANED return (a test pins `//evil.example`, `//`, `/login`, `/api/...`, a backslash, a dot segment and a full URL to `/`, and `/projects` to `/projects`).
+- `cleanReturn` refuses any `//` (the shape alone let `//` through: a network-path reference with an empty host, which browsers do not follow, but it is no path of this console).
+- A wrong proxy secret on a browser navigation is **not** counted into the failure budget: the browser is redirected to the sign-in page (303), a script still gets 403 and is counted. The reason is D147 (a login route must not lock a whole proxy peer out) and the secret is high-entropy; the password sign-in's own redirect behaves the same. Nothing is served on that path. A D-item would change if this were counted, so it stays as it is.

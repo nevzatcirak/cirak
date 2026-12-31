@@ -18,7 +18,7 @@ func TestTheReturnAddressIsAPathOfThisConsoleOfAClosedShape(t *testing.T) {
 			t.Errorf("%q was changed to %q", p, got)
 		}
 	}
-	bad := []string{"", "projects", "//evil.example", "///", "/\\evil", "https://evil.example/", "javascript:alert(1)", "/a//b", "/a/../b", "/..", "/a/./b", "/%2e%2e/x", "/a?b=1", "/a#b", "/a b", "/a\nb", "/a\x00b",
+	bad := []string{"", "projects", "//evil.example", "//", "///", "/\\evil", "https://evil.example/", "javascript:alert(1)", "/a//b", "/a/../b", "/..", "/a/./b", "/%2e%2e/x", "/a?b=1", "/a#b", "/a b", "/a\nb", "/a\x00b",
 		"/login", "/login/", "/login/oidc/start", "/login/password", "/api/state", "/p/é", strings.Repeat("/a", 150), "/" + strings.Repeat("a", 65), "/a/b/c/d/e/f/g/h/i"}
 	for _, p := range bad {
 		if got := cleanReturn(p); got != "/" {
@@ -67,6 +67,29 @@ func TestOneWayAloneGoesStraightThereAndTheReturnTravelsWithIt(t *testing.T) {
 	}
 	if w := serve(r.g, bare("GET", "/login", r.login(t))); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" {
 		t.Errorf("a signed-in browser at /login: %d %q, want 303 /", w.Code, w.Header().Get("Location"))
+	}
+}
+
+// FIX-2820 (D's P2-1 of #2828): a signed-in browser at /login is sent on to the CLEANED return, never to what the query says. A mutant that redirects to the raw `?return=` is an open redirect behind a session.
+func TestASignedInBrowserIsSentOnToTheCleanedReturnAndNeverToTheRawOne(t *testing.T) {
+	r := newOIDCRig(t, oidctest.Knobs{})
+	cookie := r.login(t)
+	for target, want := range map[string]string{
+		"/login?return=%2F%2Fevil.example":         "/",
+		"/login?return=%2Fprojects":                "/projects",
+		"/login?return=%2Fprojects%2Fapi%2Fmain":   "/projects/api/main",
+		"/login?return=https%3A%2F%2Fevil.example": "/",
+		"/login?return=%2F%2F":                     "/",
+		"/login?return=%2Flogin":                   "/",
+		"/login?return=%2Fapi%2Fstate":             "/",
+		"/login?return=%5Cevil":                    "/",
+		"/login?return=%2Fa%2F..%2Fb":              "/",
+		"/login":                                   "/",
+	} {
+		w := serve(r.g, bare("GET", target, cookie))
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != want {
+			t.Errorf("%s (signed in): %d %q, want 303 %q", target, w.Code, w.Header().Get("Location"), want)
+		}
 	}
 }
 

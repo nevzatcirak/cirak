@@ -56,7 +56,7 @@ var returnShape = regexp.MustCompile(`^/(?:[A-Za-z0-9._~-]{1,64}(?:/[A-Za-z0-9._
 // cleanReturn is the address to go to after a sign-in: p when it is a path of this console of the closed shape, else "/". The login's own routes and the API are never a place to return to
 // (a sign-in that returns to the login would loop), and a dot segment is no path.
 func cleanReturn(p string) string {
-	if len(p) > maxReturn || !returnShape.MatchString(p) {
+	if len(p) > maxReturn || !returnShape.MatchString(p) || strings.Contains(p, "//") { // the shape allows "/" + nothing + "/": "//" is a network-path reference with an empty host (FIX-2820, D's P3-1 of #2828)
 		return "/"
 	}
 	for _, seg := range strings.Split(p, "/") {
