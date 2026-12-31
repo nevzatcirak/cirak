@@ -183,6 +183,8 @@ type run struct {
 	// allowed per execution. Both are guarded by mu.
 	wake    chan struct{}
 	waiting bool
+	// toolLongSaid is the start of the tool whose "running long" remark wait_execution has already said (#2776); zero when none.
+	toolLongSaid time.Time
 	// BUG-UNKNOWN-BUSY (#993): the history read failure classes already logged for this run (a probe repeats every interval). Guarded by mu.
 	historyFailuresLogged map[string]bool
 	// CONSOLE-S5a: the manager to tell when the state changes, the title the native session had when the run began, and the state last told. Guarded by mu.
