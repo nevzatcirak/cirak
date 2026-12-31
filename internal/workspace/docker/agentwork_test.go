@@ -202,8 +202,10 @@ func TestAgentWorkSaysNoGitForAnImageWithoutIt(t *testing.T) {
 }
 
 // FIX-2809 P2-1: the repository's own .git/info/attributes names a filter driver (a clean, a process, one that is required) and its .git/config defines it; git reads info/attributes whatever
-// GIT_ATTR_SOURCE and core.attributesFile say, and `status` runs the driver on a file whose stat data is stale and whose size is the same. The read must run none of them.
-func TestAgentWorkRunsNoFilterDriverOfTheRepositoryEvenOnAStaleFileOfTheSameSize(t *testing.T) {
+// GIT_ATTR_SOURCE and core.attributesFile say, and `status` runs the driver on a file whose stat data is stale and whose size is the same. The read must run none of them. The window: the list of
+// drivers and the `status` are two calls, so a driver that the agent adds to its repository BETWEEN them is not closed (the agent's own power over its own copy, the same class as AgentLines'
+// residual); the name of this test says "when the read begins" for that reason.
+func TestAgentWorkRunsNoFilterDriverThatTheRepositoryNamesWhenTheReadBeginsEvenOnAStaleFileOfTheSameSize(t *testing.T) {
 	r := newLinesRig(t)
 	prog := func(name string) string {
 		p := filepath.Join(r.marks, name+".sh")
@@ -347,5 +349,35 @@ func TestAgentWorkDoesNotReadTheFilesWhenTheListOfDriversFails(t *testing.T) {
 	w, ok := r.p.AgentWork(context.Background(), wsA, "/work", "", true)
 	if !ok || w.Repo != workstate.RepoOK || w.Files.Known || status != 0 {
 		t.Errorf("%v %+v status asked %d", ok, w.Files, status)
+	}
+}
+
+// FIX-2809 P3-1: the bound of drivers at its edge: 32 distinct drivers are closed and the files are known, 33 are not a repository the read goes on with ("not known"), and nothing ran.
+func TestAgentWorkClosesThirtyTwoDriversAndRefusesThirtyThree(t *testing.T) {
+	for _, c := range []struct {
+		n    int
+		want bool
+	}{{32, true}, {33, false}} {
+		r := newLinesRig(t)
+		have := map[string]bool{} // the rig's own repository already defines a few drivers: the bound is of all of them
+		for _, k := range strings.Split(strings.TrimSpace(r.git(t, "config", "--local", "--name-only", "--get-regexp", `^filter\.`)), "\n") {
+			if i := strings.LastIndex(k, "."); i > len("filter.") {
+				have[k[len("filter."):i]] = true
+			}
+		}
+		p := filepath.Join(r.marks, "d.sh")
+		if err := os.WriteFile(p, []byte("#!/bin/sh\ntouch "+filepath.Join(r.marks, "ran-d")+"\ncat\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < c.n-len(have); i++ {
+			r.git(t, "config", "--local", fmt.Sprintf("filter.d%02d.clean", i), p)
+		}
+		w, ok := r.p.AgentWork(context.Background(), wsA, "/work", "", true)
+		if !ok || w.Repo != workstate.RepoOK || w.Files.Known != c.want {
+			t.Errorf("%d drivers: files known = %v, want %v (%v %+v)", c.n, w.Files.Known, c.want, ok, w)
+		}
+		if _, err := os.Stat(filepath.Join(r.marks, "ran-d")); err == nil {
+			t.Errorf("%d drivers: one ran", c.n)
+		}
 	}
 }
