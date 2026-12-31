@@ -28,7 +28,15 @@ There is no link that works without signing in: the route is behind the gate's s
 
 No new socket: the dashboard is the Bridge's own read-only server behind the gate's one socket (`console.socket`); its source reads the record under `workspace.artifact_dir` and has no method that writes.
 
-## Not in this PR (PR 2)
+## Deleting one export (PR 2, D214 G-Archived-One)
 
-Deleting one export, the "Delete by itself" choice and the notice on Home. The last job and the branch are shown when the session layer gives them (`wslife.AgentFacts`, optional); production does not
-yet (the branch needs WORK-STATE, PR #2809), so the page says "Not known".
+The page of one archive has a Delete card: the person types the archive's 12-digit id, the button enables, one POST `/archived/{id}/delete` with exactly `{"confirm":"<id>"}` goes through the gate to
+`console.workspaces_socket` (the owner-only write row; no new socket). The Bridge checks the confirmation again and the same-user gate, takes the one download slot (a delete waits for no download: 409
+`archive_busy`), verifies the export against the record's receipt (a changed, extra or linked file: 409 `archive_unverified`, nothing removed), takes the record entry out FIRST (so a half-finished removal
+never leaves a listed archive that cannot be sent), then removes only the files the manifest names, the manifest and the then-empty directory, one `os.Remove` each, no recursion. One audit line
+`workspace_action` with `action=archive_delete` and `archive=<id>`. When `workspace.artifact_dir` is unset the route answers 403 `archive_delete_off`.
+
+## Not yet (PR 3)
+
+The "Delete by itself" choice (never, 90 days, a year; default never) and the notice on Home a week before. The last job and the branch show "Not known" until the session layer supplies them
+(`wslife.AgentFacts`, optional; the branch needs WORK-STATE, PR #2809).
