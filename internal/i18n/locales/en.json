@@ -37,6 +37,7 @@
  "state.finished": "Finished",
  "state.ready": "Ready",
  "state.idle": "Idle",
+ "state.asleep": "Asleep",
  "home.overview": "Overview",
  "home.heading.0": "Nothing waits for you",
  "home.heading.1": "One thing waits for you",

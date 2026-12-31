@@ -37,6 +37,7 @@
  "state.finished": "Bitti",
  "state.ready": "Hazır",
  "state.idle": "Boşta",
+ "state.asleep": "Uyuyor",
  "home.overview": "Genel bakış",
  "home.heading.0": "Sizi bekleyen iş yok",
  "home.heading.1": "Bir iş sizi bekliyor",
