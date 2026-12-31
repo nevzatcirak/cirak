@@ -23,7 +23,7 @@ func TestTheAgentPageIsGAgent(t *testing.T) {
 		`<h1 id="h-main">Kindi</h1><p class="agent-kind" lang="en">Security</p>`,
 		`<span class="sname">Project</span><span class="sval"><a href="/projects/login-keycloak">login-keycloak</a></span>`,
 		`<span class="sname">Workspace</span><span class="sval">main</span>`,
-		`<p class="label">Its job, from Chat</p>`,
+		`<p class="label">Its job, from Chat, <time datetime="`, // AGENT-WIDE item 2: with the day and time of the first request
 		`<h2 class="agent-h">What it said last</h2><p>Sign-in works. A second person is refused, as it should be.</p>`,
 		`<summary><span class="sname">What it did, 11 steps</span></summary>`,
 		`<h2 class="agent-h">Why Kindi?</h2><p>`, "Al-Kindi",
@@ -66,5 +66,5 @@ func TestTheJobFallsBackToTheFirstWordsChatSent(t *testing.T) {
 		pm.Rows[0].Workspaces[0].Agents[i].Title = ""
 	}
 	b := fit2Get(t, fit2Source(m, s), pm, Options{}, "/projects/login-keycloak/main/kindi")
-	wantAll(t, "the job of a session without a title", b, `<p class="label">Its job, from Chat</p><p>Read the sign-in code and say what is weak.</p>`)
+	wantAll(t, "the job of a session without a title", b, `<p class="label">Its job, from Chat, <time datetime="`+v2Now.Add(-3*time.Hour).UTC().Format(time.RFC3339)+`" data-loc="dt">`+v2Now.Add(-3*time.Hour).UTC().Format("2006-01-02 15:04 UTC")+`</time></p><p>Read the sign-in code and say what is weak.</p>`)
 }

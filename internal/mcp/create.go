@@ -367,7 +367,10 @@ type CreateOutput struct {
 	// session's directory is in its workspace.
 	Root      string `json:"root,omitempty"`
 	Directory string `json:"directory,omitempty"`
+	// Title is the title the session or its agent KEPT: "" until something keeps one (no record of an agent holds a title yet, HOME-WORDS #2884). TitleNote says what became of a title that was given
+	// (RUN-ANSWERS, #3019); absent when none was.
 	Title     string `json:"title"`
+	TitleNote string `json:"title_note,omitempty"`
 	Created   bool   `json:"created"`
 	// Replay is true only on an answer that is a recorded outcome returned again for the same
 	// idempotency key (H5 live finding). Every other field is returned verbatim, so created stays

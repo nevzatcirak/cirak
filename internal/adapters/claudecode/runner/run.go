@@ -419,6 +419,8 @@ func (r *run) attach(c Child) {
 		}
 	}
 	runMax = capFor(runMax, r.jobMinutes) // RUN-LIMITS: a job's own time, never more than the session's
+	turns, _ := r.runLimits()
+	r.view.Limits = &execution.RunLimits{MaxTurns: turns, MaxMinutes: int((runMax + time.Minute - 1) / time.Minute)} // RUN-ANSWERS (#3019): what THIS run was started with, the job's lower limits included
 	r.timers = append(r.timers, time.AfterFunc(runMax, r.capFired))
 	if r.pendingInt {
 		r.pendingInt = false
@@ -876,9 +878,12 @@ func (r *run) limitStop(x *execution.Execution, v claudecode.Verdict) {
 	}
 }
 
+// jobMinute is the length of one of the minutes a job may name (max_minutes); a test shortens it to see a job's own time end a run.
+var jobMinute = time.Minute
+
 // capFor is the wall-clock cap with a job's own minutes: the lower of the two, zero minutes meaning none named.
 func capFor(runMax time.Duration, jobMinutes int) time.Duration {
-	if j := time.Duration(jobMinutes) * time.Minute; j > 0 && j < runMax {
+	if j := time.Duration(jobMinutes) * jobMinute; j > 0 && j < runMax {
 		return j
 	}
 	return runMax

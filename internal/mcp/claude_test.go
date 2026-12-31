@@ -43,6 +43,7 @@ type fakeClaude struct {
 	sendCalls       int // every call of Send, refused or not (MSG-1)
 	models          []string
 	allowedModels   []string
+	anyModel        bool // the fake accepts any model, so the MCP layer's own refusal is what a test sees (MODEL-PER-AGENT)
 	configuredModel string
 	sendCtxAdmitted *claudecode.Admitted // the chain the Send call's context carried (root admission)
 	lastJob         claudecode.JobLimits // the job limits the last Send call's context carried (RUN-LIMITS)
@@ -80,11 +81,12 @@ func (f *fakeClaude) Send(ctx context.Context, session, prompt, key, principal, 
 	if model == "" {
 		model = f.configuredModel
 	}
-	if len(f.allowedModels) > 0 {
+	if f.anyModel {
+	} else if len(f.allowedModels) > 0 {
 		if !containsString(f.allowedModels, model) {
 			return execution.Execution{}, false, execution.Fail("MODEL_NOT_ALLOWED", "model is not in harness.claude.models")
 		}
-	} else if model != f.configuredModel {
+	} else if model != f.configuredModel && !claudecode.IsModelAlias(model) { // MODEL-PER-AGENT: without a list, Claude Code's own aliases may be named too
 		return execution.Execution{}, false, execution.Fail("MODEL_NOT_ALLOWED", "model is not the configured single Claude model")
 	}
 	if id, ok := f.keys[key]; ok {
@@ -444,20 +446,26 @@ func TestClaudePerPromptAgentAndModelGate(t *testing.T) {
 	if txt := toolText(invoke(t, client, "send_prompt", m, true)); !strings.Contains(txt, "AGENT_NOT_ALLOWED") || f.spawned != 0 {
 		t.Fatalf("Claude agent: %q (spawned %d)", txt, f.spawned)
 	}
-	m = set("model", "sonnet")
+	m = set("model", "best") // not one of the four aliases that may be named without a list
 	m["idempotency_key"] = "claude-key-model-01"
 	if txt := toolText(invoke(t, client, "send_prompt", m, true)); !strings.Contains(txt, "MODEL_NOT_ALLOWED") || f.spawned != 0 {
 		t.Fatalf("Claude model without an allowlist: %q (spawned %d)", txt, f.spawned)
 	}
 }
 
-// R3-LIVE (#809 R3-4): the two-user block carries no models_reason (it keeps behaving exactly as before).
-func TestTwoUserClaudeCapabilitiesHaveNoModelsReason(t *testing.T) {
+// MODEL-PER-AGENT (D225), the two-user block too: with no harness.claude.models it names the four aliases and says so; with a list there is no reason and models is the list.
+func TestTwoUserClaudeCapabilitiesNameTheAliasesWithNoListAndTheListWithOne(t *testing.T) {
 	client, _, bridge, _ := integration(t, true)
 	enableClaude(t, bridge)
 	c := structured(t, invoke(t, client, "get_harness_capabilities", map[string]any{"session_id": claudeGlobal}, false))
 	blk, _ := c["claudecode"].(map[string]any)
-	if _, has := blk["models_reason"]; blk == nil || has {
-		t.Fatalf("two-user capabilities: %v", blk)
+	if r, _ := blk["models_reason"].(string); blk == nil || r == "" || strings.Join(anyStrings(blk["models"]), ",") != "default,opus,sonnet,haiku" || blk["default_model"] != "default" {
+		t.Fatalf("two-user capabilities with no list: %v", blk)
+	}
+	bridge.Routing = &RoutingConfig{ClaudeModels: []string{"claude-sonnet-5-5", "claude-opus-4-1"}, ClaudeDefault: "claude-sonnet-5-5"}
+	c = structured(t, invoke(t, client, "get_harness_capabilities", map[string]any{"session_id": claudeGlobal}, false))
+	blk, _ = c["claudecode"].(map[string]any)
+	if _, has := blk["models_reason"]; has || strings.Join(anyStrings(blk["models"]), ",") != "claude-sonnet-5-5,claude-opus-4-1" || blk["default_model"] != "claude-sonnet-5-5" {
+		t.Fatalf("two-user capabilities with a list: %v", blk)
 	}
 }

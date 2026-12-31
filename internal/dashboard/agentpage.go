@@ -44,6 +44,31 @@ type agentPageView struct {
 	ChangesCount, Why, Say string
 	// LANG-2b: the page's language, for the pieces of the card the agent's page shares with Home
 	Lang i18n.Lang
+	// AGENT-WIDE (task #2844, D234): when the job was sent (the first request), UTC, "" when not known; the facts at the right (only the known ones); G-Work's sentence of its work ("" when not
+	// known: the block is left out); the address of its workspace on the project's page
+	JobWhen, JobISO string
+	Facts           []archFact
+	WorkIs          string
+	WorkspaceHref   string
+}
+
+// agentFacts are the facts at the right of the wide page (AGENT-WIDE item 1): state, branch, time worked and cost; a fact that is not known is not shown (the model is not known to the console, so
+// it has no row).
+func agentFacts(l i18n.Lang, v *agentPageView, branch string) []archFact {
+	f := []archFact{{l.T("agent.fact.state"), v.State}}
+	if v.LastRan != "" {
+		f = append(f, archFact{l.T("agent.lastRan"), v.LastRan})
+	}
+	if b := strings.TrimSpace(branch); b != "" && len(b) <= 255 && !strings.ContainsAny(b, " \t\n\r") {
+		f = append(f, archFact{l.T("agent.fact.branch"), b})
+	}
+	if v.Work != nil && v.Work.WorkedMS > 0 {
+		f = append(f, archFact{l.T("agent.fact.worked"), durWords(l, v.Work.WorkedMS)})
+	}
+	if v.Work != nil && v.Work.CostUSD > 0 {
+		f = append(f, archFact{l.T("agent.fact.cost"), l.T("agent.fact.costV", "$"+strconv.FormatFloat(v.Work.CostUSD, 'f', 2, 64))})
+	}
+	return f
 }
 
 // projectWriteWords are the second segments of the project's write templates; the gate never reads such a path as an agent's page (internal/console/gate.go keeps the same three).
@@ -120,13 +145,20 @@ func (d *dash) agentPageOf(ctx context.Context, l i18n.Lang, m ProjectPagesModel
 				case why != "": // AGENT-PAGE item 1: a page without work says why
 					v.Quiet = l.T("agent.why."+why, v.Name, other)
 				}
-				if v.Work != nil && v.Work.Asked != "" { // CONSOLE-FIT-6: the job is the person's own sentence; the title only when the sentence is not read
+				switch { // AGENT-WIDE item 2: its job is the FIRST request, with its day and time (CONSOLE-FIT-6: the person's own sentence; the title only when no sentence is read)
+				case v.Work != nil && v.Work.First != "":
+					v.Job = v.Work.First
+					if !v.Work.FirstAt.IsZero() {
+						v.JobWhen, v.JobISO = v.Work.FirstAt.UTC().Format("2006-01-02 15:04 UTC"), v.Work.FirstAt.UTC().Format(time.RFC3339)
+					}
+				case v.Work != nil && v.Work.Asked != "": // a stopped workspace: only the newest request is read from the host
 					v.Job = v.Work.Asked
-				} else if v.Job == "" && v.Work != nil {
+				case v.Job == "" && v.Work != nil:
 					v.Job = cleanJobTitle(v.Work.Title)
 				}
-				if v.Job == "" && v.Work != nil { // AGENT-PAGE item 1: without a title, the first words Chat sent
-					v.Job = v.Work.First
+				v.WorkspaceHref = projectsPrefix + project + "#ws-" + ws
+				if a.Work != nil { // AGENT-WIDE item 4: G-Work's block, only when the work is known
+					v.WorkIs = l.Capital(agentWorkWords(l, a.Work))
 				}
 				v.Merge = agentAsk(l, m, project, ws, a.Name, d.now())
 				if n := agentChangedFiles(v.Work, v.Merge); n > 0 {
@@ -161,6 +193,7 @@ func (d *dash) agentPageOf(ctx context.Context, l i18n.Lang, m ProjectPagesModel
 				default:
 					v.State = l.T("agent.noRun", idleWord(l, w.State))
 				}
+				v.Facts = agentFacts(l, v, a.Branch)
 				views := []projWSView{{Name: w.Name, WID: ""}}
 				if pageWorkspaceID.MatchString(w.ID) {
 					views[0].WID = w.ID
