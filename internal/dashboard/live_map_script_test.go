@@ -33,11 +33,12 @@ for (const id of ['live', 'live-svg', 'live-words', 'live-vm', 'live-vl', 'live-
 ids['live-words'].textContent = JSON.stringify(cfg.words); ids['live'].hidden = true;
 const document = { getElementById: id => ids[id] || null, createElementNS: (ns, tag) => { const e = new E(tag); e.ns = ns; return e; }, hidden: false, addEventListener() {} };
 const D = { el(tag, text, cls) { const e = new E(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; return e; }, clear(e) { e.kids = []; }, rel: iso => 'ago:' + iso.slice(11, 19), poll(c) { polls.push(c); } };
-const window = { cirakDash: D, location: { hash: cfg.hash || '', pathname: '/', search: '' }, history: { replaceState(a, b, u) { window.location.hash = u.indexOf('#') === 0 ? u : ''; } }, matchMedia: () => ({ matches: !!cfg.still }), requestAnimationFrame: f => { rafs.push(f); return rafs.length; } };
+const store = Object.assign({}, cfg.stored || {}); const ls = { getItem(k) { if (cfg.noStorage) throw new Error('denied'); return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; }, setItem(k, v) { if (cfg.noStorage) throw new Error('denied'); store[k] = String(v); }, removeItem(k) { if (cfg.noStorage) throw new Error('denied'); delete store[k]; } };
+const window = { cirakDash: D, localStorage: ls, location: { hash: cfg.hash || '', pathname: '/', search: '' }, history: { replaceState(a, b, u) { throw new Error('the address is not the place for the choice (D247)'); } }, matchMedia: () => ({ matches: !!cfg.still }), requestAnimationFrame: f => { rafs.push(f); return rafs.length; } };
 const RD = Date;
 new Function('window', 'document', 'setTimeout', 'Date', src)(window, document, (f, ms) => { timers.push({ f, ms }); return timers.length; }, Object.assign(function (x) { return new RD(x === undefined ? nowMs : x); }, { now: () => nowMs, parse: RD.parse }));
 function summary() {
-  const out = { links: [], names: [], jobs: [], dots: [], nets: [], num: null, cap: null, svgDisplay: ids['live-svg'].at.display || '', mapHidden: ids['live-map'].hidden, rootHidden: ids['live'].hidden, ageHidden: ids['live-age'].hidden, ageText: ids['live-age'].textContent, nowHead: ids['live-nowh'].textContent, nowRows: [], feed: [], pressed: [ids['live-vm'].at['aria-pressed'], ids['live-vl'].at['aria-pressed']], poll: polls.length ? polls[polls.length - 1].base : null, pollUrl: polls.length ? polls[polls.length - 1].url : null, rafs: rafs.length };
+  const out = { links: [], names: [], jobs: [], dots: [], nets: [], num: null, cap: null, svgDisplay: ids['live-svg'].at.display || '', mapHidden: ids['live-map'].hidden, rootHidden: ids['live'].hidden, ageHidden: ids['live-age'].hidden, ageText: ids['live-age'].textContent, nowHead: ids['live-nowh'].textContent, nowRows: [], feed: [], pressed: [ids['live-vm'].at['aria-pressed'], ids['live-vl'].at['aria-pressed']], poll: polls.length ? polls[polls.length - 1].base : null, pollUrl: polls.length ? polls[polls.length - 1].url : null, rafs: rafs.length, stored: Object.assign({}, store) };
   ids['live-svg'].walk(e => {
     if (e.tag === 'a') { const k = {}; e.walk(c => { if (c.tag === 'circle' && c.at.r === '21' && c.at.fill) k.stroke = c.at.stroke; if (c.tag === 'circle' && c.at.r === '25') k.ring = c.at.visibility; if (c.tag === 'text' && c.at['font-size'] === '13') k.bang = c.textContent; if (c.tag === 'image') k.image = c.at.href; if (c.tag === 'text' && c.at['font-size'] === '16') k.letter = c.textContent; }); out.links.push(Object.assign({ id: e.id_, href: e.at.href, label: e.at['aria-label'], opacity: e.at.opacity }, k)); }
     if (e.tag === 'text' && e.at['font-size'] === '10.5') out.names.push({ x: +e.at.x, y: +e.at.y, text: e.textContent });
@@ -84,6 +85,7 @@ type liveSum struct {
 	MapHidden, RootHidden, AgeHidden                bool
 	NowRows, Feed, Pressed                          []string
 	Poll, Rafs                                      int
+	Stored                                          map[string]string
 }
 
 var mapWords = map[string]string{
@@ -208,15 +210,33 @@ func TestWhenNobodyWorksThereIsNoMapAndTheListOfAllAgentsInstead(t *testing.T) {
 	}
 }
 
-func TestTheSwitchChoosesMapOrListAndTheChoiceIsKeptInTheAddress(t *testing.T) {
+// D247 (FIX-3041, #3050): the choice of Map or List is kept in the browser: localStorage, ONE key (`cirak-live-view`), TWO words (`map`, `list`), every use in try/catch; no address, no cookie.
+func TestTheSwitchChoosesMapOrListAndTheChoiceIsKeptInTheBrowser(t *testing.T) {
 	m := liveModel(mapAgent("api", "hopper", "working", mapLiveRead), mapAgent("api", "kindi", "idle", nil))
 	r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": m}, map[string]any{"click": "live-vl"}, map[string]any{"click": "live-vm"}}})
 	if r[0].Pressed[0] != "true" || r[1].Pressed[1] != "true" || r[1].SvgDisplay != "none" || len(r[1].NowRows) != 2 || r[2].SvgDisplay != "inline" || len(r[2].NowRows) != 1 {
 		t.Errorf("map, list, map: %+v %+v %+v", r[0], r[1], r[2])
 	}
-	l := runLive(t, map[string]any{"hash": "#view=list", "steps": []any{map[string]any{"render": m}}})
+	if r[1].Stored["cirak-live-view"] != "list" || r[2].Stored["cirak-live-view"] != "map" || len(r[2].Stored) != 1 {
+		t.Errorf("the choice is kept under one key as one of two words: %v then %v", r[1].Stored, r[2].Stored)
+	}
+	l := runLive(t, map[string]any{"stored": map[string]string{"cirak-live-view": "list"}, "steps": []any{map[string]any{"render": m}}})
 	if l[0].SvgDisplay != "none" || l[0].Pressed[1] != "true" {
-		t.Error("a page opened on #view=list starts as the list")
+		t.Error("a page opened by a browser that kept list starts as the list")
+	}
+	for _, odd := range []string{"", "table", "LIST", "<b>", "x"} {
+		o := runLive(t, map[string]any{"stored": map[string]string{"cirak-live-view": odd}, "steps": []any{map[string]any{"render": m}}})
+		if o[0].SvgDisplay != "inline" || o[0].Pressed[0] != "true" {
+			t.Errorf("a kept word %q that is not one of the two starts as the map", odd)
+		}
+		if _, there := o[0].Stored["cirak-live-view"]; there {
+			t.Errorf("a kept word %q that is not one of the two is put away", odd)
+		}
+	}
+	// a browser that refuses storage (private mode, blocked): the switch still works for the page's life and nothing throws
+	d := runLive(t, map[string]any{"noStorage": true, "steps": []any{map[string]any{"render": m}, map[string]any{"click": "live-vl"}, map[string]any{"click": "live-vm"}}})
+	if d[1].SvgDisplay != "none" || d[2].SvgDisplay != "inline" {
+		t.Errorf("without storage the switch must still work: %v %v", d[1].SvgDisplay, d[2].SvgDisplay)
 	}
 }
 
@@ -368,7 +388,7 @@ func TestTheLiveScriptKeepsTheRulesOfTheScripts(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := string(b)
-	for _, banned := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", ".style", "'style'", "onclick", "onload", "http://", "https://", "setInterval", "localStorage", "sessionStorage", "document.cookie", "fetch(", "'POST'", "eval(", "new Function", "<script", "javascript:"} {
+	for _, banned := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", ".style", "'style'", "onclick", "onload", "http://", "https://", "setInterval", "sessionStorage", "document.cookie", "fetch(", "'POST'", "eval(", "new Function", "<script", "javascript:"} {
 		if strings.Contains(js, banned) {
 			t.Errorf("%s contains %q", scriptLive, banned)
 		}

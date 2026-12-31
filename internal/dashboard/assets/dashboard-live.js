@@ -7,7 +7,8 @@
   var W = {}, A = [], more = 0, extra = 0, key = '', recs = [], lastOk = Date.now(), raf = 0, MAX = 12;
   try { W = JSON.parse(doc.getElementById('live-words').textContent); } catch (x) { return; }
   var still = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  var mode = /view=list/.test(window.location.hash) ? 'list' : 'map';
+  var VK = 'cirak-live-view', mode = 'map'; // D247: the choice of Map or List is kept in the browser: one key, two words, every use in try/catch
+  try { var kept = window.localStorage.getItem(VK); if (kept === 'list') { mode = 'list'; } else if (kept !== null && kept !== 'map') { window.localStorage.removeItem(VK); } } catch (x) { mode = 'map'; }
   var NS = svg.namespaceURI, SIN = Math.sin, COS = Math.cos, PI = Math.PI;
   function t(k, a) { var s = W[k] || k; return a === undefined ? s : s.replace('{0}', a); }
   function g(id) { return doc.getElementById(id); }
@@ -167,7 +168,7 @@
     if (!still) { if (!raf && !doc.hidden) { raf = window.requestAnimationFrame(loop); } } else { frame(0); }
     if (cur !== (A.some(function (a) { return a.state === 'working'; }) ? 2000 : 30000)) { go(); } // the interval follows what is shown: 2 s while an agent works, 30 s while none does
   }
-  function setMode(m) { mode = m; if (window.history && window.history.replaceState) { window.history.replaceState(null, '', m === 'list' ? '#view=list' : window.location.pathname + window.location.search); } render({ agents: A, more: extra }); }
+  function setMode(m) { mode = m; try { window.localStorage.setItem(VK, m); } catch (x) { mode = m; } render({ agents: A, more: extra }); }
   g('live-vm').addEventListener('click', function () { setMode('map'); });
   g('live-vl').addEventListener('click', function () { setMode('list'); });
   function age() {

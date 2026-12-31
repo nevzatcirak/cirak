@@ -127,3 +127,33 @@ func TestAHomeWithNothingToShowHasNoLiveSectionAndKeepsItsRefresh(t *testing.T) 
 		t.Error("an empty Home draws no map and keeps its refresh")
 	}
 }
+
+// FIX-3041 item 3 (#3050): dashboard.css has no room and its cap stays; the live map's rules are a stylesheet of their own that only a Home with the live section links, and the page's own stylesheet carries none of them.
+func TestTheLiveMapsRulesAreInAStylesheetOfTheirOwnThatOnlyItsHomeLinks(t *testing.T) {
+	h := liveMapFixture(t, "idle", false)
+	if b := liveMapHome(t, h, "en"); !strings.Contains(b, `<link rel="stylesheet" href="/dashboard-live.css">`) {
+		t.Error("Home with the live section does not link its stylesheet")
+	}
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set(operatorHeader, "alice")
+	rec := httptest.NewRecorder()
+	NewHandlerOptions(&fakeSource{}, nil, Options{}).ServeHTTP(rec, r)
+	if strings.Contains(rec.Body.String(), "dashboard-live.css") {
+		t.Error("a Home with no live section links the stylesheet")
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/dashboard-live.css", nil))
+	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/css") || !strings.Contains(w.Body.String(), ".live-cols") || !strings.Contains(w.Body.String(), ".live-bar") {
+		t.Errorf("the stylesheet: %d %q", w.Code, w.Header().Get("Content-Type"))
+	}
+	main := mustAsset(t, "assets/dashboard.css")
+	if strings.Contains(main, ".live-") || strings.Contains(main, ".live ") {
+		t.Error("dashboard.css carries the live map's rules")
+	}
+	if len(main) > 58*1024 {
+		t.Errorf("dashboard.css is %d bytes, over its 58 KiB cap", len(main))
+	}
+	if own := mustAsset(t, "assets/dashboard-live.css"); len(own) > 4096 {
+		t.Errorf("the live map's stylesheet is %d bytes: 4 KiB is its bound", len(own))
+	}
+}

@@ -35,7 +35,8 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 {{else}}<meta http-equiv="refresh" content="60">
 {{end}}{{end}}<meta name="description" content="The sessions, executions and audit trail of this Cirak instance.">
 <link rel="stylesheet" href="/dashboard.css">
-<script src="/theme.js"></script>{{with .Words}}
+{{if .OverviewPage}}{{if .Home.LiveOn}}<link rel="stylesheet" href="/dashboard-live.css">
+{{end}}{{end}}<script src="/theme.js"></script>{{with .Words}}
 <script type="application/json" id="i18n-words">{{.}}</script>{{end}}
 </head>
 <body>
