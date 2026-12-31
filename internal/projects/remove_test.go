@@ -127,6 +127,20 @@ func newRemoveRig(t *testing.T) *removeRig {
 	return &removeRig{h: h, rm: rm, git: git, src: src, arch: arch}
 }
 
+// change rewrites a tracked file so that git cannot take it for unchanged from its stat data: the content has another size than the checkout's, and the mtime is set apart from it. (A same-size
+// rewrite in the tick of the checkout let "git diff" answer "" now and then under load: FIX-2800-2, the main flake of #2800.)
+func (r *removeRig) change(t *testing.T, name, content string) {
+	t.Helper()
+	p := filepath.Join(r.dest(), name)
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(p, later, later); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (r *removeRig) dest() string { return filepath.Join(r.h.cfg.CloneRoot, "shyntr") }
 func (r *removeRig) in(t *testing.T, args ...string) string {
 	return gitQuiet(t, r.git, r.dest(), args...)
@@ -243,7 +257,7 @@ func TestTheArchiveHoldsWhatIsNotAtGitHubAndNotWhatTheProjectIgnores(t *testing.
 	r.in(t, "checkout", "-q", "main")
 	os.WriteFile(filepath.Join(r.dest(), "a.txt"), []byte("kept in a stash\n"), 0o644)
 	r.in(t, "stash", "-q")
-	os.WriteFile(filepath.Join(r.dest(), "a.txt"), []byte("two\n"), 0o644) // a changed tracked file
+	r.change(t, "a.txt", "two, changed\n") // a changed tracked file
 	os.WriteFile(filepath.Join(r.dest(), "new.txt"), []byte("brand new\n"), 0o644)
 	os.MkdirAll(filepath.Join(r.dest(), "d", "e"), 0o755)
 	os.WriteFile(filepath.Join(r.dest(), "d", "e", "x.txt"), []byte("deep\n"), 0o755)
@@ -264,7 +278,7 @@ func TestTheArchiveHoldsWhatIsNotAtGitHubAndNotWhatTheProjectIgnores(t *testing.
 		}
 	}
 	d := string(r.arch.files["worktree.diff"])
-	if !strings.Contains(d, "+two") || !strings.Contains(d, "a.txt") || strings.Contains(d, "new.txt") {
+	if !strings.Contains(d, "+two, changed") || !strings.Contains(d, "a.txt") || strings.Contains(d, "new.txt") {
 		t.Errorf("the diff: %q", d)
 	}
 	tarred := untrackedNames(t, r.arch.files["untracked.tar"])
@@ -614,14 +628,14 @@ func TestNoProgramOfTheClonesConfigurationRunsWhileTheArchiveIsMade(t *testing.T
 	r.in(t, "config", "diff.external", script)
 	r.in(t, "config", "diff.x.textconv", script)
 	os.WriteFile(filepath.Join(r.dest(), ".git", "info", "attributes"), []byte("a.txt diff=x\n"), 0o644)
-	os.WriteFile(filepath.Join(r.dest(), "a.txt"), []byte("two\n"), 0o644)
+	r.change(t, "a.txt", "two, changed\n")
 	if _, err := r.rm.Remove(context.Background(), "shyntr"); err != nil {
 		t.Fatal(err)
 	}
 	if _, serr := os.Lstat(mark); serr == nil {
 		t.Error("a program of the clone's configuration ran")
 	}
-	if !strings.Contains(string(r.arch.files["worktree.diff"]), "+two") {
+	if !strings.Contains(string(r.arch.files["worktree.diff"]), "+two, changed") {
 		t.Errorf("the diff: %q", r.arch.files["worktree.diff"])
 	}
 }
@@ -717,14 +731,14 @@ func TestNoProgramOfTheClonesConfigurationRunsWhileTheArchiveIsMadeEveryWay(t *t
 			mark := filepath.Join(dir, "ran")
 			os.WriteFile(script, []byte("#!/bin/sh\ntouch "+mark+"\ncat\n"), 0o755)
 			set(t, r, script)
-			os.WriteFile(filepath.Join(r.dest(), "a.txt"), []byte("two\n"), 0o644)
+			r.change(t, "a.txt", "two, changed\n")
 			if _, err := r.rm.Remove(context.Background(), "shyntr"); err != nil {
 				t.Fatal(err)
 			}
 			if _, serr := os.Lstat(mark); serr == nil {
 				t.Error("a program of the clone's configuration ran")
 			}
-			if !strings.Contains(string(r.arch.files["worktree.diff"]), "+two") {
+			if !strings.Contains(string(r.arch.files["worktree.diff"]), "+two, changed") {
 				t.Errorf("the diff: %q", r.arch.files["worktree.diff"])
 			}
 			if len(r.arch.files["repo.bundle"]) == 0 {
@@ -871,7 +885,7 @@ func TestALinkInTheClonesGitDirectoryFailsTheArchiveAndNothingIsRemoved(t *testi
 func TestACloneWithASplitIndexIsArchivedWithItsTrueDiff(t *testing.T) {
 	r := newRemoveRig(t)
 	r.in(t, "update-index", "--split-index")
-	os.WriteFile(filepath.Join(r.dest(), "a.txt"), []byte("two\n"), 0o644)
+	r.change(t, "a.txt", "two, changed\n")
 	r.in(t, "add", "a.txt")
 	os.WriteFile(filepath.Join(r.dest(), "a.txt"), []byte("three\n"), 0o644)
 	if _, err := r.rm.Remove(context.Background(), "shyntr"); err != nil {
@@ -879,6 +893,57 @@ func TestACloneWithASplitIndexIsArchivedWithItsTrueDiff(t *testing.T) {
 	}
 	if d := string(r.arch.files["worktree.diff"]); !strings.Contains(d, "+three") {
 		t.Errorf("the diff: %q", d)
+	}
+}
+
+// FIX-2800-2 (A's P3-1 in #2806): a repository inside the clone that git only lists as a directory ("vendor/lib/"), or a checked-out submodule, is not in the bundle, the diff or the tar: the removal
+// is refused by name BEFORE anything is archived or removed, never as a bare "archive failed".
+func TestANestedRepositoryOrACheckedOutSubmoduleRefusesTheRemovalByName(t *testing.T) {
+	r := newRemoveRig(t)
+	nested := filepath.Join(r.dest(), "vendor", "lib")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitQuiet(t, r.git, nested, "init", "-q")
+	os.WriteFile(filepath.Join(nested, "x.txt"), []byte("x\n"), 0o644)
+	os.WriteFile(filepath.Join(r.dest(), "plain.txt"), []byte("p\n"), 0o644)
+	res, err := r.rm.Remove(context.Background(), "shyntr")
+	var e *Error
+	if !errors.As(err, &e) || e.Reason != ReasonNestedRepository || e.Code != "CONFLICT" || !reflect.DeepEqual(res.Nested, []string{"vendor/lib"}) {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if _, ok := r.h.reg.Get("shyntr"); !ok {
+		t.Error("the project went")
+	}
+	if _, serr := os.Lstat(r.dest()); serr != nil {
+		t.Error("the clone went")
+	}
+	if len(r.arch.files) != 0 {
+		t.Errorf("something was archived: %v", r.arch.files)
+	}
+	// a nested repository that is ignored is not listed by git: it does not refuse
+	os.RemoveAll(nested)
+	os.WriteFile(filepath.Join(r.dest(), ".gitignore"), []byte("vendor/\n"), 0o644)
+	os.MkdirAll(nested, 0o755)
+	gitQuiet(t, r.git, nested, "init", "-q")
+	if _, err := r.rm.Remove(context.Background(), "shyntr"); err != nil {
+		t.Errorf("an ignored nested repository refuses: %v", err)
+	}
+}
+
+func TestACheckedOutSubmoduleIsNamedToo(t *testing.T) {
+	r := newRemoveRig(t)
+	sub := filepath.Join(t.TempDir(), "sub")
+	os.MkdirAll(sub, 0o755)
+	gitQuiet(t, r.git, sub, "init", "-q")
+	os.WriteFile(filepath.Join(sub, "s.txt"), []byte("s\n"), 0o644)
+	gitQuiet(t, r.git, sub, "add", ".")
+	gitQuiet(t, r.git, sub, "commit", "-q", "-m", "s")
+	gitQuiet(t, r.git, r.dest(), "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "deps/sub")
+	res, err := r.rm.Remove(context.Background(), "shyntr")
+	var e *Error
+	if !errors.As(err, &e) || e.Reason != ReasonNestedRepository || !reflect.DeepEqual(res.Nested, []string{"deps/sub"}) {
+		t.Fatalf("%v %+v", err, res)
 	}
 }
 
