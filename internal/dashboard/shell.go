@@ -8,7 +8,7 @@ import "html/template"
 const siteHeader = `<header class="topbar"><div class="wrap bar">
 <span class="brand">cirak</span>
 <nav aria-label="{{t .Lang "frame.main"}}"><ul>
-{{range .Places}}<li><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a></li>
+{{range .Places}}<li><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false">{{if eq .Key "home"}}<path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/>{{else if eq .Key "projects"}}<path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/>{{else if eq .Key "history"}}<circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/>{{else}}<path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/>{{end}}</svg>{{with .Badge}}<span class="nav-count">{{.}}</span>{{end}}</span><span class="nav-name">{{.Label}}</span>{{with .Say}}<span class="visually-hidden">, {{.}}</span>{{end}}</a></li>
 {{end}}</ul></nav>
 {{if .AllProjects}}<a class="quiet" href="/projects">{{t .Lang "frame.allProjects"}}</a>
 {{end}}{{with .DiskBadge}}<span class="{{.Class}} tok-row" title="{{.Title}}">{{.Text}}</span>
@@ -29,7 +29,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 <html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{.Title}}</title>
 {{if .OverviewPage}}<meta http-equiv="refresh" content="60">
 {{end}}<meta name="description" content="The sessions, executions and audit trail of this Cirak instance.">

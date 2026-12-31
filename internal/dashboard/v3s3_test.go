@@ -116,7 +116,7 @@ func TestV3S3NavHasFourDestinationsInOrder(t *testing.T) {
 	pages["sessions"] = v3ListPage(t, "/sessions", v3Sessions())
 	for name, body := range pages {
 		var got []string
-		for _, m := range nav.FindAllStringSubmatch(navOf(body), -1) {
+		for _, m := range nav.FindAllStringSubmatch(oldNav(navOf(body)), -1) {
 			got = append(got, m[1]+"="+m[3])
 		}
 		if strings.Join(got, "|") != "/=Home|/catalog=Projects|/history=History|/settings=Settings" {
@@ -125,7 +125,7 @@ func TestV3S3NavHasFourDestinationsInOrder(t *testing.T) {
 	}
 	current := func(body string) string {
 		var cur []string
-		for _, m := range nav.FindAllStringSubmatch(navOf(body), -1) {
+		for _, m := range nav.FindAllStringSubmatch(oldNav(navOf(body)), -1) {
 			if m[2] != "" {
 				cur = append(cur, m[3])
 			}

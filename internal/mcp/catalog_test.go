@@ -688,7 +688,7 @@ func TestCatalogListsProjectsByNameAndOneStateWordOnly(t *testing.T) {
 			}
 		}
 	}
-	if ty := reflect.TypeOf(CatalogProject{}); ty.NumField() != 3 { // name, state and (SHARE-1, A2 section 6) the workspaces with their agents
+	if ty := reflect.TypeOf(CatalogProject{}); ty.NumField() != 4 { // name, state, (SHARE-1, A2 section 6) the workspaces with their agents and (ROOM, D222) the room, cleaned by cleanRoom
 		t.Errorf("CatalogProject has %d fields", ty.NumField())
 	}
 	if lt := reflect.TypeOf((*ProjectOpenLister)(nil)).Elem(); lt.NumMethod() != 1 || lt.Method(0).Name != "ChatProjects" {
