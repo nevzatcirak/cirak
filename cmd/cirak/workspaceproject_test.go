@@ -42,7 +42,7 @@ func TestTheProjectWorkspaceViewSaysWhatTheSeedMarkerSays(t *testing.T) {
 	// a template that is not untrusted: seeded, and the only thing missing is the login
 	x2 := newBindFx(t, "go-worker", 4)
 	_, _, v, err = (createWorkspaces{x2.e}).ProjectWorkDir(context.Background(), bindClone+"/db", "")
-	if err != nil || v.Reason != "no_github_login" || !v.Seeded || v.CanPush {
+	if err != nil || v.Reason != "" || !v.Seeded || v.CanPush {
 		t.Errorf("%+v %v", v, err)
 	}
 	// the marker is what decides, never the call having returned: a marker that is not done (or unreadable) says not seeded
@@ -217,7 +217,7 @@ func TestTheWiringGivesTheCatalogTheEnsurersSeederReadiness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired, agentsOf: rt.Ensurer().catalogAgents(running)}") {
+	if !strings.Contains(string(b), "lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired, agentsOf: rt.Ensurer().catalogAgents(running), roomOf: room}") {
 		t.Error("workspacebind.go does not give the catalog's project list the ensurer's seederWired")
 	}
 }

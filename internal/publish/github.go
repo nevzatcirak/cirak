@@ -174,7 +174,11 @@ func mentions(s string) bool {
 func readToken(ctx context.Context, cfg Config, rem projects.Remote, env []string, dir string) ([]byte, *Error) {
 	ctx, cancel := context.WithTimeout(ctx, helperTimeout)
 	defer cancel()
-	cmd := exec.Command(cfg.Helper, "get")
+	name, args := cfg.helperRun()
+	if name == "" { // no key for this project (its own is chosen and not usable): nothing is asked, nothing falls back
+		return nil, fail(WordNoCredential)
+	}
+	cmd := exec.Command(name, args...)
 	cmd.Env = append(make([]string, 0, len(env)), env...)
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader("protocol=https\nhost=github.com\npath=" + rem.Org + "/" + rem.Repo + ".git\n\n")

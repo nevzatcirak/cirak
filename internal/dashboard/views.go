@@ -322,7 +322,8 @@ type page struct {
 	Workspaces bool
 	// Projects: the project pages exist, so the menu has the Projects item (LIMITS-FORM).
 	Projects bool
-	Signin   bool // the menu has a Sign-in item (LOGIN-L2b-page)
+	Signin   bool      // the menu has a Sign-in item (LOGIN-L2b-page)
+	Side     *sideMenu // the menu of the settings frame (task #2845); nil on the pages that do not stand in it
 	// The executions, catalog and health screens (A1.4 items 3, 4 and 6).
 	ExecPage    bool
 	ExecRows    []execListRow
@@ -446,7 +447,10 @@ type dash struct {
 	projects ProjectPagesSource
 	history  HistorySource // CONSOLE-S5: nil when the History is not kept
 	signin   LoginPageSource
-	machines MachinesSource
+	// settingsList is the read-only list of the free settings (SETTINGS-S4; nil: the route is 404).
+	settingsList SettingsListSource
+	machines     MachinesSource
+	archives     ArchivesSource // ARCHIVE-DOWNLOAD: nil when not wired
 	// workerAdd is the add-worker page's reader (nil: not enabled).
 	workerAdd WorkerAddSource
 }
@@ -461,7 +465,7 @@ func newDash(src Source, opts Options) *dash {
 		now = time.Now
 	}
 	return &dash{src: src, audit: opts.Audit, red: red, cache: newDiffCache(opts.Now), now: now, mod: map[string]modStamp{}, label: opts.Label, codeToStarter: opts.CodeToStarter,
-		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink, wsCodeLink: opts.WorkspaceCodeLink, sessionLink: opts.SessionLink, dataNotice: opts.DataNotice, agents: agentIndex(opts.AgentWorkspaces), extensions: opts.Extensions, workerAdd: opts.WorkerAdd, workspaces: opts.Workspaces, projects: opts.Projects, history: opts.History, signin: opts.Signin, machines: opts.Machines, profiles: opts.Profiles}
+		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink, wsCodeLink: opts.WorkspaceCodeLink, sessionLink: opts.SessionLink, archives: opts.Archives, dataNotice: opts.DataNotice, agents: agentIndex(opts.AgentWorkspaces), extensions: opts.Extensions, workerAdd: opts.WorkerAdd, workspaces: opts.Workspaces, projects: opts.Projects, history: opts.History, signin: opts.Signin, settingsList: opts.SettingsList, machines: opts.Machines, profiles: opts.Profiles}
 }
 
 // Scripts returns the script files of this page, in load order (ADR-023 A1.6, D34): the core on every page, then

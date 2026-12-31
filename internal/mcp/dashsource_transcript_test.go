@@ -53,7 +53,7 @@ func TestTranscriptModelRunsAndRows(t *testing.T) {
 		t.Fatalf("model %+v", m)
 	}
 	r := m.Runs[0]
-	if r.ExecutionID != "e1" || r.State != "completed" || r.Prompt != "do it" || r.Principal != "operator" || r.KeyHash != "ab12cd34" || r.Denials != 2 || r.CostUSD != 0.5 || !r.Ended.Equal(t0.Add(40*time.Second)) {
+	if r.ExecutionID != "e1" || r.State != "completed" || r.Prompt != "do it" || r.Principal != "operator" || r.KeyHash != "ab12cd34" || r.Denials != 2 || r.CostUSD != 0 /* RUN-COST: the only total of the record gives no difference */ || m.SessionCostUSD != 0.5 || !r.Ended.Equal(t0.Add(40*time.Second)) {
 		t.Errorf("run %+v", r)
 	}
 	var kinds []string

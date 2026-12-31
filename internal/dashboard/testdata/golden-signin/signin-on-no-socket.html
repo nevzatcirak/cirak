@@ -18,6 +18,13 @@
 <li><a href="/settings" aria-current="page">Settings</a></li>
 </ul></nav>
 </div></header>
+<div class="sframe"><nav class="snav" aria-label="Settings"><div role="group" aria-label="You"><p class="snav-h" aria-hidden="true">You</p>
+<a href="/account">Account</a>
+</div>
+<div role="group" aria-label="This Cirak"><p class="snav-h" aria-hidden="true">This Cirak</p>
+<a href="/signin" aria-current="page">Signing in</a>
+</div>
+</nav><div class="sbody">
 <main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Sign-in</h1>
@@ -31,13 +38,14 @@
 <p class="label">Provider: <code>id.example.test</code></p>
 </div>
 <div class="card" id="si-nosocket">
-<p>The buttons of this page are off: <code>console.login_socket</code> is not set, so the console cannot write the sign-in's state. Set it to an absolute path of its own (no other socket's), restart the Bridge and the console, and they appear. Everything on the page is read-only until then.</p>
+<p>The buttons of this page are off: the console cannot write the sign-in&#39;s state. Everything on the page is read-only until then.</p>
+<details class="rest"><summary>How to switch the buttons on</summary><p class="label">Set <code>console.login_socket</code> to an absolute path of its own (no other socket&#39;s), restart the Bridge and the console, and they appear.</p></details>
 </div>
 <div class="card" id="si-linked">
 <h2>Sign-ins linked on this console</h2>
 <p class="label">None. The identities of the configuration are the only ones.</p>
 </div>
 </section>
-</main>
+</main></div></div>
 </body>
 </html>

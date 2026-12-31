@@ -52,7 +52,7 @@ func TestSigninWithoutASourceIs404AndTheMenuHasNoEntry(t *testing.T) {
 		t.Error("the menu lacks Settings, the page whose row is Sign-in") // CONSOLE-S2: Settings is its own page
 	}
 	_, page := signinGet(t, base(nil))
-	if !strings.Contains(page, `<a href="/settings" aria-current="page">Settings</a>`) || strings.Count(page, ` aria-current="page"`) != 1 {
+	if !strings.Contains(page, `<a href="/settings" aria-current="page">Settings</a>`) || strings.Count(topOf(page), ` aria-current="page"`) != 1 {
 		t.Error("Settings is not the one current place")
 	}
 }
@@ -76,7 +76,7 @@ func TestSigninNamesTheExactKeysWhenTheLoginIsNotSetUpAndOffersNothing(t *testin
 
 func TestSigninWithoutTheSocketNamesItsKeyAndShowsNoButton(t *testing.T) {
 	_, b := signinGet(t, base(func(m *LoginPageModel) { m.SocketOn = false; m.Linked = []string{"0123456789ab"} }))
-	if !strings.Contains(b, "<code>console.login_socket</code>") || strings.Contains(b, "<form") || strings.Contains(b, `type="submit"`) || strings.Contains(b, "dashboard-signin.js") {
+	if !strings.Contains(b, "Set <code>console.login_socket</code> to an absolute path") || !strings.Contains(b, `<details class="rest"><summary>How to switch the buttons on</summary>`) || strings.Contains(b, "<form") || strings.Contains(b, `type="submit"`) || strings.Contains(b, "dashboard-signin.js") {
 		t.Errorf("no socket:\n%s", b)
 	}
 	if !strings.Contains(b, "0123456789ab") || strings.Contains(b, "Unlink") {
@@ -539,7 +539,7 @@ func TestSigninGivesTheRedirectAddressAndSaysWhereToFindTheSubject(t *testing.T)
 		m.RedirectURI = "https://console.example.test/login/oidc/callback"
 		m.SettingsOn = true
 	}))
-	for _, w := range []string{`id="si-redirect"`, "https://console.example.test/login/oidc/callback", "Redirect address to register at the provider", "your user's ID there, not the e-mail", "Users, your user, ID"} {
+	for _, w := range []string{`id="si-redirect"`, "https://console.example.test/login/oidc/callback", "Redirect address to register at the provider", "your user&#39;s ID there, not the e-mail", "Users, your user, ID"} {
 		if !strings.Contains(b, w) {
 			t.Errorf("lacks %q", w)
 		}

@@ -85,6 +85,15 @@ var langFuncs = template.FuncMap{
 	"tn": func(l i18n.Lang, key string, n int, args ...any) string { return l.N(key, n, args...) },
 	// words is the scripts' words for a page that is not the shell's own (the agent page, History): one source with page.Words (FIX-2731 P2-1)
 	"words": wordsOf,
+	// tsplit is a sentence with ONE code term in it ({0}), cut in two at the term: the template writes <code>name</code> between the halves. The sentence is the translator's whole; the term is a name that
+	// is never translated (a config key, a claim) and both halves are escaped like any text.
+	"tsplit": func(l i18n.Lang, key string) [2]string {
+		const mark = "\x01"
+		var out [2]string
+		parts := strings.SplitN(l.T(key, mark), mark, 2)
+		copy(out[:], parts)
+		return out
+	},
 }
 
 // scriptWords are the catalogue's words that the page's scripts write (today, yesterday, "your time", and the four ends of the relative "5 min ago" of the polling lists, LANG-1b): a page that is not English carries them as JSON for the scripts; for
@@ -119,9 +128,9 @@ func (t topBar) ContentEN() string {
 	return "en"
 }
 
-// ContentEN is the page's: Home alone is converted.
+// ContentEN is the page's: Home and the health page are converted.
 func (p page) ContentEN() string {
-	if p.OverviewPage {
+	if p.OverviewPage || p.HealthPage {
 		return ""
 	}
 	return topBar{Lang: p.Lang}.ContentEN()

@@ -39,7 +39,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}{{if .Poll}} data-poll="{{.Poll}}"{{if .PollHarness}} data-harness="{{.PollHarness}}" data-session="{{.PollID}}" data-sig="{{.Sig}}"{{end}}{{end}}>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}{{if .Poll}} data-poll="{{.Poll}}"{{if .PollHarness}} data-harness="{{.PollHarness}}" data-session="{{.PollID}}" data-sig="{{.Sig}}"{{end}}{{end}}>
 <p class="banner" id="stale" role="status" hidden></p>
 {{if .ListPage}}<section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Sessions</h1>
@@ -98,7 +98,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 {{range .Home.Last}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span>{{with .Kind}}<span class="akind" lang="en">{{.}}</span>{{end}}<span class="hrow-quiet">{{.Quiet}}</span></span><time class="hrow-when" datetime="{{.WhenISO}}" data-loc="day">{{.When}}</time></a></li>
 {{end}}</ul></section>{{end}}{{if .Home.Ready}}<section aria-labelledby="h-ready"><h2 id="h-ready" class="home-h">{{t $.Lang "home.ready"}}</h2><ul class="hrows">
 {{range .Home.Ready}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span>{{with .Kind}}<span class="akind" lang="en">{{.}}</span>{{end}}<span class="hrow-quiet">{{.Quiet}}</span></span><span class="hrow-when">{{.When}}</span></a></li>
-{{end}}</ul></section>{{end}}</div>{{end}}</div>
+{{end}}</ul>{{with .Home.ReadyMoreText}}<p class="label home-more">{{.}}</p>{{end}}</section>{{end}}</div>{{end}}</div>
 {{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
 {{end}}</section>{{else}}<section aria-labelledby="h-main" class="cards home{{if and .Home.Needs (or .Home.Working .Home.Finished)}} home--two{{end}}">
 <h1 id="h-main">{{with .Home.Heading}}{{.}}{{else}}{{t .Lang "home.overview"}}{{end}}</h1>
@@ -171,17 +171,17 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 </div>
 </section>{{end}}
 {{if .HealthPage}}<section aria-labelledby="h-main" class="cards">
-<h1 id="h-main">About and health</h1>
+<h1 id="h-main">{{t .Lang "health.title"}}</h1>
 <div class="card">
 <div class="toolbar">
-<a class="btn btn--primary" href="{{.RefreshHref}}">Refresh</a>
-<span class="label" id="status">{{if .StatusISO}}Updated <time datetime="{{.StatusISO}}" title="{{.StatusAbs}}">{{.StatusRel}}</time>{{end}}</span>
+<a class="btn btn--primary" href="{{.RefreshHref}}">{{t .Lang "health.refresh"}}</a>
+<span class="label" id="status">{{if .StatusISO}}{{t .Lang "health.updated"}} <time datetime="{{.StatusISO}}" title="{{.StatusAbs}}">{{.StatusRel}}</time>{{end}}</span>
 </div>
 {{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
 {{else}}<dl class="kv">
 {{range .HealthRows}}<dt>{{.Label}}</dt><dd>{{template "parts" .Parts}}</dd>
 {{end}}</dl>
-<p class="label">Reachability is the outcome of the last session-list read: this page makes no native probe of its own.</p>{{end}}
+<details class="aterms"><summary>{{t .Lang "health.note.sum"}}</summary><p class="label">{{t .Lang "health.note"}}</p></details>{{end}}
 </div>
 </section>{{end}}
 {{with .Detail}}<section class="session cards" aria-labelledby="h-main">
@@ -421,7 +421,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 </div>
 </section>{{end}}
 {{if .SessionsFoot}}<p class="foot label" id="sessions-foot"><a href="/sessions">All sessions</a> <a href="/executions">Executions</a> <a href="/audit">Audit</a></p>
-{{end}}</main>
+{{end}}</main>` + sideClose + `
 {{range .Scripts}}<script src="{{.}}"></script>
 {{end}}</body>
 </html>

@@ -37,7 +37,7 @@ func TestHomeAndTheFrameSpeakTurkishWhenTheGateSaysTr(t *testing.T) {
 	for _, want := range []string{
 		`<html lang="tr">`, `<title>Genel bakış - Cirak</title>`, `<a href="/" aria-current="page">Ana sayfa</a>`, `>Projeler</a>`, `>Geçmiş</a>`, `>Ayarlar</a>`,
 		`>İçeriğe geç</a>`, `<nav aria-label="Ana menü">`, `aria-label="Hesabınız, ada"`, `<h1 id="h-main">Sizi bekleyen iş yok</h1>`,
-		`class="home-status label">Sunucu iyi, 4 ajan hazır</p>`, `>Chat&#39;ten bir iş başlatın</h2>`, `>Bu cümleyi kopyala</button>`, `>Devam etmeye hazır</h2>`, `>En son bitenler</h2>`,
+		`class="home-status label">Sunucu sorunsuz, 4 ajan hazır</p>`, `>Chat&#39;ten bir iş başlatın</h2>`, `>Bu cümleyi kopyalayın</button>`, `>Devam etmeye hazır</h2>`, `>En son bitenler</h2>`,
 		`<script type="application/json" id="i18n-words">`, `"today":"bugün"`,
 	} {
 		if !strings.Contains(b, want) {
@@ -76,7 +76,7 @@ func TestEveryPageOfTheFrameIsTurkishAndOnlyTheConvertedOnesClaimItsBody(t *test
 		bodyIsEN   bool
 		wantMenuTR string
 	}{
-		{"/", false, `>Ana sayfa</a>`}, {"/history", false, `>Geçmiş</a>`}, {"/projects", false, `>Projeler</a>`}, {"/settings", true, `>Ayarlar</a>`}, {"/account", true, `>Ana sayfa</a>`},
+		{"/", false, `>Ana sayfa</a>`}, {"/history", false, `>Geçmiş</a>`}, {"/projects", false, `>Projeler</a>`}, {"/settings", false, `>Ayarlar</a>`}, {"/account", true, `>Ana sayfa</a>`},
 		{"/sessions", true, `>Ana sayfa</a>`}, {"/executions", true, `>Ana sayfa</a>`},
 	} {
 		b, _ := langGet(t, c.path, "tr", operatorHeader, "ada")
@@ -148,7 +148,7 @@ var literalHTMLLang = regexp.MustCompile(`<html lang="[a-z]{2}">`)
 
 // fixedEnglishPages is the number of page templates whose main still says its words are English (ContentEN). A page that is converted takes it out of its template and lowers this number; it
 // can never rise: a new page is written with the catalogue, or this test fails (LANG-1 item 2).
-const fixedEnglishPages = 10
+const fixedEnglishPages = 9 // LANG-2b converted History and the project pages; the GitHub publishing page is converted (LANG-2a-2, #2757)
 
 func TestNoPageHoldsAFixedHTMLLangAndTheFixedEnglishOnlyFalls(t *testing.T) {
 	files, err := filepath.Glob("*.go")
@@ -321,4 +321,41 @@ func TestTheAccountPageOffersTheLanguageChoiceAsAPlainForm(t *testing.T) {
 			t.Errorf("%s: the language form needs no script", c.lang)
 		}
 	}
+}
+
+// LANG-1c: "N more are ready" (HOME-FIT-2, A's P3-2) is a catalogue text with a count, in both languages, and the page says what the catalogue says.
+func TestTheCountOfMoreReadyAgentsIsACatalogueText(t *testing.T) {
+	if got := i18n.EN.N("home.ready.more", 2); got != "2 more are ready." {
+		t.Errorf("en: %q", got)
+	}
+	if got := i18n.TR.N("home.ready.more", 2); got != "2 tane daha hazır." {
+		t.Errorf("tr: %q", got)
+	}
+	// RC29-EYES (#2813) item 2: one and many
+	for _, c := range []struct {
+		l    i18n.Lang
+		key  string
+		n    int
+		want string
+	}{
+		{i18n.EN, "home.ready.more", 1, "1 more is ready."}, {i18n.EN, "home.ready.more", 0, "0 more are ready."}, {i18n.EN, "home.ready.more", 5, "5 more are ready."},
+		{i18n.EN, "home.more", 1, "1 more is not listed."}, {i18n.EN, "home.more", 4, "4 more are not listed."},
+		{i18n.TR, "home.ready.more", 1, "1 tane daha hazır."}, {i18n.TR, "home.more", 1, "1 tane daha listelenmedi."}, {i18n.TR, "home.more", 4, "4 tane daha listelenmedi."},
+	} {
+		if got := c.l.N(c.key, c.n); got != c.want {
+			t.Errorf("%s %s %d: %q, want %q", c.l, c.key, c.n, got, c.want)
+		}
+	}
+	if strings.Contains(homeTemplateSource(t), "more are ready") {
+		t.Error("the page template holds the English words of the count")
+	}
+}
+
+func homeTemplateSource(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("shell.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

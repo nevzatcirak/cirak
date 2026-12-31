@@ -144,6 +144,8 @@ type WorkspaceView struct {
 	// CanPublish (PUB-3, ADR-022 A3): the Bridge would not refuse a publication of this project for a reason that is the person's (the key, the two switches, the guard, the public yes) or the
 	// credential's. It says nothing of commits or of GitHub.
 	CanPublish bool
+	// PublishWhys (PUBLISH-WHY-EARLY, #2775) are the reasons that stop publishing now, as EncodePublishReasons writes them; "" when none or not known.
+	PublishWhys string
 	// WP5 (ADR-033 A1): this call seeded the workspace from the Bridge's clone and the refresh of that clone did not happen, so the files are the Bridge's copy as of RepoAgeSeconds ago.
 	// Only a number and a flag: the sentence is built here, from closed words, never from a git message.
 	RefreshFailed  bool
@@ -190,6 +192,9 @@ type WorkspaceInfo struct {
 	// CanPublish: publish_branch would not be refused for a reason of the person's (publishing is switched on for this project and a credential is set) while the workspace is seeded. It says nothing of
 	// whether the agent has commits or whether GitHub will accept them.
 	CanPublish bool `json:"can_publish"`
+	// PublishWhy (PUBLISH-WHY-EARLY, #2775) is every word that stops publishing now, in the order a person can settle them, each with its fixed sentence and the console's page; absent when none
+	// holds or the Bridge cannot say. They come from the gate that publish_branch refuses with.
+	PublishWhy []PublishReason `json:"publish_why,omitempty"`
 	// Note is one sentence, only when the repository could not be refreshed before this workspace was first filled: it says how old the copy is. Built from a closed template and a
 	// rounded age (RepoStaleNote); never git's words, a URL or a path.
 	Note string `json:"note,omitempty"`
@@ -202,7 +207,7 @@ type WorkspaceInfo struct {
 
 // workspaceReasons are the only words `reason` can carry: not_seeded (the project's files are not in the workspace: nothing seeds it yet), no_github_login (the profile has no
 // GitHub login), untrusted_template (the template is untrusted and holds no secret).
-var workspaceReasons = map[string]bool{"not_seeded": true, "no_github_login": true, "untrusted_template": true}
+var workspaceReasons = map[string]bool{"not_seeded": true, "untrusted_template": true}
 
 var workspaceStates = map[string]bool{"creating": true, "running": true, "stopped": true, "dormant": true, "unknown": true}
 
@@ -248,6 +253,7 @@ func workspaceInfoOf(id string, v WorkspaceView) *WorkspaceInfo {
 			w.ToolProblems = append(w.ToolProblems, s)
 		}
 	}
+	w.PublishWhy = decodePublishReasons(v.PublishWhys)
 	if w.Seeded {
 		w.Branch, w.BranchUnknown = SafeBranch(v.Branch)
 		if v.RefreshFailed {
@@ -339,8 +345,10 @@ type CreateInput struct {
 // CreateOutput is the create_session result.
 type CreateOutput struct {
 	// Rights is the rights of the workspace the session was made in ("read" or "work", WS-WRITE); empty for a session that is not a workspace's.
-	Rights    string `json:"rights,omitempty"`
-	SessionID string `json:"session_id"`
+	Rights string `json:"rights,omitempty"`
+	// Limits is what a run of the new session may use: turns and minutes (RUN-LIMITS, #2773); claudecode sessions only.
+	Limits    *execution.RunLimits `json:"limits,omitempty"`
+	SessionID string               `json:"session_id"`
 	// Root and Directory are omitted for a session opened by project: the clone root is operator configuration and is never shown (ADR-033 list_projects), and the
 	// session's directory is in its workspace.
 	Root      string `json:"root,omitempty"`
@@ -351,9 +359,12 @@ type CreateOutput struct {
 	// idempotency key (H5 live finding). Every other field is returned verbatim, so created stays
 	// true on a replay: this field is how a client tells a replay from the first answer.
 	Replay bool `json:"replay,omitempty"`
-	// Profile is the tool profile a claudecode session runs with (ADR-035 3.1): worker under a worker root, otherwise read_only.
+	// Profile is the tool profile a claudecode session runs with (ADR-035 3.1): worker under a worker root or in a workspace with rights work (CHAT-TRUTH #2750), otherwise read_only.
 	// Omitted for opencode.
 	Profile string `json:"profile,omitempty"`
+	// Tools is what THIS session may do (CHAT-TRUTH #2750), as one comma-separated word list (the struct is compared by value): Read, Glob and Grep, and with rights work (or the worker profile) also Edit, Write and Bash. Profile
+	// keeps its old words; read it with rights and tools, not alone. Omitted for opencode.
+	Tools string `json:"tools,omitempty"`
 	// Workspace says where a session opened by project runs (ADR-022 A1 section 6). Omitted for every other create.
 	Workspace *WorkspaceInfo `json:"workspace,omitempty"`
 }

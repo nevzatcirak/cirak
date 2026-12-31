@@ -42,8 +42,10 @@ type WorkspaceRow struct {
 	Profile        string
 	ProfileVersion int
 	ProfileStale   bool
-	Preparing      bool     // the first-open toolchain installer is running (ADR-038 A11 slice 2 (b))
-	ProfileFiles   []string // names only
+	Preparing      bool // the first-open toolchain installer is running (ADR-038 A11 slice 2 (b))
+	// Editor (D212): the browser editor can open for THIS workspace: the Bridge's relay is on and the template has apps.code_server. Without it the page draws no editor button.
+	Editor       bool
+	ProfileFiles []string // names only
 }
 
 // WorkspacesModel is what a source of the pages returns, newest use first.
@@ -341,7 +343,7 @@ func (d *dash) workspacesHandler(one bool) http.Handler {
 				return
 			}
 		}
-		v := wsPage{Title: "Workspaces - Cirak", topBar: d.topBarFor(r.Context(), "workspaces")}
+		v := wsPage{Title: "Workspaces - Cirak", topBar: d.topBarIn(r.Context(), "workspaces", workspacesRoute)}
 		status := http.StatusOK
 		m, err := d.workspaces.Workspaces(r.Context())
 		if err != nil {
@@ -367,7 +369,7 @@ func (d *dash) workspacesHandler(one bool) http.Handler {
 					found = true
 					o := &wsOne{wsCard: d.workspaceCard(now, row), Disk: "not measured", ActionsText: workspaceActionsText(m.ActionsOn)}
 					o.Acts = workspaceActs(row, m.ActionsOn, o.Name)
-					agents, working := d.workspaceAgents(r.Context())
+					agents, working, _ := d.workspaceAgents(r.Context())
 					o.Agents, o.ProjectName = agents[row.ID], capText(row.Project, maxWorkspaceName)
 					o.Word, o.Class = wsWord(o.State, working[row.ID] || row.SessionsRunning > 0)
 					v.Script = o.Acts != nil
@@ -419,8 +421,8 @@ func (d *dash) workspacesHandler(one bool) http.Handler {
 						shown = append(shown, row)
 					}
 				}
-				agents, working := d.workspaceAgents(r.Context())
-				v.Groups, v.NoProject = workspaceGroups(shown, cards, agents, working)
+				agents, working, noAgents := d.workspaceAgents(r.Context())
+				v.Groups, v.NoProject = workspaceGroups(shown, cards, agents, working, noAgents)
 				v.Empty = len(cards) == 0
 			}
 		}
@@ -439,7 +441,7 @@ func (d *dash) workspacesHandler(one bool) http.Handler {
 
 var workspacesTemplate = template.Must(template.Must(template.New("ws").Funcs(langFuncs).Parse(`{{define "wslist"}}<table class="wst"><thead><tr><th scope="col">Workspace</th><th scope="col">Agents</th><th scope="col">Working on</th><th scope="col">State</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
 {{range .}}<tbody>{{$r := .}}{{range $i, $a := .Agents}}<tr>{{if eq $i 0}}{{template "wscell1" $r}}{{end}}<td><a class="wst-ag" href="{{$a.Href}}">{{if $a.FaceSrc}}<img class="face" src="{{$a.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{$a.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{$a.Name}}</span>{{if $a.Gloss}}<span class="hrow-quiet">{{$a.Gloss}}</span>{{end}}</span></a></td><td>{{$a.Job}}</td>{{if eq $i 0}}{{template "wscell2" $r}}{{end}}</tr>
-{{else}}<tr>{{template "wscell1" $r}}<td class="label" colspan="2">No agent has worked here yet.</td>{{template "wscell2" $r}}</tr>
+{{else}}<tr>{{template "wscell1" $r}}<td class="label" colspan="2">{{.NoAgents}}</td>{{template "wscell2" $r}}</tr>
 {{end}}</tbody>
 {{end}}</table>{{end}}{{define "wscell1"}}<td rowspan="{{.Span}}"><a href="{{.Href}}"><strong>{{.Name}}</strong></a>{{if .Stale}}<p class="chip chip--warn chip--wrap">{{.StaleText}}</p>{{end}}</td>{{end}}{{define "wscell2"}}<td rowspan="{{.Span}}"><span class="{{.Class}}">{{.Word}}</span><br><span class="label">{{.Used}}</span>{{if .Reason}}<br><span class="label">{{.Reason}}</span>{{end}}{{if .DriftText}}<br><span class="label">{{.DriftText}}</span>{{end}}</td><td rowspan="{{.Span}}">{{template "wsacts" .Acts}}</td>{{end}}{{define "wsacts"}}{{with .}}<p class="ws-acts">{{if .Stop}}<button class="btn" type="button" data-act="stop" data-ws="{{.ID}}" data-name="{{.Name}}" data-running="{{.Running}}">Stop</button> <button class="btn" type="button" data-act="stop-anyway" data-ws="{{.ID}}" data-name="{{.Name}}" hidden>Stop anyway</button>{{end}}{{if .Start}}<button class="btn" type="button" data-act="start" data-ws="{{.ID}}" data-name="{{.Name}}">Start</button>{{end}} <span class="label" data-out role="status"></span></p>
 {{end}}{{end}}`)).Parse(`<!doctype html>
@@ -453,7 +455,7 @@ var workspacesTemplate = template.Must(template.Must(template.New("ws").Funcs(la
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 {{if .Note}}<h1 id="h-main">Workspaces</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
@@ -539,7 +541,7 @@ var workspacesTemplate = template.Must(template.Must(template.New("ws").Funcs(la
 {{end}}{{with .NoProject}}<details class="wsg"><summary>{{.Count}}</summary>
 {{template "wslist" .Rows}}</details>
 {{end}}{{if .More}}<p class="label">{{.MoreText}}</p>{{end}}{{end}}</section>
-</main>
+</main>` + sideClose + `
 {{if .One}}{{if .One.Script}}<script src="/` + scriptWorkspaces + `"></script>
 {{end}}{{end}}{{if .Script}}<script src="/` + scriptWsActions + `"></script>
 {{end}}</body>

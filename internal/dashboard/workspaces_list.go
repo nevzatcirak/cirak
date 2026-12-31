@@ -27,6 +27,7 @@ type wsRow struct {
 	Word      string // the quiet state word: Working, Ready, Asleep; else the card's own label
 	Class     string
 	StaleText string // the sentence of a stale profile, for the row that is behind
+	NoAgents  string // what a row with no agent says: that none has worked, that the source could not be read, or nothing (no source)
 }
 
 // wsGroup is the workspaces of one project, or of none.
@@ -59,16 +60,26 @@ func workspaceCountText(n int) string {
 	return fmt.Sprintf("%d workspaces", n)
 }
 
-// workspaceAgents reads the agents of every workspace from the projects source, by workspace ID: a source that cannot be read gives none, never an error.
-func (d *dash) workspaceAgents(ctx context.Context) (agents map[string][]wsAgentView, working map[string]bool) {
-	agents, working = map[string][]wsAgentView{}, map[string]bool{}
+// What a workspace row with no agent says (FIX-2738, E's P3-3): "no agent has worked here" only when the source was read and holds none; an unreadable source is said so; no source says nothing.
+const (
+	wsNoAgentsText   = "No agent has worked here yet."
+	wsUnreadText     = "The agents could not be read just now."
+	wsAgentsNotAsked = ""
+)
+
+// workspaceAgents reads the agents of every workspace from the projects source, by workspace ID: a source that cannot be read gives none, never an error; none is the sentence a workspace
+// without an agent then says.
+func (d *dash) workspaceAgents(ctx context.Context) (agents map[string][]wsAgentView, working map[string]bool, none string) {
+	agents, working, none = map[string][]wsAgentView{}, map[string]bool{}, wsAgentsNotAsked
 	if d.projects == nil {
 		return
 	}
 	m, err := d.projects.ProjectPages(ctx)
 	if err != nil {
+		none = wsUnreadText
 		return
 	}
+	none = wsNoAgentsText
 	for _, p := range m.Rows {
 		if !projectName(p.Name) {
 			continue
@@ -89,7 +100,7 @@ func (d *dash) workspaceAgents(ctx context.Context) (agents map[string][]wsAgent
 }
 
 // workspaceGroups makes the groups of the list from the cards (in the source's order, newest use first is made here) and the agents of each; the workspaces of no project are the second answer.
-func workspaceGroups(rows []WorkspaceRow, cards map[string]wsCard, agents map[string][]wsAgentView, working map[string]bool) (groups []wsGroup, none *wsGroup) {
+func workspaceGroups(rows []WorkspaceRow, cards map[string]wsCard, agents map[string][]wsAgentView, working map[string]bool, noAgents string) (groups []wsGroup, none *wsGroup) {
 	by := map[string]*wsGroup{}
 	var noProject wsGroup
 	for _, r := range rows {
@@ -97,7 +108,7 @@ func workspaceGroups(rows []WorkspaceRow, cards map[string]wsCard, agents map[st
 		if !ok {
 			continue
 		}
-		row := wsRow{wsCard: c, Agents: agents[r.ID]}
+		row := wsRow{wsCard: c, Agents: agents[r.ID], NoAgents: noAgents}
 		row.Span, row.StaleText = max(1, len(row.Agents)), workspaceStaleText
 		row.Word, row.Class = wsWord(c.State, working[r.ID] || r.SessionsRunning > 0)
 		g := &noProject

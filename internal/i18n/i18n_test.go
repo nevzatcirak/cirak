@@ -153,6 +153,9 @@ func TestTheChoiceIsSettingThenCookieThenHeaderThenEnglish(t *testing.T) {
 		{"q decides", "", "", "en;q=0.5,tr;q=0.9", TR},
 		{"q decides the other way", "", "", "tr;q=0.4,en;q=0.9", EN},
 		{"q=0 is not acceptable", "", "", "tr;q=0,de", EN},
+		{"a parameter without q is q=1 (RFC 9110)", "", "", "tr;level=1", TR},
+		{"a parameter without q beats a lower q", "", "", "en;q=0.5,tr;level=1", TR},
+		{"a parameter then q=0 is not acceptable", "", "", "tr;level=1;q=0,de", EN},
 		{"star is nothing", "", "", "*", EN},
 		{"bad q is not acceptable", "", "", "tr;q=abc,de", EN},
 		{"q above 1", "", "", "tr;q=5", EN},
@@ -179,7 +182,7 @@ func TestTextsFillPluralAndFallBack(t *testing.T) {
 	if got := EN.N("home.status.agents", 5); got != "Server fine, 5 agents ready" {
 		t.Errorf("other: %q", got)
 	}
-	if got := TR.N("home.status.agents", 5); got != "Sunucu iyi, 5 ajan hazır" {
+	if got := TR.N("home.status.agents", 5); got != "Sunucu sorunsuz, 5 ajan hazır" {
 		t.Errorf("tr: %q", got)
 	}
 	if got := Lang("de").T("menu.home"); got != "Home" {
@@ -195,4 +198,49 @@ func TestTextsFillPluralAndFallBack(t *testing.T) {
 	if got := EN.T("dur.hmin", 1); got != "1 h {1} min" {
 		t.Errorf("a missing argument: %q", got)
 	}
+}
+
+// LANG-1c: the Turkish B read as a Turkish reader (#2734), kept: the button asks the reader, "gün" and not "g", the time is "your" without saying "sizin", the language is the console's.
+func TestTheTurkishOfTheRoundOfB(t *testing.T) {
+	for _, c := range []struct {
+		key  string
+		args []any
+		tr   string
+	}{
+		{"home.say.copy", nil, "Bu cümleyi kopyalayın"},
+		{"home.status.fine", nil, "Sunucu sorunsuz"},
+		{"time.yourtime", []any{"08:00", "09:00"}, "saatinizle 08:00 – 09:00"},
+		{"time.ago.d", []any{3}, "3 gün önce"},
+		{"account.lang.pick", nil, "Konsolun dili. Seçiminiz bu tarayıcıda kalır."},
+	} {
+		if got := TR.T(c.key, c.args...); got != c.tr {
+			t.Errorf("%s: %q, want %q", c.key, got, c.tr)
+		}
+	}
+	if got := EN.T("account.lang.pick"); got != "The console's language. Your choice stays in this browser." {
+		t.Errorf("en account.lang.pick: %q", got)
+	}
+}
+
+// FIX-2738 (E's FAIL in #2770): what the sentences of the names say is what their sources say. Popper: falsifiability marks what is SCIENTIFIC ("a criterion of demarcation, but not of meaning"),
+// never what is worth believing; al-Jazari worked at the Artuqid court in Upper Mesopotamia (not "Anatolia"); Biruni was Harezmli (no apostrophe before a suffix that makes an adjective).
+func TestTheSentencesOfTheNamesSayWhatTheirSourcesSay(t *testing.T) {
+	has := func(l Lang, key string, in, out []string) {
+		s := l.T(key)
+		for _, w := range in {
+			if !strings.Contains(s, w) {
+				t.Errorf("%s %s lacks %q: %s", l, key, w, s)
+			}
+		}
+		for _, w := range out {
+			if strings.Contains(s, w) {
+				t.Errorf("%s %s holds %q: %s", l, key, w, s)
+			}
+		}
+	}
+	has(EN, "craft.why.popper", []string{"a theory is scientific only if it can be tested and could be shown wrong"}, []string{"worth believing"})
+	has(TR, "craft.why.popper", []string{"bilimsel sayılacağını", "yanlışlanabilecekse"}, []string{"inanmaya değer"})
+	has(EN, "craft.why.cezeri", []string{"Artuqid court in Upper Mesopotamia"}, []string{"Anatolia"})
+	has(TR, "craft.why.cezeri", []string{"Artuklu sarayında", "Yukarı Mezopotamya"}, []string{"Anadolu"})
+	has(TR, "craft.why.biruni", []string{"Harezmli"}, []string{"Harezm'li"})
 }

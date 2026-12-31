@@ -27,6 +27,10 @@ type projectsWiring struct {
 	reg *projects.Registry
 	// onboard is non-nil only when this process registers onboard_repository (a writer whose clone root is a lifecycle root with mode onboard).
 	onboard *projects.Service
+	// cloneKey is the store of the key for reading private projects (CLONE-KEY): non-nil only in a process that may write the registry directory.
+	cloneKey *projects.CloneKey
+	// cloneKeyView reads the state of the key in every process (it writes nothing); the page of Settings, GitHub shows it.
+	cloneKeyView *projects.CloneKey
 }
 
 // onboardRoot reports whether the lifecycle configuration grants the mode onboard on exactly projects.clone_root (ADR-033 section 6: the clone root IS a
@@ -104,6 +108,7 @@ func openProjects(env func(string) string, claudeEnabled, readOnly bool) (*proje
 		return nil, fmt.Errorf("projects: %w", err)
 	}
 	w := &projectsWiring{cfg: cfg, reg: reg}
+	w.wireCloneKey(env)
 	if onboard {
 		git, _ := exec.LookPath("git") // an absent git is not a start refusal: the tool answers UPSTREAM_FAILURE (git_unavailable) and `config check` warns
 		cloner := projects.NewCloner(cfg, reg, &projects.ExecRunner{Path: git})
@@ -112,8 +117,31 @@ func openProjects(env func(string) string, claudeEnabled, readOnly bool) (*proje
 			return nil, fmt.Errorf("projects: removing a stale private git home: %w", err)
 		}
 		w.onboard = projects.NewService(cfg, reg, cloner, enabled)
+		if f := forgetOwnKeyOf(cfg); f != nil {
+			w.onboard.ForgetKey = f // PROJECT-KEY (D211): a project onboarded under a new name does not inherit a key an earlier one left
+		}
 	}
 	return w, nil
+}
+
+// wireCloneKey makes the console's key for reading private projects known to the clones and fetches of this process (CLONE-KEY, D210): while a usable key is stored, git is given Cirak's own
+// credential helper for the allowed organisations; the operator's helper, when set, wins. Only a process that may write the registry directory also takes the key from the console.
+func (w *projectsWiring) wireCloneKey(env func(string) string) {
+	ck := projects.NewCloneKey(w.cfg.RegistryDir, env(projects.EnvPublishCredentialFile))
+	w.cloneKeyView = ck
+	if w.reg.Writable() {
+		w.cloneKey = ck
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return
+	}
+	w.cfg.KeyHelper = func() string {
+		if !ck.Usable() {
+			return ""
+		}
+		return projects.CloneKeyHelper(self, w.cfg.RegistryDir, w.cfg.RemoteAllow)
+	}
 }
 
 // apply registers list_projects (and onboard_repository when onboarding is enabled) on the server. A nil wiring changes nothing. sessions is true when the

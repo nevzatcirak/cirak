@@ -657,3 +657,48 @@ func TestTheWorkspaceIDShapeIsTheProvidersShape(t *testing.T) {
 		}
 	}
 }
+
+// D212: where the editor cannot open (the relay is off, the template has no editor) the address, opened anyway, says one sentence in the person's language and not "bad gateway".
+func TestTheEditorThatCannotOpenSaysOneSentenceInsteadOfBadGateway(t *testing.T) {
+	down := func(o *Options) {
+		o.Code.Transport = func(string) http.RoundTripper {
+			return roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("dial: no relay") })
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		mods   []func(*http.Request)
+		method string
+		page   bool
+		want   string
+	}{
+		{"a page in English", []func(*http.Request){with("Accept", "text/html,application/xhtml+xml")}, "GET", true, "The editor is not set up for this workspace."},
+		{"a HEAD of a page has the status and no body", []func(*http.Request){with("Accept", "text/html")}, "HEAD", false, ""},
+		{"a script file is not a page", []func(*http.Request){with("Accept", "*/*")}, "GET", false, ""},
+		{"no Accept is not a page", nil, "GET", false, ""},
+		{"two Accept headers are not a page", []func(*http.Request){add("Accept", "text/html"), add("Accept", "text/html")}, "GET", false, ""},
+		{"a POST is not a page", []func(*http.Request){with("Accept", "text/html"), origin("https://" + codeHost), body("x")}, "POST", false, ""},
+		{"a websocket upgrade is not a page", []func(*http.Request){with("Accept", "text/html"), with("Upgrade", "websocket"), with("Connection", "Upgrade"), origin("https://" + codeHost)}, "GET", false, ""},
+	} {
+		r := newCodeRig(t, down)
+		w := serve(r.g, creq(c.method, "/w/"+wsAid+"/?folder=%2Fwork", c.mods...))
+		if w.Code != http.StatusBadGateway {
+			t.Errorf("%s: status %d, want 502", c.name, w.Code)
+		}
+		b := w.Body.String()
+		if c.page {
+			if !strings.Contains(b, c.want) || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") || strings.Contains(strings.ToLower(b), "bad gateway") || strings.Contains(b, "no relay") {
+				t.Errorf("%s: %q (%s)", c.name, b, w.Header().Get("Content-Type"))
+			}
+			if !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors 'self'") || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+				t.Errorf("%s: the page lacks the code surface's security headers: %v", c.name, w.Header())
+			}
+		} else if c.method == "HEAD" {
+			if b != "" || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+				t.Errorf("%s: body %q type %q", c.name, b, w.Header().Get("Content-Type"))
+			}
+		} else if strings.TrimSpace(b) != "bad gateway" {
+			t.Errorf("%s: %q, want the plain bad gateway", c.name, b)
+		}
+	}
+}

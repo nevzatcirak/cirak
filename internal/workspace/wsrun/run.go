@@ -43,6 +43,10 @@ type Options struct {
 	Dial func(network, addr string) (net.Conn, error)
 	// ProcNet is the socket tables `listening` reads (A5 PT5); nil means ProcNetTables, the container's own. Tests give fixtures.
 	ProcNet []string
+	// ProcRoot is the process table `processes` reads (K8S-6b); empty means /proc. Tests give a fake tree.
+	ProcRoot string
+	// TreeMax bounds the entries `tree` lists (K8S-7a); zero means 20000. Tests give a small one.
+	TreeMax int
 	// The CodeXxx fields are the seams of `serve-code` (A1 CS2); all zero in production. CodeBin is the program (default CodeServerBin); CodeEstablished counts the connections to
 	// code-server's port (default: the kernel's table); CodeTick is the polling step (default 5 s), CodeStartBound how long code-server may take to answer (default 60 s) and
 	// CodeIdleScale shortens the idle time of the command line (a test's: 0.001 makes 300 s last 0.3 s).
@@ -140,6 +144,18 @@ func Run(argv []string, o Options) int {
 	}
 	if len(argv) > 0 && argv[0] == ExportCommand { // WS-DELETE-2 (ADR-038 A14): export <max-bytes>, git inside the container over the read-only work tree
 		return export(argv, o)
+	}
+	if len(argv) > 0 && argv[0] == ReadCommand { // K8S-7a: a bounded part of one file of a Kubernetes workspace's history
+		return read(argv, o)
+	}
+	if len(argv) > 0 && argv[0] == TreeCommand { // K8S-7a: the read-only snapshot of a Kubernetes workspace's trees
+		return tree(argv, o)
+	}
+	if len(argv) > 0 && argv[0] == CopyPartsCommand { // K8S-6b (D201): the parts into a pod without image volumes
+		return copyParts(argv, o)
+	}
+	if len(argv) > 0 && argv[0] == WitnessCommand { // K8S-6b (D201): the witness container's process list
+		return witness(argv, o)
 	}
 	if len(argv) > 0 && argv[0] == "listening" { // ADR-038 A5 PT5: the application ports something listens on, for the card's suggestions
 		return listening(argv, o)
@@ -268,6 +284,11 @@ const (
 	ExitExportOverBound = 3
 	// ExitExportGitIgnoresOverrides: the git of the image does not read GIT_CONFIG_COUNT (it is older than 2.31), so no program the repository names could be closed: the export is refused, nothing runs (review #2090 P3-1).
 	ExitExportGitIgnoresOverrides = 4
+	// FIX-NO-REPO-REMOVE (#2812): a failed export names its part in its exit code (twice the cause had to be guessed from outside): the git steps of a repository, the files that no repository holds,
+	// the small lists (stashes, repos, layout). 1 stays the failures that name no part (no git, the scratch directory, the work tree cannot be read).
+	ExitExportRepo  = 11
+	ExitExportFiles = 12
+	ExitExportLists = 13
 
 	// PUB-1 (ADR-022 A3): `cirak-ws-run bundle <agent> <base|-> <max-bytes>` in the same kind of helper container: the one branch cirak/<agent> of /work/<agent>, as a git bundle
 	// since <base> (40 hex digits, or "-": everything the repository's own remote-tracking refs do not already hold), written to ExportScratch/BundleFile and nothing else.
@@ -287,9 +308,14 @@ const (
 	ExportDiff      = "working-tree.diff"
 	ExportUntracked = "untracked.tar"
 	ExportStashes   = "stashes"
-	ExportRefs      = "refs"  // FIX-2270: the export of one agent only: HEAD and every ref of its repository with the object it names (show-ref --head) (the recheck before the removal compares it)
-	ExportRepos     = "repos" // layout 2 only: the agents whose repositories were exported, one per line; their files are named "<agent>." plus the names above
+	ExportRefs      = "refs"           // FIX-2270: the export of one agent only: HEAD and every ref of its repository with the object it names (show-ref --head) (the recheck before the removal compares it)
+	ExportFiles     = "work-files.tar" // FIX-NO-REPO-REMOVE (#2812): the files of the work tree that no repository holds: all of it when there is no repository, else what lies beside the repositories (absent when there is none)
+	ExportLayout    = "layout"         // FIX-NO-REPO-REMOVE: one closed word and a newline (LayoutNoRepository) when the work tree holds no repository; absent otherwise
+	ExportRepos     = "repos"          // layout 2 only: the agents whose repositories were exported, one per line; their files are named "<agent>." plus the names above
 )
+
+// LayoutNoRepository is the word of ExportLayout: the work tree holds no repository (nothing was cloned into the workspace); its files, if any, are in ExportFiles.
+const LayoutNoRepository = "no_repository"
 
 // IdleCommand is the wrapper's command that is the main process of a workspace's container (IDLE-MAIN, ADR-038 7.3): `cirak-ws-run idle`.
 const IdleCommand = "idle"

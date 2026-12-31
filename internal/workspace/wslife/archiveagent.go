@@ -3,6 +3,7 @@ package wslife
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
@@ -18,6 +19,26 @@ type AgentArchiver interface {
 	BeginAgentArchive(ctx context.Context, id workspace.ID, agent string) (end func(), err error)
 	AgentSource(agent string, maxBytes int64) Source
 	RemoveAgent(ctx context.Context, id workspace.ID, agent, stamp, sha string, maxBytes int64) error
+}
+
+// ArchiveEntry is what ArchiveAgent knows of an archive when it records it (ARCHIVE-DOWNLOAD, D213): the record itself, its closed shape and its file are internal/archives'.
+type ArchiveEntry struct {
+	Stamp, Receipt, Workspace, Name, Project, Agent string
+	At                                              time.Time
+	Bytes                                           int64
+	Files                                           int
+	LastJob, Branch, Published                      string
+}
+
+// ArchiveRecorder keeps the record of the archives of agents. Record returns the id of the entry; Forget takes one out again (the archive failed after it was written).
+type ArchiveRecorder interface {
+	Record(e ArchiveEntry) (id string, err error)
+	Forget(ws workspace.ID, id string) error
+}
+
+// AgentFacts is the part of Sessions that says what the export does not hold: the agent's last job, its branch and the commit published for it. Optional: without it the entry says nothing of them.
+type AgentFacts interface {
+	AgentFacts(id workspace.ID, agent string) (lastJob, branch, published string)
 }
 
 // AgentSessions is the part of Sessions the archive of one agent needs: the sessions whose directory is the agent's (work/<agent> or below it).
@@ -97,10 +118,30 @@ func (m *Manager) ArchiveAgent(ctx context.Context, id workspace.ID, agent strin
 	if res.NotKept.Stashes > 0 {
 		return fail("stashes", forbidden(workspace.ReasonStashes)) // a stash is never removed with its agent: the export keeps its copy, the agent stays
 	}
+	// ARCHIVE-DOWNLOAD (D213): the record that says WHICH agent this export is of, written after the export verified and before anything is removed; one that cannot be written refuses the archive
+	// (the export stays, the agent is as it was), and an archive that fails later takes its entry out again. Without a recorder (not wired) nothing is recorded, as before.
+	recID := ""
+	if m.d.Archives != nil {
+		entry := ArchiveEntry{Stamp: res.Stamp, Receipt: res.Manifest, Workspace: string(id), Name: r.Binding.Name(), Project: r.Binding.Project, Agent: agent, At: m.d.Now(), Bytes: res.Bytes, Files: res.Files}
+		if f, ok := m.d.Sessions.(AgentFacts); ok {
+			entry.LastJob, entry.Branch, entry.Published = f.AgentFacts(id, agent)
+		}
+		var rerr error
+		if recID, rerr = m.d.Archives.Record(entry); rerr != nil {
+			return fail("archive_record_failed", unavailable())
+		}
+	}
+	undo := func() {
+		if m.d.Archives != nil && recID != "" {
+			_ = m.d.Archives.Forget(id, recID)
+		}
+	}
 	if _, err := s.ArchiveAgent(ctx, id, agent); err != nil {
+		undo()
 		return fail("archive_failed", unavailable())
 	}
 	if err := a.RemoveAgent(ctx, id, agent, res.Stamp, res.Manifest, m.d.Config.ArtifactMaxBytes); err != nil {
+		undo()
 		if uerr := s.UnarchiveAgent(ctx, id, agent); uerr != nil {
 			return fail("unarchive_failed", closed(err)) // the refusal is still the person's answer; the line says the sessions stay archived
 		}

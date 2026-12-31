@@ -183,7 +183,7 @@ func newMRig(t *testing.T) *mrig {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(logs, nil))
-	m := NewMerger(dir, func(context.Context, projects.Remote) ([]byte, *Error) { return []byte(ghToken), nil }, f.client(2*time.Second), log)
+	m := NewMerger(dir, func(context.Context, string, projects.Remote) ([]byte, *Error) { return []byte(ghToken), nil }, f.client(2*time.Second), log)
 	m.Now = func() time.Time { return now }
 	m.Sleep = func(time.Duration) {}
 	m.Setting = func(project, remote string) (string, string, error) { return "ask", "squash", nil } // FIX-2498: Ask reads the setting itself

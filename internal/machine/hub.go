@@ -54,6 +54,7 @@ type Hub struct {
 	challenges map[string]challenge
 	sessions   map[string]*session
 	pre        map[net.Conn]string
+	over       map[net.Conn]bool // connections the limit refused: their requests are never served (overLimitGate)
 	preCount   map[string]int
 	lastAudit  map[string]time.Time
 	swallowed  map[string]int
@@ -111,7 +112,7 @@ func (h *Hub) Serve(addr string) (string, error) {
 	mux.HandleFunc("/v1/pair/hello", h.handlePairHello)
 	mux.HandleFunc("/v1/pair/join", h.handlePairJoin)
 	mux.HandleFunc("/v1/pair/wait", h.handlePairWait)
-	h.srv = &http.Server{Handler: mux, ReadHeaderTimeout: h.preAuth, ReadTimeout: h.preAuth, WriteTimeout: h.preAuth, IdleTimeout: h.preAuth, MaxHeaderBytes: MaxHeaderBytes - 4096 /* net/http adds 4096 for the request line: the whole head is at most 8 KiB */, ConnState: h.connState}
+	h.srv = &http.Server{Handler: h.overLimitGate(mux), ConnContext: connContext, ReadHeaderTimeout: h.preAuth, ReadTimeout: h.preAuth, WriteTimeout: h.preAuth, IdleTimeout: h.preAuth, MaxHeaderBytes: MaxHeaderBytes - 4096 /* net/http adds 4096 for the request line: the whole head is at most 8 KiB */, ConnState: h.connState}
 	srv, listen := h.srv, h.listen
 	h.mu.Unlock()
 	go func() { _ = srv.Serve(loopbackOnly{ln}) }()
@@ -145,6 +146,10 @@ func (h *Hub) connState(c net.Conn, st http.ConnState) {
 	switch st {
 	case http.StateNew:
 		if h.preCount[ip] >= MaxConnsPerAddress {
+			if h.over == nil {
+				h.over = map[net.Conn]bool{}
+			}
+			h.over[c] = true // set before the server reads a byte of it: the gate drops its request, and the close below ends the connection
 			go c.Close()
 			h.auditLocked("too_many_connections", "", "")
 			return
@@ -152,6 +157,7 @@ func (h *Hub) connState(c net.Conn, st http.ConnState) {
 		h.pre[c] = ip
 		h.preCount[ip]++
 	case http.StateHijacked, http.StateClosed:
+		delete(h.over, c)
 		if ip, ok := h.pre[c]; ok {
 			delete(h.pre, c)
 			if h.preCount[ip]--; h.preCount[ip] <= 0 {
@@ -512,4 +518,28 @@ func (h *Hub) dropSession(s *session) {
 		delete(h.sessions, s.machine)
 	}
 	h.mu.Unlock()
+}
+
+type connKey struct{}
+
+// connContext gives every request the connection it came on (the gate asks whether the limit refused it).
+func connContext(ctx context.Context, c net.Conn) context.Context {
+	return context.WithValue(ctx, connKey{}, c)
+}
+
+// overLimitGate is what makes "closed without a byte read" true (PAIR-ANSWER-LOST, task #2742): the limit closes the ninth connection of an address in a goroutine, and the server may already
+// have read its request by then. Such a request must never be served: a join taken on it spends the machine's code, and the answer is cut by the close, so the machine never hears of it.
+// The handler is left by http.ErrAbortHandler, which sends nothing.
+func (h *Hub) overLimitGate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c, ok := r.Context().Value(connKey{}).(net.Conn); ok {
+			h.mu.Lock()
+			refused := h.over[c]
+			h.mu.Unlock()
+			if refused {
+				panic(http.ErrAbortHandler)
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }

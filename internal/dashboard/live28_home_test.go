@@ -202,7 +202,7 @@ func TestWhatAnAgentDidIsItsLastFirstSentenceElseItsJob(t *testing.T) {
 		{ProjectAgentRow{}, ""},
 		{ProjectAgentRow{Last: &AgentLast{Answer: strings.Repeat("x", 200)}}, strings.Repeat("x", 80)},
 	} {
-		if got := agentDid(tc.a); got != tc.want {
+		if got := (&dash{red: testRedactor()}).agentDid(tc.a, "p, main"); got != tc.want {
 			t.Errorf("agentDid = %q, want %q", got, tc.want)
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
 )
@@ -139,6 +140,35 @@ func claudeWorkerToolchain(env func(string) string, home string) []string {
 	return out
 }
 
+// claudeWorkLimitKey says k is one of the three worker limits that govern every run with rights "work": the worker's own and a workspace container's (RUN-LIMITS, #2773, D224 (1)).
+func claudeWorkLimitKey(k string) bool {
+	return k == "CIRAK_CLAUDE_WORKER_MAX_TURNS" || k == "CIRAK_CLAUDE_WORKER_RUN_MAX" || k == "CIRAK_CLAUDE_WORKER_MAX_BUDGET_USD"
+}
+
+// containerWorkLimits resolves the limits of a run that works in a workspace's container (RUN-LIMITS, D224 (1)). An own limits.claude_worker_* value is the rule. Without it the
+// worker's default (300 turns, 3 h) applies, but never below a host's own limits.claude_max_turns / limits.claude_run_max: an own value is never lowered by an upgrade (a host with 500
+// keeps 500). Zero values are "not set"; the budget is empty when not set (the read-only budget then applies).
+func containerWorkLimits(ownTurns int, ownRun time.Duration, wTurns int, wRun time.Duration, wBudget string) (turns int, run time.Duration, budget string) {
+	turns, run = wTurns, wRun
+	if turns <= 0 {
+		turns = max(claudecode.WorkerMaxTurnsDefault, ownTurns)
+	}
+	if run <= 0 {
+		run = max(claudecode.WorkerRunMaxDefault, ownRun)
+	}
+	return turns, run, wBudget
+}
+
+// setWorkLimits gives the executor's config the limits of a run that works in a workspace's container (RUN-LIMITS): turns and runMax are the host's own limits.claude_max_turns and run_max (zero: unset).
+func setWorkLimits(rc *runner.Config, env func(string) string, turns int, runMax time.Duration) error {
+	wTurns, wRun, wBudget, _, err := claudeWorkerLimits(env)
+	if err != nil {
+		return err
+	}
+	rc.WorkMaxTurns, rc.WorkRunMax, rc.WorkMaxBudgetUSD = containerWorkLimits(turns, runMax, wTurns, wRun, wBudget)
+	return nil
+}
+
 // claudeWorkerLimits parses the four worker limits of 3.1 (zero values take the runner's defaults).
 func claudeWorkerLimits(env func(string) string) (turns int, runMax time.Duration, budget string, minFree uint64, err error) {
 	if v := env("CIRAK_CLAUDE_WORKER_MAX_TURNS"); v != "" {
@@ -181,6 +211,9 @@ func claudeWorkerConfig(env, sys func(string) string, home string, uid int, aclR
 	roots := splitList(env("CIRAK_CLAUDE_WORKER_ROOTS"), string(os.PathListSeparator))
 	if len(roots) == 0 {
 		for _, k := range claudeWorkerKeys[1:] {
+			if claudeWorkLimitKey(k) {
+				continue // RUN-LIMITS: the three limits of a run that works also govern a workspace's container runs, so they stand without worker_roots
+			}
 			if env(k) != "" {
 				return nil, fmt.Errorf("%s is used only together with harness.claude.worker_roots", k)
 			}

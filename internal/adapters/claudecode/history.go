@@ -199,6 +199,9 @@ type Store struct {
 	cfg      StoreConfig
 	mu       sync.Mutex
 	sessions map[string]*sessionState
+	idx      *execIndex // execution id -> session (FIX-2841), guarded by mu
+	idxMax   int        // the index's cap; 0 is maxIndexedExecutions (a test lowers it)
+	reads    int        // session reads made, for tests
 }
 
 var (
@@ -263,7 +266,11 @@ func (s *Store) BeginTurn(uuid, exec string, t TurnStart) error {
 	}
 	st.turns[exec] = &turnState{}
 	rec := Record{Kind: KindTurnStart, ExecutionID: exec, Prompt: Redact(t.Prompt), Principal: Redact(boundedASCII(t.Principal, 128)), KeyHashPrefix: t.KeyHashPrefix}
-	return s.write(uuid, st, rec, st.turns[exec])
+	if err := s.write(uuid, st, rec, st.turns[exec]); err != nil {
+		return err
+	}
+	s.indexExecutionLocked(uuid, exec) // a live turn is in the index at once: no later question for it reads the session
+	return nil
 }
 
 // Append writes an assistant_block or tool_result of an open turn. A record over
@@ -524,6 +531,7 @@ func (s *Store) read(uuid string) (ReadResult, error) { return s.readBounded(uui
 // bounded by MaxSessionBytes). The newest segment is always loaded. Older
 // segments left out set Partial.
 func (s *Store) readBounded(uuid string, limit int64) (ReadResult, error) {
+	s.reads++
 	segs, err := s.segments(uuid)
 	if err != nil {
 		return ReadResult{}, err

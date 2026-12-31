@@ -71,14 +71,20 @@ func (s *seenGit) Run(ctx context.Context, spec GitSpec) (GitResult, error) {
 type bundlerFn func(t *testing.T, dir string) (string, docker.BundleOutcome)
 
 type fakeBundler struct {
-	t    *testing.T
-	fn   bundlerFn
-	asks [][]string
-	err  error // when set, the provider's own refusal (a running workspace, say)
+	t      *testing.T
+	fn     bundlerFn
+	asks   [][]string
+	err    error              // when set, the provider's own refusal (a running workspace, say)
+	freeze *docker.FreezeNote // when set, the note the provider writes for a workspace it paused
 }
 
-func (f *fakeBundler) Bundle(_ context.Context, id workspace.ID, agent, base string, max int64, use func(string) error) (docker.BundleOutcome, error) {
+func (f *fakeBundler) Bundle(ctx context.Context, id workspace.ID, agent, base string, max int64, use func(string) error) (docker.BundleOutcome, error) {
 	f.asks = append(f.asks, []string{string(id), agent, base})
+	if f.freeze != nil { // FREEZE (task #2749): what the provider does for a running workspace
+		if n := docker.FreezeNoteOf(ctx); n != nil {
+			*n = *f.freeze
+		}
+	}
 	if f.err != nil {
 		return 0, f.err
 	}
@@ -557,5 +563,29 @@ func TestABundleThatIgnoresTheBaseTheBridgeAskedForIsRefused(t *testing.T) {
 	commit(t, r.agent, "f2.txt", "2\n") // r.b.fn is still the "since the remote-tracking refs" bundle: it does not list the last publication as a prerequisite
 	if _, err := r.pub.Publish(context.Background(), r.req()); word(err) != WordNotDescendant {
 		t.Fatalf("%q", word(err))
+	}
+}
+
+// FREEZE (task #2749, D219 (1)): a workspace the provider paused for the bundle is told in the answer, in whole milliseconds, at least 1; a stopped one is told as 0.
+func TestThePublicationSaysHowLongTheWorkspaceWasPaused(t *testing.T) {
+	for name, c := range map[string]struct {
+		note *docker.FreezeNote
+		want int64
+	}{
+		"a stopped workspace":      {nil, 0},
+		"a note that says no":      {&docker.FreezeNote{Paused: false, Millis: 900}, 0},
+		"paused 3 seconds":         {&docker.FreezeNote{Paused: true, Millis: 3000}, 3000},
+		"paused less than a milli": {&docker.FreezeNote{Paused: true, Millis: 0}, 1},
+	} {
+		r := newRig(t)
+		r.b.freeze = c.note
+		commit(t, r.agent, "f1.txt", "1\n")
+		res, err := r.pub.Publish(context.Background(), r.req())
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if res.WorkspacePausedMS != c.want {
+			t.Errorf("%s: %d ms, want %d", name, res.WorkspacePausedMS, c.want)
+		}
 	}
 }

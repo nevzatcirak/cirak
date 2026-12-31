@@ -48,6 +48,9 @@ const (
 	// HeaderLang (LANG-1, D205) is the language of the page, "en" or "tr": the gate alone sees the cookie and Accept-Language, which the allowlist does not forward, so it reads them,
 	// chooses from the closed list (internal/i18n) and sends the one word. A value the client sends under this name is dropped with every other header.
 	HeaderLang = "X-Cirak-Lang"
+	// HeaderHost (RC29-EYES, #2813) is the Host the gate accepted (a console.hosts entry, lower-case), so the account page can name the address the person typed: the dashboard itself only sees the
+	// stand-in authority upstreamHost. The gate alone writes it; what a client sends under the name is dropped like every header outside the allowlist.
+	HeaderHost = "X-Cirak-Host"
 	// LangCookie is the cookie that holds a person's language ("en" or "tr", nothing else).
 	LangCookie = "cirak_lang"
 	// LangPath is the one route that sets it (LANG-1b, D209): a plain form of the account page, no script.
@@ -335,7 +338,7 @@ func setSecurityHeaders(h http.Header) {
 
 // target is the validated upstream request: built from the matched route, never from the raw request string.
 type target struct {
-	path, query, template, operator, session string
+	path, query, template, operator, session, host string
 }
 
 type targetKey struct{}
@@ -358,6 +361,9 @@ func rewriteRequest(pr *httputil.ProxyRequest) {
 	}
 	hdr.Set(HeaderOperator, t.operator)
 	hdr.Set(HeaderLang, string(chooseLang(pr.In)))
+	if t.host != "" && ValidHost(t.host) {
+		hdr.Set(HeaderHost, t.host)
+	}
 	out.Header = hdr
 }
 
@@ -399,6 +405,9 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	setSecurityHeaders(w.Header())
 	peer := peerOf(r)
 	onCode := g.code != nil && g.code.hosts[strings.ToLower(r.Host)]
+	if !onCode && g.serveLoginPage(w, r, peer) { // LOGIN-PAGE: /login and its style sheet, before every other
+		return
+	}
 	if !onCode && g.pw != nil && g.servePassword(w, r, peer) { // FIRST-LOGIN: its own routes, before every other
 		return
 	}
@@ -462,7 +471,12 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	op, via, reason := g.authenticate(r)
 	if reason != "" && g.pwWants(r) && (reason == "secret" || reason == "identity") {
 		g.journal(Access{Route: t.template, Outcome: "refused", Reason: reason})
-		http.Redirect(w, r, pwPath, http.StatusSeeOther)
+		http.Redirect(w, r, withReturn(pwPath, r.URL.Path), http.StatusSeeOther)
+		return
+	}
+	if reason != "" && g.oidc != nil && g.oidc.signIn() && navigates(r) && (reason == "secret" || reason == "identity") { // LOGIN-PAGE: a browser that asks for a page and is not signed in is sent to the sign-in page
+		g.journal(Access{Route: t.template, Outcome: "refused", Reason: reason})
+		http.Redirect(w, r, withReturn(pagePath, r.URL.Path), http.StatusSeeOther)
 		return
 	}
 	if reason != "" {
@@ -470,11 +484,15 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.operator = op
+	t.host = host
 	if !access.RouteAllowed(personOf(op), "", t.template) { // ADR-044 slice P0: the one place that decides; a route the table does not name is not there
 		g.refuse(w, peer, http.StatusNotFound, "path", false, t)
 		return
 	}
 	g.journal(Access{Operator: t.operator, Route: t.template, Outcome: "allowed", SessionID: t.session, Via: via})
+	if t.template == tmplArchivedDownload { // ARCHIVE-DOWNLOAD: the server's 60 second write deadline is for pages; one archive may take longer (it is bounded by artifact_max_bytes)
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(archivedDownloadWrite))
+	}
 	g.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), targetKey{}, t)))
 }
 
@@ -755,6 +773,7 @@ var prefixMatchers = map[string]func(string) (string, string, string, bool){
 	workspacesPrefix:      matchWorkspacePath,
 	projectsPrefix:        matchProjectPath,
 	machinesPrefix:        matchMachinePath,
+	archivedPrefix:        matchArchivedPath,
 }
 
 // projectsPrefix is the dashboard's project route (LIMITS-FORM); its page is GET /projects/{name} (the list is the exact route /projects). The write is the separate POST template
@@ -812,6 +831,34 @@ func matchWorkspacePath(rest string) (string, string, string, bool) {
 		return "", "", "", false
 	}
 	return workspacesPrefix + rest, tmplWorkspace, "", true
+}
+
+// archivedPrefix is the dashboard's archived-agent route (ARCHIVE-DOWNLOAD, D213): GET /archived/{id} and GET /archived/{id}/download (the list is the exact route /archived). Read-only.
+// archivedDownloadWrite is how long the gate lets one archive download be written.
+const archivedDownloadWrite = 15 * time.Minute
+
+const archivedPrefix = "/archived/"
+
+const (
+	tmplArchived         = "/archived/{id}"
+	tmplArchivedDownload = "/archived/{id}/download"
+)
+
+var archivedIDPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
+
+// matchArchivedPath accepts exactly "<id>" or "<id>/download" with the id in its closed shape (12 lower-case hex digits). The upstream path is built from it.
+func matchArchivedPath(rest string) (string, string, string, bool) {
+	id, tail, more := strings.Cut(rest, "/")
+	if !archivedIDPattern.MatchString(id) {
+		return "", "", "", false
+	}
+	switch {
+	case !more:
+		return archivedPrefix + id, tmplArchived, "", true
+	case tail == "download":
+		return archivedPrefix + id + "/download", tmplArchivedDownload, "", true
+	}
+	return "", "", "", false
 }
 
 // machinesPrefix is the dashboard's machine route (CONSOLE-MACHINES); its page is GET /machines/{id} (the list is the exact route /machines). Read-only: no POST template exists yet.

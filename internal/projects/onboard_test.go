@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -280,6 +281,9 @@ func TestRetryWithANewKeyNeedsTheDestinationRemovedByHand(t *testing.T) {
 	h := newHarness(t)
 	h.run.fn = func(ctx context.Context, spec RunSpec) (RunResult, error) {
 		if err := os.MkdirAll(destOf(spec), 0o755); err != nil { // a partial directory, as a failed clone leaves
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(destOf(spec), "partial"), []byte("x"), 0o644); err != nil { // not empty: an empty one is removed by the call (CLONE-KEY)
 			t.Fatal(err)
 		}
 		return RunResult{ExitCode: 128}, nil
@@ -706,5 +710,27 @@ func TestCloneVerifiesADestinationDirectlyUnderTheRoot(t *testing.T) {
 	}
 	if _, err := h.onboard("direct", "shyntr/direct", "key-direct-0001"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// FIX-2877-2 (PROJECT-KEY, D211): a project onboarded again under a name that is NEW to the registry forgets a key of its own that an earlier project of that name left (before the entry is made), says so
+// in the result, and an existing project (a retry of its session step) is not asked.
+func TestAProjectOnboardedAgainForgetsAKeyAnEarlierOneLeftAndSaysSo(t *testing.T) {
+	h := newHarness(t)
+	var asked []string
+	h.svc.ForgetKey = func(n string) bool {
+		if _, ok := h.reg.Get(n); ok {
+			t.Error("asked after the entry was made")
+		}
+		asked = append(asked, n)
+		return true
+	}
+	res, err := h.onboard("shyntr", "github.com/shyntr/shyntr.git", "key-onboard-0001")
+	if err != nil || !res.KeyForgotten || !reflect.DeepEqual(asked, []string{"shyntr"}) {
+		t.Fatalf("%v %+v %v", err, res, asked)
+	}
+	// the same name again (a replay of the same request) asks nothing more
+	if _, err := h.onboard("shyntr", "github.com/shyntr/shyntr.git", "key-onboard-0001"); err != nil || len(asked) != 1 {
+		t.Fatalf("%v %v", err, asked)
 	}
 }

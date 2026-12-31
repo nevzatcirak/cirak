@@ -24,6 +24,8 @@ type projectPages struct {
 	formOn   bool
 	// archiveOn (AGENT-ARCHIVE-BTN): the page may offer the archive of an agent: the console's workspaces socket is configured with its manager, and the Bridge has an artifact directory
 	archiveOn bool
+	// removeOn (PROJECT-REMOVE): the page of a project links to the page that removes it: the projects socket is configured and this process writes the registry
+	removeOn bool
 	// workspaces lists a project's workspaces with their agents for its page (SHARE-2); nil lists none.
 	workspaces func(ctx context.Context, project string) []dashboard.ProjectWorkspaceRow
 	// held counts what a project holds for the Projects list (CONSOLE-LIVE-28): the workspaces and their agents, read without their rows; nil counts none.
@@ -32,6 +34,7 @@ type projectPages struct {
 	use func(ctx context.Context, project string) (dashboard.ProjectUse, error)
 	// sw is the console's store of the publishing switches and of the token form (PUB-3); nil where publishing is not on. registryDir is where the project's record of publications is read from.
 	sw          *publish.Switches
+	readKey     func() *dashboard.ReadKeyPage // the state of the key for reading private projects (CLONE-KEY); nil: the page has no row
 	registryDir string
 	// lines reads one file's changed lines of a waiting request to merge from GitHub (CHANGED-LINES-1); nil where publishing is not on. allow is the remote allow-list of the registry.
 	lines *publish.LinesReader
@@ -49,11 +52,13 @@ func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspa
 	p := &projectPages{reg: pw.reg, tpls: rt.templates, template: rt.defaultTemplate, hostMiB: rt.hostMemoryMiB,
 		formOn: limitsFormOn(env(console.EnvProjectsSocket), pw.reg.Writable(), projectLimitsCheck(rt) != nil)}
 	p.sw, p.registryDir = newPublishSwitches(env, pw.cfg), pw.cfg.RegistryDir
+	p.readKey = readKeyPage(pw, env(console.EnvProjectsSocket) != "")
 	if p.sw != nil { // the same token reader and GitHub client as the merge card's click, for the read of the person's click only
 		cfg := publishConfig(env, pw.cfg)
 		p.lines, p.allow = publish.NewLinesReader(pw.cfg.RegistryDir, publish.MergeTokenReader(func() publish.Config { return cfg }), publish.NewGitHub()), pw.cfg.RemoteAllow
 	}
 	p.archiveOn = agentArchiveOn(env, rt)
+	p.removeOn = removeOnFor(env(console.EnvProjectsSocket) != "", pw)
 	if u := useReaderOf(rt.Provider()); u != nil && rt.Registry() != nil {
 		p.use = func(ctx context.Context, project string) (dashboard.ProjectUse, error) {
 			return projectUse(ctx, project, rt.templates, rt.Registry().List, u.Usage)
@@ -140,7 +145,10 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 		return dashboard.ProjectPagesModel{}, errors.New("projects unreadable")
 	}
 	var tpl workspace.Template
-	m := dashboard.ProjectPagesModel{HostMemoryMiB: p.hostMiB, FormOn: p.formOn, ArchiveOn: p.archiveOn, Publish: p.publishPage()}
+	m := dashboard.ProjectPagesModel{HostMemoryMiB: p.hostMiB, FormOn: p.formOn, ArchiveOn: p.archiveOn, RemoveOn: p.removeOn, Publish: p.publishPage()}
+	if p.readKey != nil {
+		m.ReadKey = p.readKey()
+	}
 	if t, ok := p.tpls.Lookup(p.template); ok && p.template != "" {
 		tpl, m.Template = t, p.template
 	}
@@ -157,9 +165,17 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 				}
 			}
 		}
+		memDefault := 0 // MEMORY-GATE (D224 (2)): without a max_runs of the template, agents at once follows the memory in force (the project's, else the template's)
+		if tpl.MaxRuns < 1 {
+			memDefault = tpl.RunsLimitFor(vals[0])
+			if !set[4] {
+				vals[4] = memDefault
+			}
+		}
 		for i := range row.Limits {
 			row.Limits[i] = dashboard.ProjectLimit{Value: vals[i], FromProject: set[i], Ceiling: ceils[i]}
 		}
+		row.Limits[4].MemoryDefault = memDefault
 		if p.workspaces != nil && withWS && e.Name == only {
 			row.Workspaces = p.workspaces(ctx, e.Name)
 		}
@@ -220,8 +236,11 @@ func (p *projectPages) projectPublish(name, remote string) *dashboard.ProjectPub
 	}
 	out.On = v.ProjectOn
 	out.PublicOK = v.PublicOK
+	out.OwnKey = v.OwnKey                     // PROJECT-KEY: the key this project publishes with
 	if st, err := p.sw.Status(); err == nil { // MRG-2: the setting as the card shows it, and the last requests of the project
 		out.Merge, out.MergeMethod = st.ProjectMerge[name], st.ProjectMergeMethod[name]
+		k := st.ProjectKey[name]
+		out.OwnKeyState = dashboard.ProjectKeyState{Set: k.Set, Repo: k.Repo, Expires: k.Expires, Expired: k.Expired, Unusable: k.Unusable}
 	}
 	if asks, err := publish.Asks(p.registryDir, name, time.Now()); err == nil {
 		out.Asks = mergeAsksOf(name, asks)
@@ -299,4 +318,22 @@ func (p *projectPages) AgentLines(ctx context.Context, q dashboard.AgentLinesQue
 	}
 	r := p.own(ctx, id, q.Directory, q.Path)
 	return dashboard.ChangedLinesAnswer{Word: r.Word, Head: r.Base, Patch: string(r.Patch), Cut: r.Cut}
+}
+
+// removeOnFor: the link to the removal of a project is offered only where its POST can work: the projects socket is configured and this process holds the registry for writing (it is the one that
+// answers).
+func removeOnFor(socket bool, pw *projectsWiring) bool {
+	return socket && pw != nil && pw.reg != nil && pw.reg.Writable()
+}
+
+// readKeyPage is the state of the key for reading private projects for the page (CLONE-KEY); the value is never read. The form is offered only where its POST can work: the projects socket is
+// configured and this process writes the registry (it holds the store).
+func readKeyPage(pw *projectsWiring, socket bool) func() *dashboard.ReadKeyPage {
+	if pw == nil || pw.cloneKeyView == nil {
+		return nil
+	}
+	return func() *dashboard.ReadKeyPage {
+		st := pw.cloneKeyView.Status()
+		return &dashboard.ReadKeyPage{Set: st.Set, Expires: st.Expires, Expired: st.Expired, Unusable: st.Unusable, FormOn: socket && pw.cloneKey != nil}
+	}
 }

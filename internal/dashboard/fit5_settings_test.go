@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // CONSOLE-FIT-5 (D190): Settings as C-Settings: the yellow block of a Claude login that ends within 14 days, "On for cirak", the harnesses of the accounts, rows with a real value only.
@@ -30,7 +32,7 @@ func TestFit5TheClaudeLoginBlockSaysWhenAndWhatToDo(t *testing.T) {
 		{"two profiles, the other order", ProfilesModel{Profiles: []ProfileRow{fit5Login("home", now.Add(5*24*time.Hour)), fit5Login("work", now.Add(10*24*time.Hour))}}, "The Claude login of home ends in 5 days", ""},
 		{"a login with no end after one with an end", ProfilesModel{Profiles: []ProfileRow{{Name: "default", Secrets: []ProfileSecretRow{{Name: "claude_oauth_token", Expires: now.Add(48 * time.Hour)}, {Name: "claude_credentials"}}}}}, "The Claude login ends in 2 days", ""},
 	} {
-		a := claudeLoginAlert(c.m, now)
+		a := claudeLoginAlert(c.m, now, i18n.EN)
 		if a == nil || a.Title != c.title || !strings.HasPrefix(a.Text, c.txt) || a.Href != profilesRoute {
 			t.Errorf("%s: %+v", c.name, a)
 		}
@@ -41,7 +43,7 @@ func TestFit5TheClaudeLoginBlockSaysWhenAndWhatToDo(t *testing.T) {
 		"another token": {Profiles: []ProfileRow{{Name: "default", Secrets: []ProfileSecretRow{{Name: "github_token", Expires: now.Add(time.Hour)}}}}},
 		"no profile":    {},
 	} {
-		if a := claudeLoginAlert(m, now); a != nil {
+		if a := claudeLoginAlert(m, now, i18n.EN); a != nil {
 			t.Errorf("%s: %+v", name, a)
 		}
 	}
@@ -63,11 +65,11 @@ func TestFit5TheAccountsRowSaysTheHarnessesNotTheProfiles(t *testing.T) {
 	oc := ProfileRow{Name: "b", OpenCode: "{}"}
 	none := ProfileRow{Name: "c", Secrets: []ProfileSecretRow{{Name: "github_token"}}}
 	for want, ps := range map[string][]ProfileRow{"Claude, OpenCode": {cl, oc}, "Claude": {cl, none}, "OpenCode": {oc}, "None yet": {none}} {
-		if got := accountHarnesses(ProfilesModel{Profiles: ps}); got != want {
+		if got := accountHarnesses(ProfilesModel{Profiles: ps}, i18n.EN); got != want {
 			t.Errorf("%v: %q, want %q", ps, got, want)
 		}
 	}
-	if accountHarnesses(ProfilesModel{}) != "None yet" {
+	if accountHarnesses(ProfilesModel{}, i18n.EN) != "None yet" {
 		t.Error("no profile")
 	}
 }
@@ -80,11 +82,11 @@ func TestFit5PublishingSaysForWhichProjects(t *testing.T) {
 		"On for 4 projects":      {row("a", true), row("b", true), row("c", true), row("d", true)},
 		"On, for no project yet": {row("cirak", false)},
 	} {
-		if got := publishingOnFor(rows); got != want {
+		if got := publishingOnFor(rows, i18n.EN); got != want {
 			t.Errorf("%q, want %q", got, want)
 		}
 	}
-	if got := publishingOnFor([]ProjectPageRow{row("<x>", true)}); got != "On, for no project yet" {
+	if got := publishingOnFor([]ProjectPageRow{row("<x>", true)}, i18n.EN); got != "On, for no project yet" {
 		t.Errorf("a name not of a project's shape: %q", got)
 	}
 }
