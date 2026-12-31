@@ -74,7 +74,17 @@ type CatalogWorkspace struct {
 	Name   string         `json:"name"`
 	State  string         `json:"state"`
 	Agents []CatalogAgent `json:"agents"`
+	// MemoryMiB is the workspace's memory limit and AgentsAtOnce the runs that may work in it at once (MEMORY-GATE, D224 (2)): its max_runs, or the default of its memory, one agent
+	// per GB. Zero (left out): not known. A run starts only while the host has one run's memory free, besides.
+	MemoryMiB    int `json:"memory_mib,omitempty"`
+	AgentsAtOnce int `json:"agents_at_once,omitempty"`
 }
+
+// The bounds of a catalog workspace's numbers: what a template may say (32 GiB memory, 16 runs); a value outside them is not told.
+const (
+	catalogMaxMemoryMiB = 32 << 10
+	catalogMaxRuns      = 16
+)
 
 // CatalogAgent is one agent of a workspace: its name, its directory in the container's own terms (/work/<agent>; never a host path) and whether a run holds a slot in it now.
 type CatalogAgent struct {
@@ -92,6 +102,12 @@ func CleanCatalogProject(p CatalogProject) CatalogProject {
 			continue
 		}
 		cw := CatalogWorkspace{Name: w.Name, State: w.State, Agents: []CatalogAgent{}}
+		if w.MemoryMiB > 0 && w.MemoryMiB <= catalogMaxMemoryMiB {
+			cw.MemoryMiB = w.MemoryMiB
+		}
+		if w.AgentsAtOnce > 0 && w.AgentsAtOnce <= catalogMaxRuns {
+			cw.AgentsAtOnce = w.AgentsAtOnce
+		}
 		if !workspaceStates[cw.State] {
 			cw.State = "unknown"
 		}

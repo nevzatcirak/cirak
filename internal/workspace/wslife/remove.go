@@ -19,6 +19,7 @@ type Removal struct {
 	Source      Source
 	Deleter     Deleter
 	ArtifactDir string
+	Archives    ArchiveRecorder // ARCHIVE-DOWNLOAD (D213): the record of the archives of agents; nil records nothing
 }
 
 // SetRemoval installs the parts of a removal, once, before the first Tick. A nil field keeps what the Manager already has.
@@ -36,6 +37,9 @@ func (m *Manager) SetRemoval(r Removal) {
 	}
 	if r.ArtifactDir != "" {
 		m.d.ArtifactDir = r.ArtifactDir
+	}
+	if r.Archives != nil {
+		m.d.Archives = r.Archives
 	}
 }
 
@@ -122,7 +126,16 @@ func removeFailure(why string) error {
 	case "export_over_bound":
 		return &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonExportOverBound}
 	}
-	return unavailable() // export_failed, archive_failed, record_failed: the person is told the workspace could not be removed now
+	// FIX-OLD-REMOVE: the step that failed is told as itself, in a closed word, and that nothing was deleted; any other word is the old unavailable
+	switch why {
+	case "export_failed":
+		return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonExportFailed}
+	case "archive_failed":
+		return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonArchiveFailed}
+	case "record_failed":
+		return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonRecordFailed}
+	}
+	return unavailable()
 }
 
 // deleteConfigured asks the deleter whether its delete is on, when it can say (the Docker provider's DeleteEnabled); one that cannot say is taken as on and answers for itself at the end.
