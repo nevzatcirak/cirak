@@ -459,8 +459,8 @@ a fresh capabilities read. The create never bypasses the allowlist or the valida
 
 **Claude Code sessions: which model a prompt may name (MODEL-PER-AGENT, D225).** Without `harness.claude.models` a prompt (`send_prompt{model}`) may
 name one of Claude Code's own aliases: `default` (what runs when none is said: the configured model, or in `single_user` mode the CLI's own default for
-the account you are logged in with, with no `--model`), `opus` (costs the most), `sonnet`, `haiku` (costs the least). Other aliases the CLI knows
-(`best`, `opusplan`, the `[1m]` long-context forms that cost more) and full model names need `harness.claude.models`, a list that, when set, stays the rule:
+the account you are logged in with, with no `--model`), `opus`, `sonnet`, `haiku`. Other aliases the CLI knows
+(`best`, `opusplan`, the `[1m]` long-context forms) and full model names need `harness.claude.models`, a list that, when set, stays the rule:
 only its entries may be named. `get_harness_capabilities` says which applies (`claudecode.models`, `default_model`, and `models_reason` when no list is set).
 The alias list is from Claude Code's model configuration page (https://code.claude.com/docs/en/model-config), as ADR-030 cites it.
 An OpenCode model is also only selectable once it is in the allowlist: `cirak init` writes the default model only, and its summary

@@ -694,7 +694,7 @@ func claudeConditions() []ClaudeCapabilityCondition {
 }
 
 // claudeModelsReasonAliases is the ModelsReason when harness.claude.models is not set (MODEL-PER-AGENT, D225): what may be named and what it costs.
-const claudeModelsReasonAliases = "harness.claude.models is not set, so only Claude Code's own aliases may be named: default (what runs when none is said), opus (costs the most), sonnet, haiku (costs the least); an operator's harness.claude.models names others (full model names, best, opusplan, the [1m] long-context forms)"
+const claudeModelsReasonAliases = "harness.claude.models is not set, so only Claude Code's own aliases may be named: default (what runs when none is said), opus, sonnet, haiku; an operator's harness.claude.models names others (full model names, best, opusplan, the [1m] long-context forms)"
 
 func (s *Server) claudeModels() []string {
 	if s.Routing == nil {
@@ -718,7 +718,7 @@ func (s *Server) claudeCapabilities(ctx context.Context, id string) (any, error)
 	rights := s.sessionRights(sess.Root)
 	models, defaultModel, reason := s.claudeModels(), s.claudeDefaultModel(), ""
 	if len(models) == 0 { // no list: the closed set of the CLI's own aliases, `default` when none is said
-		models, defaultModel, reason = append([]string{}, claudecode.ModelAliases...), "default", claudeModelsReasonAliases
+		models, defaultModel, reason = claudecode.ModelAliases(), "default", claudeModelsReasonAliases
 	}
 	creation, creationReason := s.claudeCreationCapability()
 	return Capabilities{

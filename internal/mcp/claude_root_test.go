@@ -231,7 +231,7 @@ func TestClaudeCapabilitiesSayWhyNoModelCanBeSelectedInSingleUserMode(t *testing
 		t.Fatalf("capabilities = %v", c)
 	}
 	reason, _ := blk["models_reason"].(string)
-	if !strings.Contains(reason, "harness.claude.models is not set") || !strings.Contains(reason, "opus (costs the most)") || blk["default_model"] != "default" || strings.Join(anyStrings(blk["models"]), ",") != "default,opus,sonnet,haiku" {
+	if !strings.Contains(reason, "harness.claude.models is not set") || !strings.Contains(reason, "default (what runs when none is said), opus, sonnet, haiku") || blk["default_model"] != "default" || strings.Join(anyStrings(blk["models"]), ",") != "default,opus,sonnet,haiku" {
 		t.Fatalf("single_user capabilities: %v", blk)
 	}
 	// a configured Claude model list (the two-user routing) is stated as models and gets no reason

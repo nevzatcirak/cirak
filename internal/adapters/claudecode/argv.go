@@ -46,14 +46,17 @@ var (
 func ValidModelName(s string) bool { return modelPattern.MatchString(s) }
 
 // ModelAliases is the closed set of Claude Code's own model aliases that may be named when harness.claude.models is not set (MODEL-PER-AGENT, D225): `default` is what runs when nothing
-// is said (the configured model, or the CLI's own default for the account), the others are the CLI's aliases of its model family, cheapest last: opus costs more than sonnet, sonnet more
-// than haiku. The CLI knows more (best, opusplan, the [1m] long-context forms, full model names); naming those needs an operator's harness.claude.models. Source: Claude Code's model
-// configuration page (https://code.claude.com/docs/en/model-config), as ADR-030 cites it.
-var ModelAliases = []string{"default", "opus", "sonnet", "haiku"}
+// is said (the configured model, or the CLI's own default for the account), the others are the CLI's aliases of its model family. The CLI knows more (best, opusplan, the [1m]
+// long-context forms, full model names); naming those needs an operator's harness.claude.models. Source: Claude Code's model configuration page
+// (https://code.claude.com/docs/en/model-config), as ADR-030 cites it; the page's own words are not repeated here (no claim about cost). It returns a copy: the set cannot be changed
+// from another package.
+func ModelAliases() []string { return append([]string(nil), modelAliases...) }
+
+var modelAliases = []string{"default", "opus", "sonnet", "haiku"}
 
 // IsModelAlias reports whether s is one of ModelAliases, exactly.
 func IsModelAlias(s string) bool {
-	for _, a := range ModelAliases {
+	for _, a := range modelAliases {
 		if s == a {
 			return true
 		}
