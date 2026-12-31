@@ -112,7 +112,7 @@ var sentences = map[string]string{
 	WordPRBadAnswer:       "GitHub's answer was not one the Bridge reads (a redirect, too large, or not the expected shape); nothing of it is passed on",
 	WordKeyConflict:       "this idempotency_key was used for a different publication",
 
-	WordWorkspaceRunning: "this workspace is running; stop it (its work is kept), then publish again: the Bridge makes the bundle from a tree that does not change",
+	WordWorkspaceRunning: "this workspace is running and could not be paused for the read (the daemon would not pause it, or it is paused already by another publication); stop it (its work is kept), then publish again: the Bridge makes the bundle from a tree that does not change",
 	WordLayoutOld:        "this workspace was made before agents could share one (layout 1): its repository is its whole /work, which the Bridge does not publish from; make a new workspace of the project and work there, or push this one's branch by hand",
 	WordWorkspaceGone:    "this workspace was removed, so there is nothing of it to publish; a branch it published before stays on GitHub",
 	WordCodeowners:       "this branch changes a CODEOWNERS file, which says who must review the repository's code; the Bridge does not publish it: push it by hand",
@@ -293,6 +293,8 @@ type Result struct {
 	Bytes    int64
 	PR       *PRResult // PUB-2
 	Replayed bool      // the recorded outcome of an earlier call with the same idempotency_key
+	// WorkspacePausedMS (FREEZE, task #2749) is how long the workspace was paused to read the bundle: whole milliseconds, at least 1 when it was paused, 0 when it was stopped.
+	WorkspacePausedMS int64
 }
 
 var (
@@ -489,7 +491,8 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 	var bytesN int64
 	var out Result
 	var perr *Error
-	outcome, berr := p.b.Bundle(ctx, req.WorkspaceID, req.Agent, base, cfg.MaxBundleBytes, func(path string) error {
+	freeze := &docker.FreezeNote{}
+	outcome, berr := p.b.Bundle(docker.WithFreezeNote(ctx, freeze), req.WorkspaceID, req.Agent, base, cfg.MaxBundleBytes, func(path string) error {
 		out, bytesN, perr = p.accept(ctx, cfg, req, branch, rec, path)
 		return nil
 	})
@@ -516,7 +519,7 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 		if tip != last {
 			return res, fail(WordNameTaken)
 		}
-		res = Result{Branch: branch, Tip: last}
+		res = Result{Branch: branch, Tip: last, WorkspacePausedMS: pausedMS(freeze)}
 		res.PR = p.openPR(ctx, cfg, req, branch, plan)
 		return res, nil
 	case outcome == docker.BundleTooBig:
@@ -528,10 +531,22 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 		return res, perr
 	}
 	out.Bytes = bytesN
+	out.WorkspacePausedMS = pausedMS(freeze)
 	if req.PR != nil {
 		out.PR = p.openPR(ctx, cfg, req, branch, plan) // the branch is pushed: whatever GitHub answers now, the push stands
 	}
 	return out, nil
+}
+
+// pausedMS is what a publication tells of the freeze: 0 when the workspace was not paused, else the whole milliseconds, at least 1 (0 would read as "not paused").
+func pausedMS(n *docker.FreezeNote) int64 {
+	switch {
+	case n == nil || !n.Paused:
+		return 0
+	case n.Millis < 1:
+		return 1
+	}
+	return n.Millis
 }
 
 // copyBundle copies the helper's file into a private directory of the Bridge, through an os.Root, a regular file within the bound.
