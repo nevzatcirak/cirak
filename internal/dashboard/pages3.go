@@ -92,6 +92,9 @@ func (d *dash) health(ctx context.Context) (Health, error) {
 func (d *dash) decorate(ctx context.Context, p *page) {
 	tb := d.topBarFor(ctx, p.Active)
 	p.Initials = tb.Initials
+	if !p.waitsExact {
+		p.Waits = tb.Waits // Home sets its own, exact, count: every other page uses the cached one
+	}
 	p.TopLabel, p.Operator, p.TopBadge, p.Profiles, p.Workspaces, p.Projects, p.Signin = tb.TopLabel, tb.Operator, tb.TopBadge, tb.Profiles, tb.Workspaces, tb.Projects, tb.Signin
 	p.DiskBadge = tb.DiskBadge
 	p.Lang = tb.Lang
@@ -110,6 +113,8 @@ type topBar struct {
 	TopLabel string
 	Operator string
 	Initials string
+	// Waits is how many sessions wait for the person's yes (PHONE-BAR): see waitsCache. Home's own page says its own, exact, figure.
+	Waits    int
 	TopBadge *topBadge
 	// DiskBadge is the chip that says the disk holding the workspaces is too full for agents (START-SPACE, task #2505); nil when it is not, or when nothing says so.
 	DiskBadge *topBadge
@@ -153,6 +158,7 @@ func (d *dash) topBarIn(ctx context.Context, active, current string) topBar {
 func (d *dash) topBarFor(ctx context.Context, active string) topBar {
 	tb := topBar{Active: active, TopLabel: d.label, Operator: operatorFrom(ctx), Initials: initialsOf(operatorFrom(ctx)), Profiles: d.profiles != nil, Workspaces: d.workspaces != nil, Projects: d.projects != nil, Signin: d.signin != nil && d.signin.InMenu(), Lang: langFrom(ctx)}
 	tb.DiskBadge = d.diskBadge()
+	tb.Waits = d.waitsFor(ctx)
 	if h, err := d.health(ctx); err == nil && h.TokenExpires != nil {
 		b := expiryBadgeIn(langFrom(ctx), d.now().UTC(), *h.TokenExpires)
 		tb.TopBadge = &b

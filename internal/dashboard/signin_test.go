@@ -48,11 +48,11 @@ func TestSigninWithoutASourceIs404AndTheMenuHasNoEntry(t *testing.T) {
 		t.Error("the menu has Sign-in although the login is not configured")
 	}
 	_, home, _ = v2Get(t, NewHandlerOptions(NullSource{}, nil, Options{Signin: fakeSignin{inMenu: true}}), "/")
-	if !strings.Contains(home, `<li><a href="/settings">Settings</a></li>`) {
+	if !strings.Contains(oldNav(home), `<li><a href="/settings">Settings</a></li>`) {
 		t.Error("the menu lacks Settings, the page whose row is Sign-in") // CONSOLE-S2: Settings is its own page
 	}
 	_, page := signinGet(t, base(nil))
-	if !strings.Contains(page, `<a href="/settings" aria-current="page">Settings</a>`) || strings.Count(topOf(page), ` aria-current="page"`) != 1 {
+	if !strings.Contains(oldNav(page), `<a href="/settings" aria-current="page">Settings</a>`) || strings.Count(topOf(page), ` aria-current="page"`) != 1 {
 		t.Error("Settings is not the one current place")
 	}
 }
@@ -149,7 +149,7 @@ func TestSigninProblemAndAnErrorOfTheSourceOfferNoChange(t *testing.T) {
 func TestSigninPageIsAPhonePageWithNothingInlineAndTheScriptOnlyWithButtons(t *testing.T) {
 	for _, f := range []fakeSignin{base(nil), base(func(m *LoginPageModel) { m.State = "tested"; m.TestGood = true; m.Linked = []string{"0123456789ab"} }), base(func(m *LoginPageModel) { m.SocketOn = false })} {
 		code, b, h := v2Get(t, NewHandlerOptions(NullSource{}, nil, Options{Signin: f}), "/signin")
-		if code != 200 || !strings.Contains(b, `name="viewport" content="width=device-width, initial-scale=1"`) || !strings.Contains(h.Get("Content-Security-Policy"), "script-src 'self'") || h.Get("Cache-Control") != "no-store" {
+		if code != 200 || !strings.Contains(b, `name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"`) || !strings.Contains(h.Get("Content-Security-Policy"), "script-src 'self'") || h.Get("Cache-Control") != "no-store" {
 			t.Errorf("%d %v", code, h)
 		}
 		for _, bad := range []string{" style=", " onclick=", " onsubmit=", " onload=", "javascript:", "<style", "<script>", "<script type"} {

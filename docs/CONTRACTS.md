@@ -425,7 +425,7 @@ code has no exec call): the reload and start commands are printed, quoted, for t
   (non-empty, at most 8 MiB) and its sha256 must equal its `checksums.txt` entry **and** `console.AttachExtensionSHA256`; then the same private-copy install as `--vsix`. A release without a bundle, with a signature of another tag, without the package, with a
   mismatching or unpinned package is refused and no command is run. There is no insecure mode. The release carries the package because `.goreleaser.yaml` builds it before the run (`node extension/cirak-attach/build.mjs`, then `--check` against `PINNED.json`) and lists it as a
   checksum and release extra file; the release workflow sets up the Node major of `PINNED.json`, runs `scripts/release/check-vsix.sh` on the produced `checksums.txt` and rebuilds the package on the independent runner. The live behaviour of a real release is UNVERIFIED.
-- `cirak workspace apps build --out DIR --claude FILE (--from-release TAG | --archive FILE --checksums FILE) [--claude-sha256 HEX] [--arch amd64|arm64]` and `cirak workspace apps pin DIR` (W7, task #1693) make the
+- `cirak workspace apps build --out DIR (--claude FILE | --without-claude) (--from-release TAG | --archive FILE --checksums FILE) [--claude-sha256 HEX] [--arch amd64|arm64]` and `cirak workspace apps pin DIR` (W7, task #1693) make the
   apps volume's directory of a Docker workspace and print its `apps.volume` pin; they read no configuration, contact no daemon and never overwrite: `DIR` is a clean absolute path that does not exist. `--from-release`
   verifies the Sigstore bundle over `checksums.txt` (the tag must be the one asked), then the asset `cirak-ws-parts_linux_<arch>.tar.gz` against its entry; `--archive` checks it against a `checksums.txt` the operator
   verified and says the signature was not checked. Only two regular files of the archive are taken (`cirak-ws-run`, `cirak-ws-agent`: static 64-bit ELF of the machine `--arch` names, amd64 or arm64), `--claude` is the operator's own
@@ -1176,7 +1176,7 @@ no child"; weaker than OpenCode's `idle`).
 
 ### ADR-033 S1: `list_projects` (read-only; registered only when configured)
 
-`list_projects {}` (no input; the schema is the empty closed object) -> `{projects: [{name, remote, harnesses, trust_instructions, state, created_at, steps?}], count, limit}` (`steps` is the ADR-033 S3 per-harness step, below), sorted by
+`list_projects {}` (no input; the schema is the empty closed object) -> `{projects: [{name, remote, harnesses, trust_instructions, state, created_at, steps?, room?}], count, limit, workspaces?}` (`steps` is the ADR-033 S3 per-harness step, below), sorted by
 `name`, where `remote` is `<org>/<repo>`, `harnesses` a subset of `opencode` and `claudecode`, `state` one of `registered`, `cloning`, `cloned`, `clone_failed`, `session_ready`,
 `paused` and `limit` is `projects.max_projects`. It is **read-only and additive**: it clones nothing, opens no network connection, reads no credential and lists no session; it
 never shows a path, a URL, the organisation allowlist or the credential file. It is registered only when the projects keys below are set, so a deployment without them lists the
@@ -1945,7 +1945,7 @@ The schema rejects every other property (no title, pattern, list, `force`, direc
   `disk_gib` required whole numbers from 1 to 8, 32768, 4096 and 200; `egress` exact host names (default: ADR-035 Q8's list; `[]` is none); `secrets` only `gh_dir` and
   `claude_config_dir`, each only the word `worker`. At most 32 templates.
 - **A lifecycle root's `template`** names a template and is refused with the host provider or an unknown name; a root without one stays host mode. The lifecycle file also
-  accepts `idle_stop_minutes` (10 to 1440, 60), `dormant_after_days` (1 to 365, off), `delete_after_days` (7 to 365, off), `max_workspaces` (1 to 64, 8),
+  accepts `idle_stop_minutes` (10 to 1440, 60), `dormant_after_days` (1 to 365, off), `delete_after_days` (7 to 365, off), `max_workspaces` (1 to 64, 24 since ROOM, D222; 8 before),
   `workspace_create_per_hour` and `workspace_start_per_hour` (1 to 100, 5 and 20), `artifact_max_bytes` (1 MiB to 50 GiB, 2 GiB): parsed and bounded, read by nothing yet (W5, W6).
 - **`workspaces.json`** (section 6.4) in `workspace.state_dir`: a separate strict file, version 1, mode 0600, the overlay's lock, a private temporary file, fsync, rename and directory
   fsync; at most 256 records and 256 KiB (a put past the count is a refusal, never a drop; known limit: it reads its keys case-insensitively, as `deleted.json` does, see ADR-038 "Review roll-up"). An invalid file is an error, never an empty state: the workspace operations that depend on
@@ -2727,3 +2727,20 @@ One message waits per session: a second from another principal is `message_waiti
 - **What changes:** the Engine speaks API v1.45; every bind of the provider's body is sent as a volume mount (`Source` the volume, `VolumeOptions.Subpath` the path inside it); a daemon that is not rootless is taken, **only** through a filter in volume mode (`cirak docker-filter --state-volume NAME [--apps-volume NAME]`, which admits no bind and answers `volume_mode` true in `GET /_cirak/filter`; the Bridge refuses a filter whose `volume_mode` is not its own). `cirak config check` says what the mode is and what it leaves reachable.
 
 **PUBLISH-WHY-EARLY (task #2775, D224 (3)).** `create_session` (and `get_session`'s workspace) carry `workspace.publish_why`: every word that stops `publish_branch` now, in the order a person can settle them (`publish_no_credential`, `publish_off`, `publish_project_off`, `publish_public_repository`, `publish_credential_exposed`), each `{word, sentence, page}` with the publisher's own fixed sentence and the console page where it is settled (`/settings/publishing` for the token and Cirak's switch, `/projects/<name>` for the project's switch and its yes to a public repository, none for the operator's own risk). The words come from the gate that refuses (`publish.Publisher.Whys` runs `gate` to its end), so they cannot differ from a publication's refusal or from `can_publish`; a refusal still names the FIRST word in the order the publisher checks (unchanged). The repository's visibility (GitHub) is asked only when no other word holds, as before. `list_projects` says `can_publish` and `publish_why` per project **from what the Bridge knows without contacting GitHub**: with no word and the visibility not known (no yes for a public repository and nothing learned in the last minute) `can_publish` is absent, not guessed. `workspace.reason: no_github_login` is gone.
+
+### ROOM (D222, task #2759): the room for a workspace, said before a session is opened
+
+- **Two limits, said apart everywhere:** this server has room for `max_workspaces` workspaces, running and stopped (the lifecycle file, the operator's; default **24**, was 8: a
+  sleeping workspace costs only disk, which has its own bounds), and a project may have its own number of workspaces (the console, on the project's page; default 1).
+- **`list_projects`** gains `workspaces: {used, limit, room}` (the server's) and per project `room: {project?: {used, limit, room}, next, reason?, sentence?}`: `next` is `room` or
+  `no_room`; `reason` the bound that refuses: `server_full`, `disk_free`, `disk_sum`, `memory`, `starts` (or `unknown`); `sentence` the refusal's own plain words. A project with a
+  running workspace has room; a sleeping one is asked with the provider's start bounds (free disk of a start, the memory sum) and the start cap; a project without a workspace with
+  the create bounds (count, free disk, disk sum) and those of its first start. The same functions refuse in `create_session`.
+- **`onboard_repository`** is never refused for want of room; its answer carries the same `room` and `workspaces`.
+- **`list_catalog`** gains `room: {workspaces: {used, limit, room}, list: [{id, name?, project?, agents, state, last_used?, disk_gib}]}` (read only, the ones asleep longest first,
+  at most 64, only workspaces of projects the caller may see; a workspace of no project is the fixed owner's) and each project's `room`. No tool removes a workspace.
+- **`create_session`**: a `workspace_quota` (count or free disk) or `workspace_disk_full` refusal appends up to eight sleeping workspaces, longest first (`<project>/<name>` or the
+  id with "no project", since when, disk) and the console's Workspaces page. The count sentence says it is the server's limit, not the project's.
+- **The console's Workspaces page** says "N of M" at the top: the server's workspaces against `max_workspaces`. A card of a workspace that can go (no project, recorded stopped
+  and not running by the daemon's word, no session running, last used 5 days ago or more; never used is not marked) says "Can go: ..." and that removing it exports its work first.
+  Nothing is removed by itself.
