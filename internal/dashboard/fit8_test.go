@@ -42,7 +42,7 @@ var fit8Table = []fit8Row{
 	{fit8Base, ".bar > nav a", "font-size", "1rem", "Main: 16px"},
 	{fit8Base, ".bar > nav a", "padding", "0", "no extra padding"},
 	{fit8Base, ".bar > nav li", "flex", "1 1 0", "four equal parts"},
-	{fit8Phone, ".bar > nav", "padding", "6px 12px calc(14px + env(safe-area-inset-bottom))", "Main: nav padding 6px 12px 14px"},
+	{fit8Phone, ".bar > nav", "padding", "var(--nav-pad)", "J-Bar-C: 5px round the bar (PHONE-BAR, D236)"},
 	// titles
 	{fit8Base, "h1", "font-size", "2rem", "C-Project, C-Settings, A-Agent: 32px"},
 	{fit8Base, "h1", "line-height", "1.08", "1.08"},
