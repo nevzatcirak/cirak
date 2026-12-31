@@ -38,7 +38,7 @@ func TestAProjectsOwnKeyIsSaidInThePagesLanguage(t *testing.T) {
 	}{
 		{ProjectKeyState{}, "a/b", "Own key, none yet", "Kendi anahtarı, henüz yok"},
 		{ProjectKeyState{Set: true, Unusable: true}, "a/b", "Own key, not usable", "Kendi anahtarı, kullanılamıyor"},
-		{ProjectKeyState{Unusable: true}, "a/b", "Own key, not usable", "Kendi anahtarı, kullanılamıyor"}, // a file that is there but not as the Bridge writes it
+		{ProjectKeyState{Unusable: true}, "a/b", "Own key, not usable", "Kendi anahtarı, kullanılamıyor"},                                                                    // a file that is there but not as the Bridge writes it
 		{ProjectKeyState{Set: true, Repo: "A/B", Expires: "2027-03-28"}, "a/b", "Own key, works until 28 March 2027", "Kendi anahtarı, 28 Mart 2027 tarihine kadar geçerli"}, // the repository's case does not matter
 		{ProjectKeyState{Set: true, Repo: "a/b", Expires: "2026-12-01", Expired: true}, "a/b", "Own key, expired", "Kendi anahtarı, süresi doldu"},
 		{ProjectKeyState{Set: true, Repo: "a/b", Expires: "2027-03-28"}, "a/other", "Own key, for another repository", "Kendi anahtarı, başka bir depo için"},
