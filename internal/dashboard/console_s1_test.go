@@ -70,7 +70,7 @@ func TestS1TheMenuIsFourPlacesAndTheCurrentOneIsMarked(t *testing.T) {
 		if strings.Contains(body, `<a href="/">Overview</a>`) || strings.Contains(body, `<a href="/audit">Audit</a></li>\n<li><a href="/health"`) {
 			t.Errorf("%s: the old menu is still there", c.target)
 		}
-		if !strings.Contains(body, `<span class="brand">cirak</span>`) {
+		if !strings.Contains(body, `<a class="brand" href="/"`) {
 			t.Errorf("%s: the wordmark is not `cirak`", c.target)
 		}
 	}

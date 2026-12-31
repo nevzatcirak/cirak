@@ -3,10 +3,10 @@ package dashboard
 import "html/template"
 
 // siteHeader is the top bar of EVERY page (task #1646): the shell, the profile pages, the extension page and the add-a-worker page all include this one text, so the
-// menu, the current item, the token chip, the theme button cannot differ between them. It reads .Active, .Operator, .TopLabel, .TopBadge and
+// menu, the current item, the token chip, the theme button cannot differ between them. The word "cirak" is the link to Home (LOGO-HOME, task #3014). It reads .Active, .Operator, .TopLabel, .TopBadge and
 // .Profiles (the shell's page, and topBar embedded in the other views). Nothing in it is inline.
 const siteHeader = `<header class="topbar"><div class="wrap bar">
-<span class="brand">cirak</span>
+<a class="brand" href="/"{{if .HomeCurrent}} aria-current="page"{{end}} aria-label="{{t .Lang "frame.brand"}}">cirak</a>
 <nav aria-label="{{t .Lang "frame.main"}}"><ul>
 {{range .Places}}<li><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false">{{if eq .Key "home"}}<path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/>{{else if eq .Key "projects"}}<path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/>{{else if eq .Key "history"}}<circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/>{{else}}<path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/>{{end}}</svg>{{with .Badge}}<span class="nav-count">{{.}}</span>{{end}}</span><span class="nav-name">{{.Label}}</span>{{with .Say}}<span class="visually-hidden">, {{.}}</span>{{end}}</a></li>
 {{end}}</ul></nav>

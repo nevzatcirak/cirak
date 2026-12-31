@@ -33,7 +33,7 @@ func TestPhoneTheHeaderRowHoldsTheNameThePlacesAndOneQuietLinkAndNothingElse(t *
 				t.Errorf("%s: the header still holds %s", name, gone)
 			}
 		}
-		if !strings.Contains(row, `<span class="brand">cirak</span>`) {
+		if !strings.Contains(row, `<a class="brand" href="/"`) {
 			t.Errorf("%s: the name is not in the row", name)
 		}
 		if strings.Count(row, `class="quiet"`) > 1 {
