@@ -7,7 +7,7 @@ The console's own font is not bundled here, so the text falls back to the system
 
 | Step | Shape on the line | Direction |
 |---|---|---|
-| Thinking | dots that swell and shrink | both ways of the step are the same: outwards |
+| Thinking | dots that swell and shrink | away from the agent |
 | Reading files | small pages | towards the agent |
 | Writing files | small pages | away from the agent |
 | Command | small terminal windows | away from the agent |
