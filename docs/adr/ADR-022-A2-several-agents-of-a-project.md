@@ -526,3 +526,16 @@ A workspace that exists keeps its own (`workspace.resources_note`). The answer's
 **Not yet:** changing a workspace that exists (part 2: the update call is already on the filter's list, LIMITS-2), the most used memory (`memory.peak`, part 3, with the console's
 view), and a request above the ceiling the person says yes to (part 4, after CLEAN-UP-REQUEST #2780). A Bridge downgraded under a record with a choice refuses `workspaces.json`
 (strict decoding), as for every field added to it.
+
+## 15. RESOURCES-BY-JOB, part 2 as built (D227 item 3, task #2781)
+
+**set_workspace_resources{project, workspace, resources, idempotency_key}** changes a workspace that exists (default `main`), with the access row of `create_session` (`act: start
+an agent`), on a writer whose Docker runtime applies limits in place; a read-only process does not register it. The change is merged into the workspace's choice (a field not given
+stays as chosen), checked against the ceiling as it is now (`workspace_over_ceiling`) and the disk only upwards (`workspace_disk_down`); an unknown, deleted or other project's
+workspace is `workspace_not_found`. The choice is kept, then LIMITS-2's apply brings the container to it: the daemon's update call **is already on the filter's list** (the
+harness container only, the closed body of four numbers), so nothing new is opened on the root daemon's side. A memory raise asks the host's memory sum first; the CPUs count at once
+(fewer CPUs slow a working agent, which the answer says: `agent_slowed`); a lowering of a running workspace's memory waits for its next start (`applied: at_next_start`,
+`memory_waits`); the agents count from the next run (`agents_next_run`); a disk raise asks `workspace.host_disk_gib` first (the provider now checks the disk sum on every raise in
+place, the console's included). Under an xfs project quota the quota itself, set outside Cirak, is not changed (`disk_quota`, DQ-1 of the proposal). A refusal of the provider puts
+the choice back. One change of one key once (an in-memory record of 256 keys; a restart forgets them, and setting the same values again is `unchanged`). The audit line
+`workspace_resources` names the principal, the project, the workspace and the outcome.

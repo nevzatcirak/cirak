@@ -251,6 +251,7 @@ var toolThings = map[string]toolThing{
 	"reply_permission": thingExecution, "get_execution_status": thingExecution, "wait_execution": thingExecution, "get_execution_result": thingExecution, "interrupt_execution": thingExecution,
 	"archive_session": thingSession, "unarchive_session": thingSession, "close_session": thingSession, "delete_session": thingSession,
 	"create_session": thingProject, "onboard_repository": thingProject, "publish_branch": thingProject,
+	"set_workspace_resources": thingProject, // RESOURCES-BY-JOB part 2: the project's workspace
 }
 
 // projectThing is the thing a project tool names: the project (and its workspace), else the root; onboard names the project it makes. "" with named true is "nothing given": the fixed
