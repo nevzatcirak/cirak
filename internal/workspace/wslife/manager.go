@@ -35,6 +35,8 @@ type Deps struct {
 	// Kind is the provider's kind ("host" or "docker"); a host workspace is never deleted.
 	Kind        string
 	ArtifactDir string
+	// Archives keeps the record of the archives of agents (ARCHIVE-DOWNLOAD, D213). nil: nothing is recorded.
+	Archives ArchiveRecorder
 	// StartGuard is asked before a stopped workspace is started, by every start the manager makes (a prompt's autostart and the console's Start), before the start cap, the daemon and the
 	// health check. A non-nil answer refuses the start as FORBIDDEN workspace_not_seeded and one audit line; what the guard said is never passed on (ADR-022 A1 WP2: a created, unseeded
 	// workspace that is started can never be seeded). Nil asks nothing.

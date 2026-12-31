@@ -339,8 +339,10 @@ type CreateInput struct {
 // CreateOutput is the create_session result.
 type CreateOutput struct {
 	// Rights is the rights of the workspace the session was made in ("read" or "work", WS-WRITE); empty for a session that is not a workspace's.
-	Rights    string `json:"rights,omitempty"`
-	SessionID string `json:"session_id"`
+	Rights string `json:"rights,omitempty"`
+	// Limits is what a run of the new session may use: turns and minutes (RUN-LIMITS, #2773); claudecode sessions only.
+	Limits    *execution.RunLimits `json:"limits,omitempty"`
+	SessionID string               `json:"session_id"`
 	// Root and Directory are omitted for a session opened by project: the clone root is operator configuration and is never shown (ADR-033 list_projects), and the
 	// session's directory is in its workspace.
 	Root      string `json:"root,omitempty"`
@@ -351,9 +353,12 @@ type CreateOutput struct {
 	// idempotency key (H5 live finding). Every other field is returned verbatim, so created stays
 	// true on a replay: this field is how a client tells a replay from the first answer.
 	Replay bool `json:"replay,omitempty"`
-	// Profile is the tool profile a claudecode session runs with (ADR-035 3.1): worker under a worker root, otherwise read_only.
+	// Profile is the tool profile a claudecode session runs with (ADR-035 3.1): worker under a worker root or in a workspace with rights work (CHAT-TRUTH #2750), otherwise read_only.
 	// Omitted for opencode.
 	Profile string `json:"profile,omitempty"`
+	// Tools is what THIS session may do (CHAT-TRUTH #2750), as one comma-separated word list (the struct is compared by value): Read, Glob and Grep, and with rights work (or the worker profile) also Edit, Write and Bash. Profile
+	// keeps its old words; read it with rights and tools, not alone. Omitted for opencode.
+	Tools string `json:"tools,omitempty"`
 	// Workspace says where a session opened by project runs (ADR-022 A1 section 6). Omitted for every other create.
 	Workspace *WorkspaceInfo `json:"workspace,omitempty"`
 }

@@ -81,6 +81,8 @@ type chatProjects struct {
 	wired func() bool
 	// agentsOf lists the agents of a bound workspace (SHARE-1, ADR-022 A2 section 6): name, container directory, and whether a run holds a slot in it; nil lists none.
 	agentsOf func(rec workspace.Record) []mcp.CatalogAgent
+	// roomOf is a workspace's memory limit and agents at once (MEMORY-GATE, D224 (4)); nil, or false, tells neither.
+	roomOf func(ctx context.Context, id workspace.ID) (memMiB, runs int, ok bool)
 }
 
 func (c chatProjects) ChatProjects(ctx context.Context) []mcp.CatalogProject {
@@ -107,7 +109,13 @@ func (c chatProjects) ChatProjects(ctx context.Context) []mcp.CatalogProject {
 				})
 				for _, rec := range all {
 					if c.b.Admit(rec) == nil {
-						p.Workspaces = append(p.Workspaces, mcp.CatalogWorkspace{Name: rec.Binding.Name(), State: string(rec.Status), Agents: c.agentsOf(rec)})
+						cw := mcp.CatalogWorkspace{Name: rec.Binding.Name(), State: string(rec.Status), Agents: c.agentsOf(rec)}
+						if c.roomOf != nil {
+							if m, n, ok := c.roomOf(ctx, rec.ID); ok {
+								cw.MemoryMiB, cw.AgentsAtOnce = m, n
+							}
+						}
+						p.Workspaces = append(p.Workspaces, cw)
 					}
 				}
 			}
@@ -218,7 +226,11 @@ func wireProjectBindings(lc *lifecycleWiring, rt *workspaceRuntime, pw *projects
 		if ar := agentRunningOf(rt.Provider()); ar != nil {
 			running = ar.AgentRunning
 		}
-		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired, agentsOf: rt.Ensurer().catalogAgents(running)}
+		var room func(context.Context, workspace.ID) (int, int, bool) // a provider without a room tells no memory (MEMORY-GATE)
+		if ro, ok := rt.Provider().(roomer); ok {
+			room = ro.RoomOf
+		}
+		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired, agentsOf: rt.Ensurer().catalogAgents(running), roomOf: room}
 	}
 	if claude != nil && claude.RootAdmission() && policy != nil {
 		claude.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))

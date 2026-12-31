@@ -14,7 +14,7 @@ func readTemplatesOfTheGate() []string {
 	exact, _ := routeTemplates()
 	out := append([]string{}, exact...)
 	return append(out, tmplSession, tmplTurn, tmplTimeline, tmplItem, tmplTimelineJ, tmplTranscript, tmplDetails, tmplTranscriptItem, tmplTranscriptTail,
-		"/api/state/session/{harness}/{id}", tmplProject, tmplProjectAgent, tmplProjectAgentLines, tmplWorkspace, tmplMachine, tmplProfile, tmplWorkerExtensions, tmplWorkerAddPage, tmplWorkerAddJob, codeRouteTemplate)
+		"/api/state/session/{harness}/{id}", tmplProject, tmplProjectAgent, tmplProjectAgentLines, tmplWorkspace, tmplMachine, tmplArchived, tmplArchivedDownload, tmplProfile, tmplWorkerExtensions, tmplWorkerAddPage, tmplWorkerAddJob, codeRouteTemplate)
 }
 
 func TestEveryRouteTheGateForwardsAsksTheAccessTable(t *testing.T) {
@@ -56,7 +56,7 @@ func TestTheAccessTablesNameNoRouteTheGateLacks(t *testing.T) {
 		}
 	}
 	for tm := range access.OpenRoutes {
-		if !have[tm] && !wr[tm] {
+		if !have[tm] && !wr[tm] && tm != LangPath { // LANG-1b: the gate's own form route, served before the write path (serveLang)
 			t.Errorf("OpenRoutes names %q and the gate has no such route", tm)
 		}
 	}

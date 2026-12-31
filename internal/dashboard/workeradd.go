@@ -82,8 +82,8 @@ type workerAddJobView struct {
 	GitHubURL, ClaudeCommand                 string
 }
 
-var workerAddTemplate = template.Must(template.New("wadd").Parse(`<!doctype html>
-<html lang="en">
+var workerAddTemplate = template.Must(template.New("wadd").Funcs(langFuncs).Parse(`<!doctype html>
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -93,8 +93,8 @@ var workerAddTemplate = template.Must(template.New("wadd").Parse(`<!doctype html
 <script src="/theme.js"></script>
 </head>
 <body>
-<a class="skip" href="#content">Skip to content</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+<a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Add a worker</h1>
 <div class="card">

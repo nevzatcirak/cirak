@@ -829,3 +829,14 @@ func TestTheSettingsSecretIsThisBridgesAndThisVersions(t *testing.T) {
 		t.Errorf("a stranger's settings secret: %v", err)
 	}
 }
+
+// The fake's wrong accept differs from the right one for every first letter of a base64 value (it was the same one in 64).
+func TestTheFakesWrongAcceptIsNeverTheRightOne(t *testing.T) {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	for _, c := range alphabet {
+		right := string(c) + "AAAAAAAAAAAAAAAAAAAAAAAAAAA="
+		if wrongAccept(right) == right {
+			t.Errorf("a right accept starting with %q is its own wrong one", c)
+		}
+	}
+}
