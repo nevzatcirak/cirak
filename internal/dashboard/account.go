@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"html/template"
 	"net/http"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -66,7 +67,7 @@ func (d *dash) accountHandler() http.Handler {
 			v.Rows = append(v.Rows, accountRow{Name: "Signed in as", Value: capText(who, 60)})
 			v.Rows = append(v.Rows, accountRow{Name: "Through", Value: through})
 		}
-		if h := capText(hostWords(r.Host), 80); h != "" {
+		if h := capText(gateHost(r), 80); h != "" {
 			v.Rows = append(v.Rows, accountRow{Name: "On", Value: h})
 		}
 		v.Rows = append(v.Rows, accountRow{Name: "You may", Value: "See and change everything"}) // ADR-044's role, today the one fixed owner
@@ -120,10 +121,17 @@ var accountTemplate = template.Must(template.New("account").Funcs(langFuncs).Par
 </html>
 `))
 
-// hostWords is the host as the account page says it: no port when it is the https port.
-func hostWords(h string) string {
-	if strings.HasSuffix(h, ":443") {
-		return strings.TrimSuffix(h, ":443")
+// hostHeader is the gate's one word for the address the person typed (RC29-EYES, #2813): the Host it accepted against console.hosts, lower-case. The dashboard is addressed with a stand-in
+// authority behind the gate, so its own r.Host says nothing of the person's address; the gate alone writes this header (what a client sends under the name is dropped).
+const hostHeader = "X-Cirak-Host"
+
+var hostShape = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
+
+// gateHost is that host, or "" when the request has none or it is not a plain DNS name (then the page has no "On" row: nothing is guessed from the authority of the request).
+func gateHost(r *http.Request) string {
+	h := strings.ToLower(r.Header.Get(hostHeader))
+	if h == "" || len(h) > 253 || !hostShape.MatchString(h) {
+		return ""
 	}
 	return h
 }

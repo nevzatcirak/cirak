@@ -13,7 +13,7 @@ var RouteRows = map[string]Row{
 	"/archived": RowSeeState, "/archived/{id}": RowSeeState, "/archived/{id}/download": RowSeeSecrets, // ARCHIVE-DOWNLOAD (D213): the work of an archived agent may hold secrets: owner only
 	"/account":  RowSeeState,
 	"/history":  RowSeeJob, // CONSOLE-S5a: who, when, which job and its state, no conversation (D189: see: job)
-	"/settings": RowSeeLimits, "/settings/publishing": RowSeeLimits, "/settings/publishing/key": RowSeeLimits, "/settings/publishing/readkey": RowSeeLimits, "/settings/publishing/on": RowSeeLimits, "/settings/publishing/public": RowSeeLimits,
+	"/settings": RowSeeLimits, "/settings/keys": RowSeeLimits, "/settings/publishing": RowSeeLimits, "/settings/publishing/key": RowSeeLimits, "/settings/publishing/readkey": RowSeeLimits, "/settings/publishing/on": RowSeeLimits, "/settings/publishing/public": RowSeeLimits,
 	// what an agent said and did
 	"/session/{harness}/{id}": RowSeeConversation, "/session/{harness}/{id}/turn/{message}": RowSeeConversation, "/session/{harness}/{id}/timeline": RowSeeConversation,
 	"/session/{harness}/{id}/timeline/item/{item}": RowSeeConversation, "/api/session/{harness}/{id}/timeline": RowSeeConversation, "/session/{harness}/{id}/transcript": RowSeeConversation,

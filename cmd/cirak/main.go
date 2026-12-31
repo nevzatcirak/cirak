@@ -362,6 +362,8 @@ func main() {
 		log.Print("CIRAK_PERMISSION_INCARNATION=observed has no effect: CIRAK_PERMISSION_RELAY=off starts no tracker")
 	}
 	startNotices = previousStopRow(env) // task #1491: the Previous stop row of the Health page, from the run record and the manager's stop time
+
+	settingsChanger = settingsChangerFromEnv(env, cfgLoaded.res, time.Now()) // SETTINGS-S4: the dashboard's read-only list and the settings socket read the same one
 	dash, err := openDashboardWith(env, func() dashboard.Source { return mcpServer.DashboardSource(nil) }, workspacePagesSource(env, wsrt), projectPagesSource(env, pw, wsrt))
 	if err != nil {
 		log.Fatal(err)
@@ -392,6 +394,12 @@ func main() {
 		log.Fatal(err)
 	}
 	defer wspsock.Close()
+	// SETTINGS-S4 (D202): the settings socket, two templates; inert unless console.settings_socket is set.
+	setsock, err := openSettingsSocket(env, settingsServiceFromEnv(env, settingsChanger), cfg.readOnly)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer setsock.Close()
 	// ADR-042 M1.1 (task #2240): the machines' loopback listener; inert unless machines.listen is set.
 	mhub, err := openMachineHub(env, cfg.readOnly)
 	if err != nil {
