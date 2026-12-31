@@ -223,6 +223,8 @@ type Options struct {
 	Machines MachinesSource
 	// WorkerAdd is the read-only reader of the add-worker page (D91, task #1448). Nil: the page says it is not enabled. It carries no write method.
 	WorkerAdd WorkerAddSource
+	// Logins is the read-only list of the Claude logins that ended (LOGIN-ENDED, #2951): Home says each once, whatever number of agents used it. Nil: Home says none.
+	Logins LoginsSource
 }
 
 func routes(src Source, opts Options) []Route {
