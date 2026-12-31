@@ -22,6 +22,9 @@ type ProjectLimit struct {
 	Value       int
 	FromProject bool
 	Ceiling     int
+	// MemoryDefault is, for agents at once only, the default of the workspace's memory when the template says no max_runs (MEMORY-GATE, D224 (2)): one agent per GB, at most 4. 0: the
+	// template says its own value (or another limit).
+	MemoryDefault int
 }
 
 // The six values of the form, in the order of ProjectPageRow.Limits.
@@ -102,6 +105,7 @@ type projLimitView struct {
 	Ceiling                string
 	Own                    string // the project's own value for the form: empty when the template's applies
 	Pair                   string // CONSOLE-S3b: "4 GB of 8 GB", the words of a person; the form keeps the raw numbers
+	Hint                   string // MEMORY-GATE: what an empty field gives, beside the field (agents at once that follows the memory); empty: none
 }
 
 // notYetRow is one repository of the old Catalog that is not a registered project: its name and what the Bridge lists of it (CONSOLE-S3b).
@@ -260,6 +264,11 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 						if i == limWorkspaces {
 							lv.Source = "the default"
 						}
+						if i == limRuns && l.MemoryDefault > 0 {
+							mem := limitPair(limMemory, ProjectLimit{Value: row.Limits[limMemory].Value})
+							lv.Source = "the default for " + mem + " of memory"
+							lv.Hint = "Empty: one agent per GB of the workspace's memory, at most 4 (" + strconv.Itoa(clampInt(l.MemoryDefault, 0, 16)) + " for " + mem + ")."
+						}
 						if l.FromProject {
 							lv.Source = "set for this project"
 							lv.Own = strconv.Itoa(clampInt(l.Value, 0, 1<<30))
@@ -330,9 +339,9 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 	})
 }
 
-var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "wsacts"}}{{with .}}<p class="ws-acts">{{if .Stop}}<button class="btn" type="button" data-act="stop" data-ws="{{.ID}}" data-name="{{.Name}}" data-running="{{.Running}}">{{if .Label}}{{.Label}}{{else}}Stop{{end}}</button> <button class="btn" type="button" data-act="stop-anyway" data-ws="{{.ID}}" data-name="{{.Name}}" hidden>Stop anyway</button>{{end}}{{if .Start}}<button class="btn" type="button" data-act="start" data-ws="{{.ID}}" data-name="{{.Name}}">Start</button>{{end}} <span class="label" data-out role="status"></span></p>
+var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).Parse(`{{define "wsacts"}}{{with .}}<p class="ws-acts">{{if .Stop}}<button class="btn" type="button" data-act="stop" data-ws="{{.ID}}" data-name="{{.Name}}" data-running="{{.Running}}">{{if .Label}}{{.Label}}{{else}}Stop{{end}}</button> <button class="btn" type="button" data-act="stop-anyway" data-ws="{{.ID}}" data-name="{{.Name}}" hidden>Stop anyway</button>{{end}}{{if .Start}}<button class="btn" type="button" data-act="start" data-ws="{{.ID}}" data-name="{{.Name}}">Start</button>{{end}} <span class="label" data-out role="status"></span></p>
 {{end}}{{end}}<!doctype html>
-<html lang="en">
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -341,8 +350,8 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 <script src="/theme.js"></script>
 </head>
 <body>
-<a class="skip" href="#content">Skip to content</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+<a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 {{if .Note}}<h1 id="h-main">Projects</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
@@ -391,7 +400,7 @@ var projectsTemplate = template.Must(template.New("projects").Parse(`{{define "w
 <fieldset>
 <legend>Change the limits</legend>
 <p class="label">Leave a field empty, or 0, to use the template's own value.</p>
-{{range .One.Limits}}<div class="field"><label for="{{.Id}}">{{.Label}}{{if .Unit}} ({{.Unit}}){{end}}</label><input id="{{.Id}}" name="{{.Field}}" type="number" inputmode="numeric" min="0" step="1" value="{{.Own}}" autocomplete="off" class="input"></div>
+{{range .One.Limits}}<div class="field"><label for="{{.Id}}">{{.Label}}{{if .Unit}} ({{.Unit}}){{end}}</label><input id="{{.Id}}" name="{{.Field}}" type="number" inputmode="numeric" min="0" step="1" value="{{.Own}}" autocomplete="off" class="input"{{if .Hint}} aria-describedby="{{.Id}}-hint"{{end}}>{{if .Hint}}<p class="label" id="{{.Id}}-hint">{{.Hint}}</p>{{end}}</div>
 {{end}}<p><button class="btn btn--primary" type="submit" id="pl-go" hidden>Save the limits</button></p>
 </fieldset>
 </form>

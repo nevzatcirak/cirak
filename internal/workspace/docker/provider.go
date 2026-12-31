@@ -47,6 +47,9 @@ type Config struct {
 	// HostMemoryMiB is workspace.host_memory_mib (LIMITS-1, ADR-022 A2 section 5.4): the most the memory limits of the running workspaces may add up to. A start that would pass it
 	// is refused workspace_host_full. Zero: not checked.
 	HostMemoryMiB int
+	// HostMemoryRead reads the host's free memory for the memory gate of a run's start (MEMORY-GATE, D224 (2)): ReadHostMemory in the Bridge. Nil: no gate (a test, a provider
+	// that is not wired).
+	HostMemoryRead func() (HostMemory, error)
 	// WantedLimits says what the limits of a workspace should be now (its project's settings under its template, LIMITS-2); false: nothing is wanted, the container keeps what it has. Nil: never.
 	WantedLimits func(ctx context.Context, r workspace.Record) (workspace.Limits, bool)
 	// HostDiskGiB is workspace.host_disk_gib (SPLIT-1, ADR-022 A2 section 5.4): the most the disk_gib of the workspaces that are not deleted may add up to. A create that would pass it is
@@ -282,7 +285,7 @@ func (p *Provider) projectRuns(project string) int {
 	return 0 // not set, or a value outside 1 to 16 (the registry holds none): the template's counts
 }
 
-// runsLimit is max_runs of the workspace: its project's, when the console set one, else its template's (task #2044, ADR-022 A2 5.1). It fails closed (task #2033, P3-2 of #2027): a registry that
+// runsLimit is max_runs of the workspace: its project's, when the console set one, else its template's (task #2044, ADR-022 A2 5.1), whose default follows the workspace's memory (MEMORY-GATE). It fails closed (task #2033, P3-2 of #2027): a registry that
 // cannot answer is an error (the run is refused, nothing is exec'd), and with neither a project's value nor a template (gone) the workspace is limited to one run (the default may be above what
 // the template said, so it is not used).
 func (p *Provider) runsLimit(ctx context.Context, id workspace.ID) (int, error) {
@@ -294,7 +297,11 @@ func (p *Provider) runsLimit(ctx context.Context, id workspace.ID) (int, error) 
 		return n, nil
 	}
 	if tpl, ok := p.cfg.Templates.Lookup(r.Template); ok {
-		return tpl.RunsLimit(), nil
+		mem := 0 // MEMORY-GATE: the template's max_runs, else the default of the memory the workspace was made with (its project's, or the template's)
+		if lim, ok := p.limitsOf(r); ok {
+			mem = lim.MemoryMiB
+		}
+		return tpl.RunsLimitFor(mem), nil
 	}
 	return 1, nil
 }

@@ -416,7 +416,7 @@ func newRealRigApps(t *testing.T, appsName string) *e2eRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts, err := workspace.ParseTemplates([]byte(`{"formatVersion":2,"templates":{"go-worker":{"version":1,"image":"` + wsImg + `","harnesses":["claudecode"],"limits":{"cpus":1,"memory_mib":512,"pids":256,"disk_gib":1},"toolchain":{"source":"image"},"apps":{"claude_cli":true,"agent":true,"volume":"` + pin + `"},"rights":"work"}}}`))
+	ts, err := workspace.ParseTemplates([]byte(`{"formatVersion":2,"templates":{"go-worker":{"version":1,"image":"` + wsImg + `","harnesses":["claudecode"],"limits":{"cpus":1,"memory_mib":512,"pids":256,"disk_gib":1,"max_runs":2},"toolchain":{"source":"image"},"apps":{"claude_cli":true,"agent":true,"volume":"` + pin + `"},"rights":"work"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +436,8 @@ func newRealRigApps(t *testing.T, appsName string) *e2eRig {
 			Egress:          &docker.EgressConfig{ProxyImage: pxImg},
 			Delete:          deleteOfRig(r.artifacts),
 			HostMemoryMiB:   r.hostMemoryMiB,
-			ReapFromOutside: true, // as production builds it: the daemon's own process list is the witness of a run's end
+			HostMemoryRead:  docker.ReadHostMemory, // MEMORY-GATE: as production builds it; the second agent's run needs its share (256 MiB) of the 512 MiB workspace free
+			ReapFromOutside: true,                  // as production builds it: the daemon's own process list is the witness of a run's end
 		})
 		if err != nil {
 			t.Fatalf("the provider over the runner's daemon: %v", err)

@@ -115,7 +115,7 @@ maintainer's GitHub account; GitHub MFA is a setting of that account, see sectio
      matching the allowlist.
 - The gate strips every inbound `X-Auth-*`, `X-Cirak-*`, `X-Forwarded-*`, `X-Real-IP`, `X-Original-URL`,
   `X-Rewrite-URL`, `Forwarded`, `Cookie`, `Authorization` and `Proxy-Authorization` header, and every header named by a
-  `Connection` header, before the upstream call, and sends one header of its own, `X-Cirak-Operator`, for display. The
+  `Connection` header, before the upstream call, and sends two headers of its own, `X-Cirak-Operator`, for display, and `X-Cirak-Lang`, one closed word (`en` or `tr`) chosen from the `cirak_lang` cookie and `Accept-Language` (LANG-1, D209). The
   proxy is built with `httputil.ReverseProxy.Rewrite` (not the deprecated `Director`): Go removes hop-by-hop headers
   **after** `Director` returns, so a client `Connection: X-Cirak-Operator` could delete the gate's own header; S1 tests it.
   The dashboard on the socket never trusts the header for access control (the socket's `0700` directory is the fence); it

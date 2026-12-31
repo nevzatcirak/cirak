@@ -10,6 +10,7 @@ var RouteRows = map[string]Row{
 	"/profiles": RowSeeState, "/workers/add": RowSeeState, "/profiles/{name}": RowSeeState, "/workers/{name}/extensions": RowSeeState, "/workers/add/{name}": RowSeeState,
 	"/audit": RowSeeState, "/api/audit": RowSeeState, "/catalog": RowSeeState, "/api/state/catalog": RowSeeState,
 	"/machines": RowSeeMachines, "/machines/{id}": RowSeeMachines, // CONSOLE-MACHINES: the machines page lists state, memory and the agents that work there
+	"/archived": RowSeeState, "/archived/{id}": RowSeeState, "/archived/{id}/download": RowSeeSecrets, // ARCHIVE-DOWNLOAD (D213): the work of an archived agent may hold secrets: owner only
 	"/account":  RowSeeState,
 	"/history":  RowSeeJob, // CONSOLE-S5a: who, when, which job and its state, no conversation (D189: see: job)
 	"/settings": RowSeeLimits, "/settings/publishing": RowSeeLimits, "/settings/publishing/key": RowSeeLimits, "/settings/publishing/readkey": RowSeeLimits, "/settings/publishing/on": RowSeeLimits, "/settings/publishing/public": RowSeeLimits,
@@ -37,7 +38,8 @@ var WriteRows = map[string]Row{
 var OpenRoutes = map[string]bool{
 	"/health": true, "/api/state/health": true, "/signin": true, "/theme.js": true, "/dashboard.css": true, "/dashboard.js": true,
 	"/fonts/OFL.txt": true, "/fonts/schibsted-grotesk-latin-ext.woff2": true, "/fonts/schibsted-grotesk-latin.woff2": true,
-	"/login/test": true, "/login/on": true, "/login/off": true, "/login/link": true, "/login/link/confirm": true, "/login/unlink/{id}": true, "/login/settings": true,
+	"/account/language": true, // LANG-1b: the cookie of the person's own language; it holds nothing of a person's
+	"/login/test":       true, "/login/on": true, "/login/off": true, "/login/link": true, "/login/link/confirm": true, "/login/unlink/{id}": true, "/login/settings": true,
 }
 
 // RouteAllowed says person may use the route template on a thing of thingOwner. A static asset (/dashboard-*.js, /faces/*.svg) is open by its shape; every other template must be named.

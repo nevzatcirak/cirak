@@ -156,6 +156,11 @@ type loaded struct {
 // loadEffective discovers and loads the config file, then resolves the precedence. env is the environment
 // after the ADR-026 rule (cirakEnv). Nothing is started and no secret is read.
 func loadEffective(f serveFlags, env func(string) string, uid uint32, home func() (string, error)) (*loaded, error) {
+	return loadEffectiveOverlay(f, env, uid, home, true)
+}
+
+// loadEffectiveOverlay is loadEffective with the console's overlay (SETTINGS-S1 3/3, D202) switched on or off: off is the operator's own result, the one that names settings.dir.
+func loadEffectiveOverlay(f serveFlags, env func(string) string, uid uint32, home func() (string, error), withOverlay bool) (*loaded, error) {
 	path, _, skipped, err := locateConfigFull(f.config, env, home)
 	if err != nil {
 		return nil, err
@@ -169,6 +174,17 @@ func loadEffective(f serveFlags, env func(string) string, uid uint32, home func(
 	res, err := config.Resolve(config.Input{Env: env, File: file, Flags: f.asMap()})
 	if err != nil {
 		return nil, err
+	}
+	if dir := res.Get("CIRAK_SETTINGS_DIR"); withOverlay && dir != "" { // the operator's result names where the console's file is; the overlay sits between the environment and his file
+		ov, err := config.ReadOverlay(dir, uid)
+		if err != nil {
+			return nil, err
+		}
+		if ov != nil {
+			if res, err = config.Resolve(config.Input{Env: env, File: file, Overlay: ov, Flags: f.asMap()}); err != nil {
+				return nil, err
+			}
+		}
 	}
 	l := &loaded{res: res, path: path, skipped: skipped, warnings: append([]string(nil), res.Warnings...)}
 	if path != "" && env("INVOCATION_ID") != "" && !isSystemPath(path) && !isOwnUserService(path, env, home) {
