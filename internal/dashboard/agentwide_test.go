@@ -242,3 +242,16 @@ func TestProjectsStandInTheSameFrame(t *testing.T) {
 		t.Errorf("reads = %v, want each project once", src.one)
 	}
 }
+
+// AGENT-WIDE item 5: History stands in the same frame as well.
+func TestHistoryStandsInTheSameFrame(t *testing.T) {
+	b := fit2Get(t, fit2Source(wideModel()), wideProjects(), Options{}, "/history")
+	wantAll(t, "history", b, `<div class="aframe"><nav class="anav" aria-label="Agents">`, `<a href="/projects/login-keycloak/main/kindi">`, `<a href="/projects/shop/owner-mail/popper">`,
+		`</nav><div class="abody">`+"\n"+`<main id="content" tabindex="-1" class="wrap">`)
+	if strings.Count(b, `aria-current="page"`) != 1 {
+		t.Errorf("history: aria-current = %d, want the menu's only", strings.Count(b, `aria-current="page"`))
+	}
+	if b := fit2Get(t, fit2Source(wideModel()), ProjectPagesModel{}, Options{}, "/history"); strings.Contains(b, `class="aframe"`) {
+		t.Error("history without an agent has a frame")
+	}
+}

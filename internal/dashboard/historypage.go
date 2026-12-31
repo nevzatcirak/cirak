@@ -75,6 +75,7 @@ type histTick struct{ X, Label, At string } // At: the tick's time, RFC 3339, wh
 type histPage struct {
 	Title string
 	topBar
+	Frame            *agentFrame // AGENT-WIDE item 5 (D234): the agents by project at the left of a wide screen; nil: no frame
 	DayName, DayDate string
 	Prev, Next       *histDayLink
 	Min, Max, Value  string
@@ -154,6 +155,7 @@ func (d *dash) historyHandler() http.Handler {
 		v := histPage{topBar: d.topBarFor(ctx, "history")}
 		l := v.Lang
 		v.Title = l.T("history.title")
+		v.Frame = d.frameFor(ctx, l, ProjectPagesModel{}, "", "", "")
 		v.DayName, v.DayDate, v.DayAt = weekday(l, day), day.Format("2006-01-02"), day.Format(time.RFC3339)
 		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 		v.Max, v.Min, v.Value = today.Format("2006-01-02"), today.AddDate(0, 0, -(historyDays-1)).Format("2006-01-02"), v.DayDate
@@ -583,7 +585,7 @@ var histTemplate = template.Must(template.New("history").Funcs(langFuncs).Parse(
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+` + siteHeader + frameOpen + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards hist">
 <div class="hist-top"><h1 id="h-main">{{.DayName}}</h1>
 <p class="hist-days">{{with .Prev}}<a class="btn" href="{{.Href}}">{{.Label}}</a>{{end}}{{with .Next}}<a class="btn" href="{{.Href}}">{{.Label}}</a>{{end}}<a class="btn" href="/sessions">{{t .Lang "history.everything"}}</a></p></div>
@@ -603,7 +605,7 @@ var histTemplate = template.Must(template.New("history").Funcs(langFuncs).Parse(
 {{with .More}}<p class="label">{{.}}</p>{{end}}{{end}}
 </section>
 {{with .Overview}}<details class="rest" id="since"{{with $.ContentEN}} lang="{{.}}"{{end}}><summary>Everything since the Bridge started</summary>{{template "overviewBody" .}}</details>
-{{end}}</main>
+{{end}}</main>` + frameClose + `
 {{if .Overview}}<script src="/dashboard.js"></script>
 {{end}}{{if .TimeScript}}<script src="/` + scriptTime + `"></script>
 {{end}}</body>
