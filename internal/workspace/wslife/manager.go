@@ -586,6 +586,19 @@ func (m *Manager) ensureRunning(ctx context.Context, id workspace.ID, reason str
 }
 
 // allowStart counts one start in the last hour, or says the cap is reached.
+// StartsInHour is the starts of the last hour and workspace_start_per_hour (0: no cap), read without taking a start (ROOM, D222: the room is said before a session is opened).
+func (m *Manager) StartsInHour() (used, max int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.d.Now()
+	for _, t := range m.starts {
+		if now.Sub(t) < time.Hour {
+			used++
+		}
+	}
+	return used, m.d.Config.WorkspaceStartPerHour
+}
+
 func (m *Manager) allowStart() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()

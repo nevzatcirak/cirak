@@ -303,7 +303,8 @@ var profilesTemplate = template.Must(template.New("prof").Funcs(langFuncs).Parse
 {{end}}{{end}}</section>
 </main>` + sideClose + `
 <script src="/` + scriptCore + `"></script>
-{{if .Script}}<script src="/` + scriptProfiles + `"></script>
+{{if .Script}}<script src="/` + scriptAsk + `"></script>
+<script src="/` + scriptProfiles + `"></script>
 {{if .One}}<script src="/` + scriptConnections + `"></script>
 {{end}}{{end}}</body>
 </html>
