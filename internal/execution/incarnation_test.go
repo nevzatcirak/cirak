@@ -5,7 +5,9 @@ import (
 	"errors"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/adapters/opencode"
 )
@@ -234,20 +236,88 @@ func TestEpochChangingDuringTheNativeReadsNeverVerifies(t *testing.T) {
 	fx.noWrites("epoch changed during the native reads")
 }
 
-// allow_once stays refused with zero native calls when an epoch makes everything else verifiable.
+// FLAKY-4 (#2957): the fixture's run is waiting for a permission, and the manager's own reconcile (the monitor, and every Get) reads the native source for it: five native calls for one
+// PermissionView. A count of ALL the native calls around the reply therefore counted the monitor's reads whenever one landed in the window (main c4e9b6fe: "allow_once made 5 native calls").
+// replyMarkedSource tells the reads of the reply (its context carries replyMark) from the others, and counts the others that are in flight.
+type replyMark struct{}
+
+type replyMarkedSource struct {
+	inner                     PermissionSource
+	marked, started, inflight atomic.Int64
+}
+
+func (s *replyMarkedSource) PermissionView(ctx context.Context, session string) (opencode.PermissionObservationBatch, error) {
+	if ctx.Value(replyMark{}) != nil {
+		s.marked.Add(1) // a read made on behalf of the reply
+	} else {
+		s.started.Add(1)
+		s.inflight.Add(1)
+		defer s.inflight.Add(-1)
+	}
+	return s.inner.PermissionView(ctx, session)
+}
+
+func (s *replyMarkedSource) quiet(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for s.inflight.Load() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("a read of the monitor does not end")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// the cause, pinned: the run reads the native source by itself, with no reply made
+func TestTheRunsOwnReconcileReadsTheNativeSourceWithoutAnyReply(t *testing.T) {
+	fx := newSourceFixture(t, epochCfg(&epochVar{epoch: "e1"}))
+	ms := &replyMarkedSource{inner: fx.src}
+	fx.m.SetPermissionSource(ms)
+	before := len(fx.nat.reqsCopy())
+	deadline := time.Now().Add(5 * time.Second)
+	for ms.started.Load() == 0 && time.Now().Before(deadline) {
+		if _, err := fx.m.Get(context.Background(), fx.x.ID); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	ms.quiet(t)
+	if ms.started.Load() == 0 || len(fx.nat.reqsCopy()) <= before || ms.marked.Load() != 0 {
+		t.Fatalf("the reconcile made %d reads of the source and %d native calls, %d on behalf of a reply", ms.started.Load(), len(fx.nat.reqsCopy())-before, ms.marked.Load())
+	}
+}
+
+// allow_once stays refused with zero native calls when an epoch makes everything else verifiable. The guard is not loosened: the reply makes no read of the source (counted by its own mark),
+// no write, and, in a window where no read of the monitor is in flight or starts, not one native call at all. A window that a monitor read overlaps is tried again (the reply has no effect).
 func TestAllowOnceStaysRefusedWithAnEpoch(t *testing.T) {
 	fx := newSourceFixture(t, epochCfg(&epochVar{epoch: "e1"}))
-	before := len(fx.nat.reqsCopy())
+	ms := &replyMarkedSource{inner: fx.src}
+	fx.m.SetPermissionSource(ms)
 	in := fx.in()
 	in.Decision = "allow_once"
-	_, err := fx.m.ReplyPermission(context.Background(), in)
-	if err == nil {
-		t.Fatal("allow_once was accepted")
+	ctx := context.WithValue(context.Background(), replyMark{}, true)
+	for attempt := 0; attempt < 200; attempt++ {
+		ms.quiet(t)
+		started, before := ms.started.Load(), len(fx.nat.reqsCopy())
+		_, err := fx.m.ReplyPermission(ctx, in)
+		after := len(fx.nat.reqsCopy())
+		if err == nil {
+			t.Fatal("allow_once was accepted")
+		}
+		wantErr(t, err, "FORBIDDEN", ReasonAllowOnceDisabled)
+		if n := ms.marked.Load(); n != 0 {
+			t.Fatalf("allow_once made %d reads of the permission source", n)
+		}
+		if ms.started.Load() == started && ms.inflight.Load() == 0 { // no read of the monitor overlapped: every native call in the window is the reply's
+			if after != before {
+				t.Fatalf("allow_once made %d native calls", after-before)
+			}
+			fx.noWrites("allow_once with an epoch")
+			return
+		}
+		time.Sleep(time.Millisecond)
 	}
-	if after := len(fx.nat.reqsCopy()); after != before {
-		t.Fatalf("allow_once made %d native calls", after-before)
-	}
-	fx.noWrites("allow_once with an epoch")
+	t.Fatal("no window without a read of the monitor in 200 tries")
 }
 
 func (n *nativeFake) reqsCopy() []string {
