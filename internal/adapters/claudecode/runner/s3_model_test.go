@@ -96,8 +96,8 @@ func TestS3UnlistedModelRefusedAtTheChokePoint(t *testing.T) {
 	}
 	// No list at all is not a free-form pass either.
 	h2 := newHarness(t, nil)
-	if _, _, err := h2.sendModel(1, "p", "key-s3-model-04", "sonnet"); errCode(err) != "MODEL_NOT_ALLOWED" {
-		t.Fatalf("no allowlist: %v", err)
+	if _, _, err := h2.sendModel(1, "p", "key-s3-model-04", "claude-opus-4-1"); errCode(err) != "MODEL_NOT_ALLOWED" {
+		t.Fatalf("no allowlist, a model that is no alias: %v", err)
 	}
 	if h2.sp.count() != 0 {
 		t.Fatalf("no-allowlist model started %d children", h2.sp.count())

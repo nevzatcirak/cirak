@@ -398,37 +398,67 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	if record != nil {
 		record.replay = replay
 	}
-	if e == nil {
-		x.Limits = s.sessionLimits(sess.Root, s.sessionRights(sess.Root))
+	if e == nil && x.Limits == nil { // the executor names the limits of a run once it has started it; before, they are the session's own with the lower ones this job named (RUN-ANSWERS, #3019)
+		x.Limits = lowerLimits(s.sessionLimits(sess.Root, s.sessionRights(sess.Root)), jl)
 	}
 	return x, e
 }
 
+// lowerLimits are the limits of one run: the session's own, each one replaced by the lower value the job named (never a higher one: jobLimits refused that). Nil when the session's are not known.
+func lowerLimits(own *execution.RunLimits, jl claudecode.JobLimits) *execution.RunLimits {
+	if own == nil {
+		return nil
+	}
+	l := *own
+	if jl.MaxTurns > 0 && jl.MaxTurns < l.MaxTurns {
+		l.MaxTurns = jl.MaxTurns
+	}
+	if jl.MaxMinutes > 0 && jl.MaxMinutes < l.MaxMinutes {
+		l.MaxMinutes = jl.MaxMinutes
+	}
+	return &l
+}
+
 // resolveClaudeModel applies the ADR-030 section 3.1 allowlist/default to a Claude prompt.
-// An explicit model is syntax-checked and must be in harness.claude.models; omitted uses the
-// first list entry, or the configured single model when no list is set. A single_user mode with
-// no list keeps the value empty (the CLI default): S3 never invents a model init did not choose.
+// An explicit model is syntax-checked and must be in harness.claude.models when that list is set (the list stays the rule);
+// without a list the closed set of Claude Code's own aliases (claudecode.ModelAliases) may be named (MODEL-PER-AGENT, D225) and
+// `default` is what runs when nothing is said. Omitted uses the first list entry, or the configured single model when no list is set.
+// A single_user mode with no list and no model keeps the value empty (the CLI default): S3 never invents a model init did not choose.
 func (s *Server) resolveClaudeModel(requested string) (string, error) {
 	if requested != "" {
 		if config.ValidClaudeModel(requested) != nil {
 			return "", execution.Fail("MODEL_NOT_ALLOWED", "model does not match the existing --model pattern")
 		}
 		if s.Routing == nil || len(s.Routing.ClaudeModels) == 0 {
-			return requested, execution.Fail("MODEL_NOT_ALLOWED", "no Claude model allowlist is configured; per-prompt model selection is disabled")
+			if !claudecode.IsModelAlias(requested) {
+				return requested, execution.Fail("MODEL_NOT_ALLOWED", claudeModelAliasRefusal)
+			}
+			if requested == "default" {
+				return s.claudeNothingSaid(), nil
+			}
+			return requested, nil
 		}
 		if !containsString(s.Routing.ClaudeModels, requested) {
 			return requested, execution.Fail("MODEL_NOT_ALLOWED", "model is not in harness.claude.models")
 		}
 		return requested, nil
 	}
+	return s.claudeNothingSaid(), nil
+}
+
+// claudeNothingSaid is the model a prompt runs with when none is named: the configured default, else the harness's own model ("" in the single-user mode: no --model, the CLI's own default).
+func (s *Server) claudeNothingSaid() string {
 	if s.Routing != nil && s.Routing.ClaudeDefault != "" {
-		return s.Routing.ClaudeDefault, nil
+		return s.Routing.ClaudeDefault
 	}
 	if s.Claude != nil {
-		return s.Claude.Model(), nil
+		return s.Claude.Model()
 	}
-	return "", nil
+	return ""
 }
+
+// claudeModelAliasRefusal is the refusal of a model that is neither in a configured list nor one of Claude Code's own aliases.
+const claudeModelAliasRefusal = "model is not one of Claude Code's own aliases (default, opus, sonnet, haiku); harness.claude.models names others"
 
 // History additions for the Claude harness (ADR-021 §5, §9): Bridge-normalized messages with
 // source "bridge_record". Each record becomes one message whose single part is the record's
@@ -644,8 +674,8 @@ type ClaudeCapabilities struct {
 	ByCondition  []ClaudeCapabilityCondition `json:"by_condition"`
 	Models       []string                    `json:"models,omitempty"`
 	DefaultModel string                      `json:"default_model,omitempty"`
-	// ModelsReason says why no model can be selected per prompt (single_user mode: no --model is passed to the CLI, ADR-021 A1 D44 Q3,
-	// so Chat cannot pick the Claude model; ADR-030 S3 per-prompt selection is the two-user mode's). Absent in the two-user mode.
+	// ModelsReason says what the models are when harness.claude.models is not set (MODEL-PER-AGENT, D225): Claude Code's own aliases, `default` first, and what each costs. Absent when
+	// an operator's list is set: then Models is that list and nothing else may be named.
 	ModelsReason string `json:"models_reason,omitempty"`
 }
 
@@ -678,8 +708,8 @@ func claudeConditions() []ClaudeCapabilityCondition {
 	}
 }
 
-// claudeModelsReasonSingleUser is the ModelsReason of the single-user mode.
-const claudeModelsReasonSingleUser = "single_user mode passes no --model to the Claude Code CLI (ADR-021 A1, D44 Q3): the model is the CLI's own default for this account, and a per-prompt model (ADR-030) is not available for Claude sessions"
+// claudeModelsReasonAliases is the ModelsReason when harness.claude.models is not set (MODEL-PER-AGENT, D225): what may be named and what it costs.
+const claudeModelsReasonAliases = "harness.claude.models is not set, so only Claude Code's own aliases may be named: default (what runs when none is said), opus, sonnet, haiku; an operator's harness.claude.models names others (full model names, best, opusplan, the [1m] long-context forms)"
 
 func (s *Server) claudeModels() []string {
 	if s.Routing == nil {
@@ -701,9 +731,9 @@ func (s *Server) claudeCapabilities(ctx context.Context, id string) (any, error)
 		return nil, e
 	}
 	rights := s.sessionRights(sess.Root)
-	reason := ""
-	if ra, ok := s.Claude.(interface{ RootAdmission() bool }); ok && ra.RootAdmission() && len(s.claudeModels()) == 0 {
-		reason = claudeModelsReasonSingleUser
+	models, defaultModel, reason := s.claudeModels(), s.claudeDefaultModel(), ""
+	if len(models) == 0 { // no list: the closed set of the CLI's own aliases, `default` when none is said
+		models, defaultModel, reason = claudecode.ModelAliases(), "default", claudeModelsReasonAliases
 	}
 	creation, creationReason := s.claudeCreationCapability()
 	return Capabilities{
@@ -714,6 +744,6 @@ func (s *Server) claudeCapabilities(ctx context.Context, id string) (any, error)
 			HistorySource: "bridge_record", PermissionRelay: false, Interrupt: "sigint_then_sigterm", ActiveTerminalControl: false, SessionCreation: creation,
 			SessionCreationReason: creationReason,
 			ReadOnlyTools:         rights == "read" || rights == "", // true only where read is known; "unknown" is not read-only (FIX-2767)
-			Rights:                rights, Limits: s.sessionLimits("", rights), ByCondition: claudeConditions(), Models: s.claudeModels(), DefaultModel: s.claudeDefaultModel(), ModelsReason: reason},
+			Rights:                rights, Limits: s.sessionLimits("", rights), ByCondition: claudeConditions(), Models: models, DefaultModel: defaultModel, ModelsReason: reason},
 	}, nil
 }

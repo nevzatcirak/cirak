@@ -101,7 +101,8 @@ func TestClaudeCreateHappyPathReturnsTheProfileAndMakesNoOpenCodeWrite(t *testin
 	sub := e.mkdirs(e.rootB, "w1")
 	gitAt(t, sub)
 	out := e.mustCreate(args{Harness: "claudecode", Root: e.rootB, Subdirectory: "w1", Title: "ignored", IdempotencyKey: "key-cc-000003"})
-	want := CreateOutput{SessionID: "claudecode:" + createdUUID, Root: e.rootB, Directory: sub, Created: true, Profile: "read_only", Tools: "Read,Glob,Grep"}
+	want := CreateOutput{SessionID: "claudecode:" + createdUUID, Root: e.rootB, Directory: sub, Created: true, Profile: "read_only", Tools: "Read,Glob,Grep",
+		TitleNote: "the title is not kept: a Claude Code session has no title of its own here"} // RUN-ANSWERS (#3019): a title that was given is not silently dropped
 	if out != want {
 		t.Fatalf("output %+v, want %+v", out, want)
 	}

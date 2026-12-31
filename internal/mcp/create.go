@@ -369,7 +369,10 @@ type CreateOutput struct {
 	// session's directory is in its workspace.
 	Root      string `json:"root,omitempty"`
 	Directory string `json:"directory,omitempty"`
+	// Title is the title the session or its agent KEPT: "" until something keeps one (no record of an agent holds a title yet, HOME-WORDS #2884). TitleNote says what became of a title that was given
+	// (RUN-ANSWERS, #3019); absent when none was.
 	Title     string `json:"title"`
+	TitleNote string `json:"title_note,omitempty"`
 	// ShortJob is the short job that was kept with the agent (LIVE-1, #3001); absent when none was given.
 	ShortJob string `json:"short_job,omitempty"`
 	Created  bool   `json:"created"`
