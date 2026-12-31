@@ -1,0 +1,174 @@
+package dashboard
+
+import (
+	"encoding/json"
+	"html"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
+)
+
+// SETTINGS-S5 (task #2941, D200, D202): the settings of the free class, each in plain words with its value and where it comes from, and a Change for the ones that can be changed here.
+
+var skRows = []SettingsRow{
+	{Key: "liveness.no_progress_s", Value: "120", Source: "default", State: "changeable", Kind: "int"},
+	{Key: "server.read_only", Value: "0", Source: "config file", State: "changeable", Kind: "bool"},
+	{Key: "doctor.acknowledge", Value: "a,b", Items: []string{"a", "b"}, Source: "overlay", State: "changeable", Kind: "list"},
+	{Key: "harness.claude.model", Value: "<b>m</b>", Source: "default", State: "changeable", Kind: "text"},
+	{Key: "liveness.tool_long_s", Value: "600", Source: "environment", State: "set_where_started", Kind: "int"},
+	{Key: "liveness.monitor_max_s", Value: "7200", Source: "config file", State: "locked_by_operator", Kind: "int"},
+	{Key: "harness.claude.lang", Value: "C.UTF-8", Source: "overlay", State: "restart_needed", Kind: "text"},
+	{Key: "token.expires", Value: "", Source: "default", State: "changeable", Kind: "a kind not known"},
+}
+
+func skPage(t *testing.T, o Options, lang string) string {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, settingsKeysRoute, nil)
+	req.Header.Set(operatorHeader, "ada")
+	if lang != "" {
+		req.Header.Set(langHeader, lang)
+	}
+	rec := httptest.NewRecorder()
+	NewHandlerOptions(&fakeSource{}, nil, o).ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("status %d", rec.Code)
+	}
+	return rec.Body.String()
+}
+
+func changeOn() bool { return true }
+
+func TestEachFreeSettingIsSaidInPlainWordsAndOnlyAChangeableOneHasAChange(t *testing.T) {
+	b := skPage(t, Options{SettingsList: fakeSettingsList{skRows}, SettingsChangeOn: changeOn}, "")
+	for _, w := range []string{
+		`<span class="sname">Seconds without progress before a run is called stalled</span><span class="sval">120</span>`, `<code>liveness.no_progress_s</code>`,
+		`<span class="sname">Cirak changes nothing</span><span class="sval">Off</span>`, `<span class="sval">a, b</span>`, `&lt;b&gt;m&lt;/b&gt;`,
+		"Can be changed here. Comes from: Cirak&#39;s default.", "Comes from: the settings file.", "Comes from: a change in the console.", "Set where Cirak is started. Comes from: where Cirak is started.",
+		"Locked by the operator.", "Changed, waits for a restart.",
+		`data-key="liveness.no_progress_s" data-kind="int"`, `type="number" step="1" inputmode="numeric" value="120"`,
+		`data-key="server.read_only" data-kind="bool"`, `<option value="0" selected>Off</option>`,
+		`data-key="doctor.acknowledge" data-kind="list"`, ">a\nb</textarea>",
+		`data-key="harness.claude.model" data-kind="text"`, `type="text" maxlength="1024" value="&lt;b&gt;m&lt;/b&gt;"`,
+		"Turning it off opens more, so that needs a second yes.", "It takes effect when Cirak starts again. Nothing stops now.", "If Cirak does not start with it, the old setting comes back by itself.",
+		`<script src="/dashboard-settings.js"></script>`, `id="sk-words" hidden data-words="`,
+		`<a href="/settings/keys" aria-current="page">Cirak&#39;s settings</a>`,
+	} {
+		if !strings.Contains(b, w) {
+			t.Errorf("the page lacks %q", w)
+		}
+	}
+	for _, not := range []string{`data-key="liveness.tool_long_s"`, `data-key="liveness.monitor_max_s"`, `data-key="harness.claude.lang"`, `data-key="token.expires"`, "<b>m</b>", `class="wrap" lang=`} {
+		if strings.Contains(b, not) {
+			t.Errorf("the page has %q", not)
+		}
+	}
+	if n := strings.Count(b, `<form class="skform"`); n != 4 {
+		t.Errorf("%d forms, want the four changeable rows of a known kind", n)
+	}
+	if strings.Count(b, "opens more") != 1 {
+		t.Error("a key without a direction says it opens more")
+	}
+}
+
+func TestWithoutTheSettingsSocketTheListOnlyReads(t *testing.T) {
+	for name, on := range map[string]func() bool{"no seam": nil, "off": func() bool { return false }} {
+		b := skPage(t, Options{SettingsList: fakeSettingsList{skRows}, SettingsChangeOn: on}, "")
+		if strings.Contains(b, "<form") || strings.Contains(b, "dashboard-settings.js") || strings.Contains(b, "<button") || strings.Contains(b, "sk-words") || !strings.Contains(b, "Can be changed here") {
+			t.Errorf("%s: the list carries a change", name)
+		}
+	}
+}
+
+func TestTheSettingsPageAndItsChangeSpeakTurkish(t *testing.T) {
+	b := skPage(t, Options{SettingsList: fakeSettingsList{skRows}, SettingsChangeOn: changeOn}, "tr")
+	for _, w := range []string{`<html lang="tr">`, "Değiştir", "İlerleme olmadan geçen saniye", "Kapalı", "Cirak yeniden başladığında geçerli olur.", "Cirak&#39;ın varsayılanı",
+		`<a href="/settings/keys" aria-current="page">Cirak&#39;ın ayarları</a>`, "Kaydet"} {
+		if !strings.Contains(b, w) {
+			t.Errorf("the Turkish page lacks %q", w)
+		}
+	}
+	for _, en := range []string{"Change", "Save", "Seconds without", "takes effect", "Comes from"} {
+		if strings.Contains(b, en) {
+			t.Errorf("English %q on the Turkish page", en)
+		}
+	}
+	words := skWords(t, b)
+	if words["r.second_yes_needed"] == "" || strings.Contains(words["r.second_yes_needed"], "sign in") || words["saved"] == "" {
+		t.Errorf("the script's words are not Turkish: %v", words)
+	}
+}
+
+var skWordsAttr = regexp.MustCompile(`data-words="([^"]*)"`)
+
+func skWords(t *testing.T, b string) map[string]string {
+	t.Helper()
+	m := skWordsAttr.FindStringSubmatch(b)
+	if m == nil {
+		t.Fatal("no words")
+	}
+	var w map[string]string
+	if err := json.Unmarshal([]byte(html.UnescapeString(m[1])), &w); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func TestTheScriptHasASentenceForEveryClosedRefusalAndTheSecondYesSaysWhatToSetUp(t *testing.T) {
+	w := skWords(t, skPage(t, Options{SettingsList: fakeSettingsList{skRows}, SettingsChangeOn: changeOn}, ""))
+	for _, code := range SettingsRefusalWords() {
+		if w["r."+code] == "" {
+			t.Errorf("no sentence for %s", code)
+		}
+	}
+	for _, k := range []string{"saving", "saved", "nothing", "network", "unreachable", "refused"} {
+		if w[k] == "" {
+			t.Errorf("no word %s", k)
+		}
+	}
+	if !strings.Contains(w["refused"], "{0}") || !strings.Contains(w["r.second_yes_needed"], "sign in once more") || !strings.Contains(w["r.second_yes_needed"], "settings file") {
+		t.Errorf("%v", w)
+	}
+	if len(SettingsRefusalWords()) != 12 {
+		t.Errorf("%d refusals: the Changer's eleven and the gate's body", len(SettingsRefusalWords()))
+	}
+}
+
+func TestTheMenuAndTheSettingsListLeadToTheSettings(t *testing.T) {
+	o := Options{SettingsList: fakeSettingsList{skRows}, SettingsChangeOn: changeOn}
+	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
+	req.Header.Set(operatorHeader, "ada")
+	rec := httptest.NewRecorder()
+	NewHandlerOptions(&fakeSource{}, nil, o).ServeHTTP(rec, req)
+	b := rec.Body.String()
+	if !strings.Contains(b, `<a href="/settings/keys">Cirak&#39;s settings</a>`) || !strings.Contains(b, `<li id="set-keys"><a class="srow" href="/settings/keys"><span class="sname">Cirak&#39;s settings</span><span class="sval">4 can be changed</span>`) {
+		t.Errorf("the settings page does not lead to the settings: %s", b)
+	}
+	o.SettingsChangeOn = nil
+	rec = httptest.NewRecorder()
+	NewHandlerOptions(&fakeSource{}, nil, o).ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), `<span class="sval">Shown, not changed here</span>`) {
+		t.Error("without the socket the row says something else than that they are shown")
+	}
+	rec = httptest.NewRecorder()
+	NewHandlerOptions(&fakeSource{}, nil, Options{}).ServeHTTP(rec, req)
+	if strings.Contains(rec.Body.String(), "/settings/keys") {
+		t.Error("a Bridge without the list leads to it")
+	}
+}
+
+func TestEveryWordOfTheSettingsIsInBothLanguages(t *testing.T) {
+	for _, key := range []string{"skeys.change", "skeys.newvalue", "skeys.when", "skeys.putback", "skeys.save", "skeys.on", "skeys.off", "skeys.unset", "skeys.oneperline", "side.keys"} {
+		for _, l := range i18n.Languages {
+			if l.T(key) == key {
+				t.Errorf("%s has no %s", l, key)
+			}
+		}
+	}
+	if i18n.EN.T("skeys.change") == i18n.TR.T("skeys.change") {
+		t.Error("the Change is not said in Turkish")
+	}
+}

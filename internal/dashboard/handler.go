@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/dashboard-remove.js assets/dashboard-publish-key.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg
+//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/dashboard-remove.js assets/dashboard-publish-key.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg assets/dashboard-settings.js
 var assets embed.FS
 
 // The script files (ADR-023 A1.6, D34): a shared core that every page loads and one script per page kind, loaded
@@ -67,6 +67,9 @@ const (
 	// scriptRemove (PROJECT-REMOVE, D219 (8)) is the script of the page that takes a project off the list: one POST of `{}`, textContent only. A cap of its own (4 KiB, maxRemoveBytes in the tests)
 	// outside the D94 sum; the page loads it only when its button is there.
 	scriptRemove = "dashboard-remove.js"
+	// scriptSettings (SETTINGS-S5, task #2941) is the script of the Change of a setting: one POST of {"key","value"}, textContent only, the words the page's own (its language). A cap of its own
+	// (4 KiB, maxSettingsBytes in the tests) outside the D94 sum; the page loads it only when a Change is on it.
+	scriptSettings = "dashboard-settings.js"
 )
 
 // scriptFiles lists the four dashboard*.js scripts, in the order a page loads them at the end of its body.
@@ -74,7 +77,7 @@ var scriptFiles = []string{scriptCore, scriptList, scriptDetail, scriptAudit}
 
 // allScripts is every script the server serves: the four above, then theme.js. Every route, every cap and every
 // scan of the scripts runs over this one table.
-var allScripts = append(append([]string{}, scriptFiles...), scriptTheme, scriptExtensions, scriptTranscript, scriptProfiles, scriptConnections, scriptWorkspaces, scriptProjects, scriptWsActions, scriptPublish, scriptSignin, scriptAgents, scriptTime, scriptMerge, scriptArchived, scriptRemove, scriptPublishKey)
+var allScripts = append(append([]string{}, scriptFiles...), scriptTheme, scriptExtensions, scriptTranscript, scriptProfiles, scriptConnections, scriptWorkspaces, scriptProjects, scriptWsActions, scriptPublish, scriptSignin, scriptAgents, scriptTime, scriptMerge, scriptArchived, scriptRemove, scriptPublishKey, scriptSettings)
 
 // contentSecurityPolicy is the ADR-023 section 3 policy, verbatim.
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
@@ -211,6 +214,8 @@ type Options struct {
 	Signin LoginPageSource
 	// SettingsList is the read-only list of the settings that can be changed without a second yes (SETTINGS-S4). Nil: the route answers 404. It carries no write method.
 	SettingsList SettingsListSource
+	// SettingsChangeOn says the Bridge's settings socket is open (SETTINGS-S5, task #2941): then a setting the list calls changeable has a Change on the page. Nil, or false: the list only reads.
+	SettingsChangeOn func() bool
 	// Archives is the read-only reader of the archived agents and their download (ARCHIVE-DOWNLOAD, D213). Nil: the routes answer 404. It carries no write method.
 	Archives ArchivesSource
 	// Machines is the read-only reader of the machine pages (CONSOLE-MACHINES; the second-machine slice fills it). Nil: both routes answer 404 and Settings has no Machines row. It carries no write method.

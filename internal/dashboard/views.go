@@ -453,6 +453,8 @@ type dash struct {
 	archives     ArchivesSource // ARCHIVE-DOWNLOAD: nil when not wired
 	// workerAdd is the add-worker page's reader (nil: not enabled).
 	workerAdd WorkerAddSource
+	// settingsChangeOn says the settings socket is open (SETTINGS-S5); nil: it is not.
+	settingsChangeOn func() bool
 }
 
 func newDash(src Source, opts Options) *dash {
@@ -465,7 +467,7 @@ func newDash(src Source, opts Options) *dash {
 		now = time.Now
 	}
 	return &dash{src: src, audit: opts.Audit, red: red, cache: newDiffCache(opts.Now), now: now, mod: map[string]modStamp{}, label: opts.Label, codeToStarter: opts.CodeToStarter,
-		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink, wsCodeLink: opts.WorkspaceCodeLink, sessionLink: opts.SessionLink, archives: opts.Archives, dataNotice: opts.DataNotice, agents: agentIndex(opts.AgentWorkspaces), extensions: opts.Extensions, workerAdd: opts.WorkerAdd, workspaces: opts.Workspaces, projects: opts.Projects, history: opts.History, signin: opts.Signin, settingsList: opts.SettingsList, machines: opts.Machines, profiles: opts.Profiles}
+		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink, wsCodeLink: opts.WorkspaceCodeLink, sessionLink: opts.SessionLink, archives: opts.Archives, dataNotice: opts.DataNotice, agents: agentIndex(opts.AgentWorkspaces), extensions: opts.Extensions, workerAdd: opts.WorkerAdd, workspaces: opts.Workspaces, projects: opts.Projects, history: opts.History, signin: opts.Signin, settingsList: opts.SettingsList, settingsChangeOn: opts.SettingsChangeOn, machines: opts.Machines, profiles: opts.Profiles}
 }
 
 // Scripts returns the script files of this page, in load order (ADR-023 A1.6, D34): the core on every page, then

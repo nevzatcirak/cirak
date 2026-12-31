@@ -81,6 +81,10 @@ const (
 	tmplWorkspaceArchiveAgent = "/workspaces/{id}/agents/{agent}/archive"
 	// tmplArchivedDelete is ARCHIVE-DELETE's (task #2723, D214): delete ONE archived export, proxied ONLY to console.workspaces_socket, the body exactly {"confirm":"<the archive's id>"}. The id is 12 hex digits and the only name in the request.
 	tmplArchivedDelete = "/archived/{id}/delete"
+	// tmplSettingsChange is SETTINGS-S5's (task #2941, D200, D202): one setting of the free class to one value, proxied ONLY to console.settings_socket. The body is exactly
+	// {"key":"<the key>","value":<a boolean, an integer, a text or a list of texts>}, rebuilt from those two fields; the Bridge's Changer decides everything else (the closed list, the class,
+	// the pin, the lock, a change that widens) and writes the values on its own audit line. The gate's line names the key, never a value.
+	tmplSettingsChange = "/settings/change"
 
 	// HeaderAction is the custom header every POST must carry, exactly once, with the value 1.
 	HeaderAction = "X-Cirak-Console-Action"
@@ -101,7 +105,7 @@ const (
 func WriteTemplates() []string {
 	return []string{tmplRegister, tmplOnboard, tmplLimits, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop,
 		tmplWorkspaceClearCache, tmplWorkspaceRemove, tmplWorkspaceStopAnyway, tmplPublishToken, tmplPublishSwitch, tmplPublishProject, tmplPublishForget,
-		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink, tmplLoginSettings, tmplWorkspaceArchiveAgent, tmplPublishMerge, tmplCloneKey, tmplArchivedDelete, tmplRemove, tmplPublishKey}
+		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink, tmplLoginSettings, tmplWorkspaceArchiveAgent, tmplPublishMerge, tmplCloneKey, tmplArchivedDelete, tmplRemove, tmplPublishKey, tmplSettingsChange}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -118,6 +122,8 @@ type ProjectAudit struct {
 	Profile, Secret, Action string
 	// Names is the count of extension names the approval wrote (outcome accepted only; the Bridge's answer carries it).
 	Names int
+	// Setting is the validated key of a settings change (SETTINGS-S5); its old and new value are on the Bridge's settings line only (D202 DQ-SETTINGS-5).
+	Setting string
 }
 
 func slogProjectAudit(a ProjectAudit) {
@@ -125,7 +131,7 @@ func slogProjectAudit(a ProjectAudit) {
 	if a.Event == "worker_extensions_approve" && a.Outcome == "accepted" {
 		attrs = append(attrs, "names", a.Names)
 	}
-	for _, kv := range [][2]string{{"project", a.Project}, {"worker", a.Worker}, {"workspace", a.Workspace}, {"profile", a.Profile}, {"secret", a.Secret}, {"action", a.Action}, {"error_code", a.Code}, {"reason", a.Reason}} {
+	for _, kv := range [][2]string{{"project", a.Project}, {"setting", a.Setting}, {"worker", a.Worker}, {"workspace", a.Workspace}, {"profile", a.Profile}, {"secret", a.Secret}, {"action", a.Action}, {"error_code", a.Code}, {"reason", a.Reason}} {
 		if kv[1] != "" {
 			attrs = append(attrs, kv[0], kv[1])
 		}
@@ -144,6 +150,7 @@ type writeTarget struct {
 	agent                       string // AGENT-ARCHIVE: the agent of tmplWorkspaceArchiveAgent, of the closed name shape
 	rem                         bool   // PROJECT-REMOVE: the projects socket; the answer is rebuilt
 	login                       bool   // a login template: the login socket (LOGIN-L2b-2)
+	set                         bool   // the settings template: the settings socket (SETTINGS-S5)
 	secret                      string
 }
 
@@ -167,6 +174,8 @@ func matchWrite(raw string) (writeTarget, bool) {
 		return writeTarget{path: p, template: tmplCloneKey, event: "clone_key", query: hasQuery, pub: true}, true
 	case tmplPublishSwitch:
 		return writeTarget{path: p, template: tmplPublishSwitch, event: "publish_switch", query: hasQuery, pub: true}, true
+	case tmplSettingsChange:
+		return writeTarget{path: p, template: tmplSettingsChange, event: "settings_change", query: hasQuery, set: true}, true
 	}
 	if rest, ok := strings.CutPrefix(p, profilesPrefix); ok {
 		name, tail, hasTail := strings.Cut(rest, "/")
@@ -262,7 +271,7 @@ func matchWrite(raw string) (writeTarget, bool) {
 
 // writeOn reports whether any write template is on.
 func (g *Gate) writeOn() bool {
-	return g.writeRT != nil || g.extRT != nil || g.profRT != nil || g.workRT != nil || g.wspRT != nil || g.logRT != nil
+	return g.writeRT != nil || g.extRT != nil || g.profRT != nil || g.workRT != nil || g.wspRT != nil || g.logRT != nil || g.setRT != nil
 }
 
 // rtFor is the round tripper of one template: the projects socket for the two project templates, the extensions socket for the approval; nil when that
@@ -282,6 +291,9 @@ func (g *Gate) rtFor(wt writeTarget) http.RoundTripper {
 	}
 	if wt.login {
 		return g.logRT
+	}
+	if wt.set {
+		return g.setRT
 	}
 	return g.writeRT
 }
@@ -428,6 +440,9 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 	if wt.prof {
 		a.Action = profileAction(wt, buf.Bytes())
 	}
+	if wt.set {
+		a.Setting, a.Action, name = name, "change", "" // the key, of the closed shape; never a project
+	}
 	if name != "" && !wt.ext && !wt.add && !wt.prof {
 		a.Project = name
 	}
@@ -453,6 +468,9 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 // canonicalBody decodes the body with the projects package's own strict decoders and re-encodes it: the bytes the socket receives are the validated fields,
 // in a fixed order, and nothing else the client sent.
 func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok bool) {
+	if wt.set {
+		return decodeSettingsChange(raw)
+	}
 	if wt.login && wt.template == tmplLoginSettings {
 		sb, ok := DecodeLoginSettings(raw)
 		return EncodeLoginSettings(sb), "", ok
@@ -718,6 +736,9 @@ func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt write
 	}
 	if wt.rem {
 		answer = cleanRemoveAnswer(resp.StatusCode, answer)
+	}
+	if wt.set {
+		answer = cleanSettingsAnswer(resp.StatusCode, answer)
 	}
 	if wt.wsp || wt.pub {
 		// a publishing answer is rebuilt the same way: `{}` for a success, only the closed code and reason for a refusal; nothing the socket said beyond that reaches the browser (a token form must never echo)

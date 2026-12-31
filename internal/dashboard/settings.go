@@ -256,6 +256,16 @@ func (d *dash) settingsHandler() http.Handler {
 		if d.workerAdd != nil {
 			v.Rows = append(v.Rows, settingsRow{ID: "set-workers", Name: "Workers", Value: "Add one", Href: workerAddPath})
 		}
+		if d.settingsList != nil { // SETTINGS-S5: Cirak's own settings; the words of this list are still English (LANG-2a converts it), as its other rows are
+			val := "Shown, not changed here"
+			if d.changeOn() {
+				val = "None can be changed now"
+				if n := countChangeable(d.settingsList.SettingsRows(ctx)); n > 0 {
+					val = strconv.Itoa(n) + " can be changed"
+				}
+			}
+			v.Rows = append(v.Rows, settingsRow{ID: "set-keys", Name: "Cirak's settings", Value: val, Href: settingsKeysRoute})
+		}
 		// Machines are left out until the command works on this Bridge (CONSOLE-LIVE-27, item 3). CONSOLE-FIT-5: a row has a real value or is not there. Connected chats have no reader
 		// yet, so their row is away; Server health is shown only when the Bridge's own reading was made.
 		if hw := d.healthWord(ctx); healthRead(hw) {

@@ -121,6 +121,11 @@ type Options struct {
 	LoginSocketPath string
 	// LoginTransport is the round tripper of those templates (a test seam).
 	LoginTransport http.RoundTripper
+	// SettingsSocketPath is the Bridge's settings socket (console.settings_socket, SETTINGS-S5, task #2941). Setting it, or SettingsTransport, turns the one settings POST template on; it is never
+	// another write socket.
+	SettingsSocketPath string
+	// SettingsTransport is the round tripper of that template (a test seam).
+	SettingsTransport http.RoundTripper
 	// ProjectAudit receives one record per write-surface request (event project_register or project_onboard). Nil uses the process slog logger.
 	ProjectAudit func(ProjectAudit)
 	// Code turns the per-workspace code-server surface on (ADR-031 amendment, ADR-038 A1 CS1). nil leaves the gate as it was.
@@ -152,6 +157,8 @@ type Gate struct {
 	profRT http.RoundTripper
 	// logRT is the login socket's round tripper; nil means the four login templates are off (LOGIN-L2b-2).
 	logRT http.RoundTripper
+	// setRT is the settings socket's round tripper; nil means the settings template is off (SETTINGS-S5).
+	setRT http.RoundTripper
 	// workRT is the add-worker socket's round tripper; nil means the add template is off (D91, task #1448).
 	workRT http.RoundTripper
 	// wspRT is the workspaces socket's round tripper; nil means the two workspace templates are off (ADR-038 A6 TF1c).
@@ -283,7 +290,16 @@ func NewGate(o Options) (*Gate, error) {
 		}
 		g.logRT = socketTransport(o.LoginSocketPath)
 	}
-	if g.writeRT != nil || g.extRT != nil || g.profRT != nil || g.workRT != nil || g.wspRT != nil || g.logRT != nil {
+	switch {
+	case o.SettingsTransport != nil:
+		g.setRT = o.SettingsTransport
+	case o.SettingsSocketPath != "":
+		if !strings.HasPrefix(o.SettingsSocketPath, "/") {
+			return nil, errors.New("console.settings_socket must be an absolute path")
+		}
+		g.setRT = socketTransport(o.SettingsSocketPath)
+	}
+	if g.writeOn() {
 		g.projectAudit = o.ProjectAudit
 		if g.projectAudit == nil {
 			g.projectAudit = slogProjectAudit
