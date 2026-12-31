@@ -372,6 +372,10 @@ func (m *Manager) dormantAct(ctx context.Context, id workspace.ID, r workspace.R
 			case errors.Is(err, ErrOverBound):
 				return "export_over_bound", 0, 0 // the workspace stays stopped, never dormant
 			case err != nil:
+				var we *workspace.Error
+				if errors.As(err, &we) && ExportFailedReason(we.Reason) {
+					return we.Reason, 0, 0 // the part that failed: the journal line and the person's words say it (FIX-NO-REPO-REMOVE, #2812)
+				}
 				return "export_failed", 0, 0
 			}
 			if _, err := Verify(res.Dir, res.Manifest); err != nil {

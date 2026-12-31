@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"context"
+
 	"github.com/nevzatcirak/cirak/internal/access"
 	"github.com/nevzatcirak/cirak/internal/projects"
 )
@@ -42,6 +44,10 @@ type ProjectView struct {
 	CreatedAt         string   `json:"created_at"`
 	// Steps is the state of each harness after the clone (ADR-033 S3), closed words only; absent before the first step.
 	Steps map[string]string `json:"steps,omitempty"`
+	// CanPublish and PublishWhy (PUBLISH-WHY-EARLY, #2775): whether a publication of this project would not be refused for a reason of the person's or the credential's, and every word that stops it, with its
+	// sentence and the console's page. Read without contacting GitHub: can_publish is absent when it would need the repository's visibility and that is not known, and when the Bridge cannot say.
+	CanPublish *bool           `json:"can_publish,omitempty"`
+	PublishWhy []PublishReason `json:"publish_why,omitempty"`
 }
 
 // ProjectsOutput is the list_projects result.
@@ -52,10 +58,11 @@ type ProjectsOutput struct {
 }
 
 const listProjectsDescription = "List the projects registered with this Bridge (name, <org>/<repo>, harnesses, trust_instructions, state, created_at), sorted by name. " +
+	"Each project says can_publish and publish_why (the words that stop publish_branch now, each with its sentence and the console page), told from what the Bridge already knows: can_publish is absent when it would need GitHub (the repository's visibility) and that is not known; create_session asks. " +
 	"Read-only: it clones nothing, contacts no network and reads no credential, and it lists no session (a project's sessions are listed by list_sessions and the catalog). " +
 	"The organisation allowlist, the clone root and the credential file are operator configuration and are never shown."
 
-func (s *Server) listProjects() ProjectsOutput {
+func (s *Server) listProjects(ctx context.Context) ProjectsOutput {
 	out := ProjectsOutput{Projects: []ProjectView{}}
 	if s.Projects == nil || s.Projects.Registry == nil {
 		return out
@@ -66,8 +73,19 @@ func (s *Server) listProjects() ProjectsOutput {
 		if !access.Visible(person, e.Owner, access.RowSeeState) { // ADR-044: a list holds what the table lets the person see
 			continue
 		}
-		out.Projects = append(out.Projects, ProjectView{Name: e.Name, Remote: e.Remote, Harnesses: append([]string{}, e.Harnesses...),
-			TrustInstructions: e.TrustInstructions, State: e.State, CreatedAt: e.CreatedAt, Steps: closedSteps(e.Steps)})
+		v := ProjectView{Name: e.Name, Remote: e.Remote, Harnesses: append([]string{}, e.Harnesses...),
+			TrustInstructions: e.TrustInstructions, State: e.State, CreatedAt: e.CreatedAt, Steps: closedSteps(e.Steps)}
+		if why, unsure, ok := s.publishWhysOf(ctx, e.Name, true); ok {
+			v.PublishWhy = why
+			if len(why) > 0 {
+				no := false
+				v.CanPublish = &no
+			} else if !unsure {
+				yes := true
+				v.CanPublish = &yes
+			}
+		}
+		out.Projects = append(out.Projects, v)
 	}
 	out.Count = len(out.Projects)
 	return out

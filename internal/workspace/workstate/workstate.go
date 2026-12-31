@@ -44,7 +44,8 @@ const (
 type Files struct {
 	Known bool     `json:"known"`
 	Count int      `json:"count"`           // the number of files; MaxCount at most
-	Many  bool     `json:"many"`            // there are more than MaxCount, or the answer was cut
+	Many  bool     `json:"many"`            // there are more than MaxCount
+	Cut   bool     `json:"cut"`             // the answer was cut at its bound: the number is not known, only that there are many
 	Names []string `json:"names,omitempty"` // the first MaxNames, cleaned
 }
 
@@ -89,12 +90,12 @@ func Clean(s string, max int) string {
 	return out
 }
 
-// ParseStatus reads `git status --porcelain=v1 -z --untracked-files=normal --no-renames`: "XY path" entries ended by NUL. over says the output was cut at the bound, so the count is "many".
+// ParseStatus reads `git status --porcelain=v1 -z --untracked-files=all --no-renames`: "XY path" entries ended by NUL. over says the output was cut at the bound: Cut, the count is only what was read.
 func ParseStatus(out []byte, over bool) Files {
 	f := Files{Known: true}
 	if over {
 		out = out[:lastNUL(out)]
-		f.Many = true
+		f.Cut = true
 	}
 	for _, e := range strings.Split(string(out), "\x00") {
 		if len(e) < 4 || e[2] != ' ' {
@@ -191,19 +192,24 @@ func (w Work) FilesSentence() string {
 		return "A rebase is in progress; the files are not counted."
 	case !w.Files.Known:
 		return "Not known"
-	case w.Files.Count == 0 && !w.Files.Many:
+	case w.Files.Count == 0 && !w.Files.Many && !w.Files.Cut:
 		return "Everything is committed."
 	}
-	n := number(w.Files.Count, w.Files.Many)
-	s := n + plural(w.Files.Count, " file is", " files are") + " not committed"
-	if w.Files.Many {
-		s = n + " files are not committed"
+	many := w.Files.Many || w.Files.Cut
+	var s string
+	switch {
+	case w.Files.Cut: // the answer was cut: no number is known, so none is said (FIX-2809 P2-3)
+		s = "many files are not committed"
+	case w.Files.Many:
+		s = number(w.Files.Count, true) + " files are not committed"
+	default:
+		s = number(w.Files.Count, false) + plural(w.Files.Count, " file is", " files are") + " not committed"
 	}
 	if len(w.Files.Names) > 0 {
 		s += ": " + strings.Join(w.Files.Names, ", ")
-		if more := w.Files.Count - len(w.Files.Names); more > 0 && !w.Files.Many {
+		if more := w.Files.Count - len(w.Files.Names); more > 0 && !many {
 			s += " and " + strconv.Itoa(more) + " more"
-		} else if w.Files.Many {
+		} else if many {
 			s += " and more"
 		}
 	}
@@ -285,7 +291,7 @@ func Chat(project, agent string, w Work) string {
 	if project == "" || agent == "" || w.Repo != RepoOK || w.Rebase {
 		return ""
 	}
-	if w.Files.Known && (w.Files.Count > 0 || w.Files.Many) {
+	if w.Files.Known && (w.Files.Count > 0 || w.Files.Many || w.Files.Cut) {
 		return "In " + project + ", ask " + agent + " to commit its changes."
 	}
 	if (w.Pub == PubNever && !w.NoCommit && w.Commits.Known && (w.Commits.Count > 0 || w.Commits.Many)) || w.Pub == PubAhead {

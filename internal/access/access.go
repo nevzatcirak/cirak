@@ -43,42 +43,44 @@ type Row string
 
 // The rows of the table.
 const (
-	RowSeeState        Row = "see: state"
-	RowSeeJob          Row = "see: job"
-	RowSeeConversation Row = "see: conversation"
-	RowSeeChanges      Row = "see: changes"
-	RowSeeResults      Row = "see: results"
-	RowSeeSecrets      Row = "see: secrets"
-	RowSeeLimits       Row = "see: limits"
-	RowSeeMachines     Row = "see: machines"
-	RowActStop         Row = "act: stop an agent"
-	RowActSend         Row = "act: send a message to an agent"
-	RowActMerge        Row = "act: merge"
-	RowActStart        Row = "act: start an agent"
-	RowActSetShare     Row = "act: set a person's share of the server"
-	RowActWhoManages   Row = "act: change who manages whom"
+	RowSeeState         Row = "see: state"
+	RowSeeJob           Row = "see: job"
+	RowSeeConversation  Row = "see: conversation"
+	RowSeeChanges       Row = "see: changes"
+	RowSeeResults       Row = "see: results"
+	RowSeeSecrets       Row = "see: secrets"
+	RowSeeLimits        Row = "see: limits"
+	RowSeeMachines      Row = "see: machines"
+	RowActStop          Row = "act: stop an agent"
+	RowActSend          Row = "act: send a message to an agent"
+	RowActMerge         Row = "act: merge"
+	RowActStart         Row = "act: start an agent"
+	RowActRemoveProject Row = "act: remove a project" // PROJECT-REMOVE (D230 (2)): a row of its own, the owner's yes as removing a workspace
+	RowActSetShare      Row = "act: set a person's share of the server"
+	RowActWhoManages    Row = "act: change who manages whom"
 )
 
 // Rows are all the rows, in the record's order.
 var Rows = []Row{RowSeeState, RowSeeJob, RowSeeConversation, RowSeeChanges, RowSeeResults, RowSeeSecrets, RowSeeLimits, RowSeeMachines,
-	RowActStop, RowActSend, RowActMerge, RowActStart, RowActSetShare, RowActWhoManages}
+	RowActStop, RowActSend, RowActMerge, RowActStart, RowActRemoveProject, RowActSetShare, RowActWhoManages}
 
 // table is [owner, manager, administrator, anyone] per row: the table of the record, cell for cell (access_test.go parses the record and compares).
 var table = map[Row][4]Verdict{
-	RowSeeState:        {Yes, Yes, Yes, No},
-	RowSeeJob:          {Yes, Yes, Yes, No},
-	RowSeeConversation: {Yes, Logged, Logged, No},
-	RowSeeChanges:      {Yes, Logged, Logged, No},
-	RowSeeResults:      {Yes, Yes, Yes, No},
-	RowSeeSecrets:      {Write, No, No, No},
-	RowSeeLimits:       {Yes, Yes, Yes, No},
-	RowSeeMachines:     {Yes, No, Yes, No},
-	RowActStop:         {Yes, No, Logged, No},
-	RowActSend:         {Yes, No, No, No},
-	RowActMerge:        {Yes, No, No, No},
-	RowActStart:        {Yes, No, No, No},
-	RowActSetShare:     {No, No, Yes, No},
-	RowActWhoManages:   {No, No, No, No},
+	RowSeeState:         {Yes, Yes, Yes, No},
+	RowSeeJob:           {Yes, Yes, Yes, No},
+	RowSeeConversation:  {Yes, Logged, Logged, No},
+	RowSeeChanges:       {Yes, Logged, Logged, No},
+	RowSeeResults:       {Yes, Yes, Yes, No},
+	RowSeeSecrets:       {Write, No, No, No},
+	RowSeeLimits:        {Yes, Yes, Yes, No},
+	RowSeeMachines:      {Yes, No, Yes, No},
+	RowActStop:          {Yes, No, Logged, No},
+	RowActSend:          {Yes, No, No, No},
+	RowActMerge:         {Yes, No, No, No},
+	RowActStart:         {Yes, No, No, No},
+	RowActRemoveProject: {Yes, No, No, No},
+	RowActSetShare:      {No, No, Yes, No},
+	RowActWhoManages:    {No, No, No, No},
 }
 
 // Allow is the table: what a relation may do on a row. A row or a relation it does not know is No.

@@ -86,11 +86,14 @@ func exportAgentUnder(work, scratch, agent string, max int64, git string, o Opti
 	case nested:
 		return bundleExit(o, ExitAgentNested, "the agent's tree holds a repository of its own (its work would not be kept)")
 	}
-	return exportRepoList(scratch, []exportRepo{{dir: filepath.Join(work, agent), prefix: agent + ".", refs: true}}, max, git, o)
+	return exportRepoList(scratch, []exportRepo{{dir: filepath.Join(work, agent), prefix: agent + ".", refs: true}}, max, git, o, "")
 }
 
 // maxNestedWalk bounds the entries nestedRepo looks at; one more refuses the export (never a tree left half looked at).
 const maxNestedWalk = 2_000_000
+
+// looseWalkBound bounds the entries exportLooseFiles looks at (a variable only so that a test can reach it: FIX-2815, A's P3-1 of #2826); one more refuses the export.
+var looseWalkBound = maxNestedWalk
 
 // nestedRepo says whether the tree of top (a directory of root) holds an entry named .git anywhere below its own top level: a nested repository or a linked worktree, whose commits and
 // files the agent's export (which never looks inside one, --ignore-submodules=all) would not keep. Its own .git directory is not walked. No link is followed.
@@ -139,13 +142,24 @@ func exportUnder(work, scratch string, max int64, git string, o Options) int {
 	if err != nil {
 		return exportFailed(o, "the work tree cannot be read")
 	}
-	return exportRepoList(scratch, repos, max, git, o)
+	loose := work
+	if len(repos) == 1 && repos[0].dir == work {
+		loose = "" // layout 1: /work is the one repository, its untracked files are its own (untracked.tar)
+	}
+	return exportRepoList(scratch, repos, max, git, o, loose)
 }
 
-// exportRepoList writes the files of each repository of repos and the two lists: the core of exportUnder and of exportAgentUnder.
-func exportRepoList(scratch string, repos []exportRepo, max int64, git string, o Options) int {
+// exportRepoList writes the files of each repository of repos and the lists: the core of exportUnder and of exportAgentUnder. looseFrom is the work tree whose files that no repository holds
+// are kept too (FIX-NO-REPO-REMOVE, #2812): "" for the export of one agent, which keeps that agent's repository alone. With no repository at all (repos empty) the work tree is exported as
+// files and the layout says so.
+func exportRepoList(scratch string, repos []exportRepo, max int64, git string, o Options, looseFrom string) int {
 	budget := max // FIX-2082 (P3-2 of #2065): max bounds the scratch directory as a whole, not each file of each repository
 	total, names := 0, ""
+	say := func(why string) {
+		if o.Stderr != nil {
+			_, _ = io.WriteString(o.Stderr, "cirak-ws-run: export failed: "+why+"\n")
+		}
+	}
 	for _, r := range repos {
 		g := &exportGit{git: git, work: r.dir, prefix: r.prefix, budget: &budget}
 		n, err := g.run(scratch, max)
@@ -169,14 +183,37 @@ func exportRepoList(scratch string, repos []exportRepo, max int64, git string, o
 				}
 				return ExitExportOverBound
 			}
-			return exportFailed(o, "a step failed")
+			say("repository: a step failed")
+			return ExitExportRepo
 		}
 		total += n
 		if r.prefix != "" {
 			names += strings.TrimSuffix(r.prefix, ".") + "\n"
 		}
 	}
-	for _, f := range []struct{ name, text string }{{ExportStashes, strconv.Itoa(total) + "\n"}, {ExportRepos, names}} {
+	noRepo := len(repos) == 0
+	if looseFrom != "" {
+		skip := map[string]bool{}
+		for _, r := range repos {
+			skip[filepath.Base(r.dir)] = true
+		}
+		err := exportLooseFiles(looseFrom, scratch, skip, max, &budget, noRepo)
+		switch {
+		case errors.Is(err, errExportOver):
+			if o.Stderr != nil {
+				_, _ = io.WriteString(o.Stderr, "cirak-ws-run: export passed its bound (the files of the work tree)\n")
+			}
+			return ExitExportOverBound
+		case err != nil:
+			say("files: a step failed")
+			return ExitExportFiles
+		}
+	}
+	lists := []struct{ name, text string }{{ExportStashes, strconv.Itoa(total) + "\n"}, {ExportRepos, names}}
+	if noRepo {
+		lists = append(lists, struct{ name, text string }{ExportLayout, LayoutNoRepository + "\n"})
+	}
+	for _, f := range lists {
 		if f.name == ExportRepos && names == "" {
 			continue // layout 1: no list
 		}
@@ -188,7 +225,8 @@ func exportRepoList(scratch string, repos []exportRepo, max int64, git string, o
 			}
 		}
 		if err != nil {
-			return exportFailed(o, "a step failed")
+			say("lists: a step failed")
+			return ExitExportLists
 		}
 	}
 	return 0
@@ -206,7 +244,7 @@ const maxExportRepos = 32
 var exportAgentName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 // exportRepos says what the work tree holds: /work itself when it is a repository (layout 1), else every directory of it that is one (layout 2, /work/<agent>, ADR-022 A2 2.1), in name order. A link,
-// a name of another shape and a directory that is not a repository are left out (the untracked files of a layout-2 /work itself are not kept).
+// a name of another shape and a directory that is not a repository are not repositories here.
 func exportRepos(work string) ([]exportRepo, error) {
 	root, err := os.OpenRoot(work)
 	if err != nil {
@@ -236,10 +274,7 @@ func exportRepos(work string) ([]exportRepo, error) {
 		}
 		out = append(out, exportRepo{dir: filepath.Join(work, e.Name()), prefix: e.Name() + "."})
 	}
-	if len(out) == 0 {
-		return []exportRepo{{dir: work}}, nil // nothing found: the old behaviour (git refuses, the export fails)
-	}
-	return out, nil
+	return out, nil // none: a work tree that holds no repository at all; its files are exported as files (FIX-NO-REPO-REMOVE, #2812: it was git refusing, and the export failing)
 }
 
 type exportGit struct {
@@ -429,40 +464,7 @@ func (g *exportGit) untracked(ctx context.Context, scratch string, max int64) er
 			if n == "" {
 				continue
 			}
-			li, err := root.Lstat(n)
-			if err != nil {
-				continue // gone since it was listed
-			}
-			h := &tar.Header{Name: n, Mode: int64(li.Mode().Perm()), ModTime: li.ModTime()}
-			switch {
-			case li.Mode().IsRegular():
-				h.Typeflag, h.Size = tar.TypeReg, li.Size()
-			case li.Mode()&os.ModeSymlink != 0:
-				t, err := root.Readlink(n)
-				if err != nil {
-					continue
-				}
-				h.Typeflag, h.Linkname = tar.TypeSymlink, t
-			default:
-				continue
-			}
-			if err := tw.WriteHeader(h); err != nil {
-				return err
-			}
-			if h.Typeflag != tar.TypeReg {
-				continue
-			}
-			src, err := root.OpenFile(n, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-			if err != nil {
-				return err
-			}
-			if fi, err := src.Stat(); err != nil || !fi.Mode().IsRegular() || fi.Size() != h.Size {
-				_ = src.Close()
-				return errors.New("an untracked file changed while it was read")
-			}
-			_, err = io.Copy(tw, io.LimitReader(src, h.Size))
-			_ = src.Close()
-			if err != nil {
+			if err := tarOne(tw, root, n); err != nil {
 				return err
 			}
 		}
@@ -555,4 +557,115 @@ func newCanaryValue() string {
 		return "" // the canary then cannot pass: an empty value is refused below
 	}
 	return hex.EncodeToString(b)
+}
+
+// tarOne writes one name of a work tree into tw, looked up through root (no link followed): a regular file with its bytes, a link as a link, anything else (a directory, a socket, a pipe) not at all.
+// A name that is gone since it was listed is not an error.
+func tarOne(tw *tar.Writer, root *os.Root, n string) error {
+	li, err := root.Lstat(n)
+	if err != nil {
+		return nil // gone since it was listed
+	}
+	h := &tar.Header{Name: n, Mode: int64(li.Mode().Perm()), ModTime: li.ModTime()}
+	switch {
+	case li.Mode().IsRegular():
+		h.Typeflag, h.Size = tar.TypeReg, li.Size()
+	case li.Mode()&os.ModeSymlink != 0:
+		t, err := root.Readlink(n)
+		if err != nil {
+			return nil
+		}
+		h.Typeflag, h.Linkname = tar.TypeSymlink, t
+	default:
+		return nil
+	}
+	if err := tw.WriteHeader(h); err != nil {
+		return err
+	}
+	if h.Typeflag != tar.TypeReg {
+		return nil
+	}
+	src, err := root.OpenFile(n, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	if fi, err := src.Stat(); err != nil || !fi.Mode().IsRegular() || fi.Size() != h.Size {
+		_ = src.Close()
+		return errors.New("a file changed while it was read")
+	}
+	_, err = io.Copy(tw, io.LimitReader(src, h.Size))
+	_ = src.Close()
+	return err
+}
+
+// exportLooseFiles writes ExportFiles: every regular file and link of the work tree that no repository holds, by its path (a directory a repository was exported from is skipped by its name; no link is
+// followed; a directory, a socket or a pipe is not kept). The bytes count against the same budget as the repositories'. With always false the file is made only when it holds something.
+func exportLooseFiles(work, scratch string, skip map[string]bool, max int64, budget *int64, always bool) error {
+	root, err := os.OpenRoot(work)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var names []string
+	n := 0
+	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if n++; n > looseWalkBound {
+			return errExportOver
+		}
+		if p != "." && skip[p] {
+			return fs.SkipDir
+		}
+		if !d.IsDir() {
+			names = append(names, p)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(names) == 0 && !always {
+		return nil
+	}
+	f, err := newScratchFile(scratch, ExportFiles)
+	if err != nil {
+		return err
+	}
+	room := max
+	if budget != nil {
+		room = *budget
+	}
+	lw := &limitedWriter{w: f, left: room}
+	start := lw.left
+	tw := tar.NewWriter(lw)
+	err = func() error {
+		for _, p := range names {
+			if err := tarOne(tw, root, p); err != nil {
+				return err
+			}
+		}
+		return tw.Close()
+	}()
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if budget != nil {
+		*budget -= start - lw.left
+	}
+	if lw.over {
+		return errExportOver
+	}
+	return err
+}
+
+// ExportTree is `export` over the directories a test names instead of ExportWork and ExportScratch (a test of the Bridge's reader runs the real helper over a real tree with it). The exit code is the
+// command's.
+func ExportTree(work, scratch string, max int64, o Options) int {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		return exportFailed(o, "no git")
+	}
+	return exportUnder(work, scratch, max, git, o)
 }
