@@ -208,6 +208,9 @@ func (d *dash) homeAgents(l i18n.Lang, m ProjectPagesModel, now time.Time) (work
 				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name)}
 				v.FaceSrc, v.Letter = agentFace(a.Name)
 				v.Quiet = cleanJobTitle(a.Title)
+				if notAJob(v.Quiet, a.Branch) {
+					v.Quiet = ""
+				}
 				if v.Quiet == "" {
 					v.Quiet = kindWord(a.Name)
 				}
@@ -412,7 +415,7 @@ func (d *dash) agentDid(a ProjectAgentRow, job string) string {
 		t, _ := d.transcriptText(a.Last.Answer, 4*agentAnswerRunes)
 		for _, l := range strings.Split(t, "\n") {
 			if l = strings.TrimLeft(strings.TrimSpace(l), "#*->` "); l != "" {
-				if pathLike(l) {
+				if notAJob(l, a.Branch) {
 					sawPath = true
 					continue
 				}
@@ -421,7 +424,7 @@ func (d *dash) agentDid(a ProjectAgentRow, job string) string {
 		}
 	}
 	if t := cleanJobTitle(a.Title); t != "" {
-		if !pathLike(t) {
+		if !notAJob(t, a.Branch) {
 			return t
 		}
 		sawPath = true
@@ -430,6 +433,16 @@ func (d *dash) agentDid(a ProjectAgentRow, job string) string {
 		return job
 	}
 	return kindWord(a.Name)
+}
+
+// notAJob says a text is not what an agent is doing: a path ("/work/shannon", RC29-EYES #2813) or the agent's own branch ("cirak/shannon", FIX-REMOVE-PAGE #2949), which is where its work stands,
+// never what it was asked to do. A sentence that holds one is a job; a branch is the agent's own branch, or one word that starts with the Bridge's "cirak/".
+func notAJob(s, branch string) bool {
+	s = strings.TrimSpace(s)
+	if pathLike(s) {
+		return true
+	}
+	return s != "" && !strings.ContainsAny(s, " \t") && ((branch != "" && s == branch) || strings.HasPrefix(s, "cirak/"))
 }
 
 // pathLike is a text that is one file path and nothing else: one word that starts at a root (/, ~/, ./, ../, a drive letter). A sentence that holds a path is not one.
@@ -572,7 +585,7 @@ func homeTable(l i18n.Lang, m ProjectPagesModel, now time.Time, q homeQuery) (ro
 			for _, a := range ws.Agents {
 				r := homeRow{Name: displayName(a.Name), Kind: kindWord(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Project: p.Name, at: a.LastRun}
 				r.FaceSrc, r.Letter = agentFace(a.Name)
-				if t := cleanJobTitle(a.Title); t != "" && !pathLike(t) { // RC29-EYES (#2813) item 3 for the table too: a title that is a path ("/work/shannon") is no job
+				if t := cleanJobTitle(a.Title); t != "" && !notAJob(t, a.Branch) { // RC29-EYES (#2813) item 3 for the table too: a title that is a path ("/work/shannon") is no job
 					r.Job = cutAtWord(t, maxHomeJob)
 				} else {
 					r.Job, r.NoJob = l.T("home.table.nojob"), true
