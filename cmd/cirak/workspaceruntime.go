@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/archives"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -283,6 +285,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 		return nil, fmt.Errorf("workspace.provider docker: %v", err)
 	}
 	giveBackRemovals(p, reg) // FIX-2063: a removal an earlier Bridge left unfinished is given back before anything can start a workspace
+	thawFrozen(p)            // FREEZE (task #2749): a workspace an earlier Bridge paused for a bundle and never thawed goes on before anything can ask for it
 	ens = newWorkspaceEnsurer(p, id, s.StateDir, roots)
 	ens.useTools(p.PrepareTools)            // TOOLCHAIN-3 (ADR-038 A11 slice 2): the first-open installer, after a start and before the first prompt
 	ens.useACL(uint32(uid), p.ContainerUID) // W7-ACL (D103): a session directory it makes must inherit the work directory's list (the Bridge's and the container user's entries)
@@ -505,6 +508,9 @@ func (r *workspaceRuntime) installRemoval(list func(context.Context) ([]claudeco
 		return
 	}
 	rem := wslife.Removal{Sessions: workspaceSessions{state: r.state, list: list, store: store, principal: "operator"}, ArtifactDir: r.artifactDir}
+	if r.artifactDir != "" {
+		rem.Archives = archives.Recorder{Dir: r.artifactDir} // ARCHIVE-DOWNLOAD (D213)
+	}
 	if src := removalSourceOf(r.provider); src != nil { // never a typed nil in the interface; a provider without the export has no removal
 		rem.Deleter = src
 		rem.Source = src.ExportSource(r.life.artifactMax) // WS-DELETE-2: git runs in a helper container of the workspace's own image, never on the host
@@ -528,4 +534,28 @@ func giveBackRemovals(p workspace.Provider, reg *workspace.Registry) {
 		ids = append(ids, r.ID)
 	}
 	rec.RecoverRemovals(context.Background(), ids)
+}
+
+// frozenThawer is what a provider that can pause a workspace's container offers (the Docker provider's RecoverFrozen).
+type frozenThawer interface {
+	RecoverFrozen(ctx context.Context) (int, error)
+}
+
+// thawFrozen runs once when the runtime is built (FREEZE, task #2749): every paused workspace container that carries this Bridge's label is unpaused, one line says how many. A Bridge
+// that was killed between the pause and the unpause of a bundle would otherwise leave the workspace's processes frozen for good. A provider that cannot pause has nothing to thaw; an error
+// is said and the start goes on (the freeze's own timer and the next bundle's refusal do not depend on it).
+func thawFrozen(p workspace.Provider) {
+	t, ok := p.(frozenThawer)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	n, err := t.RecoverFrozen(ctx)
+	switch {
+	case err != nil:
+		slog.Warn("workspaces paused by an earlier Bridge could not be looked for", "event", "workspace_unfreeze", "outcome", "unknown")
+	case n > 0:
+		slog.Info("workspaces paused by an earlier Bridge went on", "event", "workspace_unfreeze", "outcome", "recovered", "count", n)
+	}
 }

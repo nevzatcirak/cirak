@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sort"
 	"strconv"
@@ -63,6 +64,50 @@ const RightsUnknown = "unknown"
 // ClaudeRightsSource is an adapter that says which rights the workspace of a session directory has (WS-WRITE, D119): "read", "work", RightsUnknown, or "" for a directory that is no workspace's.
 type ClaudeRightsSource interface {
 	SessionRights(dir string) string
+}
+
+// ClaudeLimitsSource is an adapter that says the limits of a run for the rights of a session (RUN-LIMITS, #2773).
+type ClaudeLimitsSource interface {
+	RunLimits(rights string) (turns, minutes int)
+}
+
+// sessionLimits is what a run of a session with these rights may use; nil when the adapter does not say.
+func (s *Server) sessionLimits(rights string) *execution.RunLimits {
+	ls, ok := s.Claude.(ClaudeLimitsSource)
+	if !ok {
+		return nil
+	}
+	t, m := ls.RunLimits(rights)
+	if t < 1 || m < 1 {
+		return nil
+	}
+	return &execution.RunLimits{MaxTurns: t, MaxMinutes: m}
+}
+
+// jobLimits checks the limits a caller names for one prompt (RUN-LIMITS, #2773): whole numbers of at least 1, never above the session's own limits; above them the refusal says where they
+// are set. Nothing named is the zero value: the session's own limits.
+func (s *Server) jobLimits(a args, root string) (claudecode.JobLimits, error) {
+	if a.MaxTurns == 0 && a.MaxMinutes == 0 {
+		return claudecode.JobLimits{}, nil
+	}
+	rights := s.sessionRights(root)
+	own := s.sessionLimits(rights)
+	if own == nil {
+		return claudecode.JobLimits{}, execution.Fail("INVALID_INPUT", "this harness does not take max_turns or max_minutes")
+	}
+	keyT, keyM := "limits.claude_max_turns", "limits.claude_run_max"
+	if rights == "work" {
+		keyT, keyM = "limits.claude_worker_max_turns", "limits.claude_worker_run_max"
+	}
+	switch {
+	case a.MaxTurns < 0 || a.MaxMinutes < 0:
+		return claudecode.JobLimits{}, execution.Fail("INVALID_INPUT", "max_turns and max_minutes are whole numbers of at least 1")
+	case a.MaxTurns > own.MaxTurns:
+		return claudecode.JobLimits{}, execution.Fail("INVALID_INPUT", fmt.Sprintf("max_turns %d is above this session's limit of %d turns; the limit is the operator's (%s)", a.MaxTurns, own.MaxTurns, keyT))
+	case a.MaxMinutes > own.MaxMinutes:
+		return claudecode.JobLimits{}, execution.Fail("INVALID_INPUT", fmt.Sprintf("max_minutes %d is above this session's limit of %d minutes; the limit is the operator's (%s)", a.MaxMinutes, own.MaxMinutes, keyM))
+	}
+	return claudecode.JobLimits{MaxTurns: a.MaxTurns, MaxMinutes: a.MaxMinutes}, nil
 }
 
 // sessionRights is the adapter's word for a session's directory, "" when it has none.
@@ -284,6 +329,7 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	case "get_session":
 		out := s.claudeView(ctx, sess)
 		out.Rights = s.sessionRights(sess.Root)
+		out.Limits = s.sessionLimits(out.Rights)
 		out.Instructions = s.instructionsAt(sess.Root, projects.HarnessClaude)
 		out.DeletePreview = s.claudeDeletePreview(sess)
 		out.WaitingMessage = s.waitingMessageOf(ctx, id)
@@ -303,6 +349,11 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 		}
 		return nil, execution.Fail("AGENT_NOT_ALLOWED", "the Claude harness has no per-prompt agent selection")
 	}
+	jl, e := s.jobLimits(a, sess.Root)
+	if e != nil {
+		return nil, e
+	}
+	ctx = claudecode.WithJobLimits(ctx, jl)
 	model, e := s.resolveClaudeModel(a.Model)
 	if record != nil {
 		record.model = model
@@ -320,6 +371,9 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	release(e)
 	if record != nil {
 		record.replay = replay
+	}
+	if e == nil {
+		x.Limits = s.sessionLimits(s.sessionRights(sess.Root))
 	}
 	return x, e
 }
@@ -558,7 +612,9 @@ type ClaudeCapabilities struct {
 	// ByCondition says every case by its condition.
 	ReadOnlyTools bool `json:"read_only_tools"`
 	// Rights is the rights word of this session's workspace ("read" or "work"), absent for a session that is not a workspace's.
-	Rights       string                      `json:"rights,omitempty"`
+	Rights string `json:"rights,omitempty"`
+	// Limits is what a run of THIS session may use (RUN-LIMITS, #2773): turns and minutes, by the session's rights.
+	Limits       *execution.RunLimits        `json:"limits,omitempty"`
 	ByCondition  []ClaudeCapabilityCondition `json:"by_condition"`
 	Models       []string                    `json:"models,omitempty"`
 	DefaultModel string                      `json:"default_model,omitempty"`
@@ -632,6 +688,6 @@ func (s *Server) claudeCapabilities(ctx context.Context, id string) (any, error)
 			HistorySource: "bridge_record", PermissionRelay: false, Interrupt: "sigint_then_sigterm", ActiveTerminalControl: false, SessionCreation: creation,
 			SessionCreationReason: creationReason,
 			ReadOnlyTools:         rights == "read" || rights == "", // true only where read is known; "unknown" is not read-only (FIX-2767)
-			Rights:                rights, ByCondition: claudeConditions(), Models: s.claudeModels(), DefaultModel: s.claudeDefaultModel(), ModelsReason: reason},
+			Rights:                rights, Limits: s.sessionLimits(rights), ByCondition: claudeConditions(), Models: s.claudeModels(), DefaultModel: s.claudeDefaultModel(), ModelsReason: reason},
 	}, nil
 }

@@ -219,7 +219,7 @@ func TestTheBridgeBindsItsTCPListenerBeforeAnyLockStateOrSocket(t *testing.T) {
 	}
 	for _, call := range []string{
 		"execution.OpenSessionLocks(", "acquireOpenCodeOwnership(", "startWorkspaces(", "openClaudeAt(", "openLifecycle(", "openAdmin(", "openOAuth(", "openProjects(",
-		"wirePublish(", "startIncarnation(", "previousStopRow(", "openDashboardWith(", "openProjectsSocketPublish(", "openExtensionsSocket(", "openProfilesSocket(",
+		"wirePublish(", "startIncarnation(", "previousStopRow(", "openDashboardWith(", "openProjectsSocketRemove(", "openExtensionsSocket(", "openProfilesSocket(",
 		"openWorkspacesSocket(", "openMachineHub(", "openLoginSocket(", "openWorkersSocket(",
 	} {
 		i := strings.Index(main, call)

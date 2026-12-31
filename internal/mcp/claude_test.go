@@ -45,6 +45,7 @@ type fakeClaude struct {
 	allowedModels   []string
 	configuredModel string
 	sendCtxAdmitted *claudecode.Admitted // the chain the Send call's context carried (root admission)
+	lastJob         claudecode.JobLimits // the job limits the last Send call's context carried (RUN-LIMITS)
 	sendOK          func(string) bool    // a session the explicit list does not hold but the adapter admits (root admission)
 }
 
@@ -70,6 +71,7 @@ func (f *fakeClaude) Send(ctx context.Context, session, prompt, key, principal, 
 	defer f.mu.Unlock()
 	f.sendCalls++
 	f.sendCtxAdmitted = claudecode.AdmittedFrom(ctx)
+	f.lastJob = claudecode.JobLimitsFrom(ctx)
 	if _, ok := f.Session(session); !ok && !(f.sendOK != nil && f.sendOK(session)) {
 		return execution.Execution{}, false, execution.Fail("NOT_FOUND", "session is not in the Claude allowlist")
 	}
