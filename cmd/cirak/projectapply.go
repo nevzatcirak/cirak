@@ -75,3 +75,20 @@ func applyProjectLimits(ctx context.Context, project string, list func(context.C
 	}
 	return eff
 }
+
+// workspacesOfProject names the workspaces whose binding is the project, in the order the registry lists them; a registry that cannot be read is an error, never "none".
+func workspacesOfProject(list func(context.Context) ([]workspace.Record, error)) func(context.Context, string) ([]string, error) {
+	return func(ctx context.Context, project string) ([]string, error) {
+		recs, err := list(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var names []string
+		for _, r := range recs {
+			if r.Binding.Project == project {
+				names = append(names, string(r.ID))
+			}
+		}
+		return names, nil
+	}
+}

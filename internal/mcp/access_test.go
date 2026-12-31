@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"os"
 	"regexp"
 	"strings"
@@ -76,11 +77,11 @@ func TestASecondPersonCallsNoToolOfAThingAndSeesNoProject(t *testing.T) {
 	defer func() { personOf = old }()
 	reg := fakeLister{entries: []projects.Entry{{Name: "api", Remote: "acme/api"}, {Name: "mine", Remote: "acme/mine", Owner: "elif"}}}
 	s := &Server{Projects: &ProjectsConfig{Registry: reg, Max: 5}}
-	if got := s.listProjects(); got.Count != 2 {
+	if got := s.listProjects(context.Background()); got.Count != 2 {
 		t.Fatalf("the one person (the administrator) sees %d projects, want both of the table", got.Count)
 	}
 	personOf = func(string) string { return "elif" }
-	got := s.listProjects()
+	got := s.listProjects(context.Background())
 	if got.Count != 1 || got.Projects[0].Name != "mine" {
 		t.Errorf("a person sees %+v, want only their own project (a list is filtered, not refused)", got.Projects)
 	}
