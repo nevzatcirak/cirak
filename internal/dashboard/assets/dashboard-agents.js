@@ -11,9 +11,17 @@
   var rows = [];
   Array.prototype.forEach.call(list.querySelectorAll('[data-arch-row]'), function (li) {
     var id = li.getAttribute('data-ws') || '', ag = li.getAttribute('data-agent') || '', out = li.querySelector('[data-arch-out]');
-    if (ID.test(id) && AG.test(ag) && out) { rows.push({ id: id, ag: ag, out: out }); }
+    if (ID.test(id) && AG.test(ag) && out) { rows.push({ id: id, ag: ag, out: out, tick: li.querySelector('[data-arch-tick]') }); }
   });
   if (!rows.length) { return; }
+  // FIX-2847 (D235): the yes covers exactly the ticked rows; a row without a box (G-Archive's one agent) is always one of them.
+  function picked() { return rows.filter(function (r) { return !r.tick || r.tick.checked; }); }
+  function count() {
+    var n = picked().length;
+    go.disabled = !n;
+    go.textContent = n === 1 ? w('go1') : n ? w('goN').replace('{n}', n) : w('go0');
+  }
+  rows.forEach(function (r) { if (r.tick) { r.tick.addEventListener('change', count); } });
   var end = document.querySelector('[data-arch-end]');
   function one(i) {
     if (i >= rows.length) { if (end) { end.textContent = w('end'); } return; }
@@ -41,8 +49,10 @@
     }, function () { r.out.textContent = w('quiet'); });
   }
   go.addEventListener('click', function () {
-    if (go.disabled) { return; }
+    if (go.disabled || !picked().length) { return; }
     go.disabled = true;
+    rows.forEach(function (r) { if (r.tick) { r.tick.disabled = true; } });
+    rows = picked();
     one(0);
   });
 }());

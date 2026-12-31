@@ -417,9 +417,25 @@
  "arch.off": "Archiving is not switched on (workspace.artifact_dir and the console's workspaces socket).",
  "arch.layout": "A workspace made before agents keeps its one agent: it is not archived.",
  "arch.one.go": "Archive {0}",
- "arch.cleanup.intro": "These agents have not worked for 7 days. Archive the ones you are done with.",
+ "arch.cleanup.intro": "These agents have not worked for 7 days. Tick the ones you are done with: one whose work is not saved on GitHub, or not known, is not ticked.",
  "arch.cleanup.leave": "You may leave this page: nothing is lost. The agent being archived is either archived or left as it was; the ones after it are not started.",
  "arch.cleanup.none": "No agent of this project has gone 7 days without work.",
+ "arch.work": "Its work",
+ "arch.work.row": "Its work: {0}",
+ "arch.work.unknown": "not known: the console cannot see yet whether it has files not committed.",
+ "arch.work.none": "it changed nothing.",
+ "arch.work.github": "everything is on GitHub.",
+ "arch.work.files": {
+  "one": "{n} file not committed",
+  "other": "{n} files not committed"
+ },
+ "arch.work.commits": {
+  "one": "{n} commit not on GitHub",
+  "other": "{n} commits not on GitHub"
+ },
+ "arch.work.and": "{0}, {1}",
+ "arch.cleanup.pick": "Tick the agents to archive",
+ "arch.noRight": "You may see these agents, not archive them.",
  "arch.cleanup.go": {
   "one": "Archive {n} agent",
   "other": "Archive {n} agents"

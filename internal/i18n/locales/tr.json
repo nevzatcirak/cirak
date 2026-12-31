@@ -417,9 +417,25 @@
  "arch.off": "Arşivleme açık değil (workspace.artifact_dir ve konsolun workspaces soketi).",
  "arch.layout": "Ajanlardan önce yapılmış bir çalışma alanı tek ajanını tutar: arşivlenmez.",
  "arch.one.go": "Arşivle: {0}",
- "arch.cleanup.intro": "Bu ajanlar 7 gündür çalışmadı. İşiniz bitenleri arşivleyin.",
+ "arch.cleanup.intro": "Bu ajanlar 7 gündür çalışmadı. İşiniz bitenleri işaretleyin: işi GitHub'a kaydedilmemiş ya da bilinmeyen ajan işaretli gelmez.",
  "arch.cleanup.leave": "Bu sayfadan çıkabilirsiniz: hiçbir şey kaybolmaz. Arşivlenmekte olan ajan ya arşivlenir ya da olduğu gibi kalır; sonrakiler başlatılmaz.",
  "arch.cleanup.none": "Bu projede 7 gündür çalışmayan ajan yok.",
+ "arch.work": "İşi",
+ "arch.work.row": "İşi: {0}",
+ "arch.work.unknown": "bilinmiyor: konsol henüz commit edilmemiş dosyası olup olmadığını göremiyor.",
+ "arch.work.none": "hiçbir şey değiştirmedi.",
+ "arch.work.github": "hepsi GitHub'da.",
+ "arch.work.files": {
+  "one": "{n} dosya commit edilmedi",
+  "other": "{n} dosya commit edilmedi"
+ },
+ "arch.work.commits": {
+  "one": "{n} commit GitHub'da değil",
+  "other": "{n} commit GitHub'da değil"
+ },
+ "arch.work.and": "{0}, {1}",
+ "arch.cleanup.pick": "Arşivlenecek ajanları işaretleyin",
+ "arch.noRight": "Bu ajanları görebilirsiniz, arşivleyemezsiniz.",
  "arch.cleanup.go": {
   "one": "{n} ajanı arşivle",
   "other": "{n} ajanı arşivle"

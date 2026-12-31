@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/access"
 	"github.com/nevzatcirak/cirak/internal/crafts"
 	"github.com/nevzatcirak/cirak/internal/i18n"
 )
@@ -58,6 +59,7 @@ type archView struct {
 	Rows                     []archRow
 	Kept, Gone               string
 	Button                   string // the one button's words; "" when nothing can be archived
+	ButtonOff                bool   // G-Cleanup: no box is ticked, so the button waits for one (FIX-2847, D235)
 	Cancel                   string // where Cancel goes
 	Words                    string // the script's words (JSON), in the page's language
 	Off                      string // archiving is not switched on, or nothing to clean up: one sentence instead of the button
@@ -73,6 +75,17 @@ type archRow struct {
 	Label                          string // the job and the date, or the date and the size
 	WID, Agent                     string // a row the button archives: both set
 	Why                            string // why this one cannot be archived now
+	Work                           string // G-Cleanup: "its work" under the job (FIX-2847, D235)
+	Tick, Ticked                   bool   // G-Cleanup: the row has a box (it can be archived), ticked when its work is saved
+}
+
+// archiveWrite is the write an archive page's button makes (console write template); the person of the request may archive when the access table lets them make it.
+const archiveWrite = "/workspaces/{id}/agents/{agent}/archive"
+
+// mayArchive says the person of the request may archive (FIX-2847, D235): who may not sees no button and no box. The gate and the Bridge still check the write itself.
+func mayArchive(ctx context.Context) bool {
+	p, ok := access.PersonFrom(ctx)
+	return ok && access.WriteAllowed(p, "", archiveWrite)
 }
 
 // archiveView builds the page of the kind; ok is false when the project or the agent is not there (404).
@@ -87,7 +100,7 @@ func (d *dash) archiveView(ctx context.Context, l i18n.Lang, m ProjectPagesModel
 		return nil, false
 	}
 	now := d.now()
-	v := &archView{Kind: kind, Project: project, Cancel: projectsPrefix + project, Words: archWords(l)}
+	v := &archView{Kind: kind, Project: project, Cancel: projectsPrefix + project, Words: archWords(l, false)}
 	views := projectWorkspaceViews(l, row.Workspaces, m.ArchiveOn, now)
 	switch kind {
 	case archKindOne:
@@ -104,13 +117,15 @@ func (d *dash) archiveView(ctx context.Context, l i18n.Lang, m ProjectPagesModel
 				if !a.lastRun.IsZero() {
 					worked = dayWord(l, a.lastRun, now)
 				}
-				v.Facts = []archFact{{l.T("arch.project"), project}, {l.T("arch.lastJob"), a.Quiet}, {l.T("arch.worked"), worked}}
+				v.Facts = []archFact{{l.T("arch.project"), project}, {l.T("arch.lastJob"), a.Quiet}, {l.T("arch.worked"), worked}, {l.T("arch.work"), l.Capital(workWords(l, a.work))}}
 				v.Kept, v.Gone = l.T("arch.kept.one"), l.T("arch.gone")
 				r := archRowOf(a, w, l.T("arch.row.job", a.Quiet, worked))
 				v.Rows = []archRow{r}
 				switch {
 				case !m.ArchiveOn:
 					v.Off = l.T("arch.off")
+				case r.WID != "" && !mayArchive(ctx):
+					v.Rows[0].WID, v.Rows[0].Agent, v.Off = "", "", l.T("arch.noRight")
 				case r.WID != "":
 					v.Button = l.T("arch.one.go", a.Display)
 				case r.Why == "":
@@ -123,15 +138,24 @@ func (d *dash) archiveView(ctx context.Context, l i18n.Lang, m ProjectPagesModel
 	case archKindCleanup:
 		v.H1, v.Intro, v.Leave = l.T("proj.cleanup"), l.T("arch.cleanup.intro"), l.T("arch.cleanup.leave")
 		v.Kept, v.Gone = l.T("arch.kept.many"), l.T("arch.gone")
-		n := 0
+		may := mayArchive(ctx)
+		targets, ticked := 0, 0
 		for _, w := range views {
 			for _, a := range w.Agents {
 				if a.isRunning || !a.ownDir || a.lastRun.IsZero() || now.Sub(a.lastRun) < cleanupAfter {
 					continue
 				}
 				r := archRowOf(a, w, l.T("arch.row.job", a.Quiet, dayWord(l, a.lastRun, now)))
-				if r.WID != "" {
-					n++
+				r.Work = l.T("arch.work.row", workWords(l, a.work))
+				switch {
+				case r.WID != "" && !may: // D235: who may not archive gets no box and no target
+					r.WID, r.Agent = "", ""
+				case r.WID != "":
+					targets++
+					r.Tick, r.Ticked = true, a.work.saved() // D235: ticked when its work is on GitHub or it changed nothing; not known is not ticked
+					if r.Ticked {
+						ticked++
+					}
 				}
 				v.Rows = append(v.Rows, r)
 			}
@@ -141,8 +165,15 @@ func (d *dash) archiveView(ctx context.Context, l i18n.Lang, m ProjectPagesModel
 			v.Off, v.Kept, v.Gone, v.Leave = l.T("arch.cleanup.none"), "", "", ""
 		case !m.ArchiveOn:
 			v.Off = l.T("arch.off")
-		case n > 0:
-			v.Button = l.N("arch.cleanup.go", n)
+		case !may:
+			v.Off = l.T("arch.noRight")
+		case ticked > 0:
+			v.Button = l.N("arch.cleanup.go", ticked)
+		case targets > 0:
+			v.Button, v.ButtonOff = l.T("arch.cleanup.pick"), true
+		}
+		if v.Button != "" {
+			v.Words = archWords(l, true)
 		}
 		return v, true
 	case archKindArchived:
@@ -211,10 +242,13 @@ var archReasons = []string{"workspace_not_stopped", "workspace_busy", "workspace
 	"workspace_has_stashes", "workspace_receipt", "workspace_export_over_bound", "workspace_export_unverified", "workspace_agent_layout", "workspace_agent_unknown", "workspace_delete_off",
 	"workspace_export_off", "workspace_storage", "workspace_unknown"}
 
-// archWords is the script's words in the page's language: the progress, the end and every refusal in plain words.
-func archWords(l i18n.Lang) string {
+// archWords is the script's words in the page's language: the progress, the end and every refusal in plain words; with ticks, the button's words for none, one and {n} ticked agents.
+func archWords(l i18n.Lang, ticks bool) string {
 	w := map[string]string{"working": l.T("arch.js.working"), "done": l.T("arch.js.done"), "no": l.T("arch.js.no"), "quiet": l.T("arch.js.quiet"),
 		"bridge": l.T("arch.js.bridge"), "end": l.T("arch.js.end")}
+	if f, ok := i18n.Raw(l, "arch.cleanup.go"); ticks && ok {
+		w["go0"], w["go1"], w["goN"] = l.T("arch.cleanup.pick"), l.N("arch.cleanup.go", 1), f[len(f)-1]
+	}
 	for _, r := range archReasons {
 		w[r] = l.T("arch.why." + r)
 	}

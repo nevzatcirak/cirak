@@ -477,6 +477,12 @@ is built from the matched template and the validated fields; no client header an
 
 **Amendment (ARCHIVE-PAGES, task #2722, D213).** The gate reads three more pages, each a row of the access table's `see: state` like the project and agent pages: `/projects/{name}/cleanup` (G-Cleanup), `/projects/{name}/archived` (G-Archived) and `/projects/{name}/{workspace}/{agent}/archive` (G-Archive), each part in its closed shape and a workspace of a write word refused as for the agent page. The archive's `POST` is unchanged; what changed is the page in front of it: **nothing is typed** (D213: the page is the second yes). The archive page's script sends `{"confirm":"<agent>"}` for each row the person archives, one after another; a refusal says its reason beside the agent's name and the next goes on. The project page no longer holds the typed archive. G-Archived lists the agents whose export (`<artifact_dir>/<id>/<stamp>/` holding `<agent>.refs`) belongs to a workspace record of the project, with its date and size; it has no download until ARCHIVE-DOWNLOAD.
 
+**Amendment (FIX-2847, task #2863, D235).** Nothing changes at the gate. The pages themselves: G-Cleanup has a box for each agent it can archive, ticked when the agent's work is saved (it
+changed nothing, or every change is committed and on GitHub) and not ticked when it is not, or not known; the page's script archives exactly the ticked rows, and its button counts them.
+G-Archive says the agent's work ("Its work") before the yes; until WORK-STATE (#2809) reaches the console's source the work is "not known". A person whose access table does not let them make
+the archive write (`/workspaces/{id}/agents/{agent}/archive`) sees no button and no box and is told so; the dashboard asks `access.WriteAllowed` with the person the handler decided (ADR-044
+P1), and the gate and the Bridge still check the write itself.
+
 **Amendment (ADR-041 G0, D86 item 1, task #1313; the gate side of the console transcript view).** The gate's read allowlist gains, and nothing else changes:
 
 - **Two session sub-paths** under the existing `/session/` prefix, matched by `matchSessionPath`: `GET /session/{harness}/{id}/transcript` (journal template

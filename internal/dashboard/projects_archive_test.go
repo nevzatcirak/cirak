@@ -52,7 +52,8 @@ const calls = [];
 function el(attrs) { return { attrs: attrs || {}, disabled: false, textContent: '', handlers: {}, kids: {},
   getAttribute(n) { return Object.prototype.hasOwnProperty.call(this.attrs, n) ? this.attrs[n] : null; }, addEventListener(e, f) { this.handlers[e] = f; },
   querySelector(s) { return this.kids[s] || null; } }; }
-const rows = (cfg.rows || []).map(a => { const li = el(a); li.kids['[data-arch-out]'] = el({}); return li; });
+const rows = (cfg.rows || []).map((a, i) => { const li = el(a); li.kids['[data-arch-out]'] = el({});
+  if (cfg.ticks) { const t = el({}); t.checked = !!cfg.ticks[i]; li.kids['[data-arch-tick]'] = t; } return li; });
 const list = el({ 'data-words': JSON.stringify(cfg.words || {}) });
 list.querySelectorAll = s => s === '[data-arch-row]' ? rows : [];
 const go = el({}), end = el({});
@@ -67,9 +68,11 @@ function fetch(url, opts) {
 new Function('document', 'window', 'fetch', 'console', src)(document, {}, fetch, { log() {}, error() {}, warn() {} });
 (async () => {
   const handled = !!go.handlers.click;
-  if (handled) { go.handlers.click(); if (cfg.twice) { go.handlers.click(); } }
+  (cfg.flip || []).forEach(i => { const t = rows[i].kids['[data-arch-tick]']; t.checked = !t.checked; if (t.handlers.change) { t.handlers.change(); } });
+  const before = { text: go.textContent, disabled: go.disabled };
+  if (handled && !cfg.noClick) { go.handlers.click(); if (cfg.twice) { go.handlers.click(); } }
   await new Promise(r => setTimeout(r, 50));
-  console.log(JSON.stringify({ calls, handled, outs: rows.map(r => r.kids['[data-arch-out]'].textContent), end: end.textContent, disabled: go.disabled }));
+  console.log(JSON.stringify({ calls, handled, outs: rows.map(r => r.kids['[data-arch-out]'].textContent), end: end.textContent, disabled: go.disabled, before, ticksOff: rows.map(r => (r.kids['[data-arch-tick]'] || {}).disabled === true) }));
 })();
 `
 
@@ -85,6 +88,11 @@ type archRun struct {
 	Outs     []string
 	End      string
 	Disabled bool
+	Before   struct {
+		Text     string
+		Disabled bool
+	}
+	TicksOff []bool
 }
 
 func runArchScript(t *testing.T, cfg map[string]any) archRun {
@@ -161,5 +169,38 @@ func TestTheArchiveScriptSaysEachRefusalAndGoesOn(t *testing.T) {
 	r = runArchScript(t, map[string]any{"rows": archTwo, "words": archTestWords, "responses": []map[string]any{{"network": true}}})
 	if len(r.Calls) != 1 || r.Outs[0] != "No answer" || r.Outs[1] != "" || r.End != "" {
 		t.Errorf("no answer: %+v", r)
+	}
+}
+
+// FIX-2847 (D235): the yes covers exactly the ticked rows. A row without a box (the one agent of G-Archive) is archived as before; a box that is not ticked is left; the button's words
+// count the ticked ones as the person ticks, and with none it waits; once started, the boxes no longer change.
+func TestTheArchiveScriptArchivesOnlyTheTickedRows(t *testing.T) {
+	words := map[string]string{"done": "Archived", "end": "Done.", "go0": "Tick some", "go1": "Archive 1 agent", "goN": "Archive {n} agents"}
+	three := append(append([]map[string]string{}, archTwo...), map[string]string{"data-ws": archWS, "data-agent": "a3"})
+	r := runArchScript(t, map[string]any{"rows": three, "words": words, "ticks": []bool{true, false, true}})
+	if len(r.Calls) != 2 || r.Calls[0].URL != "/workspaces/"+archWS+"/agents/a1/archive" || r.Calls[1].URL != "/workspaces/"+archWS+"/agents/a3/archive" {
+		t.Fatalf("not the ticked ones: %+v", r.Calls)
+	}
+	if r.Outs[1] != "" || r.Outs[0] != "Archived" || r.Outs[2] != "Archived" || r.End != "Done." {
+		t.Errorf("after: %+v", r)
+	}
+	if r.TicksOff[0] != true || r.TicksOff[1] != true {
+		t.Errorf("the boxes still change after the start: %v", r.TicksOff)
+	}
+	// ticking and unticking say the count; none ticked: the button waits and a click does nothing
+	r = runArchScript(t, map[string]any{"rows": three, "words": words, "ticks": []bool{true, false, false}, "flip": []int{1, 2}, "noClick": true})
+	if r.Before.Text != "Archive 3 agents" || r.Before.Disabled {
+		t.Errorf("three ticked: %+v", r.Before)
+	}
+	r = runArchScript(t, map[string]any{"rows": three, "words": words, "ticks": []bool{true, false, false}, "flip": []int{0}, "noClick": true})
+	if r.Before.Text != "Tick some" || !r.Before.Disabled {
+		t.Errorf("none ticked: %+v", r.Before)
+	}
+	r = runArchScript(t, map[string]any{"rows": three, "words": words, "ticks": []bool{false, true, true}, "flip": []int{2}, "noClick": true})
+	if r.Before.Text != "Archive 1 agent" || r.Before.Disabled {
+		t.Errorf("one ticked: %+v", r.Before)
+	}
+	if r := runArchScript(t, map[string]any{"rows": three, "words": words, "ticks": []bool{false, false, false}}); len(r.Calls) != 0 || r.End != "" || r.Disabled {
+		t.Errorf("none ticked, yet a call: %+v", r.Calls)
 	}
 }

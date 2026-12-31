@@ -74,13 +74,13 @@ func TestTheArchivePageOfOneAgentAsksNothingTyped(t *testing.T) {
 }
 
 func TestTheCleanupPageArchivesSeveralOneAfterAnother(t *testing.T) {
-	_, b := apGet(t, apSource(true), "/projects/api/cleanup", "")
-	wantAll(t, "G-Cleanup", b, `<h1 id="h-main">Clean up</h1>`, "These agents have not worked for 7 days. Archive the ones you are done with.",
+	_, b := apGet(t, apWork(), "/projects/api/cleanup", "") // FIX-2847: bir changed nothing (ticked), iki has files not committed (not ticked)
+	wantAll(t, "G-Cleanup", b, `<h1 id="h-main">Clean up</h1>`, "These agents have not worked for 7 days. Tick the ones you are done with: one whose work is not saved on GitHub, or not known, is not ticked.",
 		`<li data-arch-row data-ws="ws_bbbbbbbbbbbbbbbbbbbbbbbbbb" data-agent="bir">`, `<li data-arch-row data-ws="ws_bbbbbbbbbbbbbbbbbbbbbbbbbb" data-agent="iki">`,
-		`<span class="label">No job yet, 20 Dec</span>`, ">Archive 2 agents</button>", `<a class="btn" href="/projects/api">Cancel</a>`,
+		`<span class="label">No job yet, 20 Dec</span>`, ">Archive 1 agent</button>", `<a class="btn" href="/projects/api">Cancel</a>`,
 		"Their commits, their changes and new files, and what they said (their transcripts), in an export on this server, until it is deleted by hand.",
 		"You may leave this page: nothing is lost. The agent being archived is either archived or left as it was; the ones after it are not started.")
-	wantNone(t, "G-Cleanup", b, `data-agent="hopper"`, `data-agent="kindi"`, "<input")
+	wantNone(t, "G-Cleanup", b, `data-agent="hopper"`, `data-agent="kindi"`, `type="text"`)
 	m := gpModel()
 	m.ArchiveOn = true
 	m.Rows[0].Workspaces[1].Agents = m.Rows[0].Workspaces[1].Agents[:1]
@@ -123,8 +123,8 @@ func TestTheArchivePagesInTurkish(t *testing.T) {
 	_, b := apGet(t, apSource(true), "/projects/api/old-tests/hopper/archive", "tr")
 	wantAll(t, "G-Archive tr", b, "Hopper arşivlensin mi?", ">Arşivle: Hopper</button>", ">Vazgeç</a>", "Son iş", "Çalıştı")
 	wantNone(t, "G-Archive tr", b, "Archive Hopper", "Last job", "Kept", "Gone")
-	_, b = apGet(t, apSource(true), "/projects/api/cleanup", "tr")
-	wantAll(t, "G-Cleanup tr", b, "Temizlik", ">2 ajanı arşivle</button>")
+	_, b = apGet(t, apWork(), "/projects/api/cleanup", "tr")
+	wantAll(t, "G-Cleanup tr", b, "Temizlik", ">1 ajanı arşivle</button>", "İşi: hiçbir şey değiştirmedi.", "İşi: 2 dosya commit edilmedi", `aria-label="Arşivle: Bir" checked`)
 	_, b = apGet(t, apSource(true), "/projects/api/archived", "tr")
 	wantAll(t, "G-Archived tr", b, "Arşivlenen ajanlar", "Kendiliğinden silinir", "Asla")
 }
@@ -150,8 +150,9 @@ func TestNoArchivesNoPageAndAnUnreadableListIsSaid(t *testing.T) {
 
 // Mutants of review: the bounds of the clean-up list, of a size and of the count, and the agent page's link only where archiving is on.
 func TestTheArchivePagesBounds(t *testing.T) {
-	src := apSource(true)
+	src := apWork()
 	m := &src.m
+	m.Rows[0].Workspaces[1].Agents[2].Work = &AgentWork{Changed: true} // iki's work is on GitHub too: two ticked
 	m.Rows[0].Workspaces[1].Agents = append(m.Rows[0].Workspaces[1].Agents, ProjectAgentRow{Name: "popper", Directory: "/work/popper", LastRun: gpNow.Add(-5 * 24 * time.Hour)})
 	m.Rows[0].Workspaces[0].Agents[0].LastRun = gpNow.Add(-10 * 24 * time.Hour) // kindi works now, with an old last run
 	m.Rows[0].Workspaces[0].Agents[1].LastRun = gpNow.Add(-9 * 24 * time.Hour)  // nightingale: old, in a running workspace
