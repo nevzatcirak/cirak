@@ -220,6 +220,9 @@ func (d *dash) homeAgents(l i18n.Lang, m ProjectPagesModel, now time.Time) (work
 				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Kind: displayName(crafts.Gloss(a.Name))}
 				v.FaceSrc, v.Letter = agentFace(a.Name)
 				v.Quiet = cleanJobTitle(a.Title) // the kind is beside the name: the line under it is the job only
+				if notAJob(v.Quiet, a.Branch) {  // a branch or a path is no job (FIX-REMOVE-PAGE part 3, #2949)
+					v.Quiet = ""
+				}
 				switch {
 				case a.Running:
 					v.When = runWords(l, a.RunStarted, now) // "" when the start is not known: the row says nothing at the right
@@ -306,14 +309,24 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time, 
 	return h
 }
 
-// maxHomeProjects bounds the projects whose workspaces Home reads.
-const maxHomeProjects = 24
+// maxRowProjects bounds the projects whose workspaces a page reads: Home and the page of workspaces ask the same number.
+const maxRowProjects = 24
 
-// withHomeRows gives Home the rows of each project's workspaces: the list model carries only counts (it never reads a workspace), so a source that can answer for one project is asked for the
-// first few, and the rows it gives replace the list's. A project it cannot answer for keeps the list's row (CONSOLE-LIVE-28).
+// maxHomeProjects is the bound as Home says it.
+const maxHomeProjects = maxRowProjects
+
+// withHomeRows gives Home the rows of each project's workspaces (see withWorkspaceRows).
 // The reads are made whatever the screen: the server cannot know a phone from a desktop (the width is the page's CSS), and the rows are not only the wide table's: the quiet cards that every
 // width shows (the agents that finished last, the ones that are asleep) are made from the same rows (FIX-2859-2, P3-1 of E's review: asked and answered here, not skipped).
 func (d *dash) withHomeRows(ctx context.Context, m ProjectPagesModel) ProjectPagesModel {
+	return d.withWorkspaceRows(ctx, m)
+}
+
+// withWorkspaceRows gives a page the rows of each project's workspaces: the list model carries only counts (it never reads a workspace), so a source that can answer for the projects is asked for the
+// first few (maxRowProjects), and the rows it gives replace the list's. The batch (ProjectRowsSource, one call for all: the registry is not walked once per project) comes first; a source with only
+// ProjectOneSource is asked a project at a time. A project that already has rows, one whose name is not a name, and one the list says holds no workspace are not asked. A project the source cannot
+// answer for keeps the list's row (CONSOLE-LIVE-28; FIX-2979, D's P2-1 of #2971: /workspaces shares this with Home).
+func (d *dash) withWorkspaceRows(ctx context.Context, m ProjectPagesModel) ProjectPagesModel {
 	many, isMany := d.projects.(ProjectRowsSource)
 	one, isOne := d.projects.(ProjectOneSource)
 	if !isMany && !isOne {
@@ -323,7 +336,7 @@ func (d *dash) withHomeRows(ctx context.Context, m ProjectPagesModel) ProjectPag
 	var idx []int
 	var names []string
 	for i, r := range rows {
-		if len(r.Workspaces) > 0 || !projectName(r.Name) || len(idx) >= maxHomeProjects {
+		if len(r.Workspaces) > 0 || !projectName(r.Name) || (r.Held != nil && r.Held.Workspaces == 0) || len(idx) >= maxRowProjects {
 			continue
 		}
 		idx = append(idx, i)
@@ -424,7 +437,7 @@ func (d *dash) agentDid(a ProjectAgentRow, job string) string {
 		t, _ := d.transcriptText(a.Last.Answer, 4*agentAnswerRunes)
 		for _, l := range strings.Split(t, "\n") {
 			if l = strings.TrimLeft(strings.TrimSpace(l), "#*->` "); l != "" {
-				if pathLike(l) {
+				if notAJob(l, a.Branch) {
 					sawPath = true
 					continue
 				}
@@ -433,7 +446,7 @@ func (d *dash) agentDid(a ProjectAgentRow, job string) string {
 		}
 	}
 	if t := cleanJobTitle(a.Title); t != "" {
-		if !pathLike(t) {
+		if !notAJob(t, a.Branch) {
 			return t
 		}
 		sawPath = true
@@ -442,6 +455,16 @@ func (d *dash) agentDid(a ProjectAgentRow, job string) string {
 		return job
 	}
 	return "" // the kind of work stands beside the name (AGENT-PAGE, D212): the line under it is what the agent did, or nothing yet (LANG-ONTO-MAIN, task #2936)
+}
+
+// notAJob says a text is not what an agent is doing: a path ("/work/shannon", RC29-EYES #2813) or the agent's own branch ("cirak/shannon", FIX-REMOVE-PAGE #2949), which is where its work stands,
+// never what it was asked to do. A sentence that holds one is a job; a branch is the agent's own branch, or one word that starts with the Bridge's "cirak/".
+func notAJob(s, branch string) bool {
+	s = strings.TrimSpace(s)
+	if pathLike(s) {
+		return true
+	}
+	return s != "" && !strings.ContainsAny(s, " \t") && ((branch != "" && s == branch) || strings.HasPrefix(s, "cirak/"))
 }
 
 // pathLike is a text that is one file path and nothing else: one word that starts at a root (/, ~/, ./, ../, a drive letter). A sentence that holds a path is not one.
@@ -584,7 +607,7 @@ func homeTable(l i18n.Lang, m ProjectPagesModel, now time.Time, q homeQuery) (ro
 			for _, a := range ws.Agents {
 				r := homeRow{Name: displayName(a.Name), Kind: kindWord(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Project: p.Name, at: a.LastRun}
 				r.FaceSrc, r.Letter = agentFace(a.Name)
-				if t := cleanJobTitle(a.Title); t != "" && !pathLike(t) { // RC29-EYES (#2813) item 3 for the table too: a title that is a path ("/work/shannon") is no job
+				if t := cleanJobTitle(a.Title); t != "" && !notAJob(t, a.Branch) { // RC29-EYES (#2813) item 3 for the table too: a title that is a path ("/work/shannon") is no job
 					r.Job = cutAtWord(t, maxHomeJob)
 				} else {
 					r.Job, r.NoJob = l.T("home.table.nojob"), true
