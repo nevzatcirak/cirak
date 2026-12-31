@@ -54,7 +54,9 @@ type Remover struct {
 }
 
 // ForgetOwnKey is ForgetKey for the register route (a key an earlier project of the name left); false when none is wired.
-func (m *Remover) ForgetOwnKey(name string) bool { return m != nil && m.ForgetKey != nil && m.ForgetKey(name) }
+func (m *Remover) ForgetOwnKey(name string) bool {
+	return m != nil && m.ForgetKey != nil && m.ForgetKey(name)
+}
 
 // NewRemover builds a Remover.
 func NewRemover(cfg *Config, reg *Registry, run Runner) *Remover {
