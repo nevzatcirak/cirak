@@ -221,3 +221,26 @@ func TestTheTurkishOfTheRoundOfB(t *testing.T) {
 		t.Errorf("en account.lang.pick: %q", got)
 	}
 }
+
+// FIX-2738 (E's FAIL in #2770): what the sentences of the names say is what their sources say. Popper: falsifiability marks what is SCIENTIFIC ("a criterion of demarcation, but not of meaning"),
+// never what is worth believing; al-Jazari worked at the Artuqid court in Upper Mesopotamia (not "Anatolia"); Biruni was Harezmli (no apostrophe before a suffix that makes an adjective).
+func TestTheSentencesOfTheNamesSayWhatTheirSourcesSay(t *testing.T) {
+	has := func(l Lang, key string, in, out []string) {
+		s := l.T(key)
+		for _, w := range in {
+			if !strings.Contains(s, w) {
+				t.Errorf("%s %s lacks %q: %s", l, key, w, s)
+			}
+		}
+		for _, w := range out {
+			if strings.Contains(s, w) {
+				t.Errorf("%s %s holds %q: %s", l, key, w, s)
+			}
+		}
+	}
+	has(EN, "craft.why.popper", []string{"a theory is scientific only if it can be tested and could be shown wrong"}, []string{"worth believing"})
+	has(TR, "craft.why.popper", []string{"bilimsel sayılacağını", "yanlışlanabilecekse"}, []string{"inanmaya değer"})
+	has(EN, "craft.why.cezeri", []string{"Artuqid court in Upper Mesopotamia"}, []string{"Anatolia"})
+	has(TR, "craft.why.cezeri", []string{"Artuklu sarayında", "Yukarı Mezopotamya"}, []string{"Anadolu"})
+	has(TR, "craft.why.biruni", []string{"Harezmli"}, []string{"Harezm'li"})
+}

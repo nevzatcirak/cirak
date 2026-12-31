@@ -154,10 +154,10 @@ func TestTheProjectPagesShowTheTemplatesValueOrTheProjectsAndTheCeilings(t *test
 	}
 	api, db := m.Rows[0], m.Rows[1]
 	if api.Limits[0] != (dashboard.ProjectLimit{Value: 3072, FromProject: true, Ceiling: 6144}) || api.Limits[1] != (dashboard.ProjectLimit{Value: 1, FromProject: true, Ceiling: 4}) ||
-		api.Limits[2] != (dashboard.ProjectLimit{Value: 1024, Ceiling: 4096}) || api.Limits[4] != (dashboard.ProjectLimit{Value: 3, FromProject: true, Ceiling: projects.MaxLimitRuns}) {
+		api.Limits[2] != (dashboard.ProjectLimit{Value: 1024, Ceiling: 4096}) || api.Limits[4] != (dashboard.ProjectLimit{Value: 3, FromProject: true, Ceiling: projects.MaxLimitRuns, MemoryDefault: 3}) {
 		t.Errorf("api: %+v", api.Limits)
 	}
-	if db.Limits[0] != (dashboard.ProjectLimit{Value: 4096, Ceiling: 6144}) || db.Limits[3] != (dashboard.ProjectLimit{Value: 20, Ceiling: 200}) || db.Limits[4] != (dashboard.ProjectLimit{Value: workspace.DefaultMaxRuns, Ceiling: projects.MaxLimitRuns}) {
+	if db.Limits[0] != (dashboard.ProjectLimit{Value: 4096, Ceiling: 6144}) || db.Limits[3] != (dashboard.ProjectLimit{Value: 20, Ceiling: 200}) || db.Limits[4] != (dashboard.ProjectLimit{Value: workspace.DefaultMaxRuns, Ceiling: projects.MaxLimitRuns, MemoryDefault: workspace.DefaultMaxRuns}) {
 		t.Errorf("db: %+v", db.Limits)
 	}
 	// a template that is not there: no template name, the code's bounds, nothing of the template's values
@@ -311,12 +311,12 @@ func TestTheUseOfAProjectSumsTheRunningWorkspacesAgainstTheirRecordedLimits(t *t
 	}
 }
 
-// task #2044: agents at once is enforced now. A project without its own value is shown with the template's (its max_runs, or the default 4), not as "not set".
+// task #2044: agents at once is enforced now. A project without its own value is shown with the template's (its max_runs, or the default of its memory: 4 for 4 GB, MEMORY-GATE), not as "not set".
 func TestAProjectWithoutMaxRunsIsShownWithTheTemplatesValue(t *testing.T) {
 	p := policyOf(t, 6144, 12288)
 	pp := &projectPages{reg: listRegStub{{Name: "db", Remote: "acme/db", State: "registered"}}, tpls: p.templates, template: "go-worker", hostMiB: 12288, formOn: true}
 	m, err := pp.ProjectPages(context.Background())
-	if err != nil || m.Rows[0].Limits[4] != (dashboard.ProjectLimit{Value: workspace.DefaultMaxRuns, Ceiling: projects.MaxLimitRuns}) {
+	if err != nil || m.Rows[0].Limits[4] != (dashboard.ProjectLimit{Value: workspace.DefaultMaxRuns, Ceiling: projects.MaxLimitRuns, MemoryDefault: workspace.DefaultMaxRuns}) {
 		t.Fatalf("%+v %v", m.Rows, err)
 	}
 }
