@@ -76,13 +76,14 @@ func agentSessionOf(rows []Session, wsID, agent, dir string) (Session, bool) {
 const (
 	whyNoReader   = "noreader"   // the Source gives no transcript model
 	whyUnlisted   = "unlisted"   // the list of sessions could not be read
-	whyNoSession  = "nosession"  // no session of the agent's directory is listed (or only archived ones)
+	whyNoSession  = "nosession"  // no session of the agent's directory is listed, or only archived ones: "no session to show" is true of both (FIX-2766 P3-1)
 	whyHarness    = "harness"    // the agent's session is of another harness: the model reads Claude Code's only
 	whyEmpty      = "empty"      // the session's history holds no run
 	whyTerminal   = "terminal"   // the session ran in a terminal
 	whyUnreadable = "unreadable" // the history could not be read
 	whyPartial    = "partial"    // the history begins in the middle of a run
 	whyNothing    = "nothing"    // the newest run left no answer, no step and no changed file
+	whyStarted    = "started"    // the newest run is still going and has nothing in it yet (FIX-2766 P2-1: "left" is false of a run that has not ended)
 )
 
 // agentWorkOf reads the agent's work; when there is none to show it says why in one closed reason (never an error). other is the harness of the agent's session when that is why.
@@ -121,6 +122,9 @@ func (d *dash) agentWorkOf(ctx context.Context, l i18n.Lang, wsID string, a Proj
 	w.Title = s.Title
 	if w.Answer == "" && len(w.Steps) == 0 && len(w.Changes) == 0 && w.ChangesMore == 0 && w.Now == "" {
 		why = whyNothing
+		if w.Open {
+			why = whyStarted
+		}
 	}
 	return w, why, ""
 }
