@@ -80,7 +80,7 @@ func TestTheInstalledReadinessFollowsTheSwitchesTheGuardAndTheCredential(t *test
 
 // PUBLISH-WHY-EARLY (task #2775): the hook the Bridge installs says every word that stops publishing, with the publisher's own sentence and the console's page, and the workspace view carries them.
 func TestTheInstalledWhysSayEveryWordWithItsSentenceAndPage(t *testing.T) {
-	_, pw, _, env := publishFixture(t)
+	fx, pw, _, env := publishFixture(t)
 	cfg := publishConfig(env, pw.cfg)
 	sw := cfg.Switches.(*publish.Switches)
 	pub := publish.New(func() publish.Config { return cfg }, nil, nil, nil)
@@ -106,6 +106,12 @@ func TestTheInstalledWhysSayEveryWordWithItsSentenceAndPage(t *testing.T) {
 	}
 	if m["publish_off"].Page != "/settings/publishing" || m["publish_project_off"].Page != "/projects/p" {
 		t.Errorf("pages: %q %q", m["publish_off"].Page, m["publish_project_off"].Page)
+	}
+	if err := os.Remove(fx.env["CIRAK_PUBLISH_CREDENTIAL_FILE"]); err != nil {
+		t.Fatal(err)
+	}
+	if m, _, _, _ := words("p", false); m["publish_no_credential"].Page != "/settings/publishing" || m["publish_no_credential"].Sentence == "" {
+		t.Errorf("no key: %+v", m["publish_no_credential"])
 	}
 	if err := sw.SetOperator(true, publish.Statement{}, "op"); err != nil {
 		t.Fatal(err)
