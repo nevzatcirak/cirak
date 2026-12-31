@@ -209,7 +209,7 @@ func healthRead(w string) bool {
 func (d *dash) settingsHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		v := settingsPage{topBar: d.topBarFor(ctx, "settings")}
+		v := settingsPage{topBar: d.topBarIn(ctx, "settings", "")}
 		l := v.Lang
 		v.Title = l.T("settings.pagetitle")
 		if d.signin != nil {
@@ -302,7 +302,7 @@ var settingsTemplate = template.Must(template.New("settings").Funcs(langFuncs).P
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">{{t .Lang "settings.title"}}</h1>
 {{with .Login}}<div class="soon" role="status"><h2>{{.Title}}</h2><p>{{.Text}}</p><p><a href="{{.Href}}">{{t $.Lang "settings.login.renew"}}</a></p></div>
@@ -315,7 +315,7 @@ var settingsTemplate = template.Must(template.New("settings").Funcs(langFuncs).P
 {{end}}{{end}}</li>
 {{end}}</ul>
 </section>
-</main>
+</main>` + sideClose + `
 </body>
 </html>
 `))

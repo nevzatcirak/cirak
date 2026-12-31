@@ -52,7 +52,7 @@ func TestSigninWithoutASourceIs404AndTheMenuHasNoEntry(t *testing.T) {
 		t.Error("the menu lacks Settings, the page whose row is Sign-in") // CONSOLE-S2: Settings is its own page
 	}
 	_, page := signinGet(t, base(nil))
-	if !strings.Contains(page, `<a href="/settings" aria-current="page">Settings</a>`) || strings.Count(page, ` aria-current="page"`) != 1 {
+	if !strings.Contains(page, `<a href="/settings" aria-current="page">Settings</a>`) || strings.Count(topOf(page), ` aria-current="page"`) != 1 {
 		t.Error("Settings is not the one current place")
 	}
 }

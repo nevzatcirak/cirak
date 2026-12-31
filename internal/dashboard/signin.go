@@ -223,7 +223,7 @@ func (d *dash) signinHandler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		tb := d.topBarFor(r.Context(), "signin")
+		tb := d.topBarIn(r.Context(), "signin", signinRoute)
 		status := http.StatusOK
 		m, err := d.signin.LoginPage(r.Context())
 		if err != nil {
@@ -254,7 +254,7 @@ var signinTemplate = template.Must(template.New("signin").Funcs(langFuncs).Parse
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">{{t .Lang "si.title"}}</h1>
 <div class="card" id="si-guard">
@@ -337,7 +337,7 @@ var signinTemplate = template.Must(template.New("signin").Funcs(langFuncs).Parse
 {{if .FormOn}}<p class="label" id="si-result" role="status" aria-live="polite"></p>
 <noscript><p class="label">{{t .Lang "si.noscript"}}</p></noscript>
 {{end}}{{end}}</section>
-</main>
+</main>` + sideClose + `
 {{if .Script}}<script src="/` + scriptSignin + `"></script>
 {{end}}</body>
 </html>`))

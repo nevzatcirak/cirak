@@ -833,3 +833,17 @@ body:has(.home) .who { display: flex; }
 .srow .btn { flex: none; white-space: nowrap; }
 .pform .field > label.check { display: flex; align-items: flex-start; gap: var(--space-3); font-weight: 400; }
 .check input { flex: none; width: var(--space-5); height: var(--space-5); margin: 0; accent-color: var(--primary); }
+
+/* SETTINGS-FRAME (task #2845, D234): from 1000 px the settings pages and the account stand in one frame, the menu at the side; a phone keeps the list of settings, then the page. */
+.snav { display: none; }
+@media (min-width: 62.5rem) {
+  .sframe { display: grid; grid-template-columns: 13.75rem minmax(0, 1fr); max-width: var(--page-max); margin-inline: auto; padding-inline: var(--side); }
+  .snav { display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-5) var(--space-3) var(--space-5) 0; border-inline-end: 1px solid var(--hairline); }
+  .snav-h { margin: 0; padding: 0 var(--space-3) var(--space-1); font-size: 0.9375rem; font-weight: 600; color: var(--text-muted); }
+  .snav a { display: block; line-height: 2.5rem; padding: 0 var(--space-3); border-radius: 4px; color: var(--text); text-decoration: none; }
+  .snav a:hover { color: var(--primary); }
+  .snav a[aria-current] { background: var(--tint-info); font-weight: 600; }
+  .sframe .agent-top { margin-inline: 0; padding-inline: 0; background: none; }
+  .sframe main.wrap:has(.agent-top) { padding-top: var(--space-6); }
+  .sframe main.wrap { max-width: 53.75rem; margin-inline: 0; padding-inline: var(--space-6); padding-block: var(--space-6); }
+}

@@ -236,8 +236,11 @@ func (p *projectPages) projectPublish(name, remote string) *dashboard.ProjectPub
 	}
 	out.On = v.ProjectOn
 	out.PublicOK = v.PublicOK
+	out.OwnKey = v.OwnKey                     // PROJECT-KEY: the key this project publishes with
 	if st, err := p.sw.Status(); err == nil { // MRG-2: the setting as the card shows it, and the last requests of the project
 		out.Merge, out.MergeMethod = st.ProjectMerge[name], st.ProjectMergeMethod[name]
+		k := st.ProjectKey[name]
+		out.OwnKeyState = dashboard.ProjectKeyState{Set: k.Set, Repo: k.Repo, Expires: k.Expires, Expired: k.Expired, Unusable: k.Unusable}
 	}
 	if asks, err := publish.Asks(p.registryDir, name, time.Now()); err == nil {
 		out.Asks = mergeAsksOf(name, asks)

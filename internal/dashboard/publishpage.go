@@ -26,6 +26,7 @@ const (
 // pubSwitchRow is one project of "Agents may publish".
 type pubSwitchRow struct {
 	Name, Sub string
+	Key       string // PROJECT-KEY: "Own key, works until ..." for a project that publishes with a key of its own; "" for the common key
 	On, Yes   bool
 }
 
@@ -117,7 +118,7 @@ func (d *dash) publishingPageHandler(kind string) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		v := pubPage{Kind: kind, topBar: d.topBarFor(r.Context(), "publishing"), Title: ""}
+		v := pubPage{Kind: kind, topBar: d.topBarIn(r.Context(), "publishing", publishingRoute), Title: ""}
 		l := v.Lang
 		v.Title = l.T("ghp.pagetitle")
 		status := http.StatusOK
@@ -160,6 +161,9 @@ func (d *dash) publishingPageHandler(kind string) http.Handler {
 					}
 					n++
 					sw := pubSwitchRow{Name: row.Name, On: row.PublishOn, Sub: capText(remoteNotName(row.Name, row.Remote), 60), Yes: row.Publish != nil && row.Publish.PublicOK}
+					if row.Publish != nil && row.Publish.OwnKey {
+						sw.Key = projectKeyShort(l, row.Publish.OwnKeyState, row.Remote)
+					}
 					if kind == "public" && !sw.On {
 						continue
 					}
@@ -220,7 +224,7 @@ var publishingTemplate = template.Must(template.New("publishing").Funcs(langFunc
 </head>
 <body>
 <a class="skip" href="#content">{{t $.Lang "frame.skip"}}</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
 {{if eq .Kind "list"}}<p class="back"><a href="/settings">{{t $.Lang "settings.title"}}</a></p>
 <h1 id="h-main">{{t $.Lang "ghp.h"}}</h1>
@@ -234,7 +238,7 @@ var publishingTemplate = template.Must(template.New("publishing").Funcs(langFunc
 {{if not .KeySet}}<p class="label">{{t $.Lang "ghp.addfirst"}}</p>
 {{else if not .Projects}}<p class="label">{{t $.Lang "ghp.noproj"}}</p>
 {{else}}<ul class="srows" id="pub-projects">
-{{range $i, $p := .Projects}}{{with $p}}<li><label class="srow" for="pub-sw-{{$i}}"><span class="sname">{{.Name}}{{if .Sub}}<span class="sub">{{.Sub}}</span>{{end}}</span><input id="pub-sw-{{$i}}" type="checkbox" data-pubsw="{{.Name}}"{{if .On}} checked{{end}}{{if not $.FormOn}} disabled{{end}}></label></li>{{end}}
+{{range $i, $p := .Projects}}{{with $p}}<li><label class="srow" for="pub-sw-{{$i}}"><span class="sname">{{.Name}}{{if .Sub}}<span class="sub">{{.Sub}}</span>{{end}}{{if .Key}}<span class="sub">{{.Key}}</span>{{end}}</span><input id="pub-sw-{{$i}}" type="checkbox" data-pubsw="{{.Name}}"{{if .On}} checked{{end}}{{if not $.FormOn}} disabled{{end}}></label></li>{{end}}
 {{end}}</ul>
 {{if .YesWord}}<ul class="srows"><li><a class="srow" id="pub-public-row" href="` + publishingPublicRoute + `"><span class="sname">{{t $.Lang "ghp.public.row"}}</span><span class="sval">{{.YesWord}}</span></a></li></ul>
 {{end}}{{end}}{{end}}<p class="label" id="pub-result" role="status" aria-live="polite"></p>
@@ -305,7 +309,7 @@ var publishingTemplate = template.Must(template.New("publishing").Funcs(langFunc
 {{end}}<p class="label" id="pub-result" role="status" aria-live="polite"></p>
 {{end}}
 {{end}}</section>
-</main>
+</main>` + sideClose + `
 {{if .Script}}<script src="/` + scriptPublish + `"></script>
 {{end}}</body>
 </html>`))

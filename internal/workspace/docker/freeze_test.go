@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker/dockerfake"
 	"github.com/nevzatcirak/cirak/internal/workspace/wsrun"
@@ -301,5 +302,31 @@ func TestAnUnpauseThatFailsKeepsTheHoldSoThatStopStaysRefused(t *testing.T) {
 	}
 	if got := r.d.StateOf(ContainerName(wsA)); got != "running" {
 		t.Errorf("the retry never made the workspace go on: %q", got)
+	}
+}
+
+// FREEZE-60 (task #2914, D238): the longest freeze is 60 s, the helper's bound while frozen is 7/8 of it, and both are shorter than the default no-progress threshold of a run, so a freeze that
+// ran to its limit is never read as a stalled run (E's #2900 DQ 1).
+func TestTheLongestFreezeIsSixtySecondsTheHelpersBoundIsSevenEighthsAndBothAreUnderTheNoProgressDefault(t *testing.T) {
+	if maxFreeze != 60*time.Second {
+		t.Errorf("maxFreeze = %v, want 60s (D238)", maxFreeze)
+	}
+	r := newWorkRig(t, "work")
+	if r.p.freezeLimit() != maxFreeze {
+		t.Errorf("the limit in use is %v", r.p.freezeLimit())
+	}
+	for _, c := range []struct{ timeout, limit, want time.Duration }{
+		{10 * time.Minute, maxFreeze, 52500 * time.Millisecond}, // an export bound of minutes is cut to 7/8 of the freeze
+		{30 * time.Second, maxFreeze, 30 * time.Second},         // a shorter bound is kept
+		{52500 * time.Millisecond, maxFreeze, 52500 * time.Millisecond},
+		{52501 * time.Millisecond, maxFreeze, 52500 * time.Millisecond},
+		{time.Hour, 400 * time.Millisecond, 350 * time.Millisecond},
+	} {
+		if got := frozenBound(c.timeout, c.limit); got != c.want {
+			t.Errorf("frozenBound(%v, %v) = %v, want %v", c.timeout, c.limit, got, c.want)
+		}
+	}
+	if floor := time.Duration(execution.DefaultNoProgressS) * time.Second; maxFreeze >= floor {
+		t.Errorf("the freeze (%v) is not shorter than the default no-progress threshold (%v): a freeze to its limit would read as a stalled run", maxFreeze, floor)
 	}
 }
