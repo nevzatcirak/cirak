@@ -167,3 +167,26 @@ func TestTheRemoverArchivesOnlyWhereTheArchiveDirectoryIsSet(t *testing.T) {
 		t.Errorf("with one: %+v", rm)
 	}
 }
+
+// FIX-2800-2 (A's P2-1 in #2806): a workspace removal leaves a tombstone (Status deleted). It is no workspace: a project whose workspaces were all removed is not refused for ever for workspaces that
+// are gone. A failed record may hold a folder, so it stays and is named.
+func TestARemovedWorkspacesTombstoneIsNoWorkspaceAndAFailedOneIs(t *testing.T) {
+	mk := func(id string, st workspace.Status) workspace.Record {
+		r := workspace.Record{ID: workspace.ID(id), Status: st}
+		r.Binding.Project = "shyntr"
+		return r
+	}
+	list := func(context.Context) ([]workspace.Record, error) {
+		return []workspace.Record{mk("w1", workspace.StatusDeleted), mk("w2", workspace.StatusFailed), mk("w3", workspace.StatusRunning), mk("w4", workspace.StatusDeleted), mk("w5", workspace.StatusStopped)}, nil
+	}
+	got, err := workspacesOfProject(list)(context.Background(), "shyntr")
+	if err != nil || !reflect.DeepEqual(got, []string{"w2", "w3", "w5"}) {
+		t.Fatalf("%v %v", got, err)
+	}
+	onlyGone := func(context.Context) ([]workspace.Record, error) {
+		return []workspace.Record{mk("w1", workspace.StatusDeleted), mk("w4", workspace.StatusDeleted)}, nil
+	}
+	if got, err := workspacesOfProject(onlyGone)(context.Background(), "shyntr"); err != nil || len(got) != 0 {
+		t.Errorf("only tombstones: %v %v", got, err)
+	}
+}

@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 )
@@ -385,4 +387,46 @@ func writeTar(w io.Writer, root *os.Root, names []string) error {
 		}
 	}
 	return tw.Close()
+}
+
+// nestedRepositories names the repositories inside the clone that no part of the archive holds: an untracked directory with a repository in it (git lists it as "vendor/lib/" and nothing more) and a
+// checked-out submodule (its work tree is not in the diff, and its commits are not in the bundle). Ignored ones are not listed by git and are not named, as ignored files are not kept. Read-only; a
+// clone that cannot be asked names none here (the archive itself then fails as it always did).
+func (m *Remover) nestedRepositories(ctx context.Context, dest string) []string {
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	s, err := m.openSession(dest)
+	if err != nil {
+		return nil
+	}
+	defer s.close()
+	var out []string
+	add := func(p string) {
+		if len(out) < maxRemoveNames && p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	if list, ok := s.ask(ctx, maxListBytes, "ls-files", "--others", "--exclude-standard", "-z"); ok && len(list) < maxListBytes {
+		for _, n := range strings.Split(string(list), "\x00") {
+			if strings.HasSuffix(n, "/") {
+				add(strings.TrimSuffix(n, "/"))
+			}
+		}
+	}
+	if list, ok := s.ask(ctx, maxListBytes, "ls-files", "--stage", "-z"); ok && len(list) < maxListBytes {
+		for _, e := range strings.Split(string(list), "\x00") {
+			meta, path, found := strings.Cut(e, "\t")
+			if !found || !strings.HasPrefix(meta, "160000 ") || !fs.ValidPath(path) {
+				continue
+			}
+			if _, err := root.Lstat(path + "/.git"); err == nil { // a gitlink whose folder is a checked-out repository
+				add(path)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
