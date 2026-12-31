@@ -20,6 +20,8 @@ type scriptSpec struct {
 }
 
 const (
+	// maxScriptCap is the most a line may give a script of its own: the 16 KiB every script is under (a cap above it would be no cap).
+	maxScriptCap = 16 << 10
 	scriptsTable = "assets/scripts.tsv"
 	// scriptFlags are the letters a line may carry.
 	scriptFlags = "ws"
@@ -51,8 +53,8 @@ func ParseScripts(text string) ([]scriptSpec, error) {
 			return nil, fmt.Errorf("line %d: %q is not the name of a script file", i+1, f[0])
 		}
 		n, err := strconv.Atoi(f[1])
-		if err != nil || n < 0 || n > 64<<10 {
-			return nil, fmt.Errorf("line %d: the cap %q is not a number of bytes (0 to 65536)", i+1, f[1])
+		if err != nil || n < 0 || n > maxScriptCap {
+			return nil, fmt.Errorf("line %d: the cap %q is not a number of bytes (0 to %d, the 16 KiB of one script)", i+1, f[1], maxScriptCap)
 		}
 		flags := strings.TrimPrefix(f[2], "-") // - is the column of a script with no flag
 		if f[2] == "" || (strings.HasPrefix(f[2], "-") && f[2] != "-") {

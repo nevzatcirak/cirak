@@ -72,7 +72,7 @@ func TestTheTableRefusesWhatItCannotTrust(t *testing.T) {
 		"four columns":            "a.js\t0\ts\tx\n",
 		"a cap that is no number": "a.js\tbig\ts\n",
 		"a negative cap":          "a.js\t-1\ts\n",
-		"a cap over 64 KiB":       "a.js\t65537\ts\n",
+		"a cap over 16 KiB":       "a.js\t16385\t-\n",
 		"an unknown flag":         "a.js\t0\tx\n",
 		"a flag twice":            "a.js\t0\tss\n",
 		"a script in the sum with a cap of its own": "a.js\t100\ts\n",
@@ -157,6 +157,57 @@ func TestTheCapsOfTheOldTestsAreTheTablesNumbers(t *testing.T) {
 	for name, want := range map[string]int{scriptTheme: 1024, scriptConnections: 4096, scriptWorkspaces: 4096, scriptWsActions: 6144, scriptTime: 1536, scriptSignin: 8192, scriptPublish: 8192, scriptAgents: 4096, scriptProjects: 4096, scriptMerge: 4096, scriptRemove: 4096, scriptArchived: 4096, scriptPublishKey: 4096} {
 		if got := scriptCap(name); got != want {
 			t.Errorf("the cap of %s is %d, the numbers the earlier tests pinned say %d", name, got, want)
+		}
+	}
+}
+
+// ONE-LIST FIX-2938 (C's P2-1 in #2942): who may write, and what is in the 40 KiB sum, are the table's letters, so a letter added to a line is a change of a guard that must be seen. The two sets are
+// pinned here as literal lists, sorted, one per line, the way pinnedWrites pins the routes: a new `w` or `s` fails until its name is written in this list too, by a person who read why.
+var pinnedScriptWriters = []string{
+	"dashboard-agents.js",
+	"dashboard-archived.js",
+	"dashboard-connections.js",
+	"dashboard-extensions.js",
+	"dashboard-merge.js",
+	"dashboard-profiles.js",
+	"dashboard-projects.js",
+	"dashboard-publish-key.js",
+	"dashboard-publish.js",
+	"dashboard-remove.js",
+	"dashboard-signin.js",
+	"dashboard-workspaces.js",
+	"dashboard-wsactions.js",
+}
+
+var pinnedScriptsInTheSum = []string{
+	"dashboard-audit.js",
+	"dashboard-detail.js",
+	"dashboard-extensions.js",
+	"dashboard-list.js",
+	"dashboard-profiles.js",
+	"dashboard-transcript.js",
+	"dashboard.js",
+}
+
+func TestTheScriptsThatMayWriteAndTheScriptsInTheSumArePinnedByName(t *testing.T) {
+	var writers, inSum []string
+	for _, s := range scriptTable {
+		if s.Writes {
+			writers = append(writers, s.File)
+		}
+		if s.InSum {
+			inSum = append(inSum, s.File)
+		}
+	}
+	if strings.Join(writers, ",") != strings.Join(pinnedScriptWriters, ",") {
+		t.Errorf("the scripts that may write (w in the table)\n table:  %v\n pinned: %v\n a new w is a change of a guard: write its name in pinnedScriptWriters after reading why it POSTs", writers, pinnedScriptWriters)
+	}
+	if strings.Join(inSum, ",") != strings.Join(pinnedScriptsInTheSum, ",") {
+		t.Errorf("the scripts in the 40 KiB sum (s in the table)\n table:  %v\n pinned: %v\n a script leaves or joins the sum: the record of ADR-038 A6 says which, and this list follows it", inSum, pinnedScriptsInTheSum)
+	}
+	for _, l := range [][]string{pinnedScriptWriters, pinnedScriptsInTheSum} {
+		if !sort.StringsAreSorted(l) {
+			t.Errorf("a pinned list is not sorted: %v", l)
 		}
 	}
 }
