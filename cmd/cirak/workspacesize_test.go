@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -232,5 +233,37 @@ func TestAnUpdateThroughTheStoreKeepsWhatOthersWrote(t *testing.T) {
 	}
 	if rs, _ := st.WorkspaceRecords(); len(rs) != 0 {
 		t.Errorf("a removed record was written back: %+v", rs)
+	}
+}
+
+// MERGE-2865 (#2954, D's surviving mutant P3 (a) of #2943): a bound record's seed state (the marker, the layout, the agents), which only SetWorkspaceSeed writes, is kept when the choice
+// changes through UpdateRecord.
+func TestAChoiceChangedThroughTheStoreKeepsTheSeedStateLayoutAndAgents(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st, err := overlay.Open(dir, overlay.Options{Writer: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	reg := workspace.NewRegistry(wsStateStore{st})
+	ctx := context.Background()
+	now := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)
+	rec := workspace.Record{ID: workspaceIDFor("o1", "/srv/clones/api"), Template: "untrusted", Root: "/srv/clones/api", Status: workspace.StatusStopped, CreatedAt: now, UpdatedAt: now,
+		Limits: workspace.Limits{MemoryMiB: 4096, CPUs: 2, PIDs: 256, DiskGiB: 5}, Binding: workspace.Binding{Project: "api", Remote: "acme/api", Dev: 7, Ino: 99}}
+	if err := reg.Put(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetWorkspaceSeed(ctx, string(rec.ID), "done", 2, []string{"kindi", "popper"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Update(ctx, rec.ID, func(r *workspace.Record) error { r.Chosen = workspace.Choice{CPUs: 1}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := st.WorkspaceRecords()
+	if err != nil || len(rs) != 1 || rs[0].Chosen.CPUs != 1 || rs[0].Seed != "done" || rs[0].Layout != 2 || strings.Join(rs[0].Agents, ",") != "kindi,popper" {
+		t.Fatalf("stored %+v %v", rs, err)
 	}
 }
