@@ -196,7 +196,7 @@ var publishingTemplate = template.Must(template.New("publishing").Funcs(langFunc
 <html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{.Title}}</title>
 <link rel="stylesheet" href="/dashboard.css">
 <script src="/theme.js"></script>

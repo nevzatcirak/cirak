@@ -44,6 +44,8 @@ type homeAgent struct {
 }
 
 type homeView struct {
+	// Total is how many things wait for the person's yes (the heading's number, whatever Needs lists).
+	Total    int
 	Heading  string
 	More     string // "4 more are not listed." when more than maxHomeNeeds wait
 	Needs    []homeNeed
@@ -101,10 +103,15 @@ func homeHeading(l i18n.Lang, n int) string {
 	return l.T("home.heading.many", n)
 }
 
+// waitsForYou says a session waits for a person: a permission to give or a question to answer. An archived session is not asked about. Home's list and the number on Home's icon share it.
+func waitsForYou(r sessionRow) bool {
+	return !r.Archived && (r.State == "waiting_for_permission" || r.State == "waiting_for_input")
+}
+
 // homeNeeds are the sessions that wait for a person: a permission to give, or a question to answer (the two states the console already calls "awaiting a human"). An archived session is not asked about.
 func homeNeeds(l i18n.Lang, rows []sessionRow) (out []homeNeed, total int) {
 	for _, r := range rows {
-		if r.Archived || (r.State != "waiting_for_permission" && r.State != "waiting_for_input") {
+		if !waitsForYou(r) {
 			continue
 		}
 		total++
@@ -243,6 +250,7 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) 
 			}
 		}
 	}
+	h.Total = total
 	h.Heading = homeHeading(l, total) // the count is of everything that waits, not of what is listed
 	if total > len(h.Needs) {         // what is listed is h.Needs, requests to merge included (CONSOLE-FIT-4: with one request and one session it said "1 more are not listed")
 		h.More = l.T("home.more", total-len(h.Needs))

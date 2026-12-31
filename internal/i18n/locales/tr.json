@@ -2,6 +2,10 @@
  "menu.home": "Ana sayfa",
  "menu.projects": "Projeler",
  "menu.history": "Geçmiş",
+ "menu.waits": {
+  "one": "{n} iş sizi bekliyor",
+  "other": "{n} iş sizi bekliyor"
+ },
  "menu.settings": "Ayarlar",
  "frame.skip": "İçeriğe geç",
  "frame.main": "Ana menü",

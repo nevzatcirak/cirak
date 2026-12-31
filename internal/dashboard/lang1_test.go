@@ -40,12 +40,12 @@ func TestHomeAndTheFrameSpeakTurkishWhenTheGateSaysTr(t *testing.T) {
 		`class="home-status label">Sunucu sorunsuz, 4 ajan hazır</p>`, `>Chat&#39;ten bir iş başlatın</h2>`, `>Bu cümleyi kopyalayın</button>`, `>Devam etmeye hazır</h2>`, `>En son bitenler</h2>`,
 		`<script type="application/json" id="i18n-words">`, `"today":"bugün"`,
 	} {
-		if !strings.Contains(b, want) {
+		if !strings.Contains(oldNav(b), want) {
 			t.Errorf("the Turkish Home lacks %q", want)
 		}
 	}
 	for _, not := range []string{`>Home</a>`, `Skip to content`, `Nothing waits for you`, `Server fine`, `Ready to go on`, `<html lang="en">`} {
-		if strings.Contains(b, not) {
+		if strings.Contains(oldNav(b), not) {
 			t.Errorf("the Turkish Home still holds the English %q", not)
 		}
 	}
@@ -59,7 +59,7 @@ func TestHomeAndTheFrameSpeakTurkishWhenTheGateSaysTr(t *testing.T) {
 
 func TestEnglishIsTheDefaultAndNothingElseIsALanguage(t *testing.T) {
 	want, _ := langGet(t, "/", "en", operatorHeader, "ada")
-	if !strings.Contains(want, `<html lang="en">`) || !strings.Contains(want, `>Home</a>`) || strings.Contains(want, "i18n-words") {
+	if !strings.Contains(want, `<html lang="en">`) || !strings.Contains(oldNav(want), `>Home</a>`) || strings.Contains(want, "i18n-words") {
 		t.Error("English Home changed: lang en, English menu, no words block")
 	}
 	for _, tag := range []string{"-", "", "fr", "TR", "tr-TR", " tr", "tr\x00", "<script>", strings.Repeat("tr", 50)} {
@@ -80,7 +80,7 @@ func TestEveryPageOfTheFrameIsTurkishAndOnlyTheConvertedOnesClaimItsBody(t *test
 		{"/sessions", true, `>Ana sayfa</a>`}, {"/executions", true, `>Ana sayfa</a>`},
 	} {
 		b, _ := langGet(t, c.path, "tr", operatorHeader, "ada")
-		if !strings.Contains(b, `<html lang="tr">`) || !strings.Contains(b, c.wantMenuTR) {
+		if !strings.Contains(b, `<html lang="tr">`) || !strings.Contains(oldNav(b), c.wantMenuTR) {
 			t.Errorf("%s: the frame is not Turkish", c.path)
 		}
 		hasEN := regexp.MustCompile(`<main id="content"[^>]* lang="en"`).MatchString(b)
@@ -269,7 +269,7 @@ func TestTheMachinesPageHasTheTurkishFrameAndClaimsItsBodyIsEnglish(t *testing.T
 	w := httptest.NewRecorder()
 	NewHandlerOptions(NullSource{}, nil, Options{Machines: machinesFixture()}).ServeHTTP(w, req)
 	b := w.Body.String()
-	if w.Code != 200 || !strings.Contains(b, `<html lang="tr">`) || !strings.Contains(b, `>Ana sayfa</a>`) || !strings.Contains(b, `class="wrap machines" lang="en"`) {
+	if w.Code != 200 || !strings.Contains(b, `<html lang="tr">`) || !strings.Contains(oldNav(b), `>Ana sayfa</a>`) || !strings.Contains(b, `class="wrap machines" lang="en"`) {
 		t.Errorf("Machines (%d): not the Turkish frame with an English body", w.Code)
 	}
 }

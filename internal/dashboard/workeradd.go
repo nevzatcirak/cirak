@@ -86,7 +86,7 @@ var workerAddTemplate = template.Must(template.New("wadd").Funcs(langFuncs).Pars
 <html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 {{if .Refresh}}<meta http-equiv="refresh" content="5">
 {{end}}<title>{{.Title}}</title>
 <link rel="stylesheet" href="/dashboard.css">

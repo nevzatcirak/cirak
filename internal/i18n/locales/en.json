@@ -2,6 +2,10 @@
  "menu.home": "Home",
  "menu.projects": "Projects",
  "menu.history": "History",
+ "menu.waits": {
+  "one": "{n} waits for you",
+  "other": "{n} wait for you"
+ },
  "menu.settings": "Settings",
  "frame.skip": "Skip to content",
  "frame.main": "Main",

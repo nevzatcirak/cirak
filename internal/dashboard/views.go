@@ -313,7 +313,10 @@ type page struct {
 	Operator string
 	// Initials (HOME-ACCOUNT) are the letters in the square beside the name at the top right: up to two, of the operator's name.
 	Initials string
-	TopBadge *topBadge
+	// Waits is the number of what waits for the person's yes, drawn on Home's icon in the bar of a phone (PHONE-BAR, D236).
+	Waits      int
+	waitsExact bool // Waits is Home's own figure (it read the sessions for its page), not the cached one
+	TopBadge   *topBadge
 	// DiskBadge: see topBar.DiskBadge (START-SPACE).
 	DiskBadge *topBadge
 	// Profiles: the profile store is configured, so the menu has the Profiles item (task #1646).
@@ -426,6 +429,7 @@ type dash struct {
 	label         string // the instance label of the top bar
 	codeToStarter bool   // the profile page may draw a device code for its starter (the socket listener only)
 	hc            healthCache
+	waits         waitsCache
 	// codeLink builds the deep link of a session's root (Options.CodeLink); nil when the feature is not configured.
 	codeLink func(admittedRoots []string, root string) (string, bool)
 	// wsCodeLink is Options.WorkspaceCodeLink (CONSOLE-S3b).
