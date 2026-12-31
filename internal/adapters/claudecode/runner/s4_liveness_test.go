@@ -83,7 +83,7 @@ func s4Retry(n int, attempt int, maxRetries int, delayMS int, status any, enum s
 	return js(m)
 }
 
-// A running tool is exported, never suppresses NO_PROGRESS, gains the
+// A running tool is exported and is not a stall, gains the
 // explanation at tool_long_s, and a matching tool_result clears it; a terminal
 // verdict clears the block. State and guard are untouched by the report.
 func TestS4ClaudeBusyToolNoProgressAndExplanation(t *testing.T) {
@@ -106,23 +106,23 @@ func TestS4ClaudeBusyToolNoProgressAndExplanation(t *testing.T) {
 	if got.Liveness.Tool.ToolName != "Bash" || got.Liveness.StallSuspected {
 		t.Fatalf("fresh tool %+v", got.Liveness)
 	}
-	// 61 s: not yet. 121 s: A1's NO_PROGRESS, never suppressed by the tool.
+	// #2776: a tool that runs is not a stall. 121 s and 599 s are "working"; 600 s is the remark, still no mark.
 	clk.Advance(61 * time.Second)
 	if got := s4Get(t, h, x.ID); got.Liveness.StallSuspected {
 		t.Fatalf("suspected at 61 s: %+v", got.Liveness)
 	}
 	clk.Advance(60 * time.Second)
-	got = s4Until(t, h, x.ID, "NO_PROGRESS with a tool", func(x execution.Execution) bool {
-		return x.Liveness != nil && x.Liveness.StallSuspected && x.Liveness.StallReason == "NO_PROGRESS"
+	got = s4Until(t, h, x.ID, "working note at 121 s", func(x execution.Execution) bool {
+		return x.Liveness != nil && x.Liveness.Note == "working: Bash, 2 min"
 	})
-	if got.Liveness.Tool == nil || got.Liveness.Explanation != "" {
-		t.Fatalf("tool/explanation %+v", got.Liveness)
+	if got.Liveness.StallSuspected || got.Liveness.StallReason != "" || got.Liveness.Tool == nil || got.Liveness.Explanation != "" {
+		t.Fatalf("a running tool was marked at 121 s: %+v", got.Liveness)
 	}
 	clk.Advance(479 * time.Second) // 600 s from the tool start
 	got = s4Until(t, h, x.ID, "TOOL_RUNNING_LONG", func(x execution.Execution) bool {
 		return x.Liveness != nil && x.Liveness.Explanation == "TOOL_RUNNING_LONG"
 	})
-	if !got.Liveness.StallSuspected || got.Liveness.Tool == nil {
+	if got.Liveness.StallSuspected || got.Liveness.Tool == nil || got.Liveness.Note != "a command has been running for 10 min" {
 		t.Fatalf("explanation %+v", got.Liveness)
 	}
 	c.emit(s4ToolResult(1, "toolu_01"))
@@ -310,40 +310,63 @@ func TestS4RunMaxCapsToolLong(t *testing.T) {
 	_ = h.wait(x.ID)
 }
 
-// ADR-017 A2.7: tool_progress (and any unrelated system event) is not progress.
-// A wedged tool that only emits heartbeats must still reach A1's NO_PROGRESS
-// after no_progress_s, and last_native_progress_at must stay at the last real
-// event (the assistant message).
+// ADR-017 A2.7: tool_progress (and any unrelated system event) is not progress,
+// and last_native_progress_at stays at the last real event (the assistant message).
+// With a tool running (#2776) the heartbeats are a tool that lives: "working", no
+// mark; with nothing running, heartbeats alone still reach A1's NO_PROGRESS.
 func TestS4ClaudeToolProgressIsNotProgress(t *testing.T) {
-	clk := &s4Clock{t: time.UnixMilli(1_700_000_000_000).UTC()}
-	h := newS4Harness(t, clk, nil)
-	x := h.mustSend(1, "do the thing", "key-s4-heartbeat-01")
-	c := h.next(1)
-	c.emit(h.initLine(1))
-	c.emit(s4ToolUse(1, "toolu_hb", "Bash"))
-	got := s4Until(t, h, x.ID, "tool object", func(x execution.Execution) bool {
-		return x.Liveness != nil && x.Liveness.Tool != nil && x.Liveness.LastNativeProgressAt != nil
-	})
-	baseline := *got.Liveness.LastNativeProgressAt
+	for _, withTool := range []bool{true, false} {
+		clk := &s4Clock{t: time.UnixMilli(1_700_000_000_000).UTC()}
+		h := newS4Harness(t, clk, nil)
+		x := h.mustSend(1, "do the thing", "key-s4-heartbeat-01")
+		c := h.next(1)
+		c.emit(h.initLine(1))
+		// the init is read before the assistant line is sent, and the clock moves between the two: the baseline is the assistant's (a first version waited for "a progress time" that the init
+		// already gave, and the assistant line could be read after the later clock steps, a flake of CI and of -race runs)
+		initAt := s4Until(t, h, x.ID, "init", func(x execution.Execution) bool { return x.Liveness != nil && x.Liveness.LastNativeProgressAt != nil }).Liveness.LastNativeProgressAt
+		clk.Advance(time.Second)
+		if withTool {
+			c.emit(s4ToolUse(1, "toolu_hb", "Bash"))
+		} else {
+			c.emit(js(map[string]any{"type": "assistant", "session_id": uuidN(1), "message": map[string]any{"content": []any{
+				map[string]any{"type": "text", "text": "thinking"},
+			}}}))
+		}
+		got := s4Until(t, h, x.ID, "first assistant", func(x execution.Execution) bool {
+			return x.Liveness != nil && (x.Liveness.Tool != nil) == withTool && x.Liveness.LastNativeProgressAt != nil && x.Liveness.LastNativeProgressAt.After(*initAt)
+		})
+		baseline := *got.Liveness.LastNativeProgressAt
 
-	heartbeat := js(map[string]any{"type": "system", "subtype": "tool_progress", "session_id": uuidN(1)})
-	for _, at := range []time.Duration{60 * time.Second, 59 * time.Second} {
-		clk.Advance(at)
-		c.emit(heartbeat)
-	}
-	clk.Advance(2 * time.Second) // 121 s after the last real progress
+		heartbeat := js(map[string]any{"type": "system", "subtype": "tool_progress", "session_id": uuidN(1)})
+		for _, at := range []time.Duration{60 * time.Second, 59 * time.Second} {
+			clk.Advance(at)
+			c.emit(heartbeat)
+		}
+		clk.Advance(2 * time.Second) // 121 s after the last real progress
 
-	got = s4Until(t, h, x.ID, "NO_PROGRESS despite the heartbeats", func(x execution.Execution) bool {
-		return x.Liveness != nil && x.Liveness.StallSuspected && x.Liveness.StallReason == "NO_PROGRESS"
-	})
-	if got.Liveness.LastNativeProgressAt == nil || !got.Liveness.LastNativeProgressAt.Equal(baseline) {
-		t.Fatalf("the heartbeats moved last_native_progress_at: %v -> %v", baseline, got.Liveness.LastNativeProgressAt)
-	}
-	if got.Liveness.Tool == nil || got.Liveness.Explanation != "" {
-		t.Fatalf("tool/explanation at 121 s: %+v", got.Liveness)
-	}
-	if held, _ := h.ex.SessionGuard(h.sessions[0].ID); !held {
-		t.Fatal("the guard was released by liveness")
+		if withTool {
+			got = s4Until(t, h, x.ID, "working despite the heartbeats", func(x execution.Execution) bool {
+				return x.Liveness != nil && x.Liveness.Note == "working: Bash, 2 min"
+			})
+			if got.Liveness.StallSuspected || got.Liveness.StallReason != "" || got.Liveness.Explanation != "" {
+				t.Fatalf("a tool with heartbeats was marked: %+v", got.Liveness)
+			}
+		} else {
+			got = s4Until(t, h, x.ID, "NO_PROGRESS despite the heartbeats", func(x execution.Execution) bool {
+				return x.Liveness != nil && x.Liveness.StallSuspected && x.Liveness.StallReason == "NO_PROGRESS"
+			})
+			if got.Liveness.Tool != nil {
+				t.Fatalf("tool without a tool_use: %+v", got.Liveness)
+			}
+		}
+		if got.Liveness.LastNativeProgressAt == nil || !got.Liveness.LastNativeProgressAt.Equal(baseline) {
+			t.Fatalf("the heartbeats moved last_native_progress_at: %v -> %v", baseline, got.Liveness.LastNativeProgressAt)
+		}
+		if held, _ := h.ex.SessionGuard(h.sessions[0].ID); !held {
+			t.Fatal("the guard was released by liveness")
+		}
+		c.finish(Exit{Code: 0})
+		_ = h.wait(x.ID)
 	}
 }
 
@@ -362,4 +385,58 @@ func TestS4ClaudeHostileToolNameIsNotExported(t *testing.T) {
 	if name := got.Liveness.Tool.ToolName; name != "other" {
 		t.Fatalf("a hostile tool name reached the status as %q", name)
 	}
+}
+
+// #2776, the recorded stream of the live case: a long Bash call, then (while it runs) an assistant text of
+// the same turn and a nested agent's assistant message with its own tool, then silence for more than
+// no_progress_s. The tool is not forgotten and the run is "working", not NO_PROGRESS; once the result of
+// the last tool has come and nothing is heard for no_progress_s, the mark returns.
+func TestS4ClaudeLongToolWithInterleavedAssistantsIsNotNoProgress(t *testing.T) {
+	clk := &s4Clock{t: time.UnixMilli(1_700_000_000_000).UTC()}
+	h := newS4Harness(t, clk, nil)
+	x := h.mustSend(1, "run the long test", "key-s4-tool-0002")
+	c := h.next(1)
+	c.emit(h.initLine(1))
+	s4Until(t, h, x.ID, "running liveness", func(x execution.Execution) bool { return x.Liveness != nil })
+	c.emit(s4ToolUse(1, "toolu_long", "Bash"))
+	clk.Advance(5 * time.Second)
+	c.emit(js(map[string]any{"type": "assistant", "session_id": uuidN(1), "message": map[string]any{"content": []any{
+		map[string]any{"type": "text", "text": "waiting for the tests"},
+	}}}))
+	clk.Advance(5 * time.Second)
+	c.emit(js(map[string]any{"type": "assistant", "session_id": uuidN(1), "parent_tool_use_id": "toolu_task", "message": map[string]any{"content": []any{
+		map[string]any{"type": "tool_use", "id": "toolu_nested", "name": "Read", "input": map[string]any{"file_path": "a"}},
+	}}}))
+	clk.Advance(time.Second)
+	c.emit(s4ToolResult(1, "toolu_nested"))
+	clk.Advance(4 * time.Minute)
+	got := s4Until(t, h, x.ID, "working", func(x execution.Execution) bool {
+		return x.Liveness != nil && x.Liveness.Tool != nil && x.Liveness.Tool.ToolName == "Bash"
+	})
+	if got.Liveness.StallSuspected || got.Liveness.StallReason != "" || got.Liveness.Note != "working: Bash, 4 min" {
+		t.Fatalf("a running Bash was marked after 4 min: %+v", got.Liveness)
+	}
+	clk.Advance(8 * time.Minute)
+	got = s4Until(t, h, x.ID, "a long command", func(x execution.Execution) bool {
+		return x.Liveness != nil && x.Liveness.Explanation == "TOOL_RUNNING_LONG"
+	})
+	if got.Liveness.StallSuspected || got.Liveness.Note != "a command has been running for 12 min" {
+		t.Fatalf("12 min: %+v", got.Liveness)
+	}
+	c.emit(s4ToolResult(1, "toolu_long"))
+	s4Until(t, h, x.ID, "tool gone", func(x execution.Execution) bool { return x.Liveness != nil && x.Liveness.Tool == nil })
+	clk.Advance(119 * time.Second)
+	if got := s4Get(t, h, x.ID); got.Liveness.StallSuspected {
+		t.Fatalf("119 s after the last event: %+v", got.Liveness)
+	}
+	clk.Advance(2 * time.Second)
+	got = s4Until(t, h, x.ID, "mark returns", func(x execution.Execution) bool {
+		return x.Liveness != nil && x.Liveness.StallReason == "NO_PROGRESS"
+	})
+	if got.Liveness.Tool != nil || got.Liveness.Note != "" {
+		t.Fatalf("nothing runs: %+v", got.Liveness)
+	}
+	c.emit(h.resultLine(1, nil))
+	c.finish(Exit{Code: 0})
+	h.wait(x.ID)
 }
