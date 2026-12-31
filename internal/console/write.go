@@ -42,6 +42,8 @@ const (
 	tmplPublishForget = "/projects/{name}/publish/forget"
 	// tmplPublishMerge (MRG-2, ADR-022 A4): the person's Merge or Decline of one request from Chat, proxied to the projects socket.
 	tmplPublishMerge = "/projects/{name}/publish/merge"
+	// tmplPublishKey (PROJECT-KEY, #2717, D211): one project's own publishing key: the choice (own or common), its value and its removal, proxied to the projects socket. The value is in no audit line.
+	tmplPublishKey = "/projects/{name}/publish/key"
 	// tmplApprove is the third template (D85 item 4, ADR-040 "As built"): approve the observed extension set of one worker, proxied ONLY to console.extensions_socket.
 	tmplApprove = "/workers/{name}/extensions/approve"
 	// tmplAddWorker is the fourth (D91, task #1448): add a worker, proxied ONLY to console.workers_socket.
@@ -95,7 +97,7 @@ const (
 func WriteTemplates() []string {
 	return []string{tmplRegister, tmplOnboard, tmplLimits, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop,
 		tmplWorkspaceClearCache, tmplWorkspaceRemove, tmplWorkspaceStopAnyway, tmplPublishToken, tmplPublishSwitch, tmplPublishProject, tmplPublishForget,
-		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink, tmplLoginSettings, tmplWorkspaceArchiveAgent, tmplPublishMerge, tmplCloneKey}
+		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink, tmplLoginSettings, tmplWorkspaceArchiveAgent, tmplPublishMerge, tmplCloneKey, tmplPublishKey}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -233,6 +235,9 @@ func matchWrite(raw string) (writeTarget, bool) {
 		}
 		if name, ok := strings.CutSuffix(rest, "/publish/forget"); ok && projects.ValidName(name) == nil {
 			return writeTarget{path: "/projects/" + name + "/publish/forget", template: tmplPublishForget, event: "project_publish_forget", name: name, query: hasQuery, pub: true}, true
+		}
+		if name, ok := strings.CutSuffix(rest, "/publish/key"); ok && projects.ValidName(name) == nil {
+			return writeTarget{path: "/projects/" + name + "/publish/key", template: tmplPublishKey, event: "project_publish_key", name: name, query: hasQuery, pub: true}, true
 		}
 		if name, ok := strings.CutSuffix(rest, "/publish/merge"); ok && projects.ValidName(name) == nil {
 			return writeTarget{path: "/projects/" + name + "/publish/merge", template: tmplPublishMerge, event: "project_publish_merge", name: name, query: hasQuery, pub: true}, true
@@ -511,6 +516,9 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 	case tmplPublishMerge:
 		req, reason := projects.DecodePublishMerge(raw)
 		return projects.EncodePublishMerge(req), "", reason == ""
+	case tmplPublishKey:
+		req, reason := projects.DecodePublishKey(raw)
+		return projects.EncodePublishKey(req), "", reason == ""
 	}
 	if wt.template == tmplLimits {
 		l, reason := projects.DecodeLimits(raw)
@@ -844,6 +852,12 @@ func publishAction(wt writeTarget, canonical []byte) string {
 	}
 	if wt.template == tmplPublishToken || wt.template == tmplCloneKey {
 		if req, reason := projects.DecodePublishToken(canonical); reason == "" {
+			return req.Action
+		}
+		return ""
+	}
+	if wt.template == tmplPublishKey { // PROJECT-KEY: own, common, set or clear; never the value
+		if req, reason := projects.DecodePublishKey(canonical); reason == "" {
 			return req.Action
 		}
 		return ""

@@ -39,6 +39,8 @@ type SwitchView struct {
 	OperatorOn bool
 	ProjectOn  bool
 	PublicOK   bool
+	// OwnKey is the project's choice of its own key (PROJECT-KEY, #2717); false is the common key.
+	OwnKey bool
 }
 
 // SwitchReader is what the publisher reads at every call.
@@ -73,6 +75,8 @@ type projSwitch struct {
 	MergeMethod  string `json:"merge_method,omitempty"`
 	MergeRemote  string `json:"merge_remote,omitempty"`
 	MergeTokenAt string `json:"merge_token_at,omitempty"`
+	// Key is "own" when the project publishes with a key of its own (PROJECT-KEY, #2717, D211); "" is the common key. Nothing else is written or read.
+	Key string `json:"key,omitempty"`
 }
 
 type tokenState struct {
@@ -177,7 +181,7 @@ func (s *Switches) View(project string) (SwitchView, error) {
 		return SwitchView{}, err
 	}
 	p := st.Projects[project]
-	return SwitchView{OperatorOn: st.Operator.On, ProjectOn: p.On, PublicOK: p.PublicOK}, nil
+	return SwitchView{OperatorOn: st.Operator.On, ProjectOn: p.On, PublicOK: p.PublicOK, OwnKey: p.Key == keyOwn}, nil
 }
 
 // Reasons of a refusal, closed words (they travel as the answer's `reason`).
@@ -234,8 +238,8 @@ func (s *Switches) SetProject(name string, on, publicOK bool, operator string) e
 		return &Refusal{ReasonStore}
 	}
 	prev := state.Projects[name]
-	next := projSwitch{On: on, PublicOK: on && publicOK, By: operator, At: s.now().UTC().Format(time.RFC3339)}
-	if on { // publishing stays on: the merge setting stays; switching publishing off drops it
+	next := projSwitch{On: on, PublicOK: on && publicOK, By: operator, At: s.now().UTC().Format(time.RFC3339), Key: prev.Key} // the choice of the key is not the switch's to change
+	if on {                                                                                                                   // publishing stays on: the merge setting stays; switching publishing off drops it
 		next.Merge, next.MergeMethod, next.MergeRemote, next.MergeTokenAt = prev.Merge, prev.MergeMethod, prev.MergeRemote, prev.MergeTokenAt
 	}
 	state.Projects[name] = next
@@ -286,7 +290,8 @@ func (s *Switches) SetMerge(name, level, method, remote, operator string) error 
 		if !p.On {
 			return &Refusal{ReasonProjectOff}
 		}
-		p.Merge, p.MergeMethod, p.MergeRemote, p.MergeTokenAt = "ask", method, remote, state.Token.At
+		at, _ := s.tokenAt(state, name, p) // the key this project publishes with: the common one's time, or its own
+		p.Merge, p.MergeMethod, p.MergeRemote, p.MergeTokenAt = "ask", method, remote, at
 	}
 	p.By, p.At = operator, s.now().UTC().Format(time.RFC3339)
 	state.Projects[name] = p
@@ -306,7 +311,8 @@ func (s *Switches) MergeSetting(project, remote string) (level, method string, e
 		return "", "", err
 	}
 	p := st.Projects[project]
-	if !st.Operator.On || !p.On || p.Merge != "ask" || p.MergeRemote != remote || p.MergeTokenAt != st.Token.At || !st.Token.Set {
+	at, set := s.tokenAt(st, project, p)
+	if !st.Operator.On || !p.On || p.Merge != "ask" || p.MergeRemote != remote || p.MergeTokenAt != at || !set {
 		return "", "", nil
 	}
 	return p.Merge, p.MergeMethod, nil
@@ -407,6 +413,9 @@ type Status struct {
 	// ProjectMerge is the level each project has stored ("ask"), and ProjectMergeMethod its method; a setting the token has outlived or another remote reads as off through MergeSetting.
 	ProjectMerge       map[string]string
 	ProjectMergeMethod map[string]string
+	// PROJECT-KEY (#2717): ProjectKeyOwn is true for a project that chose its own key; ProjectKey is the state of a project's own key file where there is one or the project chose it.
+	ProjectKeyOwn map[string]bool
+	ProjectKey    map[string]OwnKeyStatus
 }
 
 // Status reads the whole state for the card.
@@ -417,7 +426,7 @@ func (s *Switches) Status() (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	out := Status{OperatorOn: st.Operator.On, SameUserStated: st.Operator.SameUserStated, ProjectOn: map[string]bool{}, ProjectPublicOK: map[string]bool{}, ProjectMerge: map[string]string{}, ProjectMergeMethod: map[string]string{}}
+	out := Status{OperatorOn: st.Operator.On, SameUserStated: st.Operator.SameUserStated, ProjectOn: map[string]bool{}, ProjectPublicOK: map[string]bool{}, ProjectMerge: map[string]string{}, ProjectMergeMethod: map[string]string{}, ProjectKeyOwn: map[string]bool{}, ProjectKey: map[string]OwnKeyStatus{}}
 	// the file is the truth: a token the operator put there by hand is "set" too, with no expiry said
 	if fi, statErr := os.Lstat(s.cred); statErr == nil && s.cred != "" {
 		out.TokenSet = fi.Mode().IsRegular() && fi.Size() > 0 // an empty file (the operator's placeholder) is no token
@@ -430,8 +439,14 @@ func (s *Switches) Status() (Status, error) {
 	}
 	for n, p := range st.Projects {
 		out.ProjectOn[n], out.ProjectPublicOK[n] = p.On, p.PublicOK
-		if p.Merge != "" && p.MergeTokenAt == st.Token.At {
+		if at, _ := s.tokenAt(st, n, p); p.Merge != "" && p.MergeTokenAt == at {
 			out.ProjectMerge[n], out.ProjectMergeMethod[n] = p.Merge, p.MergeMethod
+		}
+		if p.Key == keyOwn {
+			out.ProjectKeyOwn[n] = true
+		}
+		if ks := OwnKeyState(s.dir, n, s.now()); ks.Set || ks.Unusable || p.Key == keyOwn {
+			out.ProjectKey[n] = ks
 		}
 	}
 	return out, nil
@@ -439,3 +454,113 @@ func (s *Switches) Status() (Status, error) {
 
 // VisibilityFunc reads a repository's visibility. PUB-2 builds the real one (the GitHub client); until then none is set and every repository is "unknown", which is treated as public.
 type VisibilityFunc func(ctx context.Context, rem projects.Remote) Visibility
+
+// keyOwn is the one value of the choice besides the default.
+const keyOwn = "own"
+
+// tokenAt is when the key this project publishes with was set, and whether it is set: the common token's, or the project's own. A merge setting is bound to it (a key set again can be another account).
+func (s *Switches) tokenAt(st switchState, project string, p projSwitch) (at string, set bool) {
+	if p.Key == keyOwn {
+		ks := OwnKeyState(s.dir, project, s.now())
+		return ks.At, ks.Set && ks.At != ""
+	}
+	return st.Token.At, st.Token.Set
+}
+
+// SetKeyChoice sets which key a project publishes with: its own (own true) or the common one. Choosing a key does not change the other: a project that chose its own key and has none is refused at
+// publication (publish_no_credential), it never uses the common key (D211). A change drops the project's merge setting, which is bound to the key it was made with.
+func (s *Switches) SetKeyChoice(name string, own bool, operator string) error {
+	if projects.ValidName(name) != nil {
+		return &Refusal{ReasonUnknownPrj}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state, err := s.load()
+	if err != nil {
+		return &Refusal{ReasonStore}
+	}
+	p := state.Projects[name]
+	want := ""
+	if own {
+		want = keyOwn
+	}
+	if p.Key == want {
+		return nil
+	}
+	p.Key = want
+	p.Merge, p.MergeMethod, p.MergeRemote, p.MergeTokenAt = "", "", "", ""
+	p.By, p.At = operator, s.now().UTC().Format(time.RFC3339)
+	state.Projects[name] = p
+	if err := s.save(state); err != nil {
+		return &Refusal{ReasonStore}
+	}
+	return nil
+}
+
+// SetProjectKey stores a project's own key, the repository it is for ("<org>/<repo>", the project's remote now) and its expiry (the rules of the common one: fine-grained only, an expiry within a year). It does not choose it. The project's merge setting is dropped (a
+// different key can be a different account).
+func (s *Switches) SetProjectKey(name, remote, token, expires, operator string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state, err := s.load()
+	if err != nil {
+		return &Refusal{ReasonStore}
+	}
+	if err := setOwnKey(s.dir, name, remote, token, expires, operator, s.now()); err != nil {
+		return err
+	}
+	p := state.Projects[name] // a record is made when there is none, so the page lists the key
+	p.Merge, p.MergeMethod, p.MergeRemote, p.MergeTokenAt = "", "", "", ""
+	state.Projects[name] = p
+	if err := s.save(state); err != nil {
+		return &Refusal{ReasonStore}
+	}
+	return nil
+}
+
+// ClearProjectKey removes a project's own key and its record. The choice stays as it is: a project that chose its own key is then refused at publication until a key is set or the common one is
+// chosen; nothing falls back by itself.
+func (s *Switches) ClearProjectKey(name, operator string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state, err := s.load()
+	if err != nil {
+		return &Refusal{ReasonStore}
+	}
+	if err := clearOwnKey(s.dir, name); err != nil {
+		return err
+	}
+	if p, ok := state.Projects[name]; ok && p.Merge != "" && p.Key == keyOwn {
+		p.Merge, p.MergeMethod, p.MergeRemote, p.MergeTokenAt = "", "", "", ""
+		state.Projects[name] = p
+		if err := s.save(state); err != nil {
+			return &Refusal{ReasonStore}
+		}
+	}
+	return nil
+}
+
+// ForgetProjectKey is what removing a project does to its key (PROJECT-REMOVE, onboarding again): the key and its record go, and the choice with them, and it says whether there was a key (so the
+// caller can say so; a key is never left behind silently). It returns whether a key file was there.
+func (s *Switches) ForgetProjectKey(name string) (had bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state, lerr := s.load()
+	if lerr != nil {
+		return false, &Refusal{ReasonStore}
+	}
+	if _, serr := os.Lstat(OwnKeyFile(s.dir, name)); serr == nil {
+		had = true
+	}
+	if err := clearOwnKey(s.dir, name); err != nil {
+		return had, err
+	}
+	if p, ok := state.Projects[name]; ok && p.Key != "" {
+		p.Key = ""
+		state.Projects[name] = p
+		if err := s.save(state); err != nil {
+			return had, &Refusal{ReasonStore}
+		}
+	}
+	return had, nil
+}

@@ -54,6 +54,9 @@ func publishConfig(env func(string) string, pcfg *projects.Config) publish.Confi
 		MaxObjectBytes:  int64(envInt(env, "CIRAK_PUBLISH_MAX_OBJECT_BYTES", publish.DefaultMaxObjectBytes)),
 		SameUserHarness: sameUserHarness(env), AcceptSameUser: env("CIRAK_PUBLISH_ACCEPT_SAME_USER") == "1",
 		MaxOpenPRs: envInt(env, "CIRAK_PUBLISH_MAX_OPEN_PULL_REQUESTS", publish.DefaultMaxOpenPRs)}
+	if self, err := os.Executable(); err == nil {
+		c.Binary = self // PROJECT-KEY: the helper of a project's own key is this binary
+	}
 	if sw := newPublishSwitches(env, pcfg); sw != nil {
 		c.Switches = sw // PUB-3: both switches off until a person turns them on in the console; a nil store is never stored as a typed nil
 	}
@@ -115,6 +118,17 @@ func (a publishAdminAdapter) SetToken(token, expires, operator string) error {
 	return a.sw.SetToken(token, expires, operator)
 }
 func (a publishAdminAdapter) ClearToken(operator string) error { return a.sw.ClearToken(operator) }
+
+// PROJECT-KEY (#2717): the choice of a project's key, and its own key's value and removal (projects.ProjectKeyAdmin).
+func (a publishAdminAdapter) SetKeyChoice(name string, own bool, operator string) error {
+	return a.sw.SetKeyChoice(name, own, operator)
+}
+func (a publishAdminAdapter) SetProjectKey(name, remote, token, expires, operator string) error {
+	return a.sw.SetProjectKey(name, remote, token, expires, operator)
+}
+func (a publishAdminAdapter) ClearProjectKey(name, operator string) error {
+	return a.sw.ClearProjectKey(name, operator)
+}
 func (a publishAdminAdapter) SetOperator(on, one, main bool, operator string) error {
 	return a.sw.SetOperator(on, publish.Statement{OneRepository: one, MainRuleset: main}, operator)
 }

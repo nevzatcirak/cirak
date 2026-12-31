@@ -134,12 +134,17 @@ type Config struct {
 	Enabled        bool
 	CredentialFile string // the Bridge-held write token (0600)
 	Helper         string // the credential helper that reads CredentialFile (absolute, operator-installed, checked like projects.credential_helper)
-	MaxBundleBytes int64  // publish.max_bundle_bytes, default 64 MiB
-	MaxCommits     int    // publish.max_commits, default 200
-	MaxPaths       int    // changed paths, 5000
-	MaxPerHour     int    // publish.max_per_hour, default 10
-	CloneMaxBytes  int64  // projects.clone_max_bytes: a publication is refused while the clone passes half of it (published branches are kept in the clone)
-	MaxObjectBytes int64  // publish.max_object_bytes, default 16 MiB: the largest blob a bundle may carry
+	// PROJECT-KEY (#2717): Binary is this Bridge's own executable (the helper of a project's own key is `<Binary> project-credential ...`). Own, HelperArgv and the CredentialFile and Helper of a
+	// call are set only by ForProject, for a project that chose a key of its own; they are never configuration.
+	Binary         string
+	Own            bool
+	HelperArgv     []string
+	MaxBundleBytes int64 // publish.max_bundle_bytes, default 64 MiB
+	MaxCommits     int   // publish.max_commits, default 200
+	MaxPaths       int   // changed paths, 5000
+	MaxPerHour     int   // publish.max_per_hour, default 10
+	CloneMaxBytes  int64 // projects.clone_max_bytes: a publication is refused while the clone passes half of it (published branches are kept in the clone)
+	MaxObjectBytes int64 // publish.max_object_bytes, default 16 MiB: the largest blob a bundle may carry
 	// SameUserHarness is true where a harness runs with a shell as the Bridge's own user (D155): the credential file is then readable by the agent. AcceptSameUser is the operator's statement, in the
 	// configuration, that he knows it, that the token is fine-grained and scoped to ONE repository and that `main` of it is protected by a ruleset (D156); without it the publisher refuses (publish_credential_exposed).
 	SameUserHarness bool
@@ -382,8 +387,8 @@ func BranchName(ws, agent string) string {
 
 // Publish publishes the agent's branch. The refusal or failure is a closed word; the audit line is written whatever the outcome.
 func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *Error) {
-	cfg := p.cfg()
-	branch := "" // D168: known once the record is read (a recorded branch keeps its name); the audit line says what it was when the call ended
+	cfg := p.cfg().ForProject(req.Project, req.Remote, p.now()) // PROJECT-KEY: the project's key, the common one or its own, decided in one place
+	branch := ""                                                // D168: known once the record is read (a recorded branch keeps its name); the audit line says what it was when the call ended
 	defer func() {
 		out := "pushed"
 		switch {
@@ -968,7 +973,14 @@ const (
 
 // credentialSet is true when the credential file and its helper are the ones the Bridge will use and the file holds something: no file, an empty one (the operator's placeholder) or an unsafe one is "not set up".
 func credentialSet(cfg Config) bool {
-	if cfg.CredentialFile == "" || cfg.Helper == "" || projects.CheckCredential(&projects.Config{CredentialFile: cfg.CredentialFile, CredentialHelper: cfg.Helper}) != nil {
+	if cfg.CredentialFile == "" || cfg.Helper == "" {
+		return false
+	}
+	if cfg.Own { // a project's own key: Cirak's own helper (a string for git, not a file), the file under the rules of a credential file
+		if len(cfg.HelperArgv) == 0 || projects.CheckCredentialFile(cfg.CredentialFile, "the project's own key") != nil {
+			return false
+		}
+	} else if projects.CheckCredential(&projects.Config{CredentialFile: cfg.CredentialFile, CredentialHelper: cfg.Helper}) != nil {
 		return false
 	}
 	fi, err := os.Lstat(cfg.CredentialFile)
@@ -1083,7 +1095,7 @@ func (p *Publisher) personsGate(ctx context.Context, cfg Config, req Request, fr
 // credential (none set, or a file the Bridge refuses to read). It looks at no branch and calls nothing outside the Bridge: it is what the answer of create_session tells as `can_publish`, and it
 // does NOT say that the agent has commits or that GitHub will accept them.
 func (p *Publisher) Ready(ctx context.Context, req Request) *Error {
-	cfg := p.cfg()
+	cfg := p.cfg().ForProject(req.Project, req.Remote, p.now())
 	if e := p.personsGate(ctx, cfg, req, false); e != nil {
 		return e
 	}

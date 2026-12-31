@@ -29,7 +29,7 @@ func newLRig(t *testing.T) *lrig {
 	if a.Word != "" || a.ID == "" {
 		t.Fatalf("the request: %+v", a)
 	}
-	l := NewLinesReader(r.dir, func(context.Context, projects.Remote) ([]byte, *Error) { return []byte(ghToken), nil }, r.f.client(r.m.gh.timeout))
+	l := NewLinesReader(r.dir, func(context.Context, string, projects.Remote) ([]byte, *Error) { return []byte(ghToken), nil }, r.f.client(r.m.gh.timeout))
 	l.Now = r.m.Now
 	r.f.mu.Lock()
 	r.f.calls = nil
@@ -178,7 +178,7 @@ func TestMoreFilesThanOnePageAndAFailedReadAreWords(t *testing.T) {
 	if got := r.lines("internal/x.go"); got.Word != LinesCredential {
 		t.Errorf("401: %+v", got)
 	}
-	r.l.token = func(context.Context, projects.Remote) ([]byte, *Error) { return nil, fail(WordUnreachable) }
+	r.l.token = func(context.Context, string, projects.Remote) ([]byte, *Error) { return nil, fail(WordUnreachable) }
 	if got := r.lines("internal/x.go"); got.Word != LinesCredential {
 		t.Errorf("no token: %+v", got)
 	}
