@@ -293,8 +293,8 @@ func TestTheScriptWritesTextContentOnlyAndStaysUnderItsCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := string(b)
-	if len(js) > maxPublishBytes {
-		t.Errorf("%d bytes, the cap is %d", len(js), maxPublishBytes)
+	if len(js) > scriptCap(scriptPublish) {
+		t.Errorf("%d bytes, the cap is %d", len(js), scriptCap(scriptPublish))
 	}
 	for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "localStorage", "sessionStorage", "document.cookie", "XMLHttpRequest", "sendBeacon", "WebSocket",
 		"http://", "https://", "location.href", "location.assign", "window.open", "console.", "'PUT'", "'DELETE'", "setInterval"} {

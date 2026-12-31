@@ -368,7 +368,7 @@ func TestSigninScriptWritesOnlyTextContentAndHasItsOwnCap(t *testing.T) {
 			t.Errorf("the script uses %q", bad)
 		}
 	}
-	if len(s) > maxSigninBytes || strings.Count(s, "fetch(") != 1 {
+	if len(s) > scriptCap(scriptSignin) || strings.Count(s, "fetch(") != 1 {
 		t.Errorf("%d bytes, %d fetch calls", len(s), strings.Count(s, "fetch("))
 	}
 }
@@ -487,7 +487,7 @@ func TestSigninScriptClearsTheSecretAndTheCodeBeforeItSendsAndKeepsThemOutOfTheD
 			t.Errorf("the script has %q", bad)
 		}
 	}
-	if len(b) > maxSigninBytes {
+	if len(b) > scriptCap(scriptSignin) {
 		t.Errorf("%d bytes", len(b))
 	}
 }

@@ -208,11 +208,11 @@ func TestTheConnectionsScriptHasACapOfItsOwnOutsideTheD94Sum(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(raw) > maxConnectionsBytes {
+	if len(raw) > scriptCap(scriptConnections) {
 		t.Errorf("%d bytes, over the 4 KiB cap", len(raw))
 	}
-	if maxConnectionsBytes != 4096 {
-		t.Errorf("the cap is %d, D107 says 4 KiB", maxConnectionsBytes)
+	if scriptCap(scriptConnections) != 4096 {
+		t.Errorf("the cap is %d, D107 says 4 KiB", scriptCap(scriptConnections))
 	}
 }
 
