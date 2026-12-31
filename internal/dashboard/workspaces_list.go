@@ -80,6 +80,7 @@ func (d *dash) workspaceAgents(ctx context.Context) (agents map[string][]wsAgent
 		return
 	}
 	none = wsNoAgentsText
+	m = d.withWorkspaceRows(ctx, m)
 	for _, p := range m.Rows {
 		if !projectName(p.Name) {
 			continue
