@@ -36,7 +36,16 @@ The page of one archive has a Delete card: the person types the archive's 12-dig
 never leaves a listed archive that cannot be sent), then removes only the files the manifest names, the manifest and the then-empty directory, one `os.Remove` each, no recursion. One audit line
 `workspace_action` with `action=archive_delete` and `archive=<id>`. When `workspace.artifact_dir` is unset the route answers 403 `archive_delete_off`.
 
-## Not yet (PR 3)
+## Delete by itself (PR 3, D214)
 
-The "Delete by itself" choice (never, 90 days, a year; default never) and the notice on Home a week before. The last job and the branch show "Not known" until the session layer supplies them
-(`wslife.AgentFacts`, optional; the branch needs WORK-STATE, PR #2809).
+The list page has the choice "Delete by itself": Never (the default), After 90 days, After a year. It is one small private file, `<workspace.artifact_dir>/archives-policy.json` (0600, the Bridge's uid,
+exactly `{"v":1,"keep_days":0|90|365}`; any other shape is an error and deletes nothing). The console saves it with one POST `/archived/policy` `{"keep_days":N}` through the gate to
+`console.workspaces_socket` (owner-only write row, audit `archive_policy`). The Bridge sweeps once an hour (the first a minute after the start; none in a read-only process or without
+`workspace.artifact_dir`): every archive older than the choice goes through the same `archives.Delete` as the owner's button (verified first; one line `archive delete by itself` each). A week before an archive is
+due the Home status says "look" (a `warn` notice, "n archived agents are deleted within a week, as you chose. Download what you want to keep from Archived agents"); the notice text is on `/health`.
+All record writes (an archive made, a delete, the sweep) are serialised in the Bridge process.
+
+## Not yet
+
+The last job and the branch show "Not known" until the session layer supplies them (`wslife.AgentFacts`, optional; the branch needs WORK-STATE, PR #2809). The Home notice is the status line and the
+health row, not a card of its own on Home.

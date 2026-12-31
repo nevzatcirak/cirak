@@ -52,7 +52,7 @@ func (d *dash) sideFor(ctx context.Context, l i18n.Lang, current string) *sideMe
 	}
 	healthy := false
 	if d.src != nil { // the health page is one a reading was made for (the Settings list leaves its row away the same way)
-		healthy = healthRead(d.healthWord(ctx))
+		healthy = healthRead(d.healthWord(ctx, l))
 	}
 	groups := []struct {
 		key     string

@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/admin"
@@ -67,6 +68,8 @@ type workspacesService struct {
 	template func(context.Context, workspace.ID) string
 	// deleteArchive removes one archived export (ARCHIVE-DELETE, #2723); nil: the route is off. It is given the id of the closed shape and nothing else.
 	deleteArchive func(id string) error
+	// setKeepDays sets the choice "Delete by itself" (0, 90 or 365 days); nil: the route is off.
+	setKeepDays func(days int) error
 }
 
 // workspacesServiceFromEnv is nil, never a typed nil, without a docker runtime and its lifecycle manager: a workspace cannot be started by a Bridge that has none.
@@ -79,6 +82,7 @@ func workspacesServiceFromEnv(env func(string) string, rt *workspaceRuntime) *wo
 	svc.template = registryTemplate(rt.Registry().Get)
 	if dir := rt.artifactDir; dir != "" {
 		svc.deleteArchive = func(id string) error { return archives.Delete(dir, id) }
+		svc.setKeepDays = func(days int) error { return archives.WritePolicy(dir, days) }
 	}
 	return svc
 }
@@ -148,10 +152,13 @@ var (
 // wsArchivePath is ARCHIVE-DELETE's one path: delete one archived export, named by its id of 12 hex digits.
 var wsArchivePath = regexp.MustCompile(`^/archived/([0-9a-f]{12})/delete$`)
 
+// wsArchivePolicyPath is the "Delete by itself" choice's one path.
+const wsArchivePolicyPath = "/archived/policy"
+
 const wsBodyMax = 4 << 10
 
 // wsActions maps the path's verb to the closed action word of the audit line.
-var wsActions = map[string]string{"start": "start", "stop": "stop", "stop-anyway": "stop_anyway", "clear-cache": "clear_cache", "remove": "remove", "archive-agent": "archive_agent", "delete-archive": "archive_delete"}
+var wsActions = map[string]string{"start": "start", "stop": "stop", "stop-anyway": "stop_anyway", "clear-cache": "clear_cache", "remove": "remove", "archive-agent": "archive_agent", "delete-archive": "archive_delete", "archive-policy": "archive_policy"}
 
 // ServeHTTP is the whole socket: every check before the manager is asked.
 func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -176,6 +183,9 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if am := wsArchivePath.FindStringSubmatch(r.URL.Path); m == nil && am != nil {
 		m = []string{am[0], "", "delete-archive"}
 		a.Archive = am[1]
+	}
+	if m == nil && r.URL.Path == wsArchivePolicyPath {
+		m = []string{wsArchivePolicyPath, "", "archive-policy"}
 	}
 	if m == nil || r.URL.RawQuery != "" || r.URL.RawPath != "" {
 		a.Outcome, a.Reason = "refused", "path"
@@ -206,6 +216,25 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, wsBodyMax))
 	if err != nil {
 		refuse(http.StatusBadRequest, "INVALID_INPUT", "body")
+		return
+	}
+	if a.Action == "archive_policy" { // {"keep_days":0|90|365} and nothing else
+		days, ok := decodeKeepDays(raw)
+		if !ok {
+			refuse(http.StatusBadRequest, "INVALID_INPUT", "keep_days")
+			return
+		}
+		if s.setKeepDays == nil {
+			refuse(http.StatusForbidden, "FORBIDDEN", "archive_delete_off")
+			return
+		}
+		if err := s.setKeepDays(days); err != nil {
+			refuse(http.StatusInternalServerError, "INTERNAL", "archive_storage")
+			return
+		}
+		a.Outcome, a.Reason = "accepted", "keep_"+strconv.Itoa(days)
+		s.audit(a)
+		writeExtJSON(w, http.StatusOK, map[string]any{})
 		return
 	}
 	if a.Action == "archive_delete" { // ARCHIVE-DELETE: {"confirm":"<the archive's id>"} and nothing else
@@ -393,4 +422,17 @@ func quotaDetailOf(err error, reason string) map[string]any {
 		return map[string]any{"quota": d.Quota, "count": d.Count, "max": d.Max}
 	}
 	return nil
+}
+
+// decodeKeepDays reads exactly {"keep_days":N} with N one of 0, 90 and 365.
+func decodeKeepDays(raw []byte) (int, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var v struct {
+		KeepDays *int `json:"keep_days"`
+	}
+	if err := dec.Decode(&v); err != nil || v.KeepDays == nil || dec.More() || !archives.ValidKeep(*v.KeepDays) {
+		return 0, false
+	}
+	return *v.KeepDays, true
 }

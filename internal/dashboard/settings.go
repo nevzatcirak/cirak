@@ -18,18 +18,15 @@ import (
 
 const notShownYet = "Not shown yet"
 
-// signinOwnOffText is the value of the Signing in row when the console has no login of its own (CONSOLE-LIVE-27, item 2): "Off" read as "open to everyone", and the console stands behind the proxy's sign-in.
-const signinOwnOffText = "By your proxy"
-
 // healthWord is the value of the Server health row (review #2411 P2-2): a word for what the Bridge's own reading says, never "good" for a reading that was not made.
 // No source: said so. A harness that could not be reached: said so. Every harness read and reachable: "All good". Nothing read yet: "Not read yet". The version follows.
-func (d *dash) healthWord(ctx context.Context) string {
+func (d *dash) healthWord(ctx context.Context, l i18n.Lang) string {
 	if _, none := d.src.(NullSource); none {
-		return "No data from the Bridge"
+		return l.T("health.word.nodata")
 	}
 	h, err := d.health(ctx)
 	if err != nil {
-		return "Could not be read just now"
+		return l.T("settings.val.unread")
 	}
 	// P2-A of #2428: "All good" only when every listed harness is reachable. Every other state is a word, the worst first: unreachable, then unavailable (the "unavailable (error)" and
 	// "unavailable (budget)" of internal/mcp/dashsource.go), then anything not read yet (or a state nobody named).
@@ -46,15 +43,15 @@ func (d *dash) healthWord(ctx context.Context) string {
 	}
 	switch {
 	case unreachable:
-		word = "A harness is unreachable"
+		word = l.T("health.word.unreachable")
 	case unavailable:
-		word = "A harness is unavailable"
+		word = l.T("health.word.unavailable")
 	case reachable == 0:
-		word = "Not read yet"
+		word = l.T("health.word.unread")
 	case reachable < len(h.Reach):
-		word = "A harness is not read yet"
+		word = l.T("health.word.partial")
 	default:
-		word = "All good"
+		word = l.T("health.word.good")
 	}
 	// CONSOLE-LIVE-28 item 6: the version is on the health page only (Settings says how the Bridge is, not which build it is).
 	// START-SPACE (task #2505): the disk that holds the workspaces, said before a person presses Start; only the host check of that name counts, and only its two bad levels.
@@ -64,9 +61,9 @@ func (d *dash) healthWord(ctx context.Context) string {
 		}
 		switch n.Level {
 		case "refuse":
-			word += "; the disk is too full for agents"
+			word += l.T("health.word.disk.refuse")
 		case "warn":
-			word += "; the disk is nearly too full for agents"
+			word += l.T("health.word.disk.warn")
 		}
 	}
 	return word
@@ -106,7 +103,7 @@ var claudeLoginSecrets = map[string]bool{"claude_oauth_token": true, "claude_cre
 
 // claudeLoginAlert is the block for the Claude login that ends first, when it ends within claudeLoginDays or has ended; nil otherwise. A login with no end entered says nothing:
 // the date is what the person entered, Cirak never reads the login itself (D185).
-func claudeLoginAlert(m ProfilesModel, now time.Time) *loginAlert {
+func claudeLoginAlert(m ProfilesModel, now time.Time, l i18n.Lang) *loginAlert {
 	var first time.Time
 	name, n := "", 0
 	for _, p := range m.Profiles {
@@ -123,31 +120,35 @@ func claudeLoginAlert(m ProfilesModel, now time.Time) *loginAlert {
 	if first.IsZero() || first.Sub(now) > claudeLoginDays*24*time.Hour {
 		return nil
 	}
-	of := "" // the profile is named only when more than one holds a Claude login with an end
-	if n > 1 {
-		of = " of " + capText(name, 32)
+	// the profile is named only when more than one holds a Claude login with an end: the second key of each pair carries it
+	key := func(plain, of string, args ...any) string {
+		if n > 1 {
+			return l.T(of, append([]any{capText(name, 32)}, args...)...)
+		}
+		return l.T(plain, args...)
 	}
 	a := &loginAlert{Href: profilesRoute}
 	if !now.Before(first) {
-		a.Title, a.Text = "The Claude login"+of+" has ended", "Renew it, or no agent can start."
+		a.Title, a.Text = key("settings.login.ended", "settings.login.ended.of"), l.T("settings.login.text.ended")
 		return a
 	}
 	days := int(first.Sub(now).Hours() / 24)
 	switch days {
 	case 0:
-		a.Title = "The Claude login" + of + " ends today"
+		a.Title = key("settings.login.today", "settings.login.today.of")
 	case 1:
-		a.Title = "The Claude login" + of + " ends tomorrow"
+		a.Title = key("settings.login.tomorrow", "settings.login.tomorrow.of")
 	default:
-		a.Title = "The Claude login" + of + " ends in " + strconv.Itoa(days) + " days"
+		a.Title = key("settings.login.days", "settings.login.days.of", days)
 	}
-	a.Text = "Renew it before " + first.UTC().Format("2 January") + ", or no agent can start."
+	u := first.UTC()
+	a.Text = l.T("settings.login.text", l.T("date.dm", u.Day(), l.T("monthl."+strconv.Itoa(int(u.Month())))))
 	return a
 }
 
 // accountHarnesses says which harnesses the accounts for agents serve: Claude when a profile holds a Claude login, OpenCode when one has an OpenCode body (C-Settings:
 // "Claude, OpenCode"), never the names of the profiles.
-func accountHarnesses(m ProfilesModel) string {
+func accountHarnesses(m ProfilesModel, l i18n.Lang) string {
 	claude, oc := false, false
 	for _, p := range m.Profiles {
 		oc = oc || p.OpenCode != ""
@@ -163,11 +164,11 @@ func accountHarnesses(m ProfilesModel) string {
 	case oc:
 		return "OpenCode"
 	}
-	return "None yet"
+	return l.T("settings.val.none")
 }
 
 // publishingOnFor says for which projects publishing is on when the operator switched it on: "On for cirak", "On for api, db", "On for 5 projects", "On, for no project yet".
-func publishingOnFor(rows []ProjectPageRow) string {
+func publishingOnFor(rows []ProjectPageRow, l i18n.Lang) string {
 	var on []string
 	for _, r := range rows {
 		if r.PublishOn && projectName(r.Name) {
@@ -176,11 +177,11 @@ func publishingOnFor(rows []ProjectPageRow) string {
 	}
 	switch {
 	case len(on) == 0:
-		return "On, for no project yet"
+		return l.T("settings.pub.on.none")
 	case len(on) > 3:
-		return "On for " + strconv.Itoa(len(on)) + " projects"
+		return l.T("settings.pub.on.n", len(on))
 	}
-	return "On for " + strings.Join(on, ", ")
+	return l.T("settings.pub.on", strings.Join(on, ", "))
 }
 
 // providerName is the sign-in provider as a person names it: an issuer host of one word with its first letter capital ("keycloak" is "Keycloak"), any other host as it is.
@@ -195,9 +196,11 @@ func providerName(host string) string {
 
 // healthRead says the Server health word is a reading that was made: anything else leaves the row away (CONSOLE-FIT-5).
 func healthRead(w string) bool {
-	for _, not := range []string{"No data from the Bridge", "Could not be read just now", "Not read yet"} {
-		if strings.HasPrefix(w, not) {
-			return false
+	for _, l := range i18n.Languages {
+		for _, k := range []string{"health.word.nodata", "settings.val.unread", "health.word.unread"} {
+			if strings.HasPrefix(w, l.T(k)) {
+				return false
+			}
 		}
 	}
 	return w != ""
@@ -206,79 +209,81 @@ func healthRead(w string) bool {
 func (d *dash) settingsHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		v := settingsPage{Title: "Settings - Cirak", topBar: d.topBarIn(ctx, "settings", "")}
+		v := settingsPage{topBar: d.topBarIn(ctx, "settings", "")}
+		l := v.Lang
+		v.Title = l.T("settings.pagetitle")
 		if d.signin != nil {
-			val := "Could not be read just now"
+			val := l.T("settings.val.unread")
 			if m, err := d.signin.LoginPage(ctx); err == nil {
 				switch {
 				case m.SignIn && m.Issuer != "":
 					val = providerName(m.Issuer) // CONSOLE-FIT-6 (C-Settings): the way people sign in, "Keycloak", not "On, keycloak"
 				case m.SignIn:
-					val = "On"
+					val = l.T("settings.val.on")
 				default:
-					val = signinOwnOffText // no login of its own: the proxy in front of the console is what guards it, never "open to everyone"
+					val = l.T("settings.val.byproxy") // no login of its own: the proxy in front of the console is what guards it, never "open to everyone"
 				}
 			}
-			v.Rows = append(v.Rows, settingsRow{ID: "set-signin", Name: "Signing in", Value: val, Href: signinRoute})
+			v.Rows = append(v.Rows, settingsRow{ID: "set-signin", Name: l.T("settings.row.signin"), Value: val, Href: signinRoute})
 		}
 		if d.projects != nil {
-			val := "Could not be read just now"
+			val := l.T("settings.val.unread")
 			var work *WorkPage
 			if m, err := d.projects.ProjectPages(ctx); err == nil {
 				work = m.Work
 				switch {
 				case m.Publish == nil:
-					val = "Not set up"
+					val = l.T("settings.val.notsetup")
 				case m.Publish.Problem:
-					val = "Could not be read just now"
+					val = l.T("settings.val.unread")
 				case m.Publish.OperatorOn:
-					val = publishingOnFor(m.Rows)
+					val = publishingOnFor(m.Rows, l)
 				default:
-					val = "Off"
+					val = l.T("settings.val.off")
 				}
 			}
-			v.Rows = append(v.Rows, settingsRow{ID: "set-publishing", Name: "GitHub publishing", Value: val, Href: publishingRoute})
-			if work != nil { // LIMITS-IN-CONSOLE (D228): how long agents work, for the whole Cirak
+			v.Rows = append(v.Rows, settingsRow{ID: "set-publishing", Name: l.T("settings.row.publishing"), Value: val, Href: publishingRoute})
+			if work != nil { // LIMITS-IN-CONSOLE (D228): how long agents work, for the whole Cirak, in the page's language
 				steps, hours, _, _ := work.workInForce(ProjectWork{})
-				v.Rows = append(v.Rows, settingsRow{ID: "set-work", Name: "How long agents work", Value: workWords(i18n.EN, steps, hours), Href: workRoute})
+				v.Rows = append(v.Rows, settingsRow{ID: "set-work", Name: l.T("wl.title"), Value: workWords(l, steps, hours), Href: workRoute})
 			}
 		}
 		if d.profiles != nil {
-			val := "Could not be read just now"
+			val := l.T("settings.val.unread")
 			if m, err := d.profiles.Profiles(ctx); err == nil {
-				val = accountHarnesses(m)
-				v.Login = claudeLoginAlert(m, d.now())
+				val = accountHarnesses(m, l)
+				v.Login = claudeLoginAlert(m, d.now(), l)
 			}
-			v.Rows = append(v.Rows, settingsRow{ID: "set-accounts", Name: "Accounts for agents", Value: val, Href: profilesRoute})
+			v.Rows = append(v.Rows, settingsRow{ID: "set-accounts", Name: l.T("settings.row.accounts"), Value: val, Href: profilesRoute})
 		}
 		if d.machines != nil {
-			val := "Could not be read just now"
+			val := l.T("settings.val.unread")
 			if ms, err := d.machines.Machines(ctx); err == nil {
-				val = "None yet"
+				val = l.T("settings.val.none")
 				if len(ms) > 0 {
-					val = plural(len(ms), "machine", "machines")
+					val = l.N("settings.machines.n", len(ms))
 				}
 			}
-			v.Rows = append(v.Rows, settingsRow{ID: "set-machines", Name: "Machines", Value: val, Href: machinesRoute})
+			v.Rows = append(v.Rows, settingsRow{ID: "set-machines", Name: l.T("settings.row.machines"), Value: val, Href: machinesRoute})
 		}
 		if d.workerAdd != nil {
-			v.Rows = append(v.Rows, settingsRow{ID: "set-workers", Name: "Workers", Value: "Add one", Href: workerAddPath})
+			v.Rows = append(v.Rows, settingsRow{ID: "set-workers", Name: l.T("settings.row.workers"), Value: l.T("settings.val.addone"), Href: workerAddPath})
 		}
 		// Machines are left out until the command works on this Bridge (CONSOLE-LIVE-27, item 3). CONSOLE-FIT-5: a row has a real value or is not there. Connected chats have no reader
 		// yet, so their row is away; Server health is shown only when the Bridge's own reading was made.
-		if hw := d.healthWord(ctx); healthRead(hw) {
-			v.Rows = append(v.Rows, settingsRow{ID: "set-health", Name: "Server health", Value: hw, Href: "/health"})
+		if hw := d.healthWord(ctx, l); healthRead(hw) {
+			v.Rows = append(v.Rows, settingsRow{ID: "set-health", Name: l.T("settings.row.health"), Value: hw, Href: "/health"})
 		}
-		v.Rows = append(v.Rows, settingsRow{ID: "set-appearance", Name: "Appearance", Value: "Follows your device", Theme: true})
+		v.Rows = append(v.Rows, settingsRow{ID: "set-appearance", Name: l.T("settings.row.appearance"), Value: l.T("settings.val.follows"), Theme: true})
 		// what the more menu of the header held: who is signed in, which Bridge this is, the token's date (CONSOLE-FIT-1)
 		if v.Operator != "" {
-			v.Rows = append(v.Rows, settingsRow{ID: "set-who", Name: "Signed in as", Value: v.Operator}) // already bounded (operatorMaxBytes) and escaped by the template
+			v.Rows = append(v.Rows, settingsRow{ID: "set-who", Name: l.T("settings.row.who"), Value: v.Operator}) // already bounded (operatorMaxBytes) and escaped by the template
 		}
 		if v.TopLabel != "" {
-			v.Rows = append(v.Rows, settingsRow{ID: "set-bridge", Name: "This Bridge", Value: capText(v.TopLabel, 60)})
+			v.Rows = append(v.Rows, settingsRow{ID: "set-bridge", Name: l.T("settings.row.bridge"), Value: capText(v.TopLabel, 60)})
 		}
 		if v.TopBadge != nil && v.TopBadge.Left != "" {
-			v.Rows = append(v.Rows, settingsRow{ID: "set-token", Name: "Access token", Value: capText(v.TopBadge.Left, 60)})
+			v.Rows = append(v.Rows, settingsRow{ID: "set-token", Name: l.T("settings.row.token"), Value: capText(v.TopBadge.Left, 60)})
 		}
 		var buf bytes.Buffer
 		if settingsTemplate.Execute(&buf, v) != nil {
@@ -303,14 +308,14 @@ var settingsTemplate = template.Must(template.New("settings").Funcs(langFuncs).P
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
-<h1 id="h-main">Settings</h1>
-{{with .Login}}<div class="soon" role="status"><h2>{{.Title}}</h2><p>{{.Text}}</p><p><a href="{{.Href}}">Renew the login</a></p></div>
+<h1 id="h-main">{{t .Lang "settings.title"}}</h1>
+{{with .Login}}<div class="soon" role="status"><h2>{{.Title}}</h2><p>{{.Text}}</p><p><a href="{{.Href}}">{{t $.Lang "settings.login.renew"}}</a></p></div>
 {{end}}<ul class="srows">
 {{range .Rows}}<li id="{{.ID}}">{{if .Href}}<a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></a>
 {{else if .Theme}}<details class="theme-row"><summary class="srow"><span class="sname">{{.Name}}</span><span class="sval" id="theme-now">{{.Value}}</span></summary>
-<p class="snote theme-pick" id="theme-pick" hidden><button class="btn" type="button" id="theme-sys">Follows your device</button> <button class="btn" type="button" id="theme-light">Light</button> <button class="btn" type="button" id="theme-dark">Dark</button></p></details>
+<p class="snote theme-pick" id="theme-pick" hidden><button class="btn" type="button" id="theme-sys">{{t $.Lang "settings.val.follows"}}</button> <button class="btn" type="button" id="theme-light">{{t $.Lang "settings.val.light"}}</button> <button class="btn" type="button" id="theme-dark">{{t $.Lang "settings.val.dark"}}</button></p></details>
 {{else}}<div class="srow"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></div>
 {{if .Command}}<p class="label snote">{{.Help}} <code>{{.Command}}</code></p>
 {{end}}{{end}}</li>

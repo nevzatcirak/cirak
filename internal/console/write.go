@@ -83,6 +83,8 @@ const (
 	tmplWorkspaceArchiveAgent = "/workspaces/{id}/agents/{agent}/archive"
 	// tmplArchivedDelete is ARCHIVE-DELETE's (task #2723, D214): delete ONE archived export, proxied ONLY to console.workspaces_socket, the body exactly {"confirm":"<the archive's id>"}. The id is 12 hex digits and the only name in the request.
 	tmplArchivedDelete = "/archived/{id}/delete"
+	// tmplArchivedPolicy is the "Delete by itself" choice (task #2723, D214): the body exactly {"keep_days":0|90|365}, proxied ONLY to console.workspaces_socket.
+	tmplArchivedPolicy = "/archived/policy"
 
 	// HeaderAction is the custom header every POST must carry, exactly once, with the value 1.
 	HeaderAction = "X-Cirak-Console-Action"
@@ -103,7 +105,7 @@ const (
 func WriteTemplates() []string {
 	return []string{tmplRegister, tmplOnboard, tmplLimits, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop,
 		tmplWorkspaceClearCache, tmplWorkspaceRemove, tmplWorkspaceStopAnyway, tmplPublishToken, tmplPublishSwitch, tmplPublishProject, tmplPublishForget,
-		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink, tmplLoginSettings, tmplWorkspaceArchiveAgent, tmplPublishMerge, tmplCloneKey, tmplArchivedDelete, tmplRemove, tmplPublishKey, tmplWorkLimits}
+		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink, tmplLoginSettings, tmplWorkspaceArchiveAgent, tmplPublishMerge, tmplCloneKey, tmplArchivedDelete, tmplRemove, tmplPublishKey, tmplArchivedPolicy, tmplWorkLimits}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -198,6 +200,9 @@ func matchWrite(raw string) (writeTarget, bool) {
 		return writeTarget{}, false
 	}
 	if rest, ok := strings.CutPrefix(p, archivedPrefix); ok {
+		if rest == "policy" {
+			return writeTarget{path: tmplArchivedPolicy, template: tmplArchivedPolicy, event: "archive_policy", query: hasQuery, wsp: true}, true
+		}
 		if id, ok := strings.CutSuffix(rest, "/delete"); ok && archivedIDPattern.MatchString(id) {
 			return writeTarget{path: archivedPrefix + id + "/delete", template: tmplArchivedDelete, event: "archive_delete", name: id, query: hasQuery, wsp: true}, true
 		}
@@ -468,6 +473,10 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 	if wt.template == tmplWorkspaceArchiveAgent {
 		return removeBody(wt.agent), "", decodeRemoveConfirm(raw, wt.agent) // the agent's name, typed by the person, checked again by the Bridge
 	}
+	if wt.template == tmplArchivedPolicy {
+		days, ok := decodeKeepDays(raw)
+		return []byte(`{"keep_days":` + strconv.Itoa(days) + `}`), "", ok
+	}
 	if wt.template == tmplArchivedDelete {
 		return removeBody(wt.name), "", decodeRemoveConfirm(raw, wt.name) // the archive's id, typed by the person, checked again by the Bridge
 	}
@@ -594,6 +603,8 @@ func workspaceAction(wt writeTarget) string {
 		return "archive_agent"
 	case tmplArchivedDelete:
 		return "archive_delete"
+	case tmplArchivedPolicy:
+		return "archive_policy"
 	}
 	return "start"
 }
@@ -970,3 +981,20 @@ func publishAction(wt writeTarget, canonical []byte) string {
 
 // consoleAgentName is an agent's name (ADR-022 A2 2.1): the only names tmplWorkspaceArchiveAgent matches.
 var consoleAgentName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
+
+// decodeKeepDays reads exactly {"keep_days":N} with N one of 0, 90 and 365 (the choices of "Delete by itself"): any other field, number, text or a second document is refused.
+func decodeKeepDays(raw []byte) (int, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var v struct {
+		KeepDays *int `json:"keep_days"`
+	}
+	if err := dec.Decode(&v); err != nil || v.KeepDays == nil || dec.More() {
+		return 0, false
+	}
+	switch *v.KeepDays {
+	case 0, 90, 365:
+		return *v.KeepDays, true
+	}
+	return 0, false
+}

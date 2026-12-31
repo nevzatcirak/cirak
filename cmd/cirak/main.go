@@ -331,6 +331,7 @@ func main() {
 	if err := wirePublish(env, os.Getuid(), mcpServer, pw, wsrt, cfg.readOnly); err != nil { // ADR-022 A3 PUB-1: publish_branch, off by default
 		log.Fatal(err)
 	}
+	wireAgentDiff(mcpServer, pw, wsrt) // AGENT-DIFF (D219 (4)): get_agent_diff, read-only
 	log.Print(pw.summary())
 	msgEngine := wireMessages(mcpServer, pw, cfg.readOnly) // ADR-043 MSG-1: a message that waits until the agent finishes; its loop starts with the Bridge's context
 	if pw != nil {
@@ -397,6 +398,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer wspsock.Close()
+	defer startArchiveSweep(env, cfg.readOnly, time.Now)() // ARCHIVE-POLICY (#2723): "Delete by itself"; inert without workspace.artifact_dir
 	// SETTINGS-S4 (D202): the settings socket, two templates; inert unless console.settings_socket is set.
 	setsock, err := openSettingsSocket(env, settingsServiceFromEnv(env, settingsChanger), cfg.readOnly)
 	if err != nil {

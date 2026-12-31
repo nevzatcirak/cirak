@@ -66,6 +66,12 @@ func TestSettingsHasARowForHowLongAgentsWorkWhereTheBridgeSaysAndNoneWhereItDoes
 	if code != 200 || !strings.Contains(body, `id="set-work"`) || !strings.Contains(body, "How long agents work") || !strings.Contains(body, "600 steps, 12 hours") || !strings.Contains(body, `href="/settings/work"`) {
 		t.Fatalf("%d %s", code, body)
 	}
+	// D232: the row's words come from the catalogue, in Turkish too
+	_, tr := getWork(t, workModel(), "/settings", "tr")
+	i := strings.Index(tr, `id="set-work"`)
+	if i < 0 || !strings.Contains(tr[i:i+400], "Ajanlar ne kadar çalışır") || !strings.Contains(tr[i:i+400], "600 adım, 12 saat") || strings.Contains(tr[i:i+400], "How long agents work") || strings.Contains(tr[i:i+400], "steps") {
+		t.Errorf("the Turkish Settings row: %s", tr[max(i, 0):])
+	}
 	m := workModel()
 	m.Work = nil
 	if _, body := getWork(t, m, "/settings", ""); strings.Contains(body, "set-work") || strings.Contains(body, "How long agents work") {
