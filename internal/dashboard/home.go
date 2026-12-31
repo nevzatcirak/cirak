@@ -34,13 +34,15 @@ type homeNeed struct {
 type homeMerge struct {
 	Project, Request, SeeHref, FilesText string
 	Commit, Checks                       string
-	Shown                                string // always empty on Home: the Changes tab's open file sets it (CONSOLE-FIT-10)
+	Shown                                string    // always empty on Home: the Changes tab's open file sets it (CONSOLE-FIT-10)
+	Lang                                 i18n.Lang // LANG-2b: the language of "What Cirak checks" and Decline
 }
 
 // homeAgent is one agent of the blocks "Working now" and "Finished today".
 type homeAgent struct {
 	FaceSrc, Letter string
 	Name, Quiet     string
+	Kind            string // AGENT-PAGE item 4: the craft's gloss beside the name ("Security"); "" for a name that is not a craft's
 	Href            string
 	When, WhenISO   string // "Finished today": the time of its last run, UTC; "Working now": how long its run has worked ("14 min"), "" when the start is not known
 }
@@ -215,12 +217,9 @@ func (d *dash) homeAgents(l i18n.Lang, m ProjectPagesModel, now time.Time) (work
 		}
 		for _, ws := range projectWorkspaceViewsRaw(p.Workspaces) {
 			for _, a := range ws.Agents {
-				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name)}
+				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Kind: displayName(crafts.Gloss(a.Name))}
 				v.FaceSrc, v.Letter = agentFace(a.Name)
-				v.Quiet = cleanJobTitle(a.Title)
-				if v.Quiet == "" {
-					v.Quiet = kindWord(a.Name)
-				}
+				v.Quiet = cleanJobTitle(a.Title) // the kind is beside the name: the line under it is the job only
 				switch {
 				case a.Running:
 					v.When = runWords(l, a.RunStarted, now) // "" when the start is not known: the row says nothing at the right
@@ -297,7 +296,7 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time, 
 				}
 			}
 			h.merges, h.mergesKnown = 0, true
-			if merges, n := homeMerges(m, now); n > 0 { // a request from Chat waits first: it asks for the heaviest yes
+			if merges, n := homeMerges(l, m, now); n > 0 { // a request from Chat waits first: it asks for the heaviest yes
 				if room := maxHomeNeeds - len(merges); room < len(needs) {
 					needs = needs[:max(room, 0)]
 				}
@@ -363,7 +362,7 @@ func (d *dash) withHomeRows(ctx context.Context, m ProjectPagesModel) ProjectPag
 }
 
 func homeHasMerge(m ProjectPagesModel, now time.Time) bool {
-	_, n := homeMerges(m, now)
+	_, n := homeMerges(i18n.EN, m, now) // the count only
 	return n > 0
 }
 
@@ -386,7 +385,7 @@ func (d *dash) homeQuiet(l i18n.Lang, m ProjectPagesModel, now time.Time) (last,
 					continue
 				}
 				agents++
-				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Quiet: d.agentDid(a, p.Name+", "+ws.Name)}
+				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Quiet: d.agentDid(a, p.Name+", "+ws.Name), Kind: displayName(crafts.Gloss(a.Name))}
 				v.FaceSrc, v.Letter = agentFace(a.Name)
 				if !a.LastRun.IsZero() {
 					ev := v
@@ -449,7 +448,7 @@ func (d *dash) agentDid(a ProjectAgentRow, job string) string {
 	if sawPath && job != "" {
 		return job
 	}
-	return kindWord(a.Name)
+	return "" // the kind of work stands beside the name (AGENT-PAGE, D212): the line under it is what the agent did, or nothing yet (LANG-ONTO-MAIN, task #2936)
 }
 
 // pathLike is a text that is one file path and nothing else: one word that starts at a root (/, ~/, ./, ../, a drive letter). A sentence that holds a path is not one.
