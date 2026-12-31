@@ -33,7 +33,7 @@ func liveCount(recs []workspace.Record) int {
 }
 
 // RoomCreate says whether a new workspace of the template with the project's limits has room: the bounds of a Create before the daemon (count, free disk, disk sum), then the memory
-// bound of its first start. nil is room; else the closed error Create or Start would answer.
+// bound of its first start. nil is room; else the closed error Create or Start would answer: the FIRST bound that refuses in this fixed order, not the numerically tightest.
 func (p *Provider) RoomCreate(ctx context.Context, template string, limits workspace.Limits) error {
 	tpl, ok := p.cfg.Templates.Lookup(template)
 	if !ok {

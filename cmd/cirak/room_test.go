@@ -97,6 +97,19 @@ func TestEveryBoundHasItsOwnWord(t *testing.T) {
 	if r, _ := src.ProjectRoom(ctx, "new"); r.Reason != mcp.RoomStarts || !strings.Contains(r.Sentence, "20 workspaces") {
 		t.Errorf("the start cap: %+v", r)
 	}
+	// FIX-2823 P2-1 (#2835): the edge. The manager refuses a start when the starts of the last hour are AT the cap (`len(starts) >= cap`), so the room is told "no" at exactly the cap and "yes" one below it
+	// and above it is "no" too: a refusal one start late would say room where the manager refuses.
+	for _, c := range []struct {
+		used, cap int
+		room      bool
+	}{{18, 20, true}, {19, 20, true}, {20, 20, false}, {21, 20, false}, {0, 1, true}, {1, 1, false}} {
+		u, k := c.used, c.cap
+		src.starts = func() (int, int) { return u, k }
+		r, ok := src.ProjectRoom(ctx, "new")
+		if !ok || (r.Next == mcp.RoomNext) != c.room || (!c.room && r.Reason != mcp.RoomStarts) {
+			t.Errorf("%d of %d starts: %+v (room %v)", c.used, c.cap, r, c.room)
+		}
+	}
 	src.starts = func() (int, int) { return 50, 0 } // no cap
 	if r, _ := src.ProjectRoom(ctx, "new"); r.Next != mcp.RoomNext {
 		t.Errorf("no cap: %+v", r)

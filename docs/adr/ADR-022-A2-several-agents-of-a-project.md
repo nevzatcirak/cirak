@@ -519,7 +519,7 @@ writes. `Census` reads the records: the number against `max_workspaces`, and the
 **What a project's room is** (`cmd/cirak/room.go`): a running workspace of the project has room (no workspace bound applies; a run's own gates speak at its start); a sleeping one
 asks `RoomStart` and the start cap; a project without a workspace asks `RoomCreate` with its own limits and the default template (without one no room is told: a create would be
 `workspace_not_bound`). A refusal's closed word (`server_full`, `disk_free`, `disk_sum`, `memory`, `starts`, else `unknown`) and its sentence come from the same `workspace.Error`
-and `reasontext.Sentence` as `create_session`'s. A records read that fails tells no room rather than a guess.
+and `reasontext.Sentence` as `create_session`'s. A records read that fails tells no room rather than a guess. When two bounds refuse at once, the word is the FIRST one in the fixed order the functions run (the server's count, the free disk, the disk sum, the memory; for a start the cap last): not the numerically tightest, and only that one is named.
 
 **Where it is said:** `list_projects` (`workspaces` and each project's `room`), `onboard_repository` (adding is not refused: the clone is useful, `room` says "no room for a
 workspace"), `list_catalog` (`room.workspaces`, `room.list` and each project's `room`), the refusal of `create_session` (up to eight sleeping workspaces, longest first, and the
