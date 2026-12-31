@@ -49,14 +49,14 @@ const document = { createElement: node };
 const window = {};
 new Function('document', 'window', src)(document, window);
 const host = node('p'); const btn = node('button'); btn.id = 'btn'; btn.textContent = 'Stop'; host.appendChild(btn); host.appendChild(node('span'));
-const out = node('p'); let went = 0;
-window.cirakAsk(btn, 'Stop notes?', 'Stop', 'Not stopped.', out, () => { went++; }, cfg.no);
+const out = node('p'); let went = 0; let atGo = null;
+window.cirakAsk(btn, 'Stop notes?', 'Stop', 'Not stopped.', out, () => { went++; atGo = { left: host.children.filter(c => c.className === 'ask').length, hidden: btn.hidden, out: out.textContent }; }, cfg.no);
 const q = host.children[1];
 const opened = { hidden: btn.hidden, tag: q.tag, cls: q.className, role: q.attrs.role, label: q.attrs['aria-label'], before: host.children[0] === btn, after: host.children.length, text: q.children[0].textContent,
   yes: q.children[1].textContent, no: q.children[2].textContent, yesCls: q.children[1].className, focusedNo: q.children[2].focused, focusedYes: q.children[1].focused, types: [q.children[1].type, q.children[2].type], went };
 const act = cfg.act;
 if (act === 'yes') { q.children[1].handlers.click(); } else if (act === 'no') { q.children[2].handlers.click(); } else if (act === 'escape') { q.handlers.keydown({ key: 'Escape' }); } else if (act === 'other') { q.handlers.keydown({ key: 'a' }); }
-console.log(JSON.stringify({ opened, went, hidden: btn.hidden, left: host.children.filter(c => c.className === 'ask').length, out: out.textContent, btnFocused: btn.focused, log }));
+console.log(JSON.stringify({ opened, went, atGo, hidden: btn.hidden, left: host.children.filter(c => c.className === 'ask').length, out: out.textContent, btnFocused: btn.focused, log }));
 `
 
 type askRun struct {
@@ -71,7 +71,12 @@ type askRun struct {
 		Types                 []string
 		Went                  int
 	}
-	Went       int
+	Went int
+	AtGo *struct {
+		Left   int
+		Hidden bool
+		Out    string
+	}
 	Hidden     bool
 	Left       int
 	Out        string
@@ -124,6 +129,10 @@ func TestYesRunsTheActionOnce(t *testing.T) {
 	r := runAsk(t, map[string]any{"act": "yes"})
 	if r.Went != 1 || r.Hidden || r.Left != 0 || r.Out != "" {
 		t.Errorf("a yes: %+v", r)
+	}
+	// A's P3-1 of #2796: the question is already gone, and the button back, when the action starts (a second click on Stop could otherwise send the POST twice), and nothing is said before the action says its own
+	if r.AtGo == nil || r.AtGo.Left != 0 || r.AtGo.Hidden || r.AtGo.Out != "" {
+		t.Errorf("the state when the action started: %+v", r.AtGo)
 	}
 }
 
