@@ -215,7 +215,7 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	} else {
 		out.Tools = strings.Join(claudeToolsOf(""), ",")
 	}
-	out.Limits = s.sessionLimits(out.Rights)
+	out.Limits = s.sessionLimits(root.Path, out.Rights)
 	if a.Project != "" {
 		out.Root = ""
 		out.Workspace = workspaceInfoOf(wsID, view)

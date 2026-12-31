@@ -130,6 +130,10 @@ type Execution struct {
 	// LeftProcesses is how many processes a WORK run left behind in its workspace (D122: a dev server, `nohup`, `setsid`) when the run ended as proven: a number, never a name or a command
 	// line. Claude Code harness, work runs in a workspace's container only; omitted when none stayed and for every other run.
 	LeftProcesses int `json:"left_processes,omitempty"`
+	// OutOfMemory (OUT-OF-MEMORY, task #2753, D219 (6)) says the daemon saw an out-of-memory kill of the workspace's container during the run: a process of the workspace was ended
+	// (a build or an install the agent ran, live: `npm install` exit 137), or the run itself (then Error carries workspace_out_of_memory too). Only from the daemon's own word, never
+	// from an exit of 137. Claude Code harness, runs in a workspace's container only; omitted otherwise.
+	OutOfMemory *OutOfMemory `json:"out_of_memory,omitempty"`
 	// StopReason names why the Bridge itself ended the run, when it did (ADR-035 S3: concurrent_writer, an interactive claude appeared on the
 	// session during the run), or that the run reached a limit (RUN-LIMITS, #2773: limit_turns, limit_budget, limit_time; the state stays failed, or unknown for the clock).
 	// Claude Code harness only; omitted otherwise.
@@ -137,6 +141,12 @@ type Execution struct {
 	// StopDetail names, for a concurrent_writer stop, the processes that tripped it (D93 item 1): pid, comm and the closed reason, at most eight. It
 	// carries no path, no command line and nothing of environ.
 	StopDetail []StopHolder `json:"stop_detail,omitempty"`
+}
+
+// OutOfMemory is the note of an out-of-memory kill in a run's window: the workspace's memory limit then (0: not known) and the plain sentence with the way to the limit.
+type OutOfMemory struct {
+	LimitMiB int    `json:"limit_mib,omitempty"`
+	Sentence string `json:"sentence"`
 }
 
 // RecordNote (RUN-RECORD, D229 item 1) says an execution's answer was read from the history store, not from a live run: Source is always "history_record"; EndedBy is "bridge_restart" for a run

@@ -74,6 +74,8 @@ type Config struct {
 	LoginStateFile string
 	// LoginSocket is console.login_socket (LOGIN-L2b-2, D161): the Bridge's guarded socket for the login's writes (test, on, off, link); empty means the console cannot write the login state.
 	LoginSocket string
+	// SettingsSocket is console.settings_socket (SETTINGS-S5, task #2941, D202): the Bridge's settings socket; empty means the one settings template is off.
+	SettingsSocket string
 	// LoginSettingsFile is console.login_settings_file (LOGIN-L2b-3): the settings the console wrote. ProvidersFromKey says console.login_providers was set (the other source): the two are never
 	// both in force.
 	LoginSettingsFile string
@@ -104,6 +106,7 @@ func ConfigFromEnv(env func(string) string) (Config, error) {
 		}
 	}
 	c.LoginSocket = env(EnvLoginSocket)
+	c.SettingsSocket = env(EnvSettingsSocket)
 	switch v := env(EnvLoginAllowPrivateIssuer); v {
 	case "", "0", "false":
 	case "1", "true":
@@ -220,6 +223,16 @@ func (c Config) Validate() error {
 		}
 		if c.LoginStateFile == "" {
 			return errors.New("console.login_socket needs console.login_state_file: the writes are to the state file")
+		}
+	}
+	if c.SettingsSocket != "" { // SETTINGS-S5: the change of a setting has a socket of its own, as every write surface
+		if !filepath.IsAbs(c.SettingsSocket) || filepath.Clean(c.SettingsSocket) != c.SettingsSocket {
+			return errors.New("console.settings_socket must be an absolute, clean path")
+		}
+		for _, other := range []string{c.Socket, c.ProjectsSocket, c.ExtensionsSocket, c.WorkersSocket, c.ProfilesSocket, c.WorkspacesSocket, c.LoginSocket} {
+			if c.SettingsSocket == other {
+				return errors.New("console.settings_socket must not be the dashboard, projects, extensions, workers, profiles, workspaces or login socket: each write surface has its own socket")
+			}
 		}
 	}
 	if err := config.ValidateConsoleLoginMode(c.Login); err != nil {

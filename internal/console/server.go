@@ -35,7 +35,7 @@ func Open(cfg Config, serviceUID uint32) (*Server, error) {
 	if err != nil {
 		return nil, errors.New("console.tls_cert / console.tls_key: cannot load the certificate and key pair")
 	}
-	opts := Options{Hosts: cfg.Hosts, Secret: secret, Identity: cfg.Identities[0], SocketPath: cfg.Socket, ProjectsSocketPath: cfg.ProjectsSocket, ExtensionsSocketPath: cfg.ExtensionsSocket, WorkersSocketPath: cfg.WorkersSocket, ProfilesSocketPath: cfg.ProfilesSocket, WorkspacesSocketPath: cfg.WorkspacesSocket, LoginSocketPath: cfg.LoginSocket}
+	opts := Options{Hosts: cfg.Hosts, Secret: secret, Identity: cfg.Identities[0], SocketPath: cfg.Socket, ProjectsSocketPath: cfg.ProjectsSocket, ExtensionsSocketPath: cfg.ExtensionsSocket, WorkersSocketPath: cfg.WorkersSocket, ProfilesSocketPath: cfg.ProfilesSocket, WorkspacesSocketPath: cfg.WorkspacesSocket, LoginSocketPath: cfg.LoginSocket, SettingsSocketPath: cfg.SettingsSocket}
 	if err := CheckWayIn(cfg, serviceUID); err != nil { // LOGIN-L2: the forward-auth path is never closed without a way in
 		return nil, err
 	}

@@ -25,6 +25,7 @@ set -eu
 DIR="$PWD"
 DATA=/var/lib/cirak-data
 DUSER=cirakws
+INSECURE="" # --insecure-registry HOST:PORT: a registry of the person's own that the rootless daemon may reach over plain http (a trial's, on the runner)
 PARTSREL="" # --parts-release: the release whose parts are fetched when the image says no release of its own (a trial's image is built from source)
 APPS="" # the parts' directory; empty is ${DATA}-parts/apps, set after the arguments
 IMAGE="" WSIMAGE="" ORGS="" NAME="" DRY=0 YES=0 CMD=run
@@ -39,6 +40,7 @@ while [ $# -gt 0 ]; do
 	--data) DATA="$2"; shift ;;
 	--apps) APPS="$2"; shift ;;
 	--parts-release) PARTSREL="$2"; shift ;;
+	--insecure-registry) INSECURE="$2"; shift ;;
 	--image) IMAGE="$2"; shift ;;
 	--workspace-image) WSIMAGE="$2"; shift ;;
 	--orgs) ORGS="$2"; shift ;;
@@ -65,6 +67,7 @@ clean_path --dir "$DIR"
 clean_path --data "$DATA"
 [ -n "$APPS" ] || APPS="${DATA}-parts/apps" # DOCKER-8-2 (D240): Cirak's parts, in a directory of their own: the Bridge refuses one inside, or above, the state tree
 clean_path --apps "$APPS"
+[ -z "$INSECURE" ] || valid '^[a-z0-9][a-z0-9.-]{0,60}:[0-9]{2,5}$' "$INSECURE" || die "--insecure-registry must be HOST:PORT (a name or an address, and a port)"
 [ -z "$PARTSREL" ] || valid '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' "$PARTSREL" || die "--parts-release must be a release tag such as v0.2.0"
 # the Bridge knows the parts of an EARLIER release by their name, `apps` or `apps-<release>`, next to each other in one directory (ADR-038 A15): so a workspace made under them is brought forward by an upgrade
 valid '^apps(-[A-Za-z0-9][A-Za-z0-9._-]{0,40})?$' "${APPS##*/}" || die "--apps must be named apps or apps-<release> (the Bridge knows the parts of an earlier release by that name)"
@@ -317,6 +320,13 @@ if [ "$NEED_PROFILE" = 1 ]; then
 fi
 step "$NEED_LINGER" "keep $DUSER's services running without a login (lingering)" "lingering for $DUSER"
 step "$NEED_TMPFILES" "make the socket directory $SOCKDIR at every boot (a file in /etc/tmpfiles.d), owned by $DUSER, mode 0750" "the socket directory"
+if [ -n "$INSECURE" ]; then
+	if [ "$NEED_DAEMON" = 1 ]; then
+		say "  - the daemon takes $INSECURE as a registry over PLAIN http (insecure-registries in its daemon.json): only for a registry you run yourself, and you named it"
+	else
+		say "  ! --insecure-registry is NOT applied: the rootless daemon is already there, and this script does not change a daemon it did not make"
+	fi
+fi
 step "$NEED_DAEMON" "install and start $DUSER's rootless daemon with its socket in $SOCKDIR (dockerd-rootless-setuptool.sh install)" "the rootless daemon"
 if [ "$HAVE_DJ" = 1 ]; then
 	say "  - it REPLACES the existing $DAEMONJSON (the daemon's host line must name the socket directory); a copy is kept as $DAEMONJSON.first-install.bak"
@@ -387,7 +397,11 @@ fi
 sudo systemd-tmpfiles --create "$TMPFILES"
 if [ "$NEED_DAEMON" = 1 ]; then
 	as_user dockerd-rootless-setuptool.sh install
-	printf '{"hosts":["unix://%s/docker.sock"]}\n' "$SOCKDIR" > "$tmp/daemon.json"
+	if [ -n "$INSECURE" ]; then
+		printf '{"hosts":["unix://%s/docker.sock"],"insecure-registries":["%s"]}\n' "$SOCKDIR" "$INSECURE" > "$tmp/daemon.json"
+	else
+		printf '{"hosts":["unix://%s/docker.sock"]}\n' "$SOCKDIR" > "$tmp/daemon.json"
+	fi
 	if [ "$HAVE_DJ" = 1 ]; then sudo cp -n -p "$DAEMONJSON" "$DAEMONJSON.first-install.bak"; fi # the file the plan said it replaces is kept, before it is replaced
 	sudo install -D -o "$DUID" -g "$DGID" -m 0644 "$tmp/daemon.json" "$DHOME/.config/docker/daemon.json"
 	as_user systemctl --user restart docker
