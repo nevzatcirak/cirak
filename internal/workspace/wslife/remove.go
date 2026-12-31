@@ -130,6 +130,8 @@ func removeFailure(why string) error {
 	switch why {
 	case "export_failed":
 		return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonExportFailed}
+	case workspace.ReasonExportRepository, workspace.ReasonExportFiles, workspace.ReasonExportTranscripts, workspace.ReasonExportWriting:
+		return &workspace.Error{Code: workspace.CodeUpstream, Reason: why}
 	case "archive_failed":
 		return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonArchiveFailed}
 	case "record_failed":

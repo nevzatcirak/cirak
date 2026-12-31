@@ -305,7 +305,7 @@ func TestConsoleOnboardingDisabledIsForbidden(t *testing.T) {
 
 // The handler's route set is closed: these three templates (LIMITS-1 added the third) and nothing else answer a POST.
 func TestConsoleHandlerServesExactlyTwoTemplates(t *testing.T) {
-	if got := ConsoleTemplates(); len(got) != 9 || got[0] != "/projects" || got[1] != "/projects/{name}/onboard" || got[2] != "/projects/{name}/limits" || got[3] != "/publish/token" || got[4] != "/publish/switch" || got[5] != "/projects/{name}/publish" || got[6] != "/projects/{name}/publish/forget" || got[7] != "/projects/{name}/publish/merge" || got[8] != "/clone-key" {
+	if got := ConsoleTemplates(); len(got) != 10 || got[0] != "/projects" || got[1] != "/projects/{name}/onboard" || got[2] != "/projects/{name}/limits" || got[3] != "/publish/token" || got[4] != "/publish/switch" || got[5] != "/projects/{name}/publish" || got[6] != "/projects/{name}/publish/forget" || got[7] != "/projects/{name}/publish/merge" || got[8] != "/clone-key" || got[9] != "/projects/{name}/remove" {
 		t.Fatalf("templates: %v", got)
 	}
 }

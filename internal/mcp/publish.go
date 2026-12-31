@@ -28,6 +28,8 @@ type PublishResult struct {
 	Bytes    int64
 	PR       *PublishPRResult // PUB-2
 	Replayed bool
+	// WorkspacePausedMS (FREEZE, task #2749): how long the workspace was paused to read the bundle (0: it was stopped)
+	WorkspacePausedMS int64
 }
 
 // PublishPRResult is the pull request of a publication (PUB-2): opened, found open, or, when the branch was pushed and GitHub did not open it, its closed word and the sentence that says both.
@@ -85,6 +87,8 @@ type PublishOutput struct {
 	Bytes       int64            `json:"bytes"`
 	PullRequest *PublishPROutput `json:"pull_request,omitempty"`
 	Replayed    bool             `json:"replayed,omitempty"`
+	// WorkspacePausedMS (FREEZE, task #2749, D219 (1)): the workspace was running and was paused for this many milliseconds while the bundle was read, then went on; absent when it was stopped.
+	WorkspacePausedMS int64 `json:"workspace_paused_ms,omitempty"`
 }
 
 // PublishPROutput is the answer's pull request. opened is false when the branch was pushed and GitHub did not open it: reason is the closed word and note says both, "the branch is pushed; GitHub
@@ -181,7 +185,7 @@ func (s *Server) publishCall(ctx context.Context, a args) (any, error) {
 		}
 		return nil, execution.Fail("INTERNAL", "publication failed")
 	}
-	out := PublishOutput{Branch: res.Branch, Base: res.Base, Tip: res.Tip, Commits: res.Commits, Bytes: res.Bytes, Replayed: res.Replayed}
+	out := PublishOutput{Branch: res.Branch, Base: res.Base, Tip: res.Tip, Commits: res.Commits, Bytes: res.Bytes, Replayed: res.Replayed, WorkspacePausedMS: res.WorkspacePausedMS}
 	if pr := res.PR; pr != nil {
 		if pr.Word != "" {
 			out.PullRequest = &PublishPROutput{Reason: pr.Word, Note: pr.Sentence}
