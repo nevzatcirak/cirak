@@ -67,7 +67,7 @@ exit 0
 `)
 	fake("apt-get", say+`touch "`+f.bin+`/state.packages"; exit 0`+"\n")
 	fake("dpkg-query", `[ -f "`+f.bin+`/state.packages" ]`+"\n")
-	fake("useradd", say+`echo 1005 > "`+f.bin+`/state.id.cirakws"; echo "cirakws:x:1005:1005::/home/cirakws:/bin/bash" > "`+f.bin+`/state.passwd.cirakws"; exit 0`+"\n")
+	fake("useradd", say+`echo 1005 > "`+f.bin+`/state.id.cirakws"; echo "cirakws:x:1005:1005::`+f.dir+`/home-cirakws:/bin/bash" > "`+f.bin+`/state.passwd.cirakws"; exit 0`+"\n")
 	fake("userdel", say+"exit 0\n")
 	fake("loginctl", `case "$1" in show-user) cat "`+f.bin+`/state.linger" 2>/dev/null;; *) echo "loginctl $*" >> "`+f.log+`"; [ "$1" = enable-linger ] && echo Linger=yes > "`+f.bin+`/state.linger";; esac; exit 0`+"\n")
 	fake("systemctl", say+"exit 0\n")
@@ -1096,6 +1096,45 @@ func TestPartsReleaseNamesTheReleaseOfAnImageThatSaysNone(t *testing.T) {
 		}
 		if g.calls() != "" {
 			t.Errorf("--parts-release %q: something ran:\n%s", bad, g.calls())
+		}
+	}
+}
+
+// DOCKER-8-2 (trial): --insecure-registry names ONE registry of the person's own that the rootless daemon may take over plain http; it is in the plan, it is in the daemon.json this script writes and
+// nowhere else, and it is not applied (and says so) to a daemon that was already there.
+func TestInsecureRegistryIsInThePlanAndInTheDaemonsFileOnlyWhenTheScriptMakesTheDaemon(t *testing.T) {
+	f := newFI(t)
+	_, out := f.run("", append(args("--insecure-registry", "10.1.2.3:5001"), "--dry-run")...)
+	if !strings.Contains(out, "10.1.2.3:5001 as a registry over PLAIN http") {
+		t.Errorf("the plan does not say it:\n%s", out)
+	}
+	if code, out := f.run("y\n", args("--insecure-registry", "10.1.2.3:5001")...); code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	dj := read2(t, filepath.Join(f.dir, "home-cirakws", ".config", "docker", "daemon.json"))
+	if !strings.Contains(dj, `"insecure-registries":["10.1.2.3:5001"]`) || !strings.Contains(dj, `"hosts":["unix://`) {
+		t.Errorf("daemon.json: %s", dj)
+	}
+	// without the flag the file is what it always was
+	g := newFI(t)
+	if code, _ := g.run("y\n", args()...); code != 0 {
+		t.Fatal("plain install failed")
+	}
+	if dj := read2(t, filepath.Join(g.dir, "home-cirakws", ".config", "docker", "daemon.json")); strings.Contains(dj, "insecure") {
+		t.Errorf("an insecure registry without the flag: %s", dj)
+	}
+	// a daemon that is there is not changed, and the plan says the flag is not applied
+	h := newFI(t)
+	h.state("passwd.cirakws", "cirakws:x:1005:1005::"+h.dir+"/home-cirakws:/bin/bash\n")
+	h.state("id.cirakws", "1005\n")
+	h.state("daemon", "up\n")
+	if _, out := h.run("", append(args("--insecure-registry", "10.1.2.3:5001"), "--dry-run")...); !strings.Contains(out, "--insecure-registry is NOT applied") {
+		t.Errorf("a daemon that is there:\n%s", out)
+	}
+	for _, bad := range []string{"10.1.2.3", "http://10.1.2.3:5001", "a b:5000", "x:5000\ny:5000", "-h:5000", "x:5000\"", "10.1.2.3:99999999"} {
+		k := newFI(t)
+		if code, _ := k.run("y\n", args("--insecure-registry", bad)...); code == 0 || k.calls() != "" {
+			t.Errorf("--insecure-registry %q accepted or something ran (%d)", strings.ReplaceAll(bad, "\n", "\\n"), code)
 		}
 	}
 }

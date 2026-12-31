@@ -144,7 +144,7 @@ func inputsStepOf(t *testing.T) string {
 func TestTheInputsOfTheTrialAreCheckedAsAWholeValue(t *testing.T) {
 	script := inputsStepOf(t)
 	hex := strings.Repeat("a", 64)
-	good := map[string]string{"RUNTIME_IMAGE": "alpine@sha256:" + hex, "REGISTRY_IMAGE": "registry@sha256:" + hex, "WORKSPACE_IMAGE": "ghcr.io/x/ws@sha256:" + hex, "PARTS_RELEASE": "v0.1.0-rc.30", "PROJECT_REMOTE": "octocat/hello-world"}
+	good := map[string]string{"RUNTIME_IMAGE": "alpine@sha256:" + hex, "REGISTRY_IMAGE": "registry@sha256:" + hex, "WORKER_BASE": "debian@sha256:" + hex, "GO_VERSION": "go1.27.5", "GO_SHA256": hex, "PARTS_RELEASE": "v0.1.0-rc.30", "PROJECT_REMOTE": "octocat/hello-world"}
 	run := func(over map[string]string) error {
 		cmd := exec.Command("bash", "-c", script)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
@@ -161,7 +161,14 @@ func TestTheInputsOfTheTrialAreCheckedAsAWholeValue(t *testing.T) {
 	}
 	for name, over := range map[string]map[string]string{
 		"an image that starts with a dash":     {"RUNTIME_IMAGE": "--privileged@sha256:" + hex},
-		"an image with a quote":                {"WORKSPACE_IMAGE": `a"b@sha256:` + hex},
+		"an image with a quote":                {"WORKER_BASE": `a"b@sha256:` + hex},
+		"a worker base that is a tag":          {"WORKER_BASE": "debian:trixie-slim"},
+		"a go version of a branch":             {"GO_VERSION": "master"},
+		"a go version with a command":          {"GO_VERSION": "go1.27.5;rm"},
+		"a go version of two lines":            {"GO_VERSION": "go1.27.5\ngo1.27.6"},
+		"a go sum that is short":               {"GO_SHA256": "abc"},
+		"a go sum in upper case":               {"GO_SHA256": strings.ToUpper(hex)},
+		"a go sum of two lines":                {"GO_SHA256": hex + "\n" + hex},
 		"an image of two lines":                {"REGISTRY_IMAGE": "x@sha256:" + hex + "\nalpine@sha256:" + hex},
 		"an image with a trailing second line": {"RUNTIME_IMAGE": "alpine@sha256:" + hex + "\n--privileged"},
 		"a parts release that is a branch":     {"PARTS_RELEASE": "main"},
@@ -219,5 +226,34 @@ func TestTheTrialPinsTheConsoleAndTheBridgeEachByItsOwnCertificate(t *testing.T)
 		if strings.Contains(l, "openssl x509") && !strings.Contains(l, "bridge-tls.crt") {
 			t.Errorf("the Bridge is pinned with another certificate: %s", l)
 		}
+	}
+}
+
+// TRIAL-D244 (D244 (4)): the worker image is built in the run and given a digest by a second registry; the rootless daemon reaches it through the script's own flag (the trial never edits the daemon's file itself,
+// which TestTheTrialRunsTheScriptAndNotItsStepsAndCountsInstallAndUpgradeApart forbids); the upgrade stage is the script's `upgrade` with the release of the parts from the input, and it counts ONE command.
+func TestTheTrialBuildsTheWorkerImageAndUpgradesWithTheScript(t *testing.T) {
+	src := read(t, trialText)
+	for _, want := range []string{
+		"deploy/cirak-worker/Containerfile", `--build-arg "BASE=$WORKER_BASE"`, `--build-arg "GO_VERSION=$GO_VERSION"`, `--build-arg "GO_SHA256=$GO_SHA256"`, "-p 0.0.0.0:5001:5000", "docker rm -f trial-registry trial-registry-ws",
+		`--workspace-image "$WORKER_IMAGE" --insecure-registry "$TRIAL_REGISTRY" --parts-release "$PARTS_RELEASE"`,
+		`first-install.sh --yes --dir "$TRIAL/way" upgrade --image "$two" --parts-release "$PARTS_RELEASE"`,
+		`printf '%s\n' "bash first-install.sh upgrade --image NEW@sha256:..." >> "$TRIAL/hand-upgrade"`, // exactly one line is the person's whole upgrade
+		`grep -q '^CIRAK_APPS=.*/apps-v' .env`, `grep -v '"apps_dir"'`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the trial text lacks %q", want)
+		}
+	}
+	// no typed workspace image any more, and no hand edit of .env or of the compose pull in the upgrade
+	for _, gone := range []string{"workspace_image", "WORKSPACE_IMAGE", `"edit CIRAK_IMAGE in .env"`, `sed -i "s#^CIRAK_IMAGE=`} {
+		if strings.Contains(src, gone) {
+			t.Errorf("the trial text still has %q", gone)
+		}
+	}
+	// the upgrade stage is counted as one command the person types
+	i := strings.Index(src, "      - name: Stage 8")
+	j := strings.Index(src, "      - name: Stage 9")
+	if i < 0 || j < i || strings.Count(src[i:j], `>> "$TRIAL/hand-upgrade"`) != 1 {
+		t.Error("the upgrade stage does not count exactly one command by hand")
 	}
 }
