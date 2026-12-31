@@ -48,14 +48,20 @@
  "home.need.question.sub": "It waits for your answer.",
  "home.need.question.link": "Answer it",
  "home.need.about": "About “{0}”. {1}",
- "home.more": "{0} more are not listed.",
+ "home.more": {
+  "one": "{n} more is not listed.",
+  "other": "{n} more are not listed."
+ },
  "home.merge": "Merge",
  "home.merge.see": "See {0}",
  "home.working": "Working now",
  "home.finishedToday": "Finished today",
  "home.finishedLast": "Finished last",
  "home.ready": "Ready to go on",
- "home.ready.more": "{0} more are ready.",
+ "home.ready.more": {
+  "one": "{n} more is ready.",
+  "other": "{n} more are ready."
+ },
  "home.say.h": "Start something from Chat",
  "home.say.copy": "Copy this sentence",
  "home.say": "In {0}, ask {1} to tell you what is open in this project.",
@@ -131,5 +137,16 @@
  "remove.go": "Remove {0}",
  "remove.cancel": "Cancel",
  "remove.noscript": "Removing needs the page script.",
- "remove.back": "Back to Projects"
+ "remove.back": "Back to Projects",
+ "skeys.title": "Settings you can change - Cirak",
+ "skeys.back": "Back to settings",
+ "skeys.h": "Settings you can change",
+ "skeys.none": "No setting can be changed here.",
+ "skeys.from": "{0}. Comes from: {1}.",
+ "skeys.state.changeable": "Can be changed here",
+ "skeys.state.set_where_started": "Set where Cirak is started",
+ "skeys.state.locked_by_operator": "Locked by the operator",
+ "skeys.state.restart_needed": "Changed, waits for a restart",
+ "skeys.state.no_settings_dir": "Not set up for changes",
+ "skeys.state.unknown": "State not known"
 }
