@@ -150,8 +150,8 @@ func TestTheLiveMapsRulesAreInAStylesheetOfTheirOwnThatOnlyItsHomeLinks(t *testi
 	if strings.Contains(main, ".live-") || strings.Contains(main, ".live ") {
 		t.Error("dashboard.css carries the live map's rules")
 	}
-	if len(main) > 58*1024 {
-		t.Errorf("dashboard.css is %d bytes, over its 58 KiB cap", len(main))
+	if len(main) > 62*1024 { // the cap of v3s1_test.go (AGENT-WIDE, D234); this PR does not move it
+		t.Errorf("dashboard.css is %d bytes, over its 62 KiB cap", len(main))
 	}
 	if own := mustAsset(t, "assets/dashboard-live.css"); len(own) > 4096 {
 		t.Errorf("the live map's stylesheet is %d bytes: 4 KiB is its bound", len(own))

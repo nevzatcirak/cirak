@@ -17,7 +17,7 @@ var liveWordKeys = []string{
 	"live.state.working", "live.state.idle", "live.state.stopped", "live.state.waiting",
 	"live.end.finished", "live.end.limit", "live.end.failed", "live.end.restart", "live.end.interrupted", "live.end.unknown",
 	"live.step.think", "live.step.read", "live.step.read.n", "live.step.write", "live.step.write.n", "live.step.command", "live.step.test", "live.step.test.failed", "live.step.net", "live.step.git", "live.step.helper", "live.step.message",
-	"live.map.aria", "live.map.work", "live.map.more", "live.list.all", "live.list.now", "live.old",
+	"live.map.aria", "live.map.work", "live.map.more", "live.map.more.line", "live.list.all", "live.list.now", "live.old",
 }
 
 func liveWordsOf(l i18n.Lang) map[string]string {

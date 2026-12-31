@@ -973,6 +973,7 @@
  "live.map.aria": "Live map of your agents",
  "live.map.work": "work now",
  "live.map.more": "{0} more not drawn",
+ "live.map.more.line": "{0} more agents are not drawn on the map; choose List to see them all.",
  "live.old": "Showing what was true {0}; the last refresh failed",
  "live.state.working": "Works now",
  "live.state.idle": "Idle",

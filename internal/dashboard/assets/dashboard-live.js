@@ -1,5 +1,4 @@
-// Cirak dashboard: the live map on Home (D245). Asks /api/state/live through the core's poll (2 s while an agent works, 30 s while none does, nothing while the tab is hidden) and draws it with DOM calls:
-// no markup from data, no inline style, textContent and setAttribute only. The drawing is kept between answers: only what changed is changed. Without this script the page is the list of today.
+// Cirak dashboard: the live map on Home (D245). Polls /api/state/live through the core; DOM calls only (no markup from data, no inline style). Without it Home is the list of today.
 (function () {
   'use strict';
   var D = window.cirakDash, doc = document, root = doc.getElementById('live'), svg = doc.getElementById('live-svg');
@@ -7,13 +6,14 @@
   var W = {}, A = [], more = 0, extra = 0, key = '', recs = [], lastOk = Date.now(), raf = 0, MAX = 12;
   try { W = JSON.parse(doc.getElementById('live-words').textContent); } catch (x) { return; }
   var still = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  var VK = 'cirak-live-view', mode = 'map'; // D247: the choice of Map or List is kept in the browser: one key, two words, every use in try/catch
+  var VK = 'cirak-live-view', mode = 'map'; // D247: one key, two words, try/catch
   try { var kept = window.localStorage.getItem(VK); if (kept === 'list') { mode = 'list'; } else if (kept !== null && kept !== 'map') { window.localStorage.removeItem(VK); } } catch (x) { mode = 'map'; }
   var NS = svg.namespaceURI, SIN = Math.sin, COS = Math.cos, PI = Math.PI;
-  function t(k, a) { var s = W[k] || k; return a === undefined ? s : s.replace('{0}', a); }
+  function t(k, a) { var s = W[k] || k; return a === undefined ? s : s.replace('{0}', function () { return a; }); }
   function g(id) { return doc.getElementById(id); }
   function n(tag, at, p) {
     var e = doc.createElementNS(NS, tag), k;
+    if (tag === 'text') { e.setAttribute('text-anchor', 'middle'); e.setAttribute('aria-hidden', 'true'); } // every text on the map: centred, not read twice
     for (k in at) { e.setAttribute(k, at[k]); }
     if (p) { p.appendChild(e); }
     return e;
@@ -21,7 +21,7 @@
   function on(a) { return a.state === 'working' || a.waiting; }
   function pt(r, d) { return [180 + r * SIN(d * PI / 180), 172 - r * COS(d * PI / 180)]; }
   function who(a) { return a.agent.charAt(0).toUpperCase() + a.agent.slice(1); }
-  function sw(s) { // a step in words: its kind, a failed test, and a file's name only for the two kinds that have one
+  function sw(s) {
     var k = s.kind === 'test' && s.failed ? 'test.failed' : s.kind;
     return s.name && (k === 'read' || k === 'write') ? t('step.' + k + '.n', s.name) : t('step.' + k);
   }
@@ -31,7 +31,7 @@
     if (a.state === 'working') { return step(a) || t('state.working'); }
     return a.end ? t('end.' + a.end.kind) : t('state.' + a.state);
   }
-  var G = { // the shapes that move; the direction is the table of the design
+  var G = {
     read: ['M-5-7h6l4 4V7H-5z'], write: ['M-5-7h6l4 4V7H-5z'], command: ['M-8-5h16v10H-8z', 'M-5-2l3 2-3 2M0 3h4'], test: ['M-6 0l4 4 8-8'], git: ['M-5 0a5 5 0 1 0 10 0a5 5 0 1 0-10 0'],
     message: ['M-7-6H7V3H0L-4 7V3H-7z'], think: ['M-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0'], helper: ['M-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0'], net: []
   };
@@ -56,7 +56,7 @@
       n('path', { d: 'M' + a[0] + ' ' + a[1] + 'A174 174 0 ' + big + ' 1 ' + b[0] + ' ' + b[1], fill: 'none', stroke: p.on ? 'var(--primary)' : 'var(--hairline)', 'stroke-width': '2.5', 'stroke-linecap': 'round' }, svg);
       var low = ((p.from + p.to) / 2 % 360 + 360) % 360, lw = low > 95 && low < 265, rr = lw ? 190 : 181, u = pt(rr, lw ? p.to : p.from), v = pt(rr, lw ? p.from : p.to);
       n('path', { id: 'lp' + j, d: 'M' + u[0] + ' ' + u[1] + 'A' + rr + ' ' + rr + ' 0 ' + big + ' ' + (lw ? 0 : 1) + ' ' + v[0] + ' ' + v[1], fill: 'none' }, svg);
-      var tx = n('text', { 'font-size': '10', fill: 'var(--text-muted)', 'text-anchor': 'middle', 'aria-hidden': 'true' }, svg), tp = n('textPath', { href: '#lp' + j, startOffset: '50%' }, tx);
+      var tx = n('text', { 'font-size': '10', fill: 'var(--text-muted)' }, svg), tp = n('textPath', { href: '#lp' + j, startOffset: '50%' }, tx);
       tp.textContent = p.name;
     });
     recs.forEach(function (r, j) {
@@ -68,16 +68,16 @@
       var cp = n('clipPath', { id: id }, r.link); n('circle', { cx: xy[0], cy: xy[1], r: 21 }, cp);
       r.face = n('circle', { cx: xy[0], cy: xy[1], r: 21, fill: 'var(--surface-low)', stroke: 'var(--hairline)', 'stroke-width': '2' }, r.link);
       if (r.a.face) { n('image', { href: r.a.face, x: xy[0] - 21, y: xy[1] - 21, width: 42, height: 42, 'clip-path': 'url(#' + id + ')' }, r.link); }
-      else { n('text', { x: xy[0], y: xy[1] + 6, 'font-size': '16', 'font-weight': '700', fill: 'var(--text)', 'text-anchor': 'middle', 'aria-hidden': 'true' }, r.link).textContent = r.a.letter || '?'; }
+      else { n('text', { x: xy[0], y: xy[1] + 6, 'font-size': '16', 'font-weight': '700', fill: 'var(--text)' }, r.link).textContent = r.a.letter || '?'; }
       r.ring = n('circle', { cx: xy[0], cy: xy[1], r: 25, fill: 'none', stroke: 'var(--primary)', 'stroke-width': '3', 'stroke-linecap': 'round', 'stroke-dasharray': '42 115' }, r.link);
       r.bg = n('circle', { cx: xy[0] + 17, cy: xy[1] + (up ? 20 : -18), r: 8, fill: 'var(--attention)' }, r.link);
-      r.bang = n('text', { x: xy[0] + 17, y: xy[1] + (up ? 25 : -13), 'font-size': '13', 'font-weight': '700', fill: 'var(--on-attention)', 'text-anchor': 'middle', 'aria-hidden': 'true' }, r.link);
-      r.nm = n('text', { x: xy[0], y: up ? xy[1] - 28 : xy[1] + 34, 'font-size': '10.5', 'font-weight': '600', fill: 'var(--text)', 'text-anchor': 'middle', 'aria-hidden': 'true' }, svg);
-      r.jb = n('text', { x: xy[0], y: up ? xy[1] - 39 : xy[1] + 45, 'font-size': '9.5', fill: 'var(--text-muted)', 'text-anchor': 'middle', 'aria-hidden': 'true' }, svg);
+      r.bang = n('text', { x: xy[0] + 17, y: xy[1] + (up ? 25 : -13), 'font-size': '13', 'font-weight': '700', fill: 'var(--on-attention)' }, r.link);
+      r.nm = n('text', { x: xy[0], y: up ? xy[1] - 28 : xy[1] + 34, 'font-size': '10.5', 'font-weight': '600', fill: 'var(--text)' }, svg);
+      r.jb = n('text', { x: xy[0], y: up ? xy[1] - 39 : xy[1] + 45, 'font-size': '9.5', fill: 'var(--text-muted)' }, svg);
     });
     recs.ctr = n('circle', { cx: 180, cy: 172, r: 43, fill: 'var(--bg)', 'stroke-width': '3' }, svg);
-    recs.num = n('text', { x: 180, y: 174, 'font-size': '26', 'font-weight': '700', fill: 'var(--text)', 'text-anchor': 'middle', 'aria-hidden': 'true' }, svg);
-    recs.cap = n('text', { x: 180, y: 190, 'font-size': '9', fill: 'var(--text-muted)', 'text-anchor': 'middle', 'aria-hidden': 'true' }, svg);
+    recs.num = n('text', { x: 180, y: 174, 'font-size': '26', 'font-weight': '700', fill: 'var(--text)' }, svg);
+    recs.cap = n('text', { x: 180, y: 190, 'font-size': '9', fill: 'var(--text-muted)' }, svg);
   }
   function paint() {
     var k = 0;
@@ -94,6 +94,7 @@
     });
     recs.num.textContent = String(k);
     recs.cap.textContent = more ? t('map.more', more) : t('map.work');
+    var ml = g('live-more'); ml.hidden = !more; setText(ml, more ? t('map.more.line', more) : '');
     recs.ctr.setAttribute('stroke', k ? 'var(--primary)' : 'var(--hairline)');
     svg.setAttribute('aria-label', t('map.aria'));
   }
@@ -103,7 +104,7 @@
       r.net.setAttribute('d', ''); r.g.setAttribute('transform', 'scale(0)');
       if (!c) { return; }
       if (r.kind !== kind || r.bad !== bad) { glyph(r, kind, bad); }
-      var inward = !!IN[kind], p0 = pt(46, r.d), p1 = pt(r.r - 27, r.d), age = still ? PER[kind] * 0.5 : now, q = (age / PER[kind]) % 1, e = still ? 0.5 : q, f = inward ? e : 1 - e; // towards the agent runs from the middle out to its face, away from it runs back to the middle
+      var inward = !!IN[kind], p0 = pt(46, r.d), p1 = pt(r.r - 27, r.d), age = still ? PER[kind] * 0.5 : now, q = (age / PER[kind]) % 1, e = still ? 0.5 : q, f = inward ? e : 1 - e;
       var x = p0[0] + (p1[0] - p0[0]) * f, y = p0[1] + (p1[1] - p0[1]) * f, z = Math.min(1, Math.min(q, 1 - q) * 6);
       if (kind === 'net') {
         var d = '', u, w, rad = r.d * PI / 180, ph = still ? 0 : now / 1000 * 9 * (inward ? 1 : -1);
@@ -114,34 +115,62 @@
       if (!still) { r.ring.setAttribute('transform', 'rotate(' + ((now / 1500 * 360) % 360).toFixed(0) + ' ' + r.x.toFixed(1) + ' ' + r.y.toFixed(1) + ')'); }
     });
   }
-  function loop(now) { raf = 0; frame(now); if (!doc.hidden && !still && A.some(function (a) { return a.state === 'working'; })) { raf = window.requestAnimationFrame(loop); } }
-  function row(a, feed) {
-    var li = D.el('li'), l = D.el('a', '', 'hrow'), tx = D.el('span', '', 'hrow-text');
-    l.setAttribute('href', a.href);
-    if (a.face) { var im = D.el('img', '', 'face'); im.setAttribute('src', a.face); im.setAttribute('alt', ''); im.setAttribute('width', '40'); im.setAttribute('height', '40'); l.appendChild(im); }
-    else { l.appendChild(D.el('span', a.letter || '?', 'face face--letter')); }
-    tx.appendChild(D.el('span', who(a), 'hrow-name')); tx.appendChild(D.el('span', a.project + (a.short_job ? ' / ' + a.short_job : ''), 'label'));
-    tx.appendChild(D.el('span', said(a) + (a.since && a.state === 'working' ? ' · ' + D.rel(a.since) : ''), a.waiting ? 'chip chip--warn' : 'label'));
-    var tm = [a.tool === 'claudecode' ? 'Claude Code' : a.tool, a.model].filter(Boolean).join(' · ');
-    l.appendChild(tx); if (tm) { l.appendChild(D.el('span', tm, 'label')); }
-    li.appendChild(l); return li;
+  function busy() { return A.some(function (a) { return a.state === 'working'; }) ? 2000 : 30000; }
+  function loop(now) { raf = 0; frame(now); if (!doc.hidden && !still && busy() === 2000) { raf = window.requestAnimationFrame(loop); } }
+  // Rows are kept by key between answers (#3058): same element, only changed words and attributes change.
+  function setText(e, v) { if (e.textContent !== v) { e.textContent = v; } }
+  function setAttr(e, k, v) { if (e.getAttribute(k) !== v) { e.setAttribute(k, v); } }
+  function setCls(e, v) { if (e.className !== v) { e.className = v; } }
+  function keep(ul, recs, items, keyOf, make, fill) {
+    var seen = {}, dup = {};
+    items.forEach(function (it, i) {
+      var k = keyOf(it), r;
+      dup[k] = (dup[k] || 0) + 1; k += '#' + dup[k];
+      r = recs[k] || (recs[k] = make());
+      seen[k] = true; fill(r, it);
+      var cur = ul.children[i];
+      if (cur !== r.li) { ul.insertBefore(r.li, cur || null); }
+    });
+    Object.keys(recs).forEach(function (k) { if (!seen[k]) { if (recs[k].li.parentNode === ul) { ul.removeChild(recs[k].li); } delete recs[k]; } });
+  }
+  var NR = {}, FR = {};
+  function akey(a) { return a.project + '/' + a.workspace + '/' + a.agent; }
+  function makeRow() {
+    var r = { li: D.el('li'), l: D.el('a', '', 'hrow'), tx: D.el('span', '', 'hrow-text'), nm: D.el('span', '', 'hrow-name'), jb: D.el('span', '', 'label'), st: D.el('span', '', 'label'), tm: D.el('span', '', 'label'), f: null, fk: '' };
+    r.tx.appendChild(r.nm); r.tx.appendChild(r.jb); r.tx.appendChild(r.st); r.l.appendChild(r.tx); r.l.appendChild(r.tm); r.li.appendChild(r.l);
+    return r;
+  }
+  function fillRow(r, a) {
+    setAttr(r.l, 'href', a.href);
+    var fk = a.face ? 'i' + a.face : 'l' + (a.letter || '?');
+    if (r.fk !== fk) {
+      if (r.f) { r.l.removeChild(r.f); }
+      if (a.face) { r.f = D.el('img', '', 'face'); r.f.setAttribute('src', a.face); r.f.setAttribute('alt', ''); r.f.setAttribute('width', '40'); r.f.setAttribute('height', '40'); }
+      else { r.f = D.el('span', a.letter || '?', 'face face--letter'); }
+      r.l.insertBefore(r.f, r.l.firstChild); r.fk = fk;
+    }
+    setText(r.nm, who(a)); setText(r.jb, a.project + (a.short_job ? ' / ' + a.short_job : ''));
+    setText(r.st, said(a) + (a.since && a.state === 'working' ? ' \u00b7 ' + D.rel(a.since) : '')); setCls(r.st, a.waiting ? 'chip chip--warn' : 'label');
+    var tm = [a.tool === 'claudecode' ? 'Claude Code' : a.tool, a.model].filter(Boolean).join(' \u00b7 ');
+    setText(r.tm, tm); r.tm.hidden = !tm;
+  }
+  function makeStep() {
+    var r = { li: D.el('li'), tm: D.el('time', '', 'label'), sp: D.el('span', '', '') };
+    r.li.appendChild(r.tm); r.li.appendChild(r.sp); return r;
   }
   function lists() {
-    var now = g('live-now'), fd = g('live-feed'), all = mode === 'list' || !A.some(on), rows = A.filter(function (a) { return all || on(a); }), ev = [];
-    D.clear(now); rows.forEach(function (a) { now.appendChild(row(a)); });
-    g('live-nowh').textContent = all ? t('list.all') : t('list.now');
+    var all = mode === 'list' || !A.some(on), rows = A.filter(function (a) { return all || on(a); }), ev = [];
+    keep(g('live-now'), NR, rows, akey, makeRow, fillRow);
+    setText(g('live-nowh'), all ? t('list.all') : t('list.now'));
     A.forEach(function (a) { a.steps.forEach(function (s) { ev.push({ a: a, s: s }); }); });
     ev.sort(function (x, y) { return y.s.at < x.s.at ? -1 : y.s.at > x.s.at ? 1 : 0; });
-    D.clear(fd);
-    ev.slice(0, 9).forEach(function (e) {
-      var li = D.el('li', '', e.s.failed ? 'live-bad' : '');
-      li.appendChild(D.el('time', D.rel(e.s.at), 'label')); li.appendChild(D.el('span', ' ' + who(e.a) + ' ' + sw(e.s), ''));
-      fd.appendChild(li);
+    keep(g('live-feed'), FR, ev.slice(0, 9), function (e) { return akey(e.a) + '|' + e.s.at + '|' + e.s.kind + '|' + (e.s.name || ''); }, makeStep, function (r, e) {
+      setCls(r.li, e.s.failed ? 'live-bad' : ''); setText(r.tm, D.rel(e.s.at)); setText(r.sp, ' ' + who(e.a) + ' ' + sw(e.s));
     });
     g('live-latest').hidden = !ev.length;
   }
-  function fits(c, p) { return c <= MAX && c * 26 <= 360 - 20 * p; } // 26 degrees of the ring for each face, 20 for the gap between projects: the names then do not cover each other
-  function pick() { // who the map draws: all of them when they fit, else those who work or wait while they fit (the rest is counted), grouped by project
+  function fits(c, p) { return c <= MAX && c * 26 <= 360 - 20 * p; }
+  function pick() {
     var ps = [], show = [];
     A.forEach(function (a) { if (ps.indexOf(a.project) < 0) { ps.push(a.project); } });
     var all = fits(A.length, ps.length);
@@ -166,7 +195,7 @@
     else { show.forEach(function (a, i) { recs[i].a = a; }); }
     paint(); lists(); g('live-age').hidden = true;
     if (!still) { if (!raf && !doc.hidden) { raf = window.requestAnimationFrame(loop); } } else { frame(0); }
-    if (cur !== (A.some(function (a) { return a.state === 'working'; }) ? 2000 : 30000)) { go(); } // the interval follows what is shown: 2 s while an agent works, 30 s while none does
+    if (cur !== busy()) { go(); }
   }
   function setMode(m) { mode = m; try { window.localStorage.setItem(VK, m); } catch (x) { mode = m; } render({ agents: A, more: extra }); }
   g('live-vm').addEventListener('click', function () { setMode('map'); });
@@ -178,7 +207,7 @@
   }
   age();
   doc.addEventListener('visibilitychange', function () { if (!doc.hidden && !raf && !still) { raf = window.requestAnimationFrame(loop); } });
-  function go() { cur = A.some(function (a) { return a.state === 'working'; }) ? 2000 : 30000; D.poll({ base: cur, url: '/api/state/live', render: render }); }
+  function go() { cur = busy(); D.poll({ base: cur, url: '/api/state/live', render: render }); }
   var cur = 0;
   go();
 }());

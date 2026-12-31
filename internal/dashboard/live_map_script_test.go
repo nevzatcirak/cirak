@@ -22,14 +22,16 @@ let seq = 0, rafs = [], timers = [], polls = [], nowMs = Date.parse('2026-12-31T
 class E {
   constructor(tag) { this.tag = tag; this.at = {}; this.kids = []; this.parent = null; this._t = ''; this.ls = {}; this.hidden = false; this.id_ = ++seq; this.className = ''; this.namespaceURI = 'ns'; }
   setAttribute(k, v) { this.at[k] = String(v); } getAttribute(k) { return k in this.at ? this.at[k] : null; }
-  appendChild(c) { c.parent = this; this.kids.push(c); return c; } removeChild(c) { this.kids = this.kids.filter(x => x !== c); return c; }
+  appendChild(c) { if (c.parent) c.parent.kids = c.parent.kids.filter(x => x !== c); c.parent = this; this.kids.push(c); return c; } removeChild(c) { this.kids = this.kids.filter(x => x !== c); c.parent = null; return c; }
+  insertBefore(c, ref) { if (c.parent) c.parent.kids = c.parent.kids.filter(x => x !== c); c.parent = this; const i = ref ? this.kids.indexOf(ref) : -1; if (i < 0) this.kids.push(c); else this.kids.splice(i, 0, c); return c; }
+  get children() { return this.kids; } get parentNode() { return this.parent; }
   get firstChild() { return this.kids[0] || null; }
-  set textContent(v) { this.kids = []; this._t = String(v); } get textContent() { return this.kids.length ? this.kids.map(k => k.textContent).join('') : this._t; }
+  set textContent(v) { this.w = (this.w || 0) + 1; this.kids = []; this._t = String(v); } get textContent() { return this.kids.length ? this.kids.map(k => k.textContent).join('') : this._t; }
   addEventListener(t, f) { (this.ls[t] = this.ls[t] || []).push(f); }
   walk(f) { f(this); this.kids.forEach(k => k.walk(f)); }
 }
 const ids = {};
-for (const id of ['live', 'live-svg', 'live-words', 'live-vm', 'live-vl', 'live-map', 'live-now', 'live-nowh', 'live-feed', 'live-latest', 'live-age']) { ids[id] = new E(id === 'live-svg' ? 'svg' : 'x'); }
+for (const id of ['live', 'live-svg', 'live-words', 'live-vm', 'live-vl', 'live-map', 'live-now', 'live-nowh', 'live-feed', 'live-latest', 'live-age', 'live-more']) { ids[id] = new E(id === 'live-svg' ? 'svg' : 'x'); }
 ids['live-words'].textContent = JSON.stringify(cfg.words); ids['live'].hidden = true;
 const document = { getElementById: id => ids[id] || null, createElementNS: (ns, tag) => { const e = new E(tag); e.ns = ns; return e; }, hidden: false, addEventListener() {} };
 const D = { el(tag, text, cls) { const e = new E(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; return e; }, clear(e) { e.kids = []; }, rel: iso => 'ago:' + iso.slice(11, 19), poll(c) { polls.push(c); } };
@@ -38,7 +40,7 @@ const window = { cirakDash: D, localStorage: ls, location: { hash: cfg.hash || '
 const RD = Date;
 new Function('window', 'document', 'setTimeout', 'Date', src)(window, document, (f, ms) => { timers.push({ f, ms }); return timers.length; }, Object.assign(function (x) { return new RD(x === undefined ? nowMs : x); }, { now: () => nowMs, parse: RD.parse }));
 function summary() {
-  const out = { links: [], names: [], jobs: [], dots: [], nets: [], num: null, cap: null, svgDisplay: ids['live-svg'].at.display || '', mapHidden: ids['live-map'].hidden, rootHidden: ids['live'].hidden, ageHidden: ids['live-age'].hidden, ageText: ids['live-age'].textContent, nowHead: ids['live-nowh'].textContent, nowRows: [], feed: [], pressed: [ids['live-vm'].at['aria-pressed'], ids['live-vl'].at['aria-pressed']], poll: polls.length ? polls[polls.length - 1].base : null, pollUrl: polls.length ? polls[polls.length - 1].url : null, rafs: rafs.length, stored: Object.assign({}, store) };
+  const out = { links: [], names: [], jobs: [], dots: [], nets: [], num: null, cap: null, svgDisplay: ids['live-svg'].at.display || '', mapHidden: ids['live-map'].hidden, rootHidden: ids['live'].hidden, ageHidden: ids['live-age'].hidden, ageText: ids['live-age'].textContent, moreText: ids['live-more'].textContent, moreHidden: ids['live-more'].hidden, nowIds: ids['live-now'].kids.map(k => k.id_), feedIds: ids['live-feed'].kids.map(k => k.id_), nowKids: ids['live-now'].kids.length, faceIds: ids['live-now'].kids.map(k => k.kids[0].kids[0].id_), rowWrites: (() => { let n = 0; for (const u of [ids['live-now'], ids['live-feed']]) u.walk(e => { n += e.w || 0; }); return n; })(), nowHead: ids['live-nowh'].textContent, nowRows: [], feed: [], pressed: [ids['live-vm'].at['aria-pressed'], ids['live-vl'].at['aria-pressed']], poll: polls.length ? polls[polls.length - 1].base : null, pollUrl: polls.length ? polls[polls.length - 1].url : null, rafs: rafs.length, stored: Object.assign({}, store) };
   ids['live-svg'].walk(e => {
     if (e.tag === 'a') { const k = {}; e.walk(c => { if (c.tag === 'circle' && c.at.r === '21' && c.at.fill) k.stroke = c.at.stroke; if (c.tag === 'circle' && c.at.r === '25') k.ring = c.at.visibility; if (c.tag === 'text' && c.at['font-size'] === '13') k.bang = c.textContent; if (c.tag === 'image') k.image = c.at.href; if (c.tag === 'text' && c.at['font-size'] === '16') k.letter = c.textContent; }); out.links.push(Object.assign({ id: e.id_, href: e.at.href, label: e.at['aria-label'], opacity: e.at.opacity }, k)); }
     if (e.tag === 'text' && e.at['font-size'] === '10.5') out.names.push({ x: +e.at.x, y: +e.at.y, text: e.textContent });
@@ -85,6 +87,11 @@ type liveSum struct {
 	MapHidden, RootHidden, AgeHidden                bool
 	NowRows, Feed, Pressed                          []string
 	Poll, Rafs                                      int
+	MoreText                                        string
+	MoreHidden                                      bool
+	NowIds, FeedIds                                 []int
+	NowKids, RowWrites                              int
+	FaceIds                                         []int
 	Stored                                          map[string]string
 }
 
@@ -92,7 +99,7 @@ var mapWords = map[string]string{
 	"state.working": "Works now", "state.idle": "Idle", "state.stopped": "Asleep", "state.waiting": "Waits for you",
 	"end.finished": "Finished", "end.failed": "Failed", "step.think": "thinks", "step.read": "reads files", "step.read.n": "reads {0}", "step.write": "writes files", "step.write.n": "writes {0}",
 	"step.command": "runs a command", "step.test": "runs tests", "step.test.failed": "tests failed", "step.net": "uses the internet", "step.git": "works with GitHub", "step.helper": "starts a helper", "step.message": "got a message",
-	"map.aria": "Live map", "map.work": "work now", "map.more": "{0} more not drawn", "list.all": "All agents", "list.now": "Now", "old": "Showing what was true {0}; the last refresh failed",
+	"map.aria": "Live map", "map.work": "work now", "map.more": "{0} more not drawn", "map.more.line": "{0} more agents are not drawn on the map; choose List to see them all.", "list.all": "All agents", "list.now": "Now", "old": "Showing what was true {0}; the last refresh failed",
 }
 
 type mapAg map[string]any
@@ -420,5 +427,100 @@ func TestTheLiveScriptKeepsTheRulesOfTheScripts(t *testing.T) {
 	}
 	if liveWordsOf(i18n.TR)["state.waiting"] == liveWordsOf(i18n.EN)["state.waiting"] {
 		t.Error("the Turkish page has the English word")
+	}
+}
+
+// FIX-3041-2 (#3058, B's P1-1): the rows of "Now" and of the latest steps are kept by agent (and step) between answers, as the map is: a row an agent keeps is the same element in the next answer, so a focus or a touch on it
+// is not lost every two seconds; only the text and attributes that changed are changed; a row that is gone is removed and one that is new is added.
+func TestTheRowsOfTheListsAreTheSameElementsInTheNextAnswerAndOnlyTheirWordsChange(t *testing.T) {
+	a1 := mapAgent("api", "hopper", "working", mapAg{"current": mapAg{"kind": "read", "name": "main.go", "at": "2026-12-31T11:59:58Z"}, "steps": []any{mapAg{"kind": "read", "name": "main.go", "at": "2026-12-31T11:59:58Z", "thread": "main"}}})
+	a2 := mapAgent("api", "hopper", "working", mapAg{"current": mapAg{"kind": "test", "at": "2026-12-31T12:00:00Z"}, "steps": []any{mapAg{"kind": "test", "at": "2026-12-31T12:00:00Z", "thread": "main"}, mapAg{"kind": "read", "name": "main.go", "at": "2026-12-31T11:59:58Z", "thread": "main"}}})
+	k1 := mapAgent("api", "kindi", "idle", mapAg{"waiting": true})
+	k2 := mapAgent("api", "kindi", "idle", mapAg{"waiting": true, "short_job": "Other job"})
+	p1 := mapAgent("web", "popper", "working", mapAg{"current": mapAg{"kind": "think", "at": "2026-12-31T11:59:58Z"}})
+	r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(a1, k1)}, map[string]any{"render": liveModel(a2, k2)}, map[string]any{"render": liveModel(p1, a2, k2)}, map[string]any{"render": liveModel(a2)}}})
+	if len(r[0].NowIds) != 2 || len(r[1].NowIds) != 2 {
+		t.Fatalf("rows: %v %v", r[0].NowIds, r[1].NowIds)
+	}
+	same := func(x, y []int) bool {
+		if len(x) != len(y) {
+			return false
+		}
+		for i := range x {
+			if x[i] != y[i] {
+				return false
+			}
+		}
+		return true
+	}
+	if !same(r[0].NowIds, r[1].NowIds) {
+		t.Errorf("the rows of Now were rebuilt between two answers of the same agents: %v then %v", r[0].NowIds, r[1].NowIds)
+	}
+	if !strings.Contains(r[1].NowRows[0], "runs tests") || !strings.Contains(r[1].NowRows[1], "Other job") {
+		t.Errorf("the words of a kept row did not follow the answer: %v", r[1].NowRows)
+	}
+	if len(r[0].FeedIds) != 1 || len(r[1].FeedIds) != 2 || r[1].FeedIds[1] != r[0].FeedIds[0] {
+		t.Errorf("the row of a step that is still there is kept (feed %v then %v)", r[0].FeedIds, r[1].FeedIds)
+	}
+	if r[2].NowKids != 3 || r[3].NowKids != 1 {
+		t.Errorf("a new agent adds a row and one that left takes its away: %d then %d", r[2].NowKids, r[3].NowKids)
+	}
+	idsOf := func(s liveSum) map[int]bool {
+		m := map[int]bool{}
+		for _, i := range s.NowIds {
+			m[i] = true
+		}
+		return m
+	}
+	if !idsOf(r[2])[r[1].NowIds[0]] || !idsOf(r[2])[r[1].NowIds[1]] || !idsOf(r[3])[r[1].NowIds[0]] {
+		t.Error("the rows an agent keeps stay the same elements when another agent comes or goes")
+	}
+}
+
+// FIX-3041-2 (#3058, B's P2-1): a file name may carry "$" (SafeName lets it through): "$'", "$&" and "$`" in it are text, not replacement patterns of String.replace.
+func TestADollarInAFileNameIsTextInTheSentence(t *testing.T) {
+	for _, name := range []string{"a$'b.go", "x$&.go", "c$`d.go", "$$e.go", "$1f.go"} {
+		a := mapAgent("api", "hopper", "working", mapAg{"current": mapAg{"kind": "read", "name": name, "at": "2026-12-31T11:59:58Z"}})
+		r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(a)}}})
+		if want := "Hopper, api, reads " + name; r[0].Links[0].Label != want {
+			t.Errorf("the sentence for %q: %q, want %q", name, r[0].Links[0].Label, want)
+		}
+	}
+}
+
+// FIX-3041-2 (#3058, B's P3-1): "N more agents not drawn" is said in words in the page too, not only in the SVG's text that a screen reader skips.
+func TestTheAgentsNotDrawnAreCountedInWordsBesideTheMap(t *testing.T) {
+	var many []mapAg
+	for i := 0; i < 20; i++ {
+		many = append(many, mapAgent(fmt.Sprintf("project%d", i%8), fmt.Sprintf("agent%02d", i), "working", mapAg{"letter": "A", "current": mapAg{"kind": "think", "at": "2026-12-31T11:59:58Z"}}))
+	}
+	r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(many...)}, map[string]any{"render": liveModel(many[0])}}})
+	if r[0].MoreHidden || !strings.Contains(r[0].MoreText, "agents are not drawn") || strings.Contains(r[0].MoreText, "{0}") {
+		t.Errorf("the line: hidden=%v %q", r[0].MoreHidden, r[0].MoreText)
+	}
+	if !r[1].MoreHidden || r[1].MoreText != "" {
+		t.Errorf("nothing is left out: the line is hidden and empty (%v %q)", r[1].MoreHidden, r[1].MoreText)
+	}
+}
+
+// FIX-3041-2 (#3058): an answer that changes nothing in a row writes nothing in it; the face of a row is kept while the agent is; two steps that look alike are two rows.
+func TestAnAnswerThatChangesNothingWritesNothingInTheRowsAndKeepsTheirFaces(t *testing.T) {
+	a := mapAgent("api", "hopper", "working", mapAg{"face": "/faces/hopper.svg", "current": mapAg{"kind": "read", "name": "main.go", "at": "2026-12-31T11:59:58Z"}, "steps": []any{mapAg{"kind": "read", "name": "main.go", "at": "2026-12-31T11:59:58Z", "thread": "main"}}})
+	k := mapAgent("api", "kindi", "idle", mapAg{"waiting": true, "letter": "K"})
+	r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(a, k)}, map[string]any{"render": liveModel(a, k)}, map[string]any{"render": liveModel(a, k)}}})
+	if r[1].RowWrites != r[0].RowWrites || r[2].RowWrites != r[0].RowWrites {
+		t.Errorf("the same answer wrote into the rows again: %d, %d, %d", r[0].RowWrites, r[1].RowWrites, r[2].RowWrites)
+	}
+	if len(r[0].FaceIds) != 2 || r[0].FaceIds[0] != r[1].FaceIds[0] || r[0].FaceIds[1] != r[1].FaceIds[1] {
+		t.Errorf("the faces were replaced: %v then %v", r[0].FaceIds, r[1].FaceIds)
+	}
+}
+
+func TestTwoStepsThatLookAlikeAreTwoRows(t *testing.T) {
+	st := mapAg{"kind": "read", "name": "main.go", "at": "2026-12-31T11:59:58Z", "thread": "main"}
+	a := mapAgent("api", "hopper", "working", mapAg{"current": mapAg{"kind": "read", "name": "main.go", "at": "2026-12-31T11:59:58Z"}, "steps": []any{st, st}})
+	r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(a)}}})
+	if len(r[0].FeedIds) != 2 || r[0].FeedIds[0] == r[0].FeedIds[1] {
+		t.Errorf("two steps of one second are one row: %v", r[0].FeedIds)
 	}
 }
