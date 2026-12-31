@@ -28,6 +28,42 @@ type ProjectAgentRow struct {
 	Title string
 	// Last (CONSOLE-LIVE-28) is what the agent did last, read from its transcript on the host for an agent of a workspace that is not running, where the Bridge has no session to read; nil when not read.
 	Last *AgentLast
+	// Work (FIX-2847, D235) is whether the agent's work is saved: nil when the source does not know (the archive pages then say "not known" and tick nothing). WORK-STATE (#2809) is what
+	// gives it; a source without it leaves it nil.
+	Work *AgentWork
+}
+
+// AgentWork is what an agent's own copy says of its work, in counts: whether it changed anything since its work began, the files it did not commit (tracked changes and new files git does not
+// ignore) and its commits that are not on GitHub (after the commit the Bridge published, or all of them when nothing was published).
+type AgentWork struct {
+	Changed            bool
+	Files, Unpublished int
+}
+
+// saved is the work a clean-up may archive without a second thought: nothing changed, or every change committed and on GitHub. Work not known is not saved.
+func (w *AgentWork) saved() bool { return w != nil && w.Files <= 0 && w.Unpublished <= 0 }
+
+// agentWorkWords is "its work" in the page's language: not known, nothing changed, everything on GitHub, or what is not saved.
+func agentWorkWords(l i18n.Lang, w *AgentWork) string {
+	switch {
+	case w == nil:
+		return l.T("arch.work.unknown")
+	case !w.Changed && w.saved():
+		return l.T("arch.work.none")
+	case w.saved():
+		return l.T("arch.work.github")
+	}
+	var parts []string
+	if w.Files > 0 {
+		parts = append(parts, l.N("arch.work.files", w.Files))
+	}
+	if w.Unpublished > 0 {
+		parts = append(parts, l.N("arch.work.commits", w.Unpublished))
+	}
+	if len(parts) == 2 {
+		return l.T("arch.work.and", parts[0], parts[1])
+	}
+	return parts[0]
 }
 
 // AgentLast is the words of the newest prompt a person gave an agent and the last thing it said after it, raw: the page cleans, redacts and cuts them as it does a session's.
@@ -80,6 +116,7 @@ type projAgentView struct {
 	lastRun   time.Time
 	ownDir    bool
 	isRunning bool
+	work      *AgentWork // FIX-2847: whether its work is saved (nil: not known), read by the archive pages
 	// Archive (AGENT-ARCHIVE-BTN) is what the Archive column says: "button" (a stopped workspace, an agent of its own directory), or a sentence; "" when the column is not shown.
 	Archive string
 	// Href (CONSOLE-S4) is the address of the agent's own page.
@@ -97,7 +134,6 @@ type projWSView struct {
 	Acts        *wsActs // CONSOLE-S3b: Stop or Start, the buttons and routes of the Workspaces page
 	EditorHref  string  // CONSOLE-S3b: the browser editor of a running workspace, when it is switched on
 	ID          string  // the workspace's ID, only when the archive column is shown
-	HasArch     bool    // CONSOLE-FIT-4: some agent has an archive button or a sentence, so the workspace has its one closed row
 	Arch        bool    // the archive column is shown: the workspaces socket is on and the ID is of its shape
 	Agents      []projAgentView
 	More        string
@@ -158,7 +194,7 @@ func projectWorkspaceViews(l i18n.Lang, rows []ProjectWorkspaceRow, archiveOn bo
 			if av.Kind == "" { // an old name (bir, iki): its letter and "Agent"
 				av.Kind, av.KindOwn = l.T("proj.kind.agent"), true
 			}
-			av.lastRun, av.ownDir, av.isRunning = a.LastRun, a.Directory != "/work", a.Running
+			av.lastRun, av.ownDir, av.isRunning, av.work = a.LastRun, a.Directory != "/work", a.Running, a.Work
 			av.State = "Idle"
 			if a.Running {
 				av.Running, av.State = "running", "Running"
@@ -187,9 +223,6 @@ func projectWorkspaceViews(l i18n.Lang, rows []ProjectWorkspaceRow, archiveOn bo
 				av.Archive = archiveButton
 			}
 			v.Agents = append(v.Agents, av)
-		}
-		for _, a := range v.Agents {
-			v.HasArch = v.HasArch || a.Archive != ""
 		}
 		runningFirst(v.Agents)
 		v.StateWords = workspaceWords(l, state, v.Agents, now)

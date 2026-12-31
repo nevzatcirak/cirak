@@ -67,3 +67,18 @@ func TestGateLetsOneFilesLinesThroughByItsPlaceOnly(t *testing.T) {
 		t.Errorf("a query reaches the lines: %q", q)
 	}
 }
+
+// ARCHIVE-PAGES (task #2722): G-Cleanup and G-Archived of a project, and G-Archive of one agent, are pages to read (the archive itself stays the POST of the workspaces socket).
+func TestGateLetsTheArchivePagesThrough(t *testing.T) {
+	for path, want := range map[string]string{"api/cleanup": tmplProjectCleanup, "api/archived": tmplProjectArchived, "api/main/kindi/archive": tmplProjectAgentArchive, "login-keycloak/dev-2/cezeri-2/archive": tmplProjectAgentArchive} {
+		up, tmpl, _, got := matchProjectPath(path)
+		if !got || up != "/projects/"+path || tmpl != want {
+			t.Errorf("%q: %q %q %v", path, up, tmpl, got)
+		}
+	}
+	for _, bad := range []string{"api/clean", "api/cleanup/x/y/z", "api/Archived", "API/cleanup", "api/main/kindi/archive/x", "api/publish/kindi/archive", "api/main/Kindi/archive", "api/main/kindi/Archive", "api/archived\n"} {
+		if _, _, _, got := matchProjectPath(bad); got {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
