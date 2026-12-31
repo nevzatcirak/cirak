@@ -85,7 +85,7 @@ func TestProfilePagesMarkTheirItemAsCurrent(t *testing.T) {
 	pages := layoutPages(t, true)
 	place := `<li><a href="/settings" aria-current="page">Settings</a></li>` // the place (CONSOLE-S1) ...
 	for _, name := range []string{"profiles", "profile"} {
-		if !strings.Contains(pages[name], place) || strings.Count(topOf(pages[name]), ` aria-current="page"`) != 1 { // the section row is gone: Settings is the one current item
+		if !strings.Contains(oldNav(pages[name]), place) || strings.Count(topOf(pages[name]), ` aria-current="page"`) != 1 { // the section row is gone: Settings is the one current item
 			t.Errorf("%s: Settings is not the one current item", name)
 		}
 	}

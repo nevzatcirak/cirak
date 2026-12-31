@@ -105,7 +105,9 @@ type oneSource struct {
 }
 
 func (o *oneSource) ProjectPages(ctx context.Context) (ProjectPagesModel, error) {
-	o.list = append(o.list, "list")
+	if ctx.Value(waitsRefreshKey{}) == nil { // the bar's own background read of the requests to merge (FIX-2921) is not a page's
+		o.list = append(o.list, "list")
+	}
 	return o.fakeProjectPages.ProjectPages(ctx)
 }
 

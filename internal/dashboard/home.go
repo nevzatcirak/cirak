@@ -48,11 +48,16 @@ type homeAgent struct {
 }
 
 type homeView struct {
-	Heading  string
-	More     string // "4 more are not listed." when more than maxHomeNeeds wait
-	Needs    []homeNeed
-	Working  []homeAgent
-	Finished []homeAgent
+	// Total is how many things wait for the person's yes (the heading's number, whatever Needs lists).
+	Total   int
+	Heading string
+	// FIX-2921 (D241): how many of Total are requests to merge, and whether they could be read; the cache for the bar of the other pages keeps the figure of a part that could not be read
+	merges      int
+	mergesKnown bool
+	More        string // "4 more are not listed." when more than maxHomeNeeds wait
+	Needs       []homeNeed
+	Working     []homeAgent
+	Finished    []homeAgent
 	// CONSOLE-LIVE-28 item 2: with nothing waiting, the last things that finished on earlier days (with the day), then the agents that are there with their state, and when there is
 	// none at all one sentence on how to start work from Chat.
 	NoAgents string
@@ -146,10 +151,15 @@ func homeHeading(l i18n.Lang, n int) string {
 	return l.T("home.heading.many", n)
 }
 
+// waitsForYou says a session waits for a person: a permission to give or a question to answer. An archived session is not asked about. Home's list and the number on Home's icon share it.
+func waitsForYou(r sessionRow) bool {
+	return !r.Archived && (r.State == "waiting_for_permission" || r.State == "waiting_for_input")
+}
+
 // homeNeeds are the sessions that wait for a person: a permission to give, or a question to answer (the two states the console already calls "awaiting a human"). An archived session is not asked about.
 func homeNeeds(l i18n.Lang, rows []sessionRow) (out []homeNeed, total int) {
 	for _, r := range rows {
-		if r.Archived || (r.State != "waiting_for_permission" && r.State != "waiting_for_input") {
+		if !waitsForYou(r) {
 			continue
 		}
 		total++
@@ -278,14 +288,17 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time, 
 					h.NoAgents = l.T("home.noagents")
 				}
 			}
+			h.merges, h.mergesKnown = 0, true
 			if merges, n := homeMerges(l, m, now); n > 0 { // a request from Chat waits first: it asks for the heaviest yes
 				if room := maxHomeNeeds - len(merges); room < len(needs) {
 					needs = needs[:max(room, 0)]
 				}
 				h.Needs, total = append(merges, needs...), total+n
+				h.merges = n
 			}
 		}
 	}
+	h.Total = total
 	h.Heading = homeHeading(l, total) // the count is of everything that waits, not of what is listed
 	if total > len(h.Needs) {         // what is listed is h.Needs, requests to merge included (CONSOLE-FIT-4: with one request and one session it said "1 more are not listed")
 		h.More = l.N("home.more", total-len(h.Needs))
