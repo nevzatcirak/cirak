@@ -10,6 +10,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/overlay"
+	"github.com/nevzatcirak/cirak/internal/owner"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
@@ -237,7 +238,7 @@ func TestAnUpdateThroughTheStoreKeepsWhatOthersWrote(t *testing.T) {
 }
 
 // MERGE-2865 (#2954, D's surviving mutant P3 (a) of #2943): a bound record's seed state (the marker, the layout, the agents), which only SetWorkspaceSeed writes, is kept when the choice
-// changes through UpdateRecord.
+// changes through UpdateRecord; so is the machine the record names (D's P3-2 in #2983).
 func TestAChoiceChangedThroughTheStoreKeepsTheSeedStateLayoutAndAgents(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
@@ -259,11 +260,14 @@ func TestAChoiceChangedThroughTheStoreKeepsTheSeedStateLayoutAndAgents(t *testin
 	if err := st.SetWorkspaceSeed(ctx, string(rec.ID), "done", 2, []string{"kindi", "popper"}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := st.UpdateWorkspace(ctx, string(rec.ID), func(o *overlay.WorkspaceRecord) error { o.Machine = owner.Machine; return nil }); err != nil { // MERGE-2865 (#2991, D's P3-2 in #2983): the machine written, as ADR-042 M0 allows. Today it cannot tell the copy kept from the copy dropped (M5): the one machine, "server", is stored as "" (owner.StoredMachine) and "" is read as "server"; the check bites once a second machine can join
+		t.Fatal(err)
+	}
 	if _, err := reg.Update(ctx, rec.ID, func(r *workspace.Record) error { r.Chosen = workspace.Choice{CPUs: 1}; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	rs, err := st.WorkspaceRecords()
-	if err != nil || len(rs) != 1 || rs[0].Chosen.CPUs != 1 || rs[0].Seed != "done" || rs[0].Layout != 2 || strings.Join(rs[0].Agents, ",") != "kindi,popper" {
+	if err != nil || len(rs) != 1 || rs[0].Chosen.CPUs != 1 || rs[0].Seed != "done" || rs[0].Layout != 2 || strings.Join(rs[0].Agents, ",") != "kindi,popper" || rs[0].Machine != owner.Machine {
 		t.Fatalf("stored %+v %v", rs, err)
 	}
 }
