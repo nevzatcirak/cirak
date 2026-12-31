@@ -26,6 +26,10 @@ type ProjectAgentRow struct {
 	RunStarted time.Time
 	// Title (CONSOLE-S3b) is the title of the agent's last job, the one Chat gave (`title` of create_session): a few plain words, never a prompt's text. "" when the source has none.
 	Title string
+	// FirstRequest (HOME-WORDS, #2884, D237 (3)) is the first request a person gave the agent, kept once in its workspace's record (one line, at most 200 characters, secrets masked). "" for an agent that has none (every older agent). The job of a row is its Title, else this.
+	FirstRequest string
+	// Waiting (HOME-WORDS, #2884, D237 (2)) says a run of this agent waits for the person: a permission or a question of its session is open. The merge request that waits is told apart (Merges of the model).
+	Waiting bool
 	// Last (CONSOLE-LIVE-28) is what the agent did last, read from its transcript on the host for an agent of a workspace that is not running, where the Bridge has no session to read; nil when not read.
 	Last *AgentLast
 }

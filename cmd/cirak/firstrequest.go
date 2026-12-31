@@ -111,3 +111,19 @@ func wireFirstRequests(s *mcp.Server, wsrt *workspaceRuntime, env func(string) s
 	}
 	s.FirstRequests = firstRequests{store: wsrt.store, state: wsrt.state, red: red}
 }
+
+// firstRequestsOf reads, in one pass over the registry file, the first request kept for each agent of each workspace, by workspace ID. A store that cannot be read gives none: the page
+// then shows what it showed before.
+func firstRequestsOf(st *overlay.Store) map[string]map[string]string {
+	recs, err := st.WorkspaceRecords()
+	if err != nil {
+		return nil
+	}
+	out := map[string]map[string]string{}
+	for _, r := range recs {
+		if len(r.FirstRequests) > 0 {
+			out[r.ID] = r.FirstRequests
+		}
+	}
+	return out
+}

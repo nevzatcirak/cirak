@@ -79,11 +79,13 @@ type workspaceEnsurer struct {
 	// projectLimits gives a project's limits (LIMITS-1, ADR-022 A2 section 5.1) to the Create of its workspace; nil or a zero answer: the template's own values.
 	projectLimits func(project string) workspace.Limits
 	// branchOf and lastRuns are what the project page reads of an agent's repository and transcripts (task #2048); nil is the real reading (seededBranch, lastRunByAgent), a test replaces them.
-	branchOf    func(work, agent string) string // agent "": the repository is work/ itself (layout 1)
-	lastRuns    func(projectsDir string, agents []string, layout int) map[string]time.Time
-	lastWork    func(claudeDir string, agents []string, layout int, want map[string]bool) map[string]lastWorkRow  // CONSOLE-LIVE-28; nil is lastWorkByAgent
-	runStarts   func(claudeDir string, agents []string, layout int, running map[string]bool) map[string]time.Time // HOME-MINUTES; nil is runStartByAgent
-	maxProjects int                                                                                               // projects.max_projects: no more projects with a live bound workspace than this (a project's further names do not count again: SPLIT-1)
+	branchOf  func(work, agent string) string // agent "": the repository is work/ itself (layout 1)
+	lastRuns  func(projectsDir string, agents []string, layout int) map[string]time.Time
+	lastWork  func(claudeDir string, agents []string, layout int, want map[string]bool) map[string]lastWorkRow  // CONSOLE-LIVE-28; nil is lastWorkByAgent
+	runStarts func(claudeDir string, agents []string, layout int, running map[string]bool) map[string]time.Time // HOME-MINUTES; nil is runStartByAgent
+	// firstRequests (HOME-WORDS, #2884) reads the first request kept for each agent of each workspace, by workspace ID then agent name: one read of the registry file for a project's page. nil: none.
+	firstRequests func() map[string]map[string]string
+	maxProjects   int // projects.max_projects: no more projects with a live bound workspace than this (a project's further names do not count again: SPLIT-1)
 	// projectMaxWorkspaces gives the number of workspaces a project may have (D136, SPLIT-1: set in the console only, next to the project's limits); nil or an answer under 1 is 1, so
 	// that nothing changes until the person raises it.
 	projectMaxWorkspaces func(project string) int

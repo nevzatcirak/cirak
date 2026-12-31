@@ -1,7 +1,10 @@
 package main
 
 import (
+	"time"
+
 	"context"
+	"github.com/nevzatcirak/cirak/internal/workspace"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -83,5 +86,28 @@ func TestTheSinkKeepsTheFirstRequestOfAnAgentOnceInItsWorkspaceRecord(t *testing
 	got := recs[0].FirstRequests
 	if len(got) != 2 || got["popper"] != "Test the sign-in page" || got["kindi"] != "Fix the footer" {
 		t.Fatalf("first requests %v", got)
+	}
+}
+
+// HOME-WORDS: the row of an agent carries the first request kept for it in its workspace's record, by workspace ID and agent; an agent with none (every older one) has an empty one.
+func TestTheRowOfAnAgentCarriesItsFirstRequestFromTheRecord(t *testing.T) {
+	r := newAgentRig(t)
+	ctx := context.Background()
+	if _, _, _, err := r.e.workDirAgent(ctx, seedProject, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	r.e.branchOf = func(string, string) string { return "b" }
+	r.e.lastRuns = func(string, []string, int) map[string]time.Time { return nil }
+	rows := r.e.projectWorkspaces(ctx, "api", func(workspace.ID, string) bool { return false })
+	if len(rows) != 1 || len(rows[0].Agents) != 1 || rows[0].Agents[0].FirstRequest != "" {
+		t.Fatalf("with no source: %+v", rows)
+	}
+	id, name := rows[0].ID, rows[0].Agents[0].Name
+	r.e.firstRequests = func() map[string]map[string]string {
+		return map[string]map[string]string{id: {name: "Test the sign-in page"}, "ws_other": {name: "not mine"}}
+	}
+	rows = r.e.projectWorkspaces(ctx, "api", func(workspace.ID, string) bool { return false })
+	if got := rows[0].Agents[0].FirstRequest; got != "Test the sign-in page" {
+		t.Fatalf("FirstRequest = %q", got)
 	}
 }
