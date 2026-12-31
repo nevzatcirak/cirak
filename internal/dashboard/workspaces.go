@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // ADR-038 A6 TF1b: the workspace list and page, READ-ONLY. The pages come from a read-only source (one method, pinned by a test); they show names, states, counts and times, and
@@ -224,6 +226,7 @@ type wsActs struct {
 	Label       string // the Stop button's words when not "Stop" (CONSOLE-FIT-2: "Stop Kindi" on the page of the one agent of a workspace)
 	Start, Stop bool
 	Running     int
+	Lang        i18n.Lang // LANG-2b: the words of the buttons where a converted page draws them; "" is English
 }
 
 // workspaceActs is nil unless the socket is on and the workspace is, by the daemon's word, Running (or Preparing) or Stopped (not dormant).

@@ -47,7 +47,7 @@ func TestTheTableListsEveryAgentWorkingFirstThenWhatSleepsThenByTheLastChange(t 
 	if len(filters) != 3 || filters[0].Text != "All agents" || !filters[0].Current || filters[1].Text != "portal" || filters[2].Text != "shop" || filters[2].Href != "/?project=shop" {
 		t.Errorf("filters %+v", filters)
 	}
-	if rows[2].Job != "Fix the cart total on the checkout page when a coupon is used" || rows[1].Job != "No job yet" || !rows[1].NoJob || rows[1].Kind == "" {
+	if rows[2].Job != "Fix the cart total on the checkout page when a coupon is used" || rows[1].Job != "No job yet" || !rows[1].NoJob || rows[1].Kind != "Architecture" { // MERGE-2731 (#2968): the craft as a word, capital first, as beside the name elsewhere
 		t.Errorf("job/kind: %+v %+v", rows[2], rows[1])
 	}
 	if rows[1].Work != "" {

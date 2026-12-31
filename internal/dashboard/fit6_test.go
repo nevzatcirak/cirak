@@ -19,9 +19,9 @@ func fit6Model(prompt string, bootstrap bool) TranscriptModel {
 func TestFit6TheAgentsPageIsTheApprovedOne(t *testing.T) {
 	body := fit2Get(t, fit2Source(fit6Model("Try the sign-in with a real Keycloak and say what breaks.", false)), s4Agents(), Options{Workspaces: &fakeWorkspaces{}}, "/projects/login-keycloak/main/kindi")
 	for _, want := range []string{
-		`<div class="agent-top"><p class="back"><a href="/">Back to home</a></p>
-<header class="agent-head">`,
-		`<p class="agent-line">Security, in <a href="/projects/login-keycloak">main</a></p>`,
+		`<div class="agent-top"><p class="back"><a href="/projects/login-keycloak">login-keycloak</a></p>
+<header class="agent-head">`, // AGENT-PAGE (D212): back to the project, and the kind of work under the name
+		`<p class="agent-kind" lang="en">Security</p>`,
 		"<p>Try the sign-in with a real Keycloak and say what breaks.</p>",
 	} {
 		if !strings.Contains(body, want) {
