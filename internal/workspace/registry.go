@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"regexp"
+	"sync"
 	"time"
 )
 
@@ -68,8 +69,11 @@ type StateStore interface {
 	Remove(ctx context.Context, id ID) error
 }
 
-// Registry fails closed over a StateStore.
-type Registry struct{ st StateStore }
+// Registry fails closed over a StateStore. Its writes (Put, Remove, Update) are one at a time, so Update's read and write of one record are one step against every other write.
+type Registry struct {
+	st StateStore
+	mu sync.Mutex
+}
 
 // NewRegistry wraps a store.
 func NewRegistry(st StateStore) *Registry { return &Registry{st: st} }
@@ -143,10 +147,42 @@ func (r *Registry) Put(ctx context.Context, x Record) error {
 	if !validRecord(x) {
 		return &Error{Code: CodeInvalid, Reason: ReasonInvalidSpec}
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if err := r.st.Put(ctx, x); err != nil {
 		return unavailable()
 	}
 	return nil
+}
+
+// Update changes one record as the store has it now (FIX-2865, D's P2-3 in #2880): it reads the record, lets change alter it and stores the result, all under the registry's write lock,
+// so a field another writer set before is kept and a record removed before is not written back (ReasonUnknown). An error of change, or an invalid result, writes nothing.
+func (r *Registry) Update(ctx context.Context, id ID, change func(*Record) error) (Record, error) {
+	if err := ctx.Err(); err != nil {
+		return Record{}, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	recs, err := r.st.Records(ctx)
+	if err != nil {
+		return Record{}, unavailable()
+	}
+	for _, x := range recs {
+		if x.ID != id {
+			continue
+		}
+		if err := change(&x); err != nil {
+			return Record{}, err
+		}
+		if x.ID != id || !validRecord(x) {
+			return Record{}, &Error{Code: CodeInvalid, Reason: ReasonInvalidSpec}
+		}
+		if err := r.st.Put(ctx, x); err != nil {
+			return Record{}, unavailable()
+		}
+		return x, nil
+	}
+	return Record{}, &Error{Code: CodeForbidden, Reason: ReasonUnknown}
 }
 
 // Remove deletes a record.
@@ -157,6 +193,8 @@ func (r *Registry) Remove(ctx context.Context, id ID) error {
 	if !ValidID(string(id)) {
 		return &Error{Code: CodeInvalid, Reason: ReasonInvalidSpec}
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if err := r.st.Remove(ctx, id); err != nil {
 		return unavailable()
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 
 	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/owner"
@@ -46,7 +47,7 @@ type SetResourcesInput struct {
 // SetResourcesOutput is its answer.
 type SetResourcesOutput struct {
 	Workspace string        `json:"workspace"`
-	Resources ResourcesInfo `json:"resources"`
+	Resources ResourcesInfo `json:"resources" jsonschema:"what the workspace is to have: what it has once applied says now (FIX-2865)"`
 	Applied   string        `json:"applied"`
 	Notes     []string      `json:"notes,omitempty"`
 	Replayed  bool          `json:"replayed,omitempty"`
@@ -70,7 +71,12 @@ var setResourcesNotes = map[string]string{
 const (
 	ReasonDiskDown    = "workspace_disk_down"
 	ReasonNoWorkspace = "workspace_not_found"
+	// ReasonChoiceKept (FIX-2865): the provider refused the change and the earlier choice could not be written back; the new one stays recorded, and a start applies it.
+	ReasonChoiceKept = "workspace_choice_kept"
 )
+
+// keptWord is the shape of the provider's closed word a workspace_choice_kept names: lower-case letters and underscores, nothing else reaches Chat.
+var keptWord = regexp.MustCompile(`^[a-z][a-z_]{0,47}$`)
 
 func setResourcesRefusal(err error) error {
 	var we *WorkspaceError
@@ -80,6 +86,13 @@ func setResourcesRefusal(err error) error {
 			return execution.Fail("FORBIDDEN", ReasonDiskDown+": a workspace's disk can only be raised, never lowered (its files would not fit)")
 		case ReasonNoWorkspace:
 			return execution.Fail("FORBIDDEN", ReasonNoWorkspace+": the project has no workspace of that name; a new one is made by create_session, with resources")
+		case ReasonChoiceKept:
+			why := "the change was refused"
+			var inner *WorkspaceError
+			if errors.As(we.Err, &inner) && keptWord.MatchString(inner.Reason) {
+				why = "the change was refused (" + inner.Reason + ")"
+			}
+			return execution.Fail("UPSTREAM_FAILURE", ReasonChoiceKept+": "+why+" and the earlier choice could not be written back: the new choice stays recorded and is applied at the workspace's next start; call again with the earlier values to undo it")
 		}
 	}
 	return workspaceRefusal(err)

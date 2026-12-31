@@ -539,3 +539,15 @@ harness container only, the closed body of four numbers), so nothing new is open
 place, the console's included). Under an xfs project quota the quota itself, set outside Cirak, is not changed (`disk_quota`, DQ-1 of the proposal). A refusal of the provider puts
 the choice back. One change of one key once (an in-memory record of 256 keys; a restart forgets them, and setting the same values again is `unchanged`). The audit line
 `workspace_resources` names the principal, the project, the workspace and the outcome.
+
+**FIX-2865 (task #2904, D's review #2880).** (1) The ceiling falls back **field by field**: an own value the template no longer allows (over its `max_*`, or negative) is the
+template's own for that field alone, so the person's other values, a lower CPU ceiling say, stay the ceiling (before, one invalid field made every field the template's). (2) A
+choice's `agents` are bounded by what the runtime will let work for the memory chosen (`Template.Sized`: the project's `max_runs`, else the template's, else one agent per 1024 MiB of
+that memory); more is `workspace_over_ceiling` with the memory named and "more memory_mib" as what raises it, and a choice without agents is told that number (memory 1024: 1, not the
+ceiling's 4), in `create_session` and `set_workspace_resources` alike. `list_catalog`'s `ceiling.agents` stays the runs at the ceiling's memory (the most a workspace can have), and
+`agents_at_once` is what the runtime counts for the workspace's own memory. (3) `set_workspace_resources` writes the choice with `workspace.Registry.Update`: only `chosen`, on the
+record as the store has it then, under the registry's write lock that `Put` and `Remove` take too, so a status the provider set after the list was read is kept and a record removed
+meanwhile is not written back (`workspace_not_found`); the rollback after a refusal leaves a choice another change took, and a rollback that cannot be written is told
+(`workspace_choice_kept`, with the provider's word: the new choice stays recorded and a start applies it). The provider's own writes still put whole records (a Start that read
+before the change can write the earlier `chosen` back; the next change or start settles it). The answer's `resources` is the target until `applied` says `now`; the disk-down check of a
+record made before limits counts its template's disk, as `CheckSpaceOf` and Start do.

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -166,5 +167,22 @@ func TestSetWorkspaceResourcesChecksTheKeyBehindTheSchema(t *testing.T) {
 	}
 	if len(f.calls) != 0 {
 		t.Errorf("the service was called %+v", f.calls)
+	}
+}
+
+// FIX-2865 (D's P2-3): a refusal whose rollback could not be written says so, names the provider's closed word only when it is one, and says what holds now and how to undo it.
+func TestAFailedRollbackIsTold(t *testing.T) {
+	err := setResourcesRefusal(&WorkspaceError{Reason: ReasonChoiceKept, Err: errors.Join(&WorkspaceError{Reason: "workspace_host_full"}, errors.New("store down"))})
+	got := err.Error()
+	for _, w := range []string{"workspace_choice_kept", "(workspace_host_full)", "could not be written back", "next start", "earlier values"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("%q lacks %q", got, w)
+		}
+	}
+	if strings.Contains(got, "store down") {
+		t.Errorf("the store's error reaches Chat: %q", got)
+	}
+	if got := setResourcesRefusal(&WorkspaceError{Reason: ReasonChoiceKept, Err: &WorkspaceError{Reason: "Free <text>"}}).Error(); strings.Contains(got, "Free") || !strings.Contains(got, "the change was refused and") {
+		t.Errorf("a word that is not closed: %q", got)
 	}
 }

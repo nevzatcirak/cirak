@@ -13,11 +13,13 @@ import (
 // RESOURCES-BY-JOB part 2 (task #2781, D227 item 3): the service of set_workspace_resources over the workspace runtime. The change is merged into the workspace's choice (a field not given
 // stays as chosen), checked against the project's ceiling as it is now and the disk only upwards, kept, and applied by the provider (LIMITS-2's ApplyWanted: a memory raise asks the
 // host's room first, a lowering of a running workspace's memory waits for its next start, a disk raise asks the host's disk sum). A refusal of the provider puts the choice back.
+// FIX-2865 (D's P2-3 in #2880): the choice is written with update, which changes only it on the record as the store has it then (workspace.Registry.Update, under the registry's write
+// lock), so a status the provider set after the list was read is kept and a record removed meanwhile is not written back; a rollback that cannot be written is told.
 type workspaceSizer struct {
-	list  func(ctx context.Context) ([]workspace.Record, error)
-	put   func(ctx context.Context, r workspace.Record) error
-	apply func(ctx context.Context, id workspace.ID) (docker.LimitsEffect, error)
-	sizes interface {
+	list   func(ctx context.Context) ([]workspace.Record, error)
+	update func(ctx context.Context, id workspace.ID, change func(*workspace.Record) error) (workspace.Record, error)
+	apply  func(ctx context.Context, id workspace.ID) (docker.LimitsEffect, error)
+	sizes  interface {
 		ProjectLimits(string) (workspace.Limits, int)
 	}
 	templates *workspace.Templates
@@ -47,10 +49,9 @@ func (z *workspaceSizer) SetResources(ctx context.Context, req mcp.SetResourcesR
 		return mcp.SetResourcesResult{}, &mcp.WorkspaceError{Reason: workspace.ReasonLimits}
 	}
 	own, runs := z.sizes.ProjectLimits(req.Project)
-	ceil, ceilRuns := tpl.Ceiling(own, runs)
 	now := rec.Limits
 	if now.IsZero() {
-		now = workspace.TemplateLimits(tpl) // a workspace made before limits were recorded carries its template's
+		now = workspace.TemplateLimits(tpl) // a workspace made before limits were recorded carries its template's (the provider's CheckSpaceOf and Start count it so too)
 	}
 	c := req.Resources
 	if c.DiskGiB > 0 && c.DiskGiB < now.DiskGiB {
@@ -62,32 +63,45 @@ func (z *workspaceSizer) SetResources(ctx context.Context, req mcp.SetResourcesR
 			*f.to = *f.from
 		}
 	}
-	target, targetRuns, err := merged.Within(ceil, ceilRuns)
+	target, targetRuns, err := tpl.Sized(own, runs, merged) // FIX-2865: the agents as the runtime counts them for the memory
 	if err != nil {
 		var oc *workspace.OverCeiling
 		if errors.As(err, &oc) {
-			return mcp.SetResourcesResult{}, &mcp.WorkspaceError{Reason: mcp.ReasonOverCeiling, Over: &mcp.Over{Field: oc.Field, Want: oc.Want, Ceiling: oc.Ceiling}, Err: err}
+			return mcp.SetResourcesResult{}, &mcp.WorkspaceError{Reason: mcp.ReasonOverCeiling, Over: &mcp.Over{Field: oc.Field, Want: oc.Want, Ceiling: oc.Ceiling, MemoryMiB: oc.MemoryMiB}, Err: err}
 		}
 		return mcp.SetResourcesResult{}, err
 	}
-	if targetRuns == 0 {
-		targetRuns = ceilRuns
-	}
 	old := rec.Chosen
-	next := *rec
-	next.Chosen = merged
-	if err := z.put(ctx, next); err != nil {
+	if _, err := z.update(ctx, rec.ID, func(r *workspace.Record) error {
+		if r.Status == workspace.StatusDeleted {
+			return &mcp.WorkspaceError{Reason: mcp.ReasonNoWorkspace}
+		}
+		r.Chosen = merged
+		return nil
+	}); err != nil {
+		var we *workspace.Error
+		if errors.As(err, &we) && we.Reason == workspace.ReasonUnknown { // removed after the list was read
+			return mcp.SetResourcesResult{}, &mcp.WorkspaceError{Reason: mcp.ReasonNoWorkspace, Err: err}
+		}
 		return mcp.SetResourcesResult{}, err
 	}
 	eff, err := z.apply(ctx, rec.ID)
 	if err != nil {
-		next.Chosen = old // the provider refused before anything was sent: the workspace is as it was, and so is its choice
-		_ = z.put(ctx, next)
+		refusal := err
 		var we *workspace.Error
 		if errors.As(err, &we) {
-			return mcp.SetResourcesResult{}, &mcp.WorkspaceError{Reason: we.Reason, Detail: we.Detail, Err: err}
+			refusal = &mcp.WorkspaceError{Reason: we.Reason, Detail: we.Detail, Err: err}
 		}
-		return mcp.SetResourcesResult{}, err
+		// the provider refused before anything was sent: the workspace is as it was, and so is its choice, unless another change took the choice meanwhile
+		if _, rerr := z.update(ctx, rec.ID, func(r *workspace.Record) error {
+			if r.Chosen == merged {
+				r.Chosen = old
+			}
+			return nil
+		}); rerr != nil {
+			return mcp.SetResourcesResult{}, &mcp.WorkspaceError{Reason: mcp.ReasonChoiceKept, Err: errors.Join(refusal, rerr)}
+		}
+		return mcp.SetResourcesResult{}, refusal
 	}
 	res := mcp.SetResourcesResult{Resources: mcp.Resources{MemoryMiB: target.MemoryMiB, CPUs: target.CPUs, Agents: targetRuns, DiskGiB: target.DiskGiB}, From: "chosen"}
 	agentsChanged := merged.Agents != old.Agents
@@ -121,7 +135,7 @@ func wireSizer(s *mcp.Server, pw *projectsWiring, rt *workspaceRuntime, readOnly
 	if w == nil {
 		return
 	}
-	z := &workspaceSizer{list: rt.Registry().List, put: rt.Registry().Put, apply: w.ApplyWanted, sizes: registrySizes{pw.reg}, templates: rt.templates, quota: rt.diskQuota}
+	z := &workspaceSizer{list: rt.Registry().List, update: rt.Registry().Update, apply: w.ApplyWanted, sizes: registrySizes{pw.reg}, templates: rt.templates, quota: rt.diskQuota}
 	if ar != nil {
 		z.running = func(id workspace.ID) bool { return ar.AgentRunning(id, "/work") }
 	}
