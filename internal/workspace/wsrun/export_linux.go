@@ -307,7 +307,7 @@ func (g *exportGit) env() []string {
 // args puts the closed configuration in front of a git command.
 func (g *exportGit) args(rest ...string) []string {
 	a := []string{"-C", g.work, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "safe.directory=" + g.work,
-		"-c", "diff.external=", "-c", "protocol.allow=never", "--no-pager"}
+		"-c", "diff.external=", "-c", "protocol.allow=never", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "--no-pager"} // no detached gc or maintenance after a merge: it would outlive the helper and race with whatever removes the directory
 	return append(a, rest...)
 }
 

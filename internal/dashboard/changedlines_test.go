@@ -263,7 +263,7 @@ func TestOwnCopyFilesOpenWhereNoRequestWaitsAndShowTheCopysLines(t *testing.T) {
 		t.Fatalf("the read: %+v", qs)
 	}
 	for _, want := range []string{
-		"In the agent's own copy as it is now, not published; against commit <code>0123456</code>, where its work began",
+		"In the agent&#39;s own copy as it is now, not published; against commit <code>0123456</code>, where its work began", // LANG-2b: the catalogue text, its apostrophe escaped by html/template
 		`<span class="ln del"><span class="mk">−</span><span class="tx">&lt;script&gt;alert(1)&lt;/script&gt;</span></span>`, `<span class="ln add"><span class="mk">&#43;</span><span class="tx">token := &#34;[redacted]&#34;</span></span>`,
 		"5 lines hold a value that looks like a secret", "1 line is longer than 1,000 characters and cut.",
 	} {
