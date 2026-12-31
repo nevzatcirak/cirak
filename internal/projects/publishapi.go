@@ -18,17 +18,19 @@ const (
 	routePublishProj   = "/projects/{name}/publish"
 	routePublishForget = "/projects/{name}/publish/forget"
 	routePublishMerge  = "/projects/{name}/publish/merge"
+	routePublishKey    = "/projects/{name}/publish/key"
 
 	eventPublishToken  = "publish_token"
 	eventPublishSwitch = "publish_switch"
 	eventPublishProj   = "project_publish"
 	eventPublishForget = "project_publish_forget"
 	eventPublishMerge  = "project_publish_merge"
+	eventPublishKey    = "project_publish_key"
 )
 
 // PublishTemplates lists the three routes, in a fixed order.
 func PublishTemplates() []string {
-	return []string{routePublishToken, routePublishSwitch, routePublishProj, routePublishForget, routePublishMerge}
+	return []string{routePublishToken, routePublishSwitch, routePublishProj, routePublishForget, routePublishMerge, routePublishKey}
 }
 
 // PublishAdmin is what the Bridge supplies: the store of the token and of the two switches. A nil PublishAdmin means this process cannot set them: the three routes are FORBIDDEN `publish_disabled`.
@@ -55,6 +57,14 @@ type MergeDecision struct {
 	Word     string
 	Merged   bool
 	Declined bool
+}
+
+// ProjectKeyAdmin is what the Bridge supplies for a project's own publishing key (PROJECT-KEY, #2717, D211): the choice between the common key and the project's own, and the own key's value and
+// removal. A PublishAdmin that does not also implement it answers the route FORBIDDEN `project_key_disabled`.
+type ProjectKeyAdmin interface {
+	SetKeyChoice(name string, own bool, operator string) error
+	SetProjectKey(name, remote, token, expires, operator string) error
+	ClearProjectKey(name, operator string) error
 }
 
 // ClosedReasoner is implemented by an error with a closed reason word.
@@ -458,4 +468,88 @@ func (h *consoleHandler) publishForget(w http.ResponseWriter, a ConsoleAudit, na
 	a.Outcome = "forgotten"
 	h.audit(a)
 	h.write(w, http.StatusOK, map[string]any{"project": name, "forgotten": n})
+}
+
+// PublishKeyRequest is the body of POST /projects/{name}/publish/key: {"action":"own"} or {"action":"common"} (the choice), {"action":"set","value":"…","expires":"YYYY-MM-DD"} (the project's own key) or
+// {"action":"clear"} (remove it). Nothing else.
+type PublishKeyRequest struct {
+	Action  string `json:"action"`
+	Value   string `json:"value,omitempty"`
+	Expires string `json:"expires,omitempty"`
+}
+
+// DecodePublishKey is the strict decoding shared by the gate and the handler. reason is "" or a closed word: body, action, value, expires. The key's own shape (fine-grained or not) is checked by the
+// store; this only bounds the bytes.
+func DecodePublishKey(raw []byte) (PublishKeyRequest, string) {
+	obj, err := strictObject(raw, "action", "value", "expires")
+	if err != nil {
+		return PublishKeyRequest{}, "body"
+	}
+	var req PublishKeyRequest
+	req.Action, _ = str(obj, "action")
+	switch req.Action {
+	case "own", "common", "clear":
+		if len(obj) != 1 {
+			return PublishKeyRequest{}, "body"
+		}
+		return req, ""
+	case "set":
+	default:
+		return PublishKeyRequest{}, "action"
+	}
+	v, ok := str(obj, "value")
+	if !ok || !tokenShape.MatchString(v) {
+		return PublishKeyRequest{}, "value"
+	}
+	e, ok := str(obj, "expires")
+	if !ok || !expiresShape.MatchString(e) {
+		return PublishKeyRequest{}, "expires"
+	}
+	req.Value, req.Expires = v, e
+	return req, ""
+}
+
+// EncodePublishKey re-encodes a decoded request in a fixed order.
+func EncodePublishKey(r PublishKeyRequest) []byte {
+	b, _ := json.Marshal(r)
+	return b
+}
+
+func (h *consoleHandler) publishKey(w http.ResponseWriter, a ConsoleAudit, name string, raw []byte) {
+	req, reason := DecodePublishKey(raw)
+	if reason != "" {
+		h.refuse(w, a, cerr("INVALID_INPUT", reason))
+		return
+	}
+	if h.pub == nil {
+		h.refuse(w, a, cerr("FORBIDDEN", "publish_disabled"))
+		return
+	}
+	ka, ok := h.pub.(ProjectKeyAdmin)
+	if !ok {
+		h.refuse(w, a, cerr("FORBIDDEN", "project_key_disabled"))
+		return
+	}
+	if _, ok := h.reg.Get(name); !ok {
+		h.refuse(w, a, cerr("NOT_FOUND", "project_unknown"))
+		return
+	}
+	var err error
+	switch req.Action {
+	case "own":
+		err, a.Outcome = ka.SetKeyChoice(name, true, a.Operator), "key_own"
+	case "common":
+		err, a.Outcome = ka.SetKeyChoice(name, false, a.Operator), "key_common"
+	case "set":
+		rem, _ := h.reg.Get(name)
+		err, a.Outcome = ka.SetProjectKey(name, rem.Remote, req.Value, req.Expires, a.Operator), "key_set"
+	default:
+		err, a.Outcome = ka.ClearProjectKey(name, a.Operator), "key_cleared"
+	}
+	if err != nil {
+		h.refuse(w, a, publishReason(err))
+		return
+	}
+	h.audit(a)
+	h.write(w, http.StatusOK, map[string]any{"project": name, "key": req.Action})
 }

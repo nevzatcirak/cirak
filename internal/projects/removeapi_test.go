@@ -127,3 +127,41 @@ func TestAnArchiveStampOutsideItsShapeIsNotPassedOn(t *testing.T) {
 		}
 	}
 }
+
+// FIX-2877-2: the answer says a key of the project's own was removed with it (a bool, nothing of the key).
+func TestTheRemoveRouteSaysWhenAKeyOfTheProjectsOwnWentWithIt(t *testing.T) {
+	for _, had := range []bool{false, true} {
+		rm := &fakeRemover{res: RemoveResult{KeyRemoved: had}}
+		ch := removeHarness(t, rm)
+		rec, body := ch.do(creq{target: "/projects/shyntr/remove", body: `{}`})
+		if rec.Code != 200 || body["key_removed"] != had {
+			t.Fatalf("%v: %d %v", had, rec.Code, body)
+		}
+	}
+}
+
+// FIX-2877-2: registering a project under a name that is new asks the remover's ForgetOwnKey first (a key an earlier project of that name left) and the answer says it did.
+type keyForgettingRemover struct {
+	fakeRemover
+	asked []string
+	had   bool
+}
+
+func (k *keyForgettingRemover) ForgetOwnKey(name string) bool {
+	k.asked = append(k.asked, name)
+	return k.had
+}
+
+func TestRegisteringANewProjectForgetsAKeyAnEarlierOneLeftAndSaysSo(t *testing.T) {
+	rm := &keyForgettingRemover{had: true}
+	ch := removeHarness(t, rm)
+	rec, body := ch.do(creq{target: "/projects", body: regBody})
+	if rec.Code != 200 || body["key_forgotten"] != true || len(rm.asked) != 1 || rm.asked[0] != "shyntr" {
+		t.Fatalf("%d %v %v", rec.Code, body, rm.asked)
+	}
+	// a name that exists is refused before anything is asked
+	rec, _ = ch.do(creq{target: "/projects", body: strings.Replace(regBody, "key-0000-0001", "key-0000-0002", 1)})
+	if rec.Code != 409 || len(rm.asked) != 1 {
+		t.Fatalf("%d %v", rec.Code, rm.asked)
+	}
+}

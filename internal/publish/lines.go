@@ -60,13 +60,13 @@ type LinesResult struct {
 // LinesReader is the reader. Its zero value is not usable: use NewLinesReader.
 type LinesReader struct {
 	dir   string
-	token func(context.Context, projects.Remote) ([]byte, *Error)
+	token func(context.Context, string, projects.Remote) ([]byte, *Error)
 	gh    *GitHub
 	Now   func() time.Time
 }
 
 // NewLinesReader builds the reader over the registry directory (where the requests to merge are kept), the publish token's reader and the publisher's own GitHub client.
-func NewLinesReader(registryDir string, token func(context.Context, projects.Remote) ([]byte, *Error), gh *GitHub) *LinesReader {
+func NewLinesReader(registryDir string, token func(context.Context, string, projects.Remote) ([]byte, *Error), gh *GitHub) *LinesReader {
 	return &LinesReader{dir: registryDir, token: token, gh: gh, Now: time.Now}
 }
 
@@ -86,7 +86,7 @@ func (r *LinesReader) Lines(ctx context.Context, q LinesQuery) LinesResult {
 	if !ok {
 		return LinesResult{Word: LinesNoRequest}
 	}
-	tok, terr := r.token(ctx, q.Remote)
+	tok, terr := r.token(ctx, q.Project, q.Remote)
 	if terr != nil || len(tok) == 0 {
 		wipe(tok)
 		return LinesResult{Word: LinesCredential}
