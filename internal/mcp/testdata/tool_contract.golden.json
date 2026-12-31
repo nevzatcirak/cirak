@@ -310,6 +310,9 @@
             "title": {
               "type": "string"
             },
+            "title_note": {
+              "type": "string"
+            },
             "tools": {
               "type": "string"
             },
@@ -5604,7 +5607,7 @@
     }
   },
   {
-    "description": "Submit once to the explicitly selected existing session ID; discovery does not grant write access. model is an exact entry from the configured OpenCode or Claude allowlist (a provider/model value for claudecode: is rejected server-side); agent is OpenCode-only (a claudecode: session refuses it); omitted values use the configured defaults.",
+    "description": "Submit once to the explicitly selected existing session ID; discovery does not grant write access. model is an exact entry from the configured OpenCode allowlist, or for claudecode: an exact entry of harness.claude.models, or, when that is not set, one of Claude Code's own aliases (default, opus, sonnet, haiku; default is what runs when none is said; a provider/model value for claudecode: is rejected server-side); agent is OpenCode-only (a claudecode: session refuses it); omitted values use the configured defaults.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -5636,7 +5639,7 @@
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
             }
           ],
-          "description": "exact provider/model from harness.opencode.models for opencode:, or an exact model from harness.claude.models for claudecode: (a provider/model value for claudecode: is rejected server-side); omitted uses the configured default",
+          "description": "exact provider/model from harness.opencode.models for opencode:, or for claudecode: an exact model from harness.claude.models, or, when that is not set, one of default, opus, sonnet, haiku (a provider/model value for claudecode: is rejected server-side); omitted uses the configured default",
           "maxLength": 128,
           "type": "string"
         },

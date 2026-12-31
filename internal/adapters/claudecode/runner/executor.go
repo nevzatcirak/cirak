@@ -357,6 +357,10 @@ func clone(x execution.Execution) execution.Execution {
 		u := *x.Unresolved
 		x.Unresolved = &u
 	}
+	if x.Limits != nil {
+		l := *x.Limits
+		x.Limits = &l
+	}
 	if x.LocalFailure != nil {
 		l := *x.LocalFailure
 		x.LocalFailure = &l
@@ -955,12 +959,20 @@ func (e *Executor) effectiveModel(requested string) (string, error) {
 		if len(e.cfg.AllowedModels) == 0 {
 			// A legacy configuration has only harness.claude.model: the configured model is
 			// its own one-entry allowlist, so the MCP layer may pass it explicitly (the
-			// effective value it resolved) without inventing a list. A different explicit
-			// value is still refused.
+			// effective value it resolved) without inventing a list. MODEL-PER-AGENT (D225):
+			// without a list Claude Code's own aliases may be named too, and `default` is what
+			// runs when nothing is said (the configured model, or none: the CLI's own).
+			// Any other explicit value is still refused.
 			if requested == e.cfg.Model {
 				return requested, nil
 			}
-			return "", execution.Fail("MODEL_NOT_ALLOWED", "model is not the configured single Claude model (no harness.claude.models)")
+			if claudecode.IsModelAlias(requested) {
+				if requested == "default" {
+					return e.cfg.Model, nil
+				}
+				return requested, nil
+			}
+			return "", execution.Fail("MODEL_NOT_ALLOWED", "model is not the configured single Claude model or one of Claude Code's aliases (default, opus, sonnet, haiku); harness.claude.models names others")
 		}
 		if !containsModel(e.cfg.AllowedModels, requested) {
 			return "", execution.Fail("MODEL_NOT_ALLOWED", "model is not in harness.claude.models")
