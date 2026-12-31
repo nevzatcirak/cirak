@@ -300,17 +300,34 @@ const maxHomeProjects = 24
 // withHomeRows gives Home the rows of each project's workspaces: the list model carries only counts (it never reads a workspace), so a source that can answer for one project is asked for the
 // first few, and the rows it gives replace the list's. A project it cannot answer for keeps the list's row (CONSOLE-LIVE-28).
 func (d *dash) withHomeRows(ctx context.Context, m ProjectPagesModel) ProjectPagesModel {
-	one, ok := d.projects.(ProjectOneSource)
-	if !ok {
+	many, isMany := d.projects.(ProjectRowsSource)
+	one, isOne := d.projects.(ProjectOneSource)
+	if !isMany && !isOne {
 		return m
 	}
 	rows := append([]ProjectPageRow(nil), m.Rows...)
-	asked := 0
+	var idx []int
+	var names []string
 	for i, r := range rows {
-		if len(r.Workspaces) > 0 || !projectName(r.Name) || asked >= maxHomeProjects {
+		if len(r.Workspaces) > 0 || !projectName(r.Name) || len(idx) >= maxHomeProjects {
 			continue
 		}
-		asked++
+		idx = append(idx, i)
+		names = append(names, r.Name)
+	}
+	if isMany { // one call for all of them: the registry is not walked once per project
+		if got := many.ProjectWorkspacesOf(ctx, names); got != nil {
+			for _, i := range idx {
+				if ws, ok := got[rows[i].Name]; ok {
+					rows[i].Workspaces = ws
+				}
+			}
+		}
+		m.Rows = rows
+		return m
+	}
+	for _, i := range idx {
+		r := rows[i]
 		if om, err := one.ProjectPagesOf(ctx, r.Name); err == nil {
 			for _, or := range om.Rows {
 				if or.Name == r.Name {

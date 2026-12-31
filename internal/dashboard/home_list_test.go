@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -225,5 +226,93 @@ func TestAgentsOfTheSameRankGoByTheLastChangeAndOneProjectHasNoFilter(t *testing
 	}
 	if filters != nil {
 		t.Errorf("one project has nothing to choose: %+v", filters)
+	}
+}
+
+// FIX-2859 (P2-1 of E's review #2862): one Home render reads the registry and the project pages ONCE, however many projects there are; the workspaces of the projects come in one call, never one
+// whole-model build per project.
+type rowsCounting struct {
+	list, one ProjectPagesModel
+	lists     int
+	ones      int
+	manys     int
+	asked     []string
+}
+
+func (c *rowsCounting) ProjectPages(context.Context) (ProjectPagesModel, error) {
+	c.lists++
+	return c.list, nil
+}
+func (c *rowsCounting) ProjectPagesOf(context.Context, string) (ProjectPagesModel, error) {
+	c.ones++
+	return c.one, nil
+}
+func (c *rowsCounting) ProjectWorkspacesOf(_ context.Context, names []string) map[string][]ProjectWorkspaceRow {
+	c.manys++
+	c.asked = append(c.asked, names...)
+	out := map[string][]ProjectWorkspaceRow{}
+	for _, n := range names {
+		out[n] = []ProjectWorkspaceRow{{Name: "main", State: "running", Agents: []ProjectAgentRow{{Name: "kindi", Directory: "/work/kindi", Running: true}}}}
+	}
+	return out
+}
+
+func TestOneHomeRenderReadsTheProjectsOnceWhateverTheirNumber(t *testing.T) {
+	list := ProjectPagesModel{Rows: []ProjectPageRow{projectRow("../bad"), projectRow("Bad Name")}} // first in the list: a bound alone would not keep them out
+	for i := 0; i < maxHomeProjects+10; i++ {
+		list.Rows = append(list.Rows, projectRow(fmt.Sprintf("proj%d", i)))
+	}
+	c := &rowsCounting{list: list}
+	h := NewHandlerOptions(&fakeSource{}, nil, Options{Now: func() time.Time { return hlNow }, Projects: c})
+	b := fitGet(h, "/")
+	if c.lists != 1 || c.ones != 0 || c.manys != 1 {
+		t.Errorf("per render: %d list reads, %d whole-model builds of one project, %d reads of the workspaces; want 1, 0, 1", c.lists, c.ones, c.manys)
+	}
+	if len(c.asked) != maxHomeProjects {
+		t.Errorf("%d projects asked for, want the bound %d", len(c.asked), maxHomeProjects)
+	}
+	for _, n := range c.asked {
+		if !projectName(n) {
+			t.Errorf("a project named %q was asked for", n)
+		}
+	}
+	if !strings.Contains(b, `class="home-table"`) {
+		t.Error("no table")
+	}
+}
+
+// a source without the one-call read keeps the old way (a project at a time, bounded), so a fake or an older source still draws Home
+func TestASourceWithoutTheOneCallReadIsStillAskedAProjectAtATimeAndBounded(t *testing.T) {
+	list := ProjectPagesModel{}
+	for i := 0; i < maxHomeProjects+5; i++ {
+		list.Rows = append(list.Rows, projectRow(fmt.Sprintf("proj%d", i)))
+	}
+	c := &countingOne{quietPages: quietPages{list: list, one: list}}
+	NewHandlerOptions(&fakeSource{}, nil, Options{Now: func() time.Time { return hlNow }, Projects: c})
+	fitGet(NewHandlerOptions(&fakeSource{}, nil, Options{Now: func() time.Time { return hlNow }, Projects: c}), "/")
+	if c.asked != maxHomeProjects {
+		t.Errorf("%d projects asked, want %d", c.asked, maxHomeProjects)
+	}
+}
+
+// P3-3 of the review (mutant H8): a project row whose name is not a project name is never asked for and never listed in the filter or the table
+func TestAProjectRowWithABadNameIsNeitherAskedForNorTabled(t *testing.T) {
+	m := hlModel()
+	bad := projectRow("../etc")
+	bad.Workspaces = []ProjectWorkspaceRow{{Name: "main", State: "running", Agents: []ProjectAgentRow{{Name: "evil", Directory: "/work/evil", Running: true}}}}
+	m.Rows = append(m.Rows, bad)
+	rows, total, filters, _, _ := homeTable(i18n.EN, m, hlNow, homeQuery{})
+	for _, r := range rows {
+		if r.Name == "Evil" {
+			t.Error("the agent of a badly named project is in the table")
+		}
+	}
+	for _, f := range filters {
+		if strings.Contains(f.Text, "..") || strings.Contains(f.Href, "etc") {
+			t.Errorf("a filter for a bad project name: %+v", f)
+		}
+	}
+	if total != 3 {
+		t.Errorf("total %d, want 3", total)
 	}
 }
