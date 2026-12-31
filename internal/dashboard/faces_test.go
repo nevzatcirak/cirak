@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // CONSOLE-S3 (#2413): the agents' faces, the Projects page and the page of one project as rows.
@@ -79,9 +81,9 @@ func TestS3TheProjectPageShowsAFaceANameAndAStatePerAgentAndTheCounts(t *testing
 	for _, want := range []string{
 		"2 workspaces, 3 agents",
 		`<img class="face" src="/faces/kindi.svg" alt="" width="40" height="40">`, `<img class="face" src="/faces/sinan.svg" alt="" width="40" height="40">`,
-		`<span class="face face--letter" aria-hidden="true">T</span>`, // an agent whose name is no craft
-		`<a class="arow arow--on" href="/projects/api/login-keycloak/kindi">`, `<span class="sname">Kindi</span><span class="label">security</span></span><span class="sval">Working</span></a>`,
-		`<span class="sname">Sinan</span><span class="label">architecture</span></span><span class="sval">Idle</span></a>`,
+		`<span class="face face--letter" aria-hidden="true">T</span>`,
+		`<a class="arow arow--on" href="/projects/api/login-keycloak/kindi">`, `<span class="sname">Kindi</span><span class="akind" lang="en">Security</span><span class="label">No job yet</span></span><span class="sval">Working</span></a>`,
+		`<span class="sname">Sinan</span><span class="akind" lang="en">Architecture</span><span class="label">No job yet</span></span><span class="sval">No run yet</span></a>`,
 		`<h2>login-keycloak</h2>`, `<h2>stuck-worker</h2>`,
 	} {
 		if !strings.Contains(body, want) {
@@ -105,7 +107,7 @@ func TestS3TheCountsAreOfWhatThePageShows(t *testing.T) {
 		{[]projWSView{{Agents: []projAgentView{{State: "Idle"}}}}, "1 workspace, 1 agent"},
 		{[]projWSView{{Agents: []projAgentView{{State: "Running"}, {State: "Running"}}}, {}}, "2 workspaces, 2 agents"}, // CONSOLE-FIT-7: the line does not say how many run
 	} {
-		if got := projectCounts(c.ws); got != c.want {
+		if got := projectCounts(i18n.EN, c.ws); got != c.want {
 			t.Errorf("projectCounts = %q, want %q", got, c.want)
 		}
 	}

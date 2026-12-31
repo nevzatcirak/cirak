@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"github.com/nevzatcirak/cirak/internal/cleanup"
 	"io"
 	"net/http"
 	"strings"
@@ -160,6 +161,8 @@ type args struct {
 	// publish_branch (ADR-022 A3 section 5, PUB-2).
 	PullRequest *PublishPullRequest
 	Type        string // D168: the branch type
+	// request_cleanup, get_cleanup_request (#2780).
+	CleanupKind, CleanupID, Reason, RequestID string
 }
 
 // PermissionRelayConfig is the operator mode of ADR-024 section 5. Only reject_only exists in
@@ -361,6 +364,8 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		return s.publishCall(ctx, a)
 	case "set_workspace_resources":
 		return s.setResourcesCall(ctx, a)
+	case "request_cleanup", "get_cleanup_request":
+		return s.cleanupCall(ctx, name, a)
 	case "catch_up_branch":
 		return s.catchUpCall(ctx, a)
 	case "get_agent_diff":
@@ -599,6 +604,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return args{Project: a.Project, Workspace: a.Workspace, Resources: a.Resources, IdempotencyKey: a.IdempotencyKey}
 			})
 		}
+		if s.Projects != nil && s.Projects.Cleanup != nil {
+			register[CleanupInput, CleanupOutput](server, s, "request_cleanup", requestCleanupDescription, func(a CleanupInput) args {
+				return args{CleanupKind: a.Kind, CleanupID: a.ID, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
+			})
+			register[CleanupGetInput, CleanupOutput](server, s, "get_cleanup_request", getCleanupDescription, func(a CleanupGetInput) args { return args{RequestID: a.RequestID} })
+		}
 		if s.Projects != nil && s.Projects.Publisher != nil && s.Projects.CatchUp != nil {
 			register[CatchUpInput, CatchUpOutput](server, s, "catch_up_branch", catchUpBranchDescription, func(a CatchUpInput) args {
 				return args{Project: a.Project, Workspace: a.Workspace, Agent: a.Agent}
@@ -700,6 +711,15 @@ func validateArgs(name string, a args) error {
 		if a.Project == "" || a.Agent == "" {
 			return execution.Fail("INVALID_INPUT", "project and agent are required")
 		}
+	case "request_cleanup":
+		allowed["key"] = true
+		if a.CleanupKind == "" || a.CleanupID == "" || len(a.Reason) > 4*cleanup.MaxReason {
+			return execution.Fail("INVALID_INPUT", "kind and id are required (reason at most 200 bytes)")
+		}
+	case "get_cleanup_request":
+		if a.RequestID == "" {
+			return execution.Fail("INVALID_INPUT", "request_id is required")
+		}
 	case "onboard_repository":
 		allowed["key"] = true
 		if a.Name == "" || a.Remote == "" || len(a.Remote) > projects.MaxRemoteInput || len(a.Harnesses) > 2 {
@@ -777,6 +797,9 @@ func validateArgs(name string, a args) error {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "publish_branch" && (a.PullRequest != nil || a.Type != "") {
+		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
+	}
+	if name != "request_cleanup" && (a.CleanupKind != "" || a.CleanupID != "" || a.Reason != "") || name != "get_cleanup_request" && a.RequestID != "" {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "onboard_repository" && (a.Name != "" || a.Remote != "" || len(a.Harnesses) != 0) {

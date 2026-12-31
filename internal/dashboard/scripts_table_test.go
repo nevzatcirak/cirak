@@ -166,6 +166,7 @@ func TestTheCapsOfTheOldTestsAreTheTablesNumbers(t *testing.T) {
 var pinnedScriptWriters = []string{
 	"dashboard-agents.js",
 	"dashboard-archived.js",
+	"dashboard-cleanup.js",
 	"dashboard-connections.js",
 	"dashboard-extensions.js",
 	"dashboard-merge.js",
@@ -174,7 +175,9 @@ var pinnedScriptWriters = []string{
 	"dashboard-publish-key.js",
 	"dashboard-publish.js",
 	"dashboard-remove.js",
+	"dashboard-settings.js", // SETTINGS-S5 (#2941): one POST of {"key","value"} to /settings/change
 	"dashboard-signin.js",
+	"dashboard-worklimits.js",
 	"dashboard-workspaces.js",
 	"dashboard-wsactions.js",
 }

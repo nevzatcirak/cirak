@@ -251,6 +251,30 @@ func (h *Harness) RunLimits(rights string) (turns, minutes int) {
 	return h.ex.RunLimits(rights == "work")
 }
 
+// SetWorkLimits gives the harness the console's value of how long agents work in a project (LIMITS-IN-CONSOLE, D228): of is asked at the start of each run that works, with the project of the
+// run's workspace (a run in no project's workspace takes the configured limits). A zero field is "not set". nil takes it away.
+func (h *Harness) SetWorkLimits(of func(project string) (turns int, runMax time.Duration)) {
+	if h == nil || h.ex == nil {
+		return
+	}
+	if of == nil {
+		h.ex.SetWorkLimitsOf(nil)
+		return
+	}
+	h.ex.SetWorkLimitsOf(func(dir string) (int, time.Duration) {
+		project, _, _, _, ok := h.ClientPlace(context.Background(), dir)
+		if !ok {
+			return 0, 0
+		}
+		return of(project)
+	})
+}
+
+// RunLimitsOf is mcp.ClaudeDirLimitsSource (LIMITS-IN-CONSOLE, D228): the limits of the session of one directory, and whether the console's value of its project is what they are.
+func (h *Harness) RunLimitsOf(dir, rights string) (turns, minutes int, console bool) {
+	return h.ex.RunLimitsFrom(dir, rights == "work")
+}
+
 // Model is the configured single model; the MCP layer uses it as the effective value when no
 // allowlist is configured.
 func (h *Harness) Model() string { return h.ex.Model() }

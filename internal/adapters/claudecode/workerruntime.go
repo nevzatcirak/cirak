@@ -38,7 +38,7 @@ type WorkerRuntime struct {
 const (
 	WorkerMaxTurnsDefault = 300
 	WorkerRunMaxDefault   = 3 * time.Hour
-	WorkerRunMaxCeiling   = 8 * time.Hour
+	WorkerRunMaxCeiling   = 24 * time.Hour // D233: a run that works may last a day (it was 8 h)
 	WorkerRunMaxFloor     = time.Minute
 	WorkerMinFreeDefault  = uint64(4) << 30
 	// ADR-035 section 4: the quiet-transcript window and the scan interval of a worker run.

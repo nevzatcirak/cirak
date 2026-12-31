@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // MRG-2 (task #2476, ADR-022 A4 sections 2, 3 and 5): the console's side of merging from Chat at level "ask". The Home page lists a request that waits as a thing that needs a person's yes, with
@@ -54,21 +56,26 @@ func seeHref(a ProjectMergeAsk) string {
 	return "https://github.com/" + a.Org + "/" + a.Repo + "/pull/" + strconv.Itoa(a.PR) + "/files"
 }
 
-func filesText(n int) string {
-	switch n {
-	case 0:
-		return "No files"
-	case 1:
-		return "1 file"
+func filesText(l i18n.Lang, n int) string {
+	if n == 0 {
+		return l.T("merge.files.none")
 	}
-	return strconv.Itoa(clampInt(n, 0, 1<<20)) + " files"
+	return l.N("count.file", clampInt(n, 0, 1<<20))
+}
+
+// filesIn is the count inside a sentence ("changes 3 files in cirak"): "no files" for none, never a capital.
+func filesIn(l i18n.Lang, n int) string {
+	if n == 0 {
+		return l.T("merge.files.noneIn")
+	}
+	return filesText(l, n)
 }
 
 // askTitle is the pull request's title for a card: text, one line, cut.
-func askTitle(a ProjectMergeAsk) string {
+func askTitle(l i18n.Lang, a ProjectMergeAsk) string {
 	t := cleanJobTitle(a.Title)
 	if t == "" {
-		t = "Pull request #" + strconv.Itoa(a.PR)
+		t = l.T("merge.title", a.PR)
 	}
 	return capText(t, 120)
 }
@@ -81,12 +88,17 @@ type mergeAskView struct {
 	Pending                                          bool
 	// Short and Checks (CONSOLE-FIT-7): the card says Short ("All checks passed. The pull request changes 3 files in cirak.") and nothing more; Checks (the long sentence) and the commit stand in a closed "What Cirak checks".
 	Short, Checks string
-	Shown         string // CONSOLE-FIT-10: set by the open file of the Changes tab when its lines are of the commit the click merges
-	Files         int    // the pull request's changed files (CONSOLE-FIT-3: the count of an agent's Changes tab when its session's model counted none)
+	Shown         string    // CONSOLE-FIT-10: set by the open file of the Changes tab when its lines are of the commit the click merges
+	Files         int       // the pull request's changed files (CONSOLE-FIT-3: the count of an agent's Changes tab when its session's model counted none)
+	Lang          i18n.Lang // LANG-2b: the language of "What Cirak checks" and Decline; "" (English) on the Publishing card
 }
 
-func askView(a ProjectMergeAsk, now time.Time) mergeAskView {
-	v := mergeAskView{Project: a.Project, Request: a.Request, Title: askTitle(a), FilesText: filesText(a.Files), SeeHref: seeHref(a), Pending: a.State == "pending", Files: clampInt(a.Files, 0, 1<<20)}
+// askView is a request in English: the Publishing card's (LANG-2a converts it).
+func askView(a ProjectMergeAsk, now time.Time) mergeAskView { return askViewIn(i18n.EN, a, now) }
+
+// askViewIn is a request in the page's language (LANG-2b): Home's merge row and an agent's Changes tab.
+func askViewIn(l i18n.Lang, a ProjectMergeAsk, now time.Time) mergeAskView {
+	v := mergeAskView{Project: a.Project, Request: a.Request, Title: askTitle(l, a), FilesText: filesText(l, a.Files), Lang: l, SeeHref: seeHref(a), Pending: a.State == "pending", Files: clampInt(a.Files, 0, 1<<20)}
 	if c := capHex(a.Head); len(c) >= 7 {
 		v.Commit = c[:7]
 	}
@@ -96,22 +108,22 @@ func askView(a ProjectMergeAsk, now time.Time) mergeAskView {
 	}
 	switch a.State {
 	case "pending":
-		v.State = "Waiting for you"
-		v.Short = "All checks passed. The pull request changes " + strings.ToLower(filesText(a.Files)) + " in " + capText(a.Repo, 64) + "."
-		v.Checks = "All the checks Cirak can read passed. Cirak checks it all again when you press Merge."
-		v.Sub = "All the checks Cirak can read passed. The pull request changes " + strings.ToLower(filesText(a.Files)) + " in " + capText(a.Repo, 64) + ". Cirak checks it all again when you press Merge."
+		v.State = l.T("merge.state.pending")
+		v.Short = l.T("merge.short", filesIn(l, a.Files), capText(a.Repo, 64))
+		v.Checks = l.T("merge.checks")
+		v.Sub = l.T("merge.sub", filesIn(l, a.Files), capText(a.Repo, 64))
 	case "deciding":
-		v.State = "Being merged now"
+		v.State = l.T("merge.state.deciding")
 	case "merged":
-		v.State = "Merged"
+		v.State = l.T("merge.state.merged")
 	case "declined":
-		v.State = "Declined"
+		v.State = l.T("merge.state.declined")
 	case "expired":
-		v.State = "Nobody answered in 30 minutes: closed"
+		v.State = l.T("merge.state.expired")
 	case "unknown":
-		v.State = "Not known whether it was merged: look at the pull request on GitHub"
+		v.State = l.T("merge.state.unknown")
 	case "failed":
-		v.State = "Not merged"
+		v.State = l.T("merge.state.failed")
 		if askWordShape.MatchString(a.Word) {
 			v.State += ": " + strings.ReplaceAll(strings.TrimPrefix(a.Word, "merge_"), "_", " ")
 		}
@@ -168,7 +180,7 @@ func askWaits(a ProjectMergeAsk, now time.Time) bool {
 }
 
 // agentAsk is the newest request that waits for the agent's yes in this project and workspace, nil when none: what its Changes tab offers.
-func agentAsk(m ProjectPagesModel, project, ws, agent string, now time.Time) *mergeAskView {
+func agentAsk(l i18n.Lang, m ProjectPagesModel, project, ws, agent string, now time.Time) *mergeAskView {
 	var best *ProjectMergeAsk
 	for i := range m.Merges {
 		a := m.Merges[i]
@@ -182,12 +194,12 @@ func agentAsk(m ProjectPagesModel, project, ws, agent string, now time.Time) *me
 	if best == nil {
 		return nil
 	}
-	v := askView(*best, now)
+	v := askViewIn(l, *best, now)
 	return &v
 }
 
 // homeMerges are the requests that wait for a yes, as the things Home asks about: the agent's face, the pull request's title, what Cirak checked, and Merge, Decline and the link to the files.
-func homeMerges(m ProjectPagesModel, now time.Time) (out []homeNeed, total int) {
+func homeMerges(l i18n.Lang, m ProjectPagesModel, now time.Time) (out []homeNeed, total int) {
 	for _, a := range m.Merges {
 		if !askWaits(a, now) {
 			continue
@@ -196,8 +208,8 @@ func homeMerges(m ProjectPagesModel, now time.Time) (out []homeNeed, total int) 
 		if len(out) >= maxHomeNeeds {
 			continue
 		}
-		v := askView(a, now)
-		n := homeNeed{Title: v.Title, Sub: v.Sub, Merge: &homeMerge{Project: a.Project, Request: a.Request, SeeHref: v.SeeHref, FilesText: v.FilesText, Commit: v.Commit, Checks: v.Checks}}
+		v := askViewIn(l, a, now)
+		n := homeNeed{Title: v.Title, Sub: v.Sub, Merge: &homeMerge{Project: a.Project, Request: a.Request, SeeHref: v.SeeHref, FilesText: v.FilesText, Commit: v.Commit, Checks: v.Checks, Lang: l}}
 		n.Sub = v.Short
 		n.FaceSrc, n.Letter = v.Face, v.Letter
 		if n.FaceSrc == "" && n.Letter == "" {

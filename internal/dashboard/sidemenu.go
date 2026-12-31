@@ -73,6 +73,7 @@ func (d *dash) sideFor(ctx context.Context, l i18n.Lang, current string) *sideMe
 		}},
 		{"side.cirak", []sideEntry{
 			{signinRoute, "/signin", "side.signin", d.signin != nil},
+			{settingsKeysRoute, settingsKeysRoute, "side.keys", d.settingsList != nil}, // SETTINGS-S5: Cirak's own settings, each with its Change
 			{archivedRoute, "/archived", "side.archives", d.archives != nil},
 			{"/health", "/health", "side.health", healthy},
 		}},

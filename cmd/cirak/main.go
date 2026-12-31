@@ -321,7 +321,11 @@ func main() {
 		log.Fatal(err)
 	}
 	defer pw.Close()
-	wireProjectBindings(lc, wsrt, pw, claude, policy) // ADR-022 A1 WP1: the workspaces of cloned projects
+	if claude != nil && pw != nil && pw.reg != nil { // LIMITS-IN-CONSOLE (D228): how long agents work, as the console set it, read at the start of each run that works
+		claude.SetWorkLimits(workLimitsFor(pw.reg))
+	}
+	wireProjectBindings(lc, wsrt, pw, claude, policy)                      // ADR-022 A1 WP1: the workspaces of cloned projects
+	pw.wireCleanup(env, wsrt, projectRemover(env, pw, wsrt), cfg.readOnly) // CLEAN-UP-REQUEST (#2780): the tools, the routes and the cards share this one service
 	pw.apply(mcpServer, projectSessionsEnabled(env, pw), claudeRootCheck(env, nil, claude != nil, policy, cfgLoaded.path))
 	// ADR-044 P2: the owner of a project and of a workspace is read from its record
 	wireOwners(mcpServer, pw, wsrt)
@@ -402,6 +406,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	settingsWriteOn.Store(setsock != nil) // SETTINGS-S5: the page offers a Change only while the socket that takes it is open
 	defer setsock.Close()
 	// ADR-042 M1.1 (task #2240): the machines' loopback listener; inert unless machines.listen is set.
 	mhub, err := openMachineHub(env, cfg.readOnly)

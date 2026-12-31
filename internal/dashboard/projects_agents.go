@@ -4,7 +4,6 @@ import (
 	"github.com/nevzatcirak/cirak/internal/i18n"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -29,6 +28,42 @@ type ProjectAgentRow struct {
 	Title string
 	// Last (CONSOLE-LIVE-28) is what the agent did last, read from its transcript on the host for an agent of a workspace that is not running, where the Bridge has no session to read; nil when not read.
 	Last *AgentLast
+	// Work (FIX-2847, D235) is whether the agent's work is saved: nil when the source does not know (the archive pages then say "not known" and tick nothing). WORK-STATE (#2809) is what
+	// gives it; a source without it leaves it nil.
+	Work *AgentWork
+}
+
+// AgentWork is what an agent's own copy says of its work, in counts: whether it changed anything since its work began, the files it did not commit (tracked changes and new files git does not
+// ignore) and its commits that are not on GitHub (after the commit the Bridge published, or all of them when nothing was published).
+type AgentWork struct {
+	Changed            bool
+	Files, Unpublished int
+}
+
+// saved is the work a clean-up may archive without a second thought: nothing changed, or every change committed and on GitHub. Work not known is not saved.
+func (w *AgentWork) saved() bool { return w != nil && w.Files <= 0 && w.Unpublished <= 0 }
+
+// agentWorkWords is "its work" in the page's language: not known, nothing changed, everything on GitHub, or what is not saved.
+func agentWorkWords(l i18n.Lang, w *AgentWork) string {
+	switch {
+	case w == nil:
+		return l.T("arch.work.unknown")
+	case !w.Changed && w.saved():
+		return l.T("arch.work.none")
+	case w.saved():
+		return l.T("arch.work.github")
+	}
+	var parts []string
+	if w.Files > 0 {
+		parts = append(parts, l.N("arch.work.files", w.Files))
+	}
+	if w.Unpublished > 0 {
+		parts = append(parts, l.N("arch.work.commits", w.Unpublished))
+	}
+	if len(parts) == 2 {
+		return l.T("arch.work.and", parts[0], parts[1])
+	}
+	return parts[0]
 }
 
 // AgentLast is the words of the newest prompt a person gave an agent and the last thing it said after it, raw: the page cleans, redacts and cuts them as it does a session's.
@@ -73,6 +108,15 @@ type projAgentView struct {
 	FaceSrc, Letter, State string
 	// Display is the name with its first letter capital (Kindi); Quiet is the one line under it: the title of its last job, else what its craft does.
 	Display, Quiet string
+	// Kind (AGENT-PAGE item 4) is the craft's gloss beside the name, capital first ("Security"); "" for a name that is not a craft's. The line under the name is then the job only.
+	Kind string
+	// KindOwn (PROJECT-PAGE) says Kind is the page's own word ("Agent" for an old name such as bir), not a craft's English gloss: no lang="en" on it.
+	KindOwn bool
+	// lastRun and inProject (PROJECT-PAGE): when the agent last ran (zero: not known) and whether it has a directory of its own (it can be archived); read by the workspace's words and the clean-up count.
+	lastRun   time.Time
+	ownDir    bool
+	isRunning bool
+	work      *AgentWork // FIX-2847: whether its work is saved (nil: not known), read by the archive pages
 	// Archive (AGENT-ARCHIVE-BTN) is what the Archive column says: "button" (a stopped workspace, an agent of its own directory), or a sentence; "" when the column is not shown.
 	Archive string
 	// Href (CONSOLE-S4) is the address of the agent's own page.
@@ -84,12 +128,12 @@ type projAgentView struct {
 
 type projWSView struct {
 	Name, State string
+	StateWords  string  // PROJECT-PAGE: "Kindi works now", "Asleep for 2 days"; "" for a state that has none (the chip then says it)
 	StopNote    string  // CONSOLE-FIT-9: "Stopped after an hour without work. Nothing is lost." when the source knows the reason
 	WID         string  // the workspace ID when of its shape
 	Acts        *wsActs // CONSOLE-S3b: Stop or Start, the buttons and routes of the Workspaces page
 	EditorHref  string  // CONSOLE-S3b: the browser editor of a running workspace, when it is switched on
 	ID          string  // the workspace's ID, only when the archive column is shown
-	HasArch     bool    // CONSOLE-FIT-4: some agent has an archive button or a sentence, so the workspace has its one closed row
 	Arch        bool    // the archive column is shown: the workspaces socket is on and the ID is of its shape
 	Agents      []projAgentView
 	More        string
@@ -105,7 +149,7 @@ var pageWorkspaceID = regexp.MustCompile(`^ws_[a-z2-7]{26}$`)
 //
 // archiveOn (AGENT-ARCHIVE-BTN) says the console's workspaces socket is on: each workspace whose ID is of its shape gets an Archive column. A button only in a stopped workspace and for an
 // agent of its own directory (/work/<agent>); a running workspace says to stop it first, and the one agent of a workspace made before agents says it cannot be archived.
-func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool, now time.Time) []projWSView {
+func projectWorkspaceViews(l i18n.Lang, rows []ProjectWorkspaceRow, archiveOn bool, now time.Time) []projWSView {
 	var out []projWSView
 	for i, w := range rows {
 		if i >= maxPageWorkspaces {
@@ -120,7 +164,7 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool, now time.
 		}
 		v := projWSView{Name: w.Name, State: state}
 		if state == "stopped" && w.IdleStopMinutes >= 10 && w.IdleStopMinutes <= 1440 {
-			v.StopNote = "Stopped after " + idleWords(w.IdleStopMinutes) + " without work. Nothing is lost."
+			v.StopNote = l.Sentence("proj.stopNote", idleWords(l, w.IdleStopMinutes)) // FIX-2731 P3-3: the sentence carries the capital of "bir saat"
 		}
 		if pageWorkspaceID.MatchString(w.ID) {
 			v.WID = w.ID // CONSOLE-S3b: the workspace's own page, its buttons and its editor
@@ -130,7 +174,7 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool, now time.
 		}
 		for j, a := range w.Agents {
 			if j >= maxPageAgents {
-				v.More = strconv.Itoa(len(w.Agents)-maxPageAgents) + " more agents are not listed."
+				v.More = l.T("proj.moreAgents", len(w.Agents)-maxPageAgents)
 				break
 			}
 			if !pageAgentName.MatchString(a.Name) || !pageDir.MatchString(a.Directory) {
@@ -144,8 +188,13 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool, now time.
 			av.Display = displayName(a.Name)
 			av.Quiet = cleanJobTitle(a.Title)
 			if av.Quiet == "" {
-				av.Quiet = av.Gloss
+				av.Quiet = l.T("proj.noJob")
 			}
+			av.Kind = displayName(av.Gloss)
+			if av.Kind == "" { // an old name (bir, iki): its letter and "Agent"
+				av.Kind, av.KindOwn = l.T("proj.kind.agent"), true
+			}
+			av.lastRun, av.ownDir, av.isRunning, av.work = a.LastRun, a.Directory != "/work", a.Running, a.Work
 			av.State = "Idle"
 			if a.Running {
 				av.Running, av.State = "running", "Running"
@@ -155,33 +204,89 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool, now time.
 			}
 			switch {
 			case a.Running: // no minutes: the model has no start of a run, and reading a session for each row is a long read (CONSOLE-FIT-7; the agent's own page has the minutes)
-				av.Right = "Working"
-				if w := runWords(i18n.EN, a.RunStarted, now); w != "" {
+				av.Right = l.T("proj.right.working")
+				if w := runWords(l, a.RunStarted, now); w != "" {
 					av.Right = w
 				}
-			case !a.LastRun.IsZero() && a.LastRun.UTC().Format("2006-01-02") == now.UTC().Format("2006-01-02"):
-				av.Right = "Done"
+			case !a.LastRun.IsZero():
+				av.Right = dayWord(l, a.LastRun, now) // PROJECT-PAGE: when it last worked ("Today", "28 Dec")
 			default:
-				av.Right = "Idle"
+				av.Right = l.T("proj.right.never")
 			}
 			switch {
 			case !v.Arch:
 			case a.Directory == "/work":
 				av.Archive = "" // the agent of a workspace made before agents is not archived: nothing is said (CONSOLE-LIVE-27)
 			case state != "stopped":
-				av.Archive = "Stop the workspace first."
+				av.Archive = l.T("proj.archive.stopFirst")
 			default:
 				av.Archive = archiveButton
 			}
 			v.Agents = append(v.Agents, av)
 		}
-		for _, a := range v.Agents {
-			v.HasArch = v.HasArch || a.Archive != ""
-		}
 		runningFirst(v.Agents)
+		v.StateWords = workspaceWords(l, state, v.Agents, now)
 		out = append(out, v)
 	}
 	return out
+}
+
+// workspaceWords is a workspace's state in words (PROJECT-PAGE, G-Project): who works in a running one ("Kindi works now", "Kindi and Hopper work now", "3 agents work now", or "Awake, no
+// agent works now"), and since when a stopped or dormant one sleeps, by the newest run of its agents and the page's clock in UTC ("Asleep since today", "Asleep for 2 days", "Asleep" when
+// no run is known). "" for any other state: its chip says it.
+func workspaceWords(l i18n.Lang, state string, agents []projAgentView, now time.Time) string {
+	switch state {
+	case "running":
+		var names []string
+		for _, a := range agents {
+			if a.isRunning {
+				names = append(names, a.Display)
+			}
+		}
+		switch len(names) {
+		case 0:
+			return l.T("proj.ws.awake")
+		case 1:
+			return l.T("proj.ws.works1", names[0])
+		case 2:
+			return l.T("proj.ws.works2", names[0], names[1])
+		}
+		return l.N("proj.ws.worksN", len(names))
+	case "stopped", "dormant":
+		var newest time.Time
+		for _, a := range agents {
+			if a.lastRun.After(newest) {
+				newest = a.lastRun
+			}
+		}
+		if newest.IsZero() {
+			return l.T("state.asleep")
+		}
+		t, n := newest.UTC(), now.UTC()
+		days := int(time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, time.UTC).Sub(time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)).Hours() / 24)
+		if days < 1 {
+			return l.T("proj.ws.asleepToday")
+		}
+		return l.N("proj.ws.asleepDays", days)
+	}
+	return ""
+}
+
+// cleanupAfter is how long an agent has not worked before the project's "Clean up" row counts it (D213).
+const cleanupAfter = 7 * 24 * time.Hour
+
+// cleanupCount is the agents of the project that could be cleaned up: not working, with a directory of their own (the one agent of a workspace made before agents is not archived), and
+// last run 7 days ago or more (an agent with no run known is not counted: its age is not known).
+func cleanupCount(ws []projWSView, now time.Time) int {
+	n := 0
+	for _, w := range ws {
+		for _, a := range w.Agents {
+			if !a.isRunning && a.ownDir && !a.lastRun.IsZero() && now.Sub(a.lastRun) >= cleanupAfter {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // displayNames are the names of the desk's list that are two words: the id stays `katipcelebi`, the page says "Katip Çelebi" (CONSOLE-S4, the desk's look at Home).
@@ -228,12 +333,12 @@ func runningFirst(as []projAgentView) {
 }
 
 // idleWords says a number of minutes the way a person does: "an hour", "2 hours", "90 minutes".
-func idleWords(min int) string {
+func idleWords(l i18n.Lang, min int) string {
 	switch {
 	case min == 60:
-		return "an hour"
+		return l.T("proj.idle.hour")
 	case min%60 == 0:
-		return strconv.Itoa(min/60) + " hours"
+		return l.N("count.hour", min/60)
 	}
-	return strconv.Itoa(min) + " minutes"
+	return l.N("count.minute", min)
 }

@@ -117,6 +117,19 @@ func outOfMemory(d *Detail) string {
 	return s + ", and a process of it was ended, so this run did not finish. To go on: raise the project's memory in its settings (the Cirak console, on the project's page), or stop another workspace that is not needed, then send the prompt again"
 }
 
+// MemoryKilled is the note of a run in whose window the kernel ended a process of the workspace for memory (OUT-OF-MEMORY, task #2753, D219 (6)): "It ran out of memory (2 GB): ...",
+// with the limit in GB when it is whole ones (0: not known, left out) and the way to the limit. It speaks of the workspace: with several agents the kernel picks the process.
+func MemoryKilled(limitMiB int) string {
+	s := "It ran out of memory"
+	switch {
+	case limitMiB > 0 && limitMiB%1024 == 0:
+		s += fmt.Sprintf(" (%d GB)", limitMiB/1024)
+	case limitMiB > 0:
+		s += fmt.Sprintf(" (%d MiB)", limitMiB)
+	}
+	return s + ": the kernel ended a process of the workspace while this run was going (often a build or an install), so what that process was doing did not finish. To give the workspace more: raise the project's memory in its settings (the Cirak console, on the project's page, Limits), then run it again"
+}
+
 // memoryLow is a run refused because the memory free now cannot take it (MEMORY-GATE, D224 (2)): which memory, what is free of it, what a run needs and how many agents are at work.
 // It is never a queue: the run did not start, and the person is told when to try again.
 func memoryLow(d *Detail) string {

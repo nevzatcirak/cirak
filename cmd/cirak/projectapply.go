@@ -26,8 +26,8 @@ func wantedLimits(reg projectGetter, ts *workspace.Templates) func(context.Conte
 		if !ok {
 			return workspace.Limits{}, false
 		}
-		var own workspace.Limits
-		if e.Limits != nil {
+		var own workspace.Limits // the container's four fields only: how long agents work (MaxSteps, MaxHours) is not a container's limit, so a project with only those changes no
+		if e.Limits != nil {     // workspace (main's ContainerZero rule) unless the workspace has a choice of its own
 			own = workspace.Limits{MemoryMiB: e.Limits.MemoryMiB, CPUs: e.Limits.CPUs, PIDs: e.Limits.PIDs, DiskGiB: e.Limits.DiskGiB}
 		}
 		chosen := r.Chosen

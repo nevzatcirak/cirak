@@ -42,6 +42,8 @@ func TestOnlyAnOOMEventInTheRunsWindowOfASIGKILLedRunSaysOutOfMemory(t *testing.
 		before  func(r *execRig) // before the run
 		between func(r *execRig) // during the run
 		want    bool
+		// killed (OUT-OF-MEMORY, task #2753): the run went on and ended by itself, and a process of the workspace was ended for memory in its window (live: `npm install` exit 137)
+		killed bool
 	}{
 		"a kill in the run":     {mode: "oom", between: func(r *execRig) { kill(r, time.Now()) }, want: true},
 		"no kill":               {mode: "oom"},
@@ -60,7 +62,10 @@ func TestOnlyAnOOMEventInTheRunsWindowOfASIGKILLedRunSaysOutOfMemory(t *testing.
 			r.d.Containers[ContainerName(wsA)].StartedAt = "2027-01-01T00:00:00Z"
 			r.d.Mu.Unlock()
 		}},
-		"no SIGKILL, a kill": {mode: "claude", between: func(r *execRig) { kill(r, time.Now()) }},
+		"no SIGKILL, a kill":                       {mode: "claude", between: func(r *execRig) { kill(r, time.Now()) }, killed: true},
+		"no SIGKILL, no kill":                      {mode: "claude"},
+		"no SIGKILL, a kill before the run":        {mode: "claude", before: func(r *execRig) { kill(r, time.Now().Add(-time.Minute)) }},
+		"no SIGKILL, a kill and the Bridge's stop": {mode: "claude", between: func(r *execRig) { kill(r, time.Now()); r.p.stopped(wsA) }},
 	}
 	for name, c := range cases {
 		r := workOutsideRig(t)
@@ -75,13 +80,13 @@ func TestOnlyAnOOMEventInTheRunsWindowOfASIGKILLedRunSaysOutOfMemory(t *testing.
 		if x.Unknown {
 			t.Fatalf("%s: the run was not proven ended: %+v", name, x)
 		}
-		if x.OutOfMemory != c.want {
+		if x.OutOfMemory != c.want || x.MemoryKilled != c.killed {
 			t.Errorf("%s: %+v", name, x)
 		}
-		if c.want && x.MemoryMiB != limit(t, r) {
+		if (c.want || c.killed) && x.MemoryMiB != limit(t, r) {
 			t.Errorf("%s: the limit %d, want %d", name, x.MemoryMiB, limit(t, r))
 		}
-		if !c.want && x.MemoryMiB != 0 {
+		if !c.want && !c.killed && x.MemoryMiB != 0 {
 			t.Errorf("%s: a limit without the sentence: %+v", name, x)
 		}
 		if c.mode == "oom" && x.Signal != "killed" {
