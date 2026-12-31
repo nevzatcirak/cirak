@@ -475,6 +475,9 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.journal(Access{Operator: t.operator, Route: t.template, Outcome: "allowed", SessionID: t.session, Via: via})
+	if t.template == tmplArchivedDownload { // ARCHIVE-DOWNLOAD: the server's 60 second write deadline is for pages; one archive may take longer (it is bounded by artifact_max_bytes)
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(archivedDownloadWrite))
+	}
 	g.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), targetKey{}, t)))
 }
 
@@ -755,6 +758,7 @@ var prefixMatchers = map[string]func(string) (string, string, string, bool){
 	workspacesPrefix:      matchWorkspacePath,
 	projectsPrefix:        matchProjectPath,
 	machinesPrefix:        matchMachinePath,
+	archivedPrefix:        matchArchivedPath,
 }
 
 // projectsPrefix is the dashboard's project route (LIMITS-FORM); its page is GET /projects/{name} (the list is the exact route /projects). The write is the separate POST template
@@ -812,6 +816,34 @@ func matchWorkspacePath(rest string) (string, string, string, bool) {
 		return "", "", "", false
 	}
 	return workspacesPrefix + rest, tmplWorkspace, "", true
+}
+
+// archivedPrefix is the dashboard's archived-agent route (ARCHIVE-DOWNLOAD, D213): GET /archived/{id} and GET /archived/{id}/download (the list is the exact route /archived). Read-only.
+// archivedDownloadWrite is how long the gate lets one archive download be written.
+const archivedDownloadWrite = 15 * time.Minute
+
+const archivedPrefix = "/archived/"
+
+const (
+	tmplArchived         = "/archived/{id}"
+	tmplArchivedDownload = "/archived/{id}/download"
+)
+
+var archivedIDPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
+
+// matchArchivedPath accepts exactly "<id>" or "<id>/download" with the id in its closed shape (12 lower-case hex digits). The upstream path is built from it.
+func matchArchivedPath(rest string) (string, string, string, bool) {
+	id, tail, more := strings.Cut(rest, "/")
+	if !archivedIDPattern.MatchString(id) {
+		return "", "", "", false
+	}
+	switch {
+	case !more:
+		return archivedPrefix + id, tmplArchived, "", true
+	case tail == "download":
+		return archivedPrefix + id + "/download", tmplArchivedDownload, "", true
+	}
+	return "", "", "", false
 }
 
 // machinesPrefix is the dashboard's machine route (CONSOLE-MACHINES); its page is GET /machines/{id} (the list is the exact route /machines). Read-only: no POST template exists yet.

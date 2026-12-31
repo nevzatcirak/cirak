@@ -167,7 +167,8 @@ func TestTheOwnRunsDescendantsDoNotInterruptItUnlessTheyResumeTheSession(t *test
 func TestTheInterruptRecordKeepsAtMostEightProcesses(t *testing.T) {
 	w := newWorkerWorld(t)
 	proc := newProcTable()
-	log := &cwLog{}
+	// the log line is written after the run's state is committed (run.go: a deferred call once mu is released), so the test waits for it and the line is slowed: the order is then the same on every machine
+	log := &cwLog{delay: 100 * time.Millisecond, seen: make(chan struct{})}
 	h := newD93Harness(t, w, proc, &clockBox{t: time.Now()}, log)
 	id, _ := startD93Run(t, h, "key-d93-cap-00001")
 	proc.mu.Lock() // all at once: a scan between two inserts would see only some
@@ -181,6 +182,7 @@ func TestTheInterruptRecordKeepsAtMostEightProcesses(t *testing.T) {
 	if done.StopReason != "concurrent_writer" || len(done.StopDetail) != claudecode.MaxHolderPIDs || done.StopDetail[0].PID != 20000 {
 		t.Fatalf("stop_reason %q detail %+v", done.StopReason, done.StopDetail)
 	}
+	log.wait(t)
 	log.mu.Lock()
 	defer log.mu.Unlock()
 	if len(log.hits) != 1 || len(log.hits[0]) != claudecode.MaxHolderPIDs+3 {
