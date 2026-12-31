@@ -68,9 +68,33 @@ func TestTheRc31PartSaysEachThingAPersonWillFind(t *testing.T) {
 	}
 	// NOTES-31d (#3039, E's read #3033): the four wordings that did not match the page or the scripts
 	part = rc31Part(t)
-	for _, w := range []string{`a "Projects" row with "All agents" and one link per project`, `"Show all" and the number`, `"Keep it running" when you were stopping a workspace, "Keep it" for the rest`, `The compose file refuses to start until the line is set (a Bridge started without the parts could not remove, export or publish from a workspace)`} {
+	for _, w := range []string{`A "Projects" row with "All agents" and one link per project`, `"Show all" and the number`, `"Keep it running" when you were stopping a workspace, "Keep it" for the rest`, `The compose file refuses to start until the line is set (a Bridge started without the parts could not remove, export or publish from a workspace)`} {
 		if !strings.Contains(part, w) {
 			t.Errorf("the rc.31 part does not say %q", w)
+		}
+	}
+	// FIX-3047 (#3055, E's #3048): the filter sentence stands before what waits for you, starts with a capital, and the question's answers are the buttons that answer
+	for _, w := range []string{`. A "Projects" row with "All agents" and one link per project filters by project`, `ask beside the button, you answer with Stop, Stop anyway, Clear or Delete, and the focus is on the safe answer. Escape cancels each of them`, `Stop, Stop anyway, Clear or Delete`} {
+		if !strings.Contains(part, w) {
+			t.Errorf("the rc.31 part does not say %q", w)
+		}
+	}
+	if i, j := strings.Index(part, `A "Projects" row`), strings.Index(part, "what waits for you stays above the table"); i < 0 || j < 0 || i > j {
+		t.Error("the filter sentence must stand before \"what waits for you stays above the table\"")
+	}
+	// the rc.32 part holds what merged after the tag (#3010 MODEL-PER-AGENT, #3029 RUN-ANSWERS) and no longer says it is empty
+	src2 := read(t, releaseNotes)
+	a, b2 := strings.Index(src2, "\n## v0.1.0-rc.32"), strings.Index(src2, "\n## v0.1.0-rc.31")
+	if a < 0 || b2 < a {
+		t.Fatal("the rc.32 part must stand before rc.31")
+	}
+	p32 := src2[a:b2]
+	if strings.Contains(p32, "Nothing is in it yet") {
+		t.Error("the rc.32 part still says it is empty")
+	}
+	for _, w := range []string{"`default`, `opus`, `sonnet` or `haiku`", "`get_harness_capabilities`", "`harness.claude.models`", "`max_minutes`", "`title_note`"} {
+		if !strings.Contains(p32, w) {
+			t.Errorf("the rc.32 part does not say %q", w)
 		}
 	}
 	for _, not := range []string{`"Show only" links`, `Clear downloads, Delete a secret`, `Without it a workspace starts, but cannot be removed`} {

@@ -5,7 +5,12 @@ operator must do.
 
 ## v0.1.0-rc.32 (not cut yet: what main will hold)
 
-This part is written for the person who runs Cirak. It lists what is on the main branch today that rc.31 does not hold; what is still waiting to be merged is not in it. Nothing is in it yet.
+This part is written for the person who runs Cirak. It lists what is on the main branch today that rc.31 does not hold; what is still waiting to be merged is not in it. Nothing in it needs an action on upgrade.
+
+### What you will see
+
+- **A prompt from Chat may name a model.** For a Claude Code session, when `harness.claude.models` is not set, a prompt may name `default`, `opus`, `sonnet` or `haiku`, and `get_harness_capabilities` lists them (`default` is what runs when no model is said). When you set `harness.claude.models`, that list is what may be named instead.
+- **The limits an answer names are those of that run.** A prompt that names a lower `max_turns` or `max_minutes` is answered with those lower numbers, not the session's own, and `get_execution_status`, `wait_execution` and `get_execution_result` name them too. A title Chat gives `create_session` is not said to be kept: the answer carries a `title_note` that says what became of it (it chose the new agent's name, or it was lost).
 
 ## v0.1.0-rc.31 (released 31 December)
 
@@ -28,7 +33,7 @@ This part is written for the person who runs Cirak.
 
 ### What you will see
 
-**Home is one table on a wide screen.** From 1000 pixels wide, Home lists every agent that is not archived in one table: the agent (face, name, kind of work), its project, its job, its state, and when. Working agents come first, then those that sleep, then by the last change; what waits for you stays above the table. a "Projects" row with "All agents" and one link per project filters by project (`/?project=shop`; an unknown project shows all), at most 50 rows are shown and "Show all" and the number (`?all=1`) shows the rest. A phone keeps its one column. The job is the title the agent has; a title that is only a branch name (`cirak/shannon`) or a path is not a job and reads "No job yet". The same holds for the agent's card on Home: a branch name (`cirak/shannon`) or a path is never shown as an agent's job.
+**Home is one table on a wide screen.** From 1000 pixels wide, Home lists every agent that is not archived in one table: the agent (face, name, kind of work), its project, its job, its state, and when. Working agents come first, then those that sleep, then by the last change. A "Projects" row with "All agents" and one link per project filters by project (`/?project=shop`; an unknown project shows all); what waits for you stays above the table, and at most 50 rows are shown; "Show all" and the number (`?all=1`) shows the rest. A phone keeps its one column. The job is the title the agent has; a title that is only a branch name (`cirak/shannon`) or a path is not a job and reads "No job yet". The same holds for the agent's card on Home: a branch name (`cirak/shannon`) or a path is never shown as an agent's job.
 
 **The bar at the bottom of a phone.** Under 60 rem the four places sit in one rounded bar above the bottom edge: Home, Projects, History and Settings; the open one is a pill with its name, the others are icons (each keeps its name for a screen reader). The number of things that wait stands on Home's icon on every page (`9+` past nine).
 
@@ -50,7 +55,7 @@ This part is written for the person who runs Cirak.
 
 **A person's commits on a published branch are taken in.** When someone pushes to the branch the Bridge published, `catch_up_branch` fetches exactly that branch with the publishing key, refuses a branch that was rewritten and too many commits, paths or bytes, and brings the commits into the agent's copy only when the agent's branch is exactly the last published commit, is checked out and is clean. If the agent's copy is not in that state its branch is left as it is. A workspace that is running is refused. `publish_remote_changed` names the tool.
 
-**A question stands in the page.** No button opens a browser window to ask any more: the buttons that stop a workspace ("Stop", "Stop anyway"), clear its downloads or the OpenCode body of a profile ("Clear"), and delete a secret ("Delete") ask beside the button, and the focus is on the safe answer. Escape cancels each of them, and so does the other button: "Keep it running" when you were stopping a workspace, "Keep it" for the rest.
+**A question stands in the page.** No button opens a browser window to ask any more: the buttons that stop a workspace, clear its downloads or the OpenCode body of a profile, and delete a secret ask beside the button, you answer with Stop, Stop anyway, Clear or Delete, and the focus is on the safe answer. Escape cancels each of them, and so does the other button: "Keep it running" when you were stopping a workspace, "Keep it" for the rest.
 
 **Room is said before a start.** `list_projects`, `onboard_repository` and `list_catalog` tell Chat how many workspaces there are and how many fit, and for each project whether the next workspace has room or why not (the server is full, disk free, the disks' sum, memory, starts this hour). `create_session` refuses with `workspace_quota` or `workspace_disk_full` instead of failing late. Onboarding is never refused for room.
 
