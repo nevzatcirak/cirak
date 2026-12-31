@@ -326,6 +326,9 @@ func verifyAs(dir string, receipt string, dirUID, manifestUID, uid uint32) (NotK
 			return NotKept{}, bad
 		}
 	}
+	if m.Layout == LayoutNoRepository && !want["work-files.tar"] {
+		return NotKept{}, bad // a work tree with no repository always has its files tar, empty or not (FIX-2815, A's P3-5 of #2826)
+	}
 	es, err := os.ReadDir(dir)
 	if err != nil || len(es) != len(want) {
 		return NotKept{}, bad

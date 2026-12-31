@@ -85,3 +85,22 @@ func TestTranscriptsThatCannotBeReadAreTheirOwnWordAndAnArtifactThatCannotBeWrit
 		t.Errorf("writing: %v", err)
 	}
 }
+
+// FIX-2815 (A's P3-3 of #2826): the helper's contradiction (a list of repositories and the word "no repository") is not a file that could not be written: it is not `export_failed_writing`.
+func TestAContradictionOfTheHelpersListsIsNotTheWritingPart(t *testing.T) {
+	s := scratchWith(t, map[string]string{"stashes": "0\n", "layout": "no_repository\n", "repos": "main\n", "work-files.tar": "T", "main.work.bundle": "B"})
+	_, _, _, err := readAll(t, s, claudeWith(t), 1<<20)
+	if !errors.Is(err, errExportInconsistent) || errors.Is(err, errExportFile) {
+		t.Fatalf("the reader: %v", err)
+	}
+	r := stoppedExportRig(t)
+	r.d.Export = (&exportSeen{}).hook(0)
+	r.p.readExport = func(string, string, int64, func(wslife.Item) error) (wslife.NotKept, error) {
+		return wslife.NotKept{}, errExportInconsistent
+	}
+	_, _, err = exportAll(r, 1000)
+	var we *workspace.Error
+	if err == nil || (errors.As(err, &we) && we.Reason == workspace.ReasonExportWriting) {
+		t.Errorf("the provider says %v", err)
+	}
+}

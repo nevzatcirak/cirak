@@ -116,3 +116,25 @@ func TestAWorkspaceWithNoRepositoryIsRemovedLikeAnyOther(t *testing.T) {
 		t.Errorf("delete called %d times", len(d.calls))
 	}
 }
+
+// FIX-2815 (A's P3-5 of #2826): a manifest that says "no_repository" lists `work-files.tar` (a work tree with no repository always has it, empty or not); one that does not is not verified.
+func TestAManifestOfNoRepositoryThatDoesNotListTheFilesTarDoesNotVerify(t *testing.T) {
+	s := src("a.diff", "x")
+	s.layout = LayoutNoRepository
+	res, err := Export(context.Background(), tmp(t), wsA, s, 1<<20, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(res.Dir, res.Manifest); err == nil {
+		t.Error("no_repository without work-files.tar verified")
+	}
+	s2 := src("work-files.tar", "")
+	s2.layout = LayoutNoRepository
+	res2, err := Export(context.Background(), tmp(t), wsA, s2, 1<<20, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(res2.Dir, res2.Manifest); err != nil {
+		t.Errorf("an empty files tar: %v", err)
+	}
+}

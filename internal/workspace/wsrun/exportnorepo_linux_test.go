@@ -3,6 +3,7 @@
 package wsrun
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -163,5 +164,71 @@ func TestAnExportThatFailsSaysWhichPartFailedInItsExitCode(t *testing.T) {
 	write(t, filepath.Join(bad, ".git", "HEAD"), "garbage\n")
 	if code, _, se := runExport(t, bad, 1<<20); code != ExitExportRepo || !strings.Contains(se, "repository") {
 		t.Errorf("exit %d (%q), want the repository code", code, se)
+	}
+}
+
+// FIX-2815 (A's P2-1 of #2826): a layout-1 work tree (/work is the one repository) has no `work-files.tar` and its manifest word is absent: its untracked files are its own (untracked.tar), and
+// a tar of the whole tree would keep the repository, .git included, a second time.
+func TestExportOfALayout1WorkTreeHasNoFilesTarAndNoLayoutWord(t *testing.T) {
+	w := filepath.Join(t.TempDir(), "work")
+	write(t, filepath.Join(w, "a.txt"), "a\n")
+	gitIn(t, w, "init", "-q")
+	gitIn(t, w, "add", "-A")
+	gitIn(t, w, "commit", "-q", "-m", "a")
+	write(t, filepath.Join(w, "untracked.txt"), "u\n")
+	code, s, se := runExport(t, w, 1<<20)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, se)
+	}
+	for _, n := range []string{ExportFiles, ExportLayout, ExportRepos} {
+		if _, err := os.Stat(filepath.Join(s, n)); err == nil {
+			t.Errorf("a layout-1 export has %s", n)
+		}
+	}
+	if u := tarNames(t, filepath.Join(s, ExportUntracked)); u["untracked.txt"] == nil {
+		t.Errorf("the untracked file is not in untracked.tar: %v", u)
+	}
+}
+
+// FIX-2815 (A's P3-1): the walk of the files that no repository holds is bounded, and one entry over the bound refuses the export (nothing is left half looked at). The bound is a variable so that a
+// test need not make two million files.
+func TestTheWalkOfTheLooseFilesIsRefusedOneEntryOverItsBound(t *testing.T) {
+	old := looseWalkBound
+	looseWalkBound = 20
+	defer func() { looseWalkBound = old }()
+	for _, tc := range []struct {
+		files int
+		code  int
+	}{{19, 0}, {20, ExitExportOverBound}} { // the walk counts "." too: 19 files + "." is exactly the bound
+		w := filepath.Join(t.TempDir(), "work")
+		if err := os.Mkdir(w, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < tc.files; i++ {
+			write(t, filepath.Join(w, "f"+strings.Repeat("x", i%5)+string(rune('a'+i))), "")
+		}
+		if code, _, se := runExport(t, w, 1<<20); code != tc.code {
+			t.Errorf("%d empty files: exit %d (%s), want %d", tc.files, code, se, tc.code)
+		}
+	}
+}
+
+// the same edge for the nested-repository look of one agent's export
+func TestTheNestedRepositoryWalkIsRefusedOneEntryOverItsBound(t *testing.T) {
+	top := t.TempDir()
+	for i := 0; i < 9; i++ {
+		write(t, filepath.Join(top, "main", "d", string(rune('a'+i))), "")
+	}
+	root, err := os.OpenRoot(top)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	// entries: main, main/d, and 9 files = 11
+	if _, err := nestedRepo(root, "main", 11); err != nil {
+		t.Errorf("at the bound: %v", err)
+	}
+	if _, err := nestedRepo(root, "main", 10); !errors.Is(err, errExportOver) {
+		t.Errorf("one over the bound: %v", err)
 	}
 }

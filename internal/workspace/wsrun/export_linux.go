@@ -92,6 +92,9 @@ func exportAgentUnder(work, scratch, agent string, max int64, git string, o Opti
 // maxNestedWalk bounds the entries nestedRepo looks at; one more refuses the export (never a tree left half looked at).
 const maxNestedWalk = 2_000_000
 
+// looseWalkBound bounds the entries exportLooseFiles looks at (a variable only so that a test can reach it: FIX-2815, A's P3-1 of #2826); one more refuses the export.
+var looseWalkBound = maxNestedWalk
+
 // nestedRepo says whether the tree of top (a directory of root) holds an entry named .git anywhere below its own top level: a nested repository or a linked worktree, whose commits and
 // files the agent's export (which never looks inside one, --ignore-submodules=all) would not keep. Its own .git directory is not walked. No link is followed.
 func nestedRepo(root *os.Root, top string, bound int) (bool, error) {
@@ -609,7 +612,7 @@ func exportLooseFiles(work, scratch string, skip map[string]bool, max int64, bud
 		if err != nil {
 			return err
 		}
-		if n++; n > maxNestedWalk {
+		if n++; n > looseWalkBound {
 			return errExportOver
 		}
 		if p != "." && skip[p] {

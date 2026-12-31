@@ -202,7 +202,7 @@ func readExport(scratch, claudeDir string, max int64, emit func(wslife.Item) err
 	}
 	if nk.Layout != "" { // a work tree with no repository: no repository file at all, only its files
 		if len(prefixes) != 1 || prefixes[0] != "" {
-			return wslife.NotKept{}, errExportFile // a list of repositories and the word that there is none cannot both be true
+			return wslife.NotKept{}, errExportInconsistent // a list of repositories and the word that there is none cannot both be true
 		}
 		prefixes = nil
 	}
@@ -276,6 +276,10 @@ func readRepos(root *os.Root) ([]string, error) {
 }
 
 var exportAgentName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+// errExportInconsistent is the helper's own contradiction (a list of repositories and the word that there are none): not a file that could not be written, so not `export_failed_writing`
+// (FIX-2815, A's P3-3 of #2826); the Bridge says the plain `export_failed`.
+var errExportInconsistent = errors.New("docker: the export's layout word and its list of repositories contradict each other")
 
 var errExportFile = errors.New("docker: an export file is not a regular file of one link within its bound")
 
