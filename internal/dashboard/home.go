@@ -299,6 +299,8 @@ const maxHomeProjects = 24
 
 // withHomeRows gives Home the rows of each project's workspaces: the list model carries only counts (it never reads a workspace), so a source that can answer for one project is asked for the
 // first few, and the rows it gives replace the list's. A project it cannot answer for keeps the list's row (CONSOLE-LIVE-28).
+// The reads are made whatever the screen: the server cannot know a phone from a desktop (the width is the page's CSS), and the rows are not only the wide table's: the quiet cards that every
+// width shows (the agents that finished last, the ones that are asleep) are made from the same rows (FIX-2859-2, P3-1 of E's review: asked and answered here, not skipped).
 func (d *dash) withHomeRows(ctx context.Context, m ProjectPagesModel) ProjectPagesModel {
 	many, isMany := d.projects.(ProjectRowsSource)
 	one, isOne := d.projects.(ProjectOneSource)

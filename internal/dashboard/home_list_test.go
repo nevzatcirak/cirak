@@ -316,3 +316,14 @@ func TestAProjectRowWithABadNameIsNeitherAskedForNorTabled(t *testing.T) {
 		t.Errorf("total %d, want 3", total)
 	}
 }
+
+// FIX-2859-2 (E's mutant E6): a project whose row already carries its workspaces is not read again.
+func TestAProjectThatAlreadyHasItsRowsIsNotReadAgain(t *testing.T) {
+	list := ProjectPagesModel{Rows: []ProjectPageRow{projectRow("full"), projectRow("empty")}}
+	list.Rows[0].Workspaces = []ProjectWorkspaceRow{{Name: "main", State: "running", Agents: []ProjectAgentRow{{Name: "kindi", Directory: "/work/kindi"}}}}
+	c := &rowsCounting{list: list}
+	fitGet(NewHandlerOptions(&fakeSource{}, nil, Options{Now: func() time.Time { return hlNow }, Projects: c}), "/")
+	if len(c.asked) != 1 || c.asked[0] != "empty" {
+		t.Errorf("asked %v, want only the project without rows", c.asked)
+	}
+}
