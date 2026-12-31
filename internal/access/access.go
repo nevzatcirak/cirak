@@ -180,7 +180,7 @@ var ToolRows = map[string]Row{
 	"interrupt_execution": RowActStop,
 	"create_session":      RowActStart, "onboard_repository": RowActStart,
 	"archive_session": RowActStart, "unarchive_session": RowActStart, "close_session": RowActStart, "delete_session": RowActStart,
-	"publish_branch": RowActMerge,
+	"publish_branch": RowActMerge, "catch_up_branch": RowActMerge,
 	"get_agent_diff": RowSeeConversation, // AGENT-DIFF: the agent's own change is its work, as its conversation is: the strictest row that is only reading
 }
 
