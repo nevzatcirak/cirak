@@ -200,6 +200,7 @@ type Store struct {
 	mu       sync.Mutex
 	sessions map[string]*sessionState
 	idx      *execIndex // execution id -> session (FIX-2841), guarded by mu
+	idxMax   int        // the index's cap; 0 is maxIndexedExecutions (a test lowers it)
 	reads    int        // session reads made, for tests
 }
 

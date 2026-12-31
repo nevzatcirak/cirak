@@ -160,3 +160,86 @@ func TestFindExecutionDoesNotHoldBeginTurnBehindAMissOverManySessions(t *testing
 		t.Errorf("%+v", f)
 	}
 }
+
+// FIX-2841-2 (#2892, D's P2-1 of #2873): a session whose history cannot be read at all costs ONE read, never blocks the sessions after it.
+func TestAnUnreadableSessionIsReadOnceAndNeverStallsTheOthers(t *testing.T) {
+	s, dir := newStore(t, nil)
+	var uuids []string
+	for i := 0; i < 40; i++ {
+		u := idxUUID(i)
+		uuids = append(uuids, u)
+		writeTurn(t, s, u, fmt.Sprintf("exec-%d", i))
+	}
+	bad := filepath.Join(dir, segName(uuids[0], 1))
+	if err := os.Chmod(bad, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(bad, 0o600) })
+	if f, err := os.ReadFile(bad); err == nil {
+		t.Skipf("this user reads a mode 0 file (%d bytes): the fault cannot be made", len(f))
+	}
+	s2 := reopen(t, dir, DefaultStoreConfig())
+	var f FoundExecution
+	for i := 0; i < 5 && !f.Found; i++ { // each call reads at most the budget; the unreadable one counts once
+		f = s2.FindExecution("exec-39", uuids)
+	}
+	if !f.Found || f.Session != uuids[39] {
+		t.Fatalf("exec-39 not found behind an unreadable session: %+v", f)
+	}
+	if n := s2.readCount(); n > len(uuids) {
+		t.Errorf("%d reads for %d sessions: the unreadable one was read again", n, len(uuids))
+	}
+	if f := s2.FindExecution("exec-nowhere", uuids); f.Found || f.More || !f.Damaged {
+		t.Errorf("a miss must be final and say damaged: %+v", f)
+	}
+	n := s2.readCount()
+	s2.FindExecution("exec-nowhere-2", uuids)
+	if s2.readCount() != n {
+		t.Error("a later miss read a session again")
+	}
+	if f := s2.FindExecution("exec-1", uuids); !f.Found {
+		t.Errorf("a session after the unreadable one is not found: %+v", f)
+	}
+	if f := s2.FindExecution("exec-0", uuids); f.Found || !f.Damaged {
+		t.Errorf("the unreadable session's own run: %+v", f)
+	}
+}
+
+// the index cap is real: past it no more are added (and the answer is a plain miss)
+func TestTheIndexStopsAtItsCap(t *testing.T) {
+	s, dir := newStore(t, nil)
+	var uuids []string
+	for i := 0; i < 6; i++ {
+		u := idxUUID(i)
+		uuids = append(uuids, u)
+		writeTurn(t, s, u, fmt.Sprintf("exec-%d", i))
+	}
+	s2 := reopen(t, dir, DefaultStoreConfig())
+	s2.idxMax = 3
+	var found int
+	for i := 0; i < 6; i++ {
+		if f := s2.FindExecution(fmt.Sprintf("exec-%d", i), uuids); f.Found {
+			found++
+		}
+	}
+	if found != 3 {
+		t.Errorf("%d of 6 found with a cap of 3", found)
+	}
+	s2.mu.Lock()
+	n := len(s2.idx.at)
+	s2.mu.Unlock()
+	if n != 3 {
+		t.Errorf("the index holds %d entries, cap 3", n)
+	}
+	s2.mu.Lock()
+	s2.idxMax = 0
+	s2.mu.Unlock()
+	if s3 := reopen(t, dir, DefaultStoreConfig()); func() int {
+		s3.FindExecution("exec-5", uuids)
+		s3.mu.Lock()
+		defer s3.mu.Unlock()
+		return len(s3.idx.at)
+	}() != 6 {
+		t.Error("the default cap is lower than 6")
+	}
+}
