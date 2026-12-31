@@ -252,6 +252,9 @@ func openClaudeSingleUser(env, sys func(string) string, allowedRoots []string, c
 		cfg.Runner = runner.Config{RunMax: runMax}
 	}
 	cfg.Runner.NoProgressS, cfg.Runner.ToolLongS = lc.NoProgressS, lc.ToolLongS
+	if err := setWorkLimits(&cfg.Runner, env, turns, runMax); err != nil {
+		return nil, fmt.Errorf("harness.claude (single_user): %w", err)
+	}
 	cfg.Spawner = claudeSpawnerOverride // WIRE-1a: the workspace router with the docker provider, nil (the host spawner) otherwise
 	wc, err := claudeWorkerConfig(env, sys, home, uid, roots, rt.Deny)
 	if err != nil {

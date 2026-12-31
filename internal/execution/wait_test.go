@@ -8,6 +8,7 @@ import (
 	gotoken "go/token"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -612,5 +613,94 @@ func TestWaitOnAClosedManagerWithAnEndedMonitorIsRetryable(t *testing.T) {
 		if e2 == nil || e2.Code != "UPSTREAM_FAILURE" || !e2.Retryable {
 			t.Fatalf("until=%s: got %v", until, werr)
 		}
+	}
+}
+
+// #2776 (D224 (4) item 1): wait_execution{until: attention} does not wake for a tool that runs ("working"), says "tool_long" ONCE when that tool has run past
+// tool_long_s, and does not say it again for the same tool; a stall (nothing running) still wakes it.
+func TestWaitToolRunningIsNotAttentionAndTheLongRemarkIsSaidOnce(t *testing.T) {
+	f := &fake{status: "idle"}
+	start := time.Now()
+	clock := &fakeClock{t: start}
+	m := NewWithTiming(f, time.Minute, 2*time.Millisecond)
+	m.clock = clock.Now
+	m.stallThreshold = time.Minute
+	m.toolLongThreshold = 5 * time.Minute
+	t.Cleanup(m.Close)
+	x, err := m.Send(context.Background(), "ses_test", "fixture", "wait-tool-key-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	busyNow(f)
+	assistant(f, x.MessageID, ms(start), 0, "", "", a2RunningTool(start))
+	waitLiveness(t, m, x.ID, func(e Execution) bool { return e.Liveness != nil && e.Liveness.Tool != nil })
+
+	// 4 minutes of a running tool: more than the stall threshold, less than tool_long: the wait times out.
+	clock.Advance(4 * time.Minute)
+	waitLiveness(t, m, x.ID, func(e Execution) bool {
+		return e.Liveness != nil && !e.Liveness.ObservedAt.Before(clock.Now())
+	})
+	r := startWait(m, context.Background(), x.ID, WaitAttention, 150*time.Millisecond)(t, 3*time.Second)
+	if r.err != nil || r.info.Reason != WaitTimeout || r.x.Liveness == nil || r.x.Liveness.StallSuspected || r.x.Liveness.Note != "working: bash, 4 min" {
+		t.Fatalf("a running tool woke the wait or was marked: %+v", r)
+	}
+
+	// A waiter in flight wakes at tool_long_s with the remark.
+	collect := startWait(m, context.Background(), x.ID, WaitAttention, 10*time.Second)
+	waitInFlight(t, m, 1)
+	clock.Advance(61 * time.Second)
+	r = collect(t, 3*time.Second)
+	if r.err != nil || r.info.Reason != WaitAttention || r.info.Attention != AttentionToolLong || r.x.Liveness.StallSuspected || r.x.Liveness.Note != "a command has been running for 5 min" {
+		t.Fatalf("the long remark: %+v", r)
+	}
+	// Said once: the next waits time out.
+	for i := 0; i < 2; i++ {
+		r = startWait(m, context.Background(), x.ID, WaitAttention, 100*time.Millisecond)(t, 3*time.Second)
+		if r.err != nil || r.info.Reason != WaitTimeout {
+			t.Fatalf("the same long tool woke the wait again (%d): %+v", i, r)
+		}
+	}
+}
+
+// D231: past three times tool_long_s of silence the live tool is no longer believed: the waiter in flight wakes with a stall (the note says both facts), and a later event of the run
+// clears it, so the next wait times out.
+func TestWaitWakesForAToolThatCannotBeBelievedAnyMoreAndAnEventClearsIt(t *testing.T) {
+	f := &fake{status: "idle"}
+	start := time.Now()
+	clock := &fakeClock{t: start}
+	m := NewWithTiming(f, time.Minute, 2*time.Millisecond)
+	m.clock = clock.Now
+	m.stallThreshold = time.Minute
+	m.toolLongThreshold = 5 * time.Minute
+	t.Cleanup(m.Close)
+	x, err := m.Send(context.Background(), "ses_test", "fixture", "wait-tool-key-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	busyNow(f)
+	assistant(f, x.MessageID, ms(start), 0, "", "", a2RunningTool(start))
+	waitLiveness(t, m, x.ID, func(e Execution) bool { return e.Liveness != nil && e.Liveness.Tool != nil })
+	// the remark at tool_long_s (5 min) is said and spent
+	collect := startWait(m, context.Background(), x.ID, WaitAttention, 10*time.Second)
+	waitInFlight(t, m, 1)
+	clock.Advance(5*time.Minute + time.Second)
+	if r := collect(t, 3*time.Second); r.info.Attention != AttentionToolLong {
+		t.Fatalf("the remark: %+v", r)
+	}
+	// 10 more minutes with no event: 15 min and 1 s, more than 3 x 5 min
+	collect = startWait(m, context.Background(), x.ID, WaitAttention, 10*time.Second)
+	waitInFlight(t, m, 1)
+	clock.Advance(10 * time.Minute)
+	r := collect(t, 3*time.Second)
+	if r.err != nil || r.info.Reason != WaitAttention || r.info.Attention != AttentionStall || r.x.Liveness == nil || !r.x.Liveness.StallSuspected || !strings.HasSuffix(r.x.Liveness.Note, " and nothing came since") {
+		t.Fatalf("a tool that cannot be believed did not wake the wait: %+v", r)
+	}
+	// a later event of the run (a new assistant message) clears it
+	assistant(f, x.MessageID, ms(clock.Now()), 0, "", "", `{"type":"text","text":"x","time":{"start":`+strconv.FormatInt(ms(clock.Now()), 10)+`}}`)
+	waitLiveness(t, m, x.ID, func(e Execution) bool {
+		return e.Liveness != nil && !e.Liveness.StallSuspected && !e.Liveness.ObservedAt.Before(clock.Now())
+	})
+	if r := startWait(m, context.Background(), x.ID, WaitAttention, 100*time.Millisecond)(t, 3*time.Second); r.err != nil || r.info.Reason != WaitTimeout {
+		t.Fatalf("an event did not clear it: %+v", r)
 	}
 }
