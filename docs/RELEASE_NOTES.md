@@ -3,7 +3,67 @@
 Operator-facing changes that need an action on upgrade. The GitHub release page carries the generated changelog; this file carries what an
 operator must do.
 
-## v0.1.0-rc.28 (not cut yet: what main will hold)
+## v0.1.0-rc.29 (not cut yet: what main will hold)
+
+This part is written for the person who runs Cirak.
+
+### Before you upgrade
+
+1. **From rc.28, `cirak upgrade --channel rc` works.** Nothing has to be named.
+2. **Check your folders first. This one matters.** From rc.29 a start REFUSES, and so does `cirak config check`, when a folder you gave to agents is, holds or lies inside a place of Cirak's own or of the system. The folders given to agents are `acl.roots`, the roots in the lifecycle file (`lifecycle.config_file`), `harness.claude.path`, `harness.claude.worker_roots` and `projects.clone_root`; the places are Cirak's keys and settings (the token, the TLS key, the lifecycle file, the configuration file and its folder, `~/.config/cirak`), its state and sockets (`workspace.state_dir`, `workspace.artifact_dir`, `workspace.apps_dir`, `projects.registry_dir`, `writer.lock_dir`, `overlay.dir`, the folder of every socket) and the system's own (`/`, `/etc`, `/usr`, `/run`, `/proc`, `/sys`, `/dev`, `/boot`, `~/.claude`). **The program that performs this upgrade is rc.28, and rc.28 does not ask the new program first**: it replaces the program, and the restart would refuse and Cirak would not come up until you change the setting. So ask the new program yourself before you upgrade:
+   - Download the rc.29 archive for your computer from the release page (`cirak_<os>_<arch>.tar.gz`) and unpack it in a folder of your own. It replaces nothing.
+   - Run `./cirak config check --config <your configuration file>` (or `./cirak config check --from-unit cirak` when your settings live in a systemd unit). Exit 0 is clean, 1 has warnings, 2 is a refusal. The check first wants the configuration file to be readable by you alone (mode 0600): if it is not, that is the only line you read (`config file ... must have mode 0600`), and you change the mode before you look for anything else.
+   - A refusal is a line that begins `REFUSED`; the ones about folders begin `REFUSED  config floor`, then the setting that gives the folder, one word and, in parentheses, what it meets: `root_is_protected` (the folder is the place), `root_holds_protected` (the folder holds the place) or `root_inside_protected` (the folder lies inside it). The place is a name (a setting, or a place such as `$XDG_CONFIG_HOME/cirak`), never a value or a content. Another refusal that is not about folders can stand beside it, for example a configuration without `writer.lock_dir`, which is refused as a writer.
+   - **Layouts that are refused:** your home folder, or `~/.config`, as a root (it holds `~/.config/cirak`, your lifecycle file, often the token and the overlay); `/var/lib/cirak` or `/var/lib` as a root while `workspace.state_dir` lies below it; a root that is the state folder or lies inside it; a root that holds the token file or the folder of a socket; the lock or overlay folder inside a root; `~/.claude`; `/`, `/etc`, `/usr`, `/run`; a `projects.clone_root` that holds or is `projects.registry_dir`.
+   - **What to change:** give agents a folder of their own below the place you gave (for example `/opt/work/a`, or `~/work` and not `~`), or move Cirak's state out of it. A layout in which the folders for agents (for example three folders below `/opt`), the state (below `/var/lib/cirak`) and the settings (below `~/.config/cirak`) are apart passes.
+   - From rc.29 on, `cirak upgrade` runs this check with the new program itself before it replaces anything, and stays on the old one, saying why, if it is refused.
+3. **Nothing else.** No file needs to be copied and nothing is switched on by the upgrade. The settings, your workspaces, agents and published branches, the sign-in of the console and the files of the job record stay as they are.
+
+### What you will see
+
+**Home when nothing waits.** It no longer looks empty: "Nothing waits for you", one line on the server ("Server fine, 4 agents ready"), the agents that finished last with the day they finished, the agents that are ready to go on, and a sentence for Chat made of one of your projects and agents, with a button to copy it. With no agent at all it says how to start work from Chat.
+
+**Who is signed in, and the account page.** Your name, in a small square in the header, opens an account page: who you are signed in as, through what, on which address, what you may do, the look of the console, and Sign out where Cirak can do it (when a proxy signs you in, it says so).
+
+**Days and dates in your own way.** An agent's page writes "today, 08:18", "yesterday, 08:18" or "Dec 28, 10:50" in your order and your time zone, History says which day it shows, and Settings says "27 days left" instead of a date to work out.
+
+**The counts in Projects.** The list says what each project holds ("2 workspaces, 3 agents"), where it said "No workspace yet" for all of them.
+
+**The page of an agent in a stopped workspace.** It says "Stopped", shows what the agent was asked and what it said last, and has the workspace's Start button. Nothing is started to show it.
+
+**Minutes of a working agent.** On Home and on a project, an agent that is working says how long its run has lasted ("14 min"). Where Cirak does not know when it began, it says only "Working".
+
+**The GitHub page.** Settings has a GitHub page for publishing: whether a key is set and until when it works ("Works until 28 March 2027"), one button to replace or add it, one switch for each project, and the Cirak-wide switch with what turning it on means, in short words.
+
+**Why a clone failed.** When adding a project fails, the answer says which it was, in plain words: GitHub could not be reached (try again later), the project is private or its name is wrong, or GitHub did not accept the key for reading private projects (the next paragraph says where it is set), or it reached the project but its files could not be written here ("It was fetched, but its files could not be written here"). It no longer tells you to remove a half-made folder when there is none, and it removes an empty folder that the failed attempt itself made.
+
+**A key for reading private projects.** Settings, GitHub, has a row "Reading private projects" with one word for the key: "Not set", "Works until 28 March 2027", "Ended on 28 March 2027" or "Cannot be used: set it again". It has a page of its own to add, replace or remove the key, and it works on a Cirak that does not publish; where reading private projects is not switched on, the page says so. The key is used at every clone and every fetch, with no restart, and it is never shown again after you set it.
+
+**A workspace made before the download cache can be removed.** Removing such a workspace (from the console or with `cirak workspace delete`) no longer fails because it has no `cache` folder; a cache folder that is there and is not as Cirak made it (a link, another owner, a file) still refuses the removal. When a removal does fail, it now says which step: "No export could be made", "Sessions did not archive" or "The record was not written", each with "Nothing was removed", and nothing is deleted without its export.
+
+**A workspace nobody cloned into can be removed, and a failed export says which part failed.** A workspace whose `/work` holds no git repository (made and never cloned into) used to answer "No export could be made. Nothing was removed." for ever; its files (none, or whatever is there) are now exported as `work-files.tar` and the manifest says `"layout": "no_repository"`. Files that lie beside the repositories of a workspace with several agents are kept the same way (they were left out without a word). When an export cannot be made, the page (as `Not removed (500, export_failed_files)`), `cirak workspace delete` and the Bridge's log name the part: `export_failed_repository`, `export_failed_files`, `export_failed_transcripts` or `export_failed_writing`. The parts volume has to be rebuilt for the helper to know the new files (`cirak workspace apps build`). `work-files.tar` keeps regular files and links (as links); an empty directory, a socket, a pipe and a device are not kept. A manifest with `"layout": "no_repository"` is refused by a Bridge of an earlier version, so a rolled-back Bridge cannot verify (or remove with) such an export; export directories made before this change are unaffected.
+
+**The VS Code button only where it can open.** "Open in VS Code" is shown only for a workspace whose editor can open (the setting for the editor is on and the template has it). If you open its address anyway, you read one sentence, "The editor is not set up for this workspace", instead of "Bad Gateway". This sentence is in English only for now.
+
+### What is off in this release
+
+- **Several users** (the record of people, the team and people views) are built and not switched on: Cirak is still for one person, and one person's Cirak behaves as it did.
+- **Kubernetes workspaces** (`workspace.provider` `kubernetes` and its four `workspace.kubernetes.*` settings) are experimental and unused unless you set them.
+- **Your own machines** and pairing another computer are still off.
+- **The first install in Docker** (the script, the first sign-in in the console, starting and stopping a workspace from the console in that way) is for a new install only; an existing host changes nothing.
+- **Settings written from the console** are not yet switched on: each setting now has a class in the program, and nothing writes one from a page.
+
+### Going back to rc.28
+
+- **New settings** are unknown to rc.28, and it refuses to start with them: remove `workspace.kubernetes.parts_copy`, `workspace.kubernetes.parts_image`, `workspace.kubernetes.runtime_class` and `workspace.kubernetes.storage_class` (they are unset unless you set them) before you start rc.28.
+- **The folders** need nothing: rc.28 does not have the check above, so it starts with the layouts that rc.29 refuses.
+
+### Known limits
+
+- The editor sentence, and the pages that are new in this release, are in English only; the console's texts are being moved into one catalogue for English and Turkish.
+- The walk-up from rc.28 was made in a sandbox with the folders, a configuration of the usual layout and the two programs side by side; the first install in Docker has not been run by it, because it needs a Docker daemon.
+
+## v0.1.0-rc.28 (released 30 December)
 
 This part is written for the person who runs Cirak.
 

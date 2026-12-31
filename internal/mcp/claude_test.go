@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,12 +34,18 @@ type fakeClaude struct {
 	keys            map[string]string
 	interrupted     []string
 	history         claudecode.ReadResult
+	historyErr      error        // what History returns besides the records (a damaged history: claudecode.ErrHistoryCorrupt)
+	reads           atomic.Int32 // calls of History
+	finds           int          // calls of FindExecution
+	findMore        bool
+	findDamaged     bool
 	spawned         int
 	sendCalls       int // every call of Send, refused or not (MSG-1)
 	models          []string
 	allowedModels   []string
 	configuredModel string
 	sendCtxAdmitted *claudecode.Admitted // the chain the Send call's context carried (root admission)
+	lastJob         claudecode.JobLimits // the job limits the last Send call's context carried (RUN-LIMITS)
 	sendOK          func(string) bool    // a session the explicit list does not hold but the adapter admits (root admission)
 }
 
@@ -64,6 +71,7 @@ func (f *fakeClaude) Send(ctx context.Context, session, prompt, key, principal, 
 	defer f.mu.Unlock()
 	f.sendCalls++
 	f.sendCtxAdmitted = claudecode.AdmittedFrom(ctx)
+	f.lastJob = claudecode.JobLimitsFrom(ctx)
 	if _, ok := f.Session(session); !ok && !(f.sendOK != nil && f.sendOK(session)) {
 		return execution.Execution{}, false, execution.Fail("NOT_FOUND", "session is not in the Claude allowlist")
 	}
@@ -137,7 +145,25 @@ func (f *fakeClaude) Interrupt(id string) (execution.Execution, error) {
 	f.interrupted = append(f.interrupted, id)
 	return f.execs[id], nil
 }
-func (f *fakeClaude) History(string) (claudecode.ReadResult, error) { return f.history, nil }
+func (f *fakeClaude) History(string) (claudecode.ReadResult, error) {
+	f.reads.Add(1)
+	return f.history, f.historyErr
+}
+
+// FindExecution is the fake's index: the first of the sessions whose history (the one fake history) holds the id; finds counts the questions.
+func (f *fakeClaude) FindExecution(exec string, sessions []string) claudecode.FoundExecution {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.finds++
+	out := claudecode.FoundExecution{More: f.findMore, Damaged: f.findDamaged}
+	for _, r := range f.history.Records {
+		if r.ExecutionID == exec && len(sessions) > 0 {
+			out.Session, out.Found = sessions[0], true
+			break
+		}
+	}
+	return out
+}
 
 func enableClaude(t *testing.T, bridge *Server) *fakeClaude {
 	t.Helper()

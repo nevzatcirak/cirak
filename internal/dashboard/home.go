@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/crafts"
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // CONSOLE-S4 (D172, D174): Home as the approved `Main` and `A-Desktop` show it. First what waits for a person's yes (yellow), then the agents that work now with their faces and what each does, then
@@ -55,16 +56,20 @@ type homeView struct {
 	// that are there and do not work. Quiet is false the moment something waits or a request to merge is open.
 	Quiet  bool
 	Status string
-	Last   []homeAgent // the three that finished last, any day: what each did, and its day
-	Say    string
-	Ready  []homeAgent // at most three agents that are not in Last: project and workspace, and Asleep
+	// StatusFine says Status is the plain "server fine" line, whatever the language it is in.
+	StatusFine bool
+	Last       []homeAgent // the three that finished last, any day: what each did, and its day
+	Say        string
+	Ready      []homeAgent // at most three agents that are not in Last: project and workspace, and Asleep
 	// ReadyMore is how many more agents are ready than Ready lists.
 	ReadyMore int
+	// ReadyMoreText is that count in the page's language ("2 more are ready."), "" when there is none.
+	ReadyMoreText string
 }
 
 // StatusWarn says the server's line is not the plain "Server fine": its square is yellow.
 func (h homeView) StatusWarn() bool {
-	return h.Status != "" && !strings.HasPrefix(h.Status, "Server fine")
+	return h.Status != "" && !h.StatusFine
 }
 
 // HasMerge says a request from Chat to merge is among the needs: the page then loads the script of its buttons.
@@ -82,21 +87,22 @@ func (h homeView) Any() bool {
 	return len(h.Needs)+len(h.Working)+len(h.Finished)+len(h.Last)+len(h.Ready) > 0 || h.NoAgents != "" || h.Quiet
 }
 
-var numberWords = []string{"Nothing", "One thing waits", "Two things wait", "Three things wait", "Four things wait", "Five things wait", "Six things wait", "Seven things wait", "Eight things wait", "Nine things wait"}
+// homeNumbered is how many headings are spelled out ("Two things wait for you"); from there the count is a figure.
+const homeNumbered = 10
 
 // homeHeading is the page's one line: how many things wait for the person.
-func homeHeading(n int) string {
+func homeHeading(l i18n.Lang, n int) string {
 	switch {
 	case n <= 0:
-		return "Nothing waits for you"
-	case n < len(numberWords):
-		return numberWords[n] + " for you"
+		return l.T("home.heading.0")
+	case n < homeNumbered:
+		return l.T("home.heading." + strconv.Itoa(n))
 	}
-	return strconv.Itoa(n) + " things wait for you"
+	return l.T("home.heading.many", n)
 }
 
 // homeNeeds are the sessions that wait for a person: a permission to give, or a question to answer (the two states the console already calls "awaiting a human"). An archived session is not asked about.
-func homeNeeds(rows []sessionRow) (out []homeNeed, total int) {
+func homeNeeds(l i18n.Lang, rows []sessionRow) (out []homeNeed, total int) {
 	for _, r := range rows {
 		if r.Archived || (r.State != "waiting_for_permission" && r.State != "waiting_for_input") {
 			continue
@@ -113,25 +119,25 @@ func homeNeeds(rows []sessionRow) (out []homeNeed, total int) {
 		}
 		about := ""
 		if who == "" {
-			who, about = "A session", capText(cleanJobTitle(r.Title), 60) // the session's own title, already redacted and capped
+			who, about = l.T("home.need.session"), capText(cleanJobTitle(r.Title), 60) // the session's own title, already redacted and capped
 		}
 		if n.FaceSrc == "" && n.Letter == "" {
 			n.Letter = "!"
 		}
 		if r.State == "waiting_for_permission" {
-			n.Title = who + " asks for a permission"
-			n.Sub = "It does not go on until you answer."
-			n.Link = "See what it asks"
+			n.Title = l.T("home.need.permission", who)
+			n.Sub = l.T("home.need.permission.sub")
+			n.Link = l.T("home.need.permission.link")
 		} else {
-			n.Title = who + " has a question"
+			n.Title = l.T("home.need.question", who)
 			n.Sub = capText(r.WaitingQuestion, 140)
 			if n.Sub == "" {
-				n.Sub = "It waits for your answer."
+				n.Sub = l.T("home.need.question.sub")
 			}
-			n.Link = "Answer it"
+			n.Link = l.T("home.need.question.link")
 		}
 		if about != "" {
-			n.Sub = "About \u201c" + about + "\u201d. " + n.Sub
+			n.Sub = l.T("home.need.about", about, n.Sub)
 		}
 		if n.Href == "" {
 			n.Link = ""
@@ -143,7 +149,7 @@ func homeNeeds(rows []sessionRow) (out []homeNeed, total int) {
 
 // homeAgents reads the agents of every project through the same read-only source as the Projects pages: those that run now, and those whose last run was today (the page's own clock, UTC), newest first.
 // A source that cannot be read gives neither block.
-func (d *dash) homeAgents(m ProjectPagesModel, now time.Time) (working, finished []homeAgent) {
+func (d *dash) homeAgents(l i18n.Lang, m ProjectPagesModel, now time.Time) (working, finished []homeAgent) {
 	type dated struct {
 		a homeAgent
 		t time.Time
@@ -164,7 +170,7 @@ func (d *dash) homeAgents(m ProjectPagesModel, now time.Time) (working, finished
 				}
 				switch {
 				case a.Running:
-					v.When = runWords(a.RunStarted, now) // "" when the start is not known: the row says nothing at the right
+					v.When = runWords(l, a.RunStarted, now) // "" when the start is not known: the row says nothing at the right
 					working = append(working, v)
 				case !a.LastRun.IsZero() && a.LastRun.UTC().Format("2006-01-02") == day:
 					v.When, v.WhenISO = a.LastRun.UTC().Format("15:04")+" UTC", a.LastRun.UTC().Format(time.RFC3339)
@@ -209,20 +215,24 @@ func projectWorkspaceViewsRaw(rows []ProjectWorkspaceRow) []ProjectWorkspaceRow 
 }
 
 func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) homeView {
-	needs, total := homeNeeds(rows)
+	l := langFrom(ctx)
+	needs, total := homeNeeds(l, rows)
 	h := homeView{Needs: needs}
 	if d.projects != nil {
 		if m, err := d.projects.ProjectPages(ctx); err == nil { // a source that cannot be read gives neither the agents nor the requests to merge
 			m = d.withHomeRows(ctx, m)
-			h.Working, h.Finished = d.homeAgents(m, now)
+			h.Working, h.Finished = d.homeAgents(l, m, now)
 			if len(needs) == 0 && !homeHasMerge(m, now) {
 				var agents int
-				h.Last, h.Ready, h.ReadyMore, agents = d.homeQuiet(m, now)
+				h.Last, h.Ready, h.ReadyMore, agents = d.homeQuiet(l, m, now)
+				if h.ReadyMore > 0 {
+					h.ReadyMoreText = l.N("home.ready.more", h.ReadyMore)
+				}
 				h.Quiet = true
-				h.Say = homeSay(m)
-				h.Status = d.homeStatus(ctx, agents)
+				h.Say = homeSay(l, m)
+				h.Status, h.StatusFine = d.homeStatus(ctx, agents)
 				if len(h.Working)+len(h.Last)+len(h.Ready) == 0 && agents == 0 {
-					h.NoAgents = "No agent has worked yet. Start work from Chat: ask it to give a job to an agent in one of your projects, and the agent appears here."
+					h.NoAgents = l.T("home.noagents")
 				}
 			}
 			if merges, n := homeMerges(m, now); n > 0 { // a request from Chat waits first: it asks for the heaviest yes
@@ -233,9 +243,9 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) 
 			}
 		}
 	}
-	h.Heading = homeHeading(total) // the count is of everything that waits, not of what is listed
-	if total > len(h.Needs) {      // what is listed is h.Needs, requests to merge included (CONSOLE-FIT-4: with one request and one session it said "1 more are not listed")
-		h.More = strconv.Itoa(total-len(h.Needs)) + " more are not listed."
+	h.Heading = homeHeading(l, total) // the count is of everything that waits, not of what is listed
+	if total > len(h.Needs) {         // what is listed is h.Needs, requests to merge included (CONSOLE-FIT-4: with one request and one session it said "1 more are not listed")
+		h.More = l.N("home.more", total-len(h.Needs))
 	}
 	return h
 }
@@ -276,7 +286,7 @@ func homeHasMerge(m ProjectPagesModel, now time.Time) bool {
 
 // homeQuiet is what Home shows when nothing waits (F-Home): the three agents that finished last on any day, each with what it did and its day; then at most three that are there, do not work and
 // are not among those, each with its project and workspace and "Asleep"; and how many agents are there that do not work. No agent comes twice.
-func (d *dash) homeQuiet(m ProjectPagesModel, now time.Time) (last, ready []homeAgent, more, agents int) {
+func (d *dash) homeQuiet(l i18n.Lang, m ProjectPagesModel, now time.Time) (last, ready []homeAgent, more, agents int) {
 	type dated struct {
 		a homeAgent
 		t time.Time
@@ -293,16 +303,16 @@ func (d *dash) homeQuiet(m ProjectPagesModel, now time.Time) (last, ready []home
 					continue
 				}
 				agents++
-				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Quiet: d.agentDid(a)}
+				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Quiet: d.agentDid(a, p.Name+", "+ws.Name)}
 				v.FaceSrc, v.Letter = agentFace(a.Name)
 				if !a.LastRun.IsZero() {
 					ev := v
-					ev.When, ev.WhenISO = dayWord(a.LastRun, now), a.LastRun.UTC().Format(time.RFC3339)
+					ev.When, ev.WhenISO = dayWord(l, a.LastRun, now), a.LastRun.UTC().Format(time.RFC3339)
 					done = append(done, dated{ev, a.LastRun})
 				}
-				v.Quiet, v.When = p.Name+", "+ws.Name, "Idle"
+				v.Quiet, v.When = p.Name+", "+ws.Name, l.T("state.idle")
 				if ws.State == "stopped" || ws.State == "dormant" {
-					v.When = "Asleep"
+					v.When = l.T("state.asleep")
 				}
 				rest = append(rest, v)
 			}
@@ -333,19 +343,45 @@ func (d *dash) homeQuiet(m ProjectPagesModel, now time.Time) (last, ready []home
 // agentDid is what an agent did, in a few words, for the second line of a row: the first sentence of its last answer (read from the host for a stopped workspace), else its job from Chat;
 // "" when neither is known. The answer goes through the same cleaning and redaction as the agent's own page (control characters and overrides out, secret-looking values and the operator's extra words hidden)
 // BEFORE the sentence is cut, so a secret cannot be cut in two and slip through.
-func (d *dash) agentDid(a ProjectAgentRow) string {
+func (d *dash) agentDid(a ProjectAgentRow, job string) string {
+	sawPath := false // RC29-EYES (#2813) item 3: a line that is a path ("/work/shannon") says nothing of the job; it is never shown, the job's name ("cirak, main") stands in its place
 	if a.Last != nil {
 		t, _ := d.transcriptText(a.Last.Answer, 4*agentAnswerRunes)
 		for _, l := range strings.Split(t, "\n") {
 			if l = strings.TrimLeft(strings.TrimSpace(l), "#*->` "); l != "" {
+				if pathLike(l) {
+					sawPath = true
+					continue
+				}
 				return capText(firstSentence(l), 80)
 			}
 		}
 	}
 	if t := cleanJobTitle(a.Title); t != "" {
-		return t
+		if !pathLike(t) {
+			return t
+		}
+		sawPath = true
+	}
+	if sawPath && job != "" {
+		return job
 	}
 	return kindWord(a.Name)
+}
+
+// pathLike is a text that is one file path and nothing else: one word that starts at a root (/, ~/, ./, ../, a drive letter). A sentence that holds a path is not one.
+func pathLike(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.ContainsAny(s, " \t") { // a sentence is no path, even one that starts with a name of a folder
+		return false
+	}
+	switch {
+	case strings.HasPrefix(s, "/"), strings.HasPrefix(s, "~/"), strings.HasPrefix(s, "./"), strings.HasPrefix(s, "../"):
+		return true
+	case len(s) >= 3 && s[1] == ':' && (s[2] == '\\' || s[2] == '/') && (s[0]|0x20 >= 'a' && s[0]|0x20 <= 'z'):
+		return true
+	}
+	return false
 }
 
 // abbreviations end in a full stop without ending a sentence.
@@ -368,31 +404,31 @@ func firstSentence(l string) string {
 }
 
 // dayWord is the day of an event as a row says it: "Today", "Yesterday", else "28 Dec" (with the year when it is not this one), by the page's clock in UTC. The reader's own zone replaces it by script.
-func dayWord(t, now time.Time) string {
+func dayWord(l i18n.Lang, t, now time.Time) string {
 	t, now = t.UTC(), now.UTC()
 	k := int(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).Sub(time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)).Hours() / 24)
 	switch {
 	case k == 0:
-		return "Today"
+		return l.T("day.today")
 	case k == 1:
-		return "Yesterday"
+		return l.T("day.yesterday")
 	case t.Year() != now.Year():
-		return t.Format("2 Jan 2006")
+		return l.T("day.date.year", t.Day(), l.T("month."+strconv.Itoa(int(t.Month()))), t.Year())
 	}
-	return t.Format("2 Jan")
+	return l.T("day.date", t.Day(), l.T("month."+strconv.Itoa(int(t.Month()))))
 }
 
 const maxHomeEarlier = 3
 
 // homeSay is the sentence to say in Chat, made of a real project and a real agent (the first agent of the first project that has one); "" when there is none. It is plain text on the page.
-func homeSay(m ProjectPagesModel) string {
+func homeSay(l i18n.Lang, m ProjectPagesModel) string {
 	for _, p := range m.Rows {
 		if !projectName(p.Name) {
 			continue
 		}
 		for _, ws := range projectWorkspaceViewsRaw(p.Workspaces) {
 			for _, a := range ws.Agents {
-				return "In " + p.Name + ", ask " + displayName(a.Name) + " to tell you what is open in this project."
+				return l.T("home.say", p.Name, displayName(a.Name))
 			}
 		}
 	}
@@ -400,22 +436,21 @@ func homeSay(m ProjectPagesModel) string {
 }
 
 // homeStatus is the one line on the server's state under the heading: "Server fine, 5 agents ready", or what to look at when a host check says so.
-func (d *dash) homeStatus(ctx context.Context, agents int) string {
+// The second answer says the line is the plain "fine" one (the square is not yellow): the page does not read it from the words, which are the language's.
+func (d *dash) homeStatus(ctx context.Context, agents int) (string, bool) {
+	l := langFrom(ctx)
 	for _, n := range d.notices() {
 		if n.Level == "refuse" || n.Level == "warn" {
-			return "Server needs a look: see Server health"
+			return l.T("home.status.look"), false
 		}
 	}
 	if _, err := d.health(ctx); err != nil {
-		return "The server could not be read just now"
+		return l.T("home.status.unread"), false
 	}
-	switch agents {
-	case 0:
-		return "Server fine"
-	case 1:
-		return "Server fine, 1 agent ready"
+	if agents == 0 {
+		return l.T("home.status.fine"), true
 	}
-	return "Server fine, " + strconv.Itoa(agents) + " agents ready"
+	return l.N("home.status.agents", agents), true
 }
 
 // kindWord is an agent's kind of work as a second line ("Tests"), for an agent that has said nothing yet, so the rows are alike; "" for a name that is no craft.

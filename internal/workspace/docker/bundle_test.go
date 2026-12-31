@@ -74,9 +74,10 @@ func TestTheBundleOutcomesAreTheHelpersExitCodes(t *testing.T) {
 	if !errors.As(err, &we) || we.Reason != workspace.ReasonExportUnverified {
 		t.Errorf("%v", err)
 	}
-	run := newWorkRig(t, "work") // running
+	run := newWorkRig(t, "work") // running; FREEZE (task #2749): it is paused for the helper, and a daemon that will not pause gives the answer of before
+	run.d.FailOn = "POST " + pausePath(wsA, "pause")
 	_, err = run.p.Bundle(context.Background(), wsA, "a1", "-", 50, func(string) error { return nil })
 	if !errors.As(err, &we) || we.Reason != workspace.ReasonBusy {
-		t.Errorf("running: %v", err)
+		t.Errorf("running, a daemon that will not pause: %v", err)
 	}
 }

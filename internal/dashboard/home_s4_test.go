@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"github.com/nevzatcirak/cirak/internal/i18n"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -44,7 +45,7 @@ func s4Home(t *testing.T, src Source, m *ProjectPagesModel, opts Options) string
 
 func TestS4HomeHeadingSaysHowManyThingsWaitForAYes(t *testing.T) {
 	for n, want := range map[int]string{0: "Nothing waits for you", 1: "One thing waits for you", 2: "Two things wait for you", 9: "Nine things wait for you", 10: "10 things wait for you", 14: "14 things wait for you"} {
-		if got := homeHeading(n); got != want {
+		if got := homeHeading(i18n.EN, n); got != want {
 			t.Errorf("homeHeading(%d) = %q, want %q", n, got, want)
 		}
 	}
@@ -225,6 +226,18 @@ func TestS4HomeCountsEverythingThatWaitsButListsEight(t *testing.T) {
 	body := s4Home(t, &fakeSource{rows: rows}, nil, Options{})
 	if !strings.Contains(body, "12 things wait for you") || strings.Count(body, `class="need"`) != 8 || !strings.Contains(body, "4 more are not listed.") {
 		t.Errorf("the count, the list or the note of the rest is wrong: %d listed", strings.Count(body, `class="need"`))
+	}
+}
+
+// RC29-EYES (#2813) item 2: nine things wait: eight are listed and the note says "1 more is not listed."
+func TestS4HomeSaysOneMoreInTheSingular(t *testing.T) {
+	var rows []Session
+	for i := 0; i < 9; i++ {
+		rows = append(rows, Session{Harness: "opencode", ID: "ses_n" + string(rune('a'+i)), Title: "T", Root: "/srv/a/n" + string(rune('a'+i)), State: "waiting_for_permission", LastActivity: v2Now})
+	}
+	body := s4Home(t, &fakeSource{rows: rows}, nil, Options{})
+	if !strings.Contains(body, "1 more is not listed.") || strings.Contains(body, "1 more are") {
+		t.Errorf("the note of one more: listed %d", strings.Count(body, `class="need"`))
 	}
 }
 

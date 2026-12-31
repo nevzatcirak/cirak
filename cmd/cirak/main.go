@@ -36,6 +36,14 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "config" {
 		os.Exit(runConfig(os.Args[2:], os.Getenv, os.Environ(), os.Geteuid(), os.Stdout, os.Stderr))
 	}
+	// CLONE-KEY (D210): git's credential helper for the key for reading private projects; it reads no configuration and no environment, only its own arguments and what git writes to it.
+	if len(os.Args) > 1 && os.Args[1] == "clone-credential" {
+		os.Exit(runCloneCredential(os.Args[2:], os.Stdin, os.Stdout, time.Now()))
+	}
+	// PROJECT-KEY (D211): git's credential helper for one project's own publishing key; it reads no configuration and no environment, only its own arguments and what git writes to it.
+	if len(os.Args) > 1 && os.Args[1] == "project-credential" {
+		os.Exit(runProjectCredential(os.Args[2:], os.Stdin, os.Stdout, time.Now()))
+	}
 	// DOCKER-1 (ADR-038 A17): the filter in front of the daemon's socket; it reads no configuration and no environment.
 	if len(os.Args) > 1 && os.Args[1] == "docker-filter" {
 		os.Exit(runDockerFilter(os.Args[2:], os.Stdout, os.Stderr))
@@ -354,12 +362,14 @@ func main() {
 		log.Print("CIRAK_PERMISSION_INCARNATION=observed has no effect: CIRAK_PERMISSION_RELAY=off starts no tracker")
 	}
 	startNotices = previousStopRow(env) // task #1491: the Previous stop row of the Health page, from the run record and the manager's stop time
+
+	settingsChanger = settingsChangerFromEnv(env, cfgLoaded.res, time.Now()) // SETTINGS-S4: the dashboard's read-only list and the settings socket read the same one
 	dash, err := openDashboardWith(env, func() dashboard.Source { return mcpServer.DashboardSource(nil) }, workspacePagesSource(env, wsrt), projectPagesSource(env, pw, wsrt))
 	if err != nil {
 		log.Fatal(err)
 	}
 	// ADR-033 S5: the dedicated projects socket for the console's two POST templates; inert unless console.projects_socket is set.
-	psock, err := openProjectsSocketPublish(env, pw, cfg.readOnly, projectLimitsCheck(wsrt), limitsApplier(wsrt), publishAdmin(env, pw))
+	psock, err := openProjectsSocketRemove(env, pw, cfg.readOnly, projectLimitsCheck(wsrt), limitsApplier(wsrt), publishAdmin(env, pw), projectRemover(env, pw, wsrt))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -384,6 +394,12 @@ func main() {
 		log.Fatal(err)
 	}
 	defer wspsock.Close()
+	// SETTINGS-S4 (D202): the settings socket, two templates; inert unless console.settings_socket is set.
+	setsock, err := openSettingsSocket(env, settingsServiceFromEnv(env, settingsChanger), cfg.readOnly)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer setsock.Close()
 	// ADR-042 M1.1 (task #2240): the machines' loopback listener; inert unless machines.listen is set.
 	mhub, err := openMachineHub(env, cfg.readOnly)
 	if err != nil {

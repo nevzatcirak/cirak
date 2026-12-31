@@ -102,15 +102,17 @@ func TestTheListSaysWhichWorkspacesExistWhatEachIsDoingAndWhyOneDidNotStart(t *t
 	body := rec.Body.String()
 	for _, want := range []string{
 		`<h1 id="h-main">Workspaces</h1>`,
-		`<a href="/workspaces/` + wsA + `">acme-api</a>`, `<code>` + wsA + `</code>`,
-		`Running`, `Stopped`, `Failed`, `The worker image is missing.`,
-		`standard`, `Used 3 h ago`, `Used 1 d ago`, `Used 5 min ago`,
-		`2 sessions, 1 running`, `No sessions`,
+		`<a href="/workspaces/` + wsA + `"><strong>acme-api</strong></a>`,
+		`Working`, `Asleep`, `Failed`, `The worker image is missing.`,
+		`Used 3 h ago`, `Used 1 d ago`, `Used 5 min ago`,
 		`The profile changed after this workspace started. Restart it to apply.`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the list lacks %q\n%s", want, body)
 		}
+	}
+	if strings.Contains(visibleText(body), "ws_") {
+		t.Error("a workspace ID is on the list page (D212)")
 	}
 	if strings.Contains(body, "workspace_image") {
 		t.Error("the closed word is shown where its sentence is")
@@ -127,7 +129,7 @@ func TestAWorkspaceTheDaemonDoesNotKnowOrDisagreesAboutIsSaidAndNeverGuessedAway
 		{ID: wsC, Name: "c", Record: "dormant", Daemon: "stopped", DaemonKnown: true},
 	}}
 	body := wsGet(t, &fakeWorkspaces{model: m}, "/workspaces").Body.String()
-	for _, want := range []string{"Not found in the daemon", "The record says running but the daemon says stopped.", "Dormant"} {
+	for _, want := range []string{"Not found in the daemon", "The record says running but the daemon says stopped.", "Asleep"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("lacks %q\n%s", want, body)
 		}
@@ -153,7 +155,7 @@ func TestThePageSaysTheStateTheNextStepAndLeavesTheSlotsForPortsAndVSCode(t *tes
 	src := &fakeWorkspaces{model: wsModel()}
 	body := wsGet(t, src, "/workspaces/"+wsA).Body.String()
 	for _, want := range []string{
-		`<h1 id="h-main">acme-api</h1>`, `<code>` + wsA + `</code>`,
+		`<h1 id="h-main">acme-api</h1>`, `<span class="wst-st wst-st--work">Working</span>`,
 		`The workspace is running.`, `Template`, `standard`,
 		`Disk`, `not measured`,
 		`2 sessions, 1 running`,
@@ -167,6 +169,9 @@ func TestThePageSaysTheStateTheNextStepAndLeavesTheSlotsForPortsAndVSCode(t *tes
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q\n%s", want, body)
 		}
+	}
+	if strings.Contains(visibleText(body), "ws_") {
+		t.Error("the ID is shown on the page of one workspace (D212: only the removal asks for it)")
 	}
 	failed := wsGet(t, src, "/workspaces/"+wsC).Body.String()
 	for _, want := range []string{"The workspace could not start.", "The worker image is missing. The operator builds it once: deploy/cirak-worker/README.md."} {
@@ -253,8 +258,8 @@ func TestAnAbsurdNumberOfRowsAndOverlongFieldsAreBounded(t *testing.T) {
 		m.Rows = append(m.Rows, WorkspaceRow{ID: wsA, Name: strings.Repeat("n", 500), Record: "running", Daemon: "running", DaemonKnown: true})
 	}
 	body := wsGet(t, &fakeWorkspaces{model: m}, "/workspaces").Body.String()
-	if n := strings.Count(body, `class="card ws-card"`); n > maxWorkspaceRows || n == 0 {
-		t.Errorf("%d cards", n)
+	if n := strings.Count(body, "<tbody>"); n > maxWorkspaceRows || n == 0 {
+		t.Errorf("%d rows", n)
 	}
 	if strings.Contains(body, strings.Repeat("n", 100)) {
 		t.Error("an overlong name was printed whole")
@@ -322,8 +327,8 @@ func TestEveryReasonAStartOrADeleteCanAnswerHasASentence(t *testing.T) {
 }
 
 func TestTheWorkspacePagesKeepTheCSSUnderItsCapAndFitAPhone(t *testing.T) {
-	if n := len(v3CSS(t)); n > 48*1024 { // HOME-ACCOUNT (task #2659): 46 -> 48 KiB, the name and initials in the header, the account page and the Chat sentence (about 1 KiB) on top of the machine pages; // CONSOLE-FIT-8 (D194, task #2579): 40 -> 44 KiB; FIX-2578 (task #2587): 44 -> 46 KiB, the machine pages (about 1.5 KiB) on top of main, which had 0.7 KiB left
-		t.Errorf("dashboard.css is %d bytes, over the 48 KiB cap (D104)", n)
+	if n := len(v3CSS(t)); n > 52*1024 { // SETTINGS-FRAME (task #2845): 50 -> 52 KiB; PUBLISH-PAGE-2 (#2748): 48 -> 50 KiB; HOME-ACCOUNT (task #2659): 46 -> 48 KiB, the name and initials in the header, the account page and the Chat sentence (about 1 KiB) on top of the machine pages; // CONSOLE-FIT-8 (D194, task #2579): 40 -> 44 KiB; FIX-2578 (task #2587): 44 -> 46 KiB, the machine pages (about 1.5 KiB) on top of main, which had 0.7 KiB left
+		t.Errorf("dashboard.css is %d bytes, over the 52 KiB cap (D104)", n)
 	}
 	css := v3CSS(t)
 	i := strings.Index(css, ".ws-")

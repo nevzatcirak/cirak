@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"github.com/nevzatcirak/cirak/internal/i18n"
 	"regexp"
 	"sort"
 	"strconv"
@@ -155,7 +156,7 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool, now time.
 			switch {
 			case a.Running: // no minutes: the model has no start of a run, and reading a session for each row is a long read (CONSOLE-FIT-7; the agent's own page has the minutes)
 				av.Right = "Working"
-				if w := runWords(a.RunStarted, now); w != "" {
+				if w := runWords(i18n.EN, a.RunStarted, now); w != "" {
 					av.Right = w
 				}
 			case !a.LastRun.IsZero() && a.LastRun.UTC().Format("2006-01-02") == now.UTC().Format("2006-01-02"):

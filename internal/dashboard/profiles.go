@@ -150,8 +150,8 @@ const profFieldInputs = `<div class="field"><label for="pf-description">Descript
 <div class="field"><label for="pf-git-name">Git user name</label><input id="pf-git-name" name="git_name" maxlength="100" value="{{with .One}}{{.GitName}}{{end}}" autocomplete="off" class="input"><p class="field-hint">The name on the commits a new workspace makes.</p></div>
 <div class="field"><label for="pf-git-email">Git user email</label><input id="pf-git-email" name="git_email" type="email" maxlength="100" value="{{with .One}}{{.GitEmail}}{{end}}" autocomplete="off" spellcheck="false" class="input"><p class="field-hint">The address on those commits.</p></div>`
 
-var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
-<html lang="en">
+var profilesTemplate = template.Must(template.New("prof").Funcs(langFuncs).Parse(`<!doctype html>
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -160,8 +160,8 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 <script src="/theme.js"></script>
 </head>
 <body>
-<a class="skip" href="#content">Skip to content</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+<a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 {{if .Note}}<h1 id="h-main">Accounts for agents</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
@@ -301,7 +301,7 @@ var profilesTemplate = template.Must(template.New("prof").Parse(`<!doctype html>
 {{end}}{{end}}{{if .Forms}}<p class="label" id="pf-result" role="status" aria-live="polite"></p>
 {{if .Script}}<noscript><p class="label">The forms need the page script.</p></noscript>
 {{end}}{{end}}</section>
-</main>
+</main>` + sideClose + `
 <script src="/` + scriptCore + `"></script>
 {{if .Script}}<script src="/` + scriptAsk + `"></script>
 <script src="/` + scriptProfiles + `"></script>
@@ -330,7 +330,7 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 				return
 			}
 		}
-		v := profView{Title: "Accounts for agents - Cirak", topBar: d.topBarFor(r.Context(), "profiles")}
+		v := profView{Title: "Accounts for agents - Cirak", topBar: d.topBarIn(r.Context(), "profiles", profilesRoute)}
 		for _, x := range providerVendors {
 			v.Vendors = append(v.Vendors, vendorRow(x))
 		}

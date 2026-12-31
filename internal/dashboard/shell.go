@@ -7,13 +7,13 @@ import "html/template"
 // .Profiles (the shell's page, and topBar embedded in the other views). Nothing in it is inline.
 const siteHeader = `<header class="topbar"><div class="wrap bar">
 <span class="brand">cirak</span>
-<nav aria-label="Main"><ul>
+<nav aria-label="{{t .Lang "frame.main"}}"><ul>
 {{range .Places}}<li><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a></li>
 {{end}}</ul></nav>
-{{if .AllProjects}}<a class="quiet" href="/projects">All projects</a>
+{{if .AllProjects}}<a class="quiet" href="/projects">{{t .Lang "frame.allProjects"}}</a>
 {{end}}{{with .DiskBadge}}<span class="{{.Class}} tok-row" title="{{.Title}}">{{.Text}}</span>
 {{end}}{{with .TopBadge}}{{if .Soon}}<span class="{{.Class}} tok-row" title="{{.Title}}">{{.Text}}</span>
-{{end}}{{end}}{{with .Operator}}<a class="who" href="/account" aria-label="Your account, {{.}}"><span class="who-name">{{.}}</span><span class="who-sq" aria-hidden="true">{{$.Initials}}</span></a>
+{{end}}{{end}}{{with .Operator}}<a class="who" href="/account" aria-label="{{t $.Lang "frame.account" .}}"><span class="who-name">{{.}}</span><span class="who-sq" aria-hidden="true">{{$.Initials}}</span></a>
 {{end}}</div></header>
 `
 
@@ -25,8 +25,8 @@ const siteHeader = `<header class="topbar"><div class="wrap bar">
 //
 // The session detail and the audit page keep their S0 content inside the shell until slices S2 and S3
 // redesign them; the headings, captions and column scopes already follow A1.5.
-var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"chipClass": chipClass, "redactionLine": func() string { return redactionLine }}).Parse(`<!doctype html>
-<html lang="en">
+var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(template.FuncMap{"chipClass": chipClass, "redactionLine": func() string { return redactionLine }}).Parse(`<!doctype html>
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -34,11 +34,12 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{if .OverviewPage}}<meta http-equiv="refresh" content="60">
 {{end}}<meta name="description" content="The sessions, executions and audit trail of this Cirak instance.">
 <link rel="stylesheet" href="/dashboard.css">
-<script src="/theme.js"></script>
+<script src="/theme.js"></script>{{with .Words}}
+<script type="application/json" id="i18n-words">{{.}}</script>{{end}}
 </head>
 <body>
-<a class="skip" href="#content">Skip to content</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{if .Poll}} data-poll="{{.Poll}}"{{if .PollHarness}} data-harness="{{.PollHarness}}" data-session="{{.PollID}}" data-sig="{{.Sig}}"{{end}}{{end}}>
+<a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}{{if .Poll}} data-poll="{{.Poll}}"{{if .PollHarness}} data-harness="{{.PollHarness}}" data-session="{{.PollID}}" data-sig="{{.Sig}}"{{end}}{{end}}>
 <p class="banner" id="stale" role="status" hidden></p>
 {{if .ListPage}}<section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Sessions</h1>
@@ -89,25 +90,25 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 {{if .OverviewPage}}{{if .Home.Quiet}}<section aria-labelledby="h-main" class="cards home home--quiet"><div class="hq"><div class="hq-left">
 <h1 id="h-main">{{.Home.Heading}}</h1>
 {{with .Home.Status}}<p class="home-status label{{if $.Home.StatusWarn}} home-status--warn{{end}}">{{.}}</p>
-{{end}}{{with .Home.Say}}<section class="home-say" aria-labelledby="h-say"><h2 id="h-say" class="home-say-h">Start something from Chat</h2><p class="home-say-text">“{{.}}”</p><button class="btn" type="button" id="copy" data-copy="{{.}}" hidden>Copy this sentence</button></section>
+{{end}}{{with .Home.Say}}<section class="home-say" aria-labelledby="h-say"><h2 id="h-say" class="home-say-h">{{t $.Lang "home.say.h"}}</h2><p class="home-say-text">“{{.}}”</p><button class="btn" type="button" id="copy" data-copy="{{.}}" hidden>{{t $.Lang "home.say.copy"}}</button></section>
 {{end}}{{with .Home.NoAgents}}<p class="label home-none">{{.}}</p>{{end}}</div>
-{{if or .Home.Working .Home.Last .Home.Ready}}<div class="hq-right">{{if .Home.Working}}<section aria-labelledby="h-working"><h2 id="h-working" class="home-h">Working now</h2><ul class="hrows">
+{{if or .Home.Working .Home.Last .Home.Ready}}<div class="hq-right">{{if .Home.Working}}<section aria-labelledby="h-working"><h2 id="h-working" class="home-h">{{t $.Lang "home.working"}}</h2><ul class="hrows">
 {{range .Home.Working}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span><span class="hrow-quiet">{{.Quiet}}</span></span>{{if .When}}<span class="hrow-when">{{.When}}</span>{{end}}</a></li>
-{{end}}</ul></section>{{end}}{{if .Home.Last}}<section aria-labelledby="h-last"><h2 id="h-last" class="home-h">Finished last</h2><ul class="hrows">
+{{end}}</ul></section>{{end}}{{if .Home.Last}}<section aria-labelledby="h-last"><h2 id="h-last" class="home-h">{{t $.Lang "home.finishedLast"}}</h2><ul class="hrows">
 {{range .Home.Last}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span><span class="hrow-quiet">{{.Quiet}}</span></span><time class="hrow-when" datetime="{{.WhenISO}}" data-loc="day">{{.When}}</time></a></li>
-{{end}}</ul></section>{{end}}{{if .Home.Ready}}<section aria-labelledby="h-ready"><h2 id="h-ready" class="home-h">Ready to go on</h2><ul class="hrows">
+{{end}}</ul></section>{{end}}{{if .Home.Ready}}<section aria-labelledby="h-ready"><h2 id="h-ready" class="home-h">{{t $.Lang "home.ready"}}</h2><ul class="hrows">
 {{range .Home.Ready}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span><span class="hrow-quiet">{{.Quiet}}</span></span><span class="hrow-when">{{.When}}</span></a></li>
-{{end}}</ul>{{if .Home.ReadyMore}}<p class="label home-more">{{.Home.ReadyMore}} more are ready.</p>{{end}}</section>{{end}}</div>{{end}}</div>
+{{end}}</ul>{{with .Home.ReadyMoreText}}<p class="label home-more">{{.}}</p>{{end}}</section>{{end}}</div>{{end}}</div>
 {{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
 {{end}}</section>{{else}}<section aria-labelledby="h-main" class="cards home{{if and .Home.Needs (or .Home.Working .Home.Finished)}} home--two{{end}}">
-<h1 id="h-main">{{with .Home.Heading}}{{.}}{{else}}Overview{{end}}</h1>
+<h1 id="h-main">{{with .Home.Heading}}{{.}}{{else}}{{t .Lang "home.overview"}}{{end}}</h1>
 {{if .Home.Any}}<div class="home-grid{{if and .Home.Needs (or .Home.Working .Home.Finished)}} home-grid--two{{end}}">
-{{if .Home.Needs}}<div class="home-main"><ul class="needs" aria-label="What waits for you">
-{{range .Home.Needs}}<li class="need">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div class="need-body"><h2 class="need-title">{{.Title}}</h2><p class="need-sub">{{.Sub}}</p>{{if .Merge}}<p class="need-acts"><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Merge.Project}}" data-request="{{.Merge.Request}}" hidden>Merge</button> <a class="btn" href="{{.Merge.SeeHref}}" rel="noopener noreferrer">See {{.Merge.FilesText}}</a></p>{{template "mergeQuiet" .Merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{else if .Link}}<p class="need-acts"><a class="btn btn--primary" href="{{.Href}}">{{.Link}}</a></p>{{end}}</div></li>
+{{if .Home.Needs}}<div class="home-main"><ul class="needs" aria-label="{{t .Lang "home.needs.aria"}}">
+{{range .Home.Needs}}<li class="need">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div class="need-body"><h2 class="need-title">{{.Title}}</h2><p class="need-sub">{{.Sub}}</p>{{if .Merge}}<p class="need-acts"><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Merge.Project}}" data-request="{{.Merge.Request}}" hidden>{{t $.Lang "home.merge"}}</button> <a class="btn" href="{{.Merge.SeeHref}}" rel="noopener noreferrer">{{t $.Lang "home.merge.see" .Merge.FilesText}}</a></p>{{template "mergeQuiet" .Merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{else if .Link}}<p class="need-acts"><a class="btn btn--primary" href="{{.Href}}">{{.Link}}</a></p>{{end}}</div></li>
 {{end}}</ul>{{with $.Home.More}}<p class="label">{{.}}</p>{{end}}</div>{{end}}
-{{if or .Home.Working .Home.Finished}}<div class="home-side">{{if .Home.Working}}<section aria-labelledby="h-working"><h2 id="h-working" class="home-h">Working now</h2><ul class="hrows">
+{{if or .Home.Working .Home.Finished}}<div class="home-side">{{if .Home.Working}}<section aria-labelledby="h-working"><h2 id="h-working" class="home-h">{{t $.Lang "home.working"}}</h2><ul class="hrows">
 {{range .Home.Working}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span><span class="hrow-quiet">{{.Quiet}}</span></span>{{if .When}}<span class="hrow-when">{{.When}}</span>{{end}}</a></li>
-{{end}}</ul></section>{{end}}{{if and .Home.Finished (not .Home.Quiet)}}<section aria-labelledby="h-finished"><h2 id="h-finished" class="home-h">Finished today</h2><ul class="hrows">
+{{end}}</ul></section>{{end}}{{if and .Home.Finished (not .Home.Quiet)}}<section aria-labelledby="h-finished"><h2 id="h-finished" class="home-h">{{t $.Lang "home.finishedToday"}}</h2><ul class="hrows">
 {{range .Home.Finished}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span><span class="hrow-quiet">{{.Quiet}}</span></span><time class="hrow-when" datetime="{{.WhenISO}}" data-loc="t">{{.When}}</time></a></li>
 {{end}}</ul></section>{{end}}</div>{{end}}
 </div>{{end}}
@@ -420,7 +421,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"ch
 </div>
 </section>{{end}}
 {{if .SessionsFoot}}<p class="foot label" id="sessions-foot"><a href="/sessions">All sessions</a> <a href="/executions">Executions</a> <a href="/audit">Audit</a></p>
-{{end}}</main>
+{{end}}</main>` + sideClose + `
 {{range .Scripts}}<script src="{{.}}"></script>
 {{end}}</body>
 </html>

@@ -82,8 +82,8 @@ type workerAddJobView struct {
 	GitHubURL, ClaudeCommand                 string
 }
 
-var workerAddTemplate = template.Must(template.New("wadd").Parse(`<!doctype html>
-<html lang="en">
+var workerAddTemplate = template.Must(template.New("wadd").Funcs(langFuncs).Parse(`<!doctype html>
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -93,8 +93,8 @@ var workerAddTemplate = template.Must(template.New("wadd").Parse(`<!doctype html
 <script src="/theme.js"></script>
 </head>
 <body>
-<a class="skip" href="#content">Skip to content</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+<a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Add a worker</h1>
 <div class="card">
@@ -128,7 +128,7 @@ var workerAddTemplate = template.Must(template.New("wadd").Parse(`<!doctype html
 {{end}}{{end}}
 </div>
 </section>
-</main>
+</main>` + sideClose + `
 <script src="/` + scriptCore + `"></script>
 {{if .Enabled}}<script src="/` + scriptExtensions + `"></script>
 {{end}}</body>
@@ -138,7 +138,7 @@ var workerAddTemplate = template.Must(template.New("wadd").Parse(`<!doctype html
 // workerAddHandler serves GET /workers/add and GET /workers/add/{name}.
 func (d *dash) workerAddHandler(name string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		v := workerAddView{Title: "Add a worker - Cirak", topBar: d.topBarFor(r.Context(), ""), GenericURL: genericTokenURL}
+		v := workerAddView{Title: "Add a worker - Cirak", topBar: d.topBarIn(r.Context(), "", workerAddPath), GenericURL: genericTokenURL}
 		status := http.StatusOK
 		if d.workerAdd == nil {
 			v.Note = "Adding a worker from the console is not enabled on this Bridge."

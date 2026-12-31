@@ -239,7 +239,7 @@ func (d *dash) signinHandler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		tb := d.topBarFor(r.Context(), "signin")
+		tb := d.topBarIn(r.Context(), "signin", signinRoute)
 		status := http.StatusOK
 		m, err := d.signin.LoginPage(r.Context())
 		if err != nil {
@@ -259,8 +259,8 @@ func (d *dash) signinHandler() http.Handler {
 	})
 }
 
-var signinTemplate = template.Must(template.New("signin").Parse(`<!doctype html>
-<html lang="en">
+var signinTemplate = template.Must(template.New("signin").Funcs(langFuncs).Parse(`<!doctype html>
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -269,8 +269,8 @@ var signinTemplate = template.Must(template.New("signin").Parse(`<!doctype html>
 <script src="/theme.js"></script>
 </head>
 <body>
-<a class="skip" href="#content">Skip to content</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+<a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Sign-in</h1>
 <div class="card" id="si-guard">
@@ -352,7 +352,7 @@ var signinTemplate = template.Must(template.New("signin").Parse(`<!doctype html>
 {{if .FormOn}}<p class="label" id="si-result" role="status" aria-live="polite"></p>
 <noscript><p class="label">The buttons need the page script.</p></noscript>
 {{end}}{{end}}</section>
-</main>
+</main>` + sideClose + `
 {{if .Script}}<script src="/` + scriptSignin + `"></script>
 {{end}}</body>
 </html>`))

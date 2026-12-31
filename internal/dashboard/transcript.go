@@ -76,7 +76,7 @@ type TranscriptRun struct {
 	State       string // the turn_end state word; "" while the turn has no turn_end
 	Started     time.Time
 	Ended       time.Time // zero while the turn has no turn_end
-	CostUSD     float64   // 0: not reported
+	CostUSD     float64   // the run's OWN spend (RUN-COST, D229); 0: not known (not reported, or no total before it to subtract)
 	Denials     int       // permission_denials, the COUNT (the entry shape is UNVERIFIED in T0)
 	Prompt      string
 	// Bootstrap is set by the Source on the create bootstrap: the first run of the whole history, whose prompt is the fixed bootstrap prompt (never set on a partial read).
@@ -141,6 +141,8 @@ type TranscriptModel struct {
 	WorkerProfile, Sandbox, CLIVersion string
 	// UnattributedEdits are Edit and Write calls of the main thread whose input could not be read at all (cut at the store's bound), so they have no path to count under.
 	UnattributedEdits int
+	// SessionCostUSD is the session's spend so far (the last total the CLI reported); 0: none reported. The runs' own costs do not add up to it when a run's is not known.
+	SessionCostUSD float64
 }
 
 // TailEntry is one record of the D70 tail as ReadTail gives it. The page re-cleans, re-redacts and re-caps Text, shows a tool_use by Tool only and a tool_result without text;
@@ -520,7 +522,7 @@ func (d *dash) transcriptView(m TranscriptModel, harness, id string, only int, f
 		}
 	}
 	d.filterControls(v, base, only, f)
-	v.Strip = runStripOf(runs, offset)
+	v.Strip = runStripOf(runs, offset, m.SessionCostUSD)
 	var g olderBuilder
 	for i, r := range runs {
 		n := offset + i + 1
@@ -945,7 +947,7 @@ func (d *dash) terminalTailView(v *trView, m TranscriptModel) *trView {
 // runStripOf draws the run strip of the page (ADR-041 T2, wired by task #1455): one StripRun per run read, numbered as the page numbers them (offset keeps the source's numbers),
 // the cost totalled over the runs that reported one, tokens never given (T0 observed none). Kinds: a run that ended on a denial is denied; a completed run is done; the create
 // bootstrap (the run the Source marks, always the first) is bootstrap; every other state, and a run with no end, is unresolved.
-func runStripOf(runs []TranscriptRun, offset int) template.HTML {
+func runStripOf(runs []TranscriptRun, offset int, session float64) template.HTML {
 	var in []StripRun
 	var total float64
 	for i, r := range runs {
@@ -965,6 +967,9 @@ func runStripOf(runs []TranscriptRun, offset int) template.HTML {
 			total += r.CostUSD
 		}
 		in = append(in, sr)
+	}
+	if session > 0 { // RUN-COST (D229): the total is the session's spend so far, not the runs' own costs added (a run whose own cost is not known has none to add)
+		total = session
 	}
 	var t StripTotals
 	if total > 0 {

@@ -23,6 +23,15 @@ type PublishPage struct {
 	Problem         bool // the state could not be read: the card says so and offers no switch
 }
 
+// ReadKeyPage (CLONE-KEY, D210) is what the console tells of the key for reading private projects; nil where this Bridge cannot take one. It carries no value, only the state.
+type ReadKeyPage struct {
+	Set      bool
+	Expires  string // YYYY-MM-DD, "" when none is recorded
+	Expired  bool
+	Unusable bool // a file is there but the Bridge will not use it: setting it again writes it afresh
+	FormOn   bool // the form's POST can work: the projects socket is on and this process writes the registry
+}
+
 // ProjectPublish is one project's publishing state; nil on a Bridge without publishing.
 type ProjectPublish struct {
 	On        bool
@@ -32,6 +41,35 @@ type ProjectPublish struct {
 	// Merge (MRG-2) is "ask" when the project's merging from Chat is set to ask me each time ("" is off), MergeMethod its method, and Asks its last requests (the pending ones first).
 	Merge, MergeMethod string
 	Asks               []ProjectMergeAsk
+	// PROJECT-KEY (#2717, D211): the key this project publishes with. OwnKey is the choice of a key of its own (false: the common key); OwnKeyState is that key's state (never its value).
+	OwnKey      bool
+	OwnKeyState ProjectKeyState
+}
+
+// ProjectKeyState is what the page may say of a project's own key: never the value, never a path.
+type ProjectKeyState struct {
+	Set      bool
+	Repo     string // "<org>/<repo>" the key was set for
+	Expires  string // YYYY-MM-DD, "" when none is recorded
+	Expired  bool
+	Unusable bool // a file is there but the Bridge will not use it (its owner, mode or a link, or no record): saving the key again writes it afresh
+}
+
+// ProjectKeyWord says in one sentence which key a project publishes with, and "Own key, works until ..." for the list. remote is the project's repository now: a key set for another one is not used.
+func ProjectKeyWord(own bool, k ProjectKeyState, remote string) (sentence, short string) {
+	switch {
+	case !own:
+		return "This project publishes with the common key.", ""
+	case !k.Set && !k.Unusable:
+		return "This project has chosen a key of its own and has none: nothing is published for it until you add one or choose the common key. The common key is not used instead.", "Own key, none yet"
+	case k.Unusable:
+		return "This project's own key cannot be used (its file is not as the Bridge writes it): nothing is published for it. Saving the key again writes it afresh. The common key is not used instead.", "Own key, not usable"
+	case k.Expired:
+		return "This project's own key stopped working on " + pubDate(k.Expires) + ": nothing is published for it until you add a new one or choose the common key.", "Own key, expired"
+	case k.Repo != "" && !strings.EqualFold(k.Repo, remote):
+		return "This project's own key was made for another repository: nothing is published for it. Add a key for " + capText(remote, 60) + ".", "Own key, for another repository"
+	}
+	return "This project publishes with its own key, which works until " + pubDate(k.Expires) + ".", "Own key, works until " + pubDate(k.Expires)
 }
 
 // PublishedRow is one line of the last publishes.
@@ -44,21 +82,12 @@ type PublishedRow struct {
 const (
 	pubSaidText = "Publishing lets Chat publish an agent's branch to the project's own GitHub repository, as a branch the Bridge names itself (<type>/cirak-<workspace>, as <type>/cirak-<workspace>-<agent> when the workspace has several agents), and open a draft pull request for it when Chat asks; never main, never by force, and the merge stays yours. " +
 		"A pushed branch runs the repository's CI before a person has read it: a repository whose CI holds secrets needs an environment with required reviewers at GitHub first. A public repository needs its own explicit yes, project by project."
-	pubTokenText = "The publishing token is its own entry and never a profile's login. Paste a fine-grained token scoped to ONE repository, with Contents and Pull requests read and write and nothing else, and say when it expires. The value is never shown again, logged or sent back; the Bridge keeps it in its own file."
 	pubGuardText = "A program that runs agents may run as the same user as this Bridge, and then it can read the token file. Switching on is allowed only when BOTH of these are true. The Bridge cannot check either of them. " +
 		"An agent that reads the token can still write the other branches of that one repository."
+	pubKeyHint    = "A key of its own is a fine-grained token made for this one project's repository, and reaches nothing else. The common key stays as it is, and a project that has chosen its own never falls back to it."
 	pubForgetText = "Forget this branch: the Bridge stops calling the branch its own. The branch on GitHub is not touched; delete it at GitHub yourself if you mean to publish under that name again, or the Bridge refuses the name."
 	pubPublicText = "This repository is public, or I do not know: publish to it anyway. (A branch is read by everyone the moment it is pushed.)"
 )
-
-type pubListView struct {
-	Intro, TokenIntro, GuardText string
-	StateText, TokenText         string
-	On, SameUser, ShowGuard      bool
-	TokenSet                     bool
-	FormOn                       bool
-	Problem                      bool
-}
 
 type pubOneView struct {
 	Intro, ForgetText, PublicText string
@@ -69,6 +98,16 @@ type pubOneView struct {
 	FormOn                        bool
 	OperatorOn                    bool
 	Merge                         *pubMergeView // MRG-2: merging from Chat; nil where publishing is off for the project
+	Key                           *pubKeyView   // PROJECT-KEY: the key section; nil where its form is not on
+}
+
+// pubKeyView is the key section of one project's Publishing card.
+type pubKeyView struct {
+	Project        string
+	Sentence, Hint string
+	Own            bool
+	NeedKey        bool // own is chosen: the form of the key is shown
+	Set            bool // a key file is there: the button that removes it is shown
 }
 
 type pubRowView struct {
@@ -78,43 +117,16 @@ type pubRowView struct {
 	Pending                        bool
 }
 
-func pubListViewOf(p *PublishPage, formOn bool) *pubListView {
-	if p == nil {
-		return nil
-	}
-	v := &pubListView{Intro: pubSaidText, TokenIntro: pubTokenText, GuardText: pubGuardText, On: p.OperatorOn, SameUser: p.SameUser, TokenSet: p.TokenSet, FormOn: formOn && !p.Problem, Problem: p.Problem}
-	v.ShowGuard = p.SameUser && !p.OperatorOn
-	switch {
-	case p.Problem:
-		v.StateText = "The state of publishing could not be read just now. Nothing was changed."
-	case p.OperatorOn:
-		v.StateText = "Publishing is switched on for this Bridge. Each project has its own switch, off until you turn it on."
-	default:
-		v.StateText = "Publishing is switched off for this Bridge."
-	}
-	switch {
-	case p.TokenNotRegular:
-		v.TokenText = "Something that is not a plain file (a link, a directory) is where the token file belongs. The Bridge never writes through it: remove it on the host, then save the token here."
-	case p.TokenUnusable:
-		v.TokenText = "A token file is there but the Bridge will not use it (its owner, its permissions or a link are not as they must be). Save the token again below: that writes the file afresh."
-	case p.TokenSet && p.TokenExpired:
-		v.TokenText = "A token is set and it expired on " + capText(p.TokenExpires, 10) + ": GitHub no longer accepts it. Replace it."
-	case p.TokenSet && p.TokenExpires != "":
-		v.TokenText = "A token is set; it expires on " + capText(p.TokenExpires, 10) + "."
-	case p.TokenSet:
-		v.TokenText = "A token is set; no expiry was said."
-	default:
-		v.TokenText = "Not set up yet: no token is set. Enter it below (it is written, never shown); nothing can be published until you do."
-	}
-	return v
-}
-
-func pubOneViewOf(project string, p *ProjectPublish, op *PublishPage, formOn bool) *pubOneView {
+func pubOneViewOf(project, remote string, p *ProjectPublish, op *PublishPage, formOn bool) *pubOneView {
 	if p == nil || op == nil {
 		return nil
 	}
 	v := &pubOneView{Intro: pubSaidText, ForgetText: pubForgetText, PublicText: pubPublicText, On: p.On, PublicOK: p.PublicOK, OperatorOn: op.OperatorOn, Problem: p.Problem,
 		FormOn: formOn && !p.Problem && !op.Problem}
+	if v.FormOn {
+		sentence, _ := ProjectKeyWord(p.OwnKey, p.OwnKeyState, remote)
+		v.Key = &pubKeyView{Project: project, Sentence: sentence, Hint: pubKeyHint, Own: p.OwnKey, NeedKey: p.OwnKey, Set: p.OwnKeyState.Set || p.OwnKeyState.Unusable}
+	}
 	v.Merge = pubMergeViewOf(project, p, v.FormOn, time.Now())
 	if v.Merge != nil {
 		v.Merge.PublicOK, v.Merge.ProjectName = p.PublicOK, project
@@ -171,35 +183,6 @@ func init() {
 
 // pubTemplates is parsed into the page template: "pubListCard" and "pubOneCard".
 var pubTemplates = strings.Join([]string{
-	`{{define "pubListCard"}}{{with .Pub}}<div class="card" id="pub-card">
-<h2>Publishing</h2>
-<p class="label">{{.Intro}}</p>
-<p id="pub-state">{{.StateText}}</p>
-<p id="pub-token-state">{{.TokenText}}</p>
-{{if .FormOn}}<form id="pub-token-form" class="pform" action="/publish/token" method="post">
-<fieldset>
-<legend>The publishing token (write-only)</legend>
-<p class="label">{{.TokenIntro}}</p>
-<div class="field"><label for="pub-token">Fine-grained token</label><input id="pub-token" name="value" type="password" autocomplete="off" spellcheck="false" class="input"></div>
-<div class="field"><label for="pub-expires">Expires on (YYYY-MM-DD)</label><input id="pub-expires" name="expires" type="text" inputmode="numeric" placeholder="2027-01-31" autocomplete="off" class="input"></div>
-<p><button class="btn btn--primary" type="submit" id="pub-token-go" hidden>Save the token</button>{{if .TokenSet}} <button class="btn" type="button" id="pub-token-clear" hidden>Remove the token</button>{{end}}</p>
-</fieldset>
-</form>
-<form id="pub-op-form" class="pform" action="/publish/switch" method="post" data-on="{{if .On}}1{{else}}0{{end}}">
-<fieldset>
-<legend>{{if .On}}Publishing is on{{else}}Publishing is off{{end}}</legend>
-{{if .ShowGuard}}<p class="label">{{.GuardText}}</p>
-<div class="field"><label><input id="pub-one-repo" type="checkbox"> The token is a fine-grained token scoped to one repository.</label></div>
-<div class="field"><label><input id="pub-ruleset" type="checkbox"> <code>main</code> of that repository is protected by a ruleset.</label></div>
-{{end}}<p><button class="btn btn--primary" type="submit" id="pub-op-go" hidden>{{if .On}}Switch publishing off{{else}}Switch publishing on{{end}}</button></p>
-</fieldset>
-</form>
-<p class="label" id="pub-result" role="status" aria-live="polite"></p>
-<noscript><p class="label">The forms need the page script.</p></noscript>
-{{else}}<p class="label">{{if .Problem}}Nothing can be changed until the state is readable.{{else}}Changing publishing from the console is not switched on (console.projects_socket).{{end}}</p>
-{{end}}</div>
-{{else}}<div class="card"><h2>Publishing</h2><p class="label">Publishing is not switched on for this Bridge (publish.enabled).</p></div>
-{{end}}{{end}}`,
 	`{{define "pubMergeCard"}}{{with .Merge}}<h3 id="pub-merge-h">Merging pull requests from Chat</h3>
 <p class="label">{{.Setting}}</p>
 {{if .Pending}}<ul class="needs" aria-label="Requests that wait for your yes">
@@ -223,6 +206,24 @@ var pubTemplates = strings.Join([]string{
 {{range .Done}}<li><span class="srow"><span class="sname">{{.Title}}</span><span class="sval">{{.State}}{{if .When}} · <time datetime="{{.WhenISO}}">{{.When}}</time>{{end}}</span></span></li>
 {{end}}</ul>
 {{end}}{{end}}{{end}}`,
+	`{{define "pubKeyCard"}}{{with .Key}}<h3 id="pub-key-h">The key</h3>
+<p class="label" id="pub-key-state">{{.Sentence}}</p>
+<form id="pub-key-form" class="pform" data-project="{{.Project}}" action="/projects/{{.Project}}/publish/key" method="post">
+<fieldset>
+<legend>Which key publishes for this project</legend>
+<div class="field"><label><input id="pub-key-common" type="radio" name="pub-key-use" value="common"{{if not .Own}} checked{{end}}> The common key</label></div>
+<div class="field"><label><input id="pub-key-own" type="radio" name="pub-key-use" value="own"{{if .Own}} checked{{end}}> A key of this project's own</label></div>
+<p class="label">{{.Hint}}</p>
+</fieldset>
+{{if .NeedKey}}<fieldset>
+<legend>This project's own key</legend>
+<div class="field"><label for="pub-key-value">Key (shown once, never again)</label> <input id="pub-key-value" class="input" type="password" autocomplete="off" spellcheck="false" maxlength="300"></div>
+<div class="field"><label for="pub-key-expires">Works until</label> <input id="pub-key-expires" class="input" type="date" autocomplete="off"></div>
+<p><button class="btn btn--primary" type="submit" id="pub-key-go" hidden>Save the key</button>{{if .Set}} <button class="btn" type="button" id="pub-key-clear" hidden>Remove the key</button>{{end}}</p>
+</fieldset>
+{{end}}<p class="label" id="pub-key-result" role="status" aria-live="polite"></p>
+</form>
+{{end}}{{end}}`,
 	`{{define "pubOneCard"}}{{with .OnePub}}<div class="card" id="pub-card">
 <h2>Publishing</h2>
 <p id="pub-state">{{.StateText}}</p>
@@ -235,7 +236,7 @@ var pubTemplates = strings.Join([]string{
 </fieldset>
 </form>
 {{else}}<p class="label">{{if .Problem}}Nothing can be changed until the state is readable.{{else}}Changing publishing from the console is not switched on (console.projects_socket).{{end}}</p>
-{{end}}{{template "pubMergeCard" .}}<h3>Last publishes</h3>
+{{end}}{{template "pubKeyCard" .}}{{template "pubMergeCard" .}}<h3>Last publishes</h3>
 {{if .Problem}}<p class="label">The record of this project's publications could not be read just now.</p>
 {{else if .Rows}}<ul class="prows" aria-label="Last publishes">
 {{range $i, $r := .Rows}}<li class="prow"><span class="prow-top"><span class="sname">{{$r.Agent}} in {{$r.Workspace}}</span><span class="sval">{{if $r.WhenISO}}<time datetime="{{$r.WhenISO}}" data-loc="dt">{{$r.When}}</time>{{else}}{{$r.When}}{{end}}</span></span>

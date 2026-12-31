@@ -87,6 +87,7 @@ type loginPayload struct {
 	PL       string `json:"o,omitempty"` // the operator whose pending link this login is for (FIX-2234)
 	SU       string `json:"u,omitempty"` // the request id a step-up is for (LOGIN-L3): a fresh login on Approve; sealed, so the browser cannot change it
 	SK       string `json:"k,omitempty"` // the hash of the session cookie that asked for the step-up: the callback must come in that browser (LOGIN-L3)
+	R        string `json:"r,omitempty"` // LOGIN-PAGE: the path of this console to go to after the sign-in, of the closed shape (cleanReturn); sealed with the rest, so the browser cannot change it
 }
 
 type oidcSession struct {
@@ -125,6 +126,7 @@ type discoveryDoc struct {
 	JWKSURI               string   `json:"jwks_uri"`
 	Methods               []string `json:"code_challenge_methods_supported"`
 	AuthMethods           []string `json:"token_endpoint_auth_methods_supported"`
+	PromptValues          []string `json:"prompt_values_supported"` // LOGIN-PAGE: whether the provider is said to know prompt=select_account
 }
 
 func newOIDCLogin(o OIDCOptions) (*oidcLogin, error) {
@@ -304,7 +306,26 @@ func (l *oidcLogin) beginStepUp(ctx context.Context, req string, sess [32]byte) 
 	return l.beginWith(ctx, loginPayload{SU: req, SK: hex.EncodeToString(sess[:])}, true)
 }
 
+// beginSignIn starts a sign-in that returns to ret (a path of the closed shape) and, when another is set, asks the provider to let the person choose an account again (LOGIN-PAGE).
+func (l *oidcLogin) beginSignIn(ctx context.Context, ret string, another bool) (authURL, cookie string, err error) {
+	return l.beginPrompt(ctx, loginPayload{R: cleanReturn(ret)}, false, another)
+}
+
 func (l *oidcLogin) beginWith(ctx context.Context, p loginPayload, fresh bool) (authURL, cookie string, err error) {
+	return l.beginPrompt(ctx, p, fresh, false)
+}
+
+// promptFor is the prompt value that makes a provider ask for the account again: select_account where the provider says it knows it, login where it does not say.
+func promptFor(d *discoveryDoc) string {
+	for _, v := range d.PromptValues {
+		if v == "select_account" {
+			return v
+		}
+	}
+	return "login"
+}
+
+func (l *oidcLogin) beginPrompt(ctx context.Context, p loginPayload, fresh, another bool) (authURL, cookie string, err error) {
 	d, err := l.discovery(ctx)
 	if err != nil {
 		return "", "", err
@@ -320,6 +341,8 @@ func (l *oidcLogin) beginWith(ctx context.Context, p loginPayload, fresh bool) (
 	if fresh { // the provider is asked to authenticate again, and the gate checks auth_time itself on return
 		q.Set("prompt", "login")
 		q.Set("max_age", "0")
+	} else if another { // LOGIN-PAGE: "Use another account"; no max_age, the gate's own checks stand
+		q.Set("prompt", promptFor(d))
 	}
 	u, _ := url.Parse(d.AuthorizationEndpoint)
 	if u.RawQuery != "" {
@@ -437,40 +460,40 @@ func reasonOf(err error, def string) string {
 }
 
 // finish completes a login: the state is used once, the code is exchanged, the ID token is checked and the identity is looked up. It returns the session id and the operator label, or the reason.
-func (l *oidcLogin) finish(ctx context.Context, p loginPayload, code string) (sid, operator, reason string) {
+func (l *oidcLogin) finish(ctx context.Context, p loginPayload, code string) (sid, operator, reason, who string) {
 	now := l.now()
 	d, err := l.discovery(ctx)
 	if err != nil {
-		return "", "", reasonOf(err, reasonDown)
+		return "", "", reasonOf(err, reasonDown), ""
 	}
 	idToken, reason := l.exchange(ctx, d, code, p.Verifier)
 	if reason != "" {
-		return "", "", reason
+		return "", "", reason, ""
 	}
 	sub, cl, reason := l.checkTokenClaims(ctx, d, idToken, p.Nonce, now)
 	if reason != "" {
-		return "", "", reason
+		return "", "", reason, ""
 	}
 	if p.SU != "" { // a step-up: the login had to be fresh, by the gate's own check; the callback binds it to the session and the identity (LOGIN-L3)
 		if !freshLogin(cl, now) || !loginAfter(cl, time.Unix(0, p.Made)) { // fresh, and made after the step-up began: a provider that ignores prompt=login gives a login of 50 seconds ago
-			return "", "", reasonStepStale
+			return "", "", reasonStepStale, ""
 		}
-		return "", sub, ""
+		return "", sub, "", ""
 	}
 	if p.Link { // a link: the login had to be fresh, and the subject must be nobody's yet; it is added, no session is made (LOGIN-L2b-2)
 		if !freshLogin(cl, now) {
-			return "", "", reasonStale
+			return "", "", reasonStale, ""
 		}
-		return "", sub, "" // the subject goes back in the operator's place: the callback holds it as a pending link, it adds nothing
+		return "", sub, "", "" // the subject goes back in the operator's place: the callback holds it as a pending link, it adds nothing
 	}
 	if p.Test { // a test: the subject must be one of the identities, and what is recorded is the passed test; no session is made
 		if l.o.State == nil || l.o.State.Tested(sub) != nil {
-			return "", "", reasonIdentity
+			return "", "", reasonIdentity, ""
 		}
-		return "", "", ""
+		return "", "", "", ""
 	}
 	if !l.signIn() { // the provider was turned off or reset since this login began
-		return "", "", reasonOff
+		return "", "", reasonOff, ""
 	}
 	op := ""
 	for _, id := range l.identities() {
@@ -483,7 +506,7 @@ func (l *oidcLogin) finish(ctx context.Context, p loginPayload, code string) (si
 		}
 	}
 	if op == "" {
-		return "", "", reasonIdentity
+		return "", "", reasonIdentity, accountLabel(cl) // LOGIN-PAGE: shown on the page that says this account cannot come in, never used to decide
 	}
 	sid = randomText(32)
 	key := sha256.Sum256([]byte(sid))
@@ -505,7 +528,7 @@ func (l *oidcLogin) finish(ctx context.Context, p loginPayload, code string) (si
 	}
 	l.sessions[key] = oidcSession{operator: op, sub: sub, epoch: l.epoch(), expires: now.Add(l.ttl)}
 	l.mu.Unlock()
-	return sid, op, ""
+	return sid, op, "", ""
 }
 
 func (l *oidcLogin) exchange(ctx context.Context, d *discoveryDoc, code, verifier string) (string, string) {
@@ -840,6 +863,7 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 		}
 		l.end(r)
 		clearCookie(w, sessionCookie)
+		http.SetCookie(w, &http.Cookie{Name: outCookie, Value: "1", Path: "/", MaxAge: outTTL, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode}) // LOGIN-PAGE: the next /login shows its page once
 		g.journal(Access{Route: loginLogout, Outcome: "logout", Via: "oidc"})
 		// D165: the console's session ends, the provider's stays open, and the page says so in one plain sentence. The provider's end-session endpoint is never called (a test pins that).
 		setSecurityHeaders(w.Header())
@@ -849,6 +873,7 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 	case loginStart, loginTest, loginLink:
 		test, link := r.URL.Path == loginTest, r.URL.Path == loginLink
 		linkOp := ""
+		ret, another := "/", false // LOGIN-PAGE: where a plain sign-in goes back to, and whether the person asked to choose another account
 		if test || link {
 			// the test is opened by one ticket a shell asked for (`cirak console login test`), in the query, exactly once; the route reads no proxy identity (it is outside forward-auth)
 			q := r.URL.Query()
@@ -864,17 +889,26 @@ func (g *Gate) serveLogin(w http.ResponseWriter, r *http.Request, peer string) {
 				return
 			}
 		} else {
-			if r.URL.RawQuery != "" {
+			rr, fl, okq := returnOnly(r.URL.RawQuery, "another") // LOGIN-PAGE: the query is the return address and the one flag another, nothing else
+			if !okq {
 				g.refuse(w, peer, http.StatusNotFound, "path", false, t)
 				return
 			}
+			ret, another = rr, fl["another"] == "1"
 			if !l.signIn() { // the provider is not on: the start does not exist for anybody
 				g.journal(Access{Route: loginStart, Outcome: "refused", Reason: reasonOff, Via: "oidc"})
 				g.refuse(w, peer, http.StatusNotFound, "path", false, t)
 				return
 			}
 		}
-		authURL, sealed, err := l.begin(r.Context(), test, link, linkOp)
+		var authURL, sealed string
+		var err error
+		if test || link {
+			authURL, sealed, err = l.begin(r.Context(), test, link, linkOp)
+		} else {
+			authURL, sealed, err = l.beginSignIn(r.Context(), ret, another)
+			clearCookie(w, outCookie) // the person asked to sign in: the page after a sign-out has done its work
+		}
 		if err != nil {
 			reason := reasonOf(err, reasonDown)
 			g.journal(Access{Route: loginStart, Outcome: "failed", Reason: reason, Via: "oidc"})
@@ -958,12 +992,16 @@ func (g *Gate) serveCallback(w http.ResponseWriter, r *http.Request, peer string
 		fail(http.StatusForbidden, reasonProvider)
 		return
 	}
-	sid, op, reason := l.finish(r.Context(), p, code)
+	sid, op, reason, who := l.finish(r.Context(), p, code)
 	if reason == reasonBusy {
 		l.release(p.ID) // nothing was exchanged: the person may reload the callback, the cookie stays
 		g.journal(Access{Route: loginCallback, Outcome: "failed", Reason: reasonBusy, Via: "oidc"})
 		setSecurityHeaders(w.Header())
 		tryAgain(w)
+		return
+	}
+	if reason == reasonIdentity && !p.Test && !p.Link && p.SU == "" { // LOGIN-PAGE: a plain sign-in of an account that is not in the list: the page that says so (403), not a bare sentence
+		g.cannotComeIn(w, r, who)
 		return
 	}
 	if reason != "" {
@@ -1003,7 +1041,7 @@ func (g *Gate) serveCallback(w http.ResponseWriter, r *http.Request, peer string
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: sid, Path: "/", MaxAge: int(l.ttl / time.Second), Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	g.journal(Access{Operator: op, Route: loginCallback, Outcome: "login", Via: "oidc"})
-	http.Redirect(w, r, "/", http.StatusFound)
+	http.Redirect(w, r, cleanReturn(p.R), http.StatusFound) // LOGIN-PAGE: a path of this console of the closed shape, from the sealed state, "/" otherwise
 }
 
 type stepKey struct {
@@ -1129,3 +1167,14 @@ func callbackWords(reason string) string {
 // logoutSentence is the page after signing out of the provider login (D165, task #2329): the console's session has ended, the provider's session stays open, and signing in again may ask for no
 // password. It is fixed text; the console does not call the provider's end-session endpoint.
 const logoutSentence = "You are signed out of the console, but your session at the provider stays open, so signing in again may ask for no password: sign out at the provider too if this is not your own computer."
+
+// cannotComeIn answers a plain sign-in whose account is not in the list (LOGIN-PAGE): no session, the state cookie cleared, the journal line and the counter of the sign-in as before, and the
+// page that names the account at the provider and offers another. Nothing says who may sign in.
+func (g *Gate) cannotComeIn(w http.ResponseWriter, r *http.Request, who string) {
+	clearCookie(w, stateCookie)
+	if g.observe != nil {
+		g.observe("login_" + reasonIdentity)
+	}
+	g.journal(Access{Route: loginCallback, Outcome: "refused", Reason: reasonIdentity, Via: "oidc"})
+	g.renderNo(w, r, who)
+}

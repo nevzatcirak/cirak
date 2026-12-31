@@ -1,0 +1,39 @@
+package console
+
+import "testing"
+
+// ARCHIVE-DELETE (task #2723, D214): POST /archived/{id}/delete is proxied to the workspaces socket only, with the canonical body {"confirm":"<the archive's id>"}, and audited.
+func TestTheArchivedDeleteTemplateReachesOnlyTheWorkspacesSocketAndIsAudited(t *testing.T) {
+	rig := newWsGate(t, true)
+	const id = "0123456789ab"
+	p := "/archived/" + id + "/delete"
+	if w := serve(rig.g, wreq(p, ` { "confirm" : "`+id+`" } `)); w.Code != 200 {
+		t.Fatalf("delete: %d %s", w.Code, w.Body.String())
+	}
+	if rig.others() != 0 || rig.wsp.count() != 1 || rig.wsp.calls[0].URL.Path != p || rig.wsp.bodies[0] != `{"confirm":"`+id+`"}` {
+		t.Fatalf("calls: other %d workspaces %d bodies %v", rig.others(), rig.wsp.count(), rig.wsp.bodies)
+	}
+	if len(rig.audit) != 1 || rig.audit[0].Event != "archive_delete" || rig.audit[0].Route != "/archived/{id}/delete" || rig.audit[0].Action != "archive_delete" || rig.audit[0].Outcome != "accepted" || rig.audit[0].Operator != testUser {
+		t.Errorf("audit %+v", rig.audit)
+	}
+	for name, c := range map[string]struct{ path, body string }{
+		"no confirmation": {p, `{}`},
+		"another id":      {p, `{"confirm":"ba9876543210"}`},
+		"a field":         {p, `{"confirm":"` + id + `","x":1}`},
+		"a short id":      {"/archived/0123456789a/delete", `{"confirm":"0123456789a"}`},
+		"a capital id":    {"/archived/0123456789AB/delete", `{"confirm":"0123456789AB"}`},
+		"a workspace id":  {"/archived/" + wsGateA + "/delete", `{"confirm":"` + wsGateA + `"}`},
+		"a sub-path":      {p + "/x", `{"confirm":"` + id + `"}`},
+		"another verb":    {"/archived/" + id + "/download", `{"confirm":"` + id + `"}`},
+		"no verb":         {"/archived/" + id, `{"confirm":"` + id + `"}`},
+		"a query":         {p + "?x=1", `{"confirm":"` + id + `"}`},
+	} {
+		rig := newWsGate(t, true)
+		if w := serve(rig.g, wreq(c.path, c.body)); w.Code == 200 || rig.wsp.count() != 0 || rig.others() != 0 {
+			t.Errorf("%s: %d, socket calls %d", name, w.Code, rig.wsp.count())
+		}
+	}
+	if w := serve(newWsGate(t, false).g, wreq(p, `{"confirm":"`+id+`"}`)); w.Code == 200 {
+		t.Error("without the workspaces socket the delete answered 200")
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"embed"
 	"fmt"
 	"github.com/nevzatcirak/cirak/internal/access"
+	"github.com/nevzatcirak/cirak/internal/i18n"
 	"github.com/nevzatcirak/cirak/internal/owner"
 	"net"
 	"net/http"
@@ -14,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-ask.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg
+//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-ask.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/dashboard-remove.js assets/dashboard-publish-key.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg
 var assets embed.FS
 
 // The script files (ADR-023 A1.6, D34): a shared core that every page loads and one script per page kind, loaded
@@ -47,6 +48,9 @@ const (
 	// It has a cap of its own (8 KiB, maxPublishBytes in the tests) outside the D94 sum, and a page loads it only when a form or button of the card is there (the write surface on, publishing
 	// configured). No existing script's cap is changed.
 	scriptPublish = "dashboard-publish.js"
+	// scriptPublishKey (PROJECT-KEY, #2717) is the script of the key section of one project's Publishing card: the choice of the key, the project's own key and its removal. One POST each, textContent
+	// only, a cap of its own (4 KiB, outside the D94 sum); a page loads it only when the section's form is on it.
+	scriptPublishKey = "dashboard-publish-key.js"
 	// scriptSignin is the script of the Sign-in page (LOGIN-L2b-page, D161): the test, on, off, link, confirm and unlink buttons. It has a cap of its own (8 KiB, maxSigninBytes in the tests)
 	// outside the D94 sum, and the page loads it only when the buttons are there (the login socket on). No existing script's cap is changed.
 	scriptSignin = "dashboard-signin.js"
@@ -60,6 +64,11 @@ const (
 	scriptMerge = "dashboard-merge.js"
 	// scriptAsk (CONFIRM-IN-PAGE, task #2751, D219 (7)) is the question beside a button that needs one: window.cirakAsk, used by the profile, workspace and Start/Stop scripts instead of a browser window. A cap of its own (2 KiB), outside the D94 sum.
 	scriptAsk = "dashboard-ask.js"
+	// scriptArchived is the script of the archive page's Delete button (ARCHIVE-DELETE, #2723): one POST, textContent only, a cap of its own (4 KiB, outside the D94 sum).
+	scriptArchived = "dashboard-archived.js"
+	// scriptRemove (PROJECT-REMOVE, D219 (8)) is the script of the page that takes a project off the list: one POST of `{}`, textContent only. A cap of its own (4 KiB, maxRemoveBytes in the tests)
+	// outside the D94 sum; the page loads it only when its button is there.
+	scriptRemove = "dashboard-remove.js"
 )
 
 // scriptFiles lists the four dashboard*.js scripts, in the order a page loads them at the end of its body.
@@ -67,7 +76,7 @@ var scriptFiles = []string{scriptCore, scriptList, scriptDetail, scriptAudit}
 
 // allScripts is every script the server serves: the four above, then theme.js. Every route, every cap and every
 // scan of the scripts runs over this one table.
-var allScripts = append(append([]string{}, scriptFiles...), scriptTheme, scriptExtensions, scriptTranscript, scriptProfiles, scriptConnections, scriptWorkspaces, scriptProjects, scriptWsActions, scriptPublish, scriptSignin, scriptAgents, scriptTime, scriptMerge, scriptAsk)
+var allScripts = append(append([]string{}, scriptFiles...), scriptTheme, scriptExtensions, scriptTranscript, scriptProfiles, scriptConnections, scriptWorkspaces, scriptProjects, scriptWsActions, scriptPublish, scriptSignin, scriptAgents, scriptTime, scriptMerge, scriptArchived, scriptRemove, scriptPublishKey, scriptAsk)
 
 // contentSecurityPolicy is the ADR-023 section 3 policy, verbatim.
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
@@ -102,6 +111,28 @@ func withOperator(ctx context.Context, operator string) context.Context {
 func operatorFrom(ctx context.Context) string {
 	v, _ := ctx.Value(operatorKey{}).(string)
 	return v
+}
+
+// langHeader is the gate's one word for the page's language (LANG-1): "en" or "tr". The gate alone reads the cookie and Accept-Language and writes it; here it is only read, and a value
+// that is not exactly on the closed list is English.
+const langHeader = "X-Cirak-Lang"
+
+type langKey struct{}
+
+func withLang(ctx context.Context, tag string) context.Context {
+	l := i18n.EN
+	if i18n.Known(tag) {
+		l = i18n.Lang(tag)
+	}
+	return context.WithValue(ctx, langKey{}, l)
+}
+
+// langFrom is the language of the request, English where none was set.
+func langFrom(ctx context.Context) i18n.Lang {
+	if l, ok := ctx.Value(langKey{}).(i18n.Lang); ok {
+		return l
+	}
+	return i18n.EN
 }
 
 // requestBound is the per-request context bound of ADR-023 section 4.
@@ -180,6 +211,10 @@ type Options struct {
 	History HistorySource
 	// Signin is the read-only reader of the Sign-in page (LOGIN-L2b-page). Nil: the route answers 404 and the menu has no entry. It carries no write method.
 	Signin LoginPageSource
+	// SettingsList is the read-only list of the settings that can be changed without a second yes (SETTINGS-S4). Nil: the route answers 404. It carries no write method.
+	SettingsList SettingsListSource
+	// Archives is the read-only reader of the archived agents and their download (ARCHIVE-DOWNLOAD, D213). Nil: the routes answer 404. It carries no write method.
+	Archives ArchivesSource
 	// Machines is the read-only reader of the machine pages (CONSOLE-MACHINES; the second-machine slice fills it). Nil: both routes answer 404 and Settings has no Machines row. It carries no write method.
 	Machines MachinesSource
 	// WorkerAdd is the read-only reader of the add-worker page (D91, task #1448). Nil: the page says it is not enabled. It carries no write method.
@@ -207,12 +242,19 @@ func routes(src Source, opts Options) []Route {
 		{Path: profilesRoute, Methods: getHead, Handler: d.profilesHandler(false), Data: true},
 		{Path: profilesPrefix, Methods: getHead, Handler: d.profilesHandler(true), Prefix: true, Data: true},
 		{Path: settingsRoute, Methods: getHead, Handler: d.settingsHandler(), Data: true},
+		{Path: settingsKeysRoute, Methods: getHead, Handler: d.settingsKeysHandler(), Data: true},
 		{Path: accountRoute, Methods: getHead, Handler: d.accountHandler(), Data: true},
-		{Path: publishingRoute, Methods: getHead, Handler: d.publishingHandler(), Data: true},
+		{Path: publishingRoute, Methods: getHead, Handler: d.publishingPageHandler("list"), Data: true},
+		{Path: publishingKeyRoute, Methods: getHead, Handler: d.publishingPageHandler("key"), Data: true},
+		{Path: publishingReadKeyRoute, Methods: getHead, Handler: d.publishingPageHandler("readkey"), Data: true},
+		{Path: publishingOnRoute, Methods: getHead, Handler: d.publishingPageHandler("on"), Data: true},
+		{Path: publishingPublicRoute, Methods: getHead, Handler: d.publishingPageHandler("public"), Data: true},
 		{Path: projectsRoute, Methods: getHead, Handler: d.projectsHandler(false), Data: true},
 		{Path: projectsPrefix, Methods: getHead, Handler: d.projectsHandler(true), Prefix: true, Data: true},
 		{Path: workspacesRoute, Methods: getHead, Handler: d.workspacesHandler(false), Data: true},
 		{Path: signinRoute, Methods: getHead, Handler: d.signinHandler(), Data: true},
+		{Path: archivedRoute, Methods: getHead, Handler: d.archivedListHandler(), Data: true},
+		{Path: archivedPrefix, Methods: getHead, Handler: d.archivedHandler(), Prefix: true, Data: true},
 		{Path: machinesRoute, Methods: getHead, Handler: d.machinesHandler(false), Data: true},
 		{Path: machinesPrefix, Methods: getHead, Handler: d.machinesHandler(true), Prefix: true, Data: true},
 		{Path: workspacesPrefix, Methods: getHead, Handler: d.workspacesHandler(true), Prefix: true, Data: true},
@@ -331,6 +373,8 @@ func NewHandlerOptions(src Source, allowedHosts []string, opts Options) http.Han
 		ctx, cancel := context.WithTimeout(r.Context(), requestBound)
 		defer cancel()
 		ctx = withOperator(ctx, r.Header.Get(operatorHeader))
+		ctx = withLang(ctx, r.Header.Get(langHeader))
+		w.Header().Add("Vary", "Accept-Language, Cookie")         // a page depends on the language the gate chose from them; Cache-Control: no-store stays
 		ctx = access.WithPerson(ctx, personOf(operatorFrom(ctx))) // ADR-044 P1: the person is decided once, here; the Source below filters by it
 		// D17 Q7: archived sessions are hidden by default, with a filter. The filter is exactly
 		// "archived=1", read here once for every data route; it only asks a Source to include
