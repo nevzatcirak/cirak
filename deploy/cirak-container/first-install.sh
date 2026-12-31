@@ -3,7 +3,9 @@
 #
 # The way with workspaces as ONE script, for a Debian or Ubuntu host with Docker Engine 26 or later and `docker compose`. It prepares what the README's three commands leave to you when you want
 # workspaces: a rootless Docker daemon of its own user with its socket in a directory that holds nothing else, the state tree (owner, mode and the daemon user's access), the templates file, `.env`,
-# and then it starts the two compose files. It downloads NOTHING and runs no downloaded text: you have the compose files and this script from the repository already, and you can read it first.
+# Cirak's parts for the agents (the wrapper and the agent, never Claude Code), and then it starts the two compose files. This script downloads NOTHING and runs no downloaded text: you have the compose files and this script from the
+# repository already, and you can read it first. The one thing that is fetched is the parts: the PINNED Bridge image you name runs `cirak workspace apps build --without-claude` for ITS OWN release (the tag
+# its `cirak version` says), and that command downloads the parts and checks the release's signature and checksum before it writes a byte (there is no mode that skips the signature).
 #
 #   sh is not enough, bash is: bash first-install.sh --image NAME@sha256:... --workspace-image NAME@sha256:... --orgs ORG[,ORG] --name NAME [--dry-run] [--yes]
 #   bash first-install.sh undo
@@ -21,6 +23,7 @@ set -eu
 DIR="$PWD"
 DATA=/var/lib/cirak-data
 DUSER=cirakws
+APPS="" # the parts' directory; empty is ${DATA}-parts/apps, set after the arguments
 IMAGE="" WSIMAGE="" ORGS="" NAME="" DRY=0 YES=0 CMD=run
 
 while [ $# -gt 0 ]; do
@@ -30,6 +33,7 @@ while [ $# -gt 0 ]; do
 	--yes) YES=1 ;;
 	--dir) DIR="$2"; shift ;;
 	--data) DATA="$2"; shift ;;
+	--apps) APPS="$2"; shift ;;
 	--image) IMAGE="$2"; shift ;;
 	--workspace-image) WSIMAGE="$2"; shift ;;
 	--orgs) ORGS="$2"; shift ;;
@@ -54,6 +58,13 @@ clean_path() { # clean_path <name> <value>
 }
 clean_path --dir "$DIR"
 clean_path --data "$DATA"
+[ -n "$APPS" ] || APPS="${DATA}-parts/apps" # DOCKER-8-2 (D240): Cirak's parts, in a directory of their own: the Bridge refuses one inside, or above, the state tree
+clean_path --apps "$APPS"
+# the Bridge knows the parts of an EARLIER release by their name, `apps` or `apps-<release>`, next to each other in one directory (ADR-038 A15): so a workspace made under them is brought forward by an upgrade
+valid '^apps(-[A-Za-z0-9][A-Za-z0-9._-]{0,40})?$' "${APPS##*/}" || die "--apps must be named apps or apps-<release> (the Bridge knows the parts of an earlier release by that name)"
+APPSROOT="${APPS%/*}"
+case "$APPS/" in "$DATA"/* ) die "--apps must be outside --data: the Bridge refuses a parts directory inside the state tree" ;; esac
+case "$DATA/" in "$APPS"/* ) die "--apps must not be above --data: the Bridge refuses a parts directory above the state tree" ;; esac
 # a system directory is nobody's to give: the tree gets an ACL entry and a record, and --dir gets files (FIX-2672, R-DOCKER6-D P3-2)
 not_system_dir() { # not_system_dir <name> <value>
 	case "$2" in
@@ -63,6 +74,8 @@ not_system_dir() { # not_system_dir <name> <value>
 }
 not_system_dir --dir "$DIR"
 not_system_dir --data "$DATA"
+not_system_dir --apps "$APPS"
+[ "$APPSROOT" != "$DATA" ] || die "--apps must be outside --data: the Bridge refuses a parts directory inside the state tree"
 valid '^[a-z_][a-z0-9_-]{0,31}$' "$DUSER" || die "--daemon-user must be a plain user name (lower-case letters, digits, _ and -)"
 [ "$DUSER" != root ] || die "--daemon-user must not be root"
 if duid="$(id -u "$DUSER" 2>/dev/null)" && [ "$duid" -lt 1000 ]; then die "--daemon-user $DUSER is a system account (uid $duid): give a user of its own"; fi
@@ -91,7 +104,7 @@ if [ "$CMD" = undo ]; then
 	while read -r kind value extra || [ -n "$kind" ]; do
 		[ -z "$extra" ] || die "refused: $RECORD has a line with more than a kind and a path; nothing was changed"
 		case "$kind $value" in
-		"file $DIR/.env" | "file $DIR/workspaces.json" | "tmpfiles $TMPFILES" | "apparmor $PROFILE" | "tree $DATA" | "user $DUSER") ;;
+		"file $DIR/.env" | "file $DIR/workspaces.json" | "tmpfiles $TMPFILES" | "apparmor $PROFILE" | "tree $DATA" | "tree $APPSROOT" | "parts $APPS" | "user $DUSER") ;;
 		*) die "refused: $RECORD names something this script does not write ($kind $value); it is not trusted and nothing was changed" ;;
 		esac
 		kind="" value="" extra=""
@@ -108,6 +121,9 @@ if [ "$CMD" = undo ]; then
 		file) rm -f -- "$value" 2>/dev/null || sudo rm -f -- "$value" ;;
 		tmpfiles | apparmor) sudo rm -f -- "$value" ;;
 		tree) sudo rmdir -- "$value" 2>/dev/null || say "  left $value: it is not empty" ;;
+		parts) # only the two programs this script put there and the two directories, if they are then empty
+			sudo rm -f -- "$value/bin/cirak-ws-run" "$value/bin/cirak-ws-agent"
+			sudo rmdir -- "$value/bin" "$value" 2>/dev/null || say "  left $value: it holds something this script did not put there" ;;
 		user)
 			sudo loginctl disable-linger "$value" || true
 			if uid="$(id -u "$value" 2>/dev/null)"; then sudo systemctl stop "user@$uid.service" || true; fi
@@ -141,7 +157,7 @@ dv="$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
 docker compose version >/dev/null 2>&1 || die "docker compose is needed"
 
 # ---- what is already there
-NEED_PKG=0 NEED_USER=0 NEED_PROFILE=0 NEED_LINGER=0 NEED_TMPFILES=0 NEED_DAEMON=0 NEED_TREE=0 NEED_TPL=0 NEED_ENV=0
+NEED_PKG=0 NEED_USER=0 NEED_PROFILE=0 NEED_LINGER=0 NEED_TMPFILES=0 NEED_DAEMON=0 NEED_TREE=0 NEED_TPL=0 NEED_ENV=0 NEED_APPS=0
 dpkg-query -W -f='${Status}\n' docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl >/dev/null 2>&1 || NEED_PKG=1
 have_user || NEED_USER=1
 case "$OSID" in
@@ -153,6 +169,7 @@ loginctl show-user "$DUSER" -p Linger 2>/dev/null | grep -q 'Linger=yes' || NEED
 [ -e "$TMPFILES" ] || NEED_TMPFILES=1
 sudo test -S "$SOCKDIR/docker.sock" 2>/dev/null || NEED_DAEMON=1
 [ -d "$DATA" ] || NEED_TREE=1
+[ -e "$APPS" ] || NEED_APPS=1
 [ -e "$DIR/workspaces.json" ] || NEED_TPL=1
 [ -e "$DIR/.env" ] || NEED_ENV=1
 # what the script would CHANGE that is already there (FIX-2672): an existing daemon.json of the daemon user, and an existing state tree, are named in the plan
@@ -184,6 +201,10 @@ step "$NEED_TREE" "make the state tree $DATA: owned by 65532 (the Bridge), mode 
 if [ "$NEED_TREE" = 0 ]; then
 	say "  - put an ACL entry for $DUSER on the EXISTING directory $DATA (an execute entry; its owner and mode are not changed)"
 fi
+if [ "$NEED_TPL" = 1 ] && [ "$NEED_APPS" = 0 ]; then
+	say "  - the template names the pin of the EXISTING parts directory $APPS (read by the pinned image: \`cirak workspace apps pin\`); the directory is not changed"
+fi
+step "$NEED_APPS" "build Cirak's parts for the agents into $APPS (the directory $APPSROOT is made if it is not there; owned by 65532, mode 0755): the pinned Bridge image runs \`cirak workspace apps build --without-claude\` for its own release, which downloads the parts and verifies the signature and checksum first; Claude Code is NOT in them" "the parts directory $APPS"
 step "$NEED_TPL" "write the templates file $DIR/workspaces.json (one template, your workspace image), owned by 65532, mode 0600" "the templates file"
 step "$NEED_ENV" "write $DIR/.env from .env.example with your values (no secret is in it)" ".env"
 say "  - run: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d"
@@ -195,6 +216,42 @@ ask || { say "Nothing was changed."; exit 1; }
 as_user() { sudo -u "$DUSER" env "XDG_RUNTIME_DIR=/run/user/$DUID" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$DUID/bus" "$@"; }
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+
+# DOCKER-8-2 (D240): Cirak's parts, FIRST: nothing of the system has been changed yet, so a release that cannot be fetched or verified stops the script with the host as it was. The pinned Bridge image builds them for its own release (it says which: `cirak version`), in a directory of ours that it may write, and the pin it prints is the one
+# the template will carry. A directory that is already there is not touched; only its pin is read, by the same image, when the template has to name it. Every output of the image goes to a file and is
+# read with bash's own `[[ =~ ]]`: nothing of it is ever pasted into a command.
+PIN=""
+read_pin() { # read_pin <file>: the last line that is exactly a sha256 pin
+	local line
+	PIN=""
+	while read -r line || [ -n "$line" ]; do
+		if [[ $line =~ ^sha256:[0-9a-f]{64}$ ]]; then PIN="$line"; fi
+	done < "$1"
+}
+if [ "$NEED_APPS" = 1 ]; then
+	docker run --rm "$IMAGE" version > "$tmp/version.out"
+	TAG=""
+	read -r _ TAG _ < "$tmp/version.out" || true
+	[[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || die "the image says its version is not a release tag ($TAG): the parts cannot be fetched for it. Build them yourself (cirak workspace apps build --without-claude --out $APPS ...) and run this again"
+	docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp -v "$tmp:/out" "$IMAGE" workspace apps build --out /out/apps --without-claude --from-release "$TAG" > "$tmp/build.out"
+	read_pin "$tmp/build.out"
+	[ -n "$PIN" ] || die "the build of the parts printed no pin: nothing was installed"
+	BUILT="$PIN"
+	if [ ! -d "$APPSROOT" ]; then # the directory the parts of every release sit in: made only when it is not there, and recorded
+		sudo install -d -o 65532 -g 65532 -m 0755 "$APPSROOT"
+		record "tree $APPSROOT"
+	fi
+	sudo install -d -o 65532 -g 65532 -m 0755 "$APPS" "$APPS/bin"
+	record "parts $APPS"
+	sudo install -o 65532 -g 65532 -m 0755 "$tmp/apps/bin/cirak-ws-run" "$APPS/bin/cirak-ws-run"
+	sudo install -o 65532 -g 65532 -m 0755 "$tmp/apps/bin/cirak-ws-agent" "$APPS/bin/cirak-ws-agent"
+fi
+if [ "$NEED_APPS" = 1 ] || [ "$NEED_TPL" = 1 ]; then
+	docker run --rm -v "$APPS:$APPS:ro" "$IMAGE" workspace apps pin "$APPS" > "$tmp/pin.out"
+	read_pin "$tmp/pin.out"
+	[ -n "$PIN" ] || die "the pin of $APPS could not be read: look at what is in it"
+	if [ "$NEED_APPS" = 1 ] && [ "$PIN" != "$BUILT" ]; then die "the parts in $APPS are not what was built (the pin there is $PIN, the build said $BUILT): remove $APPS and run this again"; fi
+fi
 
 if [ "$NEED_PKG" = 1 ]; then
 	sudo apt-get update -qq
@@ -246,17 +303,17 @@ if [ "$NEED_TREE" = 1 ]; then
 fi
 sudo setfacl -m "u:$DUID:x" "$DATA"
 if [ "$NEED_TPL" = 1 ]; then
-	printf '{"formatVersion":1,"templates":{"default":{"image":"%s","harnesses":["opencode"],"cpus":1,"memory_mib":2048,"pids":512,"disk_gib":5,"egress":[]}}}\n' "$WSIMAGE" > "$tmp/workspaces.json"
+	printf '{"formatVersion":2,"templates":{"default":{"version":1,"image":"%s","harnesses":["opencode"],"limits":{"cpus":1,"memory_mib":2048,"pids":512,"disk_gib":5},"egress":[],"apps":{"agent":true,"volume":"%s"}}}}\n' "$WSIMAGE" "$PIN" > "$tmp/workspaces.json"
 	sudo install -o 65532 -g 65532 -m 0600 "$tmp/workspaces.json" "$DIR/workspaces.json"
 	record "file $DIR/workspaces.json"
 fi
 if [ "$NEED_ENV" = 1 ]; then
 	# the values reach awk through the environment (ENVIRON), never through its program text, and awk does not interpret what it reads from there
 	FI_CIRAK_IMAGE="$IMAGE" FI_CIRAK_PRINCIPAL="$NAME" FI_CIRAK_REMOTE_ALLOW="$ORGS" FI_CIRAK_DATA="$DATA" FI_CIRAK_WS_SOCKET_DIR="$SOCKDIR" FI_CIRAK_WS_SOCKET_GID="$DGID" \
-		FI_CIRAK_WORKSPACES_FILE="$DIR/workspaces.json" FI_CIRAK_DAEMON_UID="$DUID" awk '
+		FI_CIRAK_WORKSPACES_FILE="$DIR/workspaces.json" FI_CIRAK_DAEMON_UID="$DUID" FI_CIRAK_APPS="$APPS" awk '
 		BEGIN {
 			n = split("CIRAK_IMAGE CIRAK_PRINCIPAL CIRAK_REMOTE_ALLOW CIRAK_DATA CIRAK_WS_SOCKET_DIR CIRAK_WS_SOCKET_GID", set, " ")
-			m = split("CIRAK_WORKSPACES_FILE CIRAK_DAEMON_UID", unc, " ")
+			m = split("CIRAK_WORKSPACES_FILE CIRAK_DAEMON_UID CIRAK_APPS", unc, " ")
 		}
 		{
 			out = $0
@@ -266,7 +323,7 @@ if [ "$NEED_ENV" = 1 ]; then
 		}' "$DIR/.env.example" > "$DIR/.env"
 	record "file $DIR/.env"
 else
-	say ".env is already there and is left as it is: check that it names $DUSER's uid ($DUID) and group ($DGID), $SOCKDIR and $DATA"
+	say ".env is already there and is left as it is: check that it names $DUSER's uid ($DUID) and group ($DGID), $SOCKDIR, $DATA and the parts directory CIRAK_APPS=$APPS"
 fi
 cd "$DIR"
 docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d
