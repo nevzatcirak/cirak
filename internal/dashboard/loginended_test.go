@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // LOGIN-ENDED (#2951): Home says a Claude login that ended, once for each login and not once for each agent, in the page's language.
@@ -72,5 +73,23 @@ func TestHomeSaysNothingOfLoginsWhereNoneEndedAndIgnoresAWordItDoesNotKnow(t *te
 		if !strings.Contains(b, "Nothing waits for you") {
 			t.Errorf("%s: Home does not say that nothing waits", name)
 		}
+	}
+}
+
+// A login that ended stands every agent of it still, so it is first among the things that wait; the count is of both, and the cap of the list is kept.
+func TestAnEndedLoginIsFirstAmongTheNeedsAndCountedWithThem(t *testing.T) {
+	d := &dash{logins: fakeLogins{"host"}}
+	rows := []sessionRow{{State: "waiting_for_permission", Title: "Fix it", Href: "/session/a"}, {State: "waiting_for_input", Title: "Ask me", Href: "/session/b"}}
+	h := d.buildHome(context.Background(), rows, time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC), homeQuery{})
+	if len(h.Needs) != 3 || h.Needs[0].Title != "The Claude login has ended" || h.Heading != "Three things wait for you" {
+		t.Fatalf("needs %d, first %q, heading %q", len(h.Needs), h.Needs[0].Title, h.Heading)
+	}
+	many := make([]sessionRow, 0, 12)
+	for i := 0; i < 12; i++ {
+		many = append(many, sessionRow{State: "waiting_for_permission", Title: "x", Href: "/session/c"})
+	}
+	h = d.buildHome(context.Background(), many, time.Now(), homeQuery{})
+	if len(h.Needs) != maxHomeNeeds || h.Needs[0].Title != "The Claude login has ended" || h.Heading != "13 things wait for you" || h.More == "" {
+		t.Errorf("a long list: %d needs, first %q, heading %q, more %q", len(h.Needs), h.Needs[0].Title, h.Heading, h.More)
 	}
 }

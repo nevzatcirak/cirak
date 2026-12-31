@@ -61,10 +61,11 @@ func TestTheVerdictSaysTheLoginEndedOnlyForTheCLIsOwnShapes(t *testing.T) {
 		code   int
 		want   bool
 	}{
-		"the result's 401":                          {nil, resultJSON(map[string]any{"is_error": true, "subtype": "error_during_execution", "api_error_status": 401}), 1, true},
-		"the CLI's sentence":                        {nil, resultJSON(map[string]any{"is_error": true, "result": "Please run /login"}), 1, true},
-		"an assistant error then a result":          {[]string{assistantJSON(map[string]any{"error": "authentication_failed"})}, resultJSON(map[string]any{"is_error": true}), 1, true},
-		"the same sentence, not an error":           {nil, resultJSON(map[string]any{"result": "Please run /login"}), 0, false},
+		"the result's 401":                        {nil, resultJSON(map[string]any{"is_error": true, "subtype": "error_during_execution", "api_error_status": 401}), 1, true},
+		"the CLI's sentence":                      {nil, resultJSON(map[string]any{"is_error": true, "result": "Please run /login"}), 1, true},
+		"an assistant error then a result":        {[]string{assistantJSON(map[string]any{"error": "authentication_failed"})}, resultJSON(map[string]any{"is_error": true}), 1, true},
+		"the same sentence, not an error":         {nil, resultJSON(map[string]any{"result": "Please run /login"}), 0, false},
+		"the same sentence, not an error, exit 1": {nil, resultJSON(map[string]any{"result": "Please run /login"}), 1, false},
 		"a 403":                                     {nil, resultJSON(map[string]any{"is_error": true, "api_error_status": 403}), 1, false},
 		"an agent's assistant text":                 {[]string{assistantJSON(map[string]any{"message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Please run /login"}}}})}, resultJSON(map[string]any{"is_error": true}), 1, false},
 		"an assistant error of another word":        {[]string{assistantJSON(map[string]any{"error": "rate_limit"})}, resultJSON(map[string]any{"is_error": true}), 1, false},

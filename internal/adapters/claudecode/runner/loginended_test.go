@@ -155,3 +155,28 @@ func TestALoginThatEndsAgainIsRefusedAgain(t *testing.T) {
 		t.Error("a nil record remembers something")
 	}
 }
+
+// The login of a run is one word for the credentials it uses, never the agent.
+func TestTheLoginOfARunIsTheCredentialsItUses(t *testing.T) {
+	for name, tc := range map[string]struct {
+		r    *run
+		want string
+	}{
+		"a host run":      {&run{}, claudecode.LoginHost},
+		"a worker run":    {&run{worker: &claudecode.WorkerRun{}}, claudecode.LoginWorker},
+		"a container run": {&run{ctr: &ContainerView{}}, claudecode.LoginContainer},
+		"both":            {&run{ctr: &ContainerView{}, worker: &claudecode.WorkerRun{}}, claudecode.LoginContainer},
+	} {
+		if got := tc.r.loginKey(); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+		for _, ran := range []bool{true, false} {
+			if s := LoginSentence(tc.want, ran); !strings.Contains(s, "the Claude login ended") || strings.Contains(s, "\n") {
+				t.Errorf("%s: sentence %q", name, s)
+			}
+		}
+	}
+	if !strings.Contains(LoginSentence(claudecode.LoginContainer, true), "Connections card") || !strings.Contains(LoginSentence(claudecode.LoginWorker, true), "`cirak worker`") || !strings.Contains(LoginSentence(claudecode.LoginHost, true), "/login") {
+		t.Error("a login's sentence does not say where to sign in")
+	}
+}
