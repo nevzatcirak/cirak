@@ -53,6 +53,15 @@ func snapshot(v Execution) Execution {
 		v.Unresolved = &u
 	}
 	v.Liveness = copyLiveness(v.Liveness)
+	if v.CostUSDRun != nil {
+		c := *v.CostUSDRun
+		v.CostUSDRun = &c
+	}
+	if v.Record != nil {
+		r := *v.Record
+		r.Missing = append([]string(nil), r.Missing...)
+		v.Record = &r
+	}
 	v.PermissionRejection = copyRejection(v.PermissionRejection)
 	// ADR-024 S1: present only while waiting for permission; any other state,
 	// including a stale value, reports neither field.

@@ -18,6 +18,7 @@ var liveSocketKeys = []string{
 	console.EnvExtensionsSocket,
 	console.EnvProfilesSocket,
 	console.EnvWorkspacesSocket,
+	console.EnvSettingsSocket,
 	console.EnvLoginSocket,
 	console.EnvWorkersSocket,
 	envMachinesPairSocket, // FIX-2308 (review #2347 P2-1): the machines' pair socket of PR #2308, opened through admin.Listen
