@@ -761,6 +761,7 @@
  "skeys.on": "On",
  "skeys.off": "Off",
  "skeys.unset": "Not set",
+ "skeys.unset.default": "Not set ({0}, built in)",
  "skeys.oneperline": "One per line.",
  "skeys.toolong": "Longer than the {0} characters this page can take: change it in the settings file.",
  "skeys.src.default": "Cirak's default",

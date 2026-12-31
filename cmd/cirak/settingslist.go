@@ -26,6 +26,9 @@ func settingsListSource() dashboard.SettingsListSource {
 		var out []dashboard.SettingsRow
 		for _, r := range settingsChanger.List() {
 			row := dashboard.SettingsRow{Key: r.Key, Value: r.Value, Source: r.Source, State: r.State}
+			if k, ok := settingsKeyOf(r.Key); ok && !k.Secret {
+				row.Default = k.Default // "Not set" says what then applies (LIVE-EYES-31 item 5)
+			}
 			if k, ok := settingsKeyOf(r.Key); ok && !k.Secret && !k.URL && settingsChanger.Eff != nil { // SETTINGS-S5: the Change's field starts with the whole value (the list shows it cut)
 				row.Kind = settingsKinds[k.Kind]
 				full := settingsChanger.Eff(k.Env)

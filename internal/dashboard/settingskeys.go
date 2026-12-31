@@ -25,6 +25,7 @@ const settingsKeysRoute = "/settings/keys"
 type SettingsRow struct {
 	Key, Value, Source, State string
 	Kind, Field               string
+	Default                   string // what applies when it is not set, where the program knows it (a non-secret key's documented default); "" when it does not
 	Items                     []string
 }
 
@@ -143,6 +144,15 @@ func settingsShown(l i18n.Lang, r SettingsRow) string {
 		v = strings.Join(r.Items, ", ")
 	}
 	if v == "" {
+		if d := r.Default; d != "" {
+			switch {
+			case r.Kind == "bool" && d == "1":
+				d = l.T("skeys.on")
+			case r.Kind == "bool" && d == "0":
+				d = l.T("skeys.off")
+			}
+			return l.T("skeys.unset.default", capText(d, 80))
+		}
 		return l.T("skeys.unset")
 	}
 	return capText(v, 120)
@@ -230,10 +240,11 @@ var settingsKeysTemplate = template.Must(template.New("settingskeys").Funcs(lang
 <p class="back"><a href="/settings">{{t .Lang "skeys.back"}}</a></p>
 <h1 id="h-main">{{t .Lang "skeys.h"}}</h1>
 {{if .Note}}<p class="label">{{.Note}}</p>{{end}}<ul class="srows">{{range .Rows}}<li id="{{.ID}}"><div class="srow"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></div>
-<p class="label snote">{{.State}} <code>{{.Key}}</code></p>
-{{with .TooLong}}<p class="label">{{.}}</p>
+{{if not .Change}}<p class="label snote">{{.State}} <code>{{.Key}}</code></p>
+{{end}}{{with .TooLong}}<p class="label">{{.}}</p>
 {{end}}{{if .Change}}<details class="skc"><summary class="lnk">{{t $.Lang "skeys.change"}}</summary>
 <form class="skform" id="{{.ID}}-form" data-key="{{.Key}}" data-kind="{{.Kind}}">
+<p class="label snote">{{.State}} <code>{{.Key}}</code></p>
 {{with .What}}<p>{{.}}</p>
 {{end}}{{with .Wider}}<p class="label">{{.}}</p>
 {{end}}<p><label for="{{.ID}}-v">{{t $.Lang "skeys.newvalue"}}</label><br>

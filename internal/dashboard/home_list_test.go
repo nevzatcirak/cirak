@@ -349,3 +349,27 @@ func TestTheJobCellOfTheTableNeverShowsAPath(t *testing.T) {
 		}
 	}
 }
+
+// LIVE-EYES-31 item 1 (#3040): at about 1010 px the Project column was so narrow that names broke inside a word while "Its job", "Its work" and "When" stood nearly empty. A project's name is one line (cut with an
+// ellipsis past a bound, the full name in the title), the columns take what their words need, and the kind of work under an agent's name is one line.
+func TestAProjectNameInTheTableNeverBreaksInsideAWord(t *testing.T) {
+	b := hlHandler(hlModel())
+	if !strings.Contains(b, `<td class="ht-proj" title="shop">shop</td>`) {
+		t.Errorf("the project cell carries its full name in the title and its own class")
+	}
+	css := mustAsset(t, "assets/dashboard.css")
+	i := strings.Index(css, "/* HOME-LIST (D234)")
+	j := strings.Index(css, "/* SETTINGS-FRAME")
+	if i < 0 || j < i {
+		t.Fatal("the table's rules are not where they were")
+	}
+	rules := css[i:j]
+	for _, want := range []string{"table-layout: auto", ".ht-proj {", "white-space: nowrap", "text-overflow: ellipsis", "overflow-wrap: normal", ".ht-kind { display: block; white-space: nowrap"} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("the table's rules lack %q", want)
+		}
+	}
+	if strings.Contains(rules, "table-layout: fixed") || strings.Contains(rules, "width: 10%") {
+		t.Error("the columns are fixed percentages again: the Project column cannot take what its names need")
+	}
+}

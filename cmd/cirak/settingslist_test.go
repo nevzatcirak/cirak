@@ -48,5 +48,18 @@ func TestTheDashboardListIsTheRowsOfTheSameChangerAndEmptyWithoutOne(t *testing.
 		if r.State == config.StateChangeable {
 			t.Errorf("without settings.dir nothing is changeable: %+v", r)
 		}
+		// LIVE-EYES-31 item 5 (#3040): a row says what applies when it is not set, from the key's documented default, and never for a secret
+		if k, ok := settingsKeyOf(r.Key); ok && r.Default != k.Default || ok && k.Secret && r.Default != "" {
+			t.Errorf("the default of %s is %q, the key's is %q (secret %v)", r.Key, r.Default, k.Default, k.Secret)
+		}
+	}
+	withDefault := 0
+	for _, r := range rows {
+		if r.Default != "" {
+			withDefault++
+		}
+	}
+	if withDefault == 0 {
+		t.Error("no row carries a default: the page cannot say what applies to a key that is not set")
 	}
 }
