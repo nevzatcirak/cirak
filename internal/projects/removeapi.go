@@ -93,5 +93,5 @@ func (h *consoleHandler) removeProject(ctx context.Context, w http.ResponseWrite
 	}
 	a.Outcome, a.Reason = "removed", kept
 	h.audit(a)
-	h.write(w, http.StatusOK, map[string]any{"project": name, "removed": true, "archive": stamp, "clone_kept": kept})
+	h.write(w, http.StatusOK, map[string]any{"project": name, "removed": true, "archive": stamp, "clone_kept": kept, "key_removed": res.KeyRemoved})
 }

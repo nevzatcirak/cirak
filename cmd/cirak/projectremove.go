@@ -13,6 +13,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
 	"github.com/nevzatcirak/cirak/internal/projects"
+	"github.com/nevzatcirak/cirak/internal/publish"
 	"github.com/nevzatcirak/cirak/internal/workspace/projectarchive"
 	"github.com/nevzatcirak/cirak/internal/workspace/wslife"
 )
@@ -35,6 +36,7 @@ func projectRemover(env func(string) string, pw *projectsWiring, rt *workspaceRu
 		}
 		rm.Archive = projectArchiver(rt.artifactDir, max, time.Now)
 	}
+	rm.ForgetKey = forgetOwnKeyOf(pw.cfg) // PROJECT-KEY (D211): a key of its own does not outlive the project
 	if sw := newPublishSwitches(env, pw.cfg); sw != nil {
 		rm.Forget = func(name string) {
 			if err := sw.ForgetProject(name); err != nil {
@@ -68,5 +70,25 @@ func projectArchiver(dir string, max int64, now func() time.Time) projects.Archi
 			}
 		}
 		return res.Stamp, nil
+	}
+}
+
+// forgetOwnKeyOf removes one project's own publishing key, its record and its choice from the registry directory and says whether there was a key (PROJECT-KEY, D211). It needs no publishing
+// switch to be on: a key that an earlier project of the name left stays bound to its repository, but is never left behind unsaid. A failure is logged and answers "there was one" only when the
+// key's file was there.
+func forgetOwnKeyOf(pcfg *projects.Config) func(string) bool {
+	if pcfg == nil || pcfg.RegistryDir == "" {
+		return nil
+	}
+	sw := publish.NewSwitches(pcfg.RegistryDir, "", false)
+	return func(name string) bool {
+		had, err := sw.ForgetProjectKey(name)
+		if err != nil {
+			log.Printf("project key: the own key of %s could not all be removed", name)
+		}
+		if had {
+			log.Printf("project key: the own key of %s was removed with the project", name)
+		}
+		return had
 	}
 }

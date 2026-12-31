@@ -946,3 +946,28 @@ func TestACheckedOutSubmoduleIsNamedToo(t *testing.T) {
 		t.Fatalf("%v %+v", err, res)
 	}
 }
+
+// FIX-2877-2 (PROJECT-KEY, D211): a removed project leaves no key of its own behind without saying so: ForgetKey runs once the entry is gone (never for a refused removal) and the result says whether
+// there was a key.
+func TestARemovedProjectForgetsItsOwnKeyAndTheResultSaysSo(t *testing.T) {
+	r := newRemoveRig(t)
+	var got []string
+	had := true
+	r.rm.ForgetKey = func(n string) bool {
+		if _, ok := r.h.reg.Get(n); ok {
+			t.Error("the key was forgotten while the entry was still there")
+		}
+		got = append(got, n)
+		return had
+	}
+	r.rm.InUse = func(context.Context, string) ([]string, error) { return []string{"w"}, nil }
+	r.rm.Remove(context.Background(), "shyntr")
+	if len(got) != 0 {
+		t.Error("the key was forgotten for a refused removal")
+	}
+	r.rm.InUse = nil
+	res, err := r.rm.Remove(context.Background(), "shyntr")
+	if err != nil || !reflect.DeepEqual(got, []string{"shyntr"}) || !res.KeyRemoved {
+		t.Fatalf("%v %v %+v", err, got, res)
+	}
+}
