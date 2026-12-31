@@ -117,7 +117,7 @@ func (d *dash) archiveView(ctx context.Context, l i18n.Lang, m ProjectPagesModel
 				if !a.lastRun.IsZero() {
 					worked = dayWord(l, a.lastRun, now)
 				}
-				v.Facts = []archFact{{l.T("arch.project"), project}, {l.T("arch.lastJob"), a.Quiet}, {l.T("arch.worked"), worked}, {l.T("arch.work"), l.Capital(workWords(l, a.work))}}
+				v.Facts = []archFact{{l.T("arch.project"), project}, {l.T("arch.lastJob"), a.Quiet}, {l.T("arch.worked"), worked}, {l.T("arch.work"), l.Capital(agentWorkWords(l, a.work))}}
 				v.Kept, v.Gone = l.T("arch.kept.one"), l.T("arch.gone")
 				r := archRowOf(a, w, l.T("arch.row.job", a.Quiet, worked))
 				v.Rows = []archRow{r}
@@ -146,7 +146,7 @@ func (d *dash) archiveView(ctx context.Context, l i18n.Lang, m ProjectPagesModel
 					continue
 				}
 				r := archRowOf(a, w, l.T("arch.row.job", a.Quiet, dayWord(l, a.lastRun, now)))
-				r.Work = l.T("arch.work.row", workWords(l, a.work))
+				r.Work = l.T("arch.work.row", agentWorkWords(l, a.work))
 				switch {
 				case r.WID != "" && !may: // D235: who may not archive gets no box and no target
 					r.WID, r.Agent = "", ""

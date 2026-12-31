@@ -54,6 +54,9 @@ func publishConfig(env func(string) string, pcfg *projects.Config) publish.Confi
 		MaxObjectBytes:  int64(envInt(env, "CIRAK_PUBLISH_MAX_OBJECT_BYTES", publish.DefaultMaxObjectBytes)),
 		SameUserHarness: sameUserHarness(env), AcceptSameUser: env("CIRAK_PUBLISH_ACCEPT_SAME_USER") == "1",
 		MaxOpenPRs: envInt(env, "CIRAK_PUBLISH_MAX_OPEN_PULL_REQUESTS", publish.DefaultMaxOpenPRs)}
+	if self, err := os.Executable(); err == nil {
+		c.Binary = self // PROJECT-KEY: the helper of a project's own key is this binary
+	}
 	if sw := newPublishSwitches(env, pcfg); sw != nil {
 		c.Switches = sw // PUB-3: both switches off until a person turns them on in the console; a nil store is never stored as a typed nil
 	}
@@ -66,7 +69,9 @@ func newPublishSwitches(env func(string) string, pcfg *projects.Config) *publish
 	if !publishOn(env) || pcfg == nil || pcfg.RegistryDir == "" || env("CIRAK_PUBLISH_CREDENTIAL_FILE") == "" {
 		return nil
 	}
-	return publish.NewSwitches(pcfg.RegistryDir, env("CIRAK_PUBLISH_CREDENTIAL_FILE"), sameUserHarness(env))
+	sw := publish.NewSwitches(pcfg.RegistryDir, env("CIRAK_PUBLISH_CREDENTIAL_FILE"), sameUserHarness(env))
+	sw.AcceptSameUser = env("CIRAK_PUBLISH_ACCEPT_SAME_USER") == "1" // PROJECT-KEY: without it a project's own key is not taken where the agent may read it
+	return sw
 }
 
 // publishAdmin is the console's PublishAdmin over the store; nil (a nil interface, never a typed nil) when there is no store.
@@ -115,6 +120,17 @@ func (a publishAdminAdapter) SetToken(token, expires, operator string) error {
 	return a.sw.SetToken(token, expires, operator)
 }
 func (a publishAdminAdapter) ClearToken(operator string) error { return a.sw.ClearToken(operator) }
+
+// PROJECT-KEY (#2717): the choice of a project's key, and its own key's value and removal (projects.ProjectKeyAdmin).
+func (a publishAdminAdapter) SetKeyChoice(name string, own bool, operator string) error {
+	return a.sw.SetKeyChoice(name, own, operator)
+}
+func (a publishAdminAdapter) SetProjectKey(name, remote, token, expires, operator string) error {
+	return a.sw.SetProjectKey(name, remote, token, expires, operator)
+}
+func (a publishAdminAdapter) ClearProjectKey(name, operator string) error {
+	return a.sw.ClearProjectKey(name, operator)
+}
 func (a publishAdminAdapter) SetOperator(on, one, main bool, operator string) error {
 	return a.sw.SetOperator(on, publish.Statement{OneRepository: one, MainRuleset: main}, operator)
 }
@@ -336,6 +352,36 @@ func (a *publishAdapter) Ready(ctx context.Context, project string) bool {
 	return a.pub.Ready(ctx, publish.Request{Project: project, Remote: rem}) == nil
 }
 
+// publishPageOf is the console's page where a person settles a word of the publisher's gate: the token and Cirak's switch are on Settings > GitHub publishing, the project's switch and its yes to a public
+// repository on the project's page; the operator's own risk (the credential file within an agent's reach) is configuration, no page.
+func publishPageOf(word, project string) string {
+	switch word {
+	case publish.WordNoCredential, publish.WordOff:
+		return "/settings/publishing"
+	case publish.WordProjectOff, publish.WordPublicRepo:
+		return "/projects/" + project
+	}
+	return ""
+}
+
+// PublishWhys is mcp.PublishWhySource: every word that stops a publication of the project now, from the publisher's own gate (Publisher.Whys), with its fixed sentence and the console's page.
+func (a *publishAdapter) PublishWhys(ctx context.Context, project string, cacheOnly bool) ([]mcp.PublishReason, bool, bool) {
+	e, ok := a.reg.Get(project)
+	if !ok {
+		return nil, false, false
+	}
+	rem, err := projects.ParseRemote(e.Remote, a.allow)
+	if err != nil {
+		return nil, false, false
+	}
+	words, unsure := a.pub.Whys(ctx, publish.Request{Project: project, Remote: rem}, cacheOnly)
+	var out []mcp.PublishReason
+	for _, w := range words {
+		out = append(out, mcp.PublishReason{Word: w, Sentence: (&publish.Error{Word: w}).Sentence(), Page: publishPageOf(w, project)})
+	}
+	return out, unsure, true
+}
+
 // publishRequestOf is the publisher's request for the tool's: the names and the type Chat gave, the remote and the workspace's id from the Bridge's own records.
 func publishRequestOf(q mcp.PublishRequest, rem projects.Remote, id workspace.ID) publish.Request {
 	req := publish.Request{Principal: q.Principal, Project: q.Project, Remote: rem, Workspace: q.Workspace, WorkspaceID: id, Agent: q.Agent, Type: q.Type, Key: q.Key}
@@ -345,22 +391,19 @@ func publishRequestOf(q mcp.PublishRequest, rem projects.Remote, id workspace.ID
 	return req
 }
 
-func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp.PublishResult, error) {
-	project, ws := q.Project, q.Workspace
-	fail := func(w string) error {
-		return &mcp.PublishFailure{Word: w, Sentence: (&publish.Error{Word: w}).Sentence()}
-	}
+// resolve is the project's remote from the registry and the workspace's id from the workspace records, as the Bridge knows them: Chat gave names only. The error is the closed word of the refusal.
+func (a *publishAdapter) resolve(ctx context.Context, project, ws string) (projects.Remote, workspace.ID, string) {
 	e, ok := a.reg.Get(project)
 	if !ok {
-		return mcp.PublishResult{}, fail(publish.WordNotFound)
+		return projects.Remote{}, "", publish.WordNotFound
 	}
 	rem, err := projects.ParseRemote(e.Remote, a.allow)
 	if err != nil {
-		return mcp.PublishResult{}, fail(publish.WordBadBundle)
+		return projects.Remote{}, "", publish.WordBadBundle
 	}
 	recs, err := a.recs(ctx)
 	if err != nil {
-		return mcp.PublishResult{}, fail(publish.WordUnreachable)
+		return projects.Remote{}, "", publish.WordUnreachable
 	}
 	var id workspace.ID
 	gone := false
@@ -377,15 +420,26 @@ func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp
 	}
 	if id == "" {
 		if gone {
-			return mcp.PublishResult{}, fail(publish.WordWorkspaceGone)
+			return projects.Remote{}, "", publish.WordWorkspaceGone
 		}
-		return mcp.PublishResult{}, fail(publish.WordNotFound)
+		return projects.Remote{}, "", publish.WordNotFound
+	}
+	return rem, id, ""
+}
+
+func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp.PublishResult, error) {
+	fail := func(w string) error {
+		return &mcp.PublishFailure{Word: w, Sentence: (&publish.Error{Word: w}).Sentence()}
+	}
+	rem, id, word := a.resolve(ctx, q.Project, q.Workspace)
+	if word != "" {
+		return mcp.PublishResult{}, fail(word)
 	}
 	res, perr := a.pub.Publish(ctx, publishRequestOf(q, rem, id))
 	if perr != nil {
 		return mcp.PublishResult{}, fail(perr.Word)
 	}
-	out := mcp.PublishResult{Branch: res.Branch, Base: res.Base, Tip: res.Tip, Commits: res.Commits, Bytes: res.Bytes, Replayed: res.Replayed}
+	out := mcp.PublishResult{Branch: res.Branch, Base: res.Base, Tip: res.Tip, Commits: res.Commits, Bytes: res.Bytes, Replayed: res.Replayed, WorkspacePausedMS: res.WorkspacePausedMS}
 	if pr := res.PR; pr != nil {
 		out.PR = &mcp.PublishPRResult{Number: pr.Number, URL: pr.URL, Draft: pr.Draft, Existing: pr.Existing, Word: pr.Word}
 		if pr.Word != "" {
@@ -393,6 +447,22 @@ func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp
 		}
 	}
 	return out, nil
+}
+
+// CatchUp is the mcp.CatchUpRunner over the publisher (BRANCH-CATCH-UP): the same resolution of the project and the workspace as a publication.
+func (a *publishAdapter) CatchUp(ctx context.Context, q mcp.CatchUpRequest) (mcp.CatchUpResult, error) {
+	fail := func(w string) error {
+		return &mcp.PublishFailure{Word: w, Sentence: (&publish.Error{Word: w}).Sentence()}
+	}
+	rem, id, word := a.resolve(ctx, q.Project, q.Workspace)
+	if word != "" {
+		return mcp.CatchUpResult{}, fail(word)
+	}
+	res, perr := a.pub.CatchUp(ctx, publish.Request{Principal: q.Principal, Project: q.Project, Remote: rem, Workspace: q.Workspace, WorkspaceID: id, Agent: q.Agent})
+	if perr != nil {
+		return mcp.CatchUpResult{}, fail(perr.Word)
+	}
+	return mcp.CatchUpResult{Branch: res.Branch, State: res.State, Tip: res.Tip, Commits: res.Commits, Authors: res.Authors}, nil
 }
 
 // wirePublish registers publish_branch on the server when publishing is on and the process may write. It returns the start refusal, if any.
@@ -419,13 +489,29 @@ func installPublish(env func(string) string, s *mcp.Server, pw *projectsWiring, 
 	if _, err := os.Stat(pw.cfg.RegistryDir); err != nil {
 		return fmt.Errorf("publish: the registry directory: %w", err)
 	}
+	if n := publish.SweepOwnKeyTemps(pw.cfg.RegistryDir); n > 0 { // PROJECT-KEY: a crash between a key's temp file and its rename left a token behind
+		slog.Warn("publish_own_key_temp_swept", "files", n)
+	}
 	cfg := publishConfig(env, pw.cfg)
 	pub := publish.New(func() publish.Config { return cfg }, bundlerOf(rt.Provider()), git, slog.Default())
 	pub.UseGitHub(gh) // PUB-2: the two pull request calls to api.github.com
+	if c, ok := rt.Provider().(publish.CatchUpper); ok {
+		pub.UseCatchUp(c) // BRANCH-CATCH-UP: a provider that cannot put commits into an agent's copy leaves the tool unregistered
+	}
 	ad := &publishAdapter{pub: pub, reg: pw.reg, allow: pw.cfg.RemoteAllow, recs: rt.Registry().List}
 	s.Projects.Publisher = ad
+	if pub.CanCatchUp() {
+		s.Projects.CatchUp = ad
+	}
 	if en := rt.Ensurer(); en != nil {
-		en.publishReady = ad.Ready // PUB-3: create_session{project} tells can_publish
+		en.publishReady = ad.Ready                                                       // PUB-3: create_session{project} tells can_publish
+		en.publishWhys = func(ctx context.Context, project string) []mcp.PublishReason { // PUBLISH-WHY-EARLY (#2775): and every word that stops it
+			r, _, ok := ad.PublishWhys(ctx, project, false)
+			if !ok {
+				return nil
+			}
+			return r
+		}
 	}
 	return nil
 }

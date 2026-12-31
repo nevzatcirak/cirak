@@ -154,14 +154,14 @@ var profilesTemplate = template.Must(template.New("prof").Funcs(langFuncs).Parse
 <html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{.Title}}</title>
 <link rel="stylesheet" href="/dashboard.css">
 <script src="/theme.js"></script>
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 {{if .Note}}<h1 id="h-main">Accounts for agents</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
@@ -301,9 +301,10 @@ var profilesTemplate = template.Must(template.New("prof").Funcs(langFuncs).Parse
 {{end}}{{end}}{{if .Forms}}<p class="label" id="pf-result" role="status" aria-live="polite"></p>
 {{if .Script}}<noscript><p class="label">The forms need the page script.</p></noscript>
 {{end}}{{end}}</section>
-</main>
+</main>` + sideClose + `
 <script src="/` + scriptCore + `"></script>
-{{if .Script}}<script src="/` + scriptProfiles + `"></script>
+{{if .Script}}<script src="/` + scriptAsk + `"></script>
+<script src="/` + scriptProfiles + `"></script>
 {{if .One}}<script src="/` + scriptConnections + `"></script>
 {{end}}{{end}}</body>
 </html>
@@ -329,7 +330,7 @@ func (d *dash) profilesHandler(one bool) http.Handler {
 				return
 			}
 		}
-		v := profView{Title: "Accounts for agents - Cirak", topBar: d.topBarFor(r.Context(), "profiles")}
+		v := profView{Title: "Accounts for agents - Cirak", topBar: d.topBarIn(r.Context(), "profiles", profilesRoute)}
 		for _, x := range providerVendors {
 			v.Vendors = append(v.Vendors, vendorRow(x))
 		}

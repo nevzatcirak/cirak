@@ -174,11 +174,11 @@ func TestABlockedDeploymentDrawsNoProviderControlAndLoadsNoScript(t *testing.T) 
 // Only the page of one profile loads the script, after the forms' script; the list and every other page do not.
 func TestOnlyTheProfilePageLoadsTheConnectionsScript(t *testing.T) {
 	one := scriptSrcs(pfGet(t, &fakeProfiles{model: provModel(provBody)}, "/profiles/default").Body.String())
-	if strings.Join(one, " ") != "/theme.js /dashboard.js /dashboard-profiles.js /dashboard-connections.js" {
+	if strings.Join(one, " ") != "/theme.js /dashboard.js /dashboard-ask.js /dashboard-profiles.js /dashboard-connections.js" {
 		t.Errorf("the profile page loads %v", one)
 	}
 	list := scriptSrcs(pfGet(t, &fakeProfiles{model: provModel(provBody)}, "/profiles").Body.String())
-	if strings.Join(list, " ") != "/theme.js /dashboard.js /dashboard-profiles.js" {
+	if strings.Join(list, " ") != "/theme.js /dashboard.js /dashboard-ask.js /dashboard-profiles.js" {
 		t.Errorf("the list loads %v", list)
 	}
 	for target, body := range goldenPages(t) {
@@ -208,11 +208,11 @@ func TestTheConnectionsScriptHasACapOfItsOwnOutsideTheD94Sum(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(raw) > maxConnectionsBytes {
+	if len(raw) > scriptCap(scriptConnections) {
 		t.Errorf("%d bytes, over the 4 KiB cap", len(raw))
 	}
-	if maxConnectionsBytes != 4096 {
-		t.Errorf("the cap is %d, D107 says 4 KiB", maxConnectionsBytes)
+	if scriptCap(scriptConnections) != 4096 {
+		t.Errorf("the cap is %d, D107 says 4 KiB", scriptCap(scriptConnections))
 	}
 }
 

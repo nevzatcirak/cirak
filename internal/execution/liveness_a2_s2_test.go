@@ -33,10 +33,10 @@ func a2BusyTool(now time.Time, parts ...string) livenessEvidence {
 		a2Assistant(now.Add(-10*time.Minute).UnixMilli(), 0, "", parts...))
 }
 
-// The running tool never suppresses A1's NO_PROGRESS: 121 s is a stall, 600 s
-// (the default tool_long_s) adds the explanation, and the tool object is
-// present throughout.
-func TestA2S2BusyRunningToolDoesNotSuppressNoProgress(t *testing.T) {
+// #2776 (D224 (4)): a running tool is not a stall: 121 s is working, 600 s (the
+// default tool_long_s) adds the explanation and the plain sentence, still no
+// stall, and the tool object is present throughout.
+func TestA2S2BusyRunningToolIsNotAStall(t *testing.T) {
 	now := time.UnixMilli(1_700_000_000_000).UTC()
 	cases := []struct {
 		age         time.Duration
@@ -45,9 +45,9 @@ func TestA2S2BusyRunningToolDoesNotSuppressNoProgress(t *testing.T) {
 		{time.Second, false, false},
 		{119 * time.Second, false, false},
 		{120 * time.Second, false, false}, // A1 uses "more than", not "at least"
-		{121 * time.Second, true, false},
-		{10 * time.Minute, true, true}, // the explanation boundary is "at or after"
-		{11 * time.Minute, true, true},
+		{121 * time.Second, false, false},
+		{10 * time.Minute, false, true}, // the explanation boundary is "at or after"
+		{11 * time.Minute, false, true},
 	}
 	for _, c := range cases {
 		t.Run(c.age.String(), func(t *testing.T) {
@@ -62,6 +62,9 @@ func TestA2S2BusyRunningToolDoesNotSuppressNoProgress(t *testing.T) {
 			}
 			if got := l.Explanation == "TOOL_RUNNING_LONG"; got != c.expl {
 				t.Fatalf("explanation %q, want TOOL_RUNNING_LONG=%v", l.Explanation, c.expl)
+			}
+			if c.expl != strings.HasPrefix(l.Note, "a command has been running for ") || (!c.expl && !strings.HasPrefix(l.Note, "working: bash, ")) {
+				t.Fatalf("note %q (long=%v)", l.Note, c.expl)
 			}
 			if l.Explanation != "" && l.Explanation != "TOOL_RUNNING_LONG" {
 				t.Fatalf("unexpected explanation %q", l.Explanation)
@@ -391,8 +394,8 @@ func TestA2S2BusyRunningToolIntegration(t *testing.T) {
 	got = waitLiveness(t, m, x.ID, func(x Execution) bool {
 		return x.Liveness != nil && x.Liveness.ObservedAt.After(clock.Now().Add(-time.Second))
 	})
-	if !got.Liveness.StallSuspected || got.Liveness.StallReason != "NO_PROGRESS" {
-		t.Fatalf("61 s: %+v", got.Liveness)
+	if got.Liveness.StallSuspected || got.Liveness.StallReason != "" || got.Liveness.Note != "working: bash, 1 min" {
+		t.Fatalf("61 s: a running tool is not a stall: %+v", got.Liveness)
 	}
 	if got.Liveness.Tool == nil || got.Liveness.Explanation != "" {
 		t.Fatalf("61 s tool/explanation: %+v", got.Liveness)
@@ -402,8 +405,8 @@ func TestA2S2BusyRunningToolIntegration(t *testing.T) {
 	got = waitLiveness(t, m, x.ID, func(x Execution) bool {
 		return x.Liveness != nil && x.Liveness.Explanation == "TOOL_RUNNING_LONG"
 	})
-	if got.Liveness.Tool == nil || !got.Liveness.StallSuspected || got.Liveness.StallReason != "NO_PROGRESS" {
-		t.Fatalf("121 s: %+v", got.Liveness)
+	if got.Liveness.Tool == nil || got.Liveness.StallSuspected || got.Liveness.StallReason != "" || got.Liveness.Note != "a command has been running for 2 min" {
+		t.Fatalf("121 s: a long tool is a remark, not a stall: %+v", got.Liveness)
 	}
 	if got.State != "running" {
 		t.Fatalf("liveness changed state: %+v", got.State)
@@ -482,5 +485,39 @@ func TestA2S2NewestAssistantTieGoesToTheLaterEntry(t *testing.T) {
 	}
 	if l := assessLiveness(now, a2Threshold, a2Evidence(now, busy, true, two, one)); l.Tool == nil || l.Tool.ToolName != "bash" {
 		t.Fatalf("the tie is decided by the name, not the order: %+v", l.Tool)
+	}
+}
+
+// D231 for OpenCode: a busy session with a running part is believed for three times tool_long_s of silence (30 min by default), then NO_PROGRESS is back with both facts in its note; an event
+// (a part update) clears it.
+func TestA2S2ARunningPartIsBelievedForThreeTimesToolLongAndNotForEver(t *testing.T) {
+	now := time.UnixMilli(1_700_000_000_000).UTC()
+	for _, c := range []struct {
+		silent time.Duration
+		stall  bool
+	}{{25 * time.Minute, false}, {30 * time.Minute, false}, {30*time.Minute + time.Second, true}, {3 * time.Hour, true}} {
+		start := now.Add(-c.silent)
+		e := a2Evidence(now, opencode.Status{Type: "busy"}, true, a2Assistant(start.UnixMilli(), 0, "", a2ToolPart("call_1", "bash", "running", start.UnixMilli(), 0)))
+		e.started = start
+		l := assessLiveness(now, a2Threshold, e)
+		if l.StallSuspected != c.stall || (l.StallReason == "NO_PROGRESS") != c.stall || l.Tool == nil {
+			t.Fatalf("silent %v: stall %v/%q: %+v", c.silent, l.StallSuspected, l.StallReason, l)
+		}
+		if got := strings.HasSuffix(l.Note, " and nothing came since"); got != c.stall || !strings.HasPrefix(l.Note, "a command has been running for ") && c.stall {
+			t.Fatalf("silent %v: note %q", c.silent, l.Note)
+		}
+	}
+	// a part that was updated 1 minute ago is progress: the long-running tool is believed again
+	start := now.Add(-3 * time.Hour)
+	e := a2Evidence(now, opencode.Status{Type: "busy"}, true, a2Assistant(start.UnixMilli(), 0, "", a2ToolPart("call_1", "bash", "running", start.UnixMilli(), 0), a2ToolPart("call_2", "read", "completed", now.Add(-2*time.Minute).UnixMilli(), now.Add(-time.Minute).UnixMilli())))
+	e.started = start
+	if l := assessLiveness(now, a2Threshold, e); l.StallSuspected {
+		t.Fatalf("an event a minute ago did not clear it: %+v", l)
+	}
+	// the configured tool_long_s is the factor's base
+	e = a2Evidence(now, opencode.Status{Type: "busy"}, true, a2Assistant(now.Add(-4*time.Minute).UnixMilli(), 0, "", a2ToolPart("call_1", "bash", "running", now.Add(-4*time.Minute).UnixMilli(), 0)))
+	e.started, e.toolLong = now.Add(-4*time.Minute), time.Minute
+	if l := assessLiveness(now, a2Threshold, e); !l.StallSuspected {
+		t.Fatalf("3 x 1 min of silence: %+v", l)
 	}
 }

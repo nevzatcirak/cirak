@@ -281,3 +281,62 @@ func TestAppsBuildRefusesProgramsOfAnotherMachineThanTheArchAsked(t *testing.T) 
 		t.Error("a directory was made")
 	}
 }
+
+// DOCKER-8-2 (D240): `apps build --without-claude` makes the parts a first install can bring: the wrapper and the agent, never Claude Code.
+func TestAppsBuildWithoutClaudeMakesThePartsAndSaysClaudeIsNotInThem(t *testing.T) {
+	r := newAppsRig(t)
+	if code := r.run("build", "--out", r.out, "--without-claude", "--from-release", "v0.9.0"); code != 0 {
+		t.Fatalf("exit %d: %s", code, r.stderr.String())
+	}
+	pin := r.pinOf(t)
+	out := r.stdout.String()
+	if !strings.Contains(out, "apps.volume pin:\n"+pin+"\n") || !strings.Contains(out, "without Claude Code") || !strings.Contains(out, "claude_cli") || strings.Contains(out, "bin/claude (sha256") {
+		t.Errorf("stdout: %s", out)
+	}
+	if _, err := os.Lstat(filepath.Join(r.out, "bin", "claude")); err == nil {
+		t.Error("a Claude binary is in the volume")
+	}
+	if r.verifyCalls != 1 || len(r.fetched) != 3 || r.fetched[2] != "v0.9.0|"+docker.WsPartsAssetName("amd64") {
+		t.Errorf("the signature is checked first even without Claude: %v, verify calls %d", r.fetched, r.verifyCalls)
+	}
+	// the offline way keeps its words about the signature
+	r2 := newAppsRig(t)
+	sums := filepath.Join(r2.dir, "checksums.txt")
+	arch := filepath.Join(r2.dir, docker.WsPartsAssetName("amd64"))
+	if err := os.WriteFile(sums, r2.checksums, 0o600); err != nil || os.WriteFile(arch, r2.archive, 0o600) != nil {
+		t.Fatal("setup")
+	}
+	if code := r2.run("build", "--out", r2.out, "--without-claude", "--archive", arch, "--checksums", sums); code != 0 || !strings.Contains(r2.stdout.String(), "NOT a verification") {
+		t.Errorf("offline: %d %s %s", code, r2.stdout.String(), r2.stderr.String())
+	}
+}
+
+func TestAppsBuildWithoutClaudeRefusesToBeAskedBothWaysOrNeither(t *testing.T) {
+	r := newAppsRig(t)
+	for name, args := range map[string][]string{
+		"without and a binary":         {"build", "--out", r.out, "--without-claude", "--claude", r.claudePath, "--from-release", "v0.9.0"},
+		"without and a sum":            {"build", "--out", r.out, "--without-claude", "--claude-sha256", strings.Repeat("a", 64), "--from-release", "v0.9.0"},
+		"neither":                      {"build", "--out", r.out, "--from-release", "v0.9.0"},
+		"without=false is no answer":   {"build", "--out", r.out, "--without-claude=false", "--from-release", "v0.9.0"},
+		"without and no source":        {"build", "--out", r.out, "--without-claude"},
+		"without and a relative out":   {"build", "--out", "apps", "--without-claude", "--from-release", "v0.9.0"},
+		"without and an arch no asset": {"build", "--out", r.out, "--without-claude", "--arch", "386", "--from-release", "v0.9.0"},
+	} {
+		if code := r.run(args...); code == 0 {
+			t.Errorf("%s: accepted", name)
+		}
+		if len(r.fetched) != 0 {
+			t.Errorf("%s: something was fetched", name)
+		}
+		if _, err := os.Lstat(r.out); err == nil {
+			t.Errorf("%s: a directory was made", name)
+		}
+	}
+	// neither way named is a usage error (2) before anything is read, not a failure of reading "" as a file
+	if code := r.run("build", "--out", r.out, "--from-release", "v0.9.0"); code != 2 || !strings.Contains(r.stderr.String(), "usage:") {
+		t.Errorf("neither --claude nor --without-claude: %d %q", code, r.stderr.String())
+	}
+	if !strings.Contains(appsUsage, "--without-claude") {
+		t.Error("the usage does not say --without-claude")
+	}
+}

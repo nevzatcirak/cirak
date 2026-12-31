@@ -468,3 +468,72 @@ only, and at the number the call names the limit and where it is set. This secti
 - The disk sum is read from the records under the root's lock of one project: two first creates of two different projects at the same moment can both pass it once (as the watermark can); the memory
   sum of a start has its own lock, the disk sum does not.
 - The real-Docker case runs in CI only: no daemon was touched while writing it.
+
+## 13. MEMORY-GATE as built (D224 (2), task #2774)
+
+Live, 30 December, a 7.7 GB host ran four agents of one project at once in one 2 GB workspace (`max_runs` 4, the default whatever the memory): memory and swap were full and tests were
+killed, while the sum of the workspaces' limits (LIMITS-1, three quarters of MemTotal) said yes. Nobody looked at what was free.
+
+**The gate.** A run's Start in the Docker provider, once it holds its slot (SHARE-1), asks the memory free now (`internal/workspace/docker/memgate.go`):
+
+- **The host's `MemAvailable`** (`/proc/meminfo`): the kernel's own estimate of what a new program can have without swapping, droppable page cache included. Below one run's memory,
+  `workspace.RunMemoryMiB` = 1024 MiB, the run is refused. `MemFree` would refuse a host whose memory is only cache; the sum of the limits says nothing of other programs.
+- **Free swap with the pressure numbers** (`/proc/pressure/memory`, `some avg10`). Swap in use alone is not a shortage: the kernel moves untouched pages there and `MemAvailable` stays
+  good (the second live report: 2.5 GB available with 3.8 of 4 GB swap in use). A nearly full swap (less than a tenth free) refuses only while programs wait for memory (`some avg10`
+  of 10 % or more): then the work is growing into the last of the swap. A kernel without the pressure file leaves this out; `MemAvailable` still decides.
+- **The workspace's own memory**, only beside other runs in the same workspace: its harness container's use (the one-shot stats of LIMITS-2, inactive file pages taken off) against its
+  limit must leave one run's share free (one run's memory, or the limit over the workspace's agents at once when that is less, so that an own `max_runs` above the memory's default,
+  such as four agents in 512 MiB, stays what was set), or one more run would push its siblings into the container's OOM. The first run is held by the container's limit alone.
+
+A refusal is the closed word `workspace_memory_low` with its numbers (`reasontext.Detail.Memory` host, swap or workspace; `FreeMiB`, `NeedMiB`, `TotalMiB`, `Count`), for example
+"the server has 0.6 GB of memory free, and a run needs 1 GB; 3 agents are at work. To go on: try again when an agent has finished, or stop a workspace that is not needed". It is
+never a queue (SHARE-WS-DQ-3 stays): nothing is exec'd, the slot is given back.
+
+**Unreadable fails open, and says so in the log.** A host whose `/proc/meminfo` has no `MemAvailable` (a Bridge whose host is not the daemon's, such as macOS) or a workspace whose stats
+cannot be read lets the run start: the closed bounds stay (the sum of the limits under `workspace.host_memory_mib`, a hard memory limit on every container, the OOM sentence of
+OOM-SENTENCE when one is reached), so an unreadable number risks an OOM inside one workspace, never the host. Refusing every run there would stop all work for a number that is not
+the safety bound. Two starts at the same moment can both pass the host check once: memory cannot be reserved like a slot.
+
+**Agents at once follows the memory.** A template without `max_runs` gives a workspace one agent per `RunMemoryMiB` of its memory (its project's memory, else the template's), at
+least one and at most `DefaultMaxRuns` 4: 1 GB one, 2 GB two, 4 GB and more four (`workspace.RunsFor`, `Template.RunsLimitFor`). A template's or a project's own `max_runs` stays as
+it is. The console's project page says it: the Limits row reads "the default for 2 GB of memory", and the form's field has the hint "Empty: one agent per GB of the workspace's
+memory, at most 4 (2 for 2 GB)." The Kubernetes provider keeps its own `claudeMaxRuns`.
+
+**Swap of a workspace today.** A harness container is made with `MemorySwap` equal to `Memory` (D139 DQ-8) where the daemon's kernel accounts swap (`GET /info` SwapLimit): a
+workspace may not use the host's swap at all, its memory limit is its whole memory. Where the kernel does not account swap the daemon stores -1 and the container can swap without a
+bound; that is the case the swap check above catches from outside. This task changes neither.
+
+**list_catalog** gives each workspace of a bound project `memory_mib` and `agents_at_once` (the provider's `RoomOf`: no daemon call), so that Chat can choose before a start is
+refused. The room of ROOM (#2759) is that task's.
+
+## 14. ROOM as built (D222, task #2759)
+
+(Section 13 is MEMORY-GATE, PR #2801.) The maintainer's host had 8 of 8 workspaces, four of them old and of no project; `onboard_repository` said `session_ready` and only
+`create_session` said `workspace_quota`.
+
+**The room is asked with the functions that refuse.** The Docker provider's `RoomCreate` runs a Create's own bounds before the daemon (the server's count `countBound`, `CheckSpace`,
+`checkDiskSum`) and the memory bound of the first start; `RoomStart` runs a Start's free space (START-SPACE) and the memory bound (`memorySumLocked`, shared with
+`reserveHostMemory`, without reserving and without settling records). The lifecycle manager's `StartsInHour` reads the start cap without taking a start. None calls the daemon or
+writes. `Census` reads the records: the number against `max_workspaces`, and the workspaces, the ones asleep longest first (a stopped record's last change is "asleep since").
+
+**What a project's room is** (`cmd/cirak/room.go`): a running workspace of the project has room (no workspace bound applies; a run's own gates speak at its start); a sleeping one
+asks `RoomStart` and the start cap; a project without a workspace asks `RoomCreate` with its own limits and the default template (without one no room is told: a create would be
+`workspace_not_bound`). A refusal's closed word (`server_full`, `disk_free`, `disk_sum`, `memory`, `starts`, else `unknown`) and its sentence come from the same `workspace.Error`
+and `reasontext.Sentence` as `create_session`'s. A records read that fails tells no room rather than a guess. When two bounds refuse at once, the word is the FIRST one in the fixed order the functions run (the server's count, the free disk, the disk sum, the memory; for a start the cap last): not the numerically tightest, and only that one is named.
+
+**Where it is said:** `list_projects` (`workspaces` and each project's `room`), `onboard_repository` (adding is not refused: the clone is useful, `room` says "no room for a
+workspace"), `list_catalog` (`room.workspaces`, `room.list` and each project's `room`), the refusal of `create_session` (up to eight sleeping workspaces, longest first, and the
+console's Workspaces page), and that page ("N of M" at the top, and item 7: a card marked "Can go" when the workspace is of no project, nothing runs in it by the
+record, the daemon or a session, and it was last used 5 days ago or more; the mark says the work is exported first, on the workspace's page, and nothing goes by itself).
+
+**Item 3: a part of `list_catalog`, not a tool `list_workspaces`.** One read gives Chat the projects, their workspaces with agents and the server's room together; it adds no tool
+(the tool counts, the access table's rows and the contract stay as they are) and it is filtered like the catalog: a row of a project the caller may not see is not listed, and a
+workspace of no project is the fixed owner's. Nothing removes a workspace; the person does, on the console's Workspaces page (D222).
+
+**Item 5: the default rises to 24; the console does not change `max_workspaces` yet.** What stands against a console key now: the number lives in the lifecycle file, the
+operator's file whose roots, modes and rates are one validated document read at start; a console key for it would be a second source of one number (which wins, and does a
+lifecycle file's value still count?), and the provider reads it once at start, so a change would need a restart or a live re-read the provider does not have. Both are a decision
+(DESIGN-QUESTION in the task's report), not a slice of this one.
+
+**Not built:** the console page `G-Cleanup` (#2722) for workspaces; until then the refusal names the Workspaces page. A Kubernetes runtime has no room (its provider has no
+`RoomCreate`): the answers carry none.

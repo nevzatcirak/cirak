@@ -47,6 +47,9 @@ type Config struct {
 	// HostMemoryMiB is workspace.host_memory_mib (LIMITS-1, ADR-022 A2 section 5.4): the most the memory limits of the running workspaces may add up to. A start that would pass it
 	// is refused workspace_host_full. Zero: not checked.
 	HostMemoryMiB int
+	// HostMemoryRead reads the host's free memory for the memory gate of a run's start (MEMORY-GATE, D224 (2)): ReadHostMemory in the Bridge. Nil: no gate (a test, a provider
+	// that is not wired).
+	HostMemoryRead func() (HostMemory, error)
 	// WantedLimits says what the limits of a workspace should be now (its project's settings under its template, LIMITS-2); false: nothing is wanted, the container keeps what it has. Nil: never.
 	WantedLimits func(ctx context.Context, r workspace.Record) (workspace.Limits, bool)
 	// HostDiskGiB is workspace.host_disk_gib (SPLIT-1, ADR-022 A2 section 5.4): the most the disk_gib of the workspaces that are not deleted may add up to. A create that would pass it is
@@ -59,6 +62,11 @@ type Config struct {
 	AppsFS  func(dir string) fs.FS
 	FS      FS
 	Now     func() time.Time
+	// WorkDirs names the folders whose work a stop reads once before it stops the container (WORK-STATE, D215): /work or /work/<agent>. nil: nothing is read, and a stopped workspace says "Not known while it sleeps".
+	WorkDirs func(ctx context.Context, id workspace.ID) []string
+	// PublishedCommit is the commit the publication record holds for the agent of a folder ("" when the Bridge never published it); ok is false when the record could not be read, and a nil hook is the
+	// same: the work's "On GitHub" is then "Not known", never "never published" (FIX-2809 P2-2).
+	PublishedCommit func(id workspace.ID, dir string) (commit string, ok bool)
 	// OnRemake (WS-UPGRADE slice 2) is told the closed outcome (RemakeMade, RemakeForward, RemakeBack, RemakeStrayGone) of a replacement of a workspace's container and whether the old container's parts source was another directory than the configured one (yes or no, never the path); nil is not told.
 	OnRemake func(id workspace.ID, outcome string, oldParts bool)
 	// Profiles is the harness profile store (ADR-038 A2 HP2); nil: no profile, and a template that names one is refused profile_missing.
@@ -98,45 +106,49 @@ var (
 
 // Provider is the Docker provider of ADR-038 section 7: plain containers on a rootless daemon, one internal network per workspace.
 type Provider struct {
-	cfg        Config
-	readExport func(scratch, claudeDir string, max int64, emit func(wslife.Item) error) (wslife.NotKept, error) // a test replaces it (the fake daemon writes no files); nil is the real reader
-	recheckDir string                                                                                           // FIX-2270: a test points the recheck before an agent's removal at a real directory (the fake daemon writes none); empty is the scratch directory
-	bundleDir  string                                                                                           // a test points the reading of the bundle at a real directory (the fake daemon and file system write none); empty is the scratch directory
-	daemonUID  uint32                                                                                           // the owner of the daemon's socket (CheckSocket): the one named user of the workspace plane besides the Bridge (W7-ACL, D103)
-	eng        *Engine
-	rm         removalState // FIX-2063: the removals that are running (the mark that Start and Create refuse)
-	mu         sync.Mutex
-	ok         bool       // the daemon was seen to be rootless
-	swap       bool       // and its kernel accounts swap (GET /info SwapLimit): the value of a container's MemorySwap is then its memory, else -1 (swapFor), under mu
-	appsMu     sync.Mutex // A3 UP2: the answer of the apps volume's pin check for relay connections, kept for a minute
-	appsSeen   map[string]appsStamp
-	relayMu    sync.Mutex // A3 UP2: the relay connections per workspace and the ids of relay execs that ended
-	relayN     map[workspace.ID]int
-	relayQ     []string
-	codeN      map[workspace.ID]int // the connections an open editor holds, under relayMu (CS2)
-	csMu       sync.Mutex           // CS2: the code-server starts, one per workspace
-	cs         map[workspace.ID]*codeRun
-	relaySet   map[string]struct{}
-	ownMu      sync.Mutex
-	ownRun     map[string]execKind // which of own are Claude runs (the rest are service execs, attached.go)
-	own        map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
-	fmu        sync.Mutex
-	fwds       map[workspace.ID]Forwarder // the open forwarders (W3)
-	cuidMu     sync.Mutex
-	cuser      map[workspace.ID]string          // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
-	cfwds      map[workspace.ID]Forwarder       // the open code-server forwarders (CS1), under the same lock
-	limMu      sync.Mutex                       // LIMITS-2: one apply of limits at a time (the daemon's update and the record are one step)
-	runMu      sync.Mutex                       // SHARE-1 (ADR-022 A2 2.5): the runs of each workspace that are starting or running, counted where the starts are made, against max_runs
-	runN       map[workspace.ID][]string        // the container working directory of each run that holds a slot, per workspace
-	archiving  map[workspace.ID]map[string]bool // AGENT-ARCHIVE: the container directories (/work/<agent>) of the agents being archived, per workspace (under runMu)
-	stops      map[workspace.ID]uint64          // OOM-SENTENCE: how many times the Bridge itself stopped each workspace's container (under runMu); a run that saw it change ended by the Bridge's own kill
-	projRunsMu sync.Mutex                       // the source of a project's max_runs (SetProjectRuns)
-	projRuns   func(project string) int
-	memMu      sync.Mutex // FIX-2022: the check of the host memory bound and the reservation that follows it are one step under this lock
-	memResv    map[workspace.ID]memReservation
-	toolMu     sync.Mutex // TOOLCHAIN-3: the first-open installer, one at a time per workspace, and who is running it now
-	toolLocks  map[workspace.ID]chan struct{}
-	preparing  map[workspace.ID]int
+	cfg           Config
+	readExport    func(scratch, claudeDir string, max int64, emit func(wslife.Item) error) (wslife.NotKept, error) // a test replaces it (the fake daemon writes no files); nil is the real reader
+	recheckDir    string                                                                                           // FIX-2270: a test points the recheck before an agent's removal at a real directory (the fake daemon writes none); empty is the scratch directory
+	bundleDir     string                                                                                           // a test points the reading of the bundle at a real directory (the fake daemon and file system write none); empty is the scratch directory
+	daemonUID     uint32                                                                                           // the owner of the daemon's socket (CheckSocket): the one named user of the workspace plane besides the Bridge (W7-ACL, D103)
+	eng           *Engine
+	rm            removalState // FIX-2063: the removals that are running (the mark that Start and Create refuse)
+	mu            sync.Mutex
+	ok            bool       // the daemon was seen to be rootless
+	swap          bool       // and its kernel accounts swap (GET /info SwapLimit): the value of a container's MemorySwap is then its memory, else -1 (swapFor), under mu
+	appsMu        sync.Mutex // A3 UP2: the answer of the apps volume's pin check for relay connections, kept for a minute
+	appsSeen      map[string]appsStamp
+	relayMu       sync.Mutex // A3 UP2: the relay connections per workspace and the ids of relay execs that ended
+	relayN        map[workspace.ID]int
+	relayQ        []string
+	codeN         map[workspace.ID]int // the connections an open editor holds, under relayMu (CS2)
+	csMu          sync.Mutex           // CS2: the code-server starts, one per workspace
+	cs            map[workspace.ID]*codeRun
+	relaySet      map[string]struct{}
+	ownMu         sync.Mutex
+	ownRun        map[string]execKind // which of own are Claude runs (the rest are service execs, attached.go)
+	own           map[string]struct{} // the exec ids the runner started (W5: an exec that is not here is an attached human)
+	fmu           sync.Mutex
+	fwds          map[workspace.ID]Forwarder // the open forwarders (W3)
+	cuidMu        sync.Mutex
+	cuser         map[workspace.ID]string          // the image user of each workspace this process made or looked up (CONTAINER-UID): the uid is worked out from the map again every time
+	cfwds         map[workspace.ID]Forwarder       // the open code-server forwarders (CS1), under the same lock
+	limMu         sync.Mutex                       // LIMITS-2: one apply of limits at a time (the daemon's update and the record are one step)
+	runMu         sync.Mutex                       // SHARE-1 (ADR-022 A2 2.5): the runs of each workspace that are starting or running, counted where the starts are made, against max_runs
+	runN          map[workspace.ID][]string        // the container working directory of each run that holds a slot, per workspace
+	archiving     map[workspace.ID]map[string]bool // AGENT-ARCHIVE: the container directories (/work/<agent>) of the agents being archived, per workspace (under runMu)
+	stops         map[workspace.ID]uint64          // OOM-SENTENCE: how many times the Bridge itself stopped each workspace's container (under runMu); a run that saw it change ended by the Bridge's own kill
+	projRunsMu    sync.Mutex                       // the source of a project's max_runs (SetProjectRuns)
+	projRuns      func(project string) int
+	memMu         sync.Mutex // FIX-2022: the check of the host memory bound and the reservation that follows it are one step under this lock
+	memResv       map[workspace.ID]memReservation
+	toolMu        sync.Mutex // TOOLCHAIN-3: the first-open installer, one at a time per workspace, and who is running it now
+	toolLocks     map[workspace.ID]chan struct{}
+	preparing     map[workspace.ID]int
+	frzMu         sync.Mutex // FREEZE (task #2749): the freezes that are held, one per workspace
+	frozen        map[workspace.ID]*freezeHold
+	freezeMax     time.Duration // the longest freeze; 0 is maxFreeze (a test shortens it)
+	unfreezeEvery time.Duration // how often a failed unpause is tried again; 0 is defaultUnfreezeEvery
 }
 
 // runAcquire takes one of the workspace's run slots when fewer than max runs hold one; false is a full workspace (the caller refuses the run: no queue, a queued run is a run whose start
@@ -213,7 +225,7 @@ func (p *Provider) watchOOM(ctx context.Context, id workspace.ID) oomWatch {
 	return oomWatch{ok: true, startedAt: ci.State.StartedAt, stops: stops, since: since}
 }
 
-// outOfMemory says whether a run that started with w and ended by SIGKILL had an out-of-memory kill of the workspace in its window, and the workspace's memory limit: the daemon has an
+// outOfMemory says whether a run that started with w (and ended by SIGKILL, or by itself: OUT-OF-MEMORY, task #2753) had an out-of-memory kill of the workspace in its window, and the workspace's memory limit: the daemon has an
 // `oom` event of the container in the window (one per kill, FIX-2267: the container's OOMKilled flag stays true until its next start, so its change missed every kill after the first,
 // also the one after a person raised the memory as the sentence advises), the container was not started again meanwhile, and no stop of the Bridge's own fell between (its stop ends a
 // container by SIGKILL after the daemon's grace). Anything the daemon cannot say is "no": the sentence is never said on a guess.
@@ -277,7 +289,7 @@ func (p *Provider) projectRuns(project string) int {
 	return 0 // not set, or a value outside 1 to 16 (the registry holds none): the template's counts
 }
 
-// runsLimit is max_runs of the workspace: its project's, when the console set one, else its template's (task #2044, ADR-022 A2 5.1). It fails closed (task #2033, P3-2 of #2027): a registry that
+// runsLimit is max_runs of the workspace: its project's, when the console set one, else its template's (task #2044, ADR-022 A2 5.1), whose default follows the workspace's memory (MEMORY-GATE). It fails closed (task #2033, P3-2 of #2027): a registry that
 // cannot answer is an error (the run is refused, nothing is exec'd), and with neither a project's value nor a template (gone) the workspace is limited to one run (the default may be above what
 // the template said, so it is not used).
 func (p *Provider) runsLimit(ctx context.Context, id workspace.ID) (int, error) {
@@ -289,7 +301,11 @@ func (p *Provider) runsLimit(ctx context.Context, id workspace.ID) (int, error) 
 		return n, nil
 	}
 	if tpl, ok := p.cfg.Templates.Lookup(r.Template); ok {
-		return tpl.RunsLimit(), nil
+		mem := 0 // MEMORY-GATE: the template's max_runs, else the default of the memory the workspace was made with (its project's, or the template's)
+		if lim, ok := p.limitsOf(r); ok {
+			mem = lim.MemoryMiB
+		}
+		return tpl.RunsLimitFor(mem), nil
 	}
 	return 1, nil
 }
@@ -589,6 +605,38 @@ func (p *Provider) checkDiskSum(recs []workspace.Record, disk int) error {
 	return nil
 }
 
+// memorySumLocked is the sum reserveHostMemory compares with workspace.host_memory_mib for a start of r whose memory is own: the running records (a raise in flight at its new value) and
+// the reservations of the starts in flight, r itself once; the labels of what it counts, for the sentence (LIVE-1, task #2120). memMu is held by the caller.
+func (p *Provider) memorySumLocked(recs []workspace.Record, r workspace.Record, own int) (int, []string) {
+	sum := own
+	running := map[workspace.ID]bool{}
+	var names []string
+	for _, o := range recs {
+		if o.ID == r.ID || o.Status != workspace.StatusRunning {
+			continue
+		}
+		running[o.ID] = true
+		names = append(names, recordLabel(o))
+		l, _ := p.limitsOf(o)
+		m := l.MemoryMiB
+		if h, ok := p.memResv[o.ID]; ok && h.mib > m { // FIX-2058 (review #2061 P2-1): a raise in flight of a running workspace counts at its new value until its record is put
+			m = h.mib
+		}
+		sum += m
+	}
+	for id, h := range p.memResv {
+		if id != r.ID && !running[id] {
+			sum += h.mib
+			for _, o := range recs { // a start in flight: its record is not running yet, but it counts
+				if o.ID == id {
+					names = append(names, recordLabel(o))
+				}
+			}
+		}
+	}
+	return sum, names
+}
+
 // reserveHostMemory refuses a start that would take the memory limits of the running workspaces, with this one's, over workspace.host_memory_mib (ADR-022 A2 section 5.4: a limit is a
 // cap, not a reservation, so the sum is the operator's bound on the overcommit). The check and the reservation are one step under memMu, because a workspace's record becomes `running`
 // only at the end of Start, many daemon calls later (FIX-2022, review #2024 P2-1): the sum counts the running records and the reservations of the starts in flight (a workspace once: a
@@ -605,36 +653,7 @@ func (p *Provider) reserveHostMemory(ctx context.Context, r workspace.Record) (f
 		return nil, fail(err)
 	}
 	own, _ := p.limitsOf(r)
-	// LIVE-1 (task #2120): the sum names the workspaces it counts, by label, for the sentence; made again from the settled records (STOP-BTN) like the sum
-	sumOf := func(recs []workspace.Record) (int, []string) {
-		sum := own.MemoryMiB
-		running := map[workspace.ID]bool{}
-		var names []string
-		for _, o := range recs {
-			if o.ID == r.ID || o.Status != workspace.StatusRunning {
-				continue
-			}
-			running[o.ID] = true
-			names = append(names, recordLabel(o))
-			l, _ := p.limitsOf(o)
-			m := l.MemoryMiB
-			if h, ok := p.memResv[o.ID]; ok && h.mib > m { // FIX-2058 (review #2061 P2-1): a raise in flight of a running workspace counts at its new value until its record is put
-				m = h.mib
-			}
-			sum += m
-		}
-		for id, h := range p.memResv {
-			if id != r.ID && !running[id] {
-				sum += h.mib
-				for _, o := range recs { // a start in flight: its record is not running yet, but it counts
-					if o.ID == id {
-						names = append(names, recordLabel(o))
-					}
-				}
-			}
-		}
-		return sum, names
-	}
+	sumOf := func(recs []workspace.Record) (int, []string) { return p.memorySumLocked(recs, r, own.MemoryMiB) }
 	sum, names := sumOf(recs)
 	if sum > p.cfg.HostMemoryMiB && p.settleStopped(ctx, recs, r.ID) {
 		// STOP-BTN (task #2123): a record that says `running` for a container the daemon says is stopped (by hand, a reboot, an OOM kill) counted for ever; the records are now the daemon's
@@ -750,15 +769,8 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 			return workspaceOf(r), nil
 		}
 	}
-	live := 0
-	for _, r := range recs {
-		if r.Status != workspace.StatusDeleted {
-			live++ // a deleted workspace is a tombstone: it takes no slot
-		}
-	}
-	if live >= p.cfg.MaxWorkspaces {
-		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota,
-			Detail: &reasontext.Detail{Quota: reasontext.QuotaCount, Count: live, Max: p.cfg.MaxWorkspaces}}
+	if err := p.countBound(recs); err != nil {
+		return workspace.Workspace{}, err
 	}
 	plan, err := p.planProfile(ctx, spec.Template, tpl) // HP2: every refusal of the profile comes before the daemon or the disk is touched
 	if err != nil {
@@ -926,6 +938,9 @@ func (p *Provider) known(ctx context.Context, id workspace.ID) (workspace.Record
 }
 
 func (p *Provider) Start(ctx context.Context, id workspace.ID) error {
+	if p.isFrozen(id) { // FREEZE
+		return busyError()
+	}
 	r, err := p.known(ctx, id)
 	if err != nil {
 		return err
@@ -1012,6 +1027,9 @@ func (p *Provider) Stop(ctx context.Context, id workspace.ID) error {
 	if err != nil {
 		return err
 	}
+	if p.isFrozen(id) { // FREEZE: a paused container is neither stopped nor started until the freeze ends (retryable)
+		return busyError()
+	}
 	if err := p.verify(ctx); err != nil {
 		return err
 	}
@@ -1024,6 +1042,7 @@ func (p *Provider) Stop(ctx context.Context, id workspace.ID) error {
 		p.closeForwarder(id) // the way in closes before the harness stops
 	}
 	p.closeCodeForwarder(id) // CS1: so does code-server's
+	p.snapshotWork(ctx, id)  // WORK-STATE: asked once, bounded by WorkStopWait, never fails the stop
 	p.stopped(id)            // OOM-SENTENCE: a run that ends by this stop's SIGKILL is the Bridge's own kill, never an out-of-memory
 	if err := p.eng.StopContainer(ctx, ContainerName(id)); err != nil && status(err) != http.StatusNotModified {
 		return fail(err)

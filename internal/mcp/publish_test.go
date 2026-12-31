@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -353,6 +354,30 @@ func TestPublishBranchSchemaListsTheTypesAndTheDescriptionSaysTheNames(t *testin
 		}
 		if props, ok := tl.InputSchema.(map[string]any)["properties"].(map[string]any); ok && props["type"] != nil {
 			t.Errorf("%s takes a type", tl.Name)
+		}
+	}
+}
+
+// FREEZE (task #2749, D219 (1)): Chat's answer says what was done to the workspace: paused for so many milliseconds, or nothing when it was stopped.
+func TestPublishBranchSaysHowLongTheWorkspaceWasPaused(t *testing.T) {
+	for name, c := range map[string]struct {
+		ms   int64
+		want int64
+	}{"a stopped workspace": {0, 0}, "paused 3 seconds": {3000, 3000}} {
+		f := &fakePublisher{fn: func() (PublishResult, error) {
+			return PublishResult{Branch: "feat/cirak-main", Tip: strings.Repeat("b", 40), Commits: 1, Bytes: 10, WorkspacePausedMS: c.ms}, nil
+		}}
+		cl, ctx := publishServer(t, false, f)
+		r, err := cl.CallTool(ctx, &sdk.CallToolParams{Name: "publish_branch", Arguments: map[string]any{"project": "shyntr", "agent": "a1", "idempotency_key": "key-01234567"}})
+		if err != nil || r.IsError {
+			t.Fatalf("%s: %v %+v", name, err, r)
+		}
+		if out := decode[PublishOutput](t, r); out.WorkspacePausedMS != c.want {
+			t.Errorf("%s: %d, want %d", name, out.WorkspacePausedMS, c.want)
+		}
+		raw, _ := json.Marshal(decode[map[string]any](t, r))
+		if c.want == 0 && strings.Contains(string(raw), "workspace_paused_ms") {
+			t.Errorf("%s: the field is there for a stopped workspace: %s", name, raw)
 		}
 	}
 }

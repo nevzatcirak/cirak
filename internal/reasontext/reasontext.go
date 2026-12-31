@@ -25,7 +25,18 @@ type Detail struct {
 	FreeGiB, NeedGiB int64
 	// ForStart says the free-space bound of a Quota "free" is the one of a Start of an existing workspace (START-SPACE), not the larger one of a Create.
 	ForStart bool
+	// workspace_memory_low (MEMORY-GATE, D224 (2)): which memory refused (Memory), what is free of it and what one run needs (FreeMiB, NeedMiB), and the agents of Cirak at work (Count:
+	// on the host, or in the workspace for MemoryWorkspace). TotalMiB is the swap's size for MemorySwap; Own is the workspace's memory limit for MemoryWorkspace.
+	Memory                     string
+	FreeMiB, NeedMiB, TotalMiB int64
 }
+
+// The memory a workspace_memory_low refusal was made against.
+const (
+	MemoryHost      = "host"      // MemAvailable of the host is below what one run needs
+	MemorySwap      = "swap"      // the host's swap is nearly full and its programs wait for memory (the pressure numbers)
+	MemoryWorkspace = "workspace" // beside the runs already in it, the workspace's own limit leaves less than one run needs
+)
 
 // Quota kinds.
 const (
@@ -84,6 +95,8 @@ func Sentence(word string, d *Detail) string {
 		return word + ": " + quota(d)
 	case "workspace_out_of_memory":
 		return word + ": " + outOfMemory(d)
+	case "workspace_memory_low":
+		return word + ": " + memoryLow(d)
 	}
 	if s, ok := sentences[word]; ok {
 		return word + ": " + s
@@ -102,6 +115,60 @@ func outOfMemory(d *Detail) string {
 		s += fmt.Sprintf(" (its limit is %d MiB)", d.Own)
 	}
 	return s + ", and a process of it was ended, so this run did not finish. To go on: raise the project's memory in its settings (the Cirak console, on the project's page), or stop another workspace that is not needed, then send the prompt again"
+}
+
+// MemoryKilled is the note of a run in whose window the kernel ended a process of the workspace for memory (OUT-OF-MEMORY, task #2753, D219 (6)): "It ran out of memory (2 GB): ...",
+// with the limit in GB when it is whole ones (0: not known, left out) and the way to the limit. It speaks of the workspace: with several agents the kernel picks the process.
+func MemoryKilled(limitMiB int) string {
+	s := "It ran out of memory"
+	switch {
+	case limitMiB > 0 && limitMiB%1024 == 0:
+		s += fmt.Sprintf(" (%d GB)", limitMiB/1024)
+	case limitMiB > 0:
+		s += fmt.Sprintf(" (%d MiB)", limitMiB)
+	}
+	return s + ": the kernel ended a process of the workspace while this run was going (often a build or an install), so what that process was doing did not finish. To give the workspace more: raise the project's memory in its settings (the Cirak console, on the project's page, Limits), then run it again"
+}
+
+// memoryLow is a run refused because the memory free now cannot take it (MEMORY-GATE, D224 (2)): which memory, what is free of it, what a run needs and how many agents are at work.
+// It is never a queue: the run did not start, and the person is told when to try again.
+func memoryLow(d *Detail) string {
+	const later = " To go on: try again when an agent has finished, or stop a workspace that is not needed (the Cirak console, on its page). Nothing was started"
+	switch {
+	case d != nil && d.Memory == MemoryHost && d.NeedMiB > 0:
+		s := fmt.Sprintf("the server has %s of memory free, and a run needs %s; ", gbText(d.FreeMiB), gbText(d.NeedMiB))
+		if d.Count < 1 {
+			return s + "no agent of Cirak is at work, so the memory is held by other programs of the server. To go on: free memory on the server (the operator), or stop a workspace that is not needed (the Cirak console, on its page), then try again. Nothing was started"
+		}
+		return s + agentsText(d.Count) + " at work." + later
+	case d != nil && d.Memory == MemorySwap && d.TotalMiB > 0:
+		return fmt.Sprintf("the server is short of memory: its swap is nearly full (%s of %s free) and its programs are waiting for memory, so one more run would make that worse; %s at work.", gbText(d.FreeMiB), gbText(d.TotalMiB), agentsText(d.Count)) + later
+	case d != nil && d.Memory == MemoryWorkspace && d.Own > 0 && d.NeedMiB > 0:
+		return fmt.Sprintf("this workspace has %s of its %s of memory free, and one more run needs %s of it; %s at work in it. To go on: try again when one of them has finished, or raise the project's memory (the Cirak console, on the project's page), or split the project's agents over two workspaces. Nothing was started", gbText(d.FreeMiB), gbText(d.Own), gbText(d.NeedMiB), agentsText(d.Count))
+	}
+	return "the server has too little memory free for one more run (or the workspace, beside the runs already in it)." + later
+}
+
+// agentsText is "no agent is", "1 agent is" or "3 agents are".
+func agentsText(n int) string {
+	switch {
+	case n < 1:
+		return "no agent is"
+	case n == 1:
+		return "1 agent is"
+	}
+	return fmt.Sprintf("%d agents are", n)
+}
+
+// gbText is an amount of MiB in the words of a person: "1 GB", "1.5 GB", "0.6 GB"; below 0.1 GB "less than 0.1 GB".
+func gbText(mib int64) string {
+	switch {
+	case mib%1024 == 0:
+		return fmt.Sprintf("%d GB", mib/1024)
+	case mib*10 < 1024:
+		return "less than 0.1 GB"
+	}
+	return fmt.Sprintf("%.1f GB", float64(mib)/1024)
 }
 
 func hostFull(d *Detail) string {
@@ -133,7 +200,7 @@ func diskFull(d *Detail) string {
 func quota(d *Detail) string {
 	switch {
 	case d != nil && d.Quota == QuotaCount && d.Max > 0:
-		return fmt.Sprintf("the host already has %d workspaces, the most it may have (the lifecycle file's max_workspaces is %d). To go on: delete a workspace you no longer need (export what you want first), or have the operator raise max_workspaces in the lifecycle file. Nothing was made", d.Count, d.Max)
+		return fmt.Sprintf("this server already has %d workspaces, running and stopped, the most it has room for (the lifecycle file's max_workspaces is %d). This is the server's limit, not the project's own number of workspaces (that one is on the project's page in the Cirak console). To go on: remove a workspace you no longer need on the Cirak console's Workspaces page (export what you want first), or have the operator raise max_workspaces in the lifecycle file. Nothing was made", d.Count, d.Max)
 	case d != nil && d.Quota == QuotaStarts:
 		n := "as many workspaces as"
 		if d.Max > 0 {
@@ -148,9 +215,9 @@ func quota(d *Detail) string {
 	return "there is no room for this workspace: the number of workspaces is at the lifecycle file's max_workspaces, or the disk that holds them has too little free space (at least 10 GiB, or twice the workspace's disk limit). To go on: delete a workspace you no longer need, or free space on that disk, or have the operator raise the bound. Nothing was made or started"
 }
 
-// Words are the closed words that have a sentence here, sorted: those of the sentences map and the three that carry numbers.
+// Words are the closed words that have a sentence here, sorted: those of the sentences map and the five that carry numbers.
 func Words() []string {
-	out := []string{"workspace_disk_full", "workspace_host_full", "workspace_out_of_memory", "workspace_quota"}
+	out := []string{"workspace_disk_full", "workspace_host_full", "workspace_memory_low", "workspace_out_of_memory", "workspace_quota"}
 	for w := range sentences {
 		out = append(out, w)
 	}

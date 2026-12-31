@@ -71,12 +71,7 @@ func equal(a, b []string) bool {
 // here and to the prefix matcher table when needed.
 func TestGateExactRoutesArePinned(t *testing.T) {
 	exact, prefixes := routeTemplates()
-	wantExact := []string{
-		"/", "/account", "/api/audit", "/api/state", "/api/state/catalog", "/api/state/executions",
-		"/api/state/health", "/api/state/overview", "/audit", "/catalog", "/dashboard-agents.js", "/dashboard-audit.js", "/dashboard-connections.js", "/dashboard-detail.js",
-		"/dashboard-extensions.js", "/dashboard-list.js", "/dashboard-merge.js", "/dashboard-profiles.js", "/dashboard-projects.js", "/dashboard-publish.js", "/dashboard-signin.js", "/dashboard-time.js", "/dashboard-transcript.js", "/dashboard-workspaces.js", "/dashboard-wsactions.js", "/dashboard.css", "/dashboard.js", "/executions", "/faces/amdahl.svg", "/faces/cezeri.svg", "/faces/curie.svg", "/faces/harezmi.svg", "/faces/hopper.svg", "/faces/katipcelebi.svg", "/faces/kindi.svg", "/faces/nightingale.svg", "/faces/popper.svg", "/faces/shannon.svg", "/faces/sinan.svg", "/fonts/OFL.txt", "/fonts/schibsted-grotesk-latin-ext.woff2", "/fonts/schibsted-grotesk-latin.woff2", "/health", "/history", "/machines", "/profiles", "/projects", "/sessions", "/settings", "/settings/publishing", "/signin", "/theme.js", "/workspaces",
-	}
-	wantPrefixes := []string{"/api/session/", "/api/state/session/", "/machines/", "/profiles/", "/projects/", "/session/", "/workers/", "/workspaces/"}
+	wantExact, wantPrefixes := pinnedExactAll(), pinnedPrefixes // one entry per line in pinned_routes_test.go; the scripts are the dashboard's table
 	if !equal(exact, wantExact) {
 		t.Fatalf("exact routes\n gate: %v\n want: %v", exact, wantExact)
 	}

@@ -34,9 +34,11 @@ const (
 	StateCloneFailed  = "clone_failed"
 	StateSessionReady = "session_ready"
 	StatePaused       = "paused"
+	// StateRemoving is a project whose removal has begun (PROJECT-REMOVE, FIX-2800-2): no workspace, agent, fetch or clone of it starts, and the mark is in projects.json, so it holds after a restart.
+	StateRemoving = "removing"
 )
 
-var states = map[string]bool{StateRegistered: true, StateCloning: true, StateCloned: true, StateCloneFailed: true, StateSessionReady: true, StatePaused: true}
+var states = map[string]bool{StateRegistered: true, StateCloning: true, StateCloned: true, StateCloneFailed: true, StateSessionReady: true, StatePaused: true, StateRemoving: true}
 
 // Entry is one registered project: {name, remote: "<org>/<repo>", harnesses, trust_instructions, state, created_at}. It carries no path, no URL and no
 // credential: the clone directory is <clone_root>/<name> and the URL is built from the remote.
@@ -59,6 +61,8 @@ type Entry struct {
 type fileBody struct {
 	V       int     `json:"v"`
 	Entries []Entry `json:"entries"`
+	// Common (LIMITS-IN-CONSOLE, D228) is how long agents work in every project that has no value of its own; absent in a file that never had it (the old bytes read as before).
+	Common *WorkLimits `json:"common,omitempty"`
 }
 
 // Registry is the Bridge-owned registry file (ADR-033 section 3): 0600, written atomically (a temp file created with O_EXCL, synced, renamed, the
@@ -75,6 +79,7 @@ type Registry struct {
 	mu       sync.RWMutex
 	root     *os.Root
 	entries  map[string]Entry
+	common   WorkLimits // LIMITS-IN-CONSOLE: the common value of how long agents work; the zero value is "the built-in default"
 	warnings []string
 	// first holds the ADR-033 S4 first-execution flags (instructions.go), in their own file so the registry file keeps its shape; firstOK is false
 	// when that file could not be loaded, and then no flag is recorded and no preamble is sent.
@@ -180,6 +185,13 @@ func (r *Registry) load() error {
 	}
 	if body.V != fileV {
 		return fmt.Errorf("projects registry file has version %d, want %d", body.V, fileV)
+	}
+	if body.Common != nil {
+		if err := body.Common.Check(); err != nil { // a value the code would not store is not taken either: the built-in default stays
+			r.warnings = append(r.warnings, "the common value of how long agents work is ignored: "+err.Error())
+		} else {
+			r.common = *body.Common
+		}
 	}
 	for i, e := range body.Entries {
 		if err := r.check(e); err != nil {
@@ -357,6 +369,43 @@ func (r *Registry) AddOwned(person, name, remote string, harnesses []string, tru
 	return e, nil
 }
 
+// Errors of Remove.
+var (
+	ErrProjectUnknown = errors.New("no such project")
+	ErrProjectCloning = errors.New("the project is being cloned")
+)
+
+// Remove takes a project off the list (PROJECT-REMOVE, D219 (8)): the entry and with it its limits and steps are gone from projects.json, written atomically; on any failure nothing changes in
+// memory or on disk. It touches no clone and no workspace: whether either may go is the Remover's to decide first. A project that is being cloned is refused.
+func (r *Registry) Remove(name string) error {
+	if r.ownerOK == nil {
+		return owner.ErrNotSupported
+	}
+	if !r.writer {
+		return errors.New("projects registry is read-only in this process")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.entries[name]
+	if !ok {
+		return ErrProjectUnknown
+	}
+	if e.State == StateCloning {
+		return ErrProjectCloning
+	}
+	next := make(map[string]Entry, len(r.entries))
+	for k, v := range r.entries {
+		if k != name {
+			next[k] = v
+		}
+	}
+	if err := r.write(next); err != nil {
+		return err
+	}
+	r.entries = next
+	return nil
+}
+
 func (r *Registry) write(entries map[string]Entry) error {
 	list := make([]Entry, 0, len(entries))
 	for _, e := range entries {
@@ -366,7 +415,12 @@ func (r *Registry) write(entries map[string]Entry) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(fileBody{V: fileV, Entries: list}); err != nil {
+	body := fileBody{V: fileV, Entries: list}
+	if !r.common.IsZero() {
+		c := r.common
+		body.Common = &c
+	}
+	if err := enc.Encode(body); err != nil {
 		return err
 	}
 	if buf.Len() > fileBound {

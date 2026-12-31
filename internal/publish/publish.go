@@ -38,6 +38,10 @@ const (
 	WordBusy              = "publish_busy"
 	WordLimit             = "publish_limit"
 	WordNoCommits         = "publish_no_commits"
+	WordNotPublished      = "publish_not_published"     // BRANCH-CATCH-UP: nothing was published for this agent
+	WordCatchUpDiverged   = "publish_catch_up_diverged" // the branch on GitHub does not follow the last commit the Bridge published
+	WordCatchUpGone       = "publish_catch_up_gone"     // the branch is no longer on GitHub
+	WordCatchUpPending    = "publish_catch_up_pending"  // an earlier publication of the branch did not finish
 	WordBadBundle         = "publish_bad_bundle"
 	WordNotDescendant     = "publish_not_descendant"
 	WordTooBig            = "publish_too_big"
@@ -92,12 +96,16 @@ var sentences = map[string]string{
 	WordNameTaken:         "a branch of that name exists that the Bridge did not make",
 	WordTypeChanged:       "this branch is published under another type (feat, fix, ...) and keeps it: leave `type` out, or give the type it has",
 	WordNameClash:         "the branch name that follows from this workspace and agent is already another one's (a workspace and agent whose names join into the same words): give the workspace or the agent another name",
-	WordRemoteChanged:     "the remote branch changed or refused the push; nothing was forced",
+	WordRemoteChanged:     "the remote branch changed or refused the push; nothing was forced; if a person committed to the branch at GitHub, catch_up_branch takes those commits in",
 	WordProtected:         "the target is protected",
 	WordUnreachable:       "GitHub could not be reached",
 	WordProjectOff:        "publishing is switched off for this project",
 	WordCredentialExposed: "the publishing credential file can be read by a program that runs agents; use another user's file, or the operator records that risk",
 	WordNotFound:          "this project, workspace or agent does not exist",
+	WordNotPublished:      "the Bridge has published nothing for this agent, so there is nothing on GitHub to take in",
+	WordCatchUpDiverged:   "the branch on GitHub does not follow the last commit the Bridge published (it was rewritten); nothing was taken in",
+	WordCatchUpGone:       "the branch is no longer on GitHub; nothing was taken in",
+	WordCatchUpPending:    "an earlier publication of this branch did not finish: publish again first",
 	WordTimeout:           "the publication took longer than the Bridge allows and was stopped",
 	WordPRLimit:           "this project has as many open pull requests from Cirak as the Bridge allows (or more open pull requests than one page of GitHub's list, which the Bridge does not count): merge or close some first",
 	WordCloneUnsafe:       "the Bridge's clone of the project is not as the Bridge made it",
@@ -112,7 +120,7 @@ var sentences = map[string]string{
 	WordPRBadAnswer:       "GitHub's answer was not one the Bridge reads (a redirect, too large, or not the expected shape); nothing of it is passed on",
 	WordKeyConflict:       "this idempotency_key was used for a different publication",
 
-	WordWorkspaceRunning: "this workspace is running; stop it (its work is kept), then publish again: the Bridge makes the bundle from a tree that does not change",
+	WordWorkspaceRunning: "this workspace is running and could not be paused for the read (the daemon would not pause it, or it is paused already by another publication); stop it (its work is kept), then publish again: the Bridge makes the bundle from a tree that does not change",
 	WordLayoutOld:        "this workspace was made before agents could share one (layout 1): its repository is its whole /work, which the Bridge does not publish from; make a new workspace of the project and work there, or push this one's branch by hand",
 	WordWorkspaceGone:    "this workspace was removed, so there is nothing of it to publish; a branch it published before stays on GitHub",
 	WordCodeowners:       "this branch changes a CODEOWNERS file, which says who must review the repository's code; the Bridge does not publish it: push it by hand",
@@ -134,12 +142,17 @@ type Config struct {
 	Enabled        bool
 	CredentialFile string // the Bridge-held write token (0600)
 	Helper         string // the credential helper that reads CredentialFile (absolute, operator-installed, checked like projects.credential_helper)
-	MaxBundleBytes int64  // publish.max_bundle_bytes, default 64 MiB
-	MaxCommits     int    // publish.max_commits, default 200
-	MaxPaths       int    // changed paths, 5000
-	MaxPerHour     int    // publish.max_per_hour, default 10
-	CloneMaxBytes  int64  // projects.clone_max_bytes: a publication is refused while the clone passes half of it (published branches are kept in the clone)
-	MaxObjectBytes int64  // publish.max_object_bytes, default 16 MiB: the largest blob a bundle may carry
+	// PROJECT-KEY (#2717): Binary is this Bridge's own executable (the helper of a project's own key is `<Binary> project-credential ...`). Own, HelperArgv and the CredentialFile and Helper of a
+	// call are set only by ForProject, for a project that chose a key of its own; they are never configuration.
+	Binary         string
+	Own            bool
+	HelperArgv     []string
+	MaxBundleBytes int64 // publish.max_bundle_bytes, default 64 MiB
+	MaxCommits     int   // publish.max_commits, default 200
+	MaxPaths       int   // changed paths, 5000
+	MaxPerHour     int   // publish.max_per_hour, default 10
+	CloneMaxBytes  int64 // projects.clone_max_bytes: a publication is refused while the clone passes half of it (published branches are kept in the clone)
+	MaxObjectBytes int64 // publish.max_object_bytes, default 16 MiB: the largest blob a bundle may carry
 	// SameUserHarness is true where a harness runs with a shell as the Bridge's own user (D155): the credential file is then readable by the agent. AcceptSameUser is the operator's statement, in the
 	// configuration, that he knows it, that the token is fine-grained and scoped to ONE repository and that `main` of it is protected by a ruleset (D156); without it the publisher refuses (publish_credential_exposed).
 	SameUserHarness bool
@@ -293,6 +306,8 @@ type Result struct {
 	Bytes    int64
 	PR       *PRResult // PUB-2
 	Replayed bool      // the recorded outcome of an earlier call with the same idempotency_key
+	// WorkspacePausedMS (FREEZE, task #2749) is how long the workspace was paused to read the bundle: whole milliseconds, at least 1 when it was paused, 0 when it was stopped.
+	WorkspacePausedMS int64
 }
 
 var (
@@ -310,7 +325,8 @@ type Publisher struct {
 	log *slog.Logger
 	// timeout overrides MaxPublishTime (a test)
 	timeout time.Duration
-	gh      *GitHub // PUB-2: nil, and a pull request is refused (publish_off)
+	gh      *GitHub    // PUB-2: nil, and a pull request is refused (publish_off)
+	cu      CatchUpper // BRANCH-CATCH-UP: nil, and a catch-up is refused (publish_off)
 	mu      sync.Mutex
 	hist    []time.Time
 	vmu     sync.Mutex
@@ -382,8 +398,8 @@ func BranchName(ws, agent string) string {
 
 // Publish publishes the agent's branch. The refusal or failure is a closed word; the audit line is written whatever the outcome.
 func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *Error) {
-	cfg := p.cfg()
-	branch := "" // D168: known once the record is read (a recorded branch keeps its name); the audit line says what it was when the call ended
+	cfg := p.cfg().ForProject(req.Project, req.Remote, p.now()) // PROJECT-KEY: the project's key, the common one or its own, decided in one place
+	branch := ""                                                // D168: known once the record is read (a recorded branch keeps its name); the audit line says what it was when the call ended
 	defer func() {
 		out := "pushed"
 		switch {
@@ -489,7 +505,8 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 	var bytesN int64
 	var out Result
 	var perr *Error
-	outcome, berr := p.b.Bundle(ctx, req.WorkspaceID, req.Agent, base, cfg.MaxBundleBytes, func(path string) error {
+	freeze := &docker.FreezeNote{}
+	outcome, berr := p.b.Bundle(docker.WithFreezeNote(ctx, freeze), req.WorkspaceID, req.Agent, base, cfg.MaxBundleBytes, func(path string) error {
 		out, bytesN, perr = p.accept(ctx, cfg, req, branch, rec, path)
 		return nil
 	})
@@ -516,7 +533,7 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 		if tip != last {
 			return res, fail(WordNameTaken)
 		}
-		res = Result{Branch: branch, Tip: last}
+		res = Result{Branch: branch, Tip: last, WorkspacePausedMS: pausedMS(freeze)}
 		res.PR = p.openPR(ctx, cfg, req, branch, plan)
 		return res, nil
 	case outcome == docker.BundleTooBig:
@@ -528,10 +545,22 @@ func (p *Publisher) Publish(ctx context.Context, req Request) (res Result, err *
 		return res, perr
 	}
 	out.Bytes = bytesN
+	out.WorkspacePausedMS = pausedMS(freeze)
 	if req.PR != nil {
 		out.PR = p.openPR(ctx, cfg, req, branch, plan) // the branch is pushed: whatever GitHub answers now, the push stands
 	}
 	return out, nil
+}
+
+// pausedMS is what a publication tells of the freeze: 0 when the workspace was not paused, else the whole milliseconds, at least 1 (0 would read as "not paused").
+func pausedMS(n *docker.FreezeNote) int64 {
+	switch {
+	case n == nil || !n.Paused:
+		return 0
+	case n.Millis < 1:
+		return 1
+	}
+	return n.Millis
 }
 
 // copyBundle copies the helper's file into a private directory of the Bridge, through an os.Root, a regular file within the bound.
@@ -725,6 +754,12 @@ func (p *Publisher) accept(ctx context.Context, cfg Config, req Request, branch 
 			if last != "" && pr == last { // the last published commit is a commit of the agent's own history: its ref is the Bridge's
 				continue
 			}
+			// BRANCH-CATCH-UP: an agent that merged what a person committed on the branch has the history of the last published commit as a boundary too: a commit that is part of it is the Bridge's own
+			if last != "" {
+				if r, err := step(ctx, cloneGit, false, "merge-base", "--is-ancestor", pr, last); err == nil && r.ExitCode == 0 {
+					continue
+				}
+			}
 			return res, size, fail(WordNotDescendant)
 		}
 	}
@@ -835,7 +870,7 @@ func (p *Publisher) accept(ctx context.Context, cfg Config, req Request, branch 
 			return res, size, p.explain(ctx, cfg, req, WordRemoteChanged)
 		}
 	}
-	if err := saveRecord(cfg.RegistryDir, req.Project, req.WorkspaceID, req.Workspace, req.Agent, func(e *entry) { e.Commit, e.Pending, e.Branch = tip, "", branch; req.stamp(e) }, p.now()); err != nil {
+	if err := saveRecord(cfg.RegistryDir, req.Project, req.WorkspaceID, req.Workspace, req.Agent, func(e *entry) { e.Commit, e.Pending, e.Branch, e.Waiting = tip, "", branch, 0; req.stamp(e) }, p.now()); err != nil {
 		p.log.Warn("workspace_publish_record", "project", req.Project, "outcome", "failed:record") // the intent stays: the next publish reads the remote ref equal to it as already pushed
 	}
 	// the pushed branch comes back from GitHub (a real transport, objects checked on transfer) as the clone's own published ref: the next incremental bundle's base objects
@@ -968,7 +1003,14 @@ const (
 
 // credentialSet is true when the credential file and its helper are the ones the Bridge will use and the file holds something: no file, an empty one (the operator's placeholder) or an unsafe one is "not set up".
 func credentialSet(cfg Config) bool {
-	if cfg.CredentialFile == "" || cfg.Helper == "" || projects.CheckCredential(&projects.Config{CredentialFile: cfg.CredentialFile, CredentialHelper: cfg.Helper}) != nil {
+	if cfg.CredentialFile == "" || cfg.Helper == "" {
+		return false
+	}
+	if cfg.Own { // a project's own key: Cirak's own helper (a string for git, not a file), the file under the rules of a credential file
+		if len(cfg.HelperArgv) == 0 || projects.CheckCredentialFile(cfg.CredentialFile, "the project's own key") != nil {
+			return false
+		}
+	} else if projects.CheckCredential(&projects.Config{CredentialFile: cfg.CredentialFile, CredentialHelper: cfg.Helper}) != nil {
 		return false
 	}
 	fi, err := os.Lstat(cfg.CredentialFile)
@@ -1057,33 +1099,114 @@ func (p *Publisher) visibleAsPrivate(ctx context.Context, cfg Config, req Reques
 // personsGate is the part of the checks that is the PERSON's: the key `publish.enabled`, the same-user guard (D155, D156), the console's two switches and the project's own yes to a public repository.
 // Publish runs it first; Ready (what `can_publish` tells) runs the same function, so the two cannot disagree about a switch.
 func (p *Publisher) personsGate(ctx context.Context, cfg Config, req Request, fresh bool) *Error {
-	if !cfg.Enabled {
-		return fail(WordOff)
+	out, _ := p.gate(ctx, cfg, req, fresh, false, false)
+	if len(out) == 0 {
+		return nil
 	}
-	if cfg.SameUserHarness && !cfg.AcceptSameUser { // D155: a harness with a shell runs as the Bridge's user, the credential file is within the agent's reach
-		return fail(WordCredentialExposed)
+	return out[0]
+}
+
+// gate is the one function of the person's checks (PUBLISH-WHY-EARLY, task #2775: nothing else decides). all false stops at the first word that refuses, in the order Publish refuses; all true goes on and
+// returns every word that holds now (the visibility of the repository is asked only when no other word holds, as before, and with cacheOnly only from what was learned in the last minute: unsure then
+// says it could not be told without asking GitHub).
+func (p *Publisher) gate(ctx context.Context, cfg Config, req Request, fresh, all, cacheOnly bool) (out []*Error, unsure bool) {
+	add := func(w string) (stop bool) {
+		for _, e := range out {
+			if e.Word == w {
+				return !all
+			}
+		}
+		out = append(out, fail(w))
+		return !all
 	}
-	if cfg.Switches != nil { // PUB-3: the console's switches, both off until a person turns them on (D151)
-		v, verr := cfg.Switches.View(req.Project)
-		switch {
-		case verr != nil || !v.OperatorOn:
-			return fail(WordOff)
-		case !v.ProjectOn:
-			return fail(WordProjectOff)
-		case !v.PublicOK && !credentialSet(cfg):
-			return fail(WordNoCredential) // the repository's visibility is read with the token: with none, "not set up" is the true sentence
-		case !v.PublicOK && !p.visibleAsPrivate(ctx, cfg, req, fresh):
-			return fail(WordPublicRepo)
+	if !cfg.Enabled && add(WordOff) {
+		return out, false
+	}
+	if cfg.SameUserHarness && !cfg.AcceptSameUser && add(WordCredentialExposed) { // D155: a harness with a shell runs as the Bridge's user, the credential file is within the agent's reach
+		return out, false
+	}
+	if cfg.Switches == nil { // PUB-3: the console's switches, both off until a person turns them on (D151)
+		return out, false
+	}
+	v, verr := cfg.Switches.View(req.Project)
+	if (verr != nil || !v.OperatorOn) && add(WordOff) {
+		return out, false
+	}
+	if verr != nil {
+		return out, false
+	}
+	if !v.ProjectOn && add(WordProjectOff) {
+		return out, false
+	}
+	if v.PublicOK {
+		return out, false
+	}
+	if !credentialSet(cfg) { // the repository's visibility is read with the token: with none, "not set up" is the true sentence
+		add(WordNoCredential)
+		return out, false
+	}
+	if len(out) > 0 {
+		return out, false // the visibility is not asked while another word already refuses
+	}
+	if cacheOnly {
+		vis, known := p.visibilityKnown(cfg, req)
+		if !known {
+			return out, true
+		}
+		if !vis.Private() {
+			add(WordPublicRepo)
+		}
+		return out, false
+	}
+	if !p.visibleAsPrivate(ctx, cfg, req, fresh) {
+		add(WordPublicRepo)
+	}
+	return out, false
+}
+
+// visibilityKnown is what the Bridge learned of a repository's visibility in the last visKeep, without asking GitHub (the test reader answers as it does).
+func (p *Publisher) visibilityKnown(cfg Config, req Request) (Visibility, bool) {
+	if cfg.Visibility != nil {
+		return cfg.Visibility(context.Background(), req.Remote), true
+	}
+	key := strings.ToLower(req.Remote.Org + "/" + req.Remote.Repo)
+	p.vmu.Lock()
+	defer p.vmu.Unlock()
+	if e, ok := p.vseen[key]; ok && p.now().Sub(e.at) < visKeep {
+		return e.v, true
+	}
+	return VisibilityUnknown, false
+}
+
+// settleOrder is the order a person can settle what stops publishing: the key, then Cirak's switch, then the project's, then the public yes, then the operator's risk.
+var settleOrder = []string{WordNoCredential, WordOff, WordProjectOff, WordPublicRepo, WordCredentialExposed}
+
+// Whys is every word that stops a publication of this project now for a reason of the person's or the credential's, in the order they can be settled (PUBLISH-WHY-EARLY, #2775). It is the gate
+// that refuses, run to its end (gate) and Ready's own credential check, so it cannot say another thing than publish_branch will. Empty: ready. cacheOnly never asks GitHub; unsure is true when the
+// answer would need the repository's visibility and it was not known.
+func (p *Publisher) Whys(ctx context.Context, req Request, cacheOnly bool) (words []string, unsure bool) {
+	cfg := p.cfg().ForProject(req.Project, req.Remote, p.now()) // PROJECT-KEY: the key this project uses, as Ready and a publication ask it
+	out, unsure := p.gate(ctx, cfg, req, false, true, cacheOnly)
+	have := map[string]bool{}
+	for _, e := range out {
+		have[e.Word] = true
+	}
+	if !credentialSet(cfg) {
+		have[WordNoCredential] = true
+	}
+	for _, w := range settleOrder {
+		if have[w] {
+			words = append(words, w)
 		}
 	}
-	return nil
+	return words, unsure && len(words) == 0
 }
 
 // Ready is nil when a publication of this project would not be refused for a reason that is the person's (the key, the guard, the two switches, the explicit yes for a public repository) or for the
 // credential (none set, or a file the Bridge refuses to read). It looks at no branch and calls nothing outside the Bridge: it is what the answer of create_session tells as `can_publish`, and it
 // does NOT say that the agent has commits or that GitHub will accept them.
 func (p *Publisher) Ready(ctx context.Context, req Request) *Error {
-	cfg := p.cfg()
+	cfg := p.cfg().ForProject(req.Project, req.Remote, p.now())
 	if e := p.personsGate(ctx, cfg, req, false); e != nil {
 		return e
 	}

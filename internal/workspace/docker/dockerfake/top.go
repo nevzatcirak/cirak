@@ -27,8 +27,11 @@ func (d *Daemon) stateOf(c *Container) map[string]any {
 	if c.StartedAt != "" {
 		st["StartedAt"] = c.StartedAt
 	}
-	if c.State == "running" {
+	if c.State == "running" || c.State == "paused" {
 		st["Pid"] = InitPid
+	}
+	if c.State == "paused" {
+		st["Paused"] = true
 	}
 	if c.State == "exited" {
 		st["ExitCode"] = c.ExitCode
@@ -86,6 +89,26 @@ func (d *Daemon) endsAtOnce(c *Container) (int, bool) {
 			}
 		}
 		if code := d.ExportAgent(cmd[2:], mounts); code >= 0 {
+			return code, true
+		}
+		return 0, false
+	}
+	if len(cmd) == 6 && cmd[0] == d.P.WrapperPath && cmd[1] == "catchup" { // BRANCH-CATCH-UP: the helper runs its one command and ends
+		if d.OldWrapper {
+			return 125, true
+		}
+		if d.CatchUp == nil {
+			return 0, true
+		}
+		var mounts []map[string]any
+		hc, _ := c.Body["HostConfig"].(map[string]any)
+		ms, _ := hc["Mounts"].([]any)
+		for _, m := range ms {
+			if mm, ok := m.(map[string]any); ok {
+				mounts = append(mounts, mm)
+			}
+		}
+		if code := d.CatchUp(cmd[2:], mounts); code >= 0 {
 			return code, true
 		}
 		return 0, false

@@ -249,6 +249,35 @@ func TestTheCatalogListsEveryWorkspaceOfAProjectByName(t *testing.T) {
 	}
 }
 
+// MEMORY-GATE (D224 (4)): each workspace of the catalog carries its memory and agents at once from the provider's room; a workspace the provider cannot say has neither.
+func TestTheCatalogCarriesEachWorkspacesMemoryAndAgentsAtOnce(t *testing.T) {
+	r := newAgentRig(t)
+	r.e.setProjectMaxWorkspaces(func(string) int { return 3 })
+	ctx := context.Background()
+	for _, n := range []string{"", "b"} {
+		if _, _, _, err := r.e.workDirNamed(ctx, seedProject, n, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b := r.e.binder.(*wsbind.Binder)
+	reg := bindReg{"api": {Name: "api", Remote: "acme/api", State: "cloned"}}
+	var asked []workspace.ID
+	room := func(_ context.Context, id workspace.ID) (int, int, bool) {
+		asked = append(asked, id)
+		if len(asked) == 1 {
+			return 2048, 2, true
+		}
+		return 0, 0, false
+	}
+	got := chatProjects{b: b, reg: listReg{reg}, tpl: "untrusted", wired: r.e.seederWired, agentsOf: r.e.catalogAgents(nil), roomOf: room}.ChatProjects(ctx)
+	if len(got) != 1 || len(got[0].Workspaces) != 2 || len(asked) != 2 {
+		t.Fatalf("%+v asked %v", got, asked)
+	}
+	if w := got[0].Workspaces; w[0].MemoryMiB != 2048 || w[0].AgentsAtOnce != 2 || w[1].MemoryMiB != 0 || w[1].AgentsAtOnce != 0 {
+		t.Errorf("%+v", w)
+	}
+}
+
 // The console's number of workspaces is the registry's, read at each call; 0 or no project is "not set".
 func TestTheNumberOfWorkspacesIsReadFromTheRegistry(t *testing.T) {
 	reg := bindReg{"api": {Name: "api", Limits: &projects.Limits{MaxWorkspaces: 3}}, "db": {Name: "db"}}

@@ -48,11 +48,11 @@ func TestSigninWithoutASourceIs404AndTheMenuHasNoEntry(t *testing.T) {
 		t.Error("the menu has Sign-in although the login is not configured")
 	}
 	_, home, _ = v2Get(t, NewHandlerOptions(NullSource{}, nil, Options{Signin: fakeSignin{inMenu: true}}), "/")
-	if !strings.Contains(home, `<li><a href="/settings">Settings</a></li>`) {
+	if !strings.Contains(oldNav(home), `<li><a href="/settings">Settings</a></li>`) {
 		t.Error("the menu lacks Settings, the page whose row is Sign-in") // CONSOLE-S2: Settings is its own page
 	}
 	_, page := signinGet(t, base(nil))
-	if !strings.Contains(page, `<a href="/settings" aria-current="page">Settings</a>`) || strings.Count(page, ` aria-current="page"`) != 1 {
+	if !strings.Contains(oldNav(page), `<a href="/settings" aria-current="page">Settings</a>`) || strings.Count(topOf(page), ` aria-current="page"`) != 1 {
 		t.Error("Settings is not the one current place")
 	}
 }
@@ -76,7 +76,7 @@ func TestSigninNamesTheExactKeysWhenTheLoginIsNotSetUpAndOffersNothing(t *testin
 
 func TestSigninWithoutTheSocketNamesItsKeyAndShowsNoButton(t *testing.T) {
 	_, b := signinGet(t, base(func(m *LoginPageModel) { m.SocketOn = false; m.Linked = []string{"0123456789ab"} }))
-	if !strings.Contains(b, "<code>console.login_socket</code>") || strings.Contains(b, "<form") || strings.Contains(b, `type="submit"`) || strings.Contains(b, "dashboard-signin.js") {
+	if !strings.Contains(b, "Set <code>console.login_socket</code> to an absolute path") || !strings.Contains(b, `<details class="rest"><summary>How to switch the buttons on</summary>`) || strings.Contains(b, "<form") || strings.Contains(b, `type="submit"`) || strings.Contains(b, "dashboard-signin.js") {
 		t.Errorf("no socket:\n%s", b)
 	}
 	if !strings.Contains(b, "0123456789ab") || strings.Contains(b, "Unlink") {
@@ -149,7 +149,7 @@ func TestSigninProblemAndAnErrorOfTheSourceOfferNoChange(t *testing.T) {
 func TestSigninPageIsAPhonePageWithNothingInlineAndTheScriptOnlyWithButtons(t *testing.T) {
 	for _, f := range []fakeSignin{base(nil), base(func(m *LoginPageModel) { m.State = "tested"; m.TestGood = true; m.Linked = []string{"0123456789ab"} }), base(func(m *LoginPageModel) { m.SocketOn = false })} {
 		code, b, h := v2Get(t, NewHandlerOptions(NullSource{}, nil, Options{Signin: f}), "/signin")
-		if code != 200 || !strings.Contains(b, `name="viewport" content="width=device-width, initial-scale=1"`) || !strings.Contains(h.Get("Content-Security-Policy"), "script-src 'self'") || h.Get("Cache-Control") != "no-store" {
+		if code != 200 || !strings.Contains(b, `name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"`) || !strings.Contains(h.Get("Content-Security-Policy"), "script-src 'self'") || h.Get("Cache-Control") != "no-store" {
 			t.Errorf("%d %v", code, h)
 		}
 		for _, bad := range []string{" style=", " onclick=", " onsubmit=", " onload=", "javascript:", "<style", "<script>", "<script type"} {
@@ -368,7 +368,7 @@ func TestSigninScriptWritesOnlyTextContentAndHasItsOwnCap(t *testing.T) {
 			t.Errorf("the script uses %q", bad)
 		}
 	}
-	if len(s) > maxSigninBytes || strings.Count(s, "fetch(") != 1 {
+	if len(s) > scriptCap(scriptSignin) || strings.Count(s, "fetch(") != 1 {
 		t.Errorf("%d bytes, %d fetch calls", len(s), strings.Count(s, "fetch("))
 	}
 }
@@ -487,7 +487,7 @@ func TestSigninScriptClearsTheSecretAndTheCodeBeforeItSendsAndKeepsThemOutOfTheD
 			t.Errorf("the script has %q", bad)
 		}
 	}
-	if len(b) > maxSigninBytes {
+	if len(b) > scriptCap(scriptSignin) {
 		t.Errorf("%d bytes", len(b))
 	}
 }
@@ -539,7 +539,7 @@ func TestSigninGivesTheRedirectAddressAndSaysWhereToFindTheSubject(t *testing.T)
 		m.RedirectURI = "https://console.example.test/login/oidc/callback"
 		m.SettingsOn = true
 	}))
-	for _, w := range []string{`id="si-redirect"`, "https://console.example.test/login/oidc/callback", "Redirect address to register at the provider", "your user's ID there, not the e-mail", "Users, your user, ID"} {
+	for _, w := range []string{`id="si-redirect"`, "https://console.example.test/login/oidc/callback", "Redirect address to register at the provider", "your user&#39;s ID there, not the e-mail", "Users, your user, ID"} {
 		if !strings.Contains(b, w) {
 			t.Errorf("lacks %q", w)
 		}

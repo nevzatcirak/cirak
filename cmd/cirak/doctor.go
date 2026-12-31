@@ -679,7 +679,8 @@ func expectedTools(env func(string) string, uid int, readOnly bool) (required, a
 			required["onboard_repository"], allowed["onboard_repository"] = true, true // ADR-033 S2: a writer whose clone root is an onboard lifecycle root
 		}
 		if publishOn(env) && !readOnly {
-			required["publish_branch"], allowed["publish_branch"] = true, true // ADR-022 A3 PUB-1: a writer with publish.enabled (a process that cannot register it refuses to start)
+			required["publish_branch"], allowed["publish_branch"] = true, true
+			required["catch_up_branch"], allowed["catch_up_branch"] = true, true // ADR-022 A3 PUB-1: a writer with publish.enabled (a process that cannot register it refuses to start)
 		}
 	}
 	if cfg, overlayDir, err := lifecycleConfig(env, uid); err == nil && cfg != nil {

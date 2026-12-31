@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ type run struct {
 	e                    *Executor
 	id, session, uuid    string
 	root                 string
+	jobTurns, jobMinutes int                  // RUN-LIMITS: the limits named for this one job (zero: the session's own), only ever lower
 	model                string               // the effective per-run model (ADR-030 S3), "" when none is configured
 	transcript           string               // single-user mode: the admitted transcript path (the --resume value)
 	adm                  *claudecode.Admitted // single-user root admission: the resolved directory, transcript and chain
@@ -34,6 +36,9 @@ type run struct {
 	ctr                  *ContainerView        // WIRE-1e-2 (D101 items 2, 3): the container view of a run the Spawner sends into a container; nil for a host run
 	ctrTranscript        string                // the admitted transcript as the container sees it (the --resume value of a container run)
 	runMax               time.Duration         // the wall-clock cap of this child (RunMax, or CreateRunMax for a bootstrap)
+	workOnce             sync.Once             // LIMITS-IN-CONSOLE: the steps and the time of a run that works are read once, at its start
+	workTurns            int
+	workMax              time.Duration
 	done                 chan struct{}
 	mu                   sync.Mutex
 	view                 execution.Execution
@@ -219,12 +224,19 @@ func (r *run) sync() {
 	x := &r.view
 	x.Liveness, x.UnavailableSince, x.RetryAttemptSince = nil, nil, nil
 	x.State, x.Updated = v.State, now
+	r.limitStop(x, v)
+	r.loginVerdict(v)
 	switch v.State {
 	case "completed", "interrupted":
 		x.Ended = &now
 	case "failed":
 		x.Error = v.Code + ": " + v.Detail
-		if v.Detail == "spawn_failed" && r.startRefusal != "" { // the Spawner refused before any exec with a closed word: the person is told which (HOTFIX-HOLDER FIX-1945)
+		if x.StopReason == claudecode.LoginEndedWord {
+			x.Error = claudecode.LoginEndedWord + ": " + LoginSentence(r.loginKey(), r.startRefusal == "")
+		} else if x.StopReason != "" {
+			x.Error = v.Code + ": " + r.limitSentence(x.StopReason)
+		}
+		if v.Detail == "spawn_failed" && r.startRefusal != "" && r.startRefusal != claudecode.LoginEndedWord { // the Spawner refused before any exec with a closed word: the person is told which (HOTFIX-HOLDER FIX-1945)
 			if t := StartRefusalTextDetail(r.startRefusal, r.startLimit, r.startDetail); t != "" {
 				x.Error += ": " + t
 			}
@@ -243,6 +255,12 @@ func (r *run) sync() {
 			reason = "UNKNOWN_OUTCOME"
 		}
 		x.Unresolved = &execution.Unresolved{Reason: reason, Since: now}
+		if x.StopReason == "limit_time" {
+			x.Error = r.limitSentence(x.StopReason)
+		}
+		if x.StopReason == claudecode.LoginEndedWord {
+			x.Error = claudecode.LoginEndedWord + ": " + LoginSentence(r.loginKey(), true)
+		}
 		if v.InitDetail != "" {
 			// which init checks failed, as closed words and counts (R3-LIVE #809): the existing error field, so the tool contract is unchanged
 			x.Error = r.initRefusalError(reason, v)
@@ -396,7 +414,11 @@ func (r *run) attach(c Child) {
 	runMax := r.runMax
 	if runMax <= 0 {
 		runMax = r.e.cfg.RunMax
+		if r.ctr != nil && r.ctr.Works() && !r.create {
+			_, runMax = r.workLimits() // RUN-LIMITS (D224 (1)); the console's value, LIMITS-IN-CONSOLE
+		}
 	}
+	runMax = capFor(runMax, r.jobMinutes) // RUN-LIMITS: a job's own time, never more than the session's
 	r.timers = append(r.timers, time.AfterFunc(runMax, r.capFired))
 	if r.pendingInt {
 		r.pendingInt = false
@@ -538,6 +560,10 @@ func (e *Executor) work(r *run, prompt string) {
 		r.mu.Unlock()
 	}()
 
+	if err := e.loginStart(r); err != nil { // LOGIN-ENDED (#2951): a login that ended refuses the start once, before a run is spent
+		e.spawnFailed(r, err)
+		return
+	}
 	if r.ctr != nil && r.ctr.Pending {
 		// START-23-2: the workspace is stopped. The call that sent the prompt has long been answered; its start goes on here, interruptible, and a refusal of it is this run's closed word.
 		if err := e.readyContainer(r); err != nil {
@@ -623,6 +649,11 @@ func (e *Executor) work(r *run, prompt string) {
 		r.oom, r.oomMiB = true, x.MemoryMiB // read by sync when the exit decides the verdict
 		r.mu.Unlock()
 	}
+	if !x.Unknown && groupEmpty && (x.OutOfMemory || x.MemoryKilled) { // OUT-OF-MEMORY (task #2753): the note of the result, from the daemon's word only; said before the terminal state is
+		r.mu.Lock()
+		r.view.OutOfMemory = &execution.OutOfMemory{LimitMiB: x.MemoryMiB, Sentence: reasontext.MemoryKilled(x.MemoryMiB)}
+		r.mu.Unlock()
+	}
 	r.markExited(x, groupEmpty)
 	if !x.Unknown && groupEmpty && x.Left > 0 && r.ctr != nil && r.ctr.Works() { // D122: only a work run in a workspace's container has a count; a host run or a read-only run never does, whatever its child says: said before the terminal state is, so the first status that says the run ended says how many processes stayed
 		r.mu.Lock()
@@ -646,7 +677,7 @@ func (e *Executor) buildArgv(r *run) ([]string, claudecode.EnvConfig, error) {
 	su := e.cfg.SingleUser
 	switch {
 	case su == nil:
-		argv, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
+		argv, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: r.turns(e.cfg.MaxTurns), MaxBudgetUSD: e.cfg.MaxBudgetUSD,
 			Root: r.root, Tools: e.cfg.Tools, ConfigDir: e.cfg.ConfigDir})
 		return argv, envCfg, err
 	case r.create && r.ctr != nil:
@@ -656,13 +687,15 @@ func (e *Executor) buildArgv(r *run) ([]string, claudecode.EnvConfig, error) {
 		return argv, envCfg, err
 	case r.ctr != nil && r.ctr.Works():
 		// WS-WRITE (D119): a run that may write and run commands, in a workspace whose container is the boundary
-		argv, err := claudecode.BuildContainerWorkArgv(claudecode.ContainerWorkArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
+		// RUN-LIMITS (D224 (1)): a run that works has the worker's limits, not the read-only question's
+		workTurns, _ := r.workLimits()
+		argv, err := claudecode.BuildContainerWorkArgv(claudecode.ContainerWorkArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: r.turns(workTurns), MaxBudgetUSD: e.cfg.WorkMaxBudgetUSD,
 			Root: r.ctr.Dir, Transcript: r.ctrTranscript})
 		envCfg.SingleUser = true // no CLAUDE_CODE_SUBPROCESS_ENV_SCRUB (D123): it would make every Bash command ask for bubblewrap, which the container cannot give
 		return argv, envCfg, err
 	case r.ctr != nil:
 		// D101 item 2: a read-only resume in a workspace's container: the transcript and the settings as the container sees them
-		argv, err := claudecode.BuildContainerArgv(claudecode.ContainerArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
+		argv, err := claudecode.BuildContainerArgv(claudecode.ContainerArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: r.turns(e.cfg.MaxTurns), MaxBudgetUSD: e.cfg.MaxBudgetUSD,
 			Root: r.ctr.Dir, Tools: e.cfg.Tools, Transcript: r.ctrTranscript})
 		envCfg.SingleUser = true
 		return argv, envCfg, err
@@ -682,12 +715,12 @@ func (e *Executor) buildArgv(r *run) ([]string, claudecode.EnvConfig, error) {
 		return argv, envCfg, err
 	case r.worker != nil:
 		w := su.Worker
-		argv, err := claudecode.BuildWorkerArgv(claudecode.WorkerArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: w.MaxTurns,
+		argv, err := claudecode.BuildWorkerArgv(claudecode.WorkerArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: r.turns(w.MaxTurns),
 			MaxBudgetUSD: w.MaxBudgetUSD, Transcript: r.transcript, Run: *r.worker})
 		envCfg.Worker = claudecode.WorkerEnvOf(*r.worker)
 		return argv, envCfg, err
 	default:
-		argv, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
+		argv, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: r.turns(e.cfg.MaxTurns), MaxBudgetUSD: e.cfg.MaxBudgetUSD,
 			Root: r.root, Tools: e.cfg.Tools, SingleUser: &claudecode.SingleUser{Home: su.Home, Transcript: r.transcript, Deny: su.Deny}})
 		envCfg.SingleUser = true
 		return argv, envCfg, err
@@ -823,4 +856,76 @@ func deniedIDs(ds []claudecode.Denial) []string {
 		}
 	}
 	return out
+}
+
+// limitStop sets the own word of a run that ended at a limit (RUN-LIMITS, #2773): stop_reason limit_turns, limit_budget or limit_time. The state stays what it was (failed, or unknown for
+// the wall-clock cap), so an older client that reads only the state is unchanged; a stop the Bridge itself made (concurrent_writer) keeps its word.
+func (r *run) limitStop(x *execution.Execution, v claudecode.Verdict) {
+	if x.StopReason != "" {
+		return
+	}
+	switch {
+	case v.LoginEnded && v.State != "completed", v.Detail == "spawn_failed" && r.startRefusal == claudecode.LoginEndedWord: // LOGIN-ENDED (#2951)
+		x.StopReason = claudecode.LoginEndedWord
+	case v.State == "failed" && v.Code == "ERROR_MAX_TURNS":
+		x.StopReason = "limit_turns"
+	case v.State == "failed" && v.Code == "ERROR_MAX_BUDGET_USD":
+		x.StopReason = "limit_budget"
+	case v.State == "unknown" && v.Reason == "MONITOR_EXPIRED" && v.Detail == "wall_clock_cap":
+		x.StopReason = "limit_time"
+	}
+}
+
+// capFor is the wall-clock cap with a job's own minutes: the lower of the two, zero minutes meaning none named.
+func capFor(runMax time.Duration, jobMinutes int) time.Duration {
+	if j := time.Duration(jobMinutes) * time.Minute; j > 0 && j < runMax {
+		return j
+	}
+	return runMax
+}
+
+// turns is the turn limit of this run: the session's own, or the lower one named for this job.
+func (r *run) turns(def int) int {
+	if r.jobTurns > 0 && r.jobTurns < def {
+		return r.jobTurns
+	}
+	return def
+}
+
+// workLimits are the steps and the time of this run that works: the console's value of its project or the configured one, read once and kept for the whole run (LIMITS-IN-CONSOLE).
+func (r *run) workLimits() (int, time.Duration) {
+	r.workOnce.Do(func() { r.workTurns, r.workMax = r.e.workLimits(r.root) })
+	return r.workTurns, r.workMax
+}
+
+// runLimits are the turns and the wall-clock cap this run was started with (a job's own lower limits included).
+func (r *run) runLimits() (turns int, runMax time.Duration) {
+	e := r.e
+	switch {
+	case r.worker != nil && e.cfg.SingleUser != nil && e.cfg.SingleUser.Worker != nil:
+		turns, runMax = e.cfg.SingleUser.Worker.MaxTurns, r.runMax
+	case r.ctr != nil && r.ctr.Works() && !r.create:
+		turns, runMax = r.workLimits()
+	default:
+		turns, runMax = e.cfg.MaxTurns, r.runMax
+		if runMax <= 0 {
+			runMax = e.cfg.RunMax
+		}
+	}
+	return r.turns(turns), capFor(runMax, r.jobMinutes)
+}
+
+// limitSentence says which limit ended the run, that its work is kept and how to go on (RUN-LIMITS item 3). It names no path and no output text.
+func (r *run) limitSentence(reason string) string {
+	turns, runMax := r.runLimits()
+	var what string
+	switch reason {
+	case "limit_turns":
+		what = "the run reached its limit of " + strconv.Itoa(turns) + " turns"
+	case "limit_budget":
+		what = "the run reached its budget limit"
+	default:
+		what = "the run reached its time limit of " + strconv.Itoa(int((runMax+time.Minute-1)/time.Minute)) + " min"
+	}
+	return what + "; its work is kept in the agent's copy; send another prompt to go on"
 }

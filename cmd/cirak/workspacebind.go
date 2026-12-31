@@ -81,6 +81,8 @@ type chatProjects struct {
 	wired func() bool
 	// agentsOf lists the agents of a bound workspace (SHARE-1, ADR-022 A2 section 6): name, container directory, and whether a run holds a slot in it; nil lists none.
 	agentsOf func(rec workspace.Record) []mcp.CatalogAgent
+	// roomOf is a workspace's memory limit and agents at once (MEMORY-GATE, D224 (4)); nil, or false, tells neither.
+	roomOf func(ctx context.Context, id workspace.ID) (memMiB, runs int, ok bool)
 }
 
 func (c chatProjects) ChatProjects(ctx context.Context) []mcp.CatalogProject {
@@ -107,7 +109,13 @@ func (c chatProjects) ChatProjects(ctx context.Context) []mcp.CatalogProject {
 				})
 				for _, rec := range all {
 					if c.b.Admit(rec) == nil {
-						p.Workspaces = append(p.Workspaces, mcp.CatalogWorkspace{Name: rec.Binding.Name(), State: string(rec.Status), Agents: c.agentsOf(rec)})
+						cw := mcp.CatalogWorkspace{Name: rec.Binding.Name(), State: string(rec.Status), Agents: c.agentsOf(rec)}
+						if c.roomOf != nil {
+							if m, n, ok := c.roomOf(ctx, rec.ID); ok {
+								cw.MemoryMiB, cw.AgentsAtOnce = m, n
+							}
+						}
+						p.Workspaces = append(p.Workspaces, cw)
 					}
 				}
 			}
@@ -139,6 +147,18 @@ func (w *lifecycleWiring) setBindings(rt *workspaceRuntime, b *wsbind.Binder, ma
 // clone size bound of projects.clone_max_bytes, the Docker provider's proof that a container never ran. nil when a part is missing (no provider, no git): then nothing can be seeded and
 // seederWired is false. The source of a seed is never set here: it is the admitted binding.
 func projectSeeder(rt *workspaceRuntime, cfg *projects.Config, gitPath string, uid int) *workspaceSeeder {
+	if rt != nil && cfg != nil && gitPath != "" && uid >= 0 && rt.store != nil {
+		if kp, ok := rt.Provider().(*kubeProvider); ok { // K8S-6 (D197): the clone streams into the pod, the marker is the registry's
+			rf := projects.NewRefresher(cfg, &projects.ExecRunner{Path: gitPath})
+			return kubeSeeder(rt.store, kp, cfg.CloneMaxBytes, rt.state, func(ctx context.Context, name string, rem projects.Remote) (time.Duration, error) {
+				age, err := rf.Refresh(ctx, name, rem)
+				if err != nil {
+					return age, err
+				}
+				return 0, nil
+			})
+		}
+	}
 	if rt == nil || seedProbeOf(rt.Provider()) == nil || cfg == nil || gitPath == "" || uid < 0 {
 		return nil
 	}
@@ -200,12 +220,17 @@ func wireProjectBindings(lc *lifecycleWiring, rt *workspaceRuntime, pw *projects
 		t.SetProjectRuns(registryRuns(pw.reg))                // its max_runs is read at each run (task #2044): a change counts at the next run, in the same container
 	}
 	rt.Ensurer().setProjectMaxWorkspaces(registryMaxWorkspaces(pw.reg)) // D136 (SPLIT-1): the number of workspaces is read at each create of a new name
+	pw.room = newBridgeRoom(rt, b)                                      // ROOM (D222): list_projects, onboard_repository and list_catalog say the room before a session is opened
 	if lc.catalog != nil {
 		var running func(workspace.ID, string) bool // a provider without the agents' slots tells none running
 		if ar := agentRunningOf(rt.Provider()); ar != nil {
 			running = ar.AgentRunning
 		}
-		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired, agentsOf: rt.Ensurer().catalogAgents(running)}
+		var room func(context.Context, workspace.ID) (int, int, bool) // a provider without a room tells no memory (MEMORY-GATE)
+		if ro, ok := rt.Provider().(roomer); ok {
+			room = ro.RoomOf
+		}
+		lc.catalog.Projects = chatProjects{b: b, reg: pw.reg, tpl: rt.defaultTemplate, wired: rt.Ensurer().seederWired, agentsOf: rt.Ensurer().catalogAgents(running), roomOf: room}
 	}
 	if claude != nil && claude.RootAdmission() && policy != nil {
 		claude.SetWorkspaceRootCheck(boundWorkspaceCheck(policy, admitsBound(b)))

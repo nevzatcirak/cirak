@@ -193,3 +193,14 @@ func TestOpenCodeOwnershipTakesOnlyTheNonClaudeSessions(t *testing.T) {
 		t.Fatal("a second owner of the same session was accepted")
 	}
 }
+
+// LOGIN-ENDED (#2951): the host runner is given the Bridge's one record of the logins that ended, so the pages that say it read what the runner learns.
+func TestTheHostRunnerRecordsEndedLoginsInTheBridgesOneRecord(t *testing.T) {
+	cfg, err := claudeConfig(envOf(claudeEnv(t)), []string{"/srv"}, []string{"ses_a"})
+	if err != nil || cfg == nil {
+		t.Fatalf("%v %v", cfg, err)
+	}
+	if cfg.Runner.LoginEnds != bridgeLogins || bridgeLogins == nil {
+		t.Errorf("the runner's record is %p, the Bridge's %p", cfg.Runner.LoginEnds, bridgeLogins)
+	}
+}

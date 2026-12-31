@@ -43,8 +43,8 @@ type AgentWork struct {
 // saved is the work a clean-up may archive without a second thought: nothing changed, or every change committed and on GitHub. Work not known is not saved.
 func (w *AgentWork) saved() bool { return w != nil && w.Files <= 0 && w.Unpublished <= 0 }
 
-// workWords is "its work" in the page's language: not known, nothing changed, everything on GitHub, or what is not saved.
-func workWords(l i18n.Lang, w *AgentWork) string {
+// agentWorkWords is "its work" in the page's language: not known, nothing changed, everything on GitHub, or what is not saved.
+func agentWorkWords(l i18n.Lang, w *AgentWork) string {
 	switch {
 	case w == nil:
 		return l.T("arch.work.unknown")

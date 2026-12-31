@@ -242,7 +242,37 @@ func (h *Harness) Version() string { return h.ex.Version() }
 
 // Send admits one execution (ADR-010 semantics over the Executor).
 func (h *Harness) Send(ctx context.Context, session, prompt, key, principal, model string) (execution.Execution, bool, error) {
-	return h.ex.Send(ctx, runner.Request{Session: session, Prompt: prompt, Key: key, Principal: principal, Owner: owner.Stored(owner.OwnerOf(principal)), Model: model})
+	jl := claudecode.JobLimitsFrom(ctx)
+	return h.ex.Send(ctx, runner.Request{Session: session, Prompt: prompt, Key: key, Principal: principal, Owner: owner.Stored(owner.OwnerOf(principal)), Model: model, MaxTurns: jl.MaxTurns, MaxMinutes: jl.MaxMinutes})
+}
+
+// RunLimits is mcp.ClaudeLimitsSource: the limits of a session with these rights ("work": a run that works in a workspace; anything else: a read-only question).
+func (h *Harness) RunLimits(rights string) (turns, minutes int) {
+	return h.ex.RunLimits(rights == "work")
+}
+
+// SetWorkLimits gives the harness the console's value of how long agents work in a project (LIMITS-IN-CONSOLE, D228): of is asked at the start of each run that works, with the project of the
+// run's workspace (a run in no project's workspace takes the configured limits). A zero field is "not set". nil takes it away.
+func (h *Harness) SetWorkLimits(of func(project string) (turns int, runMax time.Duration)) {
+	if h == nil || h.ex == nil {
+		return
+	}
+	if of == nil {
+		h.ex.SetWorkLimitsOf(nil)
+		return
+	}
+	h.ex.SetWorkLimitsOf(func(dir string) (int, time.Duration) {
+		project, _, _, _, ok := h.ClientPlace(context.Background(), dir)
+		if !ok {
+			return 0, 0
+		}
+		return of(project)
+	})
+}
+
+// RunLimitsOf is mcp.ClaudeDirLimitsSource (LIMITS-IN-CONSOLE, D228): the limits of the session of one directory, and whether the console's value of its project is what they are.
+func (h *Harness) RunLimitsOf(dir, rights string) (turns, minutes int, console bool) {
+	return h.ex.RunLimitsFrom(dir, rights == "work")
 }
 
 // Model is the configured single model; the MCP layer uses it as the effective value when no
@@ -280,6 +310,11 @@ func (h *Harness) RemoveSession(a claudecode.Admitted, onUnlink func(string)) (c
 // Get is get_execution_status.
 func (h *Harness) Get(id string) (execution.Execution, error) { return h.ex.Get(id) }
 
+// Wait blocks until the run of an execution has ended (its child was reaped) or ctx is done, and returns the snapshot (CHAT-TRUTH #2750: the end of a Claude Code run wakes wait_execution, no polling).
+func (h *Harness) Wait(ctx context.Context, id string) (execution.Execution, error) {
+	return h.ex.Wait(ctx, id)
+}
+
 // Interrupt is interrupt_execution (reason user).
 func (h *Harness) Interrupt(id string) (execution.Execution, error) { return h.ex.Interrupt(id) }
 
@@ -290,6 +325,27 @@ func (h *Harness) History(session string) (claudecode.ReadResult, error) {
 		return claudecode.ReadResult{}, err
 	}
 	return h.store.Read(uuid)
+}
+
+// FindExecution says which of the sessions an execution id belongs to, from the store's index (FIX-2841): a session is read once, not for every question. Session of the answer is the
+// canonical claudecode:<uuid> id.
+func (h *Harness) FindExecution(exec string, sessions []string) claudecode.FoundExecution {
+	byUUID := make(map[string]string, len(sessions))
+	uuids := make([]string, 0, len(sessions))
+	for _, id := range sessions {
+		if u, err := claudecode.ParseSessionID(id); err == nil {
+			byUUID[u] = id
+			uuids = append(uuids, u)
+		}
+	}
+	f := h.store.FindExecution(exec, uuids)
+	if f.Found {
+		f.Session = byUUID[f.Session]
+		if f.Session == "" {
+			f.Found = false
+		}
+	}
+	return f
 }
 
 // InFlight is the read-only count of Claude Code executions that are not terminal (the admin status adds it to the OpenCode count).

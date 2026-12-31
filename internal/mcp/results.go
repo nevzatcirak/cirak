@@ -131,8 +131,10 @@ type ResultErrors struct {
 // ResultCost carries what the harness declares: cost_usd_reported (Claude) and the tokens of declared step-finish parts (OpenCode). It is omitted when
 // neither is present and never estimated.
 type ResultCost struct {
-	CostUSDReported float64      `json:"cost_usd_reported,omitempty"`
-	Tokens          *ResultToken `json:"tokens,omitempty"`
+	CostUSDReported float64 `json:"cost_usd_reported,omitempty"`
+	// CostUSDRun (RUN-COST, D229) is this run's own spend; absent when it is not known (cost_usd_reported of a resumed session is the session's total so far).
+	CostUSDRun *float64     `json:"cost_usd_run,omitempty"`
+	Tokens     *ResultToken `json:"tokens,omitempty"`
 }
 
 // ResultToken sums the declared step-finish token counts.
@@ -545,6 +547,10 @@ func resultCost(x execution.Execution, msgs []opencode.Message) *ResultCost {
 	if x.CostUSDReported > 0 {
 		c.CostUSDReported = x.CostUSDReported
 	}
+	if x.CostUSDRun != nil {
+		r := *x.CostUSDRun
+		c.CostUSDRun = &r
+	}
 	var tok ResultToken
 	seen := false
 	for _, m := range msgs {
@@ -578,7 +584,7 @@ func resultCost(x execution.Execution, msgs []opencode.Message) *ResultCost {
 	if seen {
 		c.Tokens = &tok
 	}
-	if c.CostUSDReported == 0 && c.Tokens == nil {
+	if c.CostUSDReported == 0 && c.CostUSDRun == nil && c.Tokens == nil {
 		return nil
 	}
 	return c

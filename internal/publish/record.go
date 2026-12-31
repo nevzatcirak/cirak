@@ -28,13 +28,15 @@ type entry struct {
 	Commit  string     `json:"commit,omitempty"`
 	Pending string     `json:"pending,omitempty"`
 	At      string     `json:"at"`
-	PR      int        `json:"pr,omitempty"`     // PUB-2: the number of the branch's pull request
-	Draft   bool       `json:"draft,omitempty"`  // FIX-2172 (P3-4 of #2178): it was opened as a draft (a replay says so)
-	Key     string     `json:"key,omitempty"`    // PUB-2: the hash of the idempotency_key that wrote the entry last (never the key)
-	Input   string     `json:"input,omitempty"`  // PUB-2: the hash of the request it was used for
-	Branch  string     `json:"branch,omitempty"` // D168: the branch on GitHub this entry made; empty for an entry of before D168, whose branch is cirak/<workspace>/<agent>
-	Owner   string     `json:"owner,omitempty"`  // ADR-044 slice P0: absent is the fixed owner (owner.Read); never written for it, so the file is the one of before
-	Merge   *mergeMark `json:"merge,omitempty"`  // MRG-1: what a merge of this branch's pull request did (ADR-022 A4 section 5)
+	PR      int        `json:"pr,omitempty"`      // PUB-2: the number of the branch's pull request
+	Draft   bool       `json:"draft,omitempty"`   // FIX-2172 (P3-4 of #2178): it was opened as a draft (a replay says so)
+	Key     string     `json:"key,omitempty"`     // PUB-2: the hash of the idempotency_key that wrote the entry last (never the key)
+	Input   string     `json:"input,omitempty"`   // PUB-2: the hash of the request it was used for
+	Branch  string     `json:"branch,omitempty"`  // D168: the branch on GitHub this entry made; empty for an entry of before D168, whose branch is cirak/<workspace>/<agent>
+	Owner   string     `json:"owner,omitempty"`   // ADR-044 slice P0: absent is the fixed owner (owner.Read); never written for it, so the file is the one of before
+	Waiting int        `json:"waiting,omitempty"` // BRANCH-CATCH-UP: the commits from GitHub that are in the agent's copy as refs/remotes/github/<branch> but not in its branch (a publish clears it)
+	Authors int        `json:"authors,omitempty"` // BRANCH-CATCH-UP: how many distinct authors the last catch-up's commits had (a count, never a name or an address)
+	Merge   *mergeMark `json:"merge,omitempty"`   // MRG-1: what a merge of this branch's pull request did (ADR-022 A4 section 5)
 }
 
 // branches are the branch names the record lists (the entry's own, D168, or cirak/<workspace>/<agent> for an entry of before): what the open pull requests are counted against (A3 section 5).
@@ -95,7 +97,7 @@ func loadRecord(registryDir, project string) (record, error) {
 	for k, e := range got.Entries {
 		okOid := func(s string) bool { return s == "" || oidShape.MatchString(s) }
 		okHash := func(s string) bool { return s == "" || hashShape.MatchString(s) }
-		if k == "" || !okOid(e.Commit) || !okOid(e.Pending) || !nameShape.MatchString(e.Name) || (e.Commit == "" && e.Pending == "") || e.PR < 0 || (e.Branch != "" && !branchFits(e.Name, agentOf(k), e.Branch)) || !okHash(e.Key) || !okHash(e.Input) || (e.Key == "") != (e.Input == "") {
+		if k == "" || !okOid(e.Commit) || !okOid(e.Pending) || !nameShape.MatchString(e.Name) || (e.Commit == "" && e.Pending == "") || e.PR < 0 || e.Waiting < 0 || e.Waiting > 1<<20 || e.Authors < 0 || e.Authors > 1<<20 || (e.Branch != "" && !branchFits(e.Name, agentOf(k), e.Branch)) || !okHash(e.Key) || !okHash(e.Input) || (e.Key == "") != (e.Input == "") {
 			return rec, errors.New("the publication record holds a value the Bridge does not write")
 		}
 	}
@@ -192,4 +194,24 @@ func writeRecord(registryDir, project string, rec record) error {
 func dropRecord(registryDir, project, name, agent string) error {
 	_, err := forgetRecord(registryDir, project, name, agent)
 	return err
+}
+
+// PublishedCommit is the commit the Bridge published for this agent of this workspace, from the publication record alone (never a network call): "" when it never did, or when the record cannot
+// be read (WORK-STATE, task #2725, D215: the agent's page says "never published" only for a record that was read; a caller that must tell the two apart uses PublishedCommitRead).
+func PublishedCommit(registryDir, project string, id workspace.ID, name, agent string) string {
+	c, _ := PublishedCommitRead(registryDir, project, id, name, agent)
+	return c
+}
+
+// PublishedCommitRead is PublishedCommit with ok false when the record could not be read; a pending (not yet confirmed) tip is never the published commit.
+func PublishedCommitRead(registryDir, project string, id workspace.ID, name, agent string) (commit string, ok bool) {
+	rec, err := loadRecord(registryDir, project)
+	if err != nil {
+		return "", false
+	}
+	c, _, _ := rec.lookup(id, name, agent)
+	if !oidShape.MatchString(c) {
+		return "", true
+	}
+	return c, true
 }

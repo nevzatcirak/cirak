@@ -760,7 +760,8 @@ func TestTheWorkspacePodHoldsWorkAndClaudeOnTheClaimAndItsPinnedFilesReadOnly(t 
 		mounts[dig(m, "mountPath").(string)] = dig(m, "name").(string) + ":" + sub + ":" + strconv.FormatBool(ro)
 	}
 	want := map[string]string{"/work": "work:work:false", "/home/ws": "home::false", "/home/ws/.claude": "work:claude:false",
-		"/home/ws/.claude/settings.json": "settings:settings.json:true", docker.GitConfigPath: "settings:gitconfig:true"}
+		"/home/ws/.claude/settings.json": "settings:settings.json:true", docker.GitConfigPath: "settings:gitconfig:true",
+		HistoryDir: "work::true"} // K8S-7a: the whole claim again, read-only, for the Bridge's reads of the history
 	for k, v := range want {
 		if mounts[k] != v {
 			t.Errorf("mount %s is %q, want %q (all: %v)", k, mounts[k], v, mounts)
@@ -826,5 +827,16 @@ func TestTheSettingsSecretIsThisBridgesAndThisVersions(t *testing.T) {
 	r.f.put("secrets", settingsName(wsA), stale)
 	if err := r.p.Start(ctx, wsA); reason(err) != workspace.ReasonUnavailable || r.f.object("pods", podName(wsA)) != nil {
 		t.Errorf("a stranger's settings secret: %v", err)
+	}
+}
+
+// The fake's wrong accept differs from the right one for every first letter of a base64 value (it was the same one in 64).
+func TestTheFakesWrongAcceptIsNeverTheRightOne(t *testing.T) {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	for _, c := range alphabet {
+		right := string(c) + "AAAAAAAAAAAAAAAAAAAAAAAAAAA="
+		if wrongAccept(right) == right {
+			t.Errorf("a right accept starting with %q is its own wrong one", c)
+		}
 	}
 }

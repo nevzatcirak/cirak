@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -109,13 +110,47 @@ func TestTheWorkspacesPageIsGroupedByProjectWithEachAgentOnItsOwnLine(t *testing
 }
 
 func TestAWorkspaceWithoutAgentsOrWithoutTheProjectSourceStillHasItsRowAndButtons(t *testing.T) {
-	for _, withProjects := range []bool{true, false} {
-		b := wlGet(t, wlRows()[:1], ProjectPagesModel{}, withProjects)
-		for _, want := range []string{`<strong>redesign-home</strong>`, "No agent has worked here yet.", `data-act="stop"`, `data-ws="` + wlA + `"`} {
+	// FIX-2738 (E's P3-3): "No agent has worked here yet." is told only when the source was read and holds none; an unreadable source says so, and no source says nothing.
+	for _, c := range []struct {
+		name        string
+		source      bool
+		err         error
+		say, notSay string
+	}{
+		{"read, no agent", true, nil, "No agent has worked here yet.", "could not be read"},
+		{"unreadable", true, errors.New("down"), "The agents could not be read just now.", "No agent has worked here yet."},
+		{"no source", false, nil, "", "No agent has worked here yet."},
+	} {
+		o := Options{Workspaces: &fakeWorkspaces{model: WorkspacesModel{Rows: wlRows()[:1], ActionsOn: true}}, Label: "box"}
+		if c.source {
+			o.Projects = fakeProjectPages{m: ProjectPagesModel{}, err: c.err}
+		}
+		rec := httptest.NewRecorder()
+		NewHandlerOptions(NullSource{}, nil, o).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/workspaces", nil))
+		b := rec.Body.String()
+		wants := []string{`<strong>redesign-home</strong>`, `data-act="stop"`, `data-ws="` + wlA + `"`}
+		if c.say != "" {
+			wants = append(wants, `colspan="2">`+c.say+`</td>`)
+		}
+		for _, want := range wants {
 			if !strings.Contains(b, want) {
-				t.Errorf("projects source %v: lacks %q", withProjects, want)
+				t.Errorf("%s: lacks %q", c.name, want)
 			}
 		}
+		if strings.Contains(b, c.notSay) {
+			t.Errorf("%s: says %q", c.name, c.notSay)
+		}
+	}
+}
+
+// FIX-2738 (E's P3-4): one running agent anywhere makes the workspace Working, whatever the agents after it do (the mutant "the last agent decides" read Ready here).
+func TestAWorkspaceWhoseFirstAgentWorksAndWhoseLastIsIdleStaysWorking(t *testing.T) {
+	pages := ProjectPagesModel{Rows: []ProjectPageRow{{Name: "portfolio", Workspaces: []ProjectWorkspaceRow{{Name: "main", State: "running", ID: wlA, Agents: []ProjectAgentRow{
+		{Name: "kindi", Directory: "/work/kindi", Title: "Try the sign-in", Running: true},
+		{Name: "sinan", Directory: "/work/sinan", Title: "Draw the page"}}}}}}}
+	b := wlGet(t, wlRows()[:1], pages, true)
+	if !strings.Contains(b, `wst-st--work">Working</span>`) || strings.Contains(b, `wst-st--ready">Ready</span>`) {
+		t.Errorf("a workspace with a running agent first and an idle one last is not Working:\n%s", b)
 	}
 }
 
