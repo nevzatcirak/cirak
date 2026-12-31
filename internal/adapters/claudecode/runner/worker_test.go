@@ -542,7 +542,7 @@ func TestWorkerLimitsReplaceTheReadOnlyOnesOnlyForWorkerRuns(t *testing.T) {
 func TestWorkerConfigurationBoundsAtNew(t *testing.T) {
 	w := newWorkerWorld(t)
 	for name, mod := range map[string]func(*claudecode.WorkerRuntime){
-		"run max over 8h":  func(wr *claudecode.WorkerRuntime) { wr.RunMax = 8*time.Hour + time.Second },
+		"run max over 24h": func(wr *claudecode.WorkerRuntime) { wr.RunMax = 24*time.Hour + time.Second },
 		"run max under 1m": func(wr *claudecode.WorkerRuntime) { wr.RunMax = 30 * time.Second },
 		"turns 1001":       func(wr *claudecode.WorkerRuntime) { wr.MaxTurns = 1001 },
 		"bad budget":       func(wr *claudecode.WorkerRuntime) { wr.MaxBudgetUSD = "-1" },

@@ -94,7 +94,29 @@ func (p *Provider) madeByAnotherRelease(id workspace.ID, tpl workspace.Template,
 		n.HostConfig.MemorySwap = p.swapFor(mem)
 		undone++
 	}
+	// FIX-2785 P2-1 (A's FAIL in #2794): rc.29 and earlier made the container without corepack's registry and Node's proxy switch (PACKAGE-MANAGER, #2753). BOTH names absent, with everything
+	// else the pinned body, is that release's container; one of them absent, or one with another value, is somebody else's change (the pinned check refuses a changed value as it is).
+	if !envHas(c.Config.Env, "COREPACK_NPM_REGISTRY") && !envHas(c.Config.Env, "NODE_USE_ENV_PROXY") {
+		n.Config.Env = append(append([]string(nil), c.Config.Env...), packageManagerEnv(id)...)
+		undone++
+	}
 	return undone > 0 && p.pinnedWorkBody(id, tpl, lim, n)
+}
+
+// packageManagerEnv are the two entries PACKAGE-MANAGER added to the work body: corepack's registry (cacheEnv) and Node's switch to read the proxy (proxyComposed).
+func packageManagerEnv(id workspace.ID) []string {
+	var out []string
+	for _, kv := range append(append([]string(nil), cacheEnv...), proxyComposed(id)...) {
+		if strings.HasPrefix(kv, "COREPACK_NPM_REGISTRY=") || strings.HasPrefix(kv, "NODE_USE_ENV_PROXY=") {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// envHas says whether env has an entry for the name (whatever its value).
+func envHas(env []string, name string) bool {
+	return slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, name+"=") })
 }
 
 // partsSibling is the form an installation gives its parts directories: `apps` or `apps-<release>` (a word of letters, digits, dot, dash and underscore), next to each other in one directory.

@@ -24,15 +24,17 @@ func settingsKeysGet(t *testing.T, o Options, method string) (int, string) {
 
 // SETTINGS-S4: the read-only list of the free settings.
 func TestTheSettingsListShowsEachKeyItsValueSourceAndStateInShortWords(t *testing.T) {
-	rows := []SettingsRow{{Key: "liveness.no_progress_s", Value: "120", Source: "default", State: "changeable"}, {Key: "liveness.tool_long_s", Value: "600", Source: "env", State: "set_where_started"},
-		{Key: "doctor.acknowledge", Value: "x", Source: "file", State: "locked_by_operator"}, {Key: "harness.claude.model", Value: "m", Source: "overlay", State: "restart_needed"},
+	rows := []SettingsRow{{Key: "liveness.no_progress_s", Value: "120", Source: "default", State: "changeable"}, {Key: "liveness.tool_long_s", Value: "600", Source: "environment", State: "set_where_started"},
+		{Key: "doctor.acknowledge", Value: "x", Source: "config file", State: "locked_by_operator"}, {Key: "harness.claude.model", Value: "m", Source: "overlay", State: "restart_needed"}, {Key: "e.f", Value: "y", Source: "an open word", State: "changeable"},
 		{Key: "a.b", Value: "", Source: "default", State: "no_settings_dir"}, {Key: "c.d", Value: "<b>x</b>", Source: "default", State: "an unknown word"}}
 	code, b := settingsKeysGet(t, Options{SettingsList: fakeSettingsList{rows}}, http.MethodGet)
 	if code != 200 {
 		t.Fatalf("status %d", code)
 	}
-	for _, w := range []string{`<span class="sname">liveness.no_progress_s</span><span class="sval">120</span>`, "Can be changed here. Comes from: default.", "Set where Cirak is started. Comes from: env.", "Locked by the operator.",
-		"Changed, waits for a restart. Comes from: overlay.", "Not set up for changes.", "State not known.", "&lt;b&gt;x&lt;/b&gt;", `<a href="/settings">Back to settings</a>`} {
+	// SETTINGS-S5: a key the catalogue has words for is said in them, the rest by its name; where a value comes from is said in words, an open word as not known
+	for _, w := range []string{`<span class="sname">Seconds without progress before a run is called stalled</span><span class="sval">120</span>`, `<span class="sname">a.b</span>`, "Can be changed here. Comes from: Cirak&#39;s default.",
+		"Set where Cirak is started. Comes from: where Cirak is started.", "Locked by the operator. Comes from: the settings file.", "Comes from: not known.",
+		"Changed, waits for a restart. Comes from: a change in the console.", "Not set up for changes.", "State not known.", "&lt;b&gt;x&lt;/b&gt;", `<a href="/settings">Back to settings</a>`} {
 		if !strings.Contains(b, w) {
 			t.Errorf("the list lacks %q", w)
 		}
