@@ -174,11 +174,11 @@ func TestABlockedDeploymentDrawsNoProviderControlAndLoadsNoScript(t *testing.T) 
 // Only the page of one profile loads the script, after the forms' script; the list and every other page do not.
 func TestOnlyTheProfilePageLoadsTheConnectionsScript(t *testing.T) {
 	one := scriptSrcs(pfGet(t, &fakeProfiles{model: provModel(provBody)}, "/profiles/default").Body.String())
-	if strings.Join(one, " ") != "/theme.js /dashboard.js /dashboard-profiles.js /dashboard-connections.js" {
+	if strings.Join(one, " ") != "/theme.js /dashboard.js /dashboard-ask.js /dashboard-profiles.js /dashboard-connections.js" {
 		t.Errorf("the profile page loads %v", one)
 	}
 	list := scriptSrcs(pfGet(t, &fakeProfiles{model: provModel(provBody)}, "/profiles").Body.String())
-	if strings.Join(list, " ") != "/theme.js /dashboard.js /dashboard-profiles.js" {
+	if strings.Join(list, " ") != "/theme.js /dashboard.js /dashboard-ask.js /dashboard-profiles.js" {
 		t.Errorf("the list loads %v", list)
 	}
 	for target, body := range goldenPages(t) {

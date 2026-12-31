@@ -629,7 +629,9 @@ a.sname { color: var(--text); }
 .hrow-when { flex: 0 0 auto; }
 a.hrow:hover .hrow-name { color: var(--primary); }
 .rest { margin-top: var(--space-5); border-top: 1px solid var(--hairline); }
-.rest > summary { cursor: pointer; font-weight: 600; min-height: var(--hit); display: flex; align-items: center; }
+.rest > summary { cursor: pointer; font-weight: 600; min-height: var(--hit); display: flex; align-items: center; justify-content: space-between; }
+.rest > summary::after, .aterms > summary::after { content: "\25B8"; color: var(--text-muted); }
+.rest[open] > summary::after, .aterms[open] > summary::after { content: "\25BE"; }
 .home h1 { max-width: 300px; font-size: 2.125rem; line-height: 1.08; margin: 0 0 18px; text-wrap: wrap; }
 .arow--ask .face { background: var(--attention); }
 .pj-sub { margin-top: calc(-1 * var(--space-2)); }
@@ -812,6 +814,9 @@ body:has(.home) .who { display: flex; }
   .hq-right { flex: 1 1 400px; max-width: 35rem; gap: var(--space-6); }
   .home--quiet h1 { font-size: 50px; line-height: 1.05; margin-bottom: var(--space-3); }
 }
+.ask { margin: var(--space-3) 0; padding: var(--space-3); border: 1px solid var(--hairline); }
+.ask p { margin: 0 0 var(--space-3); }
+.ask .btn { margin-inline-end: var(--space-3); }
 .wsg { margin: 0 0 var(--space-5); }
 .wst td { vertical-align: top; }
 .wst-ag { display: flex; align-items: center; gap: var(--space-3); color: var(--text); }

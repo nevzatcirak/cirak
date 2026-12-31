@@ -3,6 +3,7 @@
 # A script file that is not on a line here is not served and fails the tests; a cap passed fails; a script without w that mentions POST fails. To add a script: add its file and ONE line here, and the constant its page template uses.
 dashboard-agents.js	4096	w
 dashboard-archived.js	4096	w
+dashboard-ask.js	2048	-
 dashboard-audit.js	0	s
 dashboard-connections.js	4096	w
 dashboard-detail.js	0	s

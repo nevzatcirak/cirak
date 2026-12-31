@@ -5,7 +5,8 @@ import (
 	"context"
 	"html/template"
 	"net/http"
-	"strconv"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // LOGIN-L2b-page (D161 item 4): the page of the sign-in provider. It READS the state of the console's login (a read-only source: the mode, the provider's state, the linked sign-ins as hashes, whether
@@ -60,15 +61,7 @@ const (
 	maxLinked   = 3
 )
 
-const (
-	signinWhyCode = "Turning the sign-in on, linking another one, or saving the provider's settings is the act of a person at the host. In a shell on the host, as the service user, run the command below: it prints a code that works once, for ten minutes. This is why: the page is reached through the GitHub sign-in or through the provider itself, and neither proves that a person with a shell is at the other end."
-	signinCmd     = "cirak console login code"
-
-	signinSettingsText = "The issuer, the client ID and the client secret of the provider, and the one identity (its subject) that may sign in. The client secret is written once and is never shown again, here or anywhere. Saving needs a code from a shell, like turning the sign-in on, and it makes the provider draft: it has to be tested again."
-	signinLimitsText   = "The issuer must be an https address of the form https://host or https://host/path (no query, no fragment, no trailing slash) whose host is a public address: a private, loopback or link-local address, and a name that resolves to one, is refused. The console follows no redirect when it calls the provider."
-	signinAddressText  = "The provider (provider_address): its address is private, loopback, link-local or written as a number, and the console does not call such an address, so nobody can sign in through it. A provider typed on this page must be at a public address; one named in console.login_providers may be at a private address if console.login_allow_private_issuer is set. A name that points to a private address is refused the same way when the console calls it, and the journal says provider_address."
-	signinRestartText  = "The console reads the settings when it starts: after saving, restart the console. Until then it keeps the settings it started with, and the provider is draft."
-)
+const signinCmd = "cirak console login code"
 
 type signinView struct {
 	topBar
@@ -108,15 +101,15 @@ type signinView struct {
 type signinLinked struct{ Hash string }
 
 func signinViewOf(m LoginPageModel, tb topBar) *signinView {
-	v := &signinView{topBar: tb, Guard: signinGuardText(m), Title: "Sign-in - Cirak", Cmd: signinCmd, Why: signinWhyCode, Mode: m.Mode, Issuer: capText(m.Issuer, 80)}
+	l := tb.Lang
+	v := &signinView{topBar: tb, Guard: signinGuardText(m, l), Title: l.T("si.pagetitle"), Cmd: signinCmd, Why: l.T("si.why"), Mode: m.Mode, Issuer: capText(m.Issuer, 80)}
 	if len(m.Missing) > 0 {
 		for _, k := range m.Missing {
 			if len(v.Missing) < 8 && keyNameOK(k) {
 				v.Missing = append(v.Missing, k)
 			}
 		}
-		v.Headline = "The sign-in with a provider is not set up on this console."
-		v.Detail = "Set these keys (in the Bridge's environment file or its config; the console reads the same ones), then restart the Bridge and the console. Nothing is shown here until they are set."
+		v.Headline, v.Detail = l.T("si.missing.h"), l.T("si.missing.d")
 		return v
 	}
 	v.Problem = m.Problem
@@ -124,48 +117,39 @@ func signinViewOf(m LoginPageModel, tb topBar) *signinView {
 	v.FormOn = m.SocketOn && !m.Problem
 	v.NoSocket = !m.SocketOn
 	if m.Reason == "provider_address" {
-		v.Reason = signinAddressText
+		v.Reason = l.T("si.address")
 	}
 	v.SettingsForm, v.HasSettings, v.ClientID = m.SettingsOn && v.FormOn, m.HasSettings, capText(m.ClientID, 130)
-	v.SettingsText, v.LimitsText, v.RestartText = signinSettingsText, signinLimitsText, signinRestartText
+	v.SettingsText, v.LimitsText, v.RestartText = l.T("si.settings.text"), l.T("si.limits"), l.T("si.restart")
 	switch {
 	case m.TwoSources:
-		v.Headline = "Two places name the sign-in provider, and only one may."
-		v.Detail = "Both console.login_providers and console.login_settings_file are set, so the console does not start. Remove console.login_providers from the config and restart: then enter the issuer, the client ID and the client secret here (the secret is entered again; the old client secret file is not read any more)."
+		v.Headline, v.Detail = l.T("si.two.h"), l.T("si.two.d")
 	case m.Setup:
-		v.Headline = "No provider is set up yet."
-		v.Detail = "Enter the provider's issuer, the client ID and the client secret below, and the one identity (the provider's own subject for you) that may sign in. Nothing can sign in until the provider has been tested and turned on."
+		v.Headline, v.Detail = l.T("si.setup.h"), l.T("si.setup.d")
 	case m.Problem:
-		v.Headline = "The state of the sign-in could not be read just now."
-		v.Detail = "Its file may be a link, owned by someone else or damaged. Nothing was changed, and nothing can be changed from here until it is readable. `cirak console login status` on the host says why."
+		v.Headline, v.Detail = l.T("si.problem.h"), l.T("si.problem.d")
 	case m.Forced:
-		v.Headline = "The sign-in with the provider is off since a reset."
-		v.Detail = "People sign in through the GitHub path (forward-auth) only. Test the provider again, then turn it on, to end the reset."
+		v.Headline, v.Detail = l.T("si.forced.h"), l.T("si.forced.d")
 	case m.State == "on" && m.ReadAs == "oidc":
-		v.Headline = "The sign-in with the provider is on, and it is the only way in."
-		v.Detail = "The GitHub path is closed. Turning the provider off would leave no way in, so the console refuses it."
+		v.Headline, v.Detail = l.T("si.onlyway.h"), l.T("si.onlyway.d")
 	case m.State == "on":
-		v.Headline = "The sign-in with the provider is on, beside the GitHub path."
-		v.Detail = "People may sign in with either. Turning it off changes nothing for the GitHub path."
+		v.Headline, v.Detail = l.T("si.on.h"), l.T("si.on.d")
 	case m.State == "tested" && m.TestGood:
-		v.Headline = "The provider is tested and ready to be turned on."
-		v.Detail = "A real sign-in at the provider matched one of your identities, " + ageText(m.TestAgeSeconds) + ". A test stays good for ten minutes."
+		v.Headline, v.Detail = l.T("si.tested.h"), l.T("si.tested.d", ageText(m.TestAgeSeconds, l))
 	case m.State == "tested":
-		v.Headline = "The test of the provider is older than ten minutes."
-		v.Detail = "Test again: a setting cannot be turned on from an old test."
+		v.Headline, v.Detail = l.T("si.old.h"), l.T("si.old.d")
 	default:
-		v.Headline = "The provider is saved but not tested: nobody can sign in with it yet."
-		v.Detail = "A test is a real sign-in at the provider. It changes nothing a person can sign in with."
+		v.Headline, v.Detail = l.T("si.draft.h"), l.T("si.draft.d")
 	}
 	if v.FormOn {
 		switch {
 		case m.Forced || m.State == "draft" || (m.State == "tested" && !m.TestGood):
-			v.Next, v.NextLabel = "test", "Test the sign-in"
-			v.NextWhy = "You are sent to the provider to sign in, and back here."
+			v.Next, v.NextLabel = "test", l.T("si.next.test")
+			v.NextWhy = l.T("si.next.test.why")
 		case m.State == "tested":
-			v.Next, v.NextLabel, v.NeedsCode = "on", "Turn the sign-in on", true
+			v.Next, v.NextLabel, v.NeedsCode = "on", l.T("si.next.on"), true
 		case m.State == "on":
-			v.Next, v.NextLabel = "off", "Turn the sign-in off"
+			v.Next, v.NextLabel = "off", l.T("si.next.off")
 		}
 	}
 	n := 0
@@ -176,24 +160,24 @@ func signinViewOf(m LoginPageModel, tb topBar) *signinView {
 		}
 	}
 	v.LinkRoom = m.LinkRoom && v.FormOn && m.Mode == "both" && !m.Forced
-	v.LinkText = "Link another sign-in of yours at the same provider: you sign in there once more, fresh, and the console adds that identity after you confirm it here. The provider then needs a new test. Do this from the console's login host (the first of its hosts): from any other host the link cannot finish and the code is spent for nothing."
-	v.ConfirmTxt = "After the provider sent you back and said \"Nothing is linked yet\", press this in the same browser, within ten minutes. If you did not just sign in at the provider to link, it only says there is nothing to confirm."
+	v.LinkText = l.T("si.link.text")
+	v.ConfirmTxt = l.T("si.confirm.text")
 	v.Script = v.FormOn
 	return v
 }
 
 // signinGuardText says who guards the console now (CONSOLE-LIVE-27, item 2), before the page speaks of the provider's keys: without a login of its own the proxy in front of the console is the
 // guard, and that is the usual way in, never "open to everyone".
-func signinGuardText(m LoginPageModel) string {
+func signinGuardText(m LoginPageModel, l i18n.Lang) string {
 	switch {
 	case m.Problem:
-		return "Who guards the console could not be read just now."
+		return l.T("si.guard.problem")
 	case m.SignIn && m.ReadAs == "oidc":
-		return "The console is guarded by the sign-in with your provider. The way in through your proxy is closed."
+		return l.T("si.guard.oidc")
 	case m.SignIn:
-		return "The console is guarded by your proxy, and by the sign-in with your provider: either lets you in."
+		return l.T("si.guard.both")
 	}
-	return "The console is guarded by your proxy. It has no sign-in of its own yet; the rest of this page is about adding one."
+	return l.T("si.guard.proxy")
 }
 
 func hexHash12(s string) bool {
@@ -223,14 +207,14 @@ func keyNameOK(s string) bool {
 	return true
 }
 
-func ageText(sec int) string {
+func ageText(sec int, l i18n.Lang) string {
 	switch {
 	case sec < 0:
-		return "just now"
+		return l.T("si.age.now")
 	case sec < 60:
-		return strconv.Itoa(sec) + " seconds ago"
+		return l.T("si.age.s", sec)
 	}
-	return strconv.Itoa(sec/60) + " minutes ago"
+	return l.T("si.age.m", sec/60)
 }
 
 func (d *dash) signinHandler() http.Handler {
@@ -270,87 +254,88 @@ var signinTemplate = template.Must(template.New("signin").Funcs(langFuncs).Parse
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
-<h1 id="h-main">Sign-in</h1>
+<h1 id="h-main">{{t .Lang "si.title"}}</h1>
 <div class="card" id="si-guard">
-<h2>Who guards the console now</h2>
+<h2>{{t .Lang "si.guard.h"}}</h2>
 <p>{{.Guard}}</p>
 </div>
 <div class="card" id="si-state">
 <h2>{{.Headline}}</h2>
 <p>{{.Detail}}</p>
-{{if .Issuer}}<p class="label">Provider: <code>{{.Issuer}}</code></p>
-{{end}}{{if .RedirectURI}}<p class="label">Redirect address to register at the provider: <code id="si-redirect">{{.RedirectURI}}</code></p>
+{{if .Issuer}}<p class="label">{{t .Lang "si.provider"}} <code>{{.Issuer}}</code></p>
+{{end}}{{if .RedirectURI}}<p class="label">{{t .Lang "si.redirect"}} <code id="si-redirect">{{.RedirectURI}}</code></p>
 {{end}}{{if .Reason}}<p class="label" id="si-reason">{{.Reason}}</p>
 {{end}}{{if .Missing}}<ul id="si-missing">
 {{range .Missing}}<li><code>{{.}}</code></li>
 {{end}}</ul>
 {{end}}</div>
 {{if not .Missing}}{{if .SettingsForm}}<div class="card" id="si-settings">
-<h2>The provider's settings</h2>
-<p class="label">{{.SettingsText}}</p>
+<h2>{{t .Lang "si.settings.h"}}</h2>
+<details class="rest"><summary>{{t .Lang "si.settings.how"}}</summary><p class="label">{{.SettingsText}}</p>
 <p class="label">{{.LimitsText}}</p>
-<p class="label">{{.RestartText}}</p>
-{{if .ClientID}}<p class="label">Client ID now: <code>{{.ClientID}}</code>{{if .HasSettings}} (a client secret is kept){{end}}</p>
+<p class="label">{{.RestartText}}</p></details>
+{{if .ClientID}}<p class="label">{{t .Lang "si.client.now"}} <code>{{.ClientID}}</code>{{if .HasSettings}}{{t .Lang "si.secret.kept"}}{{end}}</p>
 {{end}}<form id="si-settings-form" class="pform" action="/login/settings" method="post">
 <fieldset>
-<legend>Save the settings</legend>
-<div class="field"><label for="si-issuer">Issuer</label><input id="si-issuer" type="url" autocomplete="off" spellcheck="false" maxlength="256" class="input"></div>
-<div class="field"><label for="si-client">Client ID</label><input id="si-client" type="text" autocomplete="off" spellcheck="false" maxlength="128" class="input"></div>
-<div class="field"><label for="si-secret">Client secret{{if .HasSettings}} (leave empty to keep the one that is kept; a changed issuer needs a new one){{end}}</label><input id="si-secret" type="password" autocomplete="new-password" spellcheck="false" maxlength="256" class="input"></div>
-<div class="field"><label for="si-sub">Your subject at the provider (its <code>sub</code>: your user's ID there, not the e-mail; in Keycloak: Users, your user, ID)</label><input id="si-sub" type="text" autocomplete="off" spellcheck="false" maxlength="255" class="input"></div>
-<div class="field"><label for="si-name">A name for it (optional)</label><input id="si-name" type="text" autocomplete="off" spellcheck="false" maxlength="39" class="input"></div>
+<legend>{{t .Lang "si.save.h"}}</legend>
+<div class="field"><label for="si-issuer">{{t .Lang "si.issuer"}}</label><input id="si-issuer" type="url" autocomplete="off" spellcheck="false" maxlength="256" class="input"></div>
+<div class="field"><label for="si-client">{{t .Lang "si.clientid"}}</label><input id="si-client" type="text" autocomplete="off" spellcheck="false" maxlength="128" class="input"></div>
+<div class="field"><label for="si-secret">{{t .Lang "si.clientsecret"}}{{if .HasSettings}}{{t .Lang "si.secret.keep"}}{{end}}</label><input id="si-secret" type="password" autocomplete="new-password" spellcheck="false" maxlength="256" class="input"></div>
+<div class="field"><label for="si-sub">{{with tsplit .Lang "si.sub"}}{{index . 0}}<code>sub</code>{{index . 1}}{{end}}</label><input id="si-sub" type="text" autocomplete="off" spellcheck="false" maxlength="255" class="input"></div>
+<div class="field"><label for="si-name">{{t .Lang "si.name"}}</label><input id="si-name" type="text" autocomplete="off" spellcheck="false" maxlength="39" class="input"></div>
 <p class="label">{{.Why}}</p>
 <p><code class="cmd">{{.Cmd}}</code></p>
-<div class="field"><label for="si-set-code">The code it printed</label><input id="si-set-code" type="text" autocomplete="off" spellcheck="false" maxlength="20" class="input"></div>
-<p><button class="btn btn--primary" type="submit" id="si-set-go" hidden>Save the settings</button></p>
+<div class="field"><label for="si-set-code">{{t .Lang "si.code"}}</label><input id="si-set-code" type="text" autocomplete="off" spellcheck="false" maxlength="20" class="input"></div>
+<p><button class="btn btn--primary" type="submit" id="si-set-go" hidden>{{t .Lang "si.save.h"}}</button></p>
 </fieldset>
 </form>
 </div>
 {{end}}{{if .NoSocket}}<div class="card" id="si-nosocket">
-<p>The buttons of this page are off: <code>console.login_socket</code> is not set, so the console cannot write the sign-in's state. Set it to an absolute path of its own (no other socket's), restart the Bridge and the console, and they appear. Everything on the page is read-only until then.</p>
+<p>{{t .Lang "si.nosocket"}}</p>
+<details class="rest"><summary>{{t .Lang "si.nosocket.how"}}</summary><p class="label">{{with tsplit .Lang "si.nosocket.key"}}{{index . 0}}<code>console.login_socket</code>{{index . 1}}{{end}}</p></details>
 </div>
 {{end}}{{if .Next}}<div class="card" id="si-next">
-<h2>Next step</h2>
+<h2>{{t .Lang "si.next.h"}}</h2>
 {{if .NextWhy}}<p class="label">{{.NextWhy}}</p>
 {{end}}<form id="si-form" class="pform" action="/login/{{.Next}}" method="post" data-step="{{.Next}}">
 <fieldset>
 <legend>{{.NextLabel}}</legend>
 {{if .NeedsCode}}<p class="label">{{.Why}}</p>
 <p><code class="cmd" id="si-cmd">{{.Cmd}}</code></p>
-<div class="field"><label for="si-code">The code it printed</label><input id="si-code" name="code" type="text" inputmode="text" autocomplete="off" spellcheck="false" maxlength="20" class="input"></div>
+<div class="field"><label for="si-code">{{t .Lang "si.code"}}</label><input id="si-code" name="code" type="text" inputmode="text" autocomplete="off" spellcheck="false" maxlength="20" class="input"></div>
 {{end}}<p><button class="btn btn--primary" type="submit" id="si-go" hidden>{{.NextLabel}}</button></p>
 </fieldset>
 </form>
 </div>
 {{end}}<div class="card" id="si-linked">
-<h2>Sign-ins linked on this console</h2>
-{{if .Linked}}<p class="label">Each is shown by a short fingerprint, never by the identity itself. They are signed in at the same provider, beside the identities in the configuration.{{if .FormOn}} Unlinking one puts the provider back to "saved but not tested" for everybody: every sign-in made through it ends at once, yours included, and it needs a new test and a new code before anyone can sign in with it again.{{end}}</p>
+<h2>{{t .Lang "si.linked.h"}}</h2>
+{{if .Linked}}<p class="label">{{t .Lang "si.linked.text"}}{{if .FormOn}}{{t .Lang "si.linked.unlink"}}{{end}}</p>
 <ul>
-{{range $i, $l := .Linked}}<li><code>{{$l.Hash}}</code>{{if $.FormOn}} <button class="btn" type="button" id="si-unlink-{{$i}}" data-hash="{{$l.Hash}}" hidden>Unlink</button>{{end}}</li>
+{{range $i, $l := .Linked}}<li><code>{{$l.Hash}}</code>{{if $.FormOn}} <button class="btn" type="button" id="si-unlink-{{$i}}" data-hash="{{$l.Hash}}" hidden>{{t $.Lang "si.unlink"}}</button>{{end}}</li>
 {{end}}</ul>
-{{else}}<p class="label">None. The identities of the configuration are the only ones.</p>
+{{else}}<p class="label">{{t .Lang "si.linked.none"}}</p>
 {{end}}{{if .LinkRoom}}<form id="si-link-form" class="pform" action="/login/link" method="post">
 <fieldset>
-<legend>Link another sign-in</legend>
+<legend>{{t .Lang "si.link.h"}}</legend>
 <p class="label">{{.LinkText}}</p>
 <p class="label">{{.Why}}</p>
 <p><code class="cmd">{{.Cmd}}</code></p>
-<div class="field"><label for="si-link-code">The code it printed</label><input id="si-link-code" name="code" type="text" inputmode="text" autocomplete="off" spellcheck="false" maxlength="20" class="input"></div>
-<p><button class="btn btn--primary" type="submit" id="si-link-go" hidden>Link another sign-in</button></p>
+<div class="field"><label for="si-link-code">{{t .Lang "si.code"}}</label><input id="si-link-code" name="code" type="text" inputmode="text" autocomplete="off" spellcheck="false" maxlength="20" class="input"></div>
+<p><button class="btn btn--primary" type="submit" id="si-link-go" hidden>{{t .Lang "si.link.go"}}</button></p>
 </fieldset>
 </form>
 <form id="si-confirm-form" class="pform" action="/login/link/confirm" method="post">
 <fieldset>
-<legend>Confirm a link</legend>
+<legend>{{t .Lang "si.confirm.h"}}</legend>
 <p class="label">{{.ConfirmTxt}}</p>
-<p><button class="btn" type="submit" id="si-confirm-go" hidden>Confirm the link</button></p>
+<p><button class="btn" type="submit" id="si-confirm-go" hidden>{{t .Lang "si.confirm.go"}}</button></p>
 </fieldset>
 </form>
 {{end}}</div>
 {{if .FormOn}}<p class="label" id="si-result" role="status" aria-live="polite"></p>
-<noscript><p class="label">The buttons need the page script.</p></noscript>
+<noscript><p class="label">{{t .Lang "si.noscript"}}</p></noscript>
 {{end}}{{end}}</section>
 </main>` + sideClose + `
 {{if .Script}}<script src="/` + scriptSignin + `"></script>

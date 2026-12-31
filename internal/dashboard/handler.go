@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/dashboard-remove.js assets/dashboard-publish-key.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg assets/scripts.tsv
+//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/dashboard-remove.js assets/dashboard-publish-key.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg assets/scripts.tsv assets/dashboard-ask.js
 var assets embed.FS
 
 // The script files (ADR-023 A1.6, D34): a shared core that every page loads and one script per page kind, loaded
@@ -62,6 +62,8 @@ const (
 	// scriptMerge (MRG-2) is the script of the buttons of a request to merge (Home) and of the merging setting (the page of a project): one POST each, textContent only. A cap of its own (3 KiB,
 	// maxMergeBytes in the tests) outside the D94 sum; a page loads it only when such a button or form is on it.
 	scriptMerge = "dashboard-merge.js"
+	// scriptAsk (CONFIRM-IN-PAGE, task #2751, D219 (7)) is the question beside a button that needs one: window.cirakAsk, used by the profile, workspace and Start/Stop scripts instead of a browser window. A cap of its own (2 KiB), outside the D94 sum.
+	scriptAsk = "dashboard-ask.js"
 	// scriptArchived is the script of the archive page's Delete button (ARCHIVE-DELETE, #2723): one POST, textContent only, a cap of its own (4 KiB, outside the D94 sum).
 	scriptArchived = "dashboard-archived.js"
 	// scriptRemove (PROJECT-REMOVE, D219 (8)) is the script of the page that takes a project off the list: one POST of `{}`, textContent only. A cap of its own (4 KiB, maxRemoveBytes in the tests)
