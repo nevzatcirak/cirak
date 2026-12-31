@@ -303,6 +303,27 @@ func (h *Harness) History(session string) (claudecode.ReadResult, error) {
 	return h.store.Read(uuid)
 }
 
+// FindExecution says which of the sessions an execution id belongs to, from the store's index (FIX-2841): a session is read once, not for every question. Session of the answer is the
+// canonical claudecode:<uuid> id.
+func (h *Harness) FindExecution(exec string, sessions []string) claudecode.FoundExecution {
+	byUUID := make(map[string]string, len(sessions))
+	uuids := make([]string, 0, len(sessions))
+	for _, id := range sessions {
+		if u, err := claudecode.ParseSessionID(id); err == nil {
+			byUUID[u] = id
+			uuids = append(uuids, u)
+		}
+	}
+	f := h.store.FindExecution(exec, uuids)
+	if f.Found {
+		f.Session = byUUID[f.Session]
+		if f.Session == "" {
+			f.Found = false
+		}
+	}
+	return f
+}
+
 // InFlight is the read-only count of Claude Code executions that are not terminal (the admin status adds it to the OpenCode count).
 func (h *Harness) InFlight() int { return h.ex.InFlight() }
 

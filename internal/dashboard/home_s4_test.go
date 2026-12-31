@@ -229,6 +229,18 @@ func TestS4HomeCountsEverythingThatWaitsButListsEight(t *testing.T) {
 	}
 }
 
+// RC29-EYES (#2813) item 2: nine things wait: eight are listed and the note says "1 more is not listed."
+func TestS4HomeSaysOneMoreInTheSingular(t *testing.T) {
+	var rows []Session
+	for i := 0; i < 9; i++ {
+		rows = append(rows, Session{Harness: "opencode", ID: "ses_n" + string(rune('a'+i)), Title: "T", Root: "/srv/a/n" + string(rune('a'+i)), State: "waiting_for_permission", LastActivity: v2Now})
+	}
+	body := s4Home(t, &fakeSource{rows: rows}, nil, Options{})
+	if !strings.Contains(body, "1 more is not listed.") || strings.Contains(body, "1 more are") {
+		t.Errorf("the note of one more: listed %d", strings.Count(body, `class="need"`))
+	}
+}
+
 func TestS4HomeListsAtMostTwelveAgentsPerBlock(t *testing.T) {
 	m := s4Agents()
 	var as []ProjectAgentRow
