@@ -107,7 +107,7 @@ func TestAFolderWithoutAReadableManifestIsNamedAndCannotBeSentOrDeleted(t *testi
 			_ = os.Symlink("/etc/hostname", filepath.Join(p, "manifest.json"))
 		},
 		"too big": func(p string) {
-			_ = os.WriteFile(filepath.Join(p, "manifest.json"), bytes.Repeat([]byte("x"), 2<<20), 0o600)
+			_ = os.WriteFile(filepath.Join(p, "manifest.json"), append([]byte(`{"files":[]}`), bytes.Repeat([]byte(" "), 2<<20)...), 0o600)
 		},
 		"another file": func(p string) { _ = os.WriteFile(filepath.Join(p, "extra"), []byte("x"), 0o600) },
 	} {
@@ -329,5 +329,64 @@ func TestTheChoiceOfKindsIsStoredAndOnlyTheClosedValuesAreAccepted(t *testing.T)
 	}
 	if _, a, _ := ReadPolicyFull(dir); a != 0 {
 		t.Errorf("an older call to WritePolicy keeps the kinds (%d): it must not widen what is deleted", a)
+	}
+}
+
+func TestAPolicyFileWithAChoiceOfKindsOutsideTheClosedValuesDeletesNothing(t *testing.T) {
+	dir := tmp(t)
+	for _, body := range []string{`{"v":1,"keep_days":90,"also":4}`, `{"v":1,"keep_days":90,"also":-1}`, `{"v":1,"keep_days":90,"also":"1"}`} {
+		if err := os.WriteFile(filepath.Join(dir, PolicyFile), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if d, a, err := ReadPolicyFull(dir); err == nil || d != 0 || a != 0 {
+			t.Errorf("%s: %d %d %v", body, d, a, err)
+		}
+	}
+}
+
+func TestAProjectCopyMovedUnderAnotherNameDoesNotVerify(t *testing.T) {
+	dir := tmp(t)
+	res := projectCopy(t, dir, "portfolio", t0, "repo.bundle", "P")
+	other := filepath.Join(dir, "projects", "other")
+	if err := os.Mkdir(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(res.Dir, filepath.Join(other, res.Stamp)); err != nil {
+		t.Fatal(err)
+	}
+	all, _, _ := ListArchives(dir)
+	var got *Archive
+	for i := range all {
+		if all[i].Project == "other" {
+			got = &all[i]
+		}
+	}
+	if got == nil || got.Kind != KindProject {
+		t.Fatalf("list %+v", all)
+	}
+	if _, err := PrepareDownload(dir, *got, 1<<20); !errors.Is(err, ErrDownloadUnverified) {
+		t.Errorf("download: %v", err)
+	}
+	if err := Delete(dir, got.ID); !errors.Is(err, ErrDeleteUnverified) {
+		t.Errorf("delete: %v", err)
+	}
+}
+
+func TestTwoFoldersOfTheSameStampInDifferentPlacesHaveDifferentIds(t *testing.T) {
+	dir := tmp(t)
+	exportFor(t, dir, wsA, t0, "work.bundle", "A")
+	exportFor(t, dir, wsB, t0, "work.bundle", "B")
+	projectCopy(t, dir, "one", t0, "repo.bundle", "1")
+	projectCopy(t, dir, "two", t0, "repo.bundle", "2")
+	all, _, _ := ListArchives(dir)
+	seen := map[string]bool{}
+	for _, a := range all {
+		if seen[a.ID] {
+			t.Errorf("two archives share the id %s", a.ID)
+		}
+		seen[a.ID] = true
+	}
+	if len(all) != 4 {
+		t.Errorf("%d archives, want 4", len(all))
 	}
 }
