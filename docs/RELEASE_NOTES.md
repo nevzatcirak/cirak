@@ -16,7 +16,7 @@ This part is written for the person who runs Cirak. It lists what is on the main
 
 ### What you will see
 
-**Home is one table on a wide screen.** From 1000 pixels wide, Home lists every agent that is not archived in one table: the agent (face, name, kind of work), its project, its job, its state, and when. Working agents come first, then those that sleep, then by the last change; what waits for you stays above the table. "Show only" links filter by project (`/?project=shop`; an unknown project shows all), at most 50 rows are shown and "Show all" (`?all=1`) shows the rest. A phone keeps its one column. The job is the title the agent has; a title that is a branch (`cirak/shannon`) or a path is not a job and reads "No job yet".
+**Home is one table on a wide screen.** From 1000 pixels wide, Home lists every agent that is not archived in one table: the agent (face, name, kind of work), its project, its job, its state, and when. Working agents come first, then those that sleep, then by the last change; what waits for you stays above the table. "Show only" links filter by project (`/?project=shop`; an unknown project shows all), at most 50 rows are shown and "Show all" (`?all=1`) shows the rest. A phone keeps its one column. The job is the title the agent has; a title that is only a branch name (`cirak/shannon`) or a path is not a job and reads "No job yet". The same holds for the agent's card on Home: a branch name (`cirak/shannon`) or a path is never shown as an agent's job.
 
 **The bar at the bottom of a phone.** Under 60 rem the four places sit in one rounded bar above the bottom edge: Home, Projects, History and Settings; the open one is a pill with its name, the others are icons (each keeps its name for a screen reader). The number of things that wait stands on Home's icon on every page (`9+` past nine).
 
@@ -27,6 +27,8 @@ This part is written for the person who runs Cirak. It lists what is on the main
 **The console in Turkish, further.** Settings, Health, Publishing and Sign-in (the explaining texts are short and closed), then Projects, a project, an agent's page and History, each word from one catalogue in both languages. The language is still chosen from the cookie the account page sets, else from your browser, else English.
 
 **An agent's page says why it is empty.** A page with no work gives one sentence: no reader of the work here, the list of sessions could not be read, no session of this agent is listed, a session of another program, no run yet, a run that left nothing. "Why <name>?" says who the name belongs to and why the work carries it.
+
+**The workspaces page names the agents of a sleeping workspace.** A stopped workspace that holds agents said "No agent has worked here yet" on the workspaces page; it names its agents now, as Home does.
 
 **The page that removes a project works.** "Remove this project" led to "not found" behind the console's gate in rc.30; it opens the page now (what goes, what stays, and the button).
 

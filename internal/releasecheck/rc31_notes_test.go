@@ -1,11 +1,14 @@
 package releasecheck
 
 import (
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/config"
+	"github.com/nevzatcirak/cirak/internal/mcp"
 )
 
 // NOTES-31 (task #2997): the rc.31 part of docs/RELEASE_NOTES.md is written for a person, in the shape of rc.30's, says what is on main and names no setting that does not exist.
@@ -43,7 +46,7 @@ func TestTheRc31PartSaysEachThingAPersonWillFind(t *testing.T) {
 	part := rc31Part(t)
 	for _, w := range []string{"**Home is one table on a wide screen.**", "\"Show all\"", "**The bar at the bottom of a phone.**", "`9+`", "**Faces for every name.**", "all eighteen",
 		"**A Turkish title chooses the agent's name too.**", "**The console in Turkish, further.**", "**An agent's page says why it is empty.**",
-		"**The page that removes a project works.**", "**Archives can delete themselves.**", "After 90 days", "`archives-policy.json`",
+		"**The page that removes a project works.**", "**The workspaces page names the agents of a sleeping workspace.**", "is never shown as an agent's job", "a branch name (`cirak/shannon`) or a path", "**Archives can delete themselves.**", "After 90 days", "`archives-policy.json`",
 		"`get_agent_diff`", "`diff_changed`", "`catch_up_branch`", "`publish_remote_changed`", "**A question stands in the page.**", "**Room is said before a start.**",
 		"`workspace_quota`", "`workspace_disk_full`", "**The first install brings Cirak's parts.**",
 		"**The login page**", "**Several users**", "**A file for an agent**", "**Kubernetes workspaces**", "**your own machines**",
@@ -86,4 +89,52 @@ func TestTheRc31PartNamesOnlySettingsThatExist(t *testing.T) {
 	if n < 3 {
 		t.Errorf("the rc.31 part names %d settings", n)
 	}
+}
+
+// FIX-3011 (D's P3-2 of #3013): the numbers the part names are the numbers of the code, not only the words around them.
+func TestTheRc31PartNamesTheNumbersTheCodeHas(t *testing.T) {
+	part := rc31Part(t)
+	num := func(src, re string) string {
+		m := regexp.MustCompile(re).FindStringSubmatch(src)
+		if m == nil {
+			t.Fatalf("the code no longer has %s", re)
+		}
+		return m[1]
+	}
+	rows := num(read(t, "internal/dashboard/home.go"), `const maxHomeRows = (\d+)`)
+	badge := num(read(t, "internal/dashboard/navigation.go"), `navBadgeMax\s*= (\d+)`)
+	diff := mcp.AgentDiffPageMax >> 10
+	css := read(t, "internal/dashboard/assets/dashboard.css")
+	wide := num(css, `@media \(min-width: (\d+)px\) \{\n\s*\.home-table \{ display: block`)
+	for _, w := range []string{
+		"at most " + rows + " rows", "`" + badge + "+`", "past " + wordOf(badge), "pages of at most " + strconv.Itoa(diff) + " KiB", "From " + wide + " pixels wide",
+		"Under 60 rem",
+	} {
+		if !strings.Contains(part, w) {
+			t.Errorf("the rc.31 part does not say %q, and the code has it so", w)
+		}
+	}
+	if !strings.Contains(css, "(max-width: 60rem)") {
+		t.Error("the bar of a phone is no longer under 60 rem")
+	}
+	if n := len(regexp.MustCompile(`(?m)^[^\n]*\.svg$`).FindAllString(listFaces(t), -1)); n != 18 || !strings.Contains(part, "all eighteen") {
+		t.Errorf("the part says all eighteen faces and the folder has %d", n)
+	}
+}
+
+func wordOf(n string) string {
+	return map[string]string{"9": "nine"}[n]
+}
+
+func listFaces(t *testing.T) string {
+	t.Helper()
+	es, err := os.ReadDir("../dashboard/assets/faces")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, e := range es {
+		b.WriteString(e.Name() + "\n")
+	}
+	return b.String()
 }
