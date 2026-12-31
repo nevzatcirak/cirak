@@ -11,7 +11,7 @@ func TestWorkspaceKeysDefaultToTheADRValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.IdleStopMinutes != 60 || cfg.DormantAfterDays != 0 || cfg.DeleteAfterDays != 0 || cfg.MaxWorkspaces != 8 || cfg.WorkspaceCreatePerHour != 5 || cfg.WorkspaceStartPerHour != 20 || cfg.ArtifactMaxBytes != 2<<30 {
+	if cfg.IdleStopMinutes != 60 || cfg.DormantAfterDays != 0 || cfg.DeleteAfterDays != 0 || cfg.MaxWorkspaces != 24 || cfg.WorkspaceCreatePerHour != 5 || cfg.WorkspaceStartPerHour != 20 || cfg.ArtifactMaxBytes != 2<<30 {
 		t.Fatalf("defaults %+v", cfg)
 	}
 	if cfg.Roots[0].Template != "" {

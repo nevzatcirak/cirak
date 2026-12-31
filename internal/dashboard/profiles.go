@@ -154,7 +154,7 @@ var profilesTemplate = template.Must(template.New("prof").Funcs(langFuncs).Parse
 <html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{.Title}}</title>
 <link rel="stylesheet" href="/dashboard.css">
 <script src="/theme.js"></script>
@@ -303,7 +303,8 @@ var profilesTemplate = template.Must(template.New("prof").Funcs(langFuncs).Parse
 {{end}}{{end}}</section>
 </main>` + sideClose + `
 <script src="/` + scriptCore + `"></script>
-{{if .Script}}<script src="/` + scriptProfiles + `"></script>
+{{if .Script}}<script src="/` + scriptAsk + `"></script>
+<script src="/` + scriptProfiles + `"></script>
 {{if .One}}<script src="/` + scriptConnections + `"></script>
 {{end}}{{end}}</body>
 </html>
