@@ -361,6 +361,7 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 					v.OnePub = pubOneViewOf(row.Name, row.Remote, row.Publish, m.Publish, m.FormOn)
 					v.TimeScript = v.TimeScript || (v.OnePub != nil && v.OnePub.hasTimes())
 					v.One, v.Title = o, capText(o.Name, maxProjectField)+" - Cirak"
+					v.Frame = d.frameFor(r.Context(), l, m, row.Name, "", "") // AGENT-WIDE item 5: the same frame, no agent open
 					if us, ok := d.projects.(ProjectUseSource); ok {
 						if u, err := us.ProjectUse(r.Context(), row.Name); err != nil {
 							v.UseText = l.T("proj.use.unread")
@@ -394,6 +395,7 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 						Summary: listCounts(l, row, d.now())})
 				}
 				v.Empty = len(v.Cards) == 0
+				v.Frame = d.frameFor(r.Context(), l, m, "", "", "") // AGENT-WIDE item 5
 				v.NoProject = d.noProjectRows(r.Context(), l)
 				v.NotYet = d.notAProjectYet(r.Context(), l, m.Rows)
 			}

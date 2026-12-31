@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"sort"
 
 	"github.com/nevzatcirak/cirak/internal/i18n"
 )
@@ -47,20 +48,23 @@ const agentWorkBlock = `<h2 class="agent-h">{{t $.Lang "arch.work"}}</h2><p clas
 // agentWorkChanges is the wide block's way to the changes; the phone has the Changes row above its block.
 const agentWorkChanges = `{{if .ChangesLabel}}<p><a class="btn" href="{{.Href}}?tab=changes">{{.ChangesLabel}}</a></p>{{end}}`
 
-// frameFor is the list of agents by project, with the agent project/ws/agent marked ("" marks none, and project "" marks no project). m is the model the page has read: a project that has its rows
-// there is not read again. nil when no project has an agent.
+// frameFor is the list of agents by project, with the agent project/ws/agent marked ("" marks none). m is the model the page has read (none: the list is read here): a project that has its rows
+// there is not read again. nil when no project has an agent. Projects and History stand in the same frame (AGENT-WIDE item 5).
 func (d *dash) frameFor(ctx context.Context, l i18n.Lang, m ProjectPagesModel, project, ws, agent string) *agentFrame {
 	if d.projects == nil {
 		return nil
 	}
 	list := m
-	if _, isOne := d.projects.(ProjectOneSource); isOne && project != "" { // the page read its own project only: the list is the whole one, with the rows already read put in
+	if _, isOne := d.projects.(ProjectOneSource); (isOne && project != "") || len(m.Rows) == 0 { // the page read its own project only, or no project: the list is the whole one, with the rows already read put in
 		if lm, err := d.projects.ProjectPages(ctx); err == nil {
 			lm.Rows = append([]ProjectPageRow(nil), lm.Rows...)
 			for i := range lm.Rows {
 				for _, r := range m.Rows {
-					if r.Name == lm.Rows[i].Name && len(r.Workspaces) > 0 {
+					if r.Name == lm.Rows[i].Name && r.Name == project {
 						lm.Rows[i] = r
+						if len(r.Workspaces) == 0 { // read, and it holds none: not asked again
+							lm.Rows[i].Held = &ProjectHeld{}
+						}
 					}
 				}
 			}
@@ -76,7 +80,9 @@ func (d *dash) frameFor(ctx context.Context, l i18n.Lang, m ProjectPagesModel, p
 		}
 		fp := frameProject{Name: p.Name}
 		for _, w := range projectWorkspaceViewsRaw(p.Workspaces) {
-			for _, a := range w.Agents {
+			agents := append([]ProjectAgentRow(nil), w.Agents...)
+			sort.SliceStable(agents, func(i, j int) bool { return agents[i].Running && !agents[j].Running }) // the project page's order: the agents that work first
+			for _, a := range agents {
 				cur := p.Name == project && w.Name == ws && a.Name == agent
 				if len(fp.Agents) >= maxFrameAgents && !cur {
 					continue

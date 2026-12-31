@@ -222,3 +222,23 @@ func TestTheListOfAgentsIsReadWithoutReadingTheOpenProjectTwice(t *testing.T) {
 		t.Errorf("reads = %v, want each project once", src.one)
 	}
 }
+
+// AGENT-WIDE item 5: Projects stands in the same frame, at the same width; no agent is marked as open there.
+func TestProjectsStandInTheSameFrame(t *testing.T) {
+	for _, target := range []string{"/projects", "/projects/login-keycloak"} {
+		b := fit2Get(t, fit2Source(wideModel()), wideProjects(), Options{}, target)
+		wantAll(t, target, b, `<div class="aframe"><nav class="anav" aria-label="Agents">`, `<a href="/projects/login-keycloak/main/kindi">`, `<a href="/projects/shop/owner-mail/popper">`, `</nav><div class="abody">`)
+		if strings.Count(b, `aria-current="page"`) != 1 { // the menu's Projects only
+			t.Errorf("%s: aria-current = %d, want the menu's only", target, strings.Count(b, `aria-current="page"`))
+		}
+	}
+	src := &wideCounting{fakeProjectPages: fakeProjectPages{m: wideProjects()}, one: map[string]int{}}
+	code, b, _ := getBody(t, NewHandlerOptions(fit2Source(wideModel()), nil, Options{Projects: src, Now: func() time.Time { return v2Now }}), "/projects/shop")
+	if code != 200 {
+		t.Fatalf("GET /projects/shop = %d", code)
+	}
+	wantAll(t, "a project of a source that answers one at a time", b, `<a href="/projects/login-keycloak/main/kindi">`)
+	if src.one["shop"] != 1 || src.one["login-keycloak"] != 1 {
+		t.Errorf("reads = %v, want each project once", src.one)
+	}
+}

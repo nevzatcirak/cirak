@@ -117,17 +117,19 @@ func (o *oneSource) ProjectPagesOf(ctx context.Context, name string) (ProjectPag
 }
 
 func TestTheListOfProjectsNeverAsksForAProjectsWorkspacesAndAPageAsksForItsOwn(t *testing.T) {
-	src := &oneSource{fakeProjectPages: fakeProjectPages{m: agentsModel(ProjectWorkspaceRow{Name: "main", State: "running", Agents: []ProjectAgentRow{{Name: "main", Directory: "/work/main", Branch: "cirak/main"}}})}}
-	h := NewHandlerOptions(NullSource{}, nil, Options{Projects: src})
-	for _, path := range []string{"/projects", "/projects/api", "/projects/db"} {
+	// AGENT-WIDE item 5 (D234): Projects stands in the frame of the agents by project, which reads the rows the way Home does (the batch, else a project at a time, the first few only). Each page
+	// asks for its own project once and the others only for the frame's list; a project the page has read is not asked again.
+	for path, want := range map[string]string{"/projects": "db", "/projects/api": "api,db", "/projects/db": "db"} {
+		src := &oneSource{fakeProjectPages: fakeProjectPages{m: agentsModel(ProjectWorkspaceRow{Name: "main", State: "running", Agents: []ProjectAgentRow{{Name: "main", Directory: "/work/main"}}})}}
+		h := NewHandlerOptions(NullSource{}, nil, Options{Projects: src})
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		if w.Code != 200 {
 			t.Fatalf("%s: %d", path, w.Code)
 		}
-	}
-	if len(src.list) != 1 || strings.Join(src.one, ",") != "api,db" {
-		t.Errorf("the list was asked %d times, the pages for %v; want 1 and [api db]", len(src.list), src.one)
+		if len(src.list) != 1 || strings.Join(src.one, ",") != want {
+			t.Errorf("%s: the list was asked %d times, the projects %v; want 1 and [%s]", path, len(src.list), src.one, want)
+		}
 	}
 }
 
