@@ -49,8 +49,8 @@ func TestV3S1SpacingUsesTheTokens(t *testing.T) {
 // A2 section 7 let the stylesheet grow to 24 KiB at most. Task #1616 (ADR-041 section 2.7, the console on a phone) took it to 40 KiB: the sheet was
 // 47 bytes under the old cap before the phone rules, and the transcript page's own rules (task UI-TRANSCRIPT) come on top.
 func TestV3S1StylesheetByteCap(t *testing.T) {
-	if n := len(v3CSS(t)); n > 50*1024 { // PUBLISH-PAGE-2 (#2748): 48 -> 50 KiB, merged main stands at 49 377 bytes and the GitHub page needs about 600 more; HOME-ACCOUNT (task #2659): 46 -> 48 KiB, the name and initials in the header, the account page and the Chat sentence (about 1 KiB) on top of the machine pages; // CONSOLE-FIT-8 (D194, task #2579): 40 -> 44 KiB; FIX-2578 (task #2587): 44 -> 46 KiB, the machine pages (about 1.5 KiB) on top of main, which had 0.7 KiB left
-		t.Errorf("dashboard.css is %d bytes, over the 50 KiB cap (ADR-023 A2 section 7, raised from 24 KiB by task #1616, from 40 KiB by task #2579 and from 44 KiB by task #2587)", n)
+	if n := len(v3CSS(t)); n > 54*1024 { // HOME-LIST (#2843) with SETTINGS-FRAME (#2845): 52 -> 54 KiB, the two together; HOME-LIST: 50 -> 52 KiB, the table of every agent (about 1.9 KB with its tokens); PUBLISH-PAGE-2 (#2748): 48 -> 50 KiB, merged main stands at 49 377 bytes and the GitHub page needs about 600 more; HOME-ACCOUNT (task #2659): 46 -> 48 KiB, the name and initials in the header, the account page and the Chat sentence (about 1 KiB) on top of the machine pages; // CONSOLE-FIT-8 (D194, task #2579): 40 -> 44 KiB; FIX-2578 (task #2587): 44 -> 46 KiB, the machine pages (about 1.5 KiB) on top of main, which had 0.7 KiB left
+		t.Errorf("dashboard.css is %d bytes, over the 52 KiB cap (ADR-023 A2 section 7, raised from 24 KiB by task #1616, from 40 KiB by task #2579 and from 44 KiB by task #2587)", n)
 	}
 }
 

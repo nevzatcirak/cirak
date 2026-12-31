@@ -831,3 +831,41 @@ body:has(.home) .who { display: flex; }
 .srow .btn { flex: none; white-space: nowrap; }
 .pform .field > label.check { display: flex; align-items: flex-start; gap: var(--space-3); font-weight: 400; }
 .check input { flex: none; width: var(--space-5); height: var(--space-5); margin: 0; accent-color: var(--primary); }
+
+/* HOME-LIST (D234): from about 1000 px Home is one table of every agent; the chosen boxes give way to it. A phone keeps its one column. */
+.home-table { display: none; }
+@media (min-width: 1000px) {
+  .home-table { display: block; margin-top: var(--space-5); }
+  .home .home-side, .home .hq-right { display: none; }
+  .home--two { grid-template-columns: minmax(0, 1fr); }
+  .ht-filter { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0 0 var(--space-2) calc(-1 * var(--space-3)); }
+  .ht-filter a { line-height: 40px; padding: 0 var(--space-3); border-radius: 4px; text-decoration: none; color: var(--text-muted); }
+  .ht-filter a[aria-current="page"] { color: var(--text); background: var(--surface-low); font-weight: 500; }
+  .ht { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .ht th, .ht td { text-align: left; padding: var(--space-2) var(--space-4) var(--space-2) 0; vertical-align: middle; border-bottom: 1px solid var(--hairline); overflow-wrap: anywhere; }
+  .ht thead th { font-weight: 400; color: var(--text-muted); }
+  .ht thead th:nth-child(1) { width: 19%; } .ht thead th:nth-child(2) { width: 10%; } .ht thead th:nth-child(3) { width: 28%; }
+  .ht thead th:nth-child(4) { width: 11%; } .ht thead th:nth-child(5) { width: 18%; }
+  .ht-agent { font-weight: 500; }
+  .ht-agent .face { float: left; width: 40px; height: 40px; margin-right: var(--space-3); }
+  .ht-name { display: block; overflow: hidden; }
+  .ht-name a { display: block; color: var(--text); text-decoration: none; }
+  .ht-name a:hover, .ht-name a:focus-visible { text-decoration: underline; }
+  .ht-kind { display: block; font-weight: 400; color: var(--text-muted); }
+  .ht-nojob { color: var(--text-muted); }
+  .ht-working { font-weight: 600; }
+  .ht-more { margin: var(--space-3) 0 0; }
+}
+/* SETTINGS-FRAME (task #2845, D234): from 1000 px the settings pages and the account stand in one frame, the menu at the side; a phone keeps the list of settings, then the page. */
+.snav { display: none; }
+@media (min-width: 62.5rem) {
+  .sframe { display: grid; grid-template-columns: 13.75rem minmax(0, 1fr); max-width: var(--page-max); margin-inline: auto; padding-inline: var(--side); }
+  .snav { display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-5) var(--space-3) var(--space-5) 0; border-inline-end: 1px solid var(--hairline); }
+  .snav-h { margin: 0; padding: 0 var(--space-3) var(--space-1); font-size: 0.9375rem; font-weight: 600; color: var(--text-muted); }
+  .snav a { display: block; line-height: 2.5rem; padding: 0 var(--space-3); border-radius: 4px; color: var(--text); text-decoration: none; }
+  .snav a:hover { color: var(--primary); }
+  .snav a[aria-current] { background: var(--tint-info); font-weight: 600; }
+  .sframe .agent-top { margin-inline: 0; padding-inline: 0; background: none; }
+  .sframe main.wrap:has(.agent-top) { padding-top: var(--space-6); }
+  .sframe main.wrap { max-width: 53.75rem; margin-inline: 0; padding-inline: var(--space-6); padding-block: var(--space-6); }
+}

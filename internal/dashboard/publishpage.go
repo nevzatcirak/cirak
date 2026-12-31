@@ -107,7 +107,7 @@ func (d *dash) publishingPageHandler(kind string) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		v := pubPage{Kind: kind, topBar: d.topBarFor(r.Context(), "publishing"), Title: "GitHub - Cirak"}
+		v := pubPage{Kind: kind, topBar: d.topBarIn(r.Context(), "publishing", publishingRoute), Title: "GitHub - Cirak"}
 		status := http.StatusOK
 		m, err := d.projects.ProjectPages(r.Context())
 		switch {
@@ -207,7 +207,7 @@ var publishingTemplate = template.Must(template.New("publishing").Funcs(langFunc
 </head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 {{if eq .Kind "list"}}<p class="back"><a href="/settings">Settings</a></p>
 <h1 id="h-main">GitHub</h1>
@@ -292,7 +292,7 @@ var publishingTemplate = template.Must(template.New("publishing").Funcs(langFunc
 {{end}}<p class="label" id="pub-result" role="status" aria-live="polite"></p>
 {{end}}
 {{end}}</section>
-</main>
+</main>` + sideClose + `
 {{if .Script}}<script src="/` + scriptPublish + `"></script>
 {{end}}</body>
 </html>`))

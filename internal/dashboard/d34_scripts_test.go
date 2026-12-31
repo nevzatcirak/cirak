@@ -70,7 +70,7 @@ func TestD34AssetsAreTheStylesheetAndTheScriptTable(t *testing.T) {
 	if fonts, err := os.ReadDir("assets/fonts"); err != nil || len(fonts) != 3 || fonts[0].Name() != "OFL.txt" || fonts[1].Name() != "schibsted-grotesk-latin-ext.woff2" || fonts[2].Name() != "schibsted-grotesk-latin.woff2" {
 		t.Errorf("assets/fonts = %v (%v)", fonts, err)
 	}
-	if faces, err := os.ReadDir("assets/faces"); err != nil || len(faces) != 11 { // CONSOLE-S3: the desk's eleven faces, pinned by name in faces_test.go
+	if faces, err := os.ReadDir("assets/faces"); err != nil || len(faces) != 18 { // CONSOLE-S3: the desk's eleven faces and the seven drawn after them (#2843), pinned by name in faces_test.go
 		t.Errorf("assets/faces = %v (%v)", faces, err)
 	}
 	sort.Strings(have)

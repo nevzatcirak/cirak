@@ -85,6 +85,12 @@ type ProjectOneSource interface {
 	ProjectPagesOf(ctx context.Context, name string) (ProjectPagesModel, error)
 }
 
+// ProjectRowsSource is optional on a source (FIX-2859, P2-1 of E's review #2862): the workspaces and agents of SEVERAL projects in one call, with no whole-model build per project. Home asks for
+// its first few projects this way, so one render reads the registry once however many projects there are. A source without it is asked a project at a time (ProjectOneSource).
+type ProjectRowsSource interface {
+	ProjectWorkspacesOf(ctx context.Context, names []string) map[string][]ProjectWorkspaceRow
+}
+
 const (
 	projectsRoute      = "/projects"
 	projectsPrefix     = "/projects/"

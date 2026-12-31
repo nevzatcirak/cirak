@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -132,6 +133,9 @@ func (a Archive) Dir(artifactDir string) string {
 	return filepath.Join(artifactDir, a.Workspace, a.Stamp)
 }
 
+// recMu serialises every read-modify-write of a record (an archive being made, a delete by hand, the sweep): the Bridge is the only writer and it is one process.
+var recMu sync.Mutex
+
 func archivesPath(artifactDir string, id workspace.ID) string {
 	return filepath.Join(artifactDir, string(id), ArchivesFile)
 }
@@ -207,6 +211,8 @@ func writeArchives(artifactDir string, id workspace.ID, items []Archive) error {
 // AppendArchive adds an entry to the workspace's record (its id is made here when empty) and returns it. A record that cannot be read is never overwritten: the append fails and the caller
 // refuses the archive before anything is removed. At most maxArchives entries are kept; the oldest are the first to be refused to a new one (the append fails, nothing is dropped silently).
 func AppendArchive(artifactDir string, a Archive) (Archive, error) {
+	recMu.Lock()
+	defer recMu.Unlock()
 	if !workspace.ValidID(a.Workspace) {
 		return Archive{}, errArchiveFile
 	}
@@ -294,6 +300,8 @@ func FindArchive(artifactDir, id string) (Archive, bool) {
 // RemoveArchive takes one entry out of the workspace's record (the archive that made it failed after it was written, or the owner deleted the export). A record that cannot be read is left as
 // it is and the call fails; an id that is not in it is not an error.
 func RemoveArchive(artifactDir string, id workspace.ID, entry string) error {
+	recMu.Lock()
+	defer recMu.Unlock()
 	items, err := readArchives(artifactDir, id)
 	if err != nil {
 		return err
