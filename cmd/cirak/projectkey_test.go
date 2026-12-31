@@ -1,0 +1,108 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nevzatcirak/cirak/internal/projects"
+	"github.com/nevzatcirak/cirak/internal/publish"
+)
+
+// PROJECT-KEY (#2717, D211): the helper command of one project's own key, the console's admin, the Bridge's own binary in the configuration and the agents' deny list.
+
+const pkTok = "github_pat_11AAAAAAA0abcdefghijklmnopqrstuvwxyz0123456789"
+
+func TestTheProjectCredentialCommandAnswersGitForOneRepositoryAndNobodyElse(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sw := publish.NewSwitches(dir, filepath.Join(dir, "common"), false)
+	if err := sw.SetProjectKey("shyntr", "shyntr/x", pkTok, time.Now().AddDate(0, 0, 30).Format("2006-01-02"), "ada"); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(args []string, req string) (int, string) {
+		var out bytes.Buffer
+		code := runProjectCredential(args, strings.NewReader(req), &out, time.Now())
+		return code, out.String()
+	}
+	req := "protocol=https\nhost=github.com\npath=shyntr/x.git\n\n"
+	good := []string{"--dir", dir, "--project", "shyntr", "--repo", "shyntr/x", "get"}
+	if code, out := ask(good, req); code != 0 || out != "username=x-access-token\npassword="+pkTok+"\n" {
+		t.Fatalf("%d %q", code, out)
+	}
+	for name, args := range map[string][]string{
+		"another repo":       {"--dir", dir, "--project", "shyntr", "--repo", "shyntr/y", "get"},
+		"another project":    {"--dir", dir, "--project", "other", "--repo", "shyntr/x", "get"},
+		"a relative dir":     {"--dir", "rel", "--project", "shyntr", "--repo", "shyntr/x", "get"},
+		"an unclean dir":     {"--dir", dir + "/../x", "--project", "shyntr", "--repo", "shyntr/x", "get"},
+		"a path as project":  {"--dir", dir, "--project", "../shyntr", "--repo", "shyntr/x", "get"},
+		"a bad repo":         {"--dir", dir, "--project", "shyntr", "--repo", "shyntr", "get"},
+		"another verb":       {"--dir", dir, "--project", "shyntr", "--repo", "shyntr/x", "store"},
+		"no verb":            {"--dir", dir, "--project", "shyntr", "--repo", "shyntr/x"},
+		"a stray argument":   {"--dir", dir, "--evil", "x", "--project", "shyntr", "--repo", "shyntr/x", "get"},
+		"the dir twice, bad": {"--dir", dir, "--project", "shyntr", "--repo", "shyntr/x", "--dir", "rel", "get"},
+	} {
+		if code, out := ask(args, req); code != 0 || out != "" {
+			t.Errorf("%s: %d %q (git must go on as with no helper)", name, code, out)
+		}
+	}
+	// the common helper's request for another repository gets nothing either
+	if _, out := ask(good, "protocol=https\nhost=github.com\npath=shyntr/y.git\n\n"); out != "" {
+		t.Errorf("a request for another repository: %q", out)
+	}
+}
+
+func TestTheConsolesAdminCanSetTheProjectsKeyAndTheConfigurationNamesTheBridgesOwnBinary(t *testing.T) {
+	f, pw, _, env := publishFixture(t)
+	_ = f
+	a := publishAdmin(env, pw)
+	ka, ok := a.(projects.ProjectKeyAdmin)
+	if !ok {
+		t.Fatalf("%T is not a ProjectKeyAdmin", a)
+	}
+	if err := ka.SetKeyChoice("shyntr", true, "ada"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ka.SetProjectKey("shyntr", "shyntr/x", pkTok, time.Now().AddDate(0, 0, 30).Format("2006-01-02"), "ada"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := publishConfig(env, pw.cfg)
+	if !filepath.IsAbs(cfg.Binary) {
+		t.Fatalf("the configuration has no binary: %q", cfg.Binary)
+	}
+	if v, err := cfg.Switches.View("shyntr"); err != nil || !v.OwnKey {
+		t.Errorf("view %+v %v", v, err)
+	}
+	if err := ka.ClearProjectKey("shyntr", "ada"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ka.SetKeyChoice("shyntr", false, "ada"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheDenyListNamesTheOwnKeyFilesThatExist(t *testing.T) {
+	home := t.TempDir()
+	reg := t.TempDir()
+	_ = os.Chmod(reg, 0o700)
+	sw := publish.NewSwitches(reg, filepath.Join(reg, "common"), false)
+	if err := sw.SetProjectKey("shyntr", "shyntr/x", pkTok, time.Now().AddDate(0, 0, 30).Format("2006-01-02"), "ada"); err != nil {
+		t.Fatal(err)
+	}
+	sys := func(string) string { return "" }
+	got := claudeDenyList(denyEnv(map[string]string{projects.EnvRegistryDir: reg}), sys, home, "")
+	for _, want := range []string{publish.OwnKeyFile(reg, "shyntr"), publish.OwnKeyMeta(reg, "shyntr"), filepath.Join(reg, projects.CloneKeyFile)} {
+		found := false
+		for _, g := range got {
+			found = found || g == want
+		}
+		if !found {
+			t.Errorf("%s is not in the deny list", want)
+		}
+	}
+}

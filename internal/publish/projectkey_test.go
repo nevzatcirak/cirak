@@ -289,6 +289,29 @@ func TestEveryReaderOfTheKeyAsksForTheProjectsOwnAndTheMergeSettingIsBoundToIt(t
 	if l, _, _ := sw.MergeSetting("proj", "org/repo"); l != "" {
 		t.Errorf("another key chosen kept the setting: %q", l)
 	}
+	if b, _ := os.ReadFile(filepath.Join(r.reg, switchesFile)); bytes.Contains(b, []byte(`"merge":"ask"`)) {
+		t.Errorf("the setting is still stored after the key changed: %s", b)
+	}
+}
+
+func TestACredentialOfAnOwnKeyIsNotSetWhenItsFileIsOpenOrNotAFile(t *testing.T) {
+	r, sw := ownRig(t)
+	exp := time.Now().AddDate(0, 1, 0).Format("2006-01-02")
+	_ = sw.SetKeyChoice("proj", true, "op")
+	_ = sw.SetProjectKey("proj", "org/repo", ownToken, exp, "op")
+	c := r.cfg.ForProject("proj", remoteOrgRepo, time.Now())
+	if !credentialSet(c) {
+		t.Fatal("a good own key is not set")
+	}
+	_ = os.Chmod(c.CredentialFile, 0o666)
+	if credentialSet(c) {
+		t.Error("an open file is a credential")
+	}
+	_ = os.Chmod(c.CredentialFile, 0o600)
+	c.HelperArgv = nil
+	if credentialSet(c) {
+		t.Error("an own key with no helper is a credential")
+	}
 }
 
 func TestSwitchingPublishingDoesNotChangeTheChoiceAndRemovingTheKeyKeepsIt(t *testing.T) {
