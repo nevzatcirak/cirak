@@ -76,7 +76,7 @@ func TestEveryPageOfTheFrameIsTurkishAndOnlyTheConvertedOnesClaimItsBody(t *test
 		bodyIsEN   bool
 		wantMenuTR string
 	}{
-		{"/", false, `>Ana sayfa</a>`}, {"/history", true, `>Geçmiş</a>`}, {"/projects", true, `>Projeler</a>`}, {"/settings", true, `>Ayarlar</a>`}, {"/account", true, `>Ana sayfa</a>`},
+		{"/", false, `>Ana sayfa</a>`}, {"/history", true, `>Geçmiş</a>`}, {"/projects", true, `>Projeler</a>`}, {"/settings", false, `>Ayarlar</a>`}, {"/account", true, `>Ana sayfa</a>`},
 		{"/sessions", true, `>Ana sayfa</a>`}, {"/executions", true, `>Ana sayfa</a>`},
 	} {
 		b, _ := langGet(t, c.path, "tr", operatorHeader, "ada")
@@ -148,7 +148,7 @@ var literalHTMLLang = regexp.MustCompile(`<html lang="[a-z]{2}">`)
 
 // fixedEnglishPages is the number of page templates whose main still says its words are English (ContentEN). A page that is converted takes it out of its template and lowers this number; it
 // can never rise: a new page is written with the catalogue, or this test fails (LANG-1 item 2).
-const fixedEnglishPages = 14 // 11 + the GitHub publishing page (#2743, written on main in English before the catalogue); LANG-2a (#2730) converts it and lowers this. +2: the archived list and page (#2723, PR 1; DESIGN-QUESTION: convert them with the catalogue in a LANG slice)
+const fixedEnglishPages = 11 // the GitHub publishing page is converted (LANG-2a-2, #2757): it no longer says its words are English
 
 func TestNoPageHoldsAFixedHTMLLangAndTheFixedEnglishOnlyFalls(t *testing.T) {
 	files, err := filepath.Glob("*.go")
