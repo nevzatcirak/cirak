@@ -70,7 +70,7 @@ type homeView struct {
 	StatusFine bool
 	Last       []homeAgent // the three that finished last, any day: what each did, and its day
 	Say        string
-	Ready      []homeAgent // at most three agents that are not in Last: project and workspace, and Asleep
+	Ready      []homeAgent // at most three agents that are not in Last: project and workspace, and the state word (Ready, Stopped ...)
 	// ReadyMore is how many more agents are ready than Ready lists.
 	ReadyMore int
 	// ReadyMoreText is that count in the page's language ("2 more are ready."), "" when there is none.
@@ -378,7 +378,7 @@ func homeHasMerge(m ProjectPagesModel, now time.Time) bool {
 }
 
 // homeQuiet is what Home shows when nothing waits (F-Home): the three agents that finished last on any day, each with what it did and its day; then at most three that are there, do not work and
-// are not among those, each with its project and workspace and "Asleep"; and how many agents are there that do not work. No agent comes twice.
+// are not among those, each with its project and workspace and its state word; and how many agents are there that do not work. No agent comes twice.
 func (d *dash) homeQuiet(l i18n.Lang, m ProjectPagesModel, now time.Time) (last, ready []homeAgent, more, agents int) {
 	type dated struct {
 		a homeAgent
@@ -455,7 +455,7 @@ func (d *dash) agentDid(a ProjectAgentRow, job string) string {
 		sawPath = true
 	}
 	if t := cleanFirstRequest(a.FirstRequest); t != "" && !notAJob(t, a.Branch) { // HOME-WORDS: the first request is the job of an agent that has no title
-		return capText(t, 80)
+		return cutAtWord(t, 80)
 	}
 	if sawPath && job != "" {
 		return job
@@ -486,8 +486,11 @@ func cleanFirstRequest(t string) string {
 		return ""
 	}
 	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		switch {
+		case unicode.IsControl(r):
 			return ' '
+		case unicode.Is(unicode.Cf, r):
+			return -1
 		}
 		return r
 	}, t)), " ")

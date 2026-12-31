@@ -27,8 +27,11 @@ func firstRequestText(prompt string, red *dashboard.Redactor) string {
 	}
 	for _, line := range strings.Split(prompt, "\n") {
 		line = strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
+			switch {
+			case unicode.IsControl(r):
 				return ' '
+			case unicode.Is(unicode.Cf, r):
+				return -1 // bidi controls, zero-width characters and the BOM are dropped, not turned into a space
 			}
 			return r
 		}, line)
@@ -111,12 +114,15 @@ func wireFirstRequests(s *mcp.Server, wsrt *workspaceRuntime, env func(string) s
 		red = dashboard.DefaultRedactor() // the dashboard's own start refuses a bad value; the shipped list still masks here
 	}
 	s.FirstRequests = firstRequests{store: wsrt.store, state: wsrt.state, red: red}
-	archives.SetAfterDelete(forgetAfterArchiveDelete(wsrt.store)) // the record goes when the agent's archive is deleted, and stays while there is one
+	archives.SetAfterDelete(forgetAfterArchiveDelete(wsrt.store, archiveRemains(wsrt.artifactDir))) // the record goes when the agent's archive is deleted, and stays while there is one
 }
 
 // forgetAfterArchiveDelete is the function the archives package tells of each deleted archive: what the workspace's record kept of that agent goes with it.
-func forgetAfterArchiveDelete(st *overlay.Store) func(archives.Archive) {
+func forgetAfterArchiveDelete(st *overlay.Store, remains func(workspace, agent string) bool) func(archives.Archive) {
 	return func(a archives.Archive) {
+		if remains != nil && remains(a.Workspace, a.Agent) { // a name used again: an older archive going does not take what a newer archive or the live agent of that name still needs
+			return
+		}
 		if err := st.ForgetAgent(context.Background(), a.Workspace, a.Agent); err != nil {
 			log.Printf("first request: %s/%s not forgotten: %v", a.Workspace, a.Agent, err)
 		}
@@ -137,4 +143,23 @@ func firstRequestsOf(st *overlay.Store) map[string]map[string]string {
 		}
 	}
 	return out
+}
+
+// archiveRemains says whether an archive of this workspace and agent is still listed. A list that cannot be read, or has an unreadable entry, says yes: nothing is forgotten on a doubt.
+func archiveRemains(artifactDir string) func(workspace, agent string) bool {
+	return func(ws, agent string) bool {
+		if artifactDir == "" {
+			return false
+		}
+		all, unreadable, err := archives.ListArchives(artifactDir)
+		if err != nil || unreadable > 0 {
+			return true
+		}
+		for _, a := range all {
+			if a.Workspace == ws && a.Agent == agent {
+				return true
+			}
+		}
+		return false
+	}
 }

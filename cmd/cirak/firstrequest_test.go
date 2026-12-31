@@ -122,9 +122,44 @@ func TestDeletingAnAgentsArchiveForgetsItsFirstRequestOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	forgetAfterArchiveDelete(st)(archives.Archive{ID: "abcdef012345", Workspace: k8sWS, Agent: "popper"})
+	forgetAfterArchiveDelete(st, nil)(archives.Archive{ID: "abcdef012345", Workspace: k8sWS, Agent: "popper"})
 	recs, _ := st.WorkspaceRecords()
 	if got := recs[0].FirstRequests; len(got) != 1 || got["kindi"] == "" {
 		t.Fatalf("after: %v", got)
+	}
+}
+
+// P3-1 of #3023: format characters are dropped from the text, not turned into a space
+func TestTheFirstRequestLosesFormatCharacters(t *testing.T) {
+	if got := firstRequestText("fix \u202eoof the a\u200bb \ufeffpage", nil); got != "fix oof the ab page" {
+		t.Errorf("got %q", got)
+	}
+}
+
+// P3-2 of #3023: an older archive of a name used again does not take the text of the newer one; with none left, it goes
+func TestAnOlderArchiveOfAReusedNameDoesNotForgetTheText(t *testing.T) {
+	st := k8sSeedStore(t)
+	ctx := context.Background()
+	if _, err := st.RecordFirstRequest(ctx, k8sWS, "popper", "job of popper"); err != nil {
+		t.Fatal(err)
+	}
+	old := archives.Archive{ID: "abcdef012345", Workspace: k8sWS, Agent: "popper"}
+	forgetAfterArchiveDelete(st, func(ws, agent string) bool { return ws == k8sWS && agent == "popper" })(old) // a newer archive remains
+	if recs, _ := st.WorkspaceRecords(); recs[0].FirstRequests["popper"] == "" {
+		t.Fatal("forgotten while another archive of that name remains")
+	}
+	forgetAfterArchiveDelete(st, func(string, string) bool { return false })(old) // the last one went
+	if recs, _ := st.WorkspaceRecords(); recs[0].FirstRequests["popper"] != "" {
+		t.Fatal("kept after the last archive went")
+	}
+}
+
+// an archive list that cannot be read, or that lists the pair, says an archive remains: nothing is forgotten on a doubt
+func TestArchiveRemainsSaysYesOnADoubtAndOnlyForTheSamePair(t *testing.T) {
+	if archiveRemains("")(k8sWS, "popper") {
+		t.Error("no artifact directory: nothing remains")
+	}
+	if !archiveRemains(filepath.Join(t.TempDir(), "x\x00bad"))(k8sWS, "popper") {
+		t.Error("an unreadable list must say yes")
 	}
 }

@@ -2,11 +2,15 @@ package mcp
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/mcpclient"
+	"github.com/nevzatcirak/cirak/internal/projects"
 )
 
 type recSink struct {
@@ -65,5 +69,42 @@ func TestWithNoFirstRequestSinkAClaudePromptIsAcceptedAsBefore(t *testing.T) {
 	enableClaude(t, bridge)
 	if _, err := mcpclient.Call[execution.Execution](context.Background(), client, "send_prompt", PromptInput{SessionID: claudeGlobal, Prompt: "x", IdempotencyKey: "first-req-00004"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// P2-3 of #3023: in a trusted project session the first execution carries the Bridge's preamble after the prompt; the sink still gets exactly what the person typed, never the preamble.
+func TestTheFirstRequestSinkGetsTheTypedPromptEvenWhereThePreambleIsAdded(t *testing.T) {
+	_, _, bridge, _ := integration(t, true)
+	f := enableClaude(t, bridge)
+	cloneRoot := t.TempDir()
+	dir := filepath.Join(cloneRoot, "shyntr")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.sess[0].Root = dir
+	regDir := filepath.Join(t.TempDir(), "reg")
+	if err := os.Mkdir(regDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := projects.Open(&projects.Config{RemoteAllow: []string{"shyntr"}, CloneRoot: cloneRoot, RegistryDir: regDir, MaxProjects: 3, OnboardPerHour: 10},
+		map[string]bool{projects.HarnessClaude: true}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(reg.Close)
+	if _, err := reg.Add("shyntr", "shyntr/shyntr", []string{projects.HarnessClaude}, true); err != nil {
+		t.Fatal(err)
+	}
+	bridge.Projects = &ProjectsConfig{Registry: reg, Max: 3, Instructions: reg}
+	sink := &recSink{}
+	bridge.FirstRequests = sink
+	if _, err := bridge.call(context.Background(), "send_prompt", args{SessionID: claudeGlobal, Prompt: "list the files", IdempotencyKey: "first-req-0201"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.sends) != 1 || !strings.Contains(f.sends[0], projects.PreambleSeparator+projects.Preamble(projects.HarnessClaude)) {
+		t.Fatalf("the session was not given the preamble, so this test proves nothing: %q", f.sends)
+	}
+	if len(sink.texts) != 1 || sink.texts[0] != "list the files" || sink.dirs[0] != dir {
+		t.Fatalf("the sink got %q in %q", sink.texts, sink.dirs)
 	}
 }

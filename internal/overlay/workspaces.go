@@ -237,7 +237,7 @@ func validAgentText(t string, max int) bool {
 		return false
 	}
 	for _, r := range t {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) { // format characters (bidi controls, zero-width, BOM) could reorder or hide what a row says
 			return false
 		}
 	}
@@ -357,6 +357,9 @@ func (s *Store) setAgentText(ctx context.Context, id, agent, text string, max in
 		r, ok := recs[id]
 		if !ok {
 			return false, fail(KindInvalidID, "no such workspace record", nil)
+		}
+		if r.State == "deleted" { // nothing is written into a removed workspace's record, however late the prompt
+			return false, nil
 		}
 		m := field(&r)
 		old, has := (*m)[agent]
@@ -493,7 +496,9 @@ func (s *Store) PutWorkspace(ctx context.Context, r WorkspaceRecord) error {
 		if !ok && len(recs) >= MaxWorkspaceRecords {
 			return false, fail(KindLimit, "workspaces.json is at its record bound", nil)
 		}
-		if r.FirstRequests == nil && r.ShortJobs == nil { // the first requests and short jobs are the Bridge's own writes (RecordFirstRequest, SetShortJob): a Put keeps them
+		if r.State == "deleted" { // what a person typed does not outlive the workspace: the tombstone keeps no first request and no short job (an archive row keeps its own facts)
+			r.FirstRequests, r.ShortJobs = nil, nil
+		} else if r.FirstRequests == nil && r.ShortJobs == nil { // the first requests and short jobs are the Bridge's own writes (RecordFirstRequest, SetShortJob): a Put keeps them
 			r.FirstRequests, r.ShortJobs = old.FirstRequests, old.ShortJobs
 		}
 		if r.Seed == "" { // the seed state is SetWorkspaceSeed's: a Put keeps it

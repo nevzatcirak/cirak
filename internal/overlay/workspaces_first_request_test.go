@@ -208,3 +208,59 @@ func TestForgetAgentRemovesWhatTheRecordKeptOfThatAgentOnly(t *testing.T) {
 		t.Error("a bad agent name")
 	}
 }
+
+// P2-1 of #3023: what a person typed does not outlive the workspace. The tombstone keeps neither text, and no late write puts one back.
+func TestARemovedWorkspaceKeepsNoFirstRequestAndTakesNoLateOne(t *testing.T) {
+	dir := newDir(t)
+	s, err := Open(dir, clockAt(time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	rec := boundRec(wsA)
+	if err := s.PutWorkspace(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordFirstRequest(ctx, wsA, "popper", "fix the footer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetShortJob(ctx, wsA, "popper", "footer"); err != nil {
+		t.Fatal(err)
+	}
+	rec.State = "deleted"
+	if err := s.PutWorkspace(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.RecordFirstRequest(ctx, wsA, "kindi", "a late prompt"); ok || err != nil {
+		t.Errorf("a late write into a removed workspace: %v %v", ok, err)
+	}
+	if err := s.SetShortJob(ctx, wsA, "kindi", "late"); err != nil {
+		t.Errorf("late short job: %v", err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, WorkspacesFileName))
+	for _, bad := range []string{"fix the footer", "footer", "a late prompt", "first_requests", "short_jobs"} {
+		if strings.Contains(string(raw), bad) {
+			t.Errorf("the file still holds %q:\n%s", bad, raw)
+		}
+	}
+}
+
+// P3-1 of #3023: format characters (bidi controls, zero-width, BOM) are not text the store keeps
+func TestFormatCharactersAreNotKeptAsAFirstRequest(t *testing.T) {
+	dir := newDir(t)
+	s, err := Open(dir, clockAt(time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	if err := s.PutWorkspace(ctx, boundRec(wsA)); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"fix \u202eoof", "a\u200bb", "\ufeffhello"} {
+		if ok, err := s.RecordFirstRequest(ctx, wsA, "popper", bad); ok || err == nil {
+			t.Errorf("%q kept: %v %v", bad, ok, err)
+		}
+	}
+}

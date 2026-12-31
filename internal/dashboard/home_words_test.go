@@ -190,3 +190,19 @@ func TestThePhonesRowsUseTheWordsAndTheFirstRequestToo(t *testing.T) {
 		t.Errorf("ready %+v", ready)
 	}
 }
+
+// P3-3 of #3023: the first request that stands for what an agent did is cut at a word in characters (not bytes), with a mark; a Turkish line is not cut inside a letter or a word
+func TestTheFirstRequestAsWhatAnAgentDidIsCutAtAWordInCharacters(t *testing.T) {
+	d := &dash{red: testRedactor()}
+	line := strings.Repeat("çalışma sayfasını düzelt ", 8) // 200 characters, many bytes of two
+	got := d.agentDid(ProjectAgentRow{Name: "kindi", FirstRequest: line}, "")
+	if n := len([]rune(got)); n > 81 || !strings.HasSuffix(got, "…") || strings.Contains(got, "\uFFFD") {
+		t.Errorf("%d characters: %q", n, got)
+	}
+	if strings.HasSuffix(strings.TrimSuffix(got, "…"), "dü") || strings.HasSuffix(strings.TrimSuffix(got, "…"), "say") {
+		t.Errorf("cut inside a word: %q", got)
+	}
+	if bidi := d.agentDid(ProjectAgentRow{Name: "kindi", FirstRequest: "fix \u202eoof"}, ""); strings.ContainsRune(bidi, '\u202e') {
+		t.Errorf("format character kept: %q", bidi)
+	}
+}
