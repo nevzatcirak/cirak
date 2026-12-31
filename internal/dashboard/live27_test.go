@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // CONSOLE-LIVE-27 (task #2506): what the desk saw on the real console with rc.27.
@@ -14,7 +16,7 @@ import (
 // Item 1: the registry's words are not shown; a ready project says nothing.
 func TestLive27AProjectsStateIsAPlainWordOrNothing(t *testing.T) {
 	for in, want := range map[string]string{"session_ready": "", "cloned": "", "registered": "Not cloned yet", "cloning": "Being cloned", "clone_failed": "The clone failed", "paused": "Paused", "removing": "Being removed", "": "", "weird_new_state": ""} {
-		if got := projectStateText(in); got != want {
+		if got := projectStateText(i18n.EN, in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
 	}

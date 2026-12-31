@@ -31,6 +31,7 @@ import (
 // token in a 0600 file that it NEVER prints, and a self-signed certificate for the private address. It never overwrites a file and does nothing the second time. It starts nothing.
 
 const containerInitUsage = `usage: cirak container-init --config FILE --renew-cert
+       cirak container-init --config FILE --set-apps-dir DIR
        cirak container-init --config FILE --token-file FILE --tls-cert FILE --tls-key FILE --lock-dir DIR --listen IP:PORT --public-origin https://HOST --principal NAME
                             [--valid-for 168h] [--with-workspaces --templates FILE --state-dir DIR --artifact-dir DIR [--apps-dir DIR] --docker-host unix:///SOCKET --daemon-uid UID]
                             [--with-console --console-listen IP:PORT --console-dir DIR --console-password-dir DIR --gate-secret-file FILE [--console-email EMAIL]]
@@ -52,6 +53,7 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	origin := fs.String("public-origin", "", "the HTTPS origin the person reaches")
 	principal := fs.String("principal", "", "the named principal of the token")
 	validFor := fs.Duration("valid-for", 168*time.Hour, "how long the token lives (at most 168h)")
+	setApps := fs.String("set-apps-dir", "", "change workspace.apps_dir of the configuration that is there to DIR (the directory of the parts of the new release), and nothing else")
 	renew := fs.Bool("renew-cert", false, "make a new certificate and key for the address the configuration names, in the files it names, and change nothing else (the token stays)")
 	withWS := fs.Bool("with-workspaces", false, "also write the workspace part (needs the templates file the operator made)")
 	templates := fs.String("templates", "", "the workspaces templates file (with --with-workspaces)")
@@ -80,6 +82,12 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "container-init: "+format+"\n", a...)
 		return 1
+	}
+	if setSeen := flagGiven(fs, "set-apps-dir"); setSeen { // DOCKER-8-2 (D240): follow the new parts directory of an upgraded image; it takes no other flag but --config
+		if *renew || fs.NFlag() != 2 || fs.NArg() != 0 || *cfgPath == "" || !filepath.IsAbs(*cfgPath) || filepath.Clean(*cfgPath) != *cfgPath {
+			return fail("--set-apps-dir needs --config, an absolute clean path, and nothing else")
+		}
+		return setAppsDir(*cfgPath, *setApps, stdout, fail)
 	}
 	if *renew {
 		if *cfgPath == "" || !filepath.IsAbs(*cfgPath) || filepath.Clean(*cfgPath) != *cfgPath || fs.NArg() != 0 {
@@ -506,4 +514,70 @@ func (p consoleProjectsParts) dirs() []string {
 		d = append(d, filepath.Join(p.projectsDir, "clones"), filepath.Join(p.projectsDir, "registry"))
 	}
 	return d
+}
+
+// flagGiven says the flag was named on the command line (an empty value counts: it is then refused, not taken for "not given").
+func flagGiven(fs *flag.FlagSet, name string) bool {
+	given := false
+	fs.Visit(func(f *flag.Flag) { given = given || f.Name == name })
+	return given
+}
+
+// setAppsDir changes workspace.apps_dir of the configuration that is there (DOCKER-8-2, D240) and nothing else: the file is read as JSON, parsed by the program's own parser, the one value is set, the
+// result is parsed again before it is written next to the file and renamed over it (the mode of the file stays), and a refusal leaves the file as it was. The directory is the operator's, built by
+// `cirak workspace apps build`; it is never made here, and the Bridge's own rule (outside the state tree) is applied before a byte is written.
+func setAppsDir(cfgPath, dir string, stdout io.Writer, fail func(string, ...any) int) int {
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return fail("--set-apps-dir: %s is not there: the first start was not done", cfgPath)
+	}
+	f, err := config.Parse(raw)
+	if err != nil {
+		return fail("--set-apps-dir: the configuration is not accepted: %v", err)
+	}
+	state, old := f.Values["workspace.state_dir"].Str, f.Values["workspace.apps_dir"].Str
+	if f.Values["workspace.provider"].Str != "docker" || state == "" {
+		return fail("--set-apps-dir: the configuration has no workspace part (workspace.provider docker, workspace.state_dir): there are no parts to follow")
+	}
+	switch {
+	case dir == "" || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || dir == "/":
+		return fail("--set-apps-dir must be an absolute, clean path")
+	case dir == state || strings.HasPrefix(dir, state+"/") || strings.HasPrefix(state, dir+"/"):
+		return fail("--set-apps-dir must be outside workspace.state_dir (the Bridge refuses a parts directory inside the state tree, or above it)")
+	}
+	if dir == old {
+		fmt.Fprintf(stdout, "container-init: workspace.apps_dir is already %s: nothing is changed\n", dir)
+		return 0
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return fail("--set-apps-dir: the configuration is not a JSON object: %v", err)
+	}
+	ws, ok := m["workspace"].(map[string]any)
+	if !ok {
+		return fail("--set-apps-dir: the configuration has no workspace part")
+	}
+	ws["apps_dir"] = dir
+	out, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return fail("%v", err)
+	}
+	if _, err := config.Parse(out); err != nil {
+		return fail("--set-apps-dir: the configuration it would write is not accepted by the program's own parser: %v", err)
+	}
+	fi, err := os.Stat(cfgPath)
+	if err != nil {
+		return fail("--set-apps-dir: %v", err)
+	}
+	tmp := cfgPath + ".new"
+	_ = os.Remove(tmp) // a stale one of an earlier failed run
+	if err := createExclusive(tmp, out, fi.Mode().Perm()); err != nil {
+		return fail("%v", err)
+	}
+	if err := os.Rename(tmp, cfgPath); err != nil {
+		_ = os.Remove(tmp)
+		return fail("%v", err)
+	}
+	fmt.Fprintf(stdout, "container-init: workspace.apps_dir is now %s (it was %s): restart cirak so that it reads it\n", dir, old)
+	return 0
 }

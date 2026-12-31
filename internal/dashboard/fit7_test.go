@@ -38,7 +38,7 @@ func TestFit7TheMergeCardSaysOneSentenceAndFoldsTheRest(t *testing.T) {
 
 func TestFit7AProjectsWaitingRequestIsTheYellowRowWithMergeAtTheRight(t *testing.T) {
 	b := fitGet(fitHandler(), "/projects/cirak")
-	if !strings.Contains(b, `<a class="arow arow--ask" href="/projects/cirak/stuck-worker/hopper?tab=changes">`) || !strings.Contains(b, `<span class="sname">Hopper</span><span class="label">Pull request, all checks passed</span></span><span class="sval">Merge</span></a>`) {
+	if !strings.Contains(b, `<a class="arow arow--ask" href="/projects/cirak/stuck-worker/hopper?tab=changes">`) || !strings.Contains(b, `<span class="sname">Hopper</span><span class="akind" lang="en">Fixes</span><span class="label">Pull request, all checks passed</span></span><span class="sval">Merge</span></a>`) {
 		t.Error("Hopper's row is not the one that opens the Changes tab with Merge at the right")
 	}
 	if strings.Count(b, "arow--ask") != 1 {

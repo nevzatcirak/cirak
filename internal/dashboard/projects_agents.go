@@ -4,7 +4,6 @@ import (
 	"github.com/nevzatcirak/cirak/internal/i18n"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -73,6 +72,8 @@ type projAgentView struct {
 	FaceSrc, Letter, State string
 	// Display is the name with its first letter capital (Kindi); Quiet is the one line under it: the title of its last job, else what its craft does.
 	Display, Quiet string
+	// Kind (AGENT-PAGE item 4) is the craft's gloss beside the name, capital first ("Security"); "" for a name that is not a craft's. The line under the name is then the job only.
+	Kind string
 	// Archive (AGENT-ARCHIVE-BTN) is what the Archive column says: "button" (a stopped workspace, an agent of its own directory), or a sentence; "" when the column is not shown.
 	Archive string
 	// Href (CONSOLE-S4) is the address of the agent's own page.
@@ -105,7 +106,7 @@ var pageWorkspaceID = regexp.MustCompile(`^ws_[a-z2-7]{26}$`)
 //
 // archiveOn (AGENT-ARCHIVE-BTN) says the console's workspaces socket is on: each workspace whose ID is of its shape gets an Archive column. A button only in a stopped workspace and for an
 // agent of its own directory (/work/<agent>); a running workspace says to stop it first, and the one agent of a workspace made before agents says it cannot be archived.
-func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool, now time.Time) []projWSView {
+func projectWorkspaceViews(l i18n.Lang, rows []ProjectWorkspaceRow, archiveOn bool, now time.Time) []projWSView {
 	var out []projWSView
 	for i, w := range rows {
 		if i >= maxPageWorkspaces {
@@ -120,7 +121,7 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool, now time.
 		}
 		v := projWSView{Name: w.Name, State: state}
 		if state == "stopped" && w.IdleStopMinutes >= 10 && w.IdleStopMinutes <= 1440 {
-			v.StopNote = "Stopped after " + idleWords(w.IdleStopMinutes) + " without work. Nothing is lost."
+			v.StopNote = l.Sentence("proj.stopNote", idleWords(l, w.IdleStopMinutes)) // FIX-2731 P3-3: the sentence carries the capital of "bir saat"
 		}
 		if pageWorkspaceID.MatchString(w.ID) {
 			v.WID = w.ID // CONSOLE-S3b: the workspace's own page, its buttons and its editor
@@ -130,7 +131,7 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool, now time.
 		}
 		for j, a := range w.Agents {
 			if j >= maxPageAgents {
-				v.More = strconv.Itoa(len(w.Agents)-maxPageAgents) + " more agents are not listed."
+				v.More = l.T("proj.moreAgents", len(w.Agents)-maxPageAgents)
 				break
 			}
 			if !pageAgentName.MatchString(a.Name) || !pageDir.MatchString(a.Directory) {
@@ -143,9 +144,7 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool, now time.
 			av.FaceSrc, av.Letter = agentFace(a.Name)
 			av.Display = displayName(a.Name)
 			av.Quiet = cleanJobTitle(a.Title)
-			if av.Quiet == "" {
-				av.Quiet = av.Gloss
-			}
+			av.Kind = displayName(av.Gloss)
 			av.State = "Idle"
 			if a.Running {
 				av.Running, av.State = "running", "Running"
@@ -155,21 +154,21 @@ func projectWorkspaceViews(rows []ProjectWorkspaceRow, archiveOn bool, now time.
 			}
 			switch {
 			case a.Running: // no minutes: the model has no start of a run, and reading a session for each row is a long read (CONSOLE-FIT-7; the agent's own page has the minutes)
-				av.Right = "Working"
-				if w := runWords(i18n.EN, a.RunStarted, now); w != "" {
+				av.Right = l.T("proj.right.working")
+				if w := runWords(l, a.RunStarted, now); w != "" {
 					av.Right = w
 				}
 			case !a.LastRun.IsZero() && a.LastRun.UTC().Format("2006-01-02") == now.UTC().Format("2006-01-02"):
-				av.Right = "Done"
+				av.Right = l.T("proj.right.done")
 			default:
-				av.Right = "Idle"
+				av.Right = l.T("state.idle")
 			}
 			switch {
 			case !v.Arch:
 			case a.Directory == "/work":
 				av.Archive = "" // the agent of a workspace made before agents is not archived: nothing is said (CONSOLE-LIVE-27)
 			case state != "stopped":
-				av.Archive = "Stop the workspace first."
+				av.Archive = l.T("proj.archive.stopFirst")
 			default:
 				av.Archive = archiveButton
 			}
@@ -228,12 +227,12 @@ func runningFirst(as []projAgentView) {
 }
 
 // idleWords says a number of minutes the way a person does: "an hour", "2 hours", "90 minutes".
-func idleWords(min int) string {
+func idleWords(l i18n.Lang, min int) string {
 	switch {
 	case min == 60:
-		return "an hour"
+		return l.T("proj.idle.hour")
 	case min%60 == 0:
-		return strconv.Itoa(min/60) + " hours"
+		return l.N("count.hour", min/60)
 	}
-	return strconv.Itoa(min) + " minutes"
+	return l.N("count.minute", min)
 }

@@ -163,7 +163,7 @@ func TestS4AgentPageHasTheAgentTheJobAndNoBoxToWriteIn(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, body)
 	}
-	for _, want := range []string{`<h1 id="h-main">Kindi</h1>`, "Working now", "Its job, from Chat", "Security, in", "Try the sign-in with a real Keycloak", `src="/faces/kindi.svg"`, `href="/">Back to home`, `href="/projects/login-keycloak"`} {
+	for _, want := range []string{`<h1 id="h-main">Kindi</h1>`, "Working now", "Its job, from Chat", `<p class="agent-kind" lang="en">Security</p>`, "Try the sign-in with a real Keycloak", `src="/faces/kindi.svg"`, `<p class="back"><a href="/projects/login-keycloak">login-keycloak</a></p>`, `href="/projects/login-keycloak"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the agent's page lacks %q", want)
 		}
@@ -212,7 +212,7 @@ func TestS4TheWaitingChipIsYellowWithTheInkOfTheScreens(t *testing.T) {
 
 func TestS4TheListSaysCoresInTheWordsOfAPerson(t *testing.T) {
 	for n, want := range map[int]string{1: "1 core", 2: "2 cores", 0: "0 cores", -3: "0 cores"} {
-		if got := coresText(n); got != want {
+		if got := coresText(i18n.EN, n); got != want {
 			t.Errorf("coresText(%d) = %q, want %q", n, got, want)
 		}
 	}

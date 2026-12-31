@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
@@ -149,5 +150,20 @@ func TestSigninSpeaksTurkishAndKeepsTheStatesWords(t *testing.T) {
 	}
 	if e := get("en", nil); strings.Contains(e, "Giriş") || regexp.MustCompile(`<main[^>]* lang=`).MatchString(e) {
 		t.Error("English sign-in changed")
+	}
+}
+
+// MERGE-2731 (#2968, E's P3 in #2948): the Server health row of /settings is in the page's language; the same reading in English and in Turkish.
+func TestTheServerHealthRowOfSettingsSpeaksThePagesLanguage(t *testing.T) {
+	src := &fakeSource{health: Health{Version: "1.2.3", Reach: []Reachability{{Harness: "opencode", State: "reachable"}, {Harness: "claudecode", State: "reachable"}}}}
+	for _, c := range []struct{ tag, want, not string }{{"tr", "Her şey yolunda", "All good"}, {"en", "All good", "Her şey yolunda"}} {
+		req := httptest.NewRequest(http.MethodGet, "/settings", nil)
+		req.Header.Set(langHeader, c.tag)
+		w := httptest.NewRecorder()
+		NewHandlerOptions(src, nil, Options{}).ServeHTTP(w, req)
+		row := between(t, w.Body.String(), `<li id="set-health">`, `</li>`)
+		if !strings.Contains(row, c.want) || strings.Contains(row, c.not) {
+			t.Errorf("%s: the Server health row is %q", c.tag, row)
+		}
 	}
 }
