@@ -2,9 +2,12 @@ package runner
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/steps"
 )
 
@@ -60,7 +63,7 @@ func TestTheStepsOfARunInAWorkspaceAreNotedAndNothingMoreThanTheirKind(t *testin
 		}
 	}
 	// the record of the Bridge now says how the run ended and with which model, for after a restart
-	tl, err := h.ex.cfg.History.TailSteps(rootUUID, 1<<20)
+	tl, err := TailSteps(h.ex.cfg.History, rootUUID, 1<<20)
 	if err != nil || tl.End == nil || tl.End.Kind != "finished" || tl.Model != "Sonnet 4.5" || len(tl.Steps) != 5 {
 		t.Errorf("tail %+v %v", tl, err)
 	}
@@ -88,5 +91,61 @@ func TestARunLimitIsTheAgentsLastEndAndAHostRunIsNotOnTheBoard(t *testing.T) {
 	}
 	if board.Len() != 1 {
 		t.Errorf("%d agents on the board", board.Len())
+	}
+	// the record of the Bridge says how it ended too, for after a restart
+	if tl, err := TailSteps(h.ex.cfg.History, rootUUID, 1<<20); err != nil || tl.End == nil || tl.End.Kind != "limit" || tl.End.Limit != "turns" {
+		t.Errorf("tail %+v %v", tl.End, err)
+	}
+}
+
+func TestTailStepsReadsTheLastRunFromTheRecordAfterARestart(t *testing.T) {
+	s := newTailStore(t)
+	if err := s.BeginTurn(rootUUID, "exec-1", claudecode.TurnStart{Prompt: "SECRET PROMPT TEXT"}); err != nil {
+		t.Fatal(err)
+	}
+	mustAppendTail(t, s, "exec-1", claudecode.Record{Kind: claudecode.KindAssistantBlock, Block: &claudecode.Block{Type: "text", Text: "SECRET REPLY"}})
+	mustAppendTail(t, s, "exec-1", claudecode.Record{Kind: claudecode.KindAssistantBlock, Block: &claudecode.Block{Type: "tool_use", ID: "toolu_1", Name: "Bash", Input: `{"command":"go test ./... --token=SECRET-TOKEN"}`}})
+	mustAppendTail(t, s, "exec-1", claudecode.Record{Kind: claudecode.KindToolResult, ToolUseID: "toolu_1", Content: "SECRET OUTPUT", Outcome: "error"})
+	mustAppendTail(t, s, "exec-1", claudecode.Record{Kind: claudecode.KindAssistantBlock, Block: &claudecode.Block{Type: "tool_use", ID: "toolu_2", Name: "Write", Input: `{"file_path":"/SECRET-DIR/out.md"}`}})
+	if err := s.EndTurn(rootUUID, "exec-1", claudecode.TurnEnd{State: "failed", Row: "3", ExitClass: "zero", Model: "claude-sonnet-4-5-20250929", StopReason: "limit_time"}); err != nil {
+		t.Fatal(err)
+	}
+	tl, err := TailSteps(s, rootUUID, steps.TailBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, st := range tl.Steps {
+		got = append(got, string(st.Kind)+":"+st.Name)
+		if st.Failed {
+			got[len(got)-1] += "!"
+		}
+	}
+	if strings.Join(got, " ") != "message: think: test:! write:out.md" {
+		t.Errorf("steps %v", got)
+	}
+	if tl.End == nil || tl.End.Kind != "limit" || tl.End.Limit != "time" || tl.Model != "Sonnet 4.5" {
+		t.Errorf("end %+v model %q", tl.End, tl.Model)
+	}
+}
+
+func newTailStore(t *testing.T) *claudecode.Store {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "hist")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := claudecode.OpenStore(dir, claudecode.DefaultStoreConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func mustAppendTail(t *testing.T, s *claudecode.Store, exec string, r claudecode.Record) {
+	t.Helper()
+	if err := s.Append(rootUUID, exec, r); err != nil {
+		t.Fatal(err)
 	}
 }

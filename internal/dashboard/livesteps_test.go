@@ -228,3 +228,64 @@ func TestWithoutALiveSourceTheAddressListsTheAgentsAndNoSteps(t *testing.T) {
 		t.Errorf("%+v", b)
 	}
 }
+
+// The Bridge's own view of who works (the row) decides what is "now" and what is "last end": a Board that is behind the row never shows a current step on an agent that does not work, nor an end on one that does.
+func TestTheRowDecidesWhatIsNowAndWhatIsTheLastEnd(t *testing.T) {
+	old := personOf
+	t.Cleanup(func() { personOf = old })
+	personOf = func(op string) string { return op }
+	b := steps.NewBoard()
+	t0 := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	b.Begin(steps.AgentKey(stepsWS1, "late"), t0) // the Board says it works, the row says it does not
+	b.Add(steps.AgentKey(stepsWS1, "late"), "", steps.Read, "x.go", false, t0)
+	b.Begin(steps.AgentKey(stepsWS1, "early"), t0) // the row says it works, the Board says its last run ended
+	b.Finish(steps.AgentKey(stepsWS1, "early"), steps.EndOf("completed", ""), t0)
+	b.Begin(steps.AgentKey(stepsWS1, "done"), t0)
+	b.Finish(steps.AgentKey(stepsWS1, "done"), steps.EndOf("failed", "limit_turns"), t0.Add(time.Minute))
+	src := stepsProjects{byPerson: map[string][]ProjectPageRow{"alice": {{Name: "api", Workspaces: []ProjectWorkspaceRow{{Name: "main", State: "running", ID: stepsWS1, Agents: []ProjectAgentRow{
+		{Name: "late", Directory: "/work/late"}, {Name: "early", Directory: "/work/early", Running: true}, {Name: "done", Directory: "/work/done", ShortJob: strings.Repeat("a", 19)},
+	}}}}}}}
+	h := NewHandlerOptions(NullSource{}, nil, Options{Projects: src, Live: &stepsSource{board: b}})
+	got := decodeSteps(t, stepsGet(h, "alice", ""))
+	by := map[string]int{}
+	for i, a := range got.Agents {
+		by[a.Agent] = i
+	}
+	late, early, done := got.Agents[by["late"]], got.Agents[by["early"]], got.Agents[by["done"]]
+	if late.Current != nil || late.Since != "" || late.State != "idle" {
+		t.Errorf("late %+v", late)
+	}
+	if early.End != nil || early.State != "working" {
+		t.Errorf("early %+v", early)
+	}
+	if done.End == nil || done.End.Kind != "limit" || done.End.Limit != "turns" {
+		t.Errorf("done %+v", done.End)
+	}
+	if done.ShortJob != "main" { // a job longer than 18 characters is not given out, never cut: the workspace's name stands
+		t.Errorf("short job %q", done.ShortJob)
+	}
+	if got.Agents[0].Agent != "early" { // who works first
+		t.Errorf("order %v", by)
+	}
+}
+
+func TestTheAgentsPastTheBoundAreCountedNotListed(t *testing.T) {
+	old := personOf
+	t.Cleanup(func() { personOf = old })
+	personOf = func(op string) string { return op }
+	var ws []ProjectWorkspaceRow
+	for i := 0; i < 4; i++ {
+		var as []ProjectAgentRow
+		for j := 0; j < 25; j++ {
+			n := string(rune('a'+i)) + "agent" + string(rune('a'+j))
+			as = append(as, ProjectAgentRow{Name: n, Directory: "/work/" + n})
+		}
+		ws = append(ws, ProjectWorkspaceRow{Name: "w" + string(rune('a'+i)), State: "running", ID: stepsWS1, Agents: as})
+	}
+	src := stepsProjects{byPerson: map[string][]ProjectPageRow{"alice": {{Name: "api", Workspaces: ws}}}}
+	h := NewHandlerOptions(NullSource{}, nil, Options{Projects: src})
+	got := decodeSteps(t, stepsGet(h, "alice", ""))
+	if len(got.Agents) != maxLiveAgents || got.More != 100-maxLiveAgents {
+		t.Errorf("%d agents listed, %d more", len(got.Agents), got.More)
+	}
+}

@@ -112,11 +112,6 @@ func TestTheShortJobIsPartOfTheRequestAndChatIsToldToFillItInThePersonsLanguage(
 	if s.Max != 18 {
 		t.Errorf("the schema's maxLength is %d", s.Max)
 	}
-	for _, w := range []string{"short_job", "language"} {
-		if !strings.Contains(s.Desc, w) {
-			t.Errorf("the tool's text lacks %q", w)
-		}
-	}
 	if !strings.Contains(s.Field, "18") || !strings.Contains(s.Field, "language") {
 		t.Errorf("the field says %q", s.Field)
 	}

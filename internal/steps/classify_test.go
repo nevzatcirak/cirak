@@ -112,6 +112,7 @@ func TestACommandWhoseEveryPartOnlyReadsIsAReadStep(t *testing.T) {
 		{"cat a.go >> b.go", Command, ""},
 		{"cat a.go | tee b.go", Command, ""},
 		{"cat $(whoami)", Command, ""},
+		{"cat $HOME/notes.txt", Command, ""},
 		{"cat `whoami`", Command, ""},
 		{"cat \"$HOME/x\"", Command, ""},
 		{"sed -i 's/a/b/' f.go", Command, ""},

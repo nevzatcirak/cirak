@@ -37,6 +37,10 @@ func TestTheBoardKeepsTheLast40StepsNewestFirstAndCountsEachKindOfTheRun(t *test
 	if !s.Running || s.Current == nil || s.Current.Name != "f54.go" || !s.Since.Equal(at(55)) {
 		t.Errorf("now: %v %+v %v", s.Running, s.Current, s.Since)
 	}
+	b.Add("a", "", Read, "one-more.go", false, at(99)) // one more: still 40, whichever way the bound falls
+	if s, _ := b.Snapshot("a"); len(s.Steps) != MaxSteps || s.Steps[0].Name != "one-more.go" {
+		t.Errorf("%d steps, newest %q", len(s.Steps), s.Steps[0].Name)
+	}
 	b.Begin("a", at(100)) // a new run: its own counters
 	if s, _ := b.Snapshot("a"); s.Counts[Read] != 0 || s.Counts[Write] != 0 || len(s.Steps) == 0 {
 		t.Errorf("a new run: %v steps %d", s.Counts, len(s.Steps))
@@ -157,8 +161,8 @@ func TestASeededBoardIsNotReadAgainAndANewRunReplacesIt(t *testing.T) {
 		t.Fatalf("%v %+v end %+v", ok, s, s.End)
 	}
 	b.Seed("a", Tail{}) // already known: not replaced
-	if s2, _ := b.Snapshot("a"); len(s2.Steps) != 3 {
-		t.Errorf("a seed replaced what is known")
+	if s2, _ := b.Snapshot("a"); len(s2.Steps) != 3 || s2.End == nil || s2.End.Limit != "turns" || s2.Model != "Opus 4.1" || s2.Counts[Read] != 1 {
+		t.Errorf("a seed replaced what is known: %+v", s2)
 	}
 	b.Begin("a", at(10))
 	if s3, _ := b.Snapshot("a"); !s3.Running || s3.End != nil || s3.Counts[Read] != 0 {

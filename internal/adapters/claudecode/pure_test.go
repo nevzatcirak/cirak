@@ -188,6 +188,24 @@ var runnerImportsExtra = map[string]bool{
 	"github.com/nevzatcirak/cirak/internal/execution":           true,
 	// LIVE-1 (task #2120): the plain sentences of a workspace refusal; a leaf of the standard library only (pinned by TestTheReasonTextPackageStaysALeaf)
 	"github.com/nevzatcirak/cirak/internal/reasontext": true,
+	// LIVE-1 (#3001): the steps of a run for the console's live view; a leaf of the standard library only (pinned by TestTheStepsPackageStaysALeaf)
+	"github.com/nevzatcirak/cirak/internal/steps": true,
+}
+
+// The runner may import internal/steps only while it stays a leaf: nothing of this module, and nothing that opens a file, a socket or a process.
+func TestTheStepsPackageStaysALeaf(t *testing.T) {
+	files := parseGoFiles(t, "../../steps")
+	if len(files) == 0 {
+		t.Fatal("no steps package")
+	}
+	for name, af := range files {
+		for _, im := range af.Imports {
+			p := strings.Trim(im.Path.Value, `"`)
+			if strings.HasPrefix(p, modulePath) || p == "os" || p == "os/exec" || p == "net" || p == "net/http" || p == "io/ioutil" || p == "syscall" {
+				t.Errorf("steps/%s imports %q, which a leaf does not", name, p)
+			}
+		}
+	}
 }
 
 // The runner may import internal/reasontext only while it stays a leaf: no import beyond the pure core's own set, so nothing new reaches the runner through it.

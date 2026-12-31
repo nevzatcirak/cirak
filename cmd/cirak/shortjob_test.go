@@ -61,7 +61,7 @@ func TestOnlyAValidJobOfAValidAgentIsWrittenAndOnlyThatIsRead(t *testing.T) {
 	for name, setup := range map[string]func(string){
 		"not json": func(d string) { _ = os.WriteFile(filepath.Join(d, shortJobsFile), []byte("nope"), 0o600) },
 		"too big": func(d string) {
-			_ = os.WriteFile(filepath.Join(d, shortJobsFile), []byte(`{"a":"`+strings.Repeat("x", maxJobFile)+`"}`), 0o600)
+			_ = os.WriteFile(filepath.Join(d, shortJobsFile), []byte(`{"popper":"Tests","pad":"`+strings.Repeat("x", maxJobFile)+`"}`), 0o600)
 		},
 		"a link": func(d string) {
 			_ = os.WriteFile(filepath.Join(d, "real"), []byte(`{"popper":"Tests"}`), 0o600)
