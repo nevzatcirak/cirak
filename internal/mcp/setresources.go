@@ -54,7 +54,7 @@ type SetResourcesOutput struct {
 
 const setResourcesDescription = "Change what a project's workspace that exists has (memory_mib, cpus, agents at once, disk_gib), by the job, at most the project's ceiling (list_catalog's ceiling; more is workspace_over_ceiling: the person raises it in the Cirak console). " +
 	"Each field optional, as it is when left out. A memory raise (after the host's free memory is asked) and the CPUs count at once; a memory lowering of a running workspace counts at its next start; agents count from the next run; disk only upwards (after the host's disk is asked). " +
-	"applied says when it counts (now, at_next_start, unchanged) and notes say what else to know, e.g. that a working agent is slowed. idempotency_key (8 to 128 characters): the same key returns the recorded answer. Unavailable under BRIDGE_READ_ONLY."
+	"applied says when it counts (now, at_next_start, unchanged) and notes say what else to know, e.g. that a working agent is slowed. idempotency_key (8 to 128 characters): the same key returns the recorded answer. Unavailable under CIRAK_READ_ONLY."
 
 var setApplied = map[string]bool{"now": true, "at_next_start": true, "unchanged": true}
 
