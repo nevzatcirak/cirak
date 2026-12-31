@@ -412,7 +412,7 @@ func TestTheWorkspacePartOfTheComposeDeploymentMountsEveryPathItNamesForTheBridg
 		}
 		return false
 	}
-	for name, writable := range map[string]bool{"--state-dir": true, "--artifact-dir": true, "--templates": false} {
+	for name, writable := range map[string]bool{"--state-dir": true, "--artifact-dir": true, "--templates": false, "--apps-dir": false} {
 		v := flag(name)
 		if v == "" {
 			t.Errorf("the override gives the init no %s", name)
@@ -432,6 +432,25 @@ func TestTheWorkspacePartOfTheComposeDeploymentMountsEveryPathItNamesForTheBridg
 	}
 	if got := norm(orderedCommand(base, "services.docker-filter.command")); !slices.Contains(got, "--state-dir") || !slices.Contains(got, state) {
 		t.Errorf("the filter's --state-dir is not %s: %v", state, got)
+	}
+	// DOCKER-8-2 (D240): the parts' directory is ONE path in four places: the init writes it, `cirak` mounts it read-only at its own path, the filter admits that path (and no mount of its own: it
+	// compares the string), and it is outside the state tree, which the Bridge's own check demands
+	apps := flag("--apps-dir")
+	if apps != "${CIRAK_APPS}" {
+		t.Errorf("the init's --apps-dir is %q: it is ${CIRAK_APPS}, a directory outside CIRAK_DATA", apps)
+	}
+	if !slices.Contains(mounts, apps+":"+apps+":ro") {
+		t.Errorf("cirak does not mount the parts directory read-only at its own path (%s:%s:ro): %v", apps, apps, mounts)
+	}
+	fcmd := orderedCommand(base, "services.docker-filter.command")
+	fi := slices.Index(fcmd, "--apps-dir")
+	if fi < 0 || fi+1 >= len(fcmd) || fcmd[fi+1] != "${CIRAK_APPS:-}" {
+		t.Errorf("the filter is not told the parts directory (--apps-dir ${CIRAK_APPS:-}, empty when there are none): %v", fcmd)
+	}
+	for _, v := range norm(pathsUnder(base, "services.docker-filter.volumes[")) {
+		if strings.Contains(v, "CIRAK_APPS") {
+			t.Errorf("the filter mounts the parts directory (%s): it compares the path and needs no mount", v)
+		}
 	}
 }
 

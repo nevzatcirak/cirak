@@ -15,29 +15,71 @@ type Craft struct {
 	Name  string   // plain ASCII, an agent's name
 	Gloss string   // what the craft does, in a few English words, for a person who reads no Turkish
 	Words []string // the plain words of a title that choose it (lower case, ASCII); a word is in one craft only
+	// Turkish are the Turkish words of a title that choose it (NAMES-TR, D243), in the plain letters of Words. A Turkish word carries endings (sayfasini, duzeltmesi), so one of at least minStem letters
+	// is a stem: it matches the start of a word; a shorter one matches only the whole word or the word with one of shortEndings. The English words above stay exact.
+	Turkish []string
+}
+
+// minStem is the least number of letters of a Turkish word that matches the start of a longer word.
+const minStem = 5
+
+// shortEndings are the endings a Turkish word shorter than minStem may carry (the case endings and the plural; not -den/-dan, which would make "yeniden" of "yeni", and not -e, which would make "age" of "ag" and "plane" of "plan").
+var shortEndings = []string{"", "i", "u", "a", "in", "un", "da", "de", "ler", "lar", "leri", "lari", "si", "su", "yi", "yu", "ye", "ya", "le", "la", "me", "mesi"}
+
+// turkishMatch says that the plain word w is the Turkish word t, or t with endings.
+func turkishMatch(t, w string) bool {
+	if len(t) >= minStem {
+		// a stem that ends in k softens before a vowel: mantik, mantigi (Words has turned the soft g into a plain g already)
+		return strings.HasPrefix(w, t) || (strings.HasSuffix(t, "k") && strings.HasPrefix(w, t[:len(t)-1]+"g"))
+	}
+	rest, ok := strings.CutPrefix(w, t)
+	if !ok {
+		return false
+	}
+	for _, e := range shortEndings {
+		if rest == e {
+			return true
+		}
+	}
+	return false
+}
+
+// chooses says that the plain word w of a title chooses the craft c: one of its English words exactly, or one of its Turkish words (with endings).
+func (c Craft) chooses(w string) bool {
+	for _, cw := range c.Words {
+		if cw == w {
+			return true
+		}
+	}
+	for _, t := range c.Turkish {
+		if turkishMatch(t, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // List is D171's list, in the order of the next free one. The first eleven are the maintainer's desk list by kind of work; the other seven (`turing` and after) are "then", for the rest: their
 // glosses and the plain words of a title that choose any of them are the desk's. All plain ASCII, all of people no longer living.
 var List = []Craft{
-	{"nightingale", "pages and charts", []string{"ui", "page", "pages", "css", "html", "frontend", "layout", "style", "console", "chart", "charts"}},
-	{"cezeri", "infrastructure", []string{"infra", "infrastructure", "docker", "ci", "deploy", "build", "pipeline", "workflow", "systemd"}},
-	{"kindi", "security", []string{"security", "auth", "login", "oidc", "secret", "secrets", "cve", "vuln", "permission"}},
-	{"popper", "tests", []string{"test", "tests", "testing", "coverage", "mutant", "mutants"}},
-	{"katipcelebi", "documents", []string{"docs", "doc", "documentation", "readme", "guide", "notes", "adr", "changelog"}},
-	{"hopper", "fixes", []string{"fix", "fixes", "bug", "bugfix", "hotfix", "repair", "regression"}},
-	{"sinan", "architecture", []string{"design", "architecture", "plan", "spec"}},
-	{"curie", "research", []string{"research", "investigate", "investigation", "explore", "review", "audit", "analysis"}},
-	{"harezmi", "algorithms", []string{"algorithm", "algorithms", "sort", "parse", "parser", "logic"}},
-	{"amdahl", "performance", []string{"perf", "performance", "speed", "latency", "slow", "timeout"}},
-	{"shannon", "data and networks", []string{"data", "network", "networking", "database", "db", "sql", "protocol", "http"}},
-	{"turing", "new features", []string{"feat", "feature", "features", "add", "implement", "new"}},
-	{"lovelace", "interfaces", []string{"api", "sdk", "cli", "integrate", "integration", "connector", "glue", "merge"}},
-	{"arf", "mathematics", []string{"math", "maths", "formula", "calculation"}},
-	{"biruni", "measurement", []string{"metric", "metrics", "measure", "benchmark", "monitoring", "telemetry"}},
-	{"noether", "refactoring", []string{"refactor", "cleanup", "rename", "tidy", "simplify"}},
-	{"euler", "graphs", []string{"graph", "graphs", "tree", "dependency", "dependencies"}},
-	{"gauss", "statistics", []string{"statistics", "stats", "estimate", "probability"}},
+	{"nightingale", "pages and charts", []string{"ui", "page", "pages", "css", "html", "frontend", "layout", "style", "console", "chart", "charts"}, []string{"sayfa", "arayuz", "grafik", "stil"}},
+	{"cezeri", "infrastructure", []string{"infra", "infrastructure", "docker", "ci", "deploy", "build", "pipeline", "workflow", "systemd"}, []string{"altyapi", "dagitim", "derleme", "kurulum"}},
+	{"kindi", "security", []string{"security", "auth", "login", "oidc", "secret", "secrets", "cve", "vuln", "permission"}, []string{"guvenlik", "giris", "kimlik", "yetki", "sifre"}},
+	{"popper", "tests", []string{"test", "tests", "testing", "coverage", "mutant", "mutants"}, []string{"test", "sinama", "deneme"}},
+	{"katipcelebi", "documents", []string{"docs", "doc", "documentation", "readme", "guide", "notes", "adr", "changelog"}, []string{"belge", "dokuman", "kilavuz", "notlar"}},
+	{"hopper", "fixes", []string{"fix", "fixes", "bug", "bugfix", "hotfix", "repair", "regression"}, []string{"duzelt", "hata", "onar", "tamir"}},
+	{"sinan", "architecture", []string{"design", "architecture", "plan", "spec"}, []string{"mimari", "tasarim", "plan"}},
+	{"curie", "research", []string{"research", "investigate", "investigation", "explore", "review", "audit", "analysis"}, []string{"arastir", "incele", "analiz"}},
+	{"harezmi", "algorithms", []string{"algorithm", "algorithms", "sort", "parse", "parser", "logic"}, []string{"algoritma", "siralama", "ayristir", "mantik"}},
+	{"amdahl", "performance", []string{"perf", "performance", "speed", "latency", "slow", "timeout"}, []string{"performans", "hiz", "yavas", "gecikme"}},
+	{"shannon", "data and networks", []string{"data", "network", "networking", "database", "db", "sql", "protocol", "http"}, []string{"veri", "veritabani", "ag", "protokol"}},
+	{"turing", "new features", []string{"feat", "feature", "features", "add", "implement", "new"}, []string{"ozellik", "ekle", "yeni"}},
+	{"lovelace", "interfaces", []string{"api", "sdk", "cli", "integrate", "integration", "connector", "glue", "merge"}, []string{"entegrasyon", "baglanti", "birlestir"}},
+	{"arf", "mathematics", []string{"math", "maths", "formula", "calculation"}, []string{"matematik", "formul", "hesap"}},
+	{"biruni", "measurement", []string{"metric", "metrics", "measure", "benchmark", "monitoring", "telemetry"}, []string{"olcum", "olc", "izleme"}},
+	{"noether", "refactoring", []string{"refactor", "cleanup", "rename", "tidy", "simplify"}, []string{"sadelestir", "temizlik", "adlandir"}},
+	{"euler", "graphs", []string{"graph", "graphs", "tree", "dependency", "dependencies"}, []string{"graf", "agac", "bagimlilik"}},
+	{"gauss", "statistics", []string{"statistics", "stats", "estimate", "probability"}, []string{"istatistik", "tahmin", "olasilik"}},
 }
 
 // WhyKey is the catalogue key of the sentences that say who a craft was named after and why the work carries the name (NAMES-WHY, D212): "craft.why.<name>", also for a numbered
@@ -105,10 +147,8 @@ func Pick(words []string, taken func(string) bool) string {
 	var matched []string // the crafts of the title's words, in the order of the words
 	for _, w := range words {
 		for _, c := range List {
-			for _, cw := range c.Words {
-				if cw == w {
-					matched = append(matched, c.Name)
-				}
+			if c.chooses(w) {
+				matched = append(matched, c.Name)
 			}
 		}
 	}
