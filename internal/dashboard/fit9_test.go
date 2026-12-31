@@ -54,7 +54,7 @@ func init() {
 		fit8Row{fit8Phone, ".lines pre.diff", "margin-inline", "calc(-1 * var(--side))", "C-Changes: the lines are edge to edge on a phone"},
 		// FIX-2594 P2-1: the four places wrap when the words are wider than the bar (320px at 200% text); at 100% each takes a quarter
 		fit8Row{fit8Phone, ".bar > nav ul", "flex-wrap", "wrap", "R-FIT9-D P2-1: the bar's items wrap"},
-		fit8Row{fit8Phone, ".bar > nav li", "flex", "1 1 25%", "R-FIT9-D P2-1: a quarter each at 100% text"},
+		fit8Row{fit8Phone, ".bar > nav li", "flex", "1 1 auto", "FIX-2921 (E's P1-1 in #2926): each place's base is its own content, so the pill and three icons stand in ONE row at 100% text; a quarter each (R-FIT9-D P2-1) put the fourth place on a second row"},
 		fit8Row{fit8Phone, ".bar > nav li", "min-width", "max-content", "R-FIT9-D P2-1: never narrower than its word, so it wraps instead of being cut"},
 		// P3-1: the phone's column of a lane is the face's 48px
 		fit8Row{fit8Base, ".hlane .face", "width", "48px", "C-History: 48px face"},
@@ -129,7 +129,7 @@ func TestFit9TheBarsHeightIsItsRowsAndTheFooterUsesIt(t *testing.T) {
 	for _, c := range []struct {
 		media, basis string
 		rows         int
-	}{{fit8Phone, "1 1 25%", 1}, {"@media (max-width: 16.99em) >> ", "1 1 50%", 2}, {"@media (max-width: 9.49em) >> ", "1 1 100%", 4}} {
+	}{{fit8Phone, "1 1 auto", 1} /* FIX-2921: was a quarter each */, {"@media (max-width: 16.99em) >> ", "1 1 50%", 2}, {"@media (max-width: 9.49em) >> ", "1 1 100%", 4}} {
 		h, ok := fit8Value(css, c.media, "body", "--bar-h")
 		if !ok || h != strconv.Itoa(c.rows*48+32)+"px" {
 			t.Errorf("%s--bar-h is %q, %d rows of 48px and 32px of padding are %dpx", c.media, h, c.rows, c.rows*48+32)

@@ -47,12 +47,15 @@ type homeAgent struct {
 
 type homeView struct {
 	// Total is how many things wait for the person's yes (the heading's number, whatever Needs lists).
-	Total    int
-	Heading  string
-	More     string // "4 more are not listed." when more than maxHomeNeeds wait
-	Needs    []homeNeed
-	Working  []homeAgent
-	Finished []homeAgent
+	Total   int
+	Heading string
+	// FIX-2921 (D241): how many of Total are requests to merge, and whether they could be read; the cache for the bar of the other pages keeps the figure of a part that could not be read
+	merges      int
+	mergesKnown bool
+	More        string // "4 more are not listed." when more than maxHomeNeeds wait
+	Needs       []homeNeed
+	Working     []homeAgent
+	Finished    []homeAgent
 	// CONSOLE-LIVE-28 item 2: with nothing waiting, the last things that finished on earlier days (with the day), then the agents that are there with their state, and when there is
 	// none at all one sentence on how to start work from Chat.
 	NoAgents string
@@ -286,11 +289,13 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time, 
 					h.NoAgents = l.T("home.noagents")
 				}
 			}
+			h.merges, h.mergesKnown = 0, true
 			if merges, n := homeMerges(m, now); n > 0 { // a request from Chat waits first: it asks for the heaviest yes
 				if room := maxHomeNeeds - len(merges); room < len(needs) {
 					needs = needs[:max(room, 0)]
 				}
 				h.Needs, total = append(merges, needs...), total+n
+				h.merges = n
 			}
 		}
 	}

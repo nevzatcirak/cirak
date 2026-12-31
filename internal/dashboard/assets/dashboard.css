@@ -751,12 +751,15 @@ h1 + .pj-sub { margin: -18px 0 18px; }
 .hlane-ticks text:last-child { font-weight: 700; fill: var(--text); }
 @media (min-width: 60rem) { main.wrap:has(.hist-top) { max-width: none; } .hist-top { margin-bottom: 28px; } }
 main.wrap:has(.agent-top) { padding-top: 0; margin-top: 0; }
-/* FIX-2594: at 320px and 200% text the places wrap and none is cut; at 100% each takes a quarter. */
+/* FIX-2594: at 320px and 200% text the places wrap and none is cut. FIX-2921: each place's base is its own content (the open one is a pill with its word, the others icons), so at the normal text size
+   they stand in ONE row; a base of 25% each left the pill and three icons no room in four quarters and the fourth place alone on a second row. */
 @media (max-width: 59.99rem) {
   .bar > nav ul { flex-wrap: wrap; }
-  .bar > nav li { flex: 1 1 25%; min-width: max-content; }
+  .bar > nav li { flex: 1 1 auto; min-width: max-content; }
 }
 /* FIX-2594-2: --bar-h is the bar's height, set with its rows; the Changes footer sits above it. Bands in em of the browser's text size (a media query's em is the default font size): 1 row from 17em (69px), 2 under it (117px), 4 under 9.5em (213px); a row is 48px, the bar 32px more (5 + 5 padding, 2 border, 20 above the edge). */
+/* FIX-2921: a narrow phone (under 22em, 352 px at the normal text size) spends less on the pill's gap and sides before any place gives up its row */
+@media (max-width: 21.99em) { :root { --nav-gap: 8px; --nav-side: 14px; } }
 @media (max-width: 16.99em) { body { --bar-h: 128px; } html { --bar-h: 128px; } .bar > nav li { flex: 1 1 50%; } }
 @media (max-width: 9.49em) { body { --bar-h: 224px; } html { --bar-h: 224px; } .bar > nav li { flex: 1 1 100%; } }
 /* FIT-10: the open file is a row of the list; a desktop's text stands on the content edge (tint 12px beyond), a phone's tint runs edge to edge. */

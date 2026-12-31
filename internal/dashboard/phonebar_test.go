@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -374,4 +375,176 @@ func TestTheBarsPairsMeetTheirContrastInBothThemes(t *testing.T) {
 			}
 		}
 	}
+}
+
+// FIX-2921 (D241, E's P2-1 in #2926): the number on Home's icon is what Home shows as waiting, the sessions AND the requests to merge, the same on every page.
+type flipPages struct {
+	mu  sync.Mutex
+	m   ProjectPagesModel
+	err error
+}
+
+func (f *flipPages) ProjectPages(context.Context) (ProjectPagesModel, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.m, f.err
+}
+
+func (f *flipPages) set(err error) { f.mu.Lock(); f.err = err; f.mu.Unlock() }
+
+func oneMergeWaiting(now time.Time) ProjectPagesModel {
+	m := ProjectPagesModel{Rows: []ProjectPageRow{projectRow("cirak")}}
+	m.Merges = []ProjectMergeAsk{{Project: "cirak", Request: "0123456789abcdef0123456789abcdef", Workspace: "stuck-worker", Agent: "hopper", Title: "Stop a second Cirak",
+		Head: "0123456789abcdef", Org: "acme", Repo: "cirak", State: "pending", At: now.Add(-time.Minute).UTC().Format(time.RFC3339), Expires: now.Add(29 * time.Minute).UTC().Format(time.RFC3339), PR: 7, Files: 3}}
+	return m
+}
+
+func waitNumber(t *testing.T, h http.Handler, path string) string {
+	t.Helper()
+	m := regexp.MustCompile(`<span class="nav-count">(\d+\+?)</span>`).FindStringSubmatch(barOf(t, barGet(t, h, path, "")))
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+func TestARequestToMergeCountsOnHomesIconOnEveryPageAndAPartThatCannotBeReadKeepsItsLastNumber(t *testing.T) {
+	src := &fakeSource{rows: waitingRows(2)}
+	pages := &flipPages{m: oneMergeWaiting(v2Now)}
+	var mu sync.Mutex
+	now := v2Now
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	h := NewHandlerOptions(src, nil, Options{Now: clock, Projects: pages})
+	if got := waitNumber(t, h, "/settings"); got != "3" { // the first page of all: two sessions and one request to merge
+		t.Errorf("/settings first: %q, want 3", got)
+	}
+	for _, path := range []string{"/", "/history", "/audit", "/settings", "/projects"} {
+		if got := waitNumber(t, h, path); got != "3" {
+			t.Errorf("%s: %q, want 3 (what Home shows)", path, got)
+		}
+	}
+	// the Bridge cannot say the requests to merge, then the sessions: the last number of each part stands, the figure does not drop
+	advance := func() {
+		mu.Lock()
+		now = now.Add(waitsTTL + time.Second)
+		mu.Unlock()
+		barGet(t, h, "/settings", "") // answers the cached figure and starts the refresh
+		time.Sleep(150 * time.Millisecond)
+	}
+	pages.set(errors.New("projects: no answer"))
+	advance()
+	if got := waitNumber(t, h, "/audit"); got != "3" {
+		t.Errorf("the requests to merge cannot be read: %q, want the last number 3", got)
+	}
+	if got := waitNumber(t, h, "/"); got != "2" { // Home itself, with the requests unreadable, says what it knows: the two sessions
+		t.Errorf("Home with no requests to merge readable: %q, want its own 2", got)
+	}
+	if got := waitNumber(t, h, "/audit"); got != "3" { // and does not make the other pages forget the request
+		t.Errorf("after Home read without the requests: %q, want the last number 3", got)
+	}
+	pages.set(nil)
+	src.mu.Lock()
+	src.rowsErr = errors.New("sessions: no answer")
+	src.mu.Unlock()
+	advance()
+	if got := waitNumber(t, h, "/audit"); got != "3" {
+		t.Errorf("the sessions cannot be read: %q, want the last number 3", got)
+	}
+	// both are read again and one request was answered: the part that could be read changes at once
+	src.mu.Lock()
+	src.rowsErr, src.rows = nil, waitingRows(2)
+	src.mu.Unlock()
+	pages.mu.Lock()
+	pages.m.Merges = nil
+	pages.mu.Unlock()
+	advance()
+	deadline := time.Now().Add(3 * time.Second)
+	got := ""
+	for time.Now().Before(deadline) {
+		if got = waitNumber(t, h, "/audit"); got == "2" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got != "2" {
+		t.Errorf("the request to merge is answered: %q, want 2", got)
+	}
+}
+
+// FIX-2921 (E's P3-1): a figure older than three TTLs (the first page after an idle hour) is not shown: the page waits for the fresh one (waitsWait at most); between one and three TTLs the cached one answers at once
+func TestAFigureOlderThanThreeTTLsIsRefreshedBeforeThePageSaysIt(t *testing.T) {
+	src := &fakeSource{rows: waitingRows(2)}
+	var mu sync.Mutex
+	now := v2Now
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	h := NewHandlerOptions(src, nil, Options{Now: clock})
+	if got := waitNumber(t, h, "/settings"); got != "2" {
+		t.Fatalf("first: %q", got)
+	}
+	src.mu.Lock()
+	src.rows = waitingRows(1)
+	src.mu.Unlock()
+	mu.Lock()
+	now = now.Add(2 * waitsTTL) // stale, not very stale: the old number at once
+	mu.Unlock()
+	if got := waitNumber(t, h, "/audit"); got != "2" {
+		t.Errorf("a figure of two TTLs: %q, want the cached 2 at once", got)
+	}
+	time.Sleep(100 * time.Millisecond) // that page's refresh ends
+	src.mu.Lock()
+	src.rows = waitingRows(0)
+	src.mu.Unlock()
+	mu.Lock()
+	now = now.Add(4 * waitsTTL) // an idle hour, short: older than three TTLs
+	mu.Unlock()
+	if got := waitNumber(t, h, "/audit"); got != "" {
+		t.Errorf("a figure older than three TTLs: %q, want the fresh one (nothing waits now), not the old number", got)
+	}
+}
+
+// FIX-2921 (E's P1-1 in #2926): the bar is ONE row at the normal text size, on every phone. The wrapping rule of FIX-2594 gave every place a base of 25% and a minimum of its own content, so the
+// open place (a pill with its word) and three icons did not fit four quarters and the fourth place stood alone on a second row (measured 108 px instead of 60 px at 320, 360 and 390 px). The
+// base is now the place's own content (it still wraps, onto the bands below, when the text is so large that the places cannot stand in one row), and under 22em (a narrow phone) the pill's
+// gap and side padding are smaller before anything else.
+func TestTheBarIsOneRowAtTheNormalTextSizeAndTheNarrowPhoneGetsSmallerGaps(t *testing.T) {
+	css := v3CSS(t)
+	// the phone's wrapping rule, up to its closing brace
+	i := strings.Index(css, "@media (max-width: 59.99rem) {\n  .bar > nav ul { flex-wrap: wrap; }")
+	if i < 0 {
+		t.Fatal("the wrapping rule of FIX-2594 is not found")
+	}
+	rule := css[i : i+strings.Index(css[i:], "\n}\n")]
+	if strings.Contains(rule, "flex: 1 1 25%") || !strings.Contains(rule, ".bar > nav li { flex: 1 1 auto; min-width: max-content; }") {
+		t.Errorf("a place's base is not its own content: %s", rule)
+	}
+	// the bands of a large text keep their rows: 2 under 17em, 4 under 9.5em (the fallback of the one row)
+	for _, want := range []string{"@media (max-width: 16.99em) { body { --bar-h: 128px; }", "@media (max-width: 9.49em) { body { --bar-h: 224px; }"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("the band %q is gone", want)
+		}
+	}
+	// under 22em the gap and the side padding of the pill are smaller (nothing else of the bar changes: the 44 px of a place and the 5 px of the bar stay)
+	m := regexp.MustCompile(`@media \(max-width: 21\.99em\) \{ :root \{ --nav-gap: (\d+)px; --nav-side: (\d+)px; \} \}`).FindStringSubmatch(css)
+	if m == nil {
+		t.Fatal("no smaller gaps under 22em")
+	}
+	gap, side := atoi(t, m[1]), atoi(t, m[2])
+	if gap >= 13 || side >= 20 || gap < 6 || side < 10 {
+		t.Errorf("under 22em: gap %d (13 at the normal size), side %d (20): not smaller, or so small that the pill is cramped", gap, side)
+	}
+	// the budget of the narrowest phone, in the numbers of the stylesheet: a pill (2 sides, the icon, the gap, the word) and three places of 44 px must fit 320 px less the bar's two gaps of 12 px,
+	// its border and padding; the word of the longest name ("Ana sayfa", 15 px, weight 600) is taken as 10 px a letter, which is wider than the product's font
+	inner := 320 - 2*12 - 2 - 2*5
+	if pill := 2*side + 24 + gap + 9*10; pill+3*44 > inner {
+		t.Errorf("at 320 px the pill (%d) and three places (132) do not fit %d", pill, inner)
+	}
+}
+
+func atoi(t *testing.T, s string) int {
+	t.Helper()
+	n := 0
+	for _, c := range s {
+		n = n*10 + int(c-'0')
+	}
+	return n
 }
