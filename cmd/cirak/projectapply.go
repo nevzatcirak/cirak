@@ -23,7 +23,7 @@ func wantedLimits(reg projectGetter, ts *workspace.Templates) func(context.Conte
 			return workspace.Limits{}, false
 		}
 		e, ok := reg.Get(r.Binding.Project)
-		if !ok || e.Limits == nil || e.Limits.IsZero() {
+		if !ok || e.Limits == nil || e.Limits.ContainerZero() { // how long agents work (MaxSteps, MaxHours) is not a container's limit: a project with only those changes no workspace
 			return workspace.Limits{}, false
 		}
 		tpl, ok := ts.Lookup(r.Template)

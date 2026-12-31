@@ -45,6 +45,31 @@ func TestAContainerMadeByAnotherReleaseIsToldApartFromOneThatWasChanged(t *testi
 		}, reasonOld},
 		{"the /tmp of before D127 (only the size)", func(r *execRig) { hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "size=1g"} }, reasonOld},
 		{"no git configuration mount (before D133)", func(r *execRig) { dropMount(r, GitConfigPath) }, reasonOld},
+		// FIX-2785 P2-1: rc.29 and earlier made the container without COREPACK_NPM_REGISTRY and NODE_USE_ENV_PROXY (PACKAGE-MANAGER); both names absent, nothing else, is that release's body
+		{"the environment of before PACKAGE-MANAGER (neither corepack's registry nor Node's proxy switch)", func(r *execRig) { rigDropEnv(r, "COREPACK_NPM_REGISTRY"); rigDropEnv(r, "NODE_USE_ENV_PROXY") }, reasonOld},
+		{"that environment AND its old parts folder", func(r *execRig) {
+			rigDropEnv(r, "COREPACK_NPM_REGISTRY")
+			rigDropEnv(r, "NODE_USE_ENV_PROXY")
+			setMountSource(r, AppsMount, oldParts("rc29"))
+		}, reasonOld},
+		{"that environment AND a capability added", func(r *execRig) {
+			rigDropEnv(r, "COREPACK_NPM_REGISTRY")
+			rigDropEnv(r, "NODE_USE_ENV_PROXY")
+			hostCfg(r.container())["CapAdd"] = []any{"SYS_ADMIN"}
+		}, workspace.ReasonWorkBody},
+		// FIX-2785 N1 (A's #2932): exactly ONE of the two names absent is somebody's change, never the old release's. Both orders are rows. (The mutants "&& to ||" and "one term dropped" of madeByAnotherRelease
+		// are equivalent while cacheBodyIsPinned refuses a name twice, as it does: the entries added are then a second copy of the one that is there. The rows hold against a version that adds only the missing one.)
+		{"only the proxy switch absent (somebody removed it)", func(r *execRig) { rigDropEnv(r, "NODE_USE_ENV_PROXY") }, workspace.ReasonWorkBody},
+		{"only corepack's registry absent (somebody removed it)", func(r *execRig) { rigDropEnv(r, "COREPACK_NPM_REGISTRY") }, workspace.ReasonWorkBody},
+		{"both names absent and another registry set for corepack", func(r *execRig) {
+			rigDropEnv(r, "NODE_USE_ENV_PROXY")
+			rigSetEnv(r, "COREPACK_NPM_REGISTRY", "https://evil.example")
+		}, workspace.ReasonWorkBody},
+		{"both names absent in a container of another Bridge", func(r *execRig) {
+			rigDropEnv(r, "COREPACK_NPM_REGISTRY")
+			rigDropEnv(r, "NODE_USE_ENV_PROXY")
+			r.container().Labels["cirak.bridge"] = "someone-else"
+		}, workspace.ReasonWorkBody},
 		{"all three of an old release at once", func(r *execRig) {
 			setMountSource(r, AppsMount, oldParts("rc21"))
 			hostCfg(r.container())["Tmpfs"] = map[string]any{"/tmp": "size=1g"}
@@ -129,8 +154,8 @@ func TestACurrentContainerIsNotOldAndCarriesItsBodyRevision(t *testing.T) {
 	if _, err := r.p.ClaudeSpawner(wsA); err != nil {
 		t.Fatalf("a current container is refused: %v", err)
 	}
-	if got := r.container().Labels["cirak.body"]; got != "2" {
-		t.Errorf("the body revision label is %q, want 2", got)
+	if got := r.container().Labels["cirak.body"]; got != "3" {
+		t.Errorf("the body revision label is %q, want 3", got)
 	}
 }
 
@@ -144,6 +169,22 @@ func TestAContainerNamesThePartsItWasMadeWith(t *testing.T) {
 	}
 }
 
+// rigDropEnv and rigSetEnv change the environment the fake daemon reports for the workspace's container.
+func rigDropEnv(r *execRig, k string) {
+	var out []any
+	for _, kv := range strs(r.container().Body["Env"]) {
+		if !strings.HasPrefix(kv, k+"=") {
+			out = append(out, kv)
+		}
+	}
+	r.container().Body["Env"] = out
+}
+
+func rigSetEnv(r *execRig, k, v string) {
+	rigDropEnv(r, k)
+	r.container().Body["Env"] = append(r.container().Body["Env"].([]any), k+"="+v)
+}
+
 // setSwap sets the container's MemorySwap to k times its Memory; setSwapMiB to a number of MiB.
 func setSwap(r *execRig, k int) {
 	h := hostCfg(r.container())
@@ -152,6 +193,35 @@ func setSwap(r *execRig, k int) {
 
 func setSwapMiB(r *execRig, mib int) {
 	hostCfg(r.container())["MemorySwap"] = float64(int64(mib) << 20)
+}
+
+// FIX-2785 P2-1: a container of rc.29 (no corepack registry, no Node proxy switch) is re-made at its next start with the current environment, and the run works in it; before the fix it was
+// "changed by somebody else" and the start refused it.
+func TestAContainerWithOnlyTheEnvironmentOfBeforePackageManagerIsRemadeAtItsNextStart(t *testing.T) {
+	r := newWorkRig(t, "work")
+	if err := r.p.Stop(context.Background(), wsA); err != nil {
+		t.Fatal(err)
+	}
+	rigDropEnv(r, "COREPACK_NPM_REGISTRY")
+	rigDropEnv(r, "NODE_USE_ENV_PROXY")
+	n := len(r.d.Requests())
+	if err := r.p.Start(context.Background(), wsA); err != nil {
+		t.Fatalf("the container of the previous release is refused at its start: %v", err)
+	}
+	made := false
+	for _, s := range r.since(n) {
+		made = made || strings.Contains(s, "containers/create")
+	}
+	if !made {
+		t.Errorf("no container was made: %q", r.since(n))
+	}
+	env := strings.Join(strs(r.container().Body["Env"]), "\n")
+	if !strings.Contains(env, "COREPACK_NPM_REGISTRY=https://registry.npmjs.org") || !strings.Contains(env, "NODE_USE_ENV_PROXY=1") {
+		t.Errorf("the re-made container lacks the new environment:\n%s", env)
+	}
+	if _, err := r.p.ClaudeSpawner(wsA); err != nil {
+		t.Errorf("the re-made container is refused: %v", err)
+	}
 }
 
 // P1-1 of #2043: a container whose only difference is rc.22's swap is re-made at the next start, with the swap THIS host stores (the memory where swap is accounted, -1 where it is not), and

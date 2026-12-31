@@ -159,7 +159,7 @@ func TestV2S1AccessibilityStructureOnEveryPage(t *testing.T) {
 		for _, want := range []string{
 			`<html lang="en"`, `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">`, `<meta name="description" content="`,
 			`<a class="skip" href="#content">Skip to content</a>`, `<header class="topbar">`, `<nav aria-label="Main">`,
-			`<main id="content" tabindex="-1" class="wrap"`, `<span class="brand">cirak</span>`, `<link rel="stylesheet" href="/dashboard.css">`,
+			`<main id="content" tabindex="-1" class="wrap"`, `<a class="brand" href="/"`, `<link rel="stylesheet" href="/dashboard.css">`,
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: lacks %q", name, want)

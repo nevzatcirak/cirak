@@ -32,12 +32,15 @@ const (
 	routeLimits = "/projects/{name}/limits"
 	// routeRemove (PROJECT-REMOVE, D219 (8)) takes one project off the list: the owner's, from the console, never Chat's.
 	routeRemove = "/projects/{name}/remove"
+	// routeWorkLimits (LIMITS-IN-CONSOLE, D228) sets how long agents work for every project that has no value of its own: the owner's, from the console, never Chat's.
+	routeWorkLimits = "/work-limits"
 
-	eventRegister = "project_register"
-	eventOnboard  = "project_onboard"
-	eventLimits   = "project_limits"
-	eventRemove   = "project_remove"
-	eventOther    = "project_console"
+	eventRegister   = "project_register"
+	eventOnboard    = "project_onboard"
+	eventLimits     = "project_limits"
+	eventRemove     = "project_remove"
+	eventWorkLimits = "work_limits"
+	eventOther      = "project_console"
 
 	// consoleRecordMax bounds the register idempotency records (in memory, like the onboarding service's: a restart forgets them).
 	consoleRecordMax = 1024
@@ -45,7 +48,7 @@ const (
 
 // ConsoleTemplates lists the route templates the handler serves, in a fixed order.
 func ConsoleTemplates() []string {
-	return []string{routeRegister, routeOnboard, routeLimits, routePublishToken, routePublishSwitch, routePublishProj, routePublishForget, routePublishMerge, routeCloneKey, routeRemove, routePublishKey}
+	return append([]string{routeRegister, routeOnboard, routeLimits, routePublishToken, routePublishSwitch, routePublishProj, routePublishForget, routePublishMerge, routeCloneKey, routeRemove, routePublishKey, routeWorkLimits}, RequestTemplates()...)
 }
 
 // ConsoleAudit is one audit record of the projects socket (ADR-033 section 2): event project_register or project_onboard, the operator login the gate
@@ -69,6 +72,7 @@ type consoleHandler struct {
 	pub    PublishAdmin   // PUB-3: the token form and the two switches; nil means those three routes are FORBIDDEN
 	ck     CloneKeyAdmin  // CLONE-KEY: the key for reading private projects; nil means that route is FORBIDDEN
 	rm     ProjectRemover // PROJECT-REMOVE: nil means the route is FORBIDDEN
+	cl     RequestDecider // CLEAN-UP-REQUEST: nil means the six routes of a decision are FORBIDDEN
 
 	mu      sync.Mutex
 	records map[string]registerRecord
@@ -163,15 +167,23 @@ func fromServiceError(err error) *consoleError {
 
 type matched struct {
 	route, event, name string
+	kind               string // a clean-up request's kind (CLEAN-UP-REQUEST)
+	yes                bool
 }
 
 // match is the closed route table: exactly the two templates, the name taken from the path only when it is a valid project name.
 func match(p string) (matched, bool) {
+	if m, ok := matchRequest(p); ok {
+		return m, true
+	}
 	if p == "/projects" {
 		return matched{route: routeRegister, event: eventRegister}, true
 	}
 	if p == routeCloneKey {
 		return matched{route: routeCloneKey, event: eventCloneKey}, true
+	}
+	if p == routeWorkLimits {
+		return matched{route: routeWorkLimits, event: eventWorkLimits}, true
 	}
 	if p == routePublishToken {
 		return matched{route: routePublishToken, event: eventPublishToken}, true
@@ -212,6 +224,9 @@ func (h *consoleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a := ConsoleAudit{Event: m.event, Route: m.route, Project: m.name}
+	if m.event == eventRequestDecide {
+		a.Project = "" // the name of a request's match is its id: never in a line
+	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		h.refuse(w, a, cerr("METHOD_NOT_ALLOWED", ""))
@@ -247,6 +262,14 @@ func (h *consoleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if m.route == routeLimits {
 		h.setLimits(w, a, m.name, raw)
+		return
+	}
+	if m.event == eventRequestDecide {
+		h.decideRequest(r.Context(), w, a, m, raw)
+		return
+	}
+	if m.route == routeWorkLimits {
+		h.setWorkLimits(w, a, raw)
 		return
 	}
 	if m.route == routeRemove {

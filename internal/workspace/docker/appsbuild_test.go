@@ -282,3 +282,28 @@ func TestThePartsWithoutClaudeKeepEveryRefusalOfTheBuildWithIt(t *testing.T) {
 		t.Error("an existing output directory was used")
 	}
 }
+
+// D's P3 in #2972 (TRIAL-D244): the Claude binary's size guard is pinned at its edge. One byte over the volume's file bound is "too large" (and nothing is made); exactly at the bound the size is fine and
+// the refusal is the ELF check's, a different word: so `>` cannot become `>=` and the bound cannot go. (A slice of zeros of that size is address space, not memory: nothing reads it.)
+func TestAClaudeBinaryOverTheVolumesFileBoundIsTooLargeAndOneAtTheBoundIsNot(t *testing.T) {
+	for name, tc := range map[string]struct {
+		size     int
+		tooLarge bool
+	}{
+		"empty":                {0, true},
+		"one byte over":        {maxClaudeBytes + 1, true},
+		"exactly at the bound": {maxClaudeBytes, false},
+	} {
+		out := outDir(t)
+		_, err := BuildAppsDir(goodArchive(t, elf.EM_X86_64), make([]byte, tc.size), out)
+		if err == nil {
+			t.Fatalf("%s: accepted", name)
+		}
+		if got := strings.Contains(err.Error(), "empty or too large"); got != tc.tooLarge {
+			t.Errorf("%s: %q says too large = %v, want %v", name, err, got, tc.tooLarge)
+		}
+		if _, serr := os.Lstat(out); serr == nil {
+			t.Errorf("%s: %s was left behind", name, out)
+		}
+	}
+}

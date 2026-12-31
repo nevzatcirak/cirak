@@ -51,6 +51,9 @@ var cacheEnv = []string{
 	"UV_CACHE_DIR=" + ContainerCache + "/uv",
 	"CARGO_HOME=" + ContainerCache + "/cargo",
 	"CIRAK_TOOLS_DIR=" + ContainerCache + "/tools",
+	// PACKAGE-MANAGER (task #2753, D219 (5)): not a cache. corepack fetches the package manager a repository names in `packageManager`; this sends Yarn 2+ (repo.yarnpkg.com by
+	// default) and Yarn 1 (registry.yarnpkg.com) to the npm registry, the one host every workspace with the node set has. Measured, not read (pkgmanagers_net_test.go).
+	"COREPACK_NPM_REGISTRY=https://registry.npmjs.org",
 	// D133 (HOTFIX-GIT): not a cache, but the same closed, pinned list: git's global configuration is the file Cirak renders (GitConfigText). Every exec of the container inherits it.
 	"GIT_CONFIG_GLOBAL=" + GitConfigPath,
 }
@@ -67,7 +70,10 @@ func init() {
 // proxyDependent are the names of the environment whose value is the workspace's own egress proxy (its container name): the JVM's proxy properties, which Maven, Gradle and every other
 // JVM tool read and the variable HTTPS_PROXY they do not, and Yarn Berry's own setting, which does not read HTTPS_PROXY either. They are set only for a workspace that has a proxy
 // (proxyEnv), after the list above, and a work body carries exactly the composed values (cacheBodyIsPinned).
-var proxyDependent = []string{"JAVA_TOOL_OPTIONS", "YARN_HTTPS_PROXY"}
+//
+// NODE_USE_ENV_PROXY=1 (PACKAGE-MANAGER, task #2753) makes Node's own fetch read HTTPS_PROXY (Node 22.21+ and 24.5+; the image has 22.24 and 24.24): corepack does not read it
+// otherwise and went straight out, which the workspace's network does not route (live, 30 December). Its value is not the proxy, but it means something only with one.
+var proxyDependent = []string{"JAVA_TOOL_OPTIONS", "YARN_HTTPS_PROXY", "NODE_USE_ENV_PROXY"}
 
 // proxyComposed returns the proxy-dependent entries for a workspace's proxy. JAVA_TOOL_OPTIONS is read by every JVM the container starts (Maven, the Gradle client and its daemon, javac), as the
 // JVM's own rule says; http.nonProxyHosts keeps the loopback direct (it is also the exclusion list of the https handler).
@@ -76,6 +82,7 @@ func proxyComposed(id workspace.ID) []string {
 	return []string{
 		"JAVA_TOOL_OPTIONS=-Dhttps.proxyHost=" + h + " -Dhttps.proxyPort=" + strconv.Itoa(ProxyPort) + " -Dhttp.nonProxyHosts=localhost|127.*|[::1]",
 		"YARN_HTTPS_PROXY=http://" + h + ":" + strconv.Itoa(ProxyPort),
+		"NODE_USE_ENV_PROXY=1",
 	}
 }
 

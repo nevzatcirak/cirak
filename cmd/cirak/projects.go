@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/cleanup"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +32,8 @@ type projectsWiring struct {
 	cloneKey *projects.CloneKey
 	// cloneKeyView reads the state of the key in every process (it writes nothing); the page of Settings, GitHub shows it.
 	cloneKeyView *projects.CloneKey
+	// cleanup is CLEAN-UP-REQUEST (#2780): non-nil only in a process that writes the registry directory and is not read-only. It has no way to decide a request outside the console's route.
+	cleanup *cleanup.Service
 	// room is the room of the workspaces (ROOM, D222), set by wireProjectBindings before apply; nil: the projects tools carry no room.
 	room mcp.RoomSource
 }
@@ -156,6 +159,9 @@ func (w *projectsWiring) apply(s *mcp.Server, sessions bool, claudeRootReady fun
 	// Instructions (ADR-033 S4): the words on get_session / get_repository, and the first-execution preamble of a trust_instructions project; only the
 	// registry's writer process records the flag, so a process that is not the writer never sends the preamble.
 	s.Projects = &mcp.ProjectsConfig{Registry: w.reg, Max: w.cfg.MaxProjects, Instructions: w.reg}
+	if w.cleanup != nil {
+		s.Projects.Cleanup = cleanupTools{w.cleanup} // the tools get Request and View; the service's Decide is not in their interface
+	}
 	if w.room != nil {
 		s.Projects.Room = w.room
 	}

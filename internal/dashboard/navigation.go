@@ -80,6 +80,9 @@ func withWaits(l i18n.Lang, items []navItem, n int) []navItem {
 	return items
 }
 
+// HomeCurrent says the page is Home: the brand link then carries aria-current (LOGO-HOME, task #3014).
+func (t topBar) HomeCurrent() bool { return navGroupOf(t.Active) == "home" }
+
 func (t topBar) Places() []navItem {
 	return withWaits(t.Lang, navPlaces(t.Lang, t.Active, t.Profiles, t.Workspaces, t.Projects, t.Signin), t.Waits)
 }
@@ -87,6 +90,8 @@ func (t topBar) Places() []navItem {
 // AllProjects is the one quiet link of the phone's header (CONSOLE-FIT-1; the approved Main screen): to the projects, drawn on Home only (the approved Settings and History have none; a project page has its own "All projects" above its name). The more menu is gone:
 // the operator, the instance and the token are rows at the foot of Settings, the theme is Settings > Appearance.
 func (t topBar) AllProjects() bool { return t.Projects && t.Active == "overview" && t.Operator == "" }
+
+func (p page) HomeCurrent() bool { return navGroupOf(p.Active) == "home" }
 
 func (p page) Places() []navItem {
 	return withWaits(p.Lang, navPlaces(p.Lang, p.Active, p.Profiles, p.Workspaces, p.Projects, p.Signin), p.Waits)
