@@ -139,6 +139,14 @@ func TestAConsoleValueOutsideTheBoundsIsNotTakenAndTheConfiguredOneStays(t *test
 	if tn, mn, console := h.ex.RunLimitsFrom("/x/sub", true); tn != 450 || mn != 240 || console {
 		t.Errorf("limits %d %d %v: a value out of bounds is not the console's", tn, mn, console)
 	}
+	f.set(800, 0) // steps alone, hours alone: each is the console's
+	if tn, mn, console := h.ex.RunLimitsFrom("/x/sub", true); tn != 800 || mn != 240 || !console {
+		t.Errorf("steps alone: %d %d %v", tn, mn, console)
+	}
+	f.set(0, 2*time.Hour)
+	if tn, mn, console := h.ex.RunLimitsFrom("/x/sub", true); tn != 450 || mn != 120 || !console {
+		t.Errorf("hours alone: %d %d %v", tn, mn, console)
+	}
 	f.set(1000, 24*time.Hour) // the bounds themselves are taken
 	if tn, mn, console := h.ex.RunLimitsFrom("/x/sub", true); tn != 1000 || mn != 1440 || !console {
 		t.Errorf("the bounds: %d %d %v", tn, mn, console)

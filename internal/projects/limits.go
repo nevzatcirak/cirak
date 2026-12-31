@@ -182,8 +182,13 @@ func DecodeLimitsBody(raw []byte) (l Limits, work bool, reason string) {
 	}
 	_, hasSteps := obj["max_steps"]
 	_, hasHours := obj["max_hours"]
-	if hasSteps != hasHours || (len(obj) != 6 && len(obj) != 8) || (len(obj) == 8 && !hasSteps) {
+	if hasSteps != hasHours { // both or neither
 		return l, false, "body"
+	}
+	for _, k := range []string{"memory_mib", "cpus", "pids", "disk_gib", "max_runs", "max_workspaces"} { // every field of a container is there, whatever else is
+		if _, ok := obj[k]; !ok {
+			return l, false, "body"
+		}
 	}
 	dsts := map[string]*int{"memory_mib": &l.MemoryMiB, "cpus": &l.CPUs, "pids": &l.PIDs, "disk_gib": &l.DiskGiB, "max_runs": &l.MaxRuns, "max_workspaces": &l.MaxWorkspaces, "max_steps": &l.MaxSteps, "max_hours": &l.MaxHours}
 	for k := range obj {
