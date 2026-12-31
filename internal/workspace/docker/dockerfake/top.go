@@ -27,8 +27,11 @@ func (d *Daemon) stateOf(c *Container) map[string]any {
 	if c.StartedAt != "" {
 		st["StartedAt"] = c.StartedAt
 	}
-	if c.State == "running" {
+	if c.State == "running" || c.State == "paused" {
 		st["Pid"] = InitPid
+	}
+	if c.State == "paused" {
+		st["Paused"] = true
 	}
 	if c.State == "exited" {
 		st["ExitCode"] = c.ExitCode

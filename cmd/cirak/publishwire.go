@@ -336,6 +336,36 @@ func (a *publishAdapter) Ready(ctx context.Context, project string) bool {
 	return a.pub.Ready(ctx, publish.Request{Project: project, Remote: rem}) == nil
 }
 
+// publishPageOf is the console's page where a person settles a word of the publisher's gate: the token and Cirak's switch are on Settings > GitHub publishing, the project's switch and its yes to a public
+// repository on the project's page; the operator's own risk (the credential file within an agent's reach) is configuration, no page.
+func publishPageOf(word, project string) string {
+	switch word {
+	case publish.WordNoCredential, publish.WordOff:
+		return "/settings/publishing"
+	case publish.WordProjectOff, publish.WordPublicRepo:
+		return "/projects/" + project
+	}
+	return ""
+}
+
+// PublishWhys is mcp.PublishWhySource: every word that stops a publication of the project now, from the publisher's own gate (Publisher.Whys), with its fixed sentence and the console's page.
+func (a *publishAdapter) PublishWhys(ctx context.Context, project string, cacheOnly bool) ([]mcp.PublishReason, bool, bool) {
+	e, ok := a.reg.Get(project)
+	if !ok {
+		return nil, false, false
+	}
+	rem, err := projects.ParseRemote(e.Remote, a.allow)
+	if err != nil {
+		return nil, false, false
+	}
+	words, unsure := a.pub.Whys(ctx, publish.Request{Project: project, Remote: rem}, cacheOnly)
+	var out []mcp.PublishReason
+	for _, w := range words {
+		out = append(out, mcp.PublishReason{Word: w, Sentence: (&publish.Error{Word: w}).Sentence(), Page: publishPageOf(w, project)})
+	}
+	return out, unsure, true
+}
+
 // publishRequestOf is the publisher's request for the tool's: the names and the type Chat gave, the remote and the workspace's id from the Bridge's own records.
 func publishRequestOf(q mcp.PublishRequest, rem projects.Remote, id workspace.ID) publish.Request {
 	req := publish.Request{Principal: q.Principal, Project: q.Project, Remote: rem, Workspace: q.Workspace, WorkspaceID: id, Agent: q.Agent, Type: q.Type, Key: q.Key}
@@ -393,7 +423,7 @@ func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp
 	if perr != nil {
 		return mcp.PublishResult{}, fail(perr.Word)
 	}
-	out := mcp.PublishResult{Branch: res.Branch, Base: res.Base, Tip: res.Tip, Commits: res.Commits, Bytes: res.Bytes, Replayed: res.Replayed}
+	out := mcp.PublishResult{Branch: res.Branch, Base: res.Base, Tip: res.Tip, Commits: res.Commits, Bytes: res.Bytes, Replayed: res.Replayed, WorkspacePausedMS: res.WorkspacePausedMS}
 	if pr := res.PR; pr != nil {
 		out.PR = &mcp.PublishPRResult{Number: pr.Number, URL: pr.URL, Draft: pr.Draft, Existing: pr.Existing, Word: pr.Word}
 		if pr.Word != "" {
@@ -455,7 +485,14 @@ func installPublish(env func(string) string, s *mcp.Server, pw *projectsWiring, 
 		s.Projects.CatchUp = ad
 	}
 	if en := rt.Ensurer(); en != nil {
-		en.publishReady = ad.Ready // PUB-3: create_session{project} tells can_publish
+		en.publishReady = ad.Ready                                                       // PUB-3: create_session{project} tells can_publish
+		en.publishWhys = func(ctx context.Context, project string) []mcp.PublishReason { // PUBLISH-WHY-EARLY (#2775): and every word that stops it
+			r, _, ok := ad.PublishWhys(ctx, project, false)
+			if !ok {
+				return nil
+			}
+			return r
+		}
 	}
 	return nil
 }

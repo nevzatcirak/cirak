@@ -41,7 +41,7 @@ import (
 //	3. the other agent of that workspace, and main of the layout 1 workspace;
 //	4. a second commit and a second publication: the same branch moves on and the same pull request is found, none is made twice;
 //	5. a change of .github/ and a CODEOWNERS file are refused and nothing moves;
-//	6. a running workspace;
+//	6. a running workspace: paused for the bundle's read, the commit published, the answer says for how long, the workspace is running afterwards (FREEZE, task #2749);
 //	7. a restart of the Bridge in between: the switches, the token and the idempotency record survive;
 //	8. the removal afterwards, and "Forget this branch".
 //
@@ -511,8 +511,12 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 	gitHere(t, filepath.Join(dirMain, "work"), "commit", "-q", "-m", "walk25 layout 1")
 	_, saidRun := publishCall("main", "main", "walk25-3b", "Walk 25: layout 1")
 	t.Logf("WALK-25 step 3 (main of the layout 1 workspace, still running): %q", saidRun)
-	if !has(saidRun, "publish_workspace_running") || !has(saidRun, "stop it") {
-		t.Errorf("step 3: a publication from a running workspace: %q, want publish_workspace_running and its \"stop it\"", saidRun)
+	// FREEZE (task #2749, D219 (1)): a running workspace is paused for the helper's read, so the answer is the layout's own word, and the workspace goes on after it
+	if !has(saidRun, "publish_layout_old") || !has(saidRun, "new workspace") {
+		t.Errorf("step 3: a publication from a running workspace (layout 1): %q, want publish_layout_old (the workspace was paused for the read); publish_workspace_running means this daemon cannot pause", saidRun)
+	}
+	if st := docState(idMain); st != "running" {
+		t.Errorf("step 3: main is %q after the publication, want running (paused for the read and thawed, never stopped)", st)
 	}
 	if err := r.p.Stop(ctx, idMain); err != nil {
 		t.Fatalf("step 3: Stop of main: %v", err)
@@ -556,12 +560,22 @@ func TestRealDockerWalk25PublishingFromEndToEnd(t *testing.T) {
 		t.Errorf("step 6: a message to the stopped workspace b ended %q", fin)
 	}
 	tipRun := commitIn(a2dir, "later.txt", "later\n")
-	_, said6 := publishCall("b", "nightingale", "walk25-6b", "")
-	t.Logf("WALK-25 step 6 (b is running): %q", said6)
-	if !has(said6, "publish_workspace_running") {
-		t.Errorf("step 6: a publication while the workspace runs (state %q): %q, want publish_workspace_running", docState(idB), said6)
+	ans6, said6 := publishCall("b", "nightingale", "walk25-6b", "")
+	t.Logf("WALK-25 step 6 (b is running): %q %v", said6, ans6)
+	// FREEZE (task #2749, D219 (1)): the running workspace is paused for the read, the commit is published, the answer says for how long, and the workspace is running afterwards
+	if said6 != "" {
+		t.Errorf("step 6: a publication while the workspace runs (state %q): %q, want it published (publish_workspace_running means this daemon cannot pause)", docState(idB), said6)
+	} else {
+		if ans6["tip"] != tipRun {
+			t.Errorf("step 6: the published tip %v, want %s", ans6["tip"], tipRun)
+		}
+		if ms, _ := ans6["workspace_paused_ms"].(float64); ms < 1 {
+			t.Errorf("step 6: the answer does not say the workspace was paused: %v", ans6)
+		}
 	}
-	_ = tipRun
+	if st := docState(idB); st != "running" {
+		t.Errorf("step 6: b is %q after the publication, want running (paused for the read and thawed)", st)
+	}
 	if err := r.p.Stop(ctx, idB); err != nil {
 		t.Fatalf("step 6: Stop of b: %v", err)
 	}

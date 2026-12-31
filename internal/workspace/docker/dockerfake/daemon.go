@@ -92,10 +92,13 @@ type Daemon struct {
 	// Bundle answers a bundle helper container (PUB-1: its command is the wrapper's `bundle <agent> <base> <max-bytes>`): called with those three words and the mounts; nil answers 0.
 	Bundle func(args []string, mounts []map[string]any) int
 	// CatchUp answers a catch-up helper container (BRANCH-CATCH-UP: `catchup <agent> <branch> <last> <tip>`): called with those four words and the mounts; nil answers 0.
-	CatchUp        func(args []string, mounts []map[string]any) int
-	FailOn         string // "METHOD /path-suffix": answer 500 to that request
-	FailExecStart  bool   // the start of every exec answers 500
-	ForgetFinished bool   // UP2: a relay exec that has ended is gone for the exec inspect (404) while the container still lists its id, as a daemon that prunes finished instances does
+	CatchUp func(args []string, mounts []map[string]any) int
+	FailOn  string // "METHOD /path-suffix": answer 500 to that request
+	// FailOnFirst (FREEZE, task #2749) limits FailOn to the first N matching requests (0: every one); the later ones are answered as usual.
+	FailOnFirst    int
+	failedOn       int
+	FailExecStart  bool // the start of every exec answers 500
+	ForgetFinished bool // UP2: a relay exec that has ended is gone for the exec inspect (404) while the container still lists its id, as a daemon that prunes finished instances does
 	// ServeCode (ADR-038 A1 CS2) answers the wrapper's `serve-code <seconds>` exec instead of the real wrapper: it writes to the exec's stdout and stderr and returns the exit code when
 	// the exec ends; nil runs the real wrapper (which attaches to whatever RelayDial answers for 127.0.0.1:8080).
 	ServeCode func(args []string, stdout, stderr io.Writer, done <-chan struct{}) int
@@ -213,9 +216,10 @@ var testAllowed = []*regexp.Regexp{
 	regexp.MustCompile(`^POST /containers/cirak-ws-ws_[a-z2-7]{26}/exec$`),
 	regexp.MustCompile(`^POST /exec/[0-9a-f]{64}/start$`),
 	regexp.MustCompile(`^GET /exec/[0-9a-f]{64}/json$`),
-	regexp.MustCompile(`^POST /containers/cirak-ws-ws_[a-z2-7]{26}/update$`), // LIMITS-2: the limits of a workspace's harness container, in place (the body is checked below)
-	regexp.MustCompile(`^GET /containers/cirak-ws-ws_[a-z2-7]{26}/stats$`),   // LIMITS-2: one sample, for the use against the limit (the query is checked below)
-	regexp.MustCompile(`^GET /containers/cirak-ws-ws_[a-z2-7]{26}/top$`),     // ADR-038 A7: the reap witness; the query is checked below, written out here
+	regexp.MustCompile(`^POST /containers/cirak-ws-ws_[a-z2-7]{26}/update$`),          // LIMITS-2: the limits of a workspace's harness container, in place (the body is checked below)
+	regexp.MustCompile(`^GET /containers/cirak-ws-ws_[a-z2-7]{26}/stats$`),            // LIMITS-2: one sample, for the use against the limit (the query is checked below)
+	regexp.MustCompile(`^GET /containers/cirak-ws-ws_[a-z2-7]{26}/top$`),              // ADR-038 A7: the reap witness; the query is checked below, written out here
+	regexp.MustCompile(`^POST /containers/cirak-ws-ws_[a-z2-7]{26}/(pause|unpause)$`), // FREEZE (task #2749): the workspace's own harness container, no query and no body
 }
 
 var reVersioned = regexp.MustCompile(`^/v([0-9]+\.[0-9]+)/`)
@@ -278,8 +282,14 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 		h()
 	}
 	if d.FailOn != "" && r.Method+" "+strings.TrimPrefix(r.URL.Path, "/"+d.P.APIVersion) == d.FailOn {
-		writeJSON(w, 500, map[string]string{"message": "DAEMONSECRET: forced failure"})
-		return
+		d.Mu.Lock()
+		d.failedOn++
+		fail := d.FailOnFirst == 0 || d.failedOn <= d.FailOnFirst
+		d.Mu.Unlock()
+		if fail {
+			writeJSON(w, 500, map[string]string{"message": "DAEMONSECRET: forced failure"})
+			return
+		}
 	}
 	if d.FailAll {
 		writeJSON(w, 500, map[string]string{"message": "DAEMONSECRET: boom at /var/lib/docker/overlay2/xyz"})
@@ -470,6 +480,10 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(304)
 			return
 		}
+		if c.State == "paused" {
+			writeJSON(w, 409, map[string]string{"message": "container is paused"})
+			return
+		}
 		c.State = "running"
 		c.StartedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		if code, ends := d.endsAtOnce(c); ends { // IDLE-MAIN: a body with no long-lived command ends right after its start, as a daemon's container does
@@ -483,6 +497,10 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 404, map[string]string{"message": "no such container"})
 			return
 		}
+		if c.State == "paused" {
+			writeJSON(w, 409, map[string]string{"message": "container is paused"})
+			return
+		}
 		if c.State != "running" {
 			w.WriteHeader(304)
 			return
@@ -490,6 +508,26 @@ func (d *Daemon) Serve(w http.ResponseWriter, r *http.Request) {
 		c.State = "exited"
 		d.closeStop(c.Name)
 		w.WriteHeader(204)
+	case r.Method == http.MethodPost && strings.HasPrefix(p, "/containers/") && (strings.HasSuffix(p, "/pause") || strings.HasSuffix(p, "/unpause")): // FREEZE (task #2749)
+		verb := "pause"
+		if strings.HasSuffix(p, "/unpause") {
+			verb = "unpause"
+		}
+		c := d.Containers[strings.TrimSuffix(strings.TrimPrefix(p, "/containers/"), "/"+verb)]
+		switch {
+		case c == nil:
+			writeJSON(w, 404, map[string]string{"message": "no such container"})
+		case verb == "pause" && c.State != "running":
+			writeJSON(w, 409, map[string]string{"message": "container is not running"})
+		case verb == "unpause" && c.State != "paused":
+			writeJSON(w, 409, map[string]string{"message": "container is not paused"})
+		case verb == "pause":
+			c.State = "paused"
+			w.WriteHeader(204)
+		default:
+			c.State = "running"
+			w.WriteHeader(204)
+		}
 	case r.Method == http.MethodGet && p == "/containers/json":
 		var filters map[string][]string
 		_ = json.Unmarshal([]byte(r.URL.Query().Get("filters")), &filters)
@@ -645,6 +683,16 @@ func (d *Daemon) Running(name string) bool {
 	defer d.Mu.Unlock()
 	c := d.Containers[name]
 	return c != nil && c.State == "running"
+}
+
+// StateOf is the state a container is in now ("" when there is none): created, running, paused, exited, dead.
+func (d *Daemon) StateOf(name string) string {
+	d.Mu.Lock()
+	defer d.Mu.Unlock()
+	if c := d.Containers[name]; c != nil {
+		return c.State
+	}
+	return ""
 }
 
 func (d *Daemon) Started(name string) bool {
