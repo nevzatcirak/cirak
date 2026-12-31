@@ -149,6 +149,14 @@ func (e *workspaceEnsurer) setProjectMaxWorkspaces(f func(project string) int) {
 }
 
 // maxWorkspacesOf is the number of workspaces a project may have: its console setting, 1 when none (D136).
+// projectLimitsOf is the project's own limits for a Create of its workspace (LIMITS-1); zero: the template's own values.
+func (e *workspaceEnsurer) projectLimitsOf(project string) workspace.Limits {
+	if e == nil || e.projectLimits == nil {
+		return workspace.Limits{}
+	}
+	return e.projectLimits(project)
+}
+
 func (e *workspaceEnsurer) maxWorkspacesOf(project string) int {
 	if e.projectMaxWorkspaces != nil {
 		if n := e.projectMaxWorkspaces(project); n >= 1 {

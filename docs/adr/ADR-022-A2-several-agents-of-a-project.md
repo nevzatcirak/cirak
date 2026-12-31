@@ -506,7 +506,39 @@ bound; that is the case the swap check above catches from outside. This task cha
 **list_catalog** gives each workspace of a bound project `memory_mib` and `agents_at_once` (the provider's `RoomOf`: no daemon call), so that Chat can choose before a start is
 refused. The room of ROOM (#2759) is that task's.
 
-## 14. RESOURCES-BY-JOB, part 1 as built (D227, task #2781)
+## 14. ROOM as built (D222, task #2759)
+
+(Section 13 is MEMORY-GATE, PR #2801.) The maintainer's host had 8 of 8 workspaces, four of them old and of no project; `onboard_repository` said `session_ready` and only
+`create_session` said `workspace_quota`.
+
+**The room is asked with the functions that refuse.** The Docker provider's `RoomCreate` runs a Create's own bounds before the daemon (the server's count `countBound`, `CheckSpace`,
+`checkDiskSum`) and the memory bound of the first start; `RoomStart` runs a Start's free space (START-SPACE) and the memory bound (`memorySumLocked`, shared with
+`reserveHostMemory`, without reserving and without settling records). The lifecycle manager's `StartsInHour` reads the start cap without taking a start. None calls the daemon or
+writes. `Census` reads the records: the number against `max_workspaces`, and the workspaces, the ones asleep longest first (a stopped record's last change is "asleep since").
+
+**What a project's room is** (`cmd/cirak/room.go`): a running workspace of the project has room (no workspace bound applies; a run's own gates speak at its start); a sleeping one
+asks `RoomStart` and the start cap; a project without a workspace asks `RoomCreate` with its own limits and the default template (without one no room is told: a create would be
+`workspace_not_bound`). A refusal's closed word (`server_full`, `disk_free`, `disk_sum`, `memory`, `starts`, else `unknown`) and its sentence come from the same `workspace.Error`
+and `reasontext.Sentence` as `create_session`'s. A records read that fails tells no room rather than a guess. When two bounds refuse at once, the word is the FIRST one in the fixed order the functions run (the server's count, the free disk, the disk sum, the memory; for a start the cap last): not the numerically tightest, and only that one is named.
+
+**Where it is said:** `list_projects` (`workspaces` and each project's `room`), `onboard_repository` (adding is not refused: the clone is useful, `room` says "no room for a
+workspace"), `list_catalog` (`room.workspaces`, `room.list` and each project's `room`), the refusal of `create_session` (up to eight sleeping workspaces, longest first, and the
+console's Workspaces page), and that page ("N of M" at the top, and item 7: a card marked "Can go" when the workspace is of no project, nothing runs in it by the
+record, the daemon or a session, and it was last used 5 days ago or more; the mark says the work is exported first, on the workspace's page, and nothing goes by itself).
+
+**Item 3: a part of `list_catalog`, not a tool `list_workspaces`.** One read gives Chat the projects, their workspaces with agents and the server's room together; it adds no tool
+(the tool counts, the access table's rows and the contract stay as they are) and it is filtered like the catalog: a row of a project the caller may not see is not listed, and a
+workspace of no project is the fixed owner's. Nothing removes a workspace; the person does, on the console's Workspaces page (D222).
+
+**Item 5: the default rises to 24; the console does not change `max_workspaces` yet.** What stands against a console key now: the number lives in the lifecycle file, the
+operator's file whose roots, modes and rates are one validated document read at start; a console key for it would be a second source of one number (which wins, and does a
+lifecycle file's value still count?), and the provider reads it once at start, so a change would need a restart or a live re-read the provider does not have. Both are a decision
+(DESIGN-QUESTION in the task's report), not a slice of this one.
+
+**Not built:** the console page `G-Cleanup` (#2722) for workspaces; until then the refusal names the Workspaces page. A Kubernetes runtime has no room (its provider has no
+`RoomCreate`): the answers carry none.
+
+## 15. RESOURCES-BY-JOB, part 1 as built (D227, task #2781)
 
 **Ceiling and one workspace's share.** A project's `limits` (the console's, the second yes) are now the **ceiling** of one workspace; where the project sets a field, that value, else
 what the template gives a workspace today (`Template.Ceiling`, the own values under the template; the runs: the project's `max_runs`, else the template's default for that memory). A

@@ -91,7 +91,9 @@ type Daemon struct {
 	ExportAgent func(args []string, mounts []map[string]any) int
 	// Bundle answers a bundle helper container (PUB-1: its command is the wrapper's `bundle <agent> <base> <max-bytes>`): called with those three words and the mounts; nil answers 0.
 	Bundle func(args []string, mounts []map[string]any) int
-	FailOn string // "METHOD /path-suffix": answer 500 to that request
+	// CatchUp answers a catch-up helper container (BRANCH-CATCH-UP: `catchup <agent> <branch> <last> <tip>`): called with those four words and the mounts; nil answers 0.
+	CatchUp func(args []string, mounts []map[string]any) int
+	FailOn  string // "METHOD /path-suffix": answer 500 to that request
 	// FailOnFirst (FREEZE, task #2749) limits FailOn to the first N matching requests (0: every one); the later ones are answered as usual.
 	FailOnFirst    int
 	failedOn       int

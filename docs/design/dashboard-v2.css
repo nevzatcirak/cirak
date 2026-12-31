@@ -75,6 +75,12 @@
   --ctl-h: 36px;            /* visual height, inside Hallmark's 32-40px app range */
   --hit: 44px;              /* hit target for coarse pointers */
   --topbar-h: 48px;
+  /* PHONE-BAR (D236): the numbers of the bar at the bottom of a phone, J-Bar-C */
+  --nav-pad: 5px;
+  --nav-gap: 13px;
+  --nav-side: 20px;
+  --nav-badge-pad: 4px;
+  --nav-shadow: 0 6px 24px rgb(0 0 0 / 0.22), 0 1px 3px rgb(0 0 0 / 0.14);
   --page-max: 96rem;
 
   /* type: system stack, one scale at a ratio of about 1.17 (12, 14, 16.4, 19.2 px) */

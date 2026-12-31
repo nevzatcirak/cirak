@@ -360,7 +360,7 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 <html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{.Title}}</title>
 <link rel="stylesheet" href="/dashboard.css">
 <script src="/theme.js"></script>
@@ -462,7 +462,8 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 {{end}}</main>
 {{if .Script}}<script src="/{{.ScriptName}}"></script>
 {{end}}{{if .TimeScript}}<script src="/` + scriptTime + `"></script>
-{{end}}{{if .WsScript}}<script src="/` + scriptWsActions + `"></script>
+{{end}}{{if .WsScript}}<script src="/` + scriptAsk + `"></script>
+<script src="/` + scriptWsActions + `"></script>
 {{end}}{{if .ArchScript}}<script src="/` + scriptAgents + `"></script>
 {{end}}{{if .PubKeyScript}}<script src="/` + scriptPublishKey + `"></script>
 {{end}}{{if .PubScript}}<script src="/` + scriptPublish + `"></script>

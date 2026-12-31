@@ -682,7 +682,8 @@ func expectedTools(env func(string) string, uid int, readOnly bool) (required, a
 			allowed["set_workspace_resources"] = true // RESOURCES-BY-JOB part 2: registered where a Docker workspace runtime sizes workspaces, so allowed, never required
 		}
 		if publishOn(env) && !readOnly {
-			required["publish_branch"], allowed["publish_branch"] = true, true // ADR-022 A3 PUB-1: a writer with publish.enabled (a process that cannot register it refuses to start)
+			required["publish_branch"], allowed["publish_branch"] = true, true
+			required["catch_up_branch"], allowed["catch_up_branch"] = true, true // ADR-022 A3 PUB-1: a writer with publish.enabled (a process that cannot register it refuses to start)
 		}
 	}
 	if cfg, overlayDir, err := lifecycleConfig(env, uid); err == nil && cfg != nil {

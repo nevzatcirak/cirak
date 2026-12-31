@@ -29,6 +29,18 @@ type workspacePages struct {
 	removal func(workspace.ID) string
 	// editor says whether the browser editor can open for a workspace of the named template (D212): the Bridge's relay is on and the template has apps.code_server. nil: it cannot.
 	editor func(template string) bool
+	// census is the provider's count of workspaces against max_workspaces (ROOM, D222), for "8 of 24" at the top of the list; nil or an error: no count.
+	census func(context.Context) (docker.Census, error)
+}
+
+// censusOf is the provider's census, nil for a provider without one.
+func censusOf(p workspace.Provider) func(context.Context) (docker.Census, error) {
+	if c, ok := p.(interface {
+		Census(context.Context) (docker.Census, error)
+	}); ok {
+		return c.Census
+	}
+	return nil
 }
 
 // editorOn is workspacePages.editor, nil-safe.
@@ -118,7 +130,7 @@ func workspacePagesSource(env func(string) string, rt *workspaceRuntime) dashboa
 	if dir := profilesStoreDir(env); dir != "" {
 		d.Profiles = profileVersions{store: &profiles.Store{Dir: dir}}
 	}
-	return &workspacePages{views: wslife.NewViews(d), now: time.Now, cache: notes.CacheState, clearOn: workspaceClearOn(env, rt), editor: editorOfRuntime(rt), stashes: notes.StashCount, removal: notes.RemovalNote}
+	return &workspacePages{views: wslife.NewViews(d), now: time.Now, cache: notes.CacheState, clearOn: workspaceClearOn(env, rt), editor: editorOfRuntime(rt), census: censusOf(rt.provider), stashes: notes.StashCount, removal: notes.RemovalNote}
 }
 
 // Workspaces implements dashboard.WorkspacesSource.
@@ -128,6 +140,11 @@ func (p *workspacePages) Workspaces(ctx context.Context) (dashboard.WorkspacesMo
 		return dashboard.WorkspacesModel{}, errors.New("workspaces unreadable") // the closed error's text is never carried to the page
 	}
 	m := dashboard.WorkspacesModel{Now: p.now(), ActionsOn: p.clearOn} // the same switch as the Clear downloads button: the workspaces socket is configured and has its manager
+	if p.census != nil {
+		if c, err := p.census(ctx); err == nil {
+			m.Limit = c.Max
+		}
+	}
 	for _, v := range vs {
 		if v.Record == workspace.StatusDeleted {
 			continue // a deleted workspace is not a workspace of the list

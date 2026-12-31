@@ -157,7 +157,7 @@ func TestV2S1CSPAndNoInlineOnEveryPage(t *testing.T) {
 func TestV2S1AccessibilityStructureOnEveryPage(t *testing.T) {
 	for name, body := range v2Pages(t) {
 		for _, want := range []string{
-			`<html lang="en"`, `<meta name="viewport" content="width=device-width, initial-scale=1">`, `<meta name="description" content="`,
+			`<html lang="en"`, `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">`, `<meta name="description" content="`,
 			`<a class="skip" href="#content">Skip to content</a>`, `<header class="topbar">`, `<nav aria-label="Main">`,
 			`<main id="content" tabindex="-1" class="wrap"`, `<span class="brand">cirak</span>`, `<link rel="stylesheet" href="/dashboard.css">`,
 		} {

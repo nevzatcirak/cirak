@@ -181,6 +181,7 @@ var ToolRows = map[string]Row{
 	"create_session":      RowActStart, "onboard_repository": RowActStart,
 	"archive_session": RowActStart, "unarchive_session": RowActStart, "close_session": RowActStart, "delete_session": RowActStart,
 	"publish_branch":          RowActMerge,
+	"catch_up_branch":         RowActMerge,
 	"set_workspace_resources": RowActStart,        // RESOURCES-BY-JOB part 2: as create_session, which makes the workspace this changes
 	"get_agent_diff":          RowSeeConversation, // AGENT-DIFF: the agent's own change is its work, as its conversation is: the strictest row that is only reading
 }
