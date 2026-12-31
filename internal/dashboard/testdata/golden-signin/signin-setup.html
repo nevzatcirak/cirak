@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Sign-in - Cirak</title>
 <link rel="stylesheet" href="/dashboard.css">
 <script src="/theme.js"></script>
@@ -12,10 +12,10 @@
 <header class="topbar"><div class="wrap bar">
 <span class="brand">cirak</span>
 <nav aria-label="Main"><ul>
-<li><a href="/">Home</a></li>
-<li><a href="/catalog">Projects</a></li>
-<li><a href="/history">History</a></li>
-<li><a href="/settings" aria-current="page">Settings</a></li>
+<li><a href="/"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/></svg></span><span class="nav-name">Home</span></a></li>
+<li><a href="/catalog"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/></svg></span><span class="nav-name">Projects</span></a></li>
+<li><a href="/history"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/></svg></span><span class="nav-name">History</span></a></li>
+<li><a href="/settings" aria-current="page"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Settings</span></a></li>
 </ul></nav>
 </div></header>
 <div class="sframe"><nav class="snav" aria-label="Settings"><div role="group" aria-label="You"><p class="snav-h" aria-hidden="true">You</p>
@@ -37,17 +37,17 @@
 <p>Enter the provider&#39;s issuer, the client ID and the client secret below, and the one identity (the provider&#39;s own subject for you) that may sign in. Nothing can sign in until the provider has been tested and turned on.</p>
 </div>
 <div class="card" id="si-settings">
-<h2>The provider's settings</h2>
-<p class="label">The issuer, the client ID and the client secret of the provider, and the one identity (its subject) that may sign in. The client secret is written once and is never shown again, here or anywhere. Saving needs a code from a shell, like turning the sign-in on, and it makes the provider draft: it has to be tested again.</p>
+<h2>The provider&#39;s settings</h2>
+<details class="rest"><summary>How saving works</summary><p class="label">The issuer, the client ID and the client secret of the provider, and the one identity (its subject) that may sign in. The client secret is written once and is never shown again, here or anywhere. Saving needs a code from a shell, like turning the sign-in on, and it makes the provider draft: it has to be tested again.</p>
 <p class="label">The issuer must be an https address of the form https://host or https://host/path (no query, no fragment, no trailing slash) whose host is a public address: a private, loopback or link-local address, and a name that resolves to one, is refused. The console follows no redirect when it calls the provider.</p>
-<p class="label">The console reads the settings when it starts: after saving, restart the console. Until then it keeps the settings it started with, and the provider is draft.</p>
+<p class="label">The console reads the settings when it starts: after saving, restart the console. Until then it keeps the settings it started with, and the provider is draft.</p></details>
 <form id="si-settings-form" class="pform" action="/login/settings" method="post">
 <fieldset>
 <legend>Save the settings</legend>
 <div class="field"><label for="si-issuer">Issuer</label><input id="si-issuer" type="url" autocomplete="off" spellcheck="false" maxlength="256" class="input"></div>
 <div class="field"><label for="si-client">Client ID</label><input id="si-client" type="text" autocomplete="off" spellcheck="false" maxlength="128" class="input"></div>
 <div class="field"><label for="si-secret">Client secret</label><input id="si-secret" type="password" autocomplete="new-password" spellcheck="false" maxlength="256" class="input"></div>
-<div class="field"><label for="si-sub">Your subject at the provider (its <code>sub</code>: your user's ID there, not the e-mail; in Keycloak: Users, your user, ID)</label><input id="si-sub" type="text" autocomplete="off" spellcheck="false" maxlength="255" class="input"></div>
+<div class="field"><label for="si-sub">Your subject at the provider (its <code>sub</code>: your user&#39;s ID there, not the e-mail; in Keycloak: Users, your user, ID)</label><input id="si-sub" type="text" autocomplete="off" spellcheck="false" maxlength="255" class="input"></div>
 <div class="field"><label for="si-name">A name for it (optional)</label><input id="si-name" type="text" autocomplete="off" spellcheck="false" maxlength="39" class="input"></div>
 <p class="label">Turning the sign-in on, linking another one, or saving the provider&#39;s settings is the act of a person at the host. In a shell on the host, as the service user, run the command below: it prints a code that works once, for ten minutes. This is why: the page is reached through the GitHub sign-in or through the provider itself, and neither proves that a person with a shell is at the other end.</p>
 <p><code class="cmd">cirak console login code</code></p>

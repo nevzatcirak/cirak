@@ -798,6 +798,10 @@ const projectsPrefix = "/projects/"
 
 const tmplProject = "/projects/{name}"
 
+// tmplProjectRemove is the page that takes a project off the list (PROJECT-REMOVE, FIX-REMOVE-PAGE #2949): GET /projects/{name}/remove. The same string is the POST template of the removal
+// itself (tmplRemove); reads and writes have separate tables (access.ReadRows and WriteRows), and the row of this page is the removal's own.
+const tmplProjectRemove = "/projects/{name}/remove"
+
 // tmplProjectAgent is the page of one agent (CONSOLE-S4): GET /projects/{name}/{workspace}/{agent}.
 const tmplProjectAgent = "/projects/{name}/{workspace}/{agent}"
 
@@ -816,6 +820,9 @@ var projectWriteWords = map[string]bool{"onboard": true, "limits": true, "publis
 // matchProjectPath accepts "<name>" with the project name in its closed shape, or "<name>/<workspace>/<agent>" (CONSOLE-S4: the page of one agent) with each part in its closed shape. The upstream
 // path is built from it.
 func matchProjectPath(rest string) (string, string, string, bool) {
+	if name, ok := strings.CutSuffix(rest, "/remove"); ok && projects.ValidName(name) == nil {
+		return projectsPrefix + rest, tmplProjectRemove, "", true
+	}
 	if parts := strings.Split(rest, "/"); len(parts) == 5 && parts[3] == "changes" && projectLinesIndex.MatchString(parts[4]) {
 		if projects.ValidName(parts[0]) != nil || projectWriteWords[parts[1]] || !projectAgentSegment.MatchString(parts[1]) || !projectAgentSegment.MatchString(parts[2]) {
 			return "", "", "", false

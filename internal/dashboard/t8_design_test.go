@@ -54,7 +54,7 @@ func TestTheTranscriptPageDrawsTheRunStripWhenRunsExist(t *testing.T) {
 	}
 	// no run, no strip
 	empty := t8Get(t, TranscriptModel{State: TranscriptEmpty}, "/session/claudecode/"+t8UUID+"/transcript")
-	if strings.Contains(empty, `class="run-strip"`) || strings.Contains(empty, `<svg`) {
+	if strings.Contains(empty, `class="run-strip"`) || strings.Contains(noHeader(empty), `<svg`) {
 		t.Error("an empty session draws a strip")
 	}
 }

@@ -30,22 +30,25 @@ type topBadge struct {
 }
 
 // expiryBadge turns the token's expiry into the badge text.
-func expiryBadge(now, expires time.Time) topBadge {
+func expiryBadge(now, expires time.Time) topBadge { return expiryBadgeIn(i18n.EN, now, expires) }
+
+// expiryBadgeIn is expiryBadge with the short words ("3 days left") in the language l; the long text and its title stay English until the header is converted.
+func expiryBadgeIn(l i18n.Lang, now, expires time.Time) topBadge {
 	left := expires.Sub(now)
 	// Soon: it expires within a week or already has. On a phone only such a token stays in the top row; the rest waits in the menu.
 	b := topBadge{Title: "Connector token expiry " + fmtTime(expires), Soon: left < 7*24*time.Hour}
 	switch {
 	case left <= 0:
-		b.Text, b.Class, b.Left = "Token expired", chipClass("error"), "Expired"
+		b.Text, b.Class, b.Left = "Token expired", chipClass("error"), l.T("tok.expired")
 	case left < time.Hour:
 		m := int((left + time.Minute - 1) / time.Minute)
-		b.Text, b.Class, b.Left = "Token expires in "+strconv.Itoa(m)+" min", chipClass("warn"), plural(m, "minute", "minutes")+" left"
+		b.Text, b.Class, b.Left = "Token expires in "+strconv.Itoa(m)+" min", chipClass("warn"), l.N("tok.minutes", m)
 	default:
 		b.Text, b.Class = "Token expires in "+tokenLeft(left), chipClass("neutral")
 		if left >= 48*time.Hour {
-			b.Left = plural(int(left/(24*time.Hour)), "day", "days") + " left"
+			b.Left = l.N("tok.days", int(left/(24*time.Hour)))
 		} else {
-			b.Left = plural(int(left/time.Hour), "hour", "hours") + " left"
+			b.Left = l.N("tok.hours", int(left/time.Hour))
 		}
 	}
 	return b
@@ -89,6 +92,9 @@ func (d *dash) health(ctx context.Context) (Health, error) {
 func (d *dash) decorate(ctx context.Context, p *page) {
 	tb := d.topBarFor(ctx, p.Active)
 	p.Initials = tb.Initials
+	if !p.waitsExact {
+		p.Waits = tb.Waits // Home sets its own, exact, count: every other page uses the cached one
+	}
 	p.TopLabel, p.Operator, p.TopBadge, p.Profiles, p.Workspaces, p.Projects, p.Signin = tb.TopLabel, tb.Operator, tb.TopBadge, tb.Profiles, tb.Workspaces, tb.Projects, tb.Signin
 	p.DiskBadge = tb.DiskBadge
 	p.Lang = tb.Lang
@@ -107,6 +113,8 @@ type topBar struct {
 	TopLabel string
 	Operator string
 	Initials string
+	// Waits is how many sessions wait for the person's yes (PHONE-BAR): see waitsCache. Home's own page says its own, exact, figure.
+	Waits    int
 	TopBadge *topBadge
 	// DiskBadge is the chip that says the disk holding the workspaces is too full for agents (START-SPACE, task #2505); nil when it is not, or when nothing says so.
 	DiskBadge *topBadge
@@ -150,8 +158,9 @@ func (d *dash) topBarIn(ctx context.Context, active, current string) topBar {
 func (d *dash) topBarFor(ctx context.Context, active string) topBar {
 	tb := topBar{Active: active, TopLabel: d.label, Operator: operatorFrom(ctx), Initials: initialsOf(operatorFrom(ctx)), Profiles: d.profiles != nil, Workspaces: d.workspaces != nil, Projects: d.projects != nil, Signin: d.signin != nil && d.signin.InMenu(), Lang: langFrom(ctx)}
 	tb.DiskBadge = d.diskBadge()
+	tb.Waits = d.waitsFor(ctx)
 	if h, err := d.health(ctx); err == nil && h.TokenExpires != nil {
-		b := expiryBadge(d.now().UTC(), *h.TokenExpires)
+		b := expiryBadgeIn(langFrom(ctx), d.now().UTC(), *h.TokenExpires)
 		tb.TopBadge = &b
 	}
 	return tb
@@ -485,52 +494,60 @@ var harnessNames = map[string]string{"opencode": "OpenCode", "claudecode": "Clau
 // buildHealthRows turns the Source's Health, the instance label and the audit feed into the rows of the page. A field
 // the Source does not know is left out, never defaulted (A1.8): the build row is the one exception, which says
 // "unknown" because the ADR says so.
-func buildHealthRows(h Health, label string, audit AuditSource, notices ...DataNotice) []healthRow {
+func buildHealthRows(l i18n.Lang, h Health, label string, audit AuditSource, notices ...DataNotice) []healthRow {
 	var rows []healthRow
-	text := func(l, v string) { rows = append(rows, healthRow{Label: l, Parts: []part{textPart(v)}}) }
+	text := func(lab, v string) { rows = append(rows, healthRow{Label: lab, Parts: []part{textPart(v)}}) }
+	// a chip says its word in the page's language: the catalogue's "chip.<raw>", the chip's own label for a raw value the catalogue does not know
+	say := func(c chip) chip {
+		if _, ok := i18n.Raw(l, "chip."+c.Raw); ok {
+			c.Label = l.T("chip." + c.Raw)
+		}
+		return c
+	}
 	if label != "" {
-		rows = append(rows, healthRow{Label: "Instance", Parts: []part{textPart(label)}})
+		rows = append(rows, healthRow{Label: l.T("health.instance"), Parts: []part{textPart(label)}})
 	}
 	version := truncRunes(h.Version, 64)
 	if version == "" {
-		version = "unknown"
+		version = l.T("health.unknown")
 	}
-	text("Version", version)
+	text(l.T("health.version"), version)
 	if h.Build != "" { // the whole VCS revision (40 hex characters), bounded (#576 P3-5)
-		rows = append(rows, healthRow{Label: "Build", Parts: []part{codePart(truncRunes(h.Build, 64))}})
+		rows = append(rows, healthRow{Label: l.T("health.build"), Parts: []part{codePart(truncRunes(h.Build, 64))}})
 	} else {
-		text("Build", "unknown")
+		text(l.T("health.build"), l.T("health.unknown"))
 	}
 	if h.TokenExpires != nil {
-		rows = append(rows, healthRow{Label: "Connector token expires", Parts: []part{absTimePart(*h.TokenExpires)}})
+		rows = append(rows, healthRow{Label: l.T("health.token"), Parts: []part{absTimePart(*h.TokenExpires)}})
 	}
 	for _, f := range h.Features {
-		rows = append(rows, healthRow{Label: truncRunes(f.Name, 40), Parts: []part{chipPart(onOff[f.On])}})
+		rows = append(rows, healthRow{Label: truncRunes(f.Name, 40), Parts: []part{chipPart(say(onOff[f.On]))}})
 	}
 	for _, r := range h.Reach {
 		c, ok := reachChips[r.State]
 		if !ok {
 			c = unknownChip
 		}
+		c = say(c)
 		name := harnessNames[r.Harness]
 		if name == "" {
-			name = "Other harness"
+			name = l.T("health.otherharness")
 		}
 		parts := []part{chipPart(c)}
 		if !r.At.IsZero() {
-			parts = append(parts, textPart(", last session-list read "), timePart(r.At))
+			parts = append(parts, textPart(l.T("health.lastread")), timePart(r.At))
 		}
-		rows = append(rows, healthRow{Label: name + " reachability", Parts: parts})
+		rows = append(rows, healthRow{Label: l.T("health.reach", name), Parts: parts})
 	}
 	for _, n := range notices {
 		tone := noticeTones[n.Level]
 		rows = append(rows, healthRow{Label: truncRunes(n.Label, 40), Parts: []part{
-			chipPart(chip{Label: noticeLabels[n.Level], Tone: tone, Raw: n.Level}), textPart(" " + truncRunes(n.Text, 200))}})
+			chipPart(say(chip{Label: noticeLabels[n.Level], Tone: tone, Raw: n.Level})), textPart(" " + truncRunes(n.Text, 200))}})
 	}
 	if audit == nil {
-		rows = append(rows, healthRow{Label: "Audit feed", Parts: []part{chipPart(onOff[false])}})
+		rows = append(rows, healthRow{Label: l.T("health.audit"), Parts: []part{chipPart(say(onOff[false]))}})
 	} else {
-		rows = append(rows, healthRow{Label: "Audit feed", Parts: []part{chipPart(onOff[true]), textPart(fmt.Sprintf(", %d of %d entries", len(audit.Entries()), AuditRingSize))}})
+		rows = append(rows, healthRow{Label: l.T("health.audit"), Parts: []part{chipPart(say(onOff[true])), textPart(l.T("health.audit.n", len(audit.Entries()), AuditRingSize))}})
 	}
 	return rows
 }
@@ -546,28 +563,29 @@ func (d *dash) notices() []DataNotice {
 func (d *dash) healthHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		p := page{Title: "About and health - Cirak", Active: "health", HealthPage: true}
+		l := langFrom(ctx)
+		p := page{Title: l.T("health.pagetitle"), Active: "health", HealthPage: true}
 		p.RefreshHref = "/health"
 		if _, none := d.src.(NullSource); none {
-			p.State = &stateBlock{Class: "state", Heading: "No data source", Text: "No data source is connected."}
+			p.State = &stateBlock{Class: "state", Heading: l.T("health.nosource.h"), Text: l.T("health.nosource")}
 			d.render(ctx, w, http.StatusOK, p)
 			return
 		}
 		h, err := d.health(ctx)
 		if err != nil {
-			p.State = &stateBlock{Class: "state state--error", Heading: "Data source unavailable",
-				Text: "The Bridge could not read its own state just now. Nothing was changed. Try again in a few seconds.", LinkHref: p.RefreshHref, LinkText: "Try again"}
+			p.State = &stateBlock{Class: "state state--error", Heading: l.T("health.unavail.h"),
+				Text: l.T("health.unavail"), LinkHref: p.RefreshHref, LinkText: l.T("health.retry")}
 			d.unavailablePage(ctx, w, p)
 			return
 		}
 		now := d.now().UTC()
-		p.HealthRows = buildHealthRows(h, d.label, d.audit, d.notices()...)
+		p.HealthRows = buildHealthRows(langFrom(ctx), h, d.label, d.audit, d.notices()...)
 		for i := range p.HealthRows {
 			for j := range p.HealthRows[i].Parts {
 				stampPart(&p.HealthRows[i].Parts[j], now)
 			}
 		}
-		p.StatusISO, p.StatusAbs, p.StatusRel = isoTime(now), fmtTime(now), relTime(now, now)
+		p.StatusISO, p.StatusAbs, p.StatusRel = isoTime(now), fmtTime(now), l.T("time.ago.s", 0)
 		d.render(ctx, w, http.StatusOK, p)
 	})
 }
@@ -588,13 +606,13 @@ func (d *dash) buildHealth(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	m.Connected = true
-	m.Rows = buildHealthRows(h, d.label, d.audit, d.notices()...)
+	m.Rows = buildHealthRows(langFrom(ctx), h, d.label, d.audit, d.notices()...)
 	return json.Marshal(m)
 }
 
 func (d *dash) healthJSONHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		m, err := d.model(r.Context(), "state\x00health", d.buildHealth)
+		m, err := d.model(r.Context(), "state\x00health\x00"+string(langFrom(r.Context())), d.buildHealth)
 		if err != nil {
 			writeJSONError(w, err)
 			return

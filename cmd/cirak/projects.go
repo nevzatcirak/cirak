@@ -31,6 +31,8 @@ type projectsWiring struct {
 	cloneKey *projects.CloneKey
 	// cloneKeyView reads the state of the key in every process (it writes nothing); the page of Settings, GitHub shows it.
 	cloneKeyView *projects.CloneKey
+	// room is the room of the workspaces (ROOM, D222), set by wireProjectBindings before apply; nil: the projects tools carry no room.
+	room mcp.RoomSource
 }
 
 // onboardRoot reports whether the lifecycle configuration grants the mode onboard on exactly projects.clone_root (ADR-033 section 6: the clone root IS a
@@ -154,6 +156,9 @@ func (w *projectsWiring) apply(s *mcp.Server, sessions bool, claudeRootReady fun
 	// Instructions (ADR-033 S4): the words on get_session / get_repository, and the first-execution preamble of a trust_instructions project; only the
 	// registry's writer process records the flag, so a process that is not the writer never sends the preamble.
 	s.Projects = &mcp.ProjectsConfig{Registry: w.reg, Max: w.cfg.MaxProjects, Instructions: w.reg}
+	if w.room != nil {
+		s.Projects.Room = w.room
+	}
 	if w.onboard != nil {
 		s.Projects.Onboarder = w.onboard // only a non-nil service: a nil *Service in the interface would register a tool that panics
 		w.onboard.OnFinish(s.AuditOnboardResult)
