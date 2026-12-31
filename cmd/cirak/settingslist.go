@@ -26,8 +26,8 @@ func settingsListSource() dashboard.SettingsListSource {
 		var out []dashboard.SettingsRow
 		for _, r := range settingsChanger.List() {
 			row := dashboard.SettingsRow{Key: r.Key, Value: r.Value, Source: r.Source, State: r.State}
-			if k, ok := settingsKeyOf(r.Key); ok && !k.Secret {
-				row.Default = k.Default // "Not set" says what then applies (LIVE-EYES-31 item 5)
+			if k, ok := settingsKeyOf(r.Key); ok {
+				row.Default = settingsDefaultOf(k) // "Not set" says what then applies (LIVE-EYES-31 item 5)
 			}
 			if k, ok := settingsKeyOf(r.Key); ok && !k.Secret && !k.URL && settingsChanger.Eff != nil { // SETTINGS-S5: the Change's field starts with the whole value (the list shows it cut)
 				row.Kind = settingsKinds[k.Kind]
@@ -42,6 +42,14 @@ func settingsListSource() dashboard.SettingsListSource {
 		}
 		return out
 	})
+}
+
+// settingsDefaultOf is what the list may say applies to a key that is not set: the key's documented default, and never anything for a secret (FIX-3052, #3060: a secret is only ever shown as set or unset).
+func settingsDefaultOf(k config.Key) string {
+	if k.Secret {
+		return ""
+	}
+	return k.Default
 }
 
 // settingsWriteOn is set once the settings socket is open (SETTINGS-S5): only then does the page offer a Change.
