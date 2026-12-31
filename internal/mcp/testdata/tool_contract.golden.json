@@ -239,6 +239,25 @@
             "directory": {
               "type": "string"
             },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "max_minutes": {
+                  "type": "integer"
+                },
+                "max_turns": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "max_turns",
+                "max_minutes"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
             "profile": {
               "type": "string"
             },
@@ -616,6 +635,25 @@
                       "object"
                     ]
                   },
+                  "limits": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "max_minutes": {
+                        "type": "integer"
+                      },
+                      "max_turns": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "max_turns",
+                      "max_minutes"
+                    ],
+                    "type": [
+                      "null",
+                      "object"
+                    ]
+                  },
                   "native_id": {
                     "type": "string"
                   },
@@ -957,6 +995,25 @@
                 },
                 "left_processes": {
                   "type": "integer"
+                },
+                "limits": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max_minutes": {
+                      "type": "integer"
+                    },
+                    "max_turns": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "max_turns",
+                    "max_minutes"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
                 },
                 "liveness": {
                   "additionalProperties": false,
@@ -1725,6 +1782,25 @@
             "left_processes": {
               "type": "integer"
             },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "max_minutes": {
+                  "type": "integer"
+                },
+                "max_turns": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "max_turns",
+                "max_minutes"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
             "liveness": {
               "additionalProperties": false,
               "properties": {
@@ -2224,6 +2300,25 @@
                 "interrupt": {
                   "type": "string"
                 },
+                "limits": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max_minutes": {
+                      "type": "integer"
+                    },
+                    "max_turns": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "max_turns",
+                    "max_minutes"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
+                },
                 "models": {
                   "items": {
                     "type": "string"
@@ -2625,6 +2720,25 @@
                 "object"
               ]
             },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "max_minutes": {
+                  "type": "integer"
+                },
+                "max_turns": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "max_turns",
+                "max_minutes"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
             "native_id": {
               "type": "string"
             },
@@ -2930,6 +3044,25 @@
             },
             "left_processes": {
               "type": "integer"
+            },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "max_minutes": {
+                  "type": "integer"
+                },
+                "max_turns": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "max_turns",
+                "max_minutes"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
             },
             "liveness": {
               "additionalProperties": false,
@@ -3921,6 +4054,25 @@
                       "object"
                     ]
                   },
+                  "limits": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "max_minutes": {
+                        "type": "integer"
+                      },
+                      "max_turns": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "max_turns",
+                      "max_minutes"
+                    ],
+                    "type": [
+                      "null",
+                      "object"
+                    ]
+                  },
                   "native_id": {
                     "type": "string"
                   },
@@ -4883,6 +5035,14 @@
           "minLength": 8,
           "type": "string"
         },
+        "max_minutes": {
+          "description": "claudecode: only; at most this many minutes for this one prompt, never above the session's own limit that get_session tells; omitted uses the session's limit",
+          "type": "integer"
+        },
+        "max_turns": {
+          "description": "claudecode: only; at most this many turns for this one prompt, never above the session's own limit that get_session tells; omitted uses the session's limit",
+          "type": "integer"
+        },
         "model": {
           "anyOf": [
             {
@@ -4971,6 +5131,25 @@
             },
             "left_processes": {
               "type": "integer"
+            },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "max_minutes": {
+                  "type": "integer"
+                },
+                "max_turns": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "max_turns",
+                "max_minutes"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
             },
             "liveness": {
               "additionalProperties": false,
@@ -5512,6 +5691,25 @@
                 },
                 "left_processes": {
                   "type": "integer"
+                },
+                "limits": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max_minutes": {
+                      "type": "integer"
+                    },
+                    "max_turns": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "max_turns",
+                    "max_minutes"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
                 },
                 "liveness": {
                   "additionalProperties": false,
