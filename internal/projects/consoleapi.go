@@ -30,10 +30,13 @@ const (
 	routeOnboard  = "/projects/{name}/onboard"
 	// routeLimits (LIMITS-1, ADR-022 A2 section 5.1) sets one project's limits: the operator's, from the console, never Chat's.
 	routeLimits = "/projects/{name}/limits"
+	// routeRemove (PROJECT-REMOVE, D219 (8)) takes one project off the list: the owner's, from the console, never Chat's.
+	routeRemove = "/projects/{name}/remove"
 
 	eventRegister = "project_register"
 	eventOnboard  = "project_onboard"
 	eventLimits   = "project_limits"
+	eventRemove   = "project_remove"
 	eventOther    = "project_console"
 
 	// consoleRecordMax bounds the register idempotency records (in memory, like the onboarding service's: a restart forgets them).
@@ -42,7 +45,7 @@ const (
 
 // ConsoleTemplates lists the route templates the handler serves, in a fixed order.
 func ConsoleTemplates() []string {
-	return []string{routeRegister, routeOnboard, routeLimits, routePublishToken, routePublishSwitch, routePublishProj, routePublishForget, routePublishMerge}
+	return []string{routeRegister, routeOnboard, routeLimits, routePublishToken, routePublishSwitch, routePublishProj, routePublishForget, routePublishMerge, routeCloneKey, routeRemove}
 }
 
 // ConsoleAudit is one audit record of the projects socket (ADR-033 section 2): event project_register or project_onboard, the operator login the gate
@@ -63,7 +66,9 @@ type consoleHandler struct {
 	audit  func(ConsoleAudit)
 	limits LimitsChecker
 	apply  LimitsApplier
-	pub    PublishAdmin // PUB-3: the token form and the two switches; nil means those three routes are FORBIDDEN
+	pub    PublishAdmin   // PUB-3: the token form and the two switches; nil means those three routes are FORBIDDEN
+	ck     CloneKeyAdmin  // CLONE-KEY: the key for reading private projects; nil means that route is FORBIDDEN
+	rm     ProjectRemover // PROJECT-REMOVE: nil means the route is FORBIDDEN
 
 	mu      sync.Mutex
 	records map[string]registerRecord
@@ -94,13 +99,18 @@ func NewConsoleHandlerWithLimitsApplied(reg *Registry, onb Onboarder, audit func
 
 // NewConsoleHandlerWithPublish is NewConsoleHandlerWithLimitsApplied with the three routes of publishing (PUB-3). A nil PublishAdmin (a typed nil included) leaves them FORBIDDEN `publish_disabled`.
 func NewConsoleHandlerWithPublish(reg *Registry, onb Onboarder, audit func(ConsoleAudit), limits LimitsChecker, apply LimitsApplier, pub PublishAdmin) http.Handler {
+	return NewConsoleHandlerWithKeys(reg, onb, audit, limits, apply, pub, nil)
+}
+
+// NewConsoleHandlerWithKeys is NewConsoleHandlerWithPublish with the route of the key for reading private projects (CLONE-KEY). A nil CloneKeyAdmin leaves it FORBIDDEN `clone_key_disabled`.
+func NewConsoleHandlerWithKeys(reg *Registry, onb Onboarder, audit func(ConsoleAudit), limits LimitsChecker, apply LimitsApplier, pub PublishAdmin, ck CloneKeyAdmin) http.Handler {
 	if audit == nil {
 		audit = slogConsoleAudit
 	}
 	if o, ok := onb.(*Service); ok && o == nil {
 		onb = nil // a typed nil pointer is not "enabled"
 	}
-	return &consoleHandler{reg: reg, onb: onb, audit: audit, limits: limits, apply: apply, pub: pub, records: map[string]registerRecord{}}
+	return &consoleHandler{reg: reg, onb: onb, audit: audit, limits: limits, apply: apply, pub: pub, ck: ck, records: map[string]registerRecord{}}
 }
 
 func slogConsoleAudit(a ConsoleAudit) {
@@ -160,6 +170,9 @@ func match(p string) (matched, bool) {
 	if p == "/projects" {
 		return matched{route: routeRegister, event: eventRegister}, true
 	}
+	if p == routeCloneKey {
+		return matched{route: routeCloneKey, event: eventCloneKey}, true
+	}
 	if p == routePublishToken {
 		return matched{route: routePublishToken, event: eventPublishToken}, true
 	}
@@ -169,6 +182,9 @@ func match(p string) (matched, bool) {
 	if rest, ok := strings.CutPrefix(p, "/projects/"); ok {
 		if name, ok := strings.CutSuffix(rest, "/onboard"); ok && ValidName(name) == nil {
 			return matched{route: routeOnboard, event: eventOnboard, name: name}, true
+		}
+		if name, ok := strings.CutSuffix(rest, "/remove"); ok && ValidName(name) == nil {
+			return matched{route: routeRemove, event: eventRemove, name: name}, true
 		}
 		if name, ok := strings.CutSuffix(rest, "/limits"); ok && ValidName(name) == nil {
 			return matched{route: routeLimits, event: eventLimits, name: name}, true
@@ -230,7 +246,14 @@ func (h *consoleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.setLimits(w, a, m.name, raw)
 		return
 	}
+	if m.route == routeRemove {
+		h.removeProject(r.Context(), w, a, m.name, raw)
+		return
+	}
 	switch m.route {
+	case routeCloneKey:
+		h.cloneKey(w, a, raw)
+		return
 	case routePublishToken:
 		h.publishToken(w, a, raw)
 		return

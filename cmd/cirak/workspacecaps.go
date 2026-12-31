@@ -31,6 +31,10 @@ type (
 	agentRunner interface {
 		AgentRunning(id workspace.ID, dir string) bool
 	}
+	// roomer is a workspace's memory limit and agents at once, for list_catalog (MEMORY-GATE, D224 (4))
+	roomer interface {
+		RoomOf(ctx context.Context, id workspace.ID) (memMiB, runs int, ok bool)
+	}
 	// agentLiner is the agent's own copy of a file, read in its container (CHANGED-LINES-2, merged from main in task #2618)
 	agentLiner interface {
 		AgentLines(ctx context.Context, id workspace.ID, dir, path string) docker.LinesOut

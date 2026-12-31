@@ -282,6 +282,9 @@ func TestRetryWithANewKeyNeedsTheDestinationRemovedByHand(t *testing.T) {
 		if err := os.MkdirAll(destOf(spec), 0o755); err != nil { // a partial directory, as a failed clone leaves
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(destOf(spec), "partial"), []byte("x"), 0o644); err != nil { // not empty: an empty one is removed by the call (CLONE-KEY)
+			t.Fatal(err)
+		}
 		return RunResult{ExitCode: 128}, nil
 	}
 	_, err := h.onboard("shyntr", "shyntr/shyntr", "key-retry-0001")

@@ -95,7 +95,7 @@ func (s helperExport) Export(ctx context.Context, id workspace.ID, emit func(wsl
 	if !ok {
 		return wslife.NotKept{}, storage
 	}
-	if dirs := p.cleanDirs(id, []string{"work", "claude", CacheDirName}); len(dirs) != 3 {
+	if !p.pinnedForRead(id, []string{"work", "claude"}, []string{CacheDirName}) {
 		return wslife.NotKept{}, refuseOwnership()
 	}
 	user, err := p.imageUserFor(ctx, id)
@@ -130,6 +130,12 @@ func (s helperExport) Export(ctx context.Context, id workspace.ID, emit func(wsl
 		return wslife.NotKept{}, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonExportUnverified} // the image's git cannot close what the repository names: no export, nothing removed
 	case 125:
 		return wslife.NotKept{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonWrapperOld}
+	case wsrun.ExitExportRepo: // FIX-NO-REPO-REMOVE (#2812): the part that failed, in a closed word, for the person and for the journal
+		return wslife.NotKept{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonExportRepository}
+	case wsrun.ExitExportFiles:
+		return wslife.NotKept{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonExportFiles}
+	case wsrun.ExitExportLists:
+		return wslife.NotKept{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonExportWriting}
 	default:
 		return wslife.NotKept{}, storage
 	}
@@ -137,10 +143,20 @@ func (s helperExport) Export(ctx context.Context, id workspace.ID, emit func(wsl
 	if read == nil {
 		read = readExport
 	}
-	nk, err := read(scratch, filepath.Join(p.cfg.StateDir, string(id), "claude"), s.max, emit)
+	emitFailed := false
+	nk, err := read(scratch, filepath.Join(p.cfg.StateDir, string(id), "claude"), s.max, func(it wslife.Item) error {
+		e := emit(it)
+		if e != nil && !errors.Is(e, wslife.ErrOverBound) && !errors.Is(e, context.Canceled) && !errors.Is(e, context.DeadlineExceeded) {
+			emitFailed = true
+		}
+		return e
+	})
 	if err != nil && !errors.Is(err, wslife.ErrOverBound) {
 		var we *workspace.Error
 		if !errors.As(err, &we) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			if emitFailed || errors.Is(err, errExportFile) || errors.Is(err, fs.ErrNotExist) { // what the helper left, or the artifact directory, could not be read or written
+				return wslife.NotKept{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonExportWriting}
+			}
 			return wslife.NotKept{}, storage
 		}
 	}
@@ -177,9 +193,18 @@ func readExport(scratch, claudeDir string, max int64, emit func(wslife.Item) err
 	if err != nil {
 		return wslife.NotKept{}, err
 	}
+	if nk.Layout, err = readLayout(root); err != nil {
+		return wslife.NotKept{}, err
+	}
 	prefixes, err := readRepos(root)
 	if err != nil {
 		return wslife.NotKept{}, err
+	}
+	if nk.Layout != "" { // a work tree with no repository: no repository file at all, only its files
+		if len(prefixes) != 1 || prefixes[0] != "" {
+			return wslife.NotKept{}, errExportInconsistent // a list of repositories and the word that there is none cannot both be true
+		}
+		prefixes = nil
 	}
 	for _, pre := range prefixes {
 		for _, base := range []string{wsrun.ExportBundle, wsrun.ExportDiff, wsrun.ExportUntracked, wsrun.ExportRefs} {
@@ -198,9 +223,24 @@ func readExport(scratch, claudeDir string, max int64, emit func(wslife.Item) err
 			}
 		}
 	}
+	// the files that no repository holds (all of the work tree when there is none)
+	switch f, err := openRegular(root, wsrun.ExportFiles, max); {
+	case errors.Is(err, fs.ErrNotExist):
+		if nk.Layout != "" {
+			return wslife.NotKept{}, errExportFile // a work tree with no repository always has its tar, empty or not
+		}
+	case err != nil:
+		return wslife.NotKept{}, err
+	default:
+		err = emit(wslife.Item{Name: wsrun.ExportFiles, Data: f})
+		_ = f.Close()
+		if err != nil {
+			return wslife.NotKept{}, err
+		}
+	}
 	tr, err := transcriptsTar(claudeDir, max)
 	if err != nil {
-		return wslife.NotKept{}, err
+		return wslife.NotKept{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonExportTranscripts}
 	}
 	if err := emit(wslife.Item{Name: "transcripts.tar", Data: bytes.NewReader(tr)}); err != nil {
 		return wslife.NotKept{}, err
@@ -237,6 +277,10 @@ func readRepos(root *os.Root) ([]string, error) {
 
 var exportAgentName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
+// errExportInconsistent is the helper's own contradiction (a list of repositories and the word that there are none): not a file that could not be written, so not `export_failed_writing`
+// (FIX-2815, A's P3-3 of #2826); the Bridge says the plain `export_failed`.
+var errExportInconsistent = errors.New("docker: the export's layout word and its list of repositories contradict each other")
+
 var errExportFile = errors.New("docker: an export file is not a regular file of one link within its bound")
 
 // openRegular opens name under root without following a link and checks that what it opened is a regular file of one link that is not over max.
@@ -262,6 +306,23 @@ func openRegular(root *os.Root, name string, max int64) (*os.File, error) {
 		return nil, errExportFile
 	}
 	return f, nil
+}
+
+// readLayout reads the helper's word for a work tree that holds no repository: absent is "", the one closed word is it, anything else is refused.
+func readLayout(root *os.Root) (string, error) {
+	f, err := openRegular(root, wsrun.ExportLayout, 64)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 65))
+	if err != nil || string(b) != wsrun.LayoutNoRepository+"\n" {
+		return "", errExportFile
+	}
+	return wslife.LayoutNoRepository, nil
 }
 
 func readStashes(root *os.Root) (wslife.NotKept, error) {

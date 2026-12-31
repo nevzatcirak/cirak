@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 var shape = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
@@ -165,5 +167,35 @@ func TestBareIsTheNamesAloneInTheOrderOfTheList(t *testing.T) {
 	}
 	if b != strings.Join(want, ", ") || strings.ContainsAny(b, "()\n") || len(b) > 180 {
 		t.Errorf("Bare() is %d bytes: %q", len(b), b)
+	}
+}
+
+// NAMES-WHY (D212): every name has the sentences of who the person was and why the work carries the name, in English and Turkish; the key is of the name, numbered or not.
+func TestEveryNameHasItsWhyInBothLanguages(t *testing.T) {
+	for _, c := range List {
+		if k := WhyKey(c.Name); k != "craft.why."+c.Name {
+			t.Errorf("%s: key %q", c.Name, k)
+		}
+		if k := WhyKey(c.Name + "-3"); k != "craft.why."+c.Name {
+			t.Errorf("%s-3: key %q", c.Name, k)
+		}
+		for _, l := range i18n.Languages {
+			forms, ok := i18n.Raw(l, "craft.why."+c.Name)
+			if !ok || len(forms) != 1 {
+				t.Fatalf("%s %s: no text", l, c.Name)
+			}
+			s := forms[0]
+			if n := strings.Count(s, ". "); n > 1 || !strings.HasSuffix(s, ".") || len([]rune(s)) > 260 || len([]rune(s)) < 60 {
+				t.Errorf("%s %s: %d sentence breaks, %d letters (want two short sentences): %q", l, c.Name, n, len([]rune(s)), s)
+			}
+		}
+	}
+	for _, bad := range []string{"", "demirci", "kindi-", "kindi-x", "x-2"} {
+		if k := WhyKey(bad); k != "" {
+			t.Errorf("%q has a key %q", bad, k)
+		}
+	}
+	if len(List) != 18 {
+		t.Errorf("the list has %d names: write the why of the new one (and its sources in the report)", len(List))
 	}
 }

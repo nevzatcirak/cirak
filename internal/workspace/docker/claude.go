@@ -310,6 +310,10 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 			s.p.runRelease(s.id, body.WorkingDir)
 		}
 	}()
+	// MEMORY-GATE (D224 (2)): with its slot held, the run starts only when the host's free memory (and, beside other runs, the workspace's own) can take it; refused with the numbers.
+	if err := s.p.memoryGate(ctx, s.id); err != nil {
+		return nil, err
+	}
 	// AG1: no Claude starts in a workspace without the agent's fresh "none" for the run's own directory (fail closed, before any exec of the run).
 	if _, err := s.p.agentCheck(s.id).Holders(ctx, body.WorkingDir); err != nil {
 		return nil, refusedBeforeExec(holderRefusal(err))

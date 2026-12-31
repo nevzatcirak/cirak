@@ -33,6 +33,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // Header names the gate reads or writes.
@@ -44,6 +45,13 @@ const (
 	HeaderEmail = "X-Auth-Request-Email"
 	// HeaderOperator is the one header the gate sends upstream, for display only.
 	HeaderOperator = "X-Cirak-Operator"
+	// HeaderLang (LANG-1, D205) is the language of the page, "en" or "tr": the gate alone sees the cookie and Accept-Language, which the allowlist does not forward, so it reads them,
+	// chooses from the closed list (internal/i18n) and sends the one word. A value the client sends under this name is dropped with every other header.
+	HeaderLang = "X-Cirak-Lang"
+	// LangCookie is the cookie that holds a person's language ("en" or "tr", nothing else).
+	LangCookie = "cirak_lang"
+	// LangPath is the one route that sets it (LANG-1b, D209): a plain form of the account page, no script.
+	LangPath = "/account/language"
 )
 
 const (
@@ -349,7 +357,29 @@ func rewriteRequest(pr *httputil.ProxyRequest) {
 		}
 	}
 	hdr.Set(HeaderOperator, t.operator)
+	hdr.Set(HeaderLang, string(chooseLang(pr.In)))
 	out.Header = hdr
+}
+
+// chooseLang is the language of a request: its one language cookie, else its one Accept-Language, else English (the person's own setting has no store yet: DQ-LANG-1). More than one
+// cookie of the name, or more than one Accept-Language header, is read as none: a request that is not one browser's gives English.
+func chooseLang(r *http.Request) i18n.Lang {
+	cookie := ""
+	n := 0
+	for _, c := range r.Cookies() {
+		if c.Name == LangCookie {
+			n++
+			cookie = c.Value
+		}
+	}
+	if n != 1 {
+		cookie = ""
+	}
+	al := ""
+	if v := headerValues(r.Header, "Accept-Language"); len(v) == 1 {
+		al = v[0]
+	}
+	return i18n.Choose("", cookie, al)
 }
 
 // headerValues returns every value of the header name, whatever the case of the map key: a server canonicalises keys,
@@ -369,6 +399,9 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	setSecurityHeaders(w.Header())
 	peer := peerOf(r)
 	onCode := g.code != nil && g.code.hosts[strings.ToLower(r.Host)]
+	if !onCode && g.serveLoginPage(w, r, peer) { // LOGIN-PAGE: /login and its style sheet, before every other
+		return
+	}
 	if !onCode && g.pw != nil && g.servePassword(w, r, peer) { // FIRST-LOGIN: its own routes, before every other
 		return
 	}
@@ -390,6 +423,10 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if onCode { // the code host serves the code surface and nothing else
 		g.serveCode(w, r, peer)
+		return
+	}
+	if r.Method == http.MethodPost && r.URL.Path == LangPath { // LANG-1b: the gate's own, with or without the write surface: it holds a cookie of the browser and nothing upstream
+		g.serveLang(w, r, peer)
 		return
 	}
 	if g.writeOn() && r.Method == http.MethodPost {
@@ -428,7 +465,12 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	op, via, reason := g.authenticate(r)
 	if reason != "" && g.pwWants(r) && (reason == "secret" || reason == "identity") {
 		g.journal(Access{Route: t.template, Outcome: "refused", Reason: reason})
-		http.Redirect(w, r, pwPath, http.StatusSeeOther)
+		http.Redirect(w, r, withReturn(pwPath, r.URL.Path), http.StatusSeeOther)
+		return
+	}
+	if reason != "" && g.oidc != nil && g.oidc.signIn() && navigates(r) && (reason == "secret" || reason == "identity") { // LOGIN-PAGE: a browser that asks for a page and is not signed in is sent to the sign-in page
+		g.journal(Access{Route: t.template, Outcome: "refused", Reason: reason})
+		http.Redirect(w, r, withReturn(pagePath, r.URL.Path), http.StatusSeeOther)
 		return
 	}
 	if reason != "" {
@@ -441,6 +483,9 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.journal(Access{Operator: t.operator, Route: t.template, Outcome: "allowed", SessionID: t.session, Via: via})
+	if t.template == tmplArchivedDownload { // ARCHIVE-DOWNLOAD: the server's 60 second write deadline is for pages; one archive may take longer (it is bounded by artifact_max_bytes)
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(archivedDownloadWrite))
+	}
 	g.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), targetKey{}, t)))
 }
 
@@ -721,6 +766,7 @@ var prefixMatchers = map[string]func(string) (string, string, string, bool){
 	workspacesPrefix:      matchWorkspacePath,
 	projectsPrefix:        matchProjectPath,
 	machinesPrefix:        matchMachinePath,
+	archivedPrefix:        matchArchivedPath,
 }
 
 // projectsPrefix is the dashboard's project route (LIMITS-FORM); its page is GET /projects/{name} (the list is the exact route /projects). The write is the separate POST template
@@ -778,6 +824,34 @@ func matchWorkspacePath(rest string) (string, string, string, bool) {
 		return "", "", "", false
 	}
 	return workspacesPrefix + rest, tmplWorkspace, "", true
+}
+
+// archivedPrefix is the dashboard's archived-agent route (ARCHIVE-DOWNLOAD, D213): GET /archived/{id} and GET /archived/{id}/download (the list is the exact route /archived). Read-only.
+// archivedDownloadWrite is how long the gate lets one archive download be written.
+const archivedDownloadWrite = 15 * time.Minute
+
+const archivedPrefix = "/archived/"
+
+const (
+	tmplArchived         = "/archived/{id}"
+	tmplArchivedDownload = "/archived/{id}/download"
+)
+
+var archivedIDPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
+
+// matchArchivedPath accepts exactly "<id>" or "<id>/download" with the id in its closed shape (12 lower-case hex digits). The upstream path is built from it.
+func matchArchivedPath(rest string) (string, string, string, bool) {
+	id, tail, more := strings.Cut(rest, "/")
+	if !archivedIDPattern.MatchString(id) {
+		return "", "", "", false
+	}
+	switch {
+	case !more:
+		return archivedPrefix + id, tmplArchived, "", true
+	case tail == "download":
+		return archivedPrefix + id + "/download", tmplArchivedDownload, "", true
+	}
+	return "", "", "", false
 }
 
 // machinesPrefix is the dashboard's machine route (CONSOLE-MACHINES); its page is GET /machines/{id} (the list is the exact route /machines). Read-only: no POST template exists yet.

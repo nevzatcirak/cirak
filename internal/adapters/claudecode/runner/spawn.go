@@ -95,7 +95,11 @@ const WorkBodySentence = "This workspace's container is not the one Cirak makes 
 
 // RunsFullSentence is what a person is told when a run is refused with `workspace_runs_full` (SHARE-1, ADR-022 A2 2.5): the limit, and the two ways out. There is no queue (DQ-3).
 func RunsFullSentence(limit int) string {
-	return "The workspace already runs " + strconv.Itoa(limit) + " agents at once, its limit; try again when one has finished, or split the project's agents over two workspaces."
+	agents := " agents"
+	if limit == 1 {
+		agents = " agent"
+	}
+	return "The workspace already runs " + strconv.Itoa(limit) + agents + " at once, its limit; try again when one has finished, or split the project's agents over two workspaces."
 }
 
 // StartRefusalLimit is optional on a StartRefusal: the limit a workspace_runs_full refusal was made against.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ type run struct {
 	e                    *Executor
 	id, session, uuid    string
 	root                 string
+	jobTurns, jobMinutes int                  // RUN-LIMITS: the limits named for this one job (zero: the session's own), only ever lower
 	model                string               // the effective per-run model (ADR-030 S3), "" when none is configured
 	transcript           string               // single-user mode: the admitted transcript path (the --resume value)
 	adm                  *claudecode.Admitted // single-user root admission: the resolved directory, transcript and chain
@@ -219,11 +221,15 @@ func (r *run) sync() {
 	x := &r.view
 	x.Liveness, x.UnavailableSince, x.RetryAttemptSince = nil, nil, nil
 	x.State, x.Updated = v.State, now
+	r.limitStop(x, v)
 	switch v.State {
 	case "completed", "interrupted":
 		x.Ended = &now
 	case "failed":
 		x.Error = v.Code + ": " + v.Detail
+		if x.StopReason != "" {
+			x.Error = v.Code + ": " + r.limitSentence(x.StopReason)
+		}
 		if v.Detail == "spawn_failed" && r.startRefusal != "" { // the Spawner refused before any exec with a closed word: the person is told which (HOTFIX-HOLDER FIX-1945)
 			if t := StartRefusalTextDetail(r.startRefusal, r.startLimit, r.startDetail); t != "" {
 				x.Error += ": " + t
@@ -243,6 +249,9 @@ func (r *run) sync() {
 			reason = "UNKNOWN_OUTCOME"
 		}
 		x.Unresolved = &execution.Unresolved{Reason: reason, Since: now}
+		if x.StopReason == "limit_time" {
+			x.Error = r.limitSentence(x.StopReason)
+		}
 		if v.InitDetail != "" {
 			// which init checks failed, as closed words and counts (R3-LIVE #809): the existing error field, so the tool contract is unchanged
 			x.Error = r.initRefusalError(reason, v)
@@ -396,7 +405,11 @@ func (r *run) attach(c Child) {
 	runMax := r.runMax
 	if runMax <= 0 {
 		runMax = r.e.cfg.RunMax
+		if r.ctr != nil && r.ctr.Works() && !r.create {
+			runMax = r.e.cfg.WorkRunMax // RUN-LIMITS (D224 (1))
+		}
 	}
+	runMax = capFor(runMax, r.jobMinutes) // RUN-LIMITS: a job's own time, never more than the session's
 	r.timers = append(r.timers, time.AfterFunc(runMax, r.capFired))
 	if r.pendingInt {
 		r.pendingInt = false
@@ -651,7 +664,7 @@ func (e *Executor) buildArgv(r *run) ([]string, claudecode.EnvConfig, error) {
 	su := e.cfg.SingleUser
 	switch {
 	case su == nil:
-		argv, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
+		argv, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: r.turns(e.cfg.MaxTurns), MaxBudgetUSD: e.cfg.MaxBudgetUSD,
 			Root: r.root, Tools: e.cfg.Tools, ConfigDir: e.cfg.ConfigDir})
 		return argv, envCfg, err
 	case r.create && r.ctr != nil:
@@ -661,13 +674,14 @@ func (e *Executor) buildArgv(r *run) ([]string, claudecode.EnvConfig, error) {
 		return argv, envCfg, err
 	case r.ctr != nil && r.ctr.Works():
 		// WS-WRITE (D119): a run that may write and run commands, in a workspace whose container is the boundary
-		argv, err := claudecode.BuildContainerWorkArgv(claudecode.ContainerWorkArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
+		// RUN-LIMITS (D224 (1)): a run that works has the worker's limits, not the read-only question's
+		argv, err := claudecode.BuildContainerWorkArgv(claudecode.ContainerWorkArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: r.turns(e.cfg.WorkMaxTurns), MaxBudgetUSD: e.cfg.WorkMaxBudgetUSD,
 			Root: r.ctr.Dir, Transcript: r.ctrTranscript})
 		envCfg.SingleUser = true // no CLAUDE_CODE_SUBPROCESS_ENV_SCRUB (D123): it would make every Bash command ask for bubblewrap, which the container cannot give
 		return argv, envCfg, err
 	case r.ctr != nil:
 		// D101 item 2: a read-only resume in a workspace's container: the transcript and the settings as the container sees them
-		argv, err := claudecode.BuildContainerArgv(claudecode.ContainerArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
+		argv, err := claudecode.BuildContainerArgv(claudecode.ContainerArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: r.turns(e.cfg.MaxTurns), MaxBudgetUSD: e.cfg.MaxBudgetUSD,
 			Root: r.ctr.Dir, Tools: e.cfg.Tools, Transcript: r.ctrTranscript})
 		envCfg.SingleUser = true
 		return argv, envCfg, err
@@ -687,12 +701,12 @@ func (e *Executor) buildArgv(r *run) ([]string, claudecode.EnvConfig, error) {
 		return argv, envCfg, err
 	case r.worker != nil:
 		w := su.Worker
-		argv, err := claudecode.BuildWorkerArgv(claudecode.WorkerArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: w.MaxTurns,
+		argv, err := claudecode.BuildWorkerArgv(claudecode.WorkerArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: r.turns(w.MaxTurns),
 			MaxBudgetUSD: w.MaxBudgetUSD, Transcript: r.transcript, Run: *r.worker})
 		envCfg.Worker = claudecode.WorkerEnvOf(*r.worker)
 		return argv, envCfg, err
 	default:
-		argv, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: e.cfg.MaxTurns, MaxBudgetUSD: e.cfg.MaxBudgetUSD,
+		argv, err := claudecode.BuildArgv(claudecode.ArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: r.turns(e.cfg.MaxTurns), MaxBudgetUSD: e.cfg.MaxBudgetUSD,
 			Root: r.root, Tools: e.cfg.Tools, SingleUser: &claudecode.SingleUser{Home: su.Home, Transcript: r.transcript, Deny: su.Deny}})
 		envCfg.SingleUser = true
 		return argv, envCfg, err
@@ -828,4 +842,68 @@ func deniedIDs(ds []claudecode.Denial) []string {
 		}
 	}
 	return out
+}
+
+// limitStop sets the own word of a run that ended at a limit (RUN-LIMITS, #2773): stop_reason limit_turns, limit_budget or limit_time. The state stays what it was (failed, or unknown for
+// the wall-clock cap), so an older client that reads only the state is unchanged; a stop the Bridge itself made (concurrent_writer) keeps its word.
+func (r *run) limitStop(x *execution.Execution, v claudecode.Verdict) {
+	if x.StopReason != "" {
+		return
+	}
+	switch {
+	case v.State == "failed" && v.Code == "ERROR_MAX_TURNS":
+		x.StopReason = "limit_turns"
+	case v.State == "failed" && v.Code == "ERROR_MAX_BUDGET_USD":
+		x.StopReason = "limit_budget"
+	case v.State == "unknown" && v.Reason == "MONITOR_EXPIRED" && v.Detail == "wall_clock_cap":
+		x.StopReason = "limit_time"
+	}
+}
+
+// capFor is the wall-clock cap with a job's own minutes: the lower of the two, zero minutes meaning none named.
+func capFor(runMax time.Duration, jobMinutes int) time.Duration {
+	if j := time.Duration(jobMinutes) * time.Minute; j > 0 && j < runMax {
+		return j
+	}
+	return runMax
+}
+
+// turns is the turn limit of this run: the session's own, or the lower one named for this job.
+func (r *run) turns(def int) int {
+	if r.jobTurns > 0 && r.jobTurns < def {
+		return r.jobTurns
+	}
+	return def
+}
+
+// runLimits are the turns and the wall-clock cap this run was started with (a job's own lower limits included).
+func (r *run) runLimits() (turns int, runMax time.Duration) {
+	e := r.e
+	switch {
+	case r.worker != nil && e.cfg.SingleUser != nil && e.cfg.SingleUser.Worker != nil:
+		turns, runMax = e.cfg.SingleUser.Worker.MaxTurns, r.runMax
+	case r.ctr != nil && r.ctr.Works() && !r.create:
+		turns, runMax = e.cfg.WorkMaxTurns, e.cfg.WorkRunMax
+	default:
+		turns, runMax = e.cfg.MaxTurns, r.runMax
+		if runMax <= 0 {
+			runMax = e.cfg.RunMax
+		}
+	}
+	return r.turns(turns), capFor(runMax, r.jobMinutes)
+}
+
+// limitSentence says which limit ended the run, that its work is kept and how to go on (RUN-LIMITS item 3). It names no path and no output text.
+func (r *run) limitSentence(reason string) string {
+	turns, runMax := r.runLimits()
+	var what string
+	switch reason {
+	case "limit_turns":
+		what = "the run reached its limit of " + strconv.Itoa(turns) + " turns"
+	case "limit_budget":
+		what = "the run reached its budget limit"
+	default:
+		what = "the run reached its time limit of " + strconv.Itoa(int((runMax+time.Minute-1)/time.Minute)) + " min"
+	}
+	return what + "; its work is kept in the agent's copy; send another prompt to go on"
 }
