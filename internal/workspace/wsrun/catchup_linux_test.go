@@ -268,6 +268,21 @@ func TestCatchUpWaitsWhenAFolderOfAnAddedPathIsAFileOrALinkOfTheAgent(t *testing
 			os.MkdirAll(filepath.Join(d, "docs"), 0o755)
 			write(t, filepath.Join(d, "docs/a"), mine)
 		}, "docs/a"},
+		"link to a folder where a folder comes": {"docs/x.txt", func(t *testing.T, d string) {
+			os.MkdirAll(filepath.Join(d, "real"), 0o755)
+			write(t, filepath.Join(d, "real/keep.txt"), mine)
+			os.Symlink("real", filepath.Join(d, "docs"))
+		}, "real/keep.txt"},
+		"a folder of the agent where a file comes": {"docs", func(t *testing.T, d string) {
+			os.MkdirAll(filepath.Join(d, "docs"), 0o755)
+			write(t, filepath.Join(d, "docs/keep.txt"), mine)
+		}, "docs/keep.txt"},
+		"a folder that cannot be looked into": {"docs/x.txt", func(t *testing.T, d string) {
+			os.MkdirAll(filepath.Join(d, "docs"), 0o755)
+			write(t, filepath.Join(d, "keep.txt"), mine)
+			os.Chmod(filepath.Join(d, "docs"), 0)
+			t.Cleanup(func() { os.Chmod(filepath.Join(d, "docs"), 0o755) })
+		}, "keep.txt"},
 		"link where a folder comes": {"docs/x.txt", func(t *testing.T, d string) {
 			os.Symlink("notes.txt", filepath.Join(d, "docs"))
 			write(t, filepath.Join(d, "notes.txt"), mine)
@@ -275,7 +290,7 @@ func TestCatchUpWaitsWhenAFolderOfAnAddedPathIsAFileOrALinkOfTheAgent(t *testing
 	} {
 		r := newCatchRigAdding(t, 1, c.add)
 		d := r.dir()
-		write(t, filepath.Join(d, ".git/info/exclude"), "docs\nnotes.txt\n")
+		write(t, filepath.Join(d, ".git/info/exclude"), "docs\nnotes.txt\nreal\nkeep.txt\n")
 		c.make(t, d)
 		if code, se := r.run(); code != ExitCatchUpDirty {
 			t.Fatalf("%s: exit %d, want %d: %s", name, code, ExitCatchUpDirty, se)
