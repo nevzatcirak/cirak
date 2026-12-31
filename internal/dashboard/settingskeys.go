@@ -85,7 +85,23 @@ func settingsText(l i18n.Lang, family, path string) string {
 func (d *dash) changeOn() bool { return d.settingsChangeOn != nil && d.settingsChangeOn() }
 
 // canChange says the row has a Change: it is changeable and its kind has a field.
-func canChange(r SettingsRow) bool { return r.State == "changeable" && settingsKinds[r.Kind] }
+func canChange(r SettingsRow) bool {
+	return r.State == "changeable" && settingsKinds[r.Kind] && !tooLong(r)
+}
+
+// maxSettingsField is the size of the Change's text field (its maxlength).
+const maxSettingsField = 1024
+
+// tooLong is a text value longer than the Change's field (FIX-2958, E's P3-1 in #2965): the field would cut it and a save would write it cut, so it is offered no Change; the row says why.
+func tooLong(r SettingsRow) bool { return r.Kind == "text" && len(fieldOf(r)) > maxSettingsField }
+
+// fieldOf is what the Change's field starts with: the whole value, else the shown one.
+func fieldOf(r SettingsRow) string {
+	if r.Field != "" {
+		return r.Field
+	}
+	return r.Value
+}
 
 // countChangeable is the number of rows with a Change.
 func countChangeable(rows []SettingsRow) int {
@@ -102,6 +118,7 @@ type settingsKeyRow struct {
 	ID, Key, Name, Value, State string
 	Change                      bool
 	Kind, What, Wider, Field    string
+	TooLong                     string // a text value longer than the field: why it has no Change
 	On                          bool
 }
 
@@ -159,18 +176,16 @@ func (d *dash) settingsKeysHandler() http.Handler {
 			if on && canChange(row) {
 				kr.Change, kr.Kind, v.Script = true, row.Kind, true
 				kr.What, kr.Wider = settingsText(l, "skeys.what.", row.Key), settingsText(l, "skeys.wider.", row.Key)
-				f := row.Field
-				if f == "" {
-					f = row.Value
-				}
 				switch row.Kind {
 				case "bool":
 					kr.On = row.Value == "1"
 				case "list":
 					kr.Field = strings.Join(row.Items, "\n")
 				default:
-					kr.Field = capText(f, 1024)
+					kr.Field = fieldOf(row) // never longer than the field: a longer one has no Change
 				}
+			} else if on && row.State == "changeable" && tooLong(row) {
+				kr.TooLong = l.T("skeys.toolong", maxSettingsField)
 			}
 			v.Rows = append(v.Rows, kr)
 		}
@@ -216,7 +231,8 @@ var settingsKeysTemplate = template.Must(template.New("settingskeys").Funcs(lang
 <h1 id="h-main">{{t .Lang "skeys.h"}}</h1>
 {{if .Note}}<p class="label">{{.Note}}</p>{{end}}<ul class="srows">{{range .Rows}}<li id="{{.ID}}"><div class="srow"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></div>
 <p class="label snote">{{.State}} <code>{{.Key}}</code></p>
-{{if .Change}}<details class="skc"><summary class="lnk">{{t $.Lang "skeys.change"}}</summary>
+{{with .TooLong}}<p class="label">{{.}}</p>
+{{end}}{{if .Change}}<details class="skc"><summary class="lnk">{{t $.Lang "skeys.change"}}</summary>
 <form class="skform" id="{{.ID}}-form" data-key="{{.Key}}" data-kind="{{.Kind}}">
 {{with .What}}<p>{{.}}</p>
 {{end}}{{with .Wider}}<p class="label">{{.}}</p>

@@ -459,6 +459,7 @@
  "skeys.off": "Kapalı",
  "skeys.unset": "Ayarlanmamış",
  "skeys.oneperline": "Her satıra bir tane.",
+ "skeys.toolong": "Bu sayfanın alabileceği {0} karakterden uzun: ayar dosyasında değiştirin.",
  "skeys.src.default": "Cirak'ın varsayılanı",
  "skeys.src.file": "ayar dosyası",
  "skeys.src.overlay": "konsolda yapılan bir değişiklik",

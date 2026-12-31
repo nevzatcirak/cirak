@@ -206,3 +206,43 @@ func TestTheSettingsRowOfSettingsSpeaksThePagesLanguage(t *testing.T) {
 		}
 	}
 }
+
+// FIX-2958 (#2980, E's P3-1 in #2965): the text field takes 1024 bytes; a text value longer than that is offered no Change (the field would cut it and a save would write it cut), and the
+// row says why, in the page's language. A value exactly at 1024 bytes keeps its Change and its whole value. The count of /settings agrees.
+func TestATextValueLongerThanTheFieldIsOfferedNoChange(t *testing.T) {
+	at, over := strings.Repeat("m", 1024), strings.Repeat("m", 1025)
+	rows := []SettingsRow{
+		{Key: "harness.claude.model", Value: over, Field: over, Source: "config file", State: "changeable", Kind: "text"},
+		{Key: "harness.claude.lang", Value: "m…", Field: at, Source: "config file", State: "changeable", Kind: "text"},                          // the shown value is cut; the field starts with the whole one
+		{Key: "harness.opencode.model", Value: "m…", Field: over, Source: "config file", State: "changeable", Kind: "text"},                     // the whole value decides, not the shown one
+		{Key: "doctor.acknowledge", Value: over, Items: []string{over[:600], over[:500]}, Source: "overlay", State: "changeable", Kind: "list"}, // only a text has the field's size
+	}
+	o := Options{SettingsList: fakeSettingsList{rows}, SettingsChangeOn: changeOn}
+	b := skPage(t, o, "")
+	long, fits := between(t, b, `<li id="sk0">`, `</li>`), between(t, b, `<li id="sk1">`, `</li>`)
+	if strings.Contains(long, "<form") || !strings.Contains(long, "Longer than the 1024 characters this page can take") {
+		t.Errorf("the value over the field: %q", long)
+	}
+	if !strings.Contains(fits, `<form`) || !strings.Contains(fits, `maxlength="1024" value="`+at+`"`) || strings.Contains(fits, "Longer than") {
+		t.Errorf("the value at the field's size: %q", fits)
+	}
+	if two := between(t, b, `<li id="sk2">`, `</li>`); strings.Contains(two, "<form") || !strings.Contains(two, "Longer than") {
+		t.Errorf("a whole value over the field behind a short shown one: %q", two)
+	}
+	if list := between(t, b, `<li id="sk3">`, `</li>`); !strings.Contains(list, "<form") || strings.Contains(list, "Longer than") {
+		t.Errorf("a long list: %q", list)
+	}
+	if off := skPage(t, Options{SettingsList: fakeSettingsList{rows}}, ""); strings.Contains(off, "Longer than") {
+		t.Error("with no Change on the page at all, a row still says why it has none")
+	}
+	if tr := between(t, skPage(t, o, "tr"), `<li id="sk0">`, `</li>`); !strings.Contains(tr, "1024 karakterden uzun") || strings.Contains(tr, "Longer than") {
+		t.Errorf("the Turkish row: %q", tr)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/settings", nil)
+	req.Header.Set(operatorHeader, "ada")
+	rec := httptest.NewRecorder()
+	NewHandlerOptions(&fakeSource{}, nil, o).ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), `<span class="sval">2 can be changed</span>`) {
+		t.Error("/settings counts the value it offers no Change for")
+	}
+}
