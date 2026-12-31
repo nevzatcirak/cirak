@@ -63,8 +63,20 @@ func TestTheRc31PartSaysEachThingAPersonWillFind(t *testing.T) {
 		t.Error("what is new in rc.31 was written into rc.30, which is cut")
 	}
 	src := read(t, releaseNotes)
-	if !strings.Contains(src, "## v0.1.0-rc.30 (released 31 December)") || strings.Count(src, "(not cut yet") != 1 {
-		t.Error("rc.30 is released and only rc.31 is not cut yet")
+	if !strings.Contains(src, "## v0.1.0-rc.30 (released 31 December)") || !strings.Contains(src, "## v0.1.0-rc.31 (released 31 December)") || strings.Count(src, "(not cut yet") != 1 {
+		t.Error("rc.30 and rc.31 are released (rc.31 is tagged at 477fbe60) and only rc.32 is not cut yet")
+	}
+	// NOTES-31d (#3039, E's read #3033): the four wordings that did not match the page or the scripts
+	part = rc31Part(t)
+	for _, w := range []string{`a "Projects" row with "All agents" and one link per project`, `"Show all" and the number`, `"Keep it running" when you were stopping a workspace, "Keep it" for the rest`, `The compose file refuses to start until the line is set (a Bridge started without the parts could not remove, export or publish from a workspace)`} {
+		if !strings.Contains(part, w) {
+			t.Errorf("the rc.31 part does not say %q", w)
+		}
+	}
+	for _, not := range []string{`"Show only" links`, `Clear downloads, Delete a secret`, `Without it a workspace starts, but cannot be removed`} {
+		if strings.Contains(part, not) {
+			t.Errorf("the rc.31 part still says %q", not)
+		}
 	}
 }
 

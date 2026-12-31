@@ -3,15 +3,19 @@
 Operator-facing changes that need an action on upgrade. The GitHub release page carries the generated changelog; this file carries what an
 operator must do.
 
-## v0.1.0-rc.31 (not cut yet: what main will hold)
+## v0.1.0-rc.32 (not cut yet: what main will hold)
 
-This part is written for the person who runs Cirak. It lists what is on the main branch today; what is still waiting to be merged is not in it.
+This part is written for the person who runs Cirak. It lists what is on the main branch today that rc.31 does not hold; what is still waiting to be merged is not in it. Nothing is in it yet.
+
+## v0.1.0-rc.31 (released 31 December)
+
+This part is written for the person who runs Cirak.
 
 ### Before you upgrade
 
 1. **From rc.30, `cirak upgrade --channel rc` asks the new program first**, as it did for rc.30: it checks your settings with the new program before anything is stopped or replaced, and a refusal leaves you where you were.
 2. **Nothing is switched on by the upgrade, and this release adds no setting to the configuration file.** Your settings, workspaces, agents, published branches and the sign-in of the console stay as they are. Everything below that you will see (the table on Home, the bar on a phone, the names in Turkish, the question in the page) needs nothing from you.
-3. **If you run Cirak in the container (`deploy/cirak-container`)**, the compose file for workspaces now asks for one more line in `.env`: `CIRAK_APPS`, an absolute folder **outside** `CIRAK_DATA` with Cirak's parts (the wrapper and the agent, built by `cirak workspace apps build --without-claude`), mounted read-only at its own path. Without it a workspace starts, but cannot be removed, exported or published from, and the compose file refuses to start until the line is set. The first install makes the folder and sets the line; to move an existing install to a new image use `bash first-install.sh upgrade --image NAME@sha256:...` in the folder of the first install (`--dry-run` shows the plan, `--yes` skips the question). It builds the parts of the new image's own release into a new folder next to the old one, puts their pin into your template, sets `CIRAK_IMAGE` and `CIRAK_APPS`, and starts the stack again. It never brings Claude Code.
+3. **If you run Cirak in the container (`deploy/cirak-container`)**, the compose file for workspaces now asks for one more line in `.env`: `CIRAK_APPS`, an absolute folder **outside** `CIRAK_DATA` with Cirak's parts (the wrapper and the agent, built by `cirak workspace apps build --without-claude`), mounted read-only at its own path. The compose file refuses to start until the line is set (a Bridge started without the parts could not remove, export or publish from a workspace). The first install makes the folder and sets the line; to move an existing install to a new image use `bash first-install.sh upgrade --image NAME@sha256:...` in the folder of the first install (`--dry-run` shows the plan, `--yes` skips the question). It builds the parts of the new image's own release into a new folder next to the old one, puts their pin into your template, sets `CIRAK_IMAGE` and `CIRAK_APPS`, and starts the stack again. It never brings Claude Code.
 4. **For your upgrade script:** there is no new key. The one value that is new is `CIRAK_APPS` (container install only; it ends up in `workspace.apps_dir`, which is not new), and `cirak container-init` has two new flags, `--apps-dir DIR` (write the folder at the first start) and `--set-apps-dir DIR` (change that one value in the file that is there and nothing else).
 5. **Every new or changed setting, file and folder, for the upgrade script:**
    - **Settings (`config.json` or the environment):** none new, none changed, none with another default. The two the buttons of "Cirak's settings" need are rc.30's: `settings.dir` (`CIRAK_SETTINGS_DIR`, a folder the Bridge may write) and `console.settings_socket` (`CIRAK_CONSOLE_SETTINGS_SOCKET`, an absolute path that is no other socket of the Bridge). Set the socket for the Bridge **and** for the console's own process, and do not run with `server.read_only` (a read-only Bridge opens no write socket). A Bridge with the socket and without `settings.dir` refuses to start. "Cirak's settings have a Change button" below says what the page shows when one of them is missing.
@@ -24,7 +28,7 @@ This part is written for the person who runs Cirak. It lists what is on the main
 
 ### What you will see
 
-**Home is one table on a wide screen.** From 1000 pixels wide, Home lists every agent that is not archived in one table: the agent (face, name, kind of work), its project, its job, its state, and when. Working agents come first, then those that sleep, then by the last change; what waits for you stays above the table. "Show only" links filter by project (`/?project=shop`; an unknown project shows all), at most 50 rows are shown and "Show all" (`?all=1`) shows the rest. A phone keeps its one column. The job is the title the agent has; a title that is only a branch name (`cirak/shannon`) or a path is not a job and reads "No job yet". The same holds for the agent's card on Home: a branch name (`cirak/shannon`) or a path is never shown as an agent's job.
+**Home is one table on a wide screen.** From 1000 pixels wide, Home lists every agent that is not archived in one table: the agent (face, name, kind of work), its project, its job, its state, and when. Working agents come first, then those that sleep, then by the last change; what waits for you stays above the table. a "Projects" row with "All agents" and one link per project filters by project (`/?project=shop`; an unknown project shows all), at most 50 rows are shown and "Show all" and the number (`?all=1`) shows the rest. A phone keeps its one column. The job is the title the agent has; a title that is only a branch name (`cirak/shannon`) or a path is not a job and reads "No job yet". The same holds for the agent's card on Home: a branch name (`cirak/shannon`) or a path is never shown as an agent's job.
 
 **The bar at the bottom of a phone.** Under 60 rem the four places sit in one rounded bar above the bottom edge: Home, Projects, History and Settings; the open one is a pill with its name, the others are icons (each keeps its name for a screen reader). The number of things that wait stands on Home's icon on every page (`9+` past nine).
 
@@ -46,7 +50,7 @@ This part is written for the person who runs Cirak. It lists what is on the main
 
 **A person's commits on a published branch are taken in.** When someone pushes to the branch the Bridge published, `catch_up_branch` fetches exactly that branch with the publishing key, refuses a branch that was rewritten and too many commits, paths or bytes, and brings the commits into the agent's copy only when the agent's branch is exactly the last published commit, is checked out and is clean. If the agent's copy is not in that state its branch is left as it is. A workspace that is running is refused. `publish_remote_changed` names the tool.
 
-**A question stands in the page.** No button opens a browser window to ask any more: Stop, Stop anyway, Clear downloads, Delete a secret and Clear the OpenCode body ask beside the button, with "Keep it" and Escape to cancel, and the focus on the safe answer.
+**A question stands in the page.** No button opens a browser window to ask any more: the buttons that stop a workspace ("Stop", "Stop anyway"), clear its downloads or the OpenCode body of a profile ("Clear"), and delete a secret ("Delete") ask beside the button, and the focus is on the safe answer. Escape cancels each of them, and so does the other button: "Keep it running" when you were stopping a workspace, "Keep it" for the rest.
 
 **Room is said before a start.** `list_projects`, `onboard_repository` and `list_catalog` tell Chat how many workspaces there are and how many fit, and for each project whether the next workspace has room or why not (the server is full, disk free, the disks' sum, memory, starts this hour). `create_session` refuses with `workspace_quota` or `workspace_disk_full` instead of failing late. Onboarding is never refused for room.
 
