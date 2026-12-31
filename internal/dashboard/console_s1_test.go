@@ -12,7 +12,23 @@ import (
 // CONSOLE-S1 (task #2359, D172, D174, D178): the new shell. Four places, a section row for the old pages, a typeface served by the console itself with
 // font-src 'self' as the only change of the CSP, the green palette in both themes.
 
-var navRe = regexp.MustCompile(`<nav aria-label="Main"><ul>\n((?:<li><a href="[^"]*"(?: aria-current="page")?>[^<]*</a></li>\n)+)</ul></nav>`)
+// one place of the bar (PHONE-BAR, D236): its icon (hidden from a screen reader, with the number on Home's), its name, and for Home the number in words
+const navItemRe = `<li><a href="([^"]*)"( aria-current="page")?><span class="nav-ico" aria-hidden="true">.*?</span><span class="nav-name">([^<]*)</span>(?:<span class="visually-hidden">[^<]*</span>)?</a></li>`
+
+var navRe = regexp.MustCompile(`(?s)<nav aria-label="[^"]*"><ul>\n((?:` + navItemRe + `\n)+)</ul></nav>`)
+
+// oldNav writes the places of the bar the way the header drew them before its icons (`<li><a href="/x" aria-current="page">Label</a></li>`), so a test that asks for a place and its label does not read the icons (PHONE-BAR, D236).
+func oldNav(body string) string {
+	return regexp.MustCompile(`(?s)<li><a href="([^"]*)"( aria-current="page")?><span class="nav-ico" aria-hidden="true">.*?</span><span class="nav-name">([^<]*)</span>(?:<span class="visually-hidden">[^<]*</span>)?</a></li>`).ReplaceAllString(body, `<li><a href="$1"$2>$3</a></li>`)
+}
+
+// noHeader is the page without its header: the bar's icons are svg, and a test of the page's own drawings must not see them.
+func noHeader(body string) string {
+	if i, j := strings.Index(body, `<header class="topbar">`), strings.Index(body, `</header>`); i >= 0 && j > i {
+		return body[:i] + body[j+len(`</header>`):]
+	}
+	return body
+}
 
 func placesOf(t *testing.T, body string) []string {
 	t.Helper()
@@ -21,7 +37,7 @@ func placesOf(t *testing.T, body string) []string {
 		t.Fatalf("no main menu in:\n%.600s", body)
 	}
 	var out []string
-	for _, l := range regexp.MustCompile(`<li><a href="([^"]*)"( aria-current="page")?>([^<]*)</a></li>`).FindAllStringSubmatch(m[1], -1) {
+	for _, l := range regexp.MustCompile(`(?s)`+navItemRe).FindAllStringSubmatch(m[1], -1) {
 		cur := ""
 		if l[2] != "" {
 			cur = "*"
@@ -189,7 +205,7 @@ func TestS1OnAPhoneThePlacesAreTheBottomBarAndTheDesktopHasThemInTheHeader(t *te
 		}
 		return ""
 	}
-	if b := body(phone + ".bar > nav"); !strings.Contains(b, "position: fixed") || !strings.Contains(b, "inset: auto 0 0 0") {
+	if b := body(phone + ".bar > nav"); !strings.Contains(b, "position: fixed") || !strings.Contains(b, "inset: auto max(var(--bar-gap), env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom))") {
 		t.Errorf("the phone's nav is not fixed at the bottom: %q", b)
 	}
 	if b := body(phone + "body"); !strings.Contains(b, "padding-bottom") {
@@ -199,7 +215,7 @@ func TestS1OnAPhoneThePlacesAreTheBottomBarAndTheDesktopHasThemInTheHeader(t *te
 		t.Errorf("the desktop's nav is fixed: %q", b)
 	}
 	for _, sel := range []string{".bar > nav a[aria-current=\"page\"]"} {
-		if b := body(sel); !strings.Contains(b, "color: var(--primary)") {
+		if b := body(phone + sel); !strings.Contains(b, "background: var(--primary)") || !strings.Contains(b, "color: var(--on-primary)") {
 			t.Errorf("%s is not in the action colour: %q", sel, b)
 		}
 	}
@@ -217,8 +233,9 @@ func TestS1TheFocusedElementIsScrolledClearOfTheBottomBar(t *testing.T) {
 			bar = r.Body
 		}
 	}
-	// the same room as the page's own padding under its last row (the bar of the places is 69px high, FIT-8; 5rem is that and a margin)
-	if !strings.Contains(phone, "scroll-padding-bottom: 5rem") || !strings.Contains(bar, "padding-bottom: 5rem") {
+	// the same room as the page's own padding under its last row: the bar's height with its offset (--bar-h, 80px: PHONE-BAR), the home indicator's inset and a margin
+	const room = "calc(var(--bar-h) + env(safe-area-inset-bottom) + var(--space-3))"
+	if !strings.Contains(phone, "scroll-padding-bottom: "+room) || !strings.Contains(bar, "padding-bottom: "+room) {
 		t.Errorf("html: %q, body: %q", phone, bar)
 	}
 	for _, r := range flatRules(css) {

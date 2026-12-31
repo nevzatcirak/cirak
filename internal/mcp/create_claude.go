@@ -127,7 +127,7 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 			wdir, _, werr = c.ws.WorkDir(ctx, root.Path, a.Subdirectory)
 		}
 		if werr != nil {
-			return refuse(workspaceRefusal(werr))
+			return refuse(s.workspaceRefusal(ctx, werr))
 		}
 		createDir = wdir // display stays the root-relative directory: the state directory is never told to a client
 	}
@@ -382,6 +382,18 @@ func (c *CreateConfig) createLimits(ctx context.Context, s *Server, root *lifecy
 		return sessionLimit("create_per_hour reached; retry after the window")
 	}
 	return c.checkClaudeCaps(ctx, s, root)
+}
+
+// workspaceRefusal is the package's workspaceRefusal with, for a refusal of the server's room (its number of workspaces, its free disk, its disk sum), the workspaces that sleep
+// longest first (ROOM, D222): what takes the room, and where a person removes it.
+func (s *Server) workspaceRefusal(ctx context.Context, err error) error {
+	out := workspaceRefusal(err)
+	var we *WorkspaceError
+	var ee *execution.Error
+	if errors.As(err, &we) && (we.Reason == "workspace_quota" || we.Reason == "workspace_disk_full") && errors.As(out, &ee) && (we.Detail == nil || we.Detail.Quota != reasontext.QuotaStarts) {
+		ee.Message = s.withAsleep(ctx, ee.Message)
+	}
+	return out
 }
 
 // workspaceRefusal turns a refusal of the workspace source into the tool's error: a closed reason is told as it is; a context that ended is a retryable timeout; anything else is a

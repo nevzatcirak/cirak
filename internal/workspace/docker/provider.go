@@ -610,6 +610,38 @@ func (p *Provider) checkDiskSum(recs []workspace.Record, disk int) error {
 	return nil
 }
 
+// memorySumLocked is the sum reserveHostMemory compares with workspace.host_memory_mib for a start of r whose memory is own: the running records (a raise in flight at its new value) and
+// the reservations of the starts in flight, r itself once; the labels of what it counts, for the sentence (LIVE-1, task #2120). memMu is held by the caller.
+func (p *Provider) memorySumLocked(recs []workspace.Record, r workspace.Record, own int) (int, []string) {
+	sum := own
+	running := map[workspace.ID]bool{}
+	var names []string
+	for _, o := range recs {
+		if o.ID == r.ID || o.Status != workspace.StatusRunning {
+			continue
+		}
+		running[o.ID] = true
+		names = append(names, recordLabel(o))
+		l, _ := p.limitsOf(o)
+		m := l.MemoryMiB
+		if h, ok := p.memResv[o.ID]; ok && h.mib > m { // FIX-2058 (review #2061 P2-1): a raise in flight of a running workspace counts at its new value until its record is put
+			m = h.mib
+		}
+		sum += m
+	}
+	for id, h := range p.memResv {
+		if id != r.ID && !running[id] {
+			sum += h.mib
+			for _, o := range recs { // a start in flight: its record is not running yet, but it counts
+				if o.ID == id {
+					names = append(names, recordLabel(o))
+				}
+			}
+		}
+	}
+	return sum, names
+}
+
 // reserveHostMemory refuses a start that would take the memory limits of the running workspaces, with this one's, over workspace.host_memory_mib (ADR-022 A2 section 5.4: a limit is a
 // cap, not a reservation, so the sum is the operator's bound on the overcommit). The check and the reservation are one step under memMu, because a workspace's record becomes `running`
 // only at the end of Start, many daemon calls later (FIX-2022, review #2024 P2-1): the sum counts the running records and the reservations of the starts in flight (a workspace once: a
@@ -626,36 +658,7 @@ func (p *Provider) reserveHostMemory(ctx context.Context, r workspace.Record) (f
 		return nil, fail(err)
 	}
 	own, _ := p.limitsOf(r)
-	// LIVE-1 (task #2120): the sum names the workspaces it counts, by label, for the sentence; made again from the settled records (STOP-BTN) like the sum
-	sumOf := func(recs []workspace.Record) (int, []string) {
-		sum := own.MemoryMiB
-		running := map[workspace.ID]bool{}
-		var names []string
-		for _, o := range recs {
-			if o.ID == r.ID || o.Status != workspace.StatusRunning {
-				continue
-			}
-			running[o.ID] = true
-			names = append(names, recordLabel(o))
-			l, _ := p.limitsOf(o)
-			m := l.MemoryMiB
-			if h, ok := p.memResv[o.ID]; ok && h.mib > m { // FIX-2058 (review #2061 P2-1): a raise in flight of a running workspace counts at its new value until its record is put
-				m = h.mib
-			}
-			sum += m
-		}
-		for id, h := range p.memResv {
-			if id != r.ID && !running[id] {
-				sum += h.mib
-				for _, o := range recs { // a start in flight: its record is not running yet, but it counts
-					if o.ID == id {
-						names = append(names, recordLabel(o))
-					}
-				}
-			}
-		}
-		return sum, names
-	}
+	sumOf := func(recs []workspace.Record) (int, []string) { return p.memorySumLocked(recs, r, own.MemoryMiB) }
 	sum, names := sumOf(recs)
 	if sum > p.cfg.HostMemoryMiB && p.settleStopped(ctx, recs, r.ID) {
 		// STOP-BTN (task #2123): a record that says `running` for a container the daemon says is stopped (by hand, a reboot, an OOM kill) counted for ever; the records are now the daemon's
@@ -771,15 +774,8 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 			return workspaceOf(r), nil
 		}
 	}
-	live := 0
-	for _, r := range recs {
-		if r.Status != workspace.StatusDeleted {
-			live++ // a deleted workspace is a tombstone: it takes no slot
-		}
-	}
-	if live >= p.cfg.MaxWorkspaces {
-		return workspace.Workspace{}, &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonQuota,
-			Detail: &reasontext.Detail{Quota: reasontext.QuotaCount, Count: live, Max: p.cfg.MaxWorkspaces}}
+	if err := p.countBound(recs); err != nil {
+		return workspace.Workspace{}, err
 	}
 	plan, err := p.planProfile(ctx, spec.Template, tpl) // HP2: every refusal of the profile comes before the daemon or the disk is touched
 	if err != nil {

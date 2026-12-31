@@ -258,6 +258,7 @@ func wireProjectBindings(lc *lifecycleWiring, rt *workspaceRuntime, pw *projects
 		t.SetProjectRuns(registryRuns(pw.reg))                // its max_runs is read at each run (task #2044): a change counts at the next run, in the same container
 	}
 	rt.Ensurer().setProjectMaxWorkspaces(registryMaxWorkspaces(pw.reg)) // D136 (SPLIT-1): the number of workspaces is read at each create of a new name
+	pw.room = newBridgeRoom(rt, b)                                      // ROOM (D222): list_projects, onboard_repository and list_catalog say the room before a session is opened
 	if lc.catalog != nil {
 		var running func(workspace.ID, string) bool // a provider without the agents' slots tells none running
 		if ar := agentRunningOf(rt.Provider()); ar != nil {

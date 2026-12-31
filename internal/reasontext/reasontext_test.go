@@ -100,3 +100,15 @@ func TestTheOutOfMemorySentence(t *testing.T) {
 		}
 	}
 }
+
+// ROOM (D222, task #2759): the count refusal says it is the server's limit, not the project's own number, and where each is changed.
+func TestTheCountRefusalSaysItIsTheServersLimitNotTheProjects(t *testing.T) {
+	got := Sentence("workspace_quota", &Detail{Quota: QuotaCount, Count: 8, Max: 8})
+	for _, want := range []string{"this server already has 8 workspaces, running and stopped, the most it has room for (the lifecycle file's max_workspaces is 8)",
+		"This is the server's limit, not the project's own number of workspaces (that one is on the project's page in the Cirak console)",
+		"remove a workspace you no longer need on the Cirak console's Workspaces page"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q lacks %q", got, want)
+		}
+	}
+}

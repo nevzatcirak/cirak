@@ -1,7 +1,6 @@
 (function () {
   'use strict';
-  // ADR-038 A2 HP1, D94: the profile forms. One POST per change, to the gate, which checks every value again.
-  // A secret value is read from its field, the field is cleared at once, and the value travels only in the request body.
+  // ADR-038 A2 HP1: the profile forms. One POST per change; a secret leaves its field at once.
   var R = document.getElementById('pf-result'), out = R;
   if (!R) { return; }
   var name = /^[a-z0-9-]{1,32}$/;
@@ -108,7 +107,7 @@
       put(j === null ? 'null' : JSON.stringify(j));
     });
     var cl = document.getElementById('pf-occlear');
-    if (cl) { cl.addEventListener('click', function () { out = om; if (window.confirm('Clear the OpenCode body of profile ' + op + '?')) { put('null'); } }); }
+    if (cl) { cl.addEventListener('click', function () { out = om; window.cirakAsk(cl, 'Clear the OpenCode body of profile ' + op + '?', 'Clear', 'The OpenCode body was not cleared.', om, function () { put('null'); }); }); }
     var ins = document.getElementById('pf-ocins'), pick = document.getElementById('pf-ocref');
     if (ins && pick) {
       ins.addEventListener('click', function () {
@@ -155,8 +154,7 @@
       b.hidden = false;
       b.addEventListener('click', function () {
         out = R;
-        if (!window.confirm('Delete the secret ' + n + ' of profile ' + prof + '?')) { return; }
-        send('/profiles/' + prof + '/secrets/' + n, { action: 'delete' }, b);
+        window.cirakAsk(b, 'Delete the secret ' + n + ' of profile ' + prof + '?', 'Delete', 'The secret ' + n + ' was not deleted.', R, function () { send('/profiles/' + prof + '/secrets/' + n, { action: 'delete' }, b); });
       });
     }(dels[i]));
   }
