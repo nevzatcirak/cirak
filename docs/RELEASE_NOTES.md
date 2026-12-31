@@ -3,7 +3,68 @@
 Operator-facing changes that need an action on upgrade. The GitHub release page carries the generated changelog; this file carries what an
 operator must do.
 
-## v0.1.0-rc.30 (not cut yet: what main will hold)
+## v0.1.0-rc.31 (not cut yet: what main will hold)
+
+This part is written for the person who runs Cirak. It lists what is on the main branch today; what is still waiting to be merged is not in it.
+
+### Before you upgrade
+
+1. **From rc.30, `cirak upgrade --channel rc` asks the new program first**, as it did for rc.30: it checks your settings with the new program before anything is stopped or replaced, and a refusal leaves you where you were.
+2. **Nothing is switched on by the upgrade, and this release adds no setting to the configuration file.** Your settings, workspaces, agents, published branches and the sign-in of the console stay as they are. Everything below that you will see (the table on Home, the bar on a phone, the names in Turkish, the question in the page) needs nothing from you.
+3. **If you run Cirak in the container (`deploy/cirak-container`)**, the compose file for workspaces now asks for one more line in `.env`: `CIRAK_APPS`, an absolute folder **outside** `CIRAK_DATA` with Cirak's parts (the wrapper and the agent, built by `cirak workspace apps build --without-claude`), mounted read-only at its own path. Without it a workspace starts, but cannot be removed, exported or published from, and the compose file refuses to start until the line is set. The first install makes the folder and sets the line; to move an existing install to a new image use `bash first-install.sh upgrade --image NAME@sha256:...` in the folder of the first install (`--dry-run` shows the plan, `--yes` skips the question). It builds the parts of the new image's own release into a new folder next to the old one, puts their pin into your template, sets `CIRAK_IMAGE` and `CIRAK_APPS`, and starts the stack again. It never brings Claude Code.
+4. **For your upgrade script:** there is no new key. The one value that is new is `CIRAK_APPS` (container install only; it ends up in `workspace.apps_dir`, which is not new), and `cirak container-init` has two new flags, `--apps-dir DIR` (write the folder at the first start) and `--set-apps-dir DIR` (change that one value in the file that is there and nothing else).
+
+### What you will see
+
+**Home is one table on a wide screen.** From 1000 pixels wide, Home lists every agent that is not archived in one table: the agent (face, name, kind of work), its project, its job, its state, and when. Working agents come first, then those that sleep, then by the last change; what waits for you stays above the table. "Show only" links filter by project (`/?project=shop`; an unknown project shows all), at most 50 rows are shown and "Show all" (`?all=1`) shows the rest. A phone keeps its one column. The job is the title the agent has; a title that is a branch (`cirak/shannon`) or a path is not a job and reads "No job yet".
+
+**The bar at the bottom of a phone.** Under 60 rem the four places sit in one rounded bar above the bottom edge: Home, Projects, History and Settings; the open one is a pill with its name, the others are icons (each keeps its name for a screen reader). The number of things that wait stands on Home's icon on every page (`9+` past nine).
+
+**Faces for every name.** Seven names had a letter and no picture (arf, biruni, euler, gauss, lovelace, noether, turing); all eighteen have a face now.
+
+**A Turkish title chooses the agent's name too.** "Sıralama algoritmasını düzelt" now names the agent after the work (harezmi), as "fix the sort" did. Turkish words carry endings (`sayfasını`, `düzeltmesi`): a word of five letters or more matches the start of a word, a shorter one only itself or with a plain ending. English titles choose exactly the names they did.
+
+**The console in Turkish, further.** Settings, Health, Publishing and Sign-in (the explaining texts are short and closed), then Projects, a project, an agent's page and History, each word from one catalogue in both languages. The language is still chosen from the cookie the account page sets, else from your browser, else English.
+
+**An agent's page says why it is empty.** A page with no work gives one sentence: no reader of the work here, the list of sessions could not be read, no session of this agent is listed, a session of another program, no run yet, a run that left nothing. "Why <name>?" says who the name belongs to and why the work carries it.
+
+**The page that removes a project works.** "Remove this project" led to "not found" behind the console's gate in rc.30; it opens the page now (what goes, what stays, and the button).
+
+**Archives can delete themselves.** On the "Archived agents" page, "Delete by itself" offers Never (the default), After 90 days and After a year. The Bridge checks every hour, deletes through the same verified deletion as the button, and a week before an archive is due it says so on Home's status and on the health page. The choice lives in `archives-policy.json` in the artifact folder; any other content of that file is an error and deletes nothing. It needs `workspace.artifact_dir`, as archiving does.
+
+**Chat can read what an agent changed before it is published.** The tool `get_agent_diff` lists the files of an agent's change (path, lines added and removed, new, binary, committed or not) and, for one file, its patch in pages of at most 16 KiB. It only reads, so it works on a read-only Bridge; a patch that moved between two pages answers `diff_changed`.
+
+**A person's commits on a published branch are taken in.** When someone pushes to the branch the Bridge published, `catch_up_branch` fetches exactly that branch with the publishing key, refuses a branch that was rewritten and too many commits, paths or bytes, and brings the commits into the agent's copy only when the agent's branch is exactly the last published commit, is checked out and is clean. If the agent's copy is not in that state its branch is left as it is. A workspace that is running is refused. `publish_remote_changed` names the tool.
+
+**A question stands in the page.** No button opens a browser window to ask any more: Stop, Stop anyway, Clear downloads, Delete a secret and Clear the OpenCode body ask beside the button, with "Keep it" and Escape to cancel, and the focus on the safe answer.
+
+**Room is said before a start.** `list_projects`, `onboard_repository` and `list_catalog` tell Chat how many workspaces there are and how many fit, and for each project whether the next workspace has room or why not (the server is full, disk free, the disks' sum, memory, starts this hour). `create_session` refuses with `workspace_quota` or `workspace_disk_full` instead of failing late. Onboarding is never refused for room.
+
+**The first install brings Cirak's parts.** The first install builds the parts for the pinned image's own release (checked against the release signature and checksum before anything is built), so a workspace it makes can be removed, exported and published from (see "Before you upgrade").
+
+### What is off in this release
+
+- **The login page** exists only where Cirak signs people in itself (`console.login` other than `proxy`); behind a proxy it is not there. It is English only.
+- **Several users** (the record of people) is built and not connected: Cirak is still for one person.
+- **A file for an agent** is built in the store and nothing calls it.
+- **Kubernetes workspaces** and **your own machines** are unchanged: experimental and off.
+- **Changing settings from a console page** is not there yet: the socket and the list are, the button and the second yes are not.
+
+### Going back to rc.30
+
+- **Nothing in the configuration file has to be removed.** rc.30 reads every key this release reads.
+- **The container install:** rc.30's compose files do not pass `--apps-dir` and do not mount the parts; go back with the compose files and `.env` of rc.30, and `first-install.sh` of rc.30. The folder of the parts and `workspace.apps_dir` can stay; `workspace.apps_dir` is a key rc.30 knows, so it can stay as it is.
+- **`archives-policy.json`** is not read by rc.30: the archives stay where they are and nothing is deleted by itself until you go forward again.
+- Archives and the records of published branches are only files and stay as they are.
+
+### Known limits
+
+- The login page and the pages new since rc.29 are still in English only in part; the console's texts are being moved into one catalogue.
+- `catch_up_branch` does not take commits into a workspace that is running; it refuses until that works.
+- A word of five letters or more in a Turkish title matches longer words that start with it, so a rare unrelated word can choose a name; ask for the name by hand when it does.
+- A workspace's work state (committed, on GitHub) is read and kept when it stops, and the Home table does not show it yet.
+
+## v0.1.0-rc.30 (released 31 December)
 
 This part is written for the person who runs Cirak.
 
