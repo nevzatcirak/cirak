@@ -54,6 +54,8 @@ type WorkspacesModel struct {
 	Now  time.Time
 	// ActionsOn says the console's workspaces socket is on, so that the pages may offer Start and Stop (STOP-BTN, task #2123).
 	ActionsOn bool
+	// Limit is the server's max_workspaces (ROOM, D222): the list says "8 of 24" at the top. 0: not known, no count.
+	Limit int
 }
 
 // WorkspacesSource is the read-only reader of the workspace pages. Its method set is one read, pinned by a test.
@@ -214,6 +216,7 @@ type wsCard struct {
 	Used, SessionsText string
 	Stale              bool
 	Acts               *wsActs
+	CanGo              string // ROOM item 7 (D222): "Can go: ..." for a workspace of no project, nothing running, asleep 5 days or more; empty otherwise. Nothing goes by itself.
 }
 
 // wsActs is the Start and Stop buttons of one workspace (STOP-BTN, task #2123): Start for a stopped one, Stop (and the hidden Stop anyway) for a running one; none for anything else
@@ -262,6 +265,7 @@ type wsPage struct {
 	ProfileHref string
 	Script      bool // a button of Start or Stop is on the page: it loads dashboard-wsactions.js (STOP-BTN)
 	ActionsOn   bool
+	RoomText    string // ROOM (D222): "8 of 24: ...", the server's workspaces against its limit; empty when the limit is not known
 }
 
 type wsOne struct {
@@ -326,7 +330,24 @@ func (d *dash) workspaceCard(now time.Time, r WorkspaceRow) wsCard {
 	if c.Name == "" {
 		c.Name = "workspace"
 	}
+	c.CanGo = workspaceCanGo(now, r)
 	return c
+}
+
+// canGoAfter is how long a workspace of no project sleeps before the page marks that it can go (D222).
+const canGoAfter = 5 * 24 * time.Hour
+
+// workspaceCanGo marks a workspace that can go: of no project, recorded stopped and not running by the daemon's word, no session running, and last used 5 days ago or more (a
+// workspace never used is not known to sleep, and is not marked). It removes nothing: the person does, on its page, where the work is exported first.
+func workspaceCanGo(now time.Time, r WorkspaceRow) string {
+	if r.Project != "" || r.Record != "stopped" || (r.DaemonKnown && r.Daemon != "stopped") || r.SessionsRunning > 0 || r.LastUse.IsZero() {
+		return ""
+	}
+	asleep := now.Sub(r.LastUse)
+	if asleep < canGoAfter {
+		return ""
+	}
+	return fmt.Sprintf("Can go: no project, nothing running, asleep for %d days. Removing it exports its work first (on its page); nothing is removed by itself.", int(asleep/(24*time.Hour)))
 }
 
 func (d *dash) workspacesHandler(one bool) http.Handler {
@@ -355,6 +376,7 @@ func (d *dash) workspacesHandler(one bool) http.Handler {
 				now = time.Now()
 			}
 			rows := m.Rows
+			v.RoomText = workspaceRoomText(len(rows), m.Limit)
 			if len(rows) > maxWorkspaceRows {
 				v.More = len(rows) - maxWorkspaceRows
 				v.MoreText = fmt.Sprintf("%d more workspaces are not listed.", v.More)
@@ -443,7 +465,7 @@ var workspacesTemplate = template.Must(template.Must(template.New("ws").Funcs(la
 {{range .}}<tbody>{{$r := .}}{{range $i, $a := .Agents}}<tr>{{if eq $i 0}}{{template "wscell1" $r}}{{end}}<td><a class="wst-ag" href="{{$a.Href}}">{{if $a.FaceSrc}}<img class="face" src="{{$a.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{$a.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{$a.Name}}</span>{{if $a.Gloss}}<span class="hrow-quiet">{{$a.Gloss}}</span>{{end}}</span></a></td><td>{{$a.Job}}</td>{{if eq $i 0}}{{template "wscell2" $r}}{{end}}</tr>
 {{else}}<tr>{{template "wscell1" $r}}<td class="label" colspan="2">{{.NoAgents}}</td>{{template "wscell2" $r}}</tr>
 {{end}}</tbody>
-{{end}}</table>{{end}}{{define "wscell1"}}<td rowspan="{{.Span}}"><a href="{{.Href}}"><strong>{{.Name}}</strong></a>{{if .Stale}}<p class="chip chip--warn chip--wrap">{{.StaleText}}</p>{{end}}</td>{{end}}{{define "wscell2"}}<td rowspan="{{.Span}}"><span class="{{.Class}}">{{.Word}}</span><br><span class="label">{{.Used}}</span>{{if .Reason}}<br><span class="label">{{.Reason}}</span>{{end}}{{if .DriftText}}<br><span class="label">{{.DriftText}}</span>{{end}}</td><td rowspan="{{.Span}}">{{template "wsacts" .Acts}}</td>{{end}}{{define "wsacts"}}{{with .}}<p class="ws-acts">{{if .Stop}}<button class="btn" type="button" data-act="stop" data-ws="{{.ID}}" data-name="{{.Name}}" data-running="{{.Running}}">Stop</button> <button class="btn" type="button" data-act="stop-anyway" data-ws="{{.ID}}" data-name="{{.Name}}" hidden>Stop anyway</button>{{end}}{{if .Start}}<button class="btn" type="button" data-act="start" data-ws="{{.ID}}" data-name="{{.Name}}">Start</button>{{end}} <span class="label" data-out role="status"></span></p>
+{{end}}</table>{{end}}{{define "wscell1"}}<td rowspan="{{.Span}}"><a href="{{.Href}}"><strong>{{.Name}}</strong></a>{{if .Stale}}<p class="chip chip--warn chip--wrap">{{.StaleText}}</p>{{end}}{{if .CanGo}}<p class="chip chip--warn chip--wrap ws-cango">{{.CanGo}}</p>{{end}}</td>{{end}}{{define "wscell2"}}<td rowspan="{{.Span}}"><span class="{{.Class}}">{{.Word}}</span><br><span class="label">{{.Used}}</span>{{if .Reason}}<br><span class="label">{{.Reason}}</span>{{end}}{{if .DriftText}}<br><span class="label">{{.DriftText}}</span>{{end}}</td><td rowspan="{{.Span}}">{{template "wsacts" .Acts}}</td>{{end}}{{define "wsacts"}}{{with .}}<p class="ws-acts">{{if .Stop}}<button class="btn" type="button" data-act="stop" data-ws="{{.ID}}" data-name="{{.Name}}" data-running="{{.Running}}">Stop</button> <button class="btn" type="button" data-act="stop-anyway" data-ws="{{.ID}}" data-name="{{.Name}}" hidden>Stop anyway</button>{{end}}{{if .Start}}<button class="btn" type="button" data-act="start" data-ws="{{.ID}}" data-name="{{.Name}}">Start</button>{{end}} <span class="label" data-out role="status"></span></p>
 {{end}}{{end}}`)).Parse(`<!doctype html>
 <html lang="{{.Lang}}">
 <head>
@@ -534,16 +556,20 @@ var workspacesTemplate = template.Must(template.Must(template.New("ws").Funcs(la
 {{end}}</div>
 {{end}}
 {{else if .Empty}}<h1 id="h-main">Workspaces</h1>
-<div class="card"><div class="state"><h2>No workspace yet.</h2><p>A workspace is a container where an agent works on one repository. Creating one from the console is not available yet; ask Chat to open a repository.</p></div></div>
+{{if .RoomText}}<p class="label" id="ws-room">{{.RoomText}}</p>
+{{end}}<div class="card"><div class="state"><h2>No workspace yet.</h2><p>A workspace is a container where an agent works on one repository. Creating one from the console is not available yet; ask Chat to open a repository.</p></div></div>
 {{else}}<h1 id="h-main">Workspaces</h1>
-{{range .Groups}}<section class="wsg" aria-label="{{.Project}}"><h2 class="home-h">{{.Project}} <span class="label">{{.Count}}</span></h2>
+{{if .RoomText}}<p class="label" id="ws-room">{{.RoomText}}</p>
+{{end}}{{range .Groups}}<section class="wsg" aria-label="{{.Project}}"><h2 class="home-h">{{.Project}} <span class="label">{{.Count}}</span></h2>
 {{template "wslist" .Rows}}</section>
 {{end}}{{with .NoProject}}<details class="wsg"><summary>{{.Count}}</summary>
 {{template "wslist" .Rows}}</details>
 {{end}}{{if .More}}<p class="label">{{.MoreText}}</p>{{end}}{{end}}</section>
 </main>` + sideClose + `
-{{if .One}}{{if .One.Script}}<script src="/` + scriptWorkspaces + `"></script>
-{{end}}{{end}}{{if .Script}}<script src="/` + scriptWsActions + `"></script>
+{{if .One}}{{if .One.Script}}<script src="/` + scriptAsk + `"></script>
+<script src="/` + scriptWorkspaces + `"></script>
+{{end}}{{end}}{{if .Script}}<script src="/` + scriptAsk + `"></script>
+<script src="/` + scriptWsActions + `"></script>
 {{end}}</body>
 </html>
 `))
@@ -645,4 +671,15 @@ func byteText(n int64) string {
 		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
 	}
 	return fmt.Sprintf("%d bytes", n)
+}
+
+// workspaceRoomText is the server's workspaces against its limit (ROOM, D222), said as the server's limit, not a project's: "" when the limit is not known.
+func workspaceRoomText(n, limit int) string {
+	if limit < 1 || limit > 64 || n < 0 {
+		return ""
+	}
+	if n >= limit {
+		return fmt.Sprintf("%d of %d: this server is full, no new workspace can be made until one is removed (the operator sets the limit, max_workspaces in the lifecycle file). A project's own number of workspaces is on its page.", n, limit)
+	}
+	return fmt.Sprintf("%d of %d: this server has room for %d workspaces, running and stopped (the operator sets it, max_workspaces in the lifecycle file). A project's own number of workspaces is on its page.", n, limit, limit)
 }

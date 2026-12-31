@@ -41,6 +41,8 @@ func (r archivesReader) Archived() ([]dashboard.ArchivedRow, int, error) {
 	return rows, bad, nil
 }
 
+func (r archivesReader) ArchivedPolicy() (int, error) { return archives.ReadPolicy(r.dir) }
+
 func (r archivesReader) ArchivedOne(id string) (dashboard.ArchivedRow, bool) {
 	a, ok := archives.FindArchive(r.dir, id)
 	if !ok {

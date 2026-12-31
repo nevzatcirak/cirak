@@ -128,6 +128,16 @@ func TestAnArchiveStampOutsideItsShapeIsNotPassedOn(t *testing.T) {
 	}
 }
 
+func TestTheRemoveRouteNamesTheNestedRepositoriesInAClosedShape(t *testing.T) {
+	rm := &fakeRemover{res: RemoveResult{Nested: []string{"vendor/lib", "a b/c", "x\ny", "<script>", strings.Repeat("a", 300)}}, err: fail("CONFLICT", ReasonNestedRepository, "x")}
+	ch := removeHarness(t, rm)
+	rec, body := ch.do(creq{target: "/projects/shyntr/remove", body: `{}`})
+	paths, _ := body["paths"].([]any)
+	if rec.Code != 409 || body["reason"] != "nested_repository" || len(paths) != 2 || paths[0] != "vendor/lib" || paths[1] != "a b/c" {
+		t.Fatalf("%d %v", rec.Code, body)
+	}
+}
+
 // FIX-2877-2: the answer says a key of the project's own was removed with it (a bool, nothing of the key).
 func TestTheRemoveRouteSaysWhenAKeyOfTheProjectsOwnWentWithIt(t *testing.T) {
 	for _, had := range []bool{false, true} {
