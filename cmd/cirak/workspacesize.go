@@ -33,8 +33,7 @@ func workspaceSizes(reg interface {
 			return workspace.Limits{}, 0, "", &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonLimits}
 		}
 		own, runs := reg.ProjectLimits(project)
-		ceil, ceilRuns := tpl.Ceiling(own, runs)
-		lim, chosenRuns, err := c.Within(ceil, ceilRuns)
+		lim, chosenRuns, err := tpl.Sized(own, runs, c) // FIX-2865: the agents as the runtime will count them for the memory chosen
 		if err != nil {
 			return workspace.Limits{}, 0, "", err
 		}
@@ -44,9 +43,6 @@ func workspaceSizes(reg interface {
 			from = "chosen"
 		case !own.IsZero() || runs > 0:
 			from = "project"
-		}
-		if chosenRuns == 0 {
-			chosenRuns = ceilRuns
 		}
 		return lim, chosenRuns, from, nil
 	}

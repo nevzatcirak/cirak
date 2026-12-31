@@ -151,3 +151,25 @@ func TestTheCatalogTellsTheCeilingAndWhereAWorkspacesValuesComeFrom(t *testing.T
 		}
 	}
 }
+
+// FIX-2865 (D's P2-2 and P2-1): the ensurer's sizes count the agents as the runtime will for the memory chosen, and keep the person's lower CPUs when another own value is invalid;
+// the refusal reaches Chat with the memory named.
+func TestTheSizesTellTheAgentsTheMemoryLetsWork(t *testing.T) {
+	ts := policyOf(t, 4096, 0).templates // go-worker: 4096 MiB, 2 CPUs, max 4096 MiB and 4 CPUs, no max_runs
+	f := workspaceSizes(registrySizes{limitsRegStub{"none": {Name: "none"}, "mixed": {Name: "mixed", Limits: &projects.Limits{CPUs: 1, MemoryMiB: 8192}}}}, ts)
+	if lim, n, from, err := f("none", "go-worker", workspace.Choice{MemoryMiB: 1024}); err != nil || lim.MemoryMiB != 1024 || n != 1 || from != "chosen" {
+		t.Errorf("memory 1024: %+v %d %s %v", lim, n, from, err)
+	}
+	_, _, _, err := f("none", "go-worker", workspace.Choice{MemoryMiB: 1024, Agents: 4})
+	var we *mcp.WorkspaceError
+	if !errors.As(createWorkspaces{}.refusal(err), &we) || we.Over == nil || *we.Over != (mcp.Over{Field: "agents", Want: 4, Ceiling: 1, MemoryMiB: 1024}) {
+		t.Errorf("memory 1024 and four agents: %v %+v", err, we)
+	}
+	if mcp.RunMemoryMiB != workspace.RunMemoryMiB {
+		t.Errorf("the sentence's memory per agent %d is not the runtime's %d", mcp.RunMemoryMiB, workspace.RunMemoryMiB)
+	}
+	var oc *workspace.OverCeiling
+	if _, _, _, err := f("mixed", "go-worker", workspace.Choice{CPUs: 2}); !errors.As(err, &oc) || oc.Field != "cpus" || oc.Ceiling != 1 {
+		t.Errorf("two CPUs under the person's one, with an own memory over the template's max: %v", err)
+	}
+}

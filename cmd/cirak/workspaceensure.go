@@ -1005,7 +1005,7 @@ func (c createWorkspaces) refusal(err error) error {
 	}
 	var oc *workspace.OverCeiling
 	if errors.As(err, &oc) {
-		return &mcp.WorkspaceError{Reason: mcp.ReasonOverCeiling, Over: &mcp.Over{Field: oc.Field, Want: oc.Want, Ceiling: oc.Ceiling}, Err: err}
+		return &mcp.WorkspaceError{Reason: mcp.ReasonOverCeiling, Over: &mcp.Over{Field: oc.Field, Want: oc.Want, Ceiling: oc.Ceiling, MemoryMiB: oc.MemoryMiB}, Err: err}
 	}
 	var we *workspace.Error
 	if errors.As(err, &we) {

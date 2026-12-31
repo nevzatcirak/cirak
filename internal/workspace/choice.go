@@ -17,11 +17,17 @@ type Choice struct {
 func (c Choice) IsZero() bool { return c == Choice{} }
 
 // Ceiling is the most a workspace of the template may be given in a project whose own values are own (0: not set) and own max_runs is runs: the project's values under the template,
-// else the template's own, and the runs the workspace would get today. Own values the template no longer allows are no ceiling: the template's own then.
+// else the template's own, and the runs the workspace would get today. An own value the template no longer allows (over its max_*, or negative) is no ceiling: that field alone is the
+// template's own (FIX-2865, D's P2-1 in #2880), so the person's other values, a lower CPU ceiling say, stay the ceiling.
 func (t Template) Ceiling(own Limits, runs int) (Limits, int) {
-	c, err := t.Effective(own)
-	if err != nil {
-		c = TemplateLimits(t)
+	c, bound := TemplateLimits(t), t.Ceilings()
+	for _, f := range []struct {
+		want, max int
+		dst       *int
+	}{{own.MemoryMiB, bound.MemoryMiB, &c.MemoryMiB}, {own.CPUs, bound.CPUs, &c.CPUs}, {own.PIDs, bound.PIDs, &c.PIDs}, {own.DiskGiB, bound.DiskGiB, &c.DiskGiB}} {
+		if f.want > 0 && f.want <= f.max {
+			*f.dst = f.want
+		}
 	}
 	if runs < 1 {
 		runs = t.RunsLimitFor(c.MemoryMiB)
@@ -30,14 +36,40 @@ func (t Template) Ceiling(own Limits, runs int) (Limits, int) {
 }
 
 // OverCeiling is the refusal of a choice over its ceiling: the field (memory_mib, cpus, disk_gib or agents), what was asked and the ceiling. Only the person raises a ceiling, in the
-// console.
+// console. MemoryMiB is set for agents over what the chosen memory lets work at once (FIX-2865): the ceiling is then that number, and more memory raises it.
 type OverCeiling struct {
 	Field         string
 	Want, Ceiling int
+	MemoryMiB     int
 }
 
 func (e *OverCeiling) Error() string {
+	if e.MemoryMiB > 0 {
+		return e.Field + " " + strconv.Itoa(e.Want) + " is more than a workspace of " + strconv.Itoa(e.MemoryMiB) + " MiB lets work at once (" + strconv.Itoa(e.Ceiling) + ")"
+	}
 	return e.Field + " " + strconv.Itoa(e.Want) + " is over the project's ceiling of " + strconv.Itoa(e.Ceiling)
+}
+
+// Sized is what a new workspace of the template is given for the choice c in a project with own values own and own max_runs runs: the limits within the ceiling, and the agents that
+// will really work at once in it (FIX-2865, D's P2-2 in #2880), counted as the runtime counts them: the project's max_runs, else the template's, else one agent per RunMemoryMiB of the
+// workspace's memory (RunsLimitFor). Chosen agents above that are refused with the memory named; no agents chosen is that number.
+func (t Template) Sized(own Limits, runs int, c Choice) (Limits, int, error) {
+	ceil, ceilRuns := t.Ceiling(own, runs)
+	lim, n, err := c.Within(ceil, ceilRuns)
+	if err != nil {
+		return Limits{}, 0, err
+	}
+	at := runs
+	if at < 1 {
+		at = t.RunsLimitFor(lim.MemoryMiB)
+	}
+	switch {
+	case n > at:
+		return Limits{}, 0, &OverCeiling{Field: "agents", Want: n, Ceiling: at, MemoryMiB: lim.MemoryMiB}
+	case n == 0:
+		n = at
+	}
+	return lim, n, nil
 }
 
 // Within is what a workspace is given for the choice c under the ceiling ceil and ceilRuns: each chosen field, the ceiling for the others (processes always the ceiling's), and the
