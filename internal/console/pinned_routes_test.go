@@ -103,6 +103,7 @@ var pinnedWrites = []string{
 	"/projects/{name}/remove",
 	"/publish/switch",
 	"/publish/token",
+	"/settings/change",
 	"/workers/add",
 	"/workers/{name}/extensions/approve",
 	"/workspaces/{id}/agents/{agent}/archive",

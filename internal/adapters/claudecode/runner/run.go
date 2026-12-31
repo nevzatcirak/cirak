@@ -222,15 +222,18 @@ func (r *run) sync() {
 	x.Liveness, x.UnavailableSince, x.RetryAttemptSince = nil, nil, nil
 	x.State, x.Updated = v.State, now
 	r.limitStop(x, v)
+	r.loginVerdict(v)
 	switch v.State {
 	case "completed", "interrupted":
 		x.Ended = &now
 	case "failed":
 		x.Error = v.Code + ": " + v.Detail
-		if x.StopReason != "" {
+		if x.StopReason == claudecode.LoginEndedWord {
+			x.Error = claudecode.LoginEndedWord + ": " + LoginSentence(r.loginKey(), r.startRefusal == "")
+		} else if x.StopReason != "" {
 			x.Error = v.Code + ": " + r.limitSentence(x.StopReason)
 		}
-		if v.Detail == "spawn_failed" && r.startRefusal != "" { // the Spawner refused before any exec with a closed word: the person is told which (HOTFIX-HOLDER FIX-1945)
+		if v.Detail == "spawn_failed" && r.startRefusal != "" && r.startRefusal != claudecode.LoginEndedWord { // the Spawner refused before any exec with a closed word: the person is told which (HOTFIX-HOLDER FIX-1945)
 			if t := StartRefusalTextDetail(r.startRefusal, r.startLimit, r.startDetail); t != "" {
 				x.Error += ": " + t
 			}
@@ -251,6 +254,9 @@ func (r *run) sync() {
 		x.Unresolved = &execution.Unresolved{Reason: reason, Since: now}
 		if x.StopReason == "limit_time" {
 			x.Error = r.limitSentence(x.StopReason)
+		}
+		if x.StopReason == claudecode.LoginEndedWord {
+			x.Error = claudecode.LoginEndedWord + ": " + LoginSentence(r.loginKey(), true)
 		}
 		if v.InitDetail != "" {
 			// which init checks failed, as closed words and counts (R3-LIVE #809): the existing error field, so the tool contract is unchanged
@@ -551,6 +557,10 @@ func (e *Executor) work(r *run, prompt string) {
 		r.mu.Unlock()
 	}()
 
+	if err := e.loginStart(r); err != nil { // LOGIN-ENDED (#2951): a login that ended refuses the start once, before a run is spent
+		e.spawnFailed(r, err)
+		return
+	}
 	if r.ctr != nil && r.ctr.Pending {
 		// START-23-2: the workspace is stopped. The call that sent the prompt has long been answered; its start goes on here, interruptible, and a refusal of it is this run's closed word.
 		if err := e.readyContainer(r); err != nil {
@@ -851,6 +861,8 @@ func (r *run) limitStop(x *execution.Execution, v claudecode.Verdict) {
 		return
 	}
 	switch {
+	case v.LoginEnded && v.State != "completed", v.Detail == "spawn_failed" && r.startRefusal == claudecode.LoginEndedWord: // LOGIN-ENDED (#2951)
+		x.StopReason = claudecode.LoginEndedWord
 	case v.State == "failed" && v.Code == "ERROR_MAX_TURNS":
 		x.StopReason = "limit_turns"
 	case v.State == "failed" && v.Code == "ERROR_MAX_BUDGET_USD":
