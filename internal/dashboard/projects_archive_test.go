@@ -30,7 +30,7 @@ func TestTheArchiveButtonIsOfferedOnlyInAStoppedWorkspaceForAnAgentOfItsOwnDirec
 		`<label for="ar-` + archWS + `-a1">Type a1 to archive it</label>`,
 		`<input id="ar-` + archWS + `-a1" class="input" type="text" data-arch-in`,
 		`data-arch-out role="status"`,
-		"<strong>Not kept:</strong> the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog, the repository's own configuration",
+		"<strong>Not kept:</strong> the files git ignores (an .env, build outputs, caches), linked worktrees, hooks, the reflog, the repository&#39;s own configuration", // LANG-2b: the apostrophe of a catalogue text is escaped
 		`: Stop the workspace first.</p>`,
 		`<script src="/dashboard-agents.js"></script>`,
 	} {

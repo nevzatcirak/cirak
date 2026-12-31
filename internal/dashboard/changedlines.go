@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // CHANGED-LINES-1 (ADR-022 A5, task #2551, D190 way B): the changed lines of ONE file on an agent's Changes tab, at /projects/<project>/<workspace>/<agent>/changes/<n>. Only on the person's
@@ -44,22 +46,21 @@ type ChangedLinesAnswer struct {
 	Size                 int
 }
 
-// The closed words of the reader (internal/publish lines.go), each with the one sentence the page says.
+// The closed words of the reader (internal/publish lines.go), each with the catalogue key of the one sentence the page says (LANG-2b).
 var changedLinesSentences = map[string]string{
-	"lines_no_request":     "No request to merge waits for this agent, so there is no commit to show. Open the file in VS Code to see its lines.",
-	"lines_moved":          "The branch moved after the request was made, so these would not be the lines Merge brings. Nothing is shown.",
-	"lines_not_in_pull":    "The pull request does not change this file at the request's commit.",
-	"lines_no_patch":       "GitHub gives no lines for this file: a binary file, or a change too large for GitHub to show. Open it on GitHub.",
-	"lines_binary":         "A binary file changed; no byte of it is shown.",
-	"lines_too_many_files": "The pull request changes more files than Cirak reads in one page; open it on GitHub.",
-	"lines_credential":     "GitHub did not accept the publishing token, so the lines cannot be read.",
-	"lines_unavailable":    "GitHub could not be read just now. Nothing is shown.",
-	// CHANGED-LINES-2: the agent's own copy
-	"lines_stopped":    "The workspace is stopped. Start it to see the lines; opening a file never starts it.",
-	"lines_no_base":    "Cirak cannot find the commit this agent's work began from, so it shows no lines. Open the file in VS Code.",
-	"lines_no_change":  "This file has no change against the commit the agent's work began from.",
-	"lines_no_git":     "The workspace's image has no git, so the lines cannot be read there.",
-	"copy_unavailable": "The agent's copy could not be read just now. Nothing is shown.",
+	"lines_no_request":     "lines.no_request",
+	"lines_moved":          "lines.moved",
+	"lines_not_in_pull":    "lines.not_in_pull",
+	"lines_no_patch":       "lines.no_patch",
+	"lines_binary":         "lines.binary",
+	"lines_too_many_files": "lines.too_many_files",
+	"lines_credential":     "lines.credential",
+	"lines_unavailable":    "lines.unavailable",
+	"lines_stopped":        "lines.stopped",
+	"lines_no_base":        "lines.no_base",
+	"lines_no_change":      "lines.no_change",
+	"lines_no_git":         "lines.no_git",
+	"copy_unavailable":     "lines.copy_unavailable",
 }
 
 // The bounds of the view (ADR-023 section 3).
@@ -78,6 +79,7 @@ type changedFileView struct {
 	Lines    []changedLine
 	Notes    []string
 	Differs  bool // the lines are of a commit other than the one Merge brings: the page says so (CONSOLE-FIT-10)
+	lang     i18n.Lang
 }
 
 // changedLine is one row of the open file: the sign in a column of its own (empty for a line without one, which keeps the column), the text, and for the line "@@ ..." between two pieces no
@@ -90,25 +92,24 @@ type changedLine struct {
 var hunkRe = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$`)
 
 // hunkWords is the place of a piece in words: "Changes from line 12, in func main() {".
-func hunkWords(l string) string {
+func hunkWords(lang i18n.Lang, l string) string {
 	m := hunkRe.FindStringSubmatch(l)
 	if m == nil {
-		return "Another piece of the changes"
+		return lang.T("lines.piece")
 	}
-	w := "Changes from line " + m[1]
 	if m[2] != "" {
-		w += ", in " + m[2]
+		return lang.T("lines.fromIn", m[1], m[2])
 	}
-	return w
+	return lang.T("lines.from", m[1])
 }
 
 // changedRows turns the split patch into rows: the sign leaves the text, a context line loses its one leading space, an "@@" line becomes a gap.
-func changedRows(lines []diffLine) []changedLine {
+func changedRows(lang i18n.Lang, lines []diffLine) []changedLine {
 	out := make([]changedLine, 0, len(lines))
 	for _, l := range lines {
 		switch {
 		case l.Class == "ln hunk" && strings.HasPrefix(l.Text, "@@"):
-			out = append(out, changedLine{Class: "ln gap", Gap: true, Words: hunkWords(l.Text)})
+			out = append(out, changedLine{Class: "ln gap", Gap: true, Words: hunkWords(lang, l.Text)})
 		case l.Class == "ln add":
 			out = append(out, changedLine{Class: l.Class, Mark: "+", Text: strings.TrimPrefix(l.Text, "+")})
 		case l.Class == "ln del":
@@ -135,17 +136,17 @@ func changedLinesIndex(s string) (int, bool) {
 // openChangedFile builds the view of the file at place i of the tab's list.
 func (d *dash) openChangedFile(ctx context.Context, v *agentPageView, wsID, agent, dir string, i int) *changedFileView {
 	c := v.Work.Changes[i]
-	f := &changedFileView{Index: i, Path: c.Path}
+	f := &changedFileView{Index: i, Path: c.Path, lang: v.Lang}
 	src, ok := d.projects.(ChangedLinesSource)
 	if !ok || v.Merge == nil { // agentAsk gives only a request that waits
 		if own, ok := d.projects.(AgentLinesSource); ok && pageDir.MatchString(dir) { // CHANGED-LINES-2: no request covers the work, so the agent's own copy
 			return d.openOwnFile(ctx, f, own, AgentLinesQuery{Project: v.Project, WorkspaceID: wsID, Agent: agent, Directory: dir, Path: c.rel})
 		}
-		f.Sentence = changedLinesSentences["lines_no_request"]
+		f.Sentence = f.lang.T(changedLinesSentences["lines_no_request"])
 		return f
 	}
 	if c.rel == "" || strings.HasPrefix(c.rel, "/") { // a file outside the agent's repository is in no pull request
-		f.Sentence = changedLinesSentences["lines_not_in_pull"]
+		f.Sentence = f.lang.T(changedLinesSentences["lines_not_in_pull"])
 		return f
 	}
 	ctx, cancel := context.WithTimeout(ctx, requestBound)
@@ -158,14 +159,15 @@ func (d *dash) openChangedFile(ctx context.Context, v *agentPageView, wsID, agen
 		if f.Commit != v.Merge.Commit {
 			f.Differs = true
 		} else if a.Word == "" { // R-FIT10-D P3-3: only when lines are shown; an answer with none says nothing of lines
-			v.Merge.Shown = "The lines of an open file are as pushed, the commit Merge brings." // said in "What Cirak checks", not on the page
+			v.Merge.Shown = v.Lang.T("merge.shown") // said in "What Cirak checks", not on the page
 		}
 	}
 	if a.Word != "" {
-		f.Sentence = changedLinesSentences[a.Word]
-		if f.Sentence == "" {
-			f.Sentence = changedLinesSentences["lines_unavailable"]
+		key := changedLinesSentences[a.Word]
+		if key == "" {
+			key = changedLinesSentences["lines_unavailable"]
 		}
+		f.Sentence = f.lang.T(key)
 		return f
 	}
 	d.fillChangedLines(f, a)
@@ -179,7 +181,7 @@ var ownWords = map[string]bool{"lines_stopped": true, "lines_no_base": true, "li
 func (d *dash) openOwnFile(ctx context.Context, f *changedFileView, src AgentLinesSource, q AgentLinesQuery) *changedFileView {
 	f.Own = true
 	if q.Path == "" || strings.HasPrefix(q.Path, "/") {
-		f.Sentence = changedLinesSentences["lines_no_change"]
+		f.Sentence = f.lang.T(changedLinesSentences["lines_no_change"])
 		return f
 	}
 	ctx, cancel := context.WithTimeout(ctx, requestBound)
@@ -189,10 +191,11 @@ func (d *dash) openOwnFile(ctx context.Context, f *changedFileView, src AgentLin
 		f.Commit = h[:7]
 	}
 	if a.Word != "" {
-		f.Sentence = changedLinesSentences[a.Word]
-		if f.Sentence == "" || !ownWords[a.Word] { // a word of the GitHub reader, or one the page does not know, is not said of a copy
-			f.Sentence = changedLinesSentences["copy_unavailable"]
+		key := changedLinesSentences[a.Word]
+		if key == "" || !ownWords[a.Word] { // a word of the GitHub reader, or one the page does not know, is not said of a copy
+			key = changedLinesSentences["copy_unavailable"]
 		}
+		f.Sentence = f.lang.T(key)
 		return f
 	}
 	d.fillChangedLines(f, a)
@@ -206,7 +209,7 @@ func (d *dash) fillChangedLines(f *changedFileView, a ChangedLinesAnswer) {
 	lines := splitDiff(red)
 	long := 0
 	if len(lines) > changedLinesMax {
-		f.Notes = append(f.Notes, "The other "+strconv.Itoa(len(lines)-changedLinesMax)+" lines of this file's changes are not shown.")
+		f.Notes = append(f.Notes, f.lang.T("lines.otherN", len(lines)-changedLinesMax))
 		lines = lines[:changedLinesMax]
 	}
 	for i := range lines {
@@ -214,22 +217,22 @@ func (d *dash) fillChangedLines(f *changedFileView, a ChangedLinesAnswer) {
 			lines[i].Text, long = truncRunes(lines[i].Text, changedLineRunes), long+1
 		}
 	}
-	f.Lines = changedRows(lines)
+	f.Lines = changedRows(f.lang, lines)
 	if hidden > 0 {
-		shows := " and shows as " + redactedText
+		note := f.lang.N("lines.secretShown", hidden, redactedText)
 		if !markerShown(f.Lines) { // R-FIT10-D P3-2: a value only in a hunk header stands in a gap nobody sees: the note does not point at a marker that is not on the page
-			shows = ""
+			note = f.lang.N("lines.secret", hidden)
 		}
-		f.Notes = append(f.Notes, agentCount(hidden, "line holds", "lines hold")+" a value that looks like a secret; it is hidden"+shows+". Open the file in VS Code to see it.")
+		f.Notes = append(f.Notes, note)
 	}
 	if long > 0 {
-		f.Notes = append(f.Notes, agentCount(long, "line is", "lines are")+" longer than 1,000 characters and cut.")
+		f.Notes = append(f.Notes, f.lang.N("lines.long", long))
 	}
 	switch {
 	case a.Cut && a.Size > len(a.Patch):
-		f.Notes = append(f.Notes, "The rest of this file's changes, "+kibText(a.Size-len(a.Patch))+", is not shown.")
+		f.Notes = append(f.Notes, f.lang.T("lines.restSize", kibText(f.lang, a.Size-len(a.Patch))))
 	case a.Cut:
-		f.Notes = append(f.Notes, "The rest of this file's changes is not shown.")
+		f.Notes = append(f.Notes, f.lang.T("lines.rest"))
 	}
 }
 
@@ -270,9 +273,9 @@ func (d *dash) redactPatch(s string) (string, int) {
 	return s, n
 }
 
-func kibText(n int) string {
+func kibText(l i18n.Lang, n int) string {
 	if n < 1024 {
-		return agentCount(n, "byte", "bytes")
+		return l.N("count.byte", n)
 	}
 	return strconv.Itoa((n+1023)/1024) + " KiB"
 }
