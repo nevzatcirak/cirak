@@ -15,7 +15,7 @@ const wsNodeHarness = `
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const cfg = JSON.parse(process.argv[3]);
-const calls = []; const asked = []; let reloads = 0;
+const calls = []; const asked = []; const labels = []; let reloads = 0;
 function el(id, attrs) {
   return { id, attrs: attrs || {}, disabled: false, textContent: '', handlers: {},
     getAttribute(n) { return Object.prototype.hasOwnProperty.call(this.attrs, n) ? this.attrs[n] : null; }, addEventListener(e, f) { this.handlers[e] = f; } };
@@ -24,7 +24,7 @@ const els = {};
 if (cfg.button) { els['ws-clear'] = el('ws-clear', cfg.button); }
 els['ws-clear-out'] = el('ws-clear-out', {});
 const document = { getElementById(id) { return els[id] || null; } };
-const window = { location: { reload() { reloads++; } }, confirm(m) { asked.push(m); return !!cfg.yes; } };
+const window = { location: { reload() { reloads++; } }, cirakAsk(btn, q, yes, said, o, go, no) { asked.push(q); labels.push([yes, no]); if (cfg.yes) { go(); } else { o.textContent = said; } } };
 function fetch(url, opts) {
   calls.push({ url, opts });
   const r = cfg.response || { status: 200, body: '{}' };
@@ -37,7 +37,7 @@ new Function('document', 'window', 'fetch', 'console', src)(document, window, fe
   const handled = !!(b && b.handlers.click);
   if (handled) { b.handlers.click(); }
   await new Promise(r => setTimeout(r, 30));
-  console.log(JSON.stringify({ calls, asked, reloads, handled, out: els['ws-clear-out'].textContent, disabled: b ? b.disabled : false }));
+  console.log(JSON.stringify({ calls, asked, labels, reloads, handled, out: els['ws-clear-out'].textContent, disabled: b ? b.disabled : false }));
 })();
 `
 
@@ -50,6 +50,7 @@ type wsScriptRun struct {
 		}
 	}
 	Asked    []string
+	Labels   [][]string
 	Reloads  int
 	Handled  bool
 	Out      string
@@ -94,6 +95,9 @@ func TestTheClearButtonAsksFirstAndSendsNothingOnNo(t *testing.T) {
 		if !strings.Contains(r.Asked[0], want) {
 			t.Errorf("the question lacks %q: %s", want, r.Asked[0])
 		}
+	}
+	if len(r.Labels) != 1 || r.Labels[0][0] != "Clear" || r.Labels[0][1] != "Keep them" || r.Out != "The downloads were not cleared." {
+		t.Errorf("the answers or the word of a no: %v %q", r.Labels, r.Out)
 	}
 }
 

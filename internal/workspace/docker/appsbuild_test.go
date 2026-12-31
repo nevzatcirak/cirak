@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"debug/elf"
 	"encoding/binary"
+	"github.com/nevzatcirak/cirak/internal/workspace"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,5 +207,78 @@ func TestTheAppsDirectoryIsBuiltOnlyForTheArchitectureAsked(t *testing.T) {
 		if _, e := os.Lstat(out); (e == nil) != ok {
 			t.Errorf("arch %q: directory present %v", arch, e == nil)
 		}
+	}
+}
+
+// DOCKER-8-2 (D240): the parts without Claude. A first install brings the wrapper and the agent and never Claude Code (Cirak does not redistribute it); removal, export, publish and clean need
+// the volume, and a template with no `claude_cli` needs no bin/claude.
+func TestThePartsWithoutClaudeAreBuiltCleanAndFitATemplateWithNoClaude(t *testing.T) {
+	out := outDir(t)
+	res, err := BuildPartsOnlyFor(goodArchive(t, elf.EM_AARCH64), out, "arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Machine != "arm64" || !digestPattern.MatchString(res.Digest) || res.ClaudeSHA256 != "" {
+		t.Fatalf("result %+v", res)
+	}
+	if got, err := VolumeDigest(os.DirFS(out)); err != nil || got != res.Digest {
+		t.Fatalf("VolumeDigest %q %v, want %q", got, err, res.Digest)
+	}
+	for _, p := range []string{"bin/cirak-ws-run", "bin/cirak-ws-agent"} {
+		if i, err := os.Lstat(filepath.Join(out, p)); err != nil || !i.Mode().IsRegular() || i.Mode().Perm() != 0o755 {
+			t.Errorf("%s: %v %v", p, i, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(out, "bin", "claude")); err == nil {
+		t.Error("a Claude binary is in a volume that was built without one")
+	}
+	if ents, _ := os.ReadDir(filepath.Join(out, "bin")); len(ents) != 2 {
+		t.Errorf("bin holds %d entries, want the two parts", len(ents))
+	}
+	// the provider's own check takes the tree for a template with the agent and no Claude, and refuses it for one that asks for Claude
+	if err := CheckVolume(os.DirFS(out), workspace.Apps{Agent: true, Volume: res.Digest}, res.Digest); err != nil {
+		t.Errorf("the agent without Claude: %v", err)
+	}
+	if err := CheckVolume(os.DirFS(out), workspace.Apps{Agent: true, ClaudeCLI: true, Volume: res.Digest}, res.Digest); err == nil {
+		t.Error("a template that asks for Claude was given a volume with none")
+	}
+	// the same archive gives the same pin; a build with Claude gives another (the pin says which kind of volume it is)
+	again, err := BuildPartsOnlyFor(goodArchive(t, elf.EM_AARCH64), outDir(t), "arm64")
+	if err != nil || again.Digest != res.Digest {
+		t.Errorf("a second build: %v %v", again.Digest, err)
+	}
+	with, _ := BuildAppsDirFor(goodArchive(t, elf.EM_AARCH64), fakeELF(elf.EM_AARCH64, true, 30), outDir(t), "arm64")
+	if with.Digest == res.Digest {
+		t.Error("a volume with Claude and one without have the same pin")
+	}
+}
+
+func TestThePartsWithoutClaudeKeepEveryRefusalOfTheBuildWithIt(t *testing.T) {
+	good := goodArchive(t, elf.EM_X86_64)
+	for name, c := range map[string]struct {
+		archive []byte
+		out     string
+		arch    string
+	}{
+		"programs of another machine than asked": {good, outDir(t), "arm64"},
+		"a dynamic wrapper":                      {makeArchive(t, member{name: "cirak-ws-run", data: fakeELF(elf.EM_X86_64, true, 10)}, member{name: "cirak-ws-agent", data: fakeELF(elf.EM_X86_64, false, 20)}), outDir(t), "amd64"},
+		"a relative output":                      {good, "apps", "amd64"},
+		"an architecture with no asset":          {good, outDir(t), "386"},
+		"a part missing":                         {makeArchive(t, member{name: "cirak-ws-run", data: fakeELF(elf.EM_X86_64, false, 10)}), outDir(t), "amd64"},
+	} {
+		if _, err := BuildPartsOnlyFor(c.archive, c.out, c.arch); err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if filepath.IsAbs(c.out) {
+			if _, serr := os.Lstat(c.out); serr == nil {
+				t.Errorf("%s: a directory was left behind", name)
+			}
+		}
+	}
+	out := outDir(t)
+	if err := os.Mkdir(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BuildPartsOnlyFor(good, out, "amd64"); err == nil {
+		t.Error("an existing output directory was used")
 	}
 }

@@ -20,7 +20,7 @@ import (
 // already verified) and `bin/claude`, the operator's own Claude Code binary: Cirak does not publish it (its terms, https://code.claude.com/docs/en/legal-and-compliance, reserve
 // the rights), so it is only ever copied from a path the operator names. No daemon, no configuration file and no key is read.
 
-const appsUsage = "usage: cirak workspace apps build --out DIR --claude FILE [--claude-sha256 HEX] [--arch amd64|arm64] (--from-release TAG | --archive FILE --checksums FILE)\n" +
+const appsUsage = "usage: cirak workspace apps build --out DIR (--claude FILE [--claude-sha256 HEX] | --without-claude) [--arch amd64|arm64] (--from-release TAG | --archive FILE --checksums FILE)\n" +
 	"       cirak workspace apps pin DIR\n"
 
 // maxChecksumsBytes bounds checksums.txt read from a file.
@@ -88,6 +88,7 @@ func runAppsBuild(args []string, d appsDeps) int {
 	fs.Usage = func() { fmt.Fprint(d.stderr, appsUsage) }
 	out := fs.String("out", "", "the directory to make (absolute, it must not exist)")
 	claudePath := fs.String("claude", "", "the Claude Code binary you are licensed to use, copied into the volume (a regular file, not a link)")
+	withoutClaude := fs.Bool("without-claude", false, "make the parts only (the wrapper and the agent), with no Claude Code in them: for a template with no claude_cli; Cirak never brings Claude Code along")
 	claudeSum := fs.String("claude-sha256", "", "the sha256 of that binary, when you know it: the command refuses a file with another sum")
 	arch := fs.String("arch", d.goarch, "the architecture of the volume: amd64 or arm64 (default: this machine's)")
 	fromRelease := fs.String("from-release", "", "take the parts of this release tag (v...), downloaded and verified like `cirak upgrade`")
@@ -102,7 +103,10 @@ func runAppsBuild(args []string, d appsDeps) int {
 	asset := docker.WsPartsAssetName(*arch)
 	offline := *archive != "" || *checksums != ""
 	switch {
-	case *out == "" || *claudePath == "" || asset == "":
+	case *withoutClaude && (*claudePath != "" || *claudeSum != ""): // the parts have no Claude to name: asking for both is a mistake, not a choice
+		fmt.Fprint(d.stderr, appsUsage)
+		return 2
+	case *out == "" || (*claudePath == "" && !*withoutClaude) || asset == "":
 		fmt.Fprint(d.stderr, appsUsage)
 		return 2
 	case fromSet == offline, offline && (*archive == "" || *checksums == ""):
@@ -125,12 +129,15 @@ func runAppsBuild(args []string, d appsDeps) int {
 		return fail("%s exists; choose a new directory (nothing is overwritten)", *out)
 	}
 	// the Claude binary first: a wrong path costs nothing, and nothing is downloaded for it
-	claude, err := readRegular(*claudePath, 1<<30)
-	if err != nil {
-		return fail("--claude %s: %v", *claudePath, err)
-	}
-	if got := sha256Hex(claude); *claudeSum != "" && got != *claudeSum {
-		return fail("--claude %s has sha256 %s, not the %s you named", *claudePath, got, *claudeSum)
+	var claude []byte
+	if !*withoutClaude {
+		var err error
+		if claude, err = readRegular(*claudePath, 1<<30); err != nil {
+			return fail("--claude %s: %v", *claudePath, err)
+		}
+		if got := sha256Hex(claude); *claudeSum != "" && got != *claudeSum {
+			return fail("--claude %s has sha256 %s, not the %s you named", *claudePath, got, *claudeSum)
+		}
 	}
 	var parts []byte
 	if fromSet {
@@ -157,6 +164,15 @@ func runAppsBuild(args []string, d appsDeps) int {
 			return fail("checksum mismatch for %s (checksums.txt says %s, the file is %s)", asset, want, got)
 		}
 		fmt.Fprintf(d.stdout, "checksum matched: %s has the sha256 %s that %s lists. This is NOT a verification: the signature of that checksums.txt was NOT checked here (cosign verify-blob, see the release notes).\n", asset, want, filepath.Base(*checksums))
+	}
+	if *withoutClaude {
+		res, err := docker.BuildPartsOnlyFor(parts, *out, *arch)
+		if err != nil {
+			return fail("%v", err)
+		}
+		fmt.Fprintf(d.stdout, "made %s for %s: bin/cirak-ws-run, bin/cirak-ws-agent from %s, without Claude Code (Cirak does not bring it: a template that asks for claude_cli needs a build with --claude)\n", *out, res.Machine, asset)
+		fmt.Fprintf(d.stdout, "apps.volume pin:\n%s\n", res.Digest)
+		return 0
 	}
 	res, err := docker.BuildAppsDirFor(parts, claude, *out, *arch)
 	if err != nil {

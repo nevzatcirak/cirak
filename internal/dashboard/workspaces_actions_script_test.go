@@ -15,7 +15,7 @@ const wsActHarness = `
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 const cfg = JSON.parse(process.argv[3]);
-const calls = []; const asked = []; let reloads = 0;
+const calls = []; const asked = []; const labels = []; let reloads = 0;
 function el(attrs) {
   return { attrs: attrs || {}, disabled: false, hidden: !!(attrs && attrs.hidden), textContent: '', handlers: {}, parentNode: null,
     getAttribute(n) { return Object.prototype.hasOwnProperty.call(this.attrs, n) ? this.attrs[n] : null; }, addEventListener(e, f) { this.handlers[e] = f; } };
@@ -29,7 +29,7 @@ group.querySelector = (sel) => {
 };
 const document = { querySelectorAll() { return buttons; } };
 const answers = cfg.confirms || [];
-const window = { location: { reload() { reloads++; } }, confirm(m) { asked.push(m); return answers.length ? !!answers.shift() : !!cfg.yes; } };
+const window = { location: { reload() { reloads++; } }, cirakAsk(btn, q, yes, said, o, go, no) { asked.push(q); labels.push([yes, no || 'Keep it']); if (answers.length ? !!answers.shift() : !!cfg.yes) { go(); } else { o.textContent = said; } } };
 function fetch(url, opts) {
   calls.push({ url, opts });
   const r = cfg.response || { status: 200, body: '{}' };
@@ -43,7 +43,7 @@ new Function('document', 'window', 'fetch', 'console', src)(document, window, fe
   const handled = !!(b && b.handlers.click);
   if (handled) { b.handlers.click(); }
   await new Promise(r => setTimeout(r, 30));
-  console.log(JSON.stringify({ calls, asked, reloads, handled, out: out.textContent, disabled: b ? b.disabled : false, anyHidden: buttons.map(x => x.hidden) }));
+  console.log(JSON.stringify({ calls, asked, labels, reloads, handled, out: out.textContent, disabled: b ? b.disabled : false, anyHidden: buttons.map(x => x.hidden) }));
 })();
 `
 
@@ -56,6 +56,7 @@ type wsActRun struct {
 		}
 	}
 	Asked     []string
+	Labels    [][]string
 	Reloads   int
 	Handled   bool
 	Out       string
@@ -117,6 +118,9 @@ func TestStopAsksFirstSaysWhatIsLostAndKeptAndSendsNothingOnNo(t *testing.T) {
 		if !strings.Contains(r.Asked[0], want) {
 			t.Errorf("the question lacks %q: %s", want, r.Asked[0])
 		}
+	}
+	if len(r.Labels) != 1 || r.Labels[0][0] != "Stop" || r.Labels[0][1] != "Keep it running" || r.Out != "notes was not stopped." || r.Disabled {
+		t.Errorf("the answers, the word of a no, or the button: %v %q %v", r.Labels, r.Out, r.Disabled)
 	}
 	r = runWsAct(t, map[string]any{"buttons": actButtons("0"), "yes": true})
 	if len(r.Calls) != 1 || r.Calls[0].URL != "/workspaces/"+wsB+"/stop" || r.Reloads != 1 {

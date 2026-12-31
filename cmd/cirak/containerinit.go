@@ -32,7 +32,7 @@ import (
 
 const containerInitUsage = `usage: cirak container-init --config FILE --renew-cert
        cirak container-init --config FILE --token-file FILE --tls-cert FILE --tls-key FILE --lock-dir DIR --listen IP:PORT --public-origin https://HOST --principal NAME
-                            [--valid-for 168h] [--with-workspaces --templates FILE --state-dir DIR --artifact-dir DIR --docker-host unix:///SOCKET --daemon-uid UID]
+                            [--valid-for 168h] [--with-workspaces --templates FILE --state-dir DIR --artifact-dir DIR [--apps-dir DIR] --docker-host unix:///SOCKET --daemon-uid UID]
                             [--with-console --console-listen IP:PORT --console-dir DIR --console-password-dir DIR --gate-secret-file FILE [--console-email EMAIL]]
                             [--projects-dir DIR --remote-allow ORG[,ORG...]]
 
@@ -57,6 +57,7 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	templates := fs.String("templates", "", "the workspaces templates file (with --with-workspaces)")
 	stateDir := fs.String("state-dir", "", "workspace.state_dir (with --with-workspaces)")
 	artifactDir := fs.String("artifact-dir", "", "workspace.artifact_dir (with --with-workspaces)")
+	appsDir := fs.String("apps-dir", "", "workspace.apps_dir, the directory of Cirak's parts that `cirak workspace apps build` made, outside --state-dir (with --with-workspaces; empty: none)")
 	dockerHost := fs.String("docker-host", "", "workspace.docker.host, the filter's socket (with --with-workspaces)")
 	daemonUID := fs.Uint("daemon-uid", 0, "workspace.docker.daemon_uid, the uid of the Docker daemon behind the filter (with --with-workspaces; D189: yours to say, never the filter's)")
 	withConsole := fs.Bool("with-console", false, "also write the console part: the dashboard socket, the console's address, certificate, sockets, host, identity and the password sign-in directory (D188), and the gate's secret file")
@@ -93,6 +94,16 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	for name, p := range paths {
 		if p == "" || !filepath.IsAbs(p) || filepath.Clean(p) != p {
 			return fail("%s must be an absolute, clean path", name)
+		}
+	}
+	if *appsDir != "" { // DOCKER-8-2 (D240): the parts' directory is the operator's, read-only to every workspace; the Bridge refuses one in the state tree, so it is refused here before a byte is written
+		switch p := *appsDir; {
+		case !*withWS:
+			return fail("--apps-dir is part of the workspace part: give --with-workspaces too")
+		case !filepath.IsAbs(p) || filepath.Clean(p) != p || p == "/":
+			return fail("--apps-dir must be an absolute, clean path")
+		case p == *stateDir || strings.HasPrefix(p, *stateDir+"/") || strings.HasPrefix(*stateDir, p+"/"):
+			return fail("--apps-dir must be outside --state-dir (the Bridge refuses a parts directory inside the state tree, or above it): build the parts in a directory of their own")
 		}
 	}
 	if fs.NArg() != 0 {
@@ -172,8 +183,12 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 		"limits": map[string]any{"token_max_lifetime": tokenMaxLife},
 	}
 	if *withWS {
-		m["workspace"] = map[string]any{"provider": "docker", "templates_file": *templates, "state_dir": *stateDir, "artifact_dir": *artifactDir,
+		ws := map[string]any{"provider": "docker", "templates_file": *templates, "state_dir": *stateDir, "artifact_dir": *artifactDir,
 			"docker": map[string]any{"host": *dockerHost, "mode": "filtered", "daemon_uid": fmt.Sprint(*daemonUID)}}
+		if *appsDir != "" {
+			ws["apps_dir"] = *appsDir
+		}
+		m["workspace"] = ws
 	}
 	cp.addTo(m, *withWS)
 	cfg, err := json.MarshalIndent(m, "", "  ")
