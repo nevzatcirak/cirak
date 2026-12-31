@@ -52,7 +52,7 @@ type PromptInput struct {
 	// ADR-030 S2: exact provider/model and visible primary agent; both are optional (the configured
 	// default is used) and are always sent explicitly when a routing list is configured. The guidance text is a `jsonschema` tag:
 	// jsonschema-go reads only that tag for the advertised description (a `description` tag is silently ignored; SCHEMA-DESC).
-	Model string `json:"model,omitempty" jsonschema:"exact provider/model from harness.opencode.models for opencode:, or an exact model from harness.claude.models for claudecode: (a provider/model value for claudecode: is rejected server-side); omitted uses the configured default"`
+	Model string `json:"model,omitempty" jsonschema:"exact provider/model from harness.opencode.models for opencode:, or for claudecode: an exact model from harness.claude.models, or, when that is not set, one of default, opus, sonnet, haiku (a provider/model value for claudecode: is rejected server-side); omitted uses the configured default"`
 	Agent string `json:"agent,omitempty" jsonschema:"exact visible primary agent from harness.opencode.agents (OpenCode only; a claudecode: session refuses agent); omitted uses the configured default"`
 	// RUN-LIMITS (#2773): a lower limit for this one job; never above the session's own (get_session says them).
 	MaxTurns   int `json:"max_turns,omitempty" jsonschema:"claudecode: only; at most this many turns for this one prompt, never above the session's own limit that get_session tells; omitted uses the session's limit"`

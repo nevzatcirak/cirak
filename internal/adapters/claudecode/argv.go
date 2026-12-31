@@ -45,6 +45,22 @@ var (
 // CheckArgv applies): one leading alphanumeric and at most 63 following [A-Za-z0-9._-].
 func ValidModelName(s string) bool { return modelPattern.MatchString(s) }
 
+// ModelAliases is the closed set of Claude Code's own model aliases that may be named when harness.claude.models is not set (MODEL-PER-AGENT, D225): `default` is what runs when nothing
+// is said (the configured model, or the CLI's own default for the account), the others are the CLI's aliases of its model family, cheapest last: opus costs more than sonnet, sonnet more
+// than haiku. The CLI knows more (best, opusplan, the [1m] long-context forms, full model names); naming those needs an operator's harness.claude.models. Source: Claude Code's model
+// configuration page (https://code.claude.com/docs/en/model-config), as ADR-030 cites it.
+var ModelAliases = []string{"default", "opus", "sonnet", "haiku"}
+
+// IsModelAlias reports whether s is one of ModelAliases, exactly.
+func IsModelAlias(s string) bool {
+	for _, a := range ModelAliases {
+		if s == a {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidBudget reports whether s is a --max-budget-usd value the argv accepts.
 func ValidBudget(s string) bool { return budgetPattern.MatchString(s) }
 

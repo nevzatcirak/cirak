@@ -107,8 +107,8 @@ func TestSingleUserWithNeitherListNorModelRendersNoModel(t *testing.T) {
 	}
 	// and an explicit model is not a free-form pass either
 	h2 := newHarness(t, singleUser)
-	if _, _, err := h2.sendModel(1, "p", "key-su-model-05", "sonnet"); errCode(err) != "MODEL_NOT_ALLOWED" {
-		t.Fatalf("explicit model without list or configured model = %v", err)
+	if _, _, err := h2.sendModel(1, "p", "key-su-model-05", "claude-opus-4-1"); errCode(err) != "MODEL_NOT_ALLOWED" {
+		t.Fatalf("explicit model that is no alias, without list or configured model = %v", err)
 	}
 	if h2.sp.count() != 0 {
 		t.Fatalf("started %d children", h2.sp.count())

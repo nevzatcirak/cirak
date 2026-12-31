@@ -102,8 +102,8 @@ func TestS3ClaudeNoListKeepsTheConfiguredSingleModel(t *testing.T) {
 	buf := captureLog(t)
 	client, _, bridge, _ := integration(t, true)
 	f := enableClaude(t, bridge)
-	if code := s2Code(t, client, PromptInput{SessionID: claudeGlobal, Prompt: "x", IdempotencyKey: "s3-claude-000005", Model: "sonnet"}); code != "MODEL_NOT_ALLOWED" {
-		t.Fatalf("explicit model with no allowlist = %q", code)
+	if code := s2Code(t, client, PromptInput{SessionID: claudeGlobal, Prompt: "x", IdempotencyKey: "s3-claude-000005", Model: "claude-opus-4-1"}); code != "MODEL_NOT_ALLOWED" {
+		t.Fatalf("explicit model with no allowlist that is no alias = %q", code)
 	}
 	// Omitted: the configured single model is the effective value (not invented by S3).
 	x, err := mcpclient.Call[execution.Execution](context.Background(), client, "send_prompt", PromptInput{SessionID: claudeGlobal, Prompt: "x", IdempotencyKey: "s3-claude-000006"})

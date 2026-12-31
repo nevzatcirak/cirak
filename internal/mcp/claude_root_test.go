@@ -220,8 +220,8 @@ func clonePolicyWithoutClaudeRoot(t *testing.T, bridge *Server) *security.Policy
 
 func (f *fakeRootClaude) RootAdmission() bool { return true }
 
-// R3-LIVE (#809 R3-4): in single_user mode no --model reaches the CLI, so Chat cannot pick the Claude model: the capabilities say
-// so (models_reason) instead of an unexplained empty models. The two-user block is unchanged (no models_reason).
+// R3-LIVE (#809 R3-4), changed by MODEL-PER-AGENT (D225): without harness.claude.models the capabilities name the four aliases of Claude Code (models, default_model "default") and say in
+// models_reason what each is and that an operator's list names others; with a list, models is that list and there is no reason.
 func TestClaudeCapabilitiesSayWhyNoModelCanBeSelectedInSingleUserMode(t *testing.T) {
 	client, _, bridge, _ := integration(t, true)
 	_, id := enableRootClaude(t, bridge)
@@ -231,7 +231,7 @@ func TestClaudeCapabilitiesSayWhyNoModelCanBeSelectedInSingleUserMode(t *testing
 		t.Fatalf("capabilities = %v", c)
 	}
 	reason, _ := blk["models_reason"].(string)
-	if !strings.Contains(reason, "single_user") || !strings.Contains(reason, "--model") || blk["models"] != nil || blk["default_model"] != nil {
+	if !strings.Contains(reason, "harness.claude.models is not set") || !strings.Contains(reason, "opus (costs the most)") || blk["default_model"] != "default" || strings.Join(anyStrings(blk["models"]), ",") != "default,opus,sonnet,haiku" {
 		t.Fatalf("single_user capabilities: %v", blk)
 	}
 	// a configured Claude model list (the two-user routing) is stated as models and gets no reason
