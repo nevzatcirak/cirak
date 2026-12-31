@@ -33,8 +33,11 @@
     var any = g.querySelector('[data-act="stop-anyway"]');
     if (!out) { return; }
     b.addEventListener('click', function () {
-      if (act === 'stop' && !window.confirm('Stop ' + name + '? What is in /tmp and every process running in it is lost. Its files, sessions and downloads are kept, and it starts again when an agent is asked to work in it.')) { return; }
-      if (act === 'stop-anyway' && !window.confirm(name + ' is held by something Cirak cannot account for: a terminal, an editor, or the parts of an older release. Stop it anyway? Whatever is attached is cut off, and /tmp and its processes are lost. Files, sessions and downloads are kept. A run Cirak started is never stopped this way.')) { return; }
+      if (act === 'stop') { window.cirakAsk(b, 'Stop ' + name + '? What is in /tmp and every process running in it is lost. Its files, sessions and downloads are kept, and it starts again when an agent is asked to work in it.', 'Stop', name + ' was not stopped.', out, go, 'Keep it running'); return; }
+      if (act === 'stop-anyway') { window.cirakAsk(b, name + ' is held by something Cirak cannot account for: a terminal, an editor, or the parts of an older release. Stop it anyway? Whatever is attached is cut off, and /tmp and its processes are lost. Files, sessions and downloads are kept. A run Cirak started is never stopped this way.', 'Stop anyway', name + ' was not stopped.', out, go, 'Keep it running'); return; }
+      go();
+    });
+    function go() {
       b.disabled = true;
       out.textContent = act === 'start' ? 'Starting (up to a minute)...' : 'Stopping...';
       fetch('/workspaces/' + id + '/' + act, {
@@ -63,6 +66,6 @@
         out.textContent = 'The console did not answer. Check the state of the workspace before trying again.';
         b.disabled = false;
       });
-    });
+    }
   });
 }());

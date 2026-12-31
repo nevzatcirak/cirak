@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg
+//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/dashboard-remove.js assets/dashboard-publish-key.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg assets/scripts.tsv assets/dashboard-ask.js assets/dashboard-cleanup.js assets/dashboard-settings.js assets/dashboard-worklimits.js
 var assets embed.FS
 
 // The script files (ADR-023 A1.6, D34): a shared core that every page loads and one script per page kind, loaded
@@ -48,6 +48,9 @@ const (
 	// It has a cap of its own (8 KiB, maxPublishBytes in the tests) outside the D94 sum, and a page loads it only when a form or button of the card is there (the write surface on, publishing
 	// configured). No existing script's cap is changed.
 	scriptPublish = "dashboard-publish.js"
+	// scriptPublishKey (PROJECT-KEY, #2717) is the script of the key section of one project's Publishing card: the choice of the key, the project's own key and its removal. One POST each, textContent
+	// only, a cap of its own (4 KiB, outside the D94 sum); a page loads it only when the section's form is on it.
+	scriptPublishKey = "dashboard-publish-key.js"
 	// scriptSignin is the script of the Sign-in page (LOGIN-L2b-page, D161): the test, on, off, link, confirm and unlink buttons. It has a cap of its own (8 KiB, maxSigninBytes in the tests)
 	// outside the D94 sum, and the page loads it only when the buttons are there (the login socket on). No existing script's cap is changed.
 	scriptSignin = "dashboard-signin.js"
@@ -59,14 +62,29 @@ const (
 	// scriptMerge (MRG-2) is the script of the buttons of a request to merge (Home) and of the merging setting (the page of a project): one POST each, textContent only. A cap of its own (3 KiB,
 	// maxMergeBytes in the tests) outside the D94 sum; a page loads it only when such a button or form is on it.
 	scriptMerge = "dashboard-merge.js"
+	// scriptAsk (CONFIRM-IN-PAGE, task #2751, D219 (7)) is the question beside a button that needs one: window.cirakAsk, used by the profile, workspace and Start/Stop scripts instead of a browser window. A cap of its own (2 KiB), outside the D94 sum.
+	scriptAsk = "dashboard-ask.js"
+	// scriptArchived is the script of the archive page's Delete button (ARCHIVE-DELETE, #2723): one POST, textContent only, a cap of its own (4 KiB, outside the D94 sum).
+	scriptArchived = "dashboard-archived.js"
+	// scriptRemove (PROJECT-REMOVE, D219 (8)) is the script of the page that takes a project off the list: one POST of `{}`, textContent only. A cap of its own (4 KiB, maxRemoveBytes in the tests)
+	// outside the D94 sum; the page loads it only when its button is there.
+	scriptRemove = "dashboard-remove.js"
+	// scriptCleanup (CLEAN-UP-REQUEST, #2780) is the script of the Remove and No buttons of a request from Chat to clean something up: one POST of `{}`, textContent only. A cap of its own (4 KiB,
+	// maxCleanupBytes in the tests) outside the D94 sum; Home loads it only when such a request waits.
+	scriptCleanup = "dashboard-cleanup.js"
+	// scriptWorkLimits (LIMITS-IN-CONSOLE, D228) is the script of the form of how long agents work: one POST of whole numbers (the common value on its Settings page, a project's own on its page),
+	// textContent only, the words the form's own. A cap of its own (2 KiB, maxWorkLimitsBytes in the tests) outside the D94 sum, as D107, D112 and D162's; the page loads it only when the form is there.
+	scriptWorkLimits = "dashboard-worklimits.js"
+	// scriptSettings (SETTINGS-S5, task #2941) is the script of the Change of a setting: one POST of {"key","value"}, textContent only, the words the page's own (its language). A cap of its own
+	// (4 KiB, its line in assets/scripts.tsv) outside the D94 sum; the page loads it only when a Change is on it.
+	scriptSettings = "dashboard-settings.js"
 )
 
 // scriptFiles lists the four dashboard*.js scripts, in the order a page loads them at the end of its body.
 var scriptFiles = []string{scriptCore, scriptList, scriptDetail, scriptAudit}
 
-// allScripts is every script the server serves: the four above, then theme.js. Every route, every cap and every
-// scan of the scripts runs over this one table.
-var allScripts = append(append([]string{}, scriptFiles...), scriptTheme, scriptExtensions, scriptTranscript, scriptProfiles, scriptConnections, scriptWorkspaces, scriptProjects, scriptWsActions, scriptPublish, scriptSignin, scriptAgents, scriptTime, scriptMerge)
+// allScripts is every script the server serves, in the order of the table (assets/scripts.tsv: one line each, sorted). Every route, every cap and every scan of the scripts runs over it.
+var allScripts = scriptNames(scriptTable)
 
 // contentSecurityPolicy is the ADR-023 section 3 policy, verbatim.
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
@@ -201,10 +219,18 @@ type Options struct {
 	History HistorySource
 	// Signin is the read-only reader of the Sign-in page (LOGIN-L2b-page). Nil: the route answers 404 and the menu has no entry. It carries no write method.
 	Signin LoginPageSource
+	// SettingsList is the read-only list of the settings that can be changed without a second yes (SETTINGS-S4). Nil: the route answers 404. It carries no write method.
+	SettingsList SettingsListSource
+	// SettingsChangeOn says the Bridge's settings socket is open (SETTINGS-S5, task #2941): then a setting the list calls changeable has a Change on the page. Nil, or false: the list only reads.
+	SettingsChangeOn func() bool
+	// Archives is the read-only reader of the archived agents and their download (ARCHIVE-DOWNLOAD, D213). Nil: the routes answer 404. It carries no write method.
+	Archives ArchivesSource
 	// Machines is the read-only reader of the machine pages (CONSOLE-MACHINES; the second-machine slice fills it). Nil: both routes answer 404 and Settings has no Machines row. It carries no write method.
 	Machines MachinesSource
 	// WorkerAdd is the read-only reader of the add-worker page (D91, task #1448). Nil: the page says it is not enabled. It carries no write method.
 	WorkerAdd WorkerAddSource
+	// Logins is the read-only list of the Claude logins that ended (LOGIN-ENDED, #2951): Home says each once, whatever number of agents used it. Nil: Home says none.
+	Logins LoginsSource
 }
 
 func routes(src Source, opts Options) []Route {
@@ -228,12 +254,20 @@ func routes(src Source, opts Options) []Route {
 		{Path: profilesRoute, Methods: getHead, Handler: d.profilesHandler(false), Data: true},
 		{Path: profilesPrefix, Methods: getHead, Handler: d.profilesHandler(true), Prefix: true, Data: true},
 		{Path: settingsRoute, Methods: getHead, Handler: d.settingsHandler(), Data: true},
+		{Path: settingsKeysRoute, Methods: getHead, Handler: d.settingsKeysHandler(), Data: true},
+		{Path: workRoute, Methods: getHead, Handler: d.workPageHandler(), Data: true},
 		{Path: accountRoute, Methods: getHead, Handler: d.accountHandler(), Data: true},
-		{Path: publishingRoute, Methods: getHead, Handler: d.publishingHandler(), Data: true},
+		{Path: publishingRoute, Methods: getHead, Handler: d.publishingPageHandler("list"), Data: true},
+		{Path: publishingKeyRoute, Methods: getHead, Handler: d.publishingPageHandler("key"), Data: true},
+		{Path: publishingReadKeyRoute, Methods: getHead, Handler: d.publishingPageHandler("readkey"), Data: true},
+		{Path: publishingOnRoute, Methods: getHead, Handler: d.publishingPageHandler("on"), Data: true},
+		{Path: publishingPublicRoute, Methods: getHead, Handler: d.publishingPageHandler("public"), Data: true},
 		{Path: projectsRoute, Methods: getHead, Handler: d.projectsHandler(false), Data: true},
 		{Path: projectsPrefix, Methods: getHead, Handler: d.projectsHandler(true), Prefix: true, Data: true},
 		{Path: workspacesRoute, Methods: getHead, Handler: d.workspacesHandler(false), Data: true},
 		{Path: signinRoute, Methods: getHead, Handler: d.signinHandler(), Data: true},
+		{Path: archivedRoute, Methods: getHead, Handler: d.archivedListHandler(), Data: true},
+		{Path: archivedPrefix, Methods: getHead, Handler: d.archivedHandler(), Prefix: true, Data: true},
 		{Path: machinesRoute, Methods: getHead, Handler: d.machinesHandler(false), Data: true},
 		{Path: machinesPrefix, Methods: getHead, Handler: d.machinesHandler(true), Prefix: true, Data: true},
 		{Path: workspacesPrefix, Methods: getHead, Handler: d.workspacesHandler(true), Prefix: true, Data: true},

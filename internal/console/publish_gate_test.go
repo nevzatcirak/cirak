@@ -18,6 +18,7 @@ const (
 	pubProjB  = `{"on":true,"public_ok":true}`
 	pubForget = `{"workspace":"main","agent":"a1"}`
 	pubMerge  = `{"request":"0123456789abcdef0123456789abcdef","action":"merge"}`
+	pubKeyOwn = `{"action":"own"}`
 )
 
 func TestThePublishingTemplatesRefuseWithoutTheSocketBeingCalled(t *testing.T) {
@@ -28,7 +29,7 @@ func TestThePublishingTemplatesRefuseWithoutTheSocketBeingCalled(t *testing.T) {
 		reason string
 	}
 	var cases []tc
-	for _, p := range []struct{ path, body string }{{"/publish/token", pubTokenB}, {"/publish/switch", pubSwitch}, {"/projects/shyntr/publish", pubProjB}, {"/projects/shyntr/publish/forget", pubForget}, {"/projects/shyntr/publish/merge", pubMerge}} {
+	for _, p := range []struct{ path, body string }{{"/publish/token", pubTokenB}, {"/clone-key", pubTokenB}, {"/publish/switch", pubSwitch}, {"/projects/shyntr/publish", pubProjB}, {"/projects/shyntr/publish/forget", pubForget}, {"/projects/shyntr/publish/merge", pubMerge}, {"/projects/shyntr/publish/key", pubKeyOwn}, {"/projects/shyntr/publish/key", pubTokenB}} {
 		cases = append(cases,
 			tc{p.path + ": no custom header", wreq(p.path, p.body, without("X-Cirak-Console-Action")), 403, "csrf"},
 			tc{p.path + ": another origin", wreq(p.path, p.body, with("Origin", "https://evil.test")), 403, "origin"},
@@ -61,6 +62,11 @@ func TestThePublishingTemplatesRefuseWithoutTheSocketBeingCalled(t *testing.T) {
 		tc{"forget: a path as a name", wreq("/projects/shyntr/publish/forget", `{"workspace":"../x","agent":"a1"}`), 400, "json"},
 		tc{"forget: a bad project name", wreq("/projects/SHYNTR/publish/forget", pubForget), 404, "path"},
 		tc{"forget: an extra segment", wreq("/projects/shyntr/publish/forget/x/y", pubForget), 404, "path"},
+		tc{"key: an unknown action", wreq("/projects/shyntr/publish/key", `{"action":"both"}`), 400, "json"},
+		tc{"key: own with a value", wreq("/projects/shyntr/publish/key", `{"action":"own","value":"`+pubTok+`"}`), 400, "json"},
+		tc{"key: set without an expiry", wreq("/projects/shyntr/publish/key", `{"action":"set","value":"`+pubTok+`"}`), 400, "json"},
+		tc{"key: a bad project name", wreq("/projects/SHYNTR/publish/key", pubKeyOwn), 404, "path"},
+		tc{"key: an extra segment", wreq("/projects/shyntr/publish/key/x/y", pubKeyOwn), 404, "path"},
 		tc{"merge: an extra segment", wreq("/projects/shyntr/publish/merge/x/y", pubMerge), 404, "path"},
 		tc{"merge: a bad project name", wreq("/projects/SHYNTR/publish/merge", pubMerge), 404, "path"},
 		tc{"merge: an id of another shape", wreq("/projects/shyntr/publish/merge", `{"request":"abc","action":"merge"}`), 400, "json"},
@@ -85,13 +91,13 @@ func TestThePublishingTemplatesRefuseWithoutTheSocketBeingCalled(t *testing.T) {
 }
 
 func TestThePublishingPathsAreNotReadsAndWithoutASocketTheyDoNotExist(t *testing.T) {
-	for _, p := range []string{"/publish/token", "/publish/switch", "/projects/shyntr/publish", "/projects/shyntr/publish/forget", "/projects/shyntr/publish/merge"} {
+	for _, p := range []string{"/publish/token", "/publish/switch", "/projects/shyntr/publish", "/projects/shyntr/publish/forget", "/projects/shyntr/publish/merge", "/projects/shyntr/publish/key"} {
 		rig := newWriteGate(t, true)
 		if w := serve(rig.g, req("GET", p)); w.Code == 200 || rig.proj.count() != 0 {
 			t.Errorf("GET %s: %d", p, w.Code)
 		}
 		off := newWriteGate(t, false)
-		if w := serve(off.g, wreq(p, map[string]string{"/publish/token": pubTokenB, "/publish/switch": pubSwitch, "/projects/shyntr/publish": pubProjB, "/projects/shyntr/publish/forget": pubForget, "/projects/shyntr/publish/merge": pubMerge}[p])); w.Code != 405 && w.Code != 404 || off.proj.count() != 0 {
+		if w := serve(off.g, wreq(p, map[string]string{"/publish/token": pubTokenB, "/publish/switch": pubSwitch, "/projects/shyntr/publish": pubProjB, "/projects/shyntr/publish/forget": pubForget, "/projects/shyntr/publish/key": pubKeyOwn, "/projects/shyntr/publish/merge": pubMerge}[p])); w.Code != 405 && w.Code != 404 || off.proj.count() != 0 {
 			t.Errorf("no socket %s: %d", p, w.Code)
 		}
 	}
@@ -103,12 +109,18 @@ func TestAnAdmittedPublishingRequestReachesTheProjectsSocketOnlyAndTheValueIsInN
 	}{
 		{"/publish/token", pubTokenB, "/publish/token", "set"},
 		{"/publish/token", `{"action":"clear"}`, "/publish/token", "clear"},
+		{"/clone-key", pubTokenB, "/clone-key", "set"}, // CLONE-KEY: the key for reading private projects
+		{"/clone-key", `{"action":"clear"}`, "/clone-key", "clear"},
 		{"/publish/switch", pubSwitch, "/publish/switch", "on"},
 		{"/publish/switch", `{"on":false}`, "/publish/switch", "off"},
 		{"/projects/shyntr/publish", pubProjB, "/projects/shyntr/publish", "on"},
 		{"/projects/shyntr/publish", `{"on":false}`, "/projects/shyntr/publish", "off"},
 		{"/projects/shyntr/publish/forget", pubForget, "/projects/shyntr/publish/forget", "forget"},
 		{"/projects/shyntr/publish/merge", pubMerge, "/projects/shyntr/publish/merge", "merge"},
+		{"/projects/shyntr/publish/key", pubKeyOwn, "/projects/shyntr/publish/key", "own"}, // PROJECT-KEY: a project's own key
+		{"/projects/shyntr/publish/key", `{"action":"common"}`, "/projects/shyntr/publish/key", "common"},
+		{"/projects/shyntr/publish/key", pubTokenB, "/projects/shyntr/publish/key", "set"},
+		{"/projects/shyntr/publish/key", `{"action":"clear"}`, "/projects/shyntr/publish/key", "clear"},
 		{"/projects/shyntr/publish", `{"on":true,"merge":"ask","method":"squash"}`, "/projects/shyntr/publish", "on"},
 	} {
 		rig := newWriteGate(t, true)
@@ -159,10 +171,12 @@ func TestOnlyTheTokenBodyCarriesTheValueUpstream(t *testing.T) {
 			t.Errorf("%s: %v", c.path, rig.proj.bodies)
 		}
 	}
-	rig := newWriteGate(t, true)
-	serve(rig.g, wreq("/publish/token", pubTokenB))
-	if rig.proj.count() != 1 || strings.Count(rig.proj.bodies[0], pubTok) != 1 {
-		t.Errorf("token body: %v", rig.proj.bodies)
+	for _, p := range []string{"/publish/token", "/clone-key"} {
+		rig := newWriteGate(t, true)
+		serve(rig.g, wreq(p, pubTokenB))
+		if rig.proj.count() != 1 || strings.Count(rig.proj.bodies[0], pubTok) != 1 {
+			t.Errorf("%s token body: %v", p, rig.proj.bodies)
+		}
 	}
 }
 

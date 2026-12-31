@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nevzatcirak/cirak/internal/archives"
 	"io"
 	"log"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/admin"
@@ -45,11 +47,12 @@ type workspaceActor interface {
 type workspacesAudit struct {
 	Operator, Workspace, Template, Action, Outcome, Reason string
 	Agent                                                  string // the agent of archive_agent (the path's closed name), "" for every other action
+	Archive                                                string // the archive id (12 hex) of archive_delete, "" for every other action
 }
 
 func slogWorkspacesAudit(a workspacesAudit) {
 	attrs := []any{"event", "workspace_action", "source", "console_socket", "operator", a.Operator, "workspace", a.Workspace, "action", a.Action, "outcome", a.Outcome}
-	for _, kv := range [][2]string{{"agent", a.Agent}, {"template", a.Template}, {"reason", a.Reason}} {
+	for _, kv := range [][2]string{{"archive", a.Archive}, {"agent", a.Agent}, {"template", a.Template}, {"reason", a.Reason}} {
 		if kv[1] != "" {
 			attrs = append(attrs, kv[0], kv[1])
 		}
@@ -63,6 +66,10 @@ type workspacesService struct {
 	userGate func() (word, detail string)
 	// template names the record's template for the audit line; "" when it cannot be read (the line then has none).
 	template func(context.Context, workspace.ID) string
+	// deleteArchive removes one archived export (ARCHIVE-DELETE, #2723); nil: the route is off. It is given the id of the closed shape and nothing else.
+	deleteArchive func(id string) error
+	// setKeepDays sets the choice "Delete by itself" (0, 90 or 365 days); nil: the route is off.
+	setKeepDays func(days int) error
 }
 
 // workspacesServiceFromEnv is nil, never a typed nil, without a docker runtime and its lifecycle manager: a workspace cannot be started by a Bridge that has none.
@@ -71,9 +78,41 @@ func workspacesServiceFromEnv(env func(string) string, rt *workspaceRuntime) *wo
 	if actor == nil {
 		return nil
 	}
-	svc := &workspacesService{actor: actor, audit: slogWorkspacesAudit, userGate: prodExtensionsGate(env, os.Geteuid(), prodProcNet)}
+	svc := &workspacesService{actor: actor, audit: slogWorkspacesAudit, userGate: prodWorkspacesGate(env, os.Geteuid(), prodProcNet, containerPID)}
 	svc.template = registryTemplate(rt.Registry().Get)
+	if dir := rt.artifactDir; dir != "" {
+		svc.deleteArchive = func(id string) error { return archives.Delete(dir, id) }
+		svc.setKeepDays = func(days int) error { return archives.WritePolicy(dir, days) }
+	}
 	return svc
+}
+
+// containerPID is the process id the container rule asks (a test seam): a Bridge that is PID 1 of its container.
+var containerPID = os.Getpid
+
+// prodWorkspacesGate is prodExtensionsGate for the workspaces socket, with ONE added certainty (DOCKER-7, D201 on DQ-DOCKER-6-2). The same-uid rule of ADR-040 3.1 refuses when it cannot
+// say who runs the harness listener, and on a host "nothing was seen" does not prove there is none (it may be in another namespace). In a container Cirak made, it does: the image sets
+// CIRAK_IN_CONTAINER=1, the Bridge is PID 1 of its container (it is the container's entrypoint; under an init it is not), and the kernel's table of THIS network namespace, which every
+// process of the container shares and which names the owner of each listening socket, shows nothing listening on the OpenCode port, so no process of the container is a harness listener;
+// the workspaces' harnesses run in their own containers, which cannot reach the Bridge's socket directory (a volume only the Bridge and the console mount). The answer is asked again at
+// every request, so a listener that appears later is seen. A listener that IS seen is judged as before (the same uid refuses); a table that cannot be read, a URL that is not a loopback
+// one, an init in front of the Bridge, or a Bridge outside a container give the answer the rule always gave. The other write sockets keep prodExtensionsGate as it was.
+func prodWorkspacesGate(env func(string) string, uid int, read func(string) ([]byte, error), pid func() int) func() (string, string) {
+	base := prodExtensionsGate(env, uid, read)
+	return func() (string, string) {
+		word, detail := base()
+		if word != gateOwnerUnknown || env("CIRAK_IN_CONTAINER") != "1" || pid == nil || pid() != 1 {
+			return word, detail
+		}
+		u := env("OPENCODE_URL")
+		if u == "" {
+			u = defaultOpenCode
+		}
+		if openCodeSilent(u, read) {
+			return extensionsGateOK, "in a container: nothing listens at the OpenCode address in this network namespace, so there is no harness listener here"
+		}
+		return word, detail
+	}
 }
 
 // registryTemplate names a workspace's template for the audit line: the record's, when it can be read and has the template-name shape, else "" (a line without one).
@@ -110,10 +149,16 @@ var (
 	wsAgentPath = regexp.MustCompile(`^/workspaces/(ws_[a-z2-7]{26})/agents/([a-z][a-z0-9-]{0,15})/archive$`)
 )
 
+// wsArchivePath is ARCHIVE-DELETE's one path: delete one archived export, named by its id of 12 hex digits.
+var wsArchivePath = regexp.MustCompile(`^/archived/([0-9a-f]{12})/delete$`)
+
+// wsArchivePolicyPath is the "Delete by itself" choice's one path.
+const wsArchivePolicyPath = "/archived/policy"
+
 const wsBodyMax = 4 << 10
 
 // wsActions maps the path's verb to the closed action word of the audit line.
-var wsActions = map[string]string{"start": "start", "stop": "stop", "stop-anyway": "stop_anyway", "clear-cache": "clear_cache", "remove": "remove", "archive-agent": "archive_agent"}
+var wsActions = map[string]string{"start": "start", "stop": "stop", "stop-anyway": "stop_anyway", "clear-cache": "clear_cache", "remove": "remove", "archive-agent": "archive_agent", "delete-archive": "archive_delete", "archive-policy": "archive_policy"}
 
 // ServeHTTP is the whole socket: every check before the manager is asked.
 func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -134,6 +179,13 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if am := wsAgentPath.FindStringSubmatch(r.URL.Path); m == nil && am != nil {
 		m = []string{am[0], am[1], "archive-agent"}
 		a.Agent = am[2]
+	}
+	if am := wsArchivePath.FindStringSubmatch(r.URL.Path); m == nil && am != nil {
+		m = []string{am[0], "", "delete-archive"}
+		a.Archive = am[1]
+	}
+	if m == nil && r.URL.Path == wsArchivePolicyPath {
+		m = []string{wsArchivePolicyPath, "", "archive-policy"}
 	}
 	if m == nil || r.URL.RawQuery != "" || r.URL.RawPath != "" {
 		a.Outcome, a.Reason = "refused", "path"
@@ -164,6 +216,50 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, wsBodyMax))
 	if err != nil {
 		refuse(http.StatusBadRequest, "INVALID_INPUT", "body")
+		return
+	}
+	if a.Action == "archive_policy" { // {"keep_days":0|90|365} and nothing else
+		days, ok := decodeKeepDays(raw)
+		if !ok {
+			refuse(http.StatusBadRequest, "INVALID_INPUT", "keep_days")
+			return
+		}
+		if s.setKeepDays == nil {
+			refuse(http.StatusForbidden, "FORBIDDEN", "archive_delete_off")
+			return
+		}
+		if err := s.setKeepDays(days); err != nil {
+			refuse(http.StatusInternalServerError, "INTERNAL", "archive_storage")
+			return
+		}
+		a.Outcome, a.Reason = "accepted", "keep_"+strconv.Itoa(days)
+		s.audit(a)
+		writeExtJSON(w, http.StatusOK, map[string]any{})
+		return
+	}
+	if a.Action == "archive_delete" { // ARCHIVE-DELETE: {"confirm":"<the archive's id>"} and nothing else
+		if !decodeRemoveConfirm(raw, a.Archive) {
+			refuse(http.StatusBadRequest, "INVALID_INPUT", "confirm")
+			return
+		}
+		if s.deleteArchive == nil {
+			refuse(http.StatusForbidden, "FORBIDDEN", "archive_delete_off")
+			return
+		}
+		switch err := s.deleteArchive(a.Archive); {
+		case errors.Is(err, archives.ErrDeleteUnknown):
+			refuse(http.StatusNotFound, "NOT_FOUND", "archive_unknown")
+		case errors.Is(err, archives.ErrDeleteBusy):
+			refuse(http.StatusConflict, "CONFLICT", "archive_busy")
+		case errors.Is(err, archives.ErrDeleteUnverified):
+			refuse(http.StatusConflict, "CONFLICT", "archive_unverified")
+		case err != nil:
+			refuse(http.StatusInternalServerError, "INTERNAL", "archive_storage")
+		default:
+			a.Outcome = "accepted"
+			s.audit(a)
+			writeExtJSON(w, http.StatusOK, map[string]any{})
+		}
 		return
 	}
 	if a.Action == "archive_agent" { // AGENT-ARCHIVE: {"confirm":"<the agent's name>"} and nothing else, as the removal's confirm
@@ -326,4 +422,17 @@ func quotaDetailOf(err error, reason string) map[string]any {
 		return map[string]any{"quota": d.Quota, "count": d.Count, "max": d.Max}
 	}
 	return nil
+}
+
+// decodeKeepDays reads exactly {"keep_days":N} with N one of 0, 90 and 365.
+func decodeKeepDays(raw []byte) (int, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var v struct {
+		KeepDays *int `json:"keep_days"`
+	}
+	if err := dec.Decode(&v); err != nil || v.KeepDays == nil || dec.More() || !archives.ValidKeep(*v.KeepDays) {
+		return 0, false
+	}
+	return *v.KeepDays, true
 }

@@ -26,7 +26,7 @@ func fit3Model(asks ...ProjectMergeAsk) ProjectPagesModel {
 
 func TestFit3TheChangesTabHasTheWaitingRequestsCard(t *testing.T) {
 	link := func(id string) (string, bool) { return "https://code.example/w/" + id + "/", true }
-	ws := &fakeWorkspaces{model: WorkspacesModel{ActionsOn: true, Rows: []WorkspaceRow{{ID: fit2WS, Name: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true}}}}
+	ws := &fakeWorkspaces{model: WorkspacesModel{ActionsOn: true, Rows: []WorkspaceRow{{ID: fit2WS, Name: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true, Editor: true}}}}
 	o := Options{WorkspaceCodeLink: link, Workspaces: ws}
 	body := fit2Get(t, fit2Source(fit2Model()), fit3Model(fit3Ask("pending")), o, "/projects/login-keycloak/main/kindi?tab=changes")
 	for _, want := range []string{

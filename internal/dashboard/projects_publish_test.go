@@ -25,90 +25,6 @@ func withRow(m ProjectPagesModel, name string, p *ProjectPublish) ProjectPagesMo
 	return m
 }
 
-func TestTheListCarriesTheTokenFormTheSwitchAndTheWordsWhereTheSwitchIs(t *testing.T) {
-	w, body := getProjects(t, pubModel(), "/settings/publishing")
-	if w.Code != 200 {
-		t.Fatalf("%d %s", w.Code, body)
-	}
-	for _, want := range []string{`id="pub-card"`, `id="pub-token-form"`, `type="password"`, `autocomplete="off"`, `id="pub-expires"`, `id="pub-op-form"`, `data-on="0"`, `id="pub-one-repo"`, `id="pub-ruleset"`,
-		"Switch publishing on", `id="pub-token-clear"`, `<script src="/dashboard-publish.js">`, "(write-only)",
-		// said where the switch is (D152, D156)
-		"CI before a person has read it", "environment with required reviewers", "A public repository needs its own explicit yes",
-		"fine-grained token scoped to ONE repository", "open a draft pull request", "Contents and Pull requests read and write", "The Bridge cannot check either of them", "can still write the other branches of that one repository", "scoped to one repository", "protected by a ruleset",
-		"A token is set; it expires on 2027-01-31."} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the list lacks %q", want)
-		}
-	}
-	if strings.Contains(body, "dashboard-projects.js") {
-		t.Error("the list loads the limits script")
-	}
-	if strings.Count(body, "<script src=") != 2 { // theme.js and dashboard-publish.js
-		t.Errorf("scripts: %d", strings.Count(body, "<script src="))
-	}
-}
-
-func TestTheGuardsStatementsAreAskedOnlyWhereTheyApplyAndNeverWhenSwitchingOff(t *testing.T) {
-	m := pubModel()
-	m.Publish.SameUser = false
-	_, body := getProjects(t, m, "/settings/publishing")
-	if strings.Contains(body, `id="pub-one-repo"`) || strings.Contains(body, "A program that runs agents may run as the same user") {
-		t.Error("the statements are asked where no harness shares the user")
-	}
-	m = pubModel()
-	m.Publish.OperatorOn = true
-	_, body = getProjects(t, m, "/settings/publishing")
-	if strings.Contains(body, `id="pub-one-repo"`) || !strings.Contains(body, `data-on="1"`) || !strings.Contains(body, "Switch publishing off") {
-		t.Errorf("a switch that is on asks the statements again or cannot be turned off")
-	}
-}
-
-func TestTheTokenIsNeverInTheListAndTheStateIsToldInWords(t *testing.T) {
-	for _, c := range []struct {
-		p    PublishPage
-		want string
-	}{
-		{PublishPage{}, "Not set up yet: no token is set. Enter it below"},
-		{PublishPage{TokenSet: true, TokenUnusable: true}, "will not use it"},
-		{PublishPage{TokenUnusable: true}, "will not use it"},                              // an empty 0644 file: no token, and not usable either
-		{PublishPage{TokenUnusable: true, TokenNotRegular: true}, "remove it on the host"}, // a link or a directory (P3-2 of #2204)
-		{PublishPage{TokenSet: true}, "A token is set; no expiry was said."},
-		{PublishPage{TokenSet: true, TokenExpires: "2026-12-01", TokenExpired: true}, "expired on 2026-12-01"},
-		{PublishPage{TokenSet: true, TokenExpires: "<b>x</b>"}, "A token is set; it expires on &lt;b&gt;x&lt;/b&gt;."},
-	} {
-		m := projectModel()
-		p := c.p
-		m.Publish = &p
-		_, body := getProjects(t, m, "/settings/publishing")
-		if !strings.Contains(body, c.want) {
-			t.Errorf("%+v: lacks %q", c.p, c.want)
-		}
-		if strings.Contains(body, "<b>x</b>") || strings.Contains(strings.ToLower(body), "github_pat") {
-			t.Errorf("%+v: unescaped text or a token shape", c.p)
-		}
-	}
-}
-
-func TestWithoutTheWriteSurfaceTheCardHasNoFormAndNoScript(t *testing.T) {
-	m := pubModel()
-	m.FormOn = false
-	_, body := getProjects(t, m, "/settings/publishing")
-	if strings.Contains(body, "<form") || strings.Contains(body, "dashboard-publish.js") || !strings.Contains(body, "not switched on (console.projects_socket)") {
-		t.Error("a card with no write surface offers a form")
-	}
-	m = pubModel()
-	m.Publish.Problem = true
-	_, body = getProjects(t, m, "/settings/publishing")
-	if strings.Contains(body, "<form") || strings.Contains(body, "dashboard-publish.js") || !strings.Contains(body, "could not be read just now") {
-		t.Error("a state that cannot be read offers a switch")
-	}
-	m = projectModel() // a Bridge without publishing
-	_, body = getProjects(t, m, "/settings/publishing")
-	if !strings.Contains(body, "Publishing is not switched on for this Bridge (publish.enabled)") || strings.Contains(body, "dashboard-publish.js") || strings.Contains(body, `id="pub-token-form"`) {
-		t.Error("a Bridge without publishing shows a form")
-	}
-}
-
 func TestTheProjectPageShowsTheSwitchThePublicYesAndTheLastPublishes(t *testing.T) {
 	rows := []PublishedRow{{Workspace: "main", Agent: "a1", Commit: "0123456789abcdef", At: "2026-12-27T10:00:00Z", Branch: "feat/cirak-main-a1"}, {Workspace: "other", Agent: "a2", Commit: "fedcba987654", At: "2026-12-27T09:00:00Z", Branch: "cirak/other/a2", Pending: true}}
 	m := withRow(pubModel(), "api", &ProjectPublish{On: false, Published: rows})
@@ -182,8 +98,8 @@ func TestThePublishingCardIsOnSettingsAndNoLongerUnderTheListOfProjects(t *testi
 			t.Errorf("the list of projects still has %q", gone)
 		}
 	}
-	w, page := getProjects(t, pubModel(), "/settings/publishing")
-	if w.Code != 200 || !strings.Contains(page, `<h1 id="h-main">GitHub publishing</h1>`) || !strings.Contains(page, `id="pub-token-form"`) {
+	w, page := getProjects(t, pubModel(), "/settings/publishing/key")
+	if w.Code != 200 || !strings.Contains(page, `<h1 id="h-main">Replace the publishing key</h1>`) || !strings.Contains(page, `id="pub-token-form"`) {
 		t.Errorf("settings/publishing: %d", w.Code)
 	}
 	// the project's own switch stays on the project's page

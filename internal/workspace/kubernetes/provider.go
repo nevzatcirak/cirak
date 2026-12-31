@@ -17,6 +17,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
+	"github.com/nevzatcirak/cirak/internal/workspace/wsrun"
 )
 
 // Kind is the provider's name.
@@ -47,6 +48,16 @@ type Config struct {
 	// WrapperPath and ClaudePath are where the pod has the wrapper and the CLI; empty is the paths of the volume of Cirak's parts (/opt/cirak/bin). The kind job sets them for
 	// the parts it streams into the pod (where a pod gets the parts from is DQ-2640-2).
 	WrapperPath, ClaudePath string
+	// PartsImage is Cirak's parts as an OCI image pinned by digest (K8S-6b, D201): its /bin holds cirak-ws-run and claude. Set, the workspace pod gets them read-only at /opt/cirak
+	// from an image volume (DQ-2640-2 (a)), or with PartsCopy from an init container that copies them into an emptyDir (b), and a witness container from the same image (DQ-2640-1 (a)).
+	// Empty: no parts and no witness, and no Claude run is ever proven.
+	PartsImage string
+	PartsCopy  bool
+	// WitnessImage and WitnessCommand replace the witness's image (PartsImage) and command (`/bin/cirak-ws-run idle`); WitnessLister its list command (`/bin/cirak-ws-run
+	// processes`). The kind job sets them for its stand-in image, into whose /tmp it streams the real wrapper.
+	WitnessImage   string
+	WitnessCommand []string
+	WitnessLister  []string
 }
 
 var (
@@ -68,6 +79,15 @@ var _ workspace.Provider = (*Provider)(nil)
 
 // New checks the configuration; it contacts nothing.
 func New(c *Client, cfg Config) (*Provider, error) {
+	if cfg.WitnessImage == "" {
+		cfg.WitnessImage = cfg.PartsImage
+	}
+	if len(cfg.WitnessCommand) == 0 {
+		cfg.WitnessCommand = []string{partsBin + "/cirak-ws-run", wsrun.IdleCommand}
+	}
+	if len(cfg.WitnessLister) == 0 {
+		cfg.WitnessLister = []string{partsBin + "/cirak-ws-run", wsrun.WitnessCommand}
+	}
 	if cfg.WrapperPath == "" {
 		cfg.WrapperPath = docker.WrapperPath
 	}
@@ -83,6 +103,8 @@ func New(c *Client, cfg Config) (*Provider, error) {
 		return nil, errors.New("kubernetes: no templates")
 	case !cleanAbs(cfg.WrapperPath) || !cleanAbs(cfg.ClaudePath):
 		return nil, errors.New("kubernetes: the wrapper's and the CLI's paths must be absolute and clean")
+	case cfg.PartsImage != "" && !imagePattern.MatchString(cfg.PartsImage), cfg.WitnessImage != "" && !imagePattern.MatchString(cfg.WitnessImage):
+		return nil, errors.New("kubernetes: the parts image and the witness image must be pinned by digest")
 	case cfg.ProxyImage != "" && !imagePattern.MatchString(cfg.ProxyImage):
 		return nil, errors.New("kubernetes: the proxy image must be pinned by digest")
 	case cfg.StorageClass != "" && !classPattern.MatchString(cfg.StorageClass), cfg.RuntimeClass != "" && !classPattern.MatchString(cfg.RuntimeClass):
@@ -97,7 +119,11 @@ func New(c *Client, cfg Config) (*Provider, error) {
 	if cfg.ExecTimeout <= 0 {
 		cfg.ExecTimeout = 10 * time.Minute
 	}
-	return &Provider{c: c, cfg: cfg}, nil
+	p := &Provider{c: c, cfg: cfg}
+	if p.cfg.ReapWitness == nil && p.cfg.WitnessImage != "" { // K8S-6b: the pod's own witness is the proof
+		p.cfg.ReapWitness = p.podWitness
+	}
+	return p, nil
 }
 
 func (p *Provider) Kind() string { return Kind }

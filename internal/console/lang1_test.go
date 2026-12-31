@@ -96,6 +96,17 @@ func TestTheLanguageFormRefusesWhatTheWritePathRefuses(t *testing.T) {
 		{"no identity", langPost("lang=tr", without(HeaderUser)), 403},
 		{"a wrong host", langPost("lang=tr", func(r *http.Request) { r.Host = "evil.example" }), 403},
 		{"JSON", langPost(`{"lang":"tr"}`, with("Content-Type", "application/json")), 415},
+		// LANG-1c (B's P3-1 in #2734): the route is matched on the RAW request line, so a path that only decodes to it, or ends in a bare `?`, is not the route.
+		{"an escaped letter in the path", func() *http.Request {
+			r := langPost("lang=tr")
+			r.RequestURI = "/account/%6Canguage"
+			return r
+		}(), 400},
+		{"a bare question mark", func() *http.Request {
+			r := langPost("lang=tr")
+			r.RequestURI = LangPath + "?"
+			return r
+		}(), 400},
 		{"a query", func() *http.Request {
 			r := langPost("lang=tr")
 			r.URL.RawQuery = "a=1"
@@ -115,5 +126,36 @@ func TestTheLanguageFormRefusesWhatTheWritePathRefuses(t *testing.T) {
 	g, up, _ := newGate(t)
 	if w := serve(g, req("GET", LangPath)); w.Code == http.StatusOK || up.count() != 0 {
 		t.Errorf("a GET of the language route answered %d with %d upstream call(s)", w.Code, up.count())
+	}
+}
+
+// LANG-1c (B's P3-2 in #2734): a body that is not the one field says "form", not "json": the choice is a form, and the journal's word is read by people.
+func TestTheLanguageFormNamesItsOwnBodyInARefusal(t *testing.T) {
+	for _, body := range []string{"", "lang=tr&x=1", "lang=de"} {
+		var got []string
+		g, _, _ := newGate(t, func(o *Options) { o.Observe = func(r string) { got = append(got, r) } })
+		if w := serve(g, langPost(body)); w.Code != http.StatusBadRequest {
+			t.Fatalf("%q: %d", body, w.Code)
+		}
+		if len(got) != 1 || got[0] != "form" {
+			t.Errorf("%q: reasons %v, want [form]", body, got)
+		}
+	}
+}
+
+// D221 (DQ-LANG-4, decided): the language may be changed while the console is read-only and without the action header; the same-origin checks stay. The write surface is OFF here (newGate
+// configures none) and the request carries no X-Cirak-Console-Action.
+func TestTheLanguageMayChangeInAReadOnlyConsoleWithoutTheActionHeader(t *testing.T) {
+	g, up, _ := newGate(t)
+	r := langPost("lang=tr")
+	if r.Header.Get(HeaderAction) != "" {
+		t.Fatal("the helper sends the action header")
+	}
+	if w := serve(g, r); w.Code != http.StatusSeeOther || up.count() != 0 {
+		t.Errorf("a read-only console refused the language: %d, upstream %d", w.Code, up.count())
+	}
+	// the same-origin check stays: no Origin, no change
+	if w := serve(g, langPost("lang=tr", without("Origin"))); w.Code != http.StatusForbidden {
+		t.Errorf("no Origin: %d", w.Code)
 	}
 }

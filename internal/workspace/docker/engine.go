@@ -62,6 +62,9 @@ var (
 	reUpdate = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/update$`)
 	reStats  = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/stats$`)
 	reTop    = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/top$`) // the reap witness (reap.go): the harness container only, with one fixed query
+	// FREEZE (task #2749, D219 (1)): the pause and the unpause of a workspace's own harness container, with no query and no body: a running workspace is paused for the seconds a bundle is read from it.
+	// Never the proxy, the cleaner, the export helper, a transitional name or the login helper.
+	rePause = regexp.MustCompile(`^/containers/cirak-ws-ws_[a-z2-7]{26}/(pause|unpause)$`)
 	// CN2 (ADR-038 A4 3.2): the login helper's own throwaway container, `cirak-cn-` and 26 base32 characters: start, stop, inspect, remove and one exec. No kill, update, logs, attach or archive.
 	reCnName      = regexp.MustCompile(`^cirak-cn-[a-z2-7]{26}$`)
 	reCnContainer = regexp.MustCompile(`^/containers/cirak-cn-[a-z2-7]{26}/(start|stop|json)$`)
@@ -91,7 +94,7 @@ func allowed(method, path string) bool {
 	case "DELETE": // W6: a workspace's own container (harness, proxy or WS-CLEAN's cleaner) and its own network (workspace or egress), without a query
 		return reDelContainer.MatchString(path) || reRemakeDel.MatchString(path) || reDelNetwork.MatchString(path) || reCnDelete.MatchString(path)
 	case "POST":
-		return reUpdate.MatchString(path) || reRename.MatchString(path) || reContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reCnContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reConnect.MatchString(path) || reExecNew.MatchString(path) || reCnExecNew.MatchString(path) || reExecStart.MatchString(path)
+		return reUpdate.MatchString(path) || rePause.MatchString(path) || reRename.MatchString(path) || reContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reCnContainer.MatchString(path) && !strings.HasSuffix(path, "/json") || reConnect.MatchString(path) || reExecNew.MatchString(path) || reCnExecNew.MatchString(path) || reExecStart.MatchString(path)
 	}
 	return false
 }
@@ -259,7 +262,7 @@ func (e *engineError) Error() string { return fmt.Sprintf("the daemon answered %
 
 // call makes one request. The daemon's own error text is read (bounded) and dropped: only the status leaves.
 func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in, out any) error {
-	if !allowed(method, path) || method == "DELETE" && len(q) > 0 || reRename.MatchString(path) && !renameQueryOK(path, q) || reTop.MatchString(path) && !topQueryOK(q) || reStats.MatchString(path) && !statsQueryOK(q) || reUpdate.MatchString(path) && len(q) > 0 || path == "/events" && !eventsQueryOK(q) {
+	if !allowed(method, path) || method == "DELETE" && len(q) > 0 || reRename.MatchString(path) && !renameQueryOK(path, q) || reTop.MatchString(path) && !topQueryOK(q) || reStats.MatchString(path) && !statsQueryOK(q) || reUpdate.MatchString(path) && len(q) > 0 || rePause.MatchString(path) && (len(q) > 0 || in != nil) || path == "/events" && !eventsQueryOK(q) {
 		e.refused.Add(1)
 		return errNotAllowed
 	}
@@ -431,6 +434,16 @@ func (e *Engine) StartContainer(ctx context.Context, name string) error {
 
 func (e *Engine) StopContainer(ctx context.Context, name string) error {
 	return e.call(ctx, http.MethodPost, "/containers/"+name+"/stop", url.Values{"t": {"10"}}, nil, nil)
+}
+
+// PauseContainer and UnpauseContainer (FREEZE, task #2749) freeze and thaw every process of a workspace's own harness container: nothing is killed and nothing can write meanwhile. The
+// allowlist knows no other name and no query; a daemon that cannot (rootless without cgroup v2) answers an error, and the caller falls back to today's refusal.
+func (e *Engine) PauseContainer(ctx context.Context, name string) error {
+	return e.call(ctx, http.MethodPost, "/containers/"+name+"/pause", nil, nil, nil)
+}
+
+func (e *Engine) UnpauseContainer(ctx context.Context, name string) error {
+	return e.call(ctx, http.MethodPost, "/containers/"+name+"/unpause", nil, nil, nil)
 }
 
 // RenameContainer gives a workspace's harness container another of its three names (renameQueryOK): the step of a replacement that is a single call to the daemon.

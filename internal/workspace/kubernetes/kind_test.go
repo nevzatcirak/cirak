@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"github.com/nevzatcirak/cirak/internal/workspace/docker"
+	"github.com/nevzatcirak/cirak/internal/workspace/wsrun"
 )
 
 // The kind job of .github/workflows/kubernetes.yml (K8S-3, tasks #2574 and #2603): the provider against a real API server, as Cirak's own ServiceAccount (a token made for it,
@@ -41,9 +43,12 @@ const kindHost = "proxy.golang.org" // the one name the kind template allows; th
 
 const kindBin = HomeDir + "/bin" // where the Claude step puts the wrapper and the stub CLI
 
+const kindWitnessWrapper = "/tmp/cirak-ws-run" // where the Claude step puts the wrapper in the witness container (its own memory /tmp)
+
 // kindStub is the stand-in for the CLI: it prints where it runs and what it was given; with --sleep it waits to be interrupted.
 const kindStub = `#!/bin/sh
 case " $* " in *" --sleep "*) echo sleeping; sleep 60; exit 0;; esac
+case " $* " in *" --leave "*) bash -c 'set -m; sleep 45 </dev/null >/dev/null 2>&1 &'; echo left; exit 0;; esac
 read -r line
 echo "stub $(pwd) $HOME $CLAUDE_CONFIG_DIR $GIT_CONFIG_GLOBAL $line"
 echo "stub stderr" >&2
@@ -83,10 +88,10 @@ func TestKindAWorkspaceRunsKeepsItsFilesAndReachesOnlyItsOwnProxy(t *testing.T) 
 	// the proxy pod waits for the binary the job puts into its /tmp, then becomes it
 	p, err := New(c, Config{BridgeID: "0123456789abcdef0123456789abcdef", Templates: ts, ProxyImage: image, Command: []string{"/agnhost", "pause"},
 		ProxyCommand: []string{"sh", "-c", "while [ ! -e /tmp/ready ]; do sleep 1; done; exec /tmp/cirak-egress-proxy"}, Wait: 3 * time.Minute, Poll: 2 * time.Second,
-		// K8S-5: the real wrapper and a stub CLI, streamed into the pod's home; the witness is the test's stand-in (Kubernetes has none of its own, DQ-2640-1), so this
-		// step proves the transport (frames in, output and marker out, the kubelet's status, the interrupt), not the proof from outside
+		// K8S-5: the real wrapper and a stub CLI, streamed into the pod's home. K8S-6b (D201): the witness container is the pod's own, from the stand-in image, with the real
+		// wrapper streamed into its /tmp: its list is the proof from outside (no ReapWitness of the test's any more)
 		ClaudeRunMax: 2 * time.Minute, WrapperPath: kindBin + "/cirak-ws-run", ClaudePath: kindBin + "/claude",
-		ReapWitness: func(context.Context, workspace.ID) (bool, error) { return true, nil }})
+		WitnessImage: image, WitnessCommand: []string{"/agnhost", "pause"}, WitnessLister: []string{kindWitnessWrapper, "processes"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,13 +249,40 @@ func kindClaude(ctx context.Context, t *testing.T, p *Provider, id workspace.ID,
 	put("cirak-ws-run", f)
 	f.Close()
 	put("claude", strings.NewReader(kindStub))
+	putWitness := func() {
+		f, err := os.Open(bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		k := exec.CommandContext(ctx, "kubectl", "-n", Namespace, "exec", "-i", podName(id), "-c", "witness", "--", "sh", "-c",
+			"cat > "+kindWitnessWrapper+" && chmod 0755 "+kindWitnessWrapper+" && id -u")
+		k.Stdin = f
+		out, err := k.CombinedOutput()
+		if err != nil || strings.TrimSpace(string(out)) != strconv.Itoa(WitnessUID) {
+			t.Fatalf("the wrapper into the witness of %s: %v %q", podName(id), err, out)
+		}
+	}
+	step("witness: the wrapper into the witness container (uid 65533, read-only root, its own /tmp)")
+	putWitness()
+	step("seed: a tree into /work/coder of the running pod (DQ-2633-1 (a))")
+	src := t.TempDir()
+	if err := os.WriteFile(src+"/README", []byte("seeded\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.SeedTree(ctx, id, src, "coder", 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.SeedTree(ctx, id, src, "coder", 1<<20); err == nil {
+		t.Fatal("the same agent seeded twice")
+	}
 	sp, err := p.ClaudeSpawner(id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	argv := []string{"--permission-mode", "default", "-p"}
 	step("claude: a run with input, its output and its proven end")
-	c, err := sp.Start(runner.Spec{Path: "/usr/bin/claude", Dir: WorkDir, Argv: argv})
+	c, err := sp.Start(runner.Spec{Path: "/usr/bin/claude", Dir: WorkDir + "/coder", Argv: argv})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +294,7 @@ func kindClaude(ctx context.Context, t *testing.T, p *Provider, id workspace.ID,
 	}
 	out, _ := io.ReadAll(c.Stdout())
 	x := c.Wait()
-	want := "stub /work " + HomeDir + " " + ClaudeDir + " " + docker.GitConfigPath + " hello-k8s5\npinned\n"
+	want := "stub /work/coder " + HomeDir + " " + ClaudeDir + " " + docker.GitConfigPath + " hello-k8s5\npinned\n"
 	if empty, _ := c.GroupEmpty(); x.Unknown || x.Code != 0 || !empty || string(out) != want {
 		t.Fatalf("the run: %+v, empty %v, stdout %q (want %q)", x, empty, out, want)
 	}
@@ -282,6 +314,53 @@ func kindClaude(ctx context.Context, t *testing.T, p *Provider, id workspace.ID,
 	if x := c.Wait(); x.Unknown || x.Code != 130 || x.Signal != "interrupt" {
 		t.Fatalf("the interrupted run: %+v", x)
 	}
+	step("witness: a run that leaves a process outside its group is not proven ended (the witness sees it under the pod's init)")
+	c, err = sp.Start(runner.Spec{Path: "/usr/bin/claude", Dir: WorkDir, Argv: append(argv, "--leave")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CloseStdin(); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := io.ReadAll(c.Stdout()); string(out) != "left\n" {
+		t.Fatalf("the leaving stub: %q", out)
+	}
+	if x := c.Wait(); !x.Unknown {
+		t.Fatalf("a run that left a process was proven ended: %+v", x)
+	}
+	if empty, _ := c.GroupEmpty(); empty {
+		t.Fatal("a run that left a process has an empty group")
+	}
+	step("history: the Bridge reads the claim's CLI directory through the read-only mount, and nothing can write there (K8S-7a; before the stop: the wrapper is in the pod's home, which a start makes anew)")
+	var o bytes.Buffer
+	if code, err := p.Exec(ctx, id, []string{"sh", "-c", "mkdir -p " + ClaudeDir + "/projects/-work && printf 'line one\\nline two\\n' > " + ClaudeDir + "/projects/-work/s.jsonl"}, &o, &o); err != nil || code != 0 {
+		t.Fatalf("the transcript: exit %d %v %q", code, err, o.String())
+	}
+	tr, err := p.HistoryTree(ctx, id)
+	found := false
+	for _, e := range tr.Entries {
+		found = found || e.Path == HistoryDir+"/claude/projects/-work/s.jsonl" && e.Mode.IsRegular()
+	}
+	if err != nil || !tr.Complete || !found {
+		t.Fatalf("the snapshot: %v %v %d entries", err, tr.Complete, len(tr.Entries))
+	}
+	if b, err := p.HistoryRead(ctx, id, "claude/projects/-work/s.jsonl", 5, 8, nil); err != nil || string(b) != "one\nline" {
+		t.Fatalf("the read: %q %v", b, err)
+	}
+	e, err := p.HistoryStat(ctx, id, "claude/projects/-work/s.jsonl") // K8S-7b: the size, links and owner the tail checks, and a read pinned to the file's identity
+	if err != nil || e.Size != 18 || e.Nlink != 1 || e.UID != WorkspaceUID {
+		t.Fatalf("the stat: %+v %v", e, err)
+	}
+	if b, err := p.HistoryRead(ctx, id, "claude/projects/-work/s.jsonl", 0, 4, &wsrun.FileID{Dev: e.Dev, Ino: e.Ino}); err != nil || string(b) != "line" {
+		t.Fatalf("the pinned read: %q %v", b, err)
+	}
+	if _, err := p.HistoryRead(ctx, id, "claude/projects/-work/s.jsonl", 0, 4, &wsrun.FileID{Dev: e.Dev, Ino: e.Ino + 1}); err == nil {
+		t.Fatal("a read pinned to another file")
+	}
+	o.Reset()
+	if code, err := p.Exec(ctx, id, []string{"touch", HistoryDir + "/claude/written"}, &o, &o); err != nil || code == 0 {
+		t.Fatalf("a write under the history mount: exit %d %v", code, err)
+	}
 	step("claude: the CLI's directory is the claim's: it stays over a stop and a start")
 	if err := p.Stop(ctx, id); err != nil {
 		t.Fatal(err)
@@ -289,8 +368,8 @@ func kindClaude(ctx context.Context, t *testing.T, p *Provider, id workspace.ID,
 	if err := p.Start(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	var o bytes.Buffer
-	if code, err := p.Exec(ctx, id, []string{"ls", ClaudeDir + "/kept", "/work/proof"}, &o, &o); err != nil || code != 0 {
+	o.Reset()
+	if code, err := p.Exec(ctx, id, []string{"ls", ClaudeDir + "/kept", "/work/proof", "/work/coder/README"}, &o, &o); err != nil || code != 0 {
 		t.Fatalf("after a stop and a start: exit %d %v %q", code, err, o.String())
 	}
 }

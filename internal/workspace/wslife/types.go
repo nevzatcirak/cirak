@@ -101,7 +101,11 @@ type Item struct {
 }
 
 // NotKept names what an export does not contain (section 6.3), with the stash count.
-type NotKept struct{ Stashes int }
+type NotKept struct {
+	Stashes int
+	// Layout is "no_repository" when the work tree held no repository at all (a workspace never cloned into): its files, if any, are the export's work-files.tar. FIX-NO-REPO-REMOVE (#2812).
+	Layout string
+}
 
 // Source produces an export's items from the workspace. It runs in the workspace (its own git), never as a Bridge-host git over the workspace's files.
 type Source interface {
@@ -117,3 +121,15 @@ const (
 	// ReasonNotSeeded is a start refused by Deps.StartGuard: the workspace is being seeded (or its seed marker cannot be read), and a container that has run can no longer be seeded (ADR-022 A1 WP2): FORBIDDEN
 	ReasonNotSeeded = "workspace_not_seeded"
 )
+
+// LayoutNoRepository is the manifest's word for a work tree that held no repository (the helper's wsrun.LayoutNoRepository).
+const LayoutNoRepository = "no_repository"
+
+// ExportFailedReason says whether r is one of the closed words of the part of an export that failed (FIX-NO-REPO-REMOVE, #2812).
+func ExportFailedReason(r string) bool {
+	switch r {
+	case workspace.ReasonExportRepository, workspace.ReasonExportFiles, workspace.ReasonExportTranscripts, workspace.ReasonExportWriting:
+		return true
+	}
+	return false
+}

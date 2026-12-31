@@ -103,7 +103,7 @@ type auditMarkKey struct{}
 func (s *Server) auditMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 	return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
 		call, ok := req.(*sdk.CallToolRequest)
-		if method != "tools/call" || !ok || call.Params == nil || !(mutating(call.Params.Name) || call.Params.Name == "create_session" || call.Params.Name == "onboard_repository" || call.Params.Name == "publish_branch" || isArchiveTool(call.Params.Name)) {
+		if method != "tools/call" || !ok || call.Params == nil || !(mutating(call.Params.Name) || call.Params.Name == "create_session" || call.Params.Name == "onboard_repository" || call.Params.Name == "publish_branch" || call.Params.Name == "catch_up_branch" || isArchiveTool(call.Params.Name)) {
 			return next(ctx, method, req)
 		}
 		mark := &auditMark{}
@@ -116,6 +116,8 @@ func (s *Server) auditMiddleware(next sdk.MethodHandler) sdk.MethodHandler {
 				s.auditOnboard(ctx, nil, rawAuditArgs(call.Params.Arguments), nil, rejected)
 			} else if call.Params.Name == "publish_branch" {
 				s.auditPublishRejected(ctx, "invalid_input")
+			} else if call.Params.Name == "catch_up_branch" {
+				s.auditCatchUpRejected(ctx, "invalid_input")
 			} else if isArchiveTool(call.Params.Name) {
 				s.auditArchive(ctx, &archiveEvidence{rootIdx: -1, tool: call.Params.Name}, rawAuditArgs(call.Params.Arguments), nil, rejected)
 			} else {

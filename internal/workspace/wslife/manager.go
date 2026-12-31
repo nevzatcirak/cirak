@@ -35,6 +35,8 @@ type Deps struct {
 	// Kind is the provider's kind ("host" or "docker"); a host workspace is never deleted.
 	Kind        string
 	ArtifactDir string
+	// Archives keeps the record of the archives of agents (ARCHIVE-DOWNLOAD, D213). nil: nothing is recorded.
+	Archives ArchiveRecorder
 	// StartGuard is asked before a stopped workspace is started, by every start the manager makes (a prompt's autostart and the console's Start), before the start cap, the daemon and the
 	// health check. A non-nil answer refuses the start as FORBIDDEN workspace_not_seeded and one audit line; what the guard said is never passed on (ADR-022 A1 WP2: a created, unseeded
 	// workspace that is started can never be seeded). Nil asks nothing.
@@ -370,6 +372,10 @@ func (m *Manager) dormantAct(ctx context.Context, id workspace.ID, r workspace.R
 			case errors.Is(err, ErrOverBound):
 				return "export_over_bound", 0, 0 // the workspace stays stopped, never dormant
 			case err != nil:
+				var we *workspace.Error
+				if errors.As(err, &we) && ExportFailedReason(we.Reason) {
+					return we.Reason, 0, 0 // the part that failed: the journal line and the person's words say it (FIX-NO-REPO-REMOVE, #2812)
+				}
 				return "export_failed", 0, 0
 			}
 			if _, err := Verify(res.Dir, res.Manifest); err != nil {
@@ -580,6 +586,19 @@ func (m *Manager) ensureRunning(ctx context.Context, id workspace.ID, reason str
 }
 
 // allowStart counts one start in the last hour, or says the cap is reached.
+// StartsInHour is the starts of the last hour and workspace_start_per_hour (0: no cap), read without taking a start (ROOM, D222: the room is said before a session is opened).
+func (m *Manager) StartsInHour() (used, max int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.d.Now()
+	for _, t := range m.starts {
+		if now.Sub(t) < time.Hour {
+			used++
+		}
+	}
+	return used, m.d.Config.WorkspaceStartPerHour
+}
+
 func (m *Manager) allowStart() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()

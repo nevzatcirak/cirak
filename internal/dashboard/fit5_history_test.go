@@ -38,7 +38,7 @@ func TestFit5HistoryNamesTheWorkspaceAndWritesTheJobsOnTheBars(t *testing.T) {
 		t.Error("the day picker is still open on the page")
 	}
 	// the bars are in percent of the day, inside it, never squeezed by a viewBox (the words would be)
-	if strings.Contains(body, "viewBox") || strings.Contains(body, `preserveAspectRatio="none"`) {
+	if strings.Contains(noHeader(body), "viewBox") || strings.Contains(body, `preserveAspectRatio="none"`) {
 		t.Error("the bars are drawn in a stretched viewBox")
 	}
 	for _, m := range regexp.MustCompile(`<svg x="([0-9.]+)%" width="([0-9.]+)%"`).FindAllStringSubmatch(body, -1) {

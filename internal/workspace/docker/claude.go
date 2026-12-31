@@ -310,6 +310,10 @@ func (s *spawner) Start(sp runner.Spec) (runner.Child, error) {
 			s.p.runRelease(s.id, body.WorkingDir)
 		}
 	}()
+	// MEMORY-GATE (D224 (2)): with its slot held, the run starts only when the host's free memory (and, beside other runs, the workspace's own) can take it; refused with the numbers.
+	if err := s.p.memoryGate(ctx, s.id); err != nil {
+		return nil, err
+	}
 	// AG1: no Claude starts in a workspace without the agent's fresh "none" for the run's own directory (fail closed, before any exec of the run).
 	if _, err := s.p.agentCheck(s.id).Holders(ctx, body.WorkingDir); err != nil {
 		return nil, refusedBeforeExec(holderRefusal(err))
@@ -648,8 +652,12 @@ func (c *execChild) Wait() runner.Exit {
 	if res.Signal != 0 {
 		x.Signal = syscall.Signal(res.Signal).String()
 	}
-	if res.Signal == int(syscall.SIGKILL) && c.oom != nil {
+	switch {
+	case c.oom == nil:
+	case res.Signal == int(syscall.SIGKILL):
 		x.MemoryMiB, x.OutOfMemory = c.oom(ctx)
+	default: // OUT-OF-MEMORY (task #2753): the run went on; a process of it may have been ended for memory (live: `npm install` exit 137), which only the daemon's event says
+		x.MemoryMiB, x.MemoryKilled = c.oom(ctx)
 	}
 	c.mu.Lock()
 	c.exit, c.reaped = x, true

@@ -588,7 +588,18 @@ func TestTheRuntimeNamesTheDirectoriesOfTheRegisteredWorkspaces(t *testing.T) {
 	}
 	for _, w := range got {
 		// D101 item 1: the record's root travels with it, for the Policy's check of a workspace directory
-		if w.Work != rt.StateDir()+"/"+w.ID+"/work" || w.Claude != rt.StateDir()+"/"+w.ID+"/claude" || w.ID == "ws_cccccccccccccccccccccccccc" || w.Root != "/srv/r" {
+		if w.Work != rt.StateDir()+"/"+w.ID+"/work" || w.Claude != rt.StateDir()+"/"+w.ID+"/claude" || w.ID == "ws_cccccccccccccccccccccccccc" || w.Root != "/srv/r" || w.Remote != nil {
+			t.Errorf("%+v", w)
+		}
+	}
+	// K8S-7b: on Kubernetes every workspace's directories are its claim's, read through its Remote under the same two paths
+	rt.provider = &kubeProvider{}
+	got, err = rt.WorkspaceDirs(ctx)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%v %v", got, err)
+	}
+	for _, w := range got {
+		if r, ok := w.Remote.(kubeRemote); !ok || r.id != workspace.ID(w.ID) || r.work != w.Work || r.claude != w.Claude {
 			t.Errorf("%+v", w)
 		}
 	}

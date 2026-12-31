@@ -36,6 +36,9 @@ type Exit struct {
 	// (0: not known). Only a run in a workspace's container ever sets them.
 	OutOfMemory bool
 	MemoryMiB   int
+	// MemoryKilled (OUT-OF-MEMORY, task #2753) says the daemon saw an out-of-memory kill of the workspace's container in the window of a run that did NOT end by SIGKILL: the run went
+	// on, a process of it (a tool's build or install) was ended. MemoryMiB is the limit then. Only a run in a workspace's container ever sets it.
+	MemoryKilled bool
 }
 
 // Signal is a signal the runner sends to the child's process group: SigInt (the §3
@@ -92,7 +95,11 @@ const WorkBodySentence = "This workspace's container is not the one Cirak makes 
 
 // RunsFullSentence is what a person is told when a run is refused with `workspace_runs_full` (SHARE-1, ADR-022 A2 2.5): the limit, and the two ways out. There is no queue (DQ-3).
 func RunsFullSentence(limit int) string {
-	return "The workspace already runs " + strconv.Itoa(limit) + " agents at once, its limit; try again when one has finished, or split the project's agents over two workspaces."
+	agents := " agents"
+	if limit == 1 {
+		agents = " agent"
+	}
+	return "The workspace already runs " + strconv.Itoa(limit) + agents + " at once, its limit; try again when one has finished, or split the project's agents over two workspaces."
 }
 
 // StartRefusalLimit is optional on a StartRefusal: the limit a workspace_runs_full refusal was made against.

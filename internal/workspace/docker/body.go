@@ -79,8 +79,8 @@ const LabelBody = "cirak.body"
 // a stable path (ADR-038 A15 section 5) would not, and a container must never run parts that the current pin did not verify.
 const LabelParts = "cirak.parts"
 
-// BodyRevision is the revision of the body BuildBody makes. 1 = no label (rc.22 and earlier); 2 = rc.23 (the label itself).
-const BodyRevision = 2
+// BodyRevision is the revision of the body BuildBody makes. 1 = no label (rc.22 and earlier); 2 = rc.23 (the label itself); 3 = the environment of PACKAGE-MANAGER (corepack's registry, Node's proxy switch: a container of revision 2 lacks both, FIX-2785).
+const BodyRevision = 3
 
 // ContainerName and NetworkName are the names of a workspace's container and of its internal network.
 func ContainerName(id workspace.ID) string { return "cirak-ws-" + string(id) }

@@ -64,7 +64,7 @@ func TestS2SettingsIsOnePageOfSevenRowsInTheApprovedOrder(t *testing.T) {
 	if strings.Contains(body, "Read-only") {
 		t.Error("the word Read-only is on the page")
 	}
-	if !strings.Contains(body, `<a href="/settings" aria-current="page">Settings</a>`) || strings.Count(body, ` aria-current="page"`) != 1 {
+	if !strings.Contains(oldNav(body), `<a href="/settings" aria-current="page">Settings</a>`) || strings.Count(body, ` aria-current="page"`) != 1 {
 		t.Error("Settings is not the one current item")
 	}
 	if strings.Count(body, `id="theme"`) != 0 || strings.Count(body, `id="theme-pick"`) != 1 {
@@ -273,7 +273,7 @@ func TestS2NoProfilesIsSaidAndAppearanceSaysWhatApplies(t *testing.T) {
 // P3-2 of #2411: without publishing the page says so under its title, not nothing.
 func TestS2ThePublishingPageSaysWhenPublishingIsNotSetUp(t *testing.T) {
 	w, body := getProjects(t, projectModel(), "/settings/publishing") // projectModel has no Publish
-	if w.Code != 200 || !strings.Contains(body, `<h1 id="h-main">GitHub publishing</h1>`) || !strings.Contains(body, "publish.enabled") {
+	if w.Code != 200 || !strings.Contains(body, `<h1 id="h-main">GitHub</h1>`) || !strings.Contains(body, "Publishing is not switched on for this Bridge.") {
 		t.Errorf("%d: %s", w.Code, between(t, body, `<main`, `</main>`))
 	}
 }

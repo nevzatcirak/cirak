@@ -60,7 +60,7 @@ func (g *Gate) serveLang(w http.ResponseWriter, r *http.Request, peer string) {
 	form, err := url.ParseQuery(string(b))
 	vals := form["lang"]
 	if err != nil || len(form) != 1 || len(vals) != 1 {
-		g.refuse(w, peer, http.StatusBadRequest, "json", false, t)
+		g.refuse(w, peer, http.StatusBadRequest, "form", false, t)
 		return
 	}
 	switch vals[0] {
@@ -69,7 +69,7 @@ func (g *Gate) serveLang(w http.ResponseWriter, r *http.Request, peer string) {
 	case string(i18n.EN), string(i18n.TR):
 		http.SetCookie(w, &http.Cookie{Name: LangCookie, Value: vals[0], Path: "/", MaxAge: langCookieAge, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 	default:
-		g.refuse(w, peer, http.StatusBadRequest, "json", false, t)
+		g.refuse(w, peer, http.StatusBadRequest, "form", false, t)
 		return
 	}
 	g.journal(Access{Operator: op, Route: LangPath, Outcome: "allowed"})

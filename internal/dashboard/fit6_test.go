@@ -58,7 +58,7 @@ func TestFit6TheAgentsPageIsTheApprovedOne(t *testing.T) {
 
 func TestFit6TheChangesBarIsShortAndTheRestIsFolded(t *testing.T) {
 	link := func(id string) (string, bool) { return "https://code.example/w/" + id + "/", true }
-	o := Options{WorkspaceCodeLink: link, Workspaces: &fakeWorkspaces{model: WorkspacesModel{ActionsOn: true, Rows: []WorkspaceRow{{ID: fit2WS, Name: "main", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true}}}}}
+	o := Options{WorkspaceCodeLink: link, Workspaces: &fakeWorkspaces{model: WorkspacesModel{ActionsOn: true, Rows: []WorkspaceRow{{ID: fit2WS, Name: "main", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true, Editor: true}}}}}
 	body := fit2Get(t, fit2Source(fit2Model()), fit3Model(fit3Ask("pending")), o, "/projects/login-keycloak/main/kindi?tab=changes")
 	foot := between(t, body, `<footer class="agent-acts">`, `</footer>`)
 	if !strings.Contains(foot, `<footer class="agent-acts"><p class="agent-acts-line">All checks passed</p><button class="btn btn--primary" type="button" data-merge="merge"`) || !strings.Contains(foot, ">Open in VS Code</a>") {

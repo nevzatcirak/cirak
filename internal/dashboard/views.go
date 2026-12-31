@@ -313,7 +313,10 @@ type page struct {
 	Operator string
 	// Initials (HOME-ACCOUNT) are the letters in the square beside the name at the top right: up to two, of the operator's name.
 	Initials string
-	TopBadge *topBadge
+	// Waits is the number of what waits for the person's yes, drawn on Home's icon in the bar of a phone (PHONE-BAR, D236).
+	Waits      int
+	waitsExact bool // Waits is Home's own figure (it read the sessions for its page), not the cached one
+	TopBadge   *topBadge
 	// DiskBadge: see topBar.DiskBadge (START-SPACE).
 	DiskBadge *topBadge
 	// Profiles: the profile store is configured, so the menu has the Profiles item (task #1646).
@@ -322,7 +325,8 @@ type page struct {
 	Workspaces bool
 	// Projects: the project pages exist, so the menu has the Projects item (LIMITS-FORM).
 	Projects bool
-	Signin   bool // the menu has a Sign-in item (LOGIN-L2b-page)
+	Signin   bool      // the menu has a Sign-in item (LOGIN-L2b-page)
+	Side     *sideMenu // the menu of the settings frame (task #2845); nil on the pages that do not stand in it
 	// The executions, catalog and health screens (A1.4 items 3, 4 and 6).
 	ExecPage    bool
 	ExecRows    []execListRow
@@ -426,6 +430,7 @@ type dash struct {
 	label         string // the instance label of the top bar
 	codeToStarter bool   // the profile page may draw a device code for its starter (the socket listener only)
 	hc            healthCache
+	waits         waitsCache
 	// codeLink builds the deep link of a session's root (Options.CodeLink); nil when the feature is not configured.
 	codeLink func(admittedRoots []string, root string) (string, bool)
 	// wsCodeLink is Options.WorkspaceCodeLink (CONSOLE-S3b).
@@ -446,9 +451,15 @@ type dash struct {
 	projects ProjectPagesSource
 	history  HistorySource // CONSOLE-S5: nil when the History is not kept
 	signin   LoginPageSource
-	machines MachinesSource
+	logins   LoginsSource // LOGIN-ENDED (#2951): the logins that ended, for Home; nil says none
+	// settingsList is the read-only list of the free settings (SETTINGS-S4; nil: the route is 404).
+	settingsList SettingsListSource
+	machines     MachinesSource
+	archives     ArchivesSource // ARCHIVE-DOWNLOAD: nil when not wired
 	// workerAdd is the add-worker page's reader (nil: not enabled).
 	workerAdd WorkerAddSource
+	// settingsChangeOn says the settings socket is open (SETTINGS-S5); nil: it is not.
+	settingsChangeOn func() bool
 }
 
 func newDash(src Source, opts Options) *dash {
@@ -461,7 +472,7 @@ func newDash(src Source, opts Options) *dash {
 		now = time.Now
 	}
 	return &dash{src: src, audit: opts.Audit, red: red, cache: newDiffCache(opts.Now), now: now, mod: map[string]modStamp{}, label: opts.Label, codeToStarter: opts.CodeToStarter,
-		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink, wsCodeLink: opts.WorkspaceCodeLink, sessionLink: opts.SessionLink, dataNotice: opts.DataNotice, agents: agentIndex(opts.AgentWorkspaces), extensions: opts.Extensions, workerAdd: opts.WorkerAdd, workspaces: opts.Workspaces, projects: opts.Projects, history: opts.History, signin: opts.Signin, machines: opts.Machines, profiles: opts.Profiles}
+		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), codeLink: opts.CodeLink, wsCodeLink: opts.WorkspaceCodeLink, sessionLink: opts.SessionLink, archives: opts.Archives, dataNotice: opts.DataNotice, agents: agentIndex(opts.AgentWorkspaces), extensions: opts.Extensions, workerAdd: opts.WorkerAdd, workspaces: opts.Workspaces, projects: opts.Projects, history: opts.History, signin: opts.Signin, settingsList: opts.SettingsList, logins: opts.Logins, settingsChangeOn: opts.SettingsChangeOn, machines: opts.Machines, profiles: opts.Profiles}
 }
 
 // Scripts returns the script files of this page, in load order (ADR-023 A1.6, D34): the core on every page, then
@@ -483,7 +494,10 @@ func (p page) Scripts() []string {
 	if p.OverviewPage && p.Home.HasMerge() { // MRG-2: the buttons of a request to merge
 		out = append(out, "/"+scriptMerge)
 	}
-	if p.OverviewPage && len(p.Home.Finished)+len(p.Home.Last) > 0 { // CONSOLE-S4: the times of "Finished today" in the reader's own zone
+	if p.OverviewPage && p.Home.HasCleanup() { // CLEAN-UP-REQUEST: the buttons of a request to clean up
+		out = append(out, "/"+scriptCleanup)
+	}
+	if p.OverviewPage && len(p.Home.Finished)+len(p.Home.Last)+len(p.Home.Rows) > 0 { // CONSOLE-S4: the times of "Finished today" in the reader's own zone
 		out = append(out, "/"+scriptTime)
 	}
 	return out

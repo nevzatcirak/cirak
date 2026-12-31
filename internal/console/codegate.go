@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -267,8 +268,16 @@ func (g *Gate) serveCode(w http.ResponseWriter, r *http.Request, peer string) {
 			setCodeSecurityHeaders(resp.Header)
 			return nil
 		},
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, _ error) {
 			setCodeSecurityHeaders(w.Header())
+			if !ct.upgrade && (r.Method == http.MethodGet || r.Method == http.MethodHead) && wantsPage(r) { // D212: the editor cannot open: one sentence, not "bad gateway"
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusBadGateway)
+				if r.Method == http.MethodGet {
+					_, _ = io.WriteString(w, editorUnsetPage)
+				}
+				return
+			}
 			http.Error(w, "bad gateway", http.StatusBadGateway)
 		},
 	}
@@ -433,3 +442,13 @@ func setCodeSecurityHeaders(h http.Header) {
 	setSecurityHeaders(h)
 	h.Set("Content-Security-Policy", "frame-ancestors 'self'")
 }
+
+// wantsPage says the browser asked for a document: exactly one Accept header that names text/html.
+func wantsPage(r *http.Request) bool {
+	v := headerValues(r.Header, "Accept")
+	return len(v) == 1 && strings.Contains(v[0], "text/html")
+}
+
+// editorUnsetPage is the whole answer of an editor that cannot open (D212): one sentence, nothing of the upstream's error, no script and no style (the code surface's policy allows none).
+// It is English until the console's catalogue (LANG-1) is on main.
+const editorUnsetPage = "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>The editor is not set up for this workspace</title></head><body><p>The editor is not set up for this workspace.</p></body></html>\n"

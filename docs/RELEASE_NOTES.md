@@ -3,7 +3,133 @@
 Operator-facing changes that need an action on upgrade. The GitHub release page carries the generated changelog; this file carries what an
 operator must do.
 
-## v0.1.0-rc.28 (not cut yet: what main will hold)
+## v0.1.0-rc.30 (not cut yet: what main will hold)
+
+This part is written for the person who runs Cirak.
+
+### Before you upgrade
+
+1. **From rc.29, `cirak upgrade --channel rc` asks the new program first.** It unpacks the new program in a private folder and runs `config check` with it before anything is stopped or replaced. If the new program refuses your settings, you read its `REFUSED` lines, then "refuses this configuration (see above); staying on ... nothing was stopped or replaced", and you are still on rc.29. If the check cannot be run at all, it says so and goes on (a start that then fails is rolled back, as before).
+2. **Nothing is switched on by the upgrade.** The new settings below are all unset, and unset means off. Your settings, workspaces, agents, published branches, the sign-in of the console and the files of the job record stay as they are.
+3. **Three things do change without a setting.** A run starts only when the memory is there (see below); an agent in a workspace that works now has longer runs by default; and a branch can be published while the agent's workspace is running, which stands still for at most 60 seconds.
+4. **The new settings, for your upgrade script.** All three are unset by default and are set only by you, in the configuration file or the environment (never from the console):
+   - `settings.dir` (`CIRAK_SETTINGS_DIR`): an absolute folder with mode 0700 for the settings file the console writes. Unset: nothing can be written.
+   - `console.settings_socket` (`CIRAK_CONSOLE_SETTINGS_SOCKET`): the socket by which settings are changed. Unset: there is no such socket. Set without `settings.dir`, the start is refused.
+   - `console.locked_keys` (`CIRAK_CONSOLE_LOCKED_KEYS`): a comma list of settings that may not be changed this way. Unset: none is locked.
+   - Changed meaning, same default: `limits.claude_worker_max_turns` (300), `limits.claude_worker_run_max` (3h) and `limits.claude_worker_max_budget_usd` (none) now govern every run that works in a workspace, and no longer need `harness.claude.worker_roots`. When you leave one unset, the run gets the larger of its default and your own `limits.claude_max_turns` or `limits.claude_run_max` (the budget follows `limits.claude_max_budget_usd`), so a value you set is never lowered.
+   - A unit file written by `cirak install` or `cirak unit` now has a line `ExecStartPre=-... config overlay-guard` and a state folder for the settings. An existing unit is not touched.
+
+### What you will see
+
+**Settings changed from the console.** The Bridge has a settings socket for a short list of settings (the model and language of Claude, the console's GitHub client and agent-workspaces switch, how long the token lasts, the redaction list, the three liveness times, `doctor.acknowledge`, `server.read_only`, the paths agents may not read, the MCP tools workers may not use, and the two free-space floors `workspace.start_min_free_gib` and `limits.claude_worker_min_free`). It turns on when `console.settings_socket` and `settings.dir` are set. A change is written to a settings file of the console's own (`config.overlay.json` in `settings.dir`); your configuration file is never rewritten, a value you set in the environment or by a flag wins and answers `set_where_started`, and a key in `console.locked_keys` answers `locked_by_operator`. Every change takes a restart (the answer says so), is audited with the old and the new value (a secret only as set or not), and a second change is refused until the first has been started. A change that widens (turning `server.read_only` off, lowering a floor, removing something from the lists of denied paths and tools) needs a second yes, which is not built yet, so it is refused (`second_yes_needed`). **When a start is refused:** before the Bridge starts, `cirak config overlay-guard` asks the same check as `cirak config check`; if it would refuse the new settings it puts the previous settings file back (or removes the new one when there was none), says so, and the start goes on. The page `/settings/keys` lists these settings with one sentence for each: "Can be changed here", "Set where Cirak is started", "Locked by the operator", "Changed, waits for a restart" or "Not set up for changes". There is no button in the console that changes a setting yet.
+
+**A project can be removed.** On a project's page, "Remove this project" opens a page that says what goes (its entry with its limits and settings, its publishing records and own key, Cirak's copy of the clone) and what stays (the branch and pull requests at GitHub, and the archive). The copy is archived first, in `<workspace.artifact_dir>/projects/<name>/<time>/`: `repo.bundle` (every branch, tag and the top stash, checked by restoring it), `worktree.diff` (what you changed in tracked files), `untracked.tar` (new files the project does not ignore) and `manifest.json` with sizes and checksums, each read back. If the archive cannot be made, nothing is removed. It refuses, naming why and saying "nothing was removed", when: the project still has workspaces or agents (up to twenty named; archive or remove them first), they cannot be read just now, the Bridge does not know the project, it is being cloned or removed, `workspace.artifact_dir` is not set (nowhere to archive), the copy is bigger than 2 GiB, or the copy could not be archived (also when its folder is a link or file, not a clone), or a repository lies inside it (named by its path, see Known limits). A workspace that was removed leaves a record that does not count; a workspace that failed to be made does count, because it may hold a folder. So a project whose workspaces are gone already can be removed. It needs the projects socket and a Bridge that writes the registry, and an empty folder that a clone never filled goes without an archive.
+
+**A project's own publishing key.** A project may use a GitHub key of its own instead of the common one: on the project's page, "The key" offers "The common key" and "A key of this project's own", with the key (a fine-grained token, shown once and never again) and the date it works until (after today and within 366 days). The common key stays the default, so nothing changes at the upgrade. A project that chose its own key and has none usable publishes nothing: it never falls back to the common key. Where an agent runs as the same user as the Bridge and could read the key, the key is refused (`key_exposed`) until `publish.accept_same_user` says the operator accepts that. Removing the project removes its key.
+
+**The console in Turkish.** English and Turkish, and anything else is English. The language is chosen from the cookie the account page sets (its "Language and time" part offers "English", "Türkçe" and "Use my browser's language"), else from your browser's language, else English. Turkish is there for the frame of every page (the menu and links), Home, the account page, the side menu of Settings, the page that removes a project, `/settings/keys`, and the day and month words. The other pages are still English.
+
+**The workspaces page by project.** `/workspaces` groups workspaces under their project, the project used last first, as a table on a wide screen and as rows on a phone. Each agent shows its face, name, kind of work and what it does, and one calm word: "Working", "Ready" or "Asleep"; a failure keeps its own mark. Workspaces of no project sit behind one closed line with their count.
+
+**Archived agents.** `/archived` lists agents that were archived, with project, last job, branch and size; an agent's page has "Download its work" (one download at a time, as a tar named `cirak-<project>-<agent>-<time>.tar`, checked again before it is sent, with a line in the audit) and "Delete this archive", which asks you to type the archive's ID, and refuses while a download runs or when the files do not match what was archived. It works when `workspace.artifact_dir` is set and only for archives made from this version on. Deleting by itself after some time is not built.
+
+**A run starts only when the memory is there.** Before a run starts, the Bridge looks at the memory of the server (and its swap) and of the workspace: it wants 1 GiB free for each run, and a server whose swap is nearly full while its programs wait for memory waits too. If it is not there, the run is not started and the answer says which memory, what is free, what a run needs and how many agents work, ending "Nothing was started". "Agents at once" now follows the workspace's memory when the template does not say: one agent for each GiB, at least one and at most four (1 GB: one, 2 GB: two, 4 GB and more: four). A template's own `max_runs` still wins. This is always on.
+
+**Longer runs for agents that work.** An agent in a workspace that works now has the worker's limits (300 turns, 3 hours, no budget by default) and not the read-only question's (20 turns, 15 minutes), where it used to stop with "max turns". A run that ends at a limit says which one (turns, budget or time) and that its work is kept in the agent's copy. A tool that runs long (a build, a test) is no longer taken for a stall: only silence beyond three times `liveness.tool_long_s` (which is 10 minutes by default, so 30 minutes) is, and the note says "a command has been running for 12 min".
+
+**A finished run survives a restart, and a run's cost is its own.** After a restart the Bridge reads a finished run from the history, so its state and result are still there, and says what the record cannot give. A run that a restart cut is `unknown`, "The Bridge restarted while this run worked", never completed. The console no longer adds up the totals of every turn, which made the cost of a session resumed more than once too high; a run now says its own cost beside the session's total.
+
+**A working agent can publish.** `publish_branch` no longer refuses a running workspace: the Bridge pauses that workspace's container while it reads the bundle and starts it again in every case, for at most 60 seconds (the answer says how long it stood still). If the daemon cannot pause it, you read that and are told to stop the workspace and publish again. A Bridge that was stopped in the middle puts a paused workspace back at its next start.
+
+**What Chat is told about a working agent.** For a session in a workspace that works, `create_session` now answers `profile: worker` (it said `read_only`) and lists the tools of the session, and `get_harness_capabilities` says that session's own rights. `wait_execution` now also waits for a Claude Code run, for up to 25 seconds, as it does for OpenCode. If you have a client that reads those words, it will read the new ones.
+
+**What stops publishing is said early.** When Chat opens a session or lists projects, it is told every reason a branch cannot be published now, in the order you can settle them, each with the page where it is settled: no token (Settings, GitHub), publishing off (Settings, GitHub), the project's switch off (the project's page), a public repository without the project's yes (the project's page), or a key file the agents could read (the operator's). The answer uses the key the project really uses.
+
+**A workspace nobody cloned into can be removed, and a failed export says which part failed.** A workspace whose `/work` holds no git repository (made and never cloned into) used to answer "No export could be made. Nothing was removed." for ever; its files (none, or whatever is there) are now exported as `work-files.tar` and the manifest says `"layout": "no_repository"`. Files that lie beside the repositories of a workspace with several agents are kept the same way (they were left out without a word). When an export cannot be made, the page (as `Not removed (500, export_failed_files)`), `cirak workspace delete` and the Bridge's log name the part: `export_failed_repository`, `export_failed_files`, `export_failed_transcripts` or `export_failed_writing`. The parts volume has to be rebuilt for the helper to know the new files (`cirak workspace apps build`). `work-files.tar` keeps regular files and links (as links); an empty directory, a socket, a pipe and a device are not kept. A manifest with `"layout": "no_repository"` is refused by a Bridge of an earlier version, so a rolled-back Bridge cannot verify (or remove with) such an export; export directories made before this change are unaffected.
+
+**The settings with a menu at the side.** From 1000 pixels wide, Settings and the account page share a frame with a menu at the left (You, Agents, Connections, This Cirak), showing only the pages that exist on this Bridge and that you may open. A phone keeps the list, then the page, at the same addresses.
+
+### What is off in this release
+
+- **The login page** exists only where Cirak signs people in itself (`console.login` other than `proxy`); behind a proxy it is not there, and it changes nothing until it is turned on. It is English only.
+- **Several users** (the record of people) is built and not connected: Cirak is still for one person.
+- **A file for an agent** (putting a file into an agent's folder) is built in the store and nothing calls it: there is no route and no button.
+- **Kubernetes workspaces** and **your own machines** are unchanged from rc.29: experimental and off.
+- **Changing settings from a console page** is not there yet: the socket and the list are, the button and the second yes are not.
+
+### Going back to rc.29
+
+- **Remove the new settings** before you start rc.29, which refuses a key of the configuration file it does not know: `settings.dir`, `console.settings_socket` and `console.locked_keys` (also in the environment and the systemd unit). Anything you changed through the settings file of the console stops applying.
+- **A project being removed:** if a removal was cut by a restart, press "Remove this project" again and let it finish (or it refuses) before you go back; rc.29 does not know a project in the middle of its removal and refuses its list of projects.
+- **Projects with their own key:** rc.29 does not read the word for it in the switches file and treats the file as damaged, so publishing stops. Choose "The common key" for every project before you go back.
+- **A unit written by the new program** has an `ExecStartPre=-... config overlay-guard` line that rc.29 cannot run; the dash tells systemd to go on when it fails. An unchanged unit needs nothing.
+- Archives of projects and agents are only files; they stay where they are.
+
+### Known limits
+
+- The pages new in this release, the archived pages and the login page are in English only; the console's texts are still being moved into one catalogue.
+- A repository that you put inside a project's folder and that git does not ignore makes the removal refuse (`nested_repository`, with its path): the archive cannot hold it, so move it out or delete it first. A repository you ignore is not looked at.
+- A workspace's work state (committed, on GitHub) is read and kept when it stops, and no page shows it yet.
+
+## v0.1.0-rc.29 (released 30 December)
+
+This part is written for the person who runs Cirak.
+
+### Before you upgrade
+
+1. **From rc.28, `cirak upgrade --channel rc` works.** Nothing has to be named.
+2. **Check your folders first. This one matters.** From rc.29 a start REFUSES, and so does `cirak config check`, when a folder you gave to agents is, holds or lies inside a place of Cirak's own or of the system. The folders given to agents are `acl.roots`, the roots in the lifecycle file (`lifecycle.config_file`), `harness.claude.path`, `harness.claude.worker_roots` and `projects.clone_root`; the places are Cirak's keys and settings (the token, the TLS key, the lifecycle file, the configuration file and its folder, `~/.config/cirak`), its state and sockets (`workspace.state_dir`, `workspace.artifact_dir`, `workspace.apps_dir`, `projects.registry_dir`, `writer.lock_dir`, `overlay.dir`, the folder of every socket) and the system's own (`/`, `/etc`, `/usr`, `/run`, `/proc`, `/sys`, `/dev`, `/boot`, `~/.claude`). **The program that performs this upgrade is rc.28, and rc.28 does not ask the new program first**: it replaces the program, and the restart would refuse and Cirak would not come up until you change the setting. So ask the new program yourself before you upgrade:
+   - Download the rc.29 archive for your computer from the release page (`cirak_<os>_<arch>.tar.gz`) and unpack it in a folder of your own. It replaces nothing.
+   - Run `./cirak config check --config <your configuration file>` (or `./cirak config check --from-unit cirak` when your settings live in a systemd unit). Exit 0 is clean, 1 has warnings, 2 is a refusal. The check first wants the configuration file to be readable by you alone (mode 0600): if it is not, that is the only line you read (`config file ... must have mode 0600`), and you change the mode before you look for anything else.
+   - A refusal is a line that begins `REFUSED`; the ones about folders begin `REFUSED  config floor`, then the setting that gives the folder, one word and, in parentheses, what it meets: `root_is_protected` (the folder is the place), `root_holds_protected` (the folder holds the place) or `root_inside_protected` (the folder lies inside it). The place is a name (a setting, or a place such as `$XDG_CONFIG_HOME/cirak`), never a value or a content. Another refusal that is not about folders can stand beside it, for example a configuration without `writer.lock_dir`, which is refused as a writer.
+   - **Layouts that are refused:** your home folder, or `~/.config`, as a root (it holds `~/.config/cirak`, your lifecycle file, often the token and the overlay); `/var/lib/cirak` or `/var/lib` as a root while `workspace.state_dir` lies below it; a root that is the state folder or lies inside it; a root that holds the token file or the folder of a socket; the lock or overlay folder inside a root; `~/.claude`; `/`, `/etc`, `/usr`, `/run`; a `projects.clone_root` that holds or is `projects.registry_dir`.
+   - **What to change:** give agents a folder of their own below the place you gave (for example `/opt/work/a`, or `~/work` and not `~`), or move Cirak's state out of it. A layout in which the folders for agents (for example three folders below `/opt`), the state (below `/var/lib/cirak`) and the settings (below `~/.config/cirak`) are apart passes.
+   - From rc.29 on, `cirak upgrade` runs this check with the new program itself before it replaces anything, and stays on the old one, saying why, if it is refused.
+3. **Nothing else.** No file needs to be copied and nothing is switched on by the upgrade. The settings, your workspaces, agents and published branches, the sign-in of the console and the files of the job record stay as they are.
+
+### What you will see
+
+**Home when nothing waits.** It no longer looks empty: "Nothing waits for you", one line on the server ("Server fine, 4 agents ready"), the agents that finished last with the day they finished, the agents that are ready to go on, and a sentence for Chat made of one of your projects and agents, with a button to copy it. With no agent at all it says how to start work from Chat.
+
+**Who is signed in, and the account page.** Your name, in a small square in the header, opens an account page: who you are signed in as, through what, on which address, what you may do, the look of the console, and Sign out where Cirak can do it (when a proxy signs you in, it says so).
+
+**Days and dates in your own way.** An agent's page writes "today, 08:18", "yesterday, 08:18" or "Dec 28, 10:50" in your order and your time zone, History says which day it shows, and Settings says "27 days left" instead of a date to work out.
+
+**The counts in Projects.** The list says what each project holds ("2 workspaces, 3 agents"), where it said "No workspace yet" for all of them.
+
+**The page of an agent in a stopped workspace.** It says "Stopped", shows what the agent was asked and what it said last, and has the workspace's Start button. Nothing is started to show it.
+
+**Minutes of a working agent.** On Home and on a project, an agent that is working says how long its run has lasted ("14 min"). Where Cirak does not know when it began, it says only "Working".
+
+**The GitHub page.** Settings has a GitHub page for publishing: whether a key is set and until when it works ("Works until 28 March 2027"), one button to replace or add it, one switch for each project, and the Cirak-wide switch with what turning it on means, in short words.
+
+**Why a clone failed.** When adding a project fails, the answer says which it was, in plain words: GitHub could not be reached (try again later), the project is private or its name is wrong, or GitHub did not accept the key for reading private projects (the next paragraph says where it is set), or it reached the project but its files could not be written here ("It was fetched, but its files could not be written here"). It no longer tells you to remove a half-made folder when there is none, and it removes an empty folder that the failed attempt itself made.
+
+**A key for reading private projects.** Settings, GitHub, has a row "Reading private projects" with one word for the key: "Not set", "Works until 28 March 2027", "Ended on 28 March 2027" or "Cannot be used: set it again". It has a page of its own to add, replace or remove the key, and it works on a Cirak that does not publish; where reading private projects is not switched on, the page says so. The key is used at every clone and every fetch, with no restart, and it is never shown again after you set it.
+
+**A workspace made before the download cache can be removed.** Removing such a workspace (from the console or with `cirak workspace delete`) no longer fails because it has no `cache` folder; a cache folder that is there and is not as Cirak made it (a link, another owner, a file) still refuses the removal. When a removal does fail, it now says which step: "No export could be made", "Sessions did not archive" or "The record was not written", each with "Nothing was removed", and nothing is deleted without its export.
+
+**The VS Code button only where it can open.** "Open in VS Code" is shown only for a workspace whose editor can open (the setting for the editor is on and the template has it). If you open its address anyway, you read one sentence, "The editor is not set up for this workspace", instead of "Bad Gateway". This sentence is in English only for now.
+
+### What is off in this release
+
+- **Several users** (the record of people, the team and people views) are built and not switched on: Cirak is still for one person, and one person's Cirak behaves as it did.
+- **Kubernetes workspaces** (`workspace.provider` `kubernetes` and its four `workspace.kubernetes.*` settings) are experimental and unused unless you set them.
+- **Your own machines** and pairing another computer are still off.
+- **The first install in Docker** (the script, the first sign-in in the console, starting and stopping a workspace from the console in that way) is for a new install only; an existing host changes nothing.
+- **Settings written from the console** are not yet switched on: each setting now has a class in the program, and nothing writes one from a page.
+
+### Going back to rc.28
+
+- **New settings** are unknown to rc.28, and it refuses to start with them: remove `workspace.kubernetes.parts_copy`, `workspace.kubernetes.parts_image`, `workspace.kubernetes.runtime_class` and `workspace.kubernetes.storage_class` (they are unset unless you set them) before you start rc.28.
+- **The folders** need nothing: rc.28 does not have the check above, so it starts with the layouts that rc.29 refuses.
+
+### Known limits
+
+- The editor sentence, and the pages that are new in this release, are in English only; the console's texts are being moved into one catalogue for English and Turkish.
+- The walk-up from rc.28 was made in a sandbox with the folders, a configuration of the usual layout and the two programs side by side; the first install in Docker has not been run by it, because it needs a Docker daemon.
+
+## v0.1.0-rc.28 (released 30 December)
 
 This part is written for the person who runs Cirak.
 
