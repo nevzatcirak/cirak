@@ -1,6 +1,8 @@
 package releasecheck
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 	"os"
 	"os/exec"
@@ -58,6 +60,7 @@ install)
   while [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2;; *) out="$out $1"; shift;; esac; done
   last=""; for a in $out; do last="$a"; done
   case "$last" in `+f.dir+`/*|`+filepath.Dir(f.data)+`/*) exec /usr/bin/install $out;; esac;;
+cat|cp) case "$*" in *`+f.dir+`/*) c="$1"; shift; exec /usr/bin/$c "$@";; esac;; # the 0600 file of the Bridge's user, in the test's own directory
 *) [ -x "`+f.bin+`/$1" ] && exec "$@";; # the fakes of the world's commands (useradd, systemctl, ...) change the fake world as the real ones would
 esac
 exit 0
@@ -75,16 +78,18 @@ exit 0
 	fake("getent", `f="`+f.bin+`/state.$1.$2"; [ -f "$f" ] && cat "$f" && exit 0; exit 2`+"\n")
 	fake("sysctl", `f="`+f.bin+`/state.sysctl"; [ -f "$f" ] && cat "$f" && exit 0; echo 0`+"\n")
 	fake("id", `case "$1" in -u) [ -z "$2" ] && { cat "`+f.bin+`/state.uid" 2>/dev/null || echo 1000; exit 0; }; f="`+f.bin+`/state.id.$2"; [ -f "$f" ] && cat "$f" && exit 0; exit 1;; -g) f="`+f.bin+`/state.id.$2"; [ -f "$f" ] && cat "$f" && exit 0; exit 1;; *) exec /usr/bin/id "$@";; esac`+"\n")
-	pin := "sha256:" + strings.Repeat("a", 64)
-	fake("docker", `case "$1" in run) shift; echo "docker run $*" >> "`+f.log+`"
+	// the fake image: `docker run IMAGE version`, `... workspace apps build` (writes the two programs, which say their tag, into the directory mounted at /out; the pin is the sha256 of their
+	// bytes, so another release has another pin) and `... workspace apps pin DIR` (the same sum over the directory, unless a test names the answer)
+	fake("docker", `sum() { cat "$1/bin/cirak-ws-run" "$1/bin/cirak-ws-agent" 2>/dev/null | sha256sum | cut -d' ' -f1; }
+case "$1" in run) shift; echo "docker run $*" >> "`+f.log+`"
   case " $* " in
-  *" workspace apps build "*) out=""; prev=""; for a in "$@"; do [ "$prev" = -v ] && case "$a" in *:/out) out="${a%:/out}";; esac; prev="$a"; done
+  *" workspace apps build "*) out=""; prev=""; tag=""; for a in "$@"; do [ "$prev" = -v ] && case "$a" in *:/out) out="${a%:/out}";; esac; [ "$prev" = --from-release ] && tag="$a"; prev="$a"; done
     [ -f "`+f.bin+`/state.buildfails" ] && { echo "refusing unsigned parts" >&2; exit 1; }
-    mkdir -p "$out/apps/bin"; echo run > "$out/apps/bin/cirak-ws-run"; echo agent > "$out/apps/bin/cirak-ws-agent"; chmod 755 "$out/apps/bin/"*
-    echo "made $out/apps for amd64"; echo "apps.volume pin:"; echo "`+pin+`";;
-  *" workspace apps pin "*) cat "`+f.bin+`/state.pin" 2>/dev/null || echo "`+pin+`";;
+    mkdir -p "$out/apps/bin"; echo "run $tag" > "$out/apps/bin/cirak-ws-run"; echo "agent $tag" > "$out/apps/bin/cirak-ws-agent"; chmod 755 "$out/apps/bin/"*
+    echo "made $out/apps for amd64"; echo "apps.volume pin:"; echo "sha256:$(sum "$out/apps")";;
+  *" workspace apps pin "*) for a in "$@"; do d="$a"; done; if [ -f "`+f.bin+`/state.pin" ]; then cat "`+f.bin+`/state.pin"; else [ -f "$d/bin/cirak-ws-run" ] || exit 1; echo "sha256:$(sum "$d")"; fi;;
   *" version "*) cat "`+f.bin+`/state.imageversion" 2>/dev/null || echo "cirak v0.9.0";;
-  esac; exit 0;; version) echo 27.3.1;; compose) [ "$2" = version ] && echo "Docker Compose version v2.29.1"; case "$*" in *" up "*) echo "docker $*" >> "`+f.log+`";; esac;; esac; exit 0`+"\n")
+  esac; exit 0;; version) echo 27.3.1;; compose) [ "$2" = version ] && echo "Docker Compose version v2.29.1"; case "$*" in *" up "*|*" run "*) echo "docker $*" >> "`+f.log+`";; esac;; esac; exit 0`+"\n")
 	f.env = []string{"PATH=" + f.bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "CIRAK_FIRST_INSTALL_OS=ubuntu:24.04", "CIRAK_FIRST_INSTALL_WAIT=0", "LC_ALL=C"}
 	return f
 }
@@ -701,7 +706,7 @@ func TestThePartsAreBuiltByThePinnedImageWithoutClaudeAndTheTemplateCarriesTheir
 		t.Fatal(err)
 	}
 	def, ok := tpls.Lookup("default")
-	if !ok || !def.Apps.Agent || def.Apps.ClaudeCLI || def.Apps.CodeServer || def.Apps.Volume != "sha256:"+strings.Repeat("a", 64) {
+	if !ok || !def.Apps.Agent || def.Apps.ClaudeCLI || def.Apps.CodeServer || def.Apps.Volume != f.pinOfParts(f.apps()) {
 		t.Errorf("the template's apps: %+v (found %v)", def.Apps, ok)
 	}
 	// .env names the directory, outside CIRAK_DATA, and the record names it for undo
@@ -856,5 +861,241 @@ func TestPartsThatAreNotWhatWasBuiltStopTheScriptWithTheRecordOfWhatWasPut(t *te
 	}
 	if !strings.Contains(read2(t, filepath.Join(f.dir, ".first-install-made")), "parts "+f.apps()+"\n") {
 		t.Error("the directory that was made is not in the record, so undo could not remove it")
+	}
+}
+
+// pinOfParts is the pin the fake image gives a parts directory: the sha256 of the bytes of the two programs.
+func (f *fi) pinOfParts(dir string) string {
+	f.t.Helper()
+	h := sha256.New()
+	for _, n := range []string{"cirak-ws-run", "cirak-ws-agent"} {
+		b, err := os.ReadFile(filepath.Join(dir, "bin", n))
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		h.Write(b)
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
+// DOCKER-8-2 (4/5 b, D240): `first-install.sh upgrade --image NEW`: the parts of the new release are built into a NEW directory next to the old (apps-<release>); the template's pin, .env and the
+// configuration's apps_dir follow; the stack is started again; nothing is removed.
+const newImage = "ghcr.io/example/cirak@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+
+func firstInstalled(t *testing.T) *fi {
+	t.Helper()
+	f := newFI(t)
+	if code, out := f.run("y\n", args()...); code != 0 {
+		t.Fatalf("first install: %d\n%s", code, out)
+	}
+	_ = os.Remove(f.log)
+	return f
+}
+
+func TestAnUpgradeBuildsTheNewPartsNextToTheOldAndTheFilesAndTheConfigurationFollow(t *testing.T) {
+	f := firstInstalled(t)
+	oldPin := f.pinOfParts(f.apps())
+	oldTpl := read2(t, filepath.Join(f.dir, "workspaces.json"))
+	oldEnv := read2(t, filepath.Join(f.dir, ".env"))
+	f.state("imageversion", "cirak v0.9.1\n")
+	code, out := f.run("y\n", "upgrade", "--image", newImage)
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	next := filepath.Join(filepath.Dir(f.apps()), "apps-v0.9.1")
+	calls := f.calls()
+	for _, want := range []string{"docker run --rm " + newImage + " version", "workspace apps build --out /out/apps --without-claude --from-release v0.9.1", "workspace apps pin " + next,
+		"docker compose -f compose.filtered.yaml -f compose.workspaces.yaml run --rm --no-deps cirak-init container-init --config /etc/cirak/config.json --set-apps-dir " + next,
+		"docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d"} {
+		if !strings.Contains(calls, want) {
+			t.Errorf("the calls lack %q:\n%s", want, calls)
+		}
+	}
+	// the order: the parts are built before any file is changed, the configuration is changed before the stack is started again
+	if !(strings.Index(calls, "apps build") < strings.Index(calls, "--set-apps-dir") && strings.Index(calls, "--set-apps-dir") < strings.Index(calls, " up -d")) {
+		t.Errorf("the order of the calls:\n%s", calls)
+	}
+	newPin := f.pinOfParts(next)
+	if newPin == oldPin {
+		t.Fatal("the fake gave two releases the same pin")
+	}
+	tpl := read2(t, filepath.Join(f.dir, "workspaces.json"))
+	if strings.Contains(tpl, oldPin) || !strings.Contains(tpl, newPin) || strings.ReplaceAll(tpl, newPin, oldPin) != oldTpl {
+		t.Errorf("the template did not change by its pin and nothing else:\n%s\nwas\n%s", tpl, oldTpl)
+	}
+	env := read2(t, filepath.Join(f.dir, ".env"))
+	if !strings.Contains(env, "\nCIRAK_IMAGE="+newImage+"\n") || !strings.Contains(env, "\nCIRAK_APPS="+next+"\n") {
+		t.Errorf(".env did not follow:\n%s", env)
+	}
+	// only those two lines differ
+	var was, now []string
+	was, now = strings.Split(oldEnv, "\n"), strings.Split(env, "\n")
+	if len(was) != len(now) {
+		t.Fatalf(".env has another number of lines")
+	}
+	for i := range was {
+		if was[i] != now[i] && !strings.HasPrefix(was[i], "CIRAK_IMAGE=") && !strings.HasPrefix(was[i], "CIRAK_APPS=") {
+			t.Errorf("a line of .env changed: %q -> %q", was[i], now[i])
+		}
+	}
+	// copies of what it was; the old parts and the old pin's directory stay
+	if read2(t, filepath.Join(f.dir, ".env.before-upgrade")) != oldEnv || read2(t, filepath.Join(f.dir, "workspaces.json.before-upgrade")) != oldTpl {
+		t.Error("the copies of the old files are not the old files")
+	}
+	if _, err := os.Stat(filepath.Join(f.apps(), "bin", "cirak-ws-run")); err != nil {
+		t.Error("the old parts were removed")
+	}
+	if strings.Contains(calls, " rm ") || strings.Contains(calls, "rmdir") {
+		t.Errorf("an upgrade removes nothing:\n%s", calls)
+	}
+	// the record of the first install is not touched: undo still names the old parts and nothing of the upgrade
+	if strings.Contains(read2(t, filepath.Join(f.dir, ".first-install-made")), "apps-v0.9.1") {
+		t.Error("the upgrade wrote its directory into the record of the first install")
+	}
+}
+
+func TestAnUpgradeStopsBeforeAnythingIsChangedWhenTheNewPartsCannotBeBuilt(t *testing.T) {
+	for name, setup := range map[string]func(f *fi){
+		"the build is refused":    func(f *fi) { f.state("buildfails", "1"); f.state("imageversion", "cirak v0.9.1\n") },
+		"the image is no release": func(f *fi) { f.state("imageversion", "cirak devel\n") },
+	} {
+		f := firstInstalled(t)
+		env, tpl := read2(t, filepath.Join(f.dir, ".env")), read2(t, filepath.Join(f.dir, "workspaces.json"))
+		setup(f)
+		if code, out := f.run("y\n", "upgrade", "--image", newImage); code == 0 {
+			t.Errorf("%s: the upgrade went on:\n%s", name, out)
+		}
+		if read2(t, filepath.Join(f.dir, ".env")) != env || read2(t, filepath.Join(f.dir, "workspaces.json")) != tpl {
+			t.Errorf("%s: a file was changed", name)
+		}
+		if strings.Contains(f.calls(), "--set-apps-dir") || strings.Contains(f.calls(), " up -d") {
+			t.Errorf("%s: the configuration or the stack was touched:\n%s", name, f.calls())
+		}
+		if _, err := os.Stat(filepath.Join(f.dir, ".env.before-upgrade")); err == nil {
+			t.Errorf("%s: copies were made before the build was known", name)
+		}
+	}
+}
+
+func TestAnUpgradeToTheImageItIsOnDoesNothingAndADryRunChangesNothing(t *testing.T) {
+	f := firstInstalled(t)
+	env := read2(t, filepath.Join(f.dir, ".env"))
+	img := "ghcr.io/example/cirak@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if code, out := f.run("y\n", "upgrade", "--image", img); code != 0 || !strings.Contains(out, "Already on this image") {
+		t.Errorf("the same image: %d\n%s", code, out)
+	}
+	f.state("imageversion", "cirak v0.9.1\n")
+	code, out := f.run("", "upgrade", "--image", newImage, "--dry-run")
+	if code != 0 || !strings.Contains(out, "apps-v0.9.1") || !strings.Contains(out, "Nothing is removed") || !strings.Contains(out, "Claude Code is NOT in them") {
+		t.Errorf("the plan:\n%s", out)
+	}
+	if strings.Contains(f.calls(), "workspace apps build") || strings.Contains(f.calls(), "--set-apps-dir") || read2(t, filepath.Join(f.dir, ".env")) != env {
+		t.Errorf("a dry run changed something:\n%s", f.calls())
+	}
+}
+
+func TestAnUpgradeRefusesWhatItCannotTrust(t *testing.T) {
+	f := firstInstalled(t)
+	envPath := filepath.Join(f.dir, ".env")
+	env := read2(t, envPath)
+	f.state("imageversion", "cirak v0.9.1\n")
+	for name, change := range map[string]func(){
+		"no --image":                nil,
+		"an image without a digest": nil,
+		".env without CIRAK_APPS": func() {
+			_ = os.WriteFile(envPath, []byte(strings.ReplaceAll(env, "CIRAK_APPS=", "# CIRAK_APPS=")), 0o644)
+		},
+		".env naming a parts name the Bridge does not know": func() {
+			_ = os.WriteFile(envPath, []byte(strings.ReplaceAll(env, "-parts/apps", "-parts/mine")), 0o644)
+		},
+	} {
+		_ = os.WriteFile(envPath, []byte(env), 0o644)
+		a := []string{"upgrade", "--image", newImage}
+		switch name {
+		case "no --image":
+			a = []string{"upgrade"}
+		case "an image without a digest":
+			a = []string{"upgrade", "--image", "ghcr.io/example/cirak:latest"}
+		default:
+			change()
+		}
+		_ = os.Remove(f.log)
+		if code, _ := f.run("y\n", a...); code == 0 {
+			t.Errorf("%s: accepted", name)
+		}
+		if strings.Contains(f.calls(), "workspace apps build") || strings.Contains(f.calls(), "--set-apps-dir") {
+			t.Errorf("%s: something ran:\n%s", name, f.calls())
+		}
+	}
+	// a templates file with no parts pin (a first install of before the parts) has nothing to follow: refused, not left as it is with a new image
+	_ = os.WriteFile(envPath, []byte(env), 0o644)
+	tplPath := filepath.Join(f.dir, "workspaces.json")
+	tpl := read2(t, tplPath)
+	if err := os.WriteFile(tplPath, []byte(`{"formatVersion":1,"templates":{"default":{"image":"x@sha256:`+strings.Repeat("1", 64)+`","harnesses":["opencode"],"egress":[]}}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(f.log)
+	if code, out := f.run("y\n", "upgrade", "--image", newImage); code == 0 || !strings.Contains(out, "no parts pin") || strings.Contains(f.calls(), "workspace apps build") {
+		t.Errorf("a templates file with no pin: %d\n%s\n%s", code, out, f.calls())
+	}
+	_ = os.WriteFile(tplPath, []byte(tpl), 0o600)
+	// a directory that is not the first install's
+	g := newFI(t)
+	if code, _ := g.run("y\n", "upgrade", "--image", newImage); code == 0 {
+		t.Error("an upgrade in a directory with no .env and no templates file was accepted")
+	}
+}
+
+func TestAnUpgradeUsesThePartsDirectoryThatIsAlreadyThereForTheNewReleaseAndBuildsNothing(t *testing.T) {
+	f := firstInstalled(t)
+	next := filepath.Join(filepath.Dir(f.apps()), "apps-v0.9.1")
+	if err := os.MkdirAll(filepath.Join(next, "bin"), 0o755); err != nil { // an earlier upgrade that stopped after the build
+		t.Fatal(err)
+	}
+	for n, c := range map[string]string{"cirak-ws-run": "run earlier", "cirak-ws-agent": "agent earlier"} {
+		if err := os.WriteFile(filepath.Join(next, "bin", n), []byte(c+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.state("imageversion", "cirak v0.9.1\n")
+	if code, out := f.run("y\n", "upgrade", "--image", newImage); code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if strings.Contains(f.calls(), "workspace apps build") {
+		t.Errorf("the parts of the release were built over:\n%s", f.calls())
+	}
+	if !strings.Contains(read2(t, filepath.Join(f.dir, "workspaces.json")), f.pinOfParts(next)) {
+		t.Error("the template does not carry the pin of the directory that was there")
+	}
+}
+
+// DOCKER-8-2: an image built from source says no release; --parts-release names the release whose parts are fetched, and the signature is still checked by the command that fetches them.
+func TestPartsReleaseNamesTheReleaseOfAnImageThatSaysNone(t *testing.T) {
+	f := newFI(t)
+	f.state("imageversion", "cirak devel\n")
+	if code, _ := f.run("y\n", args()...); code == 0 {
+		t.Fatal("an image that says no release was accepted without --parts-release")
+	}
+	f2 := newFI(t)
+	f2.state("imageversion", "cirak devel\n")
+	code, out := f2.run("y\n", args("--parts-release", "v0.9.2")...)
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	calls := f2.calls()
+	if !strings.Contains(calls, "workspace apps build --out /out/apps --without-claude --from-release v0.9.2") {
+		t.Errorf("the named release was not asked for:\n%s", calls)
+	}
+	if strings.Contains(calls, " version") && strings.Contains(calls, "docker run --rm ghcr.io/example/cirak@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef version") {
+		t.Errorf("the image was asked its version though the release was named:\n%s", calls)
+	}
+	for _, bad := range []string{"v1", "latest", "v0.9.2;rm", "-v0.9.2", "v0.9.2\nv0.9.3"} {
+		g := newFI(t)
+		if code, _ := g.run("y\n", args("--parts-release", bad)...); code == 0 {
+			t.Errorf("--parts-release %q accepted", strings.ReplaceAll(bad, "\n", "\\n"))
+		}
+		if g.calls() != "" {
+			t.Errorf("--parts-release %q: something ran:\n%s", bad, g.calls())
+		}
 	}
 }

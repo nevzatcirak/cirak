@@ -5,10 +5,12 @@
 # workspaces: a rootless Docker daemon of its own user with its socket in a directory that holds nothing else, the state tree (owner, mode and the daemon user's access), the templates file, `.env`,
 # Cirak's parts for the agents (the wrapper and the agent, never Claude Code), and then it starts the two compose files. This script downloads NOTHING and runs no downloaded text: you have the compose files and this script from the
 # repository already, and you can read it first. The one thing that is fetched is the parts: the PINNED Bridge image you name runs `cirak workspace apps build --without-claude` for ITS OWN release (the tag
-# its `cirak version` says), and that command downloads the parts and checks the release's signature and checksum before it writes a byte (there is no mode that skips the signature).
+# its `cirak version` says), and that command downloads the parts and checks the release's signature and checksum before it writes a byte (there is no mode that skips the signature). An image
+# that is built from source says no release: `--parts-release v...` names the release whose parts are fetched then (a person's trial; the parts of another release than the image's are the person's word).
 #
 #   sh is not enough, bash is: bash first-install.sh --image NAME@sha256:... --workspace-image NAME@sha256:... --orgs ORG[,ORG] --name NAME [--dry-run] [--yes]
 #   bash first-install.sh undo
+#   bash first-install.sh upgrade --image NEWNAME@sha256:...      (a new Bridge image: its parts are built for ITS release, the template, .env and the configuration follow, the stack is started again)
 #
 # It SHOWS what it will do (--dry-run stops there), ASKS ONCE ("Do this? [y/N]", --yes answers it), and can be RUN AGAIN: a step whose result is already there is said so and skipped. It writes down
 # in `.first-install-made` (in the directory you run it in) only what IT made, and `undo` removes exactly those, after one question; it never removes a package, an existing user, an existing file
@@ -23,23 +25,26 @@ set -eu
 DIR="$PWD"
 DATA=/var/lib/cirak-data
 DUSER=cirakws
+PARTSREL="" # --parts-release: the release whose parts are fetched when the image says no release of its own (a trial's image is built from source)
 APPS="" # the parts' directory; empty is ${DATA}-parts/apps, set after the arguments
 IMAGE="" WSIMAGE="" ORGS="" NAME="" DRY=0 YES=0 CMD=run
 
 while [ $# -gt 0 ]; do
 	case "$1" in
 	undo) CMD=undo ;;
+	upgrade) CMD=upgrade ;;
 	--dry-run) DRY=1 ;;
 	--yes) YES=1 ;;
 	--dir) DIR="$2"; shift ;;
 	--data) DATA="$2"; shift ;;
 	--apps) APPS="$2"; shift ;;
+	--parts-release) PARTSREL="$2"; shift ;;
 	--image) IMAGE="$2"; shift ;;
 	--workspace-image) WSIMAGE="$2"; shift ;;
 	--orgs) ORGS="$2"; shift ;;
 	--name) NAME="$2"; shift ;;
 	--daemon-user) DUSER="$2"; shift ;;
-	-h | --help) sed -n '2,17p' "$0"; exit 0 ;;
+	-h | --help) sed -n '2,20p' "$0"; exit 0 ;;
 	*) echo "first-install: unknown argument: $1" >&2; exit 2 ;;
 	esac
 	shift
@@ -60,6 +65,7 @@ clean_path --dir "$DIR"
 clean_path --data "$DATA"
 [ -n "$APPS" ] || APPS="${DATA}-parts/apps" # DOCKER-8-2 (D240): Cirak's parts, in a directory of their own: the Bridge refuses one inside, or above, the state tree
 clean_path --apps "$APPS"
+[ -z "$PARTSREL" ] || valid '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' "$PARTSREL" || die "--parts-release must be a release tag such as v0.2.0"
 # the Bridge knows the parts of an EARLIER release by their name, `apps` or `apps-<release>`, next to each other in one directory (ADR-038 A15): so a workspace made under them is brought forward by an upgrade
 valid '^apps(-[A-Za-z0-9][A-Za-z0-9._-]{0,40})?$' "${APPS##*/}" || die "--apps must be named apps or apps-<release> (the Bridge knows the parts of an earlier release by that name)"
 APPSROOT="${APPS%/*}"
@@ -96,6 +102,51 @@ ask() { # ONE question for the whole plan
 
 have_user() { getent passwd "$DUSER" >/dev/null 2>&1; }
 record() { printf '%s\n' "$*" >> "$RECORD"; }
+step() { # step <needed 0|1> <what> [already]
+	if [ "$1" = 1 ]; then say "  - $2"; else say "  = ${3:-$2}: already there"; fi
+}
+
+# DOCKER-8-2 (D240): Cirak's parts. The pinned Bridge image builds them for its own release (it says which: `cirak version`), in a directory of ours that it may write, and the pin it prints is the one
+# the template will carry. Every output of the image goes to a file and is read with bash's own `[[ =~ ]]`: nothing of it is ever pasted into a command. Both modes use these, the first install
+# and `upgrade`; each is called before the system is changed, so a release that cannot be fetched or verified stops the script with the host as it was.
+PIN=""
+read_pin() { # read_pin <file>: the last line that is exactly a sha256 pin
+	local line
+	PIN=""
+	while read -r line || [ -n "$line" ]; do
+		if [[ $line =~ ^sha256:[0-9a-f]{64}$ ]]; then PIN="$line"; fi
+	done < "$1"
+}
+read_installed_pin() { # read_installed_pin <dir>: the pin of a parts directory that is there, read by the image
+	docker run --rm -v "$1:$1:ro" "$IMAGE" workspace apps pin "$1" > "$tmp/pin.out"
+	read_pin "$tmp/pin.out"
+	[ -n "$PIN" ] || die "the pin of $1 could not be read: look at what is in it"
+}
+image_tag() { # image_tag: the release tag the image says it is (TAG), or the script stops; --parts-release names the release by hand (an image built from source says none)
+	if [ -n "$PARTSREL" ]; then TAG="$PARTSREL"; return 0; fi
+	docker run --rm "$IMAGE" version > "$tmp/version.out"
+	TAG=""
+	read -r _ TAG _ < "$tmp/version.out" || true
+	[[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || die "the image says its version is not a release tag ($TAG): the parts cannot be fetched for it. Name the release (--parts-release v...) or build them yourself (cirak workspace apps build --without-claude --out DIR ...) and run this again"
+}
+build_parts() { # build_parts <dir> <root> <record|norecord>: build for the image's tag into a new <dir> (the directory <root> is made when it is not there)
+	local dest="$1" root="$2" rec="$3" built
+	image_tag
+	docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp -v "$tmp:/out" "$IMAGE" workspace apps build --out /out/apps --without-claude --from-release "$TAG" > "$tmp/build.out"
+	read_pin "$tmp/build.out"
+	[ -n "$PIN" ] || die "the build of the parts printed no pin: nothing was installed"
+	built="$PIN"
+	if [ ! -d "$root" ]; then
+		sudo install -d -o 65532 -g 65532 -m 0755 "$root"
+		if [ "$rec" = record ]; then record "tree $root"; fi
+	fi
+	sudo install -d -o 65532 -g 65532 -m 0755 "$dest" "$dest/bin"
+	if [ "$rec" = record ]; then record "parts $dest"; fi
+	sudo install -o 65532 -g 65532 -m 0755 "$tmp/apps/bin/cirak-ws-run" "$dest/bin/cirak-ws-run"
+	sudo install -o 65532 -g 65532 -m 0755 "$tmp/apps/bin/cirak-ws-agent" "$dest/bin/cirak-ws-agent"
+	read_installed_pin "$dest"
+	if [ "$PIN" != "$built" ]; then die "the parts in $dest are not what was built (the pin there is $PIN, the build said $built): remove $dest and run this again"; fi
+}
 
 if [ "$CMD" = undo ]; then
 	[ -f "$RECORD" ] || die "nothing to undo: $RECORD does not exist (this script has made nothing here)"
@@ -133,6 +184,82 @@ if [ "$CMD" = undo ]; then
 	done < "$RECORD"
 	rm -f -- "$RECORD"
 	say "Done."
+	exit 0
+fi
+
+
+if [ "$CMD" = upgrade ]; then
+	# DOCKER-8-2 (D240): an upgrade of the image brings the parts of ITS release. The parts change with every release and a container binds them by path (ADR-038 A15), so they are built into a NEW
+	# directory next to the old one (`apps-<release>`, the name the Bridge knows as the parts of a release); the template's pin, .env and the configuration's workspace.apps_dir follow, and the stack is
+	# started again. The old parts directory, the old files (`*.before-upgrade`) and every workspace stay; nothing is removed. Like the first install it builds BEFORE it changes anything.
+	[ -n "$IMAGE" ] || die "give --image: the new Bridge image, pinned by digest"
+	valid "$image_re" "$IMAGE" || die "--image must be pinned by digest: NAME@sha256:<64 hex>, the name of lower-case letters, digits and . _ : / - (it starts with a letter or digit)"
+	for f in compose.filtered.yaml compose.workspaces.yaml .env workspaces.json; do
+		[ -f "$DIR/$f" ] || die "$f is not in $DIR: this is the directory of the first install (use --dir)"
+	done
+	OLDIMAGE="" OLDAPPS=""
+	while read -r line || [ -n "$line" ]; do
+		if [[ $line =~ ^CIRAK_IMAGE=(.+)$ ]]; then OLDIMAGE="${BASH_REMATCH[1]}"; fi
+		if [[ $line =~ ^CIRAK_APPS=(.+)$ ]]; then OLDAPPS="${BASH_REMATCH[1]}"; fi
+	done < "$DIR/.env"
+	valid "$image_re" "$OLDIMAGE" || die ".env has no CIRAK_IMAGE pinned by digest: this is not the .env of a first install"
+	[ -n "$OLDAPPS" ] || die ".env has no CIRAK_APPS: the first install of this version brings the parts (run the first install again, or build them and name them there)"
+	clean_path CIRAK_APPS "$OLDAPPS"
+	valid '^apps(-[A-Za-z0-9][A-Za-z0-9._-]{0,40})?$' "${OLDAPPS##*/}" || die "CIRAK_APPS in .env is not named apps or apps-<release>: the Bridge knows the parts of a release by that name"
+	if [ "$OLDIMAGE" = "$IMAGE" ]; then say "Already on this image: nothing to do."; exit 0; fi
+	OLDROOT="${OLDAPPS%/*}"
+	tpl="$(sudo cat "$DIR/workspaces.json")" # the Bridge's own file: 0600, owned by 65532
+	OLDPIN=""
+	while [[ $tpl =~ \"volume\":\"(sha256:[0-9a-f]{64})\"(.*)$ ]]; do
+		if [ -n "$OLDPIN" ] && [ "${BASH_REMATCH[1]}" != "$OLDPIN" ]; then die "workspaces.json names more than one parts pin: change them by hand"; fi
+		OLDPIN="${BASH_REMATCH[1]}"
+		tpl="${BASH_REMATCH[2]}"
+	done
+	[ -n "$OLDPIN" ] || die "workspaces.json names no parts pin (apps.volume): this is not the templates file of a first install with parts"
+	tmp="$(mktemp -d)"
+	trap 'rm -rf "$tmp"' EXIT
+	# the tag of the new image is asked first: a version that is no release stops here, before the plan
+	image_tag
+	NEWAPPS="$OLDROOT/apps-$TAG"
+	valid '^/[A-Za-z0-9._/-]+$' "$NEWAPPS" || die "the parts directory for $TAG would be $NEWAPPS: not a clean path"
+	if [ "$NEWAPPS" = "$OLDAPPS" ]; then die "the new image is the release the parts already are for ($TAG): $OLDAPPS is that directory; change CIRAK_IMAGE by hand or use the first install"; fi
+	NEED_BUILD=0
+	[ -e "$NEWAPPS" ] || NEED_BUILD=1
+	say "What this script will do (in $DIR) to move to $IMAGE ($TAG):"
+	step "$NEED_BUILD" "build Cirak's parts for $TAG into $NEWAPPS (the pinned new image runs \`cirak workspace apps build --without-claude\`: it verifies the release signature first; Claude Code is NOT in them)" "the parts directory $NEWAPPS"
+	say "  - put the pin of those parts into $DIR/workspaces.json (a copy of the file as it is: workspaces.json.before-upgrade)"
+	say "  - set CIRAK_IMAGE and CIRAK_APPS in $DIR/.env (a copy: .env.before-upgrade)"
+	say "  - set workspace.apps_dir in the configuration to $NEWAPPS (container-init --set-apps-dir, in the config volume)"
+	say "  - run: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d"
+	say "Nothing is removed: the old parts $OLDAPPS stay, and so do the workspaces (a workspace of the old release is brought forward by the Bridge, ADR-038 A15)."
+	if [ "$DRY" = 1 ]; then say "Nothing was changed (dry run)."; exit 0; fi
+	ask || { say "Nothing was changed."; exit 1; }
+	IMAGE_NEW="$IMAGE"
+	if [ "$NEED_BUILD" = 1 ]; then
+		build_parts "$NEWAPPS" "$OLDROOT" norecord
+	else
+		read_installed_pin "$NEWAPPS"
+	fi
+	NEWPIN="$PIN"
+	# every value is known and checked: now the changes, files first (each with a copy of what it was), then the configuration, then the stack
+	sudo cp -p "$DIR/workspaces.json" "$DIR/workspaces.json.before-upgrade"
+	cp -p "$DIR/.env" "$DIR/.env.before-upgrade"
+	tpl_all="$(sudo cat "$DIR/workspaces.json")" # the Bridge's own file: 0600, owned by 65532
+	printf '%s\n' "${tpl_all//$OLDPIN/$NEWPIN}" > "$tmp/workspaces.json"
+	sudo install -o 65532 -g 65532 -m 0600 "$tmp/workspaces.json" "$DIR/workspaces.json"
+	FI_CIRAK_IMAGE="$IMAGE_NEW" FI_CIRAK_APPS="$NEWAPPS" awk '
+		BEGIN { n = split("CIRAK_IMAGE CIRAK_APPS", set, " ") }
+		{
+			out = $0
+			for (i = 1; i <= n; i++) if (index($0, set[i] "=") == 1) out = set[i] "=" ENVIRON["FI_" set[i]]
+			print out
+		}' "$DIR/.env" > "$tmp/env"
+	cat "$tmp/env" > "$DIR/.env"
+	cd "$DIR"
+	docker compose -f compose.filtered.yaml -f compose.workspaces.yaml run --rm --no-deps cirak-init container-init --config /etc/cirak/config.json --set-apps-dir "$NEWAPPS"
+	docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d
+	say "Moved to $IMAGE ($TAG). The new parts are $NEWAPPS (pin $NEWPIN); the old ones are $OLDAPPS and stay."
+	say "To go back: put the old values (.env.before-upgrade, workspaces.json.before-upgrade) back, run container-init --set-apps-dir $OLDAPPS in the same way, and start the stack again."
 	exit 0
 fi
 
@@ -180,9 +307,6 @@ if [ "$NEED_USER" = 0 ] && [ "$NEED_DAEMON" = 1 ]; then
 fi
 
 # ---- the plan
-step() { # step <needed 0|1> <what> [already]
-	if [ "$1" = 1 ]; then say "  - $2"; else say "  = ${3:-$2}: already there"; fi
-}
 say "What this script will do (in $DIR):"
 step "$NEED_PKG" "install the packages docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl (apt-get)" "the packages"
 step "$NEED_USER" "make the user $DUSER (its own, for the rootless daemon; it owns nothing else)" "the user $DUSER"
@@ -220,37 +344,11 @@ trap 'rm -rf "$tmp"' EXIT
 # DOCKER-8-2 (D240): Cirak's parts, FIRST: nothing of the system has been changed yet, so a release that cannot be fetched or verified stops the script with the host as it was. The pinned Bridge image builds them for its own release (it says which: `cirak version`), in a directory of ours that it may write, and the pin it prints is the one
 # the template will carry. A directory that is already there is not touched; only its pin is read, by the same image, when the template has to name it. Every output of the image goes to a file and is
 # read with bash's own `[[ =~ ]]`: nothing of it is ever pasted into a command.
-PIN=""
-read_pin() { # read_pin <file>: the last line that is exactly a sha256 pin
-	local line
-	PIN=""
-	while read -r line || [ -n "$line" ]; do
-		if [[ $line =~ ^sha256:[0-9a-f]{64}$ ]]; then PIN="$line"; fi
-	done < "$1"
-}
 if [ "$NEED_APPS" = 1 ]; then
-	docker run --rm "$IMAGE" version > "$tmp/version.out"
-	TAG=""
-	read -r _ TAG _ < "$tmp/version.out" || true
-	[[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || die "the image says its version is not a release tag ($TAG): the parts cannot be fetched for it. Build them yourself (cirak workspace apps build --without-claude --out $APPS ...) and run this again"
-	docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp -v "$tmp:/out" "$IMAGE" workspace apps build --out /out/apps --without-claude --from-release "$TAG" > "$tmp/build.out"
-	read_pin "$tmp/build.out"
-	[ -n "$PIN" ] || die "the build of the parts printed no pin: nothing was installed"
-	BUILT="$PIN"
-	if [ ! -d "$APPSROOT" ]; then # the directory the parts of every release sit in: made only when it is not there, and recorded
-		sudo install -d -o 65532 -g 65532 -m 0755 "$APPSROOT"
-		record "tree $APPSROOT"
-	fi
-	sudo install -d -o 65532 -g 65532 -m 0755 "$APPS" "$APPS/bin"
-	record "parts $APPS"
-	sudo install -o 65532 -g 65532 -m 0755 "$tmp/apps/bin/cirak-ws-run" "$APPS/bin/cirak-ws-run"
-	sudo install -o 65532 -g 65532 -m 0755 "$tmp/apps/bin/cirak-ws-agent" "$APPS/bin/cirak-ws-agent"
+	build_parts "$APPS" "$APPSROOT" record
 fi
-if [ "$NEED_APPS" = 1 ] || [ "$NEED_TPL" = 1 ]; then
-	docker run --rm -v "$APPS:$APPS:ro" "$IMAGE" workspace apps pin "$APPS" > "$tmp/pin.out"
-	read_pin "$tmp/pin.out"
-	[ -n "$PIN" ] || die "the pin of $APPS could not be read: look at what is in it"
-	if [ "$NEED_APPS" = 1 ] && [ "$PIN" != "$BUILT" ]; then die "the parts in $APPS are not what was built (the pin there is $PIN, the build said $BUILT): remove $APPS and run this again"; fi
+if [ "$NEED_APPS" = 0 ] && [ "$NEED_TPL" = 1 ]; then
+	read_installed_pin "$APPS"
 fi
 
 if [ "$NEED_PKG" = 1 ]; then
