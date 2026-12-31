@@ -321,6 +321,9 @@ func main() {
 		log.Fatal(err)
 	}
 	defer pw.Close()
+	if claude != nil && pw != nil && pw.reg != nil { // LIMITS-IN-CONSOLE (D228): how long agents work, as the console set it, read at the start of each run that works
+		claude.SetWorkLimits(workLimitsFor(pw.reg))
+	}
 	wireProjectBindings(lc, wsrt, pw, claude, policy) // ADR-022 A1 WP1: the workspaces of cloned projects
 	pw.apply(mcpServer, projectSessionsEnabled(env, pw), claudeRootCheck(env, nil, claude != nil, policy, cfgLoaded.path))
 	// ADR-044 P2: the owner of a project and of a workspace is read from its record

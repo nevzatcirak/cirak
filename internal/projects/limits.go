@@ -22,6 +22,80 @@ type Limits struct {
 	// MaxWorkspaces is the number of workspaces (containers) the project may have (D136, SPLIT-1): set in the console only, never from Chat; 0 is 1, so nothing changes until the person
 	// raises it. Unlike the four limits it is not a container's value: no template has it and the re-make never reads it.
 	MaxWorkspaces int `json:"max_workspaces"`
+	// MaxSteps and MaxHours (LIMITS-IN-CONSOLE, D228) are how long an agent of this project works in one run: the most steps (turns) and the most hours. Zero is "the common value"
+	// (WorkLimits). They are not a container's values: no template has them and the re-make never reads them. A record written before them reads as before.
+	MaxSteps int `json:"max_steps,omitempty"`
+	MaxHours int `json:"max_hours,omitempty"`
+}
+
+// WorkLimits is how long agents work (LIMITS-IN-CONSOLE, D228, D233): at most Steps steps and Hours hours in one run. Zero is "the built-in default" (300 steps, 3 hours, or the larger
+// value the operator's file names). It is the common value of the whole Cirak, and a project's own MaxSteps and MaxHours replace it for that project.
+type WorkLimits struct {
+	Steps int `json:"steps"`
+	Hours int `json:"hours"`
+}
+
+// The bounds of how long agents work (D233): the turns bound of the runner, and a day.
+const (
+	MaxLimitSteps = 1000
+	MaxLimitHours = 24
+)
+
+// IsZero reports that nothing is set.
+func (w WorkLimits) IsZero() bool { return w == WorkLimits{} }
+
+// Check is nil when each field is zero or a whole number within the bound.
+func (w WorkLimits) Check() error {
+	if w.Steps < 0 || w.Steps > MaxLimitSteps {
+		return fmt.Errorf("steps must be 0 (the built-in value) or a whole number up to %d", MaxLimitSteps)
+	}
+	if w.Hours < 0 || w.Hours > MaxLimitHours {
+		return fmt.Errorf("hours must be 0 (the built-in value) or a whole number up to %d", MaxLimitHours)
+	}
+	return nil
+}
+
+// Common is the common value of how long agents work.
+func (r *Registry) Common() WorkLimits {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.common
+}
+
+// SetCommon replaces the common value and writes the registry atomically; the zero value clears it. On any failure nothing changes in memory or on disk.
+func (r *Registry) SetCommon(w WorkLimits) error {
+	if !r.writer {
+		return errors.New("projects registry is read-only in this process")
+	}
+	if err := w.Check(); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	prev := r.common
+	r.common = w
+	if err := r.write(r.entries); err != nil {
+		r.common = prev
+		return err
+	}
+	return nil
+}
+
+// WorkOf is how long an agent of the project may work in one run: the project's own value where it has one, else the common value, else zero (the built-in default). A project that is not
+// listed has the common value. It is read at the start of a run, so a change counts from the next run.
+func (r *Registry) WorkOf(project string) WorkLimits {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	w := r.common
+	if e, ok := r.entries[project]; ok && e.Limits != nil {
+		if e.Limits.MaxSteps > 0 {
+			w.Steps = e.Limits.MaxSteps
+		}
+		if e.Limits.MaxHours > 0 {
+			w.Hours = e.Limits.MaxHours
+		}
+	}
+	return w
 }
 
 // The code's bounds of a project limit.
@@ -41,12 +115,15 @@ const (
 // IsZero reports that no field is set.
 func (l Limits) IsZero() bool { return l == Limits{} }
 
+// ContainerZero reports that no field that belongs to a container is set (how long agents work is not one): an application of the limits to the workspaces that exist has nothing to do then.
+func (l Limits) ContainerZero() bool { l.MaxSteps, l.MaxHours = 0, 0; return l.IsZero() }
+
 // Check is nil when every field is zero or a whole number within the code's bound.
 func (l Limits) Check() error {
 	for _, f := range []struct {
 		name     string
 		v, bound int
-	}{{"memory_mib", l.MemoryMiB, MaxLimitMemoryMiB}, {"cpus", l.CPUs, MaxLimitCPUs}, {"pids", l.PIDs, MaxLimitPIDs}, {"disk_gib", l.DiskGiB, MaxLimitDiskGiB}, {"max_runs", l.MaxRuns, MaxLimitRuns}, {"max_workspaces", l.MaxWorkspaces, MaxLimitWorkspaces}} {
+	}{{"memory_mib", l.MemoryMiB, MaxLimitMemoryMiB}, {"cpus", l.CPUs, MaxLimitCPUs}, {"pids", l.PIDs, MaxLimitPIDs}, {"disk_gib", l.DiskGiB, MaxLimitDiskGiB}, {"max_runs", l.MaxRuns, MaxLimitRuns}, {"max_steps", l.MaxSteps, MaxLimitSteps}, {"max_hours", l.MaxHours, MaxLimitHours}, {"max_workspaces", l.MaxWorkspaces, MaxLimitWorkspaces}} {
 		if f.v < 0 || f.v > f.bound {
 			return fmt.Errorf("%s must be 0 (the template's value) or a whole number up to %d", f.name, f.bound)
 		}
@@ -88,26 +165,38 @@ func (r *Registry) SetLimits(name string, l Limits) error {
 	return nil
 }
 
-// DecodeLimits is the one strict decoding of a limits body, shared by the gate and the handler: exactly one object with the six fields, each a whole number written without a fraction,
-// an exponent or a sign other than a leading minus, no unknown or duplicate field and no data after it. reason is "" or the closed word body, field or range (a number outside the
-// code's bound; the template's own ceiling is the Bridge's check).
+// DecodeLimits is the one strict decoding of a limits body, shared by the gate and the handler: see DecodeLimitsBody.
 func DecodeLimits(raw []byte) (Limits, string) {
-	var l Limits
-	obj, err := strictObject(raw, "memory_mib", "cpus", "pids", "disk_gib", "max_runs", "max_workspaces")
-	if err != nil || len(obj) != 6 {
-		return l, "body"
+	l, _, why := DecodeLimitsBody(raw)
+	return l, why
+}
+
+// DecodeLimitsBody reads a limits body: exactly one object with the six fields of a container, or with those and max_steps and max_hours (LIMITS-IN-CONSOLE: both or neither). work says the two
+// were in the body: a body of the six leaves how long agents work as it is (a page of before them still works), a body of the eight sets them (zero: the common value). Each is a whole number
+// written without a fraction, an exponent or a sign other than a leading minus, no unknown or duplicate field and no data after it. reason is "" or the closed word body, field or range (a number
+// outside the code's bound; the template's own ceiling is the Bridge's check).
+func DecodeLimitsBody(raw []byte) (l Limits, work bool, reason string) {
+	obj, err := strictObject(raw, "memory_mib", "cpus", "pids", "disk_gib", "max_runs", "max_workspaces", "max_steps", "max_hours")
+	if err != nil {
+		return l, false, "body"
 	}
-	for k, dst := range map[string]*int{"memory_mib": &l.MemoryMiB, "cpus": &l.CPUs, "pids": &l.PIDs, "disk_gib": &l.DiskGiB, "max_runs": &l.MaxRuns, "max_workspaces": &l.MaxWorkspaces} {
+	_, hasSteps := obj["max_steps"]
+	_, hasHours := obj["max_hours"]
+	if hasSteps != hasHours || (len(obj) != 6 && len(obj) != 8) || (len(obj) == 8 && !hasSteps) {
+		return l, false, "body"
+	}
+	dsts := map[string]*int{"memory_mib": &l.MemoryMiB, "cpus": &l.CPUs, "pids": &l.PIDs, "disk_gib": &l.DiskGiB, "max_runs": &l.MaxRuns, "max_workspaces": &l.MaxWorkspaces, "max_steps": &l.MaxSteps, "max_hours": &l.MaxHours}
+	for k := range obj {
 		n, ok := wholeNumber(obj[k])
 		if !ok {
-			return Limits{}, "field"
+			return Limits{}, false, "field"
 		}
-		*dst = n
+		*dsts[k] = n
 	}
 	if l.Check() != nil {
-		return Limits{}, "range"
+		return Limits{}, false, "range"
 	}
-	return l, ""
+	return l, hasSteps, ""
 }
 
 var wholeShape = regexp.MustCompile(`^(0|-?[1-9][0-9]{0,8})$`)
@@ -121,9 +210,40 @@ func wholeNumber(v []byte) (int, bool) {
 	return n, err == nil
 }
 
-// EncodeLimits is the canonical body of a limits request: the six fields in a fixed order.
-func EncodeLimits(l Limits) []byte {
-	return []byte(fmt.Sprintf(`{"memory_mib":%d,"cpus":%d,"pids":%d,"disk_gib":%d,"max_runs":%d,"max_workspaces":%d}`, l.MemoryMiB, l.CPUs, l.PIDs, l.DiskGiB, l.MaxRuns, l.MaxWorkspaces))
+// EncodeLimits is the canonical body of a limits request with how long agents work: the eight fields in a fixed order.
+func EncodeLimits(l Limits) []byte { return EncodeLimitsBody(l, true) }
+
+// EncodeLimitsBody is the canonical body that keeps the shape DecodeLimitsBody read: the six fields of a container, or all eight.
+func EncodeLimitsBody(l Limits, work bool) []byte {
+	if !work {
+		return []byte(fmt.Sprintf(`{"memory_mib":%d,"cpus":%d,"pids":%d,"disk_gib":%d,"max_runs":%d,"max_workspaces":%d}`, l.MemoryMiB, l.CPUs, l.PIDs, l.DiskGiB, l.MaxRuns, l.MaxWorkspaces))
+	}
+	return []byte(fmt.Sprintf(`{"memory_mib":%d,"cpus":%d,"pids":%d,"disk_gib":%d,"max_runs":%d,"max_workspaces":%d,"max_steps":%d,"max_hours":%d}`, l.MemoryMiB, l.CPUs, l.PIDs, l.DiskGiB, l.MaxRuns, l.MaxWorkspaces, l.MaxSteps, l.MaxHours))
+}
+
+// DecodeWorkLimits is the one strict decoding of the body of the common value (LIMITS-IN-CONSOLE): exactly {"steps":n,"hours":n}, whole numbers within the bounds. reason is "" or body, field or range.
+func DecodeWorkLimits(raw []byte) (WorkLimits, string) {
+	var w WorkLimits
+	obj, err := strictObject(raw, "steps", "hours")
+	if err != nil || len(obj) != 2 {
+		return w, "body"
+	}
+	for k, dst := range map[string]*int{"steps": &w.Steps, "hours": &w.Hours} {
+		n, ok := wholeNumber(obj[k])
+		if !ok {
+			return WorkLimits{}, "field"
+		}
+		*dst = n
+	}
+	if w.Check() != nil {
+		return WorkLimits{}, "range"
+	}
+	return w, ""
+}
+
+// EncodeWorkLimits is the canonical body of the common value.
+func EncodeWorkLimits(w WorkLimits) []byte {
+	return []byte(fmt.Sprintf(`{"steps":%d,"hours":%d}`, w.Steps, w.Hours))
 }
 
 // LimitsRefusal is the Bridge's answer to a limits request it will not store: a closed reason (over_ceiling: the template's ceiling of Field; disk_full: the disk the workspaces that exist would then add up to, Need, against workspace.host_disk_gib, Limit; host_full: the memory the running
@@ -153,7 +273,7 @@ const limitsApplyTimeout = 12 * time.Second
 type LimitsChecker func(name string, l Limits) *LimitsRefusal
 
 func (h *consoleHandler) setLimits(w http.ResponseWriter, a ConsoleAudit, name string, raw []byte) {
-	l, reason := DecodeLimits(raw)
+	l, work, reason := DecodeLimitsBody(raw)
 	if reason != "" {
 		h.refuse(w, a, cerr("INVALID_INPUT", reason))
 		return
@@ -165,6 +285,9 @@ func (h *consoleHandler) setLimits(w http.ResponseWriter, a ConsoleAudit, name s
 	if _, ok := h.reg.Get(name); !ok {
 		h.refuse(w, a, cerr("NOT_FOUND", "project_unknown"))
 		return
+	}
+	if cur, ok := h.reg.Get(name); ok && !work && cur.Limits != nil { // a body of the six fields of a container leaves how long agents work as it is
+		l.MaxSteps, l.MaxHours = cur.Limits.MaxSteps, cur.Limits.MaxHours
 	}
 	if r := h.limits(name, l); r != nil {
 		a.Outcome, a.Code, a.Reason = "refused", "INVALID_INPUT", r.Reason
@@ -205,4 +328,21 @@ func (h *consoleHandler) setLimits(w http.ResponseWriter, a ConsoleAudit, name s
 	h.write(w, http.StatusOK, out)
 }
 
-var limitFieldShape = regexp.MustCompile(`^(memory_mib|cpus|pids|disk_gib|max_runs|max_workspaces)$`)
+var limitFieldShape = regexp.MustCompile(`^(memory_mib|cpus|pids|disk_gib|max_runs|max_workspaces|max_steps|max_hours)$`)
+
+// setWorkLimits sets the common value of how long agents work (LIMITS-IN-CONSOLE, D228): the operator's, from the console, never Chat's. It counts from the next run of any project that has no value of
+// its own; nothing is restarted and no workspace is touched.
+func (h *consoleHandler) setWorkLimits(w http.ResponseWriter, a ConsoleAudit, raw []byte) {
+	l, reason := DecodeWorkLimits(raw)
+	if reason != "" {
+		h.refuse(w, a, cerr("INVALID_INPUT", reason))
+		return
+	}
+	if err := h.reg.SetCommon(l); err != nil {
+		h.refuse(w, a, cerr("INTERNAL", ""))
+		return
+	}
+	a.Outcome = "work_limits_set"
+	h.audit(a)
+	h.write(w, http.StatusOK, map[string]any{"common": h.reg.Common()})
+}

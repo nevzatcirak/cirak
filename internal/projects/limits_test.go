@@ -93,10 +93,10 @@ func TestAnEntryWithOutOfRangeLimitsIsIgnoredAtLoad(t *testing.T) {
 
 func TestDecodeLimitsTakesExactlyTheSixWholeNumbers(t *testing.T) {
 	good := `{"memory_mib":3072,"cpus":2,"pids":512,"disk_gib":10,"max_runs":3,"max_workspaces":2}`
-	if l, why := DecodeLimits([]byte(good)); why != "" || l != (Limits{3072, 2, 512, 10, 3, 2}) {
+	if l, why := DecodeLimits([]byte(good)); why != "" || l != (Limits{MemoryMiB: 3072, CPUs: 2, PIDs: 512, DiskGiB: 10, MaxRuns: 3, MaxWorkspaces: 2}) {
 		t.Fatalf("%+v %q", l, why)
 	}
-	if string(EncodeLimits(Limits{3072, 2, 512, 10, 3, 2})) != good {
+	if string(EncodeLimits(Limits{MemoryMiB: 3072, CPUs: 2, PIDs: 512, DiskGiB: 10, MaxRuns: 3, MaxWorkspaces: 2})) != `{"memory_mib":3072,"cpus":2,"pids":512,"disk_gib":10,"max_runs":3,"max_workspaces":2,"max_steps":0,"max_hours":0}` {
 		t.Error("the canonical body")
 	}
 	for name, c := range map[string]struct{ body, why string }{
@@ -141,7 +141,7 @@ func TestTheLimitsRouteStoresWhatTheBridgeAcceptsAndAuditsIt(t *testing.T) {
 	if rec.Code != 200 || body["project"] == nil {
 		t.Fatalf("%d %v", rec.Code, body)
 	}
-	if e, _ := ch.reg.Get("shyntr"); e.Limits == nil || *e.Limits != (Limits{3072, 2, 512, 10, 3, 0}) || len(asked) != 1 {
+	if e, _ := ch.reg.Get("shyntr"); e.Limits == nil || *e.Limits != (Limits{MemoryMiB: 3072, CPUs: 2, PIDs: 512, DiskGiB: 10, MaxRuns: 3}) || len(asked) != 1 {
 		t.Fatalf("stored %+v, asked %v", e.Limits, asked)
 	}
 	if a := ch.audit[len(ch.audit)-1]; a.Event != "project_limits" || a.Outcome != "limits_set" || a.Project != "shyntr" || a.Route != "/projects/{name}/limits" {

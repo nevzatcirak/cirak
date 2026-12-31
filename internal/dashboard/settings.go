@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // CONSOLE-S2 (D174, D175, D178): Settings is one page of rows, as in the approved screen: signing in, GitHub publishing, accounts for agents, machines, connected chats,
@@ -221,7 +223,9 @@ func (d *dash) settingsHandler() http.Handler {
 		}
 		if d.projects != nil {
 			val := "Could not be read just now"
+			var work *WorkPage
 			if m, err := d.projects.ProjectPages(ctx); err == nil {
+				work = m.Work
 				switch {
 				case m.Publish == nil:
 					val = "Not set up"
@@ -234,6 +238,10 @@ func (d *dash) settingsHandler() http.Handler {
 				}
 			}
 			v.Rows = append(v.Rows, settingsRow{ID: "set-publishing", Name: "GitHub publishing", Value: val, Href: publishingRoute})
+			if work != nil { // LIMITS-IN-CONSOLE (D228): how long agents work, for the whole Cirak
+				steps, hours, _, _ := work.workInForce(ProjectWork{})
+				v.Rows = append(v.Rows, settingsRow{ID: "set-work", Name: "How long agents work", Value: workWords(i18n.EN, steps, hours), Href: workRoute})
+			}
 		}
 		if d.profiles != nil {
 			val := "Could not be read just now"

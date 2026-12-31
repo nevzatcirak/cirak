@@ -181,7 +181,7 @@ func claudeWorkerLimits(env func(string) string) (turns int, runMax time.Duratio
 	if v := env("CIRAK_CLAUDE_WORKER_RUN_MAX"); v != "" {
 		d, e := time.ParseDuration(v)
 		if e != nil || d < claudecode.WorkerRunMaxFloor || d > claudecode.WorkerRunMaxCeiling {
-			return 0, 0, "", 0, errors.New("limits.claude_worker_run_max must be a duration between 1m and 8h")
+			return 0, 0, "", 0, errors.New("limits.claude_worker_run_max must be a duration between 1m and 24h")
 		}
 		runMax = d
 	}

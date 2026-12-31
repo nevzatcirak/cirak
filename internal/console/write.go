@@ -32,6 +32,8 @@ const (
 	tmplOnboard  = "/projects/{name}/onboard"
 	// tmplLimits (LIMITS-1, ADR-022 A2 section 5.1) sets one project's limits, proxied ONLY to console.projects_socket. The body is the six numbers (the five limits and, since SPLIT-1, max_workspaces), strictly decoded and re-encoded.
 	tmplLimits = "/projects/{name}/limits"
+	// tmplWorkLimits (LIMITS-IN-CONSOLE, D228) sets how long agents work for every project that has no value of its own, proxied ONLY to console.projects_socket. The body is `{"steps":n,"hours":n}`, strictly decoded and re-encoded.
+	tmplWorkLimits = "/work-limits"
 	// tmplRemove (PROJECT-REMOVE, D219 (8)) takes one project off the list, proxied ONLY to console.projects_socket. The body is exactly `{}`; the answer is rebuilt from closed fields.
 	tmplRemove = "/projects/{name}/remove"
 	// The sixteenth to eighteenth (PUB-3, ADR-022 A3 section 14): the publishing token form, the operator's switch and one project's switch, proxied ONLY to console.projects_socket with every
@@ -101,7 +103,7 @@ const (
 func WriteTemplates() []string {
 	return []string{tmplRegister, tmplOnboard, tmplLimits, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop,
 		tmplWorkspaceClearCache, tmplWorkspaceRemove, tmplWorkspaceStopAnyway, tmplPublishToken, tmplPublishSwitch, tmplPublishProject, tmplPublishForget,
-		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink, tmplLoginSettings, tmplWorkspaceArchiveAgent, tmplPublishMerge, tmplCloneKey, tmplArchivedDelete, tmplRemove, tmplPublishKey}
+		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink, tmplLoginSettings, tmplWorkspaceArchiveAgent, tmplPublishMerge, tmplCloneKey, tmplArchivedDelete, tmplRemove, tmplPublishKey, tmplWorkLimits}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -163,6 +165,8 @@ func matchWrite(raw string) (writeTarget, bool) {
 	switch p {
 	case tmplPublishToken:
 		return writeTarget{path: p, template: tmplPublishToken, event: "publish_token", query: hasQuery, pub: true}, true
+	case tmplWorkLimits:
+		return writeTarget{path: p, template: tmplWorkLimits, event: "work_limits", query: hasQuery}, true
 	case tmplCloneKey: // CLONE-KEY: the key for reading private projects, written the way the publishing key is
 		return writeTarget{path: p, template: tmplCloneKey, event: "clone_key", query: hasQuery, pub: true}, true
 	case tmplPublishSwitch:
@@ -543,12 +547,19 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 		req, reason := projects.DecodePublishKey(raw)
 		return projects.EncodePublishKey(req), "", reason == ""
 	}
-	if wt.template == tmplLimits {
-		l, reason := projects.DecodeLimits(raw)
+	if wt.template == tmplWorkLimits {
+		w, reason := projects.DecodeWorkLimits(raw)
 		if reason != "" {
 			return nil, "", false
 		}
-		return projects.EncodeLimits(l), "", true
+		return projects.EncodeWorkLimits(w), "", true
+	}
+	if wt.template == tmplLimits {
+		l, work, reason := projects.DecodeLimitsBody(raw)
+		if reason != "" {
+			return nil, "", false
+		}
+		return projects.EncodeLimitsBody(l, work), "", true // the shape of the body stays: six fields leave how long agents work as it is, eight set it
 	}
 	if wt.template == tmplOnboard {
 		key, reason := projects.DecodeOnboard(raw)
