@@ -36,14 +36,20 @@
  "home.need.question.sub": "Yanıtınızı bekliyor.",
  "home.need.question.link": "Yanıtlayın",
  "home.need.about": "“{0}” hakkında. {1}",
- "home.more": "{0} tane daha listelenmedi.",
+ "home.more": {
+  "one": "{n} tane daha listelenmedi.",
+  "other": "{n} tane daha listelenmedi."
+ },
  "home.merge": "Birleştir",
  "home.merge.see": "{0} göster",
  "home.working": "Şu an çalışanlar",
  "home.finishedToday": "Bugün bitenler",
  "home.finishedLast": "En son bitenler",
  "home.ready": "Devam etmeye hazır",
- "home.ready.more": "{0} tane daha hazır.",
+ "home.ready.more": {
+  "one": "{n} tane daha hazır.",
+  "other": "{n} tane daha hazır."
+ },
  "home.say.h": "Chat'ten bir iş başlatın",
  "home.say.copy": "Bu cümleyi kopyalayın",
  "home.say": "{0} projesinde {1} ajanından neyin yarım kaldığını anlatmasını iste.",
@@ -384,5 +390,16 @@
  "ghp.js.mayoff": "Ajanlar {0} projesini yayınlayamaz.",
  "ghp.js.stale": "Bu proje şu an kapalı. Hiçbir şey değiştirilmedi.",
  "ghp.js.yeson": "Ajanlar {0} projesini, herkese açık olsun olmasın, yayınlayabilir.",
- "ghp.js.yesoff": "{0} için verilen evet geri alındı."
+ "ghp.js.yesoff": "{0} için verilen evet geri alındı.",
+ "skeys.title": "Değiştirebileceğiniz ayarlar - Cirak",
+ "skeys.back": "Ayarlara dön",
+ "skeys.h": "Değiştirebileceğiniz ayarlar",
+ "skeys.none": "Burada değiştirilebilecek bir ayar yok.",
+ "skeys.from": "{0}. Kaynağı: {1}.",
+ "skeys.state.changeable": "Burada değiştirilebilir",
+ "skeys.state.set_where_started": "Cirak'ın başlatıldığı yerde ayarlanmış",
+ "skeys.state.locked_by_operator": "Operatör tarafından kilitli",
+ "skeys.state.restart_needed": "Değiştirildi, yeniden başlatmayı bekliyor",
+ "skeys.state.no_settings_dir": "Değişiklik için hazır değil",
+ "skeys.state.unknown": "Durum bilinmiyor"
 }
