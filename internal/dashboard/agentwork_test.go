@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"github.com/nevzatcirak/cirak/internal/i18n"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -241,7 +242,7 @@ func TestFit2StepsSayOnlyWhatTheModelCarries(t *testing.T) {
 
 func TestFit2WordsOfTimeAndCounts(t *testing.T) {
 	for ms, want := range map[int64]string{0: "under a second", 499: "under a second", 500: "1 s", 8000: "8 s", 59400: "59 s", 59600: "1 min", 120000: "2 min", 3600000: "1 h 0 min", 3900000: "1 h 5 min"} {
-		if got := durWords(ms); got != want {
+		if got := durWords(i18n.EN, ms); got != want {
 			t.Errorf("durWords(%d) = %q, want %q", ms, got, want)
 		}
 	}

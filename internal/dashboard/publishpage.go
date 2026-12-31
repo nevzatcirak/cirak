@@ -192,8 +192,8 @@ func (d *dash) publishingPageHandler(kind string) http.Handler {
 	})
 }
 
-var publishingTemplate = template.Must(template.New("publishing").Parse(`<!doctype html>
-<html lang="en">
+var publishingTemplate = template.Must(template.New("publishing").Funcs(langFuncs).Parse(`<!doctype html>
+<html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -203,7 +203,7 @@ var publishingTemplate = template.Must(template.New("publishing").Parse(`<!docty
 </head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 {{if eq .Kind "list"}}<p class="back"><a href="/settings">Settings</a></p>
 <h1 id="h-main">GitHub</h1>

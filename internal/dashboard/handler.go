@@ -5,6 +5,7 @@ import (
 	"embed"
 	"fmt"
 	"github.com/nevzatcirak/cirak/internal/access"
+	"github.com/nevzatcirak/cirak/internal/i18n"
 	"github.com/nevzatcirak/cirak/internal/owner"
 	"net"
 	"net/http"
@@ -102,6 +103,28 @@ func operatorFrom(ctx context.Context) string {
 	return v
 }
 
+// langHeader is the gate's one word for the page's language (LANG-1): "en" or "tr". The gate alone reads the cookie and Accept-Language and writes it; here it is only read, and a value
+// that is not exactly on the closed list is English.
+const langHeader = "X-Cirak-Lang"
+
+type langKey struct{}
+
+func withLang(ctx context.Context, tag string) context.Context {
+	l := i18n.EN
+	if i18n.Known(tag) {
+		l = i18n.Lang(tag)
+	}
+	return context.WithValue(ctx, langKey{}, l)
+}
+
+// langFrom is the language of the request, English where none was set.
+func langFrom(ctx context.Context) i18n.Lang {
+	if l, ok := ctx.Value(langKey{}).(i18n.Lang); ok {
+		return l
+	}
+	return i18n.EN
+}
+
 // requestBound is the per-request context bound of ADR-023 section 4.
 const requestBound = 5 * time.Second
 
@@ -178,6 +201,8 @@ type Options struct {
 	History HistorySource
 	// Signin is the read-only reader of the Sign-in page (LOGIN-L2b-page). Nil: the route answers 404 and the menu has no entry. It carries no write method.
 	Signin LoginPageSource
+	// Archives is the read-only reader of the archived agents and their download (ARCHIVE-DOWNLOAD, D213). Nil: the routes answer 404. It carries no write method.
+	Archives ArchivesSource
 	// Machines is the read-only reader of the machine pages (CONSOLE-MACHINES; the second-machine slice fills it). Nil: both routes answer 404 and Settings has no Machines row. It carries no write method.
 	Machines MachinesSource
 	// WorkerAdd is the read-only reader of the add-worker page (D91, task #1448). Nil: the page says it is not enabled. It carries no write method.
@@ -215,6 +240,8 @@ func routes(src Source, opts Options) []Route {
 		{Path: projectsPrefix, Methods: getHead, Handler: d.projectsHandler(true), Prefix: true, Data: true},
 		{Path: workspacesRoute, Methods: getHead, Handler: d.workspacesHandler(false), Data: true},
 		{Path: signinRoute, Methods: getHead, Handler: d.signinHandler(), Data: true},
+		{Path: archivedRoute, Methods: getHead, Handler: d.archivedListHandler(), Data: true},
+		{Path: archivedPrefix, Methods: getHead, Handler: d.archivedHandler(), Prefix: true, Data: true},
 		{Path: machinesRoute, Methods: getHead, Handler: d.machinesHandler(false), Data: true},
 		{Path: machinesPrefix, Methods: getHead, Handler: d.machinesHandler(true), Prefix: true, Data: true},
 		{Path: workspacesPrefix, Methods: getHead, Handler: d.workspacesHandler(true), Prefix: true, Data: true},
@@ -333,6 +360,8 @@ func NewHandlerOptions(src Source, allowedHosts []string, opts Options) http.Han
 		ctx, cancel := context.WithTimeout(r.Context(), requestBound)
 		defer cancel()
 		ctx = withOperator(ctx, r.Header.Get(operatorHeader))
+		ctx = withLang(ctx, r.Header.Get(langHeader))
+		w.Header().Add("Vary", "Accept-Language, Cookie")         // a page depends on the language the gate chose from them; Cache-Control: no-store stays
 		ctx = access.WithPerson(ctx, personOf(operatorFrom(ctx))) // ADR-044 P1: the person is decided once, here; the Source below filters by it
 		// D17 Q7: archived sessions are hidden by default, with a filter. The filter is exactly
 		// "archived=1", read here once for every data route; it only asks a Source to include

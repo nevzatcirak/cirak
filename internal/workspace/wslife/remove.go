@@ -19,6 +19,7 @@ type Removal struct {
 	Source      Source
 	Deleter     Deleter
 	ArtifactDir string
+	Archives    ArchiveRecorder // ARCHIVE-DOWNLOAD (D213): the record of the archives of agents; nil records nothing
 }
 
 // SetRemoval installs the parts of a removal, once, before the first Tick. A nil field keeps what the Manager already has.
@@ -36,6 +37,9 @@ func (m *Manager) SetRemoval(r Removal) {
 	}
 	if r.ArtifactDir != "" {
 		m.d.ArtifactDir = r.ArtifactDir
+	}
+	if r.Archives != nil {
+		m.d.Archives = r.Archives
 	}
 }
 

@@ -314,7 +314,7 @@ func (f *fakeAPI) serveExec(w http.ResponseWriter, r *http.Request, pod string) 
 	sum := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + wsGUID))
 	accept := base64.StdEncoding.EncodeToString(sum[:])
 	if bad {
-		accept = "x" + accept[1:]
+		accept = wrongAccept(accept)
 	}
 	conn, rw, err := w.(http.Hijacker).Hijack()
 	if err != nil {
@@ -570,4 +570,13 @@ func readClientFrame(r io.Reader) (byte, []byte, bool, error) {
 		p[i] ^= key[i%4]
 	}
 	return op, p, masked, nil
+}
+
+// wrongAccept is an accept value that is never the right one. The old fake wrote "x" over the first letter, and a base64 value starts with "x" once in 64 keys: the "wrong" accept was then
+// the right one and the exec went through (PAIR-ANSWER-LOST #2742, the fourth: "a wrong accept: 0 <nil>").
+func wrongAccept(accept string) string {
+	if accept[0] == 'x' {
+		return "y" + accept[1:]
+	}
+	return "x" + accept[1:]
 }
