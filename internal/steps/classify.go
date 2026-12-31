@@ -103,7 +103,11 @@ func ShellKind(cmd string) (Kind, string) {
 	kind, files, sure := Command, 0, true
 	var one string
 	for _, p := range parts {
-		p = skipEnv(p)
+		p, env := skipEnv(p)
+		if env { // FIX-3035 P2-1: a NAME=value word (GIT_EXTERNAL_DIFF, PAGER, LD_PRELOAD, BASH_ENV...) can make the program run another one: the part is a command, never a read, test or git
+			sure = false
+			continue
+		}
 		if len(p) == 0 {
 			sure = false
 			continue
@@ -230,12 +234,12 @@ func splitShell(cmd string) (parts [][]string, ok bool) {
 
 var envAssign = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
-// skipEnv drops leading NAME=value words and `time`.
-func skipEnv(p []string) []string {
-	for len(p) > 0 && (envAssign.MatchString(p[0]) || p[0] == "time") {
+// skipEnv drops a leading `time` (it only measures) and says whether the part starts with a NAME=value word.
+func skipEnv(p []string) ([]string, bool) {
+	for len(p) > 0 && p[0] == "time" {
 		p = p[1:]
 	}
-	return p
+	return p, len(p) > 0 && envAssign.MatchString(p[0])
 }
 
 func isTest(p []string) bool {
@@ -286,7 +290,7 @@ func readOnly(p []string) (files []string, ok bool) {
 		return operands(cmd, args, false), true
 	case "grep", "rg":
 		for _, a := range args {
-			if cmd == "rg" && strings.HasPrefix(a, "--pre") {
+			if cmd == "rg" && (strings.HasPrefix(a, "--pre") || strings.HasPrefix(a, "--hostname-bin")) { // both run a program
 				return nil, false
 			}
 		}
@@ -325,7 +329,7 @@ func readOnly(p []string) (files []string, ok bool) {
 			return nil, false
 		}
 		for _, a := range args[1:] {
-			if strings.HasPrefix(a, "--output") || a == "--ext-diff" || a == "-O" || strings.HasPrefix(a, "--open-files-in-pager") {
+			if strings.HasPrefix(a, "--output") || a == "--ext-diff" || a == "--textconv" || strings.HasPrefix(a, "-O") || strings.HasPrefix(a, "--open-files-in-pager") { // a driver or a pager is a program
 				return nil, false
 			}
 		}

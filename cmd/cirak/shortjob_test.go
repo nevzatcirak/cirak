@@ -43,7 +43,7 @@ func TestAShortJobIsKeptWithTheAgentAndReadBack(t *testing.T) {
 func TestOnlyAValidJobOfAValidAgentIsWrittenAndOnlyThatIsRead(t *testing.T) {
 	dir := t.TempDir()
 	for _, c := range []struct{ agent, job string }{
-		{"../x", "Tests"}, {"", "Tests"}, {"Hopper", "Tests"}, {"hopper", strings.Repeat("a", 19)}, {"hopper", "two\nlines"}, {"hopper", "   "}, {"hopper", "bad\x1b"},
+		{"../x", "Tests"}, {"", "Tests"}, {"Hopper", "Tests"}, {"hopper", strings.Repeat("a", 19)}, {"hopper", "two\nlines"}, {"hopper", "   "}, {"hopper", "bad\x1b"}, {"hopper", "fix/login"}, {"hopper", " fix "}, // FIX-3035 P2-3: a job the live address would not show is not written,
 	} {
 		if err := writeShortJob(dir, c.agent, c.job); err == nil {
 			t.Errorf("%q %q was written", c.agent, c.job)

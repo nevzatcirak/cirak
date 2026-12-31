@@ -52,7 +52,8 @@ func TestAShellCommandIsTestOrGitOnlyByItsFirstWords(t *testing.T) {
 	}{
 		{"go test ./...", Test},
 		{"go test -race ./internal/x", Test},
-		{"CI=true go test ./...", Test},
+		{"time go test ./...", Test},       // `time` only measures: it is skipped
+		{"CI=true go test ./...", Command}, // FIX-3035 P2-1: a NAME=value prefix can make a program run another one (GIT_EXTERNAL_DIFF, PAGER, LD_PRELOAD, BASH_ENV), so the part is a command
 		{"cd /work/a && go test ./...", Test},
 		{"npm test", Test},
 		{"npm run test", Test},
@@ -117,6 +118,22 @@ func TestACommandWhoseEveryPartOnlyReadsIsAReadStep(t *testing.T) {
 		{"cat \"$HOME/x\"", Command, ""},
 		{"sed -i 's/a/b/' f.go", Command, ""},
 		{"sed -n 's/a/b/w out.txt' f.go", Command, ""},
+		// FIX-3035 P2-1: a NAME=value word before a reading program makes it a command (the program may run another one)
+		{"GIT_EXTERNAL_DIFF=./evil git diff", Command, ""},
+		{"GIT_PAGER=./evil git log", Command, ""},
+		{"PAGER=./evil git show", Command, ""},
+		{"LD_PRELOAD=/tmp/x.so cat a.txt", Command, ""},
+		{"BASH_ENV=/tmp/x cat a", Command, ""},
+		{"time cat a.txt", Read, "a.txt"},
+		// FIX-3035 P2-2 and P3-1: options that run a program or write a file are not reads
+		{"rg --pre ./evil foo src", Command, ""},
+		{"rg --pre=./evil foo src", Command, ""},
+		{"rg --hostname-bin=./evil foo src", Command, ""},
+		{"rg --hostname-bin ./evil foo src", Command, ""},
+		{"sed -n -i 1p f.go", Command, ""},
+		{"sed -i -n 1p f.go", Command, ""},
+		{"git show --textconv HEAD:a.go", Command, ""},
+		{"git diff -Oorder.txt", Command, ""},
 		{"sed 's/a/b/' f.go", Command, ""},
 		{"rg --pre ./run.sh foo", Command, ""},
 		{"git diff --output=out.patch", Command, ""},
@@ -185,7 +202,9 @@ func TestAModelIsGivenInShortReadableForm(t *testing.T) {
 		"claude-haiku-4":             "Haiku 4",
 		"claude-3-5-sonnet-20241022": "Sonnet 3.5",
 		"claude-sonnet-4-5[1m]":      "Sonnet 4.5",
-		"my-local-model":             "my-local-model",
+		"my-local-model":             "", // FIX-3035 P3-3: only the known shapes of Claude's ids are shown, not a text a project chose
+		"opus":                       "",
+		"best":                       "",
 		"":                           "",
 		"has space":                  "",
 		"semi;colon":                 "",

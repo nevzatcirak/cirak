@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"github.com/nevzatcirak/cirak/internal/steps"
 	"strings"
 	"testing"
 )
@@ -49,6 +50,12 @@ func TestAShortJobThatIsTooLongOrNotOneLineIsRefusedAndNeverCut(t *testing.T) {
 		"blank":     "   ",
 		"bad utf-8": "bad\xffjob",
 		"escape":    "a\x1b[31m",
+		// FIX-3035 P2-3: a job the live address would never show (it shows a job only when it is its own clean text) is refused here, so the caller learns instead of being told "kept"
+		"slash":        "fix/login",
+		"slash again":  "CI/CD",
+		"backslash":    `fix\login`,
+		"space around": " fix ",
+		"dots":         "..",
 	} {
 		e, f, pw, _ := projEnv(t, "")
 		h := &jobWS{agentWS: &agentWS{projWS: pw}}
@@ -114,5 +121,19 @@ func TestTheShortJobIsPartOfTheRequestAndChatIsToldToFillItInThePersonsLanguage(
 	}
 	if !strings.Contains(s.Field, "18") || !strings.Contains(s.Field, "language") {
 		t.Errorf("the field says %q", s.Field)
+	}
+}
+
+// FIX-3035 P2-3: what create_session keeps is what the live address shows: every job it accepts is its own clean text, and ordinary jobs in several languages are accepted.
+func TestEveryAcceptedShortJobIsShownAsItIs(t *testing.T) {
+	for _, j := range []string{"fix login", "tests & docs", "Giriş düzelt", "docs-v2", "UI", "ş", "a.b"} {
+		if !ValidShortJob(j) || steps.SafeName(j) != j {
+			t.Errorf("%q: valid %v, shown as %q", j, ValidShortJob(j), steps.SafeName(j))
+		}
+	}
+	for _, j := range []string{"fix/login", " fix ", "x\\y", "..", "."} {
+		if ValidShortJob(j) {
+			t.Errorf("%q is accepted, and the live address would not show it", j)
+		}
 	}
 }
