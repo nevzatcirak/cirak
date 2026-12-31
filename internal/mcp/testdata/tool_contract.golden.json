@@ -206,7 +206,7 @@
           "description": "with project, for a workspace made now: what it gets, each field optional (the project's value when left out), at most the project's ceiling",
           "properties": {
             "agents": {
-              "description": "agents that may work at once in the workspace, 1 to 16: 1 for one task, 2 for a build and its tests, 4 for 2+2 or more",
+              "description": "agents that may work at once in the workspace, 1 to 16: 1 for one task, 2 for a build and its tests, 4 for 2+2 or more; at most one per 1024 MiB of its memory_mib unless the project or template sets max_runs",
               "maximum": 16,
               "minimum": 1,
               "type": "integer"

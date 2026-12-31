@@ -124,3 +124,22 @@ func TestTheCatalogTellsTheCeilingAndEachWorkspacesResourcesInTheirBounds(t *tes
 		}
 	}
 }
+
+// FIX-2865 (D's P2-2): agents over what the chosen memory lets work at once are told so, with the number and what raises it (more memory), never the console; a memory out of the
+// code's bounds, or the field not agents, is no such sentence.
+func TestAgentsOverWhatTheMemoryLetsWorkAreToldTheMemory(t *testing.T) {
+	got := workspaceRefusal(&WorkspaceError{Reason: ReasonOverCeiling, Over: &Over{Field: "agents", Want: 4, Ceiling: 1, MemoryMiB: 1024}}).Error()
+	for _, w := range []string{"workspace_over_ceiling", "agents 4", "memory_mib 1024", "at most 1", "one agent per 1024 MiB", "more memory_mib"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("%q lacks %q", got, w)
+		}
+	}
+	if strings.Contains(got, "console") || strings.Contains(got, "project's ceiling") {
+		t.Errorf("the memory's bound is told as the person's ceiling: %q", got)
+	}
+	for _, o := range []*Over{{Field: "agents", Want: 4, Ceiling: 1, MemoryMiB: 64 << 10}, {Field: "cpus", Want: 4, Ceiling: 1, MemoryMiB: 1024}, {Field: "agents", Want: 1, Ceiling: 1, MemoryMiB: 1024}} {
+		if got := workspaceRefusal(&WorkspaceError{Reason: ReasonOverCeiling, Over: o}).Error(); strings.Contains(got, "agent per") {
+			t.Errorf("%+v: %q", o, got)
+		}
+	}
+}

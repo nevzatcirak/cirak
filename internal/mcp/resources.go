@@ -12,7 +12,7 @@ import (
 type Resources struct {
 	MemoryMiB int `json:"memory_mib,omitempty" jsonschema:"memory in MiB, 512 to 32768: 2048 for text and docs, 4096 for a normal build, 8192 for a big build with a browser or several agents"`
 	CPUs      int `json:"cpus,omitempty" jsonschema:"whole CPUs, 1 to 8: 1 for text and docs, 2 for a normal build, 4 for a big build or several agents"`
-	Agents    int `json:"agents,omitempty" jsonschema:"agents that may work at once in the workspace, 1 to 16: 1 for one task, 2 for a build and its tests, 4 for 2+2 or more"`
+	Agents    int `json:"agents,omitempty" jsonschema:"agents that may work at once in the workspace, 1 to 16: 1 for one task, 2 for a build and its tests, 4 for 2+2 or more; at most one per 1024 MiB of its memory_mib unless the project or template sets max_runs"`
 	DiskGiB   int `json:"disk_gib,omitempty" jsonschema:"disk in GiB, 1 to 200: enough for the repository, its dependencies and build outputs"`
 }
 
@@ -68,13 +68,19 @@ func resourcesInfoOf(r Resources, from string) *ResourcesInfo {
 // resourcesKeptNote is the closed sentence of a choice given for a workspace that exists: it keeps its own.
 const resourcesKeptNote = "The workspace already exists: it keeps its resources (resources applies only to a workspace made now)."
 
+// RunMemoryMiB is the memory one agent is counted with when neither the project nor the template sets max_runs: workspace.RunMemoryMiB (the Bridge's test holds them equal; mcp
+// does not import the workspace package).
+const RunMemoryMiB = 1024
+
 // ReasonOverCeiling is the closed word of a choice over the project's ceiling: only the person raises a ceiling, in the console.
 const ReasonOverCeiling = "workspace_over_ceiling"
 
-// Over is the field, the value asked and the ceiling of a workspace_over_ceiling refusal.
+// Over is the field, the value asked and the ceiling of a workspace_over_ceiling refusal; MemoryMiB is set when the agents asked are more than the memory chosen lets work at once
+// (FIX-2865): the ceiling is then that number, and more memory, not the console, raises it.
 type Over struct {
 	Field         string
 	Want, Ceiling int
+	MemoryMiB     int
 }
 
 var overFields = map[string]int{"memory_mib": maxResMemoryMiB, "cpus": maxResCPUs, "agents": maxResAgents, "disk_gib": maxResDiskGiB}
@@ -88,6 +94,12 @@ func overCeilingSentence(o *Over) string {
 	max := overFields[o.Field] // 0 for a field that is not closed: no value passes it
 	if o.Ceiling < 1 || o.Want <= o.Ceiling || o.Want > max {
 		return ""
+	}
+	if o.MemoryMiB != 0 {
+		if o.Field != "agents" || o.MemoryMiB < minResMemoryMiB || o.MemoryMiB > maxResMemoryMiB {
+			return ""
+		}
+		return fmt.Sprintf("%s: agents %d is more than a workspace of memory_mib %d lets work at once (one agent per %d MiB); ask for at most %d agents, or for more memory_mib", ReasonOverCeiling, o.Want, o.MemoryMiB, RunMemoryMiB, o.Ceiling)
 	}
 	return fmt.Sprintf("%s: %s %d is over this project's ceiling of %d; ask for at most %d, or the person raises the ceiling in the Cirak console, on the project's page (Limits)", ReasonOverCeiling, o.Field, o.Want, o.Ceiling, o.Ceiling)
 }
