@@ -189,16 +189,50 @@ func TestARecordThatCannotBeReadIsNeverOverwrittenAndNothingHostileIsAccepted(t 
 	}
 }
 
+// wrongIDsOf are the lookups that must not find the archive id: none, a path, the upper case (only where it differs: an id of digits is its own upper case), a longer, a shorter, a
+// trailing path, a prefix.
+func wrongIDsOf(id string) []string {
+	out := []string{"", "../" + id, id + "0", id[:11], id + "/..", "ws_" + id}
+	if u := strings.ToUpper(id); u != id {
+		out = append(out, u)
+	}
+	return out
+}
+
 func TestOnlyATwelveDigitIdIsFoundAndTheArchiveLimitHolds(t *testing.T) {
 	dir := tmp(t)
 	res := exportFor(t, dir, wsA, t0, "a", "1")
 	got, _ := AppendArchive(dir, entryOf(res, wsA, "hopper"))
-	for _, id := range []string{"", "../" + got.ID, strings.ToUpper(got.ID), got.ID + "0", got.ID[:11], got.ID + "/..", "ws_" + got.ID} {
-		if _, ok := FindArchive(dir, id); ok {
-			t.Errorf("%q was found", id)
+	// FLAKY-3 (#2864): the ids are made at random, and one of twelve digits only (0.35 % of them) is its own upper case, so "the upper case is not found" was asked of the id itself and
+	// failed a good head by chance. The ids of the lookups are fixed: one with letters, and one without (whose upper case is the id, and so is left out).
+	for _, id := range []string{"0a1b2c3d4e5f", "123456789012", got.ID} {
+		if id != got.ID {
+			e := entryOf(res, wsA, "hopper")
+			e.ID = id
+			if _, err := AppendArchive(dir, e); err != nil {
+				t.Fatalf("%s: %v", id, err)
+			}
+		}
+		for _, bad := range wrongIDsOf(id) {
+			if _, ok := FindArchive(dir, bad); ok {
+				t.Errorf("%q was found (made from %q)", bad, id)
+			}
+		}
+		if _, ok := FindArchive(dir, id); !ok {
+			t.Errorf("%q itself was not found", id)
 		}
 	}
-	for i := 0; i < maxArchives-1; i++ {
+	for _, lacksLetter := range []string{"123456789012"} {
+		if strings.ToUpper(lacksLetter) != lacksLetter {
+			t.Fatal("the fixed id has a letter")
+		}
+		for _, bad := range wrongIDsOf(lacksLetter) {
+			if bad == lacksLetter {
+				t.Errorf("wrongIDsOf(%q) holds the id itself", lacksLetter)
+			}
+		}
+	}
+	for i := 0; i < maxArchives-3; i++ { // 3 are there: the random one and the two fixed ones
 		e := entryOf(res, wsA, "hopper")
 		e.Receipt = res.Manifest
 		if _, err := AppendArchive(dir, e); err != nil {

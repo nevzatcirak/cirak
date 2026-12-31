@@ -17,7 +17,7 @@ import (
 // container, never on the host. The agent's repository is the agent's: its .git/config and attributes can name programs (core.fsmonitor, hooks, an external diff, a textconv, a filter).
 // Run on the host, git would run them with the Bridge's rights; here every call is a fixed argv, by exec, in the workspace's own container as its user, with the rights the agent already has.
 // What can be switched off is switched off on the command line (an external diff, textconv, fsmonitor, hooks, the pager, colour, the attributes file, the tree's attributes through an empty
-// attribute source); what an agent could still make its git do (a filter of its own .git/info/attributes; TestAgentLinesResidualAFilterOfTheAgentsOwnInfoAttributesRuns) runs with its own rights;
+// attribute source, and the filters of the agent's own config, which linesClose names first and ends on the command line: FIX-2814); what an agent could still make its git do runs with its own rights;
 // the Bridge stops waiting for it after the deadline and the output cap, which do not end it in the container (linesRun). The lines are what the
 // agent's copy says, not what a merge would bring (part 1 shows those). A workspace that is not running is never started for a read.
 
@@ -93,34 +93,55 @@ func linesNewArgv(path string) []string {
 	return linesArgv("diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "--", "/dev/null", path)
 }
 
-// AgentLines reads the lines of one file of the agent's copy in dir (/work or /work/<agent>). It never starts the workspace and never returns an error: every way to fail is a word.
-func (p *Provider) AgentLines(ctx context.Context, id workspace.ID, dir, path string) LinesOut {
-	if !toolsDirOK(dir) || !linesPathOK(path) {
-		return LinesOut{Word: LinesFailed}
-	}
+// linesBase is the start of every read of the agent's copy (the lines of one file, the list of its changes): the folder must be one of the agent's, the container must run (it is never
+// started) and git must find where the agent's work began. word is "" when base holds the commit; otherwise the closed word that says why nothing is read. The context it returns carries
+// the closing of the agent's filters (linesClose): every later call must be made with it.
+func (p *Provider) linesBase(ctx context.Context, id workspace.ID, dir string) (rctx context.Context, base, word string) {
 	ictx, cancel := context.WithTimeout(ctx, callTimeout)
 	info, err := p.eng.InspectContainer(ictx, ContainerName(id))
 	cancel()
 	if err != nil {
 		if status(err) == http.StatusNotFound { // no container: not running
-			return LinesOut{Word: LinesStopped}
+			return ctx, "", LinesStopped
 		}
-		return LinesOut{Word: LinesFailed}
+		return ctx, "", LinesFailed
 	}
 	if info.State.Status != "running" {
-		return LinesOut{Word: LinesStopped}
+		return ctx, "", LinesStopped
 	}
 	out, code, over, err := p.linesRun(ctx, id, dir, linesArgv("merge-base", "HEAD", "refs/remotes/origin/HEAD"), linesSmallMax)
 	switch {
 	case err != nil:
-		return LinesOut{Word: LinesFailed}
+		return ctx, "", LinesFailed
 	case code == 127 || code == 126:
-		return LinesOut{Word: LinesNoGit}
+		return ctx, "", LinesNoGit
 	}
-	base := strings.TrimSpace(string(out))
+	base = strings.TrimSpace(string(out))
 	if code != 0 || over || !linesOID.MatchString(base) {
-		return LinesOut{Word: LinesNoBase}
+		return ctx, "", LinesNoBase
 	}
+	cctx, cword := p.linesClose(ctx, id, dir) // FIX-2814 P2-1: the filters of the agent's own config end before any call that reads a file
+	if cword != "" {
+		return ctx, "", cword
+	}
+	return cctx, base, ""
+}
+
+// AgentLines reads the lines of one file of the agent's copy in dir (/work or /work/<agent>). It never starts the workspace and never returns an error: every way to fail is a word.
+func (p *Provider) AgentLines(ctx context.Context, id workspace.ID, dir, path string) LinesOut {
+	if !toolsDirOK(dir) || !linesPathOK(path) {
+		return LinesOut{Word: LinesFailed}
+	}
+	ctx, base, word := p.linesBase(ctx, id, dir)
+	if word != "" {
+		return LinesOut{Word: word}
+	}
+	var (
+		out  []byte
+		code int
+		over bool
+		err  error
+	)
 	res := LinesOut{Base: base}
 	out, code, over, err = p.linesRun(ctx, id, dir, linesDiffArgv(base, path), LinesPatchMax)
 	if err != nil || (code != 0 && !over) {
@@ -179,6 +200,9 @@ func binaryNote(out []byte) bool {
 // the process in the container: whether Docker ends an exec's process when its connection closes is not verified here, so a slow or endless call (a filter of the agent's own
 // .git/info/attributes, a diff of a very large file) may go on in the agent's own container, under that container's own limits, as the agent's own user.
 func (p *Provider) linesRun(ctx context.Context, id workspace.ID, dir string, argv []string, max int) (out []byte, code int, over bool, err error) {
+	if cl, _ := ctx.Value(filterCloseKey{}).([]string); len(cl) > 0 && len(argv) > 2 && argv[0] == "git" && argv[1] == "--no-pager" { // the filters of the agent's own config end here, in every call
+		argv = append(append(append([]string{}, argv[:2]...), cl...), argv[2:]...)
+	}
 	ectx, cancel := context.WithTimeout(ctx, LinesExecTimeout)
 	defer cancel()
 	eid, err := p.eng.CreateExec(ectx, ContainerName(id), ExecBody{AttachStdout: true, AttachStderr: true, Env: append([]string{}, linesGitEnv...), WorkingDir: dir, Cmd: argv})
@@ -220,3 +244,70 @@ func (p *Provider) linesRun(ctx context.Context, id workspace.ID, dir string, ar
 }
 
 var errLinesOver = errors.New("docker: more lines than the bound")
+
+// FIX-2814 P2-1 (A's #2827): the filters of the agent's own .git/config. git runs `filter.<name>.clean` (and a `process`) of a file named by the agent's own .git/info/attributes when it compares a
+// file whose stat data is stale: in `diff-index -p`, in the list's `status` and `diff-index --numstat` and in WORK-STATE's `status`, not only in AgentLines. Before any read the config is asked
+// for the NAMES of the filters (`git config --get-regexp`, which runs none), and the read's calls then carry `-c filter.<name>.<clean|smudge|process>=` (empty: no program) for each. A config with
+// more than filterNamesMax of them, or a name that cannot be given on the command line, is not read at all: the read says it could not be made.
+const filterNamesMax = 16
+
+var filterKey = regexp.MustCompile(`^filter\.([^\x00-\x1f=]+)\.(clean|smudge|process)$`)
+
+// filterClosingArgv is the config's question: the names of the keys, NUL-separated, from the repository's own configuration (the system and the user's are off in linesGitEnv).
+var filterClosingArgv = []string{"config", "-z", "--name-only", "--get-regexp", `^filter\..*\.(clean|smudge|process)$`}
+
+// filterClosing turns git's answer (the key names, NUL-separated) into the command-line settings that end every filter, or false when the answer cannot be closed.
+func filterClosing(out []byte) ([]string, bool) {
+	var args []string
+	n := 0
+	for _, k := range strings.Split(string(out), "\x00") {
+		if k == "" {
+			continue
+		}
+		if !filterKey.MatchString(k) || !utf8.ValidString(k) {
+			return nil, false
+		}
+		if n++; n > filterNamesMax {
+			return nil, false
+		}
+		args = append(args, "-c", k+"=")
+	}
+	return args, true
+}
+
+type filterCloseKey struct{}
+
+// withFilterClosing carries the settings to linesRun, the one place a call is made.
+func withFilterClosing(ctx context.Context, args []string) context.Context {
+	return context.WithValue(ctx, filterCloseKey{}, args)
+}
+
+// linesClose asks the config for the filters of the agent's repository once and returns ctx carrying their closing, or the closed word of why the read must not go on.
+func (p *Provider) linesClose(ctx context.Context, id workspace.ID, dir string) (context.Context, string) {
+	out, code, over, err := p.linesRun(ctx, id, dir, linesArgv(filterClosingArgv...), linesSmallMax)
+	args, word := closingOfAnswer(out, code, over, err)
+	if word != "" || len(args) == 0 {
+		return ctx, word
+	}
+	return withFilterClosing(ctx, args), ""
+}
+
+// closingOfAnswer is the settings that close the filters the config's answer names, or the closed word of why the read must not go on: an answer cut at the bound (the names after the cut are
+// unknown, so closing the first few would be no closing), a git that is missing, or a config that cannot be closed.
+func closingOfAnswer(out []byte, code int, over bool, err error) (args []string, word string) {
+	switch {
+	case err != nil || over:
+		return nil, LinesFailed
+	case code == 127 || code == 126:
+		return nil, LinesNoGit
+	case code == 1: // no such key: no filter
+		return nil, ""
+	case code != 0:
+		return nil, LinesFailed
+	}
+	args, ok := filterClosing(out)
+	if !ok {
+		return nil, LinesFailed
+	}
+	return args, ""
+}

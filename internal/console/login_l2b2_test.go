@@ -39,7 +39,7 @@ func TestTheFourLoginTemplatesAreExactlyTheLoginSocketsAndNoOtherSocketGetsThem(
 			got = append(got, p)
 		}
 	}
-	if strings.Join(got, ",") != "/login/test,/login/on,/login/off,/login/link,/login/link/confirm,/login/unlink/{id},/login/settings" || len(WriteTemplates()) != 33 { // SETTINGS-S5 (#2941) made it 33, PROJECT-KEY 32, PROJECT-REMOVE 31, ARCHIVE-DELETE (#2723) 30;  // /login/settings made it 26, AGENT-ARCHIVE 27, MRG-2 28, CLONE-KEY 29
+	if strings.Join(got, ",") != "/login/test,/login/on,/login/off,/login/link,/login/link/confirm,/login/unlink/{id},/login/settings" || len(WriteTemplates()) != 34 { // SETTINGS-S5 (#2941) made it 34, ARCHIVE-POLICY 33, PROJECT-KEY 32, PROJECT-REMOVE 31, ARCHIVE-DELETE (#2723) 30;  // /login/settings made it 26, AGENT-ARCHIVE 27, MRG-2 28, CLONE-KEY 29
 		t.Fatalf("%v (%d templates)", got, len(WriteTemplates()))
 	}
 	// without console.login_socket a login POST does not exist

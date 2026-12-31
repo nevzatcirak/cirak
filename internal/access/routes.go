@@ -26,7 +26,7 @@ var RouteRows = map[string]Row{
 var WriteRows = map[string]Row{
 	"/workers/add": RowActStart, "/workers/{name}/extensions/approve": RowActStart,
 	"/projects/{name}/onboard": RowActStart, "/workspaces/{id}/start": RowActStart, "/workspaces/{id}/clear-cache": RowActStart, "/workspaces/{id}/remove": RowActStart,
-	"/workspaces/{id}/agents/{agent}/archive": RowActStart, "/archived/{id}/delete": RowActStart, "/workspaces/{id}/stop": RowActStop, "/workspaces/{id}/stop-anyway": RowActStop,
+	"/workspaces/{id}/agents/{agent}/archive": RowActStart, "/archived/{id}/delete": RowActStart, "/archived/policy": RowActStart, "/workspaces/{id}/stop": RowActStop, "/workspaces/{id}/stop-anyway": RowActStop,
 	"/projects/{name}/limits": RowActSetShare,
 	"/settings/change":        RowActSetShare,                                                                                                                                                                                                                                              // SETTINGS-S5 (task #2941): a setting of the whole Cirak, the administrator's as the server's shares are; D200 (2) the owner of the Cirak only (DQ-2941-1: a row of its own?)
 	"/projects/{name}/remove": RowActRemoveProject,                                                                                                                                                                                                                                         // PROJECT-REMOVE: as onboarding, the owner
