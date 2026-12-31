@@ -18,6 +18,13 @@
 <li><a href="/settings" aria-current="page">Settings</a></li>
 </ul></nav>
 </div></header>
+<div class="sframe"><nav class="snav" aria-label="Settings"><div role="group" aria-label="You"><p class="snav-h" aria-hidden="true">You</p>
+<a href="/account">Account</a>
+</div>
+<div role="group" aria-label="This Cirak"><p class="snav-h" aria-hidden="true">This Cirak</p>
+<a href="/signin" aria-current="page">Signing in</a>
+</div>
+</nav><div class="sbody">
 <main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Sign-in</h1>
@@ -31,10 +38,10 @@
 <p class="label">Provider: <code>id.example.test</code></p>
 </div>
 <div class="card" id="si-settings">
-<h2>The provider's settings</h2>
-<p class="label">The issuer, the client ID and the client secret of the provider, and the one identity (its subject) that may sign in. The client secret is written once and is never shown again, here or anywhere. Saving needs a code from a shell, like turning the sign-in on, and it makes the provider draft: it has to be tested again.</p>
+<h2>The provider&#39;s settings</h2>
+<details class="rest"><summary>How saving works</summary><p class="label">The issuer, the client ID and the client secret of the provider, and the one identity (its subject) that may sign in. The client secret is written once and is never shown again, here or anywhere. Saving needs a code from a shell, like turning the sign-in on, and it makes the provider draft: it has to be tested again.</p>
 <p class="label">The issuer must be an https address of the form https://host or https://host/path (no query, no fragment, no trailing slash) whose host is a public address: a private, loopback or link-local address, and a name that resolves to one, is refused. The console follows no redirect when it calls the provider.</p>
-<p class="label">The console reads the settings when it starts: after saving, restart the console. Until then it keeps the settings it started with, and the provider is draft.</p>
+<p class="label">The console reads the settings when it starts: after saving, restart the console. Until then it keeps the settings it started with, and the provider is draft.</p></details>
 <p class="label">Client ID now: <code>cirak-console</code> (a client secret is kept)</p>
 <form id="si-settings-form" class="pform" action="/login/settings" method="post">
 <fieldset>
@@ -42,7 +49,7 @@
 <div class="field"><label for="si-issuer">Issuer</label><input id="si-issuer" type="url" autocomplete="off" spellcheck="false" maxlength="256" class="input"></div>
 <div class="field"><label for="si-client">Client ID</label><input id="si-client" type="text" autocomplete="off" spellcheck="false" maxlength="128" class="input"></div>
 <div class="field"><label for="si-secret">Client secret (leave empty to keep the one that is kept; a changed issuer needs a new one)</label><input id="si-secret" type="password" autocomplete="new-password" spellcheck="false" maxlength="256" class="input"></div>
-<div class="field"><label for="si-sub">Your subject at the provider (its <code>sub</code>: your user's ID there, not the e-mail; in Keycloak: Users, your user, ID)</label><input id="si-sub" type="text" autocomplete="off" spellcheck="false" maxlength="255" class="input"></div>
+<div class="field"><label for="si-sub">Your subject at the provider (its <code>sub</code>: your user&#39;s ID there, not the e-mail; in Keycloak: Users, your user, ID)</label><input id="si-sub" type="text" autocomplete="off" spellcheck="false" maxlength="255" class="input"></div>
 <div class="field"><label for="si-name">A name for it (optional)</label><input id="si-name" type="text" autocomplete="off" spellcheck="false" maxlength="39" class="input"></div>
 <p class="label">Turning the sign-in on, linking another one, or saving the provider&#39;s settings is the act of a person at the host. In a shell on the host, as the service user, run the command below: it prints a code that works once, for ten minutes. This is why: the page is reached through the GitHub sign-in or through the provider itself, and neither proves that a person with a shell is at the other end.</p>
 <p><code class="cmd">cirak console login code</code></p>
@@ -85,7 +92,7 @@
 <p class="label" id="si-result" role="status" aria-live="polite"></p>
 <noscript><p class="label">The buttons need the page script.</p></noscript>
 </section>
-</main>
+</main></div></div>
 <script src="/dashboard-signin.js"></script>
 </body>
 </html>

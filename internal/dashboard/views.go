@@ -322,7 +322,8 @@ type page struct {
 	Workspaces bool
 	// Projects: the project pages exist, so the menu has the Projects item (LIMITS-FORM).
 	Projects bool
-	Signin   bool // the menu has a Sign-in item (LOGIN-L2b-page)
+	Signin   bool      // the menu has a Sign-in item (LOGIN-L2b-page)
+	Side     *sideMenu // the menu of the settings frame (task #2845); nil on the pages that do not stand in it
 	// The executions, catalog and health screens (A1.4 items 3, 4 and 6).
 	ExecPage    bool
 	ExecRows    []execListRow
@@ -486,7 +487,7 @@ func (p page) Scripts() []string {
 	if p.OverviewPage && p.Home.HasMerge() { // MRG-2: the buttons of a request to merge
 		out = append(out, "/"+scriptMerge)
 	}
-	if p.OverviewPage && len(p.Home.Finished)+len(p.Home.Last) > 0 { // CONSOLE-S4: the times of "Finished today" in the reader's own zone
+	if p.OverviewPage && len(p.Home.Finished)+len(p.Home.Last)+len(p.Home.Rows) > 0 { // CONSOLE-S4: the times of "Finished today" in the reader's own zone
 		out = append(out, "/"+scriptTime)
 	}
 	return out

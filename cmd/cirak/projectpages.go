@@ -236,8 +236,11 @@ func (p *projectPages) projectPublish(name, remote string) *dashboard.ProjectPub
 	}
 	out.On = v.ProjectOn
 	out.PublicOK = v.PublicOK
+	out.OwnKey = v.OwnKey                     // PROJECT-KEY: the key this project publishes with
 	if st, err := p.sw.Status(); err == nil { // MRG-2: the setting as the card shows it, and the last requests of the project
 		out.Merge, out.MergeMethod = st.ProjectMerge[name], st.ProjectMergeMethod[name]
+		k := st.ProjectKey[name]
+		out.OwnKeyState = dashboard.ProjectKeyState{Set: k.Set, Repo: k.Repo, Expires: k.Expires, Expired: k.Expired, Unusable: k.Unusable}
 	}
 	if asks, err := publish.Asks(p.registryDir, name, time.Now()); err == nil {
 		out.Asks = mergeAsksOf(name, asks)
@@ -333,4 +336,23 @@ func readKeyPage(pw *projectsWiring, socket bool) func() *dashboard.ReadKeyPage 
 		st := pw.cloneKeyView.Status()
 		return &dashboard.ReadKeyPage{Set: st.Set, Expires: st.Expires, Expired: st.Expired, Unusable: st.Unusable, FormOn: socket && pw.cloneKey != nil}
 	}
+}
+
+// ProjectWorkspacesOf implements dashboard.ProjectRowsSource (FIX-2859): the workspaces and agents of the named projects in one call. The registry is listed once, only to know which names are
+// projects; nothing else of the model (publishing, merges, limits) is built, so a Home with many projects costs one read of each project's workspaces and no more.
+func (p *projectPages) ProjectWorkspacesOf(ctx context.Context, names []string) map[string][]dashboard.ProjectWorkspaceRow {
+	if p == nil || p.reg == nil || p.workspaces == nil {
+		return nil
+	}
+	known := map[string]bool{}
+	for _, e := range p.reg.List() {
+		known[e.Name] = true
+	}
+	out := make(map[string][]dashboard.ProjectWorkspaceRow, len(names))
+	for _, n := range names {
+		if known[n] {
+			out[n] = p.workspaces(ctx, n)
+		}
+	}
+	return out
 }

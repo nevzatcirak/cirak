@@ -21,7 +21,8 @@ const (
 	// the archive that comes first: when one of these is said, nothing was removed
 	ReasonArchiveUnavailable = "archive_unavailable" // no archive directory is set up, or no writer of archives
 	ReasonArchiveTooBig      = "archive_too_big"
-	ReasonArchiveFailed      = "archive_failed" // not a plain clone, git failed, the archive could not be written or read back
+	ReasonNestedRepository   = "nested_repository" // a repository inside the clone (untracked, or a checked-out submodule): neither the bundle nor the archive holds it, so it is named and nothing is removed
+	ReasonArchiveFailed      = "archive_failed"    // not a plain clone, git failed, the archive could not be written or read back
 	// what is said of the clone once the entry is gone
 	CloneKeptFailed = "clone_kept_failed" // it was archived and could not be removed
 	maxRemoveNames  = 20
@@ -33,6 +34,9 @@ type RemoveResult struct {
 	CloneKept string
 	Archive   string
 	Names     []string
+	Nested    []string // the repositories inside the clone that stopped the removal (ReasonNestedRepository), at most maxRemoveNames
+	// KeyRemoved: a key of the project's own went with it (PROJECT-KEY, D211).
+	KeyRemoved bool
 }
 
 // Remover removes projects. InUse names (with an error when they cannot be read) what the project still has (workspaces and agents); nil means nothing is known to be in use. Forget is called once the entry is gone (the project's other
@@ -43,10 +47,17 @@ type Remover struct {
 	run    Runner
 	InUse  func(ctx context.Context, name string) ([]string, error)
 	Forget func(name string)
+	// ForgetKey removes the project's own publishing key and its record once the entry is gone and says whether there was one (PROJECT-KEY, D211); it may be nil.
+	ForgetKey func(name string) bool
 	// Archive writes the archive of the clone (D230); nil: a project with a clone cannot be removed.
 	Archive Archiver
 	mu      sync.Mutex
 	busy    map[string]bool
+}
+
+// ForgetOwnKey is ForgetKey for the register route (a key an earlier project of the name left); false when none is wired.
+func (m *Remover) ForgetOwnKey(name string) bool {
+	return m != nil && m.ForgetKey != nil && m.ForgetKey(name)
 }
 
 // NewRemover builds a Remover.
@@ -143,6 +154,9 @@ func (m *Remover) Remove(ctx context.Context, name string) (RemoveResult, *Error
 		case m.Archive == nil:
 			return RemoveResult{}, fail("FORBIDDEN", ReasonArchiveUnavailable, "there is nowhere to archive the clone: nothing was removed")
 		}
+		if nested := m.nestedRepositories(ctx, dest); len(nested) > 0 {
+			return RemoveResult{Nested: nested}, fail("CONFLICT", ReasonNestedRepository, "the clone holds a repository inside it, which an archive does not keep: nothing was removed")
+		}
 		var aerr error
 		if stamp, aerr = m.Archive(ctx, name, m.produceArchive(ctx, dest), m.verifyBundle); aerr != nil {
 			if errors.Is(aerr, ErrArchiveOverBound) {
@@ -169,6 +183,7 @@ last:
 	if m.Forget != nil {
 		m.Forget(name)
 	}
+	keyRemoved := m.ForgetKey != nil && m.ForgetKey(name)
 	kept := ""
 	if present {
 		root, err := os.OpenRoot(m.cfg.CloneRoot)
@@ -180,5 +195,5 @@ last:
 			kept = CloneKeptFailed
 		}
 	}
-	return RemoveResult{CloneKept: kept, Archive: stamp}, nil
+	return RemoveResult{CloneKept: kept, Archive: stamp, KeyRemoved: keyRemoved}, nil
 }

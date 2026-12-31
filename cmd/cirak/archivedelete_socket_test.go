@@ -67,3 +67,37 @@ func TestTheArchiveDeleteAnswersAreClosedWords(t *testing.T) {
 		t.Errorf("no deleter: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestTheWorkspacesSocketSetsTheDeleteByItselfChoiceAndNothingElse(t *testing.T) {
+	rig := newWspRig(t, "")
+	var got []int
+	rig.svc.setKeepDays = func(d int) error { got = append(got, d); return nil }
+	for _, d := range []string{"0", "90", "365"} {
+		if w := rig.post("/archived/policy", `{"keep_days":`+d+`}`); w.Code != 200 {
+			t.Fatalf("%s: %d %s", d, w.Code, w.Body.String())
+		}
+	}
+	if len(got) != 3 || got[0] != 0 || got[1] != 90 || got[2] != 365 {
+		t.Errorf("set %v", got)
+	}
+	if len(rig.audit) != 3 || rig.audit[1].Action != "archive_policy" || rig.audit[1].Reason != "keep_90" || rig.audit[1].Outcome != "accepted" {
+		t.Errorf("audit %+v", rig.audit)
+	}
+	got = nil
+	for name, b := range map[string]string{"30": `{"keep_days":30}`, "empty": `{}`, "a field": `{"keep_days":90,"x":1}`, "a text": `{"keep_days":"90"}`} {
+		if w := rig.post("/archived/policy", b); w.Code != 400 || len(got) != 0 {
+			t.Errorf("%s: %d %v", name, w.Code, got)
+		}
+	}
+	if w := rig.post("/archived/policy?x=1", `{"keep_days":90}`); w.Code == 200 {
+		t.Error("a query was accepted")
+	}
+	rig.svc.setKeepDays = func(int) error { return errors.New("write /secret: denied") }
+	if w := rig.post("/archived/policy", `{"keep_days":90}`); w.Code != 500 || strings.Contains(w.Body.String(), "secret") || !strings.Contains(w.Body.String(), "archive_storage") {
+		t.Errorf("a write error: %d %s", w.Code, w.Body.String())
+	}
+	rig.svc.setKeepDays = nil
+	if w := rig.post("/archived/policy", `{"keep_days":90}`); w.Code != 403 {
+		t.Errorf("no setter: %d", w.Code)
+	}
+}
