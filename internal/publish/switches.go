@@ -101,8 +101,8 @@ type Switches struct {
 	SameUser bool
 	// AcceptSameUser is publish.accept_same_user: the operator accepted that an agent running as the Bridge's user may read the keys (D155, D156). Without it a key of a project's own is refused where SameUser.
 	AcceptSameUser bool
-	mu       sync.Mutex
-	now      func() time.Time
+	mu             sync.Mutex
+	now            func() time.Time
 }
 
 // NewSwitches builds the store in the registry directory; credentialFile is publish.credential_file, the form's store.
@@ -189,7 +189,7 @@ func (s *Switches) View(project string) (SwitchView, error) {
 // Reasons of a refusal, closed words (they travel as the answer's `reason`).
 const (
 	ReasonStatement  = "same_user_unstated" // the same-user case and not both conditions stated
-	ReasonKeyExposed = "key_exposed" // a key of its own is not taken where the agent may read it (same user, exposure not accepted)
+	ReasonKeyExposed = "key_exposed"        // a key of its own is not taken where the agent may read it (same user, exposure not accepted)
 	ReasonUnknownPrj = "project_unknown"
 	ReasonStore      = "store"
 	ReasonBadToken   = "bad_token"

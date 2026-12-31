@@ -432,7 +432,10 @@ func TestAProjectKeyIsRefusedWhereTheAgentCouldReadItAndTheOperatorHasNotAccepte
 
 // FIX-2877 P3-2: a crash between CreateTemp and the rename leaves `<file>.tmp-NNN` holding the token. The deny list names such a leftover, and the start sweeps it.
 func TestALeftoverTempOfAKeyIsNamedByTheDenyListAndSweptAtTheStart(t *testing.T) {
-	r, _ := ownRig(t)
+	r, sw := ownRig(t)
+	if err := sw.SetProjectKey("proj", "org/repo", ownToken, time.Now().AddDate(0, 1, 0).Format("2006-01-02"), "op"); err != nil {
+		t.Fatal(err)
+	}
 	k := filepath.Base(OwnKeyFile(r.reg, "proj"))
 	m := filepath.Base(OwnKeyMeta(r.reg, "proj"))
 	for _, n := range []string{k + ".tmp-123456", m + ".tmp-9"} {
@@ -443,13 +446,13 @@ func TestALeftoverTempOfAKeyIsNamedByTheDenyListAndSweptAtTheStart(t *testing.T)
 	other := filepath.Join(r.reg, switchesFile+".tmp-1") // not a key's: left alone
 	_ = os.WriteFile(other, []byte("{}"), 0o600)
 	_ = os.Symlink("/etc/passwd", filepath.Join(r.reg, "project-key-link.key.tmp-5")) // a link is not removed through
-	if got := OwnKeyFiles(r.reg); len(got) != 3 {
+	if got := OwnKeyFiles(r.reg); len(got) != 5 {
 		t.Fatalf("the deny list names %v", got)
 	}
 	if n := SweepOwnKeyTemps(r.reg); n != 2 {
 		t.Fatalf("swept %d, want 2", n)
 	}
-	if got := OwnKeyFiles(r.reg); len(got) != 1 {
+	if got := OwnKeyFiles(r.reg); len(got) != 3 {
 		t.Errorf("after the sweep: %v", got)
 	}
 	if _, err := os.Stat(other); err != nil {

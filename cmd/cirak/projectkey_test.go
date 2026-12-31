@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"github.com/nevzatcirak/cirak/internal/mcp"
 	"os"
 	"path/filepath"
 	"strings"
@@ -143,5 +144,28 @@ func TestTheStoreOfTheConsoleRefusesAProjectKeyWhereTheAgentRunsAsTheBridgeUser(
 		if got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
+	}
+}
+
+// FIX-2877 P3-2: the start removes the temp files of a key that a crash left, and nothing else.
+func TestTheStartSweepsTheLeftoverTempFilesOfAProjectKey(t *testing.T) {
+	_, pw, rt, env := publishFixture(t)
+	left := filepath.Join(pw.cfg.RegistryDir, "project-key-shyntr.key.tmp-4242")
+	keep := filepath.Join(pw.cfg.RegistryDir, "notes.tmp-1")
+	for _, p := range []string{left, keep} {
+		if err := os.WriteFile(p, []byte(pkTok), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &mcp.Server{}
+	(&projectsWiring{cfg: pw.cfg, reg: pw.reg}).apply(s, false, nil)
+	if err := wirePublish(env, os.Geteuid(), s, pw, rt, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(left); err == nil {
+		t.Error("the leftover temp file of a key is still there")
+	}
+	if _, err := os.Lstat(keep); err != nil {
+		t.Errorf("a file that is not a key's was removed: %v", err)
 	}
 }
