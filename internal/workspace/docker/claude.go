@@ -652,8 +652,12 @@ func (c *execChild) Wait() runner.Exit {
 	if res.Signal != 0 {
 		x.Signal = syscall.Signal(res.Signal).String()
 	}
-	if res.Signal == int(syscall.SIGKILL) && c.oom != nil {
+	switch {
+	case c.oom == nil:
+	case res.Signal == int(syscall.SIGKILL):
 		x.MemoryMiB, x.OutOfMemory = c.oom(ctx)
+	default: // OUT-OF-MEMORY (task #2753): the run went on; a process of it may have been ended for memory (live: `npm install` exit 137), which only the daemon's event says
+		x.MemoryMiB, x.MemoryKilled = c.oom(ctx)
 	}
 	c.mu.Lock()
 	c.exit, c.reaped = x, true

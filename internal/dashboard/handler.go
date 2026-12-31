@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-worklimits.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/dashboard-remove.js assets/dashboard-publish-key.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg assets/scripts.tsv assets/dashboard-ask.js
+//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-worklimits.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/dashboard-remove.js assets/dashboard-publish-key.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg assets/scripts.tsv assets/dashboard-ask.js assets/dashboard-settings.js
 var assets embed.FS
 
 // The script files (ADR-023 A1.6, D34): a shared core that every page loads and one script per page kind, loaded
@@ -72,6 +72,9 @@ const (
 	// scriptWorkLimits (LIMITS-IN-CONSOLE, D228) is the script of the form of how long agents work: one POST of whole numbers (the common value on its Settings page, a project's own on its page),
 	// textContent only, the words the form's own. A cap of its own (2 KiB, maxWorkLimitsBytes in the tests) outside the D94 sum, as D107, D112 and D162's; the page loads it only when the form is there.
 	scriptWorkLimits = "dashboard-worklimits.js"
+	// scriptSettings (SETTINGS-S5, task #2941) is the script of the Change of a setting: one POST of {"key","value"}, textContent only, the words the page's own (its language). A cap of its own
+	// (4 KiB, its line in assets/scripts.tsv) outside the D94 sum; the page loads it only when a Change is on it.
+	scriptSettings = "dashboard-settings.js"
 )
 
 // scriptFiles lists the four dashboard*.js scripts, in the order a page loads them at the end of its body.
@@ -215,12 +218,16 @@ type Options struct {
 	Signin LoginPageSource
 	// SettingsList is the read-only list of the settings that can be changed without a second yes (SETTINGS-S4). Nil: the route answers 404. It carries no write method.
 	SettingsList SettingsListSource
+	// SettingsChangeOn says the Bridge's settings socket is open (SETTINGS-S5, task #2941): then a setting the list calls changeable has a Change on the page. Nil, or false: the list only reads.
+	SettingsChangeOn func() bool
 	// Archives is the read-only reader of the archived agents and their download (ARCHIVE-DOWNLOAD, D213). Nil: the routes answer 404. It carries no write method.
 	Archives ArchivesSource
 	// Machines is the read-only reader of the machine pages (CONSOLE-MACHINES; the second-machine slice fills it). Nil: both routes answer 404 and Settings has no Machines row. It carries no write method.
 	Machines MachinesSource
 	// WorkerAdd is the read-only reader of the add-worker page (D91, task #1448). Nil: the page says it is not enabled. It carries no write method.
 	WorkerAdd WorkerAddSource
+	// Logins is the read-only list of the Claude logins that ended (LOGIN-ENDED, #2951): Home says each once, whatever number of agents used it. Nil: Home says none.
+	Logins LoginsSource
 }
 
 func routes(src Source, opts Options) []Route {

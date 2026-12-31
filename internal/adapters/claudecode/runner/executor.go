@@ -50,7 +50,9 @@ type Config struct {
 	AllowedSessions []string
 	Locks           *Locks
 	History         *claudecode.Store
-	Spawner         Spawner
+	// LoginEnds (LOGIN-ENDED, #2951) remembers the logins that ended, for each login and not for each agent; nil remembers nothing.
+	LoginEnds *claudecode.LoginEnds
+	Spawner   Spawner
 
 	// RootCheck re-validates a session root at admission (default: absolute,
 	// a directory, no symlink in the path).
@@ -1381,3 +1383,6 @@ func (e *Executor) singleWriter(r *run, dir string) error {
 	}
 	return nil
 }
+
+// LoginEnds is the record of the logins that ended (nil when none is configured): the pages that say it read it.
+func (e *Executor) LoginEnds() *claudecode.LoginEnds { return e.cfg.LoginEnds }

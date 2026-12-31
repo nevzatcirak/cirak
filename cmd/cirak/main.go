@@ -404,6 +404,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	settingsWriteOn.Store(setsock != nil) // SETTINGS-S5: the page offers a Change only while the socket that takes it is open
 	defer setsock.Close()
 	// ADR-042 M1.1 (task #2240): the machines' loopback listener; inert unless machines.listen is set.
 	mhub, err := openMachineHub(env, cfg.readOnly)
