@@ -72,7 +72,7 @@ func TestS3bNamesHaveACapitalAndTheOneThatWorksStandsFirstInGreen(t *testing.T) 
 	if k < 0 || s < 0 || k > s {
 		t.Errorf("the agent that works (Kindi, %d) does not stand before the idle one (Sinan, %d)", k, s)
 	}
-	if !strings.Contains(body, `<a class="arow arow--on" href="/projects/api/login-keycloak/kindi">`) || !strings.Contains(body, `<span class="sval">Idle</span>`) || strings.Contains(body, "Running</") {
+	if !strings.Contains(body, `<a class="arow arow--on" href="/projects/api/login-keycloak/kindi">`) || !strings.Contains(body, `<span class="sval">No run yet</span>`) || strings.Contains(body, "Running</") {
 		t.Error("the working agent is not marked and the idle one is not quiet")
 	}
 	if strings.Count(body, `arow--on`) != 1 {
@@ -104,12 +104,10 @@ func TestS3bTheLongOldParagraphsAreGoneAndTheArchiveTermsStandBesideTheButton(t 
 		t.Error("the archive terms are on a page with no archive button")
 	}
 	m := archModel(true, ProjectWorkspaceRow{Name: "main", State: "stopped", ID: archWS, Agents: []ProjectAgentRow{{Name: "a1", Directory: "/work/a1"}}})
-	b := getProjectsWith(t, m, Options{}, "/projects/api")
-	if strings.Count(b, `id="pl-archive-terms"`) != 1 || !strings.Contains(b, `<details class="aterms">`) || strings.Contains(b, `<details class="aterms" open`) {
-		t.Error("the archive terms are not once, closed, beside the archive buttons")
-	}
-	if strings.Index(b, `id="pl-archive-terms"`) < strings.Index(b, "data-arch ") {
-		t.Error("the terms stand before the button they are about")
+	// ARCHIVE-PAGES (#2722): the terms are on the archive's page, once, before its button
+	b := getProjectsWith(t, m, Options{}, "/projects/api/main/a1/archive")
+	if strings.Count(b, `id="arch-rules"`) != 1 || strings.Index(b, `id="arch-rules"`) > strings.Index(b, "data-arch-go") {
+		t.Error("the archive terms are not once, before the archive's button")
 	}
 }
 
@@ -171,11 +169,9 @@ func TestS3bTheEditorLinkIsDrawnOnlyWhereItIsOnAndTheWorkspaceRuns(t *testing.T)
 	}}}
 	link := func(id string) (string, bool) { return "https://code.example/w/" + id + "/?folder=%2Fwork", true }
 	body := getProjectsWith(t, s3bModel(), Options{Workspaces: ws, WorkspaceCodeLink: link}, "/projects/api")
-	if !strings.Contains(body, `<a class="btn" href="https://code.example/w/`+wsA+`/?folder=%2Fwork" rel="noopener">Open in VS Code</a>`) {
-		t.Error("a running workspace has no editor link")
-	}
-	if strings.Contains(body, "/w/"+wsB) || strings.Count(body, "Open in VS Code") != 1 {
-		t.Error("a stopped workspace has an editor link")
+	// PROJECT-PAGE (#2722, G-Project): a workspace's head has one button, its Start or Stop; the editor is on the agent's page
+	if strings.Contains(body, "Open in VS Code") || strings.Contains(body, "/w/"+wsA) {
+		t.Error("the project page draws the editor beside the workspace's button")
 	}
 	if b := getProjectsWith(t, s3bModel(), Options{Workspaces: ws}, "/projects/api"); strings.Contains(b, "Open in VS Code") {
 		t.Error("the link is drawn where the editor is not switched on")
@@ -256,8 +252,9 @@ func TestTheEditorButtonIsDrawnOnlyForAWorkspaceWhoseEditorCanOpen(t *testing.T)
 	for _, editor := range []bool{true, false} {
 		ws := &fakeWorkspaces{model: WorkspacesModel{Rows: []WorkspaceRow{{ID: wsA, Name: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true, Editor: editor}}}}
 		b := getProjectsWith(t, s3bModel(), Options{Workspaces: ws, WorkspaceCodeLink: link}, "/projects/api")
-		if got := strings.Contains(b, "Open in VS Code"); got != editor {
-			t.Errorf("editor %v: the button is drawn = %v", editor, got)
+		// PROJECT-PAGE (#2722, G-Project; CHAIN-31b): the project page's workspace head has one button, so it never draws the editor, whether the editor can open or not; the agent's page draws it (D212's gate is read there)
+		if strings.Contains(b, "Open in VS Code") {
+			t.Errorf("editor %v: the project page draws the editor beside the workspace's button", editor)
 		}
 	}
 }

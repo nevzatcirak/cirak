@@ -5,6 +5,7 @@ dashboard-agents.js	4096	w
 dashboard-archived.js	4096	w
 dashboard-ask.js	2048	-
 dashboard-audit.js	0	s
+dashboard-cleanup.js	4096	w
 dashboard-connections.js	4096	w
 dashboard-detail.js	0	s
 dashboard-extensions.js	0	ws

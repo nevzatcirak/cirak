@@ -324,11 +324,13 @@ func main() {
 	if claude != nil && pw != nil && pw.reg != nil { // LIMITS-IN-CONSOLE (D228): how long agents work, as the console set it, read at the start of each run that works
 		claude.SetWorkLimits(workLimitsFor(pw.reg))
 	}
-	wireProjectBindings(lc, wsrt, pw, claude, policy) // ADR-022 A1 WP1: the workspaces of cloned projects
+	wireProjectBindings(lc, wsrt, pw, claude, policy)                      // ADR-022 A1 WP1: the workspaces of cloned projects
+	pw.wireCleanup(env, wsrt, projectRemover(env, pw, wsrt), cfg.readOnly) // CLEAN-UP-REQUEST (#2780): the tools, the routes and the cards share this one service
 	pw.apply(mcpServer, projectSessionsEnabled(env, pw), claudeRootCheck(env, nil, claude != nil, policy, cfgLoaded.path))
 	// ADR-044 P2: the owner of a project and of a workspace is read from its record
 	wireOwners(mcpServer, pw, wsrt)
 	wireFirstRequests(mcpServer, wsrt, env)                                                  // HOME-WORDS: the first request of an agent is kept in its workspace's record
+	wireSizer(mcpServer, pw, wsrt, cfg.readOnly)                                             // RESOURCES-BY-JOB part 2: set_workspace_resources
 	if err := wirePublish(env, os.Getuid(), mcpServer, pw, wsrt, cfg.readOnly); err != nil { // ADR-022 A3 PUB-1: publish_branch, off by default
 		log.Fatal(err)
 	}

@@ -537,3 +537,50 @@ lifecycle file's value still count?), and the provider reads it once at start, s
 
 **Not built:** the console page `G-Cleanup` (#2722) for workspaces; until then the refusal names the Workspaces page. A Kubernetes runtime has no room (its provider has no
 `RoomCreate`): the answers carry none.
+
+## 15. RESOURCES-BY-JOB, part 1 as built (D227, task #2781)
+
+**Ceiling and one workspace's share.** A project's `limits` (the console's, the second yes) are now the **ceiling** of one workspace; where the project sets a field, that value, else
+what the template gives a workspace today (`Template.Ceiling`, the own values under the template; the runs: the project's `max_runs`, else the template's default for that memory). A
+value the template no longer allows is no ceiling: the template's own then. Nothing changes at the upgrade: a workspace made without a choice gets exactly what it got before.
+
+**create_session{project, resources:{memory_mib, cpus, agents, disk_gib}}.** Each field optional, in the code's bounds (512 to 32768 MiB, 1 to 8 CPUs, 1 to 16 agents, 1 to 200
+GiB: the schema and the call check them, the Bridge again). Only for a workspace made by this call: the ensurer checks each field against the ceiling **before** anything is made
+(`workspace_over_ceiling`, with the field, the value and the ceiling, and that the person raises a ceiling in the console); the Create then asks the host's memory and disk sums as
+before. The record keeps the choice (`workspaces.json` `chosen`, only its set fields; a record without one keeps every earlier byte), so a later start or a console change brings
+the workspace to its choice under the ceiling as it is then (a ceiling lowered under it brings it down), and `agents` are its runs at once, never above the ceiling read at each run.
+A workspace that exists keeps its own (`workspace.resources_note`). The answer's `workspace.resources` says what a workspace made now got and from where (`chosen`, `project`,
+`template`); the fingerprint of the key holds the choice only when one is given. Processes are never chosen.
+
+**Chat reads.** `list_catalog` gives each project its `ceiling` (four numbers; for a bindable project under the default template) and each workspace its `cpus`, `disk_gib` and
+`resources_from` beside `memory_mib` and `agents_at_once`.
+
+**Not yet:** changing a workspace that exists (part 2: the update call is already on the filter's list, LIMITS-2), the most used memory (`memory.peak`, part 3, with the console's
+view), and a request above the ceiling the person says yes to (part 4, after CLEAN-UP-REQUEST #2780). A Bridge downgraded under a record with a choice refuses `workspaces.json`
+(strict decoding), as for every field added to it.
+
+## 15. RESOURCES-BY-JOB, part 2 as built (D227 item 3, task #2781)
+
+**set_workspace_resources{project, workspace, resources, idempotency_key}** changes a workspace that exists (default `main`), with the access row of `create_session` (`act: start
+an agent`), on a writer whose Docker runtime applies limits in place; a read-only process does not register it. The change is merged into the workspace's choice (a field not given
+stays as chosen), checked against the ceiling as it is now (`workspace_over_ceiling`) and the disk only upwards (`workspace_disk_down`); an unknown, deleted or other project's
+workspace is `workspace_not_found`. The choice is kept, then LIMITS-2's apply brings the container to it: the daemon's update call **is already on the filter's list** (the
+harness container only, the closed body of four numbers), so nothing new is opened on the root daemon's side. A memory raise asks the host's memory sum first; the CPUs count at once
+(fewer CPUs slow a working agent, which the answer says: `agent_slowed`); a lowering of a running workspace's memory waits for its next start (`applied: at_next_start`,
+`memory_waits`); the agents count from the next run (`agents_next_run`); a disk raise asks `workspace.host_disk_gib` first (the provider now checks the disk sum on every raise in
+place, the console's included). Under an xfs project quota the quota itself, set outside Cirak, is not changed (`disk_quota`, DQ-1 of the proposal). A refusal of the provider puts
+the choice back. One change of one key once (an in-memory record of 256 keys; a restart forgets them, and setting the same values again is `unchanged`). The audit line
+`workspace_resources` names the principal, the project, the workspace and the outcome.
+
+**FIX-2865 (task #2904, D's review #2880).** (1) The ceiling falls back **field by field**: an own value the template no longer allows (over its `max_*`, or negative) is the
+template's own for that field alone, so the person's other values, a lower CPU ceiling say, stay the ceiling (before, one invalid field made every field the template's). (2) A
+choice's `agents` are bounded by what the runtime will let work for the memory chosen (`Template.Sized`: the project's `max_runs`, else the template's, else one agent per 1024 MiB of
+that memory); more is `workspace_over_ceiling` with the memory named and "more memory_mib" as what raises it, and a choice without agents is told that number (memory 1024: 1, not the
+ceiling's 4), in `create_session` and `set_workspace_resources` alike. `list_catalog`'s `ceiling.agents` stays the runs at the ceiling's memory (the most a workspace can have), and
+`agents_at_once` is what the runtime counts for the workspace's own memory. (3) `set_workspace_resources` writes the choice with `workspace.Registry.Update`: only `chosen`, on the
+record as the store has it then, under the overlay store's own write lock (`UpdateWorkspace`, the lock every write of `workspaces.json` takes; the store's own state of the record,
+the template version, options, machine and seed state, is kept), so a status the provider set after the list was read is kept and a record removed
+meanwhile is not written back (`workspace_not_found`); the rollback after a refusal leaves a choice another change took, and a rollback that cannot be written is told
+(`workspace_choice_kept`, with the provider's word: the new choice stays recorded and a start applies it). The provider's own writes still put whole records (a Start that read
+before the change can write the earlier `chosen` back; the next change or start settles it). The answer's `resources` is the target until `applied` says `now`; the disk-down check of a
+record made before limits counts its template's disk, as `CheckSpaceOf` and Start do.

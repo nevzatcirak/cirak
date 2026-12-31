@@ -166,6 +166,7 @@ func TestTheCapsOfTheOldTestsAreTheTablesNumbers(t *testing.T) {
 var pinnedScriptWriters = []string{
 	"dashboard-agents.js",
 	"dashboard-archived.js",
+	"dashboard-cleanup.js",
 	"dashboard-connections.js",
 	"dashboard-extensions.js",
 	"dashboard-merge.js",
