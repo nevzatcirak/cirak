@@ -125,7 +125,8 @@ func (r *serveRig) up(launch func() (*lockedBuffer, chan struct{})) {
 	onFreeAddr(r.t, func(addr string) (string, bool) {
 		r.setAddr(addr)
 		buf, done := launch()
-		return buf.String(), !r.answersOrEnds(buf, done)
+		up := r.answersOrEnds(buf, done)
+		return buf.String(), !up // the output is read after the wait: the daemon's refusal is in it
 	})
 }
 

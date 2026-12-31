@@ -10,3 +10,13 @@ func TestARigTakesAnotherAddressIntoItsEnvironment(t *testing.T) {
 		t.Fatalf("%q %q", r.addr, r.env)
 	}
 }
+
+// The serve rig's first daemon, with its first address taken: it is refused, started again on another address, and the rig is the one that answers there.
+func TestTheRigsFirstDaemonStartsAgainWhenItsPortWasTaken(t *testing.T) {
+	r := newServeRig(t)
+	asked := takenFirst(t)
+	r.startFirst()
+	if *asked != 2 || !r.tcpAnswers() || len(r.answering()) != len(r.socks) {
+		t.Fatalf("%d addresses asked for; answering %v on %s", *asked, r.answering(), r.addr)
+	}
+}

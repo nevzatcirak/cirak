@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -79,14 +78,13 @@ func startBridge(t *testing.T, bin string, env []string) (addr string, stop func
 		go func() { _ = c.Wait(); close(done) }()
 		stop = func() { _ = c.Process.Signal(syscall.SIGTERM); <-done }
 		t.Cleanup(func() { _ = c.Process.Kill() })
-		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 			select {
 			case <-done:
 				return buf.String(), true
 			default:
 			}
-			if conn, err := net.Dial("tcp", addr); err == nil {
-				conn.Close()
+			if strings.Contains(buf.String(), "Bridge listening on "+addr+" ") { // the daemon's own word that it listens, not another program's answer on a port that was taken
 				return "", false
 			}
 		}

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -153,6 +152,10 @@ func bootAttempt(t *testing.T, bin string, env []string, args []string, addr str
 		case <-done:
 			return buf.String(), true
 		default:
+		}
+		if !strings.Contains(buf.String(), "Bridge listening on "+addr+" ") { // the daemon's own word that it listens, not another program's answer on a port that was taken
+			time.Sleep(20 * time.Millisecond)
+			continue
 		}
 		r, err := http.Post("http://"+addr+"/mcp", "application/json", strings.NewReader("{}"))
 		if err == nil {
@@ -375,6 +378,9 @@ func TestBinaryInitWritesAConfigTheDaemonStartsFrom(t *testing.T) {
 				return buf.String(), true
 			default:
 			}
+			if !strings.Contains(buf.String(), "Bridge listening on "+addr+" ") { // the daemon's own word that it listens, not another program's answer on a port that was taken
+				continue
+			}
 			req, _ := http.NewRequest("POST", "http://"+addr+"/mcp", strings.NewReader("{}"))
 			if resp, err := http.DefaultClient.Do(req); err == nil {
 				status = resp.StatusCode
@@ -474,11 +480,10 @@ func TestBinaryDoctorSmokeAgainstTheRealDaemon(t *testing.T) {
 				return buf.String(), true
 			default:
 			}
-			if conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond); err == nil {
-				conn.Close()
+			if strings.Contains(buf.String(), "Bridge listening on "+addr+" ") { // the daemon's own word that it listens, not another program's answer on a port that was taken
 				break
 			}
-			time.Sleep(50 * time.Millisecond)
+			time.Sleep(20 * time.Millisecond)
 		}
 		out, code = run(t, bin, nil, "doctor", "--config", cfg, "--smoke")
 		token = strings.TrimSpace(readF(t, tok))

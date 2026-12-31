@@ -106,3 +106,51 @@ func TestFreeAddrIsOnTheLoopback(t *testing.T) {
 		t.Fatalf("%q", a)
 	}
 }
+
+// takenFirst makes the first address freeAddr gives one that somebody listens on, as when another program takes the port between its choice and the daemon's start; the next ones are free.
+// It returns how many addresses were asked for. No test of this package runs in parallel, so the swap is safe.
+func takenFirst(t *testing.T) *int {
+	t.Helper()
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = busy.Close() })
+	asked := 0
+	old := pickAddr
+	pickAddr = func(tb addrT) string {
+		asked++
+		if asked == 1 {
+			return busy.Addr().String()
+		}
+		return old(tb)
+	}
+	t.Cleanup(func() { pickAddr = old })
+	return &asked
+}
+
+// The real daemon, the real boot helper: the first address is taken, the daemon refuses it, the helper starts it again on another one and the boot is the clean one.
+func TestBootOnceStartsAgainWhenItsPortWasTaken(t *testing.T) {
+	bin := builtBinary(t)
+	asked := takenFirst(t)
+	log := bootOnce(t, bin, []string{"CIRAK_TOKEN=" + strings.Repeat("n", 40), "CIRAK_ALLOWED_ROOTS=" + t.TempDir(), "CIRAK_ALLOWED_SESSIONS=ses_h5", "CIRAK_READ_ONLY=1"})
+	if *asked != 2 || !strings.Contains(log, "Bridge listening on") || strings.Contains(log, "refusing to start") {
+		t.Fatalf("%d addresses asked for; log:\n%s", *asked, log)
+	}
+}
+
+// The same for the root-admission tests' helper: it hands back the address the daemon really listens on, and a stop that ends that daemon.
+func TestStartBridgeStartsAgainWhenItsPortWasTaken(t *testing.T) {
+	bin := builtBinary(t)
+	asked := takenFirst(t)
+	addr, stop := startBridge(t, bin, []string{"CIRAK_TOKEN=" + strings.Repeat("n", 40), "CIRAK_ALLOWED_ROOTS=" + t.TempDir(), "CIRAK_ALLOWED_SESSIONS=ses_h5", "CIRAK_READ_ONLY=1", "OPENCODE_URL=http://127.0.0.1:1"})
+	defer stop()
+	if *asked != 2 {
+		t.Fatalf("%d addresses asked for", *asked)
+	}
+	if c, err := net.Dial("tcp", addr); err != nil {
+		t.Fatalf("nothing listens on the address it returned (%s): %v", addr, err)
+	} else {
+		c.Close()
+	}
+}

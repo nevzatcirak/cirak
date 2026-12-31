@@ -19,8 +19,16 @@ type addrT interface {
 // addrTries is how many addresses a start is given at most.
 const addrTries = 5
 
+// pickAddr is what freeAddr does; a test of the retry puts a taken address in front of the free one.
+var pickAddr = pickFreeAddr
+
 // freeAddr is a loopback address nobody listened on when it was chosen.
 func freeAddr(t addrT) string {
+	t.Helper()
+	return pickAddr(t)
+}
+
+func pickFreeAddr(t addrT) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
