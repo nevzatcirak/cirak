@@ -60,7 +60,7 @@ func TestS5HistoryShowsTheDaysLanesAndItsEventsNewestFirstAndOpensAJob(t *testin
 	for _, want := range []string{`<h1 id="h-main">Tuesday</h1>`, "2026-12-29", `class="hlane"`, `>Kindi<`, "login-keycloak", `<a href="/session/opencode/ses_a">Kindi started in login-keycloak: Testing sign-in</a>`,
 		`datetime="2026-12-29T09:00:00Z" data-loc="t">09:00 UTC</time>`, "Kindi asks for a permission", "Kindi went on", "Kindi finished", "Other job failed", `src="/dashboard-time.js"`,
 		`class="ob-running"`, `class="ob-waiting"`, `class="ob-failed"`, `href="/sessions"`, `Everything an agent did`, `type="date"`, `aria-current="page">History</a>`} {
-		if !strings.Contains(body, want) {
+		if !strings.Contains(oldNav(body), want) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
