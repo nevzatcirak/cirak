@@ -35,12 +35,7 @@ func newServeRig(t *testing.T) *serveRig {
 	t.Helper()
 	bin := builtBinary(t)
 	dir := privDir(t)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
+	addr := freeAddr(t) // the first daemon of a rig is started with startFirst, which tries another address when this one is taken before it listens (FLAKY-5)
 	sockDir := filepath.Join(dir, "run")
 	if err := os.Mkdir(sockDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -116,6 +111,56 @@ func (r *serveRig) waitAnswering(buf *lockedBuffer, done chan struct{}) {
 	r.t.Fatalf("the daemon never answered on %s and every socket (answering: %v)\n%s", r.addr, r.answering(), buf.String())
 }
 
+// startFirst starts the first daemon of a rig and waits until it answers on its TCP listener and on every socket. A port taken between its choice and the daemon's listening is
+// tried again with another, only for the daemon's refusal of exactly that address (FLAKY-5, see freeaddr_test.go).
+func (r *serveRig) startFirst(args ...string) (c *exec.Cmd, buf *lockedBuffer, done chan struct{}) {
+	r.t.Helper()
+	r.up(func() (*lockedBuffer, chan struct{}) { c, buf, done = r.start(args...); return buf, done })
+	return c, buf, done
+}
+
+// up runs launch (which starts one daemon of the rig) on a free address, as startFirst does, for the starts that are not r.start.
+func (r *serveRig) up(launch func() (*lockedBuffer, chan struct{})) {
+	r.t.Helper()
+	onFreeAddr(r.t, func(addr string) (string, bool) {
+		r.setAddr(addr)
+		buf, done := launch()
+		return buf.String(), !r.answersOrEnds(buf, done)
+	})
+}
+
+// setAddr gives the rig another listen address.
+func (r *serveRig) setAddr(addr string) {
+	r.addr = addr
+	env := make([]string, 0, len(r.env))
+	for _, e := range r.env {
+		if strings.HasPrefix(e, "CIRAK_LISTEN=") {
+			e = "CIRAK_LISTEN=" + addr
+		}
+		env = append(env, e)
+	}
+	r.env = env
+}
+
+// answersOrEnds is waitAnswering that reports the daemon's end (false) instead of failing on it.
+func (r *serveRig) answersOrEnds(buf *lockedBuffer, done chan struct{}) bool {
+	r.t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case <-done:
+			return false
+		default:
+		}
+		if r.tcpAnswers() && len(r.answering()) == len(r.socks) {
+			return true
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	r.t.Fatalf("the daemon never answered on %s and every socket (answering: %v)\n%s", r.addr, r.answering(), buf.String())
+	return false
+}
+
 func (r *serveRig) tcpAnswers() bool {
 	c := &http.Client{Timeout: 2 * time.Second}
 	resp, err := c.Post("http://"+r.addr+"/mcp", "application/json", strings.NewReader("{}"))
@@ -165,8 +210,7 @@ func waitExit(t *testing.T, c *exec.Cmd, buf *lockedBuffer, done chan struct{}) 
 // changes nothing: every socket file is the same file and still answers, and the first instance still serves.
 func TestASecondStartRefusesAndLeavesTheLiveBridgesSocketsAlone(t *testing.T) {
 	r := newServeRig(t)
-	_, buf1, done1 := r.start()
-	r.waitAnswering(buf1, done1)
+	_, buf1, done1 := r.startFirst()
 	before := r.inodes()
 	if len(before) != len(r.socks) {
 		t.Fatalf("the first daemon made %d of %d sockets", len(before), len(r.socks))
@@ -250,8 +294,7 @@ func TestTheBridgeBindsItsTCPListenerBeforeAnyLockStateOrSocket(t *testing.T) {
 // nobody answers on is removed.
 func TestTheBridgeStartsAgainAfterACleanStopAndAfterACrash(t *testing.T) {
 	r := newServeRig(t)
-	c1, buf1, done1 := r.start()
-	r.waitAnswering(buf1, done1)
+	c1, buf1, done1 := r.startFirst()
 	_ = c1.Process.Signal(syscall.SIGTERM)
 	select {
 	case <-done1:
@@ -335,19 +378,21 @@ func TestABareCirakOnATerminalPrintsTheHelpAndStartsNothing(t *testing.T) {
 		}
 	}
 	// `cirak serve` with a terminal on standard input serves: the explicit command is the way to run it in the foreground
-	master, slave := openPTY(t)
-	_ = master
-	c := exec.Command(r.bin, "serve")
-	c.Env = r.env
-	var buf lockedBuffer
-	c.Stdin, c.Stdout, c.Stderr = slave, &buf, &buf
-	if err := c.Start(); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	go func() { _ = c.Wait(); close(done) }()
-	t.Cleanup(func() { _ = c.Process.Kill() })
-	r.waitAnswering(&buf, done)
+	r.up(func() (*lockedBuffer, chan struct{}) { // FLAKY-5: a port taken before the daemon listened is tried again, see freeaddr_test.go
+		master, slave := openPTY(t)
+		_ = master
+		c := exec.Command(r.bin, "serve")
+		c.Env = r.env
+		var buf lockedBuffer
+		c.Stdin, c.Stdout, c.Stderr = slave, &buf, &buf
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() { _ = c.Wait(); close(done) }()
+		t.Cleanup(func() { _ = c.Process.Kill() })
+		return &buf, done
+	})
 }
 
 // snapshot is every file under dir: its path, kind, size, modification time and inode. A start that changes nothing leaves the same snapshot.
@@ -374,17 +419,11 @@ func snapshot(t *testing.T, dir string) map[string]string {
 // gains no line from the probe (#2320 P3-1).
 func TestASecondStartOnAnotherPortRefusesBeforeItOpensAnything(t *testing.T) {
 	r := newServeRig(t)
-	_, buf1, done1 := r.start()
-	r.waitAnswering(buf1, done1)
+	_, buf1, _ := r.startFirst()
 	time.Sleep(200 * time.Millisecond)
 	before := snapshot(t, r.dir)
 	liveLog := len(buf1.String())
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := l.Addr().String()
-	l.Close()
+	other := freeAddr(t) // the second daemon is refused by the socket probe, whatever happens to this address
 	second := &serveRig{t: t, bin: r.bin, dir: r.dir, addr: other, socks: r.socks}
 	for _, e := range r.env {
 		if strings.HasPrefix(e, "CIRAK_LISTEN=") {
@@ -472,14 +511,8 @@ func TestEverySocketOfTheBridgeIsProbedAtTheStart(t *testing.T) {
 func TestASecondStartOnAnotherPortIsRefusedBeforeTheWriterLock(t *testing.T) {
 	r := newServeRig(t)
 	r.env = append(r.env, "CIRAK_ALLOWED_SESSIONS=ses_second")
-	_, buf1, done1 := r.start()
-	r.waitAnswering(buf1, done1)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := l.Addr().String()
-	l.Close()
+	r.startFirst()
+	other := freeAddr(t) // the second daemon is refused by the socket probe, whatever happens to this address
 	second := &serveRig{t: t, bin: r.bin, dir: r.dir, addr: other, socks: r.socks}
 	for _, e := range r.env {
 		if strings.HasPrefix(e, "CIRAK_LISTEN=") {
@@ -516,16 +549,10 @@ func TestSecondStartOnTheDashboardSocketOnly(t *testing.T) {
 		}
 	}
 	r.socks = socks
-	_, buf1, done1 := r.start()
-	r.waitAnswering(buf1, done1)
+	r.startFirst()
 	time.Sleep(200 * time.Millisecond)
 	before := snapshot(t, r.dir)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := l.Addr().String()
-	l.Close()
+	other := freeAddr(t) // the second daemon is refused by the socket probe, whatever happens to this address
 	second := &serveRig{t: t, bin: r.bin, dir: r.dir, addr: other, socks: r.socks}
 	for _, e := range r.env {
 		if strings.HasPrefix(e, "CIRAK_LISTEN=") {

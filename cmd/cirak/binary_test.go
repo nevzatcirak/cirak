@@ -123,12 +123,18 @@ func bootOnce(t *testing.T, bin string, env []string) string {
 // bootOnceArgs is bootOnce with command-line arguments.
 func bootOnceArgs(t *testing.T, bin string, env []string, args ...string) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
+	var log string
+	onFreeAddr(t, func(addr string) (string, bool) { // FLAKY-5: a port taken before the daemon listened is tried again, see freeaddr_test.go
+		var ended bool
+		log, ended = bootAttempt(t, bin, env, args, addr)
+		return log, ended
+	})
+	return log
+}
+
+// bootAttempt is one start of bootOnceArgs on addr; true when the daemon ended before it listened (its output is returned).
+func bootAttempt(t *testing.T, bin string, env []string, args []string, addr string) (string, bool) {
+	t.Helper()
 	c := exec.Command(bin, args...)
 	c.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "OPENCODE_URL=http://127.0.0.1:1"}, env...)
 	c.Env = append(c.Env, listenEnv(env, addr)...)
@@ -144,8 +150,8 @@ func bootOnceArgs(t *testing.T, bin string, env []string, args ...string) string
 	var resp *http.Response
 	for time.Now().Before(deadline) {
 		select {
-		case err := <-done:
-			t.Fatalf("the daemon exited before it listened: %v\n%s", err, buf.String())
+		case <-done:
+			return buf.String(), true
 		default:
 		}
 		r, err := http.Post("http://"+addr+"/mcp", "application/json", strings.NewReader("{}"))
@@ -168,7 +174,7 @@ func bootOnceArgs(t *testing.T, bin string, env []string, args ...string) string
 	case <-time.After(10 * time.Second):
 		t.Fatalf("no clean stop on SIGTERM\n%s", buf.String())
 	}
-	return buf.String()
+	return buf.String(), false
 }
 
 // listenEnv adds the listen address under the prefix the other variables use, so the same helper
@@ -329,49 +335,57 @@ func TestBinaryConfigCheck(t *testing.T) {
 // then a real start on a free port. The OpenCode URL is a closed port, never the real :4096.
 func TestBinaryInitWritesAConfigTheDaemonStartsFrom(t *testing.T) {
 	bin := builtBinary(t)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
-	base := privDir(t)
-	ws := filepath.Join(base, "ws")
-	if err := os.Mkdir(ws, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cfg, tok := filepath.Join(base, "cfg", "config.json"), filepath.Join(base, "cfg", "token")
-	env := []string{"XDG_STATE_HOME=" + filepath.Join(base, "state"), "XDG_CONFIG_HOME=" + filepath.Join(base, "xdg")}
-	out, code := run(t, bin, env, "init", "--yes", "--root", ws, "--session", "ses_bin", "--token-file", tok, "--config", cfg, "--listen", addr, "--opencode-url", "http://127.0.0.1:1")
-	if code != 0 || !strings.Contains(out, "result: clean") || !strings.Contains(out, "OpenCode: not reachable") {
-		t.Fatalf("init: exit %d\n%s", code, out)
-	}
-	token := strings.TrimSpace(readF(t, tok))
-	if len(token) != 64 || strings.Contains(out, token) {
-		t.Fatalf("token length %d, or it was printed by --yes", len(token))
-	}
-	if out, code = run(t, bin, nil, "config", "check", "--config", cfg); code != 0 {
-		t.Fatalf("config check: exit %d\n%s", code, out)
-	}
-	c := exec.Command(bin, "--config", cfg)
-	c.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
-	var buf lockedBuffer
-	c.Stdout, c.Stderr = &buf, &buf
-	if err := c.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = c.Process.Kill() })
+	var buf *lockedBuffer
+	var cfg, token string
 	var status int
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		req, _ := http.NewRequest("POST", "http://"+addr+"/mcp", strings.NewReader("{}"))
-		if resp, err := http.DefaultClient.Do(req); err == nil {
-			status = resp.StatusCode
-			resp.Body.Close()
-			break
+	onFreeAddr(t, func(addr string) (string, bool) { // FLAKY-5: init writes the address; a port taken before the daemon listened is tried again from a new init, see freeaddr_test.go
+		base := privDir(t)
+		ws := filepath.Join(base, "ws")
+		if err := os.Mkdir(ws, 0o755); err != nil {
+			t.Fatal(err)
 		}
-	}
-	_ = c.Process.Signal(syscall.SIGTERM)
-	_ = c.Wait()
+		var tok string
+		cfg, tok = filepath.Join(base, "cfg", "config.json"), filepath.Join(base, "cfg", "token")
+		env := []string{"XDG_STATE_HOME=" + filepath.Join(base, "state"), "XDG_CONFIG_HOME=" + filepath.Join(base, "xdg")}
+		out, code := run(t, bin, env, "init", "--yes", "--root", ws, "--session", "ses_bin", "--token-file", tok, "--config", cfg, "--listen", addr, "--opencode-url", "http://127.0.0.1:1")
+		if code != 0 || !strings.Contains(out, "result: clean") || !strings.Contains(out, "OpenCode: not reachable") {
+			t.Fatalf("init: exit %d\n%s", code, out)
+		}
+		token = strings.TrimSpace(readF(t, tok))
+		if len(token) != 64 || strings.Contains(out, token) {
+			t.Fatalf("token length %d, or it was printed by --yes", len(token))
+		}
+		if out, code = run(t, bin, nil, "config", "check", "--config", cfg); code != 0 {
+			t.Fatalf("config check: exit %d\n%s", code, out)
+		}
+		c := exec.Command(bin, "--config", cfg)
+		c.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+		buf = &lockedBuffer{}
+		c.Stdout, c.Stderr = buf, buf
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() { _ = c.Wait(); close(done) }()
+		t.Cleanup(func() { _ = c.Process.Kill() })
+		status = 0
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			select {
+			case <-done:
+				return buf.String(), true
+			default:
+			}
+			req, _ := http.NewRequest("POST", "http://"+addr+"/mcp", strings.NewReader("{}"))
+			if resp, err := http.DefaultClient.Do(req); err == nil {
+				status = resp.StatusCode
+				resp.Body.Close()
+				break
+			}
+		}
+		_ = c.Process.Signal(syscall.SIGTERM)
+		<-done
+		return "", false
+	})
 	if status != http.StatusUnauthorized || !strings.Contains(buf.String(), "config: using "+cfg) {
 		t.Fatalf("the daemon did not start from the init config (status %d):\n%s", status, buf.String())
 	}
@@ -424,47 +438,54 @@ func TestBinaryDoctorSmokeAgainstTheRealDaemon(t *testing.T) {
 		_, _ = w.Write([]byte(`{}`))
 	}))
 	defer oc.Close()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
-	base := privDir(t)
-	ws := filepath.Join(base, "ws")
-	if err := os.Mkdir(ws, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cfg, tok := filepath.Join(base, "cfg", "config.json"), filepath.Join(base, "cfg", "token")
-	env := []string{"XDG_STATE_HOME=" + filepath.Join(base, "state")}
-	if out, code := run(t, bin, env, "init", "--yes", "--root", ws, "--session", "ses_bin", "--token-file", tok, "--config", cfg, "--listen", addr, "--opencode-url", oc.URL); code != 0 {
-		t.Fatalf("init: exit %d\n%s", code, out)
-	}
-	// before the daemon runs: a warning (nothing listens), and --smoke says no answer, never a failure
-	out, code := run(t, bin, nil, "doctor", "--config", cfg, "--smoke")
-	if code != 1 || !strings.Contains(out, "nothing is listening on "+addr) || !strings.Contains(out, "smoke: no answer from") {
-		t.Fatalf("doctor before the start: exit %d\n%s", code, out)
-	}
-	c := exec.Command(bin, "--config", cfg)
-	c.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
-	var buf lockedBuffer
-	c.Stdout, c.Stderr = &buf, &buf
-	if err := c.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = c.Process.Kill() })
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond); err == nil {
-			conn.Close()
-			break
+	var buf *lockedBuffer
+	var out, token string
+	var code int
+	onFreeAddr(t, func(addr string) (string, bool) { // FLAKY-5: init writes the address; a port taken before the daemon listened is tried again from a new init, see freeaddr_test.go
+		base := privDir(t)
+		ws := filepath.Join(base, "ws")
+		if err := os.Mkdir(ws, 0o755); err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	out, code = run(t, bin, nil, "doctor", "--config", cfg, "--smoke")
-	token := strings.TrimSpace(readF(t, tok))
-	_ = c.Process.Signal(syscall.SIGTERM)
-	_ = c.Wait()
+		cfg, tok := filepath.Join(base, "cfg", "config.json"), filepath.Join(base, "cfg", "token")
+		env := []string{"XDG_STATE_HOME=" + filepath.Join(base, "state")}
+		if out, code := run(t, bin, env, "init", "--yes", "--root", ws, "--session", "ses_bin", "--token-file", tok, "--config", cfg, "--listen", addr, "--opencode-url", oc.URL); code != 0 {
+			t.Fatalf("init: exit %d\n%s", code, out)
+		}
+		// before the daemon runs: a warning (nothing listens), and --smoke says no answer, never a failure
+		out, code = run(t, bin, nil, "doctor", "--config", cfg, "--smoke")
+		if code != 1 || !strings.Contains(out, "nothing is listening on "+addr) || !strings.Contains(out, "smoke: no answer from") {
+			t.Fatalf("doctor before the start: exit %d\n%s", code, out)
+		}
+		c := exec.Command(bin, "--config", cfg)
+		c.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+		buf = &lockedBuffer{}
+		c.Stdout, c.Stderr = buf, buf
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() { _ = c.Wait(); close(done) }()
+		t.Cleanup(func() { _ = c.Process.Kill() })
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			select {
+			case <-done:
+				return buf.String(), true
+			default:
+			}
+			if conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond); err == nil {
+				conn.Close()
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		out, code = run(t, bin, nil, "doctor", "--config", cfg, "--smoke")
+		token = strings.TrimSpace(readF(t, tok))
+		_ = c.Process.Signal(syscall.SIGTERM)
+		<-done
+		return "", false
+	})
 	// ADR-038 Q6 (c): the fake OpenCode server of this test listens under the test's own uid, which is the Bridge's, so the real /proc/net/tcp read of the doctor binary
 	// reports exactly the one warning (exit 1) and nothing else; the rest of the report is unchanged.
 	if code != 1 || !strings.Contains(out, "smoke: initialize and tools/list answered, 13 tools (13 required by the configuration), no prompt sent") ||

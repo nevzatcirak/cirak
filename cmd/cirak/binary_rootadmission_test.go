@@ -67,29 +67,33 @@ func (n *nativeFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func startBridge(t *testing.T, bin string, env []string) (addr string, stop func()) {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr = l.Addr().String()
-	l.Close()
-	c := exec.Command(bin)
-	c.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "CIRAK_LISTEN=" + addr}, env...)
-	var buf lockedBuffer
-	c.Stdout, c.Stderr = &buf, &buf
-	if err := c.Start(); err != nil {
-		t.Fatal(err)
-	}
-	stop = func() { _ = c.Process.Signal(syscall.SIGTERM); _ = c.Wait() }
-	t.Cleanup(func() { _ = c.Process.Kill() })
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if conn, err := net.Dial("tcp", addr); err == nil {
-			conn.Close()
-			return addr, stop
+	addr = onFreeAddr(t, func(addr string) (string, bool) { // FLAKY-5: a port taken before the daemon listened is tried again, see freeaddr_test.go
+		c := exec.Command(bin)
+		c.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "CIRAK_LISTEN=" + addr}, env...)
+		var buf lockedBuffer
+		c.Stdout, c.Stderr = &buf, &buf
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
 		}
-	}
-	t.Fatalf("the Bridge did not listen:\n%s", buf.String())
-	return "", stop
+		done := make(chan struct{})
+		go func() { _ = c.Wait(); close(done) }()
+		stop = func() { _ = c.Process.Signal(syscall.SIGTERM); <-done }
+		t.Cleanup(func() { _ = c.Process.Kill() })
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			select {
+			case <-done:
+				return buf.String(), true
+			default:
+			}
+			if conn, err := net.Dial("tcp", addr); err == nil {
+				conn.Close()
+				return "", false
+			}
+		}
+		t.Fatalf("the Bridge did not listen:\n%s", buf.String())
+		return "", false
+	})
+	return addr, stop
 }
 
 func TestBinaryRootAdmissionEndToEnd(t *testing.T) {
@@ -169,13 +173,12 @@ func TestBinaryRootAdmissionEndToEnd(t *testing.T) {
 	}
 
 	// an explicit-list writer cannot start for a session that a root-admission writer owns
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	listAddr := l.Addr().String()
-	l.Close()
-	out, code := run(t, bin, []string{"CIRAK_TOKEN=" + token, "OPENCODE_URL=" + fake.URL, "CIRAK_ALLOWED_ROOTS=" + ws, "CIRAK_ALLOWED_SESSIONS=ses_in", "CIRAK_WRITER_LOCK_DIR=" + locks, "CIRAK_LISTEN=" + listAddr})
+	var out string
+	var code int
+	onFreeAddr(t, func(listAddr string) (string, bool) { // FLAKY-5: the refusal wanted is the lock's; a port taken meanwhile is tried again, see freeaddr_test.go
+		out, code = run(t, bin, []string{"CIRAK_TOKEN=" + token, "OPENCODE_URL=" + fake.URL, "CIRAK_ALLOWED_ROOTS=" + ws, "CIRAK_ALLOWED_SESSIONS=ses_in", "CIRAK_WRITER_LOCK_DIR=" + locks, "CIRAK_LISTEN=" + listAddr})
+		return out, code != 0 && addrTaken(out, listAddr)
+	})
 	if code == 0 || !strings.Contains(out, "writer ownership unavailable") {
 		t.Fatalf("an explicit-list writer started over a session another writer owns (exit %d):\n%s", code, out)
 	}
