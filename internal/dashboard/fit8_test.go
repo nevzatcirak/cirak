@@ -102,10 +102,10 @@ var fit8Table = []fit8Row{
 	// an agent's page: the tinted block and the tabs run to the edges with the text at the side margin; its foot is the same
 	{fit8Base, ".agent-top", "margin-inline", "calc(-1 * var(--side))", "A-Agent: header to the edges"},
 	{fit8Base, ".agent-top", "padding", "0 var(--side) 18px", "A-Agent: padding 8px 20px 18px"},
-	{fit8Base, ".agent-tabs", "gap", "24px", "A-Agent: tabs 24px apart"},
-	{fit8Base, ".agent-tabs a", "height", "48px", "A-Agent: tabs 48px high"},
-	{fit8Base, ".agent-tabs", "padding-inline", "var(--side)", "A-Agent: tab line text at 20px"},
-	{fit8Base, ".agent-tabs", "margin-inline", "calc(-1 * var(--side))", "A-Agent: tab line to the edges"},
+	// G-Agent (AGENT-PAGE, D212) has no tabs: what it did is a row that opens, the changes a row
+	{fit8Base, ".agent-why", "padding-top", "14px", "G-Agent: Why <name>? 14px under its line"},
+	{fit8Base, ".agent-said p, .agent-why p", "margin", "4px 0 0", "G-Agent: the text 4px under its heading"},
+	{fit8Base, ".arow .atext, .hrow-text, .hlane-who", "column-gap", "8px", "G-Project: the kind of work beside the name"},
 	{"@media (max-width: 40rem) >> ", ".agent-acts", "padding", "14px var(--side) 20px", "A-Agent: footer padding 14px 20px 20px"},
 }
 

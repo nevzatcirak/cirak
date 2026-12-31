@@ -40,6 +40,7 @@ type homeMerge struct {
 type homeAgent struct {
 	FaceSrc, Letter string
 	Name, Quiet     string
+	Kind            string // AGENT-PAGE item 4: the craft's gloss beside the name ("Security"); "" for a name that is not a craft's
 	Href            string
 	When, WhenISO   string // "Finished today": the time of its last run, UTC; "Working now": how long its run has worked ("14 min"), "" when the start is not known
 }
@@ -159,12 +160,9 @@ func (d *dash) homeAgents(l i18n.Lang, m ProjectPagesModel, now time.Time) (work
 		}
 		for _, ws := range projectWorkspaceViewsRaw(p.Workspaces) {
 			for _, a := range ws.Agents {
-				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name)}
+				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Kind: displayName(crafts.Gloss(a.Name))}
 				v.FaceSrc, v.Letter = agentFace(a.Name)
-				v.Quiet = cleanJobTitle(a.Title)
-				if v.Quiet == "" {
-					v.Quiet = crafts.Gloss(a.Name)
-				}
+				v.Quiet = cleanJobTitle(a.Title) // the kind is beside the name: the line under it is the job only
 				switch {
 				case a.Running:
 					v.When = runWords(l, a.RunStarted, now) // "" when the start is not known: the row says nothing at the right
@@ -297,7 +295,7 @@ func (d *dash) homeQuiet(l i18n.Lang, m ProjectPagesModel, now time.Time) (last,
 					continue
 				}
 				agents++
-				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Quiet: agentDid(a)}
+				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Quiet: agentDid(a), Kind: displayName(crafts.Gloss(a.Name))}
 				v.FaceSrc, v.Letter = agentFace(a.Name)
 				if !a.LastRun.IsZero() {
 					ev := v

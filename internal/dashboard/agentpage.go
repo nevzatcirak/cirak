@@ -37,6 +37,9 @@ type agentPageView struct {
 	ChangesTitle string // "Hopper changed 3 files"
 	// CHANGED-LINES-1: the file whose lines are open (the route /changes/<n>), nil on the tab alone
 	Open *changedFileView
+	// AGENT-PAGE (D212): the count beside the Changes row ("3 files"); the sentences of "Why <name>?" (NAMES-WHY, "" for a name that is not a craft's); the sentence for Chat to copy, for an
+	// agent that has done nothing yet
+	ChangesCount, Why, Say string
 	// LANG-2b: the page's language, for the pieces of the card the agent's page shares with Home
 	Lang i18n.Lang
 }
@@ -92,23 +95,38 @@ func (d *dash) agentPageOf(ctx context.Context, l i18n.Lang, m ProjectPagesModel
 				v := &agentPageView{Project: project, Workspace: ws, Name: displayName(a.Name), Craft: displayName(crafts.Gloss(a.Name)), Job: cleanJobTitle(a.Title), ProjectHref: projectsPrefix + project, Lang: l}
 				v.FaceSrc, v.Letter = agentFace(a.Name)
 				v.Href = agentHref(project, ws, a.Name)
+				why, other := whyNoSession, ""
 				if pageWorkspaceID.MatchString(w.ID) {
-					v.Work = d.agentWorkOf(ctx, l, w.ID, a)
+					v.Work, why, other = d.agentWorkOf(ctx, l, w.ID, a)
 				}
 				if v.Work == nil && a.Last != nil { // a stopped workspace: what the agent did last, read from the host; the same cleaning as a session's words
-					v.Work = d.agentWorkFromLast(*a.Last)
+					if v.Work = d.agentWorkFromLast(*a.Last); v.Work != nil {
+						why = ""
+					}
 				}
-				if v.Work == nil && (w.State == "stopped" || w.State == "dormant") {
+				if k := crafts.WhyKey(a.Name); k != "" {
+					v.Why = l.T(k)
+				}
+				switch {
+				case v.Work == nil && (w.State == "stopped" || w.State == "dormant"): // first: Start is what the person can do
 					v.Quiet = l.T("agent.quiet.stopped", v.Name)
+				case v.Work == nil && a.LastRun.IsZero() && !a.Running: // AGENT-PAGE item 3: nothing done yet, so nothing to explain: the sentence for Chat
+					v.Say = l.T("agent.say", project, v.Name)
+				case why != "": // AGENT-PAGE item 1: a page without work says why
+					v.Quiet = l.T("agent.why."+why, v.Name, other)
 				}
 				if v.Work != nil && v.Work.Asked != "" { // CONSOLE-FIT-6: the job is the person's own sentence; the title only when the sentence is not read
 					v.Job = v.Work.Asked
 				} else if v.Job == "" && v.Work != nil {
 					v.Job = cleanJobTitle(v.Work.Title)
 				}
+				if v.Job == "" && v.Work != nil { // AGENT-PAGE item 1: without a title, the first words Chat sent
+					v.Job = v.Work.First
+				}
 				v.Merge = agentAsk(l, m, project, ws, a.Name, d.now())
 				if n := agentChangedFiles(v.Work, v.Merge); n > 0 {
 					v.ChangesLabel, v.ChangesTitle = l.T("agent.changesN", l.N("count.file", n)), l.T("agent.changedN", v.Name, l.N("count.file", n))
+					v.ChangesCount = l.N("count.file", n)
 				} else if v.Merge != nil {
 					v.ChangesLabel, v.ChangesTitle = l.T("agent.changes"), l.T("agent.whatChanged", v.Name)
 				}
@@ -144,9 +162,9 @@ func (d *dash) agentPageOf(ctx context.Context, l i18n.Lang, m ProjectPagesModel
 				}
 				d.attachWorkspaceControls(ctx, l, views)
 				v.Acts, v.EditorHref = views[0].Acts, views[0].EditorHref
-				if v.Acts != nil && v.Acts.Stop && len(w.Agents) == 1 { // the button stops the workspace: it says the agent's name only when the agent is all that stops
+				if v.Acts != nil && v.Acts.Stop { // AGENT-PAGE item 2 (D212): the button stops the workspace, so it says so
 					acts := *v.Acts
-					acts.Label = l.T("ws.stopName", v.Name)
+					acts.Label = l.T("ws.stopWorkspace")
 					v.Acts = &acts
 				}
 				return v, true
