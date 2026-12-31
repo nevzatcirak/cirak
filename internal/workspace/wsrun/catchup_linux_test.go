@@ -294,6 +294,8 @@ func TestCatchUpWaitsWhenAFolderOfAnAddedPathIsAFileOrALinkOfTheAgent(t *testing
 		c.make(t, d)
 		if code, se := r.run(); code != ExitCatchUpDirty {
 			t.Fatalf("%s: exit %d, want %d: %s", name, code, ExitCatchUpDirty, se)
+		} else if !strings.Contains(se, "is where a new file") { // the check named it, not the merge that failed after it
+			t.Errorf("%s: waited for another reason: %s", name, se)
 		}
 		if b, _ := os.ReadFile(filepath.Join(d, c.keep)); string(b) != mine {
 			t.Errorf("%s: the agent's file now holds %q", name, b)
