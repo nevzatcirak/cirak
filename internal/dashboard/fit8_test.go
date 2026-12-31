@@ -177,7 +177,7 @@ func TestFit8OnlyHomeShowsTheWordmarkOnAPhoneAndTheChipsStandInTheFlow(t *testin
 	}
 	for _, p := range []string{"/settings", "/history", "/projects"} {
 		body := fitGetPage(t, p)
-		if !strings.Contains(body, `<span class="brand">cirak</span>`) {
+		if !strings.Contains(body, `<a class="brand" href="/"`) {
 			t.Errorf("%s: the wordmark is not in the page at all (a desktop shows it)", p)
 		}
 		if strings.Contains(body, `class="home`) {
