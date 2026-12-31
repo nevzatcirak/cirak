@@ -148,8 +148,8 @@ func TestPromptSubmissionAuditCarriesPromptBytesAndNoPromptText(t *testing.T) {
 		PromptInput{SessionID: claudeGlobal, Prompt: prompt, IdempotencyKey: "s3-pbytes-000001"}); err != nil {
 		t.Fatal(err)
 	}
-	// a refused call (an unlisted model) is audited with the same attribute
-	if code := s2Code(t, client, PromptInput{SessionID: claudeGlobal, Prompt: prompt + "x", IdempotencyKey: "s3-pbytes-000002", Model: "sonnet"}); code != "MODEL_NOT_ALLOWED" {
+	// a refused call (a model that is no alias) is audited with the same attribute
+	if code := s2Code(t, client, PromptInput{SessionID: claudeGlobal, Prompt: prompt + "x", IdempotencyKey: "s3-pbytes-000002", Model: "claude-opus-4-1"}); code != "MODEL_NOT_ALLOWED" {
 		t.Fatalf("refused call = %q", code)
 	}
 	var lines []map[string]any
