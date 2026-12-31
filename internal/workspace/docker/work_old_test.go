@@ -57,8 +57,10 @@ func TestAContainerMadeByAnotherReleaseIsToldApartFromOneThatWasChanged(t *testi
 			rigDropEnv(r, "NODE_USE_ENV_PROXY")
 			hostCfg(r.container())["CapAdd"] = []any{"SYS_ADMIN"}
 		}, workspace.ReasonWorkBody},
-		{"only one of the two names absent (somebody removed it)", func(r *execRig) { rigDropEnv(r, "NODE_USE_ENV_PROXY") }, workspace.ReasonWorkBody},
-		{"only corepack's registry absent", func(r *execRig) { rigDropEnv(r, "COREPACK_NPM_REGISTRY") }, workspace.ReasonWorkBody},
+		// FIX-2785 N1 (A's #2932): exactly ONE of the two names absent is somebody's change, never the old release's. Both orders are rows. (The mutants "&& to ||" and "one term dropped" of madeByAnotherRelease
+		// are equivalent while cacheBodyIsPinned refuses a name twice, as it does: the entries added are then a second copy of the one that is there. The rows hold against a version that adds only the missing one.)
+		{"only the proxy switch absent (somebody removed it)", func(r *execRig) { rigDropEnv(r, "NODE_USE_ENV_PROXY") }, workspace.ReasonWorkBody},
+		{"only corepack's registry absent (somebody removed it)", func(r *execRig) { rigDropEnv(r, "COREPACK_NPM_REGISTRY") }, workspace.ReasonWorkBody},
 		{"both names absent and another registry set for corepack", func(r *execRig) {
 			rigDropEnv(r, "NODE_USE_ENV_PROXY")
 			rigSetEnv(r, "COREPACK_NPM_REGISTRY", "https://evil.example")

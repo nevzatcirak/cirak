@@ -126,6 +126,7 @@ repository that names a private registry needs the operator's own `egress` entry
   `repo.yarnpkg.com` is not needed. Every workspace now has it.
 - Yarn 1 and Yarn 4 fetch packages from `registry.yarnpkg.com`, their default. A Yarn 1 lock file names that host in every address, and Yarn 1 never rewrites it to the npm registry.
   So `node` gains that one host. `YARN_REGISTRY` is not set, so a lock file that Yarn writes keeps the addresses it always had.
+  The maintainer's answer (D244 (6)): `registry.yarnpkg.com` is a yes for the egress proxy, beside the npm registry.
 - pnpm and npm need `registry.npmjs.org` only.
 
 ## 6. Libraries: who fetches, and when
