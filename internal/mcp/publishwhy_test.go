@@ -92,3 +92,19 @@ func TestAWorkspaceViewTellsOnlyReasonsOfTheClosedWordsOneLineAndAKnownPage(t *t
 		t.Errorf("reason %q", w.Reason)
 	}
 }
+
+// FIX-2877-2 (my P3 of #2878): the page of a project is kept for every name the registry accepts (a digit first, a dot, an underscore) and dropped for what it does not.
+func TestAProjectsPageIsKeptForEveryNameTheRegistryAccepts(t *testing.T) {
+	for _, n := range []string{"api", "2fa-site", "my_app", "a.b", "x"} {
+		got := cleanPublishReasons([]PublishReason{{Word: "publish_project_off", Sentence: "s", Page: "/projects/" + n}})
+		if len(got) != 1 || got[0].Page != "/projects/"+n {
+			t.Errorf("%s: %+v", n, got)
+		}
+	}
+	for _, n := range []string{"", "../x", "A", "-x", "a/b", "a b", ".x"} {
+		got := cleanPublishReasons([]PublishReason{{Word: "publish_project_off", Sentence: "s", Page: "/projects/" + n}})
+		if len(got) != 1 || got[0].Page != "" {
+			t.Errorf("%q: %+v", n, got)
+		}
+	}
+}

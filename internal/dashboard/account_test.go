@@ -25,7 +25,8 @@ func accountGet(t *testing.T, h http.Handler, operator string) string {
 func getAs(t *testing.T, h http.Handler, path, operator string) string {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, path, nil)
-	req.Host = "cirak.example.com"
+	req.Host = "dashboard.invalid" // what the gate gives the dashboard as its authority (RC29-EYES, #2813)
+	req.Header.Set(hostHeader, "cirak.example.com")
 	if operator != "" {
 		req.Header.Set(operatorHeader, operator)
 	}
@@ -89,5 +90,38 @@ func TestAnUnnamedPersonIsYouAndShowsNoSignedInRow(t *testing.T) {
 	b := accountGet(t, quietHandler(), "")
 	if !strings.Contains(b, `class="agent-big">You</h1>`) || strings.Contains(b, "Signed in as") {
 		t.Error("an unknown person is You, with no Signed in as row")
+	}
+}
+
+// RC29-EYES (#2813) item 1: the "On" row is the host the gate accepted (X-Cirak-Host), never the stand-in authority the dashboard is addressed with; no known host, no row.
+func TestTheAccountPageNamesTheHostTheGateAcceptedAndNeverTheStandIn(t *testing.T) {
+	get := func(host string, set bool) string {
+		req := httptest.NewRequest(http.MethodGet, "/account", nil)
+		req.Host = "dashboard.invalid"
+		req.Header.Set(operatorHeader, "ada")
+		if set {
+			req.Header.Set(hostHeader, host)
+		}
+		rec := httptest.NewRecorder()
+		quietHandler().ServeHTTP(rec, req)
+		return rec.Body.String()
+	}
+	if b := get("Cirak.Example.com", true); !strings.Contains(b, `<span class="sname">On</span><span class="sval">cirak.example.com</span>`) {
+		t.Error("the host the gate gave is not shown, lower-case")
+	}
+	for name, c := range map[string]struct {
+		host string
+		set  bool
+	}{
+		"no header": {"", false}, "empty": {"", true}, "a port": {"cirak.example.com:8443", true}, "a path": {"a.example.com/x", true},
+		"markup": {"<b>x</b>.example.com", true}, "a space": {"a b.example.com", true}, "too long": {strings.Repeat("a", 64) + ".example.com", true},
+	} {
+		b := get(c.host, c.set)
+		if strings.Contains(b, `<span class="sname">On</span>`) {
+			t.Errorf("%s: a row with a host that is not known", name)
+		}
+		if strings.Contains(b, "dashboard.invalid") {
+			t.Errorf("%s: the stand-in authority is shown", name)
+		}
 	}
 }

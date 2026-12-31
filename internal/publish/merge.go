@@ -326,7 +326,7 @@ type MergeResult struct {
 // Merger runs the guard against GitHub's answers and makes the one merge call.
 type Merger struct {
 	dir   string
-	token func(context.Context, projects.Remote) ([]byte, *Error)
+	token func(context.Context, string, projects.Remote) ([]byte, *Error)
 	gh    *GitHub
 	log   *slog.Logger
 	// Now, Sleep and MaxPerHour are the clock, the 3 s wait for a mergeable that is null, and rule 9's count (default 5).
@@ -344,9 +344,9 @@ const clickShare = 2
 
 // MergeTokenReader is the token reader of a Merger in production: the operator's credential helper, asked for the one repository's token for this call only, exactly as the publisher asks it
 // (the closed environment of its gits, bounded in time and output); the caller wipes what it returns.
-func MergeTokenReader(cfg func() Config) func(context.Context, projects.Remote) ([]byte, *Error) {
-	return func(ctx context.Context, rem projects.Remote) ([]byte, *Error) {
-		c := cfg()
+func MergeTokenReader(cfg func() Config) func(context.Context, string, projects.Remote) ([]byte, *Error) {
+	return func(ctx context.Context, project string, rem projects.Remote) ([]byte, *Error) {
+		c := cfg().ForProject(project, rem, time.Now()) // PROJECT-KEY: the project's key, the common one or its own
 		home, env, err := gitHome(c)
 		if err != nil {
 			return nil, fail(WordUnreachable)
@@ -357,7 +357,7 @@ func MergeTokenReader(cfg func() Config) func(context.Context, projects.Remote) 
 }
 
 // NewMerger builds a Merger over a registry directory, the publish token's reader and the publisher's own GitHub client.
-func NewMerger(registryDir string, token func(context.Context, projects.Remote) ([]byte, *Error), gh *GitHub, log *slog.Logger) *Merger {
+func NewMerger(registryDir string, token func(context.Context, string, projects.Remote) ([]byte, *Error), gh *GitHub, log *slog.Logger) *Merger {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -466,7 +466,7 @@ func (m *Merger) look(ctx context.Context, req MergeRequest, room int) (*looked,
 	if e.Merge != nil && e.Merge.State == markMerged && head != "" && e.Merge.Head == head {
 		return nil, WordMergeAlreadyMerged
 	}
-	tk, terr := m.token(ctx, req.Remote)
+	tk, terr := m.token(ctx, req.Project, req.Remote)
 	if terr != nil || len(tk) == 0 {
 		return nil, WordMergeCredentialReject
 	}
