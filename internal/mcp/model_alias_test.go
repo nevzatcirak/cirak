@@ -25,6 +25,7 @@ func anyStrings(v any) []string {
 func TestAPromptMayNameAClaudeAliasWhenNoListIsSet(t *testing.T) {
 	client, _, bridge, _ := integration(t, true)
 	f := enableClaude(t, bridge)
+	f.anyModel = true // only the MCP layer decides here
 	for i, c := range []struct{ asked, ran string }{{"opus", "opus"}, {"sonnet", "sonnet"}, {"haiku", "haiku"}, {"default", "claude-sonnet-5-5"}} {
 		claudeIdle(f)
 		key := "alias-key-0000" + string(rune('a'+i))
@@ -47,7 +48,7 @@ func TestAListThatIsSetStaysTheRuleForTheMcpLayerToo(t *testing.T) {
 	client, _, bridge, _ := integration(t, true)
 	f := enableClaude(t, bridge)
 	claudeS3Routing(bridge)
-	f.allowedModels = bridge.Routing.ClaudeModels
+	f.anyModel = true                                    // only the MCP layer decides here
 	for _, alias := range []string{"haiku", "default"} { // an alias that the list does not hold
 		if code := s2Code(t, client, PromptInput{SessionID: claudeGlobal, Prompt: "x", IdempotencyKey: "list-rule-" + alias, Model: alias}); code != "MODEL_NOT_ALLOWED" {
 			t.Errorf("%s with a list: %q", alias, code)

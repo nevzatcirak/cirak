@@ -43,6 +43,7 @@ type fakeClaude struct {
 	sendCalls       int // every call of Send, refused or not (MSG-1)
 	models          []string
 	allowedModels   []string
+	anyModel        bool // the fake accepts any model, so the MCP layer's own refusal is what a test sees (MODEL-PER-AGENT)
 	configuredModel string
 	sendCtxAdmitted *claudecode.Admitted // the chain the Send call's context carried (root admission)
 	lastJob         claudecode.JobLimits // the job limits the last Send call's context carried (RUN-LIMITS)
@@ -80,7 +81,8 @@ func (f *fakeClaude) Send(ctx context.Context, session, prompt, key, principal, 
 	if model == "" {
 		model = f.configuredModel
 	}
-	if len(f.allowedModels) > 0 {
+	if f.anyModel {
+	} else if len(f.allowedModels) > 0 {
 		if !containsString(f.allowedModels, model) {
 			return execution.Execution{}, false, execution.Fail("MODEL_NOT_ALLOWED", "model is not in harness.claude.models")
 		}
