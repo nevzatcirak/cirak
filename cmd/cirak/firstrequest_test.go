@@ -1,0 +1,87 @@
+package main
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/dashboard"
+)
+
+func TestTheFirstRequestIsTheFirstLineMaskedCleanAndCutAtAWord(t *testing.T) {
+	red := dashboard.DefaultRedactor()
+	long := strings.Repeat("word ", 60) // 300 characters
+	for name, c := range map[string]struct{ in, want string }{
+		"a plain line":                   {"Fix the sign-in page", "Fix the sign-in page"},
+		"the first line only":            {"Fix the sign-in page\nand then the footer", "Fix the sign-in page"},
+		"blank lines first":              {"\n\n  \nFix it\nmore", "Fix it"},
+		"controls and tabs made spaces":  {"Fix\x01the\tsign-in\x1b[0m page", "Fix the sign-in [0m page"},
+		"a secret is masked":             {"Use ghp_abcdefghijklmnopqrstuvwxyz0123 to push", "Use [redacted] to push"},
+		"a bearer token is masked":       {"curl -H 'Authorization: Bearer abcdef0123456789' x", "curl -H '[redacted] x"},
+		"nothing but blanks":             {" \n\t\n", ""},
+		"nothing":                        {"", ""},
+		"invalid UTF-8 is dropped":       {"Fix\xff it", "Fix it"},
+		"a long line is cut at a word":   {long, strings.TrimSpace(strings.Repeat("word ", 40)) + "…"},
+		"one very long word is cut hard": {strings.Repeat("x", 300), strings.Repeat("x", 199) + "…"},
+	} {
+		got := firstRequestText(c.in, red)
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+		if n := len([]rune(got)); n > maxFirstRequest {
+			t.Errorf("%s: %d characters", name, n)
+		}
+	}
+}
+
+func TestASessionDirectoryNamesItsAgentOnlyInTheShapeOfAProjectWorkspace(t *testing.T) {
+	f := firstRequests{store: k8sSeedStore(t), state: "/var/cirak/state"}
+	for dir, want := range map[string]string{
+		"/var/cirak/state/" + k8sWS + "/work/popper":          "popper",
+		"/var/cirak/state/" + k8sWS + "/work/popper/sub/dir":  "popper",
+		"/var/cirak/state/" + k8sWS + "/work/popper/../kindi": "kindi",
+	} {
+		if _, a, ok := f.agentOf(dir); !ok || a != want {
+			t.Errorf("%s: %q %v", dir, a, ok)
+		}
+	}
+	for _, dir := range []string{
+		"/var/cirak/state/" + k8sWS + "/work",          // layout 1: the one agent is work/ itself
+		"/var/cirak/state/" + k8sWS + "/claude/popper", // not the work tree
+		"/var/cirak/state/nope/work/popper",            // not a workspace ID
+		"/var/cirak/state/" + k8sWS + "/work/Bad Name", // not an agent name
+		"/var/cirak/state/" + k8sWS + "/work/..",       // a link out
+		"/srv/proj", "/var/cirak/other/" + k8sWS + "/work/popper", "", "relative/work/popper",
+	} {
+		if id, a, ok := f.agentOf(dir); ok {
+			t.Errorf("%q named %s/%s", dir, id, a)
+		}
+	}
+	if _, _, ok := (firstRequests{state: "/s"}).agentOf("/s/" + k8sWS + "/work/popper"); ok {
+		t.Error("no store: named an agent")
+	}
+}
+
+// the sink keeps the first prompt of an agent once; the second prompt, another agent's and a directory of no agent change nothing else
+func TestTheSinkKeepsTheFirstRequestOfAnAgentOnceInItsWorkspaceRecord(t *testing.T) {
+	st := k8sSeedStore(t)
+	state := t.TempDir()
+	f := firstRequests{store: st, state: state, red: dashboard.DefaultRedactor()}
+	ctx := context.Background()
+	dir := filepath.Join(state, k8sWS, "work", "popper")
+	f.RecordFirstRequest(ctx, dir, "Test the sign-in page\nwith care")
+	f.RecordFirstRequest(ctx, dir, "A later prompt")
+	f.RecordFirstRequest(ctx, filepath.Join(state, k8sWS, "work", "kindi"), "Fix the footer")
+	f.RecordFirstRequest(ctx, filepath.Join(state, k8sWS, "work"), "layout one: nobody's")
+	f.RecordFirstRequest(ctx, "/srv/proj", "no workspace")
+	f.RecordFirstRequest(ctx, filepath.Join(state, k8sWS, "work", "curie"), "   \n  ") // nothing to keep
+	recs, err := st.WorkspaceRecords()
+	if err != nil || len(recs) != 1 {
+		t.Fatal(err, recs)
+	}
+	got := recs[0].FirstRequests
+	if len(got) != 2 || got["popper"] != "Test the sign-in page" || got["kindi"] != "Fix the footer" {
+		t.Fatalf("first requests %v", got)
+	}
+}

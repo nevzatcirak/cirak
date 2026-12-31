@@ -1,0 +1,113 @@
+package main
+
+import (
+	"context"
+	"log"
+	"path/filepath"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/nevzatcirak/cirak/internal/dashboard"
+	"github.com/nevzatcirak/cirak/internal/mcp"
+	"github.com/nevzatcirak/cirak/internal/overlay"
+	"github.com/nevzatcirak/cirak/internal/workspace"
+	"github.com/nevzatcirak/cirak/internal/workspace/seed"
+)
+
+// maxFirstRequest is the most characters of the first request the record keeps (HOME-WORDS, #2884, D237 (3)); the overlay store refuses more.
+const maxFirstRequest = 200
+
+// firstRequestText is what is kept of the prompt a person gave an agent first: the first line that holds a word, with the control characters taken out, the masking of secrets the Bridge
+// already has applied to it, white space made single spaces and cut at a word to at most maxFirstRequest characters (the cut is marked by "…"). "" when nothing is left.
+func firstRequestText(prompt string, red *dashboard.Redactor) string {
+	if !utf8.ValidString(prompt) {
+		prompt = strings.ToValidUTF8(prompt, "")
+	}
+	for _, line := range strings.Split(prompt, "\n") {
+		line = strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return ' '
+			}
+			return r
+		}, line)
+		line = strings.Join(strings.Fields(line), " ")
+		if line == "" {
+			continue
+		}
+		if red != nil {
+			line, _ = red.Redact(line)
+		}
+		return cutFirstRequest(line)
+	}
+	return ""
+}
+
+// cutFirstRequest cuts a line at a word so that the line and its mark are at most maxFirstRequest characters.
+func cutFirstRequest(s string) string {
+	r := []rune(s)
+	if len(r) <= maxFirstRequest {
+		return s
+	}
+	cut := maxFirstRequest - 1
+	for cut > 0 && !unicode.IsSpace(r[cut]) {
+		cut--
+	}
+	if cut < maxFirstRequest/2 { // a word longer than half the room is cut where it stands
+		cut = maxFirstRequest - 1
+	}
+	return strings.TrimSpace(string(r[:cut])) + "…"
+}
+
+// firstRequests is the mcp.FirstRequestSink over the overlay store: the directory of a Claude session of an agent is <state>/<workspace id>/work/<agent>[/…] (layout 2), and the first
+// request is kept in that workspace's record under that agent, once. A directory of any other shape (a root of a templated lifecycle path, a layout 1 workspace whose one agent is work/ itself)
+// keeps nothing. Nothing is logged with the text.
+type firstRequests struct {
+	store *overlay.Store
+	state string
+	red   *dashboard.Redactor
+}
+
+func (f firstRequests) RecordFirstRequest(ctx context.Context, dir, prompt string) {
+	id, agent, ok := f.agentOf(dir)
+	if !ok {
+		return
+	}
+	text := firstRequestText(prompt, f.red)
+	if text == "" {
+		return
+	}
+	if _, err := f.store.RecordFirstRequest(ctx, id, agent, text); err != nil {
+		log.Printf("first request: %s/%s not kept: %v", id, agent, err)
+	}
+}
+
+// agentOf is the workspace ID and the agent a session directory names, "" and false for any other directory.
+func (f firstRequests) agentOf(dir string) (string, string, bool) {
+	if f.state == "" || f.store == nil {
+		return "", "", false
+	}
+	rel, err := filepath.Rel(f.state, filepath.Clean(dir))
+	if err != nil {
+		return "", "", false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) < 3 || parts[1] != "work" || !workspace.ValidID(parts[0]) || !seed.ValidAgent(parts[2]) {
+		return "", "", false
+	}
+	return parts[0], parts[2], true
+}
+
+var _ mcp.FirstRequestSink = firstRequests{}
+
+// wireFirstRequests keeps the first request of an agent in the record of its workspace (HOME-WORDS). Only a Bridge with a workspace runtime has such a record.
+func wireFirstRequests(s *mcp.Server, wsrt *workspaceRuntime, env func(string) string) {
+	if s == nil || wsrt == nil || wsrt.store == nil || wsrt.state == "" {
+		return
+	}
+	red, err := dashboard.RedactorFromEnv(env)
+	if err != nil {
+		red = dashboard.DefaultRedactor() // the dashboard's own start refuses a bad value; the shipped list still masks here
+	}
+	s.FirstRequests = firstRequests{store: wsrt.store, state: wsrt.state, red: red}
+}

@@ -372,10 +372,18 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	if record != nil {
 		record.replay = replay
 	}
+	if e == nil && !replay && s.FirstRequests != nil {
+		s.FirstRequests.RecordFirstRequest(ctx, sess.Root, a.Prompt) // HOME-WORDS: the prompt as typed (never the preamble), once the session accepted it; the sink writes once
+	}
 	if e == nil {
 		x.Limits = s.sessionLimits(s.sessionRights(sess.Root))
 	}
 	return x, e
+}
+
+// FirstRequestSink is where the first request of an agent is kept (HOME-WORDS, #2884). It is told after the fact, never decides anything and cannot refuse a prompt: a sink that fails keeps nothing.
+type FirstRequestSink interface {
+	RecordFirstRequest(ctx context.Context, dir, prompt string)
 }
 
 // resolveClaudeModel applies the ADR-030 section 3.1 allowlist/default to a Claude prompt.

@@ -325,6 +325,7 @@ func main() {
 	pw.apply(mcpServer, projectSessionsEnabled(env, pw), claudeRootCheck(env, nil, claude != nil, policy, cfgLoaded.path))
 	// ADR-044 P2: the owner of a project and of a workspace is read from its record
 	wireOwners(mcpServer, pw, wsrt)
+	wireFirstRequests(mcpServer, wsrt, env)                                                  // HOME-WORDS: the first request of an agent is kept in its workspace's record
 	if err := wirePublish(env, os.Getuid(), mcpServer, pw, wsrt, cfg.readOnly); err != nil { // ADR-022 A3 PUB-1: publish_branch, off by default
 		log.Fatal(err)
 	}
