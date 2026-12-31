@@ -50,7 +50,8 @@ func TestTheHeaderShowsTheNameAndOpensTheAccountPage(t *testing.T) {
 func TestTheAccountPageSaysWhoIsSignedInAndWhatTheyMay(t *testing.T) {
 	b := accountGet(t, quietHandler(), "ada")
 	for _, w := range []string{`<h1 id="h-main" class="agent-big">ada</h1>`, "Owner of this Cirak", `<span class="sname">Signed in as</span><span class="sval">ada</span>`, `<span class="sname">Through</span><span class="sval">Your proxy</span>`,
-		`<span class="sname">On</span><span class="sval">cirak.example.com</span>`, `<span class="sname">You may</span><span class="sval">See and change everything</span>`, `href="/settings"><span class="sname">Appearance`,
+		`<span class="sname">On</span><span class="sval">cirak.example.com</span>`, `<span class="sname">You may</span><span class="sval">See and change everything</span>`, `id="theme-pick"`, // the colours are changed on this page now (SETTINGS-FRAME, #2845)
+
 		"Your proxy signs you out."} {
 		if !strings.Contains(b, w) {
 			t.Errorf("account page lacks %q", w)

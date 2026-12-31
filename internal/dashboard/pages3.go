@@ -92,6 +92,12 @@ func (d *dash) decorate(ctx context.Context, p *page) {
 	p.TopLabel, p.Operator, p.TopBadge, p.Profiles, p.Workspaces, p.Projects, p.Signin = tb.TopLabel, tb.Operator, tb.TopBadge, tb.Profiles, tb.Workspaces, tb.Projects, tb.Signin
 	p.DiskBadge = tb.DiskBadge
 	p.Lang = tb.Lang
+	switch p.Active { // the audit and the health pages stand in the settings frame
+	case "audit":
+		p.Side = d.sideFor(ctx, tb.Lang, "/audit")
+	case "health":
+		p.Side = d.sideFor(ctx, tb.Lang, "/health")
+	}
 }
 
 // topBar is what the header of every page needs (task #1646): the one header template (siteHeader) reads these names, so the pages that are not the shell's
@@ -111,6 +117,8 @@ type topBar struct {
 	Projects bool
 	// Signin: the console's login is configured or its socket is set (LOGIN-L2b-page): the menu has a Sign-in item
 	Signin bool
+	// Side is the menu of the settings frame (SETTINGS-FRAME, task #2845); nil on a page that does not stand in it
+	Side *sideMenu
 	// Lang is the language of the page (LANG-1): the gate's choice from the cookie and Accept-Language, English where it sent none. Every template's <html lang> and every word of the frame read it.
 	Lang i18n.Lang
 }
@@ -130,6 +138,13 @@ func (d *dash) diskBadge() *topBadge {
 		}
 	}
 	return nil
+}
+
+// topBarIn is topBarFor for a page of the settings frame: current is the address of its row in the side menu ("" for none).
+func (d *dash) topBarIn(ctx context.Context, active, current string) topBar {
+	tb := d.topBarFor(ctx, active)
+	tb.Side = d.sideFor(ctx, tb.Lang, current)
+	return tb
 }
 
 func (d *dash) topBarFor(ctx context.Context, active string) topBar {

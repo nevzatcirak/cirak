@@ -72,17 +72,25 @@ func TestProfilePagesUseTheSharedHeader(t *testing.T) {
 	}
 }
 
+// topOf is the part of a page up to the end of its top bar: the main menu, without the side menu of the settings frame.
+func topOf(page string) string {
+	if i := strings.Index(page, "</header>"); i > 0 {
+		return page[:i]
+	}
+	return page
+}
+
 // The current item is marked on the profile pages (and only there: the two other pages have no item of their own).
 func TestProfilePagesMarkTheirItemAsCurrent(t *testing.T) {
 	pages := layoutPages(t, true)
 	place := `<li><a href="/settings" aria-current="page">Settings</a></li>` // the place (CONSOLE-S1) ...
 	for _, name := range []string{"profiles", "profile"} {
-		if !strings.Contains(pages[name], place) || strings.Count(pages[name], ` aria-current="page"`) != 1 { // the section row is gone: Settings is the one current item
+		if !strings.Contains(pages[name], place) || strings.Count(topOf(pages[name]), ` aria-current="page"`) != 1 { // the section row is gone: Settings is the one current item
 			t.Errorf("%s: Settings is not the one current item", name)
 		}
 	}
 	for _, name := range []string{"extensions", "worker-add"} {
-		if strings.Contains(pages[name], ` aria-current="page"`) {
+		if strings.Contains(topOf(pages[name]), ` aria-current="page"`) { // the top menu only: the side menu of the settings frame marks its own row (SETTINGS-FRAME, #2845)
 			t.Errorf("%s marks an item as current", name)
 		}
 	}
