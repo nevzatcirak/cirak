@@ -204,7 +204,7 @@ func healthRead(w string) bool {
 func (d *dash) settingsHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		v := settingsPage{Title: "Settings - Cirak", topBar: d.topBarFor(ctx, "settings")}
+		v := settingsPage{Title: "Settings - Cirak", topBar: d.topBarIn(ctx, "settings", "")}
 		if d.signin != nil {
 			val := "Could not be read just now"
 			if m, err := d.signin.LoginPage(ctx); err == nil {
@@ -295,7 +295,7 @@ var settingsTemplate = template.Must(template.New("settings").Funcs(langFuncs).P
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Settings</h1>
 {{with .Login}}<div class="soon" role="status"><h2>{{.Title}}</h2><p>{{.Text}}</p><p><a href="{{.Href}}">Renew the login</a></p></div>
@@ -308,7 +308,7 @@ var settingsTemplate = template.Must(template.New("settings").Funcs(langFuncs).P
 {{end}}{{end}}</li>
 {{end}}</ul>
 </section>
-</main>
+</main>` + sideClose + `
 </body>
 </html>
 `))

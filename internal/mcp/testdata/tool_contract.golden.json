@@ -985,6 +985,12 @@
                 "cost_usd_reported": {
                   "type": "number"
                 },
+                "cost_usd_run": {
+                  "type": [
+                    "null",
+                    "number"
+                  ]
+                },
                 "ended_at": {
                   "type": [
                     "null",
@@ -1286,6 +1292,38 @@
                     "string"
                   ]
                 },
+                "record": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "ended_by": {
+                      "type": "string"
+                    },
+                    "missing": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "null",
+                        "array"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "source",
+                    "note",
+                    "missing"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
+                },
                 "retry_attempt_since": {
                   "type": [
                     "null",
@@ -1471,6 +1509,12 @@
                   "properties": {
                     "cost_usd_reported": {
                       "type": "number"
+                    },
+                    "cost_usd_run": {
+                      "type": [
+                        "null",
+                        "number"
+                      ]
                     },
                     "tokens": {
                       "additionalProperties": false,
@@ -1771,6 +1815,12 @@
             "cost_usd_reported": {
               "type": "number"
             },
+            "cost_usd_run": {
+              "type": [
+                "null",
+                "number"
+              ]
+            },
             "ended_at": {
               "type": [
                 "null",
@@ -2070,6 +2120,38 @@
               "type": [
                 "null",
                 "string"
+              ]
+            },
+            "record": {
+              "additionalProperties": false,
+              "properties": {
+                "ended_by": {
+                  "type": "string"
+                },
+                "missing": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "note": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source",
+                "note",
+                "missing"
+              ],
+              "type": [
+                "null",
+                "object"
               ]
             },
             "retry_attempt_since": {
@@ -3034,6 +3116,12 @@
             "cost_usd_reported": {
               "type": "number"
             },
+            "cost_usd_run": {
+              "type": [
+                "null",
+                "number"
+              ]
+            },
             "ended_at": {
               "type": [
                 "null",
@@ -3333,6 +3421,38 @@
               "type": [
                 "null",
                 "string"
+              ]
+            },
+            "record": {
+              "additionalProperties": false,
+              "properties": {
+                "ended_by": {
+                  "type": "string"
+                },
+                "missing": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "note": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source",
+                "note",
+                "missing"
+              ],
+              "type": [
+                "null",
+                "object"
               ]
             },
             "retry_attempt_since": {
@@ -5152,6 +5272,12 @@
             "cost_usd_reported": {
               "type": "number"
             },
+            "cost_usd_run": {
+              "type": [
+                "null",
+                "number"
+              ]
+            },
             "ended_at": {
               "type": [
                 "null",
@@ -5453,6 +5579,38 @@
                 "string"
               ]
             },
+            "record": {
+              "additionalProperties": false,
+              "properties": {
+                "ended_by": {
+                  "type": "string"
+                },
+                "missing": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "note": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source",
+                "note",
+                "missing"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
             "retry_attempt_since": {
               "type": [
                 "null",
@@ -5711,6 +5869,12 @@
                 },
                 "cost_usd_reported": {
                   "type": "number"
+                },
+                "cost_usd_run": {
+                  "type": [
+                    "null",
+                    "number"
+                  ]
                 },
                 "ended_at": {
                   "type": [
@@ -6011,6 +6175,38 @@
                   "type": [
                     "null",
                     "string"
+                  ]
+                },
+                "record": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "ended_by": {
+                      "type": "string"
+                    },
+                    "missing": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "null",
+                        "array"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "source",
+                    "note",
+                    "missing"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
                   ]
                 },
                 "retry_attempt_since": {

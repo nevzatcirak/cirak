@@ -94,7 +94,7 @@ var workerAddTemplate = template.Must(template.New("wadd").Funcs(langFuncs).Pars
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Add a worker</h1>
 <div class="card">
@@ -128,7 +128,7 @@ var workerAddTemplate = template.Must(template.New("wadd").Funcs(langFuncs).Pars
 {{end}}{{end}}
 </div>
 </section>
-</main>
+</main>` + sideClose + `
 <script src="/` + scriptCore + `"></script>
 {{if .Enabled}}<script src="/` + scriptExtensions + `"></script>
 {{end}}</body>
@@ -138,7 +138,7 @@ var workerAddTemplate = template.Must(template.New("wadd").Funcs(langFuncs).Pars
 // workerAddHandler serves GET /workers/add and GET /workers/add/{name}.
 func (d *dash) workerAddHandler(name string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		v := workerAddView{Title: "Add a worker - Cirak", topBar: d.topBarFor(r.Context(), ""), GenericURL: genericTokenURL}
+		v := workerAddView{Title: "Add a worker - Cirak", topBar: d.topBarIn(r.Context(), "", workerAddPath), GenericURL: genericTokenURL}
 		status := http.StatusOK
 		if d.workerAdd == nil {
 			v.Note = "Adding a worker from the console is not enabled on this Bridge."

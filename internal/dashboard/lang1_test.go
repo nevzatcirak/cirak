@@ -325,11 +325,26 @@ func TestTheAccountPageOffersTheLanguageChoiceAsAPlainForm(t *testing.T) {
 
 // LANG-1c: "N more are ready" (HOME-FIT-2, A's P3-2) is a catalogue text with a count, in both languages, and the page says what the catalogue says.
 func TestTheCountOfMoreReadyAgentsIsACatalogueText(t *testing.T) {
-	if got := i18n.EN.T("home.ready.more", 2); got != "2 more are ready." {
+	if got := i18n.EN.N("home.ready.more", 2); got != "2 more are ready." {
 		t.Errorf("en: %q", got)
 	}
-	if got := i18n.TR.T("home.ready.more", 2); got != "2 tane daha hazır." {
+	if got := i18n.TR.N("home.ready.more", 2); got != "2 tane daha hazır." {
 		t.Errorf("tr: %q", got)
+	}
+	// RC29-EYES (#2813) item 2: one and many
+	for _, c := range []struct {
+		l    i18n.Lang
+		key  string
+		n    int
+		want string
+	}{
+		{i18n.EN, "home.ready.more", 1, "1 more is ready."}, {i18n.EN, "home.ready.more", 0, "0 more are ready."}, {i18n.EN, "home.ready.more", 5, "5 more are ready."},
+		{i18n.EN, "home.more", 1, "1 more is not listed."}, {i18n.EN, "home.more", 4, "4 more are not listed."},
+		{i18n.TR, "home.ready.more", 1, "1 tane daha hazır."}, {i18n.TR, "home.more", 1, "1 tane daha listelenmedi."}, {i18n.TR, "home.more", 4, "4 tane daha listelenmedi."},
+	} {
+		if got := c.l.N(c.key, c.n); got != c.want {
+			t.Errorf("%s %s %d: %q, want %q", c.l, c.key, c.n, got, c.want)
+		}
 	}
 	if strings.Contains(homeTemplateSource(t), "more are ready") {
 		t.Error("the page template holds the English words of the count")

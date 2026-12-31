@@ -39,7 +39,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}{{if .Poll}} data-poll="{{.Poll}}"{{if .PollHarness}} data-harness="{{.PollHarness}}" data-session="{{.PollID}}" data-sig="{{.Sig}}"{{end}}{{end}}>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}{{if .Poll}} data-poll="{{.Poll}}"{{if .PollHarness}} data-harness="{{.PollHarness}}" data-session="{{.PollID}}" data-sig="{{.Sig}}"{{end}}{{end}}>
 <p class="banner" id="stale" role="status" hidden></p>
 {{if .ListPage}}<section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Sessions</h1>
@@ -421,7 +421,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 </div>
 </section>{{end}}
 {{if .SessionsFoot}}<p class="foot label" id="sessions-foot"><a href="/sessions">All sessions</a> <a href="/executions">Executions</a> <a href="/audit">Audit</a></p>
-{{end}}</main>
+{{end}}</main>` + sideClose + `
 {{range .Scripts}}<script src="{{.}}"></script>
 {{end}}</body>
 </html>

@@ -233,7 +233,7 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) 
 				var agents int
 				h.Last, h.Ready, h.ReadyMore, agents = d.homeQuiet(l, m, now)
 				if h.ReadyMore > 0 {
-					h.ReadyMoreText = l.T("home.ready.more", h.ReadyMore)
+					h.ReadyMoreText = l.N("home.ready.more", h.ReadyMore)
 				}
 				h.Quiet = true
 				h.Say = homeSay(l, m)
@@ -253,7 +253,7 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) 
 	h.Total = total
 	h.Heading = homeHeading(l, total) // the count is of everything that waits, not of what is listed
 	if total > len(h.Needs) {         // what is listed is h.Needs, requests to merge included (CONSOLE-FIT-4: with one request and one session it said "1 more are not listed")
-		h.More = l.T("home.more", total-len(h.Needs))
+		h.More = l.N("home.more", total-len(h.Needs))
 	}
 	return h
 }
@@ -311,7 +311,7 @@ func (d *dash) homeQuiet(l i18n.Lang, m ProjectPagesModel, now time.Time) (last,
 					continue
 				}
 				agents++
-				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Quiet: d.agentDid(a)}
+				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Quiet: d.agentDid(a, p.Name+", "+ws.Name)}
 				v.FaceSrc, v.Letter = agentFace(a.Name)
 				if !a.LastRun.IsZero() {
 					ev := v
@@ -351,19 +351,45 @@ func (d *dash) homeQuiet(l i18n.Lang, m ProjectPagesModel, now time.Time) (last,
 // agentDid is what an agent did, in a few words, for the second line of a row: the first sentence of its last answer (read from the host for a stopped workspace), else its job from Chat;
 // "" when neither is known. The answer goes through the same cleaning and redaction as the agent's own page (control characters and overrides out, secret-looking values and the operator's extra words hidden)
 // BEFORE the sentence is cut, so a secret cannot be cut in two and slip through.
-func (d *dash) agentDid(a ProjectAgentRow) string {
+func (d *dash) agentDid(a ProjectAgentRow, job string) string {
+	sawPath := false // RC29-EYES (#2813) item 3: a line that is a path ("/work/shannon") says nothing of the job; it is never shown, the job's name ("cirak, main") stands in its place
 	if a.Last != nil {
 		t, _ := d.transcriptText(a.Last.Answer, 4*agentAnswerRunes)
 		for _, l := range strings.Split(t, "\n") {
 			if l = strings.TrimLeft(strings.TrimSpace(l), "#*->` "); l != "" {
+				if pathLike(l) {
+					sawPath = true
+					continue
+				}
 				return capText(firstSentence(l), 80)
 			}
 		}
 	}
 	if t := cleanJobTitle(a.Title); t != "" {
-		return t
+		if !pathLike(t) {
+			return t
+		}
+		sawPath = true
+	}
+	if sawPath && job != "" {
+		return job
 	}
 	return kindWord(a.Name)
+}
+
+// pathLike is a text that is one file path and nothing else: one word that starts at a root (/, ~/, ./, ../, a drive letter). A sentence that holds a path is not one.
+func pathLike(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.ContainsAny(s, " \t") { // a sentence is no path, even one that starts with a name of a folder
+		return false
+	}
+	switch {
+	case strings.HasPrefix(s, "/"), strings.HasPrefix(s, "~/"), strings.HasPrefix(s, "./"), strings.HasPrefix(s, "../"):
+		return true
+	case len(s) >= 3 && s[1] == ':' && (s[2] == '\\' || s[2] == '/') && (s[0]|0x20 >= 'a' && s[0]|0x20 <= 'z'):
+		return true
+	}
+	return false
 }
 
 // abbreviations end in a full stop without ending a sentence.

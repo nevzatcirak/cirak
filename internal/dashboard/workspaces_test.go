@@ -327,7 +327,7 @@ func TestEveryReasonAStartOrADeleteCanAnswerHasASentence(t *testing.T) {
 }
 
 func TestTheWorkspacePagesKeepTheCSSUnderItsCapAndFitAPhone(t *testing.T) {
-	if n := len(v3CSS(t)); n > 56*1024 { // PUBLISH-PAGE-2 (#2748): 48 -> 50 KiB; HOME-ACCOUNT (task #2659): 46 -> 48 KiB, the name and initials in the header, the account page and the Chat sentence (about 1 KiB) on top of the machine pages; // CONSOLE-FIT-8 (D194, task #2579): 40 -> 44 KiB; FIX-2578 (task #2587): 44 -> 46 KiB, the machine pages (about 1.5 KiB) on top of main, which had 0.7 KiB left
+	if n := len(v3CSS(t)); n > 56*1024 { // SETTINGS-FRAME (#2845) 50 -> 52 KiB and PHONE-BAR (#2867) 52 -> 56 KiB together: PUBLISH-PAGE-2 (#2748): 48 -> 50 KiB; HOME-ACCOUNT (task #2659): 46 -> 48 KiB, the name and initials in the header, the account page and the Chat sentence (about 1 KiB) on top of the machine pages; // CONSOLE-FIT-8 (D194, task #2579): 40 -> 44 KiB; FIX-2578 (task #2587): 44 -> 46 KiB, the machine pages (about 1.5 KiB) on top of main, which had 0.7 KiB left
 		t.Errorf("dashboard.css is %d bytes, over the 56 KiB cap (D104)", n)
 	}
 	css := v3CSS(t)

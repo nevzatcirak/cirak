@@ -340,7 +340,7 @@ func (d *dash) workspacesHandler(one bool) http.Handler {
 				return
 			}
 		}
-		v := wsPage{Title: "Workspaces - Cirak", topBar: d.topBarFor(r.Context(), "workspaces")}
+		v := wsPage{Title: "Workspaces - Cirak", topBar: d.topBarIn(r.Context(), "workspaces", workspacesRoute)}
 		status := http.StatusOK
 		m, err := d.workspaces.Workspaces(r.Context())
 		if err != nil {
@@ -452,7 +452,7 @@ var workspacesTemplate = template.Must(template.Must(template.New("ws").Funcs(la
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 {{if .Note}}<h1 id="h-main">Workspaces</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
@@ -538,7 +538,7 @@ var workspacesTemplate = template.Must(template.Must(template.New("ws").Funcs(la
 {{end}}{{with .NoProject}}<details class="wsg"><summary>{{.Count}}</summary>
 {{template "wslist" .Rows}}</details>
 {{end}}{{if .More}}<p class="label">{{.MoreText}}</p>{{end}}{{end}}</section>
-</main>
+</main>` + sideClose + `
 {{if .One}}{{if .One.Script}}<script src="/` + scriptWorkspaces + `"></script>
 {{end}}{{end}}{{if .Script}}<script src="/` + scriptWsActions + `"></script>
 {{end}}</body>

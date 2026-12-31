@@ -173,7 +173,7 @@ func (d *dash) machinesHandler(one bool) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		v := machinesPage{Title: "Machines - Cirak", topBar: d.topBarFor(r.Context(), "machines"), One: one}
+		v := machinesPage{Title: "Machines - Cirak", topBar: d.topBarIn(r.Context(), "machines", machinesRoute), One: one}
 		status := http.StatusOK
 		if one {
 			id := strings.TrimPrefix(r.URL.Path, machinesPrefix)
@@ -269,7 +269,7 @@ var machinesTemplate = template.Must(template.New("machines").Funcs(langFuncs).P
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap machines"{{with .ContentEN}} lang="{{.}}"{{end}}>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap machines"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 {{if .One}}<p class="back"><a href="/machines">Machines</a></p>
 <h1 id="h-main">{{.Name}}</h1>
@@ -293,7 +293,7 @@ var machinesTemplate = template.Must(template.New("machines").Funcs(langFuncs).P
 {{end}}</tbody></table></div>
 <p class="label">A removed machine can come back: it asks again, and works after your yes. Files that were not published stay on that computer until its owner deletes them.</p>
 {{end}}{{end}}</section>
-</main>
+</main>` + sideClose + `
 </body>
 </html>
 `))
