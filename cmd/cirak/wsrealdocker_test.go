@@ -1210,7 +1210,7 @@ func TestRealDockerAWorkspaceSurvivesAnUpgradeOfTheParts(t *testing.T) {
 	if !strings.Contains(m, "/opt/cirak="+newApps+"\n") || strings.Contains(m, oldApps) {
 		t.Errorf("the parts of the re-made container:\n%s", m)
 	}
-	if got := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", `{{index .Config.Labels "`+docker.LabelBody+`"}}`, name)); got != "2" {
+	if got := strings.TrimSpace(dockerCLI(t, "", "inspect", "-f", `{{index .Config.Labels "`+docker.LabelBody+`"}}`, name)); got != "3" {
 		t.Errorf("the body label of the re-made container: %q", got)
 	}
 	if swapAccounted { // the re-made container has the swap of a create: the memory itself

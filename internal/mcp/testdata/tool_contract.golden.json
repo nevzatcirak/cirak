@@ -1189,6 +1189,24 @@
                     "string"
                   ]
                 },
+                "out_of_memory": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "limit_mib": {
+                      "type": "integer"
+                    },
+                    "sentence": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "sentence"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
+                },
                 "pending_permission": {
                   "additionalProperties": false,
                   "properties": {
@@ -2017,6 +2035,24 @@
               "type": [
                 "null",
                 "string"
+              ]
+            },
+            "out_of_memory": {
+              "additionalProperties": false,
+              "properties": {
+                "limit_mib": {
+                  "type": "integer"
+                },
+                "sentence": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sentence"
+              ],
+              "type": [
+                "null",
+                "object"
               ]
             },
             "pending_permission": {
@@ -3318,6 +3354,24 @@
               "type": [
                 "null",
                 "string"
+              ]
+            },
+            "out_of_memory": {
+              "additionalProperties": false,
+              "properties": {
+                "limit_mib": {
+                  "type": "integer"
+                },
+                "sentence": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sentence"
+              ],
+              "type": [
+                "null",
+                "object"
               ]
             },
             "pending_permission": {
@@ -5726,6 +5780,24 @@
                 "string"
               ]
             },
+            "out_of_memory": {
+              "additionalProperties": false,
+              "properties": {
+                "limit_mib": {
+                  "type": "integer"
+                },
+                "sentence": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sentence"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
             "pending_permission": {
               "additionalProperties": false,
               "properties": {
@@ -6322,6 +6394,24 @@
                   "type": [
                     "null",
                     "string"
+                  ]
+                },
+                "out_of_memory": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "limit_mib": {
+                      "type": "integer"
+                    },
+                    "sentence": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "sentence"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
                   ]
                 },
                 "pending_permission": {

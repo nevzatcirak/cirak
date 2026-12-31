@@ -19,13 +19,14 @@ func fullFrameOptions() Options {
 	m.Publish.OperatorOn = true
 	f, _ := archivesRig()
 	return Options{
-		Projects:  fakeProjectPages{m: m},
-		Profiles:  &fakeProfiles{model: ProfilesModel{Profiles: []ProfileRow{{Name: "claude"}}}},
-		Signin:    fakeSignin{inMenu: true, m: LoginPageModel{SignIn: true, Issuer: "login.example.org", State: "on", Mode: "both"}},
-		WorkerAdd: &fakeAdd{},
-		Machines:  machinesFixture(),
-		Archives:  f,
-		Audit:     &fakeAudit{entries: sampleAudit()},
+		Projects:     fakeProjectPages{m: m},
+		Profiles:     &fakeProfiles{model: ProfilesModel{Profiles: []ProfileRow{{Name: "claude"}}}},
+		Signin:       fakeSignin{inMenu: true, m: LoginPageModel{SignIn: true, Issuer: "login.example.org", State: "on", Mode: "both"}},
+		WorkerAdd:    &fakeAdd{},
+		Machines:     machinesFixture(),
+		Archives:     f,
+		Audit:        &fakeAudit{entries: sampleAudit()},
+		SettingsList: fakeSettingsList{[]SettingsRow{{Key: "liveness.tool_long_s", Value: "600", Source: "default", State: "changeable", Kind: "int"}}},
 	}
 }
 
@@ -45,7 +46,7 @@ func TestEverySettingsPageStandsInTheFrameAndMarksItsOwnRow(t *testing.T) {
 	h := frameRig(fullFrameOptions())
 	for path, row := range map[string]string{
 		"/account": "/account", "/audit": "/audit", "/profiles": "/profiles", "/workers/add": "/workers/add", "/settings/publishing": "/settings/publishing",
-		"/machines": "/machines", "/signin": "/signin", "/archived": "/archived", "/settings": "",
+		"/machines": "/machines", "/signin": "/signin", "/archived": "/archived", "/settings": "", "/settings/keys": "/settings/keys",
 	} {
 		page := getAs(t, h, path, "ada")
 		nav, hrefs := sideOf(page)
@@ -74,7 +75,7 @@ func TestEverySettingsPageStandsInTheFrameAndMarksItsOwnRow(t *testing.T) {
 
 func TestTheMenuHoldsOnlyPagesThatExistInTheWordsOfTheGroupsAndTheirOrder(t *testing.T) {
 	_, hrefs := sideOf(getAs(t, frameRig(fullFrameOptions()), "/account", "ada"))
-	want := []string{"/account", "/audit", "/profiles", "/workers/add", "/settings/publishing", "/machines", "/signin", "/archived"}
+	want := []string{"/account", "/audit", "/profiles", "/workers/add", "/settings/publishing", "/machines", "/signin", "/settings/keys", "/archived"}
 	if strings.Join(hrefs, " ") != strings.Join(want, " ") {
 		t.Errorf("the menu\n got  %v\n want %v (no /workspaces: no docker provider here; no /health: the source reads nothing)", hrefs, want)
 	}
@@ -132,7 +133,7 @@ func TestTheMenuLeavesOutWhatThePersonMayNotOpen(t *testing.T) {
 	withPersonOf(t)
 	h := frameRig(fullFrameOptions())
 	// the owner's menu is whole; a person with no right to the pages has only what the gate lets them open
-	if _, hrefs := sideOf(getAs(t, h, "/account", "owner")); len(hrefs) != 8 {
+	if _, hrefs := sideOf(getAs(t, h, "/account", "owner")); len(hrefs) != 9 {
 		t.Errorf("the owner's menu: %v", hrefs)
 	}
 	if _, hrefs := sideOf(getAs(t, h, "/account", "bob")); strings.Join(hrefs, " ") != "/signin" { // the sign-in page is open to everybody (access.OpenRoutes): the one row bob may use

@@ -101,6 +101,16 @@ func TestTheOutOfMemorySentence(t *testing.T) {
 	}
 }
 
+// OUT-OF-MEMORY (task #2753): the note of a run in whose window a process of the workspace was ended for memory: the limit in GB when it is whole ones, and the way to it.
+func TestTheMemoryKilledNote(t *testing.T) {
+	for mib, want := range map[int]string{2048: "It ran out of memory (2 GB): ", 1536: "It ran out of memory (1536 MiB): ", 0: "It ran out of memory: "} {
+		s := MemoryKilled(mib)
+		if !strings.HasPrefix(s, want) || !strings.Contains(s, "the kernel ended a process") || !strings.Contains(s, "raise the project's memory") || strings.Contains(s, "137") {
+			t.Errorf("%d: %q", mib, s)
+		}
+	}
+}
+
 // ROOM (D222, task #2759): the count refusal says it is the server's limit, not the project's own number, and where each is changed.
 func TestTheCountRefusalSaysItIsTheServersLimitNotTheProjects(t *testing.T) {
 	got := Sentence("workspace_quota", &Detail{Quota: QuotaCount, Count: 8, Max: 8})

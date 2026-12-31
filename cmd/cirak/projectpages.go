@@ -18,7 +18,9 @@ import (
 // nothing (the form's POST goes through the gate to the projects socket, where projectLimitsCheck decides).
 
 type projectPages struct {
-	reg      interface{ List() []projects.Entry }
+	reg interface{ List() []projects.Entry }
+	// work (LIMITS-IN-CONSOLE, D228) says how long agents work for the whole Cirak: the common value the console set and what a run has when none is set; nil: the Bridge does not say.
+	work     func() *dashboard.WorkPage
 	tpls     *workspace.Templates
 	template string // workspace.default_template
 	hostMiB  int
@@ -61,6 +63,7 @@ func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspa
 		p.lines, p.allow = publish.NewLinesReader(pw.cfg.RegistryDir, publish.MergeTokenReader(func() publish.Config { return cfg }), publish.NewGitHub()), pw.cfg.RemoteAllow
 	}
 	p.cleanup = pw.cleanup
+	p.work = workPageOf(env, pw.reg)
 	p.archiveOn = agentArchiveOn(env, rt)
 	p.removeOn = removeOnFor(env(console.EnvProjectsSocket) != "", pw)
 	if u := useReaderOf(rt.Provider()); u != nil && rt.Registry() != nil {
@@ -153,6 +156,9 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 	if p.readKey != nil {
 		m.ReadKey = p.readKey()
 	}
+	if p.work != nil {
+		m.Work = p.work()
+	}
 	if t, ok := p.tpls.Lookup(p.template); ok && p.template != "" {
 		tpl, m.Template = t, p.template
 	}
@@ -163,6 +169,7 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 		ceils := [6]int{ceil.MemoryMiB, ceil.CPUs, ceil.PIDs, ceil.DiskGiB, projects.MaxLimitRuns, projects.MaxLimitWorkspaces}
 		set := [6]bool{}
 		if l := e.Limits; l != nil {
+			row.Work = dashboard.ProjectWork{Steps: l.MaxSteps, Hours: l.MaxHours}
 			for i, v := range [6]int{l.MemoryMiB, l.CPUs, l.PIDs, l.DiskGiB, l.MaxRuns, l.MaxWorkspaces} {
 				if v > 0 {
 					vals[i], set[i] = v, true
@@ -341,6 +348,26 @@ func readKeyPage(pw *projectsWiring, socket bool) func() *dashboard.ReadKeyPage 
 		st := pw.cloneKeyView.Status()
 		return &dashboard.ReadKeyPage{Set: st.Set, Expires: st.Expires, Expired: st.Expired, Unusable: st.Unusable, FormOn: socket && pw.cloneKey != nil}
 	}
+}
+
+// workPageOf is the read of how long agents work (LIMITS-IN-CONSOLE): the registry's common value, and the value a run has when none is set (the configured limits, else 300 steps and 3 hours).
+func workPageOf(env func(string) string, reg interface{ Common() projects.WorkLimits }) func() *dashboard.WorkPage {
+	if reg == nil {
+		return nil
+	}
+	steps, hours := builtWork(env)
+	return func() *dashboard.WorkPage {
+		c := reg.Common()
+		return &dashboard.WorkPage{Steps: c.Steps, Hours: c.Hours, BuiltSteps: steps, BuiltHours: hours}
+	}
+}
+
+// builtWork is how long a run that works has when the console set nothing: the same resolution the runner is configured with (setWorkLimits), hours rounded up for the page.
+func builtWork(env func(string) string) (steps, hours int) {
+	turns, runMax, _ := claudeLimits(env)
+	wTurns, wRun, _, _, _ := claudeWorkerLimits(env)
+	t, r, _ := containerWorkLimits(turns, runMax, wTurns, wRun, "")
+	return t, int((r + time.Hour - 1) / time.Hour)
 }
 
 // ProjectWorkspacesOf implements dashboard.ProjectRowsSource (FIX-2859): the workspaces and agents of the named projects in one call. The registry is listed once, only to know which names are

@@ -32,12 +32,15 @@ const (
 	routeLimits = "/projects/{name}/limits"
 	// routeRemove (PROJECT-REMOVE, D219 (8)) takes one project off the list: the owner's, from the console, never Chat's.
 	routeRemove = "/projects/{name}/remove"
+	// routeWorkLimits (LIMITS-IN-CONSOLE, D228) sets how long agents work for every project that has no value of its own: the owner's, from the console, never Chat's.
+	routeWorkLimits = "/work-limits"
 
-	eventRegister = "project_register"
-	eventOnboard  = "project_onboard"
-	eventLimits   = "project_limits"
-	eventRemove   = "project_remove"
-	eventOther    = "project_console"
+	eventRegister   = "project_register"
+	eventOnboard    = "project_onboard"
+	eventLimits     = "project_limits"
+	eventRemove     = "project_remove"
+	eventWorkLimits = "work_limits"
+	eventOther      = "project_console"
 
 	// consoleRecordMax bounds the register idempotency records (in memory, like the onboarding service's: a restart forgets them).
 	consoleRecordMax = 1024
@@ -45,7 +48,7 @@ const (
 
 // ConsoleTemplates lists the route templates the handler serves, in a fixed order.
 func ConsoleTemplates() []string {
-	return append([]string{routeRegister, routeOnboard, routeLimits, routePublishToken, routePublishSwitch, routePublishProj, routePublishForget, routePublishMerge, routeCloneKey, routeRemove, routePublishKey}, RequestTemplates()...)
+	return append([]string{routeRegister, routeOnboard, routeLimits, routePublishToken, routePublishSwitch, routePublishProj, routePublishForget, routePublishMerge, routeCloneKey, routeRemove, routePublishKey, routeWorkLimits}, RequestTemplates()...)
 }
 
 // ConsoleAudit is one audit record of the projects socket (ADR-033 section 2): event project_register or project_onboard, the operator login the gate
@@ -179,6 +182,9 @@ func match(p string) (matched, bool) {
 	if p == routeCloneKey {
 		return matched{route: routeCloneKey, event: eventCloneKey}, true
 	}
+	if p == routeWorkLimits {
+		return matched{route: routeWorkLimits, event: eventWorkLimits}, true
+	}
 	if p == routePublishToken {
 		return matched{route: routePublishToken, event: eventPublishToken}, true
 	}
@@ -260,6 +266,10 @@ func (h *consoleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if m.event == eventRequestDecide {
 		h.decideRequest(r.Context(), w, a, m, raw)
+		return
+	}
+	if m.route == routeWorkLimits {
+		h.setWorkLimits(w, a, raw)
 		return
 	}
 	if m.route == routeRemove {

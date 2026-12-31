@@ -61,6 +61,8 @@ type Entry struct {
 type fileBody struct {
 	V       int     `json:"v"`
 	Entries []Entry `json:"entries"`
+	// Common (LIMITS-IN-CONSOLE, D228) is how long agents work in every project that has no value of its own; absent in a file that never had it (the old bytes read as before).
+	Common *WorkLimits `json:"common,omitempty"`
 }
 
 // Registry is the Bridge-owned registry file (ADR-033 section 3): 0600, written atomically (a temp file created with O_EXCL, synced, renamed, the
@@ -77,6 +79,7 @@ type Registry struct {
 	mu       sync.RWMutex
 	root     *os.Root
 	entries  map[string]Entry
+	common   WorkLimits // LIMITS-IN-CONSOLE: the common value of how long agents work; the zero value is "the built-in default"
 	warnings []string
 	// first holds the ADR-033 S4 first-execution flags (instructions.go), in their own file so the registry file keeps its shape; firstOK is false
 	// when that file could not be loaded, and then no flag is recorded and no preamble is sent.
@@ -182,6 +185,13 @@ func (r *Registry) load() error {
 	}
 	if body.V != fileV {
 		return fmt.Errorf("projects registry file has version %d, want %d", body.V, fileV)
+	}
+	if body.Common != nil {
+		if err := body.Common.Check(); err != nil { // a value the code would not store is not taken either: the built-in default stays
+			r.warnings = append(r.warnings, "the common value of how long agents work is ignored: "+err.Error())
+		} else {
+			r.common = *body.Common
+		}
 	}
 	for i, e := range body.Entries {
 		if err := r.check(e); err != nil {
@@ -405,7 +415,12 @@ func (r *Registry) write(entries map[string]Entry) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(fileBody{V: fileV, Entries: list}); err != nil {
+	body := fileBody{V: fileV, Entries: list}
+	if !r.common.IsZero() {
+		c := r.common
+		body.Common = &c
+	}
+	if err := enc.Encode(body); err != nil {
 		return err
 	}
 	if buf.Len() > fileBound {

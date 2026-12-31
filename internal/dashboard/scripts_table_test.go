@@ -175,7 +175,9 @@ var pinnedScriptWriters = []string{
 	"dashboard-publish-key.js",
 	"dashboard-publish.js",
 	"dashboard-remove.js",
+	"dashboard-settings.js", // SETTINGS-S5 (#2941): one POST of {"key","value"} to /settings/change
 	"dashboard-signin.js",
+	"dashboard-worklimits.js",
 	"dashboard-workspaces.js",
 	"dashboard-wsactions.js",
 }

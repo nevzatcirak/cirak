@@ -98,3 +98,91 @@ func TestAnExitMadeUnknownByALiveGroupIsNotToldItRanOutOfMemory(t *testing.T) {
 		t.Fatalf("view = %+v", x)
 	}
 }
+
+// OUT-OF-MEMORY (task #2753, D219 (6)): live, `npm install` ended with exit 137 in a workspace of 2 GB and the person heard of it only from the agent's own words. A run that went on and
+// ended by itself, in whose window the daemon saw an out-of-memory kill of the workspace, says so in its result (out_of_memory, with the limit and the way to it); it is not told it
+// failed. Never from 137 alone: the provider sets MemoryKilled only from the daemon's own oom event.
+func TestARunThatWentOnAfterAnOutOfMemoryKillSaysSoInItsResult(t *testing.T) {
+	h := newHarness(t, nil)
+	x := h.mustSend(1, "p", "key-oom-0000101")
+	c := h.next(1)
+	c.emit(h.initLine(1))
+	c.emit(h.resultLine(1, nil))
+	c.finish(Exit{Code: 0, MemoryKilled: true, MemoryMiB: 2048})
+	x = h.wait(x.ID)
+	if x.State != "completed" || x.Error != "" || x.OutOfMemory == nil {
+		t.Fatalf("view = %+v", x)
+	}
+	if x.OutOfMemory.LimitMiB != 2048 || !strings.HasPrefix(x.OutOfMemory.Sentence, "It ran out of memory (2 GB): ") || !strings.Contains(x.OutOfMemory.Sentence, "raise the project's memory") {
+		t.Fatalf("out_of_memory = %+v", x.OutOfMemory)
+	}
+}
+
+func TestOnlyTheDaemonsWordGivesTheNote(t *testing.T) {
+	for name, ex := range map[string]Exit{
+		"an exit of 137 alone": {Code: 137},
+		"nothing":              {Code: 0},
+		"an unknown exit":      {Unknown: true, MemoryKilled: true, MemoryMiB: 2048},
+	} {
+		h := newHarness(t, nil)
+		x := h.mustSend(1, "p", "key-oom-00002"+string(rune('a'+len(name)%26))+"0")
+		c := h.next(1)
+		c.emit(h.initLine(1))
+		c.emit(h.resultLine(1, nil))
+		c.finish(ex)
+		if x = h.wait(x.ID); x.OutOfMemory != nil {
+			t.Errorf("%s: %+v", name, x.OutOfMemory)
+		}
+	}
+}
+
+// A run that ended for memory (OOM-SENTENCE) carries the same note beside its error, so the console reads one field for both.
+func TestARunThatEndedForMemoryCarriesTheNoteToo(t *testing.T) {
+	h := newHarness(t, nil)
+	x := h.mustSend(1, "p", "key-oom-0000103")
+	c := h.next(1)
+	c.emit(h.initLine(1))
+	c.finish(Exit{Code: 137, Signal: "killed", OutOfMemory: true, MemoryMiB: 1536})
+	x = h.wait(x.ID)
+	if x.OutOfMemory == nil || x.OutOfMemory.LimitMiB != 1536 || !strings.HasPrefix(x.OutOfMemory.Sentence, "It ran out of memory (1536 MiB): ") {
+		t.Fatalf("view = %+v", x)
+	}
+}
+
+// FIX-2785 P2-2 ("never guessed"): the note is the word of a KNOWN exit with an empty group. Each of the two guards has its own test: an unknown exit, and a known one with processes
+// left in the group (it is made unknown, and an out-of-memory kill of the workspace may be a left process's), say nothing, with the daemon's word set.
+func TestAnUnknownExitWithTheDaemonsMemoryWordSaysNothing(t *testing.T) {
+	for name, ex := range map[string]Exit{
+		"killed by memory (the oom flag)": {Unknown: true, OutOfMemory: true, MemoryKilled: true, MemoryMiB: 2048},
+		"a run that went on":              {Unknown: true, MemoryKilled: true, MemoryMiB: 2048},
+	} {
+		h := newHarness(t, nil)
+		x := h.mustSend(1, "p", "key-oom-0000201")
+		c := h.next(1)
+		c.emit(h.initLine(1))
+		c.emit(h.resultLine(1, nil))
+		c.finish(ex)
+		x = h.wait(x.ID)
+		if x.OutOfMemory != nil || x.State != "unknown" {
+			t.Errorf("%s: state %s, note %+v", name, x.State, x.OutOfMemory)
+		}
+	}
+}
+
+func TestAKnownExitWithProcessesLeftInTheGroupSaysNothingOfMemory(t *testing.T) {
+	for name, ex := range map[string]Exit{
+		"a run that went on":   {Code: 0, MemoryKilled: true, MemoryMiB: 2048},
+		"killed by the memory": {Code: 137, Signal: "killed", OutOfMemory: true, MemoryKilled: true, MemoryMiB: 2048},
+	} {
+		h := groupBusyHarness(t)
+		x := h.mustSend(1, "p", "key-oom-0000202")
+		c := h.next(1)
+		c.emit(h.initLine(1))
+		c.emit(h.resultLine(1, nil))
+		c.finish(ex)
+		x = h.wait(x.ID)
+		if x.OutOfMemory != nil || x.State != "unknown" || strings.Contains(x.Error, "memory") {
+			t.Errorf("%s: state %s, note %+v, error %q", name, x.State, x.OutOfMemory, x.Error)
+		}
+	}
+}

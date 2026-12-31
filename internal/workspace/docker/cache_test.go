@@ -43,14 +43,14 @@ func TestEveryContainersBodyMountsTheCacheAtOneFixedPathOutsideWork(t *testing.T
 
 func TestTheCacheEnvironmentIsOneClosedListUnderTheMount(t *testing.T) {
 	want := []string{"XDG_CACHE_HOME", "GOCACHE", "GOMODCACHE", "GOPATH", "npm_config_cache", "PNPM_HOME", "YARN_CACHE_FOLDER", "YARN_GLOBAL_FOLDER", "MAVEN_OPTS", "GOFLAGS",
-		"GRADLE_USER_HOME", "PIP_CACHE_DIR", "UV_CACHE_DIR", "CARGO_HOME", "CIRAK_TOOLS_DIR", "GIT_CONFIG_GLOBAL", "JAVA_TOOL_OPTIONS", "YARN_HTTPS_PROXY"}
+		"GRADLE_USER_HOME", "PIP_CACHE_DIR", "UV_CACHE_DIR", "CARGO_HOME", "CIRAK_TOOLS_DIR", "COREPACK_NPM_REGISTRY", "GIT_CONFIG_GLOBAL", "JAVA_TOOL_OPTIONS", "YARN_HTTPS_PROXY", "NODE_USE_ENV_PROXY"}
 	if got := cacheEnvNames(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the list\n got %v\nwant %v", got, want)
 	}
 	seen := map[string]bool{}
 	for _, kv := range CacheEnv() {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || seen[k] || k != "GOFLAGS" && k != "GIT_CONFIG_GLOBAL" && !strings.Contains(v, ContainerCache) || strings.Contains(v, "/work") || strings.ContainsAny(kv, " \n\x00") && k != "MAVEN_OPTS" {
+		if !ok || seen[k] || k != "GOFLAGS" && k != "GIT_CONFIG_GLOBAL" && k != "COREPACK_NPM_REGISTRY" && !strings.Contains(v, ContainerCache) || strings.Contains(v, "/work") || strings.ContainsAny(kv, " \n\x00") && k != "MAVEN_OPTS" {
 			t.Errorf("entry %q", kv)
 		}
 		seen[k] = true

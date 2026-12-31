@@ -59,6 +59,7 @@ var pinnedExact = []string{
 	"/settings/publishing/on",
 	"/settings/publishing/public",
 	"/settings/publishing/readkey",
+	"/settings/work",
 	"/signin",
 	"/workspaces",
 }
@@ -109,6 +110,8 @@ var pinnedWrites = []string{
 	"/requests/project/{id}/yes",
 	"/requests/workspace/{id}/no",
 	"/requests/workspace/{id}/yes",
+	"/settings/change",
+	"/work-limits",
 	"/workers/add",
 	"/workers/{name}/extensions/approve",
 	"/workspaces/{id}/agents/{agent}/archive",

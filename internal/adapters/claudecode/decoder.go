@@ -77,6 +77,10 @@ type ResultInfo struct {
 	TerminalReason string
 	CostUSD        float64
 	Denials        []Denial
+	// APIErrorStatus is the stream's own `api_error_status` (the HTTP status of the API error that ended the turn); nil when absent or not a number (LOGIN-ENDED, #2951).
+	APIErrorStatus *int
+	// LoginText says the `result` text is one of the CLI's own sentences for an ended login (a closed list, loginPhrase); the text itself is not kept.
+	LoginText bool
 }
 
 // APIRetry is one system/api_retry event (ADR-017 A2.7). The field set is
@@ -124,6 +128,9 @@ type Event struct {
 	Retry       *APIRetry
 	Blocks      []Block
 	ToolResults []ToolResult
+	// AssistantError is the `error` word of an assistant event (the CLI marks the message it writes for a failed API call with it, "authentication_failed" for a login that ended),
+	// bounded ASCII; "" for every other assistant event (LOGIN-ENDED, #2951).
+	AssistantError string
 }
 
 const (
@@ -261,6 +268,11 @@ func DecodeLine(b []byte) Event {
 		if json.Unmarshal(m["num_turns"], &n) == nil && m["num_turns"] != nil {
 			r.NumTurns = &n
 		}
+		var st int
+		if json.Unmarshal(m["api_error_status"], &st) == nil && m["api_error_status"] != nil {
+			r.APIErrorStatus = &st
+		}
+		r.LoginText = loginPhrase(rawString(m, "result"))
 		_ = json.Unmarshal(m["errors"], &r.Errors)
 		_ = json.Unmarshal(m["total_cost_usd"], &r.CostUSD)
 		var denials []struct {
@@ -276,6 +288,7 @@ func DecodeLine(b []byte) Event {
 	case e.Type == "system" && e.Subtype == "api_retry":
 		e.Retry = decodeAPIRetry(m)
 	case e.Type == "assistant":
+		e.AssistantError = boundedASCII(rawString(m, "error"), 64)
 		e.Blocks = decodeBlocks(m["message"])
 		e.Thread = decodeThread(m)
 	case e.Type == "user":
