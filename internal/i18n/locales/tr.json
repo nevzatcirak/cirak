@@ -112,5 +112,24 @@
  "craft.why.biruni": "Birunî (973–1050'den sonra), Harezmli bir bilgindir; Dünya'nın boyutunu bir dağın yüksekliğinden ve ufkun açısından ölçtü. Ölçüm yapan ajanlar onun adını taşır.",
  "craft.why.noether": "Emmy Noether (1882–1935), cebiri daha genel ve daha sade bir biçimde yeniden kuran ve simetrileri fizikteki korunan niceliklere bağlayan bir teorem kanıtlayan Alman matematikçidir. Kodu yaptığı işi değiştirmeden düzenleyen ajanlar onun adını taşır.",
  "craft.why.euler": "Leonhard Euler (1707–1783), 1736'da Königsberg'in Yedi Köprüsü sorununu çözen ve böylece çizge kuramını başlatan İsviçreli matematikçidir. Çizgeler ve bağımlılıklarla uğraşan ajanlar onun adını taşır.",
- "craft.why.gauss": "Carl Friedrich Gauss (1777–1855), en küçük kareler yöntemini ve adını taşıyan çan biçimli normal dağılımı geliştiren Alman matematikçidir. İstatistikle uğraşan ajanlar onun adını taşır."
+ "craft.why.gauss": "Carl Friedrich Gauss (1777–1855), en küçük kareler yöntemini ve adını taşıyan çan biçimli normal dağılımı geliştiren Alman matematikçidir. İstatistikle uğraşan ajanlar onun adını taşır.",
+ "remove.title": "{0} projesini kaldır - Cirak",
+ "remove.h": "{0} projesini kaldır",
+ "remove.note.unread": "Şu an okunamadı. Hiçbir şey değiştirilmedi.",
+ "remove.goes.h": "Neler gider",
+ "remove.goes": "Projenin bu listedeki yeri, sınırları ve ayarları, Cirak'ın yayınlamasından tuttukları ve projenin Cirak'taki kendi kopyası.",
+ "remove.stays.h": "Neler kalır",
+ "remove.stays": "GitHub'daki dal ve çekme istekleri, bir de arşivler. Kopya gitmeden önce Cirak onu arşivler: her dalı, henüz işlenmemiş değişiklikleri ve yeni dosyaları (projenin yok saydıkları hariç). Bu yapılamazsa hiçbir şey kaldırılmaz ve nedeni size söylenir.",
+ "remove.first.h": "Önce karar verin",
+ "remove.first": "Bu çalışma alanları ve içlerindeki ajanlar hâlâ projeye ait. Saklamak istediğinizi arşivleyin, alanları kaldırın, sonra buraya dönün.",
+ "remove.agents": {
+  "one": "{n} ajan",
+  "other": "{n} ajan"
+ },
+ "remove.more": "Daha fazla çalışma alanı listelenmedi.",
+ "remove.off": "Konsoldan proje kaldırma açık değil.",
+ "remove.go": "{0} projesini kaldır",
+ "remove.cancel": "Vazgeç",
+ "remove.noscript": "Kaldırmak için sayfanın betiği gerekir.",
+ "remove.back": "Projelere dön"
 }

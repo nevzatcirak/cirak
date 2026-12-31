@@ -24,6 +24,8 @@ type projectPages struct {
 	formOn   bool
 	// archiveOn (AGENT-ARCHIVE-BTN): the page may offer the archive of an agent: the console's workspaces socket is configured with its manager, and the Bridge has an artifact directory
 	archiveOn bool
+	// removeOn (PROJECT-REMOVE): the page of a project links to the page that removes it: the projects socket is configured and this process writes the registry
+	removeOn bool
 	// workspaces lists a project's workspaces with their agents for its page (SHARE-2); nil lists none.
 	workspaces func(ctx context.Context, project string) []dashboard.ProjectWorkspaceRow
 	// held counts what a project holds for the Projects list (CONSOLE-LIVE-28): the workspaces and their agents, read without their rows; nil counts none.
@@ -56,6 +58,7 @@ func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspa
 		p.lines, p.allow = publish.NewLinesReader(pw.cfg.RegistryDir, publish.MergeTokenReader(func() publish.Config { return cfg }), publish.NewGitHub()), pw.cfg.RemoteAllow
 	}
 	p.archiveOn = agentArchiveOn(env, rt)
+	p.removeOn = removeOnFor(env(console.EnvProjectsSocket) != "", pw)
 	if u := useReaderOf(rt.Provider()); u != nil && rt.Registry() != nil {
 		p.use = func(ctx context.Context, project string) (dashboard.ProjectUse, error) {
 			return projectUse(ctx, project, rt.templates, rt.Registry().List, u.Usage)
@@ -142,7 +145,7 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 		return dashboard.ProjectPagesModel{}, errors.New("projects unreadable")
 	}
 	var tpl workspace.Template
-	m := dashboard.ProjectPagesModel{HostMemoryMiB: p.hostMiB, FormOn: p.formOn, ArchiveOn: p.archiveOn, Publish: p.publishPage()}
+	m := dashboard.ProjectPagesModel{HostMemoryMiB: p.hostMiB, FormOn: p.formOn, ArchiveOn: p.archiveOn, RemoveOn: p.removeOn, Publish: p.publishPage()}
 	if p.readKey != nil {
 		m.ReadKey = p.readKey()
 	}
@@ -312,6 +315,12 @@ func (p *projectPages) AgentLines(ctx context.Context, q dashboard.AgentLinesQue
 	}
 	r := p.own(ctx, id, q.Directory, q.Path)
 	return dashboard.ChangedLinesAnswer{Word: r.Word, Head: r.Base, Patch: string(r.Patch), Cut: r.Cut}
+}
+
+// removeOnFor: the link to the removal of a project is offered only where its POST can work: the projects socket is configured and this process holds the registry for writing (it is the one that
+// answers).
+func removeOnFor(socket bool, pw *projectsWiring) bool {
+	return socket && pw != nil && pw.reg != nil && pw.reg.Writable()
 }
 
 // readKeyPage is the state of the key for reading private projects for the page (CLONE-KEY); the value is never read. The form is offered only where its POST can work: the projects socket is

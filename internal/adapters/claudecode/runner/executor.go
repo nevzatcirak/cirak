@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,6 +62,11 @@ type Config struct {
 	SingleUser *claudecode.SingleUserRuntime
 
 	RunMax time.Duration // wall-clock cap per child (default 15 min)
+	// WorkMaxTurns, WorkRunMax and WorkMaxBudgetUSD are the limits of a run with rights "work" in a workspace's container (RUN-LIMITS, #2773, D224 (1)): the worker's, not the read-only
+	// question's MaxTurns and RunMax. Zero takes the worker's defaults (300 turns, 3 h); an empty budget keeps MaxBudgetUSD.
+	WorkMaxTurns     int
+	WorkRunMax       time.Duration
+	WorkMaxBudgetUSD string
 	// CreateRunMax is the wall-clock cap of a create bootstrap (ADR-035 2.2 item 5: create_run_max, 120 s); settable only so
 	// a test can shorten it.
 	CreateRunMax time.Duration
@@ -100,6 +106,8 @@ type Request struct {
 	// Model is the optional per-run Claude model/alias. Empty selects the first
 	// harness.claude.models entry, or the existing single Model.
 	Model string
+	// MaxTurns and MaxMinutes lower the limits of this one run (RUN-LIMITS, #2773): never above the session's own. Zero: the session's.
+	MaxTurns, MaxMinutes int
 }
 
 // Executor admits executions and runs one child per execution, at most one per
@@ -144,6 +152,15 @@ func New(cfg Config) (*Executor, error) {
 	}
 	if cfg.CreateRunMax <= 0 {
 		cfg.CreateRunMax = 120 * time.Second
+	}
+	if cfg.WorkMaxTurns <= 0 {
+		cfg.WorkMaxTurns = claudecode.WorkerMaxTurnsDefault
+	}
+	if cfg.WorkRunMax <= 0 {
+		cfg.WorkRunMax = claudecode.WorkerRunMaxDefault
+	}
+	if cfg.WorkMaxBudgetUSD == "" {
+		cfg.WorkMaxBudgetUSD = cfg.MaxBudgetUSD
 	}
 	if cfg.NewUUID == nil {
 		cfg.NewUUID = NewSessionUUID
@@ -380,7 +397,7 @@ func (e *Executor) Send(ctx context.Context, req Request) (execution.Execution, 
 	}
 	req.Model = m
 	k := req.Session + "\x00" + req.Key
-	fp := promptModelFingerprint(req.Prompt, req.Model)
+	fp := promptModelFingerprint(req.Prompt, req.Model+"\x00"+strconv.Itoa(req.MaxTurns)+"\x00"+strconv.Itoa(req.MaxMinutes))
 retry:
 	e.mu.Lock()
 	if e.closed {
@@ -862,6 +879,15 @@ func (e *Executor) find(id string) (*run, error) {
 // the effective value when no per-run model and no allowlist are configured.
 func (e *Executor) Model() string { return e.cfg.Model }
 
+// RunLimits are the turns and whole minutes (rounded up) a run may use: those of a run that works (work true) or of a read-only question (RUN-LIMITS, #2773).
+func (e *Executor) RunLimits(work bool) (turns, minutes int) {
+	turns, d := e.cfg.MaxTurns, e.cfg.RunMax
+	if work {
+		turns, d = e.cfg.WorkMaxTurns, e.cfg.WorkRunMax
+	}
+	return turns, int((d + time.Minute - 1) / time.Minute)
+}
+
 func (e *Executor) effectiveModel(requested string) (string, error) {
 	if requested != "" {
 		if !claudecode.ValidModelName(requested) {
@@ -1106,7 +1132,7 @@ func (e *Executor) newRun(uuid string, req Request, adm *claudecode.Admitted) *r
 		root = adm.Dir // the child runs in the ONE project directory the resolution found (ADR-021 A1 section 3.3 item 7)
 	}
 	r := &run{
-		e: e, id: id, session: req.Session, uuid: uuid, root: root, adm: adm, model: req.Model, done: make(chan struct{}),
+		e: e, id: id, session: req.Session, uuid: uuid, root: root, adm: adm, model: req.Model, jobTurns: req.MaxTurns, jobMinutes: req.MaxMinutes, done: make(chan struct{}),
 		view:     execution.Execution{ID: id, SessionID: req.Session, MessageID: "msg_" + id[:16], Model: req.Model, State: "submitting", Started: now, Updated: now},
 		m:        claudecode.NewMachine(claudecode.Config{RequestedUUID: uuid, CanonicalRoot: root, AllowedVersions: e.cfg.AllowedVersions, Tools: e.cfg.Tools}),
 		liveness: execution.NewClaudeLiveness(e.cfg.NoProgressS, e.cfg.ToolLongS),

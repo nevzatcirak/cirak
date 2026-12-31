@@ -148,45 +148,39 @@ func (p *pwGate) end(r *http.Request) {
 
 var pwPage = template.Must(template.New("pw").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Title}} - Cirak</title>
-<link rel="stylesheet" href="/login/password.css"></head><body><main class="card">
-<h1>{{.Title}}</h1>
-{{if .Setup}}<p>This Cirak has no password yet. Paste the setup code from the log of the container (<code>docker compose logs cirak</code>), or run <code>cirak console password code</code> on the machine, then choose your own password. The code works once.</p>{{else}}<p>Sign in to the Cirak console.</p>{{end}}
-{{if .Message}}<p class="msg" role="alert">{{.Message}}</p>{{end}}
+<link rel="stylesheet" href="` + pageCSS + `"></head><body><div class="lp">
+<header class="lp-head"><span class="lp-word">cirak</span></header>
+<main class="lp-main">
+<div class="lp-top"><h1>{{.Title}}</h1>{{if .Setup}}<p class="lp-lead">This Cirak has no password yet. Paste the setup code from the log (<code>docker compose logs cirak</code>, or <code>cirak console password code</code> on the machine), then choose a password of at least 12 characters.</p>{{end}}</div>
+{{if .Message}}<p class="lp-msg" role="alert">{{.Message}}</p>{{end}}
 <form method="post" action="/login/password" autocomplete="off">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-{{if .Setup}}<label for="code">Setup code</label><input id="code" name="code" type="text" inputmode="text" autocapitalize="characters" spellcheck="false" required>
-<label for="pw">New password (at least 12 characters)</label><input id="pw" name="password" type="password" minlength="12" autocomplete="new-password" required>
-<label for="pw2">The password again</label><input id="pw2" name="password2" type="password" minlength="12" autocomplete="new-password" required>
+<input type="hidden" name="csrf" value="{{.CSRF}}">{{if .Return}}<input type="hidden" name="return" value="{{.Return}}">{{end}}
+{{if .Setup}}<div><label for="code">Setup code</label><input id="code" name="code" type="text" inputmode="text" autocapitalize="characters" spellcheck="false" required></div>
+<div><label for="pw">New password (at least 12 characters)</label><input id="pw" name="password" type="password" minlength="12" autocomplete="new-password" required></div>
+<div><label for="pw2">The password again</label><input id="pw2" name="password2" type="password" minlength="12" autocomplete="new-password" required></div>
 <button type="submit">Set the password and sign in</button>
-{{else}}<label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="current-password" required autofocus>
+{{else}}<div><label for="pw">Password of this Cirak</label><input id="pw" name="password" type="password" autocomplete="current-password" required autofocus></div>
 <button type="submit">Sign in</button>{{end}}
 </form>
-<p class="hint">Lost it? Run <code>cirak console password reset</code> on the machine (in a container: <code>docker compose exec cirak cirak console password reset</code>). Connecting an identity provider later replaces this sign-in.</p>
-</main></body></html>`))
+<details><summary>{{index .Texts "lost"}}</summary><p class="lp-small">{{index .Texts "lostBody"}}</p>
+<code class="lp-cmd">cirak console password reset</code><code class="lp-cmd">docker compose exec cirak cirak console password reset</code></details>
+</main>
+<footer class="lp-foot"><span>{{.Host}}</span><a href="{{.About}}" rel="noopener noreferrer">{{index .Texts "about"}}</a></footer>
+</div></body></html>`))
 
-const pwStyle = `:root{color-scheme:light dark;--bg:#f7f7f5;--fg:#1c1c1a;--card:#fff;--line:#d9d9d4;--acc:#2d5bd6;--bad:#b3261e}
-@media (prefers-color-scheme:dark){:root{--bg:#161615;--fg:#ececea;--card:#1f1f1e;--line:#3a3a37;--acc:#7da2ff;--bad:#ff8a80}}
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
-.card{width:min(28rem,92vw);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:1.5rem}
-h1{margin:0 0 .5rem;font-size:1.4rem}label{display:block;margin:.9rem 0 .25rem;font-weight:600}
-input{width:100%;box-sizing:border-box;padding:.6rem;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;font:inherit}
-button{margin-top:1.1rem;padding:.65rem 1rem;border:0;border-radius:8px;background:var(--acc);color:#fff;font:inherit;font-weight:600;cursor:pointer}
-.msg{color:var(--bad);font-weight:600}.hint{font-size:.9rem;opacity:.8}code{font-family:ui-monospace,monospace}`
+func (g *Gate) pwHeaders(w http.ResponseWriter) { loginHeaders(w) }
 
-func (g *Gate) pwHeaders(w http.ResponseWriter) {
-	h := w.Header()
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-	h.Set("X-Frame-Options", "DENY")
-	h.Set("Content-Type", "text/html; charset=utf-8")
-}
-
-func (g *Gate) pwRender(w http.ResponseWriter, status int, msg string) {
+func (g *Gate) pwRender(w http.ResponseWriter, host, ret string, status int, msg string) {
 	g.pwHeaders(w)
 	w.WriteHeader(status)
+	if ret = cleanReturn(ret); ret == "/" {
+		ret = ""
+	}
 	_ = pwPage.Execute(w, struct {
-		Title, Message, CSRF string
-		Setup                bool
-	}{Title: map[bool]string{true: "Set your password", false: "Sign in"}[!g.pw.svc.HasPassword()], Message: msg, CSRF: g.pw.csrf(g.pw.now()), Setup: !g.pw.svc.HasPassword()})
+		Title, Message, CSRF, Return, Host, About string
+		Setup                                     bool
+		Texts                                     map[string]string
+	}{Title: map[bool]string{true: "Set your password", false: "Sign in"}[!g.pw.svc.HasPassword()], Message: msg, CSRF: g.pw.csrf(g.pw.now()), Return: ret, Host: host, About: aboutURL, Setup: !g.pw.svc.HasPassword(), Texts: loginTexts})
 }
 
 // servePassword answers the password login's own routes; it reports whether the path was one of them.
@@ -210,9 +204,14 @@ func (g *Gate) servePassword(w http.ResponseWriter, r *http.Request, peer string
 	switch {
 	case r.URL.Path == pwCSS && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
-		_, _ = io.WriteString(w, pwStyle)
-	case r.URL.Path == pwPath && r.Method == http.MethodGet && r.URL.RawQuery == "":
-		g.pwRender(w, http.StatusOK, "")
+		_, _ = io.WriteString(w, loginStyle) // the one look of the login (LOGIN-PAGE); this route stays for a page cached before
+	case r.URL.Path == pwPath && r.Method == http.MethodGet:
+		ret, _, okq := returnOnly(r.URL.RawQuery) // LOGIN-PAGE: the query is the return address and nothing else
+		if !okq {
+			g.refuse(w, peer, http.StatusNotFound, "path", false, t)
+			return true
+		}
+		g.pwRender(w, host, ret, http.StatusOK, "")
 	case r.Method == http.MethodPost && (r.URL.Path == pwPath || r.URL.Path == pwLogout):
 		g.pwPost(w, r, peer, host, t)
 	default:
@@ -257,7 +256,7 @@ func (g *Gate) pwPost(w http.ResponseWriter, r *http.Request, peer, host string,
 		var lk *passauth.LockedError
 		if errors.As(err, &lk) {
 			g.journal(Access{Route: pwPath, Outcome: "refused", Reason: "locked", Via: "password"})
-			g.pwRender(w, http.StatusTooManyRequests, "Too many wrong tries. The sign-in is locked until "+lk.Until.UTC().Format("15:04 UTC")+".")
+			g.pwRender(w, host, form.Get("return"), http.StatusTooManyRequests, "Too many wrong tries. The sign-in is locked until "+lk.Until.UTC().Format("15:04 UTC")+".")
 			return
 		}
 	} else {
@@ -272,32 +271,32 @@ func (g *Gate) pwPost(w http.ResponseWriter, r *http.Request, peer, host string,
 		case err == nil:
 			ok = true
 		case errors.Is(err, passauth.ErrShort):
-			g.pwRender(w, http.StatusUnprocessableEntity, "The password must have at least 12 characters.")
+			g.pwRender(w, host, form.Get("return"), http.StatusUnprocessableEntity, "The password must have at least 12 characters.")
 			return
 		case errors.Is(err, passauth.ErrMismatch):
-			g.pwRender(w, http.StatusUnprocessableEntity, "The two passwords are not the same.")
+			g.pwRender(w, host, form.Get("return"), http.StatusUnprocessableEntity, "The two passwords are not the same.")
 			return
 		case errors.Is(err, passauth.ErrBadCode):
 			g.budget.fail(peer)
 		case err != nil && !errors.Is(err, passauth.ErrAlreadySet): // R2511-B P3-6: a disk or random error is not "that code or password is not right"
 			g.journal(Access{Route: pwPath, Outcome: "refused", Reason: "store", Via: "password"})
-			g.pwRender(w, http.StatusServiceUnavailable, "The password could not be saved. See the console's log, then try again.")
+			g.pwRender(w, host, form.Get("return"), http.StatusServiceUnavailable, "The password could not be saved. See the console's log, then try again.")
 			return
 		}
 	}
 	if !ok {
 		g.journal(Access{Route: pwPath, Outcome: "refused", Reason: "credentials", Via: "password"})
-		g.pwRender(w, http.StatusUnauthorized, pwSameWords)
+		g.pwRender(w, host, form.Get("return"), http.StatusUnauthorized, pwSameWords)
 		return
 	}
 	tok, started := g.pw.start()
 	if !started {
-		g.pwRender(w, http.StatusServiceUnavailable, "Too many sessions are open. Try again later.")
+		g.pwRender(w, host, form.Get("return"), http.StatusServiceUnavailable, "Too many sessions are open. Try again later.")
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: pwCookie, Value: tok, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: int(pwAbsolute / time.Second)})
 	g.journal(Access{Operator: g.ident.User, Route: pwPath, Outcome: "login", Via: "password"})
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, cleanReturn(form.Get("return")), http.StatusSeeOther) // LOGIN-PAGE: a path of this console of the closed shape, "/" otherwise
 }
 
 // pwRedirect sends a browser that has no session to the sign-in page.
