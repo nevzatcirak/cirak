@@ -44,18 +44,19 @@ func TestThePersonsSquareIsLightWithDarkLetters(t *testing.T) {
 	}
 }
 
-func TestTheAccountFactsAreNoLinksAndComeBeforeTheRowsThatOpenSomething(t *testing.T) {
+func TestTheAccountFactsAreNoLinks(t *testing.T) { // SETTINGS-FRAME (#2845): the rows that opened Appearance and What you did are the side menu's and the account's own sections now
 	b := accountGet(t, quietHandler(), "ada")
-	i, j := strings.Index(b, `<ul class="srows facts">`), strings.Index(b, `<ul class="srows acts">`)
+	i := strings.Index(b, `<ul class="srows facts">`)
+	j := i + strings.Index(b[max(i, 0):], "</ul>")
 	if i < 0 || j < i {
-		t.Fatalf("no facts list before the list of rows that open something")
+		t.Fatalf("no facts list")
 	}
 	facts := b[i:j]
 	if strings.Contains(facts, "<a ") || strings.Count(facts, `class="sname"`) != 4 {
 		t.Errorf("the facts must be four rows and no link: %s", facts)
 	}
-	if !strings.Contains(b[j:], `<a class="srow" href="/settings">`) {
-		t.Error("the rows after the gap open something")
+	if strings.Contains(b, `class="srows acts"`) {
+		t.Error("the rows that duplicated the menu are back")
 	}
 	r := ruleBody(t, ".facts .sname")
 	if !strings.Contains(r, "font-weight: 400") || !strings.Contains(r, "color: var(--text-muted)") || !strings.Contains(ruleBody(t, ".facts .srow"), "min-height: 40px") {

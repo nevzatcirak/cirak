@@ -572,7 +572,7 @@ func homeTable(l i18n.Lang, m ProjectPagesModel, now time.Time, q homeQuery) (ro
 			for _, a := range ws.Agents {
 				r := homeRow{Name: displayName(a.Name), Kind: kindWord(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Project: p.Name, at: a.LastRun}
 				r.FaceSrc, r.Letter = agentFace(a.Name)
-				if t := cleanJobTitle(a.Title); t != "" {
+				if t := cleanJobTitle(a.Title); t != "" && !pathLike(t) { // RC29-EYES (#2813) item 3 for the table too: a title that is a path ("/work/shannon") is no job
 					r.Job = cutAtWord(t, maxHomeJob)
 				} else {
 					r.Job, r.NoJob = l.T("home.table.nojob"), true

@@ -327,3 +327,25 @@ func TestAProjectThatAlreadyHasItsRowsIsNotReadAgain(t *testing.T) {
 		t.Errorf("asked %v, want only the project without rows", c.asked)
 	}
 }
+
+// ONTO-MAIN (#2933): RC29-EYES item 3 holds for the table's job cell as for "Finished last": a title that is a path is no job ("No job yet"); a sentence that holds or starts with one is.
+func TestTheJobCellOfTheTableNeverShowsAPath(t *testing.T) {
+	for title, want := range map[string]string{
+		"/work/shannon":                 "No job yet",
+		"~/src/app":                     "No job yet",
+		"../cirak":                      "No job yet",
+		`C:\work\shannon`:               "No job yet",
+		"Fix /work/shannon/login.go":    "Fix /work/shannon/login.go",
+		"/work/shannon fixed the login": "/work/shannon fixed the login",
+		"Test the sign-in":              "Test the sign-in",
+	} {
+		m := ProjectPagesModel{}
+		r := projectRow("portal")
+		r.Workspaces = []ProjectWorkspaceRow{{Name: "main", State: "running", Agents: []ProjectAgentRow{{Name: "shannon", Directory: "/work/shannon", Title: title}}}}
+		m.Rows = append(m.Rows, r)
+		rows, _, _, _, _ := homeTable(i18n.EN, m, hlNow, homeQuery{})
+		if len(rows) != 1 || rows[0].Job != want || (want == "No job yet") != rows[0].NoJob {
+			t.Errorf("title %q: %+v, want job %q", title, rows, want)
+		}
+	}
+}

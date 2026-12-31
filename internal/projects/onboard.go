@@ -37,6 +37,8 @@ type OnboardResult struct {
 	Entry  Entry
 	Cloned bool
 	Replay bool
+	// KeyForgotten: a key of its own that an earlier project of this name left was removed before this one was registered (PROJECT-KEY, D211: nothing is left behind without saying so).
+	KeyForgotten bool
 }
 
 type onboardRecord struct {
@@ -47,6 +49,8 @@ type onboardRecord struct {
 	settled bool // out or err is final
 	out     *OnboardResult
 	err     *Error
+	// keyForgotten is set before the clone starts and read after it settled (the result says it).
+	keyForgotten bool
 }
 
 // Finished is the end of one clone that was started: what the audit line of the outcome needs. Err is nil on success.
@@ -80,6 +84,8 @@ type Service struct {
 	// ADR-033 S3 (SetSessions): nil means the service behaves as in S2.
 	sessions    SessionCreator
 	claudeReady func(dir string) bool
+	// ForgetKey removes a key of its own that an earlier project of this name left, when a NEW entry is made (PROJECT-KEY, D211); true when there was one. Nil: nothing to ask.
+	ForgetKey func(name string) bool
 }
 
 // NewService builds the service. enabled names the harnesses the process runs (as Open's).
@@ -186,6 +192,7 @@ func (s *Service) Onboard(ctx context.Context, in OnboardInput) (OnboardResult, 
 	// the project rules: a name that exists is reused only when it is the same remote and nothing was cloned (or the last clone failed)
 	prev := StateRegistered
 	sessionsOnly := false
+	keyForgotten := false
 	existing, exists := s.reg.Get(in.Name)
 	if exists {
 		if o, _ := s.reg.OwnerOf(in.Name); !sameOwner(o, personOf(ctx)) { // FIX-2620 (R2620-A P3-2): the service refuses what is not the person's, whoever asked before it
@@ -215,6 +222,10 @@ func (s *Service) Onboard(ctx context.Context, in OnboardInput) (OnboardResult, 
 			return refuse(&Error{Code: "SESSION_LIMIT", Reason: "onboard_per_hour", Message: "projects.onboard_per_hour reached; retry after the window", Retryable: true})
 		}
 		if !exists {
+			if s.ForgetKey != nil {
+				keyForgotten = s.ForgetKey(in.Name)
+				rec.keyForgotten = keyForgotten
+			}
 			if _, aerr := s.reg.AddOwned(personOf(ctx), in.Name, in.Remote, hs, false); aerr != nil {
 				return refuse(invalid(aerr.Error()))
 			}
@@ -239,7 +250,7 @@ func (s *Service) Onboard(ctx context.Context, in OnboardInput) (OnboardResult, 
 		}
 		s.clone(cctx, keyHash, rec, in.Name, rem, prev, postAt)
 	}()
-	return OnboardResult{Entry: entry, Cloned: sessionsOnly}, nil
+	return OnboardResult{Entry: entry, Cloned: sessionsOnly, KeyForgotten: keyForgotten}, nil
 }
 
 // sessionsOnly runs the session step of an already cloned project (ADR-033 S3) and records the outcome like a clone's.
@@ -258,7 +269,7 @@ func (s *Service) sessionsOnly(ctx context.Context, keyHash string, rec *onboard
 	}()
 	serr = s.runSessions(ctx, name)
 	entry, _ := s.reg.Get(name)
-	out = &OnboardResult{Entry: entry, Cloned: true}
+	out = &OnboardResult{Entry: entry, Cloned: true, KeyForgotten: rec.keyForgotten}
 }
 
 // clone runs git for an admitted request and records the outcome.
@@ -296,7 +307,7 @@ func (s *Service) clone(ctx context.Context, keyHash string, rec *onboardRecord,
 		}
 		serr = s.runSessions(ctx, name) // ADR-033 S3: the clone itself succeeded; a session-step problem is reported, never turned into a failed clone
 		entry, _ := s.reg.Get(name)
-		out = &OnboardResult{Entry: entry, Cloned: true}
+		out = &OnboardResult{Entry: entry, Cloned: true, KeyForgotten: rec.keyForgotten}
 	case cerr.Reason == "git_unavailable":
 		// nothing ran: the state and the hourly count go back
 		_ = s.reg.SetState(name, StateCloning, prev)

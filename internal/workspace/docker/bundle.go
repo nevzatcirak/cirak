@@ -88,10 +88,8 @@ func (p *Provider) Bundle(ctx context.Context, id workspace.ID, agent, base stri
 		if hold, err = p.freeze(ctx, id); err != nil {
 			return 0, err
 		}
-		defer hold.release() // whatever happens below, also a panic; release is once-only and uses a context of its own
-		if lim := p.freezeLimit(); timeout > lim-lim/8 {
-			timeout = lim - lim/8 // the helper ends before the timer would
-		}
+		defer hold.release()                            // whatever happens below, also a panic; release is once-only and uses a context of its own
+		timeout = frozenBound(timeout, p.freezeLimit()) // the helper ends before the timer would
 	}
 	code, err := p.runHelper(ctx, id, ExporterName(id), "export", BuildBundleBody(id, p.cfg.BridgeID, p.cfg.StateDir, tpl.Image, user, p.cfg.AppsDir, agent, base, maxBytes), timeout, p.cfg.CleanPoll)
 	if hold != nil { // the helper has ended (or failed): the workspace goes on now, before anything of the answer is read

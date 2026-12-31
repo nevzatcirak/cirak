@@ -17,6 +17,7 @@ import (
 
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/projects"
+	"github.com/nevzatcirak/cirak/internal/publish"
 )
 
 // ADR-021 A1 slice S1 (D41, D44): the single-user Claude Code mode. This file holds the config rules, the
@@ -693,6 +694,10 @@ func claudeDenyList(env, sys func(string) string, home, cfgPath string) []string
 	if rd := env(projects.EnvRegistryDir); rd != "" {
 		add(filepath.Join(rd, projects.CloneKeyFile))
 		add(filepath.Join(rd, projects.CloneKeyMeta))
+		// PROJECT-KEY (#2717): the projects' own publishing keys and their records that exist at the start (the names are made from the project's name; a deny rule has no glob)
+		for _, f := range publish.OwnKeyFiles(rd) {
+			add(f)
+		}
 	}
 	// the OpenCode user service's own EnvironmentFile and credential sources (a provider key), read from the caller's unit files
 	// (R3-LIVE #809 R3-2): protected at every start, whatever deny_paths says
