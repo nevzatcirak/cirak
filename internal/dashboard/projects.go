@@ -320,10 +320,10 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 						steps, hours, ss, sh := m.Work.workInForce(row.Work)
 						cs2, ch2, _, _ := m.Work.workInForce(ProjectWork{}) // what a project with no value of its own has
 						o.Work = []projLimitView{
-							{Label: "Steps", Field: "max_steps", Id: "pl-steps", InForce: strconv.Itoa(steps), Pair: i18n.EN.N("wl.n.steps", steps), Source: i18n.EN.T(workSource(ss, "common")),
-								Hint: "Empty: the common value (" + i18n.EN.N("wl.n.steps", cs2) + ")."},
-							{Label: "Hours", Field: "max_hours", Id: "pl-hours", InForce: strconv.Itoa(hours), Pair: i18n.EN.N("wl.n.hours", hours), Source: i18n.EN.T(workSource(sh, "common")),
-								Hint: "Empty: the common value (" + i18n.EN.N("wl.n.hours", ch2) + ")."},
+							{Label: l.T("wl.steps"), Field: "max_steps", Id: "pl-steps", InForce: strconv.Itoa(steps), Pair: l.N("wl.n.steps", steps), Source: l.T(workSource(ss, "common")),
+								Hint: l.T("wl.proj.hint", l.N("wl.n.steps", cs2))}, // CHAIN-31c: in the page's language (A's/E's P3-1 on #2952)
+							{Label: l.T("wl.hours"), Field: "max_hours", Id: "pl-hours", InForce: strconv.Itoa(hours), Pair: l.N("wl.n.hours", hours), Source: l.T(workSource(sh, "common")),
+								Hint: l.T("wl.proj.hint", l.N("wl.n.hours", ch2))},
 						}
 						if row.Work.Steps > 0 {
 							o.Work[0].Own = strconv.Itoa(clampInt(row.Work.Steps, 0, workMaxSteps))
@@ -476,7 +476,7 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 <ul class="srows" id="pl-limits" aria-label="{{t $.Lang "proj.limits.of" .One.Name}}">
 {{range .One.Limits}}<li><div class="srow"><span class="sname">{{.Label}}</span><span class="sval">{{.Pair}}<span class="label"> · {{.Source}}</span></span></div></li>
 {{end}}</ul>
-{{if .One.Work}}<ul class="srows" id="pl-work" aria-label="How long agents work in {{.One.Name}}">
+{{if .One.Work}}<ul class="srows" id="pl-work" aria-label="{{t .Lang "wl.proj.list" .One.Name}}">
 {{range .One.Work}}<li><div class="srow"><span class="sname">{{.Label}}</span><span class="sval">{{.Pair}}<span class="label"> · {{.Source}}</span></span></div></li>
 {{end}}</ul>
 {{end}}{{if .HostText}}<p class="label">{{.HostText}}</p>
@@ -495,13 +495,13 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 <noscript><p class="label">{{t $.Lang "proj.needsScript.form"}}</p></noscript>
 </div>
 {{if .WorkScript}}<div class="card">
-<form id="wl-form" data-project="{{.One.Name}}" action="/projects/{{.One.Name}}/limits" method="post" class="pform" data-saving="Saving..." data-saved="Saved. It counts from the next run." data-bad="Whole numbers or empty only. Nothing was saved." data-refused="Refused: every value is a whole number up to its ceiling." data-down="The console cannot reach the Bridge." data-none="Nothing was saved.">
+<form id="wl-form" data-project="{{.One.Name}}" action="/projects/{{.One.Name}}/limits" method="post" class="pform" data-saving="{{t .Lang "wl.js.saving"}}" data-saved="{{t .Lang "wl.js.saved"}}" data-bad="{{t .Lang "wl.js.bad"}}" data-refused="{{t .Lang "wl.js.refused"}}" data-down="{{t .Lang "wl.js.down"}}" data-none="{{t .Lang "wl.js.none"}}">
 <fieldset>
-<legend>How long agents work</legend>
-<p class="label">Leave a field empty, or 0, to use the common value (Settings, How long agents work). A change counts from the next run.</p>
+<legend>{{t .Lang "wl.title"}}</legend>
+<p class="label">{{t .Lang "wl.proj.lead"}}</p>
 {{range .One.Limits}}<input type="hidden" name="{{.Field}}" value="{{.Own}}">
 {{end}}{{range .One.Work}}<div class="field"><label for="{{.Id}}">{{.Label}}</label><input id="{{.Id}}" name="{{.Field}}" type="number" inputmode="numeric" min="0" step="1" value="{{.Own}}" autocomplete="off" class="input" aria-describedby="{{.Id}}-hint"><p class="label" id="{{.Id}}-hint">{{.Hint}}</p></div>
-{{end}}<p><button class="btn btn--primary" type="submit" hidden>Save</button></p>
+{{end}}<p><button class="btn btn--primary" type="submit" hidden>{{t .Lang "wl.save"}}</button></p>
 </fieldset>
 </form>
 <p class="label" id="wl-result" role="status" aria-live="polite"></p>
