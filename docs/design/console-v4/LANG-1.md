@@ -24,3 +24,21 @@ A language: add its tag to `i18n.Languages` and a `locales/<tag>.json` with ever
 - **The relative times** of the polling lists ("5 min ago") are written by `dashboard.js` from the page's JSON block (`ago.s`, `ago.min`, `ago.h`, `ago.d`), English by default; the D94 sum of the scripts is 40 956 of 40 960 bytes (it was 40 949), so the next word in any of those scripts needs a cap decision of the desk.
 - **The texts** of D209 are in `tr.json` as given (`home.heading.*`, `home.needs.aria`, `home.say.h`, `home.say`, `home.noagents`, `home.status.look`, "Uyuyor"); the day words and months of the quiet Home (`day.*`, `month.*`) are in the catalogue; the yellow square of the server line no longer reads English words (`homeView.StatusFine`).
 - **Turkish in a browser.** The Turkish page is the same template: send `Accept-Language: tr` (or the cookie `cirak_lang=tr`) to whatever serves the fixture. In the tests `langGet(t, "/", "tr", operatorHeader, "ada")` renders it. I started no browser and made no pictures.
+
+## LANG-2b (task #2711, D206, D209)
+
+- **Converted:** History (the day's name, the day line, the picker, the lanes' and the list's sentences, the notes of what the History does not know), Projects (the list, the empty list, "Not in a project"), a project (the counts, the agents' rows, the stopped workspace's note, archiving, the limits and their form, the Publishing row's word), an agent (What it did, its steps and state, the Changes tab, the open file's lines and notes) and the merge rows that Home and the Changes tab share ("What Cirak checks", Decline, the card's sentences, the count of files and the title of a request without one). `fixedEnglishPages` 11 → 10.
+- **Whole sentences.** A sentence with a name or a count in it is one key with placeholders (`history.ev.started` "{0} başladı"), never English pieces glued together: Turkish puts the verb last. Counts are plural keys (`count.file`, `count.workspace` ...).
+- **Still English, and said so:** the Publishing page (E's LANG-2a) shares the projects template, so its `<main>` keeps its `lang="en"` (the template's one `ContentEN`); the Publishing card inside a project's page and the closed foot "Everything since the Bridge started" of History (the old overview) carry their own `lang="en"`. The page scripts' status words (Stop, Merge, Archive answers) are not converted yet.
+- **English output** is the same text; html/template now writes an apostrophe of a catalogue text as `&#39;`.
+
+## FIX-2731 (task #2788, E's P2-1, P3-1, P3-3 of #2736)
+
+- **The day words on every page with a local time.** `dashboard-time.js` reads "today", "yesterday" and "your time" from the page's `#i18n-words`, which only the shell wrote; the agent page
+  and History have templates of their own and wrote "Son çalışma today, 14:33". Both now write the same block (the template function `words`, one source with the shell's `page.Words`),
+  and a test holds that every Turkish page with a `<time data-loc>` or a `[data-utc-day]` has it, and an English one has none.
+- **History's foot stays English, and says so.** "Everything since the Bridge started" is the old overview: its hero, state bar, fleet, agents and repositories, with captions and
+  summaries built in Go. Converting the heading alone would put a Turkish title over an English body, so the fold keeps its own `lang="en"`. **No task takes it yet**: it is a task of
+  its own (the old overview in both languages), asked of the desk in the report of #2788.
+- **A sentence carries its own capital.** `proj.idle.hour` is "bir saat", lower-case like every word that can stand inside a sentence; `Lang.Sentence` writes the first letter of a
+  sentence in the language's own case (Turkish `i` is `İ`), and the stop note ("Bir saat iş olmadığı için durduruldu.") uses it.

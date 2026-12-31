@@ -65,7 +65,7 @@ func openProjectsSocketRemove(env func(string) string, pw *projectsWiring, readO
 		onb = pw.onboard
 	}
 	srv := &http.Server{
-		Handler: projects.WithRemover(projects.NewConsoleHandlerWithKeys(pw.reg, onb, nil, limits, apply, pub, cloneKeyAdmin(pw)), rm), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		Handler: projects.WithRequests(projects.WithRemover(projects.NewConsoleHandlerWithKeys(pw.reg, onb, nil, limits, apply, pub, cloneKeyAdmin(pw)), rm), pw.cleanup), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10,
 	}
 	go func() {

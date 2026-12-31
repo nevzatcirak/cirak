@@ -104,8 +104,8 @@ Chat cannot add a set; only the operator's templates file can (as `egress` today
 |---|---|
 | `go` | proxy.golang.org, sum.golang.org |
 | `go-versions` | go.dev, dl.google.com |
-| `node` | registry.npmjs.org |
-| `node-versions` | nodejs.org (corepack uses the npm registry host for package managers: **UNVERIFIED** that nothing else is needed) |
+| `node` | registry.npmjs.org, registry.yarnpkg.com (added by task #2753; see below) |
+| `node-versions` | nodejs.org |
 | `maven` | repo.maven.apache.org, repo1.maven.org |
 | `gradle` | services.gradle.org, plugins.gradle.org, github.com, release-assets.githubusercontent.com (the distribution redirects to GitHub release assets) |
 | `java-versions` | api.adoptium.net, github.com, release-assets.githubusercontent.com, archive.apache.org |
@@ -114,8 +114,20 @@ Chat cannot add a set; only the operator's templates file can (as `egress` today
 
 `github.com` and `release-assets.githubusercontent.com` are shared by several sets and open the whole of GitHub's release downloads to the workspace, which is wide: the sets that need them say so in their
 name or this table, and the default egress already contains `github.com`. A narrower host for release assets was not found (**UNVERIFIED**: the signed URL's host is the one above). Both
-`go` and `go-versions` are separate so that a workspace that never changes the version of a language does not open its version hosts. `corepack` and `npm` install packages from `registry.npmjs.org`; a
+`go` and `go-versions` are separate so that a workspace that never changes the version of a language does not open its version hosts. A
 repository that names a private registry needs the operator's own `egress` entry (A1 3.5).
+
+**Package managers (task #2753, D219 (5)), VERIFIED on 2026-12-30.** Measured with Node 24 and its corepack 0.36 through the real egress proxy, every other route closed
+(`internal/workspace/docker/pkgmanagers_net_test.go`, which CI runs):
+
+- corepack does not read `HTTPS_PROXY`: it went straight out, and the workspace has no such route (the live failure of 30 December). `NODE_USE_ENV_PROXY=1` makes Node's own fetch use
+  the proxy (Node 22.21+ and 24.5+). A workspace with a proxy now has it.
+- corepack fetches Yarn 1 from `registry.yarnpkg.com` and Yarn 2+ from `repo.yarnpkg.com`. `COREPACK_NPM_REGISTRY=https://registry.npmjs.org` moves both to the npm registry, so
+  `repo.yarnpkg.com` is not needed. Every workspace now has it.
+- Yarn 1 and Yarn 4 fetch packages from `registry.yarnpkg.com`, their default. A Yarn 1 lock file names that host in every address, and Yarn 1 never rewrites it to the npm registry.
+  So `node` gains that one host. `YARN_REGISTRY` is not set, so a lock file that Yarn writes keeps the addresses it always had.
+  The maintainer's answer (D244 (6)): `registry.yarnpkg.com` is a yes for the egress proxy, beside the npm registry.
+- pnpm and npm need `registry.npmjs.org` only.
 
 ## 6. Libraries: who fetches, and when
 

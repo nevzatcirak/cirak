@@ -71,17 +71,40 @@ type ClaudeLimitsSource interface {
 	RunLimits(rights string) (turns, minutes int)
 }
 
-// sessionLimits is what a run of a session with these rights may use; nil when the adapter does not say.
-func (s *Server) sessionLimits(rights string) *execution.RunLimits {
-	ls, ok := s.Claude.(ClaudeLimitsSource)
-	if !ok {
-		return nil
+// ClaudeDirLimitsSource is the optional seam of an adapter that knows the console's value of how long agents work (LIMITS-IN-CONSOLE, D228): it says the limits of the session of one directory,
+// and whether they are the console's (the person's, set in Settings or on the project's page) rather than the operator's file. An adapter without it is asked RunLimits.
+type ClaudeDirLimitsSource interface {
+	RunLimitsOf(dir, rights string) (turns, minutes int, console bool)
+}
+
+// sessionLimits is what a run of a session with these rights may use; nil when the adapter does not say. dir is the session's directory, "" when there is none (the capabilities).
+func (s *Server) sessionLimits(dir, rights string) *execution.RunLimits {
+	l, _ := s.sessionLimitsFrom(dir, rights)
+	return l
+}
+
+// sessionLimitsFrom is sessionLimits that also says the limits are the console's.
+func (s *Server) sessionLimitsFrom(dir, rights string) (*execution.RunLimits, bool) {
+	var t, m int
+	console := false
+	switch ls := s.Claude.(type) {
+	case ClaudeDirLimitsSource:
+		if dir != "" {
+			t, m, console = ls.RunLimitsOf(dir, rights)
+			break
+		}
+		if ls, ok := s.Claude.(ClaudeLimitsSource); ok {
+			t, m = ls.RunLimits(rights)
+		}
+	case ClaudeLimitsSource:
+		t, m = ls.RunLimits(rights)
+	default:
+		return nil, false
 	}
-	t, m := ls.RunLimits(rights)
 	if t < 1 || m < 1 {
-		return nil
+		return nil, false
 	}
-	return &execution.RunLimits{MaxTurns: t, MaxMinutes: m}
+	return &execution.RunLimits{MaxTurns: t, MaxMinutes: m}, console
 }
 
 // jobLimits checks the limits a caller names for one prompt (RUN-LIMITS, #2773): whole numbers of at least 1, never above the session's own limits; above them the refusal says where they
@@ -91,13 +114,16 @@ func (s *Server) jobLimits(a args, root string) (claudecode.JobLimits, error) {
 		return claudecode.JobLimits{}, nil
 	}
 	rights := s.sessionRights(root)
-	own := s.sessionLimits(rights)
+	own, console := s.sessionLimitsFrom(root, rights)
 	if own == nil {
 		return claudecode.JobLimits{}, execution.Fail("INVALID_INPUT", "this harness does not take max_turns or max_minutes")
 	}
 	keyT, keyM := "limits.claude_max_turns", "limits.claude_run_max"
 	if rights == "work" {
 		keyT, keyM = "limits.claude_worker_max_turns", "limits.claude_worker_run_max"
+	}
+	if console { // the person's own value (D228): the refusal says where it is set
+		keyT, keyM = `Settings, "How long agents work" (or the project's page)`, `Settings, "How long agents work" (or the project's page)`
 	}
 	switch {
 	case a.MaxTurns < 0 || a.MaxMinutes < 0:
@@ -329,7 +355,7 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	case "get_session":
 		out := s.claudeView(ctx, sess)
 		out.Rights = s.sessionRights(sess.Root)
-		out.Limits = s.sessionLimits(out.Rights)
+		out.Limits = s.sessionLimits(sess.Root, out.Rights)
 		out.Instructions = s.instructionsAt(sess.Root, projects.HarnessClaude)
 		out.DeletePreview = s.claudeDeletePreview(sess)
 		out.WaitingMessage = s.waitingMessageOf(ctx, id)
@@ -373,7 +399,7 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 		record.replay = replay
 	}
 	if e == nil {
-		x.Limits = s.sessionLimits(s.sessionRights(sess.Root))
+		x.Limits = s.sessionLimits(sess.Root, s.sessionRights(sess.Root))
 	}
 	return x, e
 }
@@ -703,6 +729,6 @@ func (s *Server) claudeCapabilities(ctx context.Context, id string) (any, error)
 			HistorySource: "bridge_record", PermissionRelay: false, Interrupt: "sigint_then_sigterm", ActiveTerminalControl: false, SessionCreation: creation,
 			SessionCreationReason: creationReason,
 			ReadOnlyTools:         rights == "read" || rights == "", // true only where read is known; "unknown" is not read-only (FIX-2767)
-			Rights:                rights, Limits: s.sessionLimits(rights), ByCondition: claudeConditions(), Models: models, DefaultModel: defaultModel, ModelsReason: reason},
+			Rights:                rights, Limits: s.sessionLimits("", rights), ByCondition: claudeConditions(), Models: models, DefaultModel: defaultModel, ModelsReason: reason},
 	}, nil
 }

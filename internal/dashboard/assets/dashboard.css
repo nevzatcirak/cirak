@@ -200,6 +200,9 @@ h2 { font-size: var(--fs-2); line-height: 1.3; margin: 0 0 var(--space-2); text-
 .topbar { background: var(--surface); border-bottom: 1px solid var(--hairline); }
 .bar { display: flex; align-items: center; gap: var(--space-3); min-height: var(--topbar-h); flex-wrap: wrap; }
 .brand { font-weight: 700; font-size: var(--fs-2); }
+/* LOGO-HOME (#3014): the word is the link to Home: it looks as the word did (no link colour, no underline), has a 44 px target (padding) and the console's focus ring (:focus-visible) */
+a.brand, a.brand:hover, a.brand:focus-visible { color: inherit; text-decoration: none; }
+a.brand { padding-block: var(--space-3); } /* an inline link's clickable box includes its padding: the word's own 22 px and 24 px of padding make a target over 44 px, with no change of the approved display values or of the layout */
 .topbar { position: relative; }
 .brand { flex: 0 0 auto; }
 .chip.tok-row { display: none; }
@@ -666,9 +669,13 @@ main:has(.agent-top) { padding-top: 0; }
 .agent-head { display: flex; align-items: center; gap: var(--space-4); }
 .face--big { width: 88px; height: 88px; font-size: 2.5rem; flex: none; }
 .agent-head h1, .agent-head p, .agent-job p { margin: 0; }
-.agent-tabs { display: flex; gap: 24px; margin-inline: calc(-1 * var(--side)); padding-inline: var(--side); border-bottom: 1px solid var(--hairline); }
-.agent-tabs a { display: inline-flex; align-items: center; height: 48px; border-bottom: 3px solid transparent; color: var(--text-muted); }
-.agent-tabs [aria-current] { color: var(--text); font-weight: 600; border-color: var(--primary); }
+/* G-Agent (D212) */
+.agent-h { margin: 0; font-size: 1rem; }
+.agent-said p, .agent-why p { margin: 4px 0 0; }
+.agent-why { padding-top: 14px; border-top: 1px solid var(--hairline); }
+.agent-why p, .akind { color: var(--text-muted); }
+.arow .atext, .hrow-text, .hlane-who { flex-flow: row wrap; align-items: baseline; column-gap: 8px; }
+.atext > .label, .hrow-quiet, .hlane-who > .label { flex-basis: 100%; }
 .agent-state, .agent-now, .agent-sum { color: var(--text-muted); }
 .agent-rows { font-size: 1rem; }
 .agent-rows .hrow { min-height: 43px; padding-block: var(--space-2); }

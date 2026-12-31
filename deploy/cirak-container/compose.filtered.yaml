@@ -44,6 +44,8 @@ services:
       - ${CIRAK_FILTER_SOCKET_GID:?set CIRAK_FILTER_SOCKET_GID to the group of the filter's socket}
       - --state-dir
       - ${CIRAK_DATA:?set CIRAK_DATA to the absolute path of the state tree}
+      - --apps-dir
+      - ${CIRAK_APPS:-}
     volumes:
       - ${CIRAK_WS_SOCKET_DIR:?set CIRAK_WS_SOCKET_DIR to the dedicated directory that holds only the socket of the rootless daemon}:/run/cirak-ws:ro
       - ${CIRAK_DATA:?set CIRAK_DATA to the absolute path of the state tree}:${CIRAK_DATA}:ro

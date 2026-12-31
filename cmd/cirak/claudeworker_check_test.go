@@ -118,7 +118,7 @@ func TestWorkerConfigRefusals(t *testing.T) {
 		"egress wildcard":  {func(t *testing.T, c *wkCheck) { c.env["CIRAK_CLAUDE_WORKER_EGRESS"] = "*.github.com" }, "worker_egress"},
 		"egress port":      {func(t *testing.T, c *wkCheck) { c.env["CIRAK_CLAUDE_WORKER_EGRESS"] = "github.com:443" }, "worker_egress"},
 		"egress over 32":   {func(t *testing.T, c *wkCheck) { c.env["CIRAK_CLAUDE_WORKER_EGRESS"] = manyHosts(33) }, "more than 32"},
-		"run max over 8h":  {func(t *testing.T, c *wkCheck) { c.env["CIRAK_CLAUDE_WORKER_RUN_MAX"] = "8h1m" }, "claude_worker_run_max"},
+		"run max over 24h": {func(t *testing.T, c *wkCheck) { c.env["CIRAK_CLAUDE_WORKER_RUN_MAX"] = "24h1m" }, "claude_worker_run_max"},
 		"run max garbage":  {func(t *testing.T, c *wkCheck) { c.env["CIRAK_CLAUDE_WORKER_RUN_MAX"] = "soon" }, "claude_worker_run_max"},
 		"turns 1001":       {func(t *testing.T, c *wkCheck) { c.env["CIRAK_CLAUDE_WORKER_MAX_TURNS"] = "1001" }, "claude_worker_max_turns"},
 		"bad budget":       {func(t *testing.T, c *wkCheck) { c.env["CIRAK_CLAUDE_WORKER_MAX_BUDGET_USD"] = "lots" }, "claude_worker_max_budget_usd"},
