@@ -91,8 +91,8 @@ func TestTheKeyScriptWritesTextContentOnlyPostsToOneRouteAndStaysUnderItsCap(t *
 		t.Fatal(err)
 	}
 	js := string(b)
-	if len(js) > maxPublishKeyBytes {
-		t.Errorf("%d bytes, the cap is %d", len(js), maxPublishKeyBytes)
+	if len(js) > scriptCap(scriptPublishKey) {
+		t.Errorf("%d bytes, the cap is %d", len(js), scriptCap(scriptPublishKey))
 	}
 	for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "localStorage", "sessionStorage", "document.cookie", "XMLHttpRequest", "sendBeacon",
 		"http://", "https://", "location.href", "location.assign", "window.open", "console.", "'PUT'", "'DELETE'", "setInterval"} {

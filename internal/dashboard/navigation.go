@@ -104,6 +104,8 @@ func (p page) SessionsFoot() bool {
 var langFuncs = template.FuncMap{
 	"t":  func(l i18n.Lang, key string, args ...any) string { return l.T(key, args...) },
 	"tn": func(l i18n.Lang, key string, n int, args ...any) string { return l.N(key, n, args...) },
+	// words is the scripts' words for a page that is not the shell's own (the agent page, History): one source with page.Words (FIX-2731 P2-1)
+	"words": wordsOf,
 	// tsplit is a sentence with ONE code term in it ({0}), cut in two at the term: the template writes <code>name</code> between the halves. The sentence is the translator's whole; the term is a name that
 	// is never translated (a config key, a claim) and both halves are escaped like any text.
 	"tsplit": func(l i18n.Lang, key string) [2]string {

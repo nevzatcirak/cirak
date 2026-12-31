@@ -391,22 +391,19 @@ func publishRequestOf(q mcp.PublishRequest, rem projects.Remote, id workspace.ID
 	return req
 }
 
-func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp.PublishResult, error) {
-	project, ws := q.Project, q.Workspace
-	fail := func(w string) error {
-		return &mcp.PublishFailure{Word: w, Sentence: (&publish.Error{Word: w}).Sentence()}
-	}
+// resolve is the project's remote from the registry and the workspace's id from the workspace records, as the Bridge knows them: Chat gave names only. The error is the closed word of the refusal.
+func (a *publishAdapter) resolve(ctx context.Context, project, ws string) (projects.Remote, workspace.ID, string) {
 	e, ok := a.reg.Get(project)
 	if !ok {
-		return mcp.PublishResult{}, fail(publish.WordNotFound)
+		return projects.Remote{}, "", publish.WordNotFound
 	}
 	rem, err := projects.ParseRemote(e.Remote, a.allow)
 	if err != nil {
-		return mcp.PublishResult{}, fail(publish.WordBadBundle)
+		return projects.Remote{}, "", publish.WordBadBundle
 	}
 	recs, err := a.recs(ctx)
 	if err != nil {
-		return mcp.PublishResult{}, fail(publish.WordUnreachable)
+		return projects.Remote{}, "", publish.WordUnreachable
 	}
 	var id workspace.ID
 	gone := false
@@ -423,9 +420,20 @@ func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp
 	}
 	if id == "" {
 		if gone {
-			return mcp.PublishResult{}, fail(publish.WordWorkspaceGone)
+			return projects.Remote{}, "", publish.WordWorkspaceGone
 		}
-		return mcp.PublishResult{}, fail(publish.WordNotFound)
+		return projects.Remote{}, "", publish.WordNotFound
+	}
+	return rem, id, ""
+}
+
+func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp.PublishResult, error) {
+	fail := func(w string) error {
+		return &mcp.PublishFailure{Word: w, Sentence: (&publish.Error{Word: w}).Sentence()}
+	}
+	rem, id, word := a.resolve(ctx, q.Project, q.Workspace)
+	if word != "" {
+		return mcp.PublishResult{}, fail(word)
 	}
 	res, perr := a.pub.Publish(ctx, publishRequestOf(q, rem, id))
 	if perr != nil {
@@ -439,6 +447,22 @@ func (a *publishAdapter) Publish(ctx context.Context, q mcp.PublishRequest) (mcp
 		}
 	}
 	return out, nil
+}
+
+// CatchUp is the mcp.CatchUpRunner over the publisher (BRANCH-CATCH-UP): the same resolution of the project and the workspace as a publication.
+func (a *publishAdapter) CatchUp(ctx context.Context, q mcp.CatchUpRequest) (mcp.CatchUpResult, error) {
+	fail := func(w string) error {
+		return &mcp.PublishFailure{Word: w, Sentence: (&publish.Error{Word: w}).Sentence()}
+	}
+	rem, id, word := a.resolve(ctx, q.Project, q.Workspace)
+	if word != "" {
+		return mcp.CatchUpResult{}, fail(word)
+	}
+	res, perr := a.pub.CatchUp(ctx, publish.Request{Principal: q.Principal, Project: q.Project, Remote: rem, Workspace: q.Workspace, WorkspaceID: id, Agent: q.Agent})
+	if perr != nil {
+		return mcp.CatchUpResult{}, fail(perr.Word)
+	}
+	return mcp.CatchUpResult{Branch: res.Branch, State: res.State, Tip: res.Tip, Commits: res.Commits, Authors: res.Authors}, nil
 }
 
 // wirePublish registers publish_branch on the server when publishing is on and the process may write. It returns the start refusal, if any.
@@ -471,8 +495,14 @@ func installPublish(env func(string) string, s *mcp.Server, pw *projectsWiring, 
 	cfg := publishConfig(env, pw.cfg)
 	pub := publish.New(func() publish.Config { return cfg }, bundlerOf(rt.Provider()), git, slog.Default())
 	pub.UseGitHub(gh) // PUB-2: the two pull request calls to api.github.com
+	if c, ok := rt.Provider().(publish.CatchUpper); ok {
+		pub.UseCatchUp(c) // BRANCH-CATCH-UP: a provider that cannot put commits into an agent's copy leaves the tool unregistered
+	}
 	ad := &publishAdapter{pub: pub, reg: pw.reg, allow: pw.cfg.RemoteAllow, recs: rt.Registry().List}
 	s.Projects.Publisher = ad
+	if pub.CanCatchUp() {
+		s.Projects.CatchUp = ad
+	}
 	if en := rt.Ensurer(); en != nil {
 		en.publishReady = ad.Ready                                                       // PUB-3: create_session{project} tells can_publish
 		en.publishWhys = func(ctx context.Context, project string) []mcp.PublishReason { // PUBLISH-WHY-EARLY (#2775): and every word that stops it

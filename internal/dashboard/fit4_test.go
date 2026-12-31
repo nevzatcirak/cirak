@@ -86,8 +86,8 @@ func TestFit4TheDesktopHomeHasTheTitleAboveItsLeftColumnAndTheRightColumnFromThe
 func TestFit4AProjectIsRowsThatOpenTheAgentWithTheirWordAtTheRight(t *testing.T) {
 	b := fitGet(fitHandler(), "/projects/cirak")
 	for _, want := range []string{
-		`<a class="arow arow--on" href="/projects/cirak/login-keycloak/kindi">`, `<span class="sname">Kindi</span><span class="label">Testing sign-in with Keycloak</span></span><span class="sval">14 min</span></a>`,
-		`<span class="sname">Sinan</span><span class="label">Designed the sign-out</span></span><span class="sval">Done</span></a>`,
+		`<a class="arow arow--on" href="/projects/cirak/login-keycloak/kindi">`, `<span class="sname">Kindi</span><span class="akind" lang="en">Security</span><span class="label">Testing sign-in with Keycloak</span></span><span class="sval">14 min</span></a>`,
+		`<span class="sname">Sinan</span><span class="akind" lang="en">Architecture</span><span class="label">Designed the sign-out</span></span><span class="sval">Done</span></a>`,
 		`data-act="stop" data-ws="ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"`, `data-act="start" data-ws="ws_bbbbbbbbbbbbbbbbbbbbbbbbbb"`,
 	} {
 		if !strings.Contains(b, want) {

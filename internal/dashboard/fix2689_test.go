@@ -127,7 +127,7 @@ func TestAPathIsNeverTheSecondLineOfAnAgentAndTheJobStandsInItsPlace(t *testing.
 		"a sentence that holds a path":    {ProjectAgentRow{Name: "shannon", Title: "Fix /work/shannon/login.go"}, "Fix /work/shannon/login.go"},
 		"a sentence that starts with one": {ProjectAgentRow{Name: "shannon", Title: "/work/shannon fixed the login"}, "/work/shannon fixed the login"},
 		"a real job":                      {ProjectAgentRow{Name: "shannon", Title: "Test the sign-in"}, "Test the sign-in"},
-		"nothing at all keeps the kind":   {ProjectAgentRow{Name: "shannon"}, kindWord("shannon")},
+		"nothing at all is empty":         {ProjectAgentRow{Name: "shannon"}, ""}, // LANG-ONTO-MAIN: the kind stands beside the name (D212), not under it
 	} {
 		if got := d.agentDid(c.a, "cirak, main"); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
