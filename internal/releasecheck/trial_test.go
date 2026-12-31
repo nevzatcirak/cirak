@@ -144,7 +144,7 @@ func inputsStepOf(t *testing.T) string {
 func TestTheInputsOfTheTrialAreCheckedAsAWholeValue(t *testing.T) {
 	script := inputsStepOf(t)
 	hex := strings.Repeat("a", 64)
-	good := map[string]string{"RUNTIME_IMAGE": "alpine@sha256:" + hex, "REGISTRY_IMAGE": "registry@sha256:" + hex, "WORKSPACE_IMAGE": "ghcr.io/x/ws@sha256:" + hex, "PROJECT_REMOTE": "octocat/hello-world"}
+	good := map[string]string{"RUNTIME_IMAGE": "alpine@sha256:" + hex, "REGISTRY_IMAGE": "registry@sha256:" + hex, "WORKSPACE_IMAGE": "ghcr.io/x/ws@sha256:" + hex, "PARTS_RELEASE": "v0.1.0-rc.30", "PROJECT_REMOTE": "octocat/hello-world"}
 	run := func(over map[string]string) error {
 		cmd := exec.Command("bash", "-c", script)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
@@ -164,6 +164,10 @@ func TestTheInputsOfTheTrialAreCheckedAsAWholeValue(t *testing.T) {
 		"an image with a quote":                {"WORKSPACE_IMAGE": `a"b@sha256:` + hex},
 		"an image of two lines":                {"REGISTRY_IMAGE": "x@sha256:" + hex + "\nalpine@sha256:" + hex},
 		"an image with a trailing second line": {"RUNTIME_IMAGE": "alpine@sha256:" + hex + "\n--privileged"},
+		"a parts release that is a branch":     {"PARTS_RELEASE": "main"},
+		"a parts release with a command":       {"PARTS_RELEASE": "v0.1.0;rm"},
+		"a parts release of two lines":         {"PARTS_RELEASE": "v0.1.0\nv0.1.1"},
+		"a parts release with no patch":        {"PARTS_RELEASE": "v0.1"},
 		"a remote with a quote on one line":    {"PROJECT_REMOTE": "acme/x\"\nacme/ok"},
 		"a remote of two good lines":           {"PROJECT_REMOTE": "acme/one\nacme/two"},
 		"a remote with an upper-case org":      {"PROJECT_REMOTE": "Acme/x"},

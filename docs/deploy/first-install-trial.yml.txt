@@ -25,6 +25,10 @@ on:
         description: "the image of the workspace template, name@sha256:<64 hex> (public, with git and the opencode harness)"
         required: true
         type: string
+      parts_tag:
+        description: "the RELEASE whose parts (the wrapper and the agent, signed) the first install fetches: v<major>.<minor>.<patch>[-rc.N]; the image of this trial is built from source and says no release (DOCKER-8-2, D240)"
+        required: true
+        type: string
       project_remote:
         description: "a small PUBLIC repository to onboard, <org>/<repo> in lower case"
         required: false
@@ -44,6 +48,7 @@ jobs:
           RUNTIME_IMAGE: ${{ inputs.runtime_image }}
           REGISTRY_IMAGE: ${{ inputs.registry_image }}
           WORKSPACE_IMAGE: ${{ inputs.workspace_image }}
+          PARTS_RELEASE: ${{ inputs.parts_tag }}
           PROJECT_REMOTE: ${{ inputs.project_remote }}
         run: |
           set -eu
@@ -52,6 +57,7 @@ jobs:
           ok "$RUNTIME_IMAGE" || { echo "runtime_image must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1; }
           ok "$REGISTRY_IMAGE" || { echo "registry_image must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1; }
           ok "$WORKSPACE_IMAGE" || { echo "workspace_image must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1; }
+          [[ $PARTS_RELEASE =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "parts_tag must be a release tag such as v0.2.0 or v0.2.0-rc.3" >&2; exit 1; }
           [[ $PROJECT_REMOTE =~ ^[a-z0-9][a-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "project_remote must be <org>/<repo>, the organisation in lower case" >&2; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,6 +104,7 @@ jobs:
       - name: Stage 3, the README's way with workspaces
         env:
           WORKSPACE_IMAGE: ${{ inputs.workspace_image }}
+          PARTS_RELEASE: ${{ inputs.parts_tag }}
           PROJECT_REMOTE: ${{ inputs.project_remote }}
         run: |
           set -eu
@@ -107,7 +114,7 @@ jobs:
           printf '%s\n' "curl the four files" "bash first-install.sh --image ... --workspace-image ... --orgs ... --name ..." >> "$TRIAL/hand-install"
           org="${PROJECT_REMOTE%%/*}"
           cd "$TRIAL/way"
-          bash first-install.sh --yes --dir "$TRIAL/way" --image "$CIRAK_IMAGE_ONE" --workspace-image "$WORKSPACE_IMAGE" --orgs "$org" --name owner 2>&1 | tee "$TRIAL/install.log"
+          bash first-install.sh --yes --dir "$TRIAL/way" --image "$CIRAK_IMAGE_ONE" --workspace-image "$WORKSPACE_IMAGE" --parts-release "$PARTS_RELEASE" --orgs "$org" --name owner 2>&1 | tee "$TRIAL/install.log"
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
           for i in $(seq 1 60); do
             h="$(docker inspect --format '{{.State.Health.Status}}' "$(c ps -q cirak)" 2>/dev/null || true)"
