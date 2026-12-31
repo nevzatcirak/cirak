@@ -315,7 +315,7 @@ func (s *Service) List() ([]Record, *Error) {
 
 // Decide is the person's yes or no. It is called by the console's routes and by nothing else. A yes reads the facts afresh and, when they are those of the request, runs the removal's own code
 // (with its export and its refusals); when they changed it does nothing and the request is "changed".
-func (s *Service) Decide(ctx context.Context, id string, yes bool, operator string) (Result, *Error) {
+func (s *Service) Decide(ctx context.Context, kind, id string, yes bool, operator string) (Result, *Error) {
 	if !idShape.MatchString(id) {
 		return Result{}, &Error{CodeInvalid, ReasonKey}
 	}
@@ -337,6 +337,13 @@ func (s *Service) Decide(ctx context.Context, id string, yes bool, operator stri
 		}
 		s.mu.Unlock()
 		return Result{}, &Error{CodeNotFound, ReasonUnknown}
+	}
+	if f.Entries[i].Kind != kind { // the path named another kind than the request is: the row of the gate was that of the kind in the path, so this never runs
+		if dirty {
+			_ = save(s.Dir, f)
+		}
+		s.mu.Unlock()
+		return Result{}, &Error{CodeInvalid, ReasonKind}
 	}
 	if f.Entries[i].State != StatePending {
 		e := f.Entries[i]

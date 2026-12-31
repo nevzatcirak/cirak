@@ -199,7 +199,7 @@ func TestARequestEndsByItselfAtItsTimeAndSaysSo(t *testing.T) {
 	if v.Record.State != StateExpired {
 		t.Fatalf("at its time: %s", v.Record.State)
 	}
-	if _, err := r.s.Decide(context.Background(), a.Record.ID, true, "owner"); err == nil || err.Reason != ReasonNotPending || len(r.execs) != 0 {
+	if _, err := r.s.Decide(context.Background(), a.Record.Kind, a.Record.ID, true, "owner"); err == nil || err.Reason != ReasonNotPending || len(r.execs) != 0 {
 		t.Errorf("a yes after the end: %v %v", err, r.execs)
 	}
 	var ended int
@@ -225,7 +225,7 @@ func TestARequestFallsWhenTheThingChangedOrIsGone(t *testing.T) {
 		if v.Record.State != StateChanged {
 			t.Errorf("%s: seen as %s", name, v.Record.State)
 		}
-		if _, err := r.s.Decide(context.Background(), a.Record.ID, true, "owner"); err == nil || err.Reason != ReasonNotPending || len(r.execs) != 0 {
+		if _, err := r.s.Decide(context.Background(), a.Record.Kind, a.Record.ID, true, "owner"); err == nil || err.Reason != ReasonNotPending || len(r.execs) != 0 {
 			t.Errorf("%s: a yes after the fall removed: %v %v", name, err, r.execs)
 		}
 	}
@@ -233,7 +233,7 @@ func TestARequestFallsWhenTheThingChangedOrIsGone(t *testing.T) {
 	r := newRig(t)
 	a := r.must(r.ask("chat:1", KindAgent, "ws1/hopper", "key-00000001"))
 	r.facts.Print = "p2"
-	res, err := r.s.Decide(context.Background(), a.Record.ID, true, "owner")
+	res, err := r.s.Decide(context.Background(), a.Record.Kind, a.Record.ID, true, "owner")
 	if err != nil || res.Record.State != StateChanged || len(r.execs) != 0 {
 		t.Errorf("the click on a changed thing: %v %+v %v", err, res.Record, r.execs)
 	}
@@ -242,14 +242,14 @@ func TestARequestFallsWhenTheThingChangedOrIsGone(t *testing.T) {
 func TestTheYesRunsTheRemovalOnceWithItsKindAndTargetAndEndsDone(t *testing.T) {
 	r := newRig(t)
 	a := r.must(r.ask("chat:1", KindWorkspace, "ws1", "key-00000001"))
-	res := r.must(r.s.Decide(context.Background(), a.Record.ID, true, "owner"))
+	res := r.must(r.s.Decide(context.Background(), a.Record.Kind, a.Record.ID, true, "owner"))
 	if res.Record.State != StateDone || res.Record.By != "owner" || res.Record.Decided == "" || len(r.execs) != 1 || r.execs[0] != "workspace ws1" {
 		t.Fatalf("%+v %v", res.Record, r.execs)
 	}
-	if _, err := r.s.Decide(context.Background(), a.Record.ID, true, "owner"); err == nil || err.Code != CodeConflict || len(r.execs) != 1 {
+	if _, err := r.s.Decide(context.Background(), a.Record.Kind, a.Record.ID, true, "owner"); err == nil || err.Code != CodeConflict || len(r.execs) != 1 {
 		t.Errorf("a second yes: %v %v", err, r.execs)
 	}
-	if _, err := r.s.Decide(context.Background(), a.Record.ID, false, "owner"); err == nil || err.Code != CodeConflict {
+	if _, err := r.s.Decide(context.Background(), a.Record.Kind, a.Record.ID, false, "owner"); err == nil || err.Code != CodeConflict {
 		t.Errorf("a no after a yes: %v", err)
 	}
 }
@@ -258,21 +258,21 @@ func TestTheRemovalsOwnRefusalEndsTheRequestFailedWithItsWord(t *testing.T) {
 	r := newRig(t)
 	r.word = "workspaces_exist"
 	a := r.must(r.ask("chat:1", KindProject, "shyntr", "key-00000001"))
-	res := r.must(r.s.Decide(context.Background(), a.Record.ID, true, "owner"))
+	res := r.must(r.s.Decide(context.Background(), a.Record.Kind, a.Record.ID, true, "owner"))
 	if res.Record.State != StateFailed || res.Record.Word != "workspaces_exist" {
 		t.Errorf("%+v", res.Record)
 	}
 	r2 := newRig(t)
 	r2.xerr = errors.New("a text with a path /home/x and a key")
 	b := r2.must(r2.ask("chat:1", KindProject, "shyntr", "key-00000001"))
-	res = r2.must(r2.s.Decide(context.Background(), b.Record.ID, true, "owner"))
+	res = r2.must(r2.s.Decide(context.Background(), b.Record.Kind, b.Record.ID, true, "owner"))
 	if res.Record.State != StateFailed || res.Record.Word != "cleanup_failed" {
 		t.Errorf("an error text is never kept: %+v", res.Record)
 	}
 	r3 := newRig(t)
 	r3.word = "a bad word with spaces"
 	c := r3.must(r3.ask("chat:1", KindProject, "shyntr", "key-00000001"))
-	if res = r3.must(r3.s.Decide(context.Background(), c.Record.ID, true, "owner")); res.Record.Word != "cleanup_failed" {
+	if res = r3.must(r3.s.Decide(context.Background(), c.Record.Kind, c.Record.ID, true, "owner")); res.Record.Word != "cleanup_failed" {
 		t.Errorf("a word that is not closed: %q", res.Record.Word)
 	}
 }
@@ -280,7 +280,7 @@ func TestTheRemovalsOwnRefusalEndsTheRequestFailedWithItsWord(t *testing.T) {
 func TestANoEndsItWithoutRemovingAndTwoYesesRemoveOnce(t *testing.T) {
 	r := newRig(t)
 	a := r.must(r.ask("chat:1", KindProject, "shyntr", "key-00000001"))
-	res := r.must(r.s.Decide(context.Background(), a.Record.ID, false, "owner"))
+	res := r.must(r.s.Decide(context.Background(), a.Record.Kind, a.Record.ID, false, "owner"))
 	if res.Record.State != StateDeclined || len(r.execs) != 0 {
 		t.Errorf("%+v %v", res.Record, r.execs)
 	}
@@ -289,7 +289,10 @@ func TestANoEndsItWithoutRemovingAndTwoYesesRemoveOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); _, _ = r.s.Decide(context.Background(), b.Record.ID, true, "owner") }()
+		go func() {
+			defer wg.Done()
+			_, _ = r.s.Decide(context.Background(), b.Record.Kind, b.Record.ID, true, "owner")
+		}()
 	}
 	<-r.inExec
 	time.Sleep(100 * time.Millisecond)
@@ -366,10 +369,21 @@ func TestOnlyTheNewestFortyAreKept(t *testing.T) {
 	for i := 0; i < 45; i++ {
 		id := "w" + string(rune('a'+i%26)) + string(rune('a'+i/26))
 		a := r.must(r.ask("chat:1", KindWorkspace, id, "key-"+id+"00000"))
-		r.must(r.s.Decide(context.Background(), a.Record.ID, false, "owner"))
+		r.must(r.s.Decide(context.Background(), a.Record.Kind, a.Record.ID, false, "owner"))
 	}
 	got, _ := r.s.List()
 	if len(got) != 40 {
 		t.Errorf("%d kept", len(got))
+	}
+}
+
+func TestTheYesNamesTheKindOfTheRequestOrDoesNothing(t *testing.T) {
+	r := newRig(t)
+	a := r.must(r.ask("chat:1", KindWorkspace, "ws1", "key-00000001"))
+	if _, err := r.s.Decide(context.Background(), KindProject, a.Record.ID, true, "owner"); err == nil || err.Reason != ReasonKind || len(r.execs) != 0 {
+		t.Errorf("a yes by the project's row on a workspace: %v %v", err, r.execs)
+	}
+	if v := r.must(r.s.View(context.Background(), a.Record.ID)); v.Record.State != StatePending {
+		t.Errorf("the request moved: %s", v.Record.State)
 	}
 }
