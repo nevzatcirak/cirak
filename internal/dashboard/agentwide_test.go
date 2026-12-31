@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -231,15 +232,15 @@ func (c *wideCounting) ProjectPages(context.Context) (ProjectPagesModel, error) 
 }
 
 func TestTheListOfAgentsIsReadWithoutReadingTheOpenProjectTwice(t *testing.T) {
-	src := &wideCounting{fakeProjectPages: fakeProjectPages{m: wideProjects()}, one: map[string]int{}}
+	src := &batchPages{m: wideProjects()}
 	o := Options{Projects: src, Now: func() time.Time { return v2Now }}
 	code, w, _ := getBody(t, NewHandlerOptions(fit2Source(wideModel()), nil, o), "/projects/login-keycloak/main/kindi")
 	if code != 200 {
 		t.Fatalf("GET = %d", code)
 	}
 	wantAll(t, "the list", w, `<a href="/projects/shop/owner-mail/popper">`, `<a href="/projects/login-keycloak/main/kindi" aria-current="page">`)
-	if src.one["login-keycloak"] != 1 || src.one["shop"] != 1 {
-		t.Errorf("reads = %v, want each project once", src.one)
+	if src.one != 1 || len(src.batches) != 1 || strings.Join(src.batches[0], ",") != "shop" { // the page's own project once; the frame asks the batch for the others
+		t.Errorf("reads: one %d, batches %v; want the page's own once and one batch of [shop]", src.one, src.batches)
 	}
 }
 
@@ -252,14 +253,14 @@ func TestProjectsStandInTheSameFrame(t *testing.T) {
 			t.Errorf("%s: aria-current = %d, want the menu's only", target, strings.Count(b, `aria-current="page"`))
 		}
 	}
-	src := &wideCounting{fakeProjectPages: fakeProjectPages{m: wideProjects()}, one: map[string]int{}}
+	src := &batchPages{m: wideProjects()}
 	code, b, _ := getBody(t, NewHandlerOptions(fit2Source(wideModel()), nil, Options{Projects: src, Now: func() time.Time { return v2Now }}), "/projects/shop")
 	if code != 200 {
 		t.Fatalf("GET /projects/shop = %d", code)
 	}
-	wantAll(t, "a project of a source that answers one at a time", b, `<a href="/projects/login-keycloak/main/kindi">`)
-	if src.one["shop"] != 1 || src.one["login-keycloak"] != 1 {
-		t.Errorf("reads = %v, want each project once", src.one)
+	wantAll(t, "a project's page", b, `<a href="/projects/login-keycloak/main/kindi">`)
+	if src.one != 1 || len(src.batches) != 1 || strings.Join(src.batches[0], ",") != "login-keycloak" {
+		t.Errorf("reads: one %d, batches %v; want the page's own once and one batch of [login-keycloak]", src.one, src.batches)
 	}
 }
 
@@ -273,5 +274,125 @@ func TestHistoryStandsInTheSameFrame(t *testing.T) {
 	}
 	if b := fit2Get(t, fit2Source(wideModel()), ProjectPagesModel{}, Options{}, "/history"); strings.Contains(b, `class="aframe"`) {
 		t.Error("history without an agent has a frame")
+	}
+}
+
+// FIX-3036 (E's P2-1 on #3036): "What it did" holds at most 20 rows: of 21 runs the 20 newest stand, newest first, and the oldest is absent.
+func TestWhatItDidHoldsTheTwentyNewestRuns(t *testing.T) {
+	m := TranscriptModel{State: TranscriptOK}
+	for i := 1; i <= 21; i++ {
+		start := v2Now.Add(-time.Duration(30-i) * time.Hour)
+		m.Runs = append(m.Runs, TranscriptRun{ExecutionID: "exec-" + strconv.Itoa(i), Prompt: "job", Started: start, Ended: start.Add(time.Minute), State: "completed",
+			Items: []TranscriptItem{prose("Run number " + strconv.Itoa(i) + " is done.")}})
+	}
+	b := wideGet(t, m, wideProjects())
+	if n := strings.Count(b, `<li><span class="arun-when">`); n != 20 {
+		t.Errorf("rows = %d, want 20", n)
+	}
+	wantNone(t, "the oldest run", b, "Run number 1 is done.")
+	if i, j := strings.Index(b, "Run number 21 is done."), strings.Index(b, "Run number 2 is done."); i < 0 || j < 0 || i > j {
+		t.Error("the rows are not the 20 newest, newest first")
+	}
+}
+
+// batchPages answers the list (counts only) and the batch of workspaces, and counts both.
+type batchPages struct {
+	m          ProjectPagesModel
+	lists, one int
+	batches    [][]string
+}
+
+func (b *batchPages) ProjectPages(context.Context) (ProjectPagesModel, error) {
+	b.lists++
+	m := b.m
+	m.Rows = append([]ProjectPageRow(nil), b.m.Rows...)
+	for i := range m.Rows {
+		m.Rows[i].Workspaces = nil
+	}
+	return m, nil
+}
+
+func (b *batchPages) ProjectPagesOf(_ context.Context, name string) (ProjectPagesModel, error) {
+	b.one++
+	for _, r := range b.m.Rows {
+		if r.Name == name {
+			return ProjectPagesModel{Rows: []ProjectPageRow{r}}, nil
+		}
+	}
+	return ProjectPagesModel{}, nil
+}
+
+func (b *batchPages) ProjectWorkspacesOf(_ context.Context, names []string) map[string][]ProjectWorkspaceRow {
+	b.batches = append(b.batches, append([]string(nil), names...))
+	out := map[string][]ProjectWorkspaceRow{}
+	for _, r := range b.m.Rows {
+		for _, n := range names {
+			if r.Name == n {
+				out[n] = r.Workspaces
+			}
+		}
+	}
+	return out
+}
+
+// FIX-3036 (E's P2-2 on #3036): the frame stays in the page (the server cannot know the width), so it costs ONE bounded read: one batch call for at most maxFrameProjects projects, never a
+// project at a time (a source without the batch shows the projects the page has read, and no other); and under 1000 px it is display:none, so that no screen reader meets it.
+func TestTheFrameCostsOneBoundedReadAndAPhoneNeverMeetsIt(t *testing.T) {
+	m := wideProjects()
+	for i := 0; i < 30; i++ {
+		r := projectRow("p" + strconv.Itoa(i))
+		r.Workspaces = []ProjectWorkspaceRow{{Name: "main", State: "running", ID: "ws_dddddddddddddddddddddddddd", Agents: []ProjectAgentRow{{Name: "popper", Directory: "/work/popper"}}}}
+		m.Rows = append(m.Rows, r)
+	}
+	for _, target := range []string{"/projects/login-keycloak/main/kindi", "/projects", "/projects/shop", "/history", "/projects/p29/main/popper"} {
+		src := &batchPages{m: m}
+		code, b, _ := getBody(t, NewHandlerOptions(fit2Source(wideModel()), nil, Options{Projects: src, Now: func() time.Time { return v2Now }}), target)
+		if code != 200 {
+			t.Fatalf("GET %s = %d", target, code)
+		}
+		if len(src.batches) != 1 || len(src.batches[0]) > maxFrameProjects {
+			t.Errorf("%s: batches %v, want one of at most %d projects", target, src.batches, maxFrameProjects)
+		}
+		if strings.HasPrefix(target, "/projects/") && src.one != 1 || !strings.HasPrefix(target, "/projects/") && src.one != 0 {
+			t.Errorf("%s: %d reads of one project, want only the page's own", target, src.one)
+		}
+		if n := strings.Count(b, `<div role="group" aria-label=`); n > maxFrameProjects || n < maxFrameProjects {
+			t.Errorf("%s: %d projects in the frame, want %d", target, n, maxFrameProjects)
+		}
+		if strings.HasSuffix(target, "/popper") && !strings.Contains(b, `<a href="/projects/p29/main/popper" aria-current="page">`) { // the open project keeps its place past the bound
+			t.Errorf("%s: the open agent of the last project is not in the frame", target)
+		}
+	}
+	whole := fit2Get(t, fit2Source(wideModel()), m, Options{}, "/projects/login-keycloak/main/kindi") // a source that gives the whole model with its rows: the list still holds 8 projects
+	if n := strings.Count(whole, `<div role="group" aria-label=`); n != maxFrameProjects {
+		t.Errorf("a whole model: %d projects in the frame, want %d", n, maxFrameProjects)
+	}
+	if maxFrameProjects > 8 {
+		t.Errorf("maxFrameProjects = %d: the frame's read is bounded at 8 projects", maxFrameProjects)
+	}
+	// a source without the batch: the frame asks for no project the page has not read; it shows the ones it has
+	one := &wideCounting{fakeProjectPages: fakeProjectPages{m: wideProjects()}, one: map[string]int{}}
+	code, b, _ := getBody(t, NewHandlerOptions(fit2Source(wideModel()), nil, Options{Projects: one, Now: func() time.Time { return v2Now }}), "/projects/login-keycloak/main/kindi")
+	if code != 200 || len(one.one) != 1 || one.one["login-keycloak"] != 1 || !strings.Contains(b, `<a href="/projects/login-keycloak/main/kindi" aria-current="page">`) || strings.Contains(b, `/projects/shop/owner-mail/popper`) {
+		t.Errorf("a source without the batch: projects asked %v, want the page's own only", one.one)
+	}
+	// under 1000 px the frame is display:none (not only out of sight), and it is shown only inside the wide media query
+	c := mustAsset(t, "assets/dashboard.css")
+	hide, wide := strings.Index(c, `.anav, .agent-in, .agent-work--wide, .arun, .agent-dl { display: none; }`), strings.Index(c, `@media (min-width: 62.5rem) {
+  .aframe { display: grid;`)
+	if hide < 0 || wide < hide || !strings.Contains(c[wide:], `  .anav { display: flex;`) || strings.Count(c, `.anav { display: flex;`) != 1 {
+		t.Error("the frame is not display:none under 1000 px and shown only from 1000 px")
+	}
+}
+
+// FIX-3036 (E's P3-1): a job title in the frame is text: escaped, never markup.
+func TestTheFramesLinesAreText(t *testing.T) {
+	pm := wideProjects()
+	pm.Rows[1].Workspaces[0].Agents[0].Title = `<script>alert(1)</script> Pull request`
+	b := wideGet(t, wideModel(), pm)
+	nav := b[strings.Index(b, `<nav class="anav"`):]
+	nav = nav[:strings.Index(nav, "</nav>")]
+	if strings.Contains(nav, "<script>") || !strings.Contains(nav, "&lt;script&gt;alert(1)&lt;/script&gt; Pull request") {
+		t.Errorf("the frame's line is not escaped text: %s", nav)
 	}
 }

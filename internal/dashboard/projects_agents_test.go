@@ -117,9 +117,9 @@ func (o *oneSource) ProjectPagesOf(ctx context.Context, name string) (ProjectPag
 }
 
 func TestTheListOfProjectsNeverAsksForAProjectsWorkspacesAndAPageAsksForItsOwn(t *testing.T) {
-	// AGENT-WIDE item 5 (D234): Projects stands in the frame of the agents by project, which reads the rows the way Home does (the batch, else a project at a time, the first few only). Each page
-	// asks for its own project once and the others only for the frame's list; a project the page has read is not asked again.
-	for path, want := range map[string]string{"/projects": "db", "/projects/api": "api,db", "/projects/db": "db"} {
+	// AGENT-WIDE item 5 (D234) and FIX-3036: Projects stands in the frame of the agents by project, whose rows come from ONE batch read (ProjectRowsSource); a source that answers a project at a
+	// time is never asked for the frame. So here (no batch) the list asks for no project's workspaces and a page for its own only.
+	for path, want := range map[string]string{"/projects": "", "/projects/api": "api", "/projects/db": "db"} {
 		src := &oneSource{fakeProjectPages: fakeProjectPages{m: agentsModel(ProjectWorkspaceRow{Name: "main", State: "running", Agents: []ProjectAgentRow{{Name: "main", Directory: "/work/main"}}})}}
 		h := NewHandlerOptions(NullSource{}, nil, Options{Projects: src})
 		w := httptest.NewRecorder()

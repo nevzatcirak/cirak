@@ -32,6 +32,10 @@ type agentFrame struct {
 // maxFrameAgents is the agents of one project in the list; the open one is always there.
 const maxFrameAgents = 12
 
+// maxFrameProjects is the projects of the list (the open one among them). The frame is in the page at every width (the server cannot know a phone from a desktop), so what it costs is bounded:
+// ONE batch read of at most this many projects (FIX-3036, E's P2-2 on #3036).
+const maxFrameProjects = 8
+
 // frameOpen and frameClose are put around the <main> of a page that stands in the frame; with no list (.Frame nil) they write nothing.
 const frameOpen = `{{if .Frame}}<div class="aframe"><nav class="anav" aria-label="{{.Frame.Label}}">{{range .Frame.Projects}}<div role="group" aria-label="{{.Name}}"><p class="anav-h" aria-hidden="true">{{.Name}}</p>
 {{range .Agents}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="32" height="32">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="anav-t"><span class="anav-n">{{.Name}}</span><span class="anav-l">{{.Line}}</span></span></a>
@@ -71,11 +75,12 @@ func (d *dash) frameFor(ctx context.Context, l i18n.Lang, m ProjectPagesModel, p
 			list = lm
 		}
 	}
-	list = d.withWorkspaceRows(ctx, list)
+	list = d.frameRows(ctx, list, project)
 	now := d.now()
 	f := &agentFrame{Label: l.T("frame.agents")}
-	for _, p := range list.Rows {
-		if !projectName(p.Name) || (len(f.Projects) >= maxRowProjects && p.Name != project) {
+	pick := framePick(list.Rows, project)
+	for i, p := range list.Rows {
+		if !pick[i] {
 			continue
 		}
 		fp := frameProject{Name: p.Name}
@@ -110,4 +115,58 @@ func (d *dash) frameFor(ctx context.Context, l i18n.Lang, m ProjectPagesModel, p
 		return nil
 	}
 	return f
+}
+
+// frameRows gives the list the rows of its first projects with ONE call of the batch (ProjectRowsSource), for at most maxFrameProjects of them, the open project included; a project that already
+// has rows is not asked. A source without the batch is asked nothing: the list shows the projects the page has read (FIX-3036, E's P2-2: the frame never asks a project at a time).
+func (d *dash) frameRows(ctx context.Context, m ProjectPagesModel, project string) ProjectPagesModel {
+	many, ok := d.projects.(ProjectRowsSource)
+	if !ok {
+		return m
+	}
+	rows := append([]ProjectPageRow(nil), m.Rows...)
+	var idx []int
+	var names []string
+	pick := framePick(rows, project)
+	for i, r := range rows {
+		if !pick[i] || len(r.Workspaces) > 0 || (r.Held != nil && r.Held.Workspaces == 0) {
+			continue
+		}
+		idx = append(idx, i)
+		names = append(names, r.Name)
+	}
+	if len(names) > 0 {
+		if got := many.ProjectWorkspacesOf(ctx, names); got != nil {
+			for _, i := range idx {
+				if ws, ok := got[rows[i].Name]; ok {
+					rows[i].Workspaces = ws
+				}
+			}
+		}
+	}
+	m.Rows = rows
+	return m
+}
+
+// framePick is the projects of the list: the first ones by the list's order, at most maxFrameProjects, the open project always among them.
+func framePick(rows []ProjectPageRow, project string) map[int]bool {
+	room := maxFrameProjects
+	for _, r := range rows {
+		if project != "" && r.Name == project && projectName(r.Name) {
+			room-- // its place is kept
+			break
+		}
+	}
+	pick := map[int]bool{}
+	for i, r := range rows {
+		switch {
+		case !projectName(r.Name):
+		case project != "" && r.Name == project:
+			pick[i] = true
+		case room > 0:
+			pick[i] = true
+			room--
+		}
+	}
+	return pick
 }

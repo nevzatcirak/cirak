@@ -6,4 +6,6 @@ Screenshots rendered from the code with fake data, by a headless Chromium, light
 - `project-*`: a project's page in the same frame (1440 px), no agent marked open.
 - `history-*`: History in the same frame (1440 px), from the History fixture.
 
+Not built: G-Work's "Copy a sentence for Chat" button, and "Its work" shows only when a source gives an agent's work (no source does yet). The frame is in the page at every width (the server cannot know the width): under 1000 px it is `display: none`, and it costs one batch read of at most 8 projects.
+
 The times are the page's own UTC text; in a browser with scripts the page writes them in the reader's zone.
