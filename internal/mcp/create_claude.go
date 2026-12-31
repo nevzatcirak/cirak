@@ -220,6 +220,7 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 			out.Workspace.NameNote = nameNote(out.Workspace.Agent) // D169: never a failure, only what the Bridge chose and that Chat may choose
 		}
 	}
+	out.TitleNote = titleNote(a, out)
 	ev.created = true
 	c.reg.finish(keyHash, rec, out, nil)
 	return *out, nil
@@ -410,4 +411,19 @@ func workspaceRefusal(err error) error {
 		return execution.Fail("FORBIDDEN", we.Reason+": the workspace could not be made or started")
 	}
 	return execution.Fail("UPSTREAM_FAILURE", "the workspace could not be made or started")
+}
+
+// titleNote says what became of the title the caller gave (RUN-ANSWERS, #3019): it chose the name of a new agent, or it was lost; kept nowhere either way, as no record of an agent holds a title yet. "" when no
+// title was given. It never repeats the title's text.
+func titleNote(a args, out *CreateOutput) string {
+	switch {
+	case a.Title == "":
+		return ""
+	case a.Project != "" && a.Agent == "" && out.Workspace != nil && out.Workspace.Agent != "":
+		return "the title chose the name of the new agent (" + out.Workspace.Agent + "); it is not kept anywhere"
+	case a.Project != "" && a.Agent != "":
+		return "the title is not kept: it only chooses the name of a new agent, and the agent was named"
+	default:
+		return "the title is not kept: a Claude Code session has no title of its own here"
+	}
 }

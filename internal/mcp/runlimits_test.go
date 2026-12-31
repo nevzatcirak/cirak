@@ -147,3 +147,82 @@ func errCodeOf(err error) string {
 	}
 	return ""
 }
+
+// RUN-ANSWERS (#3019): the answer of send_prompt names the limits of THIS run: the session's own where nothing is named, the lower ones where the job names them (the maintainer's rc.30: max_minutes 20 was
+// answered with the session's 180).
+func TestTheAnswerOfASendNamesTheLimitsOfThatRunTheLowerOnesIncluded(t *testing.T) {
+	e, f := newClaudeCreateEnv(t, func(c *lifecycle.Config) { c.CreatePerHour = 5 })
+	pol, _ := security.New([]string{t.TempDir()}, []string{"ses_none"})
+	pol.Sessions[claudeGlobal] = true
+	e.s.Policy = pol
+	e.s.Claude = limitsClaude{rightsClaude{f, map[string]string{"/srv/proj": "work"}}} // 300 turns, 180 minutes
+	ctx := context.Background()
+	for i, c := range []struct {
+		name string
+		a    args
+		want execution.RunLimits
+	}{
+		{"nothing named", args{}, execution.RunLimits{MaxTurns: 300, MaxMinutes: 180}},
+		{"a lower time", args{MaxMinutes: 20}, execution.RunLimits{MaxTurns: 300, MaxMinutes: 20}},
+		{"lower turns", args{MaxTurns: 40}, execution.RunLimits{MaxTurns: 40, MaxMinutes: 180}},
+		{"both", args{MaxTurns: 40, MaxMinutes: 20}, execution.RunLimits{MaxTurns: 40, MaxMinutes: 20}},
+		{"the session's own named", args{MaxTurns: 300, MaxMinutes: 180}, execution.RunLimits{MaxTurns: 300, MaxMinutes: 180}},
+	} {
+		f.mu.Lock()
+		f.state = "idle"
+		f.mu.Unlock()
+		a := c.a
+		a.SessionID, a.Prompt, a.IdempotencyKey = claudeGlobal, "p", "key-run-answer-0"+string(rune('1'+i))
+		x, err := e.s.call(ctx, "send_prompt", a)
+		if err != nil || x.(execution.Execution).Limits == nil || *x.(execution.Execution).Limits != c.want {
+			t.Errorf("%s: %+v %v (want %+v)", c.name, x, err, c.want)
+		}
+	}
+	// get_session still says the session's own, whatever one job named
+	if v, err := e.s.call(ctx, "get_session", args{SessionID: claudeGlobal}); err != nil || v.(Session).Limits == nil || *v.(Session).Limits != (execution.RunLimits{MaxTurns: 300, MaxMinutes: 180}) {
+		t.Errorf("get_session: %+v %v", v, err)
+	}
+}
+
+// the executor's word of the limits of the run reaches the client unchanged by get_execution_status, wait_execution and get_execution_result (RUN-ANSWERS, #3019).
+type runLimitedClaude struct{ limitsClaude }
+
+func (g runLimitedClaude) Get(id string) (execution.Execution, error) {
+	x, err := g.limitsClaude.Get(id)
+	x.Limits = &execution.RunLimits{MaxTurns: 7, MaxMinutes: 9}
+	return x, err
+}
+
+// Wait is the executor's own: it ends when the run does (here at once, the fake's run having ended), with the same limits.
+func (g runLimitedClaude) Wait(ctx context.Context, id string) (execution.Execution, error) {
+	x, err := g.Get(id)
+	x.State = "completed"
+	return x, err
+}
+
+func TestStatusWaitAndResultSayTheLimitsOfTheRunTheExecutorNamed(t *testing.T) {
+	e, f := newClaudeCreateEnv(t, func(c *lifecycle.Config) { c.CreatePerHour = 5 })
+	pol, _ := security.New([]string{t.TempDir()}, []string{"ses_none"})
+	pol.Sessions[claudeGlobal] = true
+	e.s.Policy = pol
+	e.s.Claude = runLimitedClaude{limitsClaude{rightsClaude{f, map[string]string{"/srv/proj": "work"}}}}
+	ctx := context.Background()
+	x, err := e.s.call(ctx, "send_prompt", args{SessionID: claudeGlobal, Prompt: "p", IdempotencyKey: "key-run-status-001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := x.(execution.Execution).ID
+	want := execution.RunLimits{MaxTurns: 7, MaxMinutes: 9}
+	st, err := e.s.call(ctx, "get_execution_status", args{ExecutionID: id})
+	if err != nil || st.(execution.Execution).Limits == nil || *st.(execution.Execution).Limits != want {
+		t.Errorf("get_execution_status: %+v %v", st, err)
+	}
+	rs, err := e.s.call(ctx, "get_execution_result", args{ExecutionID: id})
+	if err != nil || rs.(ResultView).Execution.Limits == nil || *rs.(ResultView).Execution.Limits != want {
+		t.Errorf("get_execution_result: %+v %v", rs, err)
+	}
+	w, err := e.s.call(ctx, "wait_execution", args{ExecutionID: id, Until: "attention", TimeoutS: 1})
+	if err != nil || w.(WaitOutput).Execution.Limits == nil || *w.(WaitOutput).Execution.Limits != want {
+		t.Errorf("wait_execution: %+v %v", w, err)
+	}
+}

@@ -398,10 +398,25 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	if record != nil {
 		record.replay = replay
 	}
-	if e == nil {
-		x.Limits = s.sessionLimits(sess.Root, s.sessionRights(sess.Root))
+	if e == nil && x.Limits == nil { // the executor names the limits of a run once it has started it; before, they are the session's own with the lower ones this job named (RUN-ANSWERS, #3019)
+		x.Limits = lowerLimits(s.sessionLimits(sess.Root, s.sessionRights(sess.Root)), jl)
 	}
 	return x, e
+}
+
+// lowerLimits are the limits of one run: the session's own, each one replaced by the lower value the job named (never a higher one: jobLimits refused that). Nil when the session's are not known.
+func lowerLimits(own *execution.RunLimits, jl claudecode.JobLimits) *execution.RunLimits {
+	if own == nil {
+		return nil
+	}
+	l := *own
+	if jl.MaxTurns > 0 && jl.MaxTurns < l.MaxTurns {
+		l.MaxTurns = jl.MaxTurns
+	}
+	if jl.MaxMinutes > 0 && jl.MaxMinutes < l.MaxMinutes {
+		l.MaxMinutes = jl.MaxMinutes
+	}
+	return &l
 }
 
 // resolveClaudeModel applies the ADR-030 section 3.1 allowlist/default to a Claude prompt.
