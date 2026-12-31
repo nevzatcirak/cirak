@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"github.com/nevzatcirak/cirak/internal/cleanup"
 	"io"
 	"net/http"
 	"strings"
@@ -154,6 +155,8 @@ type args struct {
 	// publish_branch (ADR-022 A3 section 5, PUB-2).
 	PullRequest *PublishPullRequest
 	Type        string // D168: the branch type
+	// request_cleanup, get_cleanup_request (#2780).
+	CleanupKind, CleanupID, Reason, RequestID string
 }
 
 // PermissionRelayConfig is the operator mode of ADR-024 section 5. Only reject_only exists in
@@ -353,6 +356,8 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		return s.onboardCall(ctx, a)
 	case "publish_branch":
 		return s.publishCall(ctx, a)
+	case "request_cleanup", "get_cleanup_request":
+		return s.cleanupCall(ctx, name, a)
 	case "list_sessions":
 		list, un, e := s.discoverParts(ctx)
 		return Sessions{Sessions: nonnil(list), Unavailable: un}, e
@@ -582,6 +587,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return args{Project: a.Project, Workspace: a.Workspace, Agent: a.Agent, Type: a.Type, PullRequest: a.PullRequest, IdempotencyKey: a.IdempotencyKey}
 			})
 		}
+		if s.Projects != nil && s.Projects.Cleanup != nil {
+			register[CleanupInput, CleanupOutput](server, s, "request_cleanup", requestCleanupDescription, func(a CleanupInput) args {
+				return args{CleanupKind: a.Kind, CleanupID: a.ID, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
+			})
+			register[CleanupGetInput, CleanupOutput](server, s, "get_cleanup_request", getCleanupDescription, func(a CleanupGetInput) args { return args{RequestID: a.RequestID} })
+		}
 		if s.Catalog != nil && s.Catalog.Roots != nil {
 			register[CatalogInput, Catalog](server, s, "list_catalog", "Read-only catalog of the sessions the ACL authorizes, with an instance-qualified session_ref, optional exact-match filters (root, state, updated_since, created_by_bridge, harness_name), sorted by session ID; limit 1-200, offset 0-1000. Aggregates describe the returned page only. Overlay-archived sessions are hidden unless include_archived is true. Claude Code sessions are not listed here. A part that could not be read, or is not listed, is named in unavailable (part, reason); an empty sessions list without such an entry was read.", func(a CatalogInput) args {
 				return args{Root: a.Root, State: a.State, UpdatedSince: a.UpdatedSince, CreatedByBridge: a.CreatedByBridge, HarnessName: a.HarnessName, IncludeArchived: a.IncludeArchived, Limit: a.Limit, Offset: a.Offset}
@@ -667,6 +678,15 @@ func validateArgs(name string, a args) error {
 		if a.Project == "" || a.Agent == "" {
 			return execution.Fail("INVALID_INPUT", "project and agent are required")
 		}
+	case "request_cleanup":
+		allowed["key"] = true
+		if a.CleanupKind == "" || a.CleanupID == "" || len(a.Reason) > 4*cleanup.MaxReason {
+			return execution.Fail("INVALID_INPUT", "kind and id are required (reason at most 200 bytes)")
+		}
+	case "get_cleanup_request":
+		if a.RequestID == "" {
+			return execution.Fail("INVALID_INPUT", "request_id is required")
+		}
 	case "onboard_repository":
 		allowed["key"] = true
 		if a.Name == "" || a.Remote == "" || len(a.Remote) > projects.MaxRemoteInput || len(a.Harnesses) > 2 {
@@ -741,6 +761,9 @@ func validateArgs(name string, a args) error {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "publish_branch" && (a.PullRequest != nil || a.Type != "") {
+		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
+	}
+	if name != "request_cleanup" && (a.CleanupKind != "" || a.CleanupID != "" || a.Reason != "") || name != "get_cleanup_request" && a.RequestID != "" {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "onboard_repository" && (a.Name != "" || a.Remote != "" || len(a.Harnesses) != 0) {
