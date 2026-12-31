@@ -139,3 +139,35 @@ func TestCleanUpIsTheFixedOwnersUntilThePeopleSliceOpensIt(t *testing.T) {
 		}
 	}
 }
+
+type unreadFacts struct{ fakeCleanup }
+
+func (unreadFacts) View(_ context.Context, id string) (cleanup.Result, *cleanup.Error) {
+	return cleanup.Result{Record: cleanup.Record{ID: id, Kind: "project", Target: "p", State: "pending"}, FactsUnavailable: true}, nil
+}
+
+// A's P3-6 of #2964: facts that could not be read are said so, never three empty lists (which read as "nothing stands against it").
+func TestAnAnswerWhoseFactsCouldNotBeReadSaysSoAndNamesNothingAsSafe(t *testing.T) {
+	c, ctx := cleanupServer(t, false, &unreadFacts{})
+	g, err := c.CallTool(ctx, &sdk.CallToolParams{Name: "get_cleanup_request", Arguments: map[string]any{"request_id": strings.Repeat("b", 32)}})
+	if err != nil || g.IsError {
+		t.Fatalf("%v %+v", err, g)
+	}
+	out := decode[CleanupOutput](t, g)
+	if !out.FactsUnavailable || len(out.Against) != 1 || !strings.Contains(out.Against[0], "could not be read") {
+		t.Errorf("%+v", out)
+	}
+}
+
+// A's P3-5 of #2964: a read of a request leaves the generic audit line of the call (it is no write); a request marks the call as written.
+func TestReadingARequestIsNotMarkedAsAWriteButAskingIs(t *testing.T) {
+	s := &Server{Token: strings.Repeat("t", 32), Projects: &ProjectsConfig{Registry: fakeLister{}, Max: 5, Cleanup: &fakeCleanup{}}}
+	for name, want := range map[string]bool{"get_cleanup_request": false, "request_cleanup": true} {
+		mark := &auditMark{}
+		ctx := context.WithValue(context.Background(), auditMarkKey{}, mark)
+		_, _ = s.cleanupCall(ctx, name, args{RequestID: strings.Repeat("c", 32), CleanupKind: "project", CleanupID: "p", IdempotencyKey: "key-read-000000"})
+		if mark.written.Load() != want {
+			t.Errorf("%s: written = %v, want %v", name, mark.written.Load(), want)
+		}
+	}
+}

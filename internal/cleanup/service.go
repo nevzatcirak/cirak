@@ -178,6 +178,8 @@ type Result struct {
 	Record Record
 	Facts  Facts
 	Replay bool
+	// FactsUnavailable says the facts could not be read just now: empty lists then mean nothing (A's P3-6 of #2964).
+	FactsUnavailable bool
 }
 
 // Request makes a request and nothing else. The same key by the same caller for the same thing is the same request; so is a second request for a thing that already waits.
@@ -258,8 +260,8 @@ func (s *Service) replay(ctx context.Context, e Record, dirty bool, f file) (Res
 	if dirty {
 		_ = save(s.Dir, f)
 	}
-	facts, _ := s.Facts(ctx, e.Kind, e.Target)
-	return Result{Record: e, Facts: facts, Replay: true}, nil
+	facts, ferr := s.Facts(ctx, e.Kind, e.Target)
+	return Result{Record: e, Facts: facts, Replay: true, FactsUnavailable: ferr != nil}, nil
 }
 
 // View is one request with the facts read afresh. A pending request whose thing changed (or is gone) since it was made falls here, and says so.
@@ -292,7 +294,7 @@ func (s *Service) View(ctx context.Context, id string) (Result, *Error) {
 	if dirty {
 		_ = save(s.Dir, f)
 	}
-	return Result{Record: e, Facts: facts}, nil
+	return Result{Record: e, Facts: facts, FactsUnavailable: ferr != nil}, nil
 }
 
 // List is the requests, the newest first, with the states settled.

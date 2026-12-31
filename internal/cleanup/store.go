@@ -142,8 +142,20 @@ func load(dir string) (file, error) {
 
 func save(dir string, f file) error {
 	f.V = 1
-	if len(f.Entries) > maxEntries {
-		f.Entries = f.Entries[len(f.Entries)-maxEntries:]
+	if len(f.Entries) > maxEntries { // the oldest ENDED entries go first: a request that still waits is never pushed out by ended ones (A's P3-3 of #2964)
+		kept := make([]Record, 0, len(f.Entries))
+		drop := len(f.Entries) - maxEntries
+		for _, e := range f.Entries {
+			if drop > 0 && e.State != StatePending && e.State != StateDeciding {
+				drop--
+				continue
+			}
+			kept = append(kept, e)
+		}
+		if len(kept) > maxEntries { // nothing but waiting ones: the oldest of them
+			kept = kept[len(kept)-maxEntries:]
+		}
+		f.Entries = kept
 	}
 	b, err := json.Marshal(f)
 	if err != nil {

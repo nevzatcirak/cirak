@@ -46,6 +46,8 @@ type CleanupOutput struct {
 	Expires   string   `json:"expires"`
 	Word      string   `json:"word,omitempty"`
 	Replayed  bool     `json:"replayed,omitempty"`
+	// FactsUnavailable says what goes, stays and stands against could not be read just now: the empty lists then mean nothing (A's P3-6 of #2964).
+	FactsUnavailable bool `json:"facts_unavailable,omitempty"`
 }
 
 const requestCleanupDescription = "Ask the person to clean up an agent, a workspace or a project, and nothing else: it removes nothing. The answer names the request, what would go, what stays, what stands against it now " +
@@ -63,8 +65,12 @@ func nonNil(in []string) []string {
 
 func cleanupOut(res cleanup.Result) CleanupOutput {
 	r := res.Record
-	return CleanupOutput{RequestID: r.ID, Kind: r.Kind, ID: r.Target, State: r.State, Reason: r.Reason, Goes: nonNil(res.Facts.Goes), Stays: nonNil(res.Facts.Stays),
-		Against: nonNil(res.Facts.Against), Page: "/", Expires: r.Expires, Word: r.Word, Replayed: res.Replay}
+	against := nonNil(res.Facts.Against)
+	if res.FactsUnavailable {
+		against = []string{"the facts could not be read just now: nothing is known to stand against it, and nothing is known to be safe"}
+	}
+	return CleanupOutput{FactsUnavailable: res.FactsUnavailable, RequestID: r.ID, Kind: r.Kind, ID: r.Target, State: r.State, Reason: r.Reason, Goes: nonNil(res.Facts.Goes), Stays: nonNil(res.Facts.Stays),
+		Against: against, Page: "/", Expires: r.Expires, Word: r.Word, Replayed: res.Replay}
 }
 
 func cleanupFail(e *cleanup.Error) error {
@@ -110,14 +116,14 @@ func (s *Server) cleanupCall(ctx context.Context, name string, a args) (any, err
 	if s.Owners != nil { // a clean-up is the fixed owner's until the people slice opens it: a second person is refused, as for every tool that names no owned thing
 		return nil, execution.Fail("FORBIDDEN", "clean-up requests are not open to more than one person yet")
 	}
-	markWritten(ctx)
-	if name == "get_cleanup_request" {
+	if name == "get_cleanup_request" { // a read: the generic audit line of the call stays (A's P3-5 of #2964)
 		res, e := s.Projects.Cleanup.View(ctx, a.RequestID)
 		if e != nil {
 			return nil, cleanupFail(e)
 		}
 		return cleanupOut(res), nil
 	}
+	markWritten(ctx)
 	if s.ReadOnly {
 		slog.Info("cleanup_request", "principal", s.auditPrincipal(), owner.Key, owner.OwnerOf(s.auditPrincipal()), "outcome", "refused:read_only")
 		return nil, execution.Fail("FORBIDDEN", "mutations disabled on this bridge")

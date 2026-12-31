@@ -51,7 +51,7 @@ func (r *cleanRemover) Remove(_ context.Context, name string) (projects.RemoveRe
 func cleanRig(status workspace.Status, agents []dashboard.ProjectAgentRow) (*cleanupWorld, *cleanWork) {
 	wk := &cleanWork{}
 	w := &cleanupWorld{
-		hasProject: func(n string) bool { return n == "shyntr" },
+		project: func(n string) (string, bool) { return "acme/shyntr|2026-12-01T00:00:00Z", n == "shyntr" },
 		records: func(context.Context) ([]workspace.Record, error) {
 			return []workspace.Record{{ID: workspace.ID(cleanWS), Status: status, Binding: workspace.Binding{Project: "shyntr"}}, {ID: "ws_deleteddeleteddeleteddelete", Status: workspace.StatusDeleted}}, nil
 		},
@@ -228,5 +228,17 @@ func TestTheCardsReadTheFactsAfreshAndDropWhatFell(t *testing.T) {
 	}
 	if cleanupAsks(context.Background(), nil) != nil {
 		t.Error("no service, some cards")
+	}
+}
+
+// A's P3-1 of #2964: a project removed and registered again under the same name (another remote, or at another time) is not the thing the request was made about, though its workspaces are the same.
+func TestTheFactsOfAProjectRegisteredAgainAreAnotherPrint(t *testing.T) {
+	w, _ := cleanRig(workspace.StatusStopped, nil)
+	first, _ := w.facts(context.Background(), cleanup.KindProject, "shyntr")
+	for name, ident := range map[string]string{"another remote": "other/shyntr|2026-12-01T00:00:00Z", "another time": "acme/shyntr|2026-12-24T00:00:00Z"} {
+		w.project = func(n string) (string, bool) { return ident, n == "shyntr" }
+		if again, _ := w.facts(context.Background(), cleanup.KindProject, "shyntr"); again.Print == first.Print {
+			t.Errorf("%s: the print is the same", name)
+		}
 	}
 }

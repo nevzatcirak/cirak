@@ -32,12 +32,14 @@ type cleanupWorkReader interface {
 }
 
 type cleanupWorld struct {
-	hasProject func(name string) bool
-	rows       func(ctx context.Context, project string) []dashboard.ProjectWorkspaceRow // nil: no workspace rows are known
-	records    func(ctx context.Context) ([]workspace.Record, error)
-	work       cleanupWorkReader // nil: WORK-STATE is not read
-	remover    projects.ProjectRemover
-	ws         http.Handler // the workspaces service: nil leaves a workspace and an agent unremovable by a request
+	// project says whether the registry has the project and what makes it THIS one: its remote and when it was registered (A's P3-1 of #2964: a project removed and registered again under
+	// the same name is not the thing the request was made about).
+	project func(name string) (identity string, ok bool)
+	rows    func(ctx context.Context, project string) []dashboard.ProjectWorkspaceRow // nil: no workspace rows are known
+	records func(ctx context.Context) ([]workspace.Record, error)
+	work    cleanupWorkReader // nil: WORK-STATE is not read
+	remover projects.ProjectRemover
+	ws      http.Handler // the workspaces service: nil leaves a workspace and an agent unremovable by a request
 }
 
 var cleanupWSID = regexp.MustCompile(`^ws_[a-z2-7]{26}$`)
@@ -94,10 +96,15 @@ func (c *cleanupWorld) facts(ctx context.Context, kind, target string) (cleanup.
 	var fp []string
 	switch kind {
 	case cleanup.KindProject:
-		if c.hasProject == nil || !c.hasProject(target) {
+		if c.project == nil {
+			return f, nil
+		}
+		ident, ok := c.project(target)
+		if !ok {
 			return f, nil
 		}
 		f.Exists = true
+		fp = append(fp, "p:"+ident)
 		f.Goes = []string{"the project's entry in the list", "its clone on this machine (archived first)", "the publishing records and the key of its own"}
 		f.Stays = []string{"the repository and every branch on GitHub", "the archive of the clone", "the archives of its workspaces"}
 		var rows []dashboard.ProjectWorkspaceRow
@@ -316,7 +323,10 @@ func (w *projectsWiring) wireCleanup(env func(string) string, rt *workspaceRunti
 	if w == nil || w.reg == nil || w.cfg == nil || w.cfg.RegistryDir == "" || readOnly || !w.reg.Writable() {
 		return
 	}
-	world := &cleanupWorld{hasProject: func(name string) bool { _, ok := w.reg.Get(name); return ok }, remover: rm}
+	world := &cleanupWorld{project: func(name string) (string, bool) {
+		e, ok := w.reg.Get(name)
+		return e.Remote + "|" + e.CreatedAt, ok
+	}, remover: rm}
 	if rt != nil {
 		if reg := rt.Registry(); reg != nil {
 			world.records = reg.List

@@ -2,7 +2,9 @@ package cleanup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -385,5 +387,70 @@ func TestTheYesNamesTheKindOfTheRequestOrDoesNothing(t *testing.T) {
 	}
 	if v := r.must(r.s.View(context.Background(), a.Record.ID)); v.Record.State != StatePending {
 		t.Errorf("the request moved: %s", v.Record.State)
+	}
+}
+
+// A's P3-3 of #2964: a request that still waits is never pushed out by ended ones; the oldest ENDED entries go first.
+func TestAPendingRequestIsNotEvictedByEndedOnes(t *testing.T) {
+	r := newRig(t)
+	r.s.MaxPerHour, r.s.MaxPending = 1000, 1000
+	first := r.must(r.ask("chat:1", KindWorkspace, "wfirst", "key-first-0000000"))
+	for i := 0; i < 44; i++ {
+		id := "w" + string(rune('a'+i%26)) + string(rune('a'+i/26))
+		a := r.must(r.ask("chat:1", KindWorkspace, id, "key-"+id+"00000"))
+		r.must(r.s.Decide(context.Background(), a.Record.Kind, a.Record.ID, false, "owner"))
+	}
+	got, _ := r.s.List()
+	if len(got) != 40 {
+		t.Errorf("%d kept", len(got))
+	}
+	found := false
+	for _, e := range got {
+		if e.ID == first.Record.ID && e.State == StatePending {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("the request that still waits was pushed out by ended ones")
+	}
+}
+
+// A's P3-6: a read of the facts that fails is told, not shown as three empty lists.
+func TestAViewWhoseFactsCannotBeReadSaysSoAndNotNothingStandsAgainstIt(t *testing.T) {
+	r := newRig(t)
+	a := r.must(r.ask("chat:1", KindWorkspace, "wone", "key-one-000000000"))
+	r.ferr = errors.New("daemon down")
+	v := r.must(r.s.View(context.Background(), a.Record.ID))
+	if !v.FactsUnavailable {
+		t.Error("View: the facts could not be read and it does not say so")
+	}
+	rep := r.must(r.ask("chat:1", KindWorkspace, "wone", "key-one-000000000"))
+	if !rep.Replay || !rep.FactsUnavailable {
+		t.Errorf("replay: %+v", rep)
+	}
+	r.ferr = nil
+	if v := r.must(r.s.View(context.Background(), a.Record.ID)); v.FactsUnavailable {
+		t.Error("the facts were read and it says they were not")
+	}
+}
+
+// A removal that is being carried out (deciding) is kept too, whatever ended after it.
+func TestADecidingRequestIsNotEvictedByEndedOnes(t *testing.T) {
+	dir := t.TempDir()
+	f := file{}
+	f.Entries = append(f.Entries, Record{ID: strings.Repeat("d", 32), State: StateDeciding})
+	for i := 0; i < 45; i++ {
+		f.Entries = append(f.Entries, Record{ID: fmt.Sprintf("%032x", i+1), State: StateDeclined})
+	}
+	if err := save(dir, f); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got file
+	if err := json.Unmarshal(b, &got); err != nil || len(got.Entries) != 40 || got.Entries[0].State != StateDeciding {
+		t.Errorf("%v: %d kept", err, len(got.Entries))
 	}
 }
