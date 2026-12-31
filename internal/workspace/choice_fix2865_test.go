@@ -60,3 +60,14 @@ func TestTheAgentsOfAChoiceAreWhatItsMemoryLetsWork(t *testing.T) {
 		t.Errorf("three cpus: %v", err)
 	}
 }
+
+// MERGE-2865 (#2954, D's surviving mutant of #2943): an own value exactly at the template's max_* is one the template allows, so it is the ceiling, field by field; one above it is not.
+func TestAnOwnValueExactlyAtTheTemplatesMaxIsKept(t *testing.T) {
+	tpl := Template{MemoryMiB: 2048, CPUs: 2, PIDs: 512, DiskGiB: 10, MaxMemoryMiB: 4096, MaxCPUs: 4, MaxPIDs: 1024, MaxDiskGiB: 20}
+	if c, _ := tpl.Ceiling(Limits{MemoryMiB: 4096, CPUs: 4, PIDs: 1024, DiskGiB: 20}, 0); c != (Limits{MemoryMiB: 4096, CPUs: 4, PIDs: 1024, DiskGiB: 20}) {
+		t.Errorf("own values at the max: %+v", c)
+	}
+	if c, _ := tpl.Ceiling(Limits{MemoryMiB: 4097, CPUs: 5, PIDs: 1025, DiskGiB: 21}, 0); c != (Limits{MemoryMiB: 2048, CPUs: 2, PIDs: 512, DiskGiB: 10}) {
+		t.Errorf("own values one over the max: %+v", c)
+	}
+}
