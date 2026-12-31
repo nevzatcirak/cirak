@@ -60,6 +60,23 @@ func TestTheAgentPageStandsBesideTheListOfAgentsByProject(t *testing.T) {
 	if i, j := strings.Index(b, `class="anav"`), strings.Index(b, `<main id="content"`); i < 0 || j < i {
 		t.Error("the list does not stand before the page")
 	}
+	same := wideProjects() // an agent of the same names in another project is not the open one
+	same.Rows[1].Workspaces = append(same.Rows[1].Workspaces, ProjectWorkspaceRow{Name: "main", State: "running", ID: "ws_cccccccccccccccccccccccccc", Agents: []ProjectAgentRow{{Name: "kindi", Directory: "/work/kindi"}}})
+	if b := wideGet(t, wideModel(), same); strings.Count(b, `aria-current="page"`) != 2 || !strings.Contains(b, `<a href="/projects/shop/main/kindi">`) {
+		t.Error("the agent of the same names in another project is marked as open")
+	}
+	many := wideProjects() // a project shows at most 12 agents, the open one always among them
+	ag := many.Rows[0].Workspaces[0].Agents
+	for i := 0; i < 15; i++ {
+		ag = append([]ProjectAgentRow{{Name: "zz" + string(rune('a'+i)), Directory: "/work/zz" + string(rune('a'+i)), Running: true}}, ag...) // they work, so they stand before Kindi
+	}
+	many.Rows[0].Workspaces[0].Agents = ag
+	b2 := wideGet(t, wideModel(), many)
+	nav := b2[strings.Index(b2, `<nav class="anav"`):]
+	nav = nav[:strings.Index(nav, "</nav>")]
+	if n := strings.Count(nav, `<a href="/projects/login-keycloak/`); n != 13 || !strings.Contains(nav, `aria-current="page"`) {
+		t.Errorf("the list holds %d agents of the project, want 12 and the open one", n)
+	}
 	wantAll(t, "the line under the name", b, `<p class="agent-in">Project <a href="/projects/login-keycloak">login-keycloak</a> · Workspace <a href="/projects/login-keycloak#ws-main">main</a></p>`)
 }
 
@@ -68,6 +85,7 @@ func TestTheJobIsTheFirstRequestWithItsDayAndTime(t *testing.T) {
 	first := v2Now.Add(-240 * time.Minute).UTC()
 	wantAll(t, "the job", b, `<p class="label">Its job, from Chat, <time datetime="`+first.Format(time.RFC3339)+`" data-loc="dt">`+first.Format("2006-01-02 15:04 UTC")+`</time></p><p>Tell the owner by email and Telegram. No more than one an hour.</p>`)
 	wantNone(t, "the job", b, `<p>Look after the restart.</p>`)
+	wantAll(t, "the script that writes the times in the reader's zone", b, `<script src="/dashboard-time.js"></script>`)
 }
 
 func TestWhatItDidIsOneRowForEachRunNewestFirst(t *testing.T) {
@@ -132,6 +150,8 @@ func TestTheFactsShowOnlyWhatIsKnown(t *testing.T) {
 	b = wideGet(t, m, pm)
 	wantNone(t, "facts not known", b, "<dt>Branch</dt>", "<dt>Cost</dt>", "<dt>Worked</dt>")
 	wantAll(t, "a known fact", b, `<div><dt>State</dt>`)
+	all.Partial = true // the history was read in part: the older runs are not counted, so how long it worked is not known
+	wantNone(t, "a history read in part", wideGet(t, all, wideProjects()), "<dt>Worked</dt>")
 }
 
 func TestItsWorkIsTheBlockOfGWorkWhenItIsKnown(t *testing.T) {
