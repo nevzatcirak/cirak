@@ -29,6 +29,8 @@ type ProjectsConfig struct {
 	Publisher PublishRunner
 	// Cleanup enables request_cleanup and get_cleanup_request (CLEAN-UP-REQUEST, #2780). Nil leaves both unregistered. It has no way to decide a request.
 	Cleanup CleanupRunner
+	// AgentDiff enables get_agent_diff (AGENT-DIFF, D219 (4)): the read of what an agent changed, before it is published. Read-only. Nil leaves the tool unregistered.
+	AgentDiff AgentDiffRunner
 	// Instructions enables the ADR-033 S4 instructions words and the first-execution preamble. Nil leaves get_session, get_repository and send_prompt
 	// unchanged.
 	Instructions InstructionsRegistry

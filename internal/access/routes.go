@@ -26,7 +26,7 @@ var RouteRows = map[string]Row{
 var WriteRows = map[string]Row{
 	"/workers/add": RowActStart, "/workers/{name}/extensions/approve": RowActStart,
 	"/projects/{name}/onboard": RowActStart, "/workspaces/{id}/start": RowActStart, "/workspaces/{id}/clear-cache": RowActStart, "/workspaces/{id}/remove": RowActStart,
-	"/workspaces/{id}/agents/{agent}/archive": RowActStart, "/archived/{id}/delete": RowActStart, "/workspaces/{id}/stop": RowActStop, "/workspaces/{id}/stop-anyway": RowActStop,
+	"/workspaces/{id}/agents/{agent}/archive": RowActStart, "/archived/{id}/delete": RowActStart, "/archived/policy": RowActStart, "/workspaces/{id}/stop": RowActStop, "/workspaces/{id}/stop-anyway": RowActStop,
 	"/projects/{name}/limits": RowActSetShare,
 	// CLEAN-UP-REQUEST (#2780): the class of the yes is that of the removal itself (an agent and a workspace as their own removal, a project as removing a project); the no has the same row: no one who may not remove may answer.
 	"/requests/agent/{id}/yes": RowActStart, "/requests/agent/{id}/no": RowActStart, "/requests/workspace/{id}/yes": RowActStart, "/requests/workspace/{id}/no": RowActStart,

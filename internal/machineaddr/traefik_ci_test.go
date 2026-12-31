@@ -51,18 +51,19 @@ type traefikSeen struct {
 }
 
 type traefikEnv struct {
-	t        *testing.T
-	proxyIP  netip.Addr // the address Traefik reaches the backend from: the machine's own address
-	clientIP netip.Addr // the client's "real" address: an alias added to the loopback interface (a Docker bridge address is rewritten by Docker's own masquerade rule)
-	otherIP  netip.Addr // a second client address, for the count by address
-	trust    atomic.Pointer[Trust]
-	seen     chan traefikSeen
-	tPort    int
-	backend  string
-	dir      string
-	dynamic  string
-	cert     tls.Certificate
-	name     string
+	t                 *testing.T
+	proxyIP           netip.Addr // the address Traefik reaches the backend from: the machine's own address
+	clientIP          netip.Addr // the client's "real" address: an alias added to the loopback interface (a Docker bridge address is rewritten by Docker's own masquerade rule)
+	otherIP           netip.Addr // a second client address, for the count by address
+	trust             atomic.Pointer[Trust]
+	seen              chan traefikSeen
+	tPort             int
+	backend           string
+	dir               string
+	dynamic           string
+	cert              tls.Certificate
+	name              string
+	docker, container string // the Traefik that is started now (its log tells whether the port was taken)
 }
 
 func TestARealTraefikPassesTheClientsAddressByProxyProtocolAndRefusesTheRest(t *testing.T) {
@@ -101,11 +102,16 @@ func TestARealTraefikPassesTheClientsAddressByProxyProtocolAndRefusesTheRest(t *
 
 	backend := e.startBackend()
 	web := e.startWeb()
-	e.tPort = freePort(t, proxyIP)
-	dir := t.TempDir()
-	e.writeConfig(dir, backend, web, 2)
-	e.startTraefik(docker, dir)
-	e.waitReady()
+	// FLAKY-3 (#2859): a port that was free when it was looked at can be taken before Traefik binds it; that one error makes another port and another start (see retryOnAddressInUse)
+	if err := retryOnAddressInUse(4, func(attempt int) error {
+		e.tPort = freePort(t, proxyIP)
+		dir := t.TempDir()
+		e.writeConfig(dir, backend, web, 2)
+		e.startTraefik(docker, dir, attempt)
+		return e.waitReady()
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	t.Run("the real address arrives and the TLS is the backend's", e.realAddress)
 	t.Run("an HTTP router on the same entry point is still Traefik's", e.httpRouter)
@@ -433,9 +439,10 @@ func (e *traefikEnv) setDynamic(t *testing.T, content string) {
 	}
 }
 
-func (e *traefikEnv) startTraefik(docker, dir string) {
+func (e *traefikEnv) startTraefik(docker, dir string, attempt int) {
 	t := e.t
-	name := fmt.Sprintf("cirak-traefik-ci-%d", os.Getpid())
+	name := fmt.Sprintf("cirak-traefik-ci-%d-%d", os.Getpid(), attempt)
+	e.docker, e.container = docker, name
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute) // the first pull of the image
 	defer cancel()
 	out, err := exec.CommandContext(ctx, docker, "run", "-d", "--name", name, "--network", "host", "-v", dir+":/cfg:ro", traefikImage, "--configFile=/cfg/traefik.yml").CombinedOutput()
@@ -457,7 +464,27 @@ func (e *traefikEnv) startTraefik(docker, dir string) {
 	}
 }
 
-func (e *traefikEnv) waitReady() {
+// errAddressInUse is the one failure of a start that is worth another: Traefik could not bind the port it was given.
+var errAddressInUse = errors.New("Traefik could not bind its port: address already in use")
+
+// retryOnAddressInUse runs try (attempt 1, 2, ...) up to n times while it answers errAddressInUse; any other answer, nil or an error, ends it. When every try finds the port taken, the error is
+// returned.
+func retryOnAddressInUse(n int, try func(attempt int) error) error {
+	var err error
+	for attempt := 1; attempt <= n; attempt++ {
+		if err = try(attempt); !errors.Is(err, errAddressInUse) {
+			return err
+		}
+	}
+	return err
+}
+
+// logSaysAddressInUse says whether a Traefik log tells the port was taken (the kernel's words, in either case).
+func logSaysAddressInUse(log string) bool {
+	return strings.Contains(strings.ToLower(log), "address already in use")
+}
+
+func (e *traefikEnv) waitReady() error {
 	deadline := time.Now().Add(60 * time.Second)
 	errs := map[string]int{}
 	var records []string
@@ -478,9 +505,14 @@ func (e *traefikEnv) waitReady() {
 				for len(e.seen) > 0 {
 					<-e.seen
 				}
-				return
+				return nil
 			}
 			errs[fmt.Sprintf("from %v: %v", from, err)]++
+		}
+		if logs, _ := exec.Command(e.docker, "logs", "--tail", "50", e.container).CombinedOutput(); logSaysAddressInUse(string(logs)) {
+			e.t.Logf("port %d was taken before Traefik bound it; another one is tried", e.tPort)
+			_ = exec.Command(e.docker, "rm", "-f", e.container).Run()
+			return errAddressInUse
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
@@ -491,7 +523,7 @@ func (e *traefikEnv) waitReady() {
 	if len(records) > 8 {
 		records = records[:8]
 	}
-	e.t.Fatalf("Traefik did not route the machines' name in 60 seconds.\nthe client's errors:\n%sthe backend saw %d connections, the first ones: %q", sb.String(), len(records), records)
+	return fmt.Errorf("Traefik did not route the machines' name in 60 seconds.\nthe client's errors:\n%sthe backend saw %d connections, the first ones: %q", sb.String(), len(records), records)
 }
 
 // ---- helpers ----

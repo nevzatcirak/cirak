@@ -342,3 +342,22 @@ func readKeyPage(pw *projectsWiring, socket bool) func() *dashboard.ReadKeyPage 
 		return &dashboard.ReadKeyPage{Set: st.Set, Expires: st.Expires, Expired: st.Expired, Unusable: st.Unusable, FormOn: socket && pw.cloneKey != nil}
 	}
 }
+
+// ProjectWorkspacesOf implements dashboard.ProjectRowsSource (FIX-2859): the workspaces and agents of the named projects in one call. The registry is listed once, only to know which names are
+// projects; nothing else of the model (publishing, merges, limits) is built, so a Home with many projects costs one read of each project's workspaces and no more.
+func (p *projectPages) ProjectWorkspacesOf(ctx context.Context, names []string) map[string][]dashboard.ProjectWorkspaceRow {
+	if p == nil || p.reg == nil || p.workspaces == nil {
+		return nil
+	}
+	known := map[string]bool{}
+	for _, e := range p.reg.List() {
+		known[e.Name] = true
+	}
+	out := make(map[string][]dashboard.ProjectWorkspaceRow, len(names))
+	for _, n := range names {
+		if known[n] {
+			out[n] = p.workspaces(ctx, n)
+		}
+	}
+	return out
+}
