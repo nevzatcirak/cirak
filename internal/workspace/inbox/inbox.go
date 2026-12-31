@@ -61,6 +61,7 @@ const (
 	ReasonShape    = "shape"     // the access entries could not be set
 	ReasonAgent    = "agent"     // not an agent's name
 	ReasonWork     = "work"      // the work directory is not there or not a plain directory
+	ReasonTimeout  = "timeout"   // the bytes did not come within Folder.ReadTimeout
 )
 
 // Error is a refusal: Outcome is one of the closed words, Reason is "" or one of the Reason words. It never carries a path, a name or a byte of content.
@@ -75,11 +76,12 @@ func (e *Error) Error() string {
 
 func refuse(outcome, reason string) error { return &Error{outcome, reason} }
 
-// Shaper gives what the Bridge made the container user's entry: a folder is searched and listed by it, a file read (never written, never executed). The Docker provider's is the file system's
-// SetACL with `TraverseACL`/`FileACL` (slice 2); a test's is a recorder. A refusal of either is Refused/ReasonShape.
+// Shaper gives what the Bridge made the container user's entry: a folder is searched and listed by it, a file read (never written, never executed). It is given the OPEN HANDLE, never a path (FIX-2888,
+// D's P2-2 of #2898): an agent has write on `/work` and can rename `.inbox` between the write and the shaping, so a path would land the access entries on whatever it names by then. The Docker
+// provider's is `Fsetxattr` on the handle's descriptor (or the path `/proc/self/fd/N`); a test's is a recorder. A refusal of either is Refused/ReasonShape.
 type Shaper interface {
-	Dir(path string) error
-	File(path string) error
+	Dir(d *os.File) error
+	File(f *os.File) error
 }
 
 // Folder is one agent's inbox.
@@ -88,6 +90,8 @@ type Folder struct {
 	Agent     string // the agent's name (ADR-022 A2 2.1)
 	BridgeUID uint32 // the folders and files the Bridge made are its own
 	Shape     Shaper
+	// ReadTimeout bounds the wait for the caller's bytes; 0 is DefaultReadTimeout.
+	ReadTimeout time.Duration
 }
 
 var agentShape = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
@@ -108,8 +112,6 @@ type Entry struct {
 	Size int64
 	At   time.Time
 }
-
-var putMu sync.Mutex // the Bridge is one process: counting and writing happen one at a time
 
 // CleanName is the name a file is stored under, made from the one the browser sent: ok is false for a name that cannot be made safe. The result is of the closed shape: [A-Za-z0-9._-], 1 to 64
 // characters, it starts with a letter or a digit, has no run of dots and holds at least one letter or digit; CleanName of a cleaned name is itself.
@@ -137,6 +139,10 @@ func CleanName(raw string) (string, bool) {
 	for strings.Contains(s, "..") || strings.Contains(s, "_.") || strings.Contains(s, "._") {
 		s = strings.NewReplacer("..", ".", "_.", ".", "._", ".").Replace(s)
 	}
+	// a name whose stem has no letter or digit of ours ("İ.pdf", "ışık.pdf") keeps its extension under a fallback stem (FIX-2888, D's P3-1); a dot file (".hidden") has no stem to replace
+	if i := strings.LastIndexByte(s, '.'); i >= 0 && strings.Trim(s[:i], "._-") == "" && rawHasStem(raw) && validExt(s[i+1:]) {
+		s = fallbackStem + s[i:]
+	}
 	s = strings.TrimLeft(s, "._-")
 	s = strings.TrimRight(s, "._-")
 	if s == "" {
@@ -155,6 +161,28 @@ func CleanName(raw string) (string, bool) {
 		}
 	}
 	return s, true
+}
+
+// fallbackStem names a file whose own stem had nothing a closed name can hold.
+const fallbackStem = "file"
+
+// rawHasStem says the name the browser sent has something before its last dot that is not a dot: a dot file (".hidden", "..pdf") has no stem to replace.
+func rawHasStem(raw string) bool {
+	i := strings.LastIndexByte(raw, '.')
+	return i > 0 && strings.Trim(raw[:i], ".") != ""
+}
+
+func validExt(e string) bool {
+	if e == "" || len(e) > maxExtLen {
+		return false
+	}
+	for i := 0; i < len(e); i++ {
+		c := e[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // splitExt is the stem and the extension (with its dot) of a name: the extension is the part after the last dot when it is at most maxExtLen long and not the whole name.
@@ -208,8 +236,12 @@ func uidOf(fi os.FileInfo) (uint32, bool) {
 	return st.Uid, true
 }
 
+// afterLstat is a test's seam: it runs between a step's Lstat and its OpenRoot, where an agent that has write on the work directory could swap the folder for a link.
+var afterLstat func()
+
 // ready makes sure the agent exists as a layout-2 repository folder and /work is not itself a repository, and returns the agent's inbox as a Root of its own, made if need be: every step by Lstat
-// through the work Root, then opened and compared with what was looked at (an agent that swaps the folder for a link in between is refused, not followed).
+// through the work Root, then opened and compared with what was looked at (an agent that swaps the folder for a link in between is refused, not followed). A folder it made is shaped through its
+// open handle, after it is known to be the Bridge's own directory.
 func (f Folder) ready(root *os.Root, create bool) (*os.Root, error) {
 	if _, err := root.Lstat(".git"); err == nil {
 		return nil, refuse(Refused, ReasonOldShape)
@@ -220,18 +252,18 @@ func (f Folder) ready(root *os.Root, create bool) (*os.Root, error) {
 		return nil, refuse(NotReady, ReasonAgent) // no such agent folder: nothing to give a file to
 	}
 	cur := root
-	for i, part := range []string{Dir, f.Agent} {
+	for _, part := range []string{Dir, f.Agent} {
 		fi, err := cur.Lstat(part)
+		made := false
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			if !create {
 				return nil, refuse(NotReady, ReasonFolder)
 			}
-			if err := cur.Mkdir(part, 0o750); err != nil {
+			if err := cur.Mkdir(part, 0o750); err != nil && !errors.Is(err, fs.ErrExist) {
 				return nil, refuse(Refused, ReasonStore)
-			}
-			if err := f.Shape.Dir(filepath.Join(f.Work, filepath.Join([]string{Dir, f.Agent}[:i+1]...))); err != nil {
-				return nil, refuse(Refused, ReasonShape)
+			} else if err == nil {
+				made = true
 			}
 			fi, err = cur.Lstat(part)
 			if err != nil {
@@ -242,6 +274,9 @@ func (f Folder) ready(root *os.Root, create bool) (*os.Root, error) {
 		}
 		if u, ok := uidOf(fi); !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 || !ok || u != f.BridgeUID {
 			return nil, refuse(Refused, ReasonFolder) // a link, a file, or a folder that is not the Bridge's
+		}
+		if afterLstat != nil {
+			afterLstat()
 		}
 		next, err := cur.OpenRoot(part)
 		if err != nil {
@@ -254,31 +289,65 @@ func (f Folder) ready(root *os.Root, create bool) (*os.Root, error) {
 			_ = next.Close()
 			return nil, refuse(Refused, ReasonFolder)
 		}
+		if made {
+			h, err := next.Open(".")
+			if err == nil {
+				err = f.Shape.Dir(h)
+				_ = h.Close()
+			}
+			if err != nil {
+				_ = next.Close()
+				return nil, refuse(Refused, ReasonShape)
+			}
+		}
 		cur = next
 	}
 	return cur, nil
 }
 
-// load counts what the folder holds: every entry of any kind counts toward MaxEntries, the regular files' bytes toward MaxFolderBytes.
-func load(dir *os.Root) (entries []fs.DirEntry, bytes int64, err error) {
+// load counts what the folder holds: the entries that are not temporary files (of any kind) toward MaxEntries, the regular files' bytes toward MaxFolderBytes, and the temporary files apart.
+func load(dir *os.Root) (names map[string]bool, finals int, bytes int64, temps int, err error) {
 	f, err := dir.Open(".")
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, 0, err
 	}
 	defer f.Close()
-	entries, err = f.ReadDir(MaxEntries + 64)
+	entries, err := f.ReadDir(MaxEntries + 64)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, 0, err
+		return nil, 0, 0, 0, err
 	}
+	names = map[string]bool{}
 	for _, e := range entries {
+		names[e.Name()] = true
+		if strings.HasPrefix(e.Name(), tmpPrefix) {
+			temps++
+			continue
+		}
+		finals++
 		if fi, ierr := dir.Lstat(e.Name()); ierr == nil && fi.Mode().IsRegular() {
 			bytes += fi.Size()
 		}
 	}
-	return entries, bytes, nil
+	return names, finals, bytes, temps, nil
 }
 
-// Put stores one file: raw is the name the browser sent, r the bytes. It reads at most MaxFileBytes+1 of them. The refusals are *Error with the closed words; nothing is left behind by a refused call.
+const tmpPrefix = ".tmp-"
+
+// DefaultReadTimeout bounds how long Put waits for the caller's bytes (Folder.ReadTimeout 0).
+const DefaultReadTimeout = 2 * time.Minute
+
+// folderLocks holds one mutex for each agent's folder: counting and linking happen one at a time in a folder, and a stalled upload never holds anything another workspace needs.
+var folderLocks sync.Map
+
+func lockFolder(key string) func() {
+	m, _ := folderLocks.LoadOrStore(key, &sync.Mutex{})
+	mu := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// Put stores one file: raw is the name the browser sent, r the bytes (at most MaxFileBytes+1 are read, within ReadTimeout). The refusals are *Error with the closed words; nothing is left behind by a
+// refused call. The body is spooled into a temporary file WITHOUT the folder's lock; the lock is taken for the count and the link only (FIX-2888, D's P2-1: one stalled upload never blocks another).
 func (f Folder) Put(raw string, r io.Reader) (Result, error) {
 	if err := f.valid(); err != nil {
 		return Result{}, err
@@ -287,63 +356,83 @@ func (f Folder) Put(raw string, r io.Reader) (Result, error) {
 	if !ok {
 		return Result{}, refuse(BadName, "")
 	}
-	putMu.Lock()
-	defer putMu.Unlock()
 	root, err := f.workRoot()
 	if err != nil {
 		return Result{}, err
 	}
 	defer root.Close()
+	key := f.Work + "\x00" + f.Agent
+	// 1. under the lock: the folder, the sweep, room for one more temporary file, the temporary file itself
+	unlock := lockFolder(key)
 	dir, err := f.ready(root, true)
 	if err != nil {
+		unlock()
 		return Result{}, err
 	}
 	defer dir.Close()
 	sweepStale(dir)
-	entries, used, err := load(dir)
+	_, _, _, temps, err := load(dir)
 	if err != nil {
+		unlock()
 		return Result{}, refuse(Refused, ReasonFolder)
 	}
-	if len(entries) >= MaxEntries {
+	if temps >= MaxEntries { // writes in flight (or cut ones under an hour old) fill the folder's spool
+		unlock()
 		return Result{}, refuse(TooMany, "")
 	}
-	have := map[string]bool{}
-	for _, e := range entries {
-		have[e.Name()] = true
-	}
-	final := name
-	for k := 2; have[final]; k++ {
-		if k > MaxEntries+2 {
-			return Result{}, refuse(TooMany, "")
-		}
-		final = numbered(name, k)
-	}
-	// the bytes: into a temporary file the agent has no name for
 	var rnd [8]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
+		unlock()
 		return Result{}, refuse(Refused, ReasonStore)
 	}
-	tmp := ".tmp-" + hex.EncodeToString(rnd[:])
+	tmp := tmpPrefix + hex.EncodeToString(rnd[:])
 	tf, err := dir.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	unlock()
 	if err != nil {
 		return Result{}, refuse(Refused, ReasonStore)
 	}
-	cleanup := func() { _ = tf.Close(); _ = dir.Remove(tmp) }
-	room := int64(MaxFileBytes)
-	if left := MaxFolderBytes - used; left < room {
-		room = left
+	closed := false
+	cleanup := func() {
+		if !closed {
+			_ = tf.Close()
+			closed = true
+		}
+		_ = dir.Remove(tmp)
 	}
+	// 2. no lock: the bytes
 	h := sha256.New()
-	n, cerr := io.Copy(io.MultiWriter(tf, h), io.LimitReader(r, room+1))
-	if cerr != nil {
+	type copied struct {
+		n   int64
+		err error
+	}
+	done := make(chan copied, 1)
+	go func() {
+		n, err := io.Copy(io.MultiWriter(tf, h), io.LimitReader(r, MaxFileBytes+1))
+		done <- copied{n, err}
+	}()
+	wait := f.ReadTimeout
+	if wait <= 0 {
+		wait = DefaultReadTimeout
+	}
+	var got copied
+	select {
+	case got = <-done:
+	case <-time.After(wait):
+		if c, ok := r.(io.Closer); ok {
+			_ = c.Close() // a body that is a connection ends here
+		}
+		cleanup() // the writer's next write fails and the goroutine ends with its reader
+		return Result{}, refuse(Refused, ReasonTimeout)
+	}
+	n := got.n
+	switch {
+	case got.err != nil:
 		cleanup()
 		return Result{}, refuse(Refused, ReasonStore)
-	}
-	if n > room {
+	case n > MaxFileBytes:
 		cleanup()
 		return Result{}, refuse(TooBig, "")
-	}
-	if n == 0 {
+	case n == 0:
 		cleanup()
 		return Result{}, refuse(Refused, ReasonEmpty)
 	}
@@ -351,13 +440,48 @@ func (f Folder) Put(raw string, r io.Reader) (Result, error) {
 		cleanup()
 		return Result{}, refuse(Refused, ReasonStore)
 	}
+	// 3. under the lock again: the count, the name, the shaping through the handle, the link
+	unlock = lockFolder(key)
+	defer unlock()
+	names, finals, used, _, err := load(dir)
+	if err != nil {
+		cleanup()
+		return Result{}, refuse(Refused, ReasonFolder)
+	}
+	if finals >= MaxEntries {
+		cleanup()
+		return Result{}, refuse(TooMany, "")
+	}
+	if used+n > MaxFolderBytes {
+		cleanup()
+		return Result{}, refuse(TooBig, "")
+	}
+	final := name
+	for k := 2; names[final]; k++ {
+		if k > MaxEntries+2 {
+			cleanup()
+			return Result{}, refuse(TooMany, "")
+		}
+		final = numbered(name, k)
+	}
+	tfi, err := tf.Stat()
+	if err != nil {
+		cleanup()
+		return Result{}, refuse(Refused, ReasonStore)
+	}
+	if err := f.Shape.File(tf); err != nil { // the open handle: nothing a swapped path can redirect
+		cleanup()
+		return Result{}, refuse(Refused, ReasonShape)
+	}
 	if err := tf.Close(); err != nil {
+		closed = true
 		_ = dir.Remove(tmp)
 		return Result{}, refuse(Refused, ReasonStore)
 	}
-	if err := f.Shape.File(filepath.Join(f.Work, Dir, f.Agent, tmp)); err != nil {
+	closed = true
+	if ti, err := dir.Lstat(tmp); err != nil || !os.SameFile(tfi, ti) { // the name is still the file that was written and shaped
 		_ = dir.Remove(tmp)
-		return Result{}, refuse(Refused, ReasonShape)
+		return Result{}, refuse(Refused, ReasonStore)
 	}
 	// under its name, without ever replacing a file that is there (a link fails when the name exists)
 	if err := dir.Link(tmp, final); err != nil {
@@ -368,6 +492,26 @@ func (f Folder) Put(raw string, r io.Reader) (Result, error) {
 		return Result{}, refuse(Refused, ReasonStore)
 	}
 	_ = dir.Remove(tmp)
+	if fi, err := dir.Lstat(final); err != nil || !os.SameFile(tfi, fi) {
+		return Result{}, refuse(Refused, ReasonStore) // not the file that was written (cannot happen under the lock unless the agent raced it)
+	}
+	// "stored" must be true: the folder the file went into is still the one the agent's path names (an agent that renamed `.inbox` away meanwhile gets nothing said as stored)
+	if again, err := f.ready(root, false); err != nil {
+		_ = dir.Remove(final)
+		return Result{}, refuse(Refused, ReasonFolder)
+	} else {
+		same := false
+		if a, aerr := again.Stat("."); aerr == nil {
+			if b, berr := dir.Stat("."); berr == nil {
+				same = os.SameFile(a, b)
+			}
+		}
+		_ = again.Close()
+		if !same {
+			_ = dir.Remove(final)
+			return Result{}, refuse(Refused, ReasonFolder)
+		}
+	}
 	return Result{Name: final, Size: n, Sum12: hex.EncodeToString(h.Sum(nil))[:12]}, nil
 }
 
@@ -384,7 +528,7 @@ func sweepStale(dir *os.Root) {
 	defer f.Close()
 	es, _ := f.ReadDir(MaxEntries + 64)
 	for _, e := range es {
-		if !strings.HasPrefix(e.Name(), ".tmp-") {
+		if !strings.HasPrefix(e.Name(), tmpPrefix) {
 			continue
 		}
 		if fi, err := dir.Lstat(e.Name()); err == nil && fi.Mode().IsRegular() && nowFn().Sub(fi.ModTime()) > staleTmp {
@@ -412,17 +556,17 @@ func (f Folder) List() ([]Entry, error) {
 		return nil, err
 	}
 	defer dir.Close()
-	entries, _, err := load(dir)
+	names, _, _, _, err := load(dir)
 	if err != nil {
 		return nil, refuse(Refused, ReasonFolder)
 	}
 	var out []Entry
-	for _, e := range entries {
-		fi, err := dir.Lstat(e.Name())
-		if err != nil || !fi.Mode().IsRegular() || strings.HasPrefix(e.Name(), ".tmp-") || path.Base(e.Name()) != e.Name() {
+	for n := range names {
+		fi, err := dir.Lstat(n)
+		if err != nil || !fi.Mode().IsRegular() || strings.HasPrefix(n, tmpPrefix) || path.Base(n) != n {
 			continue
 		}
-		out = append(out, Entry{Name: e.Name(), Size: fi.Size(), At: fi.ModTime()})
+		out = append(out, Entry{Name: n, Size: fi.Size(), At: fi.ModTime()})
 	}
 	sortEntries(out)
 	return out, nil
