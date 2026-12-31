@@ -13,7 +13,7 @@ import (
 // RESOURCES-BY-JOB part 2 (task #2781, D227 item 3): the service of set_workspace_resources over the workspace runtime. The change is merged into the workspace's choice (a field not given
 // stays as chosen), checked against the project's ceiling as it is now and the disk only upwards, kept, and applied by the provider (LIMITS-2's ApplyWanted: a memory raise asks the
 // host's room first, a lowering of a running workspace's memory waits for its next start, a disk raise asks the host's disk sum). A refusal of the provider puts the choice back.
-// FIX-2865 (D's P2-3 in #2880): the choice is written with update, which changes only it on the record as the store has it then (workspace.Registry.Update, under the registry's write
+// FIX-2865 (D's P2-3 in #2880): the choice is written with update, which changes only it on the record as the store has it then (workspace.Registry.Update, under the store's write
 // lock), so a status the provider set after the list was read is kept and a record removed meanwhile is not written back; a rollback that cannot be written is told.
 type workspaceSizer struct {
 	list   func(ctx context.Context) ([]workspace.Record, error)

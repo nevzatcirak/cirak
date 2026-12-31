@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"sync"
 	"time"
@@ -62,6 +63,9 @@ type Record struct {
 	Owner string
 }
 
+// ErrNoRecord is a RecordUpdater's answer for an ID it does not hold.
+var ErrNoRecord = errors.New("no such workspace record")
+
 // StateStore is the persistent store of records; internal/overlay's Store is the production one (wired by the first provider that creates workspaces).
 type StateStore interface {
 	Records(ctx context.Context) ([]Record, error)
@@ -69,10 +73,15 @@ type StateStore interface {
 	Remove(ctx context.Context, id ID) error
 }
 
-// Registry fails closed over a StateStore. Its writes (Put, Remove, Update) are one at a time, so Update's read and write of one record are one step against every other write.
+// RecordUpdater is a StateStore that changes one record under its own write lock, the one its Put and Remove take (FIX-2865): the overlay store's adapter is one.
+type RecordUpdater interface {
+	UpdateRecord(ctx context.Context, id ID, change func(*Record) error) (Record, error)
+}
+
+// Registry fails closed over a StateStore.
 type Registry struct {
 	st StateStore
-	mu sync.Mutex
+	mu sync.Mutex // Update's read and write over a store that is no RecordUpdater, one at a time
 }
 
 // NewRegistry wraps a store.
@@ -147,19 +156,41 @@ func (r *Registry) Put(ctx context.Context, x Record) error {
 	if !validRecord(x) {
 		return &Error{Code: CodeInvalid, Reason: ReasonInvalidSpec}
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	if err := r.st.Put(ctx, x); err != nil {
 		return unavailable()
 	}
 	return nil
 }
 
-// Update changes one record as the store has it now (FIX-2865, D's P2-3 in #2880): it reads the record, lets change alter it and stores the result, all under the registry's write lock,
-// so a field another writer set before is kept and a record removed before is not written back (ReasonUnknown). An error of change, or an invalid result, writes nothing.
+// Update changes one record as the store has it now (FIX-2865, D's P2-3 in #2880): it reads the record, lets change alter it and stores the result, under the store's own write lock
+// when the store is a RecordUpdater (the production one), so a field another writer set before is kept and a record removed before is not written back (ReasonUnknown). An error of
+// change, or an invalid result, writes nothing. Over another store the read and the write are one step only against other Updates.
 func (r *Registry) Update(ctx context.Context, id ID, change func(*Record) error) (Record, error) {
 	if err := ctx.Err(); err != nil {
 		return Record{}, err
+	}
+	if u, ok := r.st.(RecordUpdater); ok {
+		var refused error
+		x, err := u.UpdateRecord(ctx, id, func(x *Record) error {
+			if err := change(x); err != nil {
+				refused = err
+				return err
+			}
+			if x.ID != id || !validRecord(*x) {
+				refused = &Error{Code: CodeInvalid, Reason: ReasonInvalidSpec}
+				return refused
+			}
+			return nil
+		})
+		switch {
+		case refused != nil:
+			return Record{}, refused
+		case errors.Is(err, ErrNoRecord):
+			return Record{}, &Error{Code: CodeForbidden, Reason: ReasonUnknown}
+		case err != nil:
+			return Record{}, unavailable()
+		}
+		return x, nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -193,8 +224,6 @@ func (r *Registry) Remove(ctx context.Context, id ID) error {
 	if !ValidID(string(id)) {
 		return &Error{Code: CodeInvalid, Reason: ReasonInvalidSpec}
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	if err := r.st.Remove(ctx, id); err != nil {
 		return unavailable()
 	}

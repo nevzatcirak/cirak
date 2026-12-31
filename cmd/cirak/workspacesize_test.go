@@ -173,3 +173,64 @@ func TestTheSizesTellTheAgentsTheMemoryLetsWork(t *testing.T) {
 		t.Errorf("two CPUs under the person's one, with an own memory over the template's max: %v", err)
 	}
 }
+
+// FIX-2865 (D's P2-3): through the real store, an update changes the record as the file has it (a status another writer put before is kept), keeps the store's own state of the record
+// (the template version and options a Put of the provider never knew), and a record removed before is not written back.
+func TestAnUpdateThroughTheStoreKeepsWhatOthersWrote(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st, err := overlay.Open(dir, overlay.Options{Writer: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	reg := workspace.NewRegistry(wsStateStore{st})
+	ctx := context.Background()
+	now := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)
+	rec := workspace.Record{ID: workspaceIDFor("o1", "/srv/clones/api"), Template: "untrusted", Root: "/srv/clones/api", Status: workspace.StatusRunning, CreatedAt: now, UpdatedAt: now,
+		Limits: workspace.Limits{MemoryMiB: 4096, CPUs: 2, PIDs: 256, DiskGiB: 5}}
+	if err := reg.Put(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AcceptTemplateUpdate(ctx, string(rec.ID), 3, nil); err != nil { // the store's own state, which the provider's Record does not carry
+		t.Fatal(err)
+	}
+	stopped := rec
+	stopped.Status = workspace.StatusStopped
+	if err := reg.Put(ctx, stopped); err != nil { // another writer, after the sizer read the running record
+		t.Fatal(err)
+	}
+	got, err := reg.Update(ctx, rec.ID, func(r *workspace.Record) error { r.Chosen = workspace.Choice{CPUs: 1}; return nil })
+	if err != nil || got.Status != workspace.StatusStopped || got.Chosen != (workspace.Choice{CPUs: 1}) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	rs, err := st.WorkspaceRecords()
+	if err != nil || len(rs) != 1 || rs[0].State != string(workspace.StatusStopped) || rs[0].Chosen.CPUs != 1 || rs[0].TemplateVersion != 3 {
+		t.Fatalf("stored %+v %v", rs, err)
+	}
+	if _, err := reg.Update(ctx, rec.ID, func(r *workspace.Record) error { r.Status = "nonsense"; return nil }); err == nil {
+		t.Error("an invalid result was accepted")
+	}
+	no := errors.New("no")
+	if _, err := reg.Update(ctx, rec.ID, func(r *workspace.Record) error { r.Chosen = workspace.Choice{CPUs: 2}; return no }); err != no {
+		t.Errorf("a refusal of the change: %v", err)
+	}
+	if _, err := st.UpdateWorkspace(ctx, string(rec.ID), func(o *overlay.WorkspaceRecord) error { o.State = "nonsense"; return nil }); err == nil { // the store checks the result itself too
+		t.Error("the store wrote an invalid record")
+	}
+	if rs, _ := st.WorkspaceRecords(); rs[0].Chosen.CPUs != 1 || rs[0].State != string(workspace.StatusStopped) {
+		t.Errorf("a refused change was written: %+v", rs[0])
+	}
+	if err := reg.Remove(ctx, rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	var we *workspace.Error
+	if _, err := reg.Update(ctx, rec.ID, func(r *workspace.Record) error { return nil }); !errors.As(err, &we) || we.Reason != workspace.ReasonUnknown {
+		t.Errorf("a removed record: %v", err)
+	}
+	if rs, _ := st.WorkspaceRecords(); len(rs) != 0 {
+		t.Errorf("a removed record was written back: %+v", rs)
+	}
+}
