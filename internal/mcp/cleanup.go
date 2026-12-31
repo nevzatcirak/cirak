@@ -49,7 +49,7 @@ type CleanupOutput struct {
 }
 
 const requestCleanupDescription = "Ask the person to clean up an agent, a workspace or a project, and nothing else: it removes nothing. The answer names the request, what would go, what stays, what stands against it now " +
-	"(a run, stashes, commits that are nowhere else) and the console page where the person says Remove or No. The request ends by itself after 24 hours, falls when the thing changes (a new run or commit), " +
+	"(a run, stashes, commits that are nowhere else) and the console page (Home, Waiting for you) where the person says Remove or No. The request ends by itself after 24 hours, falls when the thing changes (a new run or commit), " +
 	"is bounded per hour, and the same request twice is one. Only the person can approve it, in the console; read its state with get_cleanup_request."
 
 const getCleanupDescription = "Read the state of one clean-up request (pending, done, declined, expired, changed, failed), with what would go, what stays and what stands against it, read afresh. Read-only."
@@ -64,7 +64,7 @@ func nonNil(in []string) []string {
 func cleanupOut(res cleanup.Result) CleanupOutput {
 	r := res.Record
 	return CleanupOutput{RequestID: r.ID, Kind: r.Kind, ID: r.Target, State: r.State, Reason: r.Reason, Goes: nonNil(res.Facts.Goes), Stays: nonNil(res.Facts.Stays),
-		Against: nonNil(res.Facts.Against), Page: "/requests/" + r.ID, Expires: r.Expires, Word: r.Word, Replayed: res.Replay}
+		Against: nonNil(res.Facts.Against), Page: "/", Expires: r.Expires, Word: r.Word, Replayed: res.Replay}
 }
 
 func cleanupFail(e *cleanup.Error) error {

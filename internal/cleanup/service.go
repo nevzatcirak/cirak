@@ -55,7 +55,7 @@ type Event struct {
 type Service struct {
 	Dir   string
 	Facts func(ctx context.Context, kind, target string) (Facts, error)
-	Exec  func(ctx context.Context, kind, target string) (word string, err error)
+	Exec  func(ctx context.Context, kind, target, operator string) (word string, err error)
 	Audit func(Event)
 	Now   func() time.Time
 
@@ -384,7 +384,7 @@ func (s *Service) Decide(ctx context.Context, kind, id string, yes bool, operato
 	case !facts.Exists || facts.Print != rec.Print:
 		end = StateChanged
 	default:
-		w, xerr := s.Exec(ctx, rec.Kind, rec.Target)
+		w, xerr := s.Exec(ctx, rec.Kind, rec.Target, operator)
 		switch {
 		case xerr != nil:
 			end, word = StateFailed, "cleanup_failed"

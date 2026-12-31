@@ -321,7 +321,8 @@ func main() {
 		log.Fatal(err)
 	}
 	defer pw.Close()
-	wireProjectBindings(lc, wsrt, pw, claude, policy) // ADR-022 A1 WP1: the workspaces of cloned projects
+	wireProjectBindings(lc, wsrt, pw, claude, policy)                      // ADR-022 A1 WP1: the workspaces of cloned projects
+	pw.wireCleanup(env, wsrt, projectRemover(env, pw, wsrt), cfg.readOnly) // CLEAN-UP-REQUEST (#2780): the tools, the routes and the cards share this one service
 	pw.apply(mcpServer, projectSessionsEnabled(env, pw), claudeRootCheck(env, nil, claude != nil, policy, cfgLoaded.path))
 	// ADR-044 P2: the owner of a project and of a workspace is read from its record
 	wireOwners(mcpServer, pw, wsrt)

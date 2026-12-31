@@ -79,7 +79,7 @@ func TestRequestCleanupMakesTheRequestAndAnswersWhatGoesAndWhatStandsAgainst(t *
 		t.Fatalf("%v %+v", err, r)
 	}
 	out := decode[CleanupOutput](t, r)
-	if out.RequestID != strings.Repeat("a", 32) || out.Page != "/requests/"+strings.Repeat("a", 32) || out.State != "pending" || len(out.Goes) != 1 || len(out.Against) != 1 || out.Stays == nil {
+	if out.RequestID != strings.Repeat("a", 32) || out.Page != "/" || out.State != "pending" || len(out.Goes) != 1 || len(out.Against) != 1 || out.Stays == nil {
 		t.Errorf("%+v", out)
 	}
 	if len(fake.asks) != 1 || !strings.HasSuffix(fake.asks[0], "|project|shyntr|<b>done</b>|key-clean-0001") {

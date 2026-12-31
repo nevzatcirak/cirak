@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/nevzatcirak/cirak/internal/cleanup"
 	"time"
 
 	"github.com/nevzatcirak/cirak/internal/console"
@@ -36,6 +37,8 @@ type projectPages struct {
 	sw          *publish.Switches
 	readKey     func() *dashboard.ReadKeyPage // the state of the key for reading private projects (CLONE-KEY); nil: the page has no row
 	registryDir string
+	// cleanup is the service of the requests from Chat to clean up (CLEAN-UP-REQUEST); nil: there are none, and the page asks for nothing.
+	cleanup *cleanup.Service
 	// lines reads one file's changed lines of a waiting request to merge from GitHub (CHANGED-LINES-1); nil where publishing is not on. allow is the remote allow-list of the registry.
 	lines *publish.LinesReader
 	allow []string
@@ -57,6 +60,7 @@ func projectPagesSource(env func(string) string, pw *projectsWiring, rt *workspa
 		cfg := publishConfig(env, pw.cfg)
 		p.lines, p.allow = publish.NewLinesReader(pw.cfg.RegistryDir, publish.MergeTokenReader(func() publish.Config { return cfg }), publish.NewGitHub()), pw.cfg.RemoteAllow
 	}
+	p.cleanup = pw.cleanup
 	p.archiveOn = agentArchiveOn(env, rt)
 	p.removeOn = removeOnFor(env(console.EnvProjectsSocket) != "", pw)
 	if u := useReaderOf(rt.Provider()); u != nil && rt.Registry() != nil {
@@ -189,6 +193,7 @@ func (p *projectPages) build(ctx context.Context, only string, withWS bool) (das
 		m.Merges = append(m.Merges, p.pendingMerges(e.Name, e.Remote)...)
 		m.Rows = append(m.Rows, row)
 	}
+	m.Cleanups = cleanupAsks(ctx, p.cleanup) // read afresh each time the page is built: the facts, and the fall of what changed
 	return m, nil
 }
 

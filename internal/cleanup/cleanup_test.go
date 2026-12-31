@@ -31,9 +31,9 @@ func newRig(t *testing.T) *rig {
 	r := &rig{t: t, now: time.Date(2026, 12, 31, 8, 0, 0, 0, time.UTC), facts: Facts{Exists: true, Goes: []string{"the agent's copy"}, Stays: []string{"the branch at GitHub"}, Print: "p1"}}
 	r.s = &Service{Dir: t.TempDir(),
 		Facts: func(context.Context, string, string) (Facts, error) { return r.facts, r.ferr },
-		Exec: func(_ context.Context, kind, target string) (string, error) {
+		Exec: func(_ context.Context, kind, target, operator string) (string, error) {
 			r.mu.Lock()
-			r.execs = append(r.execs, kind+" "+target)
+			r.execs = append(r.execs, kind+" "+target+" by "+operator)
 			hold, in := r.hold, r.inExec
 			r.mu.Unlock()
 			if hold != nil {
@@ -243,7 +243,7 @@ func TestTheYesRunsTheRemovalOnceWithItsKindAndTargetAndEndsDone(t *testing.T) {
 	r := newRig(t)
 	a := r.must(r.ask("chat:1", KindWorkspace, "ws1", "key-00000001"))
 	res := r.must(r.s.Decide(context.Background(), a.Record.Kind, a.Record.ID, true, "owner"))
-	if res.Record.State != StateDone || res.Record.By != "owner" || res.Record.Decided == "" || len(r.execs) != 1 || r.execs[0] != "workspace ws1" {
+	if res.Record.State != StateDone || res.Record.By != "owner" || res.Record.Decided == "" || len(r.execs) != 1 || r.execs[0] != "workspace ws1 by owner" {
 		t.Fatalf("%+v %v", res.Record, r.execs)
 	}
 	if _, err := r.s.Decide(context.Background(), a.Record.Kind, a.Record.ID, true, "owner"); err == nil || err.Code != CodeConflict || len(r.execs) != 1 {
