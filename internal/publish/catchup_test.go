@@ -3,6 +3,7 @@ package publish
 import (
 	"context"
 	"errors"
+	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -378,5 +379,66 @@ func TestACatchUpWhileTheProjectIsBusyIsToldSo(t *testing.T) {
 	}
 	if len(c.cu.asks) != 0 {
 		t.Errorf("the helper was asked while busy")
+	}
+}
+
+// FIX-2853 P3-5 (D's #2943): the bound is exact. A blob of exactly MaxObjectBytes is kept; one byte over is refused (the mutant "bound +4096" read both as kept).
+func TestACatchUpBlobOfExactlyTheObjectBoundIsTakenInAndOneByteOverIsRefused(t *testing.T) {
+	for _, c := range []struct {
+		size int
+		over bool
+	}{{1024, false}, {1025, true}} {
+		cu := newCURig(t)
+		w := filepath.Join(t.TempDir(), "w")
+		git(t, filepath.Dir(w), "clone", "-q", cu.remote, w)
+		git(t, w, "switch", "-q", "feat/cirak-main")
+		commit(t, w, "blob.bin", strings.Repeat("z", c.size))
+		git(t, w, "push", "-q", "origin", "feat/cirak-main")
+		cfg := cu.cfg
+		cfg.MaxObjectBytes = 1024
+		cu.pub.cfg = func() Config { return cfg }
+		res, err := cu.pub.CatchUp(context.Background(), cu.req())
+		if c.over {
+			if err == nil || err.Word != WordTooBig {
+				t.Errorf("%d bytes: %+v %v", c.size, res, err)
+			}
+		} else if err != nil || res.State != CatchUpMoved {
+			t.Errorf("%d bytes: %+v %v", c.size, res, err)
+		}
+	}
+}
+
+// FIX-2853 P3-6 (D's #2943): the clone is measured again AFTER the fetch: a clone that was within half of its cap before and passes the whole cap with what the fetch brought is refused (the mutant
+// "clone-size check removed" took the bytes in).
+func TestACatchUpThatFillsTheCloneOverItsCapAfterTheFetchIsRefused(t *testing.T) {
+	c := newCURig(t)
+	d0 := diskUse(filepath.Join(c.clone, ".git"))
+	const brought = 100 << 10
+	limit := d0 + brought/2 // within half of it before (d0 is a few KiB), over it by what the fetch brings, and not over twice of it
+	w := filepath.Join(t.TempDir(), "w")
+	git(t, filepath.Dir(w), "clone", "-q", c.remote, w)
+	git(t, w, "switch", "-q", "feat/cirak-main")
+	noise := make([]byte, brought) // does not compress
+	rand.New(rand.NewSource(7)).Read(noise)
+	if err := os.WriteFile(filepath.Join(w, "noise.bin"), noise, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, w, "add", "noise.bin")
+	git(t, w, "commit", "-q", "-m", "noise")
+	git(t, w, "push", "-q", "origin", "feat/cirak-main")
+	if d0 > limit/2 {
+		t.Fatalf("the clone before the fetch (%d) is not within half of the cap (%d)", d0, limit)
+	}
+	cfg := c.cfg
+	cfg.CloneMaxBytes, cfg.MaxObjectBytes = limit, 1<<30
+	c.pub.cfg = func() Config { return cfg }
+	if _, err := c.pub.CatchUp(context.Background(), c.req()); err == nil || err.Word != WordCloneFull {
+		t.Fatalf("a clone over its cap after the fetch: %v", err)
+	}
+	if len(c.cu.asks) != 0 {
+		t.Errorf("the helper was asked")
+	}
+	if e := c.recorded(); e.Commit != c.first {
+		t.Errorf("the record moved: %+v", e)
 	}
 }
