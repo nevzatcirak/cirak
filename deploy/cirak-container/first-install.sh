@@ -53,6 +53,17 @@ while [ $# -gt 0 ]; do
 done
 
 die() { echo "first-install: $*" >&2; exit 1; }
+# TRIAL-FIX-1 (#3042): when a step of the doing fails, the LAST line the script prints says which step it was and what this script has made so far (the record), and that it can be run again. STEP is
+# set before each step and emptied at the end; the trap below runs on every way out of the doing, `set -e` and `die` included.
+STEP=""
+finish() { # finish <exit status>
+	local rc="$1" made=""
+	rm -rf "$tmp"
+	if [ "$rc" != 0 ] && [ -n "$STEP" ]; then
+		if [ -s "$RECORD" ]; then made="$(tr '\n' ';' < "$RECORD")"; else made="nothing"; fi
+		echo "first-install: STOPPED at the step: $STEP (status $rc). Made so far, as written in $RECORD: $made. Run the same command again: a step whose result is there is skipped. To remove what was made: bash first-install.sh undo" >&2
+	fi
+}
 say() { printf '%s\n' "$*"; }
 RECORD="$DIR/.first-install-made"
 
@@ -104,7 +115,10 @@ ask() { # ONE question for the whole plan
 }
 
 have_user() { getent passwd "$DUSER" >/dev/null 2>&1; }
-record() { printf '%s\n' "$*" >> "$RECORD"; }
+record() { # a line is written once: a second run after a stop that makes the same thing again does not name it twice
+	[ -f "$RECORD" ] && grep -qxF -- "$*" "$RECORD" && return 0
+	printf '%s\n' "$*" >> "$RECORD"
+}
 step() { # step <needed 0|1> <what> [already]
 	if [ "$1" = 1 ]; then say "  - $2"; else say "  = ${3:-$2}: already there"; fi
 }
@@ -220,7 +234,7 @@ if [ "$CMD" = upgrade ]; then
 	done
 	[ -n "$OLDPIN" ] || die "workspaces.json names no parts pin (apps.volume): this is not the templates file of a first install with parts"
 	tmp="$(mktemp -d)"
-	trap 'rm -rf "$tmp"' EXIT
+	trap 'finish $?' EXIT
 	# the tag of the new image is asked first: a version that is no release stops here, before the plan
 	image_tag
 	NEWAPPS="$OLDROOT/apps-$TAG"
@@ -238,6 +252,7 @@ if [ "$CMD" = upgrade ]; then
 	if [ "$DRY" = 1 ]; then say "Nothing was changed (dry run)."; exit 0; fi
 	ask || { say "Nothing was changed."; exit 1; }
 	IMAGE_NEW="$IMAGE"
+	STEP="the parts of $TAG in $NEWAPPS"
 	if [ "$NEED_BUILD" = 1 ]; then
 		build_parts "$NEWAPPS" "$OLDROOT" norecord
 	else
@@ -245,11 +260,14 @@ if [ "$CMD" = upgrade ]; then
 	fi
 	NEWPIN="$PIN"
 	# every value is known and checked: now the changes, files first (each with a copy of what it was), then the configuration, then the stack
-	sudo cp -p "$DIR/workspaces.json" "$DIR/workspaces.json.before-upgrade"
+	STEP="the copies and the new pin in $DIR/workspaces.json"
+	# a copy of the file as it was; a second run after a stop finds the new pin there already and keeps the copy the first run made
+	if [ "$OLDPIN" != "$NEWPIN" ] || [ ! -e "$DIR/workspaces.json.before-upgrade" ]; then sudo cp -p "$DIR/workspaces.json" "$DIR/workspaces.json.before-upgrade"; fi
 	cp -p "$DIR/.env" "$DIR/.env.before-upgrade"
 	tpl_all="$(sudo cat "$DIR/workspaces.json")" # the Bridge's own file: 0600, owned by 65532
 	printf '%s\n' "${tpl_all//$OLDPIN/$NEWPIN}" > "$tmp/workspaces.json"
 	sudo install -o 65532 -g 65532 -m 0600 "$tmp/workspaces.json" "$DIR/workspaces.json"
+	STEP="CIRAK_IMAGE and CIRAK_APPS in $DIR/.env"
 	FI_CIRAK_IMAGE="$IMAGE_NEW" FI_CIRAK_APPS="$NEWAPPS" awk '
 		BEGIN { n = split("CIRAK_IMAGE CIRAK_APPS", set, " ") }
 		{
@@ -259,8 +277,11 @@ if [ "$CMD" = upgrade ]; then
 		}' "$DIR/.env" > "$tmp/env"
 	cat "$tmp/env" > "$DIR/.env"
 	cd "$DIR"
+	STEP="workspace.apps_dir in the configuration (container-init --set-apps-dir)"
 	docker compose -f compose.filtered.yaml -f compose.workspaces.yaml run --rm --no-deps cirak-init container-init --config /etc/cirak/config.json --set-apps-dir "$NEWAPPS"
+	STEP="starting the stack (docker compose up -d)"
 	docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d
+	STEP=""
 	say "Moved to $IMAGE ($TAG). The new parts are $NEWAPPS (pin $NEWPIN); the old ones are $OLDAPPS and stay."
 	say "To go back: put the old values (.env.before-upgrade, workspaces.json.before-upgrade) back, run container-init --set-apps-dir $OLDAPPS in the same way, and start the stack again."
 	exit 0
@@ -288,7 +309,17 @@ docker compose version >/dev/null 2>&1 || die "docker compose is needed"
 
 # ---- what is already there
 NEED_PKG=0 NEED_USER=0 NEED_PROFILE=0 NEED_LINGER=0 NEED_TMPFILES=0 NEED_DAEMON=0 NEED_TREE=0 NEED_TPL=0 NEED_ENV=0 NEED_APPS=0
-dpkg-query -W -f='${Status}\n' docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl >/dev/null 2>&1 || NEED_PKG=1
+# TRIAL-FIX-1 (#3042): the question is the STATUS of each package, `install ok installed`. dpkg-query answers 0 for a package it only knows (`unknown ok not-installed`, `deinstall ok config-files`),
+# so its exit code says nothing; only the first line of its answer for one package is read (a package of two architectures answers with two).
+pkg_installed() { # pkg_installed <package>
+	local st=""
+	st="$(dpkg-query -W -f='${Status}\n' "$1" 2>/dev/null)" || return 1
+	st="${st%%$'\n'*}"
+	[ "$st" = "install ok installed" ]
+}
+for pkg in docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl; do
+	pkg_installed "$pkg" || NEED_PKG=1
+done
 have_user || NEED_USER=1
 case "$OSID" in
 ubuntu:24.* | ubuntu:25.* | ubuntu:26.*)
@@ -349,11 +380,12 @@ ask || { say "Nothing was changed."; exit 1; }
 # ---- do it
 as_user() { sudo -u "$DUSER" env "XDG_RUNTIME_DIR=/run/user/$DUID" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$DUID/bus" "$@"; }
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+trap 'finish $?' EXIT
 
 # DOCKER-8-2 (D240): Cirak's parts, FIRST: nothing of the system has been changed yet, so a release that cannot be fetched or verified stops the script with the host as it was. The pinned Bridge image builds them for its own release (it says which: `cirak version`), in a directory of ours that it may write, and the pin it prints is the one
 # the template will carry. A directory that is already there is not touched; only its pin is read, by the same image, when the template has to name it. Every output of the image goes to a file and is
 # read with bash's own `[[ =~ ]]`: nothing of it is ever pasted into a command.
+STEP="Cirak's parts for the agents"
 if [ "$NEED_APPS" = 1 ]; then
 	build_parts "$APPS" "$APPSROOT" record
 fi
@@ -361,10 +393,12 @@ if [ "$NEED_APPS" = 0 ] && [ "$NEED_TPL" = 1 ]; then
 	read_installed_pin "$APPS"
 fi
 
+STEP="the packages (apt-get)"
 if [ "$NEED_PKG" = 1 ]; then
 	sudo apt-get update -qq
 	sudo apt-get install -y -qq docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl
 fi
+STEP="the user $DUSER"
 if [ "$NEED_USER" = 1 ]; then
 	sudo useradd -m -s /bin/bash "$DUSER"
 	record "user $DUSER"
@@ -372,6 +406,7 @@ fi
 DUID="$(id -u "$DUSER")"
 DGID="$(id -g "$DUSER")"
 DHOME="$(getent passwd "$DUSER" | cut -d: -f6)"
+STEP="the AppArmor profile for rootlesskit"
 if [ "$NEED_PROFILE" = 1 ]; then
 	cat > "$tmp/profile" <<'EOF'
 abi <abi/4.0>,
@@ -381,22 +416,27 @@ include <tunables/global>
   include if exists <local/usr.bin.rootlesskit>
 }
 EOF
+	# loaded FIRST, from the copy: a profile that does not load leaves no file behind that a second run would take for a loaded one (it asks `[ ! -e "$PROFILE" ]`)
+	sudo apparmor_parser -r "$tmp/profile"
 	sudo install -m 0644 "$tmp/profile" "$PROFILE"
-	sudo apparmor_parser -r "$PROFILE"
 	record "apparmor $PROFILE"
 fi
+STEP="lingering for $DUSER and the user's service manager"
 if [ "$NEED_LINGER" = 1 ]; then
 	sudo loginctl enable-linger "$DUSER"
 fi
 sudo systemctl start "user@$DUID.service"
+STEP="the socket directory $SOCKDIR"
 if [ "$NEED_TMPFILES" = 1 ]; then
 	printf 'd %s 0750 %s %s -\n' "$SOCKDIR" "$DUSER" "$DUSER" > "$tmp/tmpfiles"
 	sudo install -m 0644 "$tmp/tmpfiles" "$TMPFILES"
 	record "tmpfiles $TMPFILES"
 fi
 sudo systemd-tmpfiles --create "$TMPFILES"
+STEP="the rootless daemon (dockerd-rootless-setuptool.sh install)"
 if [ "$NEED_DAEMON" = 1 ]; then
 	as_user dockerd-rootless-setuptool.sh install
+	STEP="the rootless daemon's configuration and its start"
 	if [ -n "$INSECURE" ]; then
 		printf '{"hosts":["unix://%s/docker.sock"],"insecure-registries":["%s"]}\n' "$SOCKDIR" "$INSECURE" > "$tmp/daemon.json"
 	else
@@ -409,16 +449,19 @@ if [ "$NEED_DAEMON" = 1 ]; then
 	while [ "$n" -gt 0 ] && ! sudo test -S "$SOCKDIR/docker.sock"; do sleep 1; n=$((n - 1)); done
 	if [ "${CIRAK_FIRST_INSTALL_WAIT:-30}" != 0 ]; then sudo test -S "$SOCKDIR/docker.sock" || die "the rootless daemon's socket did not appear in $SOCKDIR (look at: sudo -u $DUSER journalctl --user -u docker)"; fi
 fi
+STEP="the state tree $DATA"
 if [ "$NEED_TREE" = 1 ]; then
 	sudo install -d -o 65532 -g 65532 -m 0710 "$DATA"
 	record "tree $DATA"
 fi
 sudo setfacl -m "u:$DUID:x" "$DATA"
+STEP="the templates file $DIR/workspaces.json"
 if [ "$NEED_TPL" = 1 ]; then
 	printf '{"formatVersion":2,"templates":{"default":{"version":1,"image":"%s","harnesses":["opencode"],"limits":{"cpus":1,"memory_mib":2048,"pids":512,"disk_gib":5},"egress":[],"apps":{"agent":true,"volume":"%s"}}}}\n' "$WSIMAGE" "$PIN" > "$tmp/workspaces.json"
 	sudo install -o 65532 -g 65532 -m 0600 "$tmp/workspaces.json" "$DIR/workspaces.json"
 	record "file $DIR/workspaces.json"
 fi
+STEP="the file $DIR/.env"
 if [ "$NEED_ENV" = 1 ]; then
 	# the values reach awk through the environment (ENVIRON), never through its program text, and awk does not interpret what it reads from there
 	FI_CIRAK_IMAGE="$IMAGE" FI_CIRAK_PRINCIPAL="$NAME" FI_CIRAK_REMOTE_ALLOW="$ORGS" FI_CIRAK_DATA="$DATA" FI_CIRAK_WS_SOCKET_DIR="$SOCKDIR" FI_CIRAK_WS_SOCKET_GID="$DGID" \
@@ -438,6 +481,8 @@ else
 	say ".env is already there and is left as it is: check that it names $DUSER's uid ($DUID) and group ($DGID), $SOCKDIR, $DATA and the parts directory CIRAK_APPS=$APPS"
 fi
 cd "$DIR"
+STEP="starting the stack (docker compose up -d)"
 docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d
+STEP=""
 say "Started. The console is on https://localhost:8444 (port CIRAK_CONSOLE_PORT in .env): its one-time setup code is in: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml logs cirak-console"
 say "To undo what this script made: bash first-install.sh undo"

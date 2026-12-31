@@ -53,6 +53,7 @@ func newFI(t *testing.T) *fi {
 	// sudo writes down what it was asked and runs nothing, with two exceptions that only touch the test's own directories: `install` (without the owner and group options, which a test cannot give) and `test`
 	// (answered from a state file). The world's answers are files named state.* in the bin directory.
 	fake("sudo", `[ "$1" = test ] || echo "sudo $*" >> "`+f.log+`"
+[ -f "`+f.bin+`/state.fail" ] && case "$*" in *"$(cat "`+f.bin+`/state.fail")"*) echo "(failed on purpose)" >&2; exit 1;; esac # TRIAL-FIX-1: a test names a command that fails (a part of its argv)
 case "$1" in
 test) if [ "$2" = -e ]; then grep -qx "$3" "`+f.bin+`/state.exists" 2>/dev/null && exit 0; exit 1; fi; [ "$2" = -S ] && [ -f "`+f.bin+`/state.daemon" ] && exit 0; exit 1;;
 install)
@@ -66,7 +67,11 @@ esac
 exit 0
 `)
 	fake("apt-get", say+`touch "`+f.bin+`/state.packages"; exit 0`+"\n")
-	fake("dpkg-query", `[ -f "`+f.bin+`/state.packages" ]`+"\n")
+	// TRIAL-FIX-1 (#3042): like the real one, it answers with a package's STATUS (the file state.dpkg.<package>, or `install ok installed` once apt-get has run) and fails only for a package it does not know at all
+	fake("dpkg-query", `p=""; for a in "$@"; do p="$a"; done
+if [ -f "`+f.bin+`/state.dpkg.$p" ]; then cat "`+f.bin+`/state.dpkg.$p"; exit 0; fi
+if [ -f "`+f.bin+`/state.packages" ]; then echo "install ok installed"; exit 0; fi
+echo "dpkg-query: no packages found matching $p" >&2; exit 1`+"\n")
 	fake("useradd", say+`echo 1005 > "`+f.bin+`/state.id.cirakws"; echo "cirakws:x:1005:1005::`+f.dir+`/home-cirakws:/bin/bash" > "`+f.bin+`/state.passwd.cirakws"; exit 0`+"\n")
 	fake("userdel", say+"exit 0\n")
 	fake("loginctl", `case "$1" in show-user) cat "`+f.bin+`/state.linger" 2>/dev/null;; *) echo "loginctl $*" >> "`+f.log+`"; [ "$1" = enable-linger ] && echo Linger=yes > "`+f.bin+`/state.linger";; esac; exit 0`+"\n")
@@ -80,7 +85,8 @@ exit 0
 	fake("id", `case "$1" in -u) [ -z "$2" ] && { cat "`+f.bin+`/state.uid" 2>/dev/null || echo 1000; exit 0; }; f="`+f.bin+`/state.id.$2"; [ -f "$f" ] && cat "$f" && exit 0; exit 1;; -g) f="`+f.bin+`/state.id.$2"; [ -f "$f" ] && cat "$f" && exit 0; exit 1;; *) exec /usr/bin/id "$@";; esac`+"\n")
 	// the fake image: `docker run IMAGE version`, `... workspace apps build` (writes the two programs, which say their tag, into the directory mounted at /out; the pin is the sha256 of their
 	// bytes, so another release has another pin) and `... workspace apps pin DIR` (the same sum over the directory, unless a test names the answer)
-	fake("docker", `sum() { cat "$1/bin/cirak-ws-run" "$1/bin/cirak-ws-agent" 2>/dev/null | sha256sum | cut -d' ' -f1; }
+	fake("docker", `[ -f "`+f.bin+`/state.fail" ] && case "$*" in *"$(cat "`+f.bin+`/state.fail")"*) echo "(failed on purpose)" >&2; exit 1;; esac
+sum() { cat "$1/bin/cirak-ws-run" "$1/bin/cirak-ws-agent" 2>/dev/null | sha256sum | cut -d' ' -f1; }
 case "$1" in run) shift; echo "docker run $*" >> "`+f.log+`"
   case " $* " in
   *" workspace apps build "*) out=""; prev=""; tag=""; for a in "$@"; do [ "$prev" = -v ] && case "$a" in *:/out) out="${a%:/out}";; esac; [ "$prev" = --from-release ] && tag="$a"; prev="$a"; done
