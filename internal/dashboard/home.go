@@ -270,6 +270,13 @@ func projectWorkspaceViewsRaw(rows []ProjectWorkspaceRow) []ProjectWorkspaceRow 
 func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time, q homeQuery) homeView {
 	l := langFrom(ctx)
 	needs, total := homeNeeds(l, rows)
+	if logins := d.loginNeeds(ctx, l); len(logins) > 0 { // a login that ended stands still every agent of it: first, once for each login
+		total += len(logins)
+		needs = append(logins, needs...)
+		if len(needs) > maxHomeNeeds {
+			needs = needs[:maxHomeNeeds]
+		}
+	}
 	h := homeView{Needs: needs}
 	if d.projects != nil {
 		if m, err := d.projects.ProjectPages(ctx); err == nil { // a source that cannot be read gives neither the agents nor the requests to merge

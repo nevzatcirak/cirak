@@ -483,13 +483,15 @@ func TestTheTrialWorkflowBuildsForItsOwnRunnerOnly(t *testing.T) {
 		t.Error(p)
 	}
 	for name, change := range map[string][2]string{
-		"a push elsewhere":        {"docker push -q 127.0.0.1:5000/cirak:one", "docker push -q ghcr.io/x/cirak:one"},
-		"a push without its host": {"docker push -q 127.0.0.1:5000/cirak:two", "docker push -q x/cirak:two"},
-		"a second trigger":        {"  workflow_dispatch:\n", "  push:\n  workflow_dispatch:\n"},
-		"a write right":           {"  contents: read\n", "  contents: read\n  packages: write\n"},
-		"a job's own rights":      {"    timeout-minutes: 75\n", "    timeout-minutes: 75\n    permissions: write-all\n"},
-		"a secret":                {"RUNTIME_IMAGE: ${{ inputs.runtime_image }}", "RUNTIME_IMAGE: ${{ secrets.X }}"},
-		"a sign-in":               {"docker rm -f trial-registry", "docker login -u x"},
+		"a push elsewhere":                      {"docker push -q 127.0.0.1:5000/cirak:one", "docker push -q ghcr.io/x/cirak:one"},
+		"a push without its host":               {"docker push -q 127.0.0.1:5000/cirak:two", "docker push -q x/cirak:two"},
+		"a worker push elsewhere":               {"docker push -q 127.0.0.1:5001/cirak-worker:one", "docker push -q registry.example.com/cirak-worker:one"},
+		"a worker push to the runner's address": {"docker push -q 127.0.0.1:5001/cirak-worker:one", "docker push -q 10.0.0.1:5001/cirak-worker:one"},
+		"a second trigger":                      {"  workflow_dispatch:\n", "  push:\n  workflow_dispatch:\n"},
+		"a write right":                         {"  contents: read\n", "  contents: read\n  packages: write\n"},
+		"a job's own rights":                    {"    timeout-minutes: 75\n", "    timeout-minutes: 75\n    permissions: write-all\n"},
+		"a secret":                              {"RUNTIME_IMAGE: ${{ inputs.runtime_image }}", "RUNTIME_IMAGE: ${{ secrets.X }}"},
+		"a sign-in":                             {"docker rm -f trial-registry", "docker login -u x"},
 	} {
 		bad := strings.Replace(src, change[0], change[1], 1)
 		if bad == src {
@@ -521,7 +523,9 @@ func trialProblems(src string) []string {
 		}
 	}
 	for _, l := range strings.Split(src, "\n") {
-		if strings.Contains(l, "docker push") && !strings.HasPrefix(strings.TrimSpace(l), "docker push -q 127.0.0.1:5000/cirak:") {
+		t := strings.TrimSpace(l)
+		// every push goes through the runner's own loopback: the Bridge image to the first registry, the worker image (TRIAL-D244) to the second, which also listens on the runner's address for the rootless daemon
+		if strings.Contains(l, "docker push") && !strings.HasPrefix(t, "docker push -q 127.0.0.1:5000/cirak:") && !strings.HasPrefix(t, "docker push -q 127.0.0.1:5001/cirak-worker:") {
 			out = append(out, fmt.Sprintf("the trial pushes elsewhere: %q", strings.TrimSpace(l)))
 		}
 	}

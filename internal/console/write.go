@@ -32,6 +32,8 @@ const (
 	tmplOnboard  = "/projects/{name}/onboard"
 	// tmplLimits (LIMITS-1, ADR-022 A2 section 5.1) sets one project's limits, proxied ONLY to console.projects_socket. The body is the six numbers (the five limits and, since SPLIT-1, max_workspaces), strictly decoded and re-encoded.
 	tmplLimits = "/projects/{name}/limits"
+	// tmplWorkLimits (LIMITS-IN-CONSOLE, D228) sets how long agents work for every project that has no value of its own, proxied ONLY to console.projects_socket. The body is `{"steps":n,"hours":n}`, strictly decoded and re-encoded.
+	tmplWorkLimits = "/work-limits"
 	// tmplRemove (PROJECT-REMOVE, D219 (8)) takes one project off the list, proxied ONLY to console.projects_socket. The body is exactly `{}`; the answer is rebuilt from closed fields.
 	tmplRemove = "/projects/{name}/remove"
 	// The sixteenth to eighteenth (PUB-3, ADR-022 A3 section 14): the publishing token form, the operator's switch and one project's switch, proxied ONLY to console.projects_socket with every
@@ -83,6 +85,10 @@ const (
 	tmplArchivedDelete = "/archived/{id}/delete"
 	// tmplArchivedPolicy is the "Delete by itself" choice (task #2723, D214): the body exactly {"keep_days":0|90|365}, proxied ONLY to console.workspaces_socket.
 	tmplArchivedPolicy = "/archived/policy"
+	// tmplSettingsChange is SETTINGS-S5's (task #2941, D200, D202): one setting of the free class to one value, proxied ONLY to console.settings_socket. The body is exactly
+	// {"key":"<the key>","value":<a boolean, an integer, a text or a list of texts>}, rebuilt from those two fields; the Bridge's Changer decides everything else (the closed list, the class,
+	// the pin, the lock, a change that widens) and writes the values on its own audit line. The gate's line names the key, never a value.
+	tmplSettingsChange = "/settings/change"
 
 	// HeaderAction is the custom header every POST must carry, exactly once, with the value 1.
 	HeaderAction = "X-Cirak-Console-Action"
@@ -103,7 +109,7 @@ const (
 func WriteTemplates() []string {
 	return []string{tmplRegister, tmplOnboard, tmplLimits, tmplApprove, tmplAddWorker, tmplProfileFields, tmplProfileSecret, tmplProfileOpenCode, tmplConnectStart, tmplConnectCancel, tmplWorkspaceStart, tmplWorkspaceStop,
 		tmplWorkspaceClearCache, tmplWorkspaceRemove, tmplWorkspaceStopAnyway, tmplPublishToken, tmplPublishSwitch, tmplPublishProject, tmplPublishForget,
-		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink, tmplLoginSettings, tmplWorkspaceArchiveAgent, tmplPublishMerge, tmplCloneKey, tmplArchivedDelete, tmplRemove, tmplPublishKey, tmplArchivedPolicy}
+		tmplLoginTest, tmplLoginOn, tmplLoginOff, tmplLoginLink, tmplLoginConfirm, tmplLoginUnlink, tmplLoginSettings, tmplWorkspaceArchiveAgent, tmplPublishMerge, tmplCloneKey, tmplArchivedDelete, tmplRemove, tmplPublishKey, tmplArchivedPolicy, tmplWorkLimits, tmplSettingsChange}
 }
 
 // ProjectAudit is one gate-side audit record of the write surface (ADR-033 section 2): event project_register or project_onboard (project_console for a
@@ -120,6 +126,8 @@ type ProjectAudit struct {
 	Profile, Secret, Action string
 	// Names is the count of extension names the approval wrote (outcome accepted only; the Bridge's answer carries it).
 	Names int
+	// Setting is the validated key of a settings change (SETTINGS-S5); its old and new value are on the Bridge's settings line only (D202 DQ-SETTINGS-5).
+	Setting string
 }
 
 func slogProjectAudit(a ProjectAudit) {
@@ -127,7 +135,7 @@ func slogProjectAudit(a ProjectAudit) {
 	if a.Event == "worker_extensions_approve" && a.Outcome == "accepted" {
 		attrs = append(attrs, "names", a.Names)
 	}
-	for _, kv := range [][2]string{{"project", a.Project}, {"worker", a.Worker}, {"workspace", a.Workspace}, {"profile", a.Profile}, {"secret", a.Secret}, {"action", a.Action}, {"error_code", a.Code}, {"reason", a.Reason}} {
+	for _, kv := range [][2]string{{"project", a.Project}, {"setting", a.Setting}, {"worker", a.Worker}, {"workspace", a.Workspace}, {"profile", a.Profile}, {"secret", a.Secret}, {"action", a.Action}, {"error_code", a.Code}, {"reason", a.Reason}} {
 		if kv[1] != "" {
 			attrs = append(attrs, kv[0], kv[1])
 		}
@@ -146,6 +154,7 @@ type writeTarget struct {
 	agent                       string // AGENT-ARCHIVE: the agent of tmplWorkspaceArchiveAgent, of the closed name shape
 	rem                         bool   // PROJECT-REMOVE: the projects socket; the answer is rebuilt
 	login                       bool   // a login template: the login socket (LOGIN-L2b-2)
+	set                         bool   // the settings template: the settings socket (SETTINGS-S5)
 	secret                      string
 }
 
@@ -165,10 +174,14 @@ func matchWrite(raw string) (writeTarget, bool) {
 	switch p {
 	case tmplPublishToken:
 		return writeTarget{path: p, template: tmplPublishToken, event: "publish_token", query: hasQuery, pub: true}, true
+	case tmplWorkLimits:
+		return writeTarget{path: p, template: tmplWorkLimits, event: "work_limits", query: hasQuery}, true
 	case tmplCloneKey: // CLONE-KEY: the key for reading private projects, written the way the publishing key is
 		return writeTarget{path: p, template: tmplCloneKey, event: "clone_key", query: hasQuery, pub: true}, true
 	case tmplPublishSwitch:
 		return writeTarget{path: p, template: tmplPublishSwitch, event: "publish_switch", query: hasQuery, pub: true}, true
+	case tmplSettingsChange:
+		return writeTarget{path: p, template: tmplSettingsChange, event: "settings_change", query: hasQuery, set: true}, true
 	}
 	if rest, ok := strings.CutPrefix(p, profilesPrefix); ok {
 		name, tail, hasTail := strings.Cut(rest, "/")
@@ -267,7 +280,7 @@ func matchWrite(raw string) (writeTarget, bool) {
 
 // writeOn reports whether any write template is on.
 func (g *Gate) writeOn() bool {
-	return g.writeRT != nil || g.extRT != nil || g.profRT != nil || g.workRT != nil || g.wspRT != nil || g.logRT != nil
+	return g.writeRT != nil || g.extRT != nil || g.profRT != nil || g.workRT != nil || g.wspRT != nil || g.logRT != nil || g.setRT != nil
 }
 
 // rtFor is the round tripper of one template: the projects socket for the two project templates, the extensions socket for the approval; nil when that
@@ -287,6 +300,9 @@ func (g *Gate) rtFor(wt writeTarget) http.RoundTripper {
 	}
 	if wt.login {
 		return g.logRT
+	}
+	if wt.set {
+		return g.setRT
 	}
 	return g.writeRT
 }
@@ -433,6 +449,9 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 	if wt.prof {
 		a.Action = profileAction(wt, buf.Bytes())
 	}
+	if wt.set {
+		a.Setting, a.Action, name = name, "change", "" // the key, of the closed shape; never a project
+	}
 	if name != "" && !wt.ext && !wt.add && !wt.prof {
 		a.Project = name
 	}
@@ -458,6 +477,9 @@ func (g *Gate) servePost(w http.ResponseWriter, r *http.Request, peer string) {
 // canonicalBody decodes the body with the projects package's own strict decoders and re-encodes it: the bytes the socket receives are the validated fields,
 // in a fixed order, and nothing else the client sent.
 func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok bool) {
+	if wt.set {
+		return decodeSettingsChange(raw)
+	}
 	if wt.login && wt.template == tmplLoginSettings {
 		sb, ok := DecodeLoginSettings(raw)
 		return EncodeLoginSettings(sb), "", ok
@@ -552,12 +574,19 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 		req, reason := projects.DecodePublishKey(raw)
 		return projects.EncodePublishKey(req), "", reason == ""
 	}
-	if wt.template == tmplLimits {
-		l, reason := projects.DecodeLimits(raw)
+	if wt.template == tmplWorkLimits {
+		w, reason := projects.DecodeWorkLimits(raw)
 		if reason != "" {
 			return nil, "", false
 		}
-		return projects.EncodeLimits(l), "", true
+		return projects.EncodeWorkLimits(w), "", true
+	}
+	if wt.template == tmplLimits {
+		l, work, reason := projects.DecodeLimitsBody(raw)
+		if reason != "" {
+			return nil, "", false
+		}
+		return projects.EncodeLimitsBody(l, work), "", true // the shape of the body stays: six fields leave how long agents work as it is, eight set it
 	}
 	if wt.template == tmplOnboard {
 		key, reason := projects.DecodeOnboard(raw)
@@ -729,6 +758,9 @@ func (g *Gate) forwardWrite(w http.ResponseWriter, ctx context.Context, wt write
 	}
 	if wt.rem {
 		answer = cleanRemoveAnswer(resp.StatusCode, answer)
+	}
+	if wt.set {
+		answer = cleanSettingsAnswer(resp.StatusCode, answer)
 	}
 	if wt.wsp || wt.pub {
 		// a publishing answer is rebuilt the same way: `{}` for a success, only the closed code and reason for a refusal; nothing the socket said beyond that reaches the browser (a token form must never echo)

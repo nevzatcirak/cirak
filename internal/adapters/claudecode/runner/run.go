@@ -36,6 +36,9 @@ type run struct {
 	ctr                  *ContainerView        // WIRE-1e-2 (D101 items 2, 3): the container view of a run the Spawner sends into a container; nil for a host run
 	ctrTranscript        string                // the admitted transcript as the container sees it (the --resume value of a container run)
 	runMax               time.Duration         // the wall-clock cap of this child (RunMax, or CreateRunMax for a bootstrap)
+	workOnce             sync.Once             // LIMITS-IN-CONSOLE: the steps and the time of a run that works are read once, at its start
+	workTurns            int
+	workMax              time.Duration
 	done                 chan struct{}
 	mu                   sync.Mutex
 	view                 execution.Execution
@@ -222,15 +225,18 @@ func (r *run) sync() {
 	x.Liveness, x.UnavailableSince, x.RetryAttemptSince = nil, nil, nil
 	x.State, x.Updated = v.State, now
 	r.limitStop(x, v)
+	r.loginVerdict(v)
 	switch v.State {
 	case "completed", "interrupted":
 		x.Ended = &now
 	case "failed":
 		x.Error = v.Code + ": " + v.Detail
-		if x.StopReason != "" {
+		if x.StopReason == claudecode.LoginEndedWord {
+			x.Error = claudecode.LoginEndedWord + ": " + LoginSentence(r.loginKey(), r.startRefusal == "")
+		} else if x.StopReason != "" {
 			x.Error = v.Code + ": " + r.limitSentence(x.StopReason)
 		}
-		if v.Detail == "spawn_failed" && r.startRefusal != "" { // the Spawner refused before any exec with a closed word: the person is told which (HOTFIX-HOLDER FIX-1945)
+		if v.Detail == "spawn_failed" && r.startRefusal != "" && r.startRefusal != claudecode.LoginEndedWord { // the Spawner refused before any exec with a closed word: the person is told which (HOTFIX-HOLDER FIX-1945)
 			if t := StartRefusalTextDetail(r.startRefusal, r.startLimit, r.startDetail); t != "" {
 				x.Error += ": " + t
 			}
@@ -251,6 +257,9 @@ func (r *run) sync() {
 		x.Unresolved = &execution.Unresolved{Reason: reason, Since: now}
 		if x.StopReason == "limit_time" {
 			x.Error = r.limitSentence(x.StopReason)
+		}
+		if x.StopReason == claudecode.LoginEndedWord {
+			x.Error = claudecode.LoginEndedWord + ": " + LoginSentence(r.loginKey(), true)
 		}
 		if v.InitDetail != "" {
 			// which init checks failed, as closed words and counts (R3-LIVE #809): the existing error field, so the tool contract is unchanged
@@ -406,7 +415,7 @@ func (r *run) attach(c Child) {
 	if runMax <= 0 {
 		runMax = r.e.cfg.RunMax
 		if r.ctr != nil && r.ctr.Works() && !r.create {
-			runMax = r.e.cfg.WorkRunMax // RUN-LIMITS (D224 (1))
+			_, runMax = r.workLimits() // RUN-LIMITS (D224 (1)); the console's value, LIMITS-IN-CONSOLE
 		}
 	}
 	runMax = capFor(runMax, r.jobMinutes) // RUN-LIMITS: a job's own time, never more than the session's
@@ -551,6 +560,10 @@ func (e *Executor) work(r *run, prompt string) {
 		r.mu.Unlock()
 	}()
 
+	if err := e.loginStart(r); err != nil { // LOGIN-ENDED (#2951): a login that ended refuses the start once, before a run is spent
+		e.spawnFailed(r, err)
+		return
+	}
 	if r.ctr != nil && r.ctr.Pending {
 		// START-23-2: the workspace is stopped. The call that sent the prompt has long been answered; its start goes on here, interruptible, and a refusal of it is this run's closed word.
 		if err := e.readyContainer(r); err != nil {
@@ -636,6 +649,11 @@ func (e *Executor) work(r *run, prompt string) {
 		r.oom, r.oomMiB = true, x.MemoryMiB // read by sync when the exit decides the verdict
 		r.mu.Unlock()
 	}
+	if !x.Unknown && groupEmpty && (x.OutOfMemory || x.MemoryKilled) { // OUT-OF-MEMORY (task #2753): the note of the result, from the daemon's word only; said before the terminal state is
+		r.mu.Lock()
+		r.view.OutOfMemory = &execution.OutOfMemory{LimitMiB: x.MemoryMiB, Sentence: reasontext.MemoryKilled(x.MemoryMiB)}
+		r.mu.Unlock()
+	}
 	r.markExited(x, groupEmpty)
 	if !x.Unknown && groupEmpty && x.Left > 0 && r.ctr != nil && r.ctr.Works() { // D122: only a work run in a workspace's container has a count; a host run or a read-only run never does, whatever its child says: said before the terminal state is, so the first status that says the run ended says how many processes stayed
 		r.mu.Lock()
@@ -670,7 +688,8 @@ func (e *Executor) buildArgv(r *run) ([]string, claudecode.EnvConfig, error) {
 	case r.ctr != nil && r.ctr.Works():
 		// WS-WRITE (D119): a run that may write and run commands, in a workspace whose container is the boundary
 		// RUN-LIMITS (D224 (1)): a run that works has the worker's limits, not the read-only question's
-		argv, err := claudecode.BuildContainerWorkArgv(claudecode.ContainerWorkArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: r.turns(e.cfg.WorkMaxTurns), MaxBudgetUSD: e.cfg.WorkMaxBudgetUSD,
+		workTurns, _ := r.workLimits()
+		argv, err := claudecode.BuildContainerWorkArgv(claudecode.ContainerWorkArgvConfig{UUID: r.uuid, Model: r.model, MaxTurns: r.turns(workTurns), MaxBudgetUSD: e.cfg.WorkMaxBudgetUSD,
 			Root: r.ctr.Dir, Transcript: r.ctrTranscript})
 		envCfg.SingleUser = true // no CLAUDE_CODE_SUBPROCESS_ENV_SCRUB (D123): it would make every Bash command ask for bubblewrap, which the container cannot give
 		return argv, envCfg, err
@@ -846,6 +865,8 @@ func (r *run) limitStop(x *execution.Execution, v claudecode.Verdict) {
 		return
 	}
 	switch {
+	case v.LoginEnded && v.State != "completed", v.Detail == "spawn_failed" && r.startRefusal == claudecode.LoginEndedWord: // LOGIN-ENDED (#2951)
+		x.StopReason = claudecode.LoginEndedWord
 	case v.State == "failed" && v.Code == "ERROR_MAX_TURNS":
 		x.StopReason = "limit_turns"
 	case v.State == "failed" && v.Code == "ERROR_MAX_BUDGET_USD":
@@ -871,6 +892,12 @@ func (r *run) turns(def int) int {
 	return def
 }
 
+// workLimits are the steps and the time of this run that works: the console's value of its project or the configured one, read once and kept for the whole run (LIMITS-IN-CONSOLE).
+func (r *run) workLimits() (int, time.Duration) {
+	r.workOnce.Do(func() { r.workTurns, r.workMax = r.e.workLimits(r.root) })
+	return r.workTurns, r.workMax
+}
+
 // runLimits are the turns and the wall-clock cap this run was started with (a job's own lower limits included).
 func (r *run) runLimits() (turns int, runMax time.Duration) {
 	e := r.e
@@ -878,7 +905,7 @@ func (r *run) runLimits() (turns int, runMax time.Duration) {
 	case r.worker != nil && e.cfg.SingleUser != nil && e.cfg.SingleUser.Worker != nil:
 		turns, runMax = e.cfg.SingleUser.Worker.MaxTurns, r.runMax
 	case r.ctr != nil && r.ctr.Works() && !r.create:
-		turns, runMax = e.cfg.WorkMaxTurns, e.cfg.WorkRunMax
+		turns, runMax = r.workLimits()
 	default:
 		turns, runMax = e.cfg.MaxTurns, r.runMax
 		if runMax <= 0 {
