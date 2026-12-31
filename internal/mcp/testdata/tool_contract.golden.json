@@ -310,6 +310,9 @@
             "title": {
               "type": "string"
             },
+            "title_note": {
+              "type": "string"
+            },
             "tools": {
               "type": "string"
             },

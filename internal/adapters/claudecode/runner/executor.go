@@ -357,6 +357,10 @@ func clone(x execution.Execution) execution.Execution {
 		u := *x.Unresolved
 		x.Unresolved = &u
 	}
+	if x.Limits != nil {
+		l := *x.Limits
+		x.Limits = &l
+	}
 	if x.LocalFailure != nil {
 		l := *x.LocalFailure
 		x.LocalFailure = &l
