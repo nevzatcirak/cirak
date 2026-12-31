@@ -62,10 +62,16 @@ install)
   last=""; for a in $out; do last="$a"; done
   case "$last" in `+f.dir+`/*|`+filepath.Dir(f.data)+`/*) exec /usr/bin/install $out;; esac;;
 cat|cp) case "$*" in *`+f.dir+`/*) c="$1"; shift; exec /usr/bin/$c "$@";; esac;; # the 0600 file of the Bridge's user, in the test's own directory
+mv|rm) case "$*" in *`+f.dir+`*|*`+filepath.Dir(f.data)+`*) c="$1"; shift; exec /usr/bin/$c "$@";; esac;; # FIX-3046: the parts are built beside their name and moved; both only in the test's own directories
 *) [ -x "`+f.bin+`/$1" ] && exec "$@";; # the fakes of the world's commands (useradd, systemctl, ...) change the fake world as the real ones would
 esac
 exit 0
 `)
+	// FIX-3046: .env and the upgrade's marker are put in place by a rename: a test makes it fail (state.fail names a part of its argv) and the real one does the rest
+	fake("mv", `[ -f "`+f.bin+`/state.fail" ] && case "$*" in *"$(cat "`+f.bin+`/state.fail")"*) echo "(failed on purpose)" >&2; exit 1;; esac
+exec /usr/bin/mv "$@"`+"\n")
+	fake("awk", `[ -f "`+f.bin+`/state.awkfails" ] && { echo "awk: syntax error" >&2; exit 2; }
+exec /usr/bin/awk "$@"`+"\n") // FIX-3046: an awk that fails after the shell has opened its output
 	fake("apt-get", say+`touch "`+f.bin+`/state.packages"; exit 0`+"\n")
 	// TRIAL-FIX-1 (#3042): like the real one, it answers with a package's STATUS (the file state.dpkg.<package>, or `install ok installed` once apt-get has run) and fails only for a package it does not know at all
 	fake("dpkg-query", `p=""; for a in "$@"; do p="$a"; done
@@ -776,6 +782,11 @@ func TestAPartsDirectoryThatIsThereIsNotTouchedAndItsPinGoesIntoTheTemplate(t *t
 	if err := os.MkdirAll(filepath.Join(f.apps(), "bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	for _, n := range []string{"cirak-ws-run", "cirak-ws-agent"} { // FIX-3046: a directory is "there" when both programs are
+		if err := os.WriteFile(filepath.Join(f.apps(), "bin", n), []byte("x\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	f.state("pin", "sha256:"+strings.Repeat("b", 64)+"\n")
 	if code, out := f.run("y\n", args()...); code != 0 {
 		t.Fatalf("exit %d\n%s", code, out)
@@ -789,7 +800,8 @@ func TestAPartsDirectoryThatIsThereIsNotTouchedAndItsPinGoesIntoTheTemplate(t *t
 	if strings.Contains(read2(t, filepath.Join(f.dir, ".first-install-made")), "parts ") {
 		t.Error("the record claims a directory the script did not make")
 	}
-	if ents, _ := os.ReadDir(filepath.Join(f.apps(), "bin")); len(ents) != 0 {
+	ents, _ := os.ReadDir(filepath.Join(f.apps(), "bin"))
+	if len(ents) != 2 || read2(t, filepath.Join(f.apps(), "bin", "cirak-ws-run")) != "x\n" || read2(t, filepath.Join(f.apps(), "bin", "cirak-ws-agent")) != "x\n" {
 		t.Errorf("the existing directory was written to: %v", ents)
 	}
 }
@@ -865,8 +877,12 @@ func TestPartsThatAreNotWhatWasBuiltStopTheScriptWithTheRecordOfWhatWasPut(t *te
 	if strings.Contains(f.calls(), "docker compose") || strings.Contains(f.calls(), "useradd") {
 		t.Errorf("the script went on after the parts failed their check:\n%s", f.calls())
 	}
-	if !strings.Contains(read2(t, filepath.Join(f.dir, ".first-install-made")), "parts "+f.apps()+"\n") {
-		t.Error("the directory that was made is not in the record, so undo could not remove it")
+	// FIX-3046 (P2-3): the parts are built beside their name and moved in one step: a build that fails its check leaves nothing under the name, and the record names nothing it did not make
+	if _, err := os.Stat(f.apps()); err == nil {
+		t.Error("a directory under the parts' name was left by a build that failed its check")
+	}
+	if strings.Contains(read2(t, filepath.Join(f.dir, ".first-install-made")), "parts ") {
+		t.Error("the record names a parts directory that was never made")
 	}
 }
 
@@ -951,8 +967,10 @@ func TestAnUpgradeBuildsTheNewPartsNextToTheOldAndTheFilesAndTheConfigurationFol
 	if _, err := os.Stat(filepath.Join(f.apps(), "bin", "cirak-ws-run")); err != nil {
 		t.Error("the old parts were removed")
 	}
-	if strings.Contains(calls, " rm ") || strings.Contains(calls, "rmdir") {
-		t.Errorf("an upgrade removes nothing:\n%s", calls)
+	for _, l := range strings.Split(calls, "\n") { // the one thing it removes is what an earlier stop of ITS OWN build left beside the name (<dir>.part)
+		if (strings.Contains(l, " rm ") && !strings.Contains(l, ".part")) || strings.Contains(l, "rmdir") {
+			t.Errorf("an upgrade removes nothing but its own leftover: %q\n%s", l, calls)
+		}
 	}
 	// the record of the first install is not touched: undo still names the old parts and nothing of the upgrade
 	if strings.Contains(read2(t, filepath.Join(f.dir, ".first-install-made")), "apps-v0.9.1") {

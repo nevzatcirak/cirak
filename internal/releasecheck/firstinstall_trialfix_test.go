@@ -28,6 +28,9 @@ func TestThePackagesAreThereOnlyWhenTheirStatusIsInstallOkInstalled(t *testing.T
 		{"four installed, the last removed with its configuration left", map[string]string{"docker-ce-rootless-extras": ok, "uidmap": ok, "dbus-user-session": ok, "slirp4netns": ok, "acl": "deinstall ok config-files\n"}, false},
 		{"four installed, the fifth unknown to dpkg", map[string]string{"uidmap": ok, "dbus-user-session": ok, "slirp4netns": ok, "acl": ok}, false},
 		{"one of them half installed", map[string]string{"docker-ce-rootless-extras": ok, "uidmap": ok, "dbus-user-session": "install ok half-installed\n", "slirp4netns": ok, "acl": ok}, false},
+		{"one held back by the person (installed)", map[string]string{"docker-ce-rootless-extras": "hold ok installed\n", "uidmap": ok, "dbus-user-session": ok, "slirp4netns": ok, "acl": ok}, true},
+		{"two architectures, the second only unpacked", map[string]string{"docker-ce-rootless-extras": ok, "uidmap": ok, "dbus-user-session": ok, "slirp4netns": ok, "acl": ok + "install ok unpacked\n"}, false},
+		{"two architectures, the first only unpacked", map[string]string{"docker-ce-rootless-extras": ok, "uidmap": ok, "dbus-user-session": ok, "slirp4netns": ok, "acl": "install ok unpacked\n" + ok}, false},
 		{"none", map[string]string{}, false},
 	} {
 		f := newFI(t)
@@ -176,31 +179,200 @@ func TestTheAppArmorProfileIsLoadedBeforeItsFileIsMade(t *testing.T) {
 	}
 }
 
-// the upgrade says where it stopped too, and a second run keeps the copies the first made (the way back): the file the stop left changed is not copied over them
-func TestAnUpgradeStoppedAfterItChangedTheFilesIsRunAgainAndKeepsTheFirstCopies(t *testing.T) {
+// ---- FIX-3046 (E's review #3048 of #3046): what a second run takes for DONE must be done
+
+func (f *fi) exists(rel string) bool { _, err := os.Stat(filepath.Join(f.dir, rel)); return err == nil }
+
+// P2-1: the upgrade writes .env BEFORE the configuration and the stack follow (the init container runs the NEW image, which .env names). A stop at either of those two steps used to leave .env on the
+// new image, and the second run said "Already on this image: nothing to do." and exited 0 with the configuration and the stack not done. Now the second run finishes them: what it DID is asserted.
+func TestAnUpgradeStoppedAfterEnvIsFinishedByRunningItAgain(t *testing.T) {
+	for _, c := range []struct{ step, fails string }{
+		{"workspace.apps_dir in the configuration", "--set-apps-dir"},
+		{"starting the stack", " up -d"},
+	} {
+		f := firstInstalled(t)
+		oldTpl := read2(t, filepath.Join(f.dir, "workspaces.json"))
+		oldEnv := read2(t, filepath.Join(f.dir, ".env"))
+		f.state("imageversion", "cirak v0.9.1\n")
+		f.state("fail", c.fails)
+		code, out := f.run("y\n", "upgrade", "--image", newImage)
+		if code == 0 || !strings.HasPrefix(lastLine(out), "first-install: STOPPED at the step: "+c.step) {
+			t.Fatalf("%s: exit %d, last line %q", c.step, code, lastLine(out))
+		}
+		stoppedEnv := read2(t, filepath.Join(f.dir, ".env"))
+		if !strings.Contains(stoppedEnv, "CIRAK_IMAGE="+newImage) || !f.exists(".first-install-upgrading") {
+			t.Fatalf("%s: the stop is not where the test needs it (.env on the new image, the marker there):\n%s", c.step, stoppedEnv)
+		}
+		_ = os.Remove(filepath.Join(f.bin, "state.fail"))
+		_ = os.Remove(f.log)
+		code, out = f.run("y\n", "upgrade", "--image", newImage)
+		if code != 0 || strings.Contains(out, "Already on this image") || strings.Contains(out, "STOPPED") {
+			t.Fatalf("%s: the second run: exit %d\n%s", c.step, code, out)
+		}
+		next := filepath.Join(filepath.Dir(f.apps()), "apps-v0.9.1")
+		calls := f.calls()
+		set, up := strings.Index(calls, "--set-apps-dir "+next), strings.Index(calls, " up -d")
+		if set < 0 || up < 0 || set > up {
+			t.Errorf("%s: the second run did not set the configuration and then start the stack:\n%s", c.step, calls)
+		}
+		if strings.Contains(calls, "apps build") {
+			t.Errorf("%s: the second run built the parts again:\n%s", c.step, calls)
+		}
+		if f.exists(".first-install-upgrading") {
+			t.Errorf("%s: the marker is still there after the upgrade finished", c.step)
+		}
+		if read2(t, filepath.Join(f.dir, ".env")) != stoppedEnv {
+			t.Errorf("%s: the second run changed .env", c.step)
+		}
+		if read2(t, filepath.Join(f.dir, ".env.before-upgrade")) != oldEnv || read2(t, filepath.Join(f.dir, "workspaces.json.before-upgrade")) != oldTpl {
+			t.Errorf("%s: the copies of the files as they were before the upgrade are not those", c.step)
+		}
+		// and a finished upgrade is finished: the same command again does nothing
+		if code, out := f.run("y\n", "upgrade", "--image", newImage); code != 0 || !strings.Contains(out, "Already on this image: nothing to do.") {
+			t.Errorf("%s: after the finished upgrade: exit %d\n%s", c.step, code, out)
+		}
+	}
+}
+
+// a marker is a file in a directory, trusted for nothing: another image, another parts directory or an extra field is refused, and nothing is run
+func TestTheUpgradeMarkerIsReadStrictly(t *testing.T) {
+	for name, content := range map[string]string{
+		"another image":                 "image ghcr.io/example/cirak@sha256:" + strings.Repeat("9", 64) + "\napps /x/apps-v0.9.1\n",
+		"another parts":                 "image " + newImage + "\napps /somewhere/else\n",
+		"another image, the same parts": "image ghcr.io/example/cirak@sha256:" + strings.Repeat("8", 64) + "\napps {NEXT}\n",
+		"an extra field":                "image " + newImage + " more\napps /x\n",
+		"nothing":                       "",
+	} {
+		f := firstInstalled(t)
+		f.state("imageversion", "cirak v0.9.1\n")
+		f.state("fail", " up -d")
+		if code, _ := f.run("y\n", "upgrade", "--image", newImage); code == 0 {
+			t.Fatalf("%s: the stop did not happen", name)
+		}
+		_ = os.Remove(filepath.Join(f.bin, "state.fail"))
+		next := filepath.Join(filepath.Dir(f.apps()), "apps-v0.9.1")
+		if err := os.WriteFile(filepath.Join(f.dir, ".first-install-upgrading"), []byte(strings.ReplaceAll(content, "{NEXT}", next)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(f.log)
+		if code, out := f.run("y\n", "upgrade", "--image", newImage); code == 0 || strings.Contains(f.calls(), "--set-apps-dir") || !strings.Contains(out, "first-install-upgrading") {
+			t.Errorf("%s: a marker that is not this upgrade's was taken (exit %d):\n%s\n%s", name, code, out, f.calls())
+		}
+	}
+}
+
+// T8 of E's review: a stop after workspaces.json changed and before .env: the second run starts from the beginning and must keep the copy the FIRST run made of workspaces.json
+func TestAnUpgradeStoppedBeforeEnvKeepsTheFirstCopyOfTheTemplate(t *testing.T) {
 	f := firstInstalled(t)
 	oldTpl := read2(t, filepath.Join(f.dir, "workspaces.json"))
 	oldEnv := read2(t, filepath.Join(f.dir, ".env"))
 	f.state("imageversion", "cirak v0.9.1\n")
-	f.state("fail", "--set-apps-dir")
+	f.state("fail", ".env.part")
 	code, out := f.run("y\n", "upgrade", "--image", newImage)
-	if code == 0 {
-		t.Fatalf("the failing command did not stop the upgrade:\n%s", out)
-	}
-	if last := lastLine(out); !strings.HasPrefix(last, "first-install: STOPPED at the step: workspace.apps_dir in the configuration") || !strings.Contains(last, "Run the same command again") {
-		t.Errorf("the last line is %q", last)
+	if code == 0 || !strings.Contains(lastLine(out), "STOPPED at the step: CIRAK_IMAGE and CIRAK_APPS in") {
+		t.Fatalf("exit %d, last line %q", code, lastLine(out))
 	}
 	if read2(t, filepath.Join(f.dir, "workspaces.json")) == oldTpl {
-		t.Fatal("the stop was too early to test the second run: the template did not change yet")
+		t.Fatal("the stop was too early: the template did not change yet")
+	}
+	if read2(t, filepath.Join(f.dir, ".env")) != oldEnv || f.exists(".env.part") {
+		t.Error("a stop at .env left .env changed or a half file beside it")
 	}
 	_ = os.Remove(filepath.Join(f.bin, "state.fail"))
-	if code, out := f.run("y\n", "upgrade", "--image", newImage); code != 0 {
+	if code, out := f.run("y\n", "upgrade", "--image", newImage); code != 0 || strings.Contains(out, "Already on this image") {
 		t.Fatalf("the second run: exit %d\n%s", code, out)
 	}
 	if read2(t, filepath.Join(f.dir, "workspaces.json.before-upgrade")) != oldTpl || read2(t, filepath.Join(f.dir, ".env.before-upgrade")) != oldEnv {
-		t.Error("the second run replaced the copies of the files as they were before the upgrade")
+		t.Error("the second run replaced the copies of the first")
 	}
-	if !strings.Contains(read2(t, filepath.Join(f.dir, ".env")), "CIRAK_IMAGE="+newImage) {
-		t.Error(".env did not follow")
+	if !strings.Contains(read2(t, filepath.Join(f.dir, ".env")), "CIRAK_IMAGE="+newImage) || f.exists(".first-install-upgrading") {
+		t.Error("the upgrade did not finish")
+	}
+}
+
+// P2-2 and P3-3: .env is put in place whole. A failing awk (the shell opened its output first) or a stop at the move left an empty or half .env that the second run kept as "already there".
+func TestAStopWhileWritingEnvLeavesNoHalfFileForTheSecondRunToKeep(t *testing.T) {
+	for name, set := range map[string]func(f *fi){
+		"awk fails":      func(f *fi) { f.state("awkfails", "1") },
+		"the move fails": func(f *fi) { f.state("fail", ".env.part") },
+	} {
+		f := newFI(t)
+		set(f)
+		code, out := f.run("y\n", args()...)
+		if code == 0 || !strings.Contains(lastLine(out), "STOPPED at the step: the file "+filepath.Join(f.dir, ".env")) {
+			t.Fatalf("%s: exit %d, last line %q", name, code, lastLine(out))
+		}
+		if f.exists(".env") || f.exists(".env.part") {
+			b, _ := os.ReadFile(filepath.Join(f.dir, ".env"))
+			t.Errorf("%s: a file was left (.env %v, .env.part %v): %q", name, f.exists(".env"), f.exists(".env.part"), b)
+		}
+		_ = os.Remove(filepath.Join(f.bin, "state.awkfails"))
+		_ = os.Remove(filepath.Join(f.bin, "state.fail"))
+		if code, out := f.run("y\n", args()...); code != 0 {
+			t.Fatalf("%s: the second run: exit %d\n%s", name, code, out)
+		}
+		env := read2(t, filepath.Join(f.dir, ".env"))
+		if !strings.Contains(env, "\nCIRAK_IMAGE=ghcr.io/example/cirak@sha256:") || !strings.Contains(env, "\nCIRAK_PRINCIPAL=") {
+			t.Errorf("%s: the second run's .env is not whole:\n%s", name, env)
+		}
+	}
+}
+
+// P2-3: a stop in the middle of putting the parts in place leaves nothing under the parts' name, and the second run (first install and upgrade) makes them whole; a directory that is there and not
+// complete is not taken for done, and not changed either.
+func TestAStopInTheMiddleOfThePartsLeavesNoDirectoryThatPassesForBuilt(t *testing.T) {
+	f := newFI(t)
+	f.state("fail", "cirak-ws-agent")
+	code, out := f.run("y\n", args()...)
+	if code == 0 || !strings.Contains(lastLine(out), "STOPPED at the step: Cirak's parts for the agents") {
+		t.Fatalf("first install: exit %d, last line %q", code, lastLine(out))
+	}
+	if _, err := os.Stat(f.apps()); err == nil {
+		t.Fatal("first install: a directory under the parts' name after a stop in the middle")
+	}
+	_ = os.Remove(filepath.Join(f.bin, "state.fail"))
+	if code, out := f.run("y\n", args()...); code != 0 {
+		t.Fatalf("first install, second run: exit %d\n%s", code, out)
+	}
+	for _, n := range []string{"cirak-ws-run", "cirak-ws-agent"} {
+		if _, err := os.Stat(filepath.Join(f.apps(), "bin", n)); err != nil {
+			t.Errorf("first install, second run: %s is not there: the parts are not whole", n)
+		}
+	}
+	if _, err := os.Stat(f.apps() + ".part"); err == nil {
+		t.Error("first install: the leftover beside the name is still there")
+	}
+	// the upgrade
+	g := firstInstalled(t)
+	g.state("imageversion", "cirak v0.9.1\n")
+	g.state("fail", "cirak-ws-agent")
+	code, out = g.run("y\n", "upgrade", "--image", newImage)
+	next := filepath.Join(filepath.Dir(g.apps()), "apps-v0.9.1")
+	if code == 0 || !strings.Contains(lastLine(out), "STOPPED at the step: the parts of v0.9.1") {
+		t.Fatalf("upgrade: exit %d, last line %q", code, lastLine(out))
+	}
+	if _, err := os.Stat(next); err == nil {
+		t.Fatal("upgrade: a directory under the new parts' name after a stop in the middle")
+	}
+	_ = os.Remove(filepath.Join(g.bin, "state.fail"))
+	if code, out := g.run("y\n", "upgrade", "--image", newImage); code != 0 {
+		t.Fatalf("upgrade, second run: exit %d\n%s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(next, "bin", "cirak-ws-agent")); err != nil {
+		t.Error("upgrade, second run: the new parts are not whole")
+	}
+	// a directory that is there with one program only (an older stop, or a hand): refused, and left as it is
+	h := newFI(t)
+	if err := os.MkdirAll(filepath.Join(h.apps(), "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.apps(), "bin", "cirak-ws-run"), []byte("x\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := h.run("y\n", args()...); code == 0 || !strings.Contains(out, "is not complete") || strings.Contains(h.calls(), "workspace apps build") {
+		t.Errorf("an incomplete directory was taken or built over (exit %d):\n%s\n%s", code, out, h.calls())
+	}
+	if ents, _ := os.ReadDir(filepath.Join(h.apps(), "bin")); len(ents) != 1 {
+		t.Errorf("the incomplete directory was changed: %v", ents)
 	}
 }
