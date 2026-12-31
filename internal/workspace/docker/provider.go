@@ -62,6 +62,11 @@ type Config struct {
 	AppsFS  func(dir string) fs.FS
 	FS      FS
 	Now     func() time.Time
+	// WorkDirs names the folders whose work a stop reads once before it stops the container (WORK-STATE, D215): /work or /work/<agent>. nil: nothing is read, and a stopped workspace says "Not known while it sleeps".
+	WorkDirs func(ctx context.Context, id workspace.ID) []string
+	// PublishedCommit is the commit the publication record holds for the agent of a folder ("" when the Bridge never published it); ok is false when the record could not be read, and a nil hook is the
+	// same: the work's "On GitHub" is then "Not known", never "never published" (FIX-2809 P2-2).
+	PublishedCommit func(id workspace.ID, dir string) (commit string, ok bool)
 	// OnRemake (WS-UPGRADE slice 2) is told the closed outcome (RemakeMade, RemakeForward, RemakeBack, RemakeStrayGone) of a replacement of a workspace's container and whether the old container's parts source was another directory than the configured one (yes or no, never the path); nil is not told.
 	OnRemake func(id workspace.ID, outcome string, oldParts bool)
 	// Profiles is the harness profile store (ADR-038 A2 HP2); nil: no profile, and a template that names one is refused profile_missing.
@@ -1031,6 +1036,7 @@ func (p *Provider) Stop(ctx context.Context, id workspace.ID) error {
 		p.closeForwarder(id) // the way in closes before the harness stops
 	}
 	p.closeCodeForwarder(id) // CS1: so does code-server's
+	p.snapshotWork(ctx, id)  // WORK-STATE: asked once, bounded by WorkStopWait, never fails the stop
 	p.stopped(id)            // OOM-SENTENCE: a run that ends by this stop's SIGKILL is the Bridge's own kill, never an out-of-memory
 	if err := p.eng.StopContainer(ctx, ContainerName(id)); err != nil && status(err) != http.StatusNotModified {
 		return fail(err)
