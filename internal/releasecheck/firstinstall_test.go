@@ -665,7 +665,7 @@ func TestAnExistingDaemonJSONAndAnExistingTreeAreInThePlanAndTheFileIsKeptAsACop
 
 // DOCKER-8-2 (3/5, D240): the first install brings Cirak's parts (the wrapper and the agent, never Claude Code) so that a workspace it makes can be removed, exported and published from. The PINNED Bridge image
 // builds them for its own release, in a directory outside the state tree, and the template carries their pin.
-func (f *fi) apps() string { return f.data + "-apps" }
+func (f *fi) apps() string { return f.data + "-parts/apps" }
 
 func TestThePartsAreBuiltByThePinnedImageWithoutClaudeAndTheTemplateCarriesTheirPin(t *testing.T) {
 	f := newFI(t)
@@ -708,8 +708,9 @@ func TestThePartsAreBuiltByThePinnedImageWithoutClaudeAndTheTemplateCarriesTheir
 	if !strings.Contains(read2(t, filepath.Join(f.dir, ".env")), "\nCIRAK_APPS="+f.apps()+"\n") {
 		t.Errorf(".env does not name the parts directory:\n%s", read2(t, filepath.Join(f.dir, ".env")))
 	}
-	if !strings.Contains(read2(t, filepath.Join(f.dir, ".first-install-made")), "parts "+f.apps()+"\n") {
-		t.Error("the record does not name the parts directory")
+	rec := read2(t, filepath.Join(f.dir, ".first-install-made"))
+	if !strings.Contains(rec, "parts "+f.apps()+"\n") || !strings.Contains(rec, "tree "+filepath.Dir(f.apps())+"\n") {
+		t.Errorf("the record does not name the parts directory and the directory it sits in:\n%s", rec)
 	}
 	// and the signature is the image's business: this script runs nothing it downloaded and fetches nothing itself
 	for _, bad := range []string{"curl", "wget"} {
@@ -790,7 +791,9 @@ func TestThePartsDirectoryIsRefusedInsideOrAboveTheStateTreeAndInASystemDirector
 		"above the state tree":  filepath.Dir(f.data),
 		"relative":              "apps",
 		"a system directory":    "/usr",
-		"not clean":             f.data + "-apps/../x",
+		"not clean":             f.data + "-parts/apps/../x",
+		"a name the Bridge does not know as parts": f.data + "-parts/mine",
+		"a name with a space":                      f.data + "-parts/apps x",
 	} {
 		if code, _ := f.run("y\n", append(args(), "--apps", apps)...); code == 0 {
 			t.Errorf("%s: accepted", name)
@@ -801,7 +804,7 @@ func TestThePartsDirectoryIsRefusedInsideOrAboveTheStateTreeAndInASystemDirector
 	}
 	// the default is next to the state tree, never in it
 	_, out := f.run("", append(args(), "--dry-run")...)
-	if !strings.Contains(out, f.data+"-apps") || strings.Contains(out, f.data+"/apps") {
+	if !strings.Contains(out, f.data+"-parts/apps") || strings.Contains(out, f.data+"/apps") {
 		t.Errorf("the default parts directory:\n%s", out)
 	}
 }
@@ -824,6 +827,9 @@ func TestUndoRemovesOnlyThePartsThisScriptPutThereAndRefusesAnotherPartsRecord(t
 		if !strings.Contains(calls, want) {
 			t.Errorf("undo did not ask for %q:\n%s", want, calls)
 		}
+	}
+	if !strings.Contains(calls, "sudo rmdir -- "+filepath.Dir(f.apps())) {
+		t.Errorf("undo does not ask to remove the directory it made for the parts (rmdir, which refuses a directory that holds anything):\n%s", calls)
 	}
 	if strings.Contains(calls, "rm -r") || strings.Contains(calls, "rm -fr") {
 		t.Errorf("undo removes a tree:\n%s", calls)

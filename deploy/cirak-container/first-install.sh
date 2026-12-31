@@ -23,7 +23,7 @@ set -eu
 DIR="$PWD"
 DATA=/var/lib/cirak-data
 DUSER=cirakws
-APPS="" # the parts' directory; empty is ${DATA}-apps, set after the arguments
+APPS="" # the parts' directory; empty is ${DATA}-parts/apps, set after the arguments
 IMAGE="" WSIMAGE="" ORGS="" NAME="" DRY=0 YES=0 CMD=run
 
 while [ $# -gt 0 ]; do
@@ -58,8 +58,11 @@ clean_path() { # clean_path <name> <value>
 }
 clean_path --dir "$DIR"
 clean_path --data "$DATA"
-[ -n "$APPS" ] || APPS="${DATA}-apps" # DOCKER-8-2 (D240): Cirak's parts, in a directory of their own: the Bridge refuses one inside, or above, the state tree
+[ -n "$APPS" ] || APPS="${DATA}-parts/apps" # DOCKER-8-2 (D240): Cirak's parts, in a directory of their own: the Bridge refuses one inside, or above, the state tree
 clean_path --apps "$APPS"
+# the Bridge knows the parts of an EARLIER release by their name, `apps` or `apps-<release>`, next to each other in one directory (ADR-038 A15): so a workspace made under them is brought forward by an upgrade
+valid '^apps(-[A-Za-z0-9][A-Za-z0-9._-]{0,40})?$' "${APPS##*/}" || die "--apps must be named apps or apps-<release> (the Bridge knows the parts of an earlier release by that name)"
+APPSROOT="${APPS%/*}"
 case "$APPS/" in "$DATA"/* ) die "--apps must be outside --data: the Bridge refuses a parts directory inside the state tree" ;; esac
 case "$DATA/" in "$APPS"/* ) die "--apps must not be above --data: the Bridge refuses a parts directory above the state tree" ;; esac
 # a system directory is nobody's to give: the tree gets an ACL entry and a record, and --dir gets files (FIX-2672, R-DOCKER6-D P3-2)
@@ -72,6 +75,7 @@ not_system_dir() { # not_system_dir <name> <value>
 not_system_dir --dir "$DIR"
 not_system_dir --data "$DATA"
 not_system_dir --apps "$APPS"
+[ "$APPSROOT" != "$DATA" ] || die "--apps must be outside --data: the Bridge refuses a parts directory inside the state tree"
 valid '^[a-z_][a-z0-9_-]{0,31}$' "$DUSER" || die "--daemon-user must be a plain user name (lower-case letters, digits, _ and -)"
 [ "$DUSER" != root ] || die "--daemon-user must not be root"
 if duid="$(id -u "$DUSER" 2>/dev/null)" && [ "$duid" -lt 1000 ]; then die "--daemon-user $DUSER is a system account (uid $duid): give a user of its own"; fi
@@ -100,7 +104,7 @@ if [ "$CMD" = undo ]; then
 	while read -r kind value extra || [ -n "$kind" ]; do
 		[ -z "$extra" ] || die "refused: $RECORD has a line with more than a kind and a path; nothing was changed"
 		case "$kind $value" in
-		"file $DIR/.env" | "file $DIR/workspaces.json" | "tmpfiles $TMPFILES" | "apparmor $PROFILE" | "tree $DATA" | "parts $APPS" | "user $DUSER") ;;
+		"file $DIR/.env" | "file $DIR/workspaces.json" | "tmpfiles $TMPFILES" | "apparmor $PROFILE" | "tree $DATA" | "tree $APPSROOT" | "parts $APPS" | "user $DUSER") ;;
 		*) die "refused: $RECORD names something this script does not write ($kind $value); it is not trusted and nothing was changed" ;;
 		esac
 		kind="" value="" extra=""
@@ -200,7 +204,7 @@ fi
 if [ "$NEED_TPL" = 1 ] && [ "$NEED_APPS" = 0 ]; then
 	say "  - the template names the pin of the EXISTING parts directory $APPS (read by the pinned image: \`cirak workspace apps pin\`); the directory is not changed"
 fi
-step "$NEED_APPS" "build Cirak's parts for the agents into $APPS (owned by 65532, mode 0755): the pinned Bridge image runs \`cirak workspace apps build --without-claude\` for its own release, which downloads the parts and verifies the signature and checksum first; Claude Code is NOT in them" "the parts directory $APPS"
+step "$NEED_APPS" "build Cirak's parts for the agents into $APPS (the directory $APPSROOT is made if it is not there; owned by 65532, mode 0755): the pinned Bridge image runs \`cirak workspace apps build --without-claude\` for its own release, which downloads the parts and verifies the signature and checksum first; Claude Code is NOT in them" "the parts directory $APPS"
 step "$NEED_TPL" "write the templates file $DIR/workspaces.json (one template, your workspace image), owned by 65532, mode 0600" "the templates file"
 step "$NEED_ENV" "write $DIR/.env from .env.example with your values (no secret is in it)" ".env"
 say "  - run: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d"
@@ -233,6 +237,10 @@ if [ "$NEED_APPS" = 1 ]; then
 	read_pin "$tmp/build.out"
 	[ -n "$PIN" ] || die "the build of the parts printed no pin: nothing was installed"
 	BUILT="$PIN"
+	if [ ! -d "$APPSROOT" ]; then # the directory the parts of every release sit in: made only when it is not there, and recorded
+		sudo install -d -o 65532 -g 65532 -m 0755 "$APPSROOT"
+		record "tree $APPSROOT"
+	fi
 	sudo install -d -o 65532 -g 65532 -m 0755 "$APPS" "$APPS/bin"
 	record "parts $APPS"
 	sudo install -o 65532 -g 65532 -m 0755 "$tmp/apps/bin/cirak-ws-run" "$APPS/bin/cirak-ws-run"
