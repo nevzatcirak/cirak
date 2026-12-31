@@ -62,6 +62,17 @@ func BuildAppsDir(archive, claude []byte, out string) (AppsBuild, error) {
 // BuildAppsDirFor is BuildAppsDir for a named architecture ("amd64" or "arm64"; "" means whichever the programs are for): the programs and the Claude binary must be for exactly
 // that machine, so that an asset name and the bytes in it cannot disagree.
 func BuildAppsDirFor(archive, claude []byte, out, goarch string) (AppsBuild, error) {
+	return buildAppsDir(archive, claude, true, out, goarch)
+}
+
+// BuildPartsOnlyFor is BuildAppsDirFor without Claude Code (DOCKER-8-2, D240): the volume holds `bin/cirak-ws-run` and `bin/cirak-ws-agent` and nothing else. A first install brings these, for
+// Cirak never brings Claude Code along; removal, export, publish and clean need the volume, and a template with `agent` and no `claude_cli` needs no `bin/claude`. Every refusal of the build with
+// Claude is kept. ClaudeSHA256 of the result is "".
+func BuildPartsOnlyFor(archive []byte, out, goarch string) (AppsBuild, error) {
+	return buildAppsDir(archive, nil, false, out, goarch)
+}
+
+func buildAppsDir(archive, claude []byte, withClaude bool, out, goarch string) (AppsBuild, error) {
 	var res AppsBuild
 	if goarch != "" && WsPartsAssetName(goarch) == "" {
 		return res, fmt.Errorf("apps: no parts are built for the architecture %q", goarch)
@@ -73,7 +84,7 @@ func BuildAppsDirFor(archive, claude []byte, out, goarch string) (AppsBuild, err
 	if err != nil {
 		return res, err
 	}
-	if len(claude) == 0 || int64(len(claude)) > maxClaudeBytes {
+	if withClaude && (len(claude) == 0 || int64(len(claude)) > maxClaudeBytes) {
 		return res, errors.New("apps: the Claude binary is empty or too large")
 	}
 	machine := ""
@@ -93,12 +104,14 @@ func BuildAppsDirFor(archive, claude []byte, out, goarch string) (AppsBuild, err
 	if goarch != "" && machine != goarch {
 		return res, fmt.Errorf("apps: the programs of the archive are for %s, but %s was asked", machine, goarch)
 	}
-	cm, _, err := elfInfo(claude)
-	if err != nil {
-		return res, fmt.Errorf("apps: the Claude binary: %w", err)
-	}
-	if cm != machine {
-		return res, fmt.Errorf("apps: the Claude binary is for %s, the programs of the release are for %s", cm, machine)
+	if withClaude {
+		cm, _, err := elfInfo(claude)
+		if err != nil {
+			return res, fmt.Errorf("apps: the Claude binary: %w", err)
+		}
+		if cm != machine {
+			return res, fmt.Errorf("apps: the Claude binary is for %s, the programs of the release are for %s", cm, machine)
+		}
 	}
 	if err := os.Mkdir(out, 0o700); err != nil { // fails when it exists: nothing is overwritten
 		return res, fmt.Errorf("apps: cannot make %s: %w", out, err)
@@ -117,10 +130,17 @@ func BuildAppsDirFor(archive, claude []byte, out, goarch string) (AppsBuild, err
 	if err := os.Chmod(bin, 0o755); err != nil {
 		return fail(err)
 	}
-	for _, f := range []struct {
+	files := []struct {
 		name string
 		data []byte
-	}{{"cirak-ws-run", parts["cirak-ws-run"]}, {"cirak-ws-agent", parts["cirak-ws-agent"]}, {"claude", claude}} {
+	}{{"cirak-ws-run", parts["cirak-ws-run"]}, {"cirak-ws-agent", parts["cirak-ws-agent"]}}
+	if withClaude {
+		files = append(files, struct {
+			name string
+			data []byte
+		}{"claude", claude})
+	}
+	for _, f := range files {
 		if err := writeProgram(filepath.Join(bin, f.name), f.data); err != nil {
 			return fail(err)
 		}
@@ -128,6 +148,9 @@ func BuildAppsDirFor(archive, claude []byte, out, goarch string) (AppsBuild, err
 	d, err := VolumeDigest(os.DirFS(out))
 	if err != nil {
 		return fail(err)
+	}
+	if !withClaude {
+		return AppsBuild{Digest: d, Machine: machine}, nil
 	}
 	sum := sha256.Sum256(claude)
 	return AppsBuild{Digest: d, ClaudeSHA256: hex.EncodeToString(sum[:]), Machine: machine}, nil

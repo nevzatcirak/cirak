@@ -6,6 +6,7 @@ package dashboard
 
 import (
 	"errors"
+	"fmt"
 	"html"
 	"net/http"
 	"os"
@@ -14,128 +15,27 @@ import (
 	"testing"
 )
 
-// maxThemeBytes is the cap of theme.js (A1.6 JS-2, D34): it is blocking in the head, so it stays tiny.
-const maxThemeBytes = 1 << 10
-
-// maxConnectionsBytes is the cap of dashboard-connections.js (ADR-038 A4 CN6, D107): the Connections part of a profile page has a script of its own, 4 KiB, outside the D94 sum.
-const maxConnectionsBytes = 4 << 10
-
-// maxWorkspacesBytes is the cap of dashboard-workspaces.js (ADR-038 A6 section 7, D112; WS-CLEAN-2): the page of one workspace has a script of its own, 4 KiB, outside the D94 sum.
-const maxWorkspacesBytes = 4 << 10
-
-// maxWsActionsBytes is the cap of dashboard-wsactions.js: 4 KiB at STOP-BTN, 6 KiB since START-SPACE (task #2505), which gave a refusal for room its numbers in words (the free space, the
-// starts of the hour, the count) where there was one sentence for all three.
-const maxWsActionsBytes = 6 << 10
-
-const maxTimeBytes = 3 << 9 // CONSOLE-S4: dashboard-time.js, outside the D94 sum; 1 -> 1.5 KiB by task #2652 (the reader's short date: "28 Dec, 10:50", "yesterday, 08:18")
-
-const maxRemoveBytes = 4 << 10     // PROJECT-REMOVE: dashboard-remove.js, outside the D94 sum
-const maxArchivedBytes = 4 << 10   // ARCHIVE-DELETE: dashboard-archived.js, outside the D94 sum
-const maxMergeBytes = 4 << 10      // MRG-2: dashboard-merge.js, outside the D94 sum
-const maxPublishKeyBytes = 4 << 10 // PROJECT-KEY: dashboard-publish-key.js, outside the D94 sum
-const maxCleanupBytes = 4 << 10    // CLEAN-UP-REQUEST: dashboard-cleanup.js, outside the D94 sum
-
-// maxPublishBytes is the cap of dashboard-publish.js (PUB-3, ADR-022 A3 section 14): the Publishing card of the project pages has a script of its own, 8 KiB, outside the D94 sum. It is a new
-// cap; the cap of no existing script was changed.
-const maxPublishBytes = 8 << 10
-
-// maxSigninBytes is the cap of dashboard-signin.js (LOGIN-L2b-page): the Sign-in page has a script of its own, 8 KiB, outside the D94 sum, loaded only when its buttons are there.
-const maxSigninBytes = 8 << 10
-
-// scriptCapFailures returns what is wrong with a set of script sizes (bytes by file name): a dashboard*.js file over
-// 16 KiB, the dashboard*.js files together over 32 KiB, theme.js over 1 KiB (it has its own cap and is not part of
-// the 32 KiB). The caps are tested over this helper with boundary values, and the real files are run through it.
+// scriptCapFailures returns what is wrong with a set of script sizes (bytes by file name), by the table (assets/scripts.tsv, ONE-LIST): a script the table does not name, a script over the cap of its
+// own, a script without one over 16 KiB, and the scripts counted in the D94 sum together over 40 KiB. The caps are tested over this helper with boundary values, and the real files are run through it.
 func scriptCapFailures(sizes map[string]int) []string {
 	var out []string
 	total := 0
 	for name, n := range sizes {
-		if name == scriptTheme {
-			if n > maxThemeBytes {
-				out = append(out, name+" is over its 1 KiB cap")
+		sp, ok := scriptSpecOf(name)
+		switch {
+		case !ok:
+			out = append(out, name+" is not in the scripts table (assets/scripts.tsv)")
+		case sp.Cap > 0:
+			if n > sp.Cap {
+				out = append(out, fmt.Sprintf("%s is over its cap of %d bytes", name, sp.Cap))
 			}
-			continue
-		}
-		if name == scriptConnections {
-			if n > maxConnectionsBytes {
-				out = append(out, name+" is over its 4 KiB cap (D107)")
+		default:
+			if n > maxScriptBytes {
+				out = append(out, name+" is over the 16 KiB cap of one script")
 			}
-			continue
 		}
-		if name == scriptWorkspaces {
-			if n > maxWorkspacesBytes {
-				out = append(out, name+" is over its 4 KiB cap (D112)")
-			}
-			continue
-		}
-		if name == scriptWsActions { // STOP-BTN: a cap of its own, outside the D94 sum, like the workspace page's
-			if n > maxWsActionsBytes {
-				out = append(out, name+" is over its 6 KiB cap (STOP-BTN, START-SPACE)")
-			}
-			continue
-		}
-		if name == scriptRemove { // PROJECT-REMOVE: a cap of its own, outside the D94 sum
-			if n > maxRemoveBytes {
-				out = append(out, name+" is over its 4 KiB cap (PROJECT-REMOVE)")
-			}
-			continue
-		}
-		if name == scriptArchived { // ARCHIVE-DELETE: a cap of its own, outside the D94 sum
-			if n > maxArchivedBytes {
-				out = append(out, name+" is over its 4 KiB cap (ARCHIVE-DELETE)")
-			}
-			continue
-		}
-		if name == scriptCleanup { // CLEAN-UP-REQUEST: a cap of its own, outside the D94 sum
-			if n > maxCleanupBytes {
-				out = append(out, name+" is over its 4 KiB cap (CLEAN-UP-REQUEST)")
-			}
-			continue
-		}
-		if name == scriptMerge { // MRG-2: a cap of its own, outside the D94 sum
-			if n > maxMergeBytes {
-				out = append(out, name+" is over its 4 KiB cap (MRG-2)")
-			}
-			continue
-		}
-		if name == scriptTime { // CONSOLE-S4: a cap of its own, outside the D94 sum
-			if n > maxTimeBytes {
-				out = append(out, name+" is over its 1 KiB cap (CONSOLE-S4)")
-			}
-			continue
-		}
-		if name == scriptAgents { // AGENT-ARCHIVE-BTN: a cap of its own, outside the D94 sum, like the workspace page's
-			if n > maxWorkspacesBytes {
-				out = append(out, name+" is over its 4 KiB cap (AGENT-ARCHIVE-BTN)")
-			}
-			continue
-		}
-		if name == scriptSignin { // LOGIN-L2b-page: a cap of its own, outside the D94 sum
-			if n > maxSigninBytes {
-				out = append(out, name+" is over its 8 KiB cap (LOGIN-L2b-page)")
-			}
-			continue
-		}
-		if name == scriptPublishKey { // PROJECT-KEY: a cap of its own, outside the D94 sum
-			if n > maxPublishKeyBytes {
-				out = append(out, name+" is over its 4 KiB cap (PROJECT-KEY)")
-			}
-			continue
-		}
-		if name == scriptPublish { // PUB-3: a cap of its own, outside the D94 sum
-			if n > maxPublishBytes {
-				out = append(out, name+" is over its 8 KiB cap (PUB-3)")
-			}
-			continue
-		}
-		if name == scriptProjects { // LIMITS-FORM: a cap of its own, outside the D94 sum, like the workspace page's
-			if n > maxWorkspacesBytes {
-				out = append(out, name+" is over its 4 KiB cap (LIMITS-FORM)")
-			}
-			continue
-		}
-		total += n
-		if n > maxScriptBytes {
-			out = append(out, name+" is over the 16 KiB cap of one script")
+		if ok && sp.InSum {
+			total += n
 		}
 	}
 	if total > maxScriptsTotalBytes {
@@ -182,11 +82,6 @@ func TestS3bTheScriptTableAndTheRealSizes(t *testing.T) {
 	}
 	if got := scriptCapFailures(sizes); len(got) != 0 {
 		t.Errorf("the real scripts break their caps: %v (sizes %v)", got, sizes)
-	}
-	allBefore := allScripts[:len(allScripts)-1] // CLEAN-UP-REQUEST: dashboard-cleanup.js is the last
-
-	if len(allBefore) != len(scriptFiles)+16 || allScripts[len(allScripts)-1] != scriptCleanup || allBefore[len(allBefore)-16] != scriptTheme || allBefore[len(allBefore)-15] != scriptExtensions || allBefore[len(allBefore)-14] != scriptTranscript || allBefore[len(allBefore)-13] != scriptProfiles || allBefore[len(allBefore)-12] != scriptConnections || allBefore[len(allBefore)-11] != scriptWorkspaces || allBefore[len(allBefore)-10] != scriptProjects || allBefore[len(allBefore)-9] != scriptWsActions || allBefore[len(allBefore)-8] != scriptPublish || allBefore[len(allBefore)-7] != scriptSignin || allBefore[len(allBefore)-6] != scriptAgents || allBefore[len(allBefore)-5] != scriptTime || allBefore[len(allBefore)-4] != scriptMerge || allBefore[len(allBefore)-3] != scriptArchived || allBefore[len(allBefore)-2] != scriptRemove || allBefore[len(allBefore)-1] != scriptPublishKey {
-		t.Errorf("allScripts = %v: the four dashboard scripts, then theme.js, the extension page's script, the transcript's (ADR-041 T5), the profile forms' (task #1529), the Connections part's (CN6, D107) and the workspace page's (D112, WS-CLEAN-2)", allScripts)
 	}
 	for _, n := range scriptFiles {
 		if n == scriptTheme {

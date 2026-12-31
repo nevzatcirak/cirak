@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nevzatcirak/cirak/internal/access"
+	"github.com/nevzatcirak/cirak/internal/projects"
 )
 
 // CLEAN-UP-REQUEST (#2780): the gate's six templates for the person's yes or no.
@@ -81,6 +82,26 @@ func TestTheClassOfTheYesIsThatOfTheRemovalItself(t *testing.T) {
 	for _, tm := range WriteTemplates() {
 		if _, ok := access.WriteRows[tm]; !ok && !access.OpenRoutes[tm] {
 			t.Errorf("%s has no row", tm)
+		}
+	}
+}
+
+// The six request templates of the projects package are the last six of the gate's write templates and each is on the pinned list (ONE-LIST: the list is one place).
+func TestTheRequestTemplatesOfTheProjectsPackageAreWriteTemplatesOfTheGateAndPinned(t *testing.T) {
+	got := map[string]bool{}
+	for _, w := range WriteTemplates() {
+		got[w] = true
+	}
+	pinned := map[string]bool{}
+	for _, w := range pinnedWrites {
+		pinned[w] = true
+	}
+	if len(projects.RequestTemplates()) != 6 {
+		t.Fatalf("%v", projects.RequestTemplates())
+	}
+	for _, tm := range projects.RequestTemplates() {
+		if !got[tm] || !pinned[tm] {
+			t.Errorf("%s: gate %v, pinned %v", tm, got[tm], pinned[tm])
 		}
 	}
 }

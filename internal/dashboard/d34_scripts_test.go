@@ -66,7 +66,7 @@ func TestD34AssetsAreTheStylesheetAndTheScriptTable(t *testing.T) {
 	for _, e := range entries {
 		have = append(have, e.Name())
 	}
-	want := append([]string{"dashboard.css", "faces", "fonts"}, allScripts...) // fonts: the typeface and its licence (CONSOLE-S1), pinned below
+	want := append([]string{"dashboard.css", "faces", "fonts", "scripts.tsv"}, allScripts...) // fonts: the typeface and its licence (CONSOLE-S1), pinned below
 	if fonts, err := os.ReadDir("assets/fonts"); err != nil || len(fonts) != 3 || fonts[0].Name() != "OFL.txt" || fonts[1].Name() != "schibsted-grotesk-latin-ext.woff2" || fonts[2].Name() != "schibsted-grotesk-latin.woff2" {
 		t.Errorf("assets/fonts = %v (%v)", fonts, err)
 	}
@@ -257,7 +257,7 @@ func TestD34PageScriptsUseOnlyTheCoreExports(t *testing.T) {
 	for _, name := range allScripts {
 		raw, _ := os.ReadFile("assets/" + name)
 		for _, g := range regexp.MustCompile(`window\.(\w+)\s*=[^=]`).FindAllStringSubmatch(string(raw), -1) {
-			if g[1] != "cirakDash" {
+			if g[1] != "cirakDash" && !(g[1] == "cirakAsk" && name == scriptAsk) { // CONFIRM-IN-PAGE: the one question function, only from its own script
 				t.Errorf("%s assigns window.%s", name, g[1])
 			}
 		}

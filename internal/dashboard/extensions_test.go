@@ -237,7 +237,7 @@ func TestExtensionsScriptIsOnePinnedPost(t *testing.T) {
 	}
 	// no other script may POST but the profile forms' (pinned in profiles_form_test.go)
 	for _, name := range allScripts {
-		if name == scriptExtensions || name == scriptProfiles || name == scriptConnections || name == scriptWorkspaces || name == scriptProjects || name == scriptWsActions || name == scriptPublish || name == scriptSignin || name == scriptAgents || name == scriptMerge || name == scriptArchived || name == scriptRemove || name == scriptPublishKey || name == scriptCleanup { // the workspace page's script POSTs clear-cache only (workspaces_script_test.go)
+		if scriptMayWrite(name) { // the workspace page's script POSTs clear-cache only (workspaces_script_test.go)
 			continue
 		}
 		o, _ := os.ReadFile("assets/" + name)

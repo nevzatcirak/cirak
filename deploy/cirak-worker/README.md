@@ -35,6 +35,8 @@ cirak workspace apps pin /var/lib/cirak/apps
 # 5. put the image (`cirak-worker@sha256:...`) and the pin (`apps.volume`) into the template, then follow docs/runbooks/ADR-038-A1-docker-live-check.md 2.2 and 3.1
 ```
 
+The parts without Claude Code (the wrapper and the agent only, `--without-claude` in place of `--claude FILE`) are what removing a workspace, exporting it, publishing a branch and clearing its cache need; a template with `agent` and no `claude_cli` runs from them, and Cirak never brings Claude Code along: a run of Claude needs the build with your own binary.
+
 Without network on the host: download `cirak-ws-parts_linux_<arch>.tar.gz` and `checksums.txt` of the release yourself, verify the signature of `checksums.txt` (`cosign verify-blob`, the release notes
 show the command), then `cirak workspace apps build --out ... --claude ... --archive FILE --checksums FILE`; that mode checks the archive against `checksums.txt` and **says it did not check the signature**.
 

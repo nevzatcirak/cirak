@@ -14,7 +14,7 @@ func readTemplatesOfTheGate() []string {
 	exact, _ := routeTemplates()
 	out := append([]string{}, exact...)
 	return append(out, tmplSession, tmplTurn, tmplTimeline, tmplItem, tmplTimelineJ, tmplTranscript, tmplDetails, tmplTranscriptItem, tmplTranscriptTail,
-		"/api/state/session/{harness}/{id}", tmplProject, tmplProjectAgent, tmplProjectAgentLines, tmplWorkspace, tmplMachine, tmplArchived, tmplArchivedDownload, tmplProfile, tmplWorkerExtensions, tmplWorkerAddPage, tmplWorkerAddJob, codeRouteTemplate)
+		"/api/state/session/{harness}/{id}", tmplProject, tmplProjectRemove, tmplProjectAgent, tmplProjectAgentLines, tmplWorkspace, tmplMachine, tmplArchived, tmplArchivedDownload, tmplProfile, tmplWorkerExtensions, tmplWorkerAddPage, tmplWorkerAddJob, codeRouteTemplate)
 }
 
 func TestEveryRouteTheGateForwardsAsksTheAccessTable(t *testing.T) {

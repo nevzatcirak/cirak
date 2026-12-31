@@ -2,7 +2,6 @@ package workspace
 
 import (
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -73,7 +72,7 @@ func TestADR038A6AnswersTheFiveThingsTheTaskNames(t *testing.T) {
 	a6Need(t, "section 3 (actions)", a3, "Start", "Stop", "Create", "Wake", "Delete", "Wired in the running Bridge today?", "Typed confirmation", "not pushed", "uncommitted files", "stashes", "`unknown` blocks")
 	a6Need(t, "section 4 (chat)", a6Section(t, s, "## 4."), "`create_session`", "Stays out of MCP", "Delete.", "Public ports", "Secrets")
 	a6Need(t, "section 5 (first use)", a6Section(t, s, "## 5."), "No workspace yet.", "workspace_image", "apps_volume", "profile_missing", "secret_expired", "workspace_quota")
-	a6Need(t, "section 7 (script)", a6Section(t, s, "## 7."), "40 960", "**4**", "D107", "4 096", "Recommendation (DESIGN-QUESTION 2)")
+	a6Need(t, "section 7 (script)", a6Section(t, s, "## 7."), "40 960", "**26**", "D107", "4 096", "Recommendation (DESIGN-QUESTION 2)")
 	a8 := a6Section(t, s, "## 8.")
 	for _, n := range []string{"TF1a", "TF1b", "TF1c", "TF1d", "TF1e", "TF1f", "TF1g", "TF1h"} {
 		a6Need(t, "section 8 (slices)", a8, "**"+n+"**")
@@ -145,23 +144,33 @@ func TestADR038A6CitedIdentifiersExist(t *testing.T) {
 	// the numbers of section 7 are the real ones: a change of the scripts makes this fail and the record is updated.
 	// The D94 sum is every dashboard*.js but dashboard-connections.js (D107's own cap) and theme.js (not matched). The record cites it, so a change of any script makes this fail and
 	// section 7 is updated: that coupling is deliberate (task #1753, #1747 P3-5). The list is read from the directory, not repeated here.
+	// ONE-LIST (task #2902): which scripts are in the D94 sum is the table's flag `s` (internal/dashboard/assets/scripts.tsv), read here from the file: no list of exempt names is kept in this test.
 	sum := 0
-	files, err := filepath.Glob("../../internal/dashboard/assets/dashboard*.js")
-	if err != nil || len(files) < 7 {
-		t.Fatalf("the dashboard scripts were not found: %v %v", files, err)
+	table, err := os.ReadFile("../../internal/dashboard/assets/scripts.tsv")
+	if err != nil {
+		t.Fatalf("the scripts table was not found: %v", err)
 	}
-	for _, f := range files {
-		if filepath.Base(f) == "dashboard-time.js" || filepath.Base(f) == "dashboard-merge.js" || filepath.Base(f) == "dashboard-archived.js" || filepath.Base(f) == "dashboard-remove.js" || filepath.Base(f) == "dashboard-publish-key.js" || filepath.Base(f) == "dashboard-cleanup.js" || filepath.Base(f) == "dashboard-connections.js" || filepath.Base(f) == "dashboard-workspaces.js" || filepath.Base(f) == "dashboard-projects.js" || filepath.Base(f) == "dashboard-wsactions.js" || filepath.Base(f) == "dashboard-publish.js" || filepath.Base(f) == "dashboard-signin.js" || filepath.Base(f) == "dashboard-agents.js" { // D107's, D112's, the project form's (LIMITS-FORM) and the Publishing card's (PUB-3) and the Sign-in page's (LOGIN-L2b-page) own caps, outside the sum
+	inSum := 0
+	for _, line := range strings.Split(string(table), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		b, err := os.ReadFile(f)
+		f := strings.Split(line, "\t")
+		if len(f) != 3 || !strings.Contains(f[2], "s") {
+			continue
+		}
+		b, err := os.ReadFile("../../internal/dashboard/assets/" + f[0])
 		if err != nil {
 			t.Fatal(err)
 		}
 		sum += len(b)
+		inSum++
 	}
-	if !strings.Contains(s, "**40 956** are used, **4** are free") || sum != 40956 {
-		t.Errorf("the record says 40 956 used and 4 free; the scripts hold %d bytes (update section 7)", sum)
+	if inSum < 7 {
+		t.Fatalf("only %d scripts are in the sum of the table", inSum)
+	}
+	if !strings.Contains(s, "**40 934** are used, **26** are free") || sum != 40934 {
+		t.Errorf("the record says 40 934 used and 26 free; the scripts hold %d bytes (update section 7)", sum)
 	}
 	// WS-CLEAN-2 (task #1956) built dashboard-workspaces.js for the Clear downloads button only: the record says so, and that start, stop and delete have no button yet
 	if _, err := os.Stat("../../internal/dashboard/assets/dashboard-workspaces.js"); err == nil && !strings.Contains(s, "`dashboard-workspaces.js` **exists** (WS-CLEAN-2, task #1956)") {
