@@ -404,6 +404,44 @@ func (s *Store) PutWorkspace(ctx context.Context, r WorkspaceRecord) error {
 	})
 }
 
+// ErrNoWorkspaceRecord is UpdateWorkspace's answer for an ID the store does not hold.
+var ErrNoWorkspaceRecord = errors.New("no such workspace record")
+
+// UpdateWorkspace changes one record as the file has it, under the store's write lock (FIX-2865): f gets the record and alters it; the result is checked as PutWorkspace checks one and
+// written. An error of f, or an invalid result, writes nothing; an ID the store does not hold is ErrNoWorkspaceRecord.
+func (s *Store) UpdateWorkspace(ctx context.Context, id string, f func(*WorkspaceRecord) error) (WorkspaceRecord, error) {
+	if !wsIDPattern.MatchString(id) {
+		return WorkspaceRecord{}, fail(KindInvalidID, "not a workspace ID", nil)
+	}
+	var out WorkspaceRecord
+	err := s.changeWorkspaces(ctx, func(recs map[string]WorkspaceRecord) (bool, error) {
+		r, ok := recs[id]
+		if !ok {
+			return false, ErrNoWorkspaceRecord
+		}
+		if err := f(&r); err != nil {
+			return false, err
+		}
+		r.Options, r.AsksAgain = normalizeOptions(r.Options), normalizeOptions(r.AsksAgain)
+		r.CreatedAt, r.UpdatedAt = r.CreatedAt.UTC().Truncate(time.Second), r.UpdatedAt.UTC().Truncate(time.Second)
+		if r.ID != id {
+			return false, fail(KindInvalidID, "an update cannot change a record's ID", nil)
+		}
+		if err := validWorkspaceRecord(r); err != nil {
+			return false, fail(KindInvalidID, "not a valid workspace record: "+err.Error(), nil)
+		}
+		if validSeedState(r) != nil {
+			return false, fail(KindInvalidID, "not a valid workspace record: the seed state needs its binding", nil)
+		}
+		recs[id], out = r, r
+		return true, nil
+	})
+	if err != nil {
+		return WorkspaceRecord{}, err
+	}
+	return out, nil
+}
+
 // MarkAsksAgain records the options an update of the workspace's template removed (the answer to ask again), replacing an earlier mark. It changes nothing else: the
 // recorded version and options stay as they were, so no update happens by itself (ADR-038 A1 section 2).
 func (s *Store) MarkAsksAgain(ctx context.Context, id string, removed []string) error {

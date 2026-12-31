@@ -77,6 +77,21 @@ func (p *Provider) settleLimits(ctx context.Context, id workspace.ID) (workspace
 		}
 		return r, LimitsSame, nil
 	}
+	if next.DiskGiB > recorded.DiskGiB { // RESOURCES-BY-JOB: a disk raised in place is asked against workspace.host_disk_gib first, as a create is (the others at their own)
+		recs, err := p.cfg.Registry.List(ctx)
+		if err != nil {
+			return r, LimitsSame, err
+		}
+		others := recs[:0:0]
+		for _, o := range recs {
+			if o.ID != id {
+				others = append(others, o)
+			}
+		}
+		if err := p.checkDiskSum(others, next.DiskGiB); err != nil {
+			return r, LimitsSame, err
+		}
+	}
 	if running && next.MemoryMiB > actual.MemoryMiB { // the sum counts this workspace at its new value before anything is sent
 		r2 := r
 		r2.Limits = next

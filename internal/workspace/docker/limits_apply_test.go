@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -408,4 +409,28 @@ func TestTheStatsQueryIsOneSampleAndNothingElse(t *testing.T) {
 			t.Errorf("allowed: %v", q)
 		}
 	}
+}
+
+// RESOURCES-BY-JOB part 2 (task #2781): a workspace's disk raised in place is asked against workspace.host_disk_gib first, as a create is; nothing is recorded when it does not fit.
+func TestADiskRaiseInPlaceIsCheckedAgainstTheHostSumFirst(t *testing.T) {
+	ctx := context.Background()
+	want := base
+	r := limRig(t, &want, func(c *Config) { c.HostDiskGiB = want.DiskGiB + 10 })
+	r.fs.fstype, r.fs.options = "ext4", []string{"rw"} // no project quota: the sum is the bound (under a quota each workspace is bounded by its own)
+	want.DiskGiB += 11
+	if _, err := r.p.ApplyWanted(ctx, wsA); !isDiskFull(err) {
+		t.Fatalf("%v", err)
+	}
+	if got := r.st.recs[wsA].Limits.DiskGiB; got != base.DiskGiB {
+		t.Errorf("the record %d", got)
+	}
+	want.DiskGiB = base.DiskGiB + 10 // exactly the bound
+	if eff, err := r.p.ApplyWanted(ctx, wsA); err != nil || eff != LimitsApplied || r.st.recs[wsA].Limits.DiskGiB != base.DiskGiB+10 {
+		t.Errorf("%v %v %d", eff, err, r.st.recs[wsA].Limits.DiskGiB)
+	}
+}
+
+func isDiskFull(err error) bool {
+	var we *workspace.Error
+	return errors.As(err, &we) && we.Reason == workspace.ReasonDiskFull
 }

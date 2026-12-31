@@ -678,6 +678,9 @@ func expectedTools(env func(string) string, uid int, readOnly bool) (required, a
 		if onboardingEnabled(env, uid, pcfg, readOnly) {
 			required["onboard_repository"], allowed["onboard_repository"] = true, true // ADR-033 S2: a writer whose clone root is an onboard lifecycle root
 		}
+		if !readOnly {
+			allowed["set_workspace_resources"] = true // RESOURCES-BY-JOB part 2: registered where a Docker workspace runtime sizes workspaces, so allowed, never required
+		}
 		if publishOn(env) && !readOnly {
 			required["publish_branch"], allowed["publish_branch"] = true, true
 			required["catch_up_branch"], allowed["catch_up_branch"] = true, true // ADR-022 A3 PUB-1: a writer with publish.enabled (a process that cannot register it refuses to start)

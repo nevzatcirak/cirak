@@ -82,6 +82,9 @@ func TestEveryClosedWordOfACreateOrASendHasItsSentence(t *testing.T) {
 		"workspace_agent_layout":          "mcp agentLayoutSentence",
 		"workspace_main_first":            "mcp mainFirstSentence (with the names)",
 		"workspace_names_full":            "mcp workspacesFullSentence (with the limit and the names)",
+		"workspace_disk_down":             "mcp setResourcesRefusal (set_workspace_resources only)",
+		"workspace_not_found":             "mcp setResourcesRefusal (set_workspace_resources only)",
+		"workspace_choice_kept":           "mcp setResourcesRefusal (set_workspace_resources only, with the provider's word; FIX-2865)",
 		"workspace_over_ceiling":          "mcp overCeilingSentence (with the field, the value and the ceiling; RESOURCES-BY-JOB)",
 	}
 	words := closedWords(t, filepath.Join("..", "..", "internal", "workspace"))

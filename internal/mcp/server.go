@@ -29,6 +29,10 @@ import (
 
 // Server configuration and its policy must remain immutable while serving.
 type Server struct {
+	// Sizer changes the resources of a project's workspace that exists (RESOURCES-BY-JOB part 2, D227 item 3); nil: no set_workspace_resources. sizes is the record of its keys.
+	Sizer  ResourcesSetter
+	sizeMu sync.Mutex
+	sizes  sizeKeys
 	// writeAfterBody is the write window ServeHTTP gives a request after its body is read; zero means writeDeadlineAfterBody (a test shortens it).
 	writeAfterBody time.Duration
 	Client         *opencode.Client
@@ -358,6 +362,8 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		return s.onboardCall(ctx, a)
 	case "publish_branch":
 		return s.publishCall(ctx, a)
+	case "set_workspace_resources":
+		return s.setResourcesCall(ctx, a)
 	case "request_cleanup", "get_cleanup_request":
 		return s.cleanupCall(ctx, name, a)
 	case "catch_up_branch":
@@ -593,6 +599,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return args{Project: a.Project, Workspace: a.Workspace, Agent: a.Agent, Type: a.Type, PullRequest: a.PullRequest, IdempotencyKey: a.IdempotencyKey}
 			})
 		}
+		if s.Sizer != nil && !s.ReadOnly { // RESOURCES-BY-JOB part 2 (D227 item 3)
+			register[SetResourcesInput, SetResourcesOutput](server, s, "set_workspace_resources", setResourcesDescription, func(a SetResourcesInput) args {
+				return args{Project: a.Project, Workspace: a.Workspace, Resources: a.Resources, IdempotencyKey: a.IdempotencyKey}
+			})
+		}
 		if s.Projects != nil && s.Projects.Cleanup != nil {
 			register[CleanupInput, CleanupOutput](server, s, "request_cleanup", requestCleanupDescription, func(a CleanupInput) args {
 				return args{CleanupKind: a.Kind, CleanupID: a.ID, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
@@ -689,6 +700,8 @@ func validateArgs(name string, a args) error {
 		}
 	case "create_session":
 		allowed["key"] = true
+	case "set_workspace_resources":
+		allowed["key"] = true // RESOURCES-BY-JOB part 2: one change of one key once
 	case "catch_up_branch", "get_agent_diff":
 		if a.Project == "" || a.Agent == "" {
 			return execution.Fail("INVALID_INPUT", "project and agent are required")
@@ -777,7 +790,10 @@ func validateArgs(name string, a args) error {
 	if name != "read_session_history" && a.Parts != "" {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
-	if name != "create_session" && name != "publish_branch" && name != "catch_up_branch" && name != "get_agent_diff" && a.Project != "" {
+	if name != "create_session" && name != "publish_branch" && name != "set_workspace_resources" && name != "catch_up_branch" && name != "get_agent_diff" && a.Project != "" {
+		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
+	}
+	if name != "create_session" && name != "set_workspace_resources" && a.Resources != nil {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "publish_branch" && (a.PullRequest != nil || a.Type != "") {
