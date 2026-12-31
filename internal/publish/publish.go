@@ -1170,7 +1170,7 @@ var settleOrder = []string{WordNoCredential, WordOff, WordProjectOff, WordPublic
 // that refuses, run to its end (gate) and Ready's own credential check, so it cannot say another thing than publish_branch will. Empty: ready. cacheOnly never asks GitHub; unsure is true when the
 // answer would need the repository's visibility and it was not known.
 func (p *Publisher) Whys(ctx context.Context, req Request, cacheOnly bool) (words []string, unsure bool) {
-	cfg := p.cfg()
+	cfg := p.cfg().ForProject(req.Project, req.Remote, p.now()) // PROJECT-KEY: the key this project uses, as Ready and a publication ask it
 	out, unsure := p.gate(ctx, cfg, req, false, true, cacheOnly)
 	have := map[string]bool{}
 	for _, e := range out {

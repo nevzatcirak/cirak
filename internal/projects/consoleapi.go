@@ -437,6 +437,10 @@ func (h *consoleHandler) register(w http.ResponseWriter, a ConsoleAudit, raw []b
 		return
 	}
 	// trust_instructions is never a console field: a new project is untrusted, the operator sets it in the registry file
+	keyForgotten := false
+	if kf, ok := h.rm.(interface{ ForgetOwnKey(string) bool }); ok { // PROJECT-KEY (D211): a key an earlier project of this name left is not inherited, and it is said
+		keyForgotten = kf.ForgetOwnKey(name)
+	}
 	e, err := h.reg.Add(name, rem.String(), hs, false)
 	if err != nil {
 		if _, exists := h.reg.Get(name); exists {
@@ -454,7 +458,7 @@ func (h *consoleHandler) register(w http.ResponseWriter, a ConsoleAudit, raw []b
 	h.order = append(h.order, a.KeyHash)
 	a.Outcome = "registered"
 	h.audit(a)
-	h.write(w, http.StatusOK, map[string]any{"project": e, "replay": false})
+	h.write(w, http.StatusOK, map[string]any{"project": e, "replay": false, "key_forgotten": keyForgotten})
 }
 
 func (h *consoleHandler) onboard(w http.ResponseWriter, a ConsoleAudit, name string, raw []byte) {
@@ -485,7 +489,7 @@ func (h *consoleHandler) onboard(w http.ResponseWriter, a ConsoleAudit, name str
 		a.Outcome = "replay"
 	}
 	h.audit(a)
-	h.write(w, http.StatusOK, map[string]any{"project": res.Entry, "cloned": res.Cloned, "replay": res.Replay})
+	h.write(w, http.StatusOK, map[string]any{"project": res.Entry, "cloned": res.Cloned, "replay": res.Replay, "key_forgotten": res.KeyForgotten})
 }
 
 // refuse answers with the closed code and reason only, and writes the audit line of the refusal.

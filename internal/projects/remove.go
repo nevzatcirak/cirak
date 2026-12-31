@@ -33,6 +33,8 @@ type RemoveResult struct {
 	CloneKept string
 	Archive   string
 	Names     []string
+	// KeyRemoved: a key of the project's own went with it (PROJECT-KEY, D211).
+	KeyRemoved bool
 }
 
 // Remover removes projects. InUse names (with an error when they cannot be read) what the project still has (workspaces and agents); nil means nothing is known to be in use. Forget is called once the entry is gone (the project's other
@@ -43,11 +45,16 @@ type Remover struct {
 	run    Runner
 	InUse  func(ctx context.Context, name string) ([]string, error)
 	Forget func(name string)
+	// ForgetKey removes the project's own publishing key and its record once the entry is gone and says whether there was one (PROJECT-KEY, D211); it may be nil.
+	ForgetKey func(name string) bool
 	// Archive writes the archive of the clone (D230); nil: a project with a clone cannot be removed.
 	Archive Archiver
 	mu      sync.Mutex
 	busy    map[string]bool
 }
+
+// ForgetOwnKey is ForgetKey for the register route (a key an earlier project of the name left); false when none is wired.
+func (m *Remover) ForgetOwnKey(name string) bool { return m != nil && m.ForgetKey != nil && m.ForgetKey(name) }
 
 // NewRemover builds a Remover.
 func NewRemover(cfg *Config, reg *Registry, run Runner) *Remover {
@@ -169,6 +176,7 @@ last:
 	if m.Forget != nil {
 		m.Forget(name)
 	}
+	keyRemoved := m.ForgetKey != nil && m.ForgetKey(name)
 	kept := ""
 	if present {
 		root, err := os.OpenRoot(m.cfg.CloneRoot)
@@ -180,5 +188,5 @@ last:
 			kept = CloneKeptFailed
 		}
 	}
-	return RemoveResult{CloneKept: kept, Archive: stamp}, nil
+	return RemoveResult{CloneKept: kept, Archive: stamp, KeyRemoved: keyRemoved}, nil
 }

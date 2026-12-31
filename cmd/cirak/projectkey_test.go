@@ -169,3 +169,55 @@ func TestTheStartSweepsTheLeftoverTempFilesOfAProjectKey(t *testing.T) {
 		t.Errorf("a file that is not a key's was removed: %v", err)
 	}
 }
+
+// FIX-2877-2 (D211): removing a project, or registering one under a name an earlier project left a key for, forgets that key and says so; both paths use the same function and it needs no publishing switch.
+func TestTheOwnKeyOfAProjectIsForgottenWithItAndSaidSo(t *testing.T) {
+	reg := t.TempDir()
+	_ = os.Chmod(reg, 0o700)
+	pcfg := &projects.Config{RegistryDir: reg}
+	sw := publish.NewSwitches(reg, filepath.Join(reg, "common"), false)
+	exp := time.Now().AddDate(0, 0, 30).Format("2006-01-02")
+	if err := sw.SetKeyChoice("shyntr", true, "ada"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sw.SetProjectKey("shyntr", "shyntr/x", pkTok, exp, "ada"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sw.SetProjectKey("other", "shyntr/y", pkTok, exp, "ada"); err != nil {
+		t.Fatal(err)
+	}
+	f := forgetOwnKeyOf(pcfg)
+	if f == nil || forgetOwnKeyOf(nil) != nil || forgetOwnKeyOf(&projects.Config{}) != nil {
+		t.Fatal("the function is wired for a registry directory only")
+	}
+	if !f("shyntr") {
+		t.Error("a key that was there is not said")
+	}
+	if f("shyntr") {
+		t.Error("a second forgetting says there was a key")
+	}
+	if v, err := sw.View("shyntr"); err != nil || v.OwnKey {
+		t.Errorf("the choice stays: %+v %v", v, err)
+	}
+	if _, err := os.Lstat(publish.OwnKeyFile(reg, "shyntr")); err == nil {
+		t.Error("the key's file stays")
+	}
+	if _, err := os.Lstat(publish.OwnKeyFile(reg, "other")); err != nil {
+		t.Errorf("another project's key went too: %v", err)
+	}
+}
+
+func TestTheRemoverAndTheOnboardingServiceAreGivenTheKeyForgetting(t *testing.T) {
+	f := newOnboardFixture(t, false)
+	w, err := openProjects(fn(f.env), true, false)
+	if err != nil || w == nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer w.Close()
+	if rm, ok := projectRemover(fn(f.env), w, nil).(*projects.Remover); !ok || rm.ForgetKey == nil {
+		t.Errorf("the remover has no key forgetting")
+	}
+	if w.onboard == nil || w.onboard.ForgetKey == nil {
+		t.Errorf("the onboarding service has no key forgetting")
+	}
+}
