@@ -148,3 +148,45 @@ func TestAFirstRequestWithMarkupIsEscapedOnHome(t *testing.T) {
 		t.Errorf("not escaped:\n%s", b)
 	}
 }
+
+// a request waits on one agent of one workspace: the same name in another workspace of the project is not waiting
+func TestARequestThatWaitsMarksOnlyTheAgentOfItsOwnWorkspace(t *testing.T) {
+	ran := hlNow.Add(-3 * time.Hour)
+	r := projectRow("portal")
+	r.Workspaces = []ProjectWorkspaceRow{
+		{Name: "main", State: "running", Agents: []ProjectAgentRow{{Name: "kindi", Directory: "/work/kindi", LastRun: ran}}},
+		{Name: "second", State: "running", Agents: []ProjectAgentRow{{Name: "kindi", Directory: "/work/kindi", LastRun: ran}}},
+	}
+	m := withAsk(ProjectPagesModel{Rows: []ProjectPageRow{r}}, ProjectMergeAsk{Project: "portal", Request: strings.Repeat("b", 32), Workspace: "second", Agent: "kindi", Head: "abcdef1234", Org: "acme", Repo: "portal",
+		PR: 3, Files: 1, State: "pending", Expires: hlNow.Add(time.Hour).UTC().Format(time.RFC3339), At: hlNow.UTC().Format(time.RFC3339)})
+	rows, _, _, _, _ := homeTable(i18n.EN, m, hlNow, homeQuery{})
+	got := map[string]string{}
+	for _, x := range rows {
+		got[x.Href] = x.State
+	}
+	if got["/projects/portal/main/kindi"] != "Finished" || got["/projects/portal/second/kindi"] != "Waiting for you" {
+		t.Errorf("states %v", got)
+	}
+}
+
+// the phone's rows speak the same words and the same job: an agent that never had a job is Ready, and the first request is its line when it has no title
+func TestThePhonesRowsUseTheWordsAndTheFirstRequestToo(t *testing.T) {
+	d := &dash{red: testRedactor()}
+	ran := hlNow.Add(-72 * time.Hour)
+	r := projectRow("portal")
+	r.Workspaces = []ProjectWorkspaceRow{{Name: "main", State: "stopped", IdleStopMinutes: 60, Agents: []ProjectAgentRow{
+		{Name: "kindi", Directory: "/work/kindi", LastRun: ran, FirstRequest: "Fix the footer"},
+		{Name: "popper", Directory: "/work/popper"},
+	}}}
+	last, ready, _, _ := d.homeQuiet(i18n.EN, ProjectPagesModel{Rows: []ProjectPageRow{r}}, hlNow)
+	if len(last) != 1 || last[0].Quiet != "Fix the footer" {
+		t.Errorf("last %+v", last)
+	}
+	words := map[string]string{}
+	for _, x := range ready {
+		words[x.Name] = x.When
+	}
+	if words["Popper"] != "Ready" || len(words) != 1 { // Kindi is among those that finished last, so it is not listed twice
+		t.Errorf("ready %+v", ready)
+	}
+}
