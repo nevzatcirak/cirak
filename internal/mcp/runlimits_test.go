@@ -193,6 +193,13 @@ func (g runLimitedClaude) Get(id string) (execution.Execution, error) {
 	return x, err
 }
 
+// Send answers with what the executor said of the run it started: the Bridge does not put the session's limits over it.
+func (g runLimitedClaude) Send(ctx context.Context, session, prompt, key, principal, model string) (execution.Execution, bool, error) {
+	x, replay, err := g.limitsClaude.Send(ctx, session, prompt, key, principal, model)
+	x.Limits = &execution.RunLimits{MaxTurns: 7, MaxMinutes: 9}
+	return x, replay, err
+}
+
 // Wait is the executor's own: it ends when the run does (here at once, the fake's run having ended), with the same limits.
 func (g runLimitedClaude) Wait(ctx context.Context, id string) (execution.Execution, error) {
 	x, err := g.Get(id)
@@ -213,6 +220,9 @@ func TestStatusWaitAndResultSayTheLimitsOfTheRunTheExecutorNamed(t *testing.T) {
 	}
 	id := x.(execution.Execution).ID
 	want := execution.RunLimits{MaxTurns: 7, MaxMinutes: 9}
+	if x.(execution.Execution).Limits == nil || *x.(execution.Execution).Limits != want {
+		t.Errorf("send_prompt over the executor's word: %+v", x)
+	}
 	st, err := e.s.call(ctx, "get_execution_status", args{ExecutionID: id})
 	if err != nil || st.(execution.Execution).Limits == nil || *st.(execution.Execution).Limits != want {
 		t.Errorf("get_execution_status: %+v %v", st, err)
