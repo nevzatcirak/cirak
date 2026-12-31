@@ -320,3 +320,26 @@ func TestTheWorkLimitsScriptSendsOneObjectOfWholeNumbersAndSaysOnlyTheFormsOwnWo
 		}
 	}
 }
+
+// CHAIN-31c (#3021, A's and E's P3-1 on #2952): the project page's part on how long agents work is in the page's language: the list, the form's words and the script's words. A Turkish
+// project page holds none of its English.
+func TestTheProjectPagesWorkPartSpeaksThePagesLanguage(t *testing.T) {
+	code, body := getWork(t, workModel(), "/projects/api", "tr")
+	if code != 200 {
+		t.Fatalf("%d", code)
+	}
+	for _, want := range []string{`aria-label="api içinde ajanlar ne kadar çalışır"`, `<span class="sname">Adım</span><span class="sval">900 adım<span class="label"> · bu proje için ayarlandı</span>`,
+		`<span class="sname">Saat</span><span class="sval">12 saat<span class="label"> · ortak değer</span>`, `<label for="pl-steps">Adım</label>`, `<label for="pl-hours">Saat</label>`,
+		"Boş: ortak değer (600 adım).", "Boş: ortak değer (12 saat).", "<legend>Ajanlar ne kadar çalışır</legend>", `data-saving="Kaydediliyor..."`, `data-none="Hiçbir şey kaydedilmedi."`,
+		`type="submit" hidden>Kaydet</button>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the Turkish project page lacks %q", want)
+		}
+	}
+	for _, en := range []string{"Steps", "Hours", "Empty: the common value", "How long agents work", " steps", " hours", "set for this project", "the common value", "Saving...", "Saved.",
+		"Whole numbers", "Refused:", "cannot reach the Bridge", "Nothing was saved", "Leave a field empty", ">Save<"} {
+		if strings.Contains(body, en) {
+			t.Errorf("the Turkish project page still says %q", en)
+		}
+	}
+}
