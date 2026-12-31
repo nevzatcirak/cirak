@@ -136,6 +136,7 @@
  "settings.row.accounts": "Accounts for agents",
  "settings.row.machines": "Machines",
  "settings.row.workers": "Workers",
+ "settings.row.keys": "Cirak's settings",
  "settings.row.health": "Server health",
  "settings.row.appearance": "Appearance",
  "settings.row.who": "Signed in as",
@@ -151,12 +152,18 @@
  "settings.val.follows": "Follows your device",
  "settings.val.light": "Light",
  "settings.val.dark": "Dark",
+ "settings.val.keys.shown": "Shown, not changed here",
+ "settings.val.keys.none": "None can be changed now",
  "settings.pub.on": "On for {0}",
  "settings.pub.on.n": "On for {0} projects",
  "settings.pub.on.none": "On, for no project yet",
  "settings.machines.n": {
   "one": "{n} machine",
   "other": "{n} machines"
+ },
+ "settings.keys.n": {
+  "one": "{n} can be changed",
+  "other": "{n} can be changed"
  },
  "tok.expired": "Expired",
  "tok.minutes": {

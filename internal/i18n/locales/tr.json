@@ -136,6 +136,7 @@
  "settings.row.accounts": "Ajan hesapları",
  "settings.row.machines": "Makineler",
  "settings.row.workers": "Çalışanlar",
+ "settings.row.keys": "Cirak'ın ayarları",
  "settings.row.health": "Sunucu sağlığı",
  "settings.row.appearance": "Görünüm",
  "settings.row.who": "Giriş yapan",
@@ -151,12 +152,18 @@
  "settings.val.follows": "Cihazınızı izler",
  "settings.val.light": "Aydınlık",
  "settings.val.dark": "Koyu",
+ "settings.val.keys.shown": "Gösteriliyor, burada değiştirilmez",
+ "settings.val.keys.none": "Şu an hiçbiri değiştirilemez",
  "settings.pub.on": "{0} için açık",
  "settings.pub.on.n": "{0} proje için açık",
  "settings.pub.on.none": "Açık, henüz hiçbir proje için değil",
  "settings.machines.n": {
   "one": "{n} makine",
   "other": "{n} makine"
+ },
+ "settings.keys.n": {
+  "one": "{n} tanesi değiştirilebilir",
+  "other": "{n} tanesi değiştirilebilir"
  },
  "tok.expired": "Süresi doldu",
  "tok.minutes": {

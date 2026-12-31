@@ -172,3 +172,37 @@ func TestEveryWordOfTheSettingsIsInBothLanguages(t *testing.T) {
 		t.Error("the Change is not said in Turkish")
 	}
 }
+
+// FIX-2958 (#2980, E's P2-1 in #2965): the row "Cirak's settings" of /settings is in the page's language, its name and each of its three values; no English is left in it in Turkish.
+func TestTheSettingsRowOfSettingsSpeaksThePagesLanguage(t *testing.T) {
+	row := func(tag string, o Options) string {
+		req := httptest.NewRequest(http.MethodGet, "/settings", nil)
+		req.Header.Set(operatorHeader, "ada")
+		req.Header.Set(langHeader, tag)
+		rec := httptest.NewRecorder()
+		NewHandlerOptions(&fakeSource{}, nil, o).ServeHTTP(rec, req)
+		return between(t, rec.Body.String(), `<li id="set-keys">`, `</li>`)
+	}
+	for _, c := range []struct {
+		name   string
+		o      Options
+		en, tr string
+	}{
+		{"some", Options{SettingsList: fakeSettingsList{skRows}, SettingsChangeOn: changeOn}, "4 can be changed", "4 tanesi değiştirilebilir"},
+		{"none now", Options{SettingsList: fakeSettingsList{nil}, SettingsChangeOn: changeOn}, "None can be changed now", "Şu an hiçbiri değiştirilemez"},
+		{"shown", Options{SettingsList: fakeSettingsList{skRows}}, "Shown, not changed here", "Gösteriliyor, burada değiştirilmez"},
+	} {
+		en, tr := row("en", c.o), row("tr", c.o)
+		if !strings.Contains(en, `<span class="sname">Cirak&#39;s settings</span><span class="sval">`+c.en+`</span>`) {
+			t.Errorf("%s: the English row is %q", c.name, en)
+		}
+		if !strings.Contains(tr, `<span class="sname">Cirak&#39;ın ayarları</span><span class="sval">`+c.tr+`</span>`) {
+			t.Errorf("%s: the Turkish row is %q", c.name, tr)
+		}
+		for _, english := range []string{"settings", "Shown", "changed", "None", "can be"} {
+			if strings.Contains(strings.ReplaceAll(tr, "/settings/keys", ""), english) { // the address is no word of the page
+				t.Errorf("%s: the Turkish row still says %q: %q", c.name, english, tr)
+			}
+		}
+	}
+}
