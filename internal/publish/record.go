@@ -193,3 +193,23 @@ func dropRecord(registryDir, project, name, agent string) error {
 	_, err := forgetRecord(registryDir, project, name, agent)
 	return err
 }
+
+// PublishedCommit is the commit the Bridge published for this agent of this workspace, from the publication record alone (never a network call): "" when it never did, or when the record cannot
+// be read (WORK-STATE, task #2725, D215: the agent's page says "never published" only for a record that was read; a caller that must tell the two apart uses PublishedCommitRead).
+func PublishedCommit(registryDir, project string, id workspace.ID, name, agent string) string {
+	c, _ := PublishedCommitRead(registryDir, project, id, name, agent)
+	return c
+}
+
+// PublishedCommitRead is PublishedCommit with ok false when the record could not be read; a pending (not yet confirmed) tip is never the published commit.
+func PublishedCommitRead(registryDir, project string, id workspace.ID, name, agent string) (commit string, ok bool) {
+	rec, err := loadRecord(registryDir, project)
+	if err != nil {
+		return "", false
+	}
+	c, _, _ := rec.lookup(id, name, agent)
+	if !oidShape.MatchString(c) {
+		return "", true
+	}
+	return c, true
+}

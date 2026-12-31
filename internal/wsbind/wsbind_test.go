@@ -59,7 +59,7 @@ func TestResolveRefusesEveryHostileOrUnfitName(t *testing.T) {
 	}
 	_, err := b.Resolve("nothere")
 	reasonIs(t, "not in the registry", err, ReasonUnknown)
-	for _, st := range []string{projects.StateRegistered, projects.StateCloning, projects.StateCloneFailed, projects.StatePaused, "", "other"} {
+	for _, st := range []string{projects.StateRegistered, projects.StateCloning, projects.StateCloneFailed, projects.StatePaused, projects.StateRemoving, "", "other"} {
 		e := api()
 		e.State = st
 		_, err := newB(fakeReg{"api": e}, &fakeRecs{}, idOf(7, 99, nil)).Resolve("api")

@@ -268,10 +268,13 @@ func TestTheRowOfEveryToolAndWriteIsPinned(t *testing.T) {
 			t.Errorf("tool %s has a row and no pin here: say which row it is", name)
 		}
 	}
-	for _, tm := range []string{"/publish/token", "/clone-key", "/publish/switch", "/projects/{name}/publish", "/projects/{name}/publish/forget", "/projects/{name}/publish/merge"} {
+	for _, tm := range []string{"/publish/token", "/clone-key", "/publish/switch", "/projects/{name}/publish", "/projects/{name}/publish/forget", "/projects/{name}/publish/merge", "/projects/{name}/publish/key"} {
 		if WriteRows[tm] != RowActMerge {
 			t.Errorf("write %s: row %q, want act: merge", tm, WriteRows[tm])
 		}
+	}
+	if WriteRows["/projects/{name}/remove"] != RowActRemoveProject {
+		t.Errorf("write /projects/{name}/remove: row %q, want act: remove a project (D230 (2))", WriteRows["/projects/{name}/remove"])
 	}
 	if !WriteAllowed("default", "", "/projects/{name}/publish/merge") || WriteAllowed("elif", "", "/projects/{name}/publish/merge") {
 		t.Error("the merge button: the one person is refused it, or a second is not")

@@ -193,7 +193,7 @@ func TestRunStripTableAlternativeIsPresentAndLinked(t *testing.T) {
 	if !strings.Contains(out, "cost $0.12 · tokens 9k") {
 		t.Error("totals missing")
 	}
-	if o := string(RenderRunStrip(rsRuns(), StripTotals{})); !strings.Contains(o, "cost not recorded · tokens not recorded") {
+	if o := string(RenderRunStrip(rsRuns(), StripTotals{})); !strings.Contains(o, "session cost not recorded · tokens not recorded") {
 		t.Error("absent totals must say not recorded")
 	}
 }
@@ -402,5 +402,17 @@ func TestRunStripMergedSegmentsKeepTheirRuns(t *testing.T) {
 		if s.Bars[i].X <= s.Bars[i-1].X {
 			t.Errorf("run %d at x=%d is not right of run %d at x=%d: the merged segment lost its runs", s.Bars[i].Seq, s.Bars[i].X, s.Bars[i-1].Seq, s.Bars[i-1].X)
 		}
+	}
+}
+
+// RUN-COST (task #2784, D229): the figure above the strip is the SESSION's spend so far (a resumed session's total), said so, and it is given by the page's model, never added up from the runs
+// (a run whose own cost is not known has none to add).
+func TestTheStripTotalIsTheSessionsSpendSoFarNotTheRunsAddedUp(t *testing.T) {
+	runs := []TranscriptRun{{ExecutionID: "a", CostUSD: 0.3, State: "completed"}, {ExecutionID: "b", CostUSD: 0.5, State: "completed"}}
+	if o := string(runStripOf(runs, 0, 2.0)); !strings.Contains(o, "session cost $2.0000") {
+		t.Errorf("with the session's total: %s", o)
+	}
+	if o := string(runStripOf(runs, 0, 0)); !strings.Contains(o, "session cost $0.8000") { // no session figure: only what the runs know
+		t.Errorf("without it: %s", o)
 	}
 }

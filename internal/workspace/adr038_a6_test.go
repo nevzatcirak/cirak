@@ -151,7 +151,7 @@ func TestADR038A6CitedIdentifiersExist(t *testing.T) {
 		t.Fatalf("the dashboard scripts were not found: %v %v", files, err)
 	}
 	for _, f := range files {
-		if filepath.Base(f) == "dashboard-time.js" || filepath.Base(f) == "dashboard-merge.js" || filepath.Base(f) == "dashboard-archived.js" || filepath.Base(f) == "dashboard-connections.js" || filepath.Base(f) == "dashboard-workspaces.js" || filepath.Base(f) == "dashboard-projects.js" || filepath.Base(f) == "dashboard-wsactions.js" || filepath.Base(f) == "dashboard-publish.js" || filepath.Base(f) == "dashboard-signin.js" || filepath.Base(f) == "dashboard-agents.js" { // D107's, D112's, the project form's (LIMITS-FORM) and the Publishing card's (PUB-3) and the Sign-in page's (LOGIN-L2b-page) own caps, outside the sum
+		if filepath.Base(f) == "dashboard-time.js" || filepath.Base(f) == "dashboard-merge.js" || filepath.Base(f) == "dashboard-archived.js" || filepath.Base(f) == "dashboard-remove.js" || filepath.Base(f) == "dashboard-publish-key.js" || filepath.Base(f) == "dashboard-connections.js" || filepath.Base(f) == "dashboard-workspaces.js" || filepath.Base(f) == "dashboard-projects.js" || filepath.Base(f) == "dashboard-wsactions.js" || filepath.Base(f) == "dashboard-publish.js" || filepath.Base(f) == "dashboard-signin.js" || filepath.Base(f) == "dashboard-agents.js" { // D107's, D112's, the project form's (LIMITS-FORM) and the Publishing card's (PUB-3) and the Sign-in page's (LOGIN-L2b-page) own caps, outside the sum
 			continue
 		}
 		b, err := os.ReadFile(f)

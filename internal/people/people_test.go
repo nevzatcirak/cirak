@@ -451,3 +451,81 @@ func TestAReadIsNeverCutByAWrite(t *testing.T) {
 	close(stop)
 	wg.Wait()
 }
+
+// FIX-2824 (A's P2-1 of #2834): the directory's every ancestor is checked, as the repository's own rule (loginstate, the artifact directory, internal/security CheckPrivateChain): a private
+// leaf under a directory that others can write is not private, because they can rename the leaf away and put their own.
+func TestTheStoreRefusesADirectoryWhoseAncestorOthersCanWrite(t *testing.T) {
+	top := dir(t) // 0700
+	mid := filepath.Join(top, "mid")
+	leaf := filepath.Join(mid, "store")
+	for _, d := range []string{mid, leaf} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Open(filepath.Join(leaf, "people.json")); err != nil {
+		t.Fatalf("a private chain: %v", err)
+	}
+	for name, mode := range map[string]os.FileMode{"group-writable": 0o770, "other-writable": 0o707, "world-writable": 0o777} {
+		if err := os.Chmod(mid, mode); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(filepath.Join(leaf, "people.json")); !errors.Is(err, ErrNotPrivate) {
+			t.Errorf("an ancestor that is %s: %v", name, err)
+		}
+	}
+	if err := os.Chmod(mid, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(top, 0o770); err != nil { // the grandparent
+		t.Fatal(err)
+	}
+	if _, err := Open(filepath.Join(leaf, "people.json")); !errors.Is(err, ErrNotPrivate) {
+		t.Errorf("a grandparent that the group can write: %v", err)
+	}
+	_ = os.Chmod(top, 0o700)
+	// an ancestor that is a symbolic link is refused too
+	real := filepath.Join(top, "real")
+	if err := os.MkdirAll(filepath.Join(real, "store"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(top, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(filepath.Join(link, "store", "people.json")); !errors.Is(err, ErrNotPrivate) {
+		t.Errorf("an ancestor that is a link: %v", err)
+	}
+}
+
+// FIX-2824 (A's P3-1): the same person may change the client of an identity they have already (the provider's client was replaced); another person's identity stays taken, and nothing else moves.
+func TestAPersonMayChangeTheClientOfTheirOwnIdentityButNeverTakeAnothers(t *testing.T) {
+	s, _ := open(t, Several(true))
+	ann, err := s.Add("Ann")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := s.Add("Bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Link(ann.ID, kc); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Link(ann.ID, Identity{Iss: kc.Iss, Sub: kc.Sub, ClientID: "cirak-2"}); err != nil {
+		t.Fatalf("the same person, a new client: %v", err)
+	}
+	got, gerr := s.Person(ann.ID)
+	if gerr != nil || len(got.Identities) != 1 || got.Identities[0].ClientID != "cirak-2" {
+		t.Errorf("after the change: %+v", got)
+	}
+	if err := s.Link(bob.ID, Identity{Iss: kc.Iss, Sub: kc.Sub, ClientID: "cirak-2"}); !errors.Is(err, ErrTaken) {
+		t.Errorf("another person's identity: %v", err)
+	}
+	if err := s.Link(bob.ID, kc); !errors.Is(err, ErrTaken) {
+		t.Errorf("another person's identity with the old client: %v", err)
+	}
+	if err := s.Link(ann.ID, Identity{Iss: kc.Iss, Sub: kc.Sub, ClientID: "bad\nclient"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a client outside its shape: %v", err)
+	}
+}

@@ -119,6 +119,9 @@ func openProjects(env func(string) string, claudeEnabled, readOnly bool) (*proje
 			return nil, fmt.Errorf("projects: removing a stale private git home: %w", err)
 		}
 		w.onboard = projects.NewService(cfg, reg, cloner, enabled)
+		if f := forgetOwnKeyOf(cfg); f != nil {
+			w.onboard.ForgetKey = f // PROJECT-KEY (D211): a project onboarded under a new name does not inherit a key an earlier one left
+		}
 	}
 	return w, nil
 }

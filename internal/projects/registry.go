@@ -34,9 +34,11 @@ const (
 	StateCloneFailed  = "clone_failed"
 	StateSessionReady = "session_ready"
 	StatePaused       = "paused"
+	// StateRemoving is a project whose removal has begun (PROJECT-REMOVE, FIX-2800-2): no workspace, agent, fetch or clone of it starts, and the mark is in projects.json, so it holds after a restart.
+	StateRemoving = "removing"
 )
 
-var states = map[string]bool{StateRegistered: true, StateCloning: true, StateCloned: true, StateCloneFailed: true, StateSessionReady: true, StatePaused: true}
+var states = map[string]bool{StateRegistered: true, StateCloning: true, StateCloned: true, StateCloneFailed: true, StateSessionReady: true, StatePaused: true, StateRemoving: true}
 
 // Entry is one registered project: {name, remote: "<org>/<repo>", harnesses, trust_instructions, state, created_at}. It carries no path, no URL and no
 // credential: the clone directory is <clone_root>/<name> and the URL is built from the remote.
@@ -355,6 +357,43 @@ func (r *Registry) AddOwned(person, name, remote string, harnesses []string, tru
 	r.entries = next
 	e.Harnesses = append([]string(nil), e.Harnesses...)
 	return e, nil
+}
+
+// Errors of Remove.
+var (
+	ErrProjectUnknown = errors.New("no such project")
+	ErrProjectCloning = errors.New("the project is being cloned")
+)
+
+// Remove takes a project off the list (PROJECT-REMOVE, D219 (8)): the entry and with it its limits and steps are gone from projects.json, written atomically; on any failure nothing changes in
+// memory or on disk. It touches no clone and no workspace: whether either may go is the Remover's to decide first. A project that is being cloned is refused.
+func (r *Registry) Remove(name string) error {
+	if r.ownerOK == nil {
+		return owner.ErrNotSupported
+	}
+	if !r.writer {
+		return errors.New("projects registry is read-only in this process")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.entries[name]
+	if !ok {
+		return ErrProjectUnknown
+	}
+	if e.State == StateCloning {
+		return ErrProjectCloning
+	}
+	next := make(map[string]Entry, len(r.entries))
+	for k, v := range r.entries {
+		if k != name {
+			next[k] = v
+		}
+	}
+	if err := r.write(next); err != nil {
+		return err
+	}
+	r.entries = next
+	return nil
 }
 
 func (r *Registry) write(entries map[string]Entry) error {

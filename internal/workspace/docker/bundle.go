@@ -52,7 +52,8 @@ func (p *Provider) Bundle(ctx context.Context, id workspace.ID, agent, base stri
 	if err != nil {
 		return 0, err
 	}
-	if st != workspace.StatusStopped {
+	// FREEZE (task #2749): a running workspace is paused for the helper's read and goes on after it; a workspace in any other state, or one the daemon will not pause, is refused as before
+	if st != workspace.StatusStopped && st != workspace.StatusRunning {
 		return 0, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonBusy}
 	}
 	tpl, ok := p.cfg.Templates.Lookup(r.Template)
@@ -82,7 +83,21 @@ func (p *Provider) Bundle(ctx context.Context, id workspace.ID, agent, base stri
 	if timeout <= 0 {
 		timeout = defaultExportTimeout
 	}
+	var hold *freezeHold
+	if st == workspace.StatusRunning { // the last step before the helper: the workspace stays paused only as long as the helper reads
+		if hold, err = p.freeze(ctx, id); err != nil {
+			return 0, err
+		}
+		defer hold.release()                            // whatever happens below, also a panic; release is once-only and uses a context of its own
+		timeout = frozenBound(timeout, p.freezeLimit()) // the helper ends before the timer would
+	}
 	code, err := p.runHelper(ctx, id, ExporterName(id), "export", BuildBundleBody(id, p.cfg.BridgeID, p.cfg.StateDir, tpl.Image, user, p.cfg.AppsDir, agent, base, maxBytes), timeout, p.cfg.CleanPoll)
+	if hold != nil { // the helper has ended (or failed): the workspace goes on now, before anything of the answer is read
+		if n := freezeNoteOf(ctx); n != nil {
+			n.Paused, n.Millis = true, hold.held().Milliseconds()
+		}
+		hold.release()
+	}
 	if err != nil {
 		return 0, err
 	}
