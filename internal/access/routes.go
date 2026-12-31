@@ -28,7 +28,10 @@ var WriteRows = map[string]Row{
 	"/projects/{name}/onboard": RowActStart, "/workspaces/{id}/start": RowActStart, "/workspaces/{id}/clear-cache": RowActStart, "/workspaces/{id}/remove": RowActStart,
 	"/workspaces/{id}/agents/{agent}/archive": RowActStart, "/archived/{id}/delete": RowActStart, "/archived/policy": RowActStart, "/workspaces/{id}/stop": RowActStop, "/workspaces/{id}/stop-anyway": RowActStop,
 	"/projects/{name}/limits": RowActSetShare, "/work-limits": RowActSetShare, // LIMITS-IN-CONSOLE: how long agents work, the same row as a project's limits
-	"/settings/change":        RowActSetShare,
+	"/settings/change": RowActSetShare,
+	// CLEAN-UP-REQUEST (#2780): the class of the yes is that of the removal itself (an agent and a workspace as their own removal, a project as removing a project); the no has the same row: no one who may not remove may answer.
+	"/requests/agent/{id}/yes": RowActStart, "/requests/agent/{id}/no": RowActStart, "/requests/workspace/{id}/yes": RowActStart, "/requests/workspace/{id}/no": RowActStart,
+	"/requests/project/{id}/yes": RowActRemoveProject, "/requests/project/{id}/no": RowActRemoveProject,
 	"/projects/{name}/remove": RowActRemoveProject,                                                                                                                                                                                                                                         // PROJECT-REMOVE: as onboarding, the owner
 	"/publish/token":          RowActMerge, "/clone-key": RowActMerge, "/publish/switch": RowActMerge, "/projects/{name}/publish": RowActMerge, "/projects/{name}/publish/forget": RowActMerge, "/projects/{name}/publish/merge": RowActMerge, "/projects/{name}/publish/key": RowActMerge, // MRG-2: the merge card's button (R2509-D P2-1)
 	"/profiles/{name}": RowActStart, "/profiles/{name}/opencode": RowActStart, "/profiles/{name}/connect/{account}": RowActStart, "/profiles/{name}/connect/{account}/cancel": RowActStart,
