@@ -28,8 +28,8 @@ func TestTheProjectPageListsItsWorkspacesWithTheirAgentsBranchesAndLastRun(t *te
 		t.Fatalf("%d", w.Code)
 	}
 	for _, want := range []string{"Workspaces", `<h2>main</h2>`, `<h2>b</h2>`, "Nothing is lost; it starts again",
-		`<span class="sname">A2</span></span><span class="sval">Working</span>`,
-		`<span class="sname">Main</span></span><span class="sval">Idle</span>`, "No agent yet."} {
+		`<span class="sname">A2</span><span class="akind">Agent</span><span class="label">No job yet</span></span><span class="sval">Working</span>`, // PROJECT-PAGE: an old name's kind, the job or "No job yet"
+		`<span class="sname">Main</span><span class="akind">Agent</span><span class="label">No job yet</span></span><span class="sval">No run yet</span>`, "No agent yet."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -133,8 +133,9 @@ func TestTheListOfProjectsNeverAsksForAProjectsWorkspacesAndAPageAsksForItsOwn(t
 
 // FIX-2270 (P2-1 of #2273): the agents card says what archiving an agent keeps and what it does not, where the person reads it before typing the agent's name.
 func TestTheAgentsCardSaysWhatArchivingAnAgentDoesNotKeep(t *testing.T) {
-	_, body := getProjects(t, archModel(true, ProjectWorkspaceRow{Name: "main", State: "stopped", ID: archWS, Agents: []ProjectAgentRow{{Name: "a1", Directory: "/work/a1"}}}), "/projects/api")
-	for _, want := range []string{`id="pl-archive-terms"`, "only in a stopped workspace", "files git ignores", "linked worktrees", "hooks", "the reflog", "own configuration", "A stash or a repository inside the agent&#39;s refuses the archive", "any change after the export"} {
+	// ARCHIVE-PAGES (#2722 item 3): the terms stand on the archive's own page (G-Archive), the words checked against what AGENT-ARCHIVE keeps; the facts are the same
+	_, body := getProjects(t, archModel(true, ProjectWorkspaceRow{Name: "main", State: "stopped", ID: archWS, Agents: []ProjectAgentRow{{Name: "a1", Directory: "/work/a1"}}}), "/projects/api/main/a1/archive")
+	for _, want := range []string{`id="arch-rules"`, "Only in a stopped workspace", "Files that git ignores", "linked worktrees", "hooks", "the reflog", "own settings", "A stash, a repository inside its folder", "a change after the export", "what it said (its transcripts)"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the card lacks %q", want)
 		}
@@ -149,7 +150,7 @@ func TestTheProjectPageSaysTheNamesAndGivesTheCraftsGlossOnce(t *testing.T) {
 	for _, want := range []string{
 		`<span class="sname">Nightingale</span><span class="akind" lang="en">Pages and charts</span>`,
 		`<span class="sname">Cezeri-2</span><span class="akind" lang="en">Infrastructure</span>`,
-		`<span class="sname">Login-keycloak</span></span>`, `<span class="sname">Main</span></span>`} {
+		`<span class="sname">Login-keycloak</span><span class="akind">Agent</span>`, `<span class="sname">Main</span><span class="akind">Agent</span>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}

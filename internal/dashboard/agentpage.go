@@ -37,6 +37,8 @@ type agentPageView struct {
 	ChangesTitle string // "Hopper changed 3 files"
 	// CHANGED-LINES-1: the file whose lines are open (the route /changes/<n>), nil on the tab alone
 	Open *changedFileView
+	// ArchiveHref (ARCHIVE-PAGES) is G-Archive of this agent: archiving is on and the agent has a directory of its own; "" otherwise.
+	ArchiveHref string
 	// AGENT-PAGE (D212): the count beside the Changes row ("3 files"); the sentences of "Why <name>?" (NAMES-WHY, "" for a name that is not a craft's); the sentence for Chat to copy, for an
 	// agent that has done nothing yet
 	ChangesCount, Why, Say string
@@ -95,6 +97,9 @@ func (d *dash) agentPageOf(ctx context.Context, l i18n.Lang, m ProjectPagesModel
 				v := &agentPageView{Project: project, Workspace: ws, Name: displayName(a.Name), Craft: displayName(crafts.Gloss(a.Name)), Job: cleanJobTitle(a.Title), ProjectHref: projectsPrefix + project, Lang: l}
 				v.FaceSrc, v.Letter = agentFace(a.Name)
 				v.Href = agentHref(project, ws, a.Name)
+				if m.ArchiveOn && pageDir.MatchString(a.Directory) && a.Directory != "/work" && !projectWriteWords[ws] {
+					v.ArchiveHref = v.Href + "/archive"
+				}
 				why, other := whyNoSession, ""
 				if pageWorkspaceID.MatchString(w.ID) {
 					v.Work, why, other = d.agentWorkOf(ctx, l, w.ID, a)
