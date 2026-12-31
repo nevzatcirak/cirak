@@ -29,7 +29,8 @@ const maxWsActionsBytes = 6 << 10
 
 const maxTimeBytes = 3 << 9 // CONSOLE-S4: dashboard-time.js, outside the D94 sum; 1 -> 1.5 KiB by task #2652 (the reader's short date: "28 Dec, 10:50", "yesterday, 08:18")
 
-const maxMergeBytes = 4 << 10 // MRG-2: dashboard-merge.js, outside the D94 sum
+const maxMergeBytes = 4 << 10      // MRG-2: dashboard-merge.js, outside the D94 sum
+const maxPublishKeyBytes = 4 << 10 // PROJECT-KEY: dashboard-publish-key.js, outside the D94 sum
 
 // maxPublishBytes is the cap of dashboard-publish.js (PUB-3, ADR-022 A3 section 14): the Publishing card of the project pages has a script of its own, 8 KiB, outside the D94 sum. It is a new
 // cap; the cap of no existing script was changed.
@@ -90,6 +91,12 @@ func scriptCapFailures(sizes map[string]int) []string {
 		if name == scriptSignin { // LOGIN-L2b-page: a cap of its own, outside the D94 sum
 			if n > maxSigninBytes {
 				out = append(out, name+" is over its 8 KiB cap (LOGIN-L2b-page)")
+			}
+			continue
+		}
+		if name == scriptPublishKey { // PROJECT-KEY: a cap of its own, outside the D94 sum
+			if n > maxPublishKeyBytes {
+				out = append(out, name+" is over its 4 KiB cap (PROJECT-KEY)")
 			}
 			continue
 		}
@@ -155,7 +162,7 @@ func TestS3bTheScriptTableAndTheRealSizes(t *testing.T) {
 	if got := scriptCapFailures(sizes); len(got) != 0 {
 		t.Errorf("the real scripts break their caps: %v (sizes %v)", got, sizes)
 	}
-	if len(allScripts) != len(scriptFiles)+13 || allScripts[len(allScripts)-13] != scriptTheme || allScripts[len(allScripts)-12] != scriptExtensions || allScripts[len(allScripts)-11] != scriptTranscript || allScripts[len(allScripts)-10] != scriptProfiles || allScripts[len(allScripts)-9] != scriptConnections || allScripts[len(allScripts)-8] != scriptWorkspaces || allScripts[len(allScripts)-7] != scriptProjects || allScripts[len(allScripts)-6] != scriptWsActions || allScripts[len(allScripts)-5] != scriptPublish || allScripts[len(allScripts)-4] != scriptSignin || allScripts[len(allScripts)-3] != scriptAgents || allScripts[len(allScripts)-2] != scriptTime || allScripts[len(allScripts)-1] != scriptMerge {
+	if len(allScripts) != len(scriptFiles)+14 || allScripts[len(allScripts)-14] != scriptTheme || allScripts[len(allScripts)-13] != scriptExtensions || allScripts[len(allScripts)-12] != scriptTranscript || allScripts[len(allScripts)-11] != scriptProfiles || allScripts[len(allScripts)-10] != scriptConnections || allScripts[len(allScripts)-9] != scriptWorkspaces || allScripts[len(allScripts)-8] != scriptProjects || allScripts[len(allScripts)-7] != scriptWsActions || allScripts[len(allScripts)-6] != scriptPublish || allScripts[len(allScripts)-5] != scriptSignin || allScripts[len(allScripts)-4] != scriptAgents || allScripts[len(allScripts)-3] != scriptTime || allScripts[len(allScripts)-2] != scriptMerge || allScripts[len(allScripts)-1] != scriptPublishKey {
 		t.Errorf("allScripts = %v: the four dashboard scripts, then theme.js, the extension page's script, the transcript's (ADR-041 T5), the profile forms' (task #1529), the Connections part's (CN6, D107) and the workspace page's (D112, WS-CLEAN-2)", allScripts)
 	}
 	for _, n := range scriptFiles {

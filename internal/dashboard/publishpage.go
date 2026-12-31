@@ -23,6 +23,7 @@ const (
 // pubSwitchRow is one project of "Agents may publish".
 type pubSwitchRow struct {
 	Name, Sub string
+	Key       string // PROJECT-KEY: "Own key, works until ..." for a project that publishes with a key of its own; "" for the common key
 	On, Yes   bool
 }
 
@@ -147,6 +148,9 @@ func (d *dash) publishingPageHandler(kind string) http.Handler {
 					}
 					n++
 					sw := pubSwitchRow{Name: row.Name, On: row.PublishOn, Sub: capText(remoteNotName(row.Name, row.Remote), 60), Yes: row.Publish != nil && row.Publish.PublicOK}
+					if row.Publish != nil && row.Publish.OwnKey {
+						_, sw.Key = ProjectKeyWord(true, row.Publish.OwnKeyState, row.Remote)
+					}
 					if kind == "public" && !sw.On {
 						continue
 					}
@@ -217,7 +221,7 @@ var publishingTemplate = template.Must(template.New("publishing").Funcs(langFunc
 {{if not .KeySet}}<p class="label">Add the publishing key first.</p>
 {{else if not .Projects}}<p class="label">No project yet.</p>
 {{else}}<ul class="srows" id="pub-projects">
-{{range $i, $p := .Projects}}{{with $p}}<li><label class="srow" for="pub-sw-{{$i}}"><span class="sname">{{.Name}}{{if .Sub}}<span class="sub">{{.Sub}}</span>{{end}}</span><input id="pub-sw-{{$i}}" type="checkbox" data-pubsw="{{.Name}}"{{if .On}} checked{{end}}{{if not $.FormOn}} disabled{{end}}></label></li>{{end}}
+{{range $i, $p := .Projects}}{{with $p}}<li><label class="srow" for="pub-sw-{{$i}}"><span class="sname">{{.Name}}{{if .Sub}}<span class="sub">{{.Sub}}</span>{{end}}{{if .Key}}<span class="sub">{{.Key}}</span>{{end}}</span><input id="pub-sw-{{$i}}" type="checkbox" data-pubsw="{{.Name}}"{{if .On}} checked{{end}}{{if not $.FormOn}} disabled{{end}}></label></li>{{end}}
 {{end}}</ul>
 {{if .YesWord}}<ul class="srows"><li><a class="srow" id="pub-public-row" href="` + publishingPublicRoute + `"><span class="sname">Public projects</span><span class="sval">{{.YesWord}}</span></a></li></ul>
 {{end}}{{end}}{{end}}<p class="label" id="pub-result" role="status" aria-live="polite"></p>

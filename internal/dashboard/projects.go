@@ -130,28 +130,29 @@ type projOne struct {
 type projPage struct {
 	Title string
 	topBar
-	Note        string
-	Cards       []projCard
-	Empty       bool
-	One         *projOne
-	Template    string
-	HostText    string
-	UseText     string
-	FormOn      bool
-	FormNote    string
-	ReachText   string
-	More        string
-	Script      bool
-	ScriptName  string
-	WsScript    bool           // CONSOLE-S3b: a Stop or Start button is on the page, so it loads dashboard-wsactions.js
-	ArchScript  bool           // AGENT-ARCHIVE-BTN: an archive button is on the page, so it loads dashboard-agents.js
-	PubScript   bool           // PUB-3: the page has a form or a button of the Publishing card, so it loads dashboard-publish.js
-	OnePub      *pubOneView    // PUB-3: the card of one project's page
-	NoProject   []noProjectRow // CONSOLE-S3: the workspaces bound to no project
-	NotYet      []notYetRow    // CONSOLE-S3b: the repositories of the catalog that are not a project yet
-	Agent       *agentPageView // CONSOLE-S4: the page of one agent
-	TimeScript  bool           // CONSOLE-S4: a <time data-loc> is on the page, so it loads dashboard-time.js
-	MergeScript bool           // MRG-2: the page has the buttons of a request or the merging setting, so it loads dashboard-merge.js
+	Note         string
+	Cards        []projCard
+	Empty        bool
+	One          *projOne
+	Template     string
+	HostText     string
+	UseText      string
+	FormOn       bool
+	FormNote     string
+	ReachText    string
+	More         string
+	Script       bool
+	ScriptName   string
+	WsScript     bool           // CONSOLE-S3b: a Stop or Start button is on the page, so it loads dashboard-wsactions.js
+	ArchScript   bool           // AGENT-ARCHIVE-BTN: an archive button is on the page, so it loads dashboard-agents.js
+	PubScript    bool           // PUB-3: the page has a form or a button of the Publishing card, so it loads dashboard-publish.js
+	PubKeyScript bool           // PROJECT-KEY: the page has the key section's form, so it loads dashboard-publish-key.js
+	OnePub       *pubOneView    // PUB-3: the card of one project's page
+	NoProject    []noProjectRow // CONSOLE-S3: the workspaces bound to no project
+	NotYet       []notYetRow    // CONSOLE-S3b: the repositories of the catalog that are not a project yet
+	Agent        *agentPageView // CONSOLE-S4: the page of one agent
+	TimeScript   bool           // CONSOLE-S4: a <time data-loc> is on the page, so it loads dashboard-time.js
+	MergeScript  bool           // MRG-2: the page has the buttons of a request or the merging setting, so it loads dashboard-merge.js
 }
 
 const projectReachText = "A raised limit reaches a running workspace at once, and fewer CPUs or processes too. A lower memory waits: it is applied when the workspace is stopped and started again, never under a run that is going. The number of agents at once counts at the next run, in the same container."
@@ -289,7 +290,7 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 							v.ArchScript = v.ArchScript || a.Archive == archiveButton
 						}
 					}
-					v.OnePub = pubOneViewOf(row.Name, row.Publish, m.Publish, m.FormOn)
+					v.OnePub = pubOneViewOf(row.Name, row.Remote, row.Publish, m.Publish, m.FormOn)
 					v.TimeScript = v.TimeScript || (v.OnePub != nil && v.OnePub.hasTimes())
 					v.One, v.Title = o, capText(o.Name, maxProjectField)+" - Cirak"
 					if us, ok := d.projects.(ProjectUseSource); ok {
@@ -313,6 +314,7 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 					v.FormOn, v.Script, v.ScriptName = true, true, scriptProjects
 				}
 				v.PubScript = v.OnePub != nil && v.OnePub.FormOn
+				v.PubKeyScript = v.OnePub != nil && v.OnePub.FormOn && v.OnePub.Key != nil
 				v.MergeScript = v.OnePub != nil && v.OnePub.Merge != nil && v.OnePub.FormOn
 			} else {
 				for _, row := range rows {
@@ -447,6 +449,7 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 {{end}}{{if .TimeScript}}<script src="/` + scriptTime + `"></script>
 {{end}}{{if .WsScript}}<script src="/` + scriptWsActions + `"></script>
 {{end}}{{if .ArchScript}}<script src="/` + scriptAgents + `"></script>
+{{end}}{{if .PubKeyScript}}<script src="/` + scriptPublishKey + `"></script>
 {{end}}{{if .PubScript}}<script src="/` + scriptPublish + `"></script>
 {{end}}{{if .MergeScript}}<script src="/` + scriptMerge + `"></script>
 {{end}}</body>
