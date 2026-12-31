@@ -66,7 +66,7 @@ func fit2Dash(t *testing.T) *dash {
 func TestFit2WhatItDidIsTheAnswerAndTheStepsOfTheNewestRun(t *testing.T) {
 	body := fit2Get(t, fit2Source(fit2Model()), s4Agents(), Options{}, "/projects/login-keycloak/main/kindi")
 	for _, want := range []string{
-		"Working for 14 minutes", "Its job, from Chat", "Try the sign-in with a real Keycloak",
+		`<p class="agent-state">Working for 14 minutes</p>`, "Its job, from Chat", "<p>prompt 1</p>", // AGENT-WIDE item 2: the job is the first request
 		"<p>Sign-in works. A second person is refused, as it should be.</p>",
 		`<span class="hrow-text">Read 6 files</span><span class="hrow-when">7 s</span>`,
 		`<span class="hrow-text">Changed refusal.go</span><span class="hrow-when">2 s</span>`,
@@ -78,7 +78,7 @@ func TestFit2WhatItDidIsTheAnswerAndTheStepsOfTheNewestRun(t *testing.T) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	for _, bad := range []string{"Looking at the sign-in first", "an older answer", "old.go", "&#43;24", "Working now"} {
+	for _, bad := range []string{"Looking at the sign-in first", "old.go", "&#43;24", `<p class="agent-state">Working now`} { // AGENT-WIDE item 3: the older run's answer is its row's line
 		if strings.Contains(body, bad) {
 			t.Errorf("the page shows %q", bad)
 		}
@@ -163,7 +163,11 @@ func TestFit2OnlyTheAgentsOwnListedClaudeSessionIsRead(t *testing.T) {
 func TestFit2TheJobIsTheSessionsTitleWhenTheRowHasNone(t *testing.T) {
 	m := s4Agents()
 	m.Rows[0].Workspaces[0].Agents[0].Title = ""
-	body := fit2Get(t, fit2Source(fit2Model()), m, Options{}, "/projects/login-keycloak/main/kindi")
+	tm := fit2Model()
+	for i := range tm.Runs { // AGENT-WIDE item 2: the first request is the job; the title stands when no request is read
+		tm.Runs[i].Prompt = ""
+	}
+	body := fit2Get(t, fit2Source(tm), m, Options{}, "/projects/login-keycloak/main/kindi")
 	if !strings.Contains(body, "<p>Try the sign-in with a real Keycloak and say what breaks</p>") {
 		t.Error("the session's title is not the job")
 	}

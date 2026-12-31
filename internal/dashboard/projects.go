@@ -174,6 +174,7 @@ type projPage struct {
 	NoProject    []noProjectRow // CONSOLE-S3: the workspaces bound to no project
 	NotYet       []notYetRow    // CONSOLE-S3b: the repositories of the catalog that are not a project yet
 	Agent        *agentPageView // CONSOLE-S4: the page of one agent
+	Frame        *agentFrame    // AGENT-WIDE: the agents by project at the left of a wide screen; nil: no frame
 	Arch         *archView      // ARCHIVE-PAGES: G-Archive, G-Cleanup or G-Archived
 	TimeScript   bool           // CONSOLE-S4: a <time data-loc> is on the page, so it loads dashboard-time.js
 	MergeScript  bool           // MRG-2: the page has the buttons of a request or the merging setting, so it loads dashboard-merge.js
@@ -284,8 +285,9 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 					http.NotFound(w, r)
 					return
 				}
-				v.Agent, v.WsScript, v.TimeScript = ap, ap.Acts != nil && ap.Tab == "", ap.LastISO != "" && ap.Tab == ""
-				v.MergeScript = ap.Tab != "" && ap.Merge != nil // CONSOLE-FIT-3: the request's buttons stand on the Changes tab
+				v.Agent, v.WsScript, v.TimeScript = ap, ap.Acts != nil && ap.Tab == "", (ap.LastISO != "" || ap.JobISO != "" || (ap.Work != nil && len(ap.Work.Runs) > 0)) && ap.Tab == ""
+				v.Frame = d.frameFor(r.Context(), l, m, name, agentWS, agentName) // AGENT-WIDE item 1
+				v.MergeScript = ap.Tab != "" && ap.Merge != nil                   // CONSOLE-FIT-3: the request's buttons stand on the Changes tab
 				v.Title = ap.Name + " - Cirak"
 				if ap.Say != "" && !v.Script { // AGENT-PAGE item 3: the copy button of the sentence for Chat is the core script's
 					v.Script, v.ScriptName = true, scriptCore
@@ -421,7 +423,7 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap">
+` + siteHeader + frameOpen + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards">
 {{if .Note}}<h1 id="h-main">{{t $.Lang "menu.projects"}}</h1>
 <div class="card"><div class="state"><h2>{{t $.Lang "proj.nothing"}}</h2><p>{{.Note}}</p></div></div>
@@ -444,20 +446,23 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 <h1 id="h-main" class="agent-big">{{.ChangesTitle}}</h1>
 {{with .Work}}{{if .Answer}}<p class="agent-sum">{{.Answer}}</p>{{end}}{{end}}{{$open := .Open}}
 {{with .Work}}{{if .Changes}}<ul class="hrows agent-rows agent-files" aria-label="{{t $.Lang "agent.changedFiles"}}">{{range $i, $c := .Changes}}{{if and $open (eq $open.Index $i)}}<li class="hrow hrow-open" aria-current="true">{{with $open}}<section class="lines" aria-labelledby="lines-h"><h2 id="lines-h">{{.Path}}</h2>{{if .Own}}<p class="label">{{t $.Lang "agent.own"}}{{if .Commit}}{{t $.Lang "agent.own.commit"}} <code>{{.Commit}}</code>{{t $.Lang "agent.own.commit.after"}}{{end}}</p>{{else if .Differs}}<p class="label">{{t $.Lang "agent.pushed"}} <code>{{.Commit}}</code>{{t $.Lang "agent.pushed.after"}}</p>{{end}}{{if .Sentence}}<p>{{.Sentence}}</p>{{end}}{{if .Lines}}<pre class="diff" tabindex="0" aria-label="{{t $.Lang "agent.linesOf" .Path}}">{{range .Lines}}<span class="{{.Class}}">{{if .Gap}}<span class="visually-hidden">{{.Words}}</span>{{else}}<span class="mk">{{.Mark}}</span><span class="tx">{{.Text}}</span>{{end}}</span>{{end}}</pre>{{end}}{{range .Notes}}<p class="label">{{.}}</p>{{end}}</section>{{end}}</li>{{else}}<li class="hrow">{{if $c.Href}}<a class="hrow-text" href="{{$c.Href}}">{{$c.Path}}</a>{{else}}<span class="hrow-text">{{$c.Path}}</span>{{end}}{{if $c.Value}}<span class="hrow-when">{{$c.Value}}</span>{{end}}</li>{{end}}{{end}}</ul>{{end}}{{if .ChangesMore}}<p class="label">{{t $.Lang "agent.moreFiles" .ChangesMore}}</p>{{end}}{{end}}
-{{else}}<div class="agent-top"><p class="back"><a href="{{.ProjectHref}}">{{.Project}}</a></p>
-<header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="88" height="88">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{with .Craft}}<p class="agent-kind" lang="en">{{.}}</p>{{end}}<p class="agent-state">{{.State}}{{if .LastISO}}. {{t $.Lang "agent.lastRan"}} <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div></header></div>
+{{else}}<div class="agent-grid"><div class="agent-mid"><div class="agent-top"><p class="back"><a href="{{.ProjectHref}}">{{.Project}}</a></p>
+<header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="88" height="88">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{with .Craft}}<p class="agent-kind" lang="en">{{.}}</p>{{end}}<p class="agent-in">{{t $.Lang "agent.row.project"}} <a href="{{.ProjectHref}}">{{.Project}}</a> · {{t $.Lang "agent.row.workspace"}} <a href="{{.WorkspaceHref}}">{{.Workspace}}</a></p><p class="agent-state">{{.State}}{{if .LastISO}}. {{t $.Lang "agent.lastRan"}} <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div></header></div>
 <ul class="srows agent-facts"><li><div class="srow"><span class="sname">{{t $.Lang "agent.row.project"}}</span><span class="sval"><a href="{{.ProjectHref}}">{{.Project}}</a></span></div></li><li><div class="srow"><span class="sname">{{t $.Lang "agent.row.workspace"}}</span><span class="sval">{{.Workspace}}</span></div></li>{{if .ChangesLabel}}<li><a class="srow" href="{{.Href}}?tab=changes"><span class="sname">{{t $.Lang "agent.changes"}}</span><span class="sval">{{.ChangesCount}}</span></a></li>{{end}}</ul>
-{{if .Job}}<div class="agent-job"><p class="label">{{t $.Lang "agent.job"}}</p><p>{{.Job}}</p></div>{{end}}{{if .Quiet}}<p class="label agent-quiet">{{.Quiet}}</p>{{end}}
+{{if .WorkIs}}<section class="agent-work agent-work--phone">` + agentWorkBlock + `</section>
+{{end}}{{if .Job}}<div class="agent-job"><p class="label">{{t $.Lang "agent.job"}}{{if .JobISO}}, <time datetime="{{.JobISO}}" data-loc="dt">{{.JobWhen}}</time>{{end}}</p><p>{{.Job}}</p></div>{{end}}{{if .Quiet}}<p class="label agent-quiet">{{.Quiet}}</p>{{end}}
 {{with .Say}}<section class="home-say" aria-labelledby="h-say"><h2 id="h-say" class="home-say-h">{{t $.Lang "agent.say.h"}}</h2><p class="home-say-text">“{{.}}”</p><p><button class="btn" type="button" id="copy" data-copy="{{.}}" hidden>{{t $.Lang "home.say.copy"}}</button></p></section>{{end}}
 {{with .Work}}{{if .Memory}}<p class="agent-oom" role="status">{{.Memory}} <a href="{{$.Agent.ProjectHref}}#pl-limits">{{t $.Lang "proj.limits"}}</a></p>{{end}}{{if .Answer}}<section class="agent-said"><h2 class="agent-h">{{t $.Lang "agent.saidLast"}}</h2><p>{{.Answer}}</p></section>{{end}}{{if .Now}}<p class="agent-now">{{.Now}}</p>{{end}}{{if .Steps}}<details class="drow agent-did"><summary><span class="sname">{{tn $.Lang "agent.didN" .Calls}}</span></summary><ul class="hrows agent-rows" aria-label="{{t $.Lang "agent.tab.did"}}">{{range .Steps}}<li class="hrow"><span class="hrow-text">{{.Text}}</span>{{if .Value}}<span class="hrow-when">{{.Value}}</span>{{end}}</li>{{end}}</ul></details>{{end}}{{end}}
-{{with .Why}}<section class="agent-why"><h2 class="agent-h">{{t $.Lang "agent.whyName" $.Agent.Name}}</h2><p>{{.}}</p></section>{{end}}
+{{with .Work}}{{if .Runs}}<section class="arun" aria-labelledby="h-runs"><h2 id="h-runs" class="agent-h">{{t $.Lang "agent.tab.did"}}</h2><ol class="arun-rows">{{range .Runs}}<li><span class="arun-when">{{if .WhenISO}}<time datetime="{{.WhenISO}}" data-loc="dt">{{.When}}</time>{{end}}</span><span class="arun-what">{{if .Line}}<span class="arun-line">{{.Line}}</span>{{else}}<span class="arun-known">{{.Known}}</span>{{end}}</span><span class="arun-size">{{.Size}}</span></li>{{end}}</ol></section>
+{{end}}{{end}}{{with .Why}}<section class="agent-why"><h2 class="agent-h">{{t $.Lang "agent.whyName" $.Agent.Name}}</h2><p>{{.}}</p></section>{{end}}
+</div><aside class="agent-aside" aria-label="{{t $.Lang "agent.about" .Name}}">{{if .WorkIs}}<section class="agent-work agent-work--wide">` + agentWorkBlock + agentWorkChanges + `</section>{{end}}{{if .Facts}}<dl class="agent-dl">{{range .Facts}}<div><dt>{{.Name}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl>{{end}}
 {{end}}
 {{$merge := and .Tab .Merge}}{{if $merge}}{{with .Merge}}{{template "mergeQuiet" .}}
-{{end}}{{end}}{{if or .EditorHref .Acts $merge .ArchiveHref}}<footer class="agent-acts">{{if $merge}}{{with .Merge}}<p class="agent-acts-line">{{t $.Lang "merge.allPassed"}}</p><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Project}}" data-request="{{.Request}}" hidden>{{t $.Lang "home.merge"}}</button>{{end}}{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">{{t $.Lang "ws.editor"}}</a>{{end}}{{if not .Tab}}{{template "wsacts" .Acts}}{{if .ArchiveHref}}<a class="btn" href="{{.ArchiveHref}}">{{t $.Lang "arch.link"}}</a>{{end}}{{end}}{{if $merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{end}}</footer>{{end}}{{end}}
+{{end}}{{end}}{{if or .EditorHref .Acts $merge .ArchiveHref}}<footer class="agent-acts">{{if $merge}}{{with .Merge}}<p class="agent-acts-line">{{t $.Lang "merge.allPassed"}}</p><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Project}}" data-request="{{.Request}}" hidden>{{t $.Lang "home.merge"}}</button>{{end}}{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">{{t $.Lang "ws.editor"}}</a>{{end}}{{if not .Tab}}{{template "wsacts" .Acts}}{{if .ArchiveHref}}<a class="btn" href="{{.ArchiveHref}}">{{t $.Lang "arch.link"}}</a>{{end}}{{end}}{{if $merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{end}}</footer>{{end}}{{if not .Tab}}</aside></div>{{end}}{{end}}
 {{else if .One}}<p class="back"><a href="/projects">{{t $.Lang "frame.allProjects"}}</a></p>
 <h1 id="h-main">{{.One.Name}}</h1>
 <p class="label pj-sub">{{.One.Counts}}{{if and .One.Counts .One.Remote}} · {{end}}{{.One.Remote}}{{if .One.State}} · {{.One.State}}{{end}}</p>
-{{range .One.Workspaces}}<section class="ws" aria-label="{{.Name}}">
+{{range .One.Workspaces}}<section class="ws" aria-label="{{.Name}}" id="ws-{{.Name}}">
 <div class="ws-head"><h2>{{.Name}}</h2>{{if .StateWords}}<span class="label ws-state">{{.StateWords}}</span>{{else if and (ne .State "running") (ne .State "stopped")}}<span class="chip">{{.State}}</span>{{end}}<span class="ws-tools">{{template "wsacts" .Acts}}</span></div>
 {{if eq .State "stopped"}}<p class="label">{{if .StopNote}}{{.StopNote}}{{else}}{{t $.Lang "proj.stoppedNote"}}{{end}}</p>{{end}}
 <ul class="arows" aria-label="{{t $.Lang "proj.agentsOf" .Name}}">
@@ -542,7 +547,7 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 {{end}}</details>
 {{end}}{{end}}</section>
 {{if and .Workspaces (not .Note) (not .One) (not .Agent)}}<p class="foot label" id="projects-foot"><a href="/workspaces">{{t $.Lang "proj.foot"}}</a></p>
-{{end}}</main>
+{{end}}</main>` + frameClose + `
 {{if .Script}}<script src="/{{.ScriptName}}"></script>
 {{end}}{{if .TimeScript}}<script src="/` + scriptTime + `"></script>
 {{end}}{{if .WsScript}}<script src="/` + scriptAsk + `"></script>

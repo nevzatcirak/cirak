@@ -11,6 +11,9 @@ import (
 
 func fit6Model(prompt string, bootstrap bool) TranscriptModel {
 	m := fit2Model()
+	for i := range m.Runs { // AGENT-WIDE item 2: the job is the first request, so the older runs send none here
+		m.Runs[i].Prompt = ""
+	}
 	m.Runs[len(m.Runs)-1].Prompt = prompt
 	m.Runs[len(m.Runs)-1].Bootstrap = bootstrap
 	return m
@@ -38,11 +41,11 @@ func TestFit6TheAgentsPageIsTheApprovedOne(t *testing.T) {
 	if strings.Contains(body, "You are an agent") || !strings.Contains(body, "<p>Try the sign-in with a real Keycloak</p>") {
 		t.Error("the bootstrap prompt was shown as the job")
 	}
-	// an older run's words were another job
-	m := fit2Model()
+	// AGENT-WIDE item 2 (D234): its job is the FIRST request, not the newest one (CONSOLE-FIT-6 showed the newest)
+	m := fit6Model("go on with the next part", false)
 	m.Runs[0].Prompt = "an older job"
-	if body := fit2Get(t, fit2Source(m), s4Agents(), Options{}, "/projects/login-keycloak/main/kindi"); strings.Contains(body, "an older job") {
-		t.Error("an older run's words are the job")
+	if body := fit2Get(t, fit2Source(m), s4Agents(), Options{}, "/projects/login-keycloak/main/kindi"); !strings.Contains(body, "<p>an older job</p>") || strings.Contains(body, "<p>go on with the next part</p>") {
+		t.Error("the first request is not the job")
 	}
 	// the words are cleaned and cut like the answer, and escaped
 	long := "<b>x</b> " + strings.Repeat("word ", 200)

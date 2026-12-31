@@ -1,0 +1,107 @@
+package dashboard
+
+import (
+	"context"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
+)
+
+// AGENT-WIDE (task #2844, D234, I-Agent-Desktop): from about 1000 px an agent's page stands in a frame: the agents by project at the left, the open one marked, the page beside it. The list is
+// read the way Home and the workspaces page read theirs (withWorkspaceRows: the batch first, else a project at a time, the first few projects only); the project the page has already read is not
+// read again. A phone does not see the list (dashboard.css): it keeps the page it has always had.
+
+// frameAgent is one agent of the list: its page, its name, one line (working, its job, or no job yet) and its face.
+type frameAgent struct {
+	Href, Name, Line, FaceSrc, Letter string
+	Current                           bool
+}
+
+// frameProject is one project of the list with its agents.
+type frameProject struct {
+	Name   string
+	Agents []frameAgent
+}
+
+// agentFrame is the list at the left; nil leaves the page without the frame.
+type agentFrame struct {
+	Label    string
+	Projects []frameProject
+}
+
+// maxFrameAgents is the agents of one project in the list; the open one is always there.
+const maxFrameAgents = 12
+
+// frameOpen and frameClose are put around the <main> of a page that stands in the frame; with no list (.Frame nil) they write nothing.
+const frameOpen = `{{if .Frame}}<div class="aframe"><nav class="anav" aria-label="{{.Frame.Label}}">{{range .Frame.Projects}}<div role="group" aria-label="{{.Name}}"><p class="anav-h" aria-hidden="true">{{.Name}}</p>
+{{range .Agents}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="32" height="32">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="anav-t"><span class="anav-n">{{.Name}}</span><span class="anav-l">{{.Line}}</span></span></a>
+{{end}}</div>
+{{end}}</nav><div class="abody">
+{{end}}`
+
+const frameClose = `{{if .Frame}}</div></div>{{end}}`
+
+// agentWorkBlock is G-Work's block on an agent's page (AGENT-WIDE item 4), inside {{with .Agent}}: the shortest true sentence of its work. The page writes it
+// twice, in the phone's place (under the rows, G-Agent) and at the right of a wide screen; dashboard.css shows one.
+const agentWorkBlock = `<h2 class="agent-h">{{t $.Lang "arch.work"}}</h2><p class="agent-work-is">{{.WorkIs}}</p>`
+
+// agentWorkChanges is the wide block's way to the changes; the phone has the Changes row above its block.
+const agentWorkChanges = `{{if .ChangesLabel}}<p><a class="btn" href="{{.Href}}?tab=changes">{{.ChangesLabel}}</a></p>{{end}}`
+
+// frameFor is the list of agents by project, with the agent project/ws/agent marked ("" marks none, and project "" marks no project). m is the model the page has read: a project that has its rows
+// there is not read again. nil when no project has an agent.
+func (d *dash) frameFor(ctx context.Context, l i18n.Lang, m ProjectPagesModel, project, ws, agent string) *agentFrame {
+	if d.projects == nil {
+		return nil
+	}
+	list := m
+	if _, isOne := d.projects.(ProjectOneSource); isOne && project != "" { // the page read its own project only: the list is the whole one, with the rows already read put in
+		if lm, err := d.projects.ProjectPages(ctx); err == nil {
+			lm.Rows = append([]ProjectPageRow(nil), lm.Rows...)
+			for i := range lm.Rows {
+				for _, r := range m.Rows {
+					if r.Name == lm.Rows[i].Name && len(r.Workspaces) > 0 {
+						lm.Rows[i] = r
+					}
+				}
+			}
+			list = lm
+		}
+	}
+	list = d.withWorkspaceRows(ctx, list)
+	now := d.now()
+	f := &agentFrame{Label: l.T("frame.agents")}
+	for _, p := range list.Rows {
+		if !projectName(p.Name) || (len(f.Projects) >= maxRowProjects && p.Name != project) {
+			continue
+		}
+		fp := frameProject{Name: p.Name}
+		for _, w := range projectWorkspaceViewsRaw(p.Workspaces) {
+			for _, a := range w.Agents {
+				cur := p.Name == project && w.Name == ws && a.Name == agent
+				if len(fp.Agents) >= maxFrameAgents && !cur {
+					continue
+				}
+				fa := frameAgent{Href: agentHref(p.Name, w.Name, a.Name), Name: displayName(a.Name), Current: cur}
+				fa.FaceSrc, fa.Letter = agentFace(a.Name)
+				switch t := cleanJobTitle(a.Title); {
+				case a.Running && runWords(l, a.RunStarted, now) != "":
+					fa.Line = l.T("frame.working", runWords(l, a.RunStarted, now))
+				case a.Running:
+					fa.Line = l.T("agent.working")
+				case t != "":
+					fa.Line = t
+				default:
+					fa.Line = l.T("frame.noJob")
+				}
+				fp.Agents = append(fp.Agents, fa)
+			}
+		}
+		if len(fp.Agents) > 0 {
+			f.Projects = append(f.Projects, fp)
+		}
+	}
+	if len(f.Projects) == 0 {
+		return nil
+	}
+	return f
+}
