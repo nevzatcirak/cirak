@@ -21,8 +21,6 @@ const (
 // settingsKeyShape is the Bridge's own shape of a key (cmd/cirak settingsKeyShape): up to four lower-case parts joined by dots.
 var settingsKeyShape = regexp.MustCompile(`^[a-z][a-z0-9_]{0,40}(\.[a-z][a-z0-9_]{0,40}){0,3}$`)
 
-var settingsInteger = regexp.MustCompile(`^-?(0|[1-9][0-9]*)$`)
-
 // decodeSettingsChange reads exactly {"key":"<key>","value":<value>}: the two names once each, in either order, read token by token (encoding/json would match a name without regard to case
 // and keep the last of two), nothing after the object. The value is a boolean, an integer of 64 bits, a text or a list of texts, each text bounded and without a control character. The answer
 // is the canonical body (the key first) and the key.
@@ -79,10 +77,7 @@ func settingsValue(v any) (any, bool) {
 	switch x := v.(type) {
 	case bool:
 		return x, true
-	case json.Number:
-		if !settingsInteger.MatchString(x.String()) {
-			return nil, false
-		}
+	case json.Number: // ParseInt takes an integer only: a fraction or an exponent is refused
 		n, err := strconv.ParseInt(x.String(), 10, 64)
 		if err != nil {
 			return nil, false

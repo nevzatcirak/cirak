@@ -21,7 +21,7 @@
   }
   function said(status, body) {
     var r = body && typeof body.reason === 'string' ? body.reason : '';
-    if (WORD.test(r) && w('r.' + r)) { return w('r.' + r); }
+    if (w('r.' + r)) { return w('r.' + r); }
     if (status === 502 || status === 504) { return w('unreachable'); }
     return w('refused').replace('{0}', String(status) + (WORD.test(r) ? ', ' + r : ''));
   }

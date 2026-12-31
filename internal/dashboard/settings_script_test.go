@@ -42,6 +42,7 @@ new Function('document', 'fetch', src)(document, fetch);
   const handled = forms.map(f => !!f.handlers.submit);
   for (const i of (cfg.submit || [0])) { if (forms[i] && forms[i].handlers.submit) { forms[i].handlers.submit({ preventDefault() {} }); } }
   await new Promise(r => setTimeout(r, 30));
+  if (cfg.again && forms[0].handlers.submit) { forms[0].handlers.submit({ preventDefault() {} }); await new Promise(r => setTimeout(r, 30)); }
   console.log(JSON.stringify({ calls, handled, outs: forms.map((f, i) => els['sk' + i + '-out'].textContent), disabled: forms.map(f => f.go.disabled) }));
 })();
 `
@@ -155,5 +156,14 @@ func TestOneChangeAtATime(t *testing.T) {
 	}
 	if r = runSkScript(t, map[string]any{"forms": two, "submit": []int{0, 1}, "response": map[string]any{"status": 409, "body": `{"reason":"restart_pending"}`}}); len(r.Calls) != 1 {
 		t.Errorf("a second change was sent before the first was answered: %d", len(r.Calls))
+	}
+	// after a refusal, or no answer, the person may try again; after a change nothing more is sent
+	for name, resp := range map[string]any{"refused": map[string]any{"status": 409, "body": `{"reason":"unchanged"}`}, "no answer": map[string]any{"network": true}} {
+		if r = runSkScript(t, map[string]any{"again": true, "response": resp}); len(r.Calls) != 2 {
+			t.Errorf("%s: %d calls after a second try", name, len(r.Calls))
+		}
+	}
+	if r = runSkScript(t, map[string]any{"again": true}); len(r.Calls) != 1 {
+		t.Errorf("a second change was sent after a change: %d", len(r.Calls))
 	}
 }
