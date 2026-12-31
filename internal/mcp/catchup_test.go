@@ -155,3 +155,9 @@ func TestCatchUpBranchMapsTheClosedWordsToTypedErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestTheCatchUpDescriptionSaysItCountsAgainstTheHourlyLimit(t *testing.T) {
+	if !strings.Contains(catchUpBranchDescription, "counts against the same hourly limit") {
+		t.Error("the description does not say that catch-ups count against the hourly limit")
+	}
+}

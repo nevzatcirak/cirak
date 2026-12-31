@@ -5,6 +5,7 @@ package wsrun
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"regexp"
@@ -120,7 +121,7 @@ func catchUpUnder(work, scratch, agent, branch, last, tip, git string, o Options
 		if p == "" {
 			continue
 		}
-		if _, err := root.Lstat(agent + "/" + p); err == nil {
+		if heldPath(root, agent, p) {
 			return bundleExit(o, ExitCatchUpDirty, "a file of the agent is where a new file of the commits would be")
 		}
 	}
@@ -128,4 +129,22 @@ func catchUpUnder(work, scratch, agent, branch, last, tip, git string, o Options
 		return bundleExit(o, ExitCatchUpDirty, "the branch could not be moved forward")
 	}
 	return 0
+}
+
+// heldPath says whether the agent holds something where an added path (or a folder of it) would be made: any folder of the path that exists as anything but a directory (a file or a link would be
+// replaced by a directory), the path itself in any form, or any Lstat answer but "does not exist" (fail closed).
+func heldPath(root *os.Root, agent, p string) bool {
+	parts := strings.Split(p, "/")
+	for i := range parts {
+		fi, err := root.Lstat(agent + "/" + strings.Join(parts[:i+1], "/"))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return false // nothing from here down can exist
+		case err != nil:
+			return true
+		case i == len(parts)-1 || !fi.IsDir():
+			return true
+		}
+	}
+	return false
 }

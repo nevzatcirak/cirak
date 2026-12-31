@@ -21,6 +21,12 @@ type catchRig struct {
 
 func newCatchRig(t *testing.T, personCommits int) *catchRig {
 	t.Helper()
+	return newCatchRigAdding(t, personCommits)
+}
+
+// newCatchRigAdding is newCatchRig whose last person commit also adds the given paths (their folders are made).
+func newCatchRigAdding(t *testing.T, personCommits int, adds ...string) *catchRig {
+	t.Helper()
 	needGit(t)
 	r := &catchRig{t: t, agent: "a1", branch: "feat/cirak-w1"}
 	r.work = agentTree(t, "a1", 1)
@@ -31,6 +37,11 @@ func newCatchRig(t *testing.T, personCommits int) *catchRig {
 	gitIn(t, dir, "clone", "-q", "--no-local", dir, person)
 	for i := 0; i < personCommits; i++ {
 		write(t, filepath.Join(person, "person"+string(rune('a'+i))+".txt"), "p\n")
+		if i == personCommits-1 {
+			for _, a := range adds {
+				write(t, filepath.Join(person, a), "p\n")
+			}
+		}
 		gitIn(t, person, "add", "-A")
 		gitIn(t, person, "commit", "-q", "-m", "by a person")
 	}
@@ -240,5 +251,48 @@ func TestCatchUpWaitsWhenACommitAddsAPathTheAgentHoldsAsAnIgnoredFile(t *testing
 	}
 	if _, err := os.Stat(filepath.Join(r.dir(), "scratch.log")); err != nil {
 		t.Errorf("the unrelated ignored file is gone: %v", err)
+	}
+}
+
+// FIX-2853-2 (D's P2-1 in #2907): the agent's ignored file or link at a FOLDER of an added path waits too (a fast-forward would replace it by a directory), whatever the depth.
+func TestCatchUpWaitsWhenAFolderOfAnAddedPathIsAFileOrALinkOfTheAgent(t *testing.T) {
+	const mine = "THE AGENT'S UNSAVED NOTES\n"
+	for name, c := range map[string]struct {
+		add  string
+		make func(t *testing.T, dir string)
+		keep string
+	}{
+		"file where a folder comes": {"docs/x.txt", func(t *testing.T, d string) { write(t, filepath.Join(d, "docs"), mine) }, "docs"},
+		"file two levels up":        {"docs/a/b/x.txt", func(t *testing.T, d string) { write(t, filepath.Join(d, "docs"), mine) }, "docs"},
+		"file in the middle of the path": {"docs/a/b/x.txt", func(t *testing.T, d string) {
+			os.MkdirAll(filepath.Join(d, "docs"), 0o755)
+			write(t, filepath.Join(d, "docs/a"), mine)
+		}, "docs/a"},
+		"link where a folder comes": {"docs/x.txt", func(t *testing.T, d string) {
+			os.Symlink("notes.txt", filepath.Join(d, "docs"))
+			write(t, filepath.Join(d, "notes.txt"), mine)
+		}, "notes.txt"},
+	} {
+		r := newCatchRigAdding(t, 1, c.add)
+		d := r.dir()
+		write(t, filepath.Join(d, ".git/info/exclude"), "docs\nnotes.txt\n")
+		c.make(t, d)
+		if code, se := r.run(); code != ExitCatchUpDirty {
+			t.Fatalf("%s: exit %d, want %d: %s", name, code, ExitCatchUpDirty, se)
+		}
+		if b, _ := os.ReadFile(filepath.Join(d, c.keep)); string(b) != mine {
+			t.Errorf("%s: the agent's file now holds %q", name, b)
+		}
+		if got := strings.TrimSpace(gitIn(t, d, "rev-parse", "HEAD")); got != r.last {
+			t.Errorf("%s: the branch moved to %s", name, got)
+		}
+	}
+	// a real folder in the way, and a folder that does not exist yet, do not make it wait
+	r := newCatchRigAdding(t, 1, "docs/x.txt", "new/deep/y.txt")
+	os.MkdirAll(filepath.Join(r.dir(), "docs"), 0o755)
+	write(t, filepath.Join(r.dir(), ".git/info/exclude"), "docs/other.log\n")
+	write(t, filepath.Join(r.dir(), "docs/other.log"), "o\n")
+	if code, se := r.run(); code != 0 {
+		t.Fatalf("a folder that is a folder: exit %d: %s", code, se)
 	}
 }
