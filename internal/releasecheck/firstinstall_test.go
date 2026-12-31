@@ -1068,3 +1068,34 @@ func TestAnUpgradeUsesThePartsDirectoryThatIsAlreadyThereForTheNewReleaseAndBuil
 		t.Error("the template does not carry the pin of the directory that was there")
 	}
 }
+
+// DOCKER-8-2: an image built from source says no release; --parts-release names the release whose parts are fetched, and the signature is still checked by the command that fetches them.
+func TestPartsReleaseNamesTheReleaseOfAnImageThatSaysNone(t *testing.T) {
+	f := newFI(t)
+	f.state("imageversion", "cirak devel\n")
+	if code, _ := f.run("y\n", args()...); code == 0 {
+		t.Fatal("an image that says no release was accepted without --parts-release")
+	}
+	f2 := newFI(t)
+	f2.state("imageversion", "cirak devel\n")
+	code, out := f2.run("y\n", args("--parts-release", "v0.9.2")...)
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	calls := f2.calls()
+	if !strings.Contains(calls, "workspace apps build --out /out/apps --without-claude --from-release v0.9.2") {
+		t.Errorf("the named release was not asked for:\n%s", calls)
+	}
+	if strings.Contains(calls, " version") && strings.Contains(calls, "docker run --rm ghcr.io/example/cirak@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef version") {
+		t.Errorf("the image was asked its version though the release was named:\n%s", calls)
+	}
+	for _, bad := range []string{"v1", "latest", "v0.9.2;rm", "-v0.9.2", "v0.9.2\nv0.9.3"} {
+		g := newFI(t)
+		if code, _ := g.run("y\n", args("--parts-release", bad)...); code == 0 {
+			t.Errorf("--parts-release %q accepted", strings.ReplaceAll(bad, "\n", "\\n"))
+		}
+		if g.calls() != "" {
+			t.Errorf("--parts-release %q: something ran:\n%s", bad, g.calls())
+		}
+	}
+}

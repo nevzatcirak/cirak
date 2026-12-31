@@ -5,7 +5,8 @@
 # workspaces: a rootless Docker daemon of its own user with its socket in a directory that holds nothing else, the state tree (owner, mode and the daemon user's access), the templates file, `.env`,
 # Cirak's parts for the agents (the wrapper and the agent, never Claude Code), and then it starts the two compose files. This script downloads NOTHING and runs no downloaded text: you have the compose files and this script from the
 # repository already, and you can read it first. The one thing that is fetched is the parts: the PINNED Bridge image you name runs `cirak workspace apps build --without-claude` for ITS OWN release (the tag
-# its `cirak version` says), and that command downloads the parts and checks the release's signature and checksum before it writes a byte (there is no mode that skips the signature).
+# its `cirak version` says), and that command downloads the parts and checks the release's signature and checksum before it writes a byte (there is no mode that skips the signature). An image
+# that is built from source says no release: `--parts-release v...` names the release whose parts are fetched then (a person's trial; the parts of another release than the image's are the person's word).
 #
 #   sh is not enough, bash is: bash first-install.sh --image NAME@sha256:... --workspace-image NAME@sha256:... --orgs ORG[,ORG] --name NAME [--dry-run] [--yes]
 #   bash first-install.sh undo
@@ -24,6 +25,7 @@ set -eu
 DIR="$PWD"
 DATA=/var/lib/cirak-data
 DUSER=cirakws
+PARTSREL="" # --parts-release: the release whose parts are fetched when the image says no release of its own (a trial's image is built from source)
 APPS="" # the parts' directory; empty is ${DATA}-parts/apps, set after the arguments
 IMAGE="" WSIMAGE="" ORGS="" NAME="" DRY=0 YES=0 CMD=run
 
@@ -36,12 +38,13 @@ while [ $# -gt 0 ]; do
 	--dir) DIR="$2"; shift ;;
 	--data) DATA="$2"; shift ;;
 	--apps) APPS="$2"; shift ;;
+	--parts-release) PARTSREL="$2"; shift ;;
 	--image) IMAGE="$2"; shift ;;
 	--workspace-image) WSIMAGE="$2"; shift ;;
 	--orgs) ORGS="$2"; shift ;;
 	--name) NAME="$2"; shift ;;
 	--daemon-user) DUSER="$2"; shift ;;
-	-h | --help) sed -n '2,19p' "$0"; exit 0 ;;
+	-h | --help) sed -n '2,20p' "$0"; exit 0 ;;
 	*) echo "first-install: unknown argument: $1" >&2; exit 2 ;;
 	esac
 	shift
@@ -62,6 +65,7 @@ clean_path --dir "$DIR"
 clean_path --data "$DATA"
 [ -n "$APPS" ] || APPS="${DATA}-parts/apps" # DOCKER-8-2 (D240): Cirak's parts, in a directory of their own: the Bridge refuses one inside, or above, the state tree
 clean_path --apps "$APPS"
+[ -z "$PARTSREL" ] || valid '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' "$PARTSREL" || die "--parts-release must be a release tag such as v0.2.0"
 # the Bridge knows the parts of an EARLIER release by their name, `apps` or `apps-<release>`, next to each other in one directory (ADR-038 A15): so a workspace made under them is brought forward by an upgrade
 valid '^apps(-[A-Za-z0-9][A-Za-z0-9._-]{0,40})?$' "${APPS##*/}" || die "--apps must be named apps or apps-<release> (the Bridge knows the parts of an earlier release by that name)"
 APPSROOT="${APPS%/*}"
@@ -118,11 +122,12 @@ read_installed_pin() { # read_installed_pin <dir>: the pin of a parts directory 
 	read_pin "$tmp/pin.out"
 	[ -n "$PIN" ] || die "the pin of $1 could not be read: look at what is in it"
 }
-image_tag() { # image_tag: the release tag the image says it is (TAG), or the script stops
+image_tag() { # image_tag: the release tag the image says it is (TAG), or the script stops; --parts-release names the release by hand (an image built from source says none)
+	if [ -n "$PARTSREL" ]; then TAG="$PARTSREL"; return 0; fi
 	docker run --rm "$IMAGE" version > "$tmp/version.out"
 	TAG=""
 	read -r _ TAG _ < "$tmp/version.out" || true
-	[[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || die "the image says its version is not a release tag ($TAG): the parts cannot be fetched for it. Build them yourself (cirak workspace apps build --without-claude --out DIR ...) and run this again"
+	[[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || die "the image says its version is not a release tag ($TAG): the parts cannot be fetched for it. Name the release (--parts-release v...) or build them yourself (cirak workspace apps build --without-claude --out DIR ...) and run this again"
 }
 build_parts() { # build_parts <dir> <root> <record|norecord>: build for the image's tag into a new <dir> (the directory <root> is made when it is not there)
 	local dest="$1" root="$2" rec="$3" built
