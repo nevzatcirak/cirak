@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg
+//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/dashboard-remove.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg
 var assets embed.FS
 
 // The script files (ADR-023 A1.6, D34): a shared core that every page loads and one script per page kind, loaded
@@ -61,6 +61,9 @@ const (
 	scriptMerge = "dashboard-merge.js"
 	// scriptArchived is the script of the archive page's Delete button (ARCHIVE-DELETE, #2723): one POST, textContent only, a cap of its own (4 KiB, outside the D94 sum).
 	scriptArchived = "dashboard-archived.js"
+	// scriptRemove (PROJECT-REMOVE, D219 (8)) is the script of the page that takes a project off the list: one POST of `{}`, textContent only. A cap of its own (4 KiB, maxRemoveBytes in the tests)
+	// outside the D94 sum; the page loads it only when its button is there.
+	scriptRemove = "dashboard-remove.js"
 )
 
 // scriptFiles lists the four dashboard*.js scripts, in the order a page loads them at the end of its body.
@@ -68,7 +71,7 @@ var scriptFiles = []string{scriptCore, scriptList, scriptDetail, scriptAudit}
 
 // allScripts is every script the server serves: the four above, then theme.js. Every route, every cap and every
 // scan of the scripts runs over this one table.
-var allScripts = append(append([]string{}, scriptFiles...), scriptTheme, scriptExtensions, scriptTranscript, scriptProfiles, scriptConnections, scriptWorkspaces, scriptProjects, scriptWsActions, scriptPublish, scriptSignin, scriptAgents, scriptTime, scriptMerge, scriptArchived)
+var allScripts = append(append([]string{}, scriptFiles...), scriptTheme, scriptExtensions, scriptTranscript, scriptProfiles, scriptConnections, scriptWorkspaces, scriptProjects, scriptWsActions, scriptPublish, scriptSignin, scriptAgents, scriptTime, scriptMerge, scriptArchived, scriptRemove)
 
 // contentSecurityPolicy is the ADR-023 section 3 policy, verbatim.
 const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"

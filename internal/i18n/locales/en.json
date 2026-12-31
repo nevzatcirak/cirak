@@ -119,5 +119,24 @@
  "account.did.h": "What you did last",
  "account.did.all": "Everything you did",
  "account.look.h": "How it looks",
- "account.colours": "Colours"
+ "account.colours": "Colours",
+ "remove.title": "Remove {0} - Cirak",
+ "remove.h": "Remove {0}",
+ "remove.note.unread": "Could not be read just now. Nothing was changed.",
+ "remove.goes.h": "What goes",
+ "remove.goes": "The project's place in this list, its limits and settings, what Cirak keeps of its publishing, and Cirak's own copy of the project.",
+ "remove.stays.h": "What stays",
+ "remove.stays": "The branch and the pull requests at GitHub, and the archives. Before the copy goes, Cirak archives it: every branch, the changes not yet committed and the new files (not what the project ignores). If that cannot be done, nothing is removed and you are told why.",
+ "remove.first.h": "Decide first",
+ "remove.first": "These workspaces, and the agents in them, still belong to the project. Archive what you want to keep and remove them, then come back.",
+ "remove.agents": {
+  "one": "{n} agent",
+  "other": "{n} agents"
+ },
+ "remove.more": "More workspaces are not listed.",
+ "remove.off": "Removing a project from the console is not switched on.",
+ "remove.go": "Remove {0}",
+ "remove.cancel": "Cancel",
+ "remove.noscript": "Removing needs the page script.",
+ "remove.back": "Back to Projects"
 }

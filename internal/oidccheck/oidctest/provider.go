@@ -56,6 +56,7 @@ type Knobs struct {
 	SubChanges     bool // a new sub at every login of the same user (pairwise-like)
 	NoEndSession   bool // discovery has no end_session_endpoint (reported, never a failure)
 	WrongTokenType bool // the token response says token_type "MAC", not Bearer (FIX-2084-2, review #2095 P3-1)
+	PromptSelect   bool // discovery says prompt_values_supported: login and select_account (LOGIN-PAGE, task #2740)
 
 	// FIX-2117 (P2-1 of review #2116): an auth_time a day ahead of now, only in the token of one request, so that the first walks look honest.
 	FutureAuthTimeAtFirstMaxAge bool // the token of the first max_age request (max_age=3600), where auth_time is first required
@@ -81,6 +82,7 @@ type Provider struct {
 	redirects []string
 	secret    string
 	subFixed  string
+	extra     map[string]any // SetClaim: claims added to every ID token (LOGIN-PAGE, task #2740)
 	asked     []url.Values
 	tokens    int
 }
@@ -139,6 +141,16 @@ func (p *Provider) RequireSecret(secret string) { p.mu.Lock(); p.secret = secret
 // SetSub fixes the `sub` of every login from now on (the default is user-1).
 func (p *Provider) SetSub(sub string) { p.mu.Lock(); p.subFixed = sub; p.mu.Unlock() }
 
+// SetClaim adds a claim (an e-mail address, a user name) to every ID token the stand-in signs from now on.
+func (p *Provider) SetClaim(k string, v any) {
+	p.mu.Lock()
+	if p.extra == nil {
+		p.extra = map[string]any{}
+	}
+	p.extra[k] = v
+	p.mu.Unlock()
+}
+
 // Authorizations are the query parameters of every authorization request the provider has answered, oldest first.
 func (p *Provider) Authorizations() []url.Values {
 	p.mu.Lock()
@@ -184,6 +196,9 @@ func (p *Provider) discovery(w http.ResponseWriter, r *http.Request) {
 		"code_challenge_methods_supported": methods}
 	if !p.k.NoEndSession {
 		doc["end_session_endpoint"] = p.Issuer + "/logout"
+	}
+	if p.k.PromptSelect {
+		doc["prompt_values_supported"] = []string{"none", "login", "consent", "select_account"}
 	}
 	writeJSON(w, doc)
 }
@@ -338,6 +353,11 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		exp = now.Add(-time.Hour)
 	}
 	claims := map[string]any{"iss": iss, "aud": aud, "sub": is.sub, "iat": now.Unix(), "exp": exp.Unix(), "nonce": nonce}
+	p.mu.Lock()
+	for k, v := range p.extra {
+		claims[k] = v
+	}
+	p.mu.Unlock()
 	if !p.k.NoAuthTime {
 		at := is.authTime
 		if p.k.StaleAuthTime {
