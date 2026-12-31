@@ -925,3 +925,4 @@ body:has(.home) .who { display: flex; }
   .sframe main.wrap:has(.agent-top) { padding-top: var(--space-6); }
   .sframe main.wrap { max-width: 53.75rem; margin-inline: 0; padding-inline: var(--space-6); padding-block: var(--space-6); }
 }
+.live-bar{display:flex;gap:var(--space-3);align-items:center;justify-content:space-between}.live-bar [aria-pressed="true"]{background:var(--primary);color:var(--on-primary)}.live svg{display:block;width:100%;max-width:35rem;margin:0 auto}.live ul{list-style:none;padding:0}.live-bad{color:var(--error)}@media(min-width:900px){.live-cols{display:grid;grid-template-columns:1.1fr 1fr;gap:var(--space-6)}}

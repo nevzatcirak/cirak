@@ -78,6 +78,7 @@ type homeView struct {
 	// HOME-LIST (D234): from about 1000 px Home is one table of every agent that is not archived. Rows is what the table shows (at most maxHomeRows unless the address says all), RowsTotal how many agents
 	// the filter holds, Filters the links of the projects (a query of the address, so it works without a script), ShowAll the link that lifts the bound, "" when nothing is cut.
 	Rows        []homeRow
+	live        bool // LIVE-2: Home draws the live section (see LiveOn)
 	RowsTotal   int
 	Filters     []homeFilter
 	ShowAll     string

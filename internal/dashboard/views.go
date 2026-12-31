@@ -494,6 +494,9 @@ func (p page) Scripts() []string {
 	case p.Transcript != nil && p.Transcript.Follow: // ADR-041 T5: the unfiltered transcript page only
 		out = append(out, "/"+scriptTranscript)
 	}
+	if p.OverviewPage && p.Home.LiveOn() { // LIVE-2: the live map
+		out = append(out, "/"+scriptLive)
+	}
 	if p.OverviewPage && p.Home.HasMerge() { // MRG-2: the buttons of a request to merge
 		out = append(out, "/"+scriptMerge)
 	}

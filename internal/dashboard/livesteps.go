@@ -48,6 +48,10 @@ type liveAgent struct {
 	Agent     string         `json:"agent"`
 	State     string         `json:"state"` // working, idle or stopped
 	ShortJob  string         `json:"short_job,omitempty"`
+	Href      string         `json:"href"`              // the agent's own page (LIVE-2: every face on the map is a link to it)
+	Face      string         `json:"face,omitempty"`    // the agent's face, or its Letter when it has none (the same rule as Home's)
+	Letter    string         `json:"letter,omitempty"`  //
+	Waiting   bool           `json:"waiting,omitempty"` // its session asks for a permission or an answer of the person (the two states Home calls "waits for you")
 	Tool      string         `json:"tool"`
 	Model     string         `json:"model,omitempty"`
 	Machine   string         `json:"machine,omitempty"`
@@ -93,6 +97,7 @@ func (d *dash) buildLive(ctx context.Context) ([]byte, error) {
 	if d.projects != nil {
 		if m, err := d.projects.ProjectPages(ctx); err == nil {
 			m = d.withHomeRows(ctx, m)
+			waits := d.waitingSessions(ctx)
 			var all []liveAgent
 			for _, p := range m.Rows {
 				if !projectName(p.Name) {
@@ -100,7 +105,9 @@ func (d *dash) buildLive(ctx context.Context) ([]byte, error) {
 				}
 				for _, ws := range projectWorkspaceViewsRaw(p.Workspaces) {
 					for _, a := range ws.Agents {
-						all = append(all, d.liveAgentOf(ctx, p.Name, ws, a))
+						v := d.liveAgentOf(ctx, p.Name, ws, a)
+						v.Waiting = waits[a.Session]
+						all = append(all, v)
 					}
 				}
 			}
@@ -127,7 +134,8 @@ func (d *dash) buildLive(ctx context.Context) ([]byte, error) {
 }
 
 func (d *dash) liveAgentOf(ctx context.Context, project string, ws ProjectWorkspaceRow, a ProjectAgentRow) liveAgent {
-	v := liveAgent{Project: project, Workspace: ws.Name, Agent: a.Name, Tool: "claudecode", Machine: d.liveMachine, Counts: map[string]int{}, Steps: []liveStep{}, last: a.LastRun, working: a.Running}
+	v := liveAgent{Project: project, Workspace: ws.Name, Agent: a.Name, Href: agentHref(project, ws.Name, a.Name), Tool: "claudecode", Machine: d.liveMachine, Counts: map[string]int{}, Steps: []liveStep{}, last: a.LastRun, working: a.Running}
+	v.Face, v.Letter = agentFace(a.Name)
 	switch {
 	case a.Running:
 		v.State = "working"
@@ -180,4 +188,22 @@ func cleanShortJob(s string) string {
 		return ""
 	}
 	return s
+}
+
+// waitingSessions are the IDs of the sessions that ask for a person: the same two states, and the same "not archived", as Home's "waits for you" (waitsForYou). A source that cannot be read says none wait.
+func (d *dash) waitingSessions(ctx context.Context) map[string]bool {
+	out := map[string]bool{}
+	if _, none := d.src.(NullSource); none {
+		return out
+	}
+	rows, err := d.src.Sessions(ctx)
+	if err != nil {
+		return out
+	}
+	for _, r := range rows {
+		if !r.Archived && (r.State == "waiting_for_permission" || r.State == "waiting_for_input") {
+			out[r.ID] = true
+		}
+	}
+	return out
 }
