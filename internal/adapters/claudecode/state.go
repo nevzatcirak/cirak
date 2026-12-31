@@ -94,6 +94,9 @@ type Verdict struct {
 	// ObservedPlugins and ObservedMCP are every name the refused init event reported (cleaned, at most 256 each): what `cirak claude extensions approve` shows.
 	ObservedPlugins, ObservedMCP []string
 
+	// LoginEnded says the run ended, or could not go on, because the Claude login ended: the CLI's own fields said so (LOGIN-ENDED, #2951), not a word of the agent.
+	LoginEnded bool
+
 	Subtype           string
 	TerminalReason    string
 	NumTurns          int
@@ -133,6 +136,7 @@ type Machine struct {
 	initSeen, initOK bool
 	results          int
 	last             *ResultInfo
+	loginEnded       bool // LOGIN-ENDED (#2951): the stream said, in the CLI's own fields, that the login ended
 	after            int
 	abortedSeen      bool
 	resultBeforeInit bool // a correlated result preceded the valid init (§3 row 3: init, THEN one result)
@@ -286,6 +290,9 @@ func (m *Machine) line(e Event) Action {
 		}
 		m.results++
 		m.last = e.Result
+		if r := e.Result; r.IsError != nil && *r.IsError && loginResult(r) {
+			m.loginEnded = true
+		}
 		if r := e.Result; r.IsError != nil && *r.IsError && abortedReason(r.TerminalReason) {
 			m.abortedSeen = true
 		}
@@ -293,6 +300,9 @@ func (m *Machine) line(e Event) Action {
 	}
 	if e.SessionID != "" && !m.correlated(e) {
 		m.foreign++
+	}
+	if e.Type == "assistant" && e.AssistantError == loginAssistantError && m.correlated(e) {
+		m.loginEnded = true
 	}
 	m.countAfter(e)
 	return Action{}
@@ -570,6 +580,7 @@ func (m *Machine) fillResult() {
 
 func (m *Machine) decide(row, state, code, reason, detail string, released bool) {
 	m.fillResult()
+	m.v.LoginEnded = m.loginEnded && state != "completed"
 	m.decided = true
 	m.v.Decided, m.v.Row, m.v.State, m.v.Code, m.v.Reason, m.v.Detail, m.v.GuardReleased = true, row, state, code, reason, detail, released
 }

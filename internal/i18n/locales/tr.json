@@ -167,5 +167,11 @@
  "skeys.state.locked_by_operator": "Operatör tarafından kilitli",
  "skeys.state.restart_needed": "Değiştirildi, yeniden başlatmayı bekliyor",
  "skeys.state.no_settings_dir": "Değişiklik için hazır değil",
- "skeys.state.unknown": "Durum bilinmiyor"
+ "skeys.state.unknown": "Durum bilinmiyor",
+ "home.need.login.host": "Claude girişi sona erdi",
+ "home.need.login.sub.host": "Onu kullanan her ajan durdu. Bridge'in makinesinde `claude` çalıştırıp /login yazın, sonra yeniden isteyin.",
+ "home.need.login.worker": "Çalışan hesabın Claude girişi sona erdi",
+ "home.need.login.sub.worker": "Onu kullanan her ajan durdu. Çalışan hesabı yeniden girin (`cirak worker` eksik girişin satırını yazdırır), sonra yeniden isteyin.",
+ "home.need.login.container": "Ajanların Claude girişi sona erdi",
+ "home.need.login.sub.container": "Çalışma alanlarındaki her ajan durdu. Profilin Bağlantılar kartında, Claude girişi altında (Ajanlar için hesaplar) yeniden giriş yapın, sonra yeniden isteyin."
 }

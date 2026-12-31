@@ -1,0 +1,76 @@
+package dashboard
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// LOGIN-ENDED (#2951): Home says a Claude login that ended, once for each login and not once for each agent, in the page's language.
+
+type fakeLogins []string
+
+func (f fakeLogins) EndedLogins(context.Context) []string { return f }
+
+func homeWithLogins(t *testing.T, l LoginsSource, lang string) string {
+	t.Helper()
+	h := NewHandlerOptions(&fakeSource{health: Health{Reach: []Reachability{{Harness: "claudecode", State: "reachable"}}}}, nil, Options{Logins: l})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	if lang != "" {
+		req.Header.Set(langHeader, lang)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET / = %d", w.Code)
+	}
+	return w.Body.String()
+}
+
+func TestHomeSaysAnEndedLoginOnceWhateverTheNumberOfAgentsThatUsedIt(t *testing.T) {
+	b := homeWithLogins(t, fakeLogins{"host", "host", "host"}, "")
+	if n := strings.Count(b, "The Claude login has ended"); n != 1 {
+		t.Fatalf("said %d times, want once:\n%s", n, b)
+	}
+	for _, want := range []string{"One thing waits for you", "Every agent that uses it stands still", "/login", `class="need"`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("Home lacks %q", want)
+		}
+	}
+	if strings.Contains(b, "Nothing waits for you") {
+		t.Error("Home says nothing waits")
+	}
+	// two logins are two things, each once, the worker's and the agents' in their own words
+	b = homeWithLogins(t, fakeLogins{"worker", "container", "worker"}, "")
+	for _, want := range []string{"Two things wait for you", "The worker&#39;s Claude login has ended", "The agents&#39; Claude login has ended", "Connections card"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("Home lacks %q", want)
+		}
+	}
+}
+
+func TestHomeSaysAnEndedLoginInTurkishAndNoEnglishIsLeft(t *testing.T) {
+	b := homeWithLogins(t, fakeLogins{"host"}, "tr")
+	for _, want := range []string{"Claude girişi sona erdi", "Onu kullanan her ajan durdu", "/login"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("the Turkish Home lacks %q", want)
+		}
+	}
+	if strings.Contains(b, "has ended") || strings.Contains(b, "stands still") {
+		t.Error("English is left on the Turkish Home")
+	}
+}
+
+func TestHomeSaysNothingOfLoginsWhereNoneEndedAndIgnoresAWordItDoesNotKnow(t *testing.T) {
+	for name, l := range map[string]LoginsSource{"nil": nil, "none": fakeLogins{}, "an unknown word": fakeLogins{"<script>", "other"}} {
+		b := homeWithLogins(t, l, "")
+		if strings.Contains(b, "login has ended") || strings.Contains(b, "<script>") {
+			t.Errorf("%s: Home says a login ended", name)
+		}
+		if !strings.Contains(b, "Nothing waits for you") {
+			t.Errorf("%s: Home does not say that nothing waits", name)
+		}
+	}
+}

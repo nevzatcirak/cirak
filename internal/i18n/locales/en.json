@@ -167,5 +167,11 @@
  "skeys.state.locked_by_operator": "Locked by the operator",
  "skeys.state.restart_needed": "Changed, waits for a restart",
  "skeys.state.no_settings_dir": "Not set up for changes",
- "skeys.state.unknown": "State not known"
+ "skeys.state.unknown": "State not known",
+ "home.need.login.host": "The Claude login has ended",
+ "home.need.login.sub.host": "Every agent that uses it stands still. Run `claude` on the Bridge's machine and type /login, then ask again.",
+ "home.need.login.worker": "The worker's Claude login has ended",
+ "home.need.login.sub.worker": "Every agent that uses it stands still. Sign the worker account in again (`cirak worker` prints the line for a login that is missing), then ask again.",
+ "home.need.login.container": "The agents' Claude login has ended",
+ "home.need.login.sub.container": "Every agent in a workspace stands still. Sign in again on the profile's Connections card, Claude login (Accounts for agents), then ask again."
 }
