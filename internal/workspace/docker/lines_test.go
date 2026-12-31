@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -422,7 +423,7 @@ func TestTheFiltersOfTheConfigAreNamedFromItsOwnAnswerAndBounded(t *testing.T) {
 		"a line break":               "filter.a\nb.clean\x00",
 		"not a filter key":           "core.pager\x00",
 		"no variable":                "filter.own\x00",
-		"too many":                   strings.Repeat("filter.n.clean\x00", 1) + manyFilters(filterNamesMax+1),
+		"too many":                   manyFilters(filterNamesMax + 1),
 	} {
 		if got, ok := filterClosing([]byte(in)); ok {
 			t.Errorf("%s: closed with %q", name, got)
@@ -457,5 +458,48 @@ func TestAFilterNameThatCannotBeClosedMakesTheReadSayItCouldNotBeMade(t *testing
 	}
 	if ran := r.ran(t); len(ran) != 0 {
 		t.Errorf("ran: %v", ran)
+	}
+}
+
+// a config whose filter names are more than the small answer holds is cut by the Bridge: the names it did not get cannot be closed, so the read is not made (never closed with the first few).
+// Each key is 512 bytes with its NUL (the answer is cut after the eighth), so the cut falls between two keys and the first eight would pass for a whole answer.
+func TestACutAnswerOfTheFilterNamesMakesTheReadSayItCouldNotBeMade(t *testing.T) {
+	r := newLinesRig(t)
+	for i := 0; i < 20; i++ { // 20 long names: over the 4 KiB the Bridge keeps, and each alone under the bound of keys
+		r.git(t, "config", "--local", "filter."+strings.Repeat("n", 494)+strconv.Itoa(1000+i)+".clean", "true")
+	}
+	r.ownFilters(t) // the program that marks is named last
+	if got := r.p.AgentLines(context.Background(), wsA, "/work", "a.txt"); got.Word != LinesFailed {
+		t.Errorf("%+v", got)
+	}
+	if ran := r.ran(t); len(ran) != 0 {
+		t.Errorf("ran: %v", ran)
+	}
+}
+
+// the answer of the config's question, case by case: only a whole answer of names that can be given closes; everything else is a word
+func TestTheAnswerOfTheFilterNamesIsClosedOnlyWhenWhole(t *testing.T) {
+	whole := []byte("filter.a.clean\x00filter.a.process\x00")
+	for name, c := range map[string]struct {
+		out  []byte
+		code int
+		over bool
+		err  error
+		args int
+		word string
+	}{
+		"whole":                     {whole, 0, false, nil, 4, ""},
+		"no key":                    {nil, 1, false, nil, 0, ""},
+		"cut at the bound":          {whole, 0, true, nil, 0, LinesFailed}, // a cut that falls between two names looks whole: it is not
+		"the call failed":           {nil, 0, false, errors.New("x"), 0, LinesFailed},
+		"no git":                    {nil, 127, false, nil, 0, LinesNoGit},
+		"git not executable":        {nil, 126, false, nil, 0, LinesNoGit},
+		"git says an error":         {whole, 2, false, nil, 0, LinesFailed},
+		"a name that cannot be set": {[]byte("filter.a=b.clean\x00"), 0, false, nil, 0, LinesFailed},
+	} {
+		args, word := closingOfAnswer(c.out, c.code, c.over, c.err)
+		if len(args) != c.args || word != c.word {
+			t.Errorf("%s: %q %q", name, args, word)
+		}
 	}
 }

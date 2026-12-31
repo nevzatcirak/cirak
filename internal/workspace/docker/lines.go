@@ -285,19 +285,29 @@ func withFilterClosing(ctx context.Context, args []string) context.Context {
 // linesClose asks the config for the filters of the agent's repository once and returns ctx carrying their closing, or the closed word of why the read must not go on.
 func (p *Provider) linesClose(ctx context.Context, id workspace.ID, dir string) (context.Context, string) {
 	out, code, over, err := p.linesRun(ctx, id, dir, linesArgv(filterClosingArgv...), linesSmallMax)
+	args, word := closingOfAnswer(out, code, over, err)
+	if word != "" || len(args) == 0 {
+		return ctx, word
+	}
+	return withFilterClosing(ctx, args), ""
+}
+
+// closingOfAnswer is the settings that close the filters the config's answer names, or the closed word of why the read must not go on: an answer cut at the bound (the names after the cut are
+// unknown, so closing the first few would be no closing), a git that is missing, or a config that cannot be closed.
+func closingOfAnswer(out []byte, code int, over bool, err error) (args []string, word string) {
 	switch {
 	case err != nil || over:
-		return ctx, LinesFailed
+		return nil, LinesFailed
 	case code == 127 || code == 126:
-		return ctx, LinesNoGit
+		return nil, LinesNoGit
 	case code == 1: // no such key: no filter
-		return ctx, ""
+		return nil, ""
 	case code != 0:
-		return ctx, LinesFailed
+		return nil, LinesFailed
 	}
 	args, ok := filterClosing(out)
 	if !ok {
-		return ctx, LinesFailed
+		return nil, LinesFailed
 	}
-	return withFilterClosing(ctx, args), ""
+	return args, ""
 }
