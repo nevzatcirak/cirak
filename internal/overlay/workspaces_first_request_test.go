@@ -166,3 +166,45 @@ func TestAFileWithABadFirstRequestIsRefusedAtRead(t *testing.T) {
 		}
 	}
 }
+
+// the record of an agent goes when the agent is forgotten, and nothing else of the workspace or of another agent
+func TestForgetAgentRemovesWhatTheRecordKeptOfThatAgentOnly(t *testing.T) {
+	dir := newDir(t)
+	s, err := Open(dir, clockAt(time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	if err := s.PutWorkspace(ctx, boundRec(wsA)); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []string{"popper", "kindi"} {
+		if _, err := s.RecordFirstRequest(ctx, wsA, a, "job of "+a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetShortJob(ctx, wsA, "popper", "short"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ForgetAgent(ctx, wsA, "popper"); err != nil {
+		t.Fatal(err)
+	}
+	recs, _ := s.WorkspaceRecords()
+	if len(recs[0].FirstRequests) != 1 || recs[0].FirstRequests["kindi"] != "job of kindi" || recs[0].ShortJobs != nil {
+		t.Fatalf("after forgetting popper: %+v", recs[0])
+	}
+	if err := s.ForgetAgent(ctx, wsA, "kindi"); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, WorkspacesFileName))
+	if strings.Contains(string(raw), "first_requests") || strings.Contains(string(raw), "short_jobs") {
+		t.Errorf("the keys stay when the last agent goes:\n%s", raw)
+	}
+	if err := s.ForgetAgent(ctx, wsB, "kindi"); err != nil { // not there: no error
+		t.Errorf("unknown record: %v", err)
+	}
+	if err := s.ForgetAgent(ctx, wsA, "../x"); err == nil {
+		t.Error("a bad agent name")
+	}
+}

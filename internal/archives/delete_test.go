@@ -86,3 +86,23 @@ func TestDeleteWaitsForNoDownloadAndTakesNoPathFromItsCaller(t *testing.T) {
 		t.Error("an unknown id removed something")
 	}
 }
+
+// HOME-WORDS: the function the Bridge set is told of an archive that was deleted, once, with the entry that went; a refused or unknown delete tells nobody.
+func TestDeleteTellsTheAfterDeleteFunctionOnlyOfWhatWasDeleted(t *testing.T) {
+	var told []Archive
+	SetAfterDelete(func(a Archive) { told = append(told, a) })
+	t.Cleanup(func() { SetAfterDelete(nil) })
+	dir, a, _ := archived(t)
+	if err := Delete(dir, "nope-not-an-id"); err == nil || len(told) != 0 {
+		t.Fatalf("unknown: %v, told %d", err, len(told))
+	}
+	if err := Delete(dir, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(told) != 1 || told[0].ID != a.ID || told[0].Workspace != a.Workspace || told[0].Agent != a.Agent {
+		t.Fatalf("told %+v", told)
+	}
+	if err := Delete(dir, a.ID); err == nil || len(told) != 1 {
+		t.Fatalf("a second delete: %v, told %d", err, len(told))
+	}
+}

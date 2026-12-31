@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nevzatcirak/cirak/internal/archives"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/overlay"
@@ -110,6 +111,16 @@ func wireFirstRequests(s *mcp.Server, wsrt *workspaceRuntime, env func(string) s
 		red = dashboard.DefaultRedactor() // the dashboard's own start refuses a bad value; the shipped list still masks here
 	}
 	s.FirstRequests = firstRequests{store: wsrt.store, state: wsrt.state, red: red}
+	archives.SetAfterDelete(forgetAfterArchiveDelete(wsrt.store)) // the record goes when the agent's archive is deleted, and stays while there is one
+}
+
+// forgetAfterArchiveDelete is the function the archives package tells of each deleted archive: what the workspace's record kept of that agent goes with it.
+func forgetAfterArchiveDelete(st *overlay.Store) func(archives.Archive) {
+	return func(a archives.Archive) {
+		if err := st.ForgetAgent(context.Background(), a.Workspace, a.Agent); err != nil {
+			log.Printf("first request: %s/%s not forgotten: %v", a.Workspace, a.Agent, err)
+		}
+	}
 }
 
 // firstRequestsOf reads, in one pass over the registry file, the first request kept for each agent of each workspace, by workspace ID. A store that cannot be read gives none: the page

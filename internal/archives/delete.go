@@ -24,34 +24,49 @@ var (
 // Delete removes the export of the archive with this id and then its entry in the record. The record entry goes FIRST: a removal that stops half way leaves files without an entry (never a listed
 // archive that cannot be sent), and a second Delete of the same id answers ErrDeleteUnknown. It takes the one download slot, so no download runs while the files go.
 func Delete(artifactDir, id string) error {
+	a, err := deleteOne(artifactDir, id)
+	if err == nil && afterDelete != nil {
+		afterDelete(a)
+	}
+	return err
+}
+
+// afterDelete is told of an archive that was deleted, after the files and the entry are gone (HOME-WORDS: the record an agent's first request is kept in goes with the archive). The Bridge sets
+// it once at start; nil: nobody is told.
+var afterDelete func(Archive)
+
+// SetAfterDelete sets the function that is told of each deleted archive, by the button and by the age rule alike.
+func SetAfterDelete(f func(Archive)) { afterDelete = f }
+
+func deleteOne(artifactDir, id string) (Archive, error) {
 	a, ok := FindArchive(artifactDir, id)
 	if !ok {
-		return ErrDeleteUnknown
+		return Archive{}, ErrDeleteUnknown
 	}
 	select {
 	case downloadSlot <- struct{}{}:
 		defer func() { <-downloadSlot }()
 	default:
-		return ErrDeleteBusy
+		return Archive{}, ErrDeleteBusy
 	}
 	d, err := prepare(artifactDir, a, math.MaxInt64)
 	if err != nil {
-		return ErrDeleteUnverified
+		return Archive{}, ErrDeleteUnverified
 	}
 	if err := RemoveArchive(artifactDir, workspace.ID(a.Workspace), a.ID); err != nil {
-		return ErrDeleteFailed
+		return Archive{}, ErrDeleteFailed
 	}
 	dir := a.Dir(artifactDir)
 	for _, f := range d.list {
 		if err := os.Remove(filepath.Join(dir, f.Name)); err != nil && !os.IsNotExist(err) {
-			return ErrDeleteFailed
+			return Archive{}, ErrDeleteFailed
 		}
 	}
 	if err := os.Remove(filepath.Join(dir, "manifest.json")); err != nil && !os.IsNotExist(err) {
-		return ErrDeleteFailed
+		return Archive{}, ErrDeleteFailed
 	}
 	if err := os.Remove(dir); err != nil && !os.IsNotExist(err) { // not empty: an extra file Verify did not see appeared since; it is left, the owner is told
-		return ErrDeleteFailed
+		return Archive{}, ErrDeleteFailed
 	}
-	return nil
+	return a, nil
 }

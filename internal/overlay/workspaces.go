@@ -379,6 +379,40 @@ func (s *Store) setAgentText(ctx context.Context, id, agent, text string, max in
 	return written && err == nil, err
 }
 
+// ForgetAgent removes what the record keeps of one agent: its first request and its short job (HOME-WORDS: the record goes when the agent is deleted, and stays with an archive). An agent with
+// neither, and a record that is not there, change nothing and are no error.
+func (s *Store) ForgetAgent(ctx context.Context, id, agent string) error {
+	if !wsIDPattern.MatchString(id) || !wsNamePattern.MatchString(agent) {
+		return fail(KindInvalidID, "not a workspace ID and an agent name", nil)
+	}
+	return s.changeWorkspaces(ctx, func(recs map[string]WorkspaceRecord) (bool, error) {
+		r, ok := recs[id]
+		if !ok {
+			return false, nil
+		}
+		_, a := r.FirstRequests[agent]
+		_, b := r.ShortJobs[agent]
+		if !a && !b {
+			return false, nil
+		}
+		drop := func(m map[string]string) map[string]string {
+			n := make(map[string]string, len(m))
+			for k, v := range m {
+				if k != agent {
+					n[k] = v
+				}
+			}
+			if len(n) == 0 {
+				return nil
+			}
+			return n
+		}
+		r.FirstRequests, r.ShortJobs = drop(r.FirstRequests), drop(r.ShortJobs)
+		recs[id] = r
+		return true, nil
+	})
+}
+
 // validOptionSet accepts a sorted list of distinct canonical option names within the bounds.
 func validOptionSet(opts []string) error {
 	if len(opts) > maxWorkspaceOptions {

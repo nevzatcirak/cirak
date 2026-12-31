@@ -81,7 +81,7 @@ func workspacesServiceFromEnv(env func(string) string, rt *workspaceRuntime) *wo
 	svc := &workspacesService{actor: actor, audit: slogWorkspacesAudit, userGate: prodWorkspacesGate(env, os.Geteuid(), prodProcNet, containerPID)}
 	svc.template = registryTemplate(rt.Registry().Get)
 	if dir := rt.artifactDir; dir != "" {
-		svc.deleteArchive = func(id string) error { return archives.Delete(dir, id) }
+		svc.deleteArchive = func(id string) error { return archives.Delete(dir, id) } // the hook below forgets what the record kept of the agent (HOME-WORDS), for the button and the age rule alike
 		svc.setKeepDays = func(days int) error { return archives.WritePolicy(dir, days) }
 	}
 	return svc

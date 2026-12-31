@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/nevzatcirak/cirak/internal/archives"
 	"time"
 
 	"context"
@@ -109,5 +110,21 @@ func TestTheRowOfAnAgentCarriesItsFirstRequestFromTheRecord(t *testing.T) {
 	rows = r.e.projectWorkspaces(ctx, "api", func(workspace.ID, string) bool { return false })
 	if got := rows[0].Agents[0].FirstRequest; got != "Test the sign-in page" {
 		t.Fatalf("FirstRequest = %q", got)
+	}
+}
+
+// HOME-WORDS: the archive deleted tells the store to forget its agent; another agent's first request stays
+func TestDeletingAnAgentsArchiveForgetsItsFirstRequestOnly(t *testing.T) {
+	st := k8sSeedStore(t)
+	ctx := context.Background()
+	for _, a := range []string{"popper", "kindi"} {
+		if _, err := st.RecordFirstRequest(ctx, k8sWS, a, "job of "+a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forgetAfterArchiveDelete(st)(archives.Archive{ID: "abcdef012345", Workspace: k8sWS, Agent: "popper"})
+	recs, _ := st.WorkspaceRecords()
+	if got := recs[0].FirstRequests; len(got) != 1 || got["kindi"] == "" {
+		t.Fatalf("after: %v", got)
 	}
 }
