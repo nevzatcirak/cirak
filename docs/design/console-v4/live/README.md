@@ -27,3 +27,4 @@ On Home the other end of the line is the count in the middle; on the agent's own
 - Reduced motion: one still shape in the middle of the line, no ring turning.
 - Shown: the kind of the step and at most a file's base name. Never code, a command's text, an address, a prompt or a tool's output.
 - Names and icons never sit on a line: the name of a face or station in the upper part is above it.
+- Under every name on the Home map stands the agent's job in one or two words ("Login", "Tests"), 18 characters at most. Whoever gives the job gives the short word too; without one it is the workspace's name, and with neither the line is absent. It is never cut out of the middle of a sentence.
