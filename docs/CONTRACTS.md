@@ -111,7 +111,7 @@ from Go structs in `internal/mcp/tools.go` and existing execution/native DTOs.
 
 **`wait_execution` (ADR-034 S1, D53).** A bounded, read-only long-poll over the in-memory execution record of an OpenCode execution. It returns
 the `Execution` status object (never messages, parts, prompt or output text) and `wait.reason`: `terminal` (completed, failed or interrupted),
-`attention` (with `wait.attention` one of `permission`, `stall`, `unresolved`, `unknown`; only for `until=attention`, the default) or `timeout`
+`attention` (with `wait.attention` one of `permission`, `stall`, `unresolved`, `unknown`, or `tool_long`, a remark said once per tool that has run past `tool_long_s` and never a stall (#2776); only for `until=attention`, the default) or `timeout`
 (the current snapshot, never a fabricated completion). `timeout_s` is capped at 25 s on the server because the Bridge's HTTP write deadline is 30 s;
 the clock starts when the tool call starts (after the request body is read), so the per-session authorization before the wait is spent from the same budget. The handler
 moves the connection's write deadline, after the body is read, to that moment plus `MaxWait` and a 5 s margin (`http.NewResponseController`), so a body that arrives late cannot cut the response
@@ -768,7 +768,8 @@ guard, never triggers Abort, a resubmission or a new idempotency key, and
 | `liveness.cause_hint` | One closed word: `network`, `rate_limit`, `auth`, `server` or `unknown`. From the structured source (`action.reason`, an `APIError` status code, `ProviderAuthError` or a `retry` part) or the D32 Q5 bounded-text fallback; never the raw text |
 | `liveness.cause_source` | `structured` (a structured field, even when it maps to `unknown`), `bounded_text` (only from the closed pattern set) or `none`. The matched text is never authority, never exported and never in audit |
 | `liveness.tool` | ADR-017 A2 S2: `{tool_name, running_since}` of the oldest live running tool of the newest correlated assistant. Present only for a `busy` execution or a wedged `retry` with a live running part; absent for a stale part (an `absent` status, or a later completed/error part for the same call). `tool_name` is untrusted display data, at most 64 bytes of `[A-Za-z0-9._-]` or `other`; `running_since` is the native `state.time.start` (OpenCode) or the Bridge receive time of the `tool_use` (Claude), never after `observed_at` |
-| `liveness.explanation` | `TOOL_RUNNING_LONG` only: the `tool` object has run at or after `tool_long_s` (default 600 s) on a `busy` execution or a wedged retry. It is an explanation, not a `stall_reason`: it never sets `stall_suspected`, never suppresses A1's `NO_PROGRESS`, and is suppressed with the stall reason by a pending permission |
+| `liveness.explanation` | `TOOL_RUNNING_LONG` only: the `tool` object has run at or after `tool_long_s` (default 600 s) on a `busy` execution or a wedged retry. It is an explanation, not a `stall_reason`: it never sets `stall_suspected` and is suppressed with the stall reason by a pending permission. A running tool is not a stall (#2776, D224 (4)): a `busy` execution with a live `tool` is not marked `NO_PROGRESS` for silence, before or after `tool_long_s`, **but only while it can be believed (D231): when the run has been silent for more than three times `tool_long_s` (30 min by default) the mark is back**, and the note says both facts (`a command has been running for 34 min and nothing came since`); any later event of the run clears it (a wedged retry and nothing-running silence keep the mark) |
+| `liveness.note` | #2776: one plain sentence for a running `tool`, whole minutes only: `working: Bash, 4 min` before `tool_long_s`, `a command has been running for 12 min` (`a tool (Name) has been running for …` for another tool) from it on. A remark, never a stall; absent without a `tool` |
 | `liveness.progress_source` | ADR-017 A2 S4: `native` (OpenCode) or `bridge` (Claude receive clock) |
 | `liveness.thresholds` | ADR-017 A2 S3: `{no_progress_s, tool_long_s}`, the operator configuration actually applied (the monitor cap `liveness.monitor_max_s` of #993 is configuration only and is not echoed here). `no_progress_s` is 30–900 s (default 120); `tool_long_s` is 60–3600 s (default 600) and is capped at the Claude `RUN_MAX` when that adapter is on (D32 Q12). The values come from `CIRAK_LIVENESS_NO_PROGRESS_S` / `CIRAK_LIVENESS_TOOL_LONG_S` or the ADR-027 `liveness.no_progress_s` / `liveness.tool_long_s` file keys (the same effective value under the every-key env/file rule; there is no legacy twin). An absent value uses the default and a non-integer, negative or out-of-range value is a startup error naming the variable; `config check` refuses it too. The Claude `RUN_MAX` clamp (D32 Q12) can make the echoed `tool_long_s` lower than the 60 s floor when `CIRAK_CLAUDE_RUN_MAX` is below 60 s. Not a per-execution input |
 | `liveness.observed_at` | Bridge time of the probe that produced the object |
@@ -810,7 +811,9 @@ correlated `system/init` starts `native_status=busy` on the Bridge receive clock
 cause (`error_status` null or a present `no_response` → `network`); a later event
 clears it; a retry whose next is past with no progress beyond `no_progress_s` is
 `NO_PROGRESS`. An assistant `tool_use` (with its id) is the `tool` object
-(`running_since` = receive time) and never suppresses `NO_PROGRESS`; the matching
+(`running_since` = receive time); it joins the live tools of the run (a later
+assistant message does not end it, at most 64 are kept) and, while one is live, silence
+is not `NO_PROGRESS` until three times `tool_long_s` have passed with no event of the run (#2776, D231); the matching
 `tool_result` clears it; at `tool_long_s` the `TOOL_RUNNING_LONG` explanation
 appears. A stdout read error while the child is alive is the only Claude reader
 failure that counts toward `HARNESS_UNREACHABLE`; a decoder bound, an
