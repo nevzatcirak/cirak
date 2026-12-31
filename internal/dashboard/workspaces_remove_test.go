@@ -210,6 +210,9 @@ func TestARefusedRemovalShowsItsSentenceAndLeavesThePageAndTheButtonOffUntilType
 		{"over the bound", map[string]any{"status": 409, "body": `{"reason":"workspace_export_over_bound"}`}, "over its bound"},
 		{"busy", map[string]any{"status": 409, "body": `{"reason":"workspace_busy"}`}, "Nothing was removed"},
 		{"storage with a 503", map[string]any{"status": 503, "body": `{"error_code":"UPSTREAM_FAILURE","reason":"workspace_storage"}`}, "Try again"},
+		{"the export failed (FIX-OLD-REMOVE)", map[string]any{"status": 503, "body": `{"error_code":"UPSTREAM_FAILURE","reason":"export_failed"}`}, "No export could be made. Nothing was removed."},
+		{"the sessions did not archive", map[string]any{"status": 503, "body": `{"reason":"archive_failed"}`}, "Sessions did not archive. Nothing was removed."},
+		{"the record was not written", map[string]any{"status": 503, "body": `{"reason":"record_failed"}`}, "The record was not written. Nothing was removed."},
 		{"another closed word", map[string]any{"status": 409, "body": `{"reason":"workspace_export_unverified"}`}, "Not removed (409, workspace_export_unverified)."},
 		{"a word of another shape", map[string]any{"status": 500, "body": `{"reason":"<img src=x>"}`}, "Not removed (500)."},
 		{"no answer", map[string]any{"network": true}, "may still be running"},
@@ -273,5 +276,23 @@ func TestThePageSaysARemovalIsRunningOrWasGivenBack(t *testing.T) {
 	}
 	if body := wsGet(t, removeSrc(true), "/workspaces/"+wsB).Body.String(); strings.Contains(body, "did not finish") {
 		t.Error("a note with none to say")
+	}
+}
+
+// FIX-2761 (A's P3 in #2763): the three words of a failed removal's step are in the page script, whatever the host: the behaviour test above needs node and skips without it, so a
+// mutant that drops a word survived on a host without node. This one reads the embedded script and needs nothing. (The file is at its byte cap, D112: the test is in the test file.)
+func TestTheRemoveScriptHasTheSentenceOfEveryStepOfAFailedRemoval(t *testing.T) {
+	b, err := assets.ReadFile("assets/" + scriptWorkspaces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for word, sentence := range map[string]string{
+		"export_failed":  "No export could be made.",
+		"archive_failed": "Sessions did not archive.",
+		"record_failed":  "The record was not written.",
+	} {
+		if !strings.Contains(string(b), word+": '"+sentence+"'") {
+			t.Errorf("the script has no sentence for %s", word)
+		}
 	}
 }

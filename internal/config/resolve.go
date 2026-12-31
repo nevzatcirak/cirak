@@ -19,6 +19,7 @@ type Source string
 const (
 	FromFlag    Source = "flag"
 	FromEnv     Source = "environment"
+	FromOverlay Source = "overlay" // the console's own file (SETTINGS-S1, D202): between the environment and the operator's file
 	FromFile    Source = "config file"
 	FromDefault Source = "default"
 )
@@ -32,6 +33,9 @@ type Input struct {
 	File *File
 	// Flags holds the flag values by key path, in the environment form (a bool flag is "1").
 	Flags map[string]string
+	// Overlay is the parsed overlay file, nil when none is in use. It is the console's: the order is flag, environment, overlay, file, default (D202, DQ-SETTINGS-2), per key. It may
+	// carry only the keys of the closed list (CheckOverlay); Resolve refuses any other.
+	Overlay *File
 }
 
 // Result is the effective configuration.
@@ -59,13 +63,32 @@ func Resolve(in Input) (*Result, error) {
 	if env == nil {
 		env = func(string) string { return "" }
 	}
+	if err := CheckOverlay(in.Overlay); err != nil {
+		return nil, err
+	}
+	if in.Overlay != nil { // D202 DQ-SETTINGS-2: the operator's own list of keys the overlay may not carry, from the environment or his file
+		l := env("CIRAK_CONSOLE_LOCKED_KEYS")
+		if l == "" {
+			l = in.File.EnvForm("console.locked_keys")
+		}
+		if l != "" {
+			if err := CheckLocked(in.Overlay, strings.Split(l, ",")); err != nil {
+				return nil, err
+			}
+		}
+	}
 	values := make(map[string]string, len(Keys))
 	res := &Result{Source: make(map[string]Source, len(Keys))}
 	var conflicts []string
 	for _, k := range Keys {
 		ev := env(k.Env)
-		has := in.File.Has(k.Path)
-		fv := in.File.EnvForm(k.Path)
+		// the file the environment is compared with: the overlay when it carries the key (it is the winner of the two files), else the operator's file
+		file, fileName, fileSrc := in.File, "the config file", FromFile
+		if in.Overlay.Has(k.Path) {
+			file, fileName, fileSrc = in.Overlay, "the overlay", FromOverlay
+		}
+		has := file.Has(k.Path)
+		fv := file.EnvForm(k.Path)
 		flag, flagged := in.Flags[k.Path]
 		switch {
 		case flagged:
@@ -74,16 +97,16 @@ func Resolve(in Input) (*Result, error) {
 			switch {
 			case !k.Guarded:
 				values[k.Env], res.Source[k.Path] = ev, FromEnv
-			case sameValue(k, ev, in.File.Values[k.Path]):
+			case sameValue(k, ev, file.Values[k.Path]):
 				values[k.Env], res.Source[k.Path] = ev, FromEnv
-				res.Warnings = append(res.Warnings, fmt.Sprintf("config key %s is set in both %s and the config file with the same value; set it in one place", k.Path, k.Env))
+				res.Warnings = append(res.Warnings, fmt.Sprintf("config key %s is set in both %s and %s with the same value; set it in one place", k.Path, k.Env, fileName))
 			default:
-				conflicts = append(conflicts, fmt.Sprintf("config key %s: %s and the config file are both set with different values; set it in only one place", k.Path, k.Env))
+				conflicts = append(conflicts, fmt.Sprintf("config key %s: %s and %s are both set with different values; set it in only one place", k.Path, k.Env, fileName))
 			}
 		case ev != "":
 			values[k.Env], res.Source[k.Path] = ev, FromEnv
 		case has:
-			values[k.Env], res.Source[k.Path] = fv, FromFile
+			values[k.Env], res.Source[k.Path] = fv, fileSrc
 		default:
 			values[k.Env], res.Source[k.Path] = "", FromDefault
 		}
@@ -176,6 +199,25 @@ func equalLists(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// CheckOverlay refuses an overlay that carries a key the console may not change: not a key of the schema, or the key that is closed to the console. It names the key, never a value
+// (SETTINGS-S1: the overlay carries only the closed list of the code, so a hand-edited overlay cannot carry what the console may not).
+func CheckOverlay(o *File) error {
+	if o == nil {
+		return nil
+	}
+	var bad []string
+	for p := range o.Values {
+		if !ConsoleMayChange(p) {
+			bad = append(bad, p)
+		}
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	sort.Strings(bad)
+	return fmt.Errorf("the overlay carries a key the console may not change: %s", strings.Join(bad, ", "))
 }
 
 // Effective is one line of print-effective: the key, where it came from, and the value, except that a secret

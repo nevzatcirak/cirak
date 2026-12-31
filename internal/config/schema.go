@@ -107,6 +107,10 @@ var Keys = []Key{
 	{Path: "writer.admin_socket", Env: "CIRAK_ADMIN_SOCKET", Guarded: true, AbsPath: true},
 	{Path: "lifecycle.config_file", Env: "CIRAK_LIFECYCLE_CONFIG", Guarded: true, AbsPath: true},
 	{Path: "overlay.dir", Env: "CIRAK_OVERLAY_DIR", Guarded: true, AbsPath: true},
+	// SETTINGS-S1 (3/3, D202): the folder of the console's own settings file (the overlay), 0700, in the Bridge's state; absent means no overlay and the console may not change settings.
+	{Path: "settings.dir", Env: "CIRAK_SETTINGS_DIR", Guarded: true, AbsPath: true},
+	// D202 DQ-SETTINGS-2: keys of the operator's own that the overlay may not carry; only the operator's file or environment sets it.
+	{Path: "console.locked_keys", Env: "CIRAK_CONSOLE_LOCKED_KEYS", Kind: List, List: Comma, Guarded: true},
 	// ADR-038 W1 (section 6.6): the workspace provider. Absent means the host provider; docker needs the four others.
 	{Path: "workspace.provider", Env: "CIRAK_WORKSPACE_PROVIDER", Guarded: true, Default: "host"},
 	{Path: "workspace.templates_file", Env: "CIRAK_WORKSPACE_TEMPLATES_FILE", Guarded: true, AbsPath: true},
@@ -119,6 +123,11 @@ var Keys = []Key{
 	{Path: "workspace.docker.mode", Env: "CIRAK_WORKSPACE_DOCKER_MODE", Guarded: true, Default: "rootless"}, // DOCKER-1 DF-2 (ADR-038 A17 2.4): rootless, or filtered (the socket is a filter's)
 	{Path: "workspace.apps_dir", Env: "CIRAK_WORKSPACE_APPS_DIR", Guarded: true, AbsPath: true},
 	{Path: "workspace.egress_proxy_image", Env: "CIRAK_WORKSPACE_EGRESS_PROXY_IMAGE", Guarded: true}, // D106: the egress proxy's image, name@sha256:<64 hex> (public: not a secret)
+	// K8S-6 (ADR-038 A16): the kubernetes provider. The parts image (name@sha256:<64 hex>, public) is required with it; the API server and its token are the pod's service account, never a key.
+	{Path: "workspace.kubernetes.parts_image", Env: "CIRAK_WORKSPACE_KUBERNETES_PARTS_IMAGE", Guarded: true},
+	{Path: "workspace.kubernetes.parts_copy", Env: "CIRAK_WORKSPACE_KUBERNETES_PARTS_COPY", Kind: Bool, Guarded: true, Default: "0"},
+	{Path: "workspace.kubernetes.storage_class", Env: "CIRAK_WORKSPACE_KUBERNETES_STORAGE_CLASS", Guarded: true},
+	{Path: "workspace.kubernetes.runtime_class", Env: "CIRAK_WORKSPACE_KUBERNETES_RUNTIME_CLASS", Guarded: true},
 	// ADR-022 A1 WP1 (D117): the template of a workspace that Chat binds to a cloned project. Unset in the product: Chat then opens only projects that are already bound.
 	{Path: "workspace.default_template", Env: "CIRAK_WORKSPACE_DEFAULT_TEMPLATE", Guarded: true},
 	// ADR-038 A1 CS2: lets the editor of a workspace be reached (code-server started on the first connection, reached through the wrapper's relay exec). Off by default.

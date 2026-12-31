@@ -335,3 +335,31 @@ func TestACleanerWhoseCreateFailedIsNeverStoppedOrDeleted(t *testing.T) {
 		}
 	}
 }
+
+// FIX-OLD-REMOVE (#2760): a workspace made before the download cache has no `cache` directory; its delete, also the part the workspace's own uid finishes, goes to the end and the record.
+func TestTheDeleteOfAWorkspaceMadeBeforeTheCacheGoesToTheEndAndTheCleanerIsNotAskedForIt(t *testing.T) {
+	for _, bridgeFails := range []bool{false, true} {
+		d := newDelRig(t, true, 0)
+		d.p.cfg.AppsDir = "/srv/cirak-apps"
+		dir := filepath.Join(d.p.cfg.StateDir, string(wsA))
+		delete(d.fs.files, filepath.Join(dir, CacheDirName))
+		seen := &cleanSeen{}
+		d.d.Clean = seen.hook(0)
+		if bridgeFails {
+			d.fs.removeErr, d.fs.removeOnce = os.ErrPermission, true
+		}
+		if err := d.p.Delete(context.Background(), wsA, d.rcpt); err != nil {
+			t.Fatalf("bridge fails %v: %v", bridgeFails, err)
+		}
+		if d.st.recs[wsA].Status != workspace.StatusDeleted {
+			t.Errorf("bridge fails %v: record %s", bridgeFails, d.st.recs[wsA].Status)
+		}
+		for _, m := range seen.mounts {
+			for tg := range m {
+				if strings.HasSuffix(tg, "/"+CacheDirName) {
+					t.Errorf("the cleaner was given the cache that is not there: %s", tg)
+				}
+			}
+		}
+	}
+}

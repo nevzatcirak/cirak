@@ -36,6 +36,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "config" {
 		os.Exit(runConfig(os.Args[2:], os.Getenv, os.Environ(), os.Geteuid(), os.Stdout, os.Stderr))
 	}
+	// CLONE-KEY (D210): git's credential helper for the key for reading private projects; it reads no configuration and no environment, only its own arguments and what git writes to it.
+	if len(os.Args) > 1 && os.Args[1] == "clone-credential" {
+		os.Exit(runCloneCredential(os.Args[2:], os.Stdin, os.Stdout, time.Now()))
+	}
 	// DOCKER-1 (ADR-038 A17): the filter in front of the daemon's socket; it reads no configuration and no environment.
 	if len(os.Args) > 1 && os.Args[1] == "docker-filter" {
 		os.Exit(runDockerFilter(os.Args[2:], os.Stdout, os.Stderr))
@@ -154,6 +158,9 @@ func main() {
 	}
 	for _, w := range cfgLoaded.warnings {
 		log.Print(w)
+	}
+	if vs := cfgLoaded.floorViolations(processHome); len(vs) > 0 { // SETTINGS-S1, D200 (8): a folder given to agents that holds Cirak's own keys, settings or state, or the system's, is a refused start
+		log.Fatalf("config floor (D200 (8)): %s; run `cirak config check` to see them all", vs[0])
 	}
 	if u := cfgLoaded.res.SortedUnresolved(); len(u) > 0 {
 		log.Fatalf("config key %s names a systemd credential but CREDENTIALS_DIRECTORY is not set: start under systemd with LoadCredential=", u[0])
@@ -356,7 +363,7 @@ func main() {
 		log.Fatal(err)
 	}
 	// ADR-033 S5: the dedicated projects socket for the console's two POST templates; inert unless console.projects_socket is set.
-	psock, err := openProjectsSocketPublish(env, pw, cfg.readOnly, projectLimitsCheck(wsrt), limitsApplier(wsrt), publishAdmin(env, pw))
+	psock, err := openProjectsSocketRemove(env, pw, cfg.readOnly, projectLimitsCheck(wsrt), limitsApplier(wsrt), publishAdmin(env, pw), projectRemover(env, pw, wsrt))
 	if err != nil {
 		log.Fatal(err)
 	}

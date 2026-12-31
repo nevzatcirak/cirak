@@ -4,8 +4,6 @@ import (
 	"html/template"
 	"strings"
 	"time"
-
-	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // PUB-3 part 2 (ADR-022 A3 section 14): the "Publishing" card of the console. On the list of projects: whether publishing is on, the write-only form of the token (with its expiry) and the
@@ -23,6 +21,15 @@ type PublishPage struct {
 	TokenNotRegular bool // a link, a directory or another kind of file is where the token file is: only removing it on the host helps
 	TokenUnusable   bool // the file is there but the Bridge will not use it (its owner, mode or a link): saving the token again writes it afresh
 	Problem         bool // the state could not be read: the card says so and offers no switch
+}
+
+// ReadKeyPage (CLONE-KEY, D210) is what the console tells of the key for reading private projects; nil where this Bridge cannot take one. It carries no value, only the state.
+type ReadKeyPage struct {
+	Set      bool
+	Expires  string // YYYY-MM-DD, "" when none is recorded
+	Expired  bool
+	Unusable bool // a file is there but the Bridge will not use it: setting it again writes it afresh
+	FormOn   bool // the form's POST can work: the projects socket is on and this process writes the registry
 }
 
 // ProjectPublish is one project's publishing state; nil on a Bridge without publishing.
@@ -43,22 +50,14 @@ type PublishedRow struct {
 	Pending                      bool
 }
 
-// The long texts (what publishing is, the token, the guard, the forget and public sentences) are in the catalogue: pub.intro, pub.token.intro, pub.guard. The one-project card (inside the
-// project page, LANG-2b's) still carries the English sentences below until its page is converted.
 const (
-	pubSaidText   = "Publishing lets Chat publish an agent's branch to the project's own GitHub repository, as a branch the Bridge names itself (type/cirak-workspace, as type/cirak-workspace-agent when the workspace has several agents), and open a draft pull request for it when Chat asks; never main, never by force, and the merge stays yours. A pushed branch runs the repository's CI before a person has read it: a repository whose CI holds secrets needs an environment with required reviewers at GitHub first. A public repository needs its own explicit yes, project by project."
+	pubSaidText = "Publishing lets Chat publish an agent's branch to the project's own GitHub repository, as a branch the Bridge names itself (<type>/cirak-<workspace>, as <type>/cirak-<workspace>-<agent> when the workspace has several agents), and open a draft pull request for it when Chat asks; never main, never by force, and the merge stays yours. " +
+		"A pushed branch runs the repository's CI before a person has read it: a repository whose CI holds secrets needs an environment with required reviewers at GitHub first. A public repository needs its own explicit yes, project by project."
+	pubGuardText = "A program that runs agents may run as the same user as this Bridge, and then it can read the token file. Switching on is allowed only when BOTH of these are true. The Bridge cannot check either of them. " +
+		"An agent that reads the token can still write the other branches of that one repository."
 	pubForgetText = "Forget this branch: the Bridge stops calling the branch its own. The branch on GitHub is not touched; delete it at GitHub yourself if you mean to publish under that name again, or the Bridge refuses the name."
 	pubPublicText = "This repository is public, or I do not know: publish to it anyway. (A branch is read by everyone the moment it is pushed.)"
 )
-
-type pubListView struct {
-	Intro, TokenIntro, GuardText string
-	StateText, TokenText         string
-	On, SameUser, ShowGuard      bool
-	TokenSet                     bool
-	FormOn                       bool
-	Problem                      bool
-}
 
 type pubOneView struct {
 	Intro, ForgetText, PublicText string
@@ -76,37 +75,6 @@ type pubRowView struct {
 	WhenISO                        string // RFC 3339 when the record's time is one: the reader's own zone is written by dashboard-time.js
 	Branch                         string
 	Pending                        bool
-}
-
-func pubListViewOf(l i18n.Lang, p *PublishPage, formOn bool) *pubListView {
-	if p == nil {
-		return nil
-	}
-	v := &pubListView{Intro: l.T("pub.intro"), TokenIntro: l.T("pub.token.intro"), GuardText: l.T("pub.guard"), On: p.OperatorOn, SameUser: p.SameUser, TokenSet: p.TokenSet, FormOn: formOn && !p.Problem, Problem: p.Problem}
-	v.ShowGuard = p.SameUser && !p.OperatorOn
-	switch {
-	case p.Problem:
-		v.StateText = l.T("pub.state.problem")
-	case p.OperatorOn:
-		v.StateText = l.T("pub.state.on")
-	default:
-		v.StateText = l.T("pub.state.off")
-	}
-	switch {
-	case p.TokenNotRegular:
-		v.TokenText = l.T("pub.tok.notregular")
-	case p.TokenUnusable:
-		v.TokenText = l.T("pub.tok.unusable")
-	case p.TokenSet && p.TokenExpired:
-		v.TokenText = l.T("pub.tok.expired", capText(p.TokenExpires, 10))
-	case p.TokenSet && p.TokenExpires != "":
-		v.TokenText = l.T("pub.tok.until", capText(p.TokenExpires, 10))
-	case p.TokenSet:
-		v.TokenText = l.T("pub.tok.noexpiry")
-	default:
-		v.TokenText = l.T("pub.tok.none")
-	}
-	return v
 }
 
 func pubOneViewOf(project string, p *ProjectPublish, op *PublishPage, formOn bool) *pubOneView {
@@ -171,35 +139,6 @@ func init() {
 
 // pubTemplates is parsed into the page template: "pubListCard" and "pubOneCard".
 var pubTemplates = strings.Join([]string{
-	`{{define "pubListCard"}}{{with .Pub}}<div class="card" id="pub-card">
-<h2>{{t $.Lang "pub.h"}}</h2>
-<p id="pub-state">{{.StateText}}</p>
-<p id="pub-token-state">{{.TokenText}}</p>
-<details class="rest"><summary>{{t $.Lang "pub.how"}}</summary><p class="label">{{.Intro}}</p></details>
-{{if .FormOn}}<form id="pub-token-form" class="pform" action="/publish/token" method="post">
-<fieldset>
-<legend>{{t $.Lang "pub.token.legend"}}</legend>
-<details class="rest"><summary>{{t $.Lang "pub.token.label"}}</summary><p class="label">{{.TokenIntro}}</p></details>
-<div class="field"><label for="pub-token">{{t $.Lang "pub.token.label"}}</label><input id="pub-token" name="value" type="password" autocomplete="off" spellcheck="false" class="input"></div>
-<div class="field"><label for="pub-expires">{{t $.Lang "pub.expires.label"}}</label><input id="pub-expires" name="expires" type="text" inputmode="numeric" placeholder="2027-01-31" autocomplete="off" class="input"></div>
-<p><button class="btn btn--primary" type="submit" id="pub-token-go" hidden>{{t $.Lang "pub.token.save"}}</button>{{if .TokenSet}} <button class="btn" type="button" id="pub-token-clear" hidden>{{t $.Lang "pub.token.clear"}}</button>{{end}}</p>
-</fieldset>
-</form>
-<form id="pub-op-form" class="pform" action="/publish/switch" method="post" data-on="{{if .On}}1{{else}}0{{end}}">
-<fieldset>
-<legend>{{if .On}}{{t $.Lang "pub.switch.on"}}{{else}}{{t $.Lang "pub.switch.off"}}{{end}}</legend>
-{{if .ShowGuard}}<p class="label">{{.GuardText}}</p>
-<div class="field"><label><input id="pub-one-repo" type="checkbox"> {{t $.Lang "pub.guard.one"}}</label></div>
-<div class="field"><label><input id="pub-ruleset" type="checkbox"> {{t $.Lang "pub.guard.ruleset"}}</label></div>
-{{end}}<p><button class="btn btn--primary" type="submit" id="pub-op-go" hidden>{{if .On}}{{t $.Lang "pub.go.off"}}{{else}}{{t $.Lang "pub.go.on"}}{{end}}</button></p>
-</fieldset>
-</form>
-<p class="label" id="pub-result" role="status" aria-live="polite"></p>
-<noscript><p class="label">{{t $.Lang "pub.noscript"}}</p></noscript>
-{{else}}<p class="label">{{if .Problem}}{{t $.Lang "pub.nochange.problem"}}{{else}}{{t $.Lang "pub.nochange.off"}}{{end}}</p>
-{{end}}</div>
-{{else}}<div class="card"><h2>{{t $.Lang "pub.h"}}</h2><p class="label">{{t $.Lang "pub.notenabled"}}</p></div>
-{{end}}{{end}}`,
 	`{{define "pubMergeCard"}}{{with .Merge}}<h3 id="pub-merge-h">Merging pull requests from Chat</h3>
 <p class="label">{{.Setting}}</p>
 {{if .Pending}}<ul class="needs" aria-label="Requests that wait for your yes">

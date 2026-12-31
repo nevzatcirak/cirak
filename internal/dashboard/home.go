@@ -61,6 +61,10 @@ type homeView struct {
 	Last       []homeAgent // the three that finished last, any day: what each did, and its day
 	Say        string
 	Ready      []homeAgent // at most three agents that are not in Last: project and workspace, and Asleep
+	// ReadyMore is how many more agents are ready than Ready lists.
+	ReadyMore int
+	// ReadyMoreText is that count in the page's language ("2 more are ready."), "" when there is none.
+	ReadyMoreText string
 }
 
 // StatusWarn says the server's line is not the plain "Server fine": its square is yellow.
@@ -162,7 +166,7 @@ func (d *dash) homeAgents(l i18n.Lang, m ProjectPagesModel, now time.Time) (work
 				v.FaceSrc, v.Letter = agentFace(a.Name)
 				v.Quiet = cleanJobTitle(a.Title)
 				if v.Quiet == "" {
-					v.Quiet = crafts.Gloss(a.Name)
+					v.Quiet = kindWord(a.Name)
 				}
 				switch {
 				case a.Running:
@@ -220,7 +224,10 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) 
 			h.Working, h.Finished = d.homeAgents(l, m, now)
 			if len(needs) == 0 && !homeHasMerge(m, now) {
 				var agents int
-				h.Last, h.Ready, agents = d.homeQuiet(l, m, now)
+				h.Last, h.Ready, h.ReadyMore, agents = d.homeQuiet(l, m, now)
+				if h.ReadyMore > 0 {
+					h.ReadyMoreText = l.T("home.ready.more", h.ReadyMore)
+				}
 				h.Quiet = true
 				h.Say = homeSay(l, m)
 				h.Status, h.StatusFine = d.homeStatus(ctx, agents)
@@ -279,7 +286,7 @@ func homeHasMerge(m ProjectPagesModel, now time.Time) bool {
 
 // homeQuiet is what Home shows when nothing waits (F-Home): the three agents that finished last on any day, each with what it did and its day; then at most three that are there, do not work and
 // are not among those, each with its project and workspace and "Asleep"; and how many agents are there that do not work. No agent comes twice.
-func (d *dash) homeQuiet(l i18n.Lang, m ProjectPagesModel, now time.Time) (last, ready []homeAgent, agents int) {
+func (d *dash) homeQuiet(l i18n.Lang, m ProjectPagesModel, now time.Time) (last, ready []homeAgent, more, agents int) {
 	type dated struct {
 		a homeAgent
 		t time.Time
@@ -296,7 +303,7 @@ func (d *dash) homeQuiet(l i18n.Lang, m ProjectPagesModel, now time.Time) (last,
 					continue
 				}
 				agents++
-				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Quiet: agentDid(a)}
+				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Quiet: d.agentDid(a)}
 				v.FaceSrc, v.Letter = agentFace(a.Name)
 				if !a.LastRun.IsZero() {
 					ev := v
@@ -321,29 +328,53 @@ func (d *dash) homeQuiet(l i18n.Lang, m ProjectPagesModel, now time.Time) (last,
 		shown[x.a.Href] = true
 	}
 	for _, v := range rest {
+		if shown[v.Href] {
+			continue
+		}
 		if len(ready) == maxHomeEarlier {
-			break
+			more++
+			continue
 		}
-		if !shown[v.Href] {
-			ready = append(ready, v)
-		}
+		ready = append(ready, v)
 	}
-	return last, ready, agents
+	return last, ready, more, agents
 }
 
-// agentDid is what an agent did, in a few words, for the second line of a row: the first line of its last answer (read from the host for a stopped workspace), else its job from Chat; "" when neither is known.
-func agentDid(a ProjectAgentRow) string {
+// agentDid is what an agent did, in a few words, for the second line of a row: the first sentence of its last answer (read from the host for a stopped workspace), else its job from Chat;
+// "" when neither is known. The answer goes through the same cleaning and redaction as the agent's own page (control characters and overrides out, secret-looking values and the operator's extra words hidden)
+// BEFORE the sentence is cut, so a secret cannot be cut in two and slip through.
+func (d *dash) agentDid(a ProjectAgentRow) string {
 	if a.Last != nil {
-		for _, l := range strings.Split(a.Last.Answer, "\n") {
+		t, _ := d.transcriptText(a.Last.Answer, 4*agentAnswerRunes)
+		for _, l := range strings.Split(t, "\n") {
 			if l = strings.TrimLeft(strings.TrimSpace(l), "#*->` "); l != "" {
-				if i := strings.Index(l, ". "); i > 0 {
-					l = l[:i+1] // the first sentence
-				}
-				return capText(l, 80)
+				return capText(firstSentence(l), 80)
 			}
 		}
 	}
-	return cleanJobTitle(a.Title)
+	if t := cleanJobTitle(a.Title); t != "" {
+		return t
+	}
+	return kindWord(a.Name)
+}
+
+// abbreviations end in a full stop without ending a sentence.
+var abbreviations = map[string]bool{"e.g.": true, "i.e.": true, "etc.": true, "vs.": true, "cf.": true, "approx.": true}
+
+// firstSentence is l up to its first full stop followed by a space, not counting an abbreviation ("e.g. ").
+func firstSentence(l string) string {
+	for from := 0; ; {
+		i := strings.Index(l[from:], ". ")
+		if i < 0 {
+			return l
+		}
+		i += from
+		start := strings.LastIndexByte(l[:i], ' ') + 1
+		if !abbreviations[strings.ToLower(l[start:i+1])] {
+			return l[:i+1]
+		}
+		from = i + 2
+	}
 }
 
 // dayWord is the day of an event as a row says it: "Today", "Yesterday", else "28 Dec" (with the year when it is not this one), by the page's clock in UTC. The reader's own zone replaces it by script.
@@ -394,4 +425,13 @@ func (d *dash) homeStatus(ctx context.Context, agents int) (string, bool) {
 		return l.T("home.status.fine"), true
 	}
 	return l.N("home.status.agents", agents), true
+}
+
+// kindWord is an agent's kind of work as a second line ("Tests"), for an agent that has said nothing yet, so the rows are alike; "" for a name that is no craft.
+func kindWord(name string) string {
+	g := crafts.Gloss(name)
+	if g == "" {
+		return ""
+	}
+	return strings.ToUpper(g[:1]) + g[1:]
 }

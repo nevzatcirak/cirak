@@ -273,7 +273,7 @@ func TestS2NoProfilesIsSaidAndAppearanceSaysWhatApplies(t *testing.T) {
 // P3-2 of #2411: without publishing the page says so under its title, not nothing.
 func TestS2ThePublishingPageSaysWhenPublishingIsNotSetUp(t *testing.T) {
 	w, body := getProjects(t, projectModel(), "/settings/publishing") // projectModel has no Publish
-	if w.Code != 200 || !strings.Contains(body, `<h1 id="h-main">GitHub publishing</h1>`) || !strings.Contains(body, "Publishing is not switched on for this Bridge.") {
+	if w.Code != 200 || !strings.Contains(body, `<h1 id="h-main">GitHub</h1>`) || !strings.Contains(body, "Publishing is not switched on for this Bridge.") {
 		t.Errorf("%d: %s", w.Code, between(t, body, `<main`, `</main>`))
 	}
 }

@@ -19,7 +19,7 @@ on:
         required: true
         type: string
       runtime_image:
-        description: "the runtime base, name@sha256:<64 hex>"
+        description: "the runtime base, an ALPINE image (git is installed in it), name@sha256:<64 hex>"
         required: true
         type: string
 

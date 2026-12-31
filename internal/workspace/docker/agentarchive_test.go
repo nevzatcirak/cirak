@@ -460,3 +460,17 @@ func TestTheAgentCleanersBodyMountsTheWholeWorkDirectoryAndNamesTheAgent(t *test
 		t.Errorf("mounts %v, want %v", got, want)
 	}
 }
+
+// FIX-OLD-REMOVE (#2760): the removal of one agent of a workspace made before the cache goes on without a `cache` directory; a cache that is there and is a link still refuses.
+func TestTheRemovalOfAnAgentNeedsNoCacheDirectoryButARefusedOneStaysRefused(t *testing.T) {
+	g := newAgentRemoveRig(t, 0, nil)
+	delete(g.fs.files, g.root+"/"+CacheDirName)
+	if err := g.remove(); err != nil {
+		t.Errorf("no cache: %v", err)
+	}
+	g = newAgentRemoveRig(t, 0, nil)
+	g.fs.files[g.root+"/"+CacheDirName] = FileInfo{Mode: os.ModeSymlink | 0o777, UID: g.p.cfg.BridgeUID}
+	if err := g.remove(); agentReason(err) != workspace.ReasonOwnership {
+		t.Errorf("a link as cache: %v", err)
+	}
+}

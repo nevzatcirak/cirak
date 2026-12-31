@@ -196,7 +196,7 @@ func TestWaitExecutionIsNotAMutatingTool(t *testing.T) {
 	}
 }
 
-// wait_execution is OpenCode-only in S1: a claudecode: execution is refused at once (a Claude run has its own runner, outside the Manager's wake channel).
+// An adapter that cannot say when a run has ended (no Wait) still refuses wait_execution for a claudecode: execution at once; claudewire.Harness can (CHAT-TRUTH #2750).
 func TestWaitExecutionRefusesAClaudeExecutionAtOnce(t *testing.T) {
 	c, _, bridge, _ := integration(t, false)
 	enableClaude(t, bridge)

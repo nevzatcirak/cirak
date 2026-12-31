@@ -76,10 +76,11 @@ func FromAccept(h string) Lang {
 		if i := strings.Index(tag, ";"); i >= 0 {
 			params := tag[i+1:]
 			tag = strings.TrimSpace(tag[:i])
-			q = 0
+			// RFC 9110: a tag without a q parameter has q=1, whatever other parameters it carries (`tr;level=1`); a q that is not a number from 0 to 1 is no preference at all.
 			for _, p := range strings.Split(params, ";") {
 				p = strings.TrimSpace(p)
 				if v, ok := strings.CutPrefix(p, "q="); ok {
+					q = 0
 					if f, err := strconv.ParseFloat(v, 64); err == nil && f >= 0 && f <= 1 {
 						q = f
 					}

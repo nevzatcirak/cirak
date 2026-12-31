@@ -242,7 +242,13 @@ func (h *Harness) Version() string { return h.ex.Version() }
 
 // Send admits one execution (ADR-010 semantics over the Executor).
 func (h *Harness) Send(ctx context.Context, session, prompt, key, principal, model string) (execution.Execution, bool, error) {
-	return h.ex.Send(ctx, runner.Request{Session: session, Prompt: prompt, Key: key, Principal: principal, Owner: owner.Stored(owner.OwnerOf(principal)), Model: model})
+	jl := claudecode.JobLimitsFrom(ctx)
+	return h.ex.Send(ctx, runner.Request{Session: session, Prompt: prompt, Key: key, Principal: principal, Owner: owner.Stored(owner.OwnerOf(principal)), Model: model, MaxTurns: jl.MaxTurns, MaxMinutes: jl.MaxMinutes})
+}
+
+// RunLimits is mcp.ClaudeLimitsSource: the limits of a session with these rights ("work": a run that works in a workspace; anything else: a read-only question).
+func (h *Harness) RunLimits(rights string) (turns, minutes int) {
+	return h.ex.RunLimits(rights == "work")
 }
 
 // Model is the configured single model; the MCP layer uses it as the effective value when no
@@ -279,6 +285,11 @@ func (h *Harness) RemoveSession(a claudecode.Admitted, onUnlink func(string)) (c
 
 // Get is get_execution_status.
 func (h *Harness) Get(id string) (execution.Execution, error) { return h.ex.Get(id) }
+
+// Wait blocks until the run of an execution has ended (its child was reaped) or ctx is done, and returns the snapshot (CHAT-TRUTH #2750: the end of a Claude Code run wakes wait_execution, no polling).
+func (h *Harness) Wait(ctx context.Context, id string) (execution.Execution, error) {
+	return h.ex.Wait(ctx, id)
+}
 
 // Interrupt is interrupt_execution (reason user).
 func (h *Harness) Interrupt(id string) (execution.Execution, error) { return h.ex.Interrupt(id) }

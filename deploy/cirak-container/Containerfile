@@ -10,7 +10,7 @@
 # Build (the context is empty, see .dockerignore; every base is given by the operator and pinned by digest, none is defaulted here):
 #   docker build -f Containerfile \
 #     --build-arg FETCH_IMAGE=<image with curl, tar, grep, sha256sum and cosign 3 or later>@sha256:<64 hex> \
-#     --build-arg RUNTIME_IMAGE=<minimal image>@sha256:<64 hex> \
+#     --build-arg RUNTIME_IMAGE=<an Alpine image: git is installed in it>@sha256:<64 hex> \
 #     --build-arg CIRAK_VERSION=<release tag, for example v0.3.0> -t cirak-experimental .
 
 ARG FETCH_IMAGE
@@ -42,13 +42,22 @@ RUN set -eu; \
     tar -xzf "${archive}" cirak; \
     test -f cirak; test ! -L cirak; \
     chmod 0555 cirak; \
-    mkdir /skel /skel/cirak /skel/filter /skel/config
+    mkdir /skel /skel/cirak /skel/filter /skel/config /skel/token /skel/console-run /skel/console-state
 
 FROM ${RUNTIME_IMAGE}
 ARG CIRAK_VERSION
 LABEL org.opencontainers.image.title="cirak" org.opencontainers.image.source="https://github.com/nevzatcirak/cirak" org.opencontainers.image.version="${CIRAK_VERSION}"
 # the image says it is a container: `cirak upgrade` then says what to do instead of replacing a binary of a read-only image (DOCKER-4, ADR-038 A17 7)
 ENV CIRAK_IN_CONTAINER=1
+# DOCKER-6 (the clone): the Bridge runs `git clone` and the seed's git in its own container (a closed environment, an argv of its own, no shell word, no credential in it), so the image has git. The runtime base
+# is an ALPINE image (pinned by digest as always) and git is installed from its own repositories at build time, after `apk upgrade`: a build takes what Alpine ships that day, and the way to update is to
+# build the image again. The step stops with a plain word when the base is not Alpine. git-remote-https (the clone of a public repository) must be there, or the build stops.
+RUN set -eu; \
+    test -x /sbin/apk || { echo "RUNTIME_IMAGE must be an Alpine image (it is where git comes from): there is no apk in it" >&2; exit 1; }; \
+    apk upgrade --no-cache; \
+    apk add --no-cache git; \
+    git --version; \
+    test -x /usr/libexec/git-core/git-remote-https
 COPY --from=fetch --chmod=0555 /dl/cirak /usr/local/bin/cirak
 # a named volume on a path that is absent from the image is created root-owned, so the numeric user could not write the state volume: the directory exists, owned by that user
 COPY --from=fetch --chown=65532:65532 /skel/cirak /var/lib/cirak
@@ -56,6 +65,12 @@ COPY --from=fetch --chown=65532:65532 /skel/cirak /var/lib/cirak
 # (65533: another uid than the Bridge's, as ADR-038 A17 2.4 needs) and is not writable by anybody else, so that a volume made on first use starts with these owners
 COPY --from=fetch --chown=65532:65532 /skel/config /etc/cirak
 COPY --from=fetch --chown=65533:65533 --chmod=0750 /skel/filter /run/cirak-filter
+# DOCKER-6 (the console in the container): the directory the Bridge and the console share their sockets in is the Bridge's user's and 0700 (the Bridge refuses any other), and the console's own state
+# (the password sign-in's directory is made inside it by the first start) belongs to the same user; a named volume made on first use starts with these owners
+COPY --from=fetch --chown=65532:65532 --chmod=0700 /skel/console-run /run/cirak-console
+# FIX-DOCKER6 (R-DOCKER6-D P2-1): the connector token's file is in a volume of its own (/etc/cirak-token), mounted only into the first start and the Bridge, never into the console
+COPY --from=fetch --chown=65532:65532 --chmod=0700 /skel/token /etc/cirak-token
+COPY --from=fetch --chown=65532:65532 /skel/console-state /var/lib/cirak-console
 # a numeric non-root user and group: no passwd entry is needed, and root is never the user. Nothing else is installed; no secret, config or state is in the image.
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/cirak"]
