@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"github.com/nevzatcirak/cirak/internal/i18n"
 )
 
 // PHONE-BAR (D236): the number of what waits for the person stands on Home's icon in the bar of a phone, on every page. Counting it needs the session list, which no page but Home reads, so it
@@ -105,7 +107,7 @@ func (d *dash) refreshWaits(ctx context.Context, done chan struct{}) {
 	if d.projects != nil {
 		var pm ProjectPagesModel
 		if pm, merr = d.projects.ProjectPages(ctx); merr == nil {
-			_, m = homeMerges(pm, d.now())
+			_, m = homeMerges(i18n.EN, pm, d.now()) // the count only (LANG-2b gave homeMerges the page's language)
 		}
 	}
 	c := &d.waits

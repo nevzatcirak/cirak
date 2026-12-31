@@ -62,3 +62,27 @@ func TestTheConvertedPagesStandInTheFrameInTurkish(t *testing.T) {
 		t.Errorf("/settings: the frame's menu is not Turkish")
 	}
 }
+
+// main's additions to the project page (MEMORY-GATE's default of agents at once, PROJECT-REMOVE's link and state) speak the page's language on LANG-2b's converted page.
+func TestMainsProjectPageAdditionsSpeakTurkish(t *testing.T) {
+	if got := projectStateText(i18n.TR, "removing"); got != "Kaldırılıyor" {
+		t.Errorf("removing: %q", got)
+	}
+	m := projectModel()
+	m.Rows[0].Limits[0] = ProjectLimit{Value: 2048, Ceiling: 8192}
+	m.Rows[0].Limits[4] = ProjectLimit{Value: 2, Ceiling: 16, MemoryDefault: 2}
+	h := NewHandlerOptions(NullSource{}, nil, Options{Projects: fakeProjectPages{m: m}})
+	req := httptest.NewRequest(http.MethodGet, "/projects/api", nil)
+	req.Header.Set(langHeader, "tr")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	b := w.Body.String()
+	for _, want := range []string{"2 GB bellek için varsayılan", `id="pl-runs-hint">Boş: çalışma alanının belleğinin her GB&#39;ı için bir ajan, en çok 4 (2 GB için 2).</p>`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("the Turkish project page lacks %q", want)
+		}
+	}
+	if strings.Contains(b, "the default for") || strings.Contains(b, "one agent per GB") {
+		t.Error("English is left on the Turkish project page")
+	}
+}
