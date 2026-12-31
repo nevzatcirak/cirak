@@ -48,8 +48,9 @@
       try { body = JSON.parse(res.text); } catch (e) { body = null; }
       if (res.ok) {
         var k = body && body.clone_kept === 'clone_kept_failed' ? KEPT : '';
-        var a = body && typeof body.archive === 'string' && STAMP.test(body.archive) ? ' Its copy is archived (' + body.archive + ').' : '';
-        out.textContent = 'The project is off the list.' + a + k;
+        var ar = d.getElementById('pr-arch');
+        if (ar && body && STAMP.test(body.archive)) { ar.hidden = false; }
+        out.textContent = 'The project is off the list.' + k;
         go.hidden = true;
         var back = d.getElementById('pr-back');
         if (back) { back.hidden = false; }

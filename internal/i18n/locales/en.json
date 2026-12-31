@@ -609,6 +609,7 @@
  "remove.cancel": "Cancel",
  "remove.noscript": "Removing needs the page script.",
  "remove.back": "Back to Projects",
+ "remove.inarch": "Its copy is in Archives",
  "date.dmy": "{0} {1} {2}",
  "ghp.pagetitle": "GitHub - Cirak",
  "ghp.h": "GitHub",

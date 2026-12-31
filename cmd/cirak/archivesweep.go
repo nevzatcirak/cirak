@@ -47,7 +47,7 @@ func archiveNotice(env func(string) string, now func() time.Time) func() []dashb
 		return nil
 	}
 	return func() []dashboard.DataNotice {
-		days, err := archives.ReadPolicy(dir)
+		days, also, err := archives.ReadPolicyFull(dir)
 		if err != nil || days == 0 {
 			return nil
 		}
@@ -55,14 +55,21 @@ func archiveNotice(env func(string) string, now func() time.Time) func() []dashb
 		if err != nil {
 			return nil
 		}
-		_, soon := archives.Due(all, days, now())
+		_, soon := archives.Due(archives.Covered(all, also), days, now())
 		if len(soon) == 0 {
 			return nil
 		}
-		what := "1 archived agent is"
-		if len(soon) > 1 {
-			what = fmt.Sprintf("%d archived agents are", len(soon))
+		label, one, many := "Archived agents", "1 archived agent is", "%d archived agents are"
+		for _, a := range soon {
+			if a.Kind != archives.KindAgent { // the person chose workspaces or projects too: they are told as archives
+				label, one, many = "Archives", "1 archive is", "%d archives are"
+				break
+			}
 		}
-		return []dashboard.DataNotice{{Label: "Archived agents", Level: "warn", Text: what + " deleted within a week, as you chose. Download what you want to keep from Archived agents (/archived)."}}
+		what := one
+		if len(soon) > 1 {
+			what = fmt.Sprintf(many, len(soon))
+		}
+		return []dashboard.DataNotice{{Label: label, Level: "warn", Text: what + " deleted within a week, as you chose. Download what you want to keep from Archives (/archived)."}}
 	}
 }
