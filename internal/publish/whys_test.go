@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 )
 
 // PUBLISH-WHY-EARLY (task #2775): Whys is every word the person's gate holds, run to its end, in the order a person can settle them; it is the gate that refuses (gate), so it cannot disagree with
@@ -135,5 +136,36 @@ func TestWhysAsksGitHubNeverWhileAnotherWordHoldsAndSaysTheGuard(t *testing.T) {
 	}
 	if e := r.pub.Ready(context.Background(), r.req()); e == nil || e.Word != WordCredentialExposed {
 		t.Errorf("a publication's first refusal is the guard, before the public yes: %v", e)
+	}
+}
+
+// FIX-2877-2 (my P2 of #2878): Whys asks the key the project uses (ForProject), as Ready and a publication do: a project that chose a key of its own and has none usable is told "no key", though the
+// common key is set.
+func TestWhysSaysNoKeyForAProjectThatChoseItsOwnAndHasNoneAndAgreesWithReady(t *testing.T) {
+	r, sw := ownRig(t)
+	ctx := context.Background()
+	words, _ := r.pub.Whys(ctx, r.req(), true)
+	if len(words) != 0 {
+		t.Fatalf("the common key is set and the project uses it: %v", words)
+	}
+	if err := sw.SetKeyChoice("proj", true, "op"); err != nil {
+		t.Fatal(err)
+	}
+	words, _ = r.pub.Whys(ctx, r.req(), true)
+	if fmt.Sprint(words) != fmt.Sprint([]string{WordNoCredential}) {
+		t.Fatalf("own key chosen, none set: %v", words)
+	}
+	if e := r.pub.Ready(ctx, r.req()); e == nil || e.Word != WordNoCredential {
+		t.Fatalf("Ready: %v", e)
+	}
+	exp := time.Now().AddDate(0, 1, 0).Format("2006-01-02")
+	if err := sw.SetProjectKey("proj", "org/repo", ownToken, exp, "op"); err != nil {
+		t.Fatal(err)
+	}
+	if words, _ = r.pub.Whys(ctx, r.req(), true); len(words) != 0 {
+		t.Errorf("own key set: %v", words)
+	}
+	if e := r.pub.Ready(ctx, r.req()); e != nil {
+		t.Errorf("Ready with the key: %v", e)
 	}
 }

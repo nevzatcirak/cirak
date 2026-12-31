@@ -2,8 +2,9 @@ package mcp
 
 import (
 	"context"
-	"regexp"
 	"strings"
+
+	"github.com/nevzatcirak/cirak/internal/projects"
 )
 
 // PUBLISH-WHY-EARLY (task #2775, D224 (3)): create_session, get_session's workspace and list_projects say, before any publish_branch, every word that stops publishing now, each with its one fixed
@@ -26,7 +27,14 @@ type PublishWhySource interface {
 // publishWhyWords are the only words a reason can carry: the person's and the credential's (the words of the publisher's gate).
 var publishWhyWords = map[string]bool{"publish_no_credential": true, "publish_off": true, "publish_project_off": true, "publish_public_repository": true, "publish_credential_exposed": true}
 
-var publishPagePattern = regexp.MustCompile(`^(/settings/publishing|/projects/[a-z][a-z0-9-]{0,63})$`)
+// publishPageOK: the settings page, or a project's page under a name the registry itself accepts (projects.ValidName: one rule, not a second pattern).
+func publishPageOK(p string) bool {
+	if p == "/settings/publishing" {
+		return true
+	}
+	n, ok := strings.CutPrefix(p, "/projects/")
+	return ok && projects.ValidName(n) == nil
+}
 
 const maxPublishSentence = 400
 
@@ -38,7 +46,7 @@ func cleanPublishReasons(in []PublishReason) []PublishReason {
 		if !publishWhyWords[r.Word] || seen[r.Word] || r.Sentence == "" || len(r.Sentence) > maxPublishSentence || strings.ContainsAny(r.Sentence, "\x00\r\n\t") {
 			continue
 		}
-		if r.Page != "" && !publishPagePattern.MatchString(r.Page) {
+		if r.Page != "" && !publishPageOK(r.Page) {
 			r.Page = ""
 		}
 		seen[r.Word] = true

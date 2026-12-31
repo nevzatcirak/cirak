@@ -45,7 +45,7 @@ const (
 
 // ConsoleTemplates lists the route templates the handler serves, in a fixed order.
 func ConsoleTemplates() []string {
-	return []string{routeRegister, routeOnboard, routeLimits, routePublishToken, routePublishSwitch, routePublishProj, routePublishForget, routePublishMerge, routeCloneKey, routeRemove}
+	return []string{routeRegister, routeOnboard, routeLimits, routePublishToken, routePublishSwitch, routePublishProj, routePublishForget, routePublishMerge, routeCloneKey, routeRemove, routePublishKey}
 }
 
 // ConsoleAudit is one audit record of the projects socket (ADR-033 section 2): event project_register or project_onboard, the operator login the gate
@@ -195,6 +195,9 @@ func match(p string) (matched, bool) {
 		if name, ok := strings.CutSuffix(rest, "/publish/forget"); ok && ValidName(name) == nil {
 			return matched{route: routePublishForget, event: eventPublishForget, name: name}, true
 		}
+		if name, ok := strings.CutSuffix(rest, "/publish/key"); ok && ValidName(name) == nil {
+			return matched{route: routePublishKey, event: eventPublishKey, name: name}, true
+		}
 		if name, ok := strings.CutSuffix(rest, "/publish/merge"); ok && ValidName(name) == nil {
 			return matched{route: routePublishMerge, event: eventPublishMerge, name: name}, true
 		}
@@ -268,6 +271,9 @@ func (h *consoleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case routePublishMerge:
 		h.publishMerge(r.Context(), w, a, m.name, raw)
+		return
+	case routePublishKey:
+		h.publishKey(w, a, m.name, raw)
 		return
 	}
 	h.onboard(w, a, m.name, raw)
@@ -431,6 +437,10 @@ func (h *consoleHandler) register(w http.ResponseWriter, a ConsoleAudit, raw []b
 		return
 	}
 	// trust_instructions is never a console field: a new project is untrusted, the operator sets it in the registry file
+	keyForgotten := false
+	if kf, ok := h.rm.(interface{ ForgetOwnKey(string) bool }); ok { // PROJECT-KEY (D211): a key an earlier project of this name left is not inherited, and it is said
+		keyForgotten = kf.ForgetOwnKey(name)
+	}
 	e, err := h.reg.Add(name, rem.String(), hs, false)
 	if err != nil {
 		if _, exists := h.reg.Get(name); exists {
@@ -448,7 +458,7 @@ func (h *consoleHandler) register(w http.ResponseWriter, a ConsoleAudit, raw []b
 	h.order = append(h.order, a.KeyHash)
 	a.Outcome = "registered"
 	h.audit(a)
-	h.write(w, http.StatusOK, map[string]any{"project": e, "replay": false})
+	h.write(w, http.StatusOK, map[string]any{"project": e, "replay": false, "key_forgotten": keyForgotten})
 }
 
 func (h *consoleHandler) onboard(w http.ResponseWriter, a ConsoleAudit, name string, raw []byte) {
@@ -479,7 +489,7 @@ func (h *consoleHandler) onboard(w http.ResponseWriter, a ConsoleAudit, name str
 		a.Outcome = "replay"
 	}
 	h.audit(a)
-	h.write(w, http.StatusOK, map[string]any{"project": res.Entry, "cloned": res.Cloned, "replay": res.Replay})
+	h.write(w, http.StatusOK, map[string]any{"project": res.Entry, "cloned": res.Cloned, "replay": res.Replay, "key_forgotten": res.KeyForgotten})
 }
 
 // refuse answers with the closed code and reason only, and writes the audit line of the refusal.
