@@ -126,6 +126,7 @@ jobs:
           # The workspace's container is made by the ROOTLESS daemon of the way, in a network of its own: it cannot reach a registry on the runner's loopback. So this registry listens on the runner's
           # own address too (a runner lives for one run), and the script is told it is a registry of the person's own over plain http (--insecure-registry). The push is made through the loopback.
           docker build -f deploy/cirak-worker/Containerfile --build-arg "BASE=$WORKER_BASE" --build-arg "GO_VERSION=$GO_VERSION" --build-arg "GO_SHA256=$GO_SHA256" -t cirak-worker:one deploy/cirak-worker
+          # On every address of this one-run machine: the push goes through 127.0.0.1 (the runner's daemon takes that without a flag), the rootless daemon pulls over the machine's own address. The template names the image by digest.
           docker run -d --name trial-registry-ws -p 0.0.0.0:5001:5000 "$REGISTRY_IMAGE"
           for i in 1 2 3 4 5 6 7 8 9 10; do curl -fs http://127.0.0.1:5001/v2/ >/dev/null && break; sleep 1; done
           docker tag cirak-worker:one 127.0.0.1:5001/cirak-worker:one
