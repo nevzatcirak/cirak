@@ -390,6 +390,16 @@ func (f *flipPages) ProjectPages(context.Context) (ProjectPagesModel, error) {
 	return f.m, f.err
 }
 
+// liveRows is a fake source whose rows and error a test changes while a background read may run: it reads them under the source's own lock.
+type liveRows struct{ *fakeSource }
+
+func (l liveRows) Sessions(context.Context) ([]Session, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.listCalls++
+	return append([]Session(nil), l.rows...), l.rowsErr
+}
+
 func (f *flipPages) set(err error) { f.mu.Lock(); f.err = err; f.mu.Unlock() }
 
 func oneMergeWaiting(now time.Time) ProjectPagesModel {
@@ -414,7 +424,7 @@ func TestARequestToMergeCountsOnHomesIconOnEveryPageAndAPartThatCannotBeReadKeep
 	var mu sync.Mutex
 	now := v2Now
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
-	h := NewHandlerOptions(src, nil, Options{Now: clock, Projects: pages})
+	h := NewHandlerOptions(liveRows{src}, nil, Options{Now: clock, Projects: pages})
 	if got := waitNumber(t, h, "/settings"); got != "3" { // the first page of all: two sessions and one request to merge
 		t.Errorf("/settings first: %q, want 3", got)
 	}
@@ -477,7 +487,7 @@ func TestAFigureOlderThanThreeTTLsIsRefreshedBeforeThePageSaysIt(t *testing.T) {
 	var mu sync.Mutex
 	now := v2Now
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
-	h := NewHandlerOptions(src, nil, Options{Now: clock})
+	h := NewHandlerOptions(liveRows{src}, nil, Options{Now: clock})
 	if got := waitNumber(t, h, "/settings"); got != "2" {
 		t.Fatalf("first: %q", got)
 	}
