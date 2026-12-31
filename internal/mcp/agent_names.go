@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"github.com/nevzatcirak/cirak/internal/steps"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -61,5 +62,8 @@ func validShortJob(j string) bool {
 			return false
 		}
 	}
-	return true
+	return steps.SafeName(j) == j // FIX-3035 P2-3: the live address shows a job only as its own clean text (no separator, no space around it): a job it would not show is refused here, so the caller learns
 }
+
+// ValidShortJob is the rule of create_session's short_job, for the one place that keeps it (cmd/cirak) to use the same one: "" is no job and is valid.
+func ValidShortJob(j string) bool { return validShortJob(j) }

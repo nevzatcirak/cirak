@@ -5,9 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/nevzatcirak/cirak/internal/mcp"
 )
@@ -76,18 +73,8 @@ func writeShortJob(stateDir, agent, job string) error {
 	return os.Rename(tmp.Name(), filepath.Join(stateDir, shortJobsFile))
 }
 
-// jobValid is the rule of create_session's short_job (mcp.MaxShortJob characters, one line, no control or format character).
-func jobValid(j string) bool {
-	if !utf8.ValidString(j) || utf8.RuneCountInString(j) > mcp.MaxShortJob || strings.TrimSpace(j) == "" {
-		return false
-	}
-	for _, r := range j {
-		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
-			return false
-		}
-	}
-	return true
-}
+// jobValid is the rule of create_session's short_job: the same function (mcp.ValidShortJob), and a stored job must be one (a blank one is no job).
+func jobValid(j string) bool { return j != "" && mcp.ValidShortJob(j) }
 
 func agentKey(a string) bool {
 	if a == "" || len(a) > 16 {

@@ -82,10 +82,11 @@ type agent struct {
 
 // Board holds the last steps of each agent, in memory, for as long as the Bridge runs. It is safe for many writers.
 type Board struct {
-	mu     sync.Mutex
-	m      map[string]*agent
-	clock  uint64
-	tailer func(uuid string, maxBytes int64) (Tail, error)
+	mu      sync.Mutex
+	seeding map[string]chan struct{} // agents whose record is being read now (FIX-3035 P3-5)
+	m       map[string]*agent
+	clock   uint64
+	tailer  func(uuid string, maxBytes int64) (Tail, error)
 }
 
 // NewBoard returns an empty Board.
@@ -251,7 +252,7 @@ func (b *Board) SetTailer(f func(uuid string, maxBytes int64) (Tail, error)) {
 
 // AgentLive is what is known of the agent called agent in workspace ws, whose newest session is session. An agent the Board has not seen gets what the end of its session's record says, read once (the
 // Board then knows it, even when the record says nothing or cannot be read, so a poll does not read it again). ok is false when nothing is known and nothing can be read.
-func (b *Board) AgentLive(_ context.Context, ws, agent, session string) (Snapshot, bool) {
+func (b *Board) AgentLive(ctx context.Context, ws, agent, session string) (Snapshot, bool) {
 	key := AgentKey(ws, agent)
 	if key == "" {
 		return Snapshot{}, false
@@ -261,9 +262,33 @@ func (b *Board) AgentLive(_ context.Context, ws, agent, session string) (Snapsho
 	}
 	b.mu.Lock()
 	f := b.tailer
-	b.mu.Unlock()
 	if f == nil || !uuidShape.MatchString(session) {
+		b.mu.Unlock()
 		return Snapshot{}, false
+	}
+	if ch, busy := b.seeding[key]; busy { // FIX-3035 P3-5: a poll that finds the agent's record being read waits for that read; the record is read once, not once per poll in flight
+		b.mu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return Snapshot{}, false
+		}
+		return b.Snapshot(key)
+	}
+	if b.seeding == nil {
+		b.seeding = map[string]chan struct{}{}
+	}
+	ch := make(chan struct{})
+	b.seeding[key] = ch
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		delete(b.seeding, key)
+		b.mu.Unlock()
+		close(ch)
+	}()
+	if s, ok := b.Snapshot(key); ok { // seeded between the first look and the claim
+		return s, true
 	}
 	t, err := f(session, TailBytes)
 	if err != nil {

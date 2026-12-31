@@ -239,3 +239,58 @@ func TestABoardThatNeverSawAnAgentReadsItsRecordOnceAndThenKnowsIt(t *testing.T)
 		t.Error("no workspace, no agent")
 	}
 }
+
+// FIX-3035 P3-5 (A's review #3037): two polls that arrive together for an agent the Board has not seen read its record once; the second waits for the first and gets the same answer.
+func TestTwoPollsAtOnceReadTheRecordOnce(t *testing.T) {
+	const uuid = "11111111-2222-4333-8444-555555555555"
+	b := NewBoard()
+	var mu sync.Mutex
+	reads := 0
+	entered, release := make(chan struct{}), make(chan struct{})
+	b.SetTailer(func(string, int64) (Tail, error) {
+		mu.Lock()
+		reads++
+		first := reads == 1
+		mu.Unlock()
+		if first {
+			close(entered)
+			<-release
+		}
+		return FromRecs([]Rec{{Kind: "turn_start", At: at(0)}, {Kind: "turn_end", At: at(1), State: "completed"}}), nil
+	})
+	var wg sync.WaitGroup
+	got := make([]bool, 2)
+	wg.Add(1)
+	go func() { defer wg.Done(); _, got[0] = b.AgentLive(context.Background(), "ws1", "hopper", uuid) }()
+	<-entered // the first read is under way and holds
+	wg.Add(1)
+	go func() { defer wg.Done(); _, got[1] = b.AgentLive(context.Background(), "ws1", "hopper", uuid) }()
+	time.Sleep(50 * time.Millisecond) // the second poll has had its time to start a read of its own, if it would
+	close(release)
+	wg.Wait()
+	if reads != 1 || !got[0] || !got[1] {
+		t.Errorf("reads %d, answers %v", reads, got)
+	}
+	// a poll that gives up while it waits gets nothing and starts no read
+	c := NewBoard()
+	started, hold := make(chan struct{}), make(chan struct{})
+	n := 0
+	c.SetTailer(func(string, int64) (Tail, error) {
+		n++
+		if n == 1 {
+			close(started)
+			<-hold
+		}
+		return Tail{}, nil
+	})
+	wg.Add(1)
+	go func() { defer wg.Done(); c.AgentLive(context.Background(), "ws1", "kindi", uuid) }()
+	<-started
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, ok := c.AgentLive(ctx, "ws1", "kindi", uuid); ok || n != 1 {
+		t.Errorf("a cancelled waiter: %v, %d reads", ok, n)
+	}
+	close(hold)
+	wg.Wait()
+}
