@@ -64,6 +64,7 @@ Words in a cell: `yes` the person may; `logged` may, and **a line is written in 
 | act: send a message to an agent | yes | no | no | no |
 | act: merge | yes | no | no | no |
 | act: start an agent | yes | no | no | no |
+| act: remove a project | yes | no | no | no |
 | act: set a person's share of the server | no | no | yes | no |
 | act: change who manages whom | no | no | no | no |
 <!-- who-table:end -->
