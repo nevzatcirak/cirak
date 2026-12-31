@@ -6,7 +6,7 @@ import (
 	"unicode"
 )
 
-// CONSOLE-S3: the face of an agent. The eleven faces of the desk's list are files of the console's own (assets/faces, named by the craft); a name without one (the other seven crafts, a
+// CONSOLE-S3: the face of an agent. The faces of the crafts are files of the console's own (assets/faces, named by the craft: the desk's eleven, then the other seven drawn in their way); a name without one (a
 // name the desk never drew) shows its plain first letter instead, never a broken picture. A numbered name (`hopper-2`) has the face of its craft.
 
 // faceFiles are the names of the embedded face files, sorted.

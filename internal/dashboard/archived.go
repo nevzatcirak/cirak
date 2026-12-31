@@ -64,6 +64,8 @@ type ArchivesSource interface {
 	ArchivedOne(id string) (ArchivedRow, bool)
 	// ArchivedDownload verifies the archive and takes the download slot; the errors are the Err* values above.
 	ArchivedDownload(id string) (ArchivedSend, error)
+	// ArchivedPolicy is the days an archive is kept before the Bridge deletes it by itself (0, 90 or 365; 0 is never).
+	ArchivedPolicy() (int, error)
 }
 
 type archivedView struct {
@@ -74,6 +76,8 @@ type archivedView struct {
 	Summary    string
 	Unreadable string
 	One        *archivedRowView
+	Policy     bool // the page shows the "Delete by itself" choice
+	Keep       int
 }
 
 type archivedRowView struct {
@@ -112,7 +116,7 @@ func (d *dash) archivedListHandler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		v := archivedView{Title: "Archived agents - Cirak", topBar: d.topBarFor(r.Context(), "")}
+		v := archivedView{Title: "Archived agents - Cirak", topBar: d.topBarIn(r.Context(), "", archivedRoute)}
 		status := http.StatusOK
 		rows, bad, err := d.archives.Archived()
 		switch {
@@ -131,6 +135,9 @@ func (d *dash) archivedListHandler() http.Handler {
 				v.Summary = "1 agent, " + archivedSize(total) + " on this server."
 			default:
 				v.Summary = strconv.Itoa(len(rows)) + " agents, " + archivedSize(total) + " on this server."
+			}
+			if days, perr := d.archives.ArchivedPolicy(); perr == nil {
+				v.Policy, v.Keep = true, days
 			}
 			if bad > 0 {
 				v.Unreadable = "A record of archives could not be read, so some archives are not listed."
@@ -234,15 +241,20 @@ var archivedListTemplate = template.Must(template.New("archived").Funcs(langFunc
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
-` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
+` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Archived agents</h1>
 {{if .Note}}<p class="label">{{.Note}}</p>{{end}}{{if .Summary}}<p class="label">{{.Summary}}</p>{{end}}{{if .Unreadable}}<p class="label">{{.Unreadable}}</p>{{end}}
-<ul class="srows">{{range .Rows}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}<span class="sub">{{.Project}}{{if .Job}}. {{.Job}}{{end}}</span></span><span class="sval"><time datetime="{{.WhenISO}}">{{.When}}</time></span></a></li>
+{{if .Policy}}<h2>Delete by itself</h2>
+<p class="label">The Bridge can delete an archive for you once it is old. You are told on Home a week before.</p>
+<p><select id="arc-keep" aria-label="Delete by itself"><option value="0"{{if eq .Keep 0}} selected{{end}}>Never</option><option value="90"{{if eq .Keep 90}} selected{{end}}>After 90 days</option><option value="365"{{if eq .Keep 365}} selected{{end}}>After a year</option></select> <button class="btn" type="button" id="arc-keep-save">Save</button></p>
+<p class="label" id="arc-keep-out" role="status"></p>
+{{end}}<ul class="srows">{{range .Rows}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}<span class="sub">{{.Project}}{{if .Job}}. {{.Job}}{{end}}</span></span><span class="sval"><time datetime="{{.WhenISO}}">{{.When}}</time></span></a></li>
 {{end}}</ul>
 </section>
-</main>
-</body>
+</main>` + sideClose + `
+{{if .Policy}}<script src="/` + scriptArchived + `"></script>
+{{end}}</body>
 </html>
 `))
 

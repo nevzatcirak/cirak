@@ -1,6 +1,28 @@
 (function () {
   'use strict';
   // Delete one archived export (ARCHIVE-DELETE, D214): the person types the archive's id; the Bridge checks it again.
+  // The choice "Delete by itself" (ARCHIVE-POLICY): one POST of {"keep_days":0|90|365}.
+  var ks = document.getElementById('arc-keep');
+  var kb = document.getElementById('arc-keep-save');
+  var ko = document.getElementById('arc-keep-out');
+  if (ks && kb && ko) {
+    kb.addEventListener('click', function () {
+      var n = ks.value;
+      if (n !== '0' && n !== '90' && n !== '365') { return; }
+      kb.disabled = true;
+      ko.textContent = 'Saving...';
+      fetch('/archived/policy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Cirak-Console-Action': '1' },
+        body: '{"keep_days":' + n + '}',
+        credentials: 'same-origin',
+        redirect: 'error'
+      }).then(function (r) {
+        ko.textContent = r.ok ? 'Saved.' : 'Not saved (' + r.status + ').';
+        kb.disabled = false;
+      }).catch(function () { ko.textContent = 'The console did not answer. Nothing was changed.'; kb.disabled = false; });
+    });
+  }
   var db = document.getElementById('arc-delete');
   var di = document.getElementById('arc-delete-id');
   var out = document.getElementById('arc-delete-out');

@@ -35,6 +35,9 @@ const RemoveTimeout = 10 * time.Minute
 // archiveStamp is the shape of the name of an archive (a UTC time), the one thing of it the answer carries.
 var archiveStamp = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z$`)
 
+// nestedPathShape is the shape of a path named in a refusal: a closed set of characters and a bound, so a path read from a clone carries no markup, no control character and no more than 200 bytes.
+var nestedPathShape = regexp.MustCompile(`^[A-Za-z0-9._/+@=,~ -]{1,200}$`)
+
 var refusedName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 func (h *consoleHandler) removeProject(ctx context.Context, w http.ResponseWriter, a ConsoleAudit, name string, raw []byte) {
@@ -65,6 +68,18 @@ func (h *consoleHandler) removeProject(ctx context.Context, w http.ResponseWrite
 			h.write(w, ce.status, map[string]any{"error_code": ce.code, "reason": ce.reason, "names": names})
 			return
 		}
+		if ce.reason == ReasonNestedRepository {
+			paths := []string{}
+			for _, n := range res.Nested {
+				if nestedPathShape.MatchString(n) && len(paths) < maxRemoveNames {
+					paths = append(paths, n)
+				}
+			}
+			a.Outcome, a.Code, a.Reason = "refused", ce.code, ce.reason
+			h.audit(a)
+			h.write(w, ce.status, map[string]any{"error_code": ce.code, "reason": ce.reason, "paths": paths})
+			return
+		}
 		h.refuse(w, a, ce)
 		return
 	}
@@ -78,5 +93,5 @@ func (h *consoleHandler) removeProject(ctx context.Context, w http.ResponseWrite
 	}
 	a.Outcome, a.Reason = "removed", kept
 	h.audit(a)
-	h.write(w, http.StatusOK, map[string]any{"project": name, "removed": true, "archive": stamp, "clone_kept": kept})
+	h.write(w, http.StatusOK, map[string]any{"project": name, "removed": true, "archive": stamp, "clone_kept": kept, "key_removed": res.KeyRemoved})
 }

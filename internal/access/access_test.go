@@ -256,7 +256,7 @@ func TestTheRowOfEveryToolAndWriteIsPinned(t *testing.T) {
 		"send_prompt": RowActSend, "send_message": RowActSend, "resolve_message": RowActSend, "reply_permission": RowActSend,
 		"interrupt_execution": RowActStop, "create_session": RowActStart, "onboard_repository": RowActStart,
 		"archive_session": RowActStart, "unarchive_session": RowActStart, "close_session": RowActStart, "delete_session": RowActStart,
-		"publish_branch": RowActMerge,
+		"publish_branch": RowActMerge, "get_agent_diff": RowSeeConversation,
 	}
 	for name, row := range want {
 		if got, ok := ToolRow(name); !ok || got != row {
@@ -268,7 +268,7 @@ func TestTheRowOfEveryToolAndWriteIsPinned(t *testing.T) {
 			t.Errorf("tool %s has a row and no pin here: say which row it is", name)
 		}
 	}
-	for _, tm := range []string{"/publish/token", "/clone-key", "/publish/switch", "/projects/{name}/publish", "/projects/{name}/publish/forget", "/projects/{name}/publish/merge"} {
+	for _, tm := range []string{"/publish/token", "/clone-key", "/publish/switch", "/projects/{name}/publish", "/projects/{name}/publish/forget", "/projects/{name}/publish/merge", "/projects/{name}/publish/key"} {
 		if WriteRows[tm] != RowActMerge {
 			t.Errorf("write %s: row %q, want act: merge", tm, WriteRows[tm])
 		}
