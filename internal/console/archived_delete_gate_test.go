@@ -37,3 +37,25 @@ func TestTheArchivedDeleteTemplateReachesOnlyTheWorkspacesSocketAndIsAudited(t *
 		t.Error("without the workspaces socket the delete answered 200")
 	}
 }
+
+func TestTheArchivedPolicyTemplateTakesOnlyTheThreeChoices(t *testing.T) {
+	rig := newWsGate(t, true)
+	if w := serve(rig.g, wreq("/archived/policy", ` { "keep_days" : 90 } `)); w.Code != 200 || rig.wsp.count() != 1 || rig.wsp.calls[0].URL.Path != "/archived/policy" || rig.wsp.bodies[0] != `{"keep_days":90}` || rig.others() != 0 {
+		t.Fatalf("%d %v", w.Code, rig.wsp.bodies)
+	}
+	if len(rig.audit) != 1 || rig.audit[0].Event != "archive_policy" || rig.audit[0].Action != "archive_policy" || rig.audit[0].Route != "/archived/policy" {
+		t.Errorf("audit %+v", rig.audit)
+	}
+	for _, days := range []string{"0", "365"} {
+		r := newWsGate(t, true)
+		if w := serve(r.g, wreq("/archived/policy", `{"keep_days":`+days+`}`)); w.Code != 200 || r.wsp.bodies[0] != `{"keep_days":`+days+`}` {
+			t.Errorf("%s: %d", days, w.Code)
+		}
+	}
+	for name, body := range map[string]string{"empty": `{}`, "30 days": `{"keep_days":30}`, "negative": `{"keep_days":-1}`, "a text": `{"keep_days":"90"}`, "a field": `{"keep_days":90,"x":1}`, "two": `{"keep_days":90}{}`, "a float": `{"keep_days":90.5}`, "null": `{"keep_days":null}`} {
+		r := newWsGate(t, true)
+		if w := serve(r.g, wreq("/archived/policy", body)); w.Code == 200 || r.wsp.count() != 0 {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+	}
+}

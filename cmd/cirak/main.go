@@ -394,6 +394,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer wspsock.Close()
+	defer startArchiveSweep(env, cfg.readOnly, time.Now)() // ARCHIVE-POLICY (#2723): "Delete by itself"; inert without workspace.artifact_dir
 	// SETTINGS-S4 (D202): the settings socket, two templates; inert unless console.settings_socket is set.
 	setsock, err := openSettingsSocket(env, settingsServiceFromEnv(env, settingsChanger), cfg.readOnly)
 	if err != nil {
