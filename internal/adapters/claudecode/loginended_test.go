@@ -37,6 +37,8 @@ func TestTheDecoderTakesTheCLIsOwnFieldsForAnEndedLogin(t *testing.T) {
 	for text, want := range map[string]bool{
 		"Invalid API key · Please run /login": true, "Login expired · Sign in again to continue": true, "Login reached its time limit": true, "PLEASE RUN /LOGIN": true,
 		"Done. The tests pass.": false, "": false, "run login": false,
+		// FIX-2960 P3-2: each of the CLI's four sentences has its own row, alone and in mixed case
+		"Please run /login": true, "Login expired": true, "login EXPIRED": true, "LOGIN REACHED ITS TIME LIMIT": true, "Sign in again to continue": true, "SIGN IN AGAIN TO CONTINUE": true,
 	} {
 		if got := DecodeLine([]byte(resultJSON(map[string]any{"is_error": true, "result": text}))).Result.LoginText; got != want {
 			t.Errorf("%q: %v, want %v", text, got, want)
@@ -66,11 +68,19 @@ func TestTheVerdictSaysTheLoginEndedOnlyForTheCLIsOwnShapes(t *testing.T) {
 		"an assistant error then a result":        {[]string{assistantJSON(map[string]any{"error": "authentication_failed"})}, resultJSON(map[string]any{"is_error": true}), 1, true},
 		"the same sentence, not an error":         {nil, resultJSON(map[string]any{"result": "Please run /login"}), 0, false},
 		"the same sentence, not an error, exit 1": {nil, resultJSON(map[string]any{"result": "Please run /login"}), 1, false},
-		"a 403":                                     {nil, resultJSON(map[string]any{"is_error": true, "api_error_status": 403}), 1, false},
-		"an agent's assistant text":                 {[]string{assistantJSON(map[string]any{"message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Please run /login"}}}})}, resultJSON(map[string]any{"is_error": true}), 1, false},
-		"an assistant error of another word":        {[]string{assistantJSON(map[string]any{"error": "rate_limit"})}, resultJSON(map[string]any{"is_error": true}), 1, false},
-		"an assistant error of another session":     {[]string{assistantJSON(map[string]any{"error": "authentication_failed", "session_id": "00000000-0000-4000-8000-000000000099"})}, resultJSON(map[string]any{"is_error": true}), 1, false},
-		"a completed run that saw an earlier error": {[]string{assistantJSON(map[string]any{"error": "authentication_failed"})}, resultJSON(nil), 0, false},
+		"a 403":                                 {nil, resultJSON(map[string]any{"is_error": true, "api_error_status": 403}), 1, false},
+		"an agent's assistant text":             {[]string{assistantJSON(map[string]any{"message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Please run /login"}}}})}, resultJSON(map[string]any{"is_error": true}), 1, false},
+		"an assistant error of another word":    {[]string{assistantJSON(map[string]any{"error": "rate_limit"})}, resultJSON(map[string]any{"is_error": true}), 1, false},
+		"an assistant error of another session": {[]string{assistantJSON(map[string]any{"error": "authentication_failed", "session_id": "00000000-0000-4000-8000-000000000099"})}, resultJSON(map[string]any{"is_error": true}), 1, false},
+		// FIX-2960 P2-1 (A's #2963): a login that worked after the error is not an ended one
+		"error, ordinary work, unrelated error result":      {[]string{assistantJSON(map[string]any{"error": "authentication_failed"}), assistantJSON(nil), assistantJSON(nil)}, resultJSON(map[string]any{"is_error": true, "subtype": "error_max_turns"}), 1, false},
+		"error, ordinary work, a bare error result":         {[]string{assistantJSON(map[string]any{"error": "authentication_failed"}), assistantJSON(nil)}, resultJSON(map[string]any{"is_error": true}), 1, false},
+		"error, a tool result, unrelated error result":      {[]string{assistantJSON(map[string]any{"error": "authentication_failed"}), toolResultUserJSON()}, resultJSON(map[string]any{"is_error": true}), 1, false},
+		"work, then the error, then the result":             {[]string{assistantJSON(nil), assistantJSON(map[string]any{"error": "authentication_failed"})}, resultJSON(map[string]any{"is_error": true}), 1, true},
+		"error, work, error again, then the result":         {[]string{assistantJSON(map[string]any{"error": "authentication_failed"}), assistantJSON(nil), assistantJSON(map[string]any{"error": "authentication_failed"})}, resultJSON(map[string]any{"is_error": true}), 1, true},
+		"error, work of another session, then the result":   {[]string{assistantJSON(map[string]any{"error": "authentication_failed"}), assistantJSON(map[string]any{"session_id": "00000000-0000-4000-8000-000000000099"})}, resultJSON(map[string]any{"is_error": true}), 1, true},
+		"the result's own 401 after an error and some work": {[]string{assistantJSON(map[string]any{"error": "authentication_failed"}), assistantJSON(nil)}, resultJSON(map[string]any{"is_error": true, "api_error_status": 401}), 1, true},
+		"a completed run that saw an earlier error":         {[]string{assistantJSON(map[string]any{"error": "authentication_failed"})}, resultJSON(nil), 0, false},
 	} {
 		if got := loginVerdict(t, tc.extra, tc.result, tc.code).LoginEnded; got != tc.want {
 			t.Errorf("%s: LoginEnded %v, want %v", name, got, tc.want)
@@ -117,5 +127,17 @@ func TestTheContractsSayWhatIsKnownOfAnEndedLoginAndWhatIsNot(t *testing.T) {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("CONTRACTS.md does not say %q", want)
 		}
+	}
+}
+
+func toolResultUserJSON() string {
+	return mustJSON(map[string]any{"type": "user", "session_id": testUUID, "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": "toolu_01", "content": "ok"}}}})
+}
+
+// FIX-2960: only an event BEFORE the result clears an assistant error; a line after the result (it is counted as after the end) does not take back the result's own 401.
+func TestALineAfterTheResultDoesNotTakeBackTheResultsOwnEvidence(t *testing.T) {
+	steps := []Step{line(initJSON(nil)), line(resultJSON(map[string]any{"is_error": true, "api_error_status": 401})), line(assistantJSON(nil)), eof(), exit(1)}
+	if !Decide(testCfg(), steps).LoginEnded {
+		t.Error("a line after the result took the ended login back")
 	}
 }

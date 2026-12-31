@@ -93,3 +93,17 @@ func TestAnEndedLoginIsFirstAmongTheNeedsAndCountedWithThem(t *testing.T) {
 		t.Errorf("a long list: %d needs, first %q, heading %q, more %q", len(h.Needs), h.Needs[0].Title, h.Heading, h.More)
 	}
 }
+
+// FIX-2960 P3-1 (A's #2963): the order of the needs is the one CONTRACTS says: a request to merge from Chat first (it asks for the heaviest yes), then an ended login, then the sessions that wait.
+func TestAnEndedLoginStandsAfterARequestToMergeAndBeforeTheSessionsThatWait(t *testing.T) {
+	pm := fit3Model(fit3Ask("pending"))
+	d := &dash{logins: fakeLogins{"host"}, projects: fakeProjectPages{m: pm}}
+	rows := []sessionRow{{State: "waiting_for_permission", Title: "Fix it", Href: "/session/a"}}
+	h := d.buildHome(context.Background(), rows, v2Now, homeQuery{})
+	if len(h.Needs) != 3 {
+		t.Fatalf("%d needs, want 3 (a request, the login, a session): %+v", len(h.Needs), h.Needs)
+	}
+	if h.Needs[1].Title != "The Claude login has ended" || h.Needs[0].Title == "The Claude login has ended" || h.Needs[2].Title != "A session asks for a permission" {
+		t.Errorf("the order is %q, %q, %q", h.Needs[0].Title, h.Needs[1].Title, h.Needs[2].Title)
+	}
+}

@@ -303,6 +303,10 @@ func (m *Machine) line(e Event) Action {
 	}
 	if e.Type == "assistant" && e.AssistantError == loginAssistantError && m.correlated(e) {
 		m.loginEnded = true
+	} else if m.results == 0 && (e.Type == "assistant" || e.Type == "user") && m.correlated(e) {
+		// FIX-2960 (A's P2-1 in #2963): the run's own session went on after an authentication_failed (an assistant turn or a tool result): the login worked after it, so a later ending for
+		// another reason is not the login's. Only the assistant error is cleared; the result's own evidence (set above) is read after the last event.
+		m.loginEnded = false
 	}
 	m.countAfter(e)
 	return Action{}
