@@ -154,7 +154,7 @@ type Config struct {
 	IdleStopMinutes        int   // 10 to 1440, default 60
 	DormantAfterDays       int   // 1 to 365; 0 is off (the default)
 	DeleteAfterDays        int   // 7 to 365; 0 is off (the default)
-	MaxWorkspaces          int   // 1 to 64, default 8 (running plus stopped)
+	MaxWorkspaces          int   // 1 to 64, default 24 (running plus stopped; D222)
 	WorkspaceCreatePerHour int   // 1 to 100, default 5
 	WorkspaceStartPerHour  int   // 1 to 100, default 20
 	ArtifactMaxBytes       int64 // 1 MiB to 50 GiB, default 2 GiB
@@ -376,7 +376,7 @@ func (v validator) parse(data []byte) (*Config, error) {
 // The ADR-038 section 6.6 bounds of the workspace lifecycle keys.
 const (
 	DefaultIdleStopMinutes        = 60
-	DefaultMaxWorkspaces          = 8
+	DefaultMaxWorkspaces          = 24 // ROOM (D222): a sleeping workspace costs disk only, which has its own bounds (host_disk_gib, the free space); the running ones stay bound by memory
 	DefaultWorkspaceCreatePerHour = 5
 	DefaultWorkspaceStartPerHour  = 20
 	DefaultArtifactMaxBytes       = int64(2) << 30

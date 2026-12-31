@@ -140,8 +140,8 @@ func TestChatIsToldToNameTheWorkspaceAfterTheTaskAndTheAgentAfterACraft(t *testi
 		if strings.Contains(tl.Description, crafts.Names()) {
 			t.Errorf("the glossed list is in the description again: the description is for the short list")
 		}
-		if len(tl.Description) > 3400 {
-			t.Errorf("the description of create_session is %d bytes, the pin is 3400 (main had 2973)", len(tl.Description))
+		if len(tl.Description) > 3520 { // ROOM (D222, task #2759): the two limits said apart, 3400 before
+			t.Errorf("the description of create_session is %d bytes, the pin is 3520 (main had 2973)", len(tl.Description))
 		}
 	}
 	if !found {

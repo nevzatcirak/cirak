@@ -814,6 +814,9 @@ body:has(.home) .who { display: flex; }
   .hq-right { flex: 1 1 400px; max-width: 35rem; gap: var(--space-6); }
   .home--quiet h1 { font-size: 50px; line-height: 1.05; margin-bottom: var(--space-3); }
 }
+.ask { margin: var(--space-3) 0; padding: var(--space-3); border: 1px solid var(--hairline); }
+.ask p { margin: 0 0 var(--space-3); }
+.ask .btn { margin-inline-end: var(--space-3); }
 .wsg { margin: 0 0 var(--space-5); }
 .wst td { vertical-align: top; }
 .wst-ag { display: flex; align-items: center; gap: var(--space-3); color: var(--text); }
