@@ -18,6 +18,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/reasontext"
+	"github.com/nevzatcirak/cirak/internal/steps"
 )
 
 // Config is everything an Executor needs. Nothing here is read from the
@@ -50,6 +51,9 @@ type Config struct {
 	AllowedSessions []string
 	Locks           *Locks
 	History         *claudecode.Store
+	// Steps (LIVE-1, #3001) is where the steps of the runs that work in a workspace are noted for the console's live view: a kind, a time and at most a file's base name, never a command, an
+	// address, a prompt or an output. nil notes nothing.
+	Steps *steps.Board
 	// LoginEnds (LOGIN-ENDED, #2951) remembers the logins that ended, for each login and not for each agent; nil remembers nothing.
 	LoginEnds *claudecode.LoginEnds
 	Spawner   Spawner
@@ -490,6 +494,7 @@ retry:
 	case err != nil:
 		return reject(execution.Fail("UPSTREAM_FAILURE", "history store unavailable"))
 	}
+	r.stepBegin()
 	e.mu.Lock()
 	e.keys[k] = r.id
 	close(e.pending[k])

@@ -1,0 +1,5 @@
+// Package steps turns the records of a Claude Code run into STEPS for the console's live view (LIVE-1, #3001, D245): one step is a kind (think, read, write, command, test, net, git, helper, message), a
+// time, at most a file's BASE name, whether it failed and which thread made it. It is pure: it holds no path, no command text, no address, no prompt and no tool output, and nothing here can give
+// one out, because none is ever kept (the tests plant a secret in each of those places). The Board keeps the last steps of each agent in memory; FromRecs reads them back from the end of the Bridge's own
+// record after a restart.
+package steps

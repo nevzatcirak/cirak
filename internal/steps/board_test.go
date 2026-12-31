@@ -1,0 +1,196 @@
+package steps
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+var t0 = time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+
+func at(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+
+func TestTheBoardKeepsTheLast40StepsNewestFirstAndCountsEachKindOfTheRun(t *testing.T) {
+	b := NewBoard()
+	b.Begin("a", at(0))
+	for i := 0; i < 55; i++ {
+		k := Read
+		if i%5 == 0 {
+			k = Write
+		}
+		b.Add("a", "", k, fmt.Sprintf("f%02d.go", i), false, at(i+1))
+	}
+	s, ok := b.Snapshot("a")
+	if !ok || len(s.Steps) != MaxSteps || MaxSteps != 40 {
+		t.Fatalf("%v %d", ok, len(s.Steps))
+	}
+	if s.Steps[0].Name != "f54.go" || s.Steps[39].Name != "f15.go" {
+		t.Errorf("order: %q ... %q", s.Steps[0].Name, s.Steps[39].Name)
+	}
+	if s.Counts[Write] != 11 || s.Counts[Read] != 44 { // the counters are of the run, not of the 40 kept
+		t.Errorf("counts %v", s.Counts)
+	}
+	if !s.Running || s.Current == nil || s.Current.Name != "f54.go" || !s.Since.Equal(at(55)) {
+		t.Errorf("now: %v %+v %v", s.Running, s.Current, s.Since)
+	}
+	b.Begin("a", at(100)) // a new run: its own counters
+	if s, _ := b.Snapshot("a"); s.Counts[Read] != 0 || s.Counts[Write] != 0 || len(s.Steps) == 0 {
+		t.Errorf("a new run: %v steps %d", s.Counts, len(s.Steps))
+	}
+}
+
+func TestAToolResultThatFailedMarksItsOwnStepOnly(t *testing.T) {
+	b := NewBoard()
+	b.Begin("a", at(0))
+	b.Add("a", "t1", Test, "", false, at(1))
+	b.Add("a", "t2", Read, "x.go", false, at(2))
+	b.Fail("a", "t1")
+	b.Fail("a", "nope")
+	s, _ := b.Snapshot("a")
+	if s.Steps[1].Kind != Test || !s.Steps[1].Failed || s.Steps[0].Failed {
+		t.Errorf("%+v", s.Steps)
+	}
+}
+
+func TestAHelperThreadIsMarked(t *testing.T) {
+	b := NewBoard()
+	b.Begin("a", at(0))
+	b.Add("a", "", Read, "x.go", true, at(1))
+	b.Add("a", "", Think, "", false, at(2))
+	s, _ := b.Snapshot("a")
+	if s.Steps[0].Thread != "main" || s.Steps[1].Thread != "helper" {
+		t.Errorf("%+v", s.Steps)
+	}
+}
+
+func TestTheLastEndOfAnAgentThatFinished(t *testing.T) {
+	b := NewBoard()
+	b.Begin("a", at(0))
+	b.Add("a", "", Think, "", false, at(1))
+	b.Finish("a", EndOf("failed", "limit_time"), at(9))
+	s, _ := b.Snapshot("a")
+	if s.Running || s.Current != nil || s.End == nil || s.End.Kind != "limit" || s.End.Limit != "time" || !s.End.At.Equal(at(9)) {
+		t.Errorf("%+v end %+v", s, s.End)
+	}
+	for _, c := range []struct{ state, stop, kind, limit string }{
+		{"completed", "", "finished", ""}, {"interrupted", "", "interrupted", ""}, {"failed", "", "failed", ""}, {"failed", "limit_turns", "limit", "turns"},
+		{"failed", "limit_budget", "limit", "budget"}, {"unknown", "limit_time", "limit", "time"}, {"unknown", "", "unknown", ""}, {"failed", "login_ended", "failed", ""}, {"weird", "", "unknown", ""},
+	} {
+		if e := EndOf(c.state, c.stop); e.Kind != c.kind || e.Limit != c.limit {
+			t.Errorf("%s/%s: %+v", c.state, c.stop, e)
+		}
+	}
+	b.Begin("a", at(20)) // a new run clears the last end
+	if s, _ := b.Snapshot("a"); s.End != nil || !s.Running {
+		t.Errorf("%+v", s)
+	}
+}
+
+func TestTheModelIsTheOneTheRunNamedAndAbsentOtherwise(t *testing.T) {
+	b := NewBoard()
+	b.Begin("a", at(0))
+	if s, _ := b.Snapshot("a"); s.Model != "" {
+		t.Errorf("a guess: %q", s.Model)
+	}
+	b.SetModel("a", "claude-sonnet-4-5-20250929")
+	if s, _ := b.Snapshot("a"); s.Model != "Sonnet 4.5" {
+		t.Errorf("%q", s.Model)
+	}
+	b.SetModel("a", "bad model;")
+	if s, _ := b.Snapshot("a"); s.Model != "" {
+		t.Errorf("an unreadable id is not kept: %q", s.Model)
+	}
+}
+
+func TestTheBoardIsBoundedAndSafeForManyWriters(t *testing.T) {
+	b := NewBoard()
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				k := fmt.Sprintf("k%d-%d", g, i)
+				b.Begin(k, at(i))
+				b.Add(k, "t", Read, "x", false, at(i))
+				b.Fail(k, "t")
+				b.Snapshot(k)
+			}
+		}(g)
+	}
+	wg.Wait()
+	if n := b.Len(); n > MaxAgents {
+		t.Errorf("%d agents kept, bound %d", n, MaxAgents)
+	}
+}
+
+func TestASnapshotCannotChangeTheBoard(t *testing.T) {
+	b := NewBoard()
+	b.Begin("a", at(0))
+	b.Add("a", "", Read, "x", false, at(1))
+	s, _ := b.Snapshot("a")
+	s.Steps[0].Name = "changed"
+	s.Counts[Read] = 99
+	if s2, _ := b.Snapshot("a"); s2.Steps[0].Name != "x" || s2.Counts[Read] != 1 {
+		t.Errorf("%+v", s2)
+	}
+}
+
+func TestASeededBoardIsNotReadAgainAndANewRunReplacesIt(t *testing.T) {
+	b := NewBoard()
+	if _, ok := b.Snapshot("a"); ok {
+		t.Fatal("known before it was seen")
+	}
+	b.Seed("a", FromRecs([]Rec{
+		{Kind: "turn_start", At: at(0)},
+		{Kind: "assistant_block", At: at(1), BlockType: "text"},
+		{Kind: "assistant_block", At: at(2), BlockType: "tool_use", Name: "Read", Input: `{"file_path":"/x/y/z.go"}`, ToolUseID: "u1"},
+		{Kind: "tool_result", At: at(3), ToolUseID: "u1", Outcome: "error"},
+		{Kind: "turn_end", At: at(4), State: "failed", StopReason: "limit_turns", Model: "claude-opus-4-1"},
+	}))
+	s, ok := b.Snapshot("a")
+	if !ok || s.Running || len(s.Steps) != 3 || s.Steps[0].Name != "z.go" || !s.Steps[0].Failed || s.End == nil || s.End.Limit != "turns" || s.Model != "Opus 4.1" {
+		t.Fatalf("%v %+v end %+v", ok, s, s.End)
+	}
+	b.Seed("a", Tail{}) // already known: not replaced
+	if s2, _ := b.Snapshot("a"); len(s2.Steps) != 3 {
+		t.Errorf("a seed replaced what is known")
+	}
+	b.Begin("a", at(10))
+	if s3, _ := b.Snapshot("a"); !s3.Running || s3.End != nil || s3.Counts[Read] != 0 {
+		t.Errorf("%+v", s3)
+	}
+}
+
+func TestTheRecordsOfARunBecomeStepsAndNothingElseGoesOut(t *testing.T) {
+	tl := FromRecs([]Rec{
+		{Kind: "turn_start", At: at(0)}, // the person's message: a step of its own, never its text
+		{Kind: "assistant_block", At: at(1), BlockType: "text"},
+		{Kind: "assistant_block", At: at(2), BlockType: "tool_use", Name: "Bash", Input: `{"command":"go test ./... # TOKEN-SECRET-1"}`, ToolUseID: "u1"},
+		{Kind: "assistant_block", At: at(3), BlockType: "tool_use", Name: "Task", ToolUseID: "u2", Thread: "main"},
+		{Kind: "assistant_block", At: at(4), BlockType: "tool_use", Name: "Read", Input: `{"file_path":"/SECRET-DIR/h.go"}`, ToolUseID: "u3", Thread: "sub:u2"},
+		{Kind: "tool_result", At: at(5), ToolUseID: "u1", Outcome: "error"},
+		{Kind: "restart_gap", At: at(6)},
+	})
+	var got []string
+	for _, s := range tl.Steps {
+		got = append(got, fmt.Sprintf("%s/%s/%s/%v", s.Kind, s.Name, s.Thread, s.Failed))
+	}
+	want := "message//main/false think//main/false test//main/true helper//main/false read/h.go/helper/false"
+	if strings.Join(got, " ") != want {
+		t.Errorf("\n got %s\nwant %s", strings.Join(got, " "), want)
+	}
+	if tl.End == nil || tl.End.Kind != "restart" {
+		t.Errorf("end %+v", tl.End)
+	}
+	if tl.Counts[Test] != 1 || tl.Counts[Message] != 1 {
+		t.Errorf("counts %v", tl.Counts)
+	}
+	// only the LAST run counts: a second turn_start resets the counters
+	tl = FromRecs([]Rec{{Kind: "turn_start", At: at(0)}, {Kind: "assistant_block", At: at(1), BlockType: "text"}, {Kind: "turn_end", At: at(2), State: "completed"}, {Kind: "turn_start", At: at(3)}})
+	if tl.Counts[Think] != 0 || tl.End != nil {
+		t.Errorf("%v %+v", tl.Counts, tl.End)
+	}
+}
