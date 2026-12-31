@@ -148,3 +148,41 @@ func TestARunThatEndedForMemoryCarriesTheNoteToo(t *testing.T) {
 		t.Fatalf("view = %+v", x)
 	}
 }
+
+// FIX-2785 P2-2 ("never guessed"): the note is the word of a KNOWN exit with an empty group. Each of the two guards has its own test: an unknown exit, and a known one with processes
+// left in the group (it is made unknown, and an out-of-memory kill of the workspace may be a left process's), say nothing, with the daemon's word set.
+func TestAnUnknownExitWithTheDaemonsMemoryWordSaysNothing(t *testing.T) {
+	for name, ex := range map[string]Exit{
+		"killed by memory (the oom flag)": {Unknown: true, OutOfMemory: true, MemoryKilled: true, MemoryMiB: 2048},
+		"a run that went on":              {Unknown: true, MemoryKilled: true, MemoryMiB: 2048},
+	} {
+		h := newHarness(t, nil)
+		x := h.mustSend(1, "p", "key-oom-0000201")
+		c := h.next(1)
+		c.emit(h.initLine(1))
+		c.emit(h.resultLine(1, nil))
+		c.finish(ex)
+		x = h.wait(x.ID)
+		if x.OutOfMemory != nil || x.State != "unknown" {
+			t.Errorf("%s: state %s, note %+v", name, x.State, x.OutOfMemory)
+		}
+	}
+}
+
+func TestAKnownExitWithProcessesLeftInTheGroupSaysNothingOfMemory(t *testing.T) {
+	for name, ex := range map[string]Exit{
+		"a run that went on":   {Code: 0, MemoryKilled: true, MemoryMiB: 2048},
+		"killed by the memory": {Code: 137, Signal: "killed", OutOfMemory: true, MemoryKilled: true, MemoryMiB: 2048},
+	} {
+		h := groupBusyHarness(t)
+		x := h.mustSend(1, "p", "key-oom-0000202")
+		c := h.next(1)
+		c.emit(h.initLine(1))
+		c.emit(h.resultLine(1, nil))
+		c.finish(ex)
+		x = h.wait(x.ID)
+		if x.OutOfMemory != nil || x.State != "unknown" || strings.Contains(x.Error, "memory") {
+			t.Errorf("%s: state %s, note %+v, error %q", name, x.State, x.OutOfMemory, x.Error)
+		}
+	}
+}
