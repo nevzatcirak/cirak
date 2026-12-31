@@ -21,7 +21,8 @@ const (
 	// the archive that comes first: when one of these is said, nothing was removed
 	ReasonArchiveUnavailable = "archive_unavailable" // no archive directory is set up, or no writer of archives
 	ReasonArchiveTooBig      = "archive_too_big"
-	ReasonArchiveFailed      = "archive_failed" // not a plain clone, git failed, the archive could not be written or read back
+	ReasonNestedRepository   = "nested_repository" // a repository inside the clone (untracked, or a checked-out submodule): neither the bundle nor the archive holds it, so it is named and nothing is removed
+	ReasonArchiveFailed      = "archive_failed"    // not a plain clone, git failed, the archive could not be written or read back
 	// what is said of the clone once the entry is gone
 	CloneKeptFailed = "clone_kept_failed" // it was archived and could not be removed
 	maxRemoveNames  = 20
@@ -33,6 +34,7 @@ type RemoveResult struct {
 	CloneKept string
 	Archive   string
 	Names     []string
+	Nested    []string // the repositories inside the clone that stopped the removal (ReasonNestedRepository), at most maxRemoveNames
 }
 
 // Remover removes projects. InUse names (with an error when they cannot be read) what the project still has (workspaces and agents); nil means nothing is known to be in use. Forget is called once the entry is gone (the project's other
@@ -142,6 +144,9 @@ func (m *Remover) Remove(ctx context.Context, name string) (RemoveResult, *Error
 			goto last
 		case m.Archive == nil:
 			return RemoveResult{}, fail("FORBIDDEN", ReasonArchiveUnavailable, "there is nowhere to archive the clone: nothing was removed")
+		}
+		if nested := m.nestedRepositories(ctx, dest); len(nested) > 0 {
+			return RemoveResult{Nested: nested}, fail("CONFLICT", ReasonNestedRepository, "the clone holds a repository inside it, which an archive does not keep: nothing was removed")
 		}
 		var aerr error
 		if stamp, aerr = m.Archive(ctx, name, m.produceArchive(ctx, dest), m.verifyBundle); aerr != nil {
