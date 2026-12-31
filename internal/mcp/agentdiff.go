@@ -64,6 +64,7 @@ type AgentDiffFileInfo struct {
 	Path                               string
 	Added, Removed                     int
 	LinesKnown, New, Binary, Committed bool
+	CommittedUnknown                   bool // the Bridge could not tell (git's status answer was cut): Committed is false then
 }
 
 // AgentDiffAnswer is what the service read. Word is "" when the list (File == "") or the patch holds the answer.
@@ -101,7 +102,9 @@ type DiffFileOut struct {
 	Removed   *int   `json:"removed,omitempty"` // as added
 	New       bool   `json:"new,omitempty"`
 	Binary    bool   `json:"binary,omitempty"`
-	Committed bool   `json:"committed"` // false: the working copy holds a change that is not committed
+	Committed bool   `json:"committed"` // false: the working copy holds a change that is not committed, or committed_unknown
+	// CommittedUnknown (FIX-2814 P3-2): git's status answer was cut, so this file's entry may be the one that was cut; `committed` is false and says nothing.
+	CommittedUnknown bool `json:"committed_unknown,omitempty"`
 }
 
 // DiffTotals are the counts of what the list holds.
@@ -224,7 +227,7 @@ func (s *Server) diffList(out AgentDiffOutput, ans AgentDiffAnswer) AgentDiffOut
 			left.Hidden++
 			continue
 		}
-		o := DiffFileOut{Path: f.Path, New: f.New, Binary: f.Binary, Committed: f.Committed}
+		o := DiffFileOut{Path: f.Path, New: f.New, Binary: f.Binary, Committed: f.Committed, CommittedUnknown: f.CommittedUnknown}
 		if f.LinesKnown {
 			ad, rm := f.Added, f.Removed
 			o.Added, o.Removed = &ad, &rm
@@ -270,7 +273,7 @@ func diffPatchPage(out AgentDiffOutput, file string, ans AgentDiffAnswer, offset
 		out.State, out.Reason = DiffChanged, agentDiffSentences[DiffChanged]
 		return out
 	}
-	if offset < 0 || offset > len(text) || (offset > 0 && offset < len(text) && !utf8.RuneStart(text[offset])) {
+	if offset < 0 || offset > len(text) || (offset > 0 && offset < len(text) && cutInRune(text, offset) != offset) {
 		out.State, out.Reason = DiffBadCursor, agentDiffSentences[DiffBadCursor]
 		return out
 	}
@@ -282,9 +285,11 @@ func diffPatchPage(out AgentDiffOutput, file string, ans AgentDiffAnswer, offset
 		if i := strings.LastIndexByte(text[offset:end], '\n'); i > 0 {
 			end = offset + i + 1
 		} else {
-			for end > offset && !utf8.RuneStart(text[end]) {
-				end--
-			}
+			end = cutInRune(text, end) // never inside a character; bytes that are no character at all are cut where they stand
+		}
+		if end <= offset { // FIX-2814 P2-2: a page always advances (a text of bytes that start no character walked back to its own offset, for ever)
+			_, size := utf8.DecodeRuneInString(text[offset:])
+			end = offset + size
 		}
 	}
 	p := &DiffPatch{Text: text[offset:end], Offset: offset, Bytes: end - offset, TotalBytes: len(text), New: ans.PatchNew}
@@ -303,6 +308,23 @@ func diffPatchPage(out AgentDiffOutput, file string, ans AgentDiffAnswer, offset
 		out.LeftOut = &DiffLeftOut{Why: why, Hidden: hidden}
 	}
 	return out
+}
+
+// cutInRune is where a cut at i must be made so that it does not split a character: i itself, or the start of the valid character that i is inside (at most utf8.UTFMax-1 bytes back). Bytes
+// that start no valid character (invalid UTF-8) have no such start: the cut stays at i, so an offset the tool gave out is always one it takes back.
+func cutInRune(text string, i int) int {
+	if i <= 0 || i >= len(text) || utf8.RuneStart(text[i]) {
+		return i
+	}
+	for k := 1; k < utf8.UTFMax && i-k >= 0; k++ {
+		if utf8.RuneStart(text[i-k]) {
+			if r, size := utf8.DecodeRuneInString(text[i-k:]); r != utf8.RuneError && size > k {
+				return i - k
+			}
+			return i
+		}
+	}
+	return i
 }
 
 func diffSum(s string) string {

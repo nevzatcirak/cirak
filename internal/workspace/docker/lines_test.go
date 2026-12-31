@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +18,7 @@ import (
 // CHANGED-LINES-2 (task #2573): the lines of an agent's own copy, read by a fixed git inside its container. The fake daemon runs the REAL git with the exact argv and environment the
 // provider sends, on a hostile fake repository: every program its configuration, its attributes or its hooks name leaves a marker if it runs.
 
-var hostilePrograms = []string{"fsmonitor", "hook", "extdiff", "textconv", "drivercmd", "pager", "difftool", "attrfile", "filter", "attrfilter"}
+var hostilePrograms = []string{"fsmonitor", "hook", "extdiff", "textconv", "drivercmd", "pager", "difftool", "attrfile", "filter", "attrfilter", "own-clean", "own-process", "own-smudge", "own2-clean"}
 
 type linesRig struct {
 	*execRig
@@ -171,8 +173,8 @@ func TestAgentLinesAreTheDiffOfTheWorkingTreeAgainstWhereTheWorkBeganAndNoProgra
 			t.Errorf("argv %q", c)
 		}
 	}
-	if n != 2 { // merge-base, diff
-		t.Errorf("%d git calls, want 2", n)
+	if n != 3 { // merge-base, the config's filter names (FIX-2814), diff
+		t.Errorf("%d git calls, want 3", n)
 	}
 }
 
@@ -346,28 +348,114 @@ func TestAgentLinesNeverFollowALinkInADirectoryOfThePath(t *testing.T) {
 	}
 }
 
-// FIX-2584 P3-1 (task #2596): the documented residual. A clean filter named by the agent's OWN .git/info/attributes (not the tree's .gitattributes, not core.attributesFile)
-// with filter.<x>.clean in its .git/config still runs: git reads info/attributes whatever GIT_ATTR_SOURCE says. It runs in the agent's own container, as its own user, with the
-// rights it already has; the 5 s deadline and the output cap end the Bridge's wait, not the program. This test pins that it runs, so the code and ADR-022 A5 say what is true.
-func TestAgentLinesResidualAFilterOfTheAgentsOwnInfoAttributesRuns(t *testing.T) {
+// FIX-2814 P2-1 (A's #2827; it was FIX-2584 P3-1's documented residual): a filter named by the agent's OWN .git/info/attributes (git reads that file whatever GIT_ATTR_SOURCE says) with a
+// program in its .git/config would run in git's stale-stat compare, in `diff-index -p`, in the list's `status` and `diff-index --numstat` and in WORK-STATE's `status`. Every read now first asks
+// the config for the names of the filters (a call that runs none) and then gives each one an empty clean, smudge and process on the command line. No program runs.
+func (r *linesRig) ownFilters(t *testing.T) {
+	t.Helper()
+	for _, n := range []string{"clean", "process", "smudge"} {
+		prog := filepath.Join(r.marks, "own-"+n+".sh")
+		if err := os.WriteFile(prog, []byte("#!/bin/sh\ntouch "+filepath.Join(r.marks, "ran-own-"+n)+"\ncat\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		r.git(t, "config", "--local", "filter.own."+n, prog)
+	}
+	prog := filepath.Join(r.marks, "own2-clean.sh") // a filter with a clean only: git prefers a process, so this is the one that shows the clean command
+	if err := os.WriteFile(prog, []byte("#!/bin/sh\ntouch "+filepath.Join(r.marks, "ran-own2-clean")+"\ncat\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.git(t, "config", "--local", "filter.own2.clean", prog)
+	attrs := "a.txt filter=own\nnew.txt filter=own\nbin.dat filter=own2\n"
+	if err := os.WriteFile(filepath.Join(r.work, ".git", "info", "attributes"), []byte(attrs), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAgentLinesDoesNotRunAFilterOfTheAgentsOwnConfig(t *testing.T) {
 	r := newLinesRig(t)
-	marker := filepath.Join(r.marks, "ran-infofilter")
-	prog := filepath.Join(r.marks, "infofilter.sh")
-	if err := os.WriteFile(prog, []byte("#!/bin/sh\ntouch "+marker+"\ncat\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	r.git(t, "config", "--local", "filter.own.clean", prog)
-	if err := os.WriteFile(filepath.Join(r.work, ".git", "info", "attributes"), []byte("a.txt filter=own\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	r.ownFilters(t)
 	got := r.p.AgentLines(context.Background(), wsA, "/work", "a.txt")
-	if _, err := os.Stat(marker); err != nil {
-		t.Errorf("the filter of .git/info/attributes did not run: the residual the code and the ADR describe is not what git does (%+v)", got)
-	}
 	if got.Word != "" || !strings.Contains(string(got.Patch), "+TWO\n") {
 		t.Errorf("the lines: %+v", got)
 	}
-	if ran := r.ran(t); len(ran) != 0 { // the closed ones stay closed beside it
+	if ran := r.ran(t); len(ran) != 0 {
 		t.Errorf("programs of the repository ran: %v", ran)
+	}
+	r.p.AgentLines(context.Background(), wsA, "/work", "bin.dat") // the clean-only filter's file
+	if got := r.p.AgentLines(context.Background(), wsA, "/work", "new.txt"); got.Word != "" || !got.New {
+		t.Errorf("an untracked file: %+v", got)
+	}
+	if ran := r.ran(t); len(ran) != 0 {
+		t.Errorf("programs ran for an untracked file: %v", ran)
+	}
+}
+
+func TestTheDiffListAndTheWorkReadDoNotRunAFilterOfTheAgentsOwnConfig(t *testing.T) {
+	r := newLinesRig(t)
+	r.ownFilters(t)
+	l := r.p.AgentDiffList(context.Background(), wsA, "/work")
+	if l.Word != "" || len(l.Files) == 0 {
+		t.Fatalf("the list: %+v", l)
+	}
+	if ran := r.ran(t); len(ran) != 0 {
+		t.Errorf("the list ran: %v", ran)
+	}
+	if _, ok := r.p.AgentWork(context.Background(), wsA, "/work", ""); !ok {
+		t.Fatal("the work read did not answer")
+	}
+	if ran := r.ran(t); len(ran) != 0 {
+		t.Errorf("the work read ran: %v", ran)
+	}
+}
+
+func TestTheFiltersOfTheConfigAreNamedFromItsOwnAnswerAndBounded(t *testing.T) {
+	got, ok := filterClosing([]byte("filter.own.clean\x00filter.own.smudge\x00filter.a.b.process\x00"))
+	want := []string{"-c", "filter.own.clean=", "-c", "filter.own.smudge=", "-c", "filter.a.b.process="}
+	if !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("%q %v", got, ok)
+	}
+	if got, ok := filterClosing(nil); !ok || len(got) != 0 {
+		t.Errorf("none: %q %v", got, ok)
+	}
+	for name, in := range map[string]string{
+		"an equals sign in the name": "filter.we=ird.clean\x00",
+		"a line break":               "filter.a\nb.clean\x00",
+		"not a filter key":           "core.pager\x00",
+		"no variable":                "filter.own\x00",
+		"too many":                   strings.Repeat("filter.n.clean\x00", 1) + manyFilters(filterNamesMax+1),
+	} {
+		if got, ok := filterClosing([]byte(in)); ok {
+			t.Errorf("%s: closed with %q", name, got)
+		}
+	}
+	if _, ok := filterClosing([]byte(manyFilters(filterNamesMax))); !ok {
+		t.Error("the bound itself is refused")
+	}
+}
+
+func manyFilters(n int) string {
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		b.WriteString("filter.f" + strconv.Itoa(i) + ".clean\x00")
+	}
+	return b.String()
+}
+
+// a name git would take for two keys (or none) on the command line cannot be closed: the read says it could not be made, and nothing runs
+func TestAFilterNameThatCannotBeClosedMakesTheReadSayItCouldNotBeMade(t *testing.T) {
+	r := newLinesRig(t)
+	r.ownFilters(t)
+	r.git(t, "config", "--local", "filter.we=ird.clean", "true")
+	if got := r.p.AgentLines(context.Background(), wsA, "/work", "a.txt"); got.Word != LinesFailed {
+		t.Errorf("%+v", got)
+	}
+	if l := r.p.AgentDiffList(context.Background(), wsA, "/work"); l.Word != LinesFailed {
+		t.Errorf("%+v", l)
+	}
+	if _, ok := r.p.AgentWork(context.Background(), wsA, "/work", ""); ok {
+		t.Error("the work read answered")
+	}
+	if ran := r.ran(t); len(ran) != 0 {
+		t.Errorf("ran: %v", ran)
 	}
 }

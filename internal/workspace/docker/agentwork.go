@@ -46,6 +46,14 @@ func (p *Provider) AgentWork(ctx context.Context, id workspace.ID, dir, publishe
 	if info.State.Status != "running" {
 		return workstate.Work{}, false
 	}
+	// FIX-2814 P2-1: the filters of the agent's own config end before any call that reads a file; a config that cannot be closed is not read
+	var word string
+	if ctx, word = p.linesClose(ctx, id, dir); word != "" {
+		if word == LinesNoGit {
+			return workstate.Work{Repo: workstate.RepoNoGit}, true
+		}
+		return workstate.Work{}, false
+	}
 	// the folder's own repository: the prefix of the folder inside the repository is empty
 	out, code, over, ran := p.workRun(ctx, id, dir, workSmallMax, "rev-parse", "--show-prefix")
 	switch {

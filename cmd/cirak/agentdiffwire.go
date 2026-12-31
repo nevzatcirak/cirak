@@ -86,7 +86,7 @@ func (a *agentDiffAdapter) AgentDiff(ctx context.Context, q mcp.AgentDiffQuery) 
 	}
 	out := mcp.AgentDiffAnswer{Base: l.Base, FilesCut: l.Cut, Left: l.Left, Unknown: l.Unknown}
 	for _, f := range l.Files {
-		out.Files = append(out.Files, mcp.AgentDiffFileInfo{Path: f.Path, Added: f.Added, Removed: f.Removed, LinesKnown: f.LinesKnown, New: f.New, Binary: f.Binary, Committed: f.Committed})
+		out.Files = append(out.Files, mcp.AgentDiffFileInfo{Path: f.Path, Added: f.Added, Removed: f.Removed, LinesKnown: f.LinesKnown, New: f.New, Binary: f.Binary, Committed: f.Committed, CommittedUnknown: f.CommittedUnknown})
 	}
 	return out, nil
 }

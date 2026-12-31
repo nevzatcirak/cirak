@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/mcpclient"
 )
 
@@ -266,5 +268,60 @@ func TestGetAgentDiffDescriptionNamesEveryWordAndTheBounds(t *testing.T) {
 		if !strings.Contains(getAgentDiffDescription, want) {
 			t.Errorf("the description lacks %q", want)
 		}
+	}
+}
+
+// FIX-2814 P2-2 (A's #2827): a page with no newline and no character start (invalid UTF-8) walked back to its own offset and answered 0 bytes with the same cursor, for ever. Every page now advances,
+// the cursor the tool gives is one it accepts, and the pages join to the whole.
+func TestAPatchPageAlwaysAdvancesWhateverTheBytesAre(t *testing.T) {
+	for name, text := range map[string]string{
+		"only continuation bytes": strings.Repeat("\x80", 40000),
+		"only lead bytes":         strings.Repeat("\xe2", 40000),
+		"no newline, valid runes": strings.Repeat("é€😀", 9000),
+		"junk then lines":         strings.Repeat("\x80", 20000) + "\n+a line\n",
+		"a rune across the cut":   strings.Repeat("x", AgentDiffPageMax-1) + "€" + strings.Repeat("y", 100),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got strings.Builder
+			offset, pages := 0, 0
+			for {
+				o := diffPatchPage(AgentDiffOutput{}, "f", AgentDiffAnswer{Patch: text}, offset, "")
+				if o.Patch == nil {
+					t.Fatalf("page %d at %d: refused: %+v", pages, offset, o)
+				}
+				if o.Patch.Bytes == 0 && o.Patch.NextCursor != "" {
+					t.Fatalf("page %d at %d: no bytes and a cursor to go on", pages, offset)
+				}
+				got.WriteString(o.Patch.Text)
+				pages++
+				if o.Patch.NextCursor == "" {
+					break
+				}
+				n, err := strconv.Atoi(strings.TrimPrefix(strings.SplitN(o.Patch.NextCursor, ".", 2)[0], "o"))
+				if err != nil || n <= offset {
+					t.Fatalf("page %d: cursor %q does not advance from %d", pages, o.Patch.NextCursor, offset)
+				}
+				offset = n
+				if pages > len(text)/(AgentDiffPageMax-4)+3 {
+					t.Fatalf("%d pages for %d bytes: not bounded", pages, len(text))
+				}
+			}
+			if got.String() != claudecode.Redact(text) {
+				t.Errorf("the pages do not join to the whole (%d of %d bytes)", got.Len(), len(text))
+			}
+		})
+	}
+}
+
+// FIX-2814 P3-2: a file whose "committed" the Bridge could not tell (git's status answer was cut) says so, and never says committed: true
+func TestAFileWhoseCommittedIsUnknownSaysSoAndNeverCommittedTrue(t *testing.T) {
+	f := &fakeDiff{ans: AgentDiffAnswer{Base: strings.Repeat("a", 40), Files: []AgentDiffFileInfo{
+		{Path: "a.txt", Added: 1, LinesKnown: true, Committed: true},
+		{Path: "b.txt", Added: 1, LinesKnown: true, CommittedUnknown: true},
+	}}}
+	c, ctx := diffServer(t, false, f)
+	out := callDiff(t, c, ctx, map[string]any{"project": "shyntr", "agent": "a1"})
+	if len(out.Files) != 2 || !out.Files[0].Committed || out.Files[0].CommittedUnknown || out.Files[1].Committed || !out.Files[1].CommittedUnknown {
+		t.Errorf("files %+v", out.Files)
 	}
 }

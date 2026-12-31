@@ -28,7 +28,9 @@ type DiffFile struct {
 	LinesKnown bool // false for a file git does not track yet (its lines are not counted here)
 	New        bool // not in where the work began
 	Binary     bool
-	Committed  bool // false: the working copy holds a change that is not committed
+	Committed  bool // false: the working copy holds a change that is not committed, or CommittedUnknown
+	// CommittedUnknown (FIX-2814 P3-2): git's status answer was cut at the bound, so its entry for this file may be the one that was cut: nothing is said of it (Committed is false then).
+	CommittedUnknown bool
 }
 
 // DiffList is the answer of AgentDiffList. Word is "" when Files holds the list.
@@ -160,7 +162,7 @@ func (p *Provider) AgentDiffList(ctx context.Context, id workspace.ID, dir strin
 	if !toolsDirOK(dir) {
 		return DiffList{Word: LinesFailed}
 	}
-	base, word := p.linesBase(ctx, id, dir)
+	ctx, base, word := p.linesBase(ctx, id, dir)
 	if word != "" {
 		return DiffList{Word: word}
 	}
@@ -175,6 +177,13 @@ func (p *Provider) AgentDiffList(ctx context.Context, id workspace.ID, dir strin
 	np, nums := ParseNumstat(nout, nover)
 	sp, stat := ParseDiffStatus(sout, sover)
 	files, left := MergeDiff(np, nums, sp, stat)
+	if sover { // the status answer is not whole: a file it does not name may be one whose entry was cut, so "committed" is not told for any
+		for i := range files {
+			if files[i].Committed {
+				files[i].Committed, files[i].CommittedUnknown = false, true
+			}
+		}
+	}
 	res := DiffList{Base: base, Cut: nover || sover}
 	if len(files) > DiffMaxFiles {
 		left += len(files) - DiffMaxFiles

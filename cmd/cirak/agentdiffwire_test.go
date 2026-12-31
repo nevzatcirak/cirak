@@ -61,13 +61,13 @@ func newDiffAdapter(p *diffProv, recs ...workspace.Record) *agentDiffAdapter {
 
 func TestTheDiffAdapterResolvesTheWorkspaceAndTheAgentsFolderFromTheRecordsAndNeverFromChat(t *testing.T) {
 	const idA, idB = workspace.ID("ws_aaaaaaaaaaaaaaaaaaaaaaaaaa"), workspace.ID("ws_bbbbbbbbbbbbbbbbbbbbbbbbbb")
-	p := &diffProv{list: docker.DiffList{Base: "b", Files: []docker.DiffFile{{Path: "a.txt", Added: 2, Removed: 1, LinesKnown: true, Committed: true}, {Path: "n.txt", New: true}}, Left: 1, Cut: true, Unknown: 1}}
+	p := &diffProv{list: docker.DiffList{Base: "b", Files: []docker.DiffFile{{Path: "a.txt", Added: 2, Removed: 1, LinesKnown: true, Committed: true}, {Path: "n.txt", New: true}, {Path: "u.txt", CommittedUnknown: true}}, Left: 1, Cut: true, Unknown: 1}}
 	a := newDiffAdapter(p, diffRec(idB, "other", "", workspace.StatusRunning), diffRec(idA, "shyntr", "", workspace.StatusRunning))
 	got, err := a.AgentDiff(context.Background(), mcp.AgentDiffQuery{Project: "shyntr", Workspace: "main", Agent: "a1"})
 	if err != nil || got.Word != "" || p.gotID != idA || p.gotDir != "/work/a1" {
 		t.Fatalf("%+v %v id %s dir %s", got, err, p.gotID, p.gotDir)
 	}
-	if got.Base != "b" || len(got.Files) != 2 || got.Files[0] != (mcp.AgentDiffFileInfo{Path: "a.txt", Added: 2, Removed: 1, LinesKnown: true, Committed: true}) || !got.Files[1].New || got.Left != 1 || !got.FilesCut || got.Unknown != 1 {
+	if got.Base != "b" || len(got.Files) != 3 || !got.Files[2].CommittedUnknown || got.Files[2].Committed || got.Files[0] != (mcp.AgentDiffFileInfo{Path: "a.txt", Added: 2, Removed: 1, LinesKnown: true, Committed: true}) || !got.Files[1].New || got.Left != 1 || !got.FilesCut || got.Unknown != 1 {
 		t.Errorf("%+v", got)
 	}
 	// a named workspace
