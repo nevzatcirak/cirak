@@ -83,6 +83,8 @@ func (p page) SessionsFoot() bool {
 var langFuncs = template.FuncMap{
 	"t":  func(l i18n.Lang, key string, args ...any) string { return l.T(key, args...) },
 	"tn": func(l i18n.Lang, key string, n int, args ...any) string { return l.N(key, n, args...) },
+	// words is the scripts' words for a page that is not the shell's own (the agent page, History): one source with page.Words (FIX-2731 P2-1)
+	"words": wordsOf,
 }
 
 // scriptWords are the catalogue's words that the page's scripts write (today, yesterday, "your time", and the four ends of the relative "5 min ago" of the polling lists, LANG-1b): a page that is not English carries them as JSON for the scripts; for
