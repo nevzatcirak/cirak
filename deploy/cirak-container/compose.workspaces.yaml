@@ -1,9 +1,13 @@
 # Status: experimental, not supported, not shipped (ADR-038 A17, FIX-2491). The WORKSPACE PART of compose.filtered.yaml, for a ROOTLESS daemon: use the two files together,
 #   docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d
-# It changes two things and nothing else. (1) `cirak-init` gets the flags that write the workspace part into config.json at the first start (the provider, your templates file, the
+# It changes two things and nothing else (the parts: see below). (1) `cirak-init` gets the flags that write the workspace part into config.json at the first start (the provider, your templates file, the
 # state tree, the artifact directory, the filter's socket, and the uid of YOUR rootless daemon: D189, the filter's own word is never taken). (2) `cirak` mounts the state tree at the
 # SAME absolute path as the filter does, read-write (the daemon resolves a bind source on the host, so the path the Bridge writes is the path the daemon reads), and both containers read your
 # templates file. The filter holds the same tree read-only (its link check).
+#
+# The parts of Cirak (DOCKER-8-2, D240): `cirak` reads them from ${CIRAK_APPS}, a directory OUTSIDE ${CIRAK_DATA} (the Bridge refuses one inside the state tree), mounted read-only at its own path;
+# the init writes workspace.apps_dir and the filter admits that one path, read-only. Without them a workspace can start but cannot be removed, exported or published from. Make it with
+# `cirak workspace apps build --out ${CIRAK_APPS} --without-claude --from-release TAG`: the first-install script does it for you.
 #
 # Before the first `up`: (a) make your templates file (it names the images, which only you choose) and set CIRAK_WORKSPACES_FILE to its path on the host; (b) make the state tree
 # ${CIRAK_DATA}: owned by uid 65532 (the Bridge), mode 0710, with an execute entry for the user your rootless daemon runs as (`setfacl -m u:<that uid>:x ${CIRAK_DATA}`); the Bridge refuses
@@ -53,6 +57,8 @@ services:
       - ${CIRAK_DATA:?set CIRAK_DATA to the absolute path of the state tree}
       - --artifact-dir
       - /var/lib/cirak/art
+      - --apps-dir
+      - ${CIRAK_APPS:?set CIRAK_APPS to the absolute path of the directory of Cirak's parts, outside CIRAK_DATA (cirak workspace apps build --without-claude makes it)}
       - --docker-host
       - unix:///run/cirak-filter/docker.sock
       - --daemon-uid
@@ -62,4 +68,5 @@ services:
   cirak:
     volumes:
       - ${CIRAK_DATA:?set CIRAK_DATA to the absolute path of the state tree}:${CIRAK_DATA}
+      - ${CIRAK_APPS:?set CIRAK_APPS to the absolute path of the directory of Cirak's parts, outside CIRAK_DATA}:${CIRAK_APPS}:ro
       - ${CIRAK_WORKSPACES_FILE:?set CIRAK_WORKSPACES_FILE to the path of your workspaces templates file on the host}:/etc/cirak-templates/workspaces.json:ro
