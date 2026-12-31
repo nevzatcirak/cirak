@@ -109,9 +109,11 @@ from Go structs in `internal/mcp/tools.go` and existing execution/native DTOs.
 | interrupt_execution | execution_id | `Execution` |
 | wait_execution | execution_id, optional timeout_s (1 to 25, default 25), optional until (`terminal` or `attention`, default `attention`) | `{execution: Execution, wait: {reason, attention?, waited_ms}}` |
 
+**Limits of a Claude Code run (RUN-LIMITS, #2773, D224 (1)).** `create_session`, `get_session`, `get_harness_capabilities` (`claudecode.limits`) and `send_prompt` (`limits` of the execution) say what a run of THIS session may use: `{max_turns, max_minutes}`, by the session's rights (a run that works in a workspace has the worker's limits, `limits.claude_worker_*`; any other run the read-only question's). A run that ends at a limit keeps its state (`failed` for turns and budget, `unknown` for the wall-clock cap) and says `stop_reason`: `limit_turns`, `limit_budget` or `limit_time`; its `error` names the limit, says the work is kept in the agent's copy and to send another prompt to go on. All fields are optional and additive. `send_prompt` of a `claudecode:` session may name `max_turns` and `max_minutes` for that one prompt: whole numbers of at least 1, never above the session's own limits above (the refusal `INVALID_INPUT` says which `limits.*` key sets the limit); they only lower the run, are part of the idempotency fingerprint (the same key with other limits is a conflict), and an OpenCode session refuses them.
+
 **`wait_execution` (ADR-034 S1, D53).** A bounded, read-only long-poll over the in-memory execution record of an OpenCode execution. It returns
 the `Execution` status object (never messages, parts, prompt or output text) and `wait.reason`: `terminal` (completed, failed or interrupted),
-`attention` (with `wait.attention` one of `permission`, `stall`, `unresolved`, `unknown`; only for `until=attention`, the default) or `timeout`
+`attention` (with `wait.attention` one of `permission`, `stall`, `unresolved`, `unknown`, or `tool_long`, a remark said once per tool that has run past `tool_long_s` and never a stall (#2776); only for `until=attention`, the default) or `timeout`
 (the current snapshot, never a fabricated completion). `timeout_s` is capped at 25 s on the server because the Bridge's HTTP write deadline is 30 s;
 the clock starts when the tool call starts (after the request body is read), so the per-session authorization before the wait is spent from the same budget. The handler
 moves the connection's write deadline, after the body is read, to that moment plus `MaxWait` and a 5 s margin (`http.NewResponseController`), so a body that arrives late cannot cut the response
@@ -124,7 +126,7 @@ would otherwise hold one of the four slots for the whole timeout. The wait adds 
 native session read and a workspace identity check for the authorization before the wait, exactly as `get_execution_status` does, and a client that loops on a standing attention
 pays that per call. The wait holds no session guard and no manager lock, and never blocks `send_prompt` or `interrupt_execution`. If the Bridge is shutting down while a wait is in flight it
 returns the retryable `UPSTREAM_FAILURE` (a read, never `UNKNOWN_OUTCOME`). At most
-4 waits run per server and 1 per execution; an extra wait returns the closed code `BUSY_WAIT` (retryable) and changes nothing. It is authorized
+4 waits run per server for each harness (OpenCode and `claudecode:` waits are counted apart, so up to 8 in all) and 1 per execution; an extra wait returns the closed code `BUSY_WAIT` (retryable) and changes nothing. It is authorized
 like `get_execution_status` before any wait, is not audited (it changes nothing) and is refused for `claudecode:` executions with `INVALID_INPUT`
 until a Claude wait is designed. A Bridge restart loses the execution (`NOT_FOUND`).
 
@@ -768,7 +770,8 @@ guard, never triggers Abort, a resubmission or a new idempotency key, and
 | `liveness.cause_hint` | One closed word: `network`, `rate_limit`, `auth`, `server` or `unknown`. From the structured source (`action.reason`, an `APIError` status code, `ProviderAuthError` or a `retry` part) or the D32 Q5 bounded-text fallback; never the raw text |
 | `liveness.cause_source` | `structured` (a structured field, even when it maps to `unknown`), `bounded_text` (only from the closed pattern set) or `none`. The matched text is never authority, never exported and never in audit |
 | `liveness.tool` | ADR-017 A2 S2: `{tool_name, running_since}` of the oldest live running tool of the newest correlated assistant. Present only for a `busy` execution or a wedged `retry` with a live running part; absent for a stale part (an `absent` status, or a later completed/error part for the same call). `tool_name` is untrusted display data, at most 64 bytes of `[A-Za-z0-9._-]` or `other`; `running_since` is the native `state.time.start` (OpenCode) or the Bridge receive time of the `tool_use` (Claude), never after `observed_at` |
-| `liveness.explanation` | `TOOL_RUNNING_LONG` only: the `tool` object has run at or after `tool_long_s` (default 600 s) on a `busy` execution or a wedged retry. It is an explanation, not a `stall_reason`: it never sets `stall_suspected`, never suppresses A1's `NO_PROGRESS`, and is suppressed with the stall reason by a pending permission |
+| `liveness.explanation` | `TOOL_RUNNING_LONG` only: the `tool` object has run at or after `tool_long_s` (default 600 s) on a `busy` execution or a wedged retry. It is an explanation, not a `stall_reason`: it never sets `stall_suspected` and is suppressed with the stall reason by a pending permission. A running tool is not a stall (#2776, D224 (4)): a `busy` execution with a live `tool` is not marked `NO_PROGRESS` for silence, before or after `tool_long_s`, **but only while it can be believed (D231): when the run has been silent for more than three times `tool_long_s` (30 min by default) the mark is back**, and the note says both facts (`a command has been running for 34 min and nothing came since`); any later event of the run clears it (a wedged retry and nothing-running silence keep the mark) |
+| `liveness.note` | #2776: one plain sentence for a running `tool`, whole minutes only: `working: Bash, 4 min` before `tool_long_s`, `a command has been running for 12 min` (`a tool (Name) has been running for …` for another tool) from it on. A remark, never a stall; absent without a `tool` |
 | `liveness.progress_source` | ADR-017 A2 S4: `native` (OpenCode) or `bridge` (Claude receive clock) |
 | `liveness.thresholds` | ADR-017 A2 S3: `{no_progress_s, tool_long_s}`, the operator configuration actually applied (the monitor cap `liveness.monitor_max_s` of #993 is configuration only and is not echoed here). `no_progress_s` is 30–900 s (default 120); `tool_long_s` is 60–3600 s (default 600) and is capped at the Claude `RUN_MAX` when that adapter is on (D32 Q12). The values come from `CIRAK_LIVENESS_NO_PROGRESS_S` / `CIRAK_LIVENESS_TOOL_LONG_S` or the ADR-027 `liveness.no_progress_s` / `liveness.tool_long_s` file keys (the same effective value under the every-key env/file rule; there is no legacy twin). An absent value uses the default and a non-integer, negative or out-of-range value is a startup error naming the variable; `config check` refuses it too. The Claude `RUN_MAX` clamp (D32 Q12) can make the echoed `tool_long_s` lower than the 60 s floor when `CIRAK_CLAUDE_RUN_MAX` is below 60 s. Not a per-execution input |
 | `liveness.observed_at` | Bridge time of the probe that produced the object |
@@ -810,7 +813,9 @@ correlated `system/init` starts `native_status=busy` on the Bridge receive clock
 cause (`error_status` null or a present `no_response` → `network`); a later event
 clears it; a retry whose next is past with no progress beyond `no_progress_s` is
 `NO_PROGRESS`. An assistant `tool_use` (with its id) is the `tool` object
-(`running_since` = receive time) and never suppresses `NO_PROGRESS`; the matching
+(`running_since` = receive time); it joins the live tools of the run (a later
+assistant message does not end it, at most 64 are kept) and, while one is live, silence
+is not `NO_PROGRESS` until three times `tool_long_s` have passed with no event of the run (#2776, D231); the matching
 `tool_result` clears it; at `tool_long_s` the `TOOL_RUNNING_LONG` explanation
 appears. A stdout read error while the child is alive is the only Claude reader
 failure that counts toward `HARNESS_UNREACHABLE`; a decoder bound, an
@@ -1114,7 +1119,7 @@ no child"; weaker than OpenCode's `idle`).
   `permission_relay: false`, `interrupt: "sigint_then_sigterm"`, `active_terminal_control: false`,
   `session_creation: false` with `session_creation_reason` stating the ADR-021 A1/D41 dependency
   (no Claude creation is offered until the single-user mode lands; use an existing `claudecode:`
-  session), `read_only_tools: true`. `models_reason` (optional string, additive; present only in the
+  session), `read_only_tools` (CHAT-TRUTH #2750: THIS session's truth: `false` for a session of a workspace with rights `work`, which writes files and runs commands; also `false` with rights `unknown`, and `capabilities` is then only what every session has), `rights` (`read`, `work`, or `unknown` for a STOPPED workspace whose record or template cannot be read: a stopped workspace is answered from its template's rights, FIX-2767, absent when the session is no workspace's), `capabilities` (this session's tools: `Read`, `Glob`, `Grep`, and with rights `work` also `Edit`, `Write`, `Bash`) and `by_condition` (every case by its condition: `[{when, capabilities}]`). `models_reason` (optional string, additive; present only in the
   single_user mode, absent in the two-user mode): why no model can be selected per prompt. With it the
   block carries no `models` list: single_user passes no `--model` to the CLI (ADR-021 A1, D44 Q3), so the
   model is the CLI's own default for the account and the ADR-030 per-prompt selection is the two-user
@@ -1481,7 +1486,7 @@ the project's page (Workspaces, next to its limits)" and the names it has. **A f
 `FORBIDDEN workspace_main_first` ("a further workspace is made only after the project's workspace main; open the project without workspace (or with workspace main) first", with the names it has), so
 no create under another name can take the slot the default needs; an existing further name is always served. `main` has the workspace id of before; another name has the v2 id (ADR-022 A2 section 12). `agent` names the agent in that workspace (section 11).
 The answer's `workspace` gains `name` (the workspace's name), `agent` and `directory` (`/work/<agent>[/<subdirectory>]`, never a host path). A source that serves only `main` refuses another name
-(`FORBIDDEN workspace_not_bound`). `list_catalog`'s bound project gains `workspaces: [{name, state, agents: [{name, directory, running}]}]`, `main` first, then by name.
+(`FORBIDDEN workspace_not_bound`). `list_catalog`'s bound project gains `workspaces: [{name, state, agents: [{name, directory, running}]}]`, `main` first, then by name. MEMORY-GATE (task #2774) adds `memory_mib` and `agents_at_once` to each workspace (left out when not known), and a run's start may be refused `workspace_memory_low` when the host's free memory (or, beside other runs, the workspace's own) cannot take it: ADR-022-A2 section 13.
 
 **SHOW-PROJ (D138): where a project's session is.** `get_session`, `list_sessions` and `find_sessions` of a Claude Code session of a project's workspace gain `project {name, workspace,
 agent?, path}`: `name` is the project's registry name, `workspace` its workspace's name in the project (`main` for the first), `agent` the agent (`main` in a workspace made before ADR-022 A2,
@@ -1511,7 +1516,7 @@ history carry the effective pair; the same session can be continued with a diffe
 `claude_off`/`claude_two_user` and nothing starts). The path, the idempotency registry, `create_per_hour` (shared by both
 harnesses: a Claude create counts against the OpenCode ones and the reverse) and the audit line are those above;
 `max_sessions`/`max_total_sessions` count the root-admitted Claude sessions (caps per harness). The one native write is a
-fixed no-tool one-turn bootstrap child with a fresh uuid; the answer adds `profile: "read_only"` and the title is not stored.
+fixed no-tool one-turn bootstrap child with a fresh uuid; the answer adds `profile` (`read_only`; `worker` under a worker root and, since CHAT-TRUTH #2750, in a workspace with rights `work`, which was `read_only` beside `rights: work` before) and `tools` (a comma-separated list of what this session may do: `Read,Glob,Grep`, plus `Edit,Write,Bash` for `worker`) and the title is not stored.
 A definite refusal by the adapter (nothing started: the path or lock check, child capacity, the history store, a uuid
 collision) frees the key and does not cost the hourly unit. Once the bootstrap may have started, any failure, a panic
 included, is `UNKNOWN_OUTCOME` and the key never starts a second bootstrap.
@@ -1542,9 +1547,9 @@ then reports `profile: "worker"`. The keys:
 | `harness.claude.worker_egress` (`CIRAK_CLAUDE_WORKER_EGRESS`) | **unset: no network for sandboxed commands** (an empty `allowedDomains`; ADR-035 3.4 item 7, an S4 U-item) | comma list of at most 32 host names, no scheme, wildcard, port or path; only together with `worker_roots`. ADR-035 recommends `github.com,api.github.com,codeload.github.com,proxy.golang.org,sum.golang.org`; it is not applied by default |
 | `harness.claude.worker_account_extensions` (`CIRAK_CLAUDE_WORKER_ACCOUNT_EXTENSIONS`) | D81, **default false**. On: the worker's settings set `syncClaudeAiPlugins:true` and `disableClaudeAiConnectors:false`, and the init check accepts the pinned version's builtin plugins plus the names in the worker's approved set (`<state>/claude-worker-extensions/<w>.json`, `0600`, written only by `cirak claude extensions approve <w>`); a new plugin or MCP server ends the run `unknown` with `EXTENSIONS_UNAPPROVED`, names only. Off: only the builtin plugins and no MCP server are accepted. `disableAllHooks` stays true either way. Connector traffic goes through Anthropic and is not covered by `worker_egress`. |
 | `harness.claude.worker_mcp_deny` (`CIRAK_CLAUDE_WORKER_MCP_DENY`) | D81: comma-separated claude.ai connector display names that never load (`deniedMcpServers` `serverName` `claude.ai <name>` and the permission deny rule `mcp__claude_ai_<name>__*`). Default: Indeed, ZipRecruiter, Expedia, Kiwi.com, lastminute.com, Windsor.ai, Remesh, Metaview, Crossbeam. The Cirak connector (`CIRAK MCP`) is always denied and is not listed here. At most 32 names of 1 to 64 letters, digits, space and `. + _ -`. |
-| `limits.claude_worker_max_turns` (`CIRAK_CLAUDE_WORKER_MAX_TURNS`) | 300 | 1 to 1000; worker runs only |
-| `limits.claude_worker_run_max` (`CIRAK_CLAUDE_WORKER_RUN_MAX`) | 3h | 1m to 8h; worker runs only |
-| `limits.claude_worker_max_budget_usd` (`CIRAK_CLAUDE_WORKER_MAX_BUDGET_USD`) | none | a decimal of up to 4 digits and 4 decimals (the read-only budget rule); worker runs only |
+| `limits.claude_worker_max_turns` (`CIRAK_CLAUDE_WORKER_MAX_TURNS`) | 300 | 1 to 1000; every run that works: a worker's and a workspace container's (RUN-LIMITS, #2773). Unset: the larger of 300 and `limits.claude_max_turns`, so an own value is never lowered |
+| `limits.claude_worker_run_max` (`CIRAK_CLAUDE_WORKER_RUN_MAX`) | 3h | 1m to 8h; every run that works (as above). Unset: the larger of 3h and `limits.claude_run_max` |
+| `limits.claude_worker_max_budget_usd` (`CIRAK_CLAUDE_WORKER_MAX_BUDGET_USD`) | none | a decimal of up to 4 digits and 4 decimals (the read-only budget rule); every run that works (as above); unset: `limits.claude_max_budget_usd` |
 | `limits.claude_worker_min_free` (`CIRAK_CLAUDE_WORKER_MIN_FREE`) | 4294967296 (4 GiB) | bytes free under the session directory; below it a worker start is `SESSION_LIMIT` `disk_low` |
 
 - **ADR-035 S4 prerequisites in `cirak doctor` (#1100).** While `worker_roots` is set in `single_user`, `doctor` resolves the worker configuration as the start does and

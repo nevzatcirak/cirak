@@ -193,6 +193,9 @@ const (
 	ReasonSessionHeld = "workspace_session_held" // the agent found an interactive claude that holds the session's directory or one around it
 	// SHARE-1 (ADR-022 A2, task #2012): several agents in one workspace
 	ReasonRunsFull = "workspace_runs_full" // the workspace already runs max_runs agents at once: refused, not queued (DQ-3)
+	// ReasonMemoryLow (MEMORY-GATE, D224 (2), task #2774): the memory free now cannot take one more run (the host's MemAvailable, its swap while programs wait for memory, or the
+	// workspace's own limit beside its other runs): refused with the numbers, not queued.
+	ReasonMemoryLow = "workspace_memory_low"
 	// ReasonOutOfMemory is the error of a run during which the workspace's container ran out of memory (ADR-022 A2 5.5, OOM-SENTENCE): never a refusal, always a run's end.
 	ReasonOutOfMemory = "workspace_out_of_memory"
 	ReasonAgentExists = "workspace_agent_exists" // the agent's name is taken in the workspace
@@ -208,12 +211,16 @@ const (
 	ReasonAgentNested    = "workspace_agent_nested_repo" // FIX-2270: the agent's tree holds a repository of its own, whose work the export does not keep
 	ReasonAgentAnswer    = "workspace_agent_answer"      // the agent did not answer, answered malformed, stale or replayed, or could not complete its scan: refused (fail closed)
 	// W6 (delete, section 6.2): every refusal is one of these
-	ReasonDeleteOff           = "workspace_delete_off"            // the operator has not turned delete on (the default)
-	ReasonExportOff           = "workspace_export_off"            // removal needs the export and the archive of the sessions wired, and one of them is not (WS-DELETE, ADR-038 A14)
-	ReasonExportOverBound     = "workspace_export_over_bound"     // the export would be over artifact_max_bytes: nothing is removed, the workspace stays stopped (WS-DELETE)
-	ReasonReceipt             = "workspace_receipt"               // no receipt, or one that is not this workspace's dormant export
-	ReasonNotDormant          = "workspace_not_dormant"           // only a dormant workspace whose compute is down is deleted
-	ReasonExportUnverified    = "workspace_export_unverified"     // the export does not re-verify (hashes, sizes, modes, owner)
+	ReasonDeleteOff        = "workspace_delete_off"        // the operator has not turned delete on (the default)
+	ReasonExportOff        = "workspace_export_off"        // removal needs the export and the archive of the sessions wired, and one of them is not (WS-DELETE, ADR-038 A14)
+	ReasonExportOverBound  = "workspace_export_over_bound" // the export would be over artifact_max_bytes: nothing is removed, the workspace stays stopped (WS-DELETE)
+	ReasonReceipt          = "workspace_receipt"           // no receipt, or one that is not this workspace's dormant export
+	ReasonNotDormant       = "workspace_not_dormant"       // only a dormant workspace whose compute is down is deleted
+	ReasonExportUnverified = "workspace_export_unverified" // the export does not re-verify (hashes, sizes, modes, owner)
+	// FIX-OLD-REMOVE (#2760): the step of a removal that failed, said as itself (the person was told "the daemon did not answer" for all of them). Nothing was deleted in any of them.
+	ReasonExportFailed        = "export_failed"                   // the export of the workspace could not be made: nothing was archived or deleted
+	ReasonArchiveFailed       = "archive_failed"                  // the sessions could not be archived: the export is kept, nothing was deleted
+	ReasonRecordFailed        = "record_failed"                   // the record of the workspace could not be written: the export is kept, nothing was deleted
 	ReasonStashes             = "workspace_has_stashes"           // the export says stashes: never deleted automatically, reported
 	ReasonStorage             = "workspace_storage"               // the workspace directory could not be removed
 	ReasonHostFull            = "workspace_host_full"             // the memory limits of the running workspaces, with this one's, would pass workspace.host_memory_mib (LIMITS-1, ADR-022 A2 section 5.4)

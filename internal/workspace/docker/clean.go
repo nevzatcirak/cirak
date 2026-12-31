@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"net/http"
 	"path/filepath"
@@ -59,6 +60,23 @@ func (p *Provider) cleanDirs(id workspace.ID, want []string) []string {
 		out = append(out, d)
 	}
 	return out
+}
+
+// pinnedForRead is true when the directories a helper reads are as the Bridge pinned them: every name of need exists as cleanDirs describes it, and a name of may (a directory the helper does
+// not read, FIX-OLD-REMOVE) is either ABSENT (a workspace made before the download cache has no cache) or as pinned. One that exists and is a link, a file or another owner's refuses.
+func (p *Provider) pinnedForRead(id workspace.ID, need, may []string) bool {
+	if len(p.cleanDirs(id, need)) != len(need) {
+		return false
+	}
+	for _, d := range may {
+		if _, err := p.cfg.FS.Lstat(filepath.Join(p.cfg.StateDir, string(id), d)); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if len(p.cleanDirs(id, []string{d})) != 1 {
+			return false
+		}
+	}
+	return true
 }
 
 // runCleaner empties dirs (names under `<state_dir>/<id>/`) as the workspace's own uid. The template names the image; the user is the image's, as the workspace's container has it.

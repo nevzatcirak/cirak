@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/nevzatcirak/cirak/internal/archives"
 	"io"
 	"log/slog"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/audit"
 	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/lifecycle"
+	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/overlay"
 	"github.com/nevzatcirak/cirak/internal/owner"
 	"github.com/nevzatcirak/cirak/internal/workspace"
@@ -103,17 +105,39 @@ func (r *workspaceRuntime) installInto(c *claudewire.Harness) {
 	c.SetWorkspaces(r.WorkspaceDirs)
 	c.SetWorkspaceStateDirs(r.state, filepath.Clean(r.configured))
 	// WS-WRITE (D119): get_session tells the rights of a workspace's session; the word is the router's view of the directory, which is the provider's spawner's own
-	c.SetWorkspaceRights(func(dir string) string {
-		v, ok := newWorkspaceRouter(r.state, nil, r.provider.ClaudeSpawner, r.configured).ContainerView(dir)
-		switch {
-		case !ok:
-			return ""
-		case v.Rights == workspace.RightsWork:
+	c.SetWorkspaceRights(r.sessionRightsOf)
+}
+
+// sessionRightsOf is the rights word of a session directory: the router's view of it when the workspace runs (the provider's spawner's own word, decided from the container), and, when
+// no spawner runs (a stopped workspace's provider refuses one), the rights of the workspace's template from its record, so a stopped work workspace is never told "read" (FIX-2767,
+// A's P2 in #2777). "unknown" for a workspace directory whose record or template cannot be read; "" for a directory that is no workspace's.
+func (r *workspaceRuntime) sessionRightsOf(dir string) string {
+	rt := newWorkspaceRouter(r.state, nil, r.provider.ClaudeSpawner, r.configured)
+	if v, ok := rt.ContainerView(dir); ok {
+		if v.Rights == workspace.RightsWork {
 			return workspace.RightsWork
 		}
 		return workspace.RightsRead
-	})
+	}
+	_, id, ok := rt.paths(dir)
+	if !ok {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), preflightStatusTimeout)
+	defer cancel()
+	rec, err := r.registry.Get(ctx, id)
+	if err != nil || r.templates == nil {
+		return mcpRightsUnknown
+	}
+	tpl, ok := r.templates.Lookup(rec.Template)
+	if !ok {
+		return mcpRightsUnknown
+	}
+	return tpl.EffectiveRights()
 }
+
+// mcpRightsUnknown is mcp.RightsUnknown.
+const mcpRightsUnknown = mcp.RightsUnknown
 
 // Ensurer makes the lazy workspace of a templated root and names its session directory (D95 item 1).
 func (r *workspaceRuntime) Ensurer() *workspaceEnsurer { return r.ensurer }
@@ -235,6 +259,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	p, err := docker.New(docker.Config{
 		Egress:          egress,
 		HostMemoryMiB:   hostMemoryBound(s, d.hostMeminfo), // LIMITS-1 (ADR-022 A2 5.4): the sum of the running workspaces' memory limits stays under it
+		HostMemoryRead:  docker.ReadHostMemory,             // MEMORY-GATE (D224 (2)): and a run starts only when the host's free memory can take it
 		StartMinFreeGiB: s.StartMinFreeGiB,                 // START-SPACE: a Start needs less free space than a Create
 		HostDiskGiB:     hostDiskBound(s, d.hostDiskTotal), // SPLIT-1 (ADR-022 A2 5.4): the sum of the disk limits of the workspaces that exist stays under it
 		OnRemake:        remakeAudit(audit.Default()),      // WS-UPGRADE slice 2 (ADR-038 A15): a container re-made for a new release is told in the audit trail
@@ -483,6 +508,9 @@ func (r *workspaceRuntime) installRemoval(list func(context.Context) ([]claudeco
 		return
 	}
 	rem := wslife.Removal{Sessions: workspaceSessions{state: r.state, list: list, store: store, principal: "operator"}, ArtifactDir: r.artifactDir}
+	if r.artifactDir != "" {
+		rem.Archives = archives.Recorder{Dir: r.artifactDir} // ARCHIVE-DOWNLOAD (D213)
+	}
 	if src := removalSourceOf(r.provider); src != nil { // never a typed nil in the interface; a provider without the export has no removal
 		rem.Deleter = src
 		rem.Source = src.ExportSource(r.life.artifactMax) // WS-DELETE-2: git runs in a helper container of the workspace's own image, never on the host

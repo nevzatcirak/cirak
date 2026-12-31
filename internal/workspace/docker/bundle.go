@@ -60,7 +60,7 @@ func (p *Provider) Bundle(ctx context.Context, id workspace.ID, agent, base stri
 	if !ok {
 		return 0, storage
 	}
-	if dirs := p.cleanDirs(id, []string{"work", "claude", CacheDirName}); len(dirs) != 3 {
+	if !p.pinnedForRead(id, []string{"work", "claude"}, []string{CacheDirName}) {
 		return 0, refuseOwnership()
 	}
 	user, err := p.imageUserFor(ctx, id)
