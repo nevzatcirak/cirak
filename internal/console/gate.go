@@ -399,6 +399,9 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	setSecurityHeaders(w.Header())
 	peer := peerOf(r)
 	onCode := g.code != nil && g.code.hosts[strings.ToLower(r.Host)]
+	if !onCode && g.serveLoginPage(w, r, peer) { // LOGIN-PAGE: /login and its style sheet, before every other
+		return
+	}
 	if !onCode && g.pw != nil && g.servePassword(w, r, peer) { // FIRST-LOGIN: its own routes, before every other
 		return
 	}
@@ -462,7 +465,12 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	op, via, reason := g.authenticate(r)
 	if reason != "" && g.pwWants(r) && (reason == "secret" || reason == "identity") {
 		g.journal(Access{Route: t.template, Outcome: "refused", Reason: reason})
-		http.Redirect(w, r, pwPath, http.StatusSeeOther)
+		http.Redirect(w, r, withReturn(pwPath, r.URL.Path), http.StatusSeeOther)
+		return
+	}
+	if reason != "" && g.oidc != nil && g.oidc.signIn() && navigates(r) && (reason == "secret" || reason == "identity") { // LOGIN-PAGE: a browser that asks for a page and is not signed in is sent to the sign-in page
+		g.journal(Access{Route: t.template, Outcome: "refused", Reason: reason})
+		http.Redirect(w, r, withReturn(pagePath, r.URL.Path), http.StatusSeeOther)
 		return
 	}
 	if reason != "" {

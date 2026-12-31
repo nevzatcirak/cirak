@@ -64,6 +64,8 @@ type ProjectPagesModel struct {
 	FormOn        bool
 	// ArchiveOn (AGENT-ARCHIVE-BTN) says the console's workspaces socket is on, so the page of one project may offer the archive of an agent.
 	ArchiveOn bool
+	// RemoveOn (PROJECT-REMOVE) says the console can take a project off the list: the projects socket is on and this process writes the registry.
+	RemoveOn bool
 	// Publish (PUB-3) is what the console tells of publishing on this Bridge; nil where publishing is not configured.
 	Publish *PublishPage
 	// ReadKey (CLONE-KEY) is the state of the key for reading private projects; nil where the Bridge has no store for it.
@@ -138,6 +140,7 @@ type projPage struct {
 	HostText     string
 	UseText      string
 	FormOn       bool
+	RemoveOn     bool // PROJECT-REMOVE: the page of one project links to the page that removes it
 	FormNote     string
 	ReachText    string
 	More         string
@@ -208,6 +211,10 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 		name, agentWS, agentName, open := "", "", "", -1
 		if one {
 			name = strings.TrimPrefix(r.URL.Path, projectsPrefix)
+			if pn, ok := strings.CutSuffix(name, "/remove"); ok && projectName(pn) {
+				d.projectRemovePage(w, r, pn) // PROJECT-REMOVE: the page of its own
+				return
+			}
 			if strings.Contains(name, "/") { // CONSOLE-S4: /projects/<project>/<workspace>/<agent> is the page of one agent; CHANGED-LINES-1: .../changes/<n> opens one file's lines
 				var ok bool
 				if name, agentWS, agentName, open, ok = splitAgentLinesPath(name); !ok {
@@ -290,6 +297,7 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 							v.ArchScript = v.ArchScript || a.Archive == archiveButton
 						}
 					}
+					v.RemoveOn = m.RemoveOn
 					v.OnePub = pubOneViewOf(row.Name, row.Remote, row.Publish, m.Publish, m.FormOn)
 					v.TimeScript = v.TimeScript || (v.OnePub != nil && v.OnePub.hasTimes())
 					v.One, v.Title = o, capText(o.Name, maxProjectField)+" - Cirak"
@@ -411,7 +419,8 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 </div>
 {{else}}<div class="card"><p class="label" id="pl-note">{{.FormNote}}</p></div>
 {{end}}</details>
-{{if .OnePub}}<details class="drow pubrow"><summary><span class="sname">Publishing</span><span class="sval">{{if .OnePub.Problem}}Not readable{{else if .OnePub.On}}On{{else}}Off{{end}}</span></summary>{{template "pubOneCard" .}}</details>{{end}}{{else if .Empty}}<h1 id="h-main">Projects</h1>
+{{if .RemoveOn}}<p class="label"><a class="lnk" id="pr-link" href="/projects/{{.One.Name}}/remove">Remove this project</a></p>
+{{end}}{{if .OnePub}}<details class="drow pubrow"><summary><span class="sname">Publishing</span><span class="sval">{{if .OnePub.Problem}}Not readable{{else if .OnePub.On}}On{{else}}Off{{end}}</span></summary>{{template "pubOneCard" .}}</details>{{end}}{{else if .Empty}}<h1 id="h-main">Projects</h1>
 <div class="card"><div class="state"><h2>No project yet.</h2><p>Register a project to set its limits here.</p></div></div>
 {{if or .NotYet .NoProject}}<details class="rest" id="pj-rest"><summary>Not in a project</summary>
 {{if .NotYet}}<h2 id="h-notyet">Not a project yet</h2>
@@ -646,6 +655,8 @@ func projectStateText(s string) string {
 		return "The clone failed"
 	case "paused":
 		return "Paused"
+	case "removing":
+		return "Being removed"
 	}
 	return "" // cloned and session_ready are the usual state: a plain word or nothing
 }

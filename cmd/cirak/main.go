@@ -367,7 +367,7 @@ func main() {
 		log.Fatal(err)
 	}
 	// ADR-033 S5: the dedicated projects socket for the console's two POST templates; inert unless console.projects_socket is set.
-	psock, err := openProjectsSocketPublish(env, pw, cfg.readOnly, projectLimitsCheck(wsrt), limitsApplier(wsrt), publishAdmin(env, pw))
+	psock, err := openProjectsSocketRemove(env, pw, cfg.readOnly, projectLimitsCheck(wsrt), limitsApplier(wsrt), publishAdmin(env, pw), projectRemover(env, pw, wsrt))
 	if err != nil {
 		log.Fatal(err)
 	}
