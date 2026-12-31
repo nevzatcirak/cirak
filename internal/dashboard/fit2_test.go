@@ -69,11 +69,13 @@ func TestTheAccountFactsAreNoLinks(t *testing.T) { // SETTINGS-FRAME (#2845): th
 
 // (TestOnHasNoPortWhenItIs443 is gone with hostWords: the "On" row is the host the gate accepted, which has no port by the gate's own rule; see account_test.go, RC29-EYES)
 
+// LANG-ONTO-MAIN (task #2936): with AGENT-PAGE (D212) the kind of work stands beside the name on every row, so an agent that never said anything is never a bare name; the line under it
+// is the job only, and empty for this one.
 func TestAnAgentThatNeverSaidAnythingHasItsKindOfWorkAsSecondLine(t *testing.T) {
 	b := fitGet(quietHandler(), "/")
 	last := b[strings.Index(b, `id="h-last"`):strings.Index(b, `id="h-ready"`)]
-	if !strings.Contains(last, `<span class="hrow-name">Popper</span><span class="hrow-quiet">Tests</span>`) {
-		t.Errorf("Popper has no second line: %s", last)
+	if !strings.Contains(last, `<span class="hrow-name">Popper</span><span class="akind" lang="en">Tests</span><span class="hrow-quiet"></span>`) {
+		t.Errorf("Popper has no kind of work, or it twice: %s", last)
 	}
 }
 
