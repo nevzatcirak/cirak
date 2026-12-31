@@ -44,8 +44,9 @@ func TestLive27TheArchiveFormIsInsideTheWorkspacesOneClosedRow(t *testing.T) {
 		ProjectWorkspaceRow{Name: "b", State: "running", ID: "ws_bbbbbbbbbbbbbbbbbbbbbbbbbb", Agents: []ProjectAgentRow{{Name: "a2", Directory: "/work/a2"}}},
 		ProjectWorkspaceRow{Name: "c", State: "stopped", ID: "ws_cccccccccccccccccccccccccc", Agents: []ProjectAgentRow{{Name: "main", Directory: "/work"}}},
 	), "/projects/api")
-	if n := strings.Count(body, `<details class="drow aarch"><summary><span class="sname">Archive an agent</span></summary>`); n != 2 { // main and b; c has only the agent of a workspace made before agents
-		t.Fatalf("%d archive rows, want 2 (one for each workspace with something to say)", n)
+	// ARCHIVE-PAGES (#2722, D213): the project's page has no archive row any more; an agent's archive is its own page (G-Archive), the project's several its "Clean up" (G-Cleanup)
+	if strings.Contains(body, `class="drow aarch"`) || strings.Contains(body, "data-arch") {
+		t.Fatal("the project's page still has an archive row")
 	}
 	for _, li := range strings.Split(body, `<li><a class="arow`)[1:] {
 		li = li[:strings.Index(li, "</li>")+5]

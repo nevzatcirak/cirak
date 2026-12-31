@@ -84,6 +84,8 @@ type Spec struct {
 	Binding Binding
 	// Limits is what the project asks for (LIMITS-1, ADR-022 A2 section 5.1): a zero field is the template's own value; the provider checks the rest against the template's ceiling.
 	Limits Limits
+	// Chosen is what Chat chose (RESOURCES-BY-JOB): kept in the record, so that the limits the workspace is brought to later stay its own under the ceiling. Limits already holds it.
+	Chosen Choice
 	// Owner is the person the workspace is made for (ADR-044 P2): empty is the fixed owner. Another person asking for the same workspace is a spec conflict.
 	Owner string
 }

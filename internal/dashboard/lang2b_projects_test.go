@@ -72,7 +72,7 @@ func TestAProjectInTurkish(t *testing.T) {
 	if mainLangEN.MatchString(b) {
 		t.Error("the converted project page still says its words are English")
 	}
-	wantAll(t, "the Turkish project page", b, "2 çalışma alanı, 3 ajan", `<span class="sval">Çalışıyor</span>`, `<span class="sval">Boşta</span>`, `aria-label="login-keycloak ajanları"`,
+	wantAll(t, "the Turkish project page", b, "2 çalışma alanı, 3 ajan", `<span class="sval">Çalışıyor</span>`, `<span class="sval">Henüz çalışmadı</span>`, `aria-label="login-keycloak ajanları"`,
 		"2 saat iş olmadığı için durduruldu. Hiçbir şey kaybolmadı.", `<span class="sname">Sınırlar</span><span class="sval">4 GB, 2 çekirdek</span>`, `<span class="sname">Bellek</span><span class="sval">4 GB / 8 GB`,
 		"· bu proje için ayarlandı", "· şablondan", "en çok 12288 MiB olabilir (workspace.host_memory_mib)", "<legend>Sınırları değiştirin</legend>", "Sınırları kaydet", "Bu projenin her çalışma alanının sınırları")
 	wantNone(t, "the Turkish project page", b, ">Working<", ">Idle<", "Nothing is lost", "Change the limits", " of 8 GB", "workspaces,")

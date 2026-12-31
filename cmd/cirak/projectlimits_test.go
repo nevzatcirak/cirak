@@ -339,3 +339,27 @@ func TestTheWiringGivesTheProviderTheProjectsMaxRuns(t *testing.T) {
 		t.Error("workspacebind.go does not give the provider the registry's max_runs")
 	}
 }
+
+// RESOURCES-BY-JOB (task #2781): a workspace with a choice wants its choice under the project's ceiling (its settings, else the template's own), a lowered ceiling bringing it down; a
+// project without settings no longer means "nothing" for it.
+func TestAWorkspaceWithAChoiceWantsItUnderTheCeiling(t *testing.T) {
+	ts := policyOf(t, 6144, 0).templates
+	tpl, _ := ts.Lookup("go-worker")
+	want := wantedLimits(getStub{"set": {Name: "set", Limits: &projects.Limits{MemoryMiB: 3072, PIDs: 256}}, "nothing": {Name: "nothing"}}, ts)
+	ctx := context.Background()
+	rec := func(project string, c workspace.Choice) workspace.Record {
+		return workspace.Record{Template: "go-worker", Binding: workspace.Binding{Project: project}, Chosen: c}
+	}
+	if got, ok := want(ctx, rec("set", workspace.Choice{MemoryMiB: 2048, Agents: 1})); !ok || got != (workspace.Limits{MemoryMiB: 2048, CPUs: tpl.CPUs, PIDs: 256, DiskGiB: tpl.DiskGiB}) {
+		t.Errorf("a choice under the settings: %+v %v", got, ok)
+	}
+	if got, ok := want(ctx, rec("set", workspace.Choice{MemoryMiB: 4096})); !ok || got.MemoryMiB != 3072 {
+		t.Errorf("a choice over a lowered ceiling: %+v %v", got, ok)
+	}
+	if got, ok := want(ctx, rec("nothing", workspace.Choice{CPUs: 1})); !ok || got != (workspace.Limits{MemoryMiB: tpl.MemoryMiB, CPUs: 1, PIDs: tpl.PIDs, DiskGiB: tpl.DiskGiB}) {
+		t.Errorf("a choice in a project without settings: %+v %v", got, ok)
+	}
+	if got, ok := want(ctx, rec("nothing", workspace.Choice{Agents: 2})); ok || !got.IsZero() { // agents are no container limit
+		t.Errorf("only agents chosen, no settings: %+v %v", got, ok)
+	}
+}

@@ -7,6 +7,7 @@ var RouteRows = map[string]Row{
 	// pages and lists of a person's things
 	"/": RowSeeState, "/api/state": RowSeeState, "/api/state/overview": RowSeeState, "/api/state/executions": RowSeeState, "/executions": RowSeeState, "/sessions": RowSeeState,
 	"/workspaces": RowSeeState, "/workspaces/{id}": RowSeeState, "/projects": RowSeeState, "/projects/{name}": RowSeeState, "/projects/{name}/remove": RowActRemoveProject, "/projects/{name}/{workspace}/{agent}": RowSeeState,
+	"/projects/{name}/cleanup": RowSeeState, "/projects/{name}/archived": RowSeeState, "/projects/{name}/{workspace}/{agent}/archive": RowSeeState, // ARCHIVE-PAGES (#2722): pages to read; the archive is a POST (act: start)
 	"/profiles": RowSeeState, "/workers/add": RowSeeState, "/profiles/{name}": RowSeeState, "/workers/{name}/extensions": RowSeeState, "/workers/add/{name}": RowSeeState,
 	"/audit": RowSeeState, "/api/audit": RowSeeState, "/catalog": RowSeeState, "/api/state/catalog": RowSeeState,
 	"/machines": RowSeeMachines, "/machines/{id}": RowSeeMachines, // CONSOLE-MACHINES: the machines page lists state, memory and the agents that work there

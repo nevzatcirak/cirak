@@ -495,3 +495,16 @@ func TestAHostFullRefusalAfterTheSettleNamesOnlyWhatIsInTruthRunning(t *testing.
 		t.Fatalf("the refusal names %v with %d MiB used; want only %s with 4096", we.Detail.Names, we.Detail.Used, wsA)
 	}
 }
+
+// RESOURCES-BY-JOB (task #2781): the record keeps what Chat chose beside the limits the container was made with.
+func TestCreateKeepsTheChoiceInTheRecord(t *testing.T) {
+	r := newRig(t, nil)
+	s := spec
+	s.Limits, s.Chosen = workspace.Limits{MemoryMiB: 2048, CPUs: 1, PIDs: 256, DiskGiB: 10}, workspace.Choice{MemoryMiB: 2048, CPUs: 1, Agents: 1}
+	if _, err := r.p.Create(context.Background(), s); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.st.recs[wsA].Chosen; got != (workspace.Choice{MemoryMiB: 2048, CPUs: 1, Agents: 1}) {
+		t.Errorf("recorded choice: %+v", got)
+	}
+}

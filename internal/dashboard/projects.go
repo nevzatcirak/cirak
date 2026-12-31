@@ -51,6 +51,8 @@ type ProjectPageRow struct {
 	// Held (CONSOLE-LIVE-28) is how many workspaces and agents the project holds, counted without reading any of them (no transcript, no daemon): what the Projects list says, because the list
 	// never reads a workspace's rows. nil: the source does not say, and a row with no Workspaces reads "No workspace yet".
 	Held *ProjectHeld
+	// Archived (PROJECT-PAGE) is how many agents of the project are archived; nil: the source does not tell, and the page has no row for them.
+	Archived *int
 	// Work (LIMITS-IN-CONSOLE) is the project's own value of how long agents work; zero in a field: the common value.
 	Work ProjectWork
 }
@@ -140,6 +142,9 @@ type projOne struct {
 	Workspaces          []projWSView // SHARE-2: the project's workspaces with their agents
 	Summary             string       // CONSOLE-FIT-4: the Limits row's value ("2 GB, 2 cores")
 	Counts              string       // CONSOLE-S3: "2 workspaces, 4 agents, 1 running"
+	Cleanup             string       // PROJECT-PAGE: "2 agents not used for 7 days"; "" when none (no row)
+	Archived            string       // PROJECT-PAGE: the number of archived agents; "" when the source does not tell
+	ArchivedHref        string       // ARCHIVE-PAGES: G-Archived, when the source lists the archives
 	// Work (LIMITS-IN-CONSOLE, D228) are the two rows of how long agents work in this project, with the value in force and where it comes from; nil where the Bridge does not say.
 	Work []projLimitView
 }
@@ -169,6 +174,7 @@ type projPage struct {
 	NoProject    []noProjectRow // CONSOLE-S3: the workspaces bound to no project
 	NotYet       []notYetRow    // CONSOLE-S3b: the repositories of the catalog that are not a project yet
 	Agent        *agentPageView // CONSOLE-S4: the page of one agent
+	Arch         *archView      // ARCHIVE-PAGES: G-Archive, G-Cleanup or G-Archived
 	TimeScript   bool           // CONSOLE-S4: a <time data-loc> is on the page, so it loads dashboard-time.js
 	MergeScript  bool           // MRG-2: the page has the buttons of a request or the merging setting, so it loads dashboard-merge.js
 	WorkScript   bool           // LIMITS-IN-CONSOLE: the page has the form of how long agents work, so it loads dashboard-worklimits.js
@@ -221,13 +227,16 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 			return
 		}
 		name, agentWS, agentName, open := "", "", "", -1
+		archKind := ""
 		if one {
 			name = strings.TrimPrefix(r.URL.Path, projectsPrefix)
 			if pn, ok := strings.CutSuffix(name, "/remove"); ok && projectName(pn) {
 				d.projectRemovePage(w, r, pn) // PROJECT-REMOVE: the page of its own
 				return
 			}
-			if strings.Contains(name, "/") { // CONSOLE-S4: /projects/<project>/<workspace>/<agent> is the page of one agent; CHANGED-LINES-1: .../changes/<n> opens one file's lines
+			if k, p, ws, ag, ok := archivePath(name); ok { // ARCHIVE-PAGES: G-Archive, G-Cleanup, G-Archived
+				archKind, name, agentWS, agentName = k, p, ws, ag
+			} else if strings.Contains(name, "/") { // CONSOLE-S4: /projects/<project>/<workspace>/<agent> is the page of one agent; CHANGED-LINES-1: .../changes/<n> opens one file's lines
 				var ok bool
 				if name, agentWS, agentName, open, ok = splitAgentLinesPath(name); !ok {
 					http.NotFound(w, r)
@@ -262,7 +271,14 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 			if m.HostMemoryMiB > 0 {
 				v.HostText = l.T("proj.host", clampInt(m.HostMemoryMiB, 0, 1<<30))
 			}
-			if one && agentName != "" {
+			if one && archKind != "" {
+				av, ok := d.archiveView(r.Context(), l, m, archKind, name, agentWS, agentName)
+				if !ok {
+					http.NotFound(w, r)
+					return
+				}
+				v.Arch, v.Title, v.ArchScript = av, av.H1+" - Cirak", av.Button != ""
+			} else if one && agentName != "" {
 				ap, ok := d.agentPageOf(r.Context(), l, m, name, agentWS, agentName, r.URL.Query().Get("tab"), open)
 				if !ok {
 					http.NotFound(w, r)
@@ -304,10 +320,10 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 						steps, hours, ss, sh := m.Work.workInForce(row.Work)
 						cs2, ch2, _, _ := m.Work.workInForce(ProjectWork{}) // what a project with no value of its own has
 						o.Work = []projLimitView{
-							{Label: "Steps", Field: "max_steps", Id: "pl-steps", InForce: strconv.Itoa(steps), Pair: i18n.EN.N("wl.n.steps", steps), Source: i18n.EN.T(workSource(ss, "common")),
-								Hint: "Empty: the common value (" + i18n.EN.N("wl.n.steps", cs2) + ")."},
-							{Label: "Hours", Field: "max_hours", Id: "pl-hours", InForce: strconv.Itoa(hours), Pair: i18n.EN.N("wl.n.hours", hours), Source: i18n.EN.T(workSource(sh, "common")),
-								Hint: "Empty: the common value (" + i18n.EN.N("wl.n.hours", ch2) + ")."},
+							{Label: l.T("wl.steps"), Field: "max_steps", Id: "pl-steps", InForce: strconv.Itoa(steps), Pair: l.N("wl.n.steps", steps), Source: l.T(workSource(ss, "common")),
+								Hint: l.T("wl.proj.hint", l.N("wl.n.steps", cs2))}, // CHAIN-31c: in the page's language (A's/E's P3-1 on #2952)
+							{Label: l.T("wl.hours"), Field: "max_hours", Id: "pl-hours", InForce: strconv.Itoa(hours), Pair: l.N("wl.n.hours", hours), Source: l.T(workSource(sh, "common")),
+								Hint: l.T("wl.proj.hint", l.N("wl.n.hours", ch2))},
 						}
 						if row.Work.Steps > 0 {
 							o.Work[0].Own = strconv.Itoa(clampInt(row.Work.Steps, 0, workMaxSteps))
@@ -324,12 +340,21 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 						}
 					}
 					o.Counts = projectCounts(l, o.Workspaces)
-					v.WsScript = d.attachWorkspaceControls(r.Context(), l, o.Workspaces)
-					for _, w := range o.Workspaces {
-						for _, a := range w.Agents {
-							v.ArchScript = v.ArchScript || a.Archive == archiveButton
+					if n := cleanupCount(o.Workspaces, d.now()); n > 0 {
+						o.Cleanup = l.N("proj.cleanup.n", n)
+					}
+					if row.Archived != nil && *row.Archived >= 0 {
+						o.Archived = strconv.Itoa(*row.Archived)
+					}
+					if src, ok := d.projects.(ArchivedSource); ok { // ARCHIVE-PAGES: the count and the link of G-Archived
+						if list, err := src.ArchivedAgents(r.Context(), row.Name); err == nil {
+							o.ArchivedHref = projectsPrefix + row.Name + "/" + archKindArchived
+							if o.Archived == "" && len(list) > 0 {
+								o.Archived = strconv.Itoa(len(list))
+							}
 						}
 					}
+					v.WsScript = d.attachWorkspaceControls(r.Context(), l, o.Workspaces)
 					v.RemoveOn = m.RemoveOn
 					v.OnePub = pubOneViewOf(row.Name, row.Remote, row.Publish, m.Publish, m.FormOn)
 					v.TimeScript = v.TimeScript || (v.OnePub != nil && v.OnePub.hasTimes())
@@ -400,6 +425,21 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 <section aria-labelledby="h-main" class="cards">
 {{if .Note}}<h1 id="h-main">{{t $.Lang "menu.projects"}}</h1>
 <div class="card"><div class="state"><h2>{{t $.Lang "proj.nothing"}}</h2><p>{{.Note}}</p></div></div>
+{{else if .Arch}}{{with .Arch}}<p class="back"><a href="/projects/{{.Project}}">{{.Project}}</a></p>
+<h1 id="h-main">{{.H1}}</h1>
+{{if .Intro}}<p class="label">{{.Intro}}</p>
+{{end}}{{if .Summary}}<p class="label">{{.Summary}}</p>
+{{end}}{{if .Facts}}<ul class="srows">{{range .Facts}}<li><div class="srow"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></div></li>{{end}}</ul>
+{{end}}{{if .Rows}}<ul class="arows" data-arch-list{{if .Button}} data-words="{{.Words}}"{{end}}>
+{{range .Rows}}<li{{if .WID}} data-arch-row data-ws="{{.WID}}" data-agent="{{.Agent}}"{{end}}><div class="arow">{{if .Tick}}<input type="checkbox" data-arch-tick aria-label="{{t $.Lang "arch.one.go" .Display}}"{{if .Ticked}} checked{{end}}>{{end}}{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><span class="sname">{{.Display}}</span>{{if .Kind}}<span class="akind"{{if not .KindOwn}} lang="en"{{end}}>{{.Kind}}</span>{{end}}<span class="label">{{.Label}}</span>{{if .Work}}<span class="label">{{.Work}}</span>{{end}}</span><span class="sval" data-arch-out role="status">{{.Why}}</span></div></li>
+{{end}}</ul>
+{{end}}{{if eq .Kind "archived"}}{{if not .Off}}<ul class="srows"><li><div class="srow"><span class="sname">{{t $.Lang "arch.deleteBy"}}</span><span class="sval">{{t $.Lang "arch.never"}}</span></div></li></ul>
+{{end}}{{end}}{{if .Kept}}<ul class="srows"><li><div class="srow"><span class="sname">{{t $.Lang "arch.h.kept"}}</span><span class="sval">{{.Kept}}</span></div></li><li><div class="srow"><span class="sname">{{t $.Lang "arch.h.gone"}}</span><span class="sval">{{.Gone}}</span></div></li></ul>
+<p class="label" id="arch-rules">{{t $.Lang "arch.rules"}}</p>
+{{end}}{{if .Off}}<p class="label">{{.Off}}</p>
+{{end}}{{if ne .Kind "archived"}}<footer class="agent-acts">{{if .Button}}<button class="btn btn--primary" type="button" data-arch-go{{if .ButtonOff}} disabled{{end}}>{{.Button}}</button> {{end}}<a class="btn" href="{{.Cancel}}">{{t $.Lang "arch.cancel"}}</a>{{if .Button}}<p class="label" data-arch-end role="status" aria-live="polite"></p>{{end}}</footer>
+{{if and .Leave .Button}}<p class="label">{{.Leave}}</p>
+{{end}}{{end}}{{end}}
 {{else if .Agent}}{{with .Agent}}{{if .Tab}}<p class="back"><a href="{{.Href}}">{{.Name}}</a></p>
 <h1 id="h-main" class="agent-big">{{.ChangesTitle}}</h1>
 {{with .Work}}{{if .Answer}}<p class="agent-sum">{{.Answer}}</p>{{end}}{{end}}{{$open := .Open}}
@@ -413,34 +453,30 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 {{with .Why}}<section class="agent-why"><h2 class="agent-h">{{t $.Lang "agent.whyName" $.Agent.Name}}</h2><p>{{.}}</p></section>{{end}}
 {{end}}
 {{$merge := and .Tab .Merge}}{{if $merge}}{{with .Merge}}{{template "mergeQuiet" .}}
-{{end}}{{end}}{{if or .EditorHref .Acts $merge}}<footer class="agent-acts">{{if $merge}}{{with .Merge}}<p class="agent-acts-line">{{t $.Lang "merge.allPassed"}}</p><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Project}}" data-request="{{.Request}}" hidden>{{t $.Lang "home.merge"}}</button>{{end}}{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">{{t $.Lang "ws.editor"}}</a>{{end}}{{if not .Tab}}{{template "wsacts" .Acts}}{{end}}{{if $merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{end}}</footer>{{end}}{{end}}
+{{end}}{{end}}{{if or .EditorHref .Acts $merge .ArchiveHref}}<footer class="agent-acts">{{if $merge}}{{with .Merge}}<p class="agent-acts-line">{{t $.Lang "merge.allPassed"}}</p><button class="btn btn--primary" type="button" data-merge="merge" data-project="{{.Project}}" data-request="{{.Request}}" hidden>{{t $.Lang "home.merge"}}</button>{{end}}{{end}}{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">{{t $.Lang "ws.editor"}}</a>{{end}}{{if not .Tab}}{{template "wsacts" .Acts}}{{if .ArchiveHref}}<a class="btn" href="{{.ArchiveHref}}">{{t $.Lang "arch.link"}}</a>{{end}}{{end}}{{if $merge}}<p class="label" role="status" aria-live="polite" data-merge-result></p>{{end}}</footer>{{end}}{{end}}
 {{else if .One}}<p class="back"><a href="/projects">{{t $.Lang "frame.allProjects"}}</a></p>
 <h1 id="h-main">{{.One.Name}}</h1>
 <p class="label pj-sub">{{.One.Counts}}{{if and .One.Counts .One.Remote}} · {{end}}{{.One.Remote}}{{if .One.State}} · {{.One.State}}{{end}}</p>
 {{range .One.Workspaces}}<section class="ws" aria-label="{{.Name}}">
-<div class="ws-head"><h2>{{.Name}}</h2>{{if and (ne .State "running") (ne .State "stopped")}}<span class="chip">{{.State}}</span>{{end}}<span class="ws-tools">{{if .EditorHref}}<a class="btn" href="{{.EditorHref}}" rel="noopener">{{t $.Lang "ws.editor"}}</a>{{end}}{{template "wsacts" .Acts}}</span></div>
+<div class="ws-head"><h2>{{.Name}}</h2>{{if .StateWords}}<span class="label ws-state">{{.StateWords}}</span>{{else if and (ne .State "running") (ne .State "stopped")}}<span class="chip">{{.State}}</span>{{end}}<span class="ws-tools">{{template "wsacts" .Acts}}</span></div>
 {{if eq .State "stopped"}}<p class="label">{{if .StopNote}}{{.StopNote}}{{else}}{{t $.Lang "proj.stoppedNote"}}{{end}}</p>{{end}}
 <ul class="arows" aria-label="{{t $.Lang "proj.agentsOf" .Name}}">
-{{range .Agents}}<li><a class="arow{{if eq .State "Running"}} arow--on{{end}}{{if .Ask}} arow--ask{{end}}" href="{{.Href}}{{if .Ask}}?tab=changes{{end}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><span class="sname">{{.Display}}</span>{{with .Kind}}<span class="akind" lang="en">{{.}}</span>{{end}}{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span><span class="sval">{{.Right}}</span></a></li>
+{{range .Agents}}<li><a class="arow{{if eq .State "Running"}} arow--on{{end}}{{if .Ask}} arow--ask{{end}}" href="{{.Href}}{{if .Ask}}?tab=changes{{end}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="atext"><span class="sname">{{.Display}}</span>{{if .Kind}}<span class="akind"{{if not .KindOwn}} lang="en"{{end}}>{{.Kind}}</span>{{end}}{{if .Quiet}}<span class="label">{{.Quiet}}</span>{{end}}</span><span class="sval">{{.Right}}</span></a></li>
 {{else}}<li class="arow"><span class="label">{{t $.Lang "proj.noAgent"}}</span></li>
 {{end}}</ul>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
-{{if .HasArch}}{{$ws := .}}<details class="drow aarch"><summary><span class="sname">{{t $.Lang "proj.arch.h"}}</span></summary>
-{{range .Agents}}{{if eq .Archive "button"}}<details><summary>{{t $.Lang "proj.arch.one" .Name}}</summary>
-<p class="label">{{t $.Lang "proj.arch.export"}} <strong>{{t $.Lang "proj.arch.notKept"}}</strong> {{t $.Lang "proj.arch.dropped"}}</p>
-<label for="ar-{{$ws.ID}}-{{.Name}}">{{t $.Lang "proj.arch.type" .Name}}</label>
-<input id="ar-{{$ws.ID}}-{{.Name}}" class="input" type="text" data-arch-in autocomplete="off" autocapitalize="none" spellcheck="false">
-<button class="btn" type="button" data-arch data-ws="{{$ws.ID}}" data-agent="{{.Name}}" disabled>{{t $.Lang "proj.arch.one" .Name}}</button>
-<p class="label" data-arch-out role="status" aria-live="polite"></p>
-<noscript><p class="label">{{t $.Lang "proj.needsScript.button"}}</p></noscript></details>{{else if .Archive}}<p class="label">{{.Display}}: {{.Archive}}</p>{{end}}{{end}}</details>{{end}}
+
 </section>
-{{end}}{{if .ArchScript}}<details class="aterms"><summary>{{t $.Lang "proj.arch.terms.h"}}</summary><p class="label" id="pl-archive-terms">{{t $.Lang "proj.arch.terms"}}</p></details>
+{{end}}{{if or .One.Cleanup .One.Archived}}<ul class="srows pj-more">
+{{with .One.Cleanup}}<li><a class="srow pj-cleanup" href="/projects/{{$.One.Name}}/cleanup"><span class="sname">{{t $.Lang "proj.cleanup"}}</span><span class="sval">{{.}}</span></a></li>
+{{end}}{{with .One.Archived}}<li>{{if $.One.ArchivedHref}}<a class="srow pj-archived" href="{{$.One.ArchivedHref}}">{{else}}<div class="srow pj-archived">{{end}}<span class="sname">{{t $.Lang "proj.archived"}}</span><span class="sval">{{.}}</span>{{if $.One.ArchivedHref}}</a>{{else}}</div>{{end}}</li>
+{{end}}</ul>
 {{end}}<details class="drow limits"><summary><span class="sname">{{t $.Lang "proj.limits"}}</span><span class="sval">{{.One.Summary}}</span></summary>
 <p class="label">{{t $.Lang "proj.limits.all"}}{{if .Template}}{{t $.Lang "proj.limits.tpl"}} <code>{{.Template}}</code>{{end}}.</p>
 <ul class="srows" id="pl-limits" aria-label="{{t $.Lang "proj.limits.of" .One.Name}}">
 {{range .One.Limits}}<li><div class="srow"><span class="sname">{{.Label}}</span><span class="sval">{{.Pair}}<span class="label"> · {{.Source}}</span></span></div></li>
 {{end}}</ul>
-{{if .One.Work}}<ul class="srows" id="pl-work" aria-label="How long agents work in {{.One.Name}}">
+{{if .One.Work}}<ul class="srows" id="pl-work" aria-label="{{t .Lang "wl.proj.list" .One.Name}}">
 {{range .One.Work}}<li><div class="srow"><span class="sname">{{.Label}}</span><span class="sval">{{.Pair}}<span class="label"> · {{.Source}}</span></span></div></li>
 {{end}}</ul>
 {{end}}{{if .HostText}}<p class="label">{{.HostText}}</p>
@@ -459,13 +495,13 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 <noscript><p class="label">{{t $.Lang "proj.needsScript.form"}}</p></noscript>
 </div>
 {{if .WorkScript}}<div class="card">
-<form id="wl-form" data-project="{{.One.Name}}" action="/projects/{{.One.Name}}/limits" method="post" class="pform" data-saving="Saving..." data-saved="Saved. It counts from the next run." data-bad="Whole numbers or empty only. Nothing was saved." data-refused="Refused: every value is a whole number up to its ceiling." data-down="The console cannot reach the Bridge." data-none="Nothing was saved.">
+<form id="wl-form" data-project="{{.One.Name}}" action="/projects/{{.One.Name}}/limits" method="post" class="pform" data-saving="{{t .Lang "wl.js.saving"}}" data-saved="{{t .Lang "wl.js.saved"}}" data-bad="{{t .Lang "wl.js.bad"}}" data-refused="{{t .Lang "wl.js.refused"}}" data-down="{{t .Lang "wl.js.down"}}" data-none="{{t .Lang "wl.js.none"}}">
 <fieldset>
-<legend>How long agents work</legend>
-<p class="label">Leave a field empty, or 0, to use the common value (Settings, How long agents work). A change counts from the next run.</p>
+<legend>{{t .Lang "wl.title"}}</legend>
+<p class="label">{{t .Lang "wl.proj.lead"}}</p>
 {{range .One.Limits}}<input type="hidden" name="{{.Field}}" value="{{.Own}}">
 {{end}}{{range .One.Work}}<div class="field"><label for="{{.Id}}">{{.Label}}</label><input id="{{.Id}}" name="{{.Field}}" type="number" inputmode="numeric" min="0" step="1" value="{{.Own}}" autocomplete="off" class="input" aria-describedby="{{.Id}}-hint"><p class="label" id="{{.Id}}-hint">{{.Hint}}</p></div>
-{{end}}<p><button class="btn btn--primary" type="submit" hidden>Save</button></p>
+{{end}}<p><button class="btn btn--primary" type="submit" hidden>{{t .Lang "wl.save"}}</button></p>
 </fieldset>
 </form>
 <p class="label" id="wl-result" role="status" aria-live="polite"></p>
