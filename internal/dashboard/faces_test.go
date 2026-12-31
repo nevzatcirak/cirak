@@ -13,12 +13,15 @@ import (
 
 var deskFaces = []string{"amdahl", "cezeri", "curie", "harezmi", "hopper", "katipcelebi", "kindi", "nightingale", "popper", "shannon", "sinan"}
 
-func TestS3TheElevenFacesAreServedAsImagesAndNamedByCraft(t *testing.T) {
-	if got := faceFiles(); strings.Join(got, " ") != "amdahl.svg cezeri.svg curie.svg harezmi.svg hopper.svg katipcelebi.svg kindi.svg nightingale.svg popper.svg shannon.svg sinan.svg" {
+// the other seven crafts of internal/crafts, drawn after the desk's eleven in the way of console-v4/faces (own drawings)
+var moreFaces = []string{"arf", "biruni", "euler", "gauss", "lovelace", "noether", "turing"}
+
+func TestS3TheFacesOfTheCraftsAreServedAsImagesAndNamedByCraft(t *testing.T) {
+	if got := faceFiles(); strings.Join(got, " ") != "amdahl.svg arf.svg biruni.svg cezeri.svg curie.svg euler.svg gauss.svg harezmi.svg hopper.svg katipcelebi.svg kindi.svg lovelace.svg nightingale.svg noether.svg popper.svg shannon.svg sinan.svg turing.svg" {
 		t.Fatalf("faces = %v", got)
 	}
 	h := NewHandlerOptions(NullSource{}, nil, Options{})
-	for _, f := range deskFaces {
+	for _, f := range append(append([]string{}, deskFaces...), moreFaces...) {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "/faces/"+f+".svg", nil))
 		if w.Code != 200 || w.Header().Get("Content-Type") != "image/svg+xml" || !strings.HasPrefix(w.Body.String(), "<svg ") {
@@ -31,7 +34,7 @@ func TestS3TheElevenFacesAreServedAsImagesAndNamedByCraft(t *testing.T) {
 		}
 	}
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("GET", "/faces/turing.svg", nil))
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/faces/main.svg", nil))
 	if w.Code != 404 {
 		t.Errorf("a craft without a face: %d", w.Code)
 	}
@@ -50,7 +53,7 @@ func TestS3TheFilesAreTheDesksOwnBytes(t *testing.T) {
 func TestS3AFaceIsThatOfTheCraftAndAnUnknownNameGetsItsFirstLetter(t *testing.T) {
 	for _, c := range []struct{ name, src, letter string }{
 		{"sinan", "/faces/sinan.svg", ""}, {"hopper-2", "/faces/hopper.svg", ""}, {"nightingale", "/faces/nightingale.svg", ""},
-		{"login-keycloak", "", "L"}, {"main", "", "M"}, {"turing", "", "T"}, {"x-1y", "", "X"}, {"sinan-x", "", "S"}, {"", "", "?"},
+		{"login-keycloak", "", "L"}, {"main", "", "M"}, {"turing", "/faces/turing.svg", ""}, {"turing-3", "/faces/turing.svg", ""}, {"arf", "/faces/arf.svg", ""}, {"x-1y", "", "X"}, {"sinan-x", "", "S"}, {"", "", "?"},
 	} {
 		if src, l := agentFace(c.name); src != c.src || l != c.letter {
 			t.Errorf("agentFace(%q) = %q %q, want %q %q", c.name, src, l, c.src, c.letter)
@@ -66,7 +69,7 @@ func s3Model() ProjectPagesModel {
 			{Name: "kindi", Directory: "/work/kindi", Branch: "cirak/kindi", Running: true, LastRun: when},
 			{Name: "sinan", Directory: "/work/sinan", Branch: "cirak/sinan"},
 		}},
-		{Name: "stuck-worker", State: "stopped", Agents: []ProjectAgentRow{{Name: "turing", Directory: "/work/turing", Branch: "cirak/turing"}}},
+		{Name: "stuck-worker", State: "stopped", Agents: []ProjectAgentRow{{Name: "tester", Directory: "/work/tester", Branch: "cirak/tester"}}},
 	}
 	return m
 }
@@ -76,7 +79,7 @@ func TestS3TheProjectPageShowsAFaceANameAndAStatePerAgentAndTheCounts(t *testing
 	for _, want := range []string{
 		"2 workspaces, 3 agents",
 		`<img class="face" src="/faces/kindi.svg" alt="" width="40" height="40">`, `<img class="face" src="/faces/sinan.svg" alt="" width="40" height="40">`,
-		`<span class="face face--letter" aria-hidden="true">T</span>`,
+		`<span class="face face--letter" aria-hidden="true">T</span>`, // an agent whose name is no craft
 		`<a class="arow arow--on" href="/projects/api/login-keycloak/kindi">`, `<span class="sname">Kindi</span><span class="label">security</span></span><span class="sval">Working</span></a>`,
 		`<span class="sname">Sinan</span><span class="label">architecture</span></span><span class="sval">Idle</span></a>`,
 		`<h2>login-keycloak</h2>`, `<h2>stuck-worker</h2>`,

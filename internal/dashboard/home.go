@@ -2,10 +2,12 @@ package dashboard
 
 import (
 	"context"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/nevzatcirak/cirak/internal/crafts"
 	"github.com/nevzatcirak/cirak/internal/i18n"
@@ -65,7 +67,48 @@ type homeView struct {
 	ReadyMore int
 	// ReadyMoreText is that count in the page's language ("2 more are ready."), "" when there is none.
 	ReadyMoreText string
+	// HOME-LIST (D234): from about 1000 px Home is one table of every agent that is not archived. Rows is what the table shows (at most maxHomeRows unless the address says all), RowsTotal how many agents
+	// the filter holds, Filters the links of the projects (a query of the address, so it works without a script), ShowAll the link that lifts the bound, "" when nothing is cut.
+	Rows        []homeRow
+	RowsTotal   int
+	Filters     []homeFilter
+	ShowAll     string
+	ShowAllText string
 }
+
+// homeRow is one row of the wide table: an agent with its project, its job, its state, its work and its last change.
+type homeRow struct {
+	FaceSrc, Letter string
+	Name, Kind      string
+	Href            string
+	Project         string
+	Job             string // the title the agent has, cut at a word; "No job yet" when there is none
+	NoJob           bool
+	State           string
+	Working         bool
+	Work            string // only what is known today: empty until WORK-STATE is on main
+	When, WhenISO   string
+	rank            int
+	at              time.Time
+}
+
+// homeFilter is one link of the project filter: "All agents" or a project.
+type homeFilter struct {
+	Text, Href string
+	Current    bool
+}
+
+// homeQuery is what the address says of the table: the project to show (a name the page knows, else all) and whether to lift the bound of rows.
+type homeQuery struct {
+	Project string
+	All     bool
+}
+
+// maxHomeRows is the most rows the table draws before "Show all".
+const maxHomeRows = 50
+
+// maxHomeJob is the most characters of a job in a row, cut at a word.
+const maxHomeJob = 90
 
 // StatusWarn says the server's line is not the plain "Server fine": its square is yellow.
 func (h homeView) StatusWarn() bool {
@@ -214,7 +257,7 @@ func projectWorkspaceViewsRaw(rows []ProjectWorkspaceRow) []ProjectWorkspaceRow 
 	return out
 }
 
-func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) homeView {
+func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time, q homeQuery) homeView {
 	l := langFrom(ctx)
 	needs, total := homeNeeds(l, rows)
 	h := homeView{Needs: needs}
@@ -222,6 +265,7 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) 
 		if m, err := d.projects.ProjectPages(ctx); err == nil { // a source that cannot be read gives neither the agents nor the requests to merge
 			m = d.withHomeRows(ctx, m)
 			h.Working, h.Finished = d.homeAgents(l, m, now)
+			h.Rows, h.RowsTotal, h.Filters, h.ShowAll, h.ShowAllText = homeTable(l, m, now, q)
 			if len(needs) == 0 && !homeHasMerge(m, now) {
 				var agents int
 				h.Last, h.Ready, h.ReadyMore, agents = d.homeQuiet(l, m, now)
@@ -251,22 +295,41 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time) 
 }
 
 // maxHomeProjects bounds the projects whose workspaces Home reads.
-const maxHomeProjects = 8
+const maxHomeProjects = 24
 
 // withHomeRows gives Home the rows of each project's workspaces: the list model carries only counts (it never reads a workspace), so a source that can answer for one project is asked for the
 // first few, and the rows it gives replace the list's. A project it cannot answer for keeps the list's row (CONSOLE-LIVE-28).
+// The reads are made whatever the screen: the server cannot know a phone from a desktop (the width is the page's CSS), and the rows are not only the wide table's: the quiet cards that every
+// width shows (the agents that finished last, the ones that are asleep) are made from the same rows (FIX-2859-2, P3-1 of E's review: asked and answered here, not skipped).
 func (d *dash) withHomeRows(ctx context.Context, m ProjectPagesModel) ProjectPagesModel {
-	one, ok := d.projects.(ProjectOneSource)
-	if !ok {
+	many, isMany := d.projects.(ProjectRowsSource)
+	one, isOne := d.projects.(ProjectOneSource)
+	if !isMany && !isOne {
 		return m
 	}
 	rows := append([]ProjectPageRow(nil), m.Rows...)
-	asked := 0
+	var idx []int
+	var names []string
 	for i, r := range rows {
-		if len(r.Workspaces) > 0 || !projectName(r.Name) || asked >= maxHomeProjects {
+		if len(r.Workspaces) > 0 || !projectName(r.Name) || len(idx) >= maxHomeProjects {
 			continue
 		}
-		asked++
+		idx = append(idx, i)
+		names = append(names, r.Name)
+	}
+	if isMany { // one call for all of them: the registry is not walked once per project
+		if got := many.ProjectWorkspacesOf(ctx, names); got != nil {
+			for _, i := range idx {
+				if ws, ok := got[rows[i].Name]; ok {
+					rows[i].Workspaces = ws
+				}
+			}
+		}
+		m.Rows = rows
+		return m
+	}
+	for _, i := range idx {
+		r := rows[i]
 		if om, err := one.ProjectPagesOf(ctx, r.Name); err == nil {
 			for _, or := range om.Rows {
 				if or.Name == r.Name {
@@ -460,4 +523,108 @@ func kindWord(name string) string {
 		return ""
 	}
 	return strings.ToUpper(g[:1]) + g[1:]
+}
+
+// cutAtWord cuts s to at most n characters at a word, with "…" when it cut; a single word longer than n is cut where it stands.
+func cutAtWord(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	cut := n
+	for cut > 0 && !unicode.IsSpace(r[cut]) {
+		cut--
+	}
+	if cut < n/2 { // a word longer than half the room is cut where it stands
+		cut = n
+	}
+	return strings.TrimSpace(string(r[:cut])) + "…"
+}
+
+// homeAddress is the address of Home with a project and the bound of rows.
+func homeAddress(project string, all bool) string {
+	v := url.Values{}
+	if project != "" {
+		v.Set("project", project)
+	}
+	if all {
+		v.Set("all", "1")
+	}
+	if len(v) == 0 {
+		return "/"
+	}
+	return "/?" + v.Encode()
+}
+
+// homeTable is HOME-LIST (D234): every agent that is not archived, in one list: working first, then the ones whose workspace sleeps or stopped, then by the last change. The source lists no archived
+// agent. The filter is by project; a project the page does not know shows all. The job is the title the agent has (never its last prompt), "No job yet" when it has none.
+func homeTable(l i18n.Lang, m ProjectPagesModel, now time.Time, q homeQuery) (rows []homeRow, total int, filters []homeFilter, showAll, showAllText string) {
+	known := map[string]bool{}
+	var names []string
+	var all []homeRow
+	for _, p := range m.Rows {
+		if !projectName(p.Name) {
+			continue
+		}
+		known[p.Name] = true
+		names = append(names, p.Name)
+		for _, ws := range projectWorkspaceViewsRaw(p.Workspaces) {
+			for _, a := range ws.Agents {
+				r := homeRow{Name: displayName(a.Name), Kind: kindWord(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Project: p.Name, at: a.LastRun}
+				r.FaceSrc, r.Letter = agentFace(a.Name)
+				if t := cleanJobTitle(a.Title); t != "" && !pathLike(t) { // RC29-EYES (#2813) item 3 for the table too: a title that is a path ("/work/shannon") is no job
+					r.Job = cutAtWord(t, maxHomeJob)
+				} else {
+					r.Job, r.NoJob = l.T("home.table.nojob"), true
+				}
+				switch {
+				case a.Running:
+					r.State, r.Working, r.rank = l.T("state.working"), true, 0
+				case ws.State == "stopped" || ws.State == "dormant":
+					r.State, r.rank = l.T("state.asleep"), 1
+				default:
+					r.State, r.rank = l.T("state.idle"), 2
+				}
+				if !a.LastRun.IsZero() {
+					r.When, r.WhenISO = dayWord(l, a.LastRun, now), a.LastRun.UTC().Format(time.RFC3339)
+				}
+				all = append(all, r)
+			}
+		}
+	}
+	project := q.Project
+	if !known[project] {
+		project = "" // an unknown project in the address shows all
+	}
+	filters = append(filters, homeFilter{Text: l.T("home.table.all"), Href: homeAddress("", false), Current: project == ""})
+	sort.Strings(names)
+	for _, n := range names {
+		filters = append(filters, homeFilter{Text: n, Href: homeAddress(n, false), Current: n == project})
+	}
+	for _, r := range all {
+		if project == "" || r.Project == project {
+			rows = append(rows, r)
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].rank != rows[j].rank {
+			return rows[i].rank < rows[j].rank
+		}
+		if !rows[i].at.Equal(rows[j].at) {
+			return rows[i].at.After(rows[j].at)
+		}
+		if rows[i].Project != rows[j].Project {
+			return rows[i].Project < rows[j].Project
+		}
+		return rows[i].Href < rows[j].Href
+	})
+	total = len(rows)
+	if total > maxHomeRows && !q.All {
+		rows = rows[:maxHomeRows]
+		showAll, showAllText = homeAddress(project, true), l.T("home.table.showall", total)
+	}
+	if len(names) < 2 {
+		filters = nil // one project: nothing to choose
+	}
+	return rows, total, filters, showAll, showAllText
 }

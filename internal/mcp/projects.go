@@ -27,6 +27,8 @@ type ProjectsConfig struct {
 	Onboarder OnboardRunner
 	// Publisher enables publish_branch (ADR-022 A3, PUB-1). Nil leaves the tool unregistered: the tool set of a deployment that does not turn publishing on is unchanged.
 	Publisher PublishRunner
+	// AgentDiff enables get_agent_diff (AGENT-DIFF, D219 (4)): the read of what an agent changed, before it is published. Read-only. Nil leaves the tool unregistered.
+	AgentDiff AgentDiffRunner
 	// Instructions enables the ADR-033 S4 instructions words and the first-execution preamble. Nil leaves get_session, get_repository and send_prompt
 	// unchanged.
 	Instructions InstructionsRegistry
