@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nevzatcirak/cirak/internal/owner"
+	"github.com/nevzatcirak/cirak/internal/security"
 )
 
 // The bounds of the store.
@@ -289,10 +290,18 @@ func (s *Store) Link(id string, i Identity) error {
 		for _, q := range s.view(*d) {
 			for _, x := range q.Identities {
 				if x.Iss == i.Iss && x.Sub == i.Sub {
-					if q.ID == id && x.ClientID == i.ClientID {
+					if q.ID != id {
+						return ErrTaken
+					}
+					if x.ClientID == i.ClientID {
 						return nil // linked already: the same call twice is one
 					}
-					return ErrTaken
+					for k := range p.Identities { // the same person, the provider's client replaced (FIX-2824, A's P3-1): the identity keeps its place, its client changes
+						if p.Identities[k].Iss == i.Iss && p.Identities[k].Sub == i.Sub {
+							p.Identities[k].ClientID = i.ClientID
+						}
+					}
+					return nil
 				}
 			}
 		}
@@ -432,7 +441,14 @@ func (s *Store) validate(d fileData) error {
 
 // ---- the file
 
+// checkDir is the repository's own rule for a private directory (ADR-032 S1, internal/security CheckPrivateChain, as the gate's secret file and the artifact directory): every component from
+// the root down to the directory is a real directory owned by root or this user and not group- or other-writable (a sticky root-owned one such as /tmp is exempt), and the directory itself is
+// this user's. A private directory under one that others can write is not private: they can rename it away and put their own (FIX-2824, A's P2-1 of #2834).
 func checkDir(dir string) error {
+	issues, exists, err := security.CheckPrivateChain(dir, os.Geteuid(), security.ChainOptions{})
+	if err != nil || !exists || len(issues) > 0 {
+		return ErrNotPrivate
+	}
 	fi, err := os.Lstat(dir)
 	if err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 || fi.Mode().Perm()&0o022 != 0 || !ownedByMe(fi) {
 		return ErrNotPrivate
