@@ -401,7 +401,7 @@ func TestTheDiffListAndTheWorkReadDoNotRunAFilterOfTheAgentsOwnConfig(t *testing
 	if ran := r.ran(t); len(ran) != 0 {
 		t.Errorf("the list ran: %v", ran)
 	}
-	if _, ok := r.p.AgentWork(context.Background(), wsA, "/work", ""); !ok {
+	if _, ok := r.p.AgentWork(context.Background(), wsA, "/work", "", true); !ok {
 		t.Fatal("the work read did not answer")
 	}
 	if ran := r.ran(t); len(ran) != 0 {
@@ -453,8 +453,9 @@ func TestAFilterNameThatCannotBeClosedMakesTheReadSayItCouldNotBeMade(t *testing
 	if l := r.p.AgentDiffList(context.Background(), wsA, "/work"); l.Word != LinesFailed {
 		t.Errorf("%+v", l)
 	}
-	if _, ok := r.p.AgentWork(context.Background(), wsA, "/work", ""); ok {
-		t.Error("the work read answered")
+	// WORK-STATE closes the drivers by its own rule (FIX-2809: workFilterOff); a name it cannot close is a read that goes on with the files "not known", and nothing ran
+	if w, ok := r.p.AgentWork(context.Background(), wsA, "/work", "", true); !ok || w.Files.Known {
+		t.Errorf("the work read: %v, files known %v", ok, w.Files.Known)
 	}
 	if ran := r.ran(t); len(ran) != 0 {
 		t.Errorf("ran: %v", ran)

@@ -18,7 +18,7 @@ func TestChangedLinesNeedsPublishingAndTheRegistrysOwnRemote(t *testing.T) {
 	if got := (&projectPages{}).ChangedLines(context.Background(), q); got.Word != publish.LinesNoRequest {
 		t.Errorf("publishing off: %+v", got)
 	}
-	reader := publish.NewLinesReader(t.TempDir(), func(context.Context, projects.Remote) ([]byte, *publish.Error) {
+	reader := publish.NewLinesReader(t.TempDir(), func(context.Context, string, projects.Remote) ([]byte, *publish.Error) {
 		t.Error("the token was asked for")
 		return nil, nil
 	}, nil)
