@@ -303,3 +303,80 @@ func TestCatchUpRefusesWhileAnEarlierPublicationOfTheBranchDidNotFinish(t *testi
 		t.Errorf("%v %v", err, c.cu.asks)
 	}
 }
+
+// FIX-2853 P2-2 (#2861): the rule that widens `accept` (a prerequisite that is an ancestor of the last published commit is the Bridge's own) has a negative side: a bundle that names as a
+// boundary a commit of the Bridge's per-project clone that is NOT in the history of the last published commit (another agent's published ref, here a side branch) is still refused.
+func TestABoundaryThatIsNotInTheHistoryOfTheLastPublishedCommitIsStillRefused(t *testing.T) {
+	r := newRig(t)
+	commit(t, r.agent, "f1.txt", "1\n")
+	if _, err := r.pub.Publish(context.Background(), r.req()); err != nil {
+		t.Fatal(err)
+	}
+	last := git(t, r.agent, "rev-parse", "HEAD")
+	// another commit of the clone: not an ancestor of its default branch, not an ancestor of <last>
+	git(t, r.clone, "switch", "-q", "-c", "side")
+	commit(t, r.clone, "side.txt", "side\n")
+	side := git(t, r.clone, "rev-parse", "HEAD")
+	git(t, r.clone, "switch", "-q", "main")
+	git(t, r.agent, "fetch", "-q", r.clone, "side")
+	git(t, r.agent, "merge", "-q", "--no-edit", "--allow-unrelated-histories", side)
+	r.b.fn = func(t *testing.T, dir string) (string, docker.BundleOutcome) {
+		p := filepath.Join(dir, "branch.bundle")
+		git(t, r.agent, "bundle", "create", p, "refs/heads/cirak/a1", "^"+last, "^"+side)
+		return p, docker.BundleMade
+	}
+	if _, err := r.pub.Publish(context.Background(), r.req()); word(err) != WordNotDescendant {
+		t.Fatalf("a boundary outside the history of the last commit: %q", word(err))
+	}
+}
+
+// FIX-2853 P2-3 and P3-1 (#2861): what a person pushed is measured after the fetch: a blob over the per-object bound refuses the catch-up (the helper is never asked), and neither the catch-up ref
+// nor the objects of the refused fetch stay in the Bridge's clone.
+func TestACatchUpOfABlobOverTheObjectBoundIsRefusedAndLeavesNothingInTheClone(t *testing.T) {
+	c := newCURig(t)
+	w := filepath.Join(t.TempDir(), "w")
+	git(t, filepath.Dir(w), "clone", "-q", c.remote, w)
+	git(t, w, "switch", "-q", "feat/cirak-main")
+	commit(t, w, "big.bin", strings.Repeat("y", 8192))
+	git(t, w, "push", "-q", "origin", "feat/cirak-main")
+	tip := git(t, w, "rev-parse", "HEAD")
+	cfg := c.cfg
+	cfg.MaxObjectBytes = 1024
+	c.pub.cfg = func() Config { return cfg }
+	if _, err := c.pub.CatchUp(context.Background(), c.req()); err == nil || err.Word != WordTooBig {
+		t.Fatalf("a blob over the bound: %v", err)
+	}
+	if len(c.cu.asks) != 0 {
+		t.Errorf("the helper was asked: %v", c.cu.asks)
+	}
+	if exec.Command("git", "--git-dir="+filepath.Join(c.clone, ".git"), "rev-parse", "-q", "--verify", "refs/cirak/catchup/main/a1").Run() == nil {
+		t.Error("the catch-up ref was left after a refusal")
+	}
+	if exec.Command("git", "--git-dir="+filepath.Join(c.clone, ".git"), "cat-file", "-e", tip).Run() == nil {
+		t.Error("the objects of the refused fetch are still in the clone")
+	}
+	if e := c.recorded(); e.Commit != c.first {
+		t.Errorf("the record moved: %+v", e)
+	}
+	// within the bound the same commits are taken in
+	cfg.MaxObjectBytes = 1 << 20
+	if res, err := c.pub.CatchUp(context.Background(), c.req()); err != nil || res.State != CatchUpMoved {
+		t.Fatalf("within the bound: %+v %v", res, err)
+	}
+}
+
+// FIX-2853 P3-2: two catch-ups (or a catch-up and a publication) of one project at once: the second is told the project is busy.
+func TestACatchUpWhileTheProjectIsBusyIsToldSo(t *testing.T) {
+	c := newCURig(t)
+	persons(t, c.rig, "feat/cirak-main", []string{"a@x"}, "p1.txt")
+	lk := c.pub.lockFor("proj")
+	lk.Lock()
+	_, err := c.pub.CatchUp(context.Background(), c.req())
+	lk.Unlock()
+	if err == nil || err.Word != WordBusy {
+		t.Fatalf("%v", err)
+	}
+	if len(c.cu.asks) != 0 {
+		t.Errorf("the helper was asked while busy")
+	}
+}

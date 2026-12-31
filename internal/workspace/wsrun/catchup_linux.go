@@ -111,6 +111,19 @@ func catchUpUnder(work, scratch, agent, branch, last, tip, git string, o Options
 	if len(st) > 0 {
 		return bundleExit(o, ExitCatchUpDirty, "the tree is not clean")
 	}
+	// FIX-2853 P2-1: `status` never lists an IGNORED file, and a fast-forward overwrites one that an incoming commit adds. A path the commits add that the agent already holds in any form waits.
+	added, err := g.out(ctx, 1<<20, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", ref, "refs/remotes/github/"+branch)
+	if err != nil {
+		return exportFailed(o, "a step failed")
+	}
+	for _, p := range strings.Split(string(added), "\x00") {
+		if p == "" {
+			continue
+		}
+		if _, err := root.Lstat(agent + "/" + p); err == nil {
+			return bundleExit(o, ExitCatchUpDirty, "a file of the agent is where a new file of the commits would be")
+		}
+	}
 	if _, err := g.out(ctx, 1<<16, "merge", "--ff-only", "--no-edit", "--quiet", "refs/remotes/github/"+branch); err != nil {
 		return bundleExit(o, ExitCatchUpDirty, "the branch could not be moved forward")
 	}

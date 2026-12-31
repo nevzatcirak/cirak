@@ -136,8 +136,36 @@ func (p *Publisher) CatchUp(ctx context.Context, req Request) (res CatchUpResult
 	}
 	// the closed refspec into a ref of the Bridge's own that nothing else uses
 	in := "refs/cirak/catchup/" + req.Workspace + "/" + req.Agent
+	// FIX-2853 P3-1: the ref and, after a refusal, the objects of this fetch are gone however the call ends (git's gc is off in GitArgv: only an explicit gc takes them away; the project's lock is held, so
+	// nothing else of the clone is in flight, and every ref that matters, the published ones included, keeps its objects)
+	kept := false
+	defer func() {
+		_, _ = step(false, "update-ref", "-d", in)
+		if !kept {
+			_, _ = step(false, "gc", "--quiet", "--prune=now")
+		}
+	}()
 	if !ok0(step(true, "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--", req.Remote.URL(), "+refs/heads/"+branch+":"+in)) {
 		return res, p.explain(ctx, cfg, req, WordUnreachable)
+	}
+	// FIX-2853 P2-3: git has no byte bound for a fetch, so what it brought is measured before anything else is done with it: the clone's size again against its cap, and no blob of last..tip over the
+	// per-object bound of publishing (rev-list's own filter names every blob at or over the limit as "~<oid>")
+	if cfg.CloneMaxBytes > 0 && diskUse(cloneGit) > cfg.CloneMaxBytes {
+		return res, fail(WordCloneFull)
+	}
+	if cfg.MaxObjectBytes > 0 {
+		ob, oerr := step(false, "rev-list", "--objects", "--no-object-names", "--filter=blob:limit="+strconv.FormatInt(cfg.MaxObjectBytes+1, 10), "--filter-print-omitted", in, "--not", last)
+		if oerr != nil || ob.ExitCode != 0 || ob.Truncated {
+			if oerr == nil && ob.ExitCode == 0 {
+				return res, fail(WordTooBig)
+			}
+			return res, fail(WordBadBundle)
+		}
+		for _, l := range strings.Fields(string(ob.Stdout)) {
+			if strings.HasPrefix(l, "~") {
+				return res, fail(WordTooBig)
+			}
+		}
 	}
 	rv, verr := step(false, "rev-parse", "--verify", "-q", in+"^{commit}")
 	tip := strings.TrimSpace(string(rv.Stdout))
@@ -239,7 +267,7 @@ func (p *Publisher) CatchUp(ctx context.Context, req Request) (res CatchUpResult
 	if !ok0(step(false, "update-ref", pub, tip)) {
 		p.log.Warn("workspace_catch_up", "project", req.Project, "outcome", "failed:published_ref")
 	}
-	_, _ = step(false, "update-ref", "-d", in)
+	kept = true
 	res.State, res.Tip, res.Commits, res.Authors = state, tip, n, authors
 	return res, nil
 }

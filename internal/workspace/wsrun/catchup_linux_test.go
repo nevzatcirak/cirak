@@ -210,3 +210,35 @@ func TestCatchUpDoesNotMoveABranchThatIsNotCheckedOut(t *testing.T) {
 		}
 	}
 }
+
+// FIX-2853 P2-1 (#2861): git treats an ignored untracked file as expendable and a fast-forward overwrites it, so a person's commit that adds a path the agent holds as an IGNORED file
+// would destroy the agent's unsaved file while `status` says "clean". The answer is "waits", the file stays, the branch does not move.
+func TestCatchUpWaitsWhenACommitAddsAPathTheAgentHoldsAsAnIgnoredFile(t *testing.T) {
+	const mine = "THE AGENT'S UNSAVED NOTES\n"
+	for name, c := range map[string]struct{ ignore, path string }{
+		"info/exclude": {".git/info/exclude", "persona.txt"},
+	} {
+		r := newCatchRig(t, 1)
+		write(t, filepath.Join(r.dir(), c.ignore), "*.txt.mine\n"+c.path+"\n")
+		write(t, filepath.Join(r.dir(), c.path), mine)
+		if code, se := r.run(); code != ExitCatchUpDirty {
+			t.Fatalf("%s: exit %d, want %d: %s", name, code, ExitCatchUpDirty, se)
+		}
+		if b, _ := os.ReadFile(filepath.Join(r.dir(), c.path)); string(b) != mine {
+			t.Errorf("%s: the agent's ignored file now holds %q", name, b)
+		}
+		if got := strings.TrimSpace(gitIn(t, r.dir(), "rev-parse", "HEAD")); got != r.last {
+			t.Errorf("%s: the branch moved to %s", name, got)
+		}
+	}
+	// an ignored file that no incoming commit touches does not make the catch-up wait
+	r := newCatchRig(t, 1)
+	write(t, filepath.Join(r.dir(), ".git/info/exclude"), "scratch.log\n")
+	write(t, filepath.Join(r.dir(), "scratch.log"), "x\n")
+	if code, se := r.run(); code != 0 {
+		t.Fatalf("an unrelated ignored file: exit %d: %s", code, se)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir(), "scratch.log")); err != nil {
+		t.Errorf("the unrelated ignored file is gone: %v", err)
+	}
+}
