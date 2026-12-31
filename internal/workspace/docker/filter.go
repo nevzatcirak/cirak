@@ -104,7 +104,7 @@ func (f *Filter) Admit(method, rawPath, rawQuery string, body []byte) string {
 		return "query"
 	}
 	if f.rule("allowlist") && (!allowed(method, path) || method == "DELETE" && len(q) > 0 || reRename.MatchString(path) && !renameQueryOK(path, q) || reTop.MatchString(path) && !topQueryOK(q) ||
-		reStats.MatchString(path) && !statsQueryOK(q) || reUpdate.MatchString(path) && len(q) > 0 || path == "/events" && !eventsQueryOK(q)) {
+		reStats.MatchString(path) && !statsQueryOK(q) || reUpdate.MatchString(path) && len(q) > 0 || rePause.MatchString(path) && len(q) > 0 || path == "/events" && !eventsQueryOK(q)) {
 		return "allowlist"
 	}
 	if f.rule("update-body") && reUpdate.MatchString(path) && !updateBodyOK(body) {

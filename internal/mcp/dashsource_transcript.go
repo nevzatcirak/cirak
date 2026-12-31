@@ -94,6 +94,7 @@ func buildTranscriptModel(in []claudecode.Record) dashboard.TranscriptModel {
 	unknownIdx := map[string]int{}         // execution id -> index of its unknown-thread item
 	toolIdx := map[string]map[string]int{} // execution id -> tool_use id -> index of its main-thread tool item (TOOL-OUTCOME)
 	rail := newRailCounter()               // ADR-041 T4
+	costs := claudecode.RunCosts(recs)
 	for _, r := range recs {
 		switch r.Kind {
 		case claudecode.KindTurnStart:
@@ -105,7 +106,13 @@ func buildTranscriptModel(in []claudecode.Record) dashboard.TranscriptModel {
 		case claudecode.KindTurnEnd:
 			if i, ok := idx[r.ExecutionID]; ok {
 				run := &m.Runs[i]
-				run.State, run.Ended, run.CostUSD, run.Denials = r.State, r.At, r.CostUSD, r.Denials
+				run.State, run.Ended, run.Denials = r.State, r.At, r.Denials
+				if rc, ok := costs[r.ExecutionID]; ok { // RUN-COST (D229): the run's own spend (a difference of two totals), 0 where it is not known; the session's so far apart
+					if rc.RunKnown {
+						run.CostUSD = rc.Run
+					}
+					m.SessionCostUSD = rc.Session
+				}
 				run.Evidence = evidenceModel(r.Evidence)
 				for _, id := range r.DeniedIDs { // a denial wins over the stream's is_error: it names the call the policy refused
 					if j, ok := toolIdx[r.ExecutionID][id]; ok {
