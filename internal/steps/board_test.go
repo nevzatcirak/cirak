@@ -1,6 +1,8 @@
 package steps
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -192,5 +194,44 @@ func TestTheRecordsOfARunBecomeStepsAndNothingElseGoesOut(t *testing.T) {
 	tl = FromRecs([]Rec{{Kind: "turn_start", At: at(0)}, {Kind: "assistant_block", At: at(1), BlockType: "text"}, {Kind: "turn_end", At: at(2), State: "completed"}, {Kind: "turn_start", At: at(3)}})
 	if tl.Counts[Think] != 0 || tl.End != nil {
 		t.Errorf("%v %+v", tl.Counts, tl.End)
+	}
+}
+
+func TestABoardThatNeverSawAnAgentReadsItsRecordOnceAndThenKnowsIt(t *testing.T) {
+	const uuid = "11111111-2222-4333-8444-555555555555"
+	b := NewBoard()
+	if _, ok := b.AgentLive(context.Background(), "ws1", "hopper", uuid); ok {
+		t.Fatal("known without a reader")
+	}
+	reads := 0
+	b.SetTailer(func(u string, n int64) (Tail, error) {
+		reads++
+		if u != uuid || n != TailBytes {
+			t.Errorf("read %s %d", u, n)
+		}
+		return FromRecs([]Rec{{Kind: "turn_start", At: at(0)}, {Kind: "turn_end", At: at(1), State: "completed", Model: "claude-opus-4-1"}}), nil
+	})
+	for i := 0; i < 3; i++ {
+		s, ok := b.AgentLive(context.Background(), "ws1", "hopper", uuid)
+		if !ok || s.Running || s.End == nil || s.End.Kind != "finished" || s.Model != "Opus 4.1" {
+			t.Fatalf("%v %+v", ok, s)
+		}
+	}
+	if reads != 1 {
+		t.Errorf("the record was read %d times", reads)
+	}
+	// a session that is not a uuid is never read; a record that cannot be read is not read again
+	if _, ok := b.AgentLive(context.Background(), "ws1", "popper", "../../etc/passwd"); ok || reads != 1 {
+		t.Errorf("a bad session was read: %d", reads)
+	}
+	fails := 0
+	b.SetTailer(func(string, int64) (Tail, error) { fails++; return Tail{}, errors.New("unreadable") })
+	b.AgentLive(context.Background(), "ws1", "kindi", uuid)
+	b.AgentLive(context.Background(), "ws1", "kindi", uuid)
+	if fails != 1 {
+		t.Errorf("an unreadable record was read %d times", fails)
+	}
+	if _, ok := b.AgentLive(context.Background(), "", "x", uuid); ok {
+		t.Error("no workspace, no agent")
 	}
 }

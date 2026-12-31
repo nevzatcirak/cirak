@@ -203,6 +203,9 @@ func OpenSingleUser(cfg SingleUserConfig) (*Harness, error) {
 		h.workers, h.record = discs, wrt.Record
 	}
 	rc.Locks, rc.History = locks, store
+	if rc.Steps != nil { // LIVE-1 (#3001): the Board reads the end of the Bridge's own record for an agent it has not seen work (after a restart, or one that finished)
+		rc.Steps.SetTailer(store.TailSteps)
+	}
 	if cfg.Spawner != nil {
 		rc.Spawner = cfg.Spawner
 	} else {

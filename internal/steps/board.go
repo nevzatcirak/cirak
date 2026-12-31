@@ -1,9 +1,16 @@
 package steps
 
 import (
+	"context"
+	"regexp"
 	"sync"
 	"time"
 )
+
+// TailBytes is the most bytes of the end of a session's record read to find the latest steps of an agent the Board has not seen: one read, once.
+const TailBytes = 256 << 10
+
+var uuidShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 const (
 	// MaxSteps is the most steps kept for one agent.
@@ -75,9 +82,10 @@ type agent struct {
 
 // Board holds the last steps of each agent, in memory, for as long as the Bridge runs. It is safe for many writers.
 type Board struct {
-	mu    sync.Mutex
-	m     map[string]*agent
-	clock uint64
+	mu     sync.Mutex
+	m      map[string]*agent
+	clock  uint64
+	tailer func(uuid string, maxBytes int64) (Tail, error)
 }
 
 // NewBoard returns an empty Board.
@@ -232,4 +240,35 @@ func (b *Board) Seed(key string, t Tail) {
 	for k, n := range t.Counts {
 		a.counts[k] = n
 	}
+}
+
+// SetTailer says how the end of a session's record is read (claudecode.Store.TailSteps); without it the Board knows only what it saw.
+func (b *Board) SetTailer(f func(uuid string, maxBytes int64) (Tail, error)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.tailer = f
+}
+
+// AgentLive is what is known of the agent called agent in workspace ws, whose newest session is session. An agent the Board has not seen gets what the end of its session's record says, read once (the
+// Board then knows it, even when the record says nothing or cannot be read, so a poll does not read it again). ok is false when nothing is known and nothing can be read.
+func (b *Board) AgentLive(_ context.Context, ws, agent, session string) (Snapshot, bool) {
+	key := AgentKey(ws, agent)
+	if key == "" {
+		return Snapshot{}, false
+	}
+	if s, ok := b.Snapshot(key); ok {
+		return s, true
+	}
+	b.mu.Lock()
+	f := b.tailer
+	b.mu.Unlock()
+	if f == nil || !uuidShape.MatchString(session) {
+		return Snapshot{}, false
+	}
+	t, err := f(session, TailBytes)
+	if err != nil {
+		t = Tail{}
+	}
+	b.Seed(key, t)
+	return b.Snapshot(key)
 }

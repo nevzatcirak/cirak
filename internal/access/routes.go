@@ -5,7 +5,7 @@ package access
 // limits and the publishing and profile writes (DQ-P0-2).
 var RouteRows = map[string]Row{
 	// pages and lists of a person's things
-	"/": RowSeeState, "/api/state": RowSeeState, "/api/state/overview": RowSeeState, "/api/state/executions": RowSeeState, "/executions": RowSeeState, "/sessions": RowSeeState,
+	"/": RowSeeState, "/api/state": RowSeeState, "/api/state/overview": RowSeeState, "/api/state/live": RowSeeState, "/api/state/executions": RowSeeState, "/executions": RowSeeState, "/sessions": RowSeeState,
 	"/workspaces": RowSeeState, "/workspaces/{id}": RowSeeState, "/projects": RowSeeState, "/projects/{name}": RowSeeState, "/projects/{name}/remove": RowActRemoveProject, "/projects/{name}/{workspace}/{agent}": RowSeeState,
 	"/profiles": RowSeeState, "/workers/add": RowSeeState, "/profiles/{name}": RowSeeState, "/workers/{name}/extensions": RowSeeState, "/workers/add/{name}": RowSeeState,
 	"/audit": RowSeeState, "/api/audit": RowSeeState, "/catalog": RowSeeState, "/api/state/catalog": RowSeeState,

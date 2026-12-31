@@ -26,6 +26,9 @@ type ProjectAgentRow struct {
 	RunStarted time.Time
 	// Title (CONSOLE-S3b) is the title of the agent's last job, the one Chat gave (`title` of create_session): a few plain words, never a prompt's text. "" when the source has none.
 	Title string
+	// Session (LIVE-1, #3001) is the uuid of the agent's newest session (the name of its newest transcript), "" when none is known; the live view reads the end of that session's record for an agent
+	// the Bridge has not seen work. ShortJob is the one or two words the agent's job was given (create_session's short_job), "" when none.
+	Session, ShortJob string
 	// Last (CONSOLE-LIVE-28) is what the agent did last, read from its transcript on the host for an agent of a workspace that is not running, where the Bridge has no session to read; nil when not read.
 	Last *AgentLast
 }

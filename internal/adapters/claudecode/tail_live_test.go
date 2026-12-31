@@ -3,6 +3,8 @@ package claudecode
 import (
 	"strings"
 	"testing"
+
+	"github.com/nevzatcirak/cirak/internal/steps"
 )
 
 // LIVE-1 (#3001): what the console's live view reads from the Bridge's own record.
@@ -100,7 +102,7 @@ func TestTailStepsReadsTheLastRunFromTheRecordAfterARestart(t *testing.T) {
 	if err := s.EndTurn(testUUID, "exec-1", TurnEnd{State: "failed", Row: "3", ExitClass: "zero", Model: "claude-sonnet-4-5-20250929", StopReason: "limit_time"}); err != nil {
 		t.Fatal(err)
 	}
-	tl, err := s.TailSteps(testUUID, MaxLiveTail)
+	tl, err := s.TailSteps(testUUID, steps.TailBytes)
 	if err != nil {
 		t.Fatal(err)
 	}

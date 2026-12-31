@@ -1038,6 +1038,15 @@ func (c createWorkspaces) ProjectNamedWorkDir(ctx context.Context, root, name, a
 	} else if got.layout == 1 {
 		v.Dir = "/work"
 	}
+	if job := mcp.ShortJobFrom(ctx); job != "" && (got.layout == 1 || got.layout == 2) { // LIVE-1 (#3001, D245 item 8): the job in a few words is kept with the agent
+		who := "main"
+		if got.layout == 2 {
+			who = got.agent
+		}
+		if err := writeShortJob(filepath.Join(c.e.state, string(id)), who, job); err != nil {
+			log.Printf("short job: not kept for %s", id)
+		}
+	}
 	if v.Dir != "" && subdir != "" {
 		v.Dir += "/" + subdir
 	}

@@ -215,6 +215,9 @@ type Options struct {
 	Workspaces WorkspacesSource
 	// Projects is the read-only reader of the project pages (LIMITS-FORM). Nil: both routes answer 404 and the menu has no entry. It carries no write method.
 	Projects ProjectPagesSource
+	// Live (LIVE-1, #3001) gives /api/state/live the steps of an agent; nil: the agents are listed with no steps. LiveMachine is the name of the machine this Bridge runs on, given out with each agent.
+	Live        LiveSource
+	LiveMachine string
 	// History is the read-only reader of the History store (CONSOLE-S5, ADR-045). Nil: /history says the History is not kept. It carries no write method.
 	History HistorySource
 	// Signin is the read-only reader of the Sign-in page (LOGIN-L2b-page). Nil: the route answers 404 and the menu has no entry. It carries no write method.
@@ -250,6 +253,7 @@ func routes(src Source, opts Options) []Route {
 		{Path: "/api/state/executions", Methods: getHead, Handler: d.executionsJSONHandler(), Data: true},
 		{Path: "/api/state/catalog", Methods: getHead, Handler: d.catalogJSONHandler(), Data: true},
 		{Path: "/api/state/health", Methods: getHead, Handler: d.healthJSONHandler(), Data: true},
+		{Path: liveRoute, Methods: getHead, Handler: d.liveJSONHandler(), Data: true},
 		{Path: workersPrefix, Methods: getHead, Handler: d.extensionsHandler(), Prefix: true, Data: true},
 		{Path: profilesRoute, Methods: getHead, Handler: d.profilesHandler(false), Data: true},
 		{Path: profilesPrefix, Methods: getHead, Handler: d.profilesHandler(true), Prefix: true, Data: true},

@@ -336,9 +336,11 @@ type CreateInput struct {
 	Agent string `json:"agent,omitempty" jsonschema:"with project: a scientist's name by the kind of work, chosen from this list: nightingale (pages and charts), cezeri (infrastructure), kindi (security), popper (tests), katipcelebi (documents), hopper (fixes), sinan (architecture), curie (research), harezmi (algorithms), amdahl (performance), shannon (data and networks), turing (new features), lovelace (interfaces), arf (mathematics), biruni (measurement), noether (refactoring), euler (graphs), gauss (statistics); or your own good name, never a letter or a number; an existing name goes on with that agent, a new name adds one, none adds one the Bridge picks"`
 	// Workspace (SPLIT-1, ADR-022 A2 3.2) names the project's workspace the session runs in: `main` (the default) or a further name, made when it does not exist, up to the number of
 	// workspaces the person set for the project in the console (D136). Only with project.
-	Workspace      string `json:"workspace,omitempty" jsonschema:"with project: the task's name, a few words such as login-keycloak or docs-traefik, never a letter or a number; default main"`
-	Subdirectory   string `json:"subdirectory,omitempty"`
-	Title          string `json:"title,omitempty" jsonschema:"a few words that say the task; with project and no agent its plain words (test, docs, fix, ui, security) choose the new agent's scientist name"`
+	Workspace    string `json:"workspace,omitempty" jsonschema:"with project: the task's name, a few words such as login-keycloak or docs-traefik, never a letter or a number; default main"`
+	Subdirectory string `json:"subdirectory,omitempty"`
+	Title        string `json:"title,omitempty" jsonschema:"a few words that say the task; with project and no agent its plain words (test, docs, fix, ui, security) choose the new agent's scientist name"`
+	// ShortJob (LIVE-1, #3001, D245 item 8) is the agent's job in one or two words, shown under its name on the console's live map. Only with project; kept with the agent.
+	ShortJob       string `json:"short_job,omitempty" jsonschema:"with project: the agent's job in one or two words (18 characters at most, one line, refused when longer), written in the language of the person; the console shows it under the agent's name. Without it the workspace's name is shown"`
 	IdempotencyKey string `json:"idempotency_key"`
 }
 
@@ -354,7 +356,9 @@ type CreateOutput struct {
 	Root      string `json:"root,omitempty"`
 	Directory string `json:"directory,omitempty"`
 	Title     string `json:"title"`
-	Created   bool   `json:"created"`
+	// ShortJob is the short job that was kept with the agent (LIVE-1, #3001); absent when none was given.
+	ShortJob string `json:"short_job,omitempty"`
+	Created  bool   `json:"created"`
 	// Replay is true only on an answer that is a recorded outcome returned again for the same
 	// idempotency key (H5 live finding). Every other field is returned verbatim, so created stays
 	// true on a replay: this field is how a client tells a replay from the first answer.
@@ -587,6 +591,12 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	default:
 		return nil, execution.Fail("INVALID_INPUT", "harness must be opencode or claudecode")
 	}
+	if !validShortJob(a.ShortJob) {
+		return nil, execution.Fail("INVALID_INPUT", "short_job must be 1 to 18 characters on one line, with no control character; it is never cut")
+	}
+	if a.ShortJob != "" && a.Project == "" {
+		return nil, execution.Fail("INVALID_INPUT", "short_job goes with project: it is kept with the project's agent")
+	}
 	if a.Agent != "" && (a.Project == "" || !agentName.MatchString(a.Agent)) {
 		return nil, execution.Fail("INVALID_INPUT", "agent is a name of 1 to 16 lower-case letters, digits and dashes, and goes with project")
 	}
@@ -664,7 +674,7 @@ func (s *Server) createCall(ctx context.Context, a args) (any, error) {
 	// ADR-035 2.3: the harness is part of the request, so the same key with another harness is
 	// IDEMPOTENCY_CONFLICT (the default and an explicit opencode are the same request). The form is part of it too (review #1845 P3-1): a project and the root it resolves to are
 	// different requests, so one answer never replays as the other (the root form carries a path, the project form never does).
-	fp := sha256.Sum256([]byte(strings.Join([]string{a.Root, a.Subdirectory, a.Title, harness, "project:" + a.Project, "agent:" + a.Agent, "workspace:" + a.Workspace}, "\x00")))
+	fp := sha256.Sum256([]byte(strings.Join([]string{a.Root, a.Subdirectory, a.Title, harness, "project:" + a.Project, "agent:" + a.Agent, "workspace:" + a.Workspace, "job:" + a.ShortJob}, "\x00")))
 	rec, owner, err := c.reg.reserve(keyHash, fp)
 	if err != nil {
 		return nil, err

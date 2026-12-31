@@ -19,6 +19,7 @@ var pinnedExact = []string{
 	"/api/state/catalog",
 	"/api/state/executions",
 	"/api/state/health",
+	"/api/state/live",
 	"/api/state/overview",
 	"/archived",
 	"/audit",
