@@ -117,6 +117,16 @@ func TestARefusalToRemoveSaysNothingWasRemovedAndNamesOnlyShapedNames(t *testing
 	}
 }
 
+func TestARefusalForANestedRepositoryNamesItsPathsInAClosedShape(t *testing.T) {
+	r := runRmScript(t, map[string]any{"response": map[string]any{"status": 409, "body": `{"reason":"nested_repository","paths":["vendor/lib","<b>x</b>","deps/sub"]}`}})
+	if !strings.Contains(r.Out, "(vendor/lib, deps/sub)") || strings.Contains(r.Out, "<b>") || !strings.Contains(r.Out, "repository inside it") || !strings.Contains(r.Out, "Nothing was removed") {
+		t.Errorf("%q", r.Out)
+	}
+	if r = runRmScript(t, map[string]any{"response": map[string]any{"status": 409, "body": `{"reason":"workspaces_exist","names":["ws-a"]}`}}); !strings.Contains(r.Out, "failed workspace counts too") {
+		t.Errorf("a failed workspace is not said: %q", r.Out)
+	}
+}
+
 func TestAtMostTwentyNamesAreSaidAndASecondClickWhileBusySendsNothing(t *testing.T) {
 	var names []string
 	for i := 0; i < 25; i++ {

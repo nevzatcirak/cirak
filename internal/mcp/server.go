@@ -145,6 +145,7 @@ type args struct {
 	View     string
 	MaxBytes int
 	Cursor   string
+	File     string // get_agent_diff: one path of the list
 	// read_session_history (ADR-034 S3): text_only (default) or all.
 	Parts string
 	// onboard_repository (ADR-033 S2).
@@ -355,6 +356,8 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		return s.publishCall(ctx, a)
 	case "catch_up_branch":
 		return s.catchUpCall(ctx, a)
+	case "get_agent_diff":
+		return s.agentDiffCall(ctx, a)
 	case "list_sessions":
 		list, un, e := s.discoverParts(ctx)
 		return Sessions{Sessions: nonnil(list), Unavailable: un}, e
@@ -589,6 +592,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return args{Project: a.Project, Workspace: a.Workspace, Agent: a.Agent}
 			})
 		}
+		if s.Projects != nil && s.Projects.AgentDiff != nil {
+			register[AgentDiffInput, AgentDiffOutput](server, s, "get_agent_diff", getAgentDiffDescription, func(a AgentDiffInput) args {
+				return args{Project: a.Project, Workspace: a.Workspace, Agent: a.Agent, File: a.File, Cursor: a.Cursor}
+			})
+		}
 		if s.Catalog != nil && s.Catalog.Roots != nil {
 			register[CatalogInput, Catalog](server, s, "list_catalog", "Read-only catalog of the sessions the ACL authorizes, with an instance-qualified session_ref, optional exact-match filters (root, state, updated_since, created_by_bridge, harness_name), sorted by session ID; limit 1-200, offset 0-1000. Aggregates describe the returned page only. Overlay-archived sessions are hidden unless include_archived is true. Claude Code sessions are not listed here. A part that could not be read, or is not listed, is named in unavailable (part, reason); an empty sessions list without such an entry was read.", func(a CatalogInput) args {
 				return args{Root: a.Root, State: a.State, UpdatedSince: a.UpdatedSince, CreatedByBridge: a.CreatedByBridge, HarnessName: a.HarnessName, IncludeArchived: a.IncludeArchived, Limit: a.Limit, Offset: a.Offset}
@@ -669,7 +677,7 @@ func validateArgs(name string, a args) error {
 		}
 	case "create_session":
 		allowed["key"] = true
-	case "catch_up_branch":
+	case "catch_up_branch", "get_agent_diff":
 		if a.Project == "" || a.Agent == "" {
 			return execution.Fail("INVALID_INPUT", "project and agent are required")
 		}
@@ -748,7 +756,7 @@ func validateArgs(name string, a args) error {
 	if name != "read_session_history" && a.Parts != "" {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
-	if name != "create_session" && name != "publish_branch" && name != "catch_up_branch" && a.Project != "" {
+	if name != "create_session" && name != "publish_branch" && name != "catch_up_branch" && name != "get_agent_diff" && a.Project != "" {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "publish_branch" && (a.PullRequest != nil || a.Type != "") {

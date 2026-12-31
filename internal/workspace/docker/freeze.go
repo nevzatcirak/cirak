@@ -24,12 +24,21 @@ import (
 //   - a daemon that cannot pause (rootless without cgroup v2, an error) gives the answer of before, workspace_busy, and nothing was touched.
 
 const (
-	// maxFreeze is the longest a workspace stays paused for one bundle.
-	maxFreeze = 120 * time.Second
+	// maxFreeze is the longest a workspace stays paused for one bundle: 60 s (D238), shorter than the default no-progress threshold of a run (execution.DefaultNoProgressS, 120 s), so that a freeze
+	// that ran to its limit is never taken for a stalled run; the helper's own bound while frozen is frozenBound of it (52.5 s). A bundle's read takes seconds.
+	maxFreeze = 60 * time.Second
 	// defaultUnfreezeEvery is how often a failed unpause is tried again; maxUnfreezeTries bounds the tries (the hold is then dropped and the error logged).
 	defaultUnfreezeEvery = 2 * time.Second
 	maxUnfreezeTries     = 150
 )
+
+// frozenBound is the helper's bound while the workspace is paused: the export's own bound, but never more than 7/8 of the longest freeze, so the helper ends before the timer does.
+func frozenBound(timeout, limit time.Duration) time.Duration {
+	if max := limit - limit/8; timeout > max {
+		return max
+	}
+	return timeout
+}
 
 var reWorkspaceContainer = regexp.MustCompile(`^/?cirak-ws-ws_[a-z2-7]{26}$`)
 

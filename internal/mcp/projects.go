@@ -29,6 +29,8 @@ type ProjectsConfig struct {
 	Publisher PublishRunner
 	// CatchUp enables catch_up_branch (BRANCH-CATCH-UP, D220). Nil leaves the tool unregistered; it is set with the Publisher.
 	CatchUp CatchUpRunner
+	// AgentDiff enables get_agent_diff (AGENT-DIFF, D219 (4)): the read of what an agent changed, before it is published. Read-only. Nil leaves the tool unregistered.
+	AgentDiff AgentDiffRunner
 	// Instructions enables the ADR-033 S4 instructions words and the first-execution preamble. Nil leaves get_session, get_repository and send_prompt
 	// unchanged.
 	Instructions InstructionsRegistry
