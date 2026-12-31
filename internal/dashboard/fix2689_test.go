@@ -118,15 +118,16 @@ func TestAPathIsNeverTheSecondLineOfAnAgentAndTheJobStandsInItsPlace(t *testing.
 		a    ProjectAgentRow
 		want string
 	}{
-		"the title is the folder":       {ProjectAgentRow{Name: "shannon", Title: "/work/shannon"}, "cirak, main"},
-		"the answer is one path":        {ProjectAgentRow{Name: "shannon", Last: &AgentLast{Answer: "/work/shannon"}}, "cirak, main"},
-		"the answer starts with a path": {ProjectAgentRow{Name: "shannon", Last: &AgentLast{Answer: "/work/shannon\nFixed the login test."}}, "Fixed the login test."},
-		"a home path and a title":       {ProjectAgentRow{Name: "shannon", Last: &AgentLast{Answer: "~/src/app"}, Title: "Write the docs"}, "Write the docs"},
-		"a relative path":               {ProjectAgentRow{Name: "shannon", Title: "../cirak"}, "cirak, main"},
-		"a drive path":                  {ProjectAgentRow{Name: "shannon", Title: `C:\work\shannon`}, "cirak, main"},
-		"a sentence that holds a path":  {ProjectAgentRow{Name: "shannon", Title: "Fix /work/shannon/login.go"}, "Fix /work/shannon/login.go"},
-		"a real job":                    {ProjectAgentRow{Name: "shannon", Title: "Test the sign-in"}, "Test the sign-in"},
-		"nothing at all keeps the kind": {ProjectAgentRow{Name: "shannon"}, kindWord("shannon")},
+		"the title is the folder":         {ProjectAgentRow{Name: "shannon", Title: "/work/shannon"}, "cirak, main"},
+		"the answer is one path":          {ProjectAgentRow{Name: "shannon", Last: &AgentLast{Answer: "/work/shannon"}}, "cirak, main"},
+		"the answer starts with a path":   {ProjectAgentRow{Name: "shannon", Last: &AgentLast{Answer: "/work/shannon\nFixed the login test."}}, "Fixed the login test."},
+		"a home path and a title":         {ProjectAgentRow{Name: "shannon", Last: &AgentLast{Answer: "~/src/app"}, Title: "Write the docs"}, "Write the docs"},
+		"a relative path":                 {ProjectAgentRow{Name: "shannon", Title: "../cirak"}, "cirak, main"},
+		"a drive path":                    {ProjectAgentRow{Name: "shannon", Title: `C:\work\shannon`}, "cirak, main"},
+		"a sentence that holds a path":    {ProjectAgentRow{Name: "shannon", Title: "Fix /work/shannon/login.go"}, "Fix /work/shannon/login.go"},
+		"a sentence that starts with one": {ProjectAgentRow{Name: "shannon", Title: "/work/shannon fixed the login"}, "/work/shannon fixed the login"},
+		"a real job":                      {ProjectAgentRow{Name: "shannon", Title: "Test the sign-in"}, "Test the sign-in"},
+		"nothing at all keeps the kind":   {ProjectAgentRow{Name: "shannon"}, kindWord("shannon")},
 	} {
 		if got := d.agentDid(c.a, "cirak, main"); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
