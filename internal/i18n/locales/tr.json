@@ -308,7 +308,7 @@
  "proj.state.paused": "Duraklatıldı",
  "proj.noWorkspace": "Henüz çalışma alanı yok",
  "proj.stopNote": "{0} iş olmadığı için durduruldu. Hiçbir şey kaybolmadı.",
- "proj.idle.hour": "Bir saat",
+ "proj.idle.hour": "bir saat",
  "proj.moreAgents": "{0} ajan daha listelenmedi.",
  "proj.right.working": "Çalışıyor",
  "proj.right.done": "Bitti",

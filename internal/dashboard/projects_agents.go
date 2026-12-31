@@ -121,7 +121,7 @@ func projectWorkspaceViews(l i18n.Lang, rows []ProjectWorkspaceRow, archiveOn bo
 		}
 		v := projWSView{Name: w.Name, State: state}
 		if state == "stopped" && w.IdleStopMinutes >= 10 && w.IdleStopMinutes <= 1440 {
-			v.StopNote = l.T("proj.stopNote", idleWords(l, w.IdleStopMinutes))
+			v.StopNote = l.Sentence("proj.stopNote", idleWords(l, w.IdleStopMinutes)) // FIX-2731 P3-3: the sentence carries the capital of "bir saat"
 		}
 		if pageWorkspaceID.MatchString(w.ID) {
 			v.WID = w.ID // CONSOLE-S3b: the workspace's own page, its buttons and its editor
