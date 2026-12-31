@@ -148,7 +148,7 @@ var literalHTMLLang = regexp.MustCompile(`<html lang="[a-z]{2}">`)
 
 // fixedEnglishPages is the number of page templates whose main still says its words are English (ContentEN). A page that is converted takes it out of its template and lowers this number; it
 // can never rise: a new page is written with the catalogue, or this test fails (LANG-1 item 2).
-const fixedEnglishPages = 12 // the GitHub publishing page (#2743) is English until the commit after the merge of main into LANG-2a (#2757) converts it
+const fixedEnglishPages = 11 // the GitHub publishing page is converted (LANG-2a-2, #2757): it no longer says its words are English
 
 func TestNoPageHoldsAFixedHTMLLangAndTheFixedEnglishOnlyFalls(t *testing.T) {
 	files, err := filepath.Glob("*.go")

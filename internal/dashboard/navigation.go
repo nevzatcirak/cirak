@@ -83,6 +83,15 @@ func (p page) SessionsFoot() bool {
 var langFuncs = template.FuncMap{
 	"t":  func(l i18n.Lang, key string, args ...any) string { return l.T(key, args...) },
 	"tn": func(l i18n.Lang, key string, n int, args ...any) string { return l.N(key, n, args...) },
+	// tsplit is a sentence with ONE code term in it ({0}), cut in two at the term: the template writes <code>name</code> between the halves. The sentence is the translator's whole; the term is a name that
+	// is never translated (a config key, a claim) and both halves are escaped like any text.
+	"tsplit": func(l i18n.Lang, key string) [2]string {
+		const mark = "\x01"
+		var out [2]string
+		parts := strings.SplitN(l.T(key, mark), mark, 2)
+		copy(out[:], parts)
+		return out
+	},
 }
 
 // scriptWords are the catalogue's words that the page's scripts write (today, yesterday, "your time", and the four ends of the relative "5 min ago" of the polling lists, LANG-1b): a page that is not English carries them as JSON for the scripts; for

@@ -76,7 +76,7 @@ func TestSigninNamesTheExactKeysWhenTheLoginIsNotSetUpAndOffersNothing(t *testin
 
 func TestSigninWithoutTheSocketNamesItsKeyAndShowsNoButton(t *testing.T) {
 	_, b := signinGet(t, base(func(m *LoginPageModel) { m.SocketOn = false; m.Linked = []string{"0123456789ab"} }))
-	if !strings.Contains(b, "Set console.login_socket to an absolute path") || !strings.Contains(b, `<details class="rest"><summary>How to switch the buttons on</summary>`) || strings.Contains(b, "<form") || strings.Contains(b, `type="submit"`) || strings.Contains(b, "dashboard-signin.js") {
+	if !strings.Contains(b, "Set <code>console.login_socket</code> to an absolute path") || !strings.Contains(b, `<details class="rest"><summary>How to switch the buttons on</summary>`) || strings.Contains(b, "<form") || strings.Contains(b, `type="submit"`) || strings.Contains(b, "dashboard-signin.js") {
 		t.Errorf("no socket:\n%s", b)
 	}
 	if !strings.Contains(b, "0123456789ab") || strings.Contains(b, "Unlink") {

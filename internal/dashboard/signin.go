@@ -283,7 +283,7 @@ var signinTemplate = template.Must(template.New("signin").Funcs(langFuncs).Parse
 <div class="field"><label for="si-issuer">{{t .Lang "si.issuer"}}</label><input id="si-issuer" type="url" autocomplete="off" spellcheck="false" maxlength="256" class="input"></div>
 <div class="field"><label for="si-client">{{t .Lang "si.clientid"}}</label><input id="si-client" type="text" autocomplete="off" spellcheck="false" maxlength="128" class="input"></div>
 <div class="field"><label for="si-secret">{{t .Lang "si.clientsecret"}}{{if .HasSettings}}{{t .Lang "si.secret.keep"}}{{end}}</label><input id="si-secret" type="password" autocomplete="new-password" spellcheck="false" maxlength="256" class="input"></div>
-<div class="field"><label for="si-sub">{{t .Lang "si.sub"}}</label><input id="si-sub" type="text" autocomplete="off" spellcheck="false" maxlength="255" class="input"></div>
+<div class="field"><label for="si-sub">{{with tsplit .Lang "si.sub"}}{{index . 0}}<code>sub</code>{{index . 1}}{{end}}</label><input id="si-sub" type="text" autocomplete="off" spellcheck="false" maxlength="255" class="input"></div>
 <div class="field"><label for="si-name">{{t .Lang "si.name"}}</label><input id="si-name" type="text" autocomplete="off" spellcheck="false" maxlength="39" class="input"></div>
 <p class="label">{{.Why}}</p>
 <p><code class="cmd">{{.Cmd}}</code></p>
@@ -294,7 +294,7 @@ var signinTemplate = template.Must(template.New("signin").Funcs(langFuncs).Parse
 </div>
 {{end}}{{if .NoSocket}}<div class="card" id="si-nosocket">
 <p>{{t .Lang "si.nosocket"}}</p>
-<details class="rest"><summary>{{t .Lang "si.nosocket.how"}}</summary><p class="label">{{t .Lang "si.nosocket.key"}}</p></details>
+<details class="rest"><summary>{{t .Lang "si.nosocket.how"}}</summary><p class="label">{{with tsplit .Lang "si.nosocket.key"}}{{index . 0}}<code>console.login_socket</code>{{index . 1}}{{end}}</p></details>
 </div>
 {{end}}{{if .Next}}<div class="card" id="si-next">
 <h2>{{t .Lang "si.next.h"}}</h2>
