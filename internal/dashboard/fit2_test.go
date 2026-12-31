@@ -66,13 +66,7 @@ func TestTheAccountFactsAreNoLinksAndComeBeforeTheRowsThatOpenSomething(t *testi
 	}
 }
 
-func TestOnHasNoPortWhenItIs443(t *testing.T) {
-	for host, want := range map[string]string{"cirak.example.com:443": "cirak.example.com", "cirak.example.com": "cirak.example.com", "cirak.example.com:8443": "cirak.example.com:8443", "127.0.0.1:18659": "127.0.0.1:18659", "[::1]:443": "[::1]"} {
-		if got := hostWords(host); got != want {
-			t.Errorf("hostWords(%q) = %q, want %q", host, got, want)
-		}
-	}
-}
+// (TestOnHasNoPortWhenItIs443 is gone with hostWords: the "On" row is the host the gate accepted, which has no port by the gate's own rule; see account_test.go, RC29-EYES)
 
 func TestAnAgentThatNeverSaidAnythingHasItsKindOfWorkAsSecondLine(t *testing.T) {
 	b := fitGet(quietHandler(), "/")
