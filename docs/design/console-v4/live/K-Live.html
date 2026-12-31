@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8">
+<title>Cirak canlı akış denemesi</title>
+<meta name="claude:search" content="A moving prototype of a live view for the Cirak console. A round map shows coding agents as faces around a centre, grouped by project, with a light on whoever works now; tapping a face opens that agent's own map of files, commands, tests, network and GitHub. Beside it runs a feed of the latest steps. Sample data, in Turkish.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#122024);--ink:light-dark(#17262b,#e8f0f0);--mut:light-dark(#4a5e63,#a3b6b9);--line:light-dark(#d5dfdf,#2c4247);--soft:light-dark(#f0f4f4,#1b2e33);--tint:light-dark(#ddebea,#1f3d40);--acc:light-dark(#0b5a5e,#7ccfcb);--on:light-dark(#fff,#0e2326);--face:light-dark(#cfe3e1,#2b5054);--yel:#f2b824;--red:light-dark(#b3362b,#ff9a8c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 SG,system-ui,sans-serif;overflow-x:clip}
+h1{font-size:30px;line-height:1.12;font-weight:600;letter-spacing:-.02em;margin:0}h2{font-size:16px;font-weight:700;margin:0 0 4px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+header,main,footer{max-width:1120px;margin:auto;padding:0 20px}header{display:flex;justify-content:space-between;align-items:center;height:64px;font-weight:700;font-size:19px}
+.seg{display:flex;background:var(--soft);border-radius:22px;padding:3px}.seg button{min-height:44px;padding:0 16px;border-radius:20px;font-size:15px;font-weight:600;color:var(--mut)}.seg [aria-pressed=true]{background:var(--acc);color:var(--on)}
+.sub{color:var(--mut);margin:4px 0 0}.sub b{color:var(--ink);font-weight:600}
+#cols{display:grid;gap:26px;margin-top:10px}@media(min-width:900px){#cols{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:56px}#cols.nomap{grid-template-columns:minmax(0,1fr)}#map{position:sticky;top:12px}}
+#map svg{display:block;width:100%;max-width:560px;margin:auto;touch-action:manipulation}
+#fx{display:flex;flex-wrap:wrap;gap:8px 28px;margin:14px 0 0}#fx[hidden]{display:none}#fx dt{font-size:14px;color:var(--mut)}#fx dd{margin:0;font-weight:600}
+#back{min-height:44px;font-weight:600;color:var(--acc);padding:0}
+</style>
+<header><span>cirak</span><div class="seg" role="group" aria-label="Görünüm"><button id="vm" aria-pressed="true">Harita</button><button id="vl" aria-pressed="false">Liste</button></div></header>
+<main><button id="back" hidden>Bütün projeler</button><h1 id="t"></h1><p class="sub" id="s"></p><dl id="fx" hidden></dl>
+<div id="cols"><div id="map"></div>
+<style>
+.row{display:grid;grid-template-columns:44px 1fr auto;gap:0 12px;align-items:center;width:100%;text-align:start;padding:11px 0;border-bottom:1px solid var(--line)}
+.row img,.row i{width:44px;height:44px;border-radius:50%;background:var(--face)}.row b{font-weight:600}.row small{display:block;font-size:15px;color:var(--mut)}.row .r{text-align:end;white-space:nowrap}.row .r small{font-size:13.5px;line-height:1.35}.row .d{color:var(--ink)}.row .w{color:var(--ink);font-weight:600}
+.row time{font-size:15px;color:var(--mut);font-variant-numeric:tabular-nums}.pill{background:var(--yel);color:#17262b;border-radius:12px;padding:2px 10px;font-size:14px;font-weight:600}
+#feed{list-style:none;margin:0;padding:0}#feed li{display:grid;grid-template-columns:48px 22px 1fr;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:15px}#feed li:first-child{animation:in .45s ease-out}@keyframes in{from{background:var(--tint)}}
+#feed time{color:var(--mut);font-variant-numeric:tabular-nums}#feed svg{width:20px;height:20px;color:var(--acc)}#feed .bad,#feed .bad svg{color:var(--red)}
+section+section{margin-top:28px}footer{color:var(--mut);font-size:14px;padding-block:30px 40px}footer button{min-height:44px;color:var(--acc);font-weight:600;padding:0;text-decoration:underline;text-underline-offset:3px}
+</style>
+<div><section><h2 id="nh">Şu an</h2><div id="now"></div></section><section><h2>Son olanlar</h2><ul id="feed"></ul></section></div></div></main>
+<footer>Örnek verilerle çalışan bir deneme; gerçek ajanlarına bağlı değil.<br><button id="calm">Kimse çalışmazken nasıl görünür?</button></footer>
+<script>{
+const $=i=>document.getElementById(i),still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const I={think:'<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.200 1 2.100h5c0-.9.4-1.600 1-2.100A6 6 0 0 0 12 3z"/>',files:'<path d="M6 3.5h8l4 4V20.5H6zM14 3.5v4h4"/>',cmd:'<path d="M5 7l5 5-5 5M12.5 17H19"/>',test:'<path d="M4.5 12.5l4.5 4.5L19.5 6.5"/>',net:'<circle cx="12" cy="12" r="8.300"/><path d="M3.700 12h16.600M12 3.700c5 5 5 11.600 0 16.600M12 3.700c-5 5-5 11.600 0 16.600"/>',git:'<circle cx="7" cy="6" r="2.300"/><circle cx="7" cy="18" r="2.300"/><circle cx="17" cy="8.5" r="2.300"/><path d="M7 8.300v7.400M17 10.800c0 3-4 3.200-10 4.200"/>',sub:'<circle cx="12" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M12 8.5v3M7 15.700l5-4.200 5 4.200"/>',you:'<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.6-4 3.5-6 7-6s6.400 2 7 6"/>'};
+const N={think:'Düşünme',files:'Dosyalar',cmd:'Komutlar',test:'Testler',net:'İnternet',git:'GitHub',sub:'Yardımcı',you:'Sen'};
+const ic=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[k]}</svg>`;
+const S={kindi:[['think','Sıradaki adımı düşünüyor',2.4],['files','login.go dosyasını okuyor',1.8],['files','3 dosyayı değiştiriyor',3.2],['test','Testleri çalıştırıyor',4.4],['test','2 test geçmedi',1.2,1],['think','Hatanın nedenine bakıyor',2.2],['files','oidc.go dosyasını değiştiriyor',2.6],['test','Testleri çalıştırıyor',4],['git','Değişikliği kaydediyor',1.6]],
+popper:[['files','Test klasörünü tarıyor',2.8],['sub','Bir yardımcı başlattı',3.6],['cmd','Projeyi derliyor',4.2],['test','48 testi çalıştırıyor',5],['think','Sonuçlara bakıyor',2]],
+harezmi:[['net','Belgeleri okuyor',2.6],['think','Sıralama yolunu seçiyor',3],['files','siralama.go dosyasını yazıyor',3.4],['cmd','Hız ölçümü yapıyor',4.8],['git','GitHub’a gönderiyor',2.2]]};
+const A=[['kindi','Kindi','web-sitesi','Keycloak ile giriş','run'],['popper','Popper','web-sitesi','Giriş testleri','run'],['shannon','Shannon','web-sitesi','Bildirim e-postası','idle','Dün bitti, GitHub’da'],['harezmi','Harezmi','fatura-servisi','Faturaları sırala','run'],['lovelace','Lovelace','fatura-servisi','Banka bağlantısı','wait','Bir komut için izin istiyor'],['turing','Turing','mobil-uygulama','Karanlık tema','idle','2 saat önce bitti'],['curie','Curie','mobil-uygulama','Yavaşlık araştırması','idle','Dün bitti']].map((a,i)=>({sh:['Giriş','Testler','E-postalar','Sıralama','Banka','Koyu tema','Hız'][i],hs:i==3||i==6?'OpenCode':'Claude Code',md:['Opus 5.6','Sonnet 5.6','Sonnet 5.6','Sonnet 5.6','Opus 5.6','Haiku 5.5','Sonnet 5.6'][i],wh:i<5?'neva-cloud':'MacBook',id:a[0],n:a[1],p:a[2],job:a[3],st:a[4],note:a[5],i:-1,t0:Date.now()-[840,210,0,95][i]*1e3,c:{think:4+i,files:6+i,cmd:2,test:3,net:1,git:1,sub:0,you:1}}));
+let view=null,mode='map',calm=false,feed=[];const run=()=>calm?[]:A.filter(a=>a.st=='run');
+const hm=d=>new Date(d).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'}),el=a=>{const s=(Date.now()-a.t0)/1e3|0;return s<60?s+' sn':(s/60|0)+' dk'};
+const P=(r,d)=>[180+r*Math.sin(d*Math.PI/180),172-r*Math.cos(d*Math.PI/180)];
+const face=(a,x,y,r)=>`<clipPath id="c-${a.id}"><circle cx="${x}" cy="${y}" r="${r}"/></clipPath><circle cx="${x}" cy="${y}" r="${r}" fill="var(--face)"/><image href="../faces/${a.id}.svg" x="${x-r}" y="${y-r}" width="${2*r}" height="${2*r}" clip-path="url(#c-${a.id})"/>`;
+const ps=[...new Set(A.map(a=>a.p))],GAP=20,step=(360-GAP*ps.length)/A.length;{let d=-step-6;for(const p of ps){const g=A.filter(a=>a.p==p);p&&(g.from=d);for(const a of g){a.d=d+step/2;a.r=Math.cos(a.d*Math.PI/180)<-.5?103:114;d+=step}d+=GAP}}
+const ring=(x,y,r)=>`<circle class="spin" cx="${x}" cy="${y}" r="${r}" fill="none" stroke="var(--acc)" stroke-width="3" stroke-linecap="round" stroke-dasharray="${r*1.7} ${r*4.6}" style="transform-origin:${x}px ${y}px"/>`;
+function home(){let h='';
+ for(const p of ps){const g=A.filter(a=>a.p==p),a0=g[0].d-step/2+4,a1=g.at(-1).d+step/2-4,on=g.some(a=>a.st=='run'||a.st=='wait')&&!calm,mid=((a0+a1)/2%360+360)%360,low=mid>95&&mid<265,r=low?188:179,[x0,y0]=P(174,a0),[x1,y1]=P(174,a1),[u,v]=P(r,low?a1:a0),[w,z]=P(r,low?a0:a1);
+  h+=`<path d="M${x0} ${y0}A174 174 0 ${a1-a0>180?1:0} 1 ${x1} ${y1}" fill="none" stroke="var(${on?'--acc':'--line'})" stroke-width="2.5" stroke-linecap="round"/><path id="p-${p}" d="M${u} ${v}A${r} ${r} 0 ${a1-a0>180?1:0} ${low?0:1} ${w} ${z}" fill="none"/><text font-size="13" font-weight="600" fill="var(${on?'--ink':'--mut'})" text-anchor="middle"><textPath href="#p-${p}" startOffset="50%">${p}</textPath></text>`}
+ for(const a of A){const [x,y]=P(a.r,a.d),r=!calm&&a.st=='run',w=!calm&&a.st=='wait',[lx,ly]=P(44,a.d),up=Math.cos(a.d*Math.PI/180)>.75,bx=x+(x<176?-17:17),by=up?y+17:y-17;
+  h+=`<line x1="${lx}" y1="${ly}" x2="${x}" y2="${y}" stroke="var(--line)" stroke-width="${r?2.5:1.5}"/><g class="hit" role="button" tabindex="0" data-a="${a.id}" aria-label="${a.n}, ${a.p}">${`<g opacity="${r||w?1:.55}">${face(a,x,y,21)}</g>`}${r?ring(x,y,25):''}${w?`<circle cx="${x}" cy="${y}" r="24.5" fill="none" stroke="var(--yel)" stroke-width="3"/><circle cx="${x+17}" cy="${y-17}" r="9" fill="var(--yel)"/><text x="${x+17}" y="${y-12.5}" font-size="13" font-weight="700" fill="#17262b" text-anchor="middle">!</text>`:''}${r&&a.k?`<circle cx="${bx}" cy="${by}" r="11" fill="var(--acc)" stroke="var(--bg)" stroke-width="2"/><svg x="${bx-7}" y="${by-7}" width="14" height="14" color="var(--on)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.400" stroke-linecap="round" stroke-linejoin="round">${I[a.k]}</svg>`:''}<text x="${x}" y="${up?y-43:y+39}" font-size="14" font-weight="${r||w?600:400}" fill="var(${r||w?'--ink':'--mut'})" text-anchor="middle" paint-order="stroke" stroke="var(--bg)" stroke-width="4">${a.n}<tspan x="${x}" dy="15" font-size="13.5" font-weight="400" fill="var(--mut)">${a.sh}</tspan></text></g>`}
+ const n=run().length;h+=`<circle cx="180" cy="172" r="43" fill="var(--bg)" stroke="var(${n?'--acc':'--line'})" stroke-width="3"/><text x="180" y="174" font-size="26" font-weight="700" fill="var(--ink)" text-anchor="middle">${n}</text><text x="180" y="190" font-size="13" fill="var(--mut)" text-anchor="middle">çalışıyor</text>`;return h}
+const ST=['you','think','files','cmd','test','git','net','sub'];
+function one(a){let h='';const r=a.st=='run'&&!calm;ST.forEach((k,i)=>{const d=i*45,[x,y]=P(124,d),on=r&&a.k==k,[lx,ly]=P(46,d),bad=a.bad==k;
+ h+=`<line x1="${lx}" y1="${ly}" x2="${x}" y2="${y}" stroke="var(--line)" stroke-width="${on?3:1+Math.min(3,a.c[k]/4)}"/><circle cx="${x}" cy="${y}" r="23" fill="var(${on?'--acc':bad?'--bg':'--soft'})" ${bad?'stroke="var(--red)" stroke-width="2.5"':''}/><svg x="${x-12}" y="${y-12}" width="24" height="24" color="var(${on?'--on':bad?'--red':a.c[k]?'--ink':'--mut'})" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round">${I[k]}</svg>${on?ring(x,y,28):''}<text x="${x}" y="${d<90||d>270?y-31:y+41}" font-size="13" font-weight="${on?600:400}" fill="var(--ink)" text-anchor="middle" paint-order="stroke" stroke="var(--bg)" stroke-width="4">${N[k]}<tspan fill="var(--mut)" font-weight="400">${a.c[k]?' '+a.c[k]:''}</tspan></text>`});
+ return h+`<circle cx="180" cy="172" r="45" fill="var(--bg)" stroke="var(${r?'--acc':a.st=='wait'?'--yel':'--line'})" stroke-width="3"/>${face(a,180,172,38)}`}
+const css='<style>.spin{animation:sp 1.5s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}.hit{cursor:pointer;outline-offset:4px}</style>';
+function draw(){const f=document.activeElement,fk=f?.dataset?.a,fr=f?.className=='row';const a=view&&A.find(x=>x.id==view),n=run().length,w=calm?0:A.filter(x=>x.st=='wait').length;$('back').hidden=!a;
+ $('t').textContent=a?a.n:n?n+' ajan çalışıyor':'Şu an kimse çalışmıyor';$('s').innerHTML=a?`${a.p}, <b>${a.job}</b>`:w?`<b>${w} iş seni bekliyor:</b> Lovelace izin istiyor`:n?'Seni bekleyen bir şey yok':'Son çalışan Popper, az önce bitirdi. Seni bekleyen bir şey yok.';
+ $('fx').hidden=!a;if(a)$('fx').innerHTML=[['Araç',a.hs],['Model',a.md],['Makine',a.wh]].map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+ const show=mode=='map'&&(a||n);$('map').hidden=!show;$('cols').className=show?'':'nomap';
+ if(show)$('map').innerHTML=`<svg viewBox="${a?'0 0 360 346':'-14 -22 388 390'}" role="group" aria-label="Canlı harita">${css}${a?one(a):home()}<g id="dots"></g></svg>`;
+ rows();fd();if(fk)document.querySelector((fr?'.row':'.hit')+`[data-a=${fk}]`)?.focus({preventScroll:true})}
+function rows(){const a=view&&A.find(x=>x.id==view),r=a?[a]:mode=='list'||calm?A:A.filter(x=>x.st!='idle');$('nh').textContent=a?'Şu an':mode=='list'||calm?'Bütün ajanlar':'Şu an';
+ $('now').innerHTML=r.map(x=>{const on=x.st=='run'&&!calm,w=x.st=='wait'&&!calm;return `<button class="row" data-a="${x.id}"><img src="../faces/${x.id}.svg" alt=""><span><b>${x.n}</b> <span style="color:var(--mut)">${x.p}</span><small class="${on?'d':w?'w':''}">${on?x.tx||'Başlıyor':w?x.note:x.st=='idle'?x.note:'Az önce bitti'}</small></span><span class="r">${on?`<time data-t="${x.id}">${el(x)}</time>`:w?'<span class="pill">Bak</span>':''}${a?'':`<small>${x.md}</small><small>${x.hs}</small>`}</span></button>`}).join('')}
+function fd(){$('feed').innerHTML=feed.filter(f=>!view||f.a.id==view).slice(0,view?12:9).map(f=>`<li class="${f.bad?'bad':''}"><time>${hm(f.t)}</time>${ic(f.k)}<span>${view?'':`<b style="font-weight:600">${f.a.n}</b> `}${view?f.x:/^(GitHub|Chat)/.test(f.x)?f.x:f.x[0].toLocaleLowerCase('tr')+f.x.slice(1)}</span></li>`).join('')||'<li><span></span><span></span><span>Henüz bir şey olmadı</span></li>'}
+function next(a){const q=S[a.id];a.i=(a.i+1)%q.length;const [k,x,d,bad]=q[a.i];a.k=k;a.tx=x;a.s=performance.now();a.in=k=='net'||k=='you'||k=='test'||k=='files'&&/oku|tarı/.test(x);a.x=bad;a.c[k]++;a.bad=bad?k:(a.bad==k?null:a.bad);feed.unshift({a,k,x:x,t:Date.now(),bad});feed.length=Math.min(feed.length,60);
+ if(!calm&&!document.hidden)draw();setTimeout(()=>next(a),still?d*2500+2500:d*1300+700)}
+let seed=Date.now()-9*6e4;for(const [id,k,x,b] of [['turing','git','GitHub’a gönderdi'],['popper','test','31 test geçti'],['kindi','you','Chat’ten yeni iş aldı'],['harezmi','think','Planını yazdı'],['lovelace','cmd','Komut için izin istiyor']])feed.unshift({a:A.find(a=>a.id==id),k,x,t:seed+=95e3,bad:b});
+A.filter(a=>a.st=='run').forEach((a,i)=>setTimeout(()=>next(a),300+i*900));
+// Akış: her iş kendi biçimiyle kayar. Yön de anlam taşır: okunan ve gelen ajana doğru, yazılan ve gönderilen ajandan dışarı.
+const c0='var(--acc)',cb='var(--bg)',M={
+ files:'<path d="M-5-7h6l4 4V7H-5z" fill="C" stroke="B" stroke-width="1.5"/><path d="M-2.5 0h5M-2.5 3h5" stroke="B" stroke-width="1.200"/>',
+ cmd:'<rect x="-9" y="-6" width="18" height="12" rx="3" fill="C" stroke="B" stroke-width="1.5"/><path d="M-5.5-2.5l2.5 2.5-2.5 2.5M0 3h4.5" fill="none" stroke="B" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
+ test:'<circle r="6.5" fill="C" stroke="B" stroke-width="1.5"/><path d="M-3 0l2.200 2.200L3-2" fill="none" stroke="B" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round"/>',
+ bad:'<circle r="7" fill="var(--red)" stroke="B" stroke-width="1.5"/><path d="M-2.5-2.5l5 5M2.5-2.5l-5 5" stroke="B" stroke-width="1.700" stroke-linecap="round"/>',
+ git:'<circle r="5" fill="B" stroke="C" stroke-width="3"/>',
+ you:'<path d="M-7-6H7V3H0L-4 7V3H-7z" fill="C" stroke="B" stroke-width="1.5" stroke-linejoin="round"/>',
+ dot:'<circle r="4.5" fill="C"/>'};for(const k in M)M[k]=M[k].replaceAll('"C"',`"${c0}"`).replaceAll('"B"',`"${cb}"`);
+const F={files:[2,1500],cmd:[2,1100],test:[3,1500],git:[3,2100],you:[1,1300],sub:[1,1500],think:[3,1800],net:[1,1000]};
+function flow(a,d,r0,r1,now){// r0 merkeze yakın uç, r1 dış uç
+ const k=a.k,[n,ms]=F[k],age=now-a.s,L=r1-r0,out=view?!a.in:a.in,R=t=>out?r0+L*t:r1-L*t,rad=d*Math.PI/180,px=Math.cos(rad),py=Math.sin(rad);let h='';
+ if(k=='net'){let p='';const ph=now/1000*9*(out?-1:1);for(let i=0;i<=30;i++){const u=i/30,w=Math.sin(u*Math.PI)*6*Math.sin(u*13+ph),[x,y]=P(r0+L*u,d);p+=(i?'L':'M')+(x+px*w).toFixed(1)+' '+(y+py*w).toFixed(1)}return `<path d="${p}" fill="none" stroke="${c0}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`}
+ for(let i=0;i<n;i++){const q=age/ms-i/n;if(q<0)continue;let t=q%1;const z=Math.min(1,Math.min(t,1-t)*6);if(k!='git'&&k!='think')t=t*t*(3-2*t);const [x,y]=P(R(t),d);
+  if(k=='think'){const g=(.5+.5*Math.sin(t*Math.PI))*z,w=Math.sin(t*6.3+i*2)*4;h+=`<circle cx="${x+px*w}" cy="${y+py*w}" r="${2+4*g}" fill="${c0}" opacity="${.35+.65*g}"/>`;continue}
+  const [ux,uy]=P(R(Math.max(0,t-.32)),d);h+=`<line x1="${ux}" y1="${uy}" x2="${x}" y2="${y}" stroke="${a.x?'var(--red)':c0}" stroke-width="3" stroke-linecap="round" opacity="${.45*z}"/>`;
+  if(k=='sub'){const w=Math.max(0,t-.35)*17;for(const m of w?[-w,w]:[0])h+=`<g transform="translate(${x+px*m} ${y+py*m}) scale(${z})">${M.dot}</g>`}
+  else h+=`<g transform="translate(${x} ${y}) scale(${z*(view?1.4:1.1)})">${M[a.x?'bad':k]}</g>`}
+ return h}
+function tick(now){const g=$('dots');if(g&&!calm){const t=still?null:now;g.innerHTML=(view?A.filter(a=>a.id==view&&a.st=='run'):run()).filter(a=>a.k).map(a=>view?flow(a,ST.indexOf(a.k)*45,48,94,t??a.s+F[a.k][1]*.5):flow(a,a.d,46,a.r-27,t??a.s+F[a.k][1]*.5)).join('')}if(still)setTimeout(()=>tick(0),500);else requestAnimationFrame(tick)}requestAnimationFrame(tick);
+setInterval(()=>document.querySelectorAll('[data-t]').forEach(e=>e.textContent=el(A.find(a=>a.id==e.dataset.t))),1000);
+const go=id=>{view=id;draw();scrollTo({top:0})};
+document.addEventListener('click',e=>{const b=(e.detail?document.elementFromPoint(e.clientX,e.clientY):e.target)?.closest('[data-a]');if(b)go(b.dataset.a)});document.addEventListener('keydown',e=>{if((e.key=='Enter'||e.key==' ')&&e.target.matches?.('.hit')){e.preventDefault();go(e.target.dataset.a)}});
+$('back').onclick=()=>go(null);for(const [b,m] of [['vm','map'],['vl','list']])$(b).onclick=()=>{mode=m;$('vm').ariaPressed=m=='map';$('vl').ariaPressed=m=='list';draw()};
+$('calm').onclick=()=>{calm=!calm;view=null;$('calm').textContent=calm?'Ajanları yeniden çalıştır':'Kimse çalışmazken nasıl görünür?';draw();scrollTo({top:0})};draw();
+}</script></body></html>

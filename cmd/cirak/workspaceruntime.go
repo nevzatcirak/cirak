@@ -435,19 +435,51 @@ func (w wsStateStore) Records(ctx context.Context) ([]workspace.Record, error) {
 	}
 	out := make([]workspace.Record, 0, len(rs))
 	for _, r := range rs {
-		out = append(out, workspace.Record{ID: workspace.ID(r.ID), Template: r.Template, Root: r.Root, Worker: r.Worker, Status: workspace.Status(r.State), CreatedAt: r.CreatedAt,
-			UpdatedAt: r.UpdatedAt, Receipt: r.Receipt, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles,
-			Binding: workspace.Binding{Project: r.Project, Remote: r.ProjectRemote, Dev: r.RootDev, Ino: r.RootIno, Workspace: r.ProjectWorkspace},
-			Limits:  workspace.Limits{MemoryMiB: r.Limits.MemoryMiB, CPUs: r.Limits.CPUs, PIDs: r.Limits.PIDs, DiskGiB: r.Limits.DiskGiB}, Owner: owner.Stored(r.Owner)})
+		out = append(out, wsRecordOf(r))
 	}
 	return out, nil
 }
 
-func (w wsStateStore) Put(ctx context.Context, r workspace.Record) error {
-	rec := overlay.WorkspaceRecord{ID: string(r.ID), Template: r.Template, Root: r.Root, Worker: r.Worker, State: string(r.Status), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+// wsRecordOf is the provider's Record of a store record.
+func wsRecordOf(r overlay.WorkspaceRecord) workspace.Record {
+	return workspace.Record{ID: workspace.ID(r.ID), Template: r.Template, Root: r.Root, Worker: r.Worker, Status: workspace.Status(r.State), CreatedAt: r.CreatedAt,
+		UpdatedAt: r.UpdatedAt, Receipt: r.Receipt, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles,
+		Binding: workspace.Binding{Project: r.Project, Remote: r.ProjectRemote, Dev: r.RootDev, Ino: r.RootIno, Workspace: r.ProjectWorkspace},
+		Limits:  workspace.Limits{MemoryMiB: r.Limits.MemoryMiB, CPUs: r.Limits.CPUs, PIDs: r.Limits.PIDs, DiskGiB: r.Limits.DiskGiB}, Owner: owner.Stored(r.Owner),
+		Chosen: workspace.Choice{MemoryMiB: r.Chosen.MemoryMiB, CPUs: r.Chosen.CPUs, DiskGiB: r.Chosen.DiskGiB, Agents: r.Chosen.Agents}}
+}
+
+// storeRecordOf is the store record of a provider's Record (the template state the provider does not know is left empty).
+func storeRecordOf(r workspace.Record) overlay.WorkspaceRecord {
+	return overlay.WorkspaceRecord{ID: string(r.ID), Template: r.Template, Root: r.Root, Worker: r.Worker, State: string(r.Status), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		Receipt: r.Receipt, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles,
 		Project: r.Binding.Project, ProjectRemote: r.Binding.Remote, RootDev: r.Binding.Dev, RootIno: r.Binding.Ino, ProjectWorkspace: r.Binding.Workspace,
-		Limits: overlay.WorkspaceLimits{MemoryMiB: r.Limits.MemoryMiB, CPUs: r.Limits.CPUs, PIDs: r.Limits.PIDs, DiskGiB: r.Limits.DiskGiB}, Owner: r.Owner}
+		Limits: overlay.WorkspaceLimits{MemoryMiB: r.Limits.MemoryMiB, CPUs: r.Limits.CPUs, PIDs: r.Limits.PIDs, DiskGiB: r.Limits.DiskGiB}, Owner: r.Owner,
+		Chosen: overlay.WorkspaceChoice{MemoryMiB: r.Chosen.MemoryMiB, CPUs: r.Chosen.CPUs, DiskGiB: r.Chosen.DiskGiB, Agents: r.Chosen.Agents}}
+}
+
+// UpdateRecord makes the adapter a workspace.RecordUpdater (FIX-2865): the change of one record under the overlay store's write lock; the store's own state of the record (the
+// template version, the options, the seed state) is kept as it is.
+func (w wsStateStore) UpdateRecord(ctx context.Context, id workspace.ID, change func(*workspace.Record) error) (workspace.Record, error) {
+	var out workspace.Record
+	_, err := w.s.UpdateWorkspace(ctx, string(id), func(o *overlay.WorkspaceRecord) error {
+		r := wsRecordOf(*o)
+		if err := change(&r); err != nil {
+			return err
+		}
+		n := storeRecordOf(r)
+		n.TemplateVersion, n.Options, n.AsksAgain, n.Machine, n.Seed, n.Layout, n.Agents = o.TemplateVersion, o.Options, o.AsksAgain, o.Machine, o.Seed, o.Layout, o.Agents
+		*o, out = n, r
+		return nil
+	})
+	if errors.Is(err, overlay.ErrNoWorkspaceRecord) {
+		return workspace.Record{}, workspace.ErrNoRecord
+	}
+	return out, err
+}
+
+func (w wsStateStore) Put(ctx context.Context, r workspace.Record) error {
+	rec := storeRecordOf(r)
 	if old, err := w.s.WorkspaceRecords(); err == nil {
 		for _, o := range old {
 			if o.ID == rec.ID {

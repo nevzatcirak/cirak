@@ -297,17 +297,22 @@ func (p *Provider) runsLimit(ctx context.Context, id workspace.ID) (int, error) 
 	if err != nil {
 		return 0, err
 	}
-	if n := p.projectRuns(r.Binding.Project); n > 0 {
-		return n, nil
-	}
-	if tpl, ok := p.cfg.Templates.Lookup(r.Template); ok {
+	n := p.projectRuns(r.Binding.Project)
+	if n < 1 {
+		tpl, ok := p.cfg.Templates.Lookup(r.Template)
+		if !ok {
+			return 1, nil
+		}
 		mem := 0 // MEMORY-GATE: the template's max_runs, else the default of the memory the workspace was made with (its project's, or the template's)
 		if lim, ok := p.limitsOf(r); ok {
 			mem = lim.MemoryMiB
 		}
-		return tpl.RunsLimitFor(mem), nil
+		n = tpl.RunsLimitFor(mem)
 	}
-	return 1, nil
+	if c := r.Chosen.Agents; c > 0 && c < n { // RESOURCES-BY-JOB: the agents Chat chose, never above the ceiling just read
+		return c, nil
+	}
+	return n, nil
 }
 
 // CheckSpaceOf is the free-space watermark of a workspace, for the copy of an agent into a running workspace (ADR-022 A2 2.2 step 1): the disk_gib the record says the workspace was made with
@@ -825,7 +830,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 		pxHosts = h
 	}
 	now := p.cfg.Now()
-	rec := workspace.Record{ID: spec.ID, Template: spec.Template, Root: spec.Root, Worker: spec.Worker, Status: workspace.StatusCreating, CreatedAt: now, UpdatedAt: now, Binding: spec.Binding, Limits: lim, Owner: owner.Stored(owner.Read(spec.Owner))}
+	rec := workspace.Record{ID: spec.ID, Template: spec.Template, Root: spec.Root, Worker: spec.Worker, Status: workspace.StatusCreating, CreatedAt: now, UpdatedAt: now, Binding: spec.Binding, Limits: lim, Chosen: spec.Chosen, Owner: owner.Stored(owner.Read(spec.Owner))}
 	if plan != nil {
 		rec.Profile, rec.ProfileVersion, rec.ProfileFiles = plan.data.Name, plan.data.Version, plan.files
 	}

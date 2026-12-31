@@ -29,6 +29,10 @@ import (
 
 // Server configuration and its policy must remain immutable while serving.
 type Server struct {
+	// Sizer changes the resources of a project's workspace that exists (RESOURCES-BY-JOB part 2, D227 item 3); nil: no set_workspace_resources. sizes is the record of its keys.
+	Sizer  ResourcesSetter
+	sizeMu sync.Mutex
+	sizes  sizeKeys
 	// writeAfterBody is the write window ServeHTTP gives a request after its body is read; zero means writeDeadlineAfterBody (a test shortens it).
 	writeAfterBody time.Duration
 	Client         *opencode.Client
@@ -132,7 +136,8 @@ type args struct {
 	Workspace    string // SPLIT-1 (ADR-022 A2 3.2): the project's workspace by name, `main` when empty
 	Subdirectory string
 	Title        string
-	ShortJob     string // LIVE-1 (#3001): create_session's short_job
+	ShortJob     string     // LIVE-1 (#3001): create_session's short_job
+	Resources    *Resources // RESOURCES-BY-JOB (D227): what a workspace made now gets
 	// delete_session (ADR-036 S1).
 	ConfirmSessionID string
 	ConfirmTreeSize  int
@@ -358,6 +363,8 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		return s.onboardCall(ctx, a)
 	case "publish_branch":
 		return s.publishCall(ctx, a)
+	case "set_workspace_resources":
+		return s.setResourcesCall(ctx, a)
 	case "request_cleanup", "get_cleanup_request":
 		return s.cleanupCall(ctx, name, a)
 	case "catch_up_branch":
@@ -593,6 +600,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return args{Project: a.Project, Workspace: a.Workspace, Agent: a.Agent, Type: a.Type, PullRequest: a.PullRequest, IdempotencyKey: a.IdempotencyKey}
 			})
 		}
+		if s.Sizer != nil && !s.ReadOnly { // RESOURCES-BY-JOB part 2 (D227 item 3)
+			register[SetResourcesInput, SetResourcesOutput](server, s, "set_workspace_resources", setResourcesDescription, func(a SetResourcesInput) args {
+				return args{Project: a.Project, Workspace: a.Workspace, Resources: a.Resources, IdempotencyKey: a.IdempotencyKey}
+			})
+		}
 		if s.Projects != nil && s.Projects.Cleanup != nil {
 			register[CleanupInput, CleanupOutput](server, s, "request_cleanup", requestCleanupDescription, func(a CleanupInput) args {
 				return args{CleanupKind: a.Kind, CleanupID: a.ID, Reason: a.Reason, IdempotencyKey: a.IdempotencyKey}
@@ -615,8 +627,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		if s.Create != nil {
-			register[CreateInput, CreateOutput](server, s, "create_session", "Create a new OpenCode session (harness opencode, the default) or Claude Code session (harness claudecode, single_user mode only, no title stored; see tools) in a directory under a configured lifecycle root (the root itself unless max_depth allows a subdirectory). It never creates directories, never accepts a prompt, permission or model (the agent field of a project is a workspace's, below), makes exactly one native write per accepted request (for claudecode: one fixed no-tool bootstrap turn) and never retries it: an unknown outcome is UNKNOWN_OUTCOME and the session must be found through the catalog. For claudecode the call waits for the bootstrap (up to 120 s); if its response is lost, call again with the same idempotency_key to read the recorded outcome, never a new key. Send the first prompt with send_prompt. Instead of root, pass project (a name from list_catalog's projects, never a path or a URL; giving both is INVALID_INPUT) to open a Claude Code session in that cloned project's own workspace: the answer's workspace object says whether the project's files are in it (seeded, false until they are copied in), the branch they were taken from, whether Claude Code can push (can_push) and whether the Bridge can publish an agent's branch for this project (can_publish: publishing is switched on for the project and a credential is set; it says nothing of commits, and publish_branch gives the closed reason when it refuses); workspace.reason is one closed word (not_seeded, untrusted_template); publish_why: the blockers. Several agents of one project share the project's one container, each in its own copy of the repository on its own branch cirak/<agent> (the answer's workspace.agent and workspace.directory): pass agent (a name of 1 to 16 lower-case letters, digits and dashes, with project) to put a session in that agent's directory, a new name to add an agent, or nothing for a new agent (the first one, main, in a workspace made now; a later one is named by the plain words of title, else the next free scientist; a workspace made before agents has the one agent main). Name the workspace after the task (login-keycloak) and the agent after a scientist by the kind of work, from these (glosses: agent field) or your own good name, never a letter or a number: "+crafts.Bare()+". A project may have several workspaces (containers), each with a name: pass workspace (the same shape as agent, with project; default main) to put the session in that workspace, made when it does not exist; four agents as 2+2 are two workspaces with two agents each. Two limits: the project's own number of workspaces, set by the person in the Cirak console only (default 1; one more is workspace_names_full), and this server's max_workspaces (the operator's; workspace_quota, or workspace_disk_full for its disk, names the sleeping workspaces). A further workspace is made only after the project's main: open the project without workspace first, else workspace_main_first. A workspace runs at most its max_runs agents at once (default 4): one more run is refused with workspace_runs_full, not queued. A workspace of the untrusted template has no login for Claude Code, which therefore cannot push. A project that has no workspace yet gets one only when the operator named a default template, else the answer is workspace_not_bound. Unavailable under BRIDGE_READ_ONLY.", func(a CreateInput) args {
-				return args{Harness: a.Harness, Root: a.Root, Project: a.Project, Agent: a.Agent, Workspace: a.Workspace, Subdirectory: a.Subdirectory, Title: a.Title, ShortJob: a.ShortJob, IdempotencyKey: a.IdempotencyKey}
+			register[CreateInput, CreateOutput](server, s, "create_session", "Create a new OpenCode session (harness opencode, the default) or Claude Code session (harness claudecode, single_user mode only, no title stored; see tools) in a directory under a configured lifecycle root (the root itself unless max_depth allows a subdirectory). It never creates directories, never accepts a prompt, permission or model (the agent field of a project is a workspace's, below), makes exactly one native write per accepted request (for claudecode: one fixed no-tool bootstrap turn) and never retries it: an unknown outcome is UNKNOWN_OUTCOME and the session must be found through the catalog. For claudecode the call waits for the bootstrap (up to 120 s); if its response is lost, call again with the same idempotency_key to read the recorded outcome, never a new key. Send the first prompt with send_prompt. Instead of root, pass project (a name from list_catalog's projects, never a path or a URL; giving both is INVALID_INPUT) to open a Claude Code session in that cloned project's own workspace: the answer's workspace object says whether the project's files are in it (seeded, false until they are copied in), the branch they were taken from, whether Claude Code can push (can_push) and whether the Bridge can publish an agent's branch for this project (can_publish: publishing is switched on for the project and a credential is set; it says nothing of commits, and publish_branch gives the closed reason when it refuses); workspace.reason is one closed word (not_seeded, untrusted_template); publish_why: the blockers. Several agents of one project share the project's one container, each in its own copy of the repository on its own branch cirak/<agent> (the answer's workspace.agent and workspace.directory): pass agent (a name of 1 to 16 lower-case letters, digits and dashes, with project) to put a session in that agent's directory, a new name to add an agent, or nothing for a new agent (the first one, main, in a workspace made now; a later one is named by the plain words of title, else the next free scientist; a workspace made before agents has the one agent main). Name the workspace after the task (login-keycloak) and the agent after a scientist by the kind of work, from these (glosses: agent field) or your own good name, never a letter or a number: "+crafts.Bare()+". A project may have several workspaces (containers), each with a name: pass workspace (the same shape as agent, with project; default main) to put the session in that workspace, made when it does not exist; four agents as 2+2 are two workspaces with two agents each. Two limits: the project's own number of workspaces, set by the person in the Cirak console only (default 1; one more is workspace_names_full), and this server's max_workspaces (the operator's; workspace_quota, or workspace_disk_full for its disk, names the sleeping workspaces). A further workspace is made only after the project's main: open the project without workspace first, else workspace_main_first. A workspace runs at most its max_runs agents at once (default 4): one more run is refused with workspace_runs_full, not queued. resources: a new workspace's size by the job (its fields say how), within the project's ceiling. A workspace of the untrusted template has no login for Claude Code, which therefore cannot push. A project that has no workspace yet gets one only when the operator named a default template, else the answer is workspace_not_bound. Unavailable under BRIDGE_READ_ONLY.", func(a CreateInput) args {
+				return args{Harness: a.Harness, Root: a.Root, Project: a.Project, Agent: a.Agent, Workspace: a.Workspace, Subdirectory: a.Subdirectory, Title: a.Title, ShortJob: a.ShortJob, Resources: a.Resources, IdempotencyKey: a.IdempotencyKey}
 			})
 		}
 		if s.Archive != nil {
@@ -689,6 +701,8 @@ func validateArgs(name string, a args) error {
 		}
 	case "create_session":
 		allowed["key"] = true
+	case "set_workspace_resources":
+		allowed["key"] = true // RESOURCES-BY-JOB part 2: one change of one key once
 	case "catch_up_branch", "get_agent_diff":
 		if a.Project == "" || a.Agent == "" {
 			return execution.Fail("INVALID_INPUT", "project and agent are required")
@@ -777,7 +791,10 @@ func validateArgs(name string, a args) error {
 	if name != "read_session_history" && a.Parts != "" {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
-	if name != "create_session" && name != "publish_branch" && name != "catch_up_branch" && name != "get_agent_diff" && a.Project != "" {
+	if name != "create_session" && name != "publish_branch" && name != "set_workspace_resources" && name != "catch_up_branch" && name != "get_agent_diff" && a.Project != "" {
+		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
+	}
+	if name != "create_session" && name != "set_workspace_resources" && a.Resources != nil {
 		return execution.Fail("INVALID_INPUT", "missing or unexpected tool argument")
 	}
 	if name != "publish_branch" && (a.PullRequest != nil || a.Type != "") {

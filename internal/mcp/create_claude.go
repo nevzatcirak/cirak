@@ -110,6 +110,9 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 			if a.Agent == "" { // D169: a new agent with no name is a craft of the list chosen by the title's plain words (the source knows which names are free)
 				ctx = WithAgentTitle(ctx, a.Title)
 			}
+			if a.Resources != nil { // RESOURCES-BY-JOB: the source applies the choice to a workspace it makes now, under the project's ceiling
+				ctx = WithResources(ctx, *a.Resources)
+			}
 			if pn, ok := c.ws.(ProjectNamedWorkspaces); ok {
 				wdir, wsID, view, werr = pn.ProjectNamedWorkDir(ctx, root.Path, a.Workspace, a.Agent, a.Subdirectory)
 			} else if pa, ok := c.ws.(ProjectAgentWorkspaces); ok && (a.Workspace == "" || a.Workspace == "main") {
@@ -323,7 +326,9 @@ type WorkspaceError struct {
 	Names []string
 	// Detail is the numbers of a workspace_host_full, workspace_disk_full or workspace_quota refusal (LIVE-1, task #2120): how much is in use, the bound, the workspaces by label.
 	Detail *reasontext.Detail
-	Err    error
+	// Over is the field, the value and the ceiling of a workspace_over_ceiling refusal (RESOURCES-BY-JOB).
+	Over *Over
+	Err  error
 }
 
 // ReasonMainFirst is the closed word of a further workspace name asked for while the project has no live `main` (FIX-2054): the default must keep its place.
@@ -405,6 +410,8 @@ func workspaceRefusal(err error) error {
 		return execution.Fail("FORBIDDEN", workspacesFullSentence(we.Limit, we.Names))
 	case errors.As(err, &we) && we.Reason == ReasonMainFirst:
 		return execution.Fail("FORBIDDEN", mainFirstSentence(we.Names))
+	case errors.As(err, &we) && we.Reason == ReasonOverCeiling && overCeilingSentence(we.Over) != "":
+		return execution.Fail("FORBIDDEN", overCeilingSentence(we.Over))
 	case errors.As(err, &we) && we.Reason == ReasonAgentLayout:
 		return execution.Fail("FORBIDDEN", agentLayoutSentence())
 	case errors.As(err, &we) && reasontext.Has(we.Reason):
