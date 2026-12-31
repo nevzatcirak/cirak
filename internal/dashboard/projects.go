@@ -378,7 +378,8 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
 <link rel="stylesheet" href="/dashboard.css">
-<script src="/theme.js"></script>
+<script src="/theme.js"></script>{{with words .Lang}}
+<script type="application/json" id="i18n-words">{{.}}</script>{{end}}
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>

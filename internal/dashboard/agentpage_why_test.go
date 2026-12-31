@@ -27,7 +27,7 @@ func TestAnAgentPageWithoutWorkSaysWhy(t *testing.T) {
 	}{
 		"no reader of the work":    {&fakeSource{rows: listed}, "This Bridge does not give the console the agents&#39; work"},
 		"the list cannot be read":  {&trSource{fakeSource: &fakeSource{rowsErr: errors.New("down")}, model: fit2Model()}, "The list of sessions could not be read just now"},
-		"no session listed":        {&trSource{fakeSource: &fakeSource{}, model: fit2Model()}, "The Bridge lists no session of Kindi in this workspace"},
+		"no session listed":        {&trSource{fakeSource: &fakeSource{}, model: fit2Model()}, "Kindi has no session to show in this workspace"},
 		"another harness":          {&trSource{fakeSource: &fakeSource{rows: []Session{opencode}}, model: fit2Model()}, "Kindi works with OpenCode here; the console shows the work of Claude Code sessions only."},
 		"a history with no run":    {&trSource{fakeSource: &fakeSource{rows: listed}, model: TranscriptModel{State: TranscriptEmpty}}, "Its session holds no run yet."},
 		"a model without runs":     {&trSource{fakeSource: &fakeSource{rows: listed}, model: TranscriptModel{State: TranscriptOK}}, "Its session holds no run yet."},
@@ -37,7 +37,8 @@ func TestAnAgentPageWithoutWorkSaysWhy(t *testing.T) {
 		"a reader that fails":      {&trSource{fakeSource: &fakeSource{rows: listed}, err: errors.New("x")}, "Its history could not be read just now."},
 		"a history begun mid-run":  {&trSource{fakeSource: &fakeSource{rows: listed}, model: TranscriptModel{State: TranscriptNotReadable, Reason: ReasonPartialHistory}}, "Its history starts in the middle of a run"},
 		"a run that left nothing":  {&trSource{fakeSource: &fakeSource{rows: listed}, model: TranscriptModel{State: TranscriptOK, Runs: []TranscriptRun{{Started: v2Now.Add(-time.Hour), Ended: v2Now}}}}, "Its last run left nothing to show"},
-		"an archived session only": {&trSource{fakeSource: &fakeSource{rows: []Session{func() Session { s := listed[0]; s.Archived = true; return s }()}}, model: fit2Model()}, "The Bridge lists no session of Kindi in this workspace"},
+		"a run just started":       {&trSource{fakeSource: &fakeSource{rows: listed}, model: TranscriptModel{State: TranscriptOK, Runs: []TranscriptRun{{Started: v2Now.Add(-time.Minute)}}}}, "Its run has just started"}, // FIX-2766 P2-1
+		"an archived session only": {&trSource{fakeSource: &fakeSource{rows: []Session{func() Session { s := listed[0]; s.Archived = true; return s }()}}, model: fit2Model()}, "Kindi has no session to show in this workspace"},
 	} {
 		b := whyPage(t, c.src)
 		if !strings.Contains(b, c.want) {
@@ -59,7 +60,7 @@ func TestAWorkingAgentWhosePageHasWorkSaysNoWhy(t *testing.T) {
 func TestTheWhySentenceIsTurkishOnATurkishPage(t *testing.T) {
 	m := fit3Model()
 	b := turkishGet(t, NewHandlerOptions(&trSource{fakeSource: &fakeSource{}, model: fit2Model()}, nil, Options{Projects: fakeProjectPages{m: m}, Now: func() time.Time { return v2Now }}), "/projects/login-keycloak/main/kindi")
-	if !strings.Contains(b, "Bridge bu çalışma alanında Kindi için bir oturum listelemiyor") {
+	if !strings.Contains(b, "Kindi için bu çalışma alanında gösterilecek bir oturum yok") {
 		t.Error("the sentence of why is not Turkish")
 	}
 }
@@ -72,7 +73,7 @@ func TestALayoutZeroAgentFindsItsSessionAndOtherwiseSaysWhy(t *testing.T) {
 	wantAll(t, "a layout-0 agent", b, "What it said last", "Sign-in works.")
 	wantNone(t, "a layout-0 agent", b, "agent-quiet")
 	b = fit2Get(t, fit2Source(fit2Model(), fit2Session("11111111-1111-4111-8111-111111111111", "/srv/state/"+fit2WS+"/work/kindi", v2Now)), m, Options{}, "/projects/login-keycloak/main/kindi")
-	wantAll(t, "a layout-0 agent whose session is elsewhere", b, "The Bridge lists no session of Kindi in this workspace")
+	wantAll(t, "a layout-0 agent whose session is elsewhere", b, "Kindi has no session to show in this workspace")
 }
 
 // The surviving mutants of the first run (M12, M14, M16): the bootstrap prompt is never the job; work read from the host clears the why; an archived session of another harness
@@ -106,6 +107,6 @@ func TestAnArchivedSessionOfAnotherHarnessIsNotTheReason(t *testing.T) {
 	s := fit2Session("11111111-1111-4111-8111-111111111111", kindiRoot(), v2Now)
 	s.Harness, s.Archived = "opencode", true
 	b := whyPage(t, &trSource{fakeSource: &fakeSource{rows: []Session{s}}, model: fit2Model()})
-	wantAll(t, "an archived OpenCode session", b, "The Bridge lists no session of Kindi in this workspace")
+	wantAll(t, "an archived OpenCode session", b, "Kindi has no session to show in this workspace")
 	wantNone(t, "an archived OpenCode session", b, "works with OpenCode")
 }
