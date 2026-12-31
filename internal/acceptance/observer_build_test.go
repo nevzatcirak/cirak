@@ -70,22 +70,44 @@ func TestBuildObserverBuildsOnlyWhatWasAskedFor(t *testing.T) {
 }
 
 // A refused component closes everything opened before it (no leaked listener) and reports an error.
-func openFDs(t *testing.T) int {
+// openFDs counts the descriptors of this process that stand on one of dirs (or inside it). It is not the number of all descriptors: the whole count moves with whatever else the
+// process does (a test of another package's helper, the runtime's own files, the listing itself) and a leak-free run was seen with fewer after than before (PAIR-ANSWER-LOST #2742, the fifth).
+func openFDs(t *testing.T, dirs ...string) int {
 	t.Helper()
+	var roots []string
+	for _, d := range dirs {
+		if r, err := filepath.EvalSymlinks(d); err == nil {
+			d = r
+		}
+		roots = append(roots, filepath.Clean(d))
+	}
 	ents, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return len(ents)
+	n := 0
+	for _, e := range ents {
+		target, err := os.Readlink(filepath.Join("/proc/self/fd", e.Name()))
+		if err != nil {
+			continue // the listing's own descriptor, or one closed since
+		}
+		for _, r := range roots {
+			if target == r || strings.HasPrefix(target, r+"/") {
+				n++
+				break
+			}
+		}
+	}
+	return n
 }
 
 func TestBuildObserverClosesWhatItOpenedOnError(t *testing.T) {
 	hd := histDir(t)
-	before := openFDs(t)
+	before := openFDs(t, hd)
 	if _, _, err := BuildObserver(ObserverOptions{HistoryDir: hd, CanaryDir: "relative/dir", RunHome: tHome}, &cannedRunner{}); err == nil {
 		t.Fatal("a relative canary directory was accepted")
 	}
-	if after := openFDs(t); after != before {
+	if after := openFDs(t, hd); after != before {
 		t.Fatalf("a failed build leaked descriptors: %d before, %d after", before, after)
 	}
 	// the history directory is released again: it can be opened afresh
