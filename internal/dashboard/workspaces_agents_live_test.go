@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -72,4 +73,104 @@ func TestWorkspacesNamesTheAgentsOfSleepingWorkspacesThatTheListOfProjectsDoesNo
 	if strings.Join(src.asked, ",") != "cirak,portfolio" && strings.Join(src.asked, ",") != "portfolio,cirak" {
 		t.Errorf("the pages of one project were asked for %v", src.asked)
 	}
+}
+
+// bothReads is a source as the live Bridge is: the list holds counts only; it answers the batch (ProjectWorkspacesOf) and the one (ProjectPagesOf), and counts each kind of read.
+type bothReads struct {
+	listThenOne
+	batches [][]string
+	singles int
+}
+
+func (b *bothReads) ProjectPagesOf(ctx context.Context, name string) (ProjectPagesModel, error) {
+	b.singles++
+	return b.listThenOne.ProjectPagesOf(ctx, name)
+}
+
+func (b *bothReads) ProjectWorkspacesOf(_ context.Context, names []string) map[string][]ProjectWorkspaceRow {
+	b.batches = append(b.batches, append([]string(nil), names...))
+	out := map[string][]ProjectWorkspaceRow{}
+	for _, n := range names {
+		for _, r := range b.full.Rows {
+			if r.Name == n {
+				out[n] = r.Workspaces
+			}
+		}
+	}
+	return out
+}
+
+func wsRead(t *testing.T, src ProjectPagesSource, rows []WorkspaceRow) string {
+	t.Helper()
+	o := Options{Workspaces: &fakeWorkspaces{model: WorkspacesModel{Rows: rows, ActionsOn: true}}, Projects: src, Label: "box"}
+	rec := httptest.NewRecorder()
+	NewHandlerOptions(NullSource{}, nil, o).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/workspaces", nil))
+	if rec.Code != 200 {
+		t.Fatalf("status %d", rec.Code)
+	}
+	return rec.Body.String()
+}
+
+func oneAgentProject(name, id string) ProjectPageRow {
+	return ProjectPageRow{Name: name, Workspaces: []ProjectWorkspaceRow{{Name: "main", State: "stopped", ID: id, Agents: []ProjectAgentRow{{Name: "kindi", Directory: "/work/kindi", Title: "Job of " + name}}}}}
+}
+
+// FIX-2979 (D's P2-1 of #2971): the page of workspaces asks for the rows the way Home does: ONE batch read for all the projects, and the one-by-one read only for a source that has no batch.
+func TestWorkspacesAsksOneBatchReadAndNoWholeModelBuildWhenTheSourceHasTheBatch(t *testing.T) {
+	src := &bothReads{listThenOne: listThenOne{full: ProjectPagesModel{Rows: []ProjectPageRow{oneAgentProject("portfolio", wlA), oneAgentProject("cirak", wlB)}}}}
+	b := wsRead(t, src, wlRows()[:2])
+	if len(src.batches) != 1 || src.singles != 0 || len(src.asked) != 0 {
+		t.Errorf("batch reads %v, single reads %d %v: want one batch and no single", src.batches, src.singles, src.asked)
+	}
+	if strings.Contains(b, "No agent has worked here yet.") || !strings.Contains(b, "Kindi") {
+		t.Errorf("the batch rows did not reach the page")
+	}
+}
+
+func TestWorkspacesFallsBackToOneReadPerProjectOnlyForASourceWithoutTheBatch(t *testing.T) {
+	src := &listThenOne{full: ProjectPagesModel{Rows: []ProjectPageRow{oneAgentProject("portfolio", wlA), oneAgentProject("cirak", wlB)}}}
+	b := wsRead(t, src, wlRows()[:2])
+	if len(src.asked) != 2 || strings.Contains(b, "No agent has worked here yet.") {
+		t.Errorf("single reads %v", src.asked)
+	}
+}
+
+// the bound is Home's: 24 projects at most are asked for, in the order of the list.
+func TestWorkspacesAsksForAtMost24ProjectsLikeHome(t *testing.T) {
+	full := ProjectPagesModel{}
+	for i := 0; i < 30; i++ {
+		full.Rows = append(full.Rows, oneAgentProject(fmt.Sprintf("p%02d", i), wlA))
+	}
+	src := &bothReads{listThenOne: listThenOne{full: full}}
+	wsRead(t, src, wlRows()[:1])
+	if len(src.batches) != 1 || len(src.batches[0]) != 24 || src.batches[0][0] != "p00" || src.batches[0][23] != "p23" {
+		t.Errorf("batches %v", src.batches)
+	}
+}
+
+// what is not asked: a project that already carries its rows, a project the list says holds no workspace, a name that is not a project's name.
+func TestWorkspacesDoesNotAskForAProjectThatHasRowsHoldsNoneOrHasNoName(t *testing.T) {
+	full := ProjectPagesModel{Rows: []ProjectPageRow{oneAgentProject("asked", wlA), oneAgentProject("empty", wlB), oneAgentProject("has-rows", wlC), oneAgentProject("Bad Name", wlD)}}
+	src := &bothReads{listThenOne: listThenOne{full: full}}
+	// the list: "has-rows" carries its rows already; "empty" counts none; "Bad Name" is no name
+	list := &listCarrying{bothReads: src}
+	wsRead(t, list, wlRows()[:3])
+	if len(src.batches) != 1 || strings.Join(src.batches[0], ",") != "asked" {
+		t.Errorf("batches %v, want only [asked]", src.batches)
+	}
+}
+
+type listCarrying struct{ *bothReads }
+
+func (l *listCarrying) ProjectPages(ctx context.Context) (ProjectPagesModel, error) {
+	m, _ := l.bothReads.listThenOne.ProjectPages(ctx)
+	for i, r := range m.Rows {
+		switch r.Name {
+		case "empty":
+			m.Rows[i].Held = &ProjectHeld{}
+		case "has-rows":
+			m.Rows[i].Workspaces = l.full.Rows[i].Workspaces
+		}
+	}
+	return m, nil
 }

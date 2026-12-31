@@ -100,36 +100,6 @@ func (d *dash) workspaceAgents(ctx context.Context) (agents map[string][]wsAgent
 	return
 }
 
-// maxWorkspaceProjects bounds the projects whose workspaces the page of workspaces reads one by one.
-const maxWorkspaceProjects = 32
-
-// withWorkspaceRows gives the page of workspaces the rows of each project's workspaces: the list of projects never reads a workspace (it only counts what a project holds), so a source that can answer
-// for one project is asked for each project that holds a workspace, or is not known to hold none. A project it cannot answer for keeps the list's row (FIX-REMOVE-PAGE part 3, #2949: the page said
-// "No agent has worked here yet." for workspaces that held agents).
-func (d *dash) withWorkspaceRows(ctx context.Context, m ProjectPagesModel) ProjectPagesModel {
-	one, ok := d.projects.(ProjectOneSource)
-	if !ok {
-		return m
-	}
-	rows := append([]ProjectPageRow(nil), m.Rows...)
-	asked := 0
-	for i, r := range rows {
-		if len(r.Workspaces) > 0 || !projectName(r.Name) || (r.Held != nil && r.Held.Workspaces == 0) || asked >= maxWorkspaceProjects {
-			continue
-		}
-		asked++
-		if om, err := one.ProjectPagesOf(ctx, r.Name); err == nil {
-			for _, or := range om.Rows {
-				if or.Name == r.Name {
-					rows[i].Workspaces = or.Workspaces
-				}
-			}
-		}
-	}
-	m.Rows = rows
-	return m
-}
-
 // workspaceGroups makes the groups of the list from the cards (in the source's order, newest use first is made here) and the agents of each; the workspaces of no project are the second answer.
 func workspaceGroups(rows []WorkspaceRow, cards map[string]wsCard, agents map[string][]wsAgentView, working map[string]bool, noAgents string) (groups []wsGroup, none *wsGroup) {
 	by := map[string]*wsGroup{}

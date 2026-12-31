@@ -310,14 +310,24 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time, 
 	return h
 }
 
-// maxHomeProjects bounds the projects whose workspaces Home reads.
-const maxHomeProjects = 24
+// maxRowProjects bounds the projects whose workspaces a page reads: Home and the page of workspaces ask the same number.
+const maxRowProjects = 24
 
-// withHomeRows gives Home the rows of each project's workspaces: the list model carries only counts (it never reads a workspace), so a source that can answer for one project is asked for the
-// first few, and the rows it gives replace the list's. A project it cannot answer for keeps the list's row (CONSOLE-LIVE-28).
+// maxHomeProjects is the bound as Home says it.
+const maxHomeProjects = maxRowProjects
+
+// withHomeRows gives Home the rows of each project's workspaces (see withWorkspaceRows).
 // The reads are made whatever the screen: the server cannot know a phone from a desktop (the width is the page's CSS), and the rows are not only the wide table's: the quiet cards that every
 // width shows (the agents that finished last, the ones that are asleep) are made from the same rows (FIX-2859-2, P3-1 of E's review: asked and answered here, not skipped).
 func (d *dash) withHomeRows(ctx context.Context, m ProjectPagesModel) ProjectPagesModel {
+	return d.withWorkspaceRows(ctx, m)
+}
+
+// withWorkspaceRows gives a page the rows of each project's workspaces: the list model carries only counts (it never reads a workspace), so a source that can answer for the projects is asked for the
+// first few (maxRowProjects), and the rows it gives replace the list's. The batch (ProjectRowsSource, one call for all: the registry is not walked once per project) comes first; a source with only
+// ProjectOneSource is asked a project at a time. A project that already has rows, one whose name is not a name, and one the list says holds no workspace are not asked. A project the source cannot
+// answer for keeps the list's row (CONSOLE-LIVE-28; FIX-2979, D's P2-1 of #2971: /workspaces shares this with Home).
+func (d *dash) withWorkspaceRows(ctx context.Context, m ProjectPagesModel) ProjectPagesModel {
 	many, isMany := d.projects.(ProjectRowsSource)
 	one, isOne := d.projects.(ProjectOneSource)
 	if !isMany && !isOne {
@@ -327,7 +337,7 @@ func (d *dash) withHomeRows(ctx context.Context, m ProjectPagesModel) ProjectPag
 	var idx []int
 	var names []string
 	for i, r := range rows {
-		if len(r.Workspaces) > 0 || !projectName(r.Name) || len(idx) >= maxHomeProjects {
+		if len(r.Workspaces) > 0 || !projectName(r.Name) || (r.Held != nil && r.Held.Workspaces == 0) || len(idx) >= maxRowProjects {
 			continue
 		}
 		idx = append(idx, i)
