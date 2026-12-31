@@ -256,7 +256,7 @@ func TestTheRowOfEveryToolAndWriteIsPinned(t *testing.T) {
 		"send_prompt": RowActSend, "send_message": RowActSend, "resolve_message": RowActSend, "reply_permission": RowActSend,
 		"interrupt_execution": RowActStop, "create_session": RowActStart, "onboard_repository": RowActStart,
 		"archive_session": RowActStart, "unarchive_session": RowActStart, "close_session": RowActStart, "delete_session": RowActStart,
-		"publish_branch": RowActMerge, "catch_up_branch": RowActMerge, "get_agent_diff": RowSeeConversation,
+		"publish_branch": RowActMerge, "catch_up_branch": RowActMerge, "get_agent_diff": RowSeeConversation, "request_cleanup": RowActStart, "get_cleanup_request": RowSeeState,
 	}
 	for name, row := range want {
 		if got, ok := ToolRow(name); !ok || got != row {

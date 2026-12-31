@@ -27,6 +27,8 @@ type ProjectsConfig struct {
 	Onboarder OnboardRunner
 	// Publisher enables publish_branch (ADR-022 A3, PUB-1). Nil leaves the tool unregistered: the tool set of a deployment that does not turn publishing on is unchanged.
 	Publisher PublishRunner
+	// Cleanup enables request_cleanup and get_cleanup_request (CLEAN-UP-REQUEST, #2780). Nil leaves both unregistered. It has no way to decide a request.
+	Cleanup CleanupRunner
 	// CatchUp enables catch_up_branch (BRANCH-CATCH-UP, D220). Nil leaves the tool unregistered; it is set with the Publisher.
 	CatchUp CatchUpRunner
 	// AgentDiff enables get_agent_diff (AGENT-DIFF, D219 (4)): the read of what an agent changed, before it is published. Read-only. Nil leaves the tool unregistered.

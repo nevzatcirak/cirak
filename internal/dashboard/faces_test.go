@@ -81,9 +81,9 @@ func TestS3TheProjectPageShowsAFaceANameAndAStatePerAgentAndTheCounts(t *testing
 	for _, want := range []string{
 		"2 workspaces, 3 agents",
 		`<img class="face" src="/faces/kindi.svg" alt="" width="40" height="40">`, `<img class="face" src="/faces/sinan.svg" alt="" width="40" height="40">`,
-		`<span class="face face--letter" aria-hidden="true">T</span>`, // an agent whose name is no craft
-		`<a class="arow arow--on" href="/projects/api/login-keycloak/kindi">`, `<span class="sname">Kindi</span><span class="akind" lang="en">Security</span></span><span class="sval">Working</span></a>`,
-		`<span class="sname">Sinan</span><span class="akind" lang="en">Architecture</span></span><span class="sval">Idle</span></a>`,
+		`<span class="face face--letter" aria-hidden="true">T</span>`,
+		`<a class="arow arow--on" href="/projects/api/login-keycloak/kindi">`, `<span class="sname">Kindi</span><span class="akind" lang="en">Security</span><span class="label">No job yet</span></span><span class="sval">Working</span></a>`,
+		`<span class="sname">Sinan</span><span class="akind" lang="en">Architecture</span><span class="label">No job yet</span></span><span class="sval">No run yet</span></a>`,
 		`<h2>login-keycloak</h2>`, `<h2>stuck-worker</h2>`,
 	} {
 		if !strings.Contains(body, want) {
