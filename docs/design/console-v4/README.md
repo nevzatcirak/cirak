@@ -29,3 +29,7 @@ The maintainer approved these screens on 2026-12-28. Files: `Main` (home, phone)
 - `I-Agent-Desktop`: the list of agents by project on the left, the agent in the middle, the facts on the right. Its job is what the agent was asked first, not the last message. "What it did" is one row for each run. Then where its work stands (`G-Work`).
 - `I-Account-Desktop`: the settings have a menu at the side, and the account is a page in it. The menu shows only pages that exist.
 - Projects and History follow the same frame. A phone keeps one column (`F-Home`, `G-Agent`, `F-Account`).
+
+## Chosen on 2026-12-31 (D236): the bar on a phone
+
+- `J-Bar-C`, `J-Bar-C-Dark` (Turkish): the four places float at the bottom as one rounded bar. The open place shows its icon and its name on the action colour; the others show the icon alone, with their name for a screen reader. When something waits for a person, the icon of Home carries the number in yellow, on every page. The bar stays while the page moves. The icons are Cirak's own.

@@ -110,6 +110,8 @@ type args struct {
 	IdempotencyKey  string `json:"idempotency_key"`
 	Model           string `json:"model"`
 	Agent           string `json:"agent"`
+	MaxTurns        int    `json:"max_turns"`   // send_prompt, claudecode (RUN-LIMITS)
+	MaxMinutes      int    `json:"max_minutes"` // send_prompt, claudecode (RUN-LIMITS)
 	RepositoryID    string
 	WorkspaceID     string
 	ParentSessionID string
@@ -416,6 +418,9 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 				return s.validateOpenCodeSelection(vctx, c, model, agent)
 			}
 		}
+		if a.MaxTurns != 0 || a.MaxMinutes != 0 {
+			return nil, execution.Fail("INVALID_INPUT", "max_turns and max_minutes are for claudecode: sessions only")
+		}
 		prompt, release, e := s.firstPrompt(v.Directory, projects.HarnessOpenCode, a.SessionID, a.Prompt, a.IdempotencyKey, record)
 		if e != nil {
 			return nil, e
@@ -595,7 +600,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		register[SessionInput, Capabilities](server, s, "get_harness_capabilities", "Inspect native agents and API declarations for an authorized session. Prefer native subagents for large exploration/review when permitted; no Claude Chat spawning API is assumed.", func(a SessionInput) args { return args{SessionID: a.SessionID} })
 		register[PromptInput, execution.Execution](server, s, "send_prompt", "Submit once to the explicitly selected existing session ID; discovery does not grant write access. model is an exact entry from the configured OpenCode or Claude allowlist (a provider/model value for claudecode: is rejected server-side); agent is OpenCode-only (a claudecode: session refuses it); omitted values use the configured defaults.", func(a PromptInput) args {
-			return args{SessionID: a.SessionID, Prompt: a.Prompt, IdempotencyKey: a.IdempotencyKey, Model: a.Model, Agent: a.Agent}
+			return args{SessionID: a.SessionID, Prompt: a.Prompt, IdempotencyKey: a.IdempotencyKey, Model: a.Model, Agent: a.Agent, MaxTurns: a.MaxTurns, MaxMinutes: a.MaxMinutes}
 		})
 		if s.Messages != nil {
 			register[MessageInput, MessageOutput](server, s, "send_message", sendMessageDescription, func(a MessageInput) args {
