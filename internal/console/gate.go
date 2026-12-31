@@ -48,6 +48,9 @@ const (
 	// HeaderLang (LANG-1, D205) is the language of the page, "en" or "tr": the gate alone sees the cookie and Accept-Language, which the allowlist does not forward, so it reads them,
 	// chooses from the closed list (internal/i18n) and sends the one word. A value the client sends under this name is dropped with every other header.
 	HeaderLang = "X-Cirak-Lang"
+	// HeaderHost (RC29-EYES, #2813) is the Host the gate accepted (a console.hosts entry, lower-case), so the account page can name the address the person typed: the dashboard itself only sees the
+	// stand-in authority upstreamHost. The gate alone writes it; what a client sends under the name is dropped like every header outside the allowlist.
+	HeaderHost = "X-Cirak-Host"
 	// LangCookie is the cookie that holds a person's language ("en" or "tr", nothing else).
 	LangCookie = "cirak_lang"
 	// LangPath is the one route that sets it (LANG-1b, D209): a plain form of the account page, no script.
@@ -335,7 +338,7 @@ func setSecurityHeaders(h http.Header) {
 
 // target is the validated upstream request: built from the matched route, never from the raw request string.
 type target struct {
-	path, query, template, operator, session string
+	path, query, template, operator, session, host string
 }
 
 type targetKey struct{}
@@ -358,6 +361,9 @@ func rewriteRequest(pr *httputil.ProxyRequest) {
 	}
 	hdr.Set(HeaderOperator, t.operator)
 	hdr.Set(HeaderLang, string(chooseLang(pr.In)))
+	if t.host != "" && ValidHost(t.host) {
+		hdr.Set(HeaderHost, t.host)
+	}
 	out.Header = hdr
 }
 
@@ -470,6 +476,7 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t.operator = op
+	t.host = host
 	if !access.RouteAllowed(personOf(op), "", t.template) { // ADR-044 slice P0: the one place that decides; a route the table does not name is not there
 		g.refuse(w, peer, http.StatusNotFound, "path", false, t)
 		return

@@ -36,14 +36,20 @@
  "home.need.question.sub": "Yanıtınızı bekliyor.",
  "home.need.question.link": "Yanıtlayın",
  "home.need.about": "“{0}” hakkında. {1}",
- "home.more": "{0} tane daha listelenmedi.",
+ "home.more": {
+  "one": "{n} tane daha listelenmedi.",
+  "other": "{n} tane daha listelenmedi."
+ },
  "home.merge": "Birleştir",
  "home.merge.see": "{0} göster",
  "home.working": "Şu an çalışanlar",
  "home.finishedToday": "Bugün bitenler",
  "home.finishedLast": "En son bitenler",
  "home.ready": "Devam etmeye hazır",
- "home.ready.more": "{0} tane daha hazır.",
+ "home.ready.more": {
+  "one": "{n} tane daha hazır.",
+  "other": "{n} tane daha hazır."
+ },
  "home.say.h": "Chat'ten bir iş başlatın",
  "home.say.copy": "Bu cümleyi kopyalayın",
  "home.say": "{0} projesinde {1} ajanından neyin yarım kaldığını anlatmasını iste.",

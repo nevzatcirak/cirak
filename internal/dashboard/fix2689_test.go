@@ -76,7 +76,7 @@ func TestTheFirstSentenceIsNotCutAtAnAbbreviation(t *testing.T) {
 		"Ran the tests, etc. All passed. Next.":     "Ran the tests, etc. All passed.",
 		"Done. More.":                               "Done.",
 	} {
-		if got := d.agentDid(ProjectAgentRow{Last: &AgentLast{Answer: in}}); got != want {
+		if got := d.agentDid(ProjectAgentRow{Last: &AgentLast{Answer: in}}, "p, main"); got != want {
 			t.Errorf("agentDid(%q) = %q, want %q", in, got, want)
 		}
 	}
@@ -96,6 +96,10 @@ func TestReadyToGoOnSaysHowManyMoreAreReady(t *testing.T) {
 	if !strings.Contains(b, `<p class="label home-more">2 more are ready.</p>`) {
 		t.Error("no count of the agents that are not listed")
 	}
+	q.one.Rows[0].Workspaces[0].Agents = as[:4] // RC29-EYES (#2813): one more is "1 more is ready."
+	if b := homeOf(t, &countingOne{quietPages: q}); !strings.Contains(b, `<p class="label home-more">1 more is ready.</p>`) || strings.Contains(b, "1 more are") {
+		t.Error("the count of one is not said in the singular")
+	}
 	q.one.Rows[0].Workspaces[0].Agents = as[:3]
 	if b := homeOf(t, &countingOne{quietPages: q}); strings.Contains(b, "home-more") {
 		t.Error("a count with nothing more")
@@ -105,4 +109,41 @@ func TestReadyToGoOnSaysHowManyMoreAreReady(t *testing.T) {
 func testRedactor() *Redactor {
 	r, _ := RedactorFromEnv(func(string) string { return "" })
 	return r
+}
+
+// RC29-EYES (#2813) item 3: the second line of an agent under "Finished last" says the job, never a path ("/work/shannon" was seen on the live console).
+func TestAPathIsNeverTheSecondLineOfAnAgentAndTheJobStandsInItsPlace(t *testing.T) {
+	d := &dash{red: testRedactor()}
+	for name, c := range map[string]struct {
+		a    ProjectAgentRow
+		want string
+	}{
+		"the title is the folder":       {ProjectAgentRow{Name: "shannon", Title: "/work/shannon"}, "cirak, main"},
+		"the answer is one path":        {ProjectAgentRow{Name: "shannon", Last: &AgentLast{Answer: "/work/shannon"}}, "cirak, main"},
+		"the answer starts with a path": {ProjectAgentRow{Name: "shannon", Last: &AgentLast{Answer: "/work/shannon\nFixed the login test."}}, "Fixed the login test."},
+		"a home path and a title":       {ProjectAgentRow{Name: "shannon", Last: &AgentLast{Answer: "~/src/app"}, Title: "Write the docs"}, "Write the docs"},
+		"a relative path":               {ProjectAgentRow{Name: "shannon", Title: "../cirak"}, "cirak, main"},
+		"a drive path":                  {ProjectAgentRow{Name: "shannon", Title: `C:\work\shannon`}, "cirak, main"},
+		"a sentence that holds a path":  {ProjectAgentRow{Name: "shannon", Title: "Fix /work/shannon/login.go"}, "Fix /work/shannon/login.go"},
+		"a real job":                    {ProjectAgentRow{Name: "shannon", Title: "Test the sign-in"}, "Test the sign-in"},
+		"nothing at all keeps the kind": {ProjectAgentRow{Name: "shannon"}, kindWord("shannon")},
+	} {
+		if got := d.agentDid(c.a, "cirak, main"); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+func TestFinishedLastNeverShowsAFolderOnTheSecondLine(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	q := quietFixture(now)
+	q.one.Rows[0].Workspaces[0].Agents = []ProjectAgentRow{{Name: "shannon", Directory: "/work/shannon", Title: "/work/shannon", LastRun: now.Add(-30 * time.Hour)}}
+	q.one.Rows[0].Workspaces[1].Agents = nil
+	b := homeOf(t, &countingOne{quietPages: q})
+	if strings.Contains(b, ">/work/shannon<") {
+		t.Error("a path is the second line of an agent")
+	}
+	if !strings.Contains(b, "cirak, main") {
+		t.Error("the job's name is not said")
+	}
 }
