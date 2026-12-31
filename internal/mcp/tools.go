@@ -54,6 +54,9 @@ type PromptInput struct {
 	// jsonschema-go reads only that tag for the advertised description (a `description` tag is silently ignored; SCHEMA-DESC).
 	Model string `json:"model,omitempty" jsonschema:"exact provider/model from harness.opencode.models for opencode:, or an exact model from harness.claude.models for claudecode: (a provider/model value for claudecode: is rejected server-side); omitted uses the configured default"`
 	Agent string `json:"agent,omitempty" jsonschema:"exact visible primary agent from harness.opencode.agents (OpenCode only; a claudecode: session refuses agent); omitted uses the configured default"`
+	// RUN-LIMITS (#2773): a lower limit for this one job; never above the session's own (get_session says them).
+	MaxTurns   int `json:"max_turns,omitempty" jsonschema:"claudecode: only; at most this many turns for this one prompt, never above the session's own limit that get_session tells; omitted uses the session's limit"`
+	MaxMinutes int `json:"max_minutes,omitempty" jsonschema:"claudecode: only; at most this many minutes for this one prompt, never above the session's own limit that get_session tells; omitted uses the session's limit"`
 }
 
 // HistoryInput is the read_session_history input. ADR-034 S3 (D53): limit defaults to 5 (1..200) and parts to text_only (text and
@@ -96,6 +99,8 @@ type Session struct {
 	// Rights is what a Claude Code session of a Docker workspace may do (WS-WRITE, D119): "read" or "work" (it may write files and run commands, the container being the only
 	// boundary). get_session only; empty for a session that is not a workspace's.
 	Rights string `json:"rights,omitempty"`
+	// Limits is what a run of this session may use: turns and minutes (RUN-LIMITS, #2773). get_session of a Claude Code session only.
+	Limits *execution.RunLimits `json:"limits,omitempty"`
 
 	// Project is where a session of a project's workspace is (SHOW-PROJ, D138): the project, the workspace, the agent and the path below the project. Absent for every other session.
 	// `directory` is unchanged; the clone root and the state directory are never told.

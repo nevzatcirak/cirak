@@ -297,7 +297,7 @@ func buildRunStrip(runs []StripRun, totals StripTotals) *runStrip {
 // the hrefs are built here from the run number, never from received text.
 var runStripTmpl = template.Must(template.New("runstrip").Parse(`<section class="run-strip" aria-labelledby="rs-title">
 <h2 id="rs-title">Runs</h2>
-<p class="rs-totals">{{.Summary}} · cost {{.Cost}} · tokens {{.Tokens}}</p>
+<p class="rs-totals">{{.Summary}} · session cost {{.Cost}} · tokens {{.Tokens}}</p>
 <svg class="rs-defs" width="0" height="0" aria-hidden="true" focusable="false"><defs><pattern id="rs-stripe" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="rs-stripe-line" x1="0" y1="0" x2="0" y2="6"/></pattern><pattern id="rs-dot" width="4" height="4" patternUnits="userSpaceOnUse"><circle class="rs-dot-mark" cx="2" cy="2" r="1"/></pattern></defs></svg>
 <div class="rs-scroll" role="group" aria-label="Run strip, {{.Summary}}">
 {{if .Bars}}<svg class="rs-axis" width="{{.Axis}}" height="14" viewBox="0 0 {{.Axis}} 14" focusable="false" aria-hidden="true"><line class="rs-base" x1="0" y1="7" x2="{{.Axis}}" y2="7"/>{{range .Breaks}}<path class="rs-break" d="M{{.X}} 0 l6 7 l-6 7"><title>{{.Title}}</title></path>{{end}}</svg>

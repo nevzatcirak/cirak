@@ -176,7 +176,7 @@
     }
   },
   {
-    "description": "Create a new OpenCode session (harness opencode, the default) or Claude Code session (harness claudecode, single_user mode only, no title stored; see tools) in a directory under a configured lifecycle root (the root itself unless max_depth allows a subdirectory). It never creates directories, never accepts a prompt, permission or model (the agent field of a project is a workspace's, below), makes exactly one native write per accepted request (for claudecode: one fixed no-tool bootstrap turn) and never retries it: an unknown outcome is UNKNOWN_OUTCOME and the session must be found through the catalog. For claudecode the call waits for the bootstrap (up to 120 s); if its response is lost, call again with the same idempotency_key to read the recorded outcome, never a new key. Send the first prompt with send_prompt. Instead of root, pass project (a name from list_catalog's projects, never a path or a URL; giving both is INVALID_INPUT) to open a Claude Code session in that cloned project's own workspace: the answer's workspace object says whether the project's files are in it (seeded, false until they are copied in), the branch they were taken from, whether Claude Code can push (can_push) and whether the Bridge can publish an agent's branch for this project (can_publish: publishing is switched on for the project and a credential is set; it says nothing of commits, and publish_branch gives the closed reason when it refuses); workspace.reason is one closed word (not_seeded, no_github_login, untrusted_template). Several agents of one project share the project's one container, each in its own copy of the repository on its own branch cirak/\u003cagent\u003e (the answer's workspace.agent and workspace.directory): pass agent (a name of 1 to 16 lower-case letters, digits and dashes, with project) to put a session in that agent's directory, a new name to add an agent, or nothing for a new agent (the first one, main, in a workspace made now; a later one is named by the plain words of title, else the next free scientist; a workspace made before agents has the one agent main). Name the workspace after the task (login-keycloak) and the agent after a scientist by the kind of work, from these (glosses: agent field) or your own good name, never a letter or a number: nightingale, cezeri, kindi, popper, katipcelebi, hopper, sinan, curie, harezmi, amdahl, shannon, turing, lovelace, arf, biruni, noether, euler, gauss. A project may have several workspaces (containers), each with a name: pass workspace (the same shape as agent, with project; default main) to put the session in that workspace, made when it does not exist; four agents as 2+2 are two workspaces with two agents each. The number of workspaces a project may have is set by the person in the Cirak console only (default 1): one more is refused with workspace_names_full, naming the number. A further workspace is made only after the project's main: open the project without workspace first, else workspace_main_first. A workspace runs at most its max_runs agents at once (default 4): one more run is refused with workspace_runs_full, not queued. resources: a new workspace's size by the job (its fields say how), within the project's ceiling. A workspace of the untrusted template has no login for Claude Code, which therefore cannot push. A project that has no workspace yet gets one only when the operator named a default template, else the answer is workspace_not_bound. Unavailable under BRIDGE_READ_ONLY.",
+    "description": "Create a new OpenCode session (harness opencode, the default) or Claude Code session (harness claudecode, single_user mode only, no title stored; see tools) in a directory under a configured lifecycle root (the root itself unless max_depth allows a subdirectory). It never creates directories, never accepts a prompt, permission or model (the agent field of a project is a workspace's, below), makes exactly one native write per accepted request (for claudecode: one fixed no-tool bootstrap turn) and never retries it: an unknown outcome is UNKNOWN_OUTCOME and the session must be found through the catalog. For claudecode the call waits for the bootstrap (up to 120 s); if its response is lost, call again with the same idempotency_key to read the recorded outcome, never a new key. Send the first prompt with send_prompt. Instead of root, pass project (a name from list_catalog's projects, never a path or a URL; giving both is INVALID_INPUT) to open a Claude Code session in that cloned project's own workspace: the answer's workspace object says whether the project's files are in it (seeded, false until they are copied in), the branch they were taken from, whether Claude Code can push (can_push) and whether the Bridge can publish an agent's branch for this project (can_publish: publishing is switched on for the project and a credential is set; it says nothing of commits, and publish_branch gives the closed reason when it refuses); workspace.reason is one closed word (not_seeded, untrusted_template); publish_why: the blockers. Several agents of one project share the project's one container, each in its own copy of the repository on its own branch cirak/\u003cagent\u003e (the answer's workspace.agent and workspace.directory): pass agent (a name of 1 to 16 lower-case letters, digits and dashes, with project) to put a session in that agent's directory, a new name to add an agent, or nothing for a new agent (the first one, main, in a workspace made now; a later one is named by the plain words of title, else the next free scientist; a workspace made before agents has the one agent main). Name the workspace after the task (login-keycloak) and the agent after a scientist by the kind of work, from these (glosses: agent field) or your own good name, never a letter or a number: nightingale, cezeri, kindi, popper, katipcelebi, hopper, sinan, curie, harezmi, amdahl, shannon, turing, lovelace, arf, biruni, noether, euler, gauss. A project may have several workspaces (containers), each with a name: pass workspace (the same shape as agent, with project; default main) to put the session in that workspace, made when it does not exist; four agents as 2+2 are two workspaces with two agents each. The number of workspaces a project may have is set by the person in the Cirak console only (default 1): one more is refused with workspace_names_full, naming the number. A further workspace is made only after the project's main: open the project without workspace first, else workspace_main_first. A workspace runs at most its max_runs agents at once (default 4): one more run is refused with workspace_runs_full, not queued. resources: a new workspace's size by the job (its fields say how), within the project's ceiling. A workspace of the untrusted template has no login for Claude Code, which therefore cannot push. A project that has no workspace yet gets one only when the operator named a default template, else the answer is workspace_not_bound. Unavailable under BRIDGE_READ_ONLY.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -273,6 +273,25 @@
             "directory": {
               "type": "string"
             },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "max_minutes": {
+                  "type": "integer"
+                },
+                "max_turns": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "max_turns",
+                "max_minutes"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
             "profile": {
               "type": "string"
             },
@@ -329,6 +348,31 @@
                 },
                 "note": {
                   "type": "string"
+                },
+                "publish_why": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "page": {
+                        "type": "string"
+                      },
+                      "sentence": {
+                        "type": "string"
+                      },
+                      "word": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "word",
+                      "sentence"
+                    ],
+                    "type": "object"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
                 },
                 "reason": {
                   "type": "string"
@@ -684,6 +728,25 @@
                       "object"
                     ]
                   },
+                  "limits": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "max_minutes": {
+                        "type": "integer"
+                      },
+                      "max_turns": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "max_turns",
+                      "max_minutes"
+                    ],
+                    "type": [
+                      "null",
+                      "object"
+                    ]
+                  },
                   "native_id": {
                     "type": "string"
                   },
@@ -990,6 +1053,12 @@
                 "cost_usd_reported": {
                   "type": "number"
                 },
+                "cost_usd_run": {
+                  "type": [
+                    "null",
+                    "number"
+                  ]
+                },
                 "ended_at": {
                   "type": [
                     "null",
@@ -1025,6 +1094,25 @@
                 },
                 "left_processes": {
                   "type": "integer"
+                },
+                "limits": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max_minutes": {
+                      "type": "integer"
+                    },
+                    "max_turns": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "max_turns",
+                    "max_minutes"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
                 },
                 "liveness": {
                   "additionalProperties": false,
@@ -1272,6 +1360,38 @@
                     "string"
                   ]
                 },
+                "record": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "ended_by": {
+                      "type": "string"
+                    },
+                    "missing": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "null",
+                        "array"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "source",
+                    "note",
+                    "missing"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
+                },
                 "retry_attempt_since": {
                   "type": [
                     "null",
@@ -1457,6 +1577,12 @@
                   "properties": {
                     "cost_usd_reported": {
                       "type": "number"
+                    },
+                    "cost_usd_run": {
+                      "type": [
+                        "null",
+                        "number"
+                      ]
                     },
                     "tokens": {
                       "additionalProperties": false,
@@ -1757,6 +1883,12 @@
             "cost_usd_reported": {
               "type": "number"
             },
+            "cost_usd_run": {
+              "type": [
+                "null",
+                "number"
+              ]
+            },
             "ended_at": {
               "type": [
                 "null",
@@ -1792,6 +1924,25 @@
             },
             "left_processes": {
               "type": "integer"
+            },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "max_minutes": {
+                  "type": "integer"
+                },
+                "max_turns": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "max_turns",
+                "max_minutes"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
             },
             "liveness": {
               "additionalProperties": false,
@@ -2037,6 +2188,38 @@
               "type": [
                 "null",
                 "string"
+              ]
+            },
+            "record": {
+              "additionalProperties": false,
+              "properties": {
+                "ended_by": {
+                  "type": "string"
+                },
+                "missing": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "note": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source",
+                "note",
+                "missing"
+              ],
+              "type": [
+                "null",
+                "object"
               ]
             },
             "retry_attempt_since": {
@@ -2291,6 +2474,25 @@
                 },
                 "interrupt": {
                   "type": "string"
+                },
+                "limits": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max_minutes": {
+                      "type": "integer"
+                    },
+                    "max_turns": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "max_turns",
+                    "max_minutes"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
                 },
                 "models": {
                   "items": {
@@ -2693,6 +2895,25 @@
                 "object"
               ]
             },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "max_minutes": {
+                  "type": "integer"
+                },
+                "max_turns": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "max_turns",
+                "max_minutes"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
             "native_id": {
               "type": "string"
             },
@@ -2963,6 +3184,12 @@
             "cost_usd_reported": {
               "type": "number"
             },
+            "cost_usd_run": {
+              "type": [
+                "null",
+                "number"
+              ]
+            },
             "ended_at": {
               "type": [
                 "null",
@@ -2998,6 +3225,25 @@
             },
             "left_processes": {
               "type": "integer"
+            },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "max_minutes": {
+                  "type": "integer"
+                },
+                "max_turns": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "max_turns",
+                "max_minutes"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
             },
             "liveness": {
               "additionalProperties": false,
@@ -3243,6 +3489,38 @@
               "type": [
                 "null",
                 "string"
+              ]
+            },
+            "record": {
+              "additionalProperties": false,
+              "properties": {
+                "ended_by": {
+                  "type": "string"
+                },
+                "missing": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "note": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source",
+                "note",
+                "missing"
+              ],
+              "type": [
+                "null",
+                "object"
               ]
             },
             "retry_attempt_since": {
@@ -3749,7 +4027,7 @@
     }
   },
   {
-    "description": "List the projects registered with this Bridge (name, \u003corg\u003e/\u003crepo\u003e, harnesses, trust_instructions, state, created_at), sorted by name. Read-only: it clones nothing, contacts no network and reads no credential, and it lists no session (a project's sessions are listed by list_sessions and the catalog). The organisation allowlist, the clone root and the credential file are operator configuration and are never shown.",
+    "description": "List the projects registered with this Bridge (name, \u003corg\u003e/\u003crepo\u003e, harnesses, trust_instructions, state, created_at), sorted by name. Each project says can_publish and publish_why (the words that stop publish_branch now, each with its sentence and the console page), told from what the Bridge already knows: can_publish is absent when it would need GitHub (the repository's visibility) and that is not known; create_session asks. Read-only: it clones nothing, contacts no network and reads no credential, and it lists no session (a project's sessions are listed by list_sessions and the catalog). The organisation allowlist, the clone root and the credential file are operator configuration and are never shown.",
     "inputSchema": {
       "additionalProperties": false,
       "type": "object"
@@ -3770,6 +4048,12 @@
               "items": {
                 "additionalProperties": false,
                 "properties": {
+                  "can_publish": {
+                    "type": [
+                      "null",
+                      "boolean"
+                    ]
+                  },
                   "created_at": {
                     "type": "string"
                   },
@@ -3784,6 +4068,31 @@
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "publish_why": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "page": {
+                          "type": "string"
+                        },
+                        "sentence": {
+                          "type": "string"
+                        },
+                        "word": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "word",
+                        "sentence"
+                      ],
+                      "type": "object"
+                    },
+                    "type": [
+                      "null",
+                      "array"
+                    ]
                   },
                   "remote": {
                     "type": "string"
@@ -4019,6 +4328,25 @@
                     "required": [
                       "agents_md",
                       "claude_md"
+                    ],
+                    "type": [
+                      "null",
+                      "object"
+                    ]
+                  },
+                  "limits": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "max_minutes": {
+                        "type": "integer"
+                      },
+                      "max_turns": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "max_turns",
+                      "max_minutes"
                     ],
                     "type": [
                       "null",
@@ -4987,6 +5315,14 @@
           "minLength": 8,
           "type": "string"
         },
+        "max_minutes": {
+          "description": "claudecode: only; at most this many minutes for this one prompt, never above the session's own limit that get_session tells; omitted uses the session's limit",
+          "type": "integer"
+        },
+        "max_turns": {
+          "description": "claudecode: only; at most this many turns for this one prompt, never above the session's own limit that get_session tells; omitted uses the session's limit",
+          "type": "integer"
+        },
         "model": {
           "anyOf": [
             {
@@ -5040,6 +5376,12 @@
             "cost_usd_reported": {
               "type": "number"
             },
+            "cost_usd_run": {
+              "type": [
+                "null",
+                "number"
+              ]
+            },
             "ended_at": {
               "type": [
                 "null",
@@ -5075,6 +5417,25 @@
             },
             "left_processes": {
               "type": "integer"
+            },
+            "limits": {
+              "additionalProperties": false,
+              "properties": {
+                "max_minutes": {
+                  "type": "integer"
+                },
+                "max_turns": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "max_turns",
+                "max_minutes"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
             },
             "liveness": {
               "additionalProperties": false,
@@ -5320,6 +5681,38 @@
               "type": [
                 "null",
                 "string"
+              ]
+            },
+            "record": {
+              "additionalProperties": false,
+              "properties": {
+                "ended_by": {
+                  "type": "string"
+                },
+                "missing": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "note": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source",
+                "note",
+                "missing"
+              ],
+              "type": [
+                "null",
+                "object"
               ]
             },
             "retry_attempt_since": {
@@ -5581,6 +5974,12 @@
                 "cost_usd_reported": {
                   "type": "number"
                 },
+                "cost_usd_run": {
+                  "type": [
+                    "null",
+                    "number"
+                  ]
+                },
                 "ended_at": {
                   "type": [
                     "null",
@@ -5616,6 +6015,25 @@
                 },
                 "left_processes": {
                   "type": "integer"
+                },
+                "limits": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "max_minutes": {
+                      "type": "integer"
+                    },
+                    "max_turns": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "max_turns",
+                    "max_minutes"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
+                  ]
                 },
                 "liveness": {
                   "additionalProperties": false,
@@ -5861,6 +6279,38 @@
                   "type": [
                     "null",
                     "string"
+                  ]
+                },
+                "record": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "ended_by": {
+                      "type": "string"
+                    },
+                    "missing": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "null",
+                        "array"
+                      ]
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "source",
+                    "note",
+                    "missing"
+                  ],
+                  "type": [
+                    "null",
+                    "object"
                   ]
                 },
                 "retry_attempt_since": {

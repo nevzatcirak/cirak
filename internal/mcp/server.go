@@ -110,6 +110,8 @@ type args struct {
 	IdempotencyKey  string `json:"idempotency_key"`
 	Model           string `json:"model"`
 	Agent           string `json:"agent"`
+	MaxTurns        int    `json:"max_turns"`   // send_prompt, claudecode (RUN-LIMITS)
+	MaxMinutes      int    `json:"max_minutes"` // send_prompt, claudecode (RUN-LIMITS)
 	RepositoryID    string
 	WorkspaceID     string
 	ParentSessionID string
@@ -347,7 +349,7 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		record.replyTrace, record.replyCtx = trace, tctx
 		return s.replyPermissionCall(tctx, a)
 	case "list_projects":
-		return s.listProjects(), nil
+		return s.listProjects(ctx), nil
 	case "onboard_repository":
 		return s.onboardCall(ctx, a)
 	case "publish_branch":
@@ -417,6 +419,9 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 				return s.validateOpenCodeSelection(vctx, c, model, agent)
 			}
 		}
+		if a.MaxTurns != 0 || a.MaxMinutes != 0 {
+			return nil, execution.Fail("INVALID_INPUT", "max_turns and max_minutes are for claudecode: sessions only")
+		}
 		prompt, release, e := s.firstPrompt(v.Directory, projects.HarnessOpenCode, a.SessionID, a.Prompt, a.IdempotencyKey, record)
 		if e != nil {
 			return nil, e
@@ -433,6 +438,15 @@ func (s *Server) call(ctx context.Context, name string, a args) (out any, err er
 		}
 		x, e := s.Runs.Snapshot(ctx, a.ExecutionID)
 		if e != nil {
+			// RUN-RECORD (D229 item 1): after a restart the memory has no such run; a Claude Code run that ended is read from the history store
+			var ee *execution.Error
+			if errors.As(e, &ee) && ee.Code == "NOT_FOUND" && name != "interrupt_execution" {
+				lk := s.recordedExecution(ctx, a.ExecutionID)
+				if lk.found {
+					return s.recordedCall(ctx, name, a, lk.x)
+				}
+				return nil, recordGone(lk)
+			}
 			return nil, e
 		}
 		id, e := native(x.SessionID)
@@ -575,7 +589,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		if s.Create != nil {
-			register[CreateInput, CreateOutput](server, s, "create_session", "Create a new OpenCode session (harness opencode, the default) or Claude Code session (harness claudecode, single_user mode only, no title stored; see tools) in a directory under a configured lifecycle root (the root itself unless max_depth allows a subdirectory). It never creates directories, never accepts a prompt, permission or model (the agent field of a project is a workspace's, below), makes exactly one native write per accepted request (for claudecode: one fixed no-tool bootstrap turn) and never retries it: an unknown outcome is UNKNOWN_OUTCOME and the session must be found through the catalog. For claudecode the call waits for the bootstrap (up to 120 s); if its response is lost, call again with the same idempotency_key to read the recorded outcome, never a new key. Send the first prompt with send_prompt. Instead of root, pass project (a name from list_catalog's projects, never a path or a URL; giving both is INVALID_INPUT) to open a Claude Code session in that cloned project's own workspace: the answer's workspace object says whether the project's files are in it (seeded, false until they are copied in), the branch they were taken from, whether Claude Code can push (can_push) and whether the Bridge can publish an agent's branch for this project (can_publish: publishing is switched on for the project and a credential is set; it says nothing of commits, and publish_branch gives the closed reason when it refuses); workspace.reason is one closed word (not_seeded, no_github_login, untrusted_template). Several agents of one project share the project's one container, each in its own copy of the repository on its own branch cirak/<agent> (the answer's workspace.agent and workspace.directory): pass agent (a name of 1 to 16 lower-case letters, digits and dashes, with project) to put a session in that agent's directory, a new name to add an agent, or nothing for a new agent (the first one, main, in a workspace made now; a later one is named by the plain words of title, else the next free scientist; a workspace made before agents has the one agent main). Name the workspace after the task (login-keycloak) and the agent after a scientist by the kind of work, from these (glosses: agent field) or your own good name, never a letter or a number: "+crafts.Bare()+". A project may have several workspaces (containers), each with a name: pass workspace (the same shape as agent, with project; default main) to put the session in that workspace, made when it does not exist; four agents as 2+2 are two workspaces with two agents each. The number of workspaces a project may have is set by the person in the Cirak console only (default 1): one more is refused with workspace_names_full, naming the number. A further workspace is made only after the project's main: open the project without workspace first, else workspace_main_first. A workspace runs at most its max_runs agents at once (default 4): one more run is refused with workspace_runs_full, not queued. resources: a new workspace's size by the job (its fields say how), within the project's ceiling. A workspace of the untrusted template has no login for Claude Code, which therefore cannot push. A project that has no workspace yet gets one only when the operator named a default template, else the answer is workspace_not_bound. Unavailable under BRIDGE_READ_ONLY.", func(a CreateInput) args {
+			register[CreateInput, CreateOutput](server, s, "create_session", "Create a new OpenCode session (harness opencode, the default) or Claude Code session (harness claudecode, single_user mode only, no title stored; see tools) in a directory under a configured lifecycle root (the root itself unless max_depth allows a subdirectory). It never creates directories, never accepts a prompt, permission or model (the agent field of a project is a workspace's, below), makes exactly one native write per accepted request (for claudecode: one fixed no-tool bootstrap turn) and never retries it: an unknown outcome is UNKNOWN_OUTCOME and the session must be found through the catalog. For claudecode the call waits for the bootstrap (up to 120 s); if its response is lost, call again with the same idempotency_key to read the recorded outcome, never a new key. Send the first prompt with send_prompt. Instead of root, pass project (a name from list_catalog's projects, never a path or a URL; giving both is INVALID_INPUT) to open a Claude Code session in that cloned project's own workspace: the answer's workspace object says whether the project's files are in it (seeded, false until they are copied in), the branch they were taken from, whether Claude Code can push (can_push) and whether the Bridge can publish an agent's branch for this project (can_publish: publishing is switched on for the project and a credential is set; it says nothing of commits, and publish_branch gives the closed reason when it refuses); workspace.reason is one closed word (not_seeded, untrusted_template); publish_why: the blockers. Several agents of one project share the project's one container, each in its own copy of the repository on its own branch cirak/<agent> (the answer's workspace.agent and workspace.directory): pass agent (a name of 1 to 16 lower-case letters, digits and dashes, with project) to put a session in that agent's directory, a new name to add an agent, or nothing for a new agent (the first one, main, in a workspace made now; a later one is named by the plain words of title, else the next free scientist; a workspace made before agents has the one agent main). Name the workspace after the task (login-keycloak) and the agent after a scientist by the kind of work, from these (glosses: agent field) or your own good name, never a letter or a number: "+crafts.Bare()+". A project may have several workspaces (containers), each with a name: pass workspace (the same shape as agent, with project; default main) to put the session in that workspace, made when it does not exist; four agents as 2+2 are two workspaces with two agents each. The number of workspaces a project may have is set by the person in the Cirak console only (default 1): one more is refused with workspace_names_full, naming the number. A further workspace is made only after the project's main: open the project without workspace first, else workspace_main_first. A workspace runs at most its max_runs agents at once (default 4): one more run is refused with workspace_runs_full, not queued. resources: a new workspace's size by the job (its fields say how), within the project's ceiling. A workspace of the untrusted template has no login for Claude Code, which therefore cannot push. A project that has no workspace yet gets one only when the operator named a default template, else the answer is workspace_not_bound. Unavailable under BRIDGE_READ_ONLY.", func(a CreateInput) args {
 				return args{Harness: a.Harness, Root: a.Root, Project: a.Project, Agent: a.Agent, Workspace: a.Workspace, Subdirectory: a.Subdirectory, Title: a.Title, Resources: a.Resources, IdempotencyKey: a.IdempotencyKey}
 			})
 		}
@@ -596,7 +610,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		register[SessionInput, Capabilities](server, s, "get_harness_capabilities", "Inspect native agents and API declarations for an authorized session. Prefer native subagents for large exploration/review when permitted; no Claude Chat spawning API is assumed.", func(a SessionInput) args { return args{SessionID: a.SessionID} })
 		register[PromptInput, execution.Execution](server, s, "send_prompt", "Submit once to the explicitly selected existing session ID; discovery does not grant write access. model is an exact entry from the configured OpenCode or Claude allowlist (a provider/model value for claudecode: is rejected server-side); agent is OpenCode-only (a claudecode: session refuses it); omitted values use the configured defaults.", func(a PromptInput) args {
-			return args{SessionID: a.SessionID, Prompt: a.Prompt, IdempotencyKey: a.IdempotencyKey, Model: a.Model, Agent: a.Agent}
+			return args{SessionID: a.SessionID, Prompt: a.Prompt, IdempotencyKey: a.IdempotencyKey, Model: a.Model, Agent: a.Agent, MaxTurns: a.MaxTurns, MaxMinutes: a.MaxMinutes}
 		})
 		if s.Messages != nil {
 			register[MessageInput, MessageOutput](server, s, "send_message", sendMessageDescription, func(a MessageInput) args {

@@ -41,10 +41,12 @@ type workspaceEnsurer struct {
 	// publishReady (PUB-3, ADR-022 A3) says whether a publication of a project would not be refused for a reason of the person's or the credential's: the answer of create_session tells it as
 	// can_publish. nil (a Bridge that does not publish): false. It is set once at start (wirePublish) and reads nothing outside the Bridge.
 	publishReady func(ctx context.Context, project string) bool
-	p            workspaceCreator
-	bridge       string
-	state        string
-	roots        map[string]string // templated lifecycle root path -> template name
+	// publishWhys (PUBLISH-WHY-EARLY, #2775) says every word that stops a publication of a project now (the publisher's own gate run to its end), for the answer of create_session; nil: none are told.
+	publishWhys func(ctx context.Context, project string) []mcp.PublishReason
+	p           workspaceCreator
+	bridge      string
+	state       string
+	roots       map[string]string // templated lifecycle root path -> template name
 	// timeout bounds the provider calls of one ensure, whatever the caller's context is (a Docker call that hangs must not hold a root's lock for ever).
 	timeout time.Duration
 	// seedTimeout bounds the seed step alone: a copy of a large project takes longer than timeout (R1821-A P3-2), and what follows the seed gets a fresh timeout.
@@ -1031,7 +1033,7 @@ func (c createWorkspaces) ProjectNamedWorkDir(ctx context.Context, root, name, a
 	}
 	// Seeded is what the marker says NOW (never assumed from the call having returned): `done`. The branch is the one the seed's clone has, read from the new .git/HEAD; the container
 	// user owns that file, so it is read through os.Root, at most 256 bytes, only as `ref: refs/heads/<name>`, and mcp.SafeBranch still checks it before it is told. CanPush stays false:
-	// a push needs a login in the profile, which nothing here reads (DQ of #1835): a seeded workspace says `no_github_login`, an untrusted one `untrusted_template`.
+	// a push needs a login in the profile, which nothing here reads (DQ of #1835): a seeded workspace says nothing of a login (#2775), an untrusted one `untrusted_template`.
 	v := mcp.WorkspaceView{State: string(got.status), Created: got.created, Reason: "not_seeded", RefreshFailed: got.refreshFailed, RepoAgeSeconds: int64(got.staleAge / time.Second),
 		Name: workspace.Binding{Workspace: name}.Name(), ToolProblems: strings.Join(got.toolProblems, "\n"), ResourcesKept: got.sizeKept}
 	if got.sizeFrom != "" {
@@ -1040,11 +1042,14 @@ func (c createWorkspaces) ProjectNamedWorkDir(ctx context.Context, root, name, a
 	if f := c.e.publishReady; f != nil {
 		v.CanPublish = f(ctx, filepath.Base(root)) // the project's name is the last element of the root the Bridge built (ProjectRoot)
 	}
+	if f := c.e.publishWhys; f != nil {
+		v.PublishWhys = mcp.EncodePublishReasons(f(ctx, filepath.Base(root)))
+	}
 	if sd := c.e.seeder; sd != nil && sd.seeded != nil {
 		state := filepath.Join(c.e.state, string(id))
 		if ok, err := sd.seeded(state); err == nil && ok {
-			v.Seeded, v.Reason = true, "no_github_login" // nothing reads a profile login yet: a seeded workspace cannot push
-			agent := ""                                  // layout 1: the repository is work/ itself
+			v.Seeded, v.Reason = true, "" // a push by the agent is not how a branch leaves: publish_branch is (can_publish and publish_why say what stops it), so no login is named any more (#2775)
+			agent := ""                   // layout 1: the repository is work/ itself
 			if got.layout == 2 {
 				agent = got.agent // layout 2: the agent's repository is work/<agent>, and its branch is cirak/<agent>
 			}

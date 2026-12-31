@@ -220,7 +220,12 @@ const (
 	ReasonNotDormant       = "workspace_not_dormant"       // only a dormant workspace whose compute is down is deleted
 	ReasonExportUnverified = "workspace_export_unverified" // the export does not re-verify (hashes, sizes, modes, owner)
 	// FIX-OLD-REMOVE (#2760): the step of a removal that failed, said as itself (the person was told "the daemon did not answer" for all of them). Nothing was deleted in any of them.
-	ReasonExportFailed        = "export_failed"                   // the export of the workspace could not be made: nothing was archived or deleted
+	ReasonExportFailed = "export_failed" // the export of the workspace could not be made: nothing was archived or deleted
+	// FIX-NO-REPO-REMOVE (#2812): an export that could not be made says which part failed, in a closed word (the person and the journal had to guess it from outside); nothing was deleted in any of them
+	ReasonExportRepository    = "export_failed_repository"        // the git steps of a repository of the work tree failed
+	ReasonExportFiles         = "export_failed_files"             // the files of the work tree that no repository holds could not be read
+	ReasonExportTranscripts   = "export_failed_transcripts"       // the transcripts of the workspace's sessions could not be read
+	ReasonExportWriting       = "export_failed_writing"           // the export could not be written (the helper's lists, or the artifact directory)
 	ReasonArchiveFailed       = "archive_failed"                  // the sessions could not be archived: the export is kept, nothing was deleted
 	ReasonRecordFailed        = "record_failed"                   // the record of the workspace could not be written: the export is kept, nothing was deleted
 	ReasonStashes             = "workspace_has_stashes"           // the export says stashes: never deleted automatically, reported

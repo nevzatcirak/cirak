@@ -13,7 +13,7 @@ var RouteRows = map[string]Row{
 	"/archived": RowSeeState, "/archived/{id}": RowSeeState, "/archived/{id}/download": RowSeeSecrets, // ARCHIVE-DOWNLOAD (D213): the work of an archived agent may hold secrets: owner only
 	"/account":  RowSeeState,
 	"/history":  RowSeeJob, // CONSOLE-S5a: who, when, which job and its state, no conversation (D189: see: job)
-	"/settings": RowSeeLimits, "/settings/publishing": RowSeeLimits, "/settings/publishing/key": RowSeeLimits, "/settings/publishing/readkey": RowSeeLimits, "/settings/publishing/on": RowSeeLimits, "/settings/publishing/public": RowSeeLimits,
+	"/settings": RowSeeLimits, "/settings/keys": RowSeeLimits, "/settings/publishing": RowSeeLimits, "/settings/publishing/key": RowSeeLimits, "/settings/publishing/readkey": RowSeeLimits, "/settings/publishing/on": RowSeeLimits, "/settings/publishing/public": RowSeeLimits,
 	// what an agent said and did
 	"/session/{harness}/{id}": RowSeeConversation, "/session/{harness}/{id}/turn/{message}": RowSeeConversation, "/session/{harness}/{id}/timeline": RowSeeConversation,
 	"/session/{harness}/{id}/timeline/item/{item}": RowSeeConversation, "/api/session/{harness}/{id}/timeline": RowSeeConversation, "/session/{harness}/{id}/transcript": RowSeeConversation,
@@ -26,8 +26,9 @@ var RouteRows = map[string]Row{
 var WriteRows = map[string]Row{
 	"/workers/add": RowActStart, "/workers/{name}/extensions/approve": RowActStart,
 	"/projects/{name}/onboard": RowActStart, "/workspaces/{id}/start": RowActStart, "/workspaces/{id}/clear-cache": RowActStart, "/workspaces/{id}/remove": RowActStart,
-	"/workspaces/{id}/agents/{agent}/archive": RowActStart, "/workspaces/{id}/stop": RowActStop, "/workspaces/{id}/stop-anyway": RowActStop,
+	"/workspaces/{id}/agents/{agent}/archive": RowActStart, "/archived/{id}/delete": RowActStart, "/workspaces/{id}/stop": RowActStop, "/workspaces/{id}/stop-anyway": RowActStop,
 	"/projects/{name}/limits": RowActSetShare,
+	"/projects/{name}/remove": RowActRemoveProject,                                                                                                                                                                                            // PROJECT-REMOVE: as onboarding, the owner
 	"/publish/token":          RowActMerge, "/clone-key": RowActMerge, "/publish/switch": RowActMerge, "/projects/{name}/publish": RowActMerge, "/projects/{name}/publish/forget": RowActMerge, "/projects/{name}/publish/merge": RowActMerge, // MRG-2: the merge card's button (R2509-D P2-1)
 	"/profiles/{name}": RowActStart, "/profiles/{name}/opencode": RowActStart, "/profiles/{name}/connect/{account}": RowActStart, "/profiles/{name}/connect/{account}/cancel": RowActStart,
 	"/profiles/{name}/secrets/{secret}": RowSeeSecrets,

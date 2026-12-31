@@ -435,6 +435,7 @@ func (d *dashSource) readClaudeSummary(session string) (string, time.Time, []das
 	}
 	title = boundedRunes(title, maxClaudeTitleRunes)
 	execs := make([]dashboard.Execution, 0, len(order))
+	costs := claudecode.RunCosts(recs) // RUN-COST (D229): each total is the SESSION's, not the run's; a run's own cost is a difference
 	total, anyCost := 0.0, false
 	for _, exec := range order {
 		st := starts[exec]
@@ -444,10 +445,13 @@ func (d *dashSource) readClaudeSummary(session string) (string, time.Time, []das
 			x.State, x.Updated, x.Ended = e.State, e.At, &t
 			// ADR-023 A2 S5: the cost the turn reported (total_cost_usd). The record stores a plain number, so zero means "not reported";
 			// it is never shown as a cost of 0.
-			if c := e.CostUSD; c > 0 {
-				x.Usage = &dashboard.Usage{Cost: &c, CostUnit: "USD"}
-				total += c
-				anyCost = true
+			// A resumed session's total is its whole spend (RUN-COST): the run shows its own difference when it is known and nothing otherwise; the session shows the last total, never the sum.
+			if rc, ok := costs[exec]; ok {
+				if rc.RunKnown {
+					c := rc.Run
+					x.Usage = &dashboard.Usage{Cost: &c, CostUnit: "USD"}
+				}
+				total, anyCost = rc.Session, true
 			}
 		}
 		execs = append(execs, x)
