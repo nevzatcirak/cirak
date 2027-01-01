@@ -294,3 +294,52 @@ func TestTwoPollsAtOnceReadTheRecordOnce(t *testing.T) {
 	close(hold)
 	wg.Wait()
 }
+
+// LIVE-3 (#3003 item 2): after a failed test the tests station keeps a red ring until tests pass: the newest test step decides, however many other steps came after it, and a new run does not
+// forget it (the tests have not passed).
+func TestTheNewestTestDecidesWhetherTestsStayFailed(t *testing.T) {
+	b := NewBoard()
+	b.Begin("a", at(0))
+	b.Add("a", "t1", Test, "", false, at(1))
+	if s, _ := b.Snapshot("a"); s.TestsFailed {
+		t.Fatal("a test that has not failed is not red")
+	}
+	b.Fail("a", "t1")
+	for i := 0; i < MaxSteps+5; i++ { // the failed test leaves the kept steps, the red stays
+		b.Add("a", "", Read, "x.go", false, at(2+i))
+	}
+	if s, _ := b.Snapshot("a"); !s.TestsFailed {
+		t.Fatal("tests failed and did not pass since: red")
+	}
+	b.Finish("a", End{Kind: "finished"}, at(60))
+	b.Begin("a", at(70))
+	if s, _ := b.Snapshot("a"); !s.TestsFailed {
+		t.Fatal("a new run has not passed the tests yet")
+	}
+	b.Add("a", "t2", Test, "", false, at(71))
+	if s, _ := b.Snapshot("a"); s.TestsFailed {
+		t.Fatal("tests ran again and did not fail: not red")
+	}
+	b.Fail("a", "x") // another tool's failure is not the tests'
+	b.Add("a", "c1", Command, "", false, at(72))
+	b.Fail("a", "c1")
+	if s, _ := b.Snapshot("a"); s.TestsFailed {
+		t.Fatal("a failed command is not a failed test")
+	}
+	b.Fail("a", "t2")
+	if s, _ := b.Snapshot("a"); !s.TestsFailed {
+		t.Fatal("the newest test failed: red")
+	}
+	b.Seed("fresh", Tail{Steps: []tailStep{{Step: Step{Kind: Test, At: at(1), Failed: true}}, {Step: Step{Kind: Read, At: at(2)}}}})
+	if s, _ := b.Snapshot("fresh"); !s.TestsFailed {
+		t.Fatal("a record whose newest test failed seeds red")
+	}
+	b.Seed("passed", Tail{Steps: []tailStep{{Step: Step{Kind: Test, At: at(1), Failed: true}}, {Step: Step{Kind: Test, At: at(2)}}}})
+	if s, _ := b.Snapshot("passed"); s.TestsFailed {
+		t.Fatal("a record whose newest test passed seeds no red")
+	}
+	b.Seed("cmd", Tail{Steps: []tailStep{{Step: Step{Kind: Test, At: at(1)}}, {Step: Step{Kind: Command, At: at(2), Failed: true}}}})
+	if s, _ := b.Snapshot("cmd"); s.TestsFailed {
+		t.Fatal("a failed command in a record is no failed test")
+	}
+}
