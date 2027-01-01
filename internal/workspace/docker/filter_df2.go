@@ -110,14 +110,14 @@ func ResolveFilteredDaemonMode(ctx context.Context, fs FS, socket string, bridge
 	if id.VolumeMode != volume {
 		return 0, 0, refuseSocket() // the two ends are not in the same mode: nothing would work, and a bind filter must not be taken for a volume one
 	}
+	if id.Unreachable { // the filter could not ask: that is not "not rootless", and the sentence the caller adds names the socket. In volume mode too (FIX-3109 P3-3135): "could not ask" is not "is root's"
+		return 0, 0, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonDaemonUnreachable}
+	}
 	if volume {
 		if id.Rootless && (id.DaemonUID == 0 || id.DaemonUID == bridgeUID || id.DaemonUID == filter) || !id.Rootless && id.DaemonUID != 0 { // a root daemon says 0; a rootless one a user of its own
 			return 0, 0, refuseSocket()
 		}
 		return 0, filter, nil
-	}
-	if id.Unreachable { // the filter could not ask: that is not "not rootless", and the sentence the caller adds names the socket
-		return 0, 0, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonDaemonUnreachable}
 	}
 	if !id.Rootless {
 		return 0, 0, &workspace.Error{Code: workspace.CodeForbidden, Reason: workspace.ReasonDaemonNotRootless}

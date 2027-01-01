@@ -121,6 +121,8 @@ if [ -n "$CLAUDEBIN" ]; then
 	clean_path --claude-binary "$CLAUDEBIN"
 	valid '^[0-9]+\.[0-9]+\.[0-9]+$' "$CLAUDEVER" || die "--claude-version must be one version such as 2.1.4 (the first word of what your copy says for --version)"
 	[ -f "$CLAUDEBIN" ] && [ ! -L "$CLAUDEBIN" ] && [ -r "$CLAUDEBIN" ] || die "--claude-binary $CLAUDEBIN must be a plain readable file (not a link)"
+	# FIX-3109: the build of the parts refuses a file that is not an ELF program (`apps: the Claude binary: not an ELF program`); that is said here, before anything is changed, not after the plan and a download
+	[ "$(od -An -tx1 -N4 "$CLAUDEBIN" | tr -d ' \n')" = 7f454c46 ] || die "--claude-binary $CLAUDEBIN is not an ELF program: give the claude file itself (a script or a wrapper is refused by the build of the parts)"
 fi
 [ -z "$PARTSREL" ] || valid '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' "$PARTSREL" || die "--parts-release must be a release tag such as v0.2.0"
 # the Bridge knows the parts of an EARLIER release by their name, `apps` or `apps-<release>`, next to each other in one directory (ADR-038 A15): so a workspace made under them is brought forward by an upgrade

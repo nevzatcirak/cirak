@@ -16,7 +16,7 @@ import (
 func (f *fi) withClaude(t *testing.T) string {
 	t.Helper()
 	p := filepath.Join(f.dir, "my-claude")
-	if err := os.WriteFile(p, []byte("#!/bin/sh\necho 2.1.4\n"), 0o755); err != nil {
+	if err := os.WriteFile(p, []byte("\x7fELF stand-in: the script looks at the first four bytes only; the build of the parts checks the rest\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return p
@@ -91,6 +91,11 @@ func TestTheOwnCopyOfClaudeCodeIsCheckedBeforeAnythingIsChanged(t *testing.T) {
 		"a path that is not clean": func(f *fi, bin string) []string {
 			return []string{"--claude-binary", f.dir + "/../" + filepath.Base(f.dir) + "/my-claude", "--claude-version", "2.1.4"}
 		},
+		"a script, not an ELF program": func(f *fi, bin string) []string {
+			p := bin + "-sh"
+			_ = os.WriteFile(p, []byte("#!/bin/sh\necho 2.1.4\n"), 0o755)
+			return []string{"--claude-binary", p, "--claude-version", "2.1.4"}
+		},
 		"a relative path": func(f *fi, bin string) []string {
 			return []string{"--claude-binary", "my-claude", "--claude-version", "2.1.4"}
 		},
@@ -123,7 +128,7 @@ func TestAnUpgradeCarriesTheCopyOfClaudeCodeIntoTheNewParts(t *testing.T) {
 		t.Errorf("the upgrade's plan does not say where the copy comes from:\n%s", out)
 	}
 	next := filepath.Join(filepath.Dir(f.apps()), "apps-v0.9.1")
-	if b, err := os.ReadFile(filepath.Join(next, "bin", "claude")); err != nil || string(b) != "#!/bin/sh\necho 2.1.4\n" {
+	if b, err := os.ReadFile(filepath.Join(next, "bin", "claude")); err != nil || !strings.HasPrefix(string(b), "\x7fELF stand-in") {
 		t.Errorf("the new parts' bin/claude: %q %v", b, err)
 	}
 }
@@ -140,5 +145,13 @@ func TestTheComposeFileAndTheEnvExampleCarryThePin(t *testing.T) {
 		if d := strings.Join(strings.Fields(read(t, p)), " "); !strings.Contains(d, "--claude-binary") || !strings.Contains(d, "claude_off") {
 			t.Errorf("%s does not say how Claude Code gets there and what happens without it", p)
 		}
+	}
+}
+
+// the trial's stand-in must be what the build of the parts takes: an ELF program (stage 3 of the run on #3133 stopped at "not an ELF program")
+func TestTheTrialsStandInForClaudeCodeIsAnELFProgram(t *testing.T) {
+	src := read(t, trialText)
+	if !strings.Contains(src, `cp /usr/bin/true "$TRIAL/claude"`) || strings.Contains(src, `> "$TRIAL/claude"`) {
+		t.Error("the trial's stand-in for Claude Code is not a copy of an ELF program of the runner")
 	}
 }

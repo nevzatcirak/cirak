@@ -128,3 +128,21 @@ func TestTheSentenceOfAStateDirectoryThatIsNotRightNamesWhatIsWrongAndTheMending
 		}
 	}
 }
+
+// FIX-3109 (P3-1 of #3114): in volume mode too, a filter that could not ask its daemon is refused as such: "could not ask" is not "is root's" (the answer has daemon_uid 0 and rootless false, the
+// same as an asked root daemon's).
+func TestAFilterThatCouldNotAskIsRefusedInVolumeModeToo(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for name, c := range map[string]struct{ body, reason string }{
+		"could not ask, volume mode": {`{"filter":true,"v":1,"rootless":false,"unreachable":true,"daemon_uid":0,"volume_mode":true}`, workspace.ReasonDaemonUnreachable},
+		"a root daemon, asked":       {`{"filter":true,"v":1,"rootless":false,"daemon_uid":0,"volume_mode":true}`, ""},
+		"a rootless daemon, asked":   {`{"filter":true,"v":1,"rootless":true,"daemon_uid":1005,"volume_mode":true}`, ""},
+	} {
+		s := fixedAnswer(t, c.body)
+		_, _, err := ResolveFilteredDaemonMode(ctx, dfFS(s, dfFilterUID), s, dfBridgeUID, 0, peerIs(dfFilterUID), true)
+		if got := reasonOf(err); got != c.reason || (c.reason == "" && err != nil) {
+			t.Errorf("%s: reason %q (%v), want %q", name, got, err, c.reason)
+		}
+	}
+}

@@ -100,3 +100,23 @@ func TestSetAppsDirMovesTheClaudeCommandWithTheParts(t *testing.T) {
 		t.Errorf("command %q versions %q apps_dir %q", f.Values["harness.claude.command"].Str, f.Values["harness.claude.versions"].Str, f.Values["workspace.apps_dir"].Str)
 	}
 }
+
+// FIX-3109 (P3-2 of #3114): the shape of --egress-proxy-image is pinned at the first step: a name with a tag and no digest, a short digest and a name with a space are refused before a byte is written.
+func TestTheEgressProxyImageMustBePinnedByDigestAtTheFirstStep(t *testing.T) {
+	for name, img := range map[string]string{
+		"a tag only":         "registry.example/cirak-egress-proxy:latest",
+		"a short digest":     "registry.example/cirak-egress-proxy@sha256:0123",
+		"a space in it":      "registry.example/cirak egress@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+		"an upper-case name": "Registry.Example/Proxy@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+	} {
+		c := newCI(t)
+		tpl := tfTemplates(t, c, "claudecode")
+		code, _, errb := c.run(tfArgs(c, tpl, "--egress-proxy-image", img, "--default-template", "default"))
+		if code == 0 || !strings.Contains(errb, "egress") {
+			t.Errorf("%s: exit %d %q", name, code, errb)
+		}
+		if _, err := os.Stat(filepath.Join(c.dir, "config.json")); err == nil {
+			t.Errorf("%s: a configuration was written", name)
+		}
+	}
+}
