@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kindi - Cirak</title>
+<link rel="stylesheet" href="/dashboard.css">
+<link rel="stylesheet" href="/dashboard-layout.css">
+<link rel="stylesheet" href="/dashboard-live.css">
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/look.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="topbar"><div class="wrap bar">
+<a class="brand" href="/" aria-label="Cirak, home">cirak</a>
+<nav aria-label="Main"><ul>
+<li><a href="/"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/></svg></span><span class="nav-name">Home</span></a></li>
+<li><a href="/projects" aria-current="page"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/></svg></span><span class="nav-name">Projects</span></a></li>
+<li><a href="/history"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/></svg></span><span class="nav-name">History</span></a></li>
+<li><a href="/settings"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Settings</span></a></li>
+</ul></nav>
+<a class="who" href="/account" aria-label="Your account, ada"><span class="who-name">ada</span><span class="who-sq" aria-hidden="true">A</span></a>
+</div></header>
+<div class="aframe"><nav class="anav" aria-label="Agents"><div role="group" aria-label="shop"><p class="anav-h" aria-hidden="true">shop</p>
+<a href="/projects/shop/main/kindi" aria-current="page"><img class="face" src="/faces/kindi.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Kindi</span><span class="anav-l">Working now</span></span></a>
+<a href="/projects/shop/main/hopper"><img class="face" src="/faces/hopper.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Hopper</span><span class="anav-l">Fix the cart total on the checkout page when a coupon is used</span></span></a>
+</div>
+<div role="group" aria-label="portal"><p class="anav-h" aria-hidden="true">portal</p>
+<a href="/projects/portal/main/sinan"><img class="face" src="/faces/sinan.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Sinan</span><span class="anav-l">No job yet</span></span></a>
+</div>
+</nav><div class="abody">
+<main id="content" tabindex="-1" class="wrap">
+<section aria-labelledby="h-main" class="cards">
+<div class="agent-grid"><div class="agent-mid"><div class="agent-top"><p class="back"><a href="/projects/shop">shop</a></p>
+<header class="agent-head"><img class="face face--big" src="/faces/kindi.svg" alt="" width="88" height="88"><div><h1 id="h-main">Kindi</h1><p class="agent-kind" lang="en">Security</p><p class="agent-state">Working now</p></div></header></div>
+
+<div class="agent-job"><p class="label">Its job, from Chat</p><p>Test the sign-in</p></div><p class="label agent-quiet">Kindi has no session to show in this workspace, so there is no work to show. Its sessions may be archived, or it may have run before the Bridge last started.</p>
+<section id="agent-live" class="live agent-live" aria-labelledby="h-alive" data-href="/projects/shop/main/kindi" hidden><h2 id="h-alive" class="agent-h">Live</h2><div id="al-map"><svg id="al-svg" viewBox="-30 -36 420 418" role="group" aria-label="Live map of Kindi"></svg></div><p id="al-now"></p><p id="al-count" class="label"></p><p id="al-red" class="label live-bad" hidden></p><div id="al-latest" hidden><h3 class="agent-h">Latest</h3><ul id="al-feed"></ul></div><script type="application/json" id="live-words">{"agent.aria":"Live map of {0}","count.last":"Last run: {0}","count.now":"This run: {0}","end.failed":"Failed","end.finished":"Finished","end.interrupted":"Stopped by a person","end.limit":"Stopped at a limit","end.restart":"Cut by a restart","end.unknown":"Ended, how is not known","list.all":"All agents","list.now":"Now","map.aria":"Live map of your agents","map.more":"{0} more not drawn","map.more.line":"{0} more agents are not drawn on the map; choose List to see them all.","map.work":"working","old":"Showing what was true {0}; the last refresh failed","st.command":"Commands","st.files":"Files","st.git":"GitHub","st.helper":"Helpers","st.message":"You","st.net":"Internet","st.test":"Tests","st.think":"Thinking","state.idle":"Idle","state.stopped":"Asleep","state.waiting":"Waiting for you","state.working":"Works now","step.command":"runs a command","step.git":"works with GitHub","step.helper":"starts a helper","step.message":"got a message","step.net":"uses the internet","step.read":"reads files","step.read.n":"reads {0}","step.test":"runs tests","step.test.failed":"tests failed","step.think":"thinks","step.write":"writes files","step.write.n":"writes {0}","tests.red":"Tests failed and have not passed since."}</script></section>
+
+
+<section class="agent-why"><h2 class="agent-h">Why Kindi?</h2><p>Al-Kindi (about 801–873) was a scholar in Baghdad who wrote the oldest known description of breaking a code by counting how often each letter appears. Agents that guard and test security carry his name.</p></section>
+</div><aside class="agent-aside" aria-label="About Kindi"><dl class="agent-dl"><div><dt>State</dt><dd>Working now</dd></div><div><dt>Tool</dt><dd>Claude Code</dd></div><div><dt>Project</dt><dd>shop</dd></div><div><dt>Workspace</dt><dd>main</dd></div></dl>
+
+</aside></div>
+</section>
+</main></div></div>
+<script src="/dashboard.js"></script>
+<script src="/dashboard-live.js"></script>
+<script src="/dashboard-agent-live.js"></script>
+</body>
+</html>

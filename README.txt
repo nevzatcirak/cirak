@@ -1,0 +1,1 @@
+Layout fixture of #3145 (LAYOUT-5, the whole new look; never merged): python3 serve.py 8098, then http://127.0.0.1:8098/p/en-filled (en|tr, filled|empty). Light and dark follow the browser setting (prefers-color-scheme). Open it beside docs/design/console-v5/phone/*.png at 390 px.
