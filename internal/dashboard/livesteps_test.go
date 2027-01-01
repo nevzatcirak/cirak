@@ -53,11 +53,11 @@ func stepsFixture(t *testing.T) (http.Handler, *stepsSource, *steps.Board) {
 	b.Add(steps.AgentKey(stepsWS2, "popper"), "", steps.Write, "SECRET-OF-BOB.go", false, t0.Add(time.Second))
 	src := stepsProjects{byPerson: map[string][]ProjectPageRow{
 		"alice": {{Name: "api", Workspaces: []ProjectWorkspaceRow{{Name: "main", State: "running", ID: stepsWS1, Agents: []ProjectAgentRow{
-			{Name: "hopper", Directory: "/work/hopper", Running: true, ShortJob: "Login"},
-			{Name: "kindi", Directory: "/work/kindi", LastRun: t0.Add(-time.Hour)},
+			{Name: "hopper", Directory: "/work/hopper", Running: true, ShortJob: "Login", ModelRanShort: "Haiku 1"},
+			{Name: "kindi", Directory: "/work/kindi", LastRun: t0.Add(-time.Hour), ModelRanShort: "Opus 5.6"},
 		}}}}},
 		"bob": {{Name: "web", Workspaces: []ProjectWorkspaceRow{{Name: "fix-it", State: "running", ID: stepsWS2, Agents: []ProjectAgentRow{
-			{Name: "popper", Directory: "/work/popper", Running: true},
+			{Name: "popper", Directory: "/work/popper", Running: true, ModelRanShort: "Opus\n5.6"},
 		}}}}},
 	}}
 	ls := &stepsSource{board: b}
@@ -123,9 +123,9 @@ func TestTheLiveAddressSaysWhatEachAgentOfTheViewerDoesNow(t *testing.T) {
 	if a.Counts["test"] != 1 || a.Counts["read"] != 1 || a.Counts["write"] != 0 || len(a.Counts) != len(steps.Kinds) {
 		t.Errorf("counts %v", a.Counts)
 	}
-	// an agent that does not work: no current step, the workspace's name is its job, the working one comes first
+	// an agent that does not work: no current step, the workspace's name is its job, the working one comes first // its model word is the record's (MODEL-PER-AGENT-2)
 	k := b.Agents[1]
-	if k.Agent != "kindi" || k.State != "idle" || k.Current != nil || k.ShortJob != "main" || k.Model != "" {
+	if k.Agent != "kindi" || k.State != "idle" || k.Current != nil || k.ShortJob != "main" || k.Model != "Opus 5.6" {
 		t.Errorf("idle agent %+v", k)
 	}
 	if len(ls.asked) == 0 {
@@ -290,6 +290,27 @@ func TestTheAgentsPastTheBoundAreCountedNotListed(t *testing.T) {
 	}
 }
 
+// MODEL-PER-AGENT-2 (#3017): a live row takes the model word of the run the Bridge follows; where no live view names one, the record's word for the agent's last run (never the asked one) stands in; a word that is
+// not one line of letters, digits, dots and spaces is dropped.
+func TestALiveRowShowsTheRecordsRanModelWhereNoLiveViewNamesOne(t *testing.T) {
+	h, _, _ := stepsFixture(t)
+	got := map[string]string{}
+	for _, a := range decodeSteps(t, stepsGet(h, "alice", "")).Agents {
+		got[a.Agent] = a.Model
+	}
+	if got["kindi"] != "Opus 5.6" {
+		t.Errorf("kindi (no live view): %q", got["kindi"])
+	}
+	if got["hopper"] == "" || got["hopper"] == "Haiku 1" {
+		t.Errorf("hopper (a live view names its model): %q", got["hopper"])
+	}
+	for _, a := range decodeSteps(t, stepsGet(h, "bob", "")).Agents {
+		if a.Model != "" {
+			t.Errorf("a word that is not one clean line reached the map: %q", a.Model)
+		}
+	}
+}
+
 // LIVE-3 (#3003 item 2): the answer says when the newest test failed (the tests station's red ring), and says nothing otherwise.
 func TestTheLiveAddressSaysWhenTestsFailedAndHaveNotPassedSince(t *testing.T) {
 	red := func(h http.Handler) map[string]bool {
@@ -320,7 +341,13 @@ func TestTheLiveAddressSaysWhenTestsFailedAndHaveNotPassedSince(t *testing.T) {
 	}
 	h, _, b := stepsFixture(t) // the answer is kept for a moment: a new fixture, where the tests ran again
 	b.Add(steps.AgentKey(stepsWS1, "hopper"), "t2", steps.Test, "", false, time.Date(2026, 12, 31, 10, 0, 9, 0, time.UTC))
+	if got := red(h); !got["hopper"] {
+		t.Fatalf("LIVE-NITS (#3100 item 6): the tests run again and have not passed yet: still red: %v", got)
+	}
+	h, _, b = stepsFixture(t)
+	b.Add(steps.AgentKey(stepsWS1, "hopper"), "t2", steps.Test, "", false, time.Date(2026, 12, 31, 10, 0, 9, 0, time.UTC))
+	b.Pass(steps.AgentKey(stepsWS1, "hopper"), "t2")
 	if got := red(h); got["hopper"] {
-		t.Fatalf("the tests ran again and did not fail: %v", got)
+		t.Fatalf("the tests ran again and ended well: %v", got)
 	}
 }

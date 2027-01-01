@@ -227,6 +227,15 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 		}
 	}
 	out.TitleNote = titleNote(a, out)
+	if a.Model != "" { // MODEL-PER-AGENT-2: the model the agent was asked to keep, written by the Bridge once the session exists
+		kept := s.AgentModels != nil && s.AgentModels.KeepAgentModel(ctx, createDir, a.Model)
+		if kept {
+			out.Model = a.Model // the agent's model: it holds for every later prompt
+		} else {
+			// not kept (a session opened by root, a layout 1 workspace, a record that could not be written): nothing is held anywhere, and the answer says so (D251 (3))
+			out.ModelNote = "the model is not kept for this session: this session has no agent record to keep it in; name model in each prompt"
+		}
+	}
 	ev.created = true
 	c.reg.finish(keyHash, rec, out, nil)
 	return *out, nil
