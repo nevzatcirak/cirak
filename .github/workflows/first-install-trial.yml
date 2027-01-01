@@ -213,6 +213,7 @@ jobs:
           base=https://localhost:8444
           cu() { curl -sS --cacert "$TRIAL/console-tls.crt" --resolve localhost:8444:127.0.0.1 "$@"; }
           cu "$base/login/password" > "$TRIAL/page.html"
+          echo "DIAG page: $(cu -o /dev/null -w '%{http_code} %{redirect_url}' "$base/login/password")"; for u in / /login; do echo "DIAG $u: $(cu -o /dev/null -w '%{http_code} %{redirect_url}' "$base$u")"; done; sed 's/value="[^"]*"/value=X/g' "$TRIAL/page.html" | grep -iE '<(h1|form|input|p)' | head -12 | cut -c1-300 | sed 's/^/DIAG html /'
           csrf="$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' "$TRIAL/page.html" | head -1)"
           [ -n "$csrf" ] || { echo "4 sign-in: BLOCKED: the sign-in page has no form (no csrf field)" | tee -a "$TRIAL/stages" >&2; exit 0; }
           status="$(cu -o /dev/null -w '%{http_code}' -c "$TRIAL/jar" -H "Origin: $base" -H 'Sec-Fetch-Site: same-origin' \
@@ -241,6 +242,7 @@ jobs:
           sid="$(sed -n 's/^[Mm]cp-[Ss]ession-[Ii]d: *\([^\r]*\).*/\1/p' "$TRIAL/hdr.1" | head -1 | tr -d '\r')"
           mcp 2 '{"jsonrpc":"2.0","method":"notifications/initialized"}' "$sid" >/dev/null || true
           echo "$sid" > "$TRIAL/sid"
+          echo "DIAG init: $(head -c 300 "$TRIAL/init.json" | tr '\n' ' ') / $(head -1 "$TRIAL/hdr.1" 2>/dev/null)"; echo "DIAG ip: $(c exec -T cirak hostname -i 2>&1 | head -1) $(grep CIRAK_LISTEN .env)"
           call() { mcp "$1" "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":$3}}" "$sid"; }
           call 3 onboard_repository "{\"name\":\"hello\",\"remote\":\"$PROJECT_REMOTE\",\"idempotency_key\":\"trial-onboard-0001\"}" > "$TRIAL/onboard.json" || true
           state=""
@@ -249,6 +251,7 @@ jobs:
             if grep -Eq 'state[^a-z]{1,6}cloned' "$TRIAL/projects.json"; then state=cloned; break; fi
             sleep 3
           done
+          echo "DIAG onboard: $(head -c 500 "$TRIAL/onboard.json" | tr '\n' ' ')"; c logs --tail 15 cirak 2>&1 | sed 's/^/DIAG log /' | cut -c1-300
           if [ "$state" = cloned ]; then echo "5 project: ok" >> "$TRIAL/stages"; else echo "5 project: BLOCKED: the project is not cloned: $(head -c 300 "$TRIAL/onboard.json" | tr '\n' ' ')" | tee -a "$TRIAL/stages" >&2; fi
       - name: Stage 6, a workspace that starts
         run: |
