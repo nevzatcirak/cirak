@@ -18,7 +18,7 @@ const scriptAgentLive = "dashboard-agent-live.js"
 
 // liveWordKeys are the catalogue's words the script writes; the script reads one by the key without "live.".
 var liveWordKeys = []string{
-	"live.state.working", "live.state.idle", "live.state.stopped", "live.state.waiting",
+	"live.state.working", "live.state.idle", "live.state.stopped",
 	"live.end.finished", "live.end.limit", "live.end.failed", "live.end.restart", "live.end.interrupted", "live.end.unknown",
 	"live.step.think", "live.step.read", "live.step.read.n", "live.step.write", "live.step.write.n", "live.step.command", "live.step.test", "live.step.test.failed", "live.step.net", "live.step.git", "live.step.helper", "live.step.message",
 	"live.map.aria", "live.map.work", "live.map.more", "live.map.more.line", "live.list.all", "live.list.now", "live.old",
@@ -32,6 +32,7 @@ func liveWordsOf(l i18n.Lang) map[string]string {
 	for _, k := range liveWordKeys {
 		out[strings.TrimPrefix(k, "live.")] = l.T(k)
 	}
+	out["state.waiting"] = l.T("state.waiting") // LIVE-NITS (#3100 item 4): one word for who waits, the agent's page's and the list's
 	return out
 }
 
