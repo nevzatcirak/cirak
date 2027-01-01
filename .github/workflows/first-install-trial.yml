@@ -35,6 +35,10 @@ on:
         description: "GO_SHA256 of the go.dev tarball of that version for linux amd64, 64 hex digits"
         required: true
         type: string
+      go_image:
+        description: "the GO image that builds the egress proxy (deploy/cirak-egress-proxy/Containerfile, GO_IMAGE): a golang image, name@sha256:<64 hex>"
+        required: true
+        type: string
       parts_tag:
         description: "the RELEASE whose parts (the wrapper and the agent, signed) the first install fetches: v<major>.<minor>.<patch>[-rc.N]; the image of this trial is built from source and says no release (DOCKER-8-2, D240)"
         required: true
@@ -53,6 +57,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
+      - name: The digest of the Go image (scratch)
+        run: |
+          d=$(docker buildx imagetools inspect docker.io/library/golang:1.27.5 --format '{{.Manifest.Digest}}')
+          echo "golang digest: $d"
+          echo "GO_IMAGE_R=docker.io/library/golang@$d" >> "$GITHUB_ENV"
       - name: Check the inputs
         env:
           RUNTIME_IMAGE: ${{ inputs.runtime_image }}
@@ -60,6 +69,7 @@ jobs:
           WORKER_BASE: ${{ inputs.worker_base }}
           GO_VERSION: ${{ inputs.go_version }}
           GO_SHA256: ${{ inputs.go_sha256 }}
+          GO_IMAGE: ${{ env.GO_IMAGE_R }}
           PARTS_RELEASE: ${{ inputs.parts_tag }}
           PROJECT_REMOTE: ${{ inputs.project_remote }}
         run: |
@@ -69,6 +79,7 @@ jobs:
           ok "$RUNTIME_IMAGE" || { echo "runtime_image must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1; }
           ok "$REGISTRY_IMAGE" || { echo "registry_image must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1; }
           ok "$WORKER_BASE" || { echo "worker_base must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1; }
+          ok "$GO_IMAGE" || { echo "go_image must be pinned by digest: name@sha256:<64 hex>" >&2; exit 1; }
           [[ $GO_VERSION =~ ^go[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "go_version must look like go1.27.5" >&2; exit 1; }
           [[ $GO_SHA256 =~ ^[0-9a-f]{64}$ ]] || { echo "go_sha256 must be 64 lower-case hex digits" >&2; exit 1; }
           [[ $PARTS_RELEASE =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "parts_tag must be a release tag such as v0.2.0 or v0.2.0-rc.3" >&2; exit 1; }
@@ -121,6 +132,7 @@ jobs:
           WORKER_BASE: ${{ inputs.worker_base }}
           GO_VERSION: ${{ inputs.go_version }}
           GO_SHA256: ${{ inputs.go_sha256 }}
+          GO_IMAGE: ${{ env.GO_IMAGE_R }}
         run: |
           set -eu
           # The workspace's container is made by the ROOTLESS daemon of the way, in a network of its own: it cannot reach a registry on the runner's loopback. So this registry listens on the runner's
@@ -137,6 +149,19 @@ jobs:
           [[ $hostip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]
           echo "TRIAL_REGISTRY=$hostip:5001" >> "$GITHUB_ENV"
           echo "WORKER_IMAGE=$hostip:5001/cirak-worker@${dig#*@}" >> "$GITHUB_ENV"
+          # TRIAL-FIX-4 (#3106): every workspace reaches its model only through the egress proxy, and the Bridge does not start without its image: the repository's own, built here with the Go image of the input
+          docker build -f deploy/cirak-egress-proxy/Containerfile --build-arg "GO_IMAGE=$GO_IMAGE" -t cirak-egress-proxy:one .
+          docker tag cirak-egress-proxy:one 127.0.0.1:5001/cirak-egress-proxy:one
+          docker push -q 127.0.0.1:5001/cirak-egress-proxy:one
+          pdig="$(docker image inspect --format '{{index .RepoDigests 0}}' 127.0.0.1:5001/cirak-egress-proxy:one)"
+          printf '%s\n' "$pdig" | grep -Eqx '[^@[:space:]]+@sha256:[0-9a-f]{64}'
+          echo "EGRESS_IMAGE=$hostip:5001/cirak-egress-proxy@${pdig#*@}" >> "$GITHUB_ENV"
+      - name: Make the runner like a fresh server
+        run: |
+          # GitHub's image puts the runner's own XDG_* in /etc/environment, which PAM then gives to EVERY user: cirakws's systemd would look for its files in /home/runner. No fresh Ubuntu server has these
+          # lines, and the script says so (and stops before it changes anything) when it finds them.
+          grep '^XDG_' /etc/environment || true
+          sudo sed -i -E '/^(export )?XDG_(RUNTIME_DIR|CONFIG_HOME|DATA_HOME|STATE_HOME|CACHE_HOME)=/d' /etc/environment
       - name: Stage 3, the README's way with workspaces
         env:
           PARTS_RELEASE: ${{ inputs.parts_tag }}
@@ -146,12 +171,12 @@ jobs:
           mkdir -p "$TRIAL/way"
           # the README's commands: one download of the four files, then the script. Here the four files are the checkout's, which is what a pull request changes.
           cp deploy/cirak-container/compose.filtered.yaml deploy/cirak-container/compose.workspaces.yaml deploy/cirak-container/.env.example deploy/cirak-container/first-install.sh "$TRIAL/way/"
-          printf '%s\n' "curl the four files" "bash first-install.sh --image ... --workspace-image ... --orgs ... --name ..." >> "$TRIAL/hand-install"
+          printf '%s\n' "curl the four files" "bash first-install.sh --image ... --workspace-image ... --egress-proxy-image ... --orgs ... --name ..." >> "$TRIAL/hand-install"
           org="${PROJECT_REMOTE%%/*}"
           cd "$TRIAL/way"
           # TRIAL-FIX-1 (#3042): a pipe to tee has the exit code of tee; with pipefail (in this subshell only) it is the script's own. A stopped script BLOCKS the stage at once, with the script's own last
           # line (it says the step and what is made), not after two minutes of waiting for a stack that was never started.
-          if ! ( set -o pipefail; bash first-install.sh --yes --dir "$TRIAL/way" --image "$CIRAK_IMAGE_ONE" --workspace-image "$WORKER_IMAGE" --insecure-registry "$TRIAL_REGISTRY" --parts-release "$PARTS_RELEASE" --orgs "$org" --name owner --add-docker-apt-source 2>&1 | tee "$TRIAL/install.log" ); then
+          if ! ( set -o pipefail; bash first-install.sh --yes --dir "$TRIAL/way" --image "$CIRAK_IMAGE_ONE" --workspace-image "$WORKER_IMAGE" --insecure-registry "$TRIAL_REGISTRY" --parts-release "$PARTS_RELEASE" --orgs "$org" --name owner --egress-proxy-image "$EGRESS_IMAGE" --add-docker-apt-source 2>&1 | tee "$TRIAL/install.log" ); then
             echo "3 install: BLOCKED: the script stopped: $(tail -n 1 "$TRIAL/install.log" | head -c 600)" | tee -a "$TRIAL/stages" >&2; exit 0
           fi
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
