@@ -305,6 +305,7 @@ func (m *Manager) probe(ctx context.Context, x *run, reconciling bool) error {
 	if ctx.Err() != nil || m.ctx.Err() != nil {
 		return failed("OBSERVATION_UNAVAILABLE", "native observation canceled or expired", nil)
 	}
+	m.feedSteps(x, msgs, messageID) // OPENCODE-LIVE (#3089, D250): the steps and the model of the turn, from the history just read; no native call of its own
 	// P5: resolve the correlated assistant cwds BEFORE taking run.mu, so a
 	// blocked filesystem call never holds the run lock (Snapshot, SessionGuard
 	// and discovery would wait on it). A resolution that does not complete is

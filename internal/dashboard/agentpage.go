@@ -207,7 +207,7 @@ func (d *dash) agentPageOf(ctx context.Context, l i18n.Lang, m ProjectPagesModel
 					v.Tab, v.Open = agentTabChanges, d.openChangedFile(ctx, v, w.ID, a.Name, a.Directory, open)
 				}
 				switch {
-				case a.Session != "" && d.waitingSessions(ctx)[a.Session]: // LIVE-NITS (#3100 item 4): a permission or a question waits, as the live map and the list at the left say
+				case a.Session != "" && waitingSessions(d.liveSessionRows(ctx))[a.Session]: // LIVE-NITS (#3100 item 4): a permission or a question waits, as the live map and the list at the left say
 					v.State = l.T("state.waiting")
 				case a.Running && v.Work != nil && v.Work.Open:
 					v.State = workingFor(l, v.Work.Started, d.now())

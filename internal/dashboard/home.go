@@ -469,7 +469,7 @@ func (d *dash) agentDid(a ProjectAgentRow, job string) string {
 	if a.Last != nil {
 		t, _ := d.transcriptText(a.Last.Answer, 4*agentAnswerRunes)
 		for _, l := range strings.Split(t, "\n") {
-			if l = strings.TrimLeft(strings.TrimSpace(l), "#*->` "); l != "" {
+			if l = withoutCommitNumber(strings.TrimLeft(strings.TrimSpace(l), "#*->` ")); l != "" {
 				if notAJob(l, a.Branch) {
 					sawPath = true
 					continue
@@ -491,6 +491,26 @@ func (d *dash) agentDid(a ProjectAgentRow, job string) string {
 		return job
 	}
 	return "" // the kind of work stands beside the name (AGENT-PAGE, D212): the line under it is what the agent did, or nothing yet (LANG-ONTO-MAIN, task #2936)
+}
+
+// withoutCommitNumber is the one rule of JOB-NO-SHA (#3128): a line of a job that begins with a commit's short number (7 to 40 hexadecimal characters with at least one digit and one letter, alone, as `git log
+// --oneline` writes it, with or without `quotes`, (brackets) or a colon or dash after it) says nothing to a person; it is the commit's subject that does. The subject stays, the number goes; a line that is only
+// the number is "". A number inside a sentence, a word of hexadecimal letters ("defaced"), a quantity of digits ("1234567890 requests") and a shorter or longer run stay as they are. The number may stay where it is a link on the agent's own page.
+func withoutCommitNumber(s string) string {
+	t := strings.TrimLeft(s, "`([")
+	n := 0
+	for n < len(t) && (t[n] >= '0' && t[n] <= '9' || t[n] >= 'a' && t[n] <= 'f') {
+		n++
+	}
+	if n < 7 || n > 40 || !strings.ContainsAny(t[:n], "0123456789") || !strings.ContainsAny(t[:n], "abcdef") {
+		return s
+	}
+	rest := t[n:]
+	rest = strings.TrimLeft(rest, "`)]") // the mark that closed the number
+	if rest != "" && rest[0] != ' ' && rest[0] != ':' && rest[0] != '\t' {
+		return s // the number runs on into a word: no number
+	}
+	return strings.TrimLeft(rest, " \t:-\u2013\u2014")
 }
 
 // agentKey names one agent of a project's workspace in a set.

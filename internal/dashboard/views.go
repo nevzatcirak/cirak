@@ -451,6 +451,7 @@ type dash struct {
 	projects ProjectPagesSource
 	// live and liveMachine (LIVE-1, #3001) are the steps of the agents and the name of the machine they work on; nil and "" give agents with no steps and no machine.
 	live        LiveSource
+	liveOC      SessionLiveSource // OPENCODE-LIVE (#3089): the steps of OpenCode sessions, nil for none
 	liveMachine string
 	history     HistorySource // CONSOLE-S5: nil when the History is not kept
 	signin      LoginPageSource
@@ -475,7 +476,7 @@ func newDash(src Source, opts Options) *dash {
 		now = time.Now
 	}
 	return &dash{src: src, audit: opts.Audit, red: red, cache: newDiffCache(opts.Now), now: now, mod: map[string]modStamp{}, label: opts.Label, codeToStarter: opts.CodeToStarter,
-		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), live: opts.Live, liveMachine: opts.LiveMachine, codeLink: opts.CodeLink, wsCodeLink: opts.WorkspaceCodeLink, sessionLink: opts.SessionLink, archives: opts.Archives, dataNotice: opts.DataNotice, agents: agentIndex(opts.AgentWorkspaces), extensions: opts.Extensions, workerAdd: opts.WorkerAdd, workspaces: opts.Workspaces, projects: opts.Projects, history: opts.History, signin: opts.Signin, settingsList: opts.SettingsList, logins: opts.Logins, settingsChangeOn: opts.SettingsChangeOn, machines: opts.Machines, profiles: opts.Profiles}
+		models: newFlightCache[modelResult](opts.Now, modelTTL, modelMax), live: opts.Live, liveOC: opts.LiveOpenCode, liveMachine: opts.LiveMachine, codeLink: opts.CodeLink, wsCodeLink: opts.WorkspaceCodeLink, sessionLink: opts.SessionLink, archives: opts.Archives, dataNotice: opts.DataNotice, agents: agentIndex(opts.AgentWorkspaces), extensions: opts.Extensions, workerAdd: opts.WorkerAdd, workspaces: opts.Workspaces, projects: opts.Projects, history: opts.History, signin: opts.Signin, settingsList: opts.SettingsList, logins: opts.Logins, settingsChangeOn: opts.SettingsChangeOn, machines: opts.Machines, profiles: opts.Profiles}
 }
 
 // Scripts returns the script files of this page, in load order (ADR-023 A1.6, D34): the core on every page, then
