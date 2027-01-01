@@ -6,7 +6,6 @@ a.hrow::after, a.arow::after { content: "\203A" / ""; flex: none; margin-inline-
 .pj-this { margin-top: var(--space-5); }
 .pj-this > h2 { margin: 0 0 var(--space-2); font-size: 1.25rem; }
 .pj-this .lnk--danger { color: var(--error); }
-.pj-this .lnk--danger:hover, .pj-this .lnk--danger:focus-visible { text-decoration: underline; }
 /* Home on a wide page: the live map at the left, what is now and what happened last at its right */
 @media (min-width: 64rem) {
   .live-cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(16rem, 2fr); gap: var(--space-6); align-items: start; }
