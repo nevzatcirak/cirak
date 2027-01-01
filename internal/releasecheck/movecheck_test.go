@@ -41,6 +41,7 @@ func newMC(t *testing.T) *mc {
 	// a clean host: plenty of memory and disk, ARM64 is the one difference that is a note, nothing listens on the console's port, no network of the subnet
 	m.file("meminfo", "MemTotal:       16000000 kB\nMemAvailable:   12000000 kB\n")
 	m.file("subuid", "alice:100000:65536\nbob:165536:65536\n")
+	m.file("subgid", "alice:100000:65536\nbob:165536:65536\n")
 	m.file("passwd", "root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000::/home/alice:/bin/bash\n")
 	m.file("ss.out", "LISTEN 0 4096 0.0.0.0:22 0.0.0.0:*\nLISTEN 0 4096 0.0.0.0:443 0.0.0.0:*\nLISTEN 0 4096 0.0.0.0:80 0.0.0.0:*\n")
 	m.file("route.out", "default via 192.168.1.1 dev eth0\n192.168.1.0/24 dev eth0 proto kernel scope link src 192.168.1.20\n172.17.0.0/16 dev docker0 proto kernel scope link src 172.17.0.1\n")
@@ -54,7 +55,7 @@ func newMC(t *testing.T) *mc {
 	m.file(filepath.Join("home", ".config", "opencode", "auth.json"), `{"token":"`+secretWord+`"}`)
 	m.stubs()
 	m.args = []string{"--data", m.data}
-	m.env = []string{"CIRAK_MOVE_CHECK_TEST=1", "CIRAK_MOVE_CHECK_PATH=" + m.bin, "CIRAK_MOVE_CHECK_MEMINFO=" + m.p("meminfo"), "CIRAK_MOVE_CHECK_SUBUID=" + m.p("subuid"),
+	m.env = []string{"CIRAK_MOVE_CHECK_TEST=1", "CIRAK_MOVE_CHECK_PATH=" + m.bin, "CIRAK_MOVE_CHECK_MEMINFO=" + m.p("meminfo"), "CIRAK_MOVE_CHECK_SUBUID=" + m.p("subuid"), "CIRAK_MOVE_CHECK_SUBGID=" + m.p("subgid"),
 		"CIRAK_MOVE_CHECK_TMPFILESD=" + m.p("tmpfiles.d"), "CIRAK_MOVE_CHECK_SOCKDIR=" + m.p("sock"), "CIRAK_MOVE_CHECK_PROFILE=" + m.p("usr.bin.rootlesskit"),
 		"CIRAK_MOVE_CHECK_FAKE=" + root, "HOME=" + filepath.Join(root, "home")}
 	return m
@@ -230,11 +231,18 @@ func TestEachCollisionIsBlockedByItsPointAndTheExitSaysSo(t *testing.T) {
 		{"the state tree has something in it", "names", func(m *mc) {
 			m.file("var-lib-cirak-data/keep", "x")
 		}},
+		{"an --apps directory has something in it", "names", func(m *mc) {
+			m.file("other-apps/keep", "x")
+			m.args = append(m.args, "--apps", m.p("other-apps"))
+		}},
 		{"the parts directory has something in it", "names", func(m *mc) {
 			m.file("var-lib-cirak-data-parts/apps/keep", "x")
 		}},
 		{"no room for one more range of subordinate ids", "subids", func(m *mc) {
 			m.file("subuid", "alice:4294901760:65536\n")
+		}},
+		{"no room in subgid either", "subids", func(m *mc) {
+			m.file("subgid", "alice:4294901760:65536\n")
 		}},
 		{"too little memory", "memory", func(m *mc) {
 			m.file("meminfo", "MemTotal:       4000000 kB\nMemAvailable:   1000000 kB\n")
@@ -375,7 +383,35 @@ func TestThePlanHasItsPartsNamesAWayBackAfterEveryStepAndNoHostAddress(t *testin
 	if len(steps) < 6 || len(steps) != len(backs) {
 		t.Errorf("%d steps and %d ways back: every step has one", len(steps), len(backs))
 	}
-	for _, need := range []string{"move-check.sh", "first-install.sh", "/run/cirak-ws-sock", "443", "ARM64", "never deleted"} {
+	// the box at the top: at most eight lines in plain words, right under the title
+	lines := strings.Split(s, "\n")
+	box := 0
+	for i := 1; i < len(lines) && box <= 9; i++ {
+		if strings.HasPrefix(lines[i], "> ") {
+			box++
+		} else if box > 0 {
+			break
+		} else if strings.HasPrefix(lines[i], "#") {
+			break
+		}
+	}
+	if box < 1 || box > 8 {
+		t.Errorf("the box at the top has %d lines (1 to 8 wanted, before any other heading)", box)
+	}
+	boxText := ""
+	for _, l := range lines[1:] {
+		if strings.HasPrefix(l, "> ") {
+			boxText += l + "\n"
+		} else if boxText != "" {
+			break
+		}
+	}
+	for _, need := range []string{"not measured", "nothing is deleted", "Step 4", "Steps 6 and 7"} {
+		if !strings.Contains(strings.ToLower(boxText), strings.ToLower(need)) {
+			t.Errorf("the box does not say %q:\n%s", need, boxText)
+		}
+	}
+	for _, need := range []string{"move-check.sh", "first-install.sh", "/run/cirak-ws-sock", "443", "ARM64", "never deleted", "cirak-work", "#3159", "disable --now", "cirak connect", "chown"} {
 		if !strings.Contains(s, need) {
 			t.Errorf("the plan does not mention %q", need)
 		}
@@ -385,7 +421,115 @@ func TestThePlanHasItsPartsNamesAWayBackAfterEveryStepAndNoHostAddress(t *testin
 			t.Errorf("an address of a host in a public document: %s", ip)
 		}
 	}
+	for _, p := range []string{"/opt/", "/home/", "/root/", "/srv/"} {
+		if strings.Contains(s, p) {
+			t.Errorf("a path of a host in a public document: %s", p)
+		}
+	}
 	if regexp.MustCompile(`[A-Za-z0-9._-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}`).MatchString(s) || regexp.MustCompile(`https?://`).MatchString(strings.ReplaceAll(strings.ReplaceAll(s, "https://docs.docker.com", ""), "https://github.com/nevzatcirak/cirak", "")) {
 		t.Error("an e-mail address or a link that is not the repository's or Docker's")
+	}
+}
+
+// P2-1 (R3157-B): a tree that is there and cannot be looked into is "not known", never "free"
+func TestATreeThatCannotBeLookedIntoIsNotKnownAndNeverFree(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can look into anything")
+	}
+	for _, flag := range []string{"--data", "--apps"} {
+		m := newMC(t)
+		d := m.p("closed")
+		m.file("closed/keep", "x")
+		if err := os.Chmod(d, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(d, 0o755) })
+		m.args = []string{flag, d}
+		if flag == "--apps" {
+			m.args = append(m.args, "--data", m.data)
+		}
+		code, out := m.run()
+		if !has(out, "note", "names") || has(out, "fits", "names") || !strings.Contains(out, "not known") || code != 0 {
+			t.Errorf("%s: a closed tree (exit %d):\n%s", flag, code, out)
+		}
+	}
+}
+
+// P3-1 (R3157-B): a tool that is missing or says nothing gives "not known", never "free" or "not restricted"
+func TestAMissingOrSilentToolIsNotKnownAndNeverGoodNews(t *testing.T) {
+	for _, c := range []struct {
+		name, point string
+		prepare     func(m *mc)
+	}{
+		{"no ss", "ports", func(m *mc) { _ = os.Remove(filepath.Join(m.bin, "ss")) }},
+		{"ss says nothing", "ports", func(m *mc) { m.file("ss.out", "") }},
+		{"no ip", "network", func(m *mc) { _ = os.Remove(filepath.Join(m.bin, "ip")) }},
+		{"ip says nothing", "network", func(m *mc) { m.file("route.out", ""); m.file("addr.out", "") }},
+		{"no sysctl", "apparmor", func(m *mc) { _ = os.Remove(filepath.Join(m.bin, "sysctl")) }},
+		{"sysctl has no such key", "apparmor", func(m *mc) { _ = os.Remove(m.p("sysctl.out")) }},
+		{"no getent", "names", func(m *mc) { _ = os.Remove(filepath.Join(m.bin, "getent")) }},
+		{"no uname", "arch", func(m *mc) { _ = os.Remove(filepath.Join(m.bin, "uname")) }},
+	} {
+		m := newMC(t)
+		c.prepare(m)
+		code, out := m.run()
+		if !has(out, "note", c.point) || has(out, "fits", c.point) || has(out, "BLOCKED", c.point) || !strings.Contains(out, "not known") || code != 0 {
+			t.Errorf("%s: exit %d:\n%s", c.name, code, out)
+		}
+	}
+}
+
+func TestTheDirectoryOfTheScriptWithFilesInItIsANoteAndABadOneIsRefused(t *testing.T) {
+	m := newMC(t)
+	m.file("run-here/.env", "x")
+	m.args = append(m.args, "--dir", m.p("run-here"))
+	code, out := m.run()
+	if code != 0 || !has(out, "note", "names") || !strings.Contains(out, ".env") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	for _, a := range [][]string{{"--dir", "relative"}, {"--apps", "a b"}, {"--apps", "/x/$(id)"}} {
+		m := newMC(t)
+		if code, out := m.run(a...); code != 2 {
+			t.Errorf("%v: exit %d\n%s", a, code, out)
+		}
+	}
+}
+
+// P2-2, P2-3, P2-4 (R3157-B): step 4 disables the Bridge and the console too, its way back works from any line, step 2 keeps the route
+func TestStepFourDisablesAllThreeAndItsWayBackWorksFromAnyLine(t *testing.T) {
+	b, err := os.ReadFile(repoFile(t, "docs/deploy/MOVE_TO_DOCKER.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(b)
+	section := func(from, to string) string {
+		i, j := strings.Index(doc, from), strings.Index(doc, to)
+		if i < 0 || j < i {
+			t.Fatalf("no section %q", from)
+		}
+		return doc[i:j]
+	}
+	s4 := section("### Step 4", "### Step 5")
+	if !strings.Contains(s4, "disable --now <bridge unit> <console unit>") || !strings.Contains(s4, "disable --now docker.service") {
+		t.Error("step 4 must disable --now the Bridge, the console and the daemon, not only stop them")
+	}
+	i := strings.Index(s4, "**Way back:**")
+	if i < 0 {
+		t.Fatal("step 4 has no way back")
+	}
+	back := s4[i:]
+	if strings.Contains(back, "&&") && !strings.Contains(back, "|| mv") {
+		t.Error("the way back is a chain of && whose first command fails when the file was not moved")
+	}
+	if !strings.Contains(back, "[ ! -e /etc/tmpfiles.d/cirak-ws-sock.conf.moved ] || mv") || strings.Count(back, "enable --now") < 2 || !strings.Contains(back, "any of the lines") {
+		t.Errorf("the way back must guard the mv, enable the daemon and the Bridge and say it works from any line:\n%s", back)
+	}
+	s2 := section("### Step 2", "### Step 3")
+	if !strings.Contains(s2, "route of the proxy") || !strings.Contains(s2, "labels") {
+		t.Error("step 2 must keep the route (a file or the labels)")
+	}
+	s7 := section("### Step 7", "### Step 8")
+	if !strings.Contains(s7, "copy of step 2") {
+		t.Error("step 7's way back must use what step 2 copied")
 	}
 }
