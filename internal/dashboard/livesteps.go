@@ -246,8 +246,9 @@ func (d *dash) liveSessionRows(ctx context.Context) []Session {
 	}
 }
 
-// liveToolOpenCode is the tool name of an OpenCode row in the live answer.
-const liveToolOpenCode = "opencode"
+// liveToolOpenCode is the tool word of an OpenCode row in the live answer: the word the page shows. The script turns only "claudecode" into words of its own and shows any other tool as it is
+// sent, so this row says "OpenCode" itself and the script (at its cap) does not grow for it.
+const liveToolOpenCode = "OpenCode"
 
 // SessionLiveSource gives the steps of one OpenCode session by its native id (OPENCODE-LIVE, #3089, D250): what the execution monitor's probe kept of a run Cirak started. ok is false for a
 // session the monitor never watched (a session of another client, or one from before this Bridge started); such a session has no row. It reads memory only and never calls OpenCode.
@@ -277,11 +278,10 @@ func (d *dash) openCodeRows(rows []Session) []liveAgent {
 			name = "OpenCode"
 		}
 		v := liveAgent{Project: "OpenCode", Agent: name, Href: href, Letter: "OC", Tool: liveToolOpenCode, Machine: d.liveMachine, Model: snap.Model, Counts: map[string]int{}, Steps: []liveStep{}, last: r.LastActivity}
+		v.Waiting = waitsForAPerson(r.State, r.Archived) // the one rule of "waits for you" (Home's, and the Claude Code rows'): a permission and a question both
 		switch r.State {
-		case "running":
+		case "running", "waiting_for_permission": // a run that waits for a permission works and waits
 			v.State, v.working = "working", true
-		case "waiting_for_permission":
-			v.State, v.working, v.Waiting = "working", true, true
 		default:
 			v.State = "idle"
 		}

@@ -121,7 +121,7 @@ func TestAnOpenCodeSessionWithARunCirakStartedIsARowAndNoOtherIs(t *testing.T) {
 		}
 	}
 	run := b.Agents[by["/session/opencode/ses_run"]]
-	if run.Tool != "opencode" || run.Model != "gpt-5" || run.State != "working" || run.Waiting || run.Machine != "box-1" || run.Project != "OpenCode" || run.Workspace != "" {
+	if run.Tool != "OpenCode" || run.Model != "gpt-5" || run.State != "working" || run.Waiting || run.Machine != "box-1" || run.Project != "OpenCode" || run.Workspace != "" {
 		t.Errorf("run row %+v", run)
 	}
 	if run.Agent != "Fix the [31m cart page" || run.Face != "" || run.Letter != "OC" {
@@ -197,13 +197,67 @@ func TestASlowOrBrokenSessionListNeverHoldsUpTheClaudeCodeRows(t *testing.T) {
 	}
 }
 
-func TestTheMapWritesOpenCodeAsItsToolName(t *testing.T) {
+// the page script (at its size cap) shows any tool but "claudecode" as it is sent: the OpenCode row says "OpenCode" itself, and the script has no line for it
+func TestTheOpenCodeRowSaysItsOwnToolWordAndTheScriptHasNoLineForIt(t *testing.T) {
 	h, _ := ocFixture(t)
+	b, raw := ocGet(t, h, "alice")
+	seen := 0
+	for _, a := range b.Agents {
+		if strings.HasPrefix(a.Href, "/session/opencode/") {
+			seen++
+			if a.Tool != "OpenCode" {
+				t.Errorf("tool %q: %s", a.Tool, raw)
+			}
+		} else if a.Tool != "claudecode" {
+			t.Errorf("a Claude Code row's tool %q: %s", a.Tool, raw)
+		}
+	}
+	if seen == 0 {
+		t.Fatalf("no OpenCode row: %s", raw)
+	}
 	r := httptest.NewRequest(http.MethodGet, "/dashboard-live.js", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, r)
-	if !strings.Contains(rec.Body.String(), "a.tool === 'opencode' ? 'OpenCode'") {
-		t.Errorf("the script does not write OpenCode")
+	if strings.Contains(rec.Body.String(), "opencode") {
+		t.Errorf("the script names opencode: it is at its cap and must not grow for a tool word")
+	}
+}
+
+// the one rule of "waits for you" (waitsForAPerson, Home's and the Claude Code rows') marks an OpenCode row too: a permission and a question both, an archived session never (it has no row)
+func TestAnOpenCodeRowWaitsByTheOneRuleOfWaitsForAPerson(t *testing.T) {
+	old := personOf
+	t.Cleanup(func() { personOf = old })
+	personOf = func(op string) string { return op }
+	b := steps.NewBoard()
+	t0 := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	var rows []Session
+	for _, st := range []string{"running", "waiting_for_permission", "waiting_for_input", "idle", "error", ""} {
+		id := "ses_" + st
+		if st == "" {
+			id = "ses_blank"
+		}
+		b.Begin(steps.OpenCodeKey(id), t0)
+		rows = append(rows, Session{Harness: "opencode", ID: id, Title: st, State: st, LastActivity: t0})
+	}
+	src := personSessions{&fakeSource{}, map[string][]Session{"alice": rows}}
+	h := NewHandlerOptions(src, nil, Options{Projects: stepsProjects{byPerson: map[string][]ProjectPageRow{}}, Live: &stepsSource{board: steps.NewBoard()}, LiveOpenCode: ocLive{b}})
+	got, raw := ocGet(t, h, "alice")
+	if len(got.Agents) != len(rows) {
+		t.Fatalf("%d rows: %s", len(got.Agents), raw)
+	}
+	for _, a := range got.Agents {
+		var st string
+		for _, r := range rows {
+			if sessionHref(r.Harness, r.ID) == a.Href {
+				st = r.State
+			}
+		}
+		if a.Waiting != waitsForAPerson(st, false) {
+			t.Errorf("state %q: waiting %v, the rule says %v", st, a.Waiting, waitsForAPerson(st, false))
+		}
+		if working := st == "running" || st == "waiting_for_permission"; (a.State == "working") != working {
+			t.Errorf("state %q: drawn %q", st, a.State)
+		}
 	}
 }
 
