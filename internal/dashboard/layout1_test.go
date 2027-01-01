@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"net/http/httptest"
 	"os"
 	"regexp"
 	"strings"
@@ -167,5 +168,64 @@ func TestThePaneScriptIsGetOnlyAndKeepsThePlainLinkWhenItCannot(t *testing.T) {
 		if !strings.Contains(css, want) {
 			t.Errorf("the rules lack %q", want)
 		}
+	}
+}
+
+// LAYOUT-2 (#3115, D248 points 5 and 6): Home, a project and an agent.
+
+func TestTheLayoutRulesAreLinkedByHomeTheProjectsAndTheAgentAndOnlyThere(t *testing.T) {
+	_, b := getProjects(t, removeModel(), "/projects/cirak")
+	if !strings.Contains(b, `<link rel="stylesheet" href="/dashboard-layout.css">`) {
+		t.Error("the project page lacks the layout rules")
+	}
+	_, b = apGet(t, apSource(true), "/projects/api/old-tests/hopper", "")
+	if !strings.Contains(b, `href="/dashboard-layout.css"`) {
+		t.Error("the agent's page lacks the layout rules")
+	}
+	rec := httptest.NewRecorder()
+	NewHandlerOptions(NullSource{}, nil, Options{}).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if !strings.Contains(rec.Body.String(), `href="/dashboard-layout.css"`) {
+		t.Error("Home lacks the layout rules")
+	}
+	rec = httptest.NewRecorder()
+	NewHandlerOptions(NullSource{}, nil, Options{}).ServeHTTP(rec, httptest.NewRequest("GET", "/audit", nil))
+	if strings.Contains(rec.Body.String(), "dashboard-layout.css") {
+		t.Error("a page that is none of the three loads the layout rules")
+	}
+	css := mustAsset(t, "assets/dashboard-layout.css")
+	for _, want := range []string{`content: "\203A" / ""`, ".pj-this .lnk--danger { color: var(--error); }", "@media (min-width: 64rem)", ".live-cols { display: grid"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("the layout rules lack %q", want)
+		}
+	}
+	if len(css) > 16384 || strings.Contains(mustAsset(t, "assets/dashboard.css"), ".pj-this") {
+		t.Error("the layout rules belong in their own file, under 16 KiB")
+	}
+}
+
+func TestAProjectEndsWithThisProjectPublishingThenResourcesThenRemovingInRed(t *testing.T) {
+	m := removeModel()
+	_, b := getProjects(t, m, "/projects/cirak")
+	h, pub, lim, rm, end := strings.Index(b, `id="h-this"`), strings.Index(b, `class="drow pubrow"`), strings.Index(b, `class="drow limits"`), strings.Index(b, `id="pr-link"`), strings.Index(b, `</section>`+"\n")
+	if h < 0 || lim < 0 || rm < 0 {
+		t.Fatalf("the parts of \"this project\": %d %d %d", h, lim, rm)
+	}
+	if !(h < lim && lim < rm) || (pub >= 0 && !(h < pub && pub < lim)) {
+		t.Errorf("order: heading %d, publishing %d, resources %d, removing %d", h, pub, lim, rm)
+	}
+	if !strings.Contains(b[rm-40:rm+80], `class="lnk lnk--danger"`) {
+		t.Error("removing is not red")
+	}
+	if rm > end && end > h {
+		t.Error("removing stands after the section")
+	}
+	_, b = getProjects(t, m, "/projects/cirak")
+	_, tr := apGet(t, fakeProjectPages{m: m}, "/projects/cirak", "tr")
+	if !strings.Contains(b, `<h2 id="h-this">This project</h2>`) || !strings.Contains(tr, `<h2 id="h-this">Bu proje</h2>`) {
+		t.Error("the heading in both languages")
+	}
+	m.RemoveOn = false
+	if _, b = getProjects(t, m, "/projects/cirak"); strings.Contains(b, "pr-link") || !strings.Contains(b, `id="h-this"`) {
+		t.Error("with removing off the section stays and the link goes")
 	}
 }

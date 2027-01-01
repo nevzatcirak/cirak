@@ -1,0 +1,15 @@
+/* LAYOUT-2 (#3115, D248 points 5 and 6): Home, a project and an agent in the new layout. Linked by those pages after dashboard.css; it adds and never removes a way to a page. */
+/* one mark that says "open" at the end of a row that leads to a page */
+.hrow, .arow { position: relative; }
+.hrow::after, .arow::after { content: "\203A" / ""; flex: none; margin-inline-start: var(--space-2); color: var(--text-muted); font-size: 1.5rem; line-height: 1; }
+/* a project: "this project" holds publishing, the resources and, last, removing in red */
+.pj-this { margin-top: var(--space-5); }
+.pj-this > h2 { margin: 0 0 var(--space-2); font-size: 1.25rem; }
+.pj-this .lnk--danger { color: var(--error); }
+.pj-this .lnk--danger:hover, .pj-this .lnk--danger:focus-visible { text-decoration: underline; }
+/* Home on a wide page: the live map at the left, what is now and what happened last at its right */
+@media (min-width: 64rem) {
+  .live-cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(16rem, 2fr); gap: var(--space-6); align-items: start; }
+}
+/* no sideways scrolling in any of the three */
+.home, .pj-this, .agent-grid { max-width: 100%; overflow-wrap: anywhere; }
