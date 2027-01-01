@@ -188,6 +188,7 @@ jobs:
             [ "$h" = healthy ] && break
             sleep 2
           done
+          [ "$h" = healthy ] || { for v in console-run console-state token config state; do echo "DIAG $v: $(sudo stat -c '%a %u:%g' /var/lib/docker/volumes/cirak-experimental-filtered_cirak-$v/_data)"; sudo ls -lan /var/lib/docker/volumes/cirak-experimental-filtered_cirak-$v/_data | sed 's/^/DIAG   /'; done; docker run --rm --entrypoint /bin/sh "$CIRAK_IMAGE_ONE" -c 'stat -c "DIAG image %a %u:%g %n" /run /run/cirak-console /etc/cirak-token /run/cirak-filter'; sudo docker run --rm --entrypoint /bin/sh -v cirak-experimental-filtered_cirak-config:/c:ro -u 0 "$CIRAK_IMAGE_ONE" -c 'grep -o "\"[a-z_]*socket[a-z_]*\": *\"[^\"]*\"" /c/config.json' | sed 's/^/DIAG cfg /'; }
           [ "$h" = healthy ] || { c ps 2>&1 | tail -n 20; c logs --tail 80 cirak cirak-init cirak-console 2>&1 | tail -n 80; echo "3 install: BLOCKED: the Bridge is not healthy after the script (${h:-no container}): $(head -c 300 "$TRIAL/ps.err" | tr '\n' ' ')" | tee -a "$TRIAL/stages" >&2; exit 0; }
           c logs cirak-init > "$TRIAL/init.log" 2>&1 || true
           grep -q 'first start done' "$TRIAL/init.log"
