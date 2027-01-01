@@ -47,6 +47,12 @@ The console is its own process, `cirak console serve`, of the same program. Its 
 
 Run `cirak console serve` as a user service of its own next to Cirak's (for example `cirak-console.service`). It refuses to start, and says why, when a key is missing or a file is not private.
 
+Let it come back by itself: put `Restart=always` and `RestartSec=5` in its `[Service]` section (and `StartLimitIntervalSec=300`, `StartLimitBurst=10` in `[Unit]`, so a console that cannot start is not tried forever). `systemctl --user stop` still stops it and keeps it stopped. `cirak status` and `cirak doctor` say whether an installed and enabled `cirak-console.service` runs, and `cirak restart` (which `cirak upgrade` also runs) starts it when it is down; with nothing installed they say nothing about it. Three things to know:
+
+- The name is fixed: only `cirak-console.service` is looked at. A console unit with another name gets no line and is not started.
+- A console that you stopped on purpose with `systemctl --user stop` is still installed and enabled, so it is reported as not running and `cirak restart` starts it. Disable it as well (`systemctl --user disable cirak-console.service`) if it is meant to stay off.
+- After the start limit above the unit is `failed` and a plain `start` is refused. `cirak restart` runs `systemctl --user reset-failed cirak-console.service` first and says so; by hand, run that command and then `systemctl --user start cirak-console.service`. While the manager waits to start it again (`Restart=always`) `cirak status` says `console: restarting`.
+
 ## 4. Put the console behind the sign-in
 
 At the proxy:
