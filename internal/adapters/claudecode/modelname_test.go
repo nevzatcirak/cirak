@@ -36,7 +36,7 @@ func TestTheShortModelNameIsMadeByARule(t *testing.T) {
 	}
 }
 
-// the model of the stream: init's "model" and an assistant message's "message.model"; odd or absent is ""
+// the model of the stream (init's text is LIVE-1's bounded one; the runner keeps only a model id shape of it, RanModel): init's "model" and an assistant message's "message.model"; odd or absent is ""
 func TestTheDecoderReadsTheModelOfInitAndOfAnAssistantMessage(t *testing.T) {
 	init := DecodeLine([]byte(`{"type":"system","subtype":"init","session_id":"s","model":"claude-opus-5-6-20261101","tools":[]}`))
 	if init.Init == nil || init.Init.Model != "claude-opus-5-6-20261101" {
@@ -47,7 +47,6 @@ func TestTheDecoderReadsTheModelOfInitAndOfAnAssistantMessage(t *testing.T) {
 		t.Fatalf("assistant: %q", a.Model)
 	}
 	for _, line := range []string{
-		`{"type":"system","subtype":"init","session_id":"s","model":"has space"}`,
 		`{"type":"system","subtype":"init","session_id":"s","model":7}`,
 		`{"type":"system","subtype":"init","session_id":"s"}`,
 	} {
