@@ -274,6 +274,10 @@ jobs:
             [ -n "$names" ] && { ok=1; break; }
             sleep 3
           done
+          echo "DIAG create:"; head -c 1500 "$TRIAL/create.out"; echo
+          for c in $(sudo docker ps -a --format '{{.Names}}'); do echo "DIAG log $c"; sudo docker logs --tail 60 "$c" 2>&1 | grep -v 'level=INFO.*http' | tail -40 || true; done
+          echo "DIAG daemon"; sudo -u cirakws docker -H unix:///run/cirak-ws-sock/docker.sock ps -a 2>&1 || true; sudo journalctl --no-pager _UID=$(id -u cirakws) 2>/dev/null | tail -40 || true
+          for c in $(sudo -u cirakws docker -H unix:///run/cirak-ws-sock/docker.sock ps -aq 2>/dev/null); do sudo -u cirakws docker -H unix:///run/cirak-ws-sock/docker.sock logs --tail 20 "$c" 2>&1 || true; done
           if [ -n "$ok" ]; then echo "6 workspace: ok" >> "$TRIAL/stages"; else echo "6 workspace: BLOCKED: no workspace container on the rootless daemon: $(head -c 300 "$TRIAL/create.out" | tr '\n' ' ')" | tee -a "$TRIAL/stages" >&2; fi
       - name: Stage 7, the console stops and starts the workspace (DOCKER-7)
         run: |
