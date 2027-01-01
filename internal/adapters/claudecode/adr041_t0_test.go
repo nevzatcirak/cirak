@@ -117,19 +117,16 @@ func TestT0ParentToolUseIDIsKeptAsAThread(t *testing.T) {
 }
 
 // OBSERVED: system/init (headless: "The `system/init` event reports session metadata including the model, tools, MCP servers, and loaded plugins.").
-// The decoder carries tools, MCP servers and plugins (names for D81); the MODEL is documented but not carried today (ADR-041 T4 adds it).
-func TestT0InitCarriesToolsMCPAndPluginsButNotTheModel(t *testing.T) {
+// The decoder carries tools, MCP servers and plugins (names for D81) and, since MODEL-PER-AGENT-2 (#3017), the MODEL, kept only in the shape of a model id: it is the model the run really used.
+func TestT0InitCarriesToolsMCPPluginsAndTheModel(t *testing.T) {
 	evs, _ := t0Play(t, `{"type":"system","subtype":"init","session_id":"`+testUUID+`","cwd":"/r","model":"claude-x","permissionMode":"dontAsk","apiKeySource":"none","claude_code_version":"2.1.325",`+
 		`"tools":["Read","Bash"],"mcp_servers":[{"name":"a","status":"pending"}],"plugins":[{"name":"p1","path":"/p/p1"}],"plugin_errors":[],"mcp_server_errors":[]}`)
 	i := evs[0].Init
 	if i == nil || !i.ToolsKnown || len(i.Tools) != 2 || !i.MCPNamesKnown || len(i.MCPNames) != 1 || i.MCPNames[0] != "a" || !i.PluginNamesKnown || len(i.PluginNames) != 1 || i.PluginNames[0] != "p1" {
 		t.Fatalf("init %+v", i)
 	}
-	typ := reflect.TypeOf(InitInfo{})
-	for k := 0; k < typ.NumField(); k++ {
-		if strings.EqualFold(typ.Field(k).Name, "Model") {
-			t.Fatalf("InitInfo carries the model: update ADR-041 T4 and this test together")
-		}
+	if i.Model != "claude-x" {
+		t.Fatalf("init model %q", i.Model)
 	}
 }
 

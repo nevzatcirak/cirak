@@ -57,8 +57,10 @@ type Denial struct {
 // A list that is absent or not a list is reported as unknown, never as empty.
 type InitInfo struct {
 	SessionID, CWD, PermissionMode, APIKeySource, Version string
-	MCPServers, Plugins                                   int
-	MCPServersKnown, PluginsKnown                         bool
+	// Model is the model the CLI says it runs (system/init "model"), kept only in the shape of a model id; "" when absent or odd (MODEL-PER-AGENT-2).
+	Model                         string
+	MCPServers, Plugins           int
+	MCPServersKnown, PluginsKnown bool
 	// PluginNames and MCPNames are the "name" of each element of the plugins and mcp_servers lists (D81); *NamesKnown is false when the list is absent
 	// or any element has no string name, in which case the approved-set check refuses. Statuses are never read: claude.ai connectors connect async.
 	PluginNames, MCPNames           []string
@@ -131,6 +133,8 @@ type Event struct {
 	// AssistantError is the `error` word of an assistant event (the CLI marks the message it writes for a failed API call with it, "authentication_failed" for a login that ended),
 	// bounded ASCII; "" for every other assistant event (LOGIN-ENDED, #2951).
 	AssistantError string
+	// Model is the "message.model" of an assistant event: the model that wrote that message, kept only in the shape of a model id ("" when absent or odd).
+	Model string
 }
 
 const (
@@ -204,6 +208,15 @@ func (d *Decoder) readLine() ([]byte, error) {
 	}
 }
 
+// messageModel is the "model" of an assistant event's message object ("" when the message is not an object or has none).
+func messageModel(msg json.RawMessage) string {
+	var o map[string]json.RawMessage
+	if json.Unmarshal(msg, &o) != nil {
+		return ""
+	}
+	return rawString(o, "model")
+}
+
 func rawString(m map[string]json.RawMessage, k string) string {
 	var s string
 	if json.Unmarshal(m[k], &s) != nil {
@@ -249,7 +262,7 @@ func DecodeLine(b []byte) Event {
 	switch {
 	case e.Type == "system" && e.Subtype == "init":
 		i := &InitInfo{SessionID: e.SessionID, CWD: rawString(m, "cwd"), PermissionMode: rawString(m, "permissionMode"),
-			APIKeySource: rawString(m, "apiKeySource"), Version: rawString(m, "claude_code_version")}
+			APIKeySource: rawString(m, "apiKeySource"), Version: rawString(m, "claude_code_version"), Model: RanModel(rawString(m, "model"))}
 		i.MCPServers, i.MCPServersKnown = rawCount(m, "mcp_servers")
 		i.Plugins, i.PluginsKnown = rawCount(m, "plugins")
 		i.PluginNames, i.PluginNamesKnown = rawNames(m, "plugins")
@@ -291,6 +304,7 @@ func DecodeLine(b []byte) Event {
 		e.AssistantError = boundedASCII(rawString(m, "error"), 64)
 		e.Blocks = decodeBlocks(m["message"])
 		e.Thread = decodeThread(m)
+		e.Model = RanModel(messageModel(m["message"]))
 	case e.Type == "user":
 		e.ToolResults = decodeToolResults(m["message"])
 		e.Thread = decodeThread(m)
