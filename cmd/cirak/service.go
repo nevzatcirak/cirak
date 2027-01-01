@@ -700,6 +700,9 @@ func (s *service) status(ctx context.Context) error {
 		}
 	}
 	s.unitLines(ctx)
+	if l := s.consoleLine(ctx); l != "" { // CONSOLE-STAYS (#3126)
+		fmt.Fprintln(s.d.stdout, l)
+	}
 	s.openCodeUserLine()
 	fmt.Fprintln(s.d.stdout, "doctor: run `cirak doctor` for the full check")
 	return nil

@@ -104,7 +104,9 @@ func (s *service) restartStaleUnits(ctx context.Context, k serviceKind) ([]strin
 		fmt.Fprintf(s.d.stdout, "restarted %s (it ran the replaced binary)\n", u.Name)
 		done = append(done, u.Name)
 	}
-	return done, nil
+	// CONSOLE-STAYS (#3126): a console that is installed, enabled and down (it ended without the manager's own stop) is started too
+	started, err := s.startConsoleIfDown(ctx)
+	return append(done, started...), err
 }
 
 // unitLines are the per-unit lines of `cirak status` in the systemd user scope: current, or stale with the way out.
