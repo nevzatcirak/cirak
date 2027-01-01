@@ -67,7 +67,8 @@ type Snapshot struct {
 	Since   time.Time // when the current step began
 	End     *End      // the last end of a run that finished
 	Model   string    // short and readable; "" when the run's own records did not name one
-	// TestsFailed (LIVE-3, #3003 item 2) says the newest test step failed: tests failed and have not passed since, however many steps came after, in this run or an earlier one.
+	// TestsFailed (LIVE-3, #3003 item 2) says tests failed and have not passed since, however many steps came after, in this run or an earlier one: a failed test makes it true, and only the
+	// newest test ending well makes it false again (LIVE-NITS, #3100 item 6), not its start: a result that does not say is_error true (D252).
 	TestsFailed bool
 }
 
@@ -79,7 +80,7 @@ type agent struct {
 	model   string
 	pending map[string]uint64
 	seq     uint64
-	testSeq uint64 // the newest test step, and whether it failed (LIVE-3)
+	testSeq uint64 // the newest test step (LIVE-3), and whether tests failed and have not ended well since
 	testBad bool
 	touched uint64
 }
@@ -153,7 +154,7 @@ func (a *agent) add(id string, kind Kind, name string, helper bool, at time.Time
 	}
 	a.counts[kind]++
 	if kind == Test {
-		a.testSeq, a.testBad = a.seq, false
+		a.testSeq = a.seq // the red stays while it runs: only its good end takes it away (Pass)
 	}
 	if id != "" {
 		if len(a.pending) >= maxPending {
@@ -187,6 +188,24 @@ func (a *agent) fail(id string) {
 		if a.steps[i].seq == seq {
 			a.steps[i].Failed = true
 		}
+	}
+}
+
+// Pass marks the tool use id as ended well (its result did not say is_error true, D252); when it is the newest test, tests have passed. An id it does not know changes nothing.
+func (b *Board) Pass(key, id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a, ok := b.m[key]
+	if !ok {
+		return
+	}
+	seq, ok := a.pending[id]
+	if !ok {
+		return
+	}
+	delete(a.pending, id)
+	if seq == a.testSeq {
+		a.testBad = false
 	}
 }
 
@@ -245,7 +264,9 @@ func (b *Board) Seed(key string, t Tail) {
 		a.add(s.id, s.Kind, s.Name, s.Thread == "helper", s.At)
 		if s.Failed {
 			a.steps[len(a.steps)-1].Failed = true
-			a.testBad = a.testBad || s.Kind == Test // add made this step the newest test when it is one
+		}
+		if s.Kind == Test && (s.Failed || s.passed) { // add made this step the newest test; one with no result yet changes nothing
+			a.testBad = s.Failed
 		}
 	}
 	a.counts = map[Kind]int{}

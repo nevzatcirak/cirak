@@ -41,12 +41,12 @@
     mid.bang = n('text', { x: 210, y: 147, fs: '15', fw: '700', fill: 'var(--on-attention)' }, mid);
     S.forEach(function (r) { r.ring = mid.ring; });
   }
-  // the counters in one line of words: this run while it works, the last run's with its end afterwards; the red of the tests is said too
+  // the counters in one line of words: this run while it works, the last run's with its end afterwards (the red of the tests is a line of its own)
   function words(on) {
     var p = [];
     S.forEach(function (r) { var c = count(r.k); if (c) { p.push(t('st.' + r.k) + ' ' + c); } });
     var s = p.join(', '), e = !on && a.end ? t('end.' + a.end.kind) + (s ? ' · ' + s : '') : s;
-    return (e ? t(on ? 'count.now' : 'count.last', e) : '') + (a.tests_failed ? (e ? ' ' : '') + t('tests.red') : '');
+    return e ? t(on ? 'count.now' : 'count.last', e) : '';
   }
   function makeStep() {
     var r = { li: D.el('li'), tm: D.el('time', '', 'label'), sp: D.el('span', '', '') };
@@ -54,7 +54,8 @@
   }
   function paint() {
     var on = L.on(a), w = L.run(a), yel = !!a.waiting, c = w && a.current, line = words(on);
-    root.hidden = !on && !line;
+    root.hidden = !on && !line && !a.tests_failed;
+    g('al-red').hidden = !a.tests_failed; g('al-red').textContent = a.tests_failed ? t('tests.red') : '';
     g('al-map').hidden = !on; g('al-now').hidden = !on; g('al-latest').hidden = !on || !a.steps.length;
     g('al-count').textContent = line;
     g('al-now').textContent = L.said(a) + (a.since && w ? ' · ' + D.rel(a.since) : '');
