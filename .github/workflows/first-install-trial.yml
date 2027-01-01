@@ -151,8 +151,8 @@ jobs:
           cd "$TRIAL/way"
           # TRIAL-FIX-1 (#3042): a pipe to tee has the exit code of tee; with pipefail (in this subshell only) it is the script's own. A stopped script BLOCKS the stage at once, with the script's own last
           # line (it says the step and what is made), not after two minutes of waiting for a stack that was never started.
-          if ! ( set -o pipefail; bash first-install.sh --yes --dir "$TRIAL/way" --image "$CIRAK_IMAGE_ONE" --workspace-image "$WORKER_IMAGE" --insecure-registry "$TRIAL_REGISTRY" --parts-release "$PARTS_RELEASE" --orgs "$org" --name owner 2>&1 | tee "$TRIAL/install.log" ); then
-            echo "3 install: BLOCKED: the script stopped: $(tail -n 1 "$TRIAL/install.log" | head -c 600)" >> "$TRIAL/stages"; exit 0
+          if ! ( set -o pipefail; bash first-install.sh --yes --dir "$TRIAL/way" --image "$CIRAK_IMAGE_ONE" --workspace-image "$WORKER_IMAGE" --insecure-registry "$TRIAL_REGISTRY" --parts-release "$PARTS_RELEASE" --orgs "$org" --name owner --add-docker-apt-source 2>&1 | tee "$TRIAL/install.log" ); then
+            echo "3 install: BLOCKED: the script stopped: $(tail -n 1 "$TRIAL/install.log" | head -c 600)" | tee -a "$TRIAL/stages" >&2; exit 0
           fi
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
           # the container's id is asked with the compose error KEPT in a file (said once, below), never printed by each of sixty rounds
@@ -163,14 +163,14 @@ jobs:
             [ "$h" = healthy ] && break
             sleep 2
           done
-          [ "$h" = healthy ] || { c ps 2>&1 | tail -n 20; c logs --tail 80 cirak cirak-init cirak-console 2>&1 | tail -n 80; echo "3 install: BLOCKED: the Bridge is not healthy after the script (${h:-no container}): $(head -c 300 "$TRIAL/ps.err" | tr '\n' ' ')" >> "$TRIAL/stages"; exit 0; }
+          [ "$h" = healthy ] || { c ps 2>&1 | tail -n 20; c logs --tail 80 cirak cirak-init cirak-console 2>&1 | tail -n 80; echo "3 install: BLOCKED: the Bridge is not healthy after the script (${h:-no container}): $(head -c 300 "$TRIAL/ps.err" | tr '\n' ' ')" | tee -a "$TRIAL/stages" >&2; exit 0; }
           c logs cirak-init > "$TRIAL/init.log" 2>&1 || true
           grep -q 'first start done' "$TRIAL/init.log"
           echo "3 install: ok" >> "$TRIAL/stages"
       - name: Stage 4, the first sign-in
         run: |
           set -eu
-          grep -q '^3 install: ok' "$TRIAL/stages" || { echo "4 sign-in: BLOCKED: it needs the install (stage 3)" >> "$TRIAL/stages"; exit 0; }
+          grep -q '^3 install: ok' "$TRIAL/stages" || { echo "4 sign-in: BLOCKED: it needs the install (stage 3)" | tee -a "$TRIAL/stages" >&2; exit 0; }
           cd "$TRIAL/way"
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
           docker cp "$(c ps -q cirak-console)":/etc/cirak/console-tls.crt - | tar -xO > "$TRIAL/console-tls.crt"
@@ -181,24 +181,24 @@ jobs:
             [ -n "$code" ] && break
             sleep 2
           done
-          [ -n "$code" ] || { c logs cirak-console | tail -40; echo "4 sign-in: BLOCKED: no setup code in the log of the console" >> "$TRIAL/stages"; exit 0; }
+          [ -n "$code" ] || { c logs cirak-console | tail -40; echo "4 sign-in: BLOCKED: no setup code in the log of the console" | tee -a "$TRIAL/stages" >&2; exit 0; }
           umask 077
           openssl rand -hex 16 > "$TRIAL/password"
           base=https://localhost:8444
           cu() { curl -sS --cacert "$TRIAL/console-tls.crt" --resolve localhost:8444:127.0.0.1 "$@"; }
           cu "$base/login/password" > "$TRIAL/page.html"
           csrf="$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' "$TRIAL/page.html" | head -1)"
-          [ -n "$csrf" ] || { echo "4 sign-in: BLOCKED: the sign-in page has no form (no csrf field)" >> "$TRIAL/stages"; exit 0; }
+          [ -n "$csrf" ] || { echo "4 sign-in: BLOCKED: the sign-in page has no form (no csrf field)" | tee -a "$TRIAL/stages" >&2; exit 0; }
           status="$(cu -o /dev/null -w '%{http_code}' -c "$TRIAL/jar" -H "Origin: $base" -H 'Sec-Fetch-Site: same-origin' \
             --data-urlencode "csrf=$csrf" --data-urlencode "code=$code" --data-urlencode "password@$TRIAL/password" --data-urlencode "password2@$TRIAL/password" "$base/login/password" || true)"
           page="$(cu -o /dev/null -w '%{http_code}' -b "$TRIAL/jar" "$base/" || true)"
-          if [ "$page" = 200 ]; then echo "4 sign-in: ok" >> "$TRIAL/stages"; else echo "4 sign-in: BLOCKED: the form answered $status and the page $page after it" >> "$TRIAL/stages"; fi
+          if [ "$page" = 200 ]; then echo "4 sign-in: ok" >> "$TRIAL/stages"; else echo "4 sign-in: BLOCKED: the form answered $status and the page $page after it" | tee -a "$TRIAL/stages" >&2; fi
       - name: Stage 5, a project from a public repository
         env:
           PROJECT_REMOTE: ${{ inputs.project_remote }}
         run: |
           set -eu
-          grep -q '^3 install: ok' "$TRIAL/stages" || { echo "5 project: BLOCKED: it needs the install (stage 3)" >> "$TRIAL/stages"; exit 0; }
+          grep -q '^3 install: ok' "$TRIAL/stages" || { echo "5 project: BLOCKED: it needs the install (stage 3)" | tee -a "$TRIAL/stages" >&2; exit 0; }
           cd "$TRIAL/way"
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
           docker cp "$(c ps -q cirak)":/etc/cirak-token/token - | tar -xO > "$TRIAL/token"
@@ -223,12 +223,12 @@ jobs:
             if grep -Eq 'state[^a-z]{1,6}cloned' "$TRIAL/projects.json"; then state=cloned; break; fi
             sleep 3
           done
-          if [ "$state" = cloned ]; then echo "5 project: ok" >> "$TRIAL/stages"; else echo "5 project: BLOCKED: the project is not cloned: $(head -c 300 "$TRIAL/onboard.json" | tr '\n' ' ')" >> "$TRIAL/stages"; fi
+          if [ "$state" = cloned ]; then echo "5 project: ok" >> "$TRIAL/stages"; else echo "5 project: BLOCKED: the project is not cloned: $(head -c 300 "$TRIAL/onboard.json" | tr '\n' ' ')" | tee -a "$TRIAL/stages" >&2; fi
       - name: Stage 6, a workspace that starts
         run: |
           set -eu
           cd "$TRIAL/way"
-          if ! grep -q '^5 project: ok' "$TRIAL/stages"; then echo "6 workspace: BLOCKED: it needs a project (stage 5)" >> "$TRIAL/stages"; exit 0; fi
+          if ! grep -q '^5 project: ok' "$TRIAL/stages"; then echo "6 workspace: BLOCKED: it needs a project (stage 5)" | tee -a "$TRIAL/stages" >&2; exit 0; fi
           pin="$(openssl x509 -in "$TRIAL/bridge-tls.crt" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64)"
           sid="$(cat "$TRIAL/sid")"
           curl -sS -k --pinnedpubkey "sha256//$pin" --resolve cirak.example.com:8443:10.30.0.2 -H "Authorization: Bearer $(cat "$TRIAL/token")" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
@@ -239,32 +239,32 @@ jobs:
             [ -n "$names" ] && { ok=1; break; }
             sleep 3
           done
-          if [ -n "$ok" ]; then echo "6 workspace: ok" >> "$TRIAL/stages"; else echo "6 workspace: BLOCKED: no workspace container on the rootless daemon: $(head -c 300 "$TRIAL/create.out" | tr '\n' ' ')" >> "$TRIAL/stages"; fi
+          if [ -n "$ok" ]; then echo "6 workspace: ok" >> "$TRIAL/stages"; else echo "6 workspace: BLOCKED: no workspace container on the rootless daemon: $(head -c 300 "$TRIAL/create.out" | tr '\n' ' ')" | tee -a "$TRIAL/stages" >&2; fi
       - name: Stage 7, the console stops and starts the workspace (DOCKER-7)
         run: |
           set -eu
           cd "$TRIAL/way"
-          if ! grep -q '^6 workspace: ok' "$TRIAL/stages"; then echo "7 console: BLOCKED: it needs a workspace (stage 6)" >> "$TRIAL/stages"; exit 0; fi
+          if ! grep -q '^6 workspace: ok' "$TRIAL/stages"; then echo "7 console: BLOCKED: it needs a workspace (stage 6)" | tee -a "$TRIAL/stages" >&2; exit 0; fi
           ws="sudo -u cirakws docker -H unix:///run/cirak-ws-sock/docker.sock"
           name="$($ws ps --format '{{.Names}}' | sed -n 's/^\(cirak-ws-ws_[a-z2-7]\{26\}\)$/\1/p' | head -1)"
-          [ -n "$name" ] || { echo "7 console: BLOCKED: no workspace container to stop" >> "$TRIAL/stages"; exit 0; }
+          [ -n "$name" ] || { echo "7 console: BLOCKED: no workspace container to stop" | tee -a "$TRIAL/stages" >&2; exit 0; }
           id="${name#cirak-ws-}"
           base=https://localhost:8444
           post() { curl -sS -o "$TRIAL/ws.$1.out" -w '%{http_code}' --cacert "$TRIAL/console-tls.crt" --resolve localhost:8444:127.0.0.1 -b "$TRIAL/jar" -H "Origin: $base" -H 'Sec-Fetch-Site: same-origin' -H 'X-Cirak-Console-Action: 1' -H 'Content-Type: application/json' -d '{}' "$base/workspaces/$id/$1" || true; }
           up() { $ws ps --format '{{.Names}}' | grep -qx "$name"; }
           stopped="$(post stop)"
           for i in $(seq 1 30); do up || break; sleep 2; done
-          if up; then echo "7 console: BLOCKED: the console's Stop answered $stopped and the workspace is still running: $(head -c 200 "$TRIAL/ws.stop.out" | tr '\n' ' ')" >> "$TRIAL/stages"; exit 0; fi
+          if up; then echo "7 console: BLOCKED: the console's Stop answered $stopped and the workspace is still running: $(head -c 200 "$TRIAL/ws.stop.out" | tr '\n' ' ')" | tee -a "$TRIAL/stages" >&2; exit 0; fi
           started="$(post start)"
           for i in $(seq 1 30); do up && break; sleep 2; done
-          if up; then echo "7 console: ok" >> "$TRIAL/stages"; else echo "7 console: BLOCKED: the console's Start answered $started and the workspace did not run again: $(head -c 200 "$TRIAL/ws.start.out" | tr '\n' ' ')" >> "$TRIAL/stages"; fi
+          if up; then echo "7 console: ok" >> "$TRIAL/stages"; else echo "7 console: BLOCKED: the console's Start answered $started and the workspace did not run again: $(head -c 200 "$TRIAL/ws.start.out" | tr '\n' ' ')" | tee -a "$TRIAL/stages" >&2; fi
       - name: Stage 8, the upgrade of the image with everything kept
         env:
           RUNTIME_IMAGE: ${{ inputs.runtime_image }}
           PARTS_RELEASE: ${{ inputs.parts_tag }}
         run: |
           set -eu
-          grep -q '^3 install: ok' "$TRIAL/stages" || { echo "8 upgrade: BLOCKED: it needs the install (stage 3)" >> "$TRIAL/stages"; exit 0; }
+          grep -q '^3 install: ok' "$TRIAL/stages" || { echo "8 upgrade: BLOCKED: it needs the install (stage 3)" | tee -a "$TRIAL/stages" >&2; exit 0; }
           cd "$TRIAL/way"
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
           sum() { docker cp "$(c ps -q "$1")":"$2" - | tar -xO | sha256sum; }
@@ -280,7 +280,7 @@ jobs:
           # the person's way: ONE command, the script's own `upgrade` (it builds the parts of the new release next to the old, follows them in .env, the template and the configuration, and starts again)
           printf '%s\n' "bash first-install.sh upgrade --image NEW@sha256:..." >> "$TRIAL/hand-upgrade"
           if ! ( set -o pipefail; bash first-install.sh --yes --dir "$TRIAL/way" upgrade --image "$two" --parts-release "$PARTS_RELEASE" 2>&1 | tee "$TRIAL/upgrade-script.log" ); then # the script's own exit code, not tee's (TRIAL-FIX-1)
-            echo "8 upgrade: BLOCKED: the script stopped: $(tail -n 1 "$TRIAL/upgrade-script.log" | head -c 600)" >> "$TRIAL/stages"; exit 0
+            echo "8 upgrade: BLOCKED: the script stopped: $(tail -n 1 "$TRIAL/upgrade-script.log" | head -c 600)" | tee -a "$TRIAL/stages" >&2; exit 0
           fi
           c up -d --wait --wait-timeout 180
           after="$(sum cirak /etc/cirak-token/token)$(cfg)$(sum cirak-console /var/lib/cirak-console/password/password.json 2>/dev/null || true)"
@@ -303,7 +303,7 @@ jobs:
       - name: Stage 9, the script's undo removes what it made and only that
         run: |
           set -eu
-          grep -q '^3 install: ok' "$TRIAL/stages" || { echo "9 undo: BLOCKED: it needs the install (stage 3)" >> "$TRIAL/stages"; exit 0; }
+          grep -q '^3 install: ok' "$TRIAL/stages" || { echo "9 undo: BLOCKED: it needs the install (stage 3)" | tee -a "$TRIAL/stages" >&2; exit 0; }
           cd "$TRIAL/way"
           docker compose -f compose.filtered.yaml -f compose.workspaces.yaml down -v
           bash first-install.sh --yes --dir "$TRIAL/way" undo
@@ -316,6 +316,10 @@ jobs:
           set -eu
           n="$(wc -l < "$TRIAL/hand-install" | tr -d ' ')"
           u="$(wc -l < "$TRIAL/hand-upgrade" | tr -d ' ')"
+          # TRIAL-FIX-2 (#3073): the stages, as they were written, are printed here; a red verdict is told with the numbers it looked at
+          echo "== the stages file =="
+          cat "$TRIAL/stages"
+          echo "== stages that are ok: $(grep -c ': ok' "$TRIAL/stages") of 9; blocked: $(grep -c 'BLOCKED' "$TRIAL/stages"); commands by hand: $n to install, $u to upgrade =="
           {
             echo "### First install trial"
             echo
@@ -328,7 +332,7 @@ jobs:
             echo
             echo "and **$u** to upgrade:"
             sed 's/^/- /' "$TRIAL/hand-upgrade"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
           if grep -q 'BLOCKED' "$TRIAL/stages"; then echo "a stage is blocked" >&2; exit 1; fi
           [ "$(grep -c ': ok' "$TRIAL/stages")" = 9 ] || { echo "not every stage ran" >&2; exit 1; }
           if [ "$n" -gt 3 ] || [ "$u" -gt 3 ]; then echo "more than three commands by hand: $n to install, $u to upgrade" >&2; exit 1; fi
