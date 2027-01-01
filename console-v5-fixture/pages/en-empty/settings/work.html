@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>How long agents work - Cirak</title>
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="topbar"><div class="wrap bar">
+<a class="brand" href="/" aria-label="Cirak, home">cirak</a>
+<nav aria-label="Main"><ul>
+<li><a href="/"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/></svg></span><span class="nav-name">Home</span></a></li>
+<li><a href="/projects"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/></svg></span><span class="nav-name">Projects</span></a></li>
+<li><a href="/history"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/></svg></span><span class="nav-name">History</span></a></li>
+<li><a href="/settings" aria-current="page"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Settings</span></a></li>
+</ul></nav>
+<a class="who" href="/account" aria-label="Your account, alice"><span class="who-name">alice</span><span class="who-sq" aria-hidden="true">A</span></a>
+</div></header>
+<div class="sframe"><nav class="snav" aria-label="Settings"><div role="group" aria-label="This Cirak"><p class="snav-h" aria-hidden="true">This Cirak</p>
+<a href="/signin">Signing in</a>
+<a href="/health">Health and version</a>
+</div>
+</nav><div class="sbody">
+<main id="content" tabindex="-1" class="wrap">
+<section aria-labelledby="h-main" class="cards">
+<p class="back"><a href="/settings">Settings</a></p>
+<h1 id="h-main">How long agents work</h1>
+<p class="label">The most steps and the most hours an agent may work in one run. A run that reaches one stops and keeps its work; send another prompt to go on.</p>
+<h2>In force for every project that has no value of its own</h2>
+<ul class="srows" id="wl-now">
+<li><div class="srow"><span class="sname">Steps</span><span class="sval">300 steps<span class="label"> · set here</span></span></div></li>
+<li><div class="srow"><span class="sname">Hours</span><span class="sval">3 hours<span class="label"> · set here</span></span></div></li>
+</ul>
+<div class="card">
+<form id="wl-form" class="pform" action="/work-limits" method="post" data-saving="Saving..." data-saved="Saved. It counts from the next run." data-bad="Whole numbers or empty only. Nothing was saved." data-refused="Refused: every value is a whole number up to its ceiling." data-down="The console cannot reach the Bridge." data-none="Nothing was saved.">
+<fieldset>
+<legend>Change it for the whole Cirak</legend>
+<div class="field"><label for="wl-steps">Steps</label><input id="wl-steps" name="steps" type="number" inputmode="numeric" min="0" max="1000" step="1" value="300" autocomplete="off" class="input" aria-describedby="wl-steps-hint"><p class="label" id="wl-steps-hint">Up to 1000 steps. Empty, or 0: the built-in value, 300 steps.</p></div>
+<div class="field"><label for="wl-hours">Hours</label><input id="wl-hours" name="hours" type="number" inputmode="numeric" min="0" max="24" step="1" value="3" autocomplete="off" class="input" aria-describedby="wl-hours-hint"><p class="label" id="wl-hours-hint">Up to 24 hours. Empty, or 0: the built-in value, 3 hours.</p></div>
+<p><button class="btn btn--primary" type="submit" hidden>Save</button></p>
+</fieldset>
+</form>
+<p class="label" id="wl-result" role="status" aria-live="polite"></p>
+<p class="label">A change counts from the next run of an agent. Nothing is restarted, and a run that is on keeps what it started with.</p>
+<noscript><p class="label">The form needs the page script.</p></noscript>
+</div>
+<h2>Projects with a value of their own</h2>
+<p class="label">No project has a value of its own. A project sets one on its page, under Limits.</p>
+</section>
+</main></div></div>
+<script src="/dashboard-worklimits.js"></script>
+</body>
+</html>

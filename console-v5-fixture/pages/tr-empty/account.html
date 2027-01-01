@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Your account - Cirak</title>
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">İçeriğe geç</a>
+<header class="topbar"><div class="wrap bar">
+<a class="brand" href="/" aria-label="Cirak, ana sayfa">cirak</a>
+<nav aria-label="Ana menü"><ul>
+<li><a href="/"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/></svg></span><span class="nav-name">Ana sayfa</span></a></li>
+<li><a href="/projects"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/></svg></span><span class="nav-name">Projeler</span></a></li>
+<li><a href="/history"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/></svg></span><span class="nav-name">Geçmiş</span></a></li>
+<li><a href="/settings"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Ayarlar</span></a></li>
+</ul></nav>
+<a class="who" href="/account" aria-label="Hesabınız, alice"><span class="who-name">alice</span><span class="who-sq" aria-hidden="true">A</span></a>
+</div></header>
+<div class="sframe"><nav class="snav" aria-label="Ayarlar"><div role="group" aria-label="Bu Cirak"><p class="snav-h" aria-hidden="true">Bu Cirak</p>
+<a href="/signin">Giriş</a>
+<a href="/health">Sağlık ve sürüm</a>
+</div>
+</nav><div class="sbody">
+<main id="content" tabindex="-1" class="wrap account" lang="en">
+<section aria-labelledby="h-main" class="cards">
+<div class="agent-top"><p class="back"><a href="/">Back to home</a></p>
+<header class="agent-head"><span class="who-sq who-big" aria-hidden="true">A</span><div><h1 id="h-main" class="agent-big">alice</h1><p class="agent-line">Owner of this Cirak</p></div></header></div>
+<ul class="srows facts"><li><div class="srow"><span class="sname">Signed in as</span><span class="sval">alice</span></div></li>
+<li><div class="srow"><span class="sname">Through</span><span class="sval">Your proxy</span></div></li>
+<li><div class="srow"><span class="sname">You may</span><span class="sval">See and change everything</span></div></li>
+</ul>
+<section class="account-look" aria-labelledby="h-look"><h2 id="h-look" class="home-h">Görünüm</h2>
+<details class="theme-row"><summary class="srow"><span class="sname">Renkler</span><span class="sval" id="theme-now">Follows your device</span></summary>
+<p class="snote theme-pick" id="theme-pick" hidden><button class="btn" type="button" id="theme-sys">Follows your device</button> <button class="btn" type="button" id="theme-light">Light</button> <button class="btn" type="button" id="theme-dark">Dark</button></p></details></section>
+<section class="account-lang" aria-labelledby="h-lang" lang="tr"><h2 id="h-lang" class="home-h">Dil ve saat</h2><p class="label">Konsolun dili. Seçiminiz bu tarayıcıda kalır.</p>
+<form method="post" action="/account/language"><p class="need-acts"><button class="btn" type="submit" name="lang" value="en" lang="en">English</button> <button class="btn btn--primary" type="submit" name="lang" value="tr" lang="tr" aria-current="true">Türkçe</button> <button class="btn" type="submit" name="lang" value="auto">Tarayıcımın dilini kullan</button></p></form>
+<p class="label">Saatler cihazınızın saat diliminde gösterilir. Betik çalışmazsa UTC görünür.</p></section>
+<p class="label">Your proxy signs you out.</p>
+</section>
+</main></div></div>
+</body>
+</html>

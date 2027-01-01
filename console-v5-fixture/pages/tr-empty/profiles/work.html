@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Profile work - Cirak</title>
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">İçeriğe geç</a>
+<header class="topbar"><div class="wrap bar">
+<a class="brand" href="/" aria-label="Cirak, ana sayfa">cirak</a>
+<nav aria-label="Ana menü"><ul>
+<li><a href="/"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/></svg></span><span class="nav-name">Ana sayfa</span></a></li>
+<li><a href="/projects"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/></svg></span><span class="nav-name">Projeler</span></a></li>
+<li><a href="/history"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/></svg></span><span class="nav-name">Geçmiş</span></a></li>
+<li><a href="/settings" aria-current="page"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Ayarlar</span></a></li>
+</ul></nav>
+<a class="who" href="/account" aria-label="Hesabınız, alice"><span class="who-name">alice</span><span class="who-sq" aria-hidden="true">A</span></a>
+</div></header>
+<div class="sframe"><nav class="snav" aria-label="Ayarlar"><div role="group" aria-label="Bu Cirak"><p class="snav-h" aria-hidden="true">Bu Cirak</p>
+<a href="/signin">Giriş</a>
+<a href="/health">Sağlık ve sürüm</a>
+</div>
+</nav><div class="sbody">
+<main id="content" tabindex="-1" class="wrap" lang="en">
+<section aria-labelledby="h-main" class="cards">
+<h1 id="h-main">Profile <code>work</code></h1>
+<p class="label"><a href="/profiles">All profiles</a> · version 1</p>
+<div class="card">
+<h2>Settings</h2>
+<form id="pf-fields" data-profile="work" data-version="1" action="/profiles/work" method="post" class="pform">
+<fieldset>
+<legend class="visually-hidden">The settings of this profile</legend>
+<div class="field"><label for="pf-description">Description</label><input id="pf-description" name="description" maxlength="200" value="" autocomplete="off" class="input"><p class="field-hint">A few words on what this profile is for.</p></div>
+<div class="field"><label for="pf-model">Default Claude model</label><input id="pf-model" name="model" maxlength="64" value="" autocomplete="off" spellcheck="false" class="input"><p class="field-hint">The model Claude Code starts with in a new workspace, for example claude-opus-5-5. Empty: its own default.</p></div>
+<div class="field"><label for="pf-git-name">Git user name</label><input id="pf-git-name" name="git_name" maxlength="100" value="" autocomplete="off" class="input"><p class="field-hint">The name on the commits a new workspace makes.</p></div>
+<div class="field"><label for="pf-git-email">Git user email</label><input id="pf-git-email" name="git_email" type="email" maxlength="100" value="" autocomplete="off" spellcheck="false" class="input"><p class="field-hint">The address on those commits.</p></div>
+<p><button class="btn btn--primary" type="submit" id="pf-fields-go" hidden>Save the settings</button></p>
+</fieldset>
+</form>
+</div>
+<div class="card" id="pf-opencode">
+<h2>OpenCode</h2>
+<p class="label">The OpenCode configuration of every new workspace of this profile: provider keys only as references to the secrets below, never a value. A key reference cannot name a secret that holds a harness login (<code>claude_oauth_token</code>, <code>claude_credentials</code>). The rendered file is never shown. A body set or changed after a workspace was created reaches only a new workspace (a restart keeps what the workspace was created with).</p>
+<form id="pf-oc" data-profile="work" data-version="1" action="/profiles/work/opencode" method="post" class="pform">
+<fieldset>
+<legend>Edit the OpenCode body</legend>
+<div class="field"><label for="pf-ocbody">OpenCode body</label><textarea id="pf-ocbody" name="body" rows="16" maxlength="16384" spellcheck="false" autocomplete="off" aria-describedby="pf-ocmsg pf-ochint" class="input">{}</textarea><p class="field-hint" id="pf-ochint">One JSON object of the closed shape. A key is a reference, <code>{"secret":"name"}</code>, never the key itself. An empty field clears the body.</p></div>
+<p class="label" id="pf-ocmsg" aria-live="polite"></p>
+<p><button class="btn btn--primary" type="submit" id="pf-oc-go" hidden>Save the body</button> <button class="btn" type="button" id="pf-occlear" hidden>Clear the body</button></p>
+</fieldset>
+</form>
+
+</div>
+<div class="card" id="pf-connect" data-profile="work">
+<h2>Connections</h2>
+<p class="label">The accounts this profile signs the workspaces in with. Only whether each is there and when it expires is shown, never the secret itself.</p>
+<div class="conn" data-account="claude">
+<p class="conn-head"><strong>Claude</strong> <span class="chip">unavailable</span></p>
+<p class="field-hint">Lets Claude Code in the workspaces run on your plan, with a long-lived token.</p>
+<p class="field-hint">Connect is not available in this version. Paste a token with the form below.</p>
+</div>
+<div class="conn" data-account="claude_login">
+<p class="conn-head"><strong>Claude login</strong> <span class="chip">unavailable</span></p>
+<p class="field-hint">Lets Claude Code in a new workspace start already signed in, with a login file. It reaches new workspaces only.</p>
+<p class="field-hint">Connect is not available in this version. Paste a token with the form below.</p>
+</div>
+<div class="conn" data-account="github">
+<p class="conn-head"><strong>GitHub</strong> <span class="chip">unavailable</span></p>
+<p class="field-hint">Lets the workspaces reach your repositories as you. It is set up beside the token of one repository, never instead of it.</p>
+<p class="field-hint">All my repositories: this connects your whole GitHub account, so the workspaces of this profile can reach every repository you can. Least privilege: no. A fine-grained token of one repository, pasted below, stays the default.</p>
+<p class="field-hint">Connect is not available in this version. Paste a token with the form below.</p>
+</div>
+</div>
+<div class="card" id="pf-providers">
+<h2>OpenCode provider keys</h2>
+<p class="label">One row per provider named in the OpenCode body above, with the secret its key refers to. Only whether the key is there and when it expires is shown, never the key itself.</p>
+<p>The OpenCode body names no provider.</p>
+<form id="pf-addprov" data-profile="work" data-version="1" data-secrets="" action="/profiles/work" method="post" class="pform" hidden>
+<fieldset>
+<legend>Add a provider</legend>
+<div class="field"><label for="pf-apname">Provider</label><select id="pf-apname" name="provider" class="input"><option value="anthropic">Anthropic</option>
+<option value="openai">OpenAI</option>
+<option value="openrouter">OpenRouter</option>
+<option value="google">Google</option>
+<option value="custom">A custom provider</option></select></div>
+<div class="field"><label for="pf-apcustom">Custom provider id</label><input id="pf-apcustom" name="custom" maxlength="24" pattern="[a-z0-9][a-z0-9\-]{0,23}" autocomplete="off" spellcheck="false" class="input"><p class="field-hint">Only for a custom provider: a-z, 0-9 and -.</p></div>
+<div class="field"><label for="pf-apkey">Key</label><input id="pf-apkey" name="key" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" maxlength="1024" required spellcheck="false" class="input"><p class="field-hint">Sent once, in the request body, and cleared from the page. The secret is named <code>provider_key</code> and the provider is added to the body with a reference to it. A secret of that name that the provider does not already use is never replaced here.</p></div>
+<div class="field"><label for="pf-apexp">Remind me on (optional)</label><input id="pf-apexp" name="expires" type="date" class="input"><p class="field-hint">Provider keys do not expire by themselves; the default is none.</p></div>
+<p><button class="btn btn--primary" type="submit" id="pf-ap-go">Add the provider</button></p>
+<p class="label" id="pf-apmsg" aria-live="polite"></p>
+</fieldset>
+</form>
+<p class="label">Where a key is made (an address to type, not a link):</p>
+<ul class="conn-keys">
+<li>Anthropic: <code>console.anthropic.com/settings/keys</code></li>
+<li>OpenAI: <code>platform.openai.com/api-keys</code></li>
+<li>OpenRouter: <code>openrouter.ai/keys</code></li>
+<li>Google: <code>aistudio.google.com/apikey</code></li>
+</ul>
+<p class="label">The key is stored here, written once and never shown again. OpenCode reads it from a file the Bridge makes for each new workspace; keys you change reach new workspaces and, after a restart, running ones.</p>
+</div>
+<div class="card">
+<h2>Secrets</h2>
+<p class="label">A secret is write-only: it is never shown. Only a fingerprint, the time it was set and its expiry are shown.</p>
+<p>No secret is set.</p>
+<form id="pf-secret" data-profile="work" data-secrets="" action="/profiles/work" method="post" class="pform">
+<fieldset>
+<legend>Set or replace a secret</legend>
+<div class="field"><label for="pf-sname">Secret name</label><input id="pf-sname" name="secret" maxlength="32" pattern="[a-z0-9_]{1,32}" required autocomplete="off" spellcheck="false" class="input"><p class="field-hint">a-z, 0-9 and _. A name that is already set is replaced.</p></div>
+<div class="field"><label for="pf-svalue">Value</label><input id="pf-svalue" name="value" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" maxlength="1024" required spellcheck="false" class="input"><p class="field-hint">Sent once and never shown again; this page clears it as soon as you save.</p></div>
+<div class="field"><label for="pf-sexp">Expires (optional)</label><input id="pf-sexp" name="expires" type="date" class="input"><p class="field-hint">The page warns when it is near.</p></div>
+<p><button class="btn btn--primary" type="submit" id="pf-secret-go" hidden>Save the secret</button></p>
+</fieldset>
+</form>
+</div>
+<div class="card">
+<h2>Workspaces</h2>
+<p>No workspace uses this profile.</p>
+</div>
+<p class="label" id="pf-result" role="status" aria-live="polite"></p>
+<noscript><p class="label">The forms need the page script.</p></noscript>
+</section>
+</main></div></div>
+<script src="/dashboard.js"></script>
+<script src="/dashboard-ask.js"></script>
+<script src="/dashboard-profiles.js"></script>
+<script src="/dashboard-connections.js"></script>
+</body>
+</html>

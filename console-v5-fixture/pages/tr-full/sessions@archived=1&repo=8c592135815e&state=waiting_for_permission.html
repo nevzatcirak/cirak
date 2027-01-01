@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sessions - Cirak</title>
+<meta name="description" content="The sessions, executions and audit trail of this Cirak instance.">
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+<script type="application/json" id="i18n-words">{"ago.d":"{0} gün önce","ago.h":"{0} sa önce","ago.min":"{0} dk önce","ago.s":"{0} sn önce","today":"bugün","yesterday":"dün","yourtime":"saatinizle {0} – {1}"}</script>
+</head>
+<body>
+<a class="skip" href="#content">İçeriğe geç</a>
+<header class="topbar"><div class="wrap bar">
+<a class="brand" href="/" aria-label="Cirak, ana sayfa">cirak</a>
+<nav aria-label="Ana menü"><ul>
+<li><a href="/"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/></svg><span class="nav-count">1</span></span><span class="nav-name">Ana sayfa</span><span class="visually-hidden">, 1 iş sizi bekliyor</span></a></li>
+<li><a href="/projects"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/></svg></span><span class="nav-name">Projeler</span></a></li>
+<li><a href="/history" aria-current="page"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/></svg></span><span class="nav-name">Geçmiş</span></a></li>
+<li><a href="/settings"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Ayarlar</span></a></li>
+</ul></nav>
+<a class="who" href="/account" aria-label="Hesabınız, alice"><span class="who-name">alice</span><span class="who-sq" aria-hidden="true">A</span></a>
+</div></header>
+<main id="content" tabindex="-1" class="wrap" lang="en">
+<p class="banner" id="stale" role="status" hidden></p>
+<section aria-labelledby="h-main" class="cards">
+<h1 id="h-main">Sessions</h1>
+<div class="card">
+<div class="toolbar">
+<div class="filters" id="filters" role="search" aria-label="Filter sessions" hidden>
+<label class="visually-hidden" for="f-q">Search sessions</label>
+<input class="input" id="f-q" type="search" maxlength="64" autocomplete="off" placeholder="Search title, path or ID">
+<label class="visually-hidden" for="f-state">State</label>
+<select class="select" id="f-state"><option value="">All states</option><option value="running">Running</option><option value="waiting_for_permission">Waiting for permission</option><option value="waiting_for_input">Waiting for input</option><option value="active">Active</option><option value="idle">Idle</option><option value="unknown">Unknown</option></select>
+<label class="visually-hidden" for="f-harness">Harness</label>
+<select class="select" id="f-harness"><option value="">All harnesses</option><option value="opencode">OpenCode</option><option value="claudecode">Claude Code</option></select>
+</div>
+<a class="btn" href="/sessions?repo=8c592135815e&amp;state=waiting_for_permission">Hide archived</a>
+<a class="btn btn--primary" href="/sessions?archived=1&amp;repo=8c592135815e&amp;state=waiting_for_permission">Refresh</a>
+<span class="label" id="status">1 of 5 sessions, updated <time datetime="2027-01-01T14:00:00Z" title="2027-01-01 14:00:00Z">0 s ago</time></span>
+</div>
+<p class="filter-note" id="filter-note">Filtered: repository work/popper, state Waiting for permission. <a class="btn" href="/sessions?archived=1">Clear filter</a></p>
+<div id="live">
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-agents-cap">
+<table class="sessions agents">
+<caption class="visually-hidden" id="h-agents-cap">Agent workspaces</caption>
+<thead><tr><th scope="col">State</th><th scope="col">Agent</th><th scope="col">Last activity</th></tr></thead>
+<tbody>
+<tr data-harness="claudecode" data-state="waiting_for_permission">
+<td><span class="chip chip--secondary" title="waiting_for_permission">Waiting for permission</span></td>
+<td><span class="badge">Claude Code</span> <span title="/work/popper">popper</span> <span class="chip chip--outline">website</span><br><a href="/session/claudecode/0000b99a-5444-4a71-875d-cba9301bd4a9">Ödeme testlerini tamamla</a></td>
+<td><time datetime="2027-01-01T13:58:00Z" title="2027-01-01 13:58:00Z">2 min ago</time></td>
+</tr>
+</tbody></table></div>
+
+
+</div>
+</div>
+</section>
+
+
+
+
+
+
+
+
+<p class="foot label" id="sessions-foot"><a href="/sessions">All sessions</a> <a href="/executions">Executions</a> <a href="/audit">Audit</a></p>
+</main>
+<script src="/dashboard.js"></script>
+<script src="/dashboard-list.js"></script>
+</body>
+</html>

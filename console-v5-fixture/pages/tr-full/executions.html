@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Executions - Cirak</title>
+<meta name="description" content="The sessions, executions and audit trail of this Cirak instance.">
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+<script type="application/json" id="i18n-words">{"ago.d":"{0} gün önce","ago.h":"{0} sa önce","ago.min":"{0} dk önce","ago.s":"{0} sn önce","today":"bugün","yesterday":"dün","yourtime":"saatinizle {0} – {1}"}</script>
+</head>
+<body>
+<a class="skip" href="#content">İçeriğe geç</a>
+<header class="topbar"><div class="wrap bar">
+<a class="brand" href="/" aria-label="Cirak, ana sayfa">cirak</a>
+<nav aria-label="Ana menü"><ul>
+<li><a href="/"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/></svg><span class="nav-count">1</span></span><span class="nav-name">Ana sayfa</span><span class="visually-hidden">, 1 iş sizi bekliyor</span></a></li>
+<li><a href="/projects"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/></svg></span><span class="nav-name">Projeler</span></a></li>
+<li><a href="/history" aria-current="page"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/></svg></span><span class="nav-name">Geçmiş</span></a></li>
+<li><a href="/settings"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Ayarlar</span></a></li>
+</ul></nav>
+<a class="who" href="/account" aria-label="Hesabınız, alice"><span class="who-name">alice</span><span class="who-sq" aria-hidden="true">A</span></a>
+</div></header>
+<main id="content" tabindex="-1" class="wrap" lang="en">
+<p class="banner" id="stale" role="status" hidden></p>
+
+
+<section aria-labelledby="h-main" class="cards">
+<h1 id="h-main">Executions</h1>
+<div class="card">
+<div class="toolbar">
+<a class="btn" href="/executions?archived=1">Show archived</a>
+<a class="btn btn--primary" href="/executions">Refresh</a>
+<span class="label" id="status">0 executions, updated <time datetime="2027-01-01T14:00:00Z" title="2027-01-01 14:00:00Z">0 s ago</time></span>
+</div>
+<div class="state"><h2>No executions</h2><p>This Bridge process has recorded no execution for a session you may see. A restart empties the list. Executions of archived sessions are shown only when you ask for them.</p><a class="btn" href="/executions?archived=1">Show archived</a></div>
+
+<p class="label">Newest first, at most the newest 200 executions. The list includes sessions beyond the first 200 shown on the Sessions page. A restart of the Bridge empties it (ADR-010). Executions of archived sessions are behind the archived filter.</p>
+</div>
+</section>
+
+
+
+
+
+
+<p class="foot label" id="sessions-foot"><a href="/sessions">All sessions</a> <a href="/executions">Executions</a> <a href="/audit">Audit</a></p>
+</main>
+<script src="/dashboard.js"></script>
+</body>
+</html>

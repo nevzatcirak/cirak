@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Genel bakış - Cirak</title>
+<noscript><meta http-equiv="refresh" content="60"></noscript>
+<meta name="description" content="The sessions, executions and audit trail of this Cirak instance.">
+<link rel="stylesheet" href="/dashboard.css">
+<link rel="stylesheet" href="/dashboard-layout.css">
+<link rel="stylesheet" href="/dashboard-live.css">
+<script src="/theme.js"></script>
+<script type="application/json" id="i18n-words">{"ago.d":"{0} gün önce","ago.h":"{0} sa önce","ago.min":"{0} dk önce","ago.s":"{0} sn önce","today":"bugün","yesterday":"dün","yourtime":"saatinizle {0} – {1}"}</script>
+</head>
+<body>
+<a class="skip" href="#content">İçeriğe geç</a>
+<header class="topbar"><div class="wrap bar">
+<a class="brand" href="/" aria-current="page" aria-label="Cirak, ana sayfa">cirak</a>
+<nav aria-label="Ana menü"><ul>
+<li><a href="/" aria-current="page"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/></svg><span class="nav-count">1</span></span><span class="nav-name">Ana sayfa</span><span class="visually-hidden">, 1 iş sizi bekliyor</span></a></li>
+<li><a href="/projects"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/></svg></span><span class="nav-name">Projeler</span></a></li>
+<li><a href="/history"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/></svg></span><span class="nav-name">Geçmiş</span></a></li>
+<li><a href="/settings"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Ayarlar</span></a></li>
+</ul></nav>
+<a class="who" href="/account" aria-label="Hesabınız, alice"><span class="who-name">alice</span><span class="who-sq" aria-hidden="true">A</span></a>
+</div></header>
+<main id="content" tabindex="-1" class="wrap">
+<p class="banner" id="stale" role="status" hidden></p>
+
+<section aria-labelledby="h-main" class="cards home home--two">
+<h1 id="h-main">Bir iş sizi bekliyor</h1>
+<div class="home-grid home-grid--two">
+<div class="home-main"><ul class="needs" aria-label="Sizi bekleyenler">
+<li class="need"><img class="face" src="/faces/popper.svg" alt="" width="40" height="40"><div class="need-body"><h2 class="need-title">Popper bir izin istiyor</h2><p class="need-sub">Siz yanıtlayana kadar devam etmez.</p><p class="need-acts"><a class="btn btn--primary" href="/session/claudecode/0000b99a-5444-4a71-875d-cba9301bd4a9">Ne istediğine bakın</a></p></div></li>
+</ul></div>
+<div class="home-side"><section aria-labelledby="h-working"><h2 id="h-working" class="home-h">Şu an çalışanlar</h2><ul class="hrows">
+<li><a class="hrow" href="/projects/website/main/kindi"><img class="face" src="/faces/kindi.svg" alt="" width="40" height="40"><span class="hrow-text"><span class="hrow-name">Kindi</span><span class="akind" lang="en">Security</span><span class="hrow-quiet">Giriş sayfasındaki güvenlik açığını kapat</span></span><span class="hrow-when">18 dk</span></a></li>
+<li><a class="hrow" href="/projects/website/main/popper"><img class="face" src="/faces/popper.svg" alt="" width="40" height="40"><span class="hrow-text"><span class="hrow-name">Popper</span><span class="akind" lang="en">Tests</span><span class="hrow-quiet">Ödeme testlerini tamamla</span></span><span class="hrow-when">42 dk</span></a></li>
+<li><a class="hrow" href="/projects/invoices/main/shannon"><img class="face" src="/faces/shannon.svg" alt="" width="40" height="40"><span class="hrow-text"><span class="hrow-name">Shannon</span><span class="akind" lang="en">Data and networks</span><span class="hrow-quiet">Her fatura için e-posta bildirimi</span></span><span class="hrow-when">5 dk</span></a></li>
+</ul></section></div>
+</div>
+
+<section id="live" class="live" aria-labelledby="h-live" hidden><div class="live-bar"><h2 id="h-live" class="home-h">Canlı</h2><div role="group" aria-label="Görünüm"><button class="btn" type="button" id="live-vm" aria-pressed="true">Harita</button> <button class="btn" type="button" id="live-vl" aria-pressed="false">Liste</button></div></div>
+<p id="live-age" class="label" role="status" hidden></p><div class="live-cols"><div id="live-map"><p id="live-more" class="label" role="status" hidden></p><svg id="live-svg" viewBox="-30 -36 420 418" role="group" aria-label="Ajanlarınızın canlı haritası"></svg></div><div><h3 id="live-nowh" class="home-h">Şu an</h3><ul id="live-now" class="hrows"></ul><div id="live-latest"><h3 class="home-h">Son olanlar</h3><ul id="live-feed" class="live-feed"></ul></div></div></div>
+<script type="application/json" id="live-words">{"agent.aria":"{0} için canlı harita","count.last":"Son çalışma: {0}","count.now":"Bu çalışmada: {0}","end.failed":"Başarısız oldu","end.finished":"Bitti","end.interrupted":"Biri durdurdu","end.limit":"Bir sınırda durdu","end.restart":"Yeniden başlatmayla kesildi","end.unknown":"Bitti, nasıl bittiği bilinmiyor","list.all":"Bütün ajanlar","list.now":"Şu an","map.aria":"Ajanlarınızın canlı haritası","map.more":"{0} ajan daha çizilmedi","map.more.line":"{0} ajan daha haritada çizilmedi; hepsini görmek için Liste'yi seçin.","map.work":"çalışıyor","old":"{0} geçerli olan gösteriliyor; son yenileme olmadı","st.command":"Komutlar","st.files":"Dosyalar","st.git":"GitHub","st.helper":"Yardımcılar","st.message":"Siz","st.net":"İnternet","st.test":"Testler","st.think":"Düşünme","state.idle":"Boşta","state.stopped":"Uykuda","state.waiting":"Sizi bekliyor","state.working":"Şimdi çalışıyor","step.command":"komut çalıştırıyor","step.git":"GitHub ile çalışıyor","step.helper":"bir yardımcı başlatıyor","step.message":"mesaj aldı","step.net":"internete bağlanıyor","step.read":"dosyaları okuyor","step.read.n":"{0} dosyasını okuyor","step.test":"testleri çalıştırıyor","step.test.failed":"testler geçmedi","step.think":"düşünüyor","step.write":"dosyaları yazıyor","step.write.n":"{0} dosyasını yazıyor","tests.red":"Testler başarısız oldu ve o zamandan beri geçmedi."}</script></section><section class="home-table" aria-labelledby="h-table"><h2 id="h-table" class="visually-hidden">Tüm ajanlar</h2>
+<nav class="ht-filter" aria-label="Projeler"><a href="/">Tüm ajanlar</a><a href="/?project=invoices" aria-current="page">invoices</a><a href="/?project=mobile">mobile</a><a href="/?project=website">website</a></nav>
+<ul class="hrows ht-rows">
+<li><a class="hrow ht-row" href="/projects/invoices/main/shannon"><img class="face" src="/faces/shannon.svg" alt="" width="40" height="40"><span class="hrow-text"><span class="hrow-name">Shannon</span><span class="ht-kind">Data and networks</span><span class="ht-proj-n" title="invoices">invoices</span></span><span class="ht-job">Her fatura için e-posta bildirimi</span><span class="ht-state ht-working">Çalışıyor</span><time datetime="2027-01-01T13:59:30Z" data-loc="day">Bugün</time></a></li>
+<li><a class="hrow ht-row" href="/projects/invoices/main/harezmi"><img class="face" src="/faces/harezmi.svg" alt="" width="40" height="40"><span class="hrow-text"><span class="hrow-name">Harezmi</span><span class="ht-kind">Algorithms</span><span class="ht-proj-n" title="invoices">invoices</span></span><span class="ht-job">Listeyi tarihe göre sırala</span><span class="ht-state">Bitti</span><time datetime="2026-12-30T11:06:00Z" data-loc="day">30 Ara 2026</time></a></li>
+</ul></section></section>
+
+
+
+
+
+
+
+</main>
+<script src="/dashboard.js"></script>
+<script src="/dashboard-live.js"></script>
+<script src="/dashboard-time.js"></script>
+</body>
+</html>

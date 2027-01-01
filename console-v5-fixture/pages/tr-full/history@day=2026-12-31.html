@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Geçmiş - Cirak</title>
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+<script type="application/json" id="i18n-words">{"ago.d":"{0} gün önce","ago.h":"{0} sa önce","ago.min":"{0} dk önce","ago.s":"{0} sn önce","today":"bugün","yesterday":"dün","yourtime":"saatinizle {0} – {1}"}</script>
+</head>
+<body>
+<a class="skip" href="#content">İçeriğe geç</a>
+<header class="topbar"><div class="wrap bar">
+<a class="brand" href="/" aria-label="Cirak, ana sayfa">cirak</a>
+<nav aria-label="Ana menü"><ul>
+<li><a href="/"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/></svg><span class="nav-count">1</span></span><span class="nav-name">Ana sayfa</span><span class="visually-hidden">, 1 iş sizi bekliyor</span></a></li>
+<li><a href="/projects"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/></svg></span><span class="nav-name">Projeler</span></a></li>
+<li><a href="/history" aria-current="page"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/></svg></span><span class="nav-name">Geçmiş</span></a></li>
+<li><a href="/settings"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Ayarlar</span></a></li>
+</ul></nav>
+<a class="who" href="/account" aria-label="Hesabınız, alice"><span class="who-name">alice</span><span class="who-sq" aria-hidden="true">A</span></a>
+</div></header>
+<div class="aframe"><nav class="anav" aria-label="Ajanlar"><div role="group" aria-label="website"><p class="anav-h" aria-hidden="true">website</p>
+<a href="/projects/website/main/kindi"><img class="face" src="/faces/kindi.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Kindi</span><span class="anav-l">Çalışıyor, 18 dk</span></span></a>
+<a href="/projects/website/main/popper"><img class="face" src="/faces/popper.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Popper</span><span class="anav-l">Sizi bekliyor</span></span></a>
+</div>
+<div role="group" aria-label="invoices"><p class="anav-h" aria-hidden="true">invoices</p>
+<a href="/projects/invoices/main/shannon"><img class="face" src="/faces/shannon.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Shannon</span><span class="anav-l">Çalışıyor, 5 dk</span></span></a>
+<a href="/projects/invoices/main/harezmi"><img class="face" src="/faces/harezmi.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Harezmi</span><span class="anav-l">Listeyi tarihe göre sırala</span></span></a>
+</div>
+<div role="group" aria-label="mobile"><p class="anav-h" aria-hidden="true">mobile</p>
+<a href="/projects/mobile/main/lovelace"><img class="face" src="/faces/lovelace.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Lovelace</span><span class="anav-l">Koyu temayı bütün ekranlara yay</span></span></a>
+</div>
+</nav><div class="abody">
+<main id="content" tabindex="-1" class="wrap">
+<section aria-labelledby="h-main" class="cards hist">
+<div class="hist-top"><h1 id="h-main">Perşembe</h1>
+<p class="hist-days"><a class="btn" href="/history?day=2026-12-30">Çarşamba</a><a class="btn" href="/history">Cuma</a><a class="btn" href="/sessions">Ajanların yaptığı her şey</a></p></div>
+<div class="hist-meta"><p class="label hist-date" data-utc-day="2026-12-31T00:00:00Z" data-date="2026-12-31">2026-12-31, UTC gününe göre</p>
+<details class="hist-pick"><summary>Başka bir gün</summary><form method="get" action="/history"><label for="hday">Gün</label> <input id="hday" class="input" type="date" name="day" value="2026-12-31" min="2026-10-04" max="2027-01-01"> <button class="btn" type="submit">Göster</button></form></details></div>
+<ul class="hlanes" aria-label="Gün, her ajan için bir satır">
+<li class="hlane hlane-axis" aria-hidden="true"><span></span><span><span class="label" data-utc>UTC</span></span><svg class="hlane-ticks"><text x="0.00%" y="70%" data-at="2026-12-31T10:00:00Z">10:00</text><text x="28.57%" y="70%" data-at="2026-12-31T12:00:00Z">12:00</text><text x="57.14%" y="70%" data-at="2026-12-31T14:00:00Z">14:00</text><text x="85.71%" y="70%" data-at="2026-12-31T16:00:00Z">16:00</text><text x="100%" y="70%" text-anchor="end" data-at="2026-12-31T17:00:00Z">17:00</text></svg></li>
+<li class="hlane"><img class="face" src="/faces/shannon.svg" alt="" width="40" height="40"><span class="hlane-who"><span class="sname">Shannon</span><span class="akind" lang="en">Data and networks</span><span class="label">main</span></span><svg class="hlane-bar" role="img" aria-label="Shannon, gün boyunca"><line class="tl-base" x1="0" y1="50%" x2="100%" y2="50%"/><line class="tl-base" x1="0.00%" y1="0" x2="0.00%" y2="100%"/><line class="tl-base" x1="28.57%" y1="0" x2="28.57%" y2="100%"/><line class="tl-base" x1="57.14%" y1="0" x2="57.14%" y2="100%"/><line class="tl-base" x1="85.71%" y1="0" x2="85.71%" y2="100%"/><svg x="0.00%" width="15.48%" height="100%"><rect class="hseg-bg" width="100%" height="100%"/><rect class="ob-running" width="100%" height="100%" rx="4"/><text class="hseg-words" visibility="hidden" x="6" y="50%">Her fatura için e-posta bildirimi</text></svg><svg x="71.43%" width="2.86%" height="100%"><rect class="hseg-bg" width="100%" height="100%"/><rect class="ob-running" width="100%" height="100%" rx="4"/><text class="hseg-words" visibility="hidden" x="6" y="50%">Her fatura için e-posta bildirimi</text></svg><svg x="74.29%" width="0.40%" height="100%"><rect class="hseg-bg" width="100%" height="100%"/><rect class="ob-failed" width="100%" height="100%" rx="4"/></svg></svg></li>
+<li class="hlane"><img class="face" src="/faces/lovelace.svg" alt="" width="40" height="40"><span class="hlane-who"><span class="sname">Lovelace</span><span class="akind" lang="en">Interfaces</span><span class="label">main</span></span><svg class="hlane-bar" role="img" aria-label="Lovelace, gün boyunca"><line class="tl-base" x1="0" y1="50%" x2="100%" y2="50%"/><line class="tl-base" x1="0.00%" y1="0" x2="0.00%" y2="100%"/><line class="tl-base" x1="28.57%" y1="0" x2="28.57%" y2="100%"/><line class="tl-base" x1="57.14%" y1="0" x2="57.14%" y2="100%"/><line class="tl-base" x1="85.71%" y1="0" x2="85.71%" y2="100%"/><svg x="59.52%" width="30.95%" height="100%"><rect class="hseg-bg" width="100%" height="100%"/><rect class="ob-running" width="100%" height="100%" rx="4"/><text class="hseg-words" visibility="hidden" x="6" y="50%">Koyu temayı bütün ekranlara yay</text></svg></svg></li>
+</ul>
+<ol class="hevents" aria-label="Neler oldu">
+<li><time class="hev-when" datetime="2026-12-31T16:20:00Z" data-loc="t">16:20 UTC</time> <a href="/session/claudecode/0000f778-5444-4a71-875d-cba9301bd4a9">Lovelace bitirdi: Koyu temayı bütün ekranlara yay</a></li>
+<li><time class="hev-when" datetime="2026-12-31T15:12:00Z" data-loc="t">15:12 UTC</time> <a href="/session/claudecode/0000d889-5444-4a71-875d-cba9301bd4a9">Shannon başarısız oldu: Her fatura için e-posta bildirimi</a></li>
+<li><time class="hev-when" datetime="2026-12-31T15:00:00Z" data-loc="t">15:00 UTC</time> <a href="/session/claudecode/0000d889-5444-4a71-875d-cba9301bd4a9">Shannon, main içinde başladı: Her fatura için e-posta bildirimi</a></li>
+<li><time class="hev-when" datetime="2026-12-31T14:10:00Z" data-loc="t">14:10 UTC</time> <a href="/session/claudecode/0000f778-5444-4a71-875d-cba9301bd4a9">Lovelace, main içinde başladı: Koyu temayı bütün ekranlara yay</a></li>
+<li><time class="hev-when" datetime="2026-12-31T11:05:00Z" data-loc="t">11:05 UTC</time> <a href="/session/claudecode/0000d889-5444-4a71-875d-cba9301bd4a9">Shannon bitirdi: Her fatura için e-posta bildirimi</a></li>
+<li><time class="hev-when" datetime="2026-12-31T10:00:00Z" data-loc="t">10:00 UTC</time> <a href="/session/claudecode/0000d889-5444-4a71-875d-cba9301bd4a9">Shannon, main içinde başladı: Her fatura için e-posta bildirimi</a></li>
+</ol>
+
+</section>
+</main></div></div>
+<script src="/dashboard-time.js"></script>
+</body>
+</html>

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GitHub - Cirak</title>
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+<script type="application/json" id="pub-words">{"bad_expiry":"Bitiş, bugünden sonra ve bir yıl içinde bir tarih olmalı, YYYY-MM-DD biçiminde.","bad_token":"Bu ayrıntılı izinli (fine-grained) bir anahtar değil ({0} ile başlamalı).","busy":"Bu projenin bir yayınlaması sürüyor. Birazdan yeniden deneyin.","classic_token":"Bu klasik bir anahtar: sahibinin tüm depolarına erişir. Ayrıntılı izinli (fine-grained) bir anahtar oluşturun ve projelerinizi seçin.","keyremoved":"Anahtar kaldırıldı.","keysaved":"Anahtar kaydedildi. Bir daha gösterilmez.","mayoff":"Ajanlar {0} projesini yayınlayamaz.","mayon":"Ajanlar {0} projesini yayınlayabilir.","no_store":"Bu Bridge'in anahtarı saklayacak yeri yok.","noanswer":"Konsol yanıt vermedi. Hiçbir şey değiştirilmedi.","nochange":"Hiçbir şey değiştirilmedi.","not_recorded":"Bridge'in o branch için kaydı yok.","off":"Yayınlama kapalı.","on":"Yayınlama açık.","project_unknown":"Bridge bu projeyi artık tanımıyor.","publish_disabled":"Bu Bridge'de yayınlama açık değil.","refused":"Reddedildi ({0}).","same_user_unstated":"Burada iki ifade de gerekli.","stale":"Bu proje şu an kapalı. Hiçbir şey değiştirilmedi.","store":"Bridge bunu yazamadı. Anahtar dosyasının yerinde bir bağlantı ya da klasör varsa önce onu ana makinede kaldırın.","tick":"Önce iki ifadeyi de işaretleyin. Hiçbir şey değiştirilmedi.","unreach":"Konsol Bridge'e ulaşamıyor.","working":"Çalışıyor...","yesoff":"{0} için verilen evet geri alındı.","yeson":"Ajanlar {0} projesini, herkese açık olsun olmasın, yayınlayabilir."}</script>
+</head>
+<body>
+<a class="skip" href="#content">İçeriğe geç</a>
+<header class="topbar"><div class="wrap bar">
+<a class="brand" href="/" aria-label="Cirak, ana sayfa">cirak</a>
+<nav aria-label="Ana menü"><ul>
+<li><a href="/"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/></svg><span class="nav-count">1</span></span><span class="nav-name">Ana sayfa</span><span class="visually-hidden">, 1 iş sizi bekliyor</span></a></li>
+<li><a href="/projects"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/></svg></span><span class="nav-name">Projeler</span></a></li>
+<li><a href="/history"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/></svg></span><span class="nav-name">Geçmiş</span></a></li>
+<li><a href="/settings" aria-current="page"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Ayarlar</span></a></li>
+</ul></nav>
+<a class="who" href="/account" aria-label="Hesabınız, alice"><span class="who-name">alice</span><span class="who-sq" aria-hidden="true">A</span></a>
+</div></header>
+<div class="sframe"><nav class="snav" aria-label="Ayarlar"><div role="group" aria-label="Bu Cirak"><p class="snav-h" aria-hidden="true">Bu Cirak</p>
+<a href="/signin">Giriş</a>
+<a href="/health">Sağlık ve sürüm</a>
+</div>
+</nav><div class="sbody">
+<main id="content" tabindex="-1" class="wrap">
+<section aria-labelledby="h-main" class="cards">
+<p class="back"><a href="/settings/publishing">GitHub</a></p>
+<h1 id="h-main">Herkese açık depolar</h1>
+<p class="label">Bir branch itildiği anda herkes tarafından okunur. Evet&#39;i yalnızca herkese açık olan ya da özel olduğunu bilmediğiniz bir proje için deyin.</p>
+<ul class="srows" id="pub-yes">
+<li><label class="srow" for="pub-yes-0"><span class="sname">website<span class="sub">Evet, yine de yayınla</span></span><input id="pub-yes-0" type="checkbox" data-pubyes="website" checked></label></li>
+<li><label class="srow" for="pub-yes-1"><span class="sname">invoices<span class="sub">Evet, yine de yayınla</span></span><input id="pub-yes-1" type="checkbox" data-pubyes="invoices" checked></label></li>
+</ul>
+<p class="label" id="pub-result" role="status" aria-live="polite"></p>
+
+</section>
+</main></div></div>
+<script src="/dashboard-publish.js"></script>
+</body>
+</html>

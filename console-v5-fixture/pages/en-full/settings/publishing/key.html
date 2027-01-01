@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GitHub - Cirak</title>
+<link rel="stylesheet" href="/dashboard.css">
+<script src="/theme.js"></script>
+<script type="application/json" id="pub-words">{"bad_expiry":"The expiry must be a date after today and within a year, as YYYY-MM-DD.","bad_token":"That is not a fine-grained token (it starts with {0}).","busy":"A publication of this project is running. Try again in a moment.","classic_token":"That is a classic token: it reaches every repository of its owner. Make a fine-grained token and choose your projects.","keyremoved":"The key is removed.","keysaved":"The key is saved. It is not shown again.","mayoff":"Agents may not publish {0}.","mayon":"Agents may publish {0}.","no_store":"This Bridge has no place to keep the key.","noanswer":"The console did not answer. Nothing was changed.","nochange":"Nothing was changed.","not_recorded":"The Bridge has no record of that branch.","off":"Publishing is off.","on":"Publishing is on.","project_unknown":"The Bridge no longer knows this project.","publish_disabled":"Publishing is not switched on for this Bridge.","refused":"Refused ({0}).","same_user_unstated":"Both statements are needed here.","stale":"This project is off now. Nothing was changed.","store":"The Bridge could not write it. If a link or a folder is where the key's file belongs, remove it on the host first.","tick":"Tick both statements first. Nothing was changed.","unreach":"The console cannot reach the Bridge.","working":"Working...","yesoff":"The yes for {0} is taken back.","yeson":"Agents may publish {0}, public or not."}</script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="topbar"><div class="wrap bar">
+<a class="brand" href="/" aria-label="Cirak, home">cirak</a>
+<nav aria-label="Main"><ul>
+<li><a href="/"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/></svg><span class="nav-count">1</span></span><span class="nav-name">Home</span><span class="visually-hidden">, 1 waits for you</span></a></li>
+<li><a href="/projects"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/></svg></span><span class="nav-name">Projects</span></a></li>
+<li><a href="/history"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/></svg></span><span class="nav-name">History</span></a></li>
+<li><a href="/settings" aria-current="page"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Settings</span></a></li>
+</ul></nav>
+<a class="who" href="/account" aria-label="Your account, alice"><span class="who-name">alice</span><span class="who-sq" aria-hidden="true">A</span></a>
+</div></header>
+<div class="sframe"><nav class="snav" aria-label="Settings"><div role="group" aria-label="This Cirak"><p class="snav-h" aria-hidden="true">This Cirak</p>
+<a href="/signin">Signing in</a>
+<a href="/health">Health and version</a>
+</div>
+</nav><div class="sbody">
+<main id="content" tabindex="-1" class="wrap">
+<section aria-labelledby="h-main" class="cards">
+<p class="back"><a href="/settings/publishing">GitHub</a></p>
+<h1 id="h-main">Replace the publishing key</h1>
+<p class="label">The key you have keeps working until you save.</p>
+<form id="pub-token-form" class="pform" data-next="1" action="/publish/token" method="post">
+<fieldset>
+<div class="field"><label for="pub-token">New key</label><input id="pub-token" name="value" type="password" autocomplete="off" spellcheck="false" class="input"><span class="field-hint">It is never shown again.</span></div>
+<div class="field"><label for="pub-expires">Works until</label><input id="pub-expires" name="expires" type="date" autocomplete="off" class="input"></div>
+<section class="callout"><strong>No key yet?</strong><p class="label">Make a fine-grained token on GitHub. Choose your projects, then Contents and Pull requests: read and write.</p><a href="https://github.com/settings/personal-access-tokens/new" class="lnk" rel="noopener noreferrer">Open GitHub</a></section>
+<p><button class="btn btn--primary" type="submit" id="pub-token-go" hidden>Save</button> <a class="btn" href="/settings/publishing">Cancel</a></p>
+</fieldset>
+</form>
+<p><button class="quiet" type="button" id="pub-token-clear" hidden>Remove this key</button></p>
+<p class="label" id="pub-result" role="status" aria-live="polite"></p>
+<p><a class="btn" id="pub-back" href="/settings/publishing" hidden>Back to GitHub</a></p>
+<noscript><p class="label">Saving needs the page script.</p></noscript>
+
+</section>
+</main></div></div>
+<script src="/dashboard-publish.js"></script>
+</body>
+</html>

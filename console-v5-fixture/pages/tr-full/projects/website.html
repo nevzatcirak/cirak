@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>website - Cirak</title>
+<link rel="stylesheet" href="/dashboard.css">
+<link rel="stylesheet" href="/dashboard-layout.css">
+<script src="/theme.js"></script>
+<script type="application/json" id="i18n-words">{"ago.d":"{0} gün önce","ago.h":"{0} sa önce","ago.min":"{0} dk önce","ago.s":"{0} sn önce","today":"bugün","yesterday":"dün","yourtime":"saatinizle {0} – {1}"}</script>
+</head>
+<body>
+<a class="skip" href="#content">İçeriğe geç</a>
+<header class="topbar"><div class="wrap bar">
+<a class="brand" href="/" aria-label="Cirak, ana sayfa">cirak</a>
+<nav aria-label="Ana menü"><ul>
+<li><a href="/"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/></svg><span class="nav-count">1</span></span><span class="nav-name">Ana sayfa</span><span class="visually-hidden">, 1 iş sizi bekliyor</span></a></li>
+<li><a href="/projects" aria-current="page"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/></svg></span><span class="nav-name">Projeler</span></a></li>
+<li><a href="/history"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/></svg></span><span class="nav-name">Geçmiş</span></a></li>
+<li><a href="/settings"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Ayarlar</span></a></li>
+</ul></nav>
+<a class="who" href="/account" aria-label="Hesabınız, alice"><span class="who-name">alice</span><span class="who-sq" aria-hidden="true">A</span></a>
+</div></header>
+<div class="aframe"><nav class="anav" aria-label="Ajanlar"><div role="group" aria-label="website"><p class="anav-h" aria-hidden="true">website</p>
+<a href="/projects/website/main/kindi"><img class="face" src="/faces/kindi.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Kindi</span><span class="anav-l">Çalışıyor, 18 dk</span></span></a>
+<a href="/projects/website/main/popper"><img class="face" src="/faces/popper.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Popper</span><span class="anav-l">Sizi bekliyor</span></span></a>
+</div>
+<div role="group" aria-label="invoices"><p class="anav-h" aria-hidden="true">invoices</p>
+<a href="/projects/invoices/main/shannon"><img class="face" src="/faces/shannon.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Shannon</span><span class="anav-l">Çalışıyor, 5 dk</span></span></a>
+<a href="/projects/invoices/main/harezmi"><img class="face" src="/faces/harezmi.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Harezmi</span><span class="anav-l">Listeyi tarihe göre sırala</span></span></a>
+</div>
+<div role="group" aria-label="mobile"><p class="anav-h" aria-hidden="true">mobile</p>
+<a href="/projects/mobile/main/lovelace"><img class="face" src="/faces/lovelace.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Lovelace</span><span class="anav-l">Koyu temayı bütün ekranlara yay</span></span></a>
+</div>
+</nav><div class="abody">
+<main id="content" tabindex="-1" class="wrap">
+<section aria-labelledby="h-main" class="cards">
+<p class="back"><a href="/projects">Tüm projeler</a></p>
+<h1 id="h-main">website</h1>
+<p class="label pj-sub">1 çalışma alanı, 2 ajan</p>
+<section class="ws" aria-label="main" id="ws-main">
+<div class="ws-head"><h2>main</h2><span class="label ws-state">Kindi ve Popper şimdi çalışıyor</span><span class="ws-tools"></span></div>
+
+<ul class="arows" aria-label="main ajanları">
+<li><a class="arow arow--on" href="/projects/website/main/kindi"><img class="face" src="/faces/kindi.svg" alt="" width="40" height="40"><span class="atext"><span class="sname">Kindi</span><span class="akind" lang="en">Security</span><span class="label">Giriş sayfasındaki güvenlik açığını kapat</span></span><span class="sval">18 dk</span></a></li>
+<li><a class="arow arow--on" href="/projects/website/main/popper"><img class="face" src="/faces/popper.svg" alt="" width="40" height="40"><span class="atext"><span class="sname">Popper</span><span class="akind" lang="en">Tests</span><span class="label">Ödeme testlerini tamamla</span></span><span class="sval">42 dk</span></a></li>
+</ul>
+
+
+</section>
+<section class="pj-this" aria-labelledby="h-this"><h2 id="h-this">Bu proje</h2>
+<details class="drow pubrow"><summary><span class="sname">Yayımlama</span><span class="sval">Açık</span></summary><div lang="en"><div class="card" id="pub-card">
+<h2>Publishing</h2>
+<p id="pub-state">Publishing is switched on for this project.</p>
+<details class="rest"><summary>How publishing works</summary><p class="label">Publishing lets Chat publish an agent&#39;s branch to the project&#39;s own GitHub repository, as a branch the Bridge names itself (&lt;type&gt;/cirak-&lt;workspace&gt;, as &lt;type&gt;/cirak-&lt;workspace&gt;-&lt;agent&gt; when the workspace has several agents), and open a draft pull request for it when Chat asks; never main, never by force, and the merge stays yours. A pushed branch runs the repository&#39;s CI before a person has read it: a repository whose CI holds secrets needs an environment with required reviewers at GitHub first. A public repository needs its own explicit yes, project by project.</p><p class="label">Forget this branch: the Bridge stops calling the branch its own. The branch on GitHub is not touched; delete it at GitHub yourself if you mean to publish under that name again, or the Bridge refuses the name.</p></details>
+<form id="pub-proj-form" class="pform" data-project="website" data-on="1" action="/projects/website/publish" method="post">
+<fieldset>
+<legend>Publishing is on for this project</legend>
+<p><button class="btn btn--primary" type="submit" id="pub-proj-go" hidden>Switch publishing off for this project</button></p>
+</fieldset>
+</form>
+<h3 id="pub-key-h">The key</h3>
+<p class="label" id="pub-key-state">This project publishes with the common key.</p>
+<form id="pub-key-form" class="pform" data-project="website" action="/projects/website/publish/key" method="post">
+<fieldset>
+<legend>Which key publishes for this project</legend>
+<div class="field"><label><input id="pub-key-common" type="radio" name="pub-key-use" value="common" checked> The common key</label></div>
+<div class="field"><label><input id="pub-key-own" type="radio" name="pub-key-use" value="own"> A key of this project's own</label></div>
+<p class="label">A key of its own is a fine-grained token made for this one project&#39;s repository, and reaches nothing else. The common key stays as it is, and a project that has chosen its own never falls back to it.</p>
+</fieldset>
+<p class="label" id="pub-key-result" role="status" aria-live="polite"></p>
+</form>
+<h3 id="pub-merge-h">Merging pull requests from Chat</h3>
+<p class="label">Merging pull requests from Chat. Off: Chat cannot merge. Ask me each time: when Chat wants to merge, Cirak shows you the request here and you press Merge or Decline.</p>
+<form id="pub-merge-form" class="pform" data-project="website" data-public="1" action="/projects/website/publish" method="post">
+<fieldset>
+<legend>Merging from Chat is off</legend>
+<div class="field"><label><input type="radio" name="pub-merge" value="off" checked> Off</label></div>
+<div class="field"><label><input type="radio" name="pub-merge" value="ask"> Ask me each time</label></div>
+<div class="field"><label for="pub-merge-method">Way of merging</label> <select id="pub-merge-method" class="input"><option value="squash" selected>Squash (one commit)</option><option value="merge">Merge commit</option><option value="rebase">Rebase</option></select></div>
+<p class="label">Before every merge Cirak checks that the pull request is one it opened for this project; that the commit is the one it pushed and the one Chat named; that every check GitHub requires that Cirak can read has passed, and nothing it can read is failing or still running; that it is not a draft; that it changes nothing under .github/ and no CODEOWNERS file; that it goes into the default branch only; and that GitHub itself says it can be merged. If Cirak cannot find out any of this, it does not merge. Your press authorises the merge and skips none of these: they run again.</p>
+<p class="label">What a tricked Chat could do with this on: ask. Nothing is merged without your press. What your press does: puts the agent&#39;s code on your default branch, where it runs in your repository&#39;s workflows with the repository&#39;s secrets, and it is what your next release builds. Read it first.</p>
+<p class="label">What Cirak cannot see: whether your own account may skip the repository&#39;s rules. The token is yours: if your account can bypass the ruleset, a merge that the rules would stop for another person might go through. Take your account out of the ruleset&#39;s exceptions for the default branch, or leave this off.</p>
+<p><button class="btn btn--primary" type="submit" id="pub-merge-go" hidden>Save</button></p>
+</fieldset>
+<p class="label" id="pub-merge-result" role="status" aria-live="polite"></p>
+</form>
+<h3>Last publishes</h3>
+<p class="label">Nothing was published for this project yet.</p>
+<p class="label" id="pub-proj-result" role="status" aria-live="polite"></p>
+</div>
+</div></details>
+<details class="drow limits"><summary><span class="sname">Sınırlar</span><span class="sval">4 GB, 2 çekirdek</span></summary>
+<p class="label">Bu projenin her çalışma alanının sınırları, şu şablonun tavanlarına göre denetlenir: <code>go-worker</code>.</p>
+<ul class="srows" id="pl-limits" aria-label="website sınırları">
+<li><div class="srow"><span class="sname">Bellek</span><span class="sval">4 GB / 8 GB<span class="label"> · şablondan</span></span></div></li>
+<li><div class="srow"><span class="sname">İşlemci</span><span class="sval">2 / 4<span class="label"> · bu proje için ayarlandı</span></span></div></li>
+<li><div class="srow"><span class="sname">Süreç</span><span class="sval">1024 / 4096<span class="label"> · şablondan</span></span></div></li>
+<li><div class="srow"><span class="sname">Disk</span><span class="sval">20 GB / 200 GB<span class="label"> · şablondan</span></span></div></li>
+<li><div class="srow"><span class="sname">Aynı anda ajan</span><span class="sval">0 / 64<span class="label"> · şablondan</span></span></div></li>
+<li><div class="srow"><span class="sname">Çalışma alanı</span><span class="sval">1 / 16<span class="label"> · varsayılan</span></span></div></li>
+</ul>
+<ul class="srows" id="pl-work" aria-label="website içinde ajanlar ne kadar çalışır">
+<li><div class="srow"><span class="sname">Adım</span><span class="sval">300 adım<span class="label"> · ortak değer</span></span></div></li>
+<li><div class="srow"><span class="sname">Saat</span><span class="sval">3 saat<span class="label"> · ortak değer</span></span></div></li>
+</ul>
+<p class="label">Çalışan çalışma alanlarının bellek sınırları toplamda en çok 12288 MiB olabilir (workspace.host_memory_mib).</p>
+<p class="chip chip--wrap">Yükseltilen bir sınır çalışan bir çalışma alanına hemen ulaşır; daha az işlemci ya da süreç de öyle. Düşürülen bellek bekler: çalışma alanı durdurulup yeniden başlatıldığında uygulanır, süren bir çalışmanın altında asla. Aynı anda çalışan ajan sayısı bir sonraki çalışmada, aynı konteynerde sayılır.</p>
+<div class="card">
+<form id="pl-form" data-project="website" action="/projects/website/limits" method="post" class="pform">
+<fieldset>
+<legend>Sınırları değiştirin</legend>
+<p class="label">Şablonun kendi değerini kullanmak için alanı boş bırakın ya da 0 yazın.</p>
+<div class="field"><label for="pl-memory">Bellek (MiB)</label><input id="pl-memory" name="memory_mib" type="number" inputmode="numeric" min="0" step="1" value="" autocomplete="off" class="input"></div>
+<div class="field"><label for="pl-cpus">İşlemci</label><input id="pl-cpus" name="cpus" type="number" inputmode="numeric" min="0" step="1" value="2" autocomplete="off" class="input"></div>
+<div class="field"><label for="pl-pids">Süreç</label><input id="pl-pids" name="pids" type="number" inputmode="numeric" min="0" step="1" value="" autocomplete="off" class="input"></div>
+<div class="field"><label for="pl-disk">Disk (GiB)</label><input id="pl-disk" name="disk_gib" type="number" inputmode="numeric" min="0" step="1" value="" autocomplete="off" class="input"></div>
+<div class="field"><label for="pl-runs">Aynı anda ajan</label><input id="pl-runs" name="max_runs" type="number" inputmode="numeric" min="0" step="1" value="" autocomplete="off" class="input"></div>
+<div class="field"><label for="pl-workspaces">Çalışma alanı</label><input id="pl-workspaces" name="max_workspaces" type="number" inputmode="numeric" min="0" step="1" value="" autocomplete="off" class="input"></div>
+<p><button class="btn btn--primary" type="submit" id="pl-go" hidden>Sınırları kaydet</button></p>
+</fieldset>
+</form>
+<p class="label" id="pl-result" role="status" aria-live="polite"></p>
+<noscript><p class="label">Form için sayfanın betiği gerekir.</p></noscript>
+</div>
+<div class="card">
+<form id="wl-form" data-project="website" action="/projects/website/limits" method="post" class="pform" data-saving="Kaydediliyor..." data-saved="Kaydedildi. Bir sonraki çalıştırmadan itibaren geçerli." data-bad="Yalnızca tam sayı yazın ya da boş bırakın. Hiçbir şey kaydedilmedi." data-refused="Reddedildi: her değer, üst sınırına kadar bir tam sayıdır." data-down="Konsol Bridge&#39;e ulaşamıyor." data-none="Hiçbir şey kaydedilmedi.">
+<fieldset>
+<legend>Ajanlar ne kadar çalışır</legend>
+<p class="label">Ortak değeri kullanmak için bir alanı boş bırakın ya da 0 yazın (Ayarlar, Ajanlar ne kadar çalışır). Değişiklik bir sonraki çalıştırmadan itibaren geçerli olur.</p>
+<input type="hidden" name="memory_mib" value="">
+<input type="hidden" name="cpus" value="2">
+<input type="hidden" name="pids" value="">
+<input type="hidden" name="disk_gib" value="">
+<input type="hidden" name="max_runs" value="">
+<input type="hidden" name="max_workspaces" value="">
+<div class="field"><label for="pl-steps">Adım</label><input id="pl-steps" name="max_steps" type="number" inputmode="numeric" min="0" step="1" value="" autocomplete="off" class="input" aria-describedby="pl-steps-hint"><p class="label" id="pl-steps-hint">Boş: ortak değer (300 adım).</p></div>
+<div class="field"><label for="pl-hours">Saat</label><input id="pl-hours" name="max_hours" type="number" inputmode="numeric" min="0" step="1" value="" autocomplete="off" class="input" aria-describedby="pl-hours-hint"><p class="label" id="pl-hours-hint">Boş: ortak değer (3 saat).</p></div>
+<p><button class="btn btn--primary" type="submit" hidden>Kaydet</button></p>
+</fieldset>
+</form>
+<p class="label" id="wl-result" role="status" aria-live="polite"></p>
+</div>
+</details>
+<p class="label"><a class="lnk lnk--danger" id="pr-link" href="/projects/website/remove" data-sheet="Kapat" data-back="/projects">Bu projeyi kaldır</a></p>
+</section>
+</section>
+</main></div></div>
+<script src="/dashboard-projects.js"></script>
+<script src="/dashboard-publish-key.js"></script>
+<script src="/dashboard-publish.js"></script>
+<script src="/dashboard-merge.js"></script>
+<script src="/dashboard-sheet.js"></script>
+<script src="/dashboard-worklimits.js"></script>
+</body>
+</html>
