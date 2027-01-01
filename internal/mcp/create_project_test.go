@@ -256,7 +256,7 @@ func TestTheCreateSchemaOffersAProjectAndNoPathUrlTemplateOrSecretField(t *testi
 		if _, ok := tool.InputSchema.Properties["project"]; !ok {
 			t.Error("create_session has no project")
 		}
-		want := map[string]bool{"harness": true, "root": true, "project": true, "agent": true, "workspace": true, "subdirectory": true, "title": true, "short_job": true, "idempotency_key": true, "resources": true} // resources: RESOURCES-BY-JOB (D227), four numbers in their bounds; agent: SHARE-1 (ADR-022 A2 3.2, D139); workspace: SPLIT-1 (A2 3.2, D136), a name, never a path
+		want := map[string]bool{"harness": true, "root": true, "project": true, "agent": true, "workspace": true, "subdirectory": true, "title": true, "short_job": true, "idempotency_key": true, "resources": true, "model": true} // resources: RESOURCES-BY-JOB (D227), four numbers in their bounds; agent: SHARE-1 (ADR-022 A2 3.2, D139); workspace: SPLIT-1 (A2 3.2, D136), a name, never a path
 		for k := range tool.InputSchema.Properties {
 			if !want[k] {
 				t.Errorf("create_session has the field %q", k)
