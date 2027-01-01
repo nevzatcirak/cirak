@@ -65,6 +65,8 @@ type Archive struct {
 	LastJob   string    `json:"last_job,omitempty"`  // the agent's last job as Chat gave it, cleaned
 	Branch    string    `json:"branch,omitempty"`    // the agent's branch at the archive, cleaned
 	Published string    `json:"published,omitempty"` // the commit the publication record held for the agent ("" when never)
+	// Kind is not in the record: ListArchives sets it (KindAgent for an entry of a record; the others are found from the folders, kinds.go).
+	Kind string `json:"-"`
 }
 
 type archivesDoc struct {
@@ -107,6 +109,9 @@ func cleanJobText(s string, max int) string {
 
 // valid says an entry has the closed shape (every field), so that nothing read back is trusted as it stands.
 func (a Archive) valid() bool {
+	if a.Kind != "" && a.Kind != KindAgent {
+		return a.validOther()
+	}
 	if !archiveID.MatchString(a.ID) || !archiveStamp.MatchString(a.Stamp) || !receiptHex.MatchString(a.Receipt) || !workspace.ValidID(a.Workspace) || !archiveName.MatchString(a.Name) ||
 		!archiveName.MatchString(a.Project) || !archiveAgent.MatchString(a.Agent) || a.Bytes < 0 || a.Files < 0 || a.At.IsZero() {
 		return false
@@ -130,8 +135,14 @@ func (a Archive) cleaned() Archive {
 
 // Dir is the export's directory: built from the artifact directory, the workspace's id and the entry's stamp (both of closed shape), never from a request.
 func (a Archive) Dir(artifactDir string) string {
+	if a.Kind == KindProject {
+		return filepath.Join(artifactDir, "projects", a.Project, a.Stamp)
+	}
 	return filepath.Join(artifactDir, a.Workspace, a.Stamp)
 }
+
+// validWS says a string is a workspace id (kinds.go does not import the workspace package: a guard names the files that do).
+func validWS(s string) bool { return workspace.ValidID(s) }
 
 // recMu serialises every read-modify-write of a record (an archive being made, a delete by hand, the sweep): the Bridge is the only writer and it is one process.
 var recMu sync.Mutex
@@ -236,6 +247,7 @@ func AppendArchive(artifactDir string, a Archive) (Archive, error) {
 			}
 		}
 	}
+	a.Kind = KindAgent // an entry of a record is an agent's, whatever the caller set
 	a = a.cleaned()
 	if !a.valid() || archiveHas(items, a.ID) {
 		return Archive{}, errArchiveFile
@@ -274,9 +286,14 @@ func ListArchives(artifactDir string) (all []Archive, unreadable int, err error)
 			unreadable++
 			continue
 		}
-		all = append(all, items...)
+		for _, it := range items {
+			it.Kind = KindAgent
+			all = append(all, it)
+		}
+		all = append(all, scanWorkspace(artifactDir, e.Name(), items)...)
 	}
-	sort.Slice(all, func(i, j int) bool { return all[i].At.After(all[j].At) })
+	all = append(all, scanProjects(artifactDir)...)
+	sort.SliceStable(all, func(i, j int) bool { return all[i].At.After(all[j].At) })
 	return all, unreadable, nil
 }
 

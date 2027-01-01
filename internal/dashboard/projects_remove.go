@@ -114,6 +114,7 @@ var removeTemplate = template.Must(template.New("remove").Funcs(langFuncs).Parse
 </form>
 <noscript><p class="label">{{t .Lang "remove.noscript"}}</p></noscript>
 {{end}}<p class="label" id="pr-result" role="status" aria-live="polite" lang="en"></p>
+<p><a id="pr-arch" href="/archived" hidden>{{t .Lang "remove.inarch"}}</a></p>
 <p><a class="btn" id="pr-back" href="/projects" hidden>{{t .Lang "remove.back"}}</a></p>
 {{end}}</section>
 </main>

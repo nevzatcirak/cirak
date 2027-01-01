@@ -1,20 +1,23 @@
 (function () {
   'use strict';
   // Delete one archived export (ARCHIVE-DELETE, D214): the person types the archive's id; the Bridge checks it again.
-  // The choice "Delete by itself" (ARCHIVE-POLICY): one POST of {"keep_days":0|90|365}.
+  // The choice "Delete by itself" (ARCHIVE-POLICY): one POST of {"keep_days":0|90|365,"also":0..3} (also: 1 workspaces, 2 projects).
   var ks = document.getElementById('arc-keep');
   var kb = document.getElementById('arc-keep-save');
   var ko = document.getElementById('arc-keep-out');
+  var kw = document.getElementById('arc-also-ws');
+  var kp = document.getElementById('arc-also-pr');
   if (ks && kb && ko) {
     kb.addEventListener('click', function () {
       var n = ks.value;
       if (n !== '0' && n !== '90' && n !== '365') { return; }
+      var also = (kw && kw.checked ? 1 : 0) + (kp && kp.checked ? 2 : 0);
       kb.disabled = true;
       ko.textContent = 'Saving...';
       fetch('/archived/policy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Cirak-Console-Action': '1' },
-        body: '{"keep_days":' + n + '}',
+        body: '{"keep_days":' + n + ',"also":' + also + '}',
         credentials: 'same-origin',
         redirect: 'error'
       }).then(function (r) {

@@ -38,6 +38,9 @@ type ArchivedRow struct {
 	LastJob   string
 	Branch    string
 	OnGitHub  bool // the commit that was published for the agent was the agent's HEAD at the archive
+	// Kind is "agent" (or ""), "workspace" (removed with its export), "project" (removed with its copy) or "unreadable" (a folder whose manifest cannot be read: named, never sent or deleted).
+	Kind        string
+	WorkspaceID string // of a workspace archive and of an unreadable folder of one
 }
 
 // ArchivedSend is a verified archive ready to be sent, with the one download slot held until Close.
@@ -66,6 +69,8 @@ type ArchivesSource interface {
 	ArchivedDownload(id string) (ArchivedSend, error)
 	// ArchivedPolicy is the days an archive is kept before the Bridge deletes it by itself (0, 90 or 365; 0 is never).
 	ArchivedPolicy() (int, error)
+	// ArchivedAlso is which kinds besides agents "Delete by itself" covers (1 workspaces, 2 projects, 3 both): the person chose them once.
+	ArchivedAlso() (int, error)
 }
 
 type archivedView struct {
@@ -78,14 +83,37 @@ type archivedView struct {
 	One        *archivedRowView
 	Policy     bool // the page shows the "Delete by itself" choice
 	Keep       int
+	AlsoWs     bool // "Delete by itself" also covers workspaces removed with their export
+	AlsoPr     bool // ... and projects removed with their copy
 }
 
 type archivedRowView struct {
 	ID, Href, Name, Project, When, WhenISO, Job, Branch, Size, Where string
+	Kind, KindWord                                                   string // the closed kind and what a person reads for it
+	Agent                                                            bool   // an agent's archive: it has a project, a last job and a branch to show
+	Sendable                                                         bool   // false for a folder that cannot be read: no download, no delete
 }
 
 func archivedViewOf(r ArchivedRow) archivedRowView {
 	v := archivedRowView{ID: r.ID, Href: archivedPrefix + r.ID, Name: displayName(r.Agent), Project: capText(r.Project, 64), Where: capText(r.Workspace, 64), Size: archivedSize(r.Bytes), Job: capText(r.LastJob, 80)}
+	v.Kind, v.KindWord, v.Agent, v.Sendable = "agent", "Agent", true, true
+	switch r.Kind {
+	case "workspace":
+		v.Kind, v.KindWord, v.Agent = "workspace", "Workspace removed with its export", false
+		v.Name, v.Project, v.Where = "A removed workspace", "", capText(r.WorkspaceID, 40)
+	case "project":
+		v.Kind, v.KindWord, v.Agent = "project", "Project removed with its copy", false
+		v.Name, v.Where = capText(r.Project, 64), ""
+	case "unreadable":
+		v.Kind, v.KindWord, v.Agent, v.Sendable = "unreadable", "Folder that cannot be read", false, false
+		v.Name = "A folder that cannot be read"
+		if r.WorkspaceID != "" {
+			v.Where = capText(r.WorkspaceID, 40)
+		} else {
+			v.Where, v.Project = "", ""
+			v.Where = "projects/" + capText(r.Project, 64)
+		}
+	}
 	if !r.At.IsZero() {
 		v.When, v.WhenISO = r.At.UTC().Format("2 Jan 2006, 15:04 UTC"), r.At.UTC().Format(time.RFC3339)
 	}
@@ -116,7 +144,7 @@ func (d *dash) archivedListHandler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		v := archivedView{Title: "Archived agents - Cirak", topBar: d.topBarIn(r.Context(), "", archivedRoute)}
+		v := archivedView{Title: "Archives - Cirak", topBar: d.topBarIn(r.Context(), "", archivedRoute)}
 		status := http.StatusOK
 		rows, bad, err := d.archives.Archived()
 		switch {
@@ -130,14 +158,17 @@ func (d *dash) archivedListHandler() http.Handler {
 			}
 			switch len(rows) {
 			case 0:
-				v.Note = "No agent is archived."
+				v.Note = "Nothing is archived."
 			case 1:
-				v.Summary = "1 agent, " + archivedSize(total) + " on this server."
+				v.Summary = "1 archive, " + archivedSize(total) + " on this server."
 			default:
-				v.Summary = strconv.Itoa(len(rows)) + " agents, " + archivedSize(total) + " on this server."
+				v.Summary = strconv.Itoa(len(rows)) + " archives, " + archivedSize(total) + " on this server."
 			}
 			if days, perr := d.archives.ArchivedPolicy(); perr == nil {
 				v.Policy, v.Keep = true, days
+				if also, aerr := d.archives.ArchivedAlso(); aerr == nil {
+					v.AlsoWs, v.AlsoPr = also&1 != 0, also&2 != 0
+				}
 			}
 			if bad > 0 {
 				v.Unreadable = "A record of archives could not be read, so some archives are not listed."
@@ -181,7 +212,7 @@ func (d *dash) archivedHandler() http.Handler {
 			d.archivedDownload(w, r, row)
 			return
 		}
-		v := archivedView{Title: displayName(row.Agent) + " archived - Cirak", topBar: d.topBarFor(r.Context(), "")}
+		v := archivedView{Title: archivedViewOf(row).Name + " archived - Cirak", topBar: d.topBarFor(r.Context(), "")}
 		one := archivedViewOf(row)
 		v.One = &one
 		archivedWritePage(w, http.StatusOK, archivedOneTemplate, v)
@@ -243,13 +274,14 @@ var archivedListTemplate = template.Must(template.New("archived").Funcs(langFunc
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
 ` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
-<h1 id="h-main">Archived agents</h1>
+<h1 id="h-main">Archives</h1>
 {{if .Note}}<p class="label">{{.Note}}</p>{{end}}{{if .Summary}}<p class="label">{{.Summary}}</p>{{end}}{{if .Unreadable}}<p class="label">{{.Unreadable}}</p>{{end}}
 {{if .Policy}}<h2>Delete by itself</h2>
-<p class="label">The Bridge can delete an archive for you once it is old. You are told on Home a week before.</p>
+<p class="label">The Bridge can delete an archive for you once it is old. You are told on Home a week before. It covers archived agents; the two kinds below only when you tick them.</p>
 <p><select id="arc-keep" aria-label="Delete by itself"><option value="0"{{if eq .Keep 0}} selected{{end}}>Never</option><option value="90"{{if eq .Keep 90}} selected{{end}}>After 90 days</option><option value="365"{{if eq .Keep 365}} selected{{end}}>After a year</option></select> <button class="btn" type="button" id="arc-keep-save">Save</button></p>
+<p><label><input type="checkbox" id="arc-also-ws"{{if .AlsoWs}} checked{{end}}> Also workspaces removed with their export</label><br><label><input type="checkbox" id="arc-also-pr"{{if .AlsoPr}} checked{{end}}> Also projects removed with their copy</label></p>
 <p class="label" id="arc-keep-out" role="status"></p>
-{{end}}<ul class="srows">{{range .Rows}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}<span class="sub">{{.Project}}{{if .Job}}. {{.Job}}{{end}}</span></span><span class="sval"><time datetime="{{.WhenISO}}">{{.When}}</time></span></a></li>
+{{end}}<ul class="srows">{{range .Rows}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}<span class="sub">{{.KindWord}}{{if .Project}}. {{.Project}}{{end}}{{if .Where}}{{if not .Agent}}. {{.Where}}{{end}}{{end}}{{if .Job}}. {{.Job}}{{end}}</span></span><span class="sval"><time datetime="{{.WhenISO}}">{{.When}}</time></span></a></li>
 {{end}}</ul>
 </section>
 </main>` + sideClose + `
@@ -271,26 +303,29 @@ var archivedOneTemplate = template.Must(template.New("archivedone").Funcs(langFu
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
 ` + siteHeader + `<main id="content" tabindex="-1" class="wrap"{{with .ContentEN}} lang="{{.}}"{{end}}>
 <section aria-labelledby="h-main" class="cards">
-<p class="back"><a href="/archived">Archived agents</a></p>
+<p class="back"><a href="/archived">Archives</a></p>
 {{with .One}}<h1 id="h-main">{{.Name}}</h1>
 <ul class="srows facts">
+<li><div class="srow"><span class="sname">What</span><span class="sval">{{.KindWord}}</span></div></li>
 <li><div class="srow"><span class="sname">Archived</span><span class="sval"><time datetime="{{.WhenISO}}">{{.When}}</time></span></div></li>
-<li><div class="srow"><span class="sname">Project</span><span class="sval">{{.Project}}</span></div></li>
+{{if .Agent}}<li><div class="srow"><span class="sname">Project</span><span class="sval">{{.Project}}</span></div></li>
 <li><div class="srow"><span class="sname">Last job</span><span class="sval">{{if .Job}}{{.Job}}{{else}}Not known{{end}}</span></div></li>
 <li><div class="srow"><span class="sname">Branch</span><span class="sval">{{if .Branch}}{{.Branch}}{{else}}Not known{{end}}</span></div></li>
-<li><div class="srow"><span class="sname">Size</span><span class="sval">{{.Size}}</span></div></li>
+{{else}}{{if .Where}}<li><div class="srow"><span class="sname">Where</span><span class="sval">{{.Where}}</span></div></li>
+{{end}}{{end}}{{if .Sendable}}<li><div class="srow"><span class="sname">Size</span><span class="sval">{{.Size}}</span></div></li>
 <li><div class="srow"><span class="sname">Deleted</span><span class="sval">Only by you</span></div></li>
-</ul>
-<p class="label">Its commits, its changes and what it said lie on this server. New files it wrote are in it too, and may hold secrets.</p>
+{{end}}</ul>
+{{if .Sendable}}<p class="label">Its commits, its changes and what it said lie on this server. New files it wrote are in it too, and may hold secrets.</p>
 <p><a class="btn btn--primary" href="{{.Href}}/download">Download its work</a></p>
 <h2>Delete this archive</h2>
 <p class="label">This removes the downloadable copy from this server for good. It cannot be undone. To delete it type its ID, <code>{{.ID}}</code>:</p>
 <p><input type="text" id="arc-delete-id" autocomplete="off" spellcheck="false" maxlength="20" aria-label="The archive ID"></p>
 <p><button class="btn" type="button" id="arc-delete" data-arc="{{.ID}}" disabled>Delete archive</button></p>
 <p class="label" id="arc-delete-out" role="status"></p>
-{{end}}</section>
+{{else}}<p class="label">The manifest of this folder cannot be read, so it is named here and nothing more: it cannot be downloaded or deleted from the console. The folder is on this server, under the archive directory.</p>
+{{end}}{{end}}</section>
 </main>
-{{if .One}}<script src="/` + scriptArchived + `"></script>
-{{end}}</body>
+{{if .One}}{{if .One.Sendable}}<script src="/` + scriptArchived + `"></script>
+{{end}}{{end}}</body>
 </html>
 `))

@@ -26,7 +26,7 @@ type archivesReader struct {
 }
 
 func archivedRowOf(a archives.Archive) dashboard.ArchivedRow {
-	return dashboard.ArchivedRow{ID: a.ID, Project: a.Project, Workspace: a.Name, Agent: a.Agent, At: a.At, Bytes: a.Bytes, Files: a.Files, LastJob: a.LastJob, Branch: a.Branch, OnGitHub: a.Published != ""}
+	return dashboard.ArchivedRow{Kind: a.Kind, WorkspaceID: a.Workspace, ID: a.ID, Project: a.Project, Workspace: a.Name, Agent: a.Agent, At: a.At, Bytes: a.Bytes, Files: a.Files, LastJob: a.LastJob, Branch: a.Branch, OnGitHub: a.Published != ""}
 }
 
 func (r archivesReader) Archived() ([]dashboard.ArchivedRow, int, error) {
@@ -42,6 +42,11 @@ func (r archivesReader) Archived() ([]dashboard.ArchivedRow, int, error) {
 }
 
 func (r archivesReader) ArchivedPolicy() (int, error) { return archives.ReadPolicy(r.dir) }
+
+func (r archivesReader) ArchivedAlso() (int, error) {
+	_, also, err := archives.ReadPolicyFull(r.dir)
+	return also, err
+}
 
 func (r archivesReader) ArchivedOne(id string) (dashboard.ArchivedRow, bool) {
 	a, ok := archives.FindArchive(r.dir, id)
