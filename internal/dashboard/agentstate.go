@@ -87,11 +87,11 @@ func stateOfAgent(l i18n.Lang, a ProjectAgentRow, ws ProjectWorkspaceRow, waits 
 
 // stateOfSession is the adapter of an OpenCode session row: the closed session state words are mapped here and nowhere else.
 func stateOfSession(l i18n.Lang, r sessionRow, lastAnswer time.Time, now time.Time) AgentState {
-	in := AgentStateIn{EverWorked: true, LastRun: lastAnswer}
+	in := AgentStateIn{EverWorked: true, LastRun: lastAnswer, LastAnswer: lastAnswer}
 	switch r.State {
 	case "waiting_for_permission", "waiting_for_input":
 		in.Waiting = !r.Archived
-	case "running":
+	case "running", "active": // "active": a session of Claude Code that is in use now (in a terminal)
 		in.Running = true
 	case "failed":
 		in.Failed = true

@@ -21,9 +21,9 @@
   function on(a) { return a.state === 'working' || a.waiting; }
   function pt(r, d) { return [180 + r * SIN(d * PI / 180), 172 - r * COS(d * PI / 180)]; }
   function who(a) { return a.agent.charAt(0).toUpperCase() + a.agent.slice(1); }
-  function sw(s) {
-    var k = s.kind === 'test' && s.failed ? 'test.failed' : s.kind;
-    return s.name && (k === 'read' || k === 'write') ? t('step.' + k + '.n', s.name) : t('step.' + k);
+  function sw(s, past) {
+    var k = s.kind === 'test' && s.failed ? 'test.failed' : s.kind, p = past ? 'past.' : 'step.';
+    return s.name && (k === 'read' || k === 'write') ? t(p + k + '.n', s.name) : t(p + k);
   }
   function step(a) { return a.current ? sw(a.current) : ''; }
   function said(a) {
@@ -144,43 +144,6 @@
       if (cur !== r.li) { ul.insertBefore(r.li, cur || null); }
     });
   }
-  var NR = {}, FR = {};
-  function akey(a) { return a.project + '/' + a.workspace + '/' + a.agent; }
-  function makeRow() {
-    var r = { li: D.el('li'), l: D.el('a', '', 'hrow'), tx: D.el('span', '', 'hrow-text'), nm: D.el('span', '', 'hrow-name'), jb: D.el('span', '', 'label'), st: D.el('span', '', 'label'), tm: D.el('span', '', 'hrow-meta'), md: D.el('span', '', 'label'), tl: D.el('span', '', 'label'), f: null, fk: '' };
-    r.tm.appendChild(r.md); r.tm.appendChild(r.tl);
-    r.tx.appendChild(r.nm); r.tx.appendChild(r.jb); r.tx.appendChild(r.st); r.l.appendChild(r.tx); r.l.appendChild(r.tm); r.li.appendChild(r.l);
-    return r;
-  }
-  function fillRow(r, a) {
-    setAttr(r.l, 'href', a.href);
-    var fk = a.face ? 'i' + a.face : 'l' + (a.letter || '?');
-    if (r.fk !== fk) {
-      if (r.f) { r.l.removeChild(r.f); }
-      if (a.face) { r.f = D.el('img', '', 'face'); r.f.setAttribute('src', a.face); r.f.setAttribute('alt', ''); r.f.setAttribute('width', '40'); r.f.setAttribute('height', '40'); }
-      else { r.f = D.el('span', a.letter || '?', 'face face--letter'); }
-      r.l.insertBefore(r.f, r.l.firstChild); r.fk = fk;
-    }
-    setText(r.nm, who(a)); setText(r.jb, a.project + (a.short_job ? ' / ' + a.short_job : ''));
-    setText(r.st, said(a) + (a.since && a.state === 'working' ? ' \u00b7 ' + D.rel(a.since) : '')); setCls(r.st, a.waiting ? 'chip chip--warn' : 'label');
-    var tl = a.tool === 'claudecode' ? 'Claude Code' : a.tool || '';
-    setText(r.md, a.model || ''); setText(r.tl, tl); r.tm.hidden = !(tl || a.model);
-  }
-  function makeStep() {
-    var r = { li: D.el('li'), tm: D.el('time', '', 'label'), sp: D.el('span', '', '') };
-    r.li.appendChild(r.tm); r.li.appendChild(r.sp); return r;
-  }
-  function lists() {
-    var all = mode === 'list' || !A.some(on), rows = A.filter(function (a) { return all || on(a); }), ev = [];
-    keep(g('live-now'), NR, rows, akey, makeRow, fillRow);
-    setText(g('live-nowh'), all ? t('list.all') : t('list.now'));
-    A.forEach(function (a) { a.steps.forEach(function (s) { ev.push({ a: a, s: s }); }); });
-    ev.sort(function (x, y) { return y.s.at < x.s.at ? -1 : y.s.at > x.s.at ? 1 : 0; });
-    keep(g('live-feed'), FR, ev.slice(0, 9), function (e) { return akey(e.a) + '|' + e.s.at + '|' + e.s.kind + '|' + (e.s.name || ''); }, makeStep, function (r, e) {
-      setCls(r.li, e.s.failed ? 'live-bad' : ''); setText(r.tm, D.rel(e.s.at)); setText(r.sp, ' ' + who(e.a) + ' ' + sw(e.s));
-    });
-    g('live-latest').hidden = !ev.length;
-  }
   function fits(c, p) { return c <= 6 || c * 36 <= 360 - 10 * p; }
   function pick() {
     var ps = [], show = [];
@@ -198,21 +161,23 @@
   }
   function render(m) {
     A = (m && m.agents) || []; extra = (m && m.more) || 0; lastOk = Date.now();
-    root.hidden = !A.length; var ow = g('h-working'); if (ow && ow.parentNode) { ow.parentNode.hidden = !!A.length; }
+    root.hidden = !A.length;
     if (!A.length) { return; }
-    var map = mode === 'map' && A.some(on), show = pick();
+    var map = wide() || mode === 'map', show = pick(), hm = g('hm');
+    if (hm) { hm.setAttribute('data-mode', map ? 'map' : 'list'); }
     svg.setAttribute('display', map ? 'inline' : 'none'); g('live-map').hidden = !map;
-    g('live-vm').setAttribute('aria-pressed', mode === 'map' ? 'true' : 'false'); g('live-vl').setAttribute('aria-pressed', mode === 'list' ? 'true' : 'false');
+    g('live-vm').setAttribute('aria-pressed', map ? 'true' : 'false'); g('live-vl').setAttribute('aria-pressed', map ? 'false' : 'true');
     var k = show.map(function (a) { return a.project + '/' + a.workspace + '/' + a.agent + (a.face || a.letter); }).join('|');
     if (k !== key) { key = k; recs = show.map(function (a) { return { a: a }; }); build(); }
     else { show.forEach(function (a, i) { recs[i].a = a; }); }
-    paint(); lists(); g('live-age').hidden = true;
+    paint(); g('live-age').hidden = true;
     if (!still) { if (!raf && !doc.hidden) { raf = window.requestAnimationFrame(loop); } } else { frame(0); }
     if (cur !== busy()) { go(); }
   }
   function setMode(m) { mode = m; try { window.localStorage.setItem(VK, m); } catch (x) { mode = m; } render({ agents: A, more: extra }); }
   g('live-vm').addEventListener('click', function () { setMode('map'); });
   g('live-vl').addEventListener('click', function () { setMode('list'); });
+  function wide() { return !!(window.matchMedia && window.matchMedia('(min-width:1024px)').matches); }
   function age() {
     var s = (Date.now() - lastOk) / 1000, e = g('live-age');
     if (s > 12) { e.textContent = t('old', D.rel(new Date(lastOk).toISOString())); e.hidden = false; }

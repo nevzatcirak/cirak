@@ -69,7 +69,7 @@
       r.red.setAttribute('visibility', r.k === 'test' && a.tests_failed ? 'visible' : 'hidden');
     });
     L.keep(g('al-feed'), FR, a.steps.slice(0, 9), function (s) { return s.at + '|' + s.kind + '|' + (s.name || ''); }, makeStep, function (r, s) {
-      r.li.className = s.failed ? 'live-bad' : ''; r.tm.textContent = D.rel(s.at); r.sp.textContent = ' ' + L.sw(s);
+      r.li.className = s.failed ? 'live-bad' : ''; r.tm.textContent = D.rel(s.at); r.sp.textContent = ' ' + L.sw(s, true);
     });
   }
   function frame(now) {

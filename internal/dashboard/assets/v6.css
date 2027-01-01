@@ -99,7 +99,6 @@ body:has(.home) .topbar .wrap, .topbar .wrap { padding-block: 0; }
 .v6 .hm .live[hidden] { display: none; }
 .v6 .hm .live h2 { margin-bottom: 6px; }
 .v6 .hm .live svg { max-width: 440px; }
-.v6 .hm .live-bar, .v6 .hm #live-map ~ div, .v6 .hm .live-cols > div:not(#live-map) { display: none; }
 .v6 .hm .row { grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1.45fr) 56px; }
 .v6 .row .w { display: block; min-width: 0; }
 .v6 .hm .hrow-none { color: var(--soft); padding: 14px 0; }
@@ -130,7 +129,6 @@ body:has(.home) .topbar .wrap, .topbar .wrap { padding-block: 0; }
 .v6 .hsleep > summary::-webkit-details-marker { display: none; }
 .v6 .hsleep .hs-hide, .v6 .hsleep[open] .hs-show { display: none; }
 .v6 .hsleep[open] .hs-hide { display: inline; }
-.v6 .hm .live-bar, .v6 .hm .live-cols > div:not(#live-map) { display: none; }
 @media (max-width: 1023px) { .v6 .wait { margin-top: 20px; } }
 
 /* ---- Pages not redrawn yet: what they used of look.css (D254), unchanged. Delete a rule with the page that stops using it. ---- */
@@ -155,11 +153,6 @@ main h2, .agent-h, .home-h { border: 0; padding: 0; }
 
 /* the live map */
 .live { margin-top: 36px; border: 0; padding: 0; }
-.live-bar { margin-bottom: var(--space-3); }
-.live-bar [role="group"] { display: inline-flex; padding: 4px; border-radius: 12px; background: var(--surface-low); }
-.live-bar .btn { min-height: 40px; border: 0; border-radius: 9px; background: none; color: var(--text-muted); margin: 0; padding: 0 var(--space-4); }
-.live-bar .btn[aria-pressed="true"] { background: var(--bg); color: var(--text); }
-#live-map:not([hidden]) ~ div #live-now, #live-map:not([hidden]) ~ div #live-nowh { display: none; }
 #live-feed, #al-feed { list-style: none; margin: var(--space-2) 0 0; padding: 0; }
 #live-feed li, #al-feed li { display: flex; flex-direction: row-reverse; justify-content: space-between; gap: var(--space-3); padding: 10px 0; border-bottom: 1px solid var(--hairline); }
 #live-feed li:nth-child(n+6), #al-feed li:nth-child(n+6) { display: none; }

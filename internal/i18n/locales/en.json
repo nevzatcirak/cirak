@@ -1035,5 +1035,17 @@
  },
  "v6.show": "Show",
  "v6.hide": "Hide",
- "v6.empty": "No agent yet. Start one from Chat."
+ "v6.empty": "No agent yet. Start one from Chat.",
+ "live.past.think": "thought",
+ "live.past.read": "read files",
+ "live.past.read.n": "read {0}",
+ "live.past.write": "wrote files",
+ "live.past.write.n": "wrote {0}",
+ "live.past.command": "ran a command",
+ "live.past.test": "ran tests",
+ "live.past.test.failed": "tests failed",
+ "live.past.net": "used the internet",
+ "live.past.git": "worked with GitHub",
+ "live.past.helper": "started a helper",
+ "live.past.message": "got a message"
 }

@@ -124,14 +124,6 @@ func TestAProjectNameIsWholeOrCutAtItsEndAndFitsItsArc(t *testing.T) {
 	}
 }
 
-// 3: while the live section stands, the old list of who works is not shown; with nobody in the answer it is (and without the script it is, as today)
-func TestTheOldListOfWhoWorksIsHiddenWhileTheLiveSectionStands(t *testing.T) {
-	r := runLive(t, map[string]any{"steps": []any{map[string]any{}, map[string]any{"render": liveModel(mapAgent("api", "hopper", "working", mapLiveRead))}, map[string]any{"render": liveModel()}}})
-	if r[0].OldHidden || !r[1].OldHidden || r[2].OldHidden {
-		t.Errorf("old list hidden at the load %v, with agents %v, with none %v", r[0].OldHidden, r[1].OldHidden, r[2].OldHidden)
-	}
-}
-
 // 4: the geometry of the prototype: faces at 114 (103 in the lower part), arcs at 174, names 14.5, jobs 13.5, the middle says only the count and the word
 func TestTheMapKeepsTheGeometryAndTheTextSizesOfThePrototype(t *testing.T) {
 	m := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(workers(8, 4, "p")...)}}})[0]

@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"github.com/nevzatcirak/cirak/internal/i18n"
 	"net/http"
 	"sort"
 	"time"
@@ -44,23 +45,25 @@ type liveEnd struct {
 }
 
 type liveAgent struct {
-	Project   string         `json:"project"`
-	Workspace string         `json:"workspace"`
-	Agent     string         `json:"agent"`
-	State     string         `json:"state"` // working, idle or stopped
-	ShortJob  string         `json:"short_job,omitempty"`
-	Href      string         `json:"href"`              // the agent's own page (LIVE-2: every face on the map is a link to it)
-	Face      string         `json:"face,omitempty"`    // the agent's face, or its Letter when it has none (the same rule as Home's)
-	Letter    string         `json:"letter,omitempty"`  //
-	Waiting   bool           `json:"waiting,omitempty"` // its session asks for a permission or an answer of the person (the two states Home calls "waits for you")
-	Tool      string         `json:"tool"`
-	Model     string         `json:"model,omitempty"`
-	Machine   string         `json:"machine,omitempty"`
-	Current   *liveStep      `json:"current,omitempty"`
-	Since     string         `json:"since,omitempty"`
-	Counts    map[string]int `json:"counts"`
-	Steps     []liveStep     `json:"steps"`
-	End       *liveEnd       `json:"end,omitempty"`
+	Project   string `json:"project"`
+	Workspace string `json:"workspace"`
+	Agent     string `json:"agent"`
+	State     string `json:"state"` // working, idle or stopped
+	ShortJob  string `json:"short_job,omitempty"`
+	Href      string `json:"href"`              // the agent's own page (LIVE-2: every face on the map is a link to it)
+	Face      string `json:"face,omitempty"`    // the agent's face, or its Letter when it has none (the same rule as Home's)
+	Letter    string `json:"letter,omitempty"`  //
+	Waiting   bool   `json:"waiting,omitempty"` // its session asks for a permission or an answer of the person (the two states Home calls "waits for you")
+	// Kind (V6-1, D265) is the one state of the agent, from agentStateOf: waits, works, finished, sleeps or unknown. State stays as it was for the scripts that read it.
+	Kind    string         `json:"kind"`
+	Tool    string         `json:"tool"`
+	Model   string         `json:"model,omitempty"`
+	Machine string         `json:"machine,omitempty"`
+	Current *liveStep      `json:"current,omitempty"`
+	Since   string         `json:"since,omitempty"`
+	Counts  map[string]int `json:"counts"`
+	Steps   []liveStep     `json:"steps"`
+	End     *liveEnd       `json:"end,omitempty"`
 	// TestsFailed (LIVE-3, #3003 item 2): the newest test step failed, so the tests station of the agent's own map keeps a red ring until tests pass; absent otherwise.
 	TestsFailed bool `json:"tests_failed,omitempty"`
 	last        time.Time
@@ -145,6 +148,7 @@ func (d *dash) buildLive(ctx context.Context) ([]byte, error) {
 func (d *dash) liveAgentOf(ctx context.Context, project string, ws ProjectWorkspaceRow, a ProjectAgentRow) liveAgent {
 	v := liveAgent{Project: project, Workspace: ws.Name, Agent: a.Name, Href: agentHref(project, ws.Name, a.Name), Tool: "claudecode", Machine: d.liveMachine, Counts: map[string]int{}, Steps: []liveStep{}, last: a.LastRun, working: a.Running}
 	v.Face, v.Letter = agentFace(a.Name)
+	v.Kind = string(stateOfAgent(langFrom(ctx), a, ws, false, d.now()).Kind)
 	switch {
 	case a.Running:
 		v.State = "working"
@@ -278,7 +282,8 @@ func (d *dash) openCodeRows(rows []Session) []liveAgent {
 			name = "OpenCode"
 		}
 		v := liveAgent{Project: "OpenCode", Agent: name, Href: href, Letter: "OC", Tool: liveToolOpenCode, Machine: d.liveMachine, Model: snap.Model, Counts: map[string]int{}, Steps: []liveStep{}, last: r.LastActivity}
-		v.Waiting = waitsForAPerson(r.State, r.Archived) // the one rule of "waits for you" (Home's, and the Claude Code rows'): a permission and a question both
+		v.Waiting = waitsForAPerson(r.State, r.Archived)                                                                 // the one rule of "waits for you" (Home's, and the Claude Code rows'): a permission and a question both
+		v.Kind = string(stateOfSession(i18n.EN, sessionRow{State: r.State, Archived: r.Archived}, v.last, d.now()).Kind) // the kind is a closed word: the language does not matter
 		switch r.State {
 		case "running", "waiting_for_permission": // a run that waits for a permission works and waits
 			v.State, v.working = "working", true

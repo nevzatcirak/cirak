@@ -571,10 +571,12 @@ func agentJob(a ProjectAgentRow) string {
 // had a job: no title, no first request, no run), Stopped (its workspace is stopped; with the reason when the idle rule stopped it), else Finished (it ran and nothing runs or waits).
 // The sleep of a workspace is not a word of the list.
 func agentStateWord(l i18n.Lang, a ProjectAgentRow, ws ProjectWorkspaceRow, waits bool) string {
+	// V6-1 (D265): the state is decided by agentStateOf and nowhere else; the words here are those of the pages that are not redrawn yet (the Projects pages).
+	st := stateOfAgent(l, a, ws, waits, time.Time{})
 	switch {
-	case waits || a.Waiting:
+	case st.Kind == StateWaits:
 		return l.T("state.waiting")
-	case a.Running:
+	case st.Kind == StateWorks:
 		return l.T("state.working")
 	case a.Title == "" && a.FirstRequest == "" && a.LastRun.IsZero():
 		return l.T("state.ready")

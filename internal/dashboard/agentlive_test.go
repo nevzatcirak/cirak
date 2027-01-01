@@ -247,7 +247,7 @@ func TestTheAgentsMapHasItsStationsAroundItAndTheStepMovesOnTheLineOfItsStation(
 	if s.Count != "This run: Files 4, Tests 2" || s.Now != "reads main.go · ago:11:59:58" {
 		t.Errorf("the words: %q / %q", s.Count, s.Now)
 	}
-	if len(s.Feed) != 2 || s.Feed[0].Text != "ago:11:59:58 reads main.go" || !s.Feed[1].Bad || s.Feed[1].Text != "ago:11:59:30 tests failed" {
+	if len(s.Feed) != 2 || s.Feed[0].Text != "ago:11:59:58 read main.go" || !s.Feed[1].Bad || s.Feed[1].Text != "ago:11:59:30 tests failed" {
 		t.Errorf("Latest: %+v", s.Feed)
 	}
 	if strings.Contains(s.Count+s.Now, "GitHub 7") || strings.Join(s.Counts, "") == "7" {

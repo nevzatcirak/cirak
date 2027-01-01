@@ -1035,5 +1035,17 @@
  },
  "v6.show": "Göster",
  "v6.hide": "Gizle",
- "v6.empty": "Henüz ajan yok. Chat’ten başlatın."
+ "v6.empty": "Henüz ajan yok. Chat’ten başlatın.",
+ "live.past.think": "düşündü",
+ "live.past.read": "dosyaları okudu",
+ "live.past.read.n": "{0} dosyasını okudu",
+ "live.past.write": "dosyaları yazdı",
+ "live.past.write.n": "{0} dosyasını yazdı",
+ "live.past.command": "komut çalıştırdı",
+ "live.past.test": "testleri çalıştırdı",
+ "live.past.test.failed": "testler başarısız oldu",
+ "live.past.net": "interneti kullandı",
+ "live.past.git": "GitHub ile çalıştı",
+ "live.past.helper": "yardımcı başlattı",
+ "live.past.message": "mesaj aldı"
 }

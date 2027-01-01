@@ -118,6 +118,7 @@ var mapWords = map[string]string{
 	"state.working": "Works now", "state.idle": "Idle", "state.stopped": "Asleep", "state.waiting": "Waits for you",
 	"end.finished": "Finished", "end.failed": "Failed", "step.think": "thinks", "step.read": "reads files", "step.read.n": "reads {0}", "step.write": "writes files", "step.write.n": "writes {0}",
 	"step.command": "runs a command", "step.test": "runs tests", "step.test.failed": "tests failed", "step.net": "uses the internet", "step.git": "works with GitHub", "step.helper": "starts a helper", "step.message": "got a message",
+	"past.think": "thought", "past.read": "read files", "past.read.n": "read {0}", "past.write": "wrote files", "past.write.n": "wrote {0}", "past.command": "ran a command", "past.test": "ran tests", "past.test.failed": "tests failed", "past.net": "used the internet", "past.git": "worked with GitHub", "past.helper": "started a helper", "past.message": "got a message",
 	"map.aria": "Live map", "map.work": "work now", "map.more": "{0} more not drawn", "map.more.line": "{0} more agents are not drawn on the map; choose List to see them all.", "list.all": "All agents", "list.now": "Now", "old": "Showing what was true {0}; the last refresh failed",
 }
 
@@ -197,15 +198,6 @@ func TestTheMapDrawsEveryAgentAsALinkWithAFullNameAndWhoWaitsInYellow(t *testing
 	if s.Num != "1" || s.Cap != "work now" {
 		t.Errorf("the middle says %q %q", s.Num, s.Cap)
 	}
-	if len(s.NowRows) != 2 || !strings.Contains(s.NowRows[0]+s.NowRows[1], "reads main.go") || !strings.Contains(s.NowRows[0]+s.NowRows[1], "Waits for you") || s.NowHead != "Now" {
-		t.Errorf("Now carries the same facts in words: %v %q", s.NowRows, s.NowHead)
-	}
-	if !strings.HasSuffix(s.NowRows[0], "Sonnet 4.5Claude Code") || strings.Contains(s.NowRows[0], "\u00b7 Sonnet") || strings.Contains(s.NowRows[0], "Sonnet 4.5 \u00b7") {
-		t.Errorf("the model stands first and the tool under it, no dot between: %q", s.NowRows[0])
-	}
-	if len(s.Feed) != 2 || !strings.Contains(s.Feed[0], "Hopper reads main.go") || !strings.Contains(s.Feed[1], "Hopper tests failed") {
-		t.Errorf("Latest: %v", s.Feed)
-	}
 	var job string
 	for _, j := range s.Jobs {
 		job += j.Text + "|"
@@ -227,10 +219,11 @@ func TestWhileAnAgentWorksTheAnswerIsAskedEveryTwoSecondsAndEveryThirtyWhenNoneD
 	}
 }
 
-func TestWhenNobodyWorksThereIsNoMapAndTheListOfAllAgentsInstead(t *testing.T) {
+// V6-1: the map is drawn with every agent (the idle ones dim); the list is the server's, so the script writes no list of its own.
+func TestWhenNobodyWorksTheMapStillShowsEveryAgentAndTheScriptWritesNoList(t *testing.T) {
 	r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(mapAgent("api", "hopper", "idle", nil), mapAgent("api", "kindi", "stopped", nil))}}})
 	s := r[0]
-	if s.SvgDisplay != "none" || !s.MapHidden || len(s.NowRows) != 2 || s.NowHead != "All agents" {
+	if s.SvgDisplay != "inline" || s.MapHidden || len(s.NowRows) != 0 || len(s.Links) != 2 {
 		t.Errorf("%+v", s)
 	}
 	e := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel()}}})
@@ -243,7 +236,7 @@ func TestWhenNobodyWorksThereIsNoMapAndTheListOfAllAgentsInstead(t *testing.T) {
 func TestTheSwitchChoosesMapOrListAndTheChoiceIsKeptInTheBrowser(t *testing.T) {
 	m := liveModel(mapAgent("api", "hopper", "working", mapLiveRead), mapAgent("api", "kindi", "idle", nil))
 	r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": m}, map[string]any{"click": "live-vl"}, map[string]any{"click": "live-vm"}}})
-	if r[0].Pressed[0] != "true" || r[1].Pressed[1] != "true" || r[1].SvgDisplay != "none" || len(r[1].NowRows) != 2 || r[2].SvgDisplay != "inline" || len(r[2].NowRows) != 1 {
+	if r[0].Pressed[0] != "true" || r[1].Pressed[1] != "true" || r[1].SvgDisplay != "none" || r[2].SvgDisplay != "inline" {
 		t.Errorf("map, list, map: %+v %+v %+v", r[0], r[1], r[2])
 	}
 	if r[1].Stored["cirak-live-view"] != "list" || r[2].Stored["cirak-live-view"] != "map" || len(r[2].Stored) != 1 {
@@ -310,9 +303,6 @@ func TestTwentyAgentsInEightProjectsFitAndTheRestIsCounted(t *testing.T) {
 	s := r[0]
 	if len(s.Links) != 3 || s.Cap != "work now" || !strings.Contains(s.MoreText, "17 more agents") {
 		t.Fatalf("above what fits the map shows those who work; the middle says only what it counts and the line above the map says how many more: %d links, %q, %q", len(s.Links), s.Cap, s.MoreText)
-	}
-	if len(s.NowRows) != 3 {
-		t.Errorf("Now lists those who work: %d", len(s.NowRows))
 	}
 	// 12 and more who work: the 12 first are drawn, no name covers another
 	var many []mapAg
@@ -453,53 +443,6 @@ func TestTheLiveScriptKeepsTheRulesOfTheScripts(t *testing.T) {
 	}
 }
 
-// FIX-3041-2 (#3058, B's P1-1): the rows of "Now" and of the latest steps are kept by agent (and step) between answers, as the map is: a row an agent keeps is the same element in the next answer, so a focus or a touch on it
-// is not lost every two seconds; only the text and attributes that changed are changed; a row that is gone is removed and one that is new is added.
-func TestTheRowsOfTheListsAreTheSameElementsInTheNextAnswerAndOnlyTheirWordsChange(t *testing.T) {
-	a1 := mapAgent("api", "hopper", "working", mapAg{"current": mapAg{"kind": "read", "name": "main.go", "at": "2026-12-31T11:59:58Z"}, "steps": []any{mapAg{"kind": "read", "name": "main.go", "at": "2026-12-31T11:59:58Z", "thread": "main"}}})
-	a2 := mapAgent("api", "hopper", "working", mapAg{"current": mapAg{"kind": "test", "at": "2026-12-31T12:00:00Z"}, "steps": []any{mapAg{"kind": "test", "at": "2026-12-31T12:00:00Z", "thread": "main"}, mapAg{"kind": "read", "name": "main.go", "at": "2026-12-31T11:59:58Z", "thread": "main"}}})
-	k1 := mapAgent("api", "kindi", "idle", mapAg{"waiting": true})
-	k2 := mapAgent("api", "kindi", "idle", mapAg{"waiting": true, "short_job": "Other job"})
-	p1 := mapAgent("web", "popper", "working", mapAg{"current": mapAg{"kind": "think", "at": "2026-12-31T11:59:58Z"}})
-	r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(a1, k1)}, map[string]any{"render": liveModel(a2, k2)}, map[string]any{"render": liveModel(p1, a2, k2)}, map[string]any{"render": liveModel(a2)}}})
-	if len(r[0].NowIds) != 2 || len(r[1].NowIds) != 2 {
-		t.Fatalf("rows: %v %v", r[0].NowIds, r[1].NowIds)
-	}
-	same := func(x, y []int) bool {
-		if len(x) != len(y) {
-			return false
-		}
-		for i := range x {
-			if x[i] != y[i] {
-				return false
-			}
-		}
-		return true
-	}
-	if !same(r[0].NowIds, r[1].NowIds) {
-		t.Errorf("the rows of Now were rebuilt between two answers of the same agents: %v then %v", r[0].NowIds, r[1].NowIds)
-	}
-	if !strings.Contains(r[1].NowRows[0], "runs tests") || !strings.Contains(r[1].NowRows[1], "Other job") {
-		t.Errorf("the words of a kept row did not follow the answer: %v", r[1].NowRows)
-	}
-	if len(r[0].FeedIds) != 1 || len(r[1].FeedIds) != 2 || r[1].FeedIds[1] != r[0].FeedIds[0] {
-		t.Errorf("the row of a step that is still there is kept (feed %v then %v)", r[0].FeedIds, r[1].FeedIds)
-	}
-	if r[2].NowKids != 3 || r[3].NowKids != 1 {
-		t.Errorf("a new agent adds a row and one that left takes its away: %d then %d", r[2].NowKids, r[3].NowKids)
-	}
-	idsOf := func(s liveSum) map[int]bool {
-		m := map[int]bool{}
-		for _, i := range s.NowIds {
-			m[i] = true
-		}
-		return m
-	}
-	if !idsOf(r[2])[r[1].NowIds[0]] || !idsOf(r[2])[r[1].NowIds[1]] || !idsOf(r[3])[r[1].NowIds[0]] {
-		t.Error("the rows an agent keeps stay the same elements when another agent comes or goes")
-	}
-}
-
 // FIX-3041-2 (#3058, B's P2-1): a file name may carry "$" (SafeName lets it through): "$'", "$&" and "$`" in it are text, not replacement patterns of String.replace.
 func TestADollarInAFileNameIsTextInTheSentence(t *testing.T) {
 	for _, name := range []string{"a$'b.go", "x$&.go", "c$`d.go", "$$e.go", "$1f.go"} {
@@ -523,86 +466,5 @@ func TestTheAgentsNotDrawnAreCountedInWordsBesideTheMap(t *testing.T) {
 	}
 	if !r[1].MoreHidden || r[1].MoreText != "" {
 		t.Errorf("nothing is left out: the line is hidden and empty (%v %q)", r[1].MoreHidden, r[1].MoreText)
-	}
-}
-
-// FIX-3041-2 (#3058): an answer that changes nothing in a row writes nothing in it; the face of a row is kept while the agent is; two steps that look alike are two rows.
-func TestAnAnswerThatChangesNothingWritesNothingInTheRowsAndKeepsTheirFaces(t *testing.T) {
-	a := mapAgent("api", "hopper", "working", mapAg{"face": "/faces/hopper.svg", "current": mapAg{"kind": "read", "name": "main.go", "at": "2026-12-31T11:59:58Z"}, "steps": []any{mapAg{"kind": "read", "name": "main.go", "at": "2026-12-31T11:59:58Z", "thread": "main"}}})
-	k := mapAgent("api", "kindi", "idle", mapAg{"waiting": true, "letter": "K"})
-	r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(a, k)}, map[string]any{"render": liveModel(a, k)}, map[string]any{"render": liveModel(a, k)}}})
-	if r[1].RowWrites != r[0].RowWrites || r[2].RowWrites != r[0].RowWrites {
-		t.Errorf("the same answer wrote into the rows again: %d, %d, %d", r[0].RowWrites, r[1].RowWrites, r[2].RowWrites)
-	}
-	if len(r[0].FaceIds) != 2 || r[0].FaceIds[0] != r[1].FaceIds[0] || r[0].FaceIds[1] != r[1].FaceIds[1] {
-		t.Errorf("the faces were replaced: %v then %v", r[0].FaceIds, r[1].FaceIds)
-	}
-}
-
-func TestTwoStepsThatLookAlikeAreTwoRows(t *testing.T) {
-	st := mapAg{"kind": "read", "name": "main.go", "at": "2026-12-31T11:59:58Z", "thread": "main"}
-	a := mapAgent("api", "hopper", "working", mapAg{"current": mapAg{"kind": "read", "name": "main.go", "at": "2026-12-31T11:59:58Z"}, "steps": []any{st, st}})
-	r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(a)}}})
-	if len(r[0].FeedIds) != 2 || r[0].FeedIds[0] == r[0].FeedIds[1] {
-		t.Errorf("two steps of one second are one row: %v", r[0].FeedIds)
-	}
-}
-
-// FIX-3041-3 (#3065, B's P2-1): the rows that left the list are taken out BEFORE the rest are placed, so a row that stays is never taken out and put back (a browser drops the focus of an element that is):
-// a front row that leaves moves none of the rest, a row that is new at the top moves none of the others, and one that is new at the end moves none.
-func TestARowThatLeavesOrComesNeverMovesTheRowsThatStay(t *testing.T) {
-	ag := func(n string) mapAg {
-		return mapAgent("api", n, "working", mapAg{"current": mapAg{"kind": "think", "at": "2026-12-31T11:59:58Z"}})
-	}
-	a, b, c, d, n := ag("arf"), ag("biruni"), ag("curie"), ag("darwin"), ag("noether")
-	steps := []any{
-		map[string]any{"render": liveModel(a, b, c, d)},    // 0: four rows
-		map[string]any{"render": liveModel(b, c, d)},       // 1: the front one leaves
-		map[string]any{"render": liveModel(n, b, c, d)},    // 2: a new one at the top
-		map[string]any{"render": liveModel(n, b, c, d, a)}, // 3: a new one at the end
-		map[string]any{"render": liveModel(n, c, d, a)},    // 4: one in the middle leaves
-		map[string]any{"render": liveModel(c, d, a, n)},    // 5: the order changes: moves are allowed here
-	}
-	r := runLive(t, map[string]any{"steps": steps})
-	moves := func(i int) int { return r[i].NowMv - r[i-1].NowMv }
-	if moves(1) != 0 {
-		t.Errorf("a front row left and %d rows were taken out and put back", moves(1))
-	}
-	if moves(2) != 1 {
-		t.Errorf("a new row at the top: %d placements, want exactly its own", moves(2))
-	}
-	if moves(3) != 1 {
-		t.Errorf("a new row at the end: %d placements, want exactly its own", moves(3))
-	}
-	if moves(4) != 0 {
-		t.Errorf("a row in the middle left and %d rows were taken out and put back", moves(4))
-	}
-	if r[5].NowKids != 4 || len(r[5].NowIds) != 4 {
-		t.Errorf("rows after a new order: %d", r[5].NowKids)
-	}
-	// the elements that stay are the same ones all the way
-	if r[1].NowIds[0] != r[0].NowIds[1] || r[1].NowIds[2] != r[0].NowIds[3] {
-		t.Errorf("the rows that stay are not the same elements: %v then %v", r[0].NowIds, r[1].NowIds)
-	}
-	if r[0].NowKids != 4 || r[1].NowKids != 3 || r[2].NowKids != 4 || r[3].NowKids != 5 || r[4].NowKids != 4 {
-		t.Errorf("the number of rows: %d %d %d %d %d", r[0].NowKids, r[1].NowKids, r[2].NowKids, r[3].NowKids, r[4].NowKids)
-	}
-}
-
-// FIX-3041-3 (#3065): a row that left is gone, not kept for a later answer: one that comes back is a new element and the script holds no record of what has left.
-func TestARowThatLeftIsGoneAndOneThatComesBackIsANewElement(t *testing.T) {
-	ag := func(n string) mapAg {
-		return mapAgent("api", n, "working", mapAg{"current": mapAg{"kind": "think", "at": "2026-12-31T11:59:58Z"}})
-	}
-	a, b := ag("arf"), ag("biruni")
-	r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(a, b)}, map[string]any{"render": liveModel(b)}, map[string]any{"render": liveModel(a, b)}}})
-	if len(r[0].NowIds) != 2 || len(r[1].NowIds) != 1 || len(r[2].NowIds) != 2 {
-		t.Fatalf("rows %v %v %v", r[0].NowIds, r[1].NowIds, r[2].NowIds)
-	}
-	if r[2].NowIds[0] == r[0].NowIds[0] {
-		t.Error("the row that left came back as the same element: a record of it was kept")
-	}
-	if r[2].NowIds[1] != r[0].NowIds[1] || r[1].NowIds[0] != r[0].NowIds[1] {
-		t.Error("the row that never left changed element")
 	}
 }
