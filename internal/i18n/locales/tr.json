@@ -984,7 +984,6 @@
  "live.state.working": "Şimdi çalışıyor",
  "live.state.idle": "Boşta",
  "live.state.stopped": "Uykuda",
- "live.state.waiting": "Sizi bekliyor",
  "live.end.finished": "Bitti",
  "live.end.limit": "Bir sınırda durdu",
  "live.end.failed": "Başarısız oldu",
@@ -1002,5 +1001,17 @@
  "live.step.net": "internete bağlanıyor",
  "live.step.git": "GitHub ile çalışıyor",
  "live.step.helper": "bir yardımcı başlatıyor",
- "live.step.message": "mesaj aldı"
+ "live.step.message": "mesaj aldı",
+ "live.st.message": "Siz",
+ "live.st.think": "Düşünme",
+ "live.st.files": "Dosyalar",
+ "live.st.command": "Komutlar",
+ "live.st.test": "Testler",
+ "live.st.net": "İnternet",
+ "live.st.git": "GitHub",
+ "live.st.helper": "Yardımcılar",
+ "live.agent.aria": "{0} için canlı harita",
+ "live.count.now": "Bu çalışmada: {0}",
+ "live.count.last": "Son çalışma: {0}",
+ "live.tests.red": "Testler başarısız oldu ve o zamandan beri geçmedi."
 }

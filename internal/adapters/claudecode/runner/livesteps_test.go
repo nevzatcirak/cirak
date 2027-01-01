@@ -149,3 +149,65 @@ func mustAppendTail(t *testing.T, s *claudecode.Store, exec string, r claudecode
 		t.Fatal(err)
 	}
 }
+
+// LIVE-NITS (#3100 item 6), D252 (#3111): the tests station stays red while a later test runs; that test's result takes the red away unless it says is_error true: false and absent
+// (the field is optional) both count as ended well. An older test's or a command's good end does not.
+func TestTheRedOfTheTestsGoesOnlyWhenALaterTestEndsWell(t *testing.T) {
+	h, _, w := wsHarness(t, nil)
+	board := steps.NewBoard()
+	h.ex.cfg.Steps = board
+	dir, _ := w.wsSession(t, "sub", rootUUID)
+	key := steps.AgentKey(wsID, "sub")
+	x, _, err := h.send(rootUUID, "fix the tests", "key-steps-000003")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := h.sp.child(t, dir)
+	red := func() bool { s, _ := board.Snapshot(key); return s.TestsFailed }
+	result := func(id, isErr string) string {
+		return `{"type":"user","session_id":"` + rootUUID + `","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"` + id + `"` + isErr + `,"content":"x"}]}}`
+	}
+	use := func(id, name, cmd string) string {
+		return assistantLine(rootUUID, "null", `{"type":"tool_use","id":"`+id+`","name":"`+name+`","input":{"command":"`+cmd+`"}}`)
+	}
+	tests := 0
+	step := func(what string, lines []string, want bool) {
+		t.Helper()
+		for _, l := range lines {
+			c.emit(l)
+		}
+		for _, l := range lines {
+			if strings.Contains(l, `"go test ./..."`) {
+				tests++
+			}
+		}
+		n := tests
+		eventually(t, what, func() bool { s, _ := board.Snapshot(key); return s.Counts[steps.Test] == n && s.TestsFailed == want })
+	}
+	c.emit(initFor(rootUUID, "/work/sub"))
+	step("is_error true: red", []string{use("toolu_1", "Bash", "go test ./..."), result("toolu_1", `,"is_error":true`)}, true)
+	step("a later test that runs has not ended: still red", []string{use("toolu_2", "Bash", "go test ./...")}, true)
+	step("a command that ends well is not a test", []string{use("toolu_c", "Bash", "ls"), result("toolu_c", ``)}, true)
+	step("the test's result has no is_error: it ended well, the red goes", []string{result("toolu_2", ``)}, false)
+	step("is_error true again: red", []string{use("toolu_3", "Bash", "go test ./..."), result("toolu_3", `,"is_error":true`)}, true)
+	step("an older test's good end is not the newest's", []string{use("toolu_4", "Bash", "go test ./..."), use("toolu_5", "Bash", "go test ./..."), result("toolu_4", `,"is_error":false`)}, true)
+	step("is_error false on the newest: the red goes", []string{result("toolu_5", `,"is_error":false`)}, false)
+	c.emit(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"session_id":"` + rootUUID + `","terminal_reason":"completed","total_cost_usd":0.01,"permission_denials":[],"result":"ok"}`)
+	c.finish(Exit{Code: 0})
+	if y := h.wait(x.ID); y.State != "completed" {
+		t.Fatalf("final view %+v", y)
+	}
+	if red() {
+		t.Error("the newest test ended well: not red")
+	}
+	// the record says the same after a restart: its newest test's result had is_error false
+	if tl, err := TailSteps(h.ex.cfg.History, rootUUID, 1<<20); err != nil {
+		t.Fatal(err)
+	} else {
+		b := steps.NewBoard()
+		b.Seed(key, tl)
+		if s, _ := b.Snapshot(key); s.TestsFailed {
+			t.Error("seeded from the record: not red")
+		}
+	}
+}

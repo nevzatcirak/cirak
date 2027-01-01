@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"time"
+	"unicode"
 
 	"github.com/nevzatcirak/cirak/internal/steps"
 )
@@ -60,8 +61,10 @@ type liveAgent struct {
 	Counts    map[string]int `json:"counts"`
 	Steps     []liveStep     `json:"steps"`
 	End       *liveEnd       `json:"end,omitempty"`
-	last      time.Time
-	working   bool
+	// TestsFailed (LIVE-3, #3003 item 2): the newest test step failed, so the tests station of the agent's own map keeps a red ring until tests pass; absent otherwise.
+	TestsFailed bool `json:"tests_failed,omitempty"`
+	last        time.Time
+	working     bool
 }
 
 type liveOut struct {
@@ -156,6 +159,7 @@ func (d *dash) liveAgentOf(ctx context.Context, project string, ws ProjectWorksp
 	} else {
 		v.ShortJob = ws.Name
 	}
+	v.Model = cleanLiveModel(a.ModelRanShort) // the record's word for the last run; a live view of a run that names its model takes over below
 	for _, k := range steps.Kinds {
 		v.Counts[string(k)] = 0
 	}
@@ -166,7 +170,10 @@ func (d *dash) liveAgentOf(ctx context.Context, project string, ws ProjectWorksp
 	if !ok {
 		return v
 	}
-	v.Model = s.Model
+	if s.Model != "" {
+		v.Model = s.Model
+	}
+	v.TestsFailed = s.TestsFailed
 	for k, n := range s.Counts {
 		if _, known := v.Counts[string(k)]; known {
 			v.Counts[string(k)] = n
@@ -196,11 +203,11 @@ func cleanShortJob(s string) string {
 	return s
 }
 
-// waitingSessions are the IDs of the sessions that ask for a person: the same two states, and the same "not archived", as Home's "waits for you" (waitsForYou). No rows say none wait.
+// waitingSessions are the IDs of the sessions that ask for a person: Home's rule of "waits for you" (waitsForAPerson), the one rule. No rows say none wait.
 func waitingSessions(rows []Session) map[string]bool {
 	out := map[string]bool{}
 	for _, r := range rows {
-		if !r.Archived && (r.State == "waiting_for_permission" || r.State == "waiting_for_input") {
+		if waitsForAPerson(r.State, r.Archived) {
 			out[r.ID] = true
 		}
 	}
@@ -294,4 +301,17 @@ func (d *dash) openCodeRows(rows []Session) []liveAgent {
 		out = append(out, v)
 	}
 	return out
+}
+
+// cleanLiveModel is the short model word as it may go out: one line of at most 40 characters, no control or format character; anything else is "".
+func cleanLiveModel(s string) string {
+	if s == "" || len([]rune(s)) > 40 {
+		return ""
+	}
+	for _, r := range s {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != ' ' && r != '.' {
+			return ""
+		}
+	}
+	return s
 }

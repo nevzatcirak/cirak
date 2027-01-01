@@ -294,3 +294,111 @@ func TestTwoPollsAtOnceReadTheRecordOnce(t *testing.T) {
 	close(hold)
 	wg.Wait()
 }
+
+// LIVE-3 (#3003 item 2): after a failed test the tests station keeps a red ring until tests pass: the newest test step decides, however many other steps came after it, and a new run does not
+// forget it (the tests have not passed).
+func TestTheNewestTestDecidesWhetherTestsStayFailed(t *testing.T) {
+	b := NewBoard()
+	b.Begin("a", at(0))
+	b.Add("a", "t1", Test, "", false, at(1))
+	if s, _ := b.Snapshot("a"); s.TestsFailed {
+		t.Fatal("a test that has not failed is not red")
+	}
+	b.Fail("a", "t1")
+	for i := 0; i < MaxSteps+5; i++ { // the failed test leaves the kept steps, the red stays
+		b.Add("a", "", Read, "x.go", false, at(2+i))
+	}
+	if s, _ := b.Snapshot("a"); !s.TestsFailed {
+		t.Fatal("tests failed and did not pass since: red")
+	}
+	b.Finish("a", End{Kind: "finished"}, at(60))
+	b.Begin("a", at(70))
+	if s, _ := b.Snapshot("a"); !s.TestsFailed {
+		t.Fatal("a new run has not passed the tests yet")
+	}
+	b.Add("a", "t2", Test, "", false, at(71))
+	if s, _ := b.Snapshot("a"); !s.TestsFailed {
+		t.Fatal("LIVE-NITS (#3100 item 6): a test that runs has not passed yet: the red stays until it ends well")
+	}
+	b.Add("a", "t3", Test, "", false, at(72))
+	b.Pass("a", "t2") // an older test that ended well is not the newest one
+	if s, _ := b.Snapshot("a"); !s.TestsFailed {
+		t.Fatal("only the newest test's good end takes the red away")
+	}
+	b.Pass("a", "t3")
+	if s, _ := b.Snapshot("a"); s.TestsFailed {
+		t.Fatal("the newest test ended well: not red")
+	}
+	b.Fail("a", "x") // another tool's failure is not the tests'
+	b.Add("a", "c1", Command, "", false, at(73))
+	b.Fail("a", "c1")
+	if s, _ := b.Snapshot("a"); s.TestsFailed {
+		t.Fatal("a failed command is not a failed test")
+	}
+	b.Add("a", "t4", Test, "", false, at(74))
+	b.Fail("a", "t4")
+	b.Add("a", "c2", Command, "", false, at(75))
+	b.Pass("a", "c2")
+	if s, _ := b.Snapshot("a"); !s.TestsFailed {
+		t.Fatal("the newest test failed: red, and a command that ended well does not take it away")
+	}
+	b.Seed("fresh", Tail{Steps: []tailStep{{Step: Step{Kind: Test, At: at(1), Failed: true}}, {Step: Step{Kind: Read, At: at(2)}}}})
+	if s, _ := b.Snapshot("fresh"); !s.TestsFailed {
+		t.Fatal("a record whose newest test failed seeds red")
+	}
+	b.Seed("passed", Tail{Steps: []tailStep{{Step: Step{Kind: Test, At: at(1), Failed: true}}, {Step: Step{Kind: Test, At: at(2)}, passed: true}}})
+	if s, _ := b.Snapshot("passed"); s.TestsFailed {
+		t.Fatal("a record whose newest test ended well seeds no red")
+	}
+	b.Seed("open", Tail{Steps: []tailStep{{Step: Step{Kind: Test, At: at(1), Failed: true}}, {Step: Step{Kind: Test, At: at(2)}}}})
+	if s, _ := b.Snapshot("open"); !s.TestsFailed {
+		t.Fatal("a record whose newest test has no result yet keeps the red")
+	}
+	b.Seed("cmd", Tail{Steps: []tailStep{{Step: Step{Kind: Test, At: at(1)}, passed: true}, {Step: Step{Kind: Command, At: at(2), Failed: true}}}})
+	if s, _ := b.Snapshot("cmd"); s.TestsFailed {
+		t.Fatal("a failed command in a record is no failed test")
+	}
+}
+
+// LIVE-NITS (#3100 item 6), D252 (#3111): a tool result that says error marks its tool use as failed; one that says no error, or says nothing, as ended well (is_error is optional, and a
+// result without it is no error); a tool use with no result at all is neither.
+func TestTheRecordSaysWhichToolUseEndedWell(t *testing.T) {
+	tl := FromRecs([]Rec{{Kind: "turn_start", At: at(0)},
+		{Kind: "assistant_block", BlockType: "tool_use", Name: "Bash", Input: `{"command":"go test ./..."}`, ToolUseID: "a", At: at(1)},
+		{Kind: "tool_result", ToolUseID: "a", Outcome: "error", At: at(2)},
+		{Kind: "assistant_block", BlockType: "tool_use", Name: "Bash", Input: `{"command":"go test ./..."}`, ToolUseID: "b", At: at(3)},
+		{Kind: "tool_result", ToolUseID: "b", Outcome: "no_error", At: at(4)},
+		{Kind: "assistant_block", BlockType: "tool_use", Name: "Bash", Input: `{"command":"go test ./..."}`, ToolUseID: "c", At: at(5)},
+		{Kind: "tool_result", ToolUseID: "c", At: at(6)},
+		{Kind: "assistant_block", BlockType: "tool_use", Name: "Bash", Input: `{"command":"go test ./..."}`, ToolUseID: "d", At: at(7)}})
+	var got []string
+	for _, s := range tl.Steps[1:] {
+		got = append(got, fmt.Sprintf("%s/%v/%v", s.Kind, s.Failed, s.passed))
+	}
+	if strings.Join(got, " ") != "test/true/false test/false/true test/false/true test/false/false" {
+		t.Errorf("%v", got)
+	}
+	// and so a Bridge restart seeds what the live Board said: true sets the red, false and absent take it away, no result keeps it
+	red := func(outcomes ...string) bool {
+		recs := []Rec{{Kind: "turn_start", At: at(0)}}
+		for i, o := range outcomes {
+			id := fmt.Sprint("t", i)
+			recs = append(recs, Rec{Kind: "assistant_block", BlockType: "tool_use", Name: "Bash", Input: `{"command":"go test ./..."}`, ToolUseID: id, At: at(2 * i)})
+			if o != "none" {
+				recs = append(recs, Rec{Kind: "tool_result", ToolUseID: id, Outcome: o, At: at(2*i + 1)})
+			}
+		}
+		b := NewBoard()
+		b.Seed("k", FromRecs(recs))
+		s, _ := b.Snapshot("k")
+		return s.TestsFailed
+	}
+	for _, c := range []struct {
+		outcomes []string
+		want     bool
+	}{{[]string{"error"}, true}, {[]string{"error", "no_error"}, false}, {[]string{"error", ""}, false}, {[]string{"error", "none"}, true}, {[]string{"", "error"}, true}} {
+		if got := red(c.outcomes...); got != c.want {
+			t.Errorf("seeded from %q: red %v, want %v", c.outcomes, got, c.want)
+		}
+	}
+}
