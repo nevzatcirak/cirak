@@ -24,3 +24,12 @@ a.hrow::after, a.arow::after { content: "\203A" / ""; flex: none; margin-inline-
   .agent-head .agent-acts > .btn, .agent-head .agent-acts .btn { flex: 1 1 100%; }
   body:has(.agent-head .agent-acts) { padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom) + var(--space-3)); }
 }
+/* Home on a wide page: the agents are rows (face, name and project, the job, the state, what it did, when, the open mark); the table is gone */
+@media (min-width: 1000px) {
+  .ht-rows { margin-top: var(--space-2); }
+  .ht-row .hrow-text { flex: 0 0 14rem; }
+  .ht-job { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+  .ht-state { flex: 0 0 9rem; }
+  .ht-work { flex: 0 1 10rem; color: var(--text-muted); overflow-wrap: anywhere; }
+  .ht-row time { flex: none; color: var(--text-muted); font-size: 0.9375rem; }
+}
