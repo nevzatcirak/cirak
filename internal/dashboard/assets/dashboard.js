@@ -175,7 +175,7 @@
     if (t && t.getAttribute('datetime') && !isNaN(Date.parse(t.getAttribute('datetime')))) {
       lastOk = Date.parse(t.getAttribute('datetime'));
     }
-    schedule(base);
+    schedule(c.now ? 0 : base);
   }
   doc.addEventListener('visibilitychange', function () {
     if (doc.hidden) {

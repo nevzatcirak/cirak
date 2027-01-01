@@ -972,7 +972,7 @@
  "live.list.now": "Şu an",
  "live.list.all": "Bütün ajanlar",
  "live.map.aria": "Ajanlarınızın canlı haritası",
- "live.map.work": "şimdi çalışıyor",
+ "live.map.work": "çalışıyor",
  "live.map.more": "{0} ajan daha çizilmedi",
  "live.map.more.line": "{0} ajan daha haritada çizilmedi; hepsini görmek için Liste'yi seçin.",
  "live.old": "{0} geçerli olan gösteriliyor; son yenileme olmadı",

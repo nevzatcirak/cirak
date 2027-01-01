@@ -32,6 +32,7 @@ class E {
 }
 const ids = {};
 for (const id of ['live', 'live-svg', 'live-words', 'live-vm', 'live-vl', 'live-map', 'live-now', 'live-nowh', 'live-feed', 'live-latest', 'live-age', 'live-more']) { ids[id] = new E(id === 'live-svg' ? 'svg' : 'x'); }
+const oldList = new E('section'); ids['h-working'] = new E('h2'); oldList.appendChild(ids['h-working']);
 ids['live-words'].textContent = JSON.stringify(cfg.words); ids['live'].hidden = true;
 const document = { getElementById: id => ids[id] || null, createElementNS: (ns, tag) => { const e = new E(tag); e.ns = ns; return e; }, hidden: false, addEventListener() {} };
 const D = { el(tag, text, cls) { const e = new E(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; return e; }, clear(e) { e.kids = []; }, rel: iso => 'ago:' + iso.slice(11, 19), poll(c) { polls.push(c); } };
@@ -40,16 +41,19 @@ const window = { cirakDash: D, localStorage: ls, location: { hash: cfg.hash || '
 const RD = Date;
 new Function('window', 'document', 'setTimeout', 'Date', src)(window, document, (f, ms) => { timers.push({ f, ms }); return timers.length; }, Object.assign(function (x) { return new RD(x === undefined ? nowMs : x); }, { now: () => nowMs, parse: RD.parse }));
 function summary() {
-  const out = { links: [], names: [], jobs: [], dots: [], nets: [], num: null, cap: null, svgDisplay: ids['live-svg'].at.display || '', mapHidden: ids['live-map'].hidden, rootHidden: ids['live'].hidden, ageHidden: ids['live-age'].hidden, ageText: ids['live-age'].textContent, moreText: ids['live-more'].textContent, moreHidden: ids['live-more'].hidden, nowIds: ids['live-now'].kids.map(k => k.id_), feedIds: ids['live-feed'].kids.map(k => k.id_), nowKids: ids['live-now'].kids.length, faceIds: ids['live-now'].kids.map(k => k.kids[0].kids[0].id_), rowWrites: (() => { let n = 0; for (const u of [ids['live-now'], ids['live-feed']]) u.walk(e => { n += e.w || 0; }); return n; })(), nowHead: ids['live-nowh'].textContent, nowRows: [], nowMv: ids['live-now'].mv || 0, feedMv: ids['live-feed'].mv || 0, feed: [], pressed: [ids['live-vm'].at['aria-pressed'], ids['live-vl'].at['aria-pressed']], poll: polls.length ? polls[polls.length - 1].base : null, pollUrl: polls.length ? polls[polls.length - 1].url : null, rafs: rafs.length, stored: Object.assign({}, store) };
+  const out = { oldHidden: oldList.hidden, links: [], labels: [], netDev: [], pollNow: polls.length ? !!polls[polls.length - 1].now : null, names: [], jobs: [], dots: [], nets: [], num: null, cap: null, svgDisplay: ids['live-svg'].at.display || '', mapHidden: ids['live-map'].hidden, rootHidden: ids['live'].hidden, ageHidden: ids['live-age'].hidden, ageText: ids['live-age'].textContent, moreText: ids['live-more'].textContent, moreHidden: ids['live-more'].hidden, nowIds: ids['live-now'].kids.map(k => k.id_), feedIds: ids['live-feed'].kids.map(k => k.id_), nowKids: ids['live-now'].kids.length, faceIds: ids['live-now'].kids.map(k => k.kids[0].kids[0].id_), rowWrites: (() => { let n = 0; for (const u of [ids['live-now'], ids['live-feed']]) u.walk(e => { n += e.w || 0; }); return n; })(), nowHead: ids['live-nowh'].textContent, nowRows: [], nowMv: ids['live-now'].mv || 0, feedMv: ids['live-feed'].mv || 0, feed: [], pressed: [ids['live-vm'].at['aria-pressed'], ids['live-vl'].at['aria-pressed']], poll: polls.length ? polls[polls.length - 1].base : null, pollUrl: polls.length ? polls[polls.length - 1].url : null, rafs: rafs.length, stored: Object.assign({}, store) };
   ids['live-svg'].walk(e => {
-    if (e.tag === 'a') { const k = {}; e.walk(c => { if (c.tag === 'circle' && c.at.r === '21' && c.at.fill) k.stroke = c.at.stroke; if (c.tag === 'circle' && c.at.r === '25') k.ring = c.at.visibility; if (c.tag === 'text' && c.at['font-size'] === '13') k.bang = c.textContent; if (c.tag === 'image') k.image = c.at.href; if (c.tag === 'text' && c.at['font-size'] === '16') k.letter = c.textContent; }); out.links.push(Object.assign({ id: e.id_, href: e.at.href, label: e.at['aria-label'], opacity: e.at.opacity }, k)); }
-    if (e.tag === 'text' && e.at['font-size'] === '10.5') out.names.push({ x: +e.at.x, y: +e.at.y, text: e.textContent });
-    if (e.tag === 'text' && e.at['font-size'] === '9.5') out.jobs.push({ x: +e.at.x, y: +e.at.y, text: e.textContent });
+    if (e.tag === 'a') { const k = {}; e.walk(c => { if (c.tag === 'circle' && c.at.r === '21' && c.at.fill) { k.stroke = c.at.stroke; k.cx = +c.at.cx; k.cy = +c.at.cy; } if (c.tag === 'circle' && (c.at.r === '25' || c.at.r === '24.5')) { k.ring = c.at.visibility; k.ringStroke = c.at.stroke; k.ringDash = c.at['stroke-dasharray']; k.ringR = c.at.r; k.ringTurn = c.at.transform || ''; } if (c.tag === 'g' && c.kids[0] && c.kids[0].tag === 'circle' && c.kids[0].at.r === '11') { const m = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(c.at.transform); k.badgeX = +m[1]; k.badgeY = +m[2]; k.badgeHidden = c.at.visibility === 'hidden'; k.badgePaths = c.kids[1].kids.length; } if (c.tag === 'text' && c.at['font-size'] === '13') k.bang = c.textContent; if (c.tag === 'image') k.image = c.at.href; if (c.tag === 'text' && c.at['font-size'] === '16') k.letter = c.textContent; }); out.links.push(Object.assign({ id: e.id_, href: e.at.href, label: e.at['aria-label'], opacity: e.at.opacity }, k)); }
+    if (e.tag === 'text' && e.at['font-size'] === '14.5') out.names.push({ x: +e.at.x, y: +e.at.y, text: e.textContent });
+    if (e.tag === 'text' && e.at['font-size'] === '13.5') out.jobs.push({ x: +e.at.x, y: +e.at.y, text: e.textContent });
     if (e.tag === 'text' && e.at['font-size'] === '26') out.num = e.textContent;
-    if (e.tag === 'text' && e.at['font-size'] === '9') out.cap = e.textContent;
-    if (e.tag === 'g' && e.at.transform && e.at.transform.indexOf('translate') === 0 && e.kids.length) { const m = /translate\(([-\d.]+) ([-\d.]+)\) scale\(([-\d.]+)\)/.exec(e.at.transform); out.dots.push({ x: +m[1], y: +m[2], scale: +m[3], paths: e.kids.length, bad: e.kids[0].at.stroke === 'var(--error)' }); }
+    if (e.tag === 'text' && e.at['font-size'] === '13' && e.at.y === '190') out.cap = e.textContent;
+    if (e.tag === 'g' && e.at.transform && e.at.transform.indexOf('translate') === 0 && e.at.transform.indexOf('scale(') > 0 && e.kids.length) { const m = /translate\(([-\d.]+) ([-\d.]+)\) scale\(([-\d.]+)\)/.exec(e.at.transform); out.dots.push({ x: +m[1], y: +m[2], scale: +m[3], paths: e.kids.length, bad: e.kids[0].at.fill === 'var(--error)', outline: e.kids.some(q => q.at.stroke === 'var(--bg)' || q.at.fill === 'var(--bg)') }); }
     if (e.tag === 'path' && e.at.stroke === 'var(--primary)' && e.at.d && e.at.d[0] === 'M' && e.at['stroke-width'] === '3' && e.at.fill === 'none' && e.at.d.indexOf('L') > 0) out.nets.push(e.at.d.length);
   });
+  const lp = {}; ids['live-svg'].walk(e => { if (e.tag === 'path' && e.at.id) lp[e.at.id] = e.at.d; });
+  ids['live-svg'].walk(e => { if (e.tag === 'textPath') out.labels.push({ text: e.textContent, d: lp[e.at.href.slice(1)], fs: +e.parent.at['font-size'] }); });
+  ids['live-svg'].walk(e => { if (e.tag === 'path' && e.at.stroke === 'var(--primary)' && e.at['stroke-width'] === '3' && e.at.d && e.at.d.indexOf('L') > 0) { const q = e.at.d.split(/[ML]/).filter(Boolean).map(z => z.split(' ').map(Number)), a = q[0], b = q[q.length - 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); let dev = 0; for (const c of q) { dev = Math.max(dev, Math.abs((b[0] - a[0]) * (a[1] - c[1]) - (a[0] - c[0]) * (b[1] - a[1])) / L); } out.netDev.push(dev); } });
   ids['live-now'].kids.forEach(li => out.nowRows.push(li.textContent));
   ids['live-feed'].kids.forEach(li => out.feed.push(li.textContent));
   return out;
@@ -69,10 +73,21 @@ console.log(JSON.stringify(results));
 
 type liveSum struct {
 	Links []struct {
-		ID                                int
-		Href, Label, Opacity              string
-		Stroke, Ring, Bang, Image, Letter string
+		ID                                    int
+		Href, Label, Opacity                  string
+		Stroke, Ring, Bang, Image, Letter     string
+		RingStroke, RingDash, RingR, RingTurn string
+		Cx, Cy, BadgeX, BadgeY                float64
+		BadgeHidden                           bool
+		BadgePaths                            int
 	}
+	Labels []struct {
+		Text, D string
+		Fs      float64
+	}
+	OldHidden   bool
+	NetDev      []float64
+	PollNow     *bool
 	Names, Jobs []struct {
 		X, Y float64
 		Text string
@@ -81,6 +96,7 @@ type liveSum struct {
 		X, Y, Scale float64
 		Paths       int
 		Bad         bool
+		Outline     bool
 	}
 	Nets                                            []int
 	Num, Cap, SvgDisplay, AgeText, NowHead, PollURL string
@@ -161,11 +177,14 @@ func TestTheMapDrawsEveryAgentAsALinkWithAFullNameAndWhoWaitsInYellow(t *testing
 	if h.Label != "Hopper, api, reads main.go" || k.Label != "Kindi, api, Waits for you" || m.Label != "My-helper, web, Idle" {
 		t.Errorf("the names for a screen reader: %q %q %q", h.Label, k.Label, m.Label)
 	}
-	if h.Ring != "visible" || k.Ring != "hidden" || m.Ring != "hidden" {
-		t.Errorf("the ring turns on who works only: %q %q %q", h.Ring, k.Ring, m.Ring)
+	if h.Ring != "visible" || k.Ring != "visible" || m.Ring != "hidden" {
+		t.Errorf("a ring stands on who works and on who waits, on nobody else: %q %q %q", h.Ring, k.Ring, m.Ring)
 	}
-	if k.Stroke != "var(--attention)" || k.Bang != "!" || h.Bang != "" || h.Stroke == "var(--attention)" {
-		t.Errorf("who waits is yellow with a !: %+v %+v", k, h)
+	if h.RingStroke != "var(--primary)" || h.RingDash == "none" || k.RingStroke != "var(--attention)" || k.RingDash != "none" || k.RingTurn != "" {
+		t.Errorf("who works has the turning arc, who waits a whole yellow ring that does not turn: %+v %+v", h, k)
+	}
+	if k.Bang != "!" || h.Bang != "" {
+		t.Errorf("who waits has a !: %+v %+v", k, h)
 	}
 	if h.Image != "/faces/hopper.svg" || m.Letter != "M" || m.Image != "" {
 		t.Errorf("faces: %q %q %q", h.Image, m.Letter, m.Image)
@@ -179,8 +198,8 @@ func TestTheMapDrawsEveryAgentAsALinkWithAFullNameAndWhoWaitsInYellow(t *testing
 	if len(s.NowRows) != 2 || !strings.Contains(s.NowRows[0]+s.NowRows[1], "reads main.go") || !strings.Contains(s.NowRows[0]+s.NowRows[1], "Waits for you") || s.NowHead != "Now" {
 		t.Errorf("Now carries the same facts in words: %v %q", s.NowRows, s.NowHead)
 	}
-	if !strings.Contains(s.NowRows[0], "Claude Code · Sonnet 4.5") {
-		t.Errorf("tool and model stand at the end of the row: %q", s.NowRows[0])
+	if !strings.HasSuffix(s.NowRows[0], "Sonnet 4.5Claude Code") || strings.Contains(s.NowRows[0], "\u00b7 Sonnet") || strings.Contains(s.NowRows[0], "Sonnet 4.5 \u00b7") {
+		t.Errorf("the model stands first and the tool under it, no dot between: %q", s.NowRows[0])
 	}
 	if len(s.Feed) != 2 || !strings.Contains(s.Feed[0], "Hopper reads main.go") || !strings.Contains(s.Feed[1], "Hopper tests failed") {
 		t.Errorf("Latest: %v", s.Feed)
@@ -287,8 +306,8 @@ func TestTwentyAgentsInEightProjectsFitAndTheRestIsCounted(t *testing.T) {
 	}
 	r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(ags...)}}})
 	s := r[0]
-	if len(s.Links) != 3 || s.Cap != "17 more not drawn" {
-		t.Fatalf("above what fits the map shows those who work and says how many more there are: %d links, %q", len(s.Links), s.Cap)
+	if len(s.Links) != 3 || s.Cap != "work now" || !strings.Contains(s.MoreText, "17 more agents") {
+		t.Fatalf("above what fits the map shows those who work; the middle says only what it counts and the line above the map says how many more: %d links, %q, %q", len(s.Links), s.Cap, s.MoreText)
 	}
 	if len(s.NowRows) != 3 {
 		t.Errorf("Now lists those who work: %d", len(s.NowRows))
@@ -299,14 +318,14 @@ func TestTwentyAgentsInEightProjectsFitAndTheRestIsCounted(t *testing.T) {
 		many = append(many, mapAgent(fmt.Sprintf("project%d", i%8), fmt.Sprintf("agent%02d", i), "working", mapAg{"letter": "A", "current": mapAg{"kind": "think", "at": "2026-12-31T11:59:58Z"}}))
 	}
 	m := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(many...)}}})[0]
-	if n := len(m.Links); n < 6 || n > 12 || m.Cap != fmt.Sprintf("%d more not drawn", 20-n) {
-		t.Fatalf("%d links, %q", len(m.Links), m.Cap)
+	if n := len(m.Links); n < 6 || n > 12 || m.Cap != "work now" || !strings.Contains(m.MoreText, fmt.Sprintf("%d more agents", 20-n)) {
+		t.Fatalf("%d links, %q, %q", len(m.Links), m.Cap, m.MoreText)
 	}
 	for i := range m.Names {
 		for j := i + 1; j < len(m.Names); j++ {
 			a, b := m.Names[i], m.Names[j]
-			wa, wb := 5.6*float64(len(a.Text)), 5.6*float64(len(b.Text))
-			if math.Abs(a.X-b.X) < (wa+wb)/2 && math.Abs(a.Y-b.Y) < 11 {
+			wa, wb := 7.6*float64(len(a.Text)), 7.6*float64(len(b.Text))
+			if math.Abs(a.X-b.X) < (wa+wb)/2 && math.Abs(a.Y-b.Y) < 15 {
 				t.Errorf("the names %q and %q cover each other: %v %v", a.Text, b.Text, a, b)
 			}
 		}
