@@ -298,6 +298,14 @@ func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string
 	if runStarts == nil {
 		runStarts = runStartByAgent
 	}
+	var firsts map[string]map[string]string
+	if e.firstRequests != nil {
+		firsts = e.firstRequests() // HOME-WORDS: one read for the project's workspaces
+	}
+	var shortJobs map[string]map[string]string
+	if e.shortJobs != nil {
+		shortJobs = e.shortJobs() // one read of the record for the project's workspaces (STORE-3041)
+	}
 	var out []dashboard.ProjectWorkspaceRow
 	for _, rec := range recs {
 		agents := e.catalogAgents(running)(rec)
@@ -314,7 +322,7 @@ func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string
 		}
 		sessions = nil
 		last := lastRuns(filepath.Join(e.state, string(rec.ID), "claude"), names, layout)
-		jobs := readShortJobs(filepath.Join(e.state, string(rec.ID)))
+		jobs := shortJobs[string(rec.ID)]
 		runningNow := map[string]bool{}
 		for _, a := range agents {
 			if a.Running {
@@ -340,7 +348,7 @@ func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string
 			if l, ok := lastWork[a.Name]; ok {
 				lw = &l
 			}
-			row.Agents = append(row.Agents, dashboard.ProjectAgentRow{Last: lw, Name: a.Name, Directory: a.Directory, Branch: branchOf(filepath.Join(e.state, string(rec.ID), "work"), agent), Running: a.Running, LastRun: last[a.Name], RunStarted: starts[a.Name], Session: sessions[a.Name], ShortJob: jobs[a.Name]})
+			row.Agents = append(row.Agents, dashboard.ProjectAgentRow{Last: lw, Name: a.Name, Directory: a.Directory, Branch: branchOf(filepath.Join(e.state, string(rec.ID), "work"), agent), Running: a.Running, LastRun: last[a.Name], RunStarted: starts[a.Name], Session: sessions[a.Name], ShortJob: jobs[a.Name], FirstRequest: firsts[string(rec.ID)][a.Name]})
 		}
 		out = append(out, row)
 	}

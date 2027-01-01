@@ -139,7 +139,7 @@ func TestDurationsAndStatesAreCatalogueWords(t *testing.T) {
 		}
 	}
 	b, _ := langGet(t, "/", "tr", operatorHeader, "ada")
-	if !strings.Contains(b, ">Uyuyor<") || strings.Contains(b, ">Idle<") || strings.Contains(b, ">Asleep<") {
+	if !strings.Contains(b, ">Durdu<") || strings.Contains(b, ">Idle<") || strings.Contains(b, ">Asleep<") || strings.Contains(b, ">Stopped<") { // HOME-WORDS: the words of D237 (2)
 		t.Error("the idle agents' states are not Turkish")
 	}
 }

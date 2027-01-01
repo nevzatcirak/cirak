@@ -398,10 +398,18 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	if record != nil {
 		record.replay = replay
 	}
+	if e == nil && !replay && s.FirstRequests != nil {
+		s.FirstRequests.RecordFirstRequest(ctx, sess.Root, a.Prompt) // HOME-WORDS: the prompt as typed (never the preamble), once the session accepted it; the sink writes once
+	}
 	if e == nil && x.Limits == nil { // the executor names the limits of a run once it has started it; before, they are the session's own with the lower ones this job named (RUN-ANSWERS, #3019)
 		x.Limits = lowerLimits(s.sessionLimits(sess.Root, s.sessionRights(sess.Root)), jl)
 	}
 	return x, e
+}
+
+// FirstRequestSink is where the first request of an agent is kept (HOME-WORDS, #2884). It is told after the fact, never decides anything and cannot refuse a prompt: a sink that fails keeps nothing.
+type FirstRequestSink interface {
+	RecordFirstRequest(ctx context.Context, dir, prompt string)
 }
 
 // lowerLimits are the limits of one run: the session's own, each one replaced by the lower value the job named (never a higher one: jobLimits refused that). Nil when the session's are not known.
