@@ -47,8 +47,8 @@ func TestTheFirstQuestionIsAskedAtOnceAndTheNextOnesAtTheirPace(t *testing.T) {
 	if r[0].PollNow == nil || !*r[0].PollNow || r[0].Poll != 30000 {
 		t.Errorf("at the load: now=%v base=%d (the first question goes out at once, the pace is 30 s until the answer says who works)", r[0].PollNow, r[0].Poll)
 	}
-	if r[1].Poll != 2000 {
-		t.Errorf("after the answer: %d", r[1].Poll)
+	if r[1].Poll != 2000 || r[1].PollNow == nil || *r[1].PollNow { // LIVE-3 (#3081 P3-2): only the first question goes out at once; a change of pace waits its pace
+		t.Errorf("after the answer: %d, at once %v", r[1].Poll, r[1].PollNow)
 	}
 }
 
