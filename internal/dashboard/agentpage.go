@@ -50,6 +50,29 @@ type agentPageView struct {
 	Facts           []archFact
 	WorkIs          string
 	WorkspaceHref   string
+	// LIVE-3 (#3003, D245): Tools is the line under the job, tool, model and machine, each only when known (the model the run really used, never a guess); Live says the page carries the
+	// agent's own live map (its main view, not the Changes tab), which the script fills and shows.
+	Tools string
+	Live  bool
+}
+
+// liveToolName is how a tool of the live answer is written for a person.
+func liveToolName(tool string) string {
+	if tool == "claudecode" { // the only tool the live answer names today (LIVE-1); another is not written until it is known
+		return "Claude Code"
+	}
+	return ""
+}
+
+// agentTools is the line of tool, model and machine (README of docs/design/console-v4/live: under the job on the agent's own page, not on the map), from the same answer as the live view's.
+func agentTools(lv liveAgent) string {
+	var out []string
+	for _, s := range []string{liveToolName(lv.Tool), lv.Model, lv.Machine} {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return strings.Join(out, " · ")
 }
 
 // agentFacts are the facts at the right of the wide page (AGENT-WIDE item 1): state, branch, time worked and cost; a fact that is not known is not shown (the model is not known to the console, so
@@ -194,6 +217,7 @@ func (d *dash) agentPageOf(ctx context.Context, l i18n.Lang, m ProjectPagesModel
 					v.State = l.T("agent.noRun", idleWord(l, w.State))
 				}
 				v.Facts = agentFacts(l, v, a.Branch)
+				v.Tools, v.Live = agentTools(d.liveAgentOf(ctx, project, w, a)), v.Tab == ""
 				views := []projWSView{{Name: w.Name, WID: ""}}
 				if pageWorkspaceID.MatchString(w.ID) {
 					views[0].WID = w.ID

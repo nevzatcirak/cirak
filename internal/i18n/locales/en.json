@@ -1002,5 +1002,17 @@
  "live.step.net": "uses the internet",
  "live.step.git": "works with GitHub",
  "live.step.helper": "starts a helper",
- "live.step.message": "got a message"
+ "live.step.message": "got a message",
+ "live.st.message": "You",
+ "live.st.think": "Thinking",
+ "live.st.files": "Files",
+ "live.st.command": "Commands",
+ "live.st.test": "Tests",
+ "live.st.net": "Internet",
+ "live.st.git": "GitHub",
+ "live.st.helper": "Helpers",
+ "live.agent.aria": "Live map of {0}",
+ "live.count.now": "This run: {0}",
+ "live.count.last": "Last run: {0}",
+ "live.tests.red": "Tests failed and have not passed since."
 }

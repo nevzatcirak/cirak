@@ -289,3 +289,38 @@ func TestTheAgentsPastTheBoundAreCountedNotListed(t *testing.T) {
 		t.Errorf("%d agents listed, %d more", len(got.Agents), got.More)
 	}
 }
+
+// LIVE-3 (#3003 item 2): the answer says when the newest test failed (the tests station's red ring), and says nothing otherwise.
+func TestTheLiveAddressSaysWhenTestsFailedAndHaveNotPassedSince(t *testing.T) {
+	red := func(h http.Handler) map[string]bool {
+		var body struct {
+			Agents []struct {
+				Agent       string
+				TestsFailed *bool `json:"tests_failed"`
+			} `json:"agents"`
+		}
+		rec := stepsGet(h, "alice", "")
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, a := range body.Agents {
+			if a.TestsFailed != nil {
+				if !*a.TestsFailed {
+					t.Errorf("%s: tests_failed false is not sent, it is absent", a.Agent)
+				}
+				out[a.Agent] = true
+			}
+		}
+		return out
+	}
+	h, _, _ := stepsFixture(t)
+	if got := red(h); !got["hopper"] || got["kindi"] {
+		t.Fatalf("hopper's newest test failed, kindi ran none: %v", got)
+	}
+	h, _, b := stepsFixture(t) // the answer is kept for a moment: a new fixture, where the tests ran again
+	b.Add(steps.AgentKey(stepsWS1, "hopper"), "t2", steps.Test, "", false, time.Date(2026, 12, 31, 10, 0, 9, 0, time.UTC))
+	if got := red(h); got["hopper"] {
+		t.Fatalf("the tests ran again and did not fail: %v", got)
+	}
+}
