@@ -66,8 +66,8 @@ func (p *pagedRunner) HistoryPage(_ context.Context, _ string, limit int, before
 	return append([]opencode.Message(nil), p.fake.messages[start:end]...), next, nil
 }
 
-// steps appends n assistant steps of one turn (each a native assistant message, finished with "tool-calls"), then the final one.
-func steps(f *fake, mid string, n int, final string) {
+// turnSteps appends n assistant steps of one turn (each a native assistant message, finished with "tool-calls"), then the final one.
+func turnSteps(f *fake, mid string, n int, final string) {
 	for i := 0; i < n; i++ {
 		assistant(f, mid, int64(10+i), int64(11+i), "tool-calls", "")
 	}
@@ -86,7 +86,7 @@ func TestANativelyFinishedLongTurnLeavesUnknownThroughPagedHistory(t *testing.T)
 		}
 		synctest.Wait()
 		// a long agentic turn: far more messages than one page, and more than the unpaged read can carry
-		steps(f, f.mid, 130, "stop")
+		turnSteps(f, f.mid, 130, "stop")
 		time.Sleep(3 * time.Second) // past the monitor window: MONITOR_EXPIRED
 		synctest.Wait()
 		got, err := m.Get(context.Background(), x.ID)
@@ -132,7 +132,7 @@ func TestTheReadStopsAtThePageOfTheUserMessage(t *testing.T) {
 	user := opencode.Message{}
 	user.Info.ID, user.Info.Role, user.Info.SessionID = "msg_user", "user", "ses_test"
 	f.messages = append(f.messages, user)
-	steps(f, "msg_user", 3, "stop")
+	turnSteps(f, "msg_user", 3, "stop")
 	old := make([]opencode.Message, 500) // older turns the reconciliation must never download
 	for i := range old {
 		old[i].Info.ID, old[i].Info.Role, old[i].Info.SessionID = fmt.Sprintf("msg_old%04d", i), "user", "ses_test"
@@ -143,7 +143,7 @@ func TestTheReadStopsAtThePageOfTheUserMessage(t *testing.T) {
 		t.Fatalf("%d page reads, %v", p.pageCalls.Load(), err)
 	}
 	p.pageCalls.Store(0)
-	steps(f, "msg_user", 2*probeHistoryPage, "stop")
+	turnSteps(f, "msg_user", 2*probeHistoryPage, "stop")
 	if _, err := readTurnHistory(context.Background(), p, "ses_test", "msg_user"); err != nil || p.pageCalls.Load() != 3 {
 		t.Fatalf("%d page reads for a turn of 2.x pages, %v", p.pageCalls.Load(), err)
 	}
@@ -152,7 +152,7 @@ func TestTheReadStopsAtThePageOfTheUserMessage(t *testing.T) {
 // A turn that spans several pages is assembled chronologically and its user message found.
 func TestATurnSpanningManyPagesIsFoundAndCompleted(t *testing.T) {
 	p := &pagedRunner{fake: &fake{status: "idle"}, tooLarge: 0}
-	got, _ := observeTurn(t, p, func(f *fake, mid string) { steps(f, mid, 4*probeHistoryPage+7, "stop") })
+	got, _ := observeTurn(t, p, func(f *fake, mid string) { turnSteps(f, mid, 4*probeHistoryPage+7, "stop") })
 	if got.State != "completed" {
 		t.Fatalf("state %q (%s)", got.State, got.Error)
 	}
@@ -161,7 +161,7 @@ func TestATurnSpanningManyPagesIsFoundAndCompleted(t *testing.T) {
 // Idle is not proof. A long turn whose newest message is not final stays unknown, and the guard stays held.
 func TestAPagedReadStillNeedsTheFinalMessage(t *testing.T) {
 	p := &pagedRunner{fake: &fake{status: "idle"}, tooLarge: 0}
-	got, m := observeTurn(t, p, func(f *fake, mid string) { steps(f, mid, 130, "length") })
+	got, m := observeTurn(t, p, func(f *fake, mid string) { turnSteps(f, mid, 130, "length") })
 	if got.State != "unknown" || got.Ended != nil {
 		t.Fatalf("a turn without a final message was promoted: %+v", got)
 	}
@@ -176,7 +176,7 @@ func TestAUserMessageBeyondTheWindowIsUnavailableNotGuessed(t *testing.T) {
 	probeHistoryMaxPages = 2
 	defer func() { probeHistoryMaxPages = old }()
 	p := &pagedRunner{fake: &fake{status: "idle"}, tooLarge: 0}
-	got, m := observeTurn(t, p, func(f *fake, mid string) { steps(f, mid, 3*probeHistoryPage, "stop") })
+	got, m := observeTurn(t, p, func(f *fake, mid string) { turnSteps(f, mid, 3*probeHistoryPage, "stop") })
 	if got.State != "unknown" || got.Error != "UNKNOWN_OUTCOME: native history unavailable" {
 		t.Fatalf("state %q error %q", got.State, got.Error)
 	}
@@ -191,7 +191,7 @@ func TestAUserMessageBeyondTheWindowIsUnavailableNotGuessed(t *testing.T) {
 // A page read that fails keeps the execution unknown and holds the guard; a runner that cannot page keeps the unpaged read.
 func TestAFailedPageReadIsUnavailable(t *testing.T) {
 	p := &pagedRunner{fake: &fake{status: "idle"}, tooLarge: 0, pageErr: opencode.ErrTransport}
-	got, m := observeTurn(t, p, func(f *fake, mid string) { steps(f, mid, 3, "stop") })
+	got, m := observeTurn(t, p, func(f *fake, mid string) { turnSteps(f, mid, 3, "stop") })
 	if got.State != "unknown" || got.Ended != nil {
 		t.Fatalf("state %q", got.State)
 	}
@@ -206,7 +206,7 @@ func TestReadTurnHistoryAssemblesChronologically(t *testing.T) {
 	user := opencode.Message{}
 	user.Info.ID, user.Info.Role, user.Info.SessionID = "msg_user", "user", "ses_test"
 	f.messages = append(f.messages, user)
-	steps(f, "msg_user", 120, "stop")
+	turnSteps(f, "msg_user", 120, "stop")
 	p := &pagedRunner{fake: f, tooLarge: 0}
 	got, err := readTurnHistory(context.Background(), p, "ses_test", "msg_user")
 	if err != nil {
@@ -250,7 +250,7 @@ func TestAHistoryReadFailureIsLoggedOncePerClass(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	defer slog.SetDefault(old)
 	p := &pagedRunner{fake: &fake{status: "idle"}, pageErr: opencode.ErrResponseTooLarge}
-	observeTurn(t, p, func(f *fake, mid string) { steps(f, mid, 3, "stop") })
+	observeTurn(t, p, func(f *fake, mid string) { turnSteps(f, mid, 3, "stop") })
 	got := buf.String()
 	if n := strings.Count(got, "event=history_read_failed"); n != 1 || !strings.Contains(got, "class=response_too_large") {
 		t.Fatalf("log lines %d:\n%s", n, got)
