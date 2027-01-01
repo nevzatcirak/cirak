@@ -75,6 +75,7 @@ type doctorDeps struct {
 	gitConfigGet   func(file, key string) string                                              // #1100: the worker identity reader, user.name/user.email only (nil: git)
 	procNet        func(name string) ([]byte, error)                                          // ADR-038 Q6 (c): /proc/net/tcp and tcp6, read-only (nil: the OpenCode user check is off)
 	sysctl         func(name string) (string, error)                                          // task #1310: one /proc/sys setting by dotted name, read-only (nil: the AppArmor check is off)
+	consoleLine    func(ctx context.Context) (line string, down bool)                         // CONSOLE-STAYS (#3126): whether the console unit runs (nil: no line)
 	stopReason     func(ctx context.Context) stopReport                                       // task #1491: why the user service is stopped, read-only (nil: no line)
 	daemonRange    func(ctx context.Context, socket string, uid int) (docker.APIRange, error) // task #1755: the Docker daemon's API range for `config check --daemon-socket` (nil: the real probe)
 	claudeManaged  *managedSettingsFS                                                         // task #1294: Claude Code's managed settings, read-only (nil: the check is off)
@@ -255,6 +256,15 @@ func doctor(rep *report, o doctorOptions, d doctorDeps) {
 	checkSockets(rep, env, cfg, d)
 	if o.fromUnit == "" && o.envFile == "" {
 		doctorStopReason(rep, d.stopReason) // task #1491: a stopped Bridge says why, from the user manager's own record
+	}
+	if o.fromUnit == "" && o.envFile == "" && d.consoleLine != nil {
+		if line, down := d.consoleLine(ctx); line != "" {
+			if down {
+				rep.warn("%s", line)
+			} else {
+				rep.ok("%s", line)
+			}
+		}
 	}
 	checkLifecycleHost(rep, env, d.serviceUID(), d.unit)
 	checkACLHost(rep, env)
@@ -772,6 +782,9 @@ func productionDoctorDeps(getenv func(string) string, environ []string, stdout, 
 		stopReason: func(ctx context.Context) stopReport {
 			s := &service{d: productionServiceDeps(getenv)}
 			return s.stopReason(ctx)
+		},
+		consoleLine: func(ctx context.Context) (string, bool) {
+			return consoleDoctorLine(&service{d: productionServiceDeps(getenv)}, ctx)
 		},
 	}
 }
