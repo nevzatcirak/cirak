@@ -150,7 +150,7 @@ func TestFitFinalTheWordsOfABarStartHiddenAndTheScriptShowsOnlyWholeOnes(t *test
 		t.Error("the day and Another day are not one row")
 	}
 	css := mustAsset(t, "assets/dashboard.css")
-	for _, want := range []string{".hist-meta { display: flex; flex-wrap: wrap; align-items: baseline;", ".hist-pick[open] { flex-basis: 100%; }", "font: inherit; padding: 0; cursor: pointer; }"} {
+	for _, want := range []string{".hist-meta { display: flex; flex-wrap: wrap; align-items: baseline;", ".hist-pick[open] { flex-basis: 100%; }", "font: inherit; padding: 0 var(--space-3); cursor: pointer; border-radius: var(--space-2); }"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("the stylesheet lacks %q", want)
 		}

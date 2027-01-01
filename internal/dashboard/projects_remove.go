@@ -109,7 +109,7 @@ var removeTemplate = template.Must(template.New("remove").Funcs(langFuncs).Parse
 {{end}}{{else if not .FormOn}}<p class="label" id="pr-off">{{t .Lang "remove.off"}}</p>
 {{else}}<form id="pr-form" data-project="{{.Name}}" action="/projects/{{.Name}}/remove" method="post" class="pform">
 <fieldset>
-<p><button class="btn btn--primary" type="submit" id="pr-go" hidden>{{t .Lang "remove.go" .Name}}</button> <a class="btn" id="pr-cancel" href="/projects/{{.Name}}">{{t .Lang "remove.cancel"}}</a></p>
+<p><button class="btn btn--danger" type="submit" id="pr-go" hidden>{{t .Lang "remove.go" .Name}}</button> <a class="btn" id="pr-cancel" href="/projects/{{.Name}}">{{t .Lang "remove.cancel"}}</a></p>
 </fieldset>
 </form>
 <noscript><p class="label">{{t .Lang "remove.noscript"}}</p></noscript>

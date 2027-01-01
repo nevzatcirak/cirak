@@ -258,7 +258,7 @@ var pubTemplates = strings.Join([]string{
 {{else if .Rows}}<ul class="prows" aria-label="Last publishes">
 {{range $i, $r := .Rows}}<li class="prow"><span class="prow-top"><span class="sname">{{$r.Agent}} in {{$r.Workspace}}</span><span class="sval">{{if $r.WhenISO}}<time datetime="{{$r.WhenISO}}" data-loc="dt">{{$r.When}}</time>{{else}}{{$r.When}}{{end}}</span></span>
 <span class="prow-sub label"><code>{{$r.Branch}}</code> · {{$r.Commit}}{{if $r.Pending}} (push not confirmed){{end}}</span>
-{{if $.OnePub.FormOn}}<span class="prow-act"><button class="btn" type="button" id="pub-forget-{{$i}}" data-ws="{{$r.Workspace}}" data-agent="{{$r.Agent}}" hidden>Forget this branch</button></span>{{end}}</li>
+{{if $.OnePub.FormOn}}<span class="prow-act"><button class="btn btn--danger" type="button" id="pub-forget-{{$i}}" data-ws="{{$r.Workspace}}" data-agent="{{$r.Agent}}" hidden>Forget this branch</button></span>{{end}}</li>
 {{end}}</ul>
 {{else}}<p class="label">Nothing was published for this project yet.</p>
 {{end}}<p class="label" id="pub-proj-result" role="status" aria-live="polite"></p>
