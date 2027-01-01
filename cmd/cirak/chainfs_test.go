@@ -37,9 +37,7 @@ func TestMain(m *testing.M) {
 		os.Exit(e2eClaude(mode))
 	}
 	claudeChainFS = tolerantChainFS{}
-	code := m.Run()
-	removeStaticBuilds() // CI-TIME (#3079): the static builds the real-Docker tests share
-	os.Exit(code)
+	os.Exit(m.Run())
 }
 
 // mapChainFS is an explicit tree for the parity tests.
