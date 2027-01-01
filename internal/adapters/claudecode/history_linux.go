@@ -100,3 +100,31 @@ func readFile(dir *os.File, name string, limit int64) ([]byte, error) {
 	}
 	return data, nil
 }
+
+// readTail reads the last limit bytes of a segment; cut says the read began inside the file (so its first line may be cut).
+func readTail(dir *os.File, name string, limit int64) (data []byte, cut bool, err error) {
+	f, err := openChecked(dir, name, syscall.O_RDONLY)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	off := fi.Size() - limit
+	if off > 0 {
+		cut = true
+		if _, err := f.Seek(off, io.SeekStart); err != nil {
+			return nil, false, err
+		}
+	}
+	data, err = io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if int64(len(data)) > limit {
+		data = data[:limit]
+	}
+	return data, cut, nil
+}

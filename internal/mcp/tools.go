@@ -205,6 +205,9 @@ func register[I, O any](server *sdk.Server, bridge *Server, name, description st
 		case "title":
 			p.MinLength = intp(1)
 			p.MaxLength = intp(maxCreateTitle)
+		case "short_job":
+			p.MinLength = intp(1)
+			p.MaxLength = intp(MaxShortJob)
 		case "execution_id":
 			p.MinLength = intp(1)
 		case "timeout_s":

@@ -104,6 +104,9 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 		var wdir string
 		var werr error
 		if a.Project != "" {
+			if a.ShortJob != "" {
+				ctx = WithShortJob(ctx, a.ShortJob) // LIVE-1: kept with the agent by the workspace source
+			}
 			if a.Agent == "" { // D169: a new agent with no name is a craft of the list chosen by the title's plain words (the source knows which names are free)
 				ctx = WithAgentTitle(ctx, a.Title)
 			}
@@ -209,7 +212,7 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 	if rightsWord(res.Rights) == "work" {
 		profile = profileWorker // CHAT-TRUTH #2750: a session that writes and runs commands is no "read_only" one, whatever its rights word says beside it
 	}
-	out := &CreateOutput{SessionID: ev.sessionID, Root: root.Path, Directory: display, Title: "", Created: true, Profile: profile, Rights: rightsWord(res.Rights)}
+	out := &CreateOutput{SessionID: ev.sessionID, Root: root.Path, Directory: display, Title: "", ShortJob: a.ShortJob, Created: true, Profile: profile, Rights: rightsWord(res.Rights)}
 	if profile == profileWorker {
 		out.Tools = strings.Join(claudeToolsOf("work"), ",")
 	} else {

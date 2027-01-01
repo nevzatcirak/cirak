@@ -72,7 +72,7 @@ func TestADR038A6AnswersTheFiveThingsTheTaskNames(t *testing.T) {
 	a6Need(t, "section 3 (actions)", a3, "Start", "Stop", "Create", "Wake", "Delete", "Wired in the running Bridge today?", "Typed confirmation", "not pushed", "uncommitted files", "stashes", "`unknown` blocks")
 	a6Need(t, "section 4 (chat)", a6Section(t, s, "## 4."), "`create_session`", "Stays out of MCP", "Delete.", "Public ports", "Secrets")
 	a6Need(t, "section 5 (first use)", a6Section(t, s, "## 5."), "No workspace yet.", "workspace_image", "apps_volume", "profile_missing", "secret_expired", "workspace_quota")
-	a6Need(t, "section 7 (script)", a6Section(t, s, "## 7."), "40 960", "**26**", "D107", "4 096", "Recommendation (DESIGN-QUESTION 2)")
+	a6Need(t, "section 7 (script)", a6Section(t, s, "## 7."), "40 960", "**14**", "D107", "4 096", "Recommendation (DESIGN-QUESTION 2)")
 	a8 := a6Section(t, s, "## 8.")
 	for _, n := range []string{"TF1a", "TF1b", "TF1c", "TF1d", "TF1e", "TF1f", "TF1g", "TF1h"} {
 		a6Need(t, "section 8 (slices)", a8, "**"+n+"**")
@@ -169,8 +169,8 @@ func TestADR038A6CitedIdentifiersExist(t *testing.T) {
 	if inSum < 7 {
 		t.Fatalf("only %d scripts are in the sum of the table", inSum)
 	}
-	if !strings.Contains(s, "**40 934** are used, **26** are free") || sum != 40934 {
-		t.Errorf("the record says 40 934 used and 26 free; the scripts hold %d bytes (update section 7)", sum)
+	if !strings.Contains(s, "**40 946** are used, **14** are free") || sum != 40946 {
+		t.Errorf("the record says 40 946 used and 14 free; the scripts hold %d bytes (update section 7)", sum)
 	}
 	// WS-CLEAN-2 (task #1956) built dashboard-workspaces.js for the Clear downloads button only: the record says so, and that start, stop and delete have no button yet
 	if _, err := os.Stat("../../internal/dashboard/assets/dashboard-workspaces.js"); err == nil && !strings.Contains(s, "`dashboard-workspaces.js` **exists** (WS-CLEAN-2, task #1956)") {

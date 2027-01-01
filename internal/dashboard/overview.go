@@ -566,6 +566,7 @@ func (d *dash) overviewHandler() http.Handler {
 		}
 		p.Overview = ov
 		p.Home = d.buildHome(ctx, ov.rows, now, homeQuery{Project: r.URL.Query().Get("project"), All: r.URL.Query().Get("all") == "1"})
+		p.Home.live = d.projects != nil && len(p.Home.Rows)+len(p.Home.Working)+len(p.Home.Finished)+len(p.Home.Last)+len(p.Home.Ready) > 0
 		p.Waits, p.waitsExact = p.Home.Total, true
 		d.waits.put(d.now(), countWaits(ov.rows), p.Home.merges, p.Home.mergesKnown) // both parts, so that every page says what Home says (D241)
 		for i := range p.Overview.Repos {

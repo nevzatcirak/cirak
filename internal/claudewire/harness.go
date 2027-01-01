@@ -18,6 +18,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/execution"
+	"github.com/nevzatcirak/cirak/internal/steps"
 )
 
 // Config is everything Open needs. Nothing is read from the environment or from a Claude
@@ -169,6 +170,9 @@ func Open(cfg Config) (*Harness, error) {
 	rc.AllowedVersions, rc.Tools = versions, tools
 	rc.Sessions, rc.AllowedSessions = sessions, acl
 	rc.Locks, rc.History = locks, store
+	if rc.Steps != nil { // LIVE-1 (#3001): the Board reads the end of the Bridge's own record for an agent it has not seen work (after a restart, or one that finished)
+		rc.Steps.SetTailer(func(uuid string, n int64) (steps.Tail, error) { return runner.TailSteps(store, uuid, n) })
+	}
 	if cfg.Spawner != nil {
 		rc.Spawner = cfg.Spawner
 	} else {

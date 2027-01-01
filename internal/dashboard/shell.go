@@ -25,16 +25,18 @@ const siteHeader = `<header class="topbar"><div class="wrap bar">
 //
 // The session detail and the audit page keep their S0 content inside the shell until slices S2 and S3
 // redesign them; the headings, captions and column scopes already follow A1.5.
-var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(template.FuncMap{"chipClass": chipClass, "redactionLine": func() string { return redactionLine }}).Parse(`<!doctype html>
+var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(template.FuncMap{"liveWords": liveWordsOf, "chipClass": chipClass, "redactionLine": func() string { return redactionLine }}).Parse(`<!doctype html>
 <html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{.Title}}</title>
-{{if .OverviewPage}}<meta http-equiv="refresh" content="60">
-{{end}}<meta name="description" content="The sessions, executions and audit trail of this Cirak instance.">
+{{if .OverviewPage}}{{if .Home.LiveOn}}<noscript><meta http-equiv="refresh" content="60"></noscript>
+{{else}}<meta http-equiv="refresh" content="60">
+{{end}}{{end}}<meta name="description" content="The sessions, executions and audit trail of this Cirak instance.">
 <link rel="stylesheet" href="/dashboard.css">
-<script src="/theme.js"></script>{{with .Words}}
+{{if .OverviewPage}}{{if .Home.LiveOn}}<link rel="stylesheet" href="/dashboard-live.css">
+{{end}}{{end}}<script src="/theme.js"></script>{{with .Words}}
 <script type="application/json" id="i18n-words">{{.}}</script>{{end}}
 </head>
 <body>
@@ -99,7 +101,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 {{end}}</ul></section>{{end}}{{if .Home.Ready}}<section aria-labelledby="h-ready"><h2 id="h-ready" class="home-h">{{t $.Lang "home.ready"}}</h2><ul class="hrows">
 {{range .Home.Ready}}<li><a class="hrow" href="{{.Href}}">{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="40" height="40">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="hrow-text"><span class="hrow-name">{{.Name}}</span>{{with .Kind}}<span class="akind" lang="en">{{.}}</span>{{end}}<span class="hrow-quiet">{{.Quiet}}</span></span><span class="hrow-when">{{.When}}</span></a></li>
 {{end}}</ul>{{with .Home.ReadyMoreText}}<p class="label home-more">{{.}}</p>{{end}}</section>{{end}}</div>{{end}}</div>
-{{template "hometable" .}}{{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
+{{template "livemap" .}}{{template "hometable" .}}{{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
 {{end}}</section>{{else}}<section aria-labelledby="h-main" class="cards home{{if and .Home.Needs (or .Home.Working .Home.Finished)}} home--two{{end}}">
 <h1 id="h-main">{{with .Home.Heading}}{{.}}{{else}}{{t .Lang "home.overview"}}{{end}}</h1>
 {{if .Home.Any}}<div class="home-grid{{if and .Home.Needs (or .Home.Working .Home.Finished)}} home-grid--two{{end}}">
@@ -114,7 +116,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 </div>{{end}}
 {{with .State}}<div class="{{.Class}}"><h2>{{.Heading}}</h2><p>{{.Text}}</p>{{if .LinkHref}}<a class="btn" href="{{.LinkHref}}">{{.LinkText}}</a>{{end}}</div>
 {{end}}
-{{template "hometable" .}}</section>{{end}}{{end}}
+{{template "livemap" .}}{{template "hometable" .}}</section>{{end}}{{end}}
 {{if .ExecPage}}<section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">Executions</h1>
 <div class="card">
@@ -437,6 +439,9 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 {{range .Rows}}<dt>{{.Label}}</dt><dd>{{template "parts" .Parts}}</dd>
 {{end}}</dl>
 <p class="label">{{.Note}}</p>{{end}}
+{{define "livemap"}}{{if .Home.LiveOn}}<section id="live" class="live" aria-labelledby="h-live" hidden><div class="live-bar"><h2 id="h-live" class="home-h">{{t .Lang "live.h"}}</h2><div role="group" aria-label="{{t .Lang "live.view"}}"><button class="btn" type="button" id="live-vm" aria-pressed="true">{{t .Lang "live.vm"}}</button> <button class="btn" type="button" id="live-vl" aria-pressed="false">{{t .Lang "live.vl"}}</button></div></div>
+<p id="live-age" class="label" role="status" hidden></p><div class="live-cols"><div id="live-map"><p id="live-more" class="label" role="status" hidden></p><svg id="live-svg" viewBox="-30 -36 420 418" role="group" aria-label="{{t .Lang "live.map.aria"}}"></svg></div><div><h3 id="live-nowh" class="home-h">{{t .Lang "live.list.now"}}</h3><ul id="live-now" class="hrows"></ul><div id="live-latest"><h3 class="home-h">{{t .Lang "live.latest"}}</h3><ul id="live-feed" class="live-feed"></ul></div></div></div>
+<script type="application/json" id="live-words">{{liveWords .Lang}}</script></section>{{end}}{{end}}
 {{define "hometable"}}{{if .Home.Rows}}<section class="home-table" aria-labelledby="h-table"><h2 id="h-table" class="visually-hidden">{{t .Lang "home.table.aria"}}</h2>
 {{if .Home.Filters}}<nav class="ht-filter" aria-label="{{t .Lang "home.table.filter"}}">{{range .Home.Filters}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Text}}</a>{{end}}</nav>
 {{end}}<table class="ht"><thead><tr><th scope="col">{{t .Lang "home.table.agent"}}</th><th scope="col">{{t .Lang "home.table.project"}}</th><th scope="col">{{t .Lang "home.table.job"}}</th><th scope="col">{{t .Lang "home.table.state"}}</th><th scope="col">{{t .Lang "home.table.work"}}</th><th scope="col">{{t .Lang "home.table.when"}}</th></tr></thead><tbody>

@@ -148,6 +148,21 @@ func firstRequestsOf(st *overlay.Store) map[string]map[string]string {
 	return out
 }
 
+// shortJobsOf reads, in one pass, the short job kept for each agent of each workspace, by workspace ID (STORE-3041: the one store of the agent's words). None when it cannot be read.
+func shortJobsOf(st *overlay.Store) map[string]map[string]string {
+	recs, err := st.WorkspaceRecords()
+	if err != nil {
+		return nil
+	}
+	out := map[string]map[string]string{}
+	for _, r := range recs {
+		if len(r.ShortJobs) > 0 {
+			out[r.ID] = r.ShortJobs
+		}
+	}
+	return out
+}
+
 // archiveRemains says whether an archive of this workspace and agent is still listed. A list that cannot be read, or has an unreadable entry, says yes: nothing is forgotten on a doubt.
 func archiveRemains(artifactDir string) func(workspace, agent string) bool {
 	return func(ws, agent string) bool {

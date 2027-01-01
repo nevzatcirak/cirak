@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 	"github.com/nevzatcirak/cirak/internal/workspace"
 )
@@ -38,13 +39,25 @@ const (
 // each transcript directory is opened through that root and read in one bounded batch, only regular `.jsonl` files count, and no read goes past maxTranscriptDirs directories or
 // maxTranscriptFiles files each (task #2079, review #2076 P2-1 and P2-2). Anything unreadable gives no time, never an error: the page says "no run yet".
 func lastRunByAgent(claudeDir string, agents []string, layout int) map[string]time.Time {
-	out := map[string]time.Time{}
+	t, _ := lastRunsAndSessions(claudeDir, agents, layout)
+	return t
+}
+
+// lastRunsAndSessions is lastRunByAgent with the session of that newest transcript too (LIVE-1, #3001): the name of the file without `.jsonl`, when it is a uuid, so that the console's live view can
+// read the end of the Bridge's record of that session for an agent it has not seen work. The same walk, the same bounds: no further read.
+func lastRunsAndSessions(claudeDir string, agents []string, layout int) (map[string]time.Time, map[string]string) {
+	out, sess := map[string]time.Time{}, map[string]string{}
 	walkTranscripts(claudeDir, agents, layout, func(who string, pr *os.Root, dir string) {
-		if t, _ := newestTranscriptFile(pr, dir); t.After(out[who]) {
+		if t, file := newestTranscriptFile(pr, dir); t.After(out[who]) {
 			out[who] = t
+			if u := strings.TrimSuffix(file, ".jsonl"); claudecode.ValidUUID(u) {
+				sess[who] = u
+			} else {
+				delete(sess, who)
+			}
 		}
 	})
-	return out
+	return out, sess
 }
 
 // walkTranscripts is the bounded walk of lastRunByAgent (same roots, same bounds, same naming rule): visit is called once for each transcript directory that is an agent's, with the agent's
@@ -269,8 +282,13 @@ func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string
 	if branchOf == nil {
 		branchOf = agentBranch
 	}
+	var sessions map[string]string // LIVE-1 (#3001): the newest session of each agent of the workspace being read, from the same walk as the times
 	if lastRuns == nil {
-		lastRuns = lastRunByAgent
+		lastRuns = func(claudeDir string, agents []string, layout int) map[string]time.Time {
+			t, s := lastRunsAndSessions(claudeDir, agents, layout)
+			sessions = s
+			return t
+		}
 	}
 	lastWorks := e.lastWork
 	if lastWorks == nil {
@@ -283,6 +301,10 @@ func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string
 	var firsts map[string]map[string]string
 	if e.firstRequests != nil {
 		firsts = e.firstRequests() // HOME-WORDS: one read for the project's workspaces
+	}
+	var shortJobs map[string]map[string]string
+	if e.shortJobs != nil {
+		shortJobs = e.shortJobs() // one read of the record for the project's workspaces (STORE-3041)
 	}
 	var out []dashboard.ProjectWorkspaceRow
 	for _, rec := range recs {
@@ -298,7 +320,9 @@ func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string
 		for _, a := range agents {
 			names = append(names, a.Name)
 		}
+		sessions = nil
 		last := lastRuns(filepath.Join(e.state, string(rec.ID), "claude"), names, layout)
+		jobs := shortJobs[string(rec.ID)]
 		runningNow := map[string]bool{}
 		for _, a := range agents {
 			if a.Running {
@@ -324,7 +348,7 @@ func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string
 			if l, ok := lastWork[a.Name]; ok {
 				lw = &l
 			}
-			row.Agents = append(row.Agents, dashboard.ProjectAgentRow{Last: lw, Name: a.Name, Directory: a.Directory, Branch: branchOf(filepath.Join(e.state, string(rec.ID), "work"), agent), Running: a.Running, LastRun: last[a.Name], RunStarted: starts[a.Name], FirstRequest: firsts[string(rec.ID)][a.Name]})
+			row.Agents = append(row.Agents, dashboard.ProjectAgentRow{Last: lw, Name: a.Name, Directory: a.Directory, Branch: branchOf(filepath.Join(e.state, string(rec.ID), "work"), agent), Running: a.Running, LastRun: last[a.Name], RunStarted: starts[a.Name], Session: sessions[a.Name], ShortJob: jobs[a.Name], FirstRequest: firsts[string(rec.ID)][a.Name]})
 		}
 		out = append(out, row)
 	}

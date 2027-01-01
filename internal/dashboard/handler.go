@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed assets/dashboard.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/dashboard-remove.js assets/dashboard-publish-key.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg assets/scripts.tsv assets/dashboard-ask.js assets/dashboard-cleanup.js assets/dashboard-settings.js assets/dashboard-worklimits.js
+//go:embed assets/dashboard.css assets/dashboard-live.css assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/dashboard-remove.js assets/dashboard-publish-key.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg assets/scripts.tsv assets/dashboard-ask.js assets/dashboard-cleanup.js assets/dashboard-settings.js assets/dashboard-worklimits.js assets/dashboard-live.js
 var assets embed.FS
 
 // The script files (ADR-023 A1.6, D34): a shared core that every page loads and one script per page kind, loaded
@@ -215,6 +215,9 @@ type Options struct {
 	Workspaces WorkspacesSource
 	// Projects is the read-only reader of the project pages (LIMITS-FORM). Nil: both routes answer 404 and the menu has no entry. It carries no write method.
 	Projects ProjectPagesSource
+	// Live (LIVE-1, #3001) gives /api/state/live the steps of an agent; nil: the agents are listed with no steps. LiveMachine is the name of the machine this Bridge runs on, given out with each agent.
+	Live        LiveSource
+	LiveMachine string
 	// History is the read-only reader of the History store (CONSOLE-S5, ADR-045). Nil: /history says the History is not kept. It carries no write method.
 	History HistorySource
 	// Signin is the read-only reader of the Sign-in page (LOGIN-L2b-page). Nil: the route answers 404 and the menu has no entry. It carries no write method.
@@ -250,6 +253,7 @@ func routes(src Source, opts Options) []Route {
 		{Path: "/api/state/executions", Methods: getHead, Handler: d.executionsJSONHandler(), Data: true},
 		{Path: "/api/state/catalog", Methods: getHead, Handler: d.catalogJSONHandler(), Data: true},
 		{Path: "/api/state/health", Methods: getHead, Handler: d.healthJSONHandler(), Data: true},
+		{Path: liveRoute, Methods: getHead, Handler: d.liveJSONHandler(), Data: true},
 		{Path: workersPrefix, Methods: getHead, Handler: d.extensionsHandler(), Prefix: true, Data: true},
 		{Path: profilesRoute, Methods: getHead, Handler: d.profilesHandler(false), Data: true},
 		{Path: profilesPrefix, Methods: getHead, Handler: d.profilesHandler(true), Prefix: true, Data: true},
@@ -274,6 +278,7 @@ func routes(src Source, opts Options) []Route {
 		{Path: "/audit", Methods: getHead, Handler: d.auditPageHandler()},
 		{Path: "/api/audit", Methods: getHead, Handler: d.auditJSONHandler()},
 		{Path: "/dashboard.css", Methods: getHead, Handler: assetHandler("assets/dashboard.css", "text/css; charset=utf-8")},
+		{Path: "/dashboard-live.css", Methods: getHead, Handler: assetHandler("assets/dashboard-live.css", "text/css; charset=utf-8")}, // LIVE-2: the live map's rules, linked by Home only
 	}
 	// CONSOLE-S1 (D178): the typeface, served by the console itself with its licence; font-src 'self' is the CSP's only new word.
 	table = append(table,
