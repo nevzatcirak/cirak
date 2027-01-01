@@ -22,3 +22,7 @@ What does not change: the live map and its moving marks, the faces, the words fo
 11. Dates never break in the middle ("Yesterd-ay"), a commit's number is never a job.
 
 Pictures at 390 px: `phone/`.
+
+## look.css: the drawing on the real pages (2027-01-01, the desk)
+
+Written by the desk in a browser on `fixture/console-v5` (the real markup), linked last. `phone/real-*.png` is how the real pages look with it. It is the look to ship, not an example.
