@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -395,5 +396,55 @@ func TestWhenTheMapIsShownHomeHasNoWhoWorksNowAndTheRowsAreHeadedAgents(t *testi
 	h.ServeHTTP(w, req)
 	if r := w.Body.String(); !strings.Contains(r, `>Ajanlar</h2>`) || !strings.Contains(r, `>Hepsi</a>`) {
 		t.Error("the Turkish rows are not headed Ajanlar with Hepsi first")
+	}
+}
+
+// LAYOUT-5 (#3145, D254): look.css is a style sheet of its own with its own cap, and every page of the console links it last in the head.
+func TestLookCSSHasItsOwnCapAndEveryTemplateLinksItLast(t *testing.T) {
+	css := mustAsset(t, "assets/look.css")
+	if len(css) > 16*1024 {
+		t.Errorf("look.css is %d bytes, over its 16 KiB cap", len(css))
+	}
+	files, _ := filepath.Glob("*.go")
+	n := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, _ := os.ReadFile(f)
+		for _, part := range strings.Split(string(src), "</head>")[:max(0, strings.Count(string(src), "</head>"))] {
+			n++
+			i := strings.LastIndex(part, `<link rel="stylesheet"`)
+			if i < 0 || !strings.HasPrefix(part[i:], `<link rel="stylesheet" href="/look.css">`) {
+				t.Errorf("%s: a head does not end with the link to /look.css", f)
+			}
+		}
+	}
+	if n < 16 {
+		t.Errorf("only %d heads found, want at least 16", n)
+	}
+}
+
+// LAYOUT-5 (#3145, D254 point 1): a waiting agent's row has its own class (Home and the project), and History says a waiting job in the colour of attention.
+func TestAWaitingAgentsRowCarriesItsOwnClassAndAWaitingJobHasItsWord(t *testing.T) {
+	m := wordModel("running", 0, ProjectAgentRow{Name: "kindi", Running: true, Waiting: true}, ProjectAgentRow{Name: "popper", Running: true})
+	rows, _, _, _, _ := homeTable(i18n.EN, m, hlNow, homeQuery{})
+	w := map[string]bool{}
+	for _, r := range rows {
+		w[r.Name] = r.Waiting
+	}
+	if !w["Kindi"] || w["Popper"] {
+		t.Errorf("Waiting by agent: %v, want only kindi", w)
+	}
+	h := &fakeHistory{read: HistoryRead{Since: time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC), Entries: []HistoryEntry{
+		{T: time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC), Session: "opencode:ses_a", Title: "Testing sign-in", State: "waiting_for_permission"},
+	}}}
+	_, body := histGet(t, h, histRows, "/history")
+	if !strings.Contains(body, `<span class="days-out days-wait">`) {
+		t.Error("a job that waits is not in the waiting class")
+	}
+	css := mustAsset(t, "assets/dashboard-days.css")
+	if !strings.Contains(css, ".days-out.days-wait, .days-out.days-bad { color: var(--attention); }") {
+		t.Error("the waiting and the failed word are not in the colour of attention")
 	}
 }

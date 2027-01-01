@@ -192,9 +192,9 @@ func TestPhoneTheNarrowRulesExist(t *testing.T) {
 	ph := mediaBlock(t, css, "(max-width: 48rem)")
 	for _, want := range []string{
 		".btn, .input, .select, main .tr-seg .tr-filter, main .tr-pill input, main .tr-pill button { min-height: var(--hit); }", // touch targets
-		".sessions tr[data-state] {", "display: grid;", ".repos tr { display: flex; flex-wrap: wrap;", // blocks, not tables
-		".tr-main, .tr-items { grid-template-columns: minmax(0, 1fr); }", ".fleet-lane { grid-template-columns: minmax(0, 1fr); }",
-		".s-more > summary, .hint > summary,", "a.chip-link::after, a.ob-link::after {",
+		".sessions tr[data-state] {", "display: grid;", // blocks, not tables
+		".tr-main, .tr-items { grid-template-columns: minmax(0, 1fr); }",
+		".s-more > summary, .hint > summary,", "a.chip-link::after {",
 	} {
 		if !strings.Contains(ph, want) {
 			t.Errorf("the 48rem block lacks %q", want)

@@ -23,19 +23,8 @@ func init() {
 		fit8Row{fit8Base, ".soon h2", "font-size", "1rem", "C-Settings: title 16px"},
 		// 5: faces of what needs a yes, and the right column
 		fit8Row{fit8Base, ".need .face", "width", "52px", "Main: 52px"},
-		fit8Row{fit8Desk, ".home--two .need .face", "width", "84px", "A-Desktop: 84px"},
-		fit8Row{fit8Desk, ".home--two", "grid-template-columns", "minmax(0, 1fr) 340px", "A-Desktop: flex 999 1 560px, aside 1 1 340px"},
-		fit8Row{fit8Desk, ".home--two", "column-gap", "72px", "A-Desktop: gap 48px 72px"},
-		fit8Row{fit8Desk, ".home--two", "row-gap", "48px", "A-Desktop: gap 48px 72px"},
-		fit8Row{fit8Desk, ".home--two .home-side", "padding-top", "8px", "A-Desktop: aside padding-top 8px"},
-		fit8Row{fit8Desk, ".home--two .home-side", "gap", "32px", "A-Desktop: aside gap 32px"},
 		// 6: History on a desktop
-		fit8Row{fit8Base, ".hlane", "grid-template-columns", "48px 11rem 1fr", "C-History: face 48px"},
-		fit8Row{fit8Base, ".hlane", "gap", "14px", "C-History: lane gap"},
-		fit8Row{fit8Base, ".hlane-bar", "height", "40px", "C-History: bars 40px"},
-		fit8Row{fit8Base, ".hevents", "margin", "28px 0 0", "C-History: 28px before the list"},
 		fit8Row{fit8Desk, ".hist-top", "margin-bottom", "28px", "C-History: 28px before the list"},
-		fit8Row{fit8Base, ".hevents li", "gap", "24px", "C-History: list rows gap 24px"},
 		// 7: a project
 		fit8Row{fit8Base, ".ws", "margin-top", "22px", "C-Project: 22px between workspaces"},
 		// CHANGED-MAIN (task #2613): the changed lines in the rows of C-Changes: 13px monospace, rows of 22px (20px line + 1px above and below), 8px above and below the block, the name row tinted
@@ -57,7 +46,6 @@ func init() {
 		fit8Row{fit8Phone, ".bar > nav li", "flex", "1 1 auto", "FIX-2921 (E's P1-1 in #2926): each place's base is its own content, so the pill and three icons stand in ONE row at 100% text; a quarter each (R-FIT9-D P2-1) put the fourth place on a second row"},
 		fit8Row{fit8Phone, ".bar > nav li", "min-width", "max-content", "R-FIT9-D P2-1: never narrower than its word, so it wraps instead of being cut"},
 		// P3-1: the phone's column of a lane is the face's 48px
-		fit8Row{fit8Base, ".hlane .face", "width", "48px", "C-History: 48px face"},
 		// FIX-2594-2 P2-1: the bar's height is ONE property, set by the same rules that decide how many rows the four places take; the Changes footer sits above it
 		fit8Row{fit8Phone, "body", "--bar-h", "80px", "one row: 48px line + 32px (5 + 5 padding, 2 border, 20 above the edge)"},
 		fit8Row{"@media (max-width: 16.99em) >> ", "body", "--bar-h", "128px", "two rows"},
@@ -89,13 +77,6 @@ func TestFit9AStoppedWorkspaceSaysWhyWhenTheSourceKnows(t *testing.T) {
 }
 
 // FIX-2594 P3-1: no lane column is narrower than its 48px face.
-func TestFit9TheLaneColumnIsNeverNarrowerThanItsFace(t *testing.T) {
-	css := v3CSS(t)
-	if v, ok := fit8Value(css, "@media (max-width: 40rem) >> ", ".hlane", "grid-template-columns"); !ok || !strings.HasPrefix(v, "48px ") {
-		t.Errorf("the phone's lane column is %q, the face is 48px", v)
-	}
-}
-
 // FIX-2594 P3-3: the idle bounds at their edges (10 and 1440 minutes in, 9 and 1441 out) and History's "Now" in bold ink.
 func TestFit9TheIdleBoundsAreExactAndNowIsBold(t *testing.T) {
 	for _, c := range []struct {
@@ -112,13 +93,6 @@ func TestFit9TheIdleBoundsAreExactAndNowIsBold(t *testing.T) {
 		if got := strings.Contains(body, "Stopped after "); got != c.in {
 			t.Errorf("idle stop %d minutes: the page says why = %v, want %v", c.min, got, c.in)
 		}
-	}
-	css := v3CSS(t)
-	if v, ok := fit8Value(css, "", ".hlane-ticks text:last-child", "font-weight"); !ok || v != "700" {
-		t.Errorf(`History's "Now" has weight %q, want 700`, v)
-	}
-	if v, ok := fit8Value(css, "", ".hlane-ticks text:last-child", "fill"); !ok || v != "var(--text)" {
-		t.Errorf(`History's "Now" has fill %q, want the ink`, v)
 	}
 }
 

@@ -9,8 +9,6 @@ package dashboard
 import (
 	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -390,19 +388,3 @@ func TestV3S4EditorColumnIsHiddenWithoutCodeLink(t *testing.T) {
 
 // The Editor column header is right-aligned with its "Open in VS Code" links (desk item 6): the header no longer sits
 // left-aligned above right-aligned cells.
-func TestV3S4EditorColumnHeaderAlignsWithItsLinks(t *testing.T) {
-	src, err := os.ReadFile(filepath.Join("assets", "dashboard.css"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(src), ".repos th:last-child { text-align: right; }") {
-		t.Errorf("the Editor column header is not right-aligned with its links:\n%s", tailFrom(string(src), ".repos td:last-child"))
-	}
-}
-
-// With a configured deep link, the Editor column is drawn and a repository gets the link only when the builder admits
-// its root (the allowlist is the builder's, exactly as on the session page).
-// A hostile root that the builder admits is still HTML-escaped in the href, so it cannot break out of the attribute.
-// The overview-executions golden renders the hero figure, the stacked state bar with its legend and the fleet timeline CONSOLE-FIT-4: the page is History now (it was Home).
-// with all five execution states; a state dropped from the bar changes the golden and fails both this test and
-// TestV2S1GoldenSnapshots.

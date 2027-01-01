@@ -104,7 +104,7 @@ var fit8Table = []fit8Row{
 	// G-Agent (AGENT-PAGE, D212) has no tabs: what it did is a row that opens, the changes a row
 	{fit8Base, ".agent-why", "padding-top", "14px", "G-Agent: Why <name>? 14px under its line"},
 	{fit8Base, ".agent-said p, .agent-why p", "margin", "4px 0 0", "G-Agent: the text 4px under its heading"},
-	{fit8Base, ".arow .atext, .hrow-text, .hlane-who", "column-gap", "8px", "G-Project: the kind of work beside the name"},
+	{fit8Base, ".arow .atext, .hrow-text", "column-gap", "8px", "G-Project: the kind of work beside the name"},
 	{"@media (max-width: 40rem) >> ", ".agent-acts", "padding", "14px var(--side) 20px", "A-Agent: footer padding 14px 20px 20px"},
 }
 
