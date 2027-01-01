@@ -42,7 +42,7 @@ var WriteRows = map[string]Row{
 
 // OpenRoutes hold nothing of a person's: the page's own scripts, styles, fonts and faces, the health line, the catalog and the sign-in (the gate's own login routes).
 var OpenRoutes = map[string]bool{
-	"/health": true, "/api/state/health": true, "/signin": true, "/theme.js": true, "/dashboard.css": true, "/dashboard-live.css": true, "/dashboard-sheet.css": true, "/dashboard.js": true,
+	"/health": true, "/api/state/health": true, "/signin": true, "/theme.js": true, "/dashboard.css": true, "/dashboard-live.css": true, "/dashboard-sheet.css": true, "/dashboard-days.css": true, "/dashboard.js": true,
 	"/fonts/OFL.txt": true, "/fonts/schibsted-grotesk-latin-ext.woff2": true, "/fonts/schibsted-grotesk-latin.woff2": true,
 	"/account/language": true, // LANG-1b: the cookie of the person's own language; it holds nothing of a person's
 	"/login/test":       true, "/login/on": true, "/login/off": true, "/login/link": true, "/login/link/confirm": true, "/login/unlink/{id}": true, "/login/settings": true,

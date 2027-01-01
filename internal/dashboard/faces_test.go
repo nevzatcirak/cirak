@@ -154,7 +154,7 @@ func TestS3NoProjectIsAbsentWithoutWorkspacesOrWhenTheyCannotBeRead(t *testing.T
 
 func TestS3TheProjectListIsRowsNotATable(t *testing.T) {
 	_, body := getProjects(t, projectModel(), "/projects")
-	for _, want := range []string{`<ul class="srows" id="pj-list">`, `<a class="srow" href="/projects/api"><span class="sname">api</span><span class="sval">`} {
+	for _, want := range []string{`<ul class="prj-rows" id="pj-list">`, `<a class="prj-row" href="/projects/api"><span class="prj-text"><span class="prj-name">api</span><span class="prj-state">`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the list lacks %q", want)
 		}

@@ -54,11 +54,11 @@ func TestProjectsListInTurkish(t *testing.T) {
 	if mainLangEN.MatchString(b) {
 		t.Error("the converted Projects list still says its words are English")
 	}
-	wantAll(t, "the Turkish Projects list", b, "<title>Projeler - Cirak</title>", `<h1 id="h-main">Projeler</h1>`, "2 çalışma alanı, 3 ajan", "Henüz çalışma alanı yok")
-	wantNone(t, "the Turkish Projects list", b, ">Projects<", "workspaces", "No workspace yet")
+	wantAll(t, "the Turkish Projects list", b, "<title>Projeler - Cirak</title>", `<h1 id="h-main">Projeler</h1>`, "Uyuyor, iş gelince açılır")
+	wantNone(t, "the Turkish Projects list", b, ">Projects<", "workspaces", "No workspace yet", "Asleep")
 	m := s3Model()
 	m.Rows[1].State = "clone_failed"
-	if b := projectsTR(t, m, "/projects"); !strings.Contains(b, "Klonlama başarısız oldu · ") {
+	if b := projectsTR(t, m, "/projects"); !strings.Contains(b, "Klonlama başarısız oldu") {
 		t.Error("a project's state is not Turkish")
 	}
 	empty := projectsTR(t, ProjectPagesModel{}, "/projects")

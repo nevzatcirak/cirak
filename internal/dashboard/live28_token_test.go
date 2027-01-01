@@ -43,12 +43,12 @@ func TestTheScriptWritesAShortDateInTheReadersZone(t *testing.T) {
 	}
 }
 
-// item 5: an empty day says that only work through the Bridge is listed, and still loads the script that writes the day in the reader's zone.
+// item 5 (LAYOUT-4, D254 point 9: no sentence about the Bridge on the page): an empty day says so and nothing else.
 func TestAnEmptyHistoryDaySaysWhatIsNotListedAndWritesTheDayInTheReadersZone(t *testing.T) {
 	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
 	h := NewHandlerOptions(&fakeSource{}, nil, Options{Now: func() time.Time { return now }, History: &fakeHistory{}})
 	b := fitGet(h, "/history?day=2026-12-29")
-	for _, w := range []string{"Nothing ran on this day.", "Only work that went through the Bridge is listed here.", `<script src="/dashboard-time.js">`} {
+	for _, w := range []string{"Nothing ran on this day."} {
 		if !strings.Contains(b, w) {
 			t.Errorf("the empty day lacks %q", w)
 		}

@@ -238,11 +238,11 @@ func TestS3bTheCircleBehindAFaceIsThePaleGreenOfTheApprovedScreens(t *testing.T)
 // CONSOLE-FIT-7: the list says what a project holds ("2 workspaces, 4 agents"), not its limits (those are the Limits row of its page, in GB).
 func TestS3bTheListSaysWhatAProjectHoldsNotItsLimits(t *testing.T) {
 	body := getProjectsWith(t, projectModel(), Options{}, "/projects")
-	if !strings.Contains(body, `<span class="sval">No workspace yet</span>`) || strings.Contains(body, "MiB") || strings.Contains(body, "4 GB, 2 cores") {
-		t.Error("the project list still says the limits")
+	if strings.Contains(body, "No workspace yet") || strings.Contains(body, "MiB") || strings.Contains(body, "4 GB, 2 cores") {
+		t.Error("the project list still says the limits or counts")
 	}
-	if b := fitGet(fitHandler(), "/projects"); !strings.Contains(b, `<span class="sval">2 workspaces, 4 agents</span>`) {
-		t.Error("the list does not say what the project holds")
+	if b := fitGet(fitHandler(), "/projects"); strings.Contains(b, "2 workspaces, 4 agents") || !strings.Contains(b, `class="prj-state"`) {
+		t.Error("the list counts, or has no line on the project's state")
 	}
 }
 

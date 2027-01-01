@@ -134,6 +134,51 @@ type noProjectRow struct{ Name, Href, State string }
 type projCard struct {
 	Name, Href, Remote, State string
 	Summary                   string
+	Line, Dot                 string     // LAYOUT-4 (D254 point 8): one line on its state, and the class of the dot before it ("" when asleep)
+	Faces                     []cardFace // the faces of its agents, a few
+}
+
+type cardFace struct{ Src, Letter string }
+
+const maxCardFaces = 3
+
+// projectFaces are the faces of a project's first agents.
+func projectFaces(row ProjectPageRow) (faces []cardFace) {
+	for _, w := range row.Workspaces {
+		for _, a := range w.Agents {
+			if len(faces) < maxCardFaces {
+				src, letter := agentFace(strings.ToLower(a.Name))
+				faces = append(faces, cardFace{src, letter})
+			}
+		}
+	}
+	return faces
+}
+
+// projectLine is the one line under a project's name in the list (D254 point 8): it waits for you, N agents work, or it sleeps.
+func projectLine(l i18n.Lang, row ProjectPageRow) (line, dot string, faces []cardFace) {
+	if st := projectStateText(l, row.State); st != "" { // a clone that failed and the like: the state is the line
+		return st, "prj-waits", projectFaces(row)
+	}
+	faces = projectFaces(row)
+	waits, works := false, 0
+	for _, w := range row.Workspaces {
+		for _, a := range w.Agents {
+			if a.Waiting {
+				waits = true
+			}
+			if a.Running {
+				works++
+			}
+		}
+	}
+	switch {
+	case waits:
+		return l.T("proj.line.waits"), "prj-waits", faces
+	case works > 0:
+		return l.N("proj.line.works", works), "prj-works", faces
+	}
+	return l.T("proj.line.asleep"), "", faces
 }
 
 type projOne struct {
@@ -393,8 +438,9 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 					if !projectName(row.Name) {
 						continue
 					}
+					line, dot, faces := projectLine(l, row)
 					v.Cards = append(v.Cards, projCard{Name: row.Name, Href: projectsPrefix + row.Name, Remote: capText(row.Remote, maxProjectField), State: projectStateText(l, row.State),
-						Summary: listCounts(l, row, d.now())})
+						Summary: listCounts(l, row, d.now()), Line: line, Dot: dot, Faces: faces})
 				}
 				v.Empty = len(v.Cards) == 0
 				v.Frame = d.frameFor(r.Context(), l, m, "", "", "") // AGENT-WIDE item 5
@@ -421,7 +467,7 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).F
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{.Title}}</title>
-<link rel="stylesheet" href="/dashboard.css">{{if .LiveScript}}
+<link rel="stylesheet" href="/dashboard.css">{{if not (or .One .Agent .Note)}}<link rel="stylesheet" href="/dashboard-days.css">{{end}}{{if .LiveScript}}
 <link rel="stylesheet" href="/dashboard-live.css">{{end}}
 <script src="/theme.js"></script>{{with words .Lang}}
 <script type="application/json" id="i18n-words">{{.}}</script>{{end}}
@@ -535,8 +581,8 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).F
 {{end}}</details>
 {{end}}
 {{else}}<h1 id="h-main">{{t $.Lang "menu.projects"}}</h1>
-<ul class="srows" id="pj-list">
-{{range .Cards}}<li><a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{if .State}}{{.State}} · {{end}}{{.Summary}}</span></a></li>
+<ul class="prj-rows" id="pj-list">
+{{range .Cards}}<li><a class="prj-row" href="{{.Href}}"><span class="prj-text"><span class="prj-name">{{.Name}}</span><span class="prj-state">{{if .Dot}}<span class="prj-dot {{.Dot}}" aria-hidden="true"></span>{{end}}{{.Line}}</span></span>{{if .Faces}}<span class="prj-faces" aria-hidden="true">{{range .Faces}}{{if .Src}}<img class="face" src="{{.Src}}" alt="" width="32" height="32">{{else}}<span class="face face--letter">{{.Letter}}</span>{{end}}{{end}}</span>{{end}}<span class="prj-chev" aria-hidden="true">&rsaquo;</span></a></li>
 {{end}}</ul>
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
 {{if or .NotYet .NoProject}}<details class="rest" id="pj-rest"><summary>{{t $.Lang "proj.rest"}}</summary>
