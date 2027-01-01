@@ -126,10 +126,10 @@ func TestTheStateTreesGroupEntryIsMadeEmptyAsTheBridgeTakesNothingElse(t *testin
 	if code, out := f.run("y\n", args()...); code != 0 {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
-	if !strings.Contains(f.calls(), "setfacl -m u:1005:x,g::--- "+f.data) {
+	if !strings.Contains(f.calls(), "setfacl -m u:1005:x,u:65533:x,g::--- "+f.data) {
 		t.Errorf("the access list line:\n%s", f.calls())
 	}
-	if strings.Contains(f.calls(), "setfacl -m u:1005:x "+f.data) {
+	if strings.Contains(f.calls(), "setfacl -m u:1005:x,g::--- "+f.data) {
 		t.Error("the old line, which leaves group::--x")
 	}
 	src := read(t, "deploy/cirak-container/compose.workspaces.yaml")

@@ -114,6 +114,7 @@ func TestAStopAtAnyStepSaysWhichStepAndWhatIsMadeAndASecondRunFinishesWithoutMak
 			t.Fatalf("%s: the failing command did not stop the script:\n%s", st.step, out)
 		}
 		last := lastLine(out)
+		st.step = strings.ReplaceAll(st.step, "/run/cirak-ws-sock", filepath.Join(f.dir, "sockdir")) // the test's own directory (TRIAL-FIX-9)
 		if !strings.HasPrefix(last, "first-install: STOPPED at the step: "+st.step) || !strings.Contains(last, "Made so far, as written in "+filepath.Join(f.dir, ".first-install-made")) ||
 			!strings.Contains(last, "Run the same command again") || !strings.Contains(last, "bash first-install.sh undo") {
 			t.Errorf("%s: the last line is %q", st.step, last)

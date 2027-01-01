@@ -273,7 +273,7 @@ func TestAnAbsurdNumberOfRowsAndOverlongFieldsAreBounded(t *testing.T) {
 // reason is a change of this list (the test is the reminder).
 func TestEveryReasonAStartOrADeleteCanAnswerHasASentence(t *testing.T) {
 	reasons := []string{
-		workspace.ReasonImage, workspace.ReasonImageRoot, workspace.ReasonAppsVolume, workspace.ReasonDaemonSocket, workspace.ReasonDaemonNotRootless, workspace.ReasonDaemonUnreachable, workspace.ReasonProfileMissing, workspace.ReasonSecretExpired,
+		workspace.ReasonImage, workspace.ReasonImageRoot, workspace.ReasonFilterRefused, workspace.ReasonAppsVolume, workspace.ReasonDaemonSocket, workspace.ReasonDaemonNotRootless, workspace.ReasonDaemonUnreachable, workspace.ReasonProfileMissing, workspace.ReasonSecretExpired,
 		workspace.ReasonSecretMissing, workspace.ReasonProfileUntrusted, workspace.ReasonProfileSecrets, workspace.ReasonClaudeAuthDefault, workspace.ReasonQuota, workspace.ReasonBusy,
 		workspace.ReasonOwnership, workspace.ReasonAppCannotRun, workspace.ReasonContainerExited, workspace.ReasonWrapperOld, workspace.ReasonProfileInvalid, workspace.ReasonStashes, workspace.ReasonExportUnverified, workspace.ReasonSessionsNotArchived,
 		workspace.ReasonProxy, workspace.ReasonCacheFull, workspace.ReasonWorkBody, workspace.ReasonWorkOld,
@@ -290,7 +290,7 @@ func TestEveryReasonAStartOrADeleteCanAnswerHasASentence(t *testing.T) {
 		}
 		seen[r] = s
 	}
-	if len(reasons) != 26 {
+	if len(reasons) != 27 {
 		t.Errorf("the list holds %d reasons", len(reasons))
 	}
 	for r := range workspaceReasonSentences {

@@ -115,8 +115,9 @@ func workspaceStartupFull(env func(string) string, uid int, d workspaceDeps) (wo
 	if err := d.fs.ACLSupported(s.StateDir); err != nil {
 		return workspace.Settings{}, nil, errors.New("workspace.state_dir: its file system holds no POSIX access lists, which the workspace directories need (ADR-038 7.1, D103); use an ext4 or xfs directory with the acl option")
 	}
-	if err := docker.CheckStateDir(d.fs, s.StateDir, daemon, uint32(uid)); err != nil {
-		why := docker.StateDirWhy(d.fs, s.StateDir, daemon, uint32(uid))
+	filter := filterUIDOf(d, s, uint32(uid))
+	if err := docker.CheckStateDir(d.fs, s.StateDir, daemon, uint32(uid), filter); err != nil {
+		why := docker.StateDirWhy(d.fs, s.StateDir, daemon, uint32(uid), filter)
 		if why != "" {
 			why = ": " + why
 		}
@@ -252,6 +253,19 @@ func dockerModeLine(rep *report, s workspace.Settings) {
 	if s.DockerMode == workspace.DockerModeFiltered {
 		rep.ok("workspace.docker.mode filtered: the socket answered as a filter in front of a ROOTLESS daemon (row 1 of ADR-038 A17 2.2: the wall is the operating system's, the filter a second); the daemon's own socket is not held by this process")
 	}
+}
+
+// filterUIDOf is the filter's uid in the filtered bind mode, the owner of the filter's socket (already checked by daemonOf): the folders the filter walks carry its search entry (TRIAL-FIX-9). 0 in
+// every other mode, where nothing else looks at the tree.
+func filterUIDOf(d workspaceDeps, s workspace.Settings, bridgeUID uint32) uint32 {
+	if s.DockerMode != workspace.DockerModeFiltered || s.DockerStateVolume != "" {
+		return 0
+	}
+	f, err := docker.CheckFilterSocket(d.fs, strings.TrimPrefix(s.DockerHost, "unix://"), bridgeUID)
+	if err != nil {
+		return 0
+	}
+	return f
 }
 
 // daemonOf is the daemon's uid by the mode: the owner of the rootless daemon's own socket (its access list is checked), or, in filtered mode (DOCKER-1 DF-2), the operator's workspace.docker.daemon_uid (D189) once the filter on that

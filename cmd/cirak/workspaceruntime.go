@@ -225,7 +225,8 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	if derr != nil {
 		return nil, fmt.Errorf("workspace.docker.host: %w", derr)
 	}
-	store, err := overlay.Open(s.StateDir, overlay.Options{Writer: true, LeafCheck: pinnedStateDirCheck(daemon)})
+	filterUID := filterUIDOf(d, s, uint32(uid))
+	store, err := overlay.Open(s.StateDir, overlay.Options{Writer: true, LeafCheck: pinnedStateDirCheck(daemon, filterUID)})
 	if err != nil {
 		return nil, fmt.Errorf("workspace.state_dir: %v", err)
 	}
@@ -258,16 +259,16 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	// stays unreachable (CS1's nil). This is the one place in the Bridge that selects the exec relay (the test in workspace_wire_test.go holds it to this).
 	p, err := docker.New(docker.Config{
 		Egress:          egress,
-		HostMemoryMiB:   hostMemoryBound(s, d.hostMeminfo), // LIMITS-1 (ADR-022 A2 5.4): the sum of the running workspaces' memory limits stays under it
-		HostMemoryRead:  docker.ReadHostMemory,             // MEMORY-GATE (D224 (2)): and a run starts only when the host's free memory can take it
-		StartMinFreeGiB: s.StartMinFreeGiB,                 // START-SPACE: a Start needs less free space than a Create
-		HostDiskGiB:     hostDiskBound(s, d.hostDiskTotal), // SPLIT-1 (ADR-022 A2 5.4): the sum of the disk limits of the workspaces that exist stays under it
-		OnRemake:        remakeAudit(audit.Default()),      // WS-UPGRADE slice 2 (ADR-038 A15): a container re-made for a new release is told in the audit trail
-		Delete:          deleteConfigOf(s),                 // WS-DELETE (ADR-038 A14): the provider's delete is available; only the operator's removal (wslife.Manager.Remove) calls it, the timers stay off (Manual)
-		UIDMap:          uidMapFor(d, s, uint32(uid)),      // CONTAINER-UID (#1763): the container user's mapped uid comes from the daemon's own map
-		UIDMapStated:    s.DockerUIDMap != "",              // D256: or from the operator's statement, proved by the first workspace that starts
-		CodeServer:      codeServerConfig(s),
-		Socket:          strings.TrimPrefix(s.DockerHost, "unix://"), Filtered: s.DockerMode == workspace.DockerModeFiltered, Volume: volumeModeOf(s), DaemonUID: filteredDaemonUID(s, daemon), BridgeID: id, StateDir: s.StateDir, BridgeUID: uint32(uid),
+		HostMemoryMiB:   hostMemoryBound(s, d.hostMeminfo),          // LIMITS-1 (ADR-022 A2 5.4): the sum of the running workspaces' memory limits stays under it
+		HostMemoryRead:  docker.ReadHostMemory,                      // MEMORY-GATE (D224 (2)): and a run starts only when the host's free memory can take it
+		StartMinFreeGiB: s.StartMinFreeGiB,                          // START-SPACE: a Start needs less free space than a Create
+		HostDiskGiB:     hostDiskBound(s, d.hostDiskTotal),          // SPLIT-1 (ADR-022 A2 5.4): the sum of the disk limits of the workspaces that exist stays under it
+		OnRemake:        remakeAudit(audit.Default()),               // WS-UPGRADE slice 2 (ADR-038 A15): a container re-made for a new release is told in the audit trail
+		Delete:          deleteConfigOf(s),                          // WS-DELETE (ADR-038 A14): the provider's delete is available; only the operator's removal (wslife.Manager.Remove) calls it, the timers stay off (Manual)
+		UIDMap:          uidMapFor(d, s, uint32(uid)),               // CONTAINER-UID (#1763): the container user's mapped uid comes from the daemon's own map
+		UIDMapStated:    s.DockerUIDMap != "", FilterUID: filterUID, // D256: or from the operator's statement, proved by the first workspace that starts
+		CodeServer: codeServerConfig(s),
+		Socket:     strings.TrimPrefix(s.DockerHost, "unix://"), Filtered: s.DockerMode == workspace.DockerModeFiltered, Volume: volumeModeOf(s), DaemonUID: filteredDaemonUID(s, daemon), BridgeID: id, StateDir: s.StateDir, BridgeUID: uint32(uid),
 		Templates: ts, Registry: reg, Profiles: workspaceProfilesConfig(s.StateDir, s.ProfileGate), MaxWorkspaces: maxWS, AppsDir: s.AppsDir, AppsFS: d.appsFS, FS: d.fs, Peer: d.peer, ClaudeRunMax: runMax, ReapFromOutside: true,
 		// a root is admitted for a workspace only when it is a lifecycle root that names a template, and it exists as a directory
 		CheckRoot: func(_ context.Context, root string) error {
@@ -505,14 +506,14 @@ func (w wsStateStore) Remove(ctx context.Context, id workspace.ID) error {
 // What the tests do not reach (#1682 P3-2, P3-3): the mode test is implied by the exact list (chmod sets the mask and other:: entries the list compares), `unknown` matters only when
 // the default list's read alone fails (docker.ReadACLFile's own tests make it fail; this package cannot), and the owner rule before this check needs a directory of another uid
 // (root to make). Those three rest on review.
-func pinnedStateDirCheck(daemon uint32) func(*os.File) error {
+func pinnedStateDirCheck(daemon uint32, filter ...uint32) func(*os.File) error {
 	return func(d *os.File) error {
 		st, err := d.Stat()
 		if err != nil {
 			return err
 		}
 		access, def, unknown := docker.ReadACLFile(d)
-		if !st.IsDir() || st.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 || st.Mode().Perm() != 0o710 || unknown || !access.Equal(docker.TraverseACL(daemon)) || len(def) != 0 {
+		if !st.IsDir() || st.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 || st.Mode().Perm() != 0o710 || unknown || !access.Equal(docker.TraverseACL(daemon, filter...)) || len(def) != 0 {
 			// TRIAL-FIX-4: what differs is said, not only that something does
 			var why []string
 			if !st.IsDir() || st.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
@@ -523,8 +524,12 @@ func pinnedStateDirCheck(daemon uint32) func(*os.File) error {
 			}
 			if unknown {
 				why = append(why, "its access list could not be read")
-			} else if diff := access.Diff(docker.TraverseACL(daemon)); diff != "" {
-				why = append(why, fmt.Sprintf("its access list differs: %s (mend it with: setfacl -m u:%d:x,g::--- %s)", diff, daemon, d.Name()))
+			} else if diff := access.Diff(docker.TraverseACL(daemon, filter...)); diff != "" {
+				mend := fmt.Sprintf("u:%d:x", daemon)
+				if len(filter) == 1 && filter[0] != 0 {
+					mend += fmt.Sprintf(",u:%d:x", filter[0])
+				}
+				why = append(why, fmt.Sprintf("its access list differs: %s (mend it with: setfacl -m %s,g::--- %s)", diff, mend, d.Name()))
 			}
 			if len(def) != 0 {
 				why = append(why, "it has a default access list, which it must not have (setfacl -k)")

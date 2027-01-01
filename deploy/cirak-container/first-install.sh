@@ -158,6 +158,15 @@ APTKEY="$APTDIR/keyrings/docker.asc"
 APTSRC="$APTDIR/sources.list.d/docker.sources"
 SOCKDIR=/run/cirak-ws-sock
 TMPFILES=/etc/tmpfiles.d/cirak-ws.conf
+# TRIAL-FIX-9 (#3159): the filter's own uid (the user of its container, the Containerfile's 65533): it walks the state tree to look at what it must judge, and gets the search entry of the daemon's user, nothing more
+FILTERUID=65533
+TMPFILES_DIRS="/etc/tmpfiles.d /usr/lib/tmpfiles.d /run/tmpfiles.d"
+SOCKDIR_OWNER_HOOK="" # TEST only: the owner name a test says the directory has
+if [ "${CIRAK_FIRST_INSTALL_TEST:-}" = 1 ]; then
+	SOCKDIR="${CIRAK_FIRST_INSTALL_SOCKDIR:-$SOCKDIR}"
+	TMPFILES_DIRS="${CIRAK_FIRST_INSTALL_TMPFILESDIRS:-$TMPFILES_DIRS}"
+	SOCKDIR_OWNER_HOOK="${CIRAK_FIRST_INSTALL_SOCKDIR_OWNER:-}"
+fi
 # TRIAL-FIX-7 (#3143): a rootless daemon can limit a container's CPU, memory and processes only where the cgroup controllers are delegated to the users' service managers; without it the daemon REFUSES a container
 # made with a CPU limit ("NanoCPUs can not be set ..."), and every workspace has one. Docker's rootless guide asks for this drop-in; it is host-wide (every user's manager), which the plan says.
 DELEGATE_DIR=/etc/systemd/system/user@.service.d
@@ -718,6 +727,29 @@ ubuntu:24.* | ubuntu:25.* | ubuntu:26.*)
 	;;
 esac
 loginctl show-user "$DUSER" -p Linger 2>/dev/null | grep -q 'Linger=yes' || NEED_LINGER=1
+# D259 (TRIAL-FIX-9): the directory of the daemon's socket is ONE set's at a time. This script writes nothing, and stops with a plain sentence, when $SOCKDIR is there and is not its own: another
+# owner, a live daemon socket in it that this script did not make, or another tmpfiles file that names it (`systemd-tmpfiles --create` below would hand the folder to the new user under a running daemon).
+check_sockdir() {
+	local d f owner
+	for d in $TMPFILES_DIRS; do
+		for f in "$d"/*.conf; do
+			[ -e "$f" ] && [ "$f" != "$TMPFILES" ] || continue
+			if grep -qE -- "[[:space:]]$SOCKDIR([[:space:]]|\$)" "$f" 2>/dev/null; then
+				die "$f names $SOCKDIR too: another set of Cirak (or a runbook's setup) keeps that directory, and this script would take it over at the next boot. Nothing was changed. Use one set at a time: stop and remove the other first, then run this again"
+			fi
+		done
+	done
+	sudo test -e "$SOCKDIR" || return 0
+	owner="$SOCKDIR_OWNER_HOOK"
+	[ -n "$owner" ] || owner="$(sudo stat -c %U "$SOCKDIR" 2>/dev/null || true)"
+	if [ "$owner" != "$DUSER" ]; then
+		die "$SOCKDIR is there and belongs to ${owner:-somebody this script cannot name}, not to $DUSER: something else uses it (another Cirak's rootless daemon, probably). Nothing was changed: two sets must not share it. Stop and remove the other one first, then run this again"
+	fi
+	if sudo test -S "$SOCKDIR/docker.sock" && ! { [ -f "$RECORD" ] && grep -q '^tmpfiles ' "$RECORD"; }; then
+		die "$SOCKDIR/docker.sock is a live daemon socket that this script did not make (its record names no tmpfiles file of it): a daemon of $DUSER listens there already. Nothing was changed; if it is yours to keep, it is not a first install: look at it first"
+	fi
+}
+check_sockdir
 [ -e "$TMPFILES" ] || NEED_TMPFILES=1
 [ -e "$DELEGATE" ] || NEED_DELEGATE=1
 sudo test -S "$SOCKDIR/docker.sock" 2>/dev/null || NEED_DAEMON=1
@@ -930,7 +962,7 @@ if [ "$NEED_TREE" = 1 ]; then
 	sudo install -d -o 65532 -g 65532 -m 0710 "$DATA"
 	record "tree $DATA"
 fi
-sudo setfacl -m "u:$DUID:x,g::---" "$DATA" # the group has nothing: the Bridge accepts exactly this list (user, the daemon's --x, group ---, mask --x, other ---); install -m 0710 alone leaves group::--x
+sudo setfacl -m "u:$DUID:x,u:$FILTERUID:x,g::---" "$DATA" # the group has nothing: the Bridge accepts exactly this list (user, the daemon's --x, the filter's --x (TRIAL-FIX-9: it looks at the bind sources), group ---, mask --x, other ---); install -m 0710 alone leaves group::--x
 STEP="the templates file $DIR/workspaces.json"
 if [ "$NEED_TPL" = 1 ]; then
 	printf '{"formatVersion":2,"templates":{"default":{"version":1,"image":"%s","harnesses":["claudecode"],"limits":{"cpus":1,"memory_mib":2048,"pids":512,"disk_gib":5},"egress":[],"apps":{%s"agent":true,"volume":"%s"}}}}\n' "$WSIMAGE" "$(if [ -n "$CLAUDEVER" ]; then echo '"claude_cli":true,'; fi)" "$PIN" > "$tmp/workspaces.json"

@@ -22,24 +22,24 @@ var workDirs = []string{"work", "claude", "opencode", "code", CacheDirName}
 // group is named anywhere, group:: and other:: are empty, there is no setgid bit, and no list sits on a file that must have none. A directory that is missing is made (mkdir, then
 // the lists); one that exists is only **verified**: it may hold a clone, so it is never repaired, and one that is not exactly as pinned (a link, a file, another owner, another mode,
 // a list that is not the expected one) refuses the workspace. `<state_dir>` itself is made by the operator (the runbook's setfacl line) and only verified here.
-func PinDirs(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, container uint32) error {
-	_, err := pinDirsAt(fs, stateDir, id, daemon, bridgeUID, container)
+func PinDirs(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, container uint32, filter ...uint32) error {
+	_, err := pinDirsAt(fs, stateDir, id, daemon, bridgeUID, container, filter...)
 	return err
 }
 
 // PinCheck is PinDirs as a question about a workspace that has lived (review #2018 P3-3): "" when every check passes, else the closed word of the first one that refuses (uids; state_dir, id_dir or dir_<name> followed by missing, make, type, mode, owner,
 // access_acl or default_acl; settings_file; git_file; never a path). It may make a missing directory, as PinDirs does. The real-Docker case logs it so that a runner's refusal names its cause.
-func PinCheck(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, container uint32) string {
-	c, _ := pinDirsAt(fs, stateDir, id, daemon, bridgeUID, container)
+func PinCheck(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, container uint32, filter ...uint32) string {
+	c, _ := pinDirsAt(fs, stateDir, id, daemon, bridgeUID, container, filter...)
 	return c
 }
 
-func pinDirsAt(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, container uint32) (string, error) {
-	return pinDirsVol(fs, stateDir, id, daemon, bridgeUID, container, false)
+func pinDirsAt(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, container uint32, filter ...uint32) (string, error) {
+	return pinDirsVol(fs, stateDir, id, daemon, bridgeUID, container, false, filterUID(filter))
 }
 
 // pinDirsVol is pinDirsAt that, in volume mode, also makes and pins the two files the container is given in place of the ones in claude/ (FIX-2530).
-func pinDirsVol(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, container uint32, volume bool) (string, error) {
+func pinDirsVol(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, container uint32, volume bool, filter uint32) (string, error) {
 	if container == 0 || container == daemon || container == bridgeUID {
 		return "uids", refuseOwnership()
 	}
@@ -50,12 +50,12 @@ func pinDirsVol(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, cont
 	if err != nil {
 		return "state_dir_missing", refuseOwnership()
 	}
-	if w := pinWhy(st, bridgeUID, 0o710, TraverseACL(daemon), nil); w != "" {
+	if w := pinWhy(st, bridgeUID, 0o710, TraverseACL(daemon, filter), nil); w != "" {
 		return "state_dir_" + w, refuseOwnership()
 	}
 	root := filepath.Join(stateDir, string(id))
 	if _, err := fs.Lstat(root); err != nil {
-		if fs.Mkdir(root, 0o700) != nil || fs.SetACL(root, false, TraverseACL(daemon)) != nil {
+		if fs.Mkdir(root, 0o700) != nil || fs.SetACL(root, false, TraverseACL(daemon, filter)) != nil {
 			return "id_dir", refuseOwnership()
 		}
 	}
@@ -63,13 +63,17 @@ func pinDirsVol(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, cont
 	if err != nil {
 		return "id_dir_missing", refuseOwnership()
 	}
-	if w := pinWhy(i, bridgeUID, 0o710, TraverseACL(daemon), nil); w != "" {
+	if w := pinWhy(i, bridgeUID, 0o710, TraverseACL(daemon, filter), nil); w != "" {
 		return "id_dir_" + w, refuseOwnership()
 	}
 	for _, d := range workDirs {
 		p := filepath.Join(root, d)
+		wa := WorkACL(daemon, container)
+		if d == "claude" { // the one folder the filter walks into (TRIAL-FIX-9)
+			wa = WorkACL(daemon, container, filter)
+		}
 		if _, err := fs.Lstat(p); err != nil {
-			if fs.Mkdir(p, 0o700) != nil || fs.SetACL(p, false, WorkACL(daemon, container)) != nil || fs.SetACL(p, true, WorkDefaultACL(bridgeUID, container)) != nil {
+			if fs.Mkdir(p, 0o700) != nil || fs.SetACL(p, false, wa) != nil || fs.SetACL(p, true, WorkDefaultACL(bridgeUID, container)) != nil {
 				return "dir_" + d + "_make", refuseOwnership()
 			}
 		}
@@ -77,7 +81,7 @@ func pinDirsVol(fs FS, stateDir string, id workspace.ID, daemon, bridgeUID, cont
 		if err != nil {
 			return "dir_" + d + "_missing", refuseOwnership()
 		}
-		if w := pinWhy(i, bridgeUID, 0o770, WorkACL(daemon, container), WorkDefaultACL(bridgeUID, container)); w != "" {
+		if w := pinWhy(i, bridgeUID, 0o770, wa, WorkDefaultACL(bridgeUID, container)); w != "" {
 			return "dir_" + d + "_" + w, refuseOwnership()
 		}
 	}
@@ -137,7 +141,7 @@ func pinFilesAtVol(fs FS, root string, bridgeUID, container uint32, volume bool)
 }
 
 // CheckStateDir verifies the state directory the operator made: absent is not an error (the first create's PinDirs then refuses it), present means exactly the pinned shape.
-func CheckStateDir(fs FS, stateDir string, daemon, bridgeUID uint32) error {
+func CheckStateDir(fs FS, stateDir string, daemon, bridgeUID uint32, filter ...uint32) error {
 	i, err := fs.Lstat(stateDir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -145,7 +149,7 @@ func CheckStateDir(fs FS, stateDir string, daemon, bridgeUID uint32) error {
 		}
 		return refuseOwnership()
 	}
-	if !pinned(i, bridgeUID, 0o710, TraverseACL(daemon), nil) {
+	if !pinned(i, bridgeUID, 0o710, TraverseACL(daemon, filter...), nil) {
 		return refuseOwnership()
 	}
 	return nil
@@ -182,12 +186,16 @@ func pinnedFile(fs FS, p string, owner uint32, perm os.FileMode, access ACL) boo
 
 // StateDirWhy says in a sentence what is wrong with an existing state directory, or "" when it is what CheckStateDir wants: the Bridge's, mode 0710, and exactly the access list TraverseACL(daemon),
 // no default list. It names the entry that differs and the setfacl line that mends it, where it is the access list (TRIAL-FIX-4: "exactly one access-list entry" named none of them).
-func StateDirWhy(fs FS, stateDir string, daemon, bridgeUID uint32) string {
+func StateDirWhy(fs FS, stateDir string, daemon, bridgeUID uint32, filter ...uint32) string {
 	i, err := fs.Lstat(stateDir)
 	if err != nil {
 		return ""
 	}
-	want := TraverseACL(daemon)
+	want := TraverseACL(daemon, filter...)
+	mend := fmt.Sprintf("u:%d:x", daemon)
+	if f := filterUID(filter); f != 0 {
+		mend += fmt.Sprintf(",u:%d:x", f) // the filter's own search entry (TRIAL-FIX-9)
+	}
 	switch pinWhy(i, bridgeUID, 0o710, want, nil) {
 	case "":
 		return ""
@@ -201,7 +209,7 @@ func StateDirWhy(fs FS, stateDir string, daemon, bridgeUID uint32) string {
 		if i.ACLUnknown {
 			return "its access list could not be read"
 		}
-		return fmt.Sprintf("its access list differs: %s (mend it with: setfacl -m u:%d:x,g::--- %s)", i.Access.Diff(want), daemon, stateDir)
+		return fmt.Sprintf("its access list differs: %s (mend it with: setfacl -m %s,g::--- %s)", i.Access.Diff(want), mend, stateDir)
 	}
 	return "it has a default access list, which it must not have (mend it with: setfacl -k " + stateDir + ")"
 }

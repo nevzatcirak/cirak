@@ -15,7 +15,7 @@ const (
 	tfProxy = "ghcr.io/example/proxy@sha256:abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
 )
 
-func (f *fi) sock() string { return "unix:///run/cirak-ws-sock/docker.sock" }
+func (f *fi) sock() string { return "unix://" + filepath.Join(f.dir, "sockdir", "docker.sock") }
 
 func TestTheScriptPullsTheTwoImagesIntoTheDaemonsUserAndSaysSoInThePlan(t *testing.T) {
 	f := newFI(t)
@@ -266,5 +266,91 @@ func TestTheVerdictsLoopDoesNotUseTheCountOfCommandsAndTheUpgradeComparesWhatMus
 	}
 	if !strings.Contains(src, `grep -q '"command": ".*/apps-v.*/bin/claude"'`) {
 		t.Error("the trial does not check that the adapter's command followed the parts")
+	}
+}
+
+// D259 (TRIAL-FIX-9): /run/cirak-ws-sock is ONE set's at a time. The script stops, before it writes anything, when the directory is there and is not its own.
+func (f *fi) sockdir() string { return filepath.Join(f.dir, "sockdir") }
+
+func TestTheScriptStopsBeforeItWritesAnythingWhenTheSocketDirectoryIsSomebodyElses(t *testing.T) {
+	for name, set := range map[string]func(f *fi){
+		"another owner": func(f *fi) {
+			f.state("exists", f.sockdir()+"\n")
+			f.env = append(f.env, "CIRAK_FIRST_INSTALL_SOCKDIR_OWNER=cirak-ws")
+		},
+		"a live socket this script did not make": func(f *fi) {
+			f.state("exists", f.sockdir()+"\n")
+			f.state("daemon", "x")
+			f.env = append(f.env, "CIRAK_FIRST_INSTALL_SOCKDIR_OWNER=cirakws")
+		},
+		"another tmpfiles file that names it": func(f *fi) {
+			d := filepath.Join(f.dir, "tmpfiles.d")
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(d, "cirak-ws-sock.conf"), []byte("d "+f.sockdir()+" 0700 cirak-ws cirak-ws -\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		f := newFI(t)
+		set(f)
+		code, out := f.run("y\n", args()...)
+		if code == 0 || !f.nothingRan() || strings.Contains(out, "Do this?") {
+			t.Errorf("%s: exit %d, calls %q:\n%s", name, code, f.calls(), out)
+		}
+		if _, err := os.Stat(filepath.Join(f.dir, ".first-install-made")); err == nil {
+			t.Errorf("%s: a record was written", name)
+		}
+		if !strings.Contains(out, "Nothing was changed") && !strings.Contains(out, "Nothing was changed.") {
+			t.Errorf("%s: the sentence does not say that nothing was changed:\n%s", name, out)
+		}
+	}
+}
+
+func TestTheScriptTakesASocketDirectoryThatIsItsOwn(t *testing.T) {
+	f := newFI(t) // nothing there: the first install
+	if code, out := f.run("y\n", args()...); code != 0 {
+		t.Fatalf("first: %d\n%s", code, out)
+	}
+	// the second run: the directory is there, it is the daemon user's, its socket is live and the record names the tmpfiles file
+	f.state("exists", f.sockdir()+"\n")
+	f.state("daemon", "x")
+	f.env = append(f.env, "CIRAK_FIRST_INSTALL_SOCKDIR_OWNER=cirakws")
+	if code, out := f.run("y\n", args()...); code != 0 {
+		t.Errorf("second (its own): %d\n%s", code, out)
+	}
+	g := newFI(t) // an empty directory of the same user, no socket: taken
+	g.state("exists", g.sockdir()+"\n")
+	g.env = append(g.env, "CIRAK_FIRST_INSTALL_SOCKDIR_OWNER=cirakws")
+	if code, out := g.run("y\n", args()...); code != 0 {
+		t.Errorf("an empty directory of the daemon's user: %d\n%s", code, out)
+	}
+}
+
+// TRIAL-FIX-9: nothing in any log said why stage 6 was blocked. A run that is not ok prints, once each before the next stage changes the containers, the last lines of the logs of Cirak, the console, the filter
+// and the workspace daemon, with the lines that could hold a secret taken out.
+func TestARunThatIsNotOkPrintsTheLogsOfCirakTheConsoleTheFilterAndTheDaemonWithoutSecrets(t *testing.T) {
+	src := read(t, trialText)
+	if strings.Count(src, "the last lines of the log of $s") != 2 || strings.Count(src, "for s in cirak cirak-console docker-filter; do") != 2 {
+		t.Error("the two steps do not print the logs of Cirak, the console and the filter")
+	}
+	if strings.Count(src, `"_UID=$(id -u cirakws`) != 2 {
+		t.Error("the two steps do not print the workspace daemon's journal")
+	}
+	if strings.Count(src, `filt() { grep -viE 'token|setup code|password|secret|authorization|bearer|credential|api[_-]?key'; }`) != 2 {
+		t.Error("the logs are not filtered for the token, the setup code, a password or a key")
+	}
+	i7, i8, i9 := strings.Index(src, "- name: Logs, once, when a stage up to 7 is not ok"), strings.Index(src, "- name: Logs, once, when stage 8 is not ok"), strings.Index(src, "- name: Stage 9")
+	s8 := strings.Index(src, "- name: Stage 8")
+	if !(strings.Index(src, "- name: Stage 7") < i7 && i7 < s8 && s8 < i8 && i8 < i9) {
+		t.Error("the log steps are not where the containers are still the ones that failed (after stage 7, after stage 8)")
+	}
+	for _, bad := range []string{"docker compose config", "compose config", "printenv", "env |", "cat \"$TRIAL/token\"", "docker inspect"} {
+		for _, blk := range []string{src[i7:s8], src[i8:i9]} {
+			if strings.Contains(blk, bad) {
+				t.Errorf("a log step prints %q", bad)
+			}
+		}
 	}
 }

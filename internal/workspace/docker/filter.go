@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -39,6 +40,13 @@ type Filter struct {
 	admitted []string
 	refused  []string
 	rules    []string // the rule that refused each call, in order
+
+	// TRIAL-FIX-9: the filter writes its refusals to its own log (method, route without ids, the rule's name: never a body or a value), at most logMax lines in each minute. now and logf are the
+	// clock and the writer (a test sets them); nil is the real ones.
+	now     func() time.Time
+	logf    func(format string, args ...any)
+	logFrom time.Time
+	logN    int
 }
 
 // volumeFilter is the filter's volume mode (DF-1b): the names of the two volumes it admits mounts of.
@@ -436,8 +444,17 @@ func (f *Filter) mount(m any, id string) string {
 	if f.rule("mount-target") && !filterTargetOK(tgt) {
 		return "mount-target"
 	}
-	if f.rule("mount-link") && f.rootDir != "" && !isApps && !noSymlinkBelow(f.rootDir, src) { // the parts directory is outside the state tree and read-only: not the tree Cirak writes
-		return "mount-link"
+	if f.rootDir != "" && !isApps { // the parts directory is outside the state tree and read-only: not the tree Cirak writes
+		switch linkLook(f.rootDir, src) {
+		case lookUnseen: // TRIAL-FIX-9: "I may not look" is not "it is a link": two answers, two rule names
+			if f.rule("mount-unseen") {
+				return "mount-unseen"
+			}
+		case lookLink:
+			if f.rule("mount-link") {
+				return "mount-link"
+			}
+		}
 	}
 	return ""
 }
@@ -516,20 +533,33 @@ var bridgeOnlyDirs = map[string]bool{profileDirName: true}
 
 // noSymlinkBelow looks at the file system: every component of src below root exists and is not a symlink. (A check at one moment: the daemon resolves a bind source at the container's
 // START, so the filter looks again at start; what remains is the window between that look and the daemon's own resolution, which the record names.)
-func noSymlinkBelow(root, src string) bool {
+func noSymlinkBelow(root, src string) bool { return linkLook(root, src) == lookClear }
+
+// What the link check saw (TRIAL-FIX-9): every component is there and is no link (lookClear), a component is a link or the path is not below the root (lookLink), or a component could not be looked at
+// at all, because it is not there or the filter's user may not search its folder (lookUnseen). The two refusals have two rule names, mount-link and mount-unseen.
+const (
+	lookClear = iota
+	lookLink
+	lookUnseen
+)
+
+func linkLook(root, src string) int {
 	rel, err := filepath.Rel(root, src)
 	if err != nil || strings.HasPrefix(rel, "..") {
-		return false
+		return lookLink
 	}
 	cur := root
 	for _, part := range strings.Split(rel, string(filepath.Separator)) {
 		cur = filepath.Join(cur, part)
 		fi, err := os.Lstat(cur)
-		if err != nil || fi.Mode()&os.ModeSymlink != 0 {
-			return false
+		if err != nil {
+			return lookUnseen
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return lookLink
 		}
 	}
-	return true
+	return lookClear
 }
 
 // filterCmdMax bounds the argv of a create: the longest the provider sends is a handful of words.
@@ -639,6 +669,55 @@ func (f *Filter) note(key, why string) {
 	}
 	f.refused = append(f.refused, key+" ("+why+")")
 	f.rules = append(f.rules, why)
+	f.logRefusal(key, why)
+}
+
+// filterLogMax is how many refusals the filter writes to its log in a minute; the next one says that more were refused and is the last until the minute ends.
+const filterLogMax = 20
+
+// logRefusal writes one line to the filter's own log (TRIAL-FIX-9): the method, the route with every id taken out (an id, a container's or a workspace's name), and the rule's name. Never the body, a
+// query or an environment value. f.mu is held.
+func (f *Filter) logRefusal(key, why string) {
+	now := time.Now
+	if f.now != nil {
+		now = f.now
+	}
+	logf := log.Printf
+	if f.logf != nil {
+		logf = f.logf
+	}
+	t := now()
+	if f.logFrom.IsZero() || t.Sub(f.logFrom) >= time.Minute {
+		f.logFrom, f.logN = t, 0
+	}
+	f.logN++
+	switch {
+	case f.logN <= filterLogMax:
+		method, path, _ := strings.Cut(key, " ")
+		logf("filter: refused %s %s (rule %s)", method, RouteOf(path), why)
+	case f.logN == filterLogMax+1:
+		logf("filter: more refusals in this minute are not written")
+	}
+}
+
+var (
+	routeID   = regexp.MustCompile(`^([0-9a-f]{12,64}|ws_[a-z2-7]{26}|cirak-(ws|px|cn)-.*|cirak-.*_[a-z2-7]{26})$`)
+	routeVers = regexp.MustCompile(`^/v[0-9]+\.[0-9]+(/.*)$`)
+)
+
+// RouteOf is a request path as it may be written to a log: the API version is cut, and every segment that is an id or a name of Cirak's (a container, a network, a workspace) is `{id}`. What is left is the
+// kind of call.
+func RouteOf(p string) string {
+	if m := routeVers.FindStringSubmatch(p); m != nil {
+		p = m[1]
+	}
+	segs := strings.Split(p, "/")
+	for i, s := range segs {
+		if routeID.MatchString(s) {
+			segs[i] = "{id}"
+		}
+	}
+	return strings.Join(segs, "/")
 }
 
 // Handler is the filter's HTTP side: each request is read (bounded), admitted or refused with 403, and the admitted ones are forwarded to the daemon's socket. A container start is looked at
@@ -664,7 +743,7 @@ func (f *Filter) Handler(upstream string) http.Handler {
 		key := r.Method + " " + r.URL.Path
 		if err != nil || len(body) > filterBodyMax {
 			f.note(key, "body-size")
-			http.Error(w, `{"message":"refused by the filter"}`, http.StatusForbidden)
+			http.Error(w, `{"message":"`+filterRefusalText+`"}`, http.StatusForbidden)
 			return
 		}
 		why := f.Admit(r.Method, r.URL.Path, r.URL.RawQuery, body)
@@ -673,8 +752,10 @@ func (f *Filter) Handler(upstream string) http.Handler {
 			if m := filterVersion.FindStringSubmatch(p); m != nil {
 				p = m[2]
 			}
-			if filterStartNm.MatchString(p) && f.rule("start-link") && !f.startLinksOK(r.Context(), tr, strings.TrimSuffix(strings.TrimPrefix(p, "/containers/"), "/start")) {
-				why = "start-link"
+			if filterStartNm.MatchString(p) {
+				if w := f.startLinks(r.Context(), tr, strings.TrimSuffix(strings.TrimPrefix(p, "/containers/"), "/start")); w != "" && f.rule(w) {
+					why = w
+				}
 			}
 		}
 		if why != "" {
@@ -722,13 +803,19 @@ func (f *Filter) answerIdentity(w http.ResponseWriter, r *http.Request, tr http.
 // startLinksOK reads the container's own mounts from the daemon and runs the link check on each bind source: the daemon resolves a bind at start, not at create. A container the daemon
 // cannot show, or a mount that is not a bind under the state directory, is not started.
 func (f *Filter) startLinksOK(ctx context.Context, tr http.RoundTripper, name string) bool {
+	return f.startLinks(ctx, tr, name) == ""
+}
+
+// startLinks is startLinksOK with the word of what it saw: "" (every source is clear), start-link (a link, a source that is not a bind under the state directory, a container the daemon cannot show) or
+// start-unseen (a source the filter could not look at: TRIAL-FIX-9).
+func (f *Filter) startLinks(ctx context.Context, tr http.RoundTripper, name string) string {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://daemon/containers/"+name+"/json", nil)
 	if err != nil {
-		return false
+		return "start-link"
 	}
 	resp, err := tr.RoundTrip(req)
 	if err != nil {
-		return false
+		return "start-link"
 	}
 	defer resp.Body.Close()
 	var info struct {
@@ -738,20 +825,26 @@ func (f *Filter) startLinksOK(ctx context.Context, tr http.RoundTripper, name st
 		} `json:"Mounts"`
 	}
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, filterBodyMax)).Decode(&info) != nil {
-		return false
+		return "start-link"
 	}
 	for _, m := range info.Mounts {
 		if m.Type != "bind" {
-			return false
+			return "start-link"
 		}
 		if f.appsDir != "" && m.Source == f.appsDir {
 			continue
 		}
-		if !strings.HasPrefix(m.Source, f.stateDir+"/") || !noSymlinkBelow(f.rootDir, m.Source) {
-			return false
+		if !strings.HasPrefix(m.Source, f.stateDir+"/") {
+			return "start-link"
+		}
+		switch linkLook(f.rootDir, m.Source) {
+		case lookLink:
+			return "start-link"
+		case lookUnseen:
+			return "start-unseen"
 		}
 	}
-	return true
+	return ""
 }
 
 // ServeFilter listens on listen (a unix socket made with mode 0600 for the filter's own user, or 0660 with the group socketGID when that is not negative) and serves until ctx ends.

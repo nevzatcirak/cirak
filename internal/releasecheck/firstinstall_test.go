@@ -136,7 +136,7 @@ case "$1" in run) shift; echo "docker run $*" >> "`+f.log+`"
 	if err := os.WriteFile(filepath.Join(f.bin, "uidmap"), []byte(fakeUIDMap), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f.env = []string{"PATH=" + f.bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "CIRAK_FIRST_INSTALL_OS=ubuntu:24.04", "CIRAK_FIRST_INSTALL_WAIT=0", "CIRAK_FIRST_INSTALL_APTDIR=" + filepath.Join(f.dir, "apt"), "CIRAK_FIRST_INSTALL_CODENAME=noble", "CIRAK_FIRST_INSTALL_TEST=1", "CIRAK_FIRST_INSTALL_UIDMAP_FILE=" + filepath.Join(f.bin, "uidmap"), "CIRAK_FIRST_INSTALL_DELEGATEDIR=" + filepath.Join(f.dir, "delegate.d"), "CIRAK_FIRST_INSTALL_ENVFILE=" + filepath.Join(f.bin, "environment"), // the host's own /etc/environment is not the test's business (a CI runner has XDG lines in it)
+	f.env = []string{"PATH=" + f.bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "CIRAK_FIRST_INSTALL_OS=ubuntu:24.04", "CIRAK_FIRST_INSTALL_WAIT=0", "CIRAK_FIRST_INSTALL_APTDIR=" + filepath.Join(f.dir, "apt"), "CIRAK_FIRST_INSTALL_CODENAME=noble", "CIRAK_FIRST_INSTALL_TEST=1", "CIRAK_FIRST_INSTALL_TMPFILESDIRS=" + filepath.Join(f.dir, "tmpfiles.d"), "CIRAK_FIRST_INSTALL_SOCKDIR=" + filepath.Join(f.dir, "sockdir"), "CIRAK_FIRST_INSTALL_UIDMAP_FILE=" + filepath.Join(f.bin, "uidmap"), "CIRAK_FIRST_INSTALL_DELEGATEDIR=" + filepath.Join(f.dir, "delegate.d"), "CIRAK_FIRST_INSTALL_ENVFILE=" + filepath.Join(f.bin, "environment"), // the host's own /etc/environment is not the test's business (a CI runner has XDG lines in it)
 		"CIRAK_FIRST_INSTALL_TOOLROOT=" + os.TempDir(), "CIRAK_FIRST_INSTALL_CONTRIB=" + filepath.Join(f.bin, "contrib-none"), "CIRAK_FIRST_INSTALL_TOOLDIRS=" + f.bin, "CIRAK_FIRST_INSTALL_TOOLOWNER=" + strconv.Itoa(os.Getuid()), "LC_ALL=C"}
 	return f
 }

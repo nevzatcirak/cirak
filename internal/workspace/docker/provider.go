@@ -28,6 +28,8 @@ type Config struct {
 	// UIDMap is the daemon's own uid map (CONTAINER-UID, #1763): the host uid of the container's user is read from it. Nil: no workspace can be made (the user is then unknown, and an
 	// access list cannot name it).
 	UIDMap UIDMapSource
+	// FilterUID is the filter's uid (the owner of its socket) with Filtered in the bind mode: the folders the filter walks to look at a bind source carry its search entry (TRIAL-FIX-9). 0: none.
+	FilterUID uint32
 	// UIDMapStated says that UIDMap is the operator's statement (workspace.docker.uid_map, D256) and not the daemon's own process: the first workspace that starts then proves it (proveStatedUIDMap).
 	UIDMapStated bool
 	Socket       string // the rootless daemon's socket, a path (the `unix://` prefix of workspace.docker.host is cut by the caller)
@@ -812,7 +814,7 @@ func (p *Provider) Create(ctx context.Context, spec workspace.Spec) (workspace.W
 	if err != nil {
 		return workspace.Workspace{}, err
 	}
-	if _, err := pinDirsVol(p.cfg.FS, p.cfg.StateDir, spec.ID, p.daemonUID, p.cfg.BridgeUID, cuid, p.cfg.Volume != nil); err != nil {
+	if _, err := pinDirsVol(p.cfg.FS, p.cfg.StateDir, spec.ID, p.daemonUID, p.cfg.BridgeUID, cuid, p.cfg.Volume != nil, p.cfg.FilterUID); err != nil {
 		return workspace.Workspace{}, err
 	}
 	if err := p.writeGitConfig(spec.ID); err != nil { // D133

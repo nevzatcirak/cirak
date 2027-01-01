@@ -10,7 +10,7 @@
 # `cirak workspace apps build --out ${CIRAK_APPS} --without-claude --from-release TAG` (or `--claude YOURFILE` with your own copy of Claude Code, and then CIRAK_CLAUDE_VERSION is its version): the first-install script does it for you.
 #
 # Before the first `up`: (a) make your templates file (it names the images, which only you choose) and set CIRAK_WORKSPACES_FILE to its path on the host; (b) make the state tree
-# ${CIRAK_DATA}: owned by uid 65532 (the Bridge), mode 0710, with an execute entry for the user your rootless daemon runs as (`setfacl -m u:<that uid>:x,g::--- ${CIRAK_DATA}`: the group entry must be empty too, the Bridge takes exactly that list); the Bridge refuses
+# ${CIRAK_DATA}: owned by uid 65532 (the Bridge), mode 0710, with an execute entry for the user your rootless daemon runs as (`setfacl -m u:<that uid>:x,u:65533:x,g::--- ${CIRAK_DATA}`, where 65533 is the filter's user, which looks at what a workspace mounts (TRIAL-FIX-9): the group entry must be empty too, the Bridge takes exactly that list); the Bridge refuses
 # a directory of another shape, and says so; (c) set CIRAK_DAEMON_UID to that uid (`id -u` of the daemon's user, never 0, 65532 or the filter's). The init does nothing when config.json is
 # already there: to add the workspace part to a Cirak that has already started, remove the volume `cirak-config` first (it holds the token, which `cirak connect` shows again afterwards).
 services:
