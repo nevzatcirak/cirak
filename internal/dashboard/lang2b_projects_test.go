@@ -77,7 +77,7 @@ func TestAProjectInTurkish(t *testing.T) {
 		"· bu proje için ayarlandı", "· şablondan", "en çok 12288 MiB olabilir (workspace.host_memory_mib)", "<legend>Sınırları değiştirin</legend>", "Sınırları kaydet", "Bu projenin her çalışma alanının sınırları")
 	wantNone(t, "the Turkish project page", b, ">Working<", ">Idle<", "Nothing is lost", "Change the limits", " of 8 GB", "workspaces,")
 	m.Rows[0].Workspaces[1].IdleStopMinutes = 0
-	wantAll(t, "the Turkish stopped workspace", projectsTR(t, m, "/projects/api"), "Hiçbir şey kaybolmadı; bir ajandan içinde çalışması istendiğinde yeniden başlar.")
+	wantAll(t, "the Turkish stopped workspace", projectsTR(t, m, "/projects/api"), "Hiçbir şey kaybolmadı; bir ajana içinde çalışması söylendiğinde yeniden başlar.")
 }
 
 func TestAnAgentAndItsChangesTabInTurkish(t *testing.T) {
