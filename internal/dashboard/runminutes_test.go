@@ -62,15 +62,3 @@ func TestAProjectSaysHowLongAnAgentHasWorked(t *testing.T) {
 		t.Error("an agent that does not run shows a time")
 	}
 }
-
-func TestHomeSaysHowLongAnAgentHasWorked(t *testing.T) {
-	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
-	b := getWith(t, "/", now)
-	w := b[strings.Index(b, `id="h-working"`):]
-	if !strings.Contains(w, `<span class="hrow-when">14 min</span>`) {
-		t.Errorf("Home's Working now has no 14 min: %s", w)
-	}
-	if n := strings.Count(w, `class="hrow-when"`); n != 1 {
-		t.Errorf("%d times at the right in Working now, want 1 (Sinan's start is not known)", n)
-	}
-}

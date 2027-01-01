@@ -57,10 +57,11 @@ func TestQuietServe(t *testing.T) {
 func TestTheQuietConsoleListsItsProjectAsThePageCountsIt(t *testing.T) {
 	h := quietHandler()
 	list, page := fitGet(h, "/projects"), fitGet(h, "/projects/cirak")
-	for name, b := range map[string]string{"list": list, "page": page} {
-		if !containsAll(b, "2 workspaces, 4 agents") {
-			t.Errorf("%s does not say 2 workspaces, 4 agents", name)
-		}
+	if !containsAll(page, "2 workspaces, 4 agents") {
+		t.Error("the page does not say 2 workspaces, 4 agents")
+	}
+	if containsAll(list, "2 workspaces, 4 agents") {
+		t.Error("the list counts (D254 point 8)") // one line on the state, no counts
 	}
 }
 

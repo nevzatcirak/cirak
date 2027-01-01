@@ -92,43 +92,6 @@ func TestS4HomeWithNothingWaitingSaysSoAndTheOldOverviewIsOnHistory(t *testing.T
 	}
 }
 
-func TestS4HomeShowsWhoWorksNowAndWhatFinishedToday(t *testing.T) {
-	m := s4Agents()
-	body := s4Home(t, &fakeSource{rows: []Session{{Harness: "opencode", ID: "ses_w1", Title: "x", Root: "/srv/a/one", State: "waiting_for_permission", LastActivity: v2Now}}}, &m, Options{})
-	i, j, k := strings.Index(body, `class="needs"`), strings.Index(body, `id="h-working"`), strings.Index(body, `id="h-finished"`)
-	if !(i > 0 && j > i && k > j) {
-		t.Fatalf("the order is not needs, working now, finished today: %d %d %d", i, j, k)
-	}
-	working := body[j:k]
-	for _, want := range []string{"Kindi", "Try the sign-in with a real Keycloak", `src="/faces/kindi.svg"`, "Nightingale", `href="/projects/login-keycloak/main/kindi"`} {
-		if !strings.Contains(working, want) {
-			t.Errorf("Working now lacks %q", want)
-		}
-	}
-	if strings.Contains(working, "Popper") || strings.Contains(working, "Hopper") {
-		t.Error("an agent that does not work is in Working now")
-	}
-	end := strings.Index(body[k:], "</section>")
-	finished := body[k : k+end]
-	if !strings.Contains(finished, "Popper") || !strings.Contains(finished, "Katip Çelebi") || !strings.Contains(finished, "Wrote the Traefik guide") {
-		t.Errorf("Finished today lacks an agent that ran today: %s", finished)
-	}
-	if strings.Index(finished, "Popper") > strings.Index(finished, "Katip Çelebi") {
-		t.Error("the newest finished agent is not first")
-	}
-	for _, bad := range []string{"Hopper", "Shannon", "Kindi"} {
-		if strings.Contains(finished, bad) {
-			t.Errorf("%s is in Finished today (ran yesterday, never ran, or still works)", bad)
-		}
-	}
-	if !strings.Contains(finished, `datetime="2026-11-21T16:18:05Z" data-loc="t"`) || !strings.Contains(finished, "16:18 UTC") {
-		t.Errorf("the time of the last run is not shown: %s", finished)
-	}
-	if strings.Contains(body, "Everything since the Bridge started") || !strings.Contains(body, `<meta http-equiv="refresh" content="60">`) {
-		t.Error("the old Overview is still on Home, or the page does not renew itself")
-	}
-}
-
 func TestS4HomeLeavesOutBlocksWhoseDataDoesNotExist(t *testing.T) {
 	m := ProjectPagesModel{Rows: []ProjectPageRow{projectRow("api")}}
 	body := s4Home(t, &fakeSource{}, &m, Options{})

@@ -1,0 +1,35 @@
+/* LAYOUT-2 (#3115, D248 points 5 and 6): Home, a project and an agent in the new layout. Linked by those pages after dashboard.css; it adds and never removes a way to a page. */
+/* one mark that says "open" at the end of a row that leads to a page: only a row that is a link (a row of text or of a tick box opens nothing) */
+a.hrow, a.arow { position: relative; }
+a.hrow::after, a.arow::after { content: "\203A" / ""; flex: none; margin-inline-start: var(--space-2); color: var(--text-muted); font-size: 1.5rem; line-height: 1; }
+/* a project: "this project" holds publishing, the resources and, last, removing in red */
+.pj-this { margin-top: var(--space-5); }
+.pj-this > h2 { margin: 0 0 var(--space-2); font-size: 1.25rem; }
+.pj-this .lnk--danger { color: var(--error); }
+/* Home on a wide page: the live map at the left, what is now and what happened last at its right */
+@media (min-width: 64rem) {
+  .live-cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(16rem, 2fr); gap: var(--space-6); align-items: start; }
+}
+/* no sideways scrolling in any of the three */
+.home, .pj-this, .agent-grid { max-width: 100%; overflow-wrap: anywhere; }
+/* an agent: its actions stand in the head, at the right of the title; on a phone they stand under it, the filled one first and as wide as the page */
+.agent-head { flex-wrap: wrap; }
+.agent-head .agent-acts { position: static; inset: auto; margin-inline-start: auto; padding: 0; border: 0; background: none; z-index: auto; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; }
+.agent-head .agent-acts > .btn { flex: none; }
+.agent-head .agent-acts #copy { order: -1; }
+.agent-head .ws-acts { margin: 0; display: contents; }
+@media (max-width: 40rem) {
+  .agent-head .agent-acts { flex: 1 1 100%; margin-inline-start: 0; justify-content: stretch; }
+  .agent-head .agent-acts > .btn, .agent-head .agent-acts .btn { flex: 1 1 100%; }
+  body:has(.agent-head .agent-acts) { padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom) + var(--space-3)); }
+}
+/* Home on a wide page: the agents are rows (face, name and project, the job, the state, what it did, when, the open mark); the table is gone */
+@media (min-width: 1000px) {
+  .ht-rows { margin-top: var(--space-2); }
+  .ht-row .hrow-text { flex: 0 0 14rem; }
+  .ht-job { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+  .ht-state { flex: 0 0 9rem; }
+  .ht-row time { flex: none; color: var(--text-muted); font-size: 0.9375rem; }
+}
+/* LAYOUT-5: a row of an agent that waits for the person has a yellow face ring (the same word as Home's state dot) */
+.arow--wait .face { background: var(--attention); }

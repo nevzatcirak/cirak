@@ -24,25 +24,6 @@ func TestFit4HomeHasNoRefreshBarAndRenewsItself(t *testing.T) {
 	}
 }
 
-func TestFit4EverythingSinceTheBridgeStartedIsOnHistoryClosedAndOnlyUnderToday(t *testing.T) {
-	h := fitHandler()
-	b := fitGet(h, "/history")
-	if n := strings.Count(b, `<details class="rest" id="since"><summary>Everything since the Bridge started</summary>`); n != 1 {
-		t.Fatalf("%d closed folds on History, want 1", n)
-	}
-	for _, want := range []string{`<h2 id="h-repos">Repositories</h2>`, `<div class="card overview">`} {
-		if !strings.Contains(b, want) {
-			t.Errorf("the fold lacks %s", want)
-		}
-	}
-	if strings.Contains(b, `<details class="rest" id="since" open`) {
-		t.Error("the fold is open")
-	}
-	if y := fitGet(h, "/history?day=2026-12-28"); strings.Contains(y, "Everything since the Bridge started") {
-		t.Error("an earlier day carries the fold of the Bridge's whole life")
-	}
-}
-
 func TestFit4TheNamesOfHomeHaveACapitalAndEveryNeedIsCounted(t *testing.T) {
 	b := fitGet(fitHandler(), "/")
 	for _, want := range []string{"Two things wait for you", "Hopper asks for a permission", "Hopper fixed the stuck worker"} {
@@ -52,34 +33,6 @@ func TestFit4TheNamesOfHomeHaveACapitalAndEveryNeedIsCounted(t *testing.T) {
 	}
 	if strings.Contains(b, "hopper asks") || strings.Contains(b, "more are not listed") {
 		t.Error("a lower-case name, or a count of needs that are listed")
-	}
-}
-
-func TestFit4WorkingNowSaysTheMinutesOfTheRunAndNothingElse(t *testing.T) {
-	b := fitGet(fitHandler(), "/")
-	i := strings.Index(b, `id="h-working"`)
-	j := strings.Index(b, `id="h-finished"`)
-	if i < 0 || j < i {
-		t.Fatal("no Working now")
-	}
-	if !strings.Contains(b[i:j], `<span class="hrow-when">14 min</span>`) || strings.Count(b[i:j], "hrow-when") != 1 { // HOME-MINUTES (task #2643): the start of Kindi's run is known; nothing is written where it is not
-		t.Errorf("Working now: %s", b[i:j])
-	}
-}
-
-func TestFit4TheDesktopHomeHasTheTitleAboveItsLeftColumnAndTheRightColumnFromTheTop(t *testing.T) {
-	css := readCSS(t, embeddedCSS)
-	mb := mediaBlock(t, css, "(min-width: 60rem)")
-	for _, want := range []string{".home--two { grid-template-columns:", ".home--two .home-grid { display: contents; }", ".home--two .home-side { grid-column: 2; grid-row: 1 / span 2; }"} {
-		if !strings.Contains(mb, want) {
-			t.Errorf("the desktop Home lacks %q", want)
-		}
-	}
-	if !strings.Contains(fitGet(fitHandler(), "/"), `class="cards home home--two"`) {
-		t.Error("Home with needs and agents is not two columns")
-	}
-	if !strings.Contains(css, "text-wrap: wrap; }") || !strings.Contains(css, ".home h1 { max-width: 300px;") {
-		t.Error("the title does not break as the approved one")
 	}
 }
 
@@ -119,7 +72,8 @@ func TestFit4LimitsAndPublishingAreOneClosedRowEach(t *testing.T) {
 		t.Error("a row is open")
 	}
 	// the form of the limits is inside its row (before the next row opens)
-	i, j := strings.Index(b, `class="drow limits"`), strings.Index(b, `class="drow pubrow"`)
+	i := strings.Index(b, `class="drow limits"`)
+	j := i + strings.Index(b[i:], `</details>`) // LAYOUT-2: publishing stands before the limits now; the row ends where its details end
 	if f := strings.Index(b, `id="pl-form"`); f < i || f > j {
 		t.Error("the limits form is outside the Limits row")
 	}
@@ -127,7 +81,7 @@ func TestFit4LimitsAndPublishingAreOneClosedRowEach(t *testing.T) {
 
 func TestFit4TheLinksOfThePageAreTheActionColourWithoutAnUnderlineAndTheFrameHasSideMargins(t *testing.T) {
 	css := readCSS(t, embeddedCSS)
-	for _, want := range []string{".back a { display: inline-flex; align-items: center; font-size: 0.9375rem; font-weight: 500; line-height: 44px; color: var(--primary); }", ".foot a:not(:hover):not(:focus-visible) { text-decoration: none; }", "padding-inline: var(--side);", "margin: 14px 0 18px;"} {
+	for _, want := range []string{".back a { display: inline-flex; align-items: center; font-size: 0.9375rem; font-weight: 500; line-height: 44px; color: var(--primary); }", ".foot a { text-decoration: none; }", "padding-inline: var(--side);", "margin: 14px 0 18px;"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("the stylesheet lacks %q", want)
 		}

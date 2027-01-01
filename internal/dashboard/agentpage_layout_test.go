@@ -21,8 +21,7 @@ func TestTheAgentPageIsGAgent(t *testing.T) {
 	wantAll(t, "the agent's page", b,
 		`<p class="back"><a href="/projects/login-keycloak">login-keycloak</a></p>`,
 		`<h1 id="h-main">Kindi</h1><p class="agent-kind" lang="en">Security</p>`,
-		`<span class="sname">Project</span><span class="sval"><a href="/projects/login-keycloak">login-keycloak</a></span>`,
-		`<span class="sname">Workspace</span><span class="sval">main</span>`,
+		`<dt>Project</dt><dd>login-keycloak</dd>`, `<dt>Workspace</dt><dd>main</dd>`, // LAYOUT-5: rows of the facts, no two rows under the name on a phone
 		`<p class="label">Its job, from Chat, <time datetime="`, // AGENT-WIDE item 2: with the day and time of the first request
 		`<h2 class="agent-h">What it said last</h2><p>Sign-in works. A second person is refused, as it should be.</p>`,
 		`<summary><span class="sname">What it did, 11 steps</span></summary>`,
@@ -36,7 +35,7 @@ func TestTheAgentPageIsGAgent(t *testing.T) {
 
 func TestTheChangesOfAnAgentAreARowWhileTheWorkRowWaitsForD215(t *testing.T) {
 	b := fit2Get(t, fit2Source(fit2Model()), fit3Model(fit3Ask("pending")), Options{}, "/projects/login-keycloak/main/kindi")
-	wantAll(t, "the changes row", b, `<a class="srow" href="/projects/login-keycloak/main/kindi?tab=changes"><span class="sname">Changes</span><span class="sval">`)
+	wantAll(t, "the changes row", b, `<div class="agent-dl-changes"><dt><a href="/projects/login-keycloak/main/kindi?tab=changes"`)
 	wantNone(t, "the page before WORK-STATE", b, "Its work")
 	tab := fit2Get(t, fit2Source(fit2Model()), fit3Model(fit3Ask("pending")), Options{}, "/projects/login-keycloak/main/kindi?tab=changes")
 	wantAll(t, "the Changes tab", tab, `<p class="back"><a href="/projects/login-keycloak/main/kindi">Kindi</a></p>`)
@@ -46,7 +45,7 @@ func TestAnAgentWithNothingDoneYetOffersTheSentenceForChat(t *testing.T) {
 	b := fit2Get(t, &trSource{fakeSource: &fakeSource{}, model: fit2Model()}, fit3Model(), Options{}, "/projects/login-keycloak/main/shannon")
 	wantAll(t, "the new agent's page", b, `<h2 id="h-say" class="home-say-h">Give it a job from Chat</h2>`,
 		`<p class="home-say-text">“In login-keycloak, ask Shannon to start on a first job.”</p>`,
-		`id="copy" data-copy="In login-keycloak, ask Shannon to start on a first job." hidden>Copy this sentence</button>`,
+		`<button class="btn btn--primary" type="button" id="copy" data-copy="In login-keycloak, ask Shannon to start on a first job." hidden>Go on in Chat</button>`,
 		`<script src="/dashboard.js"></script>`, `<h2 class="agent-h">Why Shannon?</h2>`)
 	wantNone(t, "the new agent's page", b, "agent-quiet", "What it said last", "What it did")
 	tr := turkishGet(t, NewHandlerOptions(&trSource{fakeSource: &fakeSource{}, model: fit2Model()}, nil, Options{Projects: fakeProjectPages{m: fit3Model()}, Now: func() time.Time { return v2Now }}), "/projects/login-keycloak/main/shannon")

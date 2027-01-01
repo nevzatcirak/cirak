@@ -49,9 +49,6 @@ const frameClose = `{{if .Frame}}</div></div>{{end}}`
 // twice, in the phone's place (under the rows, G-Agent) and at the right of a wide screen; dashboard.css shows one.
 const agentWorkBlock = `<h2 class="agent-h">{{t $.Lang "arch.work"}}</h2><p class="agent-work-is">{{.WorkIs}}</p>`
 
-// agentWorkChanges is the wide block's way to the changes; the phone has the Changes row above its block.
-const agentWorkChanges = `{{if .ChangesLabel}}<p><a class="btn" href="{{.Href}}?tab=changes">{{.ChangesLabel}}</a></p>{{end}}`
-
 // frameFor is the list of agents by project, with the agent project/ws/agent marked ("" marks none). m is the model the page has read (none: the list is read here): a project that has its rows
 // there is not read again. nil when no project has an agent. Projects and History stand in the same frame (AGENT-WIDE item 5).
 func (d *dash) frameFor(ctx context.Context, l i18n.Lang, m ProjectPagesModel, project, ws, agent string) *agentFrame {
