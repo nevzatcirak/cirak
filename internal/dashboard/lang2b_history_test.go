@@ -23,43 +23,12 @@ func histGetLang(t *testing.T, h HistorySource, rows []Session, path, lang strin
 	return w.Body.String()
 }
 
-func TestHistoryInTurkish(t *testing.T) {
-	read := histEntries()
-	read.Gaps = []HistoryGap{{From: time.Date(2026, 12, 29, 7, 0, 0, 0, time.UTC), To: time.Date(2026, 12, 29, 7, 30, 0, 0, time.UTC), Why: "full"}}
-	read.Skipped = 2
-	b := histGetLang(t, &fakeHistory{read: read}, histRows, "/history", "tr")
-	for _, w := range []string{"<title>Geçmiş - Cirak</title>", `<h1 id="h-main">Salı</h1>`, ">Pazartesi</a>", ">Ajanların yaptığı her şey</a>", "2026-12-29, UTC gününe göre",
-		"<summary>Başka bir gün</summary>", `<label for="hday">Gün</label>`, `type="submit">Göster</button>`, `aria-label="Gün, her ajan için bir satır"`, `aria-label="Neler oldu"`,
-		"Kindi, login-keycloak içinde başladı: Testing sign-in", "Kindi izin istiyor: Testing sign-in", "Kindi devam etti: Testing sign-in", "Kindi bitirdi: Testing sign-in", "Other job başladı<", "Other job başarısız oldu",
-		"UTC 07:00 ile 07:30 arasında kayıtlar eksik: geçmiş doluydu.", "Geçmişin 2 satırı okunamadı.", `aria-label="Kindi, gün boyunca"`} {
-		if !strings.Contains(b, w) {
-			t.Errorf("the Turkish History has not %q", w)
-		}
-	}
-	main := b[strings.Index(b, "<main"):]
-	main = main[:strings.Index(main, ">")]
-	if strings.Contains(main, `lang="en"`) {
-		t.Errorf("the converted History still says its words are English: %s", main)
-	}
-	// the closed foot "Everything since the Bridge started" is the old overview, still English (a limitation of LANG-2b): it says so with its own lang="en"
-	foot := strings.Index(b, `<details class="rest" id="since" lang="en">`)
-	if foot < 0 {
-		t.Fatal("the English foot of the Turkish History does not say it is English")
-	}
-	b = b[:foot]
-	for _, en := range []string{"Everything an agent did", "by the UTC day", "Another day", "What happened", " started", " finished", "could not be read", "Entries are missing"} {
-		if strings.Contains(b, en) {
-			t.Errorf("the Turkish History says %q", en)
-		}
-	}
-}
-
 func TestHistoryInTurkishSaysItsStatesAndItsNotes(t *testing.T) {
 	if b := histGetLang(t, nil, histRows, "/history", "tr"); !strings.Contains(b, "Gösterilecek geçmiş yok") || !strings.Contains(b, "Bu Bridge geçmişi saklamıyor") {
 		t.Error("the History that is not kept")
 	}
 	b := histGetLang(t, &fakeHistory{read: HistoryRead{Since: time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)}}, histRows, "/history", "tr")
-	for _, w := range []string{"Bu gün hiçbir şey çalışmadı.", "Burada yalnızca Bridge üzerinden geçen işler listelenir.", "Geçmiş bu gün, UTC 09:00 saatinde başladı."} {
+	for _, w := range []string{"Bu gün hiçbir şey çalışmadı.", "Geçmiş 29 Aralık 2026 tarihinde başladı."} {
 		if !strings.Contains(b, w) {
 			t.Errorf("the empty Turkish day has not %q", w)
 		}
@@ -73,14 +42,13 @@ func TestHistoryInTurkishSaysItsStatesAndItsNotes(t *testing.T) {
 	}
 }
 
-func TestALiveDayEndsWithNowInTurkish(t *testing.T) {
-	read := histEntries()
-	read.Entries = append(read.Entries, HistoryEntry{T: time.Date(2026, 12, 29, 9, 50, 0, 0, time.UTC), Session: "opencode:ses_a", Title: "Testing sign-in", State: "running"})
-	b := histGetLang(t, &fakeHistory{read: read}, histRows, "/history", "tr")
-	if !strings.Contains(b, `text-anchor="end">Şimdi</text>`) || strings.Contains(b, ">Now<") {
-		t.Error("the end of a live day is not Şimdi")
-	}
-	if en := histGetLang(t, &fakeHistory{read: read}, histRows, "/history", "en"); !strings.Contains(en, `text-anchor="end">Now</text>`) {
-		t.Error("the end of a live day is not Now in English")
+// LAYOUT-4: the Turkish History, as drawn: the days are Bugün, Dün and a date; the outcomes are words; "Daha eski" below.
+func TestHistoryInTurkishAsDrawn(t *testing.T) {
+	b := histGetLang(t, &fakeHistory{read: multiDay()}, histRows, "/history", "tr")
+	for _, want := range []string{`<h1 id="h-main">Geçmiş</h1>`, `<h2 class="days-h">Bugün</h2>`, `<h2 class="days-h">Dün</h2>`, `<h2 class="days-h">26 Aralık Cumartesi</h2>`, `<span class="days-out ">bitti</span><span class="days-took">1 sa</span>`,
+		`<span class="days-out ob-failed">hata</span><span class="days-took">10 dk</span>`, `>Daha eski</a>`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("the Turkish History lacks %q", want)
+		}
 	}
 }

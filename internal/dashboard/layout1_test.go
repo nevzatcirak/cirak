@@ -311,3 +311,63 @@ func TestOnAWideHomeTheAgentsAreRowsAndNothingTheTableSaidIsLost(t *testing.T) {
 		t.Error("the table's rules are still in the stylesheet")
 	}
 }
+
+// LAYOUT-4 (#3131, D254 point 8): a project is one row: its name, one line on its state (waits for you, N agents work, asleep), the faces of its agents, a chevron on a wide page; no counts, no second line.
+func TestAProjectIsOneRowWithOneLineOnItsStateAndTheFacesOfItsAgents(t *testing.T) {
+	mk := func(name string, agents ...ProjectAgentRow) ProjectPageRow {
+		r := projectRow(name)
+		r.Workspaces = []ProjectWorkspaceRow{{Name: "main", State: "running", ID: "ws-aaaaaaaa", Agents: agents}}
+		return r
+	}
+	m := ProjectPagesModel{Rows: []ProjectPageRow{
+		mk("web", ProjectAgentRow{Name: "kindi", Waiting: true}, ProjectAgentRow{Name: "popper", Running: true}),
+		mk("bills", ProjectAgentRow{Name: "shannon", Running: true}, ProjectAgentRow{Name: "harezmi", Running: true}),
+		mk("mobile", ProjectAgentRow{Name: "lovelace"}),
+		mk("crowd", ProjectAgentRow{Name: "kindi"}, ProjectAgentRow{Name: "popper"}, ProjectAgentRow{Name: "shannon"}, ProjectAgentRow{Name: "harezmi"}),
+	}}
+	_, b := getProjects(t, m, "/projects")
+	for _, want := range []string{
+		`<span class="prj-name">web</span><span class="prj-state"><span class="prj-dot prj-waits" aria-hidden="true"></span>Waits for you</span>`,
+		`<span class="prj-name">bills</span><span class="prj-state"><span class="prj-dot prj-works" aria-hidden="true"></span>2 agents work</span>`,
+		`<span class="prj-name">mobile</span><span class="prj-state">Asleep, wakes when there is work</span>`,
+		`<span class="prj-chev" aria-hidden="true">`, `href="/dashboard-days.css"`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("the list lacks %q", want)
+		}
+	}
+	list := b[strings.Index(b, `id="pj-list"`):]
+	list = list[:strings.Index(list, "</ul>")]
+	if n := strings.Count(list, `class="prj-row"`); n != 4 || strings.Count(list, `<img class="face"`) != 2+2+1+maxCardFaces {
+		t.Errorf("%d rows, %d faces (a project shows at most %d): %s", n, strings.Count(list, `<img class="face"`), maxCardFaces, list)
+	}
+	for _, bad := range []string{"workspace", "agents,", "<table", "sval"} {
+		if strings.Contains(list, bad) {
+			t.Errorf("the list still carries %q", bad)
+		}
+	}
+	m.Rows[1].State = "clone_failed"
+	if _, b := getProjects(t, m, "/projects"); !strings.Contains(b, `<span class="prj-dot prj-waits" aria-hidden="true"></span>The clone failed`) {
+		t.Errorf("a failed clone is not the project's line")
+	}
+}
+
+// LAYOUT-4 point 11 and 7: a date is on one line, a row is never underlined and hover stays in (hover: hover).
+func TestTheDaysAndProjectsRulesKeepDatesWholeAndHoverOnlyWhereThereIsAMouse(t *testing.T) {
+	css := mustAsset(t, "assets/dashboard-days.css")
+	for _, want := range []string{".days-h {", "white-space: nowrap", ".days-end { flex: none;"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("lacks %q", want)
+		}
+	}
+	if strings.Contains(css, "underline") {
+		t.Error("an underline on a row")
+	}
+	for _, line := range strings.Split(css, "\n") {
+		if strings.Contains(line, ":hover") && !strings.HasPrefix(line, "  ") {
+			t.Errorf("a hover rule outside @media (hover: hover): %s", line)
+		}
+	}
+	if strings.Count(css, ":hover") != strings.Count(css, "@media (hover: hover)")*1 && strings.Count(css, ":hover") != 2 {
+		t.Error("hover rules are not all inside the media query")
+	}
+}

@@ -1,0 +1,46 @@
+/* LAYOUT-4 (#3131, D254 points 8, 9 and 11): History as days one under the other, Projects as one row a project. Own file: dashboard.css has no room. */
+.days-switch { display: flex; gap: var(--space-1); margin: 0 0 var(--space-5); padding: var(--space-1); overflow-x: auto; border-radius: 14px; background: var(--surface-low); scrollbar-width: none; }
+.days-switch::-webkit-scrollbar { display: none; }
+.days-switch a { flex: none; line-height: 40px; padding: 0 var(--space-4); border-radius: 10px; color: var(--text-muted); text-decoration: none; white-space: nowrap; }
+.days-switch a[aria-current="page"] { color: var(--text); background: var(--surface); font-weight: 600; }
+.days-h { margin: var(--space-5) 0 var(--space-1); font-size: 0.9375rem; font-weight: 500; color: var(--text-muted); white-space: nowrap; }
+.days-rows { list-style: none; margin: 0; padding: 0; }
+.days-rows li + li { border-top: 1px solid var(--hairline); }
+.days-row { display: flex; align-items: center; gap: 14px; min-height: 72px; padding: var(--space-3) 0; color: var(--text); text-decoration: none; }
+.days-row .face { flex: none; width: 44px; height: 44px; }
+.days-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.days-name { font-weight: 600; font-size: 1.0625rem; }
+.days-job { color: var(--text-muted); font-size: 0.9375rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.days-end { flex: none; display: flex; flex-direction: column; align-items: flex-end; white-space: nowrap; }
+.days-out { font-weight: 600; }
+.days-out.ob-waiting, .days-out.ob-failed { color: var(--attention); }
+.days-took { color: var(--text-muted); font-size: 0.9375rem; }
+.days-older { margin: var(--space-5) 0; }
+a.days-row:active { background: var(--surface-low); }
+@media (hover: hover) {
+  a.days-row:hover { background: var(--surface-low); }
+}
+@media (min-width: 60rem) {
+  .days-rows { max-width: 47.5rem; }
+}
+/* Projects: one row a project (name, one line on its state, the faces of its agents) */
+.prj-rows { list-style: none; margin: 0 0 var(--space-5); padding: 0; }
+.prj-rows li + li { border-top: 1px solid var(--hairline); }
+.prj-row { display: flex; align-items: center; gap: 14px; min-height: 80px; padding: var(--space-3) 0; color: var(--text); text-decoration: none; }
+.prj-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.prj-name { font-weight: 700; font-size: 1.25rem; overflow-wrap: anywhere; }
+.prj-state { display: flex; align-items: center; gap: var(--space-2); color: var(--text-muted); font-size: 0.9375rem; }
+.prj-dot { flex: none; width: 10px; height: 10px; border-radius: 2px; background: var(--text-muted); }
+.prj-dot.prj-waits { background: var(--attention); }
+.prj-dot.prj-works { background: var(--primary); }
+.prj-faces { flex: none; display: flex; }
+.prj-faces .face { width: 32px; height: 32px; margin-inline-start: -4px; border: 2px solid var(--bg); }
+.prj-chev { display: none; flex: none; color: var(--text-muted); }
+a.prj-row:active { background: var(--surface-low); }
+@media (hover: hover) {
+  a.prj-row:hover { background: var(--surface-low); }
+}
+@media (min-width: 60rem) {
+  .prj-rows { max-width: 47.5rem; }
+  .prj-chev { display: block; }
+}
