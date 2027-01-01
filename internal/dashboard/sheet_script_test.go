@@ -45,15 +45,14 @@ doc.createElement = t => t === 'dialog' ? new Dlg() : new N(t);
 doc.importNode = n => n;
 let clickHandler = null;
 doc.addEventListener = (t, f) => { if (t === 'click') clickHandler = f; };
-const entries = [];
 const pages = cfg.pages;
 function build(j) { const n = new N(j.tag); n.tc = j.text || ''; if (j.id) n.setAttribute('id', j.id); (j.at ? Object.entries(j.at) : []).forEach(([k, v]) => n.setAttribute(k, v)); (j.kids || []).forEach(k => n.appendChild(build(k))); return n; }
 class DP { parseFromString(t) { const j = JSON.parse(t), main = build(j.main), r = new N('doc'); r.getElementById = id => id === main.id && id === 'content' ? main : null; r.querySelectorAll = () => (j.scripts || []).map(s => { const x = new N('script'); x.setAttribute('src', s); return x; }); return r; } }
-const fetchFn = (u, o) => { out.fetched.push({ u, cred: o.credentials, redirect: o.redirect }); const p = pages[u]; if (!p) return Promise.reject(new Error('net')); if (p.status) return Promise.resolve({ ok: false, status: p.status }); return Promise.resolve({ ok: true, text: () => Promise.resolve(JSON.stringify(p)) }); };
-const win = { DOMParser: cfg.noDialog ? undefined : DP, location: { reload() { out.reloaded++; }, assign(u) { out.assigned.push(u); } }, performance: { getEntriesByType: () => entries.slice() }, cirakDash: cfg.core ? {} : undefined };
+const fetchFn = (u, o) => { out.fetched.push({ u, cred: o.credentials, redirect: o.redirect }); const p = pages[u]; if (!p) return Promise.reject(new Error('net')); if (p.status) return Promise.resolve({ ok: false, status: p.status, text: () => Promise.resolve(JSON.stringify(p)) }); return Promise.resolve({ ok: true, text: () => Promise.resolve(JSON.stringify(p)) }); };
+const win = { DOMParser: cfg.noDialog ? undefined : DP, location: { reload() { out.reloaded++; }, assign(u) { out.assigned.push(u); } }, fetch: (u, o) => { out.wrote = (out.wrote || []).concat([(o && o.method) || 'GET']); return Promise.resolve({}); }, cirakDash: cfg.core ? {} : undefined };
 if (cfg.noDialog) { doc.createElement = t => new N(t); }
-const mkLink = (href, label) => { const a = new N('a'); a.setAttribute('href', href); a.href = href; a.setAttribute('data-sheet', 'Close'); a.label = label; a.tc = label; return a; };
-new Function('window', 'document', 'performance', 'fetch', 'DOMParser', src)(win, doc, win.performance, fetchFn, win.DOMParser);
+const mkLink = (href, label) => { const a = new N('a'); a.setAttribute('href', href); a.href = href; a.setAttribute('data-sheet', 'Close'); if (cfg.back) a.setAttribute('data-back', cfg.back); a.label = label; a.tc = label; return a; };
+new Function('window', 'document', 'fetch', 'DOMParser', src)(win, doc, fetchFn, win.DOMParser);
 function click(a, o) { const e = Object.assign({ target: a, button: 0, defaultPrevented: false, preventDefault() { out.prevented++; } }, o || {}); clickHandler && clickHandler(e); return e; }
 (async () => {
   const tick = () => new Promise(r => setTimeout(r, 5));
@@ -63,7 +62,8 @@ function click(a, o) { const e = Object.assign({ target: a, button: 0, defaultPr
     if (step.click) { click(a, step.click === true ? {} : step.click); await tick(); }
     const d = body.kids.find(k => k.tag === 'dialog');
     if (step.snap && d) { out.snap = { open: d.open, title: d.kids[0].kids[0].kids[0].textContent, closeLabel: d.kids[0].kids[0].kids[1].at['aria-label'], bodyTags: d.kids[0].kids[1].kids.map(k => k.tag + (k.id ? '#' + k.id : '')), scripts: d.kids[0].kids[1].kids.filter(k => k.tag === 'script').map(k => k.src), css: head.kids.map(k => k.href) }; }
-    if (step.entry) entries.push({ initiatorType: 'fetch' });
+    if (step.write) win.fetch('/x', { method: step.write });
+    if (step.read) { win.fetch('/x'); win.fetch('/x', { method: 'GET' }); win.fetch('/x', { method: 'get' }); }
     if (step.clickBackdrop && d) d.fire('click', { target: d });
     if (step.clickInside && d) d.fire('click', { target: d.kids[0] });
     if (step.esc && d) { d.close(); }
@@ -192,16 +192,66 @@ func TestTheSheetClosesOnTheCloseButtonAnEscAndAClickOutsideAndTheFocusGoesBack(
 	}
 }
 
-func TestThePageBehindIsReadAgainOnlyWhenTheSheetMadeARequest(t *testing.T) {
+func TestThePageBehindIsReadAgainOnlyWhenTheSheetMadeAWriteAndNeverForAGet(t *testing.T) {
 	const href = "/projects/cirak/remove"
 	pg := map[string]any{href: sheetPage()}
-	o := runSheet(t, map[string]any{"href": href, "pages": pg, "steps": []any{map[string]any{"click": true}, map[string]any{"entry": true}, map[string]any{"esc": true}}})
-	if o.Reloaded != 1 {
+	run := func(steps ...any) sheetOut {
+		return runSheet(t, map[string]any{"href": href, "pages": pg, "steps": append([]any{map[string]any{"click": true}}, steps...)})
+	}
+	if o := run(map[string]any{"write": "POST"}, map[string]any{"esc": true}); o.Reloaded != 1 {
 		t.Errorf("the sheet saved something and the page behind was not read again: %d", o.Reloaded)
 	}
-	o = runSheet(t, map[string]any{"href": href, "pages": pg, "steps": []any{map[string]any{"click": true}, map[string]any{"esc": true}}})
-	if o.Reloaded != 0 {
+	if o := run(map[string]any{"esc": true}); o.Reloaded != 0 {
 		t.Errorf("nothing was saved and the page behind was read again: %d", o.Reloaded)
+	}
+	// B's P3-4 of #3096: a request the page BEHIND makes (a poll) is not the sheet's write, and a GET of the sheet's page is not a write either
+	if o := run(map[string]any{"read": true}, map[string]any{"esc": true}); o.Reloaded != 0 || len(o.Assigned) != 0 {
+		t.Errorf("a GET made the page behind read again: %d", o.Reloaded)
+	}
+	// a write made while no sheet is open is not counted for the next one
+	o := runSheet(t, map[string]any{"href": href, "pages": pg, "steps": []any{map[string]any{"click": true}, map[string]any{"esc": true}, map[string]any{"write": "POST"}, map[string]any{"click": true}, map[string]any{"esc": true}}})
+	if o.Reloaded != 0 {
+		t.Errorf("a write outside a sheet was counted: %d", o.Reloaded)
+	}
+	// B's P3-5: after a write, closing goes to the link's own back address (the page it led from may be gone), and only to an address of this console
+	o = runSheet(t, map[string]any{"href": href, "back": "/projects", "pages": pg, "steps": []any{map[string]any{"click": true}, map[string]any{"write": "POST"}, map[string]any{"esc": true}}})
+	if o.Reloaded != 0 || len(o.Assigned) != 1 || o.Assigned[0] != "/projects" {
+		t.Errorf("back: reloads %d, assigned %v", o.Reloaded, o.Assigned)
+	}
+	for _, bad := range []string{"//evil.example/x", "https://evil.example/", "javascript:alert(1)"} {
+		o = runSheet(t, map[string]any{"href": href, "back": bad, "pages": pg, "steps": []any{map[string]any{"click": true}, map[string]any{"write": "POST"}, map[string]any{"esc": true}}})
+		if o.Reloaded != 1 || len(o.Assigned) != 0 {
+			t.Errorf("a back address %q was followed: reloads %d, assigned %v", bad, o.Reloaded, o.Assigned)
+		}
+	}
+	o = runSheet(t, map[string]any{"href": href, "back": "/projects", "pages": pg, "steps": []any{map[string]any{"click": true}, map[string]any{"esc": true}}})
+	if len(o.Assigned) != 0 || o.Reloaded != 0 {
+		t.Errorf("closing with nothing saved went to the back address: %v", o.Assigned)
+	}
+}
+
+// B's P3-2 of #3096: the console's own "cannot read" page answers 503 with a full #content. A status that is not ok is the plain link, whatever the body holds.
+func TestAPageThatAnswersNotOkIsNeverShownInTheSheetEvenWithAContent(t *testing.T) {
+	bad := sheetPage()
+	bad["status"] = 503
+	o := runSheet(t, map[string]any{"href": "/r", "pages": map[string]any{"/r": bad}, "steps": []any{map[string]any{"click": true}}})
+	if o.Opened != 0 || len(o.Assigned) != 1 || o.Assigned[0] != "/r" {
+		t.Errorf("%+v", o)
+	}
+}
+
+// D251 (4), B's P3-3: the sheet and the pane are outside the polling scripts' count of requests, so each is pinned alone: one GET site, no timer, no other way to reach the network.
+func TestTheSheetAndThePaneEachHaveOneGetAndNoTimer(t *testing.T) {
+	for _, name := range []string{scriptSheet, scriptPane} {
+		js := mustAsset(t, "assets/"+name)
+		if n := strings.Count(js, "fetch("); n != 1 {
+			t.Errorf("%s has %d fetch( calls, want 1", name, n)
+		}
+		for _, banned := range []string{"setTimeout", "setInterval", "requestAnimationFrame", "XMLHttpRequest", "sendBeacon", "WebSocket", "EventSource", "method:", "'POST'", "FormData"} {
+			if strings.Contains(js, banned) {
+				t.Errorf("%s holds %q", name, banned)
+			}
+		}
 	}
 }
 

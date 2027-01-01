@@ -1,13 +1,15 @@
 // Cirak dashboard: the sheet (LAYOUT-1, D248). A link with data-sheet opens the page it points to in a <dialog> when this runs; without it (or when anything fails) the link is the page it always was.
 (function () {
   'use strict';
-  var doc = document, dlg = null, body = null, head = null, opener = null, seen = 0;
+  var doc = document, dlg = null, body = null, head = null, opener = null, wrote = false;
   if (typeof doc.createElement('dialog').showModal !== 'function' || typeof window.DOMParser !== 'function') { return; }
   var skip = /\/(theme|dashboard-sheet)\.js$/;
   function mk(tag, cls, text) { var e = doc.createElement(tag); e.className = cls; e.textContent = text; return e; }
   function clear(e) { while (e.firstChild) { e.removeChild(e.firstChild); } }
-  // requests the page made so far: when the sheet closes after it made one, the page behind is read again
-  function made() { var r = window.performance && performance.getEntriesByType ? performance.getEntriesByType('resource') : [], n = 0, i; for (i = 0; i < r.length; i++) { if (r[i].initiatorType === 'fetch') { n++; } } return n; }
+  // a write the sheet's page makes (anything but a GET) is marked here; the page behind is then read again, or the link's own back address is opened when it has one
+  var plain = window.fetch;
+  if (typeof plain === 'function') { window.fetch = function (u, o) { if (dlg && dlg.open && o && o.method && String(o.method).toUpperCase() !== 'GET') { wrote = true; } return plain.apply(this, arguments); }; }
+  function back(a) { var b = a && a.getAttribute('data-back'); return b && b.charAt(0) === '/' && b.charAt(1) !== '/' ? b : ''; }
   function shut() { if (dlg && dlg.open) { dlg.close(); } }
   function make(label) {
     var close = mk('button', 'btn btn--plain', '×'), h = mk('h2', '', '');
@@ -20,9 +22,9 @@
     dlg.addEventListener('click', function (e) { if (e.target === dlg) { shut(); } });
     dlg.addEventListener('close', function () {
       clear(body);
-      var back = opener; opener = null;
-      if (made() > seen) { window.location.reload(); return; }
-      if (back && back.focus) { back.focus(); }
+      var opener0 = opener; opener = null;
+      if (wrote) { wrote = false; if (back(opener0)) { window.location.assign(back(opener0)); } else { window.location.reload(); } return; }
+      if (opener0 && opener0.focus) { opener0.focus(); }
     });
     doc.body.appendChild(dlg);
     var css = doc.createElement('link'); css.rel = 'stylesheet'; css.href = '/dashboard-sheet.css'; doc.head.appendChild(css);
@@ -36,7 +38,7 @@
     for (n = main.firstChild; n; n = n.nextSibling) {
       if (n.nodeType === 1 && n !== t && n.id !== 'stale' && n.tagName !== 'SCRIPT') { body.appendChild(doc.importNode(n, true)); }
     }
-    opener = a; seen = made(); dlg.showModal();
+    opener = a; wrote = false; dlg.showModal();
     s = page.querySelectorAll('script[src]');
     for (i = 0; i < s.length; i++) {
       var src = s[i].getAttribute('src');

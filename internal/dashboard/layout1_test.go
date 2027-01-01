@@ -53,6 +53,7 @@ func TestAPartOfAPageHasAtMostOneFilledButton(t *testing.T) {
 	entries, _ := os.ReadDir(".")
 	filled := regexp.MustCompile(`class="[^"]*btn--primary[^"]*"`)
 	form := regexp.MustCompile(`(?s)<form[ >].*?</form>`)
+	join := regexp.MustCompile("`[ \\t]*\\+[^`\\n]*?\\+[ \\t]*`")
 	most := func(p string) int {
 		n := 0
 		for _, branch := range strings.Split(p, "{{else") {
@@ -67,6 +68,8 @@ func TestAPartOfAPageHasAtMostOneFilledButton(t *testing.T) {
 			continue
 		}
 		b, _ := os.ReadFile(e.Name())
+		// B's P3-1 of #3096: a template split by "` + expr + `" is one template: the joins are taken out before the raw strings are read
+		b = join.ReplaceAll(b, []byte("\n"))
 		for _, m := range regexp.MustCompile("(?s)`[^`]*`").FindAll(b, -1) {
 			for _, tag := range []string{"form", "li", "footer", "section", "details"} {
 				for _, p := range regexp.MustCompile(`(?s)<`+tag+`[ >].*?</`+tag+`>`).FindAll(m, -1) {

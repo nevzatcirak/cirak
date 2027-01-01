@@ -257,7 +257,7 @@ func TestD34PageScriptsUseOnlyTheCoreExports(t *testing.T) {
 	for _, name := range allScripts {
 		raw, _ := os.ReadFile("assets/" + name)
 		for _, g := range regexp.MustCompile(`window\.(\w+)\s*=[^=]`).FindAllStringSubmatch(string(raw), -1) {
-			if g[1] != "cirakDash" && !(g[1] == "cirakAsk" && name == scriptAsk) && !(g[1] == "cirakLive" && name == scriptLive) { // CONFIRM-IN-PAGE: the one question function, only from its own script; LIVE-3: the drawing of the live map, only from its own script, for the agent's own map
+			if g[1] != "cirakDash" && !(g[1] == "cirakAsk" && name == scriptAsk) && !(g[1] == "cirakLive" && name == scriptLive) && !(g[1] == "fetch" && name == scriptSheet) { // LAYOUT-1 (#3105): the sheet wraps fetch to learn that its page wrote; pinned in sheet_script_test.go // CONFIRM-IN-PAGE: the one question function, only from its own script; LIVE-3: the drawing of the live map, only from its own script, for the agent's own map
 				t.Errorf("%s assigns window.%s", name, g[1])
 			}
 		}
