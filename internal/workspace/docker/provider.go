@@ -470,6 +470,7 @@ func (p *Provider) Kind() string { return "docker" }
 func (p *Provider) RefusedCalls() int64 { return p.eng.Refused() }
 
 func unavailable() error {
+	fmt.Fprintf(os.Stderr, "DIAGUNAV %q\n", debug.Stack())
 	return &workspace.Error{Code: workspace.CodeUpstream, Reason: workspace.ReasonUnavailable}
 }
 func openCodeNotWired() error {
@@ -492,7 +493,7 @@ func fail(err error) error {
 	case errors.As(err, &we):
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "DIAGFAIL %T %+v\n%s\n", err, err, debug.Stack())
+	fmt.Fprintf(os.Stderr, "DIAGFAIL %T %+v %q\n", err, err, debug.Stack())
 	return unavailable()
 }
 

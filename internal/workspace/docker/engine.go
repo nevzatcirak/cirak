@@ -323,6 +323,7 @@ func (e *Engine) call(ctx context.Context, method, path string, q url.Values, in
 		return errors.New("the daemon's answer cannot be read")
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotModified {
+		println("DIAGENG", method, path, resp.StatusCode, string(data[:min(len(data), 600)]))
 		return &engineError{Status: resp.StatusCode}
 	}
 	if resp.StatusCode == http.StatusNotModified {
