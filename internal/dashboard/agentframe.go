@@ -76,7 +76,7 @@ func (d *dash) frameFor(ctx context.Context, l i18n.Lang, m ProjectPagesModel, p
 		}
 	}
 	list = d.frameRows(ctx, list, project)
-	now, waits := d.now(), d.waitingSessions(ctx) // LIVE-NITS (#3100 item 4): who waits, from the same source as the live map's
+	now, waits := d.now(), waitingSessions(d.liveSessionRows(ctx)) // LIVE-NITS (#3100 item 4): who waits, from the same source as the live map's
 	f := &agentFrame{Label: l.T("frame.agents")}
 	pick := framePick(list.Rows, project)
 	for i, p := range list.Rows {

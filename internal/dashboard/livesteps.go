@@ -94,14 +94,19 @@ func liveStepOf(s steps.Step) liveStep {
 	return liveStep{Kind: s.Kind, Name: s.Name, At: liveTime(s.At), Failed: s.Failed, Thread: s.Thread}
 }
 
-// buildLive makes the answer. A source that cannot be read gives no agents (the page then says nothing moves), never a failure that carries text.
+// buildLive makes the answer. A source that cannot be read gives no agents (the page then says nothing moves), never a failure that carries text. The sessions of the Bridge's own list are read
+// once, bounded (liveSessionsWait): they give the agents that wait and the OpenCode rows, and a server that is down or slow costs the page that wait at most, never its Claude Code rows.
 func (d *dash) buildLive(ctx context.Context) ([]byte, error) {
 	out := liveOut{Agents: []liveAgent{}}
+	var rows []Session
+	if d.projects != nil || d.liveOC != nil {
+		rows = d.liveSessionRows(ctx)
+	}
+	var all []liveAgent
 	if d.projects != nil {
 		if m, err := d.projects.ProjectPages(ctx); err == nil {
 			m = d.withHomeRows(ctx, m)
-			waits := d.waitingSessions(ctx)
-			var all []liveAgent
+			waits := waitingSessions(rows)
 			for _, p := range m.Rows {
 				if !projectName(p.Name) {
 					continue
@@ -114,19 +119,20 @@ func (d *dash) buildLive(ctx context.Context) ([]byte, error) {
 					}
 				}
 			}
-			sort.SliceStable(all, func(i, j int) bool { // who works first, then who worked last
-				if all[i].working != all[j].working {
-					return all[i].working
-				}
-				return all[i].last.After(all[j].last)
-			})
-			if len(all) > maxLiveAgents {
-				out.More = len(all) - maxLiveAgents
-				all = all[:maxLiveAgents]
-			}
-			out.Agents = all
 		}
 	}
+	all = append(all, d.openCodeRows(rows)...)
+	sort.SliceStable(all, func(i, j int) bool { // who works first, then who worked last
+		if all[i].working != all[j].working {
+			return all[i].working
+		}
+		return all[i].last.After(all[j].last)
+	})
+	if len(all) > maxLiveAgents {
+		out.More = len(all) - maxLiveAgents
+		all = all[:maxLiveAgents]
+	}
+	out.Agents = all
 	body, err := json.Marshal(out)
 	for err == nil && len(body) > maxLiveBytes && len(out.Agents) > 0 { // bounded in bytes: the agents that come last are counted, not listed
 		out.Agents = out.Agents[:len(out.Agents)-1]
@@ -197,20 +203,102 @@ func cleanShortJob(s string) string {
 	return s
 }
 
-// waitingSessions are the IDs of the sessions that ask for a person: Home's rule of "waits for you" (waitsForAPerson). A source that cannot be read says none wait.
-func (d *dash) waitingSessions(ctx context.Context) map[string]bool {
+// waitingSessions are the IDs of the sessions that ask for a person: Home's rule of "waits for you" (waitsForAPerson), the one rule. No rows say none wait.
+func waitingSessions(rows []Session) map[string]bool {
 	out := map[string]bool{}
-	if _, none := d.src.(NullSource); none {
-		return out
-	}
-	rows, err := d.src.Sessions(ctx)
-	if err != nil {
-		return out
-	}
 	for _, r := range rows {
 		if waitsForAPerson(r.State, r.Archived) {
 			out[r.ID] = true
 		}
+	}
+	return out
+}
+
+// liveSessionsWait is how long the live answer waits for the Bridge's list of sessions (OPENCODE-LIVE, #3089): a server that is down or slow makes the page wait this long at most, with no
+// OpenCode rows and no "waits for you" mark, and its Claude Code rows whole.
+var liveSessionsWait = 2 * time.Second
+
+// liveSessionRows is the Bridge's list of sessions for the person, read once and bounded; nil when the source is the null one, fails or does not answer in time. The read runs in its own
+// goroutine so that a source that ignores its context cannot hold the page either.
+func (d *dash) liveSessionRows(ctx context.Context) []Session {
+	if _, none := d.src.(NullSource); none {
+		return nil
+	}
+	c, cancel := context.WithTimeout(ctx, liveSessionsWait)
+	defer cancel()
+	type res struct {
+		rows []Session
+		err  error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		r, err := d.src.Sessions(c)
+		ch <- res{r, err}
+	}()
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			return nil
+		}
+		return r.rows
+	case <-c.Done():
+		return nil
+	}
+}
+
+// liveToolOpenCode is the tool word of an OpenCode row in the live answer: the word the page shows. The script turns only "claudecode" into words of its own and shows any other tool as it is
+// sent, so this row says "OpenCode" itself and the script (at its cap) does not grow for it.
+const liveToolOpenCode = "OpenCode"
+
+// SessionLiveSource gives the steps of one OpenCode session by its native id (OPENCODE-LIVE, #3089, D250): what the execution monitor's probe kept of a run Cirak started. ok is false for a
+// session the monitor never watched (a session of another client, or one from before this Bridge started); such a session has no row. It reads memory only and never calls OpenCode.
+type SessionLiveSource interface {
+	SessionLive(session string) (steps.Snapshot, bool)
+}
+
+// openCodeRows are the rows of the person's OpenCode sessions whose run Cirak started, now or last (D250 Q1 (a)): one per session of rows that is OpenCode's, not archived and known to the
+// source. The name is the session's title as a job title is cut, else "OpenCode"; the picture is OpenCode's own mark (two letters, never a face); the link is the session's own page. A
+// run that waits for a permission works and waits. Nothing but what steps holds and the session's own state, title and time is read.
+func (d *dash) openCodeRows(rows []Session) []liveAgent {
+	if d.liveOC == nil {
+		return nil
+	}
+	var out []liveAgent
+	for _, r := range rows {
+		if r.Harness != harnessOpenCode || r.Archived {
+			continue
+		}
+		href := sessionHref(r.Harness, r.ID)
+		snap, ok := d.liveOC.SessionLive(r.ID)
+		if href == "" || !ok {
+			continue
+		}
+		name := cleanJobTitle(r.Title)
+		if name == "" {
+			name = "OpenCode"
+		}
+		v := liveAgent{Project: "OpenCode", Agent: name, Href: href, Letter: "OC", Tool: liveToolOpenCode, Machine: d.liveMachine, Model: snap.Model, Counts: map[string]int{}, Steps: []liveStep{}, last: r.LastActivity}
+		v.Waiting = waitsForAPerson(r.State, r.Archived) // the one rule of "waits for you" (Home's, and the Claude Code rows'): a permission and a question both
+		switch r.State {
+		case "running", "waiting_for_permission": // a run that waits for a permission works and waits
+			v.State, v.working = "working", true
+		default:
+			v.State = "idle"
+		}
+		for _, k := range steps.Kinds {
+			v.Counts[string(k)] = snap.Counts[k]
+		}
+		for _, st := range snap.Steps {
+			v.Steps = append(v.Steps, liveStepOf(st))
+		}
+		if v.working && snap.Current != nil {
+			c := liveStepOf(*snap.Current)
+			v.Current, v.Since = &c, liveTime(snap.Since)
+		}
+		if !v.working && snap.End != nil {
+			v.End = &liveEnd{Kind: snap.End.Kind, Limit: snap.End.Limit, At: liveTime(snap.End.At)}
+		}
+		out = append(out, v)
 	}
 	return out
 }

@@ -331,7 +331,7 @@ func cleanJobTitle(t string) string {
 		}
 		return r
 	}, t)), " ")
-	out = plainMarks(out)
+	out = withoutCommitNumber(plainMarks(out)) // JOB-NO-SHA (#3128): a title that begins with a commit's number is the commit's subject without it
 	if r := []rune(out); len(r) > maxJobTitle {
 		out = strings.TrimSpace(string(r[:maxJobTitle]))
 	}
