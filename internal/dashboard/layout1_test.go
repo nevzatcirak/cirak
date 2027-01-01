@@ -192,11 +192,25 @@ func TestTheLayoutRulesAreLinkedByHomeTheProjectsAndTheAgentAndOnlyThere(t *test
 	if strings.Contains(rec.Body.String(), "dashboard-layout.css") {
 		t.Error("a page that is none of the three loads the layout rules")
 	}
+	// B's P3 of #3120: the archive, cleanup and archived pages share the projects' template, and are none of the three
+	for _, p := range []string{"/projects/api/old-tests/hopper/archive", "/projects/api/cleanup", "/projects/api/archived"} {
+		if code, b := apGet(t, apSource(true), p, ""); code != 200 || strings.Contains(b, "dashboard-layout.css") {
+			t.Errorf("%s (%d) loads the layout rules", p, code)
+		}
+	}
 	css := mustAsset(t, "assets/dashboard-layout.css")
 	for _, want := range []string{`content: "\203A" / ""`, ".pj-this .lnk--danger { color: var(--error); }", "@media (min-width: 64rem)", ".live-cols { display: grid"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("the layout rules lack %q", want)
 		}
+	}
+	// B's P2 of #3120: the mark that says "open" stands only on a row that is a link; a row of text or of a tick box opens nothing
+	if !strings.Contains(css, "a.hrow::after, a.arow::after {") || regexp.MustCompile(`(^|[\s,}])\.(hrow|arow)::after`).MatchString(css) {
+		t.Error("the open mark is for rows that are links only")
+	}
+	// B's P3 of #3120: the rule against sideways scrolling is pinned (a look at 390 px is still the desk's)
+	if !strings.Contains(css, ".home, .pj-this, .agent-grid { max-width: 100%; overflow-wrap: anywhere; }") {
+		t.Error("the rule against sideways scrolling is gone")
 	}
 	if len(css) > 16384 || strings.Contains(mustAsset(t, "assets/dashboard.css"), ".pj-this") {
 		t.Error("the layout rules belong in their own file, under 16 KiB")

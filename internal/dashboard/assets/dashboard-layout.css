@@ -1,7 +1,7 @@
 /* LAYOUT-2 (#3115, D248 points 5 and 6): Home, a project and an agent in the new layout. Linked by those pages after dashboard.css; it adds and never removes a way to a page. */
-/* one mark that says "open" at the end of a row that leads to a page */
-.hrow, .arow { position: relative; }
-.hrow::after, .arow::after { content: "\203A" / ""; flex: none; margin-inline-start: var(--space-2); color: var(--text-muted); font-size: 1.5rem; line-height: 1; }
+/* one mark that says "open" at the end of a row that leads to a page: only a row that is a link (a row of text or of a tick box opens nothing) */
+a.hrow, a.arow { position: relative; }
+a.hrow::after, a.arow::after { content: "\203A" / ""; flex: none; margin-inline-start: var(--space-2); color: var(--text-muted); font-size: 1.5rem; line-height: 1; }
 /* a project: "this project" holds publishing, the resources and, last, removing in red */
 .pj-this { margin-top: var(--space-5); }
 .pj-this > h2 { margin: 0 0 var(--space-2); font-size: 1.25rem; }

@@ -421,8 +421,8 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).F
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{.Title}}</title>
-<link rel="stylesheet" href="/dashboard.css">
-<link rel="stylesheet" href="/dashboard-layout.css">{{if .LiveScript}}
+<link rel="stylesheet" href="/dashboard.css">{{if not .Arch}}
+<link rel="stylesheet" href="/dashboard-layout.css">{{end}}{{if .LiveScript}}
 <link rel="stylesheet" href="/dashboard-live.css">{{end}}
 <script src="/theme.js"></script>{{with words .Lang}}
 <script type="application/json" id="i18n-words">{{.}}</script>{{end}}
