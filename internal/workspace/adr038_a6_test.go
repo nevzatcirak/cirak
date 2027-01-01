@@ -169,8 +169,8 @@ func TestADR038A6CitedIdentifiersExist(t *testing.T) {
 	if inSum < 7 {
 		t.Fatalf("only %d scripts are in the sum of the table", inSum)
 	}
-	if !strings.Contains(s, "**40 934** are used, **26** are free") || sum != 40934 {
-		t.Errorf("the record says 40 934 used and 26 free; the scripts hold %d bytes (update section 7)", sum)
+	if !strings.Contains(s, "**40 946** are used, **14** are free") || sum != 40946 {
+		t.Errorf("the record says 40 946 used and 14 free; the scripts hold %d bytes (update section 7)", sum)
 	}
 	// WS-CLEAN-2 (task #1956) built dashboard-workspaces.js for the Clear downloads button only: the record says so, and that start, stop and delete have no button yet
 	if _, err := os.Stat("../../internal/dashboard/assets/dashboard-workspaces.js"); err == nil && !strings.Contains(s, "`dashboard-workspaces.js` **exists** (WS-CLEAN-2, task #1956)") {
