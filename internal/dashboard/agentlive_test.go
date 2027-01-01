@@ -31,6 +31,7 @@ func TestTheAgentsOwnLiveMapStandsUnderItsJobAboveWhatItDid(t *testing.T) {
 		`<section id="agent-live" class="live agent-live" aria-labelledby="h-alive" data-href="/projects/login-keycloak/main/kindi" hidden>`,
 		`<svg id="al-svg" viewBox="-30 -36 420 418" role="group"`,
 		`<script type="application/json" id="live-words">`,
+		`<p id="al-count" class="label"></p><p id="al-red" class="label live-bad" hidden></p>`,
 		`<link rel="stylesheet" href="/dashboard-live.css">`)
 	order := []string{`<header class="agent-head">`, `Its job, from Chat`, `class="label agent-tools"`, `id="agent-live"`, `id="al-feed"`, `What it said last`, `class="arun"`, `<aside class="agent-aside"`}
 	last := -1
@@ -102,15 +103,15 @@ class E {
   walk(f) { f(this); this.kids.forEach(k => k.walk(f)); }
 }
 const ids = {};
-for (const id of ['agent-live', 'al-svg', 'al-map', 'al-now', 'al-count', 'al-latest', 'al-feed', 'live-words']) { ids[id] = new E(id === 'al-svg' ? 'svg' : 'x'); }
+for (const id of ['agent-live', 'al-svg', 'al-map', 'al-now', 'al-count', 'al-red', 'al-latest', 'al-feed', 'live-words']) { ids[id] = new E(id === 'al-svg' ? 'svg' : 'x'); }
 ids['agent-live'].setAttribute('data-href', '/projects/api/main/hopper'); ids['agent-live'].hidden = true;
 ids['live-words'].textContent = JSON.stringify(cfg.words);
-const document = { getElementById: id => ids[id] || null, createElementNS: (ns, tag) => { const e = new E(tag); e.ns = ns; return e; }, hidden: false, addEventListener() {} };
+const docLs = {}; const document = { getElementById: id => ids[id] || null, createElementNS: (ns, tag) => { const e = new E(tag); e.ns = ns; return e; }, hidden: false, addEventListener(t, f) { (docLs[t] = docLs[t] || []).push(f); } };
 const D = { el(tag, text, cls) { const e = new E(tag); if (cls) e.className = cls; if (text !== undefined && text !== null) e.textContent = text; return e; }, rel: iso => 'ago:' + iso.slice(11, 19), poll(c) { polls.push(c); } };
 const window = { cirakDash: D, localStorage: { getItem() { throw new Error('the agent page keeps no choice'); } }, matchMedia: () => ({ matches: !!cfg.still }), requestAnimationFrame: f => { rafs.push(f); return rafs.length; } };
 for (const f of ['assets/dashboard-live.js', 'assets/dashboard-agent-live.js']) { new Function('window', 'document', 'setTimeout', fs.readFileSync(f, 'utf8'))(window, document, (f, ms) => { timers.push({ f, ms }); return timers.length; }); }
 function summary() {
-  const svg = ids['al-svg'], out = { rootHidden: ids['agent-live'].hidden, mapHidden: ids['al-map'].hidden, nowHidden: ids['al-now'].hidden, latestHidden: ids['al-latest'].hidden, now: ids['al-now'].textContent, count: ids['al-count'].textContent,
+  const svg = ids['al-svg'], out = { frozen: Object.isFrozen(window.cirakLive), red: ids['al-red'].textContent, redHidden: ids['al-red'].hidden, rootHidden: ids['agent-live'].hidden, mapHidden: ids['al-map'].hidden, nowHidden: ids['al-now'].hidden, latestHidden: ids['al-latest'].hidden, now: ids['al-now'].textContent, count: ids['al-count'].textContent,
     poll: polls.length ? polls[polls.length - 1].base : 0, pollNow: polls.length ? !!polls[polls.length - 1].now : null, polls: polls.length, rafs: rafs.length, stations: [], dots: [], nets: 0, ring: null, bang: '', feed: [], ns: '' };
   svg.walk(e => {
     if (e.tag === 'text' && e.at['font-size'] === '14.5') out.stations.push({ name: e.textContent, x: +e.at.x, y: +e.at.y });
@@ -123,7 +124,7 @@ function summary() {
   });
   out.stations = out.stations.filter(s => s.name !== undefined);
   out.counts = []; svg.walk(e => { if (e.tag === 'text' && e.at['font-size'] === '13.5') out.counts.push(e.textContent); });
-  out.red = []; svg.walk(e => { if (e.tag === 'circle' && e.at.r === '26') out.red.push(e.at.visibility); });
+  out.rings = []; svg.walk(e => { if (e.tag === 'circle' && e.at.r === '26') out.rings.push(e.at.visibility); });
   out.lines = []; svg.walk(e => { if (e.tag === 'line') out.lines.push(e.at.stroke); });
   ids['al-feed'].kids.forEach(li => out.feed.push({ text: li.textContent, bad: li.className === 'live-bad', id: li.id_ }));
   return out;
@@ -131,6 +132,7 @@ function summary() {
 const results = [];
 for (const step of cfg.steps) {
   if (step.render !== undefined) { polls[polls.length - 1].render(step.render); }
+  if (step.hide !== undefined) { document.hidden = step.hide; if (!step.hide) { for (const f of docLs.visibilitychange || []) f(); } }
   if (step.frame !== undefined) { const f = rafs.shift(); if (f) f(step.frame); }
   results.push(summary());
 }
@@ -139,7 +141,8 @@ console.log(JSON.stringify(results));
 
 type agentLiveSum struct {
 	RootHidden, MapHidden, NowHidden, LatestHidden bool
-	Now, Count, Bang, Ns                           string
+	Frozen, RedHidden                              bool
+	Now, Count, Bang, Ns, Red                      string
 	Poll, Polls, Rafs, Nets                        int
 	PollNow                                        *bool
 	Stations                                       []struct {
@@ -156,7 +159,7 @@ type agentLiveSum struct {
 		Bad  bool
 		ID   int
 	}
-	Counts, Red, Lines []string
+	Counts, Rings, Lines []string
 }
 
 var agentLiveWords = func() map[string]string {
@@ -211,6 +214,9 @@ func TestTheAgentsMapHasItsStationsAroundItAndTheStepMovesOnTheLineOfItsStation(
 	s := r[0]
 	if s.RootHidden || s.MapHidden || s.NowHidden || s.LatestHidden {
 		t.Fatalf("a working agent's map is shown: %+v", s)
+	}
+	if !s.Frozen {
+		t.Error("LIVE-NITS (#3100 item 1, D251): window.cirakLive is frozen")
 	}
 	if s.Ns != "svgns" {
 		t.Errorf("the shapes are made in the namespace of the page's map: %q", s.Ns)
@@ -269,20 +275,21 @@ func TestAFailedTestIsRedCrossesAndTheTestsStationStaysRedUntilTestsPass(t *test
 	}
 	for i, want := range []string{"visible", "visible", "visible", "hidden"} {
 		var red []string
-		for _, v := range r[i].Red {
+		for _, v := range r[i].Rings {
 			if v == "visible" {
 				red = append(red, v)
 			}
 		}
-		if (want == "visible") != (len(red) == 1) || len(r[i].Red) != 8 {
-			t.Errorf("step %d: the red ring of the tests station: %v", i, r[i].Red)
+		if (want == "visible") != (len(red) == 1) || len(r[i].Rings) != 8 {
+			t.Errorf("step %d: the red ring of the tests station: %v", i, r[i].Rings)
 		}
-		if i < 4 && r[i].Red[4] != want {
-			t.Errorf("step %d: the red ring is the tests station's: %v", i, r[i].Red)
+		if i < 4 && r[i].Rings[4] != want {
+			t.Errorf("step %d: the red ring is the tests station's: %v", i, r[i].Rings)
 		}
 	}
-	if !strings.HasSuffix(r[2].Count, " Tests failed and have not passed since.") || strings.Contains(r[3].Count, "failed") {
-		t.Errorf("the red is said in words too: %q / %q", r[2].Count, r[3].Count)
+	// LIVE-NITS (#3100 item 3): the red is said in words too, on a line of its own, never run into the counters
+	if r[2].RedHidden || r[2].Red != "Tests failed and have not passed since." || strings.Contains(r[2].Count, "failed") || !r[3].RedHidden || r[3].Red != "" {
+		t.Errorf("the red in words: %q (hidden %v) / counters %q / after: %q (hidden %v)", r[2].Red, r[2].RedHidden, r[2].Count, r[3].Red, r[3].RedHidden)
 	}
 }
 
@@ -297,13 +304,13 @@ func TestAfterTheRunOnlyItsCountersStandInOneLineAndAWaitingAgentIsYellow(t *tes
 	if s := r[0]; s.RootHidden || !s.MapHidden || !s.NowHidden || !s.LatestHidden || s.Count != "Last run: Finished · Files 4, Tests 2" {
 		t.Errorf("after the run: %+v", s)
 	}
-	if r[1].Count != "Last run: Finished · Files 4, Tests 2 Tests failed and have not passed since." {
-		t.Errorf("%q", r[1].Count)
+	if r[1].Count != "Last run: Finished · Files 4, Tests 2" || r[1].RedHidden || r[1].Red != "Tests failed and have not passed since." {
+		t.Errorf("%q / %q", r[1].Count, r[1].Red)
 	}
 	if !r[2].RootHidden {
 		t.Errorf("an agent that never ran has no live section: %+v", r[2])
 	}
-	if s := r[3]; s.RootHidden || s.MapHidden || s.Ring == nil || s.Ring.Vis != "visible" || s.Ring.Stroke != "var(--attention)" || s.Bang != "!" || s.Now != "Waits for you" || len(s.Dots) != 0 {
+	if s := r[3]; s.RootHidden || s.MapHidden || s.Ring == nil || s.Ring.Vis != "visible" || s.Ring.Stroke != "var(--attention)" || s.Bang != "!" || s.Now != "Waiting for you" || len(s.Dots) != 0 {
 		t.Errorf("who waits is yellow with !, and nothing moves: %+v", s)
 	}
 	if !r[4].RootHidden {
@@ -322,5 +329,65 @@ func TestTheAgentsMapAsksAtOnceThenAtItsPaceAndStandsStillForReducedMotion(t *te
 	s := runAgentLive(t, map[string]any{"still": true, "steps": []any{map[string]any{"render": hopperLive(nil)}}})[0]
 	if s.Rafs != 0 || len(s.Dots) != 1 || s.Dots[0].Scale != 1.1 || s.Ring == nil || s.Ring.Vis != "hidden" {
 		t.Errorf("reduced motion: one still shape, no ring turning, no frames: %+v", s)
+	}
+}
+
+// LIVE-NITS (#3100 item 5, D's surviving mutant of #3094): a hidden page draws nothing and asks for no frame; shown again, it moves again.
+func TestAHiddenPageDrawsNothingAndMovesAgainWhenShown(t *testing.T) {
+	r := runAgentLive(t, map[string]any{"steps": []any{map[string]any{"render": hopperLive(nil)}, map[string]any{"hide": true, "frame": 100}, map[string]any{"hide": false}, map[string]any{"frame": 200}}})
+	if r[0].Rafs != 1 {
+		t.Fatalf("a working agent moves: %d frames asked", r[0].Rafs)
+	}
+	if r[1].Rafs != 0 {
+		t.Errorf("hidden: the last frame asks for no next one (%d)", r[1].Rafs)
+	}
+	if r[2].Rafs != 1 || r[3].Rafs != 1 {
+		t.Errorf("shown again: it moves again (%d, then %d)", r[2].Rafs, r[3].Rafs)
+	}
+}
+
+// LIVE-NITS (#3100 item 4): an agent whose session waits for a permission says "Waiting for you" under its name and in the list at the left, as the map does: one source (the sessions that
+// wait), one word.
+func TestAnAgentThatWaitsSaysSoUnderItsNameInTheListAndOnTheMap(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	page := func(state string, archived bool, tr bool) string {
+		pm := wideProjects()
+		pm.Rows[0].Workspaces[0].Agents[0].Session = id // kindi, working
+		s := fit2Session(id, "/srv/state/"+fit2WS+"/work/kindi", v2Now)
+		s.State, s.Archived = state, archived
+		h := NewHandlerOptions(fit2Source(wideModel(), s), nil, Options{Projects: fakeProjectPages{m: pm}, Now: func() time.Time { return v2Now }})
+		if tr {
+			return turkishGet(t, h, "/projects/login-keycloak/main/kindi")
+		}
+		_, b, _ := getBody(t, h, "/projects/login-keycloak/main/kindi")
+		return b
+	}
+	line := func(b string) string { // kindi's line in the list at the left
+		i := strings.Index(b, `href="/projects/login-keycloak/main/kindi" aria-current="page">`)
+		if i < 0 {
+			return ""
+		}
+		j := strings.Index(b[i:], `<span class="anav-l">`)
+		k := strings.Index(b[i+j:], `</span>`)
+		return b[i+j+len(`<span class="anav-l">`) : i+j+k]
+	}
+	for _, st := range []string{"waiting_for_permission", "waiting_for_input"} {
+		b := page(st, false, false)
+		if !strings.Contains(b, `<p class="agent-state">Waiting for you`) || line(b) != "Waiting for you" {
+			t.Errorf("%s: under the name / in the list: %q", st, line(b))
+		}
+	}
+	if b := page("waiting_for_permission", false, true); !strings.Contains(b, `<p class="agent-state">Sizi bekliyor`) || line(b) != "Sizi bekliyor" {
+		t.Errorf("Turkish: %q", line(b))
+	}
+	for name, b := range map[string]string{"running": page("running", false, false), "archived": page("waiting_for_permission", true, false)} {
+		if strings.Contains(b, `<p class="agent-state">Waiting for you`) || !strings.HasPrefix(line(b), "Working") {
+			t.Errorf("%s: it works, it does not wait: %q", name, line(b))
+		}
+	}
+	for _, lang := range []i18n.Lang{"en", "tr"} {
+		if w := liveWordsOf(lang); w["state.waiting"] == "" || w["state.waiting"] != lang.T("state.waiting") {
+			t.Errorf("%s: the map's word for who waits is the page's: %q", lang, w["state.waiting"])
+		}
 	}
 }

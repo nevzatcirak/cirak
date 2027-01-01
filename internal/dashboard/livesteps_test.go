@@ -320,7 +320,13 @@ func TestTheLiveAddressSaysWhenTestsFailedAndHaveNotPassedSince(t *testing.T) {
 	}
 	h, _, b := stepsFixture(t) // the answer is kept for a moment: a new fixture, where the tests ran again
 	b.Add(steps.AgentKey(stepsWS1, "hopper"), "t2", steps.Test, "", false, time.Date(2026, 12, 31, 10, 0, 9, 0, time.UTC))
+	if got := red(h); !got["hopper"] {
+		t.Fatalf("LIVE-NITS (#3100 item 6): the tests run again and have not passed yet: still red: %v", got)
+	}
+	h, _, b = stepsFixture(t)
+	b.Add(steps.AgentKey(stepsWS1, "hopper"), "t2", steps.Test, "", false, time.Date(2026, 12, 31, 10, 0, 9, 0, time.UTC))
+	b.Pass(steps.AgentKey(stepsWS1, "hopper"), "t2")
 	if got := red(h); got["hopper"] {
-		t.Fatalf("the tests ran again and did not fail: %v", got)
+		t.Fatalf("the tests ran again and ended well: %v", got)
 	}
 }
