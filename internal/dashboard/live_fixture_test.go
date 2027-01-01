@@ -102,12 +102,110 @@ func TestLiveFixtureWrite(t *testing.T) {
 			}
 		}
 	}
+	liveFixtureAgentPages(t, write, now)
 	write("serve.py", []byte(liveFixtureServe))
 	t.Logf("written to %s", dir)
 }
 
+// liveFixtureAgentCases (R-FIXTURE, #3095): the agent's OWN page (LIVE-3, #3003) for the desk's browser, six cases, each an agent of its own in one workspace: what it does, what the page shows.
+var liveFixtureAgentCases = []struct{ Case, Agent string }{
+	{"tests", "popper"},    // runs tests now
+	{"testfail", "curie"},  // the newest test failed (red ring on the tests station)
+	{"writes", "lovelace"}, // writes files now
+	{"waits", "kindi"},     // waits for a permission
+	{"finished", "hopper"}, // the run ended
+	{"neverran", "turing"}, // never ran
+}
+
+// liveFixtureAgentPages writes /projects/<project>/<workspace>/<agent> as finished HTML for each case in English and Turkish (pages/agent-<lang>-<case>.html), the live answer of all six agents
+// (api/live-agent-<lang>.json) and the assets the agent page needs beyond Home's.
+func liveFixtureAgentPages(t *testing.T, write func(string, []byte), now time.Time) {
+	t.Helper()
+	const project, wsName = "shop", "main"
+	wsID := "ws_" + strings.Repeat("s", 26)
+	b := steps.NewBoard()
+	var agents []ProjectAgentRow
+	var rows []Session
+	for i, c := range liveFixtureAgentCases {
+		key := steps.AgentKey(wsID, c.Agent)
+		sess := fmt.Sprintf("%08x-5444-4a71-875d-cba9301bd4a9", i+100)
+		a := ProjectAgentRow{Name: c.Agent, Directory: "/work/" + c.Agent, Branch: "agent/" + c.Agent, Session: sess, ShortJob: "Checkout", Title: "Checkout page"}
+		state := "idle"
+		switch c.Case {
+		case "tests":
+			a.Running, a.LastRun = true, now
+			b.Begin(key, now.Add(-6*time.Minute))
+			b.SetModel(key, "claude-sonnet-4-5-20250929")
+			b.Add(key, "", steps.Read, "cart.go", false, now.Add(-5*time.Minute))
+			b.Add(key, "", steps.Write, "cart.go", false, now.Add(-4*time.Minute))
+			b.Add(key, "", steps.Git, "", false, now.Add(-3*time.Minute))
+			b.Add(key, "", steps.Test, "", false, now.Add(-5*time.Second))
+		case "testfail":
+			a.LastRun = now.Add(-20 * time.Minute)
+			b.Begin(key, now.Add(-30*time.Minute))
+			b.SetModel(key, "claude-opus-4-1-20250805")
+			b.Add(key, "", steps.Read, "pay_test.go", false, now.Add(-28*time.Minute))
+			b.Add(key, "t1", steps.Test, "", false, now.Add(-26*time.Minute))
+			b.Fail(key, "t1")
+			b.Add(key, "", steps.Write, "pay.go", false, now.Add(-24*time.Minute))
+			b.Finish(key, steps.End{Kind: "finished"}, now.Add(-20*time.Minute))
+		case "writes":
+			a.Running, a.LastRun = true, now
+			b.Begin(key, now.Add(-4*time.Minute))
+			b.SetModel(key, "claude-sonnet-4-5-20250929")
+			b.Add(key, "", steps.Think, "", false, now.Add(-3*time.Minute))
+			b.Add(key, "", steps.Read, "checkout.html", false, now.Add(-2*time.Minute))
+			b.Add(key, "", steps.Write, "checkout.css", false, now.Add(-30*time.Second))
+			b.Add(key, "", steps.Write, "checkout.html", false, now.Add(-3*time.Second))
+		case "waits":
+			a.Running, a.LastRun = true, now
+			state = "waiting_for_permission"
+			b.Begin(key, now.Add(-9*time.Minute))
+			b.SetModel(key, "claude-sonnet-4-5-20250929")
+			b.Add(key, "", steps.Read, "README.md", false, now.Add(-8*time.Minute))
+			b.Add(key, "", steps.Command, "", false, now.Add(-40*time.Second))
+		case "finished":
+			a.LastRun = now.Add(-2 * time.Hour)
+			b.Begin(key, now.Add(-3*time.Hour))
+			b.SetModel(key, "claude-sonnet-4-5-20250929")
+			b.Add(key, "", steps.Read, "main.go", false, now.Add(-170*time.Minute))
+			b.Add(key, "", steps.Write, "main.go", false, now.Add(-150*time.Minute))
+			b.Add(key, "", steps.Test, "", false, now.Add(-130*time.Minute))
+			b.Add(key, "", steps.Message, "", false, now.Add(-121*time.Minute))
+			b.Finish(key, steps.End{Kind: "finished"}, now.Add(-120*time.Minute))
+		case "neverran": // no run, no steps: the page says nothing moves
+		}
+		rows = append(rows, Session{Harness: "claudecode", ID: sess, Title: a.Title, Root: a.Directory, State: state, LastActivity: now})
+		agents = append(agents, a)
+	}
+	pr := []ProjectPageRow{{Name: project, Workspaces: []ProjectWorkspaceRow{{Name: wsName, State: "running", ID: wsID, Agents: agents}}}}
+	h := NewHandlerOptions(&fakeSource{rows: rows}, nil, Options{Projects: stepsProjects{byPerson: map[string][]ProjectPageRow{"alice": pr}}, Live: &stepsSource{board: b}, LiveMachine: "fixture", Now: func() time.Time { return now }})
+	for _, lang := range []string{"en", "tr"} {
+		get := func(path string) []byte {
+			r := httptest.NewRequest(http.MethodGet, path, nil)
+			r.Header.Set(operatorHeader, "alice")
+			r.Header.Set(langHeader, lang)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != 200 {
+				t.Fatalf("GET %s: %d", path, w.Code)
+			}
+			return w.Body.Bytes()
+		}
+		for _, c := range liveFixtureAgentCases {
+			write(fmt.Sprintf("pages/agent-%s-%s.html", lang, c.Case), get("/projects/"+project+"/"+wsName+"/"+c.Agent))
+		}
+		write("api/live-agent-"+lang+".json", get("/api/state/live"))
+		if lang == "en" {
+			for _, p := range []string{"/dashboard-agent-live.js"} {
+				write(strings.TrimPrefix(p, "/"), get(p))
+			}
+		}
+	}
+}
+
 const liveFixtureServe = `#!/usr/bin/env python3
-# Serves the live-map fixture: python3 serve.py 8099, then http://127.0.0.1:8099/p/en-5 (en|tr, 0|1|5|20). Static files come from this directory; /api/state/live answers the JSON of the page last opened.
+# Serves the live-map fixture: python3 serve.py 8099, then http://127.0.0.1:8099/p/en-5 (en|tr, 0|1|5|20), and an agent's own page at /a/en/tests (en|tr; tests, testfail, writes, waits, finished, neverran). Static files come from this directory; /api/state/live answers the JSON of the page last opened.
 import http.server, os, sys
 root = os.path.dirname(os.path.abspath(__file__))
 class H(http.server.SimpleHTTPRequestHandler):
@@ -130,6 +228,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             v = p[3:] if p.startswith('/p/') else 'en-5'
             if not v.replace('-', '').isalnum(): self.send_error(404); return
             return self.send_file('pages/' + v + '.html', 'text/html; charset=utf-8', v)
+        if p.startswith('/a/'):
+            lang, _, case = p[3:].partition('/')
+            if lang not in ('en', 'tr') or not case.isalnum(): self.send_error(404); return
+            return self.send_file('pages/agent-' + lang + '-' + case + '.html', 'text/html; charset=utf-8', 'agent-' + lang)
         if p == '/api/state/live': return self.send_file('api/live-' + self.variant() + '.json', 'application/json')
         if p.startswith('/api/'):
             self.send_response(404); self.end_headers(); return

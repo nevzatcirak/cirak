@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Turing - Cirak</title>
+<link rel="stylesheet" href="/dashboard.css">
+<link rel="stylesheet" href="/dashboard-live.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="topbar"><div class="wrap bar">
+<a class="brand" href="/" aria-label="Cirak, home">cirak</a>
+<nav aria-label="Main"><ul>
+<li><a href="/"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/></svg><span class="nav-count">1</span></span><span class="nav-name">Home</span><span class="visually-hidden">, 1 waits for you</span></a></li>
+<li><a href="/projects" aria-current="page"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/></svg></span><span class="nav-name">Projects</span></a></li>
+<li><a href="/history"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/></svg></span><span class="nav-name">History</span></a></li>
+<li><a href="/settings"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Settings</span></a></li>
+</ul></nav>
+<a class="who" href="/account" aria-label="Your account, alice"><span class="who-name">alice</span><span class="who-sq" aria-hidden="true">A</span></a>
+</div></header>
+<div class="aframe"><nav class="anav" aria-label="Agents"><div role="group" aria-label="shop"><p class="anav-h" aria-hidden="true">shop</p>
+<a href="/projects/shop/main/popper"><img class="face" src="/faces/popper.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Popper</span><span class="anav-l">Working now</span></span></a>
+<a href="/projects/shop/main/lovelace"><img class="face" src="/faces/lovelace.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Lovelace</span><span class="anav-l">Working now</span></span></a>
+<a href="/projects/shop/main/kindi"><img class="face" src="/faces/kindi.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Kindi</span><span class="anav-l">Working now</span></span></a>
+<a href="/projects/shop/main/curie"><img class="face" src="/faces/curie.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Curie</span><span class="anav-l">Checkout page</span></span></a>
+<a href="/projects/shop/main/hopper"><img class="face" src="/faces/hopper.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Hopper</span><span class="anav-l">Checkout page</span></span></a>
+<a href="/projects/shop/main/turing" aria-current="page"><img class="face" src="/faces/turing.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Turing</span><span class="anav-l">Checkout page</span></span></a>
+</div>
+</nav><div class="abody">
+<main id="content" tabindex="-1" class="wrap">
+<section aria-labelledby="h-main" class="cards">
+<div class="agent-grid"><div class="agent-mid"><div class="agent-top"><p class="back"><a href="/projects/shop">shop</a></p>
+<header class="agent-head"><img class="face face--big" src="/faces/turing.svg" alt="" width="88" height="88"><div><h1 id="h-main">Turing</h1><p class="agent-kind" lang="en">New features</p><p class="agent-in">Project <a href="/projects/shop">shop</a> · Workspace <a href="/projects/shop#ws-main">main</a></p><p class="agent-state">Idle. No run yet</p></div></header></div>
+<ul class="srows agent-facts"><li><div class="srow"><span class="sname">Project</span><span class="sval"><a href="/projects/shop">shop</a></span></div></li><li><div class="srow"><span class="sname">Workspace</span><span class="sval">main</span></div></li></ul>
+<div class="agent-job"><p class="label">Its job, from Chat</p><p>Checkout page</p></div><p class="label agent-tools">Claude Code · fixture</p>
+<section id="agent-live" class="live agent-live" aria-labelledby="h-alive" data-href="/projects/shop/main/turing" hidden><h2 id="h-alive" class="agent-h">Live</h2><div id="al-map"><svg id="al-svg" viewBox="-30 -36 420 418" role="group" aria-label="Live map of Turing"></svg></div><p id="al-now"></p><p id="al-count" class="label"></p><div id="al-latest" hidden><h3 class="agent-h">Latest</h3><ul id="al-feed"></ul></div><script type="application/json" id="live-words">{"agent.aria":"Live map of {0}","count.last":"Last run: {0}","count.now":"This run: {0}","end.failed":"Failed","end.finished":"Finished","end.interrupted":"Stopped by a person","end.limit":"Stopped at a limit","end.restart":"Cut by a restart","end.unknown":"Ended, how is not known","list.all":"All agents","list.now":"Now","map.aria":"Live map of your agents","map.more":"{0} more not drawn","map.more.line":"{0} more agents are not drawn on the map; choose List to see them all.","map.work":"working","old":"Showing what was true {0}; the last refresh failed","st.command":"Commands","st.files":"Files","st.git":"GitHub","st.helper":"Helpers","st.message":"You","st.net":"Internet","st.test":"Tests","st.think":"Thinking","state.idle":"Idle","state.stopped":"Asleep","state.waiting":"Waits for you","state.working":"Works now","step.command":"runs a command","step.git":"works with GitHub","step.helper":"starts a helper","step.message":"got a message","step.net":"uses the internet","step.read":"reads files","step.read.n":"reads {0}","step.test":"runs tests","step.test.failed":"tests failed","step.think":"thinks","step.write":"writes files","step.write.n":"writes {0}","tests.red":"Tests failed and have not passed since."}</script></section>
+<section class="home-say" aria-labelledby="h-say"><h2 id="h-say" class="home-say-h">Give it a job from Chat</h2><p class="home-say-text">“In shop, ask Turing to start on a first job.”</p><p><button class="btn" type="button" id="copy" data-copy="In shop, ask Turing to start on a first job." hidden>Copy this sentence</button></p></section>
+
+<section class="agent-why"><h2 class="agent-h">Why Turing?</h2><p>Alan Turing (1912–1954) was an English mathematician who described in 1936 a simple machine that can carry out any calculation, the idea behind every computer. Agents that build new features carry his name.</p></section>
+</div><aside class="agent-aside" aria-label="About Turing"><dl class="agent-dl"><div><dt>State</dt><dd>Idle. No run yet</dd></div><div><dt>Branch</dt><dd>agent/turing</dd></div></dl>
+
+</aside></div>
+</section>
+</main></div></div>
+<script src="/dashboard.js"></script>
+<script src="/dashboard-live.js"></script>
+<script src="/dashboard-agent-live.js"></script>
+</body>
+</html>
