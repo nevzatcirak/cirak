@@ -175,7 +175,7 @@ func TestThePhoneKeepsTheOrderOfGAgent(t *testing.T) {
 	pm.Rows[0].Workspaces[0].Agents[0].Work = &AgentWork{Files: 1}
 	ws := &fakeWorkspaces{model: WorkspacesModel{ActionsOn: true, Rows: []WorkspaceRow{{ID: fit2WS, Name: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true}}}}
 	b := fit2Get(t, fit2Source(wideModel()), pm, Options{Workspaces: ws}, "/projects/login-keycloak/main/kindi")
-	order := []string{`<header class="agent-head">`, `<ul class="srows agent-facts">`, `agent-work--phone`, `Its job, from Chat`, `What it said last`, `class="arun"`, `Why Kindi?`, `<aside class="agent-aside"`, `agent-work--wide`, `<dl class="agent-dl">`, `<footer class="agent-acts">`}
+	order := []string{`<header class="agent-head">`, `<footer class="agent-acts">`, `<ul class="srows agent-facts">`, `agent-work--phone`, `Its job, from Chat`, `What it said last`, `class="arun"`, `Why Kindi?`, `<aside class="agent-aside"`, `agent-work--wide`, `<dl class="agent-dl">`} // LAYOUT-3 (#3119): the actions stand in the head, at the right of the title, not at the end
 	last := -1
 	for _, o := range order {
 		i := strings.Index(b, o)

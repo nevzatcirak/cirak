@@ -13,3 +13,14 @@ a.hrow::after, a.arow::after { content: "\203A" / ""; flex: none; margin-inline-
 }
 /* no sideways scrolling in any of the three */
 .home, .pj-this, .agent-grid { max-width: 100%; overflow-wrap: anywhere; }
+/* an agent: its actions stand in the head, at the right of the title; on a phone they stand under it, the filled one first and as wide as the page */
+.agent-head { flex-wrap: wrap; }
+.agent-head .agent-acts { position: static; inset: auto; margin-inline-start: auto; padding: 0; border: 0; background: none; z-index: auto; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; }
+.agent-head .agent-acts > .btn { flex: none; }
+.agent-head .agent-acts #copy { order: -1; }
+.agent-head .ws-acts { margin: 0; display: contents; }
+@media (max-width: 40rem) {
+  .agent-head .agent-acts { flex: 1 1 100%; margin-inline-start: 0; justify-content: stretch; }
+  .agent-head .agent-acts > .btn, .agent-head .agent-acts .btn { flex: 1 1 100%; }
+  body:has(.agent-head .agent-acts) { padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom) + var(--space-3)); }
+}
