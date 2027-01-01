@@ -5,7 +5,7 @@ package access
 // limits and the publishing and profile writes (DQ-P0-2).
 var RouteRows = map[string]Row{
 	// pages and lists of a person's things
-	"/": RowSeeState, "/api/state": RowSeeState, "/api/state/overview": RowSeeState, "/api/state/executions": RowSeeState, "/executions": RowSeeState, "/sessions": RowSeeState,
+	"/": RowSeeState, "/api/state": RowSeeState, "/api/state/overview": RowSeeState, "/api/state/live": RowSeeState, "/api/state/executions": RowSeeState, "/executions": RowSeeState, "/sessions": RowSeeState,
 	"/workspaces": RowSeeState, "/workspaces/{id}": RowSeeState, "/projects": RowSeeState, "/projects/{name}": RowSeeState, "/projects/{name}/remove": RowActRemoveProject, "/projects/{name}/{workspace}/{agent}": RowSeeState,
 	"/projects/{name}/cleanup": RowSeeState, "/projects/{name}/archived": RowSeeState, "/projects/{name}/{workspace}/{agent}/archive": RowSeeState, // ARCHIVE-PAGES (#2722): pages to read; the archive is a POST (act: start)
 	"/profiles": RowSeeState, "/workers/add": RowSeeState, "/profiles/{name}": RowSeeState, "/workers/{name}/extensions": RowSeeState, "/workers/add/{name}": RowSeeState,
@@ -42,7 +42,7 @@ var WriteRows = map[string]Row{
 
 // OpenRoutes hold nothing of a person's: the page's own scripts, styles, fonts and faces, the health line, the catalog and the sign-in (the gate's own login routes).
 var OpenRoutes = map[string]bool{
-	"/health": true, "/api/state/health": true, "/signin": true, "/theme.js": true, "/dashboard.css": true, "/dashboard.js": true,
+	"/health": true, "/api/state/health": true, "/signin": true, "/theme.js": true, "/dashboard.css": true, "/dashboard-live.css": true, "/dashboard.js": true,
 	"/fonts/OFL.txt": true, "/fonts/schibsted-grotesk-latin-ext.woff2": true, "/fonts/schibsted-grotesk-latin.woff2": true,
 	"/account/language": true, // LANG-1b: the cookie of the person's own language; it holds nothing of a person's
 	"/login/test":       true, "/login/on": true, "/login/off": true, "/login/link": true, "/login/link/confirm": true, "/login/unlink/{id}": true, "/login/settings": true,

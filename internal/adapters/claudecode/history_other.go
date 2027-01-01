@@ -14,3 +14,7 @@ var errUnsupportedPlatform = errors.New("claudecode: the history store is suppor
 func openDir(string) (*os.File, error)                 { return nil, errUnsupportedPlatform }
 func appendLine(*os.File, string, []byte) error        { return errUnsupportedPlatform }
 func readFile(*os.File, string, int64) ([]byte, error) { return nil, errUnsupportedPlatform }
+
+func readTail(*os.File, string, int64) ([]byte, bool, error) {
+	return nil, false, errUnsupportedPlatform
+}

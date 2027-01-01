@@ -12,6 +12,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/execution"
 	"github.com/nevzatcirak/cirak/internal/reasontext"
+	"github.com/nevzatcirak/cirak/internal/steps"
 )
 
 // run is one execution: one child, one state machine, one history turn. Every
@@ -30,6 +31,7 @@ type run struct {
 	startDetail          *reasontext.Detail   // the numbers of that refusal (StartRefusalDetail, LIVE-1), nil when it has none
 	oomMiB               int                  // OOM-SENTENCE: the child's Exit said the workspace ran out of memory in the run's window; its memory limit (0: not known); under mu
 	oom                  bool
+	initModel            string                // LIVE-1: the model id the run's own init event named, "" until it did; under mu
 	create               bool                  // the ADR-035 S1 create bootstrap: the create argv, no transcript to resume
 	workerRoot           string                // ADR-035 S2: the worker root of a worker run or of a create under a worker root, "" otherwise
 	worker               *claudecode.WorkerRun // ADR-035 S2: the worker run computed by the preflight; nil for every read-only run
@@ -272,7 +274,9 @@ func (r *run) sync() {
 		recordObservedExtensions(r.e.cfg.SingleUser.Worker, r.worker.Name, v)
 	}
 	_ = r.e.cfg.History.EndTurn(r.uuid, r.id, claudecode.TurnEnd{State: v.State, Row: v.Row, Reason: v.Reason, Subtype: v.Subtype,
-		TerminalReason: v.TerminalReason, ExitClass: v.ExitClass, NumTurns: v.NumTurns, Denials: len(v.PermissionDenials), CostUSD: v.CostUSD, Detail: v.InitDetail, Evidence: r.m.StartEvidence(), DeniedIDs: deniedIDs(v.PermissionDenials)})
+		TerminalReason: v.TerminalReason, ExitClass: v.ExitClass, NumTurns: v.NumTurns, Denials: len(v.PermissionDenials), CostUSD: v.CostUSD, Detail: v.InitDetail, Evidence: r.m.StartEvidence(), DeniedIDs: deniedIDs(v.PermissionDenials),
+		Model: r.initModel, StopReason: x.StopReason})
+	r.stepEnd(v.State, x.StopReason, now)
 	if v.GuardReleased {
 		if r.child != nil && !r.exited {
 			// One child per session (§2): the verdict may be decided early, but the
@@ -309,9 +313,35 @@ func (r *run) sayOOM() {
 // line records one stdout event: history first (only of this session, only while
 // the turn is open), then the machine.
 func (r *run) line(ev claudecode.Event) {
+	ran := r.lineLocked(ev)
+	if ran != "" {
+		if f := r.e.modelRan.Load(); f != nil {
+			(*f)(r.root, ran) // outside the run's lock: the Bridge's record is written here
+		}
+	}
+}
+
+// ranModelOf is the model a correlated event says the run uses: init's, or the main conversation's assistant message's (a subagent's message may be another model and says nothing of the run).
+func ranModelOf(ev claudecode.Event) string {
+	switch {
+	case ev.Init != nil:
+		return claudecode.RanModel(ev.Init.Model) // the id shape the record keeps
+	case ev.Type == "assistant" && ev.Thread == claudecode.ThreadMain:
+		return ev.Model
+	}
+	return ""
+}
+
+// lineLocked is line under the run's lock; it returns the model the event named, "" when it named none or changed nothing.
+func (r *run) lineLocked(ev claudecode.Event) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	correlated := ev.SessionID == r.uuid
+	ran := ""
+	if m := ranModelOf(ev); correlated && m != "" && m != r.view.ModelRan {
+		r.view.ModelRan, r.view.ModelRanShort = m, claudecode.ShortModelName(m)
+		ran = m
+	}
 	if correlated && ev.Init != nil && ev.Init.Version != "" {
 		r.e.setVersion(ev.Init.Version)
 	}
@@ -337,8 +367,10 @@ func (r *run) line(ev claudecode.Event) {
 	}
 	if correlated && !r.decided {
 		r.feedLiveness(ev)
+		r.stepLine(ev)
 	}
 	r.after(r.m.Feed(claudecode.Step{Kind: claudecode.StepLine, Event: ev}))
+	return ran
 }
 
 // feedLiveness feeds one correlated event to the A2 S4 report. Caller holds mu.
@@ -933,4 +965,57 @@ func (r *run) limitSentence(reason string) string {
 		what = "the run reached its time limit of " + strconv.Itoa(int((runMax+time.Minute-1)/time.Minute)) + " min"
 	}
 	return what + "; its work is kept in the agent's copy; send another prompt to go on"
+}
+
+// stepKey is the run's agent on the steps Board, "" for a run that is not an agent's in a workspace (a host run, a create). Caller holds mu or is the starter.
+func (r *run) stepKey() string {
+	if r.e.cfg.Steps == nil || r.ctr == nil || r.create {
+		return ""
+	}
+	return steps.Key(r.ctr.ClaudeHost, r.ctr.Dir)
+}
+
+// stepBegin notes that the agent's run starts (LIVE-1, #3001).
+func (r *run) stepBegin() {
+	if k := r.stepKey(); k != "" {
+		r.e.cfg.Steps.Begin(k, r.e.cfg.Now().UTC())
+	}
+}
+
+// stepLine notes the steps of one event: a text of the assistant is a thought, a tool use a step of the kind its name and input give, a tool result that failed marks its own step. Only the kind and a
+// file's base name are kept (steps.Classify). Caller holds mu.
+func (r *run) stepLine(ev claudecode.Event) {
+	if ev.Init != nil {
+		r.initModel = ev.Init.Model
+	}
+	k := r.stepKey()
+	if k == "" {
+		return
+	}
+	b, now := r.e.cfg.Steps, r.e.cfg.Now().UTC()
+	if ev.Init != nil {
+		b.SetModel(k, ev.Init.Model)
+	}
+	helper := strings.HasPrefix(ev.Thread, "sub:")
+	for _, bl := range ev.Blocks {
+		switch bl.Type {
+		case "text":
+			b.Add(k, "", steps.Think, "", helper, now)
+		case "tool_use":
+			kind, name := steps.Classify(bl.Name, bl.Input)
+			b.Add(k, bl.ID, kind, name, helper, now)
+		}
+	}
+	for _, tr := range ev.ToolResults {
+		if tr.IsError != nil && *tr.IsError {
+			b.Fail(k, tr.ToolUseID)
+		}
+	}
+}
+
+// stepEnd notes how the agent's run ended. Caller holds mu.
+func (r *run) stepEnd(state, stopReason string, at time.Time) {
+	if k := r.stepKey(); k != "" {
+		r.e.cfg.Steps.Finish(k, steps.EndOf(state, stopReason), at)
+	}
 }

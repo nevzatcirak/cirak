@@ -18,6 +18,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"github.com/nevzatcirak/cirak/internal/adapters/claudecode/runner"
 	"github.com/nevzatcirak/cirak/internal/execution"
+	"github.com/nevzatcirak/cirak/internal/steps"
 )
 
 // Config is everything Open needs. Nothing is read from the environment or from a Claude
@@ -169,6 +170,9 @@ func Open(cfg Config) (*Harness, error) {
 	rc.AllowedVersions, rc.Tools = versions, tools
 	rc.Sessions, rc.AllowedSessions = sessions, acl
 	rc.Locks, rc.History = locks, store
+	if rc.Steps != nil { // LIVE-1 (#3001): the Board reads the end of the Bridge's own record for an agent it has not seen work (after a restart, or one that finished)
+		rc.Steps.SetTailer(func(uuid string, n int64) (steps.Tail, error) { return runner.TailSteps(store, uuid, n) })
+	}
 	if cfg.Spawner != nil {
 		rc.Spawner = cfg.Spawner
 	} else {
@@ -243,12 +247,20 @@ func (h *Harness) Version() string { return h.ex.Version() }
 // Send admits one execution (ADR-010 semantics over the Executor).
 func (h *Harness) Send(ctx context.Context, session, prompt, key, principal, model string) (execution.Execution, bool, error) {
 	jl := claudecode.JobLimitsFrom(ctx)
-	return h.ex.Send(ctx, runner.Request{Session: session, Prompt: prompt, Key: key, Principal: principal, Owner: owner.Stored(owner.OwnerOf(principal)), Model: model, MaxTurns: jl.MaxTurns, MaxMinutes: jl.MaxMinutes})
+	return h.ex.Send(ctx, runner.Request{Session: session, Prompt: prompt, Key: key, Principal: principal, Owner: owner.Stored(owner.OwnerOf(principal)), Model: model, ModelFrom: claudecode.ModelFromOf(ctx), MaxTurns: jl.MaxTurns, MaxMinutes: jl.MaxMinutes})
 }
 
 // RunLimits is mcp.ClaudeLimitsSource: the limits of a session with these rights ("work": a run that works in a workspace; anything else: a read-only question).
 func (h *Harness) RunLimits(rights string) (turns, minutes int) {
 	return h.ex.RunLimits(rights == "work")
+}
+
+// SetModelRan gives the harness the function that is told, once for each change, of the model a run in a directory really uses (MODEL-PER-AGENT-2); nil takes it away.
+func (h *Harness) SetModelRan(f func(dir, model string)) {
+	if h == nil || h.ex == nil {
+		return
+	}
+	h.ex.SetModelRan(f)
 }
 
 // SetWorkLimits gives the harness the console's value of how long agents work in a project (LIMITS-IN-CONSOLE, D228): of is asked at the start of each run that works, with the project of the

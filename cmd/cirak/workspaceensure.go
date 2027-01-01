@@ -88,7 +88,12 @@ type workspaceEnsurer struct {
 	runStarts func(claudeDir string, agents []string, layout int, running map[string]bool) map[string]time.Time // HOME-MINUTES; nil is runStartByAgent
 	// firstRequests (HOME-WORDS, #2884) reads the first request kept for each agent of each workspace, by workspace ID then agent name: one read of the registry file for a project's page. nil: none.
 	firstRequests func() map[string]map[string]string
-	maxProjects   int // projects.max_projects: no more projects with a live bound workspace than this (a project's further names do not count again: SPLIT-1)
+	// models (MODEL-PER-AGENT-2) reads the model each agent was last asked to use and the one its last run really used, by workspace ID then agent name. nil: none known.
+	models func() (asked, ran map[string]map[string]string)
+	// shortJobs (STORE-3041) reads the short job kept for each agent of each workspace, by workspace ID then agent name, from the same record (one read); setShortJob keeps one, replacing an earlier one.
+	shortJobs   func() map[string]map[string]string
+	setShortJob func(ctx context.Context, id, agent, job string) error
+	maxProjects int // projects.max_projects: no more projects with a live bound workspace than this (a project's further names do not count again: SPLIT-1)
 	// projectMaxWorkspaces gives the number of workspaces a project may have (D136, SPLIT-1: set in the console only, next to the project's limits); nil or an answer under 1 is 1, so
 	// that nothing changes until the person raises it.
 	projectMaxWorkspaces func(project string) int
@@ -725,6 +730,10 @@ func (e *workspaceEnsurer) chooseAgent(parent context.Context, id workspace.ID, 
 func (e *workspaceEnsurer) catalogAgents(running func(id workspace.ID, dir string) bool) func(rec workspace.Record) []mcp.CatalogAgent {
 	return func(rec workspace.Record) []mcp.CatalogAgent {
 		sd := e.seeder
+		var asked, ran map[string]map[string]string
+		if e.models != nil {
+			asked, ran = e.models()
+		}
 		dir := filepath.Join(e.state, string(rec.ID))
 		lay := 1
 		if sd != nil && sd.layout2 && sd.layout != nil {
@@ -747,7 +756,7 @@ func (e *workspaceEnsurer) catalogAgents(running func(id workspace.ID, dir strin
 		out := make([]mcp.CatalogAgent, 0, len(names))
 		for _, n := range names {
 			d := "/work/" + n
-			out = append(out, mcp.CatalogAgent{Name: n, Directory: d, Running: running != nil && running(rec.ID, d)})
+			out = append(out, mcp.CatalogAgent{Name: n, Directory: d, Running: running != nil && running(rec.ID, d), Model: asked[string(rec.ID)][n], ModelRan: ran[string(rec.ID)][n]})
 		}
 		return out
 	}
@@ -1074,6 +1083,17 @@ func (c createWorkspaces) ProjectNamedWorkDir(ctx context.Context, root, name, a
 		v.Dir = "/work/" + got.agent
 	} else if got.layout == 1 {
 		v.Dir = "/work"
+	}
+	if job := mcp.ShortJobFrom(ctx); job != "" && (got.layout == 1 || got.layout == 2) { // LIVE-1 (#3001, D245 item 8): the job in a few words is kept with the agent
+		who := "main"
+		if got.layout == 2 {
+			who = got.agent
+		}
+		if c.e.setShortJob != nil {
+			if err := c.e.setShortJob(ctx, string(id), who, job); err != nil {
+				log.Printf("short job: not kept for %s", id)
+			}
+		}
 	}
 	if v.Dir != "" && subdir != "" {
 		v.Dir += "/" + subdir

@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nevzatcirak/cirak/internal/archives"
+	"github.com/nevzatcirak/cirak/internal/claudewire"
 	"github.com/nevzatcirak/cirak/internal/dashboard"
 	"github.com/nevzatcirak/cirak/internal/mcp"
 	"github.com/nevzatcirak/cirak/internal/overlay"
@@ -103,9 +104,59 @@ func (f firstRequests) agentOf(dir string) (string, string, bool) {
 }
 
 var _ mcp.FirstRequestSink = firstRequests{}
+var _ mcp.AgentModelRecord = firstRequests{}
+
+// AgentModel is the model the agent of this session directory was last asked to use, "" when none is kept or the directory is no agent's (MODEL-PER-AGENT-2).
+func (f firstRequests) AgentModel(dir string) string {
+	return f.modelOf(dir, func(r overlay.WorkspaceRecord) map[string]string { return r.AgentModels })
+}
+
+// RanModel is the model the agent's last run really used, "" when it is not known.
+func (f firstRequests) RanModel(dir string) string {
+	return f.modelOf(dir, func(r overlay.WorkspaceRecord) map[string]string { return r.RanModels })
+}
+
+func (f firstRequests) modelOf(dir string, of func(overlay.WorkspaceRecord) map[string]string) string {
+	id, agent, ok := f.agentOf(dir)
+	if !ok || f.store == nil {
+		return ""
+	}
+	recs, err := f.store.WorkspaceRecords()
+	if err != nil {
+		return ""
+	}
+	for _, r := range recs {
+		if r.ID == id {
+			return of(r)[agent]
+		}
+	}
+	return ""
+}
+
+// KeepAgentModel keeps the model a request named as the agent's; a directory that is no agent's keeps nothing. Only the Bridge calls it, after a request was accepted.
+func (f firstRequests) KeepAgentModel(ctx context.Context, dir, model string) bool {
+	id, agent, ok := f.agentOf(dir)
+	if !ok || f.store == nil {
+		return false
+	}
+	if err := f.store.SetAgentModel(ctx, id, agent, model); err != nil {
+		log.Printf("model: %s/%s not kept: %v", id, agent, err)
+		return false
+	}
+	return true
+}
+
+// KeepRanModel keeps the model the stream said a run in this directory uses: the runner's own hook, with the same shape rules.
+func (f firstRequests) KeepRanModel(dir, model string) {
+	if id, agent, ok := f.agentOf(dir); ok && f.store != nil {
+		if err := f.store.SetRanModel(context.Background(), id, agent, model); err != nil {
+			log.Printf("model: %s/%s ran-model not kept: %v", id, agent, err)
+		}
+	}
+}
 
 // wireFirstRequests keeps the first request of an agent in the record of its workspace (HOME-WORDS). Only a Bridge with a workspace runtime has such a record.
-func wireFirstRequests(s *mcp.Server, wsrt *workspaceRuntime, env func(string) string) {
+func wireFirstRequests(s *mcp.Server, wsrt *workspaceRuntime, env func(string) string, claude *claudewire.Harness) {
 	if s == nil || wsrt == nil || wsrt.store == nil || wsrt.state == "" {
 		return
 	}
@@ -113,7 +164,11 @@ func wireFirstRequests(s *mcp.Server, wsrt *workspaceRuntime, env func(string) s
 	if err != nil {
 		red = dashboard.DefaultRedactor() // the dashboard's own start refuses a bad value; the shipped list still masks here
 	}
-	s.FirstRequests = firstRequests{store: wsrt.store, state: wsrt.state, red: red}
+	fr := firstRequests{store: wsrt.store, state: wsrt.state, red: red}
+	s.FirstRequests, s.AgentModels = fr, fr
+	if claude != nil {
+		claude.SetModelRan(fr.KeepRanModel) // MODEL-PER-AGENT-2: the model a run really used, as the stream said it, kept with the agent
+	}
 	archives.SetAfterDelete(forgetAfterArchiveDelete(wsrt.store, archiveRemains(wsrt.artifactDir))) // the record goes when the agent's archive is deleted, and stays while there is one
 }
 
@@ -143,6 +198,39 @@ func firstRequestsOf(st *overlay.Store) map[string]map[string]string {
 	for _, r := range recs {
 		if len(r.FirstRequests) > 0 {
 			out[r.ID] = r.FirstRequests
+		}
+	}
+	return out
+}
+
+// modelsOf reads the asked and the ran model of every agent of every workspace, by workspace ID then agent name.
+func modelsOf(st *overlay.Store) (asked, ran map[string]map[string]string) {
+	recs, err := st.WorkspaceRecords()
+	if err != nil {
+		return nil, nil
+	}
+	asked, ran = map[string]map[string]string{}, map[string]map[string]string{}
+	for _, r := range recs {
+		if len(r.AgentModels) > 0 {
+			asked[r.ID] = r.AgentModels
+		}
+		if len(r.RanModels) > 0 {
+			ran[r.ID] = r.RanModels
+		}
+	}
+	return asked, ran
+}
+
+// shortJobsOf reads, in one pass, the short job kept for each agent of each workspace, by workspace ID (STORE-3041: the one store of the agent's words). None when it cannot be read.
+func shortJobsOf(st *overlay.Store) map[string]map[string]string {
+	recs, err := st.WorkspaceRecords()
+	if err != nil {
+		return nil
+	}
+	out := map[string]map[string]string{}
+	for _, r := range recs {
+		if len(r.ShortJobs) > 0 {
+			out[r.ID] = r.ShortJobs
 		}
 	}
 	return out
