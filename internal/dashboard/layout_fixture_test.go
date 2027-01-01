@@ -78,6 +78,31 @@ func TestLayoutFixtureWrite(t *testing.T) {
 			}
 		}
 	}
+	// LAYOUT-5b (#3160 item 5): the agent as it is in life: a few finished jobs, a model, a machine, the words of its work and a Changes row (a request to merge waits), filled, en and tr
+	pm := fit3Model(fit3Ask("pending"))
+	pm.Rows[0].Workspaces[0].Agents[0].Work = &AgentWork{Files: 3, Unpublished: 1}
+	rich := NewHandlerOptions(fit2Source(wideModel()), nil, Options{Projects: fakeProjectPages{m: pm}, Now: func() time.Time { return v2Now }, Live: agentLiveBoard("claude-sonnet-4-5-20250929"), LiveMachine: "box-1"})
+	for _, lang := range []string{"en", "tr"} {
+		for name, path := range map[string]string{"agentrich": "/projects/login-keycloak/main/kindi", "agentrichchanges": "/projects/login-keycloak/main/kindi?tab=changes"} {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set(langHeader, lang)
+			req.Header.Set(operatorHeader, "ada")
+			w := httptest.NewRecorder()
+			rich.ServeHTTP(w, req)
+			write("pages/"+name+"-"+lang+"-filled.html", w.Body.Bytes())
+			for _, a := range asset.FindAllStringSubmatch(w.Body.String(), -1) {
+				if fetched[a[1]] {
+					continue
+				}
+				fetched[a[1]] = true
+				r2 := httptest.NewRecorder()
+				rich.ServeHTTP(r2, httptest.NewRequest(http.MethodGet, a[1], nil))
+				if r2.Code == 200 {
+					write(strings.TrimPrefix(a[1], "/"), r2.Body.Bytes())
+				}
+			}
+		}
+	}
 	write("serve.py", []byte(layoutFixtureServe))
 	t.Logf("written to %s", dir)
 }
@@ -86,7 +111,7 @@ const layoutFixtureServe = `#!/usr/bin/env python3
 # Serves the layout fixture: python3 serve.py 8098, then http://127.0.0.1:8098/p/en-filled (en|tr, filled|empty). The links between the pages go on working: a path is answered with the page of the variant last opened.
 import http.server, os, sys
 root = os.path.dirname(os.path.abspath(__file__))
-PAGES = {'/': 'home', '/projects': 'projects', '/projects/shop': 'project', '/projects/shop/main/kindi': 'agent', '/history': 'history', '/settings': 'settings'}
+PAGES = {'/': 'home', '/projects': 'projects', '/projects/shop': 'project', '/projects/shop/main/kindi': 'agent', '/projects/login-keycloak/main/kindi': 'agentrich', '/history': 'history', '/settings': 'settings'}
 class H(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **k): super().__init__(*a, directory=root, **k)
     def variant(self):
@@ -107,7 +132,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             v = p[3:]
             if not v.replace('-', '').isalnum(): self.send_error(404); return
             return self.send_page('home', v)
-        if p in PAGES: return self.send_page(PAGES[p], self.variant())
+        if p in PAGES:
+            name, v = PAGES[p], self.variant()
+            if name == 'agentrich':
+                if 'tab=changes' in self.path: name = 'agentrichchanges'
+                if not os.path.exists(os.path.join(root, 'pages', name + '-' + v + '.html')): name = 'agent'
+            return self.send_page(name, v)
         if p.startswith('/api/') or p.startswith('/session'):
             self.send_response(404); self.end_headers(); return
         return super().do_GET()

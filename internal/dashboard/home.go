@@ -96,8 +96,7 @@ type homeRow struct {
 	NoJob           bool
 	State           string
 	Working         bool
-	Waiting         bool   // LAYOUT-5: a request of Chat or a permission of its run waits for the person: the row carries its own class and its mark is yellow
-	Work            string // only what is known today: empty until WORK-STATE is on main
+	Waiting         bool // LAYOUT-5: a request of Chat or a permission of its run waits for the person: the row carries its own class and its mark is yellow
 	When, WhenISO   string
 	rank            int
 	at              time.Time

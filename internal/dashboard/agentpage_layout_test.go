@@ -35,7 +35,7 @@ func TestTheAgentPageIsGAgent(t *testing.T) {
 
 func TestTheChangesOfAnAgentAreARowWhileTheWorkRowWaitsForD215(t *testing.T) {
 	b := fit2Get(t, fit2Source(fit2Model()), fit3Model(fit3Ask("pending")), Options{}, "/projects/login-keycloak/main/kindi")
-	wantAll(t, "the changes row", b, `<a class="srow" href="/projects/login-keycloak/main/kindi?tab=changes"><span class="sname">Changes</span><span class="sval">`)
+	wantAll(t, "the changes row", b, `<div class="agent-dl-changes"><dt><a href="/projects/login-keycloak/main/kindi?tab=changes"`)
 	wantNone(t, "the page before WORK-STATE", b, "Its work")
 	tab := fit2Get(t, fit2Source(fit2Model()), fit3Model(fit3Ask("pending")), Options{}, "/projects/login-keycloak/main/kindi?tab=changes")
 	wantAll(t, "the Changes tab", tab, `<p class="back"><a href="/projects/login-keycloak/main/kindi">Kindi</a></p>`)

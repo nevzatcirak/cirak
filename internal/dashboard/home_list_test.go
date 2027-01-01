@@ -50,9 +50,6 @@ func TestTheTableListsEveryAgentWorkingFirstThenWhatSleepsThenByTheLastChange(t 
 	if rows[2].Job != "Fix the cart total on the checkout page when a coupon is used" || rows[1].Job != "No job yet" || !rows[1].NoJob || rows[1].Kind != "Architecture" { // MERGE-2731 (#2968): the craft as a word, capital first, as beside the name elsewhere
 		t.Errorf("job/kind: %+v %+v", rows[2], rows[1])
 	}
-	if rows[1].Work != "" {
-		t.Errorf("the work cell says something that is not known: %q", rows[1].Work)
-	}
 }
 
 func TestTheFilterIsByProjectAndAnUnknownProjectShowsAll(t *testing.T) {

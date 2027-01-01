@@ -448,3 +448,104 @@ func TestAWaitingAgentsRowCarriesItsOwnClassAndAWaitingJobHasItsWord(t *testing.
 		t.Error("the waiting and the failed word are not in the colour of attention")
 	}
 }
+
+// LAYOUT-5b (#3160 item 1, P1-1): Changes is the first row of the agent's facts, a whole-row link of 44 px or more, on a phone and on a wide screen, whether the work is known or not;
+// it is said once on the page (no second button, no row above the block).
+func TestChangesIsTheFirstRowOfTheFactsAtBothWidthsAndSaidOnce(t *testing.T) {
+	for _, known := range []bool{true, false} { // the work of the agent known (its block is drawn) or not
+		pm := fit3Model(fit3Ask("pending"))
+		if known {
+			pm.Rows[0].Workspaces[0].Agents[0].Work = &AgentWork{Files: 2}
+		}
+		b := fit2Get(t, fit2Source(fit2Model()), pm, Options{}, "/projects/login-keycloak/main/kindi")
+		if known != strings.Contains(b, `agent-work--wide`) {
+			t.Fatalf("known=%v: the fixture does not draw the work block as it should", known)
+		}
+		i := strings.Index(b, `<dl class="agent-dl">`)
+		if i < 0 {
+			t.Fatalf("known=%v: no facts", known)
+		}
+		dl := b[i:]
+		dl = dl[:strings.Index(dl, "</dl>")]
+		if !strings.HasPrefix(dl, `<dl class="agent-dl"><div class="agent-dl-changes"><dt><a href="/projects/login-keycloak/main/kindi?tab=changes"`) {
+			t.Errorf("known=%v: Changes is not the first row of the facts: %.240s", known, dl)
+		}
+		if n := strings.Count(b, "?tab=changes"); n != 1 {
+			t.Errorf("known=%v: %d links to the Changes tab, want 1", known, n)
+		}
+		if strings.Contains(b, `agent-facts`) {
+			t.Errorf("known=%v: the row above the block is still there", known)
+		}
+	}
+	css := mustAsset(t, "assets/dashboard.css") + mustAsset(t, "assets/look.css")
+	if strings.Contains(css, ".agent-dl { display: none") || strings.Contains(css, ".arun, .agent-dl { display: none; }") || strings.Contains(css, ".agent-kind, .agent-facts") {
+		t.Error("the facts are hidden on a phone")
+	}
+	if !strings.Contains(css, ".agent-dl-changes { position: relative; min-height: 44px;") {
+		t.Error("the Changes row is not 44 px high")
+	}
+}
+
+// LAYOUT-5b item 4: nothing builds the time cell that no page shows; "another day" keeps the project; the rules of the lanes are not read by any script.
+func TestNoTimeCellAndAnotherDayKeepsTheProjectAndNoScriptForLanes(t *testing.T) {
+	if b := fitGet(fitHandler(), "/"); strings.Contains(b, `ht-work"`) {
+		t.Error("Home still builds ht-work")
+	}
+	for _, name := range []string{"assets/dashboard-layout.css", "assets/look.css"} {
+		if strings.Contains(mustAsset(t, name), "ht-work ") || strings.Contains(mustAsset(t, name), "ht-work{") {
+			t.Errorf("%s still has ht-work", name)
+		}
+	}
+	if strings.Contains(mustAsset(t, "assets/dashboard-time.js"), "hseg") {
+		t.Error("dashboard-time.js still draws the lanes' words")
+	}
+	_, body := histGet(t, &fakeHistory{read: multiDay()}, histRows, "/history?project=login-keycloak")
+	if strings.Contains(body, `name="project"`) {
+		if !strings.Contains(body, `<input type="hidden" name="project" value="login-keycloak">`) {
+			t.Error("the form of another day carries another project")
+		}
+	} else {
+		t.Error("the form of another day does not keep the project")
+	}
+	_, all := histGet(t, &fakeHistory{read: multiDay()}, histRows, "/history")
+	if strings.Contains(all, `name="project"`) {
+		t.Error("the form of another day carries a project when none was chosen")
+	}
+	_, odd := histGet(t, &fakeHistory{read: multiDay()}, histRows, "/history?project=%22%3E%3Cb%3E")
+	if strings.Contains(odd, `name="project"`) || strings.Contains(odd, "<b>") {
+		t.Error("a project that no row came from is carried")
+	}
+}
+
+// LAYOUT-5b item 2: the editor link of a root is not lost with the fold: the page of a session carries it and History's rows lead there.
+func TestTheEditorLinkOfARootIsOnTheSessionPageAndHistoryLeadsThere(t *testing.T) {
+	link := func(_ []string, root string) (string, bool) { return "https://code.example.test/?folder=" + root, true }
+	src := &fakeSource{rows: histRows, details: map[string]SessionDetail{"opencode/ses_a": {Session: histRows[0]}}}
+	h := NewHandlerOptions(src, nil, Options{Now: func() time.Time { return histNow }, CodeLink: link, History: &fakeHistory{read: histEntries()}, AgentWorkspaces: []AgentWorkspace{{Path: "/work/kindi", Label: "kindi", Project: "login-keycloak"}}})
+	_, hist, _ := v2Get(t, h, "/history")
+	if !strings.Contains(hist, `href="/session/opencode/ses_a"`) {
+		t.Error("History's row does not lead to the session page")
+	}
+	_, page, _ := v2Get(t, h, "/session/opencode/ses_a")
+	if !strings.Contains(page, "https://code.example.test/?folder=") || !strings.Contains(page, "Open in VS Code") {
+		t.Errorf("the session page has no editor link")
+	}
+}
+
+// LAYOUT-5b item 3 (P2-2), written again for the new markup: an agent that works now is a row of Home's list, with its state; the real harness of a workspace shows in the overview's JSON twin (the page is gone).
+func TestAnAgentThatWorksNowIsARowOnHomeAndTheHarnessHintDoesNotHideTheRealOne(t *testing.T) {
+	m := wordModel("running", 0, ProjectAgentRow{Name: "kindi", Running: true, Title: "Fix the footer"}, ProjectAgentRow{Name: "popper"})
+	b := hlHandler(m)
+	i := strings.Index(b, `<a class="hrow ht-row`)
+	if i < 0 || !strings.Contains(b[i:], `ht-state ht-working`) || !strings.Contains(b[i:], "Fix the footer") {
+		t.Errorf("a working agent is not a row of Home's list with its state")
+	}
+	if strings.Count(b, `ht-state ht-working`) != 1 {
+		t.Errorf("only the agent that works has the working state")
+	}
+	ws := AgentWorkspace{Path: "/srv/w/c", Label: "Worker C", Harness: "opencode"} // the session in /srv/w/c is claudecode
+	_, js, _ := v2Get(t, agentHandler(agentRowsFixture(), ws), "/api/state/overview")
+	if !strings.Contains(js, "Claude Code") && !strings.Contains(js, "claudecode") {
+		t.Errorf("the real harness is not in the overview twin: %.300s", js)
+	}
+}

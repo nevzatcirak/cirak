@@ -29,7 +29,6 @@ a.hrow::after, a.arow::after { content: "\203A" / ""; flex: none; margin-inline-
   .ht-row .hrow-text { flex: 0 0 14rem; }
   .ht-job { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
   .ht-state { flex: 0 0 9rem; }
-  .ht-work { flex: 0 1 10rem; color: var(--text-muted); overflow-wrap: anywhere; }
   .ht-row time { flex: none; color: var(--text-muted); font-size: 0.9375rem; }
 }
 /* LAYOUT-5: a row of an agent that waits for the person has a yellow face ring (the same word as Home's state dot) */

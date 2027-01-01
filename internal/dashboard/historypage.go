@@ -73,6 +73,7 @@ type histPage struct {
 	Frame            *agentFrame // AGENT-WIDE item 5 (D234): the agents by project at the left of a wide screen; nil: no frame
 	DayName, DayDate string
 	Min, Max, Value  string
+	Project          string // the project switch the form of "another day" keeps ("" for all)
 	Off              string // why there is no History to show ("" when there is)
 	Notes            []string
 	Days             []histDay  // LAYOUT-4: several days under each other, the newest first
@@ -243,6 +244,11 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 		return
 	}
 	v.Days, v.Chips = buildHistDays(lang, entries, who, href, whoOf, day, end, now, project)
+	for _, c := range v.Chips {
+		if c.Current && project != "" && c.Name == project { // only a project the rows came from is carried
+			v.Project = project
+		}
+	}
 	v.Empty = len(v.Days) == 0 && project == ""
 }
 
@@ -465,7 +471,7 @@ var histTemplate = template.Must(template.New("history").Funcs(langFuncs).Parse(
 {{end}}</ul></section>
 {{end}}{{else}}<p>{{t .Lang "history.empty"}}</p>
 {{end}}{{with .Older}}<p class="days-older"><a class="btn" href="{{.}}">{{t $.Lang "history.older"}}</a></p>{{end}}<p class="days-quiet"><a href="/sessions">{{t .Lang "history.everything"}}</a></p>
-<details class="hist-pick"><summary>{{t .Lang "history.another"}}</summary><form method="get" action="/history"><label for="hday">{{t .Lang "history.day"}}</label> <input id="hday" class="input" type="date" name="day" value="{{.Value}}" min="{{.Min}}" max="{{.Max}}"> <button class="btn" type="submit">{{t .Lang "history.show"}}</button></form></details>{{end}}
+<details class="hist-pick"><summary>{{t .Lang "history.another"}}</summary><form method="get" action="/history">{{with .Project}}<input type="hidden" name="project" value="{{.}}">{{end}}<label for="hday">{{t .Lang "history.day"}}</label> <input id="hday" class="input" type="date" name="day" value="{{.Value}}" min="{{.Min}}" max="{{.Max}}"> <button class="btn" type="submit">{{t .Lang "history.show"}}</button></form></details>{{end}}
 </section>
 </main>` + frameClose + `
 </body>

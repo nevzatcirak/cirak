@@ -1011,5 +1011,6 @@
  "proj.line.asleep": "Asleep, wakes when there is work",
  "agent.fact.tool": "Tool",
  "agent.fact.model": "Model",
- "agent.fact.machine": "Machine"
+ "agent.fact.machine": "Machine",
+ "agent.changes.view": "Review"
 }

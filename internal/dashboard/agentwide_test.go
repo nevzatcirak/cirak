@@ -191,10 +191,10 @@ func TestThePhoneKeepsTheOrderOfGAgent(t *testing.T) {
 	}
 	c := string(css)
 	wantAll(t, "the CSS of the frame", c,
-		`.anav, .agent-work--wide, .arun, .agent-dl { display: none; }`,
+		`.anav, .agent-work--wide, .arun { display: none; }`,
 		`@media (min-width: 62.5rem) {`,
 		`.aframe { display: grid;`,
-		`.aframe .agent-facts, .aframe .agent-work--phone, .aframe .agent-said, .aframe .agent-did, .aframe .agent-state, .aframe .agent-top .back { display: none; }`)
+		`.aframe .agent-work--phone, .aframe .agent-said, .aframe .agent-did, .aframe .agent-state, .aframe .agent-top .back { display: none; }`)
 }
 
 func TestTheWideAgentPageSpeaksTurkish(t *testing.T) {
@@ -379,7 +379,7 @@ func TestTheFrameCostsOneBoundedReadAndAPhoneNeverMeetsIt(t *testing.T) {
 	}
 	// under 1000 px the frame is display:none (not only out of sight), and it is shown only inside the wide media query
 	c := mustAsset(t, "assets/dashboard.css")
-	hide, wide := strings.Index(c, `.anav, .agent-work--wide, .arun, .agent-dl { display: none; }`), strings.Index(c, `@media (min-width: 62.5rem) {
+	hide, wide := strings.Index(c, `.anav, .agent-work--wide, .arun { display: none; }`), strings.Index(c, `@media (min-width: 62.5rem) {
   .aframe { display: grid;`)
 	if hide < 0 || wide < hide || !strings.Contains(c[wide:], `  .anav { display: flex;`) || strings.Count(c, `.anav { display: flex;`) != 1 {
 		t.Error("the frame is not display:none under 1000 px and shown only from 1000 px")

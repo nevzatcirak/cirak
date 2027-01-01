@@ -1011,5 +1011,6 @@
  "proj.line.asleep": "Uyuyor, iş gelince açılır",
  "agent.fact.tool": "Araç",
  "agent.fact.model": "Model",
- "agent.fact.machine": "Makine"
+ "agent.fact.machine": "Makine",
+ "agent.changes.view": "İncele"
 }
