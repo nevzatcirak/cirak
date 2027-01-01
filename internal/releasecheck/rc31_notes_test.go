@@ -232,3 +232,31 @@ func TestTheRc31PartSaysWhatCameInSinceTheFirstText(t *testing.T) {
 		}
 	}
 }
+
+// FIX-3047-2 (#3063): the rc.32 part names AGENT-WIDE (an agent's page beside the list), says `execution.limits` is absent for a run the Bridge did not start, and says what `title` and `title_note` are.
+func TestTheRc32PartHoldsTheAgentPageTheLimitsClauseAndTheTitleWords(t *testing.T) {
+	src := read(t, releaseNotes)
+	a, b := strings.Index(src, "\n## v0.1.0-rc.32"), strings.Index(src, "\n## v0.1.0-rc.31")
+	if a < 0 || b < a {
+		t.Fatal("the rc.32 part must stand before rc.31")
+	}
+	p := src[a:b]
+	for _, w := range []string{
+		"An agent's page stands beside the list of agents by project", "From 1000 pixels wide", "Projects, of a project's page and of History", "state, branch, time worked and cost",
+		"the first request, with its day and time", "one row for each run, the 20 newest", "\"Its work\" shows only where a source gives an agent's work", "No setting changes",
+		"`execution.limits` is absent", "a run it did not start (as after a restart)",
+		"the answer's `title` stays empty unless something kept it, and `title_note` says why", "or it was not kept",
+	} {
+		if !strings.Contains(p, w) {
+			t.Errorf("the rc.32 part does not say %q", w)
+		}
+	}
+	if strings.Contains(p, "or it was lost") {
+		t.Error("the rc.32 part says a title was \"lost\": the answer's own word is \"not kept\"")
+	}
+	for _, re := range []string{`ADR-\d+`, `\bD\d{2,3}\b`, `#\d{3,5}`, `internal/`, `AGENT-WIDE`} {
+		if m := regexp.MustCompile(re).FindString(p); m != "" {
+			t.Errorf("the rc.32 part holds an inner name: %q", m)
+		}
+	}
+}
