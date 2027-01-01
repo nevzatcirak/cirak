@@ -984,7 +984,6 @@
  "live.state.working": "Şimdi çalışıyor",
  "live.state.idle": "Boşta",
  "live.state.stopped": "Uykuda",
- "live.state.waiting": "Sizi bekliyor",
  "live.end.finished": "Bitti",
  "live.end.limit": "Bir sınırda durdu",
  "live.end.failed": "Başarısız oldu",
@@ -1014,5 +1013,5 @@
  "live.agent.aria": "{0} için canlı harita",
  "live.count.now": "Bu çalışmada: {0}",
  "live.count.last": "Son çalışma: {0}",
- "live.tests.red": "Testler geçmedi, o zamandan beri de geçmedi."
+ "live.tests.red": "Testler başarısız oldu ve o zamandan beri geçmedi."
 }

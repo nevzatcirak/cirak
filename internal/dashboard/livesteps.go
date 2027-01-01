@@ -197,7 +197,7 @@ func cleanShortJob(s string) string {
 	return s
 }
 
-// waitingSessions are the IDs of the sessions that ask for a person: the same two states, and the same "not archived", as Home's "waits for you" (waitsForYou). A source that cannot be read says none wait.
+// waitingSessions are the IDs of the sessions that ask for a person: Home's rule of "waits for you" (waitsForAPerson). A source that cannot be read says none wait.
 func (d *dash) waitingSessions(ctx context.Context) map[string]bool {
 	out := map[string]bool{}
 	if _, none := d.src.(NullSource); none {
@@ -208,7 +208,7 @@ func (d *dash) waitingSessions(ctx context.Context) map[string]bool {
 		return out
 	}
 	for _, r := range rows {
-		if !r.Archived && (r.State == "waiting_for_permission" || r.State == "waiting_for_input") {
+		if waitsForAPerson(r.State, r.Archived) {
 			out[r.ID] = true
 		}
 	}

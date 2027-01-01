@@ -984,7 +984,6 @@
  "live.state.working": "Works now",
  "live.state.idle": "Idle",
  "live.state.stopped": "Asleep",
- "live.state.waiting": "Waits for you",
  "live.end.finished": "Finished",
  "live.end.limit": "Stopped at a limit",
  "live.end.failed": "Failed",
