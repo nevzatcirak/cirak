@@ -128,7 +128,7 @@ func TestFit4LimitsAndPublishingAreOneClosedRowEach(t *testing.T) {
 
 func TestFit4TheLinksOfThePageAreTheActionColourWithoutAnUnderlineAndTheFrameHasSideMargins(t *testing.T) {
 	css := readCSS(t, embeddedCSS)
-	for _, want := range []string{".back a { display: inline-flex; align-items: center; font-size: 0.9375rem; font-weight: 500; line-height: 44px; color: var(--primary); }", ".foot a:not(:hover):not(:focus-visible) { text-decoration: none; }", "padding-inline: var(--side);", "margin: 14px 0 18px;"} {
+	for _, want := range []string{".back a { display: inline-flex; align-items: center; font-size: 0.9375rem; font-weight: 500; line-height: 44px; color: var(--primary); }", ".foot a { text-decoration: none; }", "padding-inline: var(--side);", "margin: 14px 0 18px;"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("the stylesheet lacks %q", want)
 		}

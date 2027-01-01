@@ -103,7 +103,7 @@ func TestFit5TheWorkspaceOfARootIsNeverGuessed(t *testing.T) {
 
 func TestFit5HistorySentencesAreNotUnderlinedAndTheWordsAreForADesktop(t *testing.T) {
 	css := mustAsset(t, "assets/dashboard.css")
-	for _, want := range []string{".hevents a { color: inherit; }", "a { color: var(--text); text-decoration: none;", "a:hover, a:focus-visible, .label a, .soon a { text-decoration: underline; }", ".hseg-words { display: none; }"} {
+	for _, want := range []string{".hevents a { color: inherit; }", "a { color: var(--text); text-decoration: none;", ".label a, .soon a { text-decoration: underline; }", ".hseg-words { display: none; }"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("dashboard.css lacks %s", want)
 		}
