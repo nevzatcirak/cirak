@@ -36,8 +36,8 @@ func (m *Manager) feedSteps(x *run, msgs []opencode.Message, userID string) {
 		if msg.Info.SessionID != x.native || msg.Info.ParentID != userID || msg.Info.Role != "assistant" {
 			continue
 		}
-		if msg.Info.ModelID != "" {
-			model = msg.Info.ModelID
+		if id := msg.Model(); id != "" {
+			model = id
 		}
 		for i, raw := range msg.Parts {
 			if parsed++; parsed > maxStepParts {

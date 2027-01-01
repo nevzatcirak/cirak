@@ -20,19 +20,20 @@ func stepPart(callID, tool, status, input string, start int64) json.RawMessage {
 }
 
 // setTurn replaces the assistant message of the turn whose user message is mid.
-func setTurn(f *fake, mid, parent, model, finish string, parts ...json.RawMessage) {
+func setTurn(f *fake, mid, parent, modelID, finish string, parts ...json.RawMessage) {
+	model := mustQuote(modelID)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	msg := opencode.Message{}
-	msg.Info.ID = "msg_assistant_" + parent
-	msg.Info.Role = "assistant"
-	msg.Info.SessionID = "ses_test"
-	msg.Info.ParentID = parent
-	msg.Info.ModelID = model
-	msg.Info.Time.Created = 1_700_000_000_000
+	fin := ""
 	if finish != "" {
-		msg.Info.Finish = finish
-		msg.Info.Time.Completed = 1_700_000_100_000
+		fin = fmt.Sprintf(`,"finish":%q,"time":{"created":1700000000000,"completed":1700000100000}`, finish)
+	} else {
+		fin = `,"time":{"created":1700000000000}`
+	}
+	var msg opencode.Message // through JSON, as the history read makes it: the model is an unexported field
+	raw := fmt.Sprintf(`{"info":{"id":"msg_assistant_%s","role":"assistant","sessionID":"ses_test","parentID":%q,"modelID":%s%s},"parts":[]}`, parent, parent, model, fin)
+	if err := json.Unmarshal([]byte(raw), &msg); err != nil {
+		panic(err)
 	}
 	msg.Parts = parts
 	var keep []opencode.Message
@@ -43,6 +44,8 @@ func setTurn(f *fake, mid, parent, model, finish string, parts ...json.RawMessag
 	}
 	f.messages = append(keep, msg)
 }
+
+func mustQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
 
 func waitSnap(t *testing.T, m *Manager, ok func(stp.Snapshot) bool) stp.Snapshot {
 	t.Helper()

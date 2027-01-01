@@ -57,15 +57,13 @@ func (s Session) CreatedByBridge() bool {
 }
 
 type MessageInfo struct {
-	ID        string `json:"id"`
-	Role      string `json:"role"`
-	SessionID string `json:"sessionID"`
-	ParentID  string `json:"parentID,omitempty"`
-	Finish    string `json:"finish,omitempty"`
-	// ModelID is the model an assistant message ran with (the flat `modelID` of the pinned schema). The live view shows it only through steps.OpenCodeModel's rule.
-	ModelID string          `json:"modelID,omitempty"`
-	Error   json.RawMessage `json:"error,omitempty"`
-	Time    struct {
+	ID        string          `json:"id"`
+	Role      string          `json:"role"`
+	SessionID string          `json:"sessionID"`
+	ParentID  string          `json:"parentID,omitempty"`
+	Finish    string          `json:"finish,omitempty"`
+	Error     json.RawMessage `json:"error,omitempty"`
+	Time      struct {
 		Created   int64 `json:"created"`
 		Completed int64 `json:"completed,omitempty"`
 	} `json:"time"`
@@ -135,7 +133,14 @@ type Message struct {
 	// purpose: it never reaches a tool schema, a tool output or a golden of the MCP contract.
 	usage    Usage
 	hasUsage bool
+	// model is the flat info.modelID of an assistant message (OPENCODE-LIVE, #3089), filled by UnmarshalJSON and unexported for the same reason as usage: a field of MessageInfo would
+	// change the published schema of a tool.
+	model string
 }
+
+// Model returns the model id an assistant message declares ("" for any other message, or one that declares none or a value that is not a string). It is untrusted text: the live view
+// shows it only through steps.OpenCodeModel's rule.
+func (m Message) Model() string { return m.model }
 
 // Usage returns the declared usage of an assistant message; ok is false for a user message or one that declares none.
 func (m Message) Usage() (Usage, bool) { return m.usage, m.hasUsage }
@@ -152,11 +157,15 @@ func (m *Message) UnmarshalJSON(b []byte) error {
 		Info struct {
 			Cost   json.RawMessage `json:"cost"`
 			Tokens json.RawMessage `json:"tokens"`
+			Model  json.RawMessage `json:"modelID"`
 		} `json:"info"`
 	}
 	*m = Message(p)
 	if json.Unmarshal(b, &x) == nil {
 		m.usage, m.hasUsage = usageFromRaw(m.Info.Role, x.Info.Cost, x.Info.Tokens)
+		if m.Info.Role == "assistant" && len(x.Info.Model) > 0 && len(x.Info.Model) <= 512 {
+			_ = json.Unmarshal(x.Info.Model, &m.model) // a value of another type leaves it empty
+		}
 	}
 	return nil
 }
