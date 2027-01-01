@@ -84,6 +84,10 @@ type WorkspaceRecord struct {
 	// RecordFirstRequest) and its short job (at most 18 characters: SetShortJob). Nil: none, which is every earlier file. A Put keeps them.
 	FirstRequests map[string]string
 	ShortJobs     map[string]string
+	// AgentModels is the model each agent was last ASKED to use (MODEL-PER-AGENT-2, D225: the model of create_session or of a prompt that named one); RanModels is the model its last run
+	// really used, as the harness said it. Both are the Bridge's own writes and never come from an agent.
+	AgentModels map[string]string
+	RanModels   map[string]string
 }
 
 // WorkspaceLimits are the four container limits of a workspace record: memory in MiB, whole CPUs, processes and disk in GiB. The bounds are the templates' (8 CPUs, 32 GiB, 4096
@@ -150,6 +154,8 @@ type workspaceEntry struct {
 	// HOME-WORDS: written only when an agent has one, so every earlier record is byte-identical to before
 	FirstRequests map[string]string `json:"first_requests,omitempty"`
 	ShortJobs     map[string]string `json:"short_jobs,omitempty"`
+	AgentModels   map[string]string `json:"agent_models,omitempty"`
+	RanModels     map[string]string `json:"ran_models,omitempty"`
 }
 
 type workspacesFile struct {
@@ -210,6 +216,12 @@ func validWorkspaceRecord(r WorkspaceRecord) error {
 	}
 	if err := validAgentTexts(r.ShortJobs, maxShortJobRunes); err != nil {
 		return errors.New("short_jobs: " + err.Error())
+	}
+	if err := validAgentModels(r.AgentModels); err != nil {
+		return errors.New("agent_models: " + err.Error())
+	}
+	if err := validAgentModels(r.RanModels); err != nil {
+		return errors.New("ran_models: " + err.Error())
 	}
 	if err := validChoice(r.Chosen); err != nil {
 		return err
@@ -409,6 +421,45 @@ func (s *Store) setAgentText(ctx context.Context, id, agent, text string, max in
 	return written && err == nil, err
 }
 
+// SetAgentModel keeps the model an agent was last asked to use (replacing an earlier one); SetRanModel keeps the model its last run really used. Only the Bridge calls them. A model of
+// another shape, an agent name of another shape, an unknown record or a removed workspace's record (nothing is written into it) write nothing.
+func (s *Store) SetAgentModel(ctx context.Context, id, agent, model string) error {
+	return s.setModel(ctx, id, agent, model, func(r *WorkspaceRecord) *map[string]string { return &r.AgentModels })
+}
+
+// SetRanModel: see SetAgentModel.
+func (s *Store) SetRanModel(ctx context.Context, id, agent, model string) error {
+	return s.setModel(ctx, id, agent, model, func(r *WorkspaceRecord) *map[string]string { return &r.RanModels })
+}
+
+func (s *Store) setModel(ctx context.Context, id, agent, model string, field func(*WorkspaceRecord) *map[string]string) error {
+	if !validModelName(model) {
+		return fail(KindInvalidID, "not a model name", nil)
+	}
+	_, err := s.setAgentText(ctx, id, agent, model, maxModelRunes, true, field)
+	return err
+}
+
+// maxModelRunes bounds a kept model id; modelNamePattern is its shape (the stream's own ids: letters, digits, dot, dash, and a [..] tag).
+const maxModelRunes = 80
+
+var modelNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._\-\[\]]{0,79}$`)
+
+func validModelName(s string) bool { return modelNamePattern.MatchString(s) }
+
+// validAgentModels accepts no models, or at most maxSeedAgents agents of the name's shape, each with a model name.
+func validAgentModels(m map[string]string) error {
+	if len(m) > maxSeedAgents {
+		return errors.New("too many agents")
+	}
+	for a, v := range m {
+		if !wsNamePattern.MatchString(a) || !validModelName(v) {
+			return errors.New("bad entry")
+		}
+	}
+	return nil
+}
+
 // ForgetAgent removes what the record keeps of one agent: its first request and its short job (HOME-WORDS: the record goes when the agent is deleted, and stays with an archive). An agent with
 // neither, and a record that is not there, change nothing and are no error.
 func (s *Store) ForgetAgent(ctx context.Context, id, agent string) error {
@@ -422,7 +473,9 @@ func (s *Store) ForgetAgent(ctx context.Context, id, agent string) error {
 		}
 		_, a := r.FirstRequests[agent]
 		_, b := r.ShortJobs[agent]
-		if !a && !b {
+		_, c := r.AgentModels[agent]
+		_, d := r.RanModels[agent]
+		if !a && !b && !c && !d {
 			return false, nil
 		}
 		drop := func(m map[string]string) map[string]string {
@@ -438,6 +491,7 @@ func (s *Store) ForgetAgent(ctx context.Context, id, agent string) error {
 			return n
 		}
 		r.FirstRequests, r.ShortJobs = drop(r.FirstRequests), drop(r.ShortJobs)
+		r.AgentModels, r.RanModels = drop(r.AgentModels), drop(r.RanModels)
 		recs[id] = r
 		return true, nil
 	})
@@ -524,9 +578,9 @@ func (s *Store) PutWorkspace(ctx context.Context, r WorkspaceRecord) error {
 			return false, fail(KindLimit, "workspaces.json is at its record bound", nil)
 		}
 		if r.State == "deleted" { // what a person typed does not outlive the workspace: the tombstone keeps no first request and no short job (an archive row keeps its own facts)
-			r.FirstRequests, r.ShortJobs = nil, nil
-		} else if r.FirstRequests == nil && r.ShortJobs == nil { // the first requests and short jobs are the Bridge's own writes (RecordFirstRequest, SetShortJob): a Put keeps them
-			r.FirstRequests, r.ShortJobs = old.FirstRequests, old.ShortJobs
+			r.FirstRequests, r.ShortJobs, r.AgentModels, r.RanModels = nil, nil, nil, nil
+		} else if r.FirstRequests == nil && r.ShortJobs == nil && r.AgentModels == nil && r.RanModels == nil { // the first requests and short jobs are the Bridge's own writes (RecordFirstRequest, SetShortJob): a Put keeps them
+			r.FirstRequests, r.ShortJobs, r.AgentModels, r.RanModels = old.FirstRequests, old.ShortJobs, old.AgentModels, old.RanModels
 		}
 		if r.Seed == "" { // the seed state is SetWorkspaceSeed's: a Put keeps it
 			r.Seed, r.Layout, r.Agents = old.Seed, old.Layout, old.Agents
@@ -728,7 +782,7 @@ func decodeWorkspaces(data []byte, recs map[string]WorkspaceRecord) error {
 		r := WorkspaceRecord{ID: e.ID, Template: e.Template, Root: e.Root, Worker: e.Worker, State: e.State, CreatedAt: c, UpdatedAt: u, Receipt: e.Receipt,
 			TemplateVersion: e.TemplateVersion, Options: e.Options, AsksAgain: e.AsksAgain, Profile: e.Profile, ProfileVersion: e.ProfileVersion, ProfileFiles: e.ProfileFiles,
 			Project: e.Project, ProjectRemote: e.ProjectRemote, RootDev: e.RootDev, RootIno: e.RootIno, ProjectWorkspace: e.ProjectWorkspace, Owner: e.Owner, Machine: e.Machine,
-			Seed: e.Seed, Layout: e.Layout, Agents: e.Agents, FirstRequests: e.FirstRequests, ShortJobs: e.ShortJobs}
+			Seed: e.Seed, Layout: e.Layout, Agents: e.Agents, FirstRequests: e.FirstRequests, ShortJobs: e.ShortJobs, AgentModels: e.AgentModels, RanModels: e.RanModels}
 		if e.Limits != nil {
 			r.Limits = *e.Limits
 			if r.Limits == (WorkspaceLimits{}) { // an object of zeros is not "none": the writer never makes one
@@ -761,7 +815,7 @@ func (s *Store) writeWorkspacesLocked(recs map[string]WorkspaceRecord) error {
 			TemplateVersion: r.TemplateVersion, Options: r.Options, AsksAgain: r.AsksAgain, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles,
 			Project: r.Project, ProjectRemote: r.ProjectRemote, RootDev: r.RootDev, RootIno: r.RootIno, ProjectWorkspace: r.ProjectWorkspace,
 			Owner: owner.Stored(r.Owner), Machine: owner.StoredMachine(r.Machine), Seed: r.Seed, Layout: r.Layout, Agents: r.Agents,
-			FirstRequests: r.FirstRequests, ShortJobs: r.ShortJobs})
+			FirstRequests: r.FirstRequests, ShortJobs: r.ShortJobs, AgentModels: r.AgentModels, RanModels: r.RanModels})
 		if r.Limits != (WorkspaceLimits{}) {
 			l := r.Limits
 			out.Workspaces[len(out.Workspaces)-1].Limits = &l

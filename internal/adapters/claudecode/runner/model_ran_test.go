@@ -50,7 +50,7 @@ func TestTheModelThatRanIsTheStreamsNeverTheAskedOne(t *testing.T) {
 	c.emit(js(map[string]any{"type": "system", "subtype": "init", "cwd": h.root(1), "session_id": uuidN(1), "model": "claude-opus-5-6-20261101", "permissionMode": "default",
 		"apiKeySource": "none", "claude_code_version": "2.1.322", "mcp_servers": []any{}, "plugins": []any{}, "tools": []any{"Read", "Glob", "Grep"}}))
 	c.emit(h.assistantOf(1, "claude-haiku-4-5", "toolu_sub1")) // a subagent's message: not the run's model
-	c.emit(h.assistantOf(1, "claude-sonnet-4-5", "-"))          // the key absent: not the main thread either
+	c.emit(h.assistantOf(1, "claude-sonnet-4-5", "-"))         // the key absent: not the main thread either
 	c.emit(h.assistantOf(1, "claude-opus-5-6-20261101", ""))   // unchanged: nobody is told again
 	c.emit(h.resultLine(1, nil))
 	c.finish(Exit{Code: 0})
