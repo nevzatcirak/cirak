@@ -98,7 +98,8 @@ func TestTheExperimentalGuidesAndTheConsoleSayExperimentalFirst(t *testing.T) {
 		if len(lines) > 6 {
 			lines = lines[:6]
 		}
-		if !strings.Contains(strings.ToLower(strings.Join(lines, "\n")), "experimental") {
+		words := regexp.MustCompile(`\]\([^)]*\)`).ReplaceAllString(strings.Join(lines, "\n"), "]") // a link's address does not count as a word
+		if !strings.Contains(strings.ToLower(words), "experimental") {
 			t.Errorf("%s does not say experimental in its first lines", f)
 		}
 	}
