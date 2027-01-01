@@ -73,7 +73,7 @@ func TestTheDocumentsThatContradictedTheCodeAreMended(t *testing.T) {
 		{"deploy/kubernetes/README.md", "the provider that does is the next slice"},
 		{"docs/deploy/CLAUDE_CODE_RUNBOOK.md", "The adapter is still not wired into the Bridge"},
 		{"docs/runbooks/ADR-038-A1-docker-live-check.md", "**The Bridge does not use the Docker provider.**"},
-		{"docs/adr/ADR-042-workspaces-on-several-machines.md", "no code, nothing built"},
+		{"docs/adr/ADR-042-workspaces-on-several-machines.md", "a record only: **no code, nothing built**)"},
 		{"docs/adr/ADR-031-A5-password-sign-in-from-a-setup-code.md", "built in its PR (draft)"},
 		{"docs/deploy/CIRAK_CONTAINER.md", "none (`v0.1.0-rc.27` is the latest) contains them"},
 		{"docs/RELEASE_NOTES.md", "**an access token issued there is not yet accepted at `/mcp`**"},
