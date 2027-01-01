@@ -22,7 +22,7 @@ func rc32Part(t *testing.T) string {
 func TestTheRc32PartHasTheHeadingsInOrderAndSaysNothingIsToBeDoneOnTheWayUp(t *testing.T) {
 	p := rc32Part(t)
 	last := -1
-	for _, h := range []string{"### Before you upgrade", "### What you will see", "### On its way (not on main yet)", "### What is off in this release", "### Going back to rc.31", "### Known limits"} {
+	for _, h := range []string{"### Before you upgrade", "### What you will see", "### What is off in this release", "### Going back to rc.31", "### Known limits"} {
 		i := strings.Index(p, h)
 		if i < 0 || i < last {
 			t.Fatalf("the rc.32 part lacks %q, or has it out of order", h)
@@ -48,18 +48,27 @@ func TestTheRc32PartSaysEachThingAPersonWillFind(t *testing.T) {
 			t.Errorf("the rc.32 part does not say %q", w)
 		}
 	}
-	way := p[strings.Index(p, "### On its way"):strings.Index(p, "### What is off")]
-	for _, w := range []string{"`model_ran`", "`create_session`", "`--add-docker-apt-source`", "Docker's own apt source"} {
-		if !strings.Contains(way, w) {
-			t.Errorf("what is on its way does not say %q", w)
+	// D's read of #3104 (FIX-3104, #3110): the sentences say what the code does
+	for _, w := range []string{"`model_ran`", "`create_session`", "`--add-docker-apt-source`", "Docker's own apt source", "no package `docker-ce-rootless-extras`", "unless `--yes` is given",
+		"your browser keeps your choice, on this device only", "until a later test ends without an error", "the model its last run named as it ran", "where the agent has no record", "the answer has no `model`",
+		"how long it was idle when the idle timer stopped it", "at most 64 agents, those that work first", "the sentence about failed tests stands on its own line under the counters",
+		"**The login page**", "**The second yes**", "if a picture is off, tell us"} {
+		if !strings.Contains(strings.ToLower(p), strings.ToLower(w)) {
+			t.Errorf("the rc.32 part does not say %q", w)
 		}
 	}
-	// what is on its way is not said as done above it
-	if head := p[:strings.Index(p, "### On its way")]; strings.Contains(head, "model_ran") || strings.Contains(head, "--add-docker-apt-source") {
-		t.Error("something that is not on main is said above the part that says it is on its way")
+	for _, not := range []string{"#view=list", "is not kept in the browser", "until a later test passes", "Where the host has Docker but not", "idle for an hour", "On its way", "each stand on their own line"} {
+		if strings.Contains(p, not) {
+			t.Errorf("the rc.32 part still says %q", not)
+		}
+	}
+	for _, w := range []string{"desk", "worker"} { // our own words: a person who runs Cirak has no desk and no workers
+		if regexp.MustCompile(`(?i)\b` + w + `s?\b`).MatchString(p) {
+			t.Errorf("the rc.32 part holds our inner word %q", w)
+		}
 	}
 	back := p[strings.Index(p, "### Going back to rc.31"):strings.Index(p, "### Known limits")]
-	for _, w := range []string{"`workspaces.json`", "`first_requests`", "`short_jobs`", "`archives-policy.json`", "`also`"} {
+	for _, w := range []string{"`workspaces.json`", "`first_requests`", "`short_jobs`", "`agent_models`", "`ran_models`", "`archives-policy.json`", "`also`"} {
 		if !strings.Contains(back, w) {
 			t.Errorf("going back does not say %q", w)
 		}
