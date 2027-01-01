@@ -305,7 +305,9 @@ jobs:
           [ -d "$TRIAL/way" ] || exit 0
           if ! grep -q 'BLOCKED' "$TRIAL/stages" && [ "$(grep -c ': ok' "$TRIAL/stages")" -ge 7 ]; then exit 0; fi
           cd "$TRIAL/way" 2>/dev/null || exit 0
-          filt() { grep -viE 'token|setup code|password|secret|authorization|bearer|credential|api[_-]?key'; }
+          # only lines of an ALLOW list are printed (TRIAL-FIX-10: a deny list keeps every line it does not know), and of those none that could hold a token, the setup code, a password or a key
+          allow() { grep -iE 'refused|filter:|workspace|create_session|rule |mount-|start-|status [0-9]{3}|error|warn|fail|denied|forbidden|unavailable|unreachable|cannot|could not|not found|not allowed|listening|started|stopped|exited'; }
+          filt() { allow | grep -viE 'token|setup code|password|secret|authorization|bearer|credential|api[_-]?key'; }
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
           for s in cirak cirak-console docker-filter; do
             echo "== the last lines of the log of $s =="
@@ -370,7 +372,9 @@ jobs:
           [ -d "$TRIAL/way" ] || exit 0
           if grep -q '^8 upgrade: ok' "$TRIAL/stages"; then exit 0; fi
           cd "$TRIAL/way" 2>/dev/null || exit 0
-          filt() { grep -viE 'token|setup code|password|secret|authorization|bearer|credential|api[_-]?key'; }
+          # only lines of an ALLOW list are printed (TRIAL-FIX-10: a deny list keeps every line it does not know), and of those none that could hold a token, the setup code, a password or a key
+          allow() { grep -iE 'refused|filter:|workspace|create_session|rule |mount-|start-|status [0-9]{3}|error|warn|fail|denied|forbidden|unavailable|unreachable|cannot|could not|not found|not allowed|listening|started|stopped|exited'; }
+          filt() { allow | grep -viE 'token|setup code|password|secret|authorization|bearer|credential|api[_-]?key'; }
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
           for s in cirak cirak-console docker-filter; do
             echo "== the last lines of the log of $s =="

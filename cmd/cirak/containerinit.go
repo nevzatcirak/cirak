@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,6 +36,7 @@ import (
 
 const containerInitUsage = `usage: cirak container-init --config FILE --renew-cert
        cirak container-init --config FILE --set-apps-dir DIR
+       cirak container-init --config FILE --set-uid-map "0 UID 1;1 SUB COUNT"
        cirak container-init --config FILE --token-file FILE --tls-cert FILE --tls-key FILE --lock-dir DIR --listen IP:PORT --public-origin https://HOST --principal NAME
                             [--valid-for 168h] [--with-workspaces --templates FILE --state-dir DIR --artifact-dir DIR [--apps-dir DIR] [--egress-proxy-image NAME@sha256:HEX] [--default-template NAME] [--uid-map "0 UID 1;1 SUB COUNT"] --docker-host unix:///SOCKET --daemon-uid UID]
                             [--with-console --console-listen IP:PORT --console-dir DIR --console-password-dir DIR --gate-secret-file FILE [--console-email EMAIL]]
@@ -56,6 +58,7 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	origin := fs.String("public-origin", "", "the HTTPS origin the person reaches")
 	principal := fs.String("principal", "", "the named principal of the token")
 	validFor := fs.Duration("valid-for", 168*time.Hour, "how long the token lives (at most 168h)")
+	setUIDMap := fs.String("set-uid-map", "", "change workspace.docker.uid_map of the configuration that is there to the map the operator states (the lines of the daemon's /proc/<pid>/uid_map joined by ';'), and nothing else: what an upgrade of an older installation lacks (TRIAL-FIX-10)")
 	setApps := fs.String("set-apps-dir", "", "change workspace.apps_dir of the configuration that is there to DIR (the directory of the parts of the new release), and nothing else")
 	renew := fs.Bool("renew-cert", false, "make a new certificate and key for the address the configuration names, in the files it names, and change nothing else (the token stays)")
 	withWS := fs.Bool("with-workspaces", false, "also write the workspace part (needs the templates file the operator made)")
@@ -90,6 +93,12 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "container-init: "+format+"\n", a...)
 		return 1
+	}
+	if flagGiven(fs, "set-uid-map") { // TRIAL-FIX-10 (#3171): an installation made before D256 has no statement of the daemon's map; the upgrade states it, in the one key
+		if *renew || fs.NFlag() != 2 || fs.NArg() != 0 || *cfgPath == "" || !filepath.IsAbs(*cfgPath) || filepath.Clean(*cfgPath) != *cfgPath {
+			return fail("--set-uid-map needs --config, an absolute clean path, and nothing else")
+		}
+		return setUIDMapKey(*cfgPath, *setUIDMap, stdout, fail)
 	}
 	if setSeen := flagGiven(fs, "set-apps-dir"); setSeen { // DOCKER-8-2 (D240): follow the new parts directory of an upgraded image; it takes no other flag but --config
 		if *renew || fs.NFlag() != 2 || fs.NArg() != 0 || *cfgPath == "" || !filepath.IsAbs(*cfgPath) || filepath.Clean(*cfgPath) != *cfgPath {
@@ -648,5 +657,65 @@ func setAppsDir(cfgPath, dir string, stdout io.Writer, fail func(string, ...any)
 		return fail("%v", err)
 	}
 	fmt.Fprintf(stdout, "container-init: workspace.apps_dir is now %s (it was %s): restart cirak so that it reads it\n", dir, old)
+	return 0
+}
+
+// setUIDMapKey changes workspace.docker.uid_map of the configuration that is there (TRIAL-FIX-10) and nothing else, the way setAppsDir changes the parts directory: the file is read as JSON, the statement is
+// judged with the Bridge's own rules (docker.StatedUIDMap: the lines, and id 0 to workspace.docker.daemon_uid), the result is parsed again before it is written next to the file and renamed over it, and a
+// refusal leaves the file as it was. The same statement again changes nothing.
+func setUIDMapKey(cfgPath, text string, stdout io.Writer, fail func(string, ...any) int) int {
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return fail("--set-uid-map: %s is not there: the first start was not done", cfgPath)
+	}
+	f, err := config.Parse(raw)
+	if err != nil {
+		return fail("--set-uid-map: the configuration is not accepted: %v", err)
+	}
+	if f.Values["workspace.provider"].Str != "docker" || f.Values["workspace.docker.mode"].Str != "filtered" || f.Values["workspace.docker.state_volume"].Str != "" {
+		return fail("--set-uid-map: the configuration has no workspace part in the filtered bind mode: there is no daemon map to state")
+	}
+	daemon, err := strconv.ParseUint(f.Values["workspace.docker.daemon_uid"].Str, 10, 32)
+	if err != nil || daemon == 0 {
+		return fail("--set-uid-map: the configuration names no workspace.docker.daemon_uid")
+	}
+	if _, err := docker.StatedUIDMap(text, uint32(daemon)); err != nil {
+		return fail("--set-uid-map: %v (the lines of the daemon's /proc/<pid>/uid_map joined by ';', and one of them maps id 0 to workspace.docker.daemon_uid)", err)
+	}
+	if f.Values["workspace.docker.uid_map"].Str == text {
+		fmt.Fprintf(stdout, "container-init: workspace.docker.uid_map is already what you state: nothing is changed\n")
+		return 0
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return fail("--set-uid-map: the configuration is not a JSON object: %v", err)
+	}
+	ws, _ := m["workspace"].(map[string]any)
+	dk, _ := ws["docker"].(map[string]any)
+	if dk == nil {
+		return fail("--set-uid-map: the configuration has no workspace.docker part")
+	}
+	dk["uid_map"] = text
+	out, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return fail("%v", err)
+	}
+	if _, err := config.Parse(out); err != nil {
+		return fail("--set-uid-map: the configuration it would write is not accepted by the program's own parser: %v", err)
+	}
+	fi, err := os.Stat(cfgPath)
+	if err != nil {
+		return fail("--set-uid-map: %v", err)
+	}
+	tmp := cfgPath + ".new"
+	_ = os.Remove(tmp)
+	if err := createExclusive(tmp, out, fi.Mode().Perm()); err != nil {
+		return fail("%v", err)
+	}
+	if err := os.Rename(tmp, cfgPath); err != nil {
+		_ = os.Remove(tmp)
+		return fail("%v", err)
+	}
+	fmt.Fprintf(stdout, "container-init: workspace.docker.uid_map is now stated: restart cirak so that it reads it\n")
 	return 0
 }

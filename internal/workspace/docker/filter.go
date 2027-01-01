@@ -717,8 +717,20 @@ func RouteOf(p string) string {
 			segs[i] = "{id}"
 		}
 	}
-	return strings.Join(segs, "/")
+	out := strings.Map(func(r rune) rune { // a line of a log is one line: no control character (a %0A in a decoded path), and only what prints
+		if r < 0x20 || r == 0x7f {
+			return '?'
+		}
+		return r
+	}, strings.Join(segs, "/"))
+	if len(out) > routeMax {
+		out = out[:routeMax] + "..."
+	}
+	return out
 }
+
+// routeMax bounds the route in a log line (TRIAL-FIX-10, P3-3 of #3165): the longest route the provider sends is far below it.
+const routeMax = 120
 
 // Handler is the filter's HTTP side: each request is read (bounded), admitted or refused with 403, and the admitted ones are forwarded to the daemon's socket. A container start is looked at
 // again (the link check on the container's own bind sources, as the daemon will resolve them at start). The exec start is an upgrade to a raw stream and is passed through both ways.

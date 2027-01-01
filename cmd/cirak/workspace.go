@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -116,7 +117,11 @@ func workspaceStartupFull(env func(string) string, uid int, d workspaceDeps) (wo
 		return workspace.Settings{}, nil, errors.New("workspace.state_dir: its file system holds no POSIX access lists, which the workspace directories need (ADR-038 7.1, D103); use an ext4 or xfs directory with the acl option")
 	}
 	filter := filterUIDOf(d, s, uint32(uid))
-	if err := docker.CheckStateDir(d.fs, s.StateDir, daemon, uint32(uid), filter); err != nil {
+	warn, err := checkStateDirFor(d.fs, s.StateDir, daemon, uint32(uid), filter)
+	if warn != "" {
+		log.Print(warn)
+	}
+	if err != nil {
 		why := docker.StateDirWhy(d.fs, s.StateDir, daemon, uint32(uid), filter)
 		if why != "" {
 			why = ": " + why
@@ -253,6 +258,17 @@ func dockerModeLine(rep *report, s workspace.Settings) {
 	if s.DockerMode == workspace.DockerModeFiltered {
 		rep.ok("workspace.docker.mode filtered: the socket answered as a filter in front of a ROOTLESS daemon (row 1 of ADR-038 A17 2.2: the wall is the operating system's, the filter a second); the daemon's own socket is not held by this process")
 	}
+}
+
+// checkStateDirFor is docker.CheckStateDir for the state directory with the filter's entry (TRIAL-FIX-9) and the tolerance of TRIAL-FIX-10 (#3171): a state directory an EARLIER release made has the
+// daemon's entry and not the filter's, and the Bridge starts (one plain warning, returned), as it did before; a workspace cannot start until the filter's search entry is there (the script's upgrade
+// gives it, or the line the warning prints). Any other shape is the refusal.
+func checkStateDirFor(fs docker.FS, stateDir string, daemon, bridge, filter uint32) (warn string, err error) {
+	err = docker.CheckStateDir(fs, stateDir, daemon, bridge, filter)
+	if err != nil && filter != 0 && docker.CheckStateDir(fs, stateDir, daemon, bridge) == nil {
+		return fmt.Sprintf("workspace.state_dir: it has no access-list entry for the filter's user %d (made by an earlier release): the Bridge starts, and a workspace cannot start until you run: setfacl -m u:%d:x,u:%d:x,g::--- %s", filter, daemon, filter, stateDir), nil
+	}
+	return "", err
 }
 
 // filterUIDOf is the filter's uid in the filtered bind mode, the owner of the filter's socket (already checked by daemonOf): the folders the filter walks carry its search entry (TRIAL-FIX-9). 0 in

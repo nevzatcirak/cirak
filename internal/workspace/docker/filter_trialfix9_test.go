@@ -133,3 +133,60 @@ func TestTheFiltersOwn403IsItsOwnReasonAndAnyOtherIsStillOnlyAStatus(t *testing.
 		t.Errorf("a 403 of the daemon: %v", err)
 	}
 }
+
+// TRIAL-FIX-10 (P3-2, P3-3 of #3165): a bare workspace name is an id too, a route is one short line, and the start check's own word is written.
+func TestRouteOfTakesAWorkspaceNameThatStandsAlone(t *testing.T) {
+	id := "ws_" + strings.Repeat("b", 26)
+	for in, want := range map[string]string{
+		"/v1.44/networks/" + id:                             "/networks/{id}",
+		"/v1.44/containers/" + id + "/json":                 "/containers/{id}/json",
+		"/v1.44/volumes/cirak-x_" + strings.Repeat("c", 26): "/volumes/{id}",
+	} {
+		if got := RouteOf(in); got != want {
+			t.Errorf("RouteOf(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestARouteInTheLogIsOneShortLine(t *testing.T) {
+	got := RouteOf("/v1.44/containers/create\nfilter: forged line\r\x00" + strings.Repeat("x", 500))
+	if strings.ContainsAny(got, "\n\r\x00") || len(got) > routeMax+3 {
+		t.Errorf("%d bytes: %q", len(got), got)
+	}
+}
+
+func TestAStartThatTheFilterMayNotLookAtIsRefusedAsStartUnseen(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root searches every folder")
+	}
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "ws_a", "work"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(root, "ws_a"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "ws_a"), 0o700) })
+	sock := filepath.Join(t.TempDir(), "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(root, "ws_a", "work")
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"Mounts":[{"Type":"bind","Source":"` + src + `"}]}`))
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	}}
+	f := &Filter{stateDir: root, rootDir: root, off: map[string]bool{}}
+	if w := f.startLinks(context.Background(), tr, "cirak-ws-x"); w != "start-unseen" {
+		t.Errorf("a source the filter may not search: %q, want start-unseen", w)
+	}
+	_ = os.Chmod(filepath.Join(root, "ws_a"), 0o700)
+	if w := f.startLinks(context.Background(), tr, "cirak-ws-x"); w != "" {
+		t.Errorf("a source it may search: %q", w)
+	}
+}

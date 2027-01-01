@@ -503,6 +503,12 @@ func (w wsStateStore) Remove(ctx context.Context, id workspace.ID) error {
 // pinnedStateDirCheck is the overlay store's rule for the state directory (overlay.Options.LeafCheck): the exact shape PinDirs and `config check` pin, read on the open handle: mode
 // 0710, no setuid, setgid or sticky bit, exactly the entry `daemon:--x` (and `group::`, `mask::`, `other::` empty), and no default list.
 //
+// stateDirListOK is the access list of the state directory the Bridge takes (TRIAL-FIX-10): the one of this release (the daemon's entry and, in the filtered bind mode, the filter's) or, in that mode, the
+// one an EARLIER release made (the daemon's entry only), which the startup check warns about.
+func stateDirListOK(access docker.ACL, daemon uint32, filter []uint32) bool {
+	return access.Equal(docker.TraverseACL(daemon, filter...)) || (len(filter) == 1 && filter[0] != 0 && access.Equal(docker.TraverseACL(daemon)))
+}
+
 // What the tests do not reach (#1682 P3-2, P3-3): the mode test is implied by the exact list (chmod sets the mask and other:: entries the list compares), `unknown` matters only when
 // the default list's read alone fails (docker.ReadACLFile's own tests make it fail; this package cannot), and the owner rule before this check needs a directory of another uid
 // (root to make). Those three rest on review.
@@ -513,7 +519,9 @@ func pinnedStateDirCheck(daemon uint32, filter ...uint32) func(*os.File) error {
 			return err
 		}
 		access, def, unknown := docker.ReadACLFile(d)
-		if !st.IsDir() || st.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 || st.Mode().Perm() != 0o710 || unknown || !access.Equal(docker.TraverseACL(daemon, filter...)) || len(def) != 0 {
+		// TRIAL-FIX-10 (#3171): the list of an EARLIER release (the daemon's entry, none for the filter) is taken too, with the warning the startup check gave; the new one is what a workspace needs
+		listOK := stateDirListOK(access, daemon, filter)
+		if !st.IsDir() || st.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 || st.Mode().Perm() != 0o710 || unknown || !listOK || len(def) != 0 {
 			// TRIAL-FIX-4: what differs is said, not only that something does
 			var why []string
 			if !st.IsDir() || st.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {

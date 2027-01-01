@@ -69,6 +69,7 @@ install)
   case "$last" in `+f.dir+`/*|`+filepath.Dir(f.data)+`/*) exec /usr/bin/install $out;; esac;;
 cat|cp) case "$*" in *`+f.dir+`/*) c="$1"; shift; exec /usr/bin/$c "$@";; esac;; # the 0600 file of the Bridge's user, in the test's own directory
 mv|rm) case "$*" in *`+f.dir+`*|*`+filepath.Dir(f.data)+`*) c="$1"; shift; exec /usr/bin/$c "$@";; esac;; # FIX-3046: the parts are built beside their name and moved; both only in the test's own directories
+find) [ -f "`+f.bin+`/state.wsdirs" ] && cat "`+f.bin+`/state.wsdirs"; exit 0;; # TRIAL-FIX-10: the workspace folders a test says are in the state tree
 -u) img=""; for a in "$@"; do img="$a"; done # TRIAL-FIX-7: what the daemon's user asks its daemon (the rest of a sudo -u is not run)
   case "$*" in
   *" info --format "*) cat "`+f.bin+`/state.cpuquota" 2>/dev/null || echo true;;

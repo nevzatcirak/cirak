@@ -30,6 +30,7 @@ DIR="$PWD"
 DATA=/var/lib/cirak-data
 DUSER=cirakws
 INSECURE="" # --insecure-registry HOST:PORT: a registry of the person's own that the rootless daemon may reach over plain http (a trial's, on the runner)
+CONSOLEPORT="" # --console-port
 CLAUDEBIN="" CLAUDEVER="" # --claude-binary / --claude-version: the person's own Claude Code (TRIAL-FIX-6, #3122); both or none
 PARTSREL="" # --parts-release: the release whose parts are fetched when the image says no release of its own (a trial's image is built from source)
 APPS="" # the parts' directory; empty is ${DATA}-parts/apps, set after the arguments
@@ -70,6 +71,7 @@ while [ $# -gt 0 ]; do
 	--data) DATA="$2"; shift ;;
 	--apps) APPS="$2"; shift ;;
 	--parts-release) PARTSREL="$2"; shift ;;
+	--console-port) CONSOLEPORT="$2"; shift ;; # TRIAL-FIX-10 (#3171): the host's loopback port of the console (443 by default); a server whose proxy holds 443 gives another
 	--claude-binary) CLAUDEBIN="$2"; shift ;;
 	--claude-version) CLAUDEVER="$2"; shift ;;
 	--insecure-registry) INSECURE="$2"; shift ;;
@@ -127,6 +129,7 @@ if [ -n "$CLAUDEBIN" ]; then
 	# FIX-3109: the build of the parts refuses a file that is not an ELF program (`apps: the Claude binary: not an ELF program`); that is said here, before anything is changed, not after the plan and a download
 	[ "$(od -An -tx1 -N4 "$CLAUDEBIN" | tr -d ' \n')" = 7f454c46 ] || die "--claude-binary $CLAUDEBIN is not an ELF program: give the claude file itself (a script or a wrapper is refused by the build of the parts)"
 fi
+[ -z "$CONSOLEPORT" ] || { valid '^[1-9][0-9]{0,4}$' "$CONSOLEPORT" && [ "$CONSOLEPORT" -le 65535 ]; } || die "--console-port must be a port number, 1 to 65535"
 [ -z "$PARTSREL" ] || valid '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' "$PARTSREL" || die "--parts-release must be a release tag such as v0.2.0"
 # the Bridge knows the parts of an EARLIER release by their name, `apps` or `apps-<release>`, next to each other in one directory (ADR-038 A15): so a workspace made under them is brought forward by an upgrade
 valid '^apps(-[A-Za-z0-9][A-Za-z0-9._-]{0,40})?$' "${APPS##*/}" || die "--apps must be named apps or apps-<release> (the Bridge knows the parts of an earlier release by that name)"
@@ -234,6 +237,8 @@ image_tag() { # image_tag: the release tag the image says it is (TAG), or the sc
 # and this script reads it where it can: on the host, from the running daemon's own process (the dockerd of $DUSER's daemon: the same namespace every container of it is made in). Every line is three
 # decimal numbers (at most 340 lines, as the kernel allows) and one of them maps id 0 to the daemon's uid, or the script stops: the Bridge judges the same with its own rules and proves the map on the
 # first workspace that starts. The map is put in .env as CIRAK_UID_MAP, its lines joined by `;`.
+# uid_num: a plain decimal number as the kernel prints it (no sign, no leading zero) that fits 32 bits: what ParseUIDMap of the Bridge takes (TRIAL-FIX-10, P3-5 of #3152)
+uid_num() { valid '^(0|[1-9][0-9]{0,9})$' "$1" && [ "$1" -le 4294967295 ]; }
 read_uid_map() {
 	local src="${CIRAK_FIRST_INSTALL_UIDMAP_FILE:-}" pid="" a b c extra n=0 zero=0 out=""
 	if [ "${CIRAK_FIRST_INSTALL_TEST:-}" != 1 ]; then src=""; fi
@@ -246,7 +251,7 @@ read_uid_map() {
 	while read -r a b c extra || [ -n "$a" ]; do
 		[ -n "$a$b$c$extra" ] || continue
 		n=$((n + 1))
-		[ "$n" -le 340 ] && [ -z "$extra" ] && valid '^[0-9]{1,10}$' "$a" && valid '^[0-9]{1,10}$' "$b" && valid '^[0-9]{1,10}$' "$c" || die "$src is not a user map of lines with three decimal numbers"
+		[ "$n" -le 340 ] && [ -z "$extra" ] && uid_num "$a" && uid_num "$b" && uid_num "$c" || die "$src is not a user map of lines with three decimal numbers"
 		if [ "$a" = 0 ] && [ "$b" = "$DUID" ]; then zero=1; fi
 		out="${out:+$out;}$a $b $c"
 	done < "$src"
@@ -296,6 +301,32 @@ build_parts() { # build_parts <dir> <root> <record|norecord>: build for the imag
 	if [ "$PIN" != "$built" ]; then die "the parts in $dest are not what was built (the pin there is $PIN, the build said $built): remove $dest and run this again"; fi
 }
 
+# TRIAL-FIX-10 (#3171): what the Bridge of this release asks of an installation that an EARLIER release made, given by the upgrade itself (or the Bridge would stop at its start: the state directory's list
+# names the filter's user, and the daemon's user map is stated in the configuration). Every step is idempotent: the state directory's access list (the daemon's and the filter's search entries, the
+# group empty), the filter's search entry on the workspace folders made before (<id> and <id>/claude), and the statement of the daemon's map in the configuration (container-init --set-uid-map) and in .env.
+# UPDATA is the state tree named by .env; UIDMAP is read before anything is changed (read_uid_map). A dry run and a refusal never get here.
+old_data() { # old_data: UPDATA from .env's CIRAK_DATA
+	local line
+	UPDATA=""
+	while read -r line || [ -n "$line" ]; do
+		if [[ $line =~ ^CIRAK_DATA=(/[A-Za-z0-9._/-]+)$ ]]; then UPDATA="${BASH_REMATCH[1]}"; fi
+	done < "$DIR/.env"
+	[ -n "$UPDATA" ] || die "$DIR/.env names no CIRAK_DATA: this is not the .env of a first install"
+	clean_path CIRAK_DATA "$UPDATA"
+}
+mend_older() {
+	local w
+	STEP="the state tree's access list (the filter's search entry)"
+	sudo setfacl -m "u:$DUID:x,u:$FILTERUID:x,g::---" "$UPDATA"
+	STEP="the filter's search entry on the workspace folders made before"
+	while read -r w; do
+		valid '^ws_[a-z2-7]{26}$' "$w" || continue
+		sudo setfacl -m "u:$FILTERUID:x" "$UPDATA/$w"
+		if sudo test -e "$UPDATA/$w/claude"; then sudo setfacl -m "u:$FILTERUID:x" "$UPDATA/$w/claude"; fi
+	done < <(sudo find "$UPDATA" -mindepth 1 -maxdepth 1 -type d -name 'ws_*' -printf '%f\n')
+	STEP="the daemon's user map in the configuration (container-init --set-uid-map)"
+	docker compose -f compose.filtered.yaml -f compose.workspaces.yaml run --rm --no-deps cirak-init container-init --config /etc/cirak/config.json --set-uid-map "$UIDMAP"
+}
 if [ "$CMD" = undo ]; then
 	[ -f "$RECORD" ] || die "nothing to undo: $RECORD does not exist (this script has made nothing here)"
 	# FIX-DOCKER6 (R-DOCKER6-D P2-2): the record is a file in a directory, so it is trusted for nothing. Every line must be EXACTLY a kind and a path this script writes (its own fixed paths, the
@@ -382,7 +413,15 @@ if [ "$CMD" = upgrade ]; then
 		parts_complete "$OLDAPPS" || die "$OLDAPPS is not complete: this script does not change what it did not finish; look at it"
 		say "A stopped upgrade to $IMAGE is finished (the files are changed already):"
 		say "  - set workspace.apps_dir in the configuration to $OLDAPPS (container-init --set-apps-dir, in the config volume)"
+		say "  - give what this release's Bridge asks of an older installation (the filter's search entry on the state tree and the workspace folders, the daemon's user map in the configuration)"
 		say "  - run: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d"
+		have_user || die "$DUSER is not a user of this host: this is not a host a first install of this script made"
+		DUID="$(id -u "$DUSER")"
+		DGID="$(id -g "$DUSER")"
+		DHOME="$(getent passwd "$DUSER" | cut -d: -f6)"
+		old_data
+		UIDMAP=""
+		read_uid_map
 		if [ "$DRY" = 1 ]; then say "Nothing was changed (dry run)."; exit 0; fi
 		ask || { say "Nothing was changed."; exit 1; }
 		tmp="$(mktemp -d)"
@@ -390,6 +429,7 @@ if [ "$CMD" = upgrade ]; then
 		cd "$DIR"
 		STEP="workspace.apps_dir in the configuration (container-init --set-apps-dir)"
 		docker compose -f compose.filtered.yaml -f compose.workspaces.yaml run --rm --no-deps cirak-init container-init --config /etc/cirak/config.json --set-apps-dir "$OLDAPPS"
+		mend_older
 		STEP="starting the stack (docker compose up -d)"
 		docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d
 		STEP=""
@@ -410,6 +450,15 @@ if [ "$CMD" = upgrade ]; then
 	trap 'finish $?' EXIT
 	# the tag of the new image is asked first: a version that is no release stops here, before the plan
 	image_tag
+	have_user || die "$DUSER is not a user of this host: this is not a host a first install of this script made"
+	DUID="$(id -u "$DUSER")"
+	DGID="$(id -g "$DUSER")"
+	DHOME="$(getent passwd "$DUSER" | cut -d: -f6)"
+	old_data
+	STEP="the daemon's user map (its dockerd's /proc/PID/uid_map)"
+	UIDMAP=""
+	read_uid_map # before anything is changed: a daemon that is not there stops the upgrade with the host as it was
+	STEP=""
 	NEWAPPS="$OLDROOT/apps-$TAG"
 	valid '^/[A-Za-z0-9._/-]+$' "$NEWAPPS" || die "the parts directory for $TAG would be $NEWAPPS: not a clean path"
 	if [ "$NEWAPPS" = "$OLDAPPS" ]; then die "the new image is the release the parts already are for ($TAG): $OLDAPPS is that directory; change CIRAK_IMAGE by hand or use the first install"; fi
@@ -423,18 +472,17 @@ if [ "$CMD" = upgrade ]; then
 	say "  - set CIRAK_IMAGE and CIRAK_APPS in $DIR/.env (a copy: .env.before-upgrade)"
 	say "  - set workspace.apps_dir in the configuration to $NEWAPPS (container-init --set-apps-dir, in the config volume)"
 	say "  - run: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d"
+	say "  - give what this release's Bridge asks of an older installation: the filter's search entry on $UPDATA (setfacl: the daemon's entry and the filter's, the group empty) and on the workspace folders made before, and the daemon's user map stated in the configuration (container-init --set-uid-map) and in .env. Each is the same line again if it is already there"
 	say "  - look, as $DUSER, whether the images the workspaces are made from (the template's and the egress proxy's, as $DIR/workspaces.json and .env name them) are in its daemon, and pull the ones that are not"
 	say "Nothing is removed: the old parts $OLDAPPS stay, and so do the workspaces (a workspace of the old release is brought forward by the Bridge, ADR-038 A15)."
 	if [ "$DRY" = 1 ]; then say "Nothing was changed (dry run)."; exit 0; fi
 	ask || { say "Nothing was changed."; exit 1; }
 	IMAGE_NEW="$IMAGE"
 	# TRIAL-FIX-7 (#3143): the images the workspaces are made from (workspaces.json, .env) are looked at in the daemon again and pulled when they are not there (a pruned daemon): the new Bridge image is not one of them
-	DUID="$(id -u "$DUSER")"
-	DHOME="$(getent passwd "$DUSER" | cut -d: -f6)"
 	STEP="the images of the workspaces in $DUSER's daemon"
 	UPIMGS=()
 	tpl_img="$(sudo cat "$DIR/workspaces.json")"
-	while [[ $tpl_img =~ \"image\":\"([^\"]+)\"(.*)$ ]]; do
+	while [[ $tpl_img =~ \"image\"[[:space:]]*:[[:space:]]*\"([^\"]+)\"(.*)$ ]]; do
 		one="${BASH_REMATCH[1]}" tpl_img="${BASH_REMATCH[2]}" # valid() is a [[ =~ ]] too and would replace BASH_REMATCH
 		if valid "$image_re" "$one"; then UPIMGS+=("$one"); fi
 	done
@@ -461,13 +509,17 @@ if [ "$CMD" = upgrade ]; then
 	printf '%s\n' "${tpl_all//$OLDPIN/$NEWPIN}" > "$tmp/workspaces.json"
 	sudo install -o 65532 -g 65532 -m 0600 "$tmp/workspaces.json" "$DIR/workspaces.json"
 	STEP="CIRAK_IMAGE and CIRAK_APPS in $DIR/.env"
-	FI_CIRAK_IMAGE="$IMAGE_NEW" FI_CIRAK_APPS="$NEWAPPS" awk '
-		BEGIN { n = split("CIRAK_IMAGE CIRAK_APPS", set, " ") }
+	# an .env of an earlier release has no line for the daemon map: it is added (TRIAL-FIX-10)
+	FI_CIRAK_IMAGE="$IMAGE_NEW" FI_CIRAK_APPS="$NEWAPPS" FI_CIRAK_UID_MAP="$UIDMAP" awk '
+		BEGIN { n = split("CIRAK_IMAGE CIRAK_APPS CIRAK_UID_MAP", set, " "); seen = 0 }
 		{
 			out = $0
-			for (i = 1; i <= n; i++) if (index($0, set[i] "=") == 1) out = set[i] "=" ENVIRON["FI_" set[i]]
+			for (i = 1; i <= n; i++) {
+				if (index($0, set[i] "=") == 1 || (set[i] == "CIRAK_UID_MAP" && index($0, "# CIRAK_UID_MAP=") == 1)) { out = set[i] "=" ENVIRON["FI_" set[i]]; if (set[i] == "CIRAK_UID_MAP") seen = 1 }
+			}
 			print out
-		}' "$DIR/.env" > "$tmp/env"
+		}
+		END { if (!seen) print "CIRAK_UID_MAP=" ENVIRON["FI_CIRAK_UID_MAP"] }' "$DIR/.env" > "$tmp/env"
 	printf 'image %s\napps %s\n' "$IMAGE_NEW" "$NEWAPPS" > "$tmp/mark"
 	cp "$tmp/mark" "$MARK.part"
 	mv -f "$MARK.part" "$MARK" # the marker first: from here on a stop leaves .env on the new image and a second run finishes
@@ -475,6 +527,7 @@ if [ "$CMD" = upgrade ]; then
 	cd "$DIR"
 	STEP="workspace.apps_dir in the configuration (container-init --set-apps-dir)"
 	docker compose -f compose.filtered.yaml -f compose.workspaces.yaml run --rm --no-deps cirak-init container-init --config /etc/cirak/config.json --set-apps-dir "$NEWAPPS"
+	mend_older
 	STEP="starting the stack (docker compose up -d)"
 	docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d
 	STEP=""
@@ -640,6 +693,7 @@ for cf in "$DIR/.env" "$DIR/.env.example"; do
 		break
 	fi
 done
+[ -z "$CONSOLEPORT" ] || CPORT="$CONSOLEPORT" # the flag wins over .env and .env.example
 valid '^[0-9]{1,5}$' "$CPORT" && [ "$CPORT" -ge 1 ] && [ "$CPORT" -le 65535 ] || die "CIRAK_CONSOLE_PORT must be a port number"
 if [ "$CPORT" = 443 ]; then CONSOLE_URL="https://localhost"; else CONSOLE_URL="https://localhost:$CPORT (refused by the console's gate, which takes a Host with no port, unless a proxy of yours in front sends Host: localhost)"; fi
 if [ ! -e "$DIR/.env" ]; then # no .env yet: nothing of this script's runs on that port, a listener there is somebody else's
@@ -973,9 +1027,9 @@ STEP="the file $DIR/.env"
 if [ "$NEED_ENV" = 1 ]; then
 	# the values reach awk through the environment (ENVIRON), never through its program text, and awk does not interpret what it reads from there
 	FI_CIRAK_IMAGE="$IMAGE" FI_CIRAK_PRINCIPAL="$NAME" FI_CIRAK_REMOTE_ALLOW="$ORGS" FI_CIRAK_DATA="$DATA" FI_CIRAK_WS_SOCKET_DIR="$SOCKDIR" FI_CIRAK_WS_SOCKET_GID="$DGID" \
-		FI_CIRAK_WORKSPACES_FILE="$DIR/workspaces.json" FI_CIRAK_DAEMON_UID="$DUID" FI_CIRAK_APPS="$APPS" FI_CIRAK_EGRESS_PROXY_IMAGE="$EGRESS" FI_CIRAK_CLAUDE_VERSION="$CLAUDEVER" FI_CIRAK_UID_MAP="$UIDMAP" awk '
+		FI_CIRAK_WORKSPACES_FILE="$DIR/workspaces.json" FI_CIRAK_DAEMON_UID="$DUID" FI_CIRAK_APPS="$APPS" FI_CIRAK_EGRESS_PROXY_IMAGE="$EGRESS" FI_CIRAK_CLAUDE_VERSION="$CLAUDEVER" FI_CIRAK_UID_MAP="$UIDMAP" FI_CIRAK_CONSOLE_PORT="$CPORT" awk '
 		BEGIN {
-			n = split("CIRAK_IMAGE CIRAK_PRINCIPAL CIRAK_REMOTE_ALLOW CIRAK_DATA CIRAK_WS_SOCKET_DIR CIRAK_WS_SOCKET_GID", set, " ")
+			n = split("CIRAK_IMAGE CIRAK_PRINCIPAL CIRAK_REMOTE_ALLOW CIRAK_DATA CIRAK_WS_SOCKET_DIR CIRAK_WS_SOCKET_GID CIRAK_CONSOLE_PORT", set, " ")
 			m = split("CIRAK_WORKSPACES_FILE CIRAK_DAEMON_UID CIRAK_APPS CIRAK_EGRESS_PROXY_IMAGE CIRAK_CLAUDE_VERSION CIRAK_UID_MAP", unc, " ")
 		}
 		{

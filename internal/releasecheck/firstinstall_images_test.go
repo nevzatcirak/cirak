@@ -2,7 +2,9 @@ package releasecheck
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -227,12 +229,15 @@ func TestTheScriptStatesTheDaemonsUserMapInTheEnvFile(t *testing.T) {
 func TestADaemonsMapThatIsNotUnderstoodStopsTheScriptBeforeTheImagesAndTheStack(t *testing.T) {
 	for name, m := range map[string]string{
 		"it is not the daemon's (id 0 is another user's)": "0 1006 1\n1 100000 65536\n",
-		"no id 0":             "1 100000 65536\n",
-		"four fields":         "0 1005 1 9\n",
-		"a word":              "0 1005 x\n",
-		"a payload":           "0 1005 1;touch /tmp/x\n",
-		"nothing":             "",
-		"more than 340 lines": strings.Repeat("1 100000 1\n", 341) + "0 1005 1\n",
+		"no id 0":               "1 100000 65536\n",
+		"four fields":           "0 1005 1 9\n",
+		"a word":                "0 1005 x\n",
+		"a leading zero":        "0 1005 1\n1 0100000 5\n", // the kernel prints none; the Bridge's parser refuses it (P3-5 of #3152)
+		"a number past 32 bits": "0 1005 1\n1 4294967296 1\n",
+		"a sign":                "0 +1005 1\n",
+		"a payload":             "0 1005 1;touch /tmp/x\n",
+		"nothing":               "",
+		"more than 340 lines":   strings.Repeat("1 100000 1\n", 341) + "0 1005 1\n",
 	} {
 		f := newFI(t)
 		if err := os.WriteFile(filepath.Join(f.bin, "uidmap"), []byte(m), 0o644); err != nil {
@@ -338,8 +343,8 @@ func TestARunThatIsNotOkPrintsTheLogsOfCirakTheConsoleTheFilterAndTheDaemonWitho
 	if strings.Count(src, `"_UID=$(id -u cirakws`) != 2 {
 		t.Error("the two steps do not print the workspace daemon's journal")
 	}
-	if strings.Count(src, `filt() { grep -viE 'token|setup code|password|secret|authorization|bearer|credential|api[_-]?key'; }`) != 2 {
-		t.Error("the logs are not filtered for the token, the setup code, a password or a key")
+	if strings.Count(src, `filt() { allow | grep -viE 'token|setup code|password|secret|authorization|bearer|credential|api[_-]?key'; }`) != 2 || strings.Count(src, "allow() { grep -iE '") != 2 {
+		t.Error("the logs are not an allow list first, and then filtered for the token, the setup code, a password or a key")
 	}
 	i7, i8, i9 := strings.Index(src, "- name: Logs, once, when a stage up to 7 is not ok"), strings.Index(src, "- name: Logs, once, when stage 8 is not ok"), strings.Index(src, "- name: Stage 9")
 	s8 := strings.Index(src, "- name: Stage 8")
@@ -351,6 +356,152 @@ func TestARunThatIsNotOkPrintsTheLogsOfCirakTheConsoleTheFilterAndTheDaemonWitho
 			if strings.Contains(blk, bad) {
 				t.Errorf("a log step prints %q", bad)
 			}
+		}
+	}
+}
+
+// TRIAL-FIX-10 (P3-4 of #3165): the trial prints only the lines of an allow list, and of those none that could hold a secret. The two filters of the text are run on lines a log holds.
+func TestTheTrialsLogFilterPrintsOnlyWhatItKnowsAndNeverASecret(t *testing.T) {
+	src := read(t, trialText)
+	i := strings.Index(src, "allow() { ")
+	j := strings.Index(src[i:], "\n          filt() {")
+	k := strings.Index(src[i+j+1:], "\n")
+	script := strings.TrimSpace(src[i:i+j]) + "\n" + strings.TrimSpace(src[i+j+1:i+j+1+k]) + "\n"
+	in := strings.Join([]string{
+		"2027/01/01 filter: refused POST /containers/create (rule mount-unseen)",
+		"workspace: the filter refused POST /containers/create (status 403)",
+		"setup code: ABCD EFGH IJKL MNOP QRST",                    // not on the allow list, and a secret
+		"listening on 10.30.0.2:8443",                             // allowed
+		"some line nobody knows that holds a value: 9f8e7d6c5b4a", // not on the allow list: not printed
+		"the token ends 2027-01-08; workspace started",            // on the allow list but a secret word: not printed
+		"error: password file unreadable",                         // allowed by error, dropped by password
+		"level=warn msg=\"cannot reach the daemon\"",
+	}, "\n") + "\n"
+	cmd := exec.Command("bash", "-c", script+"filt")
+	cmd.Stdin = strings.NewReader(in)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, script)
+	}
+	got := strings.Split(strings.TrimSpace(string(out)), "\n")
+	want := []string{"2027/01/01 filter: refused POST /containers/create (rule mount-unseen)", "workspace: the filter refused POST /containers/create (status 403)", "listening on 10.30.0.2:8443", "level=warn msg=\"cannot reach the daemon\""}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("printed:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// TRIAL-FIX-10 (#3171, P2-1 of #3165): an installation an EARLIER release made (no filter user in the state tree's list, no map in .env or the configuration, workspace folders made before) gets what
+// this release's Bridge asks of it from the script's own upgrade, and does not stop the Bridge.
+func olderInstall(t *testing.T) (*fi, []string) {
+	f := firstInstalled(t)
+	env := read2(t, filepath.Join(f.dir, ".env"))
+	var kept []string
+	for _, l := range strings.Split(env, "\n") { // an .env made before the map: no such line
+		if !strings.HasPrefix(l, "CIRAK_UID_MAP=") && !strings.HasPrefix(l, "# CIRAK_UID_MAP=") {
+			kept = append(kept, l)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, ".env"), []byte(strings.Join(kept, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"ws_" + strings.Repeat("a", 26), "ws_" + strings.Repeat("b", 26)}
+	f.state("wsdirs", strings.Join(append(ids, "not-a-workspace", "ws_SHORT"), "\n")+"\n")
+	for _, id := range ids {
+		f.state("exists", read2Exists(f)+filepath.Join(f.data, id, "claude")+"\n")
+	}
+	f.state("imageversion", "cirak v0.9.1\n")
+	return f, ids
+}
+
+func read2Exists(f *fi) string {
+	b, _ := os.ReadFile(filepath.Join(f.bin, "state.exists"))
+	return string(b)
+}
+
+func TestAnUpgradeOfAnOlderInstallationGivesTheFilterItsSearchEntryAndStatesTheDaemonsMap(t *testing.T) {
+	f, ids := olderInstall(t)
+	code, out := f.run("y\n", "upgrade", "--image", newImage)
+	if code != 0 || !strings.Contains(out, "give what this release's Bridge asks of an older installation") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	calls := f.calls()
+	lines := strings.Split(calls, "\n")
+	has := func(want string) bool { // a whole call, so that the folder's line is not taken for its subfolder's
+		for _, l := range lines {
+			if l == want {
+				return true
+			}
+		}
+		return false
+	}
+	for _, want := range []string{
+		"sudo setfacl -m u:1005:x,u:65533:x,g::--- " + f.data,
+		"sudo setfacl -m u:65533:x " + filepath.Join(f.data, ids[0]),
+		"sudo setfacl -m u:65533:x " + filepath.Join(f.data, ids[0], "claude"),
+		"sudo setfacl -m u:65533:x " + filepath.Join(f.data, ids[1]),
+		"sudo setfacl -m u:65533:x " + filepath.Join(f.data, ids[1], "claude"),
+	} {
+		if !has(want) {
+			t.Errorf("the calls lack the whole line %q:\n%s", want, calls)
+		}
+	}
+	if !strings.Contains(calls, `--set-uid-map 0 1005 1;1 100000 65536`) {
+		t.Errorf("the configuration is not given the map:\n%s", calls)
+	}
+	if strings.Contains(calls, "not-a-workspace") || strings.Contains(calls, "ws_SHORT") {
+		t.Error("a folder that is no workspace's was given an entry")
+	}
+	set, up := strings.Index(calls, "--set-uid-map"), strings.Index(calls, " up -d")
+	acl := strings.Index(calls, "setfacl -m u:1005:x,u:65533:x")
+	if acl < 0 || set < acl || up < set {
+		t.Errorf("the order is the access list, the configuration, then the stack:\n%s", calls)
+	}
+	if env := read2(t, filepath.Join(f.dir, ".env")); !strings.Contains(env, "\nCIRAK_UID_MAP=0 1005 1;1 100000 65536\n") && !strings.HasSuffix(env, "\nCIRAK_UID_MAP=0 1005 1;1 100000 65536\n") {
+		t.Errorf(".env does not state the map:\n%s", env)
+	}
+}
+
+func TestAnUpgradeWhoseDaemonMapCannotBeReadStopsBeforeAnythingIsChanged(t *testing.T) {
+	f, _ := olderInstall(t)
+	if err := os.WriteFile(filepath.Join(f.bin, "uidmap"), []byte("0 1006 1\n"), 0o644); err != nil { // not the daemon's map
+		t.Fatal(err)
+	}
+	envBefore := read2(t, filepath.Join(f.dir, ".env"))
+	code, out := f.run("y\n", "upgrade", "--image", newImage)
+	calls := f.calls() // what it looked at (the template, the image's release) is not a change
+	if code == 0 || read2(t, filepath.Join(f.dir, ".env")) != envBefore || strings.Contains(calls, "setfacl") || strings.Contains(calls, "--set-") || strings.Contains(calls, " up -d") || strings.Contains(calls, "apps build") || f.exists(".first-install-upgrading") {
+		t.Errorf("exit %d, calls %q:\n%s", code, calls, out)
+	}
+}
+
+func TestAStoppedUpgradeIsFinishedWithTheSameMending(t *testing.T) {
+	f, _ := olderInstall(t)
+	f.state("fail", "--set-apps-dir")
+	if code, out := f.run("y\n", "upgrade", "--image", newImage); code == 0 {
+		t.Fatalf("the stop did not stop:\n%s", out)
+	}
+	_ = os.Remove(filepath.Join(f.bin, "state.fail"))
+	_ = os.Remove(f.log)
+	code, out := f.run("y\n", "upgrade", "--image", newImage)
+	calls := f.calls()
+	if code != 0 || !strings.Contains(calls, "setfacl -m u:1005:x,u:65533:x,g::--- "+f.data) || !strings.Contains(calls, "--set-uid-map") {
+		t.Errorf("exit %d, calls:\n%s\n%s", code, calls, out)
+	}
+}
+
+func TestTheConsolePortIsTheFlagsWhenItIsGiven(t *testing.T) {
+	f := newFI(t)
+	p := freeLoopbackPort(t)
+	if code, out := f.run("y\n", args("--console-port", strconv.Itoa(p))...); code != 0 || !strings.Contains(out, "https://localhost:"+strconv.Itoa(p)) {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if env := read2(t, filepath.Join(f.dir, ".env")); !strings.Contains(env, "\nCIRAK_CONSOLE_PORT="+strconv.Itoa(p)+"\n") {
+		t.Errorf(".env does not carry the port:\n%s", env)
+	}
+	for _, bad := range []string{"0", "65536", "x", "443;x", "-1", "08080"} {
+		g := newFI(t)
+		if code, _ := g.run("y\n", args("--console-port", bad)...); code == 0 || !g.nothingRan() {
+			t.Errorf("--console-port %q: exit %d", bad, code)
 		}
 	}
 }

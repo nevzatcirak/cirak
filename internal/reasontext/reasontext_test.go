@@ -122,3 +122,11 @@ func TestTheCountRefusalSaysItIsTheServersLimitNotTheProjects(t *testing.T) {
 		}
 	}
 }
+
+// TRIAL-FIX-10 (P3-4 of #3152): after a wrong statement of the daemon's map, the workspace made under it is not mended: the sentence says to make it again.
+func TestTheUIDMapSentenceSaysThatAWorkspaceMadeUnderAWrongStatementIsMadeAgain(t *testing.T) {
+	s := Sentence("workspace_uid_map", nil)
+	if !strings.Contains(s, "delete this workspace and make it again") || !strings.Contains(s, "workspace.docker.uid_map") {
+		t.Errorf("%q", s)
+	}
+}
