@@ -1,12 +1,6 @@
 {
  "state.working": "Working",
  "home.table.aria": "Every agent",
- "home.table.agent": "Agent",
- "home.table.project": "Project",
- "home.table.job": "Its job",
- "home.table.state": "State",
- "home.table.work": "Its work",
- "home.table.when": "When",
  "home.table.nojob": "No job yet",
  "home.table.all": "All agents",
  "home.table.filter": "Projects",

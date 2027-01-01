@@ -13,3 +13,12 @@
 }
 /* no sideways scrolling in any of the three */
 .home, .pj-this, .agent-grid { max-width: 100%; overflow-wrap: anywhere; }
+/* Home on a wide page: the agents are rows (face, name and project, the job, the state, what it did, when, the open mark); the table is gone */
+@media (min-width: 1000px) {
+  .ht-rows { margin-top: var(--space-2); }
+  .ht-row .hrow-text { flex: 0 0 14rem; }
+  .ht-job { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+  .ht-state { flex: 0 0 9rem; }
+  .ht-work { flex: 0 1 10rem; color: var(--text-muted); overflow-wrap: anywhere; }
+  .ht-row time { flex: none; color: var(--text-muted); font-size: 0.9375rem; }
+}

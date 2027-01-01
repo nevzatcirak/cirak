@@ -229,3 +229,39 @@ func TestAProjectEndsWithThisProjectPublishingThenResourcesThenRemovingInRed(t *
 		t.Error("with removing off the section stays and the link goes")
 	}
 }
+
+// LAYOUT-3 (#3119, D248 point 1): on a wide Home the agents are rows and the table is gone; what the table said is in the row.
+func TestOnAWideHomeTheAgentsAreRowsAndNothingTheTableSaidIsLost(t *testing.T) {
+	m := hlModel()
+	b := hlHandler(m)
+	i := strings.Index(b, `class="home-table"`)
+	if i < 0 {
+		t.Fatal("no list of agents")
+	}
+	tb := b[i:]
+	tb = tb[:strings.Index(tb, "</section>")]
+	for _, gone := range []string{"<table", "<thead", "<tr", "<th ", "<td"} {
+		if strings.Contains(tb, gone) {
+			t.Errorf("the table is not gone: %q", gone)
+		}
+	}
+	row := tb[strings.Index(tb, `<li><a class="hrow ht-row" href="/projects/shop/main/kindi">`):]
+	row = row[:strings.Index(row, "</li>")]
+	for _, want := range []string{`<img class="face"`, `<span class="hrow-name">Kindi</span>`, `<span class="ht-proj-n" title="shop">shop</span>`, `<span class="ht-job`, `<span class="ht-state`, `<time datetime=`, `data-loc="day"`} {
+		if !strings.Contains(row, want) && !(want == `<img class="face"` && strings.Contains(row, `face--letter`)) {
+			t.Errorf("the row lacks %q: %s", want, row)
+		}
+	}
+	if strings.Contains(row, "<script") || strings.Contains(row, "<button") {
+		t.Error("a row holds markup an agent wrote or a control")
+	}
+	css := mustAsset(t, "assets/dashboard-layout.css")
+	for _, want := range []string{".ht-row .hrow-text { flex: 0 0 14rem; }", ".ht-job { flex: 1 1 0;", ".ht-state { flex: 0 0 9rem; }", "@media (min-width: 1000px)"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("the layout rules lack %q", want)
+		}
+	}
+	if strings.Contains(mustAsset(t, "assets/dashboard.css"), ".ht {") || strings.Contains(mustAsset(t, "assets/dashboard.css"), ".ht th") {
+		t.Error("the table's rules are still in the stylesheet")
+	}
+}
