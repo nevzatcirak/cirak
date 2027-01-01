@@ -784,12 +784,7 @@ func productionDoctorDeps(getenv func(string) string, environ []string, stdout, 
 			return s.stopReason(ctx)
 		},
 		consoleLine: func(ctx context.Context) (string, bool) {
-			s := &service{d: productionServiceDeps(getenv)}
-			c, ok := s.consoleUnit(ctx)
-			if !ok {
-				return "", false
-			}
-			return consoleStatusLine(c), c.Down()
+			return consoleDoctorLine(&service{d: productionServiceDeps(getenv)}, ctx)
 		},
 	}
 }
