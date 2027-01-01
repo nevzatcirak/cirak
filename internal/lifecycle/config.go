@@ -126,6 +126,20 @@ type Root struct {
 	Bound bool
 }
 
+// OpenCodeUsed says whether OpenCode is used at the directory path (the root itself or below it) (OC-CREATE, #3166): false only for a configured root with a template, which runs Claude Code in a workspace (D95 item 3: a create for
+// OpenCode there is refused). Every other path, a host root or one that is no configured root, is a place OpenCode may be used: the answer is never "no" by guessing.
+func (c *Config) OpenCodeUsed(path string) bool {
+	if c == nil {
+		return true
+	}
+	for _, r := range c.Roots {
+		if r.Template != "" && (path == r.Path || strings.HasPrefix(path, r.Path+string(filepath.Separator))) { // the root, or a directory below it
+			return false
+		}
+	}
+	return true
+}
+
 // Allows reports whether the root grants mode.
 func (r Root) Allows(mode string) bool {
 	for _, m := range r.Modes {
