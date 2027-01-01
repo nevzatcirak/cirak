@@ -31,9 +31,6 @@ func (s *Server) promptModel(dir, requested string) (asked, from string) {
 	}
 	kept := s.AgentModels.AgentModel(dir)
 	if kept == "" {
-		kept = s.pendingModel(dir) // a create that could not keep its model: it holds for the first prompt only
-	}
-	if kept == "" {
 		return "", ""
 	}
 	if _, e := s.resolveClaudeModel(kept); e != nil {
@@ -45,7 +42,6 @@ func (s *Server) promptModel(dir, requested string) (asked, from string) {
 // keepPromptModel keeps the model a prompt named as the agent's once the prompt was accepted (not a replay, not a refusal).
 func (s *Server) keepPromptModel(ctx context.Context, dir, named string, x *execution.Execution, e error, replay bool) {
 	if x != nil && e == nil && !replay && s.AgentModels != nil {
-		s.takePendingModel(dir) // the first accepted prompt uses it up, whether or not it names one itself
 		if named != "" {
 			s.AgentModels.KeepAgentModel(ctx, dir, named)
 		}
@@ -61,35 +57,4 @@ func (s *Server) sessionModels(dir string, out *Session) {
 	if ran := s.AgentModels.RanModel(dir); ran != "" {
 		out.ModelRan, out.ModelRanShort = ran, claudecode.ShortModelName(ran)
 	}
-}
-
-// maxPendingModels bounds the models that hold for one first prompt only.
-const maxPendingModels = 64
-
-// holdModelOnce keeps, in memory and not in the record, the model a create was asked for where the record cannot keep it: the first prompt of that session uses it (model_from agent) and uses it up.
-func (s *Server) holdModelOnce(dir, model string) {
-	s.pendingMu.Lock()
-	defer s.pendingMu.Unlock()
-	if s.pendingModels == nil {
-		s.pendingModels = map[string]string{}
-	}
-	if _, ok := s.pendingModels[dir]; !ok && len(s.pendingModels) >= maxPendingModels {
-		for k := range s.pendingModels { // the bound: one older one goes
-			delete(s.pendingModels, k)
-			break
-		}
-	}
-	s.pendingModels[dir] = model
-}
-
-func (s *Server) pendingModel(dir string) string {
-	s.pendingMu.Lock()
-	defer s.pendingMu.Unlock()
-	return s.pendingModels[dir]
-}
-
-func (s *Server) takePendingModel(dir string) {
-	s.pendingMu.Lock()
-	defer s.pendingMu.Unlock()
-	delete(s.pendingModels, dir)
 }

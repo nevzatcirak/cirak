@@ -232,11 +232,8 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 		if kept {
 			out.Model = a.Model // the agent's model: it holds for every later prompt
 		} else {
-			// not kept (a session opened by root, a layout 1 workspace, a record that could not be written): say so, and let the first prompt use it once
-			out.ModelNote = "the model holds for the first prompt of this session only: this session has no agent record to keep it in; name model in a prompt to change it"
-			if s.AgentModels != nil {
-				s.holdModelOnce(createDir, a.Model)
-			}
+			// not kept (a session opened by root, a layout 1 workspace, a record that could not be written): nothing is held anywhere, and the answer says so (D251 (3))
+			out.ModelNote = "the model is not kept for this session: this session has no agent record to keep it in; name model in each prompt"
 		}
 	}
 	ev.created = true

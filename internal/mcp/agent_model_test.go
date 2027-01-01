@@ -163,9 +163,9 @@ func TestCreateSessionKeepsTheAgentsModelAndRefusesOneOutsideTheList(t *testing.
 	}
 }
 
-// FIX-3083 (C's P2 of #3084): where the record cannot keep the model (a root-form session, a layout 1 workspace, a store error) the answer does not say it is the agent's: no `model`, a plain `model_note`,
-// and the first prompt of that session still runs with it, once.
-func TestCreateSaysAModelIsTheAgentsOnlyWhenTheRecordKeptIt(t *testing.T) {
+// FIX-3083-2 (C's P1 of #3093, D251 (3)): nothing is held in memory for a model the record cannot keep. The answer has no `model` and says the model is not kept; the prompt uses the model it names.
+// C's repro: two sessions in one directory, the second never sees the first's model.
+func TestAModelTheRecordCannotKeepIsNotHeldAndNoOtherSessionSeesIt(t *testing.T) {
 	e, f := newClaudeCreateEnv(t, nil)
 	rec := newMemModels()
 	rec.refuse = true
@@ -173,25 +173,27 @@ func TestCreateSaysAModelIsTheAgentsOnlyWhenTheRecordKeptIt(t *testing.T) {
 	sub := e.mkdirs(e.rootB, "w1")
 	gitAt(t, sub)
 	out := e.mustCreate(args{Harness: "claudecode", Root: e.rootB, Subdirectory: "w1", Model: "opus", IdempotencyKey: "key-cc-model11"})
-	if out.Model != "" || !strings.Contains(out.ModelNote, "first prompt of this session only") {
+	if out.Model != "" || !strings.Contains(out.ModelNote, "not kept") || !strings.Contains(out.ModelNote, "name model in each prompt") {
 		t.Fatalf("a model the record could not keep: model %q, note %q", out.Model, out.ModelNote)
 	}
+	// a second session in the same directory, with no model given
+	out2 := e.mustCreate(args{Harness: "claudecode", Root: e.rootB, Subdirectory: "w1", IdempotencyKey: "key-cc-model12"})
+	if out2.Model != "" || out2.ModelNote != "" {
+		t.Fatalf("no model was given: model %q, note %q", out2.Model, out2.ModelNote)
+	}
 	dir := f.calls[0].Dir
-	if asked, from := e.s.promptModel(dir, ""); asked != "opus" || from != "agent" {
-		t.Fatalf("the first prompt: %q from %q", asked, from)
+	if asked, from := e.s.promptModel(dir, ""); asked != "" || from != "" {
+		t.Fatalf("a prompt of ANOTHER session in the same directory got the first session's model: %q from %q", asked, from)
 	}
-	// a prompt of another session directory does not get it, and the first accepted prompt uses it up
-	if asked, _ := e.s.promptModel(dir+"-other", ""); asked != "" {
-		t.Fatalf("another directory: %q", asked)
-	}
+	// a prompt that accepted does not use anything up, and a later one still names its own model
 	e.s.keepPromptModel(context.Background(), dir, "", &execution.Execution{}, nil, false)
-	if asked, _ := e.s.promptModel(dir, ""); asked != "" {
-		t.Fatalf("after the first accepted prompt: %q", asked)
+	if asked, from := e.s.promptModel(dir, "sonnet"); asked != "sonnet" || from != "prompt" {
+		t.Fatalf("the prompt's own model: %q from %q", asked, from)
 	}
-	// kept: the answer says so and holds nothing once
+	// kept: the answer says so and carries no note
 	rec.refuse = false
-	out = e.mustCreate(args{Harness: "claudecode", Root: e.rootB, Subdirectory: "w1", Model: "sonnet", IdempotencyKey: "key-cc-model12"})
-	if out.Model != "sonnet" || out.ModelNote != "" || e.s.pendingModel(f.calls[1].Dir) != "" {
+	out = e.mustCreate(args{Harness: "claudecode", Root: e.rootB, Subdirectory: "w1", Model: "sonnet", IdempotencyKey: "key-cc-model13"})
+	if out.Model != "sonnet" || out.ModelNote != "" {
 		t.Fatalf("a kept model: %q note %q", out.Model, out.ModelNote)
 	}
 }

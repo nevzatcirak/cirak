@@ -369,7 +369,7 @@ type CreateOutput struct {
 	Limits *execution.RunLimits `json:"limits,omitempty"`
 	// Model is the model the new agent was asked to keep (MODEL-PER-AGENT-2), as given; omitted when none was given.
 	Model string `json:"model,omitempty"`
-	// ModelNote says, in plain words, that a model that was asked for is NOT the agent's (it could not be kept): it holds for the first prompt only. Absent when the model was kept or none was given.
+	// ModelNote says, in plain words, that a model that was asked for is NOT the agent's (it could not be kept): it is kept nowhere, and a prompt must name `model` itself. Absent when the model was kept or none was given.
 	ModelNote string `json:"model_note,omitempty"`
 	SessionID string `json:"session_id"`
 	// Root and Directory are omitted for a session opened by project: the clone root is operator configuration and is never shown (ADR-033 list_projects), and the

@@ -85,9 +85,6 @@ type Server struct {
 	FirstRequests FirstRequestSink
 	// AgentModels keeps the model of an agent and tells the one its last run used (MODEL-PER-AGENT-2); nil: no record, every prompt uses the default as before.
 	AgentModels AgentModelRecord
-	// pendingModels holds, for the first prompt only, the model of a create that the record could not keep (see holdModelOnce).
-	pendingMu     sync.Mutex
-	pendingModels map[string]string
 	// Create enables the create_session tool (ADR-022 S4). Nil leaves it unregistered.
 	Create *CreateConfig
 	// Archive enables archive_session, unarchive_session and close_session (ADR-022 S6, ADR-025).
