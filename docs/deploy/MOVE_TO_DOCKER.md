@@ -1,5 +1,7 @@
 # Moving from Cirak on the host to Cirak in Docker, on the same server (MOVE-PLAN, D258)
 
+The main way to run Cirak from v0.1.0 on. Until v0.1.0 is out it is being finished: expect changes.
+
 > **In plain words.** At the end you have Cirak in Docker on this server, and the old Cirak stopped, disabled and kept whole beside it. **Nothing is deleted, by any step.**
 > Steps 1 to 3: you are not without Cirak; only the five workers pause in step 3 (not measured).
 > Step 4: you are without Cirak from the moment the old Bridge is stopped until step 5 has started the new one (not measured).

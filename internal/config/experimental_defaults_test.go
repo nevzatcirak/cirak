@@ -5,7 +5,8 @@ import (
 	"testing"
 )
 
-// EXPERIMENTAL (#3150, D257): nothing experimental is on by default. The test walks the schema's defaults: every key of the experimental ways is empty or off, and the keys that choose a
+// EXPERIMENTAL (#3150, D257): nothing experimental is on by default. The schema table (Keys) is the one source of the defaults: the loader fills a missing key from it (D's #3158 P3-4 asked for a
+// walk of the loader; the schema is the one source, so a second walk would read the same table again). The test walks the schema's defaults: every key of the experimental ways is empty or off, and the keys that choose a
 // way name the main one.
 func TestNothingExperimentalIsOnByDefault(t *testing.T) {
 	chooses := map[string]string{

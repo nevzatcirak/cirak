@@ -47,9 +47,8 @@ You need Linux (x86-64 or ARM64). On Windows, use [WSL2](docs/QUICKSTART.md#wind
 
 ```sh
 TAG=$(curl -fsSL 'https://api.github.com/repos/nevzatcirak/cirak/releases?per_page=1' | grep -o '"tag_name": *"[^"]*"' | head -n 1 | cut -d'"' -f4)
-[ -n "$TAG" ] || { echo "could not read the newest release from GitHub (rate limit?): try again later" >&2
-curl -fsSL "https://github.com/nevzatcirak/cirak/releases/download/$TAG/install.sh" -o install.sh
-sh install.sh --version "$TAG"
+[ -n "$TAG" ] || echo "could not read the newest release from GitHub (rate limit?): try again later" >&2
+[ -n "$TAG" ] && curl -fsSL "https://github.com/nevzatcirak/cirak/releases/download/$TAG/install.sh" -o install.sh && sh install.sh --version "$TAG"
 ```
 
 The first line asks GitHub for the newest release (`latest` skips release candidates). From v0.1.0 on:
