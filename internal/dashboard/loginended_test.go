@@ -35,7 +35,7 @@ func TestHomeSaysAnEndedLoginOnceWhateverTheNumberOfAgentsThatUsedIt(t *testing.
 	if n := strings.Count(b, "The Claude login has ended"); n != 1 {
 		t.Fatalf("said %d times, want once:\n%s", n, b)
 	}
-	for _, want := range []string{"One thing waits for you", "Every agent that uses it stands still", "/login", `class="need"`} {
+	for _, want := range []string{"One thing waits for you", "Every agent that uses it stands still", "/login", `class="wait"`} {
 		if !strings.Contains(b, want) {
 			t.Errorf("Home lacks %q", want)
 		}

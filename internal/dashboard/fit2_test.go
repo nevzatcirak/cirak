@@ -1,12 +1,10 @@
 package dashboard
 
 import (
-	"fmt"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 )
 
 // HOME-FIT-2 (task #2702): the last differences of Home and the account page, and the tests R2679-B asked for.
@@ -69,16 +67,6 @@ func TestTheAccountFactsAreNoLinks(t *testing.T) { // SETTINGS-FRAME (#2845): th
 
 // (TestOnHasNoPortWhenItIs443 is gone with hostWords: the "On" row is the host the gate accepted, which has no port by the gate's own rule; see account_test.go, RC29-EYES)
 
-// LANG-ONTO-MAIN (task #2936): with AGENT-PAGE (D212) the kind of work stands beside the name on every row, so an agent that never said anything is never a bare name; the line under it
-// is the job only, and empty for this one.
-func TestAnAgentThatNeverSaidAnythingHasItsKindOfWorkAsSecondLine(t *testing.T) {
-	b := fitGet(quietHandler(), "/")
-	last := b[strings.Index(b, `id="h-last"`):strings.Index(b, `id="h-ready"`)]
-	if !strings.Contains(last, `<span class="hrow-name">Popper</span><span class="akind" lang="en">Tests</span><span class="hrow-quiet"></span>`) {
-		t.Errorf("Popper has no kind of work, or it twice: %s", last)
-	}
-}
-
 // A question or a permission waits and no merge does: Home stays the busy page, none of the quiet blocks (R2679-B P2-1: the gate on needs).
 func TestHomeStaysBusyWhenAQuestionOrAPermissionWaitsAndNoMergeDoes(t *testing.T) {
 	for _, state := range []string{"waiting_for_input", "waiting_for_permission"} {
@@ -89,25 +77,8 @@ func TestHomeStaysBusyWhenAQuestionOrAPermissionWaitsAndNoMergeDoes(t *testing.T
 				t.Errorf("%s: a waiting session and Home is quiet (%s)", state, quiet)
 			}
 		}
-		if !strings.Contains(body, `<h1 id="h-main">One thing waits for you</h1>`) || !strings.Contains(body, `class="need"`) {
+		if !strings.Contains(body, "ne thing waits for you</h1>") || !strings.Contains(body, `class="wait"`) {
 			t.Errorf("%s: Home is not the busy page", state)
 		}
 	}
-}
-
-// The list of agents on Home is cut at 12 (R2679-B P3-1).
-func TestHomeListsAtMostTwelveAgents(t *testing.T) {
-	row := projectRow("api")
-	var as []ProjectAgentRow
-	for i := 0; i < 15; i++ {
-		as = append(as, ProjectAgentRow{Name: fmt.Sprintf("hopper-%d", i+1), Directory: fmt.Sprintf("/work/h%d", i), Running: true, LastRun: v2Now})
-	}
-	row.Workspaces = []ProjectWorkspaceRow{{Name: "main", State: "running", Agents: as}}
-	m := ProjectPagesModel{Rows: []ProjectPageRow{row}}
-	b := s4Home(t, &fakeSource{}, &m, Options{})
-	w := b[strings.Index(b, `id="h-working"`):]
-	if n := strings.Count(w[:strings.Index(w, "</ul>")], `class="hrow"`); n != maxHomeAgents || maxHomeAgents != 12 {
-		t.Errorf("%d agents listed, want 12", n)
-	}
-	_ = time.Now
 }

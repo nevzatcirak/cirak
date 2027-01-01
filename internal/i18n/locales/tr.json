@@ -1012,5 +1012,28 @@
  "agent.fact.tool": "Araç",
  "agent.fact.model": "Model",
  "agent.fact.machine": "Makine",
- "agent.changes.view": "İncele"
+ "agent.changes.view": "İncele",
+ "state.unknown": "Yanıt yok",
+ "state.unknown.since": "{0}'den beri yanıt yok",
+ "state.failed": "Hata ile bitti",
+ "state.sleeps": "Uykuda",
+ "v6.title.works": {
+  "one": "{n} ajan çalışıyor",
+  "other": "{n} ajan çalışıyor"
+ },
+ "v6.nowhere": "projesiz",
+ "v6.terminal": "terminalde",
+ "v6.h.works": "Çalışıyor",
+ "v6.h.done": "Bugün bitenler",
+ "v6.h.map": "Canlı",
+ "v6.view": "Görünüm",
+ "v6.view.map": "Harita",
+ "v6.view.list": "Liste",
+ "v6.sleeps": {
+  "one": "{n} ajan uykuda",
+  "other": "{n} ajan uykuda"
+ },
+ "v6.show": "Göster",
+ "v6.hide": "Gizle",
+ "v6.empty": "Henüz ajan yok. Chat’ten başlatın."
 }

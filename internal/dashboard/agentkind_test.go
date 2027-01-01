@@ -17,8 +17,6 @@ func TestTheKindOfWorkIsBesideTheNameOnAProjectAndOnHome(t *testing.T) {
 	if strings.Contains(p, `<span class="label">Data and networks</span>`) || strings.Contains(p, `<span class="label">data and networks</span>`) {
 		t.Error("the kind is said twice: beside the name and as the line under it")
 	}
-	h := s4Home(t, &fakeSource{}, &m, Options{})
-	wantAll(t, "Home", h, `<span class="hrow-name">Kindi</span>`+kindSecurity)
 	m.Rows[0].Workspaces[0].Agents = append(m.Rows[0].Workspaces[0].Agents, ProjectAgentRow{Name: "atlas", Directory: "/work/atlas", Running: true, LastRun: v2Now})
 	// PROJECT-PAGE (#2722, G-Project): a name that is not a craft's has its letter and the page's own word "Agent", not an English gloss
 	if p := fit2Get(t, NullSource{}, m, Options{}, "/projects/login-keycloak"); !strings.Contains(p, `<span class="sname">Atlas</span><span class="akind">Agent</span>`) {

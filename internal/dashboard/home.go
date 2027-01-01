@@ -50,6 +50,9 @@ type homeAgent struct {
 }
 
 type homeView struct {
+	// V6 is Home as the v6 drawing has it (V6-1, D265); pm is the projects model it was made from.
+	V6 homeV6
+	pm *ProjectPagesModel
 	// Total is how many things wait for the person's yes (the heading's number, whatever Needs lists).
 	Total   int
 	Heading string
@@ -299,6 +302,7 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time, 
 	if d.projects != nil {
 		if m, err := d.projects.ProjectPages(ctx); err == nil { // a source that cannot be read gives neither the agents nor the requests to merge
 			m = d.withHomeRows(ctx, m)
+			h.pm = &m
 			h.Working, h.Finished = d.homeAgents(l, m, now)
 			h.Rows, h.RowsTotal, h.Filters, h.ShowAll, h.ShowAllText = homeTable(l, m, now, q)
 			if len(needs) == 0 && !homeHasMerge(m, now) && !homeHasCleanup(l, m, now) {
@@ -331,6 +335,11 @@ func (d *dash) buildHome(ctx context.Context, rows []sessionRow, now time.Time, 
 			}
 		}
 	}
+	pm := ProjectPagesModel{}
+	if h.pm != nil {
+		pm = *h.pm
+	}
+	h.V6 = d.buildHomeV6(ctx, l, rows, pm, total, now)
 	h.Total = total
 	h.Heading = homeHeading(l, total) // the count is of everything that waits, not of what is listed
 	if total > len(h.Needs) {         // what is listed is h.Needs, requests to merge included (CONSOLE-FIT-4: with one request and one session it said "1 more are not listed")

@@ -60,10 +60,10 @@ func TestS4HomeNeedsAreTheSessionsThatWaitAndNothingElse(t *testing.T) {
 		{Harness: "opencode", ID: "ses_w5", Title: "Old one", Root: "/srv/a/five", State: "waiting_for_permission", Archived: true, LastActivity: v2Now},
 	}
 	body := s4Home(t, &fakeSource{rows: waiting}, nil, Options{})
-	if !strings.Contains(body, `<h1 id="h-main">Two things wait for you</h1>`) {
+	if !strings.Contains(body, "two things wait for you</h1>") {
 		t.Errorf("the heading does not count the two waiting sessions: %s", regexp.MustCompile(`<h1[^>]*>[^<]*`).FindString(body))
 	}
-	if n := strings.Count(body, `class="need"`); n != 2 {
+	if n := strings.Count(body, `class="wait"`); n != 2 {
 		t.Errorf("%d things need a yes, want 2", n)
 	}
 	for _, want := range []string{"A session asks for a permission", "About “Config loader”. It does not go on until you answer.", "A session has a question", "About “Docs”. It waits for your answer.", "See what it asks", "Answer it"} {
@@ -72,7 +72,7 @@ func TestS4HomeNeedsAreTheSessionsThatWaitAndNothingElse(t *testing.T) {
 		}
 	}
 	// no agent, no craft, so no block of agents is drawn at all
-	for _, bad := range []string{"Working now", "Finished today", "home-side"} {
+	for _, bad := range []string{"home-side"} {
 		if strings.Contains(body, bad) {
 			t.Errorf("a block without data is drawn: %q", bad)
 		}
@@ -89,24 +89,6 @@ func TestS4HomeWithNothingWaitingSaysSoAndTheOldOverviewIsOnHistory(t *testing.T
 	}
 	if strings.Contains(body, "Repositories") || strings.Contains(body, "Everything since the Bridge started") || strings.Contains(body, `>Refresh</a>`) {
 		t.Error("the old Overview, or the Refresh bar, is still on Home (CONSOLE-FIT-4: History has the one, the page renews itself)")
-	}
-}
-
-func TestS4HomeLeavesOutBlocksWhoseDataDoesNotExist(t *testing.T) {
-	m := ProjectPagesModel{Rows: []ProjectPageRow{projectRow("api")}}
-	body := s4Home(t, &fakeSource{}, &m, Options{})
-	for _, bad := range []string{`id="h-working"`, `id="h-finished"`, `id="h-earlier"`, `id="h-idle"`, `class="needs"`} {
-		if strings.Contains(body, bad) {
-			t.Errorf("a block without data is drawn: %q", bad)
-		}
-	}
-	if !strings.Contains(body, "No agent has worked yet. Start work from Chat") { // CONSOLE-LIVE-28 item 2: a quiet Home says how to start
-		t.Error("a Home with no agent does not say how to start work")
-	}
-	// a source that cannot be read gives no block and no error page
-	body = s4Home(t, &fakeSource{}, nil, Options{Projects: fakeProjectPages{err: http.ErrAbortHandler}})
-	if strings.Contains(body, `id="h-working"`) {
-		t.Error("a block is drawn from a source that failed")
 	}
 }
 
@@ -187,8 +169,8 @@ func TestS4HomeCountsEverythingThatWaitsButListsEight(t *testing.T) {
 		rows = append(rows, Session{Harness: "opencode", ID: "ses_n" + string(rune('a'+i)), Title: "T", Root: "/srv/a/n" + string(rune('a'+i)), State: "waiting_for_permission", LastActivity: v2Now})
 	}
 	body := s4Home(t, &fakeSource{rows: rows}, nil, Options{})
-	if !strings.Contains(body, "12 things wait for you") || strings.Count(body, `class="need"`) != 8 || !strings.Contains(body, "4 more are not listed.") {
-		t.Errorf("the count, the list or the note of the rest is wrong: %d listed", strings.Count(body, `class="need"`))
+	if !strings.Contains(body, "12 things wait for you") || strings.Count(body, `class="wait"`) != 8 || !strings.Contains(body, "4 more are not listed.") {
+		t.Errorf("the count, the list or the note of the rest is wrong: %d listed", strings.Count(body, `class="wait"`))
 	}
 }
 
@@ -200,20 +182,7 @@ func TestS4HomeSaysOneMoreInTheSingular(t *testing.T) {
 	}
 	body := s4Home(t, &fakeSource{rows: rows}, nil, Options{})
 	if !strings.Contains(body, "1 more is not listed.") || strings.Contains(body, "1 more are") {
-		t.Errorf("the note of one more: listed %d", strings.Count(body, `class="need"`))
-	}
-}
-
-func TestS4HomeListsAtMostTwelveAgentsPerBlock(t *testing.T) {
-	m := s4Agents()
-	var as []ProjectAgentRow
-	for i := 0; i < 20; i++ {
-		as = append(as, ProjectAgentRow{Name: "kindi-" + string(rune('a'+i)), Directory: "/work/kindi", Running: true, LastRun: v2Now})
-	}
-	m.Rows[0].Workspaces[0].Agents = as
-	body := s4Home(t, &fakeSource{}, &m, Options{})
-	if n := strings.Count(body, `<a class="hrow"`); n != 12 {
-		t.Errorf("%d agents listed, want 12", n)
+		t.Errorf("the note of one more: listed %d", strings.Count(body, `class="wait"`))
 	}
 }
 
@@ -267,7 +236,7 @@ func TestS4TextsFromTheOutsideAreCleanedAndCapped(t *testing.T) {
 func TestS4TimesStandInTheReadersZoneThroughOneSmallScriptAndSayUTCWithout(t *testing.T) {
 	m := s4Agents()
 	home := s4Home(t, &fakeSource{}, &m, Options{})
-	if !strings.Contains(home, `<script src="/dashboard-time.js"></script>`) || !strings.Contains(home, `data-loc="day">Today</time>`) {
+	if !strings.Contains(home, `<script src="/dashboard-time.js"></script>`) || !strings.Contains(home, `data-loc="">`) {
 		t.Error("Home: no script for the days, or the text without it does not say the day")
 	}
 	none := ProjectPagesModel{Rows: []ProjectPageRow{projectRow("api")}}

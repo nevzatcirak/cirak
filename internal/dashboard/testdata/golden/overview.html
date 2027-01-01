@@ -8,7 +8,7 @@
 <meta name="description" content="The sessions, executions and audit trail of this Cirak instance.">
 <link rel="stylesheet" href="/dashboard.css">
 <link rel="stylesheet" href="/dashboard-layout.css"><script src="/theme.js"></script>
-<link rel="stylesheet" href="/look.css">
+<link rel="stylesheet" href="/v6.css">
 </head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
@@ -21,18 +21,20 @@
 <li><a href="/settings"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Settings</span></a></li>
 </ul></nav>
 </div></header>
-<main id="content" tabindex="-1" class="wrap">
+<main id="content" tabindex="-1" class="wrap v6 in">
 <p class="banner" id="stale" role="status" hidden></p>
 
-<section aria-labelledby="h-main" class="cards home">
-<h1 id="h-main">One thing waits for you</h1>
-<div class="home-grid">
-<div><ul class="needs" aria-label="What waits for you">
-<li class="need"><span class="face face--letter" aria-hidden="true">!</span><div class="need-body"><h2 class="need-title">A session asks for a permission</h2><p class="need-sub">About “Migrate config loader”. It does not go on until you answer.</p><p class="need-acts"><a class="btn btn--primary" href="/session/opencode/ses_demo0002">See what it asks</a></p></div></li>
-</ul></div>
-</div>
-
-</section>
+<div id="home">
+<h1 id="h-main">1 agent works, one thing waits for you</h1>
+<div role="group" aria-label="What waits for you"><section class="wait"><span class="face" aria-hidden="true">!</span><div class="need-body"><h2 class="need-title">A session asks for a permission</h2><p class="need-sub">About “Migrate config loader”. It does not go on until you answer.</p><p class="need-acts"><a class="btn main" href="/session/opencode/ses_demo0002">See what it asks</a></p></div></section>
+</div><div class="hm" id="hm" data-mode="list">
+<section class="hrun" aria-labelledby="h-works"><div class="sec"><h2 id="h-works">Works</h2><span>3</span></div>
+<ul>
+<li><a class="row" href="/session/opencode/ses_demo0002"><span class="face" aria-hidden="true">O</span><span><b class="one">OpenCode</b><small class="one">no project</small></span><span class="w"><span class="one">Migrate config loader</span><small class="one">Waiting for you</small></span><span class="t num"><time datetime="2026-11-21T17:42:05Z" data-loc="">17:42 UTC</time></span></a></li>
+<li><a class="row run" href="/session/opencode/ses_demo0001"><span class="face" aria-hidden="true">O</span><span><b class="one">OpenCode</b><small class="one">no project</small></span><span class="w"><span class="one">Fix flaky retry test</span><small class="one act">Working now</small></span><span class="t num"></span></a></li>
+<li><a class="row" href="/session/claudecode/claudecode-4e59c1bd"><span class="face" aria-hidden="true">C</span><span><b class="one">Claude Code</b><small class="one">in a terminal</small></span><span class="w"><span class="one">Docs pass</span><small class="one">No answer</small></span><span class="t num"><time datetime="2026-11-21T16:46:05Z" data-loc="">16:46 UTC</time></span></a></li>
+</ul></section>
+<div class="hrest"></div></div></div>
 
 
 
@@ -42,5 +44,6 @@
 
 </main>
 <script src="/dashboard.js"></script>
+<script src="/dashboard-time.js"></script>
 </body>
 </html>

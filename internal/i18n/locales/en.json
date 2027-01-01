@@ -1012,5 +1012,28 @@
  "agent.fact.tool": "Tool",
  "agent.fact.model": "Model",
  "agent.fact.machine": "Machine",
- "agent.changes.view": "Review"
+ "agent.changes.view": "Review",
+ "state.unknown": "No answer",
+ "state.unknown.since": "No answer since {0}",
+ "state.failed": "Failed",
+ "state.sleeps": "Asleep",
+ "v6.title.works": {
+  "one": "{n} agent works",
+  "other": "{n} agents work"
+ },
+ "v6.nowhere": "no project",
+ "v6.terminal": "in a terminal",
+ "v6.h.works": "Works",
+ "v6.h.done": "Finished today",
+ "v6.h.map": "Live",
+ "v6.view": "View",
+ "v6.view.map": "Map",
+ "v6.view.list": "List",
+ "v6.sleeps": {
+  "one": "{n} agent sleeps",
+  "other": "{n} agents sleep"
+ },
+ "v6.show": "Show",
+ "v6.hide": "Hide",
+ "v6.empty": "No agent yet. Start one from Chat."
 }

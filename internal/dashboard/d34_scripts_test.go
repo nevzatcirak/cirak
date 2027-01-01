@@ -66,7 +66,7 @@ func TestD34AssetsAreTheStylesheetAndTheScriptTable(t *testing.T) {
 	for _, e := range entries {
 		have = append(have, e.Name())
 	}
-	want := append([]string{"dashboard.css", "dashboard-live.css", "dashboard-sheet.css", "dashboard-layout.css", "dashboard-days.css", "look.css", "faces", "fonts", "scripts.tsv"}, allScripts...) // dashboard-live.css: the live map's own rules (FIX-3041, #3050) // fonts: the typeface and its licence (CONSOLE-S1), pinned below
+	want := append([]string{"dashboard.css", "dashboard-live.css", "dashboard-sheet.css", "dashboard-layout.css", "dashboard-days.css", "v6.css", "faces", "fonts", "scripts.tsv"}, allScripts...) // dashboard-live.css: the live map's own rules (FIX-3041, #3050) // fonts: the typeface and its licence (CONSOLE-S1), pinned below
 	if fonts, err := os.ReadDir("assets/fonts"); err != nil || len(fonts) != 3 || fonts[0].Name() != "OFL.txt" || fonts[1].Name() != "schibsted-grotesk-latin-ext.woff2" || fonts[2].Name() != "schibsted-grotesk-latin.woff2" {
 		t.Errorf("assets/fonts = %v (%v)", fonts, err)
 	}
@@ -126,7 +126,9 @@ func TestD34EachPageLoadsOnlyTheScriptsItNeeds(t *testing.T) {
 		default:
 			seen["core only"]++
 		}
-		if strings.Contains(body, "data-utc-day") { // CONSOLE-LIVE-28: the History day line is written in the reader's zone, also on a day with no events
+		if strings.Contains(body, " data-loc=") && name == "overview" { // V6-1: the times of the rows of Home are written in the reader's zone
+			want = append(want, "/"+scriptTime)
+		} else if strings.Contains(body, "data-utc-day") { // CONSOLE-LIVE-28: the History day line is written in the reader's zone, also on a day with no events
 			want = append(want, "/"+scriptTime)
 		}
 		got := scriptSrcs(body)

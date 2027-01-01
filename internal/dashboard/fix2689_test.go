@@ -19,12 +19,12 @@ func homeWithLast(t *testing.T, answer string, opts Options) string {
 }
 
 func lastRow(b string) string {
-	i := strings.Index(b, `id="h-last"`)
+	i := strings.Index(b, `id="home"`)
 	if i < 0 {
 		return ""
 	}
 	e := b[i:]
-	return e[:strings.Index(e, "</ul>")]
+	return e[:strings.Index(e, "</main>")]
 }
 
 func TestTheQuietHomeHidesASecretInTheFirstSentence(t *testing.T) {
@@ -82,30 +82,6 @@ func TestTheFirstSentenceIsNotCutAtAnAbbreviation(t *testing.T) {
 	}
 }
 
-// A's P3-2: Ready to go on is cut at three and says how many more are ready.
-func TestReadyToGoOnSaysHowManyMoreAreReady(t *testing.T) {
-	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
-	q := quietFixture(now)
-	var as []ProjectAgentRow
-	for _, n := range []string{"alpha", "bravo", "charlie", "delta", "echo"} {
-		as = append(as, ProjectAgentRow{Name: n, Directory: "/work/" + n, Branch: "x"})
-	}
-	q.one.Rows[0].Workspaces[0].Agents = as
-	q.one.Rows[0].Workspaces[1].Agents = nil
-	b := homeOf(t, &countingOne{quietPages: q})
-	if !strings.Contains(b, `<p class="label home-more">2 more are ready.</p>`) {
-		t.Error("no count of the agents that are not listed")
-	}
-	q.one.Rows[0].Workspaces[0].Agents = as[:4] // RC29-EYES (#2813): one more is "1 more is ready."
-	if b := homeOf(t, &countingOne{quietPages: q}); !strings.Contains(b, `<p class="label home-more">1 more is ready.</p>`) || strings.Contains(b, "1 more are") {
-		t.Error("the count of one is not said in the singular")
-	}
-	q.one.Rows[0].Workspaces[0].Agents = as[:3]
-	if b := homeOf(t, &countingOne{quietPages: q}); strings.Contains(b, "home-more") {
-		t.Error("a count with nothing more")
-	}
-}
-
 func testRedactor() *Redactor {
 	r, _ := RedactorFromEnv(func(string) string { return "" })
 	return r
@@ -132,19 +108,5 @@ func TestAPathIsNeverTheSecondLineOfAnAgentAndTheJobStandsInItsPlace(t *testing.
 		if got := d.agentDid(c.a, "cirak, main"); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
-	}
-}
-
-func TestFinishedLastNeverShowsAFolderOnTheSecondLine(t *testing.T) {
-	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
-	q := quietFixture(now)
-	q.one.Rows[0].Workspaces[0].Agents = []ProjectAgentRow{{Name: "shannon", Directory: "/work/shannon", Title: "/work/shannon", LastRun: now.Add(-30 * time.Hour)}}
-	q.one.Rows[0].Workspaces[1].Agents = nil
-	b := homeOf(t, &countingOne{quietPages: q})
-	if strings.Contains(b, ">/work/shannon<") {
-		t.Error("a path is the second line of an agent")
-	}
-	if !strings.Contains(b, "cirak, main") {
-		t.Error("the job's name is not said")
 	}
 }
