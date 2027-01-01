@@ -360,7 +360,8 @@ func TestTheNewestTestDecidesWhetherTestsStayFailed(t *testing.T) {
 	}
 }
 
-// LIVE-NITS (#3100 item 6): a tool result that says no error marks its tool use as ended well, one that says nothing marks nothing.
+// LIVE-NITS (#3100 item 6), D252 (#3111): a tool result that says error marks its tool use as failed; one that says no error, or says nothing, as ended well (is_error is optional, and a
+// result without it is no error); a tool use with no result at all is neither.
 func TestTheRecordSaysWhichToolUseEndedWell(t *testing.T) {
 	tl := FromRecs([]Rec{{Kind: "turn_start", At: at(0)},
 		{Kind: "assistant_block", BlockType: "tool_use", Name: "Bash", Input: `{"command":"go test ./..."}`, ToolUseID: "a", At: at(1)},
@@ -368,12 +369,36 @@ func TestTheRecordSaysWhichToolUseEndedWell(t *testing.T) {
 		{Kind: "assistant_block", BlockType: "tool_use", Name: "Bash", Input: `{"command":"go test ./..."}`, ToolUseID: "b", At: at(3)},
 		{Kind: "tool_result", ToolUseID: "b", Outcome: "no_error", At: at(4)},
 		{Kind: "assistant_block", BlockType: "tool_use", Name: "Bash", Input: `{"command":"go test ./..."}`, ToolUseID: "c", At: at(5)},
-		{Kind: "tool_result", ToolUseID: "c", At: at(6)}})
+		{Kind: "tool_result", ToolUseID: "c", At: at(6)},
+		{Kind: "assistant_block", BlockType: "tool_use", Name: "Bash", Input: `{"command":"go test ./..."}`, ToolUseID: "d", At: at(7)}})
 	var got []string
 	for _, s := range tl.Steps[1:] {
 		got = append(got, fmt.Sprintf("%s/%v/%v", s.Kind, s.Failed, s.passed))
 	}
-	if strings.Join(got, " ") != "test/true/false test/false/true test/false/false" {
+	if strings.Join(got, " ") != "test/true/false test/false/true test/false/true test/false/false" {
 		t.Errorf("%v", got)
+	}
+	// and so a Bridge restart seeds what the live Board said: true sets the red, false and absent take it away, no result keeps it
+	red := func(outcomes ...string) bool {
+		recs := []Rec{{Kind: "turn_start", At: at(0)}}
+		for i, o := range outcomes {
+			id := fmt.Sprint("t", i)
+			recs = append(recs, Rec{Kind: "assistant_block", BlockType: "tool_use", Name: "Bash", Input: `{"command":"go test ./..."}`, ToolUseID: id, At: at(2 * i)})
+			if o != "none" {
+				recs = append(recs, Rec{Kind: "tool_result", ToolUseID: id, Outcome: o, At: at(2*i + 1)})
+			}
+		}
+		b := NewBoard()
+		b.Seed("k", FromRecs(recs))
+		s, _ := b.Snapshot("k")
+		return s.TestsFailed
+	}
+	for _, c := range []struct {
+		outcomes []string
+		want     bool
+	}{{[]string{"error"}, true}, {[]string{"error", "no_error"}, false}, {[]string{"error", ""}, false}, {[]string{"error", "none"}, true}, {[]string{"", "error"}, true}} {
+		if got := red(c.outcomes...); got != c.want {
+			t.Errorf("seeded from %q: red %v, want %v", c.outcomes, got, c.want)
+		}
 	}
 }

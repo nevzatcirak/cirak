@@ -68,7 +68,7 @@ type Snapshot struct {
 	End     *End      // the last end of a run that finished
 	Model   string    // short and readable; "" when the run's own records did not name one
 	// TestsFailed (LIVE-3, #3003 item 2) says tests failed and have not passed since, however many steps came after, in this run or an earlier one: a failed test makes it true, and only the
-	// newest test ending well makes it false again (LIVE-NITS, #3100 item 6), not its start.
+	// newest test ending well makes it false again (LIVE-NITS, #3100 item 6), not its start: a result that does not say is_error true (D252).
 	TestsFailed bool
 }
 
@@ -191,7 +191,7 @@ func (a *agent) fail(id string) {
 	}
 }
 
-// Pass marks the tool use id as ended well (its result said no error); when it is the newest test, tests have passed. An id it does not know changes nothing.
+// Pass marks the tool use id as ended well (its result did not say is_error true, D252); when it is the newest test, tests have passed. An id it does not know changes nothing.
 func (b *Board) Pass(key, id string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

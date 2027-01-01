@@ -1007,11 +1007,9 @@ func (r *run) stepLine(ev claudecode.Event) {
 		}
 	}
 	for _, tr := range ev.ToolResults {
-		switch {
-		case tr.IsError == nil: // the result says neither: nothing is known of how it ended
-		case *tr.IsError:
+		if tr.IsError != nil && *tr.IsError {
 			b.Fail(k, tr.ToolUseID)
-		default: // LIVE-NITS (#3100 item 6): it ended well, so a newest test that passed takes the red of the tests away
+		} else { // D252 (#3111): is_error is optional and a result without it is no error: it ended well, so the newest test's takes the red of the tests away
 			b.Pass(k, tr.ToolUseID)
 		}
 	}
