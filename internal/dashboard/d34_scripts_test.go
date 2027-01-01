@@ -111,6 +111,9 @@ func TestD34EachPageLoadsOnlyTheScriptsItNeeds(t *testing.T) {
 	for name, body := range goldenPages(t) {
 		want := []string{"/" + scriptTheme, "/" + scriptCore} // theme.js is blocking in the head, the scripts of the body follow
 		switch {
+		case strings.Contains(body, `class="hist-top"`): // LAYOUT-5: the History is days of rows and a few links: it has no script but the theme
+			want = []string{"/" + scriptTheme}
+			seen["core only"]++
 		case strings.Contains(body, `data-poll="list"`):
 			want = append(want, "/"+scriptList)
 			seen["list"]++

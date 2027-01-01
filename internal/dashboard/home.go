@@ -96,6 +96,7 @@ type homeRow struct {
 	NoJob           bool
 	State           string
 	Working         bool
+	Waiting         bool   // LAYOUT-5: a request of Chat or a permission of its run waits for the person: the row carries its own class and its mark is yellow
 	Work            string // only what is known today: empty until WORK-STATE is on main
 	When, WhenISO   string
 	rank            int
@@ -735,6 +736,7 @@ func homeTable(l i18n.Lang, m ProjectPagesModel, now time.Time, q homeQuery) (ro
 					r.Job, r.NoJob = l.T("home.table.nojob"), true
 				}
 				r.State = agentStateWord(l, a, ws, waits[agentKey(p.Name, ws.Name, a.Name)])
+				r.Waiting = waits[agentKey(p.Name, ws.Name, a.Name)] || a.Waiting
 				switch {
 				case a.Running:
 					r.Working, r.rank = true, 0

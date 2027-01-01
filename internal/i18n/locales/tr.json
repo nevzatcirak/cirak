@@ -1,8 +1,8 @@
 {
  "state.working": "Çalışıyor",
- "home.table.aria": "Tüm ajanlar",
+ "home.table.aria": "Ajanlar",
  "home.table.nojob": "Henüz bir iş yok",
- "home.table.all": "Tüm ajanlar",
+ "home.table.all": "Hepsi",
  "home.table.filter": "Projeler",
  "home.table.showall": "Tümünü göster ({0})",
  "menu.home": "Ana sayfa",
@@ -71,7 +71,6 @@
  "home.cleanup.project": "Sohbet {0} projesinin kaldırılmasını istiyor",
  "home.merge.see": "{0} göster",
  "home.working": "Şu an çalışanlar",
- "home.finishedToday": "Bugün bitenler",
  "home.finishedLast": "En son bitenler",
  "home.ready": "Devam etmeye hazır",
  "home.ready.more": {
@@ -317,7 +316,7 @@
  "history.off.h": "Gösterilecek geçmiş yok",
  "history.empty": "Bu gün hiçbir şey çalışmadı.",
  "history.note.outside": "O gün saklanan son {0} günün dışında; bu yüzden bugün gösteriliyor.",
- "history.off.notKept": "Bu Bridge geçmişi saklamıyor (workspace.state_dir gerekir). Bridge'in şu an bildikleri oturum listesinde.",
+ "history.off.notKept": "Geçmiş burada saklanmıyor (workspace.state_dir gerekir). Şu an bilinenler oturum listesinde.",
  "history.off.unread": "Geçmiş şu an okunamadı. Hiçbir şey değiştirilmedi.",
  "history.note.startedDay": "Geçmiş {0} tarihinde başladı. O günden önce hiçbir şey saklanmadı.",
  "history.note.startedTime": "Geçmiş bu gün, UTC {0} saatinde başladı. Ondan önce hiçbir şey saklanmadı.",
@@ -1009,5 +1008,8 @@
   "one": "{n} ajan çalışıyor",
   "other": "{n} ajan çalışıyor"
  },
- "proj.line.asleep": "Uyuyor, iş gelince açılır"
+ "proj.line.asleep": "Uyuyor, iş gelince açılır",
+ "agent.fact.tool": "Araç",
+ "agent.fact.model": "Model",
+ "agent.fact.machine": "Makine"
 }

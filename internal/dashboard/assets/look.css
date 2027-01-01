@@ -47,7 +47,7 @@ main h2, .agent-h, .home-h { border: 0; padding: 0; }
 .ht-state::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-inline-end: 8px; background: var(--input-border); }
 .ht-state.ht-working { color: var(--text); background: none; padding: 0; }
 .ht-state.ht-working::before { background: var(--primary); }
-.ht-row:has([data-wait]) .ht-state::before { background: var(--attention); }
+.ht-state.ht-waiting::before { background: var(--attention); }
 
 /* a project */
 .pj-sub { margin: 4px 0 0; }
@@ -110,3 +110,5 @@ p.label.pj-sub { margin: 6px 0 0; }
 @media (min-width: 62.5rem) { .settings-split .srow { min-height: 72px; align-content: center; row-gap: 2px; } .home > h1 { margin-bottom: 28px; } .home-grid { margin: 0; padding: 0; } }
 @media (max-width: 62.4375rem) { body { padding-bottom: 120px; } }
 .pj-sub + .ws { margin-top: 24px; }
+/* #3140: the keyboard ring of the transcript filter lies inside its pill, which clips an outside one */
+.tr-seg .tr-filter:focus-visible { outline-offset: -2px; }

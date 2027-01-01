@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -195,21 +194,6 @@ func fitGetPage(t *testing.T, path string) string {
 }
 
 // "Everything since the Bridge started" stands at the foot of History only when it has something (executions, repositories or agents); an empty fold was a heading with nothing under it.
-func TestFit8TheFootOfHistoryIsThereOnlyWhenItHasSomething(t *testing.T) {
-	get := func(src Source) string {
-		h := NewHandlerOptions(src, nil, Options{History: &fakeHistory{}})
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest("GET", "/history", nil))
-		return w.Body.String()
-	}
-	if b := get(&fakeSource{}); strings.Contains(b, "Everything since the Bridge started") {
-		t.Error("an empty Bridge has the fold at the foot of History")
-	}
-	if b := fitGetPage(t, "/history"); !strings.Contains(b, "Everything since the Bridge started") {
-		t.Error("a Bridge with executions lost the fold")
-	}
-}
-
 // "What Cirak checks" and "Decline" are one quiet line under the buttons, on Home and on the Changes tab: one wrapper holds both.
 func TestFit8WhatCirakChecksAndDeclineAreOneQuietLine(t *testing.T) {
 	for _, p := range []string{"/"} {

@@ -13,9 +13,14 @@
 .days-job { color: var(--text-muted); font-size: 0.9375rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .days-end { flex: none; display: flex; flex-direction: column; align-items: flex-end; white-space: nowrap; }
 .days-out { font-weight: 600; }
-.days-out.ob-waiting, .days-out.ob-failed { color: var(--attention); }
+/* how a run ended is a coloured word, never a block: the global .ob-* marks are not used here */
+.days-out { background: none; padding: 0; }
+.days-out.days-wait, .days-out.days-bad { color: var(--attention); }
+.days-out.days-on { color: var(--primary); }
 .days-took { color: var(--text-muted); font-size: 0.9375rem; }
-.days-older { margin: var(--space-5) 0; }
+.days-older { margin: var(--space-5) 0 var(--space-3); }
+.days-quiet { margin: var(--space-3) 0 var(--space-5); }
+.days-quiet a { color: var(--text-muted); text-decoration: none; }
 a.days-row:active { background: var(--surface-low); }
 @media (hover: hover) {
   a.days-row:hover { background: var(--surface-low); }

@@ -73,8 +73,7 @@ type histPage struct {
 	Frame            *agentFrame // AGENT-WIDE item 5 (D234): the agents by project at the left of a wide screen; nil: no frame
 	DayName, DayDate string
 	Min, Max, Value  string
-	Overview         *overviewView // CONSOLE-FIT-4: "Everything since the Bridge started", under today only
-	Off              string        // why there is no History to show ("" when there is)
+	Off              string // why there is no History to show ("" when there is)
 	Notes            []string
 	Days             []histDay  // LAYOUT-4: several days under each other, the newest first
 	Chips            []histChip // the project switch above the days
@@ -159,19 +158,6 @@ func (d *dash) historyHandler() http.Handler {
 					q += sep + "project=" + url.QueryEscape(v.Chips[i].Name)
 				}
 				v.Chips[i].Href = historyRoute + q
-			}
-		}
-		if _, none := d.src.(NullSource); !none && day.Equal(today) { // CONSOLE-FIT-4: what Home had below its blocks, closed, under today
-			if ov, err := d.buildOverview(ctx); err == nil {
-				for i := range ov.Repos {
-					ov.Repos[i].LastRel = relTimeISO(now, ov.Repos[i].LastISO)
-				}
-				for i := range ov.Agents {
-					ov.Agents[i].LastRel = relTimeISO(now, ov.Agents[i].LastISO)
-				}
-				if !ov.Hero.Empty && (ov.Hero.Running > 0 || ov.StateBar != nil && !ov.WindowEmpty || ov.Fleet != nil && !ov.FleetEmpty) || len(ov.Repos) > 0 || len(ov.Agents) > 0 { // CONSOLE-FIT-8: the foot only when it has something to say; CONSOLE-LIVE-28 item 5: not a heading over a bare "no executions"
-					v.Overview = &ov
-				}
 			}
 		}
 		var buf bytes.Buffer
@@ -330,18 +316,18 @@ func buildHistDays(lang i18n.Lang, entries []HistoryEntry, who map[string]histWh
 			if end.Before(now) {
 				stop = end
 			}
-			r.Outcome, r.Class = lang.T("history.out.running"), "ob-running"
+			r.Outcome, r.Class = lang.T("history.out.running"), "days-on"
 			if j.state == "waiting_for_permission" {
-				r.Outcome, r.Class = lang.T("history.out.waits"), "ob-waiting"
+				r.Outcome, r.Class = lang.T("history.out.waits"), "days-wait"
 			}
 		case "completed":
 			r.Outcome = lang.T("history.out.done")
 		case "failed":
-			r.Outcome, r.Class = lang.T("history.out.failed"), "ob-failed"
+			r.Outcome, r.Class = lang.T("history.out.failed"), "days-bad"
 		case "interrupted":
-			r.Outcome, r.Class = lang.T("history.out.stopped"), "ob-failed"
+			r.Outcome, r.Class = lang.T("history.out.stopped"), "days-bad"
 		default:
-			r.Outcome, r.Class = lang.T("history.out.unknown"), "ob-failed"
+			r.Outcome, r.Class = lang.T("history.out.unknown"), "days-bad"
 		}
 		r.Took = histTook(lang, stop.Sub(j.firstT))
 		days[idx].Rows = append(days[idx].Rows, r)
@@ -478,13 +464,11 @@ var histTemplate = template.Must(template.New("history").Funcs(langFuncs).Parse(
 {{range .Rows}}<li>{{if .Href}}<a class="days-row" href="{{.Href}}">{{else}}<div class="days-row">{{end}}{{if .FaceSrc}}<img class="face" src="{{.FaceSrc}}" alt="" width="44" height="44">{{else}}<span class="face face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<span class="days-text"><span class="days-name">{{.Name}}</span><span class="days-job">{{.Job}}</span></span><span class="days-end"><span class="days-out {{.Class}}">{{.Outcome}}</span><span class="days-took">{{.Took}}</span></span>{{if .Href}}</a>{{else}}</div>{{end}}</li>
 {{end}}</ul></section>
 {{end}}{{else}}<p>{{t .Lang "history.empty"}}</p>
-{{end}}<p class="days-older">{{with .Older}}<a class="btn" href="{{.}}">{{t $.Lang "history.older"}}</a> {{end}}<a class="btn" href="/sessions">{{t .Lang "history.everything"}}</a></p>
+{{end}}{{with .Older}}<p class="days-older"><a class="btn" href="{{.}}">{{t $.Lang "history.older"}}</a></p>{{end}}<p class="days-quiet"><a href="/sessions">{{t .Lang "history.everything"}}</a></p>
 <details class="hist-pick"><summary>{{t .Lang "history.another"}}</summary><form method="get" action="/history"><label for="hday">{{t .Lang "history.day"}}</label> <input id="hday" class="input" type="date" name="day" value="{{.Value}}" min="{{.Min}}" max="{{.Max}}"> <button class="btn" type="submit">{{t .Lang "history.show"}}</button></form></details>{{end}}
 </section>
-{{with .Overview}}<details class="rest" id="since"{{with $.ContentEN}} lang="{{.}}"{{end}}><summary>Everything since the Bridge started</summary>{{template "overviewBody" .}}</details>
-{{end}}</main>` + frameClose + `
-{{if .Overview}}<script src="/dashboard.js"></script>
-{{end}}</body>
+</main>` + frameClose + `
+</body>
 </html>
 `))
 

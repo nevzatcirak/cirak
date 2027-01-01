@@ -78,7 +78,8 @@ func TestTheAgentPageStandsBesideTheListOfAgentsByProject(t *testing.T) {
 	if n := strings.Count(nav, `<a href="/projects/login-keycloak/`); n != 13 || !strings.Contains(nav, `aria-current="page"`) {
 		t.Errorf("the list holds %d agents of the project, want 12 and the open one", n)
 	}
-	wantAll(t, "the line under the name", b, `<p class="agent-in">Project <a href="/projects/login-keycloak">login-keycloak</a> · Workspace <a href="/projects/login-keycloak#ws-main">main</a></p>`)
+	wantAll(t, "the facts", b, `<dt>Project</dt><dd>login-keycloak</dd>`, `<dt>Workspace</dt><dd>main</dd>`) // LAYOUT-5: no line under the name
+	wantNone(t, "the line under the name", b, `class="agent-in"`)
 }
 
 func TestTheJobIsTheFirstRequestWithItsDayAndTime(t *testing.T) {
@@ -175,7 +176,7 @@ func TestThePhoneKeepsTheOrderOfGAgent(t *testing.T) {
 	pm.Rows[0].Workspaces[0].Agents[0].Work = &AgentWork{Files: 1}
 	ws := &fakeWorkspaces{model: WorkspacesModel{ActionsOn: true, Rows: []WorkspaceRow{{ID: fit2WS, Name: "login-keycloak", Record: "running", Daemon: "running", DaemonKnown: true, SessionsKnown: true}}}}
 	b := fit2Get(t, fit2Source(wideModel()), pm, Options{Workspaces: ws}, "/projects/login-keycloak/main/kindi")
-	order := []string{`<header class="agent-head">`, `<footer class="agent-acts">`, `<ul class="srows agent-facts">`, `agent-work--phone`, `Its job, from Chat`, `What it said last`, `class="arun"`, `Why Kindi?`, `<aside class="agent-aside"`, `agent-work--wide`, `<dl class="agent-dl">`} // LAYOUT-3 (#3119): the actions stand in the head, at the right of the title, not at the end
+	order := []string{`<header class="agent-head">`, `<footer class="agent-acts">`, `agent-work--phone`, `Its job, from Chat`, `What it said last`, `class="arun"`, `Why Kindi?`, `<aside class="agent-aside"`, `agent-work--wide`, `<dl class="agent-dl">`} // LAYOUT-3 (#3119): the actions stand in the head, at the right of the title, not at the end
 	last := -1
 	for _, o := range order {
 		i := strings.Index(b, o)
@@ -202,7 +203,7 @@ func TestTheWideAgentPageSpeaksTurkish(t *testing.T) {
 	h := NewHandlerOptions(fit2Source(wideModel()), nil, Options{Projects: fakeProjectPages{m: pm}, Now: func() time.Time { return v2Now }})
 	b := turkishGet(t, h, "/projects/login-keycloak/main/kindi")
 	wantAll(t, "the Turkish page", b, `aria-label="Ajanlar"`, "Çalışıyor, 14 dk", "Henüz işi yok", "Bitmeden durduruldu.", "Nasıl bittiği kayıtlı değil.",
-		"<dt>Durum</dt>", "<dt>Dal</dt>", "<dt>Maliyet</dt>", "bu iş için $3.10", `aria-label="Kindi hakkında"`, "Ne yaptı", "Proje <a", "Çalışma alanı <a")
+		"<dt>Durum</dt>", "<dt>Dal</dt>", "<dt>Maliyet</dt>", "bu iş için $3.10", `aria-label="Kindi hakkında"`, "Ne yaptı", "<dt>Proje</dt>", "<dt>Çalışma alanı</dt>", "<dt>Araç</dt>")
 	wantNone(t, "the Turkish page", b, ">Agents<", `"Agents"`, "Working, ", "No job yet", "It was stopped", "is not recorded", "<dt>State</dt>", "<dt>Branch</dt>", "<dt>Worked</dt>", "<dt>Cost</dt>", "for this job", "About Kindi")
 }
 

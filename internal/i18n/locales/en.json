@@ -1,8 +1,8 @@
 {
  "state.working": "Working",
- "home.table.aria": "Every agent",
+ "home.table.aria": "Agents",
  "home.table.nojob": "No job yet",
- "home.table.all": "All agents",
+ "home.table.all": "All",
  "home.table.filter": "Projects",
  "home.table.showall": "Show all {0}",
  "menu.home": "Home",
@@ -71,7 +71,6 @@
  "home.cleanup.project": "Chat asks to remove the project {0}",
  "home.merge.see": "See {0}",
  "home.working": "Working now",
- "home.finishedToday": "Finished today",
  "home.finishedLast": "Finished last",
  "home.ready": "Ready to go on",
  "home.ready.more": {
@@ -317,7 +316,7 @@
  "history.off.h": "No History to show",
  "history.empty": "Nothing ran on this day.",
  "history.note.outside": "That day is outside the last {0} days that are kept, so today is shown.",
- "history.off.notKept": "The History is not kept on this Bridge (it needs workspace.state_dir). The list of sessions has what the Bridge knows now.",
+ "history.off.notKept": "The History is not kept here (it needs workspace.state_dir). The list of sessions has what is known now.",
  "history.off.unread": "The History could not be read just now. Nothing was changed.",
  "history.note.startedDay": "The History was started on {0}. Nothing was kept before that day.",
  "history.note.startedTime": "The History was started on this day, at {0} UTC. Nothing was kept before that.",
@@ -1009,5 +1008,8 @@
   "one": "{n} agent works",
   "other": "{n} agents work"
  },
- "proj.line.asleep": "Asleep, wakes when there is work"
+ "proj.line.asleep": "Asleep, wakes when there is work",
+ "agent.fact.tool": "Tool",
+ "agent.fact.model": "Model",
+ "agent.fact.machine": "Machine"
 }

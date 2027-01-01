@@ -169,39 +169,6 @@ func TestEveryLinkOfTheRenderedPagesIsServedThroughTheGate(t *testing.T) {
 // The Overview is navigable (D68): the repository name, each state chip, the hero figure and the state-bar legend are links, and
 // every one of them is a plain GET link that the gate serves.
 // CONSOLE-FIT-4: the Overview body is on History now (it was Home).
-func TestTheOverviewLinksEveryNumberAndName(t *testing.T) {
-	g := realGate(t)
-	code, body := get(t, g, "/history")
-	if code != 200 {
-		t.Fatalf("/: %d", code)
-	}
-	have := map[string]bool{}
-	for _, l := range links(body) {
-		have[l] = true
-	}
-	for _, want := range []string{
-		"/sessions?state=running",                // the hero figure and the legend item "running"
-		"/sessions?state=waiting_for_permission", // the legend item "waiting"
-		"/executions",                            // completed and failed are execution outcomes, not session states
-	} {
-		if !have[want] {
-			t.Errorf("the Overview has no link to %s; links: %v", want, links(body))
-		}
-	}
-	repos := 0
-	for l := range have {
-		if strings.HasPrefix(l, "/sessions?repo=") {
-			repos++
-			if c, b := get(t, g, l); c != 200 || !strings.Contains(b, "Clear filter") {
-				t.Errorf("%s: %d, no filter banner", l, c)
-			}
-		}
-	}
-	if repos < 2 {
-		t.Errorf("the Overview links %d repository filters (want one per repository, plus one per state chip)", repos)
-	}
-}
-
 // A repository link shows exactly that repository's sessions, the state link narrows it, and the page says it is filtered.
 func TestTheRepositoryAndStateLinksFilterTheSessionsPage(t *testing.T) {
 	g := realGate(t)

@@ -133,6 +133,8 @@ type projAgentView struct {
 	Href string
 	// Right (CONSOLE-FIT-4, 7) is the one word at the right of the row: "Working" for an agent that works, "Merge" when a request of its waits for the person, "Done" when it last ran today, else "Idle". Ask: that request waits (the row is yellow and opens the Changes tab).
 	Right string
+	// Waits (LAYOUT-5) says a request of Chat or a permission of the agent's run waits for the person: its row carries arow--wait and its mark is yellow.
+	Waits bool
 	Ask   bool
 }
 
@@ -206,6 +208,7 @@ func projectWorkspaceViews(l i18n.Lang, rows []ProjectWorkspaceRow, archiveOn bo
 			}
 			av.lastRun, av.ownDir, av.isRunning, av.work = a.LastRun, a.Directory != "/work", a.Running, a.Work
 			av.State = "Idle"
+			av.Waits = a.Waiting
 			if a.Running {
 				av.Running, av.State = "running", "Running"
 			}

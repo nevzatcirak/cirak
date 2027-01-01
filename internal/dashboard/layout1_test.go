@@ -1,11 +1,13 @@
 package dashboard
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nevzatcirak/cirak/internal/i18n"
 )
@@ -369,5 +371,29 @@ func TestTheDaysAndProjectsRulesKeepDatesWholeAndHoverOnlyWhereThereIsAMouse(t *
 	}
 	if strings.Count(css, ":hover") != strings.Count(css, "@media (hover: hover)")*1 && strings.Count(css, ":hover") != 2 {
 		t.Error("hover rules are not all inside the media query")
+	}
+}
+
+// LAYOUT-5 (#3145, D254 point 2): when the map is shown Home has no "who works now" beside the needs (the map and the rows below say it); a page with no map keeps no such list either; the heading over the rows is Agents and the first switch All.
+func TestWhenTheMapIsShownHomeHasNoWhoWorksNowAndTheRowsAreHeadedAgents(t *testing.T) {
+	b := fitGet(fitHandler(), "/")
+	rows := hlHandler(hlModel())
+	for _, gone := range []string{`id="h-working"`, `class="home-side"`, "home--two"} {
+		if strings.Contains(b, gone) {
+			t.Errorf("Home still carries %q", gone)
+		}
+	}
+	if !strings.Contains(rows, `<h2 id="h-table" class="home-h">Agents</h2>`) || !strings.Contains(rows, `>All</a>`) {
+		t.Error("the rows are not headed Agents, or the first switch is not All")
+	}
+	m := hlModel()
+	h := NewHandlerOptions(&fakeSource{}, nil, Options{Now: func() time.Time { return hlNow }, Projects: quietPages{list: m, one: m}})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(langHeader, "tr")
+	req.Header.Set(operatorHeader, "ada")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if r := w.Body.String(); !strings.Contains(r, `>Ajanlar</h2>`) || !strings.Contains(r, `>Hepsi</a>`) {
+		t.Error("the Turkish rows are not headed Ajanlar with Hepsi first")
 	}
 }

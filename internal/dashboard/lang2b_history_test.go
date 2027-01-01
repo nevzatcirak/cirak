@@ -24,7 +24,7 @@ func histGetLang(t *testing.T, h HistorySource, rows []Session, path, lang strin
 }
 
 func TestHistoryInTurkishSaysItsStatesAndItsNotes(t *testing.T) {
-	if b := histGetLang(t, nil, histRows, "/history", "tr"); !strings.Contains(b, "Gösterilecek geçmiş yok") || !strings.Contains(b, "Bu Bridge geçmişi saklamıyor") {
+	if b := histGetLang(t, nil, histRows, "/history", "tr"); !strings.Contains(b, "Gösterilecek geçmiş yok") || !strings.Contains(b, "Geçmiş burada saklanmıyor") {
 		t.Error("the History that is not kept")
 	}
 	b := histGetLang(t, &fakeHistory{read: HistoryRead{Since: time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)}}, histRows, "/history", "tr")
@@ -46,7 +46,7 @@ func TestHistoryInTurkishSaysItsStatesAndItsNotes(t *testing.T) {
 func TestHistoryInTurkishAsDrawn(t *testing.T) {
 	b := histGetLang(t, &fakeHistory{read: multiDay()}, histRows, "/history", "tr")
 	for _, want := range []string{`<h1 id="h-main">Geçmiş</h1>`, `<h2 class="days-h">Bugün</h2>`, `<h2 class="days-h">Dün</h2>`, `<h2 class="days-h">26 Aralık Cumartesi</h2>`, `<span class="days-out ">bitti</span><span class="days-took">1 sa</span>`,
-		`<span class="days-out ob-failed">hata</span><span class="days-took">10 dk</span>`, `>Daha eski</a>`} {
+		`<span class="days-out days-bad">hata</span><span class="days-took">10 dk</span>`, `>Daha eski</a>`} {
 		if !strings.Contains(b, want) {
 			t.Errorf("the Turkish History lacks %q", want)
 		}

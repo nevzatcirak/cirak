@@ -81,7 +81,7 @@ func TestHistoryListsSeveralDaysUnderEachOtherWithAnOutcomeAndADuration(t *testi
 		last = i
 	}
 	for _, want := range []string{`<a class="days-row" href="/session/opencode/ses_a">`, `<span class="days-name">Kindi</span><span class="days-job">Testing sign-in</span>`, `<span class="days-out ">done</span><span class="days-took">1 h</span>`,
-		`<span class="days-out ob-failed">failed</span><span class="days-took">10 min</span>`, `<span class="days-job">Yesterday job</span>`, `<span class="days-took">42 min</span>`, `<span class="days-took">1 h 5 min</span>`, `href="/sessions"`, `rel="stylesheet" href="/dashboard-days.css"`} {
+		`<span class="days-out days-bad">failed</span><span class="days-took">10 min</span>`, `<span class="days-job">Yesterday job</span>`, `<span class="days-took">42 min</span>`, `<span class="days-took">1 h 5 min</span>`, `href="/sessions"`, `rel="stylesheet" href="/dashboard-days.css"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -188,7 +188,7 @@ func TestS5HistoryIsHonestAboutDaysBeforeItBeganGapsAndLinesItCouldNotRead(t *te
 
 func TestS5WithoutAStoreOrWithAFailingOneThePageSaysSoAndNothingIsInvented(t *testing.T) {
 	code, body := histGet(t, nil, histRows, "/history")
-	if code != 200 || !strings.Contains(body, "The History is not kept on this Bridge") || strings.Contains(body, "hlane") {
+	if code != 200 || !strings.Contains(body, "The History is not kept here") || strings.Contains(body, "hlane") {
 		t.Errorf("no store: %d", code)
 	}
 	code, body = histGet(t, &fakeHistory{err: errors.New("disk /var/secret/x")}, histRows, "/history")

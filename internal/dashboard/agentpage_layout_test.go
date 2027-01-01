@@ -21,8 +21,7 @@ func TestTheAgentPageIsGAgent(t *testing.T) {
 	wantAll(t, "the agent's page", b,
 		`<p class="back"><a href="/projects/login-keycloak">login-keycloak</a></p>`,
 		`<h1 id="h-main">Kindi</h1><p class="agent-kind" lang="en">Security</p>`,
-		`<span class="sname">Project</span><span class="sval"><a href="/projects/login-keycloak">login-keycloak</a></span>`,
-		`<span class="sname">Workspace</span><span class="sval">main</span>`,
+		`<dt>Project</dt><dd>login-keycloak</dd>`, `<dt>Workspace</dt><dd>main</dd>`, // LAYOUT-5: rows of the facts, no two rows under the name on a phone
 		`<p class="label">Its job, from Chat, <time datetime="`, // AGENT-WIDE item 2: with the day and time of the first request
 		`<h2 class="agent-h">What it said last</h2><p>Sign-in works. A second person is refused, as it should be.</p>`,
 		`<summary><span class="sname">What it did, 11 steps</span></summary>`,
