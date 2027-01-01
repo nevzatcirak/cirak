@@ -41,7 +41,6 @@ func waitSettings(t *testing.T, env ...string) (tries, step string) {
 }
 
 func TestHostScriptWaitsFortyTimesHalfASecondUnlessToldOtherwiseAndRefusesValuesThatAreNotNumbers(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		env        []string
 		tries, stp string
@@ -71,7 +70,6 @@ func TestHostScriptWaitsFortyTimesHalfASecondUnlessToldOtherwiseAndRefusesValues
 }
 
 func TestHostScriptThatFindsNoDaemonEndsInSecondsWhenTheWaitIsShort(t *testing.T) {
-	t.Parallel()
 	h := newHostWorld(t)
 	h.setenv("STUB_DAEMON_NO_START=1")
 	start := time.Now()

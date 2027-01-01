@@ -541,6 +541,12 @@ func TestPostReadChecksDoNotJoinEarlierCalls(t *testing.T) {
 			// V6 (EvalSymlinks #2, Stat #2), native reads, V7, cwd.
 			g := blockFS(t, func(op, path string, nth int32) bool {
 				if op == "stat" && path == "/" && nth == 2 && injected.CompareAndSwap(false, true) {
+					// CI-TIME (#3079): the stale call must be a call of its own. A bounded call of the same key that is still in flight (the manager's own checks run in the background) would be JOINED
+					// by it: its hook would never run, `staleEntered` would never close, and Get would wait out fsTimeout (the red -race run 53102599862, attempt 1: 2.05 s, UNKNOWN_OUTCOME).
+					// This very Stat is the one call in flight that is allowed.
+					for deadline := time.Now().Add(fsTimeout / 2); fsInFlight() > 1 && time.Now().Before(deadline); {
+						time.Sleep(time.Millisecond)
+					}
 					go evalSymlinks(context.Background(), "/") // stale: started before the reads
 					<-staleEntered
 					return false
