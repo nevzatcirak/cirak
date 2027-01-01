@@ -20,6 +20,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -78,6 +80,10 @@ type WorkspaceRecord struct {
 	Seed   string
 	Layout int
 	Agents []string
+	// HOME-WORDS (#2884, D237 (3), D245 item 8): per agent of the workspace, the first request a person gave it (the first line, at most 200 characters, written ONCE by the Bridge:
+	// RecordFirstRequest) and its short job (at most 18 characters: SetShortJob). Nil: none, which is every earlier file. A Put keeps them.
+	FirstRequests map[string]string
+	ShortJobs     map[string]string
 }
 
 // WorkspaceLimits are the four container limits of a workspace record: memory in MiB, whole CPUs, processes and disk in GiB. The bounds are the templates' (8 CPUs, 32 GiB, 4096
@@ -141,6 +147,9 @@ type workspaceEntry struct {
 	Seed   string   `json:"seed,omitempty"`
 	Layout int      `json:"layout,omitempty"`
 	Agents []string `json:"agents,omitempty"`
+	// HOME-WORDS: written only when an agent has one, so every earlier record is byte-identical to before
+	FirstRequests map[string]string `json:"first_requests,omitempty"`
+	ShortJobs     map[string]string `json:"short_jobs,omitempty"`
 }
 
 type workspacesFile struct {
@@ -196,6 +205,12 @@ func validWorkspaceRecord(r WorkspaceRecord) error {
 	if err := validLimits(r.Limits); err != nil {
 		return err
 	}
+	if err := validAgentTexts(r.FirstRequests, maxFirstRequestRunes); err != nil {
+		return errors.New("first_requests: " + err.Error())
+	}
+	if err := validAgentTexts(r.ShortJobs, maxShortJobRunes); err != nil {
+		return errors.New("short_jobs: " + err.Error())
+	}
 	if err := validChoice(r.Chosen); err != nil {
 		return err
 	}
@@ -222,6 +237,38 @@ func validProfileState(r WorkspaceRecord) error {
 	for i, n := range r.ProfileFiles {
 		if !wsProfileFilePat.MatchString(n) || (i > 0 && r.ProfileFiles[i-1] >= n) {
 			return errors.New("bad profile file list")
+		}
+	}
+	return nil
+}
+
+// The bounds of the texts a record keeps per agent (HOME-WORDS): the first request is the first line, cut at a word at 200 characters; the short job is 18.
+const (
+	maxFirstRequestRunes = 200
+	maxShortJobRunes     = 18
+)
+
+// validAgentText accepts one line of valid UTF-8 text with no control character, from 1 to max characters.
+func validAgentText(t string, max int) bool {
+	if t == "" || !utf8.ValidString(t) || utf8.RuneCountInString(t) > max {
+		return false
+	}
+	for _, r := range t {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) { // format characters (bidi controls, zero-width, BOM) could reorder or hide what a row says
+			return false
+		}
+	}
+	return true
+}
+
+// validAgentTexts accepts no texts, or at most maxSeedAgents agents of the name's shape, each with one valid line of at most max characters.
+func validAgentTexts(m map[string]string, max int) error {
+	if len(m) > maxSeedAgents {
+		return errors.New("too many agents")
+	}
+	for a, t := range m {
+		if !wsNamePattern.MatchString(a) || !validAgentText(t, max) {
+			return errors.New("bad entry")
 		}
 	}
 	return nil
@@ -313,6 +360,89 @@ func (s *Store) SetWorkspaceSeed(ctx context.Context, id, seed string, layout in
 	})
 }
 
+// RecordFirstRequest keeps the first request a person gave an agent of a workspace: written ONCE, so a second call for the same agent changes nothing and reports false. The text is
+// one line (the caller cuts it); a text of another shape, an agent name of another shape, an unknown record or one more agent than the bound is refused and nothing is written.
+func (s *Store) RecordFirstRequest(ctx context.Context, id, agent, text string) (bool, error) {
+	return s.setAgentText(ctx, id, agent, text, maxFirstRequestRunes, false, func(r *WorkspaceRecord) *map[string]string { return &r.FirstRequests })
+}
+
+// SetShortJob keeps the short job of an agent (at most 18 characters, one line), replacing an earlier one (D245 item 8; the tool argument that gives it is LIVE-1's).
+func (s *Store) SetShortJob(ctx context.Context, id, agent, text string) error {
+	_, err := s.setAgentText(ctx, id, agent, text, maxShortJobRunes, true, func(r *WorkspaceRecord) *map[string]string { return &r.ShortJobs })
+	return err
+}
+
+func (s *Store) setAgentText(ctx context.Context, id, agent, text string, max int, replace bool, field func(*WorkspaceRecord) *map[string]string) (bool, error) {
+	if !wsIDPattern.MatchString(id) {
+		return false, fail(KindInvalidID, "not a workspace ID", nil)
+	}
+	if !wsNamePattern.MatchString(agent) || !validAgentText(text, max) {
+		return false, fail(KindInvalidID, "not an agent name and one short line of text", nil)
+	}
+	written := false
+	err := s.changeWorkspaces(ctx, func(recs map[string]WorkspaceRecord) (bool, error) {
+		r, ok := recs[id]
+		if !ok {
+			return false, fail(KindInvalidID, "no such workspace record", nil)
+		}
+		if r.State == "deleted" { // nothing is written into a removed workspace's record, however late the prompt
+			return false, nil
+		}
+		m := field(&r)
+		old, has := (*m)[agent]
+		if has && (!replace || old == text) {
+			return false, nil
+		}
+		if !has && len(*m) >= maxSeedAgents {
+			return false, fail(KindLimit, "too many agents with a text in one workspace", nil)
+		}
+		n := make(map[string]string, len(*m)+1)
+		for k, v := range *m {
+			n[k] = v
+		}
+		n[agent] = text
+		*m = n
+		recs[id] = r
+		written = true
+		return true, nil
+	})
+	return written && err == nil, err
+}
+
+// ForgetAgent removes what the record keeps of one agent: its first request and its short job (HOME-WORDS: the record goes when the agent is deleted, and stays with an archive). An agent with
+// neither, and a record that is not there, change nothing and are no error.
+func (s *Store) ForgetAgent(ctx context.Context, id, agent string) error {
+	if !wsIDPattern.MatchString(id) || !wsNamePattern.MatchString(agent) {
+		return fail(KindInvalidID, "not a workspace ID and an agent name", nil)
+	}
+	return s.changeWorkspaces(ctx, func(recs map[string]WorkspaceRecord) (bool, error) {
+		r, ok := recs[id]
+		if !ok {
+			return false, nil
+		}
+		_, a := r.FirstRequests[agent]
+		_, b := r.ShortJobs[agent]
+		if !a && !b {
+			return false, nil
+		}
+		drop := func(m map[string]string) map[string]string {
+			n := make(map[string]string, len(m))
+			for k, v := range m {
+				if k != agent {
+					n[k] = v
+				}
+			}
+			if len(n) == 0 {
+				return nil
+			}
+			return n
+		}
+		r.FirstRequests, r.ShortJobs = drop(r.FirstRequests), drop(r.ShortJobs)
+		recs[id] = r
+		return true, nil
+	})
+}
+
 // validOptionSet accepts a sorted list of distinct canonical option names within the bounds.
 func validOptionSet(opts []string) error {
 	if len(opts) > maxWorkspaceOptions {
@@ -392,6 +522,11 @@ func (s *Store) PutWorkspace(ctx context.Context, r WorkspaceRecord) error {
 		old, ok := recs[r.ID]
 		if !ok && len(recs) >= MaxWorkspaceRecords {
 			return false, fail(KindLimit, "workspaces.json is at its record bound", nil)
+		}
+		if r.State == "deleted" { // what a person typed does not outlive the workspace: the tombstone keeps no first request and no short job (an archive row keeps its own facts)
+			r.FirstRequests, r.ShortJobs = nil, nil
+		} else if r.FirstRequests == nil && r.ShortJobs == nil { // the first requests and short jobs are the Bridge's own writes (RecordFirstRequest, SetShortJob): a Put keeps them
+			r.FirstRequests, r.ShortJobs = old.FirstRequests, old.ShortJobs
 		}
 		if r.Seed == "" { // the seed state is SetWorkspaceSeed's: a Put keeps it
 			r.Seed, r.Layout, r.Agents = old.Seed, old.Layout, old.Agents
@@ -593,7 +728,7 @@ func decodeWorkspaces(data []byte, recs map[string]WorkspaceRecord) error {
 		r := WorkspaceRecord{ID: e.ID, Template: e.Template, Root: e.Root, Worker: e.Worker, State: e.State, CreatedAt: c, UpdatedAt: u, Receipt: e.Receipt,
 			TemplateVersion: e.TemplateVersion, Options: e.Options, AsksAgain: e.AsksAgain, Profile: e.Profile, ProfileVersion: e.ProfileVersion, ProfileFiles: e.ProfileFiles,
 			Project: e.Project, ProjectRemote: e.ProjectRemote, RootDev: e.RootDev, RootIno: e.RootIno, ProjectWorkspace: e.ProjectWorkspace, Owner: e.Owner, Machine: e.Machine,
-			Seed: e.Seed, Layout: e.Layout, Agents: e.Agents}
+			Seed: e.Seed, Layout: e.Layout, Agents: e.Agents, FirstRequests: e.FirstRequests, ShortJobs: e.ShortJobs}
 		if e.Limits != nil {
 			r.Limits = *e.Limits
 			if r.Limits == (WorkspaceLimits{}) { // an object of zeros is not "none": the writer never makes one
@@ -625,7 +760,8 @@ func (s *Store) writeWorkspacesLocked(recs map[string]WorkspaceRecord) error {
 			CreatedAt: r.CreatedAt.UTC().Format(timeLayout), UpdatedAt: r.UpdatedAt.UTC().Format(timeLayout), Receipt: r.Receipt,
 			TemplateVersion: r.TemplateVersion, Options: r.Options, AsksAgain: r.AsksAgain, Profile: r.Profile, ProfileVersion: r.ProfileVersion, ProfileFiles: r.ProfileFiles,
 			Project: r.Project, ProjectRemote: r.ProjectRemote, RootDev: r.RootDev, RootIno: r.RootIno, ProjectWorkspace: r.ProjectWorkspace,
-			Owner: owner.Stored(r.Owner), Machine: owner.StoredMachine(r.Machine), Seed: r.Seed, Layout: r.Layout, Agents: r.Agents})
+			Owner: owner.Stored(r.Owner), Machine: owner.StoredMachine(r.Machine), Seed: r.Seed, Layout: r.Layout, Agents: r.Agents,
+			FirstRequests: r.FirstRequests, ShortJobs: r.ShortJobs})
 		if r.Limits != (WorkspaceLimits{}) {
 			l := r.Limits
 			out.Workspaces[len(out.Workspaces)-1].Limits = &l

@@ -80,6 +80,9 @@ type Server struct {
 	// ClaudeActiveWindow is how recently a terminal-run Claude session's transcript must have changed for the session to read `active` (task #1237). Zero is the
 	// liveness default (120 s, liveness.no_progress_s).
 	ClaudeActiveWindow time.Duration
+	// FirstRequests (HOME-WORDS, #2884, D237 (3)) keeps the first request a person gave an agent: send_prompt hands it the prompt as typed and the session's directory once a Claude session accepted
+	// the prompt. Nil: nothing is kept. The sink decides which agent the directory is, and writes once.
+	FirstRequests FirstRequestSink
 	// Create enables the create_session tool (ADR-022 S4). Nil leaves it unregistered.
 	Create *CreateConfig
 	// Archive enables archive_session, unarchive_session and close_session (ADR-022 S6, ADR-025).

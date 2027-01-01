@@ -41,7 +41,7 @@ func TestTheTableListsEveryAgentWorkingFirstThenWhatSleepsThenByTheLastChange(t 
 	for _, r := range rows {
 		names = append(names, r.Name+"/"+r.State)
 	}
-	if got := strings.Join(names, " "); got != "Kindi/Working Sinan/Asleep Hopper/Idle" || total != 3 || more != "" {
+	if got := strings.Join(names, " "); got != "Kindi/Working Sinan/Stopped Hopper/Finished" || total != 3 || more != "" {
 		t.Errorf("rows %q total %d more %q", got, total, more)
 	}
 	if len(filters) != 3 || filters[0].Text != "All agents" || !filters[0].Current || filters[1].Text != "portal" || filters[2].Text != "shop" || filters[2].Href != "/?project=shop" {
