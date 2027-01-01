@@ -309,8 +309,9 @@ jobs:
           cd "$TRIAL/way"
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
           sum() { docker cp "$(c ps -q "$1")":"$2" - | tar -xO | sha256sum; }
-          # the configuration changes by ONE line on an upgrade (workspace.apps_dir follows the parts of the new release): everything else of it must be what it was
-          cfg() { docker cp "$(c ps -q cirak)":/etc/cirak/config.json - | tar -xO | grep -v '"apps_dir"' | sha256sum; }
+          # the configuration changes by TWO lines on an upgrade, and both are the parts of the new release: workspace.apps_dir, and harness.claude.command (`<parts>/bin/claude`, TRIAL-FIX-6: the
+          # command lives in the parts, so `container-init --set-apps-dir` moves it with them). Everything else of it must be what it was (TRIAL-FIX-8: the trial had compared the command line too)
+          cfg() { docker cp "$(c ps -q cirak)":/etc/cirak/config.json - | tar -xO | grep -v -e '"apps_dir"' -e '"command": ".*/apps.*/bin/claude"' | sha256sum; }
           before="$(sum cirak /etc/cirak-token/token)$(cfg)$(sum cirak-console /var/lib/cirak-console/password/password.json 2>/dev/null || true)"
           apps_before="$(grep '^CIRAK_APPS=' .env)"
           docker build -f "$TRIAL/Containerfile.trial" --build-arg "RUNTIME_IMAGE=$RUNTIME_IMAGE" --build-arg CIRAK_VERSION=v0.0.2 -t cirak-trial:two "$TRIAL/ctx"
@@ -330,6 +331,7 @@ jobs:
           grep -q '^CIRAK_APPS=.*/apps-v' .env
           [ "$(grep '^CIRAK_APPS=' .env)" != "$apps_before" ]
           docker cp "$(c ps -q cirak)":/etc/cirak/config.json - | tar -xO | grep -q '"apps_dir": ".*/apps-v'
+          docker cp "$(c ps -q cirak)":/etc/cirak/config.json - | tar -xO | grep -q '"command": ".*/apps-v.*/bin/claude"' # and the adapter's command followed them
           # the container says what an upgrade is instead of replacing its binary
           if c exec -T cirak cirak upgrade > "$TRIAL/upgrade.out" 2>&1; then echo "cirak upgrade inside the container exited 0" >&2; exit 1; fi
           grep -qi 'image' "$TRIAL/upgrade.out"
@@ -364,7 +366,8 @@ jobs:
           echo "== the stages file =="
           cat "$TRIAL/stages"
           # a stage that wrote no line at all is named (a step that never ran, or was cut by the runner), so that "not every stage ran" says which
-          for n in 1 2 3 4 5 6 7 8 9; do grep -q "^$n " "$TRIAL/stages" || echo "stage $n wrote no line" >&2; done
+          # (the loop variable is st: n is the count of commands by hand, read above and printed below; TRIAL-FIX-8: the loop had used n and the count said 9)
+          for st in 1 2 3 4 5 6 7 8 9; do grep -q "^$st " "$TRIAL/stages" || echo "stage $st wrote no line" >&2; done
           echo "== stages that are ok: $(grep -c ': ok' "$TRIAL/stages") of 9; blocked: $(grep -c 'BLOCKED' "$TRIAL/stages"); commands by hand: $n to install, $u to upgrade =="
           {
             echo "### First install trial"
