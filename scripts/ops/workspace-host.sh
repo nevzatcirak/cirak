@@ -38,6 +38,11 @@ API_WANT=${API_WANT:-1.44}               # the version the provider pins (intern
 SETUPTOOL=${SETUPTOOL:-/usr/bin/dockerd-rootless-setuptool.sh}
 NETNS_FIX_BELOW=29.5.0                  # dockerd older than this cannot run with the --detach-netns that Docker's rootless wrapper turns on (seen live: 29.1.3)
 FIREWALL_UNITS=${FIREWALL_UNITS:-"docker.service hb-firewall.service"}   # read, never changed
+WAIT_TRIES=${WAIT_TRIES:-40}             # how many times the script asks whether the rootless daemon answers after it was started, and how long it waits between the questions (40 x 0.5 s)
+WAIT_STEP=${WAIT_STEP:-0.5}
+case $WAIT_TRIES in '' | *[!0-9]* | 0?*) WAIT_TRIES=40 ;; esac   # a value that is not a plain whole number is not used: the default stays
+[ "$WAIT_TRIES" -le 400 ] || WAIT_TRIES=40
+case $WAIT_STEP in '' | . | *[!0-9.]* | *.*.*) WAIT_STEP=0.5 ;; esac
 
 TMPFILES_TEXT="d $SOCK_DIR 0700 $DAEMON_USER $DAEMON_USER -
 a+ $SOCK_DIR - - - - u:$BRIDGE_USER:--x,d:u::rw-,d:u:$BRIDGE_USER:rw-,d:g::---,d:m::rw-,d:o::---"
@@ -357,7 +362,7 @@ do_daemon() {
     daemon_ctl restart docker || true
   fi
   daemon_ctl is-enabled --quiet docker || daemon_ctl enable docker || true
-  for i in $(seq 1 40); do daemon_up && break; sleep 0.5; done
+  for i in $(seq 1 "$WAIT_TRIES"); do daemon_up && break; sleep "$WAIT_STEP"; done # a daemon that does not come up is waited for 20 s (40 x 0.5 s); a test shortens it (CI-TIME, #3079)
   daemon_up || fail_daemon "the rootless daemon of $DAEMON_USER is not active or does not answer on $SOCK"
   is_sock "$SOCK" || fail_daemon "the daemon answers but did not make $SOCK"
   ok "the rootless daemon listens on $SOCK"
