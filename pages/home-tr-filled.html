@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Genel bakış - Cirak</title>
+<noscript><meta http-equiv="refresh" content="60"></noscript>
+<meta name="description" content="The sessions, executions and audit trail of this Cirak instance.">
+<link rel="stylesheet" href="/dashboard.css">
+<link rel="stylesheet" href="/dashboard-live.css">
+<script src="/theme.js"></script>
+<script type="application/json" id="i18n-words">{"ago.d":"{0} gün önce","ago.h":"{0} sa önce","ago.min":"{0} dk önce","ago.s":"{0} sn önce","today":"bugün","yesterday":"dün","yourtime":"saatinizle {0} – {1}"}</script>
+</head>
+<body>
+<a class="skip" href="#content">İçeriğe geç</a>
+<header class="topbar"><div class="wrap bar">
+<a class="brand" href="/" aria-current="page" aria-label="Cirak, ana sayfa">cirak</a>
+<nav aria-label="Ana menü"><ul>
+<li><a href="/" aria-current="page"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/></svg></span><span class="nav-name">Ana sayfa</span></a></li>
+<li><a href="/projects"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/></svg></span><span class="nav-name">Projeler</span></a></li>
+<li><a href="/history"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/></svg></span><span class="nav-name">Geçmiş</span></a></li>
+<li><a href="/settings"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Ayarlar</span></a></li>
+</ul></nav>
+<a class="who" href="/account" aria-label="Hesabınız, ada"><span class="who-name">ada</span><span class="who-sq" aria-hidden="true">A</span></a>
+</div></header>
+<main id="content" tabindex="-1" class="wrap">
+<p class="banner" id="stale" role="status" hidden></p>
+
+<section aria-labelledby="h-main" class="cards home home--quiet"><div class="hq"><div class="hq-left">
+<h1 id="h-main">Sizi bekleyen iş yok</h1>
+<p class="home-status label">Sunucu sorunsuz, 2 ajan hazır</p>
+<section class="home-say" aria-labelledby="h-say"><h2 id="h-say" class="home-say-h">Chat&#39;ten bir iş başlatın</h2><p class="home-say-text">“shop projesinde Hopper ajanından neyin yarım kaldığını anlatmasını iste.”</p><button class="btn" type="button" id="copy" data-copy="shop projesinde Hopper ajanından neyin yarım kaldığını anlatmasını iste." hidden>Bu cümleyi kopyalayın</button></section>
+</div>
+<div class="hq-right"><section aria-labelledby="h-working"><h2 id="h-working" class="home-h">Şu an çalışanlar</h2><ul class="hrows">
+<li><a class="hrow" href="/projects/shop/main/kindi"><img class="face" src="/faces/kindi.svg" alt="" width="40" height="40"><span class="hrow-text"><span class="hrow-name">Kindi</span><span class="akind" lang="en">Security</span><span class="hrow-quiet">Test the sign-in</span></span></a></li>
+</ul></section><section aria-labelledby="h-last"><h2 id="h-last" class="home-h">En son bitenler</h2><ul class="hrows">
+<li><a class="hrow" href="/projects/shop/main/hopper"><img class="face" src="/faces/hopper.svg" alt="" width="40" height="40"><span class="hrow-text"><span class="hrow-name">Hopper</span><span class="akind" lang="en">Fixes</span><span class="hrow-quiet">Fix the cart total on the checkout page when a coupon is used</span></span><time class="hrow-when" datetime="2026-12-31T10:00:00Z" data-loc="day">31 Ara</time></a></li>
+<li><a class="hrow" href="/projects/portal/main/sinan"><img class="face" src="/faces/sinan.svg" alt="" width="40" height="40"><span class="hrow-text"><span class="hrow-name">Sinan</span><span class="akind" lang="en">Architecture</span><span class="hrow-quiet"></span></span><time class="hrow-when" datetime="2026-12-31T09:00:00Z" data-loc="day">31 Ara</time></a></li>
+</ul></section></div></div>
+<section id="live" class="live" aria-labelledby="h-live" hidden><div class="live-bar"><h2 id="h-live" class="home-h">Canlı</h2><div role="group" aria-label="Görünüm"><button class="btn" type="button" id="live-vm" aria-pressed="true">Harita</button> <button class="btn" type="button" id="live-vl" aria-pressed="false">Liste</button></div></div>
+<p id="live-age" class="label" role="status" hidden></p><div class="live-cols"><div id="live-map"><p id="live-more" class="label" role="status" hidden></p><svg id="live-svg" viewBox="-30 -36 420 418" role="group" aria-label="Ajanlarınızın canlı haritası"></svg></div><div><h3 id="live-nowh" class="home-h">Şu an</h3><ul id="live-now" class="hrows"></ul><div id="live-latest"><h3 class="home-h">Son olanlar</h3><ul id="live-feed" class="live-feed"></ul></div></div></div>
+<script type="application/json" id="live-words">{"agent.aria":"{0} için canlı harita","count.last":"Son çalışma: {0}","count.now":"Bu çalışmada: {0}","end.failed":"Başarısız oldu","end.finished":"Bitti","end.interrupted":"Biri durdurdu","end.limit":"Bir sınırda durdu","end.restart":"Yeniden başlatmayla kesildi","end.unknown":"Bitti, nasıl bittiği bilinmiyor","list.all":"Bütün ajanlar","list.now":"Şu an","map.aria":"Ajanlarınızın canlı haritası","map.more":"{0} ajan daha çizilmedi","map.more.line":"{0} ajan daha haritada çizilmedi; hepsini görmek için Liste'yi seçin.","map.work":"çalışıyor","old":"{0} geçerli olan gösteriliyor; son yenileme olmadı","st.command":"Komutlar","st.files":"Dosyalar","st.git":"GitHub","st.helper":"Yardımcılar","st.message":"Siz","st.net":"İnternet","st.test":"Testler","st.think":"Düşünme","state.idle":"Boşta","state.stopped":"Uykuda","state.waiting":"Sizi bekliyor","state.working":"Şimdi çalışıyor","step.command":"komut çalıştırıyor","step.git":"GitHub ile çalışıyor","step.helper":"bir yardımcı başlatıyor","step.message":"mesaj aldı","step.net":"internete bağlanıyor","step.read":"dosyaları okuyor","step.read.n":"{0} dosyasını okuyor","step.test":"testleri çalıştırıyor","step.test.failed":"testler geçmedi","step.think":"düşünüyor","step.write":"dosyaları yazıyor","step.write.n":"{0} dosyasını yazıyor","tests.red":"Testler başarısız oldu ve o zamandan beri geçmedi."}</script></section><section class="home-table" aria-labelledby="h-table"><h2 id="h-table" class="visually-hidden">Tüm ajanlar</h2>
+<nav class="ht-filter" aria-label="Projeler"><a href="/" aria-current="page">Tüm ajanlar</a><a href="/?project=portal">portal</a><a href="/?project=shop">shop</a></nav>
+<table class="ht"><thead><tr><th scope="col">Ajan</th><th scope="col">Proje</th><th scope="col">İşi</th><th scope="col">Durum</th><th scope="col">Çalışması</th><th scope="col">Ne zaman</th></tr></thead><tbody>
+<tr><th scope="row" class="ht-agent"><img class="face" src="/faces/kindi.svg" alt="" width="40" height="40"><span class="ht-name"><a href="/projects/shop/main/kindi">Kindi</a><span class="ht-kind">Security</span></span></th><td class="ht-proj" title="shop"><span class="ht-proj-n">shop</span></td><td>Test the sign-in</td><td class="ht-working">Çalışıyor</td><td></td><td><time datetime="2026-12-31T11:00:00Z" data-loc="day">31 Ara</time></td></tr>
+<tr><th scope="row" class="ht-agent"><img class="face" src="/faces/sinan.svg" alt="" width="40" height="40"><span class="ht-name"><a href="/projects/portal/main/sinan">Sinan</a><span class="ht-kind">Architecture</span></span></th><td class="ht-proj" title="portal"><span class="ht-proj-n">portal</span></td><td class="ht-nojob">Henüz bir iş yok</td><td>Durdu</td><td></td><td><time datetime="2026-12-31T09:00:00Z" data-loc="day">31 Ara</time></td></tr>
+<tr><th scope="row" class="ht-agent"><img class="face" src="/faces/hopper.svg" alt="" width="40" height="40"><span class="ht-name"><a href="/projects/shop/main/hopper">Hopper</a><span class="ht-kind">Fixes</span></span></th><td class="ht-proj" title="shop"><span class="ht-proj-n">shop</span></td><td>Fix the cart total on the checkout page when a coupon is used</td><td>Bitti</td><td></td><td><time datetime="2026-12-31T10:00:00Z" data-loc="day">31 Ara</time></td></tr>
+</tbody></table></section></section>
+
+
+
+
+
+
+
+</main>
+<script src="/dashboard.js"></script>
+<script src="/dashboard-live.js"></script>
+<script src="/dashboard-time.js"></script>
+</body>
+</html>

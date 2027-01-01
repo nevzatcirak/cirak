@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>History - Cirak</title>
+<link rel="stylesheet" href="/dashboard.css">
+<link rel="stylesheet" href="/dashboard-days.css">
+<script src="/theme.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="topbar"><div class="wrap bar">
+<a class="brand" href="/" aria-label="Cirak, home">cirak</a>
+<nav aria-label="Main"><ul>
+<li><a href="/"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/></svg></span><span class="nav-name">Home</span></a></li>
+<li><a href="/projects"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/></svg></span><span class="nav-name">Projects</span></a></li>
+<li><a href="/history" aria-current="page"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/></svg></span><span class="nav-name">History</span></a></li>
+<li><a href="/settings"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Settings</span></a></li>
+</ul></nav>
+<a class="who" href="/account" aria-label="Your account, ada"><span class="who-name">ada</span><span class="who-sq" aria-hidden="true">A</span></a>
+</div></header>
+<div class="aframe"><nav class="anav" aria-label="Agents"><div role="group" aria-label="shop"><p class="anav-h" aria-hidden="true">shop</p>
+<a href="/projects/shop/main/kindi"><img class="face" src="/faces/kindi.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Kindi</span><span class="anav-l">Working now</span></span></a>
+<a href="/projects/shop/main/hopper"><img class="face" src="/faces/hopper.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Hopper</span><span class="anav-l">Fix the cart total on the checkout page when a coupon is used</span></span></a>
+</div>
+<div role="group" aria-label="portal"><p class="anav-h" aria-hidden="true">portal</p>
+<a href="/projects/portal/main/sinan"><img class="face" src="/faces/sinan.svg" alt="" width="32" height="32"><span class="anav-t"><span class="anav-n">Sinan</span><span class="anav-l">No job yet</span></span></a>
+</div>
+</nav><div class="abody">
+<main id="content" tabindex="-1" class="wrap">
+<section aria-labelledby="h-main" class="cards hist">
+<div class="hist-top"><h1 id="h-main">History</h1></div>
+<section class="days-day"><h2 class="days-h">Today</h2>
+<ul class="days-rows">
+<li><a class="days-row" href="/session/opencode/ses_b"><span class="face face--letter" aria-hidden="true">O</span><span class="days-text"><span class="days-name">Other job</span><span class="days-job">A session</span></span><span class="days-end"><span class="days-out ob-failed">failed</span><span class="days-took">10 min</span></span></a></li>
+<li><a class="days-row" href="/session/opencode/ses_a"><img class="face" src="/faces/kindi.svg" alt="" width="44" height="44"><span class="days-text"><span class="days-name">Kindi</span><span class="days-job">Testing sign-in</span></span><span class="days-end"><span class="days-out ">done</span><span class="days-took">1 h</span></span></a></li>
+</ul></section>
+<section class="days-day"><h2 class="days-h">Yesterday</h2>
+<ul class="days-rows">
+<li><a class="days-row" href="/session/opencode/ses_a"><img class="face" src="/faces/kindi.svg" alt="" width="44" height="44"><span class="days-text"><span class="days-name">Kindi</span><span class="days-job">Yesterday job</span></span><span class="days-end"><span class="days-out ">done</span><span class="days-took">42 min</span></span></a></li>
+</ul></section>
+<section class="days-day"><h2 class="days-h">Saturday, 26 December</h2>
+<ul class="days-rows">
+<li><a class="days-row" href="/session/opencode/ses_a"><img class="face" src="/faces/kindi.svg" alt="" width="44" height="44"><span class="days-text"><span class="days-name">Kindi</span><span class="days-job">Old job</span></span><span class="days-end"><span class="days-out ">done</span><span class="days-took">1 h 5 min</span></span></a></li>
+</ul></section>
+<p class="days-older"><a class="btn" href="/history?day=2026-12-22">Older</a> <a class="btn" href="/sessions">Everything an agent did</a></p>
+<details class="hist-pick"><summary>Another day</summary><form method="get" action="/history"><label for="hday">Day</label> <input id="hday" class="input" type="date" name="day" value="2026-12-29" min="2026-10-01" max="2026-12-29"> <button class="btn" type="submit">Show</button></form></details>
+</section>
+<details class="rest" id="since"><summary>Everything since the Bridge started</summary><div class="card overview">
+<p>No executions since the Bridge started.</p>
+
+</div><section class="card" aria-labelledby="h-agents">
+<h2 id="h-agents">Agents</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-agents"><table class="repos agents">
+<caption class="visually-hidden">Agent workspaces: the homes of the agents that work on a project, with the state of each session</caption>
+<thead><tr><th scope="col">Agent</th><th scope="col">Project</th><th scope="col">Harness</th><th scope="col">Sessions</th><th scope="col">Last activity</th></tr></thead>
+<tbody>
+<tr><td><a href="/sessions?repo=082a85d23fba" title="/work/kindi">kindi</a></td><td>shop</td><td><span class="badge">OpenCode</span></td><td><a class="chip chip-link" href="/sessions?repo=082a85d23fba&amp;state=idle" title="idle">1 Idle</a> </td><td>-</td></tr>
+</tbody></table></div>
+</section><section class="card" aria-labelledby="h-repos">
+<h2 id="h-repos">Repositories</h2>
+<div class="table-wrap" tabindex="0" role="region" aria-labelledby="h-repos"><table class="repos">
+<caption class="visually-hidden">Repositories of the sessions this Bridge lists, with the state of each session</caption>
+<thead><tr><th scope="col">Repository</th><th scope="col">Sessions</th><th scope="col">Last activity</th></tr></thead>
+<tbody>
+<tr><td><a href="/sessions?repo=b243c00cfdc9" title="/work/other">work/other</a></td><td><a class="chip chip-link" href="/sessions?repo=b243c00cfdc9&amp;state=idle" title="idle">1 Idle</a> </td><td>-</td></tr>
+</tbody></table></div>
+</section></details>
+</main></div></div>
+<script src="/dashboard.js"></script>
+</body>
+</html>
