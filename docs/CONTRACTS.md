@@ -1145,6 +1145,8 @@ no child"; weaker than OpenCode's `idle`).
   `late_lines_after_verdict`, `late_result_seen`, and the Claude release keys above); never
   prompt text, keys, tool input or line content.
 
+**Model asked and model ran (MODEL-PER-AGENT-2, #3017).** An execution's `model` is the model it was ASKED to use; `model_ran` is what the harness's stream said ran (`system/init` `model`, then the main conversation's assistant `message.model`; a subagent's message is not counted), `model_ran_short` its readable form ("Opus 5.6") made by a rule, and `model_from` says whether the asked model came from this `prompt` or from the `agent`'s kept one. Each of `model_ran`, `model_ran_short` and `model_from` is absent when unknown: the asked model is never shown in place of the one that ran. `get_session` (Claude Code) and the agents of `list_catalog` carry `model`, `model_ran` and `model_ran_short` from the workspace record, which only the Bridge writes. `create_session{model}` (claudecode, from the same closed list as a prompt's `model`) sets the agent's model; a prompt's `model` replaces it once the prompt is accepted.
+
 ## H4-A additive discovery contracts (not deployed)
 
 - `list_repositories {}` -> `{repositories:[{repository_id,common_directory}]}`.

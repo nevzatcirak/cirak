@@ -466,6 +466,14 @@ The alias list is from Claude Code's model configuration page (https://code.clau
 An OpenCode model is also only selectable once it is in the allowlist: `cirak init` writes the default model only, and its summary
 lets you type `models` to allow all detected models or a list.
 
+**The model of an agent, and the model that ran (MODEL-PER-AGENT-2, #3017).** `create_session{model}` (Claude Code only, the same closed list as a prompt's) and a prompt's `model` make that the agent's model:
+the Bridge writes it into the workspace's record (`agent_models`, beside the first requests of #2884) once the request is accepted, never from anything an agent says; a refused model, a replay and a refused prompt
+write nothing. A later `send_prompt` without `model` runs with the agent's (its `model_from` says `agent`; a model named in the prompt says `prompt`; neither: absent); a kept model the list no longer allows is
+ignored and the prompt runs with the default. What really ran is the stream's own word: `model` of `system/init` and of the main conversation's assistant messages (a subagent's is not the run's), kept as `ran_models`
+in the record. `get_execution_status`/`get_execution_result` show `model` (ASKED) beside `model_ran` and `model_ran_short` ("Opus 5.6", made by a rule from the id, never a list of today's models); `get_session` and
+`list_catalog` show `model`, `model_ran`, `model_ran_short` per session and per agent. Unknown is absent: the asked model is never shown as the one that ran. OpenCode executions keep `model` as asked and have no
+`model_ran` (the adapter does not read one yet).
+
 If the outcome is unknown (a timeout, a restart, an ambiguous submission), **do not blindly resubmit**. Reconcile from
 the native history/terminal first; an unknown result must never be retried with the same or a new key blindly
 (ADR-005; CONTRACTS "Uncertainty"). A `waiting_for_permission` execution is waiting on the native permission workflow,
