@@ -166,7 +166,13 @@ func homeHeading(l i18n.Lang, n int) string {
 
 // waitsForYou says a session waits for a person: a permission to give or a question to answer. An archived session is not asked about. Home's list and the number on Home's icon share it.
 func waitsForYou(r sessionRow) bool {
-	return !r.Archived && (r.State == "waiting_for_permission" || r.State == "waiting_for_input")
+	return waitsForAPerson(r.State, r.Archived)
+}
+
+// waitsForAPerson is the one rule of "waits for you" for a session: not archived, and a permission to give or a question to answer. Home (waitsForYou) and the live view, the agent page and
+// its list (waitingSessions) all ask it (#3111, D's nit (a) of #3108).
+func waitsForAPerson(state string, archived bool) bool {
+	return !archived && (state == "waiting_for_permission" || state == "waiting_for_input")
 }
 
 // homeNeeds are the sessions that wait for a person: a permission to give, or a question to answer (the two states the console already calls "awaiting a human"). An archived session is not asked about.
