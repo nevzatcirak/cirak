@@ -523,3 +523,37 @@ func TestShrinkTerminatesWhenTheExecutionAloneIsOverTheLimit(t *testing.T) {
 		t.Fatal("the shrink loop does not terminate")
 	}
 }
+
+// OC-RUN (#3177 point 3): the work was in a repository inside the session's directory: the diff of the session shows 1 file, the tool calls made 24 edits in 9 files; the summary says so, counts only.
+func TestTheSummarySaysWhatTheToolsEditedWhenTheSessionDiffShowsLess(t *testing.T) {
+	user := msg("msg_user", "user", "", 0)
+	user.Info.Summary = json.RawMessage(`{"diffs":[{"file":"x.go","additions":1,"deletions":0}]}`)
+	var parts []string
+	for i := 0; i < 24; i++ {
+		parts = append(parts, fmt.Sprintf(`{"type":"tool","tool":"edit","state":{"status":"completed","input":{"filePath":"/work/repo/f%d.go"}}}`, i%9))
+	}
+	parts = append(parts, `{"type":"tool","tool":"edit","state":{"status":"error","input":{"filePath":"/work/repo/never.go"}}}`, `{"type":"tool","tool":"bash","state":{"status":"completed","input":{"command":"ls"}}}`)
+	a := msg("msg_a", "assistant", "msg_user", 1, parts...)
+	v, err := buildResultView(ResultViewSummary, resultDefaultBytes, "", resExec(), []opencode.Message{user, a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := v.Summary
+	if s.ToolEdits == nil || s.ToolEdits.Edits != 24 || s.ToolEdits.Files != 9 || s.EditsNote != "edits by tools: 24 in 9 files; the repository of the session shows 1" {
+		t.Fatalf("%+v %q", s.ToolEdits, s.EditsNote)
+	}
+	if strings.Contains(marshaled(t, v), "/work/repo") {
+		t.Error("a path leaked into the summary")
+	}
+	// equal or more in the diff: no note
+	user.Info.Summary = json.RawMessage(`{"diffs":[{"file":"a","additions":1},{"file":"b","additions":1},{"file":"c","additions":1},{"file":"d","additions":1},{"file":"e","additions":1},{"file":"f","additions":1},{"file":"g","additions":1},{"file":"h","additions":1},{"file":"i","additions":1}]}`)
+	v, _ = buildResultView(ResultViewSummary, resultDefaultBytes, "", resExec(), []opencode.Message{user, a})
+	if v.Summary.EditsNote != "" || v.Summary.ToolEdits == nil {
+		t.Errorf("a diff that shows the files needs no note: %+v %q", v.Summary.ToolEdits, v.Summary.EditsNote)
+	}
+	// no edit calls at all: nothing
+	v, _ = buildResultView(ResultViewSummary, resultDefaultBytes, "", resExec(), []opencode.Message{user, msg("msg_b", "assistant", "msg_user", 1, textPartJSON("hi"))})
+	if v.Summary.ToolEdits != nil || v.Summary.EditsNote != "" {
+		t.Error("edits invented")
+	}
+}
