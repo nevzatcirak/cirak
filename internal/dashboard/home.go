@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/nevzatcirak/cirak/internal/crafts"
 	"github.com/nevzatcirak/cirak/internal/i18n"
@@ -70,7 +71,7 @@ type homeView struct {
 	StatusFine bool
 	Last       []homeAgent // the three that finished last, any day: what each did, and its day
 	Say        string
-	Ready      []homeAgent // at most three agents that are not in Last: project and workspace, and Asleep
+	Ready      []homeAgent // at most three agents that are not in Last: project and workspace, and the state word (Ready, Stopped ...)
 	// ReadyMore is how many more agents are ready than Ready lists.
 	ReadyMore int
 	// ReadyMoreText is that count in the page's language ("2 more are ready."), "" when there is none.
@@ -231,10 +232,7 @@ func (d *dash) homeAgents(l i18n.Lang, m ProjectPagesModel, now time.Time) (work
 			for _, a := range ws.Agents {
 				v := homeAgent{Name: displayName(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Kind: displayName(crafts.Gloss(a.Name))}
 				v.FaceSrc, v.Letter = agentFace(a.Name)
-				v.Quiet = cleanJobTitle(a.Title) // the kind is beside the name: the line under it is the job only
-				if notAJob(v.Quiet, a.Branch) {  // a branch or a path is no job (FIX-REMOVE-PAGE part 3, #2949)
-					v.Quiet = ""
-				}
+				v.Quiet = agentJob(a) // the kind is beside the name: the line under it is the job only; a branch or a path is no job (FIX-REMOVE-PAGE part 3, #2949); HOME-WORDS: else the first request
 				switch {
 				case a.Running:
 					v.When = runWords(l, a.RunStarted, now) // "" when the start is not known: the row says nothing at the right
@@ -404,7 +402,7 @@ func homeHasMerge(m ProjectPagesModel, now time.Time) bool {
 }
 
 // homeQuiet is what Home shows when nothing waits (F-Home): the three agents that finished last on any day, each with what it did and its day; then at most three that are there, do not work and
-// are not among those, each with its project and workspace and "Asleep"; and how many agents are there that do not work. No agent comes twice.
+// are not among those, each with its project and workspace and its state word; and how many agents are there that do not work. No agent comes twice.
 func (d *dash) homeQuiet(l i18n.Lang, m ProjectPagesModel, now time.Time) (last, ready []homeAgent, more, agents int) {
 	type dated struct {
 		a homeAgent
@@ -412,6 +410,7 @@ func (d *dash) homeQuiet(l i18n.Lang, m ProjectPagesModel, now time.Time) (last,
 	}
 	var done []dated
 	var rest []homeAgent
+	waits := waitingAgents(m, now)
 	for _, p := range m.Rows {
 		if !projectName(p.Name) {
 			continue
@@ -429,10 +428,7 @@ func (d *dash) homeQuiet(l i18n.Lang, m ProjectPagesModel, now time.Time) (last,
 					ev.When, ev.WhenISO = dayWord(l, a.LastRun, now), a.LastRun.UTC().Format(time.RFC3339)
 					done = append(done, dated{ev, a.LastRun})
 				}
-				v.Quiet, v.When = p.Name+", "+ws.Name, l.T("state.idle")
-				if ws.State == "stopped" || ws.State == "dormant" {
-					v.When = l.T("state.asleep")
-				}
+				v.Quiet, v.When = p.Name+", "+ws.Name, agentStateWord(l, a, ws, waits[agentKey(p.Name, ws.Name, a.Name)]) // HOME-WORDS: the words of D237 (2), as the table's
 				rest = append(rest, v)
 			}
 		}
@@ -482,10 +478,78 @@ func (d *dash) agentDid(a ProjectAgentRow, job string) string {
 		}
 		sawPath = true
 	}
+	if t := cleanFirstRequest(a.FirstRequest); t != "" && !notAJob(t, a.Branch) { // HOME-WORDS: the first request is the job of an agent that has no title
+		return cutAtWord(t, 80)
+	}
 	if sawPath && job != "" {
 		return job
 	}
 	return "" // the kind of work stands beside the name (AGENT-PAGE, D212): the line under it is what the agent did, or nothing yet (LANG-ONTO-MAIN, task #2936)
+}
+
+// agentKey names one agent of a project's workspace in a set.
+func agentKey(project, workspace, agent string) string {
+	return project + "\x00" + workspace + "\x00" + agent
+}
+
+// waitingAgents is the set of agents a request of Chat waits on now (a merge request that is pending, of the closed shapes and not expired): HOME-WORDS' "Waiting for you".
+func waitingAgents(m ProjectPagesModel, now time.Time) map[string]bool {
+	out := map[string]bool{}
+	for _, a := range m.Merges {
+		if askWaits(a, now) {
+			out[agentKey(a.Project, a.Workspace, a.Agent)] = true
+		}
+	}
+	return out
+}
+
+// cleanFirstRequest is a first request as the page may show it: valid text on one line, control characters and runs of white space made one space. The store keeps at most 200 characters;
+// the row cuts it again at a word.
+func cleanFirstRequest(t string) string {
+	if !utf8.ValidString(t) {
+		return ""
+	}
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsControl(r):
+			return ' '
+		case unicode.Is(unicode.Cf, r):
+			return -1
+		}
+		return r
+	}, t)), " ")
+}
+
+// agentJob is what an agent is asked to do as a row says it (HOME-WORDS, D237 (3)): the title Chat gave when there is one, else the first request a person gave it; a path or the agent's own
+// branch is neither. "" when it has neither (every older agent without a title).
+func agentJob(a ProjectAgentRow) string {
+	if t := cleanJobTitle(a.Title); t != "" && !notAJob(t, a.Branch) {
+		return t
+	}
+	if t := cleanFirstRequest(a.FirstRequest); t != "" && !notAJob(t, a.Branch) {
+		return t
+	}
+	return ""
+}
+
+// agentStateWord is the word of an agent's state on Home (HOME-WORDS, D237 (2)): Waiting for you (a request of Chat waits on it, or a permission of its run is open), Working, Ready (it never
+// had a job: no title, no first request, no run), Stopped (its workspace is stopped; with the reason when the idle rule stopped it), else Finished (it ran and nothing runs or waits).
+// The sleep of a workspace is not a word of the list.
+func agentStateWord(l i18n.Lang, a ProjectAgentRow, ws ProjectWorkspaceRow, waits bool) string {
+	switch {
+	case waits || a.Waiting:
+		return l.T("state.waiting")
+	case a.Running:
+		return l.T("state.working")
+	case a.Title == "" && a.FirstRequest == "" && a.LastRun.IsZero():
+		return l.T("state.ready")
+	case ws.State == "stopped" || ws.State == "dormant":
+		if ws.IdleStopMinutes > 0 {
+			return l.T("state.stoppedIdle", idleWords(l, ws.IdleStopMinutes))
+		}
+		return l.T("state.stopped")
+	}
+	return l.T("state.finished")
 }
 
 // notAJob says a text is not what an agent is doing: a path ("/work/shannon", RC29-EYES #2813) or the agent's own branch ("cirak/shannon", FIX-REMOVE-PAGE #2949), which is where its work stands,
@@ -628,6 +692,7 @@ func homeTable(l i18n.Lang, m ProjectPagesModel, now time.Time, q homeQuery) (ro
 	known := map[string]bool{}
 	var names []string
 	var all []homeRow
+	waits := waitingAgents(m, now)
 	for _, p := range m.Rows {
 		if !projectName(p.Name) {
 			continue
@@ -638,18 +703,19 @@ func homeTable(l i18n.Lang, m ProjectPagesModel, now time.Time, q homeQuery) (ro
 			for _, a := range ws.Agents {
 				r := homeRow{Name: displayName(a.Name), Kind: kindWord(a.Name), Href: agentHref(p.Name, ws.Name, a.Name), Project: p.Name, at: a.LastRun}
 				r.FaceSrc, r.Letter = agentFace(a.Name)
-				if t := cleanJobTitle(a.Title); t != "" && !notAJob(t, a.Branch) { // RC29-EYES (#2813) item 3 for the table too: a title that is a path ("/work/shannon") is no job
+				if t := agentJob(a); t != "" { // RC29-EYES (#2813) item 3 for the table too: a title that is a path ("/work/shannon") is no job; HOME-WORDS: the first request stands in for a title
 					r.Job = cutAtWord(t, maxHomeJob)
 				} else {
 					r.Job, r.NoJob = l.T("home.table.nojob"), true
 				}
+				r.State = agentStateWord(l, a, ws, waits[agentKey(p.Name, ws.Name, a.Name)])
 				switch {
 				case a.Running:
-					r.State, r.Working, r.rank = l.T("state.working"), true, 0
+					r.Working, r.rank = true, 0
 				case ws.State == "stopped" || ws.State == "dormant":
-					r.State, r.rank = l.T("state.asleep"), 1
+					r.rank = 1
 				default:
-					r.State, r.rank = l.T("state.idle"), 2
+					r.rank = 2
 				}
 				if !a.LastRun.IsZero() {
 					r.When, r.WhenISO = dayWord(l, a.LastRun, now), a.LastRun.UTC().Format(time.RFC3339)
