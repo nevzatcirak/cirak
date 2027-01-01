@@ -168,8 +168,9 @@ jobs:
           printf '%s\n' "curl the four files" "bash first-install.sh --image ... --workspace-image ... --egress-proxy-image ... --orgs ... --name ... [--claude-binary YOUR-COPY --claude-version X.Y.Z]" >> "$TRIAL/hand-install"
           org="${PROJECT_REMOTE%%/*}"
           # TRIAL-FIX-6 (#3122): a person brings their OWN copy of Claude Code (Cirak never brings it, and holds no Claude login or token): the script takes it with --claude-binary and the version it says. The trial has
-          # no login and runs nothing of Claude: it brings a STAND-IN file (a line of text that says a version), which is enough for a workspace that STARTS and is not a run. A run is not tried here.
-          printf '#!/bin/sh\necho "2.1.4 (a stand-in of the trial: it is never run)"\n' > "$TRIAL/claude"
+          # no login and runs nothing of Claude: it brings a STAND-IN file (a copy of the runner's `true`, an ELF program), which is enough for a workspace that STARTS and is not a run. A run is not tried here.
+          # It must be an ELF program (the build of the parts refuses anything else: stage 3 of the first run said "not an ELF program"): a copy of a small program of the runner, a regular file.
+          cp /usr/bin/true "$TRIAL/claude"
           chmod 0755 "$TRIAL/claude"
           cd "$TRIAL/way"
           # TRIAL-FIX-1 (#3042): a pipe to tee has the exit code of tee; with pipefail (in this subshell only) it is the script's own. A stopped script BLOCKS the stage at once, with the script's own last
