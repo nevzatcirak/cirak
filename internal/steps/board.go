@@ -67,6 +67,8 @@ type Snapshot struct {
 	Since   time.Time // when the current step began
 	End     *End      // the last end of a run that finished
 	Model   string    // short and readable; "" when the run's own records did not name one
+	// TestsFailed (LIVE-3, #3003 item 2) says the newest test step failed: tests failed and have not passed since, however many steps came after, in this run or an earlier one.
+	TestsFailed bool
 }
 
 type agent struct {
@@ -77,6 +79,8 @@ type agent struct {
 	model   string
 	pending map[string]uint64
 	seq     uint64
+	testSeq uint64 // the newest test step, and whether it failed (LIVE-3)
+	testBad bool
 	touched uint64
 }
 
@@ -148,6 +152,9 @@ func (a *agent) add(id string, kind Kind, name string, helper bool, at time.Time
 		a.steps = append(a.steps[:0:0], a.steps[len(a.steps)-MaxSteps:]...)
 	}
 	a.counts[kind]++
+	if kind == Test {
+		a.testSeq, a.testBad = a.seq, false
+	}
 	if id != "" {
 		if len(a.pending) >= maxPending {
 			a.pending = map[string]uint64{}
@@ -173,6 +180,9 @@ func (a *agent) fail(id string) {
 		return
 	}
 	delete(a.pending, id)
+	if seq == a.testSeq {
+		a.testBad = true
+	}
 	for i := range a.steps {
 		if a.steps[i].seq == seq {
 			a.steps[i].Failed = true
@@ -204,7 +214,7 @@ func (b *Board) Snapshot(key string) (Snapshot, bool) {
 	if !ok {
 		return Snapshot{}, false
 	}
-	s := Snapshot{Running: a.running, Model: a.model, Counts: map[Kind]int{}}
+	s := Snapshot{Running: a.running, Model: a.model, Counts: map[Kind]int{}, TestsFailed: a.testBad}
 	for k, n := range a.counts {
 		s.Counts[k] = n
 	}
@@ -235,6 +245,7 @@ func (b *Board) Seed(key string, t Tail) {
 		a.add(s.id, s.Kind, s.Name, s.Thread == "helper", s.At)
 		if s.Failed {
 			a.steps[len(a.steps)-1].Failed = true
+			a.testBad = a.testBad || s.Kind == Test // add made this step the newest test when it is one
 		}
 	}
 	a.counts = map[Kind]int{}
