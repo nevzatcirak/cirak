@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-//go:embed assets/dashboard.css assets/dashboard-live.css assets/dashboard-sheet.css assets/dashboard-sheet.js assets/dashboard-pane.js assets/dashboard-agent-live.js assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/dashboard-remove.js assets/dashboard-publish-key.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg assets/scripts.tsv assets/dashboard-ask.js assets/dashboard-cleanup.js assets/dashboard-settings.js assets/dashboard-worklimits.js assets/dashboard-live.js
+//go:embed assets/dashboard.css assets/dashboard-live.css assets/dashboard-sheet.css assets/dashboard-layout.css assets/dashboard-sheet.js assets/dashboard-pane.js assets/dashboard-agent-live.js assets/dashboard.js assets/dashboard-list.js assets/dashboard-detail.js assets/dashboard-audit.js assets/dashboard-extensions.js assets/dashboard-transcript.js assets/dashboard-profiles.js assets/dashboard-connections.js assets/dashboard-workspaces.js assets/dashboard-wsactions.js assets/dashboard-projects.js assets/dashboard-publish.js assets/dashboard-signin.js assets/dashboard-agents.js assets/dashboard-time.js assets/dashboard-merge.js assets/dashboard-archived.js assets/dashboard-remove.js assets/dashboard-publish-key.js assets/theme.js assets/fonts/schibsted-grotesk-latin.woff2 assets/fonts/schibsted-grotesk-latin-ext.woff2 assets/fonts/OFL.txt assets/faces/*.svg assets/scripts.tsv assets/dashboard-ask.js assets/dashboard-cleanup.js assets/dashboard-settings.js assets/dashboard-worklimits.js assets/dashboard-live.js
 var assets embed.FS
 
 // The script files (ADR-023 A1.6, D34): a shared core that every page loads and one script per page kind, loaded
@@ -284,8 +284,9 @@ func routes(src Source, opts Options) []Route {
 		{Path: "/audit", Methods: getHead, Handler: d.auditPageHandler()},
 		{Path: "/api/audit", Methods: getHead, Handler: d.auditJSONHandler()},
 		{Path: "/dashboard.css", Methods: getHead, Handler: assetHandler("assets/dashboard.css", "text/css; charset=utf-8")},
-		{Path: "/dashboard-live.css", Methods: getHead, Handler: assetHandler("assets/dashboard-live.css", "text/css; charset=utf-8")},   // LIVE-2: the live map's rules, linked by Home and (LIVE-3) by the agent's page
-		{Path: "/dashboard-sheet.css", Methods: getHead, Handler: assetHandler("assets/dashboard-sheet.css", "text/css; charset=utf-8")}, // LAYOUT-1: the sheet's rules, linked by dashboard-sheet.js when it opens one
+		{Path: "/dashboard-live.css", Methods: getHead, Handler: assetHandler("assets/dashboard-live.css", "text/css; charset=utf-8")},     // LIVE-2: the live map's rules, linked by Home and (LIVE-3) by the agent's page
+		{Path: "/dashboard-sheet.css", Methods: getHead, Handler: assetHandler("assets/dashboard-sheet.css", "text/css; charset=utf-8")},   // LAYOUT-1: the sheet's rules, linked by dashboard-sheet.js when it opens one
+		{Path: "/dashboard-layout.css", Methods: getHead, Handler: assetHandler("assets/dashboard-layout.css", "text/css; charset=utf-8")}, // LAYOUT-2: Home, a project and an agent in the new layout (D248), linked by those pages
 	}
 	// CONSOLE-S1 (D178): the typeface, served by the console itself with its licence; font-src 'self' is the CSP's only new word.
 	table = append(table,

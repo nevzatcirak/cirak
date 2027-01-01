@@ -119,7 +119,8 @@ func TestFit4LimitsAndPublishingAreOneClosedRowEach(t *testing.T) {
 		t.Error("a row is open")
 	}
 	// the form of the limits is inside its row (before the next row opens)
-	i, j := strings.Index(b, `class="drow limits"`), strings.Index(b, `class="drow pubrow"`)
+	i := strings.Index(b, `class="drow limits"`)
+	j := i + strings.Index(b[i:], `</details>`) // LAYOUT-2: publishing stands before the limits now; the row ends where its details end
 	if f := strings.Index(b, `id="pl-form"`); f < i || f > j {
 		t.Error("the limits form is outside the Limits row")
 	}

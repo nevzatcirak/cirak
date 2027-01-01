@@ -421,7 +421,8 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).F
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{.Title}}</title>
-<link rel="stylesheet" href="/dashboard.css">{{if .LiveScript}}
+<link rel="stylesheet" href="/dashboard.css">{{if not .Arch}}
+<link rel="stylesheet" href="/dashboard-layout.css">{{end}}{{if .LiveScript}}
 <link rel="stylesheet" href="/dashboard-live.css">{{end}}
 <script src="/theme.js"></script>{{with words .Lang}}
 <script type="application/json" id="i18n-words">{{.}}</script>{{end}}
@@ -478,11 +479,13 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).F
 {{if .More}}<p class="label">{{.More}}</p>{{end}}
 
 </section>
-{{end}}{{if or .One.Cleanup .One.Archived}}<ul class="srows pj-more">
+{{end}}<section class="pj-this" aria-labelledby="h-this"><h2 id="h-this">{{t $.Lang "proj.this"}}</h2>
+{{if or .One.Cleanup .One.Archived}}<ul class="srows pj-more">
 {{with .One.Cleanup}}<li><a class="srow pj-cleanup" href="/projects/{{$.One.Name}}/cleanup"><span class="sname">{{t $.Lang "proj.cleanup"}}</span><span class="sval">{{.}}</span></a></li>
 {{end}}{{with .One.Archived}}<li>{{if $.One.ArchivedHref}}<a class="srow pj-archived" href="{{$.One.ArchivedHref}}">{{else}}<div class="srow pj-archived">{{end}}<span class="sname">{{t $.Lang "proj.archived"}}</span><span class="sval">{{.}}</span>{{if $.One.ArchivedHref}}</a>{{else}}</div>{{end}}</li>
 {{end}}</ul>
-{{end}}<details class="drow limits"><summary><span class="sname">{{t $.Lang "proj.limits"}}</span><span class="sval">{{.One.Summary}}</span></summary>
+{{end}}{{if .OnePub}}<details class="drow pubrow"><summary><span class="sname">{{t $.Lang "proj.pub"}}</span><span class="sval">{{if .OnePub.Problem}}{{t $.Lang "proj.pub.unread"}}{{else if .OnePub.On}}{{t $.Lang "proj.pub.on"}}{{else}}{{t $.Lang "proj.pub.off"}}{{end}}</span></summary><div{{with $.ContentEN}} lang="{{.}}"{{end}}>{{template "pubOneCard" .}}</div></details>{{end}}
+<details class="drow limits"><summary><span class="sname">{{t $.Lang "proj.limits"}}</span><span class="sval">{{.One.Summary}}</span></summary>
 <p class="label">{{t $.Lang "proj.limits.all"}}{{if .Template}}{{t $.Lang "proj.limits.tpl"}} <code>{{.Template}}</code>{{end}}.</p>
 <ul class="srows" id="pl-limits" aria-label="{{t $.Lang "proj.limits.of" .One.Name}}">
 {{range .One.Limits}}<li><div class="srow"><span class="sname">{{.Label}}</span><span class="sval">{{.Pair}}<span class="label"> · {{.Source}}</span></span></div></li>
@@ -519,8 +522,9 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).F
 </div>
 {{end}}{{else}}<div class="card"><p class="label" id="pl-note">{{.FormNote}}</p></div>
 {{end}}</details>
-{{if .RemoveOn}}<p class="label"><a class="lnk" id="pr-link" href="/projects/{{.One.Name}}/remove" data-sheet="{{t $.Lang "sheet.close"}}" data-back="/projects">{{t $.Lang "proj.remove.link"}}</a></p>
-{{end}}{{if .OnePub}}<details class="drow pubrow"><summary><span class="sname">{{t $.Lang "proj.pub"}}</span><span class="sval">{{if .OnePub.Problem}}{{t $.Lang "proj.pub.unread"}}{{else if .OnePub.On}}{{t $.Lang "proj.pub.on"}}{{else}}{{t $.Lang "proj.pub.off"}}{{end}}</span></summary><div{{with $.ContentEN}} lang="{{.}}"{{end}}>{{template "pubOneCard" .}}</div></details>{{end}}{{else if .Empty}}<h1 id="h-main">{{t $.Lang "menu.projects"}}</h1>
+{{if .RemoveOn}}<p class="label"><a class="lnk lnk--danger" id="pr-link" href="/projects/{{.One.Name}}/remove" data-sheet="{{t $.Lang "sheet.close"}}" data-back="/projects">{{t $.Lang "proj.remove.link"}}</a></p>
+{{end}}</section>
+{{else if .Empty}}<h1 id="h-main">{{t $.Lang "menu.projects"}}</h1>
 <div class="card"><div class="state"><h2>{{t $.Lang "proj.none.h"}}</h2><p>{{t $.Lang "proj.none"}}</p></div></div>
 {{if or .NotYet .NoProject}}<details class="rest" id="pj-rest"><summary>{{t $.Lang "proj.rest"}}</summary>
 {{if .NotYet}}<h2 id="h-notyet">{{t $.Lang "proj.notYet.h"}}</h2>
