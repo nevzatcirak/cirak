@@ -420,7 +420,7 @@ func TestUndoRemovesOnlyWhatTheScriptRecordedItMade(t *testing.T) {
 
 func TestTheReadmeDownloadsReadsAndRunsTheScriptAndNeverPipesItIntoAShell(t *testing.T) {
 	readme := read(t, "README.md")
-	i := strings.Index(readme, "## Install with Docker (experimental)")
+	i := strings.Index(readme, "## Install\n")
 	sec := readme[i : i+strings.Index(readme[i+3:], "\n## ")+3]
 	if !strings.Contains(sec, "first-install.sh") {
 		t.Error("the README's Docker section does not name the script")

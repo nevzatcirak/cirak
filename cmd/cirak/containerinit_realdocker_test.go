@@ -273,7 +273,7 @@ func TestRealDockerTheReadmesDockerStepsStartCirakAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	sec := string(raw)
-	sec = sec[strings.Index(sec, "## Install with Docker (experimental)"):]
+	sec = sec[strings.Index(sec, "## Install\n"):]
 	sec = sec[strings.Index(sec, "```sh\n")+len("```sh\n"):]
 	sec = sec[:strings.Index(sec, "```")]
 	var lines []string

@@ -1,0 +1,92 @@
+package releasecheck
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// EXPERIMENTAL (D257): v0.1.0 is one way, Cirak in Docker with agents in containers running Claude Code, for one person. The README and the quickstart say that way first and alone,
+// name what is experimental in one place with what is missing, and write no version anywhere (the install asks GitHub), so no page can stay at an old release candidate again.
+
+// the order of the README: the main way, the way without containers, then what is experimental
+func TestTheReadmeSaysTheMainWayFirstAndAloneAndTheExperimentalOnesInOnePlace(t *testing.T) {
+	readme := read(t, "README.md")
+	main, host, first, exp := strings.Index(readme, "\n## Install\n"), strings.Index(readme, "\n## Install on the host, without containers\n"), strings.Index(readme, "\n## First steps on the host\n"), strings.Index(readme, "\n## Experimental, off by default\n")
+	if main < 0 || host < 0 || first < 0 || exp < 0 || !(main < host && host < first && first < exp) {
+		t.Fatalf("the parts of the README are not in order: main way %d, host %d, first steps %d, experimental %d", main, host, first, exp)
+	}
+	docker := readme[main:host]
+	if strings.Contains(strings.ToLower(docker), "experimental") {
+		t.Error("the main way is called experimental")
+	}
+	status := readme[:strings.Index(readme, "## What you can do")]
+	for _, w := range []string{"Cirak in Docker", "Claude Code", "for one person", "#experimental-off-by-default"} {
+		if !strings.Contains(status, w) {
+			t.Errorf("the status line does not say %q", w)
+		}
+	}
+	section := readme[exp+1:]
+	section = section[:strings.Index(section[3:], "\n## ")+3]
+	for _, want := range []string{"**Kubernetes.**", "**Your other machines.**", "**Several users.**", "**OAuth for the connector.**", "**The editor in the browser.**", "off by default", "deploy/kubernetes/README.md", "docs/deploy/MACHINES.md", "docs/deploy/OAUTH.md", "docs/deploy/EDITOR_LIVE.md"} {
+		if !strings.Contains(section, want) {
+			t.Errorf("the experimental part does not say %q", want)
+		}
+	}
+	items := 0
+	for _, l := range strings.Split(section, "\n") {
+		if strings.HasPrefix(l, "- ") {
+			items++
+			if !strings.Contains(l, "not ") && !strings.Contains(l, "never ") && !strings.Contains(l, "no ") {
+				t.Errorf("a line does not say what is missing: %q", l)
+			}
+		}
+	}
+	if items != 5 {
+		t.Errorf("the experimental part has %d lines, want the five of D257", items)
+	}
+	// the host's install stays, described as the way without containers
+	if !strings.Contains(readme[host:first], "releases/download/$TAG/install.sh") {
+		t.Error("the host's install is gone")
+	}
+}
+
+// no page holds a release tag: the install commands ask GitHub for the newest release, so nothing is left at an old candidate
+func TestNoFrontPageWritesAReleaseTag(t *testing.T) {
+	re := regexp.MustCompile(`v\d+\.\d+\.\d+-rc\.\d+`)
+	for _, f := range []string{"README.md", "docs/QUICKSTART.md"} {
+		if m := re.FindString(read(t, f)); m != "" {
+			t.Errorf("%s writes the release tag %s: the install asks GitHub for it", f, m)
+		}
+	}
+	for _, f := range []string{"README.md", "docs/QUICKSTART.md"} {
+		if !strings.Contains(read(t, f), "releases?per_page=1") {
+			t.Errorf("%s does not ask GitHub for the newest release", f)
+		}
+	}
+}
+
+// the places where a document said what the code does not (D257 item 3): each is mended
+func TestTheDocumentsThatContradictedTheCodeAreMended(t *testing.T) {
+	for _, c := range []struct{ file, stale string }{
+		{"docs/CONTRACTS.md", "No pull request in this slice."},
+		{"deploy/kubernetes/README.md", "the provider that does is the next slice"},
+		{"docs/deploy/CLAUDE_CODE_RUNBOOK.md", "The adapter is still not wired into the Bridge"},
+		{"docs/runbooks/ADR-038-A1-docker-live-check.md", "**The Bridge does not use the Docker provider.**"},
+		{"docs/adr/ADR-042-workspaces-on-several-machines.md", "no code, nothing built"},
+		{"docs/adr/ADR-031-A5-password-sign-in-from-a-setup-code.md", "built in its PR (draft)"},
+		{"docs/deploy/CIRAK_CONTAINER.md", "none (`v0.1.0-rc.27` is the latest) contains them"},
+		{"docs/RELEASE_NOTES.md", "**an access token issued there is not yet accepted at `/mcp`**"},
+		{"README.md", "`cirak/<workspace>/<agent>`"},
+	} {
+		if strings.Contains(read(t, c.file), c.stale) {
+			t.Errorf("%s still says %q", c.file, c.stale)
+		}
+	}
+	// and the statuses stay PROPOSED: a mended sentence is not an acceptance
+	for _, f := range []string{"docs/adr/ADR-042-workspaces-on-several-machines.md", "docs/adr/ADR-031-A5-password-sign-in-from-a-setup-code.md"} {
+		if !strings.Contains(read(t, f), "PROPOSED") {
+			t.Errorf("%s is no longer PROPOSED", f)
+		}
+	}
+}

@@ -799,12 +799,12 @@ func TestTheContainerfileSaysItIsAContainerAndLabelsTheImageAndNamesTheWorkflowT
 // stays in the volumes, the way back, and to keep a copy.
 func TestTheReadmeAndTheContainerPageSayWhatTheDockerWayIsAndHowToUpgradeIt(t *testing.T) {
 	readme := read(t, "README.md")
-	i := strings.Index(readme, "## Install with Docker (experimental)")
+	i := strings.Index(readme, "## Install\n")
 	if i < 0 {
 		t.Fatal("the README has no Docker section")
 	}
 	sec := readme[i : i+strings.Index(readme[i+3:], "\n## ")+3]
-	for _, want := range []string{"experimental", "no image is published yet", "compose.filtered.yaml", ".env.example", "docker compose -f compose.filtered.yaml up -d", "docs/deploy/CIRAK_CONTAINER.md", "upgrade", "one-time setup code", "https://localhost:8444"} {
+	for _, want := range []string{"no image is published yet", "compose.filtered.yaml", ".env.example", "docker compose -f compose.filtered.yaml up -d", "docs/deploy/CIRAK_CONTAINER.md", "upgrade", "one-time setup code", "https://localhost:8444"} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("the README's Docker section lacks %q", want)
 		}

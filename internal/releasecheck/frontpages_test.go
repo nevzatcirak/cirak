@@ -103,7 +103,7 @@ func TestTheQuickstartIsFirstStepsAndTheReferenceIsKept(t *testing.T) {
 			t.Errorf("the quickstart holds %q", m)
 		}
 	}
-	for _, w := range []string{"## Windows (WSL2)", "cirak init", "cirak start", "cirak connect", "cirak token rotate", "internal/QUICKSTART_REFERENCE.md", "deploy/OAUTH.md", "--version v0.1.0-rc.", "a third party"} {
+	for _, w := range []string{"## Windows (WSL2)", "cirak init", "cirak start", "cirak connect", "cirak token rotate", "internal/QUICKSTART_REFERENCE.md", "deploy/OAUTH.md", "--version \"$TAG\"", "a third party"} {
 		if !strings.Contains(q, w) {
 			t.Errorf("the quickstart does not say %q", w)
 		}
@@ -132,7 +132,7 @@ func TestTheQuickstartFollowsAPersonsFirstHour(t *testing.T) {
 		}
 		last = i
 	}
-	for _, w := range []string{"**The Docker way comes first soon.**", "Workspace root [", "Press Enter to accept", "Show the token now so you can paste it into Claude? [y/N]", "valid for 7 days",
+	for _, w := range []string{"**The main way is Docker.**", "Workspace root [", "Press Enter to accept", "Show the token now so you can paste it into Claude? [y/N]", "valid for 7 days",
 		"journalctl --user -u cirak.service", "cirak doctor", "[docs/runbooks/bridge-down.md](https://github.com/nevzatcirak/cirak/blob/main/docs/runbooks/bridge-down.md)", "a public HTTPS address", "--valid-for", "rootless",
 		// FIX-2394-2 (task #2408, P2-2 and P3 of #2404): rc.26 cannot read the release list, so the page says --version until rc.27; a rotated token needs a restart
 		"cirak upgrade --version v0.1.0-rc.", "`--channel rc` works from rc.27 on", "the old token stays valid until `cirak restart`"} {

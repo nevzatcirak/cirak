@@ -1,6 +1,6 @@
 # ADR-031 Amendment A5: a password sign-in for the main console, from a one-time setup code (FIRST-LOGIN, D188)
 
-Date: 2026-12-29. Status: **PROPOSED, built in its PR (draft)** (task #2504). It answers **DQ-DOCKER-6** and **DQ-DOCKER-7** of ADR-038 A17 section 4.2 with **D188** (the maintainer, 29 December: the first sign-in to the console of a Cirak installed with Docker is a **one-time setup code from the container's log, then the person sets their own password**, as on a remote machine, D180 item 2 and D181 item 2; Keycloak or another provider can be connected afterwards). It changes **no D-item**. Nothing was run against a real host, daemon or provider.
+Date: 2026-12-29. Status: **PROPOSED; built** (`internal/passauth`, `internal/console/passlogin.go`; the guide is `docs/deploy/LOGIN_PAGE.md`) (task #2504). It answers **DQ-DOCKER-6** and **DQ-DOCKER-7** of ADR-038 A17 section 4.2 with **D188** (the maintainer, 29 December: the first sign-in to the console of a Cirak installed with Docker is a **one-time setup code from the container's log, then the person sets their own password**, as on a remote machine, D180 item 2 and D181 item 2; Keycloak or another provider can be connected afterwards). It changes **no D-item**. Nothing was run against a real host, daemon or provider.
 
 ## 1. One piece of code for the console and the node
 

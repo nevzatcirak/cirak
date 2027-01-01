@@ -165,7 +165,7 @@ D183 answered DQ-K8S-1 to DQ-K8S-3: plain Pods with a claim, `pods/exec`, and on
 
 The Role cannot write a NetworkPolicy, and giving it that verb would let Cirak undo `default-deny`. So the policy is not one per workspace: **a workspace can reach another workspace's proxy pod**, and through it that proxy's allow list (DQ-K8S-5).
 
-**The setting.** `workspace.provider kubernetes` stays refused, so the provider is off by default. The Bridge's runtime is typed to the Docker provider, and Cirak does not run in a cluster yet (DQ-K8S-4). Nothing in the Bridge constructs this provider; the kind job is its only user (DQ-K8S-6).
+**The setting.** (Built since: the setting opens the provider, K8S-6; this paragraph is what was decided before it.) `workspace.provider kubernetes` stayed refused at the time, so the provider is off by default. The Bridge's runtime is typed to the Docker provider, and Cirak does not run in a cluster yet (DQ-K8S-4). Nothing in the Bridge constructs this provider; the kind job is its only user (DQ-K8S-6).
 
 **Tests.**
 - `internal/workspace/kubernetes/provider_test.go` runs against a fake API server over TLS: pods and claims, listing by label, deletion with a grace period, and pods/exec over a WebSocket. The fake covers pings, fragments, masked frames, a wrong accept, an early close, the v4 protocol and exit codes.
