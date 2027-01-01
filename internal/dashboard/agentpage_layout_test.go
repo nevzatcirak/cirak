@@ -46,7 +46,7 @@ func TestAnAgentWithNothingDoneYetOffersTheSentenceForChat(t *testing.T) {
 	b := fit2Get(t, &trSource{fakeSource: &fakeSource{}, model: fit2Model()}, fit3Model(), Options{}, "/projects/login-keycloak/main/shannon")
 	wantAll(t, "the new agent's page", b, `<h2 id="h-say" class="home-say-h">Give it a job from Chat</h2>`,
 		`<p class="home-say-text">“In login-keycloak, ask Shannon to start on a first job.”</p>`,
-		`id="copy" data-copy="In login-keycloak, ask Shannon to start on a first job." hidden>Copy this sentence</button>`,
+		`<button class="btn btn--primary" type="button" id="copy" data-copy="In login-keycloak, ask Shannon to start on a first job." hidden>Go on in Chat</button>`,
 		`<script src="/dashboard.js"></script>`, `<h2 class="agent-h">Why Shannon?</h2>`)
 	wantNone(t, "the new agent's page", b, "agent-quiet", "What it said last", "What it did")
 	tr := turkishGet(t, NewHandlerOptions(&trSource{fakeSource: &fakeSource{}, model: fit2Model()}, nil, Options{Projects: fakeProjectPages{m: fit3Model()}, Now: func() time.Time { return v2Now }}), "/projects/login-keycloak/main/shannon")

@@ -229,3 +229,35 @@ func TestAProjectEndsWithThisProjectPublishingThenResourcesThenRemovingInRed(t *
 		t.Error("with removing off the section stays and the link goes")
 	}
 }
+
+// LAYOUT-3 (#3119, D248 point 3): an agent's actions stand in its head.
+
+func TestAnAgentsActionsStandInItsHeadAndTheFilledOneIsGoOnInChat(t *testing.T) {
+	b := fit2Get(t, &trSource{fakeSource: &fakeSource{}, model: fit2Model()}, fit3Model(), Options{}, "/projects/login-keycloak/main/shannon")
+	h := strings.Index(b, `<header class="agent-head">`)
+	e := h + strings.Index(b[h:], `</header>`)
+	f := strings.Index(b, `<footer class="agent-acts">`)
+	if h < 0 || f < h || f > e {
+		t.Fatalf("the actions are not inside the head: header %d, actions %d, end %d", h, f, e)
+	}
+	if strings.Count(b, `class="agent-acts"`) != 1 || strings.Count(b, `id="copy"`) != 1 {
+		t.Error("the actions, or the Chat button, stand twice")
+	}
+	if !strings.HasPrefix(b[f:], `<footer class="agent-acts"><button class="btn btn--primary" type="button" id="copy"`) {
+		t.Error("the filled one is not first in the actions")
+	}
+	if strings.Contains(b[e:], `class="btn" type="button" id="copy"`) {
+		t.Error("the sentence section still holds a second copy button")
+	}
+	css := mustAsset(t, "assets/dashboard-layout.css")
+	for _, want := range []string{".agent-head .agent-acts { position: static;", "margin-inline-start: auto", "@media (max-width: 40rem)", "flex: 1 1 100%", ".agent-head .agent-acts #copy { order: -1; }"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("the layout rules lack %q", want)
+		}
+	}
+	// the Changes tab keeps its own footer at the end: the merge button needs the room it has there
+	tab := fit2Get(t, fit2Source(fit2Model()), fit3Model(fit3Ask("pending")), Options{}, "/projects/login-keycloak/main/kindi?tab=changes")
+	if strings.Count(tab, `class="agent-acts"`) != 1 || strings.Contains(tab, `<header class="agent-head">`) {
+		t.Error("the Changes tab has its one footer at the end and no agent head")
+	}
+}
