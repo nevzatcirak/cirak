@@ -71,7 +71,7 @@ func TestTheArchiveDeleteAnswersAreClosedWords(t *testing.T) {
 func TestTheWorkspacesSocketSetsTheDeleteByItselfChoiceAndNothingElse(t *testing.T) {
 	rig := newWspRig(t, "")
 	var got []int
-	rig.svc.setKeepDays = func(d int) error { got = append(got, d); return nil }
+	rig.svc.setKeepDays = func(d, _ int) error { got = append(got, d); return nil }
 	for _, d := range []string{"0", "90", "365"} {
 		if w := rig.post("/archived/policy", `{"keep_days":`+d+`}`); w.Code != 200 {
 			t.Fatalf("%s: %d %s", d, w.Code, w.Body.String())
@@ -92,12 +92,31 @@ func TestTheWorkspacesSocketSetsTheDeleteByItselfChoiceAndNothingElse(t *testing
 	if w := rig.post("/archived/policy?x=1", `{"keep_days":90}`); w.Code == 200 {
 		t.Error("a query was accepted")
 	}
-	rig.svc.setKeepDays = func(int) error { return errors.New("write /secret: denied") }
+	rig.svc.setKeepDays = func(int, int) error { return errors.New("write /secret: denied") }
 	if w := rig.post("/archived/policy", `{"keep_days":90}`); w.Code != 500 || strings.Contains(w.Body.String(), "secret") || !strings.Contains(w.Body.String(), "archive_storage") {
 		t.Errorf("a write error: %d %s", w.Code, w.Body.String())
 	}
 	rig.svc.setKeepDays = nil
 	if w := rig.post("/archived/policy", `{"keep_days":90}`); w.Code != 403 {
 		t.Errorf("no setter: %d", w.Code)
+	}
+}
+
+// ARCHIVES-ALL (#3051): the socket hands the kinds to the setter, and a body without them means agents alone.
+func TestTheWorkspacesSocketPassesTheKindsOfTheChoiceOnAndRefusesOthers(t *testing.T) {
+	rig := newWspRig(t, "")
+	var got [][2]int
+	rig.svc.setKeepDays = func(d, a int) error { got = append(got, [2]int{d, a}); return nil }
+	for body, want := range map[string][2]int{`{"keep_days":90}`: {90, 0}, `{"keep_days":90,"also":0}`: {90, 0}, `{"keep_days":365,"also":1}`: {365, 1}, `{"keep_days":90,"also":3}`: {90, 3}} {
+		got = nil
+		if w := rig.post("/archived/policy", body); w.Code != 200 || len(got) != 1 || got[0] != want {
+			t.Errorf("%s: %d %v", body, w.Code, got)
+		}
+	}
+	got = nil
+	for _, body := range []string{`{"keep_days":90,"also":4}`, `{"keep_days":90,"also":-1}`, `{"keep_days":90,"also":"1"}`, `{"keep_days":90,"also":null,"x":1}`} {
+		if w := rig.post("/archived/policy", body); w.Code != 400 || len(got) != 0 {
+			t.Errorf("%s: %d %v", body, w.Code, got)
+		}
 	}
 }

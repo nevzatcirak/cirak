@@ -31,6 +31,7 @@ var errPolicyFile = errors.New("archives: the policy file cannot be read")
 type policyDoc struct {
 	V        int `json:"v"`
 	KeepDays int `json:"keep_days"`
+	Also     int `json:"also,omitempty"` // the kinds besides agents (AlsoWorkspaces, AlsoProjects) the person chose
 }
 
 // ValidKeep says a number of days is one of the three choices.
@@ -46,40 +47,49 @@ func ValidKeep(d int) bool {
 // ReadPolicy is the days an archive is kept: 0 (never delete by itself) when the file is not there. A file that is not the Bridge's, wider than 0600, a link, over 256 bytes or not exactly
 // the shape is an error, and a caller that gets one deletes nothing.
 func ReadPolicy(artifactDir string) (int, error) {
+	d, _, err := ReadPolicyFull(artifactDir)
+	return d, err
+}
+
+// ReadPolicyFull is ReadPolicy with the kinds besides agents that the choice covers (0: agents only, as before this choice existed).
+func ReadPolicyFull(artifactDir string) (days, also int, err error) {
 	f, err := os.OpenFile(filepath.Join(artifactDir, PolicyFile), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return 0, nil
+			return 0, 0, nil
 		}
-		return 0, errPolicyFile
+		return 0, 0, errPolicyFile
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0o077 != 0 || !wslife.OwnedByBridge(st) || st.Size() > 256 {
-		return 0, errPolicyFile
+		return 0, 0, errPolicyFile
 	}
 	b, err := io.ReadAll(io.LimitReader(f, 257))
 	if err != nil {
-		return 0, errPolicyFile
+		return 0, 0, errPolicyFile
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	var d policyDoc
-	if err := dec.Decode(&d); err != nil || d.V != 1 || dec.More() || !ValidKeep(d.KeepDays) {
-		return 0, errPolicyFile
+	if err := dec.Decode(&d); err != nil || d.V != 1 || dec.More() || !ValidKeep(d.KeepDays) || !ValidAlso(d.Also) {
+		return 0, 0, errPolicyFile
 	}
-	return d.KeepDays, nil
+	return d.KeepDays, d.Also, nil
 }
 
-// WritePolicy sets the choice (one of KeepChoices): a temporary file, fsync, rename.
-func WritePolicy(artifactDir string, days int) error {
-	if !ValidKeep(days) {
+// WritePolicy sets the choice (one of KeepChoices) for agents alone: a call that does not name the kinds never widens what is deleted.
+func WritePolicy(artifactDir string, days int) error { return WritePolicyAlso(artifactDir, days, 0) }
+
+// WritePolicyAlso sets the choice and the kinds besides agents it covers: a temporary file, fsync, rename.
+func WritePolicyAlso(artifactDir string, days, also int) error {
+	if !ValidKeep(days) || !ValidAlso(also) {
 		return errPolicyFile
 	}
 	if err := wslife.CheckArtifactDir(artifactDir); err != nil {
 		return err
 	}
-	b, _ := json.Marshal(policyDoc{V: 1, KeepDays: days})
+	b, _ := json.Marshal(policyDoc{V: 1, KeepDays: days, Also: also})
 	tmp := filepath.Join(artifactDir, PolicyFile+".tmp")
 	_ = os.Remove(tmp)
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
@@ -117,9 +127,20 @@ func Due(all []Archive, keepDays int, now time.Time) (expired, soon []Archive) {
 	return expired, soon
 }
 
+// Covered is the archives of the kinds the choice covers: agents always, the others once the person chose them.
+func Covered(all []Archive, also int) []Archive {
+	var out []Archive
+	for _, a := range all {
+		if covers(also, a.Kind) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 // Sweep deletes every archive that is due by the choice and writes one line for each. A policy or a record that cannot be read deletes nothing. It returns how many went.
 func Sweep(artifactDir string, now time.Time) int {
-	days, err := ReadPolicy(artifactDir)
+	days, also, err := ReadPolicyFull(artifactDir)
 	if err != nil || days == 0 {
 		return 0
 	}
@@ -127,7 +148,7 @@ func Sweep(artifactDir string, now time.Time) int {
 	if err != nil {
 		return 0
 	}
-	expired, _ := Due(all, days, now)
+	expired, _ := Due(Covered(all, also), days, now)
 	n := 0
 	for _, a := range expired {
 		err := Delete(artifactDir, a.ID)

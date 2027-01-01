@@ -23,6 +23,7 @@ type fakeArchives struct {
 	open  int
 	keep  int
 	kerr  error
+	also  int
 }
 
 func (f *fakeArchives) Archived() ([]ArchivedRow, int, error) { return f.rows, f.bad, f.err }
@@ -35,6 +36,7 @@ func (f *fakeArchives) ArchivedOne(id string) (ArchivedRow, bool) {
 	return ArchivedRow{}, false
 }
 func (f *fakeArchives) ArchivedPolicy() (int, error) { return f.keep, f.kerr }
+func (f *fakeArchives) ArchivedAlso() (int, error)   { return f.also, f.kerr }
 func (f *fakeArchives) ArchivedDownload(id string) (ArchivedSend, error) {
 	f.calls = append(f.calls, id)
 	if f.derr != nil {
@@ -68,7 +70,7 @@ func TestTheArchivedListShowsDateSizeJobAndEscapesWhatItShows(t *testing.T) {
 	_, h := archivesRig()
 	rr := serveReq(h, newGet("/archived"))
 	b := rr.Body.String()
-	if rr.Code != 200 || !strings.Contains(b, "Archived agents") || !strings.Contains(b, "/archived/0123456789ab") || !strings.Contains(b, "portfolio") || !strings.Contains(b, "13 Dec 2026, 10:20 UTC") || !strings.Contains(b, "2 agents, 3 MB on this server.") {
+	if rr.Code != 200 || !strings.Contains(b, "<h1 id=\"h-main\">Archives</h1>") || !strings.Contains(b, "/archived/0123456789ab") || !strings.Contains(b, "portfolio") || !strings.Contains(b, "13 Dec 2026, 10:20 UTC") || !strings.Contains(b, "2 archives, 3 MB on this server.") {
 		t.Fatalf("%d %s", rr.Code, b)
 	}
 	if strings.Contains(b, "<b>x</b>") || !strings.Contains(b, "&lt;b&gt;x&lt;/b&gt;") {
@@ -167,7 +169,7 @@ func TestTheListSaysSoWhenARecordCannotBeReadOrNothingIsArchived(t *testing.T) {
 		t.Error("an unreadable record is not said")
 	}
 	f.rows, f.bad = nil, 0
-	if b := serveReq(h, newGet("/archived")).Body.String(); !strings.Contains(b, "No agent is archived.") {
+	if b := serveReq(h, newGet("/archived")).Body.String(); !strings.Contains(b, "Nothing is archived.") {
 		t.Error("the empty list says nothing")
 	}
 	f.err = errors.New("x")
@@ -216,7 +218,7 @@ func TestTheListOffersTheDeleteByItselfChoiceWithTheCurrentValueSelected(t *test
 
 func TestTheArchivedScriptPostsOnlyTheThreeChoices(t *testing.T) {
 	js := readAsset(t, scriptArchived)
-	for _, want := range []string{"'/archived/policy'", `'{"keep_days":' + n + '}'`, "n !== '0' && n !== '90' && n !== '365'"} {
+	for _, want := range []string{"'/archived/policy'", `'{"keep_days":' + n + ',"also":' + also + '}'`, "n !== '0' && n !== '90' && n !== '365'"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the script lacks %q", want)
 		}

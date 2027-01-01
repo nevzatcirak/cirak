@@ -69,7 +69,7 @@ type workspacesService struct {
 	// deleteArchive removes one archived export (ARCHIVE-DELETE, #2723); nil: the route is off. It is given the id of the closed shape and nothing else.
 	deleteArchive func(id string) error
 	// setKeepDays sets the choice "Delete by itself" (0, 90 or 365 days); nil: the route is off.
-	setKeepDays func(days int) error
+	setKeepDays func(days, also int) error
 }
 
 // workspacesServiceFromEnv is nil, never a typed nil, without a docker runtime and its lifecycle manager: a workspace cannot be started by a Bridge that has none.
@@ -82,7 +82,7 @@ func workspacesServiceFromEnv(env func(string) string, rt *workspaceRuntime) *wo
 	svc.template = registryTemplate(rt.Registry().Get)
 	if dir := rt.artifactDir; dir != "" {
 		svc.deleteArchive = func(id string) error { return archives.Delete(dir, id) } // the hook below forgets what the record kept of the agent (HOME-WORDS), for the button and the age rule alike
-		svc.setKeepDays = func(days int) error { return archives.WritePolicy(dir, days) }
+		svc.setKeepDays = func(days, also int) error { return archives.WritePolicyAlso(dir, days, also) }
 	}
 	return svc
 }
@@ -219,7 +219,7 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.Action == "archive_policy" { // {"keep_days":0|90|365} and nothing else
-		days, ok := decodeKeepDays(raw)
+		days, also, ok := decodeKeepDays(raw)
 		if !ok {
 			refuse(http.StatusBadRequest, "INVALID_INPUT", "keep_days")
 			return
@@ -228,7 +228,7 @@ func (s *workspacesService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse(http.StatusForbidden, "FORBIDDEN", "archive_delete_off")
 			return
 		}
-		if err := s.setKeepDays(days); err != nil {
+		if err := s.setKeepDays(days, also); err != nil {
 			refuse(http.StatusInternalServerError, "INTERNAL", "archive_storage")
 			return
 		}
@@ -424,15 +424,22 @@ func quotaDetailOf(err error, reason string) map[string]any {
 	return nil
 }
 
-// decodeKeepDays reads exactly {"keep_days":N} with N one of 0, 90 and 365.
-func decodeKeepDays(raw []byte) (int, bool) {
+// decodeKeepDays reads exactly {"keep_days":N} or {"keep_days":N,"also":M}: N one of 0, 90 and 365, M one of 0 to 3 (the kinds besides agents the choice covers; absent is 0).
+func decodeKeepDays(raw []byte) (days, also int, ok bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var v struct {
 		KeepDays *int `json:"keep_days"`
+		Also     *int `json:"also"`
 	}
 	if err := dec.Decode(&v); err != nil || v.KeepDays == nil || dec.More() || !archives.ValidKeep(*v.KeepDays) {
-		return 0, false
+		return 0, 0, false
 	}
-	return *v.KeepDays, true
+	if v.Also != nil {
+		if !archives.ValidAlso(*v.Also) {
+			return 0, 0, false
+		}
+		also = *v.Also
+	}
+	return *v.KeepDays, also, true
 }

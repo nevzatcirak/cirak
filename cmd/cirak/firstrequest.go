@@ -120,6 +120,9 @@ func wireFirstRequests(s *mcp.Server, wsrt *workspaceRuntime, env func(string) s
 // forgetAfterArchiveDelete is the function the archives package tells of each deleted archive: what the workspace's record kept of that agent goes with it.
 func forgetAfterArchiveDelete(st *overlay.Store, remains func(workspace, agent string) bool) func(archives.Archive) {
 	return func(a archives.Archive) {
+		if a.Kind != archives.KindAgent || a.Agent == "" { // a workspace's or a project's export has no agent of its own: a removed workspace's record keeps no text already (its tombstone drops them), and nothing is asked of the store for a name that is not there
+			return
+		}
 		if remains != nil && remains(a.Workspace, a.Agent) { // a name used again: an older archive going does not take what a newer archive or the live agent of that name still needs
 			return
 		}

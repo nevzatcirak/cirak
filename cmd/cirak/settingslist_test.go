@@ -48,5 +48,33 @@ func TestTheDashboardListIsTheRowsOfTheSameChangerAndEmptyWithoutOne(t *testing.
 		if r.State == config.StateChangeable {
 			t.Errorf("without settings.dir nothing is changeable: %+v", r)
 		}
+		// LIVE-EYES-31 item 5 (#3040): a row says what applies when it is not set, from the key's documented default, and never for a secret
+		if k, ok := settingsKeyOf(r.Key); ok && r.Default != k.Default || ok && k.Secret && r.Default != "" {
+			t.Errorf("the default of %s is %q, the key's is %q (secret %v)", r.Key, r.Default, k.Default, k.Secret)
+		}
+	}
+	withDefault := 0
+	for _, r := range rows {
+		if r.Default != "" {
+			withDefault++
+		}
+	}
+	if withDefault == 0 {
+		t.Error("no row carries a default: the page cannot say what applies to a key that is not set")
+	}
+}
+
+// FIX-3052 (#3060, B's P3-2 of #3057): a secret key says nothing of a default, whatever the schema holds for it; and no secret key of the schema has one to begin with.
+func TestASecretKeyHasNoDefaultInTheListAndTheSchemaHoldsNone(t *testing.T) {
+	if got := settingsDefaultOf(config.Key{Path: "x.secret", Secret: true, Default: "hunter2"}); got != "" {
+		t.Errorf("a secret key's default reached the list: %q", got)
+	}
+	if got := settingsDefaultOf(config.Key{Path: "x.plain", Default: "600"}); got != "600" {
+		t.Errorf("a plain key's default is %q, want 600", got)
+	}
+	for _, k := range config.Keys {
+		if k.Secret && k.Default != "" {
+			t.Errorf("the secret key %s has a default (%q): a default is documentation, and a secret is shown only as set or unset", k.Path, k.Default)
+		}
 	}
 }

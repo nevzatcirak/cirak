@@ -349,3 +349,41 @@ func TestTheJobCellOfTheTableNeverShowsAPath(t *testing.T) {
 		}
 	}
 }
+
+// LIVE-EYES-31 item 1 (#3040): at about 1010 px the Project column was so narrow that names broke inside a word while "Its job", "Its work" and "When" stood nearly empty. A project's name is one line (cut with an
+// ellipsis past a bound, the full name in the title), the columns take what their words need, and the kind of work under an agent's name is one line.
+func TestAProjectNameInTheTableNeverBreaksInsideAWord(t *testing.T) {
+	b := hlHandler(hlModel())
+	if !strings.Contains(b, `<td class="ht-proj" title="shop"><span class="ht-proj-n">shop</span></td>`) {
+		t.Errorf("the project cell carries its full name in the title, and the name stands in an inner element that holds the bound")
+	}
+	css := mustAsset(t, "assets/dashboard.css")
+	i := strings.Index(css, "/* HOME-LIST (D234)")
+	j := strings.Index(css, "/* SETTINGS-FRAME")
+	if i < 0 || j < i {
+		t.Fatal("the table's rules are not where they were")
+	}
+	rules := css[i:j]
+	// FIX-3052 (#3060, B's P2-1 of #3057): CSS 2.1 §17.5.2 leaves min-width and max-width on a table cell undefined (Firefox ignores them), so the bound sits on a block inside the cell, never on the cell
+	open := strings.Index(rules, ".ht-proj-n {")
+	if open < 0 {
+		t.Fatal("the inner element of the project cell has no rule")
+	}
+	rule := rules[open : open+strings.Index(rules[open:], "}")]
+	for _, want := range []string{"display: block", "max-width: 12rem", "overflow: hidden", "text-overflow: ellipsis", "white-space: nowrap"} {
+		if !strings.Contains(rule, want) {
+			t.Errorf("the rule of the project name lacks %q: %s", want, rule)
+		}
+	}
+	if strings.Contains(rules, ".ht-proj {") || strings.Contains(rules, "td:nth-child(2)") {
+		t.Error("a rule sits on the table cell of the project: a browser may ignore its max-width")
+	}
+	for _, want := range []string{"table-layout: auto", ".ht-kind { display: block; white-space: nowrap"} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("the table's rules lack %q", want)
+		}
+	}
+	if strings.Contains(rules, "table-layout: fixed") || strings.Contains(rules, "width: 10%") {
+		t.Error("the columns are fixed percentages again: the Project column cannot take what its names need")
+	}
+}

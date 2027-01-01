@@ -59,3 +59,19 @@ func TestTheArchivedPolicyTemplateTakesOnlyTheThreeChoices(t *testing.T) {
 		}
 	}
 }
+
+// ARCHIVES-ALL (#3051): "also" names the kinds besides agents that "Delete by itself" covers (1 workspaces, 2 projects): 0 to 3, nothing else.
+func TestTheArchivedPolicyTemplateTakesTheKindsAsZeroToThreeAndNothingElse(t *testing.T) {
+	for also, want := range map[string]string{"0": `{"keep_days":90}`, "1": `{"keep_days":90,"also":1}`, "2": `{"keep_days":90,"also":2}`, "3": `{"keep_days":90,"also":3}`} {
+		r := newWsGate(t, true)
+		if w := serve(r.g, wreq("/archived/policy", `{"keep_days":90,"also":`+also+`}`)); w.Code != 200 || r.wsp.count() != 1 || r.wsp.bodies[0] != want {
+			t.Errorf("also %s: %d %v", also, w.Code, r.wsp.bodies)
+		}
+	}
+	for name, body := range map[string]string{"4": `{"keep_days":90,"also":4}`, "negative": `{"keep_days":90,"also":-1}`, "a text": `{"keep_days":90,"also":"1"}`, "a float": `{"keep_days":90,"also":1.5}`, "a list": `{"keep_days":90,"also":[1]}`, "a field": `{"keep_days":90,"also":1,"x":1}`} {
+		r := newWsGate(t, true)
+		if w := serve(r.g, wreq("/archived/policy", body)); w.Code == 200 || r.wsp.count() != 0 {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+	}
+}

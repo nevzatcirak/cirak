@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"syscall"
 	"time"
 
@@ -42,7 +43,9 @@ type notKeptEntry struct {
 
 type manifest struct {
 	FormatVersion int            `json:"formatVersion"`
-	Workspace     string         `json:"workspace"`
+	Workspace     string         `json:"workspace,omitempty"`
+	Project       string         `json:"project,omitempty"` // a project's copy
+	Layout        string         `json:"layout,omitempty"`
 	CreatedAt     string         `json:"createdAt"`
 	Files         []fileEntry    `json:"files"`
 	NotKept       []notKeptEntry `json:"not_kept"`
@@ -96,7 +99,7 @@ func prepare(artifactDir string, a Archive, maxBytes int64) (*Download, error) {
 	if err := wslife.CheckArtifactDir(artifactDir); err != nil {
 		return nil, ErrDownloadUnverified
 	}
-	if _, err := wslife.Verify(dir, a.Receipt); err != nil {
+	if err := verifyFolder(a, dir); err != nil {
 		return nil, ErrDownloadUnverified
 	}
 	mp := filepath.Join(dir, "manifest.json")
@@ -129,7 +132,7 @@ func prepare(artifactDir string, a Archive, maxBytes int64) (*Download, error) {
 	if maxBytes > 0 && total > maxBytes {
 		return nil, ErrDownloadTooBig
 	}
-	return &Download{Name: "cirak-" + a.Project + "-" + a.Agent + "-" + a.Stamp + ".tar", Size: tarSize(sizes), dir: dir, at: at.UTC(), list: m.Files, man: raw}, nil
+	return &Download{Name: a.fileName(), Size: tarSize(sizes), dir: dir, at: at.UTC(), list: m.Files, man: raw}, nil
 }
 
 // Close gives the download slot back.
@@ -185,3 +188,19 @@ func (d *Download) sendFile(tw *tar.Writer, put func(string, int64) error, f fil
 	}
 	return nil
 }
+
+// fileName is the name offered to the browser, built from the cleaned fields of the archive.
+func (a Archive) fileName() string {
+	switch a.Kind {
+	case KindWorkspace:
+		return "cirak-" + a.Workspace + "-" + a.Stamp + ".tar"
+	case KindProject:
+		return "cirak-project-" + a.Project + "-" + a.Stamp + ".tar"
+	}
+	return "cirak-" + a.Project + "-" + a.Agent + "-" + a.Stamp + ".tar"
+}
+
+var (
+	errDownloadShape = errors.New("archives: the folder is not an archive of its shape")
+	fileNameOK       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+)

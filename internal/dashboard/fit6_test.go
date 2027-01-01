@@ -11,6 +11,9 @@ import (
 
 func fit6Model(prompt string, bootstrap bool) TranscriptModel {
 	m := fit2Model()
+	for i := range m.Runs { // AGENT-WIDE item 2: the job is the first request, so the older runs send none here
+		m.Runs[i].Prompt = ""
+	}
 	m.Runs[len(m.Runs)-1].Prompt = prompt
 	m.Runs[len(m.Runs)-1].Bootstrap = bootstrap
 	return m
@@ -38,11 +41,11 @@ func TestFit6TheAgentsPageIsTheApprovedOne(t *testing.T) {
 	if strings.Contains(body, "You are an agent") || !strings.Contains(body, "<p>Try the sign-in with a real Keycloak</p>") {
 		t.Error("the bootstrap prompt was shown as the job")
 	}
-	// an older run's words were another job
-	m := fit2Model()
+	// AGENT-WIDE item 2 (D234): its job is the FIRST request, not the newest one (CONSOLE-FIT-6 showed the newest)
+	m := fit6Model("go on with the next part", false)
 	m.Runs[0].Prompt = "an older job"
-	if body := fit2Get(t, fit2Source(m), s4Agents(), Options{}, "/projects/login-keycloak/main/kindi"); strings.Contains(body, "an older job") {
-		t.Error("an older run's words are the job")
+	if body := fit2Get(t, fit2Source(m), s4Agents(), Options{}, "/projects/login-keycloak/main/kindi"); !strings.Contains(body, "<p>an older job</p>") || strings.Contains(body, "<p>go on with the next part</p>") {
+		t.Error("the first request is not the job")
 	}
 	// the words are cleaned and cut like the answer, and escaped
 	long := "<b>x</b> " + strings.Repeat("word ", 200)
@@ -115,7 +118,7 @@ func TestFit6TheWaitSaysWhatItWaitsFor(t *testing.T) {
 	h := NewHandlerOptions(&fakeSource{rows: fitSessions()}, nil, Options{Now: func() time.Time { return now }, History: &fakeHistory{read: fitHistory(now)}, Projects: fakeProjectPages{m: pm},
 		AgentWorkspaces: []AgentWorkspace{{Path: "/work/hopper", Label: "hopper", Project: "cirak"}}})
 	_, body = settingsGet(t, h, "/history")
-	if !strings.Contains(body, `<text class="hseg-words" visibility="hidden" x="6" y="50%">Asks for a permission</text>`) || strings.Contains(body, "Pull request") {
+	if !strings.Contains(body, `<text class="hseg-words" visibility="hidden" x="6" y="50%">Asks for a permission</text>`) || strings.Contains(withoutFrame(body), "Pull request") {
 		t.Error("a wait without a request names a pull request")
 	}
 	// a request that was declined does not wait
@@ -123,7 +126,7 @@ func TestFit6TheWaitSaysWhatItWaitsFor(t *testing.T) {
 	pm.Merges[0].State = "declined"
 	h = NewHandlerOptions(&fakeSource{rows: fitSessions()}, nil, Options{Now: func() time.Time { return now }, History: &fakeHistory{read: fitHistory(now)}, Projects: fakeProjectPages{m: pm},
 		AgentWorkspaces: []AgentWorkspace{{Path: "/work/hopper", Label: "hopper", Project: "cirak"}}})
-	if _, body = settingsGet(t, h, "/history"); strings.Contains(body, "Pull request") {
+	if _, body = settingsGet(t, h, "/history"); strings.Contains(withoutFrame(body), "Pull request") {
 		t.Error("a declined request still waits on the bar")
 	}
 	// a wait that ended is not the request that waits now
@@ -133,7 +136,7 @@ func TestFit6TheWaitSaysWhatItWaitsFor(t *testing.T) {
 		{T: at(19, 50), Session: "claudecode:ses_hopper", Title: "Found it", State: "running"}}
 	h = NewHandlerOptions(&fakeSource{rows: fitSessions()}, nil, Options{Now: func() time.Time { return now }, History: &fakeHistory{read: r}, Projects: fakeProjectPages{m: fitProjects(now)},
 		AgentWorkspaces: []AgentWorkspace{{Path: "/work/hopper", Label: "hopper", Project: "cirak"}}})
-	if _, body = settingsGet(t, h, "/history"); strings.Contains(body, "Pull request") || !strings.Contains(body, ">Asked for a permission</text>") {
+	if _, body = settingsGet(t, h, "/history"); strings.Contains(withoutFrame(body), "Pull request") || !strings.Contains(body, ">Asked for a permission</text>") {
 		t.Error("a wait that ended names the request that waits now")
 	}
 }
@@ -167,7 +170,20 @@ func TestFitFinalARequestOfAnotherProjectNeverLightsABar(t *testing.T) {
 	if !strings.Contains(hist("cirak"), "Pull request, waits for you") {
 		t.Fatal("the request of this very project does not light the bar")
 	}
-	if b := hist("some-other-project"); strings.Contains(b, "Pull request") {
+	if b := hist("some-other-project"); strings.Contains(withoutFrame(b), "Pull request") {
 		t.Error("a request of another project, same workspace and agent names, lit a bar")
 	}
+}
+
+// withoutFrame is a page without the list of agents at its left (AGENT-WIDE): an agent's job title there may say anything.
+func withoutFrame(b string) string {
+	i := strings.Index(b, `<nav class="anav"`)
+	if i < 0 {
+		return b
+	}
+	j := strings.Index(b[i:], "</nav>")
+	if j < 0 {
+		return b
+	}
+	return b[:i] + b[i+j+len("</nav>"):]
 }

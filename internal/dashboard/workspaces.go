@@ -279,6 +279,7 @@ type wsOne struct {
 	Files             []string
 	// D212: the page of one workspace in the look of the list: its project, its quiet state word, its agents with their jobs.
 	ProjectName, Word, Class string
+	RemoveBack               bool // LIVE-EYES-31: opened from "Decide first" on the removal page of its project: a way back to it
 	Agents                   []wsAgentView
 }
 
@@ -393,6 +394,7 @@ func (d *dash) workspacesHandler(one bool) http.Handler {
 					o.Acts = workspaceActs(row, m.ActionsOn, o.Name)
 					agents, working, _ := d.workspaceAgents(r.Context())
 					o.Agents, o.ProjectName = agents[row.ID], capText(row.Project, maxWorkspaceName)
+					o.RemoveBack = o.ProjectName != "" && r.URL.Query().Get("from") == "remove"
 					o.Word, o.Class = wsWord(o.State, working[row.ID] || row.SessionsRunning > 0)
 					v.Script = o.Acts != nil
 					if cr, ok := d.workspaces.(WorkspaceCacheReader); ok {
@@ -482,7 +484,7 @@ var workspacesTemplate = template.Must(template.Must(template.New("ws").Funcs(la
 {{if .Note}}<h1 id="h-main">Workspaces</h1>
 <div class="card"><div class="state"><h2>Nothing to show</h2><p>{{.Note}}</p></div></div>
 {{else if .One}}<h1 id="h-main">{{.One.Name}}</h1>
-<p class="label"><a href="/workspaces">All workspaces</a>{{if .One.ProjectName}} · {{.One.ProjectName}}{{end}}</p>
+<p class="label"><a href="/workspaces">All workspaces</a>{{if .One.ProjectName}} · {{.One.ProjectName}}{{end}}{{if .One.RemoveBack}} · <a href="/projects/{{.One.ProjectName}}/remove">Back to removing {{.One.ProjectName}}</a>{{end}}</p>
 <div class="card ws-card">
 <h2>State</h2>
 <p><span class="{{.One.Class}}">{{.One.Word}}</span> <span class="label">{{.One.Used}}</span></p>
