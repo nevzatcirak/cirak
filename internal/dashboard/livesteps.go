@@ -61,8 +61,10 @@ type liveAgent struct {
 	Counts    map[string]int `json:"counts"`
 	Steps     []liveStep     `json:"steps"`
 	End       *liveEnd       `json:"end,omitempty"`
-	last      time.Time
-	working   bool
+	// TestsFailed (LIVE-3, #3003 item 2): the newest test step failed, so the tests station of the agent's own map keeps a red ring until tests pass; absent otherwise.
+	TestsFailed bool `json:"tests_failed,omitempty"`
+	last        time.Time
+	working     bool
 }
 
 type liveOut struct {
@@ -165,6 +167,7 @@ func (d *dash) liveAgentOf(ctx context.Context, project string, ws ProjectWorksp
 	if s.Model != "" {
 		v.Model = s.Model
 	}
+	v.TestsFailed = s.TestsFailed
 	for k, n := range s.Counts {
 		if _, known := v.Counts[string(k)]; known {
 			v.Counts[string(k)] = n

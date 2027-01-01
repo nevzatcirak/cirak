@@ -1,16 +1,14 @@
-// Cirak dashboard: the live map on Home (D245). Polls /api/state/live through the core; DOM calls only. Without it Home is the list of today.
+// Cirak dashboard: Home's live map (D245), and the drawing of an agent's own (cirakLive).
 (function () {
   'use strict';
-  var D = window.cirakDash, doc = document, root = doc.getElementById('live'), svg = doc.getElementById('live-svg');
-  if (!D || !root || !svg) { return; }
+  var D = window.cirakDash, doc = document, root = g('live'), svg = g('live-svg'), any = svg || g('al-svg');
+  if (!D || !any) { return; }
   var W = {}, A = [], more = 0, extra = 0, key = '', recs = [], lastOk = Date.now(), raf = 0;
-  try { W = JSON.parse(doc.getElementById('live-words').textContent); } catch (x) { return; }
+  try { W = JSON.parse(g('live-words').textContent); } catch (x) { return; }
   var still = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  var VK = 'cirak-live-view', mode = 'map';
-  try { var kept = window.localStorage.getItem(VK); if (kept === 'list') { mode = 'list'; } else if (kept !== null && kept !== 'map') { window.localStorage.removeItem(VK); } } catch (x) { mode = 'map'; }
   var PR = 'var(--primary)', BG = 'var(--bg)', TX = 'var(--text)', MU = 'var(--text-muted)', HL = 'var(--hairline)', AT = 'var(--attention)', ER = 'var(--error)', OP = 'var(--on-primary)';
   var K = { sw: 'stroke-width', fs: 'font-size', fw: 'font-weight', po: 'paint-order', lc: 'stroke-linecap', lj: 'stroke-linejoin', da: 'stroke-dasharray' };
-  var NS = svg.namespaceURI, SIN = Math.sin, COS = Math.cos, PI = Math.PI;
+  var NS = any.namespaceURI, SIN = Math.sin, COS = Math.cos, PI = Math.PI;
   function t(k, a) { var s = W[k] || k; return a === undefined ? s : s.replace('{0}', function () { return a; }); }
   function g(id) { return doc.getElementById(id); }
   function n(tag, at, p) {
@@ -49,6 +47,10 @@
       n('path', { d: q[0], fill: b ? (q[1] && !q[2] ? OP : 'none') : COL[q[1]], stroke: b ? OP : COL[q[2]], sw: b ? '2' : q[3], lc: 'round', lj: 'round' }, g);
     });
   }
+  window.cirakLive = { n: n, pt: pt, mv: mv, glyph: glyph, t: t, said: said, sw: sw, on: on, run: run, keep: keep, still: still };
+  if (!root || !svg) { return; }
+  var VK = 'cirak-live-view', mode = 'map';
+  try { var kept = window.localStorage.getItem(VK); if (kept === 'list') { mode = 'list'; } else if (kept !== null && kept !== 'map') { window.localStorage.removeItem(VK); } } catch (x) { mode = 'map'; }
   function build() {
     while (svg.firstChild) { svg.removeChild(svg.firstChild); }
     var P = [], N = recs.length, full = N > 6, GAP = full ? 10 : 20, st = (360 - GAP * Math.max(1, new Set(recs.map(function (r) { return r.a.project; })).size)) / Math.max(1, N), d = -st - 6, last = null;
@@ -110,22 +112,21 @@
     recs.ctr.setAttribute('stroke', k ? PR : HL);
     svg.setAttribute('aria-label', t('map.aria'));
   }
-  function frame(now) {
-    recs.forEach(function (r) {
-      var a = r.a, c = run(a) && a.current, kind = c ? c.kind : '', bad = !!(c && c.failed);
-      r.net.setAttribute('d', ''); r.g.setAttribute('transform', 'scale(0)'); r.sg.setAttribute('visibility', c ? 'visible' : 'hidden');
-      if (!c) { return; }
-      if (r.kind !== kind || r.bad !== bad) { r.kind = kind; r.bad = bad; glyph(r.g, kind, bad); glyph(r.bi, kind, bad, 1); }
-      var inward = !!IN[kind], p0 = pt(46, r.d), p1 = pt(r.r - 27, r.d), age = still ? PER[kind] * 0.5 : now, q = (age / PER[kind]) % 1, e = still ? 0.5 : q, f = inward ? e : 1 - e;
-      var x = p0[0] + (p1[0] - p0[0]) * f, y = p0[1] + (p1[1] - p0[1]) * f, z = Math.min(1, Math.min(q, 1 - q) * 6);
-      if (!still) { r.ring.setAttribute('transform', 'rotate(' + ((now / 1500 * 360) % 360).toFixed(0) + ' ' + r.x.toFixed(1) + ' ' + r.y.toFixed(1) + ')'); }
-      if (kind === 'net') {
-        var d = '', u, rad = r.d * PI / 180, ph = still ? 0 : now / 1000 * 9 * (inward ? 1 : -1);
-        for (u = 0; u <= 24; u++) { var s = u / 24, wv = SIN(s * PI) * 6 * SIN(s * 13 + ph), pp = pt(46 + (r.r - 73) * s, r.d); d += (u ? 'L' : 'M') + (pp[0] + COS(rad) * wv).toFixed(1) + ' ' + (pp[1] + SIN(rad) * wv).toFixed(1); }
-        r.net.setAttribute('d', d); r.net.setAttribute('stroke', PR); return;
-      }
-      r.g.setAttribute('transform', 'translate(' + x.toFixed(1) + ' ' + y.toFixed(1) + ') scale(' + (kind === 'think' ? 0.5 + z : still ? 1.1 : 0.4 + z * 0.9).toFixed(2) + ')');
-    });
+  function frame(now) { recs.forEach(function (r) { mv(r, run(r.a) && r.a.current, now); }); }
+  function mv(r, c, now) {
+    var kind = c ? c.kind : '', bad = !!(c && c.failed);
+    r.net.setAttribute('d', ''); r.g.setAttribute('transform', 'scale(0)'); r.sg.setAttribute('visibility', c ? 'visible' : 'hidden');
+    if (!c) { return; }
+    if (r.kind !== kind || r.bad !== bad) { r.kind = kind; r.bad = bad; glyph(r.g, kind, bad); glyph(r.bi, kind, bad, 1); }
+    var inward = !!IN[kind] !== !!r.o, p0 = pt(46, r.d), p1 = pt(r.r - 27, r.d), age = still ? PER[kind] * 0.5 : now, q = (age / PER[kind]) % 1, e = still ? 0.5 : q, f = inward ? e : 1 - e;
+    var x = p0[0] + (p1[0] - p0[0]) * f, y = p0[1] + (p1[1] - p0[1]) * f, z = Math.min(1, Math.min(q, 1 - q) * 6);
+    if (!still) { r.ring.setAttribute('transform', 'rotate(' + ((now / 1500 * 360) % 360).toFixed(0) + ' ' + r.x.toFixed(1) + ' ' + r.y.toFixed(1) + ')'); }
+    if (kind === 'net') {
+      var d = '', u, rad = r.d * PI / 180, ph = still ? 0 : now / 1000 * 9 * (inward ? 1 : -1);
+      for (u = 0; u <= 24; u++) { var s = u / 24, wv = SIN(s * PI) * 6 * SIN(s * 13 + ph), pp = pt(46 + (r.r - 73) * s, r.d); d += (u ? 'L' : 'M') + (pp[0] + COS(rad) * wv).toFixed(1) + ' ' + (pp[1] + SIN(rad) * wv).toFixed(1); }
+      r.net.setAttribute('d', d); r.net.setAttribute('stroke', PR); return;
+    }
+    r.g.setAttribute('transform', 'translate(' + x.toFixed(1) + ' ' + y.toFixed(1) + ') scale(' + (kind === 'think' ? 0.5 + z : still ? 1.1 : 0.4 + z * 0.9).toFixed(2) + ')');
   }
   function busy() { return A.some(function (a) { return a.state === 'working'; }) ? 2000 : 30000; }
   function loop(now) { raf = 0; frame(now); if (!doc.hidden && !still && busy() === 2000) { raf = window.requestAnimationFrame(loop); } }
