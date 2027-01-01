@@ -124,9 +124,11 @@ type MessageItem struct {
 	Truncated bool `json:"truncated,omitempty"`
 	// DiffState is "changes", "computed_empty" or "not_computed" (user messages only); Diffs are at most
 	// TimelineMaxDiffFiles, DiffsMore counts the rest.
-	DiffState string     `json:"diff_state,omitempty"`
-	Diffs     []DiffLine `json:"diffs,omitempty"`
-	DiffsMore int        `json:"diffs_more,omitempty"`
+	DiffState string `json:"diff_state,omitempty"`
+	// DiffBranch (TRUTH-1 item 2): the turn changed the working tree with a git command (checkout, switch, reset, ...): the files of the summary include what came with it, and are not all the agent's own work.
+	DiffBranch bool       `json:"diff_includes_branch_change,omitempty"`
+	Diffs      []DiffLine `json:"diffs,omitempty"`
+	DiffsMore  int        `json:"diffs_more,omitempty"`
 	// Redactions is the total of the item's replaced values (the parts' and the diff file names').
 	Redactions int `json:"redactions,omitempty"`
 }

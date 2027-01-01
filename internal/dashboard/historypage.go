@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // the zone names the reader's browser sends are looked up in the binary itself: an image with no tz database still has the person's day
 
 	"github.com/nevzatcirak/cirak/internal/i18n"
 )
@@ -79,17 +81,42 @@ type histPage struct {
 	Days             []histDay  // LAYOUT-4: several days under each other, the newest first
 	Chips            []histChip // the project switch above the days
 	Older            string     // the address of the days before these; "" when there are none
+	TZ               string     // the reader's zone by name ("" is UTC): every address of the page carries it
 	DayAt            string     // 00:00 UTC of the day, RFC 3339: the time script says when the day starts in the reader's zone
 	Empty            bool
 }
 
-// parseHistoryDay reads ?day=: a UTC date within the last 90 days and not in the future. Anything else is today (ok false says the value was refused).
-func parseHistoryDay(v string, now time.Time) (day time.Time, ok bool) {
-	today := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day(), 0, 0, 0, 0, time.UTC)
+// historyZone is the reader's own zone (TRUTH-1 item 3, #3176): the day of the History is the person's day, not the store's UTC day. The page's script puts the zone of the browser in ?tz= (an IANA name,
+// bounded and of a closed shape); the name is looked up and anything that is not a zone of the database is UTC, as before. name is "" for UTC.
+func historyZone(v string) (loc *time.Location, name string) {
+	if v == "" || len(v) > 64 || !historyTZShape.MatchString(v) || v == "UTC" || v == "Local" { // "Local" is the server's own zone, never the reader's
+		return time.UTC, ""
+	}
+	l, err := time.LoadLocation(v)
+	if err != nil {
+		return time.UTC, ""
+	}
+	return l, v
+}
+
+var historyTZShape = regexp.MustCompile(`^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+){0,2}$`)
+
+// tzQuery carries the zone in every address the page makes (sep is "?" or "&"); UTC has none.
+func tzQuery(name, sep string) string {
+	if name == "" {
+		return ""
+	}
+	return sep + "tz=" + url.QueryEscape(name)
+}
+
+// parseHistoryDay reads ?day=: a date of the reader's zone (loc) within the last 90 days and not in the future. Anything else is today (ok false says the value was refused).
+func parseHistoryDay(v string, now time.Time, loc *time.Location) (day time.Time, ok bool) {
+	n := now.In(loc)
+	today := time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, loc)
 	if v == "" {
 		return today, true
 	}
-	t, err := time.Parse("2006-01-02", v)
+	t, err := time.ParseInLocation("2006-01-02", v, loc)
 	if err != nil || len(v) != 10 || t.After(today) || t.Before(today.AddDate(0, 0, -(historyDays-1))) {
 		return today, false
 	}
@@ -114,15 +141,17 @@ type histWho struct{ name, project, workspace, key, face string }
 func (d *dash) historyHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		now := d.now().UTC()
-		day, valid := parseHistoryDay(r.URL.Query().Get("day"), now)
+		loc, tzName := historyZone(r.URL.Query().Get("tz"))
+		now := d.now().In(loc)
+		day, valid := parseHistoryDay(r.URL.Query().Get("day"), now, loc)
 		project := r.URL.Query().Get("project")
 		v := histPage{topBar: d.topBarFor(ctx, "history")}
 		l := v.Lang
 		v.Title = l.T("history.title")
 		v.Frame = d.frameFor(ctx, l, ProjectPagesModel{}, "", "", "")
 		v.DayName, v.DayDate, v.DayAt = weekday(l, day), day.Format("2006-01-02"), day.Format(time.RFC3339)
-		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+		v.TZ = tzName
+		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
 		v.Max, v.Min, v.Value = today.Format("2006-01-02"), today.AddDate(0, 0, -(historyDays-1)).Format("2006-01-02"), v.DayDate
 		if !valid {
 			v.Notes = append(v.Notes, l.T("history.note.outside", historyDays))
@@ -138,18 +167,25 @@ func (d *dash) historyHandler() http.Handler {
 				first = today.AddDate(0, 0, -(historyDays - 1))
 			}
 			if older := first.AddDate(0, 0, -1); !older.Before(today.AddDate(0, 0, -(historyDays - 1))) {
-				v.Older = historyRoute + "?day=" + older.Format("2006-01-02") + projectQuery(project)
+				v.Older = historyRoute + "?day=" + older.Format("2006-01-02") + projectQuery(project) + tzQuery(tzName, "&")
 			}
 			read, err := d.history.ReadHistory(ctx, first, end.Add(-time.Second))
 			if err != nil {
 				v.Off, status = l.T("history.off.unread"), http.StatusServiceUnavailable
 				break
 			}
-			d.fillHistory(ctx, &v, read, first, end, now, project)
+			d.fillHistory(ctx, &v, read, first, end, now, project, loc)
 			for i := range v.Chips {
 				q := ""
 				if v.DayDate != today.Format("2006-01-02") {
 					q = "?day=" + v.DayDate
+				}
+				if tzName != "" {
+					sep := "?"
+					if q != "" {
+						sep = "&"
+					}
+					q += tzQuery(tzName, sep)
 				}
 				if i > 0 { // the first chip is "All"
 					sep := "?"
@@ -174,7 +210,7 @@ func (d *dash) historyHandler() http.Handler {
 }
 
 // fillHistory turns one reading into the lanes, the list and the notes of what the History does not know.
-func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, day, end, now time.Time, project string) {
+func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, day, end, now time.Time, project string, loc *time.Location) {
 	lang := v.Lang
 	// who: a session of the list that is an agent's gives the agent's name and project; the link to a job only for a session this Bridge still lists
 	who := map[string]histWho{}
@@ -216,11 +252,11 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 	switch {
 	case read.Since.IsZero():
 	case end.Before(read.Since):
-		v.Notes = append(v.Notes, lang.T("history.note.startedDay", dateLong(lang, read.Since.UTC())))
+		v.Notes = append(v.Notes, lang.T("history.note.startedDay", dateLong(lang, read.Since.In(loc))))
 	case read.Since.After(day) && read.Since.Before(day.AddDate(0, 0, 1)):
-		v.Notes = append(v.Notes, lang.T("history.note.startedTime", read.Since.UTC().Format("15:04")))
+		v.Notes = append(v.Notes, lang.T("history.note.startedTime", read.Since.In(loc).Format("15:04")))
 	case read.Since.After(day):
-		v.Notes = append(v.Notes, lang.T("history.note.startedDay", dateLong(lang, read.Since.UTC())))
+		v.Notes = append(v.Notes, lang.T("history.note.startedDay", dateLong(lang, read.Since.In(loc))))
 	}
 	for i, g := range read.Gaps {
 		if i >= 5 {
@@ -231,7 +267,7 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 		if why == "" {
 			why = "history.why.error"
 		}
-		v.Notes = append(v.Notes, lang.T("history.note.gap", g.From.UTC().Format("15:04"), g.To.UTC().Format("15:04"), lang.T(why)))
+		v.Notes = append(v.Notes, lang.T("history.note.gap", g.From.In(loc).Format("15:04"), g.To.In(loc).Format("15:04"), lang.T(why)))
 	}
 	if read.Skipped > 0 {
 		v.Notes = append(v.Notes, lang.N("history.note.skipped", read.Skipped))
@@ -243,7 +279,7 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 		v.Empty = true
 		return
 	}
-	v.Days, v.Chips = buildHistDays(lang, entries, who, href, whoOf, day, end, now, project)
+	v.Days, v.Chips = buildHistDays(lang, entries, who, href, whoOf, day, end, now, project, loc)
 	for _, c := range v.Chips {
 		if c.Current && project != "" && c.Name == project { // only a project the rows came from is carried
 			v.Project = project
@@ -254,7 +290,7 @@ func (d *dash) fillHistory(ctx context.Context, v *histPage, read HistoryRead, d
 
 // buildHistDays is the list of LAYOUT-4 (D254 point 9): days one under the other, the newest first (Today, Yesterday, then a date); a row is an agent's job of that day with how it ended and how long it took.
 // project ("" for all) keeps the rows of one project; the chips are the projects the rows came from. At most maxHistoryRows rows are listed.
-func buildHistDays(lang i18n.Lang, entries []HistoryEntry, who map[string]histWho, href map[string]string, whoOf func(HistoryEntry) histWho, first, end, now time.Time, project string) ([]histDay, []histChip) {
+func buildHistDays(lang i18n.Lang, entries []HistoryEntry, who map[string]histWho, href map[string]string, whoOf func(HistoryEntry) histWho, first, end, now time.Time, project string, loc *time.Location) ([]histDay, []histChip) {
 	type key struct {
 		day     string
 		session string
@@ -276,7 +312,7 @@ func buildHistDays(lang i18n.Lang, entries []HistoryEntry, who map[string]histWh
 		if project != "" && w.project != project {
 			continue
 		}
-		k := key{e.T.UTC().Format("2006-01-02"), e.Session}
+		k := key{e.T.In(loc).Format("2006-01-02"), e.Session}
 		j := jobs[k]
 		if j == nil {
 			j = &job{w: w, firstT: e.T, href: href[e.Session]}
@@ -288,7 +324,8 @@ func buildHistDays(lang i18n.Lang, entries []HistoryEntry, who map[string]histWh
 			j.title = t
 		}
 	}
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	n := now.In(loc)
+	today := time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, loc)
 	var days []histDay
 	at := map[string]int{}
 	rows := 0
@@ -298,7 +335,7 @@ func buildHistDays(lang i18n.Lang, entries []HistoryEntry, who map[string]histWh
 		if j.state == "submitting" && j.title == "" {
 			continue
 		}
-		d, _ := time.Parse("2006-01-02", k.day)
+		d, _ := time.ParseInLocation("2006-01-02", k.day, loc)
 		idx, ok := at[k.day]
 		if !ok {
 			label := histDayLabel(lang, d, today)
@@ -356,7 +393,8 @@ func buildHistDays(lang i18n.Lang, entries []HistoryEntry, who map[string]histWh
 
 // histDayLabel is Today, Yesterday, else "30 December Wednesday" in the page's language (a date is never broken in the middle: the page keeps it on one line).
 func histDayLabel(l i18n.Lang, d, today time.Time) string {
-	switch int(today.Sub(d).Hours() / 24) {
+	cal := func(t time.Time) time.Time { return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC) } // calendar days: a day of the reader's zone can be 23 or 25 hours long
+	switch int(cal(today).Sub(cal(d)).Hours() / 24) {
 	case 0:
 		return l.T("history.today")
 	case 1:
@@ -461,7 +499,7 @@ var histTemplate = template.Must(template.New("history").Funcs(langFuncs).Parse(
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
 ` + siteHeader + frameOpen + `<main id="content" tabindex="-1" class="wrap">
 <section aria-labelledby="h-main" class="cards hist">
-<div class="hist-top"><h1 id="h-main">{{t .Lang "menu.history"}}</h1></div>
+<div class="hist-top" data-hist data-tz="{{.TZ}}"><h1 id="h-main">{{t .Lang "menu.history"}}</h1></div>
 {{range .Notes}}<p class="label hist-note">{{.}}</p>
 {{end}}{{if .Off}}<div class="state"><h2>{{t .Lang "history.off.h"}}</h2><p>{{.Off}}</p></div>
 {{else}}{{if .Chips}}<nav class="days-switch" aria-label="{{t .Lang "history.switch.aria"}}">{{range .Chips}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav>
@@ -471,7 +509,7 @@ var histTemplate = template.Must(template.New("history").Funcs(langFuncs).Parse(
 {{end}}</ul></section>
 {{end}}{{else}}<p>{{t .Lang "history.empty"}}</p>
 {{end}}{{with .Older}}<p class="days-older"><a class="btn" href="{{.}}">{{t $.Lang "history.older"}}</a></p>{{end}}<p class="days-quiet"><a href="/sessions">{{t .Lang "history.everything"}}</a></p>
-<details class="hist-pick"><summary>{{t .Lang "history.another"}}</summary><form method="get" action="/history">{{with .Project}}<input type="hidden" name="project" value="{{.}}">{{end}}<label for="hday">{{t .Lang "history.day"}}</label> <input id="hday" class="input" type="date" name="day" value="{{.Value}}" min="{{.Min}}" max="{{.Max}}"> <button class="btn" type="submit">{{t .Lang "history.show"}}</button></form></details>{{end}}
+<details class="hist-pick"><summary>{{t .Lang "history.another"}}</summary><form method="get" action="/history">{{with .TZ}}<input type="hidden" name="tz" value="{{.}}">{{end}}{{with .Project}}<input type="hidden" name="project" value="{{.}}">{{end}}<label for="hday">{{t .Lang "history.day"}}</label> <input id="hday" class="input" type="date" name="day" value="{{.Value}}" min="{{.Min}}" max="{{.Max}}"> <button class="btn" type="submit">{{t .Lang "history.show"}}</button></form></details>{{end}}
 </section>
 </main>` + frameClose + `
 </body>
