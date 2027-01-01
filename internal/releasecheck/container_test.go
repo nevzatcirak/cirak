@@ -139,14 +139,14 @@ func TestTheContainerFilesExistAndSayTheyAreExperimentalNotSupported(t *testing.
 	for _, f := range []string{containerFile, composeFile} {
 		src := read(t, f)
 		head := strings.Join(strings.SplitN(src, "\n", 14)[:12], "\n")
-		for _, want := range []string{"experimental, not supported", "UNVERIFIED", "ADR-038"} {
+		for _, want := range []string{"main way to run Cirak from v0.1.0 on", "UNVERIFIED", "ADR-038"} {
 			if !strings.Contains(head, want) {
 				t.Errorf("%s: the first lines lack %q:\n%s", f, want, head)
 			}
 		}
 	}
 	doc := read(t, containerDoc)
-	for _, want := range []string{"experimental, not supported", "UNVERIFIED", "rootless", "does not ship", "/var/run/docker.sock"} {
+	for _, want := range []string{"main way to run Cirak from v0.1.0 on", "UNVERIFIED", "rootless", "does not ship", "/var/run/docker.sock"} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("%s lacks %q", containerDoc, want)
 		}

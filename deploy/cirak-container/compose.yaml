@@ -1,4 +1,4 @@
-# Status: experimental, not supported, not shipped (ADR-038 A1 slice CC1, task #1394).
+# Status: The main way to run Cirak from v0.1.0 on. Until v0.1.0 is out it is being finished: expect changes. No image is published yet (ADR-038 A1 slice CC1, task #1394).
 # UNVERIFIED: how a container user is allowed to use the rootless cirak-ws daemon's socket (ADR-038 A1 1.2 item 4). This file tries ONE shape (a numeric supplementary
 # group that owns the socket, `group_add`); whether it works on a real host is not shown. The Cirak container does not ship without a mount that gives it that socket
 # and no other daemon access.

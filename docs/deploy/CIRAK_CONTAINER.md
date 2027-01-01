@@ -1,8 +1,8 @@
-# Cirak as a container: experimental, not supported (ADR-038 A1 CC1)
+# Cirak as a container: the main way (ADR-038 A1 CC1)
 
-**Status: experimental, not supported, not shipped.** The two files in `deploy/cirak-container/` (`Containerfile`, `compose.yaml`) are the **definition** of the second deployment option of
+**Status: The main way to run Cirak from v0.1.0 on. Until v0.1.0 is out it is being finished: expect changes.** No image is published yet. The two files in `deploy/cirak-container/` (`Containerfile`, `compose.yaml`) are the **definition** of the second deployment option of
 ADR-038 A1 section 1.2 (Cirak as a container that manages workspaces through the rootless `cirak-ws` daemon). No workflow builds or publishes an image from them, `cirak upgrade` and the
-package channels do not know them, and the host binary stays the default and the only supported way to run Cirak (ADR-038 A1 1.1). **The Cirak container does not ship** until slice CC1's
+package channels do not know them, and until an image is published the host binary is the way that runs today (ADR-038 A1 1.1). **The Cirak container does not ship** until slice CC1's
 UNVERIFIED point (below) is shown on a real host and the preconditions of A1 1.2 are met (the migration complete, a transcript source that works without a host path, state on volumes the
 operator owns). Using these files before that is your own experiment.
 

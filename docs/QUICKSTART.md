@@ -23,7 +23,8 @@ This page takes you from installing Cirak to a first conversation with Claude, o
 Until v0.1.0 there are only release candidates, so the first line asks GitHub for the newest release (`latest` skips release candidates); no version is written in this page.
 
 ```sh
-TAG=$(curl -fsSL 'https://api.github.com/repos/nevzatcirak/cirak/releases?per_page=1' | sed -n 's/^ *"tag_name": *"\(.*\)",$/\1/p')
+TAG=$(curl -fsSL 'https://api.github.com/repos/nevzatcirak/cirak/releases?per_page=1' | grep -o '"tag_name": *"[^"]*"' | head -n 1 | cut -d'"' -f4)
+[ -n "$TAG" ] || { echo "could not read the newest release from GitHub (rate limit?): try again later" >&2
 curl -fsSL "https://github.com/nevzatcirak/cirak/releases/download/$TAG/install.sh" -o install.sh
 sh install.sh --version "$TAG"
 cirak version
