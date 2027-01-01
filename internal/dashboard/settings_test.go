@@ -47,9 +47,9 @@ func TestS2SettingsIsOnePageOfSevenRowsInTheApprovedOrder(t *testing.T) {
 		t.Errorf("rows: %s", got)
 	}
 	for _, want := range []string{
-		`<a class="srow" href="/signin"><span class="sname">Signing in</span><span class="sval">login.example.org</span></a>`,
-		`<a class="srow" href="/settings/publishing"><span class="sname">GitHub publishing</span><span class="sval">On for api</span></a>`,
-		`<a class="srow" href="/profiles"><span class="sname">Accounts for agents</span><span class="sval">Claude, OpenCode</span></a>`,
+		`<a class="srow" href="/signin" data-pane><span class="sname">Signing in</span><span class="sval">login.example.org</span></a>`,
+		`<a class="srow" href="/settings/publishing" data-pane><span class="sname">GitHub publishing</span><span class="sval">On for api</span></a>`,
+		`<a class="srow" href="/profiles" data-pane><span class="sname">Accounts for agents</span><span class="sval">Claude, OpenCode</span></a>`,
 		`<details class="theme-row"><summary class="srow"><span class="sname">Appearance</span><span class="sval" id="theme-now">Follows your device</span></summary>`, `<p class="snote theme-pick" id="theme-pick" hidden>`,
 	} {
 		if !strings.Contains(body, want) {

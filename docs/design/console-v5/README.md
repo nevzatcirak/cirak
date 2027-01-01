@@ -1,0 +1,14 @@
+# Console layout, version 5 (D248)
+
+`L-Layout.html` is a page to click through with made-up data: Home with the live map, a project, an agent, Settings. It is a drawing, not code to copy. Colours, font, faces and words stay those of the console.
+
+What changes against version 4:
+
+1. **Buttons.** One filled button for the main thing on a part of the page, outlined for the second, plain text for the rest, red text for removing. 44 px high, the corner of the fields (8 px), a clear pressed state.
+2. **A small job opens in place.** From the right on a wide screen, from the bottom on a phone. The page behind stays. Without JavaScript the same link opens the page that exists today.
+3. **Settings.** On a wide screen the list stays at the left and the chosen setting is beside it. On a phone: the list, then one setting.
+4. **On/off is a switch,** not a page with a button.
+5. **Home.** What waits for the maintainer is first, with its answer beside it. Then the live map (`../console-v4/live`, D245), then the agents.
+6. **A page's title** has its actions at the right; on a phone they are under it, the main one first and as wide as the page.
+
+What does not change: the live map and its moving marks, the faces, the words for a state, the confirmation with a tick before something is removed, and every rule of security (CSRF, one-use forms, no EventSource or WebSocket).

@@ -1,0 +1,24 @@
+/* LAYOUT-1 (#3088, D248): the sheet, a <dialog> from the right on a wide screen and from the bottom on a phone. Linked by dashboard-sheet.js when it opens one. */
+.sheet { border: 0; padding: 0; color: inherit; background: var(--bg); position: fixed; inset: 0 0 0 auto; width: min(100%, 30rem); height: 100dvh; max-height: none; max-width: none; margin: 0; box-shadow: 0 8px 32px rgb(8 20 23 / .3); overflow-y: auto; overscroll-behavior: contain; }
+.sheet::backdrop { background: rgb(8 20 23 / .45); }
+.sheet[open] { animation: sheet-side .18s ease-out; }
+.sheet-in { min-height: 100%; padding: var(--space-4) var(--space-5) max(var(--space-5), env(safe-area-inset-bottom)); box-sizing: border-box; }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
+.sheet-head h2 { margin: 0; font-size: 1.25rem; }
+.sheet-head .btn { margin-inline-end: calc(-1 * var(--space-3)); font-size: 1.5rem; }
+.sheet-body > :first-child { margin-top: 0; }
+@keyframes sheet-side { from { transform: translateX(100%); } }
+@keyframes sheet-below { from { transform: translateY(100%); } }
+@media (max-width: 48rem) {
+  .sheet { inset: auto 0 0; width: 100%; height: auto; max-height: 92dvh; border-radius: 18px 18px 0 0; }
+  .sheet[open] { animation-name: sheet-below; }
+}
+@media (prefers-reduced-motion: reduce) { .sheet[open] { animation: none; } }
+/* Settings: the list at the left and the chosen setting beside it on a wide screen (dashboard-pane.js); on a phone the list, then one setting. */
+.settings-split { display: block; }
+.pane[hidden] { display: none; }
+@media (min-width: 64rem) {
+  .settings-split { display: grid; grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr); gap: var(--space-6); align-items: start; }
+  .pane { padding-inline-start: var(--space-5); border-inline-start: 1px solid var(--hairline); }
+  .srows a.srow[aria-current] .sname { color: var(--primary); font-weight: 600; }
+}

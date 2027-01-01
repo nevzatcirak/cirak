@@ -13,12 +13,14 @@ dashboard-extensions.js	0	ws
 dashboard-list.js	0	s
 dashboard-live.js	16384	-
 dashboard-merge.js	4096	w
+dashboard-pane.js	4096	-
 dashboard-profiles.js	0	ws
 dashboard-projects.js	4096	w
 dashboard-publish-key.js	4096	w
 dashboard-publish.js	8192	w
 dashboard-remove.js	4096	w
 dashboard-settings.js	4096	w
+dashboard-sheet.js	4096	-
 dashboard-signin.js	8192	w
 dashboard-time.js	1536	-
 dashboard-transcript.js	0	s

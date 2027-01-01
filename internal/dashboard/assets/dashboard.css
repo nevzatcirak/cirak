@@ -228,17 +228,19 @@ main { padding-block: var(--space-4) var(--space-6); min-width: 0; }
 }
 
 .btn {
-  display: inline-flex; align-items: center; justify-content: center; min-height: var(--ctl-h); min-width: var(--ctl-h);
-  padding: 0 var(--space-4); border: 1px solid var(--input-border); border-color: color-mix(in srgb, var(--primary) 40%, var(--bg)); border-radius: 4px;
+  display: inline-flex; align-items: center; justify-content: center; min-height: var(--hit); min-width: var(--hit);
+  padding: 0 var(--space-4); border: 1px solid var(--input-border); border-color: color-mix(in srgb, var(--primary) 40%, var(--bg)); border-radius: var(--space-2);
   background: transparent; color: var(--primary); font: inherit; font-weight: 500; cursor: pointer;
   transition: background-color var(--dur-micro) var(--ease);
 }
 
 .btn:hover { background: var(--tint-neutral); }
-.btn:active { background: var(--hairline); }
+.btn:active { background: var(--hairline); border-color: var(--primary); }
 .btn--primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); font-weight: 600; }
 .btn--primary:hover { background: var(--primary); }
 .btn--primary:active { background: var(--primary-active); border-color: var(--primary-active); }
+.btn--plain, .btn--danger { border-color: transparent; background: none; }
+.btn--danger { color: var(--error); }
 .theme-pick [aria-pressed="true"] { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
 .soon { margin: 0 0 var(--space-4); padding: 14px var(--space-4); border-radius: 0; background: var(--attention); color: var(--on-attention); }
 .soon h2 { margin: 0; font-size: 1rem; font-weight: 600; }
@@ -688,7 +690,7 @@ main:has(.agent-top) { padding-top: 0; }
 .agent-acts p { margin: 0; }
 .agent-acts > p:not(.ws-acts) { flex-basis: 100%; }
 [data-merge-result]:empty { display: none; }
-.btn-quiet { min-height: var(--hit); border: 0; background: none; color: var(--text-muted); font: inherit; padding: 0; cursor: pointer; }
+.btn-quiet { min-height: var(--hit); border: 0; background: none; color: var(--primary); font: inherit; padding: 0 var(--space-3); cursor: pointer; border-radius: var(--space-2); }
 .prows { list-style: none; margin: 0 0 var(--space-3); padding: 0; }
 .prow { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3) 0; border-bottom: 1px solid var(--hairline); }
 .prow-top { display: flex; justify-content: space-between; gap: var(--space-3); }
