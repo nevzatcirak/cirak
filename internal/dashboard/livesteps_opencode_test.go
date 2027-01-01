@@ -242,3 +242,34 @@ func TestTheSessionsOwnStateDecidesNowAndTheEndNotTheBoards(t *testing.T) {
 		}
 	}
 }
+
+type failingWithRows struct{ *fakeSource }
+
+func (f failingWithRows) Sessions(context.Context) ([]Session, error) {
+	return []Session{{Harness: "opencode", ID: "ses_run", Title: "Half read", State: "running"}}, context.DeadlineExceeded // a list that failed is no list, whatever it carries
+}
+
+func TestAFailedSessionListGivesNoRowsEvenWithRowsInIt(t *testing.T) {
+	old := personOf
+	t.Cleanup(func() { personOf = old })
+	personOf = func(op string) string { return op }
+	b := steps.NewBoard()
+	b.Begin(steps.OpenCodeKey("ses_run"), time.Unix(1_700_000_000, 0))
+	h := NewHandlerOptions(failingWithRows{&fakeSource{}}, nil, Options{Projects: stepsProjects{byPerson: map[string][]ProjectPageRow{}}, Live: &stepsSource{board: steps.NewBoard()}, LiveOpenCode: ocLive{b}})
+	if got, raw := ocGet(t, h, "alice"); len(got.Agents) != 0 {
+		t.Fatalf("rows from a failed list: %s", raw)
+	}
+}
+
+func TestOpenCodeRowsNeedNoProjects(t *testing.T) {
+	old := personOf
+	t.Cleanup(func() { personOf = old })
+	personOf = func(op string) string { return op }
+	b := steps.NewBoard()
+	b.Begin(steps.OpenCodeKey("ses_run"), time.Unix(1_700_000_000, 0))
+	src := personSessions{&fakeSource{}, map[string][]Session{"alice": {{Harness: "opencode", ID: "ses_run", Title: "Alone", State: "running"}}}}
+	h := NewHandlerOptions(src, nil, Options{LiveOpenCode: ocLive{b}})
+	if got, raw := ocGet(t, h, "alice"); len(got.Agents) != 1 || got.Agents[0].Agent != "Alone" {
+		t.Fatalf("rows: %s", raw)
+	}
+}
