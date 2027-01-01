@@ -207,7 +207,6 @@ func TestTheTurkishOfTheRoundOfB(t *testing.T) {
 		args []any
 		tr   string
 	}{
-		{"home.say.copy", nil, "Bu cümleyi kopyalayın"},
 		{"home.status.fine", nil, "Sunucu sorunsuz"},
 		{"time.yourtime", []any{"08:00", "09:00"}, "saatinizle 08:00 – 09:00"},
 		{"time.ago.d", []any{3}, "3 gün önce"},

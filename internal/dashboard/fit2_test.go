@@ -22,16 +22,6 @@ func ruleBody(t *testing.T, sel string) string {
 	return m[1]
 }
 
-func TestCopyThisSentenceHasTwelveAboveAndSixteenBelow(t *testing.T) {
-	r := ruleBody(t, ".home-say .btn")
-	if !strings.Contains(r, "margin: var(--space-3) 0 var(--space-4)") {
-		t.Errorf(".home-say .btn: %s", r)
-	}
-	if strings.Contains(ruleBody(t, ".home-say"), "padding: var(--space-3) var(--space-4) var(--space-1)") {
-		t.Error("the box keeps its old bottom padding")
-	}
-}
-
 func TestThePersonsSquareIsLightWithDarkLetters(t *testing.T) {
 	r := ruleBody(t, ".who-sq")
 	if strings.Contains(r, "background: var(--primary)") || !strings.Contains(r, "background: var(--tint-info)") || !strings.Contains(r, "color: var(--text)") {

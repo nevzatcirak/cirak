@@ -115,6 +115,12 @@ func (d *dash) buildHomeV6(ctx context.Context, l i18n.Lang, sessions []sessionR
 		all = append(all, r)
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].at.After(all[j].at) })
+	works := 0
+	for _, r := range all {
+		if r.Kind == StateWorks {
+			works++
+		}
+	}
 	var v homeV6
 	var names []string
 	for _, r := range all {
@@ -143,16 +149,10 @@ func (d *dash) buildHomeV6(ctx context.Context, l i18n.Lang, sessions []sessionR
 		names = append(names[:6:6], "…")
 	}
 	v.SleepNames = strings.Join(names, ", ")
-	works := 0
-	for _, r := range all {
-		if r.Kind == StateWorks {
-			works++
-		}
-	}
 	v.Title = v6Title(l, works, waitsTotal)
 	v.Status, v.StatusWarn = "", false
 	if d.projects != nil && d.src != nil { // the status line reads the health of the server and the notices, as Home always did: only with a source of agents
-		if st, fine := d.homeStatus(ctx, len(all)); st != "" {
+		if st, fine := d.homeStatus(ctx, len(all)-works); st != "" { // the agents that are there and do not work
 			v.Status, v.StatusWarn = st, !fine
 		}
 	}

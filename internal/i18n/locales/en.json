@@ -1,9 +1,7 @@
 {
  "state.working": "Working",
- "home.table.aria": "Agents",
  "home.table.nojob": "No job yet",
  "home.table.all": "All",
- "home.table.filter": "Projects",
  "home.table.showall": "Show all {0}",
  "menu.home": "Home",
  "menu.projects": "Projects",
@@ -32,7 +30,6 @@
  "state.ready": "Ready",
  "state.idle": "Idle",
  "state.asleep": "Asleep",
- "home.overview": "Overview",
  "home.heading.0": "Nothing waits for you",
  "home.heading.1": "One thing waits for you",
  "home.heading.2": "Two things wait for you",
@@ -70,15 +67,10 @@
  "home.cleanup.workspace": "Chat asks to remove the workspace {0}",
  "home.cleanup.project": "Chat asks to remove the project {0}",
  "home.merge.see": "See {0}",
- "home.working": "Working now",
- "home.finishedLast": "Finished last",
- "home.ready": "Ready to go on",
  "home.ready.more": {
   "one": "{n} more is ready.",
   "other": "{n} more are ready."
  },
- "home.say.h": "Start something from Chat",
- "home.say.copy": "Copy this sentence",
  "home.say": "In {0}, ask {1} to tell you what is open in this project.",
  "home.noagents": "No agent has worked yet. Start work from Chat: ask it to give a job to an agent in one of your projects, and the agent appears here.",
  "home.status.look": "Server needs a look: see Server health",

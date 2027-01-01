@@ -1,9 +1,7 @@
 {
  "state.working": "Çalışıyor",
- "home.table.aria": "Ajanlar",
  "home.table.nojob": "Henüz bir iş yok",
  "home.table.all": "Hepsi",
- "home.table.filter": "Projeler",
  "home.table.showall": "Tümünü göster ({0})",
  "menu.home": "Ana sayfa",
  "menu.projects": "Projeler",
@@ -32,7 +30,6 @@
  "state.ready": "Hazır",
  "state.idle": "Boşta",
  "state.asleep": "Uyuyor",
- "home.overview": "Genel bakış",
  "home.heading.0": "Sizi bekleyen iş yok",
  "home.heading.1": "Bir iş sizi bekliyor",
  "home.heading.2": "İki iş sizi bekliyor",
@@ -70,15 +67,10 @@
  "home.cleanup.workspace": "Sohbet {0} çalışma alanının kaldırılmasını istiyor",
  "home.cleanup.project": "Sohbet {0} projesinin kaldırılmasını istiyor",
  "home.merge.see": "{0} göster",
- "home.working": "Şu an çalışanlar",
- "home.finishedLast": "En son bitenler",
- "home.ready": "Devam etmeye hazır",
  "home.ready.more": {
   "one": "{n} tane daha hazır.",
   "other": "{n} tane daha hazır."
  },
- "home.say.h": "Chat'ten bir iş başlatın",
- "home.say.copy": "Bu cümleyi kopyalayın",
  "home.say": "{0} projesinde {1} ajanından neyin yarım kaldığını anlatmasını iste.",
  "home.noagents": "Henüz hiçbir ajan çalışmadı. Chat'ten başlatın: projelerinizden birinde bir ajana iş vermesini isteyin, ajan burada görünür.",
  "home.status.look": "Sunucuya bakılması gerekiyor: Sunucu sağlığı",

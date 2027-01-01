@@ -13,7 +13,8 @@ import (
 //   - home.go agentStateWord (the word of a row), homeAgents (Running / LastRun today), homeTable (rank by Running / workspace state), homeQuiet (Last / Ready);
 //   - home.go waitsForAPerson (an OpenCode session's permission or question: a caller through stateOfSession);
 //   - views.go normSessionState, workspaces_list.go wsWord / workspaceStateOf, projects.go projectStateText, projects_agents.go workspaceWords, overview.go overviewBuckets.
-// The last group still counts sessions and workspaces for the pages that are not redrawn yet (V6-2 and later move them); they do not decide an agent's state.
+// The last group still counts sessions and workspaces for the pages that are not redrawn yet (V6-2 and later move them); they do not decide an agent's state. homeAgents, homeQuiet and homeTable
+// (the builders of the old Home blocks) are no longer drawn by any page; they stay only because tests of the job words read them, and go with those tests in V6-2.
 
 // AgentStateKind is the closed set of the four states and the unknown one.
 type AgentStateKind string

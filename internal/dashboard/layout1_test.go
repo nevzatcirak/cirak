@@ -199,7 +199,7 @@ func TestTheLayoutRulesAreLinkedByHomeTheProjectsAndTheAgentAndOnlyThere(t *test
 		}
 	}
 	css := mustAsset(t, "assets/dashboard-layout.css")
-	for _, want := range []string{`content: "\203A" / ""`, ".pj-this .lnk--danger { color: var(--error); }", "@media (min-width: 64rem)", ".live-cols { display: grid"} {
+	for _, want := range []string{`content: "\203A" / ""`, ".pj-this .lnk--danger { color: var(--error); }"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("the layout rules lack %q", want)
 		}
@@ -209,7 +209,7 @@ func TestTheLayoutRulesAreLinkedByHomeTheProjectsAndTheAgentAndOnlyThere(t *test
 		t.Error("the open mark is for rows that are links only")
 	}
 	// B's P3 of #3120: the rule against sideways scrolling is pinned (a look at 390 px is still the desk's)
-	if !strings.Contains(css, ".home, .pj-this, .agent-grid { max-width: 100%; overflow-wrap: anywhere; }") {
+	if !strings.Contains(css, ".pj-this, .agent-grid { max-width: 100%; overflow-wrap: anywhere; }") {
 		t.Error("the rule against sideways scrolling is gone")
 	}
 	if len(css) > 16384 || strings.Contains(mustAsset(t, "assets/dashboard.css"), ".pj-this") {
