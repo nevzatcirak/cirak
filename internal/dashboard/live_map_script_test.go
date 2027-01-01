@@ -427,6 +427,7 @@ func TestTheLiveScriptKeepsTheRulesOfTheScripts(t *testing.T) {
 	for _, k := range liveWordKeys {
 		keys[strings.TrimPrefix(k, "live.")] = true
 	}
+	keys["state.waiting"] = true // LIVE-NITS (#3100 item 4): the page's own word for who waits, added by liveWordsOf
 	for _, m := range regexp.MustCompile(`\bt\('([a-z.]+)'`).FindAllStringSubmatch(js, -1) {
 		if strings.HasSuffix(m[1], ".") { // a prefix: the kind is added by the script, checked below
 			continue

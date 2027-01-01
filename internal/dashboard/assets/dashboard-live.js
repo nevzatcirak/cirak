@@ -47,7 +47,7 @@
       n('path', { d: q[0], fill: b ? (q[1] && !q[2] ? OP : 'none') : COL[q[1]], stroke: b ? OP : COL[q[2]], sw: b ? '2' : q[3], lc: 'round', lj: 'round' }, g);
     });
   }
-  window.cirakLive = { n: n, pt: pt, mv: mv, glyph: glyph, t: t, said: said, sw: sw, on: on, run: run, keep: keep, still: still };
+  window.cirakLive = Object.freeze({ n: n, pt: pt, mv: mv, glyph: glyph, t: t, said: said, sw: sw, on: on, run: run, keep: keep, still: still });
   if (!root || !svg) { return; }
   var VK = 'cirak-live-view', mode = 'map';
   try { var kept = window.localStorage.getItem(VK); if (kept === 'list') { mode = 'list'; } else if (kept !== null && kept !== 'map') { window.localStorage.removeItem(VK); } } catch (x) { mode = 'map'; }
