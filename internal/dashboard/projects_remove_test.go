@@ -81,3 +81,21 @@ func TestTheLinkToTheRemovePageStandsOnTheProjectPageOnlyWhereRemovingIsOn(t *te
 		t.Error("a link where removing is off")
 	}
 }
+
+// ARCHIVES-ALL (#3051): after a removal the words link to Archives; the bare time stamp is gone.
+
+func TestTheRemovePageHoldsAHiddenLinkToArchivesAndTheScriptShowsItNotTheStamp(t *testing.T) {
+	_, b := getProjects(t, removeModel(), "/projects/cirak/remove")
+	if !strings.Contains(b, `<a id="pr-arch" href="/archived" hidden>Its copy is in Archives</a>`) {
+		t.Error("the page lacks the hidden link to Archives")
+	}
+	js := readAsset(t, scriptRemove)
+	for _, want := range []string{"getElementById('pr-arch')", "ar.hidden = false", "STAMP.test(body.archive)"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("the script lacks %q", want)
+		}
+	}
+	if strings.Contains(js, "Its copy is archived") || strings.Contains(js, "' + body.archive + '") {
+		t.Error("the script still prints the bare time stamp")
+	}
+}

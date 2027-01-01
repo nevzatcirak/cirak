@@ -36,6 +36,7 @@ func (f fullArchives) ArchivedDownload(string) (dashboard.ArchivedSend, error) {
 	return nil, dashboard.ErrArchivedUnverified
 }
 func (f fullArchives) ArchivedPolicy() (int, error) { return 90, nil }
+func (f fullArchives) ArchivedAlso() (int, error)   { return 0, nil }
 
 type fullMachines struct{}
 
