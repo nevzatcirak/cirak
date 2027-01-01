@@ -71,7 +71,10 @@ type Config struct {
 	// WorkLimitsOf (LIMITS-IN-CONSOLE, D228) is the console's value of how long an agent works in the project of the run's directory: the most steps and the longest time; a zero field is "not
 	// set", the configured value above stays. It is asked at the start of each run that works (never for a read-only run), so a change counts from the next run, without a restart; the run keeps
 	// the answer it started with. nil: no console value.
-	WorkLimitsOf     func(dir string) (turns int, runMax time.Duration)
+	WorkLimitsOf func(dir string) (turns int, runMax time.Duration)
+	// ModelRan (MODEL-PER-AGENT-2) is told, outside every lock of the run, when the stream names the model a run in this directory really uses (root is the run's directory, as the session
+	// knows it). The Bridge keeps it with the agent. nil: nobody is told.
+	ModelRan         func(root, model string)
 	WorkMaxBudgetUSD string
 	// CreateRunMax is the wall-clock cap of a create bootstrap (ADR-035 2.2 item 5: create_run_max, 120 s); settable only so
 	// a test can shorten it.

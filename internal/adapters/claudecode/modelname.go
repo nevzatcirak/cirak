@@ -48,6 +48,9 @@ func ShortModelName(id string) string {
 			}
 			nums = append(nums, p)
 		case allLetters(p):
+			if len(p) < 3 {
+				return "" // too short to be a family name
+			}
 			if family == "" {
 				family = strings.ToUpper(p[:1]) + p[1:]
 			} else {
