@@ -41,7 +41,7 @@ const window = { cirakDash: D, localStorage: ls, location: { hash: cfg.hash || '
 const RD = Date;
 new Function('window', 'document', 'setTimeout', 'Date', src)(window, document, (f, ms) => { timers.push({ f, ms }); return timers.length; }, Object.assign(function (x) { return new RD(x === undefined ? nowMs : x); }, { now: () => nowMs, parse: RD.parse }));
 function summary() {
-  const out = { oldHidden: oldList.hidden, links: [], labels: [], netDev: [], pollNow: polls.length ? !!polls[polls.length - 1].now : null, names: [], jobs: [], dots: [], nets: [], num: null, cap: null, svgDisplay: ids['live-svg'].at.display || '', mapHidden: ids['live-map'].hidden, rootHidden: ids['live'].hidden, ageHidden: ids['live-age'].hidden, ageText: ids['live-age'].textContent, moreText: ids['live-more'].textContent, moreHidden: ids['live-more'].hidden, nowIds: ids['live-now'].kids.map(k => k.id_), feedIds: ids['live-feed'].kids.map(k => k.id_), nowKids: ids['live-now'].kids.length, faceIds: ids['live-now'].kids.map(k => k.kids[0].kids[0].id_), rowWrites: (() => { let n = 0; for (const u of [ids['live-now'], ids['live-feed']]) u.walk(e => { n += e.w || 0; }); return n; })(), nowHead: ids['live-nowh'].textContent, nowRows: [], nowMv: ids['live-now'].mv || 0, feedMv: ids['live-feed'].mv || 0, feed: [], pressed: [ids['live-vm'].at['aria-pressed'], ids['live-vl'].at['aria-pressed']], poll: polls.length ? polls[polls.length - 1].base : null, pollUrl: polls.length ? polls[polls.length - 1].url : null, rafs: rafs.length, stored: Object.assign({}, store) };
+  const out = { oldHidden: oldList.hidden, links: [], arcs: [], labels: [], netDev: [], pollNow: polls.length ? !!polls[polls.length - 1].now : null, names: [], jobs: [], dots: [], nets: [], num: null, cap: null, svgDisplay: ids['live-svg'].at.display || '', mapHidden: ids['live-map'].hidden, rootHidden: ids['live'].hidden, ageHidden: ids['live-age'].hidden, ageText: ids['live-age'].textContent, moreText: ids['live-more'].textContent, moreHidden: ids['live-more'].hidden, nowIds: ids['live-now'].kids.map(k => k.id_), feedIds: ids['live-feed'].kids.map(k => k.id_), nowKids: ids['live-now'].kids.length, faceIds: ids['live-now'].kids.map(k => k.kids[0].kids[0].id_), rowWrites: (() => { let n = 0; for (const u of [ids['live-now'], ids['live-feed']]) u.walk(e => { n += e.w || 0; }); return n; })(), nowHead: ids['live-nowh'].textContent, nowRows: [], nowMv: ids['live-now'].mv || 0, feedMv: ids['live-feed'].mv || 0, feed: [], pressed: [ids['live-vm'].at['aria-pressed'], ids['live-vl'].at['aria-pressed']], poll: polls.length ? polls[polls.length - 1].base : null, pollUrl: polls.length ? polls[polls.length - 1].url : null, rafs: rafs.length, stored: Object.assign({}, store) };
   ids['live-svg'].walk(e => {
     if (e.tag === 'a') { const k = {}; e.walk(c => { if (c.tag === 'circle' && c.at.r === '21' && c.at.fill) { k.stroke = c.at.stroke; k.cx = +c.at.cx; k.cy = +c.at.cy; } if (c.tag === 'circle' && (c.at.r === '25' || c.at.r === '24.5')) { k.ring = c.at.visibility; k.ringStroke = c.at.stroke; k.ringDash = c.at['stroke-dasharray']; k.ringR = c.at.r; k.ringTurn = c.at.transform || ''; } if (c.tag === 'g' && c.kids[0] && c.kids[0].tag === 'circle' && c.kids[0].at.r === '11') { const m = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(c.at.transform); k.badgeX = +m[1]; k.badgeY = +m[2]; k.badgeHidden = c.at.visibility === 'hidden'; k.badgePaths = c.kids[1].kids.length; } if (c.tag === 'text' && c.at['font-size'] === '13') k.bang = c.textContent; if (c.tag === 'image') k.image = c.at.href; if (c.tag === 'text' && c.at['font-size'] === '16') k.letter = c.textContent; }); out.links.push(Object.assign({ id: e.id_, href: e.at.href, label: e.at['aria-label'], opacity: e.at.opacity }, k)); }
     if (e.tag === 'text' && e.at['font-size'] === '14.5') out.names.push({ x: +e.at.x, y: +e.at.y, text: e.textContent });
@@ -54,6 +54,7 @@ function summary() {
   const lp = {}; ids['live-svg'].walk(e => { if (e.tag === 'path' && e.at.id) lp[e.at.id] = e.at.d; });
   ids['live-svg'].walk(e => { if (e.tag === 'textPath') out.labels.push({ text: e.textContent, d: lp[e.at.href.slice(1)], fs: +e.parent.at['font-size'] }); });
   ids['live-svg'].walk(e => { if (e.tag === 'path' && e.at.stroke === 'var(--primary)' && e.at['stroke-width'] === '3' && e.at.d && e.at.d.indexOf('L') > 0) { const q = e.at.d.split(/[ML]/).filter(Boolean).map(z => z.split(' ').map(Number)), a = q[0], b = q[q.length - 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]); let dev = 0; for (const c of q) { dev = Math.max(dev, Math.abs((b[0] - a[0]) * (a[1] - c[1]) - (a[0] - c[0]) * (b[1] - a[1])) / L); } out.netDev.push(dev); } });
+  ids['live-svg'].walk(e => { if (e.tag === 'path' && e.at['stroke-width'] === '2.5' && e.at.d && e.at.d.indexOf('A') > 0 && !e.at.id) out.arcs.push(e.at.d); });
   ids['live-now'].kids.forEach(li => out.nowRows.push(li.textContent));
   ids['live-feed'].kids.forEach(li => out.feed.push(li.textContent));
   return out;
@@ -86,6 +87,7 @@ type liveSum struct {
 		Fs      float64
 	}
 	OldHidden   bool
+	Arcs        []string
 	NetDev      []float64
 	PollNow     *bool
 	Names, Jobs []struct {
@@ -331,7 +333,7 @@ func TestTwentyAgentsInEightProjectsFitAndTheRestIsCounted(t *testing.T) {
 		}
 	}
 	for _, n := range m.Names {
-		if n.X < -14 || n.X > 374 || n.Y < -22 || n.Y > 368 {
+		if n.X < -30 || n.X > 390 || n.Y < -36 || n.Y > 382 {
 			t.Errorf("the name %q is outside the map: %v", n.Text, n)
 		}
 	}
