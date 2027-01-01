@@ -23,7 +23,7 @@ class E {
   constructor(tag) { this.tag = tag; this.at = {}; this.kids = []; this.parent = null; this._t = ''; this.ls = {}; this.hidden = false; this.id_ = ++seq; this.className = ''; this.namespaceURI = 'ns'; }
   setAttribute(k, v) { this.at[k] = String(v); } getAttribute(k) { return k in this.at ? this.at[k] : null; }
   appendChild(c) { if (c.parent) c.parent.kids = c.parent.kids.filter(x => x !== c); c.parent = this; this.kids.push(c); return c; } removeChild(c) { this.kids = this.kids.filter(x => x !== c); c.parent = null; return c; }
-  insertBefore(c, ref) { if (c.parent) c.parent.kids = c.parent.kids.filter(x => x !== c); c.parent = this; const i = ref ? this.kids.indexOf(ref) : -1; if (i < 0) this.kids.push(c); else this.kids.splice(i, 0, c); return c; }
+  insertBefore(c, ref) { this.mv = (this.mv || 0) + 1; if (c.parent) c.parent.kids = c.parent.kids.filter(x => x !== c); c.parent = this; const i = ref ? this.kids.indexOf(ref) : -1; if (i < 0) this.kids.push(c); else this.kids.splice(i, 0, c); return c; }
   get children() { return this.kids; } get parentNode() { return this.parent; }
   get firstChild() { return this.kids[0] || null; }
   set textContent(v) { this.w = (this.w || 0) + 1; this.kids = []; this._t = String(v); } get textContent() { return this.kids.length ? this.kids.map(k => k.textContent).join('') : this._t; }
@@ -40,7 +40,7 @@ const window = { cirakDash: D, localStorage: ls, location: { hash: cfg.hash || '
 const RD = Date;
 new Function('window', 'document', 'setTimeout', 'Date', src)(window, document, (f, ms) => { timers.push({ f, ms }); return timers.length; }, Object.assign(function (x) { return new RD(x === undefined ? nowMs : x); }, { now: () => nowMs, parse: RD.parse }));
 function summary() {
-  const out = { links: [], names: [], jobs: [], dots: [], nets: [], num: null, cap: null, svgDisplay: ids['live-svg'].at.display || '', mapHidden: ids['live-map'].hidden, rootHidden: ids['live'].hidden, ageHidden: ids['live-age'].hidden, ageText: ids['live-age'].textContent, moreText: ids['live-more'].textContent, moreHidden: ids['live-more'].hidden, nowIds: ids['live-now'].kids.map(k => k.id_), feedIds: ids['live-feed'].kids.map(k => k.id_), nowKids: ids['live-now'].kids.length, faceIds: ids['live-now'].kids.map(k => k.kids[0].kids[0].id_), rowWrites: (() => { let n = 0; for (const u of [ids['live-now'], ids['live-feed']]) u.walk(e => { n += e.w || 0; }); return n; })(), nowHead: ids['live-nowh'].textContent, nowRows: [], feed: [], pressed: [ids['live-vm'].at['aria-pressed'], ids['live-vl'].at['aria-pressed']], poll: polls.length ? polls[polls.length - 1].base : null, pollUrl: polls.length ? polls[polls.length - 1].url : null, rafs: rafs.length, stored: Object.assign({}, store) };
+  const out = { links: [], names: [], jobs: [], dots: [], nets: [], num: null, cap: null, svgDisplay: ids['live-svg'].at.display || '', mapHidden: ids['live-map'].hidden, rootHidden: ids['live'].hidden, ageHidden: ids['live-age'].hidden, ageText: ids['live-age'].textContent, moreText: ids['live-more'].textContent, moreHidden: ids['live-more'].hidden, nowIds: ids['live-now'].kids.map(k => k.id_), feedIds: ids['live-feed'].kids.map(k => k.id_), nowKids: ids['live-now'].kids.length, faceIds: ids['live-now'].kids.map(k => k.kids[0].kids[0].id_), rowWrites: (() => { let n = 0; for (const u of [ids['live-now'], ids['live-feed']]) u.walk(e => { n += e.w || 0; }); return n; })(), nowHead: ids['live-nowh'].textContent, nowRows: [], nowMv: ids['live-now'].mv || 0, feedMv: ids['live-feed'].mv || 0, feed: [], pressed: [ids['live-vm'].at['aria-pressed'], ids['live-vl'].at['aria-pressed']], poll: polls.length ? polls[polls.length - 1].base : null, pollUrl: polls.length ? polls[polls.length - 1].url : null, rafs: rafs.length, stored: Object.assign({}, store) };
   ids['live-svg'].walk(e => {
     if (e.tag === 'a') { const k = {}; e.walk(c => { if (c.tag === 'circle' && c.at.r === '21' && c.at.fill) k.stroke = c.at.stroke; if (c.tag === 'circle' && c.at.r === '25') k.ring = c.at.visibility; if (c.tag === 'text' && c.at['font-size'] === '13') k.bang = c.textContent; if (c.tag === 'image') k.image = c.at.href; if (c.tag === 'text' && c.at['font-size'] === '16') k.letter = c.textContent; }); out.links.push(Object.assign({ id: e.id_, href: e.at.href, label: e.at['aria-label'], opacity: e.at.opacity }, k)); }
     if (e.tag === 'text' && e.at['font-size'] === '10.5') out.names.push({ x: +e.at.x, y: +e.at.y, text: e.textContent });
@@ -91,6 +91,7 @@ type liveSum struct {
 	MoreHidden                                      bool
 	NowIds, FeedIds                                 []int
 	NowKids, RowWrites                              int
+	NowMv, FeedMv                                   int // how many times the list was handed an element to place (insertBefore), counted from the start
 	FaceIds                                         []int
 	Stored                                          map[string]string
 }
@@ -522,5 +523,64 @@ func TestTwoStepsThatLookAlikeAreTwoRows(t *testing.T) {
 	r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(a)}}})
 	if len(r[0].FeedIds) != 2 || r[0].FeedIds[0] == r[0].FeedIds[1] {
 		t.Errorf("two steps of one second are one row: %v", r[0].FeedIds)
+	}
+}
+
+// FIX-3041-3 (#3065, B's P2-1): the rows that left the list are taken out BEFORE the rest are placed, so a row that stays is never taken out and put back (a browser drops the focus of an element that is):
+// a front row that leaves moves none of the rest, a row that is new at the top moves none of the others, and one that is new at the end moves none.
+func TestARowThatLeavesOrComesNeverMovesTheRowsThatStay(t *testing.T) {
+	ag := func(n string) mapAg {
+		return mapAgent("api", n, "working", mapAg{"current": mapAg{"kind": "think", "at": "2026-12-31T11:59:58Z"}})
+	}
+	a, b, c, d, n := ag("arf"), ag("biruni"), ag("curie"), ag("darwin"), ag("noether")
+	steps := []any{
+		map[string]any{"render": liveModel(a, b, c, d)},    // 0: four rows
+		map[string]any{"render": liveModel(b, c, d)},       // 1: the front one leaves
+		map[string]any{"render": liveModel(n, b, c, d)},    // 2: a new one at the top
+		map[string]any{"render": liveModel(n, b, c, d, a)}, // 3: a new one at the end
+		map[string]any{"render": liveModel(n, c, d, a)},    // 4: one in the middle leaves
+		map[string]any{"render": liveModel(c, d, a, n)},    // 5: the order changes: moves are allowed here
+	}
+	r := runLive(t, map[string]any{"steps": steps})
+	moves := func(i int) int { return r[i].NowMv - r[i-1].NowMv }
+	if moves(1) != 0 {
+		t.Errorf("a front row left and %d rows were taken out and put back", moves(1))
+	}
+	if moves(2) != 1 {
+		t.Errorf("a new row at the top: %d placements, want exactly its own", moves(2))
+	}
+	if moves(3) != 1 {
+		t.Errorf("a new row at the end: %d placements, want exactly its own", moves(3))
+	}
+	if moves(4) != 0 {
+		t.Errorf("a row in the middle left and %d rows were taken out and put back", moves(4))
+	}
+	if r[5].NowKids != 4 || len(r[5].NowIds) != 4 {
+		t.Errorf("rows after a new order: %d", r[5].NowKids)
+	}
+	// the elements that stay are the same ones all the way
+	if r[1].NowIds[0] != r[0].NowIds[1] || r[1].NowIds[2] != r[0].NowIds[3] {
+		t.Errorf("the rows that stay are not the same elements: %v then %v", r[0].NowIds, r[1].NowIds)
+	}
+	if r[0].NowKids != 4 || r[1].NowKids != 3 || r[2].NowKids != 4 || r[3].NowKids != 5 || r[4].NowKids != 4 {
+		t.Errorf("the number of rows: %d %d %d %d %d", r[0].NowKids, r[1].NowKids, r[2].NowKids, r[3].NowKids, r[4].NowKids)
+	}
+}
+
+// FIX-3041-3 (#3065): a row that left is gone, not kept for a later answer: one that comes back is a new element and the script holds no record of what has left.
+func TestARowThatLeftIsGoneAndOneThatComesBackIsANewElement(t *testing.T) {
+	ag := func(n string) mapAg {
+		return mapAgent("api", n, "working", mapAg{"current": mapAg{"kind": "think", "at": "2026-12-31T11:59:58Z"}})
+	}
+	a, b := ag("arf"), ag("biruni")
+	r := runLive(t, map[string]any{"steps": []any{map[string]any{"render": liveModel(a, b)}, map[string]any{"render": liveModel(b)}, map[string]any{"render": liveModel(a, b)}}})
+	if len(r[0].NowIds) != 2 || len(r[1].NowIds) != 1 || len(r[2].NowIds) != 2 {
+		t.Fatalf("rows %v %v %v", r[0].NowIds, r[1].NowIds, r[2].NowIds)
+	}
+	if r[2].NowIds[0] == r[0].NowIds[0] {
+		t.Error("the row that left came back as the same element: a record of it was kept")
+	}
+	if r[2].NowIds[1] != r[0].NowIds[1] || r[1].NowIds[0] != r[0].NowIds[1] {
+		t.Error("the row that never left changed element")
 	}
 }

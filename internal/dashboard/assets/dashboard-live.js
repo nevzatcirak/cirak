@@ -122,16 +122,15 @@
   function setAttr(e, k, v) { if (e.getAttribute(k) !== v) { e.setAttribute(k, v); } }
   function setCls(e, v) { if (e.className !== v) { e.className = v; } }
   function keep(ul, recs, items, keyOf, make, fill) {
-    var seen = {}, dup = {};
+    var dup = {}, ks = items.map(function (it) { var k = keyOf(it); dup[k] = (dup[k] || 0) + 1; return k + '#' + dup[k]; });
+    // the rows that left go first: a row that stays is never moved (a browser drops its focus)
+    Object.keys(recs).forEach(function (k) { if (ks.indexOf(k) < 0) { if (recs[k].li.parentNode === ul) { ul.removeChild(recs[k].li); } delete recs[k]; } });
     items.forEach(function (it, i) {
-      var k = keyOf(it), r;
-      dup[k] = (dup[k] || 0) + 1; k += '#' + dup[k];
-      r = recs[k] || (recs[k] = make());
-      seen[k] = true; fill(r, it);
-      var cur = ul.children[i];
+      var r = recs[ks[i]] || (recs[ks[i]] = make()), cur;
+      fill(r, it);
+      cur = ul.children[i];
       if (cur !== r.li) { ul.insertBefore(r.li, cur || null); }
     });
-    Object.keys(recs).forEach(function (k) { if (!seen[k]) { if (recs[k].li.parentNode === ul) { ul.removeChild(recs[k].li); } delete recs[k]; } });
   }
   var NR = {}, FR = {};
   function akey(a) { return a.project + '/' + a.workspace + '/' + a.agent; }
