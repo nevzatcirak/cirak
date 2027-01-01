@@ -530,6 +530,24 @@ check_extras_version() { # check_extras_version <before|after>: docker-ce is the
 	echo "first-install: docker-ce $DOCKER_VER is installed on this host, and apt has no docker-ce-rootless-extras in that version (the newest it has is ${cand:-not known}): the rootless extras must be the version of the Docker that is there, and this script does not replace that Docker. Bring Docker up to date by hand (read what apt would do first: sudo apt-get install --dry-run docker-ce docker-ce-cli containerd.io), then run this again. $where" >&2
 	exit 1
 }
+# TRIAL-FIX-5 (#3113): the console is published on 127.0.0.1:$CIRAK_CONSOLE_PORT (443 by default) and its gate takes a Host with NO port: https://localhost is the address that works. The port is read from the
+# .env there is, else from .env.example (the script's own copy of it); a port that something listens on already stops the script before it changes anything, and another port than 443 is said in the plan.
+CPORT=443
+for cf in "$DIR/.env" "$DIR/.env.example"; do
+	if [ -r "$cf" ]; then
+		while IFS= read -r line || [ -n "$line" ]; do
+			if [[ $line =~ ^CIRAK_CONSOLE_PORT=([0-9]{1,5})[[:space:]]*$ ]]; then CPORT="${BASH_REMATCH[1]}"; fi
+		done < "$cf"
+		break
+	fi
+done
+valid '^[0-9]{1,5}$' "$CPORT" && [ "$CPORT" -ge 1 ] && [ "$CPORT" -le 65535 ] || die "CIRAK_CONSOLE_PORT must be a port number"
+if [ "$CPORT" = 443 ]; then CONSOLE_URL="https://localhost"; else CONSOLE_URL="https://localhost:$CPORT (refused by the console's gate, which takes a Host with no port, unless a proxy of yours in front sends Host: localhost)"; fi
+if [ ! -e "$DIR/.env" ]; then # no .env yet: nothing of this script's runs on that port, a listener there is somebody else's
+	if (exec 3<>"/dev/tcp/127.0.0.1/$CPORT") 2>/dev/null; then
+		stop_nochange "something listens on 127.0.0.1:$CPORT already (a proxy of yours?), which is where the console is published (CIRAK_CONSOLE_PORT): its gate takes a Host with no port, so the address that works is https://localhost on 443. Free the port, or publish the console on another one behind a proxy of yours that sends Host: localhost (set CIRAK_CONSOLE_PORT in $DIR/.env before this runs), then run this again."
+	fi
+fi
 # TRIAL-FIX-4 (#3106): /etc/environment is read by PAM for EVERY user, the daemon's too. GitHub's runner image puts its own XDG_RUNTIME_DIR and XDG_CONFIG_HOME there, so the daemon's user would look for its
 # files in another user's home. The script does not edit that file: it says which lines, before it changes anything.
 if [ -r "$ENVFILE" ]; then
@@ -825,5 +843,5 @@ cd "$DIR"
 STEP="starting the stack (docker compose up -d)"
 docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d
 STEP=""
-say "Started. The console is on https://localhost:8444 (port CIRAK_CONSOLE_PORT in .env): its one-time setup code is in: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml logs cirak-console"
+say "Started. The console is on $CONSOLE_URL: its one-time setup code is in: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml logs cirak-console"
 say "To undo what this script made: bash first-install.sh undo"

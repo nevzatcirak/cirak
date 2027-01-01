@@ -288,7 +288,7 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	fmt.Fprintf(stdout, "container-init: first start done. Wrote %s, %s, %s and %s; the connector token is in %s and is not printed here.\n", *cfgPath, *certFile, *keyFile, *lockDir, *tokenFile)
 	fmt.Fprintf(stdout, "container-init: the token ends %s. The connector's values: docker compose exec cirak cirak connect. The page to open is the proxy's, on the host's loopback port.\n", expires.Format(time.RFC3339))
 	if cp.console {
-		fmt.Fprintf(stdout, "container-init: the console is on the host's loopback (the port is CIRAK_CONSOLE_PORT in your .env): open https://localhost:PORT; your browser warns once about the certificate this first start made. The one-time setup code is in the log of the console: docker compose logs cirak-console. You set your own password with it.\n")
+		fmt.Fprintf(stdout, "container-init: the console is on the host's loopback (the port is CIRAK_CONSOLE_PORT in your .env): open https://localhost (port 443: the console's gate takes a host name with no port; another CIRAK_CONSOLE_PORT needs a proxy of yours that sends Host: localhost); your browser warns once about the certificate this first start made. The one-time setup code is in the log of the console: docker compose logs cirak-console. You set your own password with it.\n")
 	}
 	fmt.Fprintf(stdout, "container-init: to renew the token before that day: docker compose run --rm --no-deps cirak-init token rotate --config %s && docker compose restart cirak\n", *cfgPath)
 	return 0

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"github.com/nevzatcirak/cirak/internal/workspace"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,6 +40,9 @@ func newFI(t *testing.T) *fi {
 		b, err := os.ReadFile(filepath.Join("..", "..", "deploy", "cirak-container", n))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if n == ".env.example" { // TRIAL-FIX-5: the port the console is published on is looked at on this machine before anything is changed: the tests use a port nobody listens on, not the file's 443
+			b = []byte(strings.Replace(string(b), "CIRAK_CONSOLE_PORT=443\n", "CIRAK_CONSOLE_PORT="+strconv.Itoa(freeLoopbackPort(t))+"\n", 1))
 		}
 		if err := os.WriteFile(filepath.Join(f.dir, n), b, 0o644); err != nil {
 			t.Fatal(err)
@@ -1194,4 +1198,15 @@ func TestInsecureRegistryIsInThePlanAndInTheDaemonsFileOnlyWhenTheScriptMakesThe
 			t.Errorf("--insecure-registry %q accepted or something ran (%d)", strings.ReplaceAll(bad, "\n", "\\n"), code)
 		}
 	}
+}
+
+// freeLoopbackPort is a port of 127.0.0.1 that nobody listens on now.
+func freeLoopbackPort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
 }

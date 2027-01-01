@@ -41,8 +41,7 @@ RUN set -eu; \
     sha256sum -c want.txt; \
     tar -xzf "${archive}" cirak; \
     test -f cirak; test ! -L cirak; \
-    chmod 0555 cirak; \
-    mkdir /skel /skel/cirak /skel/filter /skel/config /skel/token /skel/console-run /skel/console-state
+    chmod 0555 cirak
 
 FROM ${RUNTIME_IMAGE}
 ARG CIRAK_VERSION
@@ -59,18 +58,17 @@ RUN set -eu; \
     git --version; \
     test -x /usr/libexec/git-core/git-remote-https
 COPY --from=fetch --chmod=0555 /dl/cirak /usr/local/bin/cirak
-# a named volume on a path that is absent from the image is created root-owned, so the numeric user could not write the state volume: the directory exists, owned by that user
-COPY --from=fetch --chown=65532:65532 /skel/cirak /var/lib/cirak
-# DOCKER-3 (first start): the config volume's mount point belongs to the Bridge's user (the one-shot `cirak-init` writes there), and the directory of the filter's socket belongs to the FILTER's own uid
-# (65533: another uid than the Bridge's, as ADR-038 A17 2.4 needs) and is not writable by anybody else, so that a volume made on first use starts with these owners
-COPY --from=fetch --chown=65532:65532 /skel/config /etc/cirak
-COPY --from=fetch --chown=65533:65533 --chmod=0750 /skel/filter /run/cirak-filter
-# DOCKER-6 (the console in the container): the directory the Bridge and the console share their sockets in is the Bridge's user's and 0700 (the Bridge refuses any other), and the console's own state
-# (the password sign-in's directory is made inside it by the first start) belongs to the same user; a named volume made on first use starts with these owners
-COPY --from=fetch --chown=65532:65532 --chmod=0700 /skel/console-run /run/cirak-console
-# FIX-DOCKER6 (R-DOCKER6-D P2-1): the connector token's file is in a volume of its own (/etc/cirak-token), mounted only into the first start and the Bridge, never into the console
-COPY --from=fetch --chown=65532:65532 --chmod=0700 /skel/token /etc/cirak-token
-COPY --from=fetch --chown=65532:65532 /skel/console-state /var/lib/cirak-console
+# The folders a named volume is made from. A named volume on a path that is absent from the image is created root-owned, so the numeric user could not write the state volume: each folder exists, owned
+# by the user that uses it, and a volume made on first use starts with these owners and modes: /var/lib/cirak (the Bridge's state), /etc/cirak (the config volume: the one-shot `cirak-init` writes there),
+# /var/lib/cirak-console (the console's state: the password sign-in's directory is made inside it by the first start), /run/cirak-console (the directory the Bridge and the console share their sockets in:
+# the Bridge's user's and 0700, the Bridge refuses any other), /etc/cirak-token (the connector token's file, FIX-DOCKER6 P2-1: mounted only into the first start and the Bridge, never into the console:
+# 0700) and /run/cirak-filter (the directory of the filter's socket: the FILTER's own uid 65533, another uid than the Bridge's as ADR-038 A17 2.4 needs, and not writable by anybody else: 0750).
+# TRIAL-FIX-5 (#3113): they are MADE here, with `install -d -m -o -g`, and not copied: `COPY --chmod` changes what is copied and never the folder it is copied to (on Docker 28 the image and every
+# volume made from it had 0755: seen for /run/cirak-console, /etc/cirak-token and /run/cirak-filter, and the Bridge refused to start: "dashboard socket directory must have mode 0700").
+RUN set -eu; \
+    install -d -m 0755 -o 65532 -g 65532 /var/lib/cirak /etc/cirak /var/lib/cirak-console; \
+    install -d -m 0700 -o 65532 -g 65532 /run/cirak-console /etc/cirak-token; \
+    install -d -m 0750 -o 65533 -g 65533 /run/cirak-filter
 # a numeric non-root user and group: no passwd entry is needed, and root is never the user. Nothing else is installed; no secret, config or state is in the image.
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/cirak"]
