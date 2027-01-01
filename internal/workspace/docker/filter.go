@@ -679,6 +679,7 @@ func (f *Filter) Handler(upstream string) http.Handler {
 		}
 		if why != "" {
 			f.note(key, why)
+			println("DIAGFILTER", key, why, string(body[:min(len(body), 3500)]))
 			http.Error(w, `{"message":"refused by the filter"}`, http.StatusForbidden)
 			return
 		}
