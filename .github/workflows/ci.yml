@@ -12,7 +12,7 @@ jobs:
   go:
     name: Go checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
@@ -62,7 +62,15 @@ jobs:
         run: |
           TEST_LOG_DIR="$RUNNER_TEMP/harness-bridge-ci"
           mkdir -p "$TEST_LOG_DIR"
-          go test ./... -count=1 -json | tee "$TEST_LOG_DIR/test.jsonl"
+          go test ./... -skip '^TestRealDocker' -count=1 -json | tee "$TEST_LOG_DIR/test.jsonl"
+
+      # The same pattern as above, so no test is left out: the real-Docker tests
+      # need about five minutes and get Go's ten minutes for themselves (#3079).
+      - name: Test with the runner's Docker
+        run: |
+          TEST_LOG_DIR="$RUNNER_TEMP/harness-bridge-ci"
+          mkdir -p "$TEST_LOG_DIR"
+          go test ./... -run '^TestRealDocker' -count=1 -json | tee "$TEST_LOG_DIR/docker.jsonl"
 
       - name: Race test
         run: |
@@ -171,7 +179,7 @@ jobs:
           {
             printf '## Test coverage limits\n\n'
             printf 'Unit and fixture integration checks do not establish real native OpenCode or Claude Chat E2E acceptance.\n\n'
-            for suite in test race confinement; do
+            for suite in test docker race confinement; do
               printf '### %s\n\n' "$suite"
               log="$TEST_LOG_DIR/$suite.jsonl"
               if [[ -f "$log" ]]; then

@@ -156,15 +156,20 @@ func TestTheNewestSessionOfAnAgentComesFromTheSameWalkAsItsLastRun(t *testing.T)
 	}
 }
 
-// the agent of layout 1 (the repository is work/ itself) is kept as "main"
+// the agent of layout 1 (the repository is work/ itself) is kept as "main"; LIVE-3 (#3081 P3-1): the workspace really is of layout 1 (a seeder without layout 2), not a layout-2 agent named main
 func TestTheJobOfTheOneAgentOfAnOlderWorkspaceIsKeptAsMain(t *testing.T) {
 	r := newAgentRig(t)
+	r.e.seeder.layout2 = false // an older workspace: seeded before layout 2, its one agent is work/ itself
 	id := string(workspaceIDFor("b1", seedProject))
 	st, _ := jobStore(t, id)
 	r.e.setShortJob = st.SetShortJob
 	r.e.state = t.TempDir()
-	if _, _, _, err := (createWorkspaces{e: r.e}).ProjectNamedWorkDir(mcp.WithShortJob(context.Background(), "Login"), seedProject, "", "", ""); err != nil {
+	_, _, v, err := (createWorkspaces{e: r.e}).ProjectNamedWorkDir(mcp.WithShortJob(context.Background(), "Login"), seedProject, "", "", "")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if v.Dir != "/work" {
+		t.Fatalf("not a workspace of layout 1: its directory is %q", v.Dir)
 	}
 	if got := shortJobsOf(st)[id]; len(got) != 1 || got["main"] != "Login" {
 		t.Errorf("%v", got)
