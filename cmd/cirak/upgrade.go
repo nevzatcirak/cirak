@@ -1125,7 +1125,7 @@ func productionUpgradeDeps(getenv func(string) string) upgradeDeps {
 		if err != nil {
 			return nil, nil // no service configuration: no unit to look at
 		}
-		return s.restartStaleUnits(ctx, s.kind(ctx))
+		return upgradeRestartUnits(s)(ctx)
 	}
 	return d
 }
