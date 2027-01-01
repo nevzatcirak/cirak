@@ -144,7 +144,7 @@ func TestTheMenuAndTheSettingsListLeadToTheSettings(t *testing.T) {
 	rec := httptest.NewRecorder()
 	NewHandlerOptions(&fakeSource{}, nil, o).ServeHTTP(rec, req)
 	b := rec.Body.String()
-	if !strings.Contains(b, `<a href="/settings/keys">Cirak&#39;s settings</a>`) || !strings.Contains(b, `<li id="set-keys"><a class="srow" href="/settings/keys"><span class="sname">Cirak&#39;s settings</span><span class="sval">4 can be changed</span>`) {
+	if !strings.Contains(b, `<a href="/settings/keys">Cirak&#39;s settings</a>`) || !strings.Contains(b, `<li id="set-keys"><a class="srow" href="/settings/keys" data-pane><span class="sname">Cirak&#39;s settings</span><span class="sval">4 can be changed</span>`) {
 		t.Errorf("the settings page does not lead to the settings: %s", b)
 	}
 	o.SettingsChangeOn = nil

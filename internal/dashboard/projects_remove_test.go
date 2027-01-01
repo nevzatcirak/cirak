@@ -72,7 +72,7 @@ func TestTheRemovePageIsOffWhereTheConsoleCannotRemove(t *testing.T) {
 
 func TestTheLinkToTheRemovePageStandsOnTheProjectPageOnlyWhereRemovingIsOn(t *testing.T) {
 	_, b := getProjects(t, removeModel(), "/projects/cirak")
-	if !strings.Contains(b, `<a class="lnk" id="pr-link" href="/projects/cirak/remove">Remove this project</a>`) {
+	if !strings.Contains(b, `<a class="lnk" id="pr-link" href="/projects/cirak/remove" data-sheet="Close" data-back="/projects">Remove this project</a>`) {
 		t.Error("no link")
 	}
 	m := removeModel()

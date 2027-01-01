@@ -553,7 +553,7 @@ var workspacesTemplate = template.Must(template.Must(template.New("ws").Funcs(la
 {{end}}
 {{if .Button}}<p class="label">To remove <strong>{{.Name}}</strong> type its ID, <code>{{.ID}}</code>:</p>
 <p><input type="text" id="ws-remove-id" autocomplete="off" spellcheck="false" maxlength="40" aria-label="The workspace ID"></p>
-<p><button class="btn" type="button" id="ws-remove" data-ws="{{.ID}}" disabled>Remove workspace</button></p>
+<p><button class="btn btn--danger" type="button" id="ws-remove" data-ws="{{.ID}}" disabled>Remove workspace</button></p>
 <p class="label" id="ws-remove-out" role="status"></p>
 {{else}}<p class="label">{{.Note}}</p>
 {{end}}</div>

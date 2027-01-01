@@ -26,6 +26,7 @@ var pinnedExact = []string{
 	"/catalog",
 	"/dashboard.css",
 	"/dashboard-live.css",
+	"/dashboard-sheet.css",
 	"/executions",
 	"/faces/amdahl.svg",
 	"/faces/arf.svg",

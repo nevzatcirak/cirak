@@ -252,7 +252,7 @@ var profilesTemplate = template.Must(template.New("prof").Funcs(langFuncs).Parse
 {{if .One.Secrets}}<ul class="prows" aria-label="Secrets of profile {{.One.Name}}">
 {{range .One.Secrets}}<li class="prow" data-secret="{{.Name}}"><span class="prow-top"><code class="sname">{{.Name}}</code><span class="sval">{{if .Class}}<span class="{{.Class}}">{{.Expires}}</span>{{else}}{{.Expires}}{{end}}</span></span>
 <span class="prow-sub label">fingerprint <code>{{.Fingerprint}}</code> · set {{.SetAt}}</span>
-{{if $.Script}}<span class="prow-act"><button class="btn" type="button" data-delete="{{.Name}}" aria-label="Delete the secret {{.Name}}" hidden>Delete</button></span>{{end}}</li>
+{{if $.Script}}<span class="prow-act"><button class="btn btn--danger" type="button" data-delete="{{.Name}}" aria-label="Delete the secret {{.Name}}" hidden>Delete</button></span>{{end}}</li>
 {{end}}</ul>
 {{else}}<p>No secret is set.</p>{{end}}
 {{if .Forms}}<form id="pf-secret" data-profile="{{.One.Name}}" data-secrets="{{.One.SecretNames}}" action="/profiles/{{.One.Name}}" method="post" class="pform">

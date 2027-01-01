@@ -25,7 +25,7 @@ func TestTheProfilePageCarriesTheFormsAndItsScript(t *testing.T) {
 		`id="pf-git-email" name="git_email" type="email" maxlength="100" value="w@users.noreply.github.com"`,
 		`<form id="pf-secret" data-profile="default" data-secrets="github_token claude_oauth_token old_key no_expiry far"`,
 		`id="pf-svalue" name="value" type="password" autocomplete="new-password"`, `id="pf-sexp" name="expires" type="date"`,
-		`<button class="btn" type="button" data-delete="github_token" aria-label="Delete the secret github_token" hidden>Delete</button>`, `id="pf-result" role="status"`,
+		`<button class="btn btn--danger" type="button" data-delete="github_token" aria-label="Delete the secret github_token" hidden>Delete</button>`, `id="pf-result" role="status"`,
 		`<script src="/dashboard-profiles.js"></script>`,
 	} {
 		if !strings.Contains(body, want) {

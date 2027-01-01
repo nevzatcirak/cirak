@@ -66,20 +66,20 @@ func TestFitTheQuietLinkIsOnlyWhereItLeadsSomewhere(t *testing.T) {
 
 // Item 1 of #2531 ("one size for the title of every page") was the desk's mistake against the approved files; CONSOLE-FIT-8 (D194) replaced it by the table of fit8_test.go.
 
-// Item 2: one shape for every button: a rectangle with a 4 px corner; no pill.
-func TestFitEveryButtonIsARectangleWithAFourPixelCorner(t *testing.T) {
+// Item 2: one shape for every button: a rectangle with the corner of the fields (8 px, LAYOUT-1 #3088, D248); no pill.
+func TestFitEveryButtonIsARectangleWithTheCornerOfTheFields(t *testing.T) {
 	css := cssComment.ReplaceAllString(readCSS(t, embeddedCSS), "")
 	for _, r := range flatRules(css) {
 		if !strings.Contains(r.Sel, ".btn") {
 			continue
 		}
-		if m := regexp.MustCompile(`border-radius:\s*([^;]+);`).FindStringSubmatch(r.Body); m != nil && strings.TrimSpace(m[1]) != "4px" {
+		if m := regexp.MustCompile(`border-radius:\s*([^;]+);`).FindStringSubmatch(r.Body); m != nil && strings.TrimSpace(m[1]) != "var(--space-2)" {
 			t.Errorf("%s has a corner of %s", r.Sel, m[1])
 		}
 	}
 	for _, r := range flatRules(css) {
-		if r.Sel == ".btn" && !strings.Contains(r.Body, "border-radius: 4px") {
-			t.Errorf(".btn is not a 4 px rectangle: %s", r.Body)
+		if r.Sel == ".btn" && !strings.Contains(r.Body, "border-radius: var(--space-2)") {
+			t.Errorf(".btn is not a rectangle with the corner of the fields: %s", r.Body)
 		}
 	}
 }
