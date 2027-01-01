@@ -78,7 +78,8 @@ exec /usr/bin/awk "$@"`+"\n") // FIX-3046: an awk that fails after the shell has
 `+say+`touch "`+f.bin+`/state.packages"; exit 0`+"\n")
 	fake("apt-cache", `p=""; for a in "$@"; do p="$a"; done
 if [ -f "`+f.bin+`/state.nocandstrict.$p" ] || { [ -f "`+f.bin+`/state.nocand.$p" ] && [ ! -e "`+f.dir+`/apt/sources.list.d/docker.sources" ]; }; then printf '%s:\n  Installed: (none)\n  Candidate: (none)\n' "$p"; exit 0; fi
-printf '%s:\n  Installed: (none)\n  Candidate: 1.2.3\n' "$p"`+"\n")
+printf '%s:\n  Installed: (none)\n  Candidate: 1.2.3\n' "$p"
+if [ -f "`+f.bin+`/state.versions.$p" ]; then echo "  Version table:"; while read -r v; do echo "     $v 500"; done < "`+f.bin+`/state.versions.$p"; fi`+"\n")
 	fake("curl", `echo "curl $*" >> "`+f.log+`"; [ -f "`+f.bin+`/state.curlfails" ] && exit 22
 out=""; prev=""; for a in "$@"; do [ "$prev" = -o ] && out="$a"; prev="$a"; done
 if [ -n "$out" ]; then if [ -f "`+f.bin+`/state.emptykey" ]; then : > "$out"; else echo "DOCKER-KEY-DATA" > "$out"; fi; fi; exit 0`+"\n")
@@ -86,6 +87,7 @@ if [ -n "$out" ]; then if [ -f "`+f.bin+`/state.emptykey" ]; then : > "$out"; el
 	fake("gpg", `echo "fpr:::::::::0123456789ABCDEF0123456789ABCDEF01234567:"; exit 0`+"\n")
 	// TRIAL-FIX-1 (#3042): like the real one, it answers with a package's STATUS (the file state.dpkg.<package>, or `install ok installed` once apt-get has run) and fails only for a package it does not know at all
 	fake("dpkg-query", `p=""; for a in "$@"; do p="$a"; done
+case "$*" in *Version*) if [ -f "`+f.bin+`/state.dver.$p" ]; then cat "`+f.bin+`/state.dver.$p"; exit 0; fi; exit 1;; esac # FIX-3080: the version of an installed package
 if [ -f "`+f.bin+`/state.dpkg.$p" ]; then cat "`+f.bin+`/state.dpkg.$p"; exit 0; fi
 if [ -f "`+f.bin+`/state.packages" ]; then echo "install ok installed"; exit 0; fi
 echo "dpkg-query: no packages found matching $p" >&2; exit 1`+"\n")

@@ -461,6 +461,19 @@ for pkg in $INSTALL_LIST; do
 	pkg_installed "$pkg" || MISSING="$MISSING $pkg"
 done
 if [ -n "$MISSING" ]; then NEED_PKG=1; fi
+# FIX-3080 (TRIAL-FIX-3): where docker-ce is installed, the rootless extras are asked for in EXACTLY its version (docker-ce-rootless-extras=<version>), in the simulation and in the installation: the newest
+# extras would bring the newest Docker with them and replace the one that is there (a server that has run for some months is like that). No docker-ce, no version asked for.
+DOCKER_VER=""
+if pkg_installed docker-ce; then
+	DOCKER_VER="$(dpkg-query -W -f='${Version}' docker-ce 2>/dev/null)" || DOCKER_VER=""
+	valid '^[A-Za-z0-9.+~:_-]+$' "$DOCKER_VER" || DOCKER_VER=""
+fi
+INSTALL_ARGS="$INSTALL_LIST"
+PINNED=0
+if [ -n "$DOCKER_VER" ] && [[ " $INSTALL_LIST " == *" docker-ce-rootless-extras "* ]]; then
+	INSTALL_ARGS="${INSTALL_LIST/docker-ce-rootless-extras/docker-ce-rootless-extras=$DOCKER_VER}"
+	PINNED=1
+fi
 DID="${OSID%%:*}" # ubuntu or debian
 apt_candidate() { # apt_candidate <package>: apt has a version to install (`Candidate:` is not `(none)`), on the lists as they are
 	local out=""
@@ -470,6 +483,23 @@ apt_candidate() { # apt_candidate <package>: apt has a version to install (`Cand
 stop_nochange() { # stop_nochange <text>: the reason, and that nothing was changed; a stop here is before anything is downloaded, written or run with sudo
 	echo "first-install: $*" >&2
 	echo "first-install: Nothing was changed." >&2
+	exit 1
+}
+version_there() { # version_there <package> <version>: apt's policy lists that version (a word of its table)
+	local out="" line="" w=""
+	out="$(apt-cache policy "$1" 2>/dev/null)" || return 1
+	while IFS= read -r line; do
+		for w in $line; do [ "$w" = "$2" ] && return 0; done
+	done <<< "$out"
+	return 1
+}
+check_extras_version() { # check_extras_version <before|after>: docker-ce is there, and apt has the extras in exactly its version, or the script stops with what to do
+	local where="Nothing was changed." cand=""
+	[ "$PINNED" = 1 ] || return 0
+	[ "$1" = after ] && where="Docker's apt source was added already (it is in $RECORD): bash first-install.sh undo removes it."
+	version_there docker-ce-rootless-extras "$DOCKER_VER" && return 0
+	apt_candidate docker-ce-rootless-extras && cand="${BASH_REMATCH[1]}"
+	echo "first-install: docker-ce $DOCKER_VER is installed on this host, and apt has no docker-ce-rootless-extras in that version (the newest it has is ${cand:-not known}): the rootless extras must be the version of the Docker that is there, and this script does not replace that Docker. Bring Docker up to date by hand (read what apt would do first: sudo apt-get install --dry-run docker-ce docker-ce-cli containerd.io), then run this again. $where" >&2
 	exit 1
 }
 NEED_SRC=0
@@ -507,7 +537,7 @@ NEWPKGS=""
 check_simulation() { # check_simulation <before|after>: apt-get -s install; "after" is when Docker's source has been added already
 	local out="" line="" remv="" up="" new="" where="Nothing was changed."
 	[ "$1" = after ] && where="Docker's apt source was added already (it is in $RECORD): bash first-install.sh undo removes it."
-	out="$(apt-get -s install $INSTALL_LIST 2>&1)" || { echo "first-install: apt cannot work out the installation of $INSTALL_LIST: $(printf '%s\n' "$out" | tail -n 1). $where" >&2; exit 1; }
+	out="$(apt-get -s install $INSTALL_ARGS 2>&1)" || { echo "first-install: apt cannot work out the installation of $INSTALL_LIST: $(printf '%s\n' "$out" | tail -n 1). $where" >&2; exit 1; }
 	while IFS= read -r line; do
 		if [[ $line =~ ^Remv\ ([^[:space:]]+) ]]; then remv="$remv ${BASH_REMATCH[1]}"; fi
 		if [[ $line =~ ^Inst\ ([^[:space:]]+)\ \[ ]]; then up="$up ${BASH_REMATCH[1]}"; elif [[ $line =~ ^Inst\ ([^[:space:]]+)\ \( ]]; then new="$new ${BASH_REMATCH[1]}"; fi
@@ -527,7 +557,7 @@ check_simulation() { # check_simulation <before|after>: apt-get -s install; "aft
 	UPGRADES="$up"
 	NEWPKGS="$new"
 }
-if [ "$NEED_PKG" = 1 ] && [ "$NEED_SRC" = 0 ]; then check_simulation before; fi
+if [ "$NEED_PKG" = 1 ] && [ "$NEED_SRC" = 0 ]; then check_extras_version before; check_simulation before; fi
 have_user || NEED_USER=1
 case "$OSID" in
 ubuntu:24.* | ubuntu:25.* | ubuntu:26.*)
@@ -559,7 +589,8 @@ if [ "$NEED_SRC" = 1 ]; then
 	say "      and write ONE file, $APTSRC: Types deb, URIs https://download.docker.com/linux/$DID, Suites $CODENAME, Components stable, Architectures $DARCH, Signed-By $APTKEY;"
 	say "      then apt-get update. Both are recorded, and undo removes them. Docker's packages are installed only as far as the packages below need them; apt's own simulation is read first (apt-get -s), and a removal or a replacement stops the script."
 fi
-step "$NEED_PKG" "install the packages $INSTALL_LIST (apt-get)" "the packages"
+step "$NEED_PKG" "install the packages $INSTALL_ARGS (apt-get)" "the packages"
+if [ "$PINNED" = 1 ] && [ "$NEED_PKG" = 1 ]; then say "      docker-ce $DOCKER_VER is installed here: the rootless extras are asked for in exactly that version, so that apt brings no other Docker with them"; fi
 if [ -n "$NEWPKGS" ]; then say "      apt would install (names only, from apt's simulation):$NEWPKGS"; fi
 if [ -n "$UPGRADES" ]; then say "      apt would also bring newer versions of:$UPGRADES"; fi
 step "$NEED_USER" "make the user $DUSER (its own, for the rootless daemon; it owns nothing else)" "the user $DUSER"
@@ -601,17 +632,6 @@ as_user() { sudo -u "$DUSER" env "XDG_RUNTIME_DIR=/run/user/$DUID" "DBUS_SESSION
 tmp="$(mktemp -d)"
 trap 'finish $?' EXIT
 
-# DOCKER-8-2 (D240): Cirak's parts, FIRST: nothing of the system has been changed yet, so a release that cannot be fetched or verified stops the script with the host as it was. The pinned Bridge image builds them for its own release (it says which: `cirak version`), in a directory of ours that it may write, and the pin it prints is the one
-# the template will carry. A directory that is already there is not touched; only its pin is read, by the same image, when the template has to name it. Every output of the image goes to a file and is
-# read with bash's own `[[ =~ ]]`: nothing of it is ever pasted into a command.
-STEP="Cirak's parts for the agents"
-if [ "$NEED_APPS" = 1 ]; then
-	build_parts "$APPS" "$APPSROOT" record
-fi
-if [ "$NEED_APPS" = 0 ] && [ "$NEED_TPL" = 1 ]; then
-	read_installed_pin "$APPS"
-fi
-
 STEP="Docker's apt source (the key, then the one file)"
 if [ "$NEED_SRC" = 1 ]; then
 	curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL "https://download.docker.com/linux/$DID/gpg" -o "$tmp/docker.asc"
@@ -635,14 +655,28 @@ if [ "$NEED_SRC" = 1 ]; then
 	read -r srcsum _ < <(sha256sum -- "$tmp/docker.sources")
 	record "aptsource $APTSRC $srcsum" # what was written, by its sum: undo removes the file only while it is still that
 	sudo apt-get update -qq
+	STEP="the version of the rootless extras in Docker's source"
+	check_extras_version after
 	STEP="apt's own simulation of the installation (apt-get -s)"
 	check_simulation after
 	if [ -n "$NEWPKGS" ]; then say "  apt will install (names only, from apt's simulation):$NEWPKGS"; fi
 fi
+# FIX-3080: Docker's apt source and apt's simulation (minutes) come BEFORE the parts (400 MB), so that a stop at the simulation leaves no parts behind; without the source step the parts are still first.
+# DOCKER-8-2 (D240): Cirak's parts, FIRST: nothing of the system has been changed yet, so a release that cannot be fetched or verified stops the script with the host as it was. The pinned Bridge image builds them for its own release (it says which: `cirak version`), in a directory of ours that it may write, and the pin it prints is the one
+# the template will carry. A directory that is already there is not touched; only its pin is read, by the same image, when the template has to name it. Every output of the image goes to a file and is
+# read with bash's own `[[ =~ ]]`: nothing of it is ever pasted into a command.
+STEP="Cirak's parts for the agents"
+if [ "$NEED_APPS" = 1 ]; then
+	build_parts "$APPS" "$APPSROOT" record
+fi
+if [ "$NEED_APPS" = 0 ] && [ "$NEED_TPL" = 1 ]; then
+	read_installed_pin "$APPS"
+fi
+
 STEP="the packages (apt-get)"
 if [ "$NEED_PKG" = 1 ]; then
 	if [ "$NEED_SRC" = 0 ]; then sudo apt-get update -qq; fi
-	sudo apt-get install -y -qq $INSTALL_LIST
+	sudo apt-get install -y -qq $INSTALL_ARGS
 fi
 STEP="the user $DUSER"
 if [ "$NEED_USER" = 1 ]; then
