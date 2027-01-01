@@ -519,7 +519,7 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).F
 </div>
 {{end}}{{else}}<div class="card"><p class="label" id="pl-note">{{.FormNote}}</p></div>
 {{end}}</details>
-{{if .RemoveOn}}<p class="label"><a class="lnk" id="pr-link" href="/projects/{{.One.Name}}/remove" data-sheet="{{t $.Lang "sheet.close"}}" data-back="/projects">{{t $.Lang "proj.remove.link"}}</a></p>
+{{if .RemoveOn}}<p class="label"><a class="lnk lnk--danger" id="pr-link" href="/projects/{{.One.Name}}/remove" data-sheet="{{t $.Lang "sheet.close"}}" data-back="/projects">{{t $.Lang "proj.remove.link"}}</a></p>
 {{end}}{{if .OnePub}}<details class="drow pubrow"><summary><span class="sname">{{t $.Lang "proj.pub"}}</span><span class="sval">{{if .OnePub.Problem}}{{t $.Lang "proj.pub.unread"}}{{else if .OnePub.On}}{{t $.Lang "proj.pub.on"}}{{else}}{{t $.Lang "proj.pub.off"}}{{end}}</span></summary><div{{with $.ContentEN}} lang="{{.}}"{{end}}>{{template "pubOneCard" .}}</div></details>{{end}}{{else if .Empty}}<h1 id="h-main">{{t $.Lang "menu.projects"}}</h1>
 <div class="card"><div class="state"><h2>{{t $.Lang "proj.none.h"}}</h2><p>{{t $.Lang "proj.none"}}</p></div></div>
 {{if or .NotYet .NoProject}}<details class="rest" id="pj-rest"><summary>{{t $.Lang "proj.rest"}}</summary>
