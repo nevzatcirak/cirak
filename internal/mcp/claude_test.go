@@ -30,6 +30,7 @@ type fakeClaude struct {
 	sess            []claudecode.Session
 	state           string
 	sends           []string
+	froms           []string // where each send's model came from (MODEL-PER-AGENT-2)
 	execs           map[string]execution.Execution
 	keys            map[string]string
 	interrupted     []string
@@ -73,6 +74,7 @@ func (f *fakeClaude) Send(ctx context.Context, session, prompt, key, principal, 
 	f.sendCalls++
 	f.sendCtxAdmitted = claudecode.AdmittedFrom(ctx)
 	f.lastJob = claudecode.JobLimitsFrom(ctx)
+	f.froms = append(f.froms, claudecode.ModelFromOf(ctx))
 	if _, ok := f.Session(session); !ok && !(f.sendOK != nil && f.sendOK(session)) {
 		return execution.Execution{}, false, execution.Fail("NOT_FOUND", "session is not in the Claude allowlist")
 	}

@@ -95,7 +95,8 @@ func newHostWorld(t *testing.T) *hostWorld {
 		"W="+h.w, "STUBBIN="+h.bin, "REALBIN="+filepath.Join(h.dir, "real"), "PATH="+h.bin+":"+filepath.Join(h.dir, "real"), "SD="+hwSD, "DAEMON_HOME="+filepath.Join(h.w, "home", "cirak-ws"), "DAEMON_USER=cirak-ws", "BRIDGE_USER=cirak",
 		"SOCK="+hwSock, "SOCK_DIR="+hwSockD, "SETUPTOOL=/usr/bin/dockerd-rootless-setuptool.sh", "SUBUID_FILE="+filepath.Join(h.w, "etc/subuid"), "SUBGID_FILE="+filepath.Join(h.w, "etc/subgid"),
 		"TMPFILES_CONF="+filepath.Join(h.w, "etc/tmpfiles.d/cirak-ws-sock.conf"), "DELEGATE_CONF="+filepath.Join(h.w, "etc/user@.service.d/delegate.conf"), "RECORD="+filepath.Join(h.w, "etc/record"),
-		"STUB_UID=0", "WH_PATH="+h.bin+":"+filepath.Join(h.dir, "real"))
+		"STUB_UID=0", "WH_PATH="+h.bin+":"+filepath.Join(h.dir, "real"),
+		"WAIT_TRIES=3", "WAIT_STEP=0.01") // CI-TIME (#3079): a daemon that does not come up is waited for 20 s by the script; a test waits 30 ms
 	return h
 }
 

@@ -133,6 +133,8 @@ type Event struct {
 	// AssistantError is the `error` word of an assistant event (the CLI marks the message it writes for a failed API call with it, "authentication_failed" for a login that ended),
 	// bounded ASCII; "" for every other assistant event (LOGIN-ENDED, #2951).
 	AssistantError string
+	// Model is the "message.model" of an assistant event: the model that wrote that message, kept only in the shape of a model id ("" when absent or odd).
+	Model string
 }
 
 const (
@@ -204,6 +206,15 @@ func (d *Decoder) readLine() ([]byte, error) {
 			return nil, err
 		}
 	}
+}
+
+// messageModel is the "model" of an assistant event's message object ("" when the message is not an object or has none).
+func messageModel(msg json.RawMessage) string {
+	var o map[string]json.RawMessage
+	if json.Unmarshal(msg, &o) != nil {
+		return ""
+	}
+	return rawString(o, "model")
 }
 
 func rawString(m map[string]json.RawMessage, k string) string {
@@ -293,6 +304,7 @@ func DecodeLine(b []byte) Event {
 		e.AssistantError = boundedASCII(rawString(m, "error"), 64)
 		e.Blocks = decodeBlocks(m["message"])
 		e.Thread = decodeThread(m)
+		e.Model = RanModel(messageModel(m["message"]))
 	case e.Type == "user":
 		e.ToolResults = decodeToolResults(m["message"])
 		e.Thread = decodeThread(m)

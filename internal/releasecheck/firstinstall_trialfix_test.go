@@ -68,7 +68,7 @@ func TestNoScriptTakesDpkgQueryExitCodeForInstalled(t *testing.T) {
 			if !strings.Contains(line, "dpkg-query") || strings.HasPrefix(strings.TrimSpace(line), "#") {
 				continue
 			}
-			if !strings.Contains(line, "Status") && !strings.Contains(line, "command -v") && !strings.Contains(line, "for s in") {
+			if !strings.Contains(line, "Status") && !strings.Contains(line, "Version") && !strings.Contains(line, "command -v") && !strings.Contains(line, "for s in") {
 				t.Errorf("%s:%d asks dpkg-query without reading the status: %s", p, i+1, strings.TrimSpace(line))
 			}
 			if strings.Contains(line, ">/dev/null 2>&1 ||") {

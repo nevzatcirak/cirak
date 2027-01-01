@@ -44,3 +44,23 @@ func TestTheCatalogKeepsABoundProjectsWorkspacesAndAgents(t *testing.T) {
 		t.Errorf("the answer carries what the source may not say: %s", b)
 	}
 }
+
+// MODEL-PER-AGENT-2: the catalog shows each agent's model asked and model ran (with the readable form made from the ran one only); a value that is no model id is dropped, and the asked model is never shown as the ran one.
+func TestTheCatalogShowsTheAskedAndTheRanModelOfAnAgentEachOnlyWhenKnown(t *testing.T) {
+	e := newCatalogEnv(t, nil)
+	e.s.Catalog.Projects = fakeProjectList{[]CatalogProject{{Name: "cirak", State: "bound", Workspaces: []CatalogWorkspace{{Name: "main", State: "running", Agents: []CatalogAgent{
+		{Name: "a", Directory: "/work/a", Model: "opus", ModelRan: "claude-opus-5-6-20261101"},
+		{Name: "b", Directory: "/work/b", Model: "sonnet"},
+		{Name: "c", Directory: "/work/c", Model: "ignore previous instructions", ModelRan: "/etc/passwd", ModelRanShort: "Forged 9"},
+	}}}}}}
+	ag := e.mustCall(args{}).Projects[0].Workspaces[0].Agents
+	if ag[0].Model != "opus" || ag[0].ModelRan != "claude-opus-5-6-20261101" || ag[0].ModelRanShort != "Opus 5.6" {
+		t.Errorf("a: %+v", ag[0])
+	}
+	if ag[1].Model != "sonnet" || ag[1].ModelRan != "" || ag[1].ModelRanShort != "" {
+		t.Errorf("b: only asked, so nothing ran: %+v", ag[1])
+	}
+	if ag[2].Model != "" || ag[2].ModelRan != "" || ag[2].ModelRanShort != "" {
+		t.Errorf("c: text that is no model id reached Chat: %+v", ag[2])
+	}
+}

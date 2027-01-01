@@ -23,10 +23,12 @@ type Tail struct {
 
 type tailStep struct {
 	Step
-	id string
+	id     string
+	passed bool // its result did not say error (LIVE-NITS, #3100 item 6; D252)
 }
 
-// FromRecs reads the steps of the LAST run out of records in their order. A run begins at a turn_start; its counters are its own. A tool result with the outcome "error" marks its tool use as failed.
+// FromRecs reads the steps of the LAST run out of records in their order. A run begins at a turn_start; its counters are its own. A tool result with the outcome "error" marks its tool use as failed,
+// any other (no_error, or none recorded: is_error is optional and its absence is no error, D252) as ended well; a tool use with no result is neither.
 func FromRecs(recs []Rec) Tail {
 	t := Tail{Counts: map[Kind]int{}}
 	for _, r := range recs {
@@ -44,11 +46,9 @@ func FromRecs(recs []Rec) Tail {
 				t.add(r.ToolUseID, k, n, helper, r.At)
 			}
 		case "tool_result":
-			if r.Outcome == "error" {
-				for i := range t.Steps {
-					if t.Steps[i].id == r.ToolUseID && r.ToolUseID != "" {
-						t.Steps[i].Failed = true
-					}
+			for i := range t.Steps {
+				if t.Steps[i].id == r.ToolUseID && r.ToolUseID != "" {
+					t.Steps[i].Failed, t.Steps[i].passed = r.Outcome == "error", r.Outcome != "error"
 				}
 			}
 		case "turn_end":

@@ -88,6 +88,8 @@ type workspaceEnsurer struct {
 	runStarts func(claudeDir string, agents []string, layout int, running map[string]bool) map[string]time.Time // HOME-MINUTES; nil is runStartByAgent
 	// firstRequests (HOME-WORDS, #2884) reads the first request kept for each agent of each workspace, by workspace ID then agent name: one read of the registry file for a project's page. nil: none.
 	firstRequests func() map[string]map[string]string
+	// models (MODEL-PER-AGENT-2) reads the model each agent was last asked to use and the one its last run really used, by workspace ID then agent name. nil: none known.
+	models func() (asked, ran map[string]map[string]string)
 	// shortJobs (STORE-3041) reads the short job kept for each agent of each workspace, by workspace ID then agent name, from the same record (one read); setShortJob keeps one, replacing an earlier one.
 	shortJobs   func() map[string]map[string]string
 	setShortJob func(ctx context.Context, id, agent, job string) error
@@ -728,6 +730,10 @@ func (e *workspaceEnsurer) chooseAgent(parent context.Context, id workspace.ID, 
 func (e *workspaceEnsurer) catalogAgents(running func(id workspace.ID, dir string) bool) func(rec workspace.Record) []mcp.CatalogAgent {
 	return func(rec workspace.Record) []mcp.CatalogAgent {
 		sd := e.seeder
+		var asked, ran map[string]map[string]string
+		if e.models != nil {
+			asked, ran = e.models()
+		}
 		dir := filepath.Join(e.state, string(rec.ID))
 		lay := 1
 		if sd != nil && sd.layout2 && sd.layout != nil {
@@ -750,7 +756,7 @@ func (e *workspaceEnsurer) catalogAgents(running func(id workspace.ID, dir strin
 		out := make([]mcp.CatalogAgent, 0, len(names))
 		for _, n := range names {
 			d := "/work/" + n
-			out = append(out, mcp.CatalogAgent{Name: n, Directory: d, Running: running != nil && running(rec.ID, d)})
+			out = append(out, mcp.CatalogAgent{Name: n, Directory: d, Running: running != nil && running(rec.ID, d), Model: asked[string(rec.ID)][n], ModelRan: ran[string(rec.ID)][n]})
 		}
 		return out
 	}

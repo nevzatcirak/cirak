@@ -77,10 +77,17 @@ type LocalFailure struct {
 type Execution struct {
 	ID string `json:"execution_id"`
 	// owner is the owner of the record (ADR-044 P1): empty for the fixed owner; read by the Bridge only (OwnerOf).
-	owner          string        // unexported: in no schema and no JSON of a tool (SetOwner, OwnerStored)
-	SessionID      string        `json:"session_id"`
-	MessageID      string        `json:"message_id"`
-	Model          string        `json:"model,omitempty"`
+	owner     string // unexported: in no schema and no JSON of a tool (SetOwner, OwnerStored)
+	SessionID string `json:"session_id"`
+	MessageID string `json:"message_id"`
+	// Model is the model this run was ASKED to use (the prompt's, else the agent's kept one, else the configured default); empty when none was named. It is never what ran.
+	Model string `json:"model,omitempty"`
+	// ModelRan is the model the run really used, as the harness's own stream said it (MODEL-PER-AGENT-2, D245 item 9); absent until the stream says it, and absent when it never does:
+	// never the asked one in its place. ModelRanShort is its readable form made by a rule ("Opus 5.6"), absent when the rule does not know the shape.
+	ModelRan      string `json:"model_ran,omitempty"`
+	ModelRanShort string `json:"model_ran_short,omitempty"`
+	// ModelFrom says where Model came from: "prompt" (named in this prompt, which is now the agent's model for later ones), "agent" (the agent's kept model) or absent (the configured default).
+	ModelFrom      string        `json:"model_from,omitempty"`
 	Agent          string        `json:"agent,omitempty"`
 	State          string        `json:"state"`
 	Error          string        `json:"error,omitempty"`

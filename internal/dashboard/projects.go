@@ -179,6 +179,7 @@ type projPage struct {
 	TimeScript   bool           // CONSOLE-S4: a <time data-loc> is on the page, so it loads dashboard-time.js
 	MergeScript  bool           // MRG-2: the page has the buttons of a request or the merging setting, so it loads dashboard-merge.js
 	WorkScript   bool           // LIMITS-IN-CONSOLE: the page has the form of how long agents work, so it loads dashboard-worklimits.js
+	LiveScript   bool           // LIVE-3: the agent's own live map is on the page, so it loads the core, dashboard-live.js (the drawing) and dashboard-agent-live.js, and dashboard-live.css
 }
 
 const projectReachText = "A raised limit reaches a running workspace at once, and fewer CPUs or processes too. A lower memory waits: it is applied when the workspace is stopped and started again, never under a run that is going. The number of agents at once counts at the next run, in the same container."
@@ -289,9 +290,10 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 				v.Frame = d.frameFor(r.Context(), l, m, name, agentWS, agentName) // AGENT-WIDE item 1
 				v.MergeScript = ap.Tab != "" && ap.Merge != nil                   // CONSOLE-FIT-3: the request's buttons stand on the Changes tab
 				v.Title = ap.Name + " - Cirak"
-				if ap.Say != "" && !v.Script { // AGENT-PAGE item 3: the copy button of the sentence for Chat is the core script's
+				if (ap.Say != "" || ap.Live) && !v.Script { // AGENT-PAGE item 3: the copy button of the sentence for Chat is the core script's; LIVE-3: the map polls through the core
 					v.Script, v.ScriptName = true, scriptCore
 				}
+				v.LiveScript = ap.Live
 			} else if one {
 				found := false
 				for _, row := range rows {
@@ -412,14 +414,15 @@ func (d *dash) projectPagesHandler(one bool) http.Handler {
 	})
 }
 
-var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).Parse(`{{define "wsacts"}}{{with .}}<p class="ws-acts">{{if .Stop}}<button class="btn" type="button" data-act="stop" data-ws="{{.ID}}" data-name="{{.Name}}" data-running="{{.Running}}">{{if .Label}}{{.Label}}{{else}}{{t .Lang "ws.stop"}}{{end}}</button> <button class="btn" type="button" data-act="stop-anyway" data-ws="{{.ID}}" data-name="{{.Name}}" hidden>{{t .Lang "ws.stopAnyway"}}</button>{{end}}{{if .Start}}<button class="btn" type="button" data-act="start" data-ws="{{.ID}}" data-name="{{.Name}}">{{t .Lang "ws.start"}}</button>{{end}} <span class="label" data-out role="status"></span></p>
+var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).Funcs(template.FuncMap{"liveWords": liveWordsOf}).Parse(`{{define "wsacts"}}{{with .}}<p class="ws-acts">{{if .Stop}}<button class="btn" type="button" data-act="stop" data-ws="{{.ID}}" data-name="{{.Name}}" data-running="{{.Running}}">{{if .Label}}{{.Label}}{{else}}{{t .Lang "ws.stop"}}{{end}}</button> <button class="btn" type="button" data-act="stop-anyway" data-ws="{{.ID}}" data-name="{{.Name}}" hidden>{{t .Lang "ws.stopAnyway"}}</button>{{end}}{{if .Start}}<button class="btn" type="button" data-act="start" data-ws="{{.ID}}" data-name="{{.Name}}">{{t .Lang "ws.start"}}</button>{{end}} <span class="label" data-out role="status"></span></p>
 {{end}}{{end}}<!doctype html>
 <html lang="{{.Lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{.Title}}</title>
-<link rel="stylesheet" href="/dashboard.css">
+<link rel="stylesheet" href="/dashboard.css">{{if .LiveScript}}
+<link rel="stylesheet" href="/dashboard-live.css">{{end}}
 <script src="/theme.js"></script>{{with words .Lang}}
 <script type="application/json" id="i18n-words">{{.}}</script>{{end}}
 </head>
@@ -452,7 +455,8 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 <header class="agent-head">{{if .FaceSrc}}<img class="face face--big" src="{{.FaceSrc}}" alt="" width="88" height="88">{{else}}<span class="face face--big face--letter" aria-hidden="true">{{.Letter}}</span>{{end}}<div><h1 id="h-main">{{.Name}}</h1>{{with .Craft}}<p class="agent-kind" lang="en">{{.}}</p>{{end}}<p class="agent-in">{{t $.Lang "agent.row.project"}} <a href="{{.ProjectHref}}">{{.Project}}</a> · {{t $.Lang "agent.row.workspace"}} <a href="{{.WorkspaceHref}}">{{.Workspace}}</a></p><p class="agent-state">{{.State}}{{if .LastISO}}. {{t $.Lang "agent.lastRan"}} <time datetime="{{.LastISO}}" data-loc="dt">{{.LastRan}}</time>{{end}}</p></div></header></div>
 <ul class="srows agent-facts"><li><div class="srow"><span class="sname">{{t $.Lang "agent.row.project"}}</span><span class="sval"><a href="{{.ProjectHref}}">{{.Project}}</a></span></div></li><li><div class="srow"><span class="sname">{{t $.Lang "agent.row.workspace"}}</span><span class="sval">{{.Workspace}}</span></div></li>{{if .ChangesLabel}}<li><a class="srow" href="{{.Href}}?tab=changes"><span class="sname">{{t $.Lang "agent.changes"}}</span><span class="sval">{{.ChangesCount}}</span></a></li>{{end}}</ul>
 {{if .WorkIs}}<section class="agent-work agent-work--phone">` + agentWorkBlock + `</section>
-{{end}}{{if .Job}}<div class="agent-job"><p class="label">{{t $.Lang "agent.job"}}{{if .JobISO}}, <time datetime="{{.JobISO}}" data-loc="dt">{{.JobWhen}}</time>{{end}}</p><p>{{.Job}}</p></div>{{end}}{{if .Quiet}}<p class="label agent-quiet">{{.Quiet}}</p>{{end}}
+{{end}}{{if .Job}}<div class="agent-job"><p class="label">{{t $.Lang "agent.job"}}{{if .JobISO}}, <time datetime="{{.JobISO}}" data-loc="dt">{{.JobWhen}}</time>{{end}}</p><p>{{.Job}}</p></div>{{end}}{{if .Quiet}}<p class="label agent-quiet">{{.Quiet}}</p>{{end}}{{with .Tools}}<p class="label agent-tools">{{.}}</p>{{end}}{{if .Live}}
+<section id="agent-live" class="live agent-live" aria-labelledby="h-alive" data-href="{{.Href}}" hidden><h2 id="h-alive" class="agent-h">{{t $.Lang "live.h"}}</h2><div id="al-map"><svg id="al-svg" viewBox="-30 -36 420 418" role="group" aria-label="{{t $.Lang "live.agent.aria" .Name}}"></svg></div><p id="al-now"></p><p id="al-count" class="label"></p><p id="al-red" class="label live-bad" hidden></p><div id="al-latest" hidden><h3 class="agent-h">{{t $.Lang "live.latest"}}</h3><ul id="al-feed"></ul></div><script type="application/json" id="live-words">{{liveWords $.Lang}}</script></section>{{end}}
 {{with .Say}}<section class="home-say" aria-labelledby="h-say"><h2 id="h-say" class="home-say-h">{{t $.Lang "agent.say.h"}}</h2><p class="home-say-text">“{{.}}”</p><p><button class="btn" type="button" id="copy" data-copy="{{.}}" hidden>{{t $.Lang "home.say.copy"}}</button></p></section>{{end}}
 {{with .Work}}{{if .Memory}}<p class="agent-oom" role="status">{{.Memory}} <a href="{{$.Agent.ProjectHref}}#pl-limits">{{t $.Lang "proj.limits"}}</a></p>{{end}}{{if .Answer}}<section class="agent-said"><h2 class="agent-h">{{t $.Lang "agent.saidLast"}}</h2><p>{{.Answer}}</p></section>{{end}}{{if .Now}}<p class="agent-now">{{.Now}}</p>{{end}}{{if .Steps}}<details class="drow agent-did"><summary><span class="sname">{{tn $.Lang "agent.didN" .Calls}}</span></summary><ul class="hrows agent-rows" aria-label="{{t $.Lang "agent.tab.did"}}">{{range .Steps}}<li class="hrow"><span class="hrow-text">{{.Text}}</span>{{if .Value}}<span class="hrow-when">{{.Value}}</span>{{end}}</li>{{end}}</ul></details>{{end}}{{end}}
 {{with .Work}}{{if .Runs}}<section class="arun" aria-labelledby="h-runs"><h2 id="h-runs" class="agent-h">{{t $.Lang "agent.tab.did"}}</h2><ol class="arun-rows">{{range .Runs}}<li><span class="arun-when">{{if .WhenISO}}<time datetime="{{.WhenISO}}" data-loc="dt">{{.When}}</time>{{end}}</span><span class="arun-what">{{if .Line}}<span class="arun-line">{{.Line}}</span>{{else}}<span class="arun-known">{{.Known}}</span>{{end}}</span><span class="arun-size">{{.Size}}</span></li>{{end}}</ol></section>
@@ -551,6 +555,8 @@ var projectsTemplate = template.Must(template.New("projects").Funcs(langFuncs).P
 {{if and .Workspaces (not .Note) (not .One) (not .Agent)}}<p class="foot label" id="projects-foot"><a href="/workspaces">{{t $.Lang "proj.foot"}}</a></p>
 {{end}}</main>` + frameClose + `
 {{if .Script}}<script src="/{{.ScriptName}}"></script>
+{{end}}{{if .LiveScript}}<script src="/` + scriptLive + `"></script>
+<script src="/` + scriptAgentLive + `"></script>
 {{end}}{{if .TimeScript}}<script src="/` + scriptTime + `"></script>
 {{end}}{{if .WsScript}}<script src="/` + scriptAsk + `"></script>
 <script src="/` + scriptWsActions + `"></script>
