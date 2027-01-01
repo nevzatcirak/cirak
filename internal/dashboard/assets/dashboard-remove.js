@@ -1,4 +1,4 @@
-// PROJECT-REMOVE (D219 (8)): the page that takes a project off the list. One POST of `{}` to the project's own route, with the console's action header; textContent only; the Bridge checks everything again.
+// PROJECT-REMOVE (D219 (8)): one POST of `{}` to the project's own route; textContent only; the Bridge checks again.
 (function () {
   'use strict';
   var d = document, f = d.getElementById('pr-form'), out = d.getElementById('pr-result'), go = d.getElementById('pr-go');
@@ -52,8 +52,8 @@
         if (ar && body && STAMP.test(body.archive)) { ar.hidden = false; }
         out.textContent = 'The project is off the list.' + k;
         go.hidden = true;
-        var back = d.getElementById('pr-back');
-        if (back) { back.hidden = false; }
+        var c = d.getElementById('pr-cancel'); if (c) { c.hidden = true; } // it led to a page that is gone
+        var back = d.getElementById('pr-back'); if (back) { back.hidden = false; }
         return;
       }
       out.textContent = refusal(res.status, body) + ' Nothing was removed.';

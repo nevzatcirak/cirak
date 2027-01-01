@@ -63,8 +63,44 @@ func TestTheRc31PartSaysEachThingAPersonWillFind(t *testing.T) {
 		t.Error("what is new in rc.31 was written into rc.30, which is cut")
 	}
 	src := read(t, releaseNotes)
-	if !strings.Contains(src, "## v0.1.0-rc.30 (released 31 December)") || strings.Count(src, "(not cut yet") != 1 {
-		t.Error("rc.30 is released and only rc.31 is not cut yet")
+	if !strings.Contains(src, "## v0.1.0-rc.30 (released 31 December)") || !strings.Contains(src, "## v0.1.0-rc.31 (released 31 December)") || strings.Count(src, "(not cut yet") != 1 {
+		t.Error("rc.30 and rc.31 are released (rc.31 is tagged at 477fbe60) and only rc.32 is not cut yet")
+	}
+	// NOTES-31d (#3039, E's read #3033): the four wordings that did not match the page or the scripts
+	part = rc31Part(t)
+	for _, w := range []string{`A "Projects" row with "All agents" and one link per project`, `"Show all" and the number`, `"Keep it running" when you were stopping a workspace, "Keep it" for the rest`, `The compose file refuses to start until the line is set (a Bridge started without the parts could not remove, export or publish from a workspace)`} {
+		if !strings.Contains(part, w) {
+			t.Errorf("the rc.31 part does not say %q", w)
+		}
+	}
+	// FIX-3047 (#3055, E's #3048): the filter sentence stands before what waits for you, starts with a capital, and the question's answers are the buttons that answer
+	for _, w := range []string{`. A "Projects" row with "All agents" and one link per project filters by project`, `ask beside the button, you answer with Stop, Stop anyway, Clear or Delete, and the focus is on the safe answer. Escape cancels each of them`, `Stop, Stop anyway, Clear or Delete`} {
+		if !strings.Contains(part, w) {
+			t.Errorf("the rc.31 part does not say %q", w)
+		}
+	}
+	if i, j := strings.Index(part, `A "Projects" row`), strings.Index(part, "what waits for you stays above the table"); i < 0 || j < 0 || i > j {
+		t.Error("the filter sentence must stand before \"what waits for you stays above the table\"")
+	}
+	// the rc.32 part holds what merged after the tag (#3010 MODEL-PER-AGENT, #3029 RUN-ANSWERS) and no longer says it is empty
+	src2 := read(t, releaseNotes)
+	a, b2 := strings.Index(src2, "\n## v0.1.0-rc.32"), strings.Index(src2, "\n## v0.1.0-rc.31")
+	if a < 0 || b2 < a {
+		t.Fatal("the rc.32 part must stand before rc.31")
+	}
+	p32 := src2[a:b2]
+	if strings.Contains(p32, "Nothing is in it yet") {
+		t.Error("the rc.32 part still says it is empty")
+	}
+	for _, w := range []string{"`default`, `opus`, `sonnet` or `haiku`", "`get_harness_capabilities`", "`harness.claude.models`", "`max_minutes`", "`title_note`"} {
+		if !strings.Contains(p32, w) {
+			t.Errorf("the rc.32 part does not say %q", w)
+		}
+	}
+	for _, not := range []string{`"Show only" links`, `Clear downloads, Delete a secret`, `Without it a workspace starts, but cannot be removed`} {
+		if strings.Contains(part, not) {
+			t.Errorf("the rc.31 part still says %q", not)
+		}
 	}
 }
 
@@ -193,6 +229,34 @@ func TestTheRc31PartSaysWhatCameInSinceTheFirstText(t *testing.T) {
 		"`" + archives.PolicyFile + "`", "`" + adaptersclaude.LoginEndedWord + "`", "`" + projects.FileName + "`"} {
 		if !strings.Contains(part, w) {
 			t.Errorf("the rc.31 part does not say %q, and the code has it so", w)
+		}
+	}
+}
+
+// FIX-3047-2 (#3063): the rc.32 part names AGENT-WIDE (an agent's page beside the list), says `execution.limits` is absent for a run the Bridge did not start, and says what `title` and `title_note` are.
+func TestTheRc32PartHoldsTheAgentPageTheLimitsClauseAndTheTitleWords(t *testing.T) {
+	src := read(t, releaseNotes)
+	a, b := strings.Index(src, "\n## v0.1.0-rc.32"), strings.Index(src, "\n## v0.1.0-rc.31")
+	if a < 0 || b < a {
+		t.Fatal("the rc.32 part must stand before rc.31")
+	}
+	p := src[a:b]
+	for _, w := range []string{
+		"An agent's page stands beside the list of agents by project", "From 1000 pixels wide", "Projects, of a project's page and of History", "state, branch, time worked and cost",
+		"the first request, with its day and time", "one row for each run, the 20 newest", "\"Its work\" shows only where a source gives an agent's work", "No setting changes",
+		"`execution.limits` is absent", "a run it did not start (as after a restart)",
+		"the answer's `title` stays empty unless something kept it, and `title_note` says why", "or it was not kept",
+	} {
+		if !strings.Contains(p, w) {
+			t.Errorf("the rc.32 part does not say %q", w)
+		}
+	}
+	if strings.Contains(p, "or it was lost") {
+		t.Error("the rc.32 part says a title was \"lost\": the answer's own word is \"not kept\"")
+	}
+	for _, re := range []string{`ADR-\d+`, `\bD\d{2,3}\b`, `#\d{3,5}`, `internal/`, `AGENT-WIDE`} {
+		if m := regexp.MustCompile(re).FindString(p); m != "" {
+			t.Errorf("the rc.32 part holds an inner name: %q", m)
 		}
 	}
 }
