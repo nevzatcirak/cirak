@@ -1,6 +1,8 @@
 package docker
 
 import (
+	"fmt"
+	"runtime/debug"
 	"context"
 	"errors"
 	"io/fs"
@@ -490,6 +492,7 @@ func fail(err error) error {
 	case errors.As(err, &we):
 		return err
 	}
+	fmt.Fprintf(os.Stderr, "DIAGFAIL %T %+v\n%s\n", err, err, debug.Stack())
 	return unavailable()
 }
 
