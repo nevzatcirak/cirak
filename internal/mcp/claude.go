@@ -356,6 +356,7 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 		out := s.claudeView(ctx, sess)
 		out.Rights = s.sessionRights(sess.Root)
 		out.Limits = s.sessionLimits(sess.Root, out.Rights)
+		s.sessionModels(sess.Root, &out)
 		out.Instructions = s.instructionsAt(sess.Root, projects.HarnessClaude)
 		out.DeletePreview = s.claudeDeletePreview(sess)
 		out.WaitingMessage = s.waitingMessageOf(ctx, id)
@@ -380,7 +381,9 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 		return nil, e
 	}
 	ctx = claudecode.WithJobLimits(ctx, jl)
-	model, e := s.resolveClaudeModel(a.Model)
+	askedModel, modelFrom := s.promptModel(sess.Root, a.Model)
+	model, e := s.resolveClaudeModel(askedModel)
+	ctx = claudecode.WithModelFrom(ctx, modelFrom)
 	if record != nil {
 		record.model = model
 		record.rights = s.sessionRights(sess.Root)
@@ -397,6 +400,9 @@ func (s *Server) claudeSessionCall(ctx context.Context, name, id string, a args,
 	release(e)
 	if record != nil {
 		record.replay = replay
+	}
+	if e == nil {
+		s.keepPromptModel(ctx, sess.Root, a.Model, &x, e, replay) // MODEL-PER-AGENT-2: a model this prompt named becomes the agent's, once the prompt was accepted
 	}
 	if e == nil && !replay && s.FirstRequests != nil {
 		s.FirstRequests.RecordFirstRequest(ctx, sess.Root, a.Prompt) // HOME-WORDS: the prompt as typed (never the preamble), once the session accepted it; the sink writes once

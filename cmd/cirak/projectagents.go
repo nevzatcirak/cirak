@@ -302,6 +302,10 @@ func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string
 	if e.firstRequests != nil {
 		firsts = e.firstRequests() // HOME-WORDS: one read for the project's workspaces
 	}
+	var ranModels map[string]map[string]string
+	if e.models != nil {
+		_, ranModels = e.models() // MODEL-PER-AGENT-2: what the last run of each agent really used (one read)
+	}
 	var shortJobs map[string]map[string]string
 	if e.shortJobs != nil {
 		shortJobs = e.shortJobs() // one read of the record for the project's workspaces (STORE-3041)
@@ -348,7 +352,7 @@ func (e *workspaceEnsurer) projectWorkspaces(ctx context.Context, project string
 			if l, ok := lastWork[a.Name]; ok {
 				lw = &l
 			}
-			row.Agents = append(row.Agents, dashboard.ProjectAgentRow{Last: lw, Name: a.Name, Directory: a.Directory, Branch: branchOf(filepath.Join(e.state, string(rec.ID), "work"), agent), Running: a.Running, LastRun: last[a.Name], RunStarted: starts[a.Name], Session: sessions[a.Name], ShortJob: jobs[a.Name], FirstRequest: firsts[string(rec.ID)][a.Name]})
+			row.Agents = append(row.Agents, dashboard.ProjectAgentRow{Last: lw, Name: a.Name, Directory: a.Directory, Branch: branchOf(filepath.Join(e.state, string(rec.ID), "work"), agent), Running: a.Running, LastRun: last[a.Name], RunStarted: starts[a.Name], Session: sessions[a.Name], ShortJob: jobs[a.Name], ModelRanShort: claudecode.ShortModelName(ranModels[string(rec.ID)][a.Name]), FirstRequest: firsts[string(rec.ID)][a.Name]})
 		}
 		out = append(out, row)
 	}

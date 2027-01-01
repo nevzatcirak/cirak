@@ -313,9 +313,35 @@ func (r *run) sayOOM() {
 // line records one stdout event: history first (only of this session, only while
 // the turn is open), then the machine.
 func (r *run) line(ev claudecode.Event) {
+	ran := r.lineLocked(ev)
+	if ran != "" {
+		if f := r.e.modelRan.Load(); f != nil {
+			(*f)(r.root, ran) // outside the run's lock: the Bridge's record is written here
+		}
+	}
+}
+
+// ranModelOf is the model a correlated event says the run uses: init's, or the main conversation's assistant message's (a subagent's message may be another model and says nothing of the run).
+func ranModelOf(ev claudecode.Event) string {
+	switch {
+	case ev.Init != nil:
+		return claudecode.RanModel(ev.Init.Model) // the id shape the record keeps
+	case ev.Type == "assistant" && ev.Thread == claudecode.ThreadMain:
+		return ev.Model
+	}
+	return ""
+}
+
+// lineLocked is line under the run's lock; it returns the model the event named, "" when it named none or changed nothing.
+func (r *run) lineLocked(ev claudecode.Event) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	correlated := ev.SessionID == r.uuid
+	ran := ""
+	if m := ranModelOf(ev); correlated && m != "" && m != r.view.ModelRan {
+		r.view.ModelRan, r.view.ModelRanShort = m, claudecode.ShortModelName(m)
+		ran = m
+	}
 	if correlated && ev.Init != nil && ev.Init.Version != "" {
 		r.e.setVersion(ev.Init.Version)
 	}
@@ -344,6 +370,7 @@ func (r *run) line(ev claudecode.Event) {
 		r.stepLine(ev)
 	}
 	r.after(r.m.Feed(claudecode.Step{Kind: claudecode.StepLine, Event: ev}))
+	return ran
 }
 
 // feedLiveness feeds one correlated event to the A2 S4 report. Caller holds mu.
