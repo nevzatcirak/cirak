@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -76,11 +77,11 @@ exec /usr/bin/awk "$@"`+"\n") // FIX-3046: an awk that fails after the shell has
 	fake("apt-get", `case " $* " in *" -s "*) echo "apt-get $*" >> "`+f.bin+`/looks.log"; cat "`+f.bin+`/state.sim" 2>/dev/null; exit 0;; esac
 `+say+`touch "`+f.bin+`/state.packages"; exit 0`+"\n")
 	fake("apt-cache", `p=""; for a in "$@"; do p="$a"; done
-if [ -f "`+f.bin+`/state.nocand.$p" ] && [ ! -e "`+f.dir+`/apt/sources.list.d/docker.sources" ]; then printf '%s:\n  Installed: (none)\n  Candidate: (none)\n' "$p"; exit 0; fi
+if [ -f "`+f.bin+`/state.nocandstrict.$p" ] || { [ -f "`+f.bin+`/state.nocand.$p" ] && [ ! -e "`+f.dir+`/apt/sources.list.d/docker.sources" ]; }; then printf '%s:\n  Installed: (none)\n  Candidate: (none)\n' "$p"; exit 0; fi
 printf '%s:\n  Installed: (none)\n  Candidate: 1.2.3\n' "$p"`+"\n")
 	fake("curl", `echo "curl $*" >> "`+f.log+`"; [ -f "`+f.bin+`/state.curlfails" ] && exit 22
 out=""; prev=""; for a in "$@"; do [ "$prev" = -o ] && out="$a"; prev="$a"; done
-[ -n "$out" ] && echo "DOCKER-KEY-DATA" > "$out"; exit 0`+"\n")
+if [ -n "$out" ]; then if [ -f "`+f.bin+`/state.emptykey" ]; then : > "$out"; else echo "DOCKER-KEY-DATA" > "$out"; fi; fi; exit 0`+"\n")
 	fake("dpkg", `[ "$1" = --print-architecture ] && echo amd64; exit 0`+"\n")
 	fake("gpg", `echo "fpr:::::::::0123456789ABCDEF0123456789ABCDEF01234567:"; exit 0`+"\n")
 	// TRIAL-FIX-1 (#3042): like the real one, it answers with a package's STATUS (the file state.dpkg.<package>, or `install ok installed` once apt-get has run) and fails only for a package it does not know at all
@@ -112,7 +113,7 @@ case "$1" in run) shift; echo "docker run $*" >> "`+f.log+`"
   *" workspace apps pin "*) for a in "$@"; do d="$a"; done; if [ -f "`+f.bin+`/state.pin" ]; then cat "`+f.bin+`/state.pin"; else [ -f "$d/bin/cirak-ws-run" ] || exit 1; echo "sha256:$(sum "$d")"; fi;;
   *" version "*) cat "`+f.bin+`/state.imageversion" 2>/dev/null || echo "cirak v0.9.0";;
   esac; exit 0;; version) echo 27.3.1;; compose) [ "$2" = version ] && echo "Docker Compose version v2.29.1"; case "$*" in *" up "*|*" run "*) echo "docker $*" >> "`+f.log+`";; esac;; esac; exit 0`+"\n")
-	f.env = []string{"PATH=" + f.bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "CIRAK_FIRST_INSTALL_OS=ubuntu:24.04", "CIRAK_FIRST_INSTALL_WAIT=0", "CIRAK_FIRST_INSTALL_APTDIR=" + filepath.Join(f.dir, "apt"), "CIRAK_FIRST_INSTALL_CODENAME=noble", "CIRAK_FIRST_INSTALL_CONTRIB=" + filepath.Join(f.bin, "contrib-none"), "CIRAK_FIRST_INSTALL_TOOLPATH=" + f.bin, "LC_ALL=C"}
+	f.env = []string{"PATH=" + f.bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "CIRAK_FIRST_INSTALL_OS=ubuntu:24.04", "CIRAK_FIRST_INSTALL_WAIT=0", "CIRAK_FIRST_INSTALL_APTDIR=" + filepath.Join(f.dir, "apt"), "CIRAK_FIRST_INSTALL_CODENAME=noble", "CIRAK_FIRST_INSTALL_TEST=1", "CIRAK_FIRST_INSTALL_CONTRIB=" + filepath.Join(f.bin, "contrib-none"), "CIRAK_FIRST_INSTALL_TOOLDIRS=" + f.bin, "CIRAK_FIRST_INSTALL_TOOLOWNER=" + strconv.Itoa(os.Getuid()), "LC_ALL=C"}
 	return f
 }
 

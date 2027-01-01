@@ -95,7 +95,7 @@ func TestTheFlagAddsDockersSourceInOrderAndTheSimulationIsReadBeforeTheInstall(t
 		t.Errorf("the source file is\n%q\nwant\n%q", got, want)
 	}
 	c := f.calls()
-	iCurl, iUpd, iInst := strings.Index(c, "curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o "), strings.Index(c, "apt-get update"), strings.Index(c, "apt-get install -y -qq docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl")
+	iCurl, iUpd, iInst := strings.Index(c, "curl --proto =https --proto-redir =https --tlsv1.2 -fsSL https://download.docker.com/linux/ubuntu/gpg -o "), strings.Index(c, "apt-get update"), strings.Index(c, "apt-get install -y -qq docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl")
 	if iCurl < 0 || iUpd < 0 || iInst < 0 || !(iCurl < iUpd && iUpd < iInst) {
 		t.Errorf("the order of curl, update, install (%d %d %d):\n%s", iCurl, iUpd, iInst, c)
 	}
@@ -107,7 +107,7 @@ func TestTheFlagAddsDockersSourceInOrderAndTheSimulationIsReadBeforeTheInstall(t
 		t.Errorf("apt-get update more than once:\n%s", c)
 	}
 	rec := read2(t, filepath.Join(f.dir, ".first-install-made"))
-	if !strings.Contains(rec, "aptkey "+key+"\n") || !strings.Contains(rec, "aptsource "+src+"\n") {
+	if !strings.Contains(rec, "aptkey "+key+" ") || !strings.Contains(rec, "aptsource "+src+" ") {
 		t.Errorf("the record does not name what the flag made:\n%s", rec)
 	}
 	// run again: the packages are there, nothing is fetched twice
@@ -220,7 +220,7 @@ func TestTheRootlessToolByAnotherWayMakesItsPackageUnnecessary(t *testing.T) {
 		}
 	}
 	empty := t.TempDir()
-	g.env = append(g.env, "CIRAK_FIRST_INSTALL_CONTRIB="+contrib, "CIRAK_FIRST_INSTALL_TOOLPATH="+empty)
+	g.env = append(g.env, "CIRAK_FIRST_INSTALL_CONTRIB="+contrib, "CIRAK_FIRST_INSTALL_TOOLDIRS="+empty)
 	code, out = g.run("y\n", args()...)
 	if code != 0 || !strings.Contains(g.calls(), "PATH="+contrib+":") || !strings.Contains(g.calls(), contrib+"/dockerd-rootless-setuptool.sh install") {
 		t.Errorf("in the distribution's directory: exit %d:\n%s\n%s", code, out, g.calls())
