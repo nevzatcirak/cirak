@@ -14,3 +14,11 @@
   .sheet[open] { animation-name: sheet-below; }
 }
 @media (prefers-reduced-motion: reduce) { .sheet[open] { animation: none; } }
+/* Settings: the list at the left and the chosen setting beside it on a wide screen (dashboard-pane.js); on a phone the list, then one setting. */
+.settings-split { display: block; }
+.pane[hidden] { display: none; }
+@media (min-width: 64rem) {
+  .settings-split { display: grid; grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr); gap: var(--space-6); align-items: start; }
+  .pane { padding-inline-start: var(--space-5); border-inline-start: 1px solid var(--hairline); }
+  .srows a.srow[aria-current] .sname { color: var(--primary); font-weight: 600; }
+}

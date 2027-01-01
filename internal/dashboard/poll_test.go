@@ -317,7 +317,7 @@ func TestPollingScriptIsSafeAndUsesTheDocumentedIntervals(t *testing.T) {
 	var all strings.Builder
 	for _, name := range allScripts {
 		js := read(name)
-		if !scriptMayWrite(name) && name != scriptSheet { // LAYOUT-1 (#3088): the sheet GETs the page of the link it opens, once (DQ-3088-1); the core stays the one site of the polling
+		if !scriptMayWrite(name) && name != scriptSheet && name != scriptPane { // LAYOUT-1 (#3088): the sheet GETs the page of the link it opens, once (DQ-3088-1); the core stays the one site of the polling
 			all.WriteString(js) // the one request site of the polling scripts is counted without the two writing scripts' own POST
 		}
 		for _, banned := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon", "importScripts", "sessionStorage", "document.cookie", "http://", "https://", "'POST'", "'PUT'", "'PATCH'", "'DELETE'", `"POST"`, "srcdoc", "javascript:"} {

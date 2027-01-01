@@ -318,16 +318,18 @@ var settingsTemplate = template.Must(template.New("settings").Funcs(langFuncs).P
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{{.Title}}</title>
 <link rel="stylesheet" href="/dashboard.css">
+<link rel="stylesheet" href="/dashboard-sheet.css">
 <script src="/theme.js"></script>
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
 ` + siteHeader + sideOpen + `<main id="content" tabindex="-1" class="wrap">
+<div class="settings-split">
 <section aria-labelledby="h-main" class="cards">
 <h1 id="h-main">{{t .Lang "settings.title"}}</h1>
 {{with .Login}}<div class="soon" role="status"><h2>{{.Title}}</h2><p>{{.Text}}</p><p><a href="{{.Href}}">{{t $.Lang "settings.login.renew"}}</a></p></div>
 {{end}}<ul class="srows">
-{{range .Rows}}<li id="{{.ID}}">{{if .Href}}<a class="srow" href="{{.Href}}"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></a>
+{{range .Rows}}<li id="{{.ID}}">{{if .Href}}<a class="srow" href="{{.Href}}" data-pane><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></a>
 {{else if .Theme}}<details class="theme-row"><summary class="srow"><span class="sname">{{.Name}}</span><span class="sval" id="theme-now">{{.Value}}</span></summary>
 <p class="snote theme-pick" id="theme-pick" hidden><button class="btn" type="button" id="theme-sys">{{t $.Lang "settings.val.follows"}}</button> <button class="btn" type="button" id="theme-light">{{t $.Lang "settings.val.light"}}</button> <button class="btn" type="button" id="theme-dark">{{t $.Lang "settings.val.dark"}}</button></p></details>
 {{else}}<div class="srow"><span class="sname">{{.Name}}</span><span class="sval">{{.Value}}</span></div>
@@ -335,7 +337,10 @@ var settingsTemplate = template.Must(template.New("settings").Funcs(langFuncs).P
 {{end}}{{end}}</li>
 {{end}}</ul>
 </section>
+<div class="pane" id="pane" role="region" aria-label="{{t .Lang "settings.title"}}" aria-live="polite" hidden></div>
+</div>
 </main>` + sideClose + `
+<script src="/` + scriptPane + `"></script>
 </body>
 </html>
 `))

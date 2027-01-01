@@ -135,3 +135,34 @@ func TestTheSheetsCloseWordIsInBothLanguages(t *testing.T) {
 		t.Error("the key is shown")
 	}
 }
+
+// part 2: Settings beside its list.
+
+func TestSettingsRowsOpenBesideTheListOnAWideScreenAndAreLinksEverywhereElse(t *testing.T) {
+	_, b := apGet(t, apSource(true), "/settings", "")
+	wantAll(t, "Settings", b, `<div class="settings-split">`, `<div class="pane" id="pane"`, `href="/dashboard-sheet.css"`, `<script src="/dashboard-pane.js"></script>`, ` data-pane>`)
+	if strings.Index(b, `id="pane"`) < strings.Index(b, `class="srows"`) {
+		t.Error("the pane stands before the list")
+	}
+	if !strings.Contains(b, ` href="/`) || strings.Contains(b, `data-pane><span class="sname">Appearance`) {
+		t.Error("rows")
+	}
+}
+
+func TestThePaneScriptIsGetOnlyAndKeepsThePlainLinkWhenItCannot(t *testing.T) {
+	js := mustAsset(t, "assets/dashboard-pane.js")
+	for _, want := range []string{"min-width: 64rem", "wide.matches", "window.location.assign(a.href)", "redirect: 'error'", "aria-current", "!skip.test(src)"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("the script lacks %q", want)
+		}
+	}
+	if len(js) > 4096 {
+		t.Errorf("%d bytes", len(js))
+	}
+	css := mustAsset(t, "assets/dashboard-sheet.css")
+	for _, want := range []string{".settings-split", "grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr)", "min-width: 64rem", ".pane[hidden]"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("the rules lack %q", want)
+		}
+	}
+}
