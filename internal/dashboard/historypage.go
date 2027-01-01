@@ -463,6 +463,7 @@ var histTemplate = template.Must(template.New("history").Funcs(langFuncs).Parse(
 <link rel="stylesheet" href="/dashboard-days.css">
 <script src="/theme.js"></script>{{with words .Lang}}
 <script type="application/json" id="i18n-words">{{.}}</script>{{end}}
+<link rel="stylesheet" href="/look.css">
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>

@@ -320,6 +320,7 @@ var settingsTemplate = template.Must(template.New("settings").Funcs(langFuncs).P
 <link rel="stylesheet" href="/dashboard.css">
 <link rel="stylesheet" href="/dashboard-sheet.css">
 <script src="/theme.js"></script>
+<link rel="stylesheet" href="/look.css">
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>

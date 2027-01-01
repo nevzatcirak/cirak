@@ -39,6 +39,7 @@ var pageTemplate = template.Must(template.New("page").Funcs(langFuncs).Funcs(tem
 <link rel="stylesheet" href="/dashboard-live.css">
 {{end}}{{end}}<script src="/theme.js"></script>{{with .Words}}
 <script type="application/json" id="i18n-words">{{.}}</script>{{end}}
+<link rel="stylesheet" href="/look.css">
 </head>
 <body>
 <a class="skip" href="#content">{{t .Lang "frame.skip"}}</a>
