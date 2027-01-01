@@ -14,7 +14,7 @@ import (
 func TestHomeWithNothingWaitingShowsTheLastFinishedAndTheAgentsThatAreThere(t *testing.T) {
 	b := fitGet(quietHandler(), "/")
 	for _, w := range []string{"Nothing waits for you", `id="h-last" class="home-h">Finished last`, `<time class="hrow-when" datetime="2026-12-28T20:00:00Z" data-loc="day">28 Dec</time>`, `id="h-ready" class="home-h">Ready to go on`,
-		`<span class="hrow-quiet">cirak, second</span></span><span class="hrow-when">Asleep</span>`, `<script src="/dashboard-time.js">`} {
+		`<span class="hrow-quiet">cirak, second</span></span><span class="hrow-when">Ready</span>`, `<script src="/dashboard-time.js">`} {
 		if !strings.Contains(b, w) {
 			t.Errorf("Home lacks %q", w)
 		}
