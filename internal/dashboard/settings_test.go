@@ -289,18 +289,27 @@ func TestTheServerHealthRowSaysWhenTheDiskIsTooFullForAgents(t *testing.T) {
 	disk := func(level string) []DataNotice {
 		return []DataNotice{{Label: "OpenCode data", Level: "ok", Text: "fine"}, {Label: "Disk for workspaces", Level: level, Text: "x"}}
 	}
-	for level, want := range map[string]string{"refuse": "All good; the disk is too full for agents", "warn": "All good; the disk is nearly too full for agents"} {
-		if got := row(disk(level)); !strings.Contains(got, `<span class="sval">`+want+"<") {
+	// LIVE-EYES-31 item 4 (#3040): one truth with Home ("Server needs a look"): the row never says "All good" over a host check that refuses or warns, and the check's own text, which says what to do, comes first.
+	for _, level := range []string{"refuse", "warn"} {
+		if got := row(disk(level)); !strings.Contains(got, `<span class="sval">Server needs a look: x<`) || strings.Contains(got, "All good") {
 			t.Errorf("%s: %s", level, got)
 		}
+	}
+	if got := row([]DataNotice{{Label: "Disk for workspaces", Level: "warn", Text: "x"}, {Label: "Other", Level: "refuse", Text: "bad"}}); !strings.Contains(got, `Server needs a look: bad<`) {
+		t.Errorf("a refusal comes before a warning: %s", got)
+	}
+	bad := &fakeSource{health: Health{Version: "1.2.3", Reach: []Reachability{{Harness: "opencode", State: "unreachable"}}}}
+	hb := NewHandlerOptions(bad, nil, Options{DataNotice: func() []DataNotice { return disk("warn") }})
+	if _, body := settingsGet(t, hb, "/settings"); !strings.Contains(between(t, body, `<li id="set-health">`, `</li>`), "Server needs a look: x. A harness is unreachable<") {
+		t.Errorf("a harness that is unreachable stays said after the check: %s", between(t, body, `<li id="set-health">`, `</li>`))
 	}
 	for _, level := range []string{"ok", "unverified"} {
 		if got := row(disk(level)); strings.Contains(got, "the disk") {
 			t.Errorf("%s: %s", level, got)
 		}
 	}
-	if got := row([]DataNotice{{Label: "OpenCode data", Level: "refuse", Text: "bad"}}); strings.Contains(got, "the disk") {
-		t.Errorf("another notice's refusal: %s", got)
+	if got := row([]DataNotice{{Label: "OpenCode data", Level: "refuse", Text: "bad"}}); !strings.Contains(got, "Server needs a look: bad<") {
+		t.Errorf("another notice's refusal is a look too, as on Home: %s", got)
 	}
 	if got := row(nil); !strings.Contains(got, `<span class="sval">All good<`) {
 		t.Errorf("no notices: %s", got)
