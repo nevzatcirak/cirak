@@ -296,6 +296,24 @@ jobs:
           started="$(post start)"
           for i in $(seq 1 30); do up && break; sleep 2; done
           if up; then echo "7 console: ok" >> "$TRIAL/stages"; else echo "7 console: BLOCKED: the console's Start answered $started and the workspace did not run again: $(head -c 200 "$TRIAL/ws.start.out" | tr '\n' ' ')" | tee -a "$TRIAL/stages" >&2; fi
+      - name: Logs, once, when a stage up to 7 is not ok
+        if: always()
+        run: |
+          set -u
+          # TRIAL-FIX-9 (#3159): a run that is not ok so far prints, once, the last lines of the logs of Cirak, the console, the filter and the workspace daemon, with every line that could hold the token, the
+          # setup code, a password or a key taken out. (The logs are read here, before the next stage makes the containers again or takes them down.)
+          [ -d "$TRIAL/way" ] || exit 0
+          if ! grep -q 'BLOCKED' "$TRIAL/stages" && [ "$(grep -c ': ok' "$TRIAL/stages")" -ge 7 ]; then exit 0; fi
+          cd "$TRIAL/way" 2>/dev/null || exit 0
+          filt() { grep -viE 'token|setup code|password|secret|authorization|bearer|credential|api[_-]?key'; }
+          c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
+          for s in cirak cirak-console docker-filter; do
+            echo "== the last lines of the log of $s =="
+            c logs --no-color --tail 60 "$s" 2>&1 | filt | tail -n 60
+          done
+          echo "== the last lines of the workspace daemon's journal =="
+          sudo journalctl --no-pager -n 60 "_UID=$(id -u cirakws 2>/dev/null || echo 0)" 2>&1 | filt | tail -n 60
+          exit 0
       - name: Stage 8, the upgrade of the image with everything kept
         env:
           RUNTIME_IMAGE: ${{ inputs.runtime_image }}
@@ -343,6 +361,24 @@ jobs:
           cu -o /dev/null -c "$TRIAL/jar2" -H "Origin: $base" -H 'Sec-Fetch-Site: same-origin' --data-urlencode "csrf=$csrf" --data-urlencode "password@$TRIAL/password" "$base/login/password" || true
           [ "$(cu -o /dev/null -w '%{http_code}' -b "$TRIAL/jar2" "$base/settings" || true)" = 200 ]
           echo "8 upgrade: ok" >> "$TRIAL/stages"
+      - name: Logs, once, when stage 8 is not ok
+        if: always()
+        run: |
+          set -u
+          # TRIAL-FIX-9 (#3159): a run that is not ok so far prints, once, the last lines of the logs of Cirak, the console, the filter and the workspace daemon, with every line that could hold the token, the
+          # setup code, a password or a key taken out. (The logs are read here, before the next stage makes the containers again or takes them down.)
+          [ -d "$TRIAL/way" ] || exit 0
+          if grep -q '^8 upgrade: ok' "$TRIAL/stages"; then exit 0; fi
+          cd "$TRIAL/way" 2>/dev/null || exit 0
+          filt() { grep -viE 'token|setup code|password|secret|authorization|bearer|credential|api[_-]?key'; }
+          c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
+          for s in cirak cirak-console docker-filter; do
+            echo "== the last lines of the log of $s =="
+            c logs --no-color --tail 60 "$s" 2>&1 | filt | tail -n 60
+          done
+          echo "== the last lines of the workspace daemon's journal =="
+          sudo journalctl --no-pager -n 60 "_UID=$(id -u cirakws 2>/dev/null || echo 0)" 2>&1 | filt | tail -n 60
+          exit 0
       - name: Stage 9, the script's undo removes what it made and only that
         run: |
           set -eEu
