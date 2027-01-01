@@ -165,12 +165,16 @@ jobs:
           mkdir -p "$TRIAL/way"
           # the README's commands: one download of the four files, then the script. Here the four files are the checkout's, which is what a pull request changes.
           cp deploy/cirak-container/compose.filtered.yaml deploy/cirak-container/compose.workspaces.yaml deploy/cirak-container/.env.example deploy/cirak-container/first-install.sh "$TRIAL/way/"
-          printf '%s\n' "curl the four files" "bash first-install.sh --image ... --workspace-image ... --egress-proxy-image ... --orgs ... --name ..." >> "$TRIAL/hand-install"
+          printf '%s\n' "curl the four files" "bash first-install.sh --image ... --workspace-image ... --egress-proxy-image ... --orgs ... --name ... [--claude-binary YOUR-COPY --claude-version X.Y.Z]" >> "$TRIAL/hand-install"
           org="${PROJECT_REMOTE%%/*}"
+          # TRIAL-FIX-6 (#3122): a person brings their OWN copy of Claude Code (Cirak never brings it, and holds no Claude login or token): the script takes it with --claude-binary and the version it says. The trial has
+          # no login and runs nothing of Claude: it brings a STAND-IN file (a line of text that says a version), which is enough for a workspace that STARTS and is not a run. A run is not tried here.
+          printf '#!/bin/sh\necho "2.1.4 (a stand-in of the trial: it is never run)"\n' > "$TRIAL/claude"
+          chmod 0755 "$TRIAL/claude"
           cd "$TRIAL/way"
           # TRIAL-FIX-1 (#3042): a pipe to tee has the exit code of tee; with pipefail (in this subshell only) it is the script's own. A stopped script BLOCKS the stage at once, with the script's own last
           # line (it says the step and what is made), not after two minutes of waiting for a stack that was never started.
-          if ! ( set -o pipefail; bash first-install.sh --yes --dir "$TRIAL/way" --image "$CIRAK_IMAGE_ONE" --workspace-image "$WORKER_IMAGE" --insecure-registry "$TRIAL_REGISTRY" --parts-release "$PARTS_RELEASE" --orgs "$org" --name owner --egress-proxy-image "$EGRESS_IMAGE" --add-docker-apt-source 2>&1 | tee "$TRIAL/install.log" ); then
+          if ! ( set -o pipefail; bash first-install.sh --yes --dir "$TRIAL/way" --image "$CIRAK_IMAGE_ONE" --workspace-image "$WORKER_IMAGE" --insecure-registry "$TRIAL_REGISTRY" --parts-release "$PARTS_RELEASE" --orgs "$org" --name owner --egress-proxy-image "$EGRESS_IMAGE" --claude-binary "$TRIAL/claude" --claude-version 2.1.4 --add-docker-apt-source 2>&1 | tee "$TRIAL/install.log" ); then
             echo "3 install: BLOCKED: the script stopped: $(tail -n 1 "$TRIAL/install.log" | head -c 600)" | tee -a "$TRIAL/stages" >&2; exit 0
           fi
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
