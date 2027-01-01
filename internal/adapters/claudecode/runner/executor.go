@@ -71,10 +71,7 @@ type Config struct {
 	// WorkLimitsOf (LIMITS-IN-CONSOLE, D228) is the console's value of how long an agent works in the project of the run's directory: the most steps and the longest time; a zero field is "not
 	// set", the configured value above stays. It is asked at the start of each run that works (never for a read-only run), so a change counts from the next run, without a restart; the run keeps
 	// the answer it started with. nil: no console value.
-	WorkLimitsOf func(dir string) (turns int, runMax time.Duration)
-	// ModelRan (MODEL-PER-AGENT-2) is told, outside every lock of the run, when the stream names the model a run in this directory really uses (root is the run's directory, as the session
-	// knows it). The Bridge keeps it with the agent. nil: nobody is told.
-	ModelRan         func(root, model string)
+	WorkLimitsOf     func(dir string) (turns int, runMax time.Duration)
 	WorkMaxBudgetUSD string
 	// CreateRunMax is the wall-clock cap of a create bootstrap (ADR-035 2.2 item 5: create_run_max, 120 s); settable only so
 	// a test can shorten it.
@@ -115,6 +112,8 @@ type Request struct {
 	// Model is the optional per-run Claude model/alias. Empty selects the first
 	// harness.claude.models entry, or the existing single Model.
 	Model string
+	// ModelFrom says where Model came from (claudecode.ModelFromPrompt or ModelFromAgent; "" the configured default): it is told in the run's view, nothing more.
+	ModelFrom string
 	// MaxTurns and MaxMinutes lower the limits of this one run (RUN-LIMITS, #2773): never above the session's own. Zero: the session's.
 	MaxTurns, MaxMinutes int
 }
@@ -134,7 +133,10 @@ type Executor struct {
 	archiveCheck atomic.Pointer[func(string) bool]
 	// workLimits is the console's value of how long agents work, given after the Executor is made (the projects are opened later than the Claude adapter): it takes the place of cfg.WorkLimitsOf.
 	workLimits2 atomic.Pointer[func(string) (int, time.Duration)]
-	keys        map[string]string
+	// modelRan (MODEL-PER-AGENT-2) is told, outside every lock of a run, when the stream names the model a run in a directory really uses (root is the run's directory, as the session knows it).
+	// The Bridge keeps it with the agent. Set after the Executor is made (the workspaces' records are opened later); nil: nobody is told.
+	modelRan atomic.Pointer[func(root, model string)]
+	keys     map[string]string
 	// lastEnd is the end of the Bridge's last run on each session (memory only: a restart forgets it, and the quiet-transcript check then treats
 	// any recent write as foreign, ADR-035 section 4).
 	lastEnd  map[string]time.Time
@@ -914,6 +916,15 @@ func (e *Executor) RunLimitsFrom(dir string, work bool) (turns, minutes int, con
 	return turns, int((d + time.Minute - 1) / time.Minute), console
 }
 
+// SetModelRan gives the Executor the function that is told of the model a run really uses; nil takes it away.
+func (e *Executor) SetModelRan(f func(root, model string)) {
+	if f == nil {
+		e.modelRan.Store(nil)
+		return
+	}
+	e.modelRan.Store(&f)
+}
+
 // SetWorkLimitsOf gives the Executor the console's value of how long agents work (Config.WorkLimitsOf, set after the Executor is made); nil takes it away.
 func (e *Executor) SetWorkLimitsOf(f func(dir string) (turns int, runMax time.Duration)) {
 	if f == nil {
@@ -1207,7 +1218,7 @@ func (e *Executor) newRun(uuid string, req Request, adm *claudecode.Admitted) *r
 	}
 	r := &run{
 		e: e, id: id, session: req.Session, uuid: uuid, root: root, adm: adm, model: req.Model, jobTurns: req.MaxTurns, jobMinutes: req.MaxMinutes, done: make(chan struct{}),
-		view:     execution.Execution{ID: id, SessionID: req.Session, MessageID: "msg_" + id[:16], Model: req.Model, State: "submitting", Started: now, Updated: now},
+		view:     execution.Execution{ID: id, SessionID: req.Session, MessageID: "msg_" + id[:16], Model: req.Model, ModelFrom: req.ModelFrom, State: "submitting", Started: now, Updated: now},
 		m:        claudecode.NewMachine(claudecode.Config{RequestedUUID: uuid, CanonicalRoot: root, AllowedVersions: e.cfg.AllowedVersions, Tools: e.cfg.Tools}),
 		liveness: execution.NewClaudeLiveness(e.cfg.NoProgressS, e.cfg.ToolLongS),
 	}

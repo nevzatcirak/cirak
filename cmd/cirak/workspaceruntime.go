@@ -291,6 +291,7 @@ func openWorkspaceRuntime(env func(string) string, uid int, s workspace.Settings
 	ens.useACL(uint32(uid), p.ContainerUID) // W7-ACL (D103): a session directory it makes must inherit the work directory's list (the Bridge's and the container user's entries)
 	life := newWorkspaceLife(lifeDeps{cfg: lcfg, provider: p, records: reg, audit: workspaceAudit{audit.Default()}, startGuard: seedStartGuard(s.StateDir, ens.boundIDs), templateIdle: templateIdleMinutes(ts)})
 	ens.firstRequests = func() map[string]map[string]string { return firstRequestsOf(store) }
+	ens.models = func() (map[string]map[string]string, map[string]map[string]string) { return modelsOf(store) }
 	ens.useStart(life.autostart) // START-23-2: the start a create_session makes is the manager's (counted, guarded, audited)
 	return &workspaceRuntime{provider: p, registry: reg, store: store, bridgeID: id, state: s.StateDir, configured: configured, runMax: runMax, gateOpen: s.ProfileGate, artifactDir: validArtifactDir(s), ensurer: ens, codeRelay: codeServerConfig(s) != nil, defaultTemplate: s.DefaultTemplate, templates: ts, hostMemoryMiB: hostMemoryBound(s, d.hostMeminfo), hostDiskGiB: hostDiskBound(s, d.hostDiskTotal), diskQuota: p.DiskQuota,
 		life: life}, nil

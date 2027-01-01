@@ -187,3 +187,30 @@ func TestOnlyAnAgentsArchiveForgetsAFirstRequest(t *testing.T) {
 		t.Fatal("an agent's archive did not forget")
 	}
 }
+
+// MODEL-PER-AGENT-2: the Bridge keeps the model an agent was asked to use and the one its last run used in its workspace's record, found by the session's directory, and reads them back; a
+// directory that is no agent's keeps and reads nothing; a model of another shape is refused by the record; modelsOf and the catalog read the same two maps.
+func TestTheBridgeKeepsTheAskedAndTheRanModelOfAnAgentInItsRecord(t *testing.T) {
+	st := k8sSeedStore(t)
+	state := t.TempDir()
+	f := firstRequests{store: st, state: state}
+	ctx := context.Background()
+	dir := filepath.Join(state, k8sWS, "work", "popper")
+	f.KeepAgentModel(ctx, dir, "opus")
+	f.KeepRanModel(dir, "claude-opus-5-6-20261101")
+	f.KeepAgentModel(ctx, filepath.Join(state, k8sWS, "work"), "sonnet") // layout one: nobody's
+	f.KeepAgentModel(ctx, "/srv/proj", "sonnet")
+	f.KeepRanModel(dir, "not a model\nid")
+	if f.AgentModel(dir) != "opus" || f.RanModel(dir) != "claude-opus-5-6-20261101" || f.AgentModel("/srv/proj") != "" || f.RanModel(filepath.Join(state, k8sWS, "work", "kindi")) != "" {
+		t.Fatalf("asked %q ran %q", f.AgentModel(dir), f.RanModel(dir))
+	}
+	asked, ran := modelsOf(st)
+	if asked[k8sWS]["popper"] != "opus" || ran[k8sWS]["popper"] != "claude-opus-5-6-20261101" || len(asked[k8sWS]) != 1 {
+		t.Fatalf("modelsOf: %v %v", asked, ran)
+	}
+	// the record goes with the agent's archive
+	forgetAfterArchiveDelete(st, nil)(archives.Archive{ID: "abcdef012345", Workspace: k8sWS, Agent: "popper"})
+	if f.AgentModel(dir) != "" || f.RanModel(dir) != "" {
+		t.Fatalf("after the archive went: %q %q", f.AgentModel(dir), f.RanModel(dir))
+	}
+}

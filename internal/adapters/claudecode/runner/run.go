@@ -310,8 +310,10 @@ func (r *run) sayOOM() {
 // the turn is open), then the machine.
 func (r *run) line(ev claudecode.Event) {
 	ran := r.lineLocked(ev)
-	if ran != "" && r.e.cfg.ModelRan != nil {
-		r.e.cfg.ModelRan(r.root, ran) // outside the run's lock: the Bridge's record is written here
+	if ran != "" {
+		if f := r.e.modelRan.Load(); f != nil {
+			(*f)(r.root, ran) // outside the run's lock: the Bridge's record is written here
+		}
 	}
 }
 

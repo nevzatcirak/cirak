@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 	"time"
 	"unicode/utf8"
 
@@ -109,6 +111,11 @@ type CatalogAgent struct {
 	Name      string `json:"name"`
 	Directory string `json:"directory"`
 	Running   bool   `json:"running"`
+	// Model is the model the agent was last asked to use; ModelRan the model its last run really used and ModelRanShort its readable form ("Opus 5.6"): each absent when it is not known, and the asked
+	// model is never shown in place of the one that ran (MODEL-PER-AGENT-2).
+	Model         string `json:"model,omitempty"`
+	ModelRan      string `json:"model_ran,omitempty"`
+	ModelRanShort string `json:"model_ran_short,omitempty"`
 }
 
 // CleanCatalogProject keeps what Chat may be told: every word is checked against its closed set, a name that is not an agent's or a directory that is not /work or below it is dropped, so a
@@ -140,6 +147,8 @@ func CleanCatalogProject(p CatalogProject) CatalogProject {
 		}
 		for _, a := range w.Agents {
 			if agentName.MatchString(a.Name) && (a.Directory == "/work" || strings.HasPrefix(a.Directory, "/work/") && len(a.Directory) <= 40 && !strings.Contains(a.Directory, "..") && !strings.ContainsAny(a.Directory, "\x00\n\r")) {
+				a.Model, a.ModelRan = claudecode.RanModel(a.Model), claudecode.RanModel(a.ModelRan) // a model name only, in the shape of a model id: no other text reaches Chat from a source
+				a.ModelRanShort = claudecode.ShortModelName(a.ModelRan)
 				cw.Agents = append(cw.Agents, a)
 			}
 		}

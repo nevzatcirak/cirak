@@ -224,6 +224,12 @@ func (c *CreateConfig) runClaude(ctx context.Context, s *Server, root *lifecycle
 		}
 	}
 	out.TitleNote = titleNote(a, out)
+	if a.Model != "" { // MODEL-PER-AGENT-2: the model the agent was asked to keep, written by the Bridge once the session exists
+		out.Model = a.Model
+		if s.AgentModels != nil {
+			s.AgentModels.KeepAgentModel(ctx, createDir, a.Model)
+		}
+	}
 	ev.created = true
 	c.reg.finish(keyHash, rec, out, nil)
 	return *out, nil

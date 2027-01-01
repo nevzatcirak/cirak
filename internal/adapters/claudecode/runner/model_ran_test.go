@@ -4,8 +4,6 @@ import (
 	"context"
 	"sync"
 	"testing"
-
-	"github.com/nevzatcirak/cirak/internal/adapters/claudecode"
 )
 
 func (h *harness) assistantOf(n int, model, parent string) string {
@@ -29,19 +27,21 @@ func (h *harness) assistantOf(n int, model, parent string) string {
 func TestTheModelThatRanIsTheStreamsNeverTheAskedOne(t *testing.T) {
 	var mu sync.Mutex
 	var told [][2]string
-	h := newHarness(t, func(c *Config, _ *claudecode.StoreConfig) {
-		c.ModelRan = func(root, model string) {
-			mu.Lock()
-			defer mu.Unlock()
-			told = append(told, [2]string{root, model})
-		}
+	h := newHarness(t, nil)
+	h.ex.SetModelRan(func(root, model string) {
+		mu.Lock()
+		defer mu.Unlock()
+		told = append(told, [2]string{root, model})
 	})
-	x, _, err := h.ex.Send(context.Background(), Request{Session: h.sessions[0].ID, Prompt: "p", Key: "key-ran-0001", Principal: "tester", Model: "opus"})
+	x, _, err := h.ex.Send(context.Background(), Request{Session: h.sessions[0].ID, Prompt: "p", Key: "key-ran-0001", Principal: "tester", Model: "opus", ModelFrom: "prompt"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if x.Model != "" && x.Model != "opus" {
 		t.Fatalf("asked: %q", x.Model)
+	}
+	if x.ModelFrom != "prompt" {
+		t.Fatalf("where the asked model came from: %q", x.ModelFrom)
 	}
 	c := h.next(1)
 	if v, _ := h.ex.Get(x.ID); v.ModelRan != "" {
