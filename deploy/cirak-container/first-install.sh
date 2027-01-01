@@ -39,7 +39,13 @@ TOOLDIRS="/usr/bin /usr/local/bin /usr/sbin /usr/local/sbin"
 TOOLOWNER=0
 OSRELEASE=/etc/os-release
 FORCED_CODENAME=""
+TOOLROOT="" # the directory above which the directories of a tool are not looked at (a test's temporary directory); empty: every directory up to / is looked at
+OSID=""
+WAITS=30 # seconds the rootless daemon's socket is waited for
 if [ "${CIRAK_FIRST_INSTALL_TEST:-}" = 1 ]; then
+	OSID="${CIRAK_FIRST_INSTALL_OS:-}"
+	WAITS="${CIRAK_FIRST_INSTALL_WAIT:-30}"
+	TOOLROOT="${CIRAK_FIRST_INSTALL_TOOLROOT:-}"
 	APTDIR="${CIRAK_FIRST_INSTALL_APTDIR:-$APTDIR}"
 	CONTRIB="${CIRAK_FIRST_INSTALL_CONTRIB:-$CONTRIB}"
 	TOOLDIRS="${CIRAK_FIRST_INSTALL_TOOLDIRS:-$TOOLDIRS}"
@@ -124,6 +130,8 @@ valid '^/[A-Za-z0-9._/-]+$' "$APTDIR" || die "the apt directory must be an absol
 valid '^/[A-Za-z0-9._/-]+$' "$CONTRIB" || die "the directory of the distribution's rootless tools must be an absolute path of letters, digits and . _ - / only"
 case "$APTDIR$CONTRIB" in *..*) die "the apt directory and the tools' directory must have no .. in them" ;; esac
 valid '^[0-9]+$' "$TOOLOWNER" || die "the owner of the tools must be a user id"
+valid '^[0-9]+$' "$WAITS" || die "the time to wait for the daemon's socket must be a number of seconds"
+[ -z "$TOOLROOT" ] || valid '^/[A-Za-z0-9._/-]+$' "$TOOLROOT" || die "the directory above which tools are not looked at must be an absolute path"
 APTKEY="$APTDIR/keyrings/docker.asc"
 APTSRC="$APTDIR/sources.list.d/docker.sources"
 SOCKDIR=/run/cirak-ws-sock
@@ -382,7 +390,6 @@ valid '^[A-Za-z0-9][A-Za-z0-9-]{0,38}$' "$NAME" || die "--name must be letters, 
 for f in compose.filtered.yaml compose.workspaces.yaml .env.example; do
 	[ -f "$DIR/$f" ] || die "$f is not in $DIR: download it from the repository's deploy/cirak-container first (the README says how)"
 done
-OSID="${CIRAK_FIRST_INSTALL_OS:-}"
 if [ -z "$OSID" ] && [ -r /etc/os-release ]; then OSID="$(. /etc/os-release; echo "${ID:-}:${VERSION_ID:-}")"; fi
 case "$OSID" in
 ubuntu:* | debian:*) ;;
@@ -414,14 +421,24 @@ PKGS="docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl"
 # FIX-3074 (P2-1): a tool is "there by another way" only when it is in one of a CLOSED list of absolute system directories (TOOLDIRS and the distribution's own directory), and the file it resolves
 # to and the directory that file is in belong to root and are not writable by the group or by others. The caller's PATH is never trusted (a person's ~/bin, a world-writable directory, a relative
 # entry are not "there"), the tool is resolved ONCE, and it is run by that full name. (The AppArmor profile of Ubuntu 24.04 is for /usr/bin/rootlesskit only: a rootlesskit elsewhere gets no profile.)
-trusted_file() { # trusted_file <path>: sets TOOLREAL to the file it resolves to
-	local real="" p="" u="" m=""
+dir_ok() { # dir_ok <path>: owned by TOOLOWNER (root) and not writable by the group or by others
+	local u="" m=""
+	read -r u m < <(stat -c '%u %A' -- "$1" 2>/dev/null) || return 1
+	[ "$u" = "$TOOLOWNER" ] || return 1
+	[[ $m =~ ^.{5}-.{2}-.$ ]] # no write bit for the group (6th character) or for others (9th)
+}
+trusted_file() { # trusted_file <path>: sets TOOLREAL to the file it resolves to; the file and EVERY directory above it (up to / or TOOLROOT) must be root's and not writable by others
+	local real="" d=""
 	real="$(readlink -f -- "$1" 2>/dev/null)" || return 1
 	[ -f "$real" ] && [ -x "$real" ] || return 1
-	for p in "$real" "${real%/*}"; do
-		read -r u m < <(stat -c '%u %A' -- "$p" 2>/dev/null) || return 1
-		[ "$u" = "$TOOLOWNER" ] || return 1
-		[[ $m =~ ^.{5}-.{2}-.$ ]] || return 1 # no write bit for the group (6th character) or for others (9th)
+	dir_ok "$real" || return 1
+	d="${real%/*}"
+	while :; do
+		[ -n "$d" ] || d=/
+		[ "$d" = "$TOOLROOT" ] && break
+		dir_ok "$d" || return 1
+		[ "$d" = / ] && break
+		d="${d%/*}"
 	done
 	TOOLREAL="$real"
 }
@@ -443,10 +460,13 @@ SETUPTOOL="dockerd-rootless-setuptool.sh" TOOLPATH="" TOOLDIR="" TOOLREAL="" set
 TOOLS_THERE=0 TOOLS_REFUSED=""
 if find_tool dockerd-rootless-setuptool.sh; then
 	setupdir="$TOOLDIR" SETUPREAL="$TOOLREAL"
-	if find_tool dockerd-rootless.sh && find_tool rootlesskit; then
-		TOOLS_THERE=1
-		SETUPTOOL="$SETUPREAL" # run by the full name it was resolved to, with a PATH made of the closed directories
-		TOOLPATH="PATH=$setupdir:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	if find_tool dockerd-rootless.sh; then
+		rootlessdir="$TOOLDIR"
+		if find_tool rootlesskit; then
+			TOOLS_THERE=1
+			SETUPTOOL="$SETUPREAL" # run by the full name it was resolved to, with a PATH made of the directories of the three tools and the system's
+			TOOLPATH="PATH=$setupdir:$rootlessdir:$TOOLDIR:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+		fi
 	fi
 fi
 if [ "$TOOLS_THERE" = 0 ]; then # a tool that is on the PATH but not trusted is said, not used
@@ -469,8 +489,9 @@ if pkg_installed docker-ce; then
 	valid '^[A-Za-z0-9.+~:_-]+$' "$DOCKER_VER" || DOCKER_VER=""
 fi
 INSTALL_ARGS="$INSTALL_LIST"
+APT_FLAGS="--no-remove --no-upgrade" # the installation itself refuses a removal and an upgrade of anything that is there (as far as apt offers it); the simulation is asked with the same
 PINNED=0
-if [ -n "$DOCKER_VER" ] && [[ " $INSTALL_LIST " == *" docker-ce-rootless-extras "* ]]; then
+if [ -n "$DOCKER_VER" ] && [[ " $MISSING " == *" docker-ce-rootless-extras "* ]]; then # extras that are there in another version are left as they are
 	INSTALL_ARGS="${INSTALL_LIST/docker-ce-rootless-extras/docker-ce-rootless-extras=$DOCKER_VER}"
 	PINNED=1
 fi
@@ -497,6 +518,7 @@ check_extras_version() { # check_extras_version <before|after>: docker-ce is the
 	local where="Nothing was changed." cand=""
 	[ "$PINNED" = 1 ] || return 0
 	[ "$1" = after ] && where="Docker's apt source was added already (it is in $RECORD): bash first-install.sh undo removes it."
+	[ "$1" = last ] && where="No package was installed by this script (what it made before is in $RECORD): bash first-install.sh undo removes it."
 	version_there docker-ce-rootless-extras "$DOCKER_VER" && return 0
 	apt_candidate docker-ce-rootless-extras && cand="${BASH_REMATCH[1]}"
 	echo "first-install: docker-ce $DOCKER_VER is installed on this host, and apt has no docker-ce-rootless-extras in that version (the newest it has is ${cand:-not known}): the rootless extras must be the version of the Docker that is there, and this script does not replace that Docker. Bring Docker up to date by hand (read what apt would do first: sudo apt-get install --dry-run docker-ce docker-ce-cli containerd.io), then run this again. $where" >&2
@@ -533,11 +555,12 @@ if [ "$NEED_PKG" = 1 ]; then
 fi
 # what apt WOULD do with the packages: read before anything is done; a removal stops the script, naming the package
 UPGRADES=""
-NEWPKGS=""
+NEWPKGS="" PLANNED_NEW=""
 check_simulation() { # check_simulation <before|after>: apt-get -s install; "after" is when Docker's source has been added already
 	local out="" line="" remv="" up="" new="" where="Nothing was changed."
 	[ "$1" = after ] && where="Docker's apt source was added already (it is in $RECORD): bash first-install.sh undo removes it."
-	out="$(apt-get -s install $INSTALL_ARGS 2>&1)" || { echo "first-install: apt cannot work out the installation of $INSTALL_LIST: $(printf '%s\n' "$out" | tail -n 1). $where" >&2; exit 1; }
+	[ "$1" = last ] && where="No package was installed by this script (what it made before is in $RECORD): bash first-install.sh undo removes it."
+	out="$(apt-get -s install -y $APT_FLAGS $INSTALL_ARGS 2>&1)" || { echo "first-install: apt cannot work out the installation of $INSTALL_LIST: $(printf '%s\n' "$out" | tail -n 1). $where" >&2; exit 1; }
 	while IFS= read -r line; do
 		if [[ $line =~ ^Remv\ ([^[:space:]]+) ]]; then remv="$remv ${BASH_REMATCH[1]}"; fi
 		if [[ $line =~ ^Inst\ ([^[:space:]]+)\ \[ ]]; then up="$up ${BASH_REMATCH[1]}"; elif [[ $line =~ ^Inst\ ([^[:space:]]+)\ \( ]]; then new="$new ${BASH_REMATCH[1]}"; fi
@@ -551,11 +574,18 @@ check_simulation() { # check_simulation <before|after>: apt-get -s install; "aft
 	local engine=""
 	for pkg in $new; do
 		valid '^[a-z0-9][a-z0-9+.:-]*$' "$pkg" || { echo "first-install: apt's simulation names a package that is not a package name: this script does not go on. $where" >&2; exit 1; }
-		case "$pkg" in docker-ce | docker-ce-cli | containerd.io | runc | moby*) engine="$engine $pkg" ;; esac
+		case "$pkg" in docker-ce-rootless-extras) ;; docker* | containerd* | runc | moby*) engine="$engine $pkg" ;; esac
 	done
 	[ -z "$engine" ] || { echo "first-install: apt would install these NEW Docker Engine package(s):$engine (everything apt would install:$new): this script assumes Docker Engine is on this host already, and does not add another engine package over it; decide by hand. $where" >&2; exit 1; }
 	UPGRADES="$up"
 	NEWPKGS="$new"
+	if [ "$1" = last ]; then # FIX-3092 (P2-1): the last simulation, with the arguments of the installation, must name the packages the earlier one named; a new one stops the script
+		local added=""
+		for pkg in $new; do [[ " $PLANNED_NEW " == *" $pkg "* ]] || added="$added $pkg"; done
+		[ -z "$added" ] || { echo "first-install: apt's last simulation, read just before the installation, names packages the plan and the earlier simulation did not:$added (it says now:$new; before:$PLANNED_NEW): this script does not install what it did not show. $where" >&2; exit 1; }
+	else
+		PLANNED_NEW="$new"
+	fi
 }
 if [ "$NEED_PKG" = 1 ] && [ "$NEED_SRC" = 0 ]; then check_extras_version before; check_simulation before; fi
 have_user || NEED_USER=1
@@ -676,7 +706,13 @@ fi
 STEP="the packages (apt-get)"
 if [ "$NEED_PKG" = 1 ]; then
 	if [ "$NEED_SRC" = 0 ]; then sudo apt-get update -qq; fi
-	sudo apt-get install -y -qq $INSTALL_ARGS
+	# FIX-3092 (P2-1): nothing that changes apt's answer may come between the LAST simulation and the installation: after the last update (and after the parts, which took minutes) apt is asked again with
+	# exactly the arguments of the installation, judged by the same rules, and the packages it names must be those the plan and the earlier simulation named
+	STEP="apt's last simulation, just before the installation"
+	check_extras_version last
+	check_simulation last
+	STEP="the packages (apt-get)"
+	sudo apt-get install -y -qq $APT_FLAGS $INSTALL_ARGS
 fi
 STEP="the user $DUSER"
 if [ "$NEED_USER" = 1 ]; then
@@ -725,9 +761,9 @@ if [ "$NEED_DAEMON" = 1 ]; then
 	if [ "$HAVE_DJ" = 1 ]; then sudo cp -n -p "$DAEMONJSON" "$DAEMONJSON.first-install.bak"; fi # the file the plan said it replaces is kept, before it is replaced
 	sudo install -D -o "$DUID" -g "$DGID" -m 0644 "$tmp/daemon.json" "$DHOME/.config/docker/daemon.json"
 	as_user systemctl --user restart docker
-	n="${CIRAK_FIRST_INSTALL_WAIT:-30}"
+	n="$WAITS"
 	while [ "$n" -gt 0 ] && ! sudo test -S "$SOCKDIR/docker.sock"; do sleep 1; n=$((n - 1)); done
-	if [ "${CIRAK_FIRST_INSTALL_WAIT:-30}" != 0 ]; then sudo test -S "$SOCKDIR/docker.sock" || die "the rootless daemon's socket did not appear in $SOCKDIR (look at: sudo -u $DUSER journalctl --user -u docker)"; fi
+	if [ "$WAITS" != 0 ]; then sudo test -S "$SOCKDIR/docker.sock" || die "the rootless daemon's socket did not appear in $SOCKDIR (look at: sudo -u $DUSER journalctl --user -u docker)"; fi
 fi
 STEP="the state tree $DATA"
 if [ "$NEED_TREE" = 1 ]; then

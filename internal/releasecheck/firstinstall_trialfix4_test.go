@@ -30,7 +30,7 @@ func TestTheExtrasAreAskedForInExactlyTheVersionOfTheDockerThatIsThere(t *testin
 	}
 	pin := "docker-ce-rootless-extras=" + dockerVer
 	looks, _ := os.ReadFile(filepath.Join(f.bin, "looks.log"))
-	if !strings.Contains(string(looks), "apt-get -s install "+pin+" uidmap") || !strings.Contains(f.calls(), "apt-get install -y -qq "+pin+" uidmap dbus-user-session slirp4netns acl") {
+	if !strings.Contains(string(looks), "apt-get -s install -y --no-remove --no-upgrade "+pin+" uidmap") || !strings.Contains(f.calls(), "apt-get install -y -qq --no-remove --no-upgrade "+pin+" uidmap dbus-user-session slirp4netns acl") {
 		t.Errorf("the version is not in the simulation and the installation:\n%s\n%s", looks, f.calls())
 	}
 	if !strings.Contains(out, "install the packages "+pin) || !strings.Contains(out, "docker-ce "+dockerVer+" is installed here: the rootless extras are asked for in exactly that version") {
@@ -97,7 +97,7 @@ func TestTheSourceAndTheSimulationComeBeforeThePartsAndAStopThereLeavesNoParts(t
 		t.Errorf("the order of the source, the parts and the install (%d %d %d):\n%s", iCurl, iBuild, iInst, c)
 	}
 	looks, _ := os.ReadFile(filepath.Join(g.bin, "looks.log"))
-	if !strings.Contains(string(looks), "apt-get -s install docker-ce-rootless-extras="+dockerVer) || !strings.Contains(c, "apt-get install -y -qq docker-ce-rootless-extras="+dockerVer) {
+	if !strings.Contains(string(looks), "apt-get -s install -y --no-remove --no-upgrade docker-ce-rootless-extras="+dockerVer) || !strings.Contains(c, "apt-get install -y -qq --no-remove --no-upgrade docker-ce-rootless-extras="+dockerVer) {
 		t.Errorf("the pin is not in the simulation or the installation:\n%s\n%s", looks, c)
 	}
 	// without the source step the parts are still first (a release that cannot be fetched stops with the host as it was)

@@ -74,12 +74,16 @@ exec /usr/bin/mv "$@"`+"\n")
 	fake("awk", `[ -f "`+f.bin+`/state.awkfails" ] && { echo "awk: syntax error" >&2; exit 2; }
 exec /usr/bin/awk "$@"`+"\n") // FIX-3046: an awk that fails after the shell has opened its output
 	// TRIAL-FIX-2: apt-get -s answers from state.sim (its lines, as apt prints them) and changes nothing; apt-cache says `(none)` for a package named in state.nocand.<package> until Docker's source file is there
-	fake("apt-get", `case " $* " in *" -s "*) echo "apt-get $*" >> "`+f.bin+`/looks.log"; cat "`+f.bin+`/state.sim" 2>/dev/null; exit 0;; esac
+	// FIX-3092: the Nth simulation answers from state.sim.N when that file is there (else state.sim), so a test can make apt's answer change between two simulations; an `update` is written down (state.updated)
+	fake("apt-get", `case " $* " in *" -s "*) echo "apt-get $*" >> "`+f.bin+`/looks.log"; n=$(cat "`+f.bin+`/state.simcount" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "`+f.bin+`/state.simcount"
+  if [ -f "`+f.bin+`/state.sim.$n" ]; then cat "`+f.bin+`/state.sim.$n"; else cat "`+f.bin+`/state.sim" 2>/dev/null; fi; exit 0;; esac
+case " $* " in *" update "*) touch "`+f.bin+`/state.updated";; esac
 `+say+`touch "`+f.bin+`/state.packages"; exit 0`+"\n")
 	fake("apt-cache", `p=""; for a in "$@"; do p="$a"; done
 if [ -f "`+f.bin+`/state.nocandstrict.$p" ] || { [ -f "`+f.bin+`/state.nocand.$p" ] && [ ! -e "`+f.dir+`/apt/sources.list.d/docker.sources" ]; }; then printf '%s:\n  Installed: (none)\n  Candidate: (none)\n' "$p"; exit 0; fi
 printf '%s:\n  Installed: (none)\n  Candidate: 1.2.3\n' "$p"
-if [ -f "`+f.bin+`/state.versions.$p" ]; then echo "  Version table:"; while read -r v; do echo "     $v 500"; done < "`+f.bin+`/state.versions.$p"; fi`+"\n")
+vf="`+f.bin+`/state.versions.$p"; [ -f "`+f.bin+`/state.updated" ] && [ -f "$vf.after" ] && vf="$vf.after"
+if [ -f "$vf" ]; then echo "  Version table:"; while read -r v; do echo "     $v 500"; done < "$vf"; fi`+"\n")
 	fake("curl", `echo "curl $*" >> "`+f.log+`"; [ -f "`+f.bin+`/state.curlfails" ] && exit 22
 out=""; prev=""; for a in "$@"; do [ "$prev" = -o ] && out="$a"; prev="$a"; done
 if [ -n "$out" ]; then if [ -f "`+f.bin+`/state.emptykey" ]; then : > "$out"; else echo "DOCKER-KEY-DATA" > "$out"; fi; fi; exit 0`+"\n")
@@ -115,7 +119,7 @@ case "$1" in run) shift; echo "docker run $*" >> "`+f.log+`"
   *" workspace apps pin "*) for a in "$@"; do d="$a"; done; if [ -f "`+f.bin+`/state.pin" ]; then cat "`+f.bin+`/state.pin"; else [ -f "$d/bin/cirak-ws-run" ] || exit 1; echo "sha256:$(sum "$d")"; fi;;
   *" version "*) cat "`+f.bin+`/state.imageversion" 2>/dev/null || echo "cirak v0.9.0";;
   esac; exit 0;; version) echo 27.3.1;; compose) [ "$2" = version ] && echo "Docker Compose version v2.29.1"; case "$*" in *" up "*|*" run "*) echo "docker $*" >> "`+f.log+`";; esac;; esac; exit 0`+"\n")
-	f.env = []string{"PATH=" + f.bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "CIRAK_FIRST_INSTALL_OS=ubuntu:24.04", "CIRAK_FIRST_INSTALL_WAIT=0", "CIRAK_FIRST_INSTALL_APTDIR=" + filepath.Join(f.dir, "apt"), "CIRAK_FIRST_INSTALL_CODENAME=noble", "CIRAK_FIRST_INSTALL_TEST=1", "CIRAK_FIRST_INSTALL_CONTRIB=" + filepath.Join(f.bin, "contrib-none"), "CIRAK_FIRST_INSTALL_TOOLDIRS=" + f.bin, "CIRAK_FIRST_INSTALL_TOOLOWNER=" + strconv.Itoa(os.Getuid()), "LC_ALL=C"}
+	f.env = []string{"PATH=" + f.bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "CIRAK_FIRST_INSTALL_OS=ubuntu:24.04", "CIRAK_FIRST_INSTALL_WAIT=0", "CIRAK_FIRST_INSTALL_APTDIR=" + filepath.Join(f.dir, "apt"), "CIRAK_FIRST_INSTALL_CODENAME=noble", "CIRAK_FIRST_INSTALL_TEST=1", "CIRAK_FIRST_INSTALL_TOOLROOT=" + os.TempDir(), "CIRAK_FIRST_INSTALL_CONTRIB=" + filepath.Join(f.bin, "contrib-none"), "CIRAK_FIRST_INSTALL_TOOLDIRS=" + f.bin, "CIRAK_FIRST_INSTALL_TOOLOWNER=" + strconv.Itoa(os.Getuid()), "LC_ALL=C"}
 	return f
 }
 

@@ -57,7 +57,7 @@ func TestAToolIsThereByAnotherWayOnlyFromATrustedDirectoryAndRunByItsFullName(t 
 				t.Errorf("%s: exit %d:\n%s", c.name, code, out)
 			}
 			// run by the full name it resolved to, with a PATH of the closed directories first
-			if !strings.Contains(f.calls(), filepath.Join(dir, "dockerd-rootless-setuptool.sh")+" install") || !strings.Contains(f.calls(), "PATH="+dir+":/usr/local/sbin") {
+			if !strings.Contains(f.calls(), filepath.Join(dir, "dockerd-rootless-setuptool.sh")+" install") || !strings.Contains(f.calls(), "PATH="+dir+":"+dir+":"+dir+":/usr/local/sbin") {
 				t.Errorf("%s: the daemon step did not run the tool by its full name:\n%s", c.name, f.calls())
 			}
 			continue

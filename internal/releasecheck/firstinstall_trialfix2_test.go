@@ -95,12 +95,12 @@ func TestTheFlagAddsDockersSourceInOrderAndTheSimulationIsReadBeforeTheInstall(t
 		t.Errorf("the source file is\n%q\nwant\n%q", got, want)
 	}
 	c := f.calls()
-	iCurl, iUpd, iInst := strings.Index(c, "curl --proto =https --proto-redir =https --tlsv1.2 -fsSL https://download.docker.com/linux/ubuntu/gpg -o "), strings.Index(c, "apt-get update"), strings.Index(c, "apt-get install -y -qq docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl")
+	iCurl, iUpd, iInst := strings.Index(c, "curl --proto =https --proto-redir =https --tlsv1.2 -fsSL https://download.docker.com/linux/ubuntu/gpg -o "), strings.Index(c, "apt-get update"), strings.Index(c, "apt-get install -y -qq --no-remove --no-upgrade docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl")
 	if iCurl < 0 || iUpd < 0 || iInst < 0 || !(iCurl < iUpd && iUpd < iInst) {
 		t.Errorf("the order of curl, update, install (%d %d %d):\n%s", iCurl, iUpd, iInst, c)
 	}
 	looks, _ := os.ReadFile(filepath.Join(f.bin, "looks.log"))
-	if !strings.Contains(string(looks), "apt-get -s install docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl") {
+	if !strings.Contains(string(looks), "apt-get -s install -y --no-remove --no-upgrade docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl") {
 		t.Errorf("apt's simulation was not read:\n%s", looks)
 	}
 	if strings.Count("\n"+c, "\napt-get update") != 1 { // the fake's own line, one per real run
@@ -204,7 +204,7 @@ func TestTheRootlessToolByAnotherWayMakesItsPackageUnnecessary(t *testing.T) {
 		}
 	}
 	code, out := f.run("y\n", args()...)
-	if code != 0 || !strings.Contains(out, "docker-ce-rootless-extras is not needed") || !strings.Contains(f.calls(), "apt-get install -y -qq uidmap dbus-user-session slirp4netns acl\n") || strings.Contains(f.calls(), "install -y -qq docker-ce-rootless-extras") {
+	if code != 0 || !strings.Contains(out, "docker-ce-rootless-extras is not needed") || !strings.Contains(f.calls(), "apt-get install -y -qq --no-remove --no-upgrade uidmap dbus-user-session slirp4netns acl\n") || strings.Contains(f.calls(), "docker-ce-rootless-extras uidmap") {
 		t.Errorf("on the PATH: exit %d:\n%s\n%s", code, out, f.calls())
 	}
 	// only in the distribution's directory: it is run by its full name with that directory first in the PATH
