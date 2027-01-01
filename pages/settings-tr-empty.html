@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ayarlar - Cirak</title>
+<link rel="stylesheet" href="/dashboard.css">
+<link rel="stylesheet" href="/dashboard-sheet.css">
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/v6.css">
+</head>
+<body>
+<a class="skip" href="#content">İçeriğe geç</a>
+<header class="topbar"><div class="wrap bar">
+<a class="brand" href="/" aria-label="Cirak, ana sayfa">cirak</a>
+<nav aria-label="Ana menü"><ul>
+<li><a href="/"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path class="nav-fill" d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path class="nav-door" d="M9.7 20.5v-5.6h4.6v5.6"/></svg></span><span class="nav-name">Ana sayfa</span></a></li>
+<li><a href="/projects"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M3.5 6.8A1.8 1.8 0 0 1 5.3 5h3.9l2.2 2.4h7.3a1.8 1.8 0 0 1 1.8 1.8v8a1.8 1.8 0 0 1-1.8 1.8H5.3a1.8 1.8 0 0 1-1.8-1.8z"/></svg></span><span class="nav-name">Projeler</span></a></li>
+<li><a href="/history"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><circle cx="12" cy="12" r="8.3"/><path d="M12 7.4V12l3.2 2"/></svg></span><span class="nav-name">Geçmiş</span></a></li>
+<li><a href="/settings" aria-current="page"><span class="nav-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" focusable="false"><path d="M4 7.5h7.2M16.8 7.5H20M4 16.5h3.2M12.8 16.5H20"/><circle cx="14" cy="7.5" r="2.7"/><circle cx="10" cy="16.5" r="2.7"/></svg></span><span class="nav-name">Ayarlar</span></a></li>
+</ul></nav>
+<a class="who" href="/account" aria-label="Hesabınız, ada"><span class="who-name">ada</span><span class="who-sq" aria-hidden="true">A</span></a>
+</div></header>
+<main id="content" tabindex="-1" class="wrap">
+<div class="settings-split">
+<section aria-labelledby="h-main" class="cards">
+<h1 id="h-main">Ayarlar</h1>
+<ul class="srows">
+<li id="set-publishing"><a class="srow" href="/settings/publishing" data-pane><span class="sname">GitHub&#39;da yayınlama</span><span class="sval">Kurulmadı</span></a>
+</li>
+<li id="set-appearance"><details class="theme-row"><summary class="srow"><span class="sname">Görünüm</span><span class="sval" id="theme-now">Cihazınızı izler</span></summary>
+<p class="snote theme-pick" id="theme-pick" hidden><button class="btn" type="button" id="theme-sys">Cihazınızı izler</button> <button class="btn" type="button" id="theme-light">Aydınlık</button> <button class="btn" type="button" id="theme-dark">Koyu</button></p></details>
+</li>
+<li id="set-who"><div class="srow"><span class="sname">Giriş yapan</span><span class="sval">ada</span></div>
+</li>
+</ul>
+</section>
+<div class="pane" id="pane" role="region" aria-label="Ayarlar" aria-live="polite" hidden></div>
+</div>
+</main>
+<script src="/dashboard-pane.js"></script>
+</body>
+</html>
