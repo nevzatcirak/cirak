@@ -140,13 +140,60 @@ func dockerQuiet(args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// goStatic builds one program of this tree as a static binary (the parts volume and the images need static programs).
+// goStatic puts one program of this tree, built as a static binary (the parts volume and the images need static programs), at out. CI-TIME (#3079): the real-Docker tests asked for the same four
+// programs again in every rig (three link steps of the whole cirak program among them); a program is now built ONCE in a run of the tests and copied, and the directory that holds the builds is
+// removed when the tests end (TestMain). The tree does not change while the tests run, so a copy is what a build would make.
 func goStatic(t *testing.T, out, pkg string) {
 	t.Helper()
+	built := staticBuilt(t, pkg)
+	b, err := os.ReadFile(built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(out, b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+var staticBuilds = struct {
+	sync.Mutex
+	dir   string
+	done  map[string]string
+	count int // the builds that ran (a test reads it)
+}{done: map[string]string{}}
+
+// staticBuilt returns the path of pkg's static build, making it if this run of the tests has not yet.
+func staticBuilt(t *testing.T, pkg string) string {
+	t.Helper()
+	staticBuilds.Lock()
+	defer staticBuilds.Unlock()
+	if p, ok := staticBuilds.done[pkg]; ok {
+		return p
+	}
+	if staticBuilds.dir == "" {
+		d, err := os.MkdirTemp("", "cirak-static-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		staticBuilds.dir = d
+	}
+	out := filepath.Join(staticBuilds.dir, strconv.Itoa(len(staticBuilds.done))+"-"+filepath.Base(pkg))
 	c := exec.Command("go", "build", "-trimpath", "-o", out, pkg)
 	c.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux")
 	if o, err := c.CombinedOutput(); err != nil {
 		t.Fatalf("go build %s: %v\n%s", pkg, err, o)
+	}
+	staticBuilds.count++
+	staticBuilds.done[pkg] = out
+	return out
+}
+
+// removeStaticBuilds is TestMain's: the builds are the run's and go with it.
+func removeStaticBuilds() {
+	staticBuilds.Lock()
+	defer staticBuilds.Unlock()
+	if staticBuilds.dir != "" {
+		_ = os.RemoveAll(staticBuilds.dir)
 	}
 }
 
