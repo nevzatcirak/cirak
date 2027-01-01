@@ -206,3 +206,39 @@ func TestTheMapWritesOpenCodeAsItsToolName(t *testing.T) {
 		t.Errorf("the script does not write OpenCode")
 	}
 }
+
+func TestTheSessionsOwnStateDecidesNowAndTheEndNotTheBoards(t *testing.T) {
+	old := personOf
+	t.Cleanup(func() { personOf = old })
+	personOf = func(op string) string { return op }
+	b := steps.NewBoard()
+	t0 := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	stuck := steps.OpenCodeKey("ses_stuck") // the board still says it runs; the session says idle
+	b.Begin(stuck, t0)
+	b.Add(stuck, "", steps.Write, "a.go", false, t0.Add(time.Second))
+	reborn := steps.OpenCodeKey("ses_reborn") // the board knows an end; the session works again
+	b.Begin(reborn, t0)
+	b.Add(reborn, "", steps.Read, "b.go", false, t0.Add(time.Second))
+	b.Finish(reborn, steps.End{Kind: "finished"}, t0.Add(time.Minute))
+	src := personSessions{&fakeSource{}, map[string][]Session{"alice": {
+		{Harness: "opencode", ID: "ses_stuck", Title: "Stuck", State: "idle", LastActivity: t0},
+		{Harness: "opencode", ID: "ses_reborn", Title: "Reborn", State: "running", LastActivity: t0},
+	}}}
+	h := NewHandlerOptions(src, nil, Options{Projects: stepsProjects{byPerson: map[string][]ProjectPageRow{}}, Live: &stepsSource{board: steps.NewBoard()}, LiveOpenCode: ocLive{b}})
+	got, raw := ocGet(t, h, "alice")
+	if len(got.Agents) != 2 {
+		t.Fatalf("rows: %s", raw)
+	}
+	for _, a := range got.Agents {
+		switch a.Agent {
+		case "Stuck":
+			if a.State != "idle" || a.Current != nil {
+				t.Errorf("an idle session has a step now: %+v", a)
+			}
+		case "Reborn":
+			if a.State != "working" || a.End != nil {
+				t.Errorf("reborn: state %q end %+v: a working session has no end", a.State, a.End)
+			}
+		}
+	}
+}
