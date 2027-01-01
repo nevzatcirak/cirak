@@ -240,6 +240,7 @@ var sentences = map[string]string{
 	"workspace_unknown":            "Cirak does not know this workspace (it was deleted, or never made). Open the project again: a new workspace is made for it",
 	"daemon_socket":                "the container daemon is not the private one Cirak needs, so nothing was started. The operator checks the deployment (docs/runbooks/ADR-038-A1-docker-live-check.md)",
 	"daemon_not_rootless":          "the container daemon is not the private (rootless) one Cirak needs, so nothing was started. The operator checks the deployment (docs/runbooks/ADR-038-A1-docker-live-check.md)",
+	"daemon_unreachable":           "the socket Cirak talks to answered, but the container daemon behind it could not be asked (the filter could not reach it), so nothing was started. The operator checks that the rootless daemon runs and that the filter's user can open its socket (the filter's log says which)",
 	"daemon_api_too_old":           "the container daemon is older than this release of Cirak can talk to, so nothing was started. The operator updates the container daemon",
 	"daemon_api_too_new":           "the container daemon no longer speaks the version this release of Cirak talks, so nothing was started. The operator updates Cirak",
 	"apps_volume":                  "the volume with Cirak's parts is missing or is not the pinned one, so the workspace was not started. The operator runs `cirak workspace apps build` and pins it once",

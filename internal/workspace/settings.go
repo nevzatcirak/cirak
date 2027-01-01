@@ -137,6 +137,9 @@ var defaultTemplatePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 var egressImagePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,200}@sha256:[0-9a-f]{64}$`)
 
+// ValidEgressProxyImage says v is an image pinned by digest, name@sha256:<64 hex>: the shape workspace.egress_proxy_image takes (container-init checks it before it writes the configuration).
+func ValidEgressProxyImage(v string) bool { return egressImagePattern.MatchString(v) }
+
 // CheckEgressProxy is the start-time refusal of D106: with the docker provider, a template whose harness calls a model needs the egress proxy (a workspace network is internal, so
 // without it the run could only fail inside with the CLI's own API error). Without a templates file there is nothing to serve.
 func CheckEgressProxy(s Settings, t *Templates) error {

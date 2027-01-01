@@ -509,7 +509,23 @@ func pinnedStateDirCheck(daemon uint32) func(*os.File) error {
 		}
 		access, def, unknown := docker.ReadACLFile(d)
 		if !st.IsDir() || st.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 || st.Mode().Perm() != 0o710 || unknown || !access.Equal(docker.TraverseACL(daemon)) || len(def) != 0 {
-			return errors.New("the state directory must be the Bridge's, mode 0710, with exactly one access-list entry, the daemon's user with --x (the W7 runbook, 2.2)")
+			// TRIAL-FIX-4: what differs is said, not only that something does
+			var why []string
+			if !st.IsDir() || st.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+				why = append(why, "it is not a plain directory (or has a setuid, setgid or sticky bit)")
+			}
+			if st.Mode().Perm() != 0o710 {
+				why = append(why, fmt.Sprintf("its mode is %04o, wanted 0710", uint32(st.Mode().Perm())))
+			}
+			if unknown {
+				why = append(why, "its access list could not be read")
+			} else if diff := access.Diff(docker.TraverseACL(daemon)); diff != "" {
+				why = append(why, fmt.Sprintf("its access list differs: %s (mend it with: setfacl -m u:%d:x,g::--- %s)", diff, daemon, d.Name()))
+			}
+			if len(def) != 0 {
+				why = append(why, "it has a default access list, which it must not have (setfacl -k)")
+			}
+			return errors.New("the state directory must be the Bridge's, mode 0710, with exactly one access-list entry, the daemon's user with --x (the W7 runbook, 2.2): " + strings.Join(why, "; "))
 		}
 		return nil
 	}

@@ -144,7 +144,7 @@ func inputsStepOf(t *testing.T) string {
 func TestTheInputsOfTheTrialAreCheckedAsAWholeValue(t *testing.T) {
 	script := inputsStepOf(t)
 	hex := strings.Repeat("a", 64)
-	good := map[string]string{"RUNTIME_IMAGE": "alpine@sha256:" + hex, "REGISTRY_IMAGE": "registry@sha256:" + hex, "WORKER_BASE": "debian@sha256:" + hex, "GO_VERSION": "go1.27.5", "GO_SHA256": hex, "PARTS_RELEASE": "v0.1.0-rc.30", "PROJECT_REMOTE": "octocat/hello-world"}
+	good := map[string]string{"RUNTIME_IMAGE": "alpine@sha256:" + hex, "REGISTRY_IMAGE": "registry@sha256:" + hex, "WORKER_BASE": "debian@sha256:" + hex, "GO_VERSION": "go1.27.5", "GO_SHA256": hex, "GO_IMAGE": "golang@sha256:" + hex, "PARTS_RELEASE": "v0.1.0-rc.30", "PROJECT_REMOTE": "octocat/hello-world"}
 	run := func(over map[string]string) error {
 		cmd := exec.Command("bash", "-c", script)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
@@ -167,6 +167,8 @@ func TestTheInputsOfTheTrialAreCheckedAsAWholeValue(t *testing.T) {
 		"a go version with a command":          {"GO_VERSION": "go1.27.5;rm"},
 		"a go version of two lines":            {"GO_VERSION": "go1.27.5\ngo1.27.6"},
 		"a go sum that is short":               {"GO_SHA256": "abc"},
+		"a go image that is a tag":             {"GO_IMAGE": "golang:1.27"},
+		"a go image of two lines":              {"GO_IMAGE": "golang@sha256:" + hex + "\n--privileged"},
 		"a go sum in upper case":               {"GO_SHA256": strings.ToUpper(hex)},
 		"a go sum of two lines":                {"GO_SHA256": hex + "\n" + hex},
 		"an image of two lines":                {"REGISTRY_IMAGE": "x@sha256:" + hex + "\nalpine@sha256:" + hex},

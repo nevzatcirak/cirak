@@ -168,6 +168,7 @@ const (
 	// ADR-038 W2 (section 7): the Docker provider's closed reasons. The daemon's own text is never one of them.
 	ReasonDaemonSocket      = "daemon_socket"        // the socket is the rootful one, root's, the Bridge's own, a link, reachable by others (7.1)
 	ReasonDaemonNotRootless = "daemon_not_rootless"  // the daemon does not report a rootless engine
+	ReasonDaemonUnreachable = "daemon_unreachable"   // the filter answered, but could not ask the daemon behind it (TRIAL-FIX-4): not "is not rootless", which is a different fact
 	ReasonDaemonAPITooOld   = "daemon_api_too_old"   // the daemon's newest Engine API is older than DockerAPIVersion (Docker 24 and older; task #1755)
 	ReasonDaemonAPITooNew   = "daemon_api_too_new"   // the daemon's oldest Engine API is newer than DockerAPIVersion (a Docker that dropped it)
 	ReasonAppsVolume        = "apps_volume"          // the volume of Cirak's parts is missing, is not the template's pin, is not a clean tree, or the template asks for an app it cannot have (VP1)

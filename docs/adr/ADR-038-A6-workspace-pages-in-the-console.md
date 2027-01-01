@@ -131,6 +131,7 @@ The closed reasons of the provider, in the words the page and Chat both use. Eac
 | `workspace_image` | The worker image is missing. The operator builds it once: `deploy/cirak-worker/README.md`. |
 | `apps_volume` | The volume with Cirak's parts is missing or is not the pinned one. The operator runs `cirak workspace apps build` and pins it once. |
 | `daemon_socket`, `daemon_not_rootless` | The container daemon is not the private one Cirak needs. The operator checks the deployment (`docs/runbooks/ADR-038-A1-docker-live-check.md`). |
+| `daemon_unreachable` | Cirak's filter answered, but could not reach the container daemon behind it (TRIAL-FIX-4: it was told "not rootless" before). The operator checks that the rootless daemon runs and that the filter's user can open its socket (the socket's group is the usual cause). |
 | `profile_missing` | The profile this template names is gone. Open **Profiles** and make it, or pick another template. |
 | `secret_expired`, `secret_missing` | A key of the profile is out of date or gone. Open the profile and set it again, then restart the workspace. |
 | `profile_untrusted` | An untrusted template may not use a profile with a key. Pick a profile without one. |

@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -177,4 +178,30 @@ func pinWhy(i FileInfo, owner uint32, perm os.FileMode, access, def ACL) string 
 func pinnedFile(fs FS, p string, owner uint32, perm os.FileMode, access ACL) bool {
 	i, err := fs.Lstat(p)
 	return err == nil && i.Mode.IsRegular() && i.Mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) == 0 && i.Mode.Perm() == perm && i.UID == owner && aclIs(i, false, access) && aclIs(i, true, nil)
+}
+
+// StateDirWhy says in a sentence what is wrong with an existing state directory, or "" when it is what CheckStateDir wants: the Bridge's, mode 0710, and exactly the access list TraverseACL(daemon),
+// no default list. It names the entry that differs and the setfacl line that mends it, where it is the access list (TRIAL-FIX-4: "exactly one access-list entry" named none of them).
+func StateDirWhy(fs FS, stateDir string, daemon, bridgeUID uint32) string {
+	i, err := fs.Lstat(stateDir)
+	if err != nil {
+		return ""
+	}
+	want := TraverseACL(daemon)
+	switch pinWhy(i, bridgeUID, 0o710, want, nil) {
+	case "":
+		return ""
+	case "type":
+		return "it is a link, not a directory, or has a setuid, setgid or sticky bit"
+	case "mode":
+		return fmt.Sprintf("its mode is %04o, wanted 0710", uint32(i.Mode.Perm()))
+	case "owner":
+		return fmt.Sprintf("it is owned by uid %d, wanted the Bridge's (%d)", i.UID, bridgeUID)
+	case "access_acl":
+		if i.ACLUnknown {
+			return "its access list could not be read"
+		}
+		return fmt.Sprintf("its access list differs: %s (mend it with: setfacl -m u:%d:x,g::--- %s)", i.Access.Diff(want), daemon, stateDir)
+	}
+	return "it has a default access list, which it must not have (mend it with: setfacl -k " + stateDir + ")"
 }

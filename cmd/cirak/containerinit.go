@@ -24,6 +24,7 @@ import (
 	"github.com/nevzatcirak/cirak/internal/config"
 	"github.com/nevzatcirak/cirak/internal/projects"
 	"github.com/nevzatcirak/cirak/internal/security"
+	"github.com/nevzatcirak/cirak/internal/workspace"
 )
 
 // DOCKER-3 (task #2488, ADR-038 A17 4.2): the first start of Cirak in a container. `cirak container-init` runs once, in a one-shot service with the config volume mounted writable, and writes:
@@ -33,7 +34,7 @@ import (
 const containerInitUsage = `usage: cirak container-init --config FILE --renew-cert
        cirak container-init --config FILE --set-apps-dir DIR
        cirak container-init --config FILE --token-file FILE --tls-cert FILE --tls-key FILE --lock-dir DIR --listen IP:PORT --public-origin https://HOST --principal NAME
-                            [--valid-for 168h] [--with-workspaces --templates FILE --state-dir DIR --artifact-dir DIR [--apps-dir DIR] --docker-host unix:///SOCKET --daemon-uid UID]
+                            [--valid-for 168h] [--with-workspaces --templates FILE --state-dir DIR --artifact-dir DIR [--apps-dir DIR] [--egress-proxy-image NAME@sha256:HEX] [--default-template NAME] --docker-host unix:///SOCKET --daemon-uid UID]
                             [--with-console --console-listen IP:PORT --console-dir DIR --console-password-dir DIR --gate-secret-file FILE [--console-email EMAIL]]
                             [--projects-dir DIR --remote-allow ORG[,ORG...]]
 
@@ -60,6 +61,8 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	stateDir := fs.String("state-dir", "", "workspace.state_dir (with --with-workspaces)")
 	artifactDir := fs.String("artifact-dir", "", "workspace.artifact_dir (with --with-workspaces)")
 	appsDir := fs.String("apps-dir", "", "workspace.apps_dir, the directory of Cirak's parts that `cirak workspace apps build` made, outside --state-dir (with --with-workspaces; empty: none)")
+	egressImage := fs.String("egress-proxy-image", "", "workspace.egress_proxy_image, the image of the egress proxy pinned by digest (name@sha256:<64 hex>; with --with-workspaces): a template whose harness calls a model cannot be served without it")
+	defaultTemplate := fs.String("default-template", "", "workspace.default_template, the template a cloned project's workspace is made from (with --with-workspaces; a name in the templates file): without it Chat's binding of a project is refused")
 	dockerHost := fs.String("docker-host", "", "workspace.docker.host, the filter's socket (with --with-workspaces)")
 	daemonUID := fs.Uint("daemon-uid", 0, "workspace.docker.daemon_uid, the uid of the Docker daemon behind the filter (with --with-workspaces; D189: yours to say, never the filter's)")
 	withConsole := fs.Bool("with-console", false, "also write the console part: the dashboard socket, the console's address, certificate, sockets, host, identity and the password sign-in directory (D188), and the gate's secret file")
@@ -143,9 +146,32 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 	if _, err := security.NewRemoteWithMaxLifetime(*origin, *principal, expires, 168*time.Hour); err != nil {
 		return fail("--public-origin, --principal: %v", err)
 	}
+	if !*withWS && (*egressImage != "" || *defaultTemplate != "") {
+		return fail("--egress-proxy-image and --default-template are part of the workspace part: give --with-workspaces too")
+	}
 	if *withWS {
 		if fi, err := os.Stat(*templates); err != nil || !fi.Mode().IsRegular() {
 			return fail("--templates: %s is not a file: make the workspaces.json of your templates first (it names the images, which only you choose)", *templates)
+		}
+		// TRIAL-FIX-4: what the Bridge would refuse at its first start is refused here, at the first step, with the same words: a template that calls a model needs the egress proxy's image, and the
+		// default template must be one of the file's
+		if *egressImage != "" && !workspace.ValidEgressProxyImage(*egressImage) {
+			return fail("--egress-proxy-image must be an image pinned by digest: name@sha256:<64 hex>")
+		}
+		tplRaw, rerr := os.ReadFile(*templates)
+		if rerr != nil || len(tplRaw) > 1<<20 {
+			return fail("--templates: %s cannot be read, or is over 1 MiB", *templates)
+		}
+		ts, perr := workspace.ParseTemplates(tplRaw)
+		if perr != nil {
+			return fail("--templates: %v", perr)
+		}
+		wsSet := workspace.Settings{Provider: "docker", EgressProxyImage: *egressImage, DefaultTemplate: *defaultTemplate}
+		if cerr := workspace.CheckEgressProxy(wsSet, ts); cerr != nil {
+			return fail("%v (container-init takes it as --egress-proxy-image)", cerr)
+		}
+		if cerr := workspace.CheckDefaultTemplate(wsSet, ts); cerr != nil {
+			return fail("--default-template: %v", cerr)
 		}
 		if *daemonUID == 0 || *daemonUID > 1<<31-1 {
 			return fail("--daemon-uid must be the uid of the Docker daemon behind the filter (above 0): the operator says it, the filter's own word is never taken")
@@ -195,6 +221,12 @@ func runContainerInit(args []string, stdout, stderr io.Writer, now time.Time) in
 			"docker": map[string]any{"host": *dockerHost, "mode": "filtered", "daemon_uid": fmt.Sprint(*daemonUID)}}
 		if *appsDir != "" {
 			ws["apps_dir"] = *appsDir
+		}
+		if *egressImage != "" {
+			ws["egress_proxy_image"] = *egressImage
+		}
+		if *defaultTemplate != "" {
+			ws["default_template"] = *defaultTemplate
 		}
 		m["workspace"] = ws
 	}

@@ -116,7 +116,11 @@ func workspaceStartupFull(env func(string) string, uid int, d workspaceDeps) (wo
 		return workspace.Settings{}, nil, errors.New("workspace.state_dir: its file system holds no POSIX access lists, which the workspace directories need (ADR-038 7.1, D103); use an ext4 or xfs directory with the acl option")
 	}
 	if err := docker.CheckStateDir(d.fs, s.StateDir, daemon, uint32(uid)); err != nil {
-		return workspace.Settings{}, nil, errors.New("workspace.state_dir: it exists but is not the Bridge's directory with mode 0710 and exactly one access-list entry, the daemon's user with --x (the setfacl line of the W7 runbook, step 2.2)")
+		why := docker.StateDirWhy(d.fs, s.StateDir, daemon, uint32(uid))
+		if why != "" {
+			why = ": " + why
+		}
+		return workspace.Settings{}, nil, errors.New("workspace.state_dir: it exists but is not the Bridge's directory with mode 0710 and exactly one access-list entry, the daemon's user with --x (the setfacl line of the W7 runbook, step 2.2)" + why)
 	}
 	// #1668 P3-1 (task #1694): the per-call check fences only what is under the state directory, so an approved root that is it, contains it or lies inside it would let host
 	// sessions see the workspace trees: refused here (stateDirOverlaps).
@@ -257,6 +261,10 @@ func daemonOf(d workspaceDeps, s workspace.Settings, bridgeUID uint32) (uint32, 
 	if s.DockerMode == workspace.DockerModeFiltered {
 		volume := s.DockerStateVolume != ""
 		daemon, _, err := docker.ResolveFilteredDaemonMode(context.Background(), d.fs, sock, bridgeUID, s.DockerDaemonUID, d.peer, volume)
+		var we *workspace.Error
+		if errors.As(err, &we) && we.Reason == workspace.ReasonDaemonUnreachable { // TRIAL-FIX-4: the filter answered and could not ask the daemon: the sentence names the socket and what to look at
+			err = fmt.Errorf("%s answered as the filter, but the filter could not ask the daemon behind it (its /info): %w; is the rootless daemon running, and can the filter's user open the daemon's socket (the socket's group is the usual cause: look at the filter's log)", s.DockerHost, err)
+		}
 		if err == nil && volume {
 			daemon = docker.VolumeDaemonUID // DOCKER-1b: the daemon is root's; the plane's lists name a uid that is nobody's
 		}

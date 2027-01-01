@@ -55,6 +55,7 @@ func newFI(t *testing.T) *fi {
 	// (answered from a state file). The world's answers are files named state.* in the bin directory.
 	fake("sudo", `[ "$1" = test ] || echo "sudo $*" >> "`+f.log+`"
 [ -f "`+f.bin+`/state.fail" ] && case "$*" in *"$(cat "`+f.bin+`/state.fail")"*) echo "(failed on purpose)" >&2; exit 1;; esac # TRIAL-FIX-1: a test names a command that fails (a part of its argv)
+[ "$1" = -u ] && echo "sudo-cwd $(pwd)" >> "`+f.log+`" # TRIAL-FIX-4: where a command for the daemon's user starts
 case "$1" in
 test) if [ "$2" = -e ]; then grep -qx "$3" "`+f.bin+`/state.exists" 2>/dev/null && exit 0; exit 1; fi; [ "$2" = -S ] && [ -f "`+f.bin+`/state.daemon" ] && exit 0; exit 1;;
 install)
@@ -148,7 +149,7 @@ func (f *fi) run(stdin string, args ...string) (int, string) {
 
 func (f *fi) calls() string { b, _ := os.ReadFile(f.log); return string(b) }
 
-const goodArgs = "--image ghcr.io/example/cirak@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef --workspace-image ghcr.io/example/ws@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210 --orgs nevzatcirak --name owner"
+const goodArgs = "--image ghcr.io/example/cirak@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef --workspace-image ghcr.io/example/ws@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210 --egress-proxy-image ghcr.io/example/proxy@sha256:abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd --orgs nevzatcirak --name owner"
 
 func args(extra ...string) []string { return append(strings.Fields(goodArgs), extra...) }
 

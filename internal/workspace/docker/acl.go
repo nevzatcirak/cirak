@@ -3,7 +3,9 @@ package docker
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"sort"
+	"strings"
 )
 
 // W7-ACL (task #1659, D103, ADR-038 7.1): the workspace plane is reached through named POSIX access-list entries, not through a group of the Bridge's user. The Bridge reads the list of
@@ -174,4 +176,70 @@ func aclIs(i FileInfo, def bool, want ACL) bool {
 		return len(got) == 0
 	}
 	return got.Equal(want)
+}
+
+// entryName and permWord write an entry the way getfacl does: user::, user:1002:, group::, mask::, other:: and rwx with a dash for what is not there.
+func entryName(e ACLEntry) string {
+	switch e.Tag {
+	case ACLUserObj:
+		return "user::"
+	case ACLUser:
+		return fmt.Sprintf("user:%d:", e.ID)
+	case ACLGroupObj:
+		return "group::"
+	case ACLGroup:
+		return fmt.Sprintf("group:%d:", e.ID)
+	case ACLMask:
+		return "mask::"
+	}
+	return "other::"
+}
+
+func permWord(p uint16) string {
+	b := []byte("---")
+	if p&PermR != 0 {
+		b[0] = 'r'
+	}
+	if p&PermW != 0 {
+		b[1] = 'w'
+	}
+	if p&PermX != 0 {
+		b[2] = 'x'
+	}
+	return string(b)
+}
+
+// Diff says in words how a differs from want: an entry that has another permission ("group:: is --x, wanted ---"), one that is missing and one that is there and must not be. "" when they are equal.
+// It is for the person who reads a refusal: the refusal of an access list that is not exactly the expected one never said which entry it was (TRIAL-FIX-4).
+func (a ACL) Diff(want ACL) string {
+	if a.Equal(want) {
+		return ""
+	}
+	have := map[string]uint16{}
+	seen := map[string]int{}
+	for _, e := range a {
+		have[entryName(e)] = e.Perm
+		seen[entryName(e)]++
+	}
+	var out []string
+	wanted := map[string]bool{}
+	for _, e := range want.sorted() {
+		n := entryName(e)
+		wanted[n] = true
+		switch p, ok := have[n]; {
+		case !ok:
+			out = append(out, fmt.Sprintf("%s is missing (wanted %s)", n, permWord(e.Perm)))
+		case p != e.Perm:
+			out = append(out, fmt.Sprintf("%s is %s, wanted %s", n, permWord(p), permWord(e.Perm)))
+		}
+	}
+	for _, e := range a.sorted() {
+		if n := entryName(e); !wanted[n] {
+			out = append(out, fmt.Sprintf("%s is there (%s) and must not be", n, permWord(e.Perm)))
+		} else if seen[n] > 1 {
+			out = append(out, n+" is there more than once")
+			seen[n] = 1
+		}
+	}
+	return strings.Join(out, "; ")
 }

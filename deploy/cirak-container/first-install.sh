@@ -9,6 +9,7 @@
 # that is built from source says no release: `--parts-release v...` names the release whose parts are fetched then (a person's trial; the parts of another release than the image's are the person's word).
 #
 #   sh is not enough, bash is: bash first-install.sh --image NAME@sha256:... --workspace-image NAME@sha256:... --orgs ORG[,ORG] --name NAME [--dry-run] [--yes]
+#   (and --egress-proxy-image NAME@sha256:...: the egress proxy's image, which every workspace needs: the repository's deploy/cirak-egress-proxy, built and pushed by you)
 #   bash first-install.sh undo
 #   --add-docker-apt-source    (only when apt has no package docker-ce-rootless-extras: adds Docker's official apt source, the key and one file, as docs.docker.com describes; `undo` removes them)
 #   bash first-install.sh upgrade --image NEWNAME@sha256:...      (a new Bridge image: its parts are built for ITS release, the template, .env and the configuration follow, the stack is started again)
@@ -29,7 +30,7 @@ DUSER=cirakws
 INSECURE="" # --insecure-registry HOST:PORT: a registry of the person's own that the rootless daemon may reach over plain http (a trial's, on the runner)
 PARTSREL="" # --parts-release: the release whose parts are fetched when the image says no release of its own (a trial's image is built from source)
 APPS="" # the parts' directory; empty is ${DATA}-parts/apps, set after the arguments
-IMAGE="" WSIMAGE="" ORGS="" NAME="" DRY=0 YES=0 CMD=run
+IMAGE="" WSIMAGE="" EGRESS="" ORGS="" NAME="" DRY=0 YES=0 CMD=run
 ADDSRC=0 # --add-docker-apt-source (TRIAL-FIX-2, #3073)
 # FIX-3074 (P3-6): the apt directory, the directory of the distribution's own rootless tools, the directories the tools are trusted from, the owner they must have, the codename and the os-release file are
 # the hooks of a TEST: they are read only when CIRAK_FIRST_INSTALL_TEST=1 (a person never sets it), so a stray variable cannot point a sudo write somewhere else.
@@ -38,6 +39,7 @@ CONTRIB=/usr/share/docker.io/contrib
 TOOLDIRS="/usr/bin /usr/local/bin /usr/sbin /usr/local/sbin"
 TOOLOWNER=0
 OSRELEASE=/etc/os-release
+ENVFILE=/etc/environment
 FORCED_CODENAME=""
 TOOLROOT="" # the directory above which the directories of a tool are not looked at (a test's temporary directory); empty: every directory up to / is looked at
 OSID=""
@@ -51,6 +53,7 @@ if [ "${CIRAK_FIRST_INSTALL_TEST:-}" = 1 ]; then
 	TOOLDIRS="${CIRAK_FIRST_INSTALL_TOOLDIRS:-$TOOLDIRS}"
 	TOOLOWNER="${CIRAK_FIRST_INSTALL_TOOLOWNER:-$TOOLOWNER}"
 	OSRELEASE="${CIRAK_FIRST_INSTALL_OSRELEASE:-$OSRELEASE}"
+	ENVFILE="${CIRAK_FIRST_INSTALL_ENVFILE:-$ENVFILE}"
 	FORCED_CODENAME="${CIRAK_FIRST_INSTALL_CODENAME:-}"
 fi
 
@@ -68,6 +71,7 @@ while [ $# -gt 0 ]; do
 	--add-docker-apt-source) ADDSRC=1 ;;
 	--image) IMAGE="$2"; shift ;;
 	--workspace-image) WSIMAGE="$2"; shift ;;
+	--egress-proxy-image) EGRESS="$2"; shift ;;
 	--orgs) ORGS="$2"; shift ;;
 	--name) NAME="$2"; shift ;;
 	--daemon-user) DUSER="$2"; shift ;;
@@ -382,8 +386,10 @@ if [ "$CMD" = upgrade ]; then
 fi
 
 # ---- the values and the checks, before anything is changed
-[ -n "$IMAGE" ] && [ -n "$WSIMAGE" ] && [ -n "$ORGS" ] && [ -n "$NAME" ] || die "give --image, --workspace-image, --orgs and --name (see the top of this script)"
+[ -n "$IMAGE" ] && [ -n "$WSIMAGE" ] && [ -n "$ORGS" ] && [ -n "$NAME" ] || die "give --image, --workspace-image, --egress-proxy-image, --orgs and --name (see the top of this script)"
+[ -n "$EGRESS" ] || die "give --egress-proxy-image NAME@sha256:<64 hex>: every workspace reaches its model's API only through an egress proxy (it allows api.anthropic.com and platform.claude.com and nothing else), and Cirak does not start a workspace without one. The image is the repository's own deploy/cirak-egress-proxy: build it once (docker build -f deploy/cirak-egress-proxy/Containerfile --build-arg GO_IMAGE=<golang image>@sha256:<64 hex> -t cirak-egress-proxy .), push it to a registry and name it by the digest the push prints (docs/runbooks/ADR-038-W7-live-check.md, section 2.1b)"
 valid "$image_re" "$IMAGE" || die "--image must be pinned by digest: NAME@sha256:<64 hex>, the name of lower-case letters, digits and . _ : / - (it starts with a letter or digit)"
+valid "$image_re" "$EGRESS" || die "--egress-proxy-image must be pinned by digest: NAME@sha256:<64 hex>, the name of lower-case letters, digits and . _ : / - (it starts with a letter or digit)"
 valid "$image_re" "$WSIMAGE" || die "--workspace-image must be pinned by digest: NAME@sha256:<64 hex>, the name of lower-case letters, digits and . _ : / - (it starts with a letter or digit)"
 valid '^[a-z0-9][a-z0-9-]*(,[a-z0-9][a-z0-9-]*)*$' "$ORGS" || die "--orgs must be lower-case GitHub names, comma separated"
 valid '^[A-Za-z0-9][A-Za-z0-9-]{0,38}$' "$NAME" || die "--name must be letters, digits and hyphens (at most 39)"
@@ -524,6 +530,15 @@ check_extras_version() { # check_extras_version <before|after>: docker-ce is the
 	echo "first-install: docker-ce $DOCKER_VER is installed on this host, and apt has no docker-ce-rootless-extras in that version (the newest it has is ${cand:-not known}): the rootless extras must be the version of the Docker that is there, and this script does not replace that Docker. Bring Docker up to date by hand (read what apt would do first: sudo apt-get install --dry-run docker-ce docker-ce-cli containerd.io), then run this again. $where" >&2
 	exit 1
 }
+# TRIAL-FIX-4 (#3106): /etc/environment is read by PAM for EVERY user, the daemon's too. GitHub's runner image puts its own XDG_RUNTIME_DIR and XDG_CONFIG_HOME there, so the daemon's user would look for its
+# files in another user's home. The script does not edit that file: it says which lines, before it changes anything.
+if [ -r "$ENVFILE" ]; then
+	xdglines=""
+	while IFS= read -r line || [ -n "$line" ]; do
+		if [[ $line =~ ^[[:space:]]*(export[[:space:]]+)?(XDG_(RUNTIME_DIR|CONFIG_HOME|DATA_HOME|STATE_HOME|CACHE_HOME))= ]]; then xdglines="$xdglines ${BASH_REMATCH[2]}"; fi
+	done < "$ENVFILE"
+	[ -z "$xdglines" ] || stop_nochange "$ENVFILE sets$xdglines for EVERY user (GitHub's runner image does; PAM reads that file for $DUSER too), so the rootless daemon's user would look for its files in another user's home. Remove those lines from $ENVFILE (sudo sed -i -E '/^(export )?XDG_(RUNTIME_DIR|CONFIG_HOME|DATA_HOME|STATE_HOME|CACHE_HOME)=/d' $ENVFILE), log in again or start a new session, and run this again."
+fi
 NEED_SRC=0
 if [ "$NEED_PKG" = 1 ]; then
 	NOCAND=""
@@ -658,7 +673,9 @@ if [ "$DRY" = 1 ]; then say "Nothing was changed (dry run)."; exit 0; fi
 ask || { say "Nothing was changed."; exit 1; }
 
 # ---- do it
-as_user() { sudo -u "$DUSER" env "XDG_RUNTIME_DIR=/run/user/$DUID" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$DUID/bus" "$@"; }
+# TRIAL-FIX-4 (#3106): the daemon's user starts from NOTHING of the caller's: a sudo that keeps the environment would hand on XDG_CONFIG_HOME, HOME or DOCKER_CONFIG and the daemon's files would go to the caller's
+# home (seen: `mkdir: cannot create directory '/home/runner'`). So it is `env -i` with the user's own values, from `/`.
+as_user() { (cd / && sudo -u "$DUSER" env -i "HOME=$DHOME" "USER=$DUSER" "LOGNAME=$DUSER" "SHELL=/bin/bash" "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" "XDG_RUNTIME_DIR=/run/user/$DUID" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$DUID/bus" "$@"); }
 tmp="$(mktemp -d)"
 trap 'finish $?' EXIT
 
@@ -751,29 +768,36 @@ fi
 sudo systemd-tmpfiles --create "$TMPFILES"
 STEP="the rootless daemon (dockerd-rootless-setuptool.sh install)"
 if [ "$NEED_DAEMON" = 1 ]; then
-	if [ "$TOOLS_THERE" = 1 ]; then as_user "$TOOLPATH" "$SETUPTOOL" install; else as_user dockerd-rootless-setuptool.sh install; fi
+	rc=0
+	if [ "$TOOLS_THERE" = 1 ]; then as_user "$TOOLPATH" "$SETUPTOOL" install || rc=$?; else as_user dockerd-rootless-setuptool.sh install || rc=$?; fi
+	if [ "$rc" != 0 ]; then # the last lines of what the daemon's user's services said, and the two files its user namespace needs, without any line that looks like a secret
+		echo "first-install: the rootless tool failed (status $rc); the last lines of $DUSER's journal:" >&2
+		sudo journalctl --no-pager -n 40 "_UID=$DUID" 2>&1 | grep -viE 'token|passw|secret|authorization|bearer|credential|key=' | tail -n 20 >&2 || true
+		grep "^$DUSER:" /etc/subuid /etc/subgid >&2 || echo "first-install: $DUSER has no line in /etc/subuid or /etc/subgid: the rootless daemon needs both" >&2
+		(exit "$rc")
+	fi
 	STEP="the rootless daemon's configuration and its start"
 	if [ -n "$INSECURE" ]; then
-		printf '{"hosts":["unix://%s/docker.sock"],"insecure-registries":["%s"]}\n' "$SOCKDIR" "$INSECURE" > "$tmp/daemon.json"
+		printf '{"group":"root","hosts":["unix://%s/docker.sock"],"insecure-registries":["%s"]}\n' "$SOCKDIR" "$INSECURE" > "$tmp/daemon.json"
 	else
-		printf '{"hosts":["unix://%s/docker.sock"]}\n' "$SOCKDIR" > "$tmp/daemon.json"
+		printf '{"group":"root","hosts":["unix://%s/docker.sock"]}\n' "$SOCKDIR" > "$tmp/daemon.json"
 	fi
 	if [ "$HAVE_DJ" = 1 ]; then sudo cp -n -p "$DAEMONJSON" "$DAEMONJSON.first-install.bak"; fi # the file the plan said it replaces is kept, before it is replaced
 	sudo install -D -o "$DUID" -g "$DGID" -m 0644 "$tmp/daemon.json" "$DHOME/.config/docker/daemon.json"
 	as_user systemctl --user restart docker
 	n="$WAITS"
 	while [ "$n" -gt 0 ] && ! sudo test -S "$SOCKDIR/docker.sock"; do sleep 1; n=$((n - 1)); done
-	if [ "$WAITS" != 0 ]; then sudo test -S "$SOCKDIR/docker.sock" || die "the rootless daemon's socket did not appear in $SOCKDIR (look at: sudo -u $DUSER journalctl --user -u docker)"; fi
+	if [ "$WAITS" != 0 ]; then sudo test -S "$SOCKDIR/docker.sock" || { sudo ls -lan "$SOCKDIR" >&2 || true; die "the rootless daemon's socket did not appear in $SOCKDIR (look at: sudo -u $DUSER journalctl --user -u docker)"; }; fi
 fi
 STEP="the state tree $DATA"
 if [ "$NEED_TREE" = 1 ]; then
 	sudo install -d -o 65532 -g 65532 -m 0710 "$DATA"
 	record "tree $DATA"
 fi
-sudo setfacl -m "u:$DUID:x" "$DATA"
+sudo setfacl -m "u:$DUID:x,g::---" "$DATA" # the group has nothing: the Bridge accepts exactly this list (user, the daemon's --x, group ---, mask --x, other ---); install -m 0710 alone leaves group::--x
 STEP="the templates file $DIR/workspaces.json"
 if [ "$NEED_TPL" = 1 ]; then
-	printf '{"formatVersion":2,"templates":{"default":{"version":1,"image":"%s","harnesses":["opencode"],"limits":{"cpus":1,"memory_mib":2048,"pids":512,"disk_gib":5},"egress":[],"apps":{"agent":true,"volume":"%s"}}}}\n' "$WSIMAGE" "$PIN" > "$tmp/workspaces.json"
+	printf '{"formatVersion":2,"templates":{"default":{"version":1,"image":"%s","harnesses":["claudecode"],"limits":{"cpus":1,"memory_mib":2048,"pids":512,"disk_gib":5},"egress":[],"apps":{"agent":true,"volume":"%s"}}}}\n' "$WSIMAGE" "$PIN" > "$tmp/workspaces.json"
 	sudo install -o 65532 -g 65532 -m 0600 "$tmp/workspaces.json" "$DIR/workspaces.json"
 	record "file $DIR/workspaces.json"
 fi
@@ -781,10 +805,10 @@ STEP="the file $DIR/.env"
 if [ "$NEED_ENV" = 1 ]; then
 	# the values reach awk through the environment (ENVIRON), never through its program text, and awk does not interpret what it reads from there
 	FI_CIRAK_IMAGE="$IMAGE" FI_CIRAK_PRINCIPAL="$NAME" FI_CIRAK_REMOTE_ALLOW="$ORGS" FI_CIRAK_DATA="$DATA" FI_CIRAK_WS_SOCKET_DIR="$SOCKDIR" FI_CIRAK_WS_SOCKET_GID="$DGID" \
-		FI_CIRAK_WORKSPACES_FILE="$DIR/workspaces.json" FI_CIRAK_DAEMON_UID="$DUID" FI_CIRAK_APPS="$APPS" awk '
+		FI_CIRAK_WORKSPACES_FILE="$DIR/workspaces.json" FI_CIRAK_DAEMON_UID="$DUID" FI_CIRAK_APPS="$APPS" FI_CIRAK_EGRESS_PROXY_IMAGE="$EGRESS" awk '
 		BEGIN {
 			n = split("CIRAK_IMAGE CIRAK_PRINCIPAL CIRAK_REMOTE_ALLOW CIRAK_DATA CIRAK_WS_SOCKET_DIR CIRAK_WS_SOCKET_GID", set, " ")
-			m = split("CIRAK_WORKSPACES_FILE CIRAK_DAEMON_UID CIRAK_APPS", unc, " ")
+			m = split("CIRAK_WORKSPACES_FILE CIRAK_DAEMON_UID CIRAK_APPS CIRAK_EGRESS_PROXY_IMAGE", unc, " ")
 		}
 		{
 			out = $0

@@ -696,6 +696,7 @@ func (f *Filter) Handler(upstream string) http.Handler {
 // answerIdentity tells the Bridge that this is a filter and what is behind it: the daemon's SecurityOptions (rootless or not) from GET /info, and the owner of the daemon's socket.
 func (f *Filter) answerIdentity(w http.ResponseWriter, r *http.Request, tr http.RoundTripper, upstream string) {
 	id := FilterIdentity{Filter: true, V: 1, VolumeMode: f.vol != nil}
+	id.Unreachable = true // until /info was asked and read: "could not ask" is not "is not rootless" (TRIAL-FIX-4)
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "http://daemon/info", nil)
 	if err == nil {
 		if resp, rerr := tr.RoundTrip(req); rerr == nil {
@@ -703,6 +704,7 @@ func (f *Filter) answerIdentity(w http.ResponseWriter, r *http.Request, tr http.
 				SecurityOptions []string `json:"SecurityOptions"`
 			}
 			if resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, filterBodyMax)).Decode(&info) == nil {
+				id.Unreachable = false
 				for _, o := range info.SecurityOptions {
 					id.Rootless = id.Rootless || o == "name=rootless"
 				}
