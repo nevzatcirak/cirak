@@ -511,8 +511,11 @@ func canonicalBody(wt writeTarget, raw []byte) (body []byte, project string, ok 
 		return removeBody(wt.agent), "", decodeRemoveConfirm(raw, wt.agent) // the agent's name, typed by the person, checked again by the Bridge
 	}
 	if wt.template == tmplArchivedPolicy {
-		days, ok := decodeKeepDays(raw)
-		return []byte(`{"keep_days":` + strconv.Itoa(days) + `}`), "", ok
+		days, also, ok := decodeKeepDays(raw)
+		if also == 0 { // the older body: agents alone
+			return []byte(`{"keep_days":` + strconv.Itoa(days) + `}`), "", ok
+		}
+		return []byte(`{"keep_days":` + strconv.Itoa(days) + `,"also":` + strconv.Itoa(also) + `}`), "", ok
 	}
 	if wt.template == tmplArchivedDelete {
 		return removeBody(wt.name), "", decodeRemoveConfirm(raw, wt.name) // the archive's id, typed by the person, checked again by the Bridge
@@ -1061,19 +1064,27 @@ func publishAction(wt writeTarget, canonical []byte) string {
 // consoleAgentName is an agent's name (ADR-022 A2 2.1): the only names tmplWorkspaceArchiveAgent matches.
 var consoleAgentName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,15}$`)
 
-// decodeKeepDays reads exactly {"keep_days":N} with N one of 0, 90 and 365 (the choices of "Delete by itself"): any other field, number, text or a second document is refused.
-func decodeKeepDays(raw []byte) (int, bool) {
+// decodeKeepDays reads exactly {"keep_days":N} or {"keep_days":N,"also":M} with N one of 0, 90 and 365 (the choices of "Delete by itself") and M one of 0 to 3 (which kinds besides agents it covers:
+// 1 workspaces, 2 projects; absent is 0): any other field, number, text or a second document is refused.
+func decodeKeepDays(raw []byte) (days, also int, ok bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var v struct {
 		KeepDays *int `json:"keep_days"`
+		Also     *int `json:"also"`
 	}
 	if err := dec.Decode(&v); err != nil || v.KeepDays == nil || dec.More() {
-		return 0, false
+		return 0, 0, false
+	}
+	if v.Also != nil {
+		if *v.Also < 0 || *v.Also > 3 {
+			return 0, 0, false
+		}
+		also = *v.Also
 	}
 	switch *v.KeepDays {
 	case 0, 90, 365:
-		return *v.KeepDays, true
+		return *v.KeepDays, also, true
 	}
-	return 0, false
+	return 0, 0, false
 }

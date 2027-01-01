@@ -61,7 +61,7 @@ func (d *dash) projectRemovePage(w http.ResponseWriter, r *http.Request, name st
 			}
 			rw := removeWS{Name: ws.Name, Agents: clampInt(len(ws.Agents), 0, 1<<20)}
 			if pageWorkspaceID.MatchString(ws.ID) {
-				rw.Href = workspacesPrefix + ws.ID
+				rw.Href = workspacesPrefix + ws.ID + "?from=remove"
 			}
 			v.Workspaces = append(v.Workspaces, rw)
 		}
@@ -109,11 +109,12 @@ var removeTemplate = template.Must(template.New("remove").Funcs(langFuncs).Parse
 {{end}}{{else if not .FormOn}}<p class="label" id="pr-off">{{t .Lang "remove.off"}}</p>
 {{else}}<form id="pr-form" data-project="{{.Name}}" action="/projects/{{.Name}}/remove" method="post" class="pform">
 <fieldset>
-<p><button class="btn btn--primary" type="submit" id="pr-go" hidden>{{t .Lang "remove.go" .Name}}</button> <a class="btn" href="/projects/{{.Name}}">{{t .Lang "remove.cancel"}}</a></p>
+<p><button class="btn btn--primary" type="submit" id="pr-go" hidden>{{t .Lang "remove.go" .Name}}</button> <a class="btn" id="pr-cancel" href="/projects/{{.Name}}">{{t .Lang "remove.cancel"}}</a></p>
 </fieldset>
 </form>
 <noscript><p class="label">{{t .Lang "remove.noscript"}}</p></noscript>
 {{end}}<p class="label" id="pr-result" role="status" aria-live="polite" lang="en"></p>
+<p><a id="pr-arch" href="/archived" hidden>{{t .Lang "remove.inarch"}}</a></p>
 <p><a class="btn" id="pr-back" href="/projects" hidden>{{t .Lang "remove.back"}}</a></p>
 {{end}}</section>
 </main>

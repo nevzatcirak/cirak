@@ -38,8 +38,10 @@ func Delete(artifactDir, id string) error {
 	if err != nil {
 		return ErrDeleteUnverified
 	}
-	if err := RemoveArchive(artifactDir, workspace.ID(a.Workspace), a.ID); err != nil {
-		return ErrDeleteFailed
+	if a.Kind == KindAgent { // the other kinds have no entry: the folder is all there is
+		if err := RemoveArchive(artifactDir, workspace.ID(a.Workspace), a.ID); err != nil {
+			return ErrDeleteFailed
+		}
 	}
 	dir := a.Dir(artifactDir)
 	for _, f := range d.list {

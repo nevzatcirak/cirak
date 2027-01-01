@@ -18,7 +18,8 @@ const cfg = JSON.parse(process.argv[3]);
 const calls = [];
 function el(id, attrs) { return { id, attrs: attrs || {}, disabled: false, hidden: true, textContent: '', handlers: {},
   getAttribute(n) { return Object.prototype.hasOwnProperty.call(this.attrs, n) ? this.attrs[n] : null; }, addEventListener(e, f) { this.handlers[e] = f; } }; }
-const els = { 'pr-form': el('pr-form', { 'data-project': cfg.project === undefined ? 'api' : cfg.project }), 'pr-result': el('pr-result'), 'pr-go': el('pr-go'), 'pr-back': el('pr-back') };
+const els = { 'pr-form': el('pr-form', { 'data-project': cfg.project === undefined ? 'api' : cfg.project }), 'pr-result': el('pr-result'), 'pr-go': el('pr-go'), 'pr-back': el('pr-back'), 'pr-cancel': el('pr-cancel'), 'pr-arch': el('pr-arch') };
+els['pr-cancel'].hidden = false; // the Cancel link is on the page from the start
 const document = { getElementById(id) { return els[id] || null; } };
 function fetch(url, opts) {
   calls.push({ url, opts });
@@ -32,7 +33,7 @@ new Function('document', 'fetch', src)(document, fetch);
   const handled = !!f.handlers.submit;
   if (handled) { f.handlers.submit({ preventDefault() {} }); if (cfg.twice) { f.handlers.submit({ preventDefault() {} }); } }
   await new Promise(r => setTimeout(r, 30));
-  console.log(JSON.stringify({ calls, handled, shown: !els['pr-go'].hidden, back: !els['pr-back'].hidden, out: els['pr-result'].textContent, disabled: els['pr-go'].disabled }));
+  console.log(JSON.stringify({ calls, handled, shown: !els['pr-go'].hidden, back: !els['pr-back'].hidden, arch: !els['pr-arch'].hidden, cancelGone: els['pr-cancel'].hidden, out: els['pr-result'].textContent, disabled: els['pr-go'].disabled }));
 })();
 `
 
@@ -44,8 +45,8 @@ type rmRun struct {
 			Headers                             map[string]string
 		}
 	}
-	Handled, Shown, Back, Disabled bool
-	Out                            string
+	Handled, Shown, Back, Arch, Disabled, CancelGone bool
+	Out                                              string
 }
 
 func runRmScript(t *testing.T, cfg map[string]any) rmRun {
@@ -83,13 +84,13 @@ func TestTheRemoveFormSendsOneEmptyObjectAndSaysWhatStays(t *testing.T) {
 		len(c.Opts.Headers) != 2 || c.Opts.Headers["X-Cirak-Console-Action"] != "1" || c.Opts.Headers["Content-Type"] != "application/json" {
 		t.Errorf("the request: %+v", c)
 	}
-	if !strings.Contains(r.Out, "off the list") || !strings.Contains(r.Out, "archived (20261230T120000Z)") || !strings.Contains(r.Out, "could not be removed and stays") {
+	if !strings.Contains(r.Out, "off the list") || strings.Contains(r.Out, "20261230T120000Z") || !r.Arch || !strings.Contains(r.Out, "could not be removed and stays") {
 		t.Errorf("out: %q", r.Out)
 	}
-	if r = runRmScript(t, map[string]any{"response": map[string]any{"status": 200, "body": `{"removed":true,"archive":"<b>x</b>","clone_kept":"<b>x</b>"}`}}); strings.Contains(r.Out, "stays") || strings.Contains(r.Out, "<b>") || strings.Contains(r.Out, "archived") {
+	if r = runRmScript(t, map[string]any{"response": map[string]any{"status": 200, "body": `{"removed":true,"archive":"<b>x</b>","clone_kept":"<b>x</b>"}`}}); strings.Contains(r.Out, "stays") || strings.Contains(r.Out, "<b>") || strings.Contains(r.Out, "archived") || r.Arch {
 		t.Errorf("an unknown word or stamp is said: %q", r.Out)
 	}
-	if r = runRmScript(t, map[string]any{"response": map[string]any{"status": 200, "body": `{"removed":true}`}}); strings.Contains(r.Out, "stays") || !strings.Contains(r.Out, "off the list") {
+	if r = runRmScript(t, map[string]any{"response": map[string]any{"status": 200, "body": `{"removed":true}`}}); r.Arch || strings.Contains(r.Out, "stays") || !strings.Contains(r.Out, "off the list") {
 		t.Errorf("no word: %q", r.Out)
 	}
 }
@@ -139,5 +140,18 @@ func TestAtMostTwentyNamesAreSaidAndASecondClickWhileBusySendsNothing(t *testing
 	}
 	if r = runRmScript(t, map[string]any{"twice": true}); len(r.Calls) != 1 {
 		t.Errorf("a second click sent %d requests", len(r.Calls))
+	}
+}
+
+// LIVE-EYES-31 item 2 (#3040): once the project is off the list, "Cancel" leads to a page that is gone: it goes with the button "Remove"; after a refusal it stays.
+func TestTheCancelLinkGoesWhenTheProjectIsRemovedAndStaysWhenItIsNot(t *testing.T) {
+	if r := runRmScript(t, map[string]any{}); !r.CancelGone || !r.Back {
+		t.Errorf("removed: cancel gone %v, way back shown %v", r.CancelGone, r.Back)
+	}
+	if r := runRmScript(t, map[string]any{"response": map[string]any{"status": 409, "body": `{"reason":"workspaces_exist"}`}}); r.CancelGone {
+		t.Error("a refusal took the Cancel link away")
+	}
+	if r := runRmScript(t, map[string]any{"response": map[string]any{"network": true}}); r.CancelGone {
+		t.Error("an unanswered request took the Cancel link away")
 	}
 }

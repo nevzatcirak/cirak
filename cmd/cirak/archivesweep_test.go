@@ -56,3 +56,39 @@ func TestTheHomeNoticeComesOnlyInTheWeekBeforeAnExportIsDue(t *testing.T) {
 	}
 	startArchiveSweep(env, true, time.Now)()
 }
+
+// ARCHIVES-ALL (#3051): the notice counts a workspace or a project copy only once the person chose that kind, and then says "archives".
+func TestTheHomeNoticeCountsAWorkspaceExportOnlyAfterThePersonChoseWorkspaces(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.Chmod(dir, 0o755)
+	at := time.Date(2026, 12, 13, 10, 20, 30, 0, time.UTC)
+	if _, err := wslife.Export(t.Context(), dir, workspace.ID("ws_bbcdefghijklmnopqrstuvwxyz"), oneItem{[]string{"a.bundle"}, []string{"B"}}, 1<<20, at); err != nil {
+		t.Fatal(err)
+	}
+	env := func(k string) string {
+		if k == "CIRAK_WORKSPACE_ARTIFACT_DIR" {
+			return dir
+		}
+		return ""
+	}
+	f := archiveNotice(env, func() time.Time { return at.Add(83 * 24 * time.Hour) })
+	if err := archives.WritePolicyAlso(dir, 90, 0); err != nil {
+		t.Fatal(err)
+	}
+	if n := f(); len(n) != 0 {
+		t.Fatalf("workspaces not chosen: %+v", n)
+	}
+	if err := archives.WritePolicyAlso(dir, 90, archives.AlsoProjects); err != nil {
+		t.Fatal(err)
+	}
+	if n := f(); len(n) != 0 {
+		t.Fatalf("only projects chosen: %+v", n)
+	}
+	if err := archives.WritePolicyAlso(dir, 90, archives.AlsoWorkspaces); err != nil {
+		t.Fatal(err)
+	}
+	n := f()
+	if len(n) != 1 || n[0].Label != "Archives" || !strings.Contains(n[0].Text, "1 archive is deleted within a week") {
+		t.Fatalf("workspaces chosen: %+v", n)
+	}
+}

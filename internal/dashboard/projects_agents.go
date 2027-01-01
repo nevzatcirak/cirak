@@ -324,10 +324,33 @@ func cleanJobTitle(t string) string {
 		}
 		return r
 	}, t)), " ")
+	out = plainMarks(out)
 	if r := []rune(out); len(r) > maxJobTitle {
 		out = strings.TrimSpace(string(r[:maxJobTitle]))
 	}
 	return out
+}
+
+var (
+	mdLink    = regexp.MustCompile(`\[([^\[\]]*)\]\([^()\s]*\)`)
+	mdLead    = regexp.MustCompile(`^(?:#{1,6}\s+|>\s*|[-*+]\s+|\d{1,3}[.)]\s+)+`)
+	mdPairs   = regexp.MustCompile("\\*\\*|__|~~|```|``|`")
+	mdEmph    = regexp.MustCompile(`(^|[\s(])([*_])([^*_\s](?:[^*_]*[^*_\s])?)[*_]($|[\s).,;:!?])`)
+	mdLoneRun = regexp.MustCompile(`^[\s*_~` + "`" + `#>-]+$`)
+)
+
+// plainMarks takes the Markdown marks off a title Chat gave (LIVE-EYES-31 item 6, #3040): links keep their words, a heading, quote, bullet or number at the start goes, paired marks (`**`, `__`, `~~`, backticks) go, and
+// `*x*` or `_x_` at the edges of a word goes; a star or underscore inside a word or a sum (my_file, 5*3) stays. A title that is nothing but marks is "".
+func plainMarks(s string) string {
+	s = mdLink.ReplaceAllString(s, "$1")
+	s = mdLead.ReplaceAllString(s, "")
+	s = mdPairs.ReplaceAllString(s, "")
+	s = mdEmph.ReplaceAllString(s, "$1$3$4")
+	s = mdEmph.ReplaceAllString(s, "$1$3$4") // two emphasised words next to each other
+	if mdLoneRun.MatchString(s) {
+		return ""
+	}
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // runningFirst puts the agents that work before the quiet ones, each group in the order given (CONSOLE-S3b).

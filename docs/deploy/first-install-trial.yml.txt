@@ -149,15 +149,23 @@ jobs:
           printf '%s\n' "curl the four files" "bash first-install.sh --image ... --workspace-image ... --orgs ... --name ..." >> "$TRIAL/hand-install"
           org="${PROJECT_REMOTE%%/*}"
           cd "$TRIAL/way"
-          bash first-install.sh --yes --dir "$TRIAL/way" --image "$CIRAK_IMAGE_ONE" --workspace-image "$WORKER_IMAGE" --insecure-registry "$TRIAL_REGISTRY" --parts-release "$PARTS_RELEASE" --orgs "$org" --name owner 2>&1 | tee "$TRIAL/install.log"
+          # TRIAL-FIX-1 (#3042): a pipe to tee has the exit code of tee; with pipefail (in this subshell only) it is the script's own. A stopped script BLOCKS the stage at once, with the script's own last
+          # line (it says the step and what is made), not after two minutes of waiting for a stack that was never started.
+          if ! ( set -o pipefail; bash first-install.sh --yes --dir "$TRIAL/way" --image "$CIRAK_IMAGE_ONE" --workspace-image "$WORKER_IMAGE" --insecure-registry "$TRIAL_REGISTRY" --parts-release "$PARTS_RELEASE" --orgs "$org" --name owner 2>&1 | tee "$TRIAL/install.log" ); then
+            echo "3 install: BLOCKED: the script stopped: $(tail -n 1 "$TRIAL/install.log" | head -c 600)" >> "$TRIAL/stages"; exit 0
+          fi
           c() { docker compose -f compose.filtered.yaml -f compose.workspaces.yaml "$@"; }
+          # the container's id is asked with the compose error KEPT in a file (said once, below), never printed by each of sixty rounds
+          h=""
           for i in $(seq 1 60); do
-            h="$(docker inspect --format '{{.State.Health.Status}}' "$(c ps -q cirak)" 2>/dev/null || true)"
+            cid="$(c ps -q cirak 2>"$TRIAL/ps.err" || true)"
+            if [ -n "$cid" ]; then h="$(docker inspect --format '{{.State.Health.Status}}' "$cid" 2>/dev/null || true)"; fi
             [ "$h" = healthy ] && break
             sleep 2
           done
-          [ "$h" = healthy ] || { c ps; c logs --tail 80 cirak cirak-init cirak-console; echo "3 install: BLOCKED: the Bridge is not healthy after the script ($h)" >> "$TRIAL/stages"; exit 0; }
-          c logs cirak-init 2>&1 | grep -q 'first start done'
+          [ "$h" = healthy ] || { c ps 2>&1 | tail -n 20; c logs --tail 80 cirak cirak-init cirak-console 2>&1 | tail -n 80; echo "3 install: BLOCKED: the Bridge is not healthy after the script (${h:-no container}): $(head -c 300 "$TRIAL/ps.err" | tr '\n' ' ')" >> "$TRIAL/stages"; exit 0; }
+          c logs cirak-init > "$TRIAL/init.log" 2>&1 || true
+          grep -q 'first start done' "$TRIAL/init.log"
           echo "3 install: ok" >> "$TRIAL/stages"
       - name: Stage 4, the first sign-in
         run: |
@@ -271,7 +279,9 @@ jobs:
           printf '%s\n' "$two" | grep -Eqx '[^@[:space:]]+@sha256:[0-9a-f]{64}'
           # the person's way: ONE command, the script's own `upgrade` (it builds the parts of the new release next to the old, follows them in .env, the template and the configuration, and starts again)
           printf '%s\n' "bash first-install.sh upgrade --image NEW@sha256:..." >> "$TRIAL/hand-upgrade"
-          bash first-install.sh --yes --dir "$TRIAL/way" upgrade --image "$two" --parts-release "$PARTS_RELEASE" 2>&1 | tee "$TRIAL/upgrade-script.log"
+          if ! ( set -o pipefail; bash first-install.sh --yes --dir "$TRIAL/way" upgrade --image "$two" --parts-release "$PARTS_RELEASE" 2>&1 | tee "$TRIAL/upgrade-script.log" ); then # the script's own exit code, not tee's (TRIAL-FIX-1)
+            echo "8 upgrade: BLOCKED: the script stopped: $(tail -n 1 "$TRIAL/upgrade-script.log" | head -c 600)" >> "$TRIAL/stages"; exit 0
+          fi
           c up -d --wait --wait-timeout 180
           after="$(sum cirak /etc/cirak-token/token)$(cfg)$(sum cirak-console /var/lib/cirak-console/password/password.json 2>/dev/null || true)"
           [ "$before" = "$after" ]
