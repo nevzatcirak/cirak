@@ -271,7 +271,8 @@ func main() {
 	}
 	runs := execution.NewWithLiveness(client, liveness)
 	defer runs.Close()
-	defer openHistory(env, runs)() // CONSOLE-S5a: the History store (D182); off while workspace.state_dir is not set
+	bridgeOpenCodeSteps.set(runs.Steps()) // OPENCODE-LIVE (#3089, D250): the live view reads the steps of the runs this Manager monitors
+	defer openHistory(env, runs)()        // CONSOLE-S5a: the History store (D182); off while workspace.state_dir is not set
 	// ADR-022/ADR-025 lifecycle surface (D22): enabled by default, inert until CIRAK_LIFECYCLE_CONFIG
 	// (and, for archive, CIRAK_OVERLAY_DIR) is set; an invalid value refuses to start.
 	lc, err := openLifecycle(env, os.Geteuid(), cfg.readOnly)

@@ -162,7 +162,7 @@
     }
     setText(r.nm, who(a)); setText(r.jb, a.project + (a.short_job ? ' / ' + a.short_job : ''));
     setText(r.st, said(a) + (a.since && a.state === 'working' ? ' \u00b7 ' + D.rel(a.since) : '')); setCls(r.st, a.waiting ? 'chip chip--warn' : 'label');
-    var tl = a.tool === 'claudecode' ? 'Claude Code' : a.tool || '';
+    var tl = a.tool === 'claudecode' ? 'Claude Code' : a.tool === 'opencode' ? 'OpenCode' : a.tool || '';
     setText(r.md, a.model || ''); setText(r.tl, tl); r.tm.hidden = !(tl || a.model);
   }
   function makeStep() {
