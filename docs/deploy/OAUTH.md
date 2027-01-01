@@ -1,5 +1,7 @@
 # OAuth for the claude.ai connector: the change-over, one command per step
 
+**Experimental, off by default.** The static token does the same job and is the main way; this has never been tried against claude.ai, and there is no approval page in the console yet. What is missing is in [the README](../../README.md#experimental-off-by-default).
+
 `auth.mode` has three values. **`bearer` is the default and stays exactly what it was**: one static token in the connector's header. **`both`** accepts that token **or** an OAuth access token, so the two connectors can run side by side. **`oauth`** accepts access tokens only; the static token is refused.
 
 Everything here is a command you run as the **service user** on the Bridge's host. A block names the one command of the step, and what you should see after it. The whole path has not been tried against claude.ai from start to end yet ([notes for developers](../internal/OAUTH.md)).

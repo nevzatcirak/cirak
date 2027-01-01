@@ -90,3 +90,29 @@ func TestTheDocumentsThatContradictedTheCodeAreMended(t *testing.T) {
 		}
 	}
 }
+
+// the first lines of the documents of the experimental ways say the same word, and the console's labels do too
+func TestTheExperimentalGuidesAndTheConsoleSayExperimentalFirst(t *testing.T) {
+	for _, f := range []string{"docs/deploy/MACHINES.md", "docs/deploy/OAUTH.md", "docs/deploy/EDITOR_LIVE.md", "deploy/kubernetes/README.md", "docs/adr/ADR-044-several-users.md"} {
+		lines := strings.Split(read(t, f), "\n")
+		if len(lines) > 6 {
+			lines = lines[:6]
+		}
+		if !strings.Contains(strings.ToLower(strings.Join(lines, "\n")), "experimental") {
+			t.Errorf("%s does not say experimental in its first lines", f)
+		}
+	}
+	for _, f := range []string{"internal/i18n/locales/en.json", "internal/i18n/locales/tr.json"} {
+		doc := read(t, f)
+		for _, key := range []string{`"settings.row.machines": "`, `"side.machines": "`} {
+			i := strings.Index(doc, key)
+			if i < 0 {
+				t.Fatalf("%s lacks %s", f, key)
+			}
+			line := doc[i : i+strings.Index(doc[i:], "\n")]
+			if !strings.Contains(line, "experimental") && !strings.Contains(line, "deneysel") {
+				t.Errorf("%s: %s", f, line)
+			}
+		}
+	}
+}
