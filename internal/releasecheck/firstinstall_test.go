@@ -72,7 +72,17 @@ exit 0
 exec /usr/bin/mv "$@"`+"\n")
 	fake("awk", `[ -f "`+f.bin+`/state.awkfails" ] && { echo "awk: syntax error" >&2; exit 2; }
 exec /usr/bin/awk "$@"`+"\n") // FIX-3046: an awk that fails after the shell has opened its output
-	fake("apt-get", say+`touch "`+f.bin+`/state.packages"; exit 0`+"\n")
+	// TRIAL-FIX-2: apt-get -s answers from state.sim (its lines, as apt prints them) and changes nothing; apt-cache says `(none)` for a package named in state.nocand.<package> until Docker's source file is there
+	fake("apt-get", `case " $* " in *" -s "*) echo "apt-get $*" >> "`+f.bin+`/looks.log"; cat "`+f.bin+`/state.sim" 2>/dev/null; exit 0;; esac
+`+say+`touch "`+f.bin+`/state.packages"; exit 0`+"\n")
+	fake("apt-cache", `p=""; for a in "$@"; do p="$a"; done
+if [ -f "`+f.bin+`/state.nocand.$p" ] && [ ! -e "`+f.dir+`/apt/sources.list.d/docker.sources" ]; then printf '%s:\n  Installed: (none)\n  Candidate: (none)\n' "$p"; exit 0; fi
+printf '%s:\n  Installed: (none)\n  Candidate: 1.2.3\n' "$p"`+"\n")
+	fake("curl", `echo "curl $*" >> "`+f.log+`"; [ -f "`+f.bin+`/state.curlfails" ] && exit 22
+out=""; prev=""; for a in "$@"; do [ "$prev" = -o ] && out="$a"; prev="$a"; done
+[ -n "$out" ] && echo "DOCKER-KEY-DATA" > "$out"; exit 0`+"\n")
+	fake("dpkg", `[ "$1" = --print-architecture ] && echo amd64; exit 0`+"\n")
+	fake("gpg", `echo "fpr:::::::::0123456789ABCDEF0123456789ABCDEF01234567:"; exit 0`+"\n")
 	// TRIAL-FIX-1 (#3042): like the real one, it answers with a package's STATUS (the file state.dpkg.<package>, or `install ok installed` once apt-get has run) and fails only for a package it does not know at all
 	fake("dpkg-query", `p=""; for a in "$@"; do p="$a"; done
 if [ -f "`+f.bin+`/state.dpkg.$p" ]; then cat "`+f.bin+`/state.dpkg.$p"; exit 0; fi
@@ -102,7 +112,7 @@ case "$1" in run) shift; echo "docker run $*" >> "`+f.log+`"
   *" workspace apps pin "*) for a in "$@"; do d="$a"; done; if [ -f "`+f.bin+`/state.pin" ]; then cat "`+f.bin+`/state.pin"; else [ -f "$d/bin/cirak-ws-run" ] || exit 1; echo "sha256:$(sum "$d")"; fi;;
   *" version "*) cat "`+f.bin+`/state.imageversion" 2>/dev/null || echo "cirak v0.9.0";;
   esac; exit 0;; version) echo 27.3.1;; compose) [ "$2" = version ] && echo "Docker Compose version v2.29.1"; case "$*" in *" up "*|*" run "*) echo "docker $*" >> "`+f.log+`";; esac;; esac; exit 0`+"\n")
-	f.env = []string{"PATH=" + f.bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "CIRAK_FIRST_INSTALL_OS=ubuntu:24.04", "CIRAK_FIRST_INSTALL_WAIT=0", "LC_ALL=C"}
+	f.env = []string{"PATH=" + f.bin + ":/usr/bin:/bin", "HOME=" + t.TempDir(), "CIRAK_FIRST_INSTALL_OS=ubuntu:24.04", "CIRAK_FIRST_INSTALL_WAIT=0", "CIRAK_FIRST_INSTALL_APTDIR=" + filepath.Join(f.dir, "apt"), "CIRAK_FIRST_INSTALL_CODENAME=noble", "CIRAK_FIRST_INSTALL_CONTRIB=" + filepath.Join(f.bin, "contrib-none"), "CIRAK_FIRST_INSTALL_TOOLPATH=" + f.bin, "LC_ALL=C"}
 	return f
 }
 
@@ -147,10 +157,24 @@ func TestTheScriptExistsIsExecutableAndPassesTheShellsOwnSyntaxCheck(t *testing.
 		t.Errorf("bash -n: %v %s", err, out)
 	}
 	src := read(t, installScript)
-	for _, bad := range []string{"curl ", "wget ", "| sh", "| bash", "eval "} {
+	for _, bad := range []string{"wget ", "| sh", "| bash", "eval "} {
 		if strings.Contains(src, bad) {
 			t.Errorf("the script contains %q: it downloads nothing and runs no downloaded text", bad)
 		}
+	}
+	// TRIAL-FIX-2: the ONE thing it may fetch besides the parts is Docker's apt key, as data, and only when the flag has made the step needed
+	var curls []string
+	lines := strings.Split(src, "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(strings.TrimSpace(l), "curl ") {
+			curls = append(curls, l)
+			if i == 0 || !strings.Contains(lines[i-1], `if [ "$NEED_SRC" = 1 ]; then`) {
+				t.Errorf("a curl that the flag's step does not guard: %q", l)
+			}
+		}
+	}
+	if len(curls) != 1 || !strings.Contains(curls[0], `"https://download.docker.com/linux/$DID/gpg" -o "$tmp/docker.asc"`) {
+		t.Errorf("the script may fetch Docker's key and nothing else: %q", curls)
 	}
 }
 
@@ -730,7 +754,7 @@ func TestThePartsAreBuiltByThePinnedImageWithoutClaudeAndTheTemplateCarriesTheir
 		t.Errorf("the record does not name the parts directory and the directory it sits in:\n%s", rec)
 	}
 	// and the signature is the image's business: this script runs nothing it downloaded and fetches nothing itself
-	for _, bad := range []string{"curl", "wget"} {
+	for _, bad := range []string{"wget"} {
 		if strings.Contains(read2(t, filepath.Join("..", "..", installScript)), bad+" ") && !strings.Contains(read2(t, filepath.Join("..", "..", installScript)), "# "+bad) {
 			t.Errorf("the script calls %s", bad)
 		}

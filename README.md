@@ -53,6 +53,8 @@ curl -fsSLO https://raw.githubusercontent.com/nevzatcirak/cirak/TAG/deploy/cirak
 bash first-install.sh --image IMAGE@sha256:... --workspace-image WORKSPACE_IMAGE@sha256:... --orgs YOUR-GITHUB-NAME --name YOU    # read it first: less first-install.sh
 ```
 
+If the script stops with "docker-ce-rootless-extras has no installation candidate" (your Docker came from your distribution, or Docker's apt source is not set up), it has changed nothing and names three ways on; the usual one is to run the same command with `--add-docker-apt-source` at the end (it adds Docker's official apt source, a key and one file, and `bash first-install.sh undo` removes them).
+
 Read [Cirak in a container](docs/deploy/CIRAK_CONTAINER.md) first: what it is, what a broken Cirak can reach, how to **upgrade** (a new image; `cirak upgrade` inside a container says so) and the way back.
 
 ## First steps

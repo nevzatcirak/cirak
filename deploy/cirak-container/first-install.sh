@@ -3,13 +3,14 @@
 #
 # The way with workspaces as ONE script, for a Debian or Ubuntu host with Docker Engine 26 or later and `docker compose`. It prepares what the README's three commands leave to you when you want
 # workspaces: a rootless Docker daemon of its own user with its socket in a directory that holds nothing else, the state tree (owner, mode and the daemon user's access), the templates file, `.env`,
-# Cirak's parts for the agents (the wrapper and the agent, never Claude Code), and then it starts the two compose files. This script downloads NOTHING and runs no downloaded text: you have the compose files and this script from the
+# Cirak's parts for the agents (the wrapper and the agent, never Claude Code), and then it starts the two compose files. This script downloads NOTHING (only with --add-docker-apt-source: Docker's apt key, as data, see below) and runs no downloaded text: you have the compose files and this script from the
 # repository already, and you can read it first. The one thing that is fetched is the parts: the PINNED Bridge image you name runs `cirak workspace apps build --without-claude` for ITS OWN release (the tag
 # its `cirak version` says), and that command downloads the parts and checks the release's signature and checksum before it writes a byte (there is no mode that skips the signature). An image
 # that is built from source says no release: `--parts-release v...` names the release whose parts are fetched then (a person's trial; the parts of another release than the image's are the person's word).
 #
 #   sh is not enough, bash is: bash first-install.sh --image NAME@sha256:... --workspace-image NAME@sha256:... --orgs ORG[,ORG] --name NAME [--dry-run] [--yes]
 #   bash first-install.sh undo
+#   --add-docker-apt-source    (only when apt has no package docker-ce-rootless-extras: adds Docker's official apt source, the key and one file, as docs.docker.com describes; `undo` removes them)
 #   bash first-install.sh upgrade --image NEWNAME@sha256:...      (a new Bridge image: its parts are built for ITS release, the template, .env and the configuration follow, the stack is started again)
 #
 # It SHOWS what it will do (--dry-run stops there), ASKS ONCE ("Do this? [y/N]", --yes answers it), and can be RUN AGAIN: a step whose result is already there is said so and skipped. It writes down
@@ -29,6 +30,10 @@ INSECURE="" # --insecure-registry HOST:PORT: a registry of the person's own that
 PARTSREL="" # --parts-release: the release whose parts are fetched when the image says no release of its own (a trial's image is built from source)
 APPS="" # the parts' directory; empty is ${DATA}-parts/apps, set after the arguments
 IMAGE="" WSIMAGE="" ORGS="" NAME="" DRY=0 YES=0 CMD=run
+ADDSRC=0 # --add-docker-apt-source (TRIAL-FIX-2, #3073)
+# the apt directory and the directory of the distribution's own rootless tools are the variables of a test; a person never sets them
+APTDIR="${CIRAK_FIRST_INSTALL_APTDIR:-/etc/apt}"
+CONTRIB="${CIRAK_FIRST_INSTALL_CONTRIB:-/usr/share/docker.io/contrib}"
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -41,6 +46,7 @@ while [ $# -gt 0 ]; do
 	--apps) APPS="$2"; shift ;;
 	--parts-release) PARTSREL="$2"; shift ;;
 	--insecure-registry) INSECURE="$2"; shift ;;
+	--add-docker-apt-source) ADDSRC=1 ;;
 	--image) IMAGE="$2"; shift ;;
 	--workspace-image) WSIMAGE="$2"; shift ;;
 	--orgs) ORGS="$2"; shift ;;
@@ -101,6 +107,10 @@ valid '^[a-z_][a-z0-9_-]{0,31}$' "$DUSER" || die "--daemon-user must be a plain 
 [ "$DUSER" != root ] || die "--daemon-user must not be root"
 if duid="$(id -u "$DUSER" 2>/dev/null)" && [ "$duid" -lt 1000 ]; then die "--daemon-user $DUSER is a system account (uid $duid): give a user of its own"; fi
 image_re='^[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}$'
+valid '^/[A-Za-z0-9._/-]+$' "$APTDIR" || die "the apt directory must be an absolute path of letters, digits and . _ - / only"
+valid '^/[A-Za-z0-9._/-]+$' "$CONTRIB" || die "the directory of the distribution's rootless tools must be an absolute path of letters, digits and . _ - / only"
+APTKEY="$APTDIR/keyrings/docker.asc"
+APTSRC="$APTDIR/sources.list.d/docker.sources"
 SOCKDIR=/run/cirak-ws-sock
 TMPFILES=/etc/tmpfiles.d/cirak-ws.conf
 PROFILE=/etc/apparmor.d/usr.bin.rootlesskit
@@ -188,7 +198,7 @@ if [ "$CMD" = undo ]; then
 	while read -r kind value extra || [ -n "$kind" ]; do
 		[ -z "$extra" ] || die "refused: $RECORD has a line with more than a kind and a path; nothing was changed"
 		case "$kind $value" in
-		"file $DIR/.env" | "file $DIR/workspaces.json" | "tmpfiles $TMPFILES" | "apparmor $PROFILE" | "tree $DATA" | "tree $APPSROOT" | "parts $APPS" | "user $DUSER") ;;
+		"file $DIR/.env" | "file $DIR/workspaces.json" | "tmpfiles $TMPFILES" | "apparmor $PROFILE" | "tree $DATA" | "tree $APPSROOT" | "parts $APPS" | "user $DUSER" | "aptkey $APTKEY" | "aptsource $APTSRC") ;;
 		*) die "refused: $RECORD names something this script does not write ($kind $value); it is not trusted and nothing was changed" ;;
 		esac
 		kind="" value="" extra=""
@@ -203,7 +213,7 @@ if [ "$CMD" = undo ]; then
 	while read -r kind value; do
 		case "$kind" in
 		file) rm -f -- "$value" 2>/dev/null || sudo rm -f -- "$value" ;;
-		tmpfiles | apparmor) sudo rm -f -- "$value" ;;
+		tmpfiles | apparmor | aptkey | aptsource) sudo rm -f -- "$value" ;;
 		tree) sudo rmdir -- "$value" 2>/dev/null || say "  left $value: it is not empty" ;;
 		parts) # only the two programs this script put there and the two directories, if they are then empty
 			sudo rm -f -- "$value/bin/cirak-ws-run" "$value/bin/cirak-ws-agent"
@@ -376,9 +386,87 @@ pkg_installed() { # pkg_installed <package>: EVERY line of the answer (a package
 	done <<< "$st"
 	[ "$n" -gt 0 ]
 }
-for pkg in docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl; do
-	pkg_installed "$pkg" || NEED_PKG=1
+# TRIAL-FIX-2 (#3073): everything below only LOOKS (apt-cache, apt-get -s, command -v): nothing is changed and nothing is downloaded before the plan is shown and answered.
+PKGS="docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl"
+find_tool() { # find_tool <program>: sets TOOLDIR and FOUND_VIA (path or contrib); the PATH first, then the directory of the distribution's own rootless tools (Debian's docker.io keeps them in /usr/share/docker.io/contrib: UNVERIFIED)
+	local d="" IFS=:
+	for d in ${CIRAK_FIRST_INSTALL_TOOLPATH:-$PATH}; do
+		if [ -n "$d" ] && [ -x "$d/$1" ]; then TOOLDIR="$d" FOUND_VIA=path; return 0; fi
+	done
+	if [ -x "$CONTRIB/$1" ]; then TOOLDIR="$CONTRIB" FOUND_VIA=contrib; return 0; fi
+	return 1
+}
+SETUPTOOL="dockerd-rootless-setuptool.sh" TOOLPATH="" TOOLDIR="" FOUND_VIA="" setupdir=""
+TOOLS_THERE=0
+if find_tool dockerd-rootless-setuptool.sh; then
+	setupdir="$TOOLDIR"
+	if [ "$FOUND_VIA" = contrib ]; then # found only in the distribution's directory: it is named in full, and its directory is put first in the PATH of the one command that runs it
+		SETUPTOOL="$setupdir/dockerd-rootless-setuptool.sh"
+		TOOLPATH="PATH=$setupdir:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	fi
+	if find_tool dockerd-rootless.sh && find_tool rootlesskit; then TOOLS_THERE=1; fi
+fi
+INSTALL_LIST="$PKGS"
+if [ "$TOOLS_THERE" = 1 ]; then INSTALL_LIST="uidmap dbus-user-session slirp4netns acl"; fi # the tool is there by another way: its package is not needed
+MISSING=""
+for pkg in $INSTALL_LIST; do
+	pkg_installed "$pkg" || MISSING="$MISSING $pkg"
 done
+if [ -n "$MISSING" ]; then NEED_PKG=1; fi
+DID="${OSID%%:*}" # ubuntu or debian
+apt_candidate() { # apt_candidate <package>: apt has a version to install (`Candidate:` is not `(none)`), on the lists as they are
+	local out=""
+	out="$(apt-cache policy "$1" 2>/dev/null)" || return 1
+	[[ $out =~ Candidate:\ ([^[:space:]]+) ]] && [ "${BASH_REMATCH[1]}" != "(none)" ]
+}
+stop_nochange() { # stop_nochange <text>: the reason, and that nothing was changed; a stop here is before anything is downloaded, written or run with sudo
+	echo "first-install: $*" >&2
+	echo "first-install: Nothing was changed." >&2
+	exit 1
+}
+NEED_SRC=0
+if [ "$NEED_PKG" = 1 ]; then
+	NOCAND=""
+	for pkg in $MISSING; do apt_candidate "$pkg" || NOCAND="$NOCAND $pkg"; done
+	for pkg in $NOCAND; do
+		[ "$pkg" = docker-ce-rootless-extras ] || stop_nochange "apt has no installation candidate for $pkg on this host: its lists may be old or lack the component that has it (run: sudo apt-get update, and on Ubuntu check that universe is enabled), then run this again."
+	done
+	if [ -n "$NOCAND" ]; then
+		if [ "$ADDSRC" != 1 ]; then
+			stop_nochange "docker-ce-rootless-extras has no installation candidate on this host: apt does not know it (Docker's own apt source is not set up here, or its lists are old: run sudo apt-get update and this again). Three ways on:
+  1. run this script again with --add-docker-apt-source: it adds Docker's official apt source (the key and one file, the way https://docs.docker.com/engine/install/$DID/ describes it; the plan names both, and undo removes them);
+  2. add Docker's apt source yourself (https://docs.docker.com/engine/install/$DID/) and run this again;
+  3. use your distribution's own Docker: where it carries the rootless tools (dockerd-rootless-setuptool.sh, dockerd-rootless.sh and rootlesskit, for example under $CONTRIB), this script finds them and needs no package for them."
+		fi
+		NEED_SRC=1
+		command -v curl >/dev/null 2>&1 || stop_nochange "--add-docker-apt-source needs curl to fetch Docker's key (sudo apt-get install curl), or add the source yourself: https://docs.docker.com/engine/install/$DID/"
+		CODENAME="${CIRAK_FIRST_INSTALL_CODENAME:-}"
+		if [ -z "$CODENAME" ] && [ -r /etc/os-release ]; then CODENAME="$(. /etc/os-release; echo "${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}")"; fi
+		valid '^[a-z]+$' "$CODENAME" || stop_nochange "the release name of this host is not known (/etc/os-release has no VERSION_CODENAME): add Docker's apt source yourself: https://docs.docker.com/engine/install/$DID/"
+		DARCH="$(dpkg --print-architecture 2>/dev/null || true)"
+		valid '^[a-z0-9-]+$' "$DARCH" || stop_nochange "dpkg does not say the architecture of this host"
+		if [ -e "$APTSRC" ]; then stop_nochange "$APTSRC is there already and apt still has no candidate: its lists may be old (run sudo apt-get update and this again); this script does not change a source it did not make."; fi
+	elif [ "$ADDSRC" = 1 ]; then
+		say "(--add-docker-apt-source is not needed here: apt has every package already; the source is not added.)"
+	fi
+fi
+# what apt WOULD do with the packages: read before anything is done; a removal stops the script, naming the package
+UPGRADES=""
+check_simulation() { # check_simulation <before|after>: apt-get -s install; "after" is when Docker's source has been added already
+	local out="" line="" remv="" up="" where="Nothing was changed."
+	[ "$1" = after ] && where="Docker's apt source was added already (it is in $RECORD): bash first-install.sh undo removes it."
+	out="$(apt-get -s install $INSTALL_LIST 2>&1)" || { echo "first-install: apt cannot work out the installation of $INSTALL_LIST: $(printf '%s\n' "$out" | tail -n 1). $where" >&2; exit 1; }
+	while IFS= read -r line; do
+		if [[ $line =~ ^Remv\ ([^[:space:]]+) ]]; then remv="$remv ${BASH_REMATCH[1]}"; fi
+		if [[ $line =~ ^Inst\ ([^[:space:]]+)\ \[ ]]; then up="$up ${BASH_REMATCH[1]}"; fi
+	done <<< "$out"
+	[ -z "$remv" ] || { echo "first-install: apt would REMOVE$remv to install $INSTALL_LIST (for example a Docker from another source): this script does not do that; decide by hand. $where" >&2; exit 1; }
+	for pkg in $up; do
+		case "$pkg" in docker* | containerd* | runc | moby*) echo "first-install: apt would REPLACE $pkg (it is installed, and another version would come): this script does not do that; decide by hand. $where" >&2; exit 1 ;; esac
+	done
+	UPGRADES="$up"
+}
+if [ "$NEED_PKG" = 1 ] && [ "$NEED_SRC" = 0 ]; then check_simulation before; fi
 have_user || NEED_USER=1
 case "$OSID" in
 ubuntu:24.* | ubuntu:25.* | ubuntu:26.*)
@@ -402,7 +490,15 @@ fi
 
 # ---- the plan
 say "What this script will do (in $DIR):"
-step "$NEED_PKG" "install the packages docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl (apt-get)" "the packages"
+if [ "$TOOLS_THERE" = 1 ]; then say "  = docker-ce-rootless-extras is not needed: dockerd-rootless-setuptool.sh, dockerd-rootless.sh and rootlesskit are there already (${setupdir})"; fi
+if [ "$NEED_SRC" = 1 ]; then
+	say "  - add Docker's official apt source, because apt has no package docker-ce-rootless-extras (only for a host like this one; the way https://docs.docker.com/engine/install/$DID/ describes it):"
+	say "      fetch the key from https://download.docker.com/linux/$DID/gpg (https, as data: nothing of it is run) into $APTKEY,"
+	say "      and write ONE file, $APTSRC: Types deb, URIs https://download.docker.com/linux/$DID, Suites $CODENAME, Components stable, Architectures $DARCH, Signed-By $APTKEY;"
+	say "      then apt-get update. Both are recorded, and undo removes them. Docker's packages are installed only as far as the packages below need them; apt's own simulation is read first (apt-get -s), and a removal or a replacement stops the script."
+fi
+step "$NEED_PKG" "install the packages $INSTALL_LIST (apt-get)" "the packages"
+if [ -n "$UPGRADES" ]; then say "      apt would also bring newer versions of:$UPGRADES"; fi
 step "$NEED_USER" "make the user $DUSER (its own, for the rootless daemon; it owns nothing else)" "the user $DUSER"
 if [ "$NEED_PROFILE" = 1 ]; then
 	say "  - Ubuntu 24.04 stops unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_userns=1), which a rootless daemon needs. This script does NOT change that setting. With your yes it"
@@ -433,7 +529,7 @@ step "$NEED_APPS" "build Cirak's parts for the agents into $APPS (the directory 
 step "$NEED_TPL" "write the templates file $DIR/workspaces.json (one template, your workspace image), owned by 65532, mode 0600" "the templates file"
 step "$NEED_ENV" "write $DIR/.env from .env.example with your values (no secret is in it)" ".env"
 say "  - run: docker compose -f compose.filtered.yaml -f compose.workspaces.yaml up -d"
-say "Nothing is downloaded, nothing is removed, and no kernel setting is changed."
+if [ "$NEED_SRC" = 1 ]; then say "Nothing is downloaded but Docker's apt key (as data), nothing is removed, and no kernel setting is changed."; else say "Nothing is downloaded, nothing is removed, and no kernel setting is changed."; fi
 if [ "$DRY" = 1 ]; then say "Nothing was changed (dry run)."; exit 0; fi
 ask || { say "Nothing was changed."; exit 1; }
 
@@ -453,10 +549,34 @@ if [ "$NEED_APPS" = 0 ] && [ "$NEED_TPL" = 1 ]; then
 	read_installed_pin "$APPS"
 fi
 
+STEP="Docker's apt source (the key, then the one file)"
+if [ "$NEED_SRC" = 1 ]; then
+	curl -fsSL "https://download.docker.com/linux/$DID/gpg" -o "$tmp/docker.asc"
+	[ -s "$tmp/docker.asc" ] || die "the key file from download.docker.com is empty: nothing was installed from it"
+	if command -v gpg >/dev/null 2>&1; then
+		fpr="$(gpg --batch --no-tty --homedir "$tmp/gnupg" --show-keys --with-colons --with-fingerprint "$tmp/docker.asc" 2>/dev/null || true)"
+		while IFS= read -r line; do
+			if [[ $line =~ ^fpr:::::::::([0-9A-Fa-f]{40}): ]]; then say "  the fingerprint of the key that was fetched: ${BASH_REMATCH[1]} (compare it with Docker's page if you want to: the page names none today, so this script pins none)"; break; fi
+		done <<< "$fpr"
+	fi
+	printf 'Types: deb\nURIs: https://download.docker.com/linux/%s\nSuites: %s\nComponents: stable\nArchitectures: %s\nSigned-By: %s\n' "$DID" "$CODENAME" "$DARCH" "$APTKEY" > "$tmp/docker.sources"
+	sudo install -d -m 0755 "$APTDIR/keyrings" "$APTDIR/sources.list.d"
+	if [ ! -e "$APTKEY" ]; then
+		sudo install -m 0644 "$tmp/docker.asc" "$APTKEY"
+		record "aptkey $APTKEY"
+	else
+		say "  $APTKEY is there already and is used as it is"
+	fi
+	sudo install -m 0644 "$tmp/docker.sources" "$APTSRC"
+	record "aptsource $APTSRC"
+	sudo apt-get update -qq
+	STEP="apt's own simulation of the installation (apt-get -s)"
+	check_simulation after
+fi
 STEP="the packages (apt-get)"
 if [ "$NEED_PKG" = 1 ]; then
-	sudo apt-get update -qq
-	sudo apt-get install -y -qq docker-ce-rootless-extras uidmap dbus-user-session slirp4netns acl
+	if [ "$NEED_SRC" = 0 ]; then sudo apt-get update -qq; fi
+	sudo apt-get install -y -qq $INSTALL_LIST
 fi
 STEP="the user $DUSER"
 if [ "$NEED_USER" = 1 ]; then
@@ -495,7 +615,7 @@ fi
 sudo systemd-tmpfiles --create "$TMPFILES"
 STEP="the rootless daemon (dockerd-rootless-setuptool.sh install)"
 if [ "$NEED_DAEMON" = 1 ]; then
-	as_user dockerd-rootless-setuptool.sh install
+	if [ -n "$TOOLPATH" ]; then as_user "$TOOLPATH" "$SETUPTOOL" install; else as_user dockerd-rootless-setuptool.sh install; fi
 	STEP="the rootless daemon's configuration and its start"
 	if [ -n "$INSECURE" ]; then
 		printf '{"hosts":["unix://%s/docker.sock"],"insecure-registries":["%s"]}\n' "$SOCKDIR" "$INSECURE" > "$tmp/daemon.json"
