@@ -863,7 +863,7 @@ body:has(.home) .who { display: flex; }
 }
 
 /* AGENT-WIDE (task #2844, D234): from 1000 px an agent's page stands beside the agents by project, the facts at the right; a phone keeps G-Agent's one column. */
-.anav, .agent-work--wide, .arun, .agent-dl { display: none; }
+.anav, .agent-work--wide, .arun { display: none; }
 .agent-work { margin-block: var(--space-4); } .agent-work-is { margin: var(--space-1) 0 var(--space-2); }
 @media (min-width: 62.5rem) {
   .aframe { display: grid; grid-template-columns: 15rem minmax(0, 1fr); }
@@ -877,10 +877,10 @@ body:has(.home) .who { display: flex; }
   .agent-grid { display: grid; grid-template-columns: minmax(0, 1fr) 17.5rem; gap: var(--space-6); }
   .agent-mid { display: flex; flex-direction: column; gap: 1.625rem; min-width: 0; } .agent-mid > * { margin-block: 0; }
   .aframe .agent-top { margin: 0; padding: 0; background: none; } .aframe .agent-head h1 { font-size: 2rem; }
-  .aframe .agent-facts, .aframe .agent-work--phone, .aframe .agent-said, .aframe .agent-did, .aframe .agent-state, .aframe .agent-top .back { display: none; }
-  .agent-work--wide, .arun, .agent-dl { display: block; }
+  .aframe .agent-work--phone, .aframe .agent-said, .aframe .agent-did, .aframe .agent-state, .aframe .agent-top .back { display: none; }
+  .agent-work--wide, .arun { display: block; }
   .agent-aside { display: flex; flex-direction: column; gap: 1.625rem; padding-inline-start: 1.75rem; border-inline-start: 1px solid var(--hairline); }
-  .agent-aside .agent-work { margin: 0; } .agent-aside .agent-acts { margin: 0; padding: 0; border: 0; }
+  .agent-aside .agent-work { margin: 0; }
   .agent-dl { margin: 0; padding-top: 1.125rem; border-top: 1px solid var(--hairline); } .agent-dl div { display: grid; grid-template-columns: 6rem 1fr; gap: var(--space-3); padding: .4375rem 0; }
   .agent-dl dt { color: var(--text-muted); } .agent-dl dd { margin: 0; overflow-wrap: anywhere; }
   .arun-rows { list-style: none; margin: .625rem 0 0; padding: 0; }
