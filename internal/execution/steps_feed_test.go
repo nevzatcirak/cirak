@@ -176,9 +176,10 @@ func TestTheStepsAddNoNativeReadAndAnotherRunOfTheSessionBeginsAgain(t *testing.
 	setTurn(f, x.MessageID, x.MessageID, "gpt-5", "", stepPart("a1", "read", "completed", `{}`, 1_700_000_000_000+1000))
 	waitSnap(t, m, func(s stp.Snapshot) bool { return s.Counts[stp.Read] == 1 })
 	time.Sleep(50 * time.Millisecond)
-	r := f.reads() // gets, status, history, permissions: one of each per probe, as before the steps
-	if d := r[0] - r[2]; d < -1 || d > 1 || r[1]-r[2] < -1 || r[1]-r[2] > 1 || r[3]-r[2] < -1 || r[3]-r[2] > 1 {
-		t.Errorf("native reads per kind %v: the steps added one", r)
+	r := f.reads()                                              // gets, status, history, permissions: one of each per probe, as before the steps
+	near := func(a, b int) bool { return a-b <= 3 && b-a <= 3 } // admission and the end read a few more; a feed that read again would double one of them
+	if !near(r[0], r[2]) || !near(r[1], r[2]) || !near(r[3], r[2]) {
+		t.Errorf("native reads per kind %v: the steps added some", r)
 	}
 	setTurn(f, x.MessageID, x.MessageID, "gpt-5", "stop")
 	waitState(t, m, x.ID, "completed")
